@@ -2150,7 +2150,7 @@ async def ask_submit(request: Request):
     params = {key: str(form.get(key) or "") for key in keys}
     settings = request.app.state.settings
     # 没脚本时表单照样带着菜单里的选项；对不上的值按默认，不让整页报错。
-    choice = form_choice(settings, form.get("model"), form.get("effort"))
+    choice = form_choice(settings, form.get("model"), form.get("effort"), form.get("depth"))
     with database(request) as conn:
         sources = active_sources(request, conn)
         scope, info = resolve_ask_scope(params, sources)
@@ -2233,6 +2233,8 @@ def ask_answer(request: Request, answer_id: int):
         # 这次用的哪一档思考；以前的回答没记，不写。
         "llm": recorded_choice(request.app.state.settings, row.get("stats")),
     }
+    # 快答少读了资料的，回答底下给「全读再答一遍」；整篇都读了的（只问一篇短文）不给。
+    result["deepen"] = bool(result["llm"] and result["llm"].fast and not (row.get("stats") or {}).get("read_all"))
     return render_page(
         request,
         "ask.html",

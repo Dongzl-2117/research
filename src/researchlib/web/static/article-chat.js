@@ -1,7 +1,7 @@
 // 完整问库和阅读侧栏共用提问、恢复和展示逻辑；每轮独立提交。
 // 「新对话」只清界面，不取消后台任务，也不删除问库记录。
 // 宽屏是否收起记在 localStorage（research-article-chat）。窄屏抽屉仍每次从关上开始。
-// 输入框里选的模型和思考强度记在 localStorage（research-ask-model），问库页和阅读侧栏共用；没选过就是页面上的默认。
+// 输入框里选的模型、思考强度和读多少（全读、快答）记在 localStorage（research-ask-model），问库页和阅读侧栏共用；没选过就是页面上的默认。
 (() => {
   const fullPage = !!document.getElementById('ask-chat');
   const panel = document.getElementById(fullPage ? 'ask-chat' : 'article-chat');
@@ -408,16 +408,19 @@
     button.disabled = pending;
     button.addEventListener('click', () => {
       if (pending) return;
-      if (kind === 'refill') {
+      if (kind === 'refill' || kind === 'deepen') {
         input.value = turn.question;
         scopeSelect.value = turn.article;
         ['author', 'source', 'saved_sources', 'company', 'from', 'to', 'article', 'tree'].forEach((key) => {
           if (form.elements.namedItem(key)) form.elements.namedItem(key).value = (turn.params || {})[key] || '';
         });
-        pickModel((turn.params || {}).model, (turn.params || {}).effort);
+        // 快答答完以后「全读再答一遍」：同一个问题、同一个范围、同一档思考，只把读多少换成全读，直接发出去。
+        pickModel((turn.params || {}).model, (turn.params || {}).effort, kind === 'deepen' ? 'full' : (turn.params || {}).depth);
         syncRange();
         updateScope();
-        fitInput(); input.focus();
+        fitInput();
+        if (kind === 'deepen') form.requestSubmit ? form.requestSubmit() : submit.click();
+        else input.focus();
       } else {
         beginRecovery(turn, kind);
       }
@@ -547,9 +550,14 @@
       const meta = document.createElement('p');
       meta.className = 'answer-meta';
       const effort = data.llm && typeof data.llm.effort_label === 'string' ? data.llm.effort_label : '';
-      meta.textContent = effort ? `${data.model} · 思考${effort}` : data.model;
+      meta.textContent = [data.model, effort ? `思考${effort}` : '', isFast(data) ? '快答' : ''].filter(Boolean).join(' · ');
       turn.content.appendChild(meta);
     }
+  }
+
+  // 这次是不是快答（只读了最相关的一批，见 researchlib.ask_model 的 depth）。
+  function isFast(data) {
+    return Boolean(data && data.llm && data.llm.depth === 'fast');
   }
 
   function pause(turn, message, kind = 'resume') {
@@ -575,6 +583,9 @@
       turn.status.className = 'sr';
       turn.status.textContent = '回答已完成';
       setPending(false);
+      // 这一页上问的快答：给一个按全读再答一遍的按钮。刷新后恢复的那一条没有问题和范围，回答页上有同样的按钮。
+      // 只问一篇、整篇都读了的（stats.read_all）和全读读到的一样，不给。
+      if (isFast(data) && !(data.stats && data.stats.read_all) && turn.question) action(turn, '全读再答一遍', 'deepen');
     } else if (data.status === 'error') {
       pause(turn, data.error || '问库整合失败', turn.id ? 'retry' : 'refill');
     } else if (!turn.id) {
@@ -754,28 +765,37 @@
     });
     if (picked) picked.checked = true;
     const label = modelMenu.querySelector('.ask-model-label');
-    if (label && picked) label.textContent = `${provider.dataset.label} · ${picked.dataset.label}`;
+    // 读多少：全读是默认，不写在按钮上；选了快答才带上「 · 快答」。
+    const depth = form.querySelector('input[name="depth"]:checked');
+    const fast = depth && depth.value === 'fast' ? ` · ${depth.dataset.label}` : '';
+    if (label && picked) label.textContent = `${provider.dataset.label} · ${picked.dataset.label}${fast}`;
   }
-  function pickModel(provider, effort) {
+  function pickModel(provider, effort, depth) {
     if (!modelMenu || !provider) return false;
     const match = Array.from(form.querySelectorAll('input[name="model"]')).find((item) => item.value === provider);
     if (!match) return false;
     if (match.type === 'radio') match.checked = true;
+    // 没记过读多少（以前存的选择、以前的回答）就是全读。
+    const wanted = Array.from(form.querySelectorAll('input[name="depth"]'));
+    const chosen = wanted.find((item) => item.value === depth) || wanted.find((item) => item.value === 'full');
+    if (chosen) chosen.checked = true;
     syncModel({ id: String(effort || '') });
     return true;
   }
   if (modelMenu) {
     modelMenu.addEventListener('change', (event) => {
-      if (!event.target.matches('input[name="model"], input[name="effort"]')) return;
+      if (!event.target.matches('input[name="model"], input[name="effort"], input[name="depth"]')) return;
       syncModel();
       const provider = chosenProvider();
       const effort = form.querySelector('input[name="effort"]:checked');
       if (!provider || !effort) return;
-      try { localStorage.setItem(modelKey, JSON.stringify({ provider: provider.value, effort: effort.value })); } catch (e) {}
+      const depth = form.querySelector('input[name="depth"]:checked');
+      const choice = { provider: provider.value, effort: effort.value, depth: depth ? depth.value : 'full' };
+      try { localStorage.setItem(modelKey, JSON.stringify(choice)); } catch (e) {}
     });
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(modelKey) || 'null'); } catch (e) {}
-    if (!(saved && typeof saved.provider === 'string' && pickModel(saved.provider, saved.effort))) syncModel();
+    if (!(saved && typeof saved.provider === 'string' && pickModel(saved.provider, saved.effort, saved.depth))) syncModel();
   }
 
   // 可以问的题（问库页是最近问过的，阅读侧栏是这篇问过的和几道起头的题）：点一下填进输入框，自己看过、改过再发。
@@ -813,7 +833,7 @@
     const article = scopeSelect.value;
     const turn = createTurn(question, article);
     turn.params = {};
-    for (const key of ['author', 'source', 'saved_sources', 'company', 'from', 'to', 'article', 'tree', 'model', 'effort']) {
+    for (const key of ['author', 'source', 'saved_sources', 'company', 'from', 'to', 'article', 'tree', 'model', 'effort', 'depth']) {
       const value = new FormData(form).get(key);
       if (value) turn.params[key] = String(value);
     }

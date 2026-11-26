@@ -689,8 +689,8 @@ async def api_ask(request: Request):
     if body.get("chat") is True:
         raise HTTPException(status_code=400, detail="侧栏已改用问库，每轮独立提问。请刷新页面后选择资料范围。")
     try:
-        # 这次用哪家、哪一档思考（输入框里的菜单）。不给就是默认，见 researchlib.ask_model。
-        choice = parse_choice(settings, body.get("model"), body.get("effort"))
+        # 这次用哪家、哪一档思考、读多少资料（输入框里的菜单）。不给就是默认，见 researchlib.ask_model。
+        choice = parse_choice(settings, body.get("model"), body.get("effort"), body.get("depth"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -857,10 +857,12 @@ def llms_txt(request: Request):
         "拼成一段，带起止块号（from、to）和直达链接 url；加 article=文章id 只在这一篇里找，sort=position 按原文顺序。"
         "把 next_offset 作为下一页的 offset",
         f"- [问答]({base}/api/v1/ask): POST JSON "
-        "{question, author?, source?, company?, from?, to?, article?, model?, effort?, wait?}，"
+        "{question, author?, source?, company?, from?, to?, article?, model?, effort?, depth?, wait?}，"
         "model 是 grok 或 deepseek，effort 是那一家的思考档"
         "（grok：low、medium、high、xhigh；deepseek：low、high、max），"
         "不传按全站那一家的最高档，填错回 400；返回和 /api/v1/answers/{id} 里的 llm 写着这次用的哪家、哪一档。"
+        "depth 是读多少资料：不传是 full（最多 240 段，分批读完再写），"
+        "fast 只读最相关的约 40 段、一次读完，快得多、覆盖面窄一些。"
         "默认 wait=false：立刻返回 id 与召回段落，后台整合（全库的问题一般要 6 到 9 分钟），"
         "客户端隔半分钟左右轮询 /api/v1/answers/{id}，直到 status 不是 running；"
         f"wait=true 最多等 {WAIT_SECONDS} 秒，写完了带 answer / citations / checks 返回，"

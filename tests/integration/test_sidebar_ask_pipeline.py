@@ -1,5 +1,7 @@
 """侧栏只作为问库入口：真实数据库、合成资料和模型替身。"""
 
+import html
+import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -205,6 +207,114 @@ def test_chosen_model_reaches_every_call_and_survives_retry(conn, settings, monk
     assert done['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high'}
     assert len(used) >= 3 and set(used) == {('deepseek', 'high')}
     assert 'deepseek-flash · 思考高 · ' in page
+
+
+def _distinct(article, section, sentences=50):
+    """每句带着不同的数：同一批句式拼出来的段落不会被当成同一段话的副本丢掉。"""
+    return ''.join(f'第{article}篇第{section}节：订阅渠道优势来自分发效率{article * 1000 + section * 100 + k}。'
+                   for k in range(sentences))
+
+
+def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, settings, monkeypatch):
+    """快答（depth=fast）：只取最相关的、一次读得完的段落，不分批读，思考档位照旧；回答页写着读了几段，
+    点「全读再答一遍」按同一个问题、同一个范围、同一档思考全读（分批）。"""
+    for index in range(60):
+        _article(conn, f'many-{index}', chunks=[_distinct(index, 0), _distinct(index, 1)])
+    monkeypatch.setattr(ask_module, 'llm_configured', lambda _settings: True)
+    purposes = []
+    real_retrieve = ask_module.retrieve
+
+    def capture(*args, **kwargs):
+        purposes.append(kwargs['purpose'])
+        return real_retrieve(*args, **kwargs)
+
+    monkeypatch.setattr(ask_module, 'retrieve', capture)
+    calls = []
+
+    def fake_chat(chat_settings, messages, **_kwargs):
+        if messages[0]['content'] == ask_module.EXPAND_PROMPT:
+            return '{}', 'synthetic'
+        mapping = ask_module.MAP_PROMPT in messages[0]['content']
+        calls.append(('map' if mapping else 'write', chat_settings.llm_effort, len(messages[-1]['content'])))
+        if mapping:
+            first = messages[-1]['content'].split('资料：\n', 1)[1].split(']', 1)[0].lstrip('[')
+            return f'订阅渠道优势[{first}]。', 'synthetic'
+        return '订阅渠道优势来自分发效率[1]。', 'deepseek-flash'
+
+    monkeypatch.setattr(ask_module, 'chat', fake_chat)
+    with TestClient(create_app(settings)) as client:
+        fast = client.post('/api/v1/ask', json={
+            'question': '订阅渠道优势', 'source': 'fangwei-mp', 'model': 'deepseek', 'effort': 'high', 'depth': 'fast',
+        }).json()
+        saved = client.get(f"/api/v1/answers/{fast['id']}").json()
+        page = client.get(f"/ask/{fast['id']}").text
+        fast_calls, fast_purposes = list(calls), list(purposes)
+        form = page.split('<form class="deepen-form" action="/ask" method="post">', 1)[1].split('</form>', 1)[0]
+        fields = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', form))
+        posted = client.post('/ask', data={key: html.unescape(value) for key, value in fields.items()},
+                             follow_redirects=False)
+        full_id = int(posted.headers['location'].rsplit('/', 1)[1])
+        full = client.get(f'/api/v1/answers/{full_id}').json()
+        full_page = client.get(f'/ask/{full_id}').text
+        wrong = client.post('/api/v1/ask', json={'question': '订阅渠道优势', 'depth': 'quick'})
+    # 快答：一次写回答，没有分批摘录；交给模型的资料在一次请求的上限以内；档位是选的那一档。
+    assert fast_purposes == ['display', 'fast']
+    assert [(kind, effort) for kind, effort, _size in fast_calls] == [('write', 'high')]
+    assert fast_calls[0][2] <= ask_module.SINGLE_CALL_CHARS + 2000
+    assert saved['status'] == 'done' and saved['stats']['batches'] == 1 and 'read_all' not in saved['stats']
+    assert 0 < len(saved['citations']) <= 40
+    assert saved['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high', 'depth': 'fast'}
+    assert fast['llm']['label'] == saved['llm']['label'] == 'DeepSeek · 高 · 快答'
+    assert f"这是快答，只读了 {len(saved['citations'])} 段资料。" in page
+    assert 'deepseek-flash · 思考高 · 快答 · ' in page
+    # 全读再答一遍：同一个问题和范围，另起一条；资料多得多，分批读。
+    assert posted.status_code == 303 and full_id != fast['id']
+    assert fields['q'] == '订阅渠道优势' and fields['depth'] == 'full' and fields['effort'] == 'high'
+    assert full['status'] == 'done' and full['question'] == '订阅渠道优势'
+    assert full['scope']['source_ids'] == saved['scope']['source_ids'] == ['fangwei-mp']
+    assert purposes[-1] == 'deep' and full['stats']['batches'] >= 2
+    assert len(full['citations']) > len(saved['citations'])
+    assert full['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high'}
+    assert full['llm']['label'] == 'DeepSeek · 高'
+    assert {kind for kind, _effort, _size in calls[len(fast_calls):]} == {'map', 'write'}
+    meta = full_page.split('class="answer-meta">', 1)[1].split('</p>', 1)[0]
+    assert 'deepen-form' not in full_page and '快答' not in meta
+    assert wrong.status_code == 400 and 'fast' in wrong.text
+
+
+def test_fast_answer_on_one_article_reads_it_whole_or_picks_by_the_question(conn, settings, monkeypatch):
+    """只问一篇的快答：短文整篇读（和全读一样，不给「全读再答一遍」）；一次读不完的长文按问题挑段落，附章节目录。"""
+    from researchlib import retrieval
+
+    short = _article(conn, 'short', chunks=[_distinct(1, index, 10) for index in range(4)])
+    chunks = [_distinct(2, index) for index in range(40)]
+    long = _article(conn, 'long-fast', chunks=chunks)
+    assert retrieval.FAST_ARTICLE_CHARS < sum(map(len, chunks)) <= retrieval.CHAR_BUDGET_ARTICLE
+    monkeypatch.setattr(ask_module, 'llm_configured', lambda _settings: True)
+    writes = []
+
+    def fake_chat(_settings, messages, **_kwargs):
+        if messages[0]['content'] == ask_module.EXPAND_PROMPT:
+            return '{}', 'synthetic'
+        assert ask_module.MAP_PROMPT not in messages[0]['content']
+        writes.append(messages[-1]['content'])
+        return '订阅渠道优势来自分发效率[1]。', 'synthetic'
+
+    monkeypatch.setattr(ask_module, 'chat', fake_chat)
+    with TestClient(create_app(settings)) as client:
+        answers = []
+        for identity in (short, long):
+            first = client.post('/api/v1/ask', json={'question': '订阅渠道优势', 'article': identity, 'depth': 'fast'})
+            answers.append(client.get(f"/api/v1/answers/{first.json()['id']}").json())
+        pages = [client.get(f"/ask/{item['id']}").text for item in answers]
+    whole, picked = answers
+    assert whole['status'] == picked['status'] == 'done' and len(writes) == 2
+    assert len(whole['citations']) == 4 and whole['stats']['read_all'] is True
+    assert 'deepen-form' not in pages[0] and ' · 快答 · ' in pages[0]
+    assert 0 < len(picked['citations']) < 40 and 'read_all' not in picked['stats']
+    assert picked['stats']['batches'] == 1 and len(writes[1]) <= ask_module.SINGLE_CALL_CHARS + 2000
+    assert '这篇的章节' in writes[1] and '这篇的章节' not in writes[0]
+    assert 'deepen-form' in pages[1]
 
 
 def test_form_post_without_script_and_old_answers(conn, settings, model):

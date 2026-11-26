@@ -121,6 +121,8 @@ BUDGETS = {
     "llm": Budget(80, 64000, 3),
     # 资料太多时分批读（map-reduce）
     "deep": Budget(240, 180000, 2),
+    # 问库快答：只取一次请求读得完的。正文 26000 字，加三成前后文和每段的题头，不超过 ask.SINGLE_CALL_CHARS。
+    "fast": Budget(40, 26000, 2),
     # JSON 接口 level=chunk 的默认份量
     "api": Budget(20, 16000, 3),
 }
@@ -2185,7 +2187,9 @@ def retrieve(
     # 具体内容在当前范围没有词汇或语义证据时，保持无证据。
     # 概览意图已在 analyze / preset_query 中确定，不能因召回为空而丢掉问题里的内容条件。
     if purpose in CONTEXT_PURPOSES:
-        extra = budget.chars * (TREE_CONTEXT_SHARE if scope.tree_id is not None else CONTEXT_SHARE)
+        # 快答的资料要一次读完：只问一个目录时前后文也按全库的比例给，不多占。
+        wide = scope.tree_id is not None and purpose != "fast"
+        extra = budget.chars * (TREE_CONTEXT_SHARE if wide else CONTEXT_SHARE)
         attach_context(conn, picked, int(extra), span=2 if scope.tree_id is not None else 1)
     found = Retrieval(picked, query.companies, query.authors, effective, query.highlight_terms(), query, len(rows))
     if scope.tree_id is not None:
@@ -2195,13 +2199,15 @@ def retrieve(
 
 
 # 交给模型的用途才补前后文；检索页和「相关原文」列表只给命中的那一块。
-CONTEXT_PURPOSES = frozenset({"llm", "deep"})
+CONTEXT_PURPOSES = frozenset({"llm", "deep", "fast"})
 # 全库提问时，前后文最多再占预算的这么多；只问一篇或一个目录时多给。
 CONTEXT_SHARE = 0.3
 TREE_CONTEXT_SHARE = 0.6
 TREE_PER_ARTICLE = 12
 # 只问一篇：全文在这个字数以内就整篇给，超过就按问题定位。
 CHAR_BUDGET_ARTICLE = 60000
+# 快答只问一篇：这个字数以内整篇给（加上每块的题头仍然一次读得完），超过就按问题定位、连前后文一共这么多字。
+FAST_ARTICLE_CHARS = 30000
 # 只问一篇时页面上「相关原文」最多列这么多块。交给模型的不按块数截，只按字数。
 DISPLAY_ARTICLE_CHUNKS = 40
 # 只问一篇又没有具体问题（「概括这篇」）、后台分批读时，最多读这么多字，按原文顺序。
@@ -2240,15 +2246,16 @@ def _retrieve_article(
     # 页面列表才按块数截。交给模型的以前也截在 40 块（两万多字），两万到六万字的文章后半篇模型读不到，
     # 还被当成全文、不附章节目录，问到后半篇的内容就答「没有」。
     count = None if purpose in CONTEXT_PURPOSES else DISPLAY_ARTICLE_CHUNKS
-    if total <= CHAR_BUDGET_ARTICLE:
-        picked = in_order(CHAR_BUDGET_ARTICLE, count)
+    whole_chars = FAST_ARTICLE_CHARS if purpose == "fast" else CHAR_BUDGET_ARTICLE
+    if total <= whole_chars:
+        picked = in_order(whole_chars, count)
         return result(picked, len(picked) == len(rows))
     if query.overview:
-        # 没有具体问题：后台分批读时按原文顺序读到上限，页面上先列开头。
+        # 没有具体问题：后台分批读时按原文顺序读到上限，页面上先列开头；快答只读开头一次读得完的那些，附章节目录。
         if purpose == "deep":
             picked = in_order(DEEP_ARTICLE_CHARS, None)
         else:
-            picked = in_order(CHAR_BUDGET_ARTICLE, count)
+            picked = in_order(whole_chars, count)
         return result(picked, len(picked) == len(rows))
     candidates = _candidates(conn, query, scope, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
@@ -2257,7 +2264,7 @@ def _retrieve_article(
             conn, query, scope, candidates, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
         )
     scored = score_rows(conn, query, candidates, scope=scope, semantic=semantic)
-    chars = max(budget.chars, CHAR_BUDGET_ARTICLE)
+    chars = whole_chars if purpose == "fast" else max(budget.chars, CHAR_BUDGET_ARTICLE)
     local = Budget(budget.passages, int(chars * ARTICLE_PICK_SHARE), budget.passages)
     picked = select(scored, query, local, {})
     if not picked:

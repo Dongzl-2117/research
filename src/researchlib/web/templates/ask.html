@@ -96,6 +96,16 @@
         <section class="answer-sources" aria-label="相关原文"><h3>相关原文 <span class="num">{{ result.citations | length }}</span></h3><ol class="citations plain">{% for item in result.citations %}{{ passage(item, result) }}{% endfor %}</ol></section>
         {% endif %}
         <div class="answer-tail">
+        {% set fast = result.llm and result.llm.fast %}
+        {% if result.deepen and result.id and result.status == "done" and result.answer %}
+        {# 快答只读了一次读得完的那些：同一个问题、同一个范围，点一下按全读再答一遍（另算一次提问）。 #}
+        <form class="deepen-form" action="/ask" method="post">
+          <input type="hidden" name="q" value="{{ result.question }}">
+          {% for key in ("source", "saved_sources", "company", "article", "tree", "author", "from", "to") %}{% if filters[key] %}<input type="hidden" name="{{ key }}" value="{{ filters[key] }}">{% endif %}{% endfor %}
+          <input type="hidden" name="model" value="{{ result.llm.provider }}"><input type="hidden" name="effort" value="{{ result.llm.effort }}"><input type="hidden" name="depth" value="full">
+          <p>这是快答，只读了 {{ result.citations | length }} 段资料。<button type="submit">全读再答一遍</button></p>
+        </form>
+        {% endif %}
         {% if result.id %}
         <details class="answer-feedback"{% if result.feedback_error or result.missing %} open{% endif %}><summary>补充遗漏的文章</summary>
           <form id="missing" class="missing-form" action="/ask/{{ result.id }}/feedback" method="post">
@@ -105,7 +115,7 @@
           {% if result.missing %}<ul class="missing-list" aria-label="补上的文章">{% for item in result.missing %}<li><a href="/articles/{{ item.article_id }}{% if item.chunk is not none %}?chunk={{ item.chunk }}{% endif %}">{{ item.title }}</a></li>{% endfor %}</ul>{% endif %}
         </details>
         {% endif %}
-        {% if result.model or result.created %}<p class="answer-meta">{{ ([result.model, ("思考" ~ result.llm.effort_label) if result.llm and result.model else "", result.created] | select | join(" · ")) }}</p>{% endif %}
+        {% if result.model or result.created %}<p class="answer-meta">{{ ([result.model, ("思考" ~ result.llm.effort_label) if result.llm and result.model else "", "快答" if fast and result.model else "", result.created] | select | join(" · ")) }}</p>{% endif %}
         </div>
       </div>
       {# 整合中的回答靠 article-chat.js 轮询刷新；脚本没加载到（链路慢时会有）时读者至少有个能点的刷新，脚本跑起来会换掉这里。没开脚本时 head 里每 8 秒自己刷新（审核 F8）。 #}
