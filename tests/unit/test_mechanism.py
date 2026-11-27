@@ -127,10 +127,13 @@ def test_owner_holdout_does_not_overlap_tuning_sample():
     assert len(hold) == 20 and not tune & {(i["article_id"], i["ord"]) for i in hold}
 
 
-def test_retrieval_factor_is_off_until_tuned():
+def test_retrieval_factor_pushes_back_passages_that_do_not_discuss_the_business():
+    """没讲生意的往后压，主体在讲的不动；没打过分的按「讲到一些」算，不当成没讲。"""
     from researchlib import retrieval
 
-    assert set(retrieval.MECHANISM_FACTOR.values()) == {1.0}
+    factor = retrieval.MECHANISM_FACTOR
+    assert factor[0] < factor[1] <= factor[2] == 1.0
+    assert factor[None] == factor[1]
 
 def test_calibration_does_not_score_unsigned_archive(monkeypatch):
     def forbidden(*args, **kwargs):
