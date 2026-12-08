@@ -42,7 +42,7 @@ from researchlib.claims import looks_like_list, plain_cite, quote_ok, source_quo
 from researchlib.config import Settings
 from researchlib.excerpt import VIEW_WINDOW, old_reader_dropped, original_chunks, view_windows
 from researchlib.failures import clear_failure, cooling_sql
-from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth
+from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
 from researchlib.ocr import SHORT_BODY_CHARS, append_ocr, article_ocr, ocr_speaker_note
 from researchlib.textutil import drop_nul
 from researchlib.visibility import is_hidden, visible_sql
@@ -208,7 +208,7 @@ def parse_views(
     if not match:
         raise LLMError("观点返回里没有 JSON")
     try:
-        data = json.loads(match.group(0))
+        data = first_json_object(match.group(0))
     except json.JSONDecodeError as exc:
         raise LLMError(f"观点 JSON 解析失败：{exc}") from exc
     if not isinstance(data, dict):
@@ -626,6 +626,7 @@ def extract_article(
                 ],
                 temperature=0.1,
                 usage=usage,
+                json_object=True,
             )
             for company_id, view in parse_views(text, names, known, strict=retried is None).items():
                 parsed[company_id].append(view)

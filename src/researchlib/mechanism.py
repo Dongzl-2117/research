@@ -36,7 +36,7 @@ from researchlib import llm_batch
 from researchlib.author_voice import site_visible_sql
 from researchlib.config import Settings
 from researchlib.failures import clear_failure, cooling_sql
-from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth
+from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
 from researchlib.sources import enabled_sources, load_sources
 from researchlib.visibility import visible_sql
 
@@ -173,7 +173,7 @@ def parse_scores(text: str, count: int) -> list[int]:
     if not match:
         raise LLMError("打分的回答里没有 JSON")
     try:
-        data = json.loads(match.group(0))
+        data = first_json_object(match.group(0))
     except json.JSONDecodeError as exc:
         raise LLMError(f"打分的 JSON 读不出来：{exc}") from exc
     items = data.get("scores") if isinstance(data, dict) else None
@@ -209,7 +209,7 @@ def score_chunks(
     for batch in batches(chunks):
         messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": render(title, batch)}]
         for attempt in range(2):
-            text, model = chat(settings, messages, temperature=0.0, usage=usage)
+            text, model = chat(settings, messages, temperature=0.0, usage=usage, json_object=True)
             try:
                 batch_scores = parse_scores(text, len(batch))
                 break

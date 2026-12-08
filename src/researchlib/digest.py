@@ -37,7 +37,7 @@ from researchlib.config import Settings
 from researchlib.excerpt import DIGEST_LIMIT, digest_input, original_chunks
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.followups import KIND_DIGEST, clear_followup
-from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth
+from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
 from researchlib.ocr import SHORT_BODY_CHARS, append_ocr, article_ocr, ocr_speaker_note
 from researchlib.sources import enabled_sources, load_sources
 from researchlib.textutil import drop_nul
@@ -69,7 +69,7 @@ def parse_digest(text: str) -> dict:
     if not match:
         raise LLMError("摘要返回里没有 JSON")
     try:
-        data = json.loads(match.group(0))
+        data = first_json_object(match.group(0))
     except json.JSONDecodeError as exc:
         raise LLMError(f"摘要 JSON 解析失败：{exc}") from exc
     if not isinstance(data, dict):
@@ -196,6 +196,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
         ],
         temperature=0.1,
         usage=usage,
+        json_object=True,
     )
     data = parse_digest(text)
     conn.execute(
