@@ -192,6 +192,8 @@ ingress:
 
 ### 隧道常驻（12-08 起）
 
+正式环境现在由 Zhilin 12-08 23:31 在 Mac mini 上装的 `~/Library/LaunchAgents/com.zhilin.investment-cf-tunnel.plist` 管（`KeepAlive`、`RunAtLoad`，命令和下面手动那条一样，日志 `~/Library/Logs/investment-cf-tunnel.log`），它不在仓库里。下面仓库这份（#426）在正式环境用 `INSTALL_TUNNEL=0` 关着（记在 `data/launchd.env`，自动上线重装时照这个设置）：两份管同一条隧道，手动停那份时这份会在一分钟内接手，容易搞混。换机器、或者那份删了，`INSTALL_TUNNEL=1 scripts/install-launchd.sh` 重装一次就用上仓库这份。
+
 以前 `cloudflared` 是在终端里手动起的（`cloudflared tunnel --protocol http2 --no-autoupdate run --token-file ~/.cloudflared/investment.token`），launchd 里只有一个退出码 1 的 `sh.brew.cloudflared`。进程一没（关了终端、重启、崩溃），网站就 1033，要有人上 Mac mini 再起。
 
 现在 `scripts/install-launchd.sh` 多装一个 `com.zldong.research.tunnel`（`KeepAlive`），跑 `scripts/tunnel.sh`，命令和上面手动那条一样：
