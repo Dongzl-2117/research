@@ -457,6 +457,20 @@ def _bumped_max_tokens(current: int) -> int:
     return min(max(current * 2, current + 8192), EMPTY_CONTENT_MAX_TOKENS)
 
 
+
+def first_json_object(text: str):
+    """正文里第一个完整的 JSON 值，从第一个「{」读起，后面多出来的字不管。
+
+    以前按「第一个 { 到最后一个 }」整段解析，模型在对象后面再写一段带花括号的话就报 Extra data。
+    读不出来照样抛 json.JSONDecodeError；没有「{」抛 ValueError。
+    """
+    start = (text or "").find("{")
+    if start < 0:
+        raise ValueError("没有 JSON")
+    value, _end = json.JSONDecoder().raw_decode(text, start)
+    return value
+
+
 def chat(
     settings: Settings,
     messages: list[dict],
@@ -467,6 +481,7 @@ def chat(
     usage: dict | None = None,
     on_text: Callable[[str], None] | None = None,
     slot: threading.BoundedSemaphore | None = None,
+    json_object: bool = False,
 ) -> tuple[str, str]:
     """返回 (回答文本, 实际模型名)。
 
@@ -479,6 +494,9 @@ def chat(
     ``on_text``：流式时，正文每多一截就把到目前为止的正文交给它（问库边写边显示）；重发前先交一次空串。
     返回值照旧以读完的为准。
     ``slot``：调用方自己管并发时传进来的信号量（问库分批读资料），不占摘要、观点、识图共用的那份上限。
+    ``json_object``：要模型只交回一个 JSON 对象（摘要、判断、论点、段落打分）。DeepSeek 的请求带上
+    ``response_format: json_object``，和译制一样，交回来的一定解析得了；不带时正文里的英文双引号常不转义，
+    摘要每晚约一成因此「JSON 解析失败」（12-08 量的）。提示词里要有「JSON」字样。Grok 那边不带，照旧。
     """
     provider = _provider(settings)
     label = provider_label(provider)
@@ -492,6 +510,8 @@ def chat(
     else:
         # 思考模式下 temperature 不起作用，DeepSeek 的请求里不带。
         payload = {**deepseek_params(max_tokens=max_tokens, effort=effort), "messages": messages}
+        if json_object:
+            payload["response_format"] = {"type": "json_object"}
     if exact_max_tokens is not None:
         payload["max_tokens"] = int(exact_max_tokens)
     streaming = on_text is not None or str(payload.get("model", "")).startswith("deepseek")

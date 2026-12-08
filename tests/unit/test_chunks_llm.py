@@ -74,6 +74,14 @@ def test_parse_digest_takes_json_inside_prose():
         parse_digest("没有 JSON")
 
 
+def test_parse_digest_ignores_text_after_the_object():
+    """对象后面又写了一段带花括号的话：取第一个完整的对象（以前整段解析，报 Extra data）。"""
+    reply = '{"summary": "看好", "points": [], "tags": []}\n{"note": "补充"}'
+    assert parse_digest(reply)["summary"] == "看好"
+    with pytest.raises(LLMError, match="JSON 解析失败"):
+        parse_digest('{"summary": "他说"护城河"很深", "points": []}')
+
+
 def test_cited_numbers_ignore_out_of_range():
     assert cited_numbers("结论 [2][1]，另见 [2] 和 [9]", 3) == [2, 1]
 

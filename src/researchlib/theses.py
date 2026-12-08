@@ -38,7 +38,7 @@ from researchlib.claims import (
 )
 from researchlib.config import Settings
 from researchlib.failures import clear_failure, note_failure
-from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth
+from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
 from researchlib.web.present import format_date
 
 PROMPT_VERSION = 3
@@ -518,7 +518,7 @@ def parse_theses(text: str, views: list[dict], company: str = "") -> list[dict]:
     if not match:
         raise LLMError("论点返回里没有 JSON")
     try:
-        data = json.loads(match.group(0))
+        data = first_json_object(match.group(0))
     except json.JSONDecodeError as exc:
         raise LLMError(f"论点 JSON 解析失败：{exc}") from exc
     items = data.get("theses") if isinstance(data, dict) else None
@@ -560,6 +560,7 @@ def build(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
             {"role": "user", "content": f"公司：{company['name_zh']}\n共 {len(used)} 条观点：\n{text}"},
         ],
         temperature=0.1,
+        json_object=True,
     )
     theses = parse_theses(reply, used, company=str(company.get("name_zh") or ""))
     conn.execute(

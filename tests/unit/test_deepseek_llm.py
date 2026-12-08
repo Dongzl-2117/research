@@ -885,3 +885,19 @@ def test_deepseek_peak_hours_follow_the_price_list(utc, until):
     beijing = now.astimezone(timezone(timedelta(hours=8)))
     assert deepseek.deepseek_peak_until(beijing) == expected
 
+
+
+def test_json_object_asks_deepseek_for_json_mode(tmp_path, monkeypatch):
+    """摘要、判断、论点、打分要 JSON：DeepSeek 带 response_format，别的调用不带。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-not-real")
+    payloads = []
+
+    def fake_post(_settings, _token, payload):
+        payloads.append(dict(payload))
+        return {"choices": [{"message": {"content": "{}"}}], "model": "deepseek-flash"}
+
+    monkeypatch.setattr(llm_module, "_post", fake_post)
+    chat(_settings(tmp_path), [{"role": "user", "content": "只输出 JSON"}], json_object=True)
+    chat(_settings(tmp_path), [{"role": "user", "content": "hi"}])
+    assert payloads[0]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in payloads[1]
