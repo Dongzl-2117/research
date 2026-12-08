@@ -37,7 +37,8 @@ class Mac:
     def install(self, *args: str, **env: str) -> subprocess.CompletedProcess:
         self.calls.write_text("", encoding="utf-8")
         full = {**os.environ, "PATH": self.path, "HOME": str(self.home), "CALLS": str(self.calls), **env}
-        for name in ("BACKUP_DIR", "INSTALL_DEPLOY", "INSTALL_NIGHTLY", "INSTALL_CRAWL", "NIGHTLY_OCR", "DEPLOY_SELF"):
+        for name in ("BACKUP_DIR", "INSTALL_DEPLOY", "INSTALL_NIGHTLY", "INSTALL_CRAWL", "NIGHTLY_OCR", "DEPLOY_SELF",
+                     "INSTALL_TUNNEL", "TUNNEL_TOKEN_FILE"):
             if name not in env:
                 full.pop(name, None)
         script = self.repo / "scripts" / "install-launchd.sh"
@@ -110,3 +111,64 @@ def test_turning_nightly_and_crawl_off_uninstalls_them(tmp_path: Path):
     assert not (status / "nightly.json").exists() and not (status / "crawl-gudujinhuati.json").exists()
     assert not (status / "crawl-latepost.json").exists()
     assert (status / "backup.json").exists() and mac.agent("backup").exists()
+
+
+def test_tunnel_needs_its_token_and_is_not_restarted_when_unchanged(tmp_path: Path):
+    """隧道常驻：凭证文件在才装；设置没变又在跑时重装不碰它（网站不断）；INSTALL_TUNNEL=0 卸掉并记住。"""
+    mac = Mac(tmp_path)
+    assert mac.install(BACKUP_DIR=str(tmp_path / "backups")).returncode == 0
+    assert not mac.agent("tunnel").exists()
+
+    token = mac.home / ".cloudflared" / "investment.token"
+    token.parent.mkdir(parents=True)
+    token.write_text("x", encoding="utf-8")
+    assert mac.install().returncode == 0
+    assert "launchctl bootstrap com.zldong.research.tunnel.plist" in mac.called()
+    plist = mac.agent("tunnel").read_text(encoding="utf-8")
+    assert str(token) in plist and "scripts/tunnel.sh" in plist
+
+    # 再装一遍（比如自动上线时模板别处改了）：别的任务重装，隧道不卸不装。
+    result = mac.install(DEPLOY_SELF="1")
+    assert result.returncode == 0, result.stderr
+    assert "launchctl bootstrap com.zldong.research.nightly.plist" in mac.called()
+    assert not any(call.endswith("research.tunnel.plist") for call in mac.called())
+    assert not mac.agent("tunnel").with_name("com.zldong.research.tunnel.plist.new").exists()
+
+    assert mac.install(INSTALL_TUNNEL="0").returncode == 0
+    assert "launchctl bootout com.zldong.research.tunnel.plist" in mac.called()
+    assert not mac.agent("tunnel").exists()
+    assert mac.install().returncode == 0
+    assert not mac.agent("tunnel").exists()
+
+
+TUNNEL_FAKES = {
+    # 第一次问还有一份在跑，第二次就没了：脚本该等一轮再起。
+    "pgrep": '#!/bin/bash\nn=$(cat "$COUNT" 2>/dev/null || echo 0); echo $((n + 1)) > "$COUNT"; [ "$n" = "0" ]\n',
+    "sleep": "#!/bin/bash\n",
+    "cloudflared": '#!/bin/bash\necho "$*" > "$ARGS"\n',
+}
+
+
+def test_tunnel_waits_for_a_running_one_then_runs_with_the_token(tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in TUNNEL_FAKES.items():
+        (bin_dir / name).write_text(body, encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    token = tmp_path / "investment.token"
+    token.write_text("x", encoding="utf-8")
+    args, count = tmp_path / "args", tmp_path / "count"
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "TUNNEL_TOKEN_FILE": str(token),
+           "ARGS": str(args), "COUNT": str(count)}
+    result = subprocess.run(["bash", str(ROOT / "scripts" / "tunnel.sh")], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "等它退出再接手" in result.stderr
+    assert count.read_text(encoding="utf-8").strip() == "2"
+    assert args.read_text(encoding="utf-8").split() == [
+        "tunnel", "--protocol", "http2", "--no-autoupdate", "run", "--token-file", str(token)]
+
+    # 凭证读不到：不起 cloudflared，退出码非 0 让 launchd 过一会儿再试。
+    args.unlink()
+    env["TUNNEL_TOKEN_FILE"] = str(tmp_path / "missing")
+    result = subprocess.run(["bash", str(ROOT / "scripts" / "tunnel.sh")], env=env, capture_output=True, text=True)
+    assert result.returncode == 1 and not args.exists()

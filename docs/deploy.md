@@ -190,6 +190,20 @@ ingress:
 
 不要把源站端口暴露到公网。以后要只给自己看，在 Cloudflare Zero Trust 里给 `investment.zldong.com` 加 Access 策略。
 
+### 隧道常驻（12-08 起）
+
+以前 `cloudflared` 是在终端里手动起的（`cloudflared tunnel --protocol http2 --no-autoupdate run --token-file ~/.cloudflared/investment.token`），launchd 里只有一个退出码 1 的 `sh.brew.cloudflared`。进程一没（关了终端、重启、崩溃），网站就 1033，要有人上 Mac mini 再起。
+
+现在 `scripts/install-launchd.sh` 多装一个 `com.zldong.research.tunnel`（`KeepAlive`），跑 `scripts/tunnel.sh`，命令和上面手动那条一样：
+
+- 凭证文件在才装，默认 `~/.cloudflared/investment.token`，别的位置设 `TUNNEL_TOKEN_FILE` 重跑一次（记进 `data/launchd.env`）。隧道另有人管（比如 `sudo cloudflared service install` 装成了系统服务）时设 `INSTALL_TUNNEL=0` 重跑，装好的会卸掉。
+- 已经有一个 `cloudflared … tunnel … run` 在跑（手动起的那个）就不另起，每分钟看一眼，它退出了再接手。所以第一次装上时网站不断，手动那个哪天没了，launchd 那份接上。
+- 退出了隔 30 秒再起。代理把 DNS 弄挂时（见 AGENTS.md「停站」那条）它连不上，会一直重试，网络回来自己连上，不用再上 Mac mini 起隧道。
+- 改了 `deploy/launchd/` 的提交上线时 `deploy.sh` 照常重装定时任务；隧道的设置没变、又在跑，重装时不碰它。
+- 日志在 `~/Library/Logs/research/tunnel.err.log`，`launchctl print gui/$(id -u)/com.zldong.research.tunnel` 看在不在跑。
+
+它是登录用户的 LaunchAgent，和 Colima、其他定时任务一样，Mac mini 重启以后要有人登录（或开了自动登录）才会起来。
+
 ## 磁盘
 
 - 文章正文在 Postgres 卷 `pgdata`。

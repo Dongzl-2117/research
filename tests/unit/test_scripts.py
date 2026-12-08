@@ -60,6 +60,7 @@ def test_launchd_templates_are_valid_plists(path: Path):
         .replace("__LOGS__", "/Users/me/Library/Logs/research")
         .replace("__PATH__", "/opt/homebrew/bin:/usr/bin:/bin")
         .replace("__NIGHTLY_OCR__", "0")
+        .replace("__TUNNEL_TOKEN__", "/Users/me/.cloudflared/investment.token")
     )
     assert "__" not in re.sub(r"<!--.*?-->", "", filled, flags=re.S)
     data = plistlib.loads(filled.encode("utf-8"))
@@ -280,3 +281,35 @@ def test_crawl_and_process_share_only_this_runs_receipt(tmp_path):
     run_step "跳过" process_new latepost
     """
     subprocess.run(["bash", "-c", script, "test", str(tmp_path), str(ROOT / "scripts/status.sh")], check=True)
+
+
+def test_status_keeps_the_last_success_when_a_run_fails(tmp_path: Path):
+    """失败时记着上一次成功的时间（last_ok_at），停站多天回来 /api/v1/status 看得出从哪天起没成功。"""
+    script = r"""
+    set -euo pipefail
+    REPO="$1"; TASK=backup; STATUS_DIR="$1/status"
+    . "$2"
+    status_ok "备份完成"
+    first="$(sed -n 's/.*"at":"\([^"]*\)".*/\1/p' "$STATUS_DIR/backup.json")"
+    grep -q "\"last_ok_at\":\"${first}\"" "$STATUS_DIR/backup.json"
+    status_fail '导出失败："at": "1999-01-01T00:00:00Z"'
+    grep -q "\"ok\":false" "$STATUS_DIR/backup.json"
+    grep -q "\"last_ok_at\":\"${first}\"" "$STATUS_DIR/backup.json"
+    status_fail "又失败"
+    grep -q "\"last_ok_at\":\"${first}\"" "$STATUS_DIR/backup.json"
+    # 以前写的（没有 last_ok_at、Python 那种带空格的）成功记录：取它的 at。
+    printf '{"task": "nightly", "ok": true, "at": "2026-11-26T16:40:00Z", "message": ""}\n' > "$STATUS_DIR/nightly.json"
+    TASK=nightly
+    status_fail "夜间失败"
+    grep -q '"last_ok_at":"2026-11-26T16:40:00Z"' "$STATUS_DIR/nightly.json"
+    # 从没成功过：不写 last_ok_at。
+    TASK=deploy
+    status_fail "上线失败"
+    ! grep -q last_ok_at "$STATUS_DIR/deploy.json"
+    """
+    subprocess.run(["bash", "-c", script, "test", str(tmp_path), str(ROOT / "scripts/status.sh")], check=True)
+    from researchlib import health
+
+    entries = {entry["task"]: entry for entry in health.summary(tmp_path, "Asia/Hong_Kong")["tasks"]}
+    assert entries["nightly"]["state"] == "failed"
+    assert entries["nightly"]["last_ok_at"] == "2026-11-26T16:40:00Z"

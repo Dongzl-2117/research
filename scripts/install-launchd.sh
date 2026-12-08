@@ -4,9 +4,12 @@
 #   每晚 03:17 备份、每月 1 号 04:23 试恢复、
 #   每天 08:10 / 20:10 方伟公众号抓取、08:30 / 20:30 晚点LatePost抓取、08:40 / 20:40 方伟星球抓取、
 #   09:20 孤独进化体抓取、21:15 Stratechery 抓取（抓完入库，见 scripts/crawl-*.sh）、
-#   每 10 分钟自动上线（main 上 CI 通过的新提交拉下来重建，见 scripts/deploy.sh；装好时先跑一次）。
+#   每 10 分钟自动上线（main 上 CI 通过的新提交拉下来重建，见 scripts/deploy.sh；装好时先跑一次）、
+#   Cloudflare 隧道常驻（scripts/tunnel.sh，登录后自己起、退出了再起；隧道凭证文件在才装，
+#   默认 ~/.cloudflared/investment.token，别的位置设 TUNNEL_TOKEN_FILE）。
 #   以前装过的 AIHOT 增量导入（ingest-aihot，AIHOT 已下线，代码已删）重装时卸掉。
-#   不想要夜间补齐时设 INSTALL_NIGHTLY=0；不想要定时抓取时设 INSTALL_CRAWL=0；不想自动上线时设 INSTALL_DEPLOY=0。
+#   不想要夜间补齐时设 INSTALL_NIGHTLY=0；不想要定时抓取时设 INSTALL_CRAWL=0；不想自动上线时设 INSTALL_DEPLOY=0；
+#   隧道另有人管（比如 cloudflared service install 装成了系统服务）时设 INSTALL_TUNNEL=0。
 #   设成 0 重装时，已经装好的那几个任务一起卸掉（连状态文件），不只是不再装。
 #
 #   BACKUP_DIR=~/research-backups scripts/install-launchd.sh
@@ -36,6 +39,8 @@ installed() {
 INSTALL_NIGHTLY="${INSTALL_NIGHTLY:-${SAVED_INSTALL_NIGHTLY:-1}}"
 INSTALL_CRAWL="${INSTALL_CRAWL:-${SAVED_INSTALL_CRAWL:-1}}"
 INSTALL_DEPLOY="${INSTALL_DEPLOY:-${SAVED_INSTALL_DEPLOY:-1}}"
+INSTALL_TUNNEL="${INSTALL_TUNNEL:-${SAVED_INSTALL_TUNNEL:-1}}"
+TUNNEL_TOKEN_FILE="${TUNNEL_TOKEN_FILE:-${SAVED_TUNNEL_TOKEN_FILE:-$HOME/.cloudflared/investment.token}}"
 NIGHTLY_OCR="${NIGHTLY_OCR:-${SAVED_NIGHTLY_OCR:-$(installed nightly NIGHTLY_OCR)}}"
 NIGHTLY_OCR="${NIGHTLY_OCR:-0}"
 NAMES="backup restore-check"
@@ -48,10 +53,17 @@ fi
 if [ "$INSTALL_DEPLOY" = "1" ]; then
   NAMES="$NAMES deploy"
 fi
+if [ "$INSTALL_TUNNEL" = "1" ]; then
+  if [ -r "$TUNNEL_TOKEN_FILE" ]; then
+    NAMES="$NAMES tunnel"
+  else
+    echo "没找到隧道凭证 ${TUNNEL_TOKEN_FILE}，隧道常驻这次不装（凭证在别处时设 TUNNEL_TOKEN_FILE）" >&2
+  fi
+fi
 DOMAIN="gui/$(id -u)"
 
 if [ "${1:-}" = "--uninstall" ]; then
-  for name in backup restore-check nightly crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery ingest-aihot deploy; do
+  for name in backup restore-check nightly crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery ingest-aihot deploy tunnel; do
     plist="$AGENTS/com.zldong.research.$name.plist"
     launchctl bootout "$DOMAIN" "$plist" 2>/dev/null || true
     rm -f "$plist"
@@ -83,9 +95,19 @@ mkdir -p "$AGENTS" "$LOGS" "$BACKUP_DIR"
 for name in $NAMES; do
   template="$REPO/deploy/launchd/com.zldong.research.$name.plist"
   plist="$AGENTS/com.zldong.research.$name.plist"
+  fresh="$plist.new"
   sed -e "s|__REPO__|$REPO|g" -e "s|__BACKUP_DIR__|$BACKUP_DIR|g" -e "s|__LOGS__|$LOGS|g" \
-    -e "s|__PATH__|$search_path|g" -e "s|__NIGHTLY_OCR__|${NIGHTLY_OCR}|g" "$template" > "$plist"
-  plutil -lint "$plist" > /dev/null
+    -e "s|__PATH__|$search_path|g" -e "s|__NIGHTLY_OCR__|${NIGHTLY_OCR}|g" \
+    -e "s|__TUNNEL_TOKEN__|$TUNNEL_TOKEN_FILE|g" "$template" > "$fresh"
+  plutil -lint "$fresh" > /dev/null
+  if [ "$name" = "tunnel" ] && [ -f "$plist" ] && cmp -s "$fresh" "$plist" \
+    && launchctl print "$DOMAIN/com.zldong.research.tunnel" > /dev/null 2>&1; then
+    # 隧道的设置没变、又在跑：不卸下重装，省得网站断那几十秒。别的任务照旧重装（只是定时，不影响服务）。
+    rm -f "$fresh"
+    echo "com.zldong.research.tunnel 没变，照常跑"
+    continue
+  fi
+  mv -f "$fresh" "$plist"
   if [ "$name" = "deploy" ] && [ "${DEPLOY_SELF:-0}" = "1" ]; then
     # 自动上线时重装：这个任务正在跑，卸下来会把自己停掉。新设置写好了，下次登录或手动重装时生效。
     echo "com.zldong.research.deploy 正在跑，新设置下次装载时生效"
@@ -119,6 +141,9 @@ drop() {
 if [ "$INSTALL_DEPLOY" != "1" ]; then
   drop deploy "不自动上线了" deploy.json .deploy-last .deploy-seen
 fi
+if [ "$INSTALL_TUNNEL" != "1" ]; then
+  drop tunnel "隧道另有人管"
+fi
 if [ "$INSTALL_NIGHTLY" != "1" ]; then
   drop nightly "不要夜间补齐了" nightly.json fetch-images.json
 fi
@@ -133,6 +158,8 @@ mkdir -p "$(dirname "$SETTINGS")"
   printf 'SAVED_INSTALL_NIGHTLY=%q\n' "$INSTALL_NIGHTLY"
   printf 'SAVED_INSTALL_CRAWL=%q\n' "$INSTALL_CRAWL"
   printf 'SAVED_INSTALL_DEPLOY=%q\n' "$INSTALL_DEPLOY"
+  printf 'SAVED_INSTALL_TUNNEL=%q\n' "$INSTALL_TUNNEL"
+  printf 'SAVED_TUNNEL_TOKEN_FILE=%q\n' "$TUNNEL_TOKEN_FILE"
   printf 'SAVED_NIGHTLY_OCR=%q\n' "$NIGHTLY_OCR"
 } > "$SETTINGS"
 echo "日志在 ${LOGS}"
