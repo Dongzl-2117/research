@@ -204,3 +204,74 @@ def test_nightly_failure_keeps_cooling_work_in_cost_estimate(conn, settings, mon
     # 没有能开工的文章，与全部尝试失败是两种不同的夜间结果。
     assert mechanism.main([*args, "--limit", "1", "--fail-empty"]) == 0
     assert "夜间统计 写入 0 篇，失败 0 篇，跳过 0 篇" in capsys.readouterr().err
+
+
+
+def test_search_ranks_the_passage_about_the_business_first(conn, settings):
+    """同样写到检索词的两段，主体在讲生意的（2 分）排在没讲的（0 分）前面；把分数对调，顺序跟着对调。"""
+    from datetime import datetime
+
+    from researchlib import retrieval
+    from researchlib.ingest.model import ParsedDoc
+    from researchlib.ingest.store import store_documents
+    from researchlib.sources import enabled_sources
+    from researchlib.textutil import SHANGHAI
+    from researchlib.web.queries import Scope
+
+    sources = enabled_sources(load_sources(settings.sources_path))
+    source = next(item for item in sources if item.id == "fangwei-mp")
+    bodies = {
+        "store": "仓储会员店靠会员费赚钱。商品只加很薄的一层毛利，品类少、周转快，省下来的运营成本又让给了顾客。" * 4,
+        "visit": "仓储会员店今年涨了会员费。周末去了一趟新开的门店，停车场排了很长的队，结账等了二十多分钟才出来。" * 4,
+    }
+    store_documents(
+        conn,
+        source=source,
+        docs=[
+            ParsedDoc(
+                external_id=name,
+                title=f"会员店笔记 {name}",
+                published_at=datetime(2025, 3, 1, tzinfo=SHANGHAI),
+                body_md=body,
+                raw_meta={"format": "markdown"},
+                image_refs=[],
+            )
+            for name, body in bodies.items()
+        ],
+        data_dir=settings.data_dir,
+        archive_files=len(bodies),
+        images_in_archive=0,
+        errors=[],
+    )
+    conn.commit()
+    ids = {
+        row["external_id"]: row["id"]
+        for row in conn.execute("SELECT id, external_id FROM articles WHERE external_id = ANY(%s)", (list(bodies),))
+    }
+    scope = Scope(source_ids=[item.id for item in sources])
+    company_rows = retrieval.load_company_rows(conn)
+
+    def scores(marks):
+        conn.execute("DELETE FROM chunk_mechanism WHERE article_id = ANY(%s)", (list(ids.values()),))
+        for name, score in marks.items():
+            conn.execute(
+                "INSERT INTO chunk_mechanism (article_id, ord, chunk_hash, score, prompt_version)"
+                " SELECT c.article_id, c.ord, " + mechanism.chunk_hash_sql("c") + ", %s, %s"
+                " FROM article_chunks c WHERE c.article_id = %s",
+                (score, mechanism.PROMPT_VERSION, ids[name]),
+            )
+        conn.commit()
+        query = retrieval.analyze(conn, "会员费", sources, company_rows=company_rows)
+        rows = retrieval._candidates(conn, query, scope, limit=50, enough=50)
+        scored = retrieval.score_rows(conn, query, rows, scope=scope, company_rows=company_rows, semantic={})
+        best: dict[int, float] = {}
+        for passage in scored:
+            best[passage.article_id] = max(best.get(passage.article_id, 0.0), passage.score)
+        return best[ids["store"]], best[ids["visit"]]
+
+    plain_store, plain_visit = scores({})
+    assert 0.8 < plain_store / plain_visit < 1.25  # 不看讲没讲生意时两段分数相近
+    store, visit = scores({"store": 2, "visit": 0})
+    assert store > visit * 1.5
+    store, visit = scores({"store": 0, "visit": 2})
+    assert visit > store * 1.5
