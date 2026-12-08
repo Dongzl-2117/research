@@ -31,17 +31,39 @@ status_json_escape() {
   printf '%s' "$s" | LC_ALL=C tr -d '\000-\037\177'
 }
 
+status_last_ok() {
+  # status_last_ok 状态文件：上一次成功的时间。上次就是成功的取它的 at，上次失败的取它记着的 last_ok_at。
+  local line
+  [ -f "$1" ] || return 0
+  line="$(head -c 4096 "$1" 2>/dev/null | tr -d '\n' || true)"
+  if printf '%s' "$line" | grep -q '"ok": *true'; then
+    printf '%s' "$line" | sed -n 's/.*"at": *"\([0-9TZ:-]*\)".*/\1/p'
+  else
+    printf '%s' "$line" | sed -n 's/.*"last_ok_at": *"\([0-9TZ:-]*\)".*/\1/p'
+  fi
+}
+
 status_write() {
   # status_write true|false 消息。写完留一个标记，子 shell 里写的父进程也认得（$$ 在子 shell 里不变）。
-  local now tmp warning_json=""
+  # 失败时带上上一次成功的时间 last_ok_at（和 health.write_status 一样）：停站十几天回来，
+  # /api/v1/status 和 research-status 才看得出这个任务从哪天起没成功过，以前一失败就把它盖掉了。
+  local now tmp extra="" last_ok
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
   tmp="$STATUS_DIR/.${TASK}.json.$$"
+  if [ "$1" = "true" ]; then
+    last_ok="$now"
+  else
+    last_ok="$(status_last_ok "$STATUS_DIR/${TASK}.json")"
+  fi
+  if [ -n "$last_ok" ]; then
+    extra="$(printf ',"last_ok_at":"%s"' "$last_ok")"
+  fi
   if [ -n "${3:-}" ]; then
-    warning_json="$(printf ',"warning":"%s"' "$(status_json_escape "$3")")"
+    extra="${extra}$(printf ',"warning":"%s"' "$(status_json_escape "$3")")"
   fi
   if printf '{"task":"%s","ok":%s,"at":"%s","message":"%s"%s}\n' \
-    "$TASK" "$1" "$now" "$(status_json_escape "$2")" "$warning_json" > "$tmp"; then
+    "$TASK" "$1" "$now" "$(status_json_escape "$2")" "$extra" > "$tmp"; then
     mv -f "$tmp" "$STATUS_DIR/${TASK}.json"
   fi
   : > "$STATUS_DIR/.${TASK}.$$.done" 2>/dev/null || true
