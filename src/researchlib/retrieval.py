@@ -2509,7 +2509,13 @@ def _title_mentions(term: Term, title: str, matcher: FocusMatcher | None) -> boo
 
 
 def full_match_counts(conn, query: Query, scope: Scope) -> dict[str, int]:
-    """全部词组都命中的文章数，按来源分。用文章级全文索引，库再大也只是一次索引交集。"""
+    """全部词组都命中的文章数，按来源分。用文章级全文索引，库再大也只是一次索引交集。
+
+    有引号或排除词时分两步：先照上面那样把候选文章算成一张小表，再逐篇翻它自己的块核对。两步写死，不交给
+    规划器排：这几个条件连写在一条 WHERE 里时，一万多篇的库上它有时把文章级索引那一路放进嵌套循环的内层，
+    每个候选各查一遍（「"广告加载率" -腾讯」3 到 5 秒）；有时又拿整张块表做哈希连接，每块正文都过一遍
+    （「Apple -回购」1.7 秒）。见 docs/retrieval.md「引号和排除词的篇数」。
+    """
     params: dict = {}
     word_groups = Query(**{**query.__dict__, "terms": [t for t in query.terms if t.kind != "company"]})
     tsq = _full_match_tsquery(word_groups, params) if word_groups.terms else ""
@@ -2517,6 +2523,7 @@ def full_match_counts(conn, query: Query, scope: Scope) -> dict[str, int]:
     where, scope_params = scope_clause(scope)
     params.update(scope_params)
     conditions = [where]
+    checks: list[str] = []
     if tsq:
         conditions.append(_article_match(tsq, ocr=True))
     for index, company_id in enumerate(company_ids):
@@ -2525,31 +2532,26 @@ def full_match_counts(conn, query: Query, scope: Scope) -> dict[str, int]:
             f"EXISTS (SELECT 1 FROM article_mentions cm WHERE cm.article_id = a.id"
             f" AND cm.company_id = %(cnt_company_{index})s)"
         )
-    # 引号里的词要原样出现，和结果列表同一条（score_rows 里没有原样写着这句的段落不要）：
-    # 全文索引只认切出来的词，「"小程序://"」数到的是所有提到小程序的帖子：线上页面写着「196 篇全部命中，
-    # 按相关度能翻到前 1 篇，其余的加来源或时间范围再搜」，列表却只收原样写着这句的段落。
-    # 先用块的全文索引筛出含这几个词的块，再逐字核对，常见词的引号检索也不用把整篇每块都过一遍。
+    # 数精确引文时，逐字命中和不含排除词必须同时落在一个仍有效的块上。
+    # 否则会拿被排除的「ROE:」和另一块只有「ROE」的释义拼成一次命中。
+    # 子查询末尾的 OFFSET 0 不让规划器把它拉平成连接：每个候选只按主键翻自己的块，翻到一块合格的就停。
+    # 块里有没有这几个词写成函数 ts_match_vq，不写 @@：写 @@ 时规划器会给每个候选各扫一遍块的全文索引
+    # （「"毛利率"」2,541 个候选各扫出 9,683 块，4.4 秒）。
+    chunk_text = "coalesce(xc.heading, '') || chr(10) || xc.body"
+    eligible = ["xc.article_id = a.id", current_chunk_sql("xc")]
+    for index, word in enumerate(query.excludes):
+        literal = _literal_sql(word, chunk_text, params, f"cnt_exclude_{index}")
+        eligible.append(f"NOT ({literal})")
+    passage_sql = "SELECT 1 FROM article_chunks xc WHERE " + " AND ".join(eligible)
     for index, phrase in enumerate(_phrases(query)):
         words = _form_tsquery_sql([phrase], params, f"cnt_quote_words_{index}")
-        literal = _literal_sql(phrase, "coalesce(pc.heading, '') || chr(10) || pc.body", params, f"cnt_quote_{index}")
-        conditions.append(
-            f"EXISTS (SELECT 1 FROM article_chunks pc WHERE pc.article_id = a.id"
-            f" AND pc.search_tsv @@ {words} AND {literal})"
-        )
-    # 排除词也和结果列表同一条（score_rows 里写着排除词的段落不要）：每个词组都要在一块不含排除词的块里命中，
-    # 或者写在标题里。以前不看排除词，线上「小程序 -广告」写着 569 篇全部命中，列表只有 504 篇，
-    # 另外 65 篇写到小程序的每一块都写着广告，加来源、时间范围也翻不到。
-    # 只点了公司（「腾讯 -游戏」）也一样：公司按别名算命中，每家公司要在一块不含排除词的块里写到，或者写在标题里。
+        literal = _literal_sql(phrase, chunk_text, params, f"cnt_quote_{index}")
+        checks.append(f"EXISTS ({passage_sql} AND ts_match_vq(xc.search_tsv, {words}) AND {literal} OFFSET 0)")
     if query.excludes and query.terms:
-        chunk_text = "coalesce(xc.heading, '') || chr(10) || xc.body"
-        clean = " AND ".join(
-            f"NOT ({_literal_sql(word, chunk_text, params, f'cnt_exclude_{index}')})"
-            for index, word in enumerate(query.excludes)
-        )
         by_group: dict[int, list[str]] = defaultdict(list)
         company_groups: set[int] = set()
         for term in query.terms:
-            if term.group >= 0:
+            if term.group >= 0 and term.kind != "phrase":
                 by_group[term.group].extend(form for form in term.forms if form)
                 if term.kind == "company":
                     company_groups.add(term.group)
@@ -2565,21 +2567,23 @@ def full_match_counts(conn, query: Query, scope: Scope) -> dict[str, int]:
                 )
                 words_match = f"({written})"
             else:
-                words_match = f"xc.search_tsv @@ {_form_tsquery_sql(forms, params, f'cnt_clean_{group}')}"
+                words_match = f"ts_match_vq(xc.search_tsv, {_form_tsquery_sql(forms, params, f'cnt_clean_{group}')})"
             titled = " OR ".join(
                 _literal_sql(form, "coalesce(a.title, '')", params, f"cnt_title_{group}_{index}")
                 for index, form in enumerate(forms)
             )
-            conditions.append(
-                f"({titled} OR EXISTS (SELECT 1 FROM article_chunks xc WHERE xc.article_id = a.id"
-                f" AND {words_match} AND {clean}))"
-            )
+            checks.append(f"EXISTS ({passage_sql} AND (({titled}) OR {words_match}) OFFSET 0)")
     if not tsq and not company_ids:
         return {}
-    rows = conn.execute(
-        f"SELECT a.source_id, count(*) AS n FROM articles a WHERE {' AND '.join(conditions)} GROUP BY a.source_id",
-        params,
-    ).fetchall()
+    found = f"FROM articles a WHERE {' AND '.join(conditions)}"
+    if checks:
+        sql = (
+            f"WITH found AS MATERIALIZED (SELECT a.id, a.source_id, a.title, a.content_hash {found})"
+            f" SELECT a.source_id, count(*) AS n FROM found a WHERE {' AND '.join(checks)} GROUP BY a.source_id"
+        )
+    else:
+        sql = f"SELECT a.source_id, count(*) AS n {found} GROUP BY a.source_id"
+    rows = conn.execute(sql, params).fetchall()
     return {row["source_id"]: int(row["n"]) for row in rows}
 
 

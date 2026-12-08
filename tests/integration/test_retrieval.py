@@ -401,6 +401,67 @@ def test_quoted_phrase_is_counted_the_way_it_is_listed(conn, settings):
 
 
 
+def test_exact_search_counts_only_articles_with_a_qualifying_passage(conn, settings):
+    padding = "这段记录供核对当期披露的口径。" * 40
+    forecast = "预测毛利率将达到 12%。ROE: 8%。" + padding + "\n\n" + "ROE 和毛利率的定义参见第 12 条。" + padding
+    _store(conn, settings, [
+        ("confirmed", "年报记录", 1, "毛利率达到 12%，ROE: 8%，订单从上季度开始回升。"),
+        ("forecast", "预算说明：毛利率 12%", 2, forecast),
+        ("only-title", "毛利率", 3, "这篇的所有数据都是预测值。"),
+    ])
+    with TestClient(create_app(settings)) as client:
+        for question, ids in [
+            ('"12%"', [1, 2]),
+            ('"12%" -预测', [1]),
+            ('"ROE:" -预测', [1]),
+            ('毛利率 -预测', [1, 2]),
+        ]:
+            result = client.get("/api/v1/search", params={"q": question}).json()
+            assert sorted(item["id"] for item in result["items"]) == ids
+            assert result["total"] == result["listed"] == len(ids), question
+            page = client.get("/search", params={"q": question, "view": "article"}).text
+            assert f"{len(ids)} 篇全部命中" in page
+
+
+def test_counting_with_quotes_or_excludes_checks_each_candidate_by_its_own_chunks(conn, settings):
+    """有引号或排除词时篇数分两步数：候选文章先算成一张小表，再逐篇按主键翻它自己的块。
+
+    这几个条件连写在一条 WHERE 里交给规划器排，一万多篇的库上有的词要 3 到 5 秒
+    （docs/retrieval.md「引号和排除词的篇数」）。这里守着写法；没有引号、排除词的检索还是原来那一条。
+    """
+    from researchlib import retrieval
+    from researchlib.sources import enabled_sources, load_sources
+    from researchlib.web.queries import Scope
+
+    _store(conn, settings, [("report", "年报记录", 1, "毛利率达到 12%，订单从上季度开始回升。")])
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    company_rows = retrieval.load_company_rows(conn)
+
+    class Recorder:
+        sql = ""
+
+        def execute(self, sql, params=None):
+            self.sql = sql
+            return conn.execute(sql, params)
+
+    def counted(question):
+        query = retrieval.analyze(conn, question, sources, company_rows=company_rows)
+        recorder = Recorder()
+        counts = retrieval.full_match_counts(recorder, query, scope)
+        return sum(counts.values()), recorder.sql
+
+    total, sql = counted("毛利率")
+    assert total == 1 and "MATERIALIZED" not in sql and "OFFSET 0" not in sql
+    for question in ('"毛利率"', "毛利率 -预测", '"12%" -预测'):
+        total, sql = counted(question)
+        assert total == 1, question
+        assert "WITH found AS MATERIALIZED" in sql, question
+        checks = sql.count("FROM article_chunks xc")
+        assert checks >= 1 and sql.count("OFFSET 0") == checks, question
+        assert "xc.search_tsv @@" not in sql, question
+
+
 def test_excluded_word_is_counted_the_way_it_is_listed(conn, settings):
     """排除词篇数和列表同一条：写到小程序的每一块都写着广告的那篇不数，有一块干净的照数。
     以前篇数不看排除词：页面写「3 篇全部命中，按相关度能翻到前 2 篇，其余的加来源或时间范围再搜」。"""
