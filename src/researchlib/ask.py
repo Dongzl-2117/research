@@ -7,6 +7,7 @@
    （每条一句话，各自按意思找一遍），用扩充后的词和要点重新检索，这次取得更多更全。
 3. 资料一次读得完就一次作答；读不完就分批摘录要点（每条带原始编号，各批同时读），最后汇总成回答。
    读到第几批、写出来的半截回答随时写进 llm_answers（stats.progress、answer），页面轮询时先显示。
+   提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批。
 4. 写回 answer、citations、status=done。出错时 status=error、清掉半截回答，页面可以重新整合。
 
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
@@ -699,7 +700,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             originals = [t.text for t in analyze(conn, question, sources).terms if t.kind == "word"]
             expansions = expand_terms(settings, question, originals)
         expanded = time.monotonic()
-        found = retrieve(conn, question, scope, sources, purpose="deep", preset=preset, expansions=expansions)
+        # 快答只取一次读得完的最相关的段落（retrieval.BUDGETS["fast"]），不分批读。
+        purpose = "fast" if choice.fast else "deep"
+        found = retrieve(conn, question, scope, sources, purpose=purpose, preset=preset, expansions=expansions)
         chronological = bool(found.query and (found.query.overview or found.query.timeline))
         passages = _passages(found, sources, settings, chronological=chronological)
         retrieved = time.monotonic()
@@ -751,6 +754,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "expansions": expansions,
             "llm": choice.as_json(),
         }
+        if choice.fast and scope.article_id is not None and found.whole:
+            # 快答只问一篇、整篇都读了：和全读读到的一样，页面上不再给「全读再答一遍」。
+            stats["read_all"] = True
         # 页面提交时带的编号留着：写完以后再收到同一个编号的重发，照样认出是这一条。
         if (row["stats"] or {}).get("request_id"):
             stats["request_id"] = row["stats"]["request_id"]

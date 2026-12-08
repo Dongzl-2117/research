@@ -591,6 +591,54 @@ def test_ask_page_model_menu_sits_by_the_send_button():
     assert "ask-model" not in bare
 
 
+def test_ask_menu_offers_fast_answers_and_a_fast_answer_offers_the_full_read():
+    """读多少（全读、快答）是菜单里另一项，默认全读。快答的回答底下写着读了几段，给一个按同样范围全读再答的按钮；
+    整篇都读了的快答（只问一篇短文）不给。"""
+    from researchlib.ask_model import DEPTH_LABELS, DEPTH_NOTES, DEPTHS, AskModel
+    from researchlib.web.routes import TEMPLATES as routes_templates
+
+    depths = [{"id": item, "label": DEPTH_LABELS[item], "note": DEPTH_NOTES[item]} for item in DEPTHS]
+    menu = {**_menu(_DEEPSEEK), "default": {"provider": "deepseek", "effort": "max"},
+            "default_label": "DeepSeek · 最高", "depths": depths}
+    citation = {"n": 1, "title": "合成研究", "url": "/articles/7?chunk=0", "author": "方伟", "date": "2026-01-01",
+                "heading": "", "before": "", "text": "订阅渠道优势来自分发。", "after": "", "cited": True,
+                "article_id": 7, "ord": 0}
+    result = {
+        "id": 9, "question": "渠道优势", "status": "done", "error": "", "answer": "优势来自分发[1]。",
+        "citations": [citation], "checks": [], "terms": [], "irrelevant": [], "missing": [], "feedback_error": "",
+        "failed_batches": [], "batches": 1, "model": "deepseek-flash", "created": "2026-11-27",
+        "llm": AskModel("deepseek", "high", "fast"), "deepen": True,
+    }
+    context = dict(
+        title="问库", nav="ask", query="", public_host="investment.zldong.com",
+        canonical="https://investment.zldong.com/ask", sample_banner=False, sources=[], active_source="",
+        history=[], llm_ready=True, question="", authors=["方伟"], article=None, tree=None, company=None,
+        filters={"author": "方伟", "source": "", "from": "2026-01-01", "to": "", "saved_sources": '["fangwei-mp"]'},
+        ask_models=menu,
+    )
+    template = routes_templates.env.get_template("ask.html")
+    html = template.render(**context, result=result)
+    bar = html.split('<div class="chat-composer-bar">', 1)[1].split("</form>", 1)[0]
+    assert '<fieldset class="model-depths">' in bar and bar.count('name="depth"') == 2
+    assert 'name="depth" value="full" data-label="全读" checked>' in bar
+    assert 'name="depth" value="fast" data-label="快答">' in bar
+    assert "快答只读最相关的一批" in bar
+    tail = html.split('<div class="answer-tail">', 1)[1].split('class="chat-recovery"', 1)[0]
+    form = tail.split('<form class="deepen-form" action="/ask" method="post">', 1)[1].split("</form>", 1)[0]
+    assert "这是快答，只读了 1 段资料。" in form and ">全读再答一遍</button>" in form
+    for field in ('name="q" value="渠道优势"', 'name="author" value="方伟"', 'name="from" value="2026-01-01"',
+                  'name="saved_sources" value="[&#34;fangwei-mp&#34;]"', 'name="model" value="deepseek"',
+                  'name="effort" value="high"', 'name="depth" value="full"'):
+        assert field in form, field
+    assert 'name="to"' not in form and 'name="source"' not in form
+    assert "deepseek-flash · 思考高 · 快答 · 2026-11-27" in tail
+    # 整篇都读了的快答、全读的回答：不给按钮；全读的不写「快答」。
+    whole = template.render(**context, result={**result, "deepen": False})
+    assert "deepen-form" not in whole and "思考高 · 快答" in whole
+    full = template.render(**context, result={**result, "llm": AskModel("deepseek", "high"), "deepen": False})
+    assert "deepen-form" not in full and "deepseek-flash · 思考高 · 2026-11-27" in full
+
+
 def test_english_titles_and_original_text_are_marked_lang_en():
     # 审核 F11：读屏按页面的 zh-CN 用中文语音读整篇英文。英文标题、英文原文页的正文标 lang="en"。
     assert is_english("Note") and is_english("The Aggregator's Dilemma")

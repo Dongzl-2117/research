@@ -1,5 +1,6 @@
 {# 问库输入框里的「模型和思考强度」菜单。问库页和文章页问库共用；选项来自 researchlib.ask_model.menu。
-   没脚本时也能选模型（思考按那一家的默认）；有脚本时换模型会换出那一家的档位，选择记在本机浏览器里。 #}
+   没脚本时也能选模型（思考按那一家的默认）；有脚本时换模型会换出那一家的档位，选择记在本机浏览器里。
+   「读多少」是另一项：全读（默认）还是快答，和思考强度各选各的。 #}
 {% macro model_menu(menu) %}
 {% if menu and menu.providers %}
 <details class="ask-model" data-popover data-default-provider="{{ menu.default.provider }}" data-default-effort="{{ menu.default.effort }}">
@@ -25,7 +26,15 @@
       </div>
     </fieldset>
     {% endfor %}
-    <p class="model-note">默认 {{ menu.default_label }}。档位越高想得越深，回答也越慢。</p>
+    {% if menu.depths %}
+    <fieldset class="model-depths">
+      <legend>读多少</legend>
+      {% for depth in menu.depths %}
+      <label class="model-option"><input type="radio" name="depth" value="{{ depth.id }}" data-label="{{ depth.label }}"{% if depth.id == (menu.default.depth or "full") %} checked{% endif %}><span><b>{{ depth.label }}</b><small>{{ depth.note }}</small></span></label>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
+    <p class="model-note">默认 {{ menu.default_label }}{% if menu.depths %}，全读{% endif %}。档位越高想得越深，回答也越慢。{% if menu.depths %}快答只读最相关的一批，等得短，覆盖面窄一些。{% endif %}</p>
   </div>
 </details>
 {% endif %}

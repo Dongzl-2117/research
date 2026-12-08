@@ -95,6 +95,33 @@ def test_form_choice_never_fails_on_a_stale_effort(tmp_path):
     assert form_choice(settings, None, None) == AskModel("grok", "xhigh")
 
 
+def test_depth_is_a_separate_choice_and_only_fast_is_written_down(tmp_path):
+    # 读多少和思考强度各选各的：快答不降强度，默认全读。记下来的值里全读不写 depth，以前的回答读法不变。
+    settings = _settings(tmp_path, "deepseek")
+    assert default_choice(settings).depth == "full" and not default_choice(settings).fast
+    fast = parse_choice(settings, None, None, " FAST ")
+    assert fast == AskModel("deepseek", "max", "fast") and fast.fast
+    assert fast.label == "DeepSeek · 最高 · 快答"
+    assert fast.as_json() == {"provider": "deepseek", "effort": "max", "depth": "fast"}
+    assert fast.as_display()["depth"] == "fast" and fast.as_display()["label"] == "DeepSeek · 最高 · 快答"
+    full = parse_choice(settings, "deepseek", "high", "full")
+    assert full == AskModel("deepseek", "high") and full.as_json() == {"provider": "deepseek", "effort": "high"}
+    assert full.label == "DeepSeek · 高"
+    with pytest.raises(ValueError, match="full 或 fast"):
+        parse_choice(settings, None, None, "quick")
+    # 记下来的：带 depth 的认出来，重新整合沿用；不认识的值当没记。
+    saved = {"llm": {"provider": "deepseek", "effort": "low", "depth": "fast"}}
+    assert recorded_choice(settings, saved) == AskModel("deepseek", "low", "fast")
+    assert stored_choice(settings, saved).fast
+    assert recorded_choice(settings, {"llm": {"provider": "deepseek", "effort": "low", "depth": "x"}}) is None
+    # 没脚本的表单：读多少单独认，模型、档位对不上时不连累它；不认识的按全读。
+    assert form_choice(settings, "deepseek", "xhigh", "fast") == AskModel("deepseek", "max", "fast")
+    assert form_choice(settings, "other", "max", "fast") == AskModel("deepseek", "max", "fast")
+    assert form_choice(settings, "deepseek", "low", "quick") == AskModel("deepseek", "low")
+    # 换出的 Settings 不带读多少：它只管取多少资料，不进模型请求。
+    assert apply(settings, fast) == apply(settings, AskModel("deepseek", "max"))
+
+
 def test_apply_switches_provider_url_and_effort_without_touching_the_rest(tmp_path):
     settings = replace(_settings(tmp_path), llm_concurrency=5)
     chosen = apply(settings, AskModel("deepseek", "high"))
@@ -121,6 +148,8 @@ def test_menu_lists_only_providers_with_credentials_but_always_the_default(tmp_p
     assert grok_item["model"] == grok.GROK_MODEL_ID and grok_item["default_effort"] == "xhigh"
     assert [effort["id"] for effort in grok_item["efforts"]] == ["low", "medium", "high", "xhigh"]
     assert [effort["label"] for effort in grok_item["efforts"]] == ["低", "中", "高", "最高"]
+    assert [(item["id"], item["label"]) for item in menu["depths"]] == [("full", "全读"), ("fast", "快答")]
+    assert all(item["note"] for item in menu["depths"])
     usable.add("deepseek")
     assert [item["id"] for item in ask_model.menu(settings)["providers"]] == ["grok", "deepseek"]
     # 默认那家没凭证也列着：选了照常报「没有可用的凭证」，不悄悄换另一家。

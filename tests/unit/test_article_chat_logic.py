@@ -56,7 +56,10 @@ def test_reading_column_stays_680_and_chat_collapses_before_it_would_overflow():
 def test_chat_script_sends_model_and_effort_and_keeps_menu_popovers_closable():
     js = (ROOT / "src/researchlib/web/static/article-chat.js").read_text(encoding="utf-8")
     keys = js.split("for (const key of [", 1)[1].split("]", 1)[0]
-    assert "'model'" in keys and "'effort'" in keys
+    assert "'model'" in keys and "'effort'" in keys and "'depth'" in keys
+    # 读多少（全读、快答）和模型、档位一起记在本机；快答答完给「全读再答一遍」，整篇都读了的不给。
+    assert "depth: depth ? depth.value : 'full'" in js and "pickModel(saved.provider, saved.effort, saved.depth)" in js
+    assert "action(turn, '全读再答一遍', 'deepen')" in js and "data.stats.read_all" in js
     # 选过的模型和档位记在本机，问库页和阅读侧栏共用；读写都包在 try 里（无痕窗口里 localStorage 会抛错）。
     assert "research-ask-model" in js and "localStorage.setItem(modelKey" in js
     # 换一家时别家的档位关掉（disabled 的 fieldset 不随表单提交）。

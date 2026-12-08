@@ -107,3 +107,8 @@ def test_api_passes_chosen_model_and_rejects_unknown_ones(client, monkeypatch):
     assert unknown.status_code == wrong.status_code == 400
     assert "grok" in unknown.json()["detail"] and "xhigh" in wrong.json()["detail"]
     assert len(captured) == 2
+    # 读多少（depth）：fast 是快答，不传是全读；不认识的值 400。
+    client.post("/api/v1/ask", json={"question": "合成问题", "model": "deepseek", "depth": "fast"})
+    assert captured[-1] == AskModel("deepseek", "max", "fast")
+    quick = client.post("/api/v1/ask", json={"question": "合成问题", "depth": "quick"})
+    assert quick.status_code == 400 and "full 或 fast" in quick.json()["detail"] and len(captured) == 3
