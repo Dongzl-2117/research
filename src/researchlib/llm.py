@@ -462,13 +462,32 @@ def first_json_object(text: str):
     """正文里第一个完整的 JSON 值，从第一个「{」读起，后面多出来的字不管。
 
     以前按「第一个 { 到最后一个 }」整段解析，模型在对象后面再写一段带花括号的话就报 Extra data。
+    字符串里没转义的英文双引号（「他说"护城河"很深」）会把字符串提前收尾，紧跟着的字就报
+    Expecting ',' delimiter：这时把出错位置前面最近的那个引号转义了再读，最多补 QUOTE_REPAIRS 次。
+    DeepSeek 带了 response_format: json_object 也照样这样交回（12-09 夜间摘要 10 篇），只能在这边补。
     读不出来照样抛 json.JSONDecodeError；没有「{」抛 ValueError。
     """
     start = (text or "").find("{")
     if start < 0:
         raise ValueError("没有 JSON")
-    value, _end = json.JSONDecoder().raw_decode(text, start)
-    return value
+    body = text[start:]
+    decoder = json.JSONDecoder()
+    first_error: json.JSONDecodeError | None = None
+    for _attempt in range(QUOTE_REPAIRS + 1):
+        try:
+            value, _end = decoder.raw_decode(body)
+            return value
+        except json.JSONDecodeError as exc:
+            first_error = first_error or exc
+            quote = body.rfind('"', 0, exc.pos)
+            if not exc.msg.startswith("Expecting ',' delimiter") or quote <= 0 or body[quote - 1] == "\\":
+                raise first_error from None
+            body = body[:quote] + '\\"' + body[quote + 1 :]
+    raise first_error
+
+
+# 一个对象里最多补几个没转义的引号。一句话里成对的引号算两个；再多就当真坏了，照常报解析失败。
+QUOTE_REPAIRS = 40
 
 
 def chat(

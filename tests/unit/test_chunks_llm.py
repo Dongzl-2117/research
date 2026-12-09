@@ -78,8 +78,16 @@ def test_parse_digest_ignores_text_after_the_object():
     """对象后面又写了一段带花括号的话：取第一个完整的对象（以前整段解析，报 Extra data）。"""
     reply = '{"summary": "看好", "points": [], "tags": []}\n{"note": "补充"}'
     assert parse_digest(reply)["summary"] == "看好"
+
+def test_parse_digest_repairs_unescaped_quotes():
+    """字符串里的英文双引号没转义（12-09 夜间 10 篇都是这样）：补上转义再读，引号照原样留在字里。"""
+    reply = '{"summary": "他说"护城河"很深，"Mellanox"那笔收购最关键", "points": ["看"规模"效应"], "tags": []}'
+    data = parse_digest(reply)
+    assert data["summary"] == '他说"护城河"很深，"Mellanox"那笔收购最关键'
+    assert data["points"] == ['看"规模"效应']
+    # 真坏了的（括号没配上）照常报解析失败，不硬凑。
     with pytest.raises(LLMError, match="JSON 解析失败"):
-        parse_digest('{"summary": "他说"护城河"很深", "points": []}')
+        parse_digest('{"summary": "看好", "points": [1, 2}')
 
 
 def test_cited_numbers_ignore_out_of_range():
