@@ -24,6 +24,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -172,8 +173,18 @@ def _on_site(link: str) -> bool:
     return url.netloc.lower() in ("stratechery.com", "www.stratechery.com") and url.path in ("", "/")
 
 
+def _squashed(text: str) -> str:
+    """只留英文字母和数字（重音去掉）：官网 slug 和标题比，「AWS re:Invent」「aws-reinvent」都成 awsreinvent。"""
+    text = unicodedata.normalize("NFKD", html_unescape(text or ""))
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
 def resolve_by_title(unresolved: list[Item], *, get=None) -> tuple[list[Item], list[str]]:
     """按官网接口认回地址：标题（去掉实体、标点后）一样、发布时刻差不到一天的唯一一篇。
+
+    官网发出后改过标题的，slug 还是按原标题生成的：标题对不上时再拿 RSS 标题和 slug 比（12-02 那篇 RSS 里叫
+    「AWS re:Invent, Structural Security, Containing Agents」，官网标题后来改成「…, Ergo」，slug 没变；
+    以前认不出，Stratechery 抓取每晚报失败，这篇也一直没进库）。
 
     返回 (认出来的, 认不出的说明)。官网接口连不上时整批算认不出，下一晚再试。
     """
@@ -198,19 +209,18 @@ def resolve_by_title(unresolved: list[Item], *, get=None) -> tuple[list[Item], l
     resolved: list[Item] = []
     for item in candidates:
         key = title_key(item.title)
+        squashed = _squashed(item.title)
         found = []
         for post in posts:
             title = post.get("title")
             title = title.get("rendered", "") if isinstance(title, dict) else str(title or "")
             when = _published_gmt(post.get("date_gmt"))
-            # 每周汇总在官网叫「2026.46: The End of Jensen」，RSS 里只有冒号后面那半。
-            if (
-                key not in (title_key(title), title_key(_WEEKLY_PREFIX.sub("", html_unescape(title))))
-                or when is None
-                or abs(when - item.published).total_seconds() >= 86400
-            ):
-                continue
             slug = str(post.get("slug") or "").lower()
+            # 每周汇总在官网叫「2026.46: The End of Jensen」，RSS 里只有冒号后面那半。
+            same_title = key in (title_key(title), title_key(_WEEKLY_PREFIX.sub("", html_unescape(title))))
+            same_slug = len(squashed) >= 8 and _squashed(slug) == squashed
+            if not (same_title or same_slug) or when is None or abs(when - item.published).total_seconds() >= 86400:
+                continue
             local = str(post.get("date") or "")
             if re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug) and re.match(r"\d{4}-", local):
                 found.append((local[:4], slug))

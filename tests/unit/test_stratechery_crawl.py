@@ -84,6 +84,25 @@ def test_resolve_by_title_matches_title_and_time():
     assert found[0].url == "https://stratechery.com/2026/google-earnings-facebook-deja-vu-the-agent-play/"
 
 
+
+def test_resolve_by_title_falls_back_to_the_slug_when_the_site_renamed_it():
+    """官网发出后改了标题（12-02：RSS「…, Containing Agents」，官网「…, Ergo」），slug 还是原标题。"""
+    item = Item(
+        title="AWS re:Invent, Structural Security, Containing Agents",
+        url="", year="", slug="", published=datetime(2026, 12, 2, 11, tzinfo=UTC), html="<p>x</p>",
+    )
+    posts = [
+        {
+            "slug": "aws-reinvent-structural-security-containing-agents",
+            "date": "2026-12-02T06:00:00",
+            "date_gmt": "2026-12-02T11:00:00",
+            "title": {"rendered": "AWS re:Invent, Structural Security, Ergo"},
+        }
+    ]
+    found, problems = resolve_by_title([item], get=_wp(posts))
+    assert problems == []
+    assert [entry.external_id for entry in found] == ["2026/aws-reinvent-structural-security-containing-agents"]
+
 def test_resolve_by_title_reports_missing_and_far_dates():
     _, _, unresolved = parse_feed(FEED)
     far = [
