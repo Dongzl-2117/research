@@ -32,6 +32,7 @@ from datetime import date
 
 from psycopg.types.json import Jsonb
 
+from researchlib import ask_views
 from researchlib.ask_model import AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer, label_counts
@@ -242,10 +243,21 @@ def outline_note(outline: list[str], label: str) -> str:
     )
 
 
-def build_messages(question: str, passages: list[dict], note: str = "", system: str | None = None) -> list[dict]:
+def _background(text: str) -> str:
+    """资料后面接的背景（ask_views 的「已整理的判断」）。没有就是空字符串。"""
+    return f"\n\n{text}" if text else ""
+
+
+def build_messages(
+    question: str, passages: list[dict], note: str = "", system: str | None = None, background: str = ""
+) -> list[dict]:
+    """一次读完时交给模型的消息。background 接在资料后面，标明不是资料、不能当出处（见 ask_views）。"""
     return [
         {"role": "system", "content": system or SYSTEM_PROMPT},
-        {"role": "user", "content": f"问题：{question}{note}\n\n资料：\n{_material(passages)}"},
+        {
+            "role": "user",
+            "content": f"问题：{question}{note}\n\n资料：\n{_material(passages)}{_background(background)}",
+        },
     ]
 
 
@@ -288,6 +300,7 @@ def synthesize(
     note: str = "",
     system: str | None = None,
     progress: Callable[[dict], None] | None = None,
+    background: str = "",
 ) -> tuple[str, str]:
     """资料一次读得完就一次作答；读不完就分批摘录，再把摘录汇总成回答。返回 (回答, 模型名)。
 
@@ -295,6 +308,10 @@ def synthesize(
     report["failed_batches"] 记下批号。全部失败才报错。
     system 留给阅读页侧栏、实验台这类自带系统提示的；不传就用问库的系统提示（SYSTEM_PROMPT：规则加回答格式），
     分批摘录那一步只用规则（SYSTEM_RULES），不带回答格式。
+    background：资料以外的背景（问到公司时的「已整理的判断」，见 ask_views），只交给写回答的那一步：
+    一次读完时接在资料后面，算进 SINGLE_CALL_CHARS（加上它超了就不带，report["background_dropped"] 记下，
+    不会因为它改成分批读）；分批读时接在汇总那一步的资料目录后面（汇总加上它超过 SINGLE_CALL_CHARS 也不带），
+    分批摘录不带。
     progress：在调用这个函数的线程里收到进度——{"stage": "reading", "done", "total"}（读完第几批），
     {"stage": "writing"}（开始写回答），{"stage": "writing", "text"}（写到目前为止的回答）。
     report 另记 read_s（分批读资料）、write_s（写回答）和 usage（各次调用的 token 加起来，接口报了才有）。
@@ -323,7 +340,11 @@ def synthesize(
                     report["usage"] = dict(usage)
 
     if total <= SINGLE_CALL_CHARS:
-        return write(build_messages(question, passages, note, system=prompt))
+        if background and total + len(background) > SINGLE_CALL_CHARS:
+            background = ""
+            if report is not None:
+                report["background_dropped"] = True
+        return write(build_messages(question, passages, note, system=prompt, background=background))
     batches = _batches(passages, BATCH_CHARS)
     map_settings = _map_settings(settings)
     began: dict[int, float] = {}
@@ -411,16 +432,19 @@ def synthesize(
     if failed:
         numbers = "、".join(str(index) for index in failed)
         missing = f"\n\n注意：资料共分 {len(batches)} 批，第 {numbers} 批读取失败，没有摘录。在结尾说明回答可能不全。"
+    content = (
+        f"问题：{question}{note}\n\n资料太多，已经分批摘录。下面每条摘录句末的 [n] 是原始资料编号，"
+        f"作答时沿用这些编号。摘录里「」括起来的是原话，其余是概括，概括的话不要加引号。"
+        f"\n\n{joined}\n\n资料目录：\n{catalog}{missing}"
+    )
+    if background and len(content) + len(background) > SINGLE_CALL_CHARS:
+        # 汇总这一步也是一次请求，同样受请求体大小的限制：摘录和目录已经很长时不带背景。
+        background = ""
+        if report is not None:
+            report["background_dropped"] = True
     messages = [
         {"role": "system", "content": prompt},
-        {
-            "role": "user",
-            "content": (
-                f"问题：{question}{note}\n\n资料太多，已经分批摘录。下面每条摘录句末的 [n] 是原始资料编号，"
-                f"作答时沿用这些编号。摘录里「」括起来的是原话，其余是概括，概括的话不要加引号。"
-                f"\n\n{joined}\n\n资料目录：\n{catalog}{missing}"
-            ),
-        },
+        {"role": "user", "content": content + _background(background)},
     ]
     return write(messages)
 
@@ -512,6 +536,35 @@ def _detected(found: Retrieval) -> dict:
         "companies": [{"id": c["id"], "name": c["name_zh"]} for c in found.companies],
         "authors": found.authors,
     }
+
+
+def views_background(conn, settings: Settings, found: Retrieval, sources, passages: list[dict]) -> tuple[str, dict]:
+    """问到公司时交给模型的「已整理的判断」（ask_views）。返回 (文字, 统计)，统计记进 stats.views_block。
+
+    一次读得完的，只用 SINGLE_CALL_CHARS 剩下的地方，不够 VIEWS_MIN_CHARS 就不放；分批读的放在汇总那一步，
+    按 VIEWS_BLOCK_CHARS 封顶。读库出错只记日志、照常整合（这段只是背景）。ASK_VIEWS=0 整个关掉。
+    """
+    if not ask_views.enabled():
+        return "", {}
+    company_ids = ask_views.company_ids_for(found.scope, found)
+    if not company_ids:
+        return "", {}
+    chars = sum(_size(item) for item in passages)
+    room = SINGLE_CALL_CHARS - chars if chars <= SINGLE_CALL_CHARS else ask_views.VIEWS_BLOCK_CHARS
+    limit = min(ask_views.VIEWS_BLOCK_CHARS, room)
+    if limit < ask_views.VIEWS_MIN_CHARS:
+        return "", {"skipped": "no_room", "room": room}
+    try:
+        companies = ask_views.load_companies(
+            conn, company_ids, found.scope, {source.id: source for source in sources}, settings
+        )
+        conn.commit()
+    except Exception:  # noqa: BLE001 - 背景读不出来不能让整合失败
+        logger.warning("问库读已整理的判断失败，照常整合", exc_info=True)
+        conn.rollback()
+        return "", {"skipped": "error"}
+    text, info = ask_views.build_block(companies, passages, limit=limit)
+    return text, info or {"skipped": "empty"}
 
 
 def _inline() -> bool:
@@ -808,8 +861,11 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             return
         synth_report: dict = {}
         note = outline_note(found.outline, found.outline_label)
+        background, views_info = views_background(conn, settings, found, sources, passages)
         tracker = _Progress(conn, answer_id)
-        answer, model = synthesize(settings, question, passages, synth_report, note, progress=tracker)
+        answer, model = synthesize(
+            settings, question, passages, synth_report, note, progress=tracker, background=background
+        )
         if not (answer or "").strip():
             raise LLMError("模型返回了空回答")
         finished = time.monotonic()
@@ -838,6 +894,11 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             # 各类句子各几句（事实、观点、推断、没标签的），新旧提示词比的时候看。
             "labels": label_counts(answer),
         }
+        if views_info:
+            # 带了多少条已整理的判断、几条对上了资料原文、占了多少字（ask_views.build_block）。
+            if synth_report.get("background_dropped"):
+                views_info = {**views_info, "dropped": True}
+            stats["views_block"] = views_info
         if choice.fast and scope.article_id is not None and found.whole:
             # 快答只问一篇、整篇都读了：和全读读到的一样，页面上不再给「全读再答一遍」。
             stats["read_all"] = True
