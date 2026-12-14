@@ -1,6 +1,9 @@
-"""问库的回答结构（结论、支持、反对、推翻条件、要盯的指标，每句标事实、观点、推断）。"""
+"""问库的回答结构（结论、支持、反对、推翻条件、要盯的指标，每句标事实、观点、推断）和「已整理的判断」背景。"""
+
+from types import SimpleNamespace
 
 from researchlib import ask as ask_module
+from researchlib import ask_views
 from researchlib.citecheck import sentence_label
 
 
@@ -27,7 +30,27 @@ def test_the_answer_format_lists_five_sections_and_labels_citecheck_understands(
     assert "摘录里不写推断" in ask_module.MAP_PROMPT
 
 
-def test_batched_reading_uses_only_the_rules_for_excerpts(monkeypatch):
+def test_background_goes_after_the_material_in_a_single_call(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: (calls.append(messages) or "结论 [1]", "m"))
+    ask_module.synthesize(None, "问题", _items(2, 100), {}, background="已整理的判断（背景）：V1")
+    assert len(calls) == 1
+    assert calls[0][0]["content"] == ask_module.SYSTEM_PROMPT
+    user = calls[0][1]["content"]
+    assert user.index("资料：\n") < user.index("已整理的判断（背景）：V1")
+
+
+def test_background_that_does_not_fit_is_dropped_without_batching(monkeypatch):
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 500)
+    calls = []
+    monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: (calls.append(messages) or "结论 [1]", "m"))
+    report: dict = {}
+    ask_module.synthesize(None, "问题", _items(2, 100), report, background="背景" * 200)
+    assert len(calls) == 1 and "背景背景" not in calls[0][1]["content"]
+    assert report["background_dropped"] is True
+
+
+def test_batched_reading_keeps_the_format_and_background_for_the_final_step(monkeypatch):
     monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 1000)
     monkeypatch.setattr(ask_module, "BATCH_CHARS", 400)
     calls = []
@@ -40,13 +63,15 @@ def test_batched_reading_uses_only_the_rules_for_excerpts(monkeypatch):
         return "汇总 [1]", "m"
 
     monkeypatch.setattr(ask_module, "chat", chat)
-    ask_module.synthesize(None, "问题", _items(6, 250), {})
+    ask_module.synthesize(None, "问题", _items(6, 250), {}, background="已整理的判断（背景）：V1")
     maps, final = calls[:-1], calls[-1]
     assert len(maps) >= 2
     for messages in maps:
         assert messages[0]["content"].startswith(ask_module.SYSTEM_RULES)
         assert ask_module.ANSWER_FORMAT not in messages[0]["content"]
+        assert "已整理的判断" not in messages[1]["content"]
     assert final[0]["content"] == ask_module.SYSTEM_PROMPT
+    assert final[1]["content"].endswith("已整理的判断（背景）：V1")
 
 
 def test_a_custom_system_prompt_is_used_as_is(monkeypatch):
@@ -54,3 +79,63 @@ def test_a_custom_system_prompt_is_used_as_is(monkeypatch):
     monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: (calls.append(messages) or "答 [1]", "m"))
     ask_module.synthesize(None, "问题", _items(1, 50), system="只依据给出的资料作答。")
     assert calls[0][0]["content"] == "只依据给出的资料作答。"
+
+
+class _Conn:
+    def __init__(self):
+        self.commits = self.rollbacks = 0
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+def _found(company_id=3, article_id=None):
+    scope = SimpleNamespace(company_id=company_id, article_id=article_id, tree_id=None, source_ids=["a"])
+    return SimpleNamespace(scope=scope, companies=[])
+
+
+def test_views_background_uses_only_the_room_left_in_a_single_call(monkeypatch):
+    seen = {}
+
+    def load(conn, ids, scope, sources_by_id, settings):
+        seen["ids"] = ids
+        views = [
+            {"article_id": i, "chunk": 0, "judgment": "判断" * 40, "stance_label": "看好", "author": "方伟",
+             "date": f"2025-01-{i:02d}", "published_at": i}
+            for i in range(1, 9)
+        ]
+        return [{"name": "腾讯", "views": views, "theses": []}]
+
+    monkeypatch.setattr(ask_views, "load_companies", load)
+    passages = _items(2, 100)
+    room = ask_module.SINGLE_CALL_CHARS - sum(ask_module._size(item) for item in passages)
+    text, info = ask_module.views_background(_Conn(), None, _found(), [], passages)
+    assert seen["ids"] == [3]
+    assert 0 < len(text) <= min(ask_views.VIEWS_BLOCK_CHARS, room) and info["views"] == 8
+    assert info["exact"] == 2  # 第 1、2 篇的 0 号块就在资料里
+
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", sum(ask_module._size(item) for item in passages) + 100)
+    skipped = ask_module.views_background(_Conn(), None, _found(), [], passages)
+    assert skipped == ("", {"skipped": "no_room", "room": 100})
+
+
+def test_views_background_is_off_for_one_article_or_when_switched_off(monkeypatch):
+    monkeypatch.setattr(ask_views, "load_companies", lambda *a: (_ for _ in ()).throw(AssertionError("不该读库")))
+    passages = _items(1, 50)
+    assert ask_module.views_background(_Conn(), None, _found(article_id=9), [], passages) == ("", {})
+    assert ask_module.views_background(_Conn(), None, _found(company_id=None), [], passages) == ("", {})
+    monkeypatch.setenv("ASK_VIEWS", "0")
+    assert ask_module.views_background(_Conn(), None, _found(), [], passages) == ("", {})
+
+
+def test_views_background_errors_do_not_stop_the_answer(monkeypatch):
+    def broken(*_args):
+        raise RuntimeError("库连不上")
+
+    monkeypatch.setattr(ask_views, "load_companies", broken)
+    conn = _Conn()
+    assert ask_module.views_background(conn, None, _found(), [], _items(1, 50)) == ("", {"skipped": "error"})
+    assert conn.rollbacks == 1
