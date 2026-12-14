@@ -524,6 +524,16 @@ python3 ~/research-eval/tools/quality_eval/fusion.py --dir ~/research/data/quali
 - **注意**：`labels.json` 现在的 873 条都是 #364 以前的三段式旧键（问题、文章、块号），按规矩不签给现在的正文，所以第一次 report 每一格都是「没打分」，NDCG 一格都算不出来。先盲评，再看数。`new_hold` 整组题留给最终验证，默认不跑。
 - **什么结果才改权重**：盲评后两个权重之间比，片段级（检索页）和段落级（问库、接口）都看横比 NDCG：调参题至少高 0.02，留出题不比 0.50 低 0.01 以上，留出题 12 道里差出 0.03 以上的不超过 3 道，前 10 没打分的每个视图不超过 5 条。达不到就留着 0.5。权重改了，检索页、段落接口、问库一起变，改之前给 Zhilin 看过这张表。
 
+### 问库全读的重排（2026-12-14，草稿，默认关）
+
+线上没有交叉编码器，bge-reranker-v2-m3 只在离线评测里当过裁判（上面「按意思排序」：本机 ONNX，偏字面）。检索页中位 0.3 秒，给几百段打一遍要几十秒，放不进去；问库全读一次本来就要十几分钟，多几十秒换挑段更准，可以试。所以只接在 `retrieve(purpose="deep")` 里：
+
+- **在哪一步**：`score_rows` 打完分、`select` 挑 240 段之前（`rerank.for_deep`）。原分最高的 `RERANK_TOP_N`（默认 400）段送去打相关分，新分 = 最高原分 ×（（1 − `RERANK_WEIGHT`）× 原分 / 最高原分 + `RERANK_WEIGHT` × 相关分），权重默认 0.5：交叉编码器偏字面，原来的融合分（意思、信息量、机制、公司锚定）留一半。没送去打分的段落乘（1 − 权重 + 权重 × 这批相关分的中位数），原分是 0 的仍是 0。挑选（每篇封顶、去重、门槛）照旧按新分走，所以交给模型的 240 段本身会换，顺序也跟着变。只问一篇、只问一个目录里的一篇、概览类问题、快答、检索页、段落接口都不走这里。
+- **怎么开**：默认关。要同时设 `RERANK_DEEP=1` 和 `RERANK_BASE_URL`（`docker-compose.yml` 已经把 `RERANK_*` 传进 app 容器，写在 `.env` 里再重启 app）。打分服务走 Jina、Cohere 兼容的 `POST {RERANK_BASE_URL}/rerank`（`{"model", "query", "documents"}` → `{"results": [{"index", "relevance_score"}]}`，Hugging Face TEI 的 `[{"index", "score"}]` 也认），每次 32 段，一段最多 1,500 字。建议和 bge-m3 一样放在 macOS 本机走苹果芯片的 GPU，比如 llama.cpp 的 `llama-server --reranking` 加载 bge-reranker-v2-m3 的 GGUF，容器经 `host.docker.internal` 调它。服务交回 logit（不在 0～1）就过一遍 sigmoid。
+- **出错**：连不上、超时（整次 `RERANK_TIMEOUT_S`，默认 120 秒，各批共用）、状态码不对、条数或编号对不上、分数不是数，都按原来的顺序和分数往下走，日志记一行，不重试。
+- **记录**：开着时 `llm_answers.stats.rerank` 记状态（`ok`、`error`、`skipped`）、打了几段、几秒、出错的类别（不带地址和原文），`ok` 时还记前 240 段换了几段。
+- **上线前要做的**（都在 Mac mini 上）：起打分服务；拿 3 到 5 个问题各跑一次全读，看 `stats.rerank` 的秒数和换了几段；再拿 `research-eval-feedback` 和全读回答逐句核对比开关两版。交叉编码器偏字面，问「讲了什么道理」的问题可能把讲机制、没写原词的段落换出去，这条要看回答，不能只看分数。没量过之前不开。
+
 ### 问到的公司是不是这段的主角（2026-11-17）
 
 Zhilin 11-17 搜「Costco商业模式」，第 2 页有「商业模式比人强」（文章 90）的开头：讲小米和茅台，Costco 只出现在一句类比里。原因有两条：

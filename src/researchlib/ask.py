@@ -754,6 +754,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "expansions": expansions,
             "llm": choice.as_json(),
         }
+        if found.rerank:
+            # 问库全读的交叉编码器重排（默认关着）：开着时记状态、打了几段、几秒、前 240 段换了几段。
+            stats["rerank"] = found.rerank
         if choice.fast and scope.article_id is not None and found.whole:
             # 快答只问一篇、整篇都读了：和全读读到的一样，页面上不再给「全读再答一遍」。
             stats["read_all"] = True

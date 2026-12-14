@@ -26,7 +26,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from researchlib import embeddings
+from researchlib import embeddings, rerank
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
@@ -229,6 +229,8 @@ class Retrieval:
     outline_label: str = ""
     # 只问一篇时：这篇一共多少字、交给模型的是不是全文。
     whole: bool = True
+    # 问库全读的交叉编码器重排（rerank.for_deep）：开着时记状态、打了几段、几秒；没开是空的。
+    rerank: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -2183,6 +2185,10 @@ def retrieve(
             conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
         )
     scored = score_rows(conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic)
+    reranked = None
+    if purpose == "deep" and not query.overview:
+        # 只有问库全读等得起交叉编码器（几百段要几十秒）。默认关着，见 rerank.py、docs/retrieval.md「问库全读的重排」。
+        scored, reranked = rerank.for_deep(query.raw, scored, keep=budget.passages)
     picked = select(scored, query, budget, sources_by_id)
     # 具体内容在当前范围没有词汇或语义证据时，保持无证据。
     # 概览意图已在 analyze / preset_query 中确定，不能因召回为空而丢掉问题里的内容条件。
@@ -2192,6 +2198,8 @@ def retrieve(
         extra = budget.chars * (TREE_CONTEXT_SHARE if wide else CONTEXT_SHARE)
         attach_context(conn, picked, int(extra), span=2 if scope.tree_id is not None else 1)
     found = Retrieval(picked, query.companies, query.authors, effective, query.highlight_terms(), query, len(rows))
+    if reranked is not None and reranked.status != "off":
+        found.rerank = reranked.as_json()
     if scope.tree_id is not None:
         found.outline = tree_titles(conn, effective)
         found.outline_label = "这个目录下的文章"

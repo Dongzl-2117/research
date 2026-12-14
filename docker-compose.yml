@@ -96,6 +96,16 @@ services:
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      # 问库全读（deep）的交叉编码器重排，默认关着：RERANK_DEEP=1 且 RERANK_BASE_URL 指向本机的打分服务才开
+      # （Jina、Cohere 兼容的 /rerank，比如 llama-server --reranking 跑 bge-reranker-v2-m3）。检索页、接口、快答不走。
+      # 见 docs/retrieval.md「问库全读的重排」。
+      RERANK_DEEP: ${RERANK_DEEP:-}
+      RERANK_BASE_URL: ${RERANK_BASE_URL:-}
+      RERANK_MODEL: ${RERANK_MODEL:-bge-reranker-v2-m3}
+      RERANK_API_KEY: ${RERANK_API_KEY:-}
+      RERANK_TOP_N: ${RERANK_TOP_N:-}
+      RERANK_WEIGHT: ${RERANK_WEIGHT:-}
+      RERANK_TIMEOUT_S: ${RERANK_TIMEOUT_S:-}
     extra_hosts:
       # 容器里用 host.docker.internal 访问 macOS 本机的 Ollama。Docker Desktop 本来就有，这行让 Linux 上也一样。
       - "host.docker.internal:host-gateway"
