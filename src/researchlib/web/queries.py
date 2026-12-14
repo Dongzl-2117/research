@@ -1066,6 +1066,34 @@ def recent_viewed_companies(conn, source_ids: list[str], limit: int = 8) -> list
     ).fetchall()
 
 
+def recent_deep_counts(conn, source_ids: list[str], days: int) -> dict[int, dict]:
+    """关注页：近 days 天里每家公司被深入谈到（不算一带而过）的篇数和最近一篇的时刻。重复转载的只算一篇。"""
+    if not source_ids or days <= 0:
+        return {}
+    rows = conn.execute(
+        f"""
+        SELECT m.company_id, count(*)::int AS deep, max(a.published_at) AS last_at
+        FROM article_mentions m
+        JOIN articles a ON a.id = m.article_id AND {visible_sql("a")} AND {site_visible_sql("a")}
+        WHERE a.source_id = ANY(%s) AND m.depth <> 'passing' AND a.duplicate_of IS NULL
+          AND a.published_at >= now() - make_interval(days => %s)
+        GROUP BY m.company_id
+        """,
+        (source_ids, int(days)),
+    ).fetchall()
+    return {row["company_id"]: {"deep": row["deep"], "last_at": row["last_at"]} for row in rows}
+
+
+def companies_by_id(conn, company_ids: list[int]) -> dict[int, dict]:
+    if not company_ids:
+        return {}
+    rows = conn.execute(
+        "SELECT id, ticker, name_zh FROM companies WHERE id = ANY(%s)",
+        (sorted(set(company_ids)),),
+    ).fetchall()
+    return {row["id"]: row for row in rows}
+
+
 def companies_by_name(conn, names: list[str]) -> dict[str, dict]:
     if not names:
         return {}

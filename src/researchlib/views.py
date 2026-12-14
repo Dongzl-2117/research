@@ -904,6 +904,130 @@ def list_marks(conn, source_ids: list[str]) -> list[dict]:
     ).fetchall()
 
 
+def stance_history(conn, author_of: dict[str, str], days: int, settings: Settings) -> list[dict]:
+    """关注页算态度转向用：近 days 天里对某家公司表过看好或看淡的作者，他对这家公司全部带日期的看好、看淡判断。
+
+    author_of 是来源 id 到作者，几个来源同一位作者的（方伟公众号、方伟星球）合在一起比。和公司页时间线同一套
+    可见规则。只取算先后要的几列，不取判断全文；时刻按公司页的办法换算（星球零点的帖用 create_time 的钟点）。
+    返回的行交给 ``stance_shift.stance_changes``。
+    """
+    if not author_of or days <= 0:
+        return []
+    sources = list(author_of)
+    rows = conn.execute(
+        f"""
+        WITH who AS (
+          SELECT * FROM unnest(%(sources)s::text[], %(authors)s::text[]) AS who(source_id, author)
+        ), directional AS MATERIALIZED (
+          SELECT v.company_id, who.author, v.article_id, v.stance, a.published_at,
+                 a.raw_meta->>'create_time' AS clock_hint, a.raw_meta->>'date_source' AS date_source,
+                 a.raw_meta->>'time_known' AS time_known
+          FROM company_views v
+          JOIN articles a ON a.id = v.article_id
+          JOIN who ON who.source_id = a.source_id
+          WHERE {REAL_VIEW_SQL} AND v.stance IN ('positive', 'negative')
+            AND a.published_at IS NOT NULL AND a.duplicate_of IS NULL AND {_SHOWN}
+        ), recent AS (
+          -- 多放一天：库里存的零点和换算后的钟点可能差到同一天之内，准的窗口在 Python 里卡。
+          SELECT DISTINCT company_id, author FROM directional
+          WHERE published_at >= now() - make_interval(days => %(days)s + 1)
+        )
+        SELECT d.* FROM directional d JOIN recent r USING (company_id, author)
+        ORDER BY d.company_id, d.author, d.published_at, d.article_id
+        """,
+        {"sources": sources, "authors": [author_of[key] for key in sources], "days": int(days)},
+    ).fetchall()
+    found = []
+    for row in rows:
+        moment, time_known = resolve_feed_instant(
+            row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
+            time_known=row["time_known"], zone=settings.display_timezone,
+        )
+        found.append(
+            {
+                "company_id": row["company_id"],
+                "author": row["author"],
+                "article_id": row["article_id"],
+                "stance": row["stance"],
+                "published_at": moment,
+                "time_known": time_known,
+                "date": format_date(moment, settings.display_timezone),
+            }
+        )
+    return found
+
+
+_VIEW_CARD_SQL = f"""
+    SELECT v.company_id, v.article_id, v.judgment, v.stance, v.falsifiers, v.quote, v.chunk_ord,
+           c.body AS chunk_body, a.title, a.published_at, a.source_id,
+           a.raw_meta->>'create_time' AS clock_hint, a.raw_meta->>'date_source' AS date_source,
+           a.raw_meta->>'time_known' AS time_known
+    FROM company_views v
+    JOIN articles a ON a.id = v.article_id
+    LEFT JOIN article_chunks c ON c.article_id = v.article_id AND c.ord = v.chunk_ord AND c.lang IN ('', 'ocr')
+    WHERE {REAL_VIEW_SQL} AND a.source_id = ANY(%(sources)s) AND a.duplicate_of IS NULL AND {_SHOWN}
+"""
+
+
+def _view_card(row: dict, sources_by_id: dict, settings: Settings) -> dict:
+    source = sources_by_id.get(row["source_id"])
+    moment, _known = resolve_feed_instant(
+        row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
+        time_known=row["time_known"], zone=settings.display_timezone,
+    )
+    stance = row["stance"] or ""
+    return {
+        "company_id": row["company_id"],
+        "article_id": row["article_id"],
+        "title": row["title"] or "",
+        "author": source.author if source else row["source_id"],
+        "date": format_date(moment, settings.display_timezone),
+        "published_at": moment,
+        "judgment": row["judgment"],
+        "stance": stance,
+        "stance_label": STANCE_LABELS.get(stance, ""),
+        "falsifiers": list(row["falsifiers"] or []),
+        # 原句对不上连着的那一块就只链到文章，不跳段落（和首页「最近观点」一样）。
+        "chunk": _verified_chunk(row),
+    }
+
+
+def recent_views(conn, sources_by_id: dict, days: int, settings: Settings) -> list[dict]:
+    """关注页：近 days 天里整理出的判断，全部公司，新的在前。每条带推翻条件；判断全文只取近期这一批。"""
+    if not sources_by_id or days <= 0:
+        return []
+    rows = conn.execute(
+        _VIEW_CARD_SQL
+        + """
+          AND a.published_at >= now() - make_interval(days => %(days)s + 1)
+        ORDER BY a.published_at DESC, v.article_id DESC, v.company_id
+        """,
+        {"sources": list(sources_by_id), "days": int(days)},
+    ).fetchall()
+    return [_view_card(row, sources_by_id, settings) for row in rows]
+
+
+def view_cards(conn, pairs: list[tuple[int, int]], sources_by_id: dict, settings: Settings) -> dict[tuple, dict]:
+    """几条指定的判断（文章 id，公司 id），排成和 recent_views 一样的卡片。态度转向两头的判断用。"""
+    wanted = sorted(set(pairs))
+    if not wanted or not sources_by_id:
+        return {}
+    rows = conn.execute(
+        _VIEW_CARD_SQL
+        + """
+          AND (v.article_id, v.company_id) IN (
+            SELECT * FROM unnest(%(articles)s::bigint[], %(companies)s::bigint[])
+          )
+        """,
+        {
+            "sources": list(sources_by_id),
+            "articles": [article_id for article_id, _company in wanted],
+            "companies": [company_id for _article, company_id in wanted],
+        },
+    ).fetchall()
+    return {(row["article_id"], row["company_id"]): _view_card(row, sources_by_id, settings) for row in rows}
+
+
 # 接口 /api/v1/companies/{id}/views 的两个筛选。公司页 11-11 改版后不再放这两个按钮：
 # 六成判断都算「风险与反方」，「态度变化」常把说两件事的相邻判断标成变了。
 FILTERS = {"risk": "风险与反方", "change": "态度变化"}
