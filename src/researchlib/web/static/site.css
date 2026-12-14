@@ -2592,3 +2592,57 @@ tbody tr:hover td { background: var(--accent-softer); }
 .fragment-text p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .fragment-rest { position: relative; z-index: 1; margin: 6px 0 0; font-size: 13px; }
 .fragment-rest a { color: var(--accent-ink); }
+
+/* 关注页（/watch）和星标。星标只在读者浏览器里（watch.js），没有脚本时按钮一直藏着。
+   判断一条一行，放不下用省略号，完整的写在悬停提示和原文里。 */
+.watch-note { margin: 6px 0 0; font-size: 12.5px; }
+.watch-rule { margin: 0 0 8px; font-size: 12.5px; line-height: 1.6; }
+.shift-list, .watch-list { display: grid; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); list-style: none; }
+.shift, .watch-co { min-width: 0; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+.shift-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; }
+.shift-co { color: var(--ink); font-weight: 600; }
+.shift-who { color: var(--ink-3); }
+.shift-arrow { color: var(--ink-4); }
+.shift-held { font-size: 12px; }
+.shift-sides { display: grid; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; }
+.shift-sides li, .watch-latest li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; min-width: 0; }
+.shift-sides time { color: var(--ink-4); font-size: 12px; }
+.shift-text, .watch-text { overflow: hidden; color: var(--ink); font-size: 14.5px; text-overflow: ellipsis; white-space: nowrap; }
+.shift-text:hover, .watch-text:hover { color: var(--accent); }
+.watch-co-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.watch-co-name { display: inline-flex; align-items: baseline; gap: 8px; color: var(--ink); font-size: 15.5px; }
+.watch-co-name:hover b { color: var(--accent); }
+.watch-co-meta { flex-basis: 100%; margin: 0; font-size: 12.5px; }
+.watch-co.is-starred { padding-left: 10px; border-left: 3px solid var(--accent); }
+.watch-latest { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+.watch-latest .brief-when { white-space: nowrap; }
+.watch-shifts { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.watch-shifts a { color: var(--ink-2); }
+.watch-falsifiers { margin-top: 6px; font-size: 13px; }
+.watch-label { margin: 0; color: var(--ink-4); font-size: 12px; }
+.watch-falsifiers ul { margin: 2px 0 0; padding-left: 1.2em; }
+.watch-falsifiers a { color: var(--ink-2); }
+.watch-quiet-list { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; list-style: none; }
+.watch-quiet-list li { display: inline-flex; align-items: center; gap: 6px; }
+.star-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.star-btn svg { width: 15px; height: 15px; }
+.star-btn:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line-strong)); color: var(--accent-ink); }
+.star-btn[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-softer); color: var(--accent-ink); }
+.star-btn[aria-pressed="true"] svg path { fill: currentColor; }
+.star-btn[hidden] { display: none; }
+@media (pointer: coarse) {
+  .star-btn { height: 40px; }
+}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_star.html" import star %}
 {% block body %}
 <div class="reader-top">
   <a class="back" href="/companies">
@@ -19,6 +20,8 @@
     <p class="head-actions">
       <a class="btn ask-btn" href="/ask?preset=company&amp;company={{ company.id }}{% if active_author %}&amp;author={{ active_author | urlencode }}{% endif %}">问 AI：库里怎么看{{ company.name_zh }}</a>
       <a class="quiet" href="/search?company={{ company.id }}&amp;q={{ company.name_zh | urlencode }}{% if active_author %}&amp;author={{ active_author | urlencode }}{% endif %}">在提到它的文章里检索</a>
+      {{ star(company.id, company.name_zh) }}
+      <a class="quiet" href="/watch">关注页</a>
     </p>
   </div>
   {% if tabs %}
@@ -36,4 +39,5 @@
 {% else %}
 {% include "_company_articles.html" %}
 {% endif %}
+<script src="{{ asset('watch.js') }}" defer></script>
 {% endblock %}

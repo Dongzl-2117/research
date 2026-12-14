@@ -8,7 +8,7 @@ import os
 import re
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import company_brief, embeddings
+from researchlib import company_brief, embeddings, stance_shift
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import PRESETS, retry, start
@@ -71,7 +71,14 @@ from researchlib.translate.display import (
 )
 from researchlib.translate.remote_media import bilingual_sources
 from researchlib.views import count_pending as count_view_pending
-from researchlib.views import format_recent_company_views, quote_repeats, same_period
+from researchlib.views import (
+    format_recent_company_views,
+    quote_repeats,
+    recent_views,
+    same_period,
+    stance_history,
+    view_cards,
+)
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
@@ -1790,6 +1797,80 @@ def companies_page(request: Request):
             "market_tabs": market_tabs,
             "others_total": sum(markets.values()),
             "list_query": _query_string(all="1" if show_all else "", sort=sort if sort != "judged" else ""),
+            "sources": sources,
+            "sample_banner": banner,
+        },
+    )
+
+
+@router.get("/watch")
+def watch_page(request: Request):
+    """关注：近 30 天有动静的公司（新的深入文章、新判断、提到的推翻条件），和近 60 天作者的态度转向。
+
+    人人打开都是同一页，全部公司都在，不分谁持有什么。读者加星的公司只记在他自己浏览器的 localStorage 里，
+    由 watch.js 在页面上挪到前面：加星不发请求、不带参数、不写 cookie，服务器不知道谁给哪家加了星。
+    没有脚本时就是按最近动静排的整张表。这一页只查表，不调模型、不排队。
+    """
+    settings = request.app.state.settings
+    zone = settings.display_timezone
+    now = datetime.now(UTC)
+    active_since = now - timedelta(days=stance_shift.ACTIVE_DAYS)
+    with database(request) as conn:
+        sources = active_sources(request, conn)
+        ids = [source.id for source in sources]
+        by_id = _source_map(sources)
+        banner = queries.sample_state(conn, ids)
+        history = stance_history(
+            conn, {source.id: source.author for source in sources}, stance_shift.CHANGE_DAYS, settings
+        )
+        found = stance_shift.stance_changes(history, since=now - timedelta(days=stance_shift.CHANGE_DAYS))
+        ends = [
+            (change[side]["article_id"], change["company_id"]) for change in found for side in ("before", "after")
+        ]
+        cards = view_cards(conn, ends, by_id, settings)
+        changes = []
+        for change in found:
+            before = cards.get((change["before"]["article_id"], change["company_id"]))
+            after = cards.get((change["after"]["article_id"], change["company_id"]))
+            if before and after:
+                changes.append({**change, "before": before, "after": after})
+        recent = [
+            card
+            for card in recent_views(conn, by_id, stance_shift.ACTIVE_DAYS, settings)
+            if card["published_at"] is not None and card["published_at"] >= active_since
+        ]
+        deep = queries.recent_deep_counts(conn, ids, stance_shift.ACTIVE_DAYS)
+        names = queries.companies_by_id(
+            conn, [*deep, *(card["company_id"] for card in recent), *(change["company_id"] for change in changes)]
+        )
+        shown = [*recent, *(change[side] for change in changes for side in ("before", "after"))]
+        titles = display_titles(conn, queries.title_rows(conn, [card["article_id"] for card in shown]), by_id, zone)
+    for card in shown:
+        card["title"] = titles.get(card["article_id"]) or card["title"]
+    companies = {
+        company_id: {"id": company_id, "name": row["name_zh"], "ticker": row["ticker"] or "未上市"}
+        for company_id, row in names.items()
+    }
+    board = stance_shift.watch_board(companies, deep, recent, changes)
+    for item in board:
+        item["last"] = format_date(item["active_at"], zone) if item["active_at"] else ""
+        item["last_iso"] = format_iso(item["active_at"], zone) if item["active_at"] else ""
+    changes = [
+        {**change, "company": companies[change["company_id"]]}
+        for change in changes
+        if change["company_id"] in companies
+    ]
+    return render_page(
+        request,
+        "watch.html",
+        {
+            "nav": "companies",
+            "title": "关注",
+            "board": board,
+            "changes": changes,
+            "active_days": stance_shift.ACTIVE_DAYS,
+            "change_days": stance_shift.CHANGE_DAYS,
+            "settled": stance_shift.SETTLED,
             "sources": sources,
             "sample_banner": banner,
         },

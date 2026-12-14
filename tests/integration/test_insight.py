@@ -346,6 +346,7 @@ def test_opening_pages_never_starts_paid_work(conn, settings, monkeypatch):
         "/search?q=腾讯",
         f"/articles/{late_id}",
         "/companies",
+        "/watch",
         f"/companies/{company['id']}",
         f"/companies/{company['id']}?tab=views",
         f"/companies/{company['id']}?tab=articles",

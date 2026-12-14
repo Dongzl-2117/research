@@ -1,0 +1,8 @@
+{# 星标按钮。名单只记在读者自己的浏览器里（watch.js，localStorage），服务器只输出一枚人人一样的按钮。
+   没有脚本时一直藏着，脚本确认 localStorage 能用才显示。 #}
+{% macro star(company_id, name) -%}
+<button type="button" class="star-btn" data-star="{{ company_id }}" data-star-name="{{ name }}" aria-pressed="false" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4.6 2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  <span data-star-label>加星</span>
+</button>
+{%- endmacro %}

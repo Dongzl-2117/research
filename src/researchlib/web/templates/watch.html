@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% from "_star.html" import star %}
+{#
+  关注页。人人打开都是同一页：近期有动静的全部公司，和作者的态度转向。
+  星标只在读者自己的浏览器里（watch.js，localStorage），服务器渲染时不知道谁加了哪家，这里也不输出任何名单。
+  没有脚本时星标按钮一直藏着，页面就是按最近动静排的整张表。
+#}
+{% macro view_link(card) -%}
+/articles/{{ card.article_id }}{% if card.chunk is not none %}?chunk={{ card.chunk }}{% endif %}
+{%- endmacro %}
+{% macro change_line(change) -%}
+<div class="shift-head">
+  <a class="shift-co" href="/companies/{{ change.company_id }}">{{ change.company.name }}</a>
+  <span class="shift-who">{{ change.author }}</span>
+  <span class="stance stance-{{ change.before.stance }}">{{ change.before.stance_label }}</span>
+  <span class="shift-arrow" aria-label="转为">→</span>
+  <span class="stance stance-{{ change.after.stance }}">{{ change.after.stance_label }}</span>
+  <span class="shift-held quiet">此前{{ change.before.stance_label }} <span class="num">{{ change.held }}</span> 次，<time class="num">{{ change.held_from }}</time> 起</span>
+</div>
+<ol class="shift-sides">
+  <li>
+    <time class="num">{{ change.before.date }}</time>
+    <a class="shift-text" href="{{ view_link(change.before) }}" title="{{ change.before.judgment }}（{{ change.before.title }}）">{{ change.before.judgment }}</a>
+  </li>
+  <li>
+    <time class="num">{{ change.after.date }}</time>
+    <a class="shift-text" href="{{ view_link(change.after) }}" title="{{ change.after.judgment }}（{{ change.after.title }}）">{{ change.after.judgment }}</a>
+  </li>
+</ol>
+{%- endmacro %}
+{% block body %}
+<header class="page-head">
+  <h1>关注</h1>
+  <p class="lede">近 {{ active_days }} 天有新文章或新判断的公司，和近 {{ change_days }} 天作者态度的转向。点星标把公司排到最前面。</p>
+  <p class="watch-note quiet" data-watch-note hidden>星标只存在这个浏览器里，不发给网站，换一台设备或清掉网站数据就没了。</p>
+</header>
+
+<section class="watch-block" id="changes" aria-labelledby="changes-h">
+  <div class="block-head">
+    <h2 id="changes-h">态度转向</h2>
+    <p class="block-note">近 {{ change_days }} 天 · <span class="num">{{ changes | length }}</span> 处</p>
+  </div>
+  <p class="watch-rule quiet">同一位作者对同一家公司，从看好转成看淡或反过来，此前的方向至少连着出现 {{ settled }} 次才算。中性、两面不算方向。判断由模型从原文整理，两条有时说的是两件事，点开原文核对。</p>
+  {% if changes %}
+  <ol class="shift-list">
+    {% for change in changes %}
+    <li class="shift">{{ change_line(change) }}</li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">近 {{ change_days }} 天没有作者转向。</p>
+  {% endif %}
+</section>
+
+<section class="watch-block" aria-labelledby="board-h">
+  <div class="block-head">
+    <h2 id="board-h">近 {{ active_days }} 天有动静的公司</h2>
+    <p class="block-note"><span class="num">{{ board | length }}</span> 家，最近有动静的在前</p>
+  </div>
+  {% if board %}
+  <ol class="watch-list" data-watch-list>
+    {% for row in board %}
+    <li class="watch-co" data-company="{{ row.id }}">
+      <header class="watch-co-head">
+        <a class="watch-co-name" href="/companies/{{ row.id }}"><b>{{ row.name }}</b><span class="ticker">{{ row.ticker }}</span></a>
+        {{ star(row.id, row.name) }}
+        <p class="watch-co-meta quiet">
+          {% if row.deep %}深入文章 <span class="num">{{ row.deep }}</span> 篇{% endif %}{% if row.deep and row.views %} · {% endif %}{% if row.views %}判断 <span class="num">{{ row.views }}</span> 条{% endif %}{% if row.last %} · 最近 <time class="num" datetime="{{ row.last_iso }}">{{ row.last }}</time>{% endif %}
+        </p>
+      </header>
+      {% if row.latest %}
+      <ol class="watch-latest" aria-label="{{ row.name }}最近的判断">
+        {% for card in row.latest %}
+        <li>
+          <span class="brief-when"><time class="num">{{ card.date }}</time>{{ card.author }}{% if card.stance_label and card.stance != "neutral" %}<span class="stance stance-{{ card.stance }}">{{ card.stance_label }}</span>{% endif %}</span>
+          <a class="watch-text" href="{{ view_link(card) }}" title="{{ card.judgment }}（{{ card.title }}）">{{ card.judgment }}</a>
+        </li>
+        {% endfor %}
+      </ol>
+      {% endif %}
+      {% if row.changes %}
+      <ul class="watch-shifts" aria-label="{{ row.name }}的态度转向">
+        {% for change in row.changes %}
+        <li><a href="#changes">{{ change.author }}：{{ change.before.stance_label }} → {{ change.after.stance_label }}</a> <time class="num quiet">{{ change.after.date }}</time></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if row.falsifiers %}
+      <div class="watch-falsifiers">
+        <p class="watch-label">最近提到的推翻条件</p>
+        <ul>
+          {% for item in row.falsifiers %}
+          <li><a href="{{ view_link(item.view) }}">{{ item.text }}</a> <span class="quiet">{{ item.view.author }} · <time class="num">{{ item.view.date }}</time></span></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">近 {{ active_days }} 天没有公司被深入谈到。</p>
+  {% endif %}
+</section>
+
+<section class="watch-block watch-quiet" data-watch-quiet aria-labelledby="quiet-h" hidden>
+  <div class="block-head">
+    <h2 id="quiet-h">加了星、近 {{ active_days }} 天没有动静</h2>
+  </div>
+  <ul class="watch-quiet-list" data-watch-quiet-list></ul>
+</section>
+<p class="filter-note"><a href="/companies">全部公司</a></p>
+<script src="{{ asset('watch.js') }}" defer></script>
+{% endblock %}
