@@ -92,6 +92,8 @@ services:
       ASK_MAP_EFFORT: ${ASK_MAP_EFFORT:-high}
       ASK_MAP_MAX_TOKENS: ${ASK_MAP_MAX_TOKENS:-32768}
       ASK_MAP_TIMEOUT_S: ${ASK_MAP_TIMEOUT_S:-180}
+      # 问库问到公司时带上库里已整理的判断（只当背景，出处仍是原文 [n]），0 关掉。见 docs/llm.md「回答的结构和已整理的判断」。
+      ASK_VIEWS: ${ASK_VIEWS:-1}
       # 首页断更提示：只看最近几天确实在定时导入的来源。不想要设 0。
       RESEARCH_STALE_BANNER: ${RESEARCH_STALE_BANNER:-1}
       # 语义检索的向量服务（OpenAI 兼容 /embeddings）。推荐 macOS 本机的 Ollama + bge-m3，走 GPU。
