@@ -65,27 +65,33 @@ def fetch(base: str, out: Path) -> None:
         articles = _get(f"{base}/api/v1/search?limit=50&q={encoded}") or {}
         chunks = _get(f"{base}/api/v1/search?level=chunk&limit=50&q={encoded}") or {}
         fragments = _get(f"{base}/api/v1/search?level=passage&limit=50&q={encoded}") or {}
-        result[query] = {
-            "articles": [
-                {"id": item["id"], "chunk": item.get("chunk"), "title": item.get("title"),
-                 "snippet": item.get("snippet")}
-                for item in articles.get("items", [])
-            ],
-            "chunks": [
-                {"article_id": p["article_id"], "chunk": p["chunk"], "title": p.get("title"), "text": p.get("text"),
-                 "score": p.get("score")}
-                for p in chunks.get("passages", [])
-            ],
-            "fragments": [
-                {"article_id": p["article_id"], "chunk": p["chunk"], "from": p.get("from"), "to": p.get("to"),
-                 "title": p.get("title"), "text": p.get("text")}
-                for p in fragments.get("passages", [])
-                if p.get("from") is not None
-            ],
-        }
+        result[query] = shape(articles, chunks, fragments)
         counts = [len(result[query][kind]) for kind in ("articles", "chunks", "fragments")]
         print(query, *counts, file=sys.stderr, flush=True)
     out.write_text(json.dumps(result, ensure_ascii=False))
+
+
+def shape(articles: dict, chunks: dict, fragments: dict) -> dict:
+    """接口 /api/v1/search 三种 level 的返回整理成一题的评测结果。fetch（读线上接口）和 fusion.py（在 app 容器里
+    直接调同一段接口代码）共用，两边写出来的结果文件格式一样，pool、label、metrics 都认。"""
+    return {
+        "articles": [
+            {"id": item["id"], "chunk": item.get("chunk"), "title": item.get("title"),
+             "snippet": item.get("snippet")}
+            for item in articles.get("items", [])
+        ],
+        "chunks": [
+            {"article_id": p["article_id"], "chunk": p["chunk"], "title": p.get("title"), "text": p.get("text"),
+             "score": p.get("score")}
+            for p in chunks.get("passages", [])
+        ],
+        "fragments": [
+            {"article_id": p["article_id"], "chunk": p["chunk"], "from": p.get("from"), "to": p.get("to"),
+             "title": p.get("title"), "text": p.get("text")}
+            for p in fragments.get("passages", [])
+            if p.get("from") is not None
+        ],
+    }
 
 
 def _labels(path: Path = LABELS) -> dict[str, int]:
@@ -108,8 +114,10 @@ def _items(result: dict):
     return articles, chunks, fragments
 
 
-def pool(paths: list[Path], prefix: Path, labels_path: Path = LABELS) -> None:
-    """正文或片段范围变了必须重新盲评；旧的三段式坐标留着存档，不猜测当时所见文本。"""
+def pool(paths: list[Path], prefix: Path, labels_path: Path = LABELS, views: tuple[int, ...] = (0, 1, 2)) -> None:
+    """正文或片段范围变了必须重新盲评；旧的三段式坐标留着存档，不猜测当时所见文本。
+
+    views：只收哪几种结果（0 文章级、1 段落级、2 片段级），默认三种都收。"""
     labels = _labels(labels_path)
     entries: dict[str, dict[str, str]] = {}
     for path in paths:
@@ -117,7 +125,9 @@ def pool(paths: list[Path], prefix: Path, labels_path: Path = LABELS) -> None:
         for query in _queries():
             if query not in data:
                 continue
-            for group in _items(data[query]):
+            for index, group in enumerate(_items(data[query])):
+                if index not in views:
+                    continue
                 for item in group[:TOP]:
                     key = evidence_key(query, *item)
                     if key not in labels:
