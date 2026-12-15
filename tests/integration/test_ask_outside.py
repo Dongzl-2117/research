@@ -96,7 +96,7 @@ def test_stream_freezes_actual_numbered_citations_before_first_answer_text(conn,
         items[0].update(before="模型实际读到的上文", after="模型实际读到的下文")
         return items
 
-    def write(_settings, _question, passages, _report, _note, progress):
+    def write(_settings, _question, passages, _report, _note, progress, background=""):
         progress({"stage": "writing", "text": "第一段的证据[1]。"})
         row = conn.execute("SELECT answer, citations FROM llm_answers WHERE status='running'").fetchone()
         assert row["answer"] == "第一段的证据[1]。"
