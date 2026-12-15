@@ -241,10 +241,12 @@ def _batches(passages: list[dict], limit: int) -> list[list[dict]]:
     return batches
 
 
-def _map_settings(settings: Settings) -> Settings:
+def _map_settings(settings: Settings | None) -> Settings | None:
     """摘录用的 Settings：思考强度按 MAP_EFFORT 往低换，汇总那一步照旧用传进来的。"""
     from researchlib.ask_model import EFFORTS
 
+    if settings is None:
+        return settings
     order = EFFORTS.get(settings.llm_provider, ())
     if not MAP_EFFORT or MAP_EFFORT not in order:
         return settings
@@ -366,7 +368,7 @@ def synthesize(
     if report is not None:
         report["read_s"] = round(time.monotonic() - reading, 2)
         report["timed_out_batches"] = sorted(timed_out)
-        report["map_effort"] = map_settings.llm_effort or ""
+        report["map_effort"] = getattr(map_settings, "llm_effort", "") or ""
     failed = [index for index, note in enumerate(notes, start=1) if note is None]
     if report is not None:
         report["failed_batches"] = failed
