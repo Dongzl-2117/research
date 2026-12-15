@@ -1089,13 +1089,6 @@ ASPECT_WEIGHT = 0.85
 # 先用 HNSW 索引取这么多倍的近邻，再按范围过滤；留下的不够数才逐块算距离。
 ANN_OVERFETCH = 4
 
-# 问到公司时按头几段的意思再找一轮（伪相关反馈）：取和问题最近的几块，向量求平均，和问题的向量各占一半，
-# 在写到这家公司的文章里再取一批近邻，语义分和问库的要点一样打 ASPECT_WEIGHT 折。「Costco 商业模式」这几个字
-# 的向量只靠近写着这几个字的段落；头几段多半在讲会员费、少 SKU，按它们的平均再找，讲自有品牌、压供应商的
-# 段落才进得来。不调模型。0 关掉。
-FEEDBACK_TOP = 8
-FEEDBACK_POOL = 120
-
 
 def _vector_filter(scope: Scope, company_ids: list[int] | None) -> tuple[str, dict]:
     where, params = scope_clause(scope)
@@ -1218,11 +1211,6 @@ def semantic_candidates(
                                model=model)
                 for _text, other in extra if other is not None
             ]
-            if company_ids and FEEDBACK_TOP:
-                feedback = _feedback_vector(conn, vector, sims, model)
-                if feedback is not None:
-                    aspect_sims.append(_vector_lookup(conn, kind, embeddings.literal(feedback), scope, rows,
-                                                      FEEDBACK_POOL, company_ids, model=model))
     except Exception as exc:  # 向量这一路出错不能拖垮检索：退回只用关键词。
         embeddings.logger.warning("语义召回失败，只用关键词：%s", exc)
         return rows, {}
@@ -1245,88 +1233,6 @@ def semantic_candidates(
             scores[key] = max(scores.get(key, 0.0), ASPECT_WEIGHT * value)
     rows = list(rows) + [row for key, row in fetched.items() if scores.get(key, 0.0) > 0]
     return _prefer_translation(rows, _phrases(query)), scores
-
-
-def _feedback_vector(conn, vector: list[float], sims: dict[tuple[int, int], float], model: str) -> list[float] | None:
-    """问题的向量和最近 FEEDBACK_TOP 块的平均向量，各自归一后相加再归一。块不够三块时不找。"""
-    top = sorted(sims, key=lambda key: -sims[key])[:FEEDBACK_TOP]
-    if len(top) < 3:
-        return None
-    row = conn.execute(
-        """
-        SELECT avg(e.embedding::vector)::text AS centroid
-        FROM unnest(%(ids)s::bigint[], %(ords)s::int[]) AS k(article_id, ord)
-        JOIN chunk_embeddings e ON e.article_id = k.article_id AND e.ord = k.ord AND e.model = %(model)s
-        """,
-        {"ids": [key[0] for key in top], "ords": [key[1] for key in top], "model": model},
-    ).fetchone()
-    if not row or not row["centroid"]:
-        return None
-    centroid = [float(x) for x in row["centroid"].strip("[]").split(",")]
-
-    def unit(values: list[float]) -> list[float]:
-        norm = math.sqrt(sum(x * x for x in values)) or 1.0
-        return [x / norm for x in values]
-
-    return unit([a + b for a, b in zip(unit(vector), unit(centroid), strict=True)])
-
-
-# 选段时按意思摊开（最大边际相关，MMR）：前 DIVERSIFY_POOL 名里，每次挑「分数 × DIVERSIFY_WEIGHT 减去和已挑中
-# 段落的最大相似度 × (1 − DIVERSIFY_WEIGHT)」最高的一段。同一件事（毛利不超过 14%、会员费占利润七成）被几篇
-# 笔记各写一遍时，不再占满前 10 名，讲别的要点的段落往前挪。相似度用库里现成的段落向量，在数据库里算，
-# 不调模型。1 关掉。
-DIVERSIFY_WEIGHT = 0.7
-DIVERSIFY_POOL = 60
-
-
-def _pair_similarities(conn, keys: list[tuple[int, int]]) -> dict[tuple[int, int], float]:
-    """keys 里两两之间的余弦相似度，按下标记 (i, j)，i < j。没有向量的块不在里面。"""
-    rows = conn.execute(
-        """
-        WITH k AS (
-            SELECT article_id, ord, i
-            FROM unnest(%(ids)s::bigint[], %(ords)s::int[]) WITH ORDINALITY AS k(article_id, ord, i)
-        ), v AS (
-            SELECT k.i, e.embedding FROM k
-            JOIN chunk_embeddings e ON e.article_id = k.article_id AND e.ord = k.ord AND e.model = %(model)s
-        )
-        SELECT a.i - 1 AS i, b.i - 1 AS j, 1 - (a.embedding <=> b.embedding) AS sim
-        FROM v a JOIN v b ON a.i < b.i
-        """,
-        {"ids": [key[0] for key in keys], "ords": [key[1] for key in keys], "model": embeddings.model_name()},
-    ).fetchall()
-    return {(int(row["i"]), int(row["j"])): float(row["sim"]) for row in rows}
-
-
-def diversify(conn, items: list, key, score) -> list:
-    """items 按分数从高到低；返回按 MMR 重排后的列表（只动前 DIVERSIFY_POOL 名）。向量取不到时原样返回。"""
-    if DIVERSIFY_WEIGHT >= 1 or len(items) < 3 or conn is None or not embeddings.enabled():
-        return items
-    head = items[:DIVERSIFY_POOL]
-    try:
-        with conn.transaction():
-            pairs = _pair_similarities(conn, [key(item) for item in head])
-    except Exception as exc:  # 摊不开就按分数排，不能拖垮检索。
-        embeddings.logger.warning("按意思摊开失败，按分数排：%s", exc)
-        return items
-    if not pairs:
-        return items
-    top = max(score(item) for item in head) or 1.0
-    closest = [0.0] * len(head)
-    left = list(range(len(head)))
-    order: list[int] = []
-    while left:
-        best = max(
-            left,
-            key=lambda i: DIVERSIFY_WEIGHT * score(head[i]) / top - (1 - DIVERSIFY_WEIGHT) * closest[i],
-        )
-        order.append(best)
-        left.remove(best)
-        for i in left:
-            sim = pairs.get((min(i, best), max(i, best)), 0.0)
-            if sim > closest[i]:
-                closest[i] = sim
-    return [head[i] for i in order] + items[DIVERSIFY_POOL:]
 
 
 # 算「正文有没有字」时不算的：链接、图片和附件的文件名，截图的默认名（飞书导出的「截屏2025-06-08 19.36.10.png」、
@@ -1777,20 +1683,6 @@ def focus_share_factor(focus_hits: int, all_counts: dict[int, int], focus_ids: l
     return FOCUS_SHARE_FLOOR + (1 - FOCUS_SHARE_FLOOR) * share / FOCUS_SHARE
 
 
-# 标题写着问到的公司、又没写别家：这篇专门谈它，正文不再点名的段落不按占比打折。标题里还有别家的
-# （「小米是想用 Costco 的模式做消费电子」「沃尔玛与 Costco 为何待遇不同」）多半是拿它作类比或对比，
-# 照样按这段里的占比算。设成 False 回到以前：标题写到它就不打折。
-TITLE_SUBJECT_ALONE = True
-
-
-def _title_subject(article_id: int, title: str, focus_ids: list[int], depths: dict, matcher) -> bool:
-    if not any(depths.get((article_id, cid)) == "title" for cid in focus_ids):
-        return False
-    if not TITLE_SUBJECT_ALONE or matcher is None or not title:
-        return True
-    return all(cid in focus_ids for cid in matcher.count(title))
-
-
 def score_rows(
     conn,
     query: Query,
@@ -1939,7 +1831,7 @@ def score_rows(
                 score *= (1.15, 1.1, 1.05, 0.7)[best]
                 anchor *= focus_share_factor(
                     sum(per_company.values()), others_matcher.count(text) if others_matcher else {}, focus_ids,
-                    _title_subject(row["article_id"], title, focus_ids, depths, others_matcher),
+                    any(depths.get((row["article_id"], cid)) == "title" for cid in focus_ids),
                 )
         elif query.overview:
             # 只有作者或日期范围：开头那块最能代表全文；谈到具体公司的段落比套话更有信息量。
@@ -2100,9 +1992,8 @@ def article_caps(ranked: list[Passage], per_article: int) -> dict[int, int]:
 
 def select(
     passages: list[Passage], query: Query, budget: Budget, sources_by_id: dict | None = None,
-    *, min_score_ratio: float = 0.12, conn=None,
+    *, min_score_ratio: float = 0.12,
 ) -> list[Passage]:
-    """conn：给了就按意思摊开前几十名（diversify）。概览类问题不摊。"""
     if isinstance(min_score_ratio, bool) or not 0 <= min_score_ratio <= 0.5:
         raise ValueError("min_score_ratio 必须在 0～0.5 之间")
     ranked = sorted(passages, key=lambda p: (p.score, p.published_at is not None, p.published_at), reverse=True)
@@ -2119,8 +2010,6 @@ def select(
         full = sum(1 for p in ranked if p.coverage >= 0.99)
         if full >= max(10, budget.passages // 4):
             ranked = [p for p in ranked if p.coverage >= 0.5]
-        if any(p.measured for p in ranked):
-            ranked = diversify(conn, ranked, lambda p: (p.article_id, p.ord), lambda p: p.score)
     # 梳理类按年份摊开，「哪些作者」按作者摊开；问「最近」时不摊年份，免得把旧文章顶上来。
     spread = query.author_intent or ((query.overview or query.timeline) and not query.recent)
     if spread:
@@ -2294,7 +2183,7 @@ def retrieve(
             conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
         )
     scored = score_rows(conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic)
-    picked = select(scored, query, budget, sources_by_id, conn=conn)
+    picked = select(scored, query, budget, sources_by_id)
     # 具体内容在当前范围没有词汇或语义证据时，保持无证据。
     # 概览意图已在 analyze / preset_query 中确定，不能因召回为空而丢掉问题里的内容条件。
     if purpose in CONTEXT_PURPOSES:
@@ -2993,8 +2882,6 @@ def search_fragments(
                          (p.article_id, p.ord) not in seed_keys]
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
-    if effective.article_id is None and semantic:
-        fragments = diversify(conn, fragments, lambda f: (f.article_id, f.peak.ord), lambda f: f.score)
     counts = full_match_counts(conn, query, effective)
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments

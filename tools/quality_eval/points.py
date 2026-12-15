@@ -97,18 +97,10 @@ def run_api(base: str) -> None:
               f" R20 {_mean(r[3]['r20'] for r in sub)}")
 
 
-# 每组改动：模块里的常数 → 值。「旧」是 main 上的做法。
-VARIANTS = {
-    "旧": {"TITLE_SUBJECT_ALONE": False, "FEEDBACK_TOP": 0, "DIVERSIFY_WEIGHT": 1.0},
-    "标题": {"TITLE_SUBJECT_ALONE": True, "FEEDBACK_TOP": 0, "DIVERSIFY_WEIGHT": 1.0},
-    "标题+反馈": {"TITLE_SUBJECT_ALONE": True, "FEEDBACK_TOP": 8, "DIVERSIFY_WEIGHT": 1.0},
-    "标题+摊开.7": {"TITLE_SUBJECT_ALONE": True, "FEEDBACK_TOP": 0, "DIVERSIFY_WEIGHT": 0.7},
-    "全部.8": {"TITLE_SUBJECT_ALONE": True, "FEEDBACK_TOP": 8, "DIVERSIFY_WEIGHT": 0.8},
-    "全部.7": {"TITLE_SUBJECT_ALONE": True, "FEEDBACK_TOP": 8, "DIVERSIFY_WEIGHT": 0.7},
-    "全部.6": {"TITLE_SUBJECT_ALONE": True, "FEEDBACK_TOP": 8, "DIVERSIFY_WEIGHT": 0.6},
-    "全部.7+覆盖1": {"TITLE_SUBJECT_ALONE": True, "FEEDBACK_TOP": 8, "DIVERSIFY_WEIGHT": 0.7,
-                   "_coverage_power": 1.0},
-}
+# 每组改动：retrieval 模块里的常数 → 值（以 _ 开头的是打分参数）。要比一处改动，就在这里加一组；
+# 「现在」是分支上代码原样。12-15 比过三组（标题有别家不豁免、按头几段再找一轮、选段按意思摊开），
+# 在这 13 题上没有可测的提升，改动删了，结果在 /data/quality-eval/points-20261215-132803.json。
+VARIANTS: dict[str, dict] = {"现在": {}}
 
 
 def run_local() -> None:
@@ -177,7 +169,7 @@ def run_local() -> None:
         report["variants"][label] = rows
 
     # 改动前：每个要点最早排在第几名（按检索页同一套候选和打分，不封顶每篇）。
-    for name, value in VARIANTS["旧"].items():
+    for name, value in VARIANTS["现在"].items():
         setattr(retrieval, name, value)
     retrieval.ScoreParameters = original_params
     for _group, item in _items():
