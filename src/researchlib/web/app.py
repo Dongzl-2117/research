@@ -28,6 +28,7 @@ from researchlib.web.api import api
 from researchlib.web.assets import FAVICON_CACHE, IMMUTABLE, MEDIA_CACHE, asset_version, hashed_media
 from researchlib.web.mcp import mcp
 from researchlib.web.routes import TEMPLATES, render_page, router
+from researchlib.web.site_gate import install_site_gate
 
 STATIC_DIR = str(Path(__file__).resolve().parent / "static")
 logger = logging.getLogger("researchlib")
@@ -118,6 +119,11 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
         from researchlib.web.experiment_site import attach_experiment_admin
 
         attach_experiment_admin(app, app.state.settings, experiment_owner_verifier)
+
+    # 设了 SITE_OWNER_EMAIL 就整站要先输站长邮箱（Zhilin 12-15）。挂在下面几个中间件之前，在它们最里面一层，
+    # 拦下来的回应也带 privacy_headers 的响应头。
+    if app.state.settings.site_owner_email:
+        install_site_gate(app, app.state.settings.site_owner_email)
 
     # 源站压缩：慢的是 Mac mini 经隧道到 Cloudflare 那一段（约每秒几十 KB），页面、样式、脚本、JSON 压到
     # 四分之一到八分之一再传。图片本来就压过（Starlette 默认跳过 png、jpeg、gif、webp），下载的文件也不压。
