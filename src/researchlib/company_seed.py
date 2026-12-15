@@ -34,7 +34,7 @@ def _company(
 
 
 SEEDS: tuple[CompanySeed, ...] = (
-    # 持仓和观察的公司补了业务名，讲 Temu、Labubu、视频号、微信的文章也算提到这家公司。
+    # 几家公司补了业务名，讲 Temu、Labubu、视频号、微信的文章也算提到这家公司。
     # 「微信」会收；公众号模板里的「微信扫一扫」等由 mentions.scrub_publisher_noise 滤掉。
     _company("00700.HK", "腾讯", "Tencent", "HK", "腾讯控股", "TCEHY", "0700.HK", "视频号", "微信", "WeChat"),
     _company("09988.HK", "阿里巴巴", "Alibaba", "HK", "阿里", "BABA"),

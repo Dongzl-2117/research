@@ -1,4 +1,4 @@
-"""持仓和观察名单（config/portfolio.yaml）。按中文名对应公司表。"""
+"""持仓和观察名单（PORTFOLIO_FILE 指向仓库外的私有文件，格式见 config/portfolio.example.yaml）。按中文名对应公司表。"""
 
 from __future__ import annotations
 

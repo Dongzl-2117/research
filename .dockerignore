@@ -11,3 +11,5 @@ docs
 docker/postgres/vendor
 *.md
 !README.md
+# 本机万一留着一份持仓名单，也不打进镜像。
+config/portfolio.yaml
