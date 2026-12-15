@@ -614,10 +614,13 @@ def test_ask_menu_offers_fast_answers_and_a_fast_answer_offers_the_full_read():
         canonical="https://investment.zldong.com/ask", sample_banner=False, sources=[], active_source="",
         history=[], llm_ready=True, question="", authors=["方伟"], article=None, tree=None, company=None,
         filters={"author": "方伟", "source": "", "from": "2026-01-01", "to": "", "saved_sources": '["fangwei-mp"]'},
-        ask_models=menu,
+        ask_models=menu, site_owner=True,
     )
     template = routes_templates.env.get_template("ask.html")
     html = template.render(**context, result=result)
+    # 全读再答另算一次提问，只给站长（匿名访客锁在快答）。
+    anonymous = template.render(**{**context, "site_owner": False}, result=result)
+    assert "deepen-form" not in anonymous and "missing-form" not in anonymous
     bar = html.split('<div class="chat-composer-bar">', 1)[1].split("</form>", 1)[0]
     assert '<fieldset class="model-depths">' in bar and bar.count('name="depth"') == 2
     assert 'name="depth" value="full" data-label="全读" checked>' in bar
