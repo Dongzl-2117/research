@@ -18,6 +18,11 @@
     <nav class="pills" aria-label="态度">
       {% for item in views.stances %}<a href="{{ item.href }}" {% if item.current %}aria-current="page"{% endif %}><span>{{ item.label }}</span><span class="num">{{ item.count }}</span></a>{% endfor %}
     </nav>
+    {% if views.mechanism and (views.mechanism.count or views.mechanism.current) %}
+    <nav class="pills" aria-label="讲机制">
+      <a href="{{ views.mechanism.href }}" {% if views.mechanism.current %}aria-current="page"{% endif %}><span>只看讲机制的</span><span class="num">{{ views.mechanism.count }}</span></a>
+    </nav>
+    {% endif %}
     {% if views.groups %}<button type="button" class="jrow-all" data-expand-all aria-pressed="false">全部展开</button>{% endif %}
   </div>
   {% if views.thesis %}

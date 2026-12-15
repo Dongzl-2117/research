@@ -212,3 +212,79 @@ def test_decorate_views_links_to_the_quoted_passage():
     assert items[0]["href"] == "/articles/1?chunk=3#p-3" and items[0]["detail"] is True
     # 原句和判断是同一句、别的也没有：这一行不做成可展开的。
     assert items[1]["href"] == "/articles/2" and items[1]["quote_repeats"] is True and items[1]["detail"] is False
+
+
+def test_author_cards_keep_room_for_judgments_that_explain_the_business():
+    items = [
+        _view(9, "2026-11-06", "mixed"),
+        _view(8, "2026-11-01", "positive"),
+        _view(7, "2026-10-20", "positive", mechanism_score=1),
+        _view(6, "2026-09-01", "positive", mechanism_score=2),
+        _view(5, "2026-08-01", "positive", mechanism_score=2),
+        _view(4, "2026-07-01", "positive", mechanism_score=2),
+        _view(3, "2025-06-01", "positive", mechanism_score=2),
+    ]
+    brief = cb.author_briefs(items, cb.month_axis(items, "2026-11"))
+    card = brief["main"][0]
+    # 只有一位作者：最近四条换成最近四条加讲机制的两条，不重复；超过一年的不算。
+    assert [item["article_id"] for item in card["latest"]] == [9, 8, 7, 6]
+    assert [item["article_id"] for item in card["mechanism"]] == [5, 4]
+    two = items + [_view(20, "2026-11-02", "mixed", author="李四"), _view(21, "2026-10-02", "mixed", author="李四"),
+                   _view(22, "2026-09-02", "mixed", author="李四")]
+    brief = cb.author_briefs(two, cb.month_axis(two, "2026-11"))
+    fangwei = next(row for row in brief["main"] if row["name"] == "方伟")
+    lisi = next(row for row in brief["main"] if row["name"] == "李四")
+    assert [item["article_id"] for item in fangwei["latest"]] == [9, 8]
+    assert [item["article_id"] for item in fangwei["mechanism"]] == [6, 5]
+    # 没有讲机制的判断：照旧列最近三条。
+    assert [item["article_id"] for item in lisi["latest"]] == [20, 21, 22] and lisi["mechanism"] == []
+
+
+def test_judgments_can_show_only_those_that_explain_the_business():
+    items = [
+        _view(3, "2026-11-06", "positive", mechanism_score=2),
+        _view(2, "2026-11-01", "negative", mechanism_score=0),
+        _view(1, "2026-10-01", "negative", mechanism_score=2, author="李四"),
+    ]
+    block = cb.judgments(items, [], 7, mechanism=True)
+    assert [item["article_id"] for item in block["items"]] == [3, 1]
+    assert block["mechanism"]["current"] is True and block["mechanism"]["count"] == 2
+    assert "mech" not in block["mechanism"]["href"]
+    # 其他筛选带着「只看讲机制的」走。
+    assert all("mech=1" in item["href"] for item in block["stances"])
+    plain = cb.judgments(items, [], 7)
+    assert plain["total"] == 3 and plain["mechanism"]["href"] == "/companies/7?tab=views&mech=1"
+
+
+def test_doubts_merge_falsifiers_risks_and_metrics_across_judgments():
+    items = [
+        _view(5, "2026-11-06", "negative", href="/articles/5?chunk=3", falsifiers=["月活跌破 8 亿"],
+              risks=["监管趋严"], metrics=["抽佣率", "Q3 营收 1083 亿元"]),
+        _view(4, "2026-11-01", "positive", falsifiers=["月活跌破8亿。"], risks=["监管趋严", "竞争加剧"],
+              metrics=["抽佣率"], author="李四"),
+        _view(3, "2026-10-01", "mixed", risks=["竞争加剧"], metrics=["广告收入增速"]),
+        _view(2, "2026-09-01", "positive", risks=["监管趋严"]),
+    ]
+    found = cb.doubts(items, 7)
+    # 只差空格和标点的推翻条件合成一条，记最新那条的出处和说过的人。
+    assert [(g["text"], g["count"], g["authors"], g["href"]) for g in found["falsifiers"]] == [
+        ("月活跌破 8 亿", 2, ["方伟", "李四"], "/articles/5?chunk=3")
+    ]
+    assert [(g["text"], g["count"]) for g in found["risks"]] == [("监管趋严", 3), ("竞争加剧", 2)]
+    assert [item["article_id"] for item in found["bearish"]] == [5, 3] and found["bearish_total"] == 2
+    # 带数字的是作者引用的数，和指标名分开。
+    assert [(g["text"], g["count"]) for g in found["metrics"]] == [("抽佣率", 2), ("广告收入增速", 1)]
+    assert [g["text"] for g in found["datapoints"]] == ["Q3 营收 1083 亿元"]
+    assert found["negative_href"] == "/companies/7?tab=views&stance=negative" and found["empty"] is False
+    assert cb.doubts([_view(1, "2026-11-01", "positive")], 7)["empty"] is True
+
+
+def test_framework_links_and_reading_list():
+    links = cb.framework_links(7, "拼多多")
+    from urllib.parse import parse_qs, urlsplit
+
+    assert [link["label"] for link in links] == list(cb.FRAMEWORK)
+    query = parse_qs(urlsplit(links[0]["href"]).query)
+    assert query == {"company": ["7"], "q": ["拼多多 商业模式"]}
+    rows = [{"id": n, "author": author} for n, author in enumerate(["甲", "甲", "甲", "乙", "丙", "丙", "丁", "戊"])]
+    assert [row["id"] for row in cb.reading_list(rows)] == [0, 1, 3, 4, 5, 6]

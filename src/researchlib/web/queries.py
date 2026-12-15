@@ -942,6 +942,34 @@ def company_articles(conn, company_id: int, source_ids: list[str], depth: str | 
     ).fetchall()
 
 
+def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: int = 1500, limit: int = 40):
+    """「先读这几篇」的候选：标题或全文在谈这家公司的文章，按讲机制的段落（chunk_mechanism 分 2）有几段排。
+
+    段落数只认现在的提示词版本打的分；正文太短的（短帖）不要。一段都没有的不要。
+    """
+    from researchlib.mechanism import PROMPT_VERSION
+
+    return conn.execute(
+        f"""
+        SELECT a.id, a.title, a.published_at, a.source_id, m.depth, k.mechanism_chunks,
+               left(a.body_text, 2000) AS body_text, {_CLOCK_FIELDS}
+        FROM article_mentions m
+        JOIN articles a ON a.id = m.article_id AND {visible_sql("a")} AND {site_visible_sql("a")}
+        CROSS JOIN LATERAL (
+          SELECT count(*)::int AS mechanism_chunks
+          FROM chunk_mechanism cm
+          WHERE cm.article_id = a.id AND cm.score = 2 AND cm.prompt_version = %s
+          OFFSET 0
+        ) k
+        WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth IN ('title', 'whole')
+          AND length(a.body_text) >= %s AND k.mechanism_chunks > 0
+        ORDER BY k.mechanism_chunks DESC, a.published_at DESC NULLS LAST, a.id DESC
+        LIMIT %s
+        """,
+        (PROMPT_VERSION, company_id, source_ids, min_chars, limit),
+    ).fetchall()
+
+
 def company_month_depths(conn, company_id: int, source_ids: list[str]):
     """按月：深入（标题、全文、单节）和一带而过各几篇。图表用。"""
     return conn.execute(

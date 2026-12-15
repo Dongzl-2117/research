@@ -3,6 +3,19 @@
 {% set here = "/companies/" ~ company.id ~ "?tab=articles" %}
 {% set author_q = "&author=" ~ (active_author | urlencode) if active_author else "" %}
 {% if views_pending and not tabs %}<p class="quiet views-pending">还有 <span class="num">{{ views_pending }}</span> 篇谈到{{ company.name_zh }}的文章没整理出判断，夜间任务每晚补一批。</p>{% endif %}
+{% if reading %}
+<section class="reading" aria-labelledby="reading-h">
+  <div class="block-head">
+    <h2 id="reading-h">先读这几篇</h2>
+    <p class="block-note">深入谈{{ company.name_zh }}、讲生意怎么运转的段落最多的几篇，每位作者最多两篇</p>
+  </div>
+  <ol class="reading-list">
+    {% for card in reading %}
+    <li><a href="/articles/{{ card.id }}"><span class="reading-title">{{ card.title }}</span><span class="reading-meta">{{ card.author }}{% if card.date %} · <time class="num">{{ card.date }}</time>{% endif %} · 讲机制的段落 <span class="num">{{ card.mechanism_chunks }}</span> 段</span></a></li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
 {% if chart %}
 <figure class="chart-wrap">
   <figcaption>
