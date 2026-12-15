@@ -1,9 +1,10 @@
 {# 问库输入框里的「模型和思考强度」菜单。问库页和文章页问库共用；选项来自 researchlib.ask_model.menu。
    没脚本时也能选模型（思考按那一家的默认）；有脚本时换模型会换出那一家的档位，选择记在本机浏览器里。
-   「读多少」是另一项：全读（默认）还是快答，和思考强度各选各的。 #}
+   「读多少」是另一项：全读（默认）还是快答，和思考强度各选各的。
+   没带站长口令时 menu.locked 为真（ask_model.anonymous_menu）：只列固定的那一档，写明为什么不能选。 #}
 {% macro model_menu(menu) %}
 {% if menu and menu.providers %}
-<details class="ask-model" data-popover data-default-provider="{{ menu.default.provider }}" data-default-effort="{{ menu.default.effort }}">
+<details class="ask-model" data-popover data-default-provider="{{ menu.default.provider }}" data-default-effort="{{ menu.default.effort }}"{% if menu.locked %} data-locked="1"{% endif %}>
   <summary title="模型和思考强度"><span class="sr">模型和思考强度：</span><span class="ask-model-label">{{ menu.default_label }}</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
   <div class="model-grid">
     {% if menu.providers | length > 1 %}
@@ -34,7 +35,11 @@
       {% endfor %}
     </fieldset>
     {% endif %}
+    {% if menu.locked %}
+    <p class="model-note">没登录站长时固定用 {{ menu.default_label }}：只读最相关的一批，思考用最低档。{% if menu.ip_daily_limit %}每个网络地址每天最多问 {{ menu.ip_daily_limit }} 次，{% endif %}全站每天有总次数和花费上限。</p>
+    {% else %}
     <p class="model-note">默认 {{ menu.default_label }}{% if menu.depths %}，全读{% endif %}。档位越高想得越深，回答也越慢。{% if menu.depths %}快答只读最相关的一批，等得短，覆盖面窄一些。{% endif %}</p>
+    {% endif %}
   </div>
 </details>
 {% endif %}

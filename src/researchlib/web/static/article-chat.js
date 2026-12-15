@@ -19,6 +19,10 @@
   const rangeText = form.querySelector('.chat-range-text');
   const modelMenu = form.querySelector('.ask-model');
   const modelKey = 'research-ask-model';
+  // 站长（带站长 Cookie 打开的页面，base.html 的 data-owner）才有「重新整合」「全读再答一遍」，也才能按次选模型。
+  // 别人的菜单是锁定的一档（data-locked），换不了，也不把它记进 localStorage，免得盖掉站长在同一台机器上记的选择。
+  const siteOwner = document.documentElement.getAttribute('data-owner') === '1';
+  const lockedMenu = Boolean(modelMenu && modelMenu.getAttribute('data-locked') === '1');
   // 阅读侧栏「新对话」以后把问候和可以问的题放回去。
   const welcomeCopy = !fullPage && log.querySelector('.ask-welcome') ? log.querySelector('.ask-welcome').cloneNode(true) : null;
 
@@ -445,8 +449,8 @@
     link.textContent = turn.id ? '打开完整回答' : '打开问库';
     turn.links.appendChild(link);
     if (kind === 'resume') action(turn, '继续查看', 'resume');
-    if (kind === 'retry') action(turn, '重新整合', 'retry');
-    if (kind === 'refill') action(turn, '回填问题', 'refill');
+    if (kind === 'retry' && siteOwner) action(turn, '重新整合', 'retry');
+    if (kind === 'refill' || (kind === 'retry' && !siteOwner)) action(turn, '回填问题', 'refill');
   }
 
   function openCitationContext() {
@@ -585,7 +589,7 @@
       setPending(false);
       // 这一页上问的快答：给一个按全读再答一遍的按钮。刷新后恢复的那一条没有问题和范围，回答页上有同样的按钮。
       // 只问一篇、整篇都读了的（stats.read_all）和全读读到的一样，不给。
-      if (isFast(data) && !(data.stats && data.stats.read_all) && turn.question) action(turn, '全读再答一遍', 'deepen');
+      if (siteOwner && isFast(data) && !(data.stats && data.stats.read_all) && turn.question) action(turn, '全读再答一遍', 'deepen');
     } else if (data.status === 'error') {
       pause(turn, data.error || '问库整合失败', turn.id ? 'retry' : 'refill');
     } else if (!turn.id) {
@@ -666,11 +670,14 @@
       try {
         // 与完整回答页使用同一重试动作；仅 error 状态会领取原任务，不创建另一条回答。
         await fetchTimed(`/ask/${turn.id}/retry`, { method: 'POST', headers: { Accept: 'text/html' } }, async (response) => {
+          if (response.status === 403) throw Object.assign(new Error('只有站长能重新整合'), { status: 403 });
           if (!response.ok) throw new Error('未确认重新整合');
           await response.text();
         });
       } catch (error) {
-        if (token === session) pause(turn, '未确认重新整合结果，请先继续查看这条回答。');
+        if (token !== session) return;
+        if (error.status === 403) pause(turn, '重新整合只有站长能点，可以把问题再问一次。', 'refill');
+        else pause(turn, '未确认重新整合结果，请先继续查看这条回答。');
         return;
       }
     }
@@ -791,10 +798,11 @@
       if (!provider || !effort) return;
       const depth = form.querySelector('input[name="depth"]:checked');
       const choice = { provider: provider.value, effort: effort.value, depth: depth ? depth.value : 'full' };
+      if (lockedMenu) return;
       try { localStorage.setItem(modelKey, JSON.stringify(choice)); } catch (e) {}
     });
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(modelKey) || 'null'); } catch (e) {}
+    if (!lockedMenu) try { saved = JSON.parse(localStorage.getItem(modelKey) || 'null'); } catch (e) {}
     if (!(saved && typeof saved.provider === 'string' && pickModel(saved.provider, saved.effort, saved.depth))) syncModel();
   }
 

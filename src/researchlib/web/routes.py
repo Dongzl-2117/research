@@ -20,8 +20,8 @@ from markupsafe import Markup
 from researchlib import company_brief, embeddings
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
-from researchlib.ask import PRESETS, retry, start
-from researchlib.ask_model import form_choice, recorded_choice
+from researchlib.ask import IP_DAILY_LIMIT, PRESETS, retry, start
+from researchlib.ask_model import anonymous_menu, form_choice, recorded_choice
 from researchlib.ask_model import menu as ask_model_menu
 from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
@@ -81,6 +81,18 @@ from researchlib.web.daybrief import compose_day_brief
 from researchlib.web.excerpt import EXCERPT_MIN_CHUNKS, build_outline, local_occurrence, locate
 from researchlib.web.excerpt import path as excerpt_path
 from researchlib.web.excerpt import window as excerpt_window
+from researchlib.web.owner import (
+    COOKIE_DAYS,
+    OWNER_COOKIE,
+    OWNER_PAGE,
+    asker,
+    configured_token,
+    cookie_value,
+    is_owner,
+    require_owner,
+    same_origin,
+    token_matches,
+)
 from researchlib.web.present import (
     FEED_ZONE,
     chart_ticks,
@@ -172,7 +184,10 @@ def active_sources(request: Request, conn):
 
 
 def active_portfolio(request: Request) -> Portfolio:
-    """持仓名单按文件修改时间缓存。JSON 的 portfolio 字段读它，改完再请求就生效。"""
+    """持仓名单按文件修改时间缓存，改完再请求就生效。文件在仓库外的私有路径（PORTFOLIO_FILE），没有就当没有持仓。
+
+    名单不公开：只有带站长口令的请求，公司接口里才多一个 portfolio 字段（web/api.py）。
+    """
     path = request.app.state.settings.portfolio_path
     if path is None or not path.exists():
         return Portfolio()
@@ -199,6 +214,9 @@ def render_page(request: Request, name: str, context: dict, status_code: int = 2
         "sources": [],
         "active_source": "",
         "experiment_admin_url": getattr(request.state, "experiment_admin_url", None),
+        # 站长才显示改状态的按钮（拆重复组、问库标注、重新整合）；没配口令时页面写明这些操作关着。
+        "site_owner": is_owner(request),
+        "owner_ready": bool(configured_token(settings)),
     }
     payload.update(context)
     return templates().TemplateResponse(request, name, redact_output(payload), status_code=status_code)
@@ -1084,7 +1102,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             "tree_back": f"/sources/{source.id}/tree/{article['id']}" if source.kind == "feishu" else "",
             "sources": sources,
             "sample_banner": banner,
-            "ask_models": ask_model_menu(settings),
+            "ask_models": _ask_menu(request),
             "chat_suggestions": _chat_suggestions(chat_asked),
         },
     )
@@ -1319,9 +1337,8 @@ def duplicates_page(request: Request):
 
 @router.post("/duplicates/{article_id}/separate")
 def duplicates_separate(request: Request, article_id: int):
-    """认错了：这篇不是同一篇。以后不再参与认重复，段落块和提及恢复。"""
-    if not _same_origin(request):
-        raise HTTPException(status_code=403)
+    """认错了：这篇不是同一篇。以后不再参与认重复，段落块和提及恢复。只有站长能拆（审核：以前谁都能循环调用拆光全库）。"""
+    require_owner(request)
     back = request.query_params.get("back") or ""
     with database(request) as conn:
         sources = active_sources(request, conn)
@@ -2079,12 +2096,11 @@ def day_page(request: Request, day: str):
 
 
 def _same_origin(request: Request) -> bool:
-    """POST 只接受本站页面发起的请求。没有 Origin 头的（命令行、测试）放行。"""
-    origin = request.headers.get("origin")
-    if not origin:
-        return True
-    host = request.headers.get("host", "")
-    return origin.split("://", 1)[-1] == host or origin == request.app.state.settings.public_base_url
+    """提问的 POST（/ask、/api/v1/ask、/api/mcp）只接受本站页面发起的请求。
+    没有 Origin 头的（命令行、外面的程序）放行：提问本来就对所有人开放，按 IP、次数和金额限（ask.over_quota）。
+    改状态的路由不用它，用 owner.require_owner。
+    """
+    return same_origin(request, require=False)
 
 
 def _ask_context(request: Request, sources, info: dict, conn) -> dict:
@@ -2121,8 +2137,16 @@ def _ask_context(request: Request, sources, info: dict, conn) -> dict:
         "llm_ready": llm_configured(request.app.state.settings),
         "model": active_model_id(request.app.state.settings),
         "history": queries.recent_answers(conn, 15),
-        "ask_models": ask_model_menu(request.app.state.settings),
+        "ask_models": _ask_menu(request),
     }
+
+
+def _ask_menu(request: Request) -> dict:
+    """站长能按次选模型、档位、读多少；别人只有固定的快答、最低档（ask_model.anonymous_choice）。"""
+    settings = request.app.state.settings
+    if is_owner(request):
+        return ask_model_menu(settings)
+    return {**anonymous_menu(settings), "ip_daily_limit": IP_DAILY_LIMIT}
 
 
 @router.get("/ask")
@@ -2156,7 +2180,7 @@ async def ask_submit(request: Request):
         scope, info = resolve_ask_scope(params, sources)
         if not question:
             return RedirectResponse("/ask?" + _query_string(**params), status_code=303)
-        result = start(conn, settings, question, scope, sources, choice=choice)
+        result = start(conn, settings, question, scope, sources, choice=choice, asker=asker(request))
         if result["id"] is not None:
             return RedirectResponse(f"/ask/{result['id']}", status_code=303)
         context = _ask_context(request, sources, info, conn)
@@ -2258,9 +2282,8 @@ FEEDBACK_ERRORS = {
 
 @router.post("/ask/{answer_id}/feedback")
 async def ask_feedback(request: Request, answer_id: int):
-    """回答页上的标注：某段原文不相关（再点一次取消），或补一篇漏了的文章。"""
-    if not _same_origin(request):
-        raise HTTPException(status_code=403, detail="跨站请求被拒绝")
+    """回答页上的标注：某段原文不相关（再点一次取消），或补一篇漏了的文章。只有站长能标（会进检索评测的回放）。"""
+    require_owner(request)
     form = await request.form()
     label = str(form.get("label") or "")
     with database(request) as conn:
@@ -2298,13 +2321,60 @@ async def ask_feedback(request: Request, answer_id: int):
 
 @router.post("/ask/{answer_id}/retry")
 async def ask_retry(request: Request, answer_id: int):
-    if not _same_origin(request):
-        raise HTTPException(status_code=403, detail="跨站请求被拒绝")
+    """出错的回答再整合一遍。沿用登记时的模型和档位、要花钱，所以只有站长能点，也算进每天的次数（ask.retry）。"""
+    require_owner(request)
+    who = asker(request)
     with database(request) as conn:
         if queries.get_answer(conn, answer_id) is None:
             raise HTTPException(status_code=404)
-        retry(conn, request.app.state.settings, answer_id)
+        retry(conn, request.app.state.settings, answer_id, asker=who)
     return RedirectResponse(f"/ask/{answer_id}", status_code=303)
+
+
+OWNER_STATES = {"in": "这个浏览器已经认出是站长。", "out": "这个浏览器已经退出站长。"}
+
+
+@router.get(OWNER_PAGE)
+def owner_page(request: Request):
+    """站长在自己的浏览器里贴一次口令，换一个只认本站的 Cookie。没有默认登录，口令只在服务端环境变量里。"""
+    notice = OWNER_STATES.get(request.query_params.get("state") or "", "")
+    return render_page(request, "owner.html", {"title": "站长", "notice": notice})
+
+
+@router.post(OWNER_PAGE)
+async def owner_login(request: Request):
+    # 登录也要本站页面发起，免得别的网站替人提交一个口令。
+    if not same_origin(request, require=True):
+        raise HTTPException(status_code=403, detail="跨站请求被拒绝")
+    settings = request.app.state.settings
+    token = configured_token(settings)
+    form = await request.form()
+    presented = str(form.get("token") or "").strip()
+    if not token:
+        missing = "站长口令没配置，这个站上改状态的操作都关着。"
+        return render_page(request, "owner.html", {"title": "站长", "error": missing}, status_code=403)
+    if not token_matches(settings, presented):
+        return render_page(request, "owner.html", {"title": "站长", "error": "口令不对。"}, status_code=403)
+    response = RedirectResponse(f"{OWNER_PAGE}?state=in", status_code=303)
+    response.set_cookie(
+        OWNER_COOKIE,
+        cookie_value(token),
+        max_age=COOKIE_DAYS * 86400,
+        path="/",
+        httponly=True,
+        secure=settings.public_base_url.startswith("https://"),
+        samesite="strict",
+    )
+    return response
+
+
+@router.post(OWNER_PAGE + "/logout")
+def owner_logout(request: Request):
+    if not same_origin(request, require=True):
+        raise HTTPException(status_code=403, detail="跨站请求被拒绝")
+    response = RedirectResponse(f"{OWNER_PAGE}?state=out", status_code=303)
+    response.delete_cookie(OWNER_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    return response
 
 
 @router.get("/media/{storage_path:path}")

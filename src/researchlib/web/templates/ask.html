@@ -21,7 +21,7 @@
       <p>{% if item.before or item.after %}<strong>命中段</strong> {% endif %}{{ item.text | highlight_full(result.terms) }}</p>
       {% if item.after %}<p><strong>下文</strong> {{ item.after | highlight_full(result.terms) }}</p>{% endif %}
     </details>
-    {% if result.id %}
+    {% if result.id and site_owner %}
     <form class="mark-form" action="/ask/{{ result.id }}/feedback" method="post">
       <input type="hidden" name="passage_hash" value="{{ digest }}">
       <input type="hidden" name="label" value="irrelevant"><input type="hidden" name="article" value="{{ item.article_id }}"><input type="hidden" name="chunk" value="{{ item.ord }}"><input type="hidden" name="n" value="{{ item.n }}">
@@ -74,7 +74,7 @@
       <div class="chat-content">
         {% if result.error %}
         <p class="chat-error" role="alert">{{ result.error }}</p>
-        {% if result.status == "error" and result.id %}<form class="retry-form" action="/ask/{{ result.id }}/retry" method="post"><button type="submit">重新整合</button></form>{% endif %}
+        {% if result.status == "error" and result.id %}{% if site_owner %}<form class="retry-form" action="/ask/{{ result.id }}/retry" method="post"><button type="submit">重新整合</button></form>{% else %}<p class="chat-notice">重新整合只有站长能点，可以把问题再问一次。</p>{% endif %}{% endif %}
         {% endif %}
         {% if result.failed_batches %}<p class="chat-warning chat-partial">资料分 {{ result.batches }} 批读，第 {{ result.failed_batches | join("、") }} 批未读到，回答可能不全。</p>{% endif %}
         {% if result.answer %}<div class="prose answer-body chat-markdown">{{ result.answer | answer_html(result.citations) }}</div>{% endif %}
@@ -97,7 +97,7 @@
         {% endif %}
         <div class="answer-tail">
         {% set fast = result.llm and result.llm.fast %}
-        {% if result.deepen and result.id and result.status == "done" and result.answer %}
+        {% if result.deepen and site_owner and result.id and result.status == "done" and result.answer %}
         {# 快答只读了一次读得完的那些：同一个问题、同一个范围，点一下按全读再答一遍（另算一次提问）。 #}
         <form class="deepen-form" action="/ask" method="post">
           <input type="hidden" name="q" value="{{ result.question }}">
@@ -106,7 +106,7 @@
           <p>这是快答，只读了 {{ result.citations | length }} 段资料。<button type="submit">全读再答一遍</button></p>
         </form>
         {% endif %}
-        {% if result.id %}
+        {% if result.id and site_owner %}
         <details class="answer-feedback"{% if result.feedback_error or result.missing %} open{% endif %}><summary>补充遗漏的文章</summary>
           <form id="missing" class="missing-form" action="/ask/{{ result.id }}/feedback" method="post">
             <input type="hidden" name="label" value="missing"><label class="sr" for="missing-ref">漏了哪篇</label><input id="missing-ref" name="ref" type="text" inputmode="url" placeholder="文章链接或编号" autocomplete="off" required><button type="submit">补上</button>

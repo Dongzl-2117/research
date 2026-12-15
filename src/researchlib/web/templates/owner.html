@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body %}
+{# 站长贴一次口令换 Cookie（HttpOnly、Secure、SameSite=Strict）。口令只在服务端的 RESEARCH_OWNER_TOKEN，页面不提示、不回显。 #}
+<header class="page-head">
+  <h1>站长</h1>
+</header>
+<section class="card owner-card">
+  {% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="chat-error" role="alert">{{ error }}</p>{% endif %}
+  {% if not owner_ready %}
+  <p>站长口令没配置，这个站上改状态的操作（拆重复组、问库标注、重新整合）都关着，问库只能用快答。</p>
+  {% elif site_owner %}
+  <p>这个浏览器已经认出是站长：能拆重复组、标注问库回答、重新整合，问库可以自选模型、思考强度和读多少。</p>
+  <form action="/owner/logout" method="post"><button class="mark" type="submit">在这个浏览器退出</button></form>
+  {% else %}
+  <p>贴上站长口令，这个浏览器以后就认得是站长。不知道口令的读者不用管这一页，看文章、检索、问库（快答）都不用登录。</p>
+  <form action="/owner" method="post" autocomplete="off">
+    <label for="owner-token">站长口令</label>
+    <input id="owner-token" name="token" type="password" autocomplete="current-password" required minlength="32">
+    <button type="submit">确认</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -5,6 +5,9 @@
   <h1>重复文章</h1>
   {% if only %}<p class="quiet"><a href="/duplicates">看全部</a></p>{% endif %}
 </header>
+{% if groups and not site_owner %}
+<p class="quiet">认错了的只有站长能拆开（{% if owner_ready %}<a href="/owner">站长登录</a>{% else %}站长口令没配置，拆开的按钮关着{% endif %}）。</p>
+{% endif %}
 {% if groups %}
 <ul class="dup-groups">
   {% for group in groups %}
@@ -20,9 +23,11 @@
         <span class="dup-role quiet">藏起</span>
         <a href="/articles/{{ item.id }}">{{ item.title }}</a>
         <span class="quiet">{{ item.source }} · <span class="num">{{ item.date }}</span> · 句子重合 <span class="num">{{ item.overlap }}%</span> · 长度 <span class="num">{{ item.length }}%</span>{% if item.marked %} · {{ item.marked }} 认出{% endif %}</span>
+        {% if site_owner %}
         <form class="dup-separate" action="/duplicates/{{ item.id }}/separate{% if only %}?back={{ only }}{% endif %}" method="post">
           <button class="mark" type="submit">不是同一篇</button>
         </form>
+        {% endif %}
       </li>
       {% endfor %}
     </ul>

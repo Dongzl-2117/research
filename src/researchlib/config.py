@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from researchlib.grok import LONG_LLM_TIMEOUT_S, grok_concurrency, long_timeout_s
@@ -75,7 +75,8 @@ class Settings:
     llm_timeout: float = float(LONG_LLM_TIMEOUT_S)
     # 同一个进程里同时在跑的 LLM 请求上限（问库分批、摘要、观点、论点、识图、译制加起来）。
     llm_concurrency: int = 8
-    # 持仓和观察名单。没有这个文件就当没有持仓。
+    # 持仓和观察名单。仓库是公开的，名单放在仓库外的私有路径（PORTFOLIO_FILE），没有这个文件就当没有持仓。
+    # 公开的页面、JSON、MCP 都不带它，只有带站长口令的请求才在公司接口里多一个 portfolio 字段。
     portfolio_path: Path | None = None
     # 首页断更提示。只看最近几天确实在做定时抓取的来源，抓取停着、只手动导归档时不会假警报。
     # 不想要时设 RESEARCH_STALE_BANNER=0。
@@ -93,6 +94,13 @@ class Settings:
     experiments_db: Path | None = None
     experiments_site_model: bool = False
     experiments_daily_pairs: int = 5
+
+    # 站长口令（RESEARCH_OWNER_TOKEN）：改状态的接口（拆重复组、问库标注、重新整合）只认它，问库按次选模型也要它。
+    # 少于 owner.MIN_TOKEN_CHARS 个字符按没配置算，那些接口一律 403。不进 repr，免得日志里带出来。
+    owner_token: str = field(default="", repr=False)
+    # 问库按 IP 限次时信不信 Cloudflare 填的 CF-Connecting-IP。只有应用端口只对本机开放、
+    # 外面只能经 Cloudflare Tunnel 进来时才能设 1（docker-compose.yml 默认 1），见 docs/deploy.md「站长口令」。
+    trust_cf_ip: bool = False
 
     @staticmethod
     def from_env(environ: dict[str, str] | None = None) -> Settings:
@@ -139,7 +147,8 @@ class Settings:
             if environ.get("RESEARCH_EXPERIMENTS_DB") else None,
             experiments_site_model=environ.get("RESEARCH_EXPERIMENTS_SITE_MODEL", "0") == "1",
             experiments_daily_pairs=int(environ.get("RESEARCH_EXPERIMENTS_DAILY_PAIRS", "5")),
-
+            owner_token=environ.get("RESEARCH_OWNER_TOKEN", "").strip(),
+            trust_cf_ip=environ.get("RESEARCH_TRUST_CF_IP", "0").strip() == "1",
         )
 
     @property
