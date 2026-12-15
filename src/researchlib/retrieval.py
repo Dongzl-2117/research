@@ -1284,7 +1284,8 @@ def _pair_similarities(conn, keys: list[tuple[int, int]]) -> dict[tuple[int, int
     rows = conn.execute(
         """
         WITH k AS (
-            SELECT article_id, ord, i FROM unnest(%(ids)s::bigint[], %(ords)s::int[]) WITH ORDINALITY AS k(article_id, ord, i)
+            SELECT article_id, ord, i
+            FROM unnest(%(ids)s::bigint[], %(ords)s::int[]) WITH ORDINALITY AS k(article_id, ord, i)
         ), v AS (
             SELECT k.i, e.embedding FROM k
             JOIN chunk_embeddings e ON e.article_id = k.article_id AND e.ord = k.ord AND e.model = %(model)s
