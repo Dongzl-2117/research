@@ -12,6 +12,7 @@
 菜单里还有一项「读多少」（``depth``，11-27）：默认 ``full``，后台取最多 240 段、分批读完再写；
 ``fast``（快答）只取最相关的、一次请求读得完的那些（``retrieval.BUDGETS["fast"]``），不分批。
 慢在分批读（#32 六批里最慢的一批想了 23 分钟），快答省的是这一步，思考强度不跟着降：两样各选各的。
+12-14 起分批摘录另有三道限（``ask.MAP_EFFORT``、``MAP_MAX_TOKENS``、``MAP_TIMEOUT_S``）：摘录只往低换到 high，写回答照旧用这里选的档。
 没选过就是 ``full``，记下来的值里只有快答才带 ``depth``，以前的回答都是全读。
 """
 
@@ -26,6 +27,7 @@ from researchlib.llm_provider import PROVIDER_DEEPSEEK, PROVIDER_GROK, provider_
 
 EFFORTS = {PROVIDER_GROK: GROK_EFFORTS, PROVIDER_DEEPSEEK: DEEPSEEK_EFFORTS}
 # 问库默认用各家的最高档（Zhilin 11-09 定问库保持最深思考，不为提速降强度；11-10 换 Grok 后在卡片上再确认 xhigh）。
+# 12-14 Zhilin 同意分批摘录降档（见 ask.MAP_EFFORT），这里的默认档只管扩词和写回答。
 # 别的调用方不受影响：Grok 全站仍是 high，见 researchlib.grok。
 DEFAULT_EFFORT = {PROVIDER_GROK: "xhigh", PROVIDER_DEEPSEEK: "max"}
 EFFORT_LABELS = {"low": "低", "medium": "中", "high": "高", "xhigh": "最高", "max": "最高"}
