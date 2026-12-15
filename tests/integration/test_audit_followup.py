@@ -20,6 +20,11 @@ from researchlib.web.experiments import create_experiment_app
 from researchlib.web.queries import Scope
 
 
+def _owner(settings):
+    """问库走站长那条路：按请求选的读多少（全读、分批）照用。匿名提问一律快答，见 test_ask_quota.py。"""
+    return {"X-Research-Owner": settings.owner_token}
+
+
 def setup_sources(conn, settings, tmp_path):
     sources = [Source("audit-a", "虚构札记甲", "王小明", "markdown", True),
                Source("audit-b", "虚构札记乙", "李四", "markdown", True)]
@@ -282,7 +287,7 @@ def test_library_ask_other_author_stays_inside_that_author(conn, settings, tmp_p
 
     monkeypatch.setattr(ask, "llm_configured", lambda _: True)
     monkeypatch.setattr(ask, "chat", chat)
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), headers=_owner(settings)) as client:
         rejected = client.post("/api/v1/ask", json={"question": question, "article": current, "chat": True})
         assert rejected.status_code == 400
         response = client.post("/api/v1/ask", json={"question": question, "wait": True})
@@ -317,7 +322,7 @@ def test_article_ask_keeps_selected_article_when_question_names_another_author(
     if batched:
         monkeypatch.setattr(ask, "SINGLE_CALL_CHARS", 1000)
         monkeypatch.setattr(ask, "BATCH_CHARS", 600)
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), headers=_owner(settings)) as client:
         response = client.post("/api/v1/ask", json={
             "question": "李四的判断与当前这篇有何不同？", "article": current, "wait": True,
         })
@@ -361,7 +366,7 @@ def test_ask_preserves_explicit_filters(conn, settings, tmp_path, monkeypatch, f
 
     monkeypatch.setattr(ask, "llm_configured", lambda _: True)
     monkeypatch.setattr(ask, "chat", chat)
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), headers=_owner(settings)) as client:
         response = client.post("/api/v1/ask", json={"question": "收入结构", "wait": True, **options})
         assert response.status_code == 200, response.text
         payload = response.json()
@@ -408,7 +413,7 @@ def test_queued_ask_intersects_saved_scope_with_live_sources(
     monkeypatch.setattr(ask, "retrieve", capture)
     monkeypatch.setattr(ask, "llm_configured", lambda _: True)
     monkeypatch.setattr(ask, "chat", chat)
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), headers=_owner(settings)) as client:
         pending = client.post("/api/v1/ask", json={
             "question": "苹果收入", "company": apple, "from": "2026-01-01", "to": "2026-01-01",
             "tree": current, "wait": False,

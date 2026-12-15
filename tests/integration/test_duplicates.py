@@ -222,12 +222,18 @@ def test_prefers_longer_commentary_over_more_images(conn, settings):
     assert zsxq["duplicate_of"] is None and mp_row["duplicate_of"] == zsxq["id"]
 
 
-def test_duplicates_page_lists_groups_and_separates(conn, settings):
+def test_duplicates_page_lists_groups_and_separates(conn, settings, owner_headers):
     _store(conn, settings, "fangwei-mp", [_doc("mp/p.md", "腾讯的广告库存", BODY)])
     _store(conn, settings, "fangwei-zsxq", [_doc("zsxq:p", "星球", BODY + "\n\n星球里补一句：这篇先发在公众号。")])
     copy, kept = _row(conn, "mp/p.md"), _row(conn, "zsxq:p")
     assert copy["duplicate_of"] == kept["id"]
-    with TestClient(create_app(settings)) as client:
+    # 没带站长口令：页面照常列出，但没有「拆开」按钮，直接 POST 也 403（审核：以前谁都能循环调用拆光全库）。
+    with TestClient(create_app(settings)) as guest:
+        only = guest.get("/duplicates", params={"article": kept["id"]}).text
+        assert f'/duplicates/{copy["id"]}/separate' not in only and 'href="/owner"' in only
+        refused = guest.post(f"/duplicates/{copy['id']}/separate", follow_redirects=False)
+        assert refused.status_code == 403 and _row(conn, "mp/p.md")["duplicate_of"] == kept["id"]
+    with TestClient(create_app(settings), headers=owner_headers) as client:
         page = client.get("/duplicates").text
         assert f'id="a-{kept["id"]}"' in page and f'href="/articles/{copy["id"]}"' in page
         assert "句子重合" in page and "认出" in page
@@ -236,7 +242,7 @@ def test_duplicates_page_lists_groups_and_separates(conn, settings):
         assert f'href="/duplicates?article={kept["id"]}"' in article
         only = client.get("/duplicates", params={"article": kept["id"]}).text
         assert f'action="/duplicates/{copy["id"]}/separate?back={kept["id"]}"' in only
-        # 别的站点发来的 POST 不接。
+        # 别的站点发来的 POST 不接，带着口令也不接。
         forged = client.post(
             f"/duplicates/{copy['id']}/separate", headers={"origin": "https://evil.example"}, follow_redirects=False
         )

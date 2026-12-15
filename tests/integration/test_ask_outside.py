@@ -36,13 +36,18 @@ def _tool(client, msg_id, name, arguments):
     return _rpc(client, msg_id, "tools/call", {"name": name, "arguments": arguments})["result"]
 
 
-def _asked(conn, n, *, status="done", hours_ago=1.0):
-    """登记 n 次以前的问库（不跑）。"""
+def _asked(conn, n, *, status="done", hours_ago=1.0, client="", owner=False, cost=None):
+    """登记 n 次以前的问库（不跑），和 start 一样在 ask_attempts 各记一行。"""
     for _ in range(n):
-        conn.execute(
+        answer_id = conn.execute(
             "INSERT INTO llm_answers (question, scope, answer, citations, model, status, created_at)"
-            " VALUES ('合成问题', '{}', '', '[]', '', %s, now() - make_interval(secs => %s))",
+            " VALUES ('合成问题', '{}', '', '[]', '', %s, now() - make_interval(secs => %s)) RETURNING id",
             (status, hours_ago * 3600),
+        ).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO ask_attempts (answer_id, kind, owner, client, cost_usd, created_at)"
+            " VALUES (%s, 'ask', %s, %s, %s, now() - make_interval(secs => %s))",
+            (answer_id, owner, client, cost, hours_ago * 3600),
         )
     conn.commit()
 
@@ -106,7 +111,8 @@ def test_stream_freezes_actual_numbered_citations_before_first_answer_text(conn,
 
     monkeypatch.setattr(ask_module, "_passages", different_order)
     monkeypatch.setattr(ask_module, "synthesize", write)
-    with TestClient(create_app(settings)) as client:
+    # 站长的提问按默认全读；匿名的快答另有测试（test_ask_quota.py）。
+    with TestClient(create_app(settings), headers={"X-Research-Owner": settings.owner_token}) as client:
         answer_id = client.post("/api/v1/ask", json={"question": QUESTION}).json()["id"]
         page = client.get(f"/ask/{answer_id}").text
         assert "模型实际读到的上文" in page and "模型实际读到的下文" in page
@@ -181,7 +187,7 @@ def test_daily_limit_keeps_the_passages_and_says_when(conn, settings, monkeypatc
     assert not calls and _count(conn) == before
 
 
-def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypatch):
+def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypatch, owner_headers):
     _sample(conn, settings)
     monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: ("重新整合好了 [1]。", "synthetic-model"))
     monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
@@ -197,14 +203,20 @@ def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypat
         _asked(conn, 2, status="running", hours_ago=0)
         page = client.post("/ask", data={"q": QUESTION})
         assert "已经有 2 个问题在整合，等几分钟再问。先给出召回的原文段落。" in page.text
-        assert client.post(f"/ask/{failed}/retry", follow_redirects=False).status_code == 303
+        # 重新整合只有站长能点；站长也受同时整合个数的限制。
+        assert client.post(f"/ask/{failed}/retry", follow_redirects=False).status_code == 403
+        retried = client.post(f"/ask/{failed}/retry", headers=owner_headers, follow_redirects=False)
+        assert retried.status_code == 303
         held = conn.execute("SELECT status, error FROM llm_answers WHERE id = %s", (failed,)).fetchone()
         assert held["status"] == "error" and "到时候再点「重新整合」" in held["error"]
         assert "到时候再点「重新整合」" in client.get(f"/ask/{failed}").text
         conn.execute("UPDATE llm_answers SET status = 'done' WHERE status = 'running'")
         conn.commit()
-        client.post(f"/ask/{failed}/retry")
+        client.post(f"/ask/{failed}/retry", headers=owner_headers)
         assert "重新整合好了" in client.get(f"/ask/{failed}").text
+    # 两次重新整合只有放行的那次登记了。
+    kinds = conn.execute("SELECT kind FROM ask_attempts WHERE answer_id = %s", (failed,)).fetchall()
+    assert [row["kind"] for row in kinds] == ["retry"]
 
 
 def test_llms_txt_says_no_login_and_how_to_wait(conn, settings):

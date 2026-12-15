@@ -204,3 +204,18 @@ def test_chat_sends_the_chosen_effort_only_when_settings_carry_one(tmp_path, mon
     llm_module.chat(apply(settings, AskModel("grok", "xhigh")), [{"role": "user", "content": "hi"}])
     assert sent == ["high", "xhigh"]
     health.reset_llm_cache()
+
+
+@pytest.mark.parametrize("provider", ["grok", "deepseek"])
+def test_anonymous_choice_is_fast_and_the_lowest_effort(tmp_path, provider):
+    """没带站长口令的提问一律用这一档：全站那一家、最低的思考档、快答。菜单只列这一档，标着 locked。"""
+    settings = _settings(tmp_path, provider)
+    choice = ask_model.anonymous_choice(settings)
+    assert choice == AskModel(provider, ask_model.EFFORTS[provider][0], ask_model.DEPTH_FAST)
+    assert choice.effort == "low" and choice.fast
+    menu = ask_model.anonymous_menu(settings)
+    assert menu["locked"] is True and menu["default"] == choice.as_json()
+    assert [p["id"] for p in menu["providers"]] == [provider]
+    assert [e["id"] for e in menu["providers"][0]["efforts"]] == [choice.effort]
+    assert [d["id"] for d in menu["depths"]] == [ask_model.DEPTH_FAST]
+    assert menu["default_label"].endswith("快答")

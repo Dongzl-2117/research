@@ -112,10 +112,10 @@ def _hide(conn, article_id):
     conn.commit()
 
 
-def test_missing_article_form_does_not_accept_or_show_hidden_posts(conn, settings):
+def test_missing_article_form_does_not_accept_or_show_hidden_posts(conn, settings, owner_headers):
     guest_id, owner_id = _two_posts(conn, settings)
     answer_id = _answer(conn, "坪效还在往上走[1]。", [_citation(owner_id, 1, OWNER_TEXT)])
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), headers=owner_headers) as client:
         refused = client.post(
             f"/ask/{answer_id}/feedback", data={"label": "missing", "ref": str(guest_id)}, follow_redirects=False
         )

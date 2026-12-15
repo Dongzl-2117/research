@@ -14,7 +14,7 @@ from researchlib.sources import enabled_sources, load_sources
 from researchlib.web.app import create_app
 
 
-def test_replay_follows_marked_passage_across_rechunk(conn, settings, monkeypatch):
+def test_replay_follows_marked_passage_across_rechunk(conn, settings, monkeypatch, owner_headers):
     monkeypatch.setenv("ALLOW_SAMPLE_SEED", "1")
     load_sample(conn, settings)
     monkeypatch.setattr(ask_module, "chat", lambda *a, **kw: ("库存见原文[1]。", "fixture"))
@@ -32,7 +32,7 @@ def test_replay_follows_marked_passage_across_rechunk(conn, settings, monkeypatc
         conn.commit()
 
     update(f"## 库存\n\n{evidence}")
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), headers=owner_headers) as client:
         posted = client.post("/ask", data={"q": "库存", "source": "fangwei-mp"}, follow_redirects=False)
         page = posted.headers["location"]
         answer_page = client.get(page).text

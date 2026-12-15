@@ -583,7 +583,7 @@ def test_ask_runs_in_background_and_page_waits(conn, settings, monkeypatch):
         assert client.get(f"/api/v1/answers/{answer_id}").json()["status"] == "done"
 
 
-def test_interrupted_answer_can_be_retried(conn, settings, monkeypatch):
+def test_interrupted_answer_can_be_retried(conn, settings, monkeypatch, owner_headers):
     _sample(conn, settings)
     monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: ("重新整合好了 [1]。", "grok-test"))
     row = conn.execute(
@@ -594,6 +594,11 @@ def test_interrupted_answer_can_be_retried(conn, settings, monkeypatch):
     conn.commit()
     assert ask_module.mark_interrupted(conn) == 1
     with TestClient(create_app(settings)) as client:
+        # 没带站长口令：页面说明只有站长能点，直接 POST 也 403，不动这一条。
+        page = client.get(f"/ask/{row['id']}")
+        assert "重新整合只有站长能点" in page.text
+        assert client.post(f"/ask/{row['id']}/retry", follow_redirects=False).status_code == 403
+    with TestClient(create_app(settings), headers=owner_headers) as client:
         page = client.get(f"/ask/{row['id']}")
         assert "重新整合" in page.text
         retried = client.post(f"/ask/{row['id']}/retry", follow_redirects=False)
@@ -666,16 +671,38 @@ def test_companies_page_pins_holdings_and_company_page_defaults_to_deep(conn, se
         assert "持仓近况" not in home
 
 
-def test_companies_page_does_not_surface_portfolio_names(conn, settings, tmp_path):
+def test_companies_page_does_not_surface_portfolio_names(conn, settings, tmp_path, owner_headers):
     from dataclasses import replace as dc_replace
 
+    _sample(conn, settings)
     portfolio = tmp_path / "portfolio.yaml"
     portfolio.write_text("holdings:\n  - 腾讯\n  - 不存在的公司\nwatch: []\n", encoding="utf-8")
     custom = dc_replace(settings, portfolio_path=portfolio)
+    tencent = _company_id(conn, "腾讯")
+
+    def mcp(client, name, arguments, **kwargs):
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+        return client.post("/api/mcp", json=message, **kwargs).json()["result"]["structuredContent"]
+
     with TestClient(create_app(custom)) as client:
         listing = client.get("/companies").text
         assert "不存在的公司" not in listing
         assert "持仓和观察" not in listing
+        # 公开的 JSON 和 MCP 都不带 portfolio 字段（审核：以前人人都能读到持仓名单）。
+        companies = client.get("/api/v1/companies", params={"all": "1"}).json()["companies"]
+        assert companies and all("portfolio" not in item for item in companies)
+        assert "portfolio" not in client.get(f"/api/v1/companies/{tencent}").json()
+        assert all("portfolio" not in item for item in mcp(client, "list_companies", {"all": True})["companies"])
+        assert "portfolio" not in mcp(client, "get_company", {"id": tencent})
+        # 站长带口令才看得到。
+        owned = client.get(f"/api/v1/companies/{tencent}", headers=owner_headers).json()
+        assert owned["portfolio"] == "holding"
+        listed = client.get("/api/v1/companies", params={"all": "1"}, headers=owner_headers).json()["companies"]
+        assert {item["name"]: item["portfolio"] for item in listed}["腾讯"] == "holding"
+    # 名单文件不在（新机器还没放私有文件）：站长看到的也只是没有持仓，不报错。
+    missing = dc_replace(settings, portfolio_path=tmp_path / "absent.yaml")
+    with TestClient(create_app(missing), headers=owner_headers) as client:
+        assert client.get(f"/api/v1/companies/{tencent}").json()["portfolio"] is None
 
 
 def test_mentions_rebuild_when_company_aliases_change(conn, settings):

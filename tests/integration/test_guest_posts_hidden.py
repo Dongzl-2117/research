@@ -248,7 +248,7 @@ def _id(conn, external_id):
     return conn.execute("SELECT id FROM articles WHERE external_id = %s", (external_id,)).fetchone()["id"]
 
 
-def test_every_entry_by_article_id_hides_guest_posts(conn, settings):
+def test_every_entry_by_article_id_hides_guest_posts(conn, settings, owner_headers):
     """按编号打开一篇的入口都和文章页一样：目录页、改动页、问库「只问这篇」、认错重复、接口、MCP。
 
     以前文章页 404，换成 /sources/<来源>/tree/<编号> 就能读到网友帖的标题和正文。
@@ -306,7 +306,8 @@ def test_every_entry_by_article_id_hides_guest_posts(conn, settings):
         assert client.get(f"/articles/{guest_id}/revisions").status_code == 404
         assert client.get(f"/articles/{guest_id}/zh").status_code == 404
         assert client.get(f"/articles/{guest_id}/original").status_code == 404
-        assert client.post(f"/duplicates/{guest_id}/separate", follow_redirects=False).status_code == 404
+        separate = client.post(f"/duplicates/{guest_id}/separate", headers=owner_headers, follow_redirects=False)
+        assert separate.status_code == 404
 
         # 问库「只问这篇」：页面不报出网友帖的标题。
         ask = client.get("/ask", params={"article": str(guest_id)})

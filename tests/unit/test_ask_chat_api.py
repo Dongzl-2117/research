@@ -53,8 +53,9 @@ def test_api_preserves_every_scope_field_and_renders_with_original_executor(clie
     assert '<pre><code class="language-text">[1000]' in payload["answer_html"]
     question, scope, sources, kwargs = captured[0]
     assert question == "渠道增长" and len(captured) == 1
-    # 没选模型：用全站那一家和问库的默认档。
-    assert kwargs == {"choice": AskModel("grok", "xhigh")}
+    # 没选模型：用全站那一家和问库的默认档。没带站长口令，start 收到的 asker 不是站长，在里面换成快答、最低档。
+    assert set(kwargs) == {"choice", "asker"} and kwargs["choice"] == AskModel("grok", "xhigh")
+    assert kwargs["asker"].owner is False and len(kwargs["asker"].client) == 32
     assert scope.source_ids == ["synthetic"] and scope.company_id == 12
     assert scope.article_id == 13 and scope.tree_id == 14
     assert scope.date_from == date(2026, 10, 1) and scope.date_to == date(2026, 11, 1)

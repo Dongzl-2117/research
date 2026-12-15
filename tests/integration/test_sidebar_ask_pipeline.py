@@ -13,6 +13,12 @@ from researchlib.llm import LLMError
 from researchlib.web.app import create_app
 
 
+def _client(settings):
+    """这一组测的是站长那条路：能选模型、档位、读多少，能重新整合、全读再答。
+    匿名提问的锁档和限次见 test_ask_quota.py。"""
+    return TestClient(create_app(settings), headers={'X-Research-Owner': settings.owner_token})
+
+
 def _article(conn, external, source='fangwei-mp', chunks=None):
     chunks = chunks or ['渠道优势来自订阅分发，价格为10美元。Synthetic evidence. ' * 12]
     body = '\n\n'.join(chunks)
@@ -60,7 +66,7 @@ def test_sidebar_async_and_original_sync_share_expansion_deep_evidence_and_check
     params = {'question': '渠道优势', 'source': 'fangwei-mp'}
     if restricted:
         params['article'] = identity
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         original = client.post('/api/v1/ask', json={**params, 'wait': True}).json()
         first = client.post('/api/v1/ask', json={**params, 'wait': False}).json()
         sidebar = client.get(f"/api/v1/answers/{first['id']}").json()
@@ -84,7 +90,7 @@ def test_sidebar_async_and_original_sync_share_expansion_deep_evidence_and_check
 
 def test_sidebar_old_chat_contract_is_explicitly_rejected_instead_of_silently_narrowed(conn, settings, model):
     identity = _article(conn, 'legacy')
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         response = client.post('/api/v1/ask', json={
             'question': '渠道优势', 'article': identity, 'chat': True,
             'history': [{'role': 'assistant', 'content': '旧回答不能变成新证据[999]'}],
@@ -99,7 +105,7 @@ def test_sidebar_no_model_preserves_raw_evidence_and_scope_errors(conn, settings
     identity = _article(conn, 'raw')
     _article(conn, 'outside', 'fangwei-zsxq')
     monkeypatch.setattr(ask_module, 'llm_configured', lambda _settings: False)
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         raw = client.post('/api/v1/ask', json={
             'question': '渠道优势', 'article': identity, 'source': 'fangwei-mp',
         }).json()
@@ -121,7 +127,7 @@ def test_sidebar_error_retry_uses_original_answer_id_job_and_retained_scope(conn
         raise LLMError('合成模型故障')
 
     monkeypatch.setattr(ask_module, 'chat', failed)
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={
             'question': '渠道优势', 'article': identity, 'source': 'fangwei-mp',
         }).json()
@@ -159,7 +165,7 @@ def test_running_answer_shows_partial_text_and_progress_then_clears_it_on_error(
 
     monkeypatch.setattr(ask_module, 'chat', fake_chat)
     params = {'article': identity, 'source': 'fangwei-mp'}
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={'question': '渠道优势', **params}).json()
         saved = client.get(f"/api/v1/answers/{first['id']}").json()
         outcome['fail'] = True
@@ -191,7 +197,7 @@ def test_chosen_model_reaches_every_call_and_survives_retry(conn, settings, monk
         return '渠道优势来自订阅分发[1]。', 'deepseek-flash'
 
     monkeypatch.setattr(ask_module, 'chat', fake_chat)
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={
             'question': '渠道优势', 'article': identity, 'source': 'fangwei-mp', 'model': 'deepseek', 'effort': 'high',
         }).json()
@@ -242,7 +248,7 @@ def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, setting
         return '订阅渠道优势来自分发效率[1]。', 'deepseek-flash'
 
     monkeypatch.setattr(ask_module, 'chat', fake_chat)
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         fast = client.post('/api/v1/ask', json={
             'question': '订阅渠道优势', 'source': 'fangwei-mp', 'model': 'deepseek', 'effort': 'high', 'depth': 'fast',
         }).json()
@@ -301,7 +307,7 @@ def test_fast_answer_on_one_article_reads_it_whole_or_picks_by_the_question(conn
         return '订阅渠道优势来自分发效率[1]。', 'synthetic'
 
     monkeypatch.setattr(ask_module, 'chat', fake_chat)
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         answers = []
         for identity in (short, long):
             first = client.post('/api/v1/ask', json={'question': '订阅渠道优势', 'article': identity, 'depth': 'fast'})
@@ -325,7 +331,7 @@ def test_form_post_without_script_and_old_answers(conn, settings, model):
         " VALUES ('旧问题', '{}', '旧回答', '[]', 'grok-4.7', 'done', '[]', '{}') RETURNING id"
     ).fetchone()['id']
     conn.commit()
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         form = {'q': '渠道优势', 'article': str(identity), 'model': 'deepseek', 'effort': 'xhigh'}
         posted = client.post('/ask', data=form)
         before = client.get(f'/api/v1/answers/{old}').json()
@@ -367,7 +373,7 @@ def test_sidebar_long_summary_uses_original_deep_budget_and_batch_failure_report
 
     monkeypatch.setattr(ask_module, 'llm_configured', lambda s: True)
     monkeypatch.setattr(ask_module, 'chat', fake_chat)
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={
             'question': ask_module.PRESETS['article'], 'article': identity,
         }).json()
@@ -389,7 +395,7 @@ def test_long_article_specific_question_without_evidence_does_not_start_a_job(co
     identity = _article(conn, 'long-scope', chunks=chunks)
     assert sum(map(len, chunks)) > retrieval.CHAR_BUDGET_ARTICLE
     monkeypatch.setattr(retrieval, 'semantic_candidates', lambda conn, query, scope, rows, **kw: (rows, {}))
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         result = client.post('/api/v1/ask', json={'question': 'unrelatedticker', 'article': identity}).json()
     count = conn.execute('SELECT count(*) AS n FROM llm_answers').fetchone()['n']
     assert (len(result['citations']), count, len(model)) == (0, 0, 0)
@@ -399,7 +405,7 @@ def test_long_article_specific_question_without_evidence_does_not_start_a_job(co
 def test_sidebar_long_input_and_supplied_history_have_original_single_turn_semantics(conn, settings, model):
     identity = _article(conn, 'input')
     question = '渠道\x00优势' + '甲' * 600
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={
             'question': question, 'article': identity,
             'history': [{'role': 'assistant', 'content': '历史秘密标记不要作为证据'}],
@@ -433,7 +439,7 @@ def test_sidebar_async_submission_uses_original_job_executor(conn, settings, mon
     monkeypatch.setattr(ask_module, '_inline', lambda: False)
     monkeypatch.setattr(ask_module._executor, 'submit', capture)
     monkeypatch.setattr(ask_module, '_active', set())
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={'question': '渠道优势', 'source': 'fangwei-mp'}).json()
         assert first['status'] == 'running' and first['citations']
         assert len(submitted) == 1
@@ -463,7 +469,7 @@ def test_queued_answer_is_not_expired_and_an_expired_one_does_not_run(conn, sett
     monkeypatch.setattr(ask_module, '_inline', lambda: False)
     monkeypatch.setattr(ask_module._executor, 'submit', lambda *args, **kwargs: submitted.append(args))
     monkeypatch.setattr(ask_module, '_active', set())
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={'question': '渠道优势', 'source': 'fangwei-mp'}).json()
     conn.execute(
         "UPDATE llm_answers SET updated_at = now() - interval '1 hour', answer = '过期草稿[1]',"
@@ -501,7 +507,7 @@ def test_resubmitted_question_with_the_same_request_id_is_not_synthesized_twice(
     monkeypatch.setattr(ask_module._executor, 'submit', lambda *args, **kwargs: submitted.append(args))
     monkeypatch.setattr(ask_module, '_active', set())
     body = {'question': '渠道优势', 'source': 'fangwei-mp', 'request_id': 'a1b2c3d4-e5f6-7788'}
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         first = client.post('/api/v1/ask', json={**body, 'wait': first_wait}).json()
         again = client.post('/api/v1/ask', json={**body, 'wait': retry_wait}).json()
         other = client.post('/api/v1/ask', json={**body, 'request_id': 'ffffeeee-0000-1111'}).json()
@@ -518,7 +524,7 @@ def test_resubmitted_question_with_the_same_request_id_is_not_synthesized_twice(
     ask_module._run_tracked(settings, first['id'])
     conn.commit()
     calls = len(model)
-    with TestClient(create_app(settings)) as client:
+    with _client(settings) as client:
         late = client.post('/api/v1/ask', json={**body, 'wait': retry_wait}).json()
     assert late['id'] == first['id'] and late['status'] == 'done'
     assert late['answer'] and late['checks'] and len(model) == calls and len(submitted) == 3
@@ -529,10 +535,10 @@ def test_waiting_retries_arriving_together_register_one_job(conn, settings, monk
     gate = Barrier(2)
     over_quota = ask_module.over_quota
 
-    def enter_together(db):
+    def enter_together(db, *args, **kwargs):
         # 两个请求都已查过该编号，都还没拿到登记用的事务锁。
         gate.wait(timeout=10)
-        return over_quota(db)
+        return over_quota(db, *args, **kwargs)
 
     submitted = []
     monkeypatch.setattr(ask_module, 'over_quota', enter_together)
@@ -541,7 +547,7 @@ def test_waiting_retries_arriving_together_register_one_job(conn, settings, monk
     monkeypatch.setattr(ask_module, '_active', set())
     monkeypatch.setattr(ask_module._executor, 'submit', lambda *args, **kwargs: submitted.append(args))
     body = {'question': '渠道优势', 'source': 'fangwei-mp', 'request_id': 'same-waiting-call', 'wait': True}
-    with TestClient(create_app(settings)) as client, ThreadPoolExecutor(max_workers=2) as workers:
+    with _client(settings) as client, ThreadPoolExecutor(max_workers=2) as workers:
         pending = [workers.submit(client.post, '/api/v1/ask', json=body) for _ in range(2)]
         answers = [request.result(timeout=20).json() for request in pending]
     assert answers[0]['id'] == answers[1]['id']

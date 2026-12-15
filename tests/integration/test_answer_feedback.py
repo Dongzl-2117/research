@@ -16,11 +16,11 @@ def _sample(conn, settings):
     load_sample(conn, settings)
 
 
-def _answer(conn, settings, monkeypatch, reply, **filters):
+def _answer(conn, settings, monkeypatch, reply, headers=None, **filters):
     monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: (reply, "grok-test"))
     monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '宁德时代'").fetchone()["id"]
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(settings), headers=headers)
     client.__enter__()
     form = {"q": "宁德时代的库存和产能", "company": str(company), **filters}
     posted = client.post("/ask", data=form, follow_redirects=False)
@@ -43,9 +43,9 @@ def test_answer_page_lists_unverified_sentences(conn, settings, monkeypatch):
         client.__exit__(None, None, None)
 
 
-def test_marks_toggle_and_missing_articles_feed_the_replay(conn, settings, monkeypatch):
+def test_marks_toggle_and_missing_articles_feed_the_replay(conn, settings, monkeypatch, owner_headers):
     _sample(conn, settings)
-    client, answer_id = _answer(conn, settings, monkeypatch, "宁德时代的库存还没写完[1]。")
+    client, answer_id = _answer(conn, settings, monkeypatch, "宁德时代的库存还没写完[1]。", headers=owner_headers)
     try:
         row = conn.execute("SELECT citations FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()
         first = row["citations"][0]
@@ -81,12 +81,12 @@ def test_marks_toggle_and_missing_articles_feed_the_replay(conn, settings, monke
     assert timing(conn)["answers"] >= 1
 
 
-def test_feedback_replay_uses_sources_still_enabled(conn, settings, monkeypatch):
+def test_feedback_replay_uses_sources_still_enabled(conn, settings, monkeypatch, owner_headers):
     _sample(conn, settings)
     sources = enabled_sources(load_sources(settings.sources_path))
     other_sources = [s for s in sources if s.id != "fangwei-mp"]
     for filters in ({}, {"source": "fangwei-mp"}):
-        client, answer_id = _answer(conn, settings, monkeypatch, "库存还没写完[1]。", **filters)
+        client, answer_id = _answer(conn, settings, monkeypatch, "库存还没写完[1]。", owner_headers, **filters)
         try:
             answer = client.get(f"/api/v1/answers/{answer_id}").json()
             citation = answer["citations"][0]

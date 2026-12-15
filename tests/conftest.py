@@ -8,6 +8,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# 测试用的站长口令，只在测试里用，长度够 owner.MIN_TOKEN_CHARS。
+OWNER_TOKEN = "test-owner-token-0123456789abcdef0123456789"
+
 
 def _database_name(url: str) -> str:
     return url.rsplit("/", 1)[-1].split("?", 1)[0]
@@ -55,8 +58,15 @@ def settings(database_url, tmp_path):
             "BIND_HOST": "127.0.0.1",
             "BIND_PORT": "8088",
             "DISPLAY_TIMEZONE": "Asia/Shanghai",
+            "RESEARCH_OWNER_TOKEN": OWNER_TOKEN,
         }
     )
+
+
+@pytest.fixture
+def owner_headers() -> dict[str, str]:
+    """站长身份的请求头。改状态的路由（拆重复组、反馈、重新整合）没有它一律 403。"""
+    return {"X-Research-Owner": OWNER_TOKEN}
 
 
 @pytest.fixture
