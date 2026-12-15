@@ -100,7 +100,8 @@ BATCH_CHARS = 36000
 # 问库用自己的一份并发上限（_MAP_SLOT），不占摘要、观点、识图共用的 RESEARCH_LLM_CONCURRENCY。可用 ASK_MAP_WORKERS 改。
 MAP_WORKERS = max(1, int(os.environ.get("ASK_MAP_WORKERS", "6") or "6"))
 _MAP_SLOT = threading.BoundedSemaphore(MAP_WORKERS)
-# 分批摘录的三道限（12-14 Zhilin 同意「每批摘录加 token 上限和 3 分钟超时，超时按读取失败处理；摘录降档，汇总保持高档」）。
+# 分批摘录的三道限。12-14 Zhilin 同意「每批摘录加 token 上限和 3 分钟超时，超时按读取失败处理；
+# 摘录降档，汇总保持高档」。
 # 11-16 #32：六批里一批想了约 55 万 token，光摘录 23 分钟，整条 26.5 分钟；常态全读 6 到 9 分钟，慢在摘录加最深思考。
 # ASK_MAP_EFFORT：摘录用的思考强度，只往低换、不往高换（选了 low 的照旧 low）；空串或那家没有这一档就不换。
 # ASK_MAP_MAX_TOKENS：摘录一次最多输出多少 token（含思考）；正文被思考挤空时 llm.chat 自己加一次额度。0 不设。
