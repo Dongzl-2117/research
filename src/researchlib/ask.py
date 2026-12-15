@@ -803,8 +803,6 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "batches": 1 if chars <= SINGLE_CALL_CHARS else len(_batches(passages, BATCH_CHARS)),
             "failed_batches": synth_report.get("failed_batches", []),
             "timed_out_batches": synth_report.get("timed_out_batches", []),
-            "read_s": synth_report.get("read_s"),
-            "write_s": synth_report.get("write_s"),
             "map_effort": synth_report.get("map_effort", ""),
             "expansions": expansions,
             "llm": choice.as_json(),
