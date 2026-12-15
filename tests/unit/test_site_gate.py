@@ -29,7 +29,8 @@ def test_pages_send_strangers_to_login_and_api_says_401(tmp_path):
     client = _client(tmp_path)
     page = client.get("/probe?q=a b")
     assert page.status_code == 303
-    assert page.headers["location"] == "/login?next=%2Fprobe%3Fq%3Da%20b"
+    # next 解码后是原来的地址 /probe?q=a%20b
+    assert page.headers["location"] == "/login?next=%2Fprobe%3Fq%3Da%2520b"
     # 拦下来的回应也带站上的响应头
     assert page.headers["x-robots-tag"] == "noindex, nofollow"
     api = client.get("/api/v1/probe")
