@@ -6,6 +6,8 @@
 ``llm_effort``），扩词、分批读资料、写回答三处都用它。选择记在 ``llm_answers.stats.llm``，
 「重新整合」沿用这一份，不会悄悄换回默认。
 
+只有带站长口令的请求能选（web/owner.py）；别的请求不管选了什么都按 ``anonymous_choice``：全站那一家、最低档、快答。
+
 不选就是默认：全站那一家，强度用 ``DEFAULT_EFFORT``。没有凭证的那一家不列出来；
 请求里点名了没凭证的那家，照常报「没有可用的 X 凭证」，不自动换另一家。
 
@@ -73,6 +75,12 @@ class AskModel:
 def default_choice(settings: Settings) -> AskModel:
     provider = settings.llm_provider if settings.llm_provider in EFFORTS else PROVIDER_GROK
     return AskModel(provider, DEFAULT_EFFORT[provider])
+
+
+def anonymous_choice(settings: Settings) -> AskModel:
+    """没带站长口令的提问一律用的那一档：全站那一家、最低的思考档、快答。请求里选了什么都不认（审核：匿名能自选最贵的）。"""
+    provider = default_choice(settings).provider
+    return AskModel(provider, EFFORTS[provider][0], DEPTH_FAST)
 
 
 def parse_choice(
@@ -143,6 +151,26 @@ def model_id(provider: str) -> str:
         return deepseek_model()
     except RuntimeError:
         return "deepseek-flash"
+
+
+def anonymous_menu(settings: Settings) -> dict:
+    """没带站长口令时的菜单：只有固定的那一档（anonymous_choice），locked 为真，页面上写明为什么不能选。"""
+    choice = anonymous_choice(settings)
+    provider = {
+        "id": choice.provider,
+        "label": provider_label(choice.provider),
+        "model": model_id(choice.provider),
+        "default_effort": choice.effort,
+        "efforts": [{"id": choice.effort, "label": EFFORT_LABELS[choice.effort]}],
+    }
+    depths = [{"id": DEPTH_FAST, "label": DEPTH_LABELS[DEPTH_FAST], "note": DEPTH_NOTES[DEPTH_FAST]}]
+    return {
+        "default": choice.as_json(),
+        "default_label": choice.label,
+        "providers": [provider],
+        "depths": depths,
+        "locked": True,
+    }
 
 
 def menu(settings: Settings) -> dict:

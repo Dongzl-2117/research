@@ -12,8 +12,10 @@
 
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
 默认是 Grok OAuth；``RESEARCH_LLM_PROVIDER=deepseek`` 时要 DeepSeek 的 key。
-全站最近 24 小时问满 ASK_DAILY_LIMIT 次、或同时在整合的满 ASK_RUNNING_LIMIT 个时，也只给原文段落，
-不存记录（见 over_quota）。
+次数和金额满了时也只给原文段落，不存记录（见 over_quota）：没带站长口令的提问（匿名）按 IP 每天
+ASK_IP_DAILY_LIMIT 次、全站每天 ASK_DAILY_LIMIT 次、最近 24 小时花费 ASK_DAILY_BUDGET_USD 美元封顶，
+一律用快答和这一家最低的思考档；站长（``Asker.owner``）照选，只受同时整合 ASK_RUNNING_LIMIT 个的限制。
+每次登记整合（新问、重新整合）在 ask_attempts 记一行，次数和花费都数这张表。
 """
 
 from __future__ import annotations
@@ -27,16 +29,18 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, fields, replace
-from datetime import date
+from dataclasses import asdict, dataclass, fields, replace
+from datetime import UTC, date, datetime
 
 from psycopg.types.json import Jsonb
 
-from researchlib.ask_model import AskModel, default_choice, stored_choice
+from researchlib.ask_model import AskModel, anonymous_choice, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
 from researchlib.config import Settings
+from researchlib.deepseek import deepseek_peak_until
 from researchlib.llm import LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
+from researchlib.llm_cost import dollars
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers, retrieve
 from researchlib.web.present import format_date
 from researchlib.web.queries import Scope
@@ -121,6 +125,35 @@ def _env_count(name: str, default: int) -> int:
 # 再往后排的要等十几分钟；排着队的不会被 expire_stale_answers 当成卡住，见 _active）。
 DAILY_LIMIT = _env_count("ASK_DAILY_LIMIT", 30)
 RUNNING_LIMIT = _env_count("ASK_RUNNING_LIMIT", 4)
+# 匿名提问按 IP 每 24 小时最多几次（0 不限）。IP 怎么认见 web/owner.py 的 client_ip。
+IP_DAILY_LIMIT = _env_count("ASK_IP_DAILY_LIMIT", 10)
+
+
+def _env_dollars(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
+# 每日金额熔断：最近 24 小时问库（含站长的）按 stats.usage 和 DeepSeek 单价（llm_cost，高峰翻倍）算的花费
+# 到了这个数，匿名提问就只给原文。0 不限。Grok OAuth 走订阅，也按 DeepSeek 单价折算，宁可算多。
+DAILY_BUDGET_USD = _env_dollars("ASK_DAILY_BUDGET_USD", 2.0)
+
+
+@dataclass(frozen=True)
+class Asker:
+    """谁在问。owner 只能由 web/owner.py 按站长口令核出来，client 是按 IP 算的带密钥哈希。
+
+    不传 Asker（命令行、测试直接调 start、retry）按以前的全站限次走，不按 IP 数、不锁档位。
+    """
+
+    owner: bool = False
+    client: str = ""
+
+
 # JSON 接口 wait=true 最多等这么久（秒）。Cloudflare 回源超过 100 秒就断开（524），调用方连回答编号都拿不到。
 WAIT_SECONDS = 80
 
@@ -446,28 +479,79 @@ def _after(seconds) -> str:
     return f"约 {math.ceil(seconds / 3600)} 小时后"
 
 
-def over_quota(conn) -> str:
-    """全站问库的次数满了就返回给人看的原因（不带句号），没满返回空字符串。
+def over_quota(conn, asker: Asker | None = None) -> str:
+    """问库的次数或金额满了就返回给人看的原因（不带句号），没满返回空字符串。
 
     先在调用方的事务里拿一把事务级的锁再数，数完紧接着登记：两个请求不会同时挤进最后一个名额。
-    锁在调用方提交或回滚时放开。
+    锁在调用方提交或回滚时放开。次数数 ask_attempts（新问和重新整合都算），同时在整合的数 llm_answers。
+    站长只受同时整合个数的限制；匿名还要过按 IP、全站每天的次数和每日金额。
     """
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('llm_answers.quota'))")
+    client = asker.client if asker is not None else ""
     row = conn.execute(
         """
-        SELECT count(*) FILTER (WHERE created_at > now() - interval '24 hours') AS day,
-               count(*) FILTER (WHERE status = 'running') AS running,
-               extract(epoch FROM min(created_at) FILTER (WHERE created_at > now() - interval '24 hours')
-                                  + interval '24 hours' - now()) AS free_in
-        FROM llm_answers
-        """
+        SELECT count(*) AS day,
+               count(*) FILTER (WHERE NOT owner AND client = %s AND client <> '') AS mine,
+               coalesce(sum(cost_usd), 0)::float AS spent,
+               extract(epoch FROM min(created_at) + interval '24 hours' - now()) AS free_in,
+               extract(epoch FROM min(created_at) FILTER (WHERE NOT owner AND client = %s AND client <> '')
+                                  + interval '24 hours' - now()) AS mine_free_in,
+               (SELECT count(*) FROM llm_answers WHERE status = 'running') AS running
+        FROM ask_attempts
+        WHERE created_at > now() - interval '24 hours'
+        """,
+        (client, client),
     ).fetchone()
-    if DAILY_LIMIT and row["day"] >= DAILY_LIMIT:
-        used = row["day"]
-        return f"最近 24 小时全站已经问了 {used} 次，到了每天 {DAILY_LIMIT} 次的上限，{_after(row['free_in'])}能再问"
+    owner = asker is not None and asker.owner
+    if not owner:
+        if asker is not None and IP_DAILY_LIMIT and client and row["mine"] >= IP_DAILY_LIMIT:
+            return (
+                f"这个网络地址最近 24 小时已经问了 {row['mine']} 次，到了每天 {IP_DAILY_LIMIT} 次的上限，"
+                f"{_after(row['mine_free_in'])}能再问"
+            )
+        if DAILY_LIMIT and row["day"] >= DAILY_LIMIT:
+            used, wait = row["day"], _after(row["free_in"])
+            return f"最近 24 小时全站已经问了 {used} 次，到了每天 {DAILY_LIMIT} 次的上限，{wait}能再问"
+        if DAILY_BUDGET_USD and row["spent"] >= DAILY_BUDGET_USD:
+            return f"最近 24 小时问库的花费到了每天 {DAILY_BUDGET_USD:g} 美元的上限，{_after(row['free_in'])}能再问"
     if RUNNING_LIMIT and row["running"] >= RUNNING_LIMIT:
         return f"已经有 {row['running']} 个问题在整合，等几分钟再问"
     return ""
+
+
+def quota_reason(conn, asker: Asker | None = None) -> str:
+    """只看一眼满没满（不登记），看完放开名额锁。真要登记时 start、retry 还会在锁里再数一遍。"""
+    try:
+        return over_quota(conn, asker)
+    finally:
+        conn.commit()
+
+
+def _record_attempt(conn, answer_id: int, kind: str, asker: Asker | None) -> None:
+    """登记一次整合，和登记本身在同一个事务里提交。"""
+    conn.execute(
+        "INSERT INTO ask_attempts (answer_id, kind, owner, client) VALUES (%s, %s, %s, %s)",
+        (answer_id, kind, bool(asker and asker.owner), asker.client if asker is not None else ""),
+    )
+
+
+def usage_cost(usage: dict | None, at: datetime | None = None) -> float | None:
+    """stats.usage 按 DeepSeek 单价折成美元（思考算在 completion 里）；at 落在高峰时段按高峰价。没有用量回 None。"""
+    if not isinstance(usage, dict) or not usage:
+        return None
+    prompt = usage.get("prompt") if type(usage.get("prompt")) is int else 0
+    completion = usage.get("completion") if type(usage.get("completion")) is int else 0
+    moment = at or datetime.now(UTC)
+    return round(dollars(prompt, completion, peak=deepseek_peak_until(moment) is not None), 6)
+
+
+def _record_cost(conn, answer_id: int, usage: dict | None) -> None:
+    """这次整合花了多少记到最近登记的那一行。没有用量（接口没报、一步都没跑到）记 0，免得一直算作没花。"""
+    cost = usage_cost(usage)
+    conn.execute(
+        "UPDATE ask_attempts SET cost_usd = %s WHERE id = (SELECT max(id) FROM ask_attempts WHERE answer_id = %s)",
+        (cost or 0.0, answer_id),
+    )
 
 
 def active_ids() -> list[int]:
@@ -528,6 +612,7 @@ def start(
     run_inline: bool | None = None,
     choice: AskModel | None = None,
     request_id: str = "",
+    asker: Asker | None = None,
 ) -> dict:
     """检索原文并登记一次整合。返回的 id 为 None 表示没交给模型（没配置、没召回到资料，或次数满了）。
 
@@ -535,6 +620,8 @@ def start(
     ``choice`` 是这次选的模型和思考强度（``researchlib.ask_model``），不传按默认；记进 stats.llm。
     ``request_id`` 是页面给这一次提问起的编号：同一个编号已经登记过就不再登记，交回 {"id": 那一条, "duplicate": True}，
     调用方按 id 取现状（审核 F2：网页等 15 秒没回就让读者再问一次，同一问题整合两遍、花两份钱）。
+    ``asker`` 是网页和接口按请求认出的提问人（web/owner.py）：不是站长的，不管请求里选了什么，
+    一律用快答和这一家最低的思考档（``anonymous_choice``），并按 IP、全站次数和每日金额限。
     """
     request_id = clean_request_id(request_id)
     existing = registered(conn, request_id)
@@ -542,6 +629,8 @@ def start(
         conn.commit()
         return {"id": existing, "duplicate": True}
     choice = choice or default_choice(settings)
+    if asker is not None and not asker.owner:
+        choice = anonymous_choice(settings)
     chosen = apply_model(settings, choice)
     # 问题里的 NUL 字符存不进 Postgres（llm_answers.question），和检索那边一样换成空格。
     question = (question or "").replace("\x00", " ")
@@ -572,7 +661,7 @@ def start(
         logger.warning("问库没有可用的模型：%s", missing_credential_text(chosen))
         result["error"] = "这会儿问不了 AI，只给出找到的原文段落。"
         return result
-    reason = over_quota(conn)
+    reason = over_quota(conn, asker)
     # 拿着名额锁再查一次：同一个 request_id 的两个请求同时到，第二个在这里认出第一个刚登记的。
     existing = registered(conn, request_id)
     if existing is not None:
@@ -594,6 +683,7 @@ def start(
         """,
         (question, Jsonb(result["scope"]), Jsonb(passages), Jsonb(found.terms), Jsonb(stats)),
     ).fetchone()
+    _record_attempt(conn, row["id"], "ask", asker)
     conn.commit()
     result["id"] = row["id"]
     result["status"] = "running"
@@ -663,6 +753,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
     if own:
         conn = connect(settings)
         ensure_search_session(conn)
+    # 写回答一步交回的用量（usage）：成功、出错都按它把这次的花费记进 ask_attempts。
+    synth_report: dict = {}
     try:
         # 认领：还是 running 才整合（审核 R3）。排队时被标成出错（expire_stale_answers、服务重启）的不再跑，
         # 免得读者点了「重新整合」以后同一条跑两遍、两份半截回答交替写同一行。
@@ -726,7 +818,6 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         conn.commit()
         if frozen.rowcount != 1:
             return
-        synth_report: dict = {}
         note = outline_note(found.outline, found.outline_label)
         tracker = _Progress(conn, answer_id)
         answer, model = synthesize(settings, question, passages, synth_report, note, progress=tracker)
@@ -773,6 +864,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             """,
             (answer, Jsonb(passages), model, Jsonb(found.terms), Jsonb(stats), answer_id),
         )
+        _record_cost(conn, answer_id, synth_report.get("usage"))
         conn.commit()
     except Exception as exc:
         # 任何失败都要落到页面上，不能让任务悄悄消失。
@@ -785,15 +877,22 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now() WHERE id = %s",
             (message[:500], answer_id),
         )
+        _record_cost(conn, answer_id, synth_report.get("usage"))
         conn.commit()
     finally:
         if own:
             conn.close()
 
 
-def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None = None) -> bool:
-    """出错的那次再整合一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重新整合」。"""
-    reason = over_quota(conn)
+def retry(
+    conn, settings: Settings, answer_id: int, *, run_inline: bool | None = None, asker: Asker | None = None
+) -> bool:
+    """出错的那次再整合一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重新整合」。
+
+    重新整合也是一次整合、一样花钱：在 ask_attempts 记一行，算进每天的次数和花费（审核：以前不算，能绕过日限额）。
+    网页上只有站长能点（web/routes.py），沿用登记时记下的模型和档位。
+    """
+    reason = over_quota(conn, asker)
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",
@@ -807,6 +906,8 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
         " WHERE id = %s AND status = 'error' RETURNING id",
         (answer_id,),
     ).fetchone()
+    if row is not None:
+        _record_attempt(conn, answer_id, "retry", asker)
     conn.commit()
     if row is None:
         return False
@@ -841,6 +942,7 @@ def ask(
     wait_s: float | None = None,
     choice: AskModel | None = None,
     request_id: str = "",
+    asker: Asker | None = None,
 ) -> dict:
     """给 JSON 接口的 wait=true 用：登记后在后台整合，这里最多等 wait_s 秒（默认 WAIT_SECONDS）。
 
@@ -848,7 +950,7 @@ def ask(
     /api/v1/answers/{id}。以前在请求里跑完整个整合（6 到 9 分钟），隔着 Cloudflare 一定断开，回答编号也丢了。
     测试进程里整合直接跑完（见 _inline），这里读一次就是结果。
     """
-    result = start(conn, settings, question, scope, sources, choice=choice, request_id=request_id)
+    result = start(conn, settings, question, scope, sources, choice=choice, request_id=request_id, asker=asker)
     if result["id"] is None or result.get("duplicate"):
         return result
     deadline = time.monotonic() + (WAIT_SECONDS if wait_s is None else wait_s)
