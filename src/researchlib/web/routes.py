@@ -1807,7 +1807,7 @@ def _company_tab(params, has_views: bool) -> str:
     tab = params.get("tab") or ""
     if tab in company_brief.TABS:
         return tab
-    if any(params.get(key) for key in ("views", "thesis", "stance", "vpage")):
+    if any(params.get(key) for key in ("views", "thesis", "stance", "vpage", "mech")):
         return "views"
     if any(params.get(key) for key in ("depth", "page")):
         return "articles"
@@ -1852,6 +1852,7 @@ def company_page(request: Request, company_id: int):
             "market": market_label(company["market"]),
             "tab": tab,
             "tabs": company_brief.tabs(company_id, len(items), who["deep_total"]),
+            "framework": company_brief.framework_links(company_id, company["name_zh"]),
             "active_author": author,
             "views_pending": pending,
             "sources": sources,
@@ -1875,6 +1876,7 @@ def company_page(request: Request, company_id: int):
                 author=author,
                 stance=params.get("stance") or "",
                 thesis_key=key,
+                mechanism=params.get("mech") == "1",
                 page=_page_number(raw_page),
             )
             company_brief.decorate_views(block["items"], quote_repeats)
@@ -1957,7 +1959,16 @@ def _company_articles(request: Request, conn, company, by_id: dict, grouped: dic
             by_year.append({"year": year, "items": []})
         by_year[-1]["items"].append(card)
     series = month_series(months, last=current_month(settings.display_timezone)) if months else []
+    reading = []
+    if page == 1:
+        # 「先读这几篇」：深入谈它、讲机制的段落最多的几篇，每位作者最多两篇。只在第一页列。
+        candidates = [
+            {**_card(row, by_id[row["source_id"]], settings), "mechanism_chunks": row["mechanism_chunks"]}
+            for row in queries.company_reading(conn, company_id, ids)
+        ]
+        reading = company_brief.reading_list(candidates)
     return {
+        "reading": reading,
         "chips": depth_chips(depths),
         "deep_count": sum(count for key, count in depths.items() if key != "passing"),
         "all_count": sum(depths.values()),

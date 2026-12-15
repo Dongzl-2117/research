@@ -24,6 +24,11 @@ INDEX_MONTHS = 12
 # 概览里一位作者列几条最近的判断；判断不到 MAJOR 条的作者收进「其他作者」一行。
 LEAD = 3
 SOLO_LEAD = 5
+# 有讲机制的判断时，卡片上最近的只列 RECENT_LEAD 条，另列 MECHANISM_LEAD 条讲机制的：原句那段机制分是 2，
+# 近 MECHANISM_MONTHS 个月里的。按时间取最新几条常年是事件评论，讲生意怎么运转的被挤掉。
+RECENT_LEAD = 2
+MECHANISM_LEAD = 2
+MECHANISM_MONTHS = 12
 MAJOR = 3
 MAIN_AUTHORS = 4
 # 「判断」一页多少条。一条一行，比以前整张卡片摊开时的 20 条多放一倍。
@@ -213,6 +218,7 @@ def author_briefs(
                 "last": dated[-1] if dated else "",
                 "series": monthly(own, axis),
                 "latest": own[:lead],
+                "mechanism": [],
             }
         )
     rows.sort(key=lambda row: (-row["recent"], -row["count"], row["name"]))
@@ -220,6 +226,18 @@ def author_briefs(
     if len(main) == 1:
         # 只有一位作者够一张卡：卡片横着铺满，右边多列两条。
         main[0]["latest"] = by_author[main[0]["name"]][:SOLO_LEAD]
+    recent_months = set(axis[-MECHANISM_MONTHS:])
+    for row in main:
+        own = by_author[row["name"]]
+        keep = max(len(row["latest"]) - (lead - RECENT_LEAD), 1)
+        latest = own[:keep]
+        shown = {id(item) for item in latest}
+        picked = [
+            item for item in own
+            if item.get("mechanism_score") == 2 and month_of(item) in recent_months and id(item) not in shown
+        ][:MECHANISM_LEAD]
+        if picked:
+            row["latest"], row["mechanism"] = latest, picked
     chosen = {row["name"] for row in main}
     minor = [row for row in rows if row["name"] not in chosen]
     drawn = [row for row in main if row["recent"] >= major]
@@ -372,6 +390,68 @@ def evidence_lines(lines: list[str], by_article: dict[int, dict]) -> list[dict]:
     return shaped
 
 
+# 「可能错在哪、该盯什么」各列几条。
+DOUBT_LEAD = 8
+BEARISH_LEAD = 5
+METRIC_LEAD = 10
+DATAPOINT_LEAD = 12
+_TEXT_KEY = re.compile(r"[\W_]+")
+_DIGIT = re.compile(r"\d")
+
+
+def _text_key(text: str) -> str:
+    """合并用的键：去掉空白和标点，英文转小写。只合一字不差的说法，同义不同字的不硬合。"""
+    return _TEXT_KEY.sub("", str(text or "")).lower()
+
+
+def _merged(items: list[dict], field: str, keep=None) -> list[dict]:
+    """把每条判断里 field 那一列（风险、推翻条件、指标）合并去重。items 新的在前，每组记最新那条的出处。"""
+    groups: dict[str, dict] = {}
+    for item in items:
+        for line in item.get(field) or []:
+            line = str(line or "").strip()
+            key = _text_key(line)
+            if not key or (keep is not None and not keep(line)):
+                continue
+            group = groups.get(key)
+            if group is None:
+                groups[key] = {
+                    "text": line,
+                    "count": 1,
+                    "authors": [item.get("author") or ""],
+                    "date": item.get("date") or "",
+                    "href": item.get("href") or f"/articles/{item['article_id']}",
+                }
+            else:
+                group["count"] += 1
+                if (item.get("author") or "") not in group["authors"]:
+                    group["authors"].append(item.get("author") or "")
+    return list(groups.values())
+
+
+def doubts(items: list[dict], company_id: int) -> dict:
+    """概览「可能错在哪、该盯什么」：把散在每条判断里的推翻条件、风险、看淡的判断、要盯的指标归到公司一级。
+
+    只合并、计数、排序，不调模型。推翻条件按最近一次提到排；风险和指标按提到次数排；
+    指标里带数字的是作者引用的数（「Q3 营收 1083 亿」），单独收起来，不和指标名混在一起。
+    """
+    falsifiers = _merged(items, "falsifiers")[:DOUBT_LEAD]
+    risks = sorted(_merged(items, "risks"), key=lambda group: -group["count"])[:DOUBT_LEAD]
+    bearish = [item for item in items if item.get("stance") in ("negative", "mixed")]
+    metrics = sorted(_merged(items, "metrics", lambda line: not _DIGIT.search(line)), key=lambda g: -g["count"])
+    datapoints = _merged(items, "metrics", lambda line: bool(_DIGIT.search(line)))
+    return {
+        "falsifiers": falsifiers,
+        "risks": risks,
+        "bearish": bearish[:BEARISH_LEAD],
+        "bearish_total": len(bearish),
+        "negative_href": company_href(company_id, "views", stance="negative"),
+        "metrics": metrics[:METRIC_LEAD],
+        "datapoints": datapoints[:DATAPOINT_LEAD],
+        "empty": not (falsifiers or risks or bearish or metrics or datapoints),
+    }
+
+
 def overview(items: list[dict], theses: list[dict], company_id: int, last: str) -> dict:
     """概览：各位作者现在怎么看，加主要论点。theses 是 ``theses.present`` 的结果。"""
     brief = author_briefs(items, month_axis(items, last))
@@ -399,7 +479,7 @@ def overview(items: list[dict], theses: list[dict], company_id: int, last: str) 
                 "href": company_href(company_id, "views", thesis=thesis["key"]),
             }
         )
-    return {"brief": brief, "theses": shaped}
+    return {"brief": brief, "theses": shaped, "doubts": doubts(items, company_id)}
 
 
 def judgments(
@@ -410,21 +490,28 @@ def judgments(
     author: str = "",
     stance: str = "",
     thesis_key: str = "",
+    mechanism: bool = False,
     page: int = 1,
     size: int = PAGE_SIZE,
 ) -> dict:
-    """「判断」一页：按作者、态度、论点筛，按月分组。每个筛选项上的数字都按另外几项当前的选择算。"""
+    """「判断」一页：按作者、态度、论点筛，按月分组。每个筛选项上的数字都按另外几项当前的选择算。
+
+    mechanism：只看讲机制的（原句那段机制分是 2）。
+    """
     thesis = next((item for item in theses if item["key"] == thesis_key), None)
     scoped = items
     if thesis is not None:
         wanted = set(thesis.get("articles") or [])
         scoped = [item for item in items if item["article_id"] in wanted]
+    mechanism_total = sum(1 for item in scoped if item.get("mechanism_score") == 2)
+    if mechanism:
+        scoped = [item for item in scoped if item.get("mechanism_score") == 2]
     known = {key for key, _label in STANCE_FILTERS}
     stance = stance if stance in known else ""
     by_stance = [item for item in scoped if not stance or item.get("stance") == stance]
     by_author = [item for item in scoped if not author or item.get("author") == author]
     chosen = [item for item in by_author if not stance or item.get("stance") == stance]
-    keep = {"thesis": thesis["key"] if thesis else ""}
+    keep = {"thesis": thesis["key"] if thesis else "", "mech": "1" if mechanism else ""}
 
     def href(**params) -> str:
         return company_href(company_id, "views", **{**keep, **params})
@@ -449,8 +536,15 @@ def judgments(
     page = min(max(1, page), pages)
     shown = chosen[(page - 1) * size : page * size]
     scope = None
+    mechanism_pill = {
+        "count": mechanism_total,
+        "current": mechanism,
+        "href": company_href(
+            company_id, "views", thesis=keep["thesis"], author=author, stance=stance, mech="" if mechanism else "1"
+        ),
+    }
     if thesis_key:
-        clear = company_href(company_id, "views", author=author, stance=stance)
+        clear = company_href(company_id, "views", author=author, stance=stance, mech=keep["mech"])
         scope = {"key": thesis_key, "title": thesis["title"] if thesis else "", "clear": clear}
     return {
         "groups": month_groups(shown),
@@ -458,6 +552,7 @@ def judgments(
         "authors": authors,
         "stances": stances,
         "thesis": scope,
+        "mechanism": mechanism_pill,
         "author": author,
         "stance": stance,
         "page": page,
@@ -466,6 +561,37 @@ def judgments(
         "next": href(author=author, stance=stance, vpage=page + 1) if page < pages else "",
         "total": len(chosen),
     }
+
+
+# 公司页顶上按框架检索的几个词：点了就是检索页「公司名 + 这个词」，范围限在提到它的文章里。
+FRAMEWORK = ("商业模式", "护城河", "成本结构", "管理层", "风险", "估值")
+
+
+def framework_links(company_id: int, name: str) -> list[dict]:
+    return [
+        {"label": word, "href": "/search?" + urlencode({"company": company_id, "q": f"{name} {word}"})}
+        for word in FRAMEWORK
+    ]
+
+
+# 「先读这几篇」：一位作者最多几篇，一共几篇。
+READING_PER_AUTHOR = 2
+READING_LEAD = 6
+
+
+def reading_list(rows: list[dict], *, per_author: int = READING_PER_AUTHOR, lead: int = READING_LEAD) -> list[dict]:
+    """rows 已按讲机制的段落数从多到少排（``queries.company_reading``），每行带 author。每位作者只取前几篇。"""
+    picked: list[dict] = []
+    per: dict[str, int] = {}
+    for row in rows:
+        author = row.get("author") or ""
+        if per.get(author, 0) >= per_author:
+            continue
+        per[author] = per.get(author, 0) + 1
+        picked.append(row)
+        if len(picked) >= lead:
+            break
+    return picked
 
 
 def tabs(company_id: int, views_total: int, articles_total: int) -> list[dict]:
