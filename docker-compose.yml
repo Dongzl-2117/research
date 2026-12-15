@@ -58,7 +58,9 @@ services:
       BIND_PORT: "8088"
       ALLOW_NONLOCAL_BIND: "1"
       SOURCES_FILE: /app/config/sources.yaml
-      PORTFOLIO_FILE: /app/config/portfolio.yaml
+      # 持仓名单不进仓库（仓库是公开的）：在仓库外的私有目录里，下面 volumes 只读挂到 /run/research-private。
+      # 文件不在时应用当没有持仓。见 docs/deploy.md「持仓名单」。
+      PORTFOLIO_FILE: /run/research-private/portfolio.yaml
       DISPLAY_TIMEZONE: Asia/Shanghai
       # 默认 grok。宿主机 .env 写 RESEARCH_LLM_PROVIDER=deepseek 就走 DeepSeek，改完重启即可。
       RESEARCH_LLM_PROVIDER: ${RESEARCH_LLM_PROVIDER:-grok}
@@ -86,9 +88,16 @@ services:
       RESEARCH_LLM_CONCURRENCY: ${RESEARCH_LLM_CONCURRENCY:-8}
       GROK_MAX_CONCURRENCY: ${GROK_MAX_CONCURRENCY:-}
       LLM_RETRY_DELAYS: ${LLM_RETRY_DELAYS:-}
-      # 问库按全站限次数（网站不用登录）：最近 24 小时最多几次、同时整合（含排队）最多几个，0 不限。见 docs/llm.md。
+      # 问库全站限次数：最近 24 小时最多登记几次整合（新问和重新整合都算，站长的不受限）、同时整合（含排队）最多几个，0 不限。见 docs/llm.md。
       ASK_DAILY_LIMIT: ${ASK_DAILY_LIMIT:-30}
       ASK_RUNNING_LIMIT: ${ASK_RUNNING_LIMIT:-4}
+      # 匿名提问（没带站长口令）按 IP 每 24 小时最多几次；最近 24 小时问库花费到这个美元数，匿名提问只给原文。0 不限。
+      ASK_IP_DAILY_LIMIT: ${ASK_IP_DAILY_LIMIT:-10}
+      ASK_DAILY_BUDGET_USD: ${ASK_DAILY_BUDGET_USD:-2}
+      # 站长口令：改状态的操作（拆重复组、问库标注、重新整合）和问库自选模型只认它。只写在宿主机 .env，没设就全关着。
+      RESEARCH_OWNER_TOKEN: ${RESEARCH_OWNER_TOKEN:-}
+      # 按 IP 限次时信 Cloudflare 填的 CF-Connecting-IP。前提是应用端口只发布到 127.0.0.1、外面只能经 Tunnel 进来。
+      RESEARCH_TRUST_CF_IP: ${RESEARCH_TRUST_CF_IP:-1}
       # 首页断更提示：只看最近几天确实在定时导入的来源。不想要设 0。
       RESEARCH_STALE_BANNER: ${RESEARCH_STALE_BANNER:-1}
       # 语义检索的向量服务（OpenAI 兼容 /embeddings）。推荐 macOS 本机的 Ollama + bge-m3，走 GPU。
@@ -104,6 +113,8 @@ services:
     volumes:
       - ./data:/data
       - ./config:/app/config:ro
+      # 持仓名单的私有目录，默认 ~/research-private（宿主机 .env 设 RESEARCH_PRIVATE_DIR 换位置）。只读挂进来。
+      - ${RESEARCH_PRIVATE_DIR:-${HOME}/research-private}:/run/research-private:ro
     depends_on:
       db:
         condition: service_healthy

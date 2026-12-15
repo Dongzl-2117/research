@@ -96,6 +96,8 @@ xAI 把过期的 OAuth access token 报成 401/403；遇到这种 403 会强制�
 
 问库（问库页、文章页右侧问库、`POST /api/v1/ask`、没脚本时的表单）在输入框里多一个菜单，每问一次可以选哪一家、哪一档思考（`researchlib/ask_model.py`）。译制、识图、摘要、观点、论点不走这里，照旧用上面两节的全站强度。
 
+只有站长能选（12-15 审核，见下面「给 AI 的接口」）：带站长口令（浏览器里 `/owner` 换来的 Cookie，或请求头 `X-Research-Owner`，见 [deploy.md](deploy.md)「站长口令」）的请求照下面几条走。别的请求不管选了什么，一律用 `ask_model.anonymous_choice`：全站那一家、最低的思考档（`low`）、快答；菜单只列这一档，写明为什么不能选，浏览器里也不记这份选择。下面说的默认档、「全读再答一遍」「重新整合」都是站长才有。
+
 - 不选就是默认：`RESEARCH_LLM_PROVIDER` 那一家，档位用 `ask_model.DEFAULT_EFFORT`（Grok `xhigh`、DeepSeek `max`）。问库保持最深思考是 Zhilin 11-09 定的，11-10 换 Grok 后又在卡片上确认了 `xhigh`，别为提速降回 `high`。
 - 档位：Grok `low` / `medium` / `high` / `xhigh`（`grok.GROK_EFFORTS`，xAI 对 grok-4.7 报的全部档位），DeepSeek `low` / `high` / `max`。菜单上叫「低、中、高、最高」。
 - 选了哪家就用 `ask_model.apply` 换出一份 `Settings`（`llm_provider`、`llm_base_url`、`llm_effort`）往下传，扩词、分批读资料、写回答三处都用它；`llm.chat` 看到 `llm_effort` 才改请求里的 `reasoning_effort`，别的调用方不设这个字段。
@@ -104,7 +106,7 @@ xAI 把过期的 OAuth access token 报成 401/403；遇到这种 403 会强制�
 - 浏览器里选过的记在本机（`localStorage` 的 `research-ask-model`），问库页和文章页共用；没选过就跟着页面上的默认走。
 - 同一个菜单里还有「读多少」（`depth`，11-27）：默认「全读」（`full`），后台取最多 240 段、分批读完再写；「快答」（`fast`）只取最相关的、一次请求读得完的那些（`retrieval.BUDGETS["fast"]`：40 段、正文 2.6 万字，加前后文不超过 4 万字），不分批，一次写完。只问一篇时，3 万字以内整篇读（和全读读到的一样），更长的按问题在这篇里挑段落、附章节目录。慢在分批读：#32（Costco 的商业模式）六批同时读，最慢的一批想了 23 分钟，写回答只用了 3 分钟；快答省的是分批读这一步，思考档位不跟着降，两样各选各的（问库保持最深思考那条不变）。代价是覆盖面：#31 的回答引了 240 段里的 87 段，#32 引了 111 段，快答最多读 40 段。
 - 快答记在 `stats.llm.depth`（全读不写这个字段，以前的回答都是全读），回答页和接口的档位后面带「快答」。回答底下写着读了几段，给「全读再答一遍」：同一个问题、同一个范围、同一档思考按全读另起一条（另算一次提问）；只问一篇、整篇都读了的（`stats.read_all`）不给。快答的线上用时和费用还没量过（云端没有模型凭证），上线后拿五道题量一遍再记到这里。
-- 费用：DeepSeek 按量计费，`max` 11-09 实测一次 0.14～0.29 美元；Grok OAuth 走订阅。全站每天 30 次的上限（`ASK_DAILY_LIMIT`）照样管着，最坏一天约 9 美元。网站进程里两家共用同一个并发上限（`llm._slot`，按进程算；命令行的译制、识图是另外的进程，各算各的）。
+- 费用：DeepSeek 按量计费，`max` 11-09 实测一次 0.14～0.29 美元；Grok OAuth 走订阅。匿名提问一律快答、最低档，另有按 IP、全站次数和每日金额的上限（`ASK_IP_DAILY_LIMIT`、`ASK_DAILY_LIMIT`、`ASK_DAILY_BUDGET_USD`），见下面「给 AI 的接口」；站长自己的提问只受同时整合个数的限制。网站进程里两家共用同一个并发上限（`llm._slot`，按进程算；命令行的译制、识图是另外的进程，各算各的）。
 
 ### 变量
 
@@ -125,8 +127,12 @@ xAI 把过期的 OAuth access token 报成 401/403；遇到这种 403 会强制�
 | `RESEARCH_LLM_CONCURRENCY` | `8` | 同一个进程里同时在跑的 LLM 请求数，没有低硬顶。问库写回答、摘要、观点、论点、识图按它限流；`research-ocr` 按它几张图一起认；`research-translate --workers` 超过它就按它算（另外每个 worker 占一条数据库连接，`--workers` 本身最多 16） |
 | `GROK_MAX_CONCURRENCY` | 不设 | 可选上限。设了才把上面那个数往下夹；不设就不夹 |
 | `LLM_RETRY_DELAYS` | 不设则 `2,5,15,30` | 429、5xx、连接被重置的退避间隔（秒，逗号分隔，最多 6 档）。接口给了 `Retry-After` 就按它来（最多一分钟） |
-| `ASK_DAILY_LIMIT` | `30` | 全站最近 24 小时最多登记几次问库，0 不限。见上面「给 AI 的接口」 |
-| `ASK_RUNNING_LIMIT` | `4` | 全站同时在整合（含排队）的问库最多几个，0 不限 |
+| `ASK_DAILY_LIMIT` | `30` | 全站最近 24 小时最多登记几次整合（新问和重新整合都算，站长的也算进数里），到了就拦匿名提问，0 不限。见下面「给 AI 的接口」 |
+| `ASK_RUNNING_LIMIT` | `4` | 全站同时在整合（含排队）的问库最多几个，站长也受它限，0 不限 |
+| `ASK_IP_DAILY_LIMIT` | `10` | 匿名提问每个网络地址最近 24 小时最多几次（IPv6 按 /64 算一个），0 不限 |
+| `ASK_DAILY_BUDGET_USD` | `2` | 最近 24 小时问库花费（按 `stats.usage` 和 DeepSeek 单价折算，高峰翻倍）到这个美元数，匿名提问只给原文，0 不限 |
+| `RESEARCH_OWNER_TOKEN` | 空 | 站长口令，至少 32 个字符。没设或太短时改状态的操作一律 403，问库只能用快答。见 [deploy.md](deploy.md)「站长口令」 |
+| `RESEARCH_TRUST_CF_IP` | `0`（compose 里 `1`） | 按 IP 限次时信不信 Cloudflare 填的 `CF-Connecting-IP`。见 [deploy.md](deploy.md)「站长口令」 |
 | `ASK_MAP_WORKERS` | `6` | 问库分批读资料时几批同时读，这几路不占上面那份上限。以前经 mini 的 en1 转发时 4 路并发常断 TLS，默认 2 路；11-08 起识图在同一台机器上 20～40 路同时认没有失败，断线也会自己重发 |
 
 429、5xx、连接被重置、流读到一半的 TLS EOF 按 2、5、15、30 秒退避重试（`LLM_RETRY_DELAYS` 可改；接口给了 `Retry-After` 就按它，最多等一分钟）。每一次 429 打一行 `rate-limit event=429 provider=… caller=chat|translate attempt=… wait_s=… retry_after=0|1 exhausted=0|1`，重试后成功的也记。容器日志里数这一行就是 429 次数。超时不重试：一次已经等了很久。译制和问库用同一组间隔。凭证不可用或连续失败 3 次，首页顶上提示一行，写明是 DeepSeek 还是 Grok（见 [backup.md](backup.md)「出问题才提示」）。
@@ -242,7 +248,7 @@ docker compose exec -T -e RESEARCH_LLM_CONCURRENCY=16 app research-digest --ocr-
 
 ## 观点时间线
 
-被深入谈到的公司，公司页上都有作者的判断（库表和代码里叫观点 `company_views`，页面 11-11 起叫「判断」；不限 `config/portfolio.yaml`）：每篇深入谈到它的文章抽一条作者对这家公司的判断。
+被深入谈到的公司，公司页上都有作者的判断（库表和代码里叫观点 `company_views`，页面 11-11 起叫「判断」；不限持仓名单）：每篇深入谈到它的文章抽一条作者对这家公司的判断。
 
 公司页 11-11 改成三页（`researchlib/company_brief.py`，只计数和排版，不调模型）：
 
@@ -374,21 +380,29 @@ JSON 和 MCP 的观点接口里都带 `theses`。
 
 ## 给 AI 的接口
 
-说明在 `/llms.txt`。JSON 和 MCP 挂在现有 FastAPI 进程上（容器内 8088，compose 只发布到 `127.0.0.1:8088`），不另开端口。网站不用登录，接口也一样，谁都能调。
+说明在 `/llms.txt`。JSON 和 MCP 挂在现有 FastAPI 进程上（容器内 8088，compose 只发布到 `127.0.0.1:8088`），不另开端口。网站不用登录，接口也一样，谁都能调；只有改状态的几个操作和问库自选模型要站长口令（见 [deploy.md](deploy.md)「站长口令」）。
 
-问库每问一次模型都要跑几分钟（用 DeepSeek 最深思考时 11-09 实测一次 0.14～0.29 美元；默认的 Grok OAuth 走订阅，不另收钱，但额度没公布），网站又不用登录，所以按全站限次数（#293）：最近 24 小时最多登记 `ASK_DAILY_LIMIT` 次（默认 30），同时在整合的（含排队）最多 `ASK_RUNNING_LIMIT` 个（默认 4：后台两路在跑、两个在等），0 是不限。满了不登记、不调模型，召回的原文照样给，`error` 里写着多久后能再问：网页上照常显示，JSON 接口回 429，MCP 回工具错误。出错后点「重新整合」也算在里面，满了就把原因写进那次的 `error`。10-21 到 11-09 问得最多的一天是 21 次（多半是调试时的重试），平时一天几次。按 IP 分开限要靠 Cloudflare 的限流规则，应用里没做。
+问库每问一次模型都要跑几分钟（用 DeepSeek 最深思考时 11-09 实测一次 0.14～0.29 美元；默认的 Grok OAuth 走订阅，不另收钱，但额度没公布），网站又不用登录，所以限次数（#293）。10-21 到 11-09 问得最多的一天是 21 次（多半是调试时的重试），平时一天几次。
+
+12-15 审核报了三处漏洞：以前只有全站 30 次/天，不按 IP，一个人就能把全站额度用光；匿名请求能自选最贵的模型、档位和全读；「重新整合」不登记次数，能绕过日限额。现在（`ask.over_quota`）：
+
+- 没带站长口令的提问（匿名）一律快答、最低档（上面「问库按次选模型和思考强度」），依次过三道：每个网络地址最近 24 小时最多 `ASK_IP_DAILY_LIMIT` 次（默认 10，IPv6 按 /64 算一个）；全站最近 24 小时最多 `ASK_DAILY_LIMIT` 次（默认 30）；全站最近 24 小时花费到 `ASK_DAILY_BUDGET_USD` 美元（默认 2）就停。
+- 站长（带口令的）不受这三道限，只和所有人一样受同时在整合（含排队）最多 `ASK_RUNNING_LIMIT` 个的限制（默认 4：后台两路在跑、两个在等）。站长问的次数和花费照样算进全站的数里。0 是不限。
+- 每登记一次整合（新问、重新整合）在 `ask_attempts` 记一行（迁移 `042`）：谁问的（`owner`）、按 IP 算的键（`client`，带密钥的哈希，不存原始地址）、这次花了多少（`cost_usd`，整合结束时按 `stats.usage` 和 DeepSeek 单价折算：每百万 token 进 0.15、出 0.60 美元，北京时间工作日 9 到 12 点、14 到 18 点翻倍；Grok 走订阅，也按这个单价折，宁可算多）。还在整合的花费按 0 算，所以同时在整合的几条可能让当天略超上限，最多超出 `ASK_RUNNING_LIMIT` 次的花费。上线时把前 24 小时的问库补记一遍，上线当天不从零数起。
+- 满了不登记、不调模型，召回的原文照样给，`error` 里写着多久后能再问：网页上照常显示，JSON 接口回 429，MCP 回工具错误（MCP 先看一眼名额，满了连检索都不做）。「重新整合」只有站长能点，也登记一次、算进次数，满了就把原因写进那次的 `error`。
+- IP 从哪来：应用只听本机端口，外面的请求都经 Cloudflare Tunnel 进来，容器看到的对端地址都是同一个网关。设了 `RESEARCH_TRUST_CF_IP=1`（compose 默认）而且请求带着 `CF-Ray` 时，用 Cloudflare 在边缘填的 `CF-Connecting-IP`，访客自己填的会被 Cloudflare 覆盖；前提是源站端口不对公网开放（见 [deploy.md](deploy.md)「站长口令」）。
 
 - `GET /api/v1/search?q=…`：文章级检索，和检索页同一套排序（全部词都命中的在前），带范围参数、`limit`（≤50）、`offset`，每条带最相关的一段和公司标签。`total` 是全部词都命中的篇数（标题、正文、译文、图片里的字都算；引号里的词要在某一段里原样出现，和结果列表同一条），`listed` 是其中按相关度翻得到的篇数，`semantic` 是词没写全、按意思排进前面的篇数，不算进 `total`。
 - `GET /api/v1/search?q=…&level=chunk`：段落级召回，和问库同一套，按 `limit` 选取最多 50 个可直接引用的段落，带 `score`、命中的词（`matched`）和这次用到的检索词（`terms`）。要逐页读片段，用下面的 `level=passage`。
 - `GET /api/v1/search?q=…&level=passage` 把同一篇内相邻的相关段落拼成片段。把返回的 `next_offset` 作为下次请求的 `offset`，直到它为 `null`。MCP 的 `search_library` 同样支持这三种检索。
 - `GET /api/v1/articles`、`/api/v1/articles/{id}`、`/api/v1/articles/{id}.md`：原文里本地存了的图换成站内 `/media/…` 的完整地址（JSON 的 `body_markdown`、MCP 的 `get_article` 也一样），还没下载的外链图照原样留着；`.md` 最后附「图片里的字」一节，就是检索用的那份图片文字块。正文仍是归档原文，归档头照旧在，只有 Stratechery 网页导出归档头里的 `- rss_link:` 不给：那是导出脚本拉取用的个人订阅地址，文章页和检索文字从 #157 起就不要。
-- `GET /api/v1/authors`、`/api/v1/companies`、`/api/v1/companies/{id}`
+- `GET /api/v1/authors`、`/api/v1/companies`、`/api/v1/companies/{id}`。持仓名单不公开（12-15 审核）：只有带站长口令的请求，公司条目里才多一个 `portfolio` 字段（`holding`、`watch` 或 `null`），MCP 的 `list_companies`、`get_company` 一样。
 - `GET /api/v1/days/{YYYY-MM-DD}` 和 MCP `get_day` 按上海日历日返回可见文章。
   `total` 是当天总篇数，默认从 `offset=0` 开始，每页 `limit` 可取 1 到 500，默认 500。
   取第二页时把上次的 `next_offset` 用作 `offset`，返回 `null` 时已经取完。
   例如当天有 501 篇，第一页返回 500 篇和 `next_offset=500`，第二页返回最后 1 篇。
   非法日期、页长或偏移在 REST 返回 HTTP 400，在 MCP 返回工具参数错误。
-- `POST /api/v1/ask`：`{"question": "...", "company": 1, "from": "2025-01-01"}`，默认马上返回回答 id 和相关原文，后台整合，之后轮询下面这个接口。可以加 `"model"`（`grok` 或 `deepseek`）、`"effort"`（那一家的思考档）和 `"depth"`（`full` 全读、`fast` 快答，不传是全读），见上面「问库按次选模型和思考强度」。页面提交时带一个自己起的 `"request_id"`（8 到 64 位字母、数字、横线），没等到回应就带着同一个再发一次：一天里同一个编号已经登记过的，不再检索、登记、整合，直接返回那一条的现状。首次提交和重发的 `wait` 可以不同（审核 F2，以前网页 15 秒没回就让读者再问一次，同一问题整合两遍）。排着队的整合不会被当成卡住；已经被标成出错的轮到时不再跑，点「重新整合」时它还排着队就不再交一份（审核 R3）。加 `"wait": true` 时最多等 80 秒（`ask.WAIT_SECONDS`）：写完了带回答和 `checks` 返回，没写完返回 `status: running` 和 id，照样接着轮询。以前 `wait` 在请求里跑完整个整合（全库的问题 6 到 9 分钟），隔着 Cloudflare 超过 100 秒就断开（524），回答编号也丢了。
+- `POST /api/v1/ask`：`{"question": "...", "company": 1, "from": "2025-01-01"}`，默认马上返回回答 id 和相关原文，后台整合，之后轮询下面这个接口。带站长口令时可以加 `"model"`（`grok` 或 `deepseek`）、`"effort"`（那一家的思考档）和 `"depth"`（`full` 全读、`fast` 快答，不传是全读），见上面「问库按次选模型和思考强度」；没带口令的这三项照样校验（填错回 400），但不起作用，一律快答、最低档。页面提交时带一个自己起的 `"request_id"`（8 到 64 位字母、数字、横线），没等到回应就带着同一个再发一次：一天里同一个编号已经登记过的，不再检索、登记、整合，直接返回那一条的现状。首次提交和重发的 `wait` 可以不同（审核 F2，以前网页 15 秒没回就让读者再问一次，同一问题整合两遍）。排着队的整合不会被当成卡住；已经被标成出错的轮到时不再跑，点「重新整合」时它还排着队就不再交一份（审核 R3）。加 `"wait": true` 时最多等 80 秒（`ask.WAIT_SECONDS`）：写完了带回答和 `checks` 返回，没写完返回 `status: running` 和 id，照样接着轮询。以前 `wait` 在请求里跑完整个整合（全库的问题 6 到 9 分钟），隔着 Cloudflare 超过 100 秒就断开（524），回答编号也丢了。
 - `GET /api/v1/answers/{id}`：`status` 是 `running`、`done` 或 `error`，`error` 里是出错原因；`running` 时 `answer` 是写到一半的回答（可能为空），`stats.progress` 是进度；写完之后带 `checks`（没核对上的句子）和 `stats`（各步耗时、段数、批数、同义词，分批读和写回答各用了多久，token 用量）。
 - `GET /api/v1/companies/{id}/views`：公司的论点地图（`theses`）和观点时间线。不限持仓。`views=t1` 等编号取自公司的当前论点列表；所给筛选无效时，REST 返回 400，MCP 的 `get_company_views` 返回工具错误，去掉 `views` 可重新取得列表。
 - `POST /api/mcp`：MCP（Streamable HTTP，无状态，JSON 响应）。工具：`search_library`、`get_article`、`list_companies`、`get_company`、`get_company_views`、`list_authors`、`get_day`、`ask_library`、`get_answer`。`ask_library` 只登记、马上返回回答 id（同一个原因：等整合写完会被 Cloudflare 或客户端的超时断开），`get_answer` 取结果：写完前给写到一半的回答和进度，写完给回答、回答里引用到的段落（每段带站内链接，没引用的不带，免得 240 段塞满调用方的上下文）和 `checks`。`ask_library` 不标只读、不标可重复调（每次都登记一次、花一次钱）。

@@ -158,7 +158,7 @@ scripts/lock.sh --upgrade                   # 全部升到最新
 
 站内 LLM 默认 Grok OAuth（2026-11-10 起）：`data/secrets/xai-oauth.json`（容器内 `/data/secrets/xai-oauth.json`），登录用 `docker compose exec app research-xai-login login`，见 [llm.md](llm.md)。`RESEARCH_LLM_PROVIDER=deepseek` 切回 DeepSeek，改 `.env` 再重启即可。宿主机 `.env` 里如果还写着 `deepseek`，上线后仍走 DeepSeek，要切 Grok 就把这一行改成 `grok` 或删掉。核对：`docker compose exec app research-grok-smoke --check`。
 
-改完来源配置（`config/sources.yaml`）或持仓名单（`config/portfolio.yaml`）后刷新页面即可。导入命令每次都会重新读配置。
+改完来源配置（`config/sources.yaml`）或持仓名单（仓库外的私有文件，见下面「持仓名单」）后刷新页面即可。导入命令每次都会重新读配置。
 
 ## 基础镜像
 
@@ -177,7 +177,7 @@ curl -s https://hub.docker.com/v2/repositories/library/python/tags/3.12-slim-boo
 
 ## Cloudflare Tunnel
 
-隧道在应用外面做。应用里没有登录，也没有可以绕过的口令；网站不登录就能看，是站长定的（没有加 Cloudflare Access）。
+隧道在应用外面做。网站不登录就能看，是站长定的（没有加 Cloudflare Access）。改状态的几个操作只认站长口令，见下面「站长口令」。
 
 `cloudflared` 指向本机回环地址：
 
@@ -205,6 +205,45 @@ ingress:
 - 日志在 `~/Library/Logs/research/tunnel.err.log`，`launchctl print gui/$(id -u)/com.zldong.research.tunnel` 看在不在跑。
 
 它是登录用户的 LaunchAgent，和 Colima、其他定时任务一样，Mac mini 重启以后要有人登录（或开了自动登录）才会起来。
+
+## 站长口令
+
+12-15 审核：拆重复组（`POST /duplicates/{id}/separate`）、问库标注（`POST /ask/{id}/feedback`）、重新整合（`POST /ask/{id}/retry`）以前只看请求的 Origin，没有 Origin 的直接放行，谁用 curl 循环调用都能把全库重复组拆光，拆开还会触发重算、花模型的钱。现在这三个操作只认站长口令（`src/researchlib/web/owner.py`），问库自选模型、档位、读多少也要它。
+
+- 口令只有一个：宿主机 `.env` 里的 `RESEARCH_OWNER_TOKEN`，至少 32 个字符，用 `openssl rand -hex 32` 生成。只写在 Mac mini 的 `.env` 里，不进仓库、不贴进聊天、不写进 PR。没设或太短时这些操作一律 403（不放行），页面上写明「站长口令没配置」，问库只能用快答。没有默认口令，也不认请求自报的身份（代理头、`owner` 字段之类）。
+- 浏览器里：打开 <https://investment.zldong.com/owner>，贴一次口令，换一个只认本站的 Cookie（`HttpOnly`、`Secure`、`SameSite=Strict`，180 天）。Cookie 里放的是口令算出的 HMAC，口令原文不进浏览器；换了口令，旧 Cookie 自动失效。靠 Cookie 的写请求必须带本站的 Origin，没有 Origin 的一律当跨站拒绝。同一页可以在这个浏览器退出。
+- 命令行和脚本：带请求头 `X-Research-Owner: <口令>`。浏览器跨站发不出自定义请求头，所以不带 Origin 也行；带了就要是本站。
+- 换口令：改 `.env` 再 `docker compose up -d`，浏览器到 `/owner` 重新贴一次。
+- 认出是站长时，页面才显示「不是同一篇」「标不相关」「补充遗漏的文章」「重新整合」「全读再答一遍」，问库菜单才能选。别人看到的是说明文字。
+
+问库按 IP 限次（见 [llm.md](llm.md)「给 AI 的接口」）要认出访客的地址。应用只听本机端口，外面的请求都经 Cloudflare Tunnel 进来，容器看到的对端地址都是同一个网关，所以 `RESEARCH_TRUST_CF_IP=1`（compose 默认）时用 Cloudflare 在边缘填的 `CF-Connecting-IP`（请求要带 `CF-Ray`）。这要两个前提都成立：源站端口只发布到 `127.0.0.1`（上面「第一次启动」），外面只能经隧道进来；Cloudflare 会覆盖访客自己填的 `CF-Connecting-IP`。本机直接跑、没有隧道时保持 `0`。哪天把端口对外开放，或者前面换了不覆盖这个头的代理，就要关掉它，不然谁都能填一个假地址绕过按 IP 的限次。
+
+要更严，可以在 Cloudflare Zero Trust 里只给 `/owner`、`/duplicates/*/separate`、`/ask/*/feedback`、`/ask/*/retry` 这几个路径加 Access 策略，和站长口令叠着用；应用里的口令照样要设。
+
+## 持仓名单
+
+仓库是公开的，持仓和观察名单不进仓库（12-15 审核：以前 `config/portfolio.yaml` 提交在仓库里，公司接口和 MCP 的 `portfolio` 字段谁都能读）。现在：
+
+- 名单放在仓库外的私有目录，默认 `~/research-private/portfolio.yaml`（宿主机 `.env` 设 `RESEARCH_PRIVATE_DIR` 换位置）。`docker-compose.yml` 把这个目录只读挂到容器的 `/run/research-private`，应用按 `PORTFOLIO_FILE=/run/research-private/portfolio.yaml` 读。格式见 `config/portfolio.example.yaml`（名字是虚构的）。
+- 文件不在时当没有持仓，不报错。`config/portfolio.yaml` 写进了 `.gitignore` 和 `.dockerignore`，本机万一还留着一份也不会提交、不会打进镜像。
+- 页面、公开的 JSON 和 MCP 都不带名单。只有带站长口令的请求，`/api/v1/companies`、`/api/v1/companies/{id}` 和 MCP 的 `list_companies`、`get_company` 才多一个 `portfolio` 字段。
+- 以前提交过的版本还在 git 历史里，克隆过仓库的人手里也有。要不要改写历史由站长定，改写要强推、不能撤回，也收不回别人已经拿到的副本。
+
+### 拉这批改动之前（只做一次）
+
+这批改动把 `config/portfolio.yaml` 从仓库删掉。自动上线拉代码时，git 会把 Mac mini 上 `~/research/config/portfolio.yaml` 一起删掉，所以要先在 Mac mini 上把名单复制出去，再合并：
+
+```bash
+mkdir -p ~/research-private
+chmod 700 ~/research-private
+cp ~/research/config/portfolio.yaml ~/research-private/portfolio.yaml
+chmod 600 ~/research-private/portfolio.yaml
+```
+
+- 只复制，别移动、别删仓库里那份：工作区一脏，`deploy.sh` 就停下不上线。
+- 名单放在别处的，在 `~/research/.env` 里加一行 `RESEARCH_PRIVATE_DIR=/那个目录`。
+- 在 `~/research/.env` 里加 `RESEARCH_OWNER_TOKEN=`（值用 `openssl rand -hex 32` 生成）。不加也能上线，只是改状态的操作都关着。
+- 上线以后到 `/owner` 贴一次口令。核对：浏览器里打开 `/api/v1/companies/<某家持仓公司的编号>`，站长能看到 `portfolio`；换一个没登录的浏览器（或无痕窗口）打开同一个地址，没有这个字段。
 
 ## 磁盘
 
