@@ -11,3 +11,5 @@ build/
 data/
 *.zip
 .DS_Store
+# 持仓名单不进仓库：真名单放在仓库外的私有目录，见 docs/deploy.md「持仓名单」。
+config/portfolio.yaml
