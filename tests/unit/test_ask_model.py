@@ -96,14 +96,18 @@ def test_form_choice_never_fails_on_a_stale_effort(tmp_path):
 
 
 def test_depth_is_a_separate_choice_and_only_fast_is_written_down(tmp_path):
-    # 读多少和思考强度各选各的：快答不降强度，默认全读。记下来的值里全读不写 depth，以前的回答读法不变。
+    # 读多少和思考强度各选各的：快答没选档位时默认低档，选了照选的；默认全读。
+    # 记下来的值里全读不写 depth，以前的回答读法不变。
     settings = _settings(tmp_path, "deepseek")
     assert default_choice(settings).depth == "full" and not default_choice(settings).fast
     fast = parse_choice(settings, None, None, " FAST ")
-    assert fast == AskModel("deepseek", "max", "fast") and fast.fast
-    assert fast.label == "DeepSeek · 最高 · 快答"
-    assert fast.as_json() == {"provider": "deepseek", "effort": "max", "depth": "fast"}
-    assert fast.as_display()["depth"] == "fast" and fast.as_display()["label"] == "DeepSeek · 最高 · 快答"
+    assert fast == AskModel("deepseek", "low", "fast") and fast.fast
+    assert fast.label == "DeepSeek · 低 · 快答"
+    assert fast.as_json() == {"provider": "deepseek", "effort": "low", "depth": "fast"}
+    assert fast.as_display()["depth"] == "fast" and fast.as_display()["label"] == "DeepSeek · 低 · 快答"
+    assert parse_choice(settings, None, "max", "fast") == AskModel("deepseek", "max", "fast")
+    assert ask_model.FAST_EFFORT["grok"] in grok.GROK_EFFORTS
+    assert ask_model.FAST_EFFORT["deepseek"] in deepseek.DEEPSEEK_EFFORTS
     full = parse_choice(settings, "deepseek", "high", "full")
     assert full == AskModel("deepseek", "high") and full.as_json() == {"provider": "deepseek", "effort": "high"}
     assert full.label == "DeepSeek · 高"
@@ -115,11 +119,11 @@ def test_depth_is_a_separate_choice_and_only_fast_is_written_down(tmp_path):
     assert stored_choice(settings, saved).fast
     assert recorded_choice(settings, {"llm": {"provider": "deepseek", "effort": "low", "depth": "x"}}) is None
     # 没脚本的表单：读多少单独认，模型、档位对不上时不连累它；不认识的按全读。
-    assert form_choice(settings, "deepseek", "xhigh", "fast") == AskModel("deepseek", "max", "fast")
-    assert form_choice(settings, "other", "max", "fast") == AskModel("deepseek", "max", "fast")
+    assert form_choice(settings, "deepseek", "xhigh", "fast") == AskModel("deepseek", "low", "fast")
+    assert form_choice(settings, "other", "max", "fast") == AskModel("deepseek", "low", "fast")
     assert form_choice(settings, "deepseek", "low", "quick") == AskModel("deepseek", "low")
     # 换出的 Settings 不带读多少：它只管取多少资料，不进模型请求。
-    assert apply(settings, fast) == apply(settings, AskModel("deepseek", "max"))
+    assert apply(settings, fast) == apply(settings, AskModel("deepseek", "low"))
 
 
 def test_apply_switches_provider_url_and_effort_without_touching_the_rest(tmp_path):

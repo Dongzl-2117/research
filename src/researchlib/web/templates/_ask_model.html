@@ -17,7 +17,7 @@
     <input type="hidden" name="model" value="{{ menu.providers[0].id }}" data-label="{{ menu.providers[0].label }}">
     {% endif %}
     {% for provider in menu.providers %}
-    <fieldset class="model-efforts" data-provider="{{ provider.id }}" data-default-effort="{{ provider.default_effort }}"{% if provider.id != menu.default.provider %} hidden disabled{% endif %}>
+    <fieldset class="model-efforts" data-provider="{{ provider.id }}" data-default-effort="{{ provider.default_effort }}" data-fast-effort="{{ provider.fast_effort }}"{% if provider.id != menu.default.provider %} hidden disabled{% endif %}>
       <legend>思考强度{% if menu.providers | length > 1 %}<span class="sr">（{{ provider.label }}）</span>{% endif %}</legend>
       <div class="effort-row">
         {% for effort in provider.efforts %}
@@ -34,7 +34,7 @@
       {% endfor %}
     </fieldset>
     {% endif %}
-    <p class="model-note">默认 {{ menu.default_label }}{% if menu.depths %}，全读{% endif %}。档位越高想得越深，回答也越慢。{% if menu.depths %}快答只读最相关的一批，等得短，覆盖面窄一些。{% endif %}</p>
+    <p class="model-note">默认 {{ menu.default_label }}{% if menu.depths %}，全读{% endif %}。档位越高想得越深，回答也越慢。{% if menu.depths %}快答只读最相关的一批、默认低档，等得短，覆盖面窄一些。{% endif %}</p>
   </div>
 </details>
 {% endif %}

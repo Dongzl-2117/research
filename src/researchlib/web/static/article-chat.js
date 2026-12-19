@@ -785,7 +785,14 @@
   if (modelMenu) {
     modelMenu.addEventListener('change', (event) => {
       if (!event.target.matches('input[name="model"], input[name="effort"], input[name="depth"]')) return;
-      syncModel();
+      if (event.target.name === 'depth') {
+        // 切到快答换成低档，切回全读换回最高档；之后读者再改档位照改的来。
+        const box = modelMenu.querySelector(`fieldset.model-efforts[data-provider="${(chosenProvider() || {}).value}"]`);
+        const key = event.target.value === 'fast' ? 'fastEffort' : 'defaultEffort';
+        syncModel(box && box.dataset[key] ? { id: box.dataset[key] } : undefined);
+      } else {
+        syncModel();
+      }
       const provider = chosenProvider();
       const effort = form.querySelector('input[name="effort"]:checked');
       if (!provider || !effort) return;
