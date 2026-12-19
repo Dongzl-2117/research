@@ -522,10 +522,10 @@ def _efforts(*pairs):
     return [{"id": key, "label": label} for key, label in pairs]
 
 
-_GROK = {"id": "grok", "label": "Grok", "model": "grok-4.7", "default_effort": "xhigh",
+_GROK = {"id": "grok", "label": "Grok", "model": "grok-4.7", "default_effort": "xhigh", "fast_effort": "low",
          "efforts": _efforts(("low", "低"), ("medium", "中"), ("high", "高"), ("xhigh", "最高"))}
 _DEEPSEEK = {"id": "deepseek", "label": "DeepSeek", "model": "deepseek-flash", "default_effort": "max",
-             "efforts": _efforts(("low", "低"), ("high", "高"), ("max", "最高"))}
+             "fast_effort": "low", "efforts": _efforts(("low", "低"), ("high", "高"), ("max", "最高"))}
 
 
 def _menu(*providers):
@@ -565,8 +565,8 @@ def test_article_chat_panel_greets_offers_questions_and_a_model_menu():
     assert '<span class="ask-model-label">Grok · 最高</span>' in bar
     assert 'name="model" value="grok" data-label="Grok" checked>' in bar
     assert 'name="model" value="deepseek" data-label="DeepSeek">' in bar
-    assert 'data-provider="grok" data-default-effort="xhigh">' in bar
-    assert 'data-provider="deepseek" data-default-effort="max" hidden disabled>' in bar
+    assert 'data-provider="grok" data-default-effort="xhigh" data-fast-effort="low">' in bar
+    assert 'data-provider="deepseek" data-default-effort="max" data-fast-effort="low" hidden disabled>' in bar
     assert bar.count(" checked>") == 2 and 'value="xhigh" data-label="最高" checked>' in bar
     assert "每次独立提问，不接上文。" in panel.split("</form>", 1)[0]
 

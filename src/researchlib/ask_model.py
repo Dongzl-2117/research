@@ -11,7 +11,7 @@
 
 菜单里还有一项「读多少」（``depth``，11-27）：默认 ``full``，后台取最多 240 段、分批读完再写；
 ``fast``（快答）只取最相关的、一次请求读得完的那些（``retrieval.BUDGETS["fast"]``），不分批。
-慢在分批读（#32 六批里最慢的一批想了 23 分钟），快答省的是这一步，思考强度不跟着降：两样各选各的。
+慢在分批读（#32 六批里最慢的一批想了 23 分钟），快答省的是这一步。快答没选档位时用 ``FAST_EFFORT``（低档，12-19）。
 12-14 起分批摘录另有三道限（``ask.MAP_EFFORT``、``MAP_MAX_TOKENS``、``MAP_TIMEOUT_S``）：
 摘录只往低换到 high，写回答照旧用这里选的档。
 没选过就是 ``full``，记下来的值里只有快答才带 ``depth``，以前的回答都是全读。
@@ -31,6 +31,9 @@ EFFORTS = {PROVIDER_GROK: GROK_EFFORTS, PROVIDER_DEEPSEEK: DEEPSEEK_EFFORTS}
 # 12-14 Zhilin 同意分批摘录降档（见 ask.MAP_EFFORT），这里的默认档只管扩词和写回答。
 # 别的调用方不受影响：Grok 全站仍是 high，见 researchlib.grok。
 DEFAULT_EFFORT = {PROVIDER_GROK: "xhigh", PROVIDER_DEEPSEEK: "max"}
+# 快答默认低档（Zhilin 12-19 定）：12-15 实测快答 max 约 2 分钟、low 约 1 分钟，时间几乎都在思考上。
+# 读者自己选了档位的照选的来；菜单里切到快答时档位跟着换成这一档，切回全读换回 DEFAULT_EFFORT。
+FAST_EFFORT = {PROVIDER_GROK: "low", PROVIDER_DEEPSEEK: "low"}
 EFFORT_LABELS = {"low": "低", "medium": "中", "high": "高", "xhigh": "最高", "max": "最高"}
 PROVIDER_ORDER = (PROVIDER_GROK, PROVIDER_DEEPSEEK)
 # 读多少资料。full：后台取最多 240 段，一次读不完就分批读、再汇总；fast：只取一次读得完的最相关的那些。
@@ -90,7 +93,7 @@ def parse_choice(
     if provider not in EFFORTS:
         raise ValueError(f"model 只能是 {' 或 '.join(PROVIDER_ORDER)}")
     allowed = EFFORTS[provider]
-    chosen = effort_text or DEFAULT_EFFORT[provider]
+    chosen = effort_text or (FAST_EFFORT if depth_text == DEPTH_FAST else DEFAULT_EFFORT)[provider]
     if chosen not in allowed:
         raise ValueError(f"{provider_label(provider)} 的 effort 只能是 {'、'.join(allowed)}")
     if depth_text not in DEPTHS:
@@ -126,7 +129,7 @@ def form_choice(settings: Settings, model: object, effort: object, depth: object
             return parse_choice(settings, *candidate, kept)
         except ValueError:
             continue
-    return replace(default_choice(settings), depth=kept)
+    return parse_choice(settings, None, None, kept)
 
 
 def apply(settings: Settings, choice: AskModel) -> Settings:
@@ -164,6 +167,7 @@ def menu(settings: Settings) -> dict:
                 "label": provider_label(provider),
                 "model": model_id(provider),
                 "default_effort": DEFAULT_EFFORT[provider],
+                "fast_effort": FAST_EFFORT[provider],
                 "efforts": [{"id": item, "label": EFFORT_LABELS[item]} for item in EFFORTS[provider]],
             }
         )
