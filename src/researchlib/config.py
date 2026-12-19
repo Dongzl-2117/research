@@ -86,6 +86,8 @@ class Settings:
     embedding_model: str = "bge-m3"
     embedding_api_key: str = ""
     embedding_timeout: float = 20.0
+    # 站长邮箱：设了就整站要先输这个邮箱才能看（researchlib/web/site_gate.py），空着谁都能看。只写在 .env。
+    site_owner_email: str = ""
 
     # 网站实验需额外的服务端所有者认证；仅设开关不能绕过认证。默认不挂路由。
     experiments_enabled: bool = False
@@ -132,6 +134,7 @@ class Settings:
             embedding_model=environ.get("EMBEDDING_MODEL", "").strip() or "bge-m3",
             embedding_api_key=environ.get("EMBEDDING_API_KEY", "").strip(),
             embedding_timeout=float(environ.get("EMBEDDING_TIMEOUT_S", "20") or "20"),
+            site_owner_email=environ.get("SITE_OWNER_EMAIL", "").strip().lower(),
             experiments_enabled=environ.get("RESEARCH_EXPERIMENTS_ENABLED", "0") == "1",
             experiments_snapshot=Path(environ["RESEARCH_EXPERIMENTS_SNAPSHOT"])
             if environ.get("RESEARCH_EXPERIMENTS_SNAPSHOT") else None,

@@ -96,6 +96,8 @@ services:
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
       EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      # 站长邮箱：设了就整站先输这个邮箱才能看，脚本和 AI 请求头带 X-Site-Owner。空着谁都能看。只写在 .env。
+      SITE_OWNER_EMAIL: ${SITE_OWNER_EMAIL:-}
     extra_hosts:
       # 容器里用 host.docker.internal 访问 macOS 本机的 Ollama。Docker Desktop 本来就有，这行让 Linux 上也一样。
       - "host.docker.internal:host-gateway"
