@@ -177,7 +177,9 @@ curl -s https://hub.docker.com/v2/repositories/library/python/tags/3.12-slim-boo
 
 ## Cloudflare Tunnel
 
-隧道在应用外面做。应用里没有登录，也没有可以绕过的口令；网站不登录就能看，是站长定的（没有加 Cloudflare Access）。
+隧道在应用外面做，没有加 Cloudflare Access。
+
+12-15 起应用里有一道站长门禁（Zhilin：「先简单通过输入邮箱放行」，`src/researchlib/web/site_gate.py`）：宿主机 `.env` 写 `SITE_OWNER_EMAIL=<站长邮箱>`，重启 app 后整站要先在 `/login` 输这个邮箱才能看，输对了浏览器记一年；JSON 接口和 MCP 在请求头带 `X-Site-Owner: <站长邮箱>`，没带回 401。`/health`、`/robots.txt`、`/favicon.svg`、`/static/` 不拦，自动上线照旧在本机读 `/health`。不设这一行就和以前一样谁都能看。这道门不发验证码，只挡扫站的机器人和路人，知道邮箱的人能进；要更严再在 Cloudflare Zero Trust 加 Access。邮箱只写在 `.env`，不进仓库。
 
 `cloudflared` 指向本机回环地址：
 

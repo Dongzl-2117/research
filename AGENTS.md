@@ -10,7 +10,7 @@
 
 ## 正式环境
 
-- Mac mini 上用 docker compose 跑，应用只听 `127.0.0.1:8088`，公网经 Cloudflare Tunnel。网站不登录就能看，核对线上改动可以直接读页面和 `/api/v1/articles/{id}.md`。
+- Mac mini 上用 docker compose 跑，应用只听 `127.0.0.1:8088`，公网经 Cloudflare Tunnel。Mac mini 的 `.env` 设了 `SITE_OWNER_EMAIL` 时整站要先输站长邮箱（[docs/deploy.md](docs/deploy.md)「Cloudflare Tunnel」）：核对线上改动读页面和 `/api/v1/articles/{id}.md` 要在请求头带 `X-Site-Owner: <站长邮箱>`，邮箱向 Zhilin 要，不写进仓库、PR 和日志。
 - 线上在跑哪个提交看 `/health` 的 `commit`。自动上线要等它报出新提交才算成；起不来就退回上一个提交，只退代码，跑过的迁移不退。带新迁移的提交上线前自动备份一次。
 - 两个 Dockerfile 的底座按 digest 钉住。以前只写标签，上游 11-12 重推 `postgres:16-bookworm` 以后的第一次上线，在 Mac mini 上重建数据库镜像花了 3 小时 20 分。升级底座、改 `docker/postgres/Dockerfile` 或 `requirements.lock` 的 PR，上线时 Mac mini 要从网上重拉、重装，可能要几个小时：PR 里写明，挑没有长任务的时候合，见 [docs/deploy.md](docs/deploy.md)「基础镜像」。
 - 云端的 AI 连不上 Mac mini。只能在那边跑的命令（装定时任务、一次性的数据修复）写进 PR 描述的「上线后」一节，由 Zhilin 跑；平时合并就上线，不用他动手。
