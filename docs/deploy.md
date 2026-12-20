@@ -170,6 +170,19 @@ scripts/lock.sh --upgrade                   # 全部升到最新
 
 改完来源配置（`config/sources.yaml`）或持仓名单（`config/portfolio.yaml`）后刷新页面即可。导入命令每次都会重新读配置。
 
+### 持仓名单
+
+仓库是公开的，`config/portfolio.yaml` 不进仓库（12-15 审核第 2 条；写进了 `.gitignore` 和 `.dockerignore`），格式照 `config/portfolio.example.yaml`。名单只在 Mac mini 的 `~/research/config/` 里，容器照旧从挂进去的 `/app/config/portfolio.yaml` 读，文件不在就当没有持仓。网页和接口有站长邮箱门禁挡着（`SITE_OWNER_EMAIL`），没过门禁的读不到 `portfolio` 字段；`SITE_OWNER_EMAIL` 没设时整站公开，这个字段谁都能读。
+
+以前提交过的版本还在 git 历史里，克隆过仓库的人手里也有。要不要改写历史由站长定：改写要强推，不能撤回，也收不回别人已经拿到的副本。
+
+**合并删掉这个文件的那次改动之前（只做一次）**：自动上线拉代码时，git 会把 Mac mini 上的 `config/portfolio.yaml` 一起删掉。先复制出去，上线后再放回（放回后它是不进仓库的本地文件，以后拉代码不再动它）：
+
+```bash
+cp ~/research/config/portfolio.yaml ~/portfolio.yaml.keep      # 合并之前
+cp ~/portfolio.yaml.keep ~/research/config/portfolio.yaml      # 上线之后
+```
+
 ## 基础镜像
 
 两个 Dockerfile 的底座按 digest 钉住：`Dockerfile` 钉 `python:3.12-slim-bookworm`，`docker/postgres/Dockerfile` 钉 `postgres:16-bookworm`。只写标签时，上游一重推这个标签（Debian 安全更新、Postgres 小版本，几周一次），之后的第一次自动上线就拉新底座，后面各层全部重建。2026-11-13 就是这样：上游 11-12 推了 PostgreSQL 16.16，19:36 开始的那轮上线在 Mac mini 上拉底座 73 分钟、`apt-get` 110 分钟，22:56 才换上，而那一轮合进去的改动一行没碰镜像。钉住以后，只有改了 digest 的提交才重建。
