@@ -43,6 +43,7 @@ from researchlib.config import Settings
 from researchlib.excerpt import VIEW_WINDOW, old_reader_dropped, original_chunks, view_windows
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
+from researchlib.mechanism import PROMPT_VERSION as MECHANISM_VERSION
 from researchlib.ocr import SHORT_BODY_CHARS, append_ocr, article_ocr, ocr_speaker_note
 from researchlib.textutil import drop_nul
 from researchlib.visibility import is_hidden, visible_sql
@@ -800,6 +801,12 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
         f"""
         SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.risks, v.falsifiers, v.metrics,
                v.quote, v.angles, v.chunk_ord, c.anchor AS chunk_anchor, c.body AS chunk_body,
+               coalesce(
+                 (SELECT cm.score FROM chunk_mechanism cm
+                  WHERE cm.article_id = v.article_id AND cm.ord = v.chunk_ord AND cm.prompt_version = %s),
+                 (SELECT max(cm.score) FROM chunk_mechanism cm
+                  WHERE cm.article_id = v.article_id AND cm.prompt_version = %s)
+               ) AS mechanism_score,
                a.title, a.published_at, a.source_id, a.raw_meta->>'create_time' AS clock_hint,
                a.raw_meta->>'date_source' AS date_source, a.raw_meta->>'time_known' AS time_known,
                left(a.body_text, 2000) AS body_text
@@ -809,7 +816,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
         WHERE v.company_id = %s AND {REAL_VIEW_SQL} AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL
           AND {_SHOWN}
         """,
-        (company_id, list(sources_by_id)),
+        (MECHANISM_VERSION, MECHANISM_VERSION, company_id, list(sources_by_id)),
     ).fetchall()
     verify_stored_quotes(conn, rows, deep=False)
     items: list[dict] = []
@@ -853,6 +860,9 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
                 "chunk": row["verified_chunk"],
                 "anchor": (row["chunk_anchor"] or "") if row["verified_chunk"] is not None else "",
                 "risky": bool(risks or falsifiers or stance in ("negative", "mixed")),
+                # 原句那一段讲没讲生意本身（chunk_mechanism 0、1、2）。那段没打分的（英文原文、有译文的不打）
+                # 用同篇最高分顶上；整篇都没打分是 None。
+                "mechanism_score": row.get("mechanism_score"),
             }
         )
     _mark_stance_changes(items)
