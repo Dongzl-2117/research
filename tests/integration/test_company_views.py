@@ -336,3 +336,89 @@ def test_old_overlapping_thesis_keeps_support_and_opposition_with_the_title(conn
         assert item["against"]["authors"] == {"乘风破浪": 1, "林文丰": 1}
         page = client.get(f"/companies/{company_id}").text.split('id="theses"', 1)[1]
         assert up in page and wrong not in page
+
+
+def test_mechanism_score_comes_from_the_quoted_passage(conn, settings):
+    """判断上的「讲机制的」看原句那一段：自己打过分用自己的；英文原文块不打分，按位置换到同一处的译文块；
+    对不上（指纹过期、译文过期、没有块号）就是不知道，不拿全篇最高分顶。"""
+    from researchlib.mechanism import PROMPT_VERSION as MECHANISM_VERSION
+    from researchlib.mechanism import chunk_hash_sql
+
+    sources = {source.id: source for source in load_sources(settings.sources_path)}
+    names = ["自己那段", "译文同一处", "译文别处", "指纹过期", "译文过期", "没有块号"]
+    docs = [
+        ParsedDoc(
+            external_id=f"mp/mechanism-{index}",
+            title=f"腾讯{name}",
+            published_at=datetime(2025, 1 + index, 1, 9, 0, tzinfo=SHANGHAI),
+            body_md=f"腾讯的广告第 {index} 次。腾讯的游戏第 {index} 次。",
+            raw_meta={},
+            image_refs=[],
+        )
+        for index, name in enumerate(names)
+    ]
+    store_documents(conn, source=sources["fangwei-mp"], docs=docs, data_dir=settings.data_dir,
+                    archive_files=len(docs), images_in_archive=0, errors=[])
+    company = _tencent(conn)
+    rows = [_article(conn, f"mp/mechanism-{index}") for index in range(len(names))]
+    for index, row in enumerate(rows):
+        conn.execute("DELETE FROM article_chunks WHERE article_id = %s", (row["id"],))
+        conn.execute(
+            "INSERT INTO article_chunks (article_id, ord, body)"
+            " SELECT %s, g, '原文第' || g || '块讲广告怎么赚钱' FROM generate_series(0, 9) g",
+            (row["id"],),
+        )
+        if index == 0:
+            continue
+        # 原文 10 块、译文 4 块：原文第 5 块对上译文第 2 块（10002）。
+        conn.execute(
+            "INSERT INTO article_chunks (article_id, ord, body, lang, anchor)"
+            " SELECT %s, 10000 + g, '译文第' || g || '块', 'zh', 'p-' || (g + 1) FROM generate_series(0, 3) g",
+            (row["id"],),
+        )
+        current = row["content_hash"] if names[index] != "译文过期" else "旧原文"
+        conn.execute(
+            "INSERT INTO article_translations (article_id, content_hash, body_html, body_text, complete)"
+            " VALUES (%s, %s, '<p>译文</p>', '译文', true)",
+            (row["id"], current),
+        )
+
+    def score(article_id, ords, value, *, stale=False):
+        conn.execute(
+            f"""
+            INSERT INTO chunk_mechanism (article_id, ord, chunk_hash, score, prompt_version)
+            SELECT c.article_id, c.ord, CASE WHEN %s THEN 'old' ELSE {chunk_hash_sql("c")} END, %s, %s
+            FROM article_chunks c WHERE c.article_id = %s AND c.ord = ANY(%s)
+            ON CONFLICT (article_id, ord) DO UPDATE SET score = EXCLUDED.score, chunk_hash = EXCLUDED.chunk_hash
+            """,
+            (stale, value, MECHANISM_VERSION, article_id, ords),
+        )
+
+    by_name = dict(zip(names, rows, strict=True))
+    # 中文文章：自己那段 0 分，别的段 2 分，按自己那段。
+    score(by_name["自己那段"]["id"], [0, 2, 3], 2)
+    score(by_name["自己那段"]["id"], [1], 0)
+    score(by_name["译文同一处"]["id"], [10000, 10001, 10003], 0)
+    score(by_name["译文同一处"]["id"], [10002], 2)
+    # 只有开头一段讲机制：以前取全篇最高分标成 2，现在看同一处的 10002，是 0。
+    score(by_name["译文别处"]["id"], [10000], 2)
+    score(by_name["译文别处"]["id"], [10001, 10002, 10003], 0)
+    score(by_name["指纹过期"]["id"], [10002], 2, stale=True)
+    score(by_name["译文过期"]["id"], [10000, 10001, 10002, 10003], 2)
+    score(by_name["没有块号"]["id"], [0], 2)
+    for name, row in by_name.items():
+        conn.execute(
+            """
+            INSERT INTO company_views
+              (article_id, company_id, content_hash, prompt_version, judgment, stance, quote, chunk_ord)
+            VALUES (%s, %s, %s, %s, %s, 'positive', '讲广告怎么赚钱', %s)
+            """,
+            (row["id"], company["id"], row["content_hash"], views_mod.PROMPT_VERSION, f"{name}的判断",
+             None if name == "没有块号" else (1 if name == "自己那段" else 5)),
+        )
+    conn.commit()
+    items = views_mod.timeline(conn, company["id"], sources, settings)
+    found = {item["title"].removeprefix("腾讯"): item["mechanism_score"] for item in items}
+    assert found == {
+        "自己那段": 0, "译文同一处": 2, "译文别处": 0, "指纹过期": None, "译文过期": None, "没有块号": None,
+    }

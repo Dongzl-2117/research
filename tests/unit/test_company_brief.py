@@ -254,6 +254,12 @@ def test_judgments_can_show_only_those_that_explain_the_business():
     assert all("mech=1" in item["href"] for item in block["stances"])
     plain = cb.judgments(items, [], 7)
     assert plain["total"] == 3 and plain["mechanism"]["href"] == "/companies/7?tab=views&mech=1"
+    # 「只看讲机制的」的数字跟着当前作者、态度走，和点进去的条数一样。
+    lisi = cb.judgments(items, [], 7, author="李四")
+    assert lisi["mechanism"]["count"] == 1
+    assert cb.judgments(items, [], 7, author="李四", mechanism=True)["total"] == 1
+    assert cb.judgments(items, [], 7, stance="negative")["mechanism"]["count"] == 1
+    assert cb.judgments(items, [], 7, stance="positive", author="李四")["mechanism"]["count"] == 0
 
 
 def test_doubts_merge_falsifiers_risks_and_metrics_across_judgments():
