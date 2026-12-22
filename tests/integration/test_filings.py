@@ -321,7 +321,7 @@ def test_a_question_reads_the_filing_and_checks_the_converted_amount(conn, site,
     with TestClient(create_app(settings)) as client:
         made = client.post("/api/v1/ask", json={"question": "泡泡玛特的存货是多少", "wait": True}).json()
     system, text = model[-1]
-    assert system.endswith(ask_module.FILING_RULES)
+    assert system.endswith(ask_module.FILING_RULES + ask_module.FILING_NO_SUMS)
     assert "公司财报" in text and "（人民币千元）\n存货：2026年 5,472,839" in text
     assert made["status"] == "done" and made["citations"][0]["author"] == AUTHOR
     assert made["checks"] == [], made["checks"]

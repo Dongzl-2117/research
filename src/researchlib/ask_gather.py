@@ -1,12 +1,13 @@
 """几种问法各去找哪些原文（ask_forms）。
 
-自由提问按读者那句话找一遍就够；现成的问法知道自己要写什么，所以找得更有方向：
+读者自己打的问题（free）按那句话找一遍就够；现成的问法知道自己要写什么，所以找得更有方向：
 
-- explain、critique：按固定的（或模型补的）几个方面各找一遍，一篇里多取几段。
+- explain、critique：按固定的（或模型补的）几个方面各找一遍，一篇里多取几段。explain 另外单找一遍新近的。
 - compare：两家各找一遍，再找同时谈到两家的，三份合起来，谁也不会把对方挤掉。
 - change：先列出这位作者写过这家公司的全部文章，再保证每篇至少有一段。只按相关度取，前几十名会漏掉转折和
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
-- debate：按作者轮流取。公司财报不算作者，change 里也不能选它；别的问法照样用它的数。
+- debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
+  别的问法照样用它的数。
 - line：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
 英文原文有中文译文的，换成译文里的同一段再交给模型：读者点开看到的、旁边摆的原话都是中文。
@@ -16,8 +17,10 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from researchlib import ask_forms
 from researchlib.ask_quotes import squash
@@ -34,6 +37,7 @@ from researchlib.retrieval import (
     Retrieval,
     _EvidenceCopies,
     _form_tsquery_sql,
+    _ord_range,
     _passage_from_row,
     _usable_forms,
     attach_context,
@@ -49,8 +53,11 @@ ASPECT_LIMIT = 14
 # 一篇最多取几段。写到这家公司的文章不多、凑不满一半名额时，放宽再找一遍。
 PER_ARTICLE = 4
 PER_ARTICLE_WIDE = 14
-# 这位作者写过的文章清单最多列这么多行，隔着取。
-LISTED = 200
+# 这位作者写过的文章清单最多列这么多行，隔着取。清单和资料一起占写文章那一步的地方，只为看出时间上有没有缺一段。
+LISTED = 60
+# 新近的另找一遍，往前看这么多天。只按相关度取，库里十年的文章会把最近几个月的几篇挤掉：12-23 量「Meta 的 AI 投入」，
+# 方伟和 Thompson 最近一次谈它的两篇都没排进 240 段。
+RECENT_DAYS = 300
 # 快答和文章页的问法要一次读完：正文、前后文加每段的题头不超过这么多字（ask.SINGLE_CALL_CHARS 留一点余地）。
 FAST_CHARS = 38000
 HEAD_CHARS = 80
@@ -61,7 +68,7 @@ def check(form: dict, scope: Scope, sources) -> None:
     if ask_forms.of(form).article:
         if scope.article_id is None:
             raise ValueError("这种问法要在一篇文章里用，请求里带上 article")
-    elif scope.article_id is not None:
+    elif scope.article_id is not None and form["id"] != "free":
         raise ValueError("这种问法要看全库的文章，不能只问一篇")
     if form["id"] == "change":
         names = sorted({source.author for source in authored_sources(sources) if source.author})
@@ -91,7 +98,7 @@ def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions:
     """这种问法的原文。purpose 同 retrieval.BUDGETS：display 是登记时先列的，deep 交给模型，fast 一次读得完。"""
     find = {
         "explain": _explain, "compare": _compare, "change": _change, "debate": _debate, "critique": _critique,
-        "line": _line, "before": _before, "against": _against,
+        "free": _free, "line": _line, "before": _before, "against": _against,
     }[form["id"]]
     found = find(conn, form, scope, sources, purpose, expansions or {})
     found.passages = in_chinese(conn, found.passages)
@@ -134,10 +141,25 @@ def _known(conn, name: str) -> str:
     return f"「{name}」"
 
 
+def _recent_too(search: Callable[[Scope], Retrieval], scope: Scope, purpose: str, *, every: int) -> Retrieval:
+    """不限时间找一遍，新近的再单找一遍，合起来：不限时间的每取 every 段，新近的取一段。登记时先列的不多找这一遍。"""
+    last = scope.date_to or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    since = last - timedelta(days=RECENT_DAYS)
+    found = search(scope)
+    if purpose == "display" or (scope.date_from or date.min) >= since:
+        return found
+    recent = search(replace(scope, date_from=since))
+    groups = [found.passages[start::every] for start in range(every)]
+    return replace(found, passages=_merge([*groups, recent.passages], purpose))
+
+
 def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
-    return _about_company(
-        conn, _known(conn, form["slots"]["company"]), BUSINESS, scope, sources, purpose,
-        _with_aspects(form, expansions), _budget(purpose),
+    company, wanted = _known(conn, form["slots"]["company"]), _with_aspects(form, expansions)
+    return _recent_too(
+        lambda within: _about_company(
+            conn, company, BUSINESS, within, sources, purpose, wanted, _budget(purpose),
+        ),
+        scope, purpose, every=3,
     )
 
 
@@ -162,14 +184,21 @@ def _debate(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     # 话题里点了作者的（「方伟和林文丰怎么看拼多多」）只找这几位的。公司财报没有立场，不算一方。
     written = {source.id for source in authored_sources(sources)}
     scope = replace(scope, source_ids=[source_id for source_id in scope.source_ids if source_id in written])
-    return _search(
-        conn, search_text(form), scope, sources, purpose, _with_aspects(form, expansions), _budget(purpose),
-        by_author=True, narrow=True,
+    text, wanted = search_text(form), _with_aspects(form, expansions)
+    return _recent_too(
+        lambda within: _search(
+            conn, text, within, sources, purpose, wanted, _budget(purpose), by_author=True, narrow=True,
+        ),
+        scope, purpose, every=1,
     )
 
 
 def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     return _search(conn, search_text(form), scope, sources, purpose, expansions, _budget(purpose))
+
+
+def _free(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    return retrieve(conn, search_text(form), scope, sources, purpose=purpose, expansions=expansions)
 
 
 # —— 看法怎么变的 ——
@@ -361,6 +390,44 @@ def _fit(passages: list[Passage], limit: int) -> list[Passage]:
     return kept
 
 
+def widen(conn, items: list[dict], extra_chars: int, *, span: int = 2) -> None:
+    """整段读的几条（ask._passage_dict），前后文换成更长的：先给每条紧挨着的各一块，还有地方再各往外一块。
+
+    items 按要紧的先后排，一共补不超过 extra_chars 个字。原来的前后文先去掉；中间隔着一块没放进去的，更远的也不放。
+    """
+    chosen = {(item["article_id"], item["ord"]) for item in items}
+    wanted: list[tuple[int, str, tuple[int, int]]] = []
+    for step in range(1, span + 1):
+        for index, item in enumerate(items):
+            low, high = _ord_range(item["ord"])
+            for side, ord_ in (("before", item["ord"] - step), ("after", item["ord"] + step)):
+                if low <= ord_ < high:
+                    wanted.append((index, side, (item["article_id"], ord_)))
+    keys = list(dict.fromkeys(key for _index, _side, key in wanted if key not in chosen))
+    rows = conn.execute(
+        f"""
+        SELECT c.article_id, c.ord, c.body
+        FROM unnest(%s::bigint[], %s::int[]) AS k(article_id, ord)
+        JOIN article_chunks c ON c.article_id = k.article_id AND c.ord = k.ord
+        JOIN articles a ON a.id = c.article_id
+        WHERE {current_chunk_sql()}
+        """,
+        ([key[0] for key in keys], [key[1] for key in keys]),
+    ).fetchall() if keys else []
+    bodies = {(row["article_id"], row["ord"]): row["body"] for row in rows}
+    for item in items:
+        item["before"] = item["after"] = ""
+    closed: set[tuple[int, str]] = set()
+    for index, side, key in wanted:
+        body = bodies.pop(key, "")
+        if (index, side) in closed or not body or len(body) > extra_chars:
+            closed.add((index, side))
+            continue
+        extra_chars -= len(body)
+        pieces = [body, items[index][side]] if side == "before" else [items[index][side], body]
+        items[index][side] = "\n".join(piece for piece in pieces if piece)
+
+
 _LATIN_OR_NUMBER = re.compile(r"[A-Za-z][A-Za-z0-9&.\-]{2,}|\d+(?:\.\d+)?")
 
 
@@ -443,6 +510,10 @@ def about(conn, form: dict, scope: Scope, found: Retrieval, passages: Iterable[d
         )
         if told:
             lines.append(f"资料里的作者和日期：{told}。")
+        if form["id"] == "free" and found.outline:
+            # 只问一篇长文、一个目录，资料是从里面挑的几段：让模型知道全貌。
+            shown = "\n".join(f"- {text[:60]}" for text in evenly(found.outline, LISTED))
+            lines.append(f"资料是按问题从里面挑的几段，{found.outline_label or '全部内容'}如下：\n{shown}")
     return "\n\n" + "\n".join(lines)
 
 

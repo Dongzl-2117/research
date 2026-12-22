@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from researchlib import ask as ask_module
-from researchlib import ask_views
+from researchlib import ask_forms, ask_quotes, ask_views
 from researchlib.citecheck import sentence_label
 
 
@@ -151,11 +151,11 @@ def test_filing_rules_are_added_only_when_a_filing_is_in_the_material(monkeypatc
     assert calls[0][0]["content"] == ask_module.SYSTEM_PROMPT
     filing = {**_items(1, 100)[0], "official": True, "author": "公司财报"}
     ask_module.synthesize(None, "问题", [filing, *_items(2, 100)[1:]], {})
-    assert calls[1][0]["content"] == ask_module.SYSTEM_PROMPT + ask_module.FILING_RULES
+    assert calls[1][0]["content"] == ask_module.SYSTEM_PROMPT + ask_module.FILING_RULES + ask_module.FILING_NO_SUMS
     assert "人民币千元" in ask_module.FILING_RULES and "公司说的" in ask_module.FILING_RULES
 
 
-def test_filing_rules_reach_the_batches_and_the_forms(monkeypatch):
+def test_filing_rules_reach_every_batch(monkeypatch):
     calls = []
 
     def chat(_settings, messages, **_kwargs):
@@ -168,3 +168,22 @@ def test_filing_rules_reach_the_batches_and_the_forms(monkeypatch):
     items = [{**item, "official": True} for item in _items(6, 250)]
     ask_module.synthesize(None, "问题", items, {})
     assert len(calls) > 2 and all(system.count(ask_module.FILING_RULES) == 1 for system in calls)
+
+
+def test_filing_rules_reach_all_three_steps_of_a_form(monkeypatch):
+    """现成的几种问法分三步写：挑资料、写、改。写算式是它们自己的规矩（程序会验算），不能又叫它别算。"""
+    calls = []
+
+    def chat(_settings, messages, **_kwargs):
+        calls.append(messages[0]["content"])
+        return "该读的\n[1] 讲透了\n用得上的事实\n- 存货 54.7 亿元[1]" if len(calls) < 3 else "存货 54.7 亿元[1]。", "m"
+
+    monkeypatch.setattr(ask_module, "chat", chat)
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 900)
+    monkeypatch.setattr(ask_module, "BATCH_CHARS", 600)
+    items = [{**item, "official": True, "before": "", "after": ""} for item in _items(4, 250)]
+    form = ask_forms.clean("explain", {"company": "泡泡玛特"})
+    ask_module.compose(None, form, items, ["方伟"], {}, widen=lambda *_a: None)
+    steps = [system for system in calls if system != ask_quotes.REPAIR]
+    assert len(steps) >= 4 and all(system.count(ask_module.FILING_RULES) == 1 for system in steps)
+    assert not any(ask_module.FILING_NO_SUMS in system for system in calls)

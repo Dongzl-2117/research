@@ -28,6 +28,7 @@ from researchlib.ask import (
     answer_checks,
     ask,
     clean_request_id,
+    earlier_work,
     preview,
     registered,
     start,
@@ -716,6 +717,14 @@ async def api_ask(request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    try:
+        # 试写：换掉几步的提示词再写一遍，不用上线（docs/llm.md「不上线就试提示词」）。
+        trial = ask_forms.clean_trial(
+            body.get("trial"), form, allowed=body.get("unlisted") is True and bool(settings.site_owner_email)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     # 页面给这一次提问起的编号（审核 F2）：网页没等到回应、重发同一个时，按它认出已经登记的那一条，不再整合第二遍。
     request_id = clean_request_id(body.get("request_id"))
 
@@ -734,6 +743,8 @@ async def api_ask(request: Request):
                     ask_gather.check(form, scope, sources)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
+                if trial and trial.get("reuse") and earlier_work(conn, trial["reuse"], form) is None:
+                    raise HTTPException(status_code=400, detail="那一条没有留底，或者不是同一个题目，不能接着写")
             if body.get("preview") is True:
                 return preview(conn, settings, question, form, scope, sources, fast=choice.fast)
             submit = ask if wait else start
@@ -742,6 +753,8 @@ async def api_ask(request: Request):
                 extra["form"] = form
             if body.get("unlisted") is True:
                 extra["unlisted"] = True
+            if trial:
+                extra["trial"] = trial
             found = submit(conn, settings, question, scope, sources, choice=choice, **extra)
             if found.get("duplicate"):
                 return {"duplicate": answer_payload(conn, request, sources, int(found["id"]))}

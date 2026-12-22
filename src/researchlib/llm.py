@@ -125,6 +125,10 @@ class LLMError(Exception):
     """接口返回错误或格式不对。"""
 
 
+class EmptyReply(LLMError):
+    """接口照常返回，正文是空的：多半是思考把输出额度用完了。"""
+
+
 class IncompleteStream(OSError):
     """SSE 在 ``data: [DONE]`` 之前断了。已经读到的半截不能当成一次成功的回答。"""
 
@@ -417,7 +421,7 @@ def _message_content(body: dict, label: str) -> str:
         content = str(content)
     text = content.strip()
     if not text:
-        raise LLMError(f"{label} 接口返回的正文为空")
+        raise EmptyReply(f"{label} 接口返回的正文为空")
     return text
 
 

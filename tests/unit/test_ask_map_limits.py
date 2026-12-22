@@ -1,12 +1,15 @@
-"""分批摘录的三道限：摘录降档、token 上限、单批超时按读取失败处理（12-14）。"""
+"""分批摘录的三道限：摘录降档、token 上限、单批超时按读取失败处理（12-14）；写回答想得太久时换低一档（12-23）。"""
 from __future__ import annotations
 
 import threading
 import time
 from pathlib import Path
 
+import pytest
+
 import researchlib.ask as ask
 from researchlib.config import Settings
+from researchlib.llm import EmptyReply, LLMError
 
 
 def _settings(provider: str = "deepseek", effort: str = "max") -> Settings:
@@ -67,7 +70,7 @@ def test_extract_uses_lower_effort_and_token_cap_while_writing_keeps_effort(monk
     maps = [c for c in calls if c[2]]
     writes = [c for c in calls if not c[2]]
     assert maps and all(effort == "high" and cap == 32768 for effort, cap, _ in maps)
-    assert writes == [("max", None, False)]
+    assert writes == [("max", ask.WRITE_MAX_TOKENS, False)]
     assert report["map_effort"] == "high"
     assert report["timed_out_batches"] == [] and report["failed_batches"] == []
 
@@ -97,3 +100,42 @@ def test_slow_batch_is_dropped_as_read_failure(monkeypatch):
     assert report["timed_out_batches"] == [1]
     assert report["failed_batches"] == [1]
     assert 1 in report["unread_citations"]
+
+
+def _writer(monkeypatch, fails):
+    """假模型：fails 里的档位想完了正文是空的。返回每次调用用的档位。"""
+    efforts: list[str] = []
+
+    def fake_chat(settings, _messages, **kwargs):
+        efforts.append(settings.llm_effort)
+        assert kwargs["exact_max_tokens"] == ask.WRITE_MAX_TOKENS
+        if settings.llm_effort in fails:
+            raise EmptyReply("正文为空")
+        return "回答 [1]", "m"
+
+    monkeypatch.setattr(ask, "MAP_EFFORT", "high")
+    monkeypatch.setattr(ask, "chat", fake_chat)
+    return efforts
+
+
+def test_writing_that_thinks_itself_out_is_tried_once_more_with_less_effort(monkeypatch):
+    efforts = _writer(monkeypatch, {"max"})
+    report: dict = {}
+    answer, _ = ask.synthesize(_settings(effort="max"), "问题", _passages(1, 200), report)
+    assert answer == "回答 [1]" and efforts == ["max", "high"] and report["lighter"] == "high"
+    # 平常写得出来的不多问一次。
+    efforts = _writer(monkeypatch, set())
+    report = {}
+    ask.synthesize(_settings(effort="max"), "问题", _passages(1, 200), report)
+    assert efforts == ["max"] and "lighter" not in report
+
+
+def test_writing_that_fails_at_the_lower_effort_too_is_reported(monkeypatch):
+    efforts = _writer(monkeypatch, {"max", "high"})
+    with pytest.raises(LLMError):
+        ask.synthesize(_settings(effort="max"), "问题", _passages(1, 200), {})
+    assert efforts == ["max", "high"]
+    efforts = _writer(monkeypatch, {"low"})
+    with pytest.raises(LLMError):
+        ask.synthesize(_settings(effort="low"), "问题", _passages(1, 200), {})
+    assert efforts == ["low"]
