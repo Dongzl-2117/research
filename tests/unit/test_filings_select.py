@@ -150,6 +150,14 @@ def test_cover_lines_and_share_class_notice_are_dropped():
     assert bodies(blocks) == ["期内收入为人民币 20 亿元，同比增长 10%。"]
 
 
+def test_who_prepared_the_statement_is_dropped_but_its_date_and_unit_stay():
+    blocks = [para("2026年1—9月"), para("编制单位：示例酒业股份有限公司"), para("编制单位: 示例酒业股份有限公司"),
+              para("单位：元"), grid(["项目", "2026年", "2025年"], ["营业收入", "200", "100"])]
+    tidied = tidy(blocks)
+    assert [block.text for block in tidied if block.kind == "p"] == ["2026年1—9月"]
+    assert "元" in tidied[-1].table.rows[0][0]
+
+
 def test_headings_with_nothing_under_them_are_dropped():
     blocks = [head("一、甲", 3), head("二、乙", 3), para("有内容。"), head("三、丙", 3)]
     assert [block.text for block in tidy(blocks)] == ["二、乙", "有内容。"]

@@ -32,7 +32,7 @@
     {% endif %}
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}
-    <p class="article-note">程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字，只留经营和财务部分。{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
+    <p class="article-note filing-note">程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字，只留经营和财务部分。{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
     {% endif %}
     {% if digest_summary %}
     <section class="article-digest" aria-label="总结">

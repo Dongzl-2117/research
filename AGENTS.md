@@ -72,7 +72,7 @@
 
 - 整个来源先不展示：把 `config/sources.yaml` 里那一项的 `enabled` 改成 `false`（从配置里删掉的也记成停用）。停用的来源网站、接口、问库都不出现，导入拒绝，批量任务跳过，库里的行留着。林文丰飞书 12-22 起是这样停的，集成测试的夹具另外打开它。
 - 网站不展示的分三层：来源停用；星球读者帖和标题是「图片」评论（N）的评论壳，哪里都不出现，也不写摘要、不抽判断、不识图；`raw_meta.hidden` 的短帖，列表和检索不收，按编号还能打开。新写查询三层条件都要带，写法在 `researchlib/visibility.py` 开头。
-- 公司财报（`filings/`）是官方文件，不是作者写的：一个字也不改，不清洗、不查重，不写摘要、不抽判断、不打分。新写按来源遍历的付费任务、按作者分组的页面，用 `sources.authored_sources` 把它排除在外。
+- 公司财报（`filings/`）是官方文件，不是作者写的：一个字也不改，不清洗、不查重，不写摘要、不抽判断、不打分。新写按来源遍历的付费任务、按作者分组的页面，用 `sources.authored_sources` 把它排除在外。检索里它和文章分开过门槛、有上限（`retrieval.OFFICIAL_SHARE`），改排序时别让它影响文章之间的先后，见 [docs/filings.md](docs/filings.md)「和文章一起搜，谁排前面」。
 - 认星主：带发帖人 ID 的星球帖只按来源配置的 `owner_ids` 认；只有昵称的（旧帖、评论区、截图）和 `author`、`poster_names` 一字不差才算。星主用过的别的昵称加进 `poster_names`，别放宽比较。识图排出来的字里行首的「方伟：」只能是作者本人，图里别人写的要加引号（`ocr_units._quote_labels`）。
 - 新接公众号来源，抓取脚本照样带 `--monthly-look-back`。补中间漏的几天用 `--look-back`，别用 `--backfill --since`：回填过的来源记着翻到了头，不会再去查。
 - 重复出现的图按时间判是不是模板图（`boilerplate.IMAGE_COVERAGE`），不按次数：按次数删，作者反复用的示意图会从页面上消失。见 [docs/ingest.md](docs/ingest.md)「重复出现的图」。

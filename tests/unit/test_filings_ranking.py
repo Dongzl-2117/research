@@ -1,0 +1,141 @@
+"""公司财报和作者的文章一起搜：财报进得来，但不挤掉文章，也不改文章之间的先后。公司、作者和数字都是编的。"""
+
+from dataclasses import replace
+from datetime import datetime
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from researchlib.filings import title_parts
+from researchlib.retrieval import (
+    Budget,
+    Passage,
+    Query,
+    _past_threshold,
+    _scores_apart,
+    _views_only,
+    filing_factor,
+    hold_back,
+    official_ids,
+    select,
+)
+from researchlib.web.queries import Scope
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+SOURCES = {"notes": SimpleNamespace(id="notes", kind="wechat_mp", author="王小明"),
+           "filings": SimpleNamespace(id="filings", kind="filing", author="公司财报")}
+OFFICIAL = frozenset({"filings"})
+QUERY = Query(raw="", terms=[], companies=[], authors=[], excludes=[], pairs=[], years=[], recent=False, overview=False,
+              timeline=False, author_intent=False)
+ASKED = replace(QUERY, companies=[{"id": 1, "name_zh": "甲公司"}])
+
+
+def passage(article_id, score, source="notes", *, coverage=1.0, semantic=0.0, measured=False):
+    body = f"第{article_id}篇：" + "".join(chr(0x4E00 + (article_id * 7919 + n * 104729) % 20000) for n in range(80))
+    return Passage(article_id=article_id, ord=0, heading="", body=body, title="", source_id=source,
+                   published_at=datetime(2026, 6, 1, tzinfo=SHANGHAI), score=score, coverage=coverage,
+                   semantic=semantic, measured=measured)
+
+
+def test_official_sources_are_told_by_kind():
+    assert official_ids(SOURCES.values()) == OFFICIAL
+
+
+def test_the_model_gets_at_most_a_fifth_filings_when_no_company_is_named():
+    filings = [passage(100 + n, 50 - n, "filings") for n in range(20)]
+    notes = [passage(n, 20 - n * 0.5) for n in range(1, 21)]
+    budget = Budget(10, 100000, 2)
+    picked = select(filings + notes, QUERY, budget, SOURCES)
+    assert [p.source_id for p in picked].count("filings") == 2 and len(picked) == 10
+    # 点了公司的多半要它的数，最多一半。
+    picked = select(filings + notes, ASKED, budget, SOURCES)
+    assert [p.source_id for p in picked].count("filings") == 5 and len(picked) == 10
+    picked = select(filings + notes, QUERY, budget, SOURCES, scope=Scope(company_id=1))
+    assert [p.source_id for p in picked].count("filings") == 5
+
+
+def test_reading_only_filings_has_no_limit():
+    filings = [passage(100 + n, 50 - n, "filings") for n in range(20)]
+    assert len(select(filings, QUERY, Budget(10, 100000, 2), SOURCES)) == 10
+
+
+def test_a_strong_filing_does_not_push_articles_under_the_threshold():
+    notes = [passage(1, 10.0), passage(2, 4.0), passage(3, 2.0, coverage=0.4)]
+    filings = [passage(100 + n, 90 - n, "filings") for n in range(12)]
+    alone = _past_threshold(notes, 0.12, 10, OFFICIAL)
+    ranked = sorted(notes + filings, key=lambda p: p.score, reverse=True)
+    together = _past_threshold(ranked, 0.12, 10, OFFICIAL)
+    assert [p.article_id for p in together if p.source_id == "notes"] == [p.article_id for p in alone] == [1, 2, 3]
+    assert [p.article_id for p in together if p.source_id == "filings"] == list(range(100, 112))
+
+
+def test_a_weak_filing_still_has_to_clear_the_best_article():
+    ranked = [passage(1, 50.0), passage(2, 40.0), passage(100, 5.0, "filings"), passage(101, 7.0, "filings")]
+    ranked.sort(key=lambda p: p.score, reverse=True)
+    assert [p.article_id for p in _past_threshold(ranked, 0.12, 10, OFFICIAL)] == [1, 2, 101]
+
+
+def test_articles_are_measured_against_articles_only():
+    sims = {(1, 0): 0.60, (2, 0): 0.55, (3, 0): 0.45, (100, 0): 0.90, (101, 0): 0.80}
+    alone = _scores_apart({key: sim for key, sim in sims.items() if key[0] < 100}, set())
+    together = _scores_apart(sims, {(100, 0), (101, 0)})
+    assert {key: together[key] for key in alone} == alone and alone[(2, 0)] == pytest.approx(1.0)
+    assert together[(100, 0)] == 1.0
+    # 财报和全部一起比：离问题远的财报不会因为财报里数它最近就拿高分。
+    far = _scores_apart({(1, 0): 0.90, (2, 0): 0.88, (100, 0): 0.40}, {(100, 0)})
+    assert far[(100, 0)] == 0.0
+
+
+def test_extra_filings_move_down_the_page_and_none_is_lost():
+    items = [passage(100 + n, 90 - n, "filings") for n in range(6)] + [passage(n, 50 - n) for n in range(1, 21)]
+    listed = hold_back(items, OFFICIAL, 0.2)
+    places = [place for place, item in enumerate(listed) if item.source_id == "filings"]
+    assert places == [0, 5, 10, 15, 20, 25]
+    assert [i.article_id for i in listed if i.source_id == "filings"] == [100, 101, 102, 103, 104, 105]
+    assert [i.article_id for i in listed if i.source_id == "notes"] == list(range(1, 21))
+    # 本来就靠后、没超过两成的，一条不动；全是财报或没有财报时也不动。
+    calm = [passage(1, 9), passage(2, 8), passage(100, 7, "filings"), passage(3, 6)]
+    assert hold_back(calm, OFFICIAL, 0.2) == calm
+    assert hold_back(items[:6], OFFICIAL, 0.2) == items[:6]
+    assert hold_back(items[6:], OFFICIAL, 0.2) == items[6:]
+
+
+def test_questions_about_views_do_not_look_in_filings():
+    scope = Scope(source_ids=["notes", "filings"])
+    assert _views_only(scope, replace(ASKED, overview=True), OFFICIAL).source_ids == ["notes"]
+    assert _views_only(scope, replace(ASKED, author_intent=True), OFFICIAL).source_ids == ["notes"]
+    assert _views_only(scope, ASKED, OFFICIAL) is scope
+    # 读者只选了财报，或者打开了一份财报在里面找。
+    for chosen in (Scope(source_ids=["filings"]), replace(scope, article_id=7)):
+        assert _views_only(chosen, replace(ASKED, overview=True), OFFICIAL) is chosen
+
+
+@pytest.mark.parametrize(("title", "parts"), [
+    ("泡泡玛特2025年全年业绩公告", ("泡泡玛特", 2025)),
+    ("贵州茅台2026年第三季度报告", ("贵州茅台", 2026)),
+    ("阿里巴巴截至2026年9月底的季度及半年业绩公告", ("阿里巴巴", 2026)),
+    ("阿里巴巴2026财年业绩公告", ("阿里巴巴", 2026)),
+    ("随便一篇文章", None),
+    ("", None),
+])
+def test_a_filing_title_says_whose_and_which_year(title, parts):
+    assert title_parts(title) == parts
+
+
+def test_the_newest_filing_of_a_company_comes_first():
+    now, before = datetime(2026, 8, 20, tzinfo=SHANGHAI), datetime(2024, 8, 20, tzinfo=SHANGHAI)
+    said = "存货周转天数从 123 天增加到 201 天。"
+    assert filing_factor(ASKED, said, now, now, asked=True) == 1.0
+    assert 0.6 < filing_factor(ASKED, said, before, now, asked=True) < 0.7
+    # 问了哪一年、问来龙去脉的，旧的不压。
+    assert filing_factor(replace(ASKED, years=[2024]), said, before, now, asked=True) == 1.0
+    assert filing_factor(replace(ASKED, timeline=True), said, before, now, asked=True) == 1.0
+
+
+def test_a_bare_table_counts_half_when_no_company_is_named():
+    day = datetime(2026, 8, 20, tzinfo=SHANGHAI)
+    table = "〔第 9 页〕\n（人民币千元）\n原材料：期初余额 360,585；期末余额 644,898"
+    assert filing_factor(QUERY, table, day, day, asked=False) == 0.5
+    assert filing_factor(ASKED, table, day, day, asked=True) == 1.0
+    assert filing_factor(QUERY, table + "\n跌价主要因为部分车型降价。", day, day, asked=False) == 1.0

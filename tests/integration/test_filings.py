@@ -1,6 +1,7 @@
 """公司财报从抓取到页面：公告列表、PDF、转换结果都是编的，数据库是真的。"""
 
 import json
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -11,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import ask as ask_module
-from researchlib import digest, mechanism, views
+from researchlib import digest, mechanism, retrieval, views
 from researchlib.boilerplate import rewash
 from researchlib.filings import convert, crawl
 from researchlib.filings.notices import Company, load_companies
@@ -20,6 +21,7 @@ from researchlib.ingest.store import store_documents
 from researchlib.mentions import load_company_rows
 from researchlib.sources import authored_sources, enabled_sources, load_sources
 from researchlib.web.app import create_app
+from researchlib.web.queries import Scope
 
 ROOT = Path(__file__).resolve().parents[2]
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -279,6 +281,101 @@ def test_search_finds_a_row_and_the_link_lands_on_it(conn, site, settings):
         found = client.get("/api/v1/search", params={"q": "存货周转天数"}).json()
     assert "泡泡玛特" in page and "周转天数" in page
     assert {item["author"] for item in found["items"]} == {AUTHOR}
+
+
+def _each_filing_differs(site, more: dict[str, int] | None = None) -> None:
+    """每份财报里的存货周转天数都不一样（字全一样的段落，检索只列一次）。more：哪份多写几遍。"""
+    made, plain = iter(range(1000, 9999, 7)), site.runner
+
+    def runner(payload, market, *, whole, url):
+        number, result = next(made), plain(payload, market, whole=whole, url=url)
+        said = f"存货周转天数从 {number} 天增加到 {number + 3} 天，由于第{number}号仓库投产。"
+        said += "看存货周转天数。" * (more or {}).get(url.rsplit("/", 1)[-1], 0)
+        return replace(result, body_md=result.body_md.replace("毛利率 45%。", said))
+
+    site.runner = runner
+
+
+def _notes_and_many_filings(conn, site, settings) -> tuple[Scope, Scope, list]:
+    """12 篇作者文章和 8 家公司的 16 份财报，都写到存货周转天数，财报写得更密。返回（全部来源，只有作者，来源）。"""
+    for n in range(12):
+        rest = "".join(chr(0x4E00 + (n * 7919 + k * 104729) % 20000) for k in range(300))
+        _article(conn, settings, f"笔记{n}", f"{rest}。仓库里的存货多了，周转就慢，天数跟着变长。")
+    _each_filing_differs(site)
+    listed = [company for company in load_companies(ROOT / "config" / "filings.yaml") if company.market == "hk"][:8]
+    companies = [replace(company, since=date(2026, 1, 1), year_end=12) for company in listed]
+    assert len(site.crawl(conn, companies=companies).saved) == 16
+    sources = enabled_sources(load_sources(settings.sources_path))
+    everyone = Scope(source_ids=[source.id for source in sources])
+    return everyone, Scope(source_ids=[source.id for source in authored_sources(sources)]), sources
+
+
+def test_filings_join_the_results_without_pushing_articles_out(conn, site, settings):
+    everyone, written, sources = _notes_and_many_filings(conn, site, settings)
+    text = "存货周转天数"
+
+    def split(items):
+        filed = [place for place, item in enumerate(items) if item.source_id == SOURCE]
+        return [item.article_id for item in items if item.source_id != SOURCE], filed
+
+    alone = retrieval.search_fragments(conn, text, written, sources, limit=40)
+    notes, places = split(retrieval.search_fragments(conn, text, everyone, sources, limit=40).fragments)
+    assert notes == [item.article_id for item in alone.fragments] and len(notes) == 12
+    assert len(places) == 16 and sum(place < 10 for place in places) == 2  # 没点公司：每 10 条最多 2 条财报
+
+    alone = retrieval.search_articles(conn, text, written, sources, limit=40)
+    found = retrieval.search_articles(conn, text, everyone, sources, limit=40)
+    notes, places = split(found.hits)
+    assert notes == [hit.article_id for hit in alone.hits] and sum(place < 10 for place in places) <= 2
+    assert found.total == alone.total + 16
+
+    budget = retrieval.Budget(20, 100000, 3)
+    before = retrieval.retrieve(conn, text, written, sources, budget=budget).passages
+    after = retrieval.retrieve(conn, text, everyone, sources, budget=budget).passages
+    notes, places = split(after)
+    assert set(notes) == {passage.article_id for passage in before} and 0 < len(places) <= 4
+
+
+def test_questions_about_what_people_think_leave_filings_out(conn, site, settings):
+    everyone, _, sources = _notes_and_many_filings(conn, site, settings)
+    _article(conn, settings, "看多", "泡泡玛特的门店还在加，存货是主动备的，热度没退，海外刚开始。" * 3)
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    for text in ("怎么看泡泡玛特", "哪些作者谈过泡泡玛特的存货"):
+        found = retrieval.search_fragments(conn, text, everyone, sources, limit=40)
+        assert found.fragments and SOURCE not in {item.source_id for item in found.fragments}, text
+        read = retrieval.retrieve(conn, text, everyone, sources).passages
+        assert read and SOURCE not in {item.source_id for item in read}, text
+    # 打开一份财报、只在这一份里找，照样找得到。
+    filing = Scope(source_ids=everyone.source_ids, article_id=_ids(conn)["2026-09-30:Q"])
+    assert retrieval.search_fragments(conn, "哪些作者谈过存货周转天数", filing, sources, limit=5).fragments
+    assert retrieval.retrieve(conn, "怎么看泡泡玛特", filing, sources).passages
+    # 问它的数，两边都给；公司页上的检索框同样算点了公司。
+    asked = retrieval.search_fragments(conn, "泡泡玛特 存货周转天数", everyone, sources, limit=10)
+    assert SOURCE in {item.source_id for item in asked.fragments}
+    on_page = retrieval.search_fragments(
+        conn, "存货周转天数", Scope(source_ids=everyone.source_ids, company_id=company), sources, limit=10)
+    assert SOURCE in {item.source_id for item in on_page.fragments}
+
+
+def test_the_newest_filing_comes_first_and_years_mean_the_reporting_year(conn, site, settings):
+    site.rows = [
+        site.row("截至二零二四年十二月三十一日止年度業績公告", "末期業績", "26/03/2025 12:01", "a.pdf"),
+        site.row("截至二零二五年六月三十日止六個月中期業績公告", "中期業績", "20/08/2025 12:01", "b.pdf"),
+        site.row("截至二零二五年十二月三十一日止年度業績公告", "末期業績", "25/03/2026 12:01", "c.pdf"),
+        site.row("截至二零二六年六月三十日止六個月中期業績公告", "中期業績", "20/08/2026 12:01", "d.pdf"),
+    ]
+    _each_filing_differs(site, more={"a.pdf": 3, "b.pdf": 2})  # 旧的写得更密，只看字面会排在前面
+    assert len(site.crawl(conn, companies=[replace(COMPANY, since=date(2025, 1, 1))]).saved) == 4
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def titles(text):
+        found = retrieval.search_fragments(conn, text, scope, sources, limit=20)
+        return [title[4:] for title in dict.fromkeys(item.title for item in found.fragments)]
+
+    assert titles("泡泡玛特 存货周转天数")[0] == "2026年中期业绩公告"
+    # 2024 年的年报是 2025 年发的，2025 年的年报是 2026 年发的：问 2025 年，要的是后一份和 2025 年中报。
+    assert set(titles("泡泡玛特 2025年 存货周转天数")[:2]) == {"2025年中期业绩公告", "2025年全年业绩公告"}
 
 
 # ---- 花钱的活不碰财报 --------------------------------------------------------------------------
