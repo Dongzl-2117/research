@@ -90,6 +90,8 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.per-file-ignores]
+# 示例文章一段就是一行，折了行模型会学着在段落中间换行。
+"src/researchlib/ask_style.py" = ["E501"]
 "src/researchlib/translate/prompts.py" = ["E501"]
 "src/researchlib/translate/xai_oauth.py" = ["E501"]
 "tools/translate_compare/compare.py" = ["E501"]

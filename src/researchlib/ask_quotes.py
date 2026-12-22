@@ -31,8 +31,8 @@ MARK = re.compile(r"\[(?P<n>\d{1,3})(?:「(?P<say>[^\n]{1,400}?)」)?\]|\[算[�
 _SAY_VARIANT = re.compile(r"[\[【](\d{1,3})\s*[：:，,]?\s*[「“\"]([^\n]{1,400}?)[」”\"]\s*[\]】]")
 _LIST_VARIANT = re.compile(r"[\[【](\d{1,3}(?:\s*[、,，]\s*\d{1,3}){1,9})[\]】]")
 _BARE_VARIANT = re.compile(r"【(\d{1,3})】")
-# 写到一半的回答末尾可能停在标记中间，页面上先不显示这一截。
-_OPEN_TAIL = re.compile(r"\[(?:\d{0,3}(?:「[^\n]*)?|算[^\]\n]*)$")
+# 写到一半的回答末尾可能停在标记中间，页面上先不显示这一截。已经收尾的（有「」]」）不算。
+_OPEN_TAIL = re.compile(r"\[(?:\d{0,3}(?:「(?:(?!」\])[^\n])*)?|算[^\]\n]*)$")
 
 # 原话至少这么多个字（只数汉字、字母、数字）才摆出来，太长的在句子处截断。
 SAY_MIN = 6
@@ -242,11 +242,14 @@ def _tidy(text: str) -> str:
 
 
 VERDICT = re.compile(r"^\s*(站得住|站不住)\s*[：:]\s*(.+?)\s*$")
+# 开头一行题目：页面上已经有题目，模型常再写一遍。各节的小标题是两个井号，不会碰到。
+_TITLE_LINE = re.compile(r"\A\s*#[ \t]+[^\n]*(?:\n|\Z)")
 
 
 def tidy(answer: str) -> str:
-    """句首标签、加粗、破折号、没有内容的开场白按规则拿掉。读者自己写的话（站得住、站不住那几行）不动。"""
-    lines = (answer or "").replace("\r\n", "\n").split("\n")
+    """开头重写的题目、句首标签、加粗、破折号、没有内容的开场白按规则拿掉。读者自己写的话（站得住、站不住那几行）不动。"""
+    text = _TITLE_LINE.sub("", (answer or "").replace("\r\n", "\n")).lstrip("\n")
+    lines = text.split("\n")
     return "\n".join(line if VERDICT.match(line) or _rule_line(line) else _outside(line, _tidy) for line in lines)
 
 
@@ -454,14 +457,16 @@ class _Evidence:
 
 
 def _insert_ref(sentence: str, label: str, number: int) -> str:
-    """在写着这个数的半句后面补上编号：下一个标点之前。"""
+    """在写着这个数的半句后面补上编号：下一个标点之前，表格里是这一格收尾之前。已经标着的不重复。"""
     at = sentence.find(label)
     if at < 0:
-        at = 0
+        # 数字写得和取出来的不一样：表格补在最后一格，句子补在第一个标点前。
+        at = max(0, sentence.rstrip().rstrip("|").rfind("|") + 1)
     masked = MARK.sub(lambda m: _BLANK * len(m.group()), sentence)
-    stop = re.search(r"[，。；：！？!?]", masked[at:])
+    stop = re.search(r"\s*+[，。；：！？!?|]", masked[at:])
     index = at + stop.start() if stop else len(sentence.rstrip())
-    return sentence[:index] + f"[{number}]" + sentence[index:]
+    mark = f"[{number}]"
+    return sentence if sentence[:index].endswith(mark) else sentence[:index] + mark + sentence[index:]
 
 
 def _style_problems(text: str) -> list[str]:
@@ -571,6 +576,49 @@ def _check_sentence(
 def _in_sum(value, text: str) -> bool:
     tokens = _tokens(re.sub(r"[=≈]", "+", text)) or []
     return any(isinstance(token, Decimal) and (token == value.value or token * 100 == value.value) for token in tokens)
+
+
+# —— 从头改过的稿子能不能用 ——
+
+# 这几节的小标题是定死的，页面按它们认。
+_FIXED_HEADINGS = (FIXED_HEADING, "现在的判断", "现在的分歧")
+
+
+def _headings(text: str) -> list[str]:
+    return [match[2] for line in (text or "").split("\n") if (match := _HEADING.match(line)) and len(match[1]) == 2]
+
+
+def _columns(text: str) -> set[int]:
+    return {line.count("|") for line in (text or "").split("\n") if line.lstrip().startswith("|")}
+
+
+def with_next(text: str, draft: str) -> str:
+    """改的时候常把末尾的「接着问」丢了，照初稿补回去。"""
+    if NEXT_HEADING in _headings(text) or NEXT_HEADING not in _headings(draft):
+        return text
+    lines = draft.split("\n")
+    start = next(i for i, line in enumerate(lines) if (m := _HEADING.match(line)) and m[2] == NEXT_HEADING)
+    return text.rstrip() + "\n\n" + "\n".join(lines[start:])
+
+
+def lost(draft: str, edited: str) -> str:
+    """从头改过的稿子丢了什么要紧的。没丢是空字符串，丢了就照初稿交。"""
+    before, after = len(plain(draft)), len(plain(edited))
+    if after < before * 0.5:
+        return "短了一半以上"
+    if after > before * 1.6:
+        return "长了六成以上"
+    old, new = _headings(draft), _headings(edited)
+    if missing := [name for name in _FIXED_HEADINGS if name in old and name not in new]:
+        return f"少了「{missing[0]}」"
+    if len(new) < len(old) * 0.6:
+        return "小标题少了四成以上"
+    if len(marks(edited)) < len(marks(draft)) * 0.5:
+        return "出处少了一半以上"
+    if _columns(draft) != _columns(edited):
+        return "表格变了样"
+    verdicts = [[line.strip() for line in text.split("\n") if VERDICT.match(line)] for text in (draft, edited)]
+    return "读者的原话那几行变了" if verdicts[0] != verdicts[1] else ""
 
 
 # —— 请模型改一遍 ——
