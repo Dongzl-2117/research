@@ -1,0 +1,489 @@
+"""公司财报从抓取到页面：公告列表、PDF、转换结果都是编的，数据库是真的。"""
+
+import json
+from dataclasses import replace
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from researchlib import ask as ask_module
+from researchlib import digest, embeddings, mechanism, retrieval, views
+from researchlib.boilerplate import rewash
+from researchlib.filings import convert, crawl
+from researchlib.filings.notices import Company, load_companies
+from researchlib.ingest.model import ParsedDoc
+from researchlib.ingest.store import store_documents
+from researchlib.mentions import load_company_rows
+from researchlib.sources import authored_sources, enabled_sources, load_sources
+from researchlib.web.app import create_app
+from researchlib.web.queries import Scope
+
+ROOT = Path(__file__).resolve().parents[2]
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+SOURCE = "company-filings"
+AUTHOR = "公司财报"
+TODAY = date(2026, 12, 23)
+COMPANY = Company("泡泡玛特", "hk", "09992", "1000068054", date(2026, 1, 1))
+
+
+def body(period: str, stock: str, *, url: str) -> str:
+    rows = "\n".join(f"| 第{i}类产品 | {i},472,839 | {i},524,521 |" for i in range(1, 60))
+    return f"""## 财务摘要
+
+[〔第 1 页〕]({url}#page=1)
+
+{period}内收入为人民币 20 亿元，同比增长 10%，主要由于门店增加。毛利率 45%。
+
+| （人民币千元） | 2026年 | 2025年 |
+| --- | --- | --- |
+| 存货 | {stock} | 1,524,521 |
+| 存货周转天数（天） | 201 | 83 |
+
+## 分产品收入
+
+[〔第 7 页〕]({url}#page=7)
+
+| （人民币千元） | 2026年 | 2025年 |
+| --- | --- | --- |
+{rows}
+"""
+
+
+class Site:
+    """假的港交所：给公告列表和 PDF，记着被要了哪些地址。转换也是假的。"""
+
+    def __init__(self):
+        self.rows = [
+            self.row("二零二六年第三季度業績公告", "季度業績", "18/11/2026 16:30", "q3.pdf"),
+            self.row("截至二零二六年六月三十日止六個月中期業績公告", "中期業績", "20/08/2026 12:01", "h1.pdf"),
+        ]
+        self.asked: list[str] = []
+        self.broken: set[str] = set()
+        self.down = False
+
+    @staticmethod
+    def row(title: str, kind: str, at: str, link: str) -> dict:
+        return {"TITLE": title, "LONG_TEXT": f"公告及通告 - [{kind}]", "DATE_TIME": at,
+                "FILE_LINK": f"/listedco/{link}"}
+
+    def get(self, url: str, form: dict | None) -> bytes:
+        if self.down:
+            raise crawl.DownloadError("HTTP 503")
+        if "titleSearchServlet" in url:
+            return json.dumps({"result": json.dumps(self.rows if "t1code=10000" in url else [])}).encode()
+        self.asked.append(url.rsplit("/", 1)[-1])
+        return b"%PDF-1.7 " + url.encode()
+
+    def runner(self, payload: bytes, market: str, *, whole: bool, url: str) -> convert.Result:
+        name = url.rsplit("/", 1)[-1]
+        if name in self.broken:
+            raise convert.ConvertError("转换超过 300 秒")
+        period, stock = ("第三季度", "5,472,839") if name.startswith("q3") else ("上半年", "4,111,222")
+        return convert.Result(body(period, stock, url=url), 40, (), 1.0)
+
+    def crawl(self, conn, companies=(COMPANY,), **options) -> crawl.Report:
+        return crawl.crawl(
+            conn, SOURCE, list(companies), get=self.get, runner=self.runner, today=TODAY, pause=0,
+            say=lambda _line: None, **options)
+
+
+@pytest.fixture
+def site(conn):
+    conn.execute("DELETE FROM app_state WHERE key = %s", (crawl.FAILURES_KEY,))
+    conn.commit()
+    return Site()
+
+
+def _ids(conn) -> dict[str, int]:
+    rows = conn.execute("SELECT id, external_id FROM articles WHERE source_id = %s", (SOURCE,)).fetchall()
+    return {row["external_id"].split(":", 1)[1]: row["id"] for row in rows}
+
+
+def _article(conn, settings, name: str, text: str, *, source_id: str = "fangwei-mp") -> int:
+    source = next(item for item in load_sources(settings.sources_path) if item.id == source_id)
+    doc = ParsedDoc(external_id=name, title=name, published_at=datetime(2026, 9, 1, 9, tzinfo=SHANGHAI),
+                    body_md=text, raw_meta={}, image_refs=[])
+    report = store_documents(conn, source=source, docs=[doc], data_dir=settings.data_dir, archive_files=1,
+                             images_in_archive=0, errors=[])
+    assert not report.errors, report.errors
+    return conn.execute("SELECT id FROM articles WHERE external_id = %s", (name,)).fetchone()["id"]
+
+
+# ---- 抓取 ------------------------------------------------------------------------------------
+
+
+def test_new_filings_are_stored_once_and_a_corrected_one_replaces_the_old(conn, site):
+    report = site.crawl(conn)
+    assert report.saved == ["泡泡玛特2026年第三季度业绩公告", "泡泡玛特2026年中期业绩公告"]
+    assert not report.needs_a_look and site.asked == ["q3.pdf", "h1.pdf"]
+    ids = _ids(conn)
+    row = conn.execute("SELECT * FROM articles WHERE id = %s", (ids["2026-09-30:Q"],)).fetchone()
+    assert row["published_at"] == datetime(2026, 11, 18, 16, 30, tzinfo=ZoneInfo("Asia/Hong_Kong"))
+    assert row["raw_meta"]["format"] == "filing" and row["raw_meta"]["pages"] == 40
+    assert row["raw_meta"]["url"] == "https://www1.hkexnews.hk/listedco/q3.pdf"
+    assert "存货：2026年 5,472,839；2025年 1,524,521" in row["body_text"] and row["duplicate_of"] is None
+    mentions = conn.execute(
+        "SELECT c.name_zh, m.depth FROM article_mentions m JOIN companies c ON c.id = m.company_id"
+        " WHERE m.article_id = %s", (row["id"],)).fetchall()
+    assert [(item["name_zh"], item["depth"]) for item in mentions] == [("泡泡玛特", "title")]
+
+    # 第二天：没有新的，一份也不下载。
+    site.asked.clear()
+    assert site.crawl(conn).saved == [] and site.asked == []
+
+    # 公司发了更正版：换掉旧的，文章编号不变（别处引用的链接还在）。
+    site.rows.insert(0, site.row("二零二六年第三季度業績公告（修訂版）", "季度業績", "20/11/2026 09:00", "q3-new.pdf"))
+    report = site.crawl(conn)
+    assert (report.saved, len(report.updated), site.asked) == ([], 1, ["q3-new.pdf"])
+    assert _ids(conn) == ids
+
+
+def test_redo_converts_again_only_what_an_older_converter_made(conn, site, monkeypatch):
+    site.crawl(conn)
+    site.asked.clear()
+    assert site.crawl(conn, redo=True).updated == [] and site.asked == []
+    monkeypatch.setattr(convert, "VERSION", convert.VERSION + 1)
+    assert site.crawl(conn).updated == [] and site.asked == []
+    report = site.crawl(conn, redo=True)
+    assert site.asked == ["q3.pdf", "h1.pdf"] and report.unchanged == 2  # 转出来一样：只记下版本号
+    site.asked.clear()
+    assert site.crawl(conn, redo=True).unchanged == 0 and site.asked == []
+
+
+def test_a_file_that_will_not_convert_does_not_hold_up_the_rest(conn, site):
+    site.broken = {"q3.pdf"}
+    first = site.crawl(conn)
+    assert first.saved == ["泡泡玛特2026年中期业绩公告"] and len(first.failed) == 1 and not first.needs_a_look
+    assert not site.crawl(conn).needs_a_look
+    assert site.crawl(conn).needs_a_look  # 第三次还不成，报出来
+    site.asked.clear()
+    fourth = site.crawl(conn)
+    assert (fourth.given_up, site.asked, fourth.needs_a_look) == (1, [], False)
+    site.broken = set()
+    assert site.crawl(conn, retry_failed=True).saved == ["泡泡玛特2026年第三季度业绩公告"]
+
+
+def test_a_database_error_costs_one_filing(conn, site, monkeypatch):
+    real = crawl.save
+
+    def save(conn, source_id, item, matcher):
+        if item.notice.url.endswith("q3.pdf"):
+            conn.execute("SELECT 1 / 0")
+        return real(conn, source_id, item, matcher)
+
+    monkeypatch.setattr(crawl, "save", save)
+    report = site.crawl(conn)
+    assert report.saved == ["泡泡玛特2026年中期业绩公告"] and len(report.failed) == 1
+    assert set(_ids(conn)) == {"2026-06-30:H1"}
+
+
+def test_a_site_that_is_down_is_reported(conn, site):
+    site.down = True
+    report = site.crawl(conn)
+    assert report.needs_a_look and report.unlisted == 1 and "HTTP 503" in report.failed[0]
+
+
+def test_limits_do_the_newest_first_and_leave_the_rest(conn, site):
+    report = site.crawl(conn, limit=1)
+    assert report.saved == ["泡泡玛特2026年第三季度业绩公告"] and report.left == 1
+    listed = site.crawl(conn, list_only=True)
+    assert listed.left == 1 and set(_ids(conn)) == {"2026-09-30:Q"}
+
+
+def test_a_dead_connection_stops_the_run(conn, site, monkeypatch):
+    def save(conn, *_args):
+        conn.close()
+        raise psycopg.OperationalError("server closed the connection")
+
+    monkeypatch.setattr(crawl, "save", save)
+    with pytest.raises(psycopg.OperationalError):
+        site.crawl(conn)
+
+
+def test_every_company_we_crawl_is_in_the_company_table(conn):
+    """名字对不上公司表，财报进了库也挂不到公司页上。"""
+    known = {row["name_zh"] for row in load_company_rows(conn)}
+    missing = [c.name for c in load_companies(ROOT / "config" / "filings.yaml") if c.name not in known]
+    assert missing == []
+
+
+# ---- 切段 ------------------------------------------------------------------------------------
+
+
+def test_passages_keep_the_page_and_survive_a_rewash(conn, site):
+    site.crawl(conn)
+    article_id = _ids(conn)["2026-09-30:Q"]
+
+    def bodies() -> list[str]:
+        return [row["body"] for row in conn.execute(
+            "SELECT body FROM article_chunks WHERE article_id = %s ORDER BY ord", (article_id,)).fetchall()]
+
+    before = bodies()
+    assert len(before) > 3 and all(text.startswith("〔第 ") for text in before)
+    assert before[0].startswith("〔第 1 页〕\n第三季度内收入为人民币 20 亿元")
+    assert "（接上表：人民币千元）" in before[2]
+    rewash(conn)
+    conn.commit()
+    assert bodies() == before
+
+
+# ---- 页面 ------------------------------------------------------------------------------------
+
+
+def test_the_reading_page_shows_tables_and_marks_the_quoted_rows(conn, site, settings):
+    site.crawl(conn)
+    article_id = _ids(conn)["2026-09-30:Q"]
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/articles/{article_id}").text
+        quoted = client.get(f"/articles/{article_id}?chunk=1").text
+        exported = client.get(f"/api/v1/articles/{article_id}.md")
+        data = client.get(f"/api/v1/articles/{article_id}").json()
+    assert "看官方原件" in page and 'href="https://www1.hkexnews.hk/listedco/q3.pdf#page=7"' in page
+    assert '<tr><td>存货</td><td class="num">5,472,839</td><td class="num">1,524,521</td></tr>' in page
+    assert "is-quoted" not in page and quoted.count('<tr class="is-quoted">') > 3
+    assert "16:30" in page and "收入和利润为什么变化？" in page
+    assert exported.status_code == 200 and "| 存货 | 5,472,839 | 1,524,521 |" in exported.text
+    assert "| 存货 | 5,472,839 | 1,524,521 |" in data["body_markdown"] and data["author"] == AUTHOR
+
+
+def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, settings):
+    _article(conn, settings, "门店观察", "泡泡玛特的门店还在加，存货周转慢了一些。" * 6)
+    site.crawl(conn)
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    with TestClient(create_app(settings)) as client:
+        home = client.get("/").text
+        overview = client.get(f"/companies/{company}").text
+        articles = client.get(f"/companies/{company}?tab=articles").text
+        only = client.get(f"/companies/{company}?tab=articles&author={quote(AUTHOR)}").text
+        companies = client.get("/companies").text
+        authors = client.get("/authors").text
+        author = client.get(f"/authors/{quote(AUTHOR)}").text
+    assert "门店观察" in home and "业绩公告" not in home
+    assert "官方财报" in overview and ">2026年第三季度业绩公告<" in overview
+    # 作者的篇数里不算公司自己的财报；点「公司财报」才列出来。
+    assert "门店观察" in articles and "第三季度业绩公告" not in articles.split("官方财报")[-1].split("</p>", 1)[-1]
+    assert "泡泡玛特2026年中期业绩公告" in only and "门店观察" not in only
+    assert "泡泡玛特" in companies
+    assert authors.index("方伟") < authors.index(AUTHOR)
+    # 列表里那一句是收入，不是交易所的免责声明。
+    assert "第三季度内收入为人民币 20 亿元，同比增长 10%" in author and "有财报的公司" in author
+
+
+def test_search_finds_a_row_and_the_link_lands_on_it(conn, site, settings):
+    site.crawl(conn)
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": "泡泡玛特 存货周转天数"}).text
+        found = client.get("/api/v1/search", params={"q": "存货周转天数"}).json()
+    assert "泡泡玛特" in page and "周转天数" in page
+    assert {item["author"] for item in found["items"]} == {AUTHOR}
+
+
+def _each_filing_differs(site, more: dict[str, int] | None = None) -> None:
+    """每份财报里的存货周转天数都不一样（字全一样的段落，检索只列一次）。more：哪份多写几遍。"""
+    made, plain = iter(range(1000, 9999, 7)), site.runner
+
+    def runner(payload, market, *, whole, url):
+        number, result = next(made), plain(payload, market, whole=whole, url=url)
+        said = f"存货周转天数从 {number} 天增加到 {number + 3} 天，由于第{number}号仓库投产。"
+        said += "看存货周转天数。" * (more or {}).get(url.rsplit("/", 1)[-1], 0)
+        return replace(result, body_md=result.body_md.replace("毛利率 45%。", said))
+
+    site.runner = runner
+
+
+def _notes_and_many_filings(conn, site, settings) -> tuple[Scope, Scope, list]:
+    """12 篇作者文章和 8 家公司的 16 份财报，都写到存货周转天数，财报写得更密。返回（全部来源，只有作者，来源）。"""
+    for n in range(12):
+        rest = "".join(chr(0x4E00 + (n * 7919 + k * 104729) % 20000) for k in range(300))
+        _article(conn, settings, f"笔记{n}", f"{rest}。仓库里的存货多了，周转就慢，天数跟着变长。")
+    _each_filing_differs(site)
+    listed = [company for company in load_companies(ROOT / "config" / "filings.yaml") if company.market == "hk"][:8]
+    companies = [replace(company, since=date(2026, 1, 1), year_end=12) for company in listed]
+    assert len(site.crawl(conn, companies=companies).saved) == 16
+    sources = enabled_sources(load_sources(settings.sources_path))
+    everyone = Scope(source_ids=[source.id for source in sources])
+    return everyone, Scope(source_ids=[source.id for source in authored_sources(sources)]), sources
+
+
+def test_filings_join_the_results_without_pushing_articles_out(conn, site, settings):
+    everyone, written, sources = _notes_and_many_filings(conn, site, settings)
+    text = "存货周转天数"
+
+    def split(items):
+        filed = [place for place, item in enumerate(items) if item.source_id == SOURCE]
+        return [item.article_id for item in items if item.source_id != SOURCE], filed
+
+    alone = retrieval.search_fragments(conn, text, written, sources, limit=40)
+    notes, places = split(retrieval.search_fragments(conn, text, everyone, sources, limit=40).fragments)
+    assert notes == [item.article_id for item in alone.fragments] and len(notes) == 12
+    assert len(places) == 16 and sum(place < 10 for place in places) == 2  # 没点公司：每 10 条最多 2 条财报
+
+    alone = retrieval.search_articles(conn, text, written, sources, limit=40)
+    found = retrieval.search_articles(conn, text, everyone, sources, limit=40)
+    notes, places = split(found.hits)
+    assert notes == [hit.article_id for hit in alone.hits] and sum(place < 10 for place in places) <= 2
+    assert found.total == alone.total + 16
+
+    budget = retrieval.Budget(20, 100000, 3)
+    before = retrieval.retrieve(conn, text, written, sources, budget=budget).passages
+    after = retrieval.retrieve(conn, text, everyone, sources, budget=budget).passages
+    notes, places = split(after)
+    assert set(notes) == {passage.article_id for passage in before} and 0 < len(places) <= 4
+
+
+def test_articles_and_filings_are_fetched_separately(conn, site, settings, monkeypatch):
+    everyone, written, sources = _notes_and_many_filings(conn, site, settings)
+    official = retrieval.official_ids(sources)
+    query = retrieval.analyze(conn, "存货周转天数", sources, company_rows=load_company_rows(conn))
+
+    def key(row):
+        return row["article_id"], row["ord"]
+
+    # 只取 8 段：一起找时前 8 段全是财报。分开找，文章照旧是那 8 段，财报另取两段。
+    together = retrieval._candidates(conn, query, everyone, 8, enough=8)
+    alone = {key(row) for row in retrieval._candidates(conn, query, written, 8, enough=8)}
+    rows = retrieval._candidates_apart(conn, query, everyone, official, limit=8, enough=8)
+    assert alone and not alone <= {key(row) for row in together}
+    assert {key(row) for row in rows if row["source_id"] != SOURCE} == alone
+    assert 0 < sum(row["source_id"] == SOURCE for row in rows) <= 4
+
+    # 按意思找也一样。财报那一段和问题一模一样近，文章差一点。
+    def embed(texts):
+        return [[1.0, 0.0 if "号仓库投产" in text else 0.5 if "仓库里的存货" in text else 9.0]
+                + [0.0] * (embeddings.DIM - 2) for text in texts]
+
+    embeddings.use_embedder(embed)
+    try:
+        embeddings.backfill(conn)
+        conn.commit()
+        kind, vector = embeddings.column_type(conn), embeddings.literal(embed(["号仓库投产"])[0])
+        notes = {row["id"] for row in conn.execute("SELECT id FROM articles WHERE source_id <> %s", (SOURCE,))}
+        with conn.transaction():
+            found = retrieval._vector_lookup(conn, kind, vector, everyone, [], 8, [], official=official)
+        assert sum(article_id in notes for article_id, _ord in found) == 8 and len(found) == 12
+        # 只找文章时，走索引就跳过财报，不用退回去把每一段的距离都算一遍。
+        asked, execute = [], conn.execute
+        monkeypatch.setattr(conn, "execute", lambda sql, *rest, **kw: asked.append(sql) or execute(sql, *rest, **kw))
+        with conn.transaction():
+            found = retrieval._vector_keys(conn, kind, vector, written, 4, official=official)
+        assert len(found) == 4 and {article_id for article_id, _ord in found} <= notes
+        assert not any("ORDER BY x.dist" in sql for sql in asked)
+    finally:
+        embeddings.use_embedder(None)
+
+
+def test_every_passage_of_a_filing_is_about_its_company(conn, site, settings):
+    """正文只写「本集团」，不写公司名：问这家公司时照样算写全了，公司名不必再出现一遍。"""
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    found = retrieval.retrieve(conn, "泡泡玛特 存货周转天数", scope, sources).passages
+    assert found and "泡泡玛特" not in found[0].body and found[0].coverage == 1.0
+
+
+def test_questions_about_what_people_think_leave_filings_out(conn, site, settings):
+    everyone, _, sources = _notes_and_many_filings(conn, site, settings)
+    _article(conn, settings, "看多", "泡泡玛特的门店还在加，存货是主动备的，热度没退，海外刚开始。" * 3)
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    for text in ("怎么看泡泡玛特", "哪些作者谈过泡泡玛特的存货"):
+        found = retrieval.search_fragments(conn, text, everyone, sources, limit=40)
+        assert found.fragments and SOURCE not in {item.source_id for item in found.fragments}, text
+        read = retrieval.retrieve(conn, text, everyone, sources).passages
+        assert read and SOURCE not in {item.source_id for item in read}, text
+    # 打开一份财报、只在这一份里找，照样找得到。
+    filing = Scope(source_ids=everyone.source_ids, article_id=_ids(conn)["2026-09-30:Q"])
+    assert retrieval.search_fragments(conn, "哪些作者谈过存货周转天数", filing, sources, limit=5).fragments
+    assert retrieval.retrieve(conn, "怎么看泡泡玛特", filing, sources).passages
+    # 问它的数，两边都给；公司页上的检索框同样算点了公司。
+    asked = retrieval.search_fragments(conn, "泡泡玛特 存货周转天数", everyone, sources, limit=10)
+    assert SOURCE in {item.source_id for item in asked.fragments}
+    on_page = retrieval.search_fragments(
+        conn, "存货周转天数", Scope(source_ids=everyone.source_ids, company_id=company), sources, limit=10)
+    assert SOURCE in {item.source_id for item in on_page.fragments}
+
+
+def test_the_newest_filing_comes_first_and_years_mean_the_reporting_year(conn, site, settings):
+    site.rows = [
+        site.row("截至二零二四年十二月三十一日止年度業績公告", "末期業績", "26/03/2025 12:01", "a.pdf"),
+        site.row("截至二零二五年六月三十日止六個月中期業績公告", "中期業績", "20/08/2025 12:01", "b.pdf"),
+        site.row("截至二零二五年十二月三十一日止年度業績公告", "末期業績", "25/03/2026 12:01", "c.pdf"),
+        site.row("截至二零二六年六月三十日止六個月中期業績公告", "中期業績", "20/08/2026 12:01", "d.pdf"),
+    ]
+    _each_filing_differs(site, more={"a.pdf": 3, "b.pdf": 2})  # 旧的写得更密，只看字面会排在前面
+    assert len(site.crawl(conn, companies=[replace(COMPANY, since=date(2025, 1, 1))]).saved) == 4
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def titles(text):
+        found = retrieval.search_fragments(conn, text, scope, sources, limit=20)
+        return [title[4:] for title in dict.fromkeys(item.title for item in found.fragments)]
+
+    assert titles("泡泡玛特 存货周转天数")[0] == "2026年中期业绩公告"
+    # 2024 年的年报是 2025 年发的，2025 年的年报是 2026 年发的：问 2025 年，要的是后一份和 2025 年中报。
+    assert set(titles("泡泡玛特 2025年 存货周转天数")[:2]) == {"2025年中期业绩公告", "2025年全年业绩公告"}
+
+
+# ---- 花钱的活不碰财报 --------------------------------------------------------------------------
+
+
+def test_paid_batches_skip_filings(conn, site, settings):
+    article_id = _article(conn, settings, "门店观察", "泡泡玛特的门店还在加，存货周转慢了一些。" * 6)
+    site.crawl(conn)
+    sources = load_sources(settings.sources_path)
+    ids = [source.id for source in authored_sources(sources)]
+    assert SOURCE in {source.id for source in enabled_sources(sources)} and SOURCE not in ids
+    assert {row["id"] for row in digest.pending_articles(conn, ids, 50)} == {article_id}
+    companies = [row["id"] for row in load_company_rows(conn)]
+    assert {row["id"] for row in views.pending_articles(conn, companies, ids, 50)} <= {article_id}
+    assert {row["id"] for row in mechanism.pending_articles(conn, ids, 50)} <= {article_id}
+
+
+# ---- 问库 ------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def model(monkeypatch):
+    calls: list[tuple[str, str]] = []
+
+    def chat(_settings, messages, **_kwargs):
+        system, text = messages[0]["content"], messages[1]["content"]
+        calls.append((system, text))
+        if system == ask_module.EXPAND_PROMPT:
+            return "{}", "synthetic"
+        return "【事实】2026年第三季度末存货 54.7 亿元[1]。", "synthetic"
+
+    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    monkeypatch.setattr(ask_module, "chat", chat)
+    return calls
+
+
+def test_a_question_reads_the_filing_and_checks_the_converted_amount(conn, site, settings, model):
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    with TestClient(create_app(settings)) as client:
+        made = client.post("/api/v1/ask", json={"question": "泡泡玛特的存货是多少", "wait": True}).json()
+    system, text = model[-1]
+    assert system.endswith(ask_module.FILING_RULES + ask_module.FILING_NO_SUMS)
+    assert "公司财报" in text and "（人民币千元）\n存货：2026年 5,472,839" in text
+    assert made["status"] == "done" and made["citations"][0]["author"] == AUTHOR
+    assert made["checks"] == [], made["checks"]
+
+
+def test_a_filing_is_not_a_side_in_a_debate_nor_an_author_who_changed_his_mind(conn, site, settings, model):
+    _article(conn, settings, "看多", "泡泡玛特的存货周转天数变长，是主动备货，门店增加会消化掉。" * 4)
+    _article(conn, settings, "看空", "泡泡玛特的存货周转天数变长，是卖不动了，热度在退。" * 4, source_id="latepost")
+    site.crawl(conn)
+    with TestClient(create_app(settings)) as client:
+        debate = client.post("/api/v1/ask", json={
+            "form": "debate", "slots": {"topic": "泡泡玛特 存货周转天数"}, "wait": True}).json()
+        change = client.post("/api/v1/ask", json={
+            "form": "change", "slots": {"company": "泡泡玛特", "author": AUTHOR}, "wait": True})
+    assert debate["status"] == "done"
+    assert AUTHOR not in {item["author"] for item in debate["citations"]} and len(debate["citations"]) >= 2
+    assert change.status_code == 400
+    assert "有这几位" in change.text and AUTHOR not in change.text.split("有这几位")[-1]

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 每天 22:10（香港时间，launchd 用本机时区）到港交所披露易、巨潮资讯网查新财报，转成文字入库。不调模型。
+     由 scripts/install-launchd.sh 安装。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.zldong.research.crawl-filings</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__REPO__/scripts/crawl-filings.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__PATH__</string>
+    <key>REPO</key>
+    <string>__REPO__</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>22</integer>
+    <key>Minute</key>
+    <integer>10</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__LOGS__/crawl-filings.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOGS__/crawl-filings.err.log</string>
+</dict>
+</plist>

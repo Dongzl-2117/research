@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="要 bash")
 
 FAKE_LAUNCHCTL = """#!/bin/bash
-echo "launchctl $1 $(basename "${3:-}")" >> "$CALLS"
+echo "launchctl $1 $(basename "${3:-$2}")" >> "$CALLS"
 """
 
 
@@ -100,17 +100,34 @@ def test_turning_nightly_and_crawl_off_uninstalls_them(tmp_path: Path):
         (status / f"{name}.json").write_text("{}", encoding="utf-8")
     assert mac.agent("nightly").exists() and mac.agent("crawl-fangwei-zsxq").exists()
     assert mac.agent("crawl-latepost").exists() and mac.agent("crawl-stratechery").exists()
+    assert mac.agent("crawl-filings").exists()
     assert mac.install(INSTALL_NIGHTLY="0", INSTALL_CRAWL="0").returncode == 0
     calls = mac.called()
     assert "launchctl bootout com.zldong.research.nightly.plist" in calls
     assert "launchctl bootout com.zldong.research.crawl-fangwei-zsxq.plist" in calls
     assert "launchctl bootout com.zldong.research.crawl-latepost.plist" in calls
     assert "launchctl bootout com.zldong.research.crawl-stratechery.plist" in calls
-    for name in ("nightly", "crawl-fangwei-mp", "crawl-fangwei-zsxq", "crawl-gudujinhuati", "crawl-latepost"):
+    assert "launchctl bootout com.zldong.research.crawl-filings.plist" in calls
+    for name in ("nightly", "crawl-fangwei-mp", "crawl-fangwei-zsxq", "crawl-gudujinhuati", "crawl-latepost",
+                 "crawl-filings"):
         assert not mac.agent(name).exists()
     assert not (status / "nightly.json").exists() and not (status / "crawl-gudujinhuati.json").exists()
     assert not (status / "crawl-latepost.json").exists()
     assert (status / "backup.json").exists() and mac.agent("backup").exists()
+
+
+def test_filings_are_fetched_once_right_after_the_first_install(tmp_path: Path):
+    """公司财报第一次装上就跑一次（两百来份等着补）；跑过的（有状态文件）重装时只排到 22:10，别的任务不受影响。"""
+    mac = Mac(tmp_path)
+    start = "launchctl kickstart com.zldong.research.crawl-filings"
+    assert mac.install(BACKUP_DIR=str(tmp_path / "backups")).returncode == 0
+    assert [call for call in mac.called() if "kickstart" in call] == [start]
+    status = mac.repo / "data" / "status"
+    status.mkdir(parents=True, exist_ok=True)
+    (status / "crawl-filings.json").write_text("{}", encoding="utf-8")
+    assert mac.install(DEPLOY_SELF="1").returncode == 0
+    assert "launchctl bootstrap com.zldong.research.crawl-filings.plist" in mac.called()
+    assert not any("kickstart" in call for call in mac.called())
 
 
 def test_tunnel_needs_its_token_and_is_not_restarted_when_unchanged(tmp_path: Path):

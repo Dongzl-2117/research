@@ -27,7 +27,11 @@ def test_whitelist_shape():
         "latepost",
         "stratechery",
         "heiheiwuchang",
+        "company-filings",
     ]
+    filings = next(source for source in sources if source.id == "company-filings")
+    assert filings.kind == "filing"
+    assert filings.timeline is False
     gudu = next(source for source in sources if source.id == "gudujinhuati")
     assert gudu.kind == "markdown"
     late = next(source for source in sources if source.id == "latepost")

@@ -22,13 +22,14 @@ import json
 import math
 import re
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from researchlib import embeddings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
+from researchlib.filings import title_parts
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -39,6 +40,7 @@ from researchlib.mentions import (
     iter_alias_specs,
     load_company_rows,
 )
+from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
 
 # 问句里常见、对召回没有帮助的词。词性过滤之后剩下的套话在这里去掉。
@@ -1065,6 +1067,35 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
     return _prefer_translation(list(found.values()), _phrases(query))
 
 
+# 公司财报这一边只取文章四分之一的候选、一半的近邻：它最多占结果的一半，多取的只是白打分。检索页一次取 2,000 块，
+# 四分之一还是太多，所以每一路另有上限；已经有 FILED_ENOUGH 块就不再用「任一少见词」撒网，捞上来的多是别家财报里
+# 顺带提了一句的。
+FILED_CANDIDATES = 4
+FILED_NEIGHBOURS = 2
+FILED_MOST = 240
+FILED_ENOUGH = 150
+
+
+def _apart(scope: Scope, official: frozenset[str]) -> list[Scope]:
+    """范围里既有作者的文章又有公司财报时，拆成（文章, 财报）两份各找各的；只有一种、或者只在一篇里找时原样。"""
+    filed = [source_id for source_id in scope.source_ids if source_id in official]
+    if not filed or len(filed) == len(scope.source_ids) or scope.article_id is not None:
+        return [scope]
+    written = [source_id for source_id in scope.source_ids if source_id not in official]
+    return [replace(scope, source_ids=written), replace(scope, source_ids=filed)]
+
+
+def _candidates_apart(conn, query: Query, scope: Scope, official: frozenset[str], *, limit: int, enough: int):
+    """文章和财报分开召回，谁也不占谁的名额。一起找时，问「腾讯2026年第三季度收入和利润是多少」，财报段段写着这几个词，
+    原来交给模型的 80 段文章里有 43 段连候选都进不去。"""
+    written, *filed = _apart(scope, official)
+    rows = _candidates(conn, query, written, limit=limit, enough=enough)
+    for part in filed:
+        rows += _candidates(conn, query, part, limit=min(limit // FILED_CANDIDATES, FILED_MOST),
+                            enough=min(enough // FILED_CANDIDATES, FILED_ENOUGH))
+    return rows
+
+
 # —— 语义召回 ——
 
 # 向量这一路取多少块。问到公司时，大部分名额给提到这家公司的文章，少数留给没点名但谈的是同一件事的。
@@ -1103,30 +1134,37 @@ def _vector_filter(scope: Scope, company_ids: list[int] | None) -> tuple[str, di
 
 
 def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, company_ids: list[int] | None = None,
-                 model: str | None = None):
+                 model: str | None = None, official: frozenset[str] = frozenset()):
     """范围内和问题最相近的块。
 
     范围条件不和按距离排序写进同一条查询：HNSW 索引是近似的，带着范围条件走索引会漏；不走索引又要把范围内
     全部向量的距离算一遍，全库 10 万块要 0.5 秒，库越大越慢。（以前文章表的「可见」条件没有统计信息，规划器
     估成只剩 1 篇，总是选后一种；迁移 036 补上了。）所以分两步：先只在向量表上按索引取一批近邻，再查这些文章
     在不在范围里。过滤后不够数（范围很窄：某位作者、某段日期、提到某家公司的文章）再逐块精确算，见下面的写法。
-    只问一篇或一个目录时直接逐块算。
+    只问一篇、一个目录或者只在公司财报里找时直接逐块算。official 是公司财报这类来源：范围里没有它们时，取近邻就跳过
+    它们的块。问财务的句子近邻里多半是财报，不跳过，剩下的文章不够数，又要退回去把全库算一遍。
     """
     where, params = _vector_filter(scope, company_ids)
     params['embedding_model'] = embeddings.model_name() if model is None else model
-    if scope.article_id is None and scope.tree_id is None:
+    skipped = sorted(official.difference(scope.source_ids))
+    if scope.article_id is None and scope.tree_id is None and not official.issuperset(scope.source_ids):
         pool = limit * ANN_OVERFETCH
         embeddings.tune_search(conn, pool)
+        skip = "AND e.article_id NOT IN (SELECT f.id FROM articles f WHERE f.source_id = ANY(%(ann_skip)s))"
+        # 这一句一定要走 HNSW 索引。估价和「整表扫一遍再排」差得不远，加上跳过财报的条件、一次取 960 块时会翻过去，
+        # 二十毫秒变成四百多毫秒。关掉排序，先后就只能由索引给；库里没有这个索引时照旧扫一遍再排。
+        conn.execute("SET LOCAL enable_sort = off")
         near = conn.execute(
             f"""
             SELECT e.article_id, e.ord, e.text_hash, 1 - (e.embedding <=> %(qv)s::{kind}) AS sim
             FROM chunk_embeddings e
-            WHERE e.model=%(embedding_model)s
+            WHERE e.model=%(embedding_model)s {skip if skipped else ""}
             ORDER BY e.embedding <=> %(qv)s::{kind}
             LIMIT %(ann_pool)s
             """,
-            {"qv": vector, "ann_pool": pool, 'embedding_model': params['embedding_model']},
+            {"qv": vector, "ann_pool": pool, 'embedding_model': params['embedding_model'], "ann_skip": skipped},
         ).fetchall()
+        conn.execute("SET LOCAL enable_sort = on")
         allowed = {
             (row['article_id'], row['ord']): row['text_hash']
             for row in conn.execute(
@@ -1183,7 +1221,7 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
 def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
     aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
-    drop: Callable[[dict], bool] | None = None,
+    drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(),
 ) -> tuple[list[dict], dict[tuple[int, int], float]]:
     """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
 
@@ -1207,10 +1245,11 @@ def semantic_candidates(
     extra = [(text, embeddings.query_vector(text)) for text in aspect_texts]
     try:
         with conn.transaction():
-            sims = _vector_lookup(conn, kind, embeddings.literal(vector), scope, rows, pool, company_ids, model=model)
+            sims = _vector_lookup(conn, kind, embeddings.literal(vector), scope, rows, pool, company_ids, model=model,
+                                  official=official)
             aspect_sims = [
                 _vector_lookup(conn, kind, embeddings.literal(other), scope, rows, ASPECT_POOL, company_ids,
-                               model=model)
+                               model=model, official=official)
                 for _text, other in extra if other is not None
             ]
     except Exception as exc:  # 向量这一路出错不能拖垮检索：退回只用关键词。
@@ -1229,9 +1268,10 @@ def semantic_candidates(
              and not (drop is not None and drop(row))}
     sims = {key: sim for key, sim in sims.items() if key in known}
     aspect_sims = [{key: sim for key, sim in found.items() if key in known} for found in aspect_sims]
-    scores = semantic_scores(sims)
+    filed = {key for key, row in known.items() if row["source_id"] in official}
+    scores = _scores_apart(sims, filed)
     for found in aspect_sims:
-        for key, value in semantic_scores(found).items():
+        for key, value in _scores_apart(found, filed).items():
             scores[key] = max(scores.get(key, 0.0), ASPECT_WEIGHT * value)
     rows = list(rows) + [row for key, row in fetched.items() if scores.get(key, 0.0) > 0]
     return _prefer_translation(rows, _phrases(query)), scores
@@ -1352,12 +1392,19 @@ def _body_features(body: str) -> tuple[float, bool]:
 
 
 def _vector_lookup(conn, kind: str, literal: str, scope: Scope, rows: list[dict], pool: int, company_ids: list[int],
-                   *, model: str | None = None):
+                   *, model: str | None = None, official: frozenset[str] = frozenset()):
     model = embeddings.model_name() if model is None else model
-    sims = _vector_keys(conn, kind, literal, scope, pool, company_ids=company_ids or None, model=model)
+    written, *filed = _apart(scope, official)
+    sims = _vector_keys(conn, kind, literal, written, pool, company_ids=company_ids or None, model=model,
+                        official=official)
     if company_ids:
-        for key, sim in _vector_keys(conn, kind, literal, scope, VECTOR_OPEN_POOL, model=model).items():
+        near = _vector_keys(conn, kind, literal, written, VECTOR_OPEN_POOL, model=model, official=official)
+        for key, sim in near.items():
             sims.setdefault(key, sim)
+    for part in filed:
+        # 点了公司就只看这家自己的财报：别家财报里同一节写得几乎一样。
+        sims.update(_vector_keys(conn, kind, literal, part, pool // FILED_NEIGHBOURS, company_ids=company_ids or None,
+                                 model=model, official=official))
     have = {(row["article_id"], row["ord"]) for row in rows}
     missing = [key for key in have if key not in sims]
     if missing:
@@ -1402,6 +1449,19 @@ def semantic_scores(sims: dict[tuple[int, int], float]) -> dict[tuple[int, int],
     floor = max(top[-1], top[0] - SEMANTIC_BAND) - SEMANTIC_BAND
     # 差得太远的记 0 分（不是没有）：有向量、按意思不相关，挑选时据此把只沾了一两个词的段落筛掉。
     return {key: max(0.0, min(1.0, (sim - floor) / SEMANTIC_BAND)) for key, sim in sims.items()}
+
+
+def _scores_apart(sims: dict[tuple[int, int], float], filed: set[tuple[int, int]]) -> dict[tuple[int, int], float]:
+    """作者文章的语义分只和作者文章比，和库里没有财报时一样。filed 是财报的块，它们和全部一起比。
+
+    财报里一句「存货周转天数从 123 天增加到 201 天」比谁都贴近问题，拿它定满分线，文章的分会整体矮一截，
+    够不着门槛的就从结果里消失了。
+    """
+    scores = semantic_scores({key: sim for key, sim in sims.items() if key not in filed})
+    if filed:
+        together = semantic_scores(sims)
+        scores.update((key, together[key]) for key in filed & sims.keys())
+    return scores
 
 
 def _company_lookup(query: Query, company_id: int | None) -> dict:
@@ -1695,8 +1755,12 @@ def score_rows(
     semantic: dict[tuple[int, int], float] | None = None,
     parameters: ScoreParameters | None = None,
     context: ScoreContext | None = None,
+    official: frozenset[str] = frozenset(),
 ):
-    """semantic：{(文章, 块号): 语义分 0～1}。有它时关键词分和语义分按 LEXICAL_WEIGHT 融合，见 fuse_semantic。"""
+    """semantic：{(文章, 块号): 语义分 0～1}。有它时关键词分和语义分按 LEXICAL_WEIGHT 融合，见 fuse_semantic。
+
+    official 是公司财报这类来源，它们另乘 filing_factor。
+    """
     context = context or score_context(conn, query, rows, scope, company_rows)
     params = parameters or ScoreParameters()
     avgdl = context.avgdl
@@ -1726,6 +1790,7 @@ def score_rows(
     total_weight = sum(group_weight.values())
     phrases = [t for t in query.terms if t.kind == "phrase"]
 
+    newest = _newest_filings(rows, official) if official else {}
     passages: list[Passage] = []
     multipliers: list[float] = []
     for row in rows:
@@ -1748,6 +1813,10 @@ def score_rows(
             if (row["article_id"], company_id) not in depths:
                 company_hits.pop(company_id, None)
                 title_companies.pop(company_id, None)
+        filed = title_parts(title) if row["source_id"] in official else None
+        if filed is not None:
+            # 财报段段讲的都是发它的那家，正文只写「本集团」「我们」：当作写到了一次。
+            company_hits = {**dict.fromkeys(title_companies, 1), **company_hits}
         score = 0.0
         matched_groups: set[int] = set()
         title_groups: set[int] = set()  # 只在标题里出现、这段正文没写的词组，覆盖率只算一半
@@ -1848,14 +1917,17 @@ def score_rows(
         if score <= 0 and sem <= 0:
             continue
         # 段落本身写了多少东西：关键词分和语义分都只管「谈没谈到」，一行字的帖子也能拿满分。
-        mult = anchor * substance(body)
+        mult = anchor * (1.0 if filed is not None and _states_a_figure(body) else substance(body))
         if not query.overview:
             mult *= MECHANISM_FACTOR.get(mechanism, 1.0)
         age = _age_days(row.get("published_at"), now=context.as_of)
         if query.recent and age is not None:
             mult *= 0.55 + 0.9 * math.exp(-age / 400)
+        if filed is not None:
+            mult *= filing_factor(query, body, row.get("published_at"), newest.get(filed[0]), asked=bool(focus_ids))
         if query.years:
-            year = _year_of(row.get("published_at"))
+            # 财报按报告期算年份：2025 年的年报是 2026 年 3 月发的。
+            year = filed[1] if filed is not None else _year_of(row.get("published_at"))
             if year is not None:
                 mult *= 1.6 if year in query.years else 0.6
         multipliers.append(mult)
@@ -1879,7 +1951,46 @@ def score_rows(
                 mechanism=mechanism,
             )
         )
-    return fuse_semantic(passages, multipliers)
+    return fuse_semantic(passages, multipliers, official)
+
+
+def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[str, datetime]:
+    """候选里每家公司最近一份财报是哪天发的。"""
+    newest: dict[str, datetime] = {}
+    for row in rows:
+        filed = title_parts(row.get("title") or "") if row["source_id"] in official else None
+        published = row.get("published_at")
+        if filed is not None and published is not None:
+            newest[filed[0]] = max(published, newest.get(filed[0], published))
+    return newest
+
+
+_FIGURE = re.compile(r"\d\s?(?:[%％倍天]|个百分点|(?:百万|十亿|[千万亿])?(?:人民币|美|港)?(?:元|币))")
+
+
+def _states_a_figure(body: str) -> bool:
+    """财报里带数的一句话：「本公司收入从人民币 13,876.3 百万元增长到 17,172.9 百万元，同比增长 23.8%。」
+
+    短段落打折（substance）是为一句话的帖子、只剩标题的块定的。财报的这种短句就是答案，不打折；
+    不然问「上半年收入是多少」，它排在同一份公告的二十几张分地区、分渠道的小表后面。
+    """
+    return "。" in body and _FIGURE.search(body) is not None
+
+
+def filing_factor(query: Query, body: str, published, newest, *, asked: bool) -> float:
+    """财报段落另乘的系数。
+
+    同一家公司每期财报的同一节几乎一样，只有数不同，字面和意思分不出先后：搜「泡泡玛特 存货周转天数」，2020 到
+    2024 年的都排在 2026 年中报前面。没问哪一年、也不是问来龙去脉时，离最近一期越远的压得越低。
+    没点公司的问题问的是道理，一张只有数字的表压一半，和「没讲机制」的文章段落（MECHANISM_FACTOR）一样。
+    表格一行写成一句，不带句号；带说明的段落才有。1.6 万段里，表格 88% 没有句号，说明文字只有 4% 没有。
+    """
+    factor = 1.0
+    if published is not None and newest is not None and not query.years and not query.timeline:
+        factor *= 0.6 + 0.4 * math.exp(-max((newest - published).days, 0) / 400)
+    if not asked and "。" not in body:
+        factor *= 0.5
+    return factor
 
 
 # 讲没讲生意本身（chunk_mechanism 的 0、1、2）乘到段落分上；没打过的块按 None。
@@ -1900,16 +2011,20 @@ SEMANTIC_STRONG = 0.6
 UNANCHORED = 0.5
 
 
-def fuse_semantic(passages: list[Passage], multipliers: list[float]) -> list[Passage]:
+def fuse_semantic(
+    passages: list[Passage], multipliers: list[float], official: frozenset[str] = frozenset(),
+) -> list[Passage]:
     """关键词分按候选里的最高分归一，和语义分加权，再乘回时间加权。分数尺度保持和只用关键词时相近。
 
     没有语义分时原样返回（只乘时间加权）。靠语义进来的段落覆盖率按语义分算，挑选时不会因为没写全词被筛掉。
+    最高分只看作者的文章：拿财报的当尺子，两样分的比重会变，文章之间的先后跟着变。只有财报时才看财报的。
     """
     if not any(p.semantic > 0 for p in passages):
         for passage, mult in zip(passages, multipliers, strict=True):
             passage.score *= mult
         return passages
-    top = max((p.score for p in passages), default=0.0) or 1.0
+    top = max((p.score for p in passages if p.source_id not in official), default=0.0)
+    top = top or max(p.score for p in passages) or 1.0
     for passage, mult in zip(passages, multipliers, strict=True):
         lexical = passage.score / top
         passage.score = mult * top * (LEXICAL_WEIGHT * lexical + (1 - LEXICAL_WEIGHT) * passage.semantic)
@@ -1992,26 +2107,94 @@ def article_caps(ranked: list[Passage], per_article: int) -> dict[int, int]:
     }
 
 
+# 公司财报和作者的文章一起搜时，财报最多占几成。问具体一家公司的事，多半要它的数，给一半；没点公司的问的是道理
+# （「商誉减值」「存货跌价」），只给两成。12-22 拿 13,205 篇文章加 215 份财报量过：不设上限时，搜「存货跌价」前 10 条
+# 有 8 条是各家财报里同一张跌价准备表，交给模型的 80 段里有 75 段。
+OFFICIAL_SHARE = 0.2
+OFFICIAL_SHARE_ASKED = 0.5
+
+
+def official_ids(sources) -> frozenset[str]:
+    """哪些来源是公司财报这类官方文件。"""
+    return frozenset(source.id for source in sources if getattr(source, "kind", "") in OFFICIAL_KINDS)
+
+
+def official_share(query: Query, scope: Scope | None = None) -> float:
+    asked = query.companies or (scope is not None and scope.company_id is not None)
+    return OFFICIAL_SHARE_ASKED if asked else OFFICIAL_SHARE
+
+
+def _views_only(scope: Scope, query: Query, official: frozenset[str]) -> Scope:
+    """只问大家怎么看一家公司、某一天在聊什么，或者问哪几位作者：要的是作者的看法，不找财报。
+
+    财报里几乎段段写着公司名，不收窄会占掉「每年取几段」的名额：问茅台时，交给模型的文章段落从 143 段掉到 51 段。
+    读者只在财报里找、或者就在这一份财报里找时照旧。
+    """
+    written = [source_id for source_id in scope.source_ids if source_id not in official]
+    if not written or scope.article_id is not None or not (query.overview or query.author_intent):
+        return scope
+    return replace(scope, source_ids=written)
+
+
+def hold_back(items: list, official: frozenset[str], share: float) -> list:
+    """检索页的一串结果里，任何一页的财报都不超过 share：多出来的往后挪，不丢，各自的先后不变。"""
+    filings = [item for item in items if item.source_id in official]
+    if not filings or len(filings) == len(items):
+        return items
+    rank = {id(item): place for place, item in enumerate(items)}
+    waiting, authored = deque(filings), deque(item for item in items if item.source_id not in official)
+    placed: list = []
+    while waiting and authored:
+        shown = len(filings) - len(waiting)
+        early = rank[id(waiting[0])] < rank[id(authored[0])]
+        room = shown <= share * len(placed)  # 两成就是每 5 条最多 1 条
+        placed.append((waiting if early and room else authored).popleft())
+    return placed + list(authored) + list(waiting)
+
+
+def _past_threshold(
+    ranked: list[Passage], ratio: float, enough: int, official: frozenset[str] = frozenset(),
+) -> list[Passage]:
+    """挑选前的门槛。ranked 按分数从高到低。
+
+    低于榜首一定比例的不要。按意思和问题不沾边（算过相似度、在带宽以外）、字面上也没写全的段落不要：多半只是碰上
+    一两个常见词，交给模型的资料少一批噪音，分批读的批数也少；没算到向量的段落不受影响。全部词组都命中的段落已经有
+    enough 段时，只命中一半以下的就不要了，免得用噪音填满名额。
+
+    作者的文章只和作者的文章比：财报里一张表就写全了搜索词，拿它当榜首、算进「已经有 enough 段」，会把原来能给的
+    文章挤到门槛以下。财报除了自己比，还要过全部结果的榜首那一关。
+    """
+    if not ranked:
+        return ranked
+    floor = ranked[0].score * ratio
+    filings = [p for p in ranked if p.source_id in official]
+    if filings and len(filings) < len(ranked):
+        authored = [p for p in ranked if p.source_id not in official]
+        kept = {id(p) for p in _past_threshold(authored, ratio, enough)}
+        kept |= {id(p) for p in _past_threshold(filings, ratio, enough) if p.score >= floor}
+        return [p for p in ranked if id(p) in kept]
+    ranked = [p for p in ranked if p.score >= floor]
+    if any(p.semantic > 0 for p in ranked):
+        ranked = [p for p in ranked if not (p.measured and p.semantic <= 0 and p.coverage < 0.99)]
+    if sum(1 for p in ranked if p.coverage >= 0.99) >= enough:
+        ranked = [p for p in ranked if p.coverage >= 0.5]
+    return ranked
+
+
 def select(
     passages: list[Passage], query: Query, budget: Budget, sources_by_id: dict | None = None,
-    *, min_score_ratio: float = 0.12,
+    *, min_score_ratio: float = 0.12, scope: Scope | None = None,
 ) -> list[Passage]:
     if isinstance(min_score_ratio, bool) or not 0 <= min_score_ratio <= 0.5:
         raise ValueError("min_score_ratio 必须在 0～0.5 之间")
     ranked = sorted(passages, key=lambda p: (p.score, p.published_at is not None, p.published_at), reverse=True)
     if not ranked:
         return []
+    official = official_ids((sources_by_id or {}).values())
     if not query.overview:
-        floor = ranked[0].score * min_score_ratio
-        ranked = [p for p in ranked if p.score >= floor]
-        # 按意思和问题不沾边（算过相似度、在带宽以外）、字面上也没写全的段落不要：多半只是碰上一两个常见词。
-        # 交给模型的资料少一批噪音，分批读的批数也少。没算到向量的段落不受影响。
-        if any(p.semantic > 0 for p in ranked):
-            ranked = [p for p in ranked if not (p.measured and p.semantic <= 0 and p.coverage < 0.99)]
-        # 全部词组都命中的段落已经不少时，只命中一半以下的就不要了，免得用噪音填满名额。
-        full = sum(1 for p in ranked if p.coverage >= 0.99)
-        if full >= max(10, budget.passages // 4):
-            ranked = [p for p in ranked if p.coverage >= 0.5]
+        ranked = _past_threshold(ranked, min_score_ratio, max(10, budget.passages // 4), official)
+    mixed = any(p.source_id not in official for p in ranked)
+    filings_left = int(budget.passages * official_share(query, scope)) if mixed else budget.passages
     # 梳理类按年份摊开，「哪些作者」按作者摊开；问「最近」时不摊年份，免得把旧文章顶上来。
     spread = query.author_intent or ((query.overview or query.timeline) and not query.recent)
     if spread:
@@ -2033,12 +2216,15 @@ def select(
             continue
         if picked and used + len(passage.body) > budget.chars:
             continue
+        if passage.source_id in official and not filings_left:
+            continue
         # 同一段话出现在两篇里（整段引用、没认出来的转发、抄进几篇笔记的同一份资料）只给一次，不占两个名额。
         # 只差开头结尾几个字的也算（Stratechery 几篇里重复的那段引文，后面跟着的链接字样不一样）：
         # 这段八成的字已经在前面挑中的段落里，就不要了。
         if copies.already_seen(passage.body):
             continue
         per[passage.article_id] = per.get(passage.article_id, 0) + 1
+        filings_left -= passage.source_id in official
         used += len(passage.body)
         picked.append(passage)
         if len(picked) >= budget.passages:
@@ -2179,12 +2365,14 @@ def retrieve(
     if scope.tree_id is not None:
         # 一个目录下往往就几篇长文：每篇封顶放宽，不然最长那篇只能进两三段。
         budget = replace(budget, per_article=max(budget.per_article, TREE_PER_ARTICLE))
+    official = official_ids(sources)
+    effective = _views_only(effective, query, official)
     per_channel = min(CANDIDATES, max(400, budget.passages * 8))
     if semantic_ok and not query.overview and embeddings.ready(conn):
         # 问题（和要点）的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
         for text in [query.raw, *aspects[:aspect_limit]]:
             embeddings.prefetch_query_vector(text)
-    rows = _candidates(conn, query, effective, limit=per_channel, enough=budget.passages * 6)
+    rows = _candidates_apart(conn, query, effective, official, limit=per_channel, enough=budget.passages * 6)
     if semantic_only:
         # 正文块词频不包含文章标题；只保留实际命中内容词的标题证据，不保留公司概览。
         rows = [row for row in rows if any(
@@ -2197,10 +2385,12 @@ def retrieve(
     if semantic_ok and not query.overview:
         rows, semantic = semantic_candidates(
             conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
-            aspect_limit=aspect_limit, drop=drop,
+            aspect_limit=aspect_limit, drop=drop, official=official,
         )
-    scored = score_rows(conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic)
-    picked = select(scored, query, budget, sources_by_id)
+    scored = score_rows(
+        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+    )
+    picked = select(scored, query, budget, sources_by_id, scope=effective)
     # 具体内容在当前范围没有词汇或语义证据时，保持无证据。
     # 概览意图已在 analyze / preset_query 中确定，不能因召回为空而丢掉问题里的内容条件。
     if purpose in CONTEXT_PURPOSES:
@@ -2477,14 +2667,21 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     if query.content_terms and embeddings.ready(conn):
         # 问题的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
         embeddings.prefetch_query_vector(query.raw)
-    rows = _candidates(conn, query, effective, limit=2000, enough=2000)
+    official = official_ids(sources)
+    within = _views_only(effective, query, official)  # 各来源篇数照旧按读者选的范围数
+    rows = _candidates_apart(conn, query, within, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
     if query.content_terms:
-        rows, semantic = semantic_candidates(conn, query, effective, rows, pool=SEARCH_VECTOR_POOL)
-    scored = score_rows(conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic)
+        rows, semantic = semantic_candidates(
+            conn, query, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+        )
+    scored = score_rows(
+        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+    )
     ordered = rank_articles(scored, query, company_rows)
-    full_hits = [h for h in ordered if h.full]
-    partial_hits = [h for h in ordered if not h.full]
+    share = official_share(query, effective)
+    full_hits = hold_back([h for h in ordered if h.full], official, share)
+    partial_hits = hold_back([h for h in ordered if not h.full], official, share)
     counts = full_match_counts(conn, query, effective)
     # 文章级索引要全部词落在同一处（原文、译文或同一张图）：词分在正文和截图里的那篇数不到，
     # 列表里却算全部命中。按来源取两边大的，总数就是来源计数之和，上下两个数对得上。
@@ -2706,20 +2903,10 @@ def _lang_group(ord_: int) -> int:
     return _ord_range(ord_)[0]
 
 
-def filter_passages(scored: list[Passage], query: Query) -> list[Passage]:
-    """和 select 同一套门槛：低于榜首 12% 的不要；算过相似度、意思不沾边、字面又没写全的不要；
-    全词命中的够多时只命中一半以下的不要。"""
+def filter_passages(scored: list[Passage], query: Query, official: frozenset[str] = frozenset()) -> list[Passage]:
+    """和 select 同一套门槛（_past_threshold）。"""
     ranked = sorted(scored, key=lambda p: p.score, reverse=True)
-    if not ranked or query.overview:
-        return ranked
-    floor = ranked[0].score * 0.12
-    ranked = [p for p in ranked if p.score >= floor]
-    if any(p.semantic > 0 for p in ranked):
-        ranked = [p for p in ranked if not (p.measured and p.semantic <= 0 and p.coverage < 0.99)]
-    full = sum(1 for p in ranked if p.coverage >= 0.99)
-    if full >= 10:
-        ranked = [p for p in ranked if p.coverage >= 0.5]
-    return ranked
+    return ranked if query.overview else _past_threshold(ranked, 0.12, 10, official)
 
 
 def _one_language(passages: list[Passage]) -> list[Passage]:
@@ -2885,12 +3072,18 @@ def search_fragments(
         return FragmentResult([], 0, 0, [], query, {}, effective)
     if query.content_terms and embeddings.ready(conn):
         embeddings.prefetch_query_vector(query.raw)
-    rows = _candidates(conn, query, effective, limit=2000, enough=2000)
+    official = official_ids(sources)
+    within = _views_only(effective, query, official)  # 各来源篇数照旧按读者选的范围数
+    rows = _candidates_apart(conn, query, within, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
     if query.content_terms:
-        rows, semantic = semantic_candidates(conn, query, effective, rows, pool=SEARCH_VECTOR_POOL)
-    scored = score_rows(conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic)
-    kept = _one_language(filter_passages(scored, query))
+        rows, semantic = semantic_candidates(
+            conn, query, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+        )
+    scored = score_rows(
+        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+    )
+    kept = _one_language(filter_passages(scored, query, official))
     seeds = kept[:FRAGMENT_SEEDS] if effective.article_id is None else kept
     seed_keys = {(p.article_id, p.ord) for p in seeds}
     if len(kept) > len(seeds):
@@ -2905,7 +3098,7 @@ def search_fragments(
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
         article_total = len(listed)
     else:
-        listed = cap_per_article(fragments)
+        listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
         article_total = 0
     return FragmentResult(
         fragments=listed[offset : offset + limit],

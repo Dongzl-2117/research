@@ -51,6 +51,7 @@ from researchlib.citecheck import check_answer, label_counts, split_claims
 from researchlib.config import Settings
 from researchlib.llm import EmptyReply, LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers, retrieve
+from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.present import format_date
 from researchlib.web.queries import Scope
 
@@ -93,6 +94,25 @@ ANSWER_FORMAT = """回答格式：
 3. 一句话只标一个标签。事实和观点混在一句里时拆成两句。"""
 
 SYSTEM_PROMPT = SYSTEM_RULES + "\n\n" + ANSWER_FORMAT
+
+# 资料里有公司财报时接在规则后面。没有时不加：别的问题的提示词一个字不变。
+FILING_RULES = """
+
+资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字：
+- 数字当事实写，带上是哪家公司、哪一期、什么口径（季度、半年、全年，调整前后，重列）；
+  公司对自己业务和前景的说法，写明是公司说的。
+- 表格的单位写在表名的括号里（「人民币千元」「人民币百万元」）。换算成亿元按它算，保留一到两位小数；
+  看不到单位的照抄原数。
+- 作者的说法和财报的数对不上时，两边都写，各带出处。"""
+# 几种现成的问法让模型写算式（[算：…]，程序会验算），所以这一条只给别的问法。
+FILING_NO_SUMS = "\n- 同比、环比和占比只写资料里有的，不自己算。"
+# 写完拿原文逐句对的那一步（ask_verify）：告诉它财报的数怎么读，免得把换算过的当成写错的。
+FILING_CHECK = """
+
+资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字：
+- 表格的单位写在表名的括号里，先换算再比：表上「5,472,839」、单位「人民币千元」，和文章里的「54.7 亿元」是一回事。
+- 一行里每个数前面写着它是哪一期的。文章说的季度、半年、全年和那一期对不上的，改对。
+- 公司对自己业务和前景的说法，写成了作者的看法或者定论的，改成是公司说的。"""
 
 MAP_PROMPT = """你在帮忙从一批资料里摘录和问题有关的内容，之后会把多批摘录汇总成回答。
 规则：
@@ -204,6 +224,7 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "source_id": passage.source_id,
         "source": source.name if source else passage.source_id,
         "author": source.author if source else "",
+        "official": source is not None and source.kind in OFFICIAL_KINDS,
         "date": format_date(passage.published_at, zone),
         "url": passage.url,
         "lang": passage.lang,
@@ -213,6 +234,12 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "after": passage.after,
         "semantic": passage.semantic_hit,
     }
+
+
+def _filing_rules(passages: Iterable[dict], *, sums: bool = False) -> str:
+    if not any(item.get("official") for item in passages):
+        return ""
+    return FILING_RULES if sums else FILING_RULES + FILING_NO_SUMS
 
 
 def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = False) -> list[dict]:
@@ -469,8 +496,8 @@ def synthesize(
     {"stage": "writing"}（开始写回答），{"stage": "writing", "text"}（写到目前为止的回答）。
     report 另记 read_s（分批读资料）、write_s（写回答）和 usage（各次调用的 token 加起来，接口报了才有）。
     """
-    prompt = system or SYSTEM_PROMPT
-    map_prompt = system or SYSTEM_RULES
+    prompt = (system or SYSTEM_PROMPT) + _filing_rules(passages)
+    map_prompt = (system or SYSTEM_RULES) + _filing_rules(passages)
     total = sum(_size(item) for item in passages)
     usage: dict = {}
 
@@ -560,9 +587,11 @@ def compose(
             progress(event)
 
     head = f"题目：{question}{about}"
+    filings = _filing_rules(passages, sums=True)
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
         notes = _read_batches(
-            settings, _batches(passages, BATCH_CHARS), ask_forms.pick_prompt(form, trial.get("pick") or ask_style.PICK),
+            settings, _batches(passages, BATCH_CHARS),
+            ask_forms.pick_prompt(form, trial.get("pick") or ask_style.PICK) + filings,
             f"题目：{question}", accept=ask_picks.checked, usage=usage, report=report, tell=tell,
         )
     if notes is None:
@@ -573,7 +602,7 @@ def compose(
             by_author=form["id"] == "debate",
         )
     messages = [
-        {"role": "system", "content": trial.get("write") or ask_forms.write_prompt(form)},
+        {"role": "system", "content": (trial.get("write") or ask_forms.write_prompt(form)) + filings},
         {"role": "user", "content": head + material},
     ]
     if trial.get("draft") and earlier.get("draft"):
@@ -593,10 +622,12 @@ def compose(
             reader = ask_forms.reader_prompt(form, trial.get("reader", ask_style.READER))
             stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
             answer = _edited(
-                settings, ask_forms.edit_prompt(form, prompt, answer), answer, stuck, passages, evidence, report,
-                usage=usage,
+                settings, ask_forms.edit_prompt(form, prompt, answer) + filings, answer, stuck, passages, evidence,
+                report, usage=usage,
             )
         verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
+        if verify and filings:
+            verify += FILING_CHECK
     answer = _polish(
         settings, question, answer, passages, authors, evidence, report, verify=verify, usage=usage, tell=tell
     )

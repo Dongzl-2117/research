@@ -148,6 +148,7 @@ def test_latepost_crawl_goes_stale_after_thirty_hours(tmp_path):
     assert health.TASKS["crawl-latepost"] == ("晚点LatePost抓取", timedelta(hours=30))
     assert health.TASKS["crawl-fangwei-mp"][1] == timedelta(hours=30)
     assert health.TASKS["crawl-gudujinhuati"][1] == timedelta(hours=50)
+    assert health.TASKS["crawl-filings"] == ("公司财报抓取", timedelta(hours=50))
     _write(tmp_path, "crawl-latepost", ok=True, at="2026-10-19T07:00:00Z")
     assert health.notices(tmp_path, "Asia/Shanghai", now=NOW) == []
     _write(tmp_path, "crawl-latepost", ok=True, at="2026-10-19T05:00:00Z")

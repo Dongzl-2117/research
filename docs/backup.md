@@ -15,6 +15,7 @@
 | `scripts/crawl-gudujinhuati.sh` | 孤独进化体公众号抓取：容器里的 `research-crawl-wechat` 向极致了查最新文章（每次约 0.14 元，仓库根 `.env` 的 `DAJIALA_KEY`），正文从公众号原文页取，写进 `data/inbox/gudujinhuati` 并导入（`--origin crawl`）；再下载外链图片，新文章当场处理（`research-process-new`）。见 [ingest.md](ingest.md)「公众号定时抓取」「新抓进来的当场处理」 |
 | `scripts/crawl-stratechery.sh` | Stratechery 白天那次抓取（11-20 起，Zhilin：「白天再加一次」）：读 `.env` 的 `STRATECHERY_RSS_URL`（不花钱，没设就跳过、记成功），导入、下图，新文章当场译制、整理判断、写摘要、打分（`research-process-new`）。夜间任务开头照旧再抓一次 |
 | `scripts/crawl-latepost.sh` | 晚点LatePost 抓取：同一条路，每天两次，平时只查最新一页（`MAX_NEW` 默认 10；停过几天自己往前翻、每月多往前核几页，见 [ingest.md](ingest.md)「公众号定时抓取」），写进 `data/inbox/latepost` 并导入；再下载外链图片，这次新进来的当场处理（`research-process-new`，`PROCESS_NEW=0` 就跳过）。历史回填不在这个脚本里，见 [ingest.md](ingest.md)「晚点LatePost」 |
+| `scripts/crawl-filings.sh` | 公司财报：到港交所披露易和巨潮资讯网查 `config/filings.yaml` 里的公司有没有新财报，下载 PDF、转成文字入库。不调模型，一次最多 90 分钟（`MAX_MINUTES`），没做完的第二天接着做。见 [filings.md](filings.md) |
 | `scripts/nightly.sh` | 夜间补齐，见下面 |
 
 都通过 `docker compose exec` 在容器里跑，不需要在宿主机装 Postgres 客户端。
@@ -76,6 +77,7 @@ docker compose exec app research-status   # 没问题打「没有要处理的」
 | 试恢复 | 最近一次失败，或 40 天没成功 |
 | 方伟公众号抓取、方伟星球抓取、晚点LatePost抓取 | 最近一次失败，或 30 小时没成功（装了才看；晚点每天两次，30 小时就是连续两次都没跑成） |
 | 孤独进化体抓取 | 最近一次失败，或 50 小时没成功（装了才看） |
+| 公司财报抓取 | 最近一次失败，或 50 小时没成功（装了才看）。偶尔一次查不到、下不来不算失败：同一份或同一家连着三次没成，或者一家都没查到，才算 |
 | 夜间补齐 | 有步骤失败（外链图片第一次下的地址大半下不来也算），或 50 小时没成功（装了才看） |
 | 自动上线 | 拉代码、重建失败，重启后应用没起来，CI 没过，仓库不在 main 或有没提交的改动，6 小时取不到 main、查不到 CI，新提交被正在跑的任务挡了 3 小时，或者上一轮 2 小时还没跑完（装了才看） |
 | 后台重算 | 应用启动后认重复、重算提及失败 |
@@ -91,7 +93,7 @@ docker compose exec app research-status   # 没问题打「没有要处理的」
 ```bash
 cd ~/research
 BACKUP_DIR=~/research-backups scripts/install-launchd.sh   # 同盘先顶用；云盘目录另定
-# 默认装方伟公众号、方伟星球、孤独进化体、晚点LatePost、Stratechery 的定时抓取；不要：INSTALL_CRAWL=0
+# 默认装方伟公众号、方伟星球、孤独进化体、晚点LatePost、Stratechery、公司财报的定时抓取；不要：INSTALL_CRAWL=0
 # 以前装过的每小时 AIHOT 增量导入（ingest-aihot，已删）会顺手卸掉
 # 不要夜间补齐：INSTALL_NIGHTLY=0；夜间也识别图片里的字（站内 vision，不走 ocr profile）：NIGHTLY_OCR=1
 # 不要自动上线：INSTALL_DEPLOY=0
@@ -111,6 +113,7 @@ BACKUP_DIR=~/research-backups scripts/install-launchd.sh   # 同盘先顶用；�
 | `com.zldong.research.crawl-fangwei-zsxq` | 每天 08:40、20:40 |
 | `com.zldong.research.crawl-gudujinhuati` | 每天 09:20 |
 | `com.zldong.research.crawl-stratechery` | 每天 21:15（香港时间） |
+| `com.zldong.research.crawl-filings` | 每天 22:10（香港时间），第一次装上时先跑一次 |
 | `com.zldong.research.deploy` | 每 10 分钟，装好时先跑一次（见 [deploy.md](deploy.md)「更新」） |
 
 日志在 `~/Library/Logs/research/`。Mac mini 睡着时错过的那一次，醒来后 launchd 会补跑。卸载：

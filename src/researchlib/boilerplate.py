@@ -48,6 +48,8 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from researchlib.sources import OFFICIAL_KINDS
+
 _KEEP = re.compile(r"[0-9A-Za-z一-鿿]+")
 _IMAGE = re.compile(
     r"!\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|<img\b[^>]*\bsrc\s*=\s*[\"']([^\"']+)[\"'][^>]*>", re.I
@@ -147,7 +149,7 @@ TAIL_START = 0.35
 IMAGE_WEIGHT = 400
 TAIL_STRONG = 2  # 尾巴里至少两行模板句或模板图，单独一行话题标签不算
 # 文档库（飞书）是作者自己整理的笔记，没有引流尾巴；重复的截图是父子文档共用的正文插图。只去归档头。
-LIBRARY_KINDS = frozenset({"feishu"})  # 尾巴只能从全文这个位置之后开始
+LIBRARY_KINDS = frozenset({"feishu", "filing"})  # 尾巴只能从全文这个位置之后开始
 
 
 def normalize(text: str) -> str:
@@ -955,6 +957,8 @@ def clean_markdown(
 
 def clean_article(conn, article_id: int, source_id: str, body_md: str) -> str:
     kind = conn.execute("SELECT kind FROM sources WHERE id = %s", (source_id,)).fetchone()
+    if kind is not None and kind["kind"] in OFFICIAL_KINDS:
+        return body_md  # 官方文件一个字也不改
     drop_cta = kind is None or kind["kind"] not in LIBRARY_KINDS
     if not drop_cta:
         return clean_markdown(body_md, EMPTY, image_hashes(conn, article_id), drop_cta=False)
@@ -981,8 +985,8 @@ def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False) -> 
     """按当前规则重算 body_text 和原文段落块。body_md 不动。返回各来源改动篇数。"""
     from researchlib.chunks import COMMIT_EVERY, replace_chunks
 
-    where = "WHERE duplicate_of IS NULL"
-    params: list = []
+    where = "WHERE duplicate_of IS NULL AND source_id NOT IN (SELECT id FROM sources WHERE kind = ANY(%s))"
+    params: list = [sorted(OFFICIAL_KINDS)]
     if source_ids:
         where += " AND source_id = ANY(%s)"
         params.append(source_ids)

@@ -1,0 +1,99 @@
+"""把转好的财报存进库：一份财报是一篇文章。
+
+不走 ``ingest.store`` 那条路：它清洗引流尾巴、改错字、认重复稿、拦变短的正文，都是给作者文章用的，
+会动官方文件的字，也会把同一家公司相邻两期当成重复。这里只做四件事：写文章、挂公司、切段、配向量。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from psycopg.types.json import Jsonb
+
+from researchlib.chunks import replace_chunks
+from researchlib.filings import FORMAT
+from researchlib.filings.article import Part, lead, parse, plain_text
+from researchlib.filings.notices import Notice
+from researchlib.mentions import CompanyMatcher, article_mention_rows, replace_mentions
+from researchlib.textutil import content_hash
+
+
+@dataclass(frozen=True)
+class Converted:
+    """一份转好的财报。"""
+
+    notice: Notice
+    body_md: str
+    pages: int
+    sha256: str  # 原件的
+    version: int  # 转换程序的版本
+
+
+def meta_of(item: Converted, parts: list[Part]) -> dict:
+    notice = item.notice
+    return {
+        "format": FORMAT,
+        "company": notice.company.name,
+        "code": notice.company.code,
+        "market": notice.company.market,
+        "period_end": notice.end.isoformat(),
+        "period": notice.span,
+        "official_title": notice.official_title,
+        "url": notice.url,
+        "pages": item.pages,
+        "sha256": item.sha256,
+        "converter": item.version,
+        "time_known": notice.company.market == "hk",
+        "lead": lead(parts),  # 列表里那一句摘录
+    }
+
+
+def stored_versions(conn, source_id: str) -> dict[str, dict]:
+    """库里已有的：{external_id: raw_meta}。"""
+    rows = conn.execute("SELECT external_id, raw_meta FROM articles WHERE source_id = %s", (source_id,)).fetchall()
+    return {row["external_id"]: row["raw_meta"] or {} for row in rows}
+
+
+def save(conn, source_id: str, item: Converted, matcher: CompanyMatcher) -> str:
+    """写进库，返回 inserted、updated 或 unchanged。同一期再来一份（更正版、转换程序改过）就换掉旧的。不提交。"""
+    notice = item.notice
+    digest = content_hash(notice.title, item.body_md, notice.published_at)
+    parts = parse(item.body_md)
+    meta = meta_of(item, parts)
+    existing = conn.execute(
+        "SELECT id, content_hash, raw_meta FROM articles WHERE source_id = %s AND external_id = %s FOR UPDATE",
+        (source_id, notice.external_id),
+    ).fetchone()
+    if existing is not None and existing["content_hash"] == digest:
+        if (existing["raw_meta"] or {}) != meta:
+            conn.execute("UPDATE articles SET raw_meta = %s WHERE id = %s", (Jsonb(meta), existing["id"]))
+        return "unchanged"
+    values = {
+        "source": source_id,
+        "external": notice.external_id,
+        "hash": digest,
+        "title": notice.title,
+        "at": notice.published_at,
+        "body": item.body_md,
+        "text": plain_text(parts),
+        "meta": Jsonb(meta),
+    }
+    # keep_separate、fingerprint_of：不参加认重复稿。同一家公司相邻两期有大半句子一样。
+    row = conn.execute(
+        """
+        INSERT INTO articles (source_id, external_id, content_hash, title, published_at, body_md, body_text, raw_meta,
+                              keep_separate, fingerprint_of)
+        VALUES (%(source)s, %(external)s, %(hash)s, %(title)s, %(at)s, %(body)s, %(text)s, %(meta)s, true, %(hash)s)
+        ON CONFLICT (source_id, external_id) DO UPDATE SET
+          content_hash = EXCLUDED.content_hash, title = EXCLUDED.title, published_at = EXCLUDED.published_at,
+          body_md = EXCLUDED.body_md, body_text = EXCLUDED.body_text, raw_meta = EXCLUDED.raw_meta,
+          keep_separate = true, fingerprint_of = EXCLUDED.fingerprint_of, updated_at = now()
+        RETURNING id
+        """,
+        values,
+    ).fetchone()
+    article_id = row["id"]
+    article = {"title": notice.title, "body_md": item.body_md, "raw_meta": meta, "duplicate_of": None}
+    replace_mentions(conn, article_id, article_mention_rows(conn, article, matcher))
+    replace_chunks(conn, article_id, notice.title, item.body_md)
+    return "inserted" if existing is None else "updated"

@@ -6,7 +6,8 @@
 - compare：两家各找一遍，再找同时谈到两家的，三份合起来，谁也不会把对方挤掉。
 - change：先列出这位作者写过这家公司的全部文章，再保证每篇至少有一段。只按相关度取，前几十名会漏掉转折和
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
-- debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。
+- debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
+  别的问法照样用它的数。
 - line、here：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
 英文原文有中文译文的，换成译文里的同一段再交给模型：读者点开看到的、旁边摆的原话都是中文。
@@ -44,6 +45,7 @@ from researchlib.retrieval import (
     mechanism_scores,
     retrieve,
 )
+from researchlib.sources import authored_sources
 from researchlib.web.queries import Scope, scope_clause
 
 # 固定的方面加上模型补的几条，一共最多按意思找这么多遍。
@@ -69,7 +71,7 @@ def check(form: dict, scope: Scope, sources) -> None:
     elif scope.article_id is not None and form["id"] != "free":
         raise ValueError("这种问法要看全库的文章，不能只问一篇")
     if form["id"] == "change":
-        names = sorted({source.author for source in sources if source.author})
+        names = sorted({source.author for source in authored_sources(sources) if source.author})
         if form["slots"]["author"] not in names:
             raise ValueError(f"库里没有{form['slots']['author']}的文章。有这几位：{'、'.join(names)}")
 
@@ -179,7 +181,9 @@ def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 
 def _debate(conn, form, scope, sources, purpose, expansions) -> Retrieval:
-    # 话题里点了作者的（「方伟和林文丰怎么看拼多多」）只找这几位的。
+    # 话题里点了作者的（「方伟和林文丰怎么看拼多多」）只找这几位的。公司财报没有立场，不算一方。
+    written = {source.id for source in authored_sources(sources)}
+    scope = replace(scope, source_ids=[source_id for source_id in scope.source_ids if source_id in written])
     text, wanted = search_text(form), _with_aspects(form, expansions)
     return _recent_too(
         lambda within: _search(

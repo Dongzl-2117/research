@@ -1318,7 +1318,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     llm_batch.check_arguments(args)
     from researchlib.db import prepare
-    from researchlib.sources import enabled_sources, load_sources
+    from researchlib.sources import authored_sources, load_sources
 
     settings = Settings.from_env()
     try:
@@ -1326,7 +1326,7 @@ def main(argv: list[str] | None = None) -> int:
     except LLMUnavailable as exc:
         print(exc, file=sys.stderr)
         return 2
-    sources = enabled_sources(load_sources(settings.sources_path))
+    sources = authored_sources(load_sources(settings.sources_path))
     authors = {source.id: source.author for source in sources}
     if args.source:
         unknown = [item for item in args.source if item not in authors]

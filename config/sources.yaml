@@ -102,3 +102,12 @@ sources:
     timeline: true
     min_chars: 100
     description: 雪球「黑黑无常」原创帖与长文；不要转发/评论回复。只要一两百字以上的帖子：正文（不含 YAML 头和评论）不足 100 字标 hidden=short_post。
+
+  - id: company-filings
+    name: 公司财报
+    author: 公司财报
+    kind: filing
+    enabled: true
+    # 不进首页按天：财报是资料，不是作者发的文章。公司页、检索、问库都有。
+    timeline: false
+    description: 港交所披露易的业绩公告、巨潮资讯网的年报半年报季报，从 PDF 转成文字，只留经营和财务部分。收哪些公司写在 config/filings.yaml，每天查一次（research-crawl-filings），不调模型。见 docs/filings.md。

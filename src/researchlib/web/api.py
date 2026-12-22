@@ -133,7 +133,13 @@ def _items(conn, rows, by_id, request, *, snippets: dict | None = None) -> list[
     for row in rows:
         chunk = (snippets or {}).get(row["id"])
         # 没有检索词时给正文开头一段，和卡片一样跳过归档头和标题那句（星球帖的标题多半就是第一句）。
-        text = chunk["body"] if chunk else opening_excerpt(row.get("body_text") or "", title=titles[row["id"]])
+        # 财报给入库时挑好的那一句。
+        if chunk:
+            text = chunk["body"]
+        elif row.get("lead") is not None:
+            text = row["lead"]
+        else:
+            text = opening_excerpt(row.get("body_text") or "", title=titles[row["id"]])
         found.append(
             _summary_item(
                 row,

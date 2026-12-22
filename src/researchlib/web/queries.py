@@ -72,7 +72,8 @@ a.raw_meta->>'create_time' AS clock_hint,
 a.raw_meta->>'date_source' AS date_source,
 a.raw_meta->>'time_known' AS time_known,
 a.raw_meta->>'poster_name' AS poster_name,
-a.raw_meta->>'poster_role' AS poster_role
+a.raw_meta->>'poster_role' AS poster_role,
+a.raw_meta->>'lead' AS lead
 """
 
 
@@ -1046,6 +1047,23 @@ def company_source_stats(conn, company_id: int, source_ids: list[str]):
         GROUP BY a.source_id
         """,
         (company_id, source_ids),
+    ).fetchall()
+
+
+def company_filings(conn, company_id: int, source_ids: list[str], limit: int):
+    """这家公司自己的财报，新的在前。total 是一共几份。"""
+    if not source_ids:
+        return []
+    return conn.execute(
+        f"""
+        SELECT a.id, a.title, count(*) OVER ()::int AS total
+        FROM article_mentions m
+        JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
+        WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth <> 'passing'
+        ORDER BY a.published_at DESC, a.id DESC
+        LIMIT %s
+        """,
+        (company_id, source_ids, limit),
     ).fetchall()
 
 

@@ -356,3 +356,119 @@ def test_label_counts():
     assert sentence_label("- **【推断】**这说明……") == "推断"
     assert sentence_label("1. 【观点：方伟】……") == "观点"
     assert sentence_label("推断：没有括号的不算标签") == ""
+
+
+# ---- 财报：表上按千元、百万元列数，答案里写成亿元 ----------------------------------------------
+
+FILINGS = [
+    {
+        "n": 1,
+        "title": "示例食品2026年中期业绩公告",
+        "heading": "合并利润表",
+        "text": (
+            "〔第 12 页〕\n（截至6月30日止六个月，人民币千元）\n收入：2026年 2,830,123；2025年 2,512,004\n"
+            "经营亏损：2026年 (112,340)；2025年 (98,765)\n存货周转天数（天）：2026年 201；2025年 83"
+        ),
+        "author": "公司财报",
+        "date": "2026-08-20",
+    },
+    {
+        "n": 2,
+        "title": "示例科技2026年第三季度报告",
+        "heading": "主要财务数据",
+        "text": (
+            "〔第 2 页〕\n（人民币元）\n营业收入：本报告期 129,131,041,234.56；本报告期比上年同期增减变动幅度(%) 5.47\n"
+            "基本每股收益（元/股）：本报告期 1.23\n分部收入为人民币43,507百万元。"
+        ),
+        "author": "公司财报",
+        "date": "2026-10-28",
+    },
+    {"n": 3, "title": "一篇文章", "heading": "", "text": "他说收入 2,830,123 左右，比去年好。", "author": "方伟",
+     "date": "2026-08-20"},
+]
+
+
+def _problems(sentence: str) -> list[str]:
+    return [problem for flag in check_answer(sentence, FILINGS, AUTHORS) for problem in flag["problems"]]
+
+
+def test_filing_numbers_are_converted_by_the_unit_in_the_table_name():
+    for sentence in (
+        "【事实】2026年上半年收入 28.3 亿元，上年同期 25.1 亿元[1]。",
+        "【事实】收入 28.30 亿元[1]。",
+        "【事实】收入 2,830,123 千元[1]。",
+        "【事实】经营亏损 1.12 亿元[1]。",
+        "【事实】存货周转天数从 83 天升到 201 天[1]。",
+        "【事实】第三季度营业收入 1,291.3 亿元，同比增长 5.5%[2]。",
+        "【事实】基本每股收益 1.23 元[2]。",
+        "【事实】分部收入 435.07 亿元，也就是约 435 亿元[2]。",
+    ):
+        assert _problems(sentence) == [], sentence
+
+
+CURRENCIES = [
+    {
+        "n": 1, "title": "示例零售2026年第三季度业绩公告", "heading": "简明合并经营状况表", "author": "公司财报",
+        "date": "2026-11-12",
+        "text": (
+            "〔第 20 页〕\n（以百万计，每股数据除外）\n"
+            "净收入合计：2026年9月30日 人民币 309,593；2026年9月30日 美元 46,177\n"
+            "每股基本净利润：2026年9月30日 人民币 1.52；2026年9月30日 美元 0.23\n"
+            "长期美元应付票据的非流动部分：2026年9月30日 人民币 14,120\n"
+            "2025年 人民币 299,059；2026年 人民币 309,593"
+        ),
+    },
+    {
+        "n": 2, "title": "示例汽车2026年第三季度业绩公告", "heading": "财务摘要", "author": "公司财报",
+        "date": "2026-11-18",
+        "text": "〔第 3 页〕\n（人民币十亿元）\n总收入：2026年 24.28；2025年 20.38；按年比 19.1%",
+    },
+]
+
+
+def _currency_problems(sentence: str) -> list[str]:
+    return [problem for flag in check_answer(sentence, CURRENCIES, AUTHORS) for problem in flag["problems"]]
+
+
+def test_columns_in_two_currencies_share_the_scale_of_the_table():
+    """千元、百万元写在表名里，币种写在列名里。行名里的「美元应付票据」不是单位。"""
+    for sentence in (
+        "【事实】第三季度净收入 3,095.9 亿元，约 461.8 亿美元[1]。",
+        "【事实】每股基本净利润 1.52 元，约 0.23 美元[1]。",
+        "【事实】长期美元票据 141.2 亿元[1]。",
+        "【事实】收入从 2,990.6 亿元增加到 3,095.9 亿元[1]。",
+        "【事实】第三季度总收入 242.8 亿元，同比增长 19.1%[2]。",
+    ):
+        assert _currency_problems(sentence) == [], sentence
+    for sentence, number in (
+        ("【事实】第三季度净收入 309.6 亿元[1]。", "309.6亿元"),
+        ("【事实】第三季度净收入 3,095.9 亿美元[1]。", "3095.9亿美元"),
+        ("【事实】长期美元票据 141.2 亿美元[1]。", "141.2亿美元"),
+        ("【事实】第三季度总收入 24.28 亿元[2]。", "24.28亿元"),
+    ):
+        assert any(number in problem for problem in _currency_problems(sentence)), sentence
+
+
+def test_a_wrong_scale_or_digit_from_a_filing_is_still_flagged():
+    for sentence, number in (
+        ("【事实】收入 28.9 亿元[1]。", "28.9亿元"),
+        ("【事实】收入 283 亿元[1]。", "283亿元"),
+        ("【事实】收入 28.3 亿美元[1]。", "28.3亿美元"),
+        ("【事实】分部收入 453 亿元[2]。", "453亿元"),
+        # 作者文章里的数没有表名，不按财报的单位换。
+        ("【事实】收入 28.3 亿元[3]。", "28.3亿元"),
+    ):
+        assert any(number in problem for problem in _problems(sentence)), sentence
+
+
+def test_amounts_written_in_thousands_and_millions_are_read():
+    from researchlib.financial_evidence import numbers
+
+    def values(text: str) -> list[tuple]:
+        return [(int(number.value), number.unit) for number in numbers(text)]
+
+    assert values("收入人民币43,507百万元") == [(43_507_000_000, "元")]
+    assert values("成本 2,830千元") == [(2_830_000, "元")]
+    assert values("回购 12百万股")[0][0] == 12_000_000
+    # 后面跟的不是钱、股、人：不是数位。
+    assert values("装机 50千瓦时")[0][0] == 50 and values("一亿像素、12百万像素")[-1][0] == 12
