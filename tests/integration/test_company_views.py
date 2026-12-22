@@ -481,3 +481,6 @@ def test_reading_list_counts_only_passages_about_the_company(conn, settings):
     conn.commit()
     rows = queries.company_reading(conn, company["id"], list(sources))
     assert [(row["title"], row["mechanism_chunks"]) for row in rows] == [("专门讲腾讯", 3), ("行业汇编", 1)]
+    # 每个来源先只取前几篇再截总数：一个来源的长文多，也挤不掉别的来源。
+    rows = queries.company_reading(conn, company["id"], list(sources), per_source=1)
+    assert [row["title"] for row in rows] == ["专门讲腾讯"]
