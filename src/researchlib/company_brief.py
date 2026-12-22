@@ -503,11 +503,18 @@ def judgments(
     if thesis is not None:
         wanted = set(thesis.get("articles") or [])
         scoped = [item for item in items if item["article_id"] in wanted]
-    mechanism_total = sum(1 for item in scoped if item.get("mechanism_score") == 2)
-    if mechanism:
-        scoped = [item for item in scoped if item.get("mechanism_score") == 2]
     known = {key for key, _label in STANCE_FILTERS}
     stance = stance if stance in known else ""
+    # 「只看讲机制的」上的数字也按当前的作者、态度算，点进去看到的条数和它一样。
+    mechanism_total = sum(
+        1
+        for item in scoped
+        if item.get("mechanism_score") == 2
+        and (not author or item.get("author") == author)
+        and (not stance or item.get("stance") == stance)
+    )
+    if mechanism:
+        scoped = [item for item in scoped if item.get("mechanism_score") == 2]
     by_stance = [item for item in scoped if not stance or item.get("stance") == stance]
     by_author = [item for item in scoped if not author or item.get("author") == author]
     chosen = [item for item in by_author if not stance or item.get("stance") == stance]

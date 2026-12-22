@@ -38,12 +38,14 @@ from psycopg.types.json import Jsonb
 
 from researchlib import llm_batch
 from researchlib.author_voice import hide_from_site, raw_meta_of, site_visible_sql
+from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.claims import looks_like_list, plain_cite, quote_ok, source_quote
 from researchlib.config import Settings
 from researchlib.excerpt import VIEW_WINDOW, old_reader_dropped, original_chunks, view_windows
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
 from researchlib.mechanism import PROMPT_VERSION as MECHANISM_VERSION
+from researchlib.mechanism import chunk_hash_sql
 from researchlib.ocr import SHORT_BODY_CHARS, append_ocr, article_ocr, ocr_speaker_note
 from researchlib.textutil import drop_nul
 from researchlib.visibility import is_hidden, visible_sql
@@ -795,24 +797,52 @@ def _mark_stance_changes(items: list[dict]) -> None:
         last[author] = previous | floating
 
 
+# 判断原句那一段的机制分（chunk_mechanism 0、1、2），给公司页「讲机制的」用。只认正文没改过、按现在的提示词打的分。
+# 那段自己打过分就用它的。英文文章有中文译文时原文块不打分（mechanism._SCORED_CHUNK），按位置换到译文块上：
+# 原文第 i 块（共 ne 块）对上译文里同一比例位置的那一两块（共 nz 块），取其中最高分。
+# 两边都按字数切块，同样的内容中文字数少，一块译文装的比一块原文多，所以一个原文块多半落在一块译文里，跨界时是两块。
+# 套话（Stratechery 的 housekeeping）原文切块时去掉、译文里还在，位置会差一点；只看这一两块，宁可漏标、不多标。
+# 以前没对上就取全篇最高分：长文总有一段讲机制，英文作者的判断几乎条条都标成了「讲机制的」。
+# 按块号查主键，一条判断几次索引查找。合成的 1,000 篇、1,300 条判断上量过约 25 毫秒，和改前取全篇最高分的写法
+# （约 28 毫秒）差不多；正式库上没量。
+_MECHANISM_JOINS = f"""
+        LEFT JOIN LATERAL (
+            SELECT cm.score FROM chunk_mechanism cm
+            WHERE cm.article_id = c.article_id AND cm.ord = c.ord AND cm.prompt_version = %s
+              AND cm.chunk_hash = {chunk_hash_sql("c")}
+        ) own ON true
+        LEFT JOIN LATERAL (
+            SELECT max(cm.score) AS score
+            FROM (
+                SELECT (SELECT max(t.ord) + 1 FROM article_chunks t
+                        WHERE t.article_id = c.article_id AND t.ord < {TRANSLATION_ORD_BASE}) AS ne,
+                       (SELECT max(t.ord) - {TRANSLATION_ORD_BASE} + 1 FROM article_chunks t
+                        WHERE t.article_id = c.article_id
+                          AND t.ord >= {TRANSLATION_ORD_BASE} AND t.ord < {OCR_ORD_BASE}) AS nz
+            ) n
+            JOIN chunk_mechanism cm ON cm.article_id = c.article_id AND cm.prompt_version = %s
+             AND cm.ord BETWEEN {TRANSLATION_ORD_BASE} + c.ord * n.nz / n.ne
+                            AND {TRANSLATION_ORD_BASE} + ((c.ord + 1) * n.nz + n.ne - 1) / n.ne - 1
+            JOIN article_chunks z ON z.article_id = cm.article_id AND z.ord = cm.ord AND z.lang = 'zh'
+             AND cm.chunk_hash = {chunk_hash_sql("z")}
+            WHERE c.lang = '' AND own.score IS NULL AND {current_chunk_sql("z", "a")}
+        ) tr ON true"""
+
+
 def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> list[dict]:
     """这家公司全部下了判断的观点，按时间从旧到新标出态度变化，再按新到旧返回。"""
     rows = conn.execute(
         f"""
         SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.risks, v.falsifiers, v.metrics,
                v.quote, v.angles, v.chunk_ord, c.anchor AS chunk_anchor, c.body AS chunk_body,
-               coalesce(
-                 (SELECT cm.score FROM chunk_mechanism cm
-                  WHERE cm.article_id = v.article_id AND cm.ord = v.chunk_ord AND cm.prompt_version = %s),
-                 (SELECT max(cm.score) FROM chunk_mechanism cm
-                  WHERE cm.article_id = v.article_id AND cm.prompt_version = %s)
-               ) AS mechanism_score,
+               coalesce(own.score, tr.score) AS mechanism_score,
                a.title, a.published_at, a.source_id, a.raw_meta->>'create_time' AS clock_hint,
                a.raw_meta->>'date_source' AS date_source, a.raw_meta->>'time_known' AS time_known,
                left(a.body_text, 2000) AS body_text
         FROM company_views v
         JOIN articles a ON a.id = v.article_id
         LEFT JOIN article_chunks c ON c.article_id = v.article_id AND c.ord = v.chunk_ord AND c.lang IN ('', 'ocr')
+        {_MECHANISM_JOINS}
         WHERE v.company_id = %s AND {REAL_VIEW_SQL} AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL
           AND {_SHOWN}
         """,
@@ -860,9 +890,9 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
                 "chunk": row["verified_chunk"],
                 "anchor": (row["chunk_anchor"] or "") if row["verified_chunk"] is not None else "",
                 "risky": bool(risks or falsifiers or stance in ("negative", "mixed")),
-                # 原句那一段讲没讲生意本身（chunk_mechanism 0、1、2）。那段没打分的（英文原文、有译文的不打）
-                # 用同篇最高分顶上；整篇都没打分是 None。
-                "mechanism_score": row.get("mechanism_score"),
+                # 原句那一段讲没讲生意本身（chunk_mechanism 0、1、2），见 _MECHANISM_JOINS。不知道是 None；
+                # 原句和连着的那一块对不上（旧指针错位，上面也撤了链接）时，那块的分说的不是这句，也算不知道。
+                "mechanism_score": row.get("mechanism_score") if row["verified_chunk"] is not None else None,
             }
         )
     _mark_stance_changes(items)
