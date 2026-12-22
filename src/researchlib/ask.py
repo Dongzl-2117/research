@@ -167,7 +167,7 @@ RUNNING_LIMIT = _env_count("ASK_RUNNING_LIMIT", 4)
 # 文章页上选中一句来问的，一次不到一美分，读一篇可能问好几句，次数另算。
 NOTE_DAILY_LIMIT = _env_count("ASK_NOTE_DAILY_LIMIT", 100)
 # 维护时试写的（unlisted），另算次数，不占读者的。12-22 夜里调写法试了二十几次，读者那天只剩七八次。
-TRIAL_DAILY_LIMIT = _env_count("ASK_TRIAL_DAILY_LIMIT", 30)
+TRIAL_DAILY_LIMIT = _env_count("ASK_TRIAL_DAILY_LIMIT", 40)
 # JSON 接口 wait=true 最多等这么久（秒）。Cloudflare 回源超过 100 秒就断开（524），调用方连回答编号都拿不到。
 WAIT_SECONDS = 80
 
