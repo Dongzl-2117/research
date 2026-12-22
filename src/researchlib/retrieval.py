@@ -23,6 +23,7 @@ import math
 import re
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
@@ -1182,6 +1183,7 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
 def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
     aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
+    drop: Callable[[dict], bool] | None = None,
 ) -> tuple[list[dict], dict[tuple[int, int], float]]:
     """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
 
@@ -1223,10 +1225,10 @@ def semantic_candidates(
     # 正文几乎没字的块（只有链接、图片文件名），向量就是文章标题和章节标题的向量：标题和问题沾边，它就排在最前，
     # 还会把满分线抬高、把别的块都压下去，卡片和交给模型的原文却只有一串文件名。
     # 这样的块不算语义分（当没算过），关键词照常算。
-    known = {**have, **fetched}
-    sims = {key: sim for key, sim in sims.items() if key in known and not thin_text(known[key])}
-    aspect_sims = [{key: sim for key, sim in found.items() if key in known and not thin_text(known[key])}
-                   for found in aspect_sims]
+    known = {key: row for key, row in {**have, **fetched}.items() if not thin_text(row)
+             and not (drop is not None and drop(row))}
+    sims = {key: sim for key, sim in sims.items() if key in known}
+    aspect_sims = [{key: sim for key, sim in found.items() if key in known} for found in aspect_sims]
     scores = semantic_scores(sims)
     for found in aspect_sims:
         for key, value in semantic_scores(found).items():
@@ -2133,11 +2135,13 @@ def retrieve(
     aspect_limit: int = MAX_ASPECTS,
     by_author: bool = False,
     narrow: bool = True,
+    drop: Callable[[dict], bool] | None = None,
 ) -> Retrieval:
     """sources 是已启用来源，用来从问题里认作者。scope 是页面或接口给的显式范围。
 
-    后面四个给问库的几种问法用（ask_gather）：budget 自己定份量；aspect_limit 多找几个方面；by_author 按作者
-    轮流取；narrow=False 时句子里写到作者名字也不只找这位作者的（读者拿来挑毛病的那句话里常有）。
+    后面五个给问库的几种问法用（ask_gather）：budget 自己定份量；aspect_limit 多找几个方面；by_author 按作者
+    轮流取；narrow=False 时句子里写到作者名字也不只找这位作者的（读者拿来挑毛病的那句话里常有）；
+    drop 说不要的段落不进候选（拿一句原文去别处找时，这句自己和它的转载分数最高，会把别的都压到门槛以下）。
     """
     budget = budget or BUDGETS.get(purpose, BUDGETS["llm"])
     if limit:
@@ -2187,11 +2191,13 @@ def retrieve(
             _count(row.get('title') or '', (row.get('title') or '').lower(), form)
             for term in query.terms if term.kind in {'word', 'phrase'} for form in term.forms if form
         )]
+    if drop is not None:
+        rows = [row for row in rows if not drop(row)]
     semantic: dict[tuple[int, int], float] = {}
     if semantic_ok and not query.overview:
         rows, semantic = semantic_candidates(
             conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
-            aspect_limit=aspect_limit,
+            aspect_limit=aspect_limit, drop=drop,
         )
     scored = score_rows(conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic)
     picked = select(scored, query, budget, sources_by_id)

@@ -110,11 +110,10 @@ def _one_line(text: str) -> str:
 
 
 def _exact(text: str, start: int, end: int) -> str:
-    """原文里这一截，补上紧跟着的句末标点和收尾的引号、括号。"""
-    while end < len(text) and text[end] in _CLOSERS:
+    """原文里这一截，补上紧跟着的百分号、句末标点和收尾的引号、括号，开头补上货币符号和引号、括号。"""
+    while end < len(text) and text[end] in "%％‰℃°" + _CLOSERS:
         end += 1
-    # 开头的引号、括号跟着原话一起取，免得只剩半边。
-    while start > 0 and text[start - 1] in "“‘「『（(《" and text[start - 1] != "\n":
+    while start > 0 and text[start - 1] in "$￥¥€£“‘「『（(《":
         start -= 1
     return _one_line(text[start:end])
 
@@ -398,7 +397,7 @@ _HEADING = re.compile(r"^\s*(#{1,6})\s*(.+?)\s*#*\s*$")
 _ASK_HEADING = re.compile(r"[？?：:]|^(?:为什么|为何|怎么|如何|凭什么|谁|哪)")
 NEXT_HEADING = "接着问"
 FIXED_HEADING = "改过的说法"
-_DATE_IN_TEXT = re.compile(r"(?<!\d)(20\d{2})\s*(?:-|年)\s*(\d{1,2})\s*(?:-|月)\s*(\d{1,2})(?!\d)")
+_DATE_IN_TEXT = re.compile(r"(?<!\d)(20\d{2})\s*(?:-|年)\s*(\d{1,2})\s*(?:-|月)\s*(\d{1,2})(?!\d)(?:\s*日)?")
 _BLANK = "\x01"
 _SENTENCE_END = re.compile(rf"[。！？!?]+[”’」』）)]*{_BLANK}*")
 
@@ -565,7 +564,7 @@ def _check_sentence(
         for match in _DATE_IN_TEXT.finditer(text):
             iso = f"{match[1]}-{int(match[2]):02d}-{int(match[3]):02d}"
             if iso not in dates and match.group() not in raw and iso not in raw:
-                problems.append(f"日期 {match.group()} 和标的出处对不上")
+                problems.append(f"日期 {match.group()}和标的出处对不上")
     return sentence, problems
 
 

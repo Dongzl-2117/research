@@ -1,0 +1,167 @@
+"""几种问法的回答：原话换成库里的原字，数字、作者、日期、式子逐句核对，核不过的改一遍（ask_quotes）。"""
+
+import pytest
+
+from researchlib import ask_quotes as quotes
+
+PASSAGES = [
+    {
+        "n": 1, "author": "方伟", "date": "2025-03-02", "title": "仓储店的账",
+        "text": "开市客的毛利率只有 11%，\n运营费用率 9%。会员费一年收 46 亿美元，几乎全是利润。",
+        "before": "山姆在中国开了 50 家店。", "after": "",
+    },
+    {
+        "n": 2, "author": "段永平", "date": "2024-08-27", "title": "回复",
+        "text": "我还没搞懂为什么他们可以这么便宜，看懂了再说。“便宜”两个字背后是效率。",
+    },
+    {"n": 3, "author": "方伟", "date": "2025-05-01", "title": "续费", "text": "北美续费率 92.7%，会员 8140 万。"},
+]
+AUTHORS = {"方伟", "段永平"}
+
+
+def _review(text, given=""):
+    return quotes.review(text, PASSAGES, AUTHORS, given=given)
+
+
+def _problems(text, given=""):
+    return [problem for issue in _review(text, given)[1] for problem in issue["problems"]]
+
+
+@pytest.mark.parametrize(("written", "clean"), [
+    ("甲[12：「原话在这里」]。", "甲[12「原话在这里」]。"),
+    ("甲[12 “原话在这里”]。", "甲[12「原话在这里」]。"),
+    ("甲【12】，乙[3、5]。", "甲[12]，乙[3][5]。"),
+    ("甲[1, 2,3]。", "甲[1][2][3]。"),
+    ("甲[12「他说「好」」]。", "甲[12「他说「好」」]。"),
+])
+def test_near_misses_of_the_marks_are_read_as_marks(written, clean):
+    assert quotes.normalize(written) == clean
+
+
+def test_marks_can_be_stripped_or_reduced_to_plain_numbers():
+    text = "费用率 9%[1「运营费用率 9%」]，一年 650 美元[算：65/0.1=650][3]。"
+    assert quotes.plain(text) == "费用率 9%，一年 650 美元。"
+    assert quotes.numbered(text) == "费用率 9%[1]，一年 650 美元[3]。"
+    assert quotes.cited(text) == [1, 3]
+
+
+@pytest.mark.parametrize("tail", ["[", "[1", "[12「写到一半", "[算：65/0", "[算"])
+def test_a_half_written_mark_at_the_end_is_held_back(tail):
+    assert quotes.finished_part("费用率 9%[1]。毛利率" + tail) == "费用率 9%[1]。毛利率"
+    assert quotes.finished_part("写完了[1]。") == "写完了[1]。"
+
+
+def test_quotes_are_replaced_by_the_exact_words_in_the_library():
+    # 少了空格和标点、换行处粘在一起：按字找到，换成库里的原样，补上收尾的句号。
+    text, counts = quotes.settle("账很薄[1「开市客的毛利率只有11%运营费用率9%」]。", PASSAGES)
+    assert text == "账很薄[1「开市客的毛利率只有 11%，运营费用率 9%。」]。" and counts["kept"] == 1
+    # 上文、下文里的也算这一条的。
+    assert quotes.settle("[1「山姆在中国开了50家店」]", PASSAGES)[0] == "[1「山姆在中国开了 50 家店。」]"
+    # 编号写错、原话在别的资料里：改编号。
+    text, counts = quotes.settle("他没买[3「我还没搞懂为什么他们可以这么便宜」]。", PASSAGES)
+    assert text == "他没买[2「我还没搞懂为什么他们可以这么便宜」]。" and counts["moved"] == 1
+    # 差一两个字：换成最像的那一句。
+    text, counts = quotes.settle("他没买[2「我还没有搞懂为什么他们可以这么的便宜，看懂了再说」]。", PASSAGES)
+    assert text == "他没买[2「我还没搞懂为什么他们可以这么便宜，看懂了再说。」]。" and counts["close"] == 1
+
+
+def test_invented_quotes_fall_back_to_a_plain_citation():
+    draft = "便宜[2「低价是一种信仰，也是一种能力」]。没有的[9]。编的[9「没有这一条资料」]。"
+    text, counts = quotes.settle(draft, PASSAGES)
+    assert text == "便宜[2]。没有的。编的。"
+    assert counts == {"kept": 0, "moved": 0, "close": 0, "dropped": 2, "unknown": 1}
+
+
+def test_skipped_words_stay_marked_and_long_quotes_stop_at_a_sentence():
+    assert quotes.find_say("毛利率只有11%……几乎全是利润", PASSAGES[0]["text"]) == "毛利率只有 11%……几乎全是利润。"
+    assert quotes.find_say("几乎全是利润……毛利率只有11%", PASSAGES[0]["text"]) is None
+    long = [{"n": 1, "text": "这一句话一共有二十来个字用来凑长度的。" * 20}]
+    say = quotes.marks(quotes.settle(f"长[1「{long[0]['text']}」]", long)[0])[0]["say"]
+    assert len(say) <= quotes.SAY_MAX and say.endswith("。")
+
+
+def test_labels_bold_dashes_and_empty_openers_are_cleaned_but_quotes_are_left_alone():
+    text = "【事实】毛利率 **11%**——比同行低[1「毛利率——只有 11%」]。值得注意的是，费用率 9%[1]。"
+    assert quotes.tidy(text) == "毛利率 11%，比同行低[1「毛利率——只有 11%」]。费用率 9%[1]。"
+    kept = "站不住：它**永远**——不会涨价｜2024 年涨过\n|---|:-:|\n---"
+    assert quotes.tidy(kept) == kept
+
+
+@pytest.mark.parametrize("text", [
+    "65/0.1=650", "2544亿/3800=6700万", "2544亿/3800=6600多万", "1.1^10*25/50=1.3", "48/74=65%",
+    "18-5-7-2-1=3", "(300-65)×8140万=191亿", "10/3≈3",
+])
+def test_right_sums_pass(text):
+    assert quotes.sum_problem(text) == ""
+
+
+@pytest.mark.parametrize(("text", "said"), [
+    ("65/0.1=640", "算错了，左边等于 650"),
+    ("10/3=3", "算错了"),
+    ("65/0.1", "看不懂"),
+    ("1/0=3", "看不懂"),
+    ("9^9^9=1", "看不懂"),
+    ("__import__('os')=1", "看不懂"),
+])
+def test_wrong_or_unreadable_sums_are_named(text, said):
+    assert said in quotes.sum_problem(text)
+
+
+def test_numbers_must_be_in_the_cited_passage():
+    assert _problems("毛利率 11%[1]，会员 8140 万[3]。") == []
+    assert _problems("毛利率 13%[1]。") == ["数字 13% 在标的出处里找不到"]
+    # 题目里给的数、前面核过的数、式子算出来的数不用再标。
+    assert _problems("他说的 100 倍站不住[2]。", given="它能涨 100 倍") == []
+    assert _problems("续费率 92.7%[3]。到了 92.7% 就很难再高。") == []
+    assert _problems("一年要花 650 美元[算：65/0.1=650]。") == []
+
+
+def test_a_forgotten_citation_is_filled_in_from_the_passage_that_has_it():
+    text, issues = _review("北美会员续费率到了 92.7%，运营费用率 9%[1]。")
+    assert text == "北美会员续费率到了 92.7%[3]，运营费用率 9%[1]。" and issues == []
+
+
+def test_authors_dates_style_and_headings():
+    assert _problems("段永平说会员费几乎全是利润[1]。") == ["标的出处不是段永平写的"]
+    assert _problems("2025 年 3 月 5 日他算过这笔账[1]。") == ["日期 2025 年 3 月 5 日和标的出处对不上"]
+    assert _problems("2025 年 3 月 2 日他算过这笔账[1]。") == []
+    assert any("先否定再肯定" in item for item in _problems("它卖的不是货，而是会员资格[1]。"))
+    assert any("自问自答" in item for item in _problems("为什么它能这么便宜？"))
+    assert any("这意味着" in item for item in _problems("这意味着利润全靠会员费[1]。"))
+    for heading in ("## 为什么便宜", "## 会员费：利润的来源", "## 它贵吗？"):
+        assert any("小标题" in item for item in _problems(heading)), heading
+    assert _problems("## 会员费和利润\n### 方伟") == []
+
+
+def test_suggested_questions_verdicts_and_the_rewritten_claim_are_not_checked():
+    text = "站不住：它不是超市而是印钞机｜费用没算\n\n## 改过的说法\n它一年赚 99 亿。\n\n## 接着问\n- 它贵在哪里？"
+    assert _review(text) == (text, [])
+
+
+def test_repair_replaces_only_the_flagged_sentences():
+    table = "| | 甲 | 乙 |\n|---|---|---|\n| 会员 | 9999 万[3] | 5000 万 |"
+    text = f"毛利率 11%[1]。费用率 13%[1]。\n\n{table}\n\n段永平早就买了[1]。"
+    checked, issues = _review(text)
+    assert checked == text and len(issues) == 3
+    messages = quotes.repair_messages("讲懂开市客这门生意", checked, issues, PASSAGES)
+    assert "数字 13% 在标的出处里找不到" in messages[1]["content"] and "运营费用率 9%" in messages[1]["content"]
+    reply = '好的：{"1": "费用率 9%[1]。", "2": "会员 8140 万", "3": "", "9": "多出来的"}'
+    fixes = quotes.parse_fixes(reply, len(issues))
+    assert set(fixes) == {1, 2, 3}
+    fixed, changed = quotes.apply_fixes(checked, issues, fixes)
+    # 表格那一行改完少了竖线，不用；整句没根据的删掉。
+    assert changed == 2 and "费用率 9%[1]。" in fixed and table in fixed and "早就买了" not in fixed
+
+
+@pytest.mark.parametrize("reply", ["", "没有 JSON", '{"1": ', '["1"]', '{"1": 3}'])
+def test_unusable_repairs_change_nothing(reply):
+    assert quotes.parse_fixes(reply, 3) == {}
+    issues = [{"line": 0, "start": 0, "end": 3, "sentence": "原样。", "refs": [], "problems": ["x"]}]
+    assert quotes.apply_fixes("原样。", issues, {}) == ("原样。", 0)
+
+
+def test_long_runs_of_punctuation_do_not_hang_the_checks():
+    text = "……" * 3000 + "。" * 3000 + "[" * 500 + "「" * 500
+    quotes.settle(text, PASSAGES)
+    quotes.tidy(text)
+    _review(text)

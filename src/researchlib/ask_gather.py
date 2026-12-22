@@ -68,16 +68,22 @@ def check(form: dict, scope: Scope, sources) -> None:
             raise ValueError(f"库里没有{form['slots']['author']}的文章。有这几位：{'、'.join(names)}")
 
 
+# 公司名后面跟着找的几个词。
+BUSINESS = "商业模式 怎么赚钱"
+DIFFERENCE = "对比 差别"
+OPINION = "看法 估值"
+
+
 def search_text(form: dict) -> str:
     """主要拿这句去找，模型也按它补同义词。"""
     slots = form["slots"]
-    return {
-        "explain": lambda: f"{slots['company']} 商业模式 怎么赚钱",
-        "compare": lambda: f"{slots['a']} 和 {slots['b']} 对比 差别",
-        "change": lambda: f"{slots['company']} 看法 估值",
-        "debate": lambda: slots["topic"],
-        "critique": lambda: slots["claim"],
-    }.get(form["id"], lambda: slots["line"])()
+    if form["id"] == "explain":
+        return f"{slots['company']} {BUSINESS}"
+    if form["id"] == "compare":
+        return f"{slots['a']} 和 {slots['b']} {BUSINESS} {DIFFERENCE}"
+    if form["id"] == "change":
+        return f"{slots['company']} {OPINION}"
+    return next(iter(slots.values()))
 
 
 def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions: dict | None = None) -> Retrieval:
@@ -107,6 +113,12 @@ def _search(conn, text, scope, sources, purpose, expansions, budget: Budget, **o
     return found
 
 
+def _about_company(conn, name, words, scope, sources, purpose, expansions, budget: Budget) -> Retrieval:
+    """谈这家公司这几件事的段落。库里写到它、却一个词都对不上的，只按公司找。"""
+    found = _search(conn, f"{name} {words}", scope, sources, purpose, expansions, budget)
+    return found if found.passages else _search(conn, name, scope, sources, purpose, expansions, budget)
+
+
 def _with_aspects(form: dict, expansions: dict, name: str = "") -> dict:
     """固定的方面排在前面，模型补的跟在后面。"""
     return {**expansions, ASPECTS_KEY: [*ask_forms.aspects(form, name), *(expansions.get(ASPECTS_KEY) or [])]}
@@ -121,23 +133,23 @@ def _known(conn, name: str) -> str:
     return f"「{name}」"
 
 
-def _named(conn, form: dict, *slots: str) -> dict:
-    return {**form, "slots": {**form["slots"], **{slot: _known(conn, form["slots"][slot]) for slot in slots}}}
-
-
 def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
-    text = search_text(_named(conn, form, "company"))
-    return _search(conn, text, scope, sources, purpose, _with_aspects(form, expansions), _budget(purpose))
+    return _about_company(
+        conn, _known(conn, form["slots"]["company"]), BUSINESS, scope, sources, purpose,
+        _with_aspects(form, expansions), _budget(purpose),
+    )
 
 
 def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
-    known = _named(conn, form, "a", "b")
-    found = [_search(conn, search_text(known), scope, sources, purpose, expansions, _budget(purpose, 0.25))]
-    for slot in ("a", "b"):
-        name = known["slots"][slot]
-        found.append(_search(
-            conn, f"{name} 商业模式 怎么赚钱", scope, sources, purpose,
-            _with_aspects(form, expansions, form["slots"][slot]), _budget(purpose, 0.375),
+    names = [form["slots"]["a"], form["slots"]["b"]]
+    known = [_known(conn, name) for name in names]
+    found = [_search(
+        conn, f"{known[0]} 和 {known[1]} {DIFFERENCE}", scope, sources, purpose, expansions, _budget(purpose, 0.25),
+    )]
+    for name, text in zip(names, known, strict=True):
+        found.append(_about_company(
+            conn, text, BUSINESS, scope, sources, purpose, _with_aspects(form, expansions, name),
+            _budget(purpose, 0.375),
         ))
     merged = replace(found[0], passages=_merge([item.passages for item in found], purpose))
     merged.companies = list({company["id"]: company for item in found for company in item.companies}.values())
@@ -167,9 +179,9 @@ def _change(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     if not own:
         return Retrieval([], [], [author], narrowed)
     whole = BUDGETS[purpose]
-    text = search_text(_named(conn, form, "company"))
-    found = _search(
-        conn, text, narrowed, sources, purpose, _with_aspects(form, expansions), _budget(purpose, 0.625),
+    found = _about_company(
+        conn, _known(conn, company), OPINION, narrowed, sources, purpose, _with_aspects(form, expansions),
+        _budget(purpose, 0.625),
     )
     found.authors = [author]
     if not found.companies:
@@ -286,15 +298,16 @@ def _elsewhere(conn, form, scope, sources, purpose, expansions, *, same_author: 
     wide = replace(scope, article_id=None, tree_id=None, source_ids=kept)
     if not kept:
         return Retrieval([], [], [], wide)
-    budget = replace(_budget(purpose), per_article=2)
-    found = _search(conn, search_text(form), wide, sources, purpose, expansions, budget, by_author=not same_author)
-    # 这篇自己不算；同一篇在公众号和星球各发一次的、整段转发的，里面有一模一样的这句，也不算。
     line = squash(form["slots"]["line"])
-    found.passages = [
-        passage for passage in found.passages
-        if passage.article_id != scope.article_id and line not in squash(passage.body)
-    ]
-    return found
+
+    def same(row: dict) -> bool:
+        # 这篇自己不算；同一篇在公众号和星球各发一次的、整段转发的，里面有一模一样的这句，也不算。
+        return row["article_id"] == scope.article_id or line in squash(row["body"])
+
+    return _search(
+        conn, search_text(form), wide, sources, purpose, expansions, replace(_budget(purpose), per_article=2),
+        by_author=not same_author, drop=same,
+    )
 
 
 # —— 合并、换译文、截字数 ——
