@@ -24,16 +24,20 @@
   <form class="search-track" action="/search" method="get" role="search">
     <input type="hidden" name="author" value="{{ author_name }}">
     {% if active_source %}<input type="hidden" name="source" value="{{ active_source }}">{% endif %}
-    <label class="sr" for="q">只在{{ author_name }}的文章里检索</label>
+    <label class="sr" for="q">只在{{ author_name }}{% if not official %}的文章{% endif %}里检索</label>
     <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-    <input id="q" type="search" name="q" placeholder="只搜{{ author_name }}的文章" maxlength="120" autocomplete="off" enterkeyhint="search">
+    <input id="q" type="search" name="q" placeholder="只搜{{ author_name }}{% if not official %}的文章{% endif %}" maxlength="120" autocomplete="off" enterkeyhint="search">
     <kbd>/</kbd>
   </form>
+  {% if official %}
+  <a class="btn ask-btn" href="/ask?author={{ author_name | urlencode }}">问 AI：只看{{ author_name }}</a>
+  {% else %}
   <a class="btn ask-btn" href="/ask?preset=author&amp;author={{ author_name | urlencode }}{% if active_source %}&amp;source={{ active_source | urlencode }}{% endif %}">问 AI：他近期的核心判断</a>
+  {% endif %}
 </div>
 {% if companies %}
 <section class="card panel">
-  <h2>常深入谈的公司</h2>
+  <h2>{% if official %}有财报的公司{% else %}常深入谈的公司{% endif %}</h2>
   <ul class="tags">
     {% for company in companies %}<li><a class="tag" href="/companies/{{ company.id }}?author={{ author_name | urlencode }}">{{ company.name_zh }} <span class="num">{{ company.n }}</span></a></li>{% endfor %}
   </ul>

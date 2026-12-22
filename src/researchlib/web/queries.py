@@ -72,7 +72,8 @@ a.raw_meta->>'create_time' AS clock_hint,
 a.raw_meta->>'date_source' AS date_source,
 a.raw_meta->>'time_known' AS time_known,
 a.raw_meta->>'poster_name' AS poster_name,
-a.raw_meta->>'poster_role' AS poster_role
+a.raw_meta->>'poster_role' AS poster_role,
+a.raw_meta->>'lead' AS lead
 """
 
 

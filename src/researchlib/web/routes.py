@@ -65,7 +65,7 @@ from researchlib.snippets import (
     mention_snippet,
     mention_spans,
 )
-from researchlib.sources import enabled_sources, load_sources, sync_sources, timeline_sources
+from researchlib.sources import OFFICIAL_KINDS, enabled_sources, load_sources, sync_sources, timeline_sources
 from researchlib.textutil import argumentative_excerpt, strip_duplicate_title
 from researchlib.translate.display import (
     article_pairs,
@@ -229,6 +229,8 @@ def _card(row, source, settings, *, title=None, excerpt_text=None, extra=None, z
         time_known=row.get("time_known"),
         zone=zone,
     )
+    if excerpt_text is None and row.get("lead") is not None:
+        excerpt_text = row["lead"]  # 财报入库时挑好的一句，正文开头是交易所的免责声明
     if excerpt_text is None and "body_text" in row:
         excerpt_text = argumentative_excerpt(row["body_text"], title=row["title"], limit=180)
     # 明显错字只洗纯文本；搜索传入的 title 已是 Markup(<mark>)，再 replace 会丢掉安全标记被 Jinja 转义。
@@ -629,13 +631,14 @@ def authors_page(request: Request):
                     "last": format_date(max(lasts), settings.display_timezone) if lasts else "",
                     "latest": dict(latest[0]) if latest else None,
                     "companies": queries.top_companies(conn, item_ids, 6),
+                    "official": all(item.kind in OFFICIAL_KINDS for item in items),
                 }
             )
         newest = [author["latest"] for author in authors if author["latest"]]
         titles = display_titles(conn, newest, _source_map(sources), settings.display_timezone)
         for row in newest:
             row["title"] = titles[row["id"]]
-    authors.sort(key=lambda item: (-item["articles"], item["name"]))
+    authors.sort(key=lambda item: (item["official"], -item["articles"], item["name"]))  # 公司财报排在作者后面
     return render_page(
         request,
         "authors.html",
@@ -679,7 +682,8 @@ def author_page(request: Request, author: str):
             )
         counts, plan, rows = _load_feed(conn, scoped, settings, _page_arg(request), owner_only=True)
         stats = queries.source_stats(conn, scoped)
-        companies = queries.top_companies(conn, scoped, 12)
+        official = all(source.kind in OFFICIAL_KINDS for source in author_sources)
+        companies = queries.top_companies(conn, scoped, 200 if official else 12)
         banner = queries.sample_state(conn, [source.id for source in sources])
         days = _feed_days(conn, rows, by_id, settings)
     firsts = [row["first_at"] for row in stats.values() if row["first_at"]]
@@ -693,6 +697,7 @@ def author_page(request: Request, author: str):
             "title": author,
             "author_name": author,
             "author_sources": author_sources,
+            "official": official,
             "sources": sources,
             "active_source": chosen or "",
             "days": days,

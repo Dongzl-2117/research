@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from researchlib.filings.pdf import Block, Filing, Table, table_md
 from researchlib.filings.text import plain
@@ -81,7 +81,8 @@ _HK_OUT = re.compile(
     r"|电话会议|^关于|投资者关系|媒体|联络|联系(?:人|方式)|汇率|便利(?:折算|换算)|董事.{0,6}(?:变[动更]|简历|权益)|非.{2,8}会计准则财务(?:指标|计量)(?:的使用)?$"
     r"|对法律法规的合规|持续经营"
 )
-_HK_EPS_NOTE = re.compile(r"每股(?:基本|摊薄|经调整)?(?:盈利|亏损|收益|溢利)$")  # 只有附注里那条不要，利润表里的行名照留
+# 只有附注里那条不要，利润表里的行名照留。
+_HK_EPS_NOTE = re.compile(r"每股(?:基本|摊薄|经调整)?(?:盈利|亏损|收益|溢利)$")
 # 没有编号的标题接在一节不要的后面、又认不出来：多半还是那一节里的小标题或表头，跟着不要；这些认得出是新的一节。
 _HK_IN = re.compile(
     r"摘要|概[要览]|回顾|展望|前景|策略|战略|业绩|业务|经营|营运|运营|分部|收[入益]|销售|成本|毛利|开支|费用|支出|利润|溢利|盈利|亏损|存货|应[收付]|现金|资金|资产|资本|借[款贷]|负债|贷款"
@@ -103,14 +104,17 @@ _CN_OUT = re.compile(
     r"|制定、执行或调整|专项说明|未分配利润的用途|信用减值|税项$|股东(?:总数|数量|持股)|前(?:十|10)名(?:普通)?股东|战略投资者"
     r"|可收回金额|商誉所在资产组|(?:欠款|供应商|预付对象)方?归集的|培训计划|薪酬政策|劳务外包|退市风险")
 _CN_STICKY = re.compile(
-    _ALWAYS_OUT + r"|母公司|^公司财务报表|公司(?:的)?基本情况$|税项$|合并范围的变[更动]|在其他主体中的权益|政府补助$|金融工具|承诺(?:及|事项|与)|或有事项"
-    r"|资产负债表日后|补充资料|公司治理报告|董事.{0,8}(?:情况|报酬|持股)|监事|高级管理人员")
+    _ALWAYS_OUT + r"|母公司|^公司财务报表|公司(?:的)?基本情况$|税项$|合并范围的变[更动]|在其他主体中的权益|政府补助$"
+    r"|金融工具|承诺(?:及|事项|与)|或有事项|资产负债表日后|补充资料|公司治理报告|董事.{0,8}(?:情况|报酬|持股)|监事|高级管理人员")
 
 # 没有「第几节」的报告（A+H 两地上市的银行、保险、能源公司）靠大标题分。
 _BIG_IN = re.compile(
-    _CN_CHAPTER_IN.pattern + r"|^(?:报告|财务|业绩)(?:摘要|概要|概览)$|经营(?:情况)?(?:概览|亮点)|综合(?:财务|经营)分析|业务(?:经营)?分析|财务报表分析"
+    _CN_CHAPTER_IN.pattern + r"|^(?:报告|财务|业绩)(?:摘要|概要|概览)$|经营(?:情况)?(?:概览|亮点)|综合(?:财务|经营)分析"
+    r"|业务(?:经营)?分析|财务报表分析"
     r"|资源量和储量|主要(?:运营产品|经营指标)|(?:计划|规划)[及和与]展望")
-_BIG_OUT = re.compile(r"公司治理|企业管治|治理报告|重要事项|股份变动|债券|环境|社会责任|可持续发展|财务报告|财务报表(?!分析)|审计报告|目录|释义|备查文件|公司简介(?!和)|公司信息|优先股|荣誉|组织架构|机构名录")
+_BIG_OUT = re.compile(
+    r"公司治理|企业管治|治理报告|重要事项|股份变动|债券|环境|社会责任|可持续发展|财务报告|财务报表(?!分析)|审计报告"
+    r"|目录|释义|备查文件|公司简介(?!和)|公司信息|优先股|荣誉|组织架构|机构名录")
 
 # 这些报告的大标题常常不比小标题大：整行就是这几个词的才算大标题（「应付债券利息支出」里有「债券」，它是小标题）。
 _BIG_TITLE = re.compile(
@@ -219,7 +223,8 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
             else:
                 while stack and stack[-1].style == "plain" and (
                         stack[-1].level >= block.level or _A_STATEMENT.search(stack[-1].title)):
-                    stack.pop()  # 「公司基本情况」后面的「一、主要财务数据」和它平级；报表后面的「（五）附注」不归报表管
+                    # 「公司基本情况」后面的「一、主要财务数据」和它平级；报表后面的「（五）附注」不归报表管。
+                    stack.pop()
                 for depth, item in enumerate(stack):
                     if item.style == style:
                         restarted = 0 < number <= item.number
@@ -284,17 +289,23 @@ def _close_for_plain(stack: list[_Open], later) -> None:
 # ---------------------------------------------------------------- 收拾
 
 _NOT_APPLICABLE = re.compile(r"^(?:[□☐√☑✓✔]\s*(?:适用|不适用|是|否)\s*)+$")
+_ANSWER = re.compile(r"[□☐√☑✓✔]\s*(?:适用|是)\s*[□☐√☑✓✔]\s*(?:不适用|否)\s*$")
 _TICKED_NO = re.compile(r"[√☑✓✔](?:不适用|否)")
 _QUESTION_LINE = re.compile(r"[^。]{1,90}$")
 _SEE_ELSEWHERE = re.compile(r"(?:具体|详情)?(?:内容|情况)?(?:请)?(?:详见|参见|参阅|请见)[^。；]{0,60}[。.]?$")
 _EMPTY = re.compile(r"^(?:不适用|无|/|-|—)[。.]?$")
-_UNIT = re.compile(r"^[（(]?\s*(?:(?:金额)?单位[:：]\s*\S.*|(?:除.{2,20}外[,，])?(?:金额)?(?:单位)?(?:均)?(?:以|为)?人民币(?:百万|千|亿|万)?元(?:列示)?|币种[:：].*)[)）]?$")
+_UNIT = re.compile(
+    r"^[（(]?\s*(?:(?:金额)?单位[:：]\s*\S.*|(?:除.{2,20}外[,，])?(?:金额)?(?:单位)?(?:均)?(?:以|为)?人民币(?:百万|千|亿|万)?元"
+    r"(?:列示)?|币种[:：].*)[)）]?$")
 _COVER = re.compile(
-    r"香港交易及结算所有限公司以?及香港联合交易所有限公司对本|^[（(]?于.{2,40}注册成立|^[（(]?股份代号|^[（(]以不同投票权控制|^承董事会命|^于本公告日期"
+    r"对本公[告布].{0,6}内容.{0,4}概不负责|^本公[告布].{0,60}前瞻性(?:陈述|声明)|证券诉讼改革法"
+    r"|^[（(]?于.{2,40}注册成立|^[（(]?股份代号|^[（(]以不同投票权控制|^承董事会命|^于本公告日期"
     r"|^本公告日期|董事会(?:成员)?(?:包括|由).{0,30}执行董事|^香港[,，]\s*\d{4}年|^\*\s*仅供识别|^本公告(?:的|之)?中英文|^公司代码[:：]|^公司简称[:：]|^证券代码")
 
 
-_UNIT_HEAD = re.compile(r"^[（(][^（）()]*(?:[千万亿]元|千计|百万计|千港元|美元)[^（）()]*[)）]$|^[（(].*金额以.*[)）]$")
+_SHARE_CLASS = re.compile(r"不同投票权架构|单一类别的?股份|持有人每股可投")
+_UNIT_HEAD = re.compile(
+    r"^[（(][^（）()]*(?:[千万亿]元|千计|百万计|千港元|美元)[^（）()]*[)）]$|^[（(].*金额以.*[)）]$")
 
 
 def tidy(blocks: list[Block]) -> list[Block]:
@@ -308,13 +319,20 @@ def tidy(blocks: list[Block]) -> list[Block]:
         if block.kind == "p":
             text = block.text.strip()
             if ticked := _NOT_APPLICABLE.match(re.sub(r"\s+", "", text)):
-                if _TICKED_NO.search(ticked.group()) and out and out[-1].kind == "p" and _QUESTION_LINE.match(out[-1].text):
+                asked = out[-1] if out and out[-1].kind == "p" else None
+                if asked and _TICKED_NO.search(ticked.group()) and _QUESTION_LINE.match(asked.text):
                     out.pop()  # 「……发生重大变动的详细说明 □适用 √不适用」：问的那一句也不要
                 continue
+            if ticked := _ANSWER.search(text):  # 问的那句和勾选印在同一行
+                text = text[:ticked.start()].rstrip()
+                if not text or _TICKED_NO.search(re.sub(r"\s+", "", ticked.group())) and _QUESTION_LINE.match(text):
+                    continue
+                block = replace(block, text=text)
             if _EMPTY.match(text) or _COVER.search(text) or _SEE_ELSEWHERE.match(text):
                 continue
-            if block.page == 1 and len(text) <= 40 and not re.search(r"[。；;：:！!]$|[%％元]", text):
-                continue  # 封面上折成几行的公司名、标题
+            if block.page == 1 and (
+                    len(text) <= 40 and not re.search(r"[。；;：:！!]$|[%％元]", text) or _SHARE_CLASS.search(text)):
+                continue  # 封面上折成几行的公司名、标题；同股不同权的提示
         elif block.kind == "t":
             if not any(any(row) for row in block.table.rows):
                 continue
@@ -411,7 +429,8 @@ def _captioned(table: Table, unit: str) -> Table:
 # ---------------------------------------------------------------- 写成文章
 
 
-_QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:适用|不适用|是|否)")  # 深交所格式里的问句：「公司是否需要遵守特殊行业的披露要求 否」
+# 深交所格式里的问句：「公司是否需要遵守特殊行业的披露要求 否」。
+_QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:适用|不适用|是|否)")
 
 
 def in_plain_chinese(filing: Filing) -> list[Block]:
@@ -420,16 +439,14 @@ def in_plain_chinese(filing: Filing) -> list[Block]:
     for block in filing.blocks:
         if block.kind == "h" and style_of(block.text)[0] == "plain" and (
                 len(block.text) > 14 and re.search(r"[，,]", block.text) or _QUESTION.search(block.text)):
-            block = Block("p", block.page, block.text, 0, None, block.bold, block.last_page, block.full)
+            block = replace(block, kind="p", level=0)
         if block.kind == "p" and len(block.text) <= 30 and _STATEMENTS.match(re.sub(r"\s+", "", plain(block.text))):
-            block = Block("h", block.page, block.text, 3, None, block.bold, block.last_page, block.full)  # 没加粗的报表名
+            block = replace(block, kind="h", level=3)  # 没加粗的报表名
         if block.kind == "t":
-            table = block.table
-            rows = [[plain(cell) for cell in row] for row in table.rows]
-            table = Table(rows, table.y0, table.y1, table.page, table.header_rows, table.edges, table.ruled, table.last_page)
-            out.append(Block("t", block.page, table=table, last_page=block.last_page))
+            rows = [[plain(cell) for cell in row] for row in block.table.rows]
+            out.append(replace(block, table=replace(block.table, rows=rows)))
         else:
-            out.append(Block(block.kind, block.page, plain(block.text), block.level, None, block.bold, block.last_page, block.full))
+            out.append(replace(block, text=plain(block.text)))
     return out
 
 

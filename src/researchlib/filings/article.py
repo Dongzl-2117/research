@@ -98,7 +98,10 @@ def _new_names(names: tuple[str, ...], row: tuple[str, ...], below: tuple[str, .
 
 
 def table_lines(part: Part) -> list[tuple[int, str]]:
-    """表格一行写成一句：[(第几行, 「存货：2025年 5,472,839；2024年 1,524,521」)]。没有数的行（「流动资产」）只写行名。"""
+    """表格一行写成一句：[(第几行, 「存货：2025年 5,472,839；2024年 1,524,521」)]。
+
+    没有数的行（「流动资产」）只写行名。
+    """
     names = part.columns
     lines: list[tuple[int, str]] = []
     for number, row in enumerate(part.rows):
@@ -129,6 +132,42 @@ def plain_text(parts: list[Part]) -> str:
                 lines.append(f"（{part.text}）")
             lines += [line for _number, line in table_lines(part)]
     return "\n".join(lines)
+
+
+_AMOUNT = re.compile(r"\d[\d,，.]*\s*(?:%|％|亿|万|百万|千)")
+_SAYS = re.compile(r"[为增减升降跌达]|实现|录得|持平|扭亏|亏损")
+_TOPLINE = re.compile(r"营业(?:总)?收入|营运收入|总收[入益]|收入总额|净收入|收入同比|实现(?:全年)?收入|收入.{0,8}人民币|净利润|溢利")
+_EARNED = re.compile(r"收入|收益|营收|净利|溢利|盈利|亏损")
+_NOT_OURS = re.compile(r"全球|全国|行业|市场规模|国际旅游")
+_LEAD_MARK = re.compile(
+    r"^(?:[•●■◆▪➢‧·–—-]|[(（][0-9一二三四五六七八九十]{1,3}[)）]|\d{1,2}[、.．]"
+    r"|[一二三四五六七八九十]{1,3}、|注[:：])\s*")
+_REVENUE_ROW = re.compile(r"(?:营业(?:总)?收入|收入|总收入)(?:（[^）]*）)?：")
+
+
+def lead(parts: list[Part], limit: int = 180) -> str:
+    """列表里那一句摘录：正文里第一句说自己收入、利润多少、变了多少的话。
+
+    开头几段是交易所的免责声明、公司名、股份代号，取正文开头一句的老办法拿到的都是这些。A 股季报常常只有表格，
+    就用「营业收入」那一行。都没有就返回空串，列表里只留标题。
+    """
+    def clip(text: str) -> str:
+        return text if len(text) <= limit else text[: limit - 1] + "…"
+
+    sentences = [
+        _LEAD_MARK.sub("", sentence.strip())
+        for part in parts if part.kind == "p" for sentence in re.split(r"(?<=[。；;])", part.text)
+    ]
+    for about, other in ((_TOPLINE, _NOT_OURS), (_EARNED, _NOT_OURS)):
+        for sentence in sentences:
+            if (len(sentence) >= 16 and sentence[-1] in "。；;" and about.search(sentence[:50])
+                    and not other.search(sentence[:30]) and _AMOUNT.search(sentence) and _SAYS.search(sentence)):
+                return clip(sentence[:-1] + "。")
+    for part in parts:
+        for _number, line in table_lines(part) if part.kind == "t" else ():
+            if _REVENUE_ROW.match(line) and line.count("；"):
+                return clip(f"{line}（{part.text}）" if part.text else line)
+    return ""
 
 
 class _Packer:

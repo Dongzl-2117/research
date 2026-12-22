@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from researchlib.chunks import replace_chunks
 from researchlib.filings import FORMAT
-from researchlib.filings.article import parse, plain_text
+from researchlib.filings.article import Part, lead, parse, plain_text
 from researchlib.filings.notices import Notice
 from researchlib.mentions import CompanyMatcher, article_mention_rows, replace_mentions
 from researchlib.textutil import content_hash
@@ -29,7 +29,7 @@ class Converted:
     version: int  # 转换程序的版本
 
 
-def meta_of(item: Converted) -> dict:
+def meta_of(item: Converted, parts: list[Part]) -> dict:
     notice = item.notice
     return {
         "format": FORMAT,
@@ -44,6 +44,7 @@ def meta_of(item: Converted) -> dict:
         "sha256": item.sha256,
         "converter": item.version,
         "time_known": notice.company.market == "hk",
+        "lead": lead(parts),  # 列表里那一句摘录
     }
 
 
@@ -57,7 +58,8 @@ def save(conn, source_id: str, item: Converted, matcher: CompanyMatcher) -> str:
     """写进库，返回 inserted、updated 或 unchanged。同一期再来一份（更正版、转换程序改过）就换掉旧的。不提交。"""
     notice = item.notice
     digest = content_hash(notice.title, item.body_md, notice.published_at)
-    meta = meta_of(item)
+    parts = parse(item.body_md)
+    meta = meta_of(item, parts)
     existing = conn.execute(
         "SELECT id, content_hash, raw_meta FROM articles WHERE source_id = %s AND external_id = %s FOR UPDATE",
         (source_id, notice.external_id),
@@ -73,7 +75,7 @@ def save(conn, source_id: str, item: Converted, matcher: CompanyMatcher) -> str:
         "title": notice.title,
         "at": notice.published_at,
         "body": item.body_md,
-        "text": plain_text(parse(item.body_md)),
+        "text": plain_text(parts),
         "meta": Jsonb(meta),
     }
     # keep_separate、fingerprint_of：不参加认重复稿。同一家公司相邻两期有大半句子一样。

@@ -66,7 +66,8 @@ def run(pdf: bytes, market: str, *, whole: bool, url: str = "", timeout: float =
         command = [sys.executable, "-m", "researchlib.filings.convert", str(source), str(target),
                    "--market", market, "--url", url, *(["--whole"] if whole else [])]
         # 子进程用不着数据库地址、模型 key 这些。
-        env = {key: value for key, value in os.environ.items() if key in {"PATH", "PYTHONPATH", "HOME", "LANG", "TMPDIR"}}
+        keep = {"PATH", "PYTHONPATH", "HOME", "LANG", "TMPDIR"}
+        env = {key: value for key, value in os.environ.items() if key in keep}
         try:
             done = subprocess.run(command, capture_output=True, timeout=timeout, env=env, check=False)
         except subprocess.TimeoutExpired:
@@ -86,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("pdf", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--market", choices=("hk", "cn"), required=True)
-    parser.add_argument("--whole", action="store_true", help="默认全留（港股公告、A 股季报），不写就只挑经营和财务的章节")
+    parser.add_argument("--whole", action="store_true", help="默认全留（港股公告、A 股季报），不写就只挑经营和财务")
     parser.add_argument("--url", default="")
     args = parser.parse_args(argv)
     result = convert(args.pdf, args.market, whole=args.whole, url=args.url)

@@ -218,7 +218,8 @@ def list_hk(company: Company, get: Get, today: date) -> Listing:
         link = str(row.get("FILE_LINK") or "")
         found = hk_period(title, category)
         if found is None:
-            if re.search("業績|业绩", title) and re.search("[末中]期業績|季度業績", category) and "召開日期" not in category:
+            results = re.search("[末中]期業績|季度業績", category) and "召開日期" not in category
+            if results and re.search("業績|业绩", title):
                 listing.unknown.append(title)
             continue
         try:
@@ -289,7 +290,8 @@ def list_cn(company: Company, get: Get, today: date) -> Listing:
             if not link.lower().endswith(".pdf") or not isinstance(stamp, (int, float)):
                 listing.unknown.append(f"{title}（不是 PDF 或没有时间）")
                 continue
-            kind = {YEAR: "年年度报告", HALF: "年半年度报告", QUARTER: f"年第{'一' if end.month == 3 else '三'}季度报告"}
+            quarter = "一" if end.month == 3 else "三"
+            kind = {YEAR: "年年度报告", HALF: "年半年度报告", QUARTER: f"年第{quarter}季度报告"}
             notice = Notice(
                 company, end, span, f"{company.name}{end.year}{kind[span]}", title,
                 datetime.fromtimestamp(stamp / 1000, UTC), urljoin(CNINFO_FILES, link),

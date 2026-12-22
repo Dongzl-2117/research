@@ -23,13 +23,15 @@ from dataclasses import dataclass, field
 from datetime import date
 from urllib.parse import urlencode
 
+import psycopg
+
 from researchlib.filings import convert
 from researchlib.filings.library import Converted, save, stored_versions
 from researchlib.filings.notices import QUARTER, Company, ListingError, Notice, list_notices, load_companies
 
 KIND = "filing"
 # 两个网站都只认普通的客户端名。不写站名和邮箱。
-USER_AGENT = "research-library/1.0 (automated client)"
+USER_AGENT = "filings-fetcher/1.0 (automated client)"
 PAUSE_S = 1.0
 RETRY_WAIT_S = (3, 10)
 # 带插图的年报见过 80 MB 的。
@@ -173,13 +175,17 @@ def crawl(
         tried += 1
         try:
             item = fetch_one(notice, get, runner=runner)
-        except (DownloadError, convert.ConvertError) as exc:
-            failures[notice.url] = {"times": int(past.get("times") or 0) + 1, "title": notice.title, "why": str(exc)[:200]}
+            outcome = save(conn, source_id, item, matcher)
+        except (DownloadError, convert.ConvertError, psycopg.Error) as exc:
+            if conn.closed or conn.broken:
+                raise  # 库断了，后面的也存不进去
+            conn.rollback()
+            times = int(past.get("times") or 0) + 1
+            failures[notice.url] = {"times": times, "title": notice.title, "why": str(exc)[:200]}
             _save_failures(conn, failures)
             report.failed.append(f"{notice.title}：{exc}")
             say(f"没成：{notice.title}：{exc}")
         else:
-            outcome = save(conn, source_id, item, matcher)
             if failures.pop(notice.url, None) is not None:
                 _save_failures(conn, failures)
             conn.commit()
@@ -198,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.sources import enabled_sources, load_sources
 
     parser = argparse.ArgumentParser(description="到港交所披露易和巨潮资讯网查新财报，下载、转成文字、入库。不调模型")
-    parser.add_argument("--company", action="append", default=[], help="只查这一家（config/filings.yaml 里的 name），可重复")
+    parser.add_argument("--company", action="append", default=[], help="只查这一家（filings.yaml 里的 name），可重复")
     parser.add_argument("--since", type=date.fromisoformat, help="收这天以后的公告，不写就按配置里各家的 since")
     parser.add_argument("--limit", type=int, default=0, help="这次最多处理几份，0 是不限")
     parser.add_argument("--max-minutes", type=float, default=0, help="做到这么久就停，剩下的下次接着做，0 是不限")
