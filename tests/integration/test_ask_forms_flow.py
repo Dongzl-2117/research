@@ -404,7 +404,22 @@ def test_questions_on_a_sentence_look_elsewhere_and_skip_reposts(conn, settings,
         assert made["stats"]["llm"]["depth"] == "fast" and model.steps() == ["write"]
         assert "选中的那句出自《平台和自营》，方伟，2024-02-09" in model.text("write")
         # 「问过的」只列读者自己打的问题。
-        assert "他以前也这么说吗" not in client.get(f"/articles/{home}").text
+        assert "以前也这么说吗" not in client.get(f"/articles/{home}").text
+        # 别处一段都没找到的，直接说没谈过，不登记、不调模型。
+        model.calls.clear()
+        nobody = client.post("/api/v1/ask", json={
+            "form": "against", "slots": {"line": "仓库"}, "article": home, "source": "fangwei-mp",
+        }).json()
+        assert nobody["id"] is None and nobody["error"] == "库里别的作者没有谈过这件事。" and not model.calls
+        # 读到一半问一句：只看这一篇，模型知道正读到哪一段；题目就是问的那句。
+        model.calls.clear()
+        made = client.post("/api/v1/ask", json={
+            "form": "here", "slots": {"question": "这是为什么？", "beside": line[:20]}, "article": home, "wait": True,
+        }).json()
+        assert made["question"] == "这是为什么？" and made["stats"]["llm"]["depth"] == "fast"
+        assert {item["article_id"] for item in made["citations"]} == {home}
+        told = model.text("write")
+        assert "问的是《平台和自营》" in told and f"问的时候正读到这一段：「{line[:20]}」" in told
 
 
 def test_english_passages_are_handed_over_in_their_chinese_translation(conn, settings):
