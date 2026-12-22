@@ -19,7 +19,9 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
+from itertools import groupby
 
 from researchlib import ask_numbers
 from researchlib.ask_numbers import sum_problem
@@ -216,6 +218,9 @@ def settle(answer: str, passages: list[dict]) -> tuple[str, dict]:
 _LABEL = re.compile(r"(?m)(^|(?<=[。！？\n]))\s*【(?:事实|观点|推断)[^】\n]{0,24}】\s*")
 _BOLD = re.compile(r"\*\*([^*\n]+)\*\*")
 _DASH = re.compile(r"\s*(?:——|—)\s*")
+# 「2019—2021」说的是从哪到哪；表格里单独一个「—」是没有数，留空。
+_RANGE = re.compile(r"(?<=[\d%年月日])\s*—(?!—)\s*(?=\d)")
+_NO_DATA = re.compile(r"(?<=\|)\s*[-–—]+\s*(?=\|)")
 _OPENERS = re.compile(
     r"(^|(?<=[。！？；\n]))(?:值得注意的是|需要注意的是|值得一提的是|总的来说|总体来看|总体而言|总而言之|综上所述|综上"
     r"|本质上|归根结底|换句话说|不难发现|可以说)[，,：:]?",
@@ -239,7 +244,7 @@ def _tidy(text: str) -> str:
     text = _LABEL.sub(r"\1", text)
     text = _BOLD.sub(r"\1", text)
     text = _OPENERS.sub(r"\1", text)
-    return re.sub(r"，(?=[，。；：！？])", "", _DASH.sub("，", text))
+    return re.sub(r"，(?=[，。；：！？])", "", _DASH.sub("，", _RANGE.sub("到", text)))
 
 
 # 「护城河（别人抢不走的优势）」：括号里的解释，全篇只留第一次的。带数字的多半是年份、口径，不动。
@@ -285,10 +290,21 @@ def tidy(answer: str) -> str:
     for at, line in enumerate(lines):
         if VERDICT.match(line) or is_rule(line):
             continue
-        line = _written(outside(line, _tidy))
+        line = _written(outside(_NO_DATA.sub(" ", line) if is_row(line) else line, _tidy))
         # 表格里每行都写一遍的说明是有用的。
         lines[at] = line if is_row(line) else outside(line, lambda part: _once(part, seen))
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(_ruled(lines)))
+
+
+def _ruled(lines: list[str]) -> list[str]:
+    """表头下面那道「| --- | --- |」，漏写了的补上，不然页面上是一堆竖线。"""
+    out: list[str] = []
+    for at, line in enumerate(lines):
+        out.append(line)
+        below = lines[at + 1] if at + 1 < len(lines) else ""
+        if is_row(line) and is_row(below) and not is_rule(below) and not (at and is_row(lines[at - 1])):
+            out.append("|" + " --- |" * (line.strip().strip("|").count("|") + 1))
+    return out
 
 
 def is_row(line: str) -> bool:
@@ -356,6 +372,7 @@ class Evidence:
         }
         self._bare: dict[int, frozenset] = {}
         self._pairs: dict[int, set[str]] = {}
+        self._common: Counter[str] = Counter()
 
     @staticmethod
     def _found(item: dict) -> set[tuple]:
@@ -398,6 +415,35 @@ class Evidence:
             if shared >= 4 and (best is None or shared > best[0]):
                 best = (shared, n)
         return best[1] if best else None
+
+    def _weights(self, pairs: Iterable[str]) -> dict[str, float]:
+        """字对各算多重：在越少的资料里出现，越说明问题。哪条资料都没有的不算。"""
+        if not self._common:
+            self._common.update(pair for n in self.items for pair in self.pairs(n))
+        return {pair: 1 / (1 + self._common[pair] ** 0.5) for pair in pairs if self._common[pair]}
+
+    def near(self, text: str, skip: Iterable[int] = (), most: int = 2) -> list[int]:
+        """和这几句话谈的最像同一件事的几条资料，skip 里的不算。"""
+        weights, skipped = self._weights(_bigrams(text)), set(skip)
+        found = []
+        for n in self.items:
+            shared = weights.keys() & self.pairs(n)
+            if n not in skipped and len(shared) >= 3:
+                found.append((sum(weights[pair] for pair in shared), -n))
+        return [-n for _score, n in sorted(found, reverse=True)[:most]]
+
+    def elsewhere(self, text: str, refs: Iterable[int]) -> int | None:
+        """这句（text）里有几个字，标着的几条资料（refs）都没写，别的一条写着：是哪一条。
+
+        没写着的字对至少三对、一半以上在同一条里才算，没有是 None。
+        """
+        homes = {n for n in refs if n in self.items}
+        rest = self._weights(_bigrams(text).difference(*(self.pairs(n) for n in homes))) if homes else {}
+        if len(rest) < 3:
+            return None
+        best = max(self.items, key=lambda n: sum(rest[pair] for pair in rest.keys() & self.pairs(n)))
+        shared = len(rest.keys() & self.pairs(best))
+        return best if shared >= 3 and 2 * shared >= len(rest) else None
 
 
 def _insert_ref(sentence: str, label: str, number: int) -> str:
@@ -636,8 +682,11 @@ def _headings(text: str) -> list[str]:
     return [match[2] for line in (text or "").split("\n") if (match := HEADING.match(line)) and len(match[1]) == 2]
 
 
-def _columns(text: str) -> set[int]:
-    return {line.count("|") for line in (text or "").split("\n") if line.lstrip().startswith("|")}
+def _tables(text: str) -> list[set[int]]:
+    """每张表各行有几格。一张表里不一样多的，页面上是歪的。"""
+    return [
+        {line.count("|") for line in lines} for row, lines in groupby((text or "").split("\n"), key=is_row) if row
+    ]
 
 
 def with_next(text: str, draft: str) -> str:
@@ -663,7 +712,9 @@ def lost(draft: str, edited: str) -> str:
         return "小标题少了四成以上"
     if len(marks(edited)) < len(marks(draft)) * 0.5:
         return "出处少了一半以上"
-    if _columns(draft) != _columns(edited):
+    # 摆账时添一张表可以。
+    was, now = _tables(draft), _tables(edited)
+    if any(table not in now for table in was) or sum(len(t) > 1 for t in now) > sum(len(t) > 1 for t in was):
         return "表格变了样"
     verdicts = [[line.strip() for line in text.split("\n") if VERDICT.match(line)] for text in (draft, edited)]
     return "读者的原话那几行变了" if verdicts[0] != verdicts[1] else ""

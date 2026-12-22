@@ -22,9 +22,9 @@ ANSWER = (
 )
 
 
-def _numbered(answer=ANSWER):
-    _text, issues = quotes.review(answer, PASSAGES, AUTHORS)
-    return verify.numbered(answer, issues)
+def _numbered(answer=ANSWER, passages=PASSAGES):
+    _text, issues = quotes.review(answer, passages, AUTHORS)
+    return verify.numbered(answer, issues, quotes.Evidence(passages))
 
 
 def _apply(fixes, answer=ANSWER):
@@ -51,6 +51,44 @@ def test_what_the_rules_only_suspect_is_told_apart_from_what_they_know():
     assert units[0]["doubt"] == ["数字 5200 在标的出处里找不到"]
 
 
+def test_a_claim_its_citation_never_makes_points_to_the_passage_that_does():
+    """12-23：「2018 年停止合作」标在没写这件事的那一条，核对时没见过写着它的那条，把对的半句删了。"""
+    passages = [*PASSAGES, {
+        "n": 3, "author": "方伟", "date": "2025-06-01", "title": "山姆的烤鸡",
+        "text": "山姆把烤鸡的供应商换掉以后，会员投诉了三个月，又把原来的供应商请了回来。",
+    }]
+    answer = (
+        "换掉烤鸡的供应商以后，它被会员投诉[1]。北美续费率 92.7%[2]。换掉烤鸡的供应商是后来的事。\n\n"
+        "| 山姆 | 换掉烤鸡的供应商以后被会员投诉[1] |"
+    )
+    text, units = _numbered(answer, passages)
+    assert [unit["also"] for unit in units] == [3, None, None, None]
+    assert text.startswith("<1> 换掉烤鸡的供应商以后，它被会员投诉[1]。（也看第 3 条） <2> ")
+    # 标对了的不提；同一段别处标着那一条的，也不提。
+    for right in (answer.replace("投诉[1]。北", "投诉[3]。北"), answer.replace("的事。", "的事[3]。")):
+        assert [unit["also"] for unit in _numbered(right, passages)[1]] == [None] * 4
+    assert verify.parse('{"1": "投诉过[3]。（也看第 3 条）（程序查到：数字 9）"}', 4) == ({1: ("投诉过[3]。", "")}, {})
+
+
+def test_an_article_citing_a_lot_is_checked_in_parts():
+    """12-23 的回答 73 引到 47 条，一次给不下，最近的 14 条没给它看。"""
+    sizes = {n: 100 for n in range(1, 8)}
+
+    def split(answer, most):
+        _text, units = verify.numbered(answer, [], quotes.Evidence([]))
+        return [(found[0], found[-1], sorted(refs)) for found, refs in verify.parts(units, sizes, most)]
+
+    answer = "甲[1]。乙[2]。\n\n## 门店\n丙[3]。丁。\n戊[2]。\n\n己[4][5]。\n\n## 接着问\n- 庚"
+    assert split(answer, 1000) == [(1, 6, [1, 2, 3, 4, 5])]
+    # 同一条只算一次；一段话不拆开，自己就超了的也不拆。
+    assert split(answer, 300) == [(1, 5, [1, 2, 3]), (6, 6, [4, 5])]
+    assert split(answer, 200) == [(1, 2, [1, 2]), (3, 5, [2, 3]), (6, 6, [4, 5])]
+    assert split("甲[1][2][3]。乙[4]。\n丙[5][6]。", 200) == [(1, 2, [1, 2, 3, 4]), (3, 3, [5, 6])]
+    # 最后只剩一小份，并进前一份，不为它多问一次。
+    assert split("甲[1][2][3][4]。\n乙[5]。", 400) == [(1, 2, [1, 2, 3, 4, 5])]
+    assert split("没有出处。", 400) == [(1, 1, [])] and split("## 门店", 400) == []
+
+
 def test_replies_are_read_with_or_without_the_reason():
     reply = (
         '好的：\n{"3": {"错": "调了个儿", "改": "<3> 冲击比对便利店大[2]。"}, "2": "少一句[1]。",'
@@ -72,7 +110,7 @@ def test_replies_are_read_with_or_without_the_reason():
 def test_a_suspicion_the_model_clears_is_dropped_and_logged():
     answer = "一家店放五千多种，算 5200 种[1]。费用率 8%[1]。每 100 元剩 3 元[1][算：11%-9%=3%]。"
     _text, issues = quotes.review(answer, PASSAGES, AUTHORS)
-    _text, units = verify.numbered(answer, issues)
+    _text, units = verify.numbered(answer, issues, quotes.Evidence(PASSAGES))
     assert [bool(unit["doubt"]) for unit in units] == [True, True, False] and len(issues) == 3
     fine = {1: "[1] 写的是五千多种", 3: "算过了", 2: "[1] 写的是 9%"}
     texts, log = verify.settled(units, {2: ("费用率 8% 上下[1]。", "")}, {1: fine[1], 2: fine[2], 3: fine[3]})
