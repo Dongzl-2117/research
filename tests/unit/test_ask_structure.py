@@ -174,6 +174,7 @@ def test_filing_rules_reach_every_step_of_a_form(monkeypatch):
     """现成的几种问法分几步写：挑资料、写、改、拿原文对。写算式是它们自己的规矩（程序会验算），不能又叫它别算。
 
     拿原文对的那一步另有一段：告诉它表上的数怎么换算，免得把「54.7 亿元」当成和「5,472,839」对不上。
+    请读者读一遍的那一步不给资料，不用说。
     """
     calls = []
 
@@ -188,7 +189,8 @@ def test_filing_rules_reach_every_step_of_a_form(monkeypatch):
     form = ask_forms.clean("explain", {"company": "泡泡玛特"})
     ask_module.compose(None, form, items, ["方伟"], {}, widen=lambda *_a: None)
     checks = [system for system in calls if system.startswith("你是核对员")]
-    steps = [system for system in calls if system != ask_quotes.REPAIR and system not in checks]
+    read = [system for system in calls if system.startswith("你是一位认真做投资的读者")]
+    steps = [system for system in calls if system not in (ask_quotes.REPAIR, *checks, *read)]
     assert len(steps) >= 4 and all(system.count(ask_module.FILING_RULES) == 1 for system in steps)
-    assert len(checks) == 1 and checks[0].count(ask_module.FILING_CHECK) == 1
+    assert checks and all(system.count(ask_module.FILING_CHECK) == 1 for system in checks)
     assert not any(ask_module.FILING_NO_SUMS in system for system in calls)

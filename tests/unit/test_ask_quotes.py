@@ -89,6 +89,17 @@ def test_labels_bold_dashes_and_empty_openers_are_cleaned_but_quotes_are_left_al
     assert quotes.tidy(text) == "毛利率 11%，比同行低[1「毛利率——只有 11%」]。费用率 9%[1]。"
     kept = "站不住：它**永远**——不会涨价｜2024 年涨过\n|---|:-:|\n---"
     assert quotes.tidy(kept) == kept
+    # 从哪到哪的「—」念「到」，不能变成并列的两个数。
+    assert quotes.tidy("2019—2021 年，净利率 3%—5%。") == "2019到2021 年，净利率 3%到5%。"
+
+
+def test_a_table_gets_the_line_under_its_heading_and_empty_cells_stay_empty():
+    """12-23「讲懂开市客」：表头下面那道线漏了，页面上是一堆竖线；没有数的一格写的「—」成了一个逗号。"""
+    assert quotes.tidy("看表。\n\n| 零售商 | 毛利率 |\n| 永辉 | — |\n| 甲 | 9%[1] |\n\n完。") == (
+        "看表。\n\n| 零售商 | 毛利率 |\n| --- | --- |\n| 永辉 | |\n| 甲 | 9%[1] |\n\n完。"
+    )
+    for whole in ("| 甲 | 乙 |\n|:--|--:|\n| 1 | 2 |", "| 只有一行 |", "| | 甲 |\n| - | - |\n| 店 | 3 |\n| 人 | 9 |"):
+        assert quotes.tidy(whole) == whole
 
 
 @pytest.mark.parametrize("text", [
@@ -199,8 +210,13 @@ def test_an_edited_draft_is_used_only_when_nothing_important_went_missing():
         (DRAFT.replace("[1]", "").replace("[2]", ""), "出处少了一半以上"),
         (DRAFT.replace("| 门店 | 1[1] | 2[2] |", "| 门店 | 1[1] |").replace("| | 甲 | 乙 |", "| | 甲 |")
          .replace("| --- | --- | --- |", "| --- | --- |"), "表格变了样"),
+        (DRAFT.replace("| 门店 | 1[1] | 2[2] |", "| 门店 | 1[1] |"), "表格变了样"),
+        (DRAFT.replace("费用[2]", "费用[2]。\n\n| 费用 | 9%[2] |\n| --- | --- |\n| 房租 |"), "表格变了样"),
     ):
         assert quotes.lost(DRAFT, edited) == why
+    # 为了把账摆平，添一张整齐的表、去掉一行都行。
+    added = DRAFT.replace("费用[2]。", "费用[2]。\n\n| 费用 | 9%[2] |\n| --- | --- |\n| 房租 | 2%[2] |")
+    assert quotes.lost(DRAFT, added) == quotes.lost(added, added.replace("\n| 房租 | 2%[2] |", "")) == ""
     claim = "站得住：会员费便宜。\n站不住：谁都学得会。｜学不会\n\n开头一段话讲清楚哪里不对。"
     assert quotes.lost(claim, claim.replace("谁都学得会", "谁都能学会")) == "读者的原话那几行变了"
     assert quotes.lost(claim, claim.replace("讲清楚", "说明白")) == ""
@@ -222,6 +238,20 @@ def test_a_table_may_be_sourced_by_the_sentences_around_it():
     # 隔了一节的不算；周围也没有的，照样挑出来。费用那一格有一条资料写着，当场补上。
     text, [issue] = _review(f"毛利率 11%[1]。\n\n## 账目\n\n{table}\n\n没有出处。")
     assert issue["problems"] == ["数字 89 在标的出处里找不到"] and "| 11% | 9%[1] | 2 |" in text
+
+
+def test_passages_about_the_same_thing_are_found_by_the_words_they_share():
+    passages = [
+        {"n": 4, "text": "对手的进货价比开市客高三个点还多，照开市客的价钱卖，卖一件亏一件。"},
+        {"n": 7, "text": "开市客的停车场要够大，进货的卡车才掉得过头。"},
+        {"n": 9, "text": "会员费一年收 46 亿美元，几乎全是利润。", "after": "续费率高，靠的是进门就省钱。"},
+    ]
+    evidence = quotes.Evidence(passages)
+    asked = "对手的进货价就不止开市客这 3%\n进货价和净利为什么能放在一起比？照它的价钱卖会怎样？"
+    assert evidence.near(asked) == [4, 7]
+    assert evidence.near(asked, skip=[4]) == [7] and evidence.near(asked, most=1) == [4]
+    # 上下文里写着的也算；一个字对都没有的不凑数。
+    assert evidence.near("续费率高靠的是什么？") == [9] and evidence.near("What about Meta?") == []
 
 
 def test_sentences_must_not_lean_on_the_quote_beside_them():
@@ -257,7 +287,7 @@ def test_an_explanation_in_brackets_is_given_once():
     text = "护城河（别人抢不走的优势）很深。\n\n它的{}来自会员（2024 年）。\n\n会员（2024 年）还在涨。"
     assert quotes.tidy(text.format("护城河（别人抢不走的优势）")) == text.format("护城河")
     # 表格里每行都写的说明、原话里的字都不动。
-    row = "| 甲（按人民币计） |\n| 乙（按人民币计） |\n[1「它（别人抢不走的优势）」]（别人抢不走的优势）"
+    row = "| 甲（按人民币计） |\n| --- |\n| 乙（按人民币计） |\n[1「它（别人抢不走的优势）」]（别人抢不走的优势）"
     assert quotes.tidy(row) == row
 
 

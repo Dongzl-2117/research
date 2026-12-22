@@ -392,14 +392,14 @@ def clean(form_id, slots) -> dict | None:
 
 
 # 试写时能换的几段提示词（挑、写、改、对原文），每段最多这么长。
-TRIAL_TEXTS = ("pick", "write", "edit", "verify")
+TRIAL_TEXTS = ("pick", "write", "reader", "edit", "verify")
 TRIAL_CHARS = 16000
 
 
 def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     """试写（docs/llm.md「不上线就试提示词」）核过才用。没给是 None，不对抛 ValueError。
 
-    pick、write、edit、verify 换掉那一步的提示词，后两样给空字符串是不要那一步。reuse 是上一次试写的编号，接着用
+    pick、write、reader、edit、verify 换掉那一步的提示词，后三样给空字符串是不要那一步。reuse 是上一次试写的编号，接着用
     它的资料和分批读的结果；再带 draft: true，连初稿也用它的，只重做改和核对。
     allowed：带了 unlisted、站点又设了站长邮箱才准用，别人拿不到一个随便写提示词的口子。
     """
@@ -408,7 +408,7 @@ def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     if not allowed or form is None:
         raise ValueError("试写要带 form 和 unlisted，站点要设了站长邮箱")
     if not isinstance(value, dict) or not set(value) <= {*TRIAL_TEXTS, "reuse", "draft"}:
-        raise ValueError("trial 里只能有 pick、write、edit、verify、reuse、draft")
+        raise ValueError(f"trial 里只能有 {'、'.join(TRIAL_TEXTS)}、reuse、draft")
     out: dict = {}
     for name in TRIAL_TEXTS:
         if name not in value:
@@ -481,6 +481,11 @@ def edit_prompt(data: dict, text: str = ask_style.EDIT, draft: str = "") -> str:
     """改稿的说明。draft 是初稿，长过这种问法的上限时，写明现在多少字、改到多少字。"""
     size = ask_style.size_note(len(ask_quotes.plain(draft)), longest(data))
     return ask_style.fill(text, title=title(data), size=size)
+
+
+def reader_prompt(data: dict, text: str = ask_style.READER) -> str:
+    """写完请没读过资料的读者读一遍的说明。"""
+    return ask_style.fill(text, title=title(data))
 
 
 def verify_prompt(data: dict, text: str = ask_style.VERIFY) -> str:
