@@ -33,7 +33,7 @@
 | `research-crawl-filings --redo` | 转换程序的 `convert.VERSION` 加一以后，把用旧版转的重转一遍 |
 | `research-crawl-filings --retry-failed` | 连着三次没成、已经不再试的，重新试 |
 
-定时任务 `scripts/crawl-filings.sh` 每天 22:10（香港时间）跑，一次最多 90 分钟（`MAX_MINUTES`），没做完的第二天接着做。
+定时任务 `scripts/crawl-filings.sh` 每天 22:10（香港时间）跑，一次最多 90 分钟（`MAX_MINUTES`），没做完的第二天接着做。第一次装上时先跑一次：两百来份要补，放到晚上正赶上有人用网站。它在跑的时候自动上线会等。
 
 - **一份坏了不耽误别的**：每份另开一个进程转，崩了、卡住 5 分钟，只记这一份。
 - **什么时候报失败**：偶尔一次查不到、下不来不算，第二天自己补。同一份、同一家的名单连着三次没成，或者一家都没查到，`/api/v1/status` 里 `crawl-filings` 才变成 `failed`，原话看 `research-status`。

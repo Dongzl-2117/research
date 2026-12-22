@@ -113,7 +113,7 @@ BACKUP_DIR=~/research-backups scripts/install-launchd.sh   # 同盘先顶用；�
 | `com.zldong.research.crawl-fangwei-zsxq` | 每天 08:40、20:40 |
 | `com.zldong.research.crawl-gudujinhuati` | 每天 09:20 |
 | `com.zldong.research.crawl-stratechery` | 每天 21:15（香港时间） |
-| `com.zldong.research.crawl-filings` | 每天 22:10（香港时间） |
+| `com.zldong.research.crawl-filings` | 每天 22:10（香港时间），第一次装上时先跑一次 |
 | `com.zldong.research.deploy` | 每 10 分钟，装好时先跑一次（见 [deploy.md](deploy.md)「更新」） |
 
 日志在 `~/Library/Logs/research/`。Mac mini 睡着时错过的那一次，醒来后 launchd 会补跑。卸载：

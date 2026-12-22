@@ -3,7 +3,7 @@
 #   每晚 00:37 夜间补齐（外链图片、观点、摘要、论点；NIGHTLY_OCR=1 时再加图片文字）、
 #   每晚 03:17 备份、每月 1 号 04:23 试恢复、
 #   每天 08:10 / 20:10 方伟公众号抓取、08:30 / 20:30 晚点LatePost抓取、08:40 / 20:40 方伟星球抓取、
-#   09:20 孤独进化体抓取、21:15 Stratechery 抓取、22:10 公司财报抓取（抓完入库，见 scripts/crawl-*.sh）、
+#   09:20 孤独进化体抓取、21:15 Stratechery 抓取、22:10 公司财报抓取（第一次装上时先跑一次；抓完入库，见 scripts/crawl-*.sh）、
 #   每 10 分钟自动上线（main 上 CI 通过的新提交拉下来重建，见 scripts/deploy.sh；装好时先跑一次）、
 #   Cloudflare 隧道常驻（scripts/tunnel.sh，登录后自己起、退出了再起；隧道凭证文件在才装，
 #   默认 ~/.cloudflared/investment.token，别的位置设 TUNNEL_TOKEN_FILE）。
@@ -116,6 +116,10 @@ for name in $NAMES; do
   launchctl bootout "$DOMAIN" "$plist" 2>/dev/null || true
   launchctl bootstrap "$DOMAIN" "$plist"
   echo "已装好 com.zldong.research.${name}"
+  if [ "$name" = "crawl-filings" ] && [ ! -f "$REPO/data/status/crawl-filings.json" ]; then
+    # 第一次装上先跑一次：两百来份等着补（不调模型），放到 22:10 正赶上有人用网站。跑过的有状态文件，重装时不再跑。
+    launchctl kickstart "$DOMAIN/com.zldong.research.crawl-filings" || echo "公司财报没能马上开跑，等 22:10 那一次" >&2
+  fi
 done
 # AIHOT 增量导入已删：以前装过的卸掉，状态文件也删。
 old="$AGENTS/com.zldong.research.ingest-aihot.plist"
