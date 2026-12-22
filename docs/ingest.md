@@ -14,6 +14,7 @@
 | linwenfeng-mp | wechat_mp | `research-ingest-wechat` |
 | linwenfeng-feishu | feishu | `research-ingest-feishu` |
 | heiheiwuchang | markdown | `research-ingest-markdown` |
+| company-filings | filing | 定时抓取 `research-crawl-filings`，没有单独的导入命令。见 [filings.md](filings.md) |
 
 `linwenfeng-feishu` 停用：网站、接口、问库都不出现，导入拒绝，库里的行留着。配置项和 `research-ingest-feishu` 还在，重新启用只改 `enabled`。启用时 `timeline: false`，不进首页按天和日汇总。`linwenfeng-mp` 停用，公众号不入库。雪球「黑黑无常」（`heiheiwuchang`）启用，`timeline: true`，进首页按天。只导入已经抓下来的原创帖和长文，不新抓；转发和评论回复不收。见下面的雪球专节。
 

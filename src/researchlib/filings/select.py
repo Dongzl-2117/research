@@ -360,7 +360,8 @@ def _short_unit(text: str) -> str:
     return f"{both[2]}{both[1]}" if both else text
 
 
-_NOTE_CELL = re.compile(r"附注(?:编号|号)?|注释")
+_NOTE_CELL = re.compile(r"附注[一二三四五六七八九十]{0,3}(?:编号|号)?|注释")
+_ONE_UNIT = re.compile(r"[（(]?(?:人民币)?(?:百万|千万|千|万|亿)?(?:元|美元|港元)(?:人民币)?[)）]?")
 _UNIT_WORD = re.compile(r"^[（(]|元|百万|千计|万计|^人民币$|^未经审[核计]$|^经审[核计]$")
 # 「同比变动 (%)」这样的列没有期间和单位，提取各列共有的词时不算它。
 _CHANGE_CELL = re.compile(r"变动|增减|变化|同比|环比|[%％]")
@@ -418,6 +419,13 @@ def _captioned(table: Table, unit: str) -> Table:
                     head = head[:-trail]
                 heads[i] = head
             break
+        # 「2026年6月30日 人民币千元 （未经审核）」「2025年12月31日 人民币千元 （经审核）」：单位夹在中间，也只写一遍。
+        units = [[word for word in heads[i] if _ONE_UNIT.fullmatch(word)] for i in dated]
+        if len(dated) >= 2 and units[0] and units.count(units[0]) == len(units) and all(
+                len(heads[i]) > len(units[0]) for i in dated):
+            said += [re.sub(r"^[（(]|[)）]$", "", word) for word in units[0]]
+            for i in dated:
+                heads[i] = [word for word in heads[i] if word not in units[0]]
         for i in columns:
             rows[0][i] = " ".join(heads[i])
         if said:

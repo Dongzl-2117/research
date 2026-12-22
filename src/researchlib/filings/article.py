@@ -21,7 +21,9 @@ from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
 _HEADING = re.compile(r"(#{2,6}) (.+)")
 # 「附注 16」这一列是翻到后面哪一条附注，切进段落里是噪音；网页上照样有。
-_NOTE_COLUMN = re.compile(r"附注(?:编号|号)?|注释")
+_NOTE_COLUMN = re.compile(r"附注[一二三四五六七八九十]{0,3}(?:编号|号)?|注释")
+# 「（未经审核）」「（经审核）」每个数后面跟一遍太啰嗦，段落里不写；网页的表头照旧有。
+_AUDITED = re.compile(r"\s*[（(]?(?:未经|经)审[核计][)）]?")
 _PLAIN_NAME = re.compile(r"项\s*目|科\s*目|名称|类别")
 _TOTAL = re.compile(r"小计|合计|总计|总额|净额$|^总|^本集团$")
 # 段末这么写的多半是后面那张表的说明，和表放在一起。
@@ -112,7 +114,7 @@ def table_lines(part: Part) -> list[tuple[int, str]]:
         label = row[0].rstrip("：:").strip() if row else ""
         values = []
         for index, value in enumerate(row[1:], 1):
-            name = names[index] if index < len(names) else ""
+            name = _AUDITED.sub("", names[index]).strip() if index < len(names) else ""
             if value and not _NOTE_COLUMN.fullmatch(name):
                 values.append(f"{name} {value}" if name else value)
         line = (f"{label}：" if label else "") + "；".join(values)

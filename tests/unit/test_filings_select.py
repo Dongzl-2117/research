@@ -166,6 +166,19 @@ def test_words_repeated_over_every_column_are_written_once():
     assert table.rows[0] == ["（未经审核，截至9月30日止三个月，人民币百万元）", "2026年", "2025年"]
 
 
+def test_a_unit_between_the_date_and_the_audit_label_is_written_once():
+    """资产负债表两列一个未审、一个已审，单位夹在中间。单位提到表头第一格，核对引用时才知道乘几。"""
+    head_row = ["", "附注七", "于2026年6月30日 人民币千元 （未经审核）", "于2025年12月31日 人民币千元 （经审核）"]
+    table = tidy([grid(head_row, ["存货", "16", "6,101", "5,472"])])[0].table
+    assert table.rows[0] == ["（人民币千元）", "附注七", "于2026年6月30日 （未经审核）", "于2025年12月31日 （经审核）"]
+
+
+def test_columns_in_different_currencies_keep_their_own_unit():
+    head_row = ["", "2025年 人民币千元", "2026年 人民币千元", "2026年 千美元"]
+    table = tidy([grid(head_row, ["收入", "100", "200", "28"])])[0].table
+    assert table.rows[0] == head_row
+
+
 # ---- 写成文章 --------------------------------------------------------------------------------
 
 

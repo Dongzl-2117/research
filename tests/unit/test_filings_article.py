@@ -43,6 +43,15 @@ def test_column_names_repeated_inside_a_table_take_over():
         "甲产品：营业收入 20；营业成本 10", "华东：2025年末 5；2024年末 4"]
 
 
+def test_the_note_column_and_the_audit_label_stay_out_of_the_sentence():
+    body = "\n".join([
+        "| （人民币千元） | 附注七 | 2026年6月30日 （未经审核） | 2025年12月31日 (经审计) |",
+        "| --- | --- | --- | --- |", "| 存货 | 16 | 6,101 | 5,472 |"])
+    part = parse(body)[0]
+    assert [line for _row, line in table_lines(part)] == ["存货：2026年6月30日 6,101；2025年12月31日 5,472"]
+    assert "（未经审核）" in to_html([part])  # 网页的表头照原件
+
+
 def test_chunks_carry_page_section_and_unit():
     first, second = make_chunks(parse(BODY))
     assert first.heading == "财务摘要"
