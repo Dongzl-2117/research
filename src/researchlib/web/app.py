@@ -25,7 +25,14 @@ from researchlib.duplicates import dedupe_if_needed
 from researchlib.health import read_status, write_status
 from researchlib.mentions import rebuild_if_stale
 from researchlib.web.api import api
-from researchlib.web.assets import FAVICON_CACHE, IMMUTABLE, MEDIA_CACHE, asset_version, hashed_media
+from researchlib.web.assets import (
+    FAVICON_CACHE,
+    FAVICON_PATHS,
+    IMMUTABLE,
+    MEDIA_CACHE,
+    asset_version,
+    hashed_media,
+)
 from researchlib.web.mcp import mcp
 from researchlib.web.routes import TEMPLATES, render_page, router
 from researchlib.web.site_gate import install_site_gate
@@ -170,7 +177,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
             # 可见性每次没缓存的请求照旧在源站核（Zhilin 11-14 同意，审核 O1）。
             elif path.startswith("/media/") and hashed_media(path[len("/media/"):]):
                 response.headers["Cache-Control"] = MEDIA_CACHE
-            elif path == "/favicon.svg":
+            elif path in FAVICON_PATHS:
                 response.headers["Cache-Control"] = FAVICON_CACHE
         return response
 

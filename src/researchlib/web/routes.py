@@ -76,7 +76,7 @@ from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
 from researchlib.web import queries
-from researchlib.web.assets import asset_url
+from researchlib.web.assets import STATIC_DIR, asset_url
 from researchlib.web.daybrief import compose_day_brief
 from researchlib.web.excerpt import EXCERPT_MIN_CHUNKS, build_outline, local_occurrence, locate
 from researchlib.web.excerpt import path as excerpt_path
@@ -130,14 +130,6 @@ TEMPLATES.env.tests["english"] = is_english
 TEMPLATES.env.filters["highlight_snippet"] = lambda text, terms, radius=110: highlight_snippet(
     text, "", radius=radius, terms=list(terms or [])
 )
-# 「研」字印章，和页头的品牌一致。颜色是浅色主题的强调色 --accent。
-# 字放在西文基线 y=23 上：中文字体的字身框大多在基线下约 0.12em 到上约 0.88em，换字体也居中；
-# dominant-baseline="central" 按各字体的行高算中线，Noto 下偏低 2 个单位。
-FAVICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-<rect width="32" height="32" rx="8" fill="#284f88"/>
-<text x="16" y="23" fill="#fff" font-size="19" font-weight="600" text-anchor="middle"
- font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, Noto Sans SC, sans-serif">研</text>
-</svg>"""
 
 
 def templates():
@@ -2381,6 +2373,9 @@ def robots():
     return PlainTextResponse("User-agent: *\nAllow: /\n")
 
 
+# 页面里写的是带版本号的 /static 地址（base.html）。根目录这两个给登录页，和没有写图标地址的地方：
+# 直接在浏览器里打开的接口和图片、收藏夹和笔记工具。
 @router.get("/favicon.svg")
-def favicon():
-    return Response(content=FAVICON, media_type="image/svg+xml")
+@router.get("/favicon.ico")
+def favicon(request: Request):
+    return FileResponse(STATIC_DIR / Path(request.url.path).name)
