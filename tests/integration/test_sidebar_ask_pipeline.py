@@ -529,10 +529,10 @@ def test_waiting_retries_arriving_together_register_one_job(conn, settings, monk
     gate = Barrier(2)
     over_quota = ask_module.over_quota
 
-    def enter_together(db):
+    def enter_together(db, **kwargs):
         # 两个请求都已查过该编号，都还没拿到登记用的事务锁。
         gate.wait(timeout=10)
-        return over_quota(db)
+        return over_quota(db, **kwargs)
 
     submitted = []
     monkeypatch.setattr(ask_module, 'over_quota', enter_together)

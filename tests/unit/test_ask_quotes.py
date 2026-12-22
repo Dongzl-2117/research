@@ -94,6 +94,9 @@ def test_labels_bold_dashes_and_empty_openers_are_cleaned_but_quotes_are_left_al
 @pytest.mark.parametrize("text", [
     "65/0.1=650", "2544亿/3800=6700万", "2544亿/3800=6600多万", "1.1^10*25/50=1.3", "48/74=65%",
     "18-5-7-2-1=3", "(300-65)×8140万=191亿", "10/3≈3",
+    # 一个标记里写了几个；千分位的逗号不是分隔。
+    "100-12=88；100-25=75；12-9=3", "100-12=88，12-9=3", "1，000*2=2000",
+    "20%-12%=8个百分点", "20-12=8个百分点",
 ])
 def test_right_sums_pass(text):
     assert quotes.sum_problem(text) == ""
@@ -105,6 +108,8 @@ def test_right_sums_pass(text):
     ("65/0.1", "看不懂"),
     ("1/0=3", "看不懂"),
     ("9^9^9=1", "看不懂"),
+    ("100-12=88；12-9=4", "「12-9=4」算错了"),
+    ("20%-12%=7个百分点", "算错了"),
     ("__import__('os')=1", "看不懂"),
 ])
 def test_wrong_or_unreadable_sums_are_named(text, said):
@@ -118,6 +123,14 @@ def test_numbers_must_be_in_the_cited_passage():
     assert _problems("他说的 100 倍站不住[2]。", given="它能涨 100 倍") == []
     assert _problems("续费率 92.7%[3]。到了 92.7% 就很难再高。") == []
     assert _problems("一年要花 650 美元[算：65/0.1=650]。") == []
+
+
+def test_rounded_numbers_and_either_way_of_writing_a_loss_are_accepted():
+    source = [{"n": 1, "text": "市值 1749 亿元，自由现金流-21亿美元，毛利率 12.4%。", "author": "", "date": ""}]
+    assert quotes.review("市值 1750 亿元上下[1]，自由现金流是负 21 亿美元[1]。", source, [])[1] == []
+    # 差出百分之一的、单位不对的，照样挑出来。
+    [issue] = quotes.review("市值 1700 亿元[1]，毛利率 12%[1]，自由现金流负 21 亿元[1]。", source, [])[1]
+    assert len(issue["problems"]) == 3
 
 
 def test_a_forgotten_citation_is_filled_in_from_the_passage_that_has_it():
@@ -170,6 +183,52 @@ def test_suggested_questions_dropped_by_the_edit_come_back():
     assert quotes.with_next(DRAFT, DRAFT) == DRAFT and quotes.with_next("一段。", "一段。") == "一段。"
 
 
+def test_a_table_may_be_sourced_by_the_sentences_around_it():
+    """出处和算式常写在表格前后的句子里，不一格一格标。12-23 试写的一张账目表就因为这个被改坏过。"""
+    table = "| 每 100 美元 | 进货 | 毛利 | 费用 | 剩下 |\n| - | - | - | - | - |\n| 开市客 | 89 | 11% | 9% | 2 |"
+    sums = "进货和剩下的是算出来的[算：100-11=89；11-9=2]。"
+    assert _problems(f"把 100 美元拆开，毛利率 11%[1]。\n\n{table}\n\n{sums}") == []
+    # 同一段里算过的，后一句拿来用也不用再标。
+    assert _problems("剩下的是算出来的[算：100-11=89]。每卖 100 美元，89 美元是进货的钱。") == []
+    # 隔了一节的不算；周围也没有的，照样挑出来。
+    assert _problems(f"毛利率 11%[1]。\n\n## 账目\n\n{table}\n\n没有出处。") == [
+        "数字 89 在标的出处里找不到", "数字 9% 在标的出处里找不到",
+    ]
+
+
+def test_sentences_must_not_lean_on_the_quote_beside_them():
+    quote = "[1「会员费几乎全是利润」]"
+    leads = ("它的账是这样算的", "芒格这样形容", "他解释过原因", "创始人就这么说过",
+             "段永平说", "芒格早就提醒过：", "他称")
+    for sentence in leads:
+        assert any("引出旁边的原话" in item for item in _problems(f"{sentence}{quote}。")), sentence
+    assert any("「有人」" in item for item in _problems(f"有人把它看成收租{quote}。"))
+    assert _problems(f"他这样说完，利润还是涨了{quote}。") == []
+
+
+def test_stubs_that_only_introduce_a_quote_are_dropped_and_the_quote_stays():
+    quote = "[1「会员费几乎全是利润」]"
+    rest = f"续费的人九成以上。\n\n段永平说{quote}。\n\n年费涨了，芒格说会员也没有走{quote}。"
+    assert quotes.drop_stubs(f"利润靠年费[2]。段永平说{quote}。{rest}") == f"利润靠年费[2]{quote}。{rest}"
+    table = f"| 甲 |\n| --- |\n| 他说{quote} |\n\n## 他说"
+    assert quotes.drop_stubs(table) == table
+
+
+def test_a_quote_already_copied_into_the_sentence_is_not_shown_twice():
+    say = "[1「会员费几乎全是利润」]"
+    assert quotes.tidy(f"他写“会员费，几乎全是利润”{say}。年费涨过两次{say}。") == (
+        f"他写“会员费，几乎全是利润”[1]。年费涨过两次{say}。"
+    )
+
+
+def test_an_explanation_in_brackets_is_given_once():
+    text = "护城河（别人抢不走的优势）很深。\n\n它的{}来自会员（2024 年）。\n\n会员（2024 年）还在涨。"
+    assert quotes.tidy(text.format("护城河（别人抢不走的优势）")) == text.format("护城河")
+    # 表格里每行都写的说明、原话里的字都不动。
+    row = "| 甲（按人民币计） |\n| 乙（按人民币计） |\n[1「它（别人抢不走的优势）」]（别人抢不走的优势）"
+    assert quotes.tidy(row) == row
+
+
 def test_authors_dates_style_and_headings():
     assert _problems("段永平说会员费几乎全是利润[1]。") == ["标的出处不是段永平写的"]
     assert _problems("2025 年 3 月 5 日他算过这笔账[1]。") == ["日期 2025 年 3 月 5 日和标的出处对不上"]
@@ -200,6 +259,13 @@ def test_repair_replaces_only_the_flagged_sentences():
     fixed, changed = quotes.apply_fixes(checked, issues, fixes)
     # 表格那一行改完少了竖线，不用；整句没根据的删掉。
     assert changed == 2 and "费用率 9%[1]。" in fixed and table in fixed and "早就买了" not in fixed
+
+
+def test_a_repair_never_prints_an_excuse():
+    line = "| 开市客 | 99 | 12% |"
+    issues = [{"line": 0, "start": 0, "end": len(line), "sentence": line, "refs": [], "problems": ["x"]}]
+    assert quotes.apply_fixes(line, issues, {1: "| 开市客 | 出处未给出 | 12% |"}) == (line, 0)
+    assert quotes.apply_fixes(line, issues, {1: "| 开市客 |  | 12% |"}) == ("| 开市客 |  | 12% |", 1)
 
 
 @pytest.mark.parametrize("reply", ["", "没有 JSON", '{"1": ', '["1"]', '{"1": 3}'])

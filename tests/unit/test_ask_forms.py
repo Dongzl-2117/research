@@ -24,11 +24,25 @@ def test_every_form_has_a_title_and_prompts_without_leftover_slots(form):
         assert not re.search(r"\{\w*\}", text), text
     assert len(title) <= 500
     assert "".join(text for text, _slot in ask_forms.parts(data)) == title
-    assert [slot for _text, slot in ask_forms.parts(data) if slot] == [slot.name for slot in form.slots]
+    assert [slot for _text, slot in ask_forms.parts(data) if slot] == [
+        slot.name for slot in form.slots if not slot.optional
+    ]
     # 整篇的几种结尾给三个可以接着问的，配一篇示例；写在句子旁边的不给。
     assert (ask_quotes.NEXT_HEADING in prompts[0]) is not form.short
     assert (ask_style.EXAMPLE_NOTE in prompts[0]) is not form.short
     assert form.article is form.short is (form.id not in (*ask_forms.PAGE_FORMS, "free"))
+
+
+def test_a_draft_that_runs_long_is_sent_back_with_the_length_to_reach():
+    for form_id in (*ask_forms.PAGE_FORMS, "free"):
+        assert ask_forms.longest({"id": form_id}) >= 1500, form_id
+    assert ask_forms.longest({"id": "line"}) == ask_forms.longest(None) == 0
+    data = ask_forms.clean("debate", {"topic": "自营电商"})
+    most = ask_forms.longest(data)
+    # 标记不算字数；超出一成以内的不管。
+    assert ask_style.SAME_SIZE in ask_forms.edit_prompt(data, draft="字" * most + "[12「原话原话原话」]" * 99)
+    long = ask_forms.edit_prompt(data, draft="字" * most * 2)
+    assert f"原稿 {most * 2} 字" in long and f"改到 {most} 字以内" in long and ask_style.SAME_SIZE not in long
 
 
 def test_title_puts_a_space_between_chinese_and_latin_only():
@@ -51,6 +65,14 @@ def test_title_puts_a_space_between_chinese_and_latin_only():
 def test_bad_forms_are_refused_in_words_the_reader_can_use(form, slots, said):
     with pytest.raises(ValueError, match=said):
         ask_forms.clean(form, slots)
+
+
+def test_where_the_reader_was_is_kept_but_stays_out_of_the_title():
+    form = ask_forms.clean("here", {"question": "这是为什么？", "beside": "在美国，人比油贵得多"})
+    assert ask_forms.title(form) == "这是为什么？" and form["slots"]["beside"] == "在美国，人比油贵得多"
+    assert ask_forms.clean("here", {"question": "这是为什么？"})["slots"] == {"question": "这是为什么？"}
+    with pytest.raises(ValueError, match="还没填问题"):
+        ask_forms.clean("here", {"beside": "在美国"})
 
 
 def test_no_form_means_a_free_question_and_unknown_stored_forms_are_ignored():
@@ -99,6 +121,8 @@ def test_the_examples_agree_with_each_other_on_the_made_up_numbers():
     assert 0.9 < 1200 * 8 / 10000 < 1 and 9 <= 9 / (1200 * 8 / 10000) < 10 and 2400 / (1200 * 8) == 0.25
     # 一家店一年摊的修理费用也对得上：2400 万摊到 1200 家正好是「修理和巡店 2 万」。
     assert 2400 / 1200 == 2
+    # 一年新开 150 家，八年 2400 家；22 倍跌到 15 倍，一年不到 4%。
+    assert 1200 + 150 * 8 == 2400 and (2 * 15 / 22) ** (1 / 8) - 1 < 0.04
 
 
 def test_trials_are_checked_before_anything_runs():
