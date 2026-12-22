@@ -76,7 +76,7 @@ curl -s -o /dev/null -D - -w 'total %{time_total}s\n' 'https://investment.zldong
 11-13 审核从云端量过：服务器上只花零点几秒的页面，读者要等 5 到 15 秒，一张 475KB 的截图 24 秒。慢在 Mac mini 经隧道到 Cloudflare 那一段（约每秒 25 到 30KB，另有每个请求 0.8 到 2 秒的固定延迟），读者那头不慢：同一时间 Cloudflare 边缘缓存命中的 `site.css` 0.16 秒。代码里做了三件事（审核 O1、F1、F14）：
 
 - **源站压缩**：`web/app.py` 加了 `GZipMiddleware`（1000 字节以上，级别 6；图片和下载文件不压）。页面、样式、脚本、JSON 压到四分之一上下再走隧道：文章页 230KB→66KB，首页 104KB→23KB，`site.css` 97KB→23KB，一条全库问库回答 463KB→135KB。
-- **图片让浏览器缓存**：`/media` 下按内容哈希命名的图（`<来源或 remote>/<前两位>/<sha256>.<扩展名>`）回 `private, max-age=31536000, immutable`，读者第二次打开不用再等；`private` 不进 Cloudflare 的共享缓存，没缓存的请求照旧在源站核可见性。代价是读者看过的图留在他自己的浏览器里，文章后来隐藏了他那份缓存还在（Zhilin 11-14 同意）。不是哈希名字的、404 的照旧 `no-store`。站标 `/favicon.svg` 缓存一天。
+- **图片让浏览器缓存**：`/media` 下按内容哈希命名的图（`<来源或 remote>/<前两位>/<sha256>.<扩展名>`）回 `private, max-age=31536000, immutable`，读者第二次打开不用再等；`private` 不进 Cloudflare 的共享缓存，没缓存的请求照旧在源站核可见性。代价是读者看过的图留在他自己的浏览器里，文章后来隐藏了他那份缓存还在（Zhilin 11-14 同意）。不是哈希名字的、404 的照旧 `no-store`。站标在页面里用 `/static` 下带版本号的地址，改了下一次打开就换上；根目录的 `/favicon.svg`、`/favicon.ico` 缓存一天。
 - **问库轮询轻量版**：`/api/v1/answers/{id}?brief=1` 整合中只带半截回答已经引到的那几段出处，整合完再带全部出处，`before`、`after` 一律不带；页面轮询用它，超时 60 秒（以前每次传全量近 500KB，超过脚本 15 秒的等待，进度和结果都显示不出来）。
 
 上线后核对：`curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://investment.zldong.com/ | grep -i content-encoding` 有 `gzip` 或 `zstd`；图片地址回 `cache-control: private, max-age=31536000, immutable`。
@@ -179,7 +179,7 @@ curl -s https://hub.docker.com/v2/repositories/library/python/tags/3.12-slim-boo
 
 隧道在应用外面做，没有加 Cloudflare Access。
 
-12-15 起应用里有一道站长门禁（Zhilin：「先简单通过输入邮箱放行」，`src/researchlib/web/site_gate.py`）：宿主机 `.env` 写 `SITE_OWNER_EMAIL=<站长邮箱>`，重启 app 后整站要先在 `/login` 输这个邮箱才能看，输对了浏览器记一年；JSON 接口和 MCP 在请求头带 `X-Site-Owner: <站长邮箱>`，没带回 401。`/health`、`/robots.txt`、`/favicon.svg`、`/static/` 不拦，自动上线照旧在本机读 `/health`。不设这一行就和以前一样谁都能看。这道门不发验证码，只挡扫站的机器人和路人，知道邮箱的人能进；要更严再在 Cloudflare Zero Trust 加 Access。邮箱只写在 `.env`，不进仓库。
+12-15 起应用里有一道站长门禁（Zhilin：「先简单通过输入邮箱放行」，`src/researchlib/web/site_gate.py`）：宿主机 `.env` 写 `SITE_OWNER_EMAIL=<站长邮箱>`，重启 app 后整站要先在 `/login` 输这个邮箱才能看，输对了浏览器记一年；JSON 接口和 MCP 在请求头带 `X-Site-Owner: <站长邮箱>`，没带回 401。`/health`、`/robots.txt`、`/favicon.svg`、`/favicon.ico`、`/static/` 不拦，自动上线照旧在本机读 `/health`。不设这一行就和以前一样谁都能看。这道门不发验证码，只挡扫站的机器人和路人，知道邮箱的人能进；要更严再在 Cloudflare Zero Trust 加 Access。邮箱只写在 `.env`，不进仓库。
 
 `cloudflared` 指向本机回环地址：
 

@@ -27,6 +27,8 @@
   --accent-soft: #284f881f;
   --accent-softer: #284f880f;
   --accent-contrast: #fff;
+  /* 图标的封面色，和 favicon.svg 里浅、深两个值一致 */
+  --logo: #284f88;
   --hot: #b3402a;
   --amber: #b8873a;
   --amber-ink: #7c5a24;
@@ -89,6 +91,7 @@
   --accent-soft: #88b4ed1f;
   --accent-softer: #88b4ed0f;
   --accent-contrast: #0d1624;
+  --logo: #4574b8;
   --hot: #d86a52;
   --amber: #d3b26a;
   --amber-ink: #d3b26a;
@@ -210,7 +213,7 @@ img { max-width: 100%; }
 [data-theme="dark"] .nav-link[aria-current="page"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
 /* 来源前面的小圆点：没选中时淡一些 */
 
-/* 品牌：「研」字印章加字标。苹方最粗是 600，写 700、900 在 Mac 上也只有这么粗。 */
+/* 品牌：图标（_logo.html）加字标。苹方最粗是 600，写 700、900 在 Mac 上也只有这么粗。 */
 .brand {
   display: flex;
   align-items: center;
@@ -224,22 +227,8 @@ img { max-width: 100%; }
   line-height: 1;
   white-space: nowrap;
 }
-.brand i {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin-right: 10px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 15px;
-  font-style: normal;
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 1;
-}
+.logo { flex: none; width: 24px; height: 32px; color: var(--logo); }
+.brand .logo { margin-right: 11px; }
 /* 标题用宋体：品牌、页面标题、卡片标题、日期栏、公司和作者名。文章页标题在 .reader h1 里设，公司页的小标题在各自的规则里设。 */
 .brand, .page-head h1, .company-title h1, .item-title, .daybar h2, .author-card h2 {
   font-family: var(--font-serif);
@@ -758,7 +747,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 }
 .empty-state h1 { margin: 8px 0 0; color: var(--ink); font-size: 20px; font-weight: 700; }
 .empty-state .brand { justify-content: center; height: auto; margin: 0 0 8px; }
-.empty-state .brand i { width: 44px; height: 44px; margin: 0; border-radius: 12px; font-size: 24px; }
+.empty-state .logo { width: 48px; height: 64px; margin: 0; }
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1072,7 +1061,7 @@ tbody tr:hover td { background: var(--accent-softer); }
     color: var(--ink-3);
     font-size: 16px;
   }
-  .shell:has(.reader) .brand i { width: 22px; height: 22px; margin-right: 8px; border-radius: 6px; font-size: 13px; }
+  .shell:has(.reader) .brand .logo { width: 18px; height: 24px; margin-right: 9px; }
   .shell:has(.reader) .nav-label { padding-top: 10px; }
   .shell:has(.reader) .nav-link {
     height: 34px;
@@ -1163,7 +1152,7 @@ tbody tr:hover td { background: var(--accent-softer); }
     font-size: 0;
     letter-spacing: 0;
   }
-  .sidebar .brand i { width: 32px; height: 32px; margin: 0; border-radius: 9px; font-size: 17px; }
+  .sidebar .brand .logo { width: 27px; height: 36px; margin: 0; }
   .sidebar nav { width: 100%; margin: 0; padding: 0; scrollbar-width: none; }
   .sidebar .nav-label,
   .sidebar nav > a.nav-link { display: none; }
@@ -1211,7 +1200,7 @@ tbody tr:hover td { background: var(--accent-softer); }
     transform: translateY(calc(var(--theme-index, 1) * 100%));
   }
 }
-/* 手机横屏只有 400 来高：字收起来只留图标，品牌印章也收掉（「按天」就是首页），五个入口和开关放得下。 */
+/* 手机横屏只有 400 来高：字收起来只留图标，品牌图标也收掉（「按天」就是首页），五个入口和开关放得下。 */
 @media (min-width: 600px) and (max-width: 1023px) and (max-height: 520px) {
   .sidebar { padding-top: 10px; }
   .sidebar .brand { display: none; }

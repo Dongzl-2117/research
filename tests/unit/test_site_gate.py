@@ -42,7 +42,8 @@ def test_pages_send_strangers_to_login_and_api_says_401(tmp_path):
 def test_open_paths_need_no_login(tmp_path):
     client = _client(tmp_path)
     assert client.get("/robots.txt").status_code == 200
-    assert client.get("/favicon.svg").status_code == 200
+    for icon in ("/favicon.svg", "/favicon.ico", "/static/apple-touch-icon.png"):
+        assert client.get(icon).status_code == 200, icon
     assert client.get("/login").status_code == 200
 
 

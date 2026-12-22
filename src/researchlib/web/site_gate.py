@@ -7,7 +7,7 @@
 - 浏览器：没登录的打开任何页面都转到 /login，输对邮箱写一个一年的 cookie，值是邮箱的 HMAC，不存邮箱原文。
   /logout 清掉。
 - 脚本和 AI（JSON 接口、MCP）：请求头带 `X-Site-Owner: <邮箱>`。没带的 /api/ 回 401 JSON。
-- 不拦：/login、/logout、/health（自动上线在本机读它等新提交）、/robots.txt、/favicon.svg、/static/。
+- 不拦：/login、/logout、/health（自动上线在本机读它等新提交）、/robots.txt、/favicon.svg、/favicon.ico、/static/。
 """
 
 from __future__ import annotations
@@ -20,16 +20,19 @@ from urllib.parse import quote
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
+from researchlib.web.assets import FAVICON_PATHS
+
 COOKIE = "site_owner"
 HEADER = "x-site-owner"
 COOKIE_MAX_AGE = 365 * 24 * 3600
-OPEN_PATHS = frozenset({"/login", "/logout", "/health", "/robots.txt", "/favicon.svg"})
+OPEN_PATHS = frozenset({"/login", "/logout", "/health", "/robots.txt"}) | FAVICON_PATHS
 
 LOGIN_PAGE = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>投资研究库</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
 body{{font-family:system-ui,-apple-system,sans-serif;max-width:22rem;margin:18vh auto;padding:0 1rem}}
 label,input,button{{display:block;width:100%;box-sizing:border-box;font-size:1rem}}

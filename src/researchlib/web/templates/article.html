@@ -142,7 +142,7 @@
     {# 还没问时：问候（和问库页同一句）和几道可以问的题（这篇以前问过的在前），点一下按「只问这篇」填进输入框，不直接发。
        不写怎么用的说明（#237）；范围看输入框左下角那枚标签。 #}
     <div class="ask-welcome chat-welcome">
-      <i class="ask-seal" aria-hidden="true">研</i>
+      {% include "_logo_title.html" %}
       <h3>想从资料里了解什么？</h3>
       {% if chat_suggestions %}
       <ul class="ask-suggest" aria-label="可以这样问">
