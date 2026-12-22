@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 
 from researchlib.filings.pdf import Block, Filing, Table
-from researchlib.filings.select import choose, filing_article, style_of, tidy
+from researchlib.filings.select import choose, filing_article, notes_ready, style_of, tidy
 from researchlib.filings.text import arabic_dates, plain, simplify
 
 
@@ -57,6 +57,8 @@ def test_numbers_and_ordinary_text_are_left_alone():
     ("5. 存货", "n", 5, "存货"),
     ("(2) 应收账款", "(n)", 2, "应收账款"),
     ("经营情况", "plain", 0, "经营情况"),
+    ("四  合并财务报表项目附注(续)", "cn", 4, "合并财务报表项目附注(续)"),
+    ("一般风险准备", "plain", 0, "一般风险准备"),
 ])
 def test_heading_marks(title, style, number, bare):
     assert style_of(title) == (style, number, bare)
@@ -200,3 +202,119 @@ def test_article_marks_every_page_and_links_to_the_original():
         "＃ 代表若干。\n",
     ]
     assert picked.kept == picked.total > 0
+
+
+# ---- 财务报表附注：没加粗的标题、每页重印的几行、只说一次的单位 --------------------------------
+
+
+def notes_kept(blocks) -> list[str]:
+    return kept(notes_ready(blocks, "cn"))
+
+
+def test_note_titles_that_are_not_bold_are_still_titles():
+    assert notes_kept([
+        head("第八节 财务报告", 2),
+        para("二  主要会计政策和会计估计"), para("(12) 存货"), para("存货按成本与可变现净值孰低计量。"),
+        para("四  合并财务报表项目附注"), para("(9) 存货"), para("存货明细。"),
+        para("(10) 固定资产"), para("固定资产明细。"), para("41、销售费用"), para("销售费用明细。"),
+        para("十八  公司财务报表主要项目附注"), para("(1) 营业收入"), para("母公司的收入。"),
+    ]) == ["存货明细。", "销售费用明细。"]
+
+
+def note_page(page: int, *blocks: Block, first: bool = False) -> list[Block]:
+    top = ["某某股份有限公司", "2025年度财务报表附注", "(除特别注明外，金额单位为人民币千元)"]
+    mark = "四  合并财务报表项目附注" + ("" if first else "(续)")
+    return [*(para(line, page) for line in (*top, mark)), *blocks]
+
+
+def note_pages() -> list[Block]:
+    blocks = [head("第八节 财务报告", 2, 1)]
+    for page in range(2, 14):
+        amounts = grid(["", "2025年末", "2024年末"], ["原材料", f"{page},472,839", "1,524,521"], page=page)
+        blocks += note_page(page, para(f"({page}) {'存货' if page == 2 else '固定资产'}", page), amounts,
+                            first=page == 2)
+    return blocks
+
+
+def test_lines_printed_on_top_of_every_page_of_the_notes_are_dropped():
+    read = [block.text for block in notes_ready(note_pages(), "cn") if block.kind != "t"]
+    assert "某某股份有限公司" not in read and "(除特别注明外，金额单位为人民币千元)" not in read
+    assert read.count("2025年度财务报表附注") == 1  # 第一次出现的留着，后面靠它分章节
+    assert "(13) 固定资产" in read
+
+
+def test_a_unit_said_once_is_written_on_every_table():
+    tables = tidy(choose(notes_ready(note_pages(), "cn"), "cn", whole=False).blocks)
+    assert [block.table.rows[0][0] for block in tables if block.kind == "t"] == ["（金额单位：人民币千元）"]
+
+
+@pytest.mark.parametrize("said, unit", [
+    ("财务附注中报表的单位为：元", "元"),
+    ("财务报表及附注的单位为：千元", "千元"),
+    ("本公司编制本财务报表所采用的货币为人民币，除有特别说明外，均以人民币千元为单位表示。", "人民币千元"),
+    ("（除特别注明外，货币单位均以人民币百万元列示）", "人民币百万元"),
+    ("本财务报表以人民币列示，除特别注明外，均四舍五入取整到百万元。", "人民币百万元"),
+])
+def test_ways_of_saying_the_unit_once(said, unit):
+    blocks = [head("第八节 财务报告", 2), para(said), head("1、存货", 4), grid(["", "期末"], ["原材料", "5,472,839"])]
+    assert [block.text for block in notes_ready(blocks, "cn")][-2] == f"金额单位：{unit}"
+    # 下一章不算数。
+    later = notes_ready([*blocks, head("第九节 其他", 2), grid(["", "期末"], ["甲", "5,472,839"])], "cn")
+    assert later[-2].kind == "h"
+
+
+def test_a_unit_is_not_put_on_people_shares_or_tables_that_have_their_own():
+    said = [head("第八节 财务报告", 2), para("(除特别注明外，金额单位为人民币千元)")]
+    for table in (
+        grid(["专业", "人数"], ["生产人员", "93,559"]),
+        grid(["", "期末 人民币元"], ["原材料", "5,472,839"]),
+        grid(["", "期末"], ["股份总数（股）", "5,472,839"]),
+    ):
+        assert notes_ready([*said, head("1、甲", 4), table], "cn")[-2].text == "1、甲"
+    own = notes_ready([*said, para("单位：万元"), grid(["", "期末"], ["原材料", "5,472,839"])], "cn")
+    assert own[-2].text == "单位：万元"
+
+
+def test_a_table_split_in_two_keeps_the_unit_of_its_first_part():
+    first, second = grid(["", "期末"], ["资产", "5,472,839"]), grid(["", "期末"], ["负债", "1,524,521"])
+    blocks = [head("一、主要财务数据"), para("单位：元 币种：人民币"), first, second, head("二、股东情况"),
+              grid(["", "持有"], ["甲", "5,472,839"])]
+    ready = notes_ready(blocks, "cn")
+    assert [block.text for block in ready if block.kind == "p"] == ["单位：元 币种：人民币"] * 2
+    assert [b.table.rows[0][0] for b in tidy(ready) if b.kind == "t"] == ["（人民币元）", "（人民币元）", ""]
+
+
+@pytest.mark.parametrize("line, caption", [
+    ("编制单位：某某股份有限公司 2026年3月31日 单位：元", "单位：元"),
+    ("单位：千元 币种：人民币 审计类型：未经审计", "人民币千元"),
+    ("利润表 单位：元", "利润表 单位：元"),
+])
+def test_a_unit_written_after_something_else_on_the_line(line, caption):
+    [table] = tidy([para(line), grid(["项目", "本期"], ["营业收入", "5,472,839"])])
+    assert table.table.rows[0][0] == f"项目（{caption}）"
+
+
+def test_statements_named_with_a_period_or_continued_are_kept():
+    assert kept([
+        head("第八节 财务报告", 2),
+        head("2026年6月30日合并资产负债表"), para("资产。"), head("合并资产负债表 - 续"), para("负债。"),
+        head("母公司股东权益变动表 - 续"), para("母公司的数。"),
+        head("截至2026年6月30日止六个月期间合并及公司利润表"), para("利润。"),
+        head("2026年半年度合并及公司现金流量表（续）"), para("现金。"),
+        head("(一) 公司基本情况", 4), para("公司概况。"),
+        head("(五) 合并财务报表项目注释", 4), head("9、存货", 4), para("存货明细。"),
+    ]) == ["资产。", "负债。", "利润。", "现金。", "存货明细。"]
+
+
+def test_a_section_after_a_heading_that_was_missed_is_read_on_its_own():
+    """「七、（续）」每页重印，中间夹着没编号的小标题：后面的「十八、」不能算在「2、或有事项」底下。"""
+    assert kept([
+        head("第十节 财务报告", 2),
+        head("七、合并财务报表项目注释"), head("1、在建工程", 4), para("在建明细。"),
+        head("工程物资", 4), para("物资明细。"),  # 后面没有「2、」，当它是新的一节
+        head("3、营业收入和营业成本", 4), para("收入明细。"),
+        head("七、合并财务报表项目注释（续）"), head("4、销售费用", 4), para("费用明细。"),
+        head("十六、承诺及或有事项"), head("2、或有事项", 4), para("担保若干。"),
+        head("十八、其他重要事项"), head("1、分部报告", 4), para("分部明细。"),
+        head("十九、母公司财务报表主要项目注释"), head("1、营业收入和营业成本", 4), para("母公司收入。"),
+    ]) == ["在建明细。", "收入明细。", "费用明细。", "分部明细。"]
