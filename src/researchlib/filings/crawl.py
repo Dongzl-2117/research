@@ -7,6 +7,9 @@
 
 不调模型，不花钱：下载走公开网站，向量用本机的服务。一份出错记下来接着做下一份，下次再试，试满三次不再试
 （--retry-failed 重新试）。原件不存，链接、页数和 SHA-256 记在 raw_meta 里，随时能从官方网站再下。
+
+偶尔一次查不到、下不来，第二天自己就补上了，退出码照样是 0；同一家的名单、同一份财报连着三次没成，
+或者这次一家都没查到，才以 1 退出，让 research-status 报出来。
 """
 
 from __future__ import annotations
@@ -73,9 +76,15 @@ class Report:
     updated: list[str] = field(default_factory=list)
     unchanged: int = 0
     failed: list[str] = field(default_factory=list)
+    stuck: list[str] = field(default_factory=list)  # 连着三次没成的，要有人看
+    unlisted: int = 0  # 名单没查到的公司数
     given_up: int = 0
     unknown: list[str] = field(default_factory=list)
     left: int = 0
+
+    @property
+    def needs_a_look(self) -> bool:
+        return bool(self.stuck) or 0 < self.companies == self.unlisted
 
     def render(self) -> str:
         lines = [
@@ -111,6 +120,13 @@ def _save_failures(conn, failures: dict[str, dict]) -> None:
     conn.commit()
 
 
+def _count(failures: dict[str, dict], key: str, title: str, exc: Exception) -> int:
+    """又没成一次，返回一共几次。"""
+    times = int((failures.get(key) or {}).get("times") or 0) + 1
+    failures[key] = {"times": times, "title": title, "why": str(exc)[:200]}
+    return times
+
+
 def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) -> Converted:
     """下载、转换一份。"""
     payload = get(notice.url, None)
@@ -141,14 +157,21 @@ def crawl(
     report = Report(companies=len(companies))
     deadline = time.monotonic() + max_minutes * 60 if max_minutes > 0 else None
     notices: list[Notice] = []
+    failures = {} if retry_failed else _failures(conn)
     for company in companies:
+        listing_key = f"list:{company.market}:{company.code}"
         try:
             listing = list_notices(company, get, today)
         except (DownloadError, ListingError) as exc:
-            report.failed.append(f"{company.name} 的公告列表查不到：{exc}")
+            line = f"{company.name} 的公告列表查不到：{exc}"
+            report.failed.append(line)
+            report.unlisted += 1
+            if _count(failures, listing_key, company.name, exc) >= MAX_ATTEMPTS:
+                report.stuck.append(line)
             continue
         finally:
             time.sleep(pause)
+        failures.pop(listing_key, None)
         notices += listing.notices
         report.unknown += [f"{company.name}：{title}" for title in listing.unknown]
     report.listed = len(notices)
@@ -160,7 +183,7 @@ def crawl(
             say(f"{notice.published_at:%Y-%m-%d}  {notice.title}  {notice.url}")
         report.left = len(todo)
         return report
-    failures = {} if retry_failed else _failures(conn)
+    _save_failures(conn, failures)
     matcher = CompanyMatcher(load_company_rows(conn))
     conn.commit()
     tried = 0
@@ -180,10 +203,10 @@ def crawl(
             if conn.closed or conn.broken:
                 raise  # 库断了，后面的也存不进去
             conn.rollback()
-            times = int(past.get("times") or 0) + 1
-            failures[notice.url] = {"times": times, "title": notice.title, "why": str(exc)[:200]}
-            _save_failures(conn, failures)
             report.failed.append(f"{notice.title}：{exc}")
+            if _count(failures, notice.url, notice.title, exc) >= MAX_ATTEMPTS:
+                report.stuck.append(report.failed[-1])
+            _save_failures(conn, failures)
             say(f"没成：{notice.title}：{exc}")
         else:
             if failures.pop(notice.url, None) is not None:
@@ -241,8 +264,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
     print(report.render())
-    if report.failed:
-        print(f"{len(report.failed)} 处没成：{report.failed[0]}", file=sys.stderr)
+    if report.needs_a_look:
+        print(f"{len(report.failed)} 处没成：{(report.stuck or report.failed)[0]}", file=sys.stderr)
         return 1
     return 0
 

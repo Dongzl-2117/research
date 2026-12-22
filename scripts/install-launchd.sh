@@ -48,7 +48,7 @@ if [ "$INSTALL_NIGHTLY" = "1" ]; then
   NAMES="$NAMES nightly"
 fi
 if [ "$INSTALL_CRAWL" = "1" ]; then
-  NAMES="$NAMES crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery"
+  NAMES="$NAMES crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery crawl-filings"
 fi
 if [ "$INSTALL_DEPLOY" = "1" ]; then
   NAMES="$NAMES deploy"
@@ -63,7 +63,7 @@ fi
 DOMAIN="gui/$(id -u)"
 
 if [ "${1:-}" = "--uninstall" ]; then
-  for name in backup restore-check nightly crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery ingest-aihot deploy tunnel; do
+  for name in backup restore-check nightly crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery crawl-filings ingest-aihot deploy tunnel; do
     plist="$AGENTS/com.zldong.research.$name.plist"
     launchctl bootout "$DOMAIN" "$plist" 2>/dev/null || true
     rm -f "$plist"
@@ -73,7 +73,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   rm -f "$REPO/data/status/ingest-aihot.json" "$REPO/data/status/nightly.json" \
     "$REPO/data/status/crawl-fangwei-mp.json" "$REPO/data/status/crawl-fangwei-zsxq.json" \
     "$REPO/data/status/crawl-gudujinhuati.json" "$REPO/data/status/crawl-latepost.json" \
-    "$REPO/data/status/crawl-stratechery.json" \
+    "$REPO/data/status/crawl-stratechery.json" "$REPO/data/status/crawl-filings.json" \
     "$REPO/data/status/fetch-images.json" \
     "$REPO/data/status/deploy.json" "$REPO/data/status/.deploy-last" "$REPO/data/status/.deploy-seen"
   exit 0
@@ -148,7 +148,7 @@ if [ "$INSTALL_NIGHTLY" != "1" ]; then
   drop nightly "不要夜间补齐了" nightly.json fetch-images.json
 fi
 if [ "$INSTALL_CRAWL" != "1" ]; then
-  for name in crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery; do
+  for name in crawl-fangwei-mp crawl-fangwei-zsxq crawl-gudujinhuati crawl-latepost crawl-stratechery crawl-filings; do
     drop "$name" "不要定时抓取了" "${name}.json"
   done
 fi

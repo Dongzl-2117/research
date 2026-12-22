@@ -23,12 +23,16 @@
 所引段落是没译的英文原文时，中文句子和它字对字比不了：不查「几乎没有一样的说法」，中文引语也不按原文找；
 数字照查，英文拼出来的数（forty-seven、two hundred）也算；换了单位的按数值比（4700 万 = 47 million，
 32 亿 = $3.2 billion）。引语和原文只差「的」「了」这类虚字的不算对不上。
+
+公司财报的表格按千元、百万元列数，单位只在表名里写一次，回答里换算成「28.3 亿元」：按表名里的单位换过去，
+四舍五入到回答写的那一位相等就算对上（见 _filing_numbers）。
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from decimal import Decimal
 
 from researchlib.financial_evidence import Number, numbers
 
@@ -311,8 +315,62 @@ def _evidence_numbers(text: str) -> set[tuple]:
 _BARE_AMOUNT_FROM = 10**4
 
 
+# 财报的段落开头写着第几页（filings.article），表名单独占一行，写在括号里：「（截至6月30日止六个月，人民币千元）」。
+_FILING_PAGE = re.compile(r"〔第 \d+ 页〕")
+_FILING_UNIT = re.compile(
+    r"(?P<scale>百万|千万|千|万|亿)?(?P<unit>美元|港元|港币|元)|以?(?P<count>百万|千|万)(?=计|股)")
+_FILING_SCALE = {None: 1, "千": 10**3, "万": 10**4, "百万": 10**6, "千万": 10**7, "亿": 10**8}
+_FILING_CURRENCY = {"美元": "USD", "港元": "HKD", "港币": "HKD"}
+
+
+def _filing_unit(text: str) -> tuple[int, str] | None:
+    """「人民币千元」「百万美元」「以千计」：(乘几, 币种)。每股多少元不算，那是另一个数。"""
+    match = _FILING_UNIT.search(re.sub(r"每[^，。；（）()]{0,12}元(?:/股)?", " ", text))
+    if match is None:
+        return None
+    return _FILING_SCALE[match["scale"] or match["count"]], _FILING_CURRENCY.get(match["unit"] or "", "元")
+
+
+def _filing_numbers(text: str) -> set[tuple]:
+    """财报段落里的数按表名（或行名）写的单位换成整数金额：{(数值, 单位, "约")}，比对时允许四舍五入。"""
+    if not _FILING_PAGE.search(text or ""):
+        return set()
+    found: set[tuple] = set()
+    table: tuple[int, str] | None = None
+    for line in text.split("\n"):
+        if line.startswith("（") and line.endswith("）"):
+            table = _filing_unit(line)
+            continue
+        label, _, values = line.partition("：")
+        scale, currency = _filing_unit(label) or table or (1, "元") if values else (1, "元")
+        for number in numbers(line):
+            if number.unit:
+                found.add((abs(number.value), number.unit, "约"))
+                continue
+            found.add((abs(number.value) * scale, currency, "约"))
+            if "%" in line or "％" in line:  # 「比上年同期增减（%） 5.47」：百分号写在列名里
+                found.add((abs(number.value), "%", "约"))
+    return found
+
+
+def _rounds_to(number: Number, evidence: set[tuple]) -> bool:
+    """财报里的数四舍五入到回答写的那一位，是不是这个数。「28.3亿元」的最后一位是 0.1 亿。"""
+    match = re.search(r"\d+(?:\.(\d+))?\s*(万亿|亿|万|百万|千万|千)?", number.label)
+    if match is None:
+        return False
+    step = Decimal({None: 1, "万亿": 10**12, **_FILING_SCALE}[match[2]]) / 10 ** len(match[1] or "")
+    unit = "元" if number.unit == "CNY" else number.unit
+    return any(
+        len(item) == 3 and (not unit or unit == ("元" if item[1] == "CNY" else item[1]))
+        and abs(item[0] - abs(number.value)) * 2 <= step
+        for item in evidence
+    )
+
+
 def _supported(number: Number, evidence: set[tuple]) -> bool:
     if (number.value, number.unit) in evidence:
+        return True
+    if _rounds_to(number, evidence):
         return True
     # 仅允许常用的人民币/元两种写法，不把美元或港元当人民币。
     yuan = ("元", "CNY")
@@ -328,7 +386,8 @@ def _supported(number: Number, evidence: set[tuple]) -> bool:
 def passage_numbers(item: dict) -> set[tuple]:
     """一条资料（日期、标题、章节、正文和前后文）里写着的数：{(数值, 单位)}。ask_quotes 逐句核对用。"""
     keys = ("date", "title", "heading", "before", "text", "after")
-    return _evidence_numbers("\n".join(str(item.get(key) or "") for key in keys))
+    found = _evidence_numbers("\n".join(str(item.get(key) or "") for key in keys))
+    return found.union(*(_filing_numbers(str(item.get(key) or "")) for key in ("before", "text", "after")))
 
 
 def unmatched_numbers(text: str, evidence: set[tuple]) -> list[Number]:
@@ -396,7 +455,7 @@ def check_claim(
         "\n".join(item.get(key) or "" for item in cited for key in ("heading", "before", "text", "after"))
     )
     digits = _digits(raw)
-    evidence = _evidence_numbers(raw)
+    evidence = _evidence_numbers(raw).union(*(passage_numbers(item) for item in cited))
     plain = _plain(raw)
     loose = _loose(raw)
     for number in _claim_numbers(text):

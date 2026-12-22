@@ -1050,6 +1050,23 @@ def company_source_stats(conn, company_id: int, source_ids: list[str]):
     ).fetchall()
 
 
+def company_filings(conn, company_id: int, source_ids: list[str], limit: int):
+    """这家公司自己的财报，新的在前。total 是一共几份。"""
+    if not source_ids:
+        return []
+    return conn.execute(
+        f"""
+        SELECT a.id, a.title, count(*) OVER ()::int AS total
+        FROM article_mentions m
+        JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
+        WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth <> 'passing'
+        ORDER BY a.published_at DESC, a.id DESC
+        LIMIT %s
+        """,
+        (company_id, source_ids, limit),
+    ).fetchall()
+
+
 def company_cards(conn, company_ids: list[int], source_ids: list[str], months: int = 24) -> dict[int, dict]:
     """持仓和观察卡片：深入篇数、全部篇数、最近一次深入的文章、近几个月按月深入篇数、各来源深入篇数。"""
     if not company_ids or not source_ids:

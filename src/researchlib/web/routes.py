@@ -65,7 +65,14 @@ from researchlib.snippets import (
     mention_snippet,
     mention_spans,
 )
-from researchlib.sources import OFFICIAL_KINDS, enabled_sources, load_sources, sync_sources, timeline_sources
+from researchlib.sources import (
+    OFFICIAL_KINDS,
+    authored_sources,
+    enabled_sources,
+    load_sources,
+    sync_sources,
+    timeline_sources,
+)
 from researchlib.textutil import argumentative_excerpt, strip_duplicate_title
 from researchlib.translate.display import (
     article_pairs,
@@ -1756,7 +1763,7 @@ def companies_page(request: Request):
     market = request.query_params.get("market") or ""
     with database(request) as conn:
         sources = active_sources(request, conn)
-        ids = [source.id for source in sources]
+        ids = [source.id for source in authored_sources(sources)]  # 篇数只数作者写的，不数公司自己的财报
         by_id = _source_map(sources)
         rows = queries.list_companies(conn, ids)
         judged = view_marks(conn, ids)
@@ -1877,7 +1884,7 @@ def company_page(request: Request, company_id: int):
     author = (params.get("author") or "").strip()
     with database(request) as conn:
         sources = active_sources(request, conn)
-        all_ids = [source.id for source in sources]
+        all_ids = [source.id for source in authored_sources(sources)]
         by_id = _source_map(sources)
         company = queries.get_company(conn, company_id)
         if company is None:
@@ -1904,6 +1911,7 @@ def company_page(request: Request, company_id: int):
             "tab": tab,
             "tabs": company_brief.tabs(company_id, len(items), who["deep_total"]),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
+            "filings": _company_filings(conn, company, sources),
             "active_author": author,
             "views_pending": pending,
             "sources": sources,
@@ -1938,6 +1946,23 @@ def company_page(request: Request, company_id: int):
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
+
+
+FILINGS_SHOWN = 4
+
+
+def _company_filings(conn, company, sources) -> dict | None:
+    """公司页顶上那一行「官方财报」：最近几期，全部有几份。没收这家的财报就没有这一行。"""
+    official = [source for source in sources if source.kind in OFFICIAL_KINDS]
+    rows = queries.company_filings(conn, int(company["id"]), [source.id for source in official], FILINGS_SHOWN)
+    if not rows:
+        return None
+    name = company["name_zh"]
+    return {
+        "items": [{"id": row["id"], "label": row["title"].split(name, 1)[-1] or row["title"]} for row in rows],
+        "total": rows[0]["total"],
+        "author": official[0].author,
+    }
 
 
 def _company_authors(source_stats, by_id: dict, settings) -> dict:
@@ -1976,7 +2001,8 @@ def _company_articles(request: Request, conn, company, by_id: dict, grouped: dic
     else:
         depth_arg = "deep"
         depth_filter = "deep"
-    ids = [item.id for item in grouped[author]] if author else list(by_id)
+    chosen = grouped[author] if author else authored_sources(list(by_id.values()))
+    ids = [item.id for item in chosen]
     depths = {row["depth"]: int(row["n"]) for row in queries.company_depth_counts(conn, company_id, ids)}
     months = list(queries.company_month_depths(conn, company_id, ids))
     total = queries.count_company_articles(conn, company_id, ids, depth_filter)
