@@ -619,11 +619,23 @@ def grid_tables(page: Page) -> tuple[list[Table], set[int]]:
             xs.append(hi)
         if len(xs) < 3 or len(ys) < 2:
             continue
+        _close_the_cut(ys, vs)
         table, taken = _fill_grid(page, xs, ys, hs, vs, used)
         if table is not None and not _glued(table):
             tables.append(table)
             used |= taken
     return tables, used
+
+
+def _close_the_cut(ys: list[float], vs: list) -> None:
+    """翻页时表格从两行中间断开，断口上不画横线，竖线还一直画到断口：断口也算一道横线，不然这一行落在表外面。"""
+    half = len(vs) // 2
+    top = sorted(line[1] for line in vs)[half]
+    bottom = sorted((line[2] for line in vs), reverse=True)[half]
+    if len(vs) >= 3 and 6 < ys[0] - top < 80:
+        ys.insert(0, top)
+    if len(vs) >= 3 and 6 < bottom - ys[-1] < 80:
+        ys.append(bottom)
 
 
 _LABEL_AND_AMOUNT = re.compile(r"[^\d\s.,，、及至年月日\-–—－][)）]?\s*[(（]?\d{1,3}(?:,\d{3})+[)）]?$")

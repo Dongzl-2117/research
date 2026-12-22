@@ -357,6 +357,18 @@ def test_ruled_table_follows_its_lines():
     assert len(used) == len(found)
 
 
+def test_the_row_at_a_page_cut_stays_in_its_table():
+    """翻页时表格从两行中间断开，断口上没有横线：竖线还画着，页顶这一行照样在表里，说明列里折行的字也不散到外面。"""
+    hlines, vlines = _box(3, (50, 200, 300, 400, 520))
+    found = [c for i, (label, *values) in enumerate([
+        ("递延税项", "289,532", "253,343"), ("商誉", "229,111", "223,917"), ("借款", "186,720", "13,773")])
+        for text, x in zip((label, *values), (55, 205, 305), strict=True) for c in chars(text, x, 105 + 20 * i)]
+    found += chars("主要来自未实", 405, 100) + chars("现利润", 405, 109) + chars("并购", 405, 125)
+    table, = grid_tables(page_of(found, hlines=hlines[1:], vlines=vlines))[0]
+    assert table.rows == [["递延税项", "289,532", "253,343", "主要来自未实现利润"],
+                          ["商誉", "229,111", "223,917", "并购"], ["借款", "186,720", "13,773", ""]]
+
+
 def test_underlines_and_shading_are_not_taken_for_a_frame():
     """数字下面的横线和底纹的边围出几个框，可行名和第一列的数在同一个框里：这不是表格的框线。"""
     found = [c for i, (label, *values) in enumerate([
