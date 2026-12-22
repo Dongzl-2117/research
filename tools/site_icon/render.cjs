@@ -1,12 +1,11 @@
-// 网站图标「线装书」：蓝封面、白题签、红印、四眼线。一共五处，改图标时一起改：
+// 网站图标「翻开的书」：蓝底，两页白纸，右边一页翻起来。一共四处，改图标时一起改：
 //
-//   web/templates/_logo.html           侧栏、手机顶栏，24 到 36 像素：线细，题签空着
-//   web/templates/_logo_title.html     问库和文章页问答的欢迎语、404，48 像素起：题签上写站名，字是轮廓，不靠系统字体
-//   web/static/favicon.svg             浏览器标签页，16 像素：线粗一倍、都落在偶数格上，普通屏也不糊；深色系统换亮一档的封面
+//   web/templates/_logo.html           页面里的：侧栏、手机顶栏、问库和文章页问答的欢迎语、404
+//   web/static/favicon.svg             浏览器标签页，16 像素：书页的直边都落在偶数格上，普通屏也不糊；深色系统换亮一档的底色
 //   web/static/favicon.ico             不认 SVG 站标的浏览器（Safari 26 以前）：favicon.svg 浅色那一版的 16、32 像素
 //   web/static/apple-touch-icon.png    手机桌面、Mac 程序坞：同目录 apple-touch-icon.svg 的 180 像素，铺满、不透明，圆角由系统切
 //
-// 前三个直接改文件。后两个是位图，改完 SVG 跑一次重画：
+// 前两个直接改文件。后两个是位图，改完 SVG 跑一次重画：
 //   node tools/site_icon/render.cjs        要 playwright-core；自带的浏览器找不到时设 ICON_CHROMIUM=<Chromium 路径>
 const fs = require('node:fs');
 const path = require('node:path');

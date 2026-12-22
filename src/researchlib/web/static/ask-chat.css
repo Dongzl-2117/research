@@ -29,7 +29,7 @@
 .ask-workspace:has(.ask-welcome) > .chat-log { flex: 0 0 auto; margin-top: auto; padding: 0 0 26px; }
 .ask-workspace:has(.ask-welcome) > .chat-form { margin-bottom: auto; }
 .ask-welcome { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 14px; text-align: center; }
-.ask-welcome .logo { width: 36px; height: 48px; }
+.ask-welcome .logo { width: 44px; height: 44px; }
 .ask-welcome h2 { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: clamp(24px, 3.6vw, 32px); font-weight: 600; letter-spacing: .02em; line-height: 1.3; text-wrap: balance; }
 .ask-welcome p { flex-basis: 100%; margin: 0; color: var(--ink-3); font-size: 14.5px; line-height: 1.7; }
 .ask-workspace .chat-bubble { min-width: 0; margin: 0; color: var(--ink); overflow-wrap: anywhere; }

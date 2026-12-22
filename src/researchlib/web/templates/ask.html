@@ -66,7 +66,7 @@
   <p id="ask-mode" class="sr">每轮只提交当前问题，不沿用上文。作者、日期和指定资料范围会随本次提问提交。回答可通过引用回到原文核对。</p>
   <div class="chat-log" role="region" aria-label="提问与回答" tabindex="0">
     {% if not result %}
-    <div class="ask-welcome">{% include "_logo_title.html" %}<h2>想从资料里了解什么？</h2><p>从一个问题开始，沿着引用读回原文。</p></div>
+    <div class="ask-welcome">{% include "_logo.html" %}<h2>想从资料里了解什么？</h2><p>从一个问题开始，沿着引用读回原文。</p></div>
     {% else %}
     <div class="chat-bubble chat-bubble-user"><p class="chat-scope">这次提问的范围：{{ [subject, original_sources, interval] | select | join(" · ") if original_sources is defined else initial_scope }}</p><p>{{ result.question }}</p></div>
     <section class="answer chat-bubble chat-bubble-assistant" aria-label="回答" data-answer-id="{{ result.id or '' }}" data-answer-status="{{ result.status }}">

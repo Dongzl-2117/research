@@ -91,12 +91,12 @@ def test_root_favicons_are_cached_for_a_day(tmp_path):
 
 
 def test_icon_files_fit_the_places_that_show_them():
-    # 标签页图标自带浅、深两种封面色，和页面里图标用的 --logo 一致。
+    # 标签页图标自带浅、深两种底色，和页面里图标用的 --logo 一致。
     tab = (assets.STATIC_DIR / "favicon.svg").read_text(encoding="utf-8")
-    covers = re.findall(r"\.cover\{fill:(#[0-9a-f]{6})\}", tab)
-    assert len(covers) == 2 and "prefers-color-scheme:dark" in tab
+    colors = re.findall(r"\.bg\{fill:(#[0-9a-f]{6})\}", tab)
+    assert len(colors) == 2 and "prefers-color-scheme:dark" in tab
     css = (assets.STATIC_DIR / "site.css").read_text(encoding="utf-8")
-    assert re.findall(r"--logo: (#[0-9a-f]{6});", css) == covers
+    assert re.findall(r"--logo: (#[0-9a-f]{6});", css) == colors
     with Image.open(assets.STATIC_DIR / "favicon.ico") as ico:
         assert ico.info["sizes"] == {(16, 16), (32, 32)}
     # 手机桌面的要铺满、不透明：透明的地方 iOS 垫成黑底。
