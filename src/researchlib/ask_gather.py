@@ -8,7 +8,7 @@
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
   别的问法照样用它的数。
-- line：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
+- line、here：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
 英文原文有中文译文的，换成译文里的同一段再交给模型：读者点开看到的、旁边摆的原话都是中文。
 """
@@ -98,7 +98,7 @@ def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions:
     """这种问法的原文。purpose 同 retrieval.BUDGETS：display 是登记时先列的，deep 交给模型，fast 一次读得完。"""
     find = {
         "explain": _explain, "compare": _compare, "change": _change, "debate": _debate, "critique": _critique,
-        "free": _free, "line": _line, "before": _before, "against": _against,
+        "free": _free, "line": _line, "here": _line, "before": _before, "against": _against,
     }[form["id"]]
     found = find(conn, form, scope, sources, purpose, expansions or {})
     found.passages = in_chinese(conn, found.passages)
@@ -490,12 +490,14 @@ def _same_place(passage: Passage, translated: list[dict]) -> int:
 
 
 def about(conn, form: dict, scope: Scope, found: Retrieval, passages: Iterable[dict], today: str) -> str:
-    """给写文章的模型看：今天的日期、资料里有哪几位作者、选中的那句出自哪篇、这位作者写过的全部文章。"""
+    """给写文章的模型看：今天的日期、资料里有哪几位作者、问的是哪篇、读到哪一段、这位作者写过的全部文章。"""
     lines = [f"今天是 {today}。"]
     if ask_forms.of(form).article:
-        article = _article_head(conn, scope.article_id)
+        article, beside = _article_head(conn, scope.article_id), form["slots"].get("beside")
         if article:
-            lines.append(f"选中的那句出自{article}。")
+            lines.append(f"{'问的是' if form['id'] == 'here' else '选中的那句出自'}{article}。")
+        if beside:
+            lines.append(f"问的时候正读到这一段：「{beside}」。问题里的「这」「他」多半指它附近的事；和它无关就不用管。")
     elif form["id"] == "change":
         if found.outline:
             lines.append(f"{found.outline_label}：\n" + "\n".join(f"- {text}" for text in found.outline))

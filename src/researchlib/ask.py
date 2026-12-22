@@ -14,7 +14,7 @@
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
 默认是 Grok OAuth；``RESEARCH_LLM_PROVIDER=deepseek`` 时要 DeepSeek 的 key。
 全站最近 24 小时问满 ASK_DAILY_LIMIT 次、或同时在整合的满 ASK_RUNNING_LIMIT 个时，也只给原文段落，
-不存记录（见 over_quota）。
+不存记录（见 over_quota）。文章页上选中一句来问的（ask_forms.NOTE_FORMS）另算次数，也另有两路写。
 """
 
 from __future__ import annotations
@@ -158,6 +158,8 @@ PROGRESS_EVERY = 1.5
 _JSON = re.compile(r"\{.*\}", re.S)
 
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ask")
+# 文章页上选中一句来问的几十秒就写完。和整篇的排在一起，前面两篇正在写的时候，读者选一句要等五分钟。
+_note_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ask-note")
 _inline_lock = threading.Lock()
 # 这个进程里排着队或正在整合的回答 id（审核 R3）：同一个 id 不交给后台两次，排队的也不会被 expire_stale_answers
 # 当成卡住。这是进程级的调度表（和 _executor 一样），不是某一次请求的中间结果。
@@ -174,6 +176,8 @@ _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # 再往后排的要等十几分钟；排着队的不会被 expire_stale_answers 当成卡住，见 _active）。
 DAILY_LIMIT = _env_count("ASK_DAILY_LIMIT", 30)
 RUNNING_LIMIT = _env_count("ASK_RUNNING_LIMIT", 4)
+# 文章页上选中一句来问的，一次不到一美分，读一篇可能问好几句，次数另算。
+NOTE_DAILY_LIMIT = _env_count("ASK_NOTE_DAILY_LIMIT", 100)
 # JSON 接口 wait=true 最多等这么久（秒）。Cloudflare 回源超过 100 秒就断开（524），调用方连回答编号都拿不到。
 WAIT_SECONDS = 80
 
@@ -586,7 +590,7 @@ def compose(
         prompt = trial.get("edit", ask_style.EDIT)
         if prompt:
             answer = _edited(
-                settings, ask_forms.edit_prompt(form, prompt) + filings, answer, passages, report,
+                settings, ask_forms.edit_prompt(form, prompt, answer) + filings, answer, passages, report,
                 usage=usage, tell=tell,
             )
     answer = _polish(settings, question, answer, passages, authors, report, usage=usage, tell=tell)
@@ -659,7 +663,8 @@ def _polish(
             answer, repair["changed"] = ask_quotes.apply_fixes(
                 answer, issues, ask_quotes.parse_fixes(fixes, len(issues))
             )
-            answer, issues = check(answer)
+    # 模型没补上的「方伟说。」由规则收掉，剩下的才算没改成。
+    answer, issues = check(ask_quotes.drop_stubs(answer))
     repair["left"] = [
         {"sentence": ask_quotes.numbered(issue["sentence"]).strip()[:200], "refs": issue["refs"],
          "problems": issue["problems"]}
@@ -800,8 +805,8 @@ def _after(seconds) -> str:
     return f"约 {math.ceil(seconds / 3600)} 小时后"
 
 
-def over_quota(conn) -> str:
-    """全站问库的次数满了就返回给人看的原因（不带句号），没满返回空字符串。
+def over_quota(conn, *, note: bool = False) -> str:
+    """全站问库的次数满了就返回给人看的原因（不带句号），没满返回空字符串。note：文章页上选中一句来问的，另算。
 
     先在调用方的事务里拿一把事务级的锁再数，数完紧接着登记：两个请求不会同时挤进最后一个名额。
     锁在调用方提交或回滚时放开。
@@ -814,11 +819,14 @@ def over_quota(conn) -> str:
                extract(epoch FROM min(created_at) FILTER (WHERE created_at > now() - interval '24 hours')
                                   + interval '24 hours' - now()) AS free_in
         FROM llm_answers
-        """
+        WHERE (coalesce(scope -> 'form' ->> 'id', '') = ANY(%s)) = %s
+        """,
+        (list(ask_forms.NOTE_FORMS), note),
     ).fetchone()
-    if DAILY_LIMIT and row["day"] >= DAILY_LIMIT:
-        used = row["day"]
-        return f"最近 24 小时全站已经问了 {used} 次，到了每天 {DAILY_LIMIT} 次的上限，{_after(row['free_in'])}能再问"
+    most = NOTE_DAILY_LIMIT if note else DAILY_LIMIT
+    if most and row["day"] >= most:
+        used = f"在文章里问了 {row['day']}" if note else f"问了 {row['day']}"
+        return f"最近 24 小时全站已经{used} 次，到了每天 {most} 次的上限，{_after(row['free_in'])}能再问"
     if RUNNING_LIMIT and row["running"] >= RUNNING_LIMIT:
         return f"已经有 {row['running']} 个问题在整合，等几分钟再问"
     return ""
@@ -830,14 +838,14 @@ def active_ids() -> list[int]:
         return sorted(_active)
 
 
-def _dispatch(settings: Settings, answer_id: int) -> bool:
-    """交给后台整合。这个 id 已经排着队或在整合就不再交，交回 False。"""
+def _dispatch(settings: Settings, answer_id: int, *, note: bool = False) -> bool:
+    """交给后台整合。这个 id 已经排着队或在整合就不再交，交回 False。note：文章页上选中一句来问的，走另外两路。"""
     with _active_lock:
         if answer_id in _active:
             return False
         _active.add(answer_id)
     try:
-        _executor.submit(_run_tracked, settings, answer_id)
+        (_note_executor if note else _executor).submit(_run_tracked, settings, answer_id)
     except BaseException:
         with _active_lock:
             _active.discard(answer_id)
@@ -931,14 +939,17 @@ def start(
         "llm": choice.as_display(),
     }
     if not passages:
-        result["error"] = "范围内没有召回到任何段落。换个问法，或放宽作者、公司、日期范围。"
+        result["error"] = (
+            form is not None and ask_forms.of(form).nothing
+        ) or "范围内没有召回到任何段落。换个问法，或放宽作者、公司、日期范围。"
         return result
     if not llm_configured(chosen):
         # 页面上只说读者用得上的话（审核 F9）；缺哪家的凭证记进日志。
         logger.warning("问库没有可用的模型：%s", missing_credential_text(chosen))
         result["error"] = "这会儿问不了 AI，只给出找到的原文段落。"
         return result
-    reason = over_quota(conn)
+    note = form is not None and form["id"] in ask_forms.NOTE_FORMS
+    reason = over_quota(conn, note=note)
     # 拿着名额锁再查一次：同一个 request_id 的两个请求同时到，第二个在这里认出第一个刚登记的。
     existing = registered(conn, request_id)
     if existing is not None:
@@ -970,7 +981,7 @@ def start(
         with _inline_lock:
             run_job(settings, row["id"], conn=conn)
     else:
-        _dispatch(settings, row["id"])
+        _dispatch(settings, row["id"], note=note)
     return result
 
 
@@ -1263,7 +1274,10 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
 def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None = None) -> bool:
     """出错的那次再整合一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重新整合」。"""
-    reason = over_quota(conn)
+    asked = conn.execute("SELECT scope FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()
+    form = ask_forms.stored(asked["scope"]) if asked else None
+    note = form is not None and form["id"] in ask_forms.NOTE_FORMS
+    reason = over_quota(conn, note=note)
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",
@@ -1286,7 +1300,7 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
             run_job(settings, answer_id, conn=conn)
     else:
         # 还排着队或在整合（以前被当成卡住、标成出错的那种）：状态已经改回 running，它跑完照常写回，不再交一份。
-        _dispatch(settings, answer_id)
+        _dispatch(settings, answer_id, note=note)
     return True
 
 

@@ -181,6 +181,39 @@ def test_daily_limit_keeps_the_passages_and_says_when(conn, settings, monkeypatc
     assert not calls and _count(conn) == before
 
 
+def test_questions_on_a_line_have_their_own_limit_and_their_own_workers(conn, settings, monkeypatch):
+    _sample(conn, settings)
+    article = conn.execute("SELECT id FROM articles ORDER BY id LIMIT 1").fetchone()["id"]
+    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    monkeypatch.setattr(ask_module, "_inline", lambda: False)
+    monkeypatch.setattr(ask_module, "_active", set())
+    monkeypatch.setattr(ask_module, "DAILY_LIMIT", 2)
+    monkeypatch.setattr(ask_module, "RUNNING_LIMIT", 2)
+    monkeypatch.setattr(ask_module, "NOTE_DAILY_LIMIT", 1)
+    sent = []
+    monkeypatch.setattr(ask_module._executor, "submit", lambda *args, **kwargs: sent.append("article"))
+    monkeypatch.setattr(ask_module._note_executor, "submit", lambda *args, **kwargs: sent.append("note"))
+    note = {"form": "line", "slots": {"line": "毛利率回升"}, "article": article}
+    with TestClient(create_app(settings)) as client:
+        _asked(conn, 2, status="running", hours_ago=0)  # 整篇的次数和同时在写的都满了
+        assert client.post("/api/v1/ask", json={"question": QUESTION}).status_code == 429
+        first = client.post("/api/v1/ask", json=note)
+        assert first.status_code == 200 and first.json()["status"] == "running" and sent == ["note"]
+        # 选中一句来问的自己满了，整篇的次数还有，照问。
+        full = client.post("/api/v1/ask", json=note)
+        assert full.status_code == 429 and "在文章里问了 1 次，到了每天 1 次的上限" in full.json()["error"]
+        conn.execute("UPDATE llm_answers SET status = 'done', created_at = now() - interval '2 days'"
+                     " WHERE NOT scope ? 'form'")
+        # 写坏的那条重写，也走它自己的两路、算它自己的次数。
+        conn.execute("UPDATE llm_answers SET status = 'error', created_at = now() - interval '2 days'"
+                     " WHERE scope ? 'form'")
+        conn.commit()
+        ask_module._active.clear()
+        assert client.post("/api/v1/ask", json={"question": QUESTION}).json()["status"] == "running"
+        assert client.post(f"/ask/{first.json()['id']}/retry", follow_redirects=False).status_code == 303
+    assert sent == ["note", "article", "note"]
+
+
 def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypatch):
     _sample(conn, settings)
     monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: ("重新整合好了 [1]。", "synthetic-model"))
