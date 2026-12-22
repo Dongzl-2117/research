@@ -133,6 +133,35 @@ def test_rounded_numbers_and_either_way_of_writing_a_loss_are_accepted():
     assert len(issue["problems"]) == 3
 
 
+def test_plain_spoken_numbers_are_not_mistaken_for_wrong_ones():
+    """12-23 写泡泡玛特那篇，规则把好懂的话都挑出来，模型照着改回一串指标。同一个数换个讲法不算错。"""
+    source = [
+        {"n": 1, "author": "方伟", "date": "2025-08-20", "title": "两家的账",
+         "text": "青石的毛利率 32.4%，白鹭 70.3%。青石去年收入 187.1 亿元，净利率 23.9%，新款定价 129，"
+                 "近一年股价跌了 58.2%。"},
+        {"n": 2, "author": "方伟", "date": "2025-09-01", "title": "货架", "text": "超市里 1\n60 块钱 3 瓶的洗发水。"},
+    ]
+    for text in (
+        "每收 100 元，青石剩下约 32 元毛利，白鹭是 70 元[1]。",
+        "一个新款卖 129 元[1]，股价比最高点低 58%[1]。",
+        "投进去 333 亿元，一年赚回 77 亿元[1][算：333*0.231=77]，回报率 23%。",
+        "| 年份 | 收入（亿元） | 净利率 |\n| --- | --- | --- |\n| 2024 年 | 187.1[1] | 23.9%[1] |",
+        "160 元 3 瓶的洗发水也上了架[2]。",
+    ):
+        assert quotes.review(text, source, [])[1] == [], text
+    # 真对不上的照样挑出来。
+    [issue] = quotes.review("每收 100 元，青石剩下 45 元毛利，一个新款卖 139 元[1]。", source, [])[1]
+    assert issue["wrong"] == ["数字 45元 在标的出处里找不到", "数字 139元 在标的出处里找不到"] == issue["doubt"]
+
+
+def test_a_number_with_its_unit_in_the_heading_gets_its_citation_in_its_own_cell():
+    source = [{"n": 4, "author": "方伟", "date": "2025-08-20", "title": "青石的收入",
+               "text": "青石洗衣的收入从 45 亿元涨到 187.1 亿元。"}]
+    table = "| 青石洗衣 | 门店 | 收入（亿元） |\n| --- | --- | --- |\n| 青石 2025 年 | 没公布 | 187.1 |"
+    text, issues = quotes.review(table, source, [])
+    assert issues == [] and text.endswith("| 青石 2025 年 | 没公布 | 187.1[4] |")
+
+
 def test_a_forgotten_citation_is_filled_in_from_the_passage_that_has_it():
     text, issues = _review("北美会员续费率到了 92.7%，运营费用率 9%[1]。")
     assert text == "北美会员续费率到了 92.7%[3]，运营费用率 9%[1]。" and issues == []
@@ -190,10 +219,9 @@ def test_a_table_may_be_sourced_by_the_sentences_around_it():
     assert _problems(f"把 100 美元拆开，毛利率 11%[1]。\n\n{table}\n\n{sums}") == []
     # 同一段里算过的，后一句拿来用也不用再标。
     assert _problems("剩下的是算出来的[算：100-11=89]。每卖 100 美元，89 美元是进货的钱。") == []
-    # 隔了一节的不算；周围也没有的，照样挑出来。
-    assert _problems(f"毛利率 11%[1]。\n\n## 账目\n\n{table}\n\n没有出处。") == [
-        "数字 89 在标的出处里找不到", "数字 9% 在标的出处里找不到",
-    ]
+    # 隔了一节的不算；周围也没有的，照样挑出来。费用那一格有一条资料写着，当场补上。
+    text, [issue] = _review(f"毛利率 11%[1]。\n\n## 账目\n\n{table}\n\n没有出处。")
+    assert issue["problems"] == ["数字 89 在标的出处里找不到"] and "| 11% | 9%[1] | 2 |" in text
 
 
 def test_sentences_must_not_lean_on_the_quote_beside_them():
