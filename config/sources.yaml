@@ -79,9 +79,9 @@ sources:
     name: 林文丰飞书
     author: 林文丰
     kind: feishu
-    enabled: true
+    enabled: false
     timeline: false
-    description: 飞书文档归档入库，保持启用。
+    description: 飞书文档归档入库。停用后网站、接口和问库都不出现，库里的行留着。
 
   - id: stratechery
     name: Stratechery

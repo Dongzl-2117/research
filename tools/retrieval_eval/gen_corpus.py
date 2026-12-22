@@ -24,6 +24,7 @@ from researchlib.chunks import replace_chunks
 from researchlib.config import Settings
 from researchlib.db import prepare
 from researchlib.mentions import rebuild_all
+from researchlib.sources import load_sources
 
 SH = timezone(timedelta(hours=8))
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +87,19 @@ AUTHORS = [
     ("linwenfeng-feishu", "林文丰", 0.10),
 ]
 
+
+def _eval_authors() -> list[tuple[str, str, float]]:
+    """评测只用来源表白名单里启用的作者。停用的来源检索本来就搜不到。"""
+    enabled = {source.id for source in load_sources(ROOT / "config" / "sources.yaml") if source.enabled}
+    chosen = [(source_id, author, weight) for source_id, author, weight in AUTHORS if source_id in enabled]
+    if not chosen:
+        raise SystemExit("评测语料没有可用的启用来源")
+    total = sum(weight for _, _, weight in chosen)
+    return [(source_id, author, weight / total) for source_id, author, weight in chosen]
+
+
+EVAL_AUTHORS = _eval_authors()
+
 STANCES = [
     "我的判断是，{c}在{k}上的位置比市场想象的更稳，原因在于供给端很难被复制。",
     "这一点我和不少人看法不同：{c}的{k}并没有变弱，变的是短期预期。",
@@ -136,11 +150,11 @@ TITLES = [
 def pick_author(rng: random.Random):
     roll = rng.random()
     acc = 0.0
-    for source_id, author, weight in AUTHORS:
+    for source_id, author, weight in EVAL_AUTHORS:
         acc += weight
         if roll <= acc:
             return source_id, author
-    return AUTHORS[-1][0], AUTHORS[-1][1]
+    return EVAL_AUTHORS[-1][0], EVAL_AUTHORS[-1][1]
 
 
 def surface(rng: random.Random, company: str) -> str:
