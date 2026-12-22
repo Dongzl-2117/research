@@ -129,7 +129,7 @@
     {% if filters.company or company %}<input type="hidden" name="company" value="{{ filters.company or company.id }}">{% endif %}
     <input type="hidden" name="article" value="{{ filters.article or (article.id if article else '') }}">
     {% if filters.tree or tree %}<input type="hidden" name="tree" value="{{ filters.tree or tree.id }}">{% endif %}
-    <p id="ask-visibility" class="composer-visibility">公开问库：提交后，其他访客可在「最近问过」查看问题和回答。</p>
+    <p id="ask-visibility" class="composer-visibility">{% if site_gated %}提交后，问题和回答会留在「最近问过」。{% else %}公开问库：提交后，其他访客可在「最近问过」查看问题和回答。{% endif %}</p>
     <div class="chat-composer">
       <label class="sr" for="ask-q">问题</label>
       <textarea id="ask-q" name="q" rows="1" maxlength="500" aria-describedby="ask-mode ask-visibility" enterkeyhint="send" placeholder="问问资料库…" required>{% if not result %}{{ question }}{% endif %}</textarea>

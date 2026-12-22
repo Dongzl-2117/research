@@ -152,7 +152,7 @@
     </div>
   </div>
   <form class="chat-form" action="/ask" method="post">
-    <p id="article-ask-visibility" class="composer-visibility">公开问库：其他访客可查看问题和回答。</p>
+    <p id="article-ask-visibility" class="composer-visibility">{% if site_gated %}问题和回答会留在「最近问过」。{% else %}公开问库：其他访客可查看问题和回答。{% endif %}</p>
     <div class="chat-composer">
       <label class="sr" for="article-chat-q">问题</label>
       <textarea id="article-chat-q" name="q" aria-describedby="article-chat-mode article-ask-visibility" rows="1" maxlength="500" enterkeyhint="send" required></textarea>

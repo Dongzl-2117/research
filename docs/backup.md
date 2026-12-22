@@ -14,7 +14,7 @@
 | `scripts/crawl-fangwei-zsxq.sh` | 方伟知识星球增量抓取（仓库里的 `scripts/zsxq/dl.py`，11-14 以前放在 `data/inbox/fangwei-zsxq/dl.py`、不在仓库里；数据写进 `data/inbox/fangwei-zsxq`；令牌 `ZSXQ_ACCESS_TOKEN` 和星球 ID `ZSXQ_GROUP_ID` 在 `~/zsxq/zsxq.env`），导入（`--origin crawl`），新帖当场识图、整理判断、写摘要、给段落打分（`research-process-new`），再补标题 |
 | `scripts/crawl-gudujinhuati.sh` | 孤独进化体公众号抓取：容器里的 `research-crawl-wechat` 向极致了查最新文章（每次约 0.14 元，仓库根 `.env` 的 `DAJIALA_KEY`），正文从公众号原文页取，写进 `data/inbox/gudujinhuati` 并导入（`--origin crawl`）；再下载外链图片，新文章当场处理（`research-process-new`）。见 [ingest.md](ingest.md)「公众号定时抓取」「新抓进来的当场处理」 |
 | `scripts/crawl-stratechery.sh` | Stratechery 白天那次抓取（11-20 起，Zhilin：「白天再加一次」）：读 `.env` 的 `STRATECHERY_RSS_URL`（不花钱，没设就跳过、记成功），导入、下图，新文章当场译制、整理判断、写摘要、打分（`research-process-new`）。夜间任务开头照旧再抓一次 |
-| `scripts/crawl-latepost.sh` | 晚点LatePost 抓取：同一条路，每天两次，只查最新一页（`MAX_NEW` 默认 10），写进 `data/inbox/latepost` 并导入；再下载外链图片，这次新进来的当场处理（`research-process-new`，`PROCESS_NEW=0` 就跳过）。历史回填不在这个脚本里，见 [ingest.md](ingest.md)「晚点LatePost」 |
+| `scripts/crawl-latepost.sh` | 晚点LatePost 抓取：同一条路，每天两次，平时只查最新一页（`MAX_NEW` 默认 10；停过几天自己往前翻、每月多往前核几页，见 [ingest.md](ingest.md)「公众号定时抓取」），写进 `data/inbox/latepost` 并导入；再下载外链图片，这次新进来的当场处理（`research-process-new`，`PROCESS_NEW=0` 就跳过）。历史回填不在这个脚本里，见 [ingest.md](ingest.md)「晚点LatePost」 |
 | `scripts/nightly.sh` | 夜间补齐，见下面 |
 
 都通过 `docker compose exec` 在容器里跑，不需要在宿主机装 Postgres 客户端。

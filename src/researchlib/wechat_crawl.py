@@ -6,7 +6,8 @@
     docker compose exec app research-crawl-wechat --source latepost --backfill --no-import
 
 - 来源在 config/sources.yaml 里写 ``ghid``（公众号原始 ID，gh_ 开头）。
-  不带 ``--backfill`` / ``--list-only`` 时只查最新一页，方伟公众号、孤独进化体、晚点LatePost 的定时任务都是这一条。
+  不带 ``--backfill`` / ``--list-only`` 时平时只查最新一页，方伟公众号、孤独进化体、晚点LatePost 的定时任务都是这一条。
+  停过几天、最新一页一篇都没抓过时接着往前翻，翻到接上库里已有的为止（最多 ``CATCH_UP_PAGES`` 页），不写回填的进度文件。
   key 是环境变量 ``DAJIALA_KEY``（仓库根 .env，docker compose 透传进容器）。
 - 极致了按次收费：查一次文章列表约 0.14 元（``--dry-run``、``--list-only`` 也要查），取一篇正文约 0.03 元。
   正文先从原文页取（不花钱，图片位置也是对的），原文页取不到（要验证、图文消息之类）才用极致了的正文。
@@ -17,7 +18,7 @@
 - 库里已有的按 sn 跳过；同一天同标题只拿库里查不到 sn 的老文章兜底（作者同一天发两篇同名的，两篇都取）。
   列表是空的、或者每一项都缺地址和标题，记失败（多半是账号被封、接口格式改了或 ghid 写错），不当成「没有新文章」。
 - 原文页只取 https://mp.weixin.qq.com/ 的地址，跳转到别的域名也不跟。
-- 一次最多取 --max-new 篇新文章（日常默认 5；``--backfill`` 不写这个参数就不限）。
+- 一次最多取 --max-new 篇新文章（日常默认 5；``--backfill`` 不写这个参数就不限）。日常取不完时先取最早的，新的留到下次。
   原文已删除、因违规不能看的，记一份原始数据就不再取。
 - 列表里有比库里最新一篇还早的文章，却一篇都对不上库里的：多半是 ghid 写成了别的号，这次一篇都不取。
 - 日常正文写在 DATA_DIR/inbox/<来源>/，历史正文写在 DATA_DIR/backfill/<来源>/。
@@ -61,8 +62,13 @@ _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 # 极致了价目（他们的文档：post_history 按 ghid 0.14 元/次，article_detail 约 0.03 元/次）。
 # 接口回了 cost_money 就以接口为准；没回才用这两个数估。
 LIST_CALL_CNY = 0.14
+# 日常抓取停过几天再跑时最多接着往前翻几页（每页约 0.14 元）。翻满还没接上库里已有的就报失败，由人用 --look-back 补。
+CATCH_UP_PAGES = 10
+# --monthly-look-back 一个月里最多核几次：没核完的（列表没查全、取不完留到下次的）隔天再核，核满这么多次等下个月。
+LOOK_BACK_RUNS = 5
 ARTICLE_CALL_CNY = 0.03
 LISTING_NAME = "post-history.jsonl"
+LOOK_BACK_NAME = "look-back.json"
 STATE_NAME = "post-history-state.json"
 # 纯视频、纯音乐没有可归档的正文。纯图片、纯文字、图文、转载留下。
 _NON_ARTICLE_TYPES = frozenset({5, 7})
@@ -279,7 +285,7 @@ def newest_article(conn, source_id: str) -> datetime | None:
 def wrong_account(posts: list[Post], known: int, newest: datetime | None) -> bool:
     """列表里有比库里最新一篇还早的文章，却一篇都对不上：抓的多半不是这个号（ghid 写错了）。
 
-    列表里的文章都比库里新的，是很久没抓、新文章超过一页，照常取。
+    列表里的文章都比库里新的，是很久没抓、新文章超过一页，照常取（日常抓取这时接着往前翻，见 ``crawl``）。
     """
     if known or newest is None:
         return False
@@ -376,6 +382,9 @@ class CrawlReport:
     skip_counts: dict[str, int] = field(default_factory=dict)
     page_logs: list[str] = field(default_factory=list)
     nickname: str = ""
+    catch_up_pages: int = 0
+    look_back: int = 0
+    look_back_error: str = ""
 
     def render(self) -> str:
         if self.backfill:
@@ -388,6 +397,12 @@ class CrawlReport:
             f"极致了列表: {self.listed} 篇（{money}）",
             f"已在库里: {self.known}",
         ]
+        if self.look_back_error:
+            lines.insert(2, f"多往前核的第 {self.catch_up_pages + 1} 页没查到（{self.look_back_error}），改天再核")
+        if self.catch_up_pages and self.look_back:
+            lines.insert(2, f"这次多往前核了 {self.catch_up_pages} 页，补中间漏掉的")
+        elif self.catch_up_pages:
+            lines.insert(2, f"最新一页一篇都没抓过，接着往前翻了 {self.catch_up_pages} 页")
         if self.dry_run:
             lines.append(f"新文章: {len(self.new)}（--dry-run，没取正文、没写归档）")
             lines.extend(f"  + {item}" for item in self.new)
@@ -505,6 +520,12 @@ def _optional_int(value) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value
+
+
+def _ended(meta: dict) -> bool | None:
+    """这一页是不是最后一页。真客户端已经认成 True/False/None，别处传来的 1、0 也认。"""
+    value = meta.get("is_end")
+    return value if isinstance(value, bool) else _parse_is_end(value)
 
 
 def _history(client, ghid: str, offset: str):
@@ -994,6 +1015,7 @@ def crawl(
     list_only: bool = False,
     max_pages: int | None = None,
     since: date | None = None,
+    look_back: int = 0,
 ) -> CrawlReport:
     report = CrawlReport(
         source_id=source.id,
@@ -1050,66 +1072,137 @@ def crawl(
         return report
     sns, titles = known_articles(conn, source.id)
     fresh: list[Post] = []
-    for post in posts:
-        if not _HEX32.match(post.sn):
-            report.failed.append(f"{_label(post)}：列表里没有 sn，认不出是哪篇")
-            continue
-        if (_already_kept(sns, titles, inbox, post)
-                or (history_inbox is not None and archived_post(history_inbox, post))):
-            report.known += 1
-            continue
-        fresh.append(post)
-    if fresh and wrong_account(fresh, report.known, newest_article(conn, source.id)):
+    listed: set[str] = set()
+
+    def sort_out(page: list[Post], *, older: bool = False) -> None:
+        for post in page:
+            # 往前翻出来的页和回填一样，纯视频、已删除、审核中的不取；最新一页照旧，取不到的下次再试。
+            if older and skip_reason(post):
+                continue
+            if not _HEX32.match(post.sn):
+                report.failed.append(f"{_label(post)}：列表里没有 sn，认不出是哪篇")
+                continue
+            if post.sn in listed:
+                # 两次查列表之间号主又发了一篇，上一页末尾那篇被挤到这一页开头：只算一次。
+                continue
+            listed.add(post.sn)
+            if (_already_kept(sns, titles, inbox, post)
+                    or (history_inbox is not None and archived_post(history_inbox, post))):
+                report.known += 1
+                continue
+            fresh.append(post)
+
+    sort_out(posts)
+    newest = newest_article(conn, source.id)
+    refused = bool(fresh) and wrong_account(fresh, report.known, newest)
+    # 停了几天再抓：最新一页一篇都对不上库里的，更早的新文章已经排到后面几页。接着往前翻，翻到有一页
+    # 对上库里已有的为止。平时最新一页总有抓过的，一页都不多翻；库是空的（新来源头一次抓）也不翻，
+    # 历史文章走 --backfill。11 月 27 日到 12 月 8 日停站以后只补回第一页的 10 篇，方伟公众号丢了两天的。
+    behind = bool(fresh) and not refused and not report.known and newest is not None
+    # look_back：不管最新一页接没接上，这次都多往前核这么多页，补中间漏掉的（取不到又滑出第一页的、以前停站留下的洞）。
+    # 定时脚本每个月核一次（--monthly-look-back），也可以手动 --look-back。库是空的不核。
+    report.look_back = 0 if refused or newest is None else max(look_back, 0)
+    cursor, ended = str(meta.get("offset") or ""), _ended(meta)
+    while cursor and ended is False and (
+        report.catch_up_pages < report.look_back
+        or (behind and not report.known and report.catch_up_pages < CATCH_UP_PAGES)
+    ):
+        try:
+            page, page_meta = client.history(ghid, cursor)
+        except DajialaError as exc:
+            if behind and not report.known:
+                raise
+            # 多核的这几页是顺带的：查不到不耽误最新一页照常取，记一笔，改天再核。
+            report.look_back_error = str(exc)
+            break
+        report.catch_up_pages += 1
+        nickname = page_meta.get("nickname") or ""
+        if _foreign_account(source.wechat_nickname, nickname):
+            raise DajialaError(
+                f"极致了返回的公众号是「{nickname}」，配置里是「{source.wechat_nickname}」（ghid {ghid}），停止本次抓取"
+            )
+        remain = page_meta.get("remain_money")
+        if isinstance(remain, (int, float)) and not isinstance(remain, bool):
+            report.remain = remain
+        report.listed += len(page)
+        sort_out(page, older=True)
+        if wrong_account(fresh, report.known, newest):
+            refused = True
+            break
+        following, ended = str(page_meta.get("offset") or ""), _ended(page_meta)
+        if not page or following == cursor:
+            # 空页、游标没动：再查只会重复扣钱，当成认不出还有没有下一页。
+            ended = None
+        cursor = following
+    if refused:
         report.failed.append(
             f"列表里 {len(fresh)} 篇，有比库里最新一篇还早的，却一篇都对不上库里的："
             f"多半不是这个号（ghid {ghid}），这次一篇都不取"
         )
         report.cost = client.cost
         return report
-    for post in fresh:
-        if dry_run:
-            report.new.append(_label(post))
-            continue
-        if len(report.written) + len(report.failed) >= max_new:
+    if behind and not report.known and ended is not True:
+        # 没接上：翻满了，或者接口没给游标、没说还有没有下一页。取到的照常留下，更早的要人补。
+        # 不叫人用 --backfill：这个来源以前回填过的话，那边记着上次翻到哪儿，不会从最新一页重新查。
+        if report.catch_up_pages:
+            why = (
+                f"接着翻了 {report.catch_up_pages} 页，还没接上库里已有的文章，再早的可能漏了："
+                f"用 --look-back <页数> 多翻几页补（每页约 {LIST_CALL_CNY:.2f} 元）"
+            )
+        else:
+            why = "接口没给翻页的游标，没法接着往前翻，再早的可能漏了"
+        report.failed.append(f"最新一页一篇都没抓过，{why}")
+    if dry_run:
+        report.new.extend(_label(post) for post in fresh)
+        report.cost = client.cost
+        return report
+    # 一次取不完时先取最早的：新的下次还在最新一页上，早的再等就被挤到后面几页，以后翻不到。
+    tried = 0
+    for post in sorted(fresh, key=lambda post: post.post_time):
+        if tried >= max_new:
             report.later += 1
             continue
         sns.add(post.sn)
-        raw_path = inbox / "raw" / "articles" / f"{post.sn}.json"
-        body, images, body_from, unavailable, detail = "", [], "", "", None
-        try:
-            page = fetch(post.url)
-        except (OSError, ValueError) as exc:
-            page, unavailable = "", f"原文页连不上：{getattr(exc, 'reason', exc)}"
-        if page:
-            body, images = page_markdown(page)
-            if body:
-                body_from = "page"
-            else:
-                unavailable = unavailable_reason(page)
-        if not body and unavailable in GONE:
-            _write(raw_path, json.dumps(_raw_record(post, body_from="", unavailable=unavailable), ensure_ascii=False))
-            report.gone.append(f"{_label(post)}：{unavailable}")
-            continue
-        if not body:
-            try:
-                detail = client.article(post.url)
-            except DajialaError as exc:
-                report.failed.append(f"{_label(post)}：{unavailable}；{exc}")
-                continue
-            body, images = dajiala_markdown(str(detail.get("content") or ""))
-            body_from = "dajiala"
-            if not body:
-                report.failed.append(f"{_label(post)}：{unavailable}；极致了的正文也是空的")
-                continue
-        _write(raw_path, json.dumps(_raw_record(post, body_from=body_from, detail=detail), ensure_ascii=False))
-        _write(
-            archive_path(inbox, post),
-            archive_markdown(post, body, source.author, images_from_page=body_from == "page"),
-        )
-        where = "原文页" if body_from == "page" else "极致了正文，图片位置是估的"
-        report.written.append(f"{_label(post)}（{where}，{len(images)} 张图）")
+        gone = len(report.gone)
+        _save_post(report, post, source=source, inbox=inbox, client=client, fetch=fetch)
+        if len(report.gone) == gone:
+            # 原文已经删掉的只记一笔，不占这次的名额。
+            tried += 1
     report.cost = client.cost
     return report
+
+
+def _look_back_state(inbox: Path, today: date) -> dict:
+    """这个月往前核的记录（--monthly-look-back）。读不出来、是上个月的，都当成这个月还没核过。"""
+    try:
+        data = json.loads((inbox / "raw" / LOOK_BACK_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("month") != today.strftime("%Y-%m"):
+        return {}
+    return data
+
+
+def _look_back_due(inbox: Path, today: date) -> bool:
+    """这个月还没核完，今天也还没核过，次数也没用完。一天最多核一次，免得一处老是查不到时每次抓取都多扣几页的钱。"""
+    state = _look_back_state(inbox, today)
+    if not state:
+        return True
+    if state.get("done"):
+        return False
+    return state.get("day") != today.isoformat() and _as_int(state.get("runs")) < LOOK_BACK_RUNS
+
+
+def _note_look_back(inbox: Path, today: date, *, pages: int, done: bool) -> None:
+    state = _look_back_state(inbox, today)
+    record = {
+        "month": today.strftime("%Y-%m"),
+        "day": today.isoformat(),
+        "runs": _as_int(state.get("runs")) + 1,
+        "pages": pages,
+        "done": done,
+    }
+    _write(inbox / "raw" / LOOK_BACK_NAME, json.dumps(record, ensure_ascii=False))
 
 
 def _parse_since(text: str) -> date | None:
@@ -1153,15 +1246,33 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="翻到这个日期（上海，YYYY-MM-DD）为止，更早的不继续翻。只和 --backfill / --list-only 一起用",
     )
+    parser.add_argument(
+        "--look-back",
+        type=int,
+        default=0,
+        help="日常抓取这次在最新一页之外多往前核几页（每页约 0.14 元），补中间漏掉的。不和 --backfill 一起用",
+    )
+    parser.add_argument(
+        "--monthly-look-back",
+        type=int,
+        default=0,
+        help=f"同上，但一个月只核一次，核完就不再核；没核完的隔天再核，一个月最多 {LOOK_BACK_RUNS} 次。定时脚本用",
+    )
     args = parser.parse_args(argv)
     paging = bool(args.backfill or args.list_only)
+    if args.look_back < 0 or args.monthly_look_back < 0:
+        print("拒绝：--look-back 和 --monthly-look-back 不能是负数", file=sys.stderr)
+        return 2
+    if (args.look_back or args.monthly_look_back) and paging:
+        print("拒绝：--look-back 和 --monthly-look-back 只用于日常抓取，回填用 --max-pages / --since", file=sys.stderr)
+        return 2
     if args.max_pages is not None and args.max_pages < 0:
         print("拒绝：--max-pages 不能是负数", file=sys.stderr)
         return 2
     if (args.max_pages is not None or args.since) and not paging:
         print(
             "拒绝：--max-pages 和 --since 只和 --backfill 或 --list-only 一起用。"
-            "日常抓取只查最新一页，避免把历史列表的费用算进定时任务",
+            "日常抓取平时只查最新一页（停过几天才自己往前翻几页），避免把历史列表的费用算进定时任务",
             file=sys.stderr,
         )
         return 2
@@ -1198,11 +1309,16 @@ def main(argv: list[str] | None = None) -> int:
     # 日常任务会重扫日常目录，补导上次写完正文后中断的稿件。待确认的历史正文要放在它扫不到的目录。
     history_inbox = settings.data_dir / "backfill" / source.id
     import_inbox = history_inbox if paging else inbox
+    today = datetime.now(SHANGHAI).date()
+    look_back = args.look_back
+    monthly = not look_back and args.monthly_look_back > 0 and _look_back_due(inbox, today)
+    if monthly:
+        look_back = args.monthly_look_back
     if paging:
         print(
             f"回填列表：每查一页约 {LIST_CALL_CNY:.2f} 元（--list-only 和 --dry-run 也查）。"
             f"进度写在 {inbox}/raw/post-history-state.json，中断再跑不会重查已记下的页。"
-            "不带 --backfill / --list-only 的定时抓取仍只查最新一页。",
+            "不带 --backfill / --list-only 的定时抓取平时仍只查最新一页。",
             flush=True,
         )
 
@@ -1221,6 +1337,7 @@ def main(argv: list[str] | None = None) -> int:
             list_only=args.list_only,
             max_pages=args.max_pages,
             since=since,
+            look_back=look_back,
         )
 
     if args.list_only:
@@ -1244,6 +1361,14 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
     print(report.render())
+    # 这个月算核完：多核的几页都查到了，这次也没有取不完留到下次的。没核完的隔天再核，一个月最多 LOOK_BACK_RUNS 次。
+    if monthly and not args.dry_run and report.look_back:
+        _note_look_back(
+            inbox,
+            today,
+            pages=report.catch_up_pages,
+            done=not report.look_back_error and not report.later,
+        )
     if args.dry_run or args.no_import or not import_inbox.is_dir():
         if paging and args.no_import and not report.failed:
             print(
