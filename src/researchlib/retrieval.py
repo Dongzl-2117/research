@@ -1067,9 +1067,13 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
     return _prefer_translation(list(found.values()), _phrases(query))
 
 
-# 公司财报这一边只取文章四分之一的候选、一半的近邻：它最多占结果的一半，多取的只是白打分。
+# 公司财报这一边只取文章四分之一的候选、一半的近邻：它最多占结果的一半，多取的只是白打分。检索页一次取 2,000 块，
+# 四分之一还是太多，所以每一路另有上限；已经有 FILED_ENOUGH 块就不再用「任一少见词」撒网，捞上来的多是别家财报里
+# 顺带提了一句的。
 FILED_CANDIDATES = 4
 FILED_NEIGHBOURS = 2
+FILED_MOST = 240
+FILED_ENOUGH = 150
 
 
 def _apart(scope: Scope, official: frozenset[str]) -> list[Scope]:
@@ -1087,7 +1091,8 @@ def _candidates_apart(conn, query: Query, scope: Scope, official: frozenset[str]
     written, *filed = _apart(scope, official)
     rows = _candidates(conn, query, written, limit=limit, enough=enough)
     for part in filed:
-        rows += _candidates(conn, query, part, limit=limit // FILED_CANDIDATES, enough=enough // FILED_CANDIDATES)
+        rows += _candidates(conn, query, part, limit=min(limit // FILED_CANDIDATES, FILED_MOST),
+                            enough=min(enough // FILED_CANDIDATES, FILED_ENOUGH))
     return rows
 
 
@@ -1146,6 +1151,9 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
         pool = limit * ANN_OVERFETCH
         embeddings.tune_search(conn, pool)
         skip = "AND e.article_id NOT IN (SELECT f.id FROM articles f WHERE f.source_id = ANY(%(ann_skip)s))"
+        # 这一句一定要走 HNSW 索引。估价和「整表扫一遍再排」差得不远，加上跳过财报的条件、一次取 960 块时会翻过去，
+        # 二十毫秒变成四百多毫秒。关掉排序，先后就只能由索引给；库里没有这个索引时照旧扫一遍再排。
+        conn.execute("SET LOCAL enable_sort = off")
         near = conn.execute(
             f"""
             SELECT e.article_id, e.ord, e.text_hash, 1 - (e.embedding <=> %(qv)s::{kind}) AS sim
@@ -1156,6 +1164,7 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
             """,
             {"qv": vector, "ann_pool": pool, 'embedding_model': params['embedding_model'], "ann_skip": skipped},
         ).fetchall()
+        conn.execute("SET LOCAL enable_sort = on")
         allowed = {
             (row['article_id'], row['ord']): row['text_hash']
             for row in conn.execute(

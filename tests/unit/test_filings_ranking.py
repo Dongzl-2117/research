@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from researchlib import retrieval
 from researchlib.filings import title_parts
 from researchlib.retrieval import (
     Budget,
@@ -110,6 +111,19 @@ def test_articles_and_filings_look_for_candidates_apart():
     assert all(part.company_id == 3 for part in _apart(both, OFFICIAL))
     for one in (Scope(source_ids=["notes"]), Scope(source_ids=["filings"]), replace(both, article_id=7)):
         assert _apart(one, OFFICIAL) == [one]
+
+
+def test_filings_never_ask_for_more_candidates_than_they_can_use(monkeypatch):
+    """检索页一次取 2,000 块文章，财报最多占一半，每一路 240 块足够；取多了只是白打分。"""
+    asked = {}
+    monkeypatch.setattr(
+        retrieval, "_candidates",
+        lambda _conn, _query, scope, **limits: asked.update({scope.source_ids[0]: limits}) or [])
+    both = Scope(source_ids=["notes", "filings"])
+    retrieval._candidates_apart(None, ASKED, both, OFFICIAL, limit=2000, enough=2000)
+    assert asked == {"notes": {"limit": 2000, "enough": 2000}, "filings": {"limit": 240, "enough": 150}}
+    retrieval._candidates_apart(None, ASKED, both, OFFICIAL, limit=640, enough=480)
+    assert asked == {"notes": {"limit": 640, "enough": 480}, "filings": {"limit": 160, "enough": 120}}
 
 
 def test_extra_filings_move_down_the_page_and_none_is_lost():
