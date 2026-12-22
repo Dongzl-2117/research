@@ -1051,7 +1051,7 @@ def company_source_stats(conn, company_id: int, source_ids: list[str]):
 
 
 def company_filings(conn, company_id: int, source_ids: list[str], limit: int):
-    """这家公司自己的财报，新的在前。total 是一共几份。"""
+    """这家公司自己的财报，报告期新的在前（更正版会晚发一年，按公告日期排就跑到前面去了）。total 是一共几份。"""
     if not source_ids:
         return []
     return conn.execute(
@@ -1060,7 +1060,7 @@ def company_filings(conn, company_id: int, source_ids: list[str], limit: int):
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
         WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth <> 'passing'
-        ORDER BY a.published_at DESC, a.id DESC
+        ORDER BY a.raw_meta->>'period_end' DESC, a.published_at DESC, a.id DESC
         LIMIT %s
         """,
         (company_id, source_ids, limit),

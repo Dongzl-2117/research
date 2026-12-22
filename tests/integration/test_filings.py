@@ -253,6 +253,7 @@ def test_the_reading_page_shows_tables_and_marks_the_quoted_rows(conn, site, set
 
 def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, settings):
     _article(conn, settings, "门店观察", "泡泡玛特的门店还在加，存货周转慢了一些。" * 6)
+    site.rows.insert(0, site.row("二零二五年全年業績公告（經修訂）", "末期業績", "01/12/2026 12:00", "fy25.pdf"))
     site.crawl(conn)
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
     with TestClient(create_app(settings)) as client:
@@ -264,7 +265,10 @@ def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, setti
         authors = client.get("/authors").text
         author = client.get(f"/authors/{quote(AUTHOR)}").text
     assert "门店观察" in home and "业绩公告" not in home
-    assert "官方财报" in overview and ">2026年第三季度业绩公告<" in overview
+    # 按报告期排：去年的更正版发得最晚，照样排在后面。
+    row = overview.split("官方财报</span>", 1)[1].split("</nav>", 1)[0]
+    order = [row.index(f">{label}业绩公告<") for label in ("2026年第三季度", "2026年中期", "2025年全年")]
+    assert order == sorted(order)
     # 作者的篇数里不算公司自己的财报；点「公司财报」才列出来。
     assert "门店观察" in articles and "第三季度业绩公告" not in articles.split("官方财报")[-1].split("</p>", 1)[-1]
     assert "泡泡玛特2026年中期业绩公告" in only and "门店观察" not in only
