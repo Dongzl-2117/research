@@ -406,6 +406,49 @@ def test_filing_numbers_are_converted_by_the_unit_in_the_table_name():
         assert _problems(sentence) == [], sentence
 
 
+CURRENCIES = [
+    {
+        "n": 1, "title": "示例零售2026年第三季度业绩公告", "heading": "简明合并经营状况表", "author": "公司财报",
+        "date": "2026-11-12",
+        "text": (
+            "〔第 20 页〕\n（以百万计，每股数据除外）\n"
+            "净收入合计：2026年9月30日 人民币 309,593；2026年9月30日 美元 46,177\n"
+            "每股基本净利润：2026年9月30日 人民币 1.52；2026年9月30日 美元 0.23\n"
+            "长期美元应付票据的非流动部分：2026年9月30日 人民币 14,120\n"
+            "2025年 人民币 299,059；2026年 人民币 309,593"
+        ),
+    },
+    {
+        "n": 2, "title": "示例汽车2026年第三季度业绩公告", "heading": "财务摘要", "author": "公司财报",
+        "date": "2026-11-18",
+        "text": "〔第 3 页〕\n（人民币十亿元）\n总收入：2026年 24.28；2025年 20.38；按年比 19.1%",
+    },
+]
+
+
+def _currency_problems(sentence: str) -> list[str]:
+    return [problem for flag in check_answer(sentence, CURRENCIES, AUTHORS) for problem in flag["problems"]]
+
+
+def test_columns_in_two_currencies_share_the_scale_of_the_table():
+    """千元、百万元写在表名里，币种写在列名里。行名里的「美元应付票据」不是单位。"""
+    for sentence in (
+        "【事实】第三季度净收入 3,095.9 亿元，约 461.8 亿美元[1]。",
+        "【事实】每股基本净利润 1.52 元，约 0.23 美元[1]。",
+        "【事实】长期美元票据 141.2 亿元[1]。",
+        "【事实】收入从 2,990.6 亿元增加到 3,095.9 亿元[1]。",
+        "【事实】第三季度总收入 242.8 亿元，同比增长 19.1%[2]。",
+    ):
+        assert _currency_problems(sentence) == [], sentence
+    for sentence, number in (
+        ("【事实】第三季度净收入 309.6 亿元[1]。", "309.6亿元"),
+        ("【事实】第三季度净收入 3,095.9 亿美元[1]。", "3095.9亿美元"),
+        ("【事实】长期美元票据 141.2 亿美元[1]。", "141.2亿美元"),
+        ("【事实】第三季度总收入 24.28 亿元[2]。", "24.28亿元"),
+    ):
+        assert any(number in problem for problem in _currency_problems(sentence)), sentence
+
+
 def test_a_wrong_scale_or_digit_from_a_filing_is_still_flagged():
     for sentence, number in (
         ("【事实】收入 28.9 亿元[1]。", "28.9亿元"),

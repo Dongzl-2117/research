@@ -318,38 +318,64 @@ _BARE_AMOUNT_FROM = 10**4
 # 财报的段落开头写着第几页（filings.article），表名单独占一行，写在括号里：「（截至6月30日止六个月，人民币千元）」。
 _FILING_PAGE = re.compile(r"〔第 \d+ 页〕")
 _FILING_UNIT = re.compile(
-    r"(?P<scale>百万|千万|千|万|亿)?(?P<unit>美元|港元|港币|元)|以?(?P<count>百万|千|万)(?=计|股)")
-_FILING_SCALE = {None: 1, "千": 10**3, "万": 10**4, "百万": 10**6, "千万": 10**7, "亿": 10**8}
+    r"(?P<scale>百万|千万|十亿|千|万|亿)?(?P<unit>美元|港元|港币|元)|以?(?P<count>百万|十亿|千|万)(?=计|股)")
+_FILING_SCALE = {None: 1, "千": 10**3, "万": 10**4, "百万": 10**6, "千万": 10**7, "亿": 10**8, "十亿": 10**9}
 _FILING_CURRENCY = {"美元": "USD", "港元": "HKD", "港币": "HKD"}
+_PER_SHARE = re.compile(r"每[^，。；（）()]{0,12}元(?:/股)?")
+_IN_BRACKETS = re.compile(r"[（(][^（）()]*[)）]")
 
 
-def _filing_unit(text: str) -> tuple[int, str] | None:
-    """「人民币千元」「百万美元」「以千计」：(乘几, 币种)。每股多少元不算，那是另一个数。"""
-    match = _FILING_UNIT.search(re.sub(r"每[^，。；（）()]{0,12}元(?:/股)?", " ", text))
-    if match is None:
-        return None
-    return _FILING_SCALE[match["scale"] or match["count"]], _FILING_CURRENCY.get(match["unit"] or "", "元")
+def _filing_unit(text: str) -> tuple[int | None, str | None]:
+    """「人民币千元」「百万美元」「以千计」：(乘几, 币种)，没写的是 None。"""
+    scale = currency = None
+    for match in _FILING_UNIT.finditer(text):
+        word = match["scale"] or match["count"]
+        if word and scale is None:
+            scale = _FILING_SCALE[word]
+        if match["unit"] and currency is None:
+            currency = _FILING_CURRENCY.get(match["unit"], "元")
+    return scale, currency
 
 
 def _filing_numbers(text: str) -> set[tuple]:
-    """财报段落里的数按表名（或行名）写的单位换成整数金额：{(数值, 单位, "约")}，比对时允许四舍五入。"""
+    """财报段落里的数按表上写的单位换成整数金额：{(数值, 单位, "约")}，比对时允许四舍五入。
+
+    表格一行是「收入：2025 人民币 247,795；2026 美元 40,498」：千元、百万元写在表名里，币种常写在列名里，
+    行名的括号里另写了单位的（「基本每股收益（元/股）」）按行名。
+    """
     if not _FILING_PAGE.search(text or ""):
         return set()
     found: set[tuple] = set()
-    table: tuple[int, str] | None = None
+    table: tuple[int | None, str | None] = (None, None)
     for line in text.split("\n"):
         if line.startswith("（") and line.endswith("）"):
-            table = _filing_unit(line)
+            table = _filing_unit(_PER_SHARE.sub(" ", line))
             continue
-        label, _, values = line.partition("：")
-        scale, currency = _filing_unit(label) or table or (1, "元") if values else (1, "元")
-        for number in numbers(line):
-            if number.unit:
-                found.add((abs(number.value), number.unit, "约"))
-                continue
-            found.add((abs(number.value) * scale, currency, "约"))
-            if "%" in line or "％" in line:  # 「比上年同期增减（%） 5.47」：百分号写在列名里
-                found.add((abs(number.value), "%", "约"))
+        written = [number for number in numbers(line) if number.unit and not number.label[-1].isdigit()]
+        found |= {(abs(number.value), number.unit, "约") for number in written}  # 「5.2亿元」「11%」自己写全了
+        if "。" in line or not ("：" in line or "；" in line):  # 正文
+            found |= {(abs(number.value), number.unit or "元", "约") for number in numbers(line)}
+            if "。" in line:
+                table = (None, None)
+            continue
+        first, *rest = line.split("；")
+        label, _, first = first.rpartition("：")
+        row = _filing_unit(" ".join(_IN_BRACKETS.findall(label)))
+        if row[1] and not row[0]:
+            row = (1, row[1])
+        for cell in (first, *rest):
+            name, _, value = cell.rpartition(" ")
+            column = _filing_unit(name)
+            scale = column[0] or row[0] or table[0] or 1
+            currency = column[1] or row[1] or table[1] or "元"
+            for number in numbers(value):
+                if number.unit and not number.label[-1].isdigit():
+                    continue
+                found.add((abs(number.value) * scale, number.unit or currency, "约"))
+                if "每" in label or "每" in name:  # 每股多少元不跟着千元、百万元走
+                    found.add((abs(number.value), number.unit or currency, "约"))
+                if "%" in cell or "％" in cell:  # 「比上年同期增减（%） 5.47」：百分号写在列名里
+                    found.add((abs(number.value), "%", "约"))
     return found
 
 

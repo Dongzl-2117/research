@@ -4,6 +4,7 @@
 """
 
 import io
+from collections import Counter
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
@@ -12,6 +13,7 @@ import pytest
 from researchlib.filings.pdf import (
     Block,
     Char,
+    Filing,
     Page,
     Table,
     convert,
@@ -30,6 +32,7 @@ from researchlib.filings.pdf import _drop_furniture as drop_furniture
 from researchlib.filings.pdf import _drop_slivers as drop_slivers
 from researchlib.filings.pdf import _join_pages as join_pages
 from researchlib.filings.pdf import _join_tables as join_tables
+from researchlib.filings.pdf import _one_statement as one_statement
 from researchlib.filings.pdf import _zone_blocks as zone_blocks
 
 EM = 10.0
@@ -203,6 +206,133 @@ def test_a_triangle_stays_with_the_change_it_marks():
     found = row(100, "负债比率", "18.2", "20.3") + chars("▼", 420, 100) + chars("2.1", 0, 100, right=460)
     line, = to_lines(found)
     assert [seg.text for seg in line.segs] == ["负债比率", "18.2", "20.3", "▼2.1"]
+
+
+def table_of(found: list, *, right: float = 400, rules=()) -> Table:
+    table, = tables_in(spaced_tables(to_lines(found), 50, right, list(rules)))
+    return table
+
+
+def test_a_unit_for_the_whole_table_does_not_stick_to_one_column():
+    """「（以百萬計，百分比除外）」居中印在列名底下，压着中间两列：放到表头第一格，两列各是各的币种。"""
+    rights = (260, 320, 380, 430)
+    found = (row(100, "", "2025年", "2026年", "2026年", "%同比", rights=rights)
+             + row(114, "", "人民币", "人民币", "美元", "变动", rights=rights)
+             + chars("（以百万计，百分比除外）", 215, 128)
+             + row(150, "收入", "247,795", "271,519", "40,498", "10%", rights=rights)
+             + row(165, "成本", "150,781", "168,476", "25,129", "12%", rights=rights))
+    table = table_of(found, right=430)
+    assert table.rows[0] == ["（以百万计，百分比除外）", "2025年 人民币", "2026年 人民币", "2026年 美元", "%同比 变动"]
+
+
+@pytest.mark.parametrize("note", ["4", "四(48)", "四(64)(d)"])
+def test_a_note_number_glued_to_two_long_amounts_does_not_cut_the_statement(note):
+    """数太长，附注号和两年的数挨成一截：这一行没认出来，利润表就从这里断成两张，后一张没有列名。"""
+    rights = (264, 331, 397)
+    found = (row(100, "", "附注", "2025年", "2024年", rights=rights)
+             + row(120, "营业收入", note, "458,502,407", "409,084,266", rights=rights)
+             + row(135, "营业成本", note, "(335,989,528)", "(299,584,935)", rights=rights)
+             + row(150, "销售费用", note, "(42,891,490)", "(38,753,649)", rights=rights))
+    table = table_of(found)
+    assert table.rows[0] == ["", "附注", "2025年", "2024年"]
+    assert table.rows[2] == ["营业成本", note, "(335,989,528)", "(299,584,935)"]
+
+
+PAIRS = (230, 300, 370, 440)
+
+
+def test_a_date_over_two_columns_is_not_cut_in_half():
+    """「2026年3月31日」压着「金额」「百分比」两列，不拆成「2026年3月」和「31日」；底下的列名成组重复，一组归一个日期。"""
+    found = (chars("2026年3月31日", 215, 100) + chars("2025年3月31日", 355, 100)
+             + row(114, "", "金额", "百分比", "金额", "百分比", rights=PAIRS)
+             + row(130, "收入", "79,277", "80.0%", "92,713", "83.3%", rights=PAIRS)
+             + row(145, "其他", "19,864", "20.0%", "18,580", "16.7%", rights=PAIRS))
+    assert table_of(found, right=440).rows[0][1:] == [
+        "2026年3月31日 金额", "2026年3月31日 百分比", "2025年3月31日 金额", "2025年3月31日 百分比"]
+
+
+def test_two_long_dates_set_as_one_run_go_to_their_own_groups():
+    found = (chars("二零二二年十二月三十一日二零二一年十二月三十一日", 190, 100, em=11)
+             + row(114, "", "金额", "百分比", "金额", "百分比", rights=PAIRS)
+             + row(130, "收入", "70,417", "49%", "71,913", "50%", rights=PAIRS)
+             + row(145, "其他", "10,417", "51%", "11,913", "50%", rights=PAIRS))
+    assert table_of(found, right=440).rows[0][1:] == [
+        "二零二二年十二月三十一日 金额", "二零二二年十二月三十一日 百分比",
+        "二零二一年十二月三十一日 金额", "二零二一年十二月三十一日 百分比"]
+
+
+def test_one_date_over_the_whole_table_covers_every_column():
+    rights = (190, 250, 310, 370, 430)
+    names = ("已报告", "股份酬金", "投资收益", "摊销", "调整后")
+    found = (chars("截至二零二二年十二月三十一日止三个月", 200, 100) + row(114, "", *names, rights=rights)
+             + row(130, "经营盈利", "116", "5", "(107)", "1", "39", rights=rights)
+             + row(145, "期内盈利", "106", "7", "(107)", "2", "30", rights=rights))
+    period = "截至二零二二年十二月三十一日止三个月"
+    assert table_of(found, right=430).rows[0][1:] == [f"{period} {name}" for name in names]
+
+
+def test_a_year_is_not_spread_over_columns_that_name_another_year():
+    """「2026年」下一行是「余下时间」，旁边几列写着 2027 年、2028 年。"""
+    rights = (200, 270, 330, 390)
+    found = (chars("2026年", 0, 100, right=270)
+             + row(114, "", "总计", "余下时间", "2027年", "2028年", rights=rights)
+             + row(130, "借款", "277,496", "85,807", "191,689", "12,000", rights=rights)
+             + row(145, "租赁", "13,146,031", "5,196,683", "4,528,106", "1,778,956", rights=rights))
+    assert table_of(found, right=390).rows[0][1:] == ["总计", "2026年 余下时间", "2027年", "2028年"]
+
+
+def test_corner_words_on_a_line_of_their_own_do_not_hide_the_years_above():
+    """「项目」「附注」竖着居中，夹在年份和「合并 公司」两行中间。"""
+    found = (row(100, "", "2025年度", "2025年度") + chars("项目", 50, 112) + row(124, "", "合并", "公司")
+             + row(145, "营业收入", "308,226,647", "936,519") + row(160, "营业成本", "(267,178,276)", "(63,771)"))
+    assert table_of(found).rows[0] == ["项目", "2025年度 合并", "2025年度 公司"]
+
+
+def test_later_parts_of_a_statement_take_their_years_from_the_first():
+    """年份只印在最上面，下面几段只重印单位。另起的表有自己的列名，不添。"""
+    found = (row(100, "", "2025年", "2024年", "变幅", rights=(260, 330, 400))
+             + row(112, "", "（百万元）", "（百万元）", "(%)", rights=(260, 330, 400))
+             + row(130, "收入", "80,219", "70,826", "13.3", rights=(260, 330, 400))
+             + row(160, "", "（日）", "（日）", "（日）", rights=(260, 330, 400))
+             + row(175, "平均存货周转日数", "137", "123", "14", rights=(260, 330, 400))
+             + row(205, "", "股份数目", "面值", "占比", rights=(260, 330, 400))
+             + row(220, "已发行", "1,342", "884", "9.9", rights=(260, 330, 400)))
+    first, later, other = tables_in(spaced_tables(to_lines(found), 50, 400, []))
+    assert first.rows[0] == ["", "2025年 （百万元）", "2024年 （百万元）", "变幅 (%)"]
+    assert later.rows[0] == ["", "2025年 （日）", "2024年 （日）", "变幅 （日）"]
+    assert other.rows[0] == ["", "股份数目", "面值", "占比"]
+
+
+def test_total_rows_drawn_between_rules_go_back_into_the_statement():
+    """合计那几行上下各有一道横线，被当成一行一张的小框线表：列名还是上面那张的，接回去。"""
+    names = ["", "2025年", "2024年"]
+    statement = Table([names, ["经营现金流", "3,521", "8,680"]], 100, 130, 1, 1, (260, 400), False, 1)
+    total = Table([["现金变动净额", "5,584", "(11,685)"]], 132, 145, 1, 0, (50, 180, 262), True, 1)
+    after = Table([["期初现金", "51,323", "77,593"]], 147, 160, 1, 0, (260, 400), False, 1)
+    other = Table([["甲", "1,000", "2,000"]], 170, 180, 1, 0, (230, 330), False, 1)
+    blocks = [Block("t", 1, table=table, last_page=1) for table in (statement, total, after, other)]
+    first, apart = one_statement(blocks)
+    assert [row[0] for row in first.table.rows] == ["", "经营现金流", "现金变动净额", "期初现金"]
+    assert apart.table is other
+
+
+def test_repeated_groups_of_names_take_their_years_from_the_part_above():
+    names = ("平均余额", "利息", "成本率%")
+    rights = (170, 220, 270, 340, 390, 440)
+    figures = ("9,202", "107", "1.17", "8,515", "130", "1.54")
+    found = (chars("2025年", 175, 100) + chars("2024年", 345, 100) + row(112, "", *names, *names, rights=rights)
+             + row(128, "生息资产", *figures, rights=rights) + row(143, "投资", *figures, rights=rights)
+             + row(175, "", *names, *names, rights=rights) + row(190, "计息负债", *figures, rights=rights)
+             + row(205, "存款", *figures, rights=rights))
+    _above, below = tables_in(spaced_tables(to_lines(found), 50, 440, []))
+    assert below.rows[0][1:] == [f"2025年 {name}" for name in names] + [f"2024年 {name}" for name in names]
+
+
+def test_a_dash_with_a_footnote_star_is_a_figure():
+    found = (row(100, "", "2026年", "2025年") + row(120, "汇率影响", "—*", "—*")
+             + row(135, "现金净增加", "(13,470)", "8,060"))
+    table = table_of(found)
+    assert table.header_rows == 1 and table.rows[:2] == [["", "2026年", "2025年"], ["汇率影响", "—*", "—*"]]
 
 
 # ---- 有框线的表 ------------------------------------------------------------------------------
@@ -415,6 +545,20 @@ def test_running_heads_and_page_numbers_are_dropped():
     assert [[line.text for line in lines] for _page, _tables, lines in loaded] == [
         [SENTENCE[:number + 10]] for number in range(1, 7)]
     assert report.dropped
+
+
+def test_a_unit_printed_at_the_top_of_every_page_is_remembered():
+    """报表续页的页首都印着单位，跟着页眉一起去掉，但要记住是哪几页，不然那几页的表看不出是千元还是百万元。"""
+    unit = "（人民币百万元，每股数据除外）"
+    loaded = []
+    for number in range(1, 7):
+        found = chars("示例控股有限公司", 50, 30) + chars(SENTENCE[:number + 10], 50, 400)
+        if number > 2:
+            found += chars(unit, 50, 45)
+        loaded.append((page_of(found, number=number), [], to_lines(found, number)))
+    report = Filing(6, [], Counter())
+    drop_furniture(loaded, report)
+    assert report.units == {number: unit for number in range(3, 7)}
 
 
 def test_a_page_whose_font_has_no_character_map_is_reported():

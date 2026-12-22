@@ -321,6 +321,7 @@ _SAID_ONCE = re.compile(
     r"(?:(?:除|如无|若无|未经).{0,14}?(?:注明|说明|指明|标明|指出|数据).{0,40}?|报表(?:及附注)?的单位为[:：]\s*)"
     r"((?:人民币|港币)?(?:百万|千|万|亿)?(?:元|美元|港元)(?:人民币)?)(?=为?单位|列示|列报|表示|呈列|计|[)）。，,]|\s*$)")
 _MONEY = re.compile(r"元|港币|美元|人民币|RMB|USD|HK\$|US\$")
+_SCALE = re.compile(r"[百千万亿](?:元|美元|港元|计)|百万(?=[，,）)\s]|$)|单位[:：]")
 _TABLE_LINE = re.compile(r"[（(]?(?:金额)?单位[:：]|币种[:：]|[□☐√☑✓✔]")  # 这两种行跟着后面那张表，每页都有也不是页眉
 _COUNTED = re.compile(r"[（(](?:人|股|辆|台|家|吨|件|个|名)[)）]|人数|股数|股份数|数量|产量|销量|库存量")
 _AN_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)")
@@ -335,10 +336,39 @@ def _once(text: str) -> str:
 
 def _says_unit(table: Table) -> bool:
     """这张表自己写了单位，或者列的是人数、股数。"""
+    head, names, first = _words_of(table)
+    return bool(_MONEY.search(f"{head} {names} {first}") or _COUNTED.search(f"{head} {names}"))
+
+
+def _says_scale(table: Table) -> bool:
+    """港股的列名常写着「人民币」「美元」，还要写明是千元还是百万元才算说清了。"""
+    head, names, first = _words_of(table)
+    return bool(_SCALE.search(f"{head} {names} {first}") or _COUNTED.search(f"{head} {names}"))
+
+
+def _words_of(table: Table) -> tuple[str, str, str]:
     head = " ".join(cell for row in table.rows[: max(table.header_rows, 1)] for cell in row)
     names = " ".join(row[0] for row in table.rows if row)
-    first = " ".join(cell for row in table.rows[:3] for cell in row[1:])
-    return bool(_MONEY.search(f"{head} {names} {first}") or _COUNTED.search(f"{head} {names}"))
+    return head, names, " ".join(cell for row in table.rows[:3] for cell in row[1:])
+
+
+def _has_amounts(table: Table) -> bool:
+    return any(_AN_AMOUNT.search(cell) for row in table.rows for cell in row[1:])
+
+
+def with_page_units(blocks: list[Block], units: dict[int, str], market: str) -> list[Block]:
+    """报表每一页的页首重印着「（以百万计，每股数据除外）」，跟着页眉一起去掉了（Filing.units）：
+    写回这一页的表前面。表上自己写了千元、百万元的，数人数、门店的，不写。"""
+    out: list[Block] = []
+    for block in blocks:
+        said = plain(units.get(block.page, "")).strip() if block.kind == "t" else ""
+        if said and _has_amounts(block.table) and not (
+                _says_unit(block.table) if market == "cn" else _says_scale(block.table)):
+            above = out[-1].text.strip() if out and out[-1].kind != "t" else ""
+            if not (_UNIT.match(above) or _UNIT_HEAD.match(above)):
+                out.append(Block("p", block.page, said))
+        out.append(block)
+    return out
 
 
 def _running_lines(blocks: list[Block]) -> set[int]:
@@ -378,8 +408,7 @@ def notes_ready(blocks: list[Block], market: str) -> list[Block]:
             above = out[-1].text.strip() if out and out[-1].kind != "t" else ""
             if _UNIT.match(above) or _UNIT_HEAD.match(above):
                 direct = above
-            elif ((unit or direct) and not _says_unit(block.table)
-                    and any(_AN_AMOUNT.search(cell) for row in block.table.rows for cell in row[1:])):
+            elif (unit or direct) and not _says_unit(block.table) and _has_amounts(block.table):
                 out.append(Block("p", block.page, direct or f"金额单位：{unit}"))
             out.append(block)
             continue
@@ -506,6 +535,34 @@ def _shared(heads: list[list[str]]) -> tuple[int, int]:
     return lead, trail
 
 
+# 列名里说单位的一截：「（以百万计，百分比除外）」「（人民币千元， 股份及每股数据除外）」「所有金额以千计）」。
+_UNIT_IN_NAME = re.compile(
+    r"[（(][^（）()]*(?:[百千万亿](?:元|美元|港元|计)|单位[:：])[^（）()]*[)）]|^所有金额均?以[^（）()]{1,8}计[)）]")
+# 只讲期间和币种的列名，去掉这些就空了。
+_WHEN_AND_CURRENCY = re.compile(
+    r"\d{4}年?|第[一二三四]季度|\d{1,2}月(?:\d{1,2}日)?|截至|(?:以下|下列)日期|[一二三六九十\d]{1,2}个?月|年度|期间|止|于"
+    r"|人民币|美元|港元|未?经审[核计]|注\d|[（）()，,、\s⁰¹²³⁴-⁹⁽⁾]")
+
+
+def _table_unit(cells: list[str]) -> tuple[str, list[str]]:
+    """单位说的是整张表，却居中印在列名底下，落进了当中那一列：取出来，列名里不留。返回（单位, 各列的列名）。
+
+    每一列都写着、说了「除……外」「所有金额」，或者各列只有期间和币种不同，才算说整张表。「股数（以千计）｜行使价」不算。
+    """
+    places = [i for i, cell in enumerate(cells) if _UNIT_IN_NAME.search(cell)]
+    said = {re.sub(r"\s", "", _UNIT_IN_NAME.search(cells[i]).group()) for i in places}
+    if len(said) != 1:
+        return "", cells
+    text = said.pop()
+    rest = [_UNIT_IN_NAME.sub(" ", cell) for cell in cells]
+    figures = [i for i, cell in enumerate(cells) if i and cell and not _CHANGE_CELL.search(rest[i])
+               and not _NOTE_CELL.fullmatch(re.sub(r"\s", "", cell))]
+    if not (places[0] == 0 or set(figures) <= set(places) or re.search(r"除.*外|所有金额", text)
+            or all(not _WHEN_AND_CURRENCY.sub("", rest[i]) for i in figures)):
+        return "", cells
+    return re.sub(r"^[（(]|[)）]$", "", text), [" ".join(cell.split()) for cell in rest]
+
+
 def _captioned(table: Table, unit: str) -> Table:
     """单位写进表头第一格；每一列都重复的「未经审核 截至下列日期止三个月 …… 人民币百万元」也提到那里，只写一遍。"""
     if not table.rows:
@@ -516,7 +573,8 @@ def _captioned(table: Table, unit: str) -> Table:
             return table
         rows.insert(0, [unit] + [""] * (len(rows[0]) - 1))
     else:
-        said = [unit] if unit else []
+        inside, rows[0] = _table_unit(rows[0])
+        said = [word for word in (unit, inside) if word]
         heads = [re.sub(r"(\d{4}年)\s+(?=\d{1,2}月)", r"\1", cell).split() for cell in rows[0]]
         columns = [i for i, head in enumerate(heads) if i and head and not _NOTE_CELL.fullmatch("".join(head))]
         dated = [i for i in columns if not _CHANGE_CELL.search(rows[0][i])]
@@ -609,6 +667,7 @@ def _paragraph(text: str) -> str:
 
 def filing_article(filing: Filing, market: str, *, whole: bool, url: str = "") -> tuple[str, Picked]:
     """整份财报 → 文章正文。market：hk 或 cn；whole：港股公告、A 股季报默认全留。"""
-    picked = choose(notes_ready(in_plain_chinese(filing), market), market, whole=whole)
+    blocks = with_page_units(in_plain_chinese(filing), filing.units, market)
+    picked = choose(notes_ready(blocks, market), market, whole=whole)
     picked.blocks = tidy(picked.blocks)
     return article_md(picked.blocks, url), picked

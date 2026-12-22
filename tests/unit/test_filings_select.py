@@ -189,6 +189,39 @@ def test_columns_in_different_currencies_keep_their_own_unit():
     assert table.rows[0] == head_row
 
 
+@pytest.mark.parametrize(("head_row", "caption"), [
+    # 居中印在列名底下，落进了当中一列
+    (["", "2025 人民币", "2026 人民币 （以百万计，百分比除外）", "2026 美元", "%同比 变动"],
+     ["（以百万计，百分比除外）", "2025 人民币", "2026 人民币", "2026 美元", "%同比 变动"]),
+    (["", "9月30日止三个月 2025年", "9月30日止三个月 2026年 （人民币千元）"],
+     ["（9月30日止三个月，人民币千元）", "2025年", "2026年"]),
+    # 只说一列的不动
+    (["", "股份数目（以千计）", "行使价"], ["", "股份数目（以千计）", "行使价"]),
+])
+def test_a_unit_for_every_column_moves_out_of_the_one_it_landed_in(head_row, caption):
+    table = tidy([grid(head_row, ["收入", *["1,234"] * (len(head_row) - 1)])])[0].table
+    assert table.rows[0] == caption
+
+
+def test_the_unit_printed_on_top_of_a_page_is_written_on_its_tables():
+    """续页的单位印在页首，跟着页眉去掉了，由 Filing.units 记着。自己写了百万元的、数门店的、只有小数的不添。"""
+    filing = Filing(3, [
+        grid(["", "2026年 人民币", "2026年 美元"], ["收入", "309,593", "46,177"], page=2),
+        grid(["", "2026年 人民币百万元"], ["收入", "309,593"], page=2),
+        grid(["", "2026年"], ["门店数量", "1,524"], page=2),
+        grid(["", "2026年"], ["每股盈利", "1.52"], page=2),
+        grid(["", "2026年 人民币"], ["存货", "82,115"], page=3),
+    ], Counter(), units={2: "（以百萬計，每股數據除外）"})
+    body, _picked = filing_article(filing, "hk", whole=True)
+    assert [line for line in body.split("\n") if line.startswith("| ") and "2026年" in line] == [
+        "| （以百万计，每股数据除外） | 2026年 人民币 | 2026年 美元 |",
+        "|  | 2026年 人民币百万元 |",
+        "|  | 2026年 |",
+        "|  | 2026年 |",
+        "|  | 2026年 人民币 |",
+    ]
+
+
 # ---- 写成文章 --------------------------------------------------------------------------------
 
 
