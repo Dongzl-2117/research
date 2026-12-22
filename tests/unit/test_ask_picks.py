@@ -102,6 +102,27 @@ def test_dossier_gives_whole_passages_first_and_stays_within_the_room():
     assert text.index("第 7 件事") < text.index("第 27 件事") < text.index("第 47 件事")
 
 
+def test_the_companys_own_books_always_go_in_and_are_not_widened():
+    """公司自己的利润表不用挑，也不占挑出来那几条的名次；不补前后文，把地方留给别的。"""
+    passages = _items(30)
+    for n in (4, 29):
+        passages[n - 1]["books"] = True
+    notes = ["该读的\n[4] 利润表\n[2] 讲得最透\n[9] 也不错"]
+    asked = []
+
+    def widen(items, extra):
+        asked.append([item["n"] for item in items])
+        items[0]["before"] = "前" * extra
+
+    text, counts = ask_picks.dossier(notes, passages, 5000, show=_show, widen=widen)
+    assert len(text) <= 5000 and counts["given"] == [2, 9] and counts["books"] == [4, 29] and asked == [[2, 9]]
+    shown = [int(line[1:line.index("]")]) for line in text.split("\n") if line.startswith("[")]
+    assert shown == [2, 4, 9, 29]
+    # 一批都没读成，利润表照样给。
+    text, counts = ask_picks.dossier([None], passages, 5000, show=_show, widen=widen)
+    assert "[4] 题头" in text and "没有可用的资料" not in text and counts["given"] == [] and len(asked) == 1
+
+
 def test_facts_keep_to_their_share_and_every_batch_keeps_some():
     notes = ["用得上的事实\n" + "\n".join(f"- 第 {n} 件{'长' * 90}[{n}]" for n in range(start, start + 10))
              for start in (1, 21, 41)]

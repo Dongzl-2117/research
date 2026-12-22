@@ -193,4 +193,70 @@ def test_filing_rules_reach_every_step_of_a_form(monkeypatch):
     steps = [system for system in calls if system not in (ask_quotes.REPAIR, *checks, *read)]
     assert len(steps) >= 4 and all(system.count(ask_module.FILING_RULES) == 1 for system in steps)
     assert checks and all(system.count(ask_module.FILING_CHECK) == 1 for system in checks)
-    assert not any(ask_module.FILING_NO_SUMS in system for system in calls)
+    assert not any(ask_module.FILING_NO_SUMS in system or ask_module.BOOKS_RULE in system for system in calls)
+
+
+def test_the_companys_own_books_go_to_the_writer_and_the_editor_not_to_the_pickers(monkeypatch):
+    calls = []
+
+    def chat(_settings, messages, **_kwargs):
+        system, text = messages[0]["content"], messages[1]["content"]
+        calls.append((system, text))
+        if "该读的" in system:
+            return "该读的\n[1] 讲透了", "m"
+        return "{}" if system.startswith("你是") and "核对员" in system[:8] else "它靠卖玩具赚钱[1]。", "m"
+
+    monkeypatch.setattr(ask_module, "chat", chat)
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 900)
+    monkeypatch.setattr(ask_module, "BATCH_CHARS", 600)
+    items = [{**item, "before": "", "after": ""} for item in _items(5, 250)]
+    items[3] |= {"official": True, "books": True, "title": "某公司2025年全年业绩公告", "author": "公司财报"}
+    form = ask_forms.clean("explain", {"company": "泡泡玛特"})
+    report: dict = {}
+    ask_module.compose(None, form, items, ["方伟"], report, widen=lambda *_a: None)
+    label = "公司自己的利润表"
+    picking = [call for call in calls if "该读的" in call[0]]
+    # 每批一条，利润表不在里面。
+    assert len(picking) == 4 and not any(label in text or label in system for system, text in picking)
+    writing = next(call for call in calls if call[1].startswith("题目：") and "该读的" not in call[0])
+    editing = next(call for call in calls if call[1].startswith("稿子："))
+    # 稿子没引到它，改的那一步也看得到：账没照它算的要改过来。
+    for system, text in (writing, editing):
+        assert system.count(ask_module.BOOKS_RULE) == 1 and "[4] 《某公司2025年全年业绩公告》" in text
+        assert text.count(label) == 1
+    assert report["picks"]["books"] == [4]
+    # 只找到财报、没有一篇文章谈它的，没有要挑的，照利润表写。
+    calls.clear()
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 100)
+    assert ask_module.compose(None, form, [items[3]], ["方伟"], {}, widen=lambda *_a: None)[0]
+    assert not any("该读的" in system for system, _text in calls) and label in calls[0][1]
+
+
+def test_a_bug_in_the_checks_does_not_throw_the_article_away(monkeypatch, caplog):
+    """写好以后的几步是程序和模型一起核对，程序自己出错时交出错以前的那一稿（12-23 试写 77 白花了六分半钟）。"""
+    said = "方伟说库里的原话一二三四五"
+    draft = f"它靠卖玩具赚钱，客人为了抽到喜欢的那一个会一买再买[1「{said}」]。编出来的原话[1「资料里没有这一句话」]。"
+    monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: (
+        "{}" if "JSON" in messages[0]["content"] else draft, "m"))
+    items = [{**_items(1, 50)[0], "text": f"开头。{said}。结尾。"}]
+    form = ask_forms.clean("explain", {"company": "泡泡玛特"})
+
+    def write(**broken):
+        report: dict = {}
+        with monkeypatch.context() as patch:
+            for name in broken:
+                patch.setattr(ask_quotes, name, lambda *_a, **_k: 1 / 0)
+            text, model = ask_module.compose(None, form, items, ["方伟"], report, widen=lambda *_a: None)
+        assert model == "m" and report["work"]["draft"] == draft
+        return text, report
+
+    whole, report = write()
+    assert "unchecked" not in report and "资料里没有这一句话" not in whole and said in whole
+    # 原话还是拿原文换过：资料里没有的那句退成普通出处。
+    for name in ("Evidence", "review"):
+        text, report = write(**{name: True})
+        assert text == whole and report["unchecked"] == "ZeroDivisionError: division by zero"
+    # 换原话的那一步自己坏了：原话都不留，只留出处编号。
+    text, report = write(settle=True)
+    assert text == "它靠卖玩具赚钱，客人为了抽到喜欢的那一个会一买再买[1]。编出来的原话[1]。" and "unchecked" in report
+    assert "交出错以前的那一稿" in caplog.text

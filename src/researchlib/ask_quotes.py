@@ -281,16 +281,30 @@ def _written(line: str) -> str:
     return "".join([*out, line[last:]])
 
 
-def tidy(answer: str) -> str:
-    """开头重写的题目、句首标签、加粗、破折号、没有内容的开场白、说过一遍的解释、抄了两遍的原话按规则拿掉。
-    读者自己写的话（站得住、站不住那几行）不动。"""
+def _joined(line: str) -> str:
+    """挨着的两个标记中间多写的逗号、顿号：标记印出来不占地方，留着就成了两个逗号挨在一起。"""
+    out: list[str] = []
+    last = 0
+    for match in MARK.finditer(line):
+        gap = line[last:match.start()]
+        out += ["" if last and not gap.strip(" ，、,；;") else gap, match.group()]
+        last = match.end()
+    return "".join([*out, line[last:]])
+
+
+def tidy(answer: str, title: str = "") -> str:
+    """开头重写的题目（没带井号的，和 title 一样才算）、句首标签、加粗、破折号、没有内容的开场白、说过一遍的解释、
+    抄了两遍的原话、标记之间的逗号按规则拿掉。读者自己写的话（站得住、站不住那几行）不动。"""
     text = _TITLE_LINE.sub("", (answer or "").replace("\r\n", "\n")).lstrip("\n")
+    first, _, rest = text.partition("\n")
+    if rest.strip() and squash(title) and squash(first) == squash(title):
+        text = rest.lstrip("\n")
     lines = text.split("\n")
     seen: set[str] = set()
     for at, line in enumerate(lines):
         if VERDICT.match(line) or is_rule(line):
             continue
-        line = _written(outside(_NO_DATA.sub(" ", line) if is_row(line) else line, _tidy))
+        line = _joined(_written(outside(_NO_DATA.sub(" ", line) if is_row(line) else line, _tidy)))
         # 表格里每行都写一遍的说明是有用的。
         lines[at] = line if is_row(line) else outside(line, lambda part: _once(part, seen))
     return re.sub(r"\n{3,}", "\n\n", "\n".join(_ruled(lines)))
@@ -360,14 +374,28 @@ def sentences(line: str) -> list[tuple[int, int]]:
 _BROKEN_NUMBER = re.compile(r"(?<=\d)\s+(?=\d)")
 
 
+def _under_headers(text: str) -> str:
+    """资料里的表（多半是从图里认出来的，「公司 | 营收(亿美元) | 毛利率」），各行的数补上表头写的单位。没有表是空的。"""
+    rows: list[str] = []
+    header = ""
+    for line in text.split("\n"):
+        if "|" not in line:
+            header = ""
+        elif header:
+            rows.append(ask_numbers.with_units(line, header))
+        else:
+            header = line
+    return "\n".join(rows)
+
+
 class Evidence:
     """每条资料里有哪些数、哪些字对。两百多条要算 0.2 秒，一篇回答来回核几遍时算一次、接着用。"""
 
     def __init__(self, passages: list[dict]):
         self.items = {int(item["n"]): item for item in passages}
-        # 「负 21 亿」和「-21 亿」取出来的正负不一样，两种都认。
+        # 「负 21 亿」和「-21 亿」取出来的正负不一样，两种都认。财报里换算过单位的，后面还跟着一个「约」。
         self.numbers = {
-            n: {pair for value, unit in self._found(item) for pair in ((value, unit), (-value, unit))}
+            n: {pair for value, *rest in self._found(item) for pair in ((value, *rest), (-value, *rest))}
             for n, item in self.items.items()
         }
         self._bare: dict[int, frozenset] = {}
@@ -378,7 +406,8 @@ class Evidence:
     def _found(item: dict) -> set[tuple]:
         text = "\n".join(_texts(item))
         joined = _BROKEN_NUMBER.sub("", text)
-        return passage_numbers(item) | (passage_numbers({"text": joined}) if joined != text else set())
+        found = passage_numbers(item) | (passage_numbers({"text": joined}) if joined != text else set())
+        return found | passage_numbers({"text": _under_headers(text)})
 
     def pairs(self, number: int) -> set[str]:
         if number not in self._pairs:
@@ -446,8 +475,8 @@ class Evidence:
         return best if shared >= 3 and 2 * shared >= len(rest) else None
 
 
-def _insert_ref(sentence: str, label: str, number: int) -> str:
-    """在写着这个数的半句后面补上编号：下一个标点之前，表格里是这一格收尾之前。已经标着的不重复。"""
+def _insert(sentence: str, label: str, mark: str) -> str:
+    """在写着这个数（label）的半句后面补上标记：下一个标点之前，表格里是这一格收尾之前。已经标着的不重复。"""
     at = sentence.find(label)
     if at < 0:
         # 表格里的数，单位写在表头，格子里只有数字。
@@ -459,7 +488,6 @@ def _insert_ref(sentence: str, label: str, number: int) -> str:
     masked = MARK.sub(lambda m: _BLANK * len(m.group()), sentence)
     stop = re.search(r"\s*+[，。；：！？!?|]", masked[at:])
     index = at + stop.start() if stop else len(sentence.rstrip())
-    mark = f"[{number}]"
     return sentence if sentence[:index].endswith(mark) else sentence[:index] + mark + sentence[index:]
 
 
@@ -478,6 +506,11 @@ _HANGING = re.compile(
 
 # 「他把后果推到极致[190「……」]。」「山姆的上架规则很硬[3「……」]。」：不到十来个字，说的是哪回事全在原话里。
 TEASER = 11
+# 「毛利率资料未给出」「数字来自[119][91]」：读者要看的是生意，出处点编号就看得到。
+_ABOUT_SOURCES = re.compile(
+    r"(?:资料|出处)(?:里|中)?(?:都|并|也)?(?:没|未|不详|不全|不足|有限)|按资料里?"
+    r"|(?:数字|数据)(?:都|均)?(?:来自|出自|取自|见)\s?\[\d"
+)
 
 
 def _style_problems(sentence: str) -> list[str]:
@@ -488,6 +521,8 @@ def _style_problems(sentence: str) -> list[str]:
         found.append("这半句只是引出旁边的原话。把原话里的意思用自己的话讲出来，标记留着")
     if _SOMEONE.search(text.strip()):
         found.append("「有人」没有交代是谁。是道理就直接讲，是谁的看法就写名字")
+    if _ABOUT_SOURCES.search(sentence):
+        found.append("别写资料有没有给、数字从哪里来。编号标在那个数后面，没有的不提")
     if _CONTRAST.search(text):
         found.append("用了「不是……而是……」这类先否定再肯定的句子，改成直接说")
     if match := _FILLER.search(text):
@@ -528,8 +563,8 @@ def review(
         cell_row = is_row(line)
         header = _header(lines, number) if cell_row else ""
         spans = [(0, len(line))] if cell_row else sentences(line)
-        # 同一段里标过的出处和算式，这一段别的句子也能用。表格的常写在紧挨着它的那两段里，不一格一格标。
-        near = [*marks(line), *(_beside_table(lines, number) if cell_row else [])]
+        # 同一段里标过的出处和算式，这一段别的句子也能用。表格和紧挨着它的两段讲的是同一笔账，出处常只标在一边。
+        near = [*marks(line), *_beside_table(lines, number)]
         paragraph = [int(m["n"]) for m in near if m["n"]]
         sums = [m["sum"] for m in near if m["sum"]]
         rebuilt: list[str] = []
@@ -568,14 +603,18 @@ def _header(lines: list[str], at: int) -> str:
 
 
 def _beside_table(lines: list[str], at: int) -> list[re.Match]:
-    """表格这一行所在的那张表，前一段和后一段里的标记。"""
+    """这一行在表格里的，是紧挨着这张表的前一段和后一段里的标记；是一段正文的，是紧挨着它的那张表里的。"""
     found: list[re.Match] = []
+    inside = is_row(lines[at])
     for step in (-1, 1):
         index = at + step
-        while 0 <= index < len(lines) and (is_row(lines[index]) or not lines[index].strip()):
+        while 0 <= index < len(lines) and (not lines[index].strip() or inside and is_row(lines[index])):
             index += step
-        if 0 <= index < len(lines) and not HEADING.match(lines[index]):
+        while 0 <= index < len(lines) and is_row(lines[index]) != inside and not HEADING.match(lines[index]):
             found += marks(lines[index])
+            if inside:
+                break
+            index += step
     return found
 
 
@@ -600,19 +639,26 @@ def _check_sentence(
     hundred = ask_numbers.per_hundred(around or text)
     own = [match["sum"] for match in marks(sentence) if match["sum"]]
     miscounted = [problem for formula in own if (problem := sum_problem(formula))]
-    for number in unmatched_numbers(text, known):
+    missing = [
+        number for number in unmatched_numbers(text, known)
         # 「每卖出 100 元」「把 100 美元拆开」：拿来算账的底数，不是哪条资料里的事实。
-        if number.value == 100 and number.unit != "%" and (number.unit or "每" in text):
-            continue
-        if ask_numbers.same(number, text, known) or any(
-            ask_numbers.from_sum(number, text, formula) for formula in [*own, *sums]
-        ):
-            continue
-        if evidence.has(number, text, [*refs, *paragraph], hundred=hundred):
-            continue
+        if not (number.value == 100 and number.unit != "%" and (number.unit or "每" in text))
+        and not ask_numbers.same(number, text, known, hundred=hundred)
+        and not any(ask_numbers.from_sum(number, text, formula, hundred=hundred) for formula in [*own, *sums])
+        and not evidence.has(number, text, [*refs, *paragraph], hundred=hundred)
+    ]
+    total = ask_numbers.hundred_total(text, header)
+    if total is not None:
+        missing = [number for number in missing if number.value]
+        if abs(total - 100) > ask_numbers.SLACK:
+            miscounted.append(f"这一行加起来是 {total:g}，要等于 100：漏了哪一块就补上，或者并进别的格")
+        elif len(missing) == 1:
+            # 剩下没找到的那一格，是 100 减掉别的几格得来的。
+            missing = []
+    for number in missing:
         holder = evidence.holder(number, f"{header} {text}")
         if holder is not None:
-            sentence = _insert_ref(sentence, number.label, holder)
+            sentence = _insert(sentence, number.label, f"[{holder}]")
             continue
         problems.append(f"数字 {number.label} 在标的出处里找不到")
     if not problems and not miscounted:
@@ -621,6 +667,7 @@ def _check_sentence(
     if refs:
         homes = [evidence.items[n] for n in refs if n in evidence.items]
         raw = "\n".join("\n".join([item.get("title") or "", *_texts(item)]) for item in homes)
+        said = {_iso(match) for match in _DATE_IN_TEXT.finditer(raw)}
         for name in names:
             if name in text and name not in given and name not in raw and all(
                 item.get("author") != name for item in homes
@@ -628,10 +675,13 @@ def _check_sentence(
                 problems.append(f"标的出处不是{name}写的")
         dates = {item.get("date") or "" for item in homes}
         for match in _DATE_IN_TEXT.finditer(text):
-            iso = f"{match[1]}-{int(match[2]):02d}-{int(match[3]):02d}"
-            if iso not in dates and match.group() not in raw and iso not in raw:
+            if _iso(match) not in dates | said:
                 problems.append(f"日期 {match.group()}和标的出处对不上")
     return sentence, miscounted, problems
+
+
+def _iso(match: re.Match) -> str:
+    return f"{match[1]}-{int(match[2]):02d}-{int(match[3]):02d}"
 
 
 def _too_early(text: str, homes: list[dict]) -> str:
@@ -787,6 +837,25 @@ _EXCUSE = re.compile(
 _BULLET = re.compile(r"\s*[-*]\s+")
 
 
+def _with_sums(old: str, new: str) -> str:
+    """改好的一句里丢了的 [算：…]：它算出来的那个数还在，就补回那个数后面。
+
+    12-23 回答 76：资料里的单店收入少写了一位，改稿的拿总收入除以店数算出 2.83 亿、写了式子。核对时式子丢了，
+    这个数就成了没有出处的，下一步照资料改回了 2803 万。
+    """
+    text = plain(new)
+    kept = [mark["sum"] for mark in marks(new) if mark["sum"]]
+    for mark in marks(old):
+        if not mark["sum"] or mark["sum"] in kept or is_row(new):
+            continue
+        for number in unmatched_numbers(text, set()):
+            made = [formula for formula in (mark["sum"], *kept) if ask_numbers.from_sum(number, text, formula)]
+            if made == [mark["sum"]]:
+                new = _insert(new, number.label, mark.group())
+                break
+    return new
+
+
 def apply_fixes(answer: str, issues: list[dict], fixes: dict[int, str]) -> tuple[str, int]:
     """把改好的句子放回原位，从后往前放，前面的位置不变。返回 (回答, 改了几句)。
 
@@ -816,6 +885,7 @@ def apply_fixes(answer: str, issues: list[dict], fixes: dict[int, str]) -> tuple
             continue
         if new and shape not in "|#" and re.match(r"\s*(?:#|\||[-*]\s)", new):
             continue
+        new = _with_sums(old, new)
         line = line[:start] + new + line[issue["end"]:]
         lines[issue["line"]] = "" if _BULLET.fullmatch(line) else line
         changed += 1

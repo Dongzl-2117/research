@@ -106,6 +106,14 @@ FILING_RULES = """
 - 作者的说法和财报的数对不上时，两边都写，各带出处。"""
 # 几种现成的问法让模型写算式（[算：…]，程序会验算），所以这一条只给别的问法。
 FILING_NO_SUMS = "\n- 同比、环比和占比只写资料里有的，不自己算。"
+# 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
+BOOKS_RULE = """
+- 题头写着「公司自己的利润表」的几条，从收入一行一行减到净利润。讲它的账、放「每收 100 元」的表，都从最近一份全年的
+  取数，写明是哪一年：收入当 100，成本、各项费用、税、净利润都用这一份表里的，一步一步减下来。
+  比它新的季度、半年只拿来说最近变了什么；几年里怎么变的，也从这几份表里取。
+  投资收益、公允价值变动、利息、联营公司的盈利不是卖东西挣来的，单独讲一句添了多少、赔了多少。算上它们就凑不平 100 的，
+  表的最后一格只写收入减掉成本和费用剩下的，投资添了几元、交了几元税、净剩几元，写在表后面的句子里。
+  这几条只标出处，不摘原话。作者文章里的约数和旧数，只在讲那位作者当时怎么看的时候用。"""
 # 写完拿原文逐句对的那一步（ask_verify）：告诉它财报的数怎么读，免得把换算过的当成写错的。
 FILING_CHECK = """
 
@@ -233,13 +241,18 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "before": passage.before,
         "after": passage.after,
         "semantic": passage.semantic_hit,
+        # 公司自己的利润表（ask_books），写文章的那一步一定整段带上。
+        "books": passage.books,
     }
 
 
-def _filing_rules(passages: Iterable[dict], *, sums: bool = False) -> str:
+def _filing_rules(passages: list[dict], *, sums: bool = False) -> str:
+    """资料里有公司财报时接在说明后面的几条，没有是空的。sums：几种现成的问法，可以写算式。"""
     if not any(item.get("official") for item in passages):
         return ""
-    return FILING_RULES if sums else FILING_RULES + FILING_NO_SUMS
+    if not sums:
+        return FILING_RULES + FILING_NO_SUMS
+    return FILING_RULES + (BOOKS_RULE if any(item.get("books") for item in passages) else "")
 
 
 def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = False) -> list[dict]:
@@ -260,6 +273,8 @@ def _material_head(item: dict) -> str:
         head += f" · 章节：{item['heading']}"
     if item.get("place_label"):
         head += f" · {item['place_label']}"
+    if item.get("books"):
+        head += " · 公司自己的利润表"
     return head
 
 
@@ -314,6 +329,11 @@ def build_messages(
             "content": f"问题：{question}{note}\n\n资料：\n{_material(passages)}{_background(background)}",
         },
     ]
+
+
+def _to_pick(passages: list[dict]) -> list[dict]:
+    """分批读的那几批里有哪些：公司自己的利润表一定整段交给写的那一步（ask_picks.dossier），不用挑。"""
+    return [item for item in passages if not item.get("books")]
 
 
 def _batches(passages: list[dict], limit: int) -> list[list[dict]]:
@@ -437,7 +457,7 @@ def _read_batches(
         report["map_effort"] = getattr(map_settings, "llm_effort", "") or ""
         report["failed_batches"] = failed
         report["unread_citations"] = [item["n"] for index in failed for item in batches[index - 1]]
-    if len(failed) == len(batches):
+    if batches and len(failed) == len(batches):
         extra = f"（其中 {len(timed_out)} 批超过 {MAP_TIMEOUT_S} 秒）" if timed_out else ""
         raise LLMError(f"分 {len(batches)} 批读资料，每一批都失败了{extra}")
     return notes
@@ -573,6 +593,8 @@ def compose(
        对一遍（_verified）。快答和写在句子旁边的几种没有这三步。
     3. 按规则逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
 
+    第 2、3 步的程序自己出了错，写好的文章照样交：交出错以前的那一稿，原因记在 report["unchecked"]。
+
     about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
     trial、earlier 是试写用的：换掉几步的提示词，接着用上一次分批读的结果（earlier_work）和初稿。
     progress 多一步 {"stage": "checking", "text"}（在改、在核对，text 是写好的初稿）。
@@ -589,9 +611,10 @@ def compose(
     head = f"题目：{question}{about}"
     filings = _filing_rules(passages, sums=True)
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
+        rest = _to_pick(passages)
         notes = _read_batches(
-            settings, _batches(passages, BATCH_CHARS),
-            ask_forms.pick_prompt(form, trial.get("pick") or ask_style.PICK) + filings,
+            settings, _batches(rest, BATCH_CHARS),
+            ask_forms.pick_prompt(form, trial.get("pick") or ask_style.PICK) + _filing_rules(rest, sums=True),
             f"题目：{question}", accept=ask_picks.checked, usage=usage, report=report, tell=tell,
         )
     if notes is None:
@@ -611,29 +634,44 @@ def compose(
         draft, model = _write(settings, messages, usage=usage, report=report, tell=tell, live=progress is not None)
     report["work"] = {"about": about, "notes": notes, "draft": draft}
     started = time.monotonic()
-    evidence = ask_quotes.Evidence(passages)
-    answer, report["quotes"] = ask_quotes.settle(draft, passages)
-    answer = ask_quotes.tidy(answer)
-    verify = ""
-    if not fast and not ask_forms.of(form).short:
-        prompt = trial.get("edit", ask_style.EDIT)
-        if prompt:
-            tell({"stage": "checking", "text": answer})
-            reader = ask_forms.reader_prompt(form, trial.get("reader", ask_style.READER))
-            stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
-            answer = _edited(
-                settings, ask_forms.edit_prompt(form, prompt, answer) + filings, answer, stuck, passages, evidence,
-                report, usage=usage,
-            )
-        verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
-        if verify and filings:
-            verify += FILING_CHECK
-    answer = _polish(
-        settings, question, answer, passages, authors, evidence, report, verify=verify, usage=usage, tell=tell
-    )
+    answer = draft
+    try:
+        answer, report["quotes"] = ask_quotes.settle(draft, passages)
+        answer = ask_quotes.tidy(answer, question)
+        evidence = ask_quotes.Evidence(passages)
+        verify = ""
+        if not fast and not ask_forms.of(form).short:
+            prompt = trial.get("edit", ask_style.EDIT)
+            if prompt:
+                tell({"stage": "checking", "text": answer})
+                reader = ask_forms.reader_prompt(form, trial.get("reader", ask_style.READER))
+                stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
+                answer = _edited(
+                    settings, ask_forms.edit_prompt(form, prompt, answer) + filings, answer, stuck, passages, evidence,
+                    report, usage=usage,
+                )
+            verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
+            if verify and filings:
+                verify += FILING_CHECK
+        answer = _polish(
+            settings, question, answer, passages, authors, evidence, report, verify=verify, usage=usage, tell=tell
+        )
+    except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟写好的文章丢掉
+        logger.exception("写好以后的几步出错，交出错以前的那一稿")
+        report["unchecked"] = f"{type(exc).__name__}: {exc}"[:200]
+        answer = _unchecked(answer, passages, question)
     report["check_s"] = round(time.monotonic() - started, 2)
     report["usage"] = usage
     return answer, model
+
+
+def _unchecked(text: str, passages: list[dict], question: str) -> str:
+    """没核对完的稿子怎么交：原话照样换成库里的原字。连这一步也出错，原话和式子都不留，只留编号。"""
+    try:
+        return ask_quotes.tidy(ask_quotes.settle(text, passages)[0], question)
+    except Exception:  # noqa: BLE001 - 同上
+        logger.exception("原话也没核成，只留出处编号")
+        return ask_quotes.numbered(text)
 
 
 def _cited_material(text: str, passages: list[dict], also: Iterable[int] = ()) -> str:
@@ -676,11 +714,12 @@ def _edited(
     settings: Settings, prompt: str, draft: str, stuck: list[tuple[str, str]], passages: list[dict],
     evidence: ask_quotes.Evidence, report: dict, *, usage: dict,
 ) -> str:
-    """初稿从头改一遍（ask_style.EDIT），附上它引到的资料，和读者卡住的几处（stuck）、答案可能在里面的资料。
-    没改成、改完丢了东西的照初稿，原因记在 report["edit"]。
+    """初稿从头改一遍（ask_style.EDIT），附上读者卡住的几处（stuck），和三种资料：稿子引到的、公司自己的利润表、
+    可能答得上那几处的。没改成、改完丢了东西的照初稿，原因记在 report["edit"]。
     """
     cited = ask_quotes.cited(draft)
-    also = [n for sentence, why in stuck for n in evidence.near(f"{sentence}\n{why}", cited)]
+    also = [item["n"] for item in passages if item.get("books")]
+    also += [n for sentence, why in stuck for n in evidence.near(f"{sentence}\n{why}", cited)]
     asked = f"读者卡住的地方：\n\n{ask_reader.notes(stuck)}\n\n\n" if stuck else ""
     material = _cited_material(draft, passages, also)
     try:
@@ -781,7 +820,8 @@ def _polish(
 
     def check(text: str) -> tuple[str, list[dict]]:
         text, _counts = ask_quotes.settle(text, passages)
-        text, issues = ask_quotes.review(ask_quotes.tidy(text), passages, names, given=question, evidence=evidence)
+        text = ask_quotes.tidy(text, question)
+        text, issues = ask_quotes.review(text, passages, names, given=question, evidence=evidence)
         return text, ask_verify.unsettled(issues, fine)
 
     answer, issues = check(draft)
@@ -1365,7 +1405,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "passages": len(passages),
             "cited": len(cited),
             "chars": chars,
-            "batches": 1 if chars <= SINGLE_CALL_CHARS else len(_batches(passages, BATCH_CHARS)),
+            "batches": 1 if chars <= SINGLE_CALL_CHARS else len(_batches(_to_pick(passages), BATCH_CHARS)),
             "failed_batches": synth_report.get("failed_batches", []),
             "timed_out_batches": synth_report.get("timed_out_batches", []),
             "map_effort": synth_report.get("map_effort", ""),
@@ -1373,10 +1413,10 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "llm": choice.as_json(),
         }
         if form is not None:
-            # 原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、还剩哪几句（ask._polish）。
-            stats.update(form=form["id"], quotes=synth_report["quotes"], repair=synth_report["repair"])
-            # 挑了几条、哪几条整段给了写的那一步；从头改的那一遍用没用上。
-            kept = ("picks", "reader", "edit", "verify")
+            stats["form"] = form["id"]
+            # 原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、还剩哪几句（ask._polish）；
+            # 挑了几条、哪几条整段给了写的那一步；从头改的那一遍用没用上；核对的程序出了什么错（compose）。
+            kept = ("quotes", "repair", "picks", "reader", "edit", "verify", "unchecked")
             stats.update({key: synth_report[key] for key in kept if key in synth_report})
             if stored.get("unlisted"):
                 # 试写的留着底稿：初稿、分批读的结果，下一次换了提示词可以接着写（earlier_work）。

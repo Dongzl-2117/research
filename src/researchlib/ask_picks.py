@@ -153,6 +153,7 @@ def dossier(
     """写文章那一步的材料，不超过 room 个字；另交回挑了几条、放进去的是哪几条、几件事实，记进 stats.picks。
 
     show 把几条资料排成给模型看的样子；widen 把这几条的前后文换成更长的，一共不超过给的字数，排在前面的先补。
+    公司自己的利润表（ask_books）不用挑，一定放进去，也不补前后文。
     """
     by_number = {int(item["n"]): item for item in passages}
     readings = [reading for note in notes if note and (reading := parse(note, by_number))]
@@ -161,9 +162,10 @@ def dossier(
     if facts:
         tail = "\n\n下面几行是从别的资料里记下的事实，原文没有附上，用到时照编号标出处：\n" + "\n".join(facts)
     lead = "\n\n资料很多，已经挑过一遍。下面几条讲得最透，附上全文，每条后面写着它讲清楚了什么：\n\n"
-    left = room - len(tail) - len(lead)
+    books = [item for item in passages if item.get("books")]
+    left = room - len(tail) - len(lead) - sum(len(item["text"]) + HEAD_CHARS for item in books)
     reasons = {number: why for reading in readings for number, why in reading.picks}
-    order = ranked(readings, by_number, by_author=by_author)
+    order = [n for n in ranked(readings, by_number, by_author=by_author) if not by_number[n].get("books")]
     chosen: list[dict] = []
     used = 0
     for number in order:
@@ -172,11 +174,14 @@ def dossier(
             used += cost
             chosen.append(by_number[number])
     counts = {"picked": len(order), "given": [item["n"] for item in chosen], "facts": len(facts)}
-    if not chosen:
+    if books:
+        counts["books"] = [item["n"] for item in books]
+    if chosen:
+        widen(chosen, left - used)
+    elif not books:
         return tail or "\n\n资料：\n（没有可用的资料）", counts
-    widen(chosen, left - used)
     blocks = []
-    for item in sorted(chosen, key=lambda item: item["n"]):
+    for item in sorted([*chosen, *books], key=lambda item: item["n"]):
         why = reasons.get(int(item["n"]))
         blocks.append(show([item]) + (f"\n（它讲清楚了：{why[:60]}）" if why else ""))
     return lead + "\n\n".join(blocks) + tail, counts
