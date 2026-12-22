@@ -49,6 +49,10 @@ def test_marks_can_be_stripped_or_reduced_to_plain_numbers():
 def test_a_half_written_mark_at_the_end_is_held_back(tail):
     assert quotes.finished_part("费用率 9%[1]。毛利率" + tail) == "费用率 9%[1]。毛利率"
     assert quotes.finished_part("写完了[1]。") == "写完了[1]。"
+    # 最后一行里写完的标记，后面的字照样留着。
+    whole = "靠会员费[1「会员费几乎全是利润」]，续费率高[2]。算得出来[算：65/0.1=650]"
+    assert quotes.finished_part(whole) == whole
+    assert quotes.finished_part(whole + "，再写[3「半句") == whole + "，再写"
 
 
 def test_quotes_are_replaced_by_the_exact_words_in_the_library():
@@ -119,6 +123,51 @@ def test_numbers_must_be_in_the_cited_passage():
 def test_a_forgotten_citation_is_filled_in_from_the_passage_that_has_it():
     text, issues = _review("北美会员续费率到了 92.7%，运营费用率 9%[1]。")
     assert text == "北美会员续费率到了 92.7%[3]，运营费用率 9%[1]。" and issues == []
+
+
+def test_a_filled_in_citation_stays_inside_its_table_cell():
+    row = "| 开市客 | 毛利率 11% | 运营费用率 9% |"
+    text, issues = quotes.review(f"| 公司 | 毛利 | 费用 |\n| --- | --- | --- |\n{row}", PASSAGES, [])
+    assert issues == [] and text.split("\n")[2] == "| 开市客 | 毛利率 11%[1] | 运营费用率 9%[1] |"
+    # 同一处已经标着的不再标一遍。
+    assert quotes._insert_ref("毛利率 11%[1]，很低", "11%", 1) == "毛利率 11%[1]，很低"
+    assert quotes._insert_ref("| 甲 | 十一 |", "11", 2) == "| 甲 | 十一[2] |"
+
+
+def test_a_repeated_title_line_is_dropped_but_section_headings_stay():
+    assert quotes.tidy("# 讲懂开市客这门生意\n\n开头。\n\n## 门店\n正文。") == "开头。\n\n## 门店\n正文。"
+    assert quotes.tidy("## 门店\n正文。") == "## 门店\n正文。"
+    assert quotes.tidy("开头。\n# 门店") == "开头。\n# 门店"
+
+
+DRAFT = (
+    "开头一段讲清楚它怎么赚钱[1]。\n\n| | 甲 | 乙 |\n| --- | --- | --- |\n| 门店 | 1[1] | 2[2] |\n\n"
+    "## 门店\n一段话讲门店[1「原话一二三四五」]。\n\n## 费用\n一段话讲费用[2]。\n\n## 现在的分歧\n剩下的分歧[2]。\n\n"
+    "## 接着问\n- 还能开多少店"
+)
+
+
+def test_an_edited_draft_is_used_only_when_nothing_important_went_missing():
+    assert quotes.lost(DRAFT, DRAFT.replace("一段话讲门店", "用几句话把门店这件事讲明白")) == ""
+    for edited, why in (
+        ("只剩一句。", "短了一半以上"),
+        (DRAFT + "又写了很多。" * 40, "长了六成以上"),
+        (DRAFT.replace("## 现在的分歧\n", ""), "少了「现在的分歧」"),
+        (DRAFT.replace("## 门店\n", "").replace("## 费用\n", ""), "小标题少了四成以上"),
+        (DRAFT.replace("[1]", "").replace("[2]", ""), "出处少了一半以上"),
+        (DRAFT.replace("| 门店 | 1[1] | 2[2] |", "| 门店 | 1[1] |").replace("| | 甲 | 乙 |", "| | 甲 |")
+         .replace("| --- | --- | --- |", "| --- | --- |"), "表格变了样"),
+    ):
+        assert quotes.lost(DRAFT, edited) == why
+    claim = "站得住：会员费便宜。\n站不住：谁都学得会。｜学不会\n\n开头一段话讲清楚哪里不对。"
+    assert quotes.lost(claim, claim.replace("谁都学得会", "谁都能学会")) == "读者的原话那几行变了"
+    assert quotes.lost(claim, claim.replace("讲清楚", "说明白")) == ""
+
+
+def test_suggested_questions_dropped_by_the_edit_come_back():
+    edited = DRAFT.split("\n\n## 接着问")[0]
+    assert quotes.with_next(edited, DRAFT) == DRAFT
+    assert quotes.with_next(DRAFT, DRAFT) == DRAFT and quotes.with_next("一段。", "一段。") == "一段。"
 
 
 def test_authors_dates_style_and_headings():
