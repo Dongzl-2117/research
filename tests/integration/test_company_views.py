@@ -422,3 +422,62 @@ def test_mechanism_score_comes_from_the_quoted_passage(conn, settings):
     assert found == {
         "自己那段": 0, "译文同一处": 2, "译文别处": 0, "指纹过期": None, "译文过期": None, "没有块号": None,
     }
+
+
+def test_reading_list_counts_only_passages_about_the_company(conn, settings):
+    """「先读这几篇」只数写到这家公司、又讲机制（2 分）的段落：几百段的汇编长文只写到它一两段，排在专门讲它的后面。"""
+    from researchlib.mechanism import PROMPT_VERSION as MECHANISM_VERSION
+    from researchlib.mechanism import chunk_hash_sql
+    from researchlib.web import queries
+
+    sources = {source.id: source for source in load_sources(settings.sources_path)}
+    filler = "渠道、定价和复购怎么互相推着走。" * 120
+    docs = [
+        ParsedDoc(
+            external_id=f"mp/reading-{key}",
+            title=title,
+            published_at=datetime(2025, 3, 1 + index, 9, 0, tzinfo=SHANGHAI),
+            body_md=f"腾讯和美团。{filler}",
+            raw_meta={},
+            image_refs=[],
+        )
+        for index, (key, title) in enumerate([("focus", "专门讲腾讯"), ("digest", "行业汇编"), ("other", "只讲美团")])
+    ]
+    store_documents(conn, source=sources["fangwei-mp"], docs=docs, data_dir=settings.data_dir,
+                    archive_files=len(docs), images_in_archive=0, errors=[])
+    company = _tencent(conn)
+    bodies = {
+        # 三段写到腾讯（含英文名、别名），都讲机制。
+        "focus": [
+            "腾讯的广告靠视频号加库存", "Tencent's take rate rises with mini programs", "微信支付的手续费", "别的",
+        ],
+        # 十段讲机制，只有一段写到腾讯；「Tencentville」不算。
+        "digest": ["腾讯一句带过"] + ["美团的履约成本"] * 8 + ["Tencentville 的故事"],
+        # 讲机制，但没写到腾讯。
+        "other": ["美团的骑手调度"] * 5,
+    }
+    for key, chunks in bodies.items():
+        article = _article(conn, f"mp/reading-{key}")
+        conn.execute("DELETE FROM article_chunks WHERE article_id = %s", (article["id"],))
+        for ord_, body in enumerate(chunks):
+            conn.execute(
+                "INSERT INTO article_chunks (article_id, ord, body) VALUES (%s, %s, %s)", (article["id"], ord_, body)
+            )
+        conn.execute(
+            f"""
+            INSERT INTO chunk_mechanism (article_id, ord, chunk_hash, score, prompt_version)
+            SELECT c.article_id, c.ord, {chunk_hash_sql("c")}, CASE WHEN c.body = '别的' THEN 0 ELSE 2 END, %s
+            FROM article_chunks c WHERE c.article_id = %s
+            """,
+            (MECHANISM_VERSION, article["id"]),
+        )
+        conn.execute(
+            """
+            INSERT INTO article_mentions (article_id, company_id, depth, hit_count) VALUES (%s, %s, 'whole', 5)
+            ON CONFLICT (article_id, company_id) DO UPDATE SET depth = 'whole'
+            """,
+            (article["id"], company["id"]),
+        )
+    conn.commit()
+    rows = queries.company_reading(conn, company["id"], list(sources))
+    assert [(row["title"], row["mechanism_chunks"]) for row in rows] == [("专门讲腾讯", 3), ("行业汇编", 1)]

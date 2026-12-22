@@ -294,3 +294,19 @@ def test_framework_links_and_reading_list():
     assert query == {"company": ["7"], "q": ["拼多多 商业模式"]}
     rows = [{"id": n, "author": author} for n, author in enumerate(["甲", "甲", "甲", "乙", "丙", "丙", "丁", "戊"])]
     assert [row["id"] for row in cb.reading_list(rows)] == [0, 1, 3, 4, 5, 6]
+
+
+def test_company_regex_matches_names_with_word_boundaries():
+    import re
+
+    from researchlib.web.queries import company_regex
+
+    pattern = company_regex(
+        {"name_zh": "腾讯", "name_en": "Tencent", "ticker": "00700.HK", "aliases": ["视频号", "WeChat", "Q"]}
+    )
+    # 和 Postgres 的 ~* 同样不分大小写；这几种写法 Python 的 re 和 ARE 一样。
+    found = re.compile(pattern, re.IGNORECASE)
+    assert found.search("Tencent's ads") and found.search("tencent") and found.search("讲视频号的广告")
+    assert found.search("港股 00700.HK 收盘")
+    assert not found.search("Tencentville") and not found.search("00700xHK") and not found.search("Q3 营收")
+    assert company_regex({"name_zh": "", "aliases": []}) == ""

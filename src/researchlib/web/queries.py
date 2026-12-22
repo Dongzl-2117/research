@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -942,13 +943,39 @@ def company_articles(conn, company_id: int, source_ids: list[str], depth: str | 
     ).fetchall()
 
 
-def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: int = 1500, limit: int = 40):
-    """「先读这几篇」的候选：标题或全文在谈这家公司的文章，按讲机制的段落（chunk_mechanism 分 2）有几段排。
+# 正则里要转义的字符，和 retrieval._literal_sql 同一套（Postgres 的 ARE）。
+_REGEX_SPECIAL = re.compile(r"([\\^$.|?*+()\[\]{}])")
 
-    段落数只认现在的提示词版本打的分；正文太短的（短帖）不要。一段都没有的不要。
+
+def company_regex(company: dict) -> str:
+    """这家公司的中文名、英文名、代码、别名合成一个正则，给 SQL 的 ~* 用。
+
+    口径和检索数公司名一样（retrieval._literal_sql）：中文按字面，英文按词边界、不分大小写；不到两个字的不要。
     """
-    from researchlib.mechanism import PROMPT_VERSION
+    forms = [company.get(field) or "" for field in ("name_zh", "name_en", "ticker")]
+    forms += list(company.get("aliases") or ())
+    parts = []
+    for form in sorted({form.strip() for form in forms if len(form.strip()) >= 2}, key=lambda f: (-len(f), f)):
+        escaped = _REGEX_SPECIAL.sub(r"\\\1", form)
+        parts.append(escaped if is_cjk_alias(form) else r"(?<![A-Za-z0-9])" + escaped + r"(?![A-Za-z0-9])")
+    return "|".join(parts)
 
+
+def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: int = 1500, limit: int = 40):
+    """「先读这几篇」的候选：深入谈到这家公司的长文，按「谈到这家公司、又讲机制的段落」有几段排。
+
+    只数正文里写着这家公司（名字、代码、别名）的段落：以前按整篇讲机制的段落数排，几百上千段的汇编长文
+    （行业研究、案例合集）放到哪家公司都排第一，每家公司的「先读这几篇」都是那几篇。
+    段落分只认现在的提示词版本、正文没改过的（指纹对得上）；正文太短的（短帖）不要；一段都没有的不要。
+    """
+    from researchlib.mechanism import PROMPT_VERSION, chunk_hash_sql
+
+    company = conn.execute(
+        "SELECT name_zh, name_en, ticker, aliases FROM companies WHERE id = %s", (company_id,)
+    ).fetchone()
+    pattern = company_regex(dict(company)) if company is not None else ""
+    if not pattern:
+        return []
     return conn.execute(
         f"""
         SELECT a.id, a.title, a.published_at, a.source_id, m.depth, k.mechanism_chunks,
@@ -958,7 +985,10 @@ def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: 
         CROSS JOIN LATERAL (
           SELECT count(*)::int AS mechanism_chunks
           FROM chunk_mechanism cm
+          JOIN article_chunks c ON c.article_id = cm.article_id AND c.ord = cm.ord
           WHERE cm.article_id = a.id AND cm.score = 2 AND cm.prompt_version = %s
+            AND cm.chunk_hash = {chunk_hash_sql("c")}
+            AND (c.heading || ' ' || c.body) ~* %s
           OFFSET 0
         ) k
         WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth IN ('title', 'whole')
@@ -966,7 +996,7 @@ def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: 
         ORDER BY k.mechanism_chunks DESC, a.published_at DESC NULLS LAST, a.id DESC
         LIMIT %s
         """,
-        (PROMPT_VERSION, company_id, source_ids, min_chars, limit),
+        (PROMPT_VERSION, pattern, company_id, source_ids, min_chars, limit),
     ).fetchall()
 
 

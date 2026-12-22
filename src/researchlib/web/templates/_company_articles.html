@@ -7,11 +7,11 @@
 <section class="reading" aria-labelledby="reading-h">
   <div class="block-head">
     <h2 id="reading-h">先读这几篇</h2>
-    <p class="block-note">深入谈{{ company.name_zh }}、讲生意怎么运转的段落最多的几篇，每位作者最多两篇</p>
+    <p class="block-note">写到{{ company.name_zh }}又讲清生意怎么运转的段落最多的几篇，每位作者最多两篇</p>
   </div>
   <ol class="reading-list">
     {% for card in reading %}
-    <li><a href="/articles/{{ card.id }}"><span class="reading-title">{{ card.title }}</span><span class="reading-meta">{{ card.author }}{% if card.date %} · <time class="num">{{ card.date }}</time>{% endif %} · 讲机制的段落 <span class="num">{{ card.mechanism_chunks }}</span> 段</span></a></li>
+    <li><a href="/articles/{{ card.id }}"><span class="reading-title">{{ card.title }}</span><span class="reading-meta">{{ card.author }}{% if card.date %} · <time class="num">{{ card.date }}</time>{% endif %} · 这样的段落 <span class="num">{{ card.mechanism_chunks }}</span> 段</span></a></li>
     {% endfor %}
   </ol>
 </section>
