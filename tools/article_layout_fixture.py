@@ -14,6 +14,7 @@ from researchlib.translate.display import article_pairs
 from researchlib.translate.pair import stamp_paragraph_ids
 from researchlib.translate.provenance import receipt, source_manifest
 from researchlib.translate.segments import splice_segments, translatable_blocks
+from researchlib.web.article_ask import ON_A_LINE, WHOLE
 from researchlib.web.routes import templates
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,7 @@ def generate(output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     (output / "static").mkdir(exist_ok=True)
     (output / "media").mkdir(exist_ok=True)
-    for name in ("site.css", "article.js", "article-chat.js", "ask-chat.css", "ask-chat-noscript.css"):
+    for name in ("site.css", "article.js", "ask.css", "article-ask.css", "article-ask.js"):
         shutil.copyfile(ROOT / "src/researchlib/web/static" / name, output / "static" / name)
     (output / "media/chart.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="180">'
@@ -77,6 +78,8 @@ def generate(output: Path) -> None:
             "title": "合成排版验收", "canonical": "http://127.0.0.1/", "public_host": "127.0.0.1",
             "source": SimpleNamespace(id="synthetic", author="合成作者", name="合成来源", timeline=False),
             "sources": [], "article": {"id": 1, "title": "合成排版验收", "duplicate_of": None},
+            "asks": {"rows": [{"text": WHOLE, "href": "/ask?article=1", "here": True}], "asked": [],
+                     "buttons": ON_A_LINE},
             "date": "2026-01-01", "body_language": "pairs", "has_translation": True,
             "translation_complete": True, "pair_notice": view.notice,
             "pair_correspondence": view.correspondence,

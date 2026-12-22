@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import cache
 
 from researchlib import ask_quotes, ask_style
 from researchlib.ask_picks import FACTS, PICKS
@@ -338,8 +339,10 @@ def longest(form: dict | None) -> int:
 
 # 问库页上的五种，按这个先后列。
 PAGE_FORMS = ("explain", "compare", "change", "debate", "critique")
-# 文章页上的几种：资料少、一次写完，次数和排队都跟上面几种分开算（ask.over_quota）。
+# 文章页上的几种，回答写在那一句旁边。资料少、一次写完，次数和排队都跟上面几种分开算（ask.over_quota）。
 NOTE_FORMS = tuple(form.id for form in FORMS.values() if form.article)
+# 写法改得多了就加一：同一个问题 30 天里写过的直接打开旧的那篇，只认同一版的（ask.start 的 reuse）。
+VERSION = 3
 
 EXPAND_NOTE = """
 这次要写的文章题目是「{title}」。「要点」写 4 条：{own}。{known}"""
@@ -435,6 +438,31 @@ def stored(scope: dict | None) -> dict | None:
 
 def of(data: dict) -> Form:
     return FORMS[data["id"]]
+
+
+def match(question: str) -> dict | None:
+    """读者自己写的（或上一篇末尾列的）问题正好是问库页上某一句现成的问法，就按那种问法走。对不上是 None。"""
+    text = " ".join((question or "").split())
+    for form_id in PAGE_FORMS:
+        found = _shape(form_id).fullmatch(text)
+        if found is None:
+            continue
+        try:
+            return clean(form_id, found.groupdict())
+        except ValueError:
+            return None
+    return None
+
+
+@cache
+def _shape(form_id: str) -> re.Pattern:
+    out = ""
+    for piece in re.split(r"(\{\w+\})", FORMS[form_id].pattern):
+        if piece.startswith("{"):
+            out += rf"\s?(?P<{piece[1:-1]}>\S(?:.*\S)?)\s?"
+        else:
+            out += re.escape(piece).replace("，", "[，,]\\s?").replace("：", "[：:]\\s?")
+    return re.compile(out + "[。？！?!]?")
 
 
 def title(data: dict) -> str:

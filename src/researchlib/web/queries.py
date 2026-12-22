@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -739,10 +740,10 @@ def company_author_counts(conn, company_id: int, source_ids: list[str]):
 
 
 def expire_stale_answers(conn) -> int:
-    """问库整合超过 ASK_RUNNING_TIMEOUT_S（默认 600 秒）还在 running：标成出错，页面出「重新整合」。
+    """问库整合超过 ASK_RUNNING_TIMEOUT_S（默认 600 秒）还在 running：标成出错，页面上出「重写」。
 
     这个进程里还排着队或正在整合的不算（``ask.active_ids``，审核 R3）：它们自己会写回结果或错误。
-    以前排队的也被标成出错，轮到时照样跑完，读者照提示点了「重新整合」就跑两遍。
+    以前排队的也被标成出错，轮到时照样跑完，读者照提示点了「重写」就跑两遍。
     """
     import os
 
@@ -755,7 +756,7 @@ def expire_stale_answers(conn) -> int:
         " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
         " WHERE status = 'running' AND updated_at < now() - make_interval(secs => %s)"
         " AND NOT (id = ANY(%s)) RETURNING id",
-        (f"整合超过 {cap // 60} 分钟没完成，已停止等待。可以重新整合。", cap, active_ids()),
+        (f"写了超过 {cap // 60} 分钟还没写完，已经停了。可以重写。", cap, active_ids()),
     ).fetchall()
     if rows:
         conn.commit()
@@ -787,45 +788,95 @@ def title_rows(conn, article_ids: list[int]):
     ).fetchall()
 
 
-def recent_article_questions(conn, article_id: int, limit: int = 3) -> list[str]:
-    """「只问这篇」问过的问题，最近问的在前，同一个问题只列一次。选中一句再问的（scope.form）不算。文章页问库空白时摆出来，点了填进输入框。"""
-    rows = conn.execute(
+def article_answers(conn, article_id: int, limit: int = 30) -> list[dict]:
+    """只看这一篇问过的，最近问的在前；同一个问题只留最后一次。文章页把它们摆回当时问的那一句旁边，不在这里取正文。"""
+    return conn.execute(
         """
-        SELECT question
-        FROM llm_answers
-        WHERE scope->>'article_id' = %s AND status <> 'error' AND coalesce(scope->>'chat', '') <> 'true'
-          AND coalesce(scope->>'unlisted', '') <> 'true' AND scope->'form' IS NULL
-        GROUP BY question
-        ORDER BY max(created_at) DESC
+        SELECT id, question, form, status, created_at
+        FROM (
+          SELECT DISTINCT ON (question, scope->'form') id, question, scope->'form' AS form, status, created_at
+          FROM llm_answers
+          WHERE scope->>'article_id' = %s AND status <> 'error' AND coalesce(scope->>'chat', '') <> 'true'
+            AND coalesce(scope->>'unlisted', '') <> 'true'
+          ORDER BY question, scope->'form', created_at DESC, id DESC
+        ) latest
+        ORDER BY created_at DESC, id DESC
         LIMIT %s
         """,
         (str(article_id), limit),
     ).fetchall()
-    return [row["question"] for row in rows]
 
 
-def recent_answers(conn, limit: int = 20):
-    """最近问过的问题。同一个问题、同一个范围问了好几遍的只列一次，按最后一次问的时间排；
-    其中有整合完的就链到最近整合完的那次，不链到重启时中断的那几次。
+def article_subject(conn, article_id: int, source_ids: list[str]) -> dict | None:
+    """这篇主要讲的那家公司：写在标题里，或者提到的次数是第二名的两倍以上。一篇写好几家、分不出主次的是 None。
 
+    judgment 是作者在这篇里对它的判断；by_author 是同一位作者认真写过它的篇数，authors 是一共几位作者写过。
+    """
+    rows = conn.execute(
+        """
+        SELECT m.company_id, c.name_zh AS name, m.depth, m.hit_count, coalesce(v.judgment, '') AS judgment
+        FROM article_mentions m
+        JOIN companies c ON c.id = m.company_id
+        LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id AND v.about
+        WHERE m.article_id = %s AND m.depth <> 'passing'
+        ORDER BY (m.depth = 'title') DESC, m.hit_count DESC, m.company_id
+        LIMIT 2
+        """,
+        (article_id,),
+    ).fetchall()
+    if not rows:
+        return None
+    first, second = rows[0], rows[1] if len(rows) > 1 else None
+    if second and (first["depth"] == second["depth"] == "title" or (
+        first["depth"] != "title" and first["hit_count"] < 2 * second["hit_count"]
+    )):
+        return None
+    counts = conn.execute(
+        f"""
+        SELECT count(DISTINCT s.author) AS authors,
+               count(*) FILTER (WHERE s.author = (
+                 SELECT mine.author FROM articles me JOIN sources mine ON mine.id = me.source_id WHERE me.id = %s
+               )) AS by_author
+        FROM article_mentions m
+        JOIN articles a ON a.id = m.article_id
+        JOIN sources s ON s.id = a.source_id
+        WHERE m.company_id = %s AND m.depth <> 'passing' AND a.duplicate_of IS NULL
+          AND a.source_id = ANY(%s) AND {site_visible_sql('a')}
+        """,
+        (article_id, first["company_id"], list(source_ids)),
+    ).fetchone()
+    return {"name": first["name"], "judgment": first["judgment"], **counts}
+
+
+def recent_answers(conn, limit: int, offset: int = 0, without: Iterable[str] = ()):
+    """问过的问题。同一个问题、同一个范围问了好几遍的只列一次，按最后一次问的时间排；
+    其中有写完的就链到最近写完的那次，不链到重启时中断的那几次。
+
+    opening 是回答开头，cited 是回答里引用了的文章编号：后来被隐藏的，列表里也不能露出转述它的话。
+    出处一条几百 KB，只在这一页的几十条上拆（latest 里不碰它）。
     阅读页侧栏的多轮对话记在同一张表里（scope.chat），不进这个列表，免得把问库页刷满；
-    试写用的（scope.unlisted）也不进。
+    试写用的（scope.unlisted）也不进。without 里的几种问法不列：首页只有四条，不让文章页上的零碎问题占满。
     """
     expire_stale_answers(conn)
     return conn.execute(
         """
-        SELECT id, question, scope, status, created_at
-        FROM (
-          SELECT DISTINCT ON (question, scope) id, question, scope, status, created_at,
+        WITH latest AS (
+          SELECT DISTINCT ON (question, scope) id,
                  max(created_at) OVER (PARTITION BY question, scope) AS asked_at
           FROM llm_answers
           WHERE coalesce(scope->>'chat', '') <> 'true' AND coalesce(scope->>'unlisted', '') <> 'true'
+            AND coalesce(scope->'form'->>'id', '') <> ALL(%s)
           ORDER BY question, scope, status = 'done' DESC, created_at DESC, id DESC
-        ) latest
-        ORDER BY asked_at DESC, id DESC
-        LIMIT %s
+        ), page AS (
+          SELECT id, asked_at FROM latest ORDER BY asked_at DESC, id DESC LIMIT %s OFFSET %s
+        )
+        SELECT a.id, a.question, a.scope, a.status, a.created_at, left(a.answer, 1500) AS opening,
+               jsonb_path_query_array(a.citations, '$[*] ? (@.cited == true).article_id') AS cited
+        FROM page
+        JOIN llm_answers a ON a.id = page.id
+        ORDER BY page.asked_at DESC, a.id DESC
         """,
-        (limit,),
+        (list(without), limit, offset),
     ).fetchall()
 
 
@@ -839,6 +890,31 @@ def get_answer(conn, answer_id: int):
         """,
         (answer_id,),
     ).fetchone()
+
+
+def company_titles(conn, company_ids) -> dict[int, str]:
+    """这几家公司的中文名。"""
+    ids = sorted({int(item) for item in company_ids if item is not None})
+    if not ids:
+        return {}
+    rows = conn.execute("SELECT id, name_zh FROM companies WHERE id = ANY(%s)", (ids,)).fetchall()
+    return {row["id"]: row["name_zh"] for row in rows}
+
+
+def company_names(conn, source_ids: list[str]) -> list[str]:
+    """公司表里的中文名，写得多的在前。问库页填空时的候选。"""
+    rows = conn.execute(
+        """
+        SELECT c.name_zh
+        FROM companies c
+        LEFT JOIN article_mentions m ON m.company_id = c.id AND m.depth <> 'passing'
+        LEFT JOIN articles a ON a.id = m.article_id AND a.source_id = ANY(%s)
+        GROUP BY c.id
+        ORDER BY count(a.id) DESC, c.name_zh
+        """,
+        (source_ids,),
+    ).fetchall()
+    return [row["name_zh"] for row in rows]
 
 
 def list_companies(conn, source_ids: list[str]):

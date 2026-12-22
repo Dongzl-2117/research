@@ -25,6 +25,7 @@ from researchlib.duplicates import dedupe_if_needed
 from researchlib.health import read_status, write_status
 from researchlib.mentions import rebuild_if_stale
 from researchlib.web.api import api
+from researchlib.web.ask_pages import router as ask_router
 from researchlib.web.assets import (
     FAVICON_CACHE,
     FAVICON_PATHS,
@@ -46,7 +47,7 @@ async def lifespan(app: FastAPI):
     # 迁移、白名单、公司种子，并给缺块的文章补切。不在启动时跑 research-digest。
     conn = prepare(app.state.settings)
     try:
-        # 上次没跑完的问库整合标成出错，回答页可以重新整合。
+        # 上次没跑完的问库整合标成出错，回答页可以重写。
         interrupted = mark_interrupted(conn)
         if interrupted:
             logger.warning("有 %s 条问库整合因重启中断", interrupted)
@@ -120,6 +121,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(api)
     app.include_router(mcp)
+    app.include_router(ask_router)
     app.include_router(router)
 
     if app.state.settings.experiments_enabled:

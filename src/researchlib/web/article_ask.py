@@ -1,0 +1,84 @@
+"""文章页、作者页、公司页上的提问入口：「问这篇」列哪几句，这一篇以前问过什么，按钮带着什么去问库页。只查库，不调模型。
+
+- 选中一句再问（解释这句、以前也这么说吗、谁不同意），或者在下面的框里问一句，回答写在那一句旁边。
+  问法在 ask_forms（line、before、against、here），脚本是 static/article-ask.js，每一条的内容从 /ask/{id}/note 取。
+- 「问这篇」后几句要看全库的文章，写好是一整篇：点过去问库页已经填好，读者看过再交。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+from researchlib import ask_forms
+from researchlib.web import queries
+
+# 选中一句时的三个按钮：问法、按钮上的字、回答上面的小标题。
+ON_A_LINE = (
+    ("line", "解释这句", "这句说的是什么"),
+    ("before", "以前也这么说吗", "以前怎么说"),
+    ("against", "谁不同意", "别人怎么看"),
+)
+TITLES = {kind: title for kind, _label, title in ON_A_LINE}
+WHOLE = "这篇讲的是什么道理？"
+# 同一位作者认真写过这家公司的有这么多篇，才看得出看法怎么变。
+SEVERAL = 3
+# 以前整篇问过的（没有落在哪一句上），边栏里最多列几条。
+LISTED = 4
+RECENT = "最近三个月的主要判断有哪些？"
+RECENT_DAYS = 92
+# 这么多天里发过文章的，才算还在写。
+WRITING_DAYS = 31
+
+
+def href(form: dict) -> str:
+    """问库页上那一句现成的问法，填好。"""
+    slots = {f"slot_{name}": text for name, text in form["slots"].items()}
+    return "/ask?" + urlencode({"form": form["id"], **slots}) + f"#f-{form['id']}"
+
+
+def of_author(name: str, source: str, last: datetime | None, zone: str) -> dict:
+    """作者页上的按钮。还在写的，问最近三个月的主要判断；停更了的只带上这位作者，问什么由读者写。"""
+    scope = {"author": name} | ({"source": source} if source else {})
+    now = datetime.now(ZoneInfo(zone))
+    if last is None or last < now - timedelta(days=WRITING_DAYS):
+        return {"text": "问 AI", "href": "/ask?" + urlencode(scope)}
+    scope |= {"from": str(now.date() - timedelta(days=RECENT_DAYS)), "q": RECENT}
+    return {"text": "问 AI：最近三个月的主要判断", "href": "/ask?" + urlencode(scope)}
+
+
+def panel(conn, article: dict, source, sources) -> dict:
+    """文章页要的：「问这篇」的几句，和这一篇上问过的。"""
+    rows = [{"text": WHOLE, "href": "/ask?" + urlencode({"article": article["id"], "q": WHOLE}), "here": True}]
+    subject = queries.article_subject(conn, article["id"], [item.id for item in sources])
+    if subject:
+        if source.author and subject["by_author"] >= SEVERAL:
+            form = {"id": "change", "slots": {"author": source.author, "company": subject["name"]}}
+            rows.append({"text": ask_forms.title(form), "href": href(form)})
+        if subject["authors"] >= 2:
+            form = {"id": "debate", "slots": {"topic": subject["name"]}}
+            rows.append({"text": ask_forms.title(form), "href": href(form)})
+        if claim := subject["judgment"][: ask_forms.CLAIM_CHARS]:
+            rows.append({"text": "挑这篇的毛病", "href": href({"id": "critique", "slots": {"claim": claim}})})
+    return {"rows": rows, "asked": _asked(conn, article["id"]), "buttons": ON_A_LINE}
+
+
+def _asked(conn, article_id: int) -> list[dict]:
+    """问过的：落在哪一句上的写明那一句，脚本把它摆回去；对不上的、整篇问的留在边栏里当链接。"""
+    out: list[dict] = []
+    whole = 0
+    for row in queries.article_answers(conn, article_id):
+        form = ask_forms.stored({"form": row["form"]})
+        kind = form["id"] if form else ""
+        slots = form["slots"] if form else {}
+        if kind in TITLES:
+            item = {"title": TITLES[kind], "line": slots["line"], "text": f"{TITLES[kind]}：{slots['line']}"}
+        else:
+            whole += 1
+            if whole > LISTED and not slots.get("beside"):
+                continue
+            item = {"title": row["question"], "line": "", "text": row["question"]}
+            kind = kind if kind == "here" else ""
+        out.append({"id": row["id"], "kind": kind, "beside": slots.get("beside", ""), **item})
+    return out

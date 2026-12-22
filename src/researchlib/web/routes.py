@@ -17,28 +17,23 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, company_brief, embeddings
+from researchlib import company_brief, embeddings
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
-from researchlib.ask import PRESETS, retry, start
-from researchlib.ask_model import form_choice, recorded_choice
-from researchlib.ask_model import menu as ask_model_menu
+from researchlib.ask import PRESETS, answer_checks
 from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
 from researchlib.boilerplate import LIBRARY_KINDS, clean_article, clean_markdown, image_hashes
 from researchlib.chunks import OCR_HEADING
-from researchlib.citecheck import check_answer
 from researchlib.db import connect, ensure_search_session
 from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_rows, mark_open
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
-from researchlib.feedback import add_missing, citation_hash, toggle_irrelevant
-from researchlib.feedback import marks as feedback_marks
+from researchlib.feedback import citation_hash
 from researchlib.financial_evidence import numeric_signature
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
 from researchlib.ingest.archive import DOCUMENT_TREE_KINDS
-from researchlib.llm import active_model_id, llm_configured
 from researchlib.mdlinks import canonical_body_html, finish_html, load_md_index, mark_feishu_pdf_html, prepare_body_html
 from researchlib.mentions import DEPTH_LABELS, DEPTHS, CompanyMatcher, company_on_card, load_company_rows
 from researchlib.nested_copies import fold_nested_copies
@@ -75,7 +70,7 @@ from researchlib.views import format_recent_company_views, quote_repeats, same_p
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
-from researchlib.web import queries
+from researchlib.web import article_ask, queries
 from researchlib.web.assets import STATIC_DIR, asset_url
 from researchlib.web.daybrief import compose_day_brief
 from researchlib.web.excerpt import EXCERPT_MIN_CHUNKS, build_outline, local_occurrence, locate
@@ -106,7 +101,7 @@ from researchlib.web.present import (
 )
 from researchlib.web.quoting import mark_quoted_parts, occurrence_of
 from researchlib.web.render_cache import PAGES
-from researchlib.web.scoping import parse_day, parse_int, resolve_ask_scope, resolve_scope, saved_ask_filters
+from researchlib.web.scoping import parse_day, parse_int, resolve_scope
 from researchlib.web_export import is_web_export, join_web_export_lines
 from researchlib.zsxq_comments import guest_comment_authors, guest_comment_chunk, source_owners
 from researchlib.zsxq_title import (
@@ -695,6 +690,7 @@ def author_page(request: Request, author: str):
             "day_scope": _query_string(author=author, source=chosen or ""),
             "first": format_date(min(firsts), settings.display_timezone) if firsts else "",
             "last": format_date(max(lasts), settings.display_timezone) if lasts else "",
+            "ask": article_ask.of_author(author, chosen or "", max(lasts, default=None), settings.display_timezone),
             "companies": companies,
             "page": plan["page"],
             "pages": plan["pages"],
@@ -862,7 +858,7 @@ def _article_view(request: Request, article_id: int, mode: str):
         elif section_arg is not None:
             original_chunks = queries.original_chunk_count(conn, article_id)
         banner = queries.sample_state(conn, ids)
-        chat_asked = queries.recent_article_questions(conn, article_id, 3)
+        asks = article_ask.panel(conn, article, source, sources)
         translation = queries.get_translation(conn, article_id)
         elsewhere = [
             {"id": row["id"], "source": by_id[row["source_id"]].name}
@@ -1078,8 +1074,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             "tree_back": f"/sources/{source.id}/tree/{article['id']}" if source.kind == "feishu" else "",
             "sources": sources,
             "sample_banner": banner,
-            "ask_models": ask_model_menu(settings),
-            "chat_suggestions": _chat_suggestions(chat_asked),
+            "asks": asks,
         },
     )
 
@@ -1101,21 +1096,6 @@ def article_page_zh(request: Request, article_id: int):
 @router.get("/articles/{article_id}/original")
 def article_page_original(request: Request, article_id: int):
     return _article_view(request, article_id, "original")
-
-
-# 文章页问库还没问时摆出来的几题：这篇以前「只问这篇」问过的在前，不够三题用通用的补上。都按「只问这篇」填进输入框。
-# 通用的几题要对哪篇都说得通：短帖、群聊截图、没提公司的文章也一样。
-CHAT_STARTERS = ("这篇的核心观点是什么？", "作者的判断依据有哪些？", "作者看好什么、担心什么？")
-
-
-def _chat_suggestions(asked: list[str]) -> list[dict]:
-    picked = [{"question": question, "asked": True} for question in asked if len(question) <= 60][:3]
-    for question in CHAT_STARTERS:
-        if len(picked) >= 3:
-            break
-        if all(item["question"] != question for item in picked):
-            picked.append({"question": question, "asked": False})
-    return picked
 
 
 def _reading_html(request: Request, source_kind: str, html: str) -> Markup:
@@ -2092,225 +2072,16 @@ def _same_origin(request: Request) -> bool:
     return origin.split("://", 1)[-1] == host or origin == request.app.state.settings.public_base_url
 
 
-def _ask_context(request: Request, sources, info: dict, conn) -> dict:
-    company = queries.get_company(conn, info["company"]) if info["company"] else None
-    article = None
-    if info.get("article"):
-        article = queries.get_article(conn, info["article"], [source.id for source in sources])
-    if article is not None:
-        zone = request.app.state.settings.display_timezone
-        article = {**article, "title": display_titles(conn, [article], _source_map(sources), zone)[article["id"]]}
-    tree = None
-    if info.get("tree"):
-        tree = queries.get_article(conn, info["tree"], [source.id for source in sources])
-    preset = request.query_params.get("preset") or ""
-    question = request.query_params.get("q") or PRESETS.get(preset, "")
-    allowed = sources
-    if info.get("source"):
-        allowed = [source for source in sources if source.id == info["source"]]
-    elif "source_options" in info:
-        allowed = [source for source in sources if source.id in info["source_options"]]
-    source_label = ""
-    if not allowed:
-        source_label = "原范围的来源已停用"
-    elif len(allowed) != len(sources) or info.get("source"):
-        source_label = "、".join(source.name for source in allowed)
-    return {
-        "scope_source_label": source_label,
-        "question": question[:500],
-        "filters": info,
-        "company": company,
-        "article": article,
-        "tree": tree,
-        "authors": list(_author_groups(allowed)[1]),
-        "llm_ready": llm_configured(request.app.state.settings),
-        "model": active_model_id(request.app.state.settings),
-        "history": queries.recent_answers(conn, 15),
-        "ask_models": ask_model_menu(request.app.state.settings),
-    }
-
-
-@router.get("/ask")
-def ask_page(request: Request):
-    with database(request) as conn:
-        sources = active_sources(request, conn)
-        _scope, info = resolve_ask_scope(request.query_params, sources)
-        context = _ask_context(request, sources, info, conn)
-        banner = queries.sample_state(conn, [source.id for source in sources])
-    return render_page(
-        request,
-        "ask.html",
-        {"nav": "ask", "title": "问库", "sources": sources, "result": None, "sample_banner": banner, **context},
-    )
-
-
-@router.post("/ask")
-async def ask_submit(request: Request):
-    """先检索原文、登记整合，马上跳到回答页；模型在后台写，回答页由 article-chat.js 轮询刷新。"""
-    if not _same_origin(request):
-        raise HTTPException(status_code=403, detail="跨站请求被拒绝")
-    form = await request.form()
-    question = str(form.get("q") or "").strip()[:500]
-    keys = ("author", "source", "saved_sources", "company", "from", "to", "article", "tree")
-    params = {key: str(form.get(key) or "") for key in keys}
-    settings = request.app.state.settings
-    # 没脚本时表单照样带着菜单里的选项；对不上的值按默认，不让整页报错。
-    choice = form_choice(settings, form.get("model"), form.get("effort"), form.get("depth"))
-    with database(request) as conn:
-        sources = active_sources(request, conn)
-        scope, info = resolve_ask_scope(params, sources)
-        if not question:
-            return RedirectResponse("/ask?" + _query_string(**params), status_code=303)
-        result = start(conn, settings, question, scope, sources, choice=choice)
-        if result["id"] is not None:
-            return RedirectResponse(f"/ask/{result['id']}", status_code=303)
-        context = _ask_context(request, sources, info, conn)
-        context["question"] = question
-        banner = queries.sample_state(conn, [source.id for source in sources])
-    return render_page(
-        request,
-        "ask.html",
-        {"nav": "ask", "title": "问库", "sources": sources, "result": result, "sample_banner": banner, **context},
-    )
-
-
-
 def _safe_checks(row, citations, sources) -> list:
-    # 现成的问法写完当场核过、改过，不再列「需要回原文核对」（ask_quotes）。
-    if row["status"] != "done" or not row["answer"] or ask_forms.stored(row["scope"]) is not None:
+    if row["status"] != "done" or not row["answer"]:
         return []
     try:
-        return check_answer(
-            row["answer"], citations, {source.author for source in sources}, question=row.get("question") or ""
+        return answer_checks(
+            row["answer"], citations, sources, row.get("question") or "", row.get("scope"), row.get("stats")
         )
     except Exception:
         logger.exception("问库引用核对失败 answer_id=%s", row.get("id"))
         return []
-
-
-@router.get("/ask/{answer_id}")
-def ask_answer(request: Request, answer_id: int):
-    with database(request) as conn:
-        sources = active_sources(request, conn)
-        row = queries.get_answer(conn, answer_id)
-        if row is None:
-            raise HTTPException(status_code=404)
-        scope = row["scope"] or {}
-        info = saved_ask_filters(scope, sources)
-        context = _ask_context(request, sources, info, conn)
-        names = {source.id: source.name for source in sources}
-        recorded = scope.get("source_ids")
-        if recorded is None:
-            context["original_sources"] = "历史记录未保存来源"
-        else:
-            labels = [names.get(sid, f"{sid}（现已停用）") for sid in recorded]
-            context["original_sources"] = "、".join(labels) or "无来源"
-        context["question"] = row["question"]
-        banner = queries.sample_state(conn, [source.id for source in sources])
-        labels = feedback_marks(conn, answer_id)
-        citations = row["citations"] or []
-        zone = request.app.state.settings.display_timezone
-        # 后来被隐藏的文章、停用来源的原文不再展示；引用了它们的回答整条收起（R6）。
-        citations, withheld = withhold_citations(conn, citations, sources)
-        shown = cited_titles(conn, citations, sources, zone)
-        # 补的「漏了的文章」只列现在还展示的，不按编号把隐藏文章的标题显示出来（B3）。
-        visible_missing = queries.visible_article_ids(
-            conn, [item["article_id"] for item in labels["missing"]], [source.id for source in sources]
-        )
-        missing = cited_titles(
-            conn, [item for item in labels["missing"] if item["article_id"] in visible_missing], sources, zone
-        )
-    result = {
-        "id": row["id"],
-        "question": row["question"],
-        "answer": None if withheld else row["answer"],
-        "error": WITHHELD_NOTE if withheld else row["error"],
-        "status": row["status"],
-        "model": row["model"],
-        "citations": shown,
-        "terms": row["terms"] or [],
-        "created": format_date(row["created_at"], zone),
-        "checks": [] if withheld else _safe_checks(row, citations, sources),
-        "irrelevant": [f"{article_id}:{chunk}:{digest}" for article_id, chunk, digest in labels["irrelevant"]],
-        "missing": missing,
-        "feedback_error": FEEDBACK_ERRORS.get(request.query_params.get("feedback_error") or "", ""),
-        "failed_batches": list(((row.get("stats") or {}).get("failed_batches")) or []),
-        "batches": int(((row.get("stats") or {}).get("batches")) or 0),
-        # 这次用的哪一档思考；以前的回答没记，不写。
-        "llm": recorded_choice(request.app.state.settings, row.get("stats")),
-    }
-    # 快答少读了资料的，回答底下给「全读再答一遍」；整篇都读了的（只问一篇短文）不给。
-    result["deepen"] = bool(result["llm"] and result["llm"].fast and not (row.get("stats") or {}).get("read_all"))
-    return render_page(
-        request,
-        "ask.html",
-        {
-            "nav": "ask",
-            "title": row["question"][:40],
-            "sources": sources,
-            "result": result,
-            "sample_banner": banner,
-            **context,
-        },
-    )
-
-
-FEEDBACK_ERRORS = {
-    "ref": "贴文章链接或编号，例如 /articles/123",
-    "absent": "库里没有这篇文章",
-    "changed": "回答的出处已更新，请重新核对这一段",
-}
-
-
-@router.post("/ask/{answer_id}/feedback")
-async def ask_feedback(request: Request, answer_id: int):
-    """回答页上的标注：某段原文不相关（再点一次取消），或补一篇漏了的文章。"""
-    if not _same_origin(request):
-        raise HTTPException(status_code=403, detail="跨站请求被拒绝")
-    form = await request.form()
-    label = str(form.get("label") or "")
-    with database(request) as conn:
-        if queries.get_answer(conn, answer_id) is None:
-            raise HTTPException(status_code=404)
-        if label == "irrelevant":
-            try:
-                article_id = parse_int(str(form.get("article") or ""))
-                if article_id is None:
-                    raise ValueError("缺少文章")
-                chunk = parse_int(str(form.get("chunk") or ""))
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail="缺少文章") from exc
-            try:
-                toggle_irrelevant(conn, answer_id, article_id, chunk, str(form.get("passage_hash") or ""))
-            except ValueError:
-                return RedirectResponse(f"/ask/{answer_id}?feedback_error=changed#feedback-error", status_code=303)
-            anchor = str(form.get("n") or "")
-            return RedirectResponse(f"/ask/{answer_id}" + (f"#c-{anchor}" if anchor.isdigit() else ""), status_code=303)
-        if label == "missing":
-            try:
-                add_missing(
-                    conn,
-                    answer_id,
-                    str(form.get("ref") or ""),
-                    str(form.get("note") or ""),
-                    source_ids=[source.id for source in active_sources(request, conn)],
-                )
-            except ValueError as exc:
-                code = "absent" if str(exc).startswith("库里没有") else "ref"
-                return RedirectResponse(f"/ask/{answer_id}?feedback_error={code}#missing", status_code=303)
-            return RedirectResponse(f"/ask/{answer_id}#missing", status_code=303)
-    raise HTTPException(status_code=400, detail="label 只能是 irrelevant 或 missing")
-
-
-@router.post("/ask/{answer_id}/retry")
-async def ask_retry(request: Request, answer_id: int):
-    if not _same_origin(request):
-        raise HTTPException(status_code=403, detail="跨站请求被拒绝")
-    with database(request) as conn:
-        if queries.get_answer(conn, answer_id) is None:
-            raise HTTPException(status_code=404)
-        retry(conn, request.app.state.settings, answer_id)
-    return RedirectResponse(f"/ask/{answer_id}", status_code=303)
 
 
 @router.get("/media/{storage_path:path}")

@@ -448,8 +448,8 @@ def test_questions_on_a_sentence_look_elsewhere_and_skip_reposts(conn, settings,
         # 文章页的问法不点名就是快答，不扩词。
         assert made["stats"]["llm"]["depth"] == "fast" and model.steps() == ["write"]
         assert "选中的那句出自《平台和自营》，方伟，2024-02-09" in model.text("write")
-        # 「问过的」只列读者自己打的问题。
-        assert "以前也这么说吗" not in client.get(f"/articles/{home}").text
+        # 摆回文章页上那一句旁边。
+        assert f'data-id="{made["id"]}" data-kind="before"' in client.get(f"/articles/{home}").text
         # 别处一段都没找到的，直接说没谈过，不登记、不调模型。
         model.calls.clear()
         nobody = client.post("/api/v1/ask", json={

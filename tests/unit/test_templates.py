@@ -1,8 +1,10 @@
+import re
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
+from researchlib.web.article_ask import ON_A_LINE
 from researchlib.web.assets import asset_url
 from researchlib.web.present import is_english
 
@@ -115,19 +117,19 @@ def test_tablet_widths_get_a_side_rail_and_phones_keep_the_bottom_bar():
     """600 到 1023px（手机横屏、折叠屏展开、iPad 竖屏）导航在左边的图标栏，不再顶栏加底部栏。
 
     Zhilin 11-10 用折叠屏横屏看，网页宽约 954，以前到 1024 才有侧栏，上下两条占掉四分之一的高度。
-    600 以下照旧底部栏；只有底部栏在的宽度，「问这篇」的面板和按钮才让到它上面。
+    600 以下照旧底部栏；只有底部栏在的宽度，文章页底下的提问框才让到它上面。
     """
     css = (STATIC / "site.css").read_text(encoding="utf-8")
     rail = _media_blocks(css, "(min-width: 600px) and (max-width: 1023px)")
     assert ".mobile-bar, .tabbar { display: none; }" in rail[0]
     assert "display: flex" in rail[0].split("  .sidebar {", 1)[1].split("}", 1)[0]
     assert "translateY(calc(var(--theme-index, 1) * 100%))" in rail[0]
-    [phone] = _media_blocks(css, "(max-width: 599px)")
-    assert ".article-chat { bottom: calc(54px + env(safe-area-inset-bottom)); }" in phone
     assert not any("54px" in block for block in rail + _media_blocks(css, "(max-width: 1023px)"))
-    ask = (STATIC / "ask-chat.css").read_text(encoding="utf-8")
-    [ask_wide] = _media_blocks(ask, "(min-width: 600px)")
-    assert ".shell:has(.ask-workspace) { --top-chrome: 0px; --bottom-chrome: 0px; }" in ask_wide
+    ask = (STATIC / "article-ask.css").read_text(encoding="utf-8")
+    [dock] = [block for block in _media_blocks(ask, "(max-width: 599px)") if ".dock" in block]
+    assert ".dock { bottom: calc(66px + env(safe-area-inset-bottom)); }" in dock
+    [wide] = _media_blocks(ask, "(min-width: 600px) and (max-width: 1023px)")
+    assert ".dock { bottom: calc(18px + env(safe-area-inset-bottom)); }" in wide
 
 
 def test_theme_thumb_position_comes_from_a_css_variable():
@@ -213,57 +215,6 @@ def test_search_results_carry_the_date_in_the_meta_line_and_offer_the_ask_card()
     assert '<time class="item-date" datetime="2026-11-01T08:00:00+08:00">2026-11-01</time>' in meta
 
 
-def test_ask_page_suggests_recent_whole_library_questions():
-    """问库还没问时，输入框下面摆最近问过的三题，只挑问整个资料库、没限定日期的；点一下填进输入框，不直接提交。"""
-    from researchlib.web.routes import TEMPLATES as routes_templates
-
-    def row(n, question, status="done", **scope):
-        return {"id": n, "question": question, "status": status, "scope": scope}
-
-    history = [
-        row(1, "腾讯的广告怎么看"),
-        row(2, "只问这一篇", article_id=3),
-        row(3, "那一天说了什么", preset="day", date_from="2026-11-01", date_to="2026-11-01"),
-        row(4, "没整合完的问题", status="error"),
-        row(5, "腾讯的广告怎么看"),
-        row(6, "拼多多的利润率"),
-        row(7, "长" * 41),
-        row(8, "宁德时代的产能"),
-        row(9, "第四个就不摆了"),
-    ]
-    html = routes_templates.env.get_template("ask.html").render(
-        title="问库", nav="ask", query="", public_host="investment.zldong.com",
-        canonical="https://investment.zldong.com/ask", sample_banner=False, sources=[], active_source="",
-        history=history, llm_ready=True, result=None, question="", authors=["方伟"],
-        filters={"author": "", "source": "", "from": "", "to": ""}, article=None, tree=None, company=None,
-    )
-    suggest = html.split('<ul class="ask-suggest"', 1)[1].split("</ul>", 1)[0]
-    assert [line.split("</span>", 1)[0] for line in suggest.split("<span>")[1:]] == [
-        "腾讯的广告怎么看", "拼多多的利润率", "宁德时代的产能",
-    ]
-    assert 'data-question="拼多多的利润率"' in suggest
-    assert '<div class="ask-welcome"><svg class="logo"' in html
-    assert "整个资料库" in html.split('<span class="ask-scope">', 1)[1].split("</span>", 1)[0]
-    # 范围收进输入框左下角，浮层点外面或按 Esc 关上（base.html 里统一处理 data-popover）。
-    bar = html.split('<div class="chat-composer-bar">', 1)[1]
-    assert bar.index('<details class="ask-filters" data-popover>') < bar.index('aria-label="发送问题"')
-    assert "details[data-popover]" in html
-
-
-def test_ask_page_scrolls_as_a_whole_page():
-    """问库整页滚动：不再把框锁成一屏高、回答在中间的小窗里滚（手机横屏上以前只剩三四行）。
-    输入框贴在窗口底部，离底部是底部导航条的高度；流式回答跟着整页往下走。"""
-    ask = (STATIC / "ask-chat.css").read_text(encoding="utf-8")
-    frame = ask.split(".shell:has(.ask-workspace) .frame {", 1)[1].split("}", 1)[0]
-    assert "height" not in frame.replace("max-width", "")
-    log = ask.split(".ask-workspace > .chat-log {", 1)[1].split("}", 1)[0]
-    assert "overflow" not in log
-    form = ask.split(".ask-workspace .chat-form {", 1)[1].split("}", 1)[0]
-    assert "position: sticky" in form and "bottom: var(--bottom-chrome)" in form
-    js = (STATIC / "article-chat.js").read_text(encoding="utf-8")
-    assert "window.scrollTo" in js
-
-
 class _Source:
     id = "fangwei-mp"
     name = "方伟公众号"
@@ -309,7 +260,7 @@ def test_article_byline_names_a_one_person_source_once():
     same = _byline(_SameNameSource())
     assert same.count("乘风破浪") == 1
     assert 'href="/?source=chengfengpolang"' in same
-    assert same.count('aria-hidden="true">·</span>') == 2  # 名字 · 时间 · 问这篇
+    assert same.count('aria-hidden="true">·</span>') == 1  # 名字 · 时间
     both = _byline(_Source())
     assert "方伟公众号" in both and 'href="/authors/%E6%96%B9%E4%BC%9F"' in both
     guest = _byline(_SameNameSource(), guest=True, poster_name="王小明")
@@ -352,24 +303,8 @@ def test_article_template_is_title_body_and_bilingual_tabs():
     assert "方伟" in html
     assert "打开原文" not in html
     assert "问 AI：这篇讲了什么" not in html
-    assert 'id="article-chat"' in html
-    assert 'data-article="1"' in html
-    assert 'class="chat-toggle"' in html
-    assert ">问 AI</span>" in html
-    assert 'action="/ask"' in html
-    assert "chat-chip" not in html
-    assert "chat-hint" not in html
-    assert 'class="chat-composer"' in html
-    assert "Enter 发送" not in html
-    assert "先看这篇" not in html
-    assert 'id="article-chat-q"' in html
-    assert 'placeholder=' not in html.split('id="article-chat-q"', 1)[1].split(">", 1)[0]
-    assert "主要看这篇文章" not in html
-    assert 'data-chat-close' in html
-    assert 'aria-label="收起"' in html
-    assert 'class="chat-split"' in html
-    assert 'role="separator"' in html
-    assert "research-article-chat" in html
+    # 没有给「问这篇」的页面（停用的来源、短帖）：不出框，也不引脚本。
+    assert '<form class="dock' not in html and "article-ask.js" not in html
     assert "<h2>来源</h2>" not in html
     assert "方伟微信公众号历史归档" not in html
     assert "AI 整合" not in html
@@ -518,125 +453,48 @@ def test_day_template_lists_the_day_and_offers_to_ask():
     assert 'href="/days/2024-10-20"' in html
 
 
-def _efforts(*pairs):
-    return [{"id": key, "label": label} for key, label in pairs]
-
-
-_GROK = {"id": "grok", "label": "Grok", "model": "grok-4.7", "default_effort": "xhigh", "fast_effort": "low",
-         "efforts": _efforts(("low", "低"), ("medium", "中"), ("high", "高"), ("xhigh", "最高"))}
-_DEEPSEEK = {"id": "deepseek", "label": "DeepSeek", "model": "deepseek-flash", "default_effort": "max",
-             "fast_effort": "low", "efforts": _efforts(("low", "低"), ("high", "高"), ("max", "最高"))}
-
-
-def _menu(*providers):
-    default = {"provider": "grok", "effort": "xhigh"}
-    return {"default": default, "default_label": "Grok · 最高", "providers": list(providers)}
-
-
-def test_article_chat_panel_greets_offers_questions_and_a_model_menu():
-    """文章右侧问库：还没问时问候加三道题（这篇问过的在前），点一下按「只问这篇」填进输入框；
-    输入框左下角范围，右下角模型和档位，非默认那家的档位关着（不随表单提交）。"""
-    from researchlib.web.routes import _chat_suggestions
-
-    suggestions = _chat_suggestions(["腾讯的广告怎么看", "长" * 61, "这篇的核心观点是什么？"])
-    assert [item["question"] for item in suggestions] == [
-        "腾讯的广告怎么看", "这篇的核心观点是什么？", "作者的判断依据有哪些？",
-    ]
-    assert [item["asked"] for item in suggestions] == [True, True, False]
-    html = _env().get_template("article.html").render(
+def test_article_page_offers_questions_only_when_the_page_has_them():
+    """选中一句、或者在底下的框里写一句：按钮和框都在页面里，没有脚本时框照常交到问库。"""
+    context = dict(
         title="Note", canonical="https://investment.zldong.com/articles/1", public_host="investment.zldong.com",
         query="", nav="archive", sample_banner=False, sources=[], active_source="", source=_Source(),
         article={"id": 1, "title": "Note"}, iso="2026-01-01", date="2026-01-01", time="12:00",
         body_language="original", body_html="<p>正文</p>", original_url="", siblings=[],
-        ask_models=_menu(_GROK, _DEEPSEEK), chat_suggestions=suggestions,
     )
-    panel = html.split('id="article-chat"', 1)[1].split("</aside>", 1)[0]
-    assert "<h3>想从资料里了解什么？</h3>" in panel
-    suggest = panel.split('<ul class="ask-suggest"', 1)[1].split("</ul>", 1)[0]
-    assert suggest.count("<li>") == 3 and suggest.count('<span class="sr">问过：</span>') == 2
-    assert 'data-question="腾讯的广告怎么看" data-scope="1"' in suggest
-    assert 'href="/ask?article=1&amp;q=%E8%85%BE' in suggest
-    # 「新对话」问过一题才出现；收起一直在。
-    assert 'data-chat-clear aria-label="新对话" title="新对话" hidden>' in panel
-    bar = panel.split('<div class="chat-composer-bar">', 1)[1].split("</form>", 1)[0]
-    send = bar.index('aria-label="发送问题"')
-    assert bar.index('class="chat-range-chip"') < bar.index('<details class="ask-model"') < send
-    assert '<span class="chat-range-text" aria-hidden="true">整个资料库</span>' in bar
-    assert '<span class="ask-model-label">Grok · 最高</span>' in bar
-    assert 'name="model" value="grok" data-label="Grok" checked>' in bar
-    assert 'name="model" value="deepseek" data-label="DeepSeek">' in bar
-    assert 'data-provider="grok" data-default-effort="xhigh" data-fast-effort="low">' in bar
-    assert 'data-provider="deepseek" data-default-effort="max" data-fast-effort="low" hidden disabled>' in bar
-    assert bar.count(" checked>") == 2 and 'value="xhigh" data-label="最高" checked>' in bar
-    assert "每次独立提问，不接上文。" in panel.split("</form>", 1)[0]
+    asked = {"id": 7, "kind": "line", "title": "这句说的是什么", "line": '他说"贵"', "beside": "",
+             "text": "这句说的是什么：他说"}
+    asks = {"rows": [{"text": "这篇讲的是什么道理？", "href": "/ask?article=1", "here": True},
+                     {"text": "挑这篇的毛病", "href": "/ask?form=critique#f-critique"}],
+            "asked": [asked], "buttons": ON_A_LINE}
+    article = _env().get_template("article.html")
+    page = article.render(asks=asks, **context)
+    assert 'data-article="1"' in page and "article-ask.js" in page and "ask.css" in page
+    assert '<a href="/ask?article=1" data-ask="这篇讲的是什么道理？">' in page
+    assert '<a href="/ask?form=critique#f-critique"><span>挑这篇的毛病</span>' in page
+    assert 'data-line="他说&#34;贵&#34;"' in page and '<a href="/ask/7">' in page
+    tools = page.split('<div class="tools askp"', 1)[1].split("</div>", 1)[0]
+    assert tools.split(">", 1)[0].endswith("hidden")
+    assert re.findall(r'data-kind="(\w+)"', tools) == ["line", "before", "against", "here"]
+    dock = page.split('<form class="dock askp"', 1)[1].split("</form>", 1)[0]
+    assert 'action="/ask" method="post"' in dock and 'name="article" value="1"' in dock and "required" in dock
+    # 停用的来源、短帖没有这一块。
+    bare = article.render(**context)
+    assert "article-ask.js" not in bare and '<form class="dock' not in bare
 
 
-def test_ask_page_model_menu_sits_by_the_send_button():
-    """问库页：模型菜单在发送键左边；只有一家能用时不列「模型」那一栏，用隐藏字段带上。没有菜单数据时整个不出现。"""
-    from researchlib.web.routes import TEMPLATES as routes_templates
-
-    context = dict(
-        title="问库", nav="ask", query="", public_host="investment.zldong.com",
-        canonical="https://investment.zldong.com/ask", sample_banner=False, sources=[], active_source="",
-        history=[], llm_ready=True, result=None, question="", authors=["方伟"],
-        filters={"author": "", "source": "", "from": "", "to": ""}, article=None, tree=None, company=None,
-    )
-    html = routes_templates.env.get_template("ask.html").render(**context, ask_models=_menu(_GROK))
-    bar = html.split('<div class="chat-composer-bar">', 1)[1].split("</form>", 1)[0]
-    send = bar.index('aria-label="发送问题"')
-    assert bar.index('class="chat-count"') < bar.index('<details class="ask-model"') < send
-    assert '<input type="hidden" name="model" value="grok" data-label="Grok">' in bar
-    assert "model-providers" not in bar and bar.count('name="effort"') == 4
-    bare = routes_templates.env.get_template("ask.html").render(**context)
-    assert "ask-model" not in bare
-
-
-def test_ask_menu_offers_fast_answers_and_a_fast_answer_offers_the_full_read():
-    """读多少（全读、快答）是菜单里另一项，默认全读。快答的回答底下写着读了几段，给一个按同样范围全读再答的按钮；
-    整篇都读了的快答（只问一篇短文）不给。"""
-    from researchlib.ask_model import DEPTH_LABELS, DEPTH_NOTES, DEPTHS, AskModel
-    from researchlib.web.routes import TEMPLATES as routes_templates
-
-    depths = [{"id": item, "label": DEPTH_LABELS[item], "note": DEPTH_NOTES[item]} for item in DEPTHS]
-    menu = {**_menu(_DEEPSEEK), "default": {"provider": "deepseek", "effort": "max"},
-            "default_label": "DeepSeek · 最高", "depths": depths}
-    citation = {"n": 1, "title": "合成研究", "url": "/articles/7?chunk=0", "author": "方伟", "date": "2026-01-01",
-                "heading": "", "before": "", "text": "订阅渠道优势来自分发。", "after": "", "cited": True,
-                "article_id": 7, "ord": 0}
-    result = {
-        "id": 9, "question": "渠道优势", "status": "done", "error": "", "answer": "优势来自分发[1]。",
-        "citations": [citation], "checks": [], "terms": [], "irrelevant": [], "missing": [], "feedback_error": "",
-        "failed_batches": [], "batches": 1, "model": "deepseek-flash", "created": "2026-11-27",
-        "llm": AskModel("deepseek", "high", "fast"), "deepen": True,
-    }
-    context = dict(
-        title="问库", nav="ask", query="", public_host="investment.zldong.com",
-        canonical="https://investment.zldong.com/ask", sample_banner=False, sources=[], active_source="",
-        history=[], llm_ready=True, question="", authors=["方伟"], article=None, tree=None, company=None,
-        filters={"author": "方伟", "source": "", "from": "2026-01-01", "to": "", "saved_sources": '["fangwei-mp"]'},
-        ask_models=menu,
-    )
-    template = routes_templates.env.get_template("ask.html")
-    html = template.render(**context, result=result)
-    bar = html.split('<div class="chat-composer-bar">', 1)[1].split("</form>", 1)[0]
-    assert '<fieldset class="model-depths">' in bar and bar.count('name="depth"') == 2
-    assert 'name="depth" value="full" data-label="全读" checked>' in bar
-    assert 'name="depth" value="fast" data-label="快答">' in bar
-    assert "快答只读最相关的一批" in bar
-    tail = html.split('<div class="answer-tail">', 1)[1].split('class="chat-recovery"', 1)[0]
-    form = tail.split('<form class="deepen-form" action="/ask" method="post">', 1)[1].split("</form>", 1)[0]
-    assert "这是快答，只读了 1 段资料。" in form and ">全读再答一遍</button>" in form
-    for field in ('name="q" value="渠道优势"', 'name="author" value="方伟"', 'name="from" value="2026-01-01"',
-                  'name="saved_sources" value="[&#34;fangwei-mp&#34;]"', 'name="model" value="deepseek"',
-                  'name="effort" value="high"', 'name="depth" value="full"'):
-        assert field in form, field
-    assert 'name="to"' not in form and 'name="source"' not in form
-    assert "deepseek-flash · 思考高 · 快答 · 2026-11-27" in tail
-    # 整篇都读了的快答、全读的回答：不给按钮；全读的不写「快答」。
-    whole = template.render(**context, result={**result, "deepen": False})
-    assert "deepen-form" not in whole and "思考高 · 快答" in whole
-    full = template.render(**context, result={**result, "llm": AskModel("deepseek", "high"), "deepen": False})
-    assert "deepen-form" not in full and "deepseek-flash · 思考高 · 2026-11-27" in full
+def test_reading_column_stays_680_and_nothing_sits_over_the_text():
+    css = (STATIC / "site.css").read_text(encoding="utf-8")
+    assert "--reading-column: 680px" in css and "font-size: 17px" in css and "line-height: 1.65" in css
+    # 图按原尺寸、最多 680：不定死宽度，否则 48px 的小图标也放大成 680 宽。
+    image_rule = css.split(
+        ".shell:has(.reader-grid) .reader-grid .prose img,\n  .shell:has(.doc-read) .doc-read .prose img {", 1
+    )[1].split("}", 1)[0]
+    assert "max-width: calc(100% + 40px)" in image_rule and "translateX(-50%)" in image_rule
+    assert not any(line.strip().startswith("width:") for line in image_rule.splitlines())
+    # 右边放得下 300 宽的回答才排成两栏：正文 680，隔 44，回答 300。
+    ask = (STATIC / "article-ask.css").read_text(encoding="utf-8")
+    [wide] = _media_blocks(ask, "(min-width: 1160px)")
+    assert "left: 724px; width: 300px" in wide and ".reading { position: relative; width: 1024px;" in ask
 
 
 def test_english_titles_and_original_text_are_marked_lang_en():

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% from "_ask_model.html" import model_menu %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('ask-chat.css') }}"><noscript><link rel="stylesheet" href="{{ asset('ask-chat-noscript.css') }}"></noscript>{% endblock %}
+{% from "_ask_icons.html" import onward, up %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% endblock %}
 {% block body %}
-<div class="read-with-chat">
+<div class="reading" data-article="{{ article.id }}">
 <div class="reader-grid">
   <article class="reader">
     <div class="reader-top">
@@ -25,7 +25,6 @@
       {% if relative %}<span aria-hidden="true">·</span><span>{{ relative }}</span>{% endif %}
       {% if elsewhere %}<span aria-hidden="true">·</span><span class="elsewhere">同一篇也在{% for item in elsewhere %} <a href="/articles/{{ item.id }}">{{ item.source }}</a>{% endfor %} <a class="quiet" href="/duplicates?article={{ article.duplicate_of or article.id }}">核对</a></span>{% endif %}
       {% if revised %}<span aria-hidden="true">·</span><a class="revised" href="/articles/{{ article.id }}/revisions">{{ revised }}</a>{% endif %}
-      <span aria-hidden="true">·</span><a href="/ask?article={{ article.id }}">问这篇</a>
     </p>
     {% if hidden %}
     <p class="article-note">{% if hidden_reason == "short_post" %}短帖，暂只收长文。{% endif %}这篇不出现在按天、作者列表和检索里。</p>
@@ -128,58 +127,31 @@
     {% endif %}
   </article>
 </div>
-<div class="chat-split" role="separator" aria-orientation="vertical" aria-label="调整正文和问库的宽度" aria-controls="article-chat" tabindex="0" aria-valuemin="18" aria-valuemax="72" aria-valuenow="32"></div>
-<aside id="article-chat" class="article-chat" data-article="{{ article.id }}" aria-label="问库">
-  <header class="chat-head">
-    <h2>问库</h2>
-    <div class="chat-head-actions">
-      <button type="button" data-chat-clear aria-label="新对话" title="新对话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 5.5H7A1.5 1.5 0 0 0 5.5 7v10A1.5 1.5 0 0 0 7 18.5h10a1.5 1.5 0 0 0 1.5-1.5v-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="m16.4 4.6 3 3-6.6 6.6-3.6.6.6-3.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
-      <button type="button" data-chat-close aria-label="收起" title="收起"><svg class="icon-down" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon-side" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="5" width="15" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M14.5 5v14M9 10l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    </div>
-  </header>
-  <p id="article-chat-mode" class="sr">每轮独立提问，不沿用上文。范围由下方选择；默认检索整个资料库。</p>
-  <div class="chat-log" role="region" aria-label="提问与回答" tabindex="0">
-    {# 还没问时：问候（和问库页同一句）和几道可以问的题（这篇以前问过的在前），点一下按「只问这篇」填进输入框，不直接发。
-       不写怎么用的说明（#237）；范围看输入框左下角那枚标签。 #}
-    <div class="ask-welcome chat-welcome">
-      {% include "_logo.html" %}
-      <h3>想从资料里了解什么？</h3>
-      {% if chat_suggestions %}
-      <ul class="ask-suggest" aria-label="可以这样问">
-        {% for item in chat_suggestions %}<li><a href="/ask?article={{ article.id }}&amp;q={{ item.question | urlencode }}" data-question="{{ item.question }}" data-scope="{{ article.id }}">{% if item.asked %}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v4.3l2.8 1.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr">问过：</span>{% else %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v3M12 16.5v3M4.5 12h3M16.5 12h3M7.2 7.2l1.9 1.9M14.9 14.9l1.9 1.9M7.2 16.8l1.9-1.9M14.9 9.1l1.9-1.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>{% endif %}<span>{{ item.question }}</span></a></li>{% endfor %}
-      </ul>
-      {% endif %}
-    </div>
-  </div>
-  <form class="chat-form" action="/ask" method="post">
-    <p id="article-ask-visibility" class="composer-visibility">{% if site_gated %}问题和回答会留在「最近问过」。{% else %}公开问库：其他访客可查看问题和回答。{% endif %}</p>
-    <div class="chat-composer">
-      <label class="sr" for="article-chat-q">问题</label>
-      <textarea id="article-chat-q" name="q" aria-describedby="article-chat-mode article-ask-visibility" rows="1" maxlength="500" enterkeyhint="send" required></textarea>
-      <div class="chat-composer-bar">
-        <label class="chat-range-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 8 4.2-8 4.2-8-4.2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m4 12.2 8 4.2 8-4.2M4 16l8 4.2 8-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="chat-range-text" aria-hidden="true">整个资料库</span>
-          <select id="article-chat-scope" class="chat-range" name="article" aria-label="问库范围" aria-describedby="article-chat-mode">
-            <option value="">整个资料库 · 单轮</option>
-            <option value="{{ article.id }}">只问这篇 · 单轮</option>
-          </select><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></label>
-        {{ model_menu(ask_models) }}
-        <button type="submit" aria-label="发送问题" title="发送问题">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17V7.5M7.8 11.2 12 7l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-    </div>
-    <p class="chat-foot">每次独立提问，不接上文。回答请对照引用核对。</p>
-  </form>
-  <noscript><p class="chat-empty">没有脚本时，发送会打开问库，按所选范围提问。</p></noscript>
-</aside>
+{# 提问：选中一句、或者在下面的框里写一句，回答写在那一句旁边（article-ask.js）。没有脚本时框照常提交到问库，别的都是链接。 #}
+{% if asks %}
+<section class="askthis askp" aria-labelledby="ask-this">
+  <h2 id="ask-this">问这篇</h2>
+  <ul class="rows bare">{% for item in asks.rows %}<li><a href="{{ item.href }}"{% if item.here %} data-ask="{{ item.text }}"{% endif %}><span>{{ item.text }}</span>{{ onward() }}</a></li>{% endfor %}</ul>
+  {% if asks.asked %}
+  <ul class="asked bare" aria-label="在这一篇上问过的">{% for item in asks.asked %}<li data-id="{{ item.id }}" data-kind="{{ item.kind }}" data-title="{{ item.title }}" data-line="{{ item.line }}" data-beside="{{ item.beside }}"><a href="/ask/{{ item.id }}">{{ item.text }}</a></li>{% endfor %}</ul>
+  {% endif %}
+  {% if not site_gated %}<p class="meta">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
+</section>
+<form class="dock askp" action="/ask" method="post">
+  <input type="hidden" name="article" value="{{ article.id }}">
+  <label class="sr" for="dock-q">问这篇</label>
+  <textarea id="dock-q" name="q" rows="1" maxlength="500" enterkeyhint="send" placeholder="问这篇，或者选中一句再问" required></textarea>
+  <button class="send" type="submit" aria-label="提问">{{ up() }}</button>
+</form>
+<div class="tools askp" role="group" aria-label="问选中的这一句" hidden>
+  {% for kind, label, title in asks.buttons %}<button type="button" data-kind="{{ kind }}" data-title="{{ title }}">{{ label }}</button>{% endfor %}
+  <button type="button" data-kind="here">这是什么意思</button>
+  <span>选得太长了，一次最多 400 字</span>
 </div>
-<button type="button" class="chat-toggle" aria-controls="article-chat" aria-expanded="false">
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14v8.2H9.2L5 19.2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-  <span>问 AI</span>
-</button>
-<button type="button" class="chat-backdrop" hidden aria-label="关闭对话"></button>
+{% endif %}
+</div>
 <script src="{{ asset('article.js') }}" defer></script>
-<script src="{{ asset('article-chat.js') }}" defer></script>
+{% if asks %}<script src="{{ asset('article-ask.js') }}" defer></script>{% endif %}
 {% if quoted_marked %}
 <script>
   // 带 ?chunk= 打开时滚到引用的那段。地址里已有锚点就听锚点的。

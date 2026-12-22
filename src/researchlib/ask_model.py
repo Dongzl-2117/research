@@ -1,10 +1,10 @@
 """问库每次提问可以选模型和思考强度。
 
 全站的提供方和强度由 ``RESEARCH_LLM_PROVIDER`` 和 ``researchlib.grok`` / ``researchlib.deepseek`` 定，
-译制、识图、摘要、观点、论点照旧走那一组。问库（侧栏问库、文章页问这篇、JSON 接口）在输入框里多一个菜单：
+译制、识图、摘要、观点、论点照旧走那一组。问库（首页、文章页右侧、JSON 接口）每次提问可以另选：
 选了哪家、哪一档，就用 ``apply`` 换出一份 ``Settings`` 往下传（``llm_provider``、``llm_base_url``、
 ``llm_effort``），扩词、分批读资料、写回答三处都用它。选择记在 ``llm_answers.stats.llm``，
-「重新整合」沿用这一份，不会悄悄换回默认。
+「重写」「再写一篇」沿用这一份，不会悄悄换回默认。
 
 不选就是默认：全站那一家，强度用 ``DEFAULT_EFFORT``。没有凭证的那一家不列出来；
 请求里点名了没凭证的那家，照常报「没有可用的 X 凭证」，不自动换另一家。
@@ -113,7 +113,7 @@ def recorded_choice(settings: Settings, stats: object) -> AskModel | None:
 
 
 def stored_choice(settings: Settings, stats: object) -> AskModel:
-    """重新整合用：记了就沿用，没记就按默认。"""
+    """重写用：记了就沿用，没记就按默认。"""
     return recorded_choice(settings, stats) or default_choice(settings)
 
 

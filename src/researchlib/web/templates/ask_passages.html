@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_ask_icons.html" import back %}
+{% from "_ask_passage.html" import passage %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endblock %}
+{% block body %}
+<div class="askp">
+<div class="askp-top"><a href="/ask/{{ result.id }}">{{ back() }}{{ result.title | truncate(30, true, "……", 0) }}</a><div><a href="/ask/past">问过的</a></div></div>
+<div class="sheet"><div class="col foot sources">
+  <h1>用到的原文</h1>
+  {% if feedback_error %}<p id="feedback-error" class="alert" role="alert">{{ feedback_error }}</p>{% endif %}
+  <form action="/ask/{{ result.id }}/feedback" method="post">
+  {% if used %}<h2>写进去的 {{ used | length }} 段</h2><ol class="passages">{% for item in used %}{{ passage(item, terms, open=true, mark=true) }}{% endfor %}</ol>{% endif %}
+  {% if rest %}<h2>{% if used %}读过，没写进去的{% else %}找到的{% endif %} {{ rest | length }} 段</h2><ol class="passages">{% for item in rest %}{{ passage(item, terms, mark=true) }}{% endfor %}</ol>{% endif %}
+  </form>
+  <h2 id="missing">漏了哪一篇</h2>
+  <form class="add" action="/ask/{{ result.id }}/feedback" method="post"><label class="sr" for="missing-ref">漏了的那一篇</label><input id="missing-ref" name="ref" type="text" inputmode="url" placeholder="贴文章链接或编号" autocomplete="off" required><button class="plain" type="submit">补上</button></form>
+  {% if missing %}<ul class="bare" aria-label="补上的文章">{% for item in missing %}<li><a href="/articles/{{ item.article_id }}{% if item.chunk is not none %}?chunk={{ item.chunk }}{% endif %}">{{ item.title }}</a></li>{% endfor %}</ul>{% endif %}
+</div></div>
+</div>
+{% endblock %}

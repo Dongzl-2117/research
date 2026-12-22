@@ -9,7 +9,7 @@
    几条，整段交给写的那一步，写完从头改一遍、拿原文逐句对一遍；别的提问（``synthesize``）分批摘录要点再汇总。
    读到第几批、写出来的半截回答随时写进 llm_answers（stats.progress、answer），页面轮询时先显示。
    提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批、不改第二遍。
-4. 写回 answer、citations、status=done。出错时 status=error、清掉半截回答，页面可以重新整合。
+4. 写回 answer、citations、status=done。出错时 status=error、清掉半截回答，页面上可以重写。
 
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
 默认是 Grok OAuth；``RESEARCH_LLM_PROVIDER=deepseek`` 时要 DeepSeek 的 key。
@@ -692,7 +692,7 @@ def _polish(
     answer, issues = check(ask_quotes.drop_stubs(answer))
     repair["left"] = [
         {"sentence": ask_quotes.numbered(issue["sentence"]).strip()[:200], "refs": issue["refs"],
-         "problems": issue["problems"]}
+         "problems": issue["problems"], "wrong": issue["wrong"]}
         for issue in issues
     ]
     report["repair"] = repair
@@ -865,7 +865,7 @@ def over_quota(conn, *, pool: str = "page") -> str:
     if most and row["day"] >= most:
         return f"最近 24 小时全站已经{did} {row['day']} 次，到了每天 {most} 次的上限，{_after(row['free_in'])}能再问"
     if RUNNING_LIMIT and row["running"] >= RUNNING_LIMIT:
-        return f"已经有 {row['running']} 个问题在整合，等几分钟再问"
+        return f"已经有 {row['running']} 个问题在写，等几分钟再问"
     return ""
 
 
@@ -917,6 +917,34 @@ def registered(conn, request_id: str) -> int | None:
     return int(row["id"]) if row else None
 
 
+# 同一个问题这么多天里写好过，再问就打开那一篇，要重写由读者自己点。
+REUSE_DAYS = 30
+
+
+def _version(form: dict | None) -> int:
+    """写法的版本，记进 stats.version。以前的回答没记，算 0。"""
+    return ask_forms.VERSION if form is not None else 0
+
+
+def written(conn, question: str, stored_scope: dict, choice: AskModel) -> int | None:
+    """同一个问题、同一个范围最近写好的（没有就是正在写的）那一条。写法旧了的、有几批资料没读到的不算；
+    这次要全读，只读了一部分的快答也不算。"""
+    row = conn.execute(
+        """
+        SELECT id FROM llm_answers
+        WHERE question = %s AND scope = %s AND status IN ('done', 'running')
+          AND created_at > now() - make_interval(days => %s)
+          AND coalesce(stats ->> 'version', '0') = %s
+          AND coalesce(stats -> 'failed_batches', '[]') = '[]'
+          AND (%s OR coalesce(stats -> 'llm' ->> 'depth', 'full') = 'full' OR stats -> 'read_all' = 'true')
+        ORDER BY status = 'done' DESC, created_at DESC
+        LIMIT 1
+        """,
+        (question, Jsonb(stored_scope), REUSE_DAYS, str(_version(stored_scope.get("form"))), choice.fast),
+    ).fetchone()
+    return int(row["id"]) if row else None
+
+
 def start(
     conn,
     settings: Settings,
@@ -930,6 +958,7 @@ def start(
     form: dict | None = None,
     unlisted: bool = False,
     trial: dict | None = None,
+    reuse: bool = False,
 ) -> dict:
     """检索原文并登记一次整合。返回的 id 为 None 表示没交给模型（没配置、没召回到资料，或次数满了）。
 
@@ -940,6 +969,7 @@ def start(
     ``form`` 是现成的问法和填的字（``ask_forms.clean`` 核过的），题目由它拼出来，不看 question；记进 scope.form。
     ``unlisted`` 的不进「问过的」列表，记进 scope.unlisted（试写、调提示词时用）。
     ``trial`` 是试写换掉的提示词、接着写哪一条（``ask_forms.clean_trial`` 核过的），记进 stats.trial。
+    ``reuse``：同一个问题、同一个范围最近写好过（或正在写）就不再登记，交回 {"id": 那一条, "reused": True}。
     """
     request_id = clean_request_id(request_id)
     existing = registered(conn, request_id)
@@ -961,6 +991,9 @@ def start(
             stored_scope["preset_key"] = "day"
     if unlisted:
         stored_scope["unlisted"] = True
+    if reuse and (earlier := written(conn, question, stored_scope, choice)) is not None:
+        conn.commit()
+        return {"id": earlier, "reused": True}
     passages = _passages(found, sources, settings)
     result = {
         "id": None,
@@ -978,12 +1011,12 @@ def start(
     if not passages:
         result["error"] = (
             form is not None and ask_forms.of(form).nothing
-        ) or "范围内没有召回到任何段落。换个问法，或放宽作者、公司、日期范围。"
+        ) or "没有找到相关的原文。换个问法，或者放宽作者、公司和日期。"
         return result
     if not llm_configured(chosen):
         # 页面上只说读者用得上的话（审核 F9）；缺哪家的凭证记进日志。
         logger.warning("问库没有可用的模型：%s", missing_credential_text(chosen))
-        result["error"] = "这会儿问不了 AI，只给出找到的原文段落。"
+        result["error"] = "这会儿问不了 AI，先看找到的原文。"
         return result
     note = form is not None and form["id"] in ask_forms.NOTE_FORMS
     reason = over_quota(conn, pool=_pool(form, unlisted=unlisted))
@@ -994,10 +1027,10 @@ def start(
         return {"id": existing, "duplicate": True}
     if reason:
         conn.commit()
-        result["error"] = f"{reason}。先给出召回的原文段落。"
+        result["error"] = f"{reason}。先看找到的原文。"
         result["limited"] = True
         return result
-    stats: dict = {"llm": choice.as_json()}
+    stats: dict = {"llm": choice.as_json(), "version": _version(form)}
     if request_id:
         stats["request_id"] = request_id
     if trial:
@@ -1129,7 +1162,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         ensure_search_session(conn)
     try:
         # 认领：还是 running 才整合（审核 R3）。排队时被标成出错（expire_stale_answers、服务重启）的不再跑，
-        # 免得读者点了「重新整合」以后同一条跑两遍、两份半截回答交替写同一行。
+        # 免得读者点了「重写」以后同一条跑两遍、两份半截回答交替写同一行。
         row = conn.execute(
             "UPDATE llm_answers SET updated_at = now() WHERE id = %s AND status = 'running'"
             " RETURNING question, scope, stats",
@@ -1138,7 +1171,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         conn.commit()
         if row is None:
             return
-        # 登记时选的模型和强度（重新整合也沿用这一份）：扩词、分批读资料、写回答都用它。
+        # 登记时选的模型和强度（重写也沿用这一份）：扩词、分批读资料、写回答都用它。
         choice = stored_choice(settings, row["stats"])
         settings = apply_model(settings, choice)
         question = row["question"]
@@ -1157,7 +1190,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
                 SET status = 'error', error = %s, citations = %s, updated_at = now()
                 WHERE id = %s
                 """,
-                ("范围内没有召回到任何段落。", Jsonb([]), answer_id),
+                ("没有找到相关的原文。", Jsonb([]), answer_id),
             )
             conn.commit()
             return
@@ -1192,7 +1225,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
                 SET status = 'error', error = %s, citations = %s, updated_at = now()
                 WHERE id = %s
                 """,
-                ("范围内没有召回到任何段落。", Jsonb([]), answer_id),
+                ("没有找到相关的原文。", Jsonb([]), answer_id),
             )
             conn.commit()
             return
@@ -1254,6 +1287,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "map_effort": synth_report.get("map_effort", ""),
             "expansions": expansions,
             "llm": choice.as_json(),
+            "version": _version(form),
         }
         if form is not None:
             # 原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、还剩哪几句（ask._polish）。
@@ -1296,12 +1330,15 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         # 任何失败都要落到页面上，不能让任务悄悄消失。
         logger.exception("问库整合失败 %s", answer_id)
         conn.rollback()
-        message = str(exc) if isinstance(exc, LLMError | LLMUnavailable) else f"整合失败：{exc}"
-        # 写到一半的回答不留：页面上只给「重新整合」，不把没写完的当成回答。
+        # 模型那边的原因（余额、限流、超时）照写；程序自己的错读者用不上，记进 stats.failure 给维护的人看。
+        told = isinstance(exc, LLMError | LLMUnavailable)
+        message = str(exc) if told else "没写成，程序出了错。可以重写。"
+        failure = {} if told else {"failure": f"{type(exc).__name__}: {exc}"[:300]}
+        # 写到一半的回答不留：页面上只给「重写」，不把没写完的当成回答。
         conn.execute(
             "UPDATE llm_answers SET status = 'error', error = %s, answer = '',"
-            " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now() WHERE id = %s",
-            (message[:500], answer_id),
+            " stats = (coalesce(stats, '{}'::jsonb) - 'progress') || %s, updated_at = now() WHERE id = %s",
+            (message[:500], Jsonb(failure), answer_id),
         )
         conn.commit()
     finally:
@@ -1310,7 +1347,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
 
 def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None = None) -> bool:
-    """出错的那次再整合一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重新整合」。"""
+    """出错的那次再写一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重写」。"""
     asked = conn.execute("SELECT scope FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()
     form = ask_forms.stored(asked["scope"]) if asked else None
     note = form is not None and form["id"] in ask_forms.NOTE_FORMS
@@ -1318,13 +1355,13 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",
-            (f"{reason}。到时候再点「重新整合」。", answer_id),
+            (f"{reason}。到时候再点「重写」。", answer_id),
         )
         conn.commit()
         return False
     row = conn.execute(
         "UPDATE llm_answers SET status = 'running', error = '', answer = '',"
-        " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
+        " stats = coalesce(stats, '{}'::jsonb) - 'progress' - 'failure', updated_at = now()"
         " WHERE id = %s AND status = 'error' RETURNING id",
         (answer_id,),
     ).fetchone()
@@ -1342,9 +1379,9 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
 
 
 def mark_interrupted(conn) -> int:
-    """进程重启时，上次没跑完的整合标成出错，页面可以重新整合。"""
+    """进程重启时，上次没写完的标成出错，页面上可以重写。"""
     rows = conn.execute(
-        "UPDATE llm_answers SET status = 'error', error = '服务重启，整合中断了。可以重新整合。', answer = '',"
+        "UPDATE llm_answers SET status = 'error', error = '服务重启，写到一半断了。可以重写。', answer = '',"
         " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
         " WHERE status = 'running' RETURNING id"
     ).fetchall()
@@ -1353,9 +1390,13 @@ def mark_interrupted(conn) -> int:
 
 
 def answer_checks(answer: str, citations: list[dict], sources, question: str, scope, stats) -> list[dict]:
-    """没核对上的句子。现成的问法写完当场核过、改过，直接取剩下的几句；自由提问的现核（citecheck）。"""
+    """没核对上的句子。按问法写的写完当场核过、改过一遍，这里取还对不上的几句；以前的回答、几个按钮带过来的问题现核。"""
     if ask_forms.stored(scope) is not None:
-        return list(((stats or {}).get("repair") or {}).get("left") or [])
+        left = ((stats or {}).get("repair") or {}).get("left") or []
+        return [
+            {"sentence": item["sentence"], "refs": item["refs"], "problems": wrong}
+            for item in left if (wrong := item.get("wrong", item["problems"]))
+        ]
     return check_answer(answer, citations, {source.author for source in sources}, question=question)
 
 
