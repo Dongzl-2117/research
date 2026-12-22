@@ -399,14 +399,50 @@ def _framed(rows: list[list[str]], columns: tuple[float, ...], *, number: int = 
     return page_of(found, hlines=hlines, vlines=vlines, number=number)
 
 
-def test_a_header_alone_at_the_foot_of_a_page_joins_the_rows_on_the_next():
-    first, = grid_tables(_framed([["项目", "第一季度", "第二季度"]], (50, 200, 300, 400)))[0]
-    second, = grid_tables(_framed([["营业收入", "84,704", "94,181"], ["净利润", "13,962", "16,522"]],
-                                  (50, 200, 300, 400), number=2))[0]
-    assert first.header_rows == 0
-    assert join_tables(first, second)
-    assert first.header_rows == 1
-    assert first.rows[:2] == [["项目", "第一季度", "第二季度"], ["营业收入", "84,704", "94,181"]]
+def _over_two_pages(first: list[list[str]], second: list[list[str]], edges: tuple, below: tuple) -> list[Block]:
+    tables = [*grid_tables(_framed(first, edges))[0], *grid_tables(_framed(second, below, number=2))[0]]
+    return join_pages([Block("t", at + 1, table=table, last_page=at + 1) for at, table in enumerate(tables)])
+
+
+def test_a_header_alone_at_the_foot_of_a_page_goes_with_the_rows_on_the_next():
+    """页码跟着数走：表头在第 1 页，数在第 2 页，点开要看到数。"""
+    edges = (50, 200, 300, 400)
+    block, = _over_two_pages([["项目", "第一季度", "第二季度"]],
+                             [["营业收入", "84,704", "94,181"], ["净利润", "13,962", "16,522"]], edges, edges)
+    assert block.page == 2 and block.table.header_rows == 1
+    assert block.table.rows == [["项目", "第一季度", "第二季度"], ["营业收入", "84,704", "94,181"],
+                                ["净利润", "13,962", "16,522"]]
+
+
+def test_a_two_row_header_cut_in_the_middle_is_put_back_together():
+    """「期末余额｜期初余额」留在页底，小表头跟着数到了下一页：不接回来，看不出哪几列是期初的。"""
+    block, = _over_two_pages(
+        [["项目", "期末余额", "期初余额"]],
+        [["", "账面余额", "账面价值", "账面余额", "账面价值"], ["原材料", "1,988", "1,922", "1,438", "1,373"],
+         ["在产品", "940", "915", "889", "862"]],
+        (50, 150, 330, 510), (50, 150, 240, 330, 420, 510))
+    assert block.table.rows[0] == [
+        "项目", "期末余额 账面余额", "期末余额 账面价值", "期初余额 账面余额", "期初余额 账面价值"]
+    assert block.table.rows[1] == ["原材料", "1,988", "1,922", "1,438", "1,373"]
+
+
+def test_the_next_page_may_repeat_the_header_or_leave_out_an_empty_column():
+    edges = (50, 150, 250, 350, 450)
+    heads = ["项目", "实收资本", "优先股", "资本公积"]
+    again, = _over_two_pages([heads], [heads, ["期初余额", "1,256", "2", "1,374"]], edges, edges)
+    assert again.table.rows == [heads, ["期初余额", "1,256", "2", "1,374"]]
+    # 整列空着的，那一列在下一页上认不出来：数照样放回自己那一列。
+    rows = [["期初余额", "1,256", "", "1,374"], ["期末余额", "1,256", "", "1,380"]]
+    empty, = _over_two_pages([heads], rows, edges, edges)
+    assert empty.table.rows == [heads, *rows]
+
+
+def test_a_last_row_with_figures_is_not_a_header():
+    """页底只有一行、那一行是数的，不当表头搬走。"""
+    edges = (50, 200, 300, 400)
+    blocks = _over_two_pages([["存货", "84,704", "94,181"]], [["商誉", "13,962", "16,522"]], edges, edges)
+    assert [row for block in blocks for row in block.table.rows] == [
+        ["存货", "84,704", "94,181"], ["商誉", "13,962", "16,522"]]
 
 
 def test_a_table_goes_on_over_the_page_when_the_grid_is_cut_differently():

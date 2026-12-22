@@ -1986,7 +1986,9 @@ def _join_pages(blocks: list[Block]) -> list[Block]:
             if _follows(prev, block):
                 _append(prev, block)
                 continue
-            if prev.kind == block.kind == "t" and _join_tables(prev.table, block.table):
+            if prev.kind == block.kind == "t" and _take_heads(prev.table, block.table):
+                del out[at]
+            elif prev.kind == block.kind == "t" and _join_tables(prev.table, block.table):
                 prev.last_page = block.last_page
                 continue
         out.append(block)
@@ -2002,6 +2004,36 @@ def _follows(prev: Block, block: Block) -> bool:
 def _append(prev: Block, block: Block) -> None:
     prev.text = join_text(prev.text, block.text)
     prev.last_page, prev.full = block.last_page, block.full
+
+
+def _take_heads(a: Table, b: Table) -> bool:
+    """页底只剩表头、数都在下一页：表头挪到下一页那张表上，页码也跟着数走。
+
+    两层表头从中间断开的（「期末余额｜期初余额」留在页底，「账面余额｜跌价准备｜账面价值」跟着数走），
+    按每一列的左边把上一层写到下一层前面。
+    """
+    if not (a.heads_only and b.ruled) or _figures(a.rows) or not _figures(b.rows):
+        return False
+    if not b.header_rows:
+        rows = _refit(a, b, b.rows)
+        if rows is None:
+            return False
+        b.rows, b.edges, b.header_rows = [list(a.heads_only), *rows], a.edges, 1
+    elif abs(a.x0 - b.x0) <= 8 and abs(a.x1 - b.x1) <= 8:
+        for at, left in enumerate(b.edges):
+            name = next((a.heads_only[i] for i in range(len(a.edges) - 1, -1, -1) if a.edges[i] <= left + 6), "")
+            below = b.rows[0][at]
+            if not below.startswith(name):
+                b.rows[0][at] = (name + below if at == 0 else f"{name} {below}").strip()
+    else:
+        return False
+    b.heads_only = ()
+    return True
+
+
+def _figures(rows: list[list[str]]) -> bool:
+    """有数的表，光有年份不算。"""
+    return any(NUMBER.match(cell) and not re.fullmatch(r"(?:19|20)\d\d", cell) for row in rows for cell in row)
 
 
 def _join_tables(a: Table, b: Table) -> bool:
@@ -2021,8 +2053,6 @@ def _join_tables(a: Table, b: Table) -> bool:
         rows = _refit(a, b, rows)
         if rows is None:
             return False
-    if a.heads_only and any(NUMBER.match(cell) for row in rows for cell in row[1:]):
-        a.rows, a.header_rows, a.heads_only = [list(a.heads_only)], 1, ()
     if rows and a.ruled and not rows[0][0] and any(rows[0]) and not any(NUMBER.match(c) for c in rows[0]):
         a.rows[-1] = [x + y for x, y in zip(a.rows[-1], rows[0], strict=False)]  # 一格的字被分页切成两半
         rows = rows[1:]
