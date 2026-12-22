@@ -1186,7 +1186,7 @@ def join_text(a: str, b: str) -> str:
 
 
 _ITEM = re.compile(
-    r"^(?:[•●■◆▪➢►‧·*]|[–—－\-]\s*\S|[(（][0-9０-９一二三四五六七八九十ivxa-z]{1,4}[)）]|\d{1,2}(?:\.\d{1,2}){0,3}[、.．]?\s|\d{1,2}[、．]"
+    r"^(?:[•●■◆▪➢►‧·*]|[–—－\-]\s*\S|[(（][0-9０-９一二三四五六七八九十ivxa-z]{1,4}[)）]|\d{1,2}(?:\.\d{1,2}){0,3}[、.．]?\s|\d{1,2}(?:[、．)）]|\.(?!\d))"
     r"|[一二三四五六七八九十]{1,3}[、．.]|第[一二三四五六七八九十]+[节節章条條]|[附]?[注註][:：\d]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s)")
 _MARKER = re.compile(r"[•●■◆▪➢►‧·*–—]|[(（]?[0-9０-９⁰¹²³⁴⁵⁶⁷⁸⁹一二三四五六七八九十ivxa-z]{1,4}[)）、.．]?")
 _CHAPTER = re.compile(r"^第[一二三四五六七八九十百]+[节節章]")
@@ -1231,16 +1231,17 @@ def line_pitch(loaded) -> float:
     return min(max(2.1, 1.12 * usual), 3.2)
 
 
-def right_edge(lines: list[Line], left: float) -> float:
-    """正文写到哪儿换行：从左边起头的行里，好几行都写到的最靠右的位置。只有一行特别靠外（页眉、旁注）时不算它。"""
+def right_edge(lines: list[Line], left: float, right: float) -> float:
+    """正文写到哪儿换行：从左边起头的行里，好几行都写到的最靠右的位置。只有一行特别靠外（页眉、旁注）时不算它。
+
+    只有表格和标题的页看不出来，照这一页最靠右的字算，标题再长也没写满一行。
+    """
     prose = [ln for ln in lines if len(ln.segs) == 1 and len(ln.text) > 12 and ln.x0 <= left + 4 * ln.size] or lines
     widest = max(ln.x1 - ln.x0 for ln in prose)
     ends = sorted((ln.x1 for ln in prose if ln.x1 - ln.x0 >= 0.6 * widest), reverse=True)
     need = max(2, round(0.15 * len(ends)))
-    for x in ends:
-        if sum(x - 2 <= other <= x for other in ends) >= need:
-            return x
-    return ends[0]
+    found = next((x for x in ends if sum(x - 2 <= other <= x for other in ends) >= need), right)
+    return found if found - left >= 0.6 * (right - left) else right
 
 
 def _first_word(line: Line) -> float:
@@ -1281,7 +1282,8 @@ def paragraphs(lines: list[Line], left: float, right: float, body_size: float, p
             full = prev.x1 >= right - max(2.2 * prev.size, _first_word(line) + 0.5 * prev.size)
             same = abs(line.em - prev.em) <= 0.12 * prev.em
             indent = line.x0 - prev.x0
-            fresh = indent > 0.9 * line.size and len(cur) > 1 or indent < -0.9 * line.size and len(cur) > 1
+            # 第二行可以比第一行缩进（编号后面对齐着写），缩进得很多的是另一行靠右、居中的字
+            fresh = abs(indent) > 0.9 * line.size and len(cur) > 1 or indent > 6 * line.size
             item = _ITEM.match(line.text) and not (_open(prev.text) and abs(indent) < 0.5 * line.size and len(cur) > 1)
             weight = line.bold != prev.bold and len(prev.text) < 40 and len(cur) == 1
             # 写满了、话没说完、下一行又顶着左边：行距排得再松也是同一段
@@ -1656,7 +1658,7 @@ def _zone_blocks(page: Page, tables, lines, body_size: float, pitch: float) -> l
     long = [ln for ln in lines if len(ln.text) > 25] or lines
     left = min((ln.x0 for ln in long), default=0)
     right = max((ln.x1 for ln in long), default=page.width)
-    edge = right_edge(lines, left) if lines else right
+    edge = right_edge(lines, left, right) if lines else right
     chunks: list = [[]]
     waiting = sorted(tables, key=lambda t: t.y0)
     for line in sorted(lines, key=lambda ln: ln.base):

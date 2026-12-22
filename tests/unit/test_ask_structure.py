@@ -139,3 +139,32 @@ def test_views_background_errors_do_not_stop_the_answer(monkeypatch):
     conn = _Conn()
     assert ask_module.views_background(conn, None, _found(), [], _items(1, 50)) == ("", {"skipped": "error"})
     assert conn.rollbacks == 1
+
+
+# ---- 资料里有公司财报 ------------------------------------------------------------------------
+
+
+def test_filing_rules_are_added_only_when_a_filing_is_in_the_material(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: (calls.append(messages) or "结论 [1]", "m"))
+    ask_module.synthesize(None, "问题", _items(2, 100), {})
+    assert calls[0][0]["content"] == ask_module.SYSTEM_PROMPT
+    filing = {**_items(1, 100)[0], "official": True, "author": "公司财报"}
+    ask_module.synthesize(None, "问题", [filing, *_items(2, 100)[1:]], {})
+    assert calls[1][0]["content"] == ask_module.SYSTEM_PROMPT + ask_module.FILING_RULES
+    assert "人民币千元" in ask_module.FILING_RULES and "公司说的" in ask_module.FILING_RULES
+
+
+def test_filing_rules_reach_the_batches_and_the_forms(monkeypatch):
+    calls = []
+
+    def chat(_settings, messages, **_kwargs):
+        calls.append(messages[0]["content"])
+        return "方伟 2026-01-01：摘了一条[1]", "m"
+
+    monkeypatch.setattr(ask_module, "chat", chat)
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 1000)
+    monkeypatch.setattr(ask_module, "BATCH_CHARS", 400)
+    items = [{**item, "official": True} for item in _items(6, 250)]
+    ask_module.synthesize(None, "问题", items, {})
+    assert len(calls) > 2 and all(system.count(ask_module.FILING_RULES) == 1 for system in calls)
