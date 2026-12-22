@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import ask as ask_module
+from researchlib import ask_gather
 from researchlib.llm import LLMError
 from researchlib.web.app import create_app
 
@@ -168,7 +169,8 @@ def test_running_answer_shows_partial_text_and_progress_then_clears_it_on_error(
     assert [(row['status'], row['answer']) for row in snapshots] == [('running', '渠道优势')] * 2
     # 进度并进 stats，不盖掉登记时记下的模型和档位（重新整合要用）。
     chosen = {'provider': settings.llm_provider, 'effort': ask_module.default_choice(settings).effort}
-    assert all(row['stats'] == {'llm': chosen, 'progress': {'stage': 'writing'}} for row in snapshots)
+    assert all(row['stats']['llm'] == chosen for row in snapshots)
+    assert all(row['stats']['progress'] == {'stage': 'writing'} for row in snapshots)
     assert saved['status'] == 'done' and saved['answer'] == '渠道优势来自订阅分发[1]。'
     assert 'progress' not in saved['stats'] and saved['stats']['write_s'] >= 0
     assert broken['status'] == 'error' and broken['answer'] == '' and 'progress' not in broken['stats']
@@ -176,7 +178,7 @@ def test_running_answer_shows_partial_text_and_progress_then_clears_it_on_error(
 
 
 def test_chosen_model_reaches_every_call_and_survives_retry(conn, settings, monkeypatch):
-    """输入框里选的模型和档位：扩词、写回答都用它；记进 stats.llm，出错后「重新整合」还是这一份，不悄悄换回默认。"""
+    """输入框里选的模型和档位：扩词、写回答都用它；记进 stats.llm，出错后「重写」还是这一份，不悄悄换回默认。"""
     identity = _article(conn, 'chosen')
     monkeypatch.setattr(ask_module, 'llm_configured', lambda _settings: True)
     used = []
@@ -206,7 +208,7 @@ def test_chosen_model_reaches_every_call_and_survives_retry(conn, settings, monk
     assert done['status'] == 'done' and done['llm'] == first['llm']
     assert done['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high'}
     assert len(used) >= 3 and set(used) == {('deepseek', 'high')}
-    assert 'deepseek-flash · 思考高 · ' in page
+    assert 'deepseek-flash · 想得深' in page
 
 
 def _distinct(article, section, sentences=50):
@@ -217,7 +219,7 @@ def _distinct(article, section, sentences=50):
 
 def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, settings, monkeypatch):
     """快答（depth=fast）：只取最相关的、一次读得完的段落，不分批读，思考档位照旧；回答页写着读了几段，
-    点「全读再答一遍」按同一个问题、同一个范围、同一档思考全读（分批）。"""
+    点「读完全部再写一篇」按同一个问题、同一个范围全读（分批）。"""
     for index in range(60):
         _article(conn, f'many-{index}', chunks=[_distinct(index, 0), _distinct(index, 1)])
     monkeypatch.setattr(ask_module, 'llm_configured', lambda _settings: True)
@@ -228,17 +230,23 @@ def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, setting
         purposes.append(kwargs['purpose'])
         return real_retrieve(*args, **kwargs)
 
+    # 接口来的问题直接找；网页上打的按 free 找。
     monkeypatch.setattr(ask_module, 'retrieve', capture)
+    monkeypatch.setattr(ask_gather, 'retrieve', capture)
     calls = []
 
     def fake_chat(chat_settings, messages, **_kwargs):
         if messages[0]['content'] == ask_module.EXPAND_PROMPT:
             return '{}', 'synthetic'
-        mapping = ask_module.MAP_PROMPT in messages[0]['content']
-        calls.append(('map' if mapping else 'write', chat_settings.llm_effort, len(messages[-1]['content'])))
-        if mapping:
-            first = messages[-1]['content'].split('资料：\n', 1)[1].split(']', 1)[0].lstrip('[')
-            return f'订阅渠道优势[{first}]。', 'synthetic'
+        system, text = messages[0]['content'], messages[-1]['content']
+        asked = {'请读：': 'reader', '稿子：': 'edit', '文章：': 'verify'}
+        step = 'read' if '该读的' in system else asked.get(text[:3], 'write')
+        calls.append((step, chat_settings.llm_effort, len(text)))
+        if step in ('reader', 'verify'):
+            return '{}', 'synthetic'
+        if step == 'read':
+            first = re.search(r'^\[(\d+)\]', text, re.M)[1]
+            return f'该读的\n[{first}] 渠道优势从哪里来', 'synthetic'
         return '订阅渠道优势来自分发效率[1]。', 'deepseek-flash'
 
     monkeypatch.setattr(ask_module, 'chat', fake_chat)
@@ -249,7 +257,7 @@ def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, setting
         saved = client.get(f"/api/v1/answers/{fast['id']}").json()
         page = client.get(f"/ask/{fast['id']}").text
         fast_calls, fast_purposes = list(calls), list(purposes)
-        form = page.split('<form class="deepen-form" action="/ask" method="post">', 1)[1].split('</form>', 1)[0]
+        form = page.split('<footer', 1)[1].split('<form action="/ask" method="post">', 1)[1].split('</form>', 1)[0]
         fields = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', form))
         posted = client.post('/ask', data={key: html.unescape(value) for key, value in fields.items()},
                              follow_redirects=False)
@@ -265,25 +273,25 @@ def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, setting
     assert 0 < len(saved['citations']) <= 40
     assert saved['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high', 'depth': 'fast'}
     assert fast['llm']['label'] == saved['llm']['label'] == 'DeepSeek · 高 · 快答'
-    assert f"这是快答，只读了 {len(saved['citations'])} 段资料。" in page
-    assert 'deepseek-flash · 思考高 · 快答 · ' in page
-    # 全读再答一遍：同一个问题和范围，另起一条；资料多得多，分批读。
+    assert f"这一篇只读了最相关的 {len(saved['citations'])} 段。" in page and '读完全部再写一篇' in form
+    # 读完全部再写：同一个问题和范围，另起一条；资料多得多，分批读；自己选过的档位照旧。
     assert posted.status_code == 303 and full_id != fast['id']
-    assert fields['q'] == '订阅渠道优势' and fields['depth'] == 'full' and fields['effort'] == 'high'
+    assert (fields['q'], fields['depth'], fields['llm'], fields['again']) == (
+        '订阅渠道优势', 'full', 'deepseek:high', '1',
+    )
     assert full['status'] == 'done' and full['question'] == '订阅渠道优势'
     assert full['scope']['source_ids'] == saved['scope']['source_ids'] == ['fangwei-mp']
     assert purposes[-1] == 'deep' and full['stats']['batches'] >= 2
     assert len(full['citations']) > len(saved['citations'])
     assert full['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high'}
     assert full['llm']['label'] == 'DeepSeek · 高'
-    assert {kind for kind, _effort, _size in calls[len(fast_calls):]} == {'map', 'write'}
-    meta = full_page.split('class="answer-meta">', 1)[1].split('</p>', 1)[0]
-    assert 'deepen-form' not in full_page and '快答' not in meta
+    assert {kind for kind, _effort, _size in calls[len(fast_calls):]} == {'read', 'write', 'reader', 'edit', 'verify'}
+    assert '读完全部再写一篇' not in full_page and f"用到的原文 {len(full['citations'])} 段" in full_page
     assert wrong.status_code == 400 and 'fast' in wrong.text
 
 
 def test_fast_answer_on_one_article_reads_it_whole_or_picks_by_the_question(conn, settings, monkeypatch):
-    """只问一篇的快答：短文整篇读（和全读一样，不给「全读再答一遍」）；一次读不完的长文按问题挑段落，附章节目录。"""
+    """只问一篇的快答：短文整篇读（和全读一样，不给「读完全部再写一篇」）；一次读不完的长文按问题挑段落，附章节目录。"""
     from researchlib import retrieval
 
     short = _article(conn, 'short', chunks=[_distinct(1, index, 10) for index in range(4)])
@@ -310,15 +318,17 @@ def test_fast_answer_on_one_article_reads_it_whole_or_picks_by_the_question(conn
     whole, picked = answers
     assert whole['status'] == picked['status'] == 'done' and len(writes) == 2
     assert len(whole['citations']) == 4 and whole['stats']['read_all'] is True
-    assert 'deepen-form' not in pages[0] and ' · 快答 · ' in pages[0]
+    assert '读完全部再写一篇' not in pages[0]
+    # 没选过档位的快答用低档，改成全读时换回全读的默认档。
+    assert 'name="llm" value="grok:"' in pages[1] and 'name="depth" value="full"' in pages[1]
     assert 0 < len(picked['citations']) < 40 and 'read_all' not in picked['stats']
     assert picked['stats']['batches'] == 1 and len(writes[1]) <= ask_module.SINGLE_CALL_CHARS + 2000
     assert '这篇的章节' in writes[1] and '这篇的章节' not in writes[0]
-    assert 'deepen-form' in pages[1]
+    assert '读完全部再写一篇' in pages[1] and f"只读了最相关的 {len(picked['citations'])} 段" in pages[1]
 
 
 def test_form_post_without_script_and_old_answers(conn, settings, model):
-    """没脚本时换了模型、档位还是上一家的：按这一家的默认档。以前的回答没记档位，接口给 null，页面不写「思考」。"""
+    """没脚本时换了模型、档位还是上一家的：按这一家的默认档。以前的回答没记档位，接口给 null，页面不写想得多深。"""
     identity = _article(conn, 'form')
     old = conn.execute(
         "INSERT INTO llm_answers (question, scope, answer, citations, model, status, terms, stats)"
@@ -334,8 +344,8 @@ def test_form_post_without_script_and_old_answers(conn, settings, model):
     row = conn.execute("SELECT stats FROM llm_answers WHERE question = '渠道优势'").fetchone()
     assert row['stats']['llm'] == {'provider': 'deepseek', 'effort': 'max'}
     assert before['llm'] is None
-    meta = page.split('class="answer-meta">', 1)[1].split('</p>', 1)[0]
-    assert meta.startswith('grok-4.7 · ') and '思考' not in meta
+    meta = page.split('<p class="meta">', 1)[1].split('</p>', 1)[0]
+    assert meta.endswith(' · grok-4.7') and '想得' not in meta
 
 
 @pytest.mark.parametrize('failed_map', ['exception', 'cross_batch', 'uncited'])
@@ -375,7 +385,7 @@ def test_sidebar_long_summary_uses_original_deep_budget_and_batch_failure_report
         page = client.get(f"/ask/{first['id']}").text
     assert saved['status'] == 'done' and len(saved['citations']) == 80
     assert saved['stats']['batches'] >= 2 and saved['stats']['failed_batches'] == [1]
-    assert saved['citations'][0]['read_failed'] and '第 1 批未读到' in page
+    assert saved['citations'][0]['read_failed'] and '有一部分原文这次没读到' in page
     assert len(prompts) == 1 and '[1] 《' not in prompts[0] and '订阅收入翻倍' not in prompts[0]
     assert any('未读到' in issue for flag in saved['checks'] for issue in flag['problems'])
     assert seen_tail
@@ -393,7 +403,7 @@ def test_long_article_specific_question_without_evidence_does_not_start_a_job(co
         result = client.post('/api/v1/ask', json={'question': 'unrelatedticker', 'article': identity}).json()
     count = conn.execute('SELECT count(*) AS n FROM llm_answers').fetchone()['n']
     assert (len(result['citations']), count, len(model)) == (0, 0, 0)
-    assert result['id'] is None and '没有召回到任何段落' in result['error']
+    assert result['id'] is None and '没有找到相关的原文' in result['error']
 
 
 def test_sidebar_long_input_and_supplied_history_have_original_single_turn_semantics(conn, settings, model):

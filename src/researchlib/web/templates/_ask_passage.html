@@ -1,0 +1,12 @@
+{# 一段原文：标题连到文章里那一段，open 时直接摆出来，不然点一下才展开。mark 为真时带「不相关」按钮（要放在交反馈的表单里）。 #}
+{% macro passage(item, terms, open=false, mark=false) %}
+<li id="c-{{ item.n }}" tabindex="-1">
+  {% if item.withheld %}<h3>{{ item.title }}</h3>{% else %}
+  <h3><a href="{{ item.url }}">{{ item.title }}</a></h3>
+  <small>{{ item.author }} · {{ item.date }}{% if item.heading %} · {{ item.heading | truncate(40, true, "……", 0) }}{% endif %}</small>
+  {% if open %}<p class="said">{{ item.text | highlight_full(terms) }}</p>
+  {% else %}<details><summary>看这一段</summary><p class="said">{{ item.text | highlight_full(terms) }}</p></details>{% endif %}
+  {% if mark %}<button class="mark{% if item.marked %} is-on{% endif %}" type="submit" name="mark" value="{{ item.key }}:{{ item.n }}" aria-pressed="{{ 'true' if item.marked else 'false' }}">{{ "已标不相关" if item.marked else "不相关" }}</button>{% endif %}
+  {% endif %}
+</li>
+{% endmacro %}

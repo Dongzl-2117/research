@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_ask_icons.html" import back %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">
+{% if result.status == "running" %}<noscript><meta http-equiv="refresh" content="8"></noscript>{% endif %}{% endblock %}
+{% block body %}
+<div class="askp">
+<div class="askp-top"><a href="/ask">{{ back() }}问库</a><div><a href="/ask/past">问过的</a><a class="go" href="/ask">再问一个</a></div></div>
+<article class="sheet" id="answer" data-id="{{ result.id }}" data-status="{{ result.status }}" data-title="{{ result.title | truncate(60, true, '……', 0) }}">
+{% include "_answer.html" %}
+</article>
+</div>
+<script src="{{ asset('ask.js') }}" defer></script>
+{% endblock %}

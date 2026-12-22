@@ -1,0 +1,427 @@
+// 问库几页和文章页提问的浏览器验收：页面由 tools/ask_pages_fixture.py 生成，只连本机，外网全部拦截，不调模型。
+//   ASK_PYTHON=python node tools/ask_pages_smoke.cjs            （要能 require playwright 或 playwright-core）
+//   ASK_EVIDENCE_DIR=/tmp/ask 留下页面和截图；ASK_CHROMIUM 指定浏览器；ASK_ONLY=文章页 只跑名字里有这几个字的
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { chromium } = (() => { try { return require('playwright'); } catch { return require('playwright-core'); } })();
+
+const root = path.resolve(__dirname, '..');
+const KINDS = ['explain', 'compare', 'change', 'debate', 'critique'];
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
+const DESKTOP = { viewport: { width: 1440, height: 900 } };
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+(async () => {
+  const directory = process.env.ASK_EVIDENCE_DIR || await fs.mkdtemp(path.join(os.tmpdir(), 'ask-pages-'));
+  await fs.mkdir(directory, { recursive: true });
+  const made = spawnSync(process.env.ASK_PYTHON || 'python', ['tools/ask_pages_fixture.py', directory], { cwd: root, encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+
+  // /ask/7/part 给第几步、文章页那一条回答写到哪里（note），由各项检查自己拨。
+  const state = { step: 0, down: false, parts: 0, posts: [], note: 'done', limited: false, fetched: [] };
+  const server = http.createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://localhost');
+    if (req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      if (pathname === '/api/v1/ask') {
+        state.posts.push({ pathname, ...JSON.parse(body) });
+        res.writeHead(state.limited ? 429 : 200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(state.limited ? { id: null, error: '今天问满了，3 小时后能再问。先看找到的原文。' } : { id: 30 + state.posts.length, status: 'running' }));
+        return;
+      }
+      state.posts.push({ pathname, ...Object.fromEntries(new URLSearchParams(body)) });
+      setTimeout(() => res.writeHead(204).end(), 300);
+      return;
+    }
+    let name = { '/ask': 'home.html', '/ask/7/passages': 'passages.html', '/articles/1': 'article.html' }[pathname] || pathname.slice(1);
+    if (/^\/ask\/\d+\/note$/.test(pathname)) {
+      state.fetched.push(Number(pathname.split('/')[2]));
+      if (state.down) { res.writeHead(503).end(); return; }
+      name = `note-${state.note}.html`;
+      res.setHeader('X-Answer-Status', state.note);
+    }
+    if (pathname === '/ask/7/part') {
+      state.parts += 1;
+      if (state.down) { res.writeHead(503).end(); return; }
+      name = `part-${state.step}.html`;
+      res.setHeader('X-Answer-Status', state.step === 3 ? 'done' : 'running');
+      res.setHeader('X-Answer-Stage', state.step === 0 ? 'reading' : 'writing');
+    }
+    const target = path.resolve(directory, decodeURIComponent(name));
+    if (!target.startsWith(directory + path.sep)) { res.writeHead(403).end(); return; }
+    try {
+      const data = await fs.readFile(target);
+      res.setHeader('content-type', `${TYPES[path.extname(target)] || 'application/octet-stream'}; charset=utf-8`);
+      res.end(data);
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({ executablePath: process.env.ASK_CHROMIUM || undefined });
+  const results = [];
+
+  async function check(name, options, file, run) {
+    if (!name.includes(process.env.ASK_ONLY || '')) return;
+    const context = await browser.newContext(options);
+    const page = await context.newPage();
+    const errors = [];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.route('**/*', (route) => (route.request().url().startsWith(origin + '/') ? route.continue() : route.abort()));
+    // 隔几秒取一次，验收时等不了那么久。
+    await page.addInitScript(() => {
+      const native = window.setTimeout.bind(window);
+      window.setTimeout = (run, delay, ...rest) => native(run, delay >= 2000 ? 150 : delay, ...rest);
+    });
+    Object.assign(state, { step: 0, down: false, parts: 0, posts: [], note: 'done', limited: false, fetched: [] });
+    try {
+      await page.goto(origin + file);
+      await run(page);
+      assert.deepEqual(errors, []);
+      results.push({ name, passed: true });
+    } catch (error) {
+      results.push({ name, passed: false, error: error.message });
+      await page.screenshot({ path: path.join(directory, `failed-${results.length}.png`) }).catch(() => {});
+    } finally { await context.close(); }
+  }
+  const opened = (page) => page.locator('.note:visible').count();
+  const settle = (page) => page.waitForTimeout(200);
+
+  try {
+    const pages = ['/ask', '/past.html', '/ask/7/passages', '/error.html', '/articles/1', '/article-pairs.html',
+      ...KINDS.map((kind) => `/${kind}.html`)];
+    for (const file of pages) {
+      await check(`各种宽度、深色都不横向溢出：${file}`, DESKTOP, file, async (page) => {
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme });
+          for (const width of [320, 390, 768, 1024, 1180, 1440, 1920]) {
+            await page.setViewportSize({ width, height: 900 });
+            const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+            assert(wide <= 1, `${colorScheme} ${width} 宽时多出 ${wide}px`);
+          }
+        }
+        await page.setViewportSize(DESKTOP.viewport);
+        await page.screenshot({ path: path.join(directory, `${file.replace(/\W+/g, '-').slice(1)}.png`), fullPage: true });
+      });
+    }
+
+    await check('时期图：几段左右排开，每一段里的字从上往下排，柱子都立在同一条线上', DESKTOP, '/change.html', async (page) => {
+      const turns = await page.locator('.turns li').evaluateAll((items) => items.map((item) => {
+        const box = (node) => node.getBoundingClientRect();
+        const lines = [item.querySelector(':scope > b'), ...item.querySelectorAll(':scope > span:not(.pe)')].map(box);
+        return {
+          left: box(item).left, base: box(item.querySelector(':scope > b')).top,
+          stacked: lines.every((line, k) => !k || (line.top >= lines[k - 1].bottom - 1 && Math.abs(line.left - lines[0].left) < 1)),
+          bars: [...item.querySelectorAll('.pe')].map((bar) => box(bar).bottom),
+        };
+      }));
+      assert.equal(turns.length, 2);
+      assert(turns[1].left > turns[0].left + 100);
+      for (const turn of turns) {
+        assert(turn.stacked, '一段里的几行排到一行里去了');
+        assert(Math.abs(turn.base - turns[0].base) < 1);
+        assert(turn.bars.length && turn.bars.every((bottom) => Math.abs(bottom - turn.base) < 4));
+      }
+    });
+
+    for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE]]) {
+      await check(`图：条的长短照数画，写的数不叠、不出界，原来的表收在下面（${where}）`, options, '/explain.html', async (page) => {
+        const [bars, words, column] = await page.evaluate(() => {
+          const boxes = (what) => [...document.querySelectorAll(what)].map((node) => node.getBoundingClientRect().toJSON());
+          return [boxes('.sp:first-child u'), boxes('.plot span, .plot em').filter((box) => box.width), boxes('.fig')[0]];
+        });
+        assert.deepEqual(bars.map((box) => Math.round(box.width / bars[2].width)), [88, 9, 1, 2]);
+        assert(words.length >= 8, `只写了 ${words.length} 处`);
+        words.forEach((one, at) => {
+          assert(one.left >= column.left - 1 && one.right <= column.right + 1, '数写到栏外去了');
+          for (const two of words.slice(at + 1)) {
+            assert(one.right <= two.left || two.right <= one.left || one.bottom <= two.top || two.bottom <= one.top, '两个数叠在一起');
+          }
+        });
+        assert.equal(await page.locator('.fig table:visible').count(), 0);
+        await page.locator('.fig summary').first().click();
+        assert.equal(await page.locator('.fig table:visible').count(), 1);
+      });
+    }
+    await check('一圈：宽屏一排五环，手机上从上往下排', DESKTOP, '/explain.html', async (page) => {
+      const spots = () => page.locator('.track li').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
+      const wide = await spots();
+      assert.equal(wide.length, 5);
+      assert(wide.every((box, at) => !at || (box.left > wide[at - 1].right && Math.abs(box.top - wide[0].top) < 1)));
+      await page.setViewportSize(PHONE.viewport);
+      const slim = await spots();
+      assert(slim.every((box, at) => !at || (box.top >= slim[at - 1].bottom - 1 && Math.abs(box.left - slim[0].left) < 1)));
+    });
+
+    await check('出处：悬停看，点开留着，一次一处，Esc 和点别处收起', DESKTOP, '/explain.html', async (page) => {
+      const beside = await opened(page);
+      const folded = page.locator('.q.f').first();
+      await folded.hover(); await settle(page);
+      assert.equal(await opened(page), beside + 1);
+      await page.mouse.move(700, 5); await settle(page);
+      assert.equal(await opened(page), beside);
+      await folded.click(); await page.mouse.move(700, 5); await settle(page);
+      assert.equal(await opened(page), beside + 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.t:checked').count(), 0);
+      await folded.click(); await page.locator('.q.f').nth(2).click();
+      assert.equal(await page.locator('.t:checked').count(), 1);
+      await page.locator('h1').click();
+      assert.equal(await page.locator('.t:checked').count(), 0);
+    });
+    await check('出处：键盘走得到，空格打开，从里面按 Esc 回到那一处', DESKTOP, '/explain.html', async (page) => {
+      const box = page.locator('.t').first();
+      await box.focus(); await page.keyboard.press('Space');
+      assert(await box.isChecked());
+      const id = await box.getAttribute('id');
+      await page.locator(`#${id} + .note a, #${id} ~ .note a`).first().focus();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => document.activeElement.id), id);
+      assert.equal(await box.isChecked(), false);
+    });
+    await check('出处：手机上点一下在原处展开，再点收起', PHONE, '/explain.html', async (page) => {
+      assert.equal(await opened(page), 0);
+      await page.locator('.q').first().tap(); await page.locator('.q').nth(1).tap(); await settle(page);
+      assert.equal(await opened(page), 2);
+      await page.locator('.q').first().tap(); await settle(page);
+      assert.equal(await opened(page), 1);
+    });
+    await check('以前的链接 /ask/7#c-2 到用到的原文那一段', DESKTOP, '/explain.html#c-2', async (page) => {
+      await page.waitForURL(`${origin}/ask/7/passages#c-2`);
+      assert(await page.locator('#c-2').isVisible());
+    });
+
+    await check('写的过程：一节一节出来，读的地方和开着的出处不动，断线接着等，写好就停', DESKTOP, '/running.html', async (page) => {
+      assert.equal(await page.locator('.steps li').count(), 3);
+      state.step = 1;
+      await page.waitForFunction(() => document.querySelectorAll('.writing section').length === 3);
+      const second = page.locator('.writing section[id]').nth(1);
+      await second.evaluate((node) => window.scrollTo({ top: node.getBoundingClientRect().top + window.scrollY - 60, behavior: 'instant' }));
+      await second.locator('.q.f').first().click();
+      const top = await second.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+      state.down = true; await page.waitForTimeout(500); state.down = false;
+      state.step = 2;
+      await page.waitForFunction(() => document.querySelectorAll('.writing section').length === 7);
+      state.step = 3;
+      await page.waitForFunction(() => document.getElementById('answer').dataset.status === 'done');
+      assert(Math.abs(await page.locator('#answer section[id]').nth(1).evaluate((node) => node.getBoundingClientRect().top) - top) <= 2);
+      assert.equal(await page.locator('.t:checked').count(), 1);
+      assert((await page.title()).startsWith('写好了：'));
+      assert.equal(await page.locator('.steps').count(), 0);
+      const seen = state.parts;
+      await page.waitForTimeout(600);
+      assert.equal(state.parts, seen);
+    });
+
+    await check('首页：回车就交，Shift 加回车换行，空着不交，连点两下只交一次', DESKTOP, '/ask', async (page) => {
+      const area = page.locator('#ask-q');
+      await area.press('Enter'); await settle(page);
+      assert.equal(state.posts.length, 0);
+      await area.fill('第一行'); await area.press('Shift+Enter');
+      assert.equal(state.posts.length, 0);
+      await area.fill('合成问题'); await area.press('Enter'); await page.waitForTimeout(500);
+      assert.deepEqual(state.posts.map((post) => [post.pathname, post.q, post.depth]), [['/ask', '合成问题', 'full']]);
+      await page.goto(origin + '/ask'); state.posts = [];
+      await page.locator('#f-explain button').dblclick(); await page.waitForTimeout(500);
+      assert.deepEqual(state.posts.map((post) => [post.form, post.slot_company]), [['explain', '开市客']]);
+    });
+    await check('首页：填空点进去清空、离开放回，改了按改的交，选过的读法记住', DESKTOP, '/ask', async (page) => {
+      const blank = page.locator('#f-explain input[name="slot_company"]');
+      await blank.click();
+      assert.equal(await blank.inputValue(), '');
+      await page.locator('h1').click();
+      assert.equal(await blank.inputValue(), '开市客');
+      await blank.click(); await blank.pressSequentially('另一家'); await blank.press('Enter'); await page.waitForTimeout(500);
+      assert.equal(state.posts[0].slot_company, '另一家');
+      await page.locator('select[name="depth"]').selectOption('fast');
+      await page.goto(origin + '/ask');
+      assert.equal(await page.locator('select[name="depth"]').inputValue(), 'fast');
+    });
+    // —— 文章页 ——
+    // 在正文里选中从 from 到 to 的字（可以跨标签），像鼠标放开、手指抬起那样告诉页面。
+    const select = (page, from, to) => page.evaluate(([start, end]) => {
+      const walker = document.createTreeWalker(document.querySelector('.reader'), NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let begun = false;
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const at = begun ? -1 : node.data.indexOf(start);
+        if (at >= 0) { range.setStart(node, at); begun = true; }
+        const last = begun ? node.data.indexOf(end) : -1;
+        if (last >= 0) { range.setEnd(node, last + end.length); break; }
+      }
+      window.scrollTo({ top: window.scrollY + range.getBoundingClientRect().top - window.innerHeight * 0.4, behavior: 'instant' });
+      const selection = window.getSelection();
+      selection.removeAllRanges(); selection.addRange(range);
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    }, [from, to]);
+    const shown = (page) => page.locator('.tools button:visible').allTextContents();
+    const top = (locator) => locator.evaluate((node) => Math.round(node.getBoundingClientRect().top + window.scrollY));
+
+    await check('文章页：选中一句出三个按钮，回答写在那一句右边，写着的时候接着取', DESKTOP, '/articles/1', async (page) => {
+      state.note = 'running';
+      await select(page, '第18段。', '第18段。会员费占了利润的大头，');
+      await page.locator('.tools').waitFor();
+      assert.deepEqual(await shown(page), ['解释这句', '以前也这么说吗', '谁不同意']);
+      await page.locator('.tools button').first().click();
+      const note = page.locator('.ans', { hasText: '这句说的是什么' }).last();
+      await note.locator('[role="status"]', { hasText: '正在写' }).waitFor();
+      assert.deepEqual([state.posts[0].form, state.posts[0].slots, state.posts[0].article],
+        ['line', { line: '第18段。会员费占了利润的大头，' }, 1]);
+      assert(/^[\w-]{8,64}$/.test(state.posts[0].request_id));
+      assert.equal(await page.locator('.tools').isVisible(), false);
+      state.down = true; await page.waitForTimeout(400); state.down = false;
+      state.note = 'done';
+      await note.locator('.src').waitFor();
+      const line = page.locator('.prose > p', { hasText: '第18段。' });
+      const [spot, wanted] = [await top(note), await top(line)];
+      assert(Math.abs(spot - wanted) < 12, `没有和那一句对齐：${spot}，那一句在 ${wanted}`);
+      const [left, right] = [await note.boundingBox(), await line.boundingBox()];
+      assert(left.x > right.x + right.width, '没有放在正文右边');
+      // 页面上以前问过的几条这时也在取，只数刚问的这一条。
+      const mine = Number((await note.getAttribute('id')).slice('a-'.length));
+      const times = () => state.fetched.filter((id) => id === mine).length;
+      const asked = times();
+      assert(asked > 1, `写着的时候没有接着取：${state.fetched}`);
+      await page.waitForTimeout(500);
+      assert.equal(times(), asked, '写好了还在取');
+      // 接着换个问法问同一句：排在下面，不压着上一条。
+      await note.locator('.more button', { hasText: '谁不同意' }).click();
+      const second = page.locator('.ans', { hasText: '别人怎么看' }).last();
+      await second.locator('.src').waitFor();
+      assert.equal(state.posts[1].form, 'against');
+      const first = await note.boundingBox();
+      assert((await second.boundingBox()).y >= first.y + first.height);
+      assert.equal(await page.locator('.ans .more').count(), 2, '每一句只在最后一条下面留「接着问」');
+    });
+    await check('文章页：选中的字跨着加粗也对得上，问过的摆回原处，对不上的留着链接', DESKTOP, '/articles/1', async (page) => {
+      const paragraph = page.locator('.prose > p', { hasText: '前面半句。' });
+      const old = page.locator('#a-21');
+      await old.locator('.src').waitFor();
+      // 同一句问过两次：先问的在上面，两条不叠在一起，「接着问」只在最后一条。
+      const first = page.locator('#a-20');
+      await first.locator('.src').waitFor();
+      assert(Math.abs(await top(first) - await top(paragraph)) < 40);
+      const [above, below] = [await first.boundingBox(), await old.boundingBox()];
+      assert(below.y >= above.y + above.height, `${below.y} 压着 ${above.y + above.height}`);
+      assert.equal(await first.locator('.more').count(), 0);
+      assert.deepEqual(await old.locator('.more button').allTextContents(), ['以前也这么说吗']);
+      assert(await page.locator('#a-22').isVisible());
+      assert.deepEqual(await page.locator('.asked a').allTextContents(), ['这句说的是什么：后来改掉了的一句话。', '以前问的']);
+      // 同一句同一个问法不再问一遍。
+      await select(page, '每卖出一单', '所以要靠会员费补回来，');
+      await page.locator('.tools button', { hasText: '谁不同意' }).click(); await settle(page);
+      assert.equal(state.posts.length, 0);
+      const gaps = await page.evaluate(() => [...document.querySelectorAll('.prose > p')].slice(1).map((node) => getComputedStyle(node).marginTop));
+      assert.equal(new Set(gaps).size, 1, `插进去以后段距变了：${gaps}`);
+    });
+    await check('文章页：选得太短按一个词问，太长说明原因', DESKTOP, '/articles/1', async (page) => {
+      await select(page, '会员费占了', '会员费占了');
+      assert.deepEqual(await shown(page), ['这是什么意思']);
+      await page.locator('.tools button:visible').click();
+      await page.locator('.ans', { hasText: '「会员费占了」在这里是什么意思？' }).locator('.src').waitFor();
+      assert.equal(state.posts[0].slots.beside.startsWith('第1段。'), true);
+      await select(page, '第5段。', '第20段。会员费');
+      assert.deepEqual(await shown(page), []);
+      assert(await page.locator('.tools', { hasText: '一次最多 400 字' }).isVisible());
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.tools').isVisible(), false);
+    });
+    await check('文章页：底下的框读到哪问到哪，往下读收起，往回滚出来，问满了写原因', DESKTOP, '/articles/1', async (page) => {
+      const dock = page.locator('.dock');
+      await page.mouse.move(600, 400);
+      await page.mouse.wheel(0, 900); await page.waitForTimeout(350);
+      assert(await dock.evaluate((node) => node.classList.contains('away')));
+      await page.mouse.wheel(0, -120); await page.waitForTimeout(350);
+      assert.equal(await dock.evaluate((node) => node.classList.contains('away')), false);
+      state.limited = true;
+      await page.locator('#dock-q').fill('会员费会不会涨');
+      await page.locator('#dock-q').press('Enter');
+      const note = page.locator('.ans', { hasText: '会员费会不会涨' });
+      await note.locator('.wait', { hasText: '今天问满了，3 小时后能再问。' }).waitFor();
+      assert.equal((await note.innerText()).includes('先看找到的原文'), false);
+      assert.equal(state.posts[0].form, 'here');
+      assert(/^第\d+段。/.test(state.posts[0].slots.beside));
+      assert.equal(await page.locator('#dock-q').inputValue(), '');
+      state.limited = false;
+      await page.locator('.rows a[data-ask]').click();
+      await page.locator('.askthis .ans .src').waitFor();
+      assert.deepEqual(state.posts[1].slots, { question: '这篇讲的是什么道理？' });
+    });
+    await check('文章页：没写成的可以重写，不离开这一页', DESKTOP, '/articles/1', async (page) => {
+      state.note = 'error';
+      await select(page, '第12段。', '第12段。会员费占了利润的大头，');
+      await page.locator('.tools button').first().click();
+      const note = page.locator('.ans', { hasText: '这句说的是什么' }).last();
+      await note.locator('button', { hasText: '重写' }).waitFor();
+      state.note = 'done';
+      await note.locator('button', { hasText: '重写' }).click();
+      await note.locator('.src').waitFor();
+      assert.equal(state.posts[1].pathname, '/ask/31/retry');
+      assert(page.url().endsWith('/articles/1'));
+    });
+    await check('文章页：手机上按钮出在底下的框里，回答跟在那一段后面，以前问过的先收着', PHONE, '/articles/1', async (page) => {
+      const old = page.locator('#a-21');
+      assert.equal(await old.evaluate((node) => node.open), false);
+      const paragraph = page.locator('.prose > p', { hasText: '前面半句。' });
+      assert.deepEqual(await paragraph.evaluate((node) => [node.nextElementSibling.id, node.nextElementSibling.nextElementSibling.id]),
+        ['a-20', 'a-21']);
+      await old.locator('summary').tap(); await old.locator('.src').waitFor();
+      await select(page, '第12段。', '第12段。会员费占了利润的大头，');
+      await page.locator('.dock.picking .tools').waitFor();
+      assert.equal(await page.locator('#dock-q').isVisible(), false);
+      for (const box of await page.locator('.tools button:visible').all()) assert((await box.boundingBox()).height >= 44);
+      await page.locator('.tools button').first().tap();
+      const note = page.locator('.ans', { hasText: '这句说的是什么' }).last();
+      await note.locator('.src').waitFor();
+      assert(await page.locator('.prose > p', { hasText: '第12段。' }).evaluate((node) => node.nextElementSibling.matches('.ans')));
+      assert(await page.locator('#dock-q').isVisible());
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      await page.screenshot({ path: path.join(directory, 'article-phone.png') });
+    });
+    await check('文章页：中英对照里也能问，宽窄来回变位置跟着变', DESKTOP, '/article-pairs.html', async (page) => {
+      await select(page, '第3段。', '第3段。会员费占了利润的大头，');
+      await page.locator('.tools button').first().click();
+      const note = page.locator('.ans', { hasText: '这句说的是什么' }).last();
+      await note.locator('.src').waitFor();
+      const pair = page.locator('#p-3');
+      assert(await pair.evaluate((node) => node.nextElementSibling.matches('.ans')));
+      assert((await note.boundingBox()).x > (await pair.boundingBox()).x + 600);
+      await page.setViewportSize({ width: 900, height: 900 }); await settle(page);
+      assert(Math.abs((await note.boundingBox()).x - (await pair.boundingBox()).x) < 2);
+      await page.setViewportSize(DESKTOP.viewport); await settle(page);
+      assert((await note.boundingBox()).x > (await pair.boundingBox()).x + 600);
+    });
+    await check('文章页：从「问过的」点过来，直接到那一条', PHONE, '/articles/1#a-22', async (page) => {
+      const note = page.locator('#a-22');
+      await note.locator('.src').waitFor();
+      const box = await note.boundingBox();
+      assert(box.y >= 0 && box.y < PHONE.viewport.height, `停在 ${box.y}`);
+    });
+
+    await check('没有脚本：提问、填空、出处照样能用', { ...DESKTOP, javaScriptEnabled: false }, '/ask', async (page) => {
+      await page.locator('#ask-q').fill('合成问题'); await page.locator('.box .send').click(); await page.waitForTimeout(500);
+      assert.equal(state.posts[0].q, '合成问题');
+      await page.goto(origin + '/explain.html');
+      const beside = await opened(page);
+      await page.locator('.q.f').first().click(); await page.mouse.move(700, 5); await settle(page);
+      assert.equal(await opened(page), beside + 1);
+      await page.goto(origin + '/running.html');
+      assert.equal(await page.locator('meta[http-equiv="refresh"]').count(), 1);
+      await page.goto(origin + '/articles/1'); state.posts = [];
+      assert.equal(await page.locator('.asked a').count(), 5);
+      assert.equal(await page.locator('.tools').isVisible(), false);
+      await page.locator('#dock-q').fill('合成问题'); await page.locator('.dock .send').click(); await page.waitForTimeout(500);
+      assert.deepEqual([state.posts[0].pathname, state.posts[0].q, state.posts[0].article], ['/ask', '合成问题', '1']);
+    });
+  } finally { await browser.close(); server.close(); }
+  await fs.writeFile(path.join(directory, 'browser-results.json'), JSON.stringify(results, null, 2));
+  for (const item of results) console.log(item.passed ? '通过' : '没过', item.name, item.error || '');
+  console.log(directory);
+  assert(results.every((item) => item.passed), '有没过的');
+})().catch((error) => { console.error(error.message); process.exitCode = 1; });

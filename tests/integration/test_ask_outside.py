@@ -108,9 +108,11 @@ def test_stream_freezes_actual_numbered_citations_before_first_answer_text(conn,
     monkeypatch.setattr(ask_module, "synthesize", write)
     with TestClient(create_app(settings)) as client:
         answer_id = client.post("/api/v1/ask", json={"question": QUESTION}).json()["id"]
-        page = client.get(f"/ask/{answer_id}").text
-        assert "模型实际读到的上文" in page and "模型实际读到的下文" in page
-        assert client.get(f"/api/v1/answers/{answer_id}").json()["status"] == "done"
+        data = client.get(f"/api/v1/answers/{answer_id}").json()
+        kept = conn.execute("SELECT citations FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()["citations"][0]
+        assert (kept["before"], kept["after"]) == ("模型实际读到的上文", "模型实际读到的下文")
+        assert data["status"] == "done" and data["citations"][0]["article_id"] == kept["article_id"]
+        assert 'id="c-1"' in client.get(f"/ask/{answer_id}/passages").text
 
 
 def test_mcp_ask_returns_an_id_and_get_answer_reads_the_result(conn, settings, monkeypatch):
@@ -233,12 +235,12 @@ def test_trials_do_not_use_up_the_questions_readers_can_ask(conn, settings, monk
 
 def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypatch):
     _sample(conn, settings)
-    monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: ("重新整合好了 [1]。", "synthetic-model"))
+    monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: ("重写好了 [1]。", "synthetic-model"))
     monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
     monkeypatch.setattr(ask_module, "RUNNING_LIMIT", 2)
     failed = conn.execute(
         "INSERT INTO llm_answers (question, scope, answer, citations, model, status, error)"
-        " VALUES (%s, %s, '', '[]', '', 'error', '服务重启，整合中断了。可以重新整合。') RETURNING id",
+        " VALUES (%s, %s, '', '[]', '', 'error', '服务重启，写到一半断了。可以重写。') RETURNING id",
         (QUESTION, Jsonb({"source_ids": ["fangwei-mp", "fangwei-zsxq", "chengfengpolang"]})),
     ).fetchone()["id"]
     conn.commit()
@@ -246,15 +248,15 @@ def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypat
     with TestClient(create_app(settings)) as client:
         _asked(conn, 2, status="running", hours_ago=0)
         page = client.post("/ask", data={"q": QUESTION})
-        assert "已经有 2 个问题在整合，等几分钟再问。先给出召回的原文段落。" in page.text
+        assert "已经有 2 个问题在写，等几分钟再问。先看找到的原文。" in page.text
         assert client.post(f"/ask/{failed}/retry", follow_redirects=False).status_code == 303
         held = conn.execute("SELECT status, error FROM llm_answers WHERE id = %s", (failed,)).fetchone()
-        assert held["status"] == "error" and "到时候再点「重新整合」" in held["error"]
-        assert "到时候再点「重新整合」" in client.get(f"/ask/{failed}").text
+        assert held["status"] == "error" and "到时候再点「重写」" in held["error"]
+        assert "到时候再点「重写」" in client.get(f"/ask/{failed}").text
         conn.execute("UPDATE llm_answers SET status = 'done' WHERE status = 'running'")
         conn.commit()
         client.post(f"/ask/{failed}/retry")
-        assert "重新整合好了" in client.get(f"/ask/{failed}").text
+        assert "重写好了" in client.get(f"/ask/{failed}").text
 
 
 def test_llms_txt_says_no_login_and_how_to_wait(conn, settings):
@@ -267,7 +269,7 @@ def test_llms_txt_says_no_login_and_how_to_wait(conn, settings):
 
 
 def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, settings):
-    """设了站长邮箱（site_gate）：llms.txt 写怎么带请求头，问库框不再说「公开」「其他访客」；邮箱本身不写出来。"""
+    """设了站长邮箱（site_gate）：llms.txt 写怎么带请求头，问库页不再说来访的人看得到；邮箱本身不写出来。"""
     from dataclasses import replace
 
     _sample(conn, settings)
@@ -277,11 +279,14 @@ def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, set
         ask = client.get("/ask").text
         first = client.get("/api/v1/articles", params={"limit": 1}).json()["items"][0]
         article = client.get(f"/articles/{first['id']}").text
+        with TestClient(create_app(settings)) as visitor:
+            for path in ("/ask", f"/articles/{first['id']}"):
+                assert "来访的人都看得到" in visitor.get(path).text, path
     assert "不用登录" not in text and "X-Site-Owner" in text and "401" in text and owner not in text
     assert "除问答外都只读" in text
-    for page, marker in ((ask, 'id="ask-visibility"'), (article, 'id="article-ask-visibility"')):
-        assert marker in page and "会留在「最近问过」" in page
-        assert "公开问库" not in page and "其他访客" not in page and owner not in page
+    assert '<form class="dock' in article
+    for page in (ask, article):
+        assert "公开问库" not in page and "其他访客" not in page and "来访的人" not in page and owner not in page
 
 
 def test_history_keeps_actual_sources_in_the_form_and_json_submission(conn, settings):
@@ -298,9 +303,8 @@ def test_history_keeps_actual_sources_in_the_form_and_json_submission(conn, sett
     ).fetchone()
     conn.commit()
     with TestClient(create_app(settings)) as client:
-        html = client.get(f"/ask/{row['id']}").text
-        assert f"这次提问的范围：{source.name}、retired-test-source（现已停用）" in html
-        assert f'<option value="{source.author}" selected' in html
+        html = client.get(f"/ask/{row['id']}?again=1").text
+        assert f'<p class="scope">只看{source.name}</p>' in html
         snapshot = unescape(re.search(r'name="saved_sources" value="([^"]+)"', html)[1])
         assert json.loads(snapshot) == saved_ids
         response = client.post("/api/v1/ask", json={"question": "虚构资料标记", "saved_sources": snapshot})

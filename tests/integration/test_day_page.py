@@ -45,7 +45,7 @@ def test_day_page_shows_the_answer_asked_from_its_button(conn, settings, monkeyp
 
         form = client.get("/ask", params={"preset": "day", "from": DAY, "to": DAY}).text
         assert PRESETS["day"] in form
-        assert f'name="from" value="{DAY}"' in form
+        assert f'<option value="{DAY}..{DAY}" selected>{DAY}</option>' in form
         posted = client.post("/ask", data={"q": PRESETS["day"], "from": DAY, "to": DAY}, follow_redirects=False)
         assert posted.status_code == 303
 
@@ -59,7 +59,9 @@ def test_day_page_shows_the_answer_asked_from_its_button(conn, settings, monkeyp
         assert f"preset=day&amp;from={DAY}&amp;to={DAY}&amp;author=" in only
 
         history = client.get("/ask").text
-        assert f'<span class="quiet num">{DAY}</span>' in history
+        assert f"<b>{DAY} 这一天的主要判断</b>" in history
+        # 题目里已经有日期，不再写「只看 某天」；引用标记不留在开头那句里。
+        assert "只看 2" not in history and "<span>方伟看好腾讯的广告。</span>" in history
 
 
 def test_day_answer_matches_the_report_kind_and_scope_before_limiting(conn):
@@ -114,13 +116,14 @@ def test_daily_report_keeps_partial_coverage_and_unknown_citation_visible(conn, 
     with TestClient(create_app(settings)) as client:
         day = client.get(f"/days/{DAY}", params={"source": "fangwei-mp"}).text
         detail = client.get(f"/ask/{answer_id}").text
-        for page in (day, detail):
-            assert "第 2 批未读到" in page
-            assert "需要回原文核对" in page
-            assert 'href="#c-1"' in page and 'id="c-1"' in page
-            assert "[99]" in page and 'href="#c-99"' not in page
+        assert "第 2 批未读到" in day and "需要回原文核对" in day
+        assert 'href="#c-1"' in day and 'id="c-1"' in day
+        assert "[99]" in day and 'href="#c-99"' not in day
         assert f'href="/ask/{answer_id}#answer-checks"' in day
-        assert 'id="answer-checks"' in detail
+        # 回答页：编的编号不留在正文里，那一句列在「和原文没对上」；没读到的那批给「重写」。
+        assert 'id="answer-checks"' in detail and "有 1 句和原文没对上" in detail
+        assert "另一业务增长了 89%。" in detail and "引用了不存在的出处" in detail and "[99]" not in detail
+        assert "有一部分原文这次没读到" in detail and f'href="/articles/{article_id}"' in detail
 
         conn.execute(
             "UPDATE llm_answers SET answer = %s, stats = '{}' WHERE id = %s", ("广告收入增长了 12%[1]。", answer_id)

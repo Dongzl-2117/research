@@ -1,163 +1,60 @@
 {% extends "base.html" %}
-{% from "_ask_model.html" import model_menu %}
-{% block styles %}
-<link rel="stylesheet" href="{{ asset('ask-chat.css') }}">
-<noscript><link rel="stylesheet" href="{{ asset('ask-chat-noscript.css') }}"></noscript>
-{% if result and result.status == "running" and result.id %}<noscript><meta http-equiv="refresh" content="8"></noscript>{% endif %}{% endblock %}
-{% macro passage(item, result) %}
-{% if item.withheld %}
-<li id="c-{{ item.n }}" tabindex="-1" class="withheld{% if item.cited %} cited{% endif %}">
-  <p class="item-meta"><span class="source-number">{{ item.n }}</span> <span class="quiet">{{ item.title }}</span></p>
-</li>
-{% else %}
-{% set digest = item | citation_hash %}
-{% set flagged = (item.article_id ~ ":" ~ item.ord ~ ":" ~ digest) in (result.irrelevant or []) %}
-<li id="c-{{ item.n }}" tabindex="-1" class="{% if item.cited %}cited{% endif %}{% if flagged %} flagged{% endif %}">
-  <p class="item-meta"><span class="source-number">{{ item.n }}</span> <a href="{{ item.url }}">{{ item.title }}</a></p>
-  <p class="source-byline">{{ item.author }} · {{ item.date }}{% if item.heading %} · {{ item.heading | truncate(40, true, "…", 0) }}{% endif %}</p>
-  <div class="passage-foot">
-    <details class="passage-full"><summary>查看原文</summary>
-      {% if item.before %}<p><strong>上文</strong> {{ item.before | highlight_full(result.terms) }}</p>{% endif %}
-      <p>{% if item.before or item.after %}<strong>命中段</strong> {% endif %}{{ item.text | highlight_full(result.terms) }}</p>
-      {% if item.after %}<p><strong>下文</strong> {{ item.after | highlight_full(result.terms) }}</p>{% endif %}
-    </details>
-    {% if result.id %}
-    <form class="mark-form" action="/ask/{{ result.id }}/feedback" method="post">
-      <input type="hidden" name="passage_hash" value="{{ digest }}">
-      <input type="hidden" name="label" value="irrelevant"><input type="hidden" name="article" value="{{ item.article_id }}"><input type="hidden" name="chunk" value="{{ item.ord }}"><input type="hidden" name="n" value="{{ item.n }}">
-      <button type="submit" class="mark{% if flagged %} is-on{% endif %}" aria-pressed="{{ 'true' if flagged else 'false' }}">{% if flagged %}已标不相关{% else %}不相关{% endif %}</button>
-    </form>
-    {% endif %}
-  </div>
-</li>
-{% endif %}
+{% from "_ask_icons.html" import sketch, up, go %}
+{% from "_ask_passage.html" import passage %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endblock %}
+{# 填空里的一家公司：可以从表里挑，也可以直接写表里没有的。 #}
+{% macro blank(form, slot, label, options) %}{% set text = forms[form][slot] %}<input type="text" name="slot_{{ slot }}" value="{{ text }}" list="{{ options }}" maxlength="{{ 60 if slot == 'topic' else 40 }}" size="{{ [(text | length) * 2, 4] | max }}" aria-label="{{ label }}" autocomplete="off" required>{% endmacro %}
+{% macro sentence(form, about) %}
+<li id="f-{{ form }}"><form action="/ask" method="post">
+  <input type="hidden" name="form" value="{{ form }}"><input type="hidden" name="nonce" value="{{ nonce }}">
+  {{ sketch(form) }}
+  <div>{{ caller() }}<small>{{ about }}</small>{% if problem and problem_at == form %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}</div>
+  <button class="do" type="submit" aria-label="写这一篇">{{ go() }}</button>
+</form></li>
 {% endmacro %}
 {% block body %}
-{% set subject = "" %}
-{% if article or filters.article %}
-  {% set subject = "只用这篇：" ~ (article.title if article else "原文章已不可用") %}
-{% elif tree or filters.tree %}
-  {% set subject = "只用这个目录：" ~ (tree.title if tree else "原目录已不可用") %}
-{% elif company or filters.company %}
-  {% set subject = "提到 " ~ (company.name_zh if company else "原公司") ~ " 的文章" %}
-{% endif %}
-{% set base_scope = [subject, scope_source_label] | select | join("，") or "整个资料库" %}
-{% set interval = ((filters.from or "最早") ~ " 至 " ~ (filters.to or "最近")) if (filters.from or filters.to) else "" %}
-{% set initial_scope = [base_scope, filters.author, interval] | select | join(" · ") %}
-<section id="ask-chat" class="ask-workspace" aria-label="问库">
-  <header class="ask-head">
-    <div class="ask-heading"><h1>问库</h1><span>每次独立提问</span></div>
-    <div class="ask-head-actions">
-      {% if history %}
-      <details class="ask-history" data-popover>
-        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v4.3l2.8 1.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>最近问过</span></summary>
-        <nav aria-label="最近问过"><ul>
-          {% for row in history %}{% set since, until = row.scope.date_from, row.scope.date_to %}
-          <li><a href="/ask/{{ row.id }}"{% if result and row.id == result.id %} aria-current="page"{% endif %}>{{ row.question }}
-            <span>{% if row.scope.article_id %}只用一篇 · {% elif row.scope.tree_id %}只用一个目录 · {% endif %}{% if since and since == until %}<span class="quiet num">{{ since }}</span> · {% elif since or until %}<span class="quiet num">{{ since or "最早" }} 至 {{ until or "最近" }}</span> · {% endif %}{% if row.status == "running" %}整合中{% elif row.status == "error" %}没整合完{% else %}查看回答{% endif %}</span>
-          </a></li>{% endfor %}
-        </ul></nav>
-      </details>
+<div class="askp"><div class="sheet home">
+<h1>想弄懂什么？</h1>
+<div class="home-grid">
+<div>
+  {% if not llm_ready %}<p class="alert">这会儿问不了 AI，只能列出找到的原文。</p>{% endif %}
+  {% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+  {% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="/ask{% if question %}?q={{ question | urlencode }}{% endif %}">换成全库</a></p>{% endif %}
+  <form class="box" action="/ask" method="post">
+    <input type="hidden" name="nonce" value="{{ nonce }}">
+    {% for name in ("source", "saved_sources", "company", "article", "tree") %}{% if filters[name] %}<input type="hidden" name="{{ name }}" value="{{ filters[name] }}">{% endif %}{% endfor %}
+    <label class="sr" for="ask-q">写下你的问题</label>
+    <textarea id="ask-q" name="q" maxlength="500" enterkeyhint="send" placeholder="直接写，比如：拼多多为什么不自己囤货？"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %} required>{{ question }}</textarea>
+    <div class="opts">
+      {% if not one_article %}
+      <select class="sel" name="author" aria-label="看谁写的"><option value="">全库</option>{% for name in authors %}<option value="{{ name }}"{% if filters.author == name %} selected{% endif %}>只看{% if name is english %} {% endif %}{{ name }}</option>{% endfor %}</select>
+      <select class="sel" name="when" aria-label="看哪段时间">{% for item in periods %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>
       {% endif %}
-      <a class="ask-new" href="/ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>新问题</span></a>
+      <select class="sel" name="depth" aria-label="读多少"><option value="full">全部读完，六分钟上下</option><option value="fast">只读最相关的，一两分钟</option></select>
+      <select class="sel" name="llm" aria-label="用哪个模型">{% for item in models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
+      <button class="send" type="submit" aria-label="提问">{{ up() }}</button>
     </div>
-  </header>
-  {% if not llm_ready %}<p class="chat-notice">这会儿问不了 AI，只列出相关原文。</p>{% endif %}
-  <p id="ask-mode" class="sr">每轮只提交当前问题，不沿用上文。作者、日期和指定资料范围会随本次提问提交。回答可通过引用回到原文核对。</p>
-  <div class="chat-log" role="region" aria-label="提问与回答" tabindex="0">
-    {% if not result %}
-    <div class="ask-welcome">{% include "_logo.html" %}<h2>想从资料里了解什么？</h2><p>从一个问题开始，沿着引用读回原文。</p></div>
-    {% else %}
-    <div class="chat-bubble chat-bubble-user"><p class="chat-scope">这次提问的范围：{{ [subject, original_sources, interval] | select | join(" · ") if original_sources is defined else initial_scope }}</p><p>{{ result.question }}</p></div>
-    <section class="answer chat-bubble chat-bubble-assistant" aria-label="回答" data-answer-id="{{ result.id or '' }}" data-answer-status="{{ result.status }}">
-      <p class="chat-status{% if result.status != 'running' %} sr{% endif %}" role="status">{% if result.status == "running" %}正在整合回答…{% endif %}</p>
-      <div class="chat-content">
-        {% if result.error %}
-        <p class="chat-error" role="alert">{{ result.error }}</p>
-        {% if result.status == "error" and result.id %}<form class="retry-form" action="/ask/{{ result.id }}/retry" method="post"><button type="submit">重新整合</button></form>{% endif %}
-        {% endif %}
-        {% if result.failed_batches %}<p class="chat-warning chat-partial">资料分 {{ result.batches }} 批读，第 {{ result.failed_batches | join("、") }} 批未读到，回答可能不全。</p>{% endif %}
-        {% if result.answer %}<div class="prose answer-body chat-markdown">{{ result.answer | answer_html(result.citations) }}</div>{% endif %}
-        {% if result.checks %}
-        <section id="answer-checks" class="checks chat-warnings" aria-label="没核对上的句子">
-          <h3>需要回原文核对 <span class="num">{{ result.checks | length }}</span></h3>
-          {% set known = result.citations | map(attribute="n") | map("string") | list %}
-          <ul>{% for flag in result.checks %}<li><p class="check-sentence">{{ flag.sentence }}{% for n in flag.refs %}
-            {% if n | string in known %}<a class="cite" href="#c-{{ n }}"><span class="cite-mark">[</span>{{ n }}<span class="cite-mark">]</span></a>{% else %}[{{ n }}]{% endif %}
-          {% endfor %}</p><p class="check-problems">{{ flag.problems | join("；") }}</p></li>{% endfor %}</ul>
-        </section>
-        {% endif %}
-        {% set cited = result.citations | selectattr("cited") | list %}
-        {% if result.answer and cited %}
-        <section class="answer-sources" aria-label="出处"><h3>出处 <span class="num">{{ cited | length }}</span></h3><ol class="citations">{% for item in cited %}{{ passage(item, result) }}{% endfor %}</ol></section>
-        {% set rest = result.citations | rejectattr("cited") | list %}
-        {% if rest %}<details class="more-passages chat-evidence"><summary>其余检索到的原文 · {{ rest | length }} 段</summary><ol class="citations">{% for item in rest %}{{ passage(item, result) }}{% endfor %}</ol></details>{% endif %}
-        {% elif result.citations %}
-        <section class="answer-sources" aria-label="相关原文"><h3>相关原文 <span class="num">{{ result.citations | length }}</span></h3><ol class="citations plain">{% for item in result.citations %}{{ passage(item, result) }}{% endfor %}</ol></section>
-        {% endif %}
-        <div class="answer-tail">
-        {% set fast = result.llm and result.llm.fast %}
-        {% if result.deepen and result.id and result.status == "done" and result.answer %}
-        {# 快答只读了一次读得完的那些：同一个问题、同一个范围，点一下按全读再答一遍（另算一次提问）。 #}
-        <form class="deepen-form" action="/ask" method="post">
-          <input type="hidden" name="q" value="{{ result.question }}">
-          {% for key in ("source", "saved_sources", "company", "article", "tree", "author", "from", "to") %}{% if filters[key] %}<input type="hidden" name="{{ key }}" value="{{ filters[key] }}">{% endif %}{% endfor %}
-          <input type="hidden" name="model" value="{{ result.llm.provider }}"><input type="hidden" name="effort" value="{{ result.llm.effort }}"><input type="hidden" name="depth" value="full">
-          <p>这是快答，只读了 {{ result.citations | length }} 段资料。<button type="submit">全读再答一遍</button></p>
-        </form>
-        {% endif %}
-        {% if result.id %}
-        <details class="answer-feedback"{% if result.feedback_error or result.missing %} open{% endif %}><summary>补充遗漏的文章</summary>
-          <form id="missing" class="missing-form" action="/ask/{{ result.id }}/feedback" method="post">
-            <input type="hidden" name="label" value="missing"><label class="sr" for="missing-ref">漏了哪篇</label><input id="missing-ref" name="ref" type="text" inputmode="url" placeholder="文章链接或编号" autocomplete="off" required><button type="submit">补上</button>
-          </form>
-          {% if result.feedback_error %}<p id="feedback-error" class="chat-error" role="alert">{{ result.feedback_error }}</p>{% endif %}
-          {% if result.missing %}<ul class="missing-list" aria-label="补上的文章">{% for item in result.missing %}<li><a href="/articles/{{ item.article_id }}{% if item.chunk is not none %}?chunk={{ item.chunk }}{% endif %}">{{ item.title }}</a></li>{% endfor %}</ul>{% endif %}
-        </details>
-        {% endif %}
-        {% if result.model or result.created %}<p class="answer-meta">{{ ([result.model, ("思考" ~ result.llm.effort_label) if result.llm and result.model else "", "快答" if fast and result.model else "", result.created] | select | join(" · ")) }}</p>{% endif %}
-        </div>
-      </div>
-      {# 整合中的回答靠 article-chat.js 轮询刷新；脚本没加载到（链路慢时会有）时读者至少有个能点的刷新，脚本跑起来会换掉这里。没开脚本时 head 里每 8 秒自己刷新（审核 F8）。 #}
-      <div class="chat-recovery">{% if result.status == "running" and result.id %}<a class="chat-open-answer" href="/ask/{{ result.id }}">刷新页面看进度</a>{% endif %}</div>
-    </section>
-    {% endif %}
-  </div>
-  <form class="ask-form chat-form" action="/ask" method="post" data-scope-base="{{ base_scope }}">
-    {% if filters.source %}<input type="hidden" name="source" value="{{ filters.source }}">{% endif %}
-    {% if filters.saved_sources %}<input type="hidden" name="saved_sources" value="{{ filters.saved_sources }}">{% endif %}
-    {% if filters.company or company %}<input type="hidden" name="company" value="{{ filters.company or company.id }}">{% endif %}
-    <input type="hidden" name="article" value="{{ filters.article or (article.id if article else '') }}">
-    {% if filters.tree or tree %}<input type="hidden" name="tree" value="{{ filters.tree or tree.id }}">{% endif %}
-    <p id="ask-visibility" class="composer-visibility">{% if site_gated %}提交后，问题和回答会留在「最近问过」。{% else %}公开问库：提交后，其他访客可在「最近问过」查看问题和回答。{% endif %}</p>
-    <div class="chat-composer">
-      <label class="sr" for="ask-q">问题</label>
-      <textarea id="ask-q" name="q" rows="1" maxlength="500" aria-describedby="ask-mode ask-visibility" enterkeyhint="send" placeholder="问问资料库…" required>{% if not result %}{{ question }}{% endif %}</textarea>
-      <div class="chat-composer-bar">
-        <details class="ask-filters" data-popover>
-          <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 8 4.2-8 4.2-8-4.2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m4 12.2 8 4.2 8-4.2M4 16l8 4.2 8-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="sr">资料范围：</span><span class="ask-scope">{{ initial_scope }}</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
-          <div class="filter-grid">
-            <label>作者 <select name="author"><option value="">全部作者</option>{% for name in authors %}<option value="{{ name }}"{% if filters.author == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
-            <label>从 <input type="date" name="from" value="{{ filters.from }}"></label>
-            <label>到 <input type="date" name="to" value="{{ filters.to }}"></label>
-          </div>
-        </details>
-        <span class="chat-count" aria-hidden="true"></span>{{ model_menu(ask_models) }}<button type="submit" aria-label="发送问题" title="发送问题"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18V6m-5 5 5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-    </div>
-    {% if not result and not article and not tree and not company and not filters.source %}
-    {# 还没问时，输入框下面摆最近问过的几题（整个资料库、没限定日期和公司的），点一下填进输入框，不直接提交。 #}
-    {% set picked = namespace(questions=[]) %}
-    {% for row in history %}{% set scope = row.scope or {} %}
-    {% if picked.questions | length < 3 and row.status != "error" and not (scope.preset or scope.article_id or scope.tree_id or scope.company_id or scope.date_from or scope.date_to) and row.question | length <= 40 and row.question not in picked.questions %}{% set picked.questions = picked.questions + [row.question] %}{% endif %}
-    {% endfor %}
-    {% if picked.questions %}
-    <ul class="ask-suggest" aria-label="最近问过的问题">
-      {% for item in picked.questions %}<li><a href="/ask?q={{ item | urlencode }}" data-question="{{ item }}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 8v4.3l2.8 1.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>{{ item }}</span></a></li>{% endfor %}
-    </ul>
-    {% endif %}
-    {% endif %}
-    <p class="composer-footnote">每次独立提问。回答依据检索到的资料生成，请结合引用核对。</p>
   </form>
+  {% if not site_gated %}<p class="meta" id="ask-visibility">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
+  {% if found %}
+  <h2>找到的原文</h2>
+  <ol class="passages">{% for item in found %}{{ passage(item, terms) }}{% endfor %}</ol>
+  {% endif %}
+  <h2>或者从一种问法开始</h2>
+  <ul class="asks bare">
+    {% call sentence("explain", "读完能跟别人讲清楚它怎么赚钱") %}<p class="line">讲懂{{ blank("explain", "company", "公司", "ask-companies") }}这门生意</p>{% endcall %}
+    {% call sentence("compare", "同一门生意，两家差在哪里，各自怎么走到今天") %}<p class="line">把{{ blank("compare", "a", "第一家公司", "ask-companies") }}和{{ blank("compare", "b", "第二家公司", "ask-companies") }}放在一起比</p>{% endcall %}
+    {% call sentence("change", "按时间排，当时的价格和当时的理由") %}<p class="line"><select name="slot_author" aria-label="作者">{% for name in form_authors %}<option{% if forms.change.author == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>对{{ blank("change", "company", "公司", "ask-companies") }}的看法怎么变的</p>{% endcall %}
+    {% call sentence("debate", "两边各自的理由，看到什么事能分出对错") %}<p class="line">关于{{ blank("debate", "topic", "话题", "ask-topics") }}，几位作者在争什么</p>{% endcall %}
+    {% call sentence("critique", "在你的原话上改，附一个站得住的说法") %}<p class="line">我是这么想的，帮我挑毛病</p><label class="sr" for="ask-claim">你的想法</label><textarea id="ask-claim" name="slot_claim" rows="1" maxlength="400" placeholder="比如：海底捞的服务别人学不会，这就是护城河" required>{{ forms.critique.claim }}</textarea>{% endcall %}
+  </ul>
+  <datalist id="ask-companies">{% for name in companies %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+  <datalist id="ask-topics">{% for name in topics %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+</div>
+<section class="past" id="past"><h2>问过的</h2>
+  {% if past %}{% include "_ask_past.html" %}<a class="all" href="/ask/past">看全部</a>{% else %}<p class="meta">写好的都放在这里。</p>{% endif %}
 </section>
-<script src="{{ asset('article-chat.js') }}" defer></script>
+</div>
+</div></div>
+<script src="{{ asset('ask.js') }}" defer></script>
 {% endblock %}

@@ -162,7 +162,7 @@ def test_ask_scoped_to_a_feishu_folder_only_reads_its_subtree(conn, settings, mo
         leaf = client.get(f"/sources/{FEISHU}/tree/{child}").text
         assert "问这个目录" not in leaf
         page = client.get("/ask", params={"tree": str(pdd)}).text
-        assert "只用这个目录" in page and f'name="tree" value="{pdd}"' in page
+        assert "只在「拼多多投资研究」这个目录里找" in page and f'name="tree" value="{pdd}"' in page
         asked = client.post("/ask", data={"q": "飞轮效应", "tree": str(pdd)}).text
         assert "全托管" in asked and "渠道库存" not in asked
         # 新聊天输入走 JSON 接口时也必须保留目录，不能静默变成全库检索。

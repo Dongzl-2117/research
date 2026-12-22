@@ -116,33 +116,32 @@ def test_missing_article_form_does_not_accept_or_show_hidden_posts(conn, setting
     guest_id, owner_id = _two_posts(conn, settings)
     answer_id = _answer(conn, "坪效还在往上走[1]。", [_citation(owner_id, 1, OWNER_TEXT)])
     with TestClient(create_app(settings)) as client:
-        refused = client.post(
-            f"/ask/{answer_id}/feedback", data={"label": "missing", "ref": str(guest_id)}, follow_redirects=False
-        )
+        refused = client.post(f"/ask/{answer_id}/feedback", data={"ref": str(guest_id)}, follow_redirects=False)
         assert refused.status_code == 303
         assert "feedback_error=absent" in refused.headers["location"]
-        page = client.get(f"/ask/{answer_id}").text
+        passages = f"/ask/{answer_id}/passages"
+        page = client.get(passages).text
         assert "网友问的泡泡玛特一句" not in page
 
-        # 以前收下了的（或者收下以后这篇才被隐藏的）：回答页也不按编号把标题显示出来。
+        # 以前收下了的（或者收下以后这篇才被隐藏的）：页面上也不按编号把标题显示出来。
         conn.execute(
             "INSERT INTO answer_feedback (answer_id, question, scope, article_id, chunk_ord, label)"
             " VALUES (%s, '泡泡玛特的坪效怎么样', '{}'::jsonb, %s, NULL, 'missing')",
             (answer_id, guest_id),
         )
         conn.commit()
-        page = client.get(f"/ask/{answer_id}").text
+        page = client.get(passages).text
         assert "网友问的泡泡玛特一句" not in page
         assert f"/articles/{guest_id}\"" not in page
 
         # 看得见的文章照常能补、照常列出来。
         added = client.post(
             f"/ask/{answer_id}/feedback",
-            data={"label": "missing", "ref": f"/articles/{owner_id}"},
+            data={"ref": f"/articles/{owner_id}"},
             follow_redirects=False,
         )
         assert added.headers["location"].endswith("#missing")
-        assert "星主谈泡泡玛特坪效" in client.get(f"/ask/{answer_id}").text
+        assert "星主谈泡泡玛特坪效" in client.get(passages).text
 
 
 def test_old_answer_withholds_passages_from_posts_hidden_later(conn, settings):
@@ -155,16 +154,21 @@ def test_old_answer_withholds_passages_from_posts_hidden_later(conn, settings):
     )
     with TestClient(create_app(settings)) as client:
         before = client.get(f"/ask/{answer_id}").text
-        assert "坪效还在往上走" in before and "海外门店坪效" in before
+        assert "坪效还在往上走" in before
+        read = client.get(f"/ask/{answer_id}/passages").text
+        assert "海外门店坪效" in read and other in read
 
         _hide(conn, owner_id)
-        page = client.get(f"/ask/{answer_id}")
-        assert page.status_code == 200
-        assert "海外门店坪效" not in page.text
-        assert other not in page.text
-        assert "坪效还在往上走" not in page.text
-        assert "这条出处已不展示" in page.text
-        assert "请重新问一次" in page.text
+        for path in (f"/ask/{answer_id}", f"/ask/{answer_id}/part", f"/ask/{answer_id}/passages"):
+            page = client.get(path)
+            assert page.status_code == 200
+            assert "海外门店坪效" not in page.text and other not in page.text
+            assert "坪效还在往上走" not in page.text
+        assert "请重新问一次" in client.get(f"/ask/{answer_id}").text
+        assert "这条出处已不展示" in client.get(f"/ask/{answer_id}/passages").text
+        # 首页和「问过的」里也不留那半截回答。
+        assert "坪效还在往上走" not in client.get("/ask").text
+        assert "坪效还在往上走" not in client.get("/ask/past").text
 
         data = client.get(f"/api/v1/answers/{answer_id}").json()
         assert data["answer"] is None
@@ -182,8 +186,9 @@ def test_only_uncited_passage_hidden_keeps_answer(conn, settings):
     )
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/ask/{answer_id}").text
-        assert "坪效还在往上走" in page and "海外门店坪效" in page
-        assert "正文不该在网站上出现" not in page
+        read = client.get(f"/ask/{answer_id}/passages").text
+        assert "坪效还在往上走" in page and "海外门店坪效" in read
+        assert "正文不该在网站上出现" not in page and "正文不该在网站上出现" not in read
         data = client.get(f"/api/v1/answers/{answer_id}").json()
         assert data["answer"] == "坪效还在往上走[1]。"
         assert "正文不该在网站上出现" not in str(data)

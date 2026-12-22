@@ -1046,7 +1046,7 @@ tbody tr:hover td { background: var(--accent-softer); }
   .back { color: var(--ink-3); font-size: 13px; }
   .prose { margin-top: 36px; }
   /* 读文章时左侧导航还在，收掉右边框和底色，少跟正文抢。 */
-  .shell:has(.reader) {
+  .shell:has(.doc-read) {
     background: var(--bg-sunk);
   }
   .shell:has(.reader) .sidebar {
@@ -1075,13 +1075,12 @@ tbody tr:hover td { background: var(--accent-softer); }
   .shell:has(.reader) .nav-link[aria-current="page"] svg { color: var(--ink-2); }
   .shell:has(.reader-grid) .reader-grid,
   .shell:has(.doc-read) .doc-read {
-    background: var(--surface);
     padding-top: 12px;
     padding-bottom: 56px;
   }
-  /* 白边留在栏内。以前用 16px 外扩阴影，阴影盖住右侧分割条，字又贴着栏边，第一笔会被裁掉。
-     正文左右各让出 20px；比正文宽的图最多铺回整栏（680px），不缩进。
-     飞书目录右侧的正文（.doc-read）也是白底，同样留边，以前字贴着白底左缘。 */
+  .shell:has(.doc-read) .doc-read { background: var(--surface); }
+  /* 正文左右各让出 20px；比正文宽的图最多铺回整栏（680px），不缩进。文章页的底色和别的页一样，
+     飞书目录右侧的正文（.doc-read）是白底，字不能贴着白底左缘。 */
   .shell:has(.reader-grid) .reader-grid,
   .shell:has(.doc-read) .doc-read {
     padding-left: 20px;
@@ -1419,14 +1418,6 @@ tbody tr:hover td { background: var(--accent-softer); }
   color: var(--ink);
   font: inherit;
 }
-.ask-form button {
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
 .btn.ask-btn {
   height: 32px;
   margin-top: 0;
@@ -1601,21 +1592,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 .digest ul { margin: 8px 0 0; padding-left: 20px; }
 .quoted-label { margin-bottom: 6px !important; color: var(--ink-4); font-size: 12.5px; }
 
-/* 问库 */
-.ask-form { display: grid; gap: 10px; margin: 16px 0 24px; }
-.ask-form textarea {
-  width: 100%;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--field);
-  color: var(--ink);
-  font: inherit;
-  font-size: 15px;
-  line-height: 1.6;
-  resize: vertical;
-}
-.ask-form button { justify-self: start; height: 36px; padding: 0 18px; }
+/* 按天页最上面那条存下来的回答 */
 .answer { margin-bottom: 28px; }
 .answer h2 { margin: 0 0 8px; font-size: 18px; }
 .answer h3 { margin: 24px 0 8px; font-size: 15px; }
@@ -1730,16 +1707,6 @@ tbody tr:hover td { background: var(--accent-softer); }
 .holdings-recent { grid-area: recent; justify-self: end; color: var(--ink-2); font-size: 12.5px; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
-.retry-form { margin: 8px 0 0; }
-.retry-form button { height: 32px; padding: 0 14px; border: 0; border-radius: var(--radius-control); background: var(--accent); color: var(--accent-contrast); }
-.citations.plain li { opacity: 1; }
-.passage-full { margin-top: 4px; color: var(--ink-4); font-size: 12.5px; }
-.passage-full summary { cursor: pointer; }
-.passage-full summary:hover { color: var(--accent); }
-.passage-full p { margin: 6px 0 0; color: var(--ink-2); font-size: 14px; line-height: 1.75; white-space: pre-line; }
-.more-passages { margin-top: 16px; }
-.more-passages summary { cursor: pointer; color: var(--ink-3); font-size: 14px; font-weight: 600; }
-.more-passages summary:hover { color: var(--accent); }
 .partial-note { margin: 18px 0 6px; padding-top: 12px; border-top: 1px dashed var(--line-strong); color: var(--ink-4); font-size: 12.5px; }
 
 /* 首页：来源断更提示 */
@@ -1748,29 +1715,9 @@ tbody tr:hover td { background: var(--accent-softer); }
 /* 文章页：同一篇的另一份 */
 .elsewhere a { color: var(--accent); }
 
-/* 问库：没核对上的句子 */
-.checks { margin: 16px 0 8px; padding: 12px 14px; border-radius: var(--radius-tile); background: var(--amber-soft); }
-.checks h3 { margin: 0 0 6px; color: var(--amber-ink); font-size: 14px; }
-.checks ul { margin: 0; padding: 0; list-style: none; }
-.checks li + li { margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--amber) 22%, transparent); }
-.check-sentence { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
-.check-sentence .cite { color: var(--accent); font-size: 12.5px; }
-.check-problems { margin: 2px 0 0; color: var(--amber-ink); font-size: 12.5px; line-height: 1.6; }
-
-/* 问库：标「不相关」、补「漏了」 */
-.passage-foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; }
-.passage-foot .passage-full { flex: 1 1 12em; min-width: 0; }
-.mark-form { margin: 4px 0 0; }
+/* 小按钮：重复文章页的「不是同一篇」、用到的原文页的「不相关」 */
 .mark { height: 24px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--ink-4); font: inherit; font-size: 12px; cursor: pointer; }
 .mark:hover { border-color: color-mix(in srgb, var(--hot) 45%, transparent); color: var(--hot); }
-.mark.is-on { border-color: transparent; background: color-mix(in srgb, var(--hot) 12%, transparent); color: var(--hot); }
-.citations li.flagged { opacity: .45; }
-.citations li.flagged:hover { opacity: .8; }
-.missing-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line-soft); color: var(--ink-3); font-size: 13.5px; }
-.missing-form input { flex: 1 1 14em; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--field); color: var(--ink); font: inherit; }
-.missing-form button { height: 34px; padding: 0 14px; border: 0; border-radius: var(--radius-control); background: var(--accent); color: var(--accent-contrast); font: inherit; cursor: pointer; }
-.missing-list { margin: 8px 0 0; padding-left: 1.2em; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; }
-.missing-list a { color: var(--accent); }
 
 /* 态度小标签、判断的原句、「还有几篇没整理」：首页、文章页、公司页共用 */
 .views-pending { margin: 8px 0 0; }
@@ -2005,391 +1952,6 @@ tbody tr:hover td { background: var(--accent-softer); }
 .bilingual-repeat { margin-block: .7rem; }
 .bilingual-repeat > summary { cursor: pointer; color: var(--ink-4); font-size: .9rem; }
 .tx-list-continuation::marker { content: ''; }
-
-/* 阅读页右侧对话。窄屏是底部抽屉，不把阅读栏挤出横向滚动。
-   宽屏（大约视口 1320px，左侧导航还在）正文和问这篇并排：正文最多约 680px，
-   问这篇吃掉右边剩下的宽度。拖中间的分隔可以改比例，记在 --chat-ratio。
-   收起后阅读栏回到中间；偏好写在 html[data-article-chat="closed"]，避免脚本执行前闪一下。 */
-.read-with-chat { min-width: 0; max-width: 100%; }
-.chat-split { display: none; }
-.article-chat {
-  position: fixed;
-  z-index: 55;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  display: flex;
-  flex-direction: column;
-  height: min(78dvh, 640px);
-  max-height: min(78dvh, 640px);
-  min-width: 0;
-  padding: 10px 14px 12px;
-  overflow: hidden;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 14px 14px 0 0;
-  background: var(--bg);
-  color: var(--ink);
-  font-size: 14px;
-  letter-spacing: 0;
-  line-height: 1.6;
-  box-shadow: 0 -8px 24px color-mix(in srgb, var(--ink) 8%, transparent);
-  transform: translateY(110%);
-  visibility: hidden;
-  transition: transform .2s var(--ease);
-}
-.article-chat.is-open { transform: none; visibility: visible; }
-.article-chat .chat-head {
-  display: flex;
-  /* 标题 14px、按钮原来 12px，居中对齐时字号小的那一行会浮在基线上面。改成同一行高，基线对齐。 */
-  align-items: baseline;
-  gap: 8px;
-  flex: none;
-  min-height: 32px;
-  margin: 0;
-  padding: 0 0 8px;
-  border: 0;
-}
-.article-chat .chat-head h2 {
-  margin: 0;
-  min-width: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 32px;
-}
-.article-chat .chat-head-actions {
-  display: flex;
-  flex: none;
-  align-items: baseline;
-  gap: 2px;
-  margin-left: auto;
-}
-.article-chat .chat-head-actions button {
-  display: inline-block;
-  height: auto;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-4);
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0;
-  line-height: 32px;
-}
-.article-chat .chat-head-actions button:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-  color: var(--ink);
-}
-.article-chat .chat-log {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  min-height: 0;
-  margin: 0;
-  padding: 2px 2px 10px;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.article-chat .chat-log::-webkit-scrollbar { width: 6px; }
-.article-chat .chat-log::-webkit-scrollbar-track { background: transparent; }
-.article-chat .chat-log::-webkit-scrollbar-thumb {
-  border-radius: 3px;
-  background: var(--line-strong);
-}
-.article-chat .chat-empty {
-  margin: 0;
-  color: var(--ink-4);
-  font-size: 13px;
-  line-height: 1.65;
-}
-.article-chat .chat-status {
-  margin: 0;
-  color: var(--ink-4);
-  font-size: 12px;
-  font-style: italic;
-  line-height: 1.5;
-}
-.article-chat .chat-error {
-  margin: 0;
-  color: var(--amber-ink);
-  font-size: 13px;
-  line-height: 1.6;
-}
-.article-chat .chat-error a { color: var(--accent); }
-.article-chat .chat-bubble {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: 14px;
-  letter-spacing: 0;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.article-chat .chat-bubble p { margin: 0; }
-.article-chat .chat-bubble p + p { margin-top: 8px; }
-.article-chat .chat-bubble strong { font-weight: 650; }
-.article-chat .chat-bubble-user {
-  align-self: flex-end;
-  width: fit-content;
-  max-width: 88%;
-  padding: 8px 12px;
-  border-radius: 12px;
-  border-end-end-radius: 4px;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-}
-.article-chat .chat-bubble-assistant {
-  align-self: stretch;
-  width: 100%;
-  max-width: none;
-  padding: 1px 1px 0;
-  color: var(--ink);
-}
-.article-chat a.cite {
-  color: var(--ink-3);
-  font-size: .86em;
-  font-weight: 650;
-  text-decoration: none;
-}
-.article-chat a.cite:hover { color: var(--accent); }
-
-.article-chat .chat-form {
-  display: block;
-  flex: none;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.article-chat [hidden] { display: none; }
-.article-chat .chat-range { margin-right: auto; max-width: calc(100% - 40px); min-width: 0; font: inherit; font-size: 12px; color: var(--ink-2); background: transparent; border: 0; }
-.article-chat .chat-scope { font-size: 11px; color: var(--ink-3); margin-bottom: 5px; }
-.article-chat .chat-recovery { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 12px; }
-.article-chat .chat-action { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
-.article-chat .chat-action:disabled { opacity: .5; cursor: wait; }
-.article-chat .chat-warning, .article-chat .chat-warnings { margin-top: 10px; color: var(--ink-2); font-size: 12px; }
-.article-chat .chat-warnings ul { padding-left: 18px; }
-.article-chat .chat-evidence { margin-top: 10px; font-size: 12px; }
-.article-chat .chat-evidence summary { cursor: pointer; color: var(--ink-3); }
-.article-chat .chat-evidence ol { padding-left: 18px; }
-.article-chat .chat-evidence p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.article-chat .chat-composer {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-}
-.article-chat .chat-composer:focus-within {
-  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
-}
-.article-chat .chat-form textarea {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  max-height: 140px;
-  padding: 8px 10px 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  letter-spacing: 0;
-  line-height: 1.5;
-  resize: none;
-  box-shadow: none;
-}
-.article-chat .chat-form textarea:focus,
-.article-chat .chat-form textarea:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-.article-chat .chat-form textarea::placeholder { color: var(--ink-4); }
-.article-chat .chat-composer-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-  padding: 2px 6px 6px 10px;
-}
-.article-chat .chat-form button[type="submit"] {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  color: var(--ink-2);
-}
-.article-chat .chat-form button[type="submit"]:hover {
-  background: color-mix(in srgb, var(--ink) 14%, transparent);
-  color: var(--ink);
-}
-.article-chat .chat-form button[type="submit"]:disabled { opacity: .4; }
-.article-chat .chat-form button[type="submit"] svg { width: 16px; height: 16px; }
-.chat-toggle {
-  position: fixed;
-  z-index: 45;
-  right: 16px;
-  bottom: 20px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  color: var(--ink-2);
-  font-size: 13px;
-  font-weight: 550;
-  letter-spacing: 0;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent);
-}
-.chat-toggle svg { width: 15px; height: 15px; flex: none; }
-.chat-toggle:hover { border-color: var(--line-strong); color: var(--ink); }
-.read-with-chat:has(.article-chat.is-open) ~ .chat-toggle { visibility: hidden; }
-.chat-backdrop {
-  position: fixed;
-  z-index: 50;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: rgb(0 0 0 / .28);
-}
-@media (max-width: 1023px) {
-  .article-chat .chat-form textarea { font-size: 16px; }
-}
-/* 600 以下有底部栏，「问这篇」的面板和按钮让到它上面；600 到 1023 是左边的图标栏，贴底，只让出手机底部的安全区。 */
-@media (max-width: 599px) {
-  .article-chat { bottom: calc(54px + env(safe-area-inset-bottom)); }
-  .chat-toggle { bottom: calc(70px + env(safe-area-inset-bottom)); }
-}
-@media (min-width: 600px) and (max-width: 1023px) {
-  .article-chat { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
-  .chat-toggle { bottom: calc(20px + env(safe-area-inset-bottom)); }
-}
-@media (min-width: 1320px) {
-  .shell:has(.read-with-chat) main { padding-right: 8px; padding-left: 12px; }
-  .read-with-chat {
-    display: grid;
-    grid-template-columns: minmax(0, var(--reading-column)) 8px minmax(260px, 1fr);
-    column-gap: 0;
-    align-items: start;
-    justify-content: stretch;
-    width: 100%;
-    margin-inline: 0;
-  }
-  html[data-chat-ratio] .read-with-chat {
-    grid-template-columns: minmax(360px, 1fr) 8px minmax(260px, min(calc(var(--chat-ratio) * 100%), calc(100% - 368px)));
-  }
-  .read-with-chat .reader-grid {
-    width: 100%;
-    max-width: var(--reading-column);
-    margin: 0;
-  }
-  html[data-chat-ratio] .read-with-chat .reader-grid { max-width: none; }
-  .read-with-chat .chat-split {
-    display: block;
-    position: sticky;
-    top: 12px;
-    height: calc(100dvh - 24px);
-    width: 8px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    cursor: col-resize;
-    touch-action: none;
-  }
-  .read-with-chat .chat-split::before {
-    content: "";
-    position: absolute;
-    top: 8px;
-    bottom: 8px;
-    left: 50%;
-    width: 1px;
-    background: var(--line);
-    transform: translateX(-50%);
-  }
-  .read-with-chat .chat-split:hover::before,
-  .read-with-chat .chat-split:focus-visible::before {
-    width: 2px;
-    background: var(--ink-4);
-  }
-  .read-with-chat .article-chat {
-    position: sticky;
-    top: 12px;
-    right: auto;
-    bottom: auto;
-    left: auto;
-    z-index: 1;
-    width: 100%;
-    max-width: none;
-    min-width: 0;
-    height: calc(100dvh - 24px);
-    max-height: calc(100dvh - 24px);
-    /* 分割条在正文栏外的 8px 槽里。对话区内边距跟栏宽一起伸缩，不要贴着分割条和窗口边。 */
-    padding: 12px 20px 16px 24px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-    transform: none;
-    visibility: visible;
-  }
-  .read-with-chat .article-chat .chat-log,
-  .read-with-chat .article-chat .chat-form,
-  .read-with-chat .article-chat .chat-composer,
-  .read-with-chat .article-chat .chat-form textarea {
-    width: 100%;
-    max-width: none;
-    min-width: 0;
-  }
-  .chat-toggle {
-    top: 16px;
-    right: 16px;
-    bottom: auto;
-    display: none;
-    box-shadow: none;
-  }
-  .read-with-chat.is-chat-closed,
-  html[data-article-chat="closed"] .read-with-chat {
-    display: block;
-    width: 100%;
-  }
-  .read-with-chat.is-chat-closed .reader-grid,
-  html[data-article-chat="closed"] .read-with-chat .reader-grid {
-    max-width: var(--reading-column);
-    margin-inline: auto;
-  }
-  .read-with-chat.is-chat-closed .chat-split,
-  html[data-article-chat="closed"] .read-with-chat .chat-split { display: none; }
-  .read-with-chat.is-chat-closed .article-chat,
-  html[data-article-chat="closed"] .read-with-chat .article-chat { display: none; }
-  .read-with-chat.is-chat-closed ~ .chat-toggle,
-  html[data-article-chat="closed"] .chat-toggle { display: inline-flex; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .article-chat { transition: none; }
-}
 
 /* —— 公司板块（11-11 改版）——
    公司列表按「最近有什么判断」排；公司页分三页：概览（各位作者现在怎么看、主要论点）、判断（一条一行，点开看细节）、文章。

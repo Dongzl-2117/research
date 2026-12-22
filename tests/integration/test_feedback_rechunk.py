@@ -35,13 +35,13 @@ def test_replay_follows_marked_passage_across_rechunk(conn, settings, monkeypatc
     with TestClient(create_app(settings)) as client:
         posted = client.post("/ask", data={"q": "库存", "source": "fangwei-mp"}, follow_redirects=False)
         page = posted.headers["location"]
-        answer_page = client.get(page).text
-        assert page.startswith("/ask/") and "正在下降。" in answer_page
-        forms = re.findall(r'<form class="mark-form"[^>]*>(.*?)</form>', answer_page, flags=re.S)
-        fields = [dict(re.findall(r'name="([^"]+)" value="([^"]*)"', block)) for block in forms]
-        form = next(values for values in fields if values["article"] == str(article_id))
-        assert "已标不相关" in client.post(f"{page}/feedback", data=form).text
-        stale = client.post(f"{page}/feedback", data={**form, "passage_hash": "0" * 32})
+        passages = client.get(f"{page}/passages").text
+        assert page.startswith("/ask/") and "正在下降。" in passages
+        marks = re.findall(r'name="mark" value="([^"]+)"', passages)
+        mark = next(value for value in marks if value.startswith(f"{article_id}:"))
+        assert "已标不相关" in client.post(f"{page}/feedback", data={"mark": mark}).text
+        article, chunk, _digest, n = mark.split(":")
+        stale = client.post(f"{page}/feedback", data={"mark": f"{article}:{chunk}:{'0' * 32}:{n}"})
         assert "回答的出处已更新" in stale.text and "已标不相关" in stale.text
     assert replay(conn, settings, sources)[0]["irrelevant_still"] == 1
 
