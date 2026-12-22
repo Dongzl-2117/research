@@ -4,6 +4,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from researchlib.ingest.archive import is_archive_note
+from researchlib.ingest.feishu import main as feishu_main
 from researchlib.ingest.parse import parse_archive, select_raw_json
 from researchlib.ingest.wechat import main as wechat_main
 from researchlib.ingest.zsxq import main as zsxq_main
@@ -24,7 +25,6 @@ def test_whitelist_shape():
         "chengfengpolang",
         "gudujinhuati",
         "latepost",
-        "linwenfeng-feishu",
         "stratechery",
         "heiheiwuchang",
     ]
@@ -37,8 +37,9 @@ def test_whitelist_shape():
     assert late.ghid == "gh_44e9b2141610"
     feishu = next(source for source in sources if source.id == "linwenfeng-feishu")
     assert feishu.kind == "feishu"
+    assert feishu.enabled is False
     assert feishu.timeline is False
-    assert feishu.description == "飞书文档归档入库，保持启用。"
+    assert feishu.description == "飞书文档归档入库。停用后网站、接口和问库都不出现，库里的行留着。"
     timeline = {source.id: source.timeline for source in sources}
     assert timeline["fangwei-mp"] is True
     assert timeline["fangwei-zsxq"] is True
@@ -58,6 +59,7 @@ def test_whitelist_shape():
     disabled = {source.id: source.kind for source in sources if not source.enabled}
     assert disabled == {
         "linwenfeng-mp": "wechat_mp",
+        "linwenfeng-feishu": "feishu",
     }
     strat = next(source for source in sources if source.id == "stratechery")
     assert strat.kind == "markdown"
@@ -97,6 +99,7 @@ def test_rejected_source_does_not_prepare(monkeypatch):
     monkeypatch.setattr("researchlib.ingest.cli.prepare", boom)
     assert wechat_main(["--source", "gudujinhuati", "--input", "/nowhere"]) == 2
     assert wechat_main(["--source", "linwenfeng-mp", "--input", "/nowhere"]) == 2
+    assert feishu_main(["--source", "linwenfeng-feishu", "--input", "/nowhere"]) == 2
     assert wechat_main(["--source", "not-a-source", "--input", "/nowhere"]) == 2
     assert zsxq_main(["--source", "fangwei-mp", "--input", "/nowhere"]) == 2
 

@@ -15,7 +15,7 @@
 | linwenfeng-feishu | feishu | `research-ingest-feishu` |
 | heiheiwuchang | markdown | `research-ingest-markdown` |
 
-`linwenfeng-feishu` 保持启用，用 `research-ingest-feishu` 导入，但 `timeline: false`，不进首页按天和日汇总。作者、公司、检索、问库仍能找到它。`linwenfeng-mp` 停用，公众号不入库。雪球「黑黑无常」（`heiheiwuchang`）启用，`timeline: true`，进首页按天。只导入已经抓下来的原创帖和长文，不新抓；转发和评论回复不收。见下面的雪球专节。
+`linwenfeng-feishu` 停用：网站、接口、问库都不出现，导入拒绝，库里的行留着。配置项和 `research-ingest-feishu` 还在，重新启用只改 `enabled`。启用时 `timeline: false`，不进首页按天和日汇总。`linwenfeng-mp` 停用，公众号不入库。雪球「黑黑无常」（`heiheiwuchang`）启用，`timeline: true`，进首页按天。只导入已经抓下来的原创帖和长文，不新抓；转发和评论回复不收。见下面的雪球专节。
 
 段永平博客（`duanyongping-blog`，离线 PDF 一次性导入）10-30 下线：配置项、导入命令和只为它写的规则都删了。库里的文章、提及和观点没删，来源停用后网站、接口和问库都不再展示。
 
