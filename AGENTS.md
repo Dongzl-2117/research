@@ -134,6 +134,7 @@ python tools/retrieval_eval/evaluate.py --check tools/retrieval_eval/baseline.js
 
 - 代理不接管整机 DNS（根治停站）；Cloudflare 面板上开 Tunnel Health Alert（再停了有人知道）。
 - 备份挪到 Mac mini 外面（外接盘或网盘），`data/inbox` 里的抓取原稿也不在备份里；定期清 Docker 构建缓存。
+- 美股财报：持仓里的拼多多、关注的苹果都在美国上市，SEC 要在请求头里报一个联系邮箱，等他给一个（别用登录本站的那个），见 [docs/filings.md](docs/filings.md)「收哪些」。
 - 停更的来源接不接、用什么账号：黑黑无常（一次性导入的雪球存档）、乘风破浪（没有抓取脚本）。
 - 段永平博客 10-30 下线后库里的行删不删。删的话另开 PR 写清表和行数。
 
