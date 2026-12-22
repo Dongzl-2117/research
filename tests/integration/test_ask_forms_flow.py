@@ -322,6 +322,7 @@ def _long_library(conn, settings, monkeypatch):
         _store(conn, settings, "fangwei-mp", f"costco-{index}", f"{body}\n\n{after}", day=index * 40)
     monkeypatch.setattr(ask_module, "BATCH_CHARS", 1500)
     monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 3000)
+    monkeypatch.setattr(ask_module, "WRITE_CHARS", 3000)
 
 
 def test_long_material_is_read_in_batches_and_the_best_passages_come_in_full(conn, settings, model, monkeypatch):

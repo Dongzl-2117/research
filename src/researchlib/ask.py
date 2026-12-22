@@ -130,8 +130,10 @@ def _env_count(name: str, default: int) -> int:
 # 一次交给模型的资料上限（字）。超过就分批摘录再汇总。
 # 容器经 Colima 转发到 DeepSeek 时，请求体超过约 150KB（约 5 万汉字）会被断开；单次请求留在这以下。
 SINGLE_CALL_CHARS = 40000
-# 从头改的那一步，稿子和它引到的资料一共最多这么多字，比上面多：一篇引到三四十条，四到六万字，改哪一句都要对着原文改。
-# 上面那条限制是 10-28 量的，识图后来一直在发 370KB 的图。
+# 几种问法（compose）写和改的那两步给得比这多。写的那一步放下挑出来的全部整段，加前后文和事实：以前按 4 万字截，
+# 三四十条里有三分之一放不进去，写出来的少了那几条讲的道理。
+WRITE_CHARS = 90_000
+# 从头改的那一步，稿子和它引到的资料一共最多这么多字：一篇引到三四十条，四到六万字，改哪一句都要对着原文改。
 EDIT_CHARS = 100_000
 # 拿原文逐句对的那一步，资料一次给这么多字，多了分几份同时对（ask_verify.parts）。
 VERIFY_CHARS = 24_000
@@ -567,7 +569,7 @@ def compose(
         material = f"\n\n资料：\n{_material(passages)}"
     else:
         material, report["picks"] = ask_picks.dossier(
-            notes, passages, SINGLE_CALL_CHARS - len(head), show=_material, widen=widen,
+            notes, passages, WRITE_CHARS - len(head), show=_material, widen=widen,
             by_author=form["id"] == "debate",
         )
     messages = [
