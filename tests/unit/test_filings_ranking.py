@@ -12,6 +12,8 @@ from researchlib.retrieval import (
     Budget,
     Passage,
     Query,
+    ScoreContext,
+    Term,
     _apart,
     _past_threshold,
     _scores_apart,
@@ -20,6 +22,7 @@ from researchlib.retrieval import (
     fuse_semantic,
     hold_back,
     official_ids,
+    score_rows,
     select,
 )
 from researchlib.web.queries import Scope
@@ -161,3 +164,20 @@ def test_a_bare_table_counts_half_when_no_company_is_named():
     assert filing_factor(QUERY, table, day, day, asked=False) == 0.5
     assert filing_factor(ASKED, table, day, day, asked=True) == 1.0
     assert filing_factor(QUERY, table + "\n跌价主要因为部分车型降价。", day, day, asked=False) == 1.0
+
+
+def test_one_sentence_with_the_figure_is_not_marked_down_for_being_short():
+    """「本公司收入从……增长到……」就是答案。没写数的短句、作者的一句话帖子照旧按字数打折。"""
+    context = ScoreContext(300, [], [], {}, as_of=datetime(2026, 12, 1, tzinfo=SHANGHAI))
+    query = replace(QUERY, terms=[Term("收入", "word", 0, forms=["收入"], weight=1.0, idf=1.0)])
+
+    def scores(body):
+        rows = [dict(article_id=article_id, ord=0, heading="", title="甲公司2026年中期业绩公告", source_id=source,
+                     published_at=None, lang="", body=f"〔第 24 页〕\n{body}")
+                for article_id, source in ((1, "notes"), (100, "filings"))]
+        found = {p.source_id: p.score for p in score_rows(
+            None, query, rows, scope=Scope(), context=context, company_rows=[], official=OFFICIAL)}
+        return found["filings"] / found["notes"]
+
+    assert scores("本公司收入从2025年上半年的人民币138.8百万元增长到人民币171.7百万元，同比增长23.7%。") > 1.5
+    assert scores("本公司收入于客户取得商品控制权时确认，不包含代第三方收取的款项。") == pytest.approx(1.0)

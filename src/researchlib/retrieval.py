@@ -1908,7 +1908,7 @@ def score_rows(
         if score <= 0 and sem <= 0:
             continue
         # 段落本身写了多少东西：关键词分和语义分都只管「谈没谈到」，一行字的帖子也能拿满分。
-        mult = anchor * substance(body)
+        mult = anchor * (1.0 if filed is not None and _states_a_figure(body) else substance(body))
         if not query.overview:
             mult *= MECHANISM_FACTOR.get(mechanism, 1.0)
         age = _age_days(row.get("published_at"), now=context.as_of)
@@ -1954,6 +1954,18 @@ def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[str, dat
         if filed is not None and published is not None:
             newest[filed[0]] = max(published, newest.get(filed[0], published))
     return newest
+
+
+_FIGURE = re.compile(r"\d\s?(?:[%％倍天]|个百分点|(?:百万|十亿|[千万亿])?(?:人民币|美|港)?(?:元|币))")
+
+
+def _states_a_figure(body: str) -> bool:
+    """财报里带数的一句话：「本公司收入从人民币 13,876.3 百万元增长到 17,172.9 百万元，同比增长 23.8%。」
+
+    短段落打折（substance）是为一句话的帖子、只剩标题的块定的。财报的这种短句就是答案，不打折；
+    不然问「上半年收入是多少」，它排在同一份公告的二十几张分地区、分渠道的小表后面。
+    """
+    return "。" in body and _FIGURE.search(body) is not None
 
 
 def filing_factor(query: Query, body: str, published, newest, *, asked: bool) -> float:
