@@ -25,10 +25,10 @@ from psycopg.types.json import Jsonb
 
 from researchlib.author_voice import not_comment_shell_sql, not_guest_sql
 from researchlib.boilerplate import clean_article
-from researchlib.chunks import replace_translation_chunks
+from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, replace_translation_chunks
 from researchlib.render import canonical_body_html, render_body
 from researchlib.textutil import content_hash, split_frontmatter, strip_duplicate_title
-from researchlib.translate.language import is_chinese
+from researchlib.translate.language import article_is_chinese, is_chinese
 from researchlib.translate.llm import (
     GROK_INPUT_CHARS,
     LLMConfigError,
@@ -212,6 +212,41 @@ def _record_no_text(conn, article_id: int, content_hash: str | None) -> None:
     ).fetchone()
     if seen is None:
         _record_attempt(conn, article_id, "no-text", "no-text", content_hash)
+    conn.commit()
+
+
+def _set_chinese(conn, article_id: int) -> None:
+    conn.execute(
+        "UPDATE articles SET raw_meta = raw_meta || '{\"language\": \"zh\"}'::jsonb"
+        " WHERE id = %s AND raw_meta->>'language' IS DISTINCT FROM 'zh'",
+        (article_id,),
+    )
+
+
+def mark_chinese(conn, article_id: int) -> None:
+    """记下这一篇是中文（``raw_meta.language = zh``）。待译队列、盘点、译制都先听标的语言，不再当英文。
+
+    raw_meta 不进 content_hash，摘要、观点、回执都不受影响。重新导入覆盖了 raw_meta 也不要紧：
+    下次排进来时译制前那一步再判一遍、再记上，一次模型也不调。
+    """
+    _set_chinese(conn, article_id)
+    conn.commit()
+
+
+def remove_translation(conn, article_id: int) -> None:
+    """删掉一篇中文文章被当成英文译出来的「译文」：译文行、译文检索块连向量、这些块的段落打分，再记下是中文。
+
+    同一个事务，最后才提交；中途出错由调用方回滚，什么都不变。
+    原文块的段落打分以前因为这篇有译文块被跳过（``mechanism._SCORED_CHUNK``），删了以后由夜间「段落打分」补。
+    """
+    conn.execute("DELETE FROM article_translations WHERE article_id = %s", (article_id,))
+    # 没有译文时只删旧的译文块，向量同一个事务里跟着删（embeddings.sync_article）。
+    replace_translation_chunks(conn, article_id)
+    conn.execute(
+        "DELETE FROM chunk_mechanism WHERE article_id = %s AND ord >= %s AND ord < %s",
+        (article_id, TRANSLATION_ORD_BASE, OCR_ORD_BASE),
+    )
+    _set_chinese(conn, article_id)
     conn.commit()
 
 
@@ -959,7 +994,12 @@ def translate_article(
 
     sample = article.get("body_text") or article.get("body_md") or ""
     language = (article.get("raw_meta") or {}).get("language")
-    if is_chinese(sample, language=language if isinstance(language, str) else None):
+    language = language if isinstance(language, str) else None
+    if article_is_chinese(sample, language=language):
+        if not offline and language is None and not is_chinese(sample):
+            # 开头像英文、整篇明明是中文（8326 开头是一串飞书链接）：记下是中文。待译队列和盘点的 SQL
+            # 只看开头，不记的话每次都把它排进来，又在这里跳过，白占名额。
+            mark_chinese(conn, article_id)
         return TranslateResult(article_id, "skipped", reason="already Chinese")
 
     html, digest = _render_original(conn, article, data_dir)
