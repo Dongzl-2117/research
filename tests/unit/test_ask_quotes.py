@@ -203,7 +203,11 @@ def test_sentences_must_not_lean_on_the_quote_beside_them():
     for sentence in leads:
         assert any("引出旁边的原话" in item for item in _problems(f"{sentence}{quote}。")), sentence
     assert any("「有人」" in item for item in _problems(f"有人把它看成收租{quote}。"))
-    assert _problems(f"他这样说完，利润还是涨了{quote}。") == []
+    # 「他把后果推到极致。」：不到十来个字，说的是哪回事全在旁边的原话里。
+    for sentence in ("他把后果推到极致", "这家店的规矩很硬"):
+        assert any("引出旁边的原话" in item for item in _problems(f"{sentence}{quote}。")), sentence
+    assert _problems(f"他把后果推到极致：商品白送也行，钱从会员费里赚{quote}。") == []
+    assert _problems("这家店的规矩很硬[1]。") == []
 
 
 def test_stubs_that_only_introduce_a_quote_are_dropped_and_the_quote_stays():
@@ -239,6 +243,28 @@ def test_authors_dates_style_and_headings():
     for heading in ("## 为什么便宜", "## 会员费：利润的来源", "## 它贵吗？"):
         assert any("小标题" in item for item in _problems(heading)), heading
     assert _problems("## 会员费和利润\n### 方伟") == []
+
+
+def test_a_period_later_than_its_source_is_a_wrong_conversion():
+    source = {"n": 1, "author": "方伟", "date": "2021-02-02", "title": "季报", "text": "上季度涨价了，开店 12 家。"}
+
+    def late(answer):
+        _text, issues = quotes.review(answer, [source], ["方伟"])
+        return [problem for issue in issues for problem in issue["wrong"]]
+
+    assert late("到 2021 年四季度，价格涨了[1]。") == [
+        "2021 年四季度比标的出处（2021-02-02）还晚。资料里的「上季度」「去年」要按它写的日期换算"
+    ]
+    for sentence in ("2021 年 3 月价格涨了[1]。", "2021 年下半年价格涨了[1]。", "2021年第2季度价格涨了[1]。"):
+        assert late(sentence), sentence
+    # 连着几句出自同一条，只标在后面那句：前面那句也照它查，改的时候把它的原文带上。
+    _text, issues = quotes.review("按 2021 年 6 月的价格，它值 12 亿元。账上有 12 亿元[1]。", [source], ["方伟"])
+    assert [issue["refs"] for issue in issues if "还晚" in "".join(issue["wrong"])] == [[1]]
+    # 出处写的时候已经到了的、谈往后的、只写到年的、表格里起止的月份，都不算。
+    for sentence in ("2020 年四季度价格涨了[1]。", "2021 年 2 月价格涨了[1]。", "公司预计 2021 年四季度涨价[1]。",
+                     "这份合同签到 2022 年[1]。", "| 2020 年 8 月到 2021 年 3 月 | 涨价[1] |",
+                     "2021 年四季度价格涨了。"):
+        assert late(sentence) == [], sentence
 
 
 def test_suggested_questions_verdicts_and_the_rewritten_claim_are_not_checked():
