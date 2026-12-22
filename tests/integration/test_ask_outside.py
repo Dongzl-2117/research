@@ -214,6 +214,23 @@ def test_questions_on_a_line_have_their_own_limit_and_their_own_workers(conn, se
     assert sent == ["note", "article", "note"]
 
 
+def test_trials_do_not_use_up_the_questions_readers_can_ask(conn, settings, monkeypatch):
+    _sample(conn, settings)
+    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    monkeypatch.setattr(ask_module, "chat", lambda _s, _messages, **_k: ("整合好了 [1]。", "synthetic-model"))
+    monkeypatch.setattr(ask_module, "DAILY_LIMIT", 1)
+    monkeypatch.setattr(ask_module, "TRIAL_DAILY_LIMIT", 1)
+    trial = {"question": QUESTION, "unlisted": True, "wait": True}
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/api/v1/ask", json=trial).json()["status"] == "done"
+        full = client.post("/api/v1/ask", json=trial)
+        assert full.status_code == 429 and "试写了 1 次，到了每天 1 次的上限" in full.json()["error"]
+        # 试写满了，读者的那一次还在；读者的用完了，说的是读者的次数。
+        assert client.post("/api/v1/ask", json={"question": QUESTION, "wait": True}).json()["status"] == "done"
+        page = client.post("/api/v1/ask", json={"question": QUESTION})
+        assert page.status_code == 429 and "全站已经问了 1 次" in page.json()["error"]
+
+
 def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypatch):
     _sample(conn, settings)
     monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: ("重新整合好了 [1]。", "synthetic-model"))

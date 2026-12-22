@@ -17,13 +17,13 @@
 from __future__ import annotations
 
 import difflib
-import json
 import re
 import unicodedata
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
 
 from researchlib.citecheck import passage_numbers, unmatched_numbers
+from researchlib.llm import first_json_object
 
 # 页面、接口、核对认的三种标记。原话里可以有「」，以「」]」收尾；换行不进标记。
 MARK = re.compile(r"\[(?P<n>\d{1,3})(?:「(?P<say>[^\n]{1,400}?)」)?\]|\[算[：:](?P<sum>[^\]\n]{1,160})\]")
@@ -222,7 +222,7 @@ _OPENERS = re.compile(
 )
 
 
-def _outside(text: str, change) -> str:
+def outside(text: str, change) -> str:
     """只改标记以外的字：原话是库里的原文，一个字都不动。"""
     out: list[str] = []
     last = 0
@@ -282,19 +282,19 @@ def tidy(answer: str) -> str:
     lines = text.split("\n")
     seen: set[str] = set()
     for at, line in enumerate(lines):
-        if VERDICT.match(line) or _rule_line(line):
+        if VERDICT.match(line) or is_rule(line):
             continue
-        line = _written(_outside(line, _tidy))
+        line = _written(outside(line, _tidy))
         # 表格里每行都写一遍的说明是有用的。
-        lines[at] = line if _row(line) else _outside(line, lambda part: _once(part, seen))
-    return "\n".join(lines)
+        lines[at] = line if is_row(line) else outside(line, lambda part: _once(part, seen))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
 
 
-def _row(line: str) -> bool:
+def is_row(line: str) -> bool:
     return line.lstrip().startswith("|")
 
 
-def _rule_line(line: str) -> bool:
+def is_rule(line: str) -> bool:
     return bool(re.fullmatch(r"[\s|:\-—]*", line))
 
 
@@ -450,11 +450,19 @@ _CONTRAST = re.compile(
     r"(?:并不是|不是|并非|不在于|不只是)[^。！？；\n]{1,36}(?:而是|而在于)|与其说[^。！？；\n]{1,40}(?:不如说|倒不如)"
 )
 _FILLER = re.compile(r"这意味着|核心在于|关键在于|值得注意|不容忽视|毋庸置疑")
-_HEADING = re.compile(r"^\s*(#{1,6})\s*(.+?)\s*#*\s*$")
+HEADING = re.compile(r"^\s*(#{1,6})\s*(.+?)\s*#*\s*$")
 _ASK_HEADING = re.compile(r"[？?：:]|^(?:为什么|为何|怎么|如何|凭什么|谁|哪)")
 NEXT_HEADING = "接着问"
 FIXED_HEADING = "改过的说法"
 _DATE_IN_TEXT = re.compile(r"(?<!\d)(20\d{2})\s*(?:-|年)\s*(\d{1,2})\s*(?:-|月)\s*(\d{1,2})(?!\d)(?:\s*日)?")
+# 「2021 年四季度」「2026 年 3 月」「2025 年下半年」。只写到年的不管，资料里谈往后哪一年是常事。
+_PERIOD = re.compile(
+    r"(?<!\d)(?P<year>20\d{2})\s?年\s?(?:第?(?P<quarter>[一二三四1-4])\s?季度?|(?P<month>\d{1,2})\s?月|(?P<half>[上下])半年)"
+)
+_QUARTER = {"一": 1, "二": 4, "三": 7, "四": 10, "1": 1, "2": 4, "3": 7, "4": 10}
+_AHEAD = re.compile(
+    r"预计|预期|预测|预告|估计|估算|推算|指引|目标|计划|打算|承诺|有望|可能|到期|未来|往后|如果|假如|将|会|要"
+)
 _BLANK = "\x01"
 _SENTENCE_END = re.compile(rf"[。！？!?]+[”’」』）)]*{_BLANK}*")
 
@@ -477,8 +485,8 @@ def sentences(line: str) -> list[tuple[int, int]]:
     return [(a, b) for a, b in spans if line[a:b].strip()]
 
 
-class _Evidence:
-    """每条资料里有哪些数、哪些字对。一篇回答核一遍，只算一次。"""
+class Evidence:
+    """每条资料里有哪些数、哪些字对。两百多条要算 0.2 秒，一篇回答来回核几遍时算一次、接着用。"""
 
     def __init__(self, passages: list[dict]):
         self.items = {int(item["n"]): item for item in passages}
@@ -493,6 +501,10 @@ class _Evidence:
         if number not in self._pairs:
             self._pairs[number] = _bigrams("".join(_texts(self.items[number])))
         return self._pairs[number]
+
+    def sources(self, refs: list[int], rest: str) -> list[dict]:
+        """一句的出处。自己没标的，算后面第一处标着的：连着几句出自同一条资料，只标在最后一句。"""
+        return [self.items[n] for n in refs or cited(rest)[:1] if n in self.items]
 
     def missing(self, text: str, refs: Iterable[int], known: set) -> list:
         """这句里的数，标的出处（refs）和前面已经核过的数（known）里都没有的。"""
@@ -550,10 +562,15 @@ _HANGING = re.compile(
 )
 
 
+# 「他把后果推到极致[190「……」]。」「山姆的上架规则很硬[3「……」]。」：不到十来个字，说的是哪回事全在原话里。
+TEASER = 11
+
+
 def _style_problems(sentence: str) -> list[str]:
     text = plain(sentence)
     found = []
-    if _LEAD_IN.search(text.strip()) or _HANGING.search(sentence):
+    teaser = len(squash(text)) <= TEASER and any(mark["say"] for mark in marks(sentence))
+    if teaser or _LEAD_IN.search(text.strip()) or _HANGING.search(sentence):
         found.append("这半句只是引出旁边的原话。把原话里的意思用自己的话讲出来，标记留着")
     if _SOMEONE.search(text.strip()):
         found.append("「有人」没有交代是谁。是道理就直接讲，是谁的看法就写名字")
@@ -567,31 +584,33 @@ def _style_problems(sentence: str) -> list[str]:
 
 
 def review(
-    answer: str, passages: list[dict], authors: Iterable[str], *, given: str = ""
+    answer: str, passages: list[dict], authors: Iterable[str], *, given: str = "", evidence: Evidence | None = None,
 ) -> tuple[str, list[dict]]:
     """逐句核对。返回 (补上漏标编号的回答, 有问题的句子)。given 是题目，里面的数和名字不用出处。
+    evidence 是同一份资料先算好的，不给就现算。
 
-    每条问题：{"line", "start", "end", "sentence", "refs", "problems"}，line 是第几行，start、end 是在这一行里的位置。
+    每条问题：{"line", "start", "end", "sentence", "refs", "problems", "wrong"}，line 是第几行，start、end 是在这一行里
+    的位置；problems 里和原文对不上的几条另放在 wrong，改不掉时列给读者看，写法上的毛病不列。
     """
     names = sorted({name for name in authors if name}, key=len, reverse=True)
-    evidence = _Evidence(passages)
+    evidence = evidence or Evidence(passages)
     known = passage_numbers({"text": given})
     lines = (answer or "").split("\n")
     issues: list[dict] = []
     section = ""
     for number, line in enumerate(lines):
-        if not line.strip() or _rule_line(line) or VERDICT.match(line):
+        if not line.strip() or is_rule(line) or VERDICT.match(line):
             continue
-        if heading := _HEADING.match(line):
+        if heading := HEADING.match(line):
             section = heading[2]
             # 三级小标题是作者名，不管；二级的要是名词。
             if len(heading[1]) <= 2 and _ASK_HEADING.search(section):
                 problem = "小标题换成名词，不写问句、不带冒号，保留开头的 ##"
-                issues.append(_issue(number, 0, len(line), line, [], [problem]))
+                issues.append(_issue(number, 0, len(line), line, [], [], [problem]))
             continue
         if section in (NEXT_HEADING, FIXED_HEADING):
             continue
-        cell_row = _row(line)
+        cell_row = is_row(line)
         spans = [(0, len(line))] if cell_row else sentences(line)
         # 同一段里标过的出处和算式，这一段别的句子也能用。表格的常写在紧挨着它的那两段里，不一格一格标。
         near = [*marks(line), *(_beside_table(lines, number) if cell_row else [])]
@@ -602,17 +621,21 @@ def review(
         shift = 0
         for start, end in spans:
             sentence = line[start:end]
-            sentence, problems = _check_sentence(sentence, paragraph, evidence, known, names, given, sums)
-            if not cell_row:
-                problems += _style_problems(sentence)
+            sentence, wrong = _check_sentence(sentence, paragraph, evidence, known, names, given, sums)
+            refs = cited(sentence)
+            # 表格第一列常写起止的月份，一行里的出处只管其中一格，不查。
+            sources = [] if cell_row else evidence.sources(refs, line[end:])
+            if late := _too_early(plain(sentence), sources):
+                wrong.append(late)
+                refs = [int(item["n"]) for item in sources]
+            style = [] if cell_row else _style_problems(sentence)
             rebuilt.append(line[cursor:start])
             place = start + shift
             rebuilt.append(sentence)
             shift += len(sentence) - (end - start)
             cursor = end
-            if problems:
-                refs = cited(sentence)
-                issues.append(_issue(number, place, place + len(sentence), sentence, refs, problems))
+            if wrong or style:
+                issues.append(_issue(number, place, place + len(sentence), sentence, refs, wrong, style))
         lines[number] = "".join(rebuilt) + line[cursor:]
     return "\n".join(lines), issues[:MAX_ISSUES]
 
@@ -622,19 +645,22 @@ def _beside_table(lines: list[str], at: int) -> list[re.Match]:
     found: list[re.Match] = []
     for step in (-1, 1):
         index = at + step
-        while 0 <= index < len(lines) and (_row(lines[index]) or not lines[index].strip()):
+        while 0 <= index < len(lines) and (is_row(lines[index]) or not lines[index].strip()):
             index += step
-        if 0 <= index < len(lines) and not _HEADING.match(lines[index]):
+        if 0 <= index < len(lines) and not HEADING.match(lines[index]):
             found += marks(lines[index])
     return found
 
 
-def _issue(line: int, start: int, end: int, sentence: str, refs: list[int], problems: list[str]) -> dict:
-    return {"line": line, "start": start, "end": end, "sentence": sentence, "refs": refs, "problems": problems}
+def _issue(
+    line: int, start: int, end: int, sentence: str, refs: list[int], wrong: list[str], style: list[str]
+) -> dict:
+    return {"line": line, "start": start, "end": end, "sentence": sentence, "refs": refs,
+            "problems": [*wrong, *style], "wrong": wrong}
 
 
 def _check_sentence(
-    sentence: str, paragraph: list[int], evidence: _Evidence, known: set, names: list[str], given: str,
+    sentence: str, paragraph: list[int], evidence: Evidence, known: set, names: list[str], given: str,
     sums: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
     problems: list[str] = []
@@ -676,6 +702,21 @@ def _check_sentence(
     return sentence, problems
 
 
+def _too_early(text: str, homes: list[dict]) -> str:
+    """说的那段日子，标的出处写出来的时候还没到。多半是把资料里的「上季度」「去年」换算错了一年。
+
+    12-23 试写：2021 年 2 月写的「上季度」是 2020 年四季度，回答写成 2021 年四季度，数字核不出来。
+    """
+    latest = max((item.get("date") or "9999" for item in homes), default="9999")
+    if _AHEAD.search(text):
+        return ""
+    for match in _PERIOD.finditer(text):
+        month = _QUARTER.get(match["quarter"]) or (7 if match["half"] == "下" else int(match["month"] or 1))
+        if f"{match['year']}-{month:02d}-01" > latest:
+            return f"{match.group()}比标的出处（{latest}）还晚。资料里的「上季度」「去年」要按它写的日期换算"
+    return ""
+
+
 def _in_sum(value, text: str) -> bool:
     tokens = _tokens(re.sub(r"[=≈]", "+", text)) or []
     return any(isinstance(token, Decimal) and (token == value.value or token * 100 == value.value) for token in tokens)
@@ -689,7 +730,7 @@ def drop_stubs(answer: str) -> str:
     """改过一遍还剩下的「方伟说[12「……」]。」：半句去掉，原话跟到前一句的句号前面。一段开头的没有前一句，不动。"""
     lines = answer.split("\n")
     for at, line in enumerate(lines):
-        if _row(line) or _HEADING.match(line) or VERDICT.match(line):
+        if is_row(line) or HEADING.match(line) or VERDICT.match(line):
             continue
         kept: list[str] = []
         for start, end in sentences(line):
@@ -711,7 +752,7 @@ _FIXED_HEADINGS = (FIXED_HEADING, "现在的判断", "现在的分歧")
 
 
 def _headings(text: str) -> list[str]:
-    return [match[2] for line in (text or "").split("\n") if (match := _HEADING.match(line)) and len(match[1]) == 2]
+    return [match[2] for line in (text or "").split("\n") if (match := HEADING.match(line)) and len(match[1]) == 2]
 
 
 def _columns(text: str) -> set[int]:
@@ -723,7 +764,7 @@ def with_next(text: str, draft: str) -> str:
     if NEXT_HEADING in _headings(text) or NEXT_HEADING not in _headings(draft):
         return text
     lines = draft.split("\n")
-    start = next(i for i, line in enumerate(lines) if (m := _HEADING.match(line)) and m[2] == NEXT_HEADING)
+    start = next(i for i, line in enumerate(lines) if (m := HEADING.match(line)) and m[2] == NEXT_HEADING)
     return text.rstrip() + "\n\n" + "\n".join(lines[start:])
 
 
@@ -787,20 +828,19 @@ def repair_messages(question: str, answer: str, issues: list[dict], passages: li
     ]
 
 
-_JSON = re.compile(r"\{.*\}", re.S)
+def reply_object(text: str) -> dict | None:
+    """模型交回来的那个 JSON 对象，前后多写的话、字符串里直接换行的、没转义的引号都认。读不出来是 None。"""
+    try:
+        data = first_json_object((text or "").replace("\n", " "))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def parse_fixes(text: str, count: int) -> dict[int, str]:
     """模型交回来的改法。格式不对就当没改。"""
-    match = _JSON.search(text or "")
-    if not match:
-        return {}
-    try:
-        data = json.loads(match.group(), strict=False)
-    except json.JSONDecodeError:
-        return {}
     found: dict[int, str] = {}
-    for key, value in data.items() if isinstance(data, dict) else ():
+    for key, value in (reply_object(text) or {}).items():
         if str(key).isdigit() and 1 <= int(key) <= count and isinstance(value, str):
             found[int(key)] = " ".join(value.split("\n")).strip()
     return found
@@ -810,6 +850,9 @@ def parse_fixes(text: str, count: int) -> dict[int, str]:
 _EXCUSE = re.compile(
     r"(?:出处|资料|原文)[^，。；|]{0,6}(?:未给出|没有给出|未提供|没有提供|未提及|没有提到|找不到|没有写)"
 )
+
+
+_BULLET = re.compile(r"\s*[-*]\s+")
 
 
 def apply_fixes(answer: str, issues: list[dict], fixes: dict[int, str]) -> tuple[str, int]:
@@ -827,14 +870,21 @@ def apply_fixes(answer: str, issues: list[dict], fixes: dict[int, str]) -> tuple
         old = line[issue["start"]:issue["end"]]
         new = fixes[index]
         shape = old.lstrip()[:1]
+        start = issue["start"]
+        # 列表里的一条，前面的「- 」不算在句子里，改法带不带都行。
+        if bullet := _BULLET.match(old):
+            start += bullet.end()
+            old = old[bullet.end():]
+            new = new[own.end():] if (own := _BULLET.match(new)) else new
         if shape == "|" and new.count("|") != old.count("|"):
             continue
-        if shape == "#" and not _HEADING.match(new):
+        if shape == "#" and not HEADING.match(new):
             continue
         if new == old.strip() or (_EXCUSE.search(new) and not _EXCUSE.search(old)):
             continue
         if new and shape not in "|#" and re.match(r"\s*(?:#|\||[-*]\s)", new):
             continue
-        lines[issue["line"]] = line[: issue["start"]] + new + line[issue["end"]:]
+        line = line[:start] + new + line[issue["end"]:]
+        lines[issue["line"]] = "" if _BULLET.fullmatch(line) else line
         changed += 1
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)), changed

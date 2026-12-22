@@ -1,0 +1,98 @@
+"""写完以后拿原文逐句再对一遍：编号怎么写，交回来的哪些收、哪些不收（ask_verify）。"""
+
+from researchlib import ask_quotes as quotes
+from researchlib import ask_verify as verify
+
+PASSAGES = [
+    {
+        "n": 1, "author": "方伟", "date": "2025-03-02", "title": "仓储店的账",
+        "text": "开市客的毛利率只有 11%，运营费用率 9%。会员费一年收 46 亿美元，几乎全是利润。",
+    },
+    {
+        "n": 2, "author": "方伟", "date": "2025-05-01", "title": "谁抢谁的生意",
+        "text": "仓储店对大卖场的冲击，比对便利店大得多。北美续费率 92.7%。",
+    },
+]
+AUTHORS = {"方伟"}
+ANSWER = (
+    "开市客毛利率 11%[1「开市客的毛利率只有 11%，运营费用率 9%」]，费用率 9%[1]。一家店放 5200 种商品[1]。\n\n"
+    "## 对手\n仓储店的冲击比便利店大[2]。\n\n"
+    "| 年份 | 续费率 |\n|---|---|\n| 2025 | 92.7%[2] |\n\n"
+    "## 接着问\n- 会员费还能涨多少"
+)
+
+
+def _numbered(answer=ANSWER):
+    _text, issues = quotes.review(answer, PASSAGES, AUTHORS)
+    return verify.numbered(answer, issues)
+
+
+def _apply(fixes, answer=ANSWER):
+    _text, units = _numbered(answer)
+    return verify.apply(answer, units, {n: (new, "对不上") for n, new in fixes.items()}, PASSAGES, AUTHORS)
+
+
+def test_every_sentence_gets_a_number_and_what_the_rules_found():
+    text, units = _numbered()
+    assert "<1> 开市客毛利率 11%[1「" in text
+    assert "<2> 一家店放 5200 种商品[1]。（程序查到：数字 5200 在标的出处里找不到）" in text
+    # 小标题、表头下面那道线、接着问不编号，表格一行算一句。
+    assert "\n## 对手\n<3> 仓储店的冲击比便利店大[2]。" in text
+    assert "<4> | 年份 | 续费率 |\n|---|---|\n<5> | 2025 | 92.7%[2] |" in text
+    assert text.endswith("## 接着问\n- 会员费还能涨多少") and len(units) == 5
+
+
+def test_headings_are_numbered_only_when_the_rules_object():
+    text, _units = _numbered("## 为什么便宜\n毛利率 11%[1]。")
+    assert text.startswith("<1> ## 为什么便宜（程序查到：小标题换成名词")
+
+
+def test_replies_are_read_with_or_without_the_reason():
+    reply = (
+        '好的：\n{"3": {"错": "调了个儿", "改": "<3> 冲击比对便利店大[2]。"}, "2": "少一句[1]。",'
+        ' "9": "没有这一句", "x": "?"}'
+    )
+    assert verify.parse(reply, 5) == {3: ("冲击比对便利店大[2]。", "调了个儿"), 2: ("少一句[1]。", "")}
+    assert verify.parse("{}", 5) == {}
+    assert verify.parse("都对得上", 5) is None and verify.parse('{"1": ', 5) is None
+    # 原话里没转义的引号、字符串里直接换行的，照样读得出来。
+    loose = '{"1": {"错": "多了"很"字", "改": "便宜[1]。\n"}}'
+    assert verify.parse(loose, 5) == {1: ("便宜[1]。", '多了"很"字')}
+    # 写在句子后面的毛病一起抄回来的去掉，里面自己有括号也一样。
+    copied = '{"1": "四季度赚了钱[1]。（程序查到：2021 年四季度比标的出处（2021-02-02）还晚）"}'
+    assert verify.parse(copied, 5) == {1: ("四季度赚了钱[1]。", "")}
+
+
+def test_fixes_go_back_in_place_and_are_logged():
+    answer, log = _apply({3: "仓储店对大卖场的冲击比对便利店大[2]。", 2: "", 5: "| 2025 年 | 92.7%[2] |"})
+    assert "\n仓储店对大卖场的冲击比对便利店大[2]。\n" in answer and "5200" not in answer
+    assert "| 2025 年 | 92.7%[2] |" in answer and answer.endswith("- 会员费还能涨多少")
+    assert [item["now"] for item in log] == ["", "仓储店对大卖场的冲击比对便利店大[2]。", "| 2025 年 | 92.7%[2] |"]
+    assert log[1] == {
+        "was": "仓储店的冲击比便利店大[2]。", "now": "仓储店对大卖场的冲击比对便利店大[2]。", "why": "对不上",
+    }
+
+
+def test_fixes_that_lose_or_invent_something_are_refused():
+    for number, new in (
+        (1, "开市客毛利率 11%，费用率 9%[1]。"),  # 丢了原话
+        (3, "仓储店对大卖场的冲击比对便利店大。"),  # 丢了出处
+        (3, "仓储店对大卖场的冲击是便利店的 3 倍[2]。"),  # 添了资料里没有的数
+        (3, "仓储店对大卖场的冲击比对便利店大[2]。" + "这一句越写越长，把别的事也写进来了。" * 4),
+        (5, "| 2025 | 92.7%[2] | 多一格 |"),
+        (5, ""),
+    ):
+        assert _apply({number: new}) == (ANSWER, []), new
+
+
+def test_quotes_in_a_fix_are_matched_against_the_library_first():
+    # 少个空格、少个标点不算对不上，换成库里的原字，收尾的句号也补上。
+    answer, log = _apply({1: "开市客毛利率只有 11%[1「开市客的毛利率只有11%运营费用率9%」]，费用率 9%[1]。"})
+    assert "毛利率只有 11%[1「开市客的毛利率只有 11%，运营费用率 9%。」]" in answer and len(log) == 1
+
+
+def test_an_item_of_a_list_keeps_its_bullet():
+    answer = "两笔账：\n\n- 毛利率 12%[1]。\n- 会员费 46 亿美元[1]。"
+    for new in ("毛利率 11%[1]。", "- 毛利率 11%[1]。"):
+        assert _apply({2: new}, answer)[0] == "两笔账：\n\n- 毛利率 11%[1]。\n- 会员费 46 亿美元[1]。"
+    assert _apply({3: ""}, answer)[0] == "两笔账：\n\n- 毛利率 12%[1]。\n"
