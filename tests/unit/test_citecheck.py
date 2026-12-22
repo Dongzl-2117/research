@@ -298,3 +298,61 @@ def test_words_from_the_question_and_names_in_context_are_not_flagged():
     problems = check_answer(answer, SHARED, ["李四", "王小明"])[0]["problems"]
     assert problems == ["引号里的「第一原则」在所引段落里找不到"]
     assert check_answer(answer, SHARED, ["李四", "王小明"], question="硬折扣的第一原则是什么？") == []
+
+
+# 回答每句开头的标签（ask.ANSWER_FORMAT）：【事实】【观点·作者】【推断】。
+def test_inference_without_a_source_is_not_flagged_but_facts_still_are():
+    answer = (
+        "### 支持\n"
+        "- 【观点·方伟】方伟在 2025-03-12 认为视频号是腾讯新的广告库存[1]。\n"
+        "- 【推断】这说明广告收入的增长还没到头。\n"
+        "- 【事实】飞天茅台的批价回到了高位。\n"
+    )
+    flags = check_answer(answer, CITATIONS, AUTHORS)
+    assert [flag["sentence"] for flag in flags] == ["【事实】飞天茅台的批价回到了高位。"]
+    assert flags[0]["problems"] == ["这句没有标注出处"]
+
+
+def test_inference_label_variants_and_the_clause_after_a_semicolon():
+    answer = (
+        "**【推断】** 渠道的压力会先传到批价上；经销商会先减少进货。\n"
+        "[推断] 库存周转会放慢。\n"
+        "（推断）提价窗口可能推后。"
+    )
+    assert check_answer(answer, CITATIONS, AUTHORS) == []
+
+
+def test_numbers_in_an_inference_are_still_checked():
+    # 带了出处的推断照样核数字；只是换了说法不报「几乎没有一样的说法」。
+    cited = "【推断】按 35% 的增速算，库存周转会继续放慢，经销商备货意愿下降[1]。"
+    assert check_answer(cited, CITATIONS, AUTHORS)[0]["problems"] == ["数字 35% 不在所引段落里"]
+    assert check_answer(cited.replace("35%", "21%"), CITATIONS, AUTHORS) == []
+    # 不带出处的推断写了数，数字没处核，要回原文看。
+    uncited = check_answer("【推断】明年批价会到 2,600 元。", CITATIONS, AUTHORS)
+    assert uncited[0]["problems"] == ["推断里的数字 2600元 没有出处"]
+
+
+def test_a_labeled_fact_with_unrelated_wording_is_still_flagged():
+    answer = "【事实】苹果手机在印度的出货量大幅上升，供应链迁移加快[1]。"
+    assert check_answer(answer, CITATIONS, AUTHORS)[0]["problems"] == ["和所引段落几乎没有一样的说法"]
+
+
+def test_the_author_named_in_an_opinion_label_must_match_the_cited_passage():
+    answer = "【观点·乘风破浪】视频号是新的广告库存[1]。"
+    assert check_answer(answer, CITATIONS, AUTHORS)[0]["problems"] == ["所引段落不是乘风破浪写的"]
+
+
+def test_label_counts():
+    from researchlib.citecheck import label_counts, sentence_label
+
+    answer = (
+        "### 结论\n"
+        "【观点·方伟】视频号是新的广告库存[1]。【推断】广告收入还会涨。\n"
+        "- 【事实】批价在 2300 元附近[2]。\n"
+        "- 渠道库存约 1.5 个月[2]。\n"
+        "资料里没有谈到推翻条件。"
+    )
+    assert label_counts(answer) == {"事实": 1, "观点": 1, "推断": 1, "未标": 1}
+    assert sentence_label("- **【推断】**这说明……") == "推断"
+    assert sentence_label("1. 【观点：方伟】……") == "观点"
+    assert sentence_label("推断：没有括号的不算标签") == ""

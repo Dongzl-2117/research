@@ -5,8 +5,26 @@ from pathlib import Path
 
 import psycopg
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+PRODUCTION_SOURCES = ROOT / "config" / "sources.yaml"
+# 正式配置停用了林文丰飞书。集成测试仍要测飞书导入、目录和阅读，所以夹具只在测试用来源表里打开这一项。
+TEST_FEISHU_SOURCE = "linwenfeng-feishu"
+
+
+def write_test_sources(dest: Path) -> Path:
+    """从正式 sources.yaml 复制一份，只把飞书来源打开，给集成测试用。"""
+    raw = yaml.safe_load(PRODUCTION_SOURCES.read_text(encoding="utf-8"))
+    found = False
+    for item in raw["sources"]:
+        if item.get("id") == TEST_FEISHU_SOURCE:
+            item["enabled"] = True
+            found = True
+    if not found:
+        raise RuntimeError(f"{PRODUCTION_SOURCES} 里没有 {TEST_FEISHU_SOURCE}")
+    dest.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return dest
 
 
 def _database_name(url: str) -> str:
@@ -51,7 +69,7 @@ def settings(database_url, tmp_path):
             "DATABASE_URL": database_url,
             "DATA_DIR": str(tmp_path / "data"),
             "PUBLIC_BASE_URL": "https://investment.zldong.com",
-            "SOURCES_FILE": str(ROOT / "config" / "sources.yaml"),
+            "SOURCES_FILE": str(write_test_sources(tmp_path / "sources.yaml")),
             "BIND_HOST": "127.0.0.1",
             "BIND_PORT": "8088",
             "DISPLAY_TIMEZONE": "Asia/Shanghai",

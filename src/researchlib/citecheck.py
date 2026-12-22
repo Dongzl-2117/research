@@ -14,6 +14,12 @@
 小标题和「资料只覆盖了谁、哪几年」这类交代资料范围的话不要出处。以前这三种都报「这句没有标注出处」，
 一篇回答 20 条提示里常有十七八条是它们，数字、引语对不上的真问题被挤到上限以外（11-27）。
 
+回答每句开头带标签（【事实】【观点·作者】【推断】，见 ask.ANSWER_FORMAT）。标成【推断】的句子是模型从前面带出处的内容
+推出来的，资料里没有人这样说过，可以不带出处：不报「这句没有标注出处」，分号接着写的后半句也算推断。
+推断带了 [n] 的照常核数字、引语、作者和日期，只是不查「几乎没有一样的说法」（推断本来就换了说法）；
+推断里写了数字却没带出处的，报「推断里的数字没有出处」，数字只能照抄带出处的原文。
+标签本身不算句子里的说法：「【观点·方伟】」里的方伟照旧要和所引段落的作者对上。
+
 所引段落是没译的英文原文时，中文句子和它字对字比不了：不查「几乎没有一样的说法」，中文引语也不按原文找；
 数字照查，英文拼出来的数（forty-seven、two hundred）也算；换了单位的按数值比（4700 万 = 47 million，
 32 亿 = $3.2 billion）。引语和原文只差「的」「了」这类虚字的不算对不上。
@@ -182,6 +188,38 @@ def _claim_spans(answer: str, *, include_uncited: bool = False) -> list[tuple[st
 
 
 _LIST_ITEM = re.compile(r"\s*(?:[-*+]\s+|\d{1,3}[.、)）]\s*|[(（]\d{1,3}[)）]\s*)")
+# 句首的标签：【事实】【观点·方伟】【推断】。方括号、圆括号的写法也认，前后可以有加粗。
+# 空白用占有量词（*+），一长串空白也不回溯（见 AGENTS.md「一条坏输入不能卡死」）。
+_LABEL = re.compile(
+    r"^\s*+(?:\*\*)?+\s*+[【\[（(](事实|观点|推断)(?:[·・:：\s]++([^】\]）)]{1,20}))?[】\]）)]\s*+(?:\*\*)?+\s*+"
+)
+LABELS = ("事实", "观点", "推断")
+
+
+def _split_label(text: str) -> tuple[str, re.Match | None, str]:
+    """(行首的列表符号, 句首标签, 标签后面的正文)。只认行首的列表符号，句中的「1.」不动。"""
+    text = text or ""
+    head = _LIST_ITEM.match(text)
+    prefix = head.group(0) if head else ""
+    rest = text[len(prefix):]
+    match = _LABEL.match(rest)
+    return prefix, match, rest[match.end():] if match else rest
+
+
+def sentence_label(text: str) -> str:
+    """句首标的是哪一类：「事实」「观点」「推断」，没标是空字符串。列表符号、行首加粗不算。"""
+    _prefix, match, _rest = _split_label(text)
+    return match.group(1) if match else ""
+
+
+def _drop_label(text: str) -> str:
+    """去掉句首标签，算「一样的说法」时不让「事实」「推断」这两个字凑数。作者名留在句子里照旧核。"""
+    prefix, match, rest = _split_label(text)
+    if not match:
+        return text
+    return f"{prefix}{match.group(2) or ''} {rest}"
+
+
 _SENTENCE_END = "。！？!?"
 _CLAUSE_END = "；;"
 # 交代资料范围的话（提示词要求回答说明资料只覆盖了谁、哪几年、缺什么）：不带要核的数时不要出处。
@@ -304,12 +342,27 @@ def _expand_dates(text: str) -> str:
 
 
 def check_claim(
-    text: str, refs: list[int], citations: list[dict], authors: Iterable[str], *, question: str = ""
+    text: str,
+    refs: list[int],
+    citations: list[dict],
+    authors: Iterable[str],
+    *,
+    question: str = "",
+    inference: bool | None = None,
 ) -> list[str]:
-    """question：读者问的话。回答把问题里的说法加上引号（「方伟说的“底线利润”」）是在指这个词，不是引原文。"""
+    """question：读者问的话。回答把问题里的说法加上引号（「方伟说的“底线利润”」）是在指这个词，不是引原文。
+
+    inference：这句是不是标了【推断】，不传就按句首标签认。推断不带出处不算问题，带了照常核数字、引语、
+    作者和日期，只是不查「几乎没有一样的说法」。
+    """
+    if inference is None:
+        inference = sentence_label(text) == "推断"
     text = _expand_dates(text)
     asked = _plain(question)
     if not refs:
+        if inference:
+            # 推断可以不带出处，但数字只能照抄带出处的原文：写了数又没出处，要回原文核。
+            return [f"推断里的数字 {number.label} 没有出处" for number in _claim_numbers(text)]
         return ["这句没有标注出处"]
     problems: list[str] = []
     by_number = {int(item["n"]): item for item in citations if "n" in item}
@@ -364,13 +417,18 @@ def check_claim(
         if compact in digits or _plain(match.group(0)) in plain:
             continue
         problems.append(f"日期 {wanted} 和所引段落对不上")
-    stripped = _FULL_DATE.sub(" ", _REF.sub(" ", text))
+    stripped = _FULL_DATE.sub(" ", _REF.sub(" ", _drop_label(text)))
     for name in named:
         stripped = stripped.replace(name, " ")
     claim_pairs = _bigrams(stripped)
-    if not foreign and len(claim_pairs) >= 6 and not (claim_pairs & _bigrams(raw)):
+    if not inference and not foreign and len(claim_pairs) >= 6 and not (claim_pairs & _bigrams(raw)):
         problems.append("和所引段落几乎没有一样的说法")
     return problems
+
+
+def _shown(text: str) -> str:
+    """页面上列出的句子：去掉列表符号和 [n]。"""
+    return re.sub(r"^\s*(?:[-*+]|\d+[.、)])\s*", "", _REF.sub("", text)).strip(" #*")
 
 
 def check_answer(
@@ -383,7 +441,23 @@ def check_answer(
     spans = _claim_spans(answer, include_uncited=True)
     # 交代资料范围的话用分号接着写的后半句（「资料只覆盖方伟；没有其他作者的看法。」）也不要出处：记着它在哪儿结束。
     about_sources_end = -1
+    # 【推断】用分号接着写的后半句也是推断，同理记着上一句推断在哪儿结束。
+    inference_end = -1
     for index, (text, refs, start, end) in enumerate(spans):
+        label = sentence_label(text)
+        inference = label == "推断" or (
+            not label and inference_end >= 0 and "\n" not in answer[inference_end:start]
+        )
+        inference_end = end if inference and text.rstrip("* ").endswith(tuple(_CLAUSE_END)) else -1
+        if not refs and inference:
+            # 推断不往后借出处：后半句的出处是它自己的依据，不一定撑得住这句推论。
+            problems = check_claim(text, [], citations or [], names, question=question, inference=True)
+            if problems:
+                flags.append({"sentence": _shown(text), "refs": [], "problems": problems})
+                if len(flags) >= MAX_FLAGS:
+                    break
+            about_sources_end = -1
+            continue
         if not refs:
             # 出处写在整句末尾的，前面的分句按它核；小标题、交代资料范围的话不提示。
             refs = _later_refs(answer, spans, index)
@@ -397,10 +471,24 @@ def check_answer(
                     about_sources_end = end if about and text.rstrip("* ").endswith(tuple(_CLAUSE_END)) else -1
                     continue
         about_sources_end = -1
-        problems = check_claim(text, refs, citations or [], names, question=question)
+        problems = check_claim(text, refs, citations or [], names, question=question, inference=inference)
         if problems:
-            sentence = re.sub(r"^\s*(?:[-*+]|\d+[.、)])\s*", "", _REF.sub("", text)).strip(" #*")
-            flags.append({"sentence": sentence, "refs": refs, "problems": problems})
+            flags.append({"sentence": _shown(text), "refs": refs, "problems": problems})
             if len(flags) >= MAX_FLAGS:
                 break
     return flags
+
+
+def label_counts(answer: str) -> dict[str, int]:
+    """回答里各类句子各有几句：事实、观点、推断，没标签的算「未标」。小标题、交代资料范围的话不算。
+
+    问库写完时记进 stats.labels，新旧提示词比的时候看推断占多少、有多少句没按要求标。
+    """
+    counts = {"事实": 0, "观点": 0, "推断": 0, "未标": 0}
+    answer = answer or ""
+    for text, refs, start, end in _claim_spans(answer, include_uncited=True):
+        label = sentence_label(text)
+        if not label and not refs and (_about_sources(text) or _needs_no_source(answer, text, start, end)):
+            continue
+        counts[label or "未标"] += 1
+    return counts
