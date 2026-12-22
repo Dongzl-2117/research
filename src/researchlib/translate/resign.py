@@ -67,9 +67,11 @@ REMOVE_LIMIT = 20
 PIECE = 12
 
 # 有这一版回执、原文没改过的译文（没译完的也算：先放英文的段照旧放英文，别的段重签）。
+# 停用的来源不看（和待译队列一样）：网站不显示、译制也会跳过，报出来没人能处理（林文丰飞书 12-22 停用）。
 CANDIDATES_SQL = f"""
     SELECT a.id, t.provenance->'pipeline' AS pipeline, coalesce(t.provenance->>'schema', '') AS receipt_schema
     FROM articles a
+    JOIN sources s ON s.id = a.source_id AND s.enabled
     JOIN article_translations t ON t.article_id = a.id
     WHERE t.content_hash = a.content_hash
       AND a.duplicate_of IS NULL AND {visible_sql("a")} AND {SITE_VISIBLE}
@@ -78,10 +80,11 @@ CANDIDATES_SQL = f"""
 """
 
 # 带着译文、正文里有汉字的篇（不管回执是哪一版）。英文文章正文一个汉字都没有，这一条正则就筛掉。
-# 标了英文（raw_meta.language = en）的听标的：人看过、要留译文的，这样标。
+# 标了英文（raw_meta.language = en）的听标的：人看过、要留译文的，这样标。停用的来源不碰，库里的行留着。
 TRANSLATED_HAN_SQL = f"""
     SELECT a.id, coalesce(nullif(a.body_text, ''), a.body_md, '') AS body, coalesce(t.body_text, '') AS zh_text
     FROM articles a
+    JOIN sources s ON s.id = a.source_id AND s.enabled
     JOIN article_translations t ON t.article_id = a.id
     WHERE a.duplicate_of IS NULL AND {visible_sql("a")} AND {SITE_VISIBLE}
       AND coalesce(a.raw_meta->>'language', '') <> 'en'
@@ -337,10 +340,16 @@ def run(conn, settings, *, ids: list[int] | None = None, dry_run: bool = False, 
                 reasons[article_id] = f"chinese:{reason}"
                 say(f"#{article_id} 是中文文章，却带着译文（{reason}）")
                 continue
+            if result.reason in ("not found", "source disabled"):
+                # 列完名单以后文章删了、来源停用了：网站不再显示，不用处理，也不报。
+                say(f"#{article_id} 跳过（{result.reason}）")
+                continue
             wanted = result.untranslated
             slots_left = repair_limit - len(found["repaired"]) - len(found["repair-failed"])
             hold = ""
-            if not repair:
+            if result.reason != "needs-model":
+                hold = f"译制交回「{result.reason}」，补译帮不上"
+            elif not repair:
                 hold = "只重签"
             elif out_of_credit:
                 hold = "今晚补译遇到欠费或鉴权问题，先停"

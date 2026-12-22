@@ -317,3 +317,29 @@ def test_resign_removes_at_most_the_nightly_limit(conn, settings, monkeypatch):
     found = resign.run(conn, settings, remove_limit=1, say=lambda _text: None)
     assert found["removed"] == [first] and found["chinese"] == [second]
     assert resign.run(conn, settings, remove_limit=1, say=lambda _text: None)["removed"] == [second]
+
+
+def test_resign_leaves_disabled_sources_alone(conn, settings, monkeypatch):
+    """停用的来源（林文丰飞书 12-22 停用）网站不显示、译制也跳过：重签不看、不报，误译也不删，库里的行留着。"""
+    chinese = _chinese_article(conn, settings, "paused-zh")
+    _stored_translation(conn, chinese, CHINESE)
+    english = _article(conn, settings, "paused-en")
+    monkeypatch.setattr(service, "chat_json", _model)
+    service.translate_article(conn, english, data_dir=settings.data_dir)
+    _swallow_second_paragraph(conn, settings, english)
+    conn.execute("UPDATE sources SET enabled = false WHERE id = 'stratechery'")
+    conn.commit()
+    monkeypatch.setattr(service, "chat_json", _no_model)
+    monkeypatch.setattr(resign.Settings, "from_env", staticmethod(lambda: settings))
+    monkeypatch.setattr(resign, "connect", lambda _settings: _Borrowed(conn))
+    assert resign.main([]) == 0
+    status = read_status(settings.data_dir, resign.TASK)
+    assert status["ok"] is True
+    assert status["removed"] == [] and status["chinese"] == [] and status["needsModel"] == []
+    assert conn.execute("SELECT 1 FROM article_translations WHERE article_id = %s", (chinese,)).fetchone()
+    assert _zh_chunks(conn, chinese) > 0
+    conn.rollback()
+    assert resign.run(conn, settings, say=lambda _text: None)["checked"] == 0
+    # 点名看也一样：译制交回 source disabled，跳过、不报、不花钱。
+    named = resign.run(conn, settings, ids=[english], say=lambda _text: None)
+    assert named["needs-model"] == [] and named["repair-failed"] == [] and named["repaired"] == []
