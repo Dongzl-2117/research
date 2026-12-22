@@ -12,10 +12,12 @@ from researchlib.retrieval import (
     Budget,
     Passage,
     Query,
+    _apart,
     _past_threshold,
     _scores_apart,
     _views_only,
     filing_factor,
+    fuse_semantic,
     hold_back,
     official_ids,
     select,
@@ -85,6 +87,26 @@ def test_articles_are_measured_against_articles_only():
     # 财报和全部一起比：离问题远的财报不会因为财报里数它最近就拿高分。
     far = _scores_apart({(1, 0): 0.90, (2, 0): 0.88, (100, 0): 0.40}, {(100, 0)})
     assert far[(100, 0)] == 0.0
+
+
+def test_article_scores_do_not_move_when_a_filing_scores_higher():
+    def notes():
+        return [passage(1, 10.0, semantic=0.2), passage(2, 6.0, semantic=1.0)]
+
+    alone = {p.article_id: p.score for p in fuse_semantic(notes(), [1.0, 1.0], OFFICIAL)}
+    mixed = fuse_semantic([*notes(), passage(100, 40.0, "filings", semantic=1.0)], [1.0, 1.0, 1.0], OFFICIAL)
+    assert {p.article_id: p.score for p in mixed if p.source_id == "notes"} == alone
+    assert mixed[-1].score > max(alone.values())
+    only = fuse_semantic([passage(100, 40.0, "filings", semantic=1.0)], [1.0], OFFICIAL)
+    assert only[0].score == 40.0
+
+
+def test_articles_and_filings_look_for_candidates_apart():
+    both = Scope(source_ids=["notes", "filings"], company_id=3)
+    assert [part.source_ids for part in _apart(both, OFFICIAL)] == [["notes"], ["filings"]]
+    assert all(part.company_id == 3 for part in _apart(both, OFFICIAL))
+    for one in (Scope(source_ids=["notes"]), Scope(source_ids=["filings"]), replace(both, article_id=7)):
+        assert _apart(one, OFFICIAL) == [one]
 
 
 def test_extra_filings_move_down_the_page_and_none_is_lost():

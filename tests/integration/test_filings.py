@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import ask as ask_module
-from researchlib import digest, mechanism, retrieval, views
+from researchlib import digest, embeddings, mechanism, retrieval, views
 from researchlib.boilerplate import rewash
 from researchlib.filings import convert, crawl
 from researchlib.filings.notices import Company, load_companies
@@ -334,6 +334,56 @@ def test_filings_join_the_results_without_pushing_articles_out(conn, site, setti
     after = retrieval.retrieve(conn, text, everyone, sources, budget=budget).passages
     notes, places = split(after)
     assert set(notes) == {passage.article_id for passage in before} and 0 < len(places) <= 4
+
+
+def test_articles_and_filings_are_fetched_separately(conn, site, settings, monkeypatch):
+    everyone, written, sources = _notes_and_many_filings(conn, site, settings)
+    official = retrieval.official_ids(sources)
+    query = retrieval.analyze(conn, "存货周转天数", sources, company_rows=load_company_rows(conn))
+
+    def key(row):
+        return row["article_id"], row["ord"]
+
+    # 只取 8 段：一起找时前 8 段全是财报。分开找，文章照旧是那 8 段，财报另取两段。
+    together = retrieval._candidates(conn, query, everyone, 8, enough=8)
+    alone = {key(row) for row in retrieval._candidates(conn, query, written, 8, enough=8)}
+    rows = retrieval._candidates_apart(conn, query, everyone, official, limit=8, enough=8)
+    assert alone and not alone <= {key(row) for row in together}
+    assert {key(row) for row in rows if row["source_id"] != SOURCE} == alone
+    assert 0 < sum(row["source_id"] == SOURCE for row in rows) <= 4
+
+    # 按意思找也一样。财报那一段和问题一模一样近，文章差一点。
+    def embed(texts):
+        return [[1.0, 0.0 if "号仓库投产" in text else 0.5 if "仓库里的存货" in text else 9.0]
+                + [0.0] * (embeddings.DIM - 2) for text in texts]
+
+    embeddings.use_embedder(embed)
+    try:
+        embeddings.backfill(conn)
+        conn.commit()
+        kind, vector = embeddings.column_type(conn), embeddings.literal(embed(["号仓库投产"])[0])
+        notes = {row["id"] for row in conn.execute("SELECT id FROM articles WHERE source_id <> %s", (SOURCE,))}
+        with conn.transaction():
+            found = retrieval._vector_lookup(conn, kind, vector, everyone, [], 8, [], official=official)
+        assert sum(article_id in notes for article_id, _ord in found) == 8 and len(found) == 12
+        # 只找文章时，走索引就跳过财报，不用退回去把每一段的距离都算一遍。
+        asked, execute = [], conn.execute
+        monkeypatch.setattr(conn, "execute", lambda sql, *rest, **kw: asked.append(sql) or execute(sql, *rest, **kw))
+        with conn.transaction():
+            found = retrieval._vector_keys(conn, kind, vector, written, 4, official=official)
+        assert len(found) == 4 and {article_id for article_id, _ord in found} <= notes
+        assert not any("ORDER BY x.dist" in sql for sql in asked)
+    finally:
+        embeddings.use_embedder(None)
+
+
+def test_every_passage_of_a_filing_is_about_its_company(conn, site, settings):
+    """正文只写「本集团」，不写公司名：问这家公司时照样算写全了，公司名不必再出现一遍。"""
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    found = retrieval.retrieve(conn, "泡泡玛特 存货周转天数", scope, sources).passages
+    assert found and "泡泡玛特" not in found[0].body and found[0].coverage == 1.0
 
 
 def test_questions_about_what_people_think_leave_filings_out(conn, site, settings):
