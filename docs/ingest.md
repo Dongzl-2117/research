@@ -10,7 +10,7 @@
 | fangwei-zsxq | zsxq | `research-ingest-zsxq` |
 | chengfengpolang | zsxq | `research-ingest-zsxq` |
 | gudujinhuati | markdown | `research-ingest-markdown`；定时抓取 `research-crawl-wechat` |
-| latepost | wechat_mp | `research-ingest-wechat`；定时抓取 `research-crawl-wechat`（只查最新一页）。历史回填见下面「晚点LatePost」 |
+| latepost | wechat_mp | `research-ingest-wechat`；定时抓取 `research-crawl-wechat`（平时只查最新一页，停过几天自己往前翻）。历史回填见下面「晚点LatePost」 |
 | linwenfeng-mp | wechat_mp | `research-ingest-wechat` |
 | linwenfeng-feishu | feishu | `research-ingest-feishu` |
 | heiheiwuchang | markdown | `research-ingest-markdown` |
@@ -120,7 +120,7 @@ docker compose exec app research-ingest-markdown \
 
 ## 公众号定时抓取
 
-`research-crawl-wechat` 抓配置里写了 `ghid`（公众号原始 ID，gh_ 开头）的公众号：孤独进化体（`scripts/crawl-gudujinhuati.sh`，每天 09:20）、方伟公众号（`scripts/crawl-fangwei-mp.sh`，每天 08:10、20:10；11 月 7 日起，以前用仓库外的 `dl.py` 取极致了按段估图位置的正文）和晚点LatePost（`scripts/crawl-latepost.sh`，每天 08:30、20:30，只查最新一页）。都由 launchd 定时跑，见 [backup.md](backup.md)。不带 `--backfill` / `--list-only` 时只查最新一页，定时任务都是这样：
+`research-crawl-wechat` 抓配置里写了 `ghid`（公众号原始 ID，gh_ 开头）的公众号：孤独进化体（`scripts/crawl-gudujinhuati.sh`，每天 09:20）、方伟公众号（`scripts/crawl-fangwei-mp.sh`，每天 08:10、20:10；11 月 7 日起，以前用仓库外的 `dl.py` 取极致了按段估图位置的正文）和晚点LatePost（`scripts/crawl-latepost.sh`，每天 08:30、20:30，只查最新一页）。都由 launchd 定时跑，见 [backup.md](backup.md)。不带 `--backfill` / `--list-only` 时平时只查最新一页，定时任务都是这样：
 
 ```bash
 docker compose exec app research-crawl-wechat --source gudujinhuati --dry-run   # 只看哪些是新的
@@ -129,8 +129,10 @@ docker compose exec app research-crawl-wechat --source gudujinhuati             
 
 - 文章列表向极致了（dajiala）查：每查一次约 0.14 元，`--dry-run` 也要查。key 是仓库根 `.env` 里的 `DAJIALA_KEY`，docker compose 透传进容器。极致了限速每分钟 5 次，两次调用之间隔 13 秒。
 - 列表里有比库里最新一篇还早的文章，却一篇都对不上库里的：多半是 `ghid` 写成了别的号，这次一篇都不取，退出码 1。列表里都比库里新的（很久没抓、新文章超过一页）照常取。
+- 停过几天再抓（12-22）：最新一页一篇都没抓过、库里又不是空的，说明更早的新文章已经排到后面几页，接着往前翻，翻到有一页接上库里已有的为止，每多翻一页约 0.14 元，最多 10 页（`CATCH_UP_PAGES`）。平时最新一页里总有抓过的，一页都不多翻；新来源头一次抓（库是空的）也不翻，历史走 `--backfill`。翻满 10 页还没接上、或者接口没给翻页的游标，取到的照常留下，另记一条失败，提示用 `--look-back <页数>` 多翻几页补（见下一条；别用 `--backfill`，这个来源以前回填过的话，那边记着上次翻到哪儿，不会从最新一页重新查）。翻到比库里最新一篇还早的文章、仍然一篇都对不上，按上一条当成抓错了号，一篇都不取。以前只读第一页、先取最新的：11-27 到 12-08 停站恢复后，方伟公众号只补回第一页的 10 篇，11-27、11-28 两天的再也翻不到。
+- 每月多往前核几页（12-22）：上一条只管最新一页整页接不上的情况，中间的洞（以前停站留下的；连着几次取不到、又滑出第一页的）它看不见。`--look-back N` 让这一次在最新一页之外多查 N 页，库里没有的照常取，先取最早的，一次还是最多 `--max-new` 篇；往前核出来的页和回填一样，纯视频、已删除、审核中的不取。定时脚本带的是 `--monthly-look-back N`（方伟公众号、晚点，`LOOK_BACK_PAGES` 默认 4，设 0 不核）：一个月核一次，核完记在 `data/inbox/<来源>/raw/look-back.json`，这个月不再核；多核的某一页没查到、或者这次取不完，算没核完，隔天再核，一个月最多 5 次（`LOOK_BACK_RUNS`）。一个来源一个月多花约 0.56 元，最多 2.8 元。多核的页查不到不算这次抓取失败，最新一页照常取，报告里写一行「改天再核」。孤独进化体 8 月底起没有新文章，脚本没带。上线后的第一次抓取就会核一次。
 - 库里已有的跳过：按正文开头归档头里的 sn、原链接里的 `sn=`，或同一天同标题。AIHOT 和以前的归档导进来的都认得出。
-- 新文章的正文先从公众号原文页（`#js_content`）取，不花钱，图片位置也是对的，归档头多写一行「- 图片位置：原文页」（导入时记成 `raw_meta.images = "page"`，阅读页不按识图挪图）；原文页要验证、图文消息这种没有正文的，再用极致了的正文（每篇约 0.03 元，图片位置是按段估的，不写这一行）。原文已删除、因违规不能看的只记一份原始数据，以后不再取。一次最多取 `--max-new` 篇（默认 5），其余留到下次。
+- 新文章的正文先从公众号原文页（`#js_content`）取，不花钱，图片位置也是对的，归档头多写一行「- 图片位置：原文页」（导入时记成 `raw_meta.images = "page"`，阅读页不按识图挪图）；原文页要验证、图文消息这种没有正文的，再用极致了的正文（每篇约 0.03 元，图片位置是按段估的，不写这一行）。原文已删除、因违规不能看的只记一份原始数据，以后不再取。一次最多取 `--max-new` 篇（默认 5），其余留到下次；取不完时先取最早的，新的下次还在最新一页上，早的再等会被挤到后面几页。
 - 归档写在 `data/inbox/<来源>/`：`md/<年>/<日期>-<sn>.md` 开头是「- 作者：」「- 时间：…(UTC+8)」「- sn：」「- 原链接：」，和以前导入的公众号归档一样；`raw/articles/<sn>.json` 是极致了的列表项。写完按 `--origin crawl` 导入（外部 id 是归档里的相对路径），图片留图床地址，由脚本接着跑的 `research-fetch-images` 下载。
 - 列表查不到（key 不对、余额不足、限速）或者有文章正文两条路都取不到时退出码 1，`data/status/crawl-gudujinhuati.json`（方伟公众号是 `crawl-fangwei-mp.json`，晚点是 `crawl-latepost.json`）记成失败。
 

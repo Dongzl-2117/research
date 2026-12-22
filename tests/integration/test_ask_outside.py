@@ -216,6 +216,24 @@ def test_llms_txt_says_no_login_and_how_to_wait(conn, settings):
     assert f"最近 24 小时最多 {ask_module.DAILY_LIMIT} 次" in text
 
 
+def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, settings):
+    """设了站长邮箱（site_gate）：llms.txt 写怎么带请求头，问库框不再说「公开」「其他访客」；邮箱本身不写出来。"""
+    from dataclasses import replace
+
+    _sample(conn, settings)
+    owner = "owner@example.com"
+    with TestClient(create_app(replace(settings, site_owner_email=owner)), headers={"X-Site-Owner": owner}) as client:
+        text = client.get("/llms.txt").text
+        ask = client.get("/ask").text
+        first = client.get("/api/v1/articles", params={"limit": 1}).json()["items"][0]
+        article = client.get(f"/articles/{first['id']}").text
+    assert "不用登录" not in text and "X-Site-Owner" in text and "401" in text and owner not in text
+    assert "除问答外都只读" in text
+    for page, marker in ((ask, 'id="ask-visibility"'), (article, 'id="article-ask-visibility"')):
+        assert marker in page and "会留在「最近问过」" in page
+        assert "公开问库" not in page and "其他访客" not in page and owner not in page
+
+
 def test_history_keeps_actual_sources_in_the_form_and_json_submission(conn, settings):
     from researchlib.sources import enabled_sources, load_sources
 

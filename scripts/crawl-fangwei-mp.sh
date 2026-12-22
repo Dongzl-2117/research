@@ -7,8 +7,11 @@
 # 11 月 7 日以前用的 data/inbox/fangwei-mp/dl.py（不在仓库里）取的是极致了按段估图位置的正文，现在不再调用；
 # 它写下的归档留在 data/inbox/fangwei-mp，research-crawl-wechat 每次照旧把整个目录重新导入。
 # 那些老文章的图，每次再按公众号原文页挪回原位几十篇（research-place-wechat-images，只下网页，不花钱）。
+# 平时只查最新一页。停过几天、最新一页全是没抓过的，接着往前翻到接上库里的为止（最多 10 页），一次取不完先取最早的。
+# 每个月另外多往前核 LOOK_BACK_PAGES 页一次（每页约 0.14 元），补中间漏掉的；这个月核完就不再核。
 #   scripts/crawl-fangwei-mp.sh
 #   MAX_NEW=10 scripts/crawl-fangwei-mp.sh
+#   LOOK_BACK_PAGES=0 scripts/crawl-fangwei-mp.sh   # 不做每月那次往前核
 #   PLACE_LIMIT=0 scripts/crawl-fangwei-mp.sh   # 这次不摆老文章的图
 #   PROCESS_NEW=0 scripts/crawl-fangwei-mp.sh   # 只抓取导入，新文章留给夜间
 set -Eeuo pipefail
@@ -16,6 +19,7 @@ set -Eeuo pipefail
 REPO="${REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
 SOURCE=fangwei-mp
 MAX_NEW="${MAX_NEW:-5}"
+LOOK_BACK_PAGES="${LOOK_BACK_PAGES:-4}"
 PLACE_LIMIT="${PLACE_LIMIT:-50}"
 TASK=crawl-fangwei-mp
 . "$REPO/scripts/status.sh"
@@ -27,7 +31,8 @@ compose() {
 }
 
 echo "$(date '+%F %T') 开始方伟公众号抓取（这次最多 ${MAX_NEW} 篇新文章）"
-run_step "抓取并导入" crawl_with_receipt research-crawl-wechat --source "$SOURCE" --max-new "$MAX_NEW"
+run_step "抓取并导入" crawl_with_receipt research-crawl-wechat --source "$SOURCE" --max-new "$MAX_NEW" \
+  --monthly-look-back "$LOOK_BACK_PAGES"
 
 echo "$(date '+%F %T') 老文章的图按原文页摆（这次最多 ${PLACE_LIMIT} 篇）"
 run_step "老文章摆图" compose_exec app research-place-wechat-images --source "$SOURCE" --limit "$PLACE_LIMIT"
