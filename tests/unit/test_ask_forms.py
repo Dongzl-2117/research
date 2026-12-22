@@ -19,9 +19,11 @@ def test_every_form_has_a_title_and_prompts_without_leftover_slots(form):
     data = _filled(form)
     title = ask_forms.title(data)
     prompts = [ask_forms.write_prompt(data), ask_forms.pick_prompt(data), ask_forms.edit_prompt(data),
+               ask_forms.reader_prompt(data), ask_forms.verify_prompt(data),
                ask_forms.expand_note(data), title, *ask_forms.aspects(data, "开市客")]
     for text in prompts:
-        assert not re.search(r"\{\w*\}", text), text
+        # 「{}」是叫模型没有要写的就交回一个空的。
+        assert not re.search(r"\{\w+\}", text), text
     assert len(title) <= 500
     assert "".join(text for text, _slot in ask_forms.parts(data)) == title
     assert [slot for _text, slot in ask_forms.parts(data) if slot] == [
@@ -128,9 +130,9 @@ def test_the_examples_agree_with_each_other_on_the_made_up_numbers():
 def test_trials_are_checked_before_anything_runs():
     form = ask_forms.clean("explain", {"company": "开市客"})
     assert ask_forms.clean_trial(None, None, allowed=False) is None
-    given = {"write": " 换一种写法\x00 ", "edit": "", "reuse": 12, "draft": True}
+    given = {"write": " 换一种写法\x00 ", "reader": "", "edit": "", "reuse": 12, "draft": True}
     assert ask_forms.clean_trial(given, form, allowed=True) == {
-        "write": "换一种写法", "edit": "", "reuse": 12, "draft": True,
+        "write": "换一种写法", "reader": "", "edit": "", "reuse": 12, "draft": True,
     }
     for value, asked, allowed, said in (
         ({"write": "x"}, form, False, "unlisted"),
