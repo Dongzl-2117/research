@@ -788,12 +788,13 @@ def title_rows(conn, article_ids: list[int]):
 
 
 def recent_article_questions(conn, article_id: int, limit: int = 3) -> list[str]:
-    """「只问这篇」问过的问题，最近问的在前，同一个问题只列一次。文章页问库空白时摆出来，点了填进输入框。"""
+    """「只问这篇」问过的问题，最近问的在前，同一个问题只列一次。选中一句再问的（scope.form）不算。文章页问库空白时摆出来，点了填进输入框。"""
     rows = conn.execute(
         """
         SELECT question
         FROM llm_answers
         WHERE scope->>'article_id' = %s AND status <> 'error' AND coalesce(scope->>'chat', '') <> 'true'
+          AND coalesce(scope->>'unlisted', '') <> 'true' AND scope->'form' IS NULL
         GROUP BY question
         ORDER BY max(created_at) DESC
         LIMIT %s
@@ -807,7 +808,8 @@ def recent_answers(conn, limit: int = 20):
     """最近问过的问题。同一个问题、同一个范围问了好几遍的只列一次，按最后一次问的时间排；
     其中有整合完的就链到最近整合完的那次，不链到重启时中断的那几次。
 
-    阅读页侧栏的多轮对话记在同一张表里（scope.chat），不进这个列表，免得把问库页刷满。
+    阅读页侧栏的多轮对话记在同一张表里（scope.chat），不进这个列表，免得把问库页刷满；
+    试写用的（scope.unlisted）也不进。
     """
     expire_stale_answers(conn)
     return conn.execute(
@@ -817,7 +819,7 @@ def recent_answers(conn, limit: int = 20):
           SELECT DISTINCT ON (question, scope) id, question, scope, status, created_at,
                  max(created_at) OVER (PARTITION BY question, scope) AS asked_at
           FROM llm_answers
-          WHERE coalesce(scope->>'chat', '') <> 'true'
+          WHERE coalesce(scope->>'chat', '') <> 'true' AND coalesce(scope->>'unlisted', '') <> 'true'
           ORDER BY question, scope, status = 'done' DESC, created_at DESC, id DESC
         ) latest
         ORDER BY asked_at DESC, id DESC

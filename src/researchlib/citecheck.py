@@ -325,6 +325,17 @@ def _supported(number: Number, evidence: set[tuple]) -> bool:
     return False
 
 
+def passage_numbers(item: dict) -> set[tuple]:
+    """一条资料（日期、标题、章节、正文和前后文）里写着的数：{(数值, 单位)}。ask_quotes 逐句核对用。"""
+    keys = ("date", "title", "heading", "before", "text", "after")
+    return _evidence_numbers("\n".join(str(item.get(key) or "") for key in keys))
+
+
+def unmatched_numbers(text: str, evidence: set[tuple]) -> list[Number]:
+    """句子里要核的数（日期、年份、一位数不算）在 evidence 里找不到的那些。单位换算照 _supported 认。"""
+    return [number for number in _claim_numbers(text) if not _supported(number, evidence)]
+
+
 def _iso(match: re.Match) -> str:
     month = match["month"] or match["month_cn"]
     return f"{int(match['year']):04d}-{int(month):02d}-{int(match['day']):02d}"

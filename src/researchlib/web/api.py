@@ -19,11 +19,20 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from researchlib import health
+from researchlib import ask_forms, ask_gather, health
 from researchlib import theses as thesis_map
-from researchlib.ask import DAILY_LIMIT, RUNNING_LIMIT, WAIT_SECONDS, ask, clean_request_id, registered, start
-from researchlib.ask_model import parse_choice, recorded_choice
-from researchlib.citecheck import check_answer
+from researchlib.ask import (
+    DAILY_LIMIT,
+    RUNNING_LIMIT,
+    WAIT_SECONDS,
+    answer_checks,
+    ask,
+    clean_request_id,
+    preview,
+    registered,
+    start,
+)
+from researchlib.ask_model import DEPTH_FAST, parse_choice, recorded_choice
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
 from researchlib.mentions import DEPTH_LABELS, CompanyMatcher
@@ -676,9 +685,16 @@ async def api_ask(request: Request):
         raise HTTPException(status_code=400, detail="请求体要是 JSON") from exc
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="请求体要是 JSON 对象")
-    question = str(body.get("question") or "").strip()[:500]
+    try:
+        # 现成的问法（researchlib.ask_forms）：form 加 slots，题目由它们拼出来，不看 question。
+        form = ask_forms.clean(body.get("form"), body.get("slots"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    question = ask_forms.title(form) if form else str(body.get("question") or "").strip()[:500]
     if not question:
         raise HTTPException(status_code=400, detail="缺少 question")
+    # 文章页的问法资料少，不点名就用快答。
+    depth = body.get("depth") or (DEPTH_FAST if form and ask_forms.of(form).short else None)
     keys = ("author", "source", "saved_sources", "company", "from", "to", "article", "tree")
     params = {key: str(body[key]) for key in keys if body.get(key) is not None}
     # 默认不等：检索后立刻返回 id，后台整合。wait=true 在线程池里最多等 ask.WAIT_SECONDS 秒，没写完就返回 running，
@@ -690,7 +706,7 @@ async def api_ask(request: Request):
         raise HTTPException(status_code=400, detail="侧栏已改用问库，每轮独立提问。请刷新页面后选择资料范围。")
     try:
         # 这次用哪家、哪一档思考、读多少资料（输入框里的菜单）。不给就是默认，见 researchlib.ask_model。
-        choice = parse_choice(settings, body.get("model"), body.get("effort"), body.get("depth"))
+        choice = parse_choice(settings, body.get("model"), body.get("effort"), depth)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -707,8 +723,19 @@ async def api_ask(request: Request):
                 if existing is not None:
                     return {"duplicate": answer_payload(conn, request, sources, existing)}
             scope, _info = resolve_ask_scope(params, sources)
+            if form:
+                try:
+                    ask_gather.check(form, scope, sources)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if body.get("preview") is True:
+                return preview(conn, settings, question, form, scope, sources, fast=choice.fast)
             submit = ask if wait else start
-            extra = {"request_id": request_id} if request_id else {}
+            extra: dict = {"request_id": request_id} if request_id else {}
+            if form:
+                extra["form"] = form
+            if body.get("unlisted") is True:
+                extra["unlisted"] = True
             found = submit(conn, settings, question, scope, sources, choice=choice, **extra)
             if found.get("duplicate"):
                 return {"duplicate": answer_payload(conn, request, sources, int(found["id"]))}
@@ -750,9 +777,7 @@ def answer_payload(conn, request: Request, sources, answer_id: int) -> dict | No
     checks = []
     if row["status"] == "done" and answer:
         try:
-            checks = check_answer(
-                answer, stored, {source.author for source in sources}, question=row.get("question") or ""
-            )
+            checks = answer_checks(answer, stored, sources, row.get("question") or "", row["scope"], row["stats"])
         except Exception:
             # 核对规则炸了也不能让整条 GET 500；回答正文照常返回。
             logger.exception("问库引用核对失败 answer_id=%s", answer_id)

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import company_brief, embeddings
+from researchlib import ask_forms, company_brief, embeddings
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import PRESETS, retry, start
@@ -2176,7 +2176,8 @@ async def ask_submit(request: Request):
 
 
 def _safe_checks(row, citations, sources) -> list:
-    if row["status"] != "done" or not row["answer"]:
+    # 现成的问法写完当场核过、改过，不再列「需要回原文核对」（ask_quotes）。
+    if row["status"] != "done" or not row["answer"] or ask_forms.stored(row["scope"]) is not None:
         return []
     try:
         return check_answer(

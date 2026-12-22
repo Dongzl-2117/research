@@ -1,0 +1,443 @@
+"""几种问法各去找哪些原文（ask_forms）。
+
+自由提问按读者那句话找一遍就够；现成的问法知道自己要写什么，所以找得更有方向：
+
+- explain、critique：按固定的（或模型补的）几个方面各找一遍，一篇里多取几段。
+- compare：两家各找一遍，再找同时谈到两家的，三份合起来，谁也不会把对方挤掉。
+- change：先列出这位作者写过这家公司的全部文章，再保证每篇至少有一段。只按相关度取，前几十名会漏掉转折和
+  后来的结论（样稿第一稿就因此把转折的月份写错过）。
+- debate：按作者轮流取。
+- line：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
+
+英文原文有中文译文的，换成译文里的同一段再交给模型：读者点开看到的、旁边摆的原话都是中文。
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import replace
+
+from researchlib import ask_forms
+from researchlib.ask_quotes import squash
+from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
+from researchlib.mentions import iter_alias_specs, load_company_rows
+from researchlib.retrieval import (
+    _SELECT_COLUMNS,
+    ASPECTS_KEY,
+    BUDGETS,
+    CONTEXT_PURPOSES,
+    CONTEXT_SHARE,
+    Budget,
+    Passage,
+    Retrieval,
+    _EvidenceCopies,
+    _form_tsquery_sql,
+    _passage_from_row,
+    _usable_forms,
+    attach_context,
+    cached_matcher,
+    mechanism_scores,
+    retrieve,
+)
+from researchlib.web.queries import Scope, scope_clause
+
+# 固定的方面加上模型补的几条，一共最多按意思找这么多遍。
+ASPECT_LIMIT = 14
+# 一篇最多取几段。写到这家公司的文章不多、凑不满一半名额时，放宽再找一遍。
+PER_ARTICLE = 4
+PER_ARTICLE_WIDE = 14
+# 这位作者写过的文章清单最多列这么多行，隔着取。
+LISTED = 200
+# 快答和文章页的问法要一次读完：正文、前后文加每段的题头不超过这么多字（ask.SINGLE_CALL_CHARS 留一点余地）。
+FAST_CHARS = 38000
+HEAD_CHARS = 80
+
+
+def check(form: dict, scope: Scope, sources) -> None:
+    """填的内容和范围对不对得上。不对抛 ValueError（中文，直接给人看）。"""
+    if ask_forms.of(form).article:
+        if scope.article_id is None:
+            raise ValueError("这种问法要在一篇文章里用，请求里带上 article")
+    elif scope.article_id is not None:
+        raise ValueError("这种问法要看全库的文章，不能只问一篇")
+    if form["id"] == "change":
+        names = sorted({source.author for source in sources if source.author})
+        if form["slots"]["author"] not in names:
+            raise ValueError(f"库里没有{form['slots']['author']}的文章。有这几位：{'、'.join(names)}")
+
+
+def search_text(form: dict) -> str:
+    """主要拿这句去找，模型也按它补同义词。"""
+    slots = form["slots"]
+    return {
+        "explain": lambda: f"{slots['company']} 商业模式 怎么赚钱",
+        "compare": lambda: f"{slots['a']} 和 {slots['b']} 对比 差别",
+        "change": lambda: f"{slots['company']} 看法 估值",
+        "debate": lambda: slots["topic"],
+        "critique": lambda: slots["claim"],
+    }.get(form["id"], lambda: slots["line"])()
+
+
+def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions: dict | None = None) -> Retrieval:
+    """这种问法的原文。purpose 同 retrieval.BUDGETS：display 是登记时先列的，deep 交给模型，fast 一次读得完。"""
+    find = {
+        "explain": _explain, "compare": _compare, "change": _change, "debate": _debate, "critique": _critique,
+        "line": _line, "before": _before, "against": _against,
+    }[form["id"]]
+    found = find(conn, form, scope, sources, purpose, expansions or {})
+    found.passages = in_chinese(conn, found.passages)
+    if purpose == "fast":
+        found.passages = _fit(found.passages, FAST_CHARS)
+    return found
+
+
+def _budget(purpose: str, share: float = 1.0) -> Budget:
+    whole = BUDGETS[purpose]
+    return Budget(max(6, int(whole.passages * share)), int(whole.chars * share), PER_ARTICLE)
+
+
+def _search(conn, text, scope, sources, purpose, expansions, budget: Budget, **options) -> Retrieval:
+    options = {"aspect_limit": ASPECT_LIMIT, "narrow": False, **options}
+    found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions, budget=budget, **options)
+    if purpose != "display" and len(found.passages) < budget.passages // 2:
+        wide = replace(budget, per_article=PER_ARTICLE_WIDE)
+        found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions, budget=wide, **options)
+    return found
+
+
+def _with_aspects(form: dict, expansions: dict, name: str = "") -> dict:
+    """固定的方面排在前面，模型补的跟在后面。"""
+    return {**expansions, ASPECTS_KEY: [*ask_forms.aspects(form, name), *(expansions.get(ASPECTS_KEY) or [])]}
+
+
+def _known(conn, name: str) -> str:
+    """公司表里认得的照写；不认得的加引号，整个名字当一个词找，免得切成几个常见字。"""
+    rows = load_company_rows(conn)
+    matcher = cached_matcher("aho", rows) if rows else None
+    if (matcher is not None and matcher.spans(name)) or re.search(r'["“”「」『』]', name):
+        return name
+    return f"「{name}」"
+
+
+def _named(conn, form: dict, *slots: str) -> dict:
+    return {**form, "slots": {**form["slots"], **{slot: _known(conn, form["slots"][slot]) for slot in slots}}}
+
+
+def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    text = search_text(_named(conn, form, "company"))
+    return _search(conn, text, scope, sources, purpose, _with_aspects(form, expansions), _budget(purpose))
+
+
+def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    known = _named(conn, form, "a", "b")
+    found = [_search(conn, search_text(known), scope, sources, purpose, expansions, _budget(purpose, 0.25))]
+    for slot in ("a", "b"):
+        name = known["slots"][slot]
+        found.append(_search(
+            conn, f"{name} 商业模式 怎么赚钱", scope, sources, purpose,
+            _with_aspects(form, expansions, form["slots"][slot]), _budget(purpose, 0.375),
+        ))
+    merged = replace(found[0], passages=_merge([item.passages for item in found], purpose))
+    merged.companies = list({company["id"]: company for item in found for company in item.companies}.values())
+    merged.terms = list(dict.fromkeys(term for item in found for term in item.terms))
+    return merged
+
+
+def _debate(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    # 话题里点了作者的（「方伟和林文丰怎么看拼多多」）只找这几位的。
+    return _search(
+        conn, search_text(form), scope, sources, purpose, _with_aspects(form, expansions), _budget(purpose),
+        by_author=True, narrow=True,
+    )
+
+
+def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    return _search(conn, search_text(form), scope, sources, purpose, expansions, _budget(purpose))
+
+
+# —— 看法怎么变的 ——
+
+
+def _change(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    author, company = form["slots"]["author"], form["slots"]["company"]
+    own = [source.id for source in sources if source.author == author and source.id in scope.source_ids]
+    narrowed = replace(scope, source_ids=own)
+    if not own:
+        return Retrieval([], [], [author], narrowed)
+    whole = BUDGETS[purpose]
+    text = search_text(_named(conn, form, "company"))
+    found = _search(
+        conn, text, narrowed, sources, purpose, _with_aspects(form, expansions), _budget(purpose, 0.625),
+    )
+    found.authors = [author]
+    if not found.companies:
+        return found
+    articles = written_about(conn, int(found.companies[0]["id"]), narrowed)
+    covered = {passage.article_id for passage in found.passages}
+    extra = one_each(
+        conn, found.companies[0],
+        evenly([row for row in articles if row["id"] not in covered], whole.passages - len(found.passages)),
+    )
+    if purpose in CONTEXT_PURPOSES:
+        attach_context(conn, extra, int(whole.chars * CONTEXT_SHARE * 0.375))
+    found.passages = _merge([found.passages, extra], purpose)
+    found.outline = [f"{row['day'] or '没有日期'} 《{row['title']}》" for row in evenly(articles, LISTED)]
+    found.outline_label = f"{author}写到{company}的文章，按日期排，一共 {len(articles)} 篇"
+    return found
+
+
+def written_about(conn, company_id: int, scope: Scope) -> list[dict]:
+    """这个范围里谈到这家公司的文章，按日期先后。一带而过的不列；谈得深的不到五篇时才都列上。"""
+    where, params = scope_clause(scope)
+    rows = conn.execute(
+        f"""
+        SELECT a.id, a.published_at, m.depth,
+               to_char(a.published_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS day,
+               coalesce(nullif((SELECT tr.title_zh FROM article_translations tr
+                                WHERE tr.article_id = a.id AND tr.content_hash = a.content_hash), ''), a.title) AS title
+        FROM article_mentions m
+        JOIN articles a ON a.id = m.article_id
+        WHERE m.company_id = %(about_company)s AND {where}
+        ORDER BY a.published_at NULLS FIRST, a.id
+        """,
+        {**params, "about_company": company_id},
+    ).fetchall()
+    deep = [row for row in rows if row["depth"] != "passing"]
+    return deep if len(deep) >= 5 else rows
+
+
+def evenly(rows: list, limit: int) -> list:
+    """太多时隔着取，头尾都留，时间上不缺一段。"""
+    if limit <= 0:
+        return []
+    if len(rows) <= limit:
+        return list(rows)
+    if limit == 1:
+        return [rows[-1]]
+    step = (len(rows) - 1) / (limit - 1)
+    return [rows[round(index * step)] for index in range(limit)]
+
+
+def one_each(conn, company: dict, rows: list[dict]) -> list[Passage]:
+    """每篇取一段：写到这家公司的段落里，先要讲机制的，再要提得多的。"""
+    if not rows:
+        return []
+    params: dict = {"ids": [row["id"] for row in rows]}
+    forms = _usable_forms(conn, [text for text, _fold in iter_alias_specs(company)])
+    query = _form_tsquery_sql(forms, params, "each")
+    if not query:
+        return []
+    chunks = conn.execute(
+        f"""
+        SELECT {_SELECT_COLUMNS}
+        FROM unnest(%(ids)s::bigint[]) AS k(article_id)
+        JOIN articles a ON a.id = k.article_id
+        CROSS JOIN LATERAL (
+          SELECT * FROM article_chunks c
+          WHERE c.article_id = a.id AND ts_match_vq(c.search_tsv, {query}) AND {current_chunk_sql()}
+          ORDER BY c.ord LIMIT 12 OFFSET 0
+        ) c
+        """,
+        params,
+    ).fetchall()
+    scores = mechanism_scores(conn, chunks) if chunks else {}
+    names = [form.casefold() for form in forms]
+    best: dict[int, tuple[tuple, dict]] = {}
+    for row in chunks:
+        body = (row["body"] or "").casefold()
+        rank = (
+            len(body) >= 60, scores.get((row["article_id"], row["ord"]), 1),
+            min(6, sum(body.count(name) for name in names)), -row["ord"],
+        )
+        if row["article_id"] not in best or rank > best[row["article_id"]][0]:
+            best[row["article_id"]] = (rank, row)
+    return [_passage_from_row(row) for _rank, row in best.values()]
+
+
+# —— 文章页：选中一句再问 ——
+
+
+def _line(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    # 三万字以内的整篇给，更长的按这一句在篇里找（retrieval._retrieve_article）。
+    found = retrieve(conn, search_text(form), scope, sources, purpose=purpose, expansions=expansions)
+    if any(passage.lang == "zh" for passage in found.passages):
+        # 有译文的只给译文，不然同一段话中英文各来一遍。
+        found.passages = [passage for passage in found.passages if passage.lang]
+    return found
+
+
+def _before(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    return _elsewhere(conn, form, scope, sources, purpose, expansions, same_author=True)
+
+
+def _against(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    return _elsewhere(conn, form, scope, sources, purpose, expansions, same_author=False)
+
+
+def _elsewhere(conn, form, scope, sources, purpose, expansions, *, same_author: bool) -> Retrieval:
+    row = conn.execute("SELECT source_id FROM articles WHERE id = %s", (scope.article_id,)).fetchone()
+    author = next((source.author for source in sources if row and source.id == row["source_id"]), None)
+    kept = [
+        source.id for source in sources
+        if author and source.id in scope.source_ids and (source.author == author) == same_author
+    ]
+    wide = replace(scope, article_id=None, tree_id=None, source_ids=kept)
+    if not kept:
+        return Retrieval([], [], [], wide)
+    budget = replace(_budget(purpose), per_article=2)
+    found = _search(conn, search_text(form), wide, sources, purpose, expansions, budget, by_author=not same_author)
+    # 这篇自己不算；同一篇在公众号和星球各发一次的、整段转发的，里面有一模一样的这句，也不算。
+    line = squash(form["slots"]["line"])
+    found.passages = [
+        passage for passage in found.passages
+        if passage.article_id != scope.article_id and line not in squash(passage.body)
+    ]
+    return found
+
+
+# —— 合并、换译文、截字数 ——
+
+
+def _merge(groups: list[list[Passage]], purpose: str) -> list[Passage]:
+    """几份合起来：同一段只留一次，内容几乎一样的也只留一次，几份轮流取到份量的上限为止。"""
+    budget = BUDGETS[purpose]
+    queues = [iter(group) for group in groups]
+    seen: set[tuple[int, int]] = set()
+    copies = _EvidenceCopies()
+    merged: list[Passage] = []
+    used = 0
+    while queues:
+        alive = []
+        for queue in queues:
+            passage = next(queue, None)
+            if passage is None:
+                continue
+            alive.append(queue)
+            key = (passage.article_id, passage.ord)
+            if key in seen or len(merged) >= budget.passages or used + len(passage.body) > budget.chars:
+                continue
+            seen.add(key)
+            if copies.already_seen(passage.body):
+                continue
+            used += len(passage.body)
+            merged.append(passage)
+        queues = alive
+    return merged
+
+
+def _fit(passages: list[Passage], limit: int) -> list[Passage]:
+    """超过字数时先从排在后面的段落去掉前后文，还不够再去掉段落。"""
+
+    def size(passage: Passage) -> int:
+        return len(passage.body) + len(passage.before) + len(passage.after) + HEAD_CHARS
+
+    total = sum(size(passage) for passage in passages)
+    for passage in reversed(passages):
+        if total <= limit:
+            break
+        total -= len(passage.before) + len(passage.after)
+        passage.before = passage.after = ""
+    kept = list(passages)
+    while len(kept) > 1 and total > limit:
+        total -= size(kept.pop())
+    return kept
+
+
+_LATIN_OR_NUMBER = re.compile(r"[A-Za-z][A-Za-z0-9&.\-]{2,}|\d+(?:\.\d+)?")
+
+
+def in_chinese(conn, passages: list[Passage]) -> list[Passage]:
+    """英文原文段落换成中文译文里的同一段。译文和原文各切各的块，按位置估出是哪一块，再看附近哪块的数字、专名
+    对得上最多。没译的照旧给英文。换过以后和已有的译文段撞上的只留一段。"""
+    wanted = sorted({p.article_id for p in passages if not p.lang and p.ord < TRANSLATION_ORD_BASE})
+    if not wanted:
+        return passages
+    blocks: dict[int, list[dict]] = defaultdict(list)
+    for row in conn.execute(
+        f"""
+        SELECT {_SELECT_COLUMNS},
+               (SELECT max(e.ord) + 1 FROM article_chunks e
+                WHERE e.article_id = c.article_id AND e.ord < {TRANSLATION_ORD_BASE}) AS originals
+        FROM article_chunks c JOIN articles a ON a.id = c.article_id
+        WHERE c.article_id = ANY(%s) AND c.ord >= {TRANSLATION_ORD_BASE} AND c.ord < {OCR_ORD_BASE}
+          AND {current_chunk_sql()}
+        ORDER BY c.article_id, c.ord
+        """,
+        (wanted,),
+    ).fetchall():
+        blocks[row["article_id"]].append(row)
+    seen = {(p.article_id, p.ord) for p in passages if p.lang == "zh"}
+    out: list[Passage] = []
+    for passage in passages:
+        translated = blocks.get(passage.article_id)
+        if passage.lang or not translated:
+            out.append(passage)
+            continue
+        index = _same_place(passage, translated)
+        chosen = _passage_from_row(translated[index])
+        key = (chosen.article_id, chosen.ord)
+        if key in seen:
+            continue
+        seen.add(key)
+        if passage.before or passage.after:
+            # 位置是估的：前后各带一块，讲的那件事多半落在这三块里。
+            chosen.before = translated[index - 1]["body"] if index else ""
+            chosen.after = translated[index + 1]["body"] if index + 1 < len(translated) else ""
+        out.append(replace(
+            chosen, score=passage.score, matched=passage.matched, coverage=passage.coverage,
+            companies=passage.companies, mechanism=passage.mechanism,
+        ))
+    return out
+
+
+def _same_place(passage: Passage, translated: list[dict]) -> int:
+    originals = max(int(translated[0]["originals"] or 1), passage.ord + 1)
+    centre = min(len(translated) - 1, int((passage.ord + 0.5) * len(translated) / originals))
+    marks = set(_LATIN_OR_NUMBER.findall(passage.body))
+
+    def rank(index: int) -> tuple[int, int]:
+        return len(marks & set(_LATIN_OR_NUMBER.findall(translated[index]["body"]))), -abs(index - centre)
+
+    return max(range(max(0, centre - 2), min(len(translated), centre + 3)), key=rank)
+
+
+# —— 附在题目后面、说明资料来历的几行 ——
+
+
+def about(conn, form: dict, scope: Scope, found: Retrieval, passages: Iterable[dict], today: str) -> str:
+    """给写文章的模型看：今天的日期、资料里有哪几位作者、选中的那句出自哪篇、这位作者写过的全部文章。"""
+    lines = [f"今天是 {today}。"]
+    if ask_forms.of(form).article:
+        article = _article_head(conn, scope.article_id)
+        if article:
+            lines.append(f"选中的那句出自{article}。")
+    elif form["id"] == "change":
+        if found.outline:
+            lines.append(f"{found.outline_label}：\n" + "\n".join(f"- {text}" for text in found.outline))
+    else:
+        days: dict[str, list[str]] = defaultdict(list)
+        for item in passages:
+            if item.get("author") and item.get("date"):
+                days[item["author"]].append(item["date"])
+        told = "、".join(
+            f"{name}（{min(dates)} 到 {max(dates)}）"
+            for name, dates in sorted(days.items(), key=lambda pair: -len(pair[1]))
+        )
+        if told:
+            lines.append(f"资料里的作者和日期：{told}。")
+    return "\n\n" + "\n".join(lines)
+
+
+def _article_head(conn, article_id: int | None) -> str:
+    row = conn.execute(
+        """
+        SELECT s.author, to_char(a.published_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS day,
+               coalesce(nullif((SELECT tr.title_zh FROM article_translations tr
+                                WHERE tr.article_id = a.id AND tr.content_hash = a.content_hash), ''), a.title) AS title
+        FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = %s
+        """,
+        (article_id,),
+    ).fetchone()
+    return f"《{row['title']}》，{row['author']}，{row['day'] or '没有日期'}" if row else ""

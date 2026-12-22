@@ -296,10 +296,16 @@ def _separate_lists(text: str) -> str:
 
 
 def answer_html(text: str, citations: list[dict] | None = None) -> Markup:
-    """问库共用 Markdown 排版；禁用原始 HTML，再清理链接，引用仅指向已知原文。"""
+    """问库共用 Markdown 排版；禁用原始 HTML，再清理链接，引用仅指向已知原文。
+
+    几种问法的回答里 [12「原话」]、[算：……] 两种标记（ask_quotes）在这里只留编号。
+    """
     import markdown
 
+    from researchlib.ask_quotes import finished_part, numbered
     from researchlib.render import sanitize_html
+
+    text = numbered(finished_part(text))
 
     renderer = markdown.Markdown(extensions=["sane_lists", "fenced_code", "tables"])
     renderer.preprocessors.deregister("html_block")
