@@ -42,25 +42,54 @@ def test_every_sentence_gets_a_number_and_what_the_rules_found():
     assert text.endswith("## 接着问\n- 会员费还能涨多少") and len(units) == 5
 
 
-def test_headings_are_numbered_only_when_the_rules_object():
+def test_what_the_rules_only_suspect_is_told_apart_from_what_they_know():
     text, _units = _numbered("## 为什么便宜\n毛利率 11%[1]。")
-    assert text.startswith("<1> ## 为什么便宜（程序查到：小标题换成名词")
+    assert text.startswith("<1> ## 为什么便宜（程序要求：小标题换成名词")
+    # 数字找不到，可能是换了写法；式子算错、写法不合要求，是一定的。
+    text, units = _numbered("一家店放 5200 种商品，不是便宜而是省事，每 100 元剩 3 元[1][算：11%-9%=3%]。")
+    assert "（程序查到：数字 5200 在标的出处里找不到）（程序要求：式子「11%-9%=3%」算错了" in text
+    assert units[0]["doubt"] == ["数字 5200 在标的出处里找不到"]
 
 
 def test_replies_are_read_with_or_without_the_reason():
     reply = (
         '好的：\n{"3": {"错": "调了个儿", "改": "<3> 冲击比对便利店大[2]。"}, "2": "少一句[1]。",'
-        ' "9": "没有这一句", "x": "?"}'
+        ' "9": "没有这一句", "x": "?", "4": {"对得上": "[2] 写的就是 92.7%"}, "5": {"对得上": " "}}'
     )
-    assert verify.parse(reply, 5) == {3: ("冲击比对便利店大[2]。", "调了个儿"), 2: ("少一句[1]。", "")}
-    assert verify.parse("{}", 5) == {}
+    assert verify.parse(reply, 5) == (
+        {3: ("冲击比对便利店大[2]。", "调了个儿"), 2: ("少一句[1]。", "")}, {4: "[2] 写的就是 92.7%"},
+    )
+    assert verify.parse("{}", 5) == ({}, {})
     assert verify.parse("都对得上", 5) is None and verify.parse('{"1": ', 5) is None
     # 原话里没转义的引号、字符串里直接换行的，照样读得出来。
     loose = '{"1": {"错": "多了"很"字", "改": "便宜[1]。\n"}}'
-    assert verify.parse(loose, 5) == {1: ("便宜[1]。", '多了"很"字')}
+    assert verify.parse(loose, 5) == ({1: ("便宜[1]。", '多了"很"字')}, {})
     # 写在句子后面的毛病一起抄回来的去掉，里面自己有括号也一样。
-    copied = '{"1": "四季度赚了钱[1]。（程序查到：2021 年四季度比标的出处（2021-02-02）还晚）"}'
-    assert verify.parse(copied, 5) == {1: ("四季度赚了钱[1]。", "")}
+    copied = '{"1": "四季度赚了钱[1]。（程序查到：2021 年四季度比标的出处（2021-02-02）还晚）（程序要求：去掉破折号）"}'
+    assert verify.parse(copied, 5) == ({1: ("四季度赚了钱[1]。", "")}, {})
+
+
+def test_a_suspicion_the_model_clears_is_dropped_and_logged():
+    answer = "一家店放五千多种，算 5200 种[1]。费用率 8%[1]。每 100 元剩 3 元[1][算：11%-9%=3%]。"
+    _text, issues = quotes.review(answer, PASSAGES, AUTHORS)
+    _text, units = verify.numbered(answer, issues)
+    assert [bool(unit["doubt"]) for unit in units] == [True, True, False] and len(issues) == 3
+    fine = {1: "[1] 写的是五千多种", 3: "算过了", 2: "[1] 写的是 9%"}
+    texts, log = verify.settled(units, {2: ("费用率 8% 上下[1]。", "")}, {1: fine[1], 2: fine[2], 3: fine[3]})
+    # 式子算错的不归它说了算；同一句还改了别处的，改好的那句也算。
+    assert texts == {"一家店放五千多种，算 5200 种。", "费用率 8%。", "费用率 8% 上下。"}
+    assert [(item["why"], item["doubt"]) for item in log] == [
+        (fine[1], ["数字 5200 在标的出处里找不到"]), (fine[2], ["数字 8% 在标的出处里找不到"]),
+    ]
+    [left] = verify.unsettled(issues, texts)
+    assert left["sentence"].startswith("每 100 元剩 3 元") and verify.unsettled(issues, set()) == issues
+
+
+def test_other_faults_in_a_cleared_sentence_still_count():
+    answer = "一家店放 5200 种商品，不是便宜，而是省事[1]。"
+    _text, issues = quotes.review(answer, PASSAGES, AUTHORS)
+    [left] = verify.unsettled(issues, {"一家店放 5200 种商品，不是便宜，而是省事。"})
+    assert left["wrong"] == left["doubt"] == [] and len(left["problems"]) == 1
 
 
 def test_fixes_go_back_in_place_and_are_logged():

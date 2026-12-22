@@ -625,8 +625,11 @@ def _edited(
 def _verified(
     settings: Settings, prompt: str, question: str, answer: str, issues: list[dict], passages: list[dict],
     names: list[str], report: dict, *, usage: dict,
-) -> str:
-    """整篇拿它引到的原文逐句对一遍（ask_verify），对不上的几句改掉。改了什么、没读成的原因记在 report["verify"]。"""
+) -> tuple[str, set[str]]:
+    """整篇拿它引到的原文逐句对一遍（ask_verify），对不上的几句改掉。改了什么、没读成的原因记在 report["verify"]。
+
+    返回 (回答, 规则挑出来、模型说对得上的几句)。
+    """
     text, units = ask_verify.numbered(answer, issues)
     material = _cited_material(answer, passages)
     try:
@@ -643,14 +646,16 @@ def _verified(
     except (LLMError, LLMUnavailable) as exc:
         logger.warning("没能拿原文逐句对一遍，只按规则核对：%s", exc)
         report["verify"] = {"why": "模型没交回来"}
-        return answer
-    fixes = ask_verify.parse(reply, len(units))
-    if fixes is None:
+        return answer, set()
+    found = ask_verify.parse(reply, len(units))
+    if found is None:
         report["verify"] = {"why": "交回来的格式不对"}
-        return answer
+        return answer, set()
+    fixes, fine = found
+    texts, cleared = ask_verify.settled(units, fixes, fine)
     answer, changed = ask_verify.apply(answer, units, fixes, passages, names, given=question)
-    report["verify"] = {"sentences": len(units), "found": len(fixes), "changed": changed}
-    return answer
+    report["verify"] = {"sentences": len(units), "found": len(fixes), "changed": changed, "cleared": cleared}
+    return answer, texts
 
 
 def _polish(
@@ -658,24 +663,25 @@ def _polish(
     verify: str = "", usage: dict, tell: Callable[[dict], None],
 ) -> str:
     """写好的初稿：原话换成库里的原字，文字收拾干净，按规则逐句核对；核不过的交给模型改一遍，再核一次。
-    给了 verify（说明）的，先由模型拿原文把整篇对一遍，规则挑出来的毛病一起交给它。
+    给了 verify（说明）的，先由模型拿原文把整篇对一遍，规则挑出来的毛病一起交给它；它说对得上的不再改。
 
     改这两遍出错不影响交稿：初稿照用，没改成的几句记在 report["repair"]["left"]。
     """
     names, evidence = list(authors), ask_quotes.Evidence(passages)
+    fine: set[str] = set()
 
     def check(text: str) -> tuple[str, list[dict]]:
         text, _counts = ask_quotes.settle(text, passages)
-        return ask_quotes.review(ask_quotes.tidy(text), passages, names, given=question, evidence=evidence)
+        text, issues = ask_quotes.review(ask_quotes.tidy(text), passages, names, given=question, evidence=evidence)
+        return text, ask_verify.unsettled(issues, fine)
 
     answer, issues = check(draft)
     repair = {"found": len(issues), "changed": 0}
     if issues or verify:
         tell({"stage": "checking", "text": answer})
     if verify:
-        answer, issues = check(
-            _verified(settings, verify, question, answer, issues, passages, names, report, usage=usage)
-        )
+        answer, fine = _verified(settings, verify, question, answer, issues, passages, names, report, usage=usage)
+        answer, issues = check(answer)
     if issues:
         try:
             fixes, _model = chat(
