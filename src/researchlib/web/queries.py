@@ -961,12 +961,16 @@ def company_regex(company: dict) -> str:
     return "|".join(parts)
 
 
-def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: int = 1500, limit: int = 40):
+def company_reading(
+    conn, company_id: int, source_ids: list[str], *, min_chars: int = 1500, per_source: int = 2, limit: int = 40
+):
     """「先读这几篇」的候选：深入谈到这家公司的长文，按「谈到这家公司、又讲机制的段落」有几段排。
 
     只数正文里写着这家公司（名字、代码、别名）的段落：以前按整篇讲机制的段落数排，几百上千段的汇编长文
     （行业研究、案例合集）放到哪家公司都排第一，每家公司的「先读这几篇」都是那几篇。
     段落分只认现在的提示词版本、正文没改过的（指纹对得上）；正文太短的（短帖）不要；一段都没有的不要。
+    每个来源只取前 per_source 篇再截 limit：页面每位作者只列两篇，以前先截 40 篇，苹果的前 40 篇全是
+    Stratechery，别的作者一篇都排不进来。
     """
     from researchlib.mechanism import PROMPT_VERSION, chunk_hash_sql
 
@@ -978,8 +982,13 @@ def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: 
         return []
     return conn.execute(
         f"""
+        SELECT * FROM (
         SELECT a.id, a.title, a.published_at, a.source_id, m.depth, k.mechanism_chunks,
-               left(a.body_text, 2000) AS body_text, {_CLOCK_FIELDS}
+               left(a.body_text, 2000) AS body_text, {_CLOCK_FIELDS},
+               row_number() OVER (
+                 PARTITION BY a.source_id
+                 ORDER BY k.mechanism_chunks DESC, a.published_at DESC NULLS LAST, a.id DESC
+               ) AS source_rank
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id AND {visible_sql("a")} AND {site_visible_sql("a")}
         CROSS JOIN LATERAL (
@@ -993,10 +1002,12 @@ def company_reading(conn, company_id: int, source_ids: list[str], *, min_chars: 
         ) k
         WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth IN ('title', 'whole')
           AND length(a.body_text) >= %s AND k.mechanism_chunks > 0
-        ORDER BY k.mechanism_chunks DESC, a.published_at DESC NULLS LAST, a.id DESC
+        ) ranked
+        WHERE source_rank <= %s
+        ORDER BY mechanism_chunks DESC, published_at DESC NULLS LAST, id DESC
         LIMIT %s
         """,
-        (PROMPT_VERSION, pattern, company_id, source_ids, min_chars, limit),
+        (PROMPT_VERSION, pattern, company_id, source_ids, min_chars, per_source, limit),
     ).fetchall()
 
 

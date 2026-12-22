@@ -1966,7 +1966,7 @@ def _company_articles(request: Request, conn, company, by_id: dict, grouped: dic
         # 「先读这几篇」：深入谈它、讲机制的段落最多的几篇，每位作者最多两篇。只在第一页列。
         candidates = [
             {**_card(row, by_id[row["source_id"]], settings), "mechanism_chunks": row["mechanism_chunks"]}
-            for row in queries.company_reading(conn, company_id, ids)
+            for row in queries.company_reading(conn, company_id, ids, per_source=company_brief.READING_PER_AUTHOR)
         ]
         reading = company_brief.reading_list(candidates)
     return {
