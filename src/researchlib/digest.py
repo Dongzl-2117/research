@@ -39,7 +39,7 @@ from researchlib.failures import clear_failure, cooling_sql
 from researchlib.followups import KIND_DIGEST, clear_followup
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
 from researchlib.ocr import SHORT_BODY_CHARS, append_ocr, article_ocr, ocr_speaker_note
-from researchlib.sources import enabled_sources, load_sources
+from researchlib.sources import authored_sources, load_sources
 from researchlib.textutil import drop_nul
 from researchlib.visibility import visible_sql
 from researchlib.web.present import format_date
@@ -311,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     except LLMUnavailable as exc:
         print(exc, file=sys.stderr)
         return 2
-    sources = enabled_sources(load_sources(settings.sources_path))
+    sources = authored_sources(load_sources(settings.sources_path))
     if args.source:
         sources = [source for source in sources if source.id == args.source]
         if not sources:

@@ -127,11 +127,19 @@ def replace_chunks(conn, article_id: int, title: str, body_md: str) -> int:
     """
     from researchlib.boilerplate import clean_article
     from researchlib.embeddings import sync_article
+    from researchlib.filings import is_filing
 
-    row = conn.execute("SELECT source_id FROM articles WHERE id = %s", (article_id,)).fetchone()
-    if row is not None:
-        body_md = clean_article(conn, article_id, row["source_id"], body_md)
-    chunks = make_chunks(title, body_md)
+    row = conn.execute("SELECT source_id, raw_meta FROM articles WHERE id = %s", (article_id,)).fetchone()
+    if row is not None and is_filing(row["raw_meta"]):
+        # 财报：表格一行写成一句，每段开头写着第几页，字一个不改。
+        from researchlib.filings.article import make_chunks as filing_chunks
+        from researchlib.filings.article import parse
+
+        chunks = [(chunk.heading, chunk.text) for chunk in filing_chunks(parse(body_md))]
+    else:
+        if row is not None:
+            body_md = clean_article(conn, article_id, row["source_id"], body_md)
+        chunks = make_chunks(title, body_md)
     conn.execute("DELETE FROM article_chunks WHERE article_id = %s AND lang = ''", (article_id,))
     if chunks:
         with conn.cursor() as cur:

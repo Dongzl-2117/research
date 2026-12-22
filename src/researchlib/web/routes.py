@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import company_brief, embeddings
+from researchlib import ask_forms, company_brief, embeddings
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import PRESETS, retry, start
@@ -34,6 +34,10 @@ from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import add_missing, citation_hash, toggle_irrelevant
 from researchlib.feedback import marks as feedback_marks
+from researchlib.filings import is_filing
+from researchlib.filings.article import parse as parse_filing
+from researchlib.filings.article import spots_of as filing_spots
+from researchlib.filings.article import to_html as filing_html
 from researchlib.financial_evidence import numeric_signature
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
@@ -61,7 +65,14 @@ from researchlib.snippets import (
     mention_snippet,
     mention_spans,
 )
-from researchlib.sources import enabled_sources, load_sources, sync_sources, timeline_sources
+from researchlib.sources import (
+    OFFICIAL_KINDS,
+    authored_sources,
+    enabled_sources,
+    load_sources,
+    sync_sources,
+    timeline_sources,
+)
 from researchlib.textutil import argumentative_excerpt, strip_duplicate_title
 from researchlib.translate.display import (
     article_pairs,
@@ -76,7 +87,7 @@ from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
 from researchlib.web import queries
-from researchlib.web.assets import asset_url
+from researchlib.web.assets import STATIC_DIR, asset_url
 from researchlib.web.daybrief import compose_day_brief
 from researchlib.web.excerpt import EXCERPT_MIN_CHUNKS, build_outline, local_occurrence, locate
 from researchlib.web.excerpt import path as excerpt_path
@@ -130,14 +141,6 @@ TEMPLATES.env.tests["english"] = is_english
 TEMPLATES.env.filters["highlight_snippet"] = lambda text, terms, radius=110: highlight_snippet(
     text, "", radius=radius, terms=list(terms or [])
 )
-# 「研」字印章，和页头的品牌一致。颜色是浅色主题的强调色 --accent。
-# 字放在西文基线 y=23 上：中文字体的字身框大多在基线下约 0.12em 到上约 0.88em，换字体也居中；
-# dominant-baseline="central" 按各字体的行高算中线，Noto 下偏低 2 个单位。
-FAVICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-<rect width="32" height="32" rx="8" fill="#284f88"/>
-<text x="16" y="23" fill="#fff" font-size="19" font-weight="600" text-anchor="middle"
- font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, Noto Sans SC, sans-serif">研</text>
-</svg>"""
 
 
 def templates():
@@ -233,6 +236,8 @@ def _card(row, source, settings, *, title=None, excerpt_text=None, extra=None, z
         time_known=row.get("time_known"),
         zone=zone,
     )
+    if excerpt_text is None and row.get("lead") is not None:
+        excerpt_text = row["lead"]  # 财报入库时挑好的一句，正文开头是交易所的免责声明
     if excerpt_text is None and "body_text" in row:
         excerpt_text = argumentative_excerpt(row["body_text"], title=row["title"], limit=180)
     # 明显错字只洗纯文本；搜索传入的 title 已是 Markup(<mark>)，再 replace 会丢掉安全标记被 Jinja 转义。
@@ -633,13 +638,14 @@ def authors_page(request: Request):
                     "last": format_date(max(lasts), settings.display_timezone) if lasts else "",
                     "latest": dict(latest[0]) if latest else None,
                     "companies": queries.top_companies(conn, item_ids, 6),
+                    "official": all(item.kind in OFFICIAL_KINDS for item in items),
                 }
             )
         newest = [author["latest"] for author in authors if author["latest"]]
         titles = display_titles(conn, newest, _source_map(sources), settings.display_timezone)
         for row in newest:
             row["title"] = titles[row["id"]]
-    authors.sort(key=lambda item: (-item["articles"], item["name"]))
+    authors.sort(key=lambda item: (item["official"], -item["articles"], item["name"]))  # 公司财报排在作者后面
     return render_page(
         request,
         "authors.html",
@@ -683,7 +689,8 @@ def author_page(request: Request, author: str):
             )
         counts, plan, rows = _load_feed(conn, scoped, settings, _page_arg(request), owner_only=True)
         stats = queries.source_stats(conn, scoped)
-        companies = queries.top_companies(conn, scoped, 12)
+        official = all(source.kind in OFFICIAL_KINDS for source in author_sources)
+        companies = queries.top_companies(conn, scoped, 200 if official else 12)
         banner = queries.sample_state(conn, [source.id for source in sources])
         days = _feed_days(conn, rows, by_id, settings)
     firsts = [row["first_at"] for row in stats.values() if row["first_at"]]
@@ -697,6 +704,7 @@ def author_page(request: Request, author: str):
             "title": author,
             "author_name": author,
             "author_sources": author_sources,
+            "official": official,
             "sources": sources,
             "active_source": chosen or "",
             "days": days,
@@ -837,8 +845,10 @@ def _article_view(request: Request, article_id: int, mode: str):
         article = queries.get_article(conn, article_id, ids)
         if article is None:
             raise HTTPException(status_code=404)
-        images = queries.article_images(conn, article_id)
         source = by_id[article["source_id"]]
+        if is_filing(article["raw_meta"]):
+            return _filing_view(request, conn, article, source, sources)
+        images = queries.article_images(conn, article_id)
         if article["duplicate_of"] is None:
             # 这一篇的图片文字若还是原始识别行，先整理（不调模型）。不扫别的文章。
             new_hash = refresh_article_ocr(conn, article_id)
@@ -1092,6 +1102,51 @@ def _article_view(request: Request, article_id: int, mode: str):
     )
 
 
+def _filing_view(request: Request, conn, article, source, sources):
+    """财报的阅读页。字、表格照库里的原样排，不洗、不改错字；带 ?chunk= 时直接标出那一段盖住的几行。"""
+    settings = request.app.state.settings
+    meta = article["raw_meta"] or {}
+    parts = parse_filing(article["body_md"] or "")
+    wanted = parse_int(request.query_params.get("chunk"))
+    quoted = None
+    marked: set[tuple[int, int]] = set()
+    if wanted is not None and wanted >= 0:
+        rows = queries.article_chunks(conn, article["id"])
+        quoted, targets = _quoted_range(rows, wanted, parse_int(request.query_params.get("to")), [])
+        marked = filing_spots(parts, [text for text, _occurrence in targets])
+    digest = queries.digests_for(conn, [article["id"]]).get(article["id"])
+    known = bool(meta.get("time_known"))
+    zone = settings.display_timezone
+    return render_page(
+        request,
+        "article.html",
+        {
+            "nav": "archive",
+            "title": article["title"],
+            "display_title": article["title"],
+            "article": article,
+            "source": source,
+            "date": format_date(article["published_at"], zone),
+            "time": format_clock(article["published_at"], zone) if known else "",
+            "iso": format_iso(article["published_at"], zone) if known else day_key(article["published_at"], zone),
+            "relative": relative_label(article["published_at"], zone),
+            "body_html": Markup(filing_html(parts, marked)),
+            "body_language": "original",
+            "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0},
+            "quoted": quoted,
+            "quoted_marked": bool(marked),
+            "digest_summary": (digest or {}).get("summary") or "",
+            "digest_points": _digest_points(digest, limit=6) if digest else [],
+            "sources": sources,
+            "sample_banner": queries.sample_state(conn, [item.id for item in sources]),
+            "ask_models": ask_model_menu(settings),
+            "chat_suggestions": _chat_suggestions(
+                queries.recent_article_questions(conn, article["id"], 3), FILING_STARTERS
+            ),
+        },
+    )
+
+
 def _fold_zh_copies(pair_original: str, zh_html: str) -> str:
     return drop_repeated_images(fold_translated_copies(pair_original, zh_html))
 
@@ -1114,11 +1169,12 @@ def article_page_original(request: Request, article_id: int):
 # 文章页问库还没问时摆出来的几题：这篇以前「只问这篇」问过的在前，不够三题用通用的补上。都按「只问这篇」填进输入框。
 # 通用的几题要对哪篇都说得通：短帖、群聊截图、没提公司的文章也一样。
 CHAT_STARTERS = ("这篇的核心观点是什么？", "作者的判断依据有哪些？", "作者看好什么、担心什么？")
+FILING_STARTERS = ("收入和利润为什么变化？", "哪块业务在增长、哪块在下滑？", "存货、应收款和现金流有什么变化？")
 
 
-def _chat_suggestions(asked: list[str]) -> list[dict]:
+def _chat_suggestions(asked: list[str], starters: tuple[str, ...] = CHAT_STARTERS) -> list[dict]:
     picked = [{"question": question, "asked": True} for question in asked if len(question) <= 60][:3]
-    for question in CHAT_STARTERS:
+    for question in starters:
         if len(picked) >= 3:
             break
         if all(item["question"] != question for item in picked):
@@ -1707,7 +1763,7 @@ def companies_page(request: Request):
     market = request.query_params.get("market") or ""
     with database(request) as conn:
         sources = active_sources(request, conn)
-        ids = [source.id for source in sources]
+        ids = [source.id for source in authored_sources(sources)]  # 篇数只数作者写的，不数公司自己的财报
         by_id = _source_map(sources)
         rows = queries.list_companies(conn, ids)
         judged = view_marks(conn, ids)
@@ -1828,7 +1884,7 @@ def company_page(request: Request, company_id: int):
     author = (params.get("author") or "").strip()
     with database(request) as conn:
         sources = active_sources(request, conn)
-        all_ids = [source.id for source in sources]
+        all_ids = [source.id for source in authored_sources(sources)]
         by_id = _source_map(sources)
         company = queries.get_company(conn, company_id)
         if company is None:
@@ -1855,6 +1911,7 @@ def company_page(request: Request, company_id: int):
             "tab": tab,
             "tabs": company_brief.tabs(company_id, len(items), who["deep_total"]),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
+            "filings": _company_filings(conn, company, sources),
             "active_author": author,
             "views_pending": pending,
             "sources": sources,
@@ -1889,6 +1946,23 @@ def company_page(request: Request, company_id: int):
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
+
+
+FILINGS_SHOWN = 4
+
+
+def _company_filings(conn, company, sources) -> dict | None:
+    """公司页顶上那一行「官方财报」：最近几期，全部有几份。没收这家的财报就没有这一行。"""
+    official = [source for source in sources if source.kind in OFFICIAL_KINDS]
+    rows = queries.company_filings(conn, int(company["id"]), [source.id for source in official], FILINGS_SHOWN)
+    if not rows:
+        return None
+    name = company["name_zh"]
+    return {
+        "items": [{"id": row["id"], "label": row["title"].split(name, 1)[-1] or row["title"]} for row in rows],
+        "total": rows[0]["total"],
+        "author": official[0].author,
+    }
 
 
 def _company_authors(source_stats, by_id: dict, settings) -> dict:
@@ -1927,7 +2001,8 @@ def _company_articles(request: Request, conn, company, by_id: dict, grouped: dic
     else:
         depth_arg = "deep"
         depth_filter = "deep"
-    ids = [item.id for item in grouped[author]] if author else list(by_id)
+    chosen = grouped[author] if author else authored_sources(list(by_id.values()))
+    ids = [item.id for item in chosen]
     depths = {row["depth"]: int(row["n"]) for row in queries.company_depth_counts(conn, company_id, ids)}
     months = list(queries.company_month_depths(conn, company_id, ids))
     total = queries.count_company_articles(conn, company_id, ids, depth_filter)
@@ -1966,7 +2041,7 @@ def _company_articles(request: Request, conn, company, by_id: dict, grouped: dic
         # 「先读这几篇」：深入谈它、讲机制的段落最多的几篇，每位作者最多两篇。只在第一页列。
         candidates = [
             {**_card(row, by_id[row["source_id"]], settings), "mechanism_chunks": row["mechanism_chunks"]}
-            for row in queries.company_reading(conn, company_id, ids)
+            for row in queries.company_reading(conn, company_id, ids, per_source=company_brief.READING_PER_AUTHOR)
         ]
         reading = company_brief.reading_list(candidates)
     return {
@@ -2184,7 +2259,8 @@ async def ask_submit(request: Request):
 
 
 def _safe_checks(row, citations, sources) -> list:
-    if row["status"] != "done" or not row["answer"]:
+    # 现成的问法写完当场核过、改过，不再列「需要回原文核对」（ask_quotes）。
+    if row["status"] != "done" or not row["answer"] or ask_forms.stored(row["scope"]) is not None:
         return []
     try:
         return check_answer(
@@ -2381,6 +2457,9 @@ def robots():
     return PlainTextResponse("User-agent: *\nAllow: /\n")
 
 
+# 页面里写的是带版本号的 /static 地址（base.html）。根目录这两个给登录页，和没有写图标地址的地方：
+# 直接在浏览器里打开的接口和图片、收藏夹和笔记工具。
 @router.get("/favicon.svg")
-def favicon():
-    return Response(content=FAVICON, media_type="image/svg+xml")
+@router.get("/favicon.ico")
+def favicon(request: Request):
+    return FileResponse(STATIC_DIR / Path(request.url.path).name)

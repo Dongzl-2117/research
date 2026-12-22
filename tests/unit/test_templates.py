@@ -242,7 +242,7 @@ def test_ask_page_suggests_recent_whole_library_questions():
         "腾讯的广告怎么看", "拼多多的利润率", "宁德时代的产能",
     ]
     assert 'data-question="拼多多的利润率"' in suggest
-    assert '<i class="ask-seal" aria-hidden="true">研</i>' in html
+    assert '<div class="ask-welcome"><svg class="logo"' in html
     assert "整个资料库" in html.split('<span class="ask-scope">', 1)[1].split("</span>", 1)[0]
     # 范围收进输入框左下角，浮层点外面或按 Esc 关上（base.html 里统一处理 data-popover）。
     bar = html.split('<div class="chat-composer-bar">', 1)[1]

@@ -17,7 +17,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 IMMUTABLE = "public, max-age=31536000, immutable"
 # /media 的图片：只许读者自己的浏览器缓存（private），Cloudflare 不存。见 hashed_media。
 MEDIA_CACHE = "private, max-age=31536000, immutable"
-# 站标一天取一次就够；改了图标最多一天后换上。
+# 根目录的站标一天取一次就够。页面里用的是 /static 下带版本号的那几个，改了图标下一次打开就换上。
+FAVICON_PATHS = frozenset({"/favicon.svg", "/favicon.ico"})
 FAVICON_CACHE = "public, max-age=86400"
 _HASHED_NAME = re.compile(r"[0-9a-f]{64}\.[A-Za-z0-9]{1,8}")
 

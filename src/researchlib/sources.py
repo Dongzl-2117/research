@@ -9,7 +9,9 @@ from pathlib import Path
 import yaml
 
 SOURCE_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-KINDS = frozenset({"wechat_mp", "zsxq", "feishu", "markdown"})
+KINDS = frozenset({"wechat_mp", "zsxq", "feishu", "markdown", "filing"})
+# 公司发的官方文件（财报），没有作者的看法：不抽判断、不归论点，也不当某位作者的文章写摘要、打分。
+OFFICIAL_KINDS = frozenset({"filing"})
 
 
 class SourceRejected(Exception):
@@ -107,7 +109,7 @@ def _owner_ids(item: dict, source_id: str) -> tuple[str, ...]:
 def _timeline_flag(item: dict, kind: str, source_id: str) -> bool:
     """没写 timeline 时，飞书默认不进按天，其余来源默认进。"""
     if "timeline" not in item:
-        return kind != "feishu"
+        return kind not in {"feishu", "filing"}
     value = item.get("timeline")
     if not isinstance(value, bool):
         raise ValueError(f"{source_id} 的 timeline 必须是 true 或 false")
@@ -132,6 +134,11 @@ def require_source(sources: list[Source], source_id: str, *, kind: str | None = 
 
 def enabled_sources(sources: list[Source]) -> list[Source]:
     return [source for source in sources if source.enabled]
+
+
+def authored_sources(sources: list[Source]) -> list[Source]:
+    """启用的、作者写的来源。判断、论点、摘要、段落打分只做这些，公司财报不做。"""
+    return [source for source in enabled_sources(sources) if source.kind not in OFFICIAL_KINDS]
 
 
 def timeline_sources(sources: list[Source]) -> list[Source]:

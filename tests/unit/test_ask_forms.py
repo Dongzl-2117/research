@@ -1,0 +1,156 @@
+"""几种现成问法的题目、填空校验和提示词（ask_forms）。"""
+
+import re
+
+import pytest
+
+from researchlib import ask_forms, ask_quotes, ask_style
+
+
+def _filled(form):
+    given = {slot.name: "原话里的一句" if slot.name in ("claim", "line") else "开市客" for slot in form.slots}
+    if form.id == "compare":
+        given["b"] = "沃尔玛"
+    return ask_forms.clean(form.id, given)
+
+
+@pytest.mark.parametrize("form", ask_forms.FORMS.values(), ids=lambda form: form.id)
+def test_every_form_has_a_title_and_prompts_without_leftover_slots(form):
+    data = _filled(form)
+    title = ask_forms.title(data)
+    prompts = [ask_forms.write_prompt(data), ask_forms.pick_prompt(data), ask_forms.edit_prompt(data),
+               ask_forms.reader_prompt(data), ask_forms.verify_prompt(data),
+               ask_forms.expand_note(data), title, *ask_forms.aspects(data, "开市客")]
+    for text in prompts:
+        # 「{}」是叫模型没有要写的就交回一个空的。
+        assert not re.search(r"\{\w+\}", text), text
+    assert len(title) <= 500
+    assert "".join(text for text, _slot in ask_forms.parts(data)) == title
+    assert [slot for _text, slot in ask_forms.parts(data) if slot] == [
+        slot.name for slot in form.slots if not slot.optional
+    ]
+    # 整篇的几种结尾给三个可以接着问的，配一篇示例；写在句子旁边的不给。
+    assert (ask_quotes.NEXT_HEADING in prompts[0]) is not form.short
+    assert (ask_style.EXAMPLE_NOTE in prompts[0]) is not form.short
+    assert form.article is form.short is (form.id not in (*ask_forms.PAGE_FORMS, "free"))
+
+
+def test_a_draft_that_runs_long_is_sent_back_with_the_length_to_reach():
+    for form_id in (*ask_forms.PAGE_FORMS, "free"):
+        assert ask_forms.longest({"id": form_id}) >= 1500, form_id
+    assert ask_forms.longest({"id": "line"}) == ask_forms.longest(None) == 0
+    data = ask_forms.clean("debate", {"topic": "自营电商"})
+    most = ask_forms.longest(data)
+    # 标记不算字数；超出一成以内的不管。
+    assert ask_style.SAME_SIZE in ask_forms.edit_prompt(data, draft="字" * most + "[12「原话原话原话」]" * 99)
+    long = ask_forms.edit_prompt(data, draft="字" * most * 2)
+    assert f"原稿 {most * 2} 字" in long and f"改到 {most} 字以内" in long and ask_style.SAME_SIZE not in long
+
+
+def test_title_puts_a_space_between_chinese_and_latin_only():
+    title = ask_forms.title(ask_forms.clean("compare", {"a": "Meta", "b": "腾讯"}))
+    assert title == "把 Meta 和腾讯放在一起比"
+    assert ask_forms.title(ask_forms.clean("explain", {"company": " 开市客\n"})) == "讲懂开市客这门生意"
+    parts = ask_forms.parts(ask_forms.clean("explain", {"company": "Meta"}))
+    assert parts == [("讲懂 ", ""), ("Meta ", "company"), ("这门生意", "")]
+
+
+@pytest.mark.parametrize(("form", "slots", "said"), [
+    ("nope", {}, "没有这种问法"),
+    ("explain", {}, "还没填公司"),
+    ("explain", {"company": "  "}, "还没填公司"),
+    ("explain", "开市客", "还没填公司"),
+    ("explain", {"company": "长" * 41}, "不超过 40 个字"),
+    ("compare", {"a": "Meta", "b": "meta"}, "两家公司要不一样"),
+    ("critique", {"claim": "长" * 401}, "不超过 400 个字"),
+])
+def test_bad_forms_are_refused_in_words_the_reader_can_use(form, slots, said):
+    with pytest.raises(ValueError, match=said):
+        ask_forms.clean(form, slots)
+
+
+def test_where_the_reader_was_is_kept_but_stays_out_of_the_title():
+    form = ask_forms.clean("here", {"question": "这是为什么？", "beside": "在美国，人比油贵得多"})
+    assert ask_forms.title(form) == "这是为什么？" and form["slots"]["beside"] == "在美国，人比油贵得多"
+    assert ask_forms.clean("here", {"question": "这是为什么？"})["slots"] == {"question": "这是为什么？"}
+    with pytest.raises(ValueError, match="还没填问题"):
+        ask_forms.clean("here", {"beside": "在美国"})
+
+
+def test_no_form_means_a_free_question_and_unknown_stored_forms_are_ignored():
+    assert ask_forms.clean(None, None) is None and ask_forms.clean("", {"company": "开市客"}) is None
+    data = ask_forms.clean("debate", {"topic": "自营\x00电商"})
+    assert data == {"id": "debate", "slots": {"topic": "自营 电商"}}
+    assert ask_forms.stored({"form": data}) == data
+    for scope in (None, {}, {"form": None}, {"form": {"id": "retired", "slots": {}}}, {"form": {"id": "debate"}}):
+        assert ask_forms.stored(scope) is None
+
+
+def _sources_for(example):
+    """替示例编一份资料：原话照抄，数字都在。"""
+    says = {}
+    for mark in ask_quotes.marks(example):
+        if mark["n"]:
+            says.setdefault(int(mark["n"]), []).append(mark["say"] or "")
+    return [{"n": n, "text": "。".join([*lines, ask_quotes.plain(example)])} for n, lines in says.items()]
+
+
+@pytest.mark.parametrize("form_id", ask_style.EXAMPLES)
+def test_the_examples_follow_the_rules_they_teach(form_id):
+    """示例里的标记认得出、式子算得对、没有自己禁掉的句式和小标题：模型照着学的就是它。"""
+    example = ask_style.EXAMPLES[form_id].replace("（题目是「青石洗衣为什么不去小城市」）\n\n", "")
+    marks = ask_quotes.marks(example)
+    assert [mark for mark in marks if mark["say"]], "示例里要有放在正文旁边的原话"
+    assert [ask_quotes.sum_problem(mark["sum"]) for mark in marks if mark["sum"] ] == [
+        "" for mark in marks if mark["sum"]
+    ]
+    passages = _sources_for(example)
+    settled, counts = ask_quotes.settle(example, passages)
+    assert counts["kept"] == len([mark for mark in marks if mark["say"]]) and counts["dropped"] == 0
+    assert ask_quotes.tidy(settled) == settled
+    assert ask_quotes.review(settled, passages, ["方伟"]) == (settled, [])
+    # 段落不折行，段末不缺标点。
+    for line in example.split("\n"):
+        if line and line[0] not in "#|-站":
+            assert re.search(r"(?:。|」\])$|[。][^。]*」\]。$", line) and len(line) > 30, line
+
+
+def test_the_examples_agree_with_each_other_on_the_made_up_numbers():
+    """几篇示例写的是同一家编出来的公司，账要对得上。"""
+    whole = "".join(ask_style.EXAMPLES.values())
+    assert 26 - 7 - 5 - 4 - 2 == 8 and "26 万元" in whole and "剩下 8 万元" in whole
+    # 1200 家店，每家 8 万，将近 1 亿；自己造机器的 9 亿是九年的利润；修机器 2400 万是四分之一。
+    assert 0.9 < 1200 * 8 / 10000 < 1 and 9 <= 9 / (1200 * 8 / 10000) < 10 and 2400 / (1200 * 8) == 0.25
+    # 一家店一年摊的修理费用也对得上：2400 万摊到 1200 家正好是「修理和巡店 2 万」。
+    assert 2400 / 1200 == 2
+    # 一年新开 150 家，八年 2400 家；22 倍跌到 15 倍，一年不到 4%。
+    assert 1200 + 150 * 8 == 2400 and (2 * 15 / 22) ** (1 / 8) - 1 < 0.04
+
+
+def test_trials_are_checked_before_anything_runs():
+    form = ask_forms.clean("explain", {"company": "开市客"})
+    assert ask_forms.clean_trial(None, None, allowed=False) is None
+    given = {"write": " 换一种写法\x00 ", "reader": "", "edit": "", "reuse": 12, "draft": True}
+    assert ask_forms.clean_trial(given, form, allowed=True) == {
+        "write": "换一种写法", "reader": "", "edit": "", "reuse": 12, "draft": True,
+    }
+    for value, asked, allowed, said in (
+        ({"write": "x"}, form, False, "unlisted"),
+        ({"write": "x"}, None, True, "unlisted"),
+        (["write"], form, True, "只能有"),
+        ({"system": "x"}, form, True, "只能有"),
+        ({"pick": 3}, form, True, "trial.pick"),
+        ({"pick": "长" * 16001}, form, True, "16000 字以内"),
+        ({"reuse": "12"}, form, True, "trial.reuse"),
+        ({"reuse": True}, form, True, "trial.reuse"),
+        ({"draft": True}, form, True, "和 reuse 一起"),
+    ):
+        with pytest.raises(ValueError, match=said):
+            ask_forms.clean_trial(value, asked, allowed=allowed)
+
+
+def test_replaced_prompts_keep_their_own_braces():
+    form = ask_forms.clean("explain", {"company": "开市客"})
+    assert ask_forms.pick_prompt(form, '题目是{title}，交回 {"1": "甲"} {别的}') == (
+        '题目是讲懂开市客这门生意，交回 {"1": "甲"} {别的}'
+    )

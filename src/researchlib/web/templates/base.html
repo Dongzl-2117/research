@@ -8,7 +8,10 @@
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#10161f">
   <title>{{ title }} · 投资研究库</title>
   <link rel="canonical" href="{{ canonical }}">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="{{ asset('favicon.ico') }}" sizes="32x32">
+  <link rel="icon" href="{{ asset('favicon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ asset('apple-touch-icon.png') }}">
+  <meta name="apple-mobile-web-app-title" content="投资研究库">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="给 AI 的接口说明">
   <script>
     (function () {
@@ -41,7 +44,7 @@
   <a class="skip" href="#main">跳到正文</a>
   <div class="shell">
     <aside class="sidebar">
-      <a class="brand" href="/" aria-label="投资研究库 首页"><i aria-hidden="true">研</i>投资研究库</a>
+      <a class="brand" href="/" aria-label="投资研究库 首页">{% include "_logo.html" %}投资研究库</a>
       <nav aria-label="主导航">
         <div class="nav-group">
           <a class="nav-link" href="/" {% if nav == "archive" %}aria-current="page"{% endif %}>
@@ -74,7 +77,7 @@
     </aside>
     <main id="main" tabindex="-1">
       <div class="mobile-bar">
-        <a class="brand" href="/" aria-label="投资研究库 首页"><i aria-hidden="true">研</i>投资研究库</a>
+        <a class="brand" href="/" aria-label="投资研究库 首页">{% include "_logo.html" %}投资研究库</a>
         {% include "_theme.html" %}
       </div>
       <div class="frame">

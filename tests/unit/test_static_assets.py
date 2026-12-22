@@ -5,6 +5,7 @@ import os
 import re
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from researchlib.config import Settings
 from researchlib.web import assets
@@ -50,7 +51,8 @@ def test_pages_link_styles_and_scripts_with_their_version():
         title="没有这一页", nav="", query="", public_host="investment.zldong.com",
         canonical="https://investment.zldong.com/x", sample_banner=False, sources=[], active_source="",
     )
-    assert re.search(r'href="/static/site\.css\?v=[0-9a-f]{12}"', page)
+    for name in ("site.css", "favicon.ico", "favicon.svg", "apple-touch-icon.png"):
+        assert re.search(rf'href="/static/{re.escape(name)}\?v=[0-9a-f]{{12}}"', page), name
     templates = assets.STATIC_DIR.parent / "templates"
     for name in ("base.html", "article.html", "ask.html"):
         text = (templates / name).read_text(encoding="utf-8")
@@ -79,11 +81,27 @@ def test_pages_and_assets_are_compressed_but_images_are_not(tmp_path):
     assert "content-encoding" not in client.get("/robots.txt", headers={"Accept-Encoding": "gzip"}).headers
 
 
-def test_favicon_is_cached_for_a_day(tmp_path):
+def test_root_favicons_are_cached_for_a_day(tmp_path):
     client = TestClient(create_app(Settings.from_env({"DATA_DIR": str(tmp_path)})))
-    response = client.get("/favicon.svg")
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=86400"
+    for path, kind in (("/favicon.svg", "image/svg+xml"), ("/favicon.ico", "image/vnd.microsoft.icon")):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert response.headers["content-type"] == kind, path
+        assert response.headers["cache-control"] == "public, max-age=86400", path
+
+
+def test_icon_files_fit_the_places_that_show_them():
+    # 标签页图标自带浅、深两种底色，和页面里图标用的 --logo 一致。
+    tab = (assets.STATIC_DIR / "favicon.svg").read_text(encoding="utf-8")
+    colors = re.findall(r"\.bg\{fill:(#[0-9a-f]{6})\}", tab)
+    assert len(colors) == 2 and "prefers-color-scheme:dark" in tab
+    css = (assets.STATIC_DIR / "site.css").read_text(encoding="utf-8")
+    assert re.findall(r"--logo: (#[0-9a-f]{6});", css) == colors
+    with Image.open(assets.STATIC_DIR / "favicon.ico") as ico:
+        assert ico.info["sizes"] == {(16, 16), (32, 32)}
+    # 手机桌面的要铺满、不透明：透明的地方 iOS 垫成黑底。
+    with Image.open(assets.STATIC_DIR / "apple-touch-icon.png") as touch:
+        assert touch.size == (180, 180) and touch.mode == "RGB"
 
 
 def test_only_content_hashed_media_names_count_as_immutable():

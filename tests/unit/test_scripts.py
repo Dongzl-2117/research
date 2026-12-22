@@ -195,6 +195,20 @@ def test_stratechery_is_also_crawled_in_the_evening():
     assert install.count("crawl-stratechery") >= 4
 
 
+def test_filings_are_crawled_once_a_day_without_a_model():
+    """公司财报：每天 22:10 查一次，做不完留到下次；转换和向量不花钱，不接 process_new（财报不写摘要、不抽判断）。"""
+    text = (ROOT / "scripts" / "crawl-filings.sh").read_text(encoding="utf-8")
+    commands = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert "TASK=crawl-filings" in commands and 'compose_exec app research-crawl-filings --max-minutes' in commands
+    assert "run_step" in commands and "status_ok" in commands
+    assert "process_new" not in commands and "crawl_with_receipt" not in commands
+    plist = (ROOT / "deploy" / "launchd" / "com.zldong.research.crawl-filings.plist").read_text(encoding="utf-8")
+    assert "<integer>22</integer>" in plist and "<integer>10</integer>" in plist
+    assert "crawl-filings.sh" in plist and "crawl-filings.log" in plist
+    assert "crawl-filings" in (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
+    assert (ROOT / "scripts" / "install-launchd.sh").read_text(encoding="utf-8").count("crawl-filings") >= 4
+
+
 def test_nightly_theses_disabled_by_default():
     """论点夜间步骤默认关：没设 THESES_ENABLED=1 时不跑 research-theses。"""
     source = (ROOT / "scripts" / "nightly.sh").read_text(encoding="utf-8")

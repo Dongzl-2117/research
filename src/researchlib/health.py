@@ -37,6 +37,8 @@ TASKS: dict[str, tuple[str, timedelta | None]] = {
     "crawl-latepost": ("晚点LatePost抓取", timedelta(hours=30)),
     # 每天 21:15 一次；没设 RSS 地址时也记成功（跳过）。
     "crawl-stratechery": ("Stratechery 抓取", timedelta(hours=50)),
+    # 每天 22:10 一次。同一份连着三次没成、或者一家都没查到，才记成失败。
+    "crawl-filings": ("公司财报抓取", timedelta(hours=50)),
     "nightly": ("夜间补齐", timedelta(hours=50)),
     "upkeep": ("后台重算", None),
     # 新地址大半下不来才写成失败（remote_images.fetch_status），只看最近一次。

@@ -76,7 +76,7 @@ curl -s -o /dev/null -D - -w 'total %{time_total}s\n' 'https://investment.zldong
 11-13 审核从云端量过：服务器上只花零点几秒的页面，读者要等 5 到 15 秒，一张 475KB 的截图 24 秒。慢在 Mac mini 经隧道到 Cloudflare 那一段（约每秒 25 到 30KB，另有每个请求 0.8 到 2 秒的固定延迟），读者那头不慢：同一时间 Cloudflare 边缘缓存命中的 `site.css` 0.16 秒。代码里做了三件事（审核 O1、F1、F14）：
 
 - **源站压缩**：`web/app.py` 加了 `GZipMiddleware`（1000 字节以上，级别 6；图片和下载文件不压）。页面、样式、脚本、JSON 压到四分之一上下再走隧道：文章页 230KB→66KB，首页 104KB→23KB，`site.css` 97KB→23KB，一条全库问库回答 463KB→135KB。
-- **图片让浏览器缓存**：`/media` 下按内容哈希命名的图（`<来源或 remote>/<前两位>/<sha256>.<扩展名>`）回 `private, max-age=31536000, immutable`，读者第二次打开不用再等；`private` 不进 Cloudflare 的共享缓存，没缓存的请求照旧在源站核可见性。代价是读者看过的图留在他自己的浏览器里，文章后来隐藏了他那份缓存还在（Zhilin 11-14 同意）。不是哈希名字的、404 的照旧 `no-store`。站标 `/favicon.svg` 缓存一天。
+- **图片让浏览器缓存**：`/media` 下按内容哈希命名的图（`<来源或 remote>/<前两位>/<sha256>.<扩展名>`）回 `private, max-age=31536000, immutable`，读者第二次打开不用再等；`private` 不进 Cloudflare 的共享缓存，没缓存的请求照旧在源站核可见性。代价是读者看过的图留在他自己的浏览器里，文章后来隐藏了他那份缓存还在（Zhilin 11-14 同意）。不是哈希名字的、404 的照旧 `no-store`。站标在页面里用 `/static` 下带版本号的地址，改了下一次打开就换上；根目录的 `/favicon.svg`、`/favicon.ico` 缓存一天。
 - **问库轮询轻量版**：`/api/v1/answers/{id}?brief=1` 整合中只带半截回答已经引到的那几段出处，整合完再带全部出处，`before`、`after` 一律不带；页面轮询用它，超时 60 秒（以前每次传全量近 500KB，超过脚本 15 秒的等待，进度和结果都显示不出来）。
 
 上线后核对：`curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://investment.zldong.com/ | grep -i content-encoding` 有 `gzip` 或 `zstd`；图片地址回 `cache-control: private, max-age=31536000, immutable`。
@@ -179,7 +179,7 @@ curl -s https://hub.docker.com/v2/repositories/library/python/tags/3.12-slim-boo
 
 隧道在应用外面做，没有加 Cloudflare Access。
 
-12-15 起应用里有一道站长门禁（Zhilin：「先简单通过输入邮箱放行」，`src/researchlib/web/site_gate.py`）：宿主机 `.env` 写 `SITE_OWNER_EMAIL=<站长邮箱>`，重启 app 后整站要先在 `/login` 输这个邮箱才能看，输对了浏览器记一年；JSON 接口和 MCP 在请求头带 `X-Site-Owner: <站长邮箱>`，没带回 401。`/health`、`/robots.txt`、`/favicon.svg`、`/static/` 不拦，自动上线照旧在本机读 `/health`。不设这一行就和以前一样谁都能看。这道门不发验证码，只挡扫站的机器人和路人，知道邮箱的人能进；要更严再在 Cloudflare Zero Trust 加 Access。邮箱只写在 `.env`，不进仓库。
+12-15 起应用里有一道站长门禁（Zhilin：「先简单通过输入邮箱放行」，`src/researchlib/web/site_gate.py`）：宿主机 `.env` 写 `SITE_OWNER_EMAIL=<站长邮箱>`，重启 app 后整站要先在 `/login` 输这个邮箱才能看，输对了浏览器记一年；JSON 接口和 MCP 在请求头带 `X-Site-Owner: <站长邮箱>`，没带回 401。`/health`、`/robots.txt`、`/favicon.svg`、`/favicon.ico`、`/static/` 不拦，自动上线照旧在本机读 `/health`。不设这一行就和以前一样谁都能看。这道门不发验证码，只挡扫站的机器人和路人，知道邮箱的人能进；要更严再在 Cloudflare Zero Trust 加 Access。邮箱只写在 `.env`，不进仓库。
 
 `cloudflared` 指向本机回环地址：
 
@@ -202,11 +202,20 @@ ingress:
 
 - 凭证文件在才装，默认 `~/.cloudflared/investment.token`，别的位置设 `TUNNEL_TOKEN_FILE` 重跑一次（记进 `data/launchd.env`）。隧道另有人管（比如 `sudo cloudflared service install` 装成了系统服务）时设 `INSTALL_TUNNEL=0` 重跑，装好的会卸掉。
 - 已经有一个 `cloudflared … tunnel … run` 在跑（手动起的那个）就不另起，每分钟看一眼，它退出了再接手。所以第一次装上时网站不断，手动那个哪天没了，launchd 那份接上。
-- 退出了隔 30 秒再起。代理把 DNS 弄挂时（见 AGENTS.md「停站」那条）它连不上，会一直重试，网络回来自己连上，不用再上 Mac mini 起隧道。
+- 退出了隔 30 秒再起。代理把 DNS 弄挂时（见下面「停站」）它连不上，会一直重试，网络回来自己连上，不用再上 Mac mini 起隧道。
 - 改了 `deploy/launchd/` 的提交上线时 `deploy.sh` 照常重装定时任务；隧道的设置没变、又在跑，重装时不碰它。
 - 日志在 `~/Library/Logs/research/tunnel.err.log`，`launchctl print gui/$(id -u)/com.zldong.research.tunnel` 看在不在跑。
 
 它是登录用户的 LaunchAgent，和 Colima、其他定时任务一样，Mac mini 重启以后要有人登录（或开了自动登录）才会起来。
+
+### 停站：代理把整机 DNS 弄挂（11-22、11-27）
+
+两次停站时 Mac mini 都开着机。第一次从 11-22 23:00 前到 11-25 23:10；第二次从 11-27 01:09 到 01:30 之间开始，到 12-08 才恢复，停了约 11 天，怎么恢复的没记下。
+
+- **原因**：域名解析全部失败，日志里连 github.com 和 DeepSeek 都是 Could not resolve host。代理开着 fake-ip、接管了整台机器的 DNS，代理一出问题，隧道、抓取、夜间补齐、自动上线、模型调用一起断（第一次 DeepSeek 连续失败 3,609 次）。
+- **从云端看**：`/health` 回 530（Cloudflare 1033），飞书助理也不回话。这时 `/api/v1/status` 读不到，`research-status` 只在有人去跑时才报，没有任何推送。
+- **怎么办**：告诉 Zhilin 去看 Mac mini 上的代理，别连发飞书。网络恢复后隧道自己连回来，定时抓取接着跑；公众号停了几天的会自己往前翻页，中间漏的用 `--look-back` 补，见 [ingest.md](ingest.md)「公众号定时抓取」。
+- **没做的**：代理不接管整机 DNS；Cloudflare 面板上开 Tunnel Health Alert。两样都要在 Mac mini 和 Cloudflare 面板上动手。
 
 ## 磁盘
 

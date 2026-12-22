@@ -10,6 +10,7 @@ dependencies = [
   "markdown>=3.7",
   "pillow>=10.0",
   "psycopg[binary]>=3.2",
+  "pypdfium2>=5.0",
   "python-multipart>=0.0.9",
   "pyyaml>=6.0",
   "uvicorn[standard]>=0.32",
@@ -53,6 +54,7 @@ research-crawl-stratechery = "researchlib.stratechery_crawl:main"
 research-theses = "researchlib.theses:main"
 research-fetch-images = "researchlib.remote_images:main"
 research-crawl-wechat = "researchlib.wechat_crawl:main"
+research-crawl-filings = "researchlib.filings.crawl:main"
 research-llm-estimate = "researchlib.llm_cost:main"
 research-place-wechat-images = "researchlib.wechat_layout:main"
 research-ocr = "researchlib.ocr:main"
@@ -72,7 +74,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-researchlib = ["migrations/*.sql", "web/templates/*.html", "web/static/*"]
+researchlib = ["migrations/*.sql", "web/templates/*.html", "web/static/*", "filings/*.tsv"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
@@ -90,6 +92,8 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.per-file-ignores]
+# 示例文章一段就是一行，折了行模型会学着在段落中间换行。
+"src/researchlib/ask_style.py" = ["E501"]
 "src/researchlib/translate/prompts.py" = ["E501"]
 "src/researchlib/translate/xai_oauth.py" = ["E501"]
 "tools/translate_compare/compare.py" = ["E501"]

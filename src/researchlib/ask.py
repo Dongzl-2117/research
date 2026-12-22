@@ -5,15 +5,17 @@
    回答页先列出这些原文，模型写完前页面自己轮询，不在一个请求里干等（Cloudflare 大约 100 秒就会断开）。
 2. 后台任务先让模型给问题里的词补同义说法（「护城河」→「壁垒」「竞争优势」），再列出回答要找的几个要点
    （每条一句话，各自按意思找一遍），用扩充后的词和要点重新检索，这次取得更多更全。
-3. 资料一次读得完就一次作答；读不完就分批摘录要点（每条带原始编号，各批同时读），最后汇总成回答。
+3. 资料一次读得完就一次作答；读不完就分批读（各批同时读），再写回答。几种问法（``compose``）分批读时挑出最该读的
+   几条，整段交给写的那一步，写完请人读一遍、从头改一遍、拿原文逐句对一遍；别的提问（``synthesize``）分批摘录要点再汇总。
    读到第几批、写出来的半截回答随时写进 llm_answers（stats.progress、answer），页面轮询时先显示。
-   提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批。
+   提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批、不改第二遍。
 4. 写回 answer、citations、status=done。出错时 status=error、清掉半截回答，页面可以重新整合。
 
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
 默认是 Grok OAuth；``RESEARCH_LLM_PROVIDER=deepseek`` 时要 DeepSeek 的 key。
 全站最近 24 小时问满 ASK_DAILY_LIMIT 次、或同时在整合的满 ASK_RUNNING_LIMIT 个时，也只给原文段落，
-不存记录（见 over_quota）。
+不存记录（见 over_quota）。文章页上选中一句来问的（ask_forms.NOTE_FORMS）、维护时试写的（unlisted）各另算次数；
+前一种也另有两路写。
 """
 
 from __future__ import annotations
@@ -25,20 +27,31 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, fields, replace
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from researchlib import ask_views
+from researchlib import (
+    ask_forms,
+    ask_gather,
+    ask_picks,
+    ask_quotes,
+    ask_reader,
+    ask_style,
+    ask_verify,
+    ask_views,
+)
 from researchlib.ask_model import AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
-from researchlib.citecheck import check_answer, label_counts
+from researchlib.citecheck import check_answer, label_counts, split_claims
 from researchlib.config import Settings
-from researchlib.llm import LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
+from researchlib.llm import EmptyReply, LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers, retrieve
+from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.present import format_date
 from researchlib.web.queries import Scope
 
@@ -82,6 +95,25 @@ ANSWER_FORMAT = """回答格式：
 
 SYSTEM_PROMPT = SYSTEM_RULES + "\n\n" + ANSWER_FORMAT
 
+# 资料里有公司财报时接在规则后面。没有时不加：别的问题的提示词一个字不变。
+FILING_RULES = """
+
+资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字：
+- 数字当事实写，带上是哪家公司、哪一期、什么口径（季度、半年、全年，调整前后，重列）；
+  公司对自己业务和前景的说法，写明是公司说的。
+- 表格的单位写在表名的括号里（「人民币千元」「人民币百万元」）。换算成亿元按它算，保留一到两位小数；
+  看不到单位的照抄原数。
+- 作者的说法和财报的数对不上时，两边都写，各带出处。"""
+# 几种现成的问法让模型写算式（[算：…]，程序会验算），所以这一条只给别的问法。
+FILING_NO_SUMS = "\n- 同比、环比和占比只写资料里有的，不自己算。"
+# 写完拿原文逐句对的那一步（ask_verify）：告诉它财报的数怎么读，免得把换算过的当成写错的。
+FILING_CHECK = """
+
+资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字：
+- 表格的单位写在表名的括号里，先换算再比：表上「5,472,839」、单位「人民币千元」，和文章里的「54.7 亿元」是一回事。
+- 一行里每个数前面写着它是哪一期的。文章说的季度、半年、全年和那一期对不上的，改对。
+- 公司对自己业务和前景的说法，写成了作者的看法或者定论的，改成是公司说的。"""
+
 MAP_PROMPT = """你在帮忙从一批资料里摘录和问题有关的内容，之后会把多批摘录汇总成回答。
 规则：
 1. 只摘和问题有关的判断和事实，每条一句，句末用 [n] 标出处。n 用资料自带的编号，不要改号，不要编号。
@@ -118,6 +150,13 @@ def _env_count(name: str, default: int) -> int:
 # 一次交给模型的资料上限（字）。超过就分批摘录再汇总。
 # 容器经 Colima 转发到 DeepSeek 时，请求体超过约 150KB（约 5 万汉字）会被断开；单次请求留在这以下。
 SINGLE_CALL_CHARS = 40000
+# 几种问法（compose）写和改的那两步给得比这多。写的那一步放下挑出来的全部整段，加前后文和事实：以前按 4 万字截，
+# 三四十条里有三分之一放不进去，写出来的少了那几条讲的道理。
+WRITE_CHARS = 90_000
+# 从头改的那一步，稿子和它引到的资料一共最多这么多字：一篇引到三四十条，四到六万字，改哪一句都要对着原文改。
+EDIT_CHARS = 100_000
+# 拿原文逐句对的那一步，资料一次给这么多字，多了分几份同时对（ask_verify.parts）。
+VERIFY_CHARS = 24_000
 BATCH_CHARS = 36000
 # 分批读资料时几批同时读。以前经 mini 上 en1 TCP 转发，4 路并发 TLS 易触发 DECRYPTION_FAILED，默认只开 2 路：
 # 240 段分 6 批要读 3 轮，每轮都要等最慢的那批想完（思考开到最深，一批一两分钟），整合要 8～9 分钟。
@@ -135,11 +174,16 @@ _MAP_SLOT = threading.BoundedSemaphore(MAP_WORKERS)
 MAP_EFFORT = (os.environ.get("ASK_MAP_EFFORT", "high") or "").strip().lower()
 MAP_MAX_TOKENS = _env_count("ASK_MAP_MAX_TOKENS", 32768)
 MAP_TIMEOUT_S = _env_count("ASK_MAP_TIMEOUT_S", 180)
+# 写回答那一步最多输出多少 token（含思考）。最深思考平常三万到六万；12-23 有一次把 39 万全用来想，正文一个字没写，
+# 等了 20 分钟报错。想到这个数还没写出来，就换摘录那一档再写一次（_write）。
+WRITE_MAX_TOKENS = 131072
 # 半截回答写回数据库的最短间隔（秒）。页面每 2 秒左右轮询一次。
 PROGRESS_EVERY = 1.5
 _JSON = re.compile(r"\{.*\}", re.S)
 
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ask")
+# 文章页上选中一句来问的几十秒就写完。和整篇的排在一起，前面两篇正在写的时候，读者选一句要等五分钟。
+_note_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ask-note")
 _inline_lock = threading.Lock()
 # 这个进程里排着队或正在整合的回答 id（审核 R3）：同一个 id 不交给后台两次，排队的也不会被 expire_stale_answers
 # 当成卡住。这是进程级的调度表（和 _executor 一样），不是某一次请求的中间结果。
@@ -156,6 +200,10 @@ _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # 再往后排的要等十几分钟；排着队的不会被 expire_stale_answers 当成卡住，见 _active）。
 DAILY_LIMIT = _env_count("ASK_DAILY_LIMIT", 30)
 RUNNING_LIMIT = _env_count("ASK_RUNNING_LIMIT", 4)
+# 文章页上选中一句来问的，一次不到一美分，读一篇可能问好几句，次数另算。
+NOTE_DAILY_LIMIT = _env_count("ASK_NOTE_DAILY_LIMIT", 100)
+# 维护时试写的（unlisted），另算次数，不占读者的。12-22 夜里调写法试了二十几次，读者那天只剩七八次。
+TRIAL_DAILY_LIMIT = _env_count("ASK_TRIAL_DAILY_LIMIT", 40)
 # JSON 接口 wait=true 最多等这么久（秒）。Cloudflare 回源超过 100 秒就断开（524），调用方连回答编号都拿不到。
 WAIT_SECONDS = 80
 
@@ -176,6 +224,7 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "source_id": passage.source_id,
         "source": source.name if source else passage.source_id,
         "author": source.author if source else "",
+        "official": source is not None and source.kind in OFFICIAL_KINDS,
         "date": format_date(passage.published_at, zone),
         "url": passage.url,
         "lang": passage.lang,
@@ -185,6 +234,12 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "after": passage.after,
         "semantic": passage.semantic_hit,
     }
+
+
+def _filing_rules(passages: Iterable[dict], *, sums: bool = False) -> str:
+    if not any(item.get("official") for item in passages):
+        return ""
+    return FILING_RULES if sums else FILING_RULES + FILING_NO_SUMS
 
 
 def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = False) -> list[dict]:
@@ -292,60 +347,34 @@ def _map_settings(settings: Settings | None) -> Settings | None:
     return replace(settings, llm_effort=MAP_EFFORT)
 
 
-def synthesize(
+def _sound_excerpt(text: str, batch: list[dict]) -> str | None:
+    """全部摘错号或完全没有出处，这批没有可交给汇总的证据。仅明确答「无」表示已读但无相关内容。"""
+    if text.strip("「」 。\n") == "无":
+        return "无"
+    allowed = {item["n"] for item in batch}
+    claims = split_claims(text)
+    valid = [sentence for sentence, refs in claims if allowed.issuperset(refs)]
+    if not valid:
+        return None
+    return text if len(valid) == len(claims) else "\n".join(valid)
+
+
+def _read_batches(
     settings: Settings,
-    question: str,
-    passages: list[dict],
-    report: dict | None = None,
-    note: str = "",
-    system: str | None = None,
-    progress: Callable[[dict], None] | None = None,
-    background: str = "",
-) -> tuple[str, str]:
-    """资料一次读得完就一次作答；读不完就分批摘录，再把摘录汇总成回答。返回 (回答, 模型名)。
+    batches: list[list[dict]],
+    system: str,
+    lead: str,
+    *,
+    accept: Callable[[str, list[dict]], str | None],
+    usage: dict,
+    report: dict | None,
+    tell: Callable[[dict], None],
+) -> list[str | None]:
+    """分批读资料，几批同时读，每批交回一份摘录。读了、没有相关内容的是「无」；没读到的（出错、超时、编号全错）是 None。
 
-    分批时某一批重试后仍然失败，不让整条回答报错：其余各批照常汇总，回答里注明哪几批没读到，
-    report["failed_batches"] 记下批号。全部失败才报错。
-    system 留给阅读页侧栏、实验台这类自带系统提示的；不传就用问库的系统提示（SYSTEM_PROMPT：规则加回答格式），
-    分批摘录那一步只用规则（SYSTEM_RULES），不带回答格式。
-    background：资料以外的背景（问到公司时的「已整理的判断」，见 ask_views），只交给写回答的那一步：
-    一次读完时接在资料后面，算进 SINGLE_CALL_CHARS（加上它超了就不带，report["background_dropped"] 记下，
-    不会因为它改成分批读）；分批读时接在汇总那一步的资料目录后面（汇总加上它超过 SINGLE_CALL_CHARS 也不带），
-    分批摘录不带。
-    progress：在调用这个函数的线程里收到进度——{"stage": "reading", "done", "total"}（读完第几批），
-    {"stage": "writing"}（开始写回答），{"stage": "writing", "text"}（写到目前为止的回答）。
-    report 另记 read_s（分批读资料）、write_s（写回答）和 usage（各次调用的 token 加起来，接口报了才有）。
+    全部没读到才报错。lead 是资料前面那几行（问题或题目）；accept 看交回来的能不能用，按上面三种交回。
+    用掉的 token 加进 usage；report 记下读了多久、哪几批没读到、哪几批超时。
     """
-    from researchlib.citecheck import split_claims
-
-    prompt = system or SYSTEM_PROMPT
-    map_prompt = system or SYSTEM_RULES
-    total = sum(_size(item) for item in passages)
-    usage: dict = {}
-
-    def tell(event: dict) -> None:
-        if progress is not None:
-            progress(event)
-
-    def write(messages: list[dict]) -> tuple[str, str]:
-        tell({"stage": "writing"})
-        started = time.monotonic()
-        on_text = (lambda text: tell({"stage": "writing", "text": text})) if progress is not None else None
-        try:
-            return chat(settings, messages, usage=usage, on_text=on_text)
-        finally:
-            if report is not None:
-                report["write_s"] = round(time.monotonic() - started, 2)
-                if usage:
-                    report["usage"] = dict(usage)
-
-    if total <= SINGLE_CALL_CHARS:
-        if background and total + len(background) > SINGLE_CALL_CHARS:
-            background = ""
-            if report is not None:
-                report["background_dropped"] = True
-        return write(build_messages(question, passages, note, system=prompt, background=background))
-    batches = _batches(passages, BATCH_CHARS)
     map_settings = _map_settings(settings)
     began: dict[int, float] = {}
 
@@ -356,8 +385,8 @@ def synthesize(
             text, _model = chat(
                 map_settings,
                 [
-                    {"role": "system", "content": map_prompt + "\n\n本步骤只摘录，按以下规则输出：\n" + MAP_PROMPT},
-                    {"role": "user", "content": f"问题：{question}{note}\n\n资料：\n{_material(batch)}"},
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": f"{lead}\n\n资料：\n{_material(batch)}"},
                 ],
                 usage=spent,
                 slot=_MAP_SLOT,
@@ -366,18 +395,7 @@ def synthesize(
         except LLMError as exc:
             logger.warning("分批摘录失败：%s", exc)
             return None, spent
-        text = text.strip()
-        if text.strip("「」 。\n") == "无":
-            return "无", spent
-        # 全部摘错号或完全没有出处，这批没有可交给汇总的证据。仅明确答「无」表示已读但无相关内容。
-        allowed = {item["n"] for item in batch}
-        claims = split_claims(text)
-        valid = [sentence for sentence, refs in claims if allowed.issuperset(refs)]
-        if not valid:
-            return None, spent
-        if len(valid) != len(claims):
-            text = "\n".join(valid)
-        return text, spent
+        return accept(text.strip(), batch), spent
 
     reading = time.monotonic()
     notes: list[str | None] = [None] * len(batches)
@@ -412,17 +430,101 @@ def synthesize(
                     tell({"stage": "reading", "done": done_count, "total": len(batches)})
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+    failed = [index for index, excerpt in enumerate(notes, start=1) if excerpt is None]
     if report is not None:
         report["read_s"] = round(time.monotonic() - reading, 2)
         report["timed_out_batches"] = sorted(timed_out)
         report["map_effort"] = getattr(map_settings, "llm_effort", "") or ""
-    failed = [index for index, note in enumerate(notes, start=1) if note is None]
-    if report is not None:
         report["failed_batches"] = failed
         report["unread_citations"] = [item["n"] for index in failed for item in batches[index - 1]]
     if len(failed) == len(batches):
         extra = f"（其中 {len(timed_out)} 批超过 {MAP_TIMEOUT_S} 秒）" if timed_out else ""
         raise LLMError(f"分 {len(batches)} 批读资料，每一批都失败了{extra}")
+    return notes
+
+
+def _write(
+    settings: Settings, messages: list[dict], *, usage: dict, report: dict, tell: Callable[[dict], None], live: bool,
+) -> tuple[str, str]:
+    """写回答，返回 (回答, 模型名)。live 时边写边报。
+
+    思考把输出额度用完、正文一个字没有的，换低一档（MAP_EFFORT）再写一次，report["lighter"] 记下换到哪一档；
+    已经是低档的照常报错。
+    """
+    tell({"stage": "writing"})
+    started = time.monotonic()
+    options = {
+        "usage": usage,
+        "on_text": (lambda text: tell({"stage": "writing", "text": text})) if live else None,
+        "exact_max_tokens": WRITE_MAX_TOKENS,
+    }
+    try:
+        try:
+            return chat(settings, messages, **options)
+        except EmptyReply:
+            lighter = _map_settings(settings)
+            if lighter is settings:
+                raise
+            logger.warning("写回答时思考把额度用完了，换 %s 档再写一次", lighter.llm_effort)
+            report["lighter"] = lighter.llm_effort
+            return chat(lighter, messages, **options)
+    finally:
+        report["write_s"] = round(time.monotonic() - started, 2)
+
+
+def synthesize(
+    settings: Settings,
+    question: str,
+    passages: list[dict],
+    report: dict | None = None,
+    note: str = "",
+    system: str | None = None,
+    progress: Callable[[dict], None] | None = None,
+    background: str = "",
+) -> tuple[str, str]:
+    """资料一次读得完就一次作答；读不完就分批摘录，再把摘录汇总成回答。返回 (回答, 模型名)。
+
+    分批时某一批重试后仍然失败，不让整条回答报错：其余各批照常汇总，回答里注明哪几批没读到，
+    report["failed_batches"] 记下批号。全部失败才报错。
+    system 留给阅读页侧栏、实验台这类自带系统提示的；不传就用问库的系统提示（SYSTEM_PROMPT：规则加回答格式），
+    分批摘录那一步只用规则（SYSTEM_RULES），不带回答格式。
+    background：资料以外的背景（问到公司时的「已整理的判断」，见 ask_views），只交给写回答的那一步：
+    一次读完时接在资料后面，算进 SINGLE_CALL_CHARS（加上它超了就不带，report["background_dropped"] 记下，
+    不会因为它改成分批读）；分批读时接在汇总那一步的资料目录后面（汇总加上它超过 SINGLE_CALL_CHARS 也不带），
+    分批摘录不带。
+    progress：在调用这个函数的线程里收到进度——{"stage": "reading", "done", "total"}（读完第几批），
+    {"stage": "writing"}（开始写回答），{"stage": "writing", "text"}（写到目前为止的回答）。
+    report 另记 read_s（分批读资料）、write_s（写回答）和 usage（各次调用的 token 加起来，接口报了才有）。
+    """
+    prompt = (system or SYSTEM_PROMPT) + _filing_rules(passages)
+    map_prompt = (system or SYSTEM_RULES) + _filing_rules(passages)
+    total = sum(_size(item) for item in passages)
+    usage: dict = {}
+
+    def tell(event: dict) -> None:
+        if progress is not None:
+            progress(event)
+
+    def write(messages: list[dict]) -> tuple[str, str]:
+        kept = report if report is not None else {}
+        try:
+            return _write(settings, messages, usage=usage, report=kept, tell=tell, live=progress is not None)
+        finally:
+            if usage:
+                kept["usage"] = dict(usage)
+
+    if total <= SINGLE_CALL_CHARS:
+        if background and total + len(background) > SINGLE_CALL_CHARS:
+            background = ""
+            if report is not None:
+                report["background_dropped"] = True
+        return write(build_messages(question, passages, note, system=prompt, background=background))
+    batches = _batches(passages, BATCH_CHARS)
+    notes = _read_batches(
+        settings, batches, map_prompt + "\n\n本步骤只摘录，按以下规则输出：\n" + MAP_PROMPT, f"问题：{question}{note}",
+        accept=_sound_excerpt, usage=usage, report=report, tell=tell,
+    )
+    failed = [index for index, excerpt in enumerate(notes, start=1) if excerpt is None]
     kept = [f"第 {index} 批摘录：\n{excerpt}" for index, excerpt in enumerate(notes, start=1)
             if excerpt and excerpt != "无"]
     catalog = "\n".join(_material_head(item) for batch, excerpt in zip(batches, notes, strict=True)
@@ -447,6 +549,271 @@ def synthesize(
         {"role": "user", "content": content + _background(background)},
     ]
     return write(messages)
+
+
+def compose(
+    settings: Settings,
+    form: dict,
+    passages: list[dict],
+    authors: Iterable[str],
+    report: dict,
+    *,
+    widen: Callable[[list[dict], int], None],
+    about: str = "",
+    fast: bool = False,
+    trial: dict | None = None,
+    earlier: dict | None = None,
+    progress: Callable[[dict], None] | None = None,
+) -> tuple[str, str]:
+    """现成的几种问法（ask_forms）写一篇，返回 (回答, 模型名)。
+
+    1. 一次读得完就直接写。读不完分批读，每批挑出最该读的几条、记几件事实（ask_picks），挑出来的整段交给写的那一步，
+       前后文由 widen 补长（直接改 passages 里那几条，核对原话时找得到）。
+    2. 写完请一位没读过资料的读者读一遍，记下卡在哪里（_stuck），照着从头改一遍（_edited），再拿它引到的原文逐句
+       对一遍（_verified）。快答和写在句子旁边的几种没有这三步。
+    3. 按规则逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
+
+    about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
+    trial、earlier 是试写用的：换掉几步的提示词，接着用上一次分批读的结果（earlier_work）和初稿。
+    progress 多一步 {"stage": "checking", "text"}（在改、在核对，text 是写好的初稿）。
+    """
+    question = ask_forms.title(form)
+    trial, earlier = trial or {}, earlier or {}
+    notes = earlier.get("notes")
+    usage: dict = {}
+
+    def tell(event: dict) -> None:
+        if progress is not None:
+            progress(event)
+
+    head = f"题目：{question}{about}"
+    filings = _filing_rules(passages, sums=True)
+    if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
+        notes = _read_batches(
+            settings, _batches(passages, BATCH_CHARS),
+            ask_forms.pick_prompt(form, trial.get("pick") or ask_style.PICK) + filings,
+            f"题目：{question}", accept=ask_picks.checked, usage=usage, report=report, tell=tell,
+        )
+    if notes is None:
+        material = f"\n\n资料：\n{_material(passages)}"
+    else:
+        material, report["picks"] = ask_picks.dossier(
+            notes, passages, WRITE_CHARS - len(head), show=_material, widen=widen,
+            by_author=form["id"] == "debate",
+        )
+    messages = [
+        {"role": "system", "content": (trial.get("write") or ask_forms.write_prompt(form)) + filings},
+        {"role": "user", "content": head + material},
+    ]
+    if trial.get("draft") and earlier.get("draft"):
+        draft, model = earlier["draft"], earlier.get("model") or ""
+    else:
+        draft, model = _write(settings, messages, usage=usage, report=report, tell=tell, live=progress is not None)
+    report["work"] = {"about": about, "notes": notes, "draft": draft}
+    started = time.monotonic()
+    evidence = ask_quotes.Evidence(passages)
+    answer, report["quotes"] = ask_quotes.settle(draft, passages)
+    answer = ask_quotes.tidy(answer)
+    verify = ""
+    if not fast and not ask_forms.of(form).short:
+        prompt = trial.get("edit", ask_style.EDIT)
+        if prompt:
+            tell({"stage": "checking", "text": answer})
+            reader = ask_forms.reader_prompt(form, trial.get("reader", ask_style.READER))
+            stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
+            answer = _edited(
+                settings, ask_forms.edit_prompt(form, prompt, answer) + filings, answer, stuck, passages, evidence,
+                report, usage=usage,
+            )
+        verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
+        if verify and filings:
+            verify += FILING_CHECK
+    answer = _polish(
+        settings, question, answer, passages, authors, evidence, report, verify=verify, usage=usage, tell=tell
+    )
+    report["check_s"] = round(time.monotonic() - started, 2)
+    report["usage"] = usage
+    return answer, model
+
+
+def _cited_material(text: str, passages: list[dict], also: Iterable[int] = ()) -> str:
+    """稿子引到的那几条资料，放得下再加上 also 那几条，都照原来的先后。"""
+    cited, kept, room = set(ask_quotes.cited(text)), set(), EDIT_CHARS - len(text)
+    for wanted in (cited, set(also) - cited):
+        for item in passages:
+            if item["n"] in wanted and _size(item) <= room:
+                room -= _size(item)
+                kept.add(item["n"])
+    return _material([item for item in passages if item["n"] in kept])
+
+
+def _stuck(settings: Settings, prompt: str, draft: str, report: dict, *, usage: dict) -> list[tuple[str, str]]:
+    """没读过资料的读者读一遍初稿（ask_reader），返回 [(哪一句, 卡在哪里)]，照文章里的先后。
+
+    没读成不影响往下改，原因和记下来的几处都在 report["reader"]。
+    """
+    text, said = ask_reader.numbered(draft)
+    try:
+        reply, _model = chat(
+            _map_settings(settings),
+            [{"role": "system", "content": prompt}, {"role": "user", "content": f"请读：\n\n{text}"}],
+            usage=usage, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
+        )
+    except (LLMError, LLMUnavailable) as exc:
+        logger.warning("没能请读者先读一遍，照初稿改：%s", exc)
+        report["reader"] = {"why": "模型没交回来"}
+        return []
+    found = ask_reader.parse(reply, len(said))
+    if found is None:
+        report["reader"] = {"why": "交回来的格式不对"}
+        return []
+    stuck = [(said[number - 1], why) for number, why in sorted(found.items())]
+    report["reader"] = {"stuck": [{"sentence": sentence[:300], "why": why} for sentence, why in stuck]}
+    return stuck
+
+
+def _edited(
+    settings: Settings, prompt: str, draft: str, stuck: list[tuple[str, str]], passages: list[dict],
+    evidence: ask_quotes.Evidence, report: dict, *, usage: dict,
+) -> str:
+    """初稿从头改一遍（ask_style.EDIT），附上它引到的资料，和读者卡住的几处（stuck）、答案可能在里面的资料。
+    没改成、改完丢了东西的照初稿，原因记在 report["edit"]。
+    """
+    cited = ask_quotes.cited(draft)
+    also = [n for sentence, why in stuck for n in evidence.near(f"{sentence}\n{why}", cited)]
+    asked = f"读者卡住的地方：\n\n{ask_reader.notes(stuck)}\n\n\n" if stuck else ""
+    material = _cited_material(draft, passages, also)
+    try:
+        text, _model = chat(
+            _map_settings(settings),
+            [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": f"稿子：\n\n{draft}\n\n\n{asked}稿子引到的资料：\n\n{material}"},
+            ],
+            usage=usage,
+            exact_max_tokens=MAP_MAX_TOKENS or None,
+        )
+    except (LLMError, LLMUnavailable) as exc:
+        logger.warning("初稿没改成，照初稿往下核对：%s", exc)
+        report["edit"] = {"used": False, "why": "模型没交回来"}
+        return draft
+    text = ask_quotes.with_next(ask_quotes.tidy(ask_quotes.normalize(text)), draft)
+    why = ask_quotes.lost(draft, text)
+    report["edit"] = {"used": not why, "why": why, "chars": [len(draft), len(text)]}
+    if why:
+        logger.warning("改过的稿子丢了东西（%s），照初稿往下核对", why)
+    return draft if why else text
+
+
+def _verified(
+    settings: Settings, prompt: str, question: str, answer: str, issues: list[dict], passages: list[dict],
+    names: list[str], evidence: ask_quotes.Evidence, report: dict, *, usage: dict,
+) -> tuple[str, set[str]]:
+    """整篇拿它引到的原文逐句对一遍（ask_verify），对不上的几句改掉。引到的资料多的分几份同时对。
+    改了什么、没对成的原因记在 report["verify"]。
+
+    返回 (回答, 规则挑出来、模型说对得上的几句)。
+    """
+    text, units = ask_verify.numbered(answer, issues, evidence)
+    # 一处出处都没标的那一份没有东西可对，不问。
+    sizes = {item["n"]: _size(item) for item in passages}
+    parts = [part for part in ask_verify.parts(units, sizes, VERIFY_CHARS) if part[1]]
+
+    def check(part: tuple[range, set[int]]) -> tuple[tuple[dict, dict] | str, dict]:
+        """对这一份，返回 (要改的和对得上的，没对成是原因, 用量)。"""
+        among, refs = part
+        spent: dict = {}
+        only = f"这次只对第 {among[0]} 到 {among[-1]} 句，别的几句另外有人对。\n\n\n" if len(parts) > 1 else ""
+        material = _material([item for item in passages if item["n"] in refs])
+        try:
+            reply, _model = chat(
+                _map_settings(settings),
+                [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": f"文章：\n\n{text}\n\n\n{only}文章引到的资料：\n\n{material}"},
+                ],
+                usage=spent, slot=_MAP_SLOT, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
+            )
+        except (LLMError, LLMUnavailable) as exc:
+            logger.warning("没能拿原文逐句对第 %s 到 %s 句，这几句只按规则核对：%s", among[0], among[-1], exc)
+            return "模型没交回来", spent
+        told = ask_verify.parse(reply, len(units))
+        if told is None:
+            return "交回来的格式不对", spent
+        fixes, fine = ({n: value for n, value in kind.items() if n in among} for kind in told)
+        return (fixes, fine), spent
+
+    fixes: dict[int, tuple[str, str]] = {}
+    fine: dict[int, str] = {}
+    missed: list[dict] = []
+    with ThreadPoolExecutor(max_workers=max(1, len(parts)), thread_name_prefix="ask-verify") as pool:
+        for (among, _refs), (told, spent) in zip(parts, pool.map(check, parts), strict=True):
+            for name, value in spent.items():
+                usage[name] = usage.get(name, 0) + value
+            if isinstance(told, str):
+                missed.append({"from": among[0], "to": among[-1], "why": told})
+                continue
+            fixes.update(told[0])
+            fine.update(told[1])
+    if parts and len(missed) == len(parts):
+        report["verify"] = {"why": missed[0]["why"]}
+        return answer, set()
+    texts, cleared = ask_verify.settled(units, fixes, fine)
+    answer, changed = ask_verify.apply(answer, units, fixes, passages, names, given=question, evidence=evidence)
+    report["verify"] = {
+        "sentences": len(units), "parts": len(parts), "found": len(fixes), "changed": changed, "cleared": cleared,
+        **({"missed": missed} if missed else {}),
+    }
+    return answer, texts
+
+
+def _polish(
+    settings: Settings, question: str, draft: str, passages: list[dict], authors: Iterable[str],
+    evidence: ask_quotes.Evidence, report: dict, *, verify: str = "", usage: dict, tell: Callable[[dict], None],
+) -> str:
+    """写好的初稿：原话换成库里的原字，文字收拾干净，按规则逐句核对；核不过的交给模型改一遍，再核一次。
+    给了 verify（说明）的，先由模型拿原文把整篇对一遍，规则挑出来的毛病一起交给它；它说对得上的不再改。
+
+    改这两遍出错不影响交稿：初稿照用，没改成的几句记在 report["repair"]["left"]。
+    """
+    names = list(authors)
+    fine: set[str] = set()
+
+    def check(text: str) -> tuple[str, list[dict]]:
+        text, _counts = ask_quotes.settle(text, passages)
+        text, issues = ask_quotes.review(ask_quotes.tidy(text), passages, names, given=question, evidence=evidence)
+        return text, ask_verify.unsettled(issues, fine)
+
+    answer, issues = check(draft)
+    repair = {"found": len(issues), "changed": 0}
+    if issues or verify:
+        tell({"stage": "checking", "text": answer})
+    if verify:
+        answer, fine = _verified(
+            settings, verify, question, answer, issues, passages, names, evidence, report, usage=usage
+        )
+        answer, issues = check(answer)
+    if issues:
+        try:
+            fixes, _model = chat(
+                _map_settings(settings), ask_quotes.repair_messages(question, answer, issues, passages),
+                usage=usage, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
+            )
+        except (LLMError, LLMUnavailable) as exc:
+            logger.warning("核不过的句子没改成，照初稿交：%s", exc)
+        else:
+            answer, repair["changed"] = ask_quotes.apply_fixes(
+                answer, issues, ask_quotes.parse_fixes(fixes, len(issues))
+            )
+    # 模型没补上的「方伟说。」由规则收掉，剩下的才算没改成。
+    answer, issues = check(ask_quotes.drop_stubs(answer))
+    repair["left"] = [
+        {"sentence": ask_quotes.numbered(issue["sentence"]).strip()[:200], "refs": issue["refs"],
+         "problems": issue["problems"]}
+        for issue in issues
+    ]
+    report["repair"] = repair
+    return answer
 
 
 def parse_expansions(text: str, terms: list[str]) -> dict[str, list[str]]:
@@ -486,15 +853,16 @@ def parse_expansions(text: str, terms: list[str]) -> dict[str, list[str]]:
     return found
 
 
-def expand_terms(settings: Settings, question: str, terms: list[str]) -> dict[str, list[str]]:
-    if not terms:
+def expand_terms(settings: Settings, question: str, terms: list[str], note: str = "") -> dict[str, list[str]]:
+    """note 接在问题后面：现成的问法告诉模型这一篇还要找哪几方面（ask_forms.expand_note）。"""
+    if not terms and not note:
         return {}
     try:
         text, _model = chat(
             settings,
             [
                 {"role": "system", "content": EXPAND_PROMPT},
-                {"role": "user", "content": f"问题：{question}\n检索词：{'、'.join(terms)}"},
+                {"role": "user", "content": f"问题：{question}\n检索词：{'、'.join(terms)}{note}"},
             ],
             temperature=0.0,
         )
@@ -579,8 +947,15 @@ def _after(seconds) -> str:
     return f"约 {math.ceil(seconds / 3600)} 小时后"
 
 
-def over_quota(conn) -> str:
-    """全站问库的次数满了就返回给人看的原因（不带句号），没满返回空字符串。
+def _pool(form: dict | None, *, unlisted: bool) -> str:
+    """这一次算在哪一份次数里：试写（trial）、文章页上选中一句来问的（note）、别的（page）。"""
+    if unlisted:
+        return "trial"
+    return "note" if form is not None and form["id"] in ask_forms.NOTE_FORMS else "page"
+
+
+def over_quota(conn, *, pool: str = "page") -> str:
+    """全站问库的次数满了就返回给人看的原因（不带句号），没满返回空字符串。pool 是哪一份次数（_pool），各算各的。
 
     先在调用方的事务里拿一把事务级的锁再数，数完紧接着登记：两个请求不会同时挤进最后一个名额。
     锁在调用方提交或回滚时放开。
@@ -593,11 +968,19 @@ def over_quota(conn) -> str:
                extract(epoch FROM min(created_at) FILTER (WHERE created_at > now() - interval '24 hours')
                                   + interval '24 hours' - now()) AS free_in
         FROM llm_answers
-        """
+        WHERE CASE WHEN scope ->> 'unlisted' = 'true' THEN 'trial'
+                   WHEN scope -> 'form' ->> 'id' = ANY(%s) THEN 'note'
+                   ELSE 'page' END = %s
+        """,
+        (list(ask_forms.NOTE_FORMS), pool),
     ).fetchone()
-    if DAILY_LIMIT and row["day"] >= DAILY_LIMIT:
-        used = row["day"]
-        return f"最近 24 小时全站已经问了 {used} 次，到了每天 {DAILY_LIMIT} 次的上限，{_after(row['free_in'])}能再问"
+    most, did = {
+        "page": (DAILY_LIMIT, "问了"),
+        "note": (NOTE_DAILY_LIMIT, "在文章里问了"),
+        "trial": (TRIAL_DAILY_LIMIT, "试写了"),
+    }[pool]
+    if most and row["day"] >= most:
+        return f"最近 24 小时全站已经{did} {row['day']} 次，到了每天 {most} 次的上限，{_after(row['free_in'])}能再问"
     if RUNNING_LIMIT and row["running"] >= RUNNING_LIMIT:
         return f"已经有 {row['running']} 个问题在整合，等几分钟再问"
     return ""
@@ -609,14 +992,14 @@ def active_ids() -> list[int]:
         return sorted(_active)
 
 
-def _dispatch(settings: Settings, answer_id: int) -> bool:
-    """交给后台整合。这个 id 已经排着队或在整合就不再交，交回 False。"""
+def _dispatch(settings: Settings, answer_id: int, *, note: bool = False) -> bool:
+    """交给后台整合。这个 id 已经排着队或在整合就不再交，交回 False。note：文章页上选中一句来问的，走另外两路。"""
     with _active_lock:
         if answer_id in _active:
             return False
         _active.add(answer_id)
     try:
-        _executor.submit(_run_tracked, settings, answer_id)
+        (_note_executor if note else _executor).submit(_run_tracked, settings, answer_id)
     except BaseException:
         with _active_lock:
             _active.discard(answer_id)
@@ -661,6 +1044,9 @@ def start(
     run_inline: bool | None = None,
     choice: AskModel | None = None,
     request_id: str = "",
+    form: dict | None = None,
+    unlisted: bool = False,
+    trial: dict | None = None,
 ) -> dict:
     """检索原文并登记一次整合。返回的 id 为 None 表示没交给模型（没配置、没召回到资料，或次数满了）。
 
@@ -668,6 +1054,9 @@ def start(
     ``choice`` 是这次选的模型和思考强度（``researchlib.ask_model``），不传按默认；记进 stats.llm。
     ``request_id`` 是页面给这一次提问起的编号：同一个编号已经登记过就不再登记，交回 {"id": 那一条, "duplicate": True}，
     调用方按 id 取现状（审核 F2：网页等 15 秒没回就让读者再问一次，同一问题整合两遍、花两份钱）。
+    ``form`` 是现成的问法和填的字（``ask_forms.clean`` 核过的），题目由它拼出来，不看 question；记进 scope.form。
+    ``unlisted`` 的不进「问过的」列表，记进 scope.unlisted（试写、调提示词时用）。
+    ``trial`` 是试写换掉的提示词、接着写哪一条（``ask_forms.clean_trial`` 核过的），记进 stats.trial。
     """
     request_id = clean_request_id(request_id)
     existing = registered(conn, request_id)
@@ -677,13 +1066,19 @@ def start(
     choice = choice or default_choice(settings)
     chosen = apply_model(settings, choice)
     # 问题里的 NUL 字符存不进 Postgres（llm_answers.question），和检索那边一样换成空格。
-    question = (question or "").replace("\x00", " ")
-    preset = is_preset(question)
-    found = retrieve(conn, question, scope, sources, purpose="display", preset=preset)
+    question = ask_forms.title(form) if form is not None else (question or "").replace("\x00", " ")
+    if form is not None:
+        found = ask_gather.gather(conn, form, scope, sources, purpose="display")
+        stored_scope = {**scope_json(scope), "form": form}
+    else:
+        preset = is_preset(question)
+        found = retrieve(conn, question, scope, sources, purpose="display", preset=preset)
+        stored_scope = scope_json(found.scope, preset=preset)
+        if question == PRESETS["day"]:
+            stored_scope["preset_key"] = "day"
+    if unlisted:
+        stored_scope["unlisted"] = True
     passages = _passages(found, sources, settings)
-    stored_scope = scope_json(found.scope, preset=preset)
-    if question == PRESETS["day"]:
-        stored_scope["preset_key"] = "day"
     result = {
         "id": None,
         "question": question,
@@ -698,14 +1093,17 @@ def start(
         "llm": choice.as_display(),
     }
     if not passages:
-        result["error"] = "范围内没有召回到任何段落。换个问法，或放宽作者、公司、日期范围。"
+        result["error"] = (
+            form is not None and ask_forms.of(form).nothing
+        ) or "范围内没有召回到任何段落。换个问法，或放宽作者、公司、日期范围。"
         return result
     if not llm_configured(chosen):
         # 页面上只说读者用得上的话（审核 F9）；缺哪家的凭证记进日志。
         logger.warning("问库没有可用的模型：%s", missing_credential_text(chosen))
         result["error"] = "这会儿问不了 AI，只给出找到的原文段落。"
         return result
-    reason = over_quota(conn)
+    note = form is not None and form["id"] in ask_forms.NOTE_FORMS
+    reason = over_quota(conn, pool=_pool(form, unlisted=unlisted))
     # 拿着名额锁再查一次：同一个 request_id 的两个请求同时到，第二个在这里认出第一个刚登记的。
     existing = registered(conn, request_id)
     if existing is not None:
@@ -719,6 +1117,8 @@ def start(
     stats: dict = {"llm": choice.as_json()}
     if request_id:
         stats["request_id"] = request_id
+    if trial:
+        stats["trial"] = trial
     row = conn.execute(
         """
         INSERT INTO llm_answers (question, scope, answer, citations, model, status, terms, stats)
@@ -735,8 +1135,56 @@ def start(
         with _inline_lock:
             run_job(settings, row["id"], conn=conn)
     else:
-        _dispatch(settings, row["id"])
+        _dispatch(settings, row["id"], note=note)
     return result
+
+
+def preview(conn, settings: Settings, question: str, form: dict | None, scope: Scope, sources, *, fast: bool) -> dict:
+    """只看会交给模型哪些原文：不登记、不调模型（模型补的同义词和要点也就没有）。调检索时用。"""
+    if form is not None:
+        question = ask_forms.title(form)
+    found = _gathered(conn, settings, question, form, scope, sources, fast=fast)
+    passages = _passages(found, sources, settings, chronological=_chronological(form, found))
+    about = ask_gather.about(conn, form, scope, found, passages, _today(settings)) if form is not None else ""
+    return {
+        "id": None, "question": question, "status": "preview", "answer": "", "error": "",
+        "citations": passages, "terms": found.terms, "detected": _detected(found), "about": about.strip(),
+    }
+
+
+def _gathered(
+    conn, settings: Settings, question: str, form: dict | None, scope: Scope, sources, *, fast: bool,
+    preset: bool = False, expansions: dict[str, list[str]] | None = None,
+) -> Retrieval:
+    """后台交给模型的资料。快答和文章页的问法只取一次读得完的最相关的段落，不分批读。"""
+    if form is not None:
+        purpose = "fast" if fast or ask_forms.of(form).short else "deep"
+        return ask_gather.gather(conn, form, scope, sources, purpose=purpose, expansions=expansions)
+    purpose = "fast" if fast else "deep"
+    return retrieve(conn, question, scope, sources, purpose=purpose, preset=preset, expansions=expansions)
+
+
+def _chronological(form: dict | None, found: Retrieval) -> bool:
+    """资料按时间排：现成的问法都是（前后变化、最近的数看得出来），自由提问只有概览和梳理类。"""
+    return form is not None or bool(found.query and (found.query.overview or found.query.timeline))
+
+
+def _today(settings: Settings) -> str:
+    return datetime.now(ZoneInfo(settings.display_timezone)).date().isoformat()
+
+
+def earlier_work(conn, answer_id: int, form: dict) -> dict | None:
+    """试写接着用的那一条：它的资料、题目后面的几行、分批读的结果。要是同一种问法、同样的填空，没留底的是 None。"""
+    row = conn.execute(
+        "SELECT scope, citations, terms, model, stats -> 'work' AS work FROM llm_answers WHERE id = %s", (answer_id,)
+    ).fetchone()
+    conn.commit()
+    if row is None or not row["work"] or not row["citations"] or ask_forms.stored(row["scope"]) != form:
+        return None
+    passages = [
+        {key: value for key, value in item.items() if key not in ("cited", "read_failed")} for item in row["citations"]
+    ]
+    return {**row["work"], "passages": passages, "terms": row["terms"], "model": row["model"]}
 
 
 class _Progress:
@@ -813,6 +1261,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         question = row["question"]
         stored = row["scope"] or {}
         preset = bool(stored.get("preset"))
+        form = ask_forms.stored(stored)
         sources = enabled_sources(load_sources(settings.sources_path))
         scope = live_scope(scope_from_json(stored), sources)
         expansions: dict[str, list[str]] = {}
@@ -829,15 +1278,29 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             )
             conn.commit()
             return
-        if not preset:
+        trial = (row["stats"] or {}).get("trial") or {}
+        earlier = earlier_work(conn, trial["reuse"], form) if form is not None and trial.get("reuse") else None
+        if earlier is not None:
+            pass
+        elif form is not None:
+            # 文章页的问法资料就在手边，不扩词；别的让模型补这个题目特有的几条要点。
+            if note := ask_forms.expand_note(form):
+                text = ask_gather.search_text(form)
+                originals = [t.text for t in analyze(conn, text, sources).terms if t.kind == "word"]
+                expansions = expand_terms(_map_settings(settings), question, originals, note)
+        elif not preset:
             originals = [t.text for t in analyze(conn, question, sources).terms if t.kind == "word"]
             expansions = expand_terms(settings, question, originals)
         expanded = time.monotonic()
-        # 快答只取一次读得完的最相关的段落（retrieval.BUDGETS["fast"]），不分批读。
-        purpose = "fast" if choice.fast else "deep"
-        found = retrieve(conn, question, scope, sources, purpose=purpose, preset=preset, expansions=expansions)
-        chronological = bool(found.query and (found.query.overview or found.query.timeline))
-        passages = _passages(found, sources, settings, chronological=chronological)
+        found = None
+        if earlier is not None:
+            passages, terms = earlier["passages"], earlier["terms"]
+        else:
+            found = _gathered(
+                conn, settings, question, form, scope, sources, fast=choice.fast, preset=preset, expansions=expansions,
+            )
+            passages = _passages(found, sources, settings, chronological=_chronological(form, found))
+            terms = found.terms
         retrieved = time.monotonic()
         if not passages:
             conn.execute(
@@ -854,18 +1317,35 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         frozen = conn.execute(
             "UPDATE llm_answers SET citations = %s, terms = %s, answer = '', updated_at = now()"
             " WHERE id = %s AND status = 'running'",
-            (Jsonb(passages), Jsonb(found.terms), answer_id),
+            (Jsonb(passages), Jsonb(terms), answer_id),
         )
         conn.commit()
         if frozen.rowcount != 1:
             return
         synth_report: dict = {}
-        note = outline_note(found.outline, found.outline_label)
-        background, views_info = views_background(conn, settings, found, sources, passages)
         tracker = _Progress(conn, answer_id)
-        answer, model = synthesize(
-            settings, question, passages, synth_report, note, progress=tracker, background=background
-        )
+        views_info: dict = {}
+        if form is not None:
+            if earlier is not None:
+                about = earlier["about"]
+            else:
+                about = ask_gather.about(conn, form, scope, found, passages, _today(settings))
+                conn.commit()
+
+            def widen(items: list[dict], extra_chars: int) -> None:
+                ask_gather.widen(conn, items, extra_chars)
+                conn.commit()
+
+            answer, model = compose(
+                settings, form, passages, {source.author for source in sources}, synth_report,
+                widen=widen, about=about, fast=choice.fast, trial=trial, earlier=earlier, progress=tracker,
+            )
+        else:
+            note = outline_note(found.outline, found.outline_label)
+            background, views_info = views_background(conn, settings, found, sources, passages)
+            answer, model = synthesize(
+                settings, question, passages, synth_report, note, progress=tracker, background=background
+            )
         if not (answer or "").strip():
             raise LLMError("模型返回了空回答")
         finished = time.monotonic()
@@ -891,22 +1371,33 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "map_effort": synth_report.get("map_effort", ""),
             "expansions": expansions,
             "llm": choice.as_json(),
-            # 各类句子各几句（事实、观点、推断、没标签的），新旧提示词比的时候看。
-            "labels": label_counts(answer),
         }
+        if form is not None:
+            # 原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、还剩哪几句（ask._polish）。
+            stats.update(form=form["id"], quotes=synth_report["quotes"], repair=synth_report["repair"])
+            # 挑了几条、哪几条整段给了写的那一步；从头改的那一遍用没用上。
+            kept = ("picks", "reader", "edit", "verify")
+            stats.update({key: synth_report[key] for key in kept if key in synth_report})
+            if stored.get("unlisted"):
+                # 试写的留着底稿：初稿、分批读的结果，下一次换了提示词可以接着写（earlier_work）。
+                stats["work"] = synth_report["work"]
+        else:
+            # 各类句子各几句（事实、观点、推断、没标签的），新旧提示词比的时候看。
+            stats["labels"] = label_counts(answer)
         if views_info:
             # 带了多少条已整理的判断、几条对上了资料原文、占了多少字（ask_views.build_block）。
             if synth_report.get("background_dropped"):
                 views_info = {**views_info, "dropped": True}
             stats["views_block"] = views_info
-        if choice.fast and scope.article_id is not None and found.whole:
+        if choice.fast and scope.article_id is not None and found is not None and found.whole:
             # 快答只问一篇、整篇都读了：和全读读到的一样，页面上不再给「全读再答一遍」。
             stats["read_all"] = True
-        # 页面提交时带的编号留着：写完以后再收到同一个编号的重发，照样认出是这一条。
-        if (row["stats"] or {}).get("request_id"):
-            stats["request_id"] = row["stats"]["request_id"]
+        # 页面提交时带的编号留着：写完以后再收到同一个编号的重发，照样认出是这一条。试写换了哪几段也留着。
+        for key in ("request_id", "trial"):
+            if (row["stats"] or {}).get(key):
+                stats[key] = row["stats"][key]
         # 分批读资料、写回答各用了多久，各次调用的 token（含思考）加起来：看整合慢在哪一步。
-        for key in ("read_s", "write_s", "usage"):
+        for key in ("read_s", "write_s", "lighter", "check_s", "usage"):
             if key in synth_report:
                 stats[key] = synth_report[key]
         conn.execute(
@@ -916,7 +1407,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
                 updated_at = now()
             WHERE id = %s
             """,
-            (answer, Jsonb(passages), model, Jsonb(found.terms), Jsonb(stats), answer_id),
+            (answer, Jsonb(passages), model, Jsonb(terms), Jsonb(stats), answer_id),
         )
         conn.commit()
     except Exception as exc:
@@ -938,7 +1429,10 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
 def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None = None) -> bool:
     """出错的那次再整合一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重新整合」。"""
-    reason = over_quota(conn)
+    asked = conn.execute("SELECT scope FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()
+    form = ask_forms.stored(asked["scope"]) if asked else None
+    note = form is not None and form["id"] in ask_forms.NOTE_FORMS
+    reason = over_quota(conn, pool=_pool(form, unlisted=bool(asked and (asked["scope"] or {}).get("unlisted"))))
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",
@@ -961,7 +1455,7 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
             run_job(settings, answer_id, conn=conn)
     else:
         # 还排着队或在整合（以前被当成卡住、标成出错的那种）：状态已经改回 running，它跑完照常写回，不再交一份。
-        _dispatch(settings, answer_id)
+        _dispatch(settings, answer_id, note=note)
     return True
 
 
@@ -976,6 +1470,13 @@ def mark_interrupted(conn) -> int:
     return len(rows)
 
 
+def answer_checks(answer: str, citations: list[dict], sources, question: str, scope, stats) -> list[dict]:
+    """没核对上的句子。现成的问法写完当场核过、改过，直接取剩下的几句；自由提问的现核（citecheck）。"""
+    if ask_forms.stored(scope) is not None:
+        return list(((stats or {}).get("repair") or {}).get("left") or [])
+    return check_answer(answer, citations, {source.author for source in sources}, question=question)
+
+
 def ask(
     conn,
     settings: Settings,
@@ -986,6 +1487,9 @@ def ask(
     wait_s: float | None = None,
     choice: AskModel | None = None,
     request_id: str = "",
+    form: dict | None = None,
+    unlisted: bool = False,
+    trial: dict | None = None,
 ) -> dict:
     """给 JSON 接口的 wait=true 用：登记后在后台整合，这里最多等 wait_s 秒（默认 WAIT_SECONDS）。
 
@@ -993,7 +1497,10 @@ def ask(
     /api/v1/answers/{id}。以前在请求里跑完整个整合（6 到 9 分钟），隔着 Cloudflare 一定断开，回答编号也丢了。
     测试进程里整合直接跑完（见 _inline），这里读一次就是结果。
     """
-    result = start(conn, settings, question, scope, sources, choice=choice, request_id=request_id)
+    result = start(
+        conn, settings, question, scope, sources,
+        choice=choice, request_id=request_id, form=form, unlisted=unlisted, trial=trial,
+    )
     if result["id"] is None or result.get("duplicate"):
         return result
     deadline = time.monotonic() + (WAIT_SECONDS if wait_s is None else wait_s)
@@ -1011,9 +1518,7 @@ def ask(
         return result
     checks = []
     if row["status"] == "done" and row["answer"]:
-        checks = check_answer(
-            row["answer"], row["citations"] or [], {source.author for source in sources}, question=question
-        )
+        checks = answer_checks(row["answer"], row["citations"] or [], sources, question, result["scope"], row["stats"])
     result.update(
         {
             "answer": row["answer"],

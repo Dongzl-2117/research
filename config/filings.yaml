@@ -1,0 +1,54 @@
+# 「公司财报」这个来源（config/sources.yaml 的 company-filings）收哪些公司，research-crawl-filings 照这张表去官方披露网站查。
+# 收的标准：库里深入谈到它的文章有 10 篇以上（2026-12-22 数的），港股或 A 股。美股要向 SEC 报联系邮箱、正文是英文，还没收。
+#
+# name    和公司种子（company_seed.py 的 name_zh）一字不差，财报才挂得到公司页。
+# market  hk 查港交所披露易的业绩公告；cn 查巨潮资讯网的年报、半年报、季报。两地上市的只收一边。
+# code    股票代码。
+# org     两个网站内部的公司编号（港交所的 stockId、巨潮的 orgId）。加公司时怎么查见 docs/filings.md。
+# since   收哪天以后的公告，不写就用下面的默认。持仓和关注的公司收得早一些。
+# year_end 财年最后一个月，不写就是 12。
+
+since: 2026-01-01
+
+companies:
+  # 港股
+  - {name: 腾讯, market: hk, code: "00700", org: "7609", since: 2021-01-01}
+  - {name: 泡泡玛特, market: hk, code: "09992", org: "1000068054", since: 2021-01-01}
+  - {name: 农夫山泉, market: hk, code: "09633", org: "1000054238", since: 2021-01-01}
+  - {name: 阿里巴巴, market: hk, code: "09988", org: "1000015694", year_end: 3}
+  - {name: 美团, market: hk, code: "03690", org: "198419"}
+  - {name: 京东, market: hk, code: "09618", org: "1000042149"}
+  - {name: 小米, market: hk, code: "01810", org: "190371"}
+  - {name: 快手, market: hk, code: "01024", org: "1000077859"}
+  - {name: 百度, market: hk, code: "09888", org: "1000086901"}
+  - {name: 蔚来, market: hk, code: "09866", org: "1000141956"}
+  - {name: 小鹏汽车, market: hk, code: "09868", org: "1000101487"}
+  - {name: 网易, market: hk, code: "09999", org: "1000041666"}
+  - {name: 理想汽车, market: hk, code: "02015", org: "1000108505"}
+  - {name: 携程, market: hk, code: "09961", org: "1000090312"}
+  - {name: 贝壳, market: hk, code: "02423", org: "1000152418"}
+  - {name: 安踏体育, market: hk, code: "02020", org: "16111"}
+  - {name: 哔哩哔哩, market: hk, code: "09626", org: "1000087784"}
+  - {name: 海尔智家, market: hk, code: "06690", org: "1000066160"}
+  - {name: 李宁, market: hk, code: "02331", org: "7647"}
+  - {name: 中国移动, market: hk, code: "00941", org: "2247"}
+
+  # A 股
+  - {name: 贵州茅台, market: cn, code: "600519", org: "gssh0600519", since: 2021-01-01}
+  - {name: 比亚迪, market: cn, code: "002594", org: "gshk0001211"}
+  - {name: 宁德时代, market: cn, code: "300750", org: "GD165627"}
+  - {name: 赛力斯, market: cn, code: "601127", org: "9900024265"}
+  - {name: 格力电器, market: cn, code: "000651", org: "gssz0000651"}
+  - {name: 顺丰控股, market: cn, code: "002352", org: "9900010448"}
+  - {name: 美的集团, market: cn, code: "000333", org: "9900005965"}
+  - {name: 五粮液, market: cn, code: "000858", org: "gssz0000858"}
+  - {name: 中芯国际, market: cn, code: "688981", org: "gshk0000981"}
+  - {name: 分众传媒, market: cn, code: "002027", org: "gssz0002027"}
+  - {name: 伊利股份, market: cn, code: "600887", org: "gssh0600887"}
+  - {name: 科大讯飞, market: cn, code: "002230", org: "9900004565"}
+  - {name: 招商银行, market: cn, code: "600036", org: "gssh0600036"}
+  - {name: 亿纬锂能, market: cn, code: "300014", org: "9900008311"}
+  - {name: 中国中免, market: cn, code: "601888", org: "9900008313"}
+  - {name: 隆基绿能, market: cn, code: "601012", org: "9900022338"}
+  - {name: 立讯精密, market: cn, code: "002475", org: "9900014448"}
+  - {name: 海康威视, market: cn, code: "002415", org: "9900012688"}

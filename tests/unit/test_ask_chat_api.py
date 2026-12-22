@@ -69,7 +69,7 @@ def test_poll_response_uses_same_safe_renderer_without_inventing_citations(clien
            "citations": evidence, "terms": [], "stats": {}, "model": "synthetic", "created_at": now, "updated_at": now}
     monkeypatch.setattr(api_module.queries, "get_answer", lambda *_args: row)
     monkeypatch.setattr(api_module, "cited_titles", lambda _conn, items, *_args: items)
-    monkeypatch.setattr(api_module, "check_answer", lambda *_args: [])
+    monkeypatch.setattr(api_module, "answer_checks", lambda *_args: [])
     payload = client.get("/api/v1/answers/7").json()
     assert payload["answer"] == text and payload["citations"] == evidence
     assert payload["answer_html"] == str(answer_html(text, evidence))
