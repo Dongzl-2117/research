@@ -77,6 +77,8 @@ class Settings:
     llm_concurrency: int = 8
     # 持仓和观察名单。没有这个文件就当没有持仓。
     portfolio_path: Path | None = None
+    # 收哪些公司的财报（research-crawl-filings）。
+    filings_path: Path | None = None
     # 首页断更提示。只看最近几天确实在做定时抓取的来源，抓取停着、只手动导归档时不会假警报。
     # 不想要时设 RESEARCH_STALE_BANNER=0。
     stale_banner_enabled: bool = True
@@ -128,6 +130,11 @@ class Settings:
                 Path(environ["PORTFOLIO_FILE"])
                 if environ.get("PORTFOLIO_FILE")
                 else _existing_or_repo("config/portfolio.yaml")
+            ),
+            filings_path=(
+                Path(environ["FILINGS_FILE"])
+                if environ.get("FILINGS_FILE")
+                else _existing_or_repo("config/filings.yaml")
             ),
             stale_banner_enabled=environ.get("RESEARCH_STALE_BANNER", "1").strip() != "0",
             embedding_base_url=environ.get("EMBEDDING_BASE_URL", "").strip().rstrip("/"),

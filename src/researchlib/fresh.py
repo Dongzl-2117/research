@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     from researchlib.db import prepare
     from researchlib.llm import LLMUnavailable, ensure_oauth
-    from researchlib.sources import enabled_sources, load_sources
+    from researchlib.sources import authored_sources, load_sources
 
     settings = Settings.from_env()
     if args.last_id:
@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
             article_ids = [int(line) for line in args.receipt.read_text(encoding="ascii").splitlines()]
         except (OSError, ValueError) as exc:
             parser.error(f"读不到抓取的文章编号清单：{exc}")
-    sources = {source.id: source.author for source in enabled_sources(load_sources(settings.sources_path))}
+    sources = {source.id: source.author for source in authored_sources(load_sources(settings.sources_path))}
     unknown = [item for item in args.source if item not in sources]
     if unknown:
         raise SystemExit(f"{'、'.join(unknown)} 不是已启用的来源")

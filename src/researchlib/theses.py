@@ -730,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="没过期也重算")
     args = parser.parse_args(argv)
     from researchlib.db import prepare
-    from researchlib.sources import enabled_sources, load_sources
+    from researchlib.sources import authored_sources, load_sources
 
     settings = Settings.from_env()
     try:
@@ -738,7 +738,7 @@ def main(argv: list[str] | None = None) -> int:
     except LLMUnavailable as exc:
         print(exc, file=sys.stderr)
         return 2
-    sources_by_id = {source.id: source for source in enabled_sources(load_sources(settings.sources_path))}
+    sources_by_id = {source.id: source for source in authored_sources(load_sources(settings.sources_path))}
     conn = prepare(settings)
     built = skipped = failed = 0
     try:

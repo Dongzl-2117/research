@@ -1784,6 +1784,19 @@ tbody tr:hover td { background: var(--accent-softer); }
 
 /* 文章页：引用的那一段、图片文字跳到的那一块 */
 .is-quoted { border-radius: 4px; background: var(--amber-soft); box-shadow: -10px 0 0 var(--amber-soft), 10px 0 0 var(--amber-soft); scroll-margin-top: 96px; }
+/* 财报（.filing）：数字靠右对齐、不折行；表格左右滚动时第一列（行名）留在原处，底色跟正文的底一样；引用标到表格的行上。 */
+.prose.filing { --cell: var(--bg); }
+@media (min-width: 1024px) { .prose.filing { --cell: var(--surface); } }
+.prose.filing table { font-size: 13.5px; }
+.prose.filing th, .prose.filing td { padding: .4em .7em; vertical-align: top; }
+.prose.filing th { min-width: 5.5em; }
+.prose.filing td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.prose.filing th:first-child, .prose.filing td:first-child { position: sticky; left: 0; min-width: 9em; max-width: 20em; background: var(--cell); }
+.prose.filing th:first-child { background: var(--bg-sunk); font-weight: 400; color: var(--ink-3); }
+.prose.filing .filing-page { margin: 1.4em 0 .6em; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
+.prose.filing .filing-page a { color: inherit; }
+.prose.filing tr.is-quoted { border-radius: 0; background: var(--amber-soft); box-shadow: none; }
+.prose.filing tr.is-quoted td:first-child { background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--cell); }
 .prose img[id^="img-"] { scroll-margin-top: 96px; }
 .prose img[id^="img-"]:target {
   outline: 3px solid var(--amber);

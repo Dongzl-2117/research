@@ -1,0 +1,304 @@
+"""财报文章的正文：读回一块块，切成检索用的段落，写成网页。
+
+正文是 ``select.article_md`` 写的，只有四种块：标题、页码、段落、表格。别的来源用的清洗、改错字、排版规则
+在这里都不用，官方文件一个字也不改。
+
+切段和网页读的是同一份块，每一段记着自己盖住哪几块、表格的哪几行：从问库、检索点进来，直接标出那几行，
+不用拿段落的字去页面上找（表格的数字在网页上分在一格一格里，按字面找不着）。
+
+表格在段落里一行写成一句「存货：2025年 5,472,839；2024年 1,524,521」，不写成竖线隔开的一串：
+检索卡片只摘几十个字，问库引用的也是单独一段，看得到这个数是哪一年的、哪个分部的，才不会认错。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from html import escape
+
+from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
+
+_PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
+_HEADING = re.compile(r"(#{2,6}) (.+)")
+# 「附注 16」这一列是翻到后面哪一条附注，切进段落里是噪音；网页上照样有。
+_NOTE_COLUMN = re.compile(r"附注(?:编号|号)?|注释")
+_PLAIN_NAME = re.compile(r"项\s*目|科\s*目|名称|类别")
+_TOTAL = re.compile(r"小计|合计|总计|总额|净额$|^总|^本集团$")
+# 段末这么写的多半是后面那张表的说明，和表放在一起。
+_INTRODUCES = re.compile(r"[：:]$|如下(?:表)?(?:所示)?[。.]?$|(?:下|附)表(?:列|载|概述|显示).{0,40}$")
+_SHORT_TAIL = 80
+_HEADING_CHARS = 200
+
+
+@dataclass(frozen=True)
+class Part:
+    kind: str  # h 标题，page 页码，p 段落，t 表格
+    text: str = ""  # 标题和段落的字；表格是表头第一格里的说明（单位、期间）
+    level: int = 0
+    page: int = 0
+    url: str = ""
+    columns: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class Chunk:
+    heading: str
+    text: str
+    # 盖住哪几块：(第几块, 表格第几行)，不是表格的行号是 -1。
+    spots: tuple[tuple[int, int], ...]
+
+
+def _cells(line: str) -> tuple[str, ...]:
+    return tuple(cell.strip() for cell in line.strip()[1:-1].split("|"))
+
+
+def _caption(first: str) -> str:
+    """表头第一格是「项目（截至6月30日止六个月，人民币千元）」：取括号里的。没有括号就是它自己。"""
+    if first.endswith("）") and "（" in first:
+        depth = 0
+        for index in range(len(first) - 1, -1, -1):
+            depth += (first[index] == "）") - (first[index] == "（")
+            if depth == 0:
+                return first[index + 1:-1]
+    return "" if _PLAIN_NAME.fullmatch(first) else first
+
+
+def parse(body_md: str) -> list[Part]:
+    parts: list[Part] = []
+    page = 0
+    for block in re.split(r"\n{2,}", (body_md or "").strip()):
+        block = block.strip()
+        if not block:
+            continue
+        if match := _PAGE.fullmatch(block):
+            page = int(match[1] or match[3])
+            parts.append(Part("page", page=page, url=match[2] or ""))
+        elif match := _HEADING.fullmatch(block):
+            parts.append(Part("h", match[2].strip(), level=len(match[1]), page=page))
+        elif block.startswith("| ") and block.count("\n") >= 2:
+            lines = block.split("\n")
+            head = _cells(lines[0])
+            rows = tuple(_cells(line) for line in lines[2:])
+            parts.append(Part("t", _caption(head[0]), page=page, columns=head, rows=rows))
+        else:
+            parts.append(Part("p", block, page=page))
+    return parts
+
+
+def _new_names(names: tuple[str, ...], row: tuple[str, ...], below: tuple[str, ...]) -> bool:
+    """这一行是表格中间又写了一遍的列名：「分产品 | 营业收入 | 营业成本」，或者换成「2025年末 | 2024年末」。"""
+    values = [cell for cell in row[1:] if cell]
+    if len(values) < 2 or any(_NUMBER.fullmatch(cell) for cell in values):
+        return False
+    if all(cell == names[index] for index, cell in enumerate(row[1:], 1) if cell and index < len(names)):
+        return True
+    return len(values) == sum(1 for name in names[1:] if name) and all(len(cell) <= 24 for cell in values) and (
+        sum(1 for cell in below[1:] if _NUMBER.fullmatch(cell)) >= 2)
+
+
+def table_lines(part: Part) -> list[tuple[int, str]]:
+    """表格一行写成一句：[(第几行, 「存货：2025年 5,472,839；2024年 1,524,521」)]。没有数的行（「流动资产」）只写行名。"""
+    names = part.columns
+    lines: list[tuple[int, str]] = []
+    for number, row in enumerate(part.rows):
+        below = part.rows[number + 1] if number + 1 < len(part.rows) else ()
+        if _new_names(names, row, below):
+            names = row
+            continue
+        label = row[0].rstrip("：:").strip() if row else ""
+        values = []
+        for index, value in enumerate(row[1:], 1):
+            name = names[index] if index < len(names) else ""
+            if value and not _NOTE_COLUMN.fullmatch(name):
+                values.append(f"{name} {value}" if name else value)
+        line = (f"{label}：" if label else "") + "；".join(values)
+        if line:
+            lines.append((number, line))
+    return lines
+
+
+def plain_text(parts: list[Part]) -> str:
+    """整篇的纯文字：提及、列表摘录、接口用。表格一行一句，页码不写。"""
+    lines: list[str] = []
+    for part in parts:
+        if part.kind in {"h", "p"}:
+            lines.append(part.text)
+        elif part.kind == "t":
+            if part.text:
+                lines.append(f"（{part.text}）")
+            lines += [line for _number, line in table_lines(part)]
+    return "\n".join(lines)
+
+
+class _Packer:
+    """在一节里把字装成几百字一段。每段开头写着在原件第几页。"""
+
+    def __init__(self) -> None:
+        self.found: list[Chunk] = []
+        self.heading = ""
+        self.page = 0
+        self._section_start = 0
+        self._reset()
+
+    def _reset(self) -> None:
+        self.lines: list[str] = []
+        self.spots: list[tuple[int, int]] = []
+        self.size = 0
+        self._shown = 0
+        self._own: list[tuple[str, bool]] = []  # (这一行, 是不是接上表的表名)
+
+    def section(self, heading: str) -> None:
+        self.flush()
+        self.heading = heading
+        self._section_start = len(self.found)
+
+    def fits(self, text: str) -> bool:
+        return not self.lines or self.size + len(text) <= MAX_CHARS
+
+    def add(self, text: str, spot: tuple[int, int] | None, *, repeated: bool = False) -> None:
+        if self.page != self._shown and self.page:
+            self.lines.append(f"〔第 {self.page} 页〕")
+            self._own.append((self.lines[-1], False))
+            self._shown = self.page
+        self.lines.append(text)
+        self._own.append((text, repeated))
+        self.size += len(text)
+        if spot is not None and spot not in self.spots:
+            self.spots.append(spot)
+
+    def full(self) -> bool:
+        return self.size >= TARGET_CHARS
+
+    def flush(self) -> None:
+        if not self.lines or not self.spots:
+            self._reset()
+            return
+        text = "\n".join(self.lines)
+        body = sum(len(line) for line, repeated in self._own if not repeated and not line.startswith("〔第 "))
+        if body < _SHORT_TAIL and len(self.found) > self._section_start:
+            # 一节的最后只剩一两行：并回上一段，表名不用再写一遍。
+            last = self.found.pop()
+            tail = [line for line, repeated in self._own if not repeated]
+            if tail and tail[0].startswith("〔第 ") and tail[0] == _last_page_line(last.text):
+                tail = tail[1:]
+            self.found.append(Chunk(last.heading, "\n".join([last.text, *tail]), (*last.spots, *self.spots)))
+        else:
+            self.found.append(Chunk(self.heading, text, tuple(self.spots)))
+        self._reset()
+
+
+def _last_page_line(text: str) -> str:
+    return next((line for line in reversed(text.split("\n")) if line.startswith("〔第 ")), "")
+
+
+def _table_name(caption: str, group: str, *, again: bool) -> str:
+    said = "，".join(piece for piece in (caption, f"“{group}”之下" if again and group else "") if piece)
+    if again:
+        return f"（接上表：{said}）" if said else "（接上表）"
+    return f"（{said}）" if said else ""
+
+
+def _pack_table(packer: _Packer, index: int, part: Part) -> None:
+    """一行一句。装满了从下一行另起一段，开头写明接的是哪张表、在哪个小标题下面。"""
+    group: list[str] = []
+    after_label = False
+    named = again = False
+    for number, line in table_lines(part):
+        row = part.rows[number]
+        for piece in _split_long(line):
+            if not packer.fits(piece):
+                packer.flush()
+                named = False
+            if not named:
+                if name := _table_name(part.text, " › ".join(group), again=again):
+                    packer.add(name, None, repeated=again)
+                named = again = True
+            packer.add(piece, (index, number))
+            if packer.full():
+                packer.flush()
+                named = False
+        if line.endswith("：") and not any(row[1:]):
+            group = [*group, line[:-1]] if after_label else [line[:-1]]
+            after_label = True
+        else:
+            after_label = False
+            if _TOTAL.search(row[0]):
+                group = []  # 到了合计，后面的行不归这个小标题管
+
+
+def make_chunks(parts: list[Part]) -> list[Chunk]:
+    packer = _Packer()
+    path: list[tuple[int, str]] = []
+    for index, part in enumerate(parts):
+        if part.kind == "h":
+            path = [item for item in path if item[0] < part.level] + [(part.level, part.text)]
+            packer.section(" › ".join(text for _level, text in path[-2:])[:_HEADING_CHARS])
+        elif part.kind == "page":
+            packer.page = part.page
+        elif part.kind == "p":
+            following = next((p for p in parts[index + 1:index + 3] if p.kind != "page"), None)
+            if (following is not None and following.kind == "t" and packer.size > TARGET_CHARS // 2
+                    and len(part.text) <= 200 and _INTRODUCES.search(part.text)):
+                packer.flush()
+            for piece in _split_long(part.text):
+                if not packer.fits(piece):
+                    packer.flush()
+                packer.add(piece, (index, -1))
+                if packer.full():
+                    packer.flush()
+        else:
+            _pack_table(packer, index, part)
+        if len(packer.found) >= MAX_CHUNKS:
+            break
+    packer.flush()
+    return packer.found[:MAX_CHUNKS]
+
+
+def spots_of(parts: list[Part], bodies: list[str]) -> set[tuple[int, int]]:
+    """库里这几段的字盖住网页上哪几块、哪几行。切法改过、对不上的段不标。"""
+    wanted = set(bodies)
+    return {spot for chunk in make_chunks(parts) if chunk.text in wanted for spot in chunk.spots}
+
+
+# ---- 网页 --------------------------------------------------------------------------------------
+
+_NUMBER = re.compile(r"[（(]?[-－–—+]?[\d,.]+[)）]?(?:%|％|倍|个百分点)?|[-－–—]|不适用|N/?[AM]\.?", re.I)
+
+
+def _table_html(index: int, part: Part, marked: set[tuple[int, int]]) -> str:
+    width = max([len(part.columns), *(len(row) for row in part.rows)])
+
+    def cell(tag: str, text: str) -> str:
+        number = ' class="num"' if tag == "td" and _NUMBER.fullmatch(text) else ""
+        return f"<{tag}{number}>{escape(text)}</{tag}>"
+
+    head = ""
+    if any(part.columns):
+        head = "<thead><tr>" + "".join(cell("th", text) for text in part.columns) + "</tr></thead>"
+    body = []
+    for number, row in enumerate(part.rows):
+        quoted = ' class="is-quoted"' if (index, number) in marked else ""
+        cells = "".join(cell("td", row[i] if i < len(row) else "") for i in range(width))
+        body.append(f"<tr{quoted}>{cells}</tr>")
+    return f"<table>{head}<tbody>{''.join(body)}</tbody></table>"
+
+
+def to_html(parts: list[Part], marked: set[tuple[int, int]] = frozenset()) -> str:
+    """网页正文。marked 是要标出来的块和行。目录由页面上的 article.js 按标题建。"""
+    out: list[str] = []
+    for index, part in enumerate(parts):
+        if part.kind == "h":
+            out.append(f"<h{part.level}>{escape(part.text)}</h{part.level}>")
+        elif part.kind == "page":
+            label = f"第 {part.page} 页"
+            if part.url.startswith("https://"):
+                label = (f'<a href="{escape(part.url)}" target="_blank" rel="noopener noreferrer"'
+                         f' title="官方原件第 {part.page} 页">{label}</a>')
+            out.append(f'<p class="filing-page">{label}</p>')
+        elif part.kind == "p":
+            quoted = ' class="is-quoted"' if (index, -1) in marked else ""
+            out.append(f"<p{quoted}>{escape(part.text)}</p>")
+        else:
+            out.append(_table_html(index, part, marked))
+    return "\n".join(out)

@@ -37,7 +37,7 @@ from researchlib.author_voice import site_visible_sql
 from researchlib.config import Settings
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
-from researchlib.sources import enabled_sources, load_sources
+from researchlib.sources import authored_sources, load_sources
 from researchlib.visibility import visible_sql
 
 # 提示词或打分标准改了就加一：版本旧的块下次重打。
@@ -410,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
     if args.effort:
         settings = replace(settings, llm_effort=args.effort)
-    sources = enabled_sources(load_sources(settings.sources_path))
+    sources = authored_sources(load_sources(settings.sources_path))
     if args.source:
         sources = [source for source in sources if source.id == args.source]
         if not sources:

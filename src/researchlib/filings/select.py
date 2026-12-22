@@ -1,0 +1,468 @@
+"""从整份财报里挑出值得进库的章节，写成文章的 Markdown。
+
+一份 A 股年报约 27 万字，管理层讨论与分析占 11%，主要财务指标 1.4%，三张合并报表加几个关键附注约 3%；
+剩下的是会计政策、公司治理、承诺事项、关联交易、母公司报表这类格式文字，每家每年几乎一样。
+整份放进来，检索和问库会被它们淹掉。所以按标题挑：标题认得出的留或去，认不出的跟着它上一级走。
+
+规则都写在标题上，和公司无关。先把繁体换成简体（``text.plain``），港股和 A 股共用一套写法。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from researchlib.filings.pdf import Block, Filing, Table, table_md
+from researchlib.filings.text import plain
+
+KEEP, DROP, STICKY = "keep", "drop", "sticky"  # sticky：整节都不要，里面的小标题认得出也不要
+
+# ---------------------------------------------------------------- 标题的写法
+
+_CN = "一二三四五六七八九十"
+_STYLES = (
+    ("chapter", re.compile(rf"^第([{_CN}]+)[节章]\s*")),
+    ("cn", re.compile(rf"^([{_CN}]{{1,3}})[、．.]\s*")),
+    ("(cn)", re.compile(rf"^[(（]([{_CN}]{{1,3}})[)）]\s*")),
+    ("n.n", re.compile(r"^(\d{1,2}(?:\.\d{1,2})+)[、．.\s]?\s*")),
+    ("(n)", re.compile(r"^[(（](\d{1,2})[)）]\s*[.、]?\s*")),
+    ("n)", re.compile(r"^(\d{1,2})[)）]\s*")),
+    ("n", re.compile(r"^(\d{1,2})[、．.\s]\s*(?!\d)")),
+    ("(a)", re.compile(r"^[(（]([a-z]{1,3})[)）]\s*", re.I)),
+)
+
+
+def _cn_number(text: str) -> int:
+    tens, ten, ones = text.partition("十")
+    if not ten:
+        return _CN.index(text) + 1 if len(text) == 1 else 0
+    return (_CN.index(tens) + 1 if tens else 1) * 10 + (_CN.index(ones) + 1 if ones else 0)
+
+
+def style_of(title: str) -> tuple[str, int, str]:
+    """(写法, 编号, 去掉编号的标题)。没有编号的写法是 plain、编号 0。"""
+    for name, pattern in _STYLES:
+        match = pattern.match(title)
+        if match:
+            mark = match.group(1)
+            if name in ("chapter", "cn", "(cn)"):
+                number = _cn_number(mark)
+            elif mark.isdigit():
+                number = int(mark)
+            else:
+                number = 0
+            return name, number, title[match.end():].strip()
+    return "plain", 0, title.strip()
+
+
+# ---------------------------------------------------------------- 哪些要，哪些不要
+
+# 三张合并报表：不管在哪一节里、上一级认没认出来都要。母公司单独的那几张不要（投资者看合并口径）。
+_STATEMENTS = re.compile(
+    r"^(?:\d{4}年(?:度|\d{1,2}月\d{1,2}日|\d{1,2}[-－至]\d{1,2}月)?)?(?:(?:中期)?(?:简明|未经审核|未经审计)*)?(?:合并|综合)(?:及(?:母)?公司|及银行|及本行)?"
+    r"(?:资产负债表|财务状况表|利润表|损益表|收益表|全面收益表|损益及其他全面收益表|现金流量表)(?:[（(]?续[)）]?)?$")
+
+_ALWAYS_OUT = (
+    r"(?:股东|所有者|股本)?权益变动表|^公司(?:资产负债表|利润表|现金流量表)|会计政策|会计估计|会计差错|编制基[础准]|编制及呈列|呈列基准|合并基准|综合基准|合规声明|准则.{0,6}修订|已颁布但|新订及|经修订|会计准则第"
+    r"|审计报告|审计意见|关键审计事项|会计师|核数师|注册会计师|审阅报告|内部控制|备查文件"
+    r"|关联(?:方|交易|人)|关连(?:方|交易|人)|股份支付|以股份为基础|购股权|认股权计划|股份奖励|受限制?股份|股份激励|激励份额|股权激励|股份计划|员工持股"
+    r"|公允价值(?:计量(?!且)|的披露|层级|估计)|公平值(?:计量(?!且)|层级)|金融工具的?风险|(?:金融|财务)风险(?:管理|因素)|信[贷用]风险|流动性风险|利率风险"
+    r"|释义|词汇|专用术语|前瞻性?(?:陈述|声明|资料)|免责|安全港|目录$|重要提示"
+)
+
+# 港交所的业绩公告本来就短，默认都要，去掉这些。
+_HK_OUT = re.compile(
+    _ALWAYS_OUT
+    + r"|^一般资料|^公司资料|企业所得税$|利得税$|预[提扣](?:所得)?税|^支柱二|开曼|维尔京|处女群岛"
+    r"|企业管治|管治守则|标准守则|证券交易的|审核委员会|审计委员会|工作范[围畴]|(?:刊登|刊发|登载).{0,16}(?:报告|年报|网站|业绩|公[布告])"
+    r"|^母公司(?:资产负债表|利润表|现金流量表|所有者权益|股东权益)"
+    r"|暂停办理|股份过户|记录日期|股东周年大会|股东(?:特别)?大会|致谢|^董事会(?:成员)?$|公众持股|优先购买|信息披露|不竞争"
+    r"|所得款项|全球发售|首次公开发售|配售|募集资金|储备$|受限制?净资产"
+    r"|电话会议|^关于|投资者关系|媒体|联络|联系(?:人|方式)|汇率|便利(?:折算|换算)|董事.{0,6}(?:变[动更]|简历|权益)|非.{2,8}会计准则财务(?:指标|计量)(?:的使用)?$"
+    r"|对法律法规的合规|持续经营"
+)
+_HK_EPS_NOTE = re.compile(r"每股(?:基本|摊薄|经调整)?(?:盈利|亏损|收益|溢利)$")  # 只有附注里那条不要，利润表里的行名照留
+# 没有编号的标题接在一节不要的后面、又认不出来：多半还是那一节里的小标题或表头，跟着不要；这些认得出是新的一节。
+_HK_IN = re.compile(
+    r"摘要|概[要览]|回顾|展望|前景|策略|战略|业绩|业务|经营|营运|运营|分部|收[入益]|销售|成本|毛利|开支|费用|支出|利润|溢利|盈利|亏损|存货|应[收付]|现金|资金|资产|资本|借[款贷]|负债|贷款"
+    r"|股息|分派|回购|购回|赎回|购买、出售|雇员|员工|人力资源|报告期(?:间)?后|期后|结算日后|产品|服务|地区|客户|门店|渠道|会员|研发|创新|投资|收购|出售|比较|致辞|报告书|主席|财务")
+
+# A 股年报、半年报按「第几节」分。不在这里的节（公司治理、重要事项、股份变动、债券、财务报告……）默认不要，
+# 里面的小标题合 _CN_IN 的才捡出来。
+_CN_CHAPTER_IN = re.compile(
+    r"管理层讨论|经营情况(?:的)?讨论|董事会报告|董事局报告|业务概要|业务回顾|经营(?:层)?讨论|致(?:全体)?股东|股东的?信|致辞|董事长的话")
+_CN_IN = re.compile(
+    r"主要(?:的)?会计数据|主要财务(?:指标|数据)|会计数据和财务指标|财务(?:指标)?摘要|财务概要|分季度|非经常性损益"
+    r"|利润分配|现金分红|员工情况|股份回购|回购股份"
+    # 合并财务报表项目注释里只要这几项：周转、预收、收入构成、费用构成、分部。
+    r"|^应收账款$|^存货$|^预付款项$|^合同负债|^预收(?:款项|账款)$|^营业(?:总)?收入|^(?:销售|管理|研发|财务)费用$"
+    r"|分部(?:信息|报告)|报告分部|^商誉$|^在建工程$|^投资收益$")
+_CN_OUT = re.compile(
+    r"接待(?:调研|投资者)|沟通、采访|募集资金|法律法规|行业政策(?!变化)|准则不适用|境内外会计准则|受限情况|受限的?资产|权利受限|市值管理|估值提升"
+    r"|衍生品投资|证券投资|以公允价值计量|坏账准备|核销|计提|减值准备的|公司控制的结构化主体|控股股东|实际控制人|融资融券|限售"
+    r"|制定、执行或调整|专项说明|未分配利润的用途|信用减值|税项$|股东(?:总数|数量|持股)|前(?:十|10)名(?:普通)?股东|战略投资者"
+    r"|可收回金额|商誉所在资产组|(?:欠款|供应商|预付对象)方?归集的|培训计划|薪酬政策|劳务外包|退市风险")
+_CN_STICKY = re.compile(
+    _ALWAYS_OUT + r"|母公司|^公司财务报表|公司(?:的)?基本情况$|税项$|合并范围的变[更动]|在其他主体中的权益|政府补助$|金融工具|承诺(?:及|事项|与)|或有事项"
+    r"|资产负债表日后|补充资料|公司治理报告|董事.{0,8}(?:情况|报酬|持股)|监事|高级管理人员")
+
+# 没有「第几节」的报告（A+H 两地上市的银行、保险、能源公司）靠大标题分。
+_BIG_IN = re.compile(
+    _CN_CHAPTER_IN.pattern + r"|^(?:报告|财务|业绩)(?:摘要|概要|概览)$|经营(?:情况)?(?:概览|亮点)|综合(?:财务|经营)分析|业务(?:经营)?分析|财务报表分析"
+    r"|资源量和储量|主要(?:运营产品|经营指标)|(?:计划|规划)[及和与]展望")
+_BIG_OUT = re.compile(r"公司治理|企业管治|治理报告|重要事项|股份变动|债券|环境|社会责任|可持续发展|财务报告|财务报表(?!分析)|审计报告|目录|释义|备查文件|公司简介(?!和)|公司信息|优先股|荣誉|组织架构|机构名录")
+
+# 这些报告的大标题常常不比小标题大：整行就是这几个词的才算大标题（「应付债券利息支出」里有「债券」，它是小标题）。
+_BIG_TITLE = re.compile(
+    r"\d{0,4}年?(?:董事长|行长|总裁|主席)?致辞|董事长报告书?|(?:报告|财务|业绩|会计数据和财务指标)(?:摘要|概要|概览)|公司简介和主要财务指标|管理层讨论与分析"
+    r"|(?:业务|经营情况)(?:回顾|概览|概要)|(?:综合)?(?:财务|经营|业务)(?:报表)?分析|资源量和储量|主要(?:运营产品|经营指标)|\d{4}年?计划[及和与]展望"
+    r"|(?:公司|企业)(?:治理|管治)(?:报告)?|治理报告|(?:其他)?重要事项|股份变动[及和与]股东情况|(?:公司)?债券(?:相关)?情况|环境[和与及]社会(?:责任)?|(?:企业)?社会责任(?:报告)?"
+    r"|可持续发展(?:报告)?|财务报告|财务报表|审计报告|目录|释义|备查文件(?:目录)?|公司(?:简介|信息|荣誉)|优先股(?:相关)?情况|荣誉与?奖项|组织架构图?|机构名录|董事会报告书?")
+
+
+_A_STATEMENT = re.compile(r"(?:资产负债表|财务状况表|利润表|损益表|收益表|现金流量表|权益变动表)(?:[（(]?续[)）]?)?$")
+_PERIOD_LINE = re.compile(
+    r"(?:截至)?\d{4}年(?:度|\d{1,2}月\d{1,2}日|\d{1,2}[-－–—至]\d{1,2}月|第?[一二三四1-4]季度|半年度|上半年)?(?:止.{0,12})?")
+
+# 落款。美股港股两地上市的公司，公告开头先是一页落款，后面才是业绩新闻稿：落款之后从头算。
+_SIGNED = re.compile(r"^承董事会命|^代表董事会|^香港[,，]?\s*\d{4}年|^\d{4}年\d{1,2}月\d{1,2}日$")
+
+
+@dataclass
+class _Open:
+    """正在里面的一级标题。"""
+
+    style: str
+    number: int
+    title: str
+    state: str
+    level: int = 9
+
+
+@dataclass
+class Picked:
+    blocks: list
+    kept: int = 0      # 留下的字数
+    total: int = 0     # 整份的字数
+    titles: list = field(default_factory=list)  # [(留没留, 级别, 页, 标题, 字数)]，给人看的清单
+
+
+def _size(block: Block) -> int:
+    if block.kind == "t":
+        return sum(len(c) for row in block.table.rows for c in row)
+    return len(block.text)
+
+
+def _own_state(title: str, market: str, *, noted: bool) -> str | None:
+    """标题自己说得清的：要、不要、整节不要。说不清返回 None，跟着上一级。noted：这个标题带编号。"""
+    bare = re.sub(r"\s+", "", title)
+    if _STATEMENTS.match(bare):
+        return KEEP
+    if market == "hk":
+        return STICKY if _HK_OUT.search(bare) or noted and _HK_EPS_NOTE.search(bare) else None
+    if _CN_STICKY.search(bare):
+        return STICKY
+    if _CN_OUT.search(bare):
+        return DROP
+    if _CN_IN.search(bare):
+        return KEEP
+    return None
+
+
+def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
+    """按标题一路走下来，标出每一块留不留。whole：默认都要（港股公告、A 股季报）。"""
+    heads = [(i, *style_of(b.text)) for i, b in enumerate(blocks) if b.kind == "h"]
+    after = {i: heads[k + 1:] for k, (i, *_rest) in enumerate(heads)}
+    default = KEEP if whole else DROP
+    chapterless = not any(style == "chapter" for _i, style, _n, _t in heads)
+    before = KEEP  # 上一个标题那一节留没留
+    stack: list[_Open] = []
+    chapter = _Open("chapter", 0, "", default)
+    picked = Picked([])
+    signed = -9
+    for index, block in enumerate(blocks):
+        size = _size(block)
+        picked.total += size
+        if block.kind == "h" and index - signed > 6 and _PERIOD_LINE.fullmatch(re.sub(r"\s+", "", block.text)):
+            block = Block("p", block.page, block.text, last_page=block.last_page)  # 报表名底下加粗的「2025年1-12月」
+        if block.kind != "h":
+            state = stack[-1].state if stack else chapter.state
+            if state == KEEP:
+                picked.blocks.append(block)
+                picked.kept += size
+            if picked.titles:
+                picked.titles[-1][4] += size
+            continue
+        style, number, title = style_of(block.text)
+        if _SIGNED.search(block.text):
+            stack.clear()
+            chapter = _Open("chapter", 0, chapter.title, default if whole else chapter.state)
+            before = KEEP
+            signed = index
+            continue
+        if style == "plain" and index - signed <= 6 and re.fullmatch(r"[\u4e00-\u9fff]{2,4}|[A-Za-z .]{4,24}", title):
+            signed = index  # 落款里的人名、职务
+            continue
+        if style == "chapter" or style == "plain" and (
+                block.level == 2 and _big(title) or chapterless and not whole and _BIG_TITLE.fullmatch(title)):
+            if re.sub(r"\s", "", title) == re.sub(r"\s", "", chapter.title):
+                continue  # 每页页眉都印着的章名
+            stack.clear()
+            chapter = _Open("chapter", number, title, _chapter_state(title, market, whole))
+            state = chapter.state
+        else:
+            if number and any(i.style == style and i.number == number and _same(i.title, title) for i in stack):
+                continue  # 「(五) 合并财务报表项目注释（续）」：一节跨页，每页开头重印一遍节名
+            restarted = False
+            if style == "plain":
+                _close_for_plain(stack, after[index])
+            else:
+                while stack and stack[-1].style == "plain" and (
+                        stack[-1].level >= block.level or _A_STATEMENT.search(stack[-1].title)):
+                    stack.pop()  # 「公司基本情况」后面的「一、主要财务数据」和它平级；报表后面的「（五）附注」不归报表管
+                for depth, item in enumerate(stack):
+                    if item.style == style:
+                        restarted = 0 < number <= item.number
+                        del stack[depth:]
+                        break
+            above = stack[-1].state if stack else chapter.state
+            own = _own_state(title, market, noted=style != "plain")
+            if own is KEEP and _STATEMENTS.match(re.sub(r"\s+", "", title)):
+                state = KEEP
+            elif above == STICKY:
+                state = STICKY
+            elif restarted and market == "cn" and not whole and chapter.state != KEEP:
+                # 编号从头再来，中间那个大标题没认出来（多半是「母公司财务报表主要项目注释」）：
+                # 分不清是合并口径还是母公司口径的数，不要。
+                state = STICKY
+            elif market == "hk" and own is None and style == "plain" and before == STICKY and not _HK_IN.search(title):
+                state = STICKY
+            else:
+                state = own or above
+            stack.append(_Open(style, number, title, state, block.level))
+        before = state
+        picked.titles.append([state == KEEP, block.level, block.page, block.text, 0])
+        if state == KEEP:
+            picked.blocks.append(block)
+            picked.kept += size
+    return picked
+
+
+_CONTINUED = re.compile(r"[\s\-－—]*[（(]?续[)）]?$")
+
+
+def _same(a: str, b: str) -> bool:
+    return _CONTINUED.sub("", re.sub(r"\s", "", a)) == _CONTINUED.sub("", re.sub(r"\s", "", b))
+
+
+def _big(title: str) -> bool:
+    return bool(_BIG_IN.search(title) or _BIG_OUT.search(title))
+
+
+def _chapter_state(title: str, market: str, whole: bool) -> str:
+    if market == "hk" or whole:
+        return _own_state(title, market, noted=False) or KEEP
+    return KEEP if _BIG_IN.search(title) and not _BIG_OUT.search(title) else DROP
+
+
+def _close_for_plain(stack: list[_Open], later) -> None:
+    """没有编号的标题挂在谁下面：正在里面的那一条编号后面还有下一条（「2. 收益」之后还有「3.」），
+    它就是这一条里的小标题；没有下一条了，编号的那一串已经结束，它是新的一节。"""
+    while stack:
+        item = stack[-1]
+        if item.style != "plain":
+            for _i, style, number, _title in later:
+                if style == item.style:
+                    if number == item.number + 1:
+                        return
+                    break
+                if style == "chapter":
+                    break
+        stack.pop()
+
+
+# ---------------------------------------------------------------- 收拾
+
+_NOT_APPLICABLE = re.compile(r"^(?:[□☐√☑✓✔]\s*(?:适用|不适用|是|否)\s*)+$")
+_TICKED_NO = re.compile(r"[√☑✓✔](?:不适用|否)")
+_QUESTION_LINE = re.compile(r"[^。]{1,90}$")
+_SEE_ELSEWHERE = re.compile(r"(?:具体|详情)?(?:内容|情况)?(?:请)?(?:详见|参见|参阅|请见)[^。；]{0,60}[。.]?$")
+_EMPTY = re.compile(r"^(?:不适用|无|/|-|—)[。.]?$")
+_UNIT = re.compile(r"^[（(]?\s*(?:(?:金额)?单位[:：]\s*\S.*|(?:除.{2,20}外[,，])?(?:金额)?(?:单位)?(?:均)?(?:以|为)?人民币(?:百万|千|亿|万)?元(?:列示)?|币种[:：].*)[)）]?$")
+_COVER = re.compile(
+    r"香港交易及结算所有限公司以?及香港联合交易所有限公司对本|^[（(]?于.{2,40}注册成立|^[（(]?股份代号|^[（(]以不同投票权控制|^承董事会命|^于本公告日期"
+    r"|^本公告日期|董事会(?:成员)?(?:包括|由).{0,30}执行董事|^香港[,，]\s*\d{4}年|^\*\s*仅供识别|^本公告(?:的|之)?中英文|^公司代码[:：]|^公司简称[:：]|^证券代码")
+
+
+_UNIT_HEAD = re.compile(r"^[（(][^（）()]*(?:[千万亿]元|千计|百万计|千港元|美元)[^（）()]*[)）]$|^[（(].*金额以.*[)）]$")
+
+
+def tidy(blocks: list[Block]) -> list[Block]:
+    """去掉「□适用 √不适用」、空标题、封面和落款；表前面那行「单位：元」写进表头。"""
+    out: list[Block] = []
+    for block in blocks:
+        if block.kind == "h" and _UNIT_HEAD.match(block.text.strip()):
+            block = Block("p", block.page, block.text, last_page=block.last_page)
+        if block.kind == "h" and _COVER.search(block.text):
+            continue
+        if block.kind == "p":
+            text = block.text.strip()
+            if ticked := _NOT_APPLICABLE.match(re.sub(r"\s+", "", text)):
+                if _TICKED_NO.search(ticked.group()) and out and out[-1].kind == "p" and _QUESTION_LINE.match(out[-1].text):
+                    out.pop()  # 「……发生重大变动的详细说明 □适用 √不适用」：问的那一句也不要
+                continue
+            if _EMPTY.match(text) or _COVER.search(text) or _SEE_ELSEWHERE.match(text):
+                continue
+            if block.page == 1 and len(text) <= 40 and not re.search(r"[。；;：:！!]$|[%％元]", text):
+                continue  # 封面上折成几行的公司名、标题
+        elif block.kind == "t":
+            if not any(any(row) for row in block.table.rows):
+                continue
+            unit = ""
+            if (out and out[-1].kind == "p" and len(out[-1].text) <= 60
+                    and (_UNIT.match(out[-1].text.strip()) or _UNIT_HEAD.match(out[-1].text.strip()))):
+                unit = _short_unit(out.pop().text)
+            block = Block("t", block.page, table=_captioned(block.table, unit), last_page=block.last_page)
+        out.append(block)
+    # 下面没有内容的标题：后面紧跟着同级或更高级的标题，或者已经到头。
+    kept: list[Block] = []
+    for index, block in enumerate(out):
+        if block.kind == "h":
+            following = out[index + 1] if index + 1 < len(out) else None
+            if following is None or following.kind == "h" and following.level <= block.level:
+                continue
+        kept.append(block)
+    return kept if len(kept) == len(out) else tidy(kept)
+
+
+def _short_unit(text: str) -> str:
+    """「单位：万元 币种：人民币」写成「人民币万元」，和港股公告的写法一样。"""
+    text = re.sub(r"\s+", " ", re.sub(r"^[（(]|[)）]$", "", text.strip())).strip()
+    both = re.fullmatch(r"(?:金额)?单位[:：]\s*([^\s,，]+)[\s,，]*币种[:：]\s*(\S+)", text)
+    return f"{both[2]}{both[1]}" if both else text
+
+
+_NOTE_CELL = re.compile(r"附注(?:编号|号)?|注释")
+_UNIT_WORD = re.compile(r"^[（(]|元|百万|千计|万计|^人民币$|^未经审[核计]$|^经审[核计]$")
+# 「同比变动 (%)」这样的列没有期间和单位，提取各列共有的词时不算它。
+_CHANGE_CELL = re.compile(r"变动|增减|变化|同比|环比|[%％]")
+
+
+def _shared(heads: list[list[str]]) -> tuple[int, int]:
+    """各列表头开头几个词、结尾几个词是一样的：(开头几个, 结尾几个)。
+
+    年份留在列里：单看「存货：2025年 5,472,839」这一行也要知道是哪一年的。结尾只收单位和审没审。
+    """
+    def same(position: int) -> bool:
+        return len({head[position] for head in heads}) == 1
+
+    shortest = min(len(head) for head in heads)
+    lead = 0
+    while lead + 1 < shortest and same(lead) and not re.search(r"\d{4}年|^截至$", heads[0][lead]):
+        lead += 1
+    trail = 0
+    while lead + trail + 1 < shortest and same(-1 - trail) and _UNIT_WORD.search(heads[0][-1 - trail]):
+        trail += 1
+    return lead, trail
+
+
+def _captioned(table: Table, unit: str) -> Table:
+    """单位写进表头第一格；每一列都重复的「未经审核 截至下列日期止三个月 …… 人民币百万元」也提到那里，只写一遍。"""
+    if not table.rows:
+        return table
+    rows = [list(r) for r in table.rows]
+    if not table.header_rows:
+        if not unit:
+            return table
+        rows.insert(0, [unit] + [""] * (len(rows[0]) - 1))
+    else:
+        said = [unit] if unit else []
+        heads = [re.sub(r"(\d{4}年)\s+(?=\d{1,2}月)", r"\1", cell).split() for cell in rows[0]]
+        columns = [i for i, head in enumerate(heads) if i and head and not _NOTE_CELL.fullmatch("".join(head))]
+        dated = [i for i in columns if not _CHANGE_CELL.search(rows[0][i])]
+        for picked in (columns, dated):
+            if len(picked) < 2:
+                continue
+            lead, trail = _shared([heads[i] for i in picked])
+            if not lead and not trail:
+                continue
+            first = heads[picked[0]]
+            before, after = first[:lead], first[len(first) - trail:]
+            if before and heads[0][:lead] == before:
+                heads[0] = heads[0][lead:]  # 横跨整张表的那行大字，第一格里也有
+                rows[0][0] = " ".join(heads[0])
+            said = [re.sub(r"^[（(]([^（）()]*)[)）]$", r"\1", word) for word in before + after] + said
+            for i in columns:
+                head = heads[i]
+                if before and len(head) > lead and head[:lead] == before:
+                    head = head[lead:]
+                if after and len(head) > trail and head[-trail:] == after:
+                    head = head[:-trail]
+                heads[i] = head
+            break
+        for i in columns:
+            rows[0][i] = " ".join(heads[i])
+        if said:
+            caption = "，".join(dict.fromkeys(said))
+            rows[0][0] = f"{rows[0][0]}（{caption}）"
+    return Table(rows, table.y0, table.y1, table.page, 1, table.edges, table.ruled, table.last_page)
+
+
+# ---------------------------------------------------------------- 写成文章
+
+
+_QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:适用|不适用|是|否)")  # 深交所格式里的问句：「公司是否需要遵守特殊行业的披露要求 否」
+
+
+def in_plain_chinese(filing: Filing) -> list[Block]:
+    """每一块的字换成简体、日期换成阿拉伯数字。没编号、带逗号的长句子不当标题（封面上加粗的公司说明）。"""
+    out = []
+    for block in filing.blocks:
+        if block.kind == "h" and style_of(block.text)[0] == "plain" and (
+                len(block.text) > 14 and re.search(r"[，,]", block.text) or _QUESTION.search(block.text)):
+            block = Block("p", block.page, block.text, 0, None, block.bold, block.last_page, block.full)
+        if block.kind == "p" and len(block.text) <= 30 and _STATEMENTS.match(re.sub(r"\s+", "", plain(block.text))):
+            block = Block("h", block.page, block.text, 3, None, block.bold, block.last_page, block.full)  # 没加粗的报表名
+        if block.kind == "t":
+            table = block.table
+            rows = [[plain(cell) for cell in row] for row in table.rows]
+            table = Table(rows, table.y0, table.y1, table.page, table.header_rows, table.edges, table.ruled, table.last_page)
+            out.append(Block("t", block.page, table=table, last_page=block.last_page))
+        else:
+            out.append(Block(block.kind, block.page, plain(block.text), block.level, None, block.bold, block.last_page, block.full))
+    return out
+
+
+def page_mark(page: int, url: str) -> str:
+    return f"[〔第 {page} 页〕]({url}#page={page})" if url else f"〔第 {page} 页〕"
+
+
+def article_md(blocks: list[Block], url: str = "") -> str:
+    """每翻一页写一行页码，点开是官方原件的那一页。"""
+    parts: list[str] = []
+    page = 0
+    for block in blocks:
+        if block.kind == "h":
+            parts.append("#" * min(max(2, block.level), 6) + " " + re.sub(r"\s+", " ", block.text).strip())
+            if block.page != page:
+                page = block.page
+                parts.append(page_mark(page, url))
+            continue
+        if block.page != page:
+            page = block.page
+            parts.append(page_mark(page, url))
+        parts.append(table_md(block.table) if block.kind == "t" else _paragraph(block.text))
+    return "\n\n".join(p for p in parts if p) + "\n"
+
+
+def _paragraph(text: str) -> str:
+    """段落写成一行，开头的井号、竖线换成全角：注脚「# 代表……」不是标题。"""
+    text = re.sub(r"\s+", " ", text).strip()
+    return {"#": "＃", "|": "｜"}.get(text[:1], text[:1]) + text[1:]
+
+
+def filing_article(filing: Filing, market: str, *, whole: bool, url: str = "") -> tuple[str, Picked]:
+    """整份财报 → 文章正文。market：hk 或 cn；whole：港股公告、A 股季报默认全留。"""
+    picked = choose(in_plain_chinese(filing), market, whole=whole)
+    picked.blocks = tidy(picked.blocks)
+    return article_md(picked.blocks, url), picked

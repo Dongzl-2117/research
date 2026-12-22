@@ -34,6 +34,10 @@ from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import add_missing, citation_hash, toggle_irrelevant
 from researchlib.feedback import marks as feedback_marks
+from researchlib.filings import is_filing
+from researchlib.filings.article import parse as parse_filing
+from researchlib.filings.article import spots_of as filing_spots
+from researchlib.filings.article import to_html as filing_html
 from researchlib.financial_evidence import numeric_signature
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
@@ -829,8 +833,10 @@ def _article_view(request: Request, article_id: int, mode: str):
         article = queries.get_article(conn, article_id, ids)
         if article is None:
             raise HTTPException(status_code=404)
-        images = queries.article_images(conn, article_id)
         source = by_id[article["source_id"]]
+        if is_filing(article["raw_meta"]):
+            return _filing_view(request, conn, article, source, sources)
+        images = queries.article_images(conn, article_id)
         if article["duplicate_of"] is None:
             # 这一篇的图片文字若还是原始识别行，先整理（不调模型）。不扫别的文章。
             new_hash = refresh_article_ocr(conn, article_id)
@@ -1084,6 +1090,51 @@ def _article_view(request: Request, article_id: int, mode: str):
     )
 
 
+def _filing_view(request: Request, conn, article, source, sources):
+    """财报的阅读页。字、表格照库里的原样排，不洗、不改错字；带 ?chunk= 时直接标出那一段盖住的几行。"""
+    settings = request.app.state.settings
+    meta = article["raw_meta"] or {}
+    parts = parse_filing(article["body_md"] or "")
+    wanted = parse_int(request.query_params.get("chunk"))
+    quoted = None
+    marked: set[tuple[int, int]] = set()
+    if wanted is not None and wanted >= 0:
+        rows = queries.article_chunks(conn, article["id"])
+        quoted, targets = _quoted_range(rows, wanted, parse_int(request.query_params.get("to")), [])
+        marked = filing_spots(parts, [text for text, _occurrence in targets])
+    digest = queries.digests_for(conn, [article["id"]]).get(article["id"])
+    known = bool(meta.get("time_known"))
+    zone = settings.display_timezone
+    return render_page(
+        request,
+        "article.html",
+        {
+            "nav": "archive",
+            "title": article["title"],
+            "display_title": article["title"],
+            "article": article,
+            "source": source,
+            "date": format_date(article["published_at"], zone),
+            "time": format_clock(article["published_at"], zone) if known else "",
+            "iso": format_iso(article["published_at"], zone) if known else day_key(article["published_at"], zone),
+            "relative": relative_label(article["published_at"], zone),
+            "body_html": Markup(filing_html(parts, marked)),
+            "body_language": "original",
+            "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0},
+            "quoted": quoted,
+            "quoted_marked": bool(marked),
+            "digest_summary": (digest or {}).get("summary") or "",
+            "digest_points": _digest_points(digest, limit=6) if digest else [],
+            "sources": sources,
+            "sample_banner": queries.sample_state(conn, [item.id for item in sources]),
+            "ask_models": ask_model_menu(settings),
+            "chat_suggestions": _chat_suggestions(
+                queries.recent_article_questions(conn, article["id"], 3), FILING_STARTERS
+            ),
+        },
+    )
+
+
 def _fold_zh_copies(pair_original: str, zh_html: str) -> str:
     return drop_repeated_images(fold_translated_copies(pair_original, zh_html))
 
@@ -1106,11 +1157,12 @@ def article_page_original(request: Request, article_id: int):
 # 文章页问库还没问时摆出来的几题：这篇以前「只问这篇」问过的在前，不够三题用通用的补上。都按「只问这篇」填进输入框。
 # 通用的几题要对哪篇都说得通：短帖、群聊截图、没提公司的文章也一样。
 CHAT_STARTERS = ("这篇的核心观点是什么？", "作者的判断依据有哪些？", "作者看好什么、担心什么？")
+FILING_STARTERS = ("收入和利润为什么变化？", "哪块业务在增长、哪块在下滑？", "存货、应收款和现金流有什么变化？")
 
 
-def _chat_suggestions(asked: list[str]) -> list[dict]:
+def _chat_suggestions(asked: list[str], starters: tuple[str, ...] = CHAT_STARTERS) -> list[dict]:
     picked = [{"question": question, "asked": True} for question in asked if len(question) <= 60][:3]
-    for question in CHAT_STARTERS:
+    for question in starters:
         if len(picked) >= 3:
             break
         if all(item["question"] != question for item in picked):
