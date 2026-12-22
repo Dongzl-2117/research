@@ -23,6 +23,7 @@ import math
 import re
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
@@ -1181,7 +1182,8 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
 
 def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
-    aspects: list[str] | None = None,
+    aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
+    drop: Callable[[dict], bool] | None = None,
 ) -> tuple[list[dict], dict[tuple[int, int], float]]:
     """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
 
@@ -1201,7 +1203,7 @@ def semantic_candidates(
     if embeddings.model_name() != model:
         return rows, {}
     company_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
-    aspect_texts = [text for text in dict.fromkeys((aspects or [])[:MAX_ASPECTS]) if text and text != query.raw]
+    aspect_texts = [text for text in dict.fromkeys((aspects or [])[:aspect_limit]) if text and text != query.raw]
     extra = [(text, embeddings.query_vector(text)) for text in aspect_texts]
     try:
         with conn.transaction():
@@ -1223,10 +1225,10 @@ def semantic_candidates(
     # 正文几乎没字的块（只有链接、图片文件名），向量就是文章标题和章节标题的向量：标题和问题沾边，它就排在最前，
     # 还会把满分线抬高、把别的块都压下去，卡片和交给模型的原文却只有一串文件名。
     # 这样的块不算语义分（当没算过），关键词照常算。
-    known = {**have, **fetched}
-    sims = {key: sim for key, sim in sims.items() if key in known and not thin_text(known[key])}
-    aspect_sims = [{key: sim for key, sim in found.items() if key in known and not thin_text(known[key])}
-                   for found in aspect_sims]
+    known = {key: row for key, row in {**have, **fetched}.items() if not thin_text(row)
+             and not (drop is not None and drop(row))}
+    sims = {key: sim for key, sim in sims.items() if key in known}
+    aspect_sims = [{key: sim for key, sim in found.items() if key in known} for found in aspect_sims]
     scores = semantic_scores(sims)
     for found in aspect_sims:
         for key, value in semantic_scores(found).items():
@@ -2129,9 +2131,19 @@ def retrieve(
     preset: bool = False,
     expansions: dict[str, list[str]] | None = None,
     limit: int | None = None,
+    budget: Budget | None = None,
+    aspect_limit: int = MAX_ASPECTS,
+    by_author: bool = False,
+    narrow: bool = True,
+    drop: Callable[[dict], bool] | None = None,
 ) -> Retrieval:
-    """sources 是已启用来源，用来从问题里认作者。scope 是页面或接口给的显式范围。"""
-    budget = BUDGETS.get(purpose, BUDGETS["llm"])
+    """sources 是已启用来源，用来从问题里认作者。scope 是页面或接口给的显式范围。
+
+    后面五个给问库的几种问法用（ask_gather）：budget 自己定份量；aspect_limit 多找几个方面；by_author 按作者
+    轮流取；narrow=False 时句子里写到作者名字也不只找这位作者的（读者拿来挑毛病的那句话里常有）；
+    drop 说不要的段落不进候选（拿一句原文去别处找时，这句自己和它的转载分数最高，会把别的都压到门槛以下）。
+    """
+    budget = budget or BUDGETS.get(purpose, BUDGETS["llm"])
     if limit:
         budget = Budget(limit, max(budget.chars, limit * 900), budget.per_article)
     company_rows = load_company_rows(conn)
@@ -2156,7 +2168,9 @@ def retrieve(
             content = [t for t in kept if t.kind in ("word", "phrase")]
             if content or not semantic_ok:
                 query = replace(query, terms=kept, overview=not content)
-    effective = _scope_for_question(scope, query, sources)
+    if by_author:
+        query = replace(query, author_intent=True)
+    effective = _scope_for_question(scope, query, sources) if narrow else scope
     sources_by_id = {source.id: source for source in sources}
     if scope.article_id is not None:
         return _retrieve_article(
@@ -2168,7 +2182,7 @@ def retrieve(
     per_channel = min(CANDIDATES, max(400, budget.passages * 8))
     if semantic_ok and not query.overview and embeddings.ready(conn):
         # 问题（和要点）的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
-        for text in [query.raw, *aspects[:MAX_ASPECTS]]:
+        for text in [query.raw, *aspects[:aspect_limit]]:
             embeddings.prefetch_query_vector(text)
     rows = _candidates(conn, query, effective, limit=per_channel, enough=budget.passages * 6)
     if semantic_only:
@@ -2177,10 +2191,13 @@ def retrieve(
             _count(row.get('title') or '', (row.get('title') or '').lower(), form)
             for term in query.terms if term.kind in {'word', 'phrase'} for form in term.forms if form
         )]
+    if drop is not None:
+        rows = [row for row in rows if not drop(row)]
     semantic: dict[tuple[int, int], float] = {}
     if semantic_ok and not query.overview:
         rows, semantic = semantic_candidates(
             conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
+            aspect_limit=aspect_limit, drop=drop,
         )
     scored = score_rows(conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic)
     picked = select(scored, query, budget, sources_by_id)
@@ -2609,7 +2626,8 @@ def _author_listing(conn, query: Query, scope: Scope, limit: int, offset: int) -
     return SearchResult(int(total["n"]), 0, hits, [], query, counts, available=int(total["n"]))
 
 
-_CITE = re.compile(r"\[(\d{1,3})\]")
+# [12]，和几种问法的回答里带着原话的 [12「……」]（ask_quotes）。
+_CITE = re.compile(r"\[(\d{1,3})(?=\]|「)")
 
 
 def cited_numbers(answer: str, count: int) -> list[int]:
