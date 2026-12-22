@@ -93,6 +93,16 @@ def test_labels_bold_dashes_and_empty_openers_are_cleaned_but_quotes_are_left_al
     assert quotes.tidy("2019—2021 年，净利率 3%—5%。") == "2019到2021 年，净利率 3%到5%。"
 
 
+def test_nothing_is_left_between_two_marks():
+    """12-23 回答 75：「是年费的 5 倍[算：…]，[算：…]。」，标记印出来不占地方，页面上成了「5 倍，。」。"""
+    assert quotes.tidy("是年费的 5 倍[算：3300*0.1=330]，[算：330/65=5.08]。") == (
+        "是年费的 5 倍[算：3300*0.1=330][算：330/65=5.08]。"
+    )
+    assert quotes.tidy("多 13 元[1]、 [2「贵，很多」]；[3]，费用少。") == "多 13 元[1][2「贵，很多」][3]，费用少。"
+    for whole in ("毛利 12%[1]，费用 9%[2]。", "，[1]，后面。", "| 88[1] | 9[2] |\n| --- | --- |"):
+        assert quotes.tidy(whole) == whole
+
+
 def test_a_table_gets_the_line_under_its_heading_and_empty_cells_stay_empty():
     """12-23「讲懂开市客」：表头下面那道线漏了，页面上是一堆竖线；没有数的一格写的「—」成了一个逗号。"""
     assert quotes.tidy("看表。\n\n| 零售商 | 毛利率 |\n| 永辉 | — |\n| 甲 | 9%[1] |\n\n完。") == (
@@ -183,14 +193,38 @@ def test_a_filled_in_citation_stays_inside_its_table_cell():
     text, issues = quotes.review(f"| 公司 | 毛利 | 费用 |\n| --- | --- | --- |\n{row}", PASSAGES, [])
     assert issues == [] and text.split("\n")[2] == "| 开市客 | 毛利率 11%[1] | 运营费用率 9%[1] |"
     # 同一处已经标着的不再标一遍。
-    assert quotes._insert_ref("毛利率 11%[1]，很低", "11%", 1) == "毛利率 11%[1]，很低"
-    assert quotes._insert_ref("| 甲 | 十一 |", "11", 2) == "| 甲 | 十一[2] |"
+    assert quotes._insert("毛利率 11%[1]，很低", "11%", "[1]") == "毛利率 11%[1]，很低"
+    assert quotes._insert("| 甲 | 十一 |", "11", "[2]") == "| 甲 | 十一[2] |"
+
+
+def test_a_table_read_from_a_picture_lends_its_units_to_the_numbers_under_them():
+    """12-23 回答 76：图里的表头写「营收(亿美元)」，格子里只有 2,520，正文写「2520 亿美元」被说成找不到。"""
+    table = "公司 | 营收(亿美元) | 毛利率 | 门店\n开市客 | 2,520 | ~12.5% 极低 | 89\n沃尔玛 | 6,810 | 24.1% | ~10,500"
+    passages = [{"n": 1, "author": "方伟", "date": "2026-06-18", "text": f"核心指标\n{table}"}]
+    _text, issues = quotes.review("开市客卖出 2520 亿美元[1]，沃尔玛 6810 亿美元[1]。", passages, [])
+    assert issues == []
+    _text, issues = quotes.review("开市客卖出 2250 亿美元[1]。", passages, [])
+    assert "2250" in issues[0]["problems"][0]
+    assert quotes._under_headers("没有表的一段。") == ""
+
+
+def test_a_date_in_the_source_may_have_blanks_in_it():
+    passages = [{"n": 1, "date": "2025-12-14", "text": "截止到2025 年 11 月 23 日的一季，同店销售增长 6.4%。"}]
+    assert quotes.review("2025年11月23日截止的一季，同店涨了 6.4%[1]。", passages, [])[1] == []
+    _text, issues = quotes.review("2025年11月24日截止的一季，同店涨了 6.4%[1]。", passages, [])
+    assert issues[0]["problems"] == ["日期 2025年11月24日和标的出处对不上"]
 
 
 def test_a_repeated_title_line_is_dropped_but_section_headings_stay():
     assert quotes.tidy("# 讲懂开市客这门生意\n\n开头。\n\n## 门店\n正文。") == "开头。\n\n## 门店\n正文。"
     assert quotes.tidy("## 门店\n正文。") == "## 门店\n正文。"
     assert quotes.tidy("开头。\n# 门店") == "开头。\n# 门店"
+    # 不带井号的，和题目一字不差才算题目。
+    title = "讲懂开市客这门生意"
+    for first in (title, f"**{title}**", "讲懂 开市客 这门生意。"):
+        assert quotes.tidy(f"{first}\n\n开头。\n\n## 门店\n正文。", title) == "开头。\n\n## 门店\n正文。"
+    assert quotes.tidy("开市客开的是仓库。\n\n正文。", title) == "开市客开的是仓库。\n\n正文。"
+    assert quotes.tidy(title, title) == title and quotes.tidy("？\n\n正文。", "？！") == "？\n\n正文。"
 
 
 DRAFT = (
@@ -237,7 +271,58 @@ def test_a_table_may_be_sourced_by_the_sentences_around_it():
     assert _problems("剩下的是算出来的[算：100-11=89]。每卖 100 美元，89 美元是进货的钱。") == []
     # 隔了一节的不算；周围也没有的，照样挑出来。费用那一格有一条资料写着，当场补上。
     text, [issue] = _review(f"毛利率 11%[1]。\n\n## 账目\n\n{table}\n\n没有出处。")
-    assert issue["problems"] == ["数字 89 在标的出处里找不到"] and "| 11% | 9%[1] | 2 |" in text
+    assert issue["problems"] == [f"数字 {n}美元 在标的出处里找不到" for n in (89, 2)] and "| 11% | 9%[1] | 2 |" in text
+
+
+def test_a_paragraph_may_use_the_sums_of_the_table_beside_it():
+    """正文先说「进货花掉 89 元」，式子写在下面那张表里：不用在正文里再抄一遍。"""
+    table = ("| 每收 100 元 | 进货 | 店面和工资 | 剩下 |\n| --- | --- | --- | --- |\n"
+             "| 开市客 | 89[算：100-11=89] | 9[1] | 2[算：11-9=2] |")
+    assert _problems(f"每收 100 元，进货花掉 89 元，店面和工资 9 元。\n\n{table}") == []
+    assert _problems(f"{table}\n\n每收 100 元，进货花掉 89 元。") == []
+    # 表里也没有的数照样挑出来；隔了一段、隔了小标题的不算挨着。
+    assert _problems(f"每收 100 元，进货花掉 78 元。\n\n{table}") == ["数字 78元 在标的出处里找不到"]
+    for between in ("中间隔着一段。", "## 账目"):
+        said = _problems(f"每收 100 元，进货花掉 89 元。\n\n{between}\n\n{table}")
+        assert said == ["数字 89元 在标的出处里找不到"]
+
+
+FILING = {
+    "n": 4, "author": "公司财报", "date": "2026-03-25", "title": "某公司2025年全年业绩公告", "heading": "综合损益表",
+    "official": True,
+    "text": "〔第 2 页〕\n（截至12月31日止年度，人民币千元）\n收益：2025年 50,000,000；2024年 40,000,000\n"
+            "销售成本：2025年 (20,000,000)；2024年 (17,000,000)\n"
+            "年内（亏损）╱溢利：2025年 14,000,000；2024年 (9,600,000)",
+}
+
+
+def test_numbers_from_a_filing_are_checked_in_the_units_people_write():
+    """12-23 试写 77 停在这里：财报换算过单位的数后面多带一个「约」，核对的程序不认得，整篇丢了。"""
+    evidence = quotes.Evidence([*PASSAGES, FILING])
+
+    def problems(text):
+        _text, issues = quotes.review(text, [*PASSAGES, FILING], AUTHORS, evidence=evidence)
+        return [problem for issue in issues for problem in issue["problems"]]
+
+    assert problems("2025 年收入 500 亿元，前一年 400 亿元，多了 25%[4][算：500/400-1=25%]。") == []
+    assert problems("2025 年净赚 140 亿元，前一年亏了 96 亿元[4]。") == []
+    assert problems("2025 年收入 560 亿元[4]。") == ["数字 560亿元 在标的出处里找不到"]
+    # 每收 100 元怎么分：式子里用亿元，表上是千元。
+    account = ("| 每收 100 元 | 做货 | 别的开支和税 | 剩下 |\n| --- | --- | --- | --- |\n"
+               "| 2025 年 | 40[算：200/500*100=40] | 32 | 28[算：140/500*100=28] |")
+    assert problems(f"2025 年的账[4]。\n\n{account}") == []
+
+
+def test_a_table_of_how_a_hundred_is_split_has_to_add_up():
+    """「每收 100 元」的表，页面照着画成条：加起来不到 100，就是漏了一块。"""
+    def found(row):
+        return _problems(f"| 每卖 100 美元 | 进货 | 店面和工资 | 剩下 |\n| --- | --- | --- | --- |\n| 开市客 | {row} |")
+
+    # 费用率 9% 写在资料里，剩下的写了算式，进货那一格是 100 减出来的，不用再标。
+    assert found("89 | 9[1] | 2[算：11-9=2]") == []
+    assert found("80[算：100-20=80] | 9[1] | 0") == ["这一行加起来是 89，要等于 100：漏了哪一块就补上，或者并进别的格"]
+    # 一位数也核：资料里的费用率是 9%。
+    assert found("89 | 6[1] | 5") == [f"数字 {n}美元 在标的出处里找不到" for n in (89, 6, 5)]
 
 
 def test_passages_about_the_same_thing_are_found_by_the_words_they_share():
@@ -298,6 +383,11 @@ def test_authors_dates_style_and_headings():
     assert any("先否定再肯定" in item for item in _problems("它卖的不是货，而是会员资格[1]。"))
     assert any("自问自答" in item for item in _problems("为什么它能这么便宜？"))
     assert any("这意味着" in item for item in _problems("这意味着利润全靠会员费[1]。"))
+    # 读者要看的是生意：资料有没有写、数字从哪里来，都不写进文章。
+    for sentence in ("费用率是运营口径，毛利率资料未给出[1]。", "数字来自[1][2]。", "按资料里的标准，它能赚钱[1]。"):
+        assert any("资料有没有给" in item for item in _problems(sentence)), sentence
+    for sentence in ("这些数据来自劳工部的统计[1]。", "公司没有披露这一块的数字[1]。", "它把用户资料卖给广告商[1]。"):
+        assert _problems(sentence) == [], sentence
     for heading in ("## 为什么便宜", "## 会员费：利润的来源", "## 它贵吗？"):
         assert any("小标题" in item for item in _problems(heading)), heading
     assert _problems("## 会员费和利润\n### 方伟") == []
@@ -343,6 +433,24 @@ def test_repair_replaces_only_the_flagged_sentences():
     fixed, changed = quotes.apply_fixes(checked, issues, fixes)
     # 表格那一行改完少了竖线，不用；整句没根据的删掉。
     assert changed == 2 and "费用率 9%[1]。" in fixed and table in fixed and "早就买了" not in fixed
+
+
+def test_a_repair_that_drops_a_sum_gets_it_back_while_its_number_stands():
+    """12-23 回答 76：核对时式子丢了，2.83 亿就没了出处，下一步照资料改回了少写一位的 2803 万。"""
+    was = "一家店一年收 2.83 亿美元[算：2520/891=2.83]，全球第一[1]。"
+    _text, issues = quotes.review("开头。\n\n" + was + "\n\n后面。", PASSAGES, [])
+    issue = {"line": 2, "start": 0, "end": len(was), "sentence": was}
+
+    def repaired(new):
+        return quotes.apply_fixes("开头。\n\n" + was + "\n\n后面。", [issue], {1: new})[0].split("\n")[2]
+
+    assert issues == []
+    assert repaired("开市客一家店一年收 2.83 亿美元，在全球排第一[1]。") == (
+        "开市客一家店一年收 2.83 亿美元[算：2520/891=2.83]，在全球排第一[1]。"
+    )
+    # 数改了、式子换了写法的，照改好的来。
+    for new in ("一家店一年收 46 亿美元，全球第一[1]。", "一家店一年收 2.83 亿美元[算：2520/891=2.828]，全球第一[1]。"):
+        assert repaired(new) == new
 
 
 def test_a_repair_never_prints_an_excuse():

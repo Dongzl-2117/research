@@ -6,17 +6,18 @@ import pytest
 
 from researchlib import ask_numbers
 from researchlib.citecheck import passage_numbers, unmatched_numbers
+from researchlib.financial_evidence import numbers
 
 
 def _found(claim: str, source: str) -> bool:
     """正文这一句里的每个数，资料里是不是都有。"""
     pairs, bare = passage_numbers({"text": source}), ask_numbers.unmarked(source)
-    numbers = unmatched_numbers(claim, set())
-    assert numbers, claim
+    claimed = unmatched_numbers(claim, set())
+    assert claimed, claim
     hundred = ask_numbers.per_hundred(claim)
     return all(
         ask_numbers.same(number, claim, pairs, bare, hundred=hundred)
-        for number in numbers if not (number.value == 100 and number.unit == "元")
+        for number in claimed if not (number.value == 100 and number.unit == "元")
     )
 
 
@@ -77,6 +78,12 @@ def test_cells_take_the_unit_from_their_heading_or_from_their_row():
     assert ask_numbers.with_units("| 收入（亿元） | 45.0 | 约 187.1 | 没公布 |", "| | 2021 | 2025 | 2026 |") == (
         "| 收入（亿元） | 45.0亿元 | 约 187.1亿元 | 没公布 |"
     )
+    # 写在左上角：几年的表，和「每收 100 元」的表。左上角空着的不从别的列借。
+    assert ask_numbers.with_units("| 甲 | 45.0 | 187.1 |", "| 收入（亿元） | 2021 年 | 2025 年 |") == (
+        "| 甲 | 45.0亿元 | 187.1亿元 |"
+    )
+    assert ask_numbers.with_units("| 甲 | 89 | −2 |", "| 每卖 100 美元 | 进货 | 剩下 |") == "| 甲 | 89美元 | −2美元 |"
+    assert ask_numbers.with_units("| 甲 | 45.0 | 70 |", "| | 收入（亿元） | 毛利率 |") == "| 甲 | 45.0亿元 | 70 |"
     plain = "| 门店 | 45 | 187 |"
     assert ask_numbers.with_units(plain, "| | 2021 | 2025 |") == plain
     assert ask_numbers.with_units("| 多出来的一格 | 1 | 2 | 3 |", "| 甲 |") == "| 多出来的一格 | 1 | 2 | 3 |"
@@ -113,3 +120,21 @@ def test_right_sums_have_nothing_to_report(formula):
 ])
 def test_wrong_sums_say_what_is_wrong(formula, told):
     assert told in ask_numbers.sum_problem(formula)
+
+
+@pytest.mark.parametrize(("row", "total"), [
+    ("| 甲 | 27元 | 42元 | | 31元 |", 100), ("| 乙 | 27元 | 42元 | 54元 | -23元 |", 100),
+    ("| 丙 | 27元 | 42元 | 0元 | 9元 |", 78),
+    ("| 丁 | 89元 | 11% | 9% | 2元 |", None), ("| 戊 | 没公布 | 42元 | 0元 | 9元 |", None),
+])
+def test_rows_that_split_a_hundred_are_added_up(row, total):
+    assert ask_numbers.hundred_total(row, "| 每收 100 元 | 房租 | 水电 | 工资 | 剩下 |") == total
+    assert ask_numbers.hundred_total(row, "| 门店 | 房租 | 水电 | 工资 | 剩下 |") is None
+
+
+def test_shares_of_a_hundred_are_rounded_to_whole_yuan():
+    [number] = list(numbers("9元"))
+    assert ask_numbers.same(number, "9元", {(Decimal("9.4"), "%")}, hundred=True)
+    assert not ask_numbers.same(number, "9元", {(Decimal("9.6"), "%")}, hundred=True)
+    assert ask_numbers.from_sum(number, "9元", "2.45/26=0.094", hundred=True)
+    assert not ask_numbers.from_sum(number, "9元", "2.6/26=0.1", hundred=True)

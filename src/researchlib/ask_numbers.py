@@ -19,7 +19,7 @@ import re
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
 
-from researchlib.financial_evidence import Number
+from researchlib.financial_evidence import Number, numbers
 
 # —— 同一个数的几种写法 ——
 
@@ -45,7 +45,12 @@ _HUNDRED = re.compile(r"(?:100|一百)\s*(?:元|块|美元|美金|港元|欧元)
 _HEADER_UNIT = re.compile(
     r"[（(]\s*(?P<unit>(?:万亿|[亿万千百])?\s*(?:元|美元|美金|港元|人民币|欧元|日元|%|％|倍|个百分点)|万亿|[亿万])\s*[）)]\s*$"
 )
-_CELL_NUMBER = re.compile(r"\s*(?:约|近|超)?\s*[+\-]?\d[\d,]*(?:\.\d+)?\s*$")
+_CELL_NUMBER = re.compile(r"\s*(?:约|近|超)?\s*[+\-−]?\d[\d,]*(?:\.\d+)?\s*$")
+# 「| 每收 100 元 | 进货 | 费用 | 剩下 |」：一笔账怎么分的，页面照它画成条（ask_figures.split）。
+_PER_HUNDRED = re.compile(r"\|?\s*每[^\d|]{0,6}(?:100|一百)\s?(?P<unit>元|块|美元|美金|港元|欧元)")
+# 一行加起来和 100 差这么多以内的，是四舍五入。
+SLACK = 2
+_WHOLE = Decimal("0.5")
 
 
 def unmarked(text: str) -> frozenset[Decimal]:
@@ -59,17 +64,19 @@ def per_hundred(text: str) -> bool:
     return bool(_HUNDRED.search(text or ""))
 
 
-def span(number: Number, text: str, *, loose: Decimal = Decimal("0.01")) -> tuple[Decimal, Decimal]:
+def span(
+    number: Number, text: str, *, loose: Decimal = Decimal("0.01"), least: Decimal = Decimal(0)
+) -> tuple[Decimal, Decimal]:
     """正文里写的这个数，原来可能是从多少到多少。
 
-    前后没有别的字的，是四舍五入的范围，差得不超过 loose。「30 多」是 30 到 40，「近 7 万」往下放宽，
-    「约」「左右」两边都放宽。
+    前后没有别的字的，是四舍五入的范围，差得不超过这个数的 loose，least 是至少容得下差多少。「30 多」是 30 到 40，
+    「近 7 万」往下放宽，「约」「左右」两边都放宽。
     """
     value = abs(number.value)
     if not value:
         return value, value
     step = Decimal(10) ** value.normalize().as_tuple().exponent
-    below = above = min(step / 2, value * loose)
+    below = above = min(step / 2, max(value * loose, least))
     digits = _DIGITS.search(number.label)
     for match in re.finditer(rf"(?<![\d.]){re.escape(digits[0])}(?!\.?\d)", text or "") if digits else ():
         before, after = text[max(0, match.start() - 4) : match.start()], text[match.end() : match.end() + 8]
@@ -88,13 +95,14 @@ def same(
 ) -> bool:
     """资料里有没有这个数，写法可以不一样。
 
-    pairs 是资料里的 {(数值, 单位)}，bare 是资料里没写单位的（unmarked），hundred 是这一段在讲 100 元怎么分。
+    pairs 是资料里的 {(数值, 单位)}，财报里换算过单位的后面多一个「约」（citecheck._filing_numbers）；
+    bare 是资料里没写单位的（unmarked），hundred 是这一段在讲 100 元怎么分。
     """
     unit, value = _SAME_UNIT.get(number.unit, number.unit), abs(number.value)
     exact = span(number, text)
-    # 换了个讲法的，零头去得多一些：毛利率 32.4% 讲成剩 32 元，涨 204.4% 讲成 3 倍。
-    shared = span(number, text, loose=Decimal("0.02"))
-    for other, other_unit in pairs:
+    # 换了个讲法的，零头去得多一些：毛利率 32.4% 讲成剩 32 元，涨 204.4% 讲成 3 倍。100 元怎么分的，写到整元。
+    shared = span(number, text, loose=Decimal("0.02"), least=_WHOLE if hundred else Decimal(0))
+    for other, other_unit, *_ in pairs:
         other, other_unit = abs(other), _SAME_UNIT.get(other_unit, other_unit)
         (low, high), found = exact, ()
         if other_unit == unit:
@@ -113,16 +121,30 @@ def same(
 
 
 def with_units(row: str, header: str) -> str:
-    """表格的一行，光写着数的格子补上单位。单位写在这一列的表头，或者这一行开头那一格的括号里。"""
+    """表格的一行，光写着数的格子补上单位。单位写在这一列的表头、这一行开头那一格，或者左上角那一格里。"""
     names, cells = header.split("|"), row.split("|")
+    corner = _PER_HUNDRED.match(header) or _HEADER_UNIT.search(header.strip().removeprefix("|").split("|")[0])
     own = next((match for cell in cells if cell.strip() and (match := _HEADER_UNIT.search(cell))), None)
     for index, cell in enumerate(cells):
         if not _CELL_NUMBER.match(cell):
             continue
-        unit = (_HEADER_UNIT.search(names[index]) if index < len(names) else None) or own
+        unit = (_HEADER_UNIT.search(names[index]) if index < len(names) else None) or own or corner
         if unit:
             cells[index] = f" {cell.strip()}{unit['unit'].replace(' ', '')} "
     return "|".join(cells)
+
+
+def hundred_total(row: str, header: str) -> Decimal | None:
+    """「每收 100 元」的表，补过单位的这一行加起来是多少。别的表、有一格写着百分比或者别的字，是 None。"""
+    if not _PER_HUNDRED.match(header):
+        return None
+    total = Decimal(0)
+    for cell in row.strip().strip("|").split("|")[1:]:
+        found = list(numbers(cell))
+        if cell.strip() and (len(found) != 1 or found[0].unit not in MONEY):
+            return None
+        total += found[0].value if found else 0
+    return total
 
 
 # —— 式子 ——
@@ -273,14 +295,14 @@ def _readable(value: Decimal) -> str:
     return f"{float(value):.4g}"
 
 
-def from_sum(number: Number, text: str, formula: str) -> bool:
+def from_sum(number: Number, text: str, formula: str, *, hundred: bool = False) -> bool:
     """正文里的这个数是不是旁边那个式子里的：式子里写着的，或者算出来的结果换了个写法（0.582 是 58%，1.046 是涨了
     4.6%）。式子里的数常不写单位（「650 美元」对着 650，「333 亿元」对着 333），数值和写出来的数字有一样对上就算。
     """
     digits = _DIGITS.search(number.label)
     written = Decimal(digits[0].replace(",", "")) if digits else Decimal(0)
     scales = {Decimal(1), abs(number.value) / written if written else Decimal(1)}
-    low, high = span(number, text, loose=Decimal("0.1"))
+    low, high = span(number, text, loose=Decimal("0.1"), least=_WHOLE if hundred else Decimal(0))
     found: list[Decimal] = []
     for part in split_sums(formula):
         tokens = _tokens(re.sub(r"[=≈]", "+", part)) or []
