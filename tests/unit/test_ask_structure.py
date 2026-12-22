@@ -170,8 +170,11 @@ def test_filing_rules_reach_every_batch(monkeypatch):
     assert len(calls) > 2 and all(system.count(ask_module.FILING_RULES) == 1 for system in calls)
 
 
-def test_filing_rules_reach_all_three_steps_of_a_form(monkeypatch):
-    """现成的几种问法分三步写：挑资料、写、改。写算式是它们自己的规矩（程序会验算），不能又叫它别算。"""
+def test_filing_rules_reach_every_step_of_a_form(monkeypatch):
+    """现成的几种问法分几步写：挑资料、写、改、拿原文对。写算式是它们自己的规矩（程序会验算），不能又叫它别算。
+
+    拿原文对的那一步另有一段：告诉它表上的数怎么换算，免得把「54.7 亿元」当成和「5,472,839」对不上。
+    """
     calls = []
 
     def chat(_settings, messages, **_kwargs):
@@ -184,6 +187,8 @@ def test_filing_rules_reach_all_three_steps_of_a_form(monkeypatch):
     items = [{**item, "official": True, "before": "", "after": ""} for item in _items(4, 250)]
     form = ask_forms.clean("explain", {"company": "泡泡玛特"})
     ask_module.compose(None, form, items, ["方伟"], {}, widen=lambda *_a: None)
-    steps = [system for system in calls if system != ask_quotes.REPAIR]
+    checks = [system for system in calls if system.startswith("你是核对员")]
+    steps = [system for system in calls if system != ask_quotes.REPAIR and system not in checks]
     assert len(steps) >= 4 and all(system.count(ask_module.FILING_RULES) == 1 for system in steps)
+    assert len(checks) == 1 and checks[0].count(ask_module.FILING_CHECK) == 1
     assert not any(ask_module.FILING_NO_SUMS in system for system in calls)

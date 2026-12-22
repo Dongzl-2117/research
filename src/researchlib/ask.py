@@ -97,6 +97,13 @@ FILING_RULES = """
 - 作者的说法和财报的数对不上时，两边都写，各带出处。"""
 # 几种现成的问法让模型写算式（[算：…]，程序会验算），所以这一条只给别的问法。
 FILING_NO_SUMS = "\n- 同比、环比和占比只写资料里有的，不自己算。"
+# 写完拿原文逐句对的那一步（ask_verify）：告诉它财报的数怎么读，免得把换算过的当成写错的。
+FILING_CHECK = """
+
+资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字：
+- 表格的单位写在表名的括号里，先换算再比：表上「5,472,839」、单位「人民币千元」，和文章里的「54.7 亿元」是一回事。
+- 一行里每个数前面写着它是哪一期的。文章说的季度、半年、全年和那一期对不上的，改对。
+- 公司对自己业务和前景的说法，写成了作者的看法或者定论的，改成是公司说的。"""
 
 MAP_PROMPT = """你在帮忙从一批资料里摘录和问题有关的内容，之后会把多批摘录汇总成回答。
 规则：
@@ -598,6 +605,8 @@ def compose(
                 usage=usage, tell=tell,
             )
         verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
+        if verify and filings:
+            verify += FILING_CHECK
     answer = _polish(settings, question, answer, passages, authors, report, verify=verify, usage=usage, tell=tell)
     report["check_s"] = round(time.monotonic() - started, 2)
     report["usage"] = usage
