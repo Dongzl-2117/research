@@ -6,7 +6,7 @@
 2. 后台任务先让模型给问题里的词补同义说法（「护城河」→「壁垒」「竞争优势」），再列出回答要找的几个要点
    （每条一句话，各自按意思找一遍），用扩充后的词和要点重新检索，这次取得更多更全。
 3. 资料一次读得完就一次作答；读不完就分批读（各批同时读），再写回答。几种问法（``compose``）分批读时挑出最该读的
-   几条，整段交给写的那一步，写完从头改一遍、逐句核对；别的提问（``synthesize``）分批摘录要点再汇总。
+   几条，整段交给写的那一步，写完从头改一遍、拿原文逐句对一遍；别的提问（``synthesize``）分批摘录要点再汇总。
    读到第几批、写出来的半截回答随时写进 llm_answers（stats.progress、answer），页面轮询时先显示。
    提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批、不改第二遍。
 4. 写回 answer、citations、status=done。出错时 status=error、清掉半截回答，页面可以重新整合。
@@ -14,7 +14,8 @@
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
 默认是 Grok OAuth；``RESEARCH_LLM_PROVIDER=deepseek`` 时要 DeepSeek 的 key。
 全站最近 24 小时问满 ASK_DAILY_LIMIT 次、或同时在整合的满 ASK_RUNNING_LIMIT 个时，也只给原文段落，
-不存记录（见 over_quota）。文章页上选中一句来问的（ask_forms.NOTE_FORMS）另算次数，也另有两路写。
+不存记录（见 over_quota）。文章页上选中一句来问的（ask_forms.NOTE_FORMS）、维护时试写的（unlisted）各另算次数；
+前一种也另有两路写。
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from researchlib import ask_forms, ask_gather, ask_picks, ask_quotes, ask_style, ask_views
+from researchlib import ask_forms, ask_gather, ask_picks, ask_quotes, ask_style, ask_verify, ask_views
 from researchlib.ask_model import AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer, label_counts, split_claims
@@ -165,6 +166,8 @@ DAILY_LIMIT = _env_count("ASK_DAILY_LIMIT", 30)
 RUNNING_LIMIT = _env_count("ASK_RUNNING_LIMIT", 4)
 # 文章页上选中一句来问的，一次不到一美分，读一篇可能问好几句，次数另算。
 NOTE_DAILY_LIMIT = _env_count("ASK_NOTE_DAILY_LIMIT", 100)
+# 维护时试写的（unlisted），另算次数，不占读者的。12-22 夜里调写法试了二十几次，读者那天只剩七八次。
+TRIAL_DAILY_LIMIT = _env_count("ASK_TRIAL_DAILY_LIMIT", 40)
 # JSON 接口 wait=true 最多等这么久（秒）。Cloudflare 回源超过 100 秒就断开（524），调用方连回答编号都拿不到。
 WAIT_SECONDS = 80
 
@@ -523,8 +526,8 @@ def compose(
 
     1. 一次读得完就直接写。读不完分批读，每批挑出最该读的几条、记几件事实（ask_picks），挑出来的整段交给写的那一步，
        前后文由 widen 补长（直接改 passages 里那几条，核对原话时找得到）。
-    2. 写完从头改一遍（_edited），快答和写在句子旁边的几种不改。
-    3. 逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
+    2. 写完从头改一遍（_edited），再拿它引到的原文逐句对一遍（_verified）。快答和写在句子旁边的几种没有这两步。
+    3. 按规则逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
 
     about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
     trial、earlier 是试写用的：换掉几步的提示词，接着用上一次分批读的结果（earlier_work）和初稿。
@@ -564,16 +567,30 @@ def compose(
     started = time.monotonic()
     answer, report["quotes"] = ask_quotes.settle(draft, passages)
     answer = ask_quotes.tidy(answer)
+    verify = ""
     if not fast and not ask_forms.of(form).short:
         prompt = trial.get("edit", ask_style.EDIT)
         if prompt:
             answer = _edited(
                 settings, ask_forms.edit_prompt(form, prompt, answer), answer, passages, report, usage=usage, tell=tell,
             )
-    answer = _polish(settings, question, answer, passages, authors, report, usage=usage, tell=tell)
+        verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
+    answer = _polish(settings, question, answer, passages, authors, report, verify=verify, usage=usage, tell=tell)
     report["check_s"] = round(time.monotonic() - started, 2)
     report["usage"] = usage
     return answer, model
+
+
+def _cited_material(text: str, passages: list[dict]) -> str:
+    """稿子引到的那几条资料，和稿子加起来一次读得完。"""
+    refs = set(ask_quotes.cited(text))
+    room = SINGLE_CALL_CHARS - len(text)
+    cited = []
+    for item in passages:
+        if item["n"] in refs and _size(item) <= room:
+            room -= _size(item)
+            cited.append(item)
+    return _material(cited)
 
 
 def _edited(
@@ -582,19 +599,13 @@ def _edited(
 ) -> str:
     """初稿从头改一遍（ask_style.EDIT），附上它引到的资料。没改成、改完丢了东西的照初稿，原因记在 report["edit"]。"""
     tell({"stage": "checking", "text": draft})
-    refs = set(ask_quotes.cited(draft))
-    room = SINGLE_CALL_CHARS - len(draft)
-    cited = []
-    for item in passages:
-        if item["n"] in refs and _size(item) <= room:
-            room -= _size(item)
-            cited.append(item)
+    material = _cited_material(draft, passages)
     try:
         text, _model = chat(
             _map_settings(settings),
             [
                 {"role": "system", "content": prompt},
-                {"role": "user", "content": f"稿子：\n\n{draft}\n\n\n稿子引到的资料：\n\n{_material(cited)}"},
+                {"role": "user", "content": f"稿子：\n\n{draft}\n\n\n稿子引到的资料：\n\n{material}"},
             ],
             usage=usage,
             exact_max_tokens=MAP_MAX_TOKENS or None,
@@ -611,28 +622,65 @@ def _edited(
     return draft if why else text
 
 
+def _verified(
+    settings: Settings, prompt: str, question: str, answer: str, issues: list[dict], passages: list[dict],
+    names: list[str], report: dict, *, usage: dict,
+) -> str:
+    """整篇拿它引到的原文逐句对一遍（ask_verify），对不上的几句改掉。改了什么、没读成的原因记在 report["verify"]。"""
+    text, units = ask_verify.numbered(answer, issues)
+    material = _cited_material(answer, passages)
+    try:
+        reply, _model = chat(
+            _map_settings(settings),
+            [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": f"文章：\n\n{text}\n\n\n文章引到的资料：\n\n{material}"},
+            ],
+            usage=usage,
+            exact_max_tokens=MAP_MAX_TOKENS or None,
+            json_object=True,
+        )
+    except (LLMError, LLMUnavailable) as exc:
+        logger.warning("没能拿原文逐句对一遍，只按规则核对：%s", exc)
+        report["verify"] = {"why": "模型没交回来"}
+        return answer
+    fixes = ask_verify.parse(reply, len(units))
+    if fixes is None:
+        report["verify"] = {"why": "交回来的格式不对"}
+        return answer
+    answer, changed = ask_verify.apply(answer, units, fixes, passages, names, given=question)
+    report["verify"] = {"sentences": len(units), "found": len(fixes), "changed": changed}
+    return answer
+
+
 def _polish(
     settings: Settings, question: str, draft: str, passages: list[dict], authors: Iterable[str], report: dict, *,
-    usage: dict, tell: Callable[[dict], None],
+    verify: str = "", usage: dict, tell: Callable[[dict], None],
 ) -> str:
-    """写好的初稿：原话换成库里的原字，文字收拾干净，逐句核对；核不过的交给模型改一遍，再核一次。
+    """写好的初稿：原话换成库里的原字，文字收拾干净，按规则逐句核对；核不过的交给模型改一遍，再核一次。
+    给了 verify（说明）的，先由模型拿原文把整篇对一遍，规则挑出来的毛病一起交给它。
 
-    改这一遍出错不影响交稿：初稿照用，没改成的几句记在 report["repair"]["left"]。
+    改这两遍出错不影响交稿：初稿照用，没改成的几句记在 report["repair"]["left"]。
     """
-    names = list(authors)
+    names, evidence = list(authors), ask_quotes.Evidence(passages)
 
     def check(text: str) -> tuple[str, list[dict]]:
         text, _counts = ask_quotes.settle(text, passages)
-        return ask_quotes.review(ask_quotes.tidy(text), passages, names, given=question)
+        return ask_quotes.review(ask_quotes.tidy(text), passages, names, given=question, evidence=evidence)
 
     answer, issues = check(draft)
     repair = {"found": len(issues), "changed": 0}
-    if issues:
+    if issues or verify:
         tell({"stage": "checking", "text": answer})
+    if verify:
+        answer, issues = check(
+            _verified(settings, verify, question, answer, issues, passages, names, report, usage=usage)
+        )
+    if issues:
         try:
             fixes, _model = chat(
                 _map_settings(settings), ask_quotes.repair_messages(question, answer, issues, passages),
-                usage=usage, exact_max_tokens=MAP_MAX_TOKENS or None,
+                usage=usage, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
             )
         except (LLMError, LLMUnavailable) as exc:
             logger.warning("核不过的句子没改成，照初稿交：%s", exc)
@@ -782,8 +830,15 @@ def _after(seconds) -> str:
     return f"约 {math.ceil(seconds / 3600)} 小时后"
 
 
-def over_quota(conn, *, note: bool = False) -> str:
-    """全站问库的次数满了就返回给人看的原因（不带句号），没满返回空字符串。note：文章页上选中一句来问的，另算。
+def _pool(form: dict | None, *, unlisted: bool) -> str:
+    """这一次算在哪一份次数里：试写（trial）、文章页上选中一句来问的（note）、别的（page）。"""
+    if unlisted:
+        return "trial"
+    return "note" if form is not None and form["id"] in ask_forms.NOTE_FORMS else "page"
+
+
+def over_quota(conn, *, pool: str = "page") -> str:
+    """全站问库的次数满了就返回给人看的原因（不带句号），没满返回空字符串。pool 是哪一份次数（_pool），各算各的。
 
     先在调用方的事务里拿一把事务级的锁再数，数完紧接着登记：两个请求不会同时挤进最后一个名额。
     锁在调用方提交或回滚时放开。
@@ -796,14 +851,19 @@ def over_quota(conn, *, note: bool = False) -> str:
                extract(epoch FROM min(created_at) FILTER (WHERE created_at > now() - interval '24 hours')
                                   + interval '24 hours' - now()) AS free_in
         FROM llm_answers
-        WHERE (coalesce(scope -> 'form' ->> 'id', '') = ANY(%s)) = %s
+        WHERE CASE WHEN scope ->> 'unlisted' = 'true' THEN 'trial'
+                   WHEN scope -> 'form' ->> 'id' = ANY(%s) THEN 'note'
+                   ELSE 'page' END = %s
         """,
-        (list(ask_forms.NOTE_FORMS), note),
+        (list(ask_forms.NOTE_FORMS), pool),
     ).fetchone()
-    most = NOTE_DAILY_LIMIT if note else DAILY_LIMIT
+    most, did = {
+        "page": (DAILY_LIMIT, "问了"),
+        "note": (NOTE_DAILY_LIMIT, "在文章里问了"),
+        "trial": (TRIAL_DAILY_LIMIT, "试写了"),
+    }[pool]
     if most and row["day"] >= most:
-        used = f"在文章里问了 {row['day']}" if note else f"问了 {row['day']}"
-        return f"最近 24 小时全站已经{used} 次，到了每天 {most} 次的上限，{_after(row['free_in'])}能再问"
+        return f"最近 24 小时全站已经{did} {row['day']} 次，到了每天 {most} 次的上限，{_after(row['free_in'])}能再问"
     if RUNNING_LIMIT and row["running"] >= RUNNING_LIMIT:
         return f"已经有 {row['running']} 个问题在整合，等几分钟再问"
     return ""
@@ -926,7 +986,7 @@ def start(
         result["error"] = "这会儿问不了 AI，只给出找到的原文段落。"
         return result
     note = form is not None and form["id"] in ask_forms.NOTE_FORMS
-    reason = over_quota(conn, note=note)
+    reason = over_quota(conn, pool=_pool(form, unlisted=unlisted))
     # 拿着名额锁再查一次：同一个 request_id 的两个请求同时到，第二个在这里认出第一个刚登记的。
     existing = registered(conn, request_id)
     if existing is not None:
@@ -1199,7 +1259,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             # 原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、还剩哪几句（ask._polish）。
             stats.update(form=form["id"], quotes=synth_report["quotes"], repair=synth_report["repair"])
             # 挑了几条、哪几条整段给了写的那一步；从头改的那一遍用没用上。
-            stats.update({key: synth_report[key] for key in ("picks", "edit") if key in synth_report})
+            stats.update({key: synth_report[key] for key in ("picks", "edit", "verify") if key in synth_report})
             if stored.get("unlisted"):
                 # 试写的留着底稿：初稿、分批读的结果，下一次换了提示词可以接着写（earlier_work）。
                 stats["work"] = synth_report["work"]
@@ -1254,7 +1314,7 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
     asked = conn.execute("SELECT scope FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()
     form = ask_forms.stored(asked["scope"]) if asked else None
     note = form is not None and form["id"] in ask_forms.NOTE_FORMS
-    reason = over_quota(conn, note=note)
+    reason = over_quota(conn, pool=_pool(form, unlisted=bool(asked and (asked["scope"] or {}).get("unlisted"))))
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",

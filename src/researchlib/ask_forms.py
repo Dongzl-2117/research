@@ -109,14 +109,15 @@ LAYOUT_CHANGE = """这一篇讲一位作者对一家公司的看法怎么变的�
 写法：
 - 第一段没有小标题，120 到 200 字：原来怎么看，转折在哪个月，什么让他改的，现在怎么看、怎么做（买没买，放多少仓位）。
 - 接着一张 Markdown 表格，表头是「| 时间 | 在想的事 | 当时的做法 | 当时的估值 |」，3 到 5 行，一行一段时期。
-  「在想的事」不超过 8 个字，「当时的做法」不超过 14 个字，「当时的估值」写他那时提到的市盈率或市值，
-  资料里没有就空着。
+  「在想的事」不超过 8 个字，「当时的做法」不超过 14 个字，不谈自己买卖的作者写他那时的结论，
+  「当时的估值」写他那时提到的市盈率或市值，资料里没有就空着。
 - 后面每段时期一节，小标题写起止时间，例如「## 2025 年 1 月到 6 月」，最后一节的小标题是「## 现在的判断」。
   按他的理由或做法什么时候真的变了来分段，同一个看法反复说的算一段。
 - 每节讲一个问题：他这段时间卡在什么问题上，看到了什么，怎么想的，因此做了什么。反复说过的话合成一次说。
   买卖只写看得出他信心大小的那一两笔。改主意的那一节写得最细，讲清楚是哪件事、哪个想法让他改的，放他的原话。
 - 「现在的判断」写三件事：他现在押的是哪几件事会成立；他最近几个月在想的新问题，和他自己给的解释；
-  看到什么他会认输或者卖出。
+  他说过看到什么就会认输或者卖出。这一条他没说过，就写他眼下最担心的那件事，和看到什么就知道它真的发生了，
+  不替他说「会认输」。
 - 只写这一位作者。别人影响了他，写那个人说了什么、他怎么回应。
 - 整篇 1500 到 2300 字。放在正文旁边的原话，全篇 6 到 10 处。"""
 
@@ -155,7 +156,9 @@ LAYOUT_FREE = """题目是读者自己打的一个问题。他要的是这个问
 写法：
 - 第一段没有小标题，80 到 180 字，直接回答，把最要紧的道理讲出来。
 - 后面按事情分节，每节一行「## 小标题」，不按文章分。问题小、一两段就讲得清的，不分节；问题大的分 2 到 5 节。
-- 问的是一段时间里或者某位作者说了什么，就按他们谈的几件事分节，每件事讲清楚谁怎么看、为什么。
+- 问的是某位作者的主要判断，挑他最当真的三到五条：反复写的，或者因此买了、卖了、放弃了哪家公司的，一条一节。
+  每节先讲他看到的事，再讲他怎么一步步推出来，最后讲他因此做了什么、放弃了什么。顺手评的一篇财报、一带而过的公司不写。
+- 问的是一段时间里几位作者说了什么，按他们谈的几件事分节，每件事讲清楚谁怎么看、为什么。
 - 问题里问了几件事，每件都答到。
 - 有几个数要放在一起比才看得懂，放一张 Markdown 表格，不超过 7 行。
 - 整篇 400 到 1800 字，跟着问题的大小走。放在正文旁边的原话，每 300 字左右一处。
@@ -385,16 +388,16 @@ def clean(form_id, slots) -> dict | None:
     return {"id": form.id, "slots": values}
 
 
-# 试写时能换的三段提示词（挑、写、改），每段最多这么长。
-TRIAL_TEXTS = ("pick", "write", "edit")
+# 试写时能换的几段提示词（挑、写、改、对原文），每段最多这么长。
+TRIAL_TEXTS = ("pick", "write", "edit", "verify")
 TRIAL_CHARS = 16000
 
 
 def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     """试写（docs/llm.md「不上线就试提示词」）核过才用。没给是 None，不对抛 ValueError。
 
-    pick、write、edit 换掉那一步的提示词，edit 给空字符串是不改第二遍。reuse 是上一次试写的编号，接着用它的资料和
-    分批读的结果；再带 draft: true，连初稿也用它的，只重做改和核对。
+    pick、write、edit、verify 换掉那一步的提示词，后两样给空字符串是不要那一步。reuse 是上一次试写的编号，接着用
+    它的资料和分批读的结果；再带 draft: true，连初稿也用它的，只重做改和核对。
     allowed：带了 unlisted、站点又设了站长邮箱才准用，别人拿不到一个随便写提示词的口子。
     """
     if value is None:
@@ -402,7 +405,7 @@ def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     if not allowed or form is None:
         raise ValueError("试写要带 form 和 unlisted，站点要设了站长邮箱")
     if not isinstance(value, dict) or not set(value) <= {*TRIAL_TEXTS, "reuse", "draft"}:
-        raise ValueError("trial 里只能有 pick、write、edit、reuse、draft")
+        raise ValueError("trial 里只能有 pick、write、edit、verify、reuse、draft")
     out: dict = {}
     for name in TRIAL_TEXTS:
         if name not in value:
@@ -475,6 +478,11 @@ def edit_prompt(data: dict, text: str = ask_style.EDIT, draft: str = "") -> str:
     """改稿的说明。draft 是初稿，长过这种问法的上限时，写明现在多少字、改到多少字。"""
     size = ask_style.size_note(len(ask_quotes.plain(draft)), longest(data))
     return ask_style.fill(text, title=title(data), size=size)
+
+
+def verify_prompt(data: dict, text: str = ask_style.VERIFY) -> str:
+    """写完拿原文逐句对一遍的说明。"""
+    return ask_style.fill(text, title=title(data))
 
 
 def expand_note(data: dict) -> str:

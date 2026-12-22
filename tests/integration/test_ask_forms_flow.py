@@ -45,13 +45,15 @@ def _scope(settings, **extra):
 
 
 class Model:
-    """按系统提示分得出是哪一步：扩词、分批读、写、从头改、改核不过的几句。每一步的回话可以换。"""
+    """按系统提示分得出是哪一步：扩词、分批读、写、从头改、拿原文对一遍、改核不过的几句。每一步的回话可以换。"""
 
     def __init__(self):
         self.calls: list[tuple[str, str, str]] = []
         self.draft = "写好了[1]。"
         self.fixes: str | Exception = "{}"
         self.pick = lambda text: f"该读的\n[{re.search(r'^\[(\d+)\]', text, re.M)[1]}] 一年的账"
+        # 拿原文对一遍的，不另给就是都对得上。
+        self.verdict: str | Exception = "{}"
         # 不另给就照初稿原样交回。
         self.edit = lambda text: re.search(r"稿子：\n\n(.*?)\n\n\n稿子引到的资料", text, re.S)[1]
 
@@ -59,7 +61,7 @@ class Model:
         system, text = messages[0]["content"], messages[1]["content"]
         step = {ask_module.EXPAND_PROMPT: "expand", ask_quotes.REPAIR: "repair"}.get(system)
         if step is None:
-            step = "read" if "该读的" in system else "edit" if text.startswith("稿子：") else "write"
+            step = "read" if "该读的" in system else {"稿子：": "edit", "文章：": "verify"}.get(text[:3], "write")
         self.calls.append((step, system, text))
         if step == "expand":
             return '{"要点": ["仓储店一共卖多少种商品"]}', "synthetic"
@@ -67,10 +69,11 @@ class Model:
             return self.pick(text), "synthetic"
         if step == "edit":
             return self.edit(text), "synthetic"
-        if step == "repair":
-            if isinstance(self.fixes, Exception):
-                raise self.fixes
-            return self.fixes, "synthetic"
+        if step in ("verify", "repair"):
+            reply = self.verdict if step == "verify" else self.fixes
+            if isinstance(reply, Exception):
+                raise reply
+            return reply, "synthetic"
         return self.draft, "synthetic"
 
     def steps(self):
@@ -108,7 +111,7 @@ def test_explain_reads_writes_and_corrects_in_one_go(conn, settings, model):
         history = client.get("/ask").text
     assert saved["question"] == "讲懂开市客这门生意" and saved["status"] == "done"
     assert saved["scope"]["form"] == {"id": "explain", "slots": {"company": "开市客"}}
-    assert model.steps() == ["expand", "write", "edit", "repair"]
+    assert model.steps() == ["expand", "write", "edit", "verify", "repair"]
     # 固定要找的几个方面告诉扩词那一步，不让它重复写。
     assert "开市客的护城河是什么" in model.text("expand")
     assert "今天是 20" in model.text("write") and "方伟（2024-01-10 到 2024-01-10）" in model.text("write")
@@ -118,6 +121,7 @@ def test_explain_reads_writes_and_corrects_in_one_go(conn, settings, model):
     assert saved["checks"] == [] and saved["stats"]["form"] == "explain"
     assert saved["stats"]["quotes"]["kept"] == 1
     assert saved["stats"]["repair"] == {"found": 1, "changed": 1, "left": []}
+    assert saved["stats"]["verify"] == {"sentences": 2, "found": 0, "changed": []}
     # 底稿只有试写的留。
     assert saved["stats"]["edit"]["used"] is True and "work" not in saved["stats"]
     assert saved["citations"][0]["cited"] is True
@@ -139,6 +143,45 @@ def test_a_failed_repair_keeps_the_draft_and_records_what_is_left(conn, settings
     assert made["status"] == "done" and made["answer"] == model.draft
     assert made["checks"] == [{"sentence": model.draft, "refs": [1], "problems": ["数字 5200 在标的出处里找不到"]}]
     assert made["stats"]["repair"]["found"] == 1 and made["stats"]["repair"]["changed"] == 0
+
+
+def test_the_finished_article_is_checked_sentence_by_sentence_against_its_passages(conn, settings, model):
+    body = COSTCO + "\n\n仓储店对大卖场的冲击，比对便利店大得多。"
+    _store(conn, settings, "fangwei-mp", "costco", body, title="仓储店的账")
+    model.draft = (
+        "毛利率 11%，会员费一年 46 亿美元[1]。仓储店的冲击比便利店大[1]。一家店放 5200 种商品[1]。"
+        "\n\n## 接着问\n- 会员费还能涨多少"
+    )
+    model.verdict = (
+        '{"2": {"错": "资料比的是大卖场和便利店", "改": "仓储店对大卖场的冲击比对便利店大[1]。"},'
+        ' "3": {"错": "资料是 3800 种", "改": "一家店放 3800 种商品[1]。"},'
+        ' "1": {"错": "", "改": "毛利率 11%，会员费一年 460 亿美元[1]。"}}'
+    )
+    asked = {"form": "explain", "slots": {"company": "开市客"}, "wait": True}
+    with TestClient(create_app(settings)) as client:
+        made = client.post("/api/v1/ask", json=asked).json()
+        # 给它的是编了号的整篇、规则查到的毛病和引到的原文，连着写那条资料的日期。
+        told = model.text("verify")
+        assert "<2> 仓储店的冲击比便利店大[1]。" in told and "比对便利店大得多" in told and "2024-01-10" in told
+        assert "<3> 一家店放 5200 种商品[1]。（程序查到：数字 5200 在标的出处里找不到）" in told
+        assert "<4>" not in told and "题目是「讲懂开市客这门生意」" in model.calls[-1][1]
+        # 改对的两句放回去；改出一个资料里没有的数，不用。规则挑出来的它已经改好，不再另问一次。
+        assert model.steps() == ["expand", "write", "edit", "verify"]
+        assert made["answer"].startswith(
+            "毛利率 11%，会员费一年 46 亿美元[1]。仓储店对大卖场的冲击比对便利店大[1]。一家店放 3800 种商品[1]。"
+        )
+        checked = made["stats"]["verify"]
+        assert (checked["sentences"], checked["found"]) == (3, 3)
+        assert [item["why"] for item in checked["changed"]] == ["资料比的是大卖场和便利店", "资料是 3800 种"]
+        assert made["checks"] == [] and made["stats"]["repair"]["found"] == 1
+        # 没交回来、格式不对的，照旧只按规则核对和改。
+        model.fixes = '{"1": "一家店放 3800 种商品[1]。"}'
+        for reply, why in ((LLMError("合成模型故障"), "模型没交回来"), ("都对得上", "交回来的格式不对")):
+            model.verdict = reply
+            model.calls.clear()
+            kept = client.post("/api/v1/ask", json=asked).json()
+            assert model.steps()[-2:] == ["verify", "repair"] and kept["stats"]["verify"] == {"why": why}
+            assert "仓储店的冲击比便利店大[1]。一家店放 3800 种商品[1]。" in kept["answer"]
 
 
 def _long_library(conn, settings, monkeypatch):
@@ -239,20 +282,22 @@ def test_trials_swap_prompts_and_continue_from_an_earlier_reading(conn, settings
         work = first["stats"]["work"]
         assert work["draft"] == model.draft and len(work["notes"]) == len(reads) and "今天是 20" in work["about"]
 
-        # 接着写：不扩词、不找原文、不分批读，只换写的那一步；edit 给空的不改第二遍。
+        # 接着写：不扩词、不找原文、不分批读，只换写的那一步；edit、verify 给空的，写完不改、不拿原文对。
         model.calls.clear()
         model.draft = "第二稿[1]。"
-        trial = {"write": "换一种写法", "edit": "", "reuse": first["id"]}
+        trial = {"write": "换一种写法", "edit": "", "verify": "", "reuse": first["id"]}
         second = client.post("/api/v1/ask", json={**asked, "trial": trial}).json()
         assert model.steps() == ["write"] and model.calls[0][1] == "换一种写法"
         assert second["answer"] == "第二稿[1]。" and second["stats"]["trial"] == trial
         assert [item["n"] for item in second["citations"]] == [item["n"] for item in first["citations"]]
 
-        # 连初稿也用上次的，只试改的那一步。
+        # 连初稿也用上次的，只试写完以后的两步。
         model.calls.clear()
-        trial = {"edit": "换一种改法：{title}", "reuse": second["id"], "draft": True}
+        trial = {"edit": "换一种改法：{title}", "verify": "换一种核法：{title}", "reuse": second["id"], "draft": True}
         third = client.post("/api/v1/ask", json={**asked, "trial": trial}).json()
-        assert model.steps() == ["edit"] and model.calls[0][1] == "换一种改法：讲懂开市客这门生意"
+        assert [(step, system) for step, system, _text in model.calls] == [
+            ("edit", "换一种改法：讲懂开市客这门生意"), ("verify", "换一种核法：讲懂开市客这门生意"),
+        ]
         assert third["answer"] == "第二稿[1]。" and third["model"] == "synthetic"
 
         # 不是同一个题目、没留底的，当场拒绝，不悄悄从头再跑一遍。
