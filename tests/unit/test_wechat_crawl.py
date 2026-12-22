@@ -3,7 +3,7 @@
 import io
 import json
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -267,7 +267,7 @@ def test_crawl_takes_nothing_when_the_list_is_another_account(tmp_path):
 
 
 def test_crawl_still_takes_posts_newer_than_the_library(tmp_path):
-    """很久没抓、新文章超过一页：列表里都比库里新，一篇对不上也照常取。"""
+    """很久没抓、新文章超过一页：列表里都比库里新，一篇对不上也照常取。接口没给游标翻不了页，要说更早的可能漏了。"""
     client = FakeClient(
         [
             _post(SN_NEW, "新的一篇", datetime(2026, 10, 12, 1, 0, tzinfo=UTC)),
@@ -276,7 +276,373 @@ def test_crawl_still_takes_posts_newer_than_the_library(tmp_path):
     )
     conn = FakeConn([_known(sn=SN_OLD, title="很久以前的", when=datetime(2026, 9, 1, 1, 0, tzinfo=UTC))])
     report = crawl(conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE)
-    assert report.failed == [] and len(report.written) == 2
+    assert len(report.written) == 2 and client.history_calls == 1
+    assert report.failed == [
+        "最新一页一篇都没抓过，接口没给翻页的游标，没法接着往前翻，再早的可能漏了"
+    ]
+
+
+class PagedClient(FakeClient):
+    """按 offset 一页页给：offset 是页号，最后一页 is_end。"""
+
+    def __init__(self, pages, *, nicknames=None, **kwargs):
+        super().__init__([], **kwargs)
+        self.pages = pages
+        self.nicknames = nicknames or {}
+        self.offsets = []
+
+    def history(self, ghid, offset=None):
+        self.history_calls += 1
+        self.cost += 0.14
+        self.offsets.append(offset)
+        index = int(offset or 0)
+        meta = {
+            "remain_money": 9.5,
+            "nickname": self.nicknames.get(index, "孤独进化体"),
+            "offset": str(index + 1),
+            "is_end": index >= len(self.pages) - 1,
+        }
+        return parse_posts(self.pages[index]), meta
+
+
+def _days(first, last):
+    """10 月 first 日到 last 日每天一篇，新的在前，和极致了的列表一样。"""
+    return [
+        _post(f"{day:032x}", f"第{day}天", datetime(2026, 10, day, 1, 0, tzinfo=UTC))
+        for day in range(last, first - 1, -1)
+    ]
+
+
+def _library_up_to(day):
+    return FakeConn([
+        _known(sn=f"{index:032x}", title=f"第{index}天", when=datetime(2026, 10, index, 1, 0, tzinfo=UTC))
+        for index in range(1, day + 1)
+    ])
+
+
+def test_ordinary_day_reads_one_page_only(tmp_path):
+    """平时最新一页里总有抓过的：一页都不多翻，不多花钱。"""
+    client = PagedClient([_days(3, 12), _days(1, 2)])
+    report = crawl(_library_up_to(11), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE)
+    assert client.history_calls == 1 and report.catch_up_pages == 0
+    assert [line.split(" ")[0] for line in report.written] == ["2026-10-12"]
+    assert report.failed == [] and "接着往前翻" not in report.render()
+
+
+def test_after_days_off_the_crawl_pages_back_to_the_library_and_loses_nothing(tmp_path):
+    """停了 12 天再抓（11-27 到 12-08 停站那样）：最新一页 10 篇全是新的，再早的 2 篇在第二页。
+
+    以前只读第一页、先取最新的 5 篇，下一次第一页里有抓过的了，第二页那 2 篇就再也翻不到。
+    """
+    pages = [_days(11, 20), _days(1, 10)]
+    conn = _library_up_to(8)
+    first = crawl(conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=(client := PagedClient(pages)),
+                  fetch=lambda url: PAGE, max_new=5)
+    assert client.offsets == [None, "1"] and first.catch_up_pages == 1
+    assert first.listed == 20 and first.known == 8 and first.failed == []
+    # 先取最早的 5 篇，其余留到下次。
+    assert [line.split(" ")[0] for line in first.written] == [f"2026-10-{day:02d}" for day in range(9, 14)]
+    assert first.later == 7
+    assert "最新一页一篇都没抓过，接着往前翻了 1 页" in first.render()
+
+    # 下一次：最新一页里已经有上次取的，不再翻页；再两次取完，一篇不落。
+    taken = list(first.written)
+    for expect in (range(14, 19), range(19, 21)):
+        again = crawl(conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=(client := PagedClient(pages)),
+                      fetch=lambda url: PAGE, max_new=5)
+        assert client.history_calls == 1 and again.failed == []
+        assert [line.split(" ")[0] for line in again.written] == [f"2026-10-{day:02d}" for day in expect]
+        taken += again.written
+    assert sorted(line.split(" ")[0] for line in taken) == [f"2026-10-{day:02d}" for day in range(9, 21)]
+
+
+def test_dry_run_after_days_off_lists_every_missing_post_without_fetching(tmp_path):
+    client = PagedClient([_days(11, 20), _days(1, 10)])
+    dry = crawl(_library_up_to(8), SOURCE, ghid="gh_test", inbox=tmp_path, client=client,
+                fetch=lambda url: pytest.fail("dry run 不取正文"), dry_run=True)
+    assert client.history_calls == 2 and len(dry.new) == 12
+    assert dry.new[0] == "2026-10-20 第20天" and dry.new[-1] == "2026-10-09 第9天"
+    assert not tmp_path.joinpath("md").exists()
+
+
+def test_catch_up_stops_at_the_page_limit_and_says_older_posts_may_be_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(wechat_crawl, "CATCH_UP_PAGES", 2)
+    pages = [_days(21, 30), _days(11, 20), _days(6, 10), _days(1, 5)]
+    client = PagedClient(pages)
+    report = crawl(_library_up_to(3), SOURCE, ghid="gh_test", inbox=tmp_path, client=client,
+                   fetch=lambda url: PAGE, max_new=5)
+    assert client.history_calls == 3 and report.catch_up_pages == 2
+    assert [line.split(" ")[0] for line in report.written] == [f"2026-10-{day:02d}" for day in range(6, 11)]
+    assert report.failed == [
+        "最新一页一篇都没抓过，接着翻了 2 页，还没接上库里已有的文章，再早的可能漏了："
+        "用 --look-back <页数> 多翻几页补（每页约 0.14 元）"
+    ]
+
+
+def test_manual_look_back_pages_past_the_catch_up_limit_until_it_meets_the_library(tmp_path, monkeypatch):
+    """翻满上限还没接上时，报错里说的 --look-back 真能接着翻：翻到接上库里的，就不再报可能漏了。"""
+    monkeypatch.setattr(wechat_crawl, "CATCH_UP_PAGES", 2)
+    client = PagedClient([_days(21, 30), _days(11, 20), _days(6, 10), _days(1, 5)])
+    report = crawl(_library_up_to(3), SOURCE, ghid="gh_test", inbox=tmp_path, client=client,
+                   fetch=lambda url: PAGE, max_new=5, look_back=3)
+    assert client.history_calls == 4 and report.catch_up_pages == 3
+    assert [line.split(" ")[0] for line in report.written] == [f"2026-10-{day:02d}" for day in range(4, 9)]
+    assert report.failed == [] and report.later == 22
+
+
+def test_catch_up_reaching_the_end_of_the_list_is_not_a_failure(tmp_path):
+    """整个列表都比库里新、已经翻到头：没有更早的可漏。"""
+    client = PagedClient([_days(11, 20), _days(9, 10)])
+    conn = FakeConn([_known(sn=SN_OLD, title="很久以前的", when=datetime(2026, 9, 1, 1, 0, tzinfo=UTC))])
+    report = crawl(conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE, max_new=20)
+    assert client.history_calls == 2 and report.failed == [] and len(report.written) == 12
+
+
+def test_catch_up_never_pages_an_empty_library_or_a_stuck_cursor(tmp_path):
+    """新来源头一次抓（库是空的）不翻历史；游标不动就停，不为同一页再付一次钱。"""
+    client = PagedClient([_days(11, 20), _days(1, 10)])
+    report = crawl(FakeConn([]), SOURCE, ghid="gh_test", inbox=tmp_path / "empty", client=client,
+                   fetch=lambda url: PAGE, max_new=3)
+    assert client.history_calls == 1 and report.failed == [] and len(report.written) == 3
+
+    class Stuck(PagedClient):
+        def history(self, ghid, offset=None):
+            posts, meta = super().history(ghid, None)
+            return posts, {**meta, "offset": "same", "is_end": False}
+
+    stuck = Stuck([_days(11, 20)])
+    report = crawl(_library_up_to(8), SOURCE, ghid="gh_test", inbox=tmp_path / "stuck", client=stuck,
+                   fetch=lambda url: PAGE, max_new=3)
+    assert stuck.history_calls == 2 and len(report.written) == 3
+    assert len(report.failed) == 1 and "接着翻了 1 页，还没接上库里已有的文章" in report.failed[0]
+
+
+def test_catch_up_takes_nothing_when_older_pages_do_not_match_the_library(tmp_path):
+    """第一页都比库里新、看不出来；翻到比库里最新一篇还早的，还是一篇对不上：不是这个号，一篇都不取。"""
+    client = PagedClient([_days(21, 30), _days(11, 20)])
+    conn = FakeConn([_known(sn=SN_OLD, title="库里最新的一篇", when=datetime(2026, 10, 20, 12, 0, tzinfo=UTC))])
+    report = crawl(conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=client,
+                   fetch=lambda url: pytest.fail("不是这个号，不该取原文页"))
+    assert client.history_calls == 2 and report.written == []
+    assert report.failed == [
+        "列表里 20 篇，有比库里最新一篇还早的，却一篇都对不上库里的：多半不是这个号（ghid gh_test），这次一篇都不取"
+    ]
+    assert not tmp_path.joinpath("md").exists()
+
+
+def test_catch_up_rejects_another_accounts_name_on_a_later_page(tmp_path):
+    source = Source(id="fangwei-mp", name="方伟公众号", author="方伟", kind="markdown", enabled=True,
+                    ghid="gh_test", wechat_nickname="方伟看十年")
+    client = PagedClient([_days(11, 20), _days(1, 10)], nicknames={0: "方伟看十年", 1: "别的号"})
+    with pytest.raises(DajialaError, match="极致了返回的公众号是「别的号」"):
+        crawl(_library_up_to(8), source, ghid="gh_test", inbox=tmp_path, client=client,
+              fetch=lambda url: pytest.fail("换了号，不该取原文页"))
+    assert not tmp_path.joinpath("md").exists()
+
+
+def _library_missing(last, missing):
+    return FakeConn([
+        _known(sn=f"{index:032x}", title=f"第{index}天", when=datetime(2026, 10, index, 1, 0, tzinfo=UTC))
+        for index in range(1, last + 1)
+        if index not in missing
+    ])
+
+
+def test_look_back_fills_a_hole_behind_the_newest_page(tmp_path):
+    """最新一页接得上库里的，中间却缺两天（停站时只补回了第一页）：多往前核几页把洞补上，先取最早的。"""
+    pages = [_days(12, 21), _days(2, 11), _days(1, 1)]
+    client = PagedClient(pages)
+    conn = _library_missing(20, {5, 6})
+    report = crawl(conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE)
+    assert client.history_calls == 1
+    assert [line.split(" ")[0] for line in report.written] == ["2026-10-21"]
+
+    client = PagedClient(pages)
+    report = crawl(
+        conn, SOURCE, ghid="gh_test", inbox=tmp_path / "again", client=client, fetch=lambda url: PAGE, look_back=1,
+    )
+    # 只多查要核的那一页，再后面的不查。
+    assert client.offsets == [None, "1"] and report.catch_up_pages == 1
+    assert [line.split(" ")[0] for line in report.written] == ["2026-10-05", "2026-10-06", "2026-10-21"]
+    assert report.failed == [] and report.later == 0
+    assert "这次多往前核了 1 页，补中间漏掉的" in report.render()
+
+
+def test_a_post_pushed_onto_the_next_page_between_calls_is_taken_once(tmp_path):
+    """翻页中间号主又发了一篇，上一页最后那篇在下一页开头又出现一次：只取一次，不占两个名额。"""
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        return PAGE
+
+    client = PagedClient([_days(12, 21), _days(2, 12)])
+    report = crawl(_library_up_to(5), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=fetch, max_new=20)
+    assert len(report.written) == 16 == len(fetched) == len(set(fetched))
+
+
+def test_look_back_skips_videos_and_deleted_posts_on_older_pages(tmp_path):
+    """往前核出来的页和回填一样：纯视频、已删除的不取，也不算失败。"""
+    older = _days(2, 11)
+    older[0]["item_show_type"] = 5
+    older[1]["is_deleted"] = "1"
+    client = PagedClient([_days(12, 21), older])
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        return PAGE
+
+    report = crawl(
+        _library_missing(21, {5, 10, 11}), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=fetch,
+        look_back=3,
+    )
+    # 列表到头了：要核 3 页也只查得到这一页。
+    assert client.history_calls == 2 and report.catch_up_pages == 1
+    assert [line.split(" ")[0] for line in report.written] == ["2026-10-05"] and len(fetched) == 1
+    assert report.failed == [] and report.gone == []
+
+
+def test_look_back_leaves_what_it_cannot_take_for_later_oldest_first(tmp_path):
+    conn = _library_missing(21, {3, 4, 5, 6})
+    client = PagedClient([_days(12, 21), _days(2, 11)])
+    report = crawl(
+        conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE, max_new=3, look_back=1,
+    )
+    assert [line.split(" ")[0] for line in report.written] == ["2026-10-03", "2026-10-04", "2026-10-05"]
+    assert report.later == 1
+
+
+def test_look_back_page_error_does_not_stop_the_daily_crawl(tmp_path):
+    """多核的几页是顺带的：那一页查不到，最新一页照常取，不算这次抓取失败，改天再核。"""
+
+    class Broken(PagedClient):
+        def history(self, ghid, offset=None):
+            if offset:
+                raise DajialaError("极致了 post_history 连不上：timed out")
+            return super().history(ghid, offset)
+
+    client = Broken([_days(12, 21), _days(2, 11)])
+    report = crawl(
+        _library_missing(20, {5}), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE,
+        look_back=2,
+    )
+    assert [line.split(" ")[0] for line in report.written] == ["2026-10-21"]
+    assert report.failed == [] and report.catch_up_pages == 0
+    assert report.look_back_error == "极致了 post_history 连不上：timed out"
+    assert "多往前核的第 1 页没查到（极致了 post_history 连不上：timed out），改天再核" in report.render()
+
+
+def test_catch_up_page_error_still_stops_the_crawl(tmp_path):
+    """停站后接着翻是必须的：中间一页查不到，这次一篇都不取，下次从头再来。"""
+
+    class Broken(PagedClient):
+        def history(self, ghid, offset=None):
+            if offset:
+                raise DajialaError("极致了 post_history 连不上：timed out")
+            return super().history(ghid, offset)
+
+    client = Broken([_days(12, 21), _days(2, 11)])
+    with pytest.raises(DajialaError, match="连不上"):
+        crawl(_library_up_to(5), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=_boom_fetch, look_back=2)
+    assert not (tmp_path / "md").exists()
+
+
+def test_look_back_never_pages_an_empty_library_or_a_refused_list(tmp_path):
+    client = PagedClient([_days(12, 21), _days(2, 11)])
+    report = crawl(FakeConn([]), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE,
+                   look_back=2, dry_run=True)
+    assert client.history_calls == 1 and report.look_back == 0
+
+
+def test_monthly_look_back_runs_once_a_month_and_retries_a_few_times_when_unfinished(tmp_path):
+    """定时脚本每次都带 --monthly-look-back：这个月核完就不再核；没核完的隔天再核，一个月最多 LOOK_BACK_RUNS 次。"""
+    first = date(2026, 12, 23)
+    assert wechat_crawl._look_back_due(tmp_path, first)
+    wechat_crawl._note_look_back(tmp_path, first, pages=4, done=True)
+    assert not wechat_crawl._look_back_due(tmp_path, first)
+    assert not wechat_crawl._look_back_due(tmp_path, date(2026, 12, 31))
+    assert wechat_crawl._look_back_due(tmp_path, date(2027, 1, 1))
+
+    other = tmp_path / "unfinished"
+    day = date(2027, 1, 1)
+    for run in range(1, wechat_crawl.LOOK_BACK_RUNS + 1):
+        assert wechat_crawl._look_back_due(other, day)
+        wechat_crawl._note_look_back(other, day, pages=1, done=False)
+        # 同一天晚上那次抓取不再核：一天最多多扣一次。
+        assert not wechat_crawl._look_back_due(other, day)
+        record = json.loads((other / "raw" / "look-back.json").read_text(encoding="utf-8"))
+        assert record == {"month": "2027-01", "day": day.isoformat(), "runs": run, "pages": 1, "done": False}
+        day = date(2027, 1, day.day + 1)
+    assert not wechat_crawl._look_back_due(other, day)
+    assert wechat_crawl._look_back_due(other, date(2027, 2, 1))
+
+    (other / "raw" / "look-back.json").write_text("坏了", encoding="utf-8")
+    assert wechat_crawl._look_back_due(other, day)
+
+
+def _run_main(tmp_path, monkeypatch, argv, report):
+    seen = {}
+
+    def fake_crawl(conn, source, **kwargs):
+        seen.update(kwargs)
+        return report
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SOURCES_FILE", str(Path(__file__).resolve().parents[2] / "config/sources.yaml"))
+    monkeypatch.setenv("DAJIALA_KEY", "test-key")
+    monkeypatch.setattr(wechat_crawl, "crawl", fake_crawl)
+    monkeypatch.setattr("researchlib.db.prepare", lambda settings: Mock(spec=["close"]))
+    return wechat_crawl.main(argv), seen
+
+
+def test_main_passes_the_monthly_look_back_once_and_records_it(tmp_path, monkeypatch, capsys):
+    argv = ["--source", "latepost", "--no-import", "--monthly-look-back", "4"]
+    done = wechat_crawl.CrawlReport(source_id="latepost", source_name="晚点LatePost", look_back=4, catch_up_pages=4)
+    code, seen = _run_main(tmp_path, monkeypatch, argv, done)
+    assert code == 0 and seen["look_back"] == 4
+    record = json.loads((tmp_path / "inbox" / "latepost" / "raw" / "look-back.json").read_text(encoding="utf-8"))
+    assert record["done"] is True and record["pages"] == 4 and record["runs"] == 1
+    plain = wechat_crawl.CrawlReport(source_id="latepost", source_name="晚点LatePost")
+    code, seen = _run_main(tmp_path, monkeypatch, argv, plain)
+    assert code == 0 and seen["look_back"] == 0
+    # 手动 --look-back 不看也不改这个月的记录。
+    code, seen = _run_main(tmp_path, monkeypatch, ["--source", "latepost", "--no-import", "--look-back", "2"], done)
+    assert seen["look_back"] == 2
+    again = json.loads((tmp_path / "inbox" / "latepost" / "raw" / "look-back.json").read_text(encoding="utf-8"))
+    assert again == record
+
+
+def test_main_does_not_count_the_month_done_when_posts_are_left_or_a_page_failed(tmp_path, monkeypatch, capsys):
+    argv = ["--source", "latepost", "--no-import", "--monthly-look-back", "4"]
+    path = tmp_path / "inbox" / "latepost" / "raw" / "look-back.json"
+    left = wechat_crawl.CrawlReport(
+        source_id="latepost", source_name="晚点LatePost", look_back=4, catch_up_pages=4, later=2,
+    )
+    _run_main(tmp_path, monkeypatch, argv, left)
+    assert json.loads(path.read_text(encoding="utf-8"))["done"] is False
+    path.unlink()
+    broken = wechat_crawl.CrawlReport(
+        source_id="latepost", source_name="晚点LatePost", look_back=4, catch_up_pages=1, look_back_error="连不上",
+    )
+    _run_main(tmp_path, monkeypatch, argv, broken)
+    assert json.loads(path.read_text(encoding="utf-8"))["done"] is False
+    path.unlink()
+    # 这次根本没核（库是空的、列表不是这个号）：不记，不占这个月的次数。
+    _run_main(tmp_path, monkeypatch, argv, wechat_crawl.CrawlReport(source_id="latepost", source_name="晚点LatePost"))
+    assert not path.exists()
+    # 试跑不记。
+    _run_main(tmp_path, monkeypatch, [*argv, "--dry-run"], left)
+    assert not path.exists()
+
+
+def test_look_back_is_refused_with_backfill(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SOURCES_FILE", str(Path(__file__).resolve().parents[2] / "config/sources.yaml"))
+    assert wechat_crawl.main(["--source", "latepost", "--backfill", "--look-back", "2"]) == 2
+    assert wechat_crawl.main(["--source", "latepost", "--list-only", "--monthly-look-back", "2"]) == 2
+    assert wechat_crawl.main(["--source", "latepost", "--look-back", "-1"]) == 2
+    assert "只用于日常抓取" in capsys.readouterr().err
 
 
 def test_crawl_reports_a_failure_when_both_ways_fail(tmp_path):
@@ -306,7 +672,8 @@ def test_crawl_stops_at_max_new_and_dry_run_fetches_nothing(tmp_path):
     report = crawl(FakeConn([]), SOURCE, ghid="gh_test", inbox=tmp_path, client=FakeClient(posts),
                    fetch=lambda url: PAGE, max_new=2)
     assert len(report.written) == 2 and report.later == 1
-    assert [line.split(" ")[0] for line in report.written] == ["2026-10-03", "2026-10-02"]
+    # 取不完时先取最早的：最新的下次还在第一页上，早的会被挤出去。
+    assert [line.split(" ")[0] for line in report.written] == ["2026-10-01", "2026-10-02"]
 
     dry = crawl(FakeConn([]), SOURCE, ghid="gh_test", inbox=tmp_path / "dry", client=FakeClient(posts),
                 fetch=lambda url: pytest.fail("dry run 不取正文"), dry_run=True)

@@ -191,6 +191,8 @@ def render_page(request: Request, name: str, context: dict, status_code: int = 2
         "sources": [],
         "active_source": "",
         "experiment_admin_url": getattr(request.state, "experiment_admin_url", None),
+        # 设了站长邮箱（site_gate）：页面上不再说「公开」「其他访客」。
+        "site_gated": bool(settings.site_owner_email),
     }
     payload.update(context)
     return templates().TemplateResponse(request, name, redact_output(payload), status_code=status_code)
