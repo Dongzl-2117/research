@@ -202,11 +202,20 @@ ingress:
 
 - 凭证文件在才装，默认 `~/.cloudflared/investment.token`，别的位置设 `TUNNEL_TOKEN_FILE` 重跑一次（记进 `data/launchd.env`）。隧道另有人管（比如 `sudo cloudflared service install` 装成了系统服务）时设 `INSTALL_TUNNEL=0` 重跑，装好的会卸掉。
 - 已经有一个 `cloudflared … tunnel … run` 在跑（手动起的那个）就不另起，每分钟看一眼，它退出了再接手。所以第一次装上时网站不断，手动那个哪天没了，launchd 那份接上。
-- 退出了隔 30 秒再起。代理把 DNS 弄挂时（见 AGENTS.md「停站」那条）它连不上，会一直重试，网络回来自己连上，不用再上 Mac mini 起隧道。
+- 退出了隔 30 秒再起。代理把 DNS 弄挂时（见下面「停站」）它连不上，会一直重试，网络回来自己连上，不用再上 Mac mini 起隧道。
 - 改了 `deploy/launchd/` 的提交上线时 `deploy.sh` 照常重装定时任务；隧道的设置没变、又在跑，重装时不碰它。
 - 日志在 `~/Library/Logs/research/tunnel.err.log`，`launchctl print gui/$(id -u)/com.zldong.research.tunnel` 看在不在跑。
 
 它是登录用户的 LaunchAgent，和 Colima、其他定时任务一样，Mac mini 重启以后要有人登录（或开了自动登录）才会起来。
+
+### 停站：代理把整机 DNS 弄挂（11-22、11-27）
+
+两次停站时 Mac mini 都开着机。第一次从 11-22 23:00 前到 11-25 23:10；第二次从 11-27 01:09 到 01:30 之间开始，到 12-08 才恢复，停了约 11 天，怎么恢复的没记下。
+
+- **原因**：域名解析全部失败，日志里连 github.com 和 DeepSeek 都是 Could not resolve host。代理开着 fake-ip、接管了整台机器的 DNS，代理一出问题，隧道、抓取、夜间补齐、自动上线、模型调用一起断（第一次 DeepSeek 连续失败 3,609 次）。
+- **从云端看**：`/health` 回 530（Cloudflare 1033），飞书助理也不回话。这时 `/api/v1/status` 读不到，`research-status` 只在有人去跑时才报，没有任何推送。
+- **怎么办**：告诉 Zhilin 去看 Mac mini 上的代理，别连发飞书。网络恢复后隧道自己连回来，定时抓取接着跑；公众号停了几天的会自己往前翻页，中间漏的用 `--look-back` 补，见 [ingest.md](ingest.md)「公众号定时抓取」。
+- **没做的**：代理不接管整机 DNS；Cloudflare 面板上开 Tunnel Health Alert。两样都要在 Mac mini 和 Cloudflare 面板上动手。
 
 ## 磁盘
 

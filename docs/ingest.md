@@ -140,6 +140,8 @@ docker compose exec app research-crawl-wechat --source gudujinhuati             
 
 公众号「晚点LatePost」（来源 id `latepost`，作者名同样是晚点LatePost）11-18 起启用，`ghid` 是 `gh_44e9b2141610`（微信号 postlate）。每天 08:30、20:30 的定时任务只抓最新一页，一次最多 10 篇新文章，抓完再给这一来源补最多 10 篇摘要。历史文章不随部署、不随这个定时任务翻页。
 
+历史已经回填过：11-20 时库里有 2,866 篇，12-22 线上这个来源共 2,908 篇。摘要、判断、识图由夜间按每晚上限接着补（Zhilin 11-20 选的）。下面的步骤留给以后再接公众号历史时照用。
+
 历史列表用同一条命令显式翻页。极致了 `post_history` 首页不传 `offset`，下一页把上一页返回的 `offset` 原样送回去，`is_end` 为 1 就停。方伟以前仓库外的脚本就是这样翻到 81 页、821 篇。每成功一页就写进 `data/inbox/latepost/raw/post-history-state.json`，中断再跑从下一页接着查，已经记下的页不再扣费。列表正文写在同目录的 `post-history.jsonl`。纯视频、纯音乐、已删除或违规、还在审核的记下但不再取正文；纯图片和纯文字留下。
 
 查一页列表约 0.14 元，`--list-only` 和 `--dry-run` 也扣。按方伟那次大约每页 10 篇估，2000 到 3000 篇大约 28 到 42 元；如果一页只有几篇，会更贵。命令每页都打出这一页和累计的接口金额，以及按 0.14 元/次的估算。建议先翻 3 页看一页有几篇，再放完。
@@ -180,7 +182,7 @@ docker compose exec app research-place-wechat-images --source fangwei-mp --limit
 - 哪张图是原文页上的哪张：图床地址里图片的 id 对得上就按 id，对不上或者是归档里带的本地文件，两边张数一样就按先后。张数不一样、先后不一样、字有一成以上对不上、有图和字在同一行，都不挪，原因记在 `raw_meta.images_checked`（这一版规则下不再取；规则改了加 `wechat_layout.LAYOUT_VERSION`，会再看一遍），阅读页照旧按识图挪。
 - 挪好的和新抓的一样记 `raw_meta.images = "page"`。作者写的字没变，导入认作「只是图挪了位置」：不记旧版，观点、摘要的哈希跟过来，不重抽；检索块和提及按新正文重算（块里的字和原来一样）。归档文件不改：整目录重新导入时，库里按原文页摆好的留着，归档里同样的字、同样的图只是位置不同就不覆盖；作者改了字照常替换，替换后又等着重新摆。
 - 原文已删除、因违规不能看的记下不再取。微信要验证就这次先停；连着 3 篇取不到原文页（连不上、页面认不出）也先停，这几篇不记，下次再看。只有写库出错时退出码非 0。
-- 还剩多少：`--dry-run --limit 0` 打出「等着按原文页摆图的」篇数。
+- 还剩多少：`--dry-run --limit 0` 打出「等着按原文页摆图的」篇数。到 0 以后看挪不了的有多少，再决定删不删阅读页按识图挪图那一套（`render._relocate_images`）。
 
 ## 新抓进来的当场处理
 
@@ -221,6 +223,17 @@ docker compose exec app research-fetch-images --limit 300
 ```
 
 定时增量导入每次导完顺手下载新文章的图（200 张以内），夜间任务每晚再补一批（300 张以内），见 [backup.md](backup.md)。图片里的字怎么进检索见 [ocr.md](ocr.md)。
+
+## 重复出现的图（模板图）
+
+同一来源里反复出现的二维码、优惠券、星标指引算模板图，页面上不显示（`researchlib/boilerplate.py`）。按时间判，不按次数判：从它第一次到最后一次出现，这一来源那段时间的文章两成以上带着它才算（`IMAGE_COVERAGE`；线上的模板图在 0.30 到 1.00 之间）。作者隔几个月、几年重用一次的示意图留着（Stratechery 的 Smiling Curve、Aggregation Theory，最高 0.04）。以前 5 篇以上出现就删，Thompson 反复用的示意图在原文、对照、只看中文页都不显示（#325 改）。替代文字是一整句说明的图，说明里提到 QR code 也不算二维码。
+
+已知的弱点（审核 C7）：一张模板图隔很久再贴一次，时间拉长、比例掉下去，就翻成示意图，推销尾巴回到页面上。改成按出现最密的一段判，又可能把几周里连用几次的示意图判成模板图删掉。`research-boilerplate-images` 只读，列出两种判法结论不一样的图，11-16 在 Mac mini 上跑过，各来源都是 0 张，所以判法没改。两种出错的后果不一样重：多一段推销尾巴，读者跳过就行；作者的示意图删掉，读者看不出少了东西。以后有人报模板图回来了或示意图不见了，再跑一次看：
+
+```bash
+docker compose exec -T app research-boilerplate-images
+docker compose exec -T app research-boilerplate-images --source stratechery
+```
 
 ## 知识星球
 
@@ -386,7 +399,9 @@ docker compose exec app research-ingest-markdown \
 
 `research-xueqiu-markdown` 把每篇写成 `/data/inbox/heiheiwuchang/{雪球帖子 id}.md`。frontmatter 里有 `id`（雪球帖子 id）、`title`、`url`、`date` 和 `published`（同一个 `published_at`，例如 `2026-04-02 19:15`）、`author: 黑黑无常`。导入器用 frontmatter 的 `id` 当外部 id，所以幂等键是 `(heiheiwuchang, 雪球帖子 id)`。再跑这两条命令不会复制；正文、标题或时间变了才更新。输出目录要和抓取目录分开，避免盖掉原始 md。不要把 `research-ingest-markdown` 直接指到抓取目录：那里的 md 没有 frontmatter，外部 id 会变成文件名（`355280496.md` 而不是 `355280496`），对不上以后的再导入。
 
-这条导入不另外跑摘要和观点。写入时会记公司提及和段落块。新写入或改了正文的篇，若挂了图片会排进识图（一次最多 40 篇），若是英文会排进译制（一次最多 20 篇）。这批帖没有图片，识图没有可做的。摘要和观点仍不在导入时跑：打开首页时，当前这一屏缺摘要的卡片会排队；夜间任务的摘要和观点覆盖所有已启用来源，不另开、不提高。夜间识图（`NIGHTLY_OCR`）仍是没排上的图的兜底。
+短帖没有标题，导入时拿正文第一段当标题，库里 39 篇有 24 篇长过 40 字。页面和接口显示时收成第一句（#180），检索和问库喂给模型的还是整段。
+
+这条导入不另外跑摘要和观点。写入时会记公司提及和段落块。新写入或改了正文的篇，若挂了图片会排进识图（一次最多 40 篇），若是英文会排进译制（一次最多 20 篇）。这批帖没有图片，识图没有可做的。摘要和观点仍不在导入时跑：由夜间任务补，覆盖所有已启用来源，不另开、不提高（打开网页不排队，见 [llm.md](llm.md)「网页不触发花钱的任务」）。夜间识图（`NIGHTLY_OCR`）仍是没排上的图的兜底。
 
 ## 飞书和通用 Markdown
 
@@ -399,6 +414,8 @@ docker compose exec app research-doc-tree --source linwenfeng-feishu
 ```
 
 页面是 `/sources/linwenfeng-feishu/tree`。飞书不进首页按天（`timeline: false`）。文章里的相对 `.md` 链接渲染时改成 `/articles/<id>`；库里没有的去掉链接，标「未收录」。`__token` 对得上时，文件名改了也能连上。
+
+内嵌的电子表格导出来只有占位文字，要从飞书重新导出才能补。
 
 feishu2md 把飞书的高亮块导成 GitHub 提示框：引用块第一行是 `> [!NOTE]`（还有 TIP、IMPORTANT、WARNING、CAUTION）。标记不算正文：转纯文本、切段落块时去掉，文章页显示成普通引用块。迁移 `022_alert_markers.sql` 清掉已入库正文纯文本里的标记；已有的段落块不重切，块里留着标记不影响检索。
 
