@@ -79,7 +79,7 @@ sources:
     name: 林文丰飞书
     author: 林文丰
     kind: feishu
-    enabled: true
+    enabled: false
     timeline: false
     description: 飞书文档归档入库，保持启用。
 
