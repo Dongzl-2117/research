@@ -5,8 +5,12 @@ DeepSeek 写了六篇逐句对原文，三篇各错一处：2021 年 2 月写的
 「ChatGPT 对 Meta 的威胁比对谷歌大」写成「ChatGPT 的威胁比谷歌大」。从头改的那一步（ask_style.EDIT）要管的事太多，
 没有看出来，所以另问一次，只管对不对。
 
-给它的是整篇，每句前面写着编号，规则挑出来的毛病写在那一句后面；它只交回要改的几句。交回来的一句一句放回去，
+给它的是整篇，每句前面写着编号，规则挑出来的写在那一句后面；它只交回要改的几句。交回来的一句一句放回去，
 丢了原话、添了对不上的数的不用。改了哪几句、为什么，记在 stats.verify。
+
+规则只比字面，也会冤枉人：12-23 写泡泡玛特那篇，「每收 100 元剩 32 元毛利」和资料里的「毛利率 32.4%」是一回事，规则说
+找不到，模型照着改，一句好懂的话成了一串指标。所以数字、作者、日期这几样（issue["doubt"]），让模型对着资料看，真对不上
+才改；它说对得上的（settled），后面按规则改的那一步和列给读者看的都不再提。式子算错、写法不合要求的，规则说了算。
 """
 
 from __future__ import annotations
@@ -18,15 +22,16 @@ from researchlib import ask_quotes
 from researchlib.ask_quotes import FIXED_HEADING, HEADING, NEXT_HEADING, VERDICT
 
 # 交回来的句子可能把编号、写在后面的毛病一起抄了。毛病里自己也有括号，一直去到句末。
-_LABEL = re.compile(r"^\s*<\d{1,3}>\s*|（程序查到：.*$")
+_LABEL = re.compile(r"^\s*<\d{1,3}>\s*|（程序(?:查到|要求)：.*$")
 
 
 def numbered(answer: str, issues: list[dict]) -> tuple[str, list[dict]]:
     """整篇每句前面写上编号。返回 (编了号的整篇, 各句在哪里)，后一样和 ask_quotes.review 的毛病同一个样子。
 
     小标题只有规则挑出毛病的才编号；读者自己的那几行、「改过的说法」「接着问」不编号，也就不改。
+    规则拿不准的写「程序查到」，由模型对着资料判断；说了算的写「程序要求」，照着改。
     """
-    flagged = {(issue["line"], issue["start"]): issue["problems"] for issue in issues}
+    flagged = {(issue["line"], issue["start"]): issue for issue in issues}
     units: list[dict] = []
     out: list[str] = []
     section = ""
@@ -41,28 +46,67 @@ def numbered(answer: str, issues: list[dict]) -> tuple[str, list[dict]]:
         spans = [(0, len(line))] if heading or ask_quotes.is_row(line) else ask_quotes.sentences(line)
         pieces = []
         for start, end in spans:
-            problems = flagged.get((at, start), [])
-            units.append({"line": at, "start": start, "end": end, "sentence": line[start:end], "problems": problems})
-            told = f"（程序查到：{'；'.join(problems)}）" if problems else ""
+            issue = flagged.get((at, start), {})
+            doubt = issue.get("doubt", [])
+            units.append({"line": at, "start": start, "end": end, "sentence": line[start:end], "doubt": doubt})
+            certain = [problem for problem in issue.get("problems", []) if problem not in doubt]
+            told = "".join(
+                f"（程序{verb}：{'；'.join(problems)}）"
+                for verb, problems in (("查到", doubt), ("要求", certain)) if problems
+            )
             pieces.append(f"<{len(units)}> {line[start:end].strip()}{told}")
         out.append(" ".join(pieces))
     return "\n".join(out), units
 
 
-def parse(text: str, count: int) -> dict[int, tuple[str, str]] | None:
-    """模型交回来的 {编号: (改好的整句, 哪里不对)}。不是 JSON 是 None，没有要改的是空的。"""
+def parse(text: str, count: int) -> tuple[dict[int, tuple[str, str]], dict[int, str]] | None:
+    """模型交回来的：({编号: (改好的整句, 哪里不对)}, {编号: 规则挑错了、其实对得上，资料原来怎么写的})。
+
+    不是 JSON 是 None，没有要改的两样都是空的。
+    """
     data = ask_quotes.reply_object(text)
     if data is None:
         return None
-    found: dict[int, tuple[str, str]] = {}
+    fixes: dict[int, tuple[str, str]] = {}
+    fine: dict[int, str] = {}
     for key, value in data.items():
         if not str(key).isdigit() or not 1 <= int(key) <= count:
             continue
-        fixed, why = (value.get("改"), value.get("错")) if isinstance(value, dict) else (value, "")
+        told = value if isinstance(value, dict) else {"改": value}
+        fixed, match = told.get("改"), told.get("对得上")
+        if isinstance(match, str) and match.strip():
+            fine[int(key)] = match.strip()
         if isinstance(fixed, str):
             clean = _LABEL.sub("", ask_quotes.normalize(fixed)).strip().replace("\n", " ")
-            found[int(key)] = (clean, str(why or "").strip())
-    return found
+            fixes[int(key)] = (clean, str(told.get("错") or "").strip())
+    return fixes, fine
+
+
+def settled(units: list[dict], fixes: dict[int, tuple[str, str]], fine: dict[int, str]) -> tuple[set[str], list[dict]]:
+    """规则挑了出来、模型对着资料说对得上的几句。返回 (这几句去掉标记的字, 记下来的 [{"sentence", "doubt", "why"}])。"""
+    texts: set[str] = set()
+    log: list[dict] = []
+    for index, why in sorted(fine.items()):
+        unit = units[index - 1]
+        if not unit["doubt"]:
+            continue
+        # 同一句还改了别的地方的，改好的那一句也算。
+        texts |= {ask_quotes.plain(text).strip() for text in (unit["sentence"], fixes.get(index, ("", ""))[0]) if text}
+        sentence = ask_quotes.numbered(unit["sentence"]).strip()
+        log.append({"sentence": sentence[:300], "doubt": unit["doubt"], "why": why[:200]})
+    return texts, log
+
+
+def unsettled(issues: list[dict], texts: set[str]) -> list[dict]:
+    """去掉模型说对得上的（settled 的第一样），剩下要管的几句。"""
+    left: list[dict] = []
+    for issue in issues:
+        if issue["doubt"] and ask_quotes.plain(issue["sentence"]).strip() in texts:
+            kept = {key: [p for p in issue[key] if p not in issue["doubt"]] for key in ("problems", "wrong")}
+            issue = {**issue, **kept, "doubt": []}
+        if issue["problems"]:
+            left.append(issue)
+    return left
 
 
 def _keeps(old: str, new: str) -> bool:

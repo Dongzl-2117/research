@@ -20,8 +20,9 @@ import difflib
 import re
 import unicodedata
 from collections.abc import Iterable
-from decimal import Decimal, InvalidOperation
 
+from researchlib import ask_numbers
+from researchlib.ask_numbers import sum_problem
 from researchlib.citecheck import passage_numbers, unmatched_numbers
 from researchlib.llm import first_json_object
 
@@ -298,152 +299,6 @@ def is_rule(line: str) -> bool:
     return bool(re.fullmatch(r"[\s|:\-—]*", line))
 
 
-# —— 式子 ——
-
-_SCALE = {"": 1, "百": 100, "千": 1000, "万": 10**4, "亿": 10**8, "万亿": 10**12, "%": Decimal("0.01")}
-_SUM_TOKEN = re.compile(
-    r"\s*(?:(?P<num>\d+(?:[,，]\d{3})*(?:\.\d+)?)\s*(?P<scale>万亿|亿|万|千|百|%|％)?(?P<unit>[^\d\s+\-−–*×·/÷^()（）=≈]*)"
-    r"|(?P<op>\*\*|[+\-−–*×·/÷^()（）]))"
-)
-_OPS = {"−": "-", "–": "-", "×": "*", "·": "*", "÷": "/", "**": "^", "（": "(", "）": ")"}
-
-
-def _tokens(text: str) -> list | None:
-    found: list = []
-    position = 0
-    text = text.strip()
-    while position < len(text):
-        match = _SUM_TOKEN.match(text, position)
-        if not match or match.end() == position:
-            return None
-        position = match.end()
-        if match["num"]:
-            value = Decimal(re.sub(r"[,，]", "", match["num"]))
-            found.append(value * _SCALE[(match["scale"] or "").replace("％", "%")])
-        else:
-            found.append(_OPS.get(match["op"], match["op"]))
-    return found
-
-
-def compute(text: str) -> Decimal | None:
-    """算一个只有数、加减乘除、乘方和括号的式子。写法认不出、除以零、乘方太大都是 None。"""
-    tokens = _tokens(text)
-    if not tokens or len(tokens) > 60:
-        return None
-    position = 0
-
-    def peek():
-        return tokens[position] if position < len(tokens) else None
-
-    def take():
-        nonlocal position
-        position += 1
-        return tokens[position - 1]
-
-    def atom() -> Decimal:
-        token = take() if peek() is not None else None
-        if token == "(":
-            value = total()
-            if (take() if peek() is not None else None) != ")":
-                raise ValueError
-            return value
-        if token == "-":
-            return -atom()
-        if not isinstance(token, Decimal):
-            raise ValueError
-        return token
-
-    def power() -> Decimal:
-        base = atom()
-        if peek() == "^":
-            take()
-            exponent = power()
-            if abs(exponent) > 60 or abs(base) > 10**13:
-                raise ValueError
-            return Decimal(str(float(base) ** float(exponent)))
-        return base
-
-    def product() -> Decimal:
-        value = power()
-        while peek() in ("*", "/"):
-            value = value * power() if take() == "*" else value / power()
-        return value
-
-    def total() -> Decimal:
-        value = product()
-        while peek() in ("+", "-"):
-            value = value + product() if take() == "+" else value - product()
-        return value
-
-    try:
-        value = total()
-    except (ValueError, InvalidOperation, ArithmeticError, OverflowError):
-        return None
-    return value if position == len(tokens) else None
-
-
-_ABOUT = re.compile(r"≈|约等于|约=|=约|大约|约|近|左右|多(?=[万亿]|$)")
-
-
-def _rounding(text: str) -> Decimal:
-    """右边写的那个数，最后一个不是零的数位代表多大：6700 万是 100 万，0.5 是 0.1。"""
-    match = re.search(r"(\d+(?:[,，]\d{3})*)(?:\.(\d+))?\s*(万亿|亿|万|千|百|%|％)?", text)
-    if not match:
-        return Decimal(0)
-    scale = Decimal(_SCALE[(match[3] or "").replace("％", "%")])
-    if match[2]:
-        return scale / (10 ** len(match[2]))
-    digits = re.sub(r"[,，]", "", match[1])
-    return scale * 10 ** (len(digits) - len(digits.rstrip("0"))) if digits.strip("0") else scale
-
-
-def sum_parts(text: str) -> tuple[Decimal | None, Decimal | None, Decimal]:
-    """「65/0.1=650」拆开：(左边算出来的, 右边写的, 两边最多能差多少)。
-
-    写成整数、整百万的，差在半个数位以内算对；写着「约」「多」的放宽到百分之三。
-    """
-    about = bool(_ABOUT.search(text or ""))
-    left, sign, right = re.sub(r"≈|约等于", "=", text or "").partition("=")
-    left, right = _ABOUT.sub("", left), _ABOUT.sub("", right)
-    value, written = compute(left), compute(right) if sign else None
-    if written is None:
-        return value, None, Decimal(0)
-    unit = _rounding(right) * Decimal("0.55")
-    if "百分点" in right and re.search(r"[%％]", left):
-        # 「20%-12%=8个百分点」：左边是 0.08，右边的 8 也按百分之几算。
-        written, unit = written / 100, unit / 100
-    share = abs(written) * Decimal("0.03")
-    allowed = max(unit, share) if about else max(min(unit, share), abs(written) * Decimal("0.005"))
-    return value, written, allowed
-
-
-def _sums(text: str) -> list[str]:
-    """一个标记里写了几个式子的拆开：「100-12=88；12-9=3」。数里的千分位逗号不拆。"""
-    found: list[str] = []
-    for part in re.split(r"[；;]", text or ""):
-        several = len(re.findall(r"[=≈]", part)) > 1
-        found += re.split(r"[，、,]", part) if several else [part]
-    return [part.strip() for part in found if part.strip()] or [text]
-
-
-def sum_problem(text: str) -> str:
-    """式子有什么不对，没有就是空字符串。"""
-    for part in _sums(text):
-        left, right, allowed = sum_parts(part)
-        if left is None or right is None:
-            return f"式子「{part}」看不懂，写成 [算：式子=结果]，只用数、加减乘除、括号和 ^"
-        if abs(left - right) > allowed:
-            return f"式子「{part}」算错了，左边等于 {_readable(left)}"
-    return ""
-
-
-def _readable(value: Decimal) -> str:
-    for scale, name in ((10**8, " 亿"), (10**4, " 万")):
-        if abs(value) >= scale:
-            return f"{float(value / scale):.4g}{name}"
-    return f"{float(value):.4g}"
-
-
 # —— 逐句核对 ——
 
 _CONTRAST = re.compile(
@@ -485,6 +340,10 @@ def sentences(line: str) -> list[tuple[int, int]]:
     return [(a, b) for a, b in spans if line[a:b].strip()]
 
 
+# 公众号的排版会把一个数从中间断开：「1」一行，「60 块钱 3 瓶」又一行。连起来的样子也算写着。
+_BROKEN_NUMBER = re.compile(r"(?<=\d)\s+(?=\d)")
+
+
 class Evidence:
     """每条资料里有哪些数、哪些字对。两百多条要算 0.2 秒，一篇回答来回核几遍时算一次、接着用。"""
 
@@ -492,33 +351,48 @@ class Evidence:
         self.items = {int(item["n"]): item for item in passages}
         # 「负 21 亿」和「-21 亿」取出来的正负不一样，两种都认。
         self.numbers = {
-            n: {pair for value, unit in passage_numbers(item) for pair in ((value, unit), (-value, unit))}
+            n: {pair for value, unit in self._found(item) for pair in ((value, unit), (-value, unit))}
             for n, item in self.items.items()
         }
+        self._bare: dict[int, frozenset] = {}
         self._pairs: dict[int, set[str]] = {}
+
+    @staticmethod
+    def _found(item: dict) -> set[tuple]:
+        text = "\n".join(_texts(item))
+        joined = _BROKEN_NUMBER.sub("", text)
+        return passage_numbers(item) | (passage_numbers({"text": joined}) if joined != text else set())
 
     def pairs(self, number: int) -> set[str]:
         if number not in self._pairs:
             self._pairs[number] = _bigrams("".join(_texts(self.items[number])))
         return self._pairs[number]
 
+    def bare(self, number: int) -> frozenset:
+        if number not in self._bare:
+            self._bare[number] = ask_numbers.unmarked("\n".join(_texts(self.items[number])))
+        return self._bare[number]
+
     def sources(self, refs: list[int], rest: str) -> list[dict]:
         """一句的出处。自己没标的，算后面第一处标着的：连着几句出自同一条资料，只标在最后一句。"""
         return [self.items[n] for n in refs or cited(rest)[:1] if n in self.items]
 
-    def missing(self, text: str, refs: Iterable[int], known: set) -> list:
-        """这句里的数，标的出处（refs）和前面已经核过的数（known）里都没有的。"""
-        evidence = set(known)
-        for n in refs:
-            evidence |= self.numbers.get(n, set())
-        return [number for number in unmatched_numbers(text, evidence) if not _rounded(number, evidence)]
+    def has(self, number, text: str, refs: Iterable[int], *, hundred: bool = False) -> bool:
+        """这句（text）里的这个数，这几条资料里有没有。写法可以不一样，见 ask_numbers.same。"""
+        homes = [n for n in refs if n in self.numbers]
+        pairs = set().union(*(self.numbers[n] for n in homes))
+        return not unmatched_numbers(number.label, pairs) or ask_numbers.same(
+            number, text, pairs, frozenset().union(*(self.bare(n) for n in homes)), hundred=hundred
+        )
 
     def holder(self, number, text: str) -> int | None:
         """别的资料里写着这个数、谈的又是同一件事的那一条。"""
         wanted = _bigrams(text)
         best: tuple[int, int] | None = None
         for n, evidence in self.numbers.items():
-            if unmatched_numbers(number.label, evidence):
+            # 省了「元」的价钱也算写着。
+            priced = number.unit in ask_numbers.MONEY and number.value in self.bare(n)
+            if not priced and unmatched_numbers(number.label, evidence):
                 continue
             shared = len(wanted & self.pairs(n))
             if shared >= 4 and (best is None or shared > best[0]):
@@ -526,19 +400,13 @@ class Evidence:
         return best[1] if best else None
 
 
-def _rounded(number, evidence: set[tuple]) -> bool:
-    """去掉零头写的：资料里是 1749 亿，正文写 1750 亿。正好是四舍五入的结果、差在百分之一以内才认。"""
-    value = abs(number.value)
-    if not value:
-        return False
-    step = Decimal(10) ** value.normalize().as_tuple().exponent
-    slack = min(step / 2, value / 100)
-    return any(unit == number.unit and abs(abs(other) - value) <= slack for other, unit in evidence)
-
-
 def _insert_ref(sentence: str, label: str, number: int) -> str:
     """在写着这个数的半句后面补上编号：下一个标点之前，表格里是这一格收尾之前。已经标着的不重复。"""
     at = sentence.find(label)
+    if at < 0:
+        # 表格里的数，单位写在表头，格子里只有数字。
+        digits = re.search(r"\d[\d.]*", label)
+        at = sentence.find(digits[0]) if digits else -1
     if at < 0:
         # 数字写得和取出来的不一样：表格补在最后一格，句子补在第一个标点前。
         at = max(0, sentence.rstrip().rstrip("|").rfind("|") + 1)
@@ -589,8 +457,9 @@ def review(
     """逐句核对。返回 (补上漏标编号的回答, 有问题的句子)。given 是题目，里面的数和名字不用出处。
     evidence 是同一份资料先算好的，不给就现算。
 
-    每条问题：{"line", "start", "end", "sentence", "refs", "problems", "wrong"}，line 是第几行，start、end 是在这一行里
-    的位置；problems 里和原文对不上的几条另放在 wrong，改不掉时列给读者看，写法上的毛病不列。
+    每条问题：{"line", "start", "end", "sentence", "refs", "problems", "wrong", "doubt"}，line 是第几行，start、end 是在
+    这一行里的位置。problems 里和原文对不上的几条另放在 wrong，改不掉时列给读者看，写法上的毛病不列。wrong 里除了式子
+    算错的，又放在 doubt：规则只比字面，换了写法的可能认不出来，模型对着资料说对得上的就算对得上（ask_verify）。
     """
     names = sorted({name for name in authors if name}, key=len, reverse=True)
     evidence = evidence or Evidence(passages)
@@ -606,11 +475,12 @@ def review(
             # 三级小标题是作者名，不管；二级的要是名词。
             if len(heading[1]) <= 2 and _ASK_HEADING.search(section):
                 problem = "小标题换成名词，不写问句、不带冒号，保留开头的 ##"
-                issues.append(_issue(number, 0, len(line), line, [], [], [problem]))
+                issues.append(_issue(number, 0, len(line), line, [], style=[problem]))
             continue
         if section in (NEXT_HEADING, FIXED_HEADING):
             continue
         cell_row = is_row(line)
+        header = _header(lines, number) if cell_row else ""
         spans = [(0, len(line))] if cell_row else sentences(line)
         # 同一段里标过的出处和算式，这一段别的句子也能用。表格的常写在紧挨着它的那两段里，不一格一格标。
         near = [*marks(line), *(_beside_table(lines, number) if cell_row else [])]
@@ -621,7 +491,10 @@ def review(
         shift = 0
         for start, end in spans:
             sentence = line[start:end]
-            sentence, wrong = _check_sentence(sentence, paragraph, evidence, known, names, given, sums)
+            sentence, miscounted, wrong = _check_sentence(
+                sentence, paragraph, evidence, known, names, given, sums,
+                around=f"{header}\n{plain(line)}", header=header,
+            )
             refs = cited(sentence)
             # 表格第一列常写起止的月份，一行里的出处只管其中一格，不查。
             sources = [] if cell_row else evidence.sources(refs, line[end:])
@@ -634,10 +507,18 @@ def review(
             rebuilt.append(sentence)
             shift += len(sentence) - (end - start)
             cursor = end
-            if wrong or style:
-                issues.append(_issue(number, place, place + len(sentence), sentence, refs, wrong, style))
+            if miscounted or wrong or style:
+                issues.append(_issue(number, place, place + len(sentence), sentence, refs, miscounted, wrong, style))
         lines[number] = "".join(rebuilt) + line[cursor:]
     return "\n".join(lines), issues[:MAX_ISSUES]
+
+
+def _header(lines: list[str], at: int) -> str:
+    """表格这一行的表头。自己就是表头的、没有表头的是空的。"""
+    top = at
+    while top and is_row(lines[top - 1]):
+        top -= 1
+    return plain(lines[top]) if top < at and is_rule(lines[top + 1]) else ""
 
 
 def _beside_table(lines: list[str], at: int) -> list[re.Match]:
@@ -653,37 +534,42 @@ def _beside_table(lines: list[str], at: int) -> list[re.Match]:
 
 
 def _issue(
-    line: int, start: int, end: int, sentence: str, refs: list[int], wrong: list[str], style: list[str]
+    line: int, start: int, end: int, sentence: str, refs: list[int],
+    miscounted: Iterable[str] = (), doubt: Iterable[str] = (), style: Iterable[str] = (),
 ) -> dict:
     return {"line": line, "start": start, "end": end, "sentence": sentence, "refs": refs,
-            "problems": [*wrong, *style], "wrong": wrong}
+            "problems": [*miscounted, *doubt, *style], "wrong": [*miscounted, *doubt], "doubt": [*doubt]}
 
 
 def _check_sentence(
     sentence: str, paragraph: list[int], evidence: Evidence, known: set, names: list[str], given: str,
-    sums: Iterable[str] = (),
-) -> tuple[str, list[str]]:
+    sums: Iterable[str] = (), *, around: str = "", header: str = "",
+) -> tuple[str, list[str], list[str]]:
+    """核一句。返回 (补上漏标编号的这一句, 算错了的式子, 和出处对不上的数字、作者、日期)。
+    around 是这一句所在的一整段，header 是表格的表头。
+    """
     problems: list[str] = []
-    text = plain(sentence)
+    text = ask_numbers.with_units(plain(sentence), header) if header else plain(sentence)
     refs = cited(sentence)
-    allowed = set(known)
-    # 「每卖出 100 元」「把 100 美元拆开」：拿来算账的底数，不是哪条资料里的事实。
-    allowed |= {(value.value, value.unit) for value in unmatched_numbers(text, set())
-                if value.value == 100 and value.unit != "%" and (value.unit or "每" in text)}
+    hundred = ask_numbers.per_hundred(around or text)
     own = [match["sum"] for match in marks(sentence) if match["sum"]]
-    problems += [problem for formula in own if (problem := sum_problem(formula))]
-    for formula in [*own, *sums]:
-        # 式子里的数和结果，单位常和正文写得不一样（「650 美元」），按数值认。
-        allowed |= {(value.value, value.unit) for value in unmatched_numbers(text, set()) if _in_sum(value, formula)}
-    for missing in evidence.missing(text, refs, allowed):
-        if not evidence.missing(missing.label, paragraph, set()):
+    miscounted = [problem for formula in own if (problem := sum_problem(formula))]
+    for number in unmatched_numbers(text, known):
+        # 「每卖出 100 元」「把 100 美元拆开」：拿来算账的底数，不是哪条资料里的事实。
+        if number.value == 100 and number.unit != "%" and (number.unit or "每" in text):
             continue
-        holder = evidence.holder(missing, text)
+        if ask_numbers.same(number, text, known) or any(
+            ask_numbers.from_sum(number, text, formula) for formula in [*own, *sums]
+        ):
+            continue
+        if evidence.has(number, text, [*refs, *paragraph], hundred=hundred):
+            continue
+        holder = evidence.holder(number, f"{header} {text}")
         if holder is not None:
-            sentence = _insert_ref(sentence, missing.label, holder)
+            sentence = _insert_ref(sentence, number.label, holder)
             continue
-        problems.append(f"数字 {missing.label} 在标的出处里找不到")
-    if not problems:
+        problems.append(f"数字 {number.label} 在标的出处里找不到")
+    if not problems and not miscounted:
         # 核过的数记下来：后面再提到同一个数，不用每次都标出处。
         known |= {(value.value, value.unit) for value in unmatched_numbers(text, set())}
     if refs:
@@ -699,7 +585,7 @@ def _check_sentence(
             iso = f"{match[1]}-{int(match[2]):02d}-{int(match[3]):02d}"
             if iso not in dates and match.group() not in raw and iso not in raw:
                 problems.append(f"日期 {match.group()}和标的出处对不上")
-    return sentence, problems
+    return sentence, miscounted, problems
 
 
 def _too_early(text: str, homes: list[dict]) -> str:
@@ -715,11 +601,6 @@ def _too_early(text: str, homes: list[dict]) -> str:
         if f"{match['year']}-{month:02d}-01" > latest:
             return f"{match.group()}比标的出处（{latest}）还晚。资料里的「上季度」「去年」要按它写的日期换算"
     return ""
-
-
-def _in_sum(value, text: str) -> bool:
-    tokens = _tokens(re.sub(r"[=≈]", "+", text)) or []
-    return any(isinstance(token, Decimal) and (token == value.value or token * 100 == value.value) for token in tokens)
 
 
 # 「方伟说。」这么短的半句，除了引出原话没有别的内容。

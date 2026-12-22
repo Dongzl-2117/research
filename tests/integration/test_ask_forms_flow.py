@@ -121,7 +121,7 @@ def test_explain_reads_writes_and_corrects_in_one_go(conn, settings, model):
     assert saved["checks"] == [] and saved["stats"]["form"] == "explain"
     assert saved["stats"]["quotes"]["kept"] == 1
     assert saved["stats"]["repair"] == {"found": 1, "changed": 1, "left": []}
-    assert saved["stats"]["verify"] == {"sentences": 2, "found": 0, "changed": []}
+    assert saved["stats"]["verify"] == {"sentences": 2, "found": 0, "changed": [], "cleared": []}
     # 底稿只有试写的留。
     assert saved["stats"]["edit"]["used"] is True and "work" not in saved["stats"]
     assert saved["citations"][0]["cited"] is True
@@ -174,6 +174,17 @@ def test_the_finished_article_is_checked_sentence_by_sentence_against_its_passag
         assert (checked["sentences"], checked["found"]) == (3, 3)
         assert [item["why"] for item in checked["changed"]] == ["资料比的是大卖场和便利店", "资料是 3800 种"]
         assert made["checks"] == [] and made["stats"]["repair"]["found"] == 1
+        assert checked["cleared"] == []
+        # 规则挑出来的，它对着资料说对得上：不改，不再问一次，也不列给读者。没挑出来的说了不算。
+        model.verdict = '{"3": {"对得上": "[1] 写的是几十倍，差不多"}, "1": {"对得上": "[1] 写着"}}'
+        model.calls.clear()
+        fine = client.post("/api/v1/ask", json=asked).json()
+        assert model.steps()[-1] == "verify" and "一家店放 5200 种商品[1]。" in fine["answer"]
+        assert fine["stats"]["verify"]["cleared"] == [{
+            "sentence": "一家店放 5200 种商品[1]。", "doubt": ["数字 5200 在标的出处里找不到"],
+            "why": "[1] 写的是几十倍，差不多",
+        }]
+        assert fine["checks"] == [] and fine["stats"]["repair"] == {"found": 1, "changed": 0, "left": []}
         # 没交回来、格式不对的，照旧只按规则核对和改。
         model.fixes = '{"1": "一家店放 3800 种商品[1]。"}'
         for reply, why in ((LLMError("合成模型故障"), "模型没交回来"), ("都对得上", "交回来的格式不对")):
