@@ -50,6 +50,9 @@ def test_the_note_column_and_the_audit_label_stay_out_of_the_sentence():
     part = parse(body)[0]
     assert [line for _row, line in table_lines(part)] == ["存货：2026年6月30日 6,101；2025年12月31日 5,472"]
     assert "（未经审核）" in to_html([part])  # 网页的表头照原件
+    # 附注那一列一个编号也没有时，「附注」两个字并进了旁边的列名。
+    empty = parse("| | 截至2026年6月30日 附注 |\n| --- | --- |\n| 总负债 | 46,800 |")[0]
+    assert [line for _row, line in table_lines(empty)] == ["总负债：截至2026年6月30日 46,800"]
 
 
 def test_chunks_carry_page_section_and_unit():

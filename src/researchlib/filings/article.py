@@ -22,6 +22,7 @@ _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
 _HEADING = re.compile(r"(#{2,6}) (.+)")
 # 「附注 16」这一列是翻到后面哪一条附注，切进段落里是噪音；网页上照样有。
 _NOTE_COLUMN = re.compile(r"附注[一二三四五六七八九十]{0,3}(?:编号|号)?|注释")
+_NOTE_WORD = re.compile(r"(?:^|\s)附注(?=\s|$)")  # 附注那一列是空的，这两个字并进了旁边的列名：「2025年 附注」
 # 「（未经审核）」「（经审核）」每个数后面跟一遍太啰嗦，段落里不写；网页的表头照旧有。
 _AUDITED = re.compile(r"\s*[（(]?(?:未经|经)审[核计][)）]?")
 _PLAIN_NAME = re.compile(r"项\s*目|科\s*目|名称|类别")
@@ -116,6 +117,7 @@ def table_lines(part: Part) -> list[tuple[int, str]]:
         for index, value in enumerate(row[1:], 1):
             name = _AUDITED.sub("", names[index]).strip() if index < len(names) else ""
             if value and not _NOTE_COLUMN.fullmatch(name):
+                name = _NOTE_WORD.sub("", name).strip()
                 values.append(f"{name} {value}" if name else value)
         line = (f"{label}：" if label else "") + "；".join(values)
         if line:
