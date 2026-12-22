@@ -1085,9 +1085,9 @@ def _candidates_apart(conn, query: Query, scope: Scope, official: frozenset[str]
     """文章和财报分开召回，谁也不占谁的名额。一起找时，问「腾讯2026年第三季度收入和利润是多少」，财报段段写着这几个词，
     原来交给模型的 80 段文章里有 43 段连候选都进不去。"""
     written, *filed = _apart(scope, official)
-    rows = _candidates(conn, query, written, limit, enough=enough)
+    rows = _candidates(conn, query, written, limit=limit, enough=enough)
     for part in filed:
-        rows += _candidates(conn, query, part, limit // FILED_CANDIDATES, enough=enough // FILED_CANDIDATES)
+        rows += _candidates(conn, query, part, limit=limit // FILED_CANDIDATES, enough=enough // FILED_CANDIDATES)
     return rows
 
 
