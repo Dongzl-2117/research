@@ -86,7 +86,8 @@ if [ "$NIGHTLY_OCR" = "1" ]; then
   step "图片文字" compose_exec app research-ocr --engine vision --limit "$OCR_LIMIT" --max-minutes "$MINUTES" --fail-empty
 fi
 # 中英对照回执：同一来源的统计（重复的图、文末模板行）变了，旧文章的对照页会悄悄退成两份全文。
-# 不调模型重签；要调模型才补得上的篇写进 status/translate-resign.json，research-status 会报。
+# 不调模型重签；中文文章被当成英文译过的删掉误译（一晚最多 20 篇）；只差几段的当场调模型补
+# （一晚最多 5 篇，花 DeepSeek 的钱，一篇一般几分钱以内）。剩下要人定的写进 status/translate-resign.json，research-status 会报。
 step "中英对照重签" compose_exec app research-translate-resign
 step "语义向量" compose_exec app research-embed --limit "$EMBED_LIMIT"
 step "观点" compose_exec app research-views --limit "$VIEWS_LIMIT" --max-minutes "$MINUTES" --fail-empty
