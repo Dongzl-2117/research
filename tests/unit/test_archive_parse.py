@@ -24,7 +24,6 @@ def test_whitelist_shape():
         "chengfengpolang",
         "gudujinhuati",
         "latepost",
-        "linwenfeng-feishu",
         "stratechery",
         "heiheiwuchang",
     ]
@@ -58,6 +57,7 @@ def test_whitelist_shape():
     disabled = {source.id: source.kind for source in sources if not source.enabled}
     assert disabled == {
         "linwenfeng-mp": "wechat_mp",
+        "linwenfeng-feishu": "feishu",
     }
     strat = next(source for source in sources if source.id == "stratechery")
     assert strat.kind == "markdown"
