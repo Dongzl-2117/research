@@ -26,7 +26,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, fields, replace
 from datetime import date
 
@@ -85,6 +85,11 @@ PRESETS = {
     "article": "概括这篇文章的核心论点和作者给出的机制，提到了哪些公司，每条带出处。",
 }
 
+def _env_count(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw.isdigit() else default
+
+
 # 一次交给模型的资料上限（字）。超过就分批摘录再汇总。
 # 容器经 Colima 转发到 DeepSeek 时，请求体超过约 150KB（约 5 万汉字）会被断开；单次请求留在这以下。
 SINGLE_CALL_CHARS = 40000
@@ -95,6 +100,16 @@ BATCH_CHARS = 36000
 # 问库用自己的一份并发上限（_MAP_SLOT），不占摘要、观点、识图共用的 RESEARCH_LLM_CONCURRENCY。可用 ASK_MAP_WORKERS 改。
 MAP_WORKERS = max(1, int(os.environ.get("ASK_MAP_WORKERS", "6") or "6"))
 _MAP_SLOT = threading.BoundedSemaphore(MAP_WORKERS)
+# 分批摘录的三道限。12-14 Zhilin 同意「每批摘录加 token 上限和 3 分钟超时，超时按读取失败处理；
+# 摘录降档，汇总保持高档」。
+# 11-16 #32：六批里一批想了约 55 万 token，光摘录 23 分钟，整条 26.5 分钟；常态全读 6 到 9 分钟，慢在摘录加最深思考。
+# ASK_MAP_EFFORT：摘录用的思考强度，只往低换、不往高换（选了 low 的照旧 low）；空串或那家没有这一档就不换。
+# ASK_MAP_MAX_TOKENS：摘录一次最多输出多少 token（含思考）；正文被思考挤空时 llm.chat 自己加一次额度。0 不设。
+# ASK_MAP_TIMEOUT_S：一批从开始读算起最多等多少秒，到点没交回的按读取失败处理，回答里照常注明哪批没读到。
+# 到点的那次请求不会被掐断，在后台跑到 token 上限为止（钱照花，结果不用），所以上限和超时要一起设。0 不设。
+MAP_EFFORT = (os.environ.get("ASK_MAP_EFFORT", "high") or "").strip().lower()
+MAP_MAX_TOKENS = _env_count("ASK_MAP_MAX_TOKENS", 32768)
+MAP_TIMEOUT_S = _env_count("ASK_MAP_TIMEOUT_S", 180)
 # 半截回答写回数据库的最短间隔（秒）。页面每 2 秒左右轮询一次。
 PROGRESS_EVERY = 1.5
 _JSON = re.compile(r"\{.*\}", re.S)
@@ -107,11 +122,6 @@ _active: set[int] = set()
 _active_lock = threading.Lock()
 # 页面提交问题时带的 request_id（审核 F2）：网页超时后重发同一个，按它认出已经登记过的，不再整合第二遍。
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
-
-
-def _env_count(name: str, default: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    return int(raw) if raw.isdigit() else default
 
 
 # 问一次模型要跑几分钟（DeepSeek 最深思考 11-09 实测一次 0.14～0.29 美元；默认的 Grok OAuth 走订阅，额度没公布），
@@ -231,6 +241,21 @@ def _batches(passages: list[dict], limit: int) -> list[list[dict]]:
     return batches
 
 
+def _map_settings(settings: Settings | None) -> Settings | None:
+    """摘录用的 Settings：思考强度按 MAP_EFFORT 往低换，汇总那一步照旧用传进来的。"""
+    from researchlib.ask_model import EFFORTS
+
+    if settings is None:
+        return settings
+    order = EFFORTS.get(settings.llm_provider, ())
+    if not MAP_EFFORT or MAP_EFFORT not in order:
+        return settings
+    current = settings.llm_effort or order[-1]
+    if current in order and order.index(MAP_EFFORT) >= order.index(current):
+        return settings
+    return replace(settings, llm_effort=MAP_EFFORT)
+
+
 def synthesize(
     settings: Settings,
     question: str,
@@ -274,18 +299,22 @@ def synthesize(
     if total <= SINGLE_CALL_CHARS:
         return write(build_messages(question, passages, note, system=prompt))
     batches = _batches(passages, BATCH_CHARS)
+    map_settings = _map_settings(settings)
+    began: dict[int, float] = {}
 
-    def extract(batch: list[dict]) -> tuple[str | None, dict]:
+    def extract(index: int, batch: list[dict]) -> tuple[str | None, dict]:
+        began[index] = time.monotonic()
         spent: dict = {}
         try:
             text, _model = chat(
-                settings,
+                map_settings,
                 [
                     {"role": "system", "content": prompt + "\n\n本步骤只摘录，按以下规则输出：\n" + MAP_PROMPT},
                     {"role": "user", "content": f"问题：{question}{note}\n\n资料：\n{_material(batch)}"},
                 ],
                 usage=spent,
                 slot=_MAP_SLOT,
+                exact_max_tokens=MAP_MAX_TOKENS or None,
             )
         except LLMError as exc:
             logger.warning("分批摘录失败：%s", exc)
@@ -306,22 +335,47 @@ def synthesize(
     reading = time.monotonic()
     notes: list[str | None] = [None] * len(batches)
     tell({"stage": "reading", "done": 0, "total": len(batches)})
-    with ThreadPoolExecutor(max_workers=MAP_WORKERS, thread_name_prefix="ask-map") as pool:
-        futures = {pool.submit(extract, batch): index for index, batch in enumerate(batches)}
-        for done, future in enumerate(as_completed(futures), start=1):
-            text, spent = future.result()
-            notes[futures[future]] = text
-            for name, value in spent.items():
-                usage[name] = usage.get(name, 0) + value
-            tell({"stage": "reading", "done": done, "total": len(batches)})
+    timed_out: list[int] = []
+    # 不用 with：with 退出时要等所有线程结束，超时的那批就白设了。到点的不再等，线程在后台自己收尾。
+    pool = ThreadPoolExecutor(max_workers=MAP_WORKERS, thread_name_prefix="ask-map")
+    try:
+        futures = {pool.submit(extract, index, batch): index for index, batch in enumerate(batches)}
+        pending = set(futures)
+        done_count = 0
+        while pending:
+            finished, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+            for future in finished:
+                text, spent = future.result()
+                notes[futures[future]] = text
+                for name, value in spent.items():
+                    usage[name] = usage.get(name, 0) + value
+                done_count += 1
+                tell({"stage": "reading", "done": done_count, "total": len(batches)})
+            if not MAP_TIMEOUT_S:
+                continue
+            now = time.monotonic()
+            for future in list(pending):
+                index = futures[future]
+                if index in began and now - began[index] > MAP_TIMEOUT_S:
+                    # 到点：按读取失败处理（notes 里留 None），不再等它。
+                    pending.discard(future)
+                    timed_out.append(index + 1)
+                    logger.warning("分批摘录第 %s 批超过 %s 秒，按读取失败处理", index + 1, MAP_TIMEOUT_S)
+                    done_count += 1
+                    tell({"stage": "reading", "done": done_count, "total": len(batches)})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     if report is not None:
         report["read_s"] = round(time.monotonic() - reading, 2)
+        report["timed_out_batches"] = sorted(timed_out)
+        report["map_effort"] = getattr(map_settings, "llm_effort", "") or ""
     failed = [index for index, note in enumerate(notes, start=1) if note is None]
     if report is not None:
         report["failed_batches"] = failed
         report["unread_citations"] = [item["n"] for index in failed for item in batches[index - 1]]
     if len(failed) == len(batches):
-        raise LLMError(f"分 {len(batches)} 批读资料，每一批都失败了")
+        extra = f"（其中 {len(timed_out)} 批超过 {MAP_TIMEOUT_S} 秒）" if timed_out else ""
+        raise LLMError(f"分 {len(batches)} 批读资料，每一批都失败了{extra}")
     kept = [f"第 {index} 批摘录：\n{excerpt}" for index, excerpt in enumerate(notes, start=1)
             if excerpt and excerpt != "无"]
     catalog = "\n".join(_material_head(item) for batch, excerpt in zip(batches, notes, strict=True)
@@ -751,6 +805,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "chars": chars,
             "batches": 1 if chars <= SINGLE_CALL_CHARS else len(_batches(passages, BATCH_CHARS)),
             "failed_batches": synth_report.get("failed_batches", []),
+            "timed_out_batches": synth_report.get("timed_out_batches", []),
+            "map_effort": synth_report.get("map_effort", ""),
             "expansions": expansions,
             "llm": choice.as_json(),
         }
