@@ -720,12 +720,14 @@ def analyze(
                 if name not in authors:
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
+        whole = masked == piece
+        masked = query_words.asked(masked)
         rest = _pieces(conn, masked)
-        tokens = _content_tokens(conn, rest, alone=masked == piece)
+        tokens = _content_tokens(conn, rest, alone=whole)
         if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
             bare = False
             # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
-            if not tokens and masked != piece and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
+            if not tokens and not whole and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
                 tokens = [piece]
         for token in tokens:
             if not any(t.text == token and t.kind == "word" for t in terms):

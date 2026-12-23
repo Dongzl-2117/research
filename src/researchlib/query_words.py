@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -28,6 +29,10 @@ BREAKING_TYPES = frozenset("uyewr")
 NUMBER_TYPES = frozenset("mq")
 # 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
+# 去掉它意思就反了的副词。别的副词（太、越、更、都）去掉，要找的还是那件事。
+NEGATIVE = frozenset("不没未无非")
+# 「是不是」「会不会」「值不值得」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「值得」「贵」「重要」。
+EITHER = re.compile(r"([\u3400-\u9fff]{1,2})[不没]\1")
 
 # 紧到多少才并成一个词。几个单字：不并就全扔了，最松。
 SINGLES = 0.05
@@ -67,6 +72,11 @@ class Piece:
 
 def is_cjk(text: str) -> bool:
     return bool(text) and all("\u3400" <= char <= "\u9fff" for char in text)
+
+
+def asked(text: str) -> str:
+    """把「是不是太贵」「会不会被颠覆」「值不值得买」里的问法还原成「是太贵」「会被颠覆」「值得买」。"""
+    return EITHER.sub(r"\1", text)
 
 
 def words(
@@ -197,10 +207,14 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
     idle = [_idle(piece) for piece in parts]
     if all(sure or dull for sure, dull in zip(known, idle, strict=True)):
         return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
+    if all(dull or piece.kind in "dm" for piece, dull in zip(parts, idle, strict=True)):
+        return 0.0  # 「太多」「不多」只说多少，没说是什么
     if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
         return TIGHT
     if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):
         return TIGHT
+    if parts[0].single and parts[0].kind == ADVERB_TYPE and parts[0].text not in NEGATIVE and any(known):
+        return TIGHT  # 「越便宜」「太多人」找后面那个词就行，「再保险」总连着写才是一个词
     if last.single and last.kind in "av" and is_cjk(parts[-2].text) and (parts[-2].kind == "n" or parts[-2].broad):
         return TIGHT
     if all(dull or (piece.single and piece.kind not in KEEP_TYPES) for piece, dull in zip(parts, idle, strict=True)):
