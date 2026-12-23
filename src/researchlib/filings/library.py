@@ -65,8 +65,11 @@ def save(conn, source_id: str, item: Converted, matcher: CompanyMatcher) -> str:
         (source_id, notice.external_id),
     ).fetchone()
     if existing is not None and existing["content_hash"] == digest:
-        if (existing["raw_meta"] or {}) != meta:
+        before = existing["raw_meta"] or {}
+        if before != meta:
             conn.execute("UPDATE articles SET raw_meta = %s WHERE id = %s", (Jsonb(meta), existing["id"]))
+        if before.get("converter") != item.version:
+            replace_chunks(conn, existing["id"], notice.title, item.body_md)  # 怎么切段、段落上写什么标题也跟着程序走
         return "unchanged"
     values = {
         "source": source_id,

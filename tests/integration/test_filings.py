@@ -151,8 +151,12 @@ def test_redo_converts_again_only_what_an_older_converter_made(conn, site, monke
     assert site.crawl(conn, redo=True).updated == [] and site.asked == []
     monkeypatch.setattr(convert, "VERSION", convert.VERSION + 1)
     assert site.crawl(conn).updated == [] and site.asked == []
+    # 转出来一样，段落照样重切一遍：怎么切、段落上写什么标题也归这个版本号管。
+    conn.execute("UPDATE article_chunks SET heading = '旧标题'")
+    conn.commit()
     report = site.crawl(conn, redo=True)
-    assert site.asked == ["q3.pdf", "h1.pdf"] and report.unchanged == 2  # 转出来一样：只记下版本号
+    assert site.asked == ["q3.pdf", "h1.pdf"] and report.unchanged == 2
+    assert conn.execute("SELECT count(*) AS n FROM article_chunks WHERE heading = '旧标题'").fetchone()["n"] == 0
     site.asked.clear()
     assert site.crawl(conn, redo=True).unchanged == 0 and site.asked == []
 

@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 
 from researchlib.filings.pdf import Block, Filing, Table
-from researchlib.filings.select import choose, filing_article, notes_ready, style_of, tidy
+from researchlib.filings.select import choose, filing_article, in_plain_chinese, leads, notes_ready, style_of, tidy
 from researchlib.filings.text import arabic_dates, plain, simplify
 
 
@@ -45,6 +45,15 @@ def test_filings_are_written_the_way_the_library_is(written, read):
 def test_numbers_and_ordinary_text_are_left_alone():
     assert simplify("5,472,839千元") == "5,472,839千元"
     assert arabic_dates("一百二十家门店、三个月、十五天") == "一百二十家门店、三个月、十五天"
+
+
+@pytest.mark.parametrize("line, kind", [
+    ("報告期內賬面價值發生重大變動的金額和原因：無", "p"), ("公司是否需要遵守特殊行业的披露要求 否", "p"),
+    ("按組合計提壞賬準備", "h"), ("38、營業收入和營業成本", "h")])
+def test_a_question_that_carries_its_answer_is_not_a_heading(line, kind):
+    """后面的附注会被当成挂在它下面的。"""
+    block, = in_plain_chinese(Filing(1, [head(line)], Counter()))
+    assert (block.kind, block.text) == (kind, plain(line))
 
 
 # ---- 编号写法 --------------------------------------------------------------------------------
@@ -124,6 +133,51 @@ def test_hong_kong_announcement_drops_only_the_boilerplate():
     assert kept(blocks, "hk", whole=True) == ["会员收入增长。", "收入 200。", "网络业务收入 120。", "期内购回若干股。"]
 
 
+def test_a_note_after_the_accounting_standards_is_not_part_of_them():
+    """「2.2 应用经修订准则」里有没编号的小标题，后面的「3. 分部资料」接着 1 往下数，不归那个小标题管。"""
+    blocks = [
+        head("综合财务报表附注"), head("1. 一般资料", 4), para("主要生产家电。"),
+        head("2.1 编制基准", 5), para("按准则编制。"), head("2.2 应用经修订准则", 5),
+        head("已颁布但尚未生效的准则"), para("并无提前应用。"),
+        head("3. 分部资料", 4), head("(a) 冰箱", 5), para("冰箱收入 80。"), head("5. 收入", 4), para("收入 200。"),
+        head("企业管治", 2), head("1. 守则", 4), para("已遵守守则。"), head("2. 董事", 4), para("董事若干名。"),
+    ]
+    assert kept(blocks, "hk", whole=True) == ["冰箱收入 80。", "收入 200。"]
+
+
+def test_a_note_that_goes_on_over_the_page_does_not_end_the_numbering():
+    """「28. 金融风险管理」里有没编号的小标题，下一页又印「28. …（续）」，后面的「29. 资本承担」照样是附注。"""
+    blocks = [
+        head("财务报表附注"), head("28. 金融风险管理", 4), para("风险若干。"), head("利率概况"), para("利率若干。"),
+        head("28. 金融风险管理（续）", 4), head("外汇概况"), para("外汇若干。"),
+        head("29. 资本承担", 4), para("承担 3。"), head("31. 收购附属公司", 4), para("代价 20。"),
+    ]
+    assert kept(blocks, "hk", whole=True) == ["承担 3。", "代价 20。"]
+
+
+def test_a_section_of_accounting_policies_is_dropped_whole():
+    """「重要会计政策信息」单成一节，每页页首都印着：头一次的留下来认节，它下面编了号、没编号的小标题都不要。"""
+    blocks = [head("财务报表附注", 2), head("37. 财务报表之批准", 4), para("已获批准。")]
+    for page, title in enumerate([
+            "(A) 遵例声明", "(F) 其他投资", "权益投资", "(G) 物业、厂房及设备", "(L) 存货", "(T) 雇员福利",
+            "(U) 所得税", "(W) 收入", "(Z) 股息"], 3):
+        blocks += [head("重要会计政策信息", 2, page), head(title, 5 if title[0] == "(" else 3, page),
+                   para("每年都一样。", page)]
+    blocks += [head("股息", 2, 12), para("每股 0.82 元。", 12)]
+    assert kept(notes_ready(blocks, "hk"), "hk", whole=True) == ["已获批准。", "每股 0.82 元。"]
+
+
+@pytest.mark.parametrize("name", [
+    "未經審計中期簡明合併經營狀況及全面收益表", "未经审计简明合并经营状况及全面（亏损）╱收益表",
+    "未经审计中期简明合并资产负债表（续）", "未经审计简明综合全面收益╱（亏损）表",
+    "未经审计中期简明合并财务资料附注", "综合财务报表附注（续）"])
+def test_statements_after_the_governance_section_start_over(name):
+    """有的公告先讲企业管治，再放报表和附注。报表的名字各家写法不一样。"""
+    blocks = [head("企业管治", 2), para("已遵守守则。"), head("其他资料", 2), para("并无重大事项。"),
+              head(plain(name), 2), para("报表里的数。"), head("3. 应收账款", 4), para("应收 9。")]
+    assert kept(blocks, "hk", whole=True) == ["报表里的数。", "应收 9。"]
+
+
 # ---- 勾选题、封面、单位 ----------------------------------------------------------------------
 
 
@@ -161,6 +215,62 @@ def test_who_prepared_the_statement_is_dropped_but_its_date_and_unit_stay():
 def test_headings_with_nothing_under_them_are_dropped():
     blocks = [head("一、甲", 3), head("二、乙", 3), para("有内容。"), head("三、丙", 3)]
     assert [block.text for block in tidy(blocks)] == ["二、乙", "有内容。"]
+
+
+def test_a_big_title_right_above_a_smaller_one_is_kept():
+    """「商品分部」后面没有字，紧跟着一样大小的「业绩分析」：去掉就不知道是哪个分部的业绩。"""
+    blocks = [head("现货分部", 3, 2), head("业绩分析", 3, 2), para("现货收入增长。"),
+              head("商品分部", 3, 3), head("业绩分析", 3, 3), para("商品收入增长。", 3)]
+    assert [block.text for block in tidy(choose(blocks, "hk", whole=True).blocks)] == [block.text for block in blocks]
+
+
+def test_a_ticked_box_between_two_titles_does_not_part_them():
+    blocks = [head("第三节 管理层讨论与分析", 2, 2), head("(三)资产、负债情况分析", 4, 2), para("√适用 □不适用"),
+              head("1、资产及负债状况", 4, 2), para("存货增加 12%。"),
+              head("(四)行业经营性信息分析", 4, 2), para("□适用 √不适用"),
+              head("(五)投资状况分析", 4, 2), para("新建两个仓库。")]
+    assert [block.text for block in tidy(choose(blocks, "cn", whole=False).blocks)] == [
+        "第三节 管理层讨论与分析", "(三)资产、负债情况分析", "1、资产及负债状况", "存货增加 12%。",
+        "(五)投资状况分析", "新建两个仓库。"]
+
+
+def test_an_item_picked_out_of_a_dropped_chapter_brings_its_parents():
+    """财务报告默认不要，只捡存货、报表这几样。上级标题要一起写上，不然会挂到前面「管理层讨论与分析」底下。"""
+    picked = tidy(choose(annual_report(), "cn", whole=False).blocks)
+    assert [block.text for block in picked if block.kind == "h"] == [
+        "第二节 公司简介和主要财务指标", "二、主要会计数据和财务指标",
+        "第三节 管理层讨论与分析", "一、报告期内公司所处的行业情况",
+        "第十节 财务报告", "二、财务报表", "1、合并资产负债表", "七、合并财务报表项目注释", "8、存货"]
+
+
+def test_two_items_of_the_same_rank_do_not_lead_each_other():
+    """「16. 商誉」底下的字没留下，后面紧跟着「17. 存货」：商誉这一条照样去掉。封面上叠着的两行也不是大小标题。"""
+    blocks = [head("示例控股", 3), head("业绩公告", 3), para("收入增长。"),
+              head("16. 商誉", 4, 2), head("17. 存货", 4, 2), para("库存商品 82 万元。")]
+    assert [block.text for block in tidy(choose(blocks, "hk", whole=True).blocks)] == [
+        "业绩公告", "收入增长。", "17. 存货", "库存商品 82 万元。"]
+
+
+@pytest.mark.parametrize("above, below, over", [
+    ("三、分部情况", "零售金融业务", True),
+    ("3.2 利润表分析", "3.2.1 财务业绩摘要", True),
+    ("3.2 利润表分析", "3.3 资产负债表分析", False),
+    ("(二) 主营业务分析", "1. 收入和成本", True),
+    ("1. 收入和成本", "(二) 主营业务分析", False),
+    ("27. 商誉", "37. 预收款项", False),
+    ("董事会主席", "业绩摘要", False),
+    ("示例控股有限公司", "综合收益表", False),
+])
+def test_which_title_is_over_which(above, below, over):
+    assert leads(above, below) is over
+
+
+def test_the_date_under_a_statement_title_is_not_a_title():
+    """报表名底下单占一行的「于2025年12月31日」是日期，留在报表名底下。"""
+    blocks = [head("综合财务状况表", 3, 5), head("于2025年12月31日", 3, 5), para("（百万元）", 5)]
+    picked = choose(blocks, "hk", whole=True)
+    assert [(block.kind, block.text) for block in picked.blocks] == [
+        ("h", "综合财务状况表"), ("p", "于2025年12月31日"), ("p", "（百万元）")]
 
 
 def test_unit_line_moves_into_the_table():
@@ -345,6 +455,14 @@ def test_statements_named_with_a_period_or_continued_are_kept():
         head("(一) 公司基本情况", 4), para("公司概况。"),
         head("(五) 合并财务报表项目注释", 4), head("9、存货", 4), para("存货明细。"),
     ]) == ["资产。", "负债。", "利润。", "现金。", "存货明细。"]
+
+
+def test_a_change_in_equity_table_is_dropped_even_when_its_title_is_in_the_column_names():
+    """标题居中印在表上面，和列名连成了一片：前面是现金流量表，不认出来就跟着留下了。"""
+    cash = grid(["", "2025年度", "2024年度"], ["销售商品收到的现金", "90", "80"])
+    equity = grid(["", "2025年度合并股东权益变动表 股本", "2025年度合并股东权益变动表 库存股"], ["年末余额", "5", "4"])
+    picked = choose([head("第八节 财务报告", 2), head("2025年度合并及公司现金流量表"), cash, equity], "cn", whole=False)
+    assert [block.table.rows for block in picked.blocks if block.kind == "t"] == [cash.table.rows]
 
 
 def test_a_section_after_a_heading_that_was_missed_is_read_on_its_own():

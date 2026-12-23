@@ -69,6 +69,11 @@ _STATEMENTS = re.compile(
     r"(?:(?:中期)?(?:简明|未经审核|未经审计)*)?(?:合并|综合)(?:及(?:母)?公司|及银行|及本行)?"
     rf"(?:资产负债表|财务状况表|利润表|损益表|收益表|全面收益表|损益及其他全面收益表|现金流量表)(?:{_CONTINUED})?$")
 
+# 港股的写法多：「未经审计中期简明合并经营状况及全面（亏损）╱收益表」。附注的大标题也算。
+_HK_STATEMENTS = re.compile(
+    r"^(?:中期|简明|未经审核|未经审计)*(?:(?:合并|综合)(?:资产负债表|财务状况表|现金流量表|[^表]{0,12}?(?:利润|损益|收益|亏损)[)）]?表)"
+    rf"|(?:合并|综合)?(?:中期)?财务(?:报表|资料)附注)(?:{_CONTINUED})?$")
+
 _ALWAYS_OUT = (
     r"(?:股东|所有者|股本)?权益变动表|^公司(?:资产负债表|利润表|现金流量表)|会计政策|会计估计|会计差错|编制基[础准]|编制及呈列|呈列基准|合并基准|综合基准|合规声明|准则.{0,6}修订|已颁布但|新订及|经修订|会计准则第"
     r"|审计报告|审计意见|关键审计事项|会计师|核数师|注册会计师|审阅报告|内部控制|备查文件"
@@ -131,9 +136,9 @@ _BIG_TITLE = re.compile(
     r"|可持续发展(?:报告)?|财务报告|财务报表|审计报告|目录|释义|备查文件(?:目录)?|公司(?:简介|信息|荣誉)|优先股(?:相关)?情况|荣誉与?奖项|组织架构图?|机构名录|董事会报告书?")
 
 
-_A_STATEMENT = re.compile(rf"(?:资产负债表|财务状况表|利润表|损益表|收益表|现金流量表|权益变动表)(?:{_CONTINUED})?$")
+STATEMENT = re.compile(rf"(?:资产负债表|财务状况表|利润表|损益表|收益表|现金流量表|权益变动表)(?:{_CONTINUED})?$")
 _PERIOD_LINE = re.compile(
-    r"(?:截至)?\d{4}年(?:度|\d{1,2}月\d{1,2}日|\d{1,2}[-－–—至]\d{1,2}月|第?[一二三四1-4]季度|半年度|上半年)?(?:止.{0,12})?")
+    r"(?:截至|于)?\d{4}年(?:度|\d{1,2}月\d{1,2}日|\d{1,2}[-－–—至]\d{1,2}月|第?[一二三四1-4]季度|半年度|上半年)?(?:止.{0,12})?")
 
 # 落款。美股港股两地上市的公司，公告开头先是一页落款，后面才是业绩新闻稿：落款之后从头算。
 _SIGNED = re.compile(r"^承董事会命|^代表董事会|^香港[,，]?\s*\d{4}年|^\d{4}年\d{1,2}月\d{1,2}日$")
@@ -152,6 +157,8 @@ class _Open:
     title: str
     state: str
     level: int = 9
+    block: Block | None = None
+    shown: bool = False  # 标题写出来了没有
 
 
 @dataclass
@@ -168,10 +175,22 @@ def _size(block: Block) -> int:
     return len(block.text)
 
 
+def _equity_changes(block: Block) -> bool:
+    """权益变动表的大标题居中印在表上面，读进了列名里（顺丰年报），没有标题可认：和写着标题的一样，不要。"""
+    return block.kind == "t" and block.table.header_rows > 0 and any(
+        "权益变动表" in cell for cell in block.table.rows[0][1:])
+
+
+def _statement(title: str, market: str) -> bool:
+    """报表、报表附注的大标题：不管在哪一节后面，都从这里重新开始。"""
+    bare = re.sub(r"\s+", "", title)
+    return bool(_STATEMENTS.match(bare) or market == "hk" and _HK_STATEMENTS.match(bare))
+
+
 def _own_state(title: str, market: str, *, noted: bool) -> str | None:
     """标题自己说得清的：要、不要、整节不要。说不清返回 None，跟着上一级。noted：这个标题带编号。"""
     bare = re.sub(r"\s+", "", title)
-    if _STATEMENTS.match(bare):
+    if _statement(title, market):
         return KEEP
     if market == "hk":
         return STICKY if _HK_OUT.search(bare) or noted and _HK_EPS_NOTE.search(bare) else None
@@ -194,16 +213,21 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
     stack: list[_Open] = []
     chapter = _Open("chapter", 0, "", default)
     picked = Picked([])
+    places: list[int] = []  # 留下的每一块原来是第几块
+    parents: set[int] = set()  # 补写出来的上级标题，是留下的第几块
+    series: dict[str, tuple[int, list[_Open]]] = {}  # 每种编号上一次数到几，那时挂在哪几级标题底下
     signed = -9
     for index, block in enumerate(blocks):
         size = _size(block)
         picked.total += size
         if block.kind == "h" and index - signed > 6 and _PERIOD_LINE.fullmatch(re.sub(r"\s+", "", block.text)):
-            block = Block("p", block.page, block.text, last_page=block.last_page)  # 报表名底下加粗的「2025年1-12月」
+            # 报表名底下加粗的「2025年1-12月」「于2025年12月31日」
+            block = Block("p", block.page, block.text, last_page=block.last_page)
         if block.kind != "h":
             state = stack[-1].state if stack else chapter.state
-            if state == KEEP:
+            if state == KEEP and not _equity_changes(block):
                 picked.blocks.append(block)
+                places.append(index)
                 picked.kept += size
             if picked.titles:
                 picked.titles[-1][4] += size
@@ -211,6 +235,7 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
         style, number, title = style_of(block.text)
         if _SIGNED.search(block.text):
             stack.clear()
+            series.clear()
             chapter = _Open("chapter", 0, chapter.title, default if whole else chapter.state)
             before = KEEP
             signed = index
@@ -223,17 +248,19 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
             if re.sub(r"\s", "", title) == re.sub(r"\s", "", chapter.title):
                 continue  # 每页页眉都印着的章名
             stack.clear()
-            chapter = _Open("chapter", number, title, _chapter_state(title, market, whole))
+            series.clear()
+            chapter = _Open("chapter", number, title, _chapter_state(title, market, whole), block.level, block)
             state = chapter.state
+            here = chapter
         else:
             if number and any(i.style == style and i.number == number and _same(i.title, title) for i in stack):
                 continue  # 「(五) 合并财务报表项目注释（续）」：一节跨页，每页开头重印一遍节名
             restarted = False
             if style == "plain":
-                _close_for_plain(stack, after[index])
+                _close_for_plain(stack, after[index], block.level)
             else:
                 while stack and stack[-1].style == "plain" and (
-                        stack[-1].level >= block.level or _A_STATEMENT.search(stack[-1].title)):
+                        stack[-1].level >= block.level or STATEMENT.search(stack[-1].title)):
                     # 「公司基本情况」后面的「一、主要财务数据」和它平级；报表后面的「（五）附注」不归报表管。
                     stack.pop()
                 for depth, item in enumerate(stack):
@@ -244,10 +271,20 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
                     if market == "cn" and item.style in _UNDER.get(style, ()):
                         del stack[depth:]  # 「1、」底下不会再分「一、」：大节的标题前面漏认了，从这里重来
                         break
+                else:
+                    # 「1. 一般资料」「2.1 编制基准」，2.2 里又有几个没编号的小标题，然后「3. 分部资料」：
+                    # 它接着 1 往下数，和 1 平级，不归那几个小标题管。
+                    count, over = series.get(style, (0, []))
+                    if market == "hk" and count and count < number <= count + 2:
+                        stack[:] = over
+                if number:
+                    series[style] = number, list(stack)
             above = stack[-1].state if stack else chapter.state
             own = _own_state(title, market, noted=style != "plain")
-            if own is KEEP and _STATEMENTS.match(re.sub(r"\s+", "", title)):
+            if own is KEEP and _statement(title, market):
                 state = KEEP
+                if market == "hk":
+                    chapter = _Open("chapter", 0, "", default)  # 前面那一节「企业管治」到这里为止
             elif above == STICKY:
                 state = STICKY
             elif restarted and market == "cn" and not whole and chapter.state != KEEP:
@@ -258,22 +295,67 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
                 state = STICKY
             else:
                 state = own or above
-            stack.append(_Open(style, number, title, state, block.level))
+            here = _Open(style, number, title, state, block.level, block)
+            stack.append(here)
         before = state
         picked.titles.append([state == KEEP, block.level, block.page, block.text, 0])
         if state == KEEP:
+            # 从不要的一节里捡出来的（财务报告里的存货、合并利润表）：上级标题一起写上，不然会挂到前面另一章底下。
+            for item in (chapter, *stack) if market == "cn" and not whole else ():
+                if item is not here and not item.shown and item.block is not None and item.style != "plain":
+                    parents.add(len(picked.blocks))
+                    picked.blocks.append(replace(item.block, page=block.page, last_page=block.page))
+                    places.append(index)
+                    item.shown = True
+            here.shown = True
             picked.blocks.append(block)
+            places.append(index)
             picked.kept += size
+    heading = 0
+    for at, block in enumerate(picked.blocks):
+        if block.kind != "h" and _ticked_yes(block):
+            continue  # 「（三）资产、负债情况分析」「√适用 □不适用」「1、资产及负债状况」
+        above = picked.blocks[heading]
+        if block.kind == above.kind == "h" and at > heading and (heading in parents or (
+                places[at] - places[heading] == at - heading and above.page > 1 and leads(above.text, block.text))):
+            picked.blocks[heading] = replace(above, leads=block.text)
+        heading = at
     return picked
 
 
-def _bare(title: str) -> str:
+def _ticked_yes(block: Block) -> bool:
+    bare = re.sub(r"\s+", "", block.text)
+    return block.kind == "p" and bool(_NOT_APPLICABLE.match(bare)) and not _TICKED_NO.search(bare)
+
+
+_RANK = {"chapter": 0, "cn": 1, "(cn)": 2, "n": 3, "n.n": 4, "(n)": 5, "n)": 6, "(a)": 7}
+_SIGNATURE = re.compile(
+    r"^(?:董事会|董事[会局]主席|董事长|行长|总裁|(?:财务|会计).{0,6}负责人|董事会秘书|公司秘书)$"
+    r"|公司$|Inc\.?$|Limited$|Ltd\.?$|股份代号")
+
+
+def leads(above: str, below: str) -> bool:
+    """紧挨着的两个标题，上面那个是不是管着下面那个：「三、分部情况」「零售金融业务」是；「27. 商誉」「37. 预收款项」是
+    平级的两条，27 下面的字没留下。"""
+    a, _number, title = style_of(above)
+    b = style_of(below)[0]
+    if a == b == "n.n":  # 「3.2 利润表分析」「3.2.1 财务业绩摘要」
+        upper, lower = (re.match(r"[\d.]+", text)[0].rstrip(".") for text in (above, below))
+        return lower.startswith(upper + ".")
+    if "plain" not in (a, b):
+        return _RANK[a] < _RANK[b]
+    if a == "plain" and b in ("chapter", "cn"):
+        return _big(title)
+    return not _SIGNATURE.search(title)
+
+
+def title_only(title: str) -> str:
     """去掉空格和末尾的「（续）」。"""
     return re.sub(f"{_CONTINUED}$", "", re.sub(r"\s", "", title))
 
 
 def _same(a: str, b: str) -> bool:
-    return _bare(a) == _bare(b)
+    return title_only(a) == title_only(b)
 
 
 def _big(title: str) -> bool:
@@ -286,19 +368,22 @@ def _chapter_state(title: str, market: str, whole: bool) -> str:
     return KEEP if _BIG_IN.search(title) and not _BIG_OUT.search(title) else DROP
 
 
-def _close_for_plain(stack: list[_Open], later) -> None:
-    """没有编号的标题挂在谁下面：正在里面的那一条编号后面还有下一条（「2. 收益」之后还有「3.」），
-    它就是这一条里的小标题；没有下一条了，编号的那一串已经结束，它是新的一节。"""
+def _close_for_plain(stack: list[_Open], later, level: int) -> None:
+    """没有编号的标题挂在谁下面：正在里面的那一条编号后面还有下一条（「2. 收益」之后还有「3.」，或者下一页又印一遍
+    「2. 收益（续）」），它就是这一条里的小标题；没有下一条了，编号的那一串已经结束，它是新的一节。
+    会计政策单成一节的（「重要会计政策信息」），比它小的标题都在它里面。"""
     while stack:
         item = stack[-1]
         if item.style != "plain":
-            for _i, style, number, _title in later:
+            for _i, style, number, title in later:
                 if style == item.style:
-                    if number == item.number + 1:
+                    if number == item.number + 1 or number == item.number and _same(title, item.title):
                         return
                     break
                 if style == "chapter":
                     break
+        elif item.level < level and "会计政策" in item.title:
+            return
         stack.pop()
 
 
@@ -383,7 +468,7 @@ def _running_lines(blocks: list[Block]) -> set[int]:
             block = blocks[index]
             if block.kind == "t" or len(block.text) > 45 or _TABLE_LINE.match(block.text.strip()):
                 break
-            lines[index] = re.sub(r"\d+", "#", _bare(block.text))
+            lines[index] = re.sub(r"\d+", "#", title_only(block.text))
         for key in {lines[index] for index in found[:_TOP_LINES] if index in lines}:
             pages[key] = pages.get(key, 0) + 1
     need = max(8, 0.04 * len(tops))
@@ -394,6 +479,10 @@ def _running_lines(blocks: list[Block]) -> set[int]:
                 break
             out.add(index)
     return out
+
+
+# 每页页首都印着的节名，头一次的留着，choose 靠它知道讲到哪一节：「重要会计政策信息」下面是「(A) 遵例声明」。
+_RUNNING_SECTION = re.compile(r"附注|注释|会计政策|^(?:董事会|企业管治|管理层)")
 
 
 def notes_ready(blocks: list[Block], market: str) -> list[Block]:
@@ -420,10 +509,10 @@ def notes_ready(blocks: list[Block], market: str) -> list[Block]:
             unit = ""
         elif market == "cn" and len(text) <= 400 and (said := _once(text)):
             unit = said
-        name = _bare(title)
+        name = title_only(title)
         section = style == "cn" and len(name) <= 24 and re.match(_NOTE_SECTION, name)
         if index in running and style == "plain":  # 带编号的留着，choose 会认出「（续）」
-            first = name not in printed and re.search(r"附注|注释", name)
+            first = name not in printed and _RUNNING_SECTION.search(name)
             printed.add(name)
             if not first:
                 continue
@@ -491,12 +580,13 @@ def tidy(blocks: list[Block]) -> list[Block]:
                 unit = _short_unit(out.pop().text)
             block = Block("t", block.page, table=_captioned(block.table, unit), last_page=block.last_page)
         out.append(block)
-    # 下面没有内容的标题：后面紧跟着同级或更高级的标题，或者已经到头。
+    # 下面没有内容的标题：后面紧跟着同级或更高级的标题，或者已经到头。原件上就紧跟着小标题的大标题（leads）留着。
     kept: list[Block] = []
     for index, block in enumerate(out):
         if block.kind == "h":
             following = out[index + 1] if index + 1 < len(out) else None
-            if following is None or following.kind == "h" and following.level <= block.level:
+            if following is None or following.kind == "h" and following.level <= block.level and (
+                    following.text != block.leads):
                 continue
         kept.append(block)
     return kept if len(kept) == len(out) else tidy(kept)
@@ -616,12 +706,12 @@ def _captioned(table: Table, unit: str) -> Table:
 # ---------------------------------------------------------------- 写成文章
 
 
-# 深交所格式里的问句：「公司是否需要遵守特殊行业的披露要求 否」。
-_QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:适用|不适用|是|否)")
+# 深交所格式里的问句，答案常常就写在后面：「公司是否需要遵守特殊行业的披露要求 否」「重大变动的金额和原因：无」。
+_QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:适用|不适用|是|否)|[：:]\s*(?:[无無]|不[适適]用)$")
 
 
 def in_plain_chinese(filing: Filing) -> list[Block]:
-    """每一块的字换成简体、日期换成阿拉伯数字。没编号、带逗号的长句子不当标题（封面上加粗的公司说明）。"""
+    """每一块的字换成简体、日期换成阿拉伯数字。没编号、带逗号的长句子不当标题（封面上加粗的公司说明），问句也不当。"""
     out = []
     for block in filing.blocks:
         if block.kind == "h" and style_of(block.text)[0] == "plain" and (

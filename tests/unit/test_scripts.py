@@ -199,7 +199,8 @@ def test_filings_are_crawled_once_a_day_without_a_model():
     """公司财报：每天 22:10 查一次，做不完留到下次；转换和向量不花钱，不接 process_new（财报不写摘要、不抽判断）。"""
     text = (ROOT / "scripts" / "crawl-filings.sh").read_text(encoding="utf-8")
     commands = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    assert "TASK=crawl-filings" in commands and 'compose_exec app research-crawl-filings --max-minutes' in commands
+    assert "TASK=crawl-filings" in commands
+    assert "compose_exec app research-crawl-filings --redo --max-minutes" in commands  # 转换程序改了，自己把旧的重转
     assert "run_step" in commands and "status_ok" in commands
     assert "process_new" not in commands and "crawl_with_receipt" not in commands
     plist = (ROOT / "deploy" / "launchd" / "com.zldong.research.crawl-filings.plist").read_text(encoding="utf-8")

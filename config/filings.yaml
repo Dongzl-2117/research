@@ -32,6 +32,7 @@ companies:
   - {name: 海尔智家, market: hk, code: "06690", org: "1000066160"}
   - {name: 李宁, market: hk, code: "02331", org: "7647"}
   - {name: 中国移动, market: hk, code: "00941", org: "2247"}
+  - {name: 香港交易所, market: hk, code: "00388", org: "781"}
 
   # A 股
   - {name: 贵州茅台, market: cn, code: "600519", org: "gssh0600519", since: 2021-01-01}
