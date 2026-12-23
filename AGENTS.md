@@ -74,7 +74,7 @@
 - 网站不展示的分三层：来源停用；星球读者帖和标题是「图片」评论（N）的评论壳，哪里都不出现，也不写摘要、不抽判断、不识图；`raw_meta.hidden` 的短帖，列表和检索不收，按编号还能打开。新写查询三层条件都要带，写法在 `researchlib/visibility.py` 开头。
 - 公司财报（`filings/`）是官方文件，不是作者写的：一个字也不改，不清洗、不查重，不写摘要、不抽判断、不打分。新写按来源遍历的付费任务、按作者分组的页面，用 `sources.authored_sources` 把它排除在外。检索里它和文章分开过门槛、有上限（`retrieval.OFFICIAL_SHARE`），改排序时别让它影响文章之间的先后，见 [docs/filings.md](docs/filings.md)「和文章一起搜，谁排前面」。
 - 认星主：带发帖人 ID 的星球帖只按来源配置的 `owner_ids` 认；只有昵称的（旧帖、评论区、截图）和 `author`、`poster_names` 一字不差才算。星主用过的别的昵称加进 `poster_names`，别放宽比较。识图排出来的字里行首的「方伟：」只能是作者本人，图里别人写的要加引号（`ocr_units._quote_labels`）。
-- 新接公众号来源，抓取脚本照样带 `--monthly-look-back`。补中间漏的几天用 `--look-back`，别用 `--backfill --since`：回填过的来源记着翻到了头，不会再去查。
+- 新接公众号来源，抓取脚本照样带 `--monthly-look-back`。长期不更新的号带 `--idle-after`（一周查一次，见 [docs/ingest.md](docs/ingest.md)「公众号定时抓取」）。补中间漏的几天用 `--look-back`，别用 `--backfill --since`：回填过的来源记着翻到了头，不会再去查。
 - 重复出现的图按时间判是不是模板图（`boilerplate.IMAGE_COVERAGE`），不按次数：按次数删，作者反复用的示意图会从页面上消失。见 [docs/ingest.md](docs/ingest.md)「重复出现的图」。
 
 ### 原文、译文和识图
@@ -95,6 +95,7 @@
   - 只有 `LIMIT` 没有 `ORDER BY` 的子查询，取到哪些行看计划。
   - 逐篇翻自己的块核对时，候选先算成 `MATERIALIZED`，`EXISTS` 子查询末尾加 `OFFSET 0`，块里的词用 `ts_match_vq` 不用 `@@`（「引号和排除词的篇数」）。
   - 量用时每次新开连接：同一条连接上同一句 SQL 跑到十来遍会换成不看参数的通用计划。比改前改后要用 `db.CONNECT_OPTIONS` 连（关了 JIT，顺序扫描从表头开始）。
+- 读问题的切词用 `query_tokens`（迁移 043，不拼二元组），别拿 `ts_parse` 出来的二元组按词性筛：它的词性只是后一个字的，「底和顶」会只剩「和顶」。挨着的单字怎么并成一个词见 [docs/retrieval.md](docs/retrieval.md)「连着的单字」。
 - 别拿 `article_mentions.depth` 的 `whole` 当「专门讲它」：一篇写到几家，几家都可能是 `whole`。问到的公司是不是这段的主角看 `retrieval.focus_share_factor`。
 - 段落讲没讲机制的分在 `chunk_mechanism`，检索页只查表、不调模型；乘进排序的系数是 `retrieval.MECHANISM_FACTOR`，要退回把四个数改成 1。
 - 判断「讲机制的」看原句那一段的分，对不上算不知道，别拿全篇最高分顶。「先读这几篇」只数写着这家公司的段落，每个来源先取前两篇再截总数。见 [docs/llm.md](docs/llm.md)「公司页上不调模型的几块」。
