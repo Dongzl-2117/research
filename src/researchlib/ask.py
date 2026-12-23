@@ -1148,7 +1148,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             conn.commit()
 
         def widen(items: list[dict], extra_chars: int) -> None:
-            ask_gather.widen(conn, sources, items, extra_chars)
+            ask_gather.widen(conn, sources, items, extra_chars, inside=scope.article_id is not None)
             conn.commit()
 
         answer, model = compose(

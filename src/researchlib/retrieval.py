@@ -41,7 +41,7 @@ from researchlib.mentions import (
     load_company_rows,
     title_subject,
 )
-from researchlib.own_words import OwnWords
+from researchlib.own_words import OwnWords, without_reports
 from researchlib.query_words import KEEP_TYPES
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
@@ -2519,6 +2519,7 @@ def retrieve(
             conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
             aspect_limit=aspect_limit, drop=drop, official=official,
         )
+    rows = without_reports(conn, rows)
     scored = score_rows(
         conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
@@ -3201,12 +3202,14 @@ BORROWED_SHARE = 0.6
 OWN_LEAST = 20
 
 
-def _own_first(conn, sources, query: Query, fragments: list[Fragment]) -> list[Fragment]:
+def _own_first(
+    conn, sources, query: Query, fragments: list[Fragment], *, inside: bool = False,
+) -> list[Fragment]:
     """每一段只留作者自己说的（OwnWords），整段都是别人说的不列；按留下来的字重新算信息量，再按分数排。
 
     分数是照整块字算的：一张聊天截图里别人说了两百字，作者只回了一句「对的」，搜「酒店」也排得进第一页。
     """
-    own = OwnWords(conn, sources, [block for fragment in fragments for block in fragment.blocks])
+    own = OwnWords(conn, sources, [block for fragment in fragments for block in fragment.blocks], inside=inside)
     kept: list[Fragment] = []
     for fragment in fragments:
         blocks = [
@@ -3276,7 +3279,7 @@ def search_fragments(
                          (p.article_id, p.ord) not in seed_keys]
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
-    fragments = _own_first(conn, sources, query, fragments)
+    fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
     counts = full_match_counts(conn, query, effective)
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments

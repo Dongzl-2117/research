@@ -9,11 +9,12 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 from fastapi.testclient import TestClient
 
-from researchlib import mechanism
+from researchlib import ask_forms, ask_gather, mechanism
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.sources import Source, sync_sources
 from researchlib.web.app import create_app
+from researchlib.web.queries import Scope
 
 
 def _setup(conn, settings, tmp_path):
@@ -151,6 +152,32 @@ def test_a_paragraph_quoted_in_two_articles_is_listed_once(conn, settings, tmp_p
         page = client.get("/search", params={"q": "资本配置"}).text
     listed = [int(found) for item in _said(page) for found in findall(r'href="/articles/(\d+)', item)[:1]]
     assert len(listed) == 2 and other in listed and listed != [first, again]
+
+
+def test_an_ai_report_pasted_into_an_article_is_not_the_authors_words(conn, settings, tmp_path):
+    """作者整段贴出来的 AI 研究报告，每句后面注着网址：全库里搜不列、不交给 AI；就在这一篇里找的照列。"""
+    settings, source = _setup(conn, settings, tmp_path)
+    told = "这份报告是 AI 写的，格式像模像样。我自己看资本配置，只问一句：多出来的现金有没有更好的去处。"
+    line = "资本配置第{}节之{}说回购金额创下新高，分红也没有落下（macrumors.com）。"
+    report = "\n\n".join("".join(line.format(index, n) for n in range(16)) for index in range(7))
+    pasted = _store(conn, settings, source, "pasted", "试了试研究报告工具", f"{told}\n\n## 样例\n\n{report}", day=1)
+    # 偶尔提到一个网址的，还是作者自己的话。
+    shop = "网上卖货的那家公司（amazon.com）资本配置做得最好：赚来的钱先修仓库，再降价，最后才想到回购。"
+    own = _store(conn, settings, source, "own", "怎么花赚来的钱", shop, day=2)
+    with TestClient(create_app(settings)) as client:
+        said = _said(client.get("/search", params={"q": "资本配置"}).text)
+        inside = _said(client.get("/search", params={"q": "资本配置", "article": pasted}).text)
+    listed = [int(found) for item in said for found in findall(r'href="/articles/(\d+)', item)[:1]]
+    assert sorted(listed) == [pasted, own] and not any("macrumors" in item for item in said)
+    assert any("macrumors" in item for item in inside)
+
+    def read(article=None):
+        scope = Scope(source_ids=[source.id], article_id=article)
+        form = ask_forms.clean("free", {"question": "资本配置怎么做"})
+        return " ".join(item.body for item in ask_gather.gather(conn, form, scope, [source], purpose="deep").passages)
+
+    assert "macrumors" not in read() and "更好的去处" in read() and "先修仓库" in read()
+    assert "macrumors" in read(pasted)
 
 
 def test_an_article_that_only_borrows_the_companys_way_comes_after(conn, settings, tmp_path):

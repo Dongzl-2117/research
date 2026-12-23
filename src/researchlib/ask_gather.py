@@ -140,18 +140,20 @@ def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions:
     found.passages = in_chinese(conn, found.passages)
     if find is not _line:
         # 读者停在一篇文章里问的，截图里别人说的话也可能正是问的那句，照原样。
-        found.passages = _by_authors(conn, sources, found.passages)
+        found.passages = _by_authors(conn, sources, found.passages, inside=scope.article_id is not None)
     if purpose == "fast":
         found.passages = _fit(found.passages, FAST_CHARS)
     return found
 
 
-def _by_authors(conn, sources, passages: list[Passage]) -> list[Passage]:
-    """去掉别人在评论区、聊天截图里说的（OwnWords），一句都不剩的不要。"""
-    own = OwnWords(conn, sources, passages)
+def _by_authors(conn, sources, passages: list[Passage], *, inside: bool) -> list[Passage]:
+    """去掉别人在评论区、聊天截图里说的，作者贴出来的 AI 报告（OwnWords），一句都不剩的不要。"""
+    own = OwnWords(conn, sources, passages, inside=inside)
     for passage in passages:
-        passage.body, passage.before, passage.after = (
-            own(passage, text) for text in (passage.body, passage.before, passage.after)
+        passage.body = own(passage, passage.body)
+        passage.before, passage.after = (
+            "" if own.reported(passage, step) else own(passage, text)
+            for text, step in ((passage.before, -1), (passage.after, 1))
         )
     return [passage for passage in passages if passage.body.strip()]
 
@@ -539,11 +541,11 @@ def _fit(passages: list[Passage], limit: int) -> list[Passage]:
     return kept
 
 
-def widen(conn, sources, items: list[dict], extra_chars: int, *, span: int = 2) -> None:
+def widen(conn, sources, items: list[dict], extra_chars: int, *, span: int = 2, inside: bool = False) -> None:
     """整段读的几条（ask._passage_dict），前后文换成更长的：先给每条紧挨着的各一块，还有地方再各往外一块。
 
     items 按要紧的先后排，一共补不超过 extra_chars 个字。原来的前后文先去掉；中间隔着一块没放进去的，更远的也不放。
-    紧挨着的那块是别人在评论区、截图里说的（OwnWords），也到此为止。
+    紧挨着的那块是别人在评论区、截图里说的（OwnWords），也到此为止。inside 是只问一篇的。
     """
     chosen = {(item["article_id"], item["ord"]) for item in items}
     wanted: list[tuple[int, str, tuple[int, int]]] = []
@@ -565,7 +567,7 @@ def widen(conn, sources, items: list[dict], extra_chars: int, *, span: int = 2) 
         ([key[0] for key in keys], [key[1] for key in keys]),
     ).fetchall() if keys else []
     blocks = [SimpleNamespace(**row) for row in rows]
-    own = OwnWords(conn, sources, blocks)
+    own = OwnWords(conn, sources, blocks, inside=inside)
     bodies = {(block.article_id, block.ord): own(block, block.body) for block in blocks}
     for item in items:
         item["before"] = item["after"] = ""
