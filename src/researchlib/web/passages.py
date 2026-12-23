@@ -11,6 +11,7 @@ import re
 from markupsafe import Markup, escape
 
 from researchlib import filings, readable
+from researchlib.ask_quotes import squash
 from researchlib.present_text import polish_display_text
 
 # 小标题比这长的多半是一整段正文（飞书笔记把一段话标成标题），不跟在文章名后面。
@@ -108,6 +109,8 @@ def _line(line) -> Markup:
 
 
 def heading(text: str | None, title: str) -> str:
-    """跟在文章名后面的小标题。太长的、和文章名一样的不写。"""
+    """跟在文章名后面的小标题。太长的、和文章名一样的、只是文章名截短了的（「青石洗衣不请店员，...」）不写。"""
     shown = polish_display_text(text or "").strip()
-    return "" if len(shown) > HEADING_CHARS or shown == title else shown
+    start = shown.rstrip(".… ")
+    same = shown == title or start != shown and squash(title).startswith(squash(start))
+    return "" if len(shown) > HEADING_CHARS or same else shown

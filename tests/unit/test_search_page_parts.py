@@ -9,7 +9,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
 from researchlib import readable
-from researchlib.web import search_pages
+from researchlib.web import passages, search_pages
 from researchlib.web.assets import asset_url
 from researchlib.web.present import is_english
 
@@ -278,3 +278,12 @@ def test_nothing_found_says_so_and_offers_the_whole_library():
     assert 'class="offer"' not in html and 'class="founds"' not in html
     html = _page(dates=INFO | {"author": "方伟"})
     assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">换成全库再找</a>' in html
+
+
+def test_a_section_name_that_only_repeats_the_title_is_left_out():
+    title = "青石洗衣不请店员：省下的是工资，丢的是谁"
+    for same in (title, "青石洗衣不请店员： 省下的是工资...", "青石洗衣不请店员…", "", None, "长" * 41):
+        assert passages.heading(same, title) == "", same
+    # 真是一节的名字，哪怕也是文章名开头那几个字，照写。
+    for name in ("青石洗衣不请店员", "修理队...", "工资"):
+        assert passages.heading(name, title) == name
