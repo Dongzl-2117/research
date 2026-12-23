@@ -155,6 +155,7 @@ class Term:
     # 够少见，才拿来召回。很常见的词只参与打分。
     selective: bool = True
     person: bool = False  # 人名（people），forms 是这个人的几种叫法
+    aside: bool = False  # 只用来排先后，不拿去找（_for_recall）
 
 
 @dataclass
@@ -834,8 +835,9 @@ def analyze(
         # 光写着「区别」两个字的，就找这两个字。
         others = terms or authors
         differs += query_words.DIFFERS if others else ()
-        weight = DIFFERS_WEIGHT if others else 1.0
-        terms.extend(Term(word, "word", next_group, forms=[word], weight=weight) for word in dict.fromkeys(differs))
+        weight, aside = DIFFERS_WEIGHT if others else 1.0, bool(terms)
+        terms.extend(
+            Term(word, "word", next_group, forms=[word], weight=weight, aside=aside) for word in dict.fromkeys(differs))
     recent = any(word in raw for word in RECENT_WORDS)
     timeline = any(word in raw for word in TIMELINE_WORDS)
     if topical and told and not (recent or timeline or years):
@@ -854,7 +856,8 @@ def analyze(
                 if not alternative or len(alternative) > 20 or any(alternative in (t.forms or [t.text]) for t in terms):
                     continue
                 if base is not None:
-                    terms.append(Term(alternative, "expansion", base.group, forms=[alternative], weight=0.7))
+                    terms.append(Term(
+                        alternative, "expansion", base.group, forms=[alternative], weight=0.7, aside=base.aside))
                 else:
                     # 模型补充的新词：单独成组，只加分，不计入覆盖率。
                     terms.append(Term(alternative, "expansion", -1 - next_group, forms=[alternative], weight=0.4))
@@ -1144,6 +1147,14 @@ def _article_rows(conn, scope: Scope):
     return _prefer_translation(list(rows))
 
 
+def _for_recall(query: Query) -> Query:
+    """拿去找段落的词。「区别、不同」只排先后：两家都写到的段落本来就找得到，顺口写了「不同」的有几千段，
+    找出来再排要多花半秒。别的一个词也没有的（光写着「区别」），照旧拿它找。
+    """
+    kept = [term for term in query.terms if not term.aside]
+    return replace(query, terms=kept) if kept else query
+
+
 def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, enough: int | None = None) -> list[dict]:
     """几路召回合并。enough：前两路已经召回这么多块时，不再用「任一少见词」撒网。"""
     found: dict[tuple[int, int], dict] = {}
@@ -1163,8 +1174,10 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
                 found[key] = dict(row)
                 seen.add(key)
 
+    only_companies = not query.content_terms
+    query = _for_recall(query)
     groups = {t.group for t in query.terms if t.group >= 0}
-    word_terms = [t for t in query.terms if t.kind in ("word", "phrase", "expansion")]
+    word_terms = query.content_terms
     company_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
     if scope.company_id is not None and scope.company_id not in company_ids:
         company_ids.append(scope.company_id)
@@ -1199,7 +1212,7 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
             if tsq:
                 add_keys(_fts_keys(conn, scope, tsq, params, limit))
         add_rows(_rows_for_keys(conn, keys))
-    if not word_terms:
+    if only_companies:
         companies = [t for t in query.terms if t.kind == "company"]
         targets = [{"id": t.company_id, **_company_lookup(query, t.company_id)} for t in companies]
         if scope.company_id is not None and all(t["id"] != scope.company_id for t in targets):
