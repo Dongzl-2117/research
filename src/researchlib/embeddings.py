@@ -55,6 +55,8 @@ DIM = 1024
 # 查询向量要快：连不上就当没有语义检索，这么多秒后再试。
 QUERY_TIMEOUT_S = 4.0
 RETRY_AFTER_S = 60.0
+# 停着的时候，网站的后台线程每隔这么多秒试算一次（recover），算得出来就马上接着按意思找，不用等满 RETRY_AFTER_S。
+PROBE_S = 5.0
 # 这么久没算过查询向量，本机 Ollama 多半已经把模型卸下了（默认闲置 5 分钟就卸），重新加载要几秒，
 # 4 秒常常不够：以前隔一阵子后的第一次搜索总是超时，接下来一分钟的搜索也都只按字面找。
 # 所以冷的时候放宽到 COLD_QUERY_TIMEOUT_S；刚失败过就不放宽，服务真卡住时每次搜索最多多等 4 秒。
@@ -97,6 +99,8 @@ class _State:
         # 上一次查询向量成功的时刻，和上一次是不是失败了。
         self.last_ok = float("-inf")
         self.failed = False
+        # 查询向量一共失败过几次。前后比一比，就知道中间断没断过（patiently）。
+        self.failures = 0
         self.cache: OrderedDict[str, list[float]] = OrderedDict()
         # 正在后台算的问题向量（prefetch_query_vector），同一个问题不算两遍。
         self.inflight: dict[str, Future] = {}
@@ -321,6 +325,7 @@ def _compute_query_vector(text: str) -> list[float] | None:
                 return None
             _state.down_until = time.monotonic() + RETRY_AFTER_S
             _state.failed = True
+            _state.failures += 1
         return None
     with _state.lock:
         if identity != (_state.model, _state.query_embedder, _state.cold_embedder):
@@ -336,6 +341,49 @@ def _compute_query_vector(text: str) -> list[float] | None:
 def paused() -> bool:
     """查询向量刚失败过，这一阵子检索只按字面找。"""
     return time.monotonic() < _state.down_until
+
+
+def recover() -> bool:
+    """检索因为查询向量失败停着的时候，试算一个很短的向量，算得出来就马上恢复按意思找。恢复了返回 True。
+
+    停 60 秒是给服务真的断了用的；常见的是一阵子排队超过了 4 秒，几秒就好：12-24 4:34 上线后一口气搜了 60 个，
+    排在后面的 7 个只按字面找，第一页 20 条里换掉了 7 到 14 条。网站的后台线程隔 PROBE_S 试一次，读者的搜索不用替它等。
+    只给本机的服务试（云端 API 每次调用都花钱）。
+    """
+    with _state.lock:
+        embedder = _state.cold_embedder
+        if embedder is None or not _state.local or time.monotonic() >= _state.down_until:
+            return False
+        identity = (_state.model, _state.query_embedder, _state.cold_embedder)
+    try:
+        embedder(["恢复"])
+    except EmbeddingError:
+        return False
+    with _state.lock:
+        if identity != (_state.model, _state.query_embedder, _state.cold_embedder):
+            return False
+        _state.last_ok = time.monotonic()
+        _state.down_until = 0.0
+        _state.failed = False
+    logger.info("语义检索恢复")
+    return True
+
+
+def patiently[T](work: Callable[[], T], *, wait_s: float = 20.0) -> T:
+    """后台写回答找资料用：向量服务停着的先等它接上（recover），最多等 wait_s 秒；找的时候断过的，接上以后重找一遍。
+
+    那一页几分钟以后才写好，多等十秒没有分别；只按字面找来的几百段，差的是讲法不一样的那些。搜索页不这样等。
+    """
+    again = False
+    while True:
+        until = time.monotonic() + wait_s
+        while _state.local and paused() and time.monotonic() < until:
+            time.sleep(0.5)
+        before = _state.failures
+        found = work()
+        if again or not _state.local or _state.failures == before:
+            return found
+        again = True
 
 
 def keep_warm() -> bool:
@@ -827,7 +875,7 @@ def status_note(conn) -> str:
         logger.warning("检索没用上语义：数据库没装 pgvector")
         return "这次只按字面找，按意思找的结果没加进来。"
     if paused():
-        return "按意思找暂时连不上，这次只按字面找，过一分钟再试。"
+        return "按意思找暂时连不上，这次只按字面找，过一会儿再搜。"
     have, total = _cached_coverage(conn)
     if total and have == 0:
         logger.warning("检索没用上语义：向量一块都没算，跑 research-embed")

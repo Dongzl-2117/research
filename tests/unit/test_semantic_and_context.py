@@ -21,6 +21,7 @@ from researchlib.retrieval import (
     semantic_scores,
     thin_text,
 )
+from researchlib.web import app as web_app
 
 
 def _p(article_id: int, ord_: int, score: float, *, coverage: float = 1.0, semantic: float = 0.0) -> Passage:
@@ -283,6 +284,65 @@ def test_keep_warm_only_pings_a_local_service_that_has_been_idle(query_embedders
     state["fail"] = True
     assert not embeddings.keep_warm()
     assert not embeddings.paused()
+
+
+def test_a_paused_search_comes_back_as_soon_as_the_service_answers(query_embedders):
+    used, state = query_embedders
+    # 没停着的不用试；停着的，云端的服务也不试：每次调用都花钱。
+    assert not embeddings.recover() and used == []
+    state["fail"] = True
+    assert embeddings.query_vector("costco 商业模式") is None
+    assert not embeddings.recover() and used == ["cold"]
+    # 本机的服务还没好：接着停。
+    embeddings._state.local = True
+    assert not embeddings.recover() and embeddings.paused()
+    # 好了：不等满一分钟，搜索马上接着按意思找，用短超时。
+    state["fail"] = False
+    assert embeddings.recover() and not embeddings.paused()
+    assert embeddings.query_vector("costco 商业模式") is not None
+    assert used == ["cold", "cold", "cold", "warm"]
+
+
+def test_the_website_keeps_trying_while_search_is_paused(monkeypatch):
+    done: list[str] = []
+
+    def nap(seconds):
+        done.append(f"歇 {seconds:g} 秒")
+        if len(done) > 40:
+            raise SystemExit
+
+    monkeypatch.setattr(web_app.time, "sleep", nap)
+    for name in ("keep_warm", "keep_coverage_fresh", "recover"):
+        monkeypatch.setattr(embeddings, name, lambda *_args, name=name: done.append(name))
+    with pytest.raises(SystemExit):
+        web_app._embedding_upkeep(None)
+    # 保温、重数块数一分钟一次，恢复几秒试一次。
+    assert done[:4] == ["keep_warm", "keep_coverage_fresh", "歇 5 秒", "recover"]
+    assert done.count("keep_warm") == 2 and done[:26].count("recover") == 12
+
+
+def test_an_answer_looks_again_when_the_service_dropped_out_midway(query_embedders, monkeypatch):
+    """写回答找资料的时候向量服务断过一下：等它接上重找一遍，不拿只按字面找来的去写。"""
+    _used, state = query_embedders
+    monkeypatch.setattr(embeddings.time, "sleep", lambda _seconds: (state.update(fail=False), embeddings.recover()))
+    embeddings._state.local = True
+    rounds: list[bool] = []
+
+    def look():
+        # 两遍问的不是同一句，缓存里没有。
+        rounds.append(embeddings.query_vector(f"第 {len(rounds)} 遍") is not None)
+        return len(rounds)
+
+    assert embeddings.patiently(look) == 1 and rounds == [True]
+    state["fail"] = True
+    assert embeddings.patiently(look) == 3 and rounds == [True, False, True]
+    # 一开始就停着的，先等它接上再找，只找一遍。
+    embeddings._state.down_until = embeddings.time.monotonic() + 60
+    assert embeddings.patiently(look) == 4 and rounds[-1]
+    # 一直不好的，最多找两遍，不空等。
+    monkeypatch.setattr(embeddings.time, "sleep", lambda _seconds: None)
+    state["fail"] = True
+    assert embeddings.patiently(look, wait_s=0.01) == 6 and rounds[-2:] == [False, False]
 
 
 @pytest.mark.parametrize(

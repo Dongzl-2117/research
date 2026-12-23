@@ -67,10 +67,11 @@ async def lifespan(app: FastAPI):
 
 
 def _embedding_upkeep(settings: Settings) -> None:
-    """启动时做一次，之后每分钟看一次，两件事：
+    """启动时做一次，之后每分钟看一次，三件事：
     - 本机 Ollama 闲置 5 分钟就卸下向量模型，之后的第一次搜索要等它重新加载几秒。隔一阵子没用过就算一个很短的
       向量（上线后的第一次搜索也不用等）。云端的向量服务不做（见 keep_warm）。
     - 检索页「向量还没算完」那句的块数隔五分钟重数一遍，好久没人搜以后第一个人看到的也是新数（见 keep_coverage_fresh）。
+    - 查询向量失败、检索停着只按字面找的时候，隔几秒试算一次，算得出来就马上恢复（见 recover）。
     """
     while True:
         try:
@@ -81,7 +82,12 @@ def _embedding_upkeep(settings: Settings) -> None:
             embeddings.keep_coverage_fresh(lambda: connect(settings))
         except Exception as exc:  # 数不出来就过几分钟再数，搜索时也会重数，不影响检索
             logger.info("定时重数向量块数没成：%s", exc)
-        time.sleep(60)
+        for _ in range(round(60 / embeddings.PROBE_S)):
+            time.sleep(embeddings.PROBE_S)
+            try:
+                embeddings.recover()
+            except Exception:  # 没接上就等下一次，检索自己也会再试
+                logger.exception("向量服务恢复出错")
 
 
 def _background_upkeep(settings: Settings) -> None:
