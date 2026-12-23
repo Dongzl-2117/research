@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
 
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.present_text import plain_qa_headings
@@ -165,6 +168,81 @@ def current_chunk_sql(chunk: str = 'c', article: str = 'a') -> str:
         f" WHERE current_tr.article_id={article}.id AND current_tr.lang='zh'"
         f" AND current_tr.content_hash={article}.content_hash))"
     )
+
+
+def chunk_url(article_id: int, first: int, anchor: str = "", last: int | None = None) -> str:
+    """打开就滚到这一块（first 到 last 这几块）、标上底色的阅读页地址。"""
+    upto = f"&to={last}" if last is not None and last != first else ""
+    return f"/articles/{article_id}?chunk={first}{upto}" + (f"#{anchor}" if anchor else "")
+
+
+# 找一段原话现在在哪：沿这段话隔开取这么多截，每截这么多字，数每一块里写着几截。
+# 只比字和数字：图片重认、财报重转以后，同一张表的格子线、空格、标点常常不一样。
+_SNIPS = 16
+_SNIP = 16
+_NOT_LETTERS = re.compile(r"[\W_]+")
+
+
+def moved_links(conn, cited: Sequence[Mapping]) -> dict[int, str]:
+    """问答里存着引用的原话（text）和当时的块号（ord）。文章后来重切过，那个块号上就可能是别的段落：
+    财报换一版转换程序，当晚全部重切。返回 {第几条引用: 现在的地址}，没挪的、找不到的不在里面。"""
+    marks = [
+        (at, item["article_id"], item["ord"], hashlib.md5(item["text"].encode()).hexdigest())
+        for at, item in enumerate(cited)
+        if item.get("article_id") is not None and item.get("ord") is not None and item.get("text")
+    ]
+    if not marks:
+        return {}
+    changed = [row["at"] for row in conn.execute(
+        """
+        SELECT w.at FROM unnest(%s::int[], %s::bigint[], %s::int[], %s::text[]) AS w (at, article_id, ord, mark)
+        LEFT JOIN article_chunks c ON c.article_id = w.article_id AND c.ord = w.ord
+        WHERE md5(c.body) IS DISTINCT FROM w.mark
+        """,
+        [list(column) for column in zip(*marks, strict=True)],
+    )]
+    if not changed:
+        return {}
+    bodies: dict[tuple[int, str], dict[int, str]] = defaultdict(dict)
+    anchors = {}
+    for row in conn.execute(
+        "SELECT article_id, ord, lang, anchor, body FROM article_chunks WHERE article_id = ANY(%s)",
+        (list({cited[at]["article_id"] for at in changed}),),
+    ):
+        bodies[row["article_id"], row["lang"]][row["ord"]] = _NOT_LETTERS.sub("", row["body"])
+        anchors[row["article_id"], row["ord"]] = row["anchor"]
+    moved = {}
+    for at in changed:
+        article_id, was, lang = cited[at]["article_id"], cited[at]["ord"], cited[at].get("lang") or ""
+        place = _holding(_NOT_LETTERS.sub("", cited[at]["text"]), was, bodies[article_id, lang])
+        if place and place != (was, was):
+            moved[at] = chunk_url(article_id, place[0], anchors[article_id, place[0]], place[1])
+    return moved
+
+
+def _holding(text: str, was: int, bodies: Mapping[int, str]) -> tuple[int, int] | None:
+    """写着这段话的是第几块到第几块。text 和 bodies 都只剩字和数字。
+
+    整段原样还在的就是它，几块一样的取离原来最近的。改过几个字、换了切法的，认写着最多截的那一块；这段话
+    切成了两半的，紧挨着的那一块写着剩下的（要四分之一以上），一起算上。连四分之一都没写着，算没找到。
+    """
+    same = [ord_ for ord_, body in bodies.items() if body == text]
+    if same:
+        nearest = min(same, key=lambda ord_: abs(ord_ - was))
+        return nearest, nearest
+    step = max(1, (len(text) - _SNIP) // (_SNIPS - 1))
+    snips = {text[at : at + _SNIP] for at in range(0, max(1, len(text) - _SNIP + 1), step)}
+    held = {ord_: sum(snip in body for snip in snips) for ord_, body in bodies.items()}
+    best = max(held, key=lambda ord_: (held[ord_], -abs(ord_ - was)), default=None)
+    if best is None or held[best] * 4 < len(snips):
+        return None
+    rest = [snip for snip in snips if snip not in bodies[best]]
+    beside = [
+        ord_ for ord_ in (best - 1, best + 1) if sum(snip in bodies.get(ord_, "") for snip in rest) * 4 >= len(snips)
+    ]
+    return min([best, *beside]), max([best, *beside])
+
+
 _HTML_HEADING = re.compile(r"^\s*<h[1-6]\b", re.I)
 _TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"[ \t ]+")

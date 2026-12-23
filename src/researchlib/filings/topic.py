@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from researchlib import readable
-from researchlib.filings import row
+from researchlib.filings import NAME_ROW, metric, row
 
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
@@ -21,7 +21,8 @@ _SAME = (
     ("利润", "溢利", "盈利"),
     ("海外", "境外", "国外", "国际市场", "国际业务", "国际电商", "国际分部", "亚太", "美洲", "欧洲"),
     ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"),
-    ("净息差", "净利息收益率"),
+    ("净息差", "净利息收益率"), ("门店", "零售点", "销售点", "专卖店"),
+    ("用户", "活跃账户"), ("充电站", "超充站"), ("云", "云业务", "云服务", "云计算", "智能云"),
 )
 # 美股的财报是英文，配了中文的只有常用的科目和指标，一段里头一次写到的那一处（glossary）。读者常问的，照英文也找。
 _ENGLISH = {
@@ -35,15 +36,36 @@ _ENGLISH = {
 _ASKED = re.compile("|".join(sorted(_ENGLISH, key=len, reverse=True)))
 # 「中国市场」「云业务」说的就是中国、云。英文不这么带上一个词，跟着别的词问的时候不找。
 _LOOSE = frozenset(("市场", "业务", "板块"))
+# 问有多少的：「员工人数」「门店数量」「经销商数」。财报里常常只写「本集团有 119,398 名雇员」，没有「人数」两个字。
+_HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
+_EACH = "[家名个人间座台架辆户位项件款套股笔]"
+_MANY = "(?:百万|[万亿])"
+_YEAR = r"(?!(?:19|20)\d\d\b(?!,\d))"
+# 数在前面：「731 间门店」「939, 914, and 890 warehouses」「16,000 full-time employees」。
+_COUNT_OF = re.compile(
+    rf"(?<![\d.,$¥€前]){_YEAR}\d++(?:[,.]\d++)*+(?:\s?{_MANY}?\s?{_EACH}[^\d\s，。；：,;:.%]{{0,8}}"
+    r"|(?: [mb]illion)?(?: (?!basis |percent|years|months|weeks|days|of |to |in )[a-z-]++){0,3} )$")
+# 数在后面：「门店数量为 60,533 家」「付费用户数创下 3,400 万」「employee headcount worldwide was 134,785」。
+# 中文隔着别的话的不算（「“数字员工”已为全行业超过 30 万家商户提供支持」）。
+_COUNT_IS = re.compile(
+    r"[总人家数量目已共合计约近逾超过达到为有是创下\s⁰¹²³⁴-⁹]{0,12}\d[\d,.]*+\s?"
+    rf"(?:{_MANY}?\s?{_EACH}|{_MANY}(?![元港美人]))"
+    r"|(?:〔[^〕]*+〕|[^\d，。；：,;:.%$〔一-鿿]){0,30}+"
+    rf"{_YEAR}(?:\d{{1,3}}(?:,\d{{3}})++|\d{{3,}}+|[\d.]++ [mb]illion)"
+    r"(?=[.,;)](?!\d)|\s(?:people|persons|full|part|as|in|at|and|or|world|global)|\s*$)")
+# 数的是这一期添了几个、减了几个，不是一共有多少。
+_ADDED = re.compile(r"增|减|新|开(?!支)|(?<!相)关|new\b|net\b|open|clos|add|transfer|convert")
+_HOLDS = re.compile(r"截至|拥有|超过|设有|\b(?:had|have|operate|employ|more than|over|as of|at the end)\b", re.I)
+_IN_ALL = re.compile(r"全球|共有?|合[共计]|总[数计]|worldwide|global|\btotal|\bcountries", re.I)
 _FIGURE = re.compile(
     r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d")
 _CHANGE = re.compile(
     r"同比|增[长加至幅]|上[升涨]|提[升高]|下[降跌滑]|减[少至]|降[低至]|扩大|收窄|较(?:上年|去年|20\d\d)|相比"
     r"|\b(?:increas|decreas|gr[eo]w|declin|rose|fell|higher|lower|compared|up |down )", re.I)
 # 只和上一季比的：一门生意有淡季旺季，先看和去年同期比的。
-_LAST_QUARTER = re.compile(r"环比(?!.*同比)|sequential|(?:prior|previous|preceding) quarter", re.I)
+_LAST_QUARTER = re.compile(r"^(?!.*同比).*环比|sequential|(?:prior|previous|preceding) quarter", re.I)
 _CAUSE = re.compile(
-    r"由于|因为|得益|受[惠益]|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
+    r"由于|因为|得益|受(?:[惠益]|[^，。；]{1,40}影响)|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
     r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
 # 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
 _TRANSLATED = re.compile(r"[换折]算")
@@ -51,7 +73,7 @@ _TRANSLATED = re.compile(r"[换折]算")
 _SALES = re.compile(r"[^，。；,;]{0,20}?(?:收入|收益|营业额|销售额|销量|revenue|sales)", re.I)
 # 一句话开头说的是哪一期的，不算字数：「截至2026年9月30日止三个月，云业务收入为……」。
 _WHEN = re.compile(
-    r"(?:截至|[于自在])?20\d\d年(?:\d{1,2}月(?:\d{1,2}日)?|第?[一二三四1-4]季度?|[上下]半年|年度)?"
+    r"(?:截至|[于自在])?20\d\d年(?:\d{1,2}(?:-\d{1,2})?月(?:\d{1,2}日)?|[第前]?[一二三四1-4]季度?|[上下]半年|年度)?"
     r"(?:止[^，。；]{1,6}?[月度])?[，,的]?")
 # 页脚的注：「¹ 长青游戏指……」「4 小米汽车销售门店包括……」「(1) Excludes……」。
 _FOOTNOTE = re.compile(
@@ -64,16 +86,33 @@ _BACK = re.compile(r"附注|注释|风险|释义|(?:^|› )notes?\b|risk factors
 _AROUND = re.compile(
     r"所处的?行业|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
     r"|outlook|guidance", re.I)
+# 港股年底的公告把第四季度和全年各讲一遍，年中的把第二季度和上半年各讲一遍，常常季度的在前面。
+_QUARTER = re.compile(r"(?<!前)[一二三四]季|[本该]季|[三3]个月|止季度|\bthree months\b|\bquarter\b", re.I)
+_LONGER = re.compile(
+    r"年度|全年|财年|止一年|[上下]半年|(?:[六九]|十二|6|9|12)个月|前三季"
+    r"|\b(?:year|(?:six|nine|twelve) months) ended\b|\b(?:fiscal|full)[ -]year\b", re.I)
+_YEAR_ALONE = re.compile(
+    r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
 TOLD = 1.25  # 到这个分，是在讲它；不到的，只是附注的表里有这几个字，或者说别的事时带了一句。
 
 Groups = Sequence[tuple[float, Sequence[str]]]
 
 
-def named(groups: Groups) -> Groups:
-    """问的几个词，加上财报里的叫法。"""
+def named(groups: Groups, asked: str = "") -> Groups:
+    """问的几个词，加上财报里的叫法。asked 是问的那几个字：「经营利润」切成了两个词的，并回一个。
+
+    「门店数」「（多少）家门店」拆成门店和数量。
+    """
     every = []
+    for names in metric.asked(asked):
+        every.append((max((weight for weight, forms in groups if forms[0] in names[0]), default=1.0), names))
+        groups = [(weight, forms) for weight, forms in groups if forms[0] not in names[0]]
     for weight, forms in groups:
+        thing = _HOW_MANY.sub("", forms[0]).lstrip("家个名间")
+        if thing in _ENGLISH and thing != forms[0]:
+            every.append((weight, ["数量"]))
+            forms = [thing, *forms]
         same = [other for words in _SAME if set(words) & set(forms) for other in words]
         said = [word for form in forms for word in _ENGLISH.get(form, ())]
         every.append((weight, list(dict.fromkeys([*forms, *same, *said]))))
@@ -85,7 +124,8 @@ def _in_english(chunks: Sequence[Mapping], groups: Groups) -> Groups:
     every = []
     for weight, forms in groups:
         words = _ASKED.findall(forms[0])
-        if not words or words == [forms[0]] or any(forms[0] in chunk["body"] for chunk in chunks):
+        if (not words or words == [forms[0]] or metric.named(forms[0])
+                or any(forms[0] in chunk["body"] for chunk in chunks)):
             every.append((weight, forms))
         else:
             every += [(weight / len(words), [word, *_ENGLISH[word]]) for word in words]
@@ -97,13 +137,17 @@ def footnote(line: str) -> bool:
     return _FOOTNOTE.match(line) is not None and not ((cells := row(line)) and cells.values)
 
 
-def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float] | None:
+def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False) -> tuple[int, str, float] | None:
     """各段按先后。返回（第几段, 从哪一句看起, 有多像在讲它），一样像的取一句就说清楚的、前面的；几个词没有一段写全的，
-    是 None。"""
+    是 None。longer：要的是一整年、半年的，只说了一个季度的往后排。"""
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
+    things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
+    counting = 0 < len(things) < len(groups)
+    groups = things if counting else groups
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
+    only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
     best: tuple[tuple[float, int], int, str] | None = None
     for at, chunk in enumerate(chunks):
         heading = chunk["heading"] or ""
@@ -111,13 +155,69 @@ def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float]
         if len(titled | _said(chunk["body"], words)) < len(words):
             continue
         back = 0.2 * (_BACK.search(heading) is not None) + 0.3 * (_AROUND.search(heading) is not None)
-        for line, starts, unit, end, more in _windows(readable.tidy(chunk["body"]), words):
+        lines = readable.tidy(chunk["body"])
+        for line, starts, unit, end, more in _windows(lines, words):
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
-            rank = round(score + _worth(line, starts, unit.start, end, words, titled), 2), -more
+            if counting:
+                worth = _counted(line, unit.start, end, words)
+                if not worth:
+                    continue
+            else:
+                worth = _worth(line, starts, unit.start, end, words, titled, only, heading)
+            if longer and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
+                # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
+                worth -= 0.35 if only else 0.2
+            rank = round(score + worth, 2), -more
             if best is None or rank > best[0]:
                 best = rank, at, line[unit.start:unit.end]
     return best and (best[1], best[2], best[0][0])
+
+
+def _of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end: int) -> bool:
+    """line[start:end] 说的只是一个季度的。自己没写哪一期的（「经营现金流为 26 亿元」），看前面最近写着的是哪一期：
+    同一段前面、上面几行（表格的行看表名）、标题。"""
+    cells = row(line)
+    a_row = cells is not None and bool(cells.values)
+    if a_row:  # 列名只写「2025」的，是一年还是一季看表名
+        said, before = " ".join(cells.names), [heading, *(name for name in above if NAME_ROW.fullmatch(name))]
+    else:
+        said, before = line[start:end], [heading, *above, line[:start]]
+    if _QUARTER.search(said) or _LONGER.search(said):
+        return _LONGER.search(said) is None
+    if _YEAR_ALONE.search(said) and not a_row:
+        return False
+    for text in reversed(before):
+        quarter, longer = (max((one.end() for one in kind.finditer(text)), default=0) for kind in (_QUARTER, _LONGER))
+        if quarter or longer or not a_row and _YEAR_ALONE.search(text):
+            return quarter > longer
+    return False
+
+
+def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]]) -> float:
+    """问有多少的：这几句里数着它的，说的又是一共有多少的，分高。没数着的是 0，不摆。"""
+    forms = [form for forms in words for form in forms]
+    cells = row(line)
+    if cells and cells.values:
+        # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。
+        label = re.sub(r"[（(〔].*", "", cells.label).casefold().strip()
+        return 0.8 * (label.endswith((*forms, *(form + "s" for form in forms)))
+                      or re.search("数[量目]|[人家户总]数", line) is not None)
+    folded = "" if footnote(line) else line[start:end].casefold()
+    adding = any(_ADDED.search(form) for form in forms)  # 问的就是新开了多少家
+    best = 0.0
+    for form in forms:
+        at = _find(folded, form)
+        while at >= 0:
+            of = _COUNT_OF.search(folded, max(0, at - 48), at)
+            first = of.start() if of else at
+            if (of or _COUNT_IS.match(folded, at + len(form))) and (
+                adding or not _ADDED.search(folded, max(0, first - (12 if of else 4)), at)
+            ):
+                near = folded[max(0, first - 40):at + len(form) + 40]
+                best = max(best, 0.7 + 0.1 * bool(_HOLDS.search(near)) + 0.1 * bool(_IN_ALL.search(near)))
+            at = folded.find(form, at + 1)
+    return best
 
 
 def _windows(lines: Sequence[str], words: Sequence[Sequence[str]]):
@@ -162,14 +262,25 @@ def _stands(folded: str, at: int, form: str) -> bool:
     return len(form) > 3 or re.match(r"s?(?![a-z])", after) is not None  # AI 不是 aim，GPU 也写 GPUs
 
 
+def _lead(before: str) -> float:
+    """它前面写了多少字：打头就是它的是 1。"""
+    return max(0.0, 1 - readable.measure(_WHEN.sub("", before)) / _LEAD)
+
+
 def _worth(
     line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]], titled: frozenset[int],
+    only: metric.Metric | None, heading: str,
 ) -> float:
     """这几句有多像在讲它。说的是别的事、到末尾才提到它的（「行政开支增加，主要由于可灵……」），里面的数和原因打对折。"""
     cells = row(line)
     if cells and cells.values:
-        named_here = len(titled | _said(cells.label, words)) == len(words)
-        return 0.4 if named_here and not _TRANSLATED.search(cells.label) else 0.15
+        # 「合并资产负债表」里问「合同负债」，要的是合同负债那一行，不是合同资产。
+        said = _said(cells.label, words)
+        named_here = len(titled | said) == len(words) and not _TRANSLATED.search(cells.label)
+        off = only.row_off(cells.label, cells.names, heading) if only else 0.0
+        # 「研发投入」这一节的表里是 53.6 亿元，费用表里的「研发费用」是 44.4 亿元：标题写着读者说的那一样的，就是它。
+        section = only is not None and words[0][0] in heading and words[0][0] in cells.label
+        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * section - 0.2 * off
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
@@ -178,10 +289,15 @@ def _worth(
     at, after = min(
         (found, found + len(form)) for forms in words for form in forms if (found := _find(folded, form)) >= 0)
     said = line[starts:end]
-    lead = max(0.0, 1 - readable.measure(_WHEN.sub("", line[starts:start + at])) / _LEAD)
+    lead = _lead(line[starts:start + at])
+    if only and (reported := only.reported(line, start, end)):  # 「……净溢利为18.16亿元，净利率为11.9%」
+        clause, quoted = reported
+        lead = max(lead, _lead(clause) - (0.5 if quoted else 0.3))
     why = _CAUSE.search(said) is not None
     told = 0.1 * why
     if _FIGURE.search(said):
         change = _CHANGE.search(said) is not None and not _LAST_QUARTER.search(said)
-        told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * (_SALES.match(line, start + after) is not None)
-    return 0.3 * lead + told * (0.5 + 0.5 * lead)
+        sales = only is None and _SALES.match(line, start + after) is not None
+        told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * sales
+    off = only.off(line, start, end, heading) if only else 0.0
+    return 0.3 * lead + told * (0.5 + 0.5 * lead) - 0.45 * off

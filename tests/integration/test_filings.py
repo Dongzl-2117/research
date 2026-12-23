@@ -577,7 +577,8 @@ def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site,
     assert period == newest and shown[-1] == "海外业务收入同比增长 31%，达到人民币 60 亿元。"
     assert not any("¹" in line for line in shown)
     # 一个字的、也是公司别名的产品名，检索词里没有，照样在里面找。
-    assert first("泡泡玛特财报 云")[1][0].startswith("云业务收入同比增长 53%")
+    for asked in ("泡泡玛特财报 云", "泡泡玛特财报 云收入"):
+        assert first(asked)[1][0].startswith("云业务收入同比增长 53%")
     assert "Labubu 系列的收入同比增长两成。" in first("泡泡玛特财报 LABUBU")[1]
     # 最近一份没讲的，往前找；说了哪一期的，只看那一期。
     assert first("泡泡玛特财报 分红") == (year, ["董事会建议派发末期股息每股 2.4 元，比上一年增加 18%。"])

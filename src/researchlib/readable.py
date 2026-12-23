@@ -46,8 +46,10 @@ _ENGLISH_END = re.compile(r"(?<!\b[A-Z])[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _CJK_RUN = re.compile(r"[\u3400-\u9fff]{3,}")
 _STRONG = re.compile(r"[；;]")
-_WEAK = re.compile(r"[，,：:]")
-_CLAUSE = re.compile(r"[^，,；;：:。！？!?]+[，,；;：:。！？!?]*")
+# 「4,611 家」「10:30」「August 30, 2026」里的逗号、冒号不断句。
+_INSIDE = r"(?<=\d)(?:[,:](?=\d)|,(?=\s(?:19|20)\d\d\b))"
+_WEAK = re.compile(rf"(?!{_INSIDE})[，,：:]")
+_CLAUSE = re.compile(rf"(?:[^，,；;：:。！？!?]|{_INSIDE})++[，,；;：:。！？!?]*")
 _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(

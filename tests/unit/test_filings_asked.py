@@ -112,6 +112,15 @@ def test_whether_a_period_was_named():
     assert not asked(" 财报 分红", TODAY).dated and not asked(" 最新财报 分红", TODAY).dated
 
 
+@pytest.mark.parametrize(("text", "longer"), [
+    (" 年报 毛利率", True), (" 中报 毛利率", True), (" 半年报 毛利率", True), (" 2025年财报 毛利率", True),
+    (" 去年的财报 毛利率", True), (" 财报 毛利率", False), (" 三季报 毛利率", False),
+    (" 2025年四季度财报 毛利率", False), (" 2025Q4财报 毛利率", False),
+])
+def test_whether_a_whole_year_or_half_is_meant(text, longer):
+    assert asked(text, TODAY).longer is longer
+
+
 @pytest.mark.parametrize(("text", "titles", "places"), [
     ("分析一下 的财报", CN, [0]),
     (" 财报 毛利率", HK, [0]),

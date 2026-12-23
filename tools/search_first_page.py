@@ -79,7 +79,9 @@ def place(passage: dict) -> str:
 
 def told(words) -> str:
     """先摆出来的几句，不带收着的，画线的写在【】里。"""
-    text = re.sub(r'<(p|span|tr|div) class="(?:figures )?rest".*?</\1>', "", str(words), flags=re.S)
+    # 配的中文（〔收入〕）写在收起来的话里头，也是 span，不先去掉，下一行会停在它那里，把后半句当成摆出来的。
+    text = re.sub(r'<span class="gloss">[^<]*</span>', "", str(words))
+    text = re.sub(r'<(p|span|tr|div) class="(?:figures )?rest".*?</\1>', "", text, flags=re.S)
     text = re.sub(r"<(/?)mark[^>]*>", lambda mark: "】" if mark[1] else "【", text)
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))).strip()
 

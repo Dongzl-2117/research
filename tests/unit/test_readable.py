@@ -440,3 +440,13 @@ def test_the_rows_the_opening_talks_about_are_pointed_out():
     # 摆出来的行行都说到，标了等于没标。
     two = readable.filed(readable.show(lines, every[2], every[2]))
     assert rows("会员费收入涨了。", two) == []
+
+
+def test_a_figure_or_a_date_is_not_cut_at_its_comma():
+    """12-23 正式网站上「operates 4,611 stores」从「611 stores」起画线，日期画到「October 31」就断。"""
+    line = "It operates 4,611 stores in the country because the rent is low there, and it plans more."
+    shown = readable.excerpt([line], [(1.0, ["stores"]), (1.0, ["rent"])])
+    assert shown.key == "It operates 4,611 stores in the country because the rent is low there"
+    line = "Net sales of the stores rose 7% for the months ended October 31, 2026, because more people came."
+    shown = readable.excerpt([line], [(1.0, ["sales"]), (1.0, ["stores"])])
+    assert "October 31, 2026" in shown.key
