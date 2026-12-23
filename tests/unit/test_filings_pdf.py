@@ -896,6 +896,24 @@ def test_a_full_width_table_under_two_columns_keeps_its_header():
     assert "".join(c.c for c in sorted(parts[-1], key=lambda c: (c.base, c.x0))).startswith("2026年2025年")
 
 
+def test_the_right_half_of_a_table_is_not_another_block_beside_the_text():
+    """现金流量表附注：左边几句「……列示如下：」，右边只有日期和零星几行数，对着左边的项目名，不能切成两块。"""
+    names = [("", "截至2026年6月30日止", "截至2025年6月30日止"), ("", "6个月期间", "6个月期间"), ("", "(未经审计)", "(未经审计)")]
+    page = [
+        (351, "与投资活动有关的现金"), *((380 + 12 * i, *name) for i, name in enumerate(names)),
+        (427, "收到的其他与投资活动有关的大额现金流入列示如下："), (439, "收回理财产品及其他投资款", "28,006,197", "16,725,000"),
+        (462, "支付的其他与投资活动有关的大额现金流出列示如下："), (473, "购买理财产品及其他投资款", "40,675,415", "11,905,673"),
+        (502, "与筹资活动有关的现金"), *((531 + 12 * i, *name) for i, name in enumerate(names)),
+        (578, "支付其他与筹资活动有关的的大额现金流出列示如下："), (590, "少数股东权益回购款", "-", "2,213,534"),
+        (601, "库存股增加", "-", "4,026,343"), (613, "支付租赁负债", "1,481,667", "1,382,879")]
+    found = []
+    for base, label, *values in page:
+        found += chars(label, 80 if label.endswith("：") else 89, base, em=9)
+        for value, right in zip(values, (405, 510), strict=False):
+            found += chars(value, 0, base, em=9, right=right)
+    assert len(zones(found, [], [])) == 1
+
+
 def test_columns_full_of_dates_and_percentages_are_still_two_columns():
     """正文里有的行一多半是数字：「比下降0.3个百分点至20.7%（二零二四」。"""
     found = []

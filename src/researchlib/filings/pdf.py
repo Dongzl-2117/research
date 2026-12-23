@@ -1806,6 +1806,12 @@ def _without_head(band: list[_Run], gutter: float) -> list[_Run]:
     return band[:keep]
 
 
+def _column_name(run: _Run) -> bool:
+    """「截至2026年6月30日止」「6个月期间」「(未经审计)」：表头里的字，底下是数，不是另一块文章。"""
+    text = "".join(c.c for c in run.chars).strip()
+    return len(text) <= 16 and bool(_PERIOD.search(text) or re.search(r"[个個]月", text))
+
+
 def _level(runs: list[_Run], with_: list[_Run]) -> float:
     """这些字里有几成和另一边的字在同一条行线上。"""
     bases = [r.base for r in with_]
@@ -1879,9 +1885,10 @@ def zones(chars: list, tables: list[Table], curves: list, depth: int = 0) -> lis
             if len(other) < 3:
                 continue
             figure = _figure(other, curves)
-            words = sum(any(c.c.isalpha() for c in r.chars) for r in other) >= 0.7 * len(other)
+            cells = [r for r in other if not _column_name(r)]  # 光有列名和数的，是一张表的右半边，项目名在左边
+            words = sum(any(c.c.isalpha() for c in r.chars) for r in cells) >= 0.7 * len(other)
             long = sum(r.prose and r.x1 - r.x0 >= wide for r in text)
-            if (figure or words or _named(other) >= 3) and long >= 3 and _level(other, text) < 0.5:
+            if (figure or words or _named(cells) >= 3) and long >= 3 and _level(other, text) < 0.5:
                 return True
             # 对得上的多，就是切在表格两列中间，切掉的那列还对着行
             if figure and len(other) >= 5 and _named(text) >= 3 and _level(other, text) < 0.2:
