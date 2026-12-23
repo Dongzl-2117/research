@@ -88,6 +88,7 @@ def test_a_question_about_the_whole_filing(text):
 @pytest.mark.parametrize(("text", "part"), [
     (" 年报 直销", "直销"), (" 财报 广告收入", "广告收入"), (" 2025年财报里直销怎么样", "直销"), (" 财报 云", "云"),
     (" 2026年第三季度业绩公告 游戏", "游戏"), (" 财报 毛利率为什么下降", "毛利率为 下降"),
+    (" 年报 内容支出", "内容支出"),
 ])
 def test_a_question_about_one_part_of_it(text, part):
     """part 和问题一样长，留下的字还在原来的地方。"""

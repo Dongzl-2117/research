@@ -72,6 +72,30 @@ def test_filings_have_their_own_words_for_it(asked, said):
     assert pick(asked, ("业务回顾", "这一段讲别的。"), ("业务回顾", said)) == (1, said)
 
 
+# 英文的财报。一段里写着好几个 the，和真的一样。
+INSURANCE = ("Insurance", "The combined ratio of the insurance group was 91.2% in the year, up from the 90.1% of 2025.")
+FLOAT = ("Insurance", "Float was $41 million at the end of the year. The cost of float in the insurance arm was low.")
+ADS = ("Results", "Average price per ad in the year increased 9%, driven by the growth of the advertising market.")
+RESEARCH = ("Results", "The research and training team is part of the group. The aim of the plan is said to be growth.")
+
+
+@pytest.mark.parametrize(("asked", "at"), [
+    ("保险 浮存金", 1), ("浮存金", 1), ("保险", 0),
+    ("广告价格", 2), ("广告 价格 增长", 2), ("广告 市场", 2),  # 连着问的拆开找；「市场」跟着「广告」问，写没写都行
+    ("搜索", None), ("AI", None),  # research 里没有 search，aim、said 里没有 AI
+    ("外卖", None),
+])
+def test_an_english_filing_is_read_by_its_english_words(asked, at):
+    told = pick(asked, INSURANCE, FLOAT, ADS, RESEARCH)
+    assert (told and told[0]) == at
+
+
+def test_words_run_together_stay_together_in_a_chinese_filing():
+    ads = ("业务回顾", "广告收入同比增长19%，单次点击价格上升。")
+    assert pick("广告价格", ads) is None
+    assert pick("广告价格", ads, ("业务回顾", "平均广告价格上升9%。")) == (1, "平均广告价格上升9%。")
+
+
 def test_how_well_it_is_told():
     """附注里有这几个字的，不到 TOLD：再看看前一份讲没讲。"""
     words = named([(1.0, ["分红"])])
