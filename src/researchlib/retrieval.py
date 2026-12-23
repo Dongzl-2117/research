@@ -32,7 +32,7 @@ from researchlib import embeddings, people, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
-from researchlib.filings.topic import TOLD, Groups, about, named, telling, turned
+from researchlib.filings.topic import TOLD, Groups, about, metrics, named, telling, turned
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -1353,6 +1353,9 @@ def _filings_ahead(
     if why and not any(explained for _one, explained in ahead):
         # A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。
         ahead += [one for one in before if one[1] and one[0].score >= TOLD][:1]
+    if not ahead and 0 < len(metrics(groups)) < len(groups):
+        # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
+        return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
     return [one for one, _explained in ahead], True
 
 

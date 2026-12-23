@@ -513,6 +513,10 @@ def test_a_filing_shows_what_the_company_took_in_and_made(conn, site, settings):
     [first] = retrieval.search_fragments(conn, "泡泡玛特 财报", scope, sources, limit=20).fragments
     assert first.asked and first.first > 16
     assert excerpt(first, (), filing=True).text == "净收入为人民币 500 亿元，同比增加 25%。净利润为人民币 139 亿元。"
+    # 还问了毛利率的，这一份没写，就给收入和利润。写了销售费用，从它看起；问的不是指标，没写到就没有。
+    for words, shown in (("收入 毛利率", first.first), ("收入 销售费用", first.first + 1), ("收入 会员", None)):
+        top = retrieval.search_fragments(conn, f"泡泡玛特财报 {words}", scope, sources, limit=20).fragments[:1]
+        assert [item.first for item in top if item.asked] == [shown] * (shown is not None), words
     # 问库也一样：标给排原文那一步的，是这一段和利润表。
     marked = [item for item in _read(conn, settings, "分析一下泡泡玛特最近的财报") if item.books]
     assert [item.ord for item in marked] == [first.first, first.first + 1] and "所得税费用" in marked[1].body
