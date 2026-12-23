@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from itertools import accumulate
 from pathlib import Path
 from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.filings import NAME_ROW, metric, row
+from researchlib.filings.accounts import TOTALS, figures
 
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
@@ -180,6 +182,25 @@ class Told(NamedTuple):
     explained: bool  # 问的是为什么，这一句说了原因
 
 
+class _Line(NamedTuple):
+    """一段里最像在讲它的一句。"""
+
+    rank: tuple[float, int]  # 分；一样的，取后面少连几截的
+    at: int  # 第几段
+    opens: tuple[int, int]  # 从这一段的第几行看起，前面有多少字
+    near: str
+
+    def beside(self, other: _Line) -> bool:
+        """两处一屏里都摆得下：表格的行隔不到三行，文字的连起来不超过一屏。"""
+        first, last = sorted((self, other), key=lambda line: line.opens)
+        if row(first.near) and row(last.near):
+            return last.opens[0] - first.opens[0] < 3
+        return last.opens[1] + readable.measure(last.near) - first.opens[1] <= readable.SHOWN
+
+
+Lines = Sequence[tuple[_Line, _Line | None]]
+
+
 def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, why: bool = False) -> Told | None:
     """各段按先后。一样像在讲它的，取一句就说清楚的、前面的；几个词没有一段写全的，是 None。
 
@@ -187,14 +208,92 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
     """
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
+    if len(groups) > 1 and (asked := metrics(groups)):
+        totals = _totals(chunks) if len(asked) < len(groups) else {}
+        return _together([_lines(chunks, [group], longer) for group in asked], why, totals)
+    found = _lines(chunks, groups, longer)
+    best = max((line for line, _reason in found), key=lambda line: line.rank, default=None)
+    if best is None:
+        return None
+    score = best.rank[0]
+    reason = max((reason for _line, reason in found if reason), key=lambda line: line.rank, default=None)
+    if why and reason and reason.rank[0] >= score - 0.4:  # 光有数，答不上为什么
+        return Told(reason.at, reason.near, score, True)
+    return Told(best.at, best.near, score, False)
+
+
+def metrics(groups: Groups) -> Groups:
+    """问的全是指标的（「收入 毛利率 研发费用」），收入、利润以外有哪几个。还问了别的（「游戏 毛利率」），是空的。"""
+    asked = [group for group in groups if not TOTALS.fullmatch(group[1][0])]
+    return asked if all(metric.named(forms[0]) for _weight, forms in asked) else []
+
+
+def _totals(chunks: Sequence[Mapping]) -> dict[int, _Line]:
+    """公司自己报收入、利润的是哪几段，各从哪一行看起。"""
+    found = {}
+    for report in figures(chunks):
+        said = report.lines[0]
+        for at in report.at:
+            lines = readable.tidy(chunks[at]["body"])
+            number = next((number for number, line in enumerate(lines) if said in line), None)
+            if number is not None:
+                opens = number, _before(lines)[number] + readable.measure(lines[number].partition(said)[0])
+                found.setdefault(at, _Line((0.0, 0), at, opens, said))
+    return found
+
+
+def _before(lines: Sequence[str]) -> list[int]:
+    """每一行前面有多少字。"""
+    return [0, *accumulate(readable.measure(line) for line in lines)]
+
+
+def _together(each: Sequence[Lines], why: bool, totals: Mapping[int, _Line]) -> Told | None:
+    """一次问几个指标的（「毛利率 净利率」）：每个照单独问的找，挑报了整个公司的数的指标最多的那一段，从最前面的一处
+    看起。常常一个在表里、一个在后面的文字里，没有一段都报了，那就给先问的那个。
+
+    totals：另外还问了收入、利润的（「收入 毛利率」），公司报这两样的是哪几段。每份都报在最前面，挨着也报了别的指标的
+    先挑。别的指标只带到一句、没说是多少（「经营利润率转为负数，主要由于毛利率下降」），不如给收入和利润，算没有。
+    """
+    told = _spot(each, False, totals)
+    reason = _spot(each, True, totals) if why else None
+    if told and reason and reason.score >= told.score - 0.4:
+        return reason._replace(score=told.score)
+    if told and totals and told.score < TOLD and not re.search(r"\d", told.near):
+        return None
+    return told
+
+
+def _spot(each: Sequence[Lines], explained: bool, totals: Mapping[int, _Line]) -> Told | None:
+    """几个指标凑在一起看，挑哪一段。explained：只看说了原因的几句。"""
+    spots: dict[int, dict[int, _Line]] = {}
+    for number, found in enumerate(each):
+        for line, reason in found:
+            if one := reason if explained else line:
+                spots.setdefault(one.at, {})[number] = one
+    best: tuple[float, Told] | None = None
+    for at, spot in sorted(spots.items()):
+        score = max(line.rank[0] for line in spot.values())
+        held = [line for line in spot.values() if line.rank[0] >= min(score, TOLD)]
+        worth = sum(
+            line.rank[0] * (1.0 if line.rank[0] >= TOLD else 0.3) * (1.0 if number else 1.1)
+            for number, line in spot.items())
+        if at in totals and score >= TOLD and any(totals[at].beside(line) for line in held):
+            worth += 0.5
+            held.append(totals[at])
+        if best is None or worth > best[0]:
+            best = worth, Told(at, min(held, key=lambda line: line.opens).near, score, explained)
+    return best and best[1]
+
+
+def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
+    """每一段里最像在讲它的那一句，和说了原因的里面最像的那一句。几个词没写全的段不算。"""
     things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
     counting = 0 < len(things) < len(groups)
     groups = things if counting else groups
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
     only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
-    best: tuple[tuple[float, int], int, str] | None = None
-    reason = best
+    every = []
     for at, chunk in enumerate(chunks):
         heading = chunk["heading"] or ""
         titled = _said(heading, words)
@@ -203,6 +302,9 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
         aside = _BACK.search(heading)  # 问的就是风险、商誉的，那一节正是要看的
         back = 0.2 * bool(aside and not _said(aside[0], words)) + 0.3 * (_AROUND.search(heading) is not None)
         lines = readable.tidy(chunk["body"])
+        before = _before(lines)
+        best: _Line | None = None
+        reason: _Line | None = None
         for line, starts, unit, end, more in _windows(lines, words):
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
@@ -216,18 +318,16 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
             if longer and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
-            this = (round(score + worth, 2), -more), at, line[unit.start:unit.end]
-            if best is None or this[0] > best[0]:
+            opens = unit.line, before[unit.line] + readable.measure(line[:unit.start])
+            this = _Line((round(score + worth, 2), -more), at, opens, line[unit.start:unit.end])
+            if best is None or this.rank > best.rank:
                 best = this
-            if (why and worth > 0 and (reason is None or this[0] > reason[0])
-                    and _explains(line, starts, unit.start, end, words)):
+            if worth > 0 and (reason is None or this.rank > reason.rank) and _explains(
+                    line, starts, unit.start, end, words):
                 reason = this
-    if best is None:
-        return None
-    score = best[0][0]
-    if reason and reason[0][0] >= score - 0.4:  # 光有数，答不上为什么
-        return Told(*reason[1:], score, True)
-    return Told(*best[1:], score, False)
+        if best is not None:
+            every.append((best, reason))
+    return every
 
 
 def _explains(line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]]) -> bool:
