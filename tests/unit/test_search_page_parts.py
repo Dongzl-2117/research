@@ -205,13 +205,36 @@ def test_rows_of_a_filing_go_back_into_a_table():
 
 
 def test_other_columns_start_another_table_and_a_wide_one_can_be_slid():
-    lines = ["收入：2026年 1；2025年 2", "北美：收入 1；成本 2；费用 3；利润 4", "公司靠会员费赚钱；货按成本价卖。"]
-    html = _filing(lines, 0, 2)
+    lines = ["收入：2026年 1；2025年 2", "北美：收入 1；成本 2；费用 3；利润 4", "欧洲：收入 1；成本 2；费用 3；利润 4",
+             "公司靠会员费赚钱；货按成本价卖。"]
+    html = _filing(lines, 0, 3)
     assert html.count("<table>") == 2 and html.count('role="region"') == 1
     assert html.endswith("<p>公司靠会员费赚钱；货按成本价卖。</p>")
     # 列名太长要折行：折在月、止后面，不把「52周」拆开。
     dated = _filing(["收入：2026年8月30日止52周 1；2025年8月31日止52周 2"], 0, 0)
     assert '<th scope="col">2026年<wbr>8月<wbr>30日止<wbr>52周</th>' in dated
+
+
+def test_one_long_row_stands_up():
+    """只有一行、列又多的（「收入：国内 …；海外 …」），横着摆在手机上只看得到前两列：竖过来，一个地方一行。"""
+    row = "收入：2026年 国内 700；2026年 海外〔Abroad〕 300；2026年 其他 —；2026年 合计 1,000"
+    stood = (
+        '<div class="figures{}"><table><thead><tr><td></td><th scope="col">2026年</th></tr></thead><tbody>'
+        '<tr><th scope="row" colspan="2">收入</th></tr><tr><th scope="row">国内</th><td>700</td></tr>'
+        '<tr><th scope="row">海外<span class="gloss">〔Abroad〕</span></th><td>300</td></tr>'
+        '<tr><th scope="row">其他</th><td>—</td></tr><tr><th scope="row">合计</th><td>1,000</td></tr>'
+        "</tbody></table></div>")
+    assert _filing([row], 0, 0) == stood.format("")
+    # 同一张表还有别的行收着的：展开以后换成原来的样子。
+    more = "成本：2026年 国内 400；2026年 海外〔Abroad〕 200；2026年 其他 —；2026年 合计 600"
+    html = _filing([row, more], 0, 0)
+    assert html.startswith(stood.format(" cut") + '<div class="figures rest" tabindex="0"')
+    assert html.count("<td>700</td>") == 2 and html.count("<td>600</td>") == 1
+    # 几期都有的，一期一列；列名拆不成「哪一期、哪里」的，整个列名写一行。
+    both = _filing(["收入：2026年 国内 7；2026年 海外 3；2025年 国内 6；2025年 海外 2"], 0, 0)
+    assert '<tr><th scope="row">海外</th><td>3</td><td>2</td></tr>' in both and both.count('scope="col"') == 2
+    mixed = _filing(["收入：按产品 雨伞 6；按产品 雨衣 4；按地区 国内 7；按地区 国外 3"], 0, 0)
+    assert '<tr><th scope="row">按地区 国外</th><td>3</td></tr>' in mixed and "<thead>" not in mixed
 
 
 def test_rows_in_an_article_stay_as_the_author_wrote_them():

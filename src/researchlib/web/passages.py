@@ -68,21 +68,60 @@ def _rows(lines) -> list[tuple[tuple, filings.Row]]:
 
 
 def _table(rows: list[tuple[tuple, filings.Row]]) -> Markup:
+    """几行一张小表。先摆的只有一行、列又多的，竖过来摆，展开才是原来的样子：横着摆，手机上只看得到前两列，
+    「国外」卖了多少要往右拉才有。"""
+    names = next(row.names for _line, row in rows if row.values)
+    seen = [(line, row) for line, row in rows if any(look != "rest" for _text, look in line)]
+    if len(names) <= _COLUMNS or not all(names) or sum(bool(row.values) for _line, row in seen) != 1:
+        return _level(rows)
+    if sum(bool(row.values) for _line, row in rows) == 1:
+        return _upright(seen)
+    whole = [(tuple((text, "rest") for text, _look in line), row) for line, row in rows]
+    return _upright(seen, " cut") + _level(whole)
+
+
+def _upright(rows: list[tuple[tuple, filings.Row]], look: str = "") -> Markup:
+    """「收入：2026年 国内 300；2026年 海外 200」：一个地方一行。几期都列了的，一期一列。"""
+    names, values = next((row.names, row.values) for _line, row in rows if row.values)
+    split = [name.partition(" ")[::2] for name in names]
+    periods, places = (list(dict.fromkeys(part)) for part in zip(*split, strict=True))
+    cells = dict(zip(split, values, strict=True))
+    if not all(places) or len(cells) != len(names) or len(names) != len(periods) * len(places) or not all(
+            re.search(r"\d", period) for period in periods):
+        periods, places = [""], list(names)
+        cells = {("", name): value for name, value in zip(names, values, strict=True)}
+    head = Markup("").join(Markup('<th scope="col">{}</th>').format(_folded(period)) for period in periods)
+    body = Markup("").join(
+        Markup('<tr><th scope="row" colspan="{}">{}</th></tr>').format(len(periods) + 1, _label(line, row))
+        for line, row in rows)
+    for place in places:
+        numbers = Markup("").join(Markup("<td>{}</td>").format(cells[period, place]) for period in periods)
+        body += Markup('<tr><th scope="row">{}</th>{}</tr>').format(_glossed(escape(place)), numbers)
+    return Markup('<div class="figures{}"><table>{}<tbody>{}</tbody></table></div>').format(
+        look, Markup("<thead><tr><td></td>{}</tr></thead>").format(head) if any(periods) else "", body)
+
+
+def _label(line, row: filings.Row) -> Markup:
+    label = _glossed(escape(row.label))
+    return Markup("<mark>{}</mark>").format(label) if any(look == "key" for _text, look in line) else label
+
+
+def _folded(name: str) -> Markup:
+    return Markup(_FOLD.sub("<wbr>", _glossed(escape(name))))
+
+
+def _level(rows: list[tuple[tuple, filings.Row]]) -> Markup:
     names = next(row.names for _line, row in rows if row.values)
     head, body = Markup(""), Markup("")
     if any(names):
-        folded = (Markup(_FOLD.sub("<wbr>", _glossed(escape(name)))) for name in names)
-        cells = Markup("").join(Markup('<th scope="col">{}</th>').format(name) for name in folded)
+        cells = Markup("").join(Markup('<th scope="col">{}</th>').format(_folded(name)) for name in names)
         head = Markup("<thead><tr><td></td>{}</tr></thead>").format(cells)
     hidden = [all(look == "rest" for _text, look in line) for line, _row in rows]
     for (line, row), rest in zip(rows, hidden, strict=True):
-        label = _glossed(escape(row.label))
-        if any(look == "key" for _text, look in line):
-            label = Markup("<mark>{}</mark>").format(label)
         cells = Markup("").join(Markup("<td>{}</td>").format(value) for value in row.values)
         body += Markup('<tr{}><th scope="row"{}>{}</th>{}</tr>').format(
             Markup(' class="rest"') if rest and not all(hidden) else "",
-            "" if row.values else Markup(' colspan="{}"').format(len(names) + 1), label, cells,
+            "" if row.values else Markup(' colspan="{}"').format(len(names) + 1), _label(line, row), cells,
         )
     wide = Markup(' tabindex="0" role="region" aria-label="数据表，可左右滑动"') if len(names) > _COLUMNS else ""
     return Markup('<div class="figures{}"{}><table>{}<tbody>{}</tbody></table></div>').format(

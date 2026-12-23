@@ -208,6 +208,29 @@ def test_the_lines_named_beforehand_show_first():
     # 没有要先摆的、对不上的，从头摆起。
     assert readable.quoted(lines, []) == readable.quoted(lines, ["没有这一句。", ""]) == readable.excerpt(lines)
     assert readable.quoted([], ["收入"]).lines == ()
+    # 一样的一行写了两遍的，要跟在上一句后面的那一遍；后面没有的，才回头找。
+    twice = ["分产品：", "雨伞：60", "其他：40", "分地区：", "境内：60", "其他：40"]
+    found = [line[0][1] for line in readable.quoted(twice, [twice[4], twice[5]]).lines]
+    assert found == ["rest", "rest", "rest", "rest", "", ""]
+    assert readable.quoted(twice, [twice[4], twice[1]]).text == "雨伞：60\n境内：60"
+
+
+def test_a_table_cut_in_two_reads_as_one():
+    """一张表断在两段里，两段连起来摆：后一段开头的「（接上表：……）」不用再写。"""
+    lines = ["（人民币千元）", "境内：2026年 700", "（接上表：人民币千元）", "境外：2026年 300", "上面各数未经审计。"]
+    shown = readable.filed(readable.quoted(lines, [lines[1], lines[3]]))
+    assert shown.text == "\n".join([lines[0], lines[1], lines[3]])
+    # 开头就是「（接上表：……）」的照旧是表名。
+    assert readable.filed(readable.quoted(lines[2:], [lines[3]])).text == "\n".join(lines[2:4])
+
+
+def test_the_name_of_a_table_does_not_claim_rows_under_another_heading():
+    """「（接上表：单位：元，“分产品”之下）」：下面换了「分地区：」，那几行就不在「分产品」之下了。"""
+    lines = ["（接上表：单位：元，“分产品 › 雨具”之下）", "雨衣：2026年 40",
+             "分地区：", "境内：2026年 70", "境外：2026年 30"]
+    assert readable.filed(readable.quoted(lines, [lines[1]])).text == "\n".join(lines[:2])
+    shown = readable.filed(readable.quoted(lines, lines[2:]))
+    assert shown.text == "\n".join(["（接上表：单位：元）", *lines[2:]])
 
 
 @pytest.mark.parametrize("text, whole", [

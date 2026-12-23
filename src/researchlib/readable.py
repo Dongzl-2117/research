@@ -768,14 +768,19 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
 
 
 def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
-    """先摆写着这几句原话的那几句、那几行，别的收着。一句都对不上的，从头摆起。"""
+    """先摆写着这几句原话的那几句、那几行，别的收着。一句都对不上的，从头摆起。
+
+    一样的一行写了两遍的（格力的「其他业务」，分产品、分地区各写一遍），取上一句后面的那一遍。
+    """
     every = units(lines)
     text = [squash(unit.of(lines)) for unit in every]
     joined, starts = "".join(text), [0, *accumulate(map(len, text))]
     open_: set[int] = set()
+    end = 0
     for quote in quotes:
         target = squash(quote)
-        if target and (at := joined.find(target)) >= 0:
+        at = joined.find(target, end) if target in joined[end:] else joined.find(target)
+        if target and at >= 0:
             end = at + len(target)
             open_ |= {index for index in range(len(every)) if starts[index] < end and starts[index + 1] > at}
     if not open_:
@@ -794,20 +799,29 @@ def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
     return Shown(tuple(out), chars, sum(len(text) for line in out for text, look in line if look == "rest"))
 
 
+_UNDER = re.compile("，?“[^”]*+”之下(?=）$)")
+
+
 def filed(shown: Shown, *, rows: int = 0) -> Shown:
     """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
     不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。"""
-    lines = ["".join(text for text, _look in line) for line in shown.lines]
+    every = [("".join(text for text, _look in line), line) for line in shown.lines]
+    # 挨着的两段连起来摆：表格断在这里，后一段开头的「（接上表：……）」不用再写。
+    every = [(text, line) for at, (text, line) in enumerate(every) if not at or not text.startswith("（接上表")]
+    lines = [text for text, _line in every]
     cells = [row(line) for line in lines]
-    open_ = {at for at, line in enumerate(shown.lines) if any(look != "rest" for _text, look in line)}
+    open_ = {at for at, (_text, line) in enumerate(every) if any(look != "rest" for _said, look in line)}
     more = _beside(cells, open_, rows)
     laid = [
         tuple((text, "" if look == "rest" else look) for text, look in line)
         if at in more or at in open_ and cells[at] else line
-        for at, line in enumerate(shown.lines)
+        for at, (_text, line) in enumerate(every)
     ]
     if open_ and (at := name_above(lines, min(open_ | more))) is not None:
-        laid[at] = ((lines[at], "name"),)
+        first = min(open_ | more)
+        # 「（接上表：单位：元，“分产品”之下）」：下面换了小标题的，那几行不在「分产品」之下了。
+        moved = any(cells[number] and not cells[number].values for number in range(at + 1, first + 1))
+        laid[at] = ((_UNDER.sub("", lines[at]) if moved else lines[at], "name"),)
     hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
     return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
 

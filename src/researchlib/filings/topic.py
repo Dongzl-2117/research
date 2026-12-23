@@ -410,7 +410,7 @@ def _said(text: str, words: Sequence[Sequence[str]]) -> frozenset[int]:
 
 
 def _find(folded: str, form: str) -> int:
-    """第一次写到的地方，没有是 -1。「非电商业务」讲的不是电商，research 里没有 search。"""
+    """第一次写到的地方，没有是 -1。「非电商业务」讲的不是电商，「入境外国人」没说境外，research 里没有 search。"""
     at = folded.find(form)
     while at >= 0 and not _stands(folded, at, form):
         at = folded.find(form, at + 1)
@@ -425,7 +425,7 @@ def _first(folded: str, words: Sequence[Sequence[str]]) -> tuple[int, int]:
 def _stands(folded: str, at: int, form: str) -> bool:
     before = folded[at - 1] if at else " "
     if not form[0].isascii():
-        return before != "非" and metric.is_it(folded, at, form)
+        return before != "非" and not folded.startswith("入境外", at - 1) and metric.is_it(folded, at, form)
     if before.isascii() and before.isalnum():
         return False
     after = folded[at + len(form):][:2]

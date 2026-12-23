@@ -280,7 +280,9 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
     else:
         shown = readable.excerpt(
             lines, groups, near=fragment.peak.body or "", told=told, asked=asked, skip=footnote if filing else None)
-    return readable.filed(shown, rows=TABLE_ROWS) if filing else readable.gridded(shown)
+    if not filing:
+        return readable.gridded(shown)
+    return readable.filed(shown, rows=0 if fragment.table else TABLE_ROWS)
 
 
 def _best_first(laid: list, official: set[str], lay, groups=()) -> list:
