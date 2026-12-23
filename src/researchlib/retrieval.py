@@ -2133,6 +2133,11 @@ def score_rows(
             for _form, counter in counters[id(term)]
         )
 
+    # 点了公司，问的就是它的生意；没点的，看意思最近的段落在讲什么。
+    factors = (
+        MECHANISM_FACTOR if focus_ids or not semantic
+        else mechanism_factors(rows, semantic, context.mechanism, official)
+    )
     newest = _newest_filings(rows, official) if official else {}
     filed_terms = _inside(query).terms if official else query.terms
     filed_weight = sum(group_weight.get(group, 0.0) for group in {term.group for term in filed_terms})
@@ -2303,7 +2308,7 @@ def score_rows(
         mult = anchor * (1.0 if filed is not None and _states_a_figure(body) else substance(body))
         if not query.overview:
             # 名人语录在打分时多半算没讲生意。问的就是他怎么说，他说这件事的话不打那个对折。
-            mult *= MECHANISM_FACTOR.get(None if his and mechanism == 0 else mechanism, 1.0)
+            mult *= factors.get(None if his and mechanism == 0 else mechanism, 1.0)
         age = _age_days(row.get("published_at"), now=context.as_of)
         if query.recent and age is not None:
             mult *= 0.55 + 0.9 * math.exp(-age / 400)
@@ -2389,6 +2394,26 @@ def filing_factor(query: Query, body: str, published, newest, *, tables: bool) -
 # 不打分，林文丰飞书的长文、晚点的新文章还有没打完的，按 0 算会把它们整批压下去（11-20 的 6 题里变差的那一题
 # 就是这样）。Zhilin 11-27 在卡片上选的；改回全是 1 就回到只记录、不改排序。概览类问题不乘（score_rows）。
 MECHANISM_FACTOR: dict[int | None, float] = {0: 0.5, 1: 0.9, 2: 1.0, None: 0.9}
+# 意思最近的这么多段里，没在讲生意的占到 EASE_FROM，那道对折开始放松；占到 EASE_FULL，和讲到一些的一样。
+NEAREST = 30
+EASE_FROM, EASE_FULL = 0.3, 0.65
+
+
+def mechanism_factors(
+    rows: list[dict], semantic: dict[tuple[int, int], float], mechanism: dict[tuple[int, int], int],
+    official: frozenset[str] = frozenset(),
+) -> dict[int | None, float]:
+    """MECHANISM_FACTOR，「没在讲生意」那道对折看问的是什么。
+
+    问怎么投资、怎么做人的（「什么时候该卖」「本分」「能力圈」），答得最好的本来就没在讲哪门生意：意思最近的三十段里
+    六成以上打的是 0 分。照样对折，段永平、芒格讲什么时候卖的几段，就排在碰巧写着「卖」字的收房、退货条款后面。
+    问生意的（「加盟为什么赚钱」「网络效应」），三十段里 0 分的只有几段，和以前一样。
+    """
+    written = ((row["article_id"], row["ord"]) for row in rows if row["source_id"] not in official)
+    near = sorted((key for key in written if key in semantic), key=lambda key: (-semantic[key], key))[:NEAREST]
+    share = sum(mechanism.get(key) == 0 for key in near) / len(near) if near else 0.0
+    ease = min(max((share - EASE_FROM) / (EASE_FULL - EASE_FROM), 0.0), 1.0)
+    return {**MECHANISM_FACTOR, 0: MECHANISM_FACTOR[0] + ease * (MECHANISM_FACTOR[1] - MECHANISM_FACTOR[0])}
 
 
 # 关键词分和语义分的融合权重。同一批样本里，按融合分重排的 NDCG@15：只看关键词 0.85，权重 0.4～0.65 都在

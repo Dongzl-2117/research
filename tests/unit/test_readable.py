@@ -342,6 +342,24 @@ def test_a_sentence_that_only_points_back_is_not_the_answer():
         assert readable.excerpt([text], groups).answers > 0
 
 
+def test_one_sentence_translated_twice_is_the_same_sentence():
+    groups = [(3.0, ["青石洗衣"]), (2.0, ["护城河"])]
+    before = (
+        "先看一个事实：青石洗衣自己就是这张取送网最大的客户。我预计它会把取送网开放给别的店，这会提高规模收益，"
+        "进而加深青石洗衣最终的护城河。"
+    )
+    again = "我预计公司会把取送网开放给别的店使用，这会提高规模回报，进而加深青石洗衣最终的护城河"
+    assert readable.repeats(again, before, groups) and not readable.alike(again, before)
+    # 搜的词条条都写着，去掉再比；去掉以后太短的看不出来。
+    assert not readable.repeats("青石洗衣的护城河在别处：客人搬走了，会员卡还能在另一个城市用", before, groups)
+    assert not readable.repeats("青石洗衣最终的护城河", before, groups)
+    # 换了一季，句子差不多，数不一样。
+    quarter = "青石洗衣第三季度的毛利率比去年同期高了 {} 个百分点，主要因为换了省水的机器"
+    assert readable.repeats(quarter.format(2), quarter.format(2) + "，还少请了人。", groups)
+    assert not readable.repeats(quarter.format(3), quarter.format(2) + "，还少请了人。", groups)
+    assert not readable.repeats("", before, groups) and not readable.repeats(again, "", groups)
+
+
 def test_what_was_told_before_is_not_told_again():
     groups = [(1.0, ["回购"]), (1.0, ["现金"])]
     quoted = "这家公司账上躺着三百亿现金，宁可放着，等便宜的时候才回购，因为买贵了是替走掉的股东抬价。"

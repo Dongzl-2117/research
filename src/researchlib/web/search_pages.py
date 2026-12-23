@@ -236,7 +236,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
-        laid = _best_first(laid, official, lay)
+        laid = _best_first(laid, official, lay, groups)
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
@@ -283,7 +283,7 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
     return readable.filed(shown, rows=TABLE_ROWS) if filing else shown
 
 
-def _best_first(laid: list, official: set[str], lay) -> list:
+def _best_first(laid: list, official: set[str], lay, groups=()) -> list:
     """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排。
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
@@ -297,7 +297,7 @@ def _best_first(laid: list, official: set[str], lay) -> list:
         known = shown.answers and fragment.source_id not in official
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
-    out = sorted(_told_once(sorted(laid, key=rank), lay), key=rank)
+    out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:
@@ -308,11 +308,12 @@ def _best_first(laid: list, official: set[str], lay) -> list:
     return out
 
 
-def _told_once(laid: list, lay) -> list:
-    """先摆的几句和前面一条是同一段话的，换成这一段里别的几句（lay）；换出来没答上问的，这条不列。
+def _told_once(laid: list, lay, groups=()) -> list:
+    """前面一条说过的话不再摆一遍：换成这一段里别的几句（lay），换出来没答上问的，这条不列。
 
-    Stratechery 常整段引自己写过的，两篇各译了一遍，检索按字面比（_EvidenceCopies）认不出来；
-    引完接着往下说的几句，才是这一篇要讲的。后面那条多说了不少的照列，点名要的财报每一份都列。
+    两种算说过：先摆的几句整个是同一段话；画线的那半句，前面一条里已经说了。Stratechery 常引自己写过的，几篇各译了
+    一遍，检索按字面比（_EvidenceCopies）认不出来；引完接着往下说的几句，才是这一篇要讲的。后面那条整段一样、又多说了
+    不少的照列，点名要的财报每一份都列。
     """
     kept: list = []
 
@@ -320,13 +321,18 @@ def _told_once(laid: list, lay) -> list:
         return next((
             other.text for _fragment, other in kept
             if len(shown.text) < 1.3 * len(other.text) and readable.alike(shown.text, other.text)
+            or readable.repeats(shown.key, other.text, groups)
         ), "")
 
     for fragment, shown in laid:
-        if not fragment.asked and (before := told(shown)):
-            shown = lay(fragment, before)
-            if shown.answers < ANSWERS_LEAST or told(shown):
-                continue
+        before: list[str] = []
+        underlined = bool(shown.key)
+        # 换出来的一句也可能是更前面哪条说过的，再换；换两次还是，就没有别的了。
+        while not fragment.asked and len(before) < 3 and (said_before := told(shown)):
+            before.append(said_before)
+            shown = lay(fragment, "\n".join(before))
+        if before and (shown.answers < ANSWERS_LEAST or underlined and not shown.key or told(shown)):
+            continue
         kept.append((fragment, shown))
     return kept
 
