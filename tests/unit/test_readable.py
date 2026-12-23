@@ -380,7 +380,8 @@ def test_asking_and_reporting_figures_are_not_explaining():
     told = "青石洗衣把毛利压到最低，利润来自会员费，客人省下的钱比年费多。"
     asking = "青石洗衣好在哪里？大包装？高周转？收会员费？成本低？价格低？都对，都不全。"
     figures = "青石洗衣上一季营收为 673 亿元，同比增长 8%，净利润为 20 亿元，毛利为 82 亿元，费用同比减少 3%。"
-    for empty in (asking, figures):
+    bare = "青石洗衣上一季营收 673 亿元，毛利 82 亿元，经营利润 31 亿元，净利润 20 亿元，费用 51 亿元。"
+    for empty in (asking, figures, bare):
         shown = readable.excerpt([empty + ASIDE, told + ASIDE], MODEL, asked=asked)
         assert told in shown.text and empty[:12] not in shown.text
 

@@ -101,8 +101,10 @@ _REASONS = re.compile(
     r"|reasons?|why)\b|" + _DEALS.pattern,
     re.I,
 )
-# 报数字的小句，写着「利润」「费用」也没有讲为什么：「净利润为 20 亿美元，同比增长 11%」。
-_REPORTED = re.compile(r"(?:为|达|约|是|：|:) ?\d[\d,.]* ?亿|同比|环比|\byear[- ]over[- ]year\b", re.I)
+# 报数字的小句，写着「利润」「费用」也没有讲为什么：「净利润为 20 亿美元，同比增长 11%」「毛利 2200 亿美元」。
+_REPORTED = re.compile(
+    r"(?:为|达|约|是|：|:|营收|收入|利润|毛利|净利|费用|成本|开支) ?\d[\d,.]* ?亿|同比|环比"
+    r"|\byear[- ]over[- ]year\b", re.I)
 # 目录里的标题多少字，见 _contents。
 TITLE_LEAST = 6
 TITLE_MOST = 40
