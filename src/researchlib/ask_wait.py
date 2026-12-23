@@ -11,9 +11,9 @@ import re
 from researchlib.ask_forms import ARRANGED, NOTE_FORMS
 from researchlib.ask_model import DEPTH_FAST
 
-# 排好的不够这么多条时用的默认秒数：找原文，分批读，挑和排，从头再看一遍。
+# 排好的不够这么多条时用的默认秒数：找原文，分批读，挑和排，从头再看一遍。「讲懂开市客」#95 是 24、47、425。
 TYPICAL = {
-    "full": {"find": 25.0, "read": 85.0, "write": 150.0, "check": 60.0},
+    "full": {"find": 25.0, "read": 60.0, "write": 400.0, "check": 50.0},
     "fast": {"find": 10.0, "read": 0.0, "write": 60.0, "check": 10.0},
 }
 ENOUGH = 5

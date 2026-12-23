@@ -919,4 +919,23 @@ def test_json_object_asks_deepseek_for_json_mode(tmp_path, monkeypatch):
     chat(_settings(tmp_path), [{"role": "user", "content": "只输出 JSON"}], json_object=True)
     chat(_settings(tmp_path), [{"role": "user", "content": "hi"}])
     assert payloads[0]["response_format"] == {"type": "json_object"}
+    assert payloads[0]["messages"] == [{"role": "user", "content": "只输出 JSON"}]
     assert "response_format" not in payloads[1]
+
+
+def test_a_prompt_that_forgot_to_say_json_still_goes_through(tmp_path, monkeypatch):
+    """DeepSeek 的 JSON 模式要消息里有「json」这个词，没有就退回 400：排好以后从头看一遍那一步因此一次都没跑成。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-not-real")
+    payloads = []
+
+    def fake_post(_settings, _token, payload):
+        payloads.append(payload)
+        return {"choices": [{"message": {"content": "{}"}}], "model": "deepseek-flash"}
+
+    monkeypatch.setattr(llm_module, "_post", fake_post)
+    asked = [{"role": "system", "content": "都好就输出 {}。"}, {"role": "user", "content": "一页"}]
+    chat(_settings(tmp_path), asked, json_object=True)
+    sent = payloads[0]["messages"]
+    assert "json" in "".join(message["content"] for message in sent).lower()
+    assert sent[0]["content"].startswith("都好就输出 {}。") and sent[1] == asked[1]
+    assert asked[0]["content"] == "都好就输出 {}。"  # 调用方手里的那份不动
