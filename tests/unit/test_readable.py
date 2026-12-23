@@ -224,6 +224,29 @@ def test_a_table_cut_in_two_reads_as_one():
     assert readable.filed(readable.quoted(lines[2:], [lines[3]])).text == "\n".join(lines[2:4])
 
 
+def test_items_left_empty_are_not_shown_as_headings():
+    """A 股的报表照模板把没有的项目也列上（「拆出资金：」），和小标题一个样：不摆。"""
+    lines = [
+        "（人民币元）", "流动资产：", "货币资金：期末 90；期初 80", "拆出资金：", "应收票据：",
+        "应收账款：期末 30；期初 20", "应收保费：", "应收分保账款：", "应收分保准备金：", "存货：期末 60；期初 50",
+        "非流动资产：", "长期股权投资：", "固定资产：期末 70；期初 60", "流动负债：", "短期借款：",
+    ]
+    every = readable.units(lines)
+    shown = readable.filed(readable.show(lines, every[1], every[-1]))
+    assert shown.text.split("\n") == [lines[at] for at in (0, 1, 2, 5, 9, 10, 12)]
+    assert _joined(shown) == lines and shown.hidden == sum(len(lines[at]) for at in (3, 4, 6, 7, 8, 11, 13, 14))
+    around = readable.filed(readable.show(lines, every[5], every[5]), rows=3)
+    assert around.text.split("\n") == [lines[at] for at in (0, 5, 9, 10, 12)]
+    # 一段里一个小标题都没有的，也一样。
+    middle = readable.filed(readable.show(lines[3:10], *(readable.units(lines[3:10])[at] for at in (0, -1))))
+    assert middle.text.split("\n") == [lines[5], lines[9]]
+    # 问的就是空着的那一行，照样摆出来；没有几行空着的表，没有数的就是小标题。
+    assert lines[6] in readable.filed(readable.show(lines, every[6], every[6])).text
+    small = ["（百万美元）", "资产：", "现金：2026年 9", "土地：", "厂房：2026年 5"]
+    whole = readable.units(small)
+    assert readable.filed(readable.show(small, whole[1], whole[-1])).text.split("\n") == small
+
+
 def test_the_name_of_a_table_does_not_claim_rows_under_another_heading():
     """「（接上表：单位：元，“分产品”之下）」：下面换了「分地区：」，那几行就不在「分产品」之下了。"""
     lines = ["（接上表：单位：元，“分产品 › 雨具”之下）", "雨衣：2026年 40",

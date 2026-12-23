@@ -244,10 +244,24 @@ def sentence_of(*paragraphs: str) -> str:
      ("57.1%", "150 basis points")),
     ("有效税率：2026年 21.5%；变动 (1) ppt", "有效税率", ("2026年", "变动"), ("21.5%", "(1) ppt")),
     ("Buildings：30 years", "Buildings", ("",), ("30 years",)),
+    ("June 14, 2026：Payment Date June 26, 2026；Dividend Per Share $0.50", "June 14, 2026",
+     ("Payment Date", "Dividend Per Share"), ("June 26, 2026", "$0.50")),
     ("流动资产：", "流动资产", (), ()),
 ])
 def test_a_line_of_a_table_goes_back_into_its_cells(line, label, names, values):
     assert filings.row(line) == filings.Row(label, names, values)
+
+
+@pytest.mark.parametrize("names, wide, expected", [
+    (("甲", "乙"), ("甲", "乙"), (0, 1)),
+    (("甲", "丙"), ("甲", "乙", "丙"), (0, 2)),
+    (("2026", "2025"), ("2026", "变动", "2025", "变动"), (0, 2)),
+    # 对不上的、次序反了的、有两种对法的、没有列名的。
+    (("丁",), ("甲", "乙"), None), (("乙", "甲"), ("甲", "乙"), None),
+    (("变动",), ("2026", "变动", "2025", "变动"), None), (("",), ("甲", ""), None), (("甲", "乙"), ("甲",), None),
+])
+def test_which_columns_a_row_with_empty_cells_fills(names, wide, expected):
+    assert filings.places(names, wide) == expected
 
 
 @pytest.mark.parametrize("line", [

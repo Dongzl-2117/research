@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from itertools import groupby
 
 from markupsafe import Markup, escape
 
@@ -27,6 +29,8 @@ _WRAPPED = 6
 _GLOSS = re.compile(r"〔[^〔〕]{1,40}〕")
 # 列名「2026年8月30日止52周」在手机上要折成两三行：折在这几处，不把「52周」拆开。
 _FOLD = re.compile(r"(?<=[年月止])(?=\d)")
+# 几列共用的那一段列名写着哪一期（「2026年」「本期发生额」）。英文的不拆：「Term loans」「Consumer credit」拆开不成话。
+_SHARED = re.compile(r"[一-鿿\d]")
 
 
 def words(shown: readable.Shown) -> Markup:
@@ -52,14 +56,19 @@ def words(shown: readable.Shown) -> Markup:
 
 
 def _rows(lines) -> list[tuple[tuple, filings.Row]]:
-    """从这一行起，同一张表的几行：列名一样，夹在中间的小标题（「流动资产：」）也算。凑不成表的是空的。"""
+    """从这一行起，同一张表的几行：列名一样，或者只少几格；夹在中间的小标题（「流动资产：」）也算。凑不成表的是空的。"""
     rows: list[tuple[tuple, filings.Row]] = []
-    names = None
+    names: tuple[str, ...] = ()
     for line in lines:
         row = filings.row("".join(text for text, _look in line))
-        if row is None or row.values and names is not None and row.names != names:
+        if row is None:
             break
-        names = row.names if row.values else names
+        if row.values:
+            wide = max(names, row.names, key=len)
+            every = [row, *(one for _line, one in rows if one.values and wide != names)]
+            if any(filings.places(one.names, wide) is None for one in every):
+                break
+            names = wide
         rows.append((line, row))
     while rows and not rows[-1][1].values:
         rows.pop()
@@ -70,9 +79,9 @@ def _rows(lines) -> list[tuple[tuple, filings.Row]]:
 def _table(rows: list[tuple[tuple, filings.Row]]) -> Markup:
     """几行一张小表。先摆的只有一行、列又多的，竖过来摆，展开才是原来的样子：横着摆，手机上只看得到前两列，
     「国外」卖了多少要往右拉才有。"""
-    names = next(row.names for _line, row in rows if row.values)
     seen = [(line, row) for line, row in rows if any(look != "rest" for _text, look in line)]
-    if len(names) <= _COLUMNS or not all(names) or sum(bool(row.values) for _line, row in seen) != 1:
+    shown = [row.names for _line, row in seen if row.values]
+    if len(shown) != 1 or len(shown[0]) <= _COLUMNS or not all(shown[0]):
         return _level(rows)
     if sum(bool(row.values) for _line, row in rows) == 1:
         return _upright(seen)
@@ -86,19 +95,20 @@ def _upright(rows: list[tuple[tuple, filings.Row]], look: str = "") -> Markup:
     split = [name.partition(" ")[::2] for name in names]
     periods, places = (list(dict.fromkeys(part)) for part in zip(*split, strict=True))
     cells = dict(zip(split, values, strict=True))
-    if not all(places) or len(cells) != len(names) or len(names) != len(periods) * len(places) or not all(
+    if all(places) and len(cells) == len(names) == len(periods) * len(places) and all(
             re.search(r"\d", period) for period in periods):
-        periods, places = [""], list(names)
-        cells = {("", name): value for name, value in zip(names, values, strict=True)}
-    head = Markup("").join(Markup('<th scope="col">{}</th>').format(_folded(period)) for period in periods)
+        lines = [(place, [cells[period, place] for period in periods]) for place in places]
+        head = Markup("").join(Markup('<th scope="col">{}</th>').format(_folded(period)) for period in periods)
+        head = Markup("<thead><tr><td></td>{}</tr></thead>").format(head)
+    else:  # 列名有重的（「变动」一列是金额、一列是百分比），一列一行照着摆。
+        lines, head = [(name, [value]) for name, value in zip(names, values, strict=True)], Markup("")
     body = Markup("").join(
-        Markup('<tr><th scope="row" colspan="{}">{}</th></tr>').format(len(periods) + 1, _label(line, row))
+        Markup('<tr><th scope="row" colspan="{}">{}</th></tr>').format(len(lines[0][1]) + 1, _label(line, row))
         for line, row in rows)
-    for place in places:
-        numbers = Markup("").join(Markup("<td>{}</td>").format(cells[period, place]) for period in periods)
-        body += Markup('<tr><th scope="row">{}</th>{}</tr>').format(_glossed(escape(place)), numbers)
-    return Markup('<div class="figures{}"><table>{}<tbody>{}</tbody></table></div>').format(
-        look, Markup("<thead><tr><td></td>{}</tr></thead>").format(head) if any(periods) else "", body)
+    for name, numbers in lines:
+        body += Markup('<tr><th scope="row">{}</th>{}</tr>').format(
+            _glossed(escape(name)), Markup("").join(Markup("<td>{}</td>").format(number) for number in numbers))
+    return Markup('<div class="figures{}"><table>{}<tbody>{}</tbody></table></div>').format(look, head, body)
 
 
 def _label(line, row: filings.Row) -> Markup:
@@ -110,15 +120,34 @@ def _folded(name: str) -> Markup:
     return Markup(_FOLD.sub("<wbr>", _glossed(escape(name))))
 
 
+def _head(names: Sequence[str]) -> Markup:
+    """列名。挨着的几列是同一期的（「2026年 金额」「2026年 占比」），「2026年」在上面只写一遍：每列都写全，
+    手机上光列名就占五六行。"""
+    split = [name.partition(" ")[::2] for name in names]
+    keys = [first if rest and _SHARED.search(first) else at for at, (first, rest) in enumerate(split)]
+    runs = [(key, [at for at, _key in run]) for key, run in groupby(enumerate(keys), key=lambda one: one[1])]
+    shared = any(len(columns) > 1 for _key, columns in runs)
+    above, below = Markup(""), Markup("")
+    for key, columns in runs:
+        if len(columns) == 1:
+            deep = Markup(' rowspan="2"') if shared else ""
+            above += Markup('<th scope="col"{}>{}</th>').format(deep, _folded(names[columns[0]]))
+            continue
+        above += Markup('<th scope="colgroup" colspan="{}"><span>{}</span></th>').format(len(columns), _folded(key))
+        below += Markup("").join(Markup('<th scope="col">{}</th>').format(_folded(split[at][1])) for at in columns)
+    if not shared:
+        return Markup("<thead><tr><td></td>{}</tr></thead>").format(above)
+    return Markup('<thead><tr><td rowspan="2"></td>{}</tr><tr>{}</tr></thead>').format(above, below)
+
+
 def _level(rows: list[tuple[tuple, filings.Row]]) -> Markup:
-    names = next(row.names for _line, row in rows if row.values)
-    head, body = Markup(""), Markup("")
-    if any(names):
-        cells = Markup("").join(Markup('<th scope="col">{}</th>').format(_folded(name)) for name in names)
-        head = Markup("<thead><tr><td></td>{}</tr></thead>").format(cells)
+    names = max((row.names for _line, row in rows if row.values), key=len)
+    head, body = _head(names) if any(names) else Markup(""), Markup("")
     hidden = [all(look == "rest" for _text, look in line) for line, _row in rows]
     for (line, row), rest in zip(rows, hidden, strict=True):
-        cells = Markup("").join(Markup("<td>{}</td>").format(value) for value in row.values)
+        there = dict(zip(filings.places(row.names, names) or (), row.values, strict=True)) if row.values else {}
+        values = (there.get(at, "") for at in range(len(names) if there else 0))
+        cells = Markup("").join(Markup("<td>{}</td>").format(value) for value in values)
         body += Markup('<tr{}><th scope="row"{}>{}</th>{}</tr>').format(
             Markup(' class="rest"') if rest and not all(hidden) else "",
             "" if row.values else Markup(' colspan="{}"').format(len(names) + 1), _label(line, row), cells,

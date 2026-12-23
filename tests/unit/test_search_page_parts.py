@@ -235,6 +235,38 @@ def test_one_long_row_stands_up():
     assert '<tr><th scope="row">海外</th><td>3</td><td>2</td></tr>' in both and both.count('scope="col"') == 2
     mixed = _filing(["收入：按产品 雨伞 6；按产品 雨衣 4；按地区 国内 7；按地区 国外 3"], 0, 0)
     assert '<tr><th scope="row">按地区 国外</th><td>3</td></tr>' in mixed and "<thead>" not in mixed
+    # 两列名字一样的（一列金额、一列百分比），两个数都在。
+    same = _filing(["收入：2026年 9；2025年 8；变动 1；变动 12.5%"], 0, 0)
+    assert '<th scope="row">变动</th><td>1</td></tr><tr><th scope="row">变动</th><td>12.5%</td>' in same
+
+
+def test_what_columns_share_is_written_once():
+    """「截至9月30日止三个月」底下「2026年」「2025年」：每列都写全，手机上光列名就占五六行。"""
+    lines = ["收入：截至9月30日止三个月 2026年 9；截至9月30日止三个月 2025年 7；变动 28.6%",
+             "成本：截至9月30日止三个月 2026年 6；截至9月30日止三个月 2025年 5；变动 20.0%"]
+    assert _filing(lines, 0, 1).startswith(
+        '<div class="figures"><table><thead><tr><td rowspan="2"></td>'
+        '<th scope="colgroup" colspan="2"><span>截至9月<wbr>30日止三个月</span></th>'
+        '<th scope="col" rowspan="2">变动</th></tr>'
+        '<tr><th scope="col">2026年</th><th scope="col">2025年</th></tr></thead><tbody>')
+    # 英文列名头一个词一样的，拆开不成话。
+    loans = _filing([f"{name}：Term loans 5；Term deposits 6" for name in ("2026年", "2025年")], 0, 1)
+    assert '<tr><td></td><th scope="col">Term loans</th><th scope="col">Term deposits</th></tr>' in loans
+
+
+def test_a_row_with_an_empty_cell_stays_in_its_table():
+    """「收入」不写占收入百分之几，段落里就少一格：还是一张表，那一格空着。"""
+    lines = ["收入：2026年 金额 900；2025年 金额 700；变动 28.6%",
+             "溢利：2026年 金额 90；2026年 占收入 10.0%；2025年 金额 35；2025年 占收入 5.0%；变动 157.1%",
+             "股息：2025年 金额 12"]
+    html = _filing(lines, 0, 2)
+    assert html.count("<table>") == 1
+    assert "<tr><th scope=\"row\">收入</th><td>900</td><td></td><td>700</td><td></td><td>28.6%</td></tr>" in html
+    assert "<tr><th scope=\"row\">股息</th><td></td><td></td><td>12</td><td></td><td></td></tr>" in html
+    # 有两种对法的（两列都叫「变动」）、列名对不上的，另起一张。
+    twice = ["收入：2026年 9；变动 3%；2025年 7；变动 2%", "成本：2026年 6；变动 1%"]
+    assert _filing(twice, 0, 1).count("<table>") == 2
+    assert _filing([lines[0], "门店：2026年 数目 9；2025年 数目 7"], 0, 1).count("<table>") == 2
 
 
 def test_rows_in_an_article_stay_as_the_author_wrote_them():

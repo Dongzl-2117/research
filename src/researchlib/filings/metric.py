@@ -74,6 +74,8 @@ _BALANCES = tuple(tuple(names.split("/")) for names in (
     "总资产/资产总额/资产总计/资产合计/total assets",
     "总负债/负债总额/负债合计/负债总计/total liabilities",
     "净资产/资产净值/股东权益/所有者权益/权益总额/权益总值/total equity/total shareholders/total stockholders",
+    "少数股东权益/非控制性权益/非控股权益/非控股股东权益/noncontrolling interest/non-controlling interest"
+    "/minority interest",
 ))
 # 周转要几天、负债占几成：也是整个公司一个数，各家叫法差得远。
 _RATIOS = tuple(tuple(names.split("/")) for names in (
@@ -104,7 +106,8 @@ _SHORT = {
 }
 # 前面还连着字的是别的：「其他应付款项」「短期借款」「流动资产净值」。
 _ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值"))
-_ANOTHER = re.compile("库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)")
+_ANOTHER = re.compile(
+    "库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)|经营(?:活动|性)?现金流[入出]|少数股东权益影响")
 
 
 def _any(names: Iterable[str]) -> str:
@@ -232,7 +235,7 @@ def named(text: str) -> bool:
 def is_it(text: str, at: int, name: str) -> bool:
     """text 从 at 写着的是 name，还是包着它的另一样东西：「库存股份」不是库存，「短期借款」只是借款里的一种，「截至 30
     日活跃门店」说的不是日活。"""
-    if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit():
+    if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit() or text[max(at - 2, 0):at] == "少数":
         return False
     longer = _ANOTHER.match(text, at)
     return (longer is None or longer.end() - at <= len(name)) and (

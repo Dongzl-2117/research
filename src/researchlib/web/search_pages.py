@@ -27,7 +27,7 @@ from markupsafe import Markup
 
 from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
 from researchlib.filings import on_request
-from researchlib.filings.topic import footnote, written
+from researchlib.filings.topic import answered, footnote, written
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
@@ -228,11 +228,13 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     inside = scope.article_id is not None
     official = {source.id for source in sources if source.kind in OFFICIAL_KINDS}
     groups, filed = found.query.snippet_groups(), found.query.snippet_groups(filing=True)
+    part = next((fragment.groups for fragment in fragments if fragment.groups), ())  # 问的是财报里的哪一块
 
     def lay(fragment, told: str = "") -> readable.Shown:
         filing = fragment.source_id in official
         within = written(filed, fragment.text) if filing else groups
-        return excerpt(fragment, within, filing=filing, told=told, asked=readable.asks(query, within))
+        shown = excerpt(fragment, within, filing=filing, told=told, asked=readable.asks(query, within))
+        return answered(shown, part, fragment.near) if filing and part else shown
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
