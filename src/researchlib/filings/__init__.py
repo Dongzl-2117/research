@@ -14,10 +14,10 @@ NAME_ROW = re.compile(r"（.+）|〔单位：.+〕")
 FORMAT = "filing"
 
 
-# 表格里的一个数：「$297,247」「$(1,970.4)」「(0.2)%」「增加0.7个百分点」，还有「$—」「nm」「不适用」。
+# 表格里的一个数：「$297,247」「$(1,970.4)」「(0.2)%」「增加0.7个百分点」，还有「$—」「不适用」「NM」「N/M*」「NA」。
 _VALUE = re.compile(
     r"(?:HK|US|RMB)?[$¥€£\d,.%％()（）+\-–—−*/⁽⁾⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉx倍]{1,24}(?:bps|pp)?"
-    r"|(?:增加|减少)?\d[\d,.]*个百分点|nm|NM|N/A|n/a|不适用")
+    r"|(?:增加|减少|上升|下降|提[高升]|降低)?\d[\d,.]*个百分点|不[适適]用|(?i:n[/.]?[am]\.?)\*{0,2}")
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,7 @@ _TITLE = re.compile(r"(?P<company>.+?) ?(?:截至)?20\d\d")
 _YEAR = re.compile(r"20\d\d")
 _WORD = re.compile(r"[a-z]{2,}")
 _STOP = re.compile(r"[a-z)%\d][.!?][”\")]?(?:\s|$)")
+_LISTED = re.compile(r"\s*[•●▪‧·–]\s?\w")
 
 
 def title_parts(title: str) -> tuple[str, tuple[int, ...]] | None:
@@ -69,6 +70,15 @@ def has_sentence(body: str) -> bool:
         for line in body.split("\n"))
 
 
+def told(line: str) -> bool:
+    """成句的话，不是表格的行。列成几条的（「• a net increase of 110 basis points …; and」）、引出下面几条的
+    （「… comprised of:」）不带句号，也是。"""
+    if has_sentence(line):
+        return True
+    return "：" not in line and "；" not in line and (
+        _LISTED.match(line) is not None or len(_WORD.findall(line)) >= 5 and not _YEAR.match(line))
+
+
 def name_above(lines: Sequence[str], at: int) -> int | None:
     """只摘出表格的几行时，它们的表名在第几行：「（截至6月30日止六个月，人民币千元）」。段落里每张表的行前面都写着。
 
@@ -77,6 +87,6 @@ def name_above(lines: Sequence[str], at: int) -> int | None:
     for number in range(at, -1, -1):
         if NAME_ROW.fullmatch(lines[number]):
             return number if number < at else None
-        if has_sentence(lines[number]):
+        if told(lines[number]):
             return None
     return None

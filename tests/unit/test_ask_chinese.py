@@ -1,0 +1,96 @@
+"""挑出来的英文原文配中文：哪几行要译，译文的数怎么核，不对的重来一次。"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from researchlib import ask_chinese
+from researchlib.config import Settings
+from researchlib.llm import LLMError
+
+MARGIN = (
+    "• Gross margin〔毛利率〕 increased 150 basis points to 57.1%, which includes 360 basis points of tariff refunds.\n"
+    "• Gross profit〔毛利〕 decreased 6% to $1.3 billion."
+)
+RIGHT = "• 毛利率上升1.5个百分点，至57.1%，其中3.6个百分点来自关税退款。\n• 毛利下降6%，至13亿美元。"
+
+
+def test_only_english_sentences_are_put_into_chinese():
+    rows = "（In millions〔百万美元〕）\nNet sales〔净销售收入〕：2026年 $5,907；2025年 $5,323"
+    assert ask_chinese.english(f"{rows}\n{MARGIN}") == MARGIN
+    for text in (rows, "本季毛利率上升 1.5 个百分点，GAAP 口径下的 gross margin 是 57.1%。", "Revenue by segment"):
+        assert ask_chinese.english(text) == ""
+
+
+@pytest.mark.parametrize("source, chinese", [
+    (MARGIN, RIGHT),
+    (MARGIN, RIGHT.replace("1.5个百分点", "150个基点").replace("3.6个百分点", "360个基点")),
+    ("As of September 30, 2026, we had $17.85 billion and $27.59 billion of cash and short-term investments.",
+     "截至2026年9月30日，我们有178.5亿美元现金、275.9亿美元短期投资。"),
+    ("Net sales increased $27,335 or 10% during 2026, on higher sales at new warehouses opened in 2025 and 2026.",
+     "2026财年净销售额增加$27,335，增幅10%，来自2025年和2026年新开的门店。"),
+    ("As of December 31, 2025, our cash and cash equivalents were RMB108,900.6 million (US$15,572.6 million).",
+     "截至2025年12月31日，我们的现金及现金等价物为人民币1,089.006亿元（155.726亿美元）。"),
+])
+def test_a_faithful_translation_passes(source, chinese):
+    assert ask_chinese.wrong(source, chinese) == []
+
+
+@pytest.mark.parametrize("chinese, why", [
+    (RIGHT.replace("13亿", "130亿"), "130亿美元"),
+    (RIGHT.replace("下降6%", "下降16%"), "16%"),
+    (RIGHT.split("\n")[0], "少写了 2 个数"),
+    (MARGIN, "没有译成中文"),
+    ("", "没有译成中文"),
+])
+def test_a_number_that_is_not_in_the_filing_is_caught(chinese, why):
+    assert why in "；".join(ask_chinese.wrong(MARGIN, chinese))
+
+
+def _model(monkeypatch, *replies):
+    asked, left = [], list(replies)
+
+    def chat(settings, messages, *, usage, json_object):
+        asked.append((settings.llm_effort, messages[0]["content"], json.loads(messages[1]["content"])))
+        reply = left.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return json.dumps(reply, ensure_ascii=False), "synthetic"
+
+    monkeypatch.setattr(ask_chinese, "chat", chat)
+    return asked
+
+
+SETTINGS = Settings(
+    database_url="postgresql://unused", data_dir=Path("/tmp"), public_base_url="http://127.0.0.1:8088",
+    bind_host="127.0.0.1", bind_port=8088, allow_nonlocal_bind=False, sources_path=Path("/tmp/sources.yaml"),
+    display_timezone="Asia/Shanghai", llm_provider="deepseek", llm_effort="max",
+)
+
+
+def test_the_ones_that_do_not_match_are_asked_once_more(monkeypatch):
+    texts = {2: MARGIN, 5: "Comparable sales〔同店销售〕 decreased 13% as traffic and conversion both went down."}
+    sales = "同店销售下降13%，客流和成交率都在往下走。"
+    asked = _model(
+        monkeypatch, {"2": RIGHT.replace("13亿", "130亿"), "5": f"同店销售〔同店销售〕{sales[4:]}"}, {"2": RIGHT})
+    done, told = ask_chinese.translated(SETTINGS, texts, {})
+    assert done == {2: RIGHT, 5: sales}  # 〔〕不带进译文，换行照原文
+    assert told == {"asked": 2, "done": 2}
+    assert [list(given) for _effort, _system, given in asked] == [["2", "5"], ["2"]]
+    assert asked[0][0] == "low" and "130亿美元" in asked[1][1]
+
+
+@pytest.mark.parametrize("replies, tries", [
+    ([{"1": RIGHT.replace("6%", "9%")}] * 2, 2), ([LLMError("合成模型故障")], 1), ([{}, {}], 2),
+])
+def test_what_cannot_be_translated_right_stays_in_english(monkeypatch, replies, tries):
+    asked = _model(monkeypatch, *replies)
+    done, told = ask_chinese.translated(SETTINGS, {1: MARGIN}, {})
+    assert done == {} and told["done"] == 0 and told["wrong"]["1"] and len(asked) == tries
+
+
+def test_line_breaks_in_the_reply_are_kept():
+    assert ask_chinese._object(json.dumps({"1": "第一行\n第二行"})) == {"1": "第一行\n第二行"}
+    # 换行没有转义的 JSON 不合规矩，也读得出来。
+    assert ask_chinese._object('{"1": "第一行\n第二行"}')["1"].split() == ["第一行", "第二行"]

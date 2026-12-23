@@ -234,6 +234,10 @@ def sentence_of(*paragraphs: str) -> str:
     ("存货：2026年6月 6,101；2025年末 (5,472)", "存货", ("2026年6月", "2025年末"), ("6,101", "(5,472)")),
     ("Sales〔收入〕：52 weeks $297；变动% (20.1)%", "Sales〔收入〕", ("52 weeks", "变动%"), ("$297", "(20.1)%")),
     ("包括：薪酬：本期 nm；上期 增加0.7个百分点", "包括：薪酬", ("本期", "上期"), ("nm", "增加0.7个百分点")),
+    ("所得税：2026年 187；2025年 (72)；变动 N/M*；占比 NA", "所得税", ("2026年", "2025年", "变动", "占比"),
+     ("187", "(72)", "N/M*", "NA")),
+    ("净资产收益率：2025年 23.76；增减 下降2.39个百分点", "净资产收益率", ("2025年", "增减"),
+     ("23.76", "下降2.39个百分点")),
     ("截至2026年9月 1,493；截至2025年末 $—", "", ("截至2026年9月", "截至2025年末"), ("1,493", "$—")),
     ("Total：$53,398", "Total", ("",), ("$53,398",)),
     ("流动资产：", "流动资产", (), ()),
@@ -274,3 +278,17 @@ def test_no_preview_is_better_than_boilerplate(text):
 def test_a_long_preview_is_cut():
     said = sentence_of("期内收入增长 10%，" + "主要由于海外门店增加，" * 30 + "并且毛利率改善。")
     assert len(said) == 180 and said.endswith("…")
+
+
+def test_a_table_name_goes_with_its_rows_and_not_with_the_text_below():
+    lines = [
+        "（In thousands）",
+        "Gross profit：2026年 $1,338；2025年 $1,425",
+        "The increase in gross margin was primarily due to a net increase of 520 basis points, comprised of:",
+        "• an increase of 360 basis points;",
+        "Revenue：2026年 100%；2025年 100%",
+    ]
+    assert [filings.name_above(lines, at) for at in range(5)] == [None, 0, None, None, None]
+    # 列名写得长的一行还是表格的，下面几行照样有表名。
+    rows = ["（百万美元）", "2016年 Losses and expenses incurred through the year", "2017：2016年 $656；2017年 $1,3"]
+    assert filings.name_above(rows, 2) == 0

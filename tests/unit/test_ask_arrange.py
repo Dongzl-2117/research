@@ -498,6 +498,19 @@ def test_stored_pages_come_back_the_same_and_read_as_markdown():
     assert arrange.markdown(arrange.Arranged(), items, pages, "没有") == "没有"
 
 
+def test_an_english_piece_carries_its_chinese():
+    page, pages = _two()
+    items = {3: _item(3, SHOP), 5: _item(5, REPAIRS)}
+    last = len(page.cuts)
+    both = arrange.with_chinese(page, {last: "机器坏了要等。\n修一次四百。"})
+    assert [bool(cut.zh) for cut in both.cuts] == [at == last for at in range(1, last + 1)]
+    saved = arrange.as_json(both)
+    assert arrange.from_json(json.loads(json.dumps(saved))) == both
+    assert sum("zh" in cut for group in saved["groups"] for cut in group["cuts"]) == 1
+    # 跟在原文后面，标着是译文。
+    assert "\n>\n> 译文：机器坏了要等。\n>\n> 修一次四百。\n>\n> 王小明" in arrange.markdown(both, items, pages, "没有")
+
+
 def test_the_page_shows_the_piece_with_its_neighbours_tucked_away():
     item = _item(3, SHOP)
     [cut] = arrange.settle(_reply(("工资", [_pick(3, 2, 4, "一家店一年收 26 万元")])), _pages(item)).cuts

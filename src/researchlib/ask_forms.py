@@ -409,14 +409,14 @@ def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     """试写（docs/llm.md「不上线就试提示词」）核过才用。没给是 None，不对抛 ValueError。
 
     pick、arrange、recheck 换掉那一步的提示词；recheck 给空字符串是不要那一步。model 是排和看这两步换用的模型。
-    reuse 是上一次试写的编号，接着用它的资料和分批读的结果，只重做后两步。
+    reuse 是上一次试写的编号，接着用它的资料和分批读的结果，只重做后两步。chinese 是给英文的原文配中文（ask_chinese）。
     allowed：带了 unlisted、站点又设了站长邮箱才准用，别人拿不到一个随便写提示词的口子。
     """
     if value is None:
         return None
     if not allowed or form is None:
         raise ValueError("试写要带 form 和 unlisted，站点要设了站长邮箱")
-    known = (*TRIAL_TEXTS, "model", "reuse")
+    known = (*TRIAL_TEXTS, "model", "reuse", "chinese")
     if not isinstance(value, dict) or not set(value) <= set(known):
         raise ValueError(f"trial 里只能有 {'、'.join(known)}")
     out: dict = {}
@@ -435,6 +435,8 @@ def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
         if not isinstance(reuse, int) or isinstance(reuse, bool) or reuse <= 0:
             raise ValueError("trial.reuse 要是上一次试写的编号")
         out["reuse"] = reuse
+    if value.get("chinese") is True:
+        out["chinese"] = True
     return out
 
 

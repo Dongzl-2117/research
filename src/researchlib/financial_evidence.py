@@ -14,8 +14,8 @@ _SCALES = {
     "billion": 10**9, "万亿": 10**12, "trillion": 10**12,
 }
 _UNITS = {
-    "percent": "%", "百分比": "%", "基点": "bp", "bps": "bp", "basis points": "bp",
-    "percentage points": "个百分点", "times": "倍", "x": "倍", "×": "倍",
+    "percent": "%", "百分比": "%", "基点": "bp", "个基点": "bp", "bps": "bp", "basis points": "bp",
+    "percentage points": "个百分点", "百分点": "个百分点", "times": "倍", "x": "倍", "×": "倍",
     "$": "USD", "usd": "USD", "美元": "USD", "美金": "USD", "人民币": "CNY",
     "rmb": "CNY", "cny": "CNY", "元": "元", "港元": "HKD", "港币": "HKD", "hk$": "HKD", "hkd": "HKD",
     "nt$": "TWD", "新台币": "TWD",
@@ -29,7 +29,7 @@ _TOKEN = re.compile(
     # 「百万」「千」只在后面跟着钱、股、人时算数位（人民币43,507百万元）；「50千瓦时」「百万像素」照旧。
     r"(?:\s*(?:[多余个](?=万|亿))?(?P<scale>万亿|万|亿|(?:百万|千万|千)(?=元|美元|美金|港元|港币|人民币|欧元|日元|英镑|股|人(?!民))"
     r"|(?:trillion|billion|million|thousand|bn|mn|[kmb])(?![a-z])))?"
-    r"(?:\s*(?P<unit>个百分点|百分比|%|‰|倍|×|基点|美元|美金|人民币|新台币|港元|港币|欧元|英镑|日元|日圆|元"
+    r"(?:\s*(?P<unit>个?百分点|百分比|%|‰|倍|×|个?基点|美元|美金|人民币|新台币|港元|港币|欧元|英镑|日元|日圆|元"
     r"|(?:percentage points|basis points|percent|times|bps?|x|usd|hkd|cny|rmb|eur|gbp|jpy)(?![a-z])))?",
     re.I,
 )
