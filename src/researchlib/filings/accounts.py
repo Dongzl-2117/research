@@ -153,14 +153,14 @@ def figures(chunks: Sequence[Mapping]) -> list[Report]:
     booked = [said for at, chunk in enumerate(run, start) for said in _reported(at, chunk["body"]) if said.table]
     itself = [next((said for said in booked if said.name == name), None) for name in _WORDS]
     said = (said for at, chunk in enumerate(chunks[:start]) for said in _reported(at, chunk["body"]))
-    before = _pair(said, _booked(chunks, run) if run else {})
+    before = _pair(said, numbers(chunks, run) if run else {})
     found = [before] if before else []
     if all(itself) and not (before and all(said.table for said in before)):
         found.append(itself)
     return [_report(chunks, pair) for pair in found]
 
 
-def _booked(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> dict[str, set[str]]:
+def numbers(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> dict[str, set[str]]:
     """合并利润表里写着的收入和利润。季度的、半年的常常各有一张，都算；归公司股东的利润也算，摘要里报的多半是它。"""
     found: dict[str, set[str]] = {name: set() for name in _WORDS}
     for chunk in chunks:

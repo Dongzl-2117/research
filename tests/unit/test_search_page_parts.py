@@ -205,13 +205,68 @@ def test_rows_of_a_filing_go_back_into_a_table():
 
 
 def test_other_columns_start_another_table_and_a_wide_one_can_be_slid():
-    lines = ["收入：2026年 1；2025年 2", "北美：收入 1；成本 2；费用 3；利润 4", "公司靠会员费赚钱；货按成本价卖。"]
-    html = _filing(lines, 0, 2)
+    lines = ["收入：2026年 1；2025年 2", "北美：收入 1；成本 2；费用 3；利润 4", "欧洲：收入 1；成本 2；费用 3；利润 4",
+             "公司靠会员费赚钱；货按成本价卖。"]
+    html = _filing(lines, 0, 3)
     assert html.count("<table>") == 2 and html.count('role="region"') == 1
     assert html.endswith("<p>公司靠会员费赚钱；货按成本价卖。</p>")
     # 列名太长要折行：折在月、止后面，不把「52周」拆开。
     dated = _filing(["收入：2026年8月30日止52周 1；2025年8月31日止52周 2"], 0, 0)
     assert '<th scope="col">2026年<wbr>8月<wbr>30日止<wbr>52周</th>' in dated
+
+
+def test_one_long_row_stands_up():
+    """只有一行、列又多的（「收入：国内 …；海外 …」），横着摆在手机上只看得到前两列：竖过来，一个地方一行。"""
+    row = "收入：2026年 国内 700；2026年 海外〔Abroad〕 300；2026年 其他 —；2026年 合计 1,000"
+    stood = (
+        '<div class="figures{}"><table><thead><tr><td></td><th scope="col">2026年</th></tr></thead><tbody>'
+        '<tr><th scope="row" colspan="2">收入</th></tr><tr><th scope="row">国内</th><td>700</td></tr>'
+        '<tr><th scope="row">海外<span class="gloss">〔Abroad〕</span></th><td>300</td></tr>'
+        '<tr><th scope="row">其他</th><td>—</td></tr><tr><th scope="row">合计</th><td>1,000</td></tr>'
+        "</tbody></table></div>")
+    assert _filing([row], 0, 0) == stood.format("")
+    # 同一张表还有别的行收着的：展开以后换成原来的样子。
+    more = "成本：2026年 国内 400；2026年 海外〔Abroad〕 200；2026年 其他 —；2026年 合计 600"
+    html = _filing([row, more], 0, 0)
+    assert html.startswith(stood.format(" cut") + '<div class="figures rest" tabindex="0"')
+    assert html.count("<td>700</td>") == 2 and html.count("<td>600</td>") == 1
+    # 几期都有的，一期一列；列名拆不成「哪一期、哪里」的，整个列名写一行。
+    both = _filing(["收入：2026年 国内 7；2026年 海外 3；2025年 国内 6；2025年 海外 2"], 0, 0)
+    assert '<tr><th scope="row">海外</th><td>3</td><td>2</td></tr>' in both and both.count('scope="col"') == 2
+    mixed = _filing(["收入：按产品 雨伞 6；按产品 雨衣 4；按地区 国内 7；按地区 国外 3"], 0, 0)
+    assert '<tr><th scope="row">按地区 国外</th><td>3</td></tr>' in mixed and "<thead>" not in mixed
+    # 两列名字一样的（一列金额、一列百分比），两个数都在。
+    same = _filing(["收入：2026年 9；2025年 8；变动 1；变动 12.5%"], 0, 0)
+    assert '<th scope="row">变动</th><td>1</td></tr><tr><th scope="row">变动</th><td>12.5%</td>' in same
+
+
+def test_what_columns_share_is_written_once():
+    """「截至9月30日止三个月」底下「2026年」「2025年」：每列都写全，手机上光列名就占五六行。"""
+    lines = ["收入：截至9月30日止三个月 2026年 9；截至9月30日止三个月 2025年 7；变动 28.6%",
+             "成本：截至9月30日止三个月 2026年 6；截至9月30日止三个月 2025年 5；变动 20.0%"]
+    assert _filing(lines, 0, 1).startswith(
+        '<div class="figures"><table><thead><tr><td rowspan="2"></td>'
+        '<th scope="colgroup" colspan="2"><span>截至9月<wbr>30日止三个月</span></th>'
+        '<th scope="col" rowspan="2">变动</th></tr>'
+        '<tr><th scope="col">2026年</th><th scope="col">2025年</th></tr></thead><tbody>')
+    # 英文列名头一个词一样的，拆开不成话。
+    loans = _filing([f"{name}：Term loans 5；Term deposits 6" for name in ("2026年", "2025年")], 0, 1)
+    assert '<tr><td></td><th scope="col">Term loans</th><th scope="col">Term deposits</th></tr>' in loans
+
+
+def test_a_row_with_an_empty_cell_stays_in_its_table():
+    """「收入」不写占收入百分之几，段落里就少一格：还是一张表，那一格空着。"""
+    lines = ["收入：2026年 金额 900；2025年 金额 700；变动 28.6%",
+             "溢利：2026年 金额 90；2026年 占收入 10.0%；2025年 金额 35；2025年 占收入 5.0%；变动 157.1%",
+             "股息：2025年 金额 12"]
+    html = _filing(lines, 0, 2)
+    assert html.count("<table>") == 1
+    assert "<tr><th scope=\"row\">收入</th><td>900</td><td></td><td>700</td><td></td><td>28.6%</td></tr>" in html
+    assert "<tr><th scope=\"row\">股息</th><td></td><td></td><td>12</td><td></td><td></td></tr>" in html
+    # 有两种对法的（两列都叫「变动」）、列名对不上的，另起一张。
+    twice = ["收入：2026年 9；变动 3%；2025年 7；变动 2%", "成本：2026年 6；变动 1%"]
+    assert _filing(twice, 0, 1).count("<table>") == 2
+    assert _filing([lines[0], "门店：2026年 数目 9；2025年 数目 7"], 0, 1).count("<table>") == 2
 
 
 def test_rows_in_an_article_stay_as_the_author_wrote_them():

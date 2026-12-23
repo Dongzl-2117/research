@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from itertools import accumulate
 from pathlib import Path
 from typing import NamedTuple
 
 from researchlib import readable
+from researchlib.ask_quotes import squash
 from researchlib.filings import NAME_ROW, metric, row
 from researchlib.filings.accounts import TOTALS, figures
 
@@ -109,6 +111,10 @@ _YEAR_ALONE = re.compile(
     r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
 _SET_ASIDE = re.compile("(?:的|之)?(?:拨备|跌价|减值)")  # 问库存，「存货拨备」说的是提了多少拨备
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
+# 表格一行的名字里，括号和配的中文不是名字：「其他（主要包括……单独进行减值测试的应收账款减值准备转回等）」。
+_ASIDE = re.compile("[（(][^）)]*+[）)]|〔[^〕]*+〕|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾#*]")
+_GLOSS = re.compile("〔([^〕]*+)〕")
+_OF_LABEL = 0.2  # 问的词至少占这个名字的几成
 TOLD = 1.25  # 到这个分，是在讲它；不到的，只是附注的表里有这几个字，或者说别的事时带了一句。
 
 Groups = Sequence[tuple[float, Sequence[str]]]
@@ -226,6 +232,33 @@ def metrics(groups: Groups) -> Groups:
     """问的全是指标的（「收入 毛利率 研发费用」），收入、利润以外有哪几个。还问了别的（「游戏 毛利率」），是空的。"""
     asked = [group for group in groups if not TOTALS.fullmatch(group[1][0])]
     return asked if all(metric.named(forms[0]) for _weight, forms in asked) else []
+
+
+def answered(shown: readable.Shown, groups: Groups, near: str = "") -> readable.Shown:
+    """问的就是表格里的一行（「应收账款」），旁边还摆着别的行：标出那一行，不用在九行里找。near 是找的时候认出来的
+    那一行，没有的看项目名。几样一起问的（「收入 毛利率」），一行只写着一样，不标。别的行原来画了线的（问「经营利润」，
+    画的是「持续经营净利润」）去掉。"""
+    words = [forms for _weight, forms in groups]
+    lines = ["".join(text for text, _look in line) for line in shown.lines]
+    seen = {at: cells.label for at, line in enumerate(shown.lines) if (cells := row(lines[at])) and cells.values
+            and any(look != "rest" for _text, look in line)}
+    asked = [
+        at for at, label in seen.items()
+        if (squash(near) == squash(lines[at]) and len(_said(near, words)) == len(words) if near else _is(label, words))
+    ]
+    marked = asked if len(asked) == 1 < len(seen) else []
+    return replace(shown, lines=tuple(
+        ((lines[at], "key" if at in marked else ""),) if at in seen else line for at, line in enumerate(shown.lines)))
+
+
+def _is(label: str, words: Sequence[Sequence[str]]) -> bool:
+    """这一行记的就是问的那几样。「企业取得子公司……应享有被投资单位可辨认净资产公允价值产生的收益」提到了净资产，
+    记的是一笔收益。"""
+    for name in (_ASIDE.sub("", label).casefold(), *_GLOSS.findall(label)):
+        longest = [max((len(form) for form in forms if _find(name, form) >= 0), default=0) for forms in words]
+        if words and all(longest) and sum(longest) >= len(name) * _OF_LABEL:
+            return True
+    return False
 
 
 def _totals(chunks: Sequence[Mapping]) -> dict[int, _Line]:
@@ -410,7 +443,7 @@ def _said(text: str, words: Sequence[Sequence[str]]) -> frozenset[int]:
 
 
 def _find(folded: str, form: str) -> int:
-    """第一次写到的地方，没有是 -1。「非电商业务」讲的不是电商，research 里没有 search。"""
+    """第一次写到的地方，没有是 -1。「非电商业务」讲的不是电商，「入境外国人」没说境外，research 里没有 search。"""
     at = folded.find(form)
     while at >= 0 and not _stands(folded, at, form):
         at = folded.find(form, at + 1)
@@ -425,7 +458,7 @@ def _first(folded: str, words: Sequence[Sequence[str]]) -> tuple[int, int]:
 def _stands(folded: str, at: int, form: str) -> bool:
     before = folded[at - 1] if at else " "
     if not form[0].isascii():
-        return before != "非" and metric.is_it(folded, at, form)
+        return before != "非" and not folded.startswith("入境外", at - 1) and metric.is_it(folded, at, form)
     if before.isascii() and before.isalnum():
         return False
     after = folded[at + len(form):][:2]

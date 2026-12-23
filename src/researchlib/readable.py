@@ -13,7 +13,7 @@ import difflib
 import re
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
-from itertools import accumulate
+from itertools import accumulate, groupby, pairwise
 
 from researchlib import grids
 from researchlib.ask_quotes import sentences, squash
@@ -768,14 +768,19 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
 
 
 def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
-    """先摆写着这几句原话的那几句、那几行，别的收着。一句都对不上的，从头摆起。"""
+    """先摆写着这几句原话的那几句、那几行，别的收着。一句都对不上的，从头摆起。
+
+    一样的一行写了两遍的（格力的「其他业务」，分产品、分地区各写一遍），取上一句后面的那一遍。
+    """
     every = units(lines)
     text = [squash(unit.of(lines)) for unit in every]
     joined, starts = "".join(text), [0, *accumulate(map(len, text))]
     open_: set[int] = set()
+    end = 0
     for quote in quotes:
         target = squash(quote)
-        if target and (at := joined.find(target)) >= 0:
+        at = joined.find(target, end) if target in joined[end:] else joined.find(target)
+        if target and at >= 0:
             end = at + len(target)
             open_ |= {index for index in range(len(every)) if starts[index] < end and starts[index + 1] > at}
     if not open_:
@@ -794,20 +799,36 @@ def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
     return Shown(tuple(out), chars, sum(len(text) for line in out for text, look in line if look == "rest"))
 
 
+_UNDER = re.compile("，?“[^”]*+”之下(?=）$)")
+_TEMPLATE = 3
+_HEADS = re.compile(
+    r"非?流动(?:资产|负债)|所有者权益.*|.*现金流量|[一二三四五六七八九十]、.*|（[一二三四五六七八九十]）按.*|[分按](?!保).*"
+    r"|[A-Za-z].*|其中")
+
+
 def filed(shown: Shown, *, rows: int = 0) -> Shown:
     """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
     不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。"""
-    lines = ["".join(text for text, _look in line) for line in shown.lines]
+    every = [("".join(text for text, _look in line), line) for line in shown.lines]
+    # 挨着的两段连起来摆：表格断在这里，后一段开头的「（接上表：……）」不用再写。
+    every = [(text, line) for at, (text, line) in enumerate(every) if not at or not text.startswith("（接上表")]
+    lines = [text for text, _line in every]
     cells = [row(line) for line in lines]
-    open_ = {at for at, line in enumerate(shown.lines) if any(look != "rest" for _text, look in line)}
+    open_ = {at for at, (_text, line) in enumerate(every) if any(look != "rest" for _said, look in line)}
     more = _beside(cells, open_, rows)
+    if any(cells[at] and cells[at].values for at in open_ | more):
+        empty = _left_empty(cells)
+        open_, more = open_ - empty, more - empty
     laid = [
         tuple((text, "" if look == "rest" else look) for text, look in line)
-        if at in more or at in open_ and cells[at] else line
-        for at, line in enumerate(shown.lines)
+        if at in more or at in open_ and cells[at] else ((text, "rest"),) if at not in open_ else line
+        for at, (text, line) in enumerate(every)
     ]
     if open_ and (at := name_above(lines, min(open_ | more))) is not None:
-        laid[at] = ((lines[at], "name"),)
+        first = min(open_ | more)
+        # 「（接上表：单位：元，“分产品”之下）」：下面换了小标题的，那几行不在「分产品」之下了。
+        moved = any(cells[number] and not cells[number].values for number in range(at + 1, first + 1))
+        laid[at] = ((_UNDER.sub("", lines[at]) if moved else lines[at], "name"),)
     hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
     return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
 
@@ -880,6 +901,21 @@ def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]
                 passed = []
                 count += 1
     return more
+
+
+def _left_empty(cells: Sequence[Row | None]) -> set[int]:
+    """空着的项目：A 股的报表照模板把「拆出资金」「应收保费」都列上，没有数，写出来和小标题（「流动资产：」）一个样。
+    一张表里下面紧跟着又没有数的有三行以上，才是这种表：认得出是小标题、底下有数的留着，别的都是空着的。"""
+    empty: set[int] = set()
+    for real, run in groupby(range(len(cells)), key=lambda at: cells[at] is not None):
+        table = list(run)
+        if not real:
+            continue
+        bare = {at for at in table if not cells[at].values}
+        if sum(at == table[-1] or at + 1 in bare for at in bare) >= _TEMPLATE:
+            ends = [*(at for at in sorted(bare) if _HEADS.fullmatch(cells[at].label)), table[-1] + 1]
+            empty |= bare - {at for at, after in pairwise(ends) if not bare.issuperset(range(at + 1, after))}
+    return empty
 
 
 def leans(text: str) -> bool:

@@ -638,6 +638,45 @@ def test_a_filing_is_asked_why(conn, site, settings):
     assert f"{reason}新店" in shown and f"{crowd}\n" not in shown
 
 
+def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
+    """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
+    def table(name, *rows):
+        head = f"| （人民币千元） | {name} |\n|" + " --- |" * (name.count("|") + 2)
+        return "\n".join((head, *(f"| {row} |" for row in rows)))
+
+    books = "\n\n## 合并利润表\n\n" + table(
+        "2026年 | 2025年", "收入 | 5,000,000 | 4,000,000", "营业成本 | 3,000,000 | 2,500,000",
+        "毛利 | 2,000,000 | 1,500,000", "所得税费用 | 300,000 | 200,000", "净利润 | 900,000 | 700,000")
+    goods = table("2026年", "分产品 | ", "雨伞 | 3,000,000", "其他 | 2,000,000")
+    told = {
+        "q3.pdf": "## 分部资料\n\n" + goods + "\n" + "\n".join(
+            f"| {row} |" for row in ("分地区 | ", "境内 | 3,500,000", "境外 | 1,500,000")) + books,
+        "fy.pdf": "## 营业收入构成\n\n" + table(
+            "金额 | 占收入比重", "分地区 | | ", "境内 | 3,600,000 | 72%", "境外 | 1,400,000 | 28%") + books,
+    }
+    plain = site.runner
+
+    def runner(*args, **more):
+        name = more["url"].rsplit("/", 1)[-1]
+        return replace(plain(*args, **more), body_md=told.get(name, "## 业务回顾\n\n这一期没有变化。"))
+
+    site.runner = runner
+    site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def first(words) -> list[str]:
+        listed = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+        return [excerpt(item, (), filing=True).text for item in listed if item.asked]
+
+    amounts = "（人民币千元）\n分地区：\n境内：2026年 3,500,000\n境外：2026年 1,500,000"
+    shares = "（人民币千元）\n分地区：\n境内：金额 3,600,000；占收入比重 72%\n境外：金额 1,400,000；占收入比重 28%"
+    assert first("泡泡玛特财报 海外收入") == first("泡泡玛特财报 地区收入") == [amounts]
+    assert first("泡泡玛特财报 海外收入占比") == [amounts, shares]
+    assert first("泡泡玛特年报 海外") == [shares] and first("泡泡玛特财报 日本") == []
+
+
 def test_the_words_company_filing_are_not_the_name_of_the_source(conn, site, settings):
     """「上市公司财报造假」：来源就叫「公司财报」，以前当成在点它，作者写的一篇都不列。"""
     ids, note = _year_of_filings(conn, site, settings)

@@ -19,9 +19,10 @@ _VALUE = re.compile(
     r"(?:HK|US|RMB)?[$¥€£\d,.%％()（）+\-–—−*/⁽⁾⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉx倍]{1,24}(?:bps|pp)?"
     r"|(?:增加|减少|上升|下降|提[高升]|降低)?\d[\d,.]*个百分点|不[适適]用|(?i:n[/.]?[am]\.?)\*{0,2}")
 
-# 数和单位中间空一格的：「150 basis points」「(1) ppt」「30 years」。前面是列名。
+# 数和单位中间空一格的：「150 basis points」「(1) ppt」「30 years」，还有英文的日期「December 10, 2026」。前面是列名。
 _MEASURED = re.compile(
-    r"(?:(.*) )?(\(?\d[\d.,]*+\)? (?:basis points?|percentage points?|bps|ppts?|points|days|weeks|months|years))")
+    r"(?:(.*) )?(\(?\d[\d.,]*+\)? (?:basis points?|percentage points?|bps|ppts?|points|days|weeks|months|years)"
+    r"|(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})")
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,27 @@ def _cell(piece: str) -> tuple[str, str] | None:
         return measured[1] or "", measured[2]
     name, _space, value = piece.rpartition(" ")
     return (name, value) if _VALUE.fullmatch(value) else None
+
+
+def places(names: tuple[str, ...], wide: tuple[str, ...]) -> tuple[int, ...] | None:
+    """一行的几格是 wide 里的哪几列：空着的格子段落里不写，「收入」那一行就少一列「占收入百分比」。
+    有对不上的、有两种对法的，是 None。"""
+    if names == wide:
+        return tuple(range(len(wide)))
+    first, last = _in_order(names, wide), _in_order(names[::-1], wide[::-1])
+    if not all(names) or first is None or last is None:
+        return None
+    return first if first == tuple(len(wide) - 1 - at for at in reversed(last)) else None
+
+
+def _in_order(names: tuple[str, ...], wide: tuple[str, ...]) -> tuple[int, ...] | None:
+    found: list[int] = []
+    for name in names:
+        start = found[-1] + 1 if found else 0
+        if name not in wide[start:]:
+            return None
+        found.append(wide.index(name, start))
+    return tuple(found)
 
 
 def is_filing(raw_meta: Mapping | None) -> bool:

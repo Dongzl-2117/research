@@ -2,7 +2,8 @@
 
 import pytest
 
-from researchlib.filings.topic import TOLD, about, footnote, metrics, named, telling, turned, written
+from researchlib import readable
+from researchlib.filings.topic import TOLD, about, answered, footnote, metrics, named, telling, turned, written
 from researchlib.readable import excerpt
 
 
@@ -32,6 +33,8 @@ def test_what_the_company_says_comes_before_a_table_in_the_notes():
     ("视频", "我们的行政开支由去年同期的人民币7亿元增加至人民币16亿元，主要由于视频业务的奖金。",
      "视频业务的新模型支持更长的片段，由更多创作者使用。"),
     ("电商", "2026年第三季度，在非电商营销服务方面，内容行业的投放同比增长30%。", "电商营销的投放同比增长12%。"),
+    ("海外", "入境外国人达800万人次，同比增长30%，主要由于免签的国家多了。",
+     "上半年公司海外门店新开了12家，收入同比增长40%。"),
     # 先看卖了多少，再看赚了多少。日期不算字数。
     ("游戏", "游戏收入环比增长1%至人民币189亿元，由于社交收入下降。",
      "游戏收入同比下降9%至人民币189亿元，主要受去年同期基数较高影响。"),
@@ -369,6 +372,10 @@ SHEET = "简明综合财务状况表"
      ("Liquidity", "Cash and cash equivalents were $10.7 billion and $9.0 billion at the end of the year.")),
     ("净资产", (SHEET, "流动资产净值：6月30日 29,529；12月31日 26,298"),
      (SHEET, "资产净值：6月30日 79,447；12月31日 72,405")),
+    ("净资产", (SHEET, "少数股东权益：6月30日 365；12月31日 293"),
+     (SHEET, "所有者权益合计：6月30日 14,614；12月31日 17,320")),
+    ("少数股东 权益", ("非经常性损益项目", "少数股东权益影响额（税后）：本期 1,459；上年同期 -5,143"),
+     (SHEET, "少数股东权益：6月30日 365；12月31日 293")),
     # 周转要几天：报了几天的，不是怎么算的、给几天账期。
     ("存货 周转天数", ("附注", "平均存货周转期（天）乃按存货之平均结余除以销售成本再乘以期内总天数计算。"),
      ("财务比率", "平均存货周转期（天）：2026年 65；2025年 61")),
@@ -542,3 +549,50 @@ def test_what_the_market_did_is_not_what_the_company_did():
     market = ("市场回顾", "海外消费需求持续受压，部分品牌的增长放缓至3%。")
     own = ("业务回顾", "在海外，我们与当地零售商合作开设门店。")
     assert pick("海外", market, own)[0] == 1
+
+
+def test_the_row_that_was_asked_for_stands_out():
+    """「应收账款」：旁边带着几行，问的那一行标出来。"""
+    lines = ["（人民币元）", "货币资金：期末 90；期初 80", "应收账款：期末 30；期初 20", "存货：期末 60；期初 50"]
+    every = readable.units(lines)
+    table = readable.filed(readable.show(lines, every[1], every[-1]))
+    asked, stock = (1.0, ("应收账款", "trade receivables")), (1.0, ("存货",))
+    assert answered(table, [asked], lines[2]).key == lines[2]
+    assert ["".join(text for text, _look in line) for line in answered(table, [asked]).lines] == lines
+    # 没有先认出是哪一行的，看项目名。「存货周转」的，只写着「存货」的那一行不算。
+    assert answered(table, [asked]).key == lines[2]
+    assert answered(table, [stock, (1.0, ("周转",))]).key == ""
+    # 只摆着那一行的、一起问的几样各在各的行的、一样也没写到的、不是表格里一行的，不标。
+    alone = readable.filed(readable.show(lines, every[2], every[2]))
+    assert answered(alone, [asked], lines[2]).key == ""
+    assert answered(table, [asked, stock], lines[2]).key == ""
+    assert answered(table, [asked, stock]).key == ""
+    assert answered(table, [(1.0, ("商誉",))]).key == ""
+    assert answered(table, [asked], "应收账款多了三成。").key == ""
+    # 碰巧画到别的行的去掉：问的是「经营利润」。
+    lines = ["营业收入：本期 90", "持续经营净利润：本期 9", "经营利润：本期 12"]
+    every = readable.units(lines)
+    wrong = readable.filed(readable.show(lines, every[0], every[1], (1, 0, 7)))
+    assert wrong.key == "持续经营净利润" and answered(wrong, [(1.0, ("经营利润",))]).key == ""
+
+
+@pytest.mark.parametrize(("word", "right", "wrong"), [
+    ("净资产", "归属于母公司所有者权益合计", "加权平均净资产收益率"),
+    ("经营现金流", "经营活动产生的现金流量净额", "经营活动现金流入小计"),
+    ("经营现金流", "经营活动现金流入净额", "经营活动现金流出小计"),
+    ("净资产", "归属于上市公司股东的净资产（元）", "取得投资时应享有被投资单位可辨认净资产公允价值产生的收益"),
+    ("应收账款", "应收账款净额⁽¹⁾", "其他（主要包括政府补助、单独进行减值测试的应收账款减值准备转回等）"),
+    ("存货", "Inventories〔存货〕", "Proceeds from sale of investments〔出售投资〕"),
+    ("广告", "平台及广告服务收入", "商品收入"),
+])
+def test_a_row_that_only_mentions_the_word_does_not_stand_out(word, right, wrong):
+    def table(*labels):
+        lines = [f"{label}：期末 {at}5；期初 {at}4" for at, label in enumerate(labels, 1)]
+        every = readable.units(lines)
+        return readable.filed(readable.show(lines, every[0], every[-1])), lines
+
+    asked = named([(1.0, [word])], word)
+    both, lines = table(wrong, right)
+    assert answered(both, asked).key == lines[1]
+    other, _lines = table(wrong, "合计")
+    assert answered(other, asked).key == ""

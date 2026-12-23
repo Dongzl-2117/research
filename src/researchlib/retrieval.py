@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import has_sentence, title_parts
+from researchlib.filings import has_sentence, regions, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
 from researchlib.filings.topic import TOLD, Groups, about, metrics, named, telling, turned
 from researchlib.financial_evidence import numeric_signature
@@ -1301,6 +1301,8 @@ def uncollected(conn, query: Query, official: frozenset[str]) -> str:
 
 # 搜的就是财报（「拼多多 财报」）：最前面列这么多份，正好一年的。
 FILINGS_FIRST = 4
+# 问一个地方怎么样的（「耐克财报 中国」），讲它的那一句到这个分，就不拿按地区分收入的表来换；后一个是整节讲的就是它的。
+SAID, SAID_THERE = 1.5, 1.35
 
 
 def asked_filings(
@@ -1388,17 +1390,18 @@ def _filings_ahead(
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
     why = asks_why(query.raw)
-    told = [_telling(rows, groups, found.longer, why) for rows in chunks.values()]
+    told = [_telling(rows, groups, found, why) for rows in chunks.values()]
     ahead, before = ([one for one in part if one] for part in (told[:len(wanted)], told[len(wanted):]))
-    if before and all(one.score < TOLD for one, _explained in ahead):
+    if before and all(one.score < TOLD for one, _full in ahead):
         ahead = sorted([*ahead, *before], key=lambda one: one[0].score < TOLD)[:1]
-    if why and not any(explained for _one, explained in ahead):
-        # A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。
+    if not any(full for _one, full in ahead):
+        # A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。占几成也一样：比亚迪的半年报只列境内、
+        # 境外各多少，占比写在年报里。
         ahead += [one for one in before if one[1] and one[0].score >= TOLD][:1]
     if not ahead and 0 < len(metrics(groups)) < len(groups):
         # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
         return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
-    return [one for one, _explained in ahead], True
+    return [one for one, _full in ahead], True
 
 
 def _part(query: Query, part: str) -> Groups:
@@ -1432,10 +1435,29 @@ def _opening(rows: list[dict]) -> Fragment:
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
-def _telling(rows: list[dict], groups: Groups, longer: bool, why: bool) -> tuple[Fragment, bool] | None:
-    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起；还有：说没说为什么。没讲的是 None。"""
-    told = telling(rows, groups, longer=longer, why=why)
-    return told and (_ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), told.explained)
+def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple[Fragment, bool] | None:
+    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起；还有：问的是不是都答了（问为什么的说了原因，问占几成的
+    写着几成）。没讲的是 None。
+
+    问的是哪个地方的（「苹果年报 海外」「比亚迪财报 海外收入占比」），公司多半只有一张按地区分收入的表，字面上找不到。
+    问各个地区、占几成的给表；问海外怎么样的，没有一句好好讲它时给表。1.4 分的里面，有报美国有多少员工、多少门店的；
+    整节讲的就是这个地方的，低一点也行。
+    """
+    told = telling(rows, groups, longer=found.longer, why=why)
+    where = regions.asked(found.part)
+    if where and not (told and (told.explained or told.score >= SAID and not where.spread)):
+        own = [] if where.spread or where.sales else [row for row in rows if where.titled(row["heading"] or "")]
+        here = telling(own, groups, longer=found.longer) if own else None
+        if here and here.score >= SAID_THERE:
+            rows, told = own, here
+        elif split := regions.telling(rows, where):
+            shown = {"quotes": split.lines, "table": True} if split.table else {
+                "near": split.lines[0], "groups": groups}
+            full = not why and (split.shares or not where.share)
+            return _ahead(rows[split.at[0] : split.at[-1] + 1], score=TOLD, **shown), full
+    if told is None:
+        return None
+    return _ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), told.explained or not why
 
 
 def _ahead(rows: list[dict], *, score: float = 0.0, **shown) -> Fragment:
@@ -3422,6 +3444,7 @@ class Fragment:
     more: int = 0  # 这篇还有几处（只在它在列表里的最后一个片段上给）
     asked: bool = False  # 点名要的那份财报（_filings_ahead），固定在最前面，不和别的比分数
     quotes: tuple[str, ...] | None = None  # 先摆这几行原话，空的从头摆；None 是按搜的词挑
+    table: bool = False  # quotes 就是一整张小表，不用再带上挨着的几行
     near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
     groups: Groups = ()
 
