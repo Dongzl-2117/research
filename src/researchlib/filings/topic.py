@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.ask_quotes import squash
-from researchlib.filings import NAME_ROW, metric, row
+from researchlib.filings import NAME_ROW, metric, payout, row
 from researchlib.filings.accounts import TOTALS, figures
 
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
@@ -326,6 +326,7 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
     only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
+    paid = only is not None and only.paid
     every = []
     for at, chunk in enumerate(chunks):
         heading = chunk["heading"] or ""
@@ -333,7 +334,9 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
         if len(titled | _said(chunk["body"], words)) < len(words):
             continue
         aside = _BACK.search(heading)  # 问的就是风险、商誉的，那一节正是要看的
-        back = 0.2 * bool(aside and not _said(aside[0], words)) + 0.3 * (_AROUND.search(heading) is not None)
+        # 港股的季报只在「附注 › 7 股息」里讲派了多少。
+        aside = None if aside and (_said(aside[0], words) or paid and titled) else aside
+        back = 0.2 * bool(aside) + 0.3 * (_AROUND.search(heading) is not None)
         lines = readable.tidy(chunk["body"])
         before = _before(lines)
         best: _Line | None = None
@@ -345,14 +348,19 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
                 worth = _counted(line, unit.start, end, words)
                 if not worth:
                     continue
+            elif paid:
+                worth = None if footnote(line) else payout.worth(line, starts, unit.start, end, row(line))
+                if worth is None:
+                    continue
             else:
                 below = lines[unit.line + 1] if unit.line + 1 < len(lines) else ""
                 worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below)
-            if longer and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
+            if longer and not paid and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
             opens = unit.line, before[unit.line] + readable.measure(line[:unit.start])
-            this = _Line((round(score + worth, 2), -more), at, opens, line[unit.start:unit.end])
+            # 几次分红各写一句的，最近的在前面。
+            this = _Line((round(score + worth, 2), 0 if paid else -more), at, opens, line[unit.start:unit.end])
             if best is None or this.rank > best.rank:
                 best = this
             if worth > 0 and (reason is None or this.rank > reason.rank) and _explains(

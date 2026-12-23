@@ -3,6 +3,7 @@
 import pytest
 
 from researchlib import readable
+from researchlib.filings import metric, payout
 from researchlib.filings.topic import TOLD, about, answered, footnote, metrics, named, telling, turned, written
 from researchlib.readable import excerpt
 
@@ -366,6 +367,10 @@ SHEET = "简明综合财务状况表"
      (SHEET, "货币资金：2025年12月31日 85,247；2024年12月31日 140,410")),
     ("现金", ("流动资金", "于2025年，现金及现金等值项目的理财产品回报为人民币18亿元，较2024年下降6%，主要受降息影响。"),
      (SHEET, "现金及现金等值项目：2025年12月31日 46,268；2024年12月31日 54,995")),
+    ("现金", ("Liquidity", "Cash, cash equivalents and short-term investments decreased $841 million in the period."),
+     ("Liquidity", "Cash, cash equivalents and short-term investments：2026年 $8,226；2025年 $9,067")),
+    ("合同负债", (SHEET, "Deferred revenue：2026年 $1,780；2025年 $1,776"),
+     ("Revenue", "Deferred revenue increased $4 million from $1,776 million as of December 31 to $1,780 million.")),
     ("现金", ("Liquidity", "The decrease in cash and cash equivalents was primarily due to $7.8 billion in buybacks."),
      (SHEET, "Cash and cash equivalents：2026年 $4,636；2025年 $5,520")),
     ("现金", ("Liquidity", "Cash and cash equivalents of $3.9 billion may not be freely transferable to the U.S."),
@@ -436,6 +441,76 @@ def test_other_figures_go_by_many_names_too(words, other, it):
     assert pick(words, it, other)[0] == 0
 
 
+CASH = "合并现金流量表"
+PLAN = "公司治理 › 本报告期利润分配及资本公积金转增股本情况"
+LIQUIDITY = "Liquidity and Capital Resources"
+
+
+@pytest.mark.parametrize(("words", "other", "it"), [
+    # 应收的、收到的、子公司分给别人的，都不是它分给自己股东的。
+    ("分红", ("合并资产负债表", "应收股利：2026年9月30日 5,120；2025年12月31日 4,870\n存货：2026年9月30日 88"),
+     (PLAN, "每10股送红股数（股）：0\n每10股派息数（元）（含税）：6.20\n现金分红金额（元）（含税）：712,340,000")),
+    ("分红", (CASH, "分配股利、利润或偿付利息支付的现金：2026年 3,318\n其中：子公司支付给少数股东的股利：2026年 27"),
+     ("股息", "董事会不建议派发截至2026年6月30日止六个月的中期股息。")),
+    ("股息", (CASH, "已收联营公司股息：2026年 418；2025年 377\n已付附属公司非控股股东股息：2026年 (62)；2025年 (55)"),
+     (CASH, "已付本公司股东股息：2026年 (2,140)；2025年 (1,980)")),
+    ("分红", ("Other Income", "Dividend income of $47 million from our investments increased from $39 million."),
+     (LIQUIDITY, "In May 2026, our Board of Directors declared a cash dividend〔股息、分红〕 of $0.31 per share.")),
+    ("分红", ("Equity", "We declared a dividend of $14.25 per share on our Series B convertible preferred stock."),
+     ("Equity", "We declared a dividend of $0.17 per share on our Class A common stock.")),
+    ("分红", ("Taxation", "Dividends paid by our subsidiaries to overseas shareholders are subject to a 10% tax."),
+     (LIQUIDITY, "Dividends paid〔派发股息〕：2026年 (1,214)；2025年 (1,102)")),
+    # 一串原因里带到的，一项规定，三年累计的。
+    ("分红", ("现金", "截至2026年9月30日止六个月减少128亿元，主要是由于资本开支91亿元，股息支付的现金支出46亿元。"),
+     ("股息", "董事会已批准派发2026财年的年度股息，每股普通股0.24美元，总额约为6亿美元。")),
+    ("分红", (PLAN, "分红标准和比例是否明确和清晰：现金分红政策的专项说明 是"),
+     (PLAN, "最近三个会计年度累计现金分红金额（含税）(1)：1,911,000,000")),
+    # 每股派几元的，先于只说一共派了多少的。
+    ("现金分红", ("业务回顾", "全年累计现金分红约人民币38.6亿元，同比增长12%，分红总额创历史新高。"),
+     ("股息", "本公司股东批准就截至2025年12月31日止年度派发末期股息每股港币0.86元。")),
+    ("每股派息", (CASH, "Payments of dividends：2026年 (1,214)；2025年 (1,102)"),
+     ("Dividends〔股息〕", "June 9, 2026：Record Date August 13, 2026；Dividend Per Share $0.22；金额 $604")),
+])
+def test_dividends_are_what_its_own_shareholders_are_paid(words, other, it):
+    assert pick(words, other, it)[0] == 1
+    assert pick(words, it, other)[0] == 0
+
+
+def test_a_dividend_told_without_a_figure_per_share_leaves_the_earlier_filings_to_be_read():
+    """没派的、只说一共派了多少的，不到 TOLD：再往前几份找报了每股派几元的。港股的季报只在附注里讲，照样算讲清楚了。"""
+    def score(heading, body):
+        return telling([{"ord": 0, "heading": heading, "body": body}], named([(1.0, ["分红"])], "分红")).score
+
+    noted = "建议派发截至2025年12月31日止年度的末期股息每股1.90港元，已于2026年7月派付。"
+    assert score("财务资料附注 › 7 股息", noted) > TOLD
+    assert score("股息", "本公司并无派付或宣派任何股息。") < TOLD
+    assert score(CASH, "已付本公司股东股息：2026年 (2,140)；2025年 (1,980)") < TOLD
+    assert score(PLAN, "每10股派息数（元）（含税）：否 0") < TOLD
+
+
+def test_what_only_mentions_dividends_is_not_shown():
+    assert pick("分红", ("合并资产负债表", "应付股利：2026年9月30日 5,120；2025年12月31日 4,870")) is None
+    assert pick("分红", ("Taxation", "The region does not levy a withholding tax on dividends.")) is None
+    assert pick("分红", (LIQUIDITY, "We may issue debt, repurchase stock, pay dividends or make acquisitions.")) is None
+
+
+def test_the_latest_of_several_dividends_comes_first():
+    said = (
+        "董事会批准了2026年第三季度股利，为每股0.045美元（每股美国存托股0.225美元），将支付给2026年12月2日登记在册的股东。\n"
+        "2026年第二季度股利为每股0.041美元，已经支付。")
+    assert pick("分红", ("季度股利", said))[1].startswith("董事会批准了2026年第三季度股利")
+
+
+def test_dividends_received_or_owed_and_the_payout_ratio_are_other_figures():
+    for asked in ("股息收入", "应收股利", "分红率", "现金分红比例"):
+        (_said, names), = metric.asked(asked)
+        assert names[0] == asked and "派息" not in names
+        # 派息率没写的，另找派了多少；别的不换。
+        assert bool(payout.instead([(1.0, names)])) == (asked in ("分红率", "现金分红比例"))
+    assert pick("应收股利", (CASH, "取得投资收益收到的现金：2026年 31"), (
+        "合并资产负债表", "应收股利：2026年9月30日 5,120；2025年12月31日 4,870"))[0] == 1
+
+
 def test_daily_users_are_neither_a_day_of_the_month_nor_other_things_active_daily():
     shops = "截至2026年9月30日活跃门店数量为57,545家，较上年同期下降2.5%。"
     shows = "截至2026年9月，日均活跃短剧数量较2026年1月增长超350%。"
@@ -461,10 +536,10 @@ def test_an_affected_figure_is_told_with_its_reason_and_a_row_by_its_own_name():
 
 def test_how_well_it_is_told():
     """附注里有这几个字的，不到 TOLD：再看看前一份讲没讲。"""
-    words = named([(1.0, ["分红"])])
-    booked = {"heading": "附注 › 4 其他收益", "body": "股息收入：2026年 957；2025年 443"}
-    paid = {"heading": "股息", "body": "董事会建议派发末期股息每股5.30港元，比上一年增加18%。"}
-    assert telling([booked], words)[2] < TOLD <= telling([paid], words)[2]
+    words = named([(1.0, ["回购"])])
+    booked = {"heading": "附注 › 4 股本", "body": "回购及注销：2026年 957；2025年 443"}
+    bought = {"heading": "股份回购", "body": "回购股份的总额为12亿元，比上一年增加18%。"}
+    assert telling([booked], words)[2] < TOLD <= telling([bought], words)[2]
 
 
 def test_a_footnote_is_neither_chosen_nor_carried():

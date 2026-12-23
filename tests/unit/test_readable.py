@@ -96,6 +96,15 @@ def test_the_best_block_is_searched_first():
     assert plain.text.startswith("乙接着说。") and plain.key == ""
 
 
+def test_two_sentences_that_open_alike_are_told_apart():
+    """派两种股票的股息各写一句，开头五十个字母都一样：分最高的是后一句，就从后一句摆起。"""
+    said = "In October, the board of directors declared a quarterly cash dividend of "
+    preferred = said + "$15.63 per share on the preferred stock, payable on November 15 to holders of record. " * 6
+    common = said + "$0.22 per share on the common stock."
+    shown = readable.excerpt([preferred, common], [(1.0, ("dividend",))], near=common)
+    assert shown.text.startswith(common)
+
+
 def test_english_is_measured_by_letters_and_split_at_periods():
     groups = [(1.0, ("costco",)), (0.4, ("membership",))]
     story = "The parking lot is large and the lines are long on weekends. " * 8

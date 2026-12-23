@@ -514,7 +514,10 @@ def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
     for unit in every:
         starts.append(len(joined))
         joined += squash(unit.of(lines))
-    at = joined.find(target[:40])
+    # 两句开头一样的（谷歌派优先股、普通股的股息各写一句，前五十个字母都一样）先认整句；清洗过、对不上整句的认开头。
+    at = joined.find(target)
+    if at < 0:
+        at = joined.find(target[:40])
     if at < 0:
         return whole
     end = at + len(target)
