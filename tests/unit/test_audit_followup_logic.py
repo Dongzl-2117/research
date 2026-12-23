@@ -5,7 +5,7 @@ from html import escape
 import pytest
 
 from researchlib import ask
-from researchlib.retrieval import Passage, Query, _scope_for_question
+from researchlib.retrieval import Query, _scope_for_question
 from researchlib.sources import Source
 from researchlib.web.queries import Scope
 from researchlib.web.quoting import mark_quoted
@@ -81,46 +81,3 @@ def test_live_scope_drops_revoked_sources_and_keeps_other_bounds():
         Source("a", "札记甲", "王小明", "markdown", True),
         Source("b", "札记乙", "李四", "markdown", True),
     ]) == scope
-
-
-@pytest.mark.parametrize("batched", [False, True])
-def test_article_identity_and_constraints_survive_all_synthesis_steps(monkeypatch, batched):
-    items = [
-        {"n": 1, "title": "同名文章", "author": "王小明", "source": "札记", "date": "2026-01-01",
-         "heading": "机制", "text": "渠道收入。" * 30, "place_label": "当前文章"},
-        {"n": 2, "title": "同名文章", "author": "王小明", "source": "札记", "date": "2026-01-01",
-         "heading": "成本", "text": "渠道成本。" * 30, "place_label": "库里其他文章"},
-    ]
-    monkeypatch.setattr(ask, "SINGLE_CALL_CHARS", 100 if batched else 40000)
-    monkeypatch.setattr(ask, "BATCH_CHARS", 250)
-    calls = []
-
-    def chat(settings, messages, **kwargs):
-        calls.append(messages)
-        if ask.MAP_PROMPT in messages[0]["content"]:
-            first = messages[1]["content"].split("资料：\n", 1)[1].split("]", 1)[0].lstrip("[")
-            return f"摘录故意省略身份 [{first}]", "synthetic"
-        return "汇总 [1][2]", "synthetic"
-
-    monkeypatch.setattr(ask, "chat", chat)
-    note = "资料只覆盖了列出的章节。"
-    system = "只依据给出的资料作答。"
-    ask.synthesize(None, "概括当前文章", items, note=note, system=system)
-    assert len(calls) == (3 if batched else 1)
-    for messages in calls:
-        assert system in messages[0]["content"]
-        assert note in messages[1]["content"]
-    final = calls[-1][1]["content"]
-    assert "[1] 《同名文章》 王小明 · 札记 · 2026-01-01 · 章节：机制 · 当前文章" in final
-    assert "[2] 《同名文章》 王小明 · 札记 · 2026-01-01 · 章节：成本 · 库里其他文章" in final
-    if batched:
-        for label in ("当前文章", "库里其他文章"):
-            assert any(label in m[1]["content"] for m in calls[:-1])
-
-
-def test_ordinary_question_material_still_has_no_sidebar_identity():
-    passage = Passage(1, 0, "", "普通问库资料。", "资料", "a", None)
-    source = Source("a", "札记", "王小明", "markdown", True)
-    item = ask._passage_dict(1, passage, {"a": source}, "Asia/Shanghai")
-    assert "当前文章" not in ask._material([item])
-    assert "库里其他文章" not in ask._material([item])

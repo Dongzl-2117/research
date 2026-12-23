@@ -17,10 +17,9 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import company_brief, embeddings
+from researchlib import ask_forms, ask_layout, company_brief, embeddings
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
-from researchlib.ask import PRESETS, answer_checks
 from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
 from researchlib.boilerplate import LIBRARY_KINDS, clean_article, clean_markdown, image_hashes
@@ -2100,9 +2099,12 @@ def day_page(request: Request, day: str):
         )
         previous, following = queries.neighbor_days(conn, scope, found)
         elsewhere = tuple(source.id for source in sources if not source.timeline)
-        saved = queries.day_answer(conn, found, scope.source_ids, scope.company_id, elsewhere, question=PRESETS["day"])
-        # 后来被隐藏或来源停用的原文不再展示；这天的汇总引用了它们就整条不放（R6）。
-        citations, withheld = withhold_citations(conn, saved["citations"] or [], sources) if saved else ([], 0)
+        about = ask_forms.clean("day", {"day": day})
+        saved = queries.day_answer(conn, about, scope.source_ids, scope.company_id, elsewhere)
+        # 后来被隐藏或来源停用的原文不再展示；写到它们的那篇也不放（R6）。
+        withheld = withhold_citations(conn, saved["citations"] or [], sources)[1] if saved else 0
+        # 写完以后这一天又收进来的几篇，那篇里没有。
+        later = sum(1 for row in rows if row["created_at"] > saved["created_at"]) if saved else 0
         company = queries.get_company(conn, info["company"]) if info["company"] else None
         banner = queries.sample_state(conn, [source.id for source in sources])
     brief = compose_day_brief(cards)
@@ -2114,22 +2116,9 @@ def day_page(request: Request, day: str):
             return ""
         return f"/days/{target.isoformat()}" + (f"?{scope_query}" if scope_query else "")
 
-    ask_href = f"/ask?preset=day&from={key}&to={key}" + (f"&{scope_query}" if scope_query else "")
-
-    answer = None
+    written = None
     if saved and not withheld:
-        # 按钮问的是一段给模型的指令，标题换成它问的事；出处只列回答里引了的。
-        stats = saved["stats"] or {}
-        answer = {
-            "id": saved["id"],
-            "question": "这一天的主要判断" if saved["question"] == PRESETS["day"] else saved["question"],
-            "answer": saved["answer"],
-            "citations": [item for item in citations if item.get("cited")],
-            "checks": _safe_checks(saved, citations, sources),
-            "failed_batches": stats.get("failed_batches") or [],
-            "batches": stats.get("batches") or 0,
-            "model": saved["model"],
-        }
+        written = {"href": f"/ask/{saved['id']}", "said": ask_layout.opening(saved["answer"], 200), "later": later}
     if company:
         nav = "companies"
     elif info["author"]:
@@ -2147,8 +2136,8 @@ def day_page(request: Request, day: str):
             "year": found.year,
             "count": len(cards),
             "brief": brief,
-            "answer": answer,
-            "ask_href": ask_href,
+            "written": written,
+            "asked": {"slot_day": key, **{name: info[name] for name in ("author", "source", "company") if info[name]}},
             "prev_href": href(previous),
             "next_href": href(following),
             "back_href": _day_back(info, company),
@@ -2168,18 +2157,6 @@ def _same_origin(request: Request) -> bool:
         return True
     host = request.headers.get("host", "")
     return origin.split("://", 1)[-1] == host or origin == request.app.state.settings.public_base_url
-
-
-def _safe_checks(row, citations, sources) -> list:
-    if row["status"] != "done" or not row["answer"]:
-        return []
-    try:
-        return answer_checks(
-            row["answer"], citations, sources, row.get("question") or "", row.get("scope"), row.get("stats")
-        )
-    except Exception:
-        logger.exception("问库引用核对失败 answer_id=%s", row.get("id"))
-        return []
 
 
 @router.get("/media/{storage_path:path}")

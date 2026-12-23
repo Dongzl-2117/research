@@ -10,6 +10,7 @@
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
   别的问法照样用它的数。
+- day：这一天的几篇整篇给，再拿每一篇的要点去更早的文章里找：同一位作者从前怎么说，别的作者怎么看。
 - line、here：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
 英文原文有中文译文的，换成译文里的同一段再交给模型：读者点开看到的、旁边摆的原话都是中文。
@@ -25,7 +26,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from researchlib import ask_books, ask_forms
-from researchlib.ask_quotes import squash
+from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.mentions import iter_alias_specs, load_company_rows
 from researchlib.retrieval import (
@@ -37,6 +38,7 @@ from researchlib.retrieval import (
     Budget,
     Passage,
     Retrieval,
+    _article_rows,
     _EvidenceCopies,
     _form_tsquery_sql,
     _ord_range,
@@ -47,7 +49,7 @@ from researchlib.retrieval import (
     mechanism_scores,
     retrieve,
 )
-from researchlib.sources import authored_sources
+from researchlib.sources import authored_sources, timeline_sources
 from researchlib.web.queries import Scope, scope_clause
 
 # 固定的方面加上模型补的几条，一共最多按意思找这么多遍。
@@ -60,6 +62,11 @@ LISTED = 60
 # 新近的另找一遍，往前看这么多天。只按相关度取，库里十年的文章会把最近几个月的几篇挤掉：12-23 量「Meta 的 AI 投入」，
 # 方伟和 Thompson 最近一次谈它的两篇都没排进 240 段。
 RECENT_DAYS = 300
+# 按天的那一页：这一天的几篇整篇给，最多占这么多，别的留给更早的。
+DAY_SHARE = 0.7
+# 一天里拿来往前找的最多几篇（字多的先来），每篇往前找几条，一篇文章只取一条。
+DAY_ARTICLES = 12
+EARLIER_EACH = Budget(6, 6000, 1)
 # 快答和文章页的问法要一次读完：正文、前后文加每段的题头不超过这么多字（ask.SINGLE_CALL_CHARS 留一点余地）。
 FAST_CHARS = 38000
 HEAD_CHARS = 80
@@ -76,6 +83,18 @@ def check(form: dict, scope: Scope, sources) -> None:
         names = sorted({source.author for source in authored_sources(sources) if source.author})
         if form["slots"]["author"] not in names:
             raise ValueError(f"库里没有{form['slots']['author']}的文章。有这几位：{'、'.join(names)}")
+
+
+def recognise(question: str, scope: Scope, sources) -> dict:
+    """自己打的（或者接口交来的）一句话按哪种问法写：正好是问库页上某一句现成的问法，按那一种；别的都是 free。"""
+    form = ask_forms.match(question)
+    if form is not None:
+        try:
+            check(form, scope, sources)
+            return form
+        except ValueError:
+            pass  # 只是写得像，范围或作者对不上：照普通问题答。
+    return ask_forms.clean("free", {"question": question})
 
 
 # 公司名后面跟着找的几个词。
@@ -100,7 +119,7 @@ def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions:
     """这种问法的原文。purpose 同 retrieval.BUDGETS：display 是登记时先列的，deep 交给模型，fast 一次读得完。"""
     find = {
         "explain": _explain, "compare": _compare, "change": _change, "debate": _debate, "critique": _critique,
-        "free": _free, "line": _line, "here": _line, "before": _before, "against": _against,
+        "free": _free, "day": _day, "line": _line, "here": _line, "before": _before, "against": _against,
     }[form["id"]]
     found = find(conn, form, scope, sources, purpose, expansions or {})
     found.passages = in_chinese(conn, found.passages)
@@ -200,8 +219,7 @@ def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 def _debate(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     # 话题里点了作者的（「方伟和林文丰怎么看拼多多」）只找这几位的。公司财报没有立场，不算一方。
-    written = {source.id for source in authored_sources(sources)}
-    scope = replace(scope, source_ids=[source_id for source_id in scope.source_ids if source_id in written])
+    scope = _only(scope, authored_sources(sources))
     text, wanted = search_text(form), _with_aspects(form, expansions)
     return _recent_too(
         lambda within: _search(
@@ -220,6 +238,62 @@ def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 def _free(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     return retrieve(conn, search_text(form), scope, sources, purpose=purpose, expansions=expansions)
+
+
+# —— 这一天讲了什么 ——
+
+
+def _day(conn, form, scope, sources, purpose, expansions) -> Retrieval:
+    """这一天的几篇和按天那一页列的一样；往前找时，不进按天的来源（飞书文库）也找。公司财报两处都不要。"""
+    asked = ask_forms.day(form)
+    written = authored_sources(sources)
+    scope = _only(scope, written)
+    today = replace(_only(scope, timeline_sources(written)), date_from=asked, date_to=asked)
+    rows = published(conn, today)
+    whole = [
+        [_passage_from_row(block) for block in _article_rows(conn, replace(today, article_id=row["id"]))]
+        for row in rows
+    ]
+    passages = _merge(whole, purpose, share=DAY_SHARE)
+    if rows and purpose != "display":
+        before = replace(scope, date_from=None, date_to=asked - timedelta(days=1))
+        longest = sorted(rows, key=lambda row: -row["chars"])[:DAY_ARTICLES]
+        earlier = [
+            _search(
+                conn, _gist(row), before, sources, purpose, {ASPECTS_KEY: row["points"] or []}, EARLIER_EACH,
+                by_author=True,
+            ).passages
+            for row in longest
+        ]
+        passages = _merge([[*passages, *_merge(earlier, purpose)]], purpose)
+    names = {source.id: source.author or source.name for source in sources}
+    found = Retrieval(passages, [], [], today)
+    found.outline = [f"{names[row['source_id']]}《{row['title']}》" for row in rows]
+    found.outline_label = f"这一天（{asked.isoformat()}）的文章，一共 {len(rows)} 篇"
+    return found
+
+
+def _gist(row: dict) -> str:
+    """拿去更早的文章里找的话：这一篇的摘要，没写摘要的取开头第一句。整段开头拿去找，词太杂，对不上。"""
+    first = row["opening"].strip().split("\n", 1)[0]
+    return row["summary"] or next((first[start:end] for start, end in sentences(first)), row["title"])
+
+
+def published(conn, scope: Scope) -> list[dict]:
+    """这个范围里的文章，按发表先后，带着摘要、要点和开头。"""
+    where, params = scope_clause(scope)
+    return conn.execute(
+        f"""
+        SELECT a.id, a.source_id, length(a.body_text) AS chars, left(a.body_text, 200) AS opening, d.summary, d.points,
+               coalesce(nullif((SELECT tr.title_zh FROM article_translations tr
+                                WHERE tr.article_id = a.id AND tr.content_hash = a.content_hash), ''), a.title) AS title
+        FROM articles a
+        LEFT JOIN article_digests d ON d.article_id = a.id
+        WHERE {where} AND a.published_at IS NOT NULL
+        ORDER BY a.published_at, a.id
+        """,
+        params,
+    ).fetchall()
 
 
 # —— 看法怎么变的 ——
@@ -366,9 +440,15 @@ def _elsewhere(conn, form, scope, sources, purpose, expansions, *, same_author: 
 # —— 合并、换译文、截字数 ——
 
 
-def _merge(groups: list[list[Passage]], purpose: str) -> list[Passage]:
-    """几份合起来：同一段只留一次，内容几乎一样的也只留一次，几份轮流取到份量的上限为止。"""
-    budget = BUDGETS[purpose]
+def _only(scope: Scope, sources: Iterable) -> Scope:
+    """只在这几个来源里找。"""
+    kept = {source.id for source in sources}
+    return replace(scope, source_ids=[source_id for source_id in scope.source_ids if source_id in kept])
+
+
+def _merge(groups: list[list[Passage]], purpose: str, *, share: float = 1.0) -> list[Passage]:
+    """几份合起来：同一段只留一次，内容几乎一样的也只留一次，几份轮流取到份量的上限（的几成）为止。"""
+    budget = _budget(purpose, share)
     queues = [iter(group) for group in groups]
     seen: set[tuple[int, int]] = set()
     copies = _EvidenceCopies()
@@ -519,7 +599,7 @@ def about(conn, form: dict, scope: Scope, found: Retrieval, passages: Iterable[d
             lines.append(f"{'问的是' if form['id'] == 'here' else '选中的那句出自'}{article}。")
         if beside:
             lines.append(f"问的时候正读到这一段：「{beside}」。问题里的「这」「他」多半指它附近的事；和它无关就不用管。")
-    elif form["id"] == "change":
+    elif form["id"] in ("change", "day"):
         if found.outline:
             lines.append(f"{found.outline_label}：\n" + "\n".join(f"- {text}" for text in found.outline))
     else:

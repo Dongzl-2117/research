@@ -630,7 +630,7 @@ def articles_on_day(conn, scope: Scope):
     where, params = scope_clause(scope)
     return conn.execute(
         f"""
-        SELECT a.id, a.source_id, a.title, a.published_at, a.body_text,
+        SELECT a.id, a.source_id, a.title, a.published_at, a.created_at, a.body_text,
                {_CLOCK_FIELDS}
         FROM articles a
         WHERE {where}
@@ -670,23 +670,19 @@ def neighbor_days(conn, scope: Scope, day: date) -> tuple[date | None, date | No
     return previous["d"], following["d"]
 
 
-def day_answer(
-    conn, day: date, source_ids: list[str], company_id: int | None, ignore: tuple[str, ...] = (), *, question: str
-):
-    """取同一天、同一范围最新的正式日报。老回答没有预设名时按日报的完整问题辨认。
+def day_answer(conn, form: dict, source_ids: list[str], company_id: int | None, ignore: tuple[str, ...] = ()):
+    """按天那一页问过的「这一天讲了什么」（ask_forms 的 day）：同一天、同一范围最新写好的一篇。
 
-    ignore 是不进按天的来源（飞书文库）。问库页不分来源问的，范围里有它们，按天页的范围里没有，
-    比来源时不算这一处差别。只问一篇、一个目录的不算这一天的总结。
+    ignore 是不进按天的来源（飞书文库、公司财报）：从按天页问的时候范围里有它们，按天页自己的范围里没有，
+    比来源时不算这一处差别。
     """
     return conn.execute(
         """
-        SELECT id, question, answer, citations, model, scope, created_at, status, stats
+        SELECT id, answer, citations, created_at
         FROM llm_answers
-        WHERE status = 'done'
-          AND scope->>'date_from' = %(day)s AND scope->>'date_to' = %(day)s
-          AND (scope->>'preset_key' = 'day' OR (scope->>'preset_key' IS NULL AND question = %(question)s))
-          AND scope->>'chat' IS DISTINCT FROM 'true'
-          AND scope->>'article_id' IS NULL AND scope->>'tree_id' IS NULL
+        WHERE status = 'done' AND scope->'form' = %(form)s::jsonb
+          AND coalesce(scope->>'unlisted', '') <> 'true'
+          AND scope->>'date_from' IS NULL AND scope->>'date_to' IS NULL AND scope->>'tree_id' IS NULL
           AND scope->>'company_id' IS NOT DISTINCT FROM %(company)s::text
           AND scope->'source_ids' @> %(required)s::jsonb
           AND scope->'source_ids' <@ %(allowed)s::jsonb
@@ -694,8 +690,7 @@ def day_answer(
         LIMIT 1
         """,
         {
-            "day": day.isoformat(),
-            "question": question,
+            "form": json.dumps(form),
             "company": company_id,
             "required": json.dumps(source_ids),
             "allowed": json.dumps([*source_ids, *ignore]),

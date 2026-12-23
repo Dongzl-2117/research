@@ -2,7 +2,8 @@
 
 - 打开这几页不调用模型。花钱的只有 POST /ask 和「重新写」。
 - 文章页上问的（选中一句、读到一半问一句）写在那一句旁边，内容从 /ask/{id}/note 取，见 article_ask。
-- 问题有两种来法：在框里自己写；五句现成的问法填空（ask_forms）。框里写的正好是某一句现成的问法，就按那种问法写。
+- 问题有三种来法：在框里自己写；五句现成的问法填空（ask_forms）；按天那一页的「这一天讲了什么」。
+  框里写的正好是某一句现成的问法，就按那种问法写（ask_gather.recognise）。
 - 同一个问题、同一个范围 30 天里写好过的，直接打开那一篇，页面上可以「再写一篇」（ask.written）。
 - 回答排成什么样在 ask_layout，等的时候显示什么在 ask_wait，样式 static/ask.css，脚本 static/ask.js。
   没有脚本时：等回答的页面每 8 秒自己刷新，别的照常用。
@@ -23,7 +24,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from researchlib import ask_forms, ask_gather, ask_layout, ask_quotes, ask_wait
-from researchlib.ask import PRESETS, is_preset, retry, start
+from researchlib.ask import answer_checks, retry, start
 from researchlib.ask_model import DEPTH_FULL, FAST_EFFORT, form_choice, recorded_choice
 from researchlib.ask_model import menu as ask_model_menu
 from researchlib.feedback import add_missing, citation_hash, toggle_irrelevant
@@ -36,7 +37,6 @@ from researchlib.web.routes import (
     WITHHELD_NOTE,
     _author_groups,
     _query_string,
-    _safe_checks,
     _same_origin,
     _source_map,
     active_sources,
@@ -84,7 +84,7 @@ def ask_page(request: Request):
         filled = {params.get("form") or "": {name[5:]: value for name, value in params.items() if name[:5] == "slot_"}}
         context = _home(
             request, conn, sources, info,
-            question=(params.get("q") or PRESETS.get(params.get("preset") or "", ""))[:500], filled=filled,
+            question=(params.get("q") or "")[:500], filled=filled,
         )
     return render_page(request, "ask.html", context)
 
@@ -138,25 +138,15 @@ def _submit(request: Request, fields: dict[str, str]):
 
 
 def _picked_form(picked: str, slots: dict, question: str, scope, sources) -> tuple[dict | None, str]:
-    """这次按哪种问法写，和填得不对时给读者看的话。读者自己打的问题是 free；按天页、作者页、公司页带过来的几句
-    固定问题有自己的找法，不套问法。"""
-    if picked:
-        try:
-            form = ask_forms.clean(picked, slots)
-            if form:
-                ask_gather.check(form, scope, sources)
-            return form, ""
-        except ValueError as exc:
-            return None, f"{exc}。"
-    if not question or is_preset(question):
-        return None, ""
-    if (form := ask_forms.match(question)) is not None:
-        try:
-            ask_gather.check(form, scope, sources)
-            return form, ""
-        except ValueError:
-            pass  # 只是写得像，范围或作者对不上：照普通问题答。
-    return ask_forms.clean("free", {"question": question}), ""
+    """这次按哪种问法写，和填得不对时给读者看的话。读者自己打的那句话由 ask_gather.recognise 认。"""
+    if not picked:
+        return ask_gather.recognise(question, scope, sources) if question else None, ""
+    try:
+        form = ask_forms.clean(picked, slots)
+        ask_gather.check(form, scope, sources)
+        return form, ""
+    except ValueError as exc:
+        return None, f"{exc}。"
 
 
 def _request_id(fields: dict, question: str, form: dict | None, params: dict) -> str:
@@ -329,25 +319,10 @@ def _past(conn, sources, zone: str, limit: int, offset: int = 0, without: tuple[
     return out
 
 
-# 按钮上那几句固定的问题存的是一段给模型的指令，题目和列表里换成它问的事。问的是哪家、哪位、哪篇写在下面那一行。
-PRESET_TITLES = {
-    PRESETS["day"]: "这段时间的主要判断有哪些？",
-    PRESETS["company"]: "几位作者怎么看这家公司？",
-    PRESETS["author"]: "近期最核心的判断有哪些？",
-    PRESETS["article"]: article_ask.WHOLE,
-}
-
-
 def _plain_title(form: dict | None, row: dict) -> str:
     if form is not None:
         return ask_forms.title(form)
-    if _is_day(row):
-        return f"{row['scope']['date_from']} 这一天的主要判断"
-    return PRESET_TITLES.get(row["question"], row["question"])
-
-
-def _is_day(row: dict) -> bool:
-    return row["question"] == PRESETS["day"] and bool((row["scope"] or {}).get("date_from"))
+    return ask_forms.OLD_BUTTONS.get(row["question"], row["question"])
 
 
 @router.get("/ask/past")
@@ -503,9 +478,16 @@ def _mismatches(row: dict, citations: list[dict], sources) -> list[dict]:
         # 表格的一行也算一句，竖线换成逗号。
         return re.sub(r"\s*\|\s*", "，", ask_quotes.plain(sentence).strip().strip("|").strip())
 
+    if row["status"] != "done" or not row["answer"]:
+        return []
+    try:
+        flags = answer_checks(row["answer"], citations, sources, row["question"] or "", row["scope"], row["stats"])
+    except Exception:  # noqa: BLE001 - 核对的规则出了错，回答照样给读者看
+        logger.exception("问库引用核对失败 answer_id=%s", row["id"])
+        return []
     return [
         {"sentence": shown(flag["sentence"]), "problems": [told(problem) for problem in flag["problems"]]}
-        for flag in _safe_checks(row, citations, sources)
+        for flag in flags
     ]
 
 
@@ -536,7 +518,7 @@ def _scope_line(row: dict, sources, names: dict) -> str:
             every = all(source in chosen for source in sources if source.author == author)
             parts.append(author if every else "、".join(source.name for source in chosen))
     since, until = scope.get("date_from") or "", scope.get("date_to") or ""
-    if (since or until) and not _is_day(row):
+    if since or until:
         parts.append(_span(since, until))
     kept = "，".join(part for part in parts if part)
     # 日期、英文名前面空一格。

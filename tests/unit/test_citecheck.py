@@ -1,4 +1,4 @@
-from researchlib.citecheck import check_answer, split_claims
+from researchlib.citecheck import check_answer, sentence_label, split_claims
 
 CITATIONS = [
     {
@@ -300,7 +300,7 @@ def test_words_from_the_question_and_names_in_context_are_not_flagged():
     assert check_answer(answer, SHARED, ["李四", "王小明"], question="硬折扣的第一原则是什么？") == []
 
 
-# 回答每句开头的标签（ask.ANSWER_FORMAT）：【事实】【观点·作者】【推断】。
+# 12-23 以前的回答每句开头的标签：【事实】【观点·作者】【推断】。
 def test_inference_without_a_source_is_not_flagged_but_facts_still_are():
     answer = (
         "### 支持\n"
@@ -342,17 +342,7 @@ def test_the_author_named_in_an_opinion_label_must_match_the_cited_passage():
     assert check_answer(answer, CITATIONS, AUTHORS)[0]["problems"] == ["所引段落不是乘风破浪写的"]
 
 
-def test_label_counts():
-    from researchlib.citecheck import label_counts, sentence_label
-
-    answer = (
-        "### 结论\n"
-        "【观点·方伟】视频号是新的广告库存[1]。【推断】广告收入还会涨。\n"
-        "- 【事实】批价在 2300 元附近[2]。\n"
-        "- 渠道库存约 1.5 个月[2]。\n"
-        "资料里没有谈到推翻条件。"
-    )
-    assert label_counts(answer) == {"事实": 1, "观点": 1, "推断": 1, "未标": 1}
+def test_labels_are_recognised_in_the_ways_the_model_wrote_them():
     assert sentence_label("- **【推断】**这说明……") == "推断"
     assert sentence_label("1. 【观点：方伟】……") == "观点"
     assert sentence_label("推断：没有括号的不算标签") == ""

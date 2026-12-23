@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from researchlib import ask_forms, ask_gather, health
+from researchlib import ask_forms, ask_gather, ask_quotes, health
 from researchlib import theses as thesis_map
 from researchlib.ask import (
     DAILY_LIMIT,
@@ -869,6 +869,10 @@ def _ask_limits() -> str:
     return f"{day}、{running}"
 
 
+def _slots(form_id: str) -> str:
+    return "、".join(slot.name for slot in ask_forms.FORMS[form_id].slots)
+
+
 def _access_line(request: Request) -> str:
     """怎么进站。设了 SITE_OWNER_EMAIL（site_gate）以后不能再写「不用登录」：照着做的调用方会拿到 401。"""
     if request.app.state.settings.site_owner_email:
@@ -917,13 +921,17 @@ def llms_txt(request: Request):
         "不传按全站那一家的最高档，填错回 400；返回和 /api/v1/answers/{id} 里的 llm 写着这次用的哪家、哪一档。"
         "depth 是读多少资料：不传是 full（最多 240 段，分批读完再写），"
         "fast 只读最相关的约 40 段、一次读完，快得多、覆盖面窄一些。"
-        "默认 wait=false：立刻返回 id 与召回段落，后台整合（全库的问题一般要 6 到 9 分钟），"
+        f"{ask_quotes.MARKS}"
+        "默认 wait=false：立刻返回 id 与召回段落，后台整合（全库的问题一般要 7 到 14 分钟），"
         "客户端隔半分钟左右轮询 /api/v1/answers/{id}，直到 status 不是 running；"
         f"wait=true 最多等 {WAIT_SECONDS} 秒，写完了带 answer / citations / checks 返回，"
         "没写完返回 status=running 和 id，照样接着轮询。"
         "checks 标出数字、引号、作者、日期和所引段落对不上的句子。"
         "阅读页侧栏使用同一流程；默认整个资料库，选择只问这篇时传 article。"
         "每轮独立提问，不接受多轮上文。旧 chat=true 请求须刷新入口，不会静默改变检索范围。",
+        "- 问答有几种现成的问法，各有自己的找法和结构。把整句写进 question，"
+        '或者不给 question、给 form 和 slots，比如 {"form": "explain", "slots": {"company": "腾讯"}}：',
+        *(f"  - {ask_forms.sentence(name)}。form 是 {name}，slots 要填 {_slots(name)}" for name in ask_forms.SPOKEN),
         "",
         "## 浏览",
         "",

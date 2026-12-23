@@ -540,7 +540,7 @@ def test_company_question_only_uses_passages_about_the_company(conn, settings):
     sources = enabled_sources(load_sources(settings.sources_path))
     company_id = _company_id(conn, "腾讯")
     scope = Scope(source_ids=[s.id for s in sources], company_id=company_id)
-    found = retrieve(conn, ask_module.PRESETS["company"], scope, sources, purpose="llm", preset=True)
+    found = retrieve(conn, "几位作者怎么看这家公司？", scope, sources, purpose="llm", preset=True)
     assert found.passages
     for passage in found.passages:
         assert "腾讯" in passage.body or ("腾讯" in passage.title and passage.ord == 0)
@@ -808,7 +808,6 @@ def test_single_characters_around_a_function_word_are_searched_as_written(conn, 
 
 
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
-    from researchlib.ask import PRESETS
     from researchlib.retrieval import retrieve
     from researchlib.sources import enabled_sources, load_sources
     from researchlib.web.queries import Scope
@@ -823,12 +822,12 @@ def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings)
         conn.execute("INSERT INTO article_chunks (article_id, ord, body, lang) VALUES (%s,%s,%s,%s)",
                      (art["id"], ord_, body * 12, lang))
     sources = enabled_sources(load_sources(settings.sources_path))
-    for preset, scope in [
-        ("author", Scope(source_ids=[art["source_id"]])),
-        ("day", Scope(source_ids=[art["source_id"]], date_from=art["published_at"].date(),
+    for question, scope in [
+        ("近期最核心的判断有哪些？", Scope(source_ids=[art["source_id"]])),
+        ("这段时间的主要判断有哪些？", Scope(source_ids=[art["source_id"]], date_from=art["published_at"].date(),
                       date_to=art["published_at"].date())),
     ]:
-        found = retrieve(conn, PRESETS[preset], scope, sources, purpose="deep", preset=True)
+        found = retrieve(conn, question, scope, sources, purpose="deep", preset=True)
         ords = {p.ord for p in found.passages if p.article_id == art["id"]}
         assert {30, 20000} <= ords or (
             20000 in ords and any("末尾列出" in p.after for p in found.passages if p.article_id == art["id"])
