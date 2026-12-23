@@ -71,6 +71,11 @@ _SOLD_WHAT = re.compile(r"(?:了|过|掉|得|不|到|回|这么|那么|多|少)*
 # 「这么多店」「那么大市场」：这个字说的是到什么程度，跟着前面，不和后面的并成「多店」「大市场」。
 DEGREE = frozenset(("这么", "那么", "多么"))
 
+# 「拿不住」「拿得住」「很难拿住」说的是同一件事。「学会」「买到」「卖掉」单写时多半在说别的，只在写着「不」「得」时换。
+_COULD = re.compile(
+    r"(?![不得没])([\u3400-\u9fff])(?:[不得的](住|懂|赢|下去|会|到|来|动|起|掉|过|透|完|着|了|倒|垮)|(住|懂|赢|下去))")
+_DONE = frozenset(("住", "懂", "赢", "下去"))
+
 Written = Callable[[str], int]
 
 
@@ -107,6 +112,16 @@ def asked(text: str, *, alone: bool = False) -> str:
     if alone and sum(char.isalnum() and char not in "吗呢啊吧嘛么了" for char in bare) < 2:
         return plain
     return bare
+
+
+def spelled(word: str) -> list[str]:
+    """一个词按哪几种写法找。问「为什么拿不住好公司」，写「拿得住」「很难拿住」的也在讲这件事；「拿的住」是常见的错写。"""
+    found = _COULD.fullmatch(word)
+    if found is None:
+        return [word]
+    verb, end = found[1], found[2] or found[3]
+    ways = ("不", "得", "", "的") if end in _DONE else ("不", "得")
+    return list(dict.fromkeys([word, *(f"{verb}{way}{end}" for way in ways)]))
 
 
 def crossings(pieces: Sequence[Piece]) -> list[str]:

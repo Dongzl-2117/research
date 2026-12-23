@@ -238,6 +238,17 @@ def test_a_heading_alone_is_never_all_that_is_shown():
     assert readable.excerpt(["聚合理论", body[0]], groups).text == "\n".join(["聚合理论", body[0]])
 
 
+def test_who_replied_and_when_is_never_all_that_is_shown():
+    """评论区每条上面是名字和时间。以前搜到这样一段，摆出来的只有「某某 回复网友（时间）」一行。"""
+    lines = [
+        "王小明 回复网友（2026-01-02 10:30）", "没呢", "王小明 回复网友（2026-01-03 15:56）",
+        "它家更像是装备好的洗衣厂，省下的人工比街上谁都多。", "王小明（2026-01-03 21:31）", "隔壁也在找人接手…",
+    ]
+    assert readable.excerpt(lines, [(1.0, ["不存在的词"])]).text == lines[3]
+    shown = readable.excerpt(lines, [(1.0, ["接手"])])
+    assert shown.text == lines[5] and _joined(shown) == lines
+
+
 def test_lines_of_a_chat_without_full_stops_are_not_headings():
     """聊天截图一条一行、句末没有标点：「护城河是通过流量分发来实现的」是接着上一条说的，不是小标题。"""
     groups = [(1.0, ["拼多多"]), (1.0, ["护城河"])]

@@ -93,6 +93,8 @@ _POINTS_BACK = re.compile(r"\s*以上\s*(?:[\d一二两三四五六七八九十�
 _CUT_OFF = re.compile(r"(?:\.{3}|…)\s*$")
 # 作者指到自己别的文章：「（参考：某篇的标题）」，标题常常另起一行。见 _asides。
 _ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
+# 评论区每条上面写着谁、什么时候：「乘风破浪 回复网友（2024-11-22 22:40）」（zsxq_comments）。
+_STAMP = re.compile(r"[^（）]{1,40}（\d{4}-\d\d-\d\d \d\d:\d\d）")
 _ENDS = "。！？!?…”’」』）)》】"
 _LEFTOVER = " \t，,；;：:。、！？!?”’」』）)》】"
 # 句末标点后面可能还跟着的引号、括号。
@@ -353,8 +355,11 @@ def excerpt(
     # 一篇讲几件事的，开头先把标题列一遍：目录里那一行不挑，后面再出现的那一次才是小标题，底下带着正文。
     listed, titled = _contents(lines)
     again |= {index for index, unit in enumerate(every) if unit.line in listed or skip and skip(lines[unit.line])}
-    opens = _headings(lines, every) | {index for index, unit in enumerate(every) if unit.line in titled}
-    asides = _asides([unit.of(lines) for unit in every])
+    stamps = {index for index, unit in enumerate(every) if _STAMP.fullmatch(lines[unit.line].strip())}
+    # 「没呢」「纯讲品牌的书没什么印象」：名字下面短短一句是回复，不是小标题。
+    heads = {index for index in _headings(lines, every) if index - 1 not in stamps}
+    opens = heads | {index for index, unit in enumerate(every) if unit.line in titled} | stamps
+    asides = _asides([unit.of(lines) for unit in every]) | stamps
     # 停在冒号上，要说的在后面：和后面一句合起来才算一段话。
     colons = {
         index for index, unit in enumerate(every[:-1])
@@ -380,7 +385,10 @@ def excerpt(
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
     # 却没有下一段「不靠商品差价，靠会员费」值得先看。
     best: tuple[float, int, int, int] | None = None
-    core = (inside[0], inside[0])
+    start = inside[0]
+    if stamps:  # 评论一条一条各说各的：一个词都没写到，就摆说得最多的那一条
+        start = max(set(inside) - stamps, key=lambda index: every[index].end - every[index].start, default=start)
+    core = (start, start)
     for first in inside if any(found[index] for index in inside) else range(len(every)):
         if not found[first] or first in again or first in asides:
             continue

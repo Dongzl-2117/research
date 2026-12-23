@@ -15,6 +15,7 @@ from researchlib.query_words import (
     recut,
     run_token,
     sells,
+    spelled,
     words,
 )
 
@@ -228,6 +229,19 @@ def _said(*texts: str) -> tuple[list[Piece], str]:
 ])
 def test_selling_is_read_from_one_character_only_when_shares_are_sold(texts, sold):
     assert sells(*_said(*texts)) is sold
+
+
+@pytest.mark.parametrize(("word", "ways"), [
+    ("拿不住", {"拿不住", "拿得住", "拿住", "拿的住"}),
+    ("看懂", {"看懂", "看不懂", "看得懂", "看的懂"}),
+    ("活不下去", {"活不下去", "活得下去", "活下去", "活的下去"}),
+    # 「学会」「卖掉」「赚到」单写时多半在说别的。
+    ("学不会", {"学不会", "学得会"}), ("卖掉", {"卖掉"}), ("赚得到", {"赚得到", "赚不到"}),
+    ("护城河", {"护城河"}), ("不懂", {"不懂"}), ("不了", {"不了"}),
+])
+def test_can_and_cannot_are_looked_for_together(word, ways):
+    found = spelled(word)
+    assert found[0] == word and set(found) == ways and len(found) == len(ways)
 
 
 def test_how_much_is_not_read_as_part_of_the_next_word():

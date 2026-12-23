@@ -790,7 +790,8 @@ def analyze(
             # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
             if not tokens and not whole and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
                 tokens = [piece]
-        for token, forms in [*([("卖", query_words.SOLD)] if sells else []), *((token, [token]) for token in tokens)]:
+        spelled = [(token, query_words.spelled(token)) for token in tokens]
+        for token, forms in [*([("卖", query_words.SOLD)] if sells else []), *spelled]:
             if not any(t.text == token and t.kind == "word" for t in terms):
                 found.append((token, "word", list(forms), None))
         for first, second in zip(tokens, tokens[1:], strict=False):

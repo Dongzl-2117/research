@@ -976,6 +976,23 @@ def test_what_was_done_to_a_company_beats_the_same_word_said_of_goods(conn, sett
             assert client.get("/api/v1/search", params={"q": text}).json()["items"][0]["title"] == "这个月做了什么"
 
 
+def test_can_and_cannot_are_one_question(conn, settings):
+    """「为什么拿不住好公司」以前只找写着「拿不住」三个字的，写「拿得住」「很难拿住」的只算写到了「好公司」。"""
+    left = ((1, "嫌工钱少"), (2, "嫌路远"), (3, "家里有事"))
+    _store(conn, settings, [
+        ("perks", "会员的好处", 1, "会员买东西有折扣，会员能提前半小时进店，会员生日有礼，会员停车不要钱。"),
+        ("card", "年卡的用处", 2, "一年来五次就划算，这样才留得住会员，不然办完卡人就走了，第二年再也不来。"),
+        ("hard", "难在哪里", 3, "街上的人很难留住：路过看一眼就走，下雨天更是一个也没有，灯开着也没有用。"),
+        *((f"m{n}", f"{n} 月小结", 3 + n, f"{n} 月又走了一个伙计，{why}，说到底是店里留不住人。") for n, why in left),
+    ])
+    with TestClient(create_app(settings)) as client:
+        def titles(text):
+            return [item["title"] for item in client.get("/api/v1/search", params={"q": text}).json()["items"]]
+
+        assert titles("为什么留不住会员")[0] == "年卡的用处"
+        assert {"年卡的用处", "难在哪里"} <= set(titles("留不住"))
+
+
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
     from researchlib.retrieval import retrieve
     from researchlib.sources import enabled_sources, load_sources
