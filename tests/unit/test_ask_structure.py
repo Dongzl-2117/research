@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from arranging import numbers
 from researchlib import ask as ask_module
 from researchlib import ask_arrange, ask_forms, ask_quotes, ask_style
 from researchlib.config import Settings
@@ -118,6 +119,30 @@ def test_the_note_on_filings_reaches_the_readers_and_the_arranger(model, monkeyp
         assert {system.count(ask_module.FILING_PICKS) for system in steps} == {int(has_filing)}
         assert not any(rule in system for system in steps for rule in (ask_module.FILING_RULES, ask_module.BOOKS_PICKS))
         assert ask_module.BOOKS_CHECK not in fake.rechecking[0][0]
+
+
+def test_each_batch_gathers_one_side_and_the_rest_go_by_date(model, monkeypatch):
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 300)
+    items = _items(6)
+    monkeypatch.setattr(ask_module, "BATCH_CHARS", 2 * max(map(ask_module._size, items)))
+    staff, rivals = "管理层和员工怎么做事，文化健不健康", "对手照着做卡在哪里"
+    asked: list = []
+
+    def nearest(given):
+        asked.append([item["n"] for item in given])
+        return [(rivals, [6, 1, 5]), (staff, [6, 4, 2])]
+
+    fake, report = model(picks=[(1, 1, 1)]), {}
+    _compose(FORM, items, report, nearest=nearest)
+    batches = [(numbers(text), system) for system, text in fake.reading]
+    read = {batch[0]: (batch, system) for batch, system in batches}
+    # 一批里照原来的先后（日期）排。
+    assert asked == [[1, 2, 3, 4, 5, 6]] and report["batches"] == 3
+    assert read == {
+        1: ([1, 6], ask_forms.pick_prompt(FORM, first=rivals)),
+        2: ([2, 4], ask_forms.pick_prompt(FORM, first=staff)),
+        3: ([3, 5], ask_forms.pick_prompt(FORM)),
+    }
 
 
 def test_the_companys_own_books_skip_the_readers_and_always_reach_the_arranger(model, monkeypatch):

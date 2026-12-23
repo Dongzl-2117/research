@@ -6,7 +6,17 @@ from itertools import accumulate
 
 import pytest
 
-from researchlib.query_words import KEEP_TYPES, Piece, asked, crossings, means_something, recut, run_token, words
+from researchlib.query_words import (
+    KEEP_TYPES,
+    Piece,
+    asked,
+    crossings,
+    means_something,
+    recut,
+    run_token,
+    sells,
+    words,
+)
 
 TOTAL = 300_000
 # 库里各有多少块连着写了这几个字，照正式库里数出来的写；没列的是 0。
@@ -183,6 +193,43 @@ def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, fou
 ])
 def test_asking_whether_is_not_what_to_look_for(typed, left):
     assert asked(typed) == left
+
+
+def _said(*texts: str) -> tuple[list[Piece], str]:
+    starts = [0, *accumulate(map(len, texts))]
+    pieces = [
+        Piece(text, KINDS.get(text, "v"), at, at + len(text)) for text, at in zip(texts, starts, strict=False)
+        if text != ","
+    ]
+    return pieces, "".join(texts)
+
+
+@pytest.mark.parametrize(("texts", "sold"), [
+    # 公司名、人名在 analyze 里换成了逗号：「为什么卖美团」「拼多多卖了吗」「什么时候该卖」「苹果卖这么多」。
+    (("为什么", "卖", ","), True),
+    ((",", "卖", "了", "吗"), True),
+    (("什么时候", "该", "卖"), True),
+    ((",", "卖", "这么", "多"), True),
+    # 后面跟着卖的是什么：说的不是股票。
+    ((",", "卖", "什么"), False),
+    ((",", "为什么", "能", "卖", "这么", "贵"), False),
+    (("怎么", "把", "货", "卖", "到", "海外"), False),
+    # 别的字照旧。
+    (("要", "买", ","), False),
+])
+def test_selling_is_read_from_one_character_only_when_shares_are_sold(texts, sold):
+    assert sells(*_said(*texts)) is sold
+
+
+def test_how_much_is_not_read_as_part_of_the_next_word():
+    # 「这么多店」不是「多店」；没有「这么」的照旧看库里怎么写。
+    here = {"多": 33700, "店": 6550, "多店": 90}
+
+    def found(*texts):
+        pieces, _text = _said(*texts)
+        return words(pieces, lambda text: here.get(text, 0), TOTAL, searchable=lambda piece: False)
+
+    assert found("为什么", "能", "开", "这么", "多", "店") == [] and found("多", "店") == ["多店"]
 
 
 def test_which_pieces_mean_something():

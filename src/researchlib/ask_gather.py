@@ -27,7 +27,7 @@ from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_books, ask_forms
+from researchlib import ask_books, ask_forms, embeddings
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings.accounts import FIGURES, figures
@@ -657,6 +657,34 @@ def widen(conn, sources, items: list[dict], extra_chars: int, *, span: int = 2, 
         extra_chars -= len(body)
         pieces = [body, items[index][side]] if side == "before" else [items[index][side], body]
         items[index][side] = "\n".join(piece for piece in pieces if piece)
+
+
+def nearest(conn, form: dict, items: list[dict]) -> list[tuple[str, list[int]]]:
+    """一样一批地读用（Form.by_step）：要讲的几样，各和每条资料比一比意思，返回 [(哪一样, 资料的编号，最像的在前)]。
+
+    还没算向量的资料哪一样里都没有。问法不分样、向量服务停着的，是空的。
+    """
+    kind = embeddings.ready(conn) if ask_forms.of(form).by_step else None
+    if kind is None:
+        return []
+    model = embeddings.model_name()
+    found = []
+    for step, sentences_ in ask_forms.step_sentences(form):
+        vectors = [embeddings.query_vector(sentence) for sentence in sentences_]
+        if None in vectors:
+            return []
+        rows = conn.execute(
+            f"""
+            SELECT k.n
+            FROM unnest(%s::bigint[], %s::int[], %s::int[]) AS k(article_id, ord, n)
+            JOIN chunk_embeddings e ON e.article_id = k.article_id AND e.ord = k.ord AND e.model = %s
+            ORDER BY {" + ".join([f"(e.embedding <=> %s::{kind})"] * len(vectors))}, k.n
+            """,
+            ([item["article_id"] for item in items], [item["ord"] for item in items], [item["n"] for item in items],
+             model, *map(embeddings.literal, vectors)),
+        ).fetchall()
+        found.append((step, [row["n"] for row in rows]))
+    return found
 
 
 _LATIN_OR_NUMBER = re.compile(r"[A-Za-z][A-Za-z0-9&.\-]{2,}|\d+(?:\.\d+)?")

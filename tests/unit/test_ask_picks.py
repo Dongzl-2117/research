@@ -44,6 +44,16 @@ def test_long_blank_runs_do_not_stall_the_reading():
     assert ask_picks.parse(text, range(1, 20)) == {5: ""}
 
 
+def test_each_side_reads_the_passages_most_likely_to_tell_it():
+    even = dict.fromkeys(range(1, 5), 10)
+    # 几样轮流取；两样都最像的那一条，先轮到的拿走，另一样往下取，一条只读一遍。
+    assert ask_picks.shares([[1, 2, 3, 4], [1, 4, 2, 3]], even, 20) == [[1, 2], [4, 3]]
+    # 到放不下为止，剩下的留给按日期分的那几批；一条自己就超过一批的照样读。
+    assert ask_picks.shares([[1, 2, 3]], {1: 10, 2: 15, 3: 5}, 20) == [[1]]
+    assert ask_picks.shares([[1, 2], []], {1: 50, 2: 5}, 20) == [[1], []]
+    assert ask_picks.shares([], {}, 20) == []
+
+
 def test_batches_take_turns_and_debates_go_by_author():
     readings = [dict.fromkeys(numbers, "") for numbers in ((1, 2, 3, 4), (11, 12), (21, 22, 1))]
     items = {item["n"]: item for item in _items(30, author=lambda n: "Ben Thompson" if n in (12, 22) else "方伟")}

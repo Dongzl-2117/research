@@ -246,6 +246,7 @@ def _size(item: dict) -> int:
 
 
 def _batches(passages: list[dict], limit: int) -> list[list[dict]]:
+    """照原来的先后（日期）分，一批不超过 limit 个字。"""
     batches: list[list[dict]] = []
     current: list[dict] = []
     used = 0
@@ -259,6 +260,22 @@ def _batches(passages: list[dict], limit: int) -> list[list[dict]]:
     if current:
         batches.append(current)
     return batches
+
+
+def _by_step(
+    passages: list[dict], limit: int, near: list[tuple[str, list[int]]],
+) -> list[tuple[str, list[dict]]]:
+    """一样一批：[(先挑哪一样, 资料)]。near 是 ask_gather.nearest，空的、剩下没分到的按日期分，先挑哪一样是空的。"""
+    by_number = {item["n"]: item for item in passages}
+    sizes = {number: _size(item) for number, item in by_number.items()}
+    shares = ask_picks.shares([order for _step, order in near], sizes, limit)
+    shared = {number for share in shares for number in share}
+    rest = [item for item in passages if item["n"] not in shared]
+    return [
+        *((step, [by_number[number] for number in sorted(share)])
+          for (step, _order), share in zip(near, shares, strict=True) if share),
+        *(("", batch) for batch in _batches(rest, limit)),
+    ]
 
 
 def _map_settings(settings: Settings | None) -> Settings | None:
@@ -279,7 +296,7 @@ def _map_settings(settings: Settings | None) -> Settings | None:
 def _read_batches(
     settings: Settings,
     batches: list[list[dict]],
-    system: str,
+    systems: list[str],
     lead: str,
     *,
     accept: Callable[[str, list[dict]], str | None],
@@ -289,8 +306,8 @@ def _read_batches(
 ) -> list[str | None]:
     """分批读资料，几批同时读，每批交回一份摘录。读了、没有相关内容的是「无」；没读到的（出错、超时、编号全错）是 None。
 
-    全部没读到才报错。lead 是资料前面那几行（问题或题目）；accept 看交回来的能不能用，按上面三种交回。
-    用掉的 token 加进 usage；report 记下读了多久、哪几批没读到、哪几批超时。
+    全部没读到才报错。systems 是每一批的说明，lead 是资料前面那几行（问题或题目）；accept 看交回来的能不能用，
+    按上面三种交回。用掉的 token 加进 usage；report 记下分了几批、读了多久、哪几批没读到、哪几批超时。
     """
     map_settings = _map_settings(settings)
     began: dict[int, float] = {}
@@ -302,7 +319,7 @@ def _read_batches(
             text, _model = chat(
                 map_settings,
                 [
-                    {"role": "system", "content": system},
+                    {"role": "system", "content": systems[index]},
                     {"role": "user", "content": f"{lead}\n\n资料：\n{_material(batch)}"},
                 ],
                 usage=spent,
@@ -349,6 +366,7 @@ def _read_batches(
         pool.shutdown(wait=False, cancel_futures=True)
     failed = [index for index, excerpt in enumerate(notes, start=1) if excerpt is None]
     if report is not None:
+        report["batches"] = len(batches)
         report["read_s"] = round(time.monotonic() - reading, 2)
         report["timed_out_batches"] = sorted(timed_out)
         report["map_effort"] = getattr(map_settings, "llm_effort", "") or ""
@@ -394,6 +412,7 @@ def compose(
     report: dict,
     *,
     widen: Callable[[list[dict], int], None],
+    nearest: Callable[[list[dict]], list[tuple[str, list[int]]]] = lambda _items: [],
     about: str = "",
     fast: bool = False,
     trial: dict | None = None,
@@ -404,6 +423,7 @@ def compose(
 
     about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
     widen(几条资料, 最多补多少字) 把它们的前后文补长，直接改 passages 里那几条。
+    nearest(几条资料) 是要讲的几样各最可能讲到它的是哪几条（ask_gather.nearest），没有就按日期分批读。
     trial、earlier 是试写用的：换掉几步的提示词、换个模型，接着用上一次分批读的结果（earlier_work）。
     progress 报进度：{"stage": "reading", "done", "total"}、{"stage": "arranging"}、{"stage": "checking"}；
     写在句子旁边的几种是 {"stage": "writing", "text": 写到一半的}。
@@ -417,8 +437,8 @@ def compose(
     if ask_forms.of(form).short:
         return _beside(settings, form, passages, authors, report, about=about, tell=tell, live=progress is not None)
     return _arranged(
-        settings, form, passages, authors, report, widen=widen, about=about, fast=fast, trial=trial or {},
-        earlier=earlier or {}, tell=tell,
+        settings, form, passages, authors, report, widen=widen, nearest=nearest, about=about, fast=fast,
+        trial=trial or {}, earlier=earlier or {}, tell=tell,
     )
 
 
@@ -460,13 +480,13 @@ def _beside(
 
 def _arranged(
     settings: Settings, form: dict, passages: list[dict], authors: Iterable[str], report: dict, *,
-    widen: Callable[[list[dict], int], None], about: str, fast: bool, trial: dict, earlier: dict,
-    tell: Callable[[dict], None],
+    widen: Callable[[list[dict], int], None], nearest: Callable[[list[dict]], list[tuple[str, list[int]]]],
+    about: str, fast: bool, trial: dict, earlier: dict, tell: Callable[[dict], None],
 ) -> tuple[str, str]:
     """从原文里挑出讲得最透的几处，按道理的先后排好，开头两三句直接回答（ask_arrange）。
     返回 (同样的内容排成 Markdown, 模型名)，页面照 report["arranged"] 排。
 
-    1. 一次读不完的先分批读，每批挑出最该读的几条（ask_picks）。
+    1. 一次读不完的先分批读，每批挑出最该读的几条（ask_picks）。要讲的分成几样的，一样一批（_by_step）。
     2. 挑出来的整段给，前后文补长，请模型选、排、写开头（_picked_out）。
     3. 从头看一遍，开头几句拿选中的原文核对（_looked_over）。这一步出了错，照排好的交，原因记在 report["unchecked"]。
     """
@@ -478,9 +498,12 @@ def _arranged(
     filings = FILING_PICKS if any(item.get("official") for item in passages) else ""
     notes = earlier.get("notes")
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
+        reading = [item for item in passages if item["n"] not in books]
+        batches = _by_step(reading, BATCH_CHARS, nearest(reading))
         notes = _read_batches(
-            settings, _batches([item for item in passages if item["n"] not in books], BATCH_CHARS),
-            ask_forms.pick_prompt(form, trial.get("pick") or ask_style.SIFT) + filings,
+            settings, [batch for _step, batch in batches],
+            [ask_forms.pick_prompt(form, trial.get("pick") or ask_style.SIFT, first=step) + filings
+             for step, _batch in batches],
             f"题目：{question}", accept=ask_picks.checked, usage=report["usage"], report=report, tell=tell,
         )
     # 试写换了模型的，后面几步用它，用量另记：两个模型价钱不一样。
@@ -1173,9 +1196,14 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             ask_gather.widen(conn, sources, items, extra_chars, inside=scope.article_id is not None)
             conn.commit()
 
+        def nearest(items: list[dict]) -> list[tuple[str, list[int]]]:
+            order = ask_gather.nearest(conn, form, items)
+            conn.commit()
+            return order
+
         answer, model = compose(
-            settings, form, passages, {source.author for source in sources}, report, widen=widen, about=about,
-            fast=choice.fast, trial=trial, earlier=earlier, progress=progress,
+            settings, form, passages, {source.author for source in sources}, report, widen=widen, nearest=nearest,
+            about=about, fast=choice.fast, trial=trial, earlier=earlier, progress=progress,
         )
         if not (answer or "").strip():
             raise LLMError("模型返回了空回答")
@@ -1199,7 +1227,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "passages": len(passages),
             "cited": len(cited),
             "chars": chars,
-            "batches": 1 if chars <= SINGLE_CALL_CHARS else len(_batches(passages, BATCH_CHARS)),
+            "batches": report.get("batches", 1),
             "failed_batches": report.get("failed_batches", []),
             "timed_out_batches": report.get("timed_out_batches", []),
             "map_effort": report.get("map_effort", ""),
