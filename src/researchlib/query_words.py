@@ -23,7 +23,7 @@ LINKING_TYPES = frozenset("cp")
 ADVERB_TYPE = "d"
 # 的、了、吗、啊、他、什么：前后的字到这里断开。
 BREAKING_TYPES = frozenset("uyewr")
-# 数词、量词。「百亿」不是要找的东西，「百亿补贴」是。
+# 数词、量词。
 NUMBER_TYPES = frozenset("mq")
 # 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
@@ -57,6 +57,11 @@ class Piece:
     @property
     def single(self) -> bool:
         return len(self.text) == 1 and is_cjk(self.text)
+
+    @property
+    def broad(self) -> bool:
+        """不是单字，平常也修饰别的：「长期」「核心」「百亿」。「95 后」的 95、「A 股」的 A 不算。"""
+        return len(self.text) > 1 and (is_cjk(self.text) or self.kind == "m")
 
 
 def is_cjk(text: str) -> bool:
@@ -117,8 +122,12 @@ def _lines(pieces: Sequence[Piece], skipped: Callable[[str], bool]) -> list[list
         end = piece.end
         # 词典把「95 后」的 95 标成助词：数字、字母不算。
         breaking = piece.kind in BREAKING_TYPES or (piece.kind in LINKING_TYPES and not piece.single)
+        before = lines[-1][-1] if lines[-1] else None
         if skipped(piece.text) or (breaking and is_cjk(piece.text)):
             lines.append([])
+        elif before and piece.kind in NUMBER_TYPES and (before.kind == "m" or before.text.isdigit()):
+            # 数和后面的单位是一截：「20 倍」「百亿」「两三年」。
+            lines[-1][-1] = Piece(before.text + piece.text, "m", before.start, piece.end)
         else:
             lines[-1].append(piece)
     return [line for line in lines if line]
@@ -141,16 +150,16 @@ def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:
 
 def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
     """这几截要紧到多少才并成一个词，0 是不并。known 是各截能不能单独拿去找。"""
-    if all(known) or all(piece.kind in NUMBER_TYPES for piece in parts):
-        return 0.0
     last = parts[-1]
     idle = [piece.single and (piece.kind in LINKING_TYPES or piece.text in PLAIN) for piece in parts]
+    if all(sure or dull for sure, dull in zip(known, idle, strict=True)):
+        return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
     if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
         return TIGHT
-    if any(is_cjk(piece.text) and not piece.single and not sure for piece, sure in zip(parts, known, strict=True)):
+    if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):
         return TIGHT
-    if last.single and last.kind in "av" and (parts[-2].kind == "n" or not parts[-2].single):
-        return TIGHT if is_cjk(parts[-2].text) else LOOSE
+    if last.single and last.kind in "av" and is_cjk(parts[-2].text) and (parts[-2].kind == "n" or parts[-2].broad):
+        return TIGHT
     if all(dull or (piece.single and piece.kind not in KEEP_TYPES) for piece, dull in zip(parts, idle, strict=True)):
         return TIGHT  # 「内卷」两个字按词性一个是方位、一个是量词，哪个都不要，可是它们总连着写
     return SINGLES if all(piece.single for piece in parts) else LOOSE
@@ -162,25 +171,29 @@ def _read(
     """连着写的一段切成词，每个词（从哪, 到哪, 字）：并得最紧的那种切法。"""
     size = len(line)
     known = [searchable(piece) for piece in line]
-    merged: dict[tuple[int, int], float] = {}  # 从第几截到第几截并成一个词，有多值得
+    merged: dict[tuple[int, int], float] = {}  # 从第几截到第几截并成一个词，有多紧
 
     def count(left: int, right: int) -> int:
         return written("".join(piece.text for piece in line[left:right]))
 
-    def is_word(left: int, right: int) -> bool:
-        return known[left] if right - left == 1 else (left, right) in merged
+    def singles(left: int, right: int) -> bool:
+        return all(piece.single for piece in line[left:right])
+
+    def stands(left: int, right: int) -> bool:
+        """这一段本来就各是词。几个单字并得不紧的（「不做」）不算。"""
+        return all(known[left:right]) or merged.get((left, right), 0.0) >= (TIGHT if singles(left, right) else LOOSE)
 
     def tightness(left: int, right: int) -> float:
         # 短的一截没人写，长的也不会有。
         if right - left > 2 and not (count(left, right - 1) and count(left + 1, right)):
             return 0.0
         whole = count(left, right)
-        if whole < (1 if all(piece.single for piece in line[left:right]) else LEAST):
+        if whole < (1 if singles(left, right) else LEAST):
             return 0.0
         found = math.inf
         for middle in range(left + 1, right):
             sides = count(left, middle), count(middle, right)
-            if is_word(left, middle) and is_word(middle, right) and whole < SHARE * min(sides):
+            if whole < SHARE * min(sides) and stands(left, middle) and stands(middle, right):
                 return 0.0
             found = min(found, whole * total / (max(sides[0], whole) * max(sides[1], whole)))
         return found
@@ -190,7 +203,7 @@ def _read(
             right = left + length
             least = _least(line[left:right], known[left:right])
             if least and (found := tightness(left, right)) >= least:
-                merged[left, right] = (length - 1) * math.log(found / SINGLES)
+                merged[left, right] = found
     best: list[tuple[float, list[tuple[int, int]]]] = [(0.0, [])]
     for right in range(1, size + 1):
         score, spans = best[right - 1]
@@ -198,9 +211,10 @@ def _read(
         for left in range(max(0, right - LONGEST), right - 1):
             if (left, right) in merged:
                 score, spans = best[left]
-                options.append((score + merged[left, right], [*spans, (left, right)]))
+                gain = (right - left - 1) * math.log(merged[left, right] / SINGLES)
+                options.append((score + gain, [*spans, (left, right)]))
         best.append(max(options, key=lambda option: option[0]))
     return [
         (line[left].start, line[right - 1].end, "".join(piece.text for piece in line[left:right]))
-        for left, right in best[size][1] if is_word(left, right)
+        for left, right in best[size][1] if right - left > 1 or known[left]
     ]

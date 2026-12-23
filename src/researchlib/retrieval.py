@@ -562,6 +562,8 @@ def _segment(conn, text: str) -> list[tuple[str, str]]:
 
 def _searchable(piece: query_words.Piece) -> bool:
     """切出来的一截能不能单独拿去找。"""
+    if re.match(r"\d{3}", piece.text) and piece.kind == "m":
+        return True  # 「100 亿」；「3 个」「20 倍」要和旁边的连着写才要
     if piece.kind not in KEEP_TYPES or len(piece.text) < 2:
         return False
     if _is_cjk(piece.text):
