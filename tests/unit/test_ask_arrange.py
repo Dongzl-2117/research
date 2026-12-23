@@ -499,8 +499,7 @@ def test_stored_pages_come_back_the_same_and_read_as_markdown():
 
 
 def test_an_english_piece_carries_its_chinese():
-    page, pages = _two()
-    items = {3: _item(3, SHOP), 5: _item(5, REPAIRS)}
+    page, pages, items = _two()
     last = len(page.cuts)
     both = arrange.with_chinese(page, {last: "机器坏了要等。\n修一次四百。"})
     assert [bool(cut.zh) for cut in both.cuts] == [at == last for at in range(1, last + 1)]

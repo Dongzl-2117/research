@@ -994,6 +994,39 @@ def test_a_person_is_found_under_every_name_the_library_uses(conn, settings):
         assert found("贝佐斯") == {"开会不用幻灯片"} and found("“段永平”") == {"十年以后"}
 
 
+def test_a_thing_is_found_under_every_wording_and_side_by_side_counts_in_any_of_them(conn, settings):
+    """库里写「安卓」的和写「Android」的各占一半，两种都写的很少：以前只按读者打的那种找，另一半找不到。"""
+    from researchlib.retrieval import _beside, analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(conn, settings, [
+        ("zh", "手机厂的账", 1, "安卓手机厂一台只赚几十块钱，零件和别家一样，只好比谁便宜，谁也不敢先涨价。"),
+        ("en", "系统是谁的", 2, "用 Android 系统的厂商自己不做系统，换一家也照样用，所以手机卖不出高价。"),
+        ("apart", "两件事", 3, "供给端这两年没有变化。\n餐馆还是那几家，倒是有人说创新要靠年轻人。"),
+        ("beside", "新店", 4, "供给端创新讲的是新开的店自己带来客人，\n餐馆做出以前没有的菜，老街也热闹起来。"),
+        ("none", "渠道笔记", 5, "渠道的库存压了三个月，经销商不愿意再打款，厂里只好先停一条线。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    query = analyze(conn, "安卓手机", sources)
+    assert query.terms[0].forms == ["安卓", "Android"] and query.pairs == [("安卓", "手机")]
+    # 同一样东西写两遍只算一个词；引号里的照字面找。
+    assert [term.text for term in analyze(conn, "安卓和 Android", sources).terms] == ["安卓"]
+    assert [term.forms for term in analyze(conn, "“安卓”", sources).terms] == [["安卓"]]
+    # 名字中间的空格不把它拆开。
+    assert [term.forms for term in analyze(conn, "app store 抽成", sources).terms][0] == ["App Store", "应用商店"]
+
+    [(both, _idf)] = _beside(analyze(conn, "AI泡沫", sources))
+    assert both.search("都在说 ai 泡沫") and both.search("人工智能泡沫") and not both.search("openai泡沫")
+    with TestClient(create_app(settings)) as client:
+        def found(text):
+            items = client.get("/api/v1/search", params={"q": text, "level": "article"}).json()["items"]
+            return [item["title"] for item in items]
+
+        assert set(found("安卓")) == set(found("android")) == {"手机厂的账", "系统是谁的"}
+        assert found("“安卓”") == ["手机厂的账"] and found("供给侧创新") == ["新店", "两件事"]
+
+
 def test_asking_why_it_was_sold_finds_who_sold_it_however_that_is_written(conn, settings):
     """「为什么卖拼多多」以前只剩「拼多多」，第一页没有一段讲卖：单个字在索引里搜不全，扔掉了。"""
     from researchlib.retrieval import analyze

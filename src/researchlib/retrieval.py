@@ -743,7 +743,7 @@ def analyze(
         for match in re.finditer(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text)
     ]
     name_spans.extend(
-        (start, end) for start, end, _ in [*people.named(text), *wordings.named(text)] if " " in text[start:end])
+        (start, end) for start, end, *_ in [*people.named(text), *wordings.named(text)] if " " in text[start:end])
     if matcher and " " in text:
         name_spans.extend((start, end) for start, end, _ in matcher.spans(text) if " " in text[start:end])
     for piece, joined in _whitespace_pieces(text, name_spans):
@@ -782,12 +782,14 @@ def analyze(
             masked = masked[:start] + _SPLITTER + masked[end:]
         # 一样东西的几种叫法一起找：搜「安卓」，写「Android」的也要（wordings）。
         spoken, things = masked, wordings.named(masked)
-        for _start, _end, names in things:
+        for thing in things:
             bare, told = False, True
-            if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
-                found.append((names[0], "word", names, None))
-        for start, end, _names in reversed(things):
-            masked = masked[:start] + _SPLITTER + masked[end:]
+            written = {form for forms in [*(t.forms for t in terms), *(f[2] for f in found)] for form in forms}
+            if "".join(thing.parts) not in written:
+                found.extend((part, "word", [part, *thing.others], None) for part in thing.parts if part not in written)
+                pairs.extend(zip(thing.parts, thing.parts[1:], strict=False))
+        for thing in reversed(things):
+            masked = masked[:thing.start] + _SPLITTER + masked[thing.end:]
         if not comparison_spans:
             masked, versus = query_words.compared(masked)
             if versus is not None:
@@ -809,15 +811,16 @@ def analyze(
                 tokens = [piece]
         spelled = [(token, query_words.spelled(token)) for token in tokens]
         for token, forms in [*([("卖", query_words.SOLD)] if sells else []), *spelled]:
-            if not any(t.text == token and t.kind == "word" for t in terms):
+            if not any(t.text == token and t.kind == "word" for t in terms) and all(f[0] != token for f in found):
                 found.append((token, "word", list(forms), None))
         for first, second in zip(tokens, tokens[1:], strict=False):
             if first + second in masked:
                 pairs.append((first, second))
-        for start, end, names in things:
-            pairs.extend((token, names[0]) for token in tokens if spoken.endswith(token, 0, start))
-            pairs.extend((names[0], token) for token in tokens if spoken.startswith(token, end))
-            pairs.extend((names[0], other[0]) for follows, _end, other in things if follows == end)
+        for thing in things:
+            first, last = thing.parts[0], thing.parts[-1]
+            pairs.extend((token, first) for token in tokens if spoken.endswith(token, 0, thing.start))
+            pairs.extend((last, token) for token in tokens if spoken.startswith(token, thing.end))
+            pairs.extend((last, other.parts[0]) for other in things if other.start == thing.end)
         for text_, kind, forms, company_id in found:
             if shared is not None:
                 group = shared
@@ -2122,9 +2125,12 @@ def _beside(query: Query) -> list[tuple[re.Pattern, float]]:
     terms = {term.text: term for term in reversed(query.terms)}
     found = []
     for pair in dict.fromkeys(query.pairs):
-        sides = [_any_of([form.lower() for form in (terms[text].forms if text in terms else [text])]) for text in pair]
-        both = re.compile(rf"(?:{sides[0]})(?:(?<=[a-z0-9])\s|\s(?=[a-z0-9]))?(?:{sides[1]})")
-        found.append((both, sum(terms[text].idf for text in pair if text in terms)))
+        first, second = ([form.lower() for form in (terms[text].forms if text in terms else [text])] for text in pair)
+        both = rf"(?:{_any_of(first)})(?:(?<=[a-z0-9])\s|\s(?=[a-z0-9]))?(?:{_any_of(second)})"
+        # 「市场」「份额」都能写成「市占率」：写着它就是挨着写了。
+        whole = _any_of(set(first).intersection(second))
+        found.append((re.compile(f"{both}|{whole}" if whole else both),
+                      sum(terms[text].idf for text in pair if text in terms)))
     return found
 
 
