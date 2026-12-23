@@ -362,6 +362,8 @@ def _grow(
         first -= 1
         used += every[first].end - every[first].start
     while fits(last + 1, size) and last + 1 not in opens:
+        if used >= size * 0.6 and every[last + 1].line != every[last].line:
+            break  # 这一段说完了，也够读了：下一段多半换了话头（「再来看……，看下图」）
         last += 1
         used += every[last].end - every[last].start
     while first not in opens and fits(first - 1, size) and used < size * 0.6:
