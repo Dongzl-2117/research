@@ -218,6 +218,26 @@ def test_change_draws_the_periods_by_length_with_the_multiples_as_bars():
     assert "duo" in str(one.figure) and "turns" not in str(one.figure)
 
 
+def test_each_period_is_named_beside_its_dates_and_the_figure_leads_there():
+    table = (
+        "| 时间 | 在想的事 | 做法 | 估值 |\n|---|---|---|---|\n"
+        "| 2025 年 1 月到 2025 年 6 月 | 看不懂需求 | 没买 | 100 倍 |\n"
+        "| 2025 年 8 月到 2026 年 2 月 | 底线在哪 | 买进 | 13 倍 |\n| 2026 年 3 月以后 | 需求能否持久 | 不动 | |"
+    )
+    told = "## 2025 年 1 月到 2025 年 6 月\n一。\n\n## 2025 年 8 月到 2026 年 2 月\n二。\n\n## 现在的判断\n三。"
+    page = _build(f"开头。\n\n{table}\n\n{told}\n\n## 接着问\n- 还能买吗", "change")
+    assert [(section.title, section.about) for section in page.sections] == [
+        ("2025 年 1 月到 6 月", "看不懂需求"), ("2025 年 8 月到 2026 年 2 月", "底线在哪"),
+        ("现在的判断", "需求能否持久"),
+    ]
+    assert [item["title"] for item in page.as_dict()["toc"]] == ["看不懂需求", "底线在哪", "现在的判断"]
+    figure = str(page.figure)
+    assert '<b><a href="#s2">底线在哪</a></b>' in figure and "<span>2025 年 1 月到 6 月</span>" in figure
+    # 几段时期和几节对不上的（写到一半的也是），不猜哪段讲的是哪节。
+    page = _build(f"开头。\n\n{table}\n\n{told.rpartition('## ')[0]}", "change")
+    assert "#s1" not in str(page.figure) and {section.about for section in page.sections} == {""}
+
+
 def test_debate_faces_the_authors_and_puts_their_words_under_the_text():
     page = _build(
         "两位都算过账。\n\n## 云业务\n\n先说清楚差在哪。\n\n### 方伟\n没有云收入[1「会员费一年收 46 亿美元」]。\n\n"

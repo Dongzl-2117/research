@@ -49,6 +49,8 @@ _RULE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")
 _JOINT = re.compile(r"(?<=[一-鿿])(?=[A-Za-z0-9])|(?<=[A-Za-z0-9%])(?=[一-鿿])")
 _TIMES = re.compile(r"(约|近|不到|低于|超过|高于)?\s*(\d+(?:\.\d+)?)\s*倍")
 _MONTH = re.compile(r"(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月|(\d{4})\s*年")
+# 「2025 年 8 月到 2025 年 12 月」：同一年的，后面那个年份不写。
+_SAME_YEAR = re.compile(r"((\d{4})\s*年\s*\d{1,2}\s*月\s*[到至]\s*)\2\s*年\s*")
 
 
 @dataclass
@@ -56,6 +58,8 @@ class Section:
     id: str
     title: str
     html: Markup = Markup("")
+    # 看法怎么变的，这段时期在想的事（时期图上的名字），写在日期旁边。
+    about: str = ""
     # 几位作者左右对着写的：[{"name", "html"}]。html 是对着写之前的几段，after 是写完以后的几段。
     voices: list[dict] = field(default_factory=list)
     after: Markup = Markup("")
@@ -105,7 +109,11 @@ class Layout:
             "figure": self.figure,
             "intro": self.intro,
             "parts": self._parts(),
-            "toc": [{"id": section.id, "title": section.title} for section in self.toc],
+            # 小标题是起止日期的，目录里写这段时期在想的事：一串日期看不出哪一节讲什么。
+            "toc": [
+                {"id": item.id, "title": item.about if item.about and _MONTH.match(item.title) else item.title}
+                for item in self.toc
+            ],
             "next": self.next,
             "quotes": self.quotes,
             "marks": self.marks,
@@ -127,10 +135,14 @@ def build(answer: str | None, citations: list[dict] | None, form: dict | None = 
     blocks = _blocks(head)
     if blocks and blocks[0][0] == "text" and _is_lead(blocks[0][1]):
         out.lead = page.text(blocks.pop(0)[1])
+    told: list[list[str]] = []
     if blocks and blocks[0][0] == "table" and kind in ("compare", "change"):
         rows = blocks.pop(0)[1]
         first = form["slots"].get("a", "") if kind == "compare" else ""
-        out.figure = (_turns(rows) if kind == "change" else None) or page.table(rows, first=first)
+        periods = _periods(rows) if kind == "change" else []
+        # 一段时期正好一节的，图上的名字点了到那一节。
+        told = periods if len(periods) == sum(title != ask_quotes.NEXT_HEADING for title, _lines in sections) else []
+        out.figure = _turns(periods, linked=bool(told)) if periods else page.table(rows, first=first)
     elif blocks and blocks[0][0] == "table" and (ring := page.ring(blocks[0][1])):
         blocks.pop(0)
         out.figure = ring
@@ -139,6 +151,7 @@ def build(answer: str | None, citations: list[dict] | None, form: dict | None = 
         if title == ask_quotes.NEXT_HEADING:
             out.next = _questions(lines)
             continue
+        title = _SAME_YEAR.sub(r"\1", title)
         section = Section(f"s{len(out.sections) + 1}", title, fixed=title == ask_quotes.FIXED_HEADING)
         parts = _voices(lines) if kind == "debate" else None
         if parts:
@@ -149,6 +162,8 @@ def build(answer: str | None, citations: list[dict] | None, form: dict | None = 
         else:
             section.html = page.blocks(_blocks(lines), aside=not section.fixed)
         out.sections.append(section)
+    for section, period in zip(out.sections, told, strict=False):
+        section.about = period[1]
     out.quotes = page.beside + len(page.asides)
     out.marks = len(page.notes)
     return out
@@ -284,12 +299,16 @@ def _questions(lines: list[str]) -> list[str]:
 # —— 时期图 ——
 
 
-def _turns(rows: list[str]) -> Markup | None:
-    """「| 时间 | 在想的事 | 当时的做法 | 当时的估值 |」画成一段一段：宽窄是时间长短，柱子是当时的市盈率。"""
+def _periods(rows: list[str]) -> list[list[str]]:
+    """「| 时间 | 在想的事 | 当时的做法 | 当时的估值 |」，一行一段时期。不到两段的、少了列的画不成图，是空的。"""
     cells = [[_plain(cell) for cell in row] for row in _cells(rows)]
     if len(cells) < 3 or len(cells[0]) < 3:
-        return None
-    periods = [row + [""] * (4 - len(row)) for row in cells[1:] if any(row)][:6]
+        return []
+    return [row + [""] * (4 - len(row)) for row in cells[1:] if any(row)][:6]
+
+
+def _turns(periods: list[list[str]], *, linked: bool = False) -> Markup:
+    """几段时期画成一段一段：宽窄是时间长短，柱子是当时的市盈率。linked：名字点了到讲那段时期的一节。"""
     months = _spans([row[0] for row in periods])
     floor = 0.5 / len(periods)
     shares = [max(floor, count / sum(months)) for count in months]
@@ -305,9 +324,10 @@ def _turns(rows: list[str]) -> Markup | None:
             for place, (about, value) in enumerate(values[index])
         )
         now = " now" if index == len(periods) - 1 else ""
+        name = Markup('<a href="#s{}">{}</a>').format(index + 1, thought) if linked and thought else thought
         said = Markup("<span>{}</span>").format(worth) if worth and priced and not values[index] else ""
         out.append(Markup('<li class="turn{}">{}<b>{}</b><span>{}</span><span>{}</span>{}</li>').format(
-            now, bars, thought, when, did, said))
+            now, bars, name, _SAME_YEAR.sub(r"\1", when), did, said))
     columns = " ".join(f"{share / sum(shares) * 100:.4g}fr" for share in shares)
     note = Markup("<figcaption>灰柱是当时的市盈率，横向按时间长短画。</figcaption>") if top else ""
     return Markup('<figure class="turns{}"><ol style="grid-template-columns:{}">{}</ol>{}</figure>').format(
