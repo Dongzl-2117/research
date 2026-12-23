@@ -36,7 +36,7 @@
 {{ pager(page, pages, page_href ~ (page - 1), page_href ~ (page + 1)) }}
 {% else %}
 <p class="none">没有找到「{{ query }}」。{% if subject or dates.author or dates.source or dates.from or dates.to %}<a href="/search?q={{ query | urlencode }}">换成全库再找</a>{% endif %}</p>
-{% if offer %}{{ ask_ai("是上市公司的话，让 AI 去取它的财报来读", "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% endif %}
+{% if offer %}{{ ask_ai("是上市公司的话，让 AI 去读它的财报", "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% endif %}
 {% endif %}
 </div></div>
 <script src="{{ asset('search.js') }}" defer></script>

@@ -23,6 +23,7 @@
 - 框下面两栏是 `who`（`author:方伟`、`source:fangwei-mp`）和 `when`（`2025-01-01..2025-12-31`，`pick` 用旁边两个日期框），`narrowed` 换成 `author`、`source`、`from`、`to` 再查。别的链接（翻页、按文章看、交给 AI、接口）只带换过的这几个，以前的地址照旧能用。
 - 各来源的篇数不受选了谁影响，算法见 `_counts`；问的词没有一篇写全、选了一位以后，别人能列出几篇不知道，只写名字。
 - 打开这一页不调模型（`test_opening_pages_never_starts_paid_work`）。
+- 搜不到、又像是在问一家公司的，给一个按钮「是上市公司的话，让 AI 去读它的财报」（`on_request.worth_trying`），按了才去取，见 [filings.md](filings.md)「没收录的公司，问到时现取」。
 - 从结果点进文章再回来，滚到哪、哪几段展开着都还在（`sessionStorage`，按那一段的地址认，次序变了也不会开错）。
 - 没有脚本时：每段直接摆全文，日期框露着，按箭头搜。
 

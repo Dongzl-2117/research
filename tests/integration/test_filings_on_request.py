@@ -399,7 +399,7 @@ def test_from_a_search_without_results_to_the_filings(conn, settings, site, mode
         made = client.post("/ask", data={"q": "示例雪城"}, follow_redirects=False)
         page = client.get(made.headers["location"]).text
         after = client.get("/search", params={"q": "示例雪城"}).text
-    assert "没有找到「示例雪城」" in before and "是上市公司的话，让 AI 去取它的财报来读" in before
+    assert "没有找到「示例雪城」" in before and "是上市公司的话，让 AI 去读它的财报" in before
     assert "没有找到" in limited and "上市公司" not in limited and "上市公司" not in opinion
     row = conn.execute("SELECT question, scope, status, stats FROM llm_answers").fetchone()
     assert row["status"] == "done" and row["question"] == "讲懂示例雪城这门生意"
