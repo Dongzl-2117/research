@@ -2063,7 +2063,7 @@ def score_rows(
         if focus_ids and not query.overview and FOCUS_SHARE_FLOOR < 1 else None
     )
     titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
-    persons = [(id(t), people.speaking(t.forms)) for t in query.terms if t.person]
+    persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
     deep_names = context.deep_names
     counters = {
         id(term): [(form, _form_counter(form)) for form in term.forms if form]
@@ -2078,6 +2078,14 @@ def score_rows(
         group_weight[term.group] = max(group_weight.get(term.group, 0.0), term.idf * term.weight)
     total_weight = sum(group_weight.values())
     phrases = [t for t in query.terms if t.kind == "phrase"]
+
+    def _about(speech: str) -> bool:
+        """这几句话写没写到问的别的词。只问了人名的不算：他随口说的什么都成了「在说这件事」。"""
+        low = speech.lower()
+        return bool(matcher is not None and matcher.count(speech)) or any(
+            counter(speech, low) for term in query.terms if not term.person and term.kind in ("word", "phrase")
+            for _form, counter in counters[id(term)]
+        )
 
     newest = _newest_filings(rows, official) if official else {}
     filed_terms = _inside(query).terms if official else query.terms
@@ -2223,11 +2231,14 @@ def score_rows(
             if any(name in text for name in deep_names.get(row["article_id"], ())):
                 score *= 1.8
             coverage = 1.0
-        # 问题点了人也一样：这段和标题都没写到他的往后排，他本人在说的往前。
+        # 问题点了人也一样：这段和标题都没写到他的往后排，他本人在说这件事的往前。
+        his = False
         if persons and not met:
             anchor *= UNANCHORED
-        elif any(key in met and speaking.search(text) for key, speaking in persons):
-            anchor *= SPEAKING
+        elif persons:
+            speech = "\n".join(words(text) for person, words in persons if person in met)
+            his = bool(speech) and _about(speech)
+            anchor *= SPEAKING if his else 1.0
         key = (row["article_id"], row["ord"])
         mechanism = context.mechanism.get(key)
         measured = bool(semantic) and not query.overview and key in semantic
@@ -2237,7 +2248,8 @@ def score_rows(
         # 段落本身写了多少东西：关键词分和语义分都只管「谈没谈到」，一行字的帖子也能拿满分。
         mult = anchor * (1.0 if filed is not None and _states_a_figure(body) else substance(body))
         if not query.overview:
-            mult *= MECHANISM_FACTOR.get(mechanism, 1.0)
+            # 名人语录在打分时多半算没讲生意。问的就是他怎么说，他说这件事的话不打那个对折。
+            mult *= MECHANISM_FACTOR.get(None if his and mechanism == 0 else mechanism, 1.0)
         age = _age_days(row.get("published_at"), now=context.as_of)
         if query.recent and age is not None:
             mult *= 0.55 + 0.9 * math.exp(-age / 400)
@@ -2328,7 +2340,7 @@ LEXICAL_WEIGHT = 0.5
 SEMANTIC_STRONG = 0.6
 # 问题点了公司或者人、这段和所在文章都没谈到时，整段的分打这个折。
 UNANCHORED = 0.5
-# 问题点了人、这段是他本人在说时，整段的分乘这个数：搜「段永平 苹果」，他自己怎么说苹果排在别人转述的前面。
+# 问题点了人、这段里他本人在说问到的这件事，整段的分乘这个数：搜「段永平 苹果」，他自己怎么说苹果排在别人转述的前面。
 SPEAKING = 1.2
 
 

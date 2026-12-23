@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 CALLED: tuple[tuple[str, ...], ...] = (
     ("段永平", "阿段", "段总", "大道无形我有型"),
@@ -54,10 +54,41 @@ def named(text: str) -> list[tuple[int, int, list[str]]]:
     return found
 
 
-def speaking(names: Iterable[str]) -> re.Pattern[str]:
-    """他本人在说的写法：「段永平：」「阿段认为」，引语后面的「——沃伦·巴菲特」。"""
+# 他说的话往后（往前）最多看这么多字。
+SPOKEN = 400
+# 换了人开口：另起一行，几个字以后是冒号。「（2）做不出差异化：」这样的列点不算。
+_NEXT = re.compile(r"\n(?![（(\d])[^\n：:，。]{1,12}[：:]")
+
+
+def spoken(names: Iterable[str]) -> Callable[[str], str]:
+    """一段话里他本人说的那几截：「段永平：」「阿段认为」后面的，「……”——沃伦·巴菲特」前面引号里的。"""
     either = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    return re.compile(
-        rf"(?:{either})\s?(?:[:：]|说|认为|觉得|回答|回复|表示|评价)|[—–-]{{1,3}}\s?[^\s—–\-，。；：]{{0,8}}(?:{either})",
-        re.IGNORECASE,
-    )
+    says = re.compile(rf"(?:{either})\s?(?:[:：]|说|认为|觉得|回答|回复|表示|评价)", re.IGNORECASE)
+    signed = re.compile(rf"[—–-]{{1,3}}\s?[^\s—–\-，。；：]{{0,8}}(?:{either})", re.IGNORECASE)
+
+    def words(text: str) -> str:
+        found = []
+        for match in says.finditer(text):
+            rest = text[match.end() : match.end() + SPOKEN]
+            other = _NEXT.search(rest)
+            found.append(rest[: other.start()] if other else rest)
+        for match in signed.finditer(text):
+            found.append(_quoted(text[max(0, match.start() - SPOKEN) : match.start()]))
+        return "\n".join(found)
+
+    return words
+
+
+def _quoted(before: str) -> str:
+    """落款前面引号里的话。引号里还套着引号的，取最外面那一对。没有引号的不算。"""
+    depth = 0
+    for at in range(len(before) - 1, -1, -1):
+        if before[at] in "”」":
+            depth += 1
+        elif before[at] in "“「":
+            depth -= 1
+            if depth <= 0:
+                return before[at:]
+        elif not depth and before[at].strip() and before[at] not in ".…。":
+            break
+    return ""

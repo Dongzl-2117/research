@@ -30,11 +30,14 @@ def test_no_name_belongs_to_two_people():
     assert len(names) == len(set(names))
 
 
-@pytest.mark.parametrize(("text", "his"), [
-    ("段永平：先看懂再说。", True), ("“便宜不是理由。” ——段永平", True), ("—— 沃伦·巴菲特", True),
-    ("阿段说他没看懂。", True), ("老巴 认为价钱其次。", True),
-    ("我昨天读完了段永平的访谈。", False), ("段永平买了一些，巴菲特没有。", False), ("主持人：段总好。", False),
+@pytest.mark.parametrize(("text", "words"), [
+    ("网友：贵不贵？\n段永平：先看懂再说。\n网友：谢谢", "先看懂再说。"),
+    ("“便宜不是理由，\n看得懂才是。” ——段永平\n下面说说渠道。", "“便宜不是理由，\n看得懂才是。” "),
+    ("“他管这叫“慢慢来”，没有别的。”—— 沃伦·巴菲特", "“他管这叫“慢慢来”，没有别的。”"),
+    ("我问过他。阿段说他没看懂。", "他没看懂。"), ("老巴 认为价钱其次。", "价钱其次。"),
+    ("我昨天读完了段永平的访谈。", ""), ("段永平买了一些，巴菲特没有。", ""), ("主持人：段总好。", ""),
+    ("几个人都买了：王小明、李四——还有段永平。", ""),
 ])
-def test_knows_when_the_person_himself_is_speaking(text, his):
+def test_finds_what_the_person_himself_said(text, words):
     names = [name for called in people.CALLED[:2] for name in called]
-    assert bool(people.speaking(names).search(text)) is his
+    assert people.spoken(names)(text) == words

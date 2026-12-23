@@ -600,34 +600,45 @@ def test_title_counts_less_for_every_passage_of_a_long_compilation():
 def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him_last():
     from datetime import UTC, datetime
 
-    from researchlib.retrieval import SPEAKING, UNANCHORED, ScoreContext, Term, score_rows
+    from researchlib.retrieval import MECHANISM_FACTOR, SPEAKING, UNANCHORED, ScoreContext, Term, score_rows
     from researchlib.web.queries import Scope
 
-    context = ScoreContext(200, [], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    context = ScoreContext(
+        200, [], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC),
+        mechanism={(article_id, 3): 0 if article_id == 5 else 2 for article_id in range(1, 7)},
+    )
     terms = [
         Term("段永平", "word", 0, forms=["段永平", "阿段"], idf=3.0, person=True),
         Term("定价权", "word", 1, forms=["定价权"], idf=3.0),
     ]
     rest = "提价以后销量没有掉，毛利率连着几年往上走，说明顾客不在乎这点差价。" * 6
     base = dict(heading="", title="笔记", source_id="synthetic", published_at=None, lang="", ord=3)
-    # 第二段把他的名字写了三遍：是别人在转述，不比他自己说的那段更该排前面。
-    bodies = {1: "段永平：定价权。" + rest, 2: "阿段阿段阿段定价权。" + rest, 3: "有人聊起定价权。" + rest}
-    rows = [dict(base, article_id=article_id, body=body) for article_id, body in bodies.items()]
-    rows.append(dict(base, article_id=4, title="段永平的访谈", body=bodies[3]))
-    near = {(article_id, 3): 0.5 for article_id in (1, 2, 3, 4)}
-    found = {
-        p.article_id: p for p in score_rows(
-            None, _query(terms=terms), rows, scope=Scope(source_ids=["synthetic"]), context=context, semantic=near,
-        )
+    bodies = {
+        1: "段永平：定价权最要紧。\n" + rest,
+        # 别人转述，名字写了三遍；下一段他说的是别的事，定价权是作者讲的。都不如他自己说的。
+        2: "阿段阿段阿段讲定价权。\n" + rest,
+        3: "段永平：先看懂再说。\n作者：定价权。" + rest,
+        4: "有人聊起定价权。\n" + rest,
+        5: "“定价权最要紧。” ——段永平\n" + rest,
     }
-    assert sorted(found, key=lambda key: -found[key].score) == [1, 2, 4, 3]
-    assert found[1].score == pytest.approx(found[2].score * SPEAKING, rel=0.01)
+    rows = [dict(base, article_id=article_id, body=body) for article_id, body in bodies.items()]
+    rows.append(dict(base, article_id=6, title="段永平的访谈", body=bodies[4]))
+    scope = Scope(source_ids=["synthetic"])
+
+    def score(asked, chosen=rows):
+        near = {(row["article_id"], 3): 0.5 for row in chosen}
+        passages = score_rows(None, _query(terms=asked), chosen, scope=scope, context=context, semantic=near)
+        return {p.article_id: p.score for p in passages}
+
+    found = score(terms)
+    assert found[1] == pytest.approx(found[2] * SPEAKING, rel=0.02) and found[2] == pytest.approx(found[3], rel=0.02)
+    # 语录打分时算没讲生意，要打对折。问的就是他怎么说，不打。
+    assert found[5] == pytest.approx(found[1] * MECHANISM_FACTOR[None], rel=0.02) and found[5] > found[2]
     # 没点名的段落按意思再像，也只算一半；标题写着他的不打这个折。
-    alone = score_rows(
-        None, _query(terms=terms[1:]), rows[2:3], scope=Scope(source_ids=["synthetic"]), context=context,
-        semantic=near,
-    )[0]
-    assert found[3].score < alone.score * UNANCHORED
+    assert found[6] > found[4] and found[4] < score(terms[1:], rows[3:4])[4] * UNANCHORED
+    # 只问了人名：他随口说的什么都不往前放。
+    alone = score(terms[:1])
+    assert alone[1] == pytest.approx(alone[2], rel=0.02) and alone[5] < alone[1]
 
 
 def test_a_title_listing_several_companies_says_nothing_about_a_passage_on_another_of_them():
