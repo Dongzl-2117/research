@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from researchlib.filings.asked import apart, asked, opening
+from researchlib.filings.asked import apart, asked, opening, whose
 
 TODAY = date(2026, 12, 23)
 # 库里会有的几种标题（notices 按报告期统一写的），新的在前。
@@ -154,6 +154,24 @@ def test_every_company_named_gets_its_own_filing():
 def test_the_topic_is_kept_apart_from_the_word_inside(said, cut):
     """「财报里营销服务收入」，切词切出来的是「里营」。"""
     assert apart(said) == cut
+
+
+@pytest.mark.parametrize("said, words, name", [
+    ("示例针织年报 毛利率", "示例 针织 毛利率", "示例针织"),
+    ("毛利率 示例针织 2025年年报", "毛利率 示例 针织", "示例针织"),
+    ("分析一下示例针织最近的财报", "示例 针织", "示例针织"),
+    ("看看Samplify最新的财报，毛利率为什么变", "看看 Samplify 毛利率", "Samplify"),
+    ("示例航空公司财报 现金流", "示例 航空公司 现金流", "示例航空"),
+    ("示例银行年报 净息差", "示例 银行 净息差", "示例银行"),
+    # 说的是一类公司的、没写谁的、隔着别的话的。
+    ("白酒年报 合同负债", "白酒 合同 负债", ""), ("科技巨头财报 AI 资本开支", "科技 巨头 AI 资本 开支", ""),
+    ("互联网公司财报 研发费用", "互联网 研发 费用", ""), ("上市公司财报造假", "上市公司 造假", ""),
+    ("好公司的财报长什么样", "好公司", ""), ("毛利率提高的三季报", "毛利率 提高", ""),
+    ("三季报 毛利率", "毛利率", ""), ("财报里怎么看护城河", "护城河", ""),
+    ("王小明读年报的方法", "王小明 方法", ""), ("示例针织 毛利率", "示例 针织 毛利率", ""),
+])
+def test_whose_filing_when_no_company_is_recognised(said, words, name):
+    assert whose(said, words.split()) == name
 
 
 def test_what_a_filing_shows_first():

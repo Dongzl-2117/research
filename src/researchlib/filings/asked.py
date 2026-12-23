@@ -51,7 +51,8 @@ _SEVERAL = re.compile(r"历年|历次|每年|逐年|[这近去](?:[几两三四�
 _FILLER = re.compile(
     r"第?[一二三四1-4]季度?|[上这那近首前每][一二两几三四五1-5]?个?[年份期季篇次]度?|[近去]?[几两三四五\d]{1,2}个?[年季]度?"
     r"|最新|最近|近期|目前|过去|历[年次]|逐年|所有|全部|以来|[上下]半年|半年度?|年度|全年|季度|中期|截至|\d{1,2}月底?|的|了|和|与|及"
-    r"|原[文件版]|全文|正文|官方|公布|发布|披露|公告|报告|看看|[看找查]|我[要想]|帮我|请|在哪里?|链接|地址|下载|pdf|latest|fy|"
+    r"|原[文件版]|全文|正文|官方|公布|发布|披露|公告|报告|看看|[看找查]|我[要想]|帮我|请|在哪里?|链接|地址|下载|pdf|latest|(?<![a-z])fy(?![a-z])"
+    r"|(?<!\S)(?:[这那该]家?)?公司(?![债法治章])|"  # 「苹果公司财报」「美团这家公司的财报」：公司名已经换成空格了
     + _short("[qh]", "[1-4]"), re.I)
 # 再去掉这些就什么都不剩的，问的是整份财报讲了什么，没问里面具体哪一块。
 _AT_LARGE = re.compile(
@@ -64,6 +65,16 @@ _AT_LARGE = re.compile(
 _TOTALS = re.compile(r"(?:总|净)?(?:营收|营业收入|收入|利润|盈利|溢利|业绩)|同比|环比|增[长速]|涨跌|多少", re.I)
 # 「财报后为什么大跌」问的是那几天的事，不是要看这份文件。
 _AROUND_IT = re.compile(r"(?:财报|[年中季]报|业绩)(?:发布|公布|披露|出来)?[之以]?[前后]")
+
+# 「白酒年报」「各家三季报」「科技巨头财报」：写在「年报」前面的是一类公司，不是哪一家。「毛利率提高的三季报」也不是。
+_A_KIND = re.compile(
+    r".*(?:企业|行业|板块|个股|概念股|厂商|平台|巨头|龙头|大厂|[车酒药险乳房国央民外]企|率|利润|收入|费用|成本)|[一二两三几各每多哪这那]家"
+    r"|[美港]股|a股|中概股?|白酒|啤酒|饮料|食品|乳业|餐饮|茶饮|奶茶|咖啡|消费|零售|超市|服装|运动|体育|用品|品牌|奢侈品|美妆|化妆品|珠宝"
+    r"|家电|手机|智能|汽车|新能源车?|电动车?|造车|新势力|电池|锂电池?|光伏|风电|储能|煤炭|石油|电力|银行|保险|券商|房?地产|物业"
+    r"|物流|快递|航空|酒店|旅游|医药|创新药|cxo|医疗|器械|电商|互联网|科技|软件|saas|云计算?|芯片|半导体|存储|大?模型|ai|人工智能"
+    r"|算力|游戏|视频|社交|广告|传媒|教育|运营商|通信|制造业?|工业|机器人|军工|同行|友商|对手|竞争|头部|上市|国内|国外|海外|国产|中国"
+    r"|美国|全球|外资|优秀|优质|传统|老牌|大型|其他|别的|七姐妹|[好坏差大小老新]"
+    r"|提[高升]|上升|下[降滑]|增[长加]|减少|改善|恶化", re.I)
 
 
 @dataclass(frozen=True)
@@ -141,6 +152,32 @@ def asked(text: str, today: date) -> Asked | None:
         around=_AROUND_IT.search(text) is not None, part=part,
         longer="季" not in text and not any(said.search(text) for said, _title in _PERIODS[1:-1])
         and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))))
+
+
+def mentioned(text: str) -> bool:
+    """写没写到财报这份文件。"""
+    return _NOUN.search(text) is not None
+
+
+def whose(text: str, words: Sequence[str]) -> str:
+    """写着财报、可是公司表里一家都没认出来的，紧挨在「年报」前面的那个名字：「分析一下申洲国际最近的年报」里是「申洲国际」。
+
+    words 是切好的检索词，按先后。说的是一类公司的（「白酒年报」）、前面没写谁的（「三季报 毛利率」），是空的。
+    """
+    noun = _NOUN.search(text)
+    head = _blank(_FILLER, _blank(_YEAR, text[:noun.start()])).lower() if noun else ""
+    start = end = len(head)
+    run: list[str] = []
+    for word in reversed([word.lower() for word in words]):
+        at = head.rfind(word, 0, start)
+        between = head[at + len(word):start]
+        if at < 0:
+            continue
+        if between.strip() if not run else between:
+            break
+        end, start = end if run else at + len(word), at
+        run.append(re.sub(r"(?<=.)(?:公司|集团)$", "", word))
+    return "" if all(_A_KIND.fullmatch(word) for word in run) else text[start:end].removesuffix("公司")
 
 
 def _blank(pattern: re.Pattern, text: str) -> str:

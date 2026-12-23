@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
-from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
+from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, mentioned, opening, whose
 from researchlib.filings.topic import TOLD, Groups, named, telling
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
@@ -700,7 +700,10 @@ def analyze(
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
     by_id = {int(row["id"]): row for row in rows}
-    author_names = sorted({source.author for source in sources if source.author}, key=len, reverse=True)
+    # 「上市公司财报造假」里的「公司财报」不是在点那个来源。
+    author_names = sorted({
+        source.author for source in sources if source.author and getattr(source, "kind", "") not in OFFICIAL_KINDS
+    }, key=len, reverse=True)
     comparison_spans = _article_comparison_spans(text, author_names)
 
     terms: list[Term] = []
@@ -1200,6 +1203,26 @@ def _names_a_part(query: Query) -> bool:
 def _inside(query: Query) -> Query:
     """在财报里找时的检索词。要求写到「财报」，一段都算不上写全。只剩这种词的照原样。"""
     return replace(query, terms=[term for term in query.terms if not _outside(term)]) if _names_a_part(query) else query
+
+
+def uncollected(conn, query: Query, official: frozenset[str]) -> str:
+    """要的是财报、库里又没有的那一家：「申洲国际年报 毛利率」公司表里没有它，「工商银行年报 净息差」没收它的财报。
+
+    不是这样问的，是空的。
+    """
+    if not official or query.authors or query.author_intent:
+        return ""
+    if not query.companies:
+        return whose(query.raw, [term.text for term in query.terms if term.kind == "word" and not _outside(term)])
+    if not mentioned(query.raw):
+        return ""
+    # 财报只挂在发它的那一家下面。
+    held = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM article_mentions m JOIN articles a ON a.id = m.article_id"
+        " WHERE m.company_id = ANY(%s) AND a.source_id = ANY(%s)) AS held",
+        ([int(company["id"]) for company in query.companies], sorted(official)),
+    ).fetchone()["held"]
+    return "" if held else query.companies[0]["name_zh"]
 
 
 # 搜的就是财报（「拼多多 财报」）：最前面列这么多份，正好一年的。
@@ -2434,8 +2457,12 @@ def _viewed(
     只写了一家公司的名字、作者又一篇都没写过它的，财报也找：问库里问到才现取财报的公司（filings.on_request）就是这样。
     """
     within = _views_only(scope, query, official)
+    # 要的是一家公司的财报，库里没有：别家的再像也不是它的，不拿来顶。只在财报里找的照旧。
+    lacking = within is scope and len(_apart(scope, official)) > 1 and uncollected(conn, query, official) != ""
+    if lacking:
+        within = _apart(scope, official)[0]
     rows = _candidates_apart(conn, query, within, official, limit=limit, enough=enough)
-    if not rows and within is not scope and query.companies and not query.author_intent:
+    if not rows and within is not scope and not lacking and query.companies and not query.author_intent:
         return scope, _candidates_apart(conn, query, scope, official, limit=limit, enough=enough)
     return within, rows
 
