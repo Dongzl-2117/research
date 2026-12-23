@@ -155,7 +155,7 @@ class Term:
     # 够少见，才拿来召回。很常见的词只参与打分。
     selective: bool = True
     person: bool = False  # 人名（people），forms 是这个人的几种叫法
-    aside: bool = False  # 只用来排先后，不拿去找（_for_recall）
+    aside: bool = False  # 只用来排先后，写没写到都算写全了（_wanted）
 
 
 @dataclass
@@ -935,6 +935,16 @@ def _phrases(query: Query) -> list[str]:
     return [term.forms[0] for term in query.terms if term.kind == "phrase" and term.forms]
 
 
+def _wanted(query: Query) -> Query:
+    """要写到的词：拿去找段落的、算这篇写没写全的，都只看它们。
+
+    「区别、不同」只排先后：两家都写到的段落本来就找得到，顺口写了「不同」的有几千段，找出来再排要多花半秒。
+    别的一个词也没有的（光写着「区别」），照旧看它。
+    """
+    kept = [term for term in query.terms if not term.aside]
+    return replace(query, terms=kept) if kept else query
+
+
 def _group_tsquery(query: Query, params: dict, *, only_selective: bool, operator: str, prefix: str) -> str:
     by_group: dict[int, list[Term]] = defaultdict(list)
     for term in query.terms:
@@ -1147,14 +1157,6 @@ def _article_rows(conn, scope: Scope):
     return _prefer_translation(list(rows))
 
 
-def _for_recall(query: Query) -> Query:
-    """拿去找段落的词。「区别、不同」只排先后：两家都写到的段落本来就找得到，顺口写了「不同」的有几千段，
-    找出来再排要多花半秒。别的一个词也没有的（光写着「区别」），照旧拿它找。
-    """
-    kept = [term for term in query.terms if not term.aside]
-    return replace(query, terms=kept) if kept else query
-
-
 def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, enough: int | None = None) -> list[dict]:
     """几路召回合并。enough：前两路已经召回这么多块时，不再用「任一少见词」撒网。"""
     found: dict[tuple[int, int], dict] = {}
@@ -1175,7 +1177,7 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
                 seen.add(key)
 
     only_companies = not query.content_terms
-    query = _for_recall(query)
+    query = _wanted(query)
     groups = {t.group for t in query.terms if t.group >= 0}
     word_terms = query.content_terms
     company_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
@@ -3117,8 +3119,9 @@ def rank_articles(
     by_article: dict[int, list[Passage]] = defaultdict(list)
     for passage in scored:
         by_article[passage.article_id].append(passage)
-    groups = {t.group for t in query.terms if t.group >= 0}
-    filed_groups = {t.group for t in _inside(query).terms if t.group >= 0}
+    wanted = _wanted(query)
+    groups = {t.group for t in wanted.terms if t.group >= 0}
+    filed_groups = {t.group for t in _inside(wanted).terms if t.group >= 0}
     company_groups = {t.group for t in query.terms if t.group >= 0 and t.kind == "company"}
     titles = {p.article_id: p.title for p in scored}
     asked = {t.company_id for t in query.terms if t.kind == "company"}
@@ -3285,6 +3288,7 @@ def full_match_counts(conn, query: Query, scope: Scope) -> dict[str, int]:
     每个候选各查一遍（「"广告加载率" -腾讯」3 到 5 秒）；有时又拿整张块表做哈希连接，每块正文都过一遍
     （「Apple -回购」1.7 秒）。见 docs/retrieval.md「引号和排除词的篇数」。
     """
+    query = _wanted(query)
     params: dict = {}
     word_groups = Query(**{**query.__dict__, "terms": [t for t in query.terms if t.kind != "company"]})
     tsq = _full_match_tsquery(word_groups, params) if word_groups.terms else ""

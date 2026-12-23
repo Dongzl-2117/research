@@ -963,7 +963,8 @@ def test_what_is_different_between_two_things_is_found_however_it_is_put(conn, s
     assert words("不同超市的租金") == [["不同"], ["超市"], ["租金"]]
     with TestClient(create_app(settings)) as client:
         found = client.get("/api/v1/search", params={"q": "超市和便利店有什么区别"}).json()
-        assert found["items"][0]["title"] == "店里的账" and found["total"] == 1
+        # 两家都写到的就算写全了，讲它们哪里不同的排在前面。
+        assert [item["title"] for item in found["items"]] == ["店里的账", "街上的店"] and found["total"] == 2
 
     # 「区别、不同」只排先后，不拿去找：顺口写了它、和两家都没关系的，在正式库上有几千段。光写着「区别」的照旧。
     scope = Scope(source_ids=[source.id for source in sources])
