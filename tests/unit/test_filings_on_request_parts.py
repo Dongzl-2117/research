@@ -37,9 +37,9 @@ def test_replies_that_name_nothing_to_fetch(reply):
     assert parse(reply, QUESTION) == []
 
 
-def _notice(end: date, span: str, *, title: str = "", days: int = 30) -> Notice:
+def _notice(end: date, span: str, *, title: str = "", days: int = 30, market: str = "hk") -> Notice:
     at = datetime.combine(end + timedelta(days=days), datetime.min.time(), UTC)
-    company = Company("示例", "hk", "02999", "1", date(2024, 1, 1))
+    company = Company("示例", market, "02999", "1", date(2024, 1, 1))
     return Notice(company, end, span, title or f"示例{end}业绩公告", "公告", at, "u")
 
 
@@ -53,6 +53,15 @@ def test_the_last_whole_year_and_the_newest_after_it():
     # 第四季度那一份公告里写着全年的业绩。
     fourth = _notice(date(2025, 12, 31), QUARTER, title="示例2025年第四季度及全年业绩公告")
     assert newest([before, fourth, half]) == [fourth, half]
+
+
+def test_the_half_year_report_comes_along_when_the_newest_is_only_tables():
+    """A 股的一季报、三季报只有几张表，生意怎么样写在半年报里。"""
+    whole, half, third = (_notice(end, span, market="cn") for end, span in (
+        (date(2025, 12, 31), YEAR), (date(2026, 6, 30), HALF), (date(2026, 9, 30), QUARTER)))
+    first = _notice(date(2026, 3, 31), QUARTER, market="cn")
+    assert newest([whole, first, half, third]) == [whole, half, third]
+    assert newest([whole, first, half]) == [whole, half] and newest([whole, first]) == [whole, first]
 
 
 def test_the_name_of_a_company_added_to_the_table():

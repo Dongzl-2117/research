@@ -3,7 +3,8 @@
 Zhilin 12-23：「如果有需要 就下载对应公司的财报一起分析 作为信息源之一 但不作为单独信息流展示 单也可以查找」。
 
 1. 问的是哪几家：公司表认得的直接用；认不得的（「蜜雪冰城」「P&G」）请模型说出名字和代码，再和官方名录对（directory）。
-2. 取最近一份全年的，再加比它新的最近一份。两份同时下、同时转，十几秒到四十秒。更早的不急，当晚 22:10 的任务补齐。
+2. 取最近一份全年的，再加比它新的最近一份；A 股的季报只有几张表，半年报也取。几份同时下、同时转，十几秒到四十秒。
+   更早的不急，当晚 22:10 的任务补齐。
    在美国上市的外国公司（瑞幸、唯品会）没有季报，最近一季的业绩夹在别的 6-K 里，打开看了才知道是哪一份
    （crawl.newest_release）。
 3. 公司表里没有的添一行，记着到哪里查（listing），以后每天和别的公司一起查新财报。库里早就写到它的文章也补挂上，这一次就
@@ -32,7 +33,9 @@ from researchlib.filings.crawl import DownloadError, fetch_one, http_get, newest
 from researchlib.filings.directory import Listed
 from researchlib.filings.library import save
 from researchlib.filings.notices import (
+    HALF,
     OPEN,
+    QUARTER,
     YEAR,
     Company,
     Get,
@@ -216,11 +219,13 @@ def has_filings(conn, source_id: str, company_id: int) -> bool:
 
 
 def newest(notices: list[Notice]) -> list[Notice]:
-    """最近一份全年的，再加比它新的最近一份。"""
+    """最近一份全年的，再加比它新的最近一份。A 股的季报只有几张表，生意怎么样写在半年报里，那一份也要。"""
     ordered = sorted(notices, key=lambda notice: (notice.end, notice.published_at), reverse=True)
     whole = next((notice for notice in ordered if notice.span == YEAR or "全年" in notice.title), None)
-    latest = next((notice for notice in ordered if whole is None or notice.end > whole.end), None)
-    return [notice for notice in (whole, latest) if notice is not None]
+    later = [notice for notice in ordered if whole is None or notice.end > whole.end]
+    bare = later and later[0].span == QUARTER and later[0].company.market == "cn"
+    half = next((notice for notice in later if notice.span == HALF), None) if bare else None
+    return [notice for notice in (whole, half, *later[:1]) if notice is not None]
 
 
 def _listing(company: Company, get: Get, today: date | None) -> tuple[Company, list[Notice]]:

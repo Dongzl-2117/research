@@ -102,6 +102,16 @@ def test_the_totals_are_the_whole_of_it(text):
     assert asked(text, TODAY).whole
 
 
+@pytest.mark.parametrize(("text", "totals"), [
+    (" 财报", True), (" 最近的财报讲了什么，收入为什么变", True), (" 最近的财报讲了什么，毛利率为什么变", True),
+    (" 三季报利润怎么少了这么多", True), (" 财报 营收下滑的原因", True), (" 年报 毛利率为什么下降", False),
+    (" 财报里营销服务收入怎么样", False), (" 财报 海外收入为什么增长", False), (" 年报 存货", False),
+])
+def test_whether_what_it_took_in_and_made_comes_first(text, totals):
+    """一句里有一半问整份的、问收入和利润为什么变的，都先看这一期收了多少、赚了多少。"""
+    assert asked(text, TODAY).totals is totals
+
+
 def test_what_happened_around_the_day_it_came_out():
     assert asked(" 财报后为什么大跌", TODAY).around and asked(" 三季报发布前后股价", TODAY).around
     assert not asked(" 财报 前景", TODAY).around and not asked(" 财报里的后付费", TODAY).around

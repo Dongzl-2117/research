@@ -63,6 +63,9 @@ _AT_LARGE = re.compile(
 
 # 只问这几样的，要的也是这一期的总数。
 _TOTALS = re.compile(TOTALS.pattern + r"|同比|环比|增[长速]|涨跌|多少", re.I)
+# 「收入为什么变」「利润怎么少了这么多」：问的是总数怎么变的。
+_MOVED = re.compile(r"为(?:何|啥)?|原因|变动?|上升|回升|下[降滑跌]|增加|减少|[涨跌升降增减多少高低快慢了么]")
+_CLAUSES = re.compile(r"[，,。；;？?！!]")
 # 「财报后为什么大跌」问的是那几天的事，不是要看这份文件。
 _AROUND_IT = re.compile(r"(?:财报|[年中季]报|业绩)(?:发布|公布|披露|出来)?[之以]?[前后]")
 
@@ -80,13 +83,15 @@ _A_KIND = re.compile(
 @dataclass(frozen=True)
 class Asked:
     """every：搜的就是财报，没说要最近的，对得上的几份都列。whole：问的是整份讲了什么，没问里面具体哪一块。
-    several：要的是好几年、好几期。around：说的是出财报前后的事。part：问的是里面哪一块，和问题一样长，别的字换成空格。
-    longer：要的是一整年、半年的，不是其中一个季度的。"""
+    totals：先要看这一期收了多少、赚了多少。整份讲了什么、收入和利润为什么变，还有「财报讲了什么，毛利率为什么变」这样一句里
+    有一半问整份的，都是。several：要的是好几年、好几期。around：说的是出财报前后的事。
+    part：问的是里面哪一块，和问题一样长，别的字换成空格。longer：要的是一整年、半年的，不是其中一个季度的。"""
 
     periods: tuple[re.Pattern, ...] = ()
     years: frozenset[int] = field(default_factory=frozenset)
     every: bool = False
     whole: bool = False
+    totals: bool = False
     several: bool = False
     around: bool = False
     part: str = ""
@@ -141,17 +146,27 @@ def asked(text: str, today: date) -> Asked | None:
         periods = (re.compile(""),)  # 「最近几个季度的财报」：哪一期都算，一期一期读
     years = {2000 + int(next(filter(None, match.groups()))) for match in _YEAR.finditer(text)}
     years |= {today.year + back for word, back in _RELATIVE.items() if word in text}
-    rest = _blank(_YEAR, _blank(_NOUN, text))
-    for word in _RELATIVE:
-        rest = rest.replace(word, " " * len(word))
-    rest = _blank(_FILLER, rest)
+    rest = _besides(text)
     part = _blank(_AT_LARGE, rest)
+    named = _blank(_TOTALS, part)
+    whole = not re.search(r"\w", named)
     return Asked(
-        periods, frozenset(years), every=not re.search(r"\w", rest) and not _LATEST.search(text),
-        whole=not re.search(r"\w", _blank(_TOTALS, part)), several=len(years) > 1 or _SEVERAL.search(text) is not None,
+        periods, frozenset(years), every=not re.search(r"\w", rest) and not _LATEST.search(text), whole=whole,
+        totals=whole or not re.search(r"\w", _blank(_MOVED, named)) or any(
+            not re.search(r"\w", _blank(_TOTALS, _blank(_AT_LARGE, _besides(clause))))
+            for clause in _CLAUSES.split(text) if _NOUN.search(clause)),
+        several=len(years) > 1 or _SEVERAL.search(text) is not None,
         around=_AROUND_IT.search(text) is not None, part=part,
         longer="季" not in text and not any(said.search(text) for said, _title in _PERIODS[1:-1])
         and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))))
+
+
+def _besides(text: str) -> str:
+    """去掉哪一年、哪一期、财报的叫法，和「最近」「看看」这些，还问了什么。"""
+    rest = _blank(_YEAR, _blank(_NOUN, text))
+    for word in _RELATIVE:
+        rest = rest.replace(word, " " * len(word))
+    return _blank(_FILLER, rest)
 
 
 # 「怎么样」「怎么看」问的是情况，数也是答案，不算。

@@ -806,6 +806,8 @@ def test_asking_about_a_filing_reads_it_from_the_first_page(conn, site, settings
     assert [(item.article_id, item.ord, item.books) for item in marked] == [(newest, 0, FIGURES), (half, 0, FIGURES)]
     assert "收入为人民币 20 亿元" in marked[0].body and "溢利为人民币 3 亿元" in marked[0].body
     assert not any(item.books for item in _read(conn, settings, "泡泡玛特年报里存货是多少"))
+    mixed = [item for item in _read(conn, settings, "泡泡玛特最近的财报讲了什么，存货为什么变") if item.books]
+    assert [(item.article_id, item.ord) for item in mixed] == [(newest, 0), (half, 0)]
     # 快答一次读完，财报最多占一半。没问财报的、只看作者的，照旧。
     fast = _read(conn, settings, "分析一下泡泡玛特最近的财报", "fast")
     assert fast[0].article_id == newest and sum(item.source_id == SOURCE for item in fast) <= 20
