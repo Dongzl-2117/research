@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, query_words
-from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
+from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
 from researchlib.filings.topic import TOLD, Groups, named, telling
@@ -225,8 +225,7 @@ class Passage:
 
     @property
     def url(self) -> str:
-        link = f"/articles/{self.article_id}?chunk={self.ord}"
-        return link + (f"#{self.anchor}" if self.anchor else "")
+        return chunk_url(self.article_id, self.ord, self.anchor)
 
 
 @dataclass
@@ -1290,7 +1289,7 @@ def _filings_ahead(
         chunks[row["article_id"]].append(row)
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
-    told = [_telling(rows, groups) for rows in chunks.values()]
+    told = [_telling(rows, groups, found.longer) for rows in chunks.values()]
     ahead = [one for one in told[:len(wanted)] if one]
     if earlier and all(one.score < TOLD for one in ahead):
         ahead = sorted((one for one in told if one), key=lambda one: one.score < TOLD)[:1]
@@ -1300,8 +1299,8 @@ def _filings_ahead(
 def _part(query: Query, part: str) -> Groups:
     """在财报里找哪几个词，带上财报里的叫法。part 是问题里说哪一块的那几个字（Asked.part）。
 
-    产品名（「腾讯财报 视频号」）算公司的别名，单独写着的一个字（「阿里巴巴财报 云」）搜不了，「内容」平时是套话
-    （「奈飞年报 内容支出」里不是），都不在检索词里，照样要找。
+    产品名（「腾讯财报 视频号」）算公司的别名，一个字的词（「阿里巴巴财报 云」「谷歌财报 云收入」）搜不了，「内容」平时
+    是套话（「奈飞年报 内容支出」里不是），都不在检索词里，照样要找。「有多少员工」和「员工数量」是一回事。
     """
     text, left = query.raw.casefold(), part.casefold()
 
@@ -1315,10 +1314,11 @@ def _part(query: Query, part: str) -> Groups:
     more = {form.casefold() for term in query.terms if term.kind == "company" for form in term.forms if len(form) > 1}
     more = {word for word in more if word in left} | {
         word for word in left.split() if len(word) == 1 and _is_cjk(word) and word in text.split()}
-    if "内容" in left and not any("内容" in form for form in known):
-        more.add("内容")
+    more |= {word for word in ("内容", "云") if word in left and not any(word in form for form in known)}
+    if re.search(r"(?:多少|几)(?![钱倍年月天点]|\W|$)", text):  # 「有多少员工」「开了多少家门店」
+        more.add("数量")
     most = max((weight for weight, _forms in groups), default=1.0)
-    return named([*groups, *((most, [word]) for word in sorted(more - known))])
+    return named([*groups, *((most, [word]) for word in sorted(more - known))], left)
 
 
 def _opening(rows: list[dict]) -> Fragment:
@@ -1327,9 +1327,9 @@ def _opening(rows: list[dict]) -> Fragment:
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
-def _telling(rows: list[dict], groups: Groups) -> Fragment | None:
+def _telling(rows: list[dict], groups: Groups, longer: bool) -> Fragment | None:
     """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起。没讲的是 None。"""
-    told = telling(rows, groups)
+    told = telling(rows, groups, longer=longer)
     return _ahead([rows[told[0]]], near=told[1], score=told[2], groups=groups) if told else None
 
 
@@ -3210,11 +3210,7 @@ class Fragment:
 
     @property
     def url(self) -> str:
-        link = f"/articles/{self.article_id}?chunk={self.first}"
-        if self.last != self.first:
-            link += f"&to={self.last}"
-        anchor = self.blocks[0].anchor
-        return link + (f"#{anchor}" if anchor else "")
+        return chunk_url(self.article_id, self.first, self.blocks[0].anchor, self.last)
 
 
 @dataclass

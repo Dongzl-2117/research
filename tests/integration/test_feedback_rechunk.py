@@ -82,3 +82,53 @@ def test_old_feedback_only_recovers_from_a_contemporaneous_answer(conn, settings
         conn.execute(statement)
     labels = conn.execute("SELECT passage_hash FROM answer_feedback ORDER BY id").fetchall()
     assert [label["passage_hash"] for label in labels] == [citation_hash(citation), None]
+
+
+def test_links_of_a_saved_answer_follow_the_passage_across_rechunk(conn, settings, monkeypatch):
+    """回答里存的是当时的块号。文章重切以后还照着它跳，标出来的就是别的段落；财报换一版转换程序就全部重切一遍。"""
+    monkeypatch.setenv("ALLOW_SAMPLE_SEED", "1")
+    load_sample(conn, settings)
+    article = conn.execute("SELECT id, title FROM articles WHERE external_id='sample:battery-note'").fetchone()
+    stock = "宁德时代的库存正在下降，经销商手里的货从三个月降到一个月，接下来要看新车卖得怎么样。"
+    price = "电芯还在跌，磷酸铁锂每瓦时四毛五，比年初低了一成，三元每瓦时六毛，比年初低了两成。"
+
+    def write(text):
+        conn.execute("UPDATE articles SET body_md = %s WHERE id = %s", (text, article["id"]))
+        replace_chunks(conn, article["id"], article["title"], text)
+        conn.commit()
+
+    write(f"## 库存\n\n{stock}\n\n## 价格\n\n{price}")
+    cited = [
+        {"n": n, "article_id": article["id"], "ord": row["ord"], "text": row["body"], "heading": row["heading"],
+         "url": f"/articles/{article['id']}?chunk={row['ord']}", "title": article["title"], "source_id": "fangwei-mp",
+         "source": "方伟公众号", "author": "方伟", "date": "2024-05-01", "lang": row["lang"], "cited": True}
+        for n, row in enumerate(conn.execute(
+            "SELECT ord, body, heading, lang FROM article_chunks WHERE article_id = %s ORDER BY ord", (article["id"],)
+        ), start=1)
+    ]
+    assert [item["ord"] for item in cited] == [0, 1]
+    answer = conn.execute(
+        "INSERT INTO llm_answers (question, scope, answer, citations, model, status)"
+        " VALUES ('库存', '{}', '库存在降[1]，价格也在跌[2]。', %s, '', 'done') RETURNING id",
+        (Jsonb(cited),),
+    ).fetchone()["id"]
+    conn.commit()
+
+    def links():
+        with TestClient(create_app(settings)) as client:
+            urls = [item["url"] for item in client.get(f"/api/v1/answers/{answer}").json()["citations"]]
+            page = client.get(f"/ask/{answer}/passages").text
+            assert all(f'<h3><a href="{url}">' in page for url in urls)
+            return urls, [client.get(url).text for url in urls]
+
+    assert links()[0] == [item["url"] for item in cited]
+    # 前面多出一节，价格那段也添了字：两段都往后挪，块号 1 上现在是库存那一段。
+    write(f"## 扩产\n\n下一份备忘记录产能。\n\n## 库存\n\n{stock}\n\n## 价格\n\n不含税价：{price}")
+    urls, pages = links()
+    assert urls == [f"/articles/{article['id']}?chunk={ord_}" for ord_ in (1, 2)]
+    marked = [re.findall(r'<p[^>]*is-quoted.*?</p>', page) for page in pages]
+    assert [len(blocks) for blocks in marked] == [1, 1]
+    assert "经销商手里的货" in marked[0][0] and "每瓦时四毛五" in marked[1][0]
+    # 那一段从文章里拿掉了：没有可跟的，留着原来的地址。
+    write("## 扩产\n\n下一份备忘记录产能。")
+    assert links()[0] == [item["url"] for item in cited]
