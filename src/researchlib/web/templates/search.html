@@ -1,109 +1,40 @@
 {% extends "base.html" %}
 {% from "_feed.html" import card_list, pager %}
+{% from "_find.html" import arrow, head, said %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('find.css') }}">{% if not query %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endif %}{% endblock %}
 {% block body %}
-<h1 class="sr">检索</h1>
-<form class="search-bar" action="/search" method="get" role="search">
-  {% if active_source %}<input type="hidden" name="source" value="{{ active_source }}">{% endif %}
-  {% if filters.company %}<input type="hidden" name="company" value="{{ filters.company }}">{% endif %}
-  {% if article_scope %}<input type="hidden" name="article" value="{{ article_scope }}">{% endif %}
-  {% if filters.tree %}<input type="hidden" name="tree" value="{{ filters.tree }}">{% endif %}
-  {% if form_sort %}<input type="hidden" name="sort" value="{{ form_sort }}">{% endif %}
-  {% if form_view == "article" %}<input type="hidden" name="view" value="article">{% endif %}
-  <div class="search-box">
-    <div class="field">
-      <label class="sr" for="q">搜索标题、作者或正文</label>
-      <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-      <input id="q" type="search" name="q" value="{{ query }}" placeholder="搜索标题、作者或正文" maxlength="120" autocomplete="off" enterkeyhint="search">
-    </div>
-    <button type="submit" aria-label="搜索" title="搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  </div>
-  {% set scope_label = [filters.author, ((filters.from or "最早") ~ " 至 " ~ (filters.to or "最近")) if (filters.from or filters.to) else ""] | select | join(" · ") %}
-  <details class="search-filters" data-popover>
-    <summary{% if scope_label %} class="is-set"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/></svg><span class="sr">范围：</span><span>{{ scope_label or "作者、时间" }}</span><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
-    <div class="filter-grid">
-      <label>作者
-        <select name="author">
-          <option value="">全部作者</option>
-          {% for name in authors %}<option value="{{ name }}" {% if filters.author == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
-        </select>
-      </label>
-      <label>从 <input type="date" name="from" value="{{ filters.from }}"></label>
-      <label>到 <input type="date" name="to" value="{{ filters.to }}"></label>
-      <p class="filter-actions">{% if scope_label %}<a href="/search?{{ clear_scope_query }}">清除</a>{% endif %}<button type="submit">按这个范围搜</button></p>
-    </div>
-  </details>
+<div class="find"><div class="find-sheet">
+<h1{% if query %} class="sr"{% endif %}>{% if query %}搜索「{{ query }}」{% else %}想弄懂什么？{% endif %}</h1>
+{% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
+{{ head(query, who, when, dates, kept, form_extra or {}, places or [], one_article) }}
+{% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+{% if not query %}{% include "_find_home.html" %}
+{% elif passages or results %}
+{% if offer and offer.ready %}
+<form class="offer" action="/ask" method="post">
+  {% for name, value in offer.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="nonce" value="{{ offer.nonce }}">
+  <button class="ask" type="submit"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %}><span><b>让 AI 读完再回答</b><small>十分钟上下，每句带出处</small></span>{{ arrow() }}</button>
+  <details class="how"><summary>读多少、用哪个模型</summary><div>
+    <select name="depth" aria-label="读多少"><option value="full">全部读完，十分钟上下</option><option value="fast">只读最相关的，一两分钟</option></select>
+    <select name="llm" aria-label="用哪个模型">{% for item in offer.models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
+  </div></details>
+  {% if not site_gated %}<p class="aside" id="ask-visibility">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
 </form>
-{% if company %}
-<p class="filter-note">只看提到 <a href="/companies/{{ company.id }}">{{ company.name_zh }}</a> 的文章。<a href="/search?{{ clear_company_query }}">去掉这个条件</a></p>
 {% endif %}
-{% if query %}
-{% if entity_companies or entity_authors %}
-<p class="entity-row">直达
-  {% for item in entity_companies %}<a class="tag" href="/companies/{{ item.id }}">{{ item.name_zh }}{% if item.ticker %} <span class="ticker">{{ item.ticker }}</span>{% endif %}</a>{% endfor %}
-  {% for name in entity_authors %}<a class="tag" href="/authors/{{ name | urlencode }}">作者 · {{ name }}</a>{% endfor %}
-</p>
-{% endif %}
-{% if results %}
-<a class="ask-card" href="/ask?{{ ask_query }}"><span class="ask-card-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14v10H10l-4 3.5v-3.5H5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 10.5h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><span><b>让 AI 读这些结果来回答</b><small>用问库整理「{{ query }}」的观点，每句带出处</small></span><span class="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span></a>
-{% endif %}
-<div class="facets">
-  <nav class="pills search-pills" aria-label="来源">
-    <a href="/search?{{ base_query }}" {% if not active_source %}aria-current="page"{% endif %}><span>全部来源</span>{% if total_all is not none %}<span class="num">{{ total_all }}</span>{% endif %}</a>
-    {% for item in source_counts %}{% if item.count != 0 or active_source == item.id %}
-    <a href="/search?{{ base_query }}&amp;source={{ item.id }}" {% if active_source == item.id %}aria-current="page"{% endif %}><span>{{ item.name }}</span>{% if item.count is not none %}<span class="num">{{ item.count }}</span>{% endif %}</a>
-    {% endif %}{% endfor %}
-  </nav>
-</div>
-{% if semantic_note %}<p class="filter-note semantic-note">{{ semantic_note }}</p>{% endif %}
+<p class="count"><span>{{ count }}</span>{% if switch %}<a href="{{ switch.href }}">{{ switch.text }}</a>{% endif %}</p>
+{% if semantic_note %}<p class="aside semantic-note">{{ semantic_note }}</p>{% endif %}
 {% if view == "passage" %}
-{% if article_scope %}
-<p class="filter-note">只在《<a href="/articles/{{ article_scope }}">{{ scoped_title or "这篇" }}</a>》里找：{{ fragment_total }} 处。
-  {% if by_position %}按原文顺序 · <a href="/search?{{ sort_query }}">按相关度</a>{% else %}<a href="/search?{{ sort_query }}">按原文顺序</a> · 按相关度{% endif %}
-  · <a href="/search?q={{ query | urlencode }}">在全库找</a></p>
-{% endif %}
-{% if fragments %}
-<p class="view-switch">{% if not article_scope %}<span class="num">{{ fragment_total }}</span> 处片段，来自 <span class="num">{{ fragment_articles }}</span> 篇 · {% endif %}按片段 · <a href="/search?{{ view_query }}">按文章看</a></p>
-<ol class="slots flat results fragments">
-  {% for item in fragments %}
-  <li class="slot">
-    <article class="item-card fragment">
-      <header class="item-meta">
-        <a href="/authors/{{ item.author | urlencode }}">{{ item.author }}</a>
-        {% if item.show_author %}<span aria-hidden="true">·</span><a class="quiet" href="{{ item.source_href }}">{{ item.source }}</a>{% endif %}
-        {% if item.semantic %}<span class="depth depth-semantic" title="正文没写全搜索词，按意思找到的">语义相关</span>{% endif %}
-        <span aria-hidden="true">·</span>{% if item.iso %}<time class="item-date" datetime="{{ item.iso }}">{{ item.date }}</time>{% else %}<span class="item-date">日期不详</span>{% endif %}
-      </header>
-      <h3 class="item-title"{% if item.title is english %} lang="en"{% endif %}><a href="{{ item.url }}">{{ item.title }}</a></h3>
-      {% if item.article_title %}<p class="item-heading" title="{{ item.article_title }}">《{{ item.article_title }}》</p>
-      {% elif item.section %}<p class="item-heading" title="{{ item.section }}">{{ item.section }}</p>{% endif %}
-      <p class="item-hit">{{ item.snippet }}</p>
-      <details class="fragment-more">
-        <summary><span class="num">约 {{ item.chars }} 字{% if item.blocks > 1 %}，连着 {{ item.blocks }} 段{% endif %}</span> · 展开</summary>
-        <div class="fragment-text">{% for line in item.paragraphs %}<p>{{ line }}</p>{% endfor %}</div>
-      </details>
-      {% if item.more and not article_scope %}<p class="fragment-rest"><a href="{{ item.more_url }}">这篇还有 {{ item.more }} 处 →</a></p>{% endif %}
-    </article>
-  </li>
-  {% endfor %}
-</ol>
-{{ pager(page, pages, "/search?" ~ page_query ~ "&page=" ~ (page - 1), "/search?" ~ page_query ~ "&page=" ~ (page + 1)) }}
+<ol class="founds">{% for item in passages %}{{ said(item) }}{% endfor %}</ol>
+{% elif first_partial is none %}
+<div class="find-cards">{{ card_list(results, meta_date=true) }}</div>
 {% else %}
-<p class="empty">没有找到「{{ query }}」。</p>
+<div class="find-cards">{% if first_partial > 0 %}{{ card_list(results[:first_partial], meta_date=true) }}{% endif %}<p class="partial-note">只写到一部分的</p>{{ card_list(results[first_partial:], meta_date=true) }}</div>
 {% endif %}
-{% elif results %}
-{% if view == "article" %}<p class="view-switch"><a href="/search?{{ view_query }}">按片段</a> · 按文章看</p>{% endif %}
-{% if first_partial is none %}
-{{ card_list(results, meta_date=true) }}
+{{ pager(page, pages, page_href ~ (page - 1), page_href ~ (page + 1)) }}
 {% else %}
-{% if first_partial > 0 %}{{ card_list(results[:first_partial], meta_date=true) }}{% endif %}
-<p class="partial-note">部分命中</p>
-{{ card_list(results[first_partial:], meta_date=true) }}
+<p class="none">没有找到「{{ query }}」。{% if subject or dates.author or dates.source or dates.from or dates.to %}<a href="/search?q={{ query | urlencode }}">换成全库再找</a>{% endif %}</p>
 {% endif %}
-{{ pager(page, pages, "/search?" ~ page_query ~ "&page=" ~ (page - 1), "/search?" ~ page_query ~ "&page=" ~ (page + 1)) }}
-<p class="count num">{{ total }} 篇全部命中{% if listed is defined and listed < total %}，按相关度能翻到前 {{ listed }} 篇，其余的加来源或时间范围再搜{% endif %}{% if semantic_total %} · {{ semantic_total }} 篇语义相关{% endif %}{% if partial_total %} · {{ partial_total }} 篇部分命中{% endif %}</p>
-{% else %}
-<p class="empty">没有找到「{{ query }}」。</p>
-{% endif %}
-{% endif %}
+</div></div>
 <script src="{{ asset('search.js') }}" defer></script>
+{% if not query %}<script src="{{ asset('ask.js') }}" defer></script>{% endif %}
 {% endblock %}

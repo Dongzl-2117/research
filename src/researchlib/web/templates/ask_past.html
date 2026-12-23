@@ -3,7 +3,7 @@
 {% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endblock %}
 {% block body %}
 <div class="askp">
-<div class="askp-top"><a href="/ask">{{ back() }}问库</a><div><a class="go" href="/ask">再问一个</a></div></div>
+<div class="askp-top"><a href="/search">{{ back() }}搜索</a></div>
 <div class="sheet">
   <h1>问过的</h1>
   <section class="past history" aria-label="问过的">{% if past %}{% include "_ask_past.html" %}{% else %}<p class="lead">{% if newer %}后面没有了。{% else %}还没有问过。{% endif %}</p>{% endif %}

@@ -53,6 +53,7 @@ class Model:
 
     def __init__(self):
         self.calls: list[tuple[str, str, str]] = []
+        self.named: list[tuple[str, str]] = []  # 每一步点名用哪个模型，没点名是空的
         self.draft = "写好了[1]。"
         self.plan: str | Exception = ""
         self.fixes: str | Exception = "{}"
@@ -64,13 +65,16 @@ class Model:
         # 不另给就照初稿原样交回。
         self.edit = lambda text: re.search(r"稿子：\n\n(.*?)\n\n\n", text, re.S)[1]
 
-    def __call__(self, _settings, messages, **_kwargs):
+    def __call__(self, settings, messages, *, usage=None, **_kwargs):
         system, text = messages[0]["content"], messages[1]["content"]
         step = {ask_module.EXPAND_PROMPT: "expand", ask_quotes.REPAIR: "repair"}.get(system)
         if step is None:
             step = "read" if "该读的" in system else self.ASKED.get(text[:3], "write")
-            step = "plan" if system.startswith("列提纲") else step
+            step = "plan" if "列提纲" in system[:20] else step
         self.calls.append((step, system, text))
+        self.named.append((step, settings.llm_model))
+        if usage is not None:
+            usage["calls"] = usage.get("calls", 0) + 1
         if step == "expand":
             return '{"要点": ["仓储店一共卖多少种商品"]}', "synthetic"
         if step == "read":
@@ -338,7 +342,8 @@ def test_paragraphs_the_program_counts_go_to_the_editor_even_when_nothing_is_har
     assert "\n\n- 「开市客的毛利率 11%，费用率 9%" in seen[0] and "」：有 12 个数\n\n\n稿子引到的资料：" in seen[0]
     assert "读者卡住的地方" not in seen[0] and "一句一件事的几段" not in seen[0]
     kept = made["stats"]["edit"]
-    assert kept["crowded"] == [1, 0] and kept["scattered"] == kept["repeated"] == [0, 0] and kept["used"] is True
+    assert kept["crowded"] == [1, 0] and kept["scattered"] == kept["repeated"] == kept["taxed"] == [0, 0]
+    assert kept["used"] is True
     assert made["answer"].endswith("开市客一家店只放 3800 种商品[1]。")
 
 
@@ -455,10 +460,10 @@ def test_trials_swap_prompts_and_continue_from_an_earlier_reading(conn, settings
         work = first["stats"]["work"]
         assert work["draft"] == model.draft and len(work["notes"]) == len(reads) and "今天是 20" in work["about"]
 
-        # 接着写：不扩词、不找原文、不分批读，只换写的那一步；edit、verify 给空的，写完不改、不拿原文对。
+        # 接着写：不扩词、不找原文、不分批读；plan、edit、verify 给空的，不列提纲、写完不改、不拿原文对。
         model.calls.clear()
         model.draft = "第二稿[1]。"
-        trial = {"write": "换一种写法", "edit": "", "verify": "", "reuse": first["id"]}
+        trial = {"write": "换一种写法", "plan": "", "edit": "", "verify": "", "reuse": first["id"]}
         second = client.post("/api/v1/ask", json={**asked, "trial": trial}).json()
         assert model.steps() == ["write"] and model.calls[0][1] == "换一种写法"
         assert second["answer"] == "第二稿[1]。" and second["stats"]["trial"] == trial
@@ -493,7 +498,7 @@ def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
     monkeypatch.setattr(ask_module, "PLAN_LEAST", 2)
     asked = {
         "form": "explain", "slots": {"company": "开市客"}, "unlisted": True, "wait": True,
-        "trial": {"plan": "列提纲：{title}\n{layout}", "reader": "", "edit": "", "verify": ""},
+        "trial": {"plan": "列提纲：{title}\n{layout}", "sections": False, "reader": "", "edit": "", "verify": ""},
     }
     gated = replace(settings, site_owner_email="owner@example.com")
 
@@ -513,12 +518,100 @@ def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
         assert writing == f"{usual}\n\n{ask_style.WITH_PLAN}"
         assert made["stats"]["plan"]["given"] == [2, 4] and "why" not in made["stats"]["plan"]
 
+        # 上一次的提纲拿来接着写，不再列一遍。
+        model.calls.clear()
+        trial = {
+            "outline": made["stats"]["plan"]["text"], "sections": False, "reuse": made["id"],
+            "reader": "", "edit": "", "verify": "",
+        }
+        again = client.post("/api/v1/ask", json={**asked, "trial": trial}).json()
+        assert model.steps() == ["write"] and given() == [2, 4]
+        assert again["stats"]["plan"]["text"] == made["stats"]["plan"]["text"]
+
         for plan, why in (("只有一条[2]", "只用到 1 条资料"), (LLMError("没有额度"), "模型没交回来")):
             model.calls.clear()
             model.plan = plan
             made = client.post("/api/v1/ask", json=asked).json()
             assert made["status"] == "done" and made["stats"]["plan"]["why"] == why
             assert "提纲" not in model.text("write") and "它讲清楚了" in model.text("write") and len(given()) > 1
+
+
+def test_long_articles_are_outlined_and_written_section_by_section(conn, settings, model, monkeypatch):
+    """要分批读的长文章先列提纲，一节交给一个人写，只给它这一节用到的几条；拼起来照提纲的先后。
+    有一节没写成的，照提纲一口气写。"""
+    _long_library(conn, settings, monkeypatch)
+    monkeypatch.setattr(ask_module, "PLAN_LEAST", 2)
+    model.plan = (
+        "主线：靠会员费\n开头：一年收多少[2]\n\n## 会员费\n- 一年收 46 亿美元[2]\n接下去：谁付这笔钱\n\n"
+        "## 续费\n- 几乎全是利润[4]\n不讲的：创始人[3]"
+    )
+    asked = {"form": "explain", "slots": {"company": "开市客"}, "wait": True}
+
+    def section(text):
+        if "你写开头" in text:
+            return "会员费一年收 46 亿美元[2]。\n\n## 会员费\n多写的一节[2]。"
+        name = re.search(r"你写「(.+?)」这一节", text)[1]
+        return f"## {name}\n\n{name}几乎全是利润[{4 if name == '续费' else 2}]。\n\n## 接着问\n- 一年涨多少"
+
+    model.draft = section
+    with TestClient(create_app(settings)) as client:
+        made = client.post("/api/v1/ask", json=asked).json()
+        steps = [step for step in model.steps() if step != "read"]
+        assert steps == ["expand", "plan", "write", "write", "write", "reader", "edit", "verify"]
+        planning = next(system for step, system, _text in model.calls if step == "plan")
+        assert planning == ask_forms.plan_prompt(ask_forms.clean("explain", asked["slots"]))
+        assert ask_forms.LAYOUT_EXPLAIN in planning and ask_style.OUTLINES["explain"] in planning
+        writing = [text for step, _system, text in model.calls if step == "write"]
+        shown = {
+            re.search(r"你写(「.+?」|开头)", text)[1]: [int(n) for n in re.findall(r"^\[(\d+)\] 《", text, re.M)]
+            for text in writing
+        }
+        assert shown == {"开头": [2, 4], "「会员费」": [2], "「续费」": [4]}
+        assert all("提纲：\n主线：靠会员费" in text for text in writing)
+        assert re.findall(r"^## (.+)$", made["answer"], re.M) == ["会员费", "续费", "接着问"]
+        assert made["answer"].startswith("会员费一年收 46 亿美元[2]。\n\n## 会员费") and "多写的" not in made["answer"]
+        plan = made["stats"]["plan"]
+        assert [item["heading"] for item in plan["sections"]] == ["", "会员费", "续费"] and "whole" not in plan
+        assert made["stats"]["usage"]["calls"] >= 4
+
+        def fails(text):
+            if "你写「续费」" in text:
+                raise LLMError("没有额度")
+            return section(text) if "你写" in text else "一口气写完的[2]。"
+
+        model.calls.clear()
+        model.draft = fails
+        made = client.post("/api/v1/ask", json=asked).json()
+        assert made["status"] == "done" and made["answer"] == "一口气写完的[2]。"
+        assert made["stats"]["plan"]["whole"] == "「续费」没写成" and "sections" not in made["stats"]["plan"]
+
+
+def test_a_trial_can_write_with_another_model(conn, settings, model, monkeypatch):
+    """只有列提纲、写、改换成点名的那个，用量另记；读资料、请读者读、拿原文对照旧用平常的。"""
+    _long_library(conn, settings, monkeypatch)
+    monkeypatch.setattr(ask_module, "PLAN_LEAST", 2)
+    model.plan = "## 会员费\n- 一年收 46 亿美元[2]；几乎全是利润[4]"
+    asked = {
+        "form": "explain", "slots": {"company": "开市客"}, "unlisted": True, "wait": True,
+        "trial": {"plan": "列提纲：{title}", "model": "deepseek-v4-pro"},
+    }
+    gated = replace(settings, site_owner_email="owner@example.com")
+    with TestClient(create_app(gated), headers={"X-Site-Owner": "owner@example.com"}) as client:
+        other = client.post("/api/v1/ask", json={**asked, "model": "grok"})
+        assert other.status_code == 400 and "DeepSeek" in other.json()["error"]["message"] and model.calls == []
+        stats = client.post("/api/v1/ask", json={**asked, "model": "deepseek"}).json()["stats"]
+        used = model.named[:]
+        model.named.clear()
+        only = {**asked, "model": "deepseek", "trial": {**asked["trial"], "model_for": ["plan"]}}
+        planned = client.post("/api/v1/ask", json=only).json()["stats"]
+    assert [step for step, name in model.named if name] == ["plan"] and planned["writer_usage"] == {"calls": 1}
+    named = {step: {name for called, name in used if called == step} for step, _name in used}
+    writing = ("plan", "write", "edit")
+    assert named == {
+        **dict.fromkeys(("expand", "read", "reader", "verify"), {""}), **dict.fromkeys(writing, {"deepseek-v4-pro"}),
+    }
+    assert stats["trial"]["model"] == "deepseek-v4-pro" and stats["writer_usage"] == {"calls": 3}
+    assert stats["usage"]["calls"] == sum(step in ("read", "reader", "verify") for step, _name in used)
 
 
 def test_free_questions_can_be_answered_as_an_article(conn, settings, model):

@@ -36,6 +36,7 @@ from researchlib.web.assets import (
 )
 from researchlib.web.mcp import mcp
 from researchlib.web.routes import TEMPLATES, render_page, router
+from researchlib.web.search_pages import router as search_router
 from researchlib.web.site_gate import install_site_gate
 
 STATIC_DIR = str(Path(__file__).resolve().parent / "static")
@@ -122,6 +123,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
     app.include_router(api)
     app.include_router(mcp)
     app.include_router(ask_router)
+    app.include_router(search_router)
     app.include_router(router)
 
     if app.state.settings.experiments_enabled:

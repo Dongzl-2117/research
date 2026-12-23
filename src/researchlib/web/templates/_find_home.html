@@ -1,7 +1,5 @@
-{% extends "base.html" %}
-{% from "_ask_icons.html" import sketch, up, go %}
-{% from "_ask_passage.html" import passage %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endblock %}
+{# 还没搜的时候：五句现成的问法、问过的。每一句是一张表单，直接交给 AI。样式 static/ask.css。 #}
+{% from "_ask_icons.html" import sketch, go %}
 {# 填空里的一家公司：可以从表里挑，也可以直接写表里没有的。 #}
 {% macro blank(form, slot, label, options, hint="") %}{% set text = forms[form][slot] %}<input type="text" name="slot_{{ slot }}" value="{{ text }}" list="{{ options }}" maxlength="{{ 60 if slot == 'topic' else 40 }}" size="{{ [((text or hint) | length) * 2, 4] | max }}" aria-label="{{ label }}"{% if hint %} placeholder="{{ hint }}"{% endif %} autocomplete="off" required>{% endmacro %}
 {% macro sentence(form, about) %}
@@ -12,34 +10,9 @@
   <button class="do" type="submit" aria-label="写这一篇">{{ go() }}</button>
 </form></li>
 {% endmacro %}
-{% block body %}
-<div class="askp"><div class="sheet home">
-<h1>想弄懂什么？</h1>
-<div class="home-grid">
+<div class="askp"><div class="home home-grid">
 <div>
-  {% if not llm_ready %}<p class="alert">这会儿问不了 AI，只能列出找到的原文。</p>{% endif %}
-  {% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
-  {% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="/ask{% if question %}?q={{ question | urlencode }}{% endif %}">换成全库</a></p>{% endif %}
-  <form class="box" action="/ask" method="post">
-    <input type="hidden" name="nonce" value="{{ nonce }}">
-    {% for name in ("source", "saved_sources", "company", "article", "tree") %}{% if filters[name] %}<input type="hidden" name="{{ name }}" value="{{ filters[name] }}">{% endif %}{% endfor %}
-    <label class="sr" for="ask-q">写下你的问题</label>
-    <textarea id="ask-q" name="q" maxlength="500" enterkeyhint="send" placeholder="直接写，比如：拼多多为什么不自己囤货？"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %} required>{{ question }}</textarea>
-    <div class="opts">
-      {% if not one_article %}
-      <select class="sel" name="author" aria-label="看谁写的"><option value="">全库</option>{% for name in authors %}<option value="{{ name }}"{% if filters.author == name %} selected{% endif %}>只看{% if name is english %} {% endif %}{{ name }}</option>{% endfor %}</select>
-      <select class="sel" name="when" aria-label="看哪段时间">{% for item in periods %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>
-      {% endif %}
-      <select class="sel" name="depth" aria-label="读多少"><option value="full">全部读完，六分钟上下</option><option value="fast">只读最相关的，一两分钟</option></select>
-      <select class="sel" name="llm" aria-label="用哪个模型">{% for item in models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
-      <button class="send" type="submit" aria-label="提问">{{ up() }}</button>
-    </div>
-  </form>
-  {% if not site_gated %}<p class="meta" id="ask-visibility">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
-  {% if found %}
-  <h2>找到的原文</h2>
-  <ol class="passages">{% for item in found %}{{ passage(item, terms) }}{% endfor %}</ol>
-  {% endif %}
+  {% if llm_ready %}
   <h2>或者从一种问法开始</h2>
   <ul class="asks bare">
     {% call sentence("explain", "读完能跟别人讲清楚它怎么赚钱") %}<p class="line">讲懂{{ blank("explain", "company", "公司", "ask-companies") }}这门生意</p>{% endcall %}
@@ -50,11 +23,9 @@
   </ul>
   <datalist id="ask-companies">{% for name in companies %}<option value="{{ name }}"></option>{% endfor %}</datalist>
   <datalist id="ask-topics">{% for name in topics %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+  {% else %}<p class="meta">这会儿问不了 AI，照样能搜原文。</p>{% endif %}
 </div>
 <section class="past" id="past"><h2>问过的</h2>
   {% if past %}{% include "_ask_past.html" %}<a class="all" href="/ask/past">看全部</a>{% else %}<p class="meta">写好的都放在这里。</p>{% endif %}
 </section>
-</div>
 </div></div>
-<script src="{{ asset('ask.js') }}" defer></script>
-{% endblock %}

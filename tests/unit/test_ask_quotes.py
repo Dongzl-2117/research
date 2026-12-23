@@ -477,6 +477,30 @@ def test_suggested_questions_verdicts_and_the_rewritten_claim_are_not_checked():
     assert _review(text) == (text, [])
 
 
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        # 12-23 回答 92：在书名中间断成两句，前半句改写过，后半句「》和《讣告》」还留在后面。
+        ["看得最多的有《谁害怕中国模型？》和《讣告》[1]。", "前一篇讲芯片。"],
+        ["他写完了。", "《为什么便宜？》讲的是进货。"],
+        ["客人问“贵不贵？会不会涨？”", "店员说不会。"],
+        ["他喊「太便宜了！」，又买了一箱[1]。", "第二天再来。"],
+        ["会员费不退（开卡一年内除外。没用过的也算）。", "续费另说。"],
+        ["少了一半的《书名？", "后面照样断。", "下一句。"],
+    ],
+)
+def test_titles_and_quoted_speech_stay_in_one_sentence(pieces):
+    line = "".join(pieces)
+    assert [line[start:end] for start, end in quotes.sentences(line)] == pieces
+
+
+def test_a_question_somebody_asked_is_not_a_rhetorical_one():
+    assert _problems("看得最多的是《谁害怕中国模型？》[1]。") == []
+    assert _problems("老人站在机器前面问“要按哪一个？”[1]") == []
+    asked = "看得最多的是《谁害怕中国模型？》。"
+    assert quotes.closest_sentence("看得最多的一篇是《谁害怕中国模型？》", f"开头。{asked}后面。")[1] == asked
+
+
 def test_repair_replaces_only_the_flagged_sentences():
     table = "| | 甲 | 乙 |\n|---|---|---|\n| 会员 | 9999 万[3] | 5000 万 |"
     text = f"毛利率 11%[1]。费用率 13%[1]。\n\n{table}\n\n段永平早就买了[1]。"

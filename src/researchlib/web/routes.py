@@ -5,9 +5,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 import os
-import re
 from contextlib import contextmanager
-from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -17,13 +15,12 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, company_brief, embeddings
+from researchlib import ask_forms, ask_layout, company_brief
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
 from researchlib.boilerplate import LIBRARY_KINDS, clean_article, clean_markdown, image_hashes
-from researchlib.chunks import OCR_HEADING
 from researchlib.db import connect, ensure_search_session
 from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_rows, mark_open
 from researchlib.duplicates import separate as separate_duplicate
@@ -33,7 +30,6 @@ from researchlib.filings import is_filing
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
-from researchlib.financial_evidence import numeric_signature
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
 from researchlib.ingest.archive import DOCUMENT_TREE_KINDS
@@ -41,21 +37,18 @@ from researchlib.mdlinks import canonical_body_html, finish_html, load_md_index,
 from researchlib.mentions import DEPTH_LABELS, DEPTHS, CompanyMatcher, company_on_card, load_company_rows
 from researchlib.nested_copies import fold_nested_copies
 from researchlib.ocr import refresh_article_ocr
-from researchlib.output_safety import redact_subscription_links
 from researchlib.portfolio import Portfolio, load_portfolio
-from researchlib.present_text import polish_display_text, rejoin_chunk_lines
+from researchlib.present_text import polish_display_text
 from researchlib.render import (
     images_placed_by_estimate,
     inline_image_ocr,
     lazy_images,
     sanitize_html,
 )
-from researchlib.retrieval import full_match_counts, search_articles, search_fragments
 from researchlib.snippets import (
     answer_html,
     highlight_full,
     highlight_snippet,
-    highlight_title,
     mention_snippet,
     mention_spans,
 )
@@ -124,7 +117,6 @@ from researchlib.zsxq_title import (
 
 router = APIRouter()
 logger = logging.getLogger("researchlib.web.routes")
-SEARCH_PAGE_SIZE = 20
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 TEMPLATES.env.filters["answer_html"] = answer_html
 TEMPLATES.env.filters["citation_hash"] = citation_hash
@@ -705,8 +697,8 @@ def author_page(request: Request, author: str):
             "day_scope": _query_string(author=author, source=chosen or ""),
             "first": format_date(min(firsts), settings.display_timezone) if firsts else "",
             "last": format_date(max(lasts), settings.display_timezone) if lasts else "",
-            "ask": article_ask.of_author(
-                author, chosen or "", max(lasts, default=None), settings.display_timezone, official=official
+            "ask": None if official else article_ask.of_author(
+                author, chosen or "", max(lasts, default=None), settings.display_timezone
             ),
             "companies": companies,
             "page": plan["page"],
@@ -1369,380 +1361,6 @@ def duplicates_separate(request: Request, article_id: int):
 
 
 
-_SNIPPET_TEXT = re.compile(r"[0-9A-Za-z一-鿿]+")
-
-
-def _snippet_key(snippet: Markup) -> tuple | None:
-    """只比读者能看到的摘录；标点可以不同，数字的单位和正负仍须相符。"""
-    plain = snippet.striptags()
-    text = "".join(_SNIPPET_TEXT.findall(plain)).lower()
-    if len(text) < 30:
-        return None
-    # 摘录会把换行压成空格。仅在比对表格摘录时，把右括号后的空格也当成可能的行尾，
-    # 免得最后一列的 (5,867) 紧接下一行行名时又和 5,867 合并。引文核对仍读取原始行。
-    numeric_text = re.sub(r"(?<=[)）]) +", "\n", plain) if "|" in plain else plain
-    return text, numeric_signature(numeric_text)
-
-
-def _card_snippets(hit, query: str, terms, groups, shown: set[tuple]):
-    """一张卡片上的摘录（最多两段）和卡片链接指向的那一段。
-
-    摘录是命中最集中处前后的一小段。相邻两块有几句重叠，命中常落在重叠处，同一篇的两段摘录就一字不差；
-    几篇文章里同一段话前后多了几个字，整块认不出重复，截出来的摘录却一样。按显示出来的字比：
-    这一页已经显示过的换这篇下一段备选（hit.spare），都显示过就照旧摘第一段。shown 记着这一页显示过的摘录。
-    """
-    picked = []
-    for passage in [*hit.passages, *hit.spare]:
-        snippet = highlight_snippet(polish_display_text(passage.body), query, terms=terms, groups=groups)
-        key = _snippet_key(snippet)
-        if key and key in shown:
-            continue
-        picked.append((passage, snippet))
-        if key:
-            shown.add(key)
-        if len(picked) >= 2:
-            break
-    if not picked and hit.passages:
-        first = hit.passages[0]
-        picked = [(first, highlight_snippet(polish_display_text(first.body), query, terms=terms, groups=groups))]
-    return [snippet for _, snippet in picked], (picked[0][0] if picked else None)
-
-
-def _search_scope_links(base: dict, source: str) -> dict:
-    """切范围只撤下点选的条件；问库沿用同一篇、作者、来源和时段。"""
-    params = {**base, "source": source}
-    return {
-        "clear_scope_query": _query_string(**{k: v for k, v in params.items() if k not in {"from", "to", "author"}}),
-        "clear_company_query": _query_string(**{k: v for k, v in params.items() if k != "company"}),
-        "ask_query": _query_string(**{k: v for k, v in params.items() if k not in {"view", "sort"}}),
-    }
-
-
-def _source_tabs(sources, facet_ids, full: dict, listed: dict, selected: str) -> tuple[list[dict], int | None]:
-    """来源那一排标签：[{id, name, count}]，和「全部来源」后面的篇数。是 None 的只写名字，不写数。
-
-    full 是词写全的篇数（文章级全文索引数的），listed 是列表里真列出来的篇数，取两边大的。整句话问的，常常没有
-    一篇把词写全，列表里却按意思找到几十篇：只看 full 会写着 0 篇，也点不到任何一个来源。
-
-    选了一个来源以后只在它里面找，别的来源列得出几篇不知道：它列出来的比词写全的多，总数就不写；比全库词写全的
-    加起来还多（整句话问的），别的来源也只写名字。
-    """
-    own = listed.get(selected, 0) if selected else 0
-    unsure = own > full.get(selected, 0)
-    names_only = unsure and own > sum(full.values())
-    tabs = [
-        {
-            "id": source.id,
-            "name": source.name,
-            "count": None if names_only and source.id != selected
-            else max(full.get(source.id, 0), listed.get(source.id, 0)),
-        }
-        for source in sources if source.id in facet_ids
-    ]
-    return tabs, None if unsure else sum(tab["count"] for tab in tabs)
-
-
-def _search_page_redirect(request, page: int):
-    """书签里的页码超出现在的结果时，重新取最后一页的内容。"""
-    query = request.url.include_query_params(page=page).query
-    return RedirectResponse(f"/search?{query}", status_code=303)
-
-
-@router.get("/search")
-def search_page(request: Request):
-    settings = request.app.state.settings
-    query = request.query_params.get("q", "").strip()[:120]
-    with database(request) as conn:
-        sources = active_sources(request, conn)
-        ids = [source.id for source in sources]
-        by_id = _source_map(sources)
-        scope, info = resolve_scope(request.query_params, sources, empty_intersection=True)
-        # 来源分面的计数不受当前所选来源影响，否则切到一个来源后别的来源都显示 0。
-        facet_scope, _ = resolve_scope(request.query_params, sources, ignore_source=True)
-        banner = queries.sample_state(conn, ids)
-        company = queries.get_company(conn, scope.company_id) if scope.company_id is not None else None
-        if scope.company_id is not None and company is None:
-            raise HTTPException(status_code=404)
-        has_filter = bool(info["author"] or info["company"] or info["from"] or info["to"])
-        page = _page_arg(request)
-        found = None
-        count_map: dict[str, int] = {}
-        listed_map: dict[str, int] = {}
-        semantic_note = ""
-        # 检索页默认按片段列（专门讲这件事的那一段，点了直达）；view=article 是原来的一篇一张卡片。
-        view = "article" if request.query_params.get("view") == "article" else "passage"
-        by_position = request.query_params.get("sort") != "score"
-        if query and view == "passage":
-            fragment_page = _fragment_page(
-                request, conn, query, scope, facet_scope, info, sources, by_id, banner, company,
-                has_filter, page, by_position,
-            )
-            # 只写了作者名、没有要找的词时照旧按文章列（这位作者的文章）。
-            if fragment_page is not None:
-                return fragment_page
-        if query:
-            found = search_articles(
-                conn, query, scope, sources, limit=SEARCH_PAGE_SIZE, offset=(page - 1) * SEARCH_PAGE_SIZE
-            )
-            if found.query and found.query.terms and found.scope == facet_scope:
-                # 没选来源时分面的范围就是检索数过的范围，同一条计数不再查第二遍。
-                count_map = dict(found.counts)
-            elif found.query and found.query.terms:
-                count_map = full_match_counts(conn, found.query, facet_scope)
-                # 所选来源的数用检索时补过的（列表里排到、文章级索引数不到的也算），和上面的总数一致。
-                for source_id, number in found.counts.items():
-                    count_map[source_id] = max(count_map.get(source_id, 0), number)
-            else:
-                count_map = dict(found.counts)
-            listed_map = found.listed
-            # 有具体的词才走语义检索；没用上（没配、没算向量、服务连不上）或向量没算完时说一句。
-            if found.query and found.query.content_terms:
-                semantic_note = embeddings.status_note(conn)
-        entity_companies = queries.matching_companies(conn, query) if query and page == 1 else []
-        results = []
-        terms = found.terms if found else []
-        # 摘录窗口放在问的词最集中、最少见的地方（公司名比「商业」重），不停在第一处碰到常见词的地方。
-        groups = found.query.snippet_groups() if found and found.query else None
-        hits = found.hits if found else []
-        # 检索卡片不带正文，星球标题是正文开头截下的半句（没有省略号）时认不出来。先按卡片、文章页那一套
-        # 把标题补成整句，再标出命中的词。
-        shown = display_titles(
-            conn,
-            [
-                {"id": hit.article_id, "source_id": hit.source_id, "title": hit.title, "published_at": hit.published_at}
-                for hit in hits
-            ],
-            by_id,
-            settings.display_timezone,
-        )
-        shown_snippets: set[tuple] = set()
-        for hit in hits:
-            snippets, best = _card_snippets(hit, query, terms, groups, shown_snippets)
-            row = {"id": hit.article_id, "title": shown[hit.article_id], "published_at": hit.published_at}
-            results.append(
-                _card(
-                    row,
-                    by_id[hit.source_id],
-                    settings,
-                    title=highlight_title(shown[hit.article_id], query, terms=terms),
-                    extra={
-                        "snippets": snippets,
-                        "heading": best.heading if best else "",
-                        "chunk": best.ord if best else None,
-                        "anchor": best.anchor if best else "",
-                        "partial": not hit.full,
-                        "semantic": hit.semantic or bool(best and best.semantic_hit),
-                    },
-                )
-            )
-        results = _decorate(conn, results)
-    total = found.total if found else 0
-    available = found.available if found else 0
-    # 检索按相关度先取 2000 个段落再排，常见词全部命中的文章比这多，翻页翻不到的要说出来。
-    semantic_total = found.semantic if found else 0
-    listed = available - (found.partial if found else 0) - semantic_total
-    current_page, pages, _offset = page_window(available, page, SEARCH_PAGE_SIZE)
-    if current_page != page:
-        return _search_page_redirect(request, current_page)
-    source_counts, total_all = _source_tabs(
-        sources, set(facet_scope.source_ids), count_map, listed_map, info["source"])
-    _order, grouped = _author_groups(sources)
-    entity_authors = [name for name in grouped if query and (name == query or (len(query) >= 2 and query in name))]
-    base = {
-        "q": query,
-        "author": info["author"],
-        "company": info["company"] or "",
-        "from": info["from"],
-        "to": info["to"],
-        "article": scope.article_id,
-        "tree": scope.tree_id,
-        "view": "article",
-        "sort": "score" if scope.article_id and not by_position else "",
-    }
-    first_partial = next((index for index, item in enumerate(results) if item.get("partial")), None)
-    return render_page(
-        request,
-        "search.html",
-        {
-            "nav": "search",
-            "title": f"搜索 {query}" if query else "检索",
-            "query": query,
-            "sources": sources,
-            "source_counts": source_counts,
-            "authors": [by_id[info["source"]].author] if info["source"] else list(grouped),
-            "active_source": info["source"],
-            "filters": info,
-            "has_filter": has_filter,
-            "company": company,
-            "article_scope": scope.article_id,
-            "entity_companies": entity_companies,
-            "entity_authors": entity_authors,
-            "results": results,
-            "first_partial": first_partial,
-            "partial_total": found.partial if found else 0,
-            "semantic_total": semantic_total,
-            "semantic_note": semantic_note,
-            "search_terms": terms,
-            "total_all": total_all,
-            "total": total,
-            "listed": listed,
-            "page": page,
-            "pages": pages,
-            "base_query": _query_string(**base),
-            "page_query": _query_string(**base, source=info["source"]),
-            "view": "article",
-            "form_view": view,
-            "form_sort": base["sort"],
-            "view_query": _query_string(**{**base, "view": ""}, source=info["source"]),
-            # 范围浮层里的「清除」：去掉作者和时间，留下搜索词、来源和公司。
-            **_search_scope_links(base, info["source"]),
-            "sample_banner": banner,
-        },
-    )
-
-
-FRAGMENT_SNIPPET = 220  # 片段摘录的字数（3 到 4 行），上线后看手机上一屏几条再调
-HEADING_TITLE_MAX = 80  # 章节名比这长就不当卡片标题（手机上 80 字约 5 行）
-
-
-def _fragment_page(request, conn, query, scope, facet_scope, info, sources, by_id, banner, company, has_filter,
-                   page, by_position):
-    """检索页按片段列：每条是一篇里专门讲这件事的一段，标题是章节名，摘录约 220 字，可当场展开整段。"""
-    settings = request.app.state.settings
-    found = search_fragments(
-        conn, query, scope, sources, limit=SEARCH_PAGE_SIZE, offset=(page - 1) * SEARCH_PAGE_SIZE,
-        by_position=by_position,
-    )
-    if not (found.query and found.query.terms):
-        return None
-    count_map: dict[str, int] = {}
-    if found.query and found.query.terms:
-        count_map = dict(found.counts) if found.scope == facet_scope else full_match_counts(
-            conn, found.query, facet_scope)
-    semantic_note = embeddings.status_note(conn) if found.query and found.query.content_terms else ""
-    terms = found.terms
-    groups = found.query.snippet_groups() if found.query else None
-    fragments = _drop_guest_blocks(conn, found.fragments, by_id)
-    shown = display_titles(
-        conn,
-        [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
-         for f in fragments],
-        by_id, settings.display_timezone,
-    )
-    article_scope = scope.article_id
-    base = {
-        "q": query, "author": info["author"], "company": info["company"] or "",
-        "from": info["from"], "to": info["to"], "article": article_scope, "tree": scope.tree_id,
-        "sort": "score" if article_scope and not by_position else "",
-    }
-    results = []
-    for fragment in fragments:
-        source = by_id[fragment.source_id]
-        # 公众号老文章一句话常被切成几段（链接、加粗各占一段），按阅读页同一套规则接回去再显示。
-        text = "\n".join(rejoin_chunk_lines(polish_display_text(redact_subscription_links(fragment.text))))
-        has_term = any(term and term.lower() in text.lower() for term in terms)
-        snippet = highlight_snippet(
-            text if has_term else polish_display_text(redact_subscription_links(fragment.peak.body or "")),
-            query, radius=FRAGMENT_SNIPPET, terms=terms, groups=groups,
-        )
-        heading = polish_display_text(fragment.heading or "")
-        article_title = shown[fragment.article_id]
-        # 章节名当标题；章节名其实是一整段话（飞书笔记把一段正文标成标题，上限 200 字）或者只是「图片里的字」时，
-        # 标题用文章名，章节名放到下面一行（单行，放不下省略）。
-        heading_as_title = bool(heading) and len(heading) <= HEADING_TITLE_MAX and heading != OCR_HEADING
-        row = {"id": fragment.article_id, "title": article_title, "published_at": fragment.published_at}
-        card = _card(
-            row, source, settings,
-            title=highlight_title(heading if heading_as_title else article_title, query, terms=terms),
-        )
-        card.update({
-            "url": fragment.url,
-            "article_title": article_title if heading_as_title else "",
-            "section": "" if heading_as_title else heading,
-            "snippet": snippet,
-            "paragraphs": [highlight_full(line, terms) for line in text.split("\n")],
-            "chars": fragment.chars,
-            "blocks": len(fragment.blocks),
-            "semantic": fragment.semantic_hit and not has_term,
-            "more": fragment.more,
-            "more_url": "/search?" + _query_string(
-                **{**base, "article": fragment.article_id}, source=info["source"]
-            ),
-        })
-        results.append(card)
-    current_page, pages, _offset = page_window(found.total, page, SEARCH_PAGE_SIZE)
-    if current_page != page:
-        return _search_page_redirect(request, current_page)
-    source_counts, total_all = _source_tabs(
-        sources, set(facet_scope.source_ids), count_map, found.listed, info["source"])
-    _order, grouped = _author_groups(sources)
-    entity_authors = [name for name in grouped if name == query or (len(query) >= 2 and query in name)]
-    scoped_title = ""
-    if article_scope is not None:
-        row = queries.get_article(conn, article_scope, [source.id for source in sources])
-        scoped_title = polish_display_text((row or {}).get("title") or "")
-    return render_page(
-        request,
-        "search.html",
-        {
-            "nav": "search",
-            "title": f"搜索 {query}",
-            "query": query,
-            "view": "passage",
-            "sources": sources,
-            "source_counts": source_counts,
-            "authors": [by_id[info["source"]].author] if info["source"] else list(grouped),
-            "active_source": info["source"],
-            "filters": info,
-            "has_filter": has_filter,
-            "company": company,
-            "entity_companies": queries.matching_companies(conn, query) if page == 1 and not article_scope else [],
-            "entity_authors": entity_authors if not article_scope else [],
-            "fragments": results,
-            "results": results,
-            "fragment_total": found.total,
-            "fragment_articles": found.articles,
-            "article_scope": article_scope,
-            "scoped_title": scoped_title,
-            "by_position": by_position,
-            "semantic_note": semantic_note,
-            "search_terms": terms,
-            "total_all": total_all,
-            "page": page,
-            "pages": pages,
-            "base_query": _query_string(**base),
-            "page_query": _query_string(**base, source=info["source"]),
-            "form_sort": base["sort"],
-            "view_query": _query_string(**base, source=info["source"], view="article"),
-            "sort_query": _query_string(**{**base, "sort": "score" if by_position else ""}, source=info["source"]),
-            **_search_scope_links(base, info["source"]),
-            "sample_banner": banner,
-        },
-    )
-
-
-def _drop_guest_blocks(conn, fragments, by_id):
-    """还没清评论的旧星球帖：读者评论那几块不进片段（文章页和接口也不给），整段都是评论的片段不列。"""
-    ids = sorted({f.article_id for f in fragments if by_id[f.source_id].kind == "zsxq"})
-    if not ids:
-        return fragments
-    bodies = {row["id"]: row["body_md"] or "" for row in conn.execute(
-        "SELECT id, body_md FROM articles WHERE id = ANY(%s)", (ids,)).fetchall()}
-    kept = []
-    for fragment in fragments:
-        if fragment.article_id in bodies:
-            guests = guest_comment_authors(bodies[fragment.article_id], source_owners(by_id[fragment.source_id])) or []
-            blocks = [b for b in fragment.blocks if not guest_comment_chunk(
-                {"lang": b.lang, "heading": b.heading, "body": b.body}, guests)]
-            if not blocks:
-                continue
-            if len(blocks) != len(fragment.blocks):
-                peak = fragment.peak if fragment.peak in blocks else blocks[0]
-                fragment = replace(fragment, blocks=blocks, peak=peak)
-        kept.append(fragment)
-    return kept
-
-
 COMPANY_SORTS = {"judged": "最近判断", "views": "判断最多", "deep": "文章最多"}
 
 
@@ -2072,7 +1690,7 @@ def _day_back(info: dict, company) -> str:
 def day_page(request: Request, day: str):
     """从时间轴点进某一天：问过这一天的先给那条回答，再按作者列出这一天的文章。只含有发布时间的来源。
 
-    这一页不调模型。没问过的给一个按钮，到问库页用同一范围问；缺摘要的卡片在后台补，不挡住这一页。
+    这一页不调模型。没问过的给一个按钮，用同一范围问；缺摘要的卡片在后台补，不挡住这一页。
     """
     try:
         found = date.fromisoformat(day)

@@ -898,7 +898,7 @@ def company_titles(conn, company_ids) -> dict[int, str]:
 
 
 def company_names(conn, source_ids: list[str]) -> list[str]:
-    """公司表里的中文名，写得多的在前。问库页填空时的候选。"""
+    """公司表里的中文名，写得多的在前。搜索页那几句现成的问法填空时的候选。"""
     rows = conn.execute(
         """
         SELECT c.name_zh

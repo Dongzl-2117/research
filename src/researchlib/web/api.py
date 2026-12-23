@@ -35,6 +35,7 @@ from researchlib.ask import (
 )
 from researchlib.ask_model import DEPTH_FAST, parse_choice, recorded_choice
 from researchlib.housekeeping import strip_housekeeping
+from researchlib.llm_provider import PROVIDER_DEEPSEEK
 from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
 from researchlib.mentions import DEPTH_LABELS, CompanyMatcher
 from researchlib.nested_copies import fold_nested_copies
@@ -724,6 +725,8 @@ async def api_ask(request: Request):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if trial and trial.get("model") and choice.provider != PROVIDER_DEEPSEEK:
+        raise HTTPException(status_code=400, detail="trial.model 换的是 DeepSeek 的模型，这次选的不是 DeepSeek")
 
     # 页面给这一次提问起的编号（审核 F2）：网页没等到回应、重发同一个时，按它认出已经登记的那一条，不再整合第二遍。
     request_id = clean_request_id(body.get("request_id"))
@@ -911,7 +914,7 @@ def llms_txt(request: Request):
         f"- [检索段落]({base}/api/v1/search?q=腾讯游戏怎么看&level=chunk): 自然语言问题也能用。"
         "会从问题里认出公司和作者，返回可直接引用的段落（article_id + chunk），带 score、matched 和 terms。"
         "limit 最多 50，要翻页请用 level=passage",
-        f"- [检索片段]({base}/api/v1/search?q=腾讯游戏怎么看&level=passage): 检索页的结果，一篇里相邻相关的段落"
+        f"- [检索片段]({base}/api/v1/search?q=腾讯游戏怎么看&level=passage): 搜索页的结果，一篇里相邻相关的段落"
         "拼成一段，带起止块号（from、to）和直达链接 url；加 article=文章id 只在这一篇里找，sort=position 按原文顺序。"
         "把 next_offset 作为下一页的 offset",
         f"- [问答]({base}/api/v1/ask): POST JSON "

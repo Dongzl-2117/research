@@ -1,4 +1,4 @@
-// 问库几页的脚本（ask.html、answer.html）。没有它也能用：表单照常提交，等回答的页面每 8 秒自己刷新。
+// 回答页（answer.html）和搜索页上五句现成的问法（_find_home.html）的脚本。没有它也能用：表单照常提交，等回答的页面每 8 秒自己刷新。
 (() => {
   'use strict';
   const root = document.querySelector('.askp');
@@ -111,19 +111,7 @@
     if (box && box.tagName === 'DETAILS') { box.open = true; box.scrollIntoView(); }
   }
 
-  // —— 首页 ——
-
-  const key = 'research-ask-choice';
-  const choices = [...root.querySelectorAll('.box select[name="depth"], .box select[name="llm"]')];
-  const read = () => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (error) { return {}; } };
-  const saved = read();
-  choices.forEach((select) => {
-    // 读多少、用哪个模型，记住上次选的。
-    if ([...select.options].some((option) => option.value === saved[select.name])) select.value = saved[select.name];
-    select.addEventListener('change', () => {
-      try { localStorage.setItem(key, JSON.stringify({ ...read(), [select.name]: select.value })); } catch (error) { /* 记不住就算了 */ }
-    });
-  });
+  // —— 现成的问法 ——
 
   // 填空：点进去先清空，候选才列得全；没改就离开，放回原来的字。本来空着的，提示照旧。
   root.querySelectorAll('.asks input[list]').forEach((input) => {
@@ -140,7 +128,7 @@
     });
   });
 
-  root.querySelectorAll('.box textarea, .asks textarea').forEach((area) => {
+  root.querySelectorAll('.asks textarea').forEach((area) => {
     // 回车就交，换行用 Shift 加回车；输入法正在选字时的回车不算。
     area.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;

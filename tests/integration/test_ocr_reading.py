@@ -530,7 +530,7 @@ def test_api_markdown_links_local_images_and_appends_their_text(conn, settings, 
 
 
 def test_search_counts_articles_whose_words_are_only_in_screenshots(conn, settings, tmp_path):
-    """只在截图里写了检索词的帖，结果里列着，上面的篇数和左边的来源计数也要数到（以前「送货上门」55 对 16）。"""
+    """只在截图里写了检索词的帖，结果里列着，上面的篇数和各来源的篇数也要数到（以前「送货上门」55 对 16）。"""
     chat = tmp_path / "chat.png"
     _png(chat, b"\x04" * 24)
     shot = _store(conn, settings, "fangwei-zsxq", "ocr-count", "看图", "看图\n\n![](chat.png)\n", [chat])
@@ -549,9 +549,8 @@ def test_search_counts_articles_whose_words_are_only_in_screenshots(conn, settin
         page = client.get("/search", params={"q": "独有词条丁戊己", "view": "article"}).text
         api = client.get("/api/v1/search", params={"q": "独有词条丁戊己"}).json()
     assert page.count('href="/articles/') >= 2
-    assert '<span>全部来源</span><span class="num">2</span>' in page
-    assert '<span>方伟知识星球</span><span class="num">1</span>' in page
-    assert "2 篇全部命中" in page
+    assert ">方伟（2 篇）</option>" in page and ">方伟知识星球（1 篇）</option>" in page
+    assert "2 篇写全了" in page
     assert api["total"] == 2 and api["semantic"] == 0
 
 
@@ -574,9 +573,8 @@ def test_search_counts_a_post_whose_words_are_split_between_text_and_screenshot(
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "冷链仓配 送货上门", "view": "article"}).text
     assert f'href="/articles/{shot["id"]}?' in page
-    assert "1 篇全部命中" in page
-    assert '<span>全部来源</span><span class="num">1</span>' in page
-    assert '<span>方伟知识星球</span><span class="num">1</span>' in page
+    assert "1 篇写全了" in page
+    assert ">方伟（1 篇）</option>" in page and ">方伟知识星球（1 篇）</option>" in page
 
 
 def test_only_estimated_wechat_images_move_beside_matching_paragraphs(conn, settings, tmp_path):

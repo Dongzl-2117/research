@@ -54,7 +54,7 @@ def test_pages_link_styles_and_scripts_with_their_version():
     for name in ("site.css", "favicon.ico", "favicon.svg", "apple-touch-icon.png"):
         assert re.search(rf'href="/static/{re.escape(name)}\?v=[0-9a-f]{{12}}"', page), name
     templates = assets.STATIC_DIR.parent / "templates"
-    for name in ("base.html", "article.html", "ask.html"):
+    for name in ("base.html", "article.html", "search.html", "answer.html"):
         text = (templates / name).read_text(encoding="utf-8")
         assert not re.search(r'(?:href|src)="/static/', text), name
 

@@ -1,0 +1,173 @@
+"""搜索页的几块：框下面两栏、一段原文怎么排、整页的样子。文字都是编的。"""
+
+import re
+from datetime import date
+from types import SimpleNamespace
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
+
+from researchlib import readable
+from researchlib.web import search_pages
+from researchlib.web.assets import asset_url
+from researchlib.web.present import is_english
+
+INFO = {"author": "", "source": "", "company": None, "from": "", "to": ""}
+SOURCES = [
+    SimpleNamespace(id="mp", name="方伟公众号", author="方伟"),
+    SimpleNamespace(id="star", name="方伟星球", author="方伟"),
+    SimpleNamespace(id="late", name="晚点", author="晚点LatePost"),
+]
+
+
+def test_the_two_boxes_become_author_source_and_dates():
+    assert search_pages.narrowed({"q": "腾讯", "who": "author:方伟", "when": ""}) == {
+        "q": "腾讯", "author": "方伟", "source": "", "from": "", "to": ""}
+    assert search_pages.narrowed({"who": "source:mp", "when": "2025-01-01..2025-12-31"}) == {
+        "author": "", "source": "mp", "from": "2025-01-01", "to": "2025-12-31"}
+    # 自己选日期的，用日期框里填的；链接里直接写着的照旧。
+    picked = {"when": "pick", "from": "2026-01-01", "to": ""}
+    assert search_pages.narrowed(picked) == {"from": "2026-01-01", "to": ""}
+    assert search_pages.narrowed({"author": "方伟", "from": "2026-01-01"}) == {"author": "方伟", "from": "2026-01-01"}
+
+
+def test_who_wrote_it_lists_authors_then_their_sources():
+    who = search_pages._who(SOURCES, {"mp": 12, "star": 30, "late": 0}, INFO)
+    assert [item["label"] for item in who["options"]] == ["方伟（42 篇）"]  # 一篇都没有的不列
+    assert who["groups"] == [{"label": "只看方伟的", "options": [
+        {"value": "source:mp", "label": "方伟公众号（12 篇）", "on": False},
+        {"value": "source:star", "label": "方伟星球（30 篇）", "on": False},
+    ]}]
+    # 正选着的一位，没搜到也留着；没数过的只写名字。
+    who = search_pages._who(SOURCES, {"mp": None, "star": None, "late": 0}, INFO | {"author": "晚点LatePost"})
+    assert [(item["label"], item["on"]) for item in who["options"]] == [("方伟", False), ("晚点LatePost（0 篇）", True)]
+    # 还没搜的时候不写篇数；链接里选的是某一个来源，这位作者又只有这一个，就算选了他。
+    who = search_pages._who(SOURCES, {}, INFO | {"source": "late"})
+    assert [(item["label"], item["on"]) for item in who["options"]] == [("方伟", False), ("晚点LatePost", True)]
+
+
+def test_when_offers_years_and_keeps_the_picked_span():
+    today = date(2026, 12, 23)
+    options = search_pages._periods(today, INFO)
+    assert [item["label"] for item in options] == [
+        "不限时间", "最近三个月", "最近一年", "2026 年", "2025 年", "2024 年", "2023 年", "2022 年", "2021 年以前",
+        "自己选日期"]
+    assert [item["label"] for item in options if item["on"]] == ["不限时间"]
+    year = search_pages._periods(today, INFO | {"from": "2025-01-01", "to": "2025-12-31"})
+    assert [item["label"] for item in year if item["on"]] == ["2025 年"]
+    own = search_pages._periods(today, INFO | {"from": "2025-03-01"})
+    assert [(item["value"], item["label"]) for item in own if item["on"]] == [("pick", "2025-03-01 以后")]
+
+
+def test_counts_take_the_larger_of_the_two():
+    """词写全的篇数和真列出来的篇数取两边大的；选了一个来源，别的来源没数过就只写名字。"""
+    def counts(full, listed, *chosen):
+        return list(search_pages._per_source(["甲", "乙", "丙"], full, listed, set(chosen)).values())
+
+    # 整句话问的，没有一篇把词写全，列表里有 9 篇。
+    assert counts({}, {"甲": 7, "乙": 2}) == [7, 2, 0]
+    # 常见词：词写全的比翻得到的多。
+    assert counts({"甲": 200, "乙": 30}, {"甲": 60, "乙": 8}) == [200, 30, 0]
+    # 选了甲：整句话问的，别的来源只写名字；常见词照旧写全库的数。
+    assert counts({"乙": 1}, {"甲": 40}, "甲") == [40, None, None]
+    assert counts({"甲": 200, "乙": 30}, {"甲": 90}, "甲") == [200, 30, 0]
+    # 选了丙，只按意思找到一篇：别的来源词写全的数还是准的，照写。
+    assert counts({"甲": 200, "乙": 30}, {"丙": 1}, "丙") == [200, 30, 1]
+
+
+def _plain(words):
+    return re.sub(r"<[^>]+>", "", str(words))
+
+
+def test_words_fold_the_rest_and_escape_the_original():
+    lines = ["开头一句 <b>不是标签</b>。", "开市客靠会员费赚钱，所以不加价。后面还有很多话。", "最后一句。"]
+    every = readable.units(lines)
+    shown = readable.show(lines, every[1], every[1], (1, 0, 11))
+    html = str(search_pages.words(shown))
+    assert '<p class="rest">开头一句 &lt;b&gt;不是标签&lt;/b&gt;。</p>' in html
+    assert "<p><mark>开市客靠会员费赚钱，所</mark>以不加价。" in html
+    assert '<span class="rest">后面还有很多话。</span></p>' in html
+    assert '<p class="rest">最后一句。</p>' in html
+    assert "……" not in html
+
+
+def test_a_sentence_cut_at_a_comma_gets_dots_until_opened():
+    line = "，".join(f"第{n}家店也是这样开起来的" for n in range(30)) + "。"
+    shown = readable.excerpt([line], [(1.0, ("第0家",))])
+    html = str(search_pages.words(shown))
+    # 收着的时候逗号换成省略号，展开以后一个字不差。
+    assert '<span class="cut">……</span><span class="rest">，</span>' in html
+    assert _plain(html.replace('<span class="cut">……</span>', "")) == line
+
+
+def _page(**extra):
+    env = Environment(
+        loader=FileSystemLoader(search_pages.__file__.rsplit("/", 1)[0] + "/templates"),
+        autoescape=select_autoescape(["html"]),
+    )
+    env.globals["asset"] = asset_url
+    env.tests["english"] = is_english
+    context = {
+        "title": "搜索 腾讯", "canonical": "https://investment.zldong.com/search?q=x", "nav": "search",
+        "public_host": "investment.zldong.com", "sample_banner": False, "sources": [], "active_source": "",
+        "query": "腾讯", "problem": "", "problem_at": "", "subject": "", "whole_href": "/search?q=x",
+        "one_article": False, "kept": {}, "dates": INFO, "when": search_pages._periods(date(2026, 12, 23), INFO),
+        "who": search_pages._who(SOURCES, {}, INFO), "passages": [], "results": [], "offer": None, "view": "passage",
+        "count": "2 段原文，出自 1 篇", "switch": {"text": "按文章看", "href": "/search?q=x&view=article"},
+        "page": 1, "pages": 1, "page_href": "/search?q=x&page=",
+    }
+    return env.get_template("search.html").render(**{**context, **extra})
+
+
+ITEM = {
+    "url": "/articles/7?chunk=3#c-3", "author": "方伟", "date": "2026-11-01", "iso": "2026-11-01",
+    "title": "腾讯的广告", "heading": "视频号", "hidden": 3, "more": 2,
+    "words": Markup('<p>广告靠时长。<span class="rest">后面。</span></p>'),
+    "more_href": "/search?q=x&article=7",
+}
+
+
+def test_a_passage_is_read_in_place_and_the_title_leads_to_the_article():
+    html = _page(passages=[ITEM])
+    said = html.split('<li class="said">', 1)[1].split("</li>", 1)[0]
+    assert '<a href="/authors/%E6%96%B9%E4%BC%9F">方伟</a><time datetime="2026-11-01">2026-11-01</time>' in said
+    assert '<p>广告靠时长。<span class="rest">后面。</span></p>' in said
+    assert '<a href="/articles/7?chunk=3#c-3">《腾讯的广告》<span> · 视频号</span></a>' in said
+    assert 'aria-expanded="false" data-closed="展开 3 字">展开 3 字</button>' in said
+    assert '<p class="others rest"><a href="/search?q=x&amp;article=7">这篇还有 2 处</a></p>' in said
+    # 原文里自己带着书名号的，不再套一层。
+    assert "《读《基业长青》》" not in _page(passages=[{**ITEM, "title": "读《基业长青》"}])
+
+
+def test_one_box_and_two_quiet_selects():
+    html = _page(passages=[ITEM])
+    head = html.split('<form class="find-head"', 1)[1].split("</form>", 1)[0]
+    assert '<textarea id="q" name="q" rows="1" maxlength="500"' in head and ">腾讯</textarea>" in head
+    assert '<select name="who" aria-label="谁写的"><option value="">全部作者</option>' in head
+    assert '<option value="" selected>不限时间</option>' in head
+    assert '<div class="dates" hidden>' in head
+    # 选了自己定的一段日期，日期框露出来。
+    own = INFO | {"from": "2025-03-01"}
+    html = _page(passages=[ITEM], dates=own, when=search_pages._periods(date(2026, 12, 23), own))
+    assert '<div class="dates">' in html and '<input type="date" name="from" value="2025-03-01">' in html
+    # 只在一篇里找的不列作者和时间。
+    html = _page(passages=[ITEM], one_article=True, subject="《腾讯的广告》", kept={"article": 7})
+    assert 'name="who"' not in html and '<input type="hidden" name="article" value="7">' in html
+    assert "只在《腾讯的广告》里找" in html
+
+
+def test_asking_the_ai_is_a_button_the_reader_presses():
+    offer = {"ready": True, "fields": {"q": "腾讯", "author": "方伟"}, "models": [], "nonce": "n1"}
+    html = _page(passages=[ITEM], offer=offer)
+    form = html.split('<form class="offer"', 1)[1].split("</form>", 1)[0]
+    assert 'action="/ask" method="post"' in form and '<input type="hidden" name="author" value="方伟">' in form
+    assert '<input type="hidden" name="nonce" value="n1">' in form and 'type="submit"' in form
+    assert 'class="offer"' not in _page(passages=[ITEM], offer={**offer, "ready": False})
+
+
+def test_nothing_found_says_so_and_offers_the_whole_library():
+    html = _page()
+    assert "没有找到「腾讯」。" in html and "换成全库再找" not in html
+    assert 'class="offer"' not in html and 'class="founds"' not in html
+    html = _page(dates=INFO | {"author": "方伟"})
+    assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">换成全库再找</a>' in html

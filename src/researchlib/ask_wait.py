@@ -1,6 +1,6 @@
 """问库在后台写的时候，页面上显示什么：走到哪一步、大约还要多久、先读哪几段原文。
 
-一篇全读的要写六分钟上下（分批读资料一分多钟，写两分多钟，从头改、拿原文逐句对两分多钟）。进度来自
+一篇全读的要写十分钟上下（分批读资料一分半，写四分多钟，请读者读、从头改、拿原文逐句对三分钟）。进度来自
 llm_answers.stats.progress（ask._Progress），还要多久按最近写好的十几篇的中位数估，不调模型。
 """
 
@@ -13,9 +13,9 @@ from researchlib.ask_forms import NOTE_FORMS
 from researchlib.ask_model import DEPTH_FAST
 from researchlib.chunks import OCR_ORD_BASE
 
-# 写好的不够这么多篇时用的默认秒数：找原文、分批读、写、从头改和拿原文逐句对（12-23 试写的中位数）。
+# 写好的不够这么多篇时用的默认秒数：找原文、分批读、写、从头改和拿原文逐句对（12-23 上线后写的 11 篇的中位数）。
 TYPICAL = {
-    "full": {"find": 10.0, "read": 80.0, "write": 130.0, "check": 135.0},
+    "full": {"find": 10.0, "read": 85.0, "write": 260.0, "check": 190.0},
     "fast": {"find": 8.0, "read": 0.0, "write": 60.0, "check": 0.0},
 }
 ENOUGH = 5
@@ -55,6 +55,9 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     stats = row.get("stats") or {}
     state = stats.get("progress") or {}
     stage = state.get("stage") or "finding"
+    # 动笔以前列提纲，算在写的那一步里。
+    if planning := stage == "planning":
+        stage = "writing"
     citations = row.get("citations") or []
     written = len(row.get("answer") or "")
     done, total = int(state.get("done") or 0), int(state.get("total") or 0)
@@ -83,6 +86,8 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     # 快答没有从头改、拿原文对那两遍。
     then = "逐句核对原话" if _reads_at_once(stats) else "从头改一遍，再拿原文逐句对"
     writing = f"写完了，正在{then}" if stage == "checking" else f"写完{then}"
+    if planning:
+        writing = "先定好每一节讲哪几件事"
     order = {"finding": 0, "reading": 1, "writing": 2, "checking": 2}.get(stage, 0)
     names = (("正在找", "找到了"), ("读", "读完了"), ("写", "写"))
     steps = []
@@ -95,7 +100,7 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     if stage == "reading" and total:
         steps[1]["part"] = max(6, round(100 * done / total))
     elif stage == "writing":
-        steps[2]["part"] = 70 if written else 25
+        steps[2]["part"] = 70 if written else 10 if planning else 25
     elif stage == "checking":
         steps[2]["part"] = 90
     minutes = math.ceil(left / 60)

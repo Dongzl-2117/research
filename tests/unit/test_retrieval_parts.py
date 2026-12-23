@@ -200,7 +200,7 @@ OVERLAP = (
 def test_card_snippets_replace_a_line_already_shown_on_the_page():
     """按页面上显示出来的字比：同一张卡片的两段、前后两张卡片，摘录一字不差的换这篇下一段备选。"""
     from researchlib.retrieval import ArticleHit
-    from researchlib.web.routes import _card_snippets
+    from researchlib.web.search_pages import _card_snippets
 
     def card(article_id, passages, spare=()):
         return ArticleHit(article_id, "标题", "stratechery", None, 1.0, True, list(passages), spare=list(spare))

@@ -24,12 +24,12 @@
   <form class="search-track" action="/search" method="get" role="search">
     <input type="hidden" name="author" value="{{ author_name }}">
     {% if active_source %}<input type="hidden" name="source" value="{{ active_source }}">{% endif %}
-    <label class="sr" for="q">只在{{ author_name }}{% if not official %}的文章{% endif %}里检索</label>
+    <label class="sr" for="q">只在{{ author_name }}{% if not official %}的文章{% endif %}里搜</label>
     <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
     <input id="q" type="search" name="q" placeholder="只搜{{ author_name }}{% if not official %}的文章{% endif %}" maxlength="120" autocomplete="off" enterkeyhint="search">
     <kbd>/</kbd>
   </form>
-  <a class="btn ask-btn" href="{{ ask.href }}">{{ ask.text }}</a>
+  {% if ask %}<form action="/ask" method="post">{% for name, value in ask.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<button class="btn ask-btn" type="submit">{{ ask.text }}</button></form>{% endif %}
 </div>
 {% if companies %}
 <section class="card panel">

@@ -157,8 +157,8 @@ def closest_sentence(say: str, text: str) -> tuple[float, str]:
     """这段文字里最像这句的一句，和像的程度（0～1）。"""
     needle = squash(say)
     best = (0.0, "")
-    for match in _SENTENCES.finditer(text or ""):
-        sentence = match.group().strip()
+    for match in _SENTENCES.finditer(_held(text or "")):
+        sentence = text[match.start() : match.end()].strip()
         candidate = squash(sentence)
         if len(candidate) < SAY_MIN:
             continue
@@ -358,7 +358,25 @@ _AHEAD = re.compile(
     r"预计|预期|预测|预告|估计|估算|推算|指引|目标|计划|打算|承诺|有望|可能|到期|未来|往后|如果|假如|将|会|要"
 )
 _BLANK = "\x01"
-_SENTENCE_END = re.compile(rf"[。！？!?]+[”’」』）)]*{_BLANK}*")
+# 引号后面还接着逗号的，一句没有说完：他喊「太便宜了！」，又买了一箱。
+_SENTENCE_END = re.compile(rf"[。！？!?]++[”’」』）)]*+{_BLANK}*+(?![，、；：,;:])")
+_STOPS = "。！？!?"
+_STOP = re.compile(f"[{_STOPS}]")
+_HELD = "\x02"
+_TITLE = re.compile(r"《[^《》\n]*》")
+_QUOTED = re.compile(r"“[^“”\n]*”|「[^「」\n]*」|『[^『』\n]*』|（[^（）\n]*）|\([^()\n]*\)")
+
+
+def _held(text: str) -> str:
+    """断句以前把成对的记号里面的句号、问号换掉，长短不变：书名号里的全换，引号和括号里的留下最后那几个。
+
+    12-23 一篇里写到《谁害怕中国模型？》，在书名中间断成了两句，前半句改写过，后半句「》和《讣告》」还留在后面。
+    """
+    def quoted(match: re.Match) -> str:
+        inside = match.group()[:-1].rstrip(_STOPS)
+        return _STOP.sub(_HELD, inside) + match.group()[len(inside) :]
+
+    return _QUOTED.sub(quoted, _TITLE.sub(lambda match: _STOP.sub(_HELD, match.group()), text))
 
 
 def _bigrams(text: str) -> set[str]:
@@ -367,8 +385,9 @@ def _bigrams(text: str) -> set[str]:
 
 
 def sentences(line: str) -> list[tuple[int, int]]:
-    """一行里每句的起止。标记当成一个整体，原话里的句号不断句，跟在句号后面的标记算这一句的。"""
-    masked = MARK.sub(lambda m: _BLANK * len(m.group()), line)
+    """一行里每句的起止。标记当成一个整体，原话里的句号不断句，跟在句号后面的标记算这一句的。
+    书名号、引号、括号里面的句号问号也不断句。"""
+    masked = _held(MARK.sub(lambda m: _BLANK * len(m.group()), line))
     spans: list[tuple[int, int]] = []
     start = 0
     for match in _SENTENCE_END.finditer(masked):
@@ -540,7 +559,7 @@ def _style_problems(sentence: str) -> list[str]:
         found.append("用了「不是……而是……」这类先否定再肯定的句子，改成直接说")
     if match := _FILLER.search(text):
         found.append(f"「{match.group()}」去掉，直接说事")
-    if re.search(r"[？?][”’」』）)]*\s*$", text):
+    if re.search(r"[？?]\s*$", text):  # 问号在引号里的，是在讲谁问了一句什么
         found.append("自问自答，改成直接说")
     return found
 
@@ -774,6 +793,14 @@ def _tables(text: str) -> list[_Table]:
             under = (_headings("\n".join(lines)) or [under])[-1]
         at += len(lines)
     return found
+
+
+def accounts(text: str) -> list[list[list[str]]]:
+    """文章里「每收 100 元」那种表，一张是几行、一行是几格，第一行是表头。各行格数不一样多的不算。"""
+    return [
+        [[cell.strip() for cell in row.strip().strip("|").split("|")] for row in table.rows if not is_rule(row)]
+        for table in _tables(text) if table.kind == _ACCOUNT and len(table.widths) == 1
+    ]
 
 
 def with_next(text: str, draft: str) -> str:

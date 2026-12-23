@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import replace
 from datetime import datetime
@@ -17,7 +18,7 @@ from researchlib.ingest.store import store_documents
 from researchlib.retrieval import reset_stats_cache
 from researchlib.sources import load_sources
 from researchlib.textutil import SHANGHAI
-from researchlib.web import routes
+from researchlib.web import search_pages
 from researchlib.web.app import create_app
 
 FANGWEI = "fangwei-mp"
@@ -84,28 +85,29 @@ def test_search_page_counts_sources_once_and_shows_the_same_numbers(conn, settin
     )
     _store(conn, settings, FEISHU, [_doc("docs/会员制__x.md", "会员制", "会员费模式的零售商。", feishu=True)])
     calls: list[int] = []
-    counted = routes.full_match_counts
+    counted = search_pages.full_match_counts
 
     def counting(*args, **kwargs):
         calls.append(1)
         return counted(*args, **kwargs)
 
-    monkeypatch.setattr(routes, "full_match_counts", counting)
+    monkeypatch.setattr(search_pages, "full_match_counts", counting)
     with TestClient(create_app(settings)) as client:
 
         def page(**params) -> str:
-            return client.get("/search", params={"q": "会员费", **params}).text
+            text = client.get("/search", params={"q": "会员费", "view": "article", **params}).text
+            return re.sub(r'name="nonce" value="\w+"', "", text)
 
         everything = page()
-        # 没选来源：分面要的计数就是检索时数过的那一条，不再查一遍。
+        # 没选来源：各来源的篇数就是检索时数过的那一条，不再查一遍。
         assert calls == []
-        assert '<span>全部来源</span><span class="num">3</span>' in everything
+        assert ">方伟（2 篇）</option>" in everything and ">林文丰（1 篇）</option>" in everything
         picked = page(source=FANGWEI)
-        # 选了来源：分面照旧数全部来源。
-        assert calls == [1]
+        # 选了来源：照旧数全部来源。
+        assert calls == [1] and ">林文丰（1 篇）</option>" in picked
         # 每次都再数一遍的老办法，得到一模一样的页面。
-        search = routes.search_articles
-        monkeypatch.setattr(routes, "search_articles", lambda *a, **k: replace(search(*a, **k), scope=None))
+        search = search_pages.search_articles
+        monkeypatch.setattr(search_pages, "search_articles", lambda *a, **k: replace(search(*a, **k), scope=None))
         assert page() == everything
         assert page(source=FANGWEI) == picked
 
