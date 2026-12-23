@@ -131,6 +131,21 @@ def _shorten(say: str) -> str:
     return say[: cut + 1] if cut >= SAY_MIN else say[:SAY_MAX].rstrip("，、；：") + "……"
 
 
+def span(say: str, text: str) -> tuple[int, int] | None:
+    """这句话在这段文字里从哪到哪，不看空白、标点和全半角；挨着的百分号、货币符号算在里面。没有是 None。"""
+    needle = squash(say)
+    hay, at = _squash(text)
+    index = hay.find(needle) if needle else -1
+    if index < 0:
+        return None
+    start, end = at[index], at[index + len(needle) - 1] + 1
+    while end < len(text) and text[end] in "%％‰℃°":
+        end += 1
+    while start > 0 and text[start - 1] in "$￥¥€£":
+        start -= 1
+    return start, end
+
+
 def find_say(say: str, text: str) -> str | None:
     """原话在这段文字里的原样。中间用省略号跳过一截的，几截都按先后找到才算。找不到是 None。"""
     hay, at = _squash(text)

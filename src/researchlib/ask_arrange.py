@@ -1,0 +1,479 @@
+"""AI 整理（搜索页上「让 AI 读完」）：从读过的原文里选出讲得最透的几处，按道理的先后排好，开头两三句直接回答。
+
+Zhilin 12-23：「问库出来的不应该是原文结果吗 怎么变成总结了」，「你还是要给出对应的引用部分 而不是点进去一定是全文」。
+所以页面上读的是作者的原话。AI 写的只有开头两三句和几个小标题，开头每一句都标着根据是下面的哪一处。
+
+1. candidates：分批读的时候挑出来的几十条（ask_picks）整段给，前后文补长。
+2. material：每条按句编号，模型交回来的是第几条、从第几句到第几句、最要紧的是哪半句（ask_style.ARRANGE）。
+3. settle：原文照编号从资料里取，模型改不了一个字；取得太长太短、从「所以」「它」开头、几处重复的在这里收拾。
+4. proof、corrected：请模型把排好的一页从头看一遍（ask_style.RECHECK），换掉读不懂的、跑题的。
+5. trusted：开头几句拿选中的那几处核对（ask._lead_checked），对不上又改不掉的整句去掉。
+
+编号有两种：资料的编号 n 是第几条资料；页面上的第几处从 1 数起，开头那几句标的 [3] 是第 3 处。
+存在 llm_answers.stats.arranged，见 as_json；接口和 MCP 的 answer 是同样的内容排成 Markdown，标的是资料的编号。
+
+纯文字，不连库、不调模型。
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+from researchlib import ask_picks, ask_quotes, readable
+from researchlib.financial_evidence import numeric_signature
+
+# 一处原文多少字。太短看不出在说什么，太长手机上要翻两三屏，后面的就没人读了。
+CUT_LEAST = 40
+CUT_MOST = 420
+# 从「所以」「它」开头的，最多往前带这么多句。
+CARRY = 2
+# 最多几组、一组几处、一共几处。说明里要的比这少，多交了也不至于排出一长串。
+GROUPS = 6
+EACH = 4
+CUTS = 14
+# 画线的半句最少、最多多少字。
+KEY_LEAST = 6
+KEY_MOST = 80
+TITLE_MOST = 30
+# 两处这么像，算同一段话（同一篇发在公众号和星球，或者自己又说了一遍）。
+SAME = 0.75
+# 挑出来的几十条，自己的字占这么多，剩下的给前后文。
+BODY_SHARE = 0.6
+# 请模型从头看一遍的时候，每一处前后各附几句。
+AROUND = 4
+
+_ORDER = re.compile(r"^(?:第?[一二三四五六七八九十\d]{1,3}[组步]?)\s*[、.．)）:：]\s*")
+_EDGE = " 。，、；;：:,.#*"
+
+
+@dataclass(frozen=True)
+class Page:
+    """一条资料连同前后文，排成页面上的几行，断成一句一句。"""
+
+    lines: tuple[str, ...]
+    units: tuple[readable.Unit, ...]
+
+    def sentence(self, index: int) -> str:
+        return self.units[index].of(self.lines).strip()
+
+    def text(self, first: int, last: int) -> str:
+        """第 first 句到第 last 句（从 0 数），原来分段的照样分段。"""
+        a, b = self.units[first], self.units[last]
+        pieces = [
+            self.lines[number][a.start if number == a.line else 0 : b.end if number == b.line else None].strip()
+            for number in range(a.line, b.line + 1)
+        ]
+        return "\n".join(piece for piece in pieces if piece)
+
+    def size(self, first: int, last: int) -> int:
+        return readable.measure(self.text(first, last))
+
+    def find(self, text: str) -> tuple[int, int] | None:
+        """这几句话是第几句到第几句，不看空白和标点。找不到是 None。"""
+        wanted = ask_quotes.squash(text)
+        joined, starts = "", []
+        for unit in self.units:
+            starts.append(len(joined))
+            joined += ask_quotes.squash(unit.of(self.lines))
+        at = joined.find(wanted) if wanted else -1
+        if at < 0:
+            return None
+        ends = [*starts[1:], len(joined)]
+        inside = [
+            index for index, (start, end) in enumerate(zip(starts, ends, strict=True))
+            if start < at + len(wanted) and end > at
+        ]
+        return inside[0], inside[-1]
+
+
+@dataclass(frozen=True)
+class Cut:
+    """选中的一处：第几条资料里的哪几句，画线的是哪半句。都是原文的字。"""
+
+    n: int
+    text: str
+    key: str = ""
+
+
+@dataclass(frozen=True)
+class Group:
+    title: str
+    cuts: tuple[Cut, ...]
+
+
+@dataclass(frozen=True)
+class Arranged:
+    """排好的一页。lead 里的 [3] 是页面上的第 3 处。一处都没选的，是库里没有讲到。"""
+
+    lead: str = ""
+    groups: tuple[Group, ...] = ()
+
+    @property
+    def cuts(self) -> list[Cut]:
+        return [cut for group in self.groups for cut in group.cuts]
+
+
+# —— 给模型看的资料 ——
+
+
+def paged(item: dict) -> Page:
+    text = "\n".join(part for part in (item.get("before"), item["text"], item.get("after")) if part)
+    lines = tuple(readable.tidy(text))
+    return Page(lines, tuple(readable.units(lines)))
+
+
+def candidates(
+    notes: Sequence[str | None] | None, passages: list[dict], room: int, *,
+    widen: Callable[[list[dict], int], None], by_author: bool = False,
+) -> tuple[list[dict], dict[int, str]]:
+    """拿来选的几十条资料，和分批读的时候记下的「它讲清楚了什么」。
+
+    notes 是各批交回来的（ask._read_batches），挑出来的按要紧的先后放，连前后文不超过 room 个字。没分批读的全都给。
+    """
+    by_number = {int(item["n"]): item for item in passages}
+    if notes is None:
+        order, reasons, most = list(by_number), {}, room
+    else:
+        readings = [picks for note in notes if note and (picks := ask_picks.parse(note, by_number))]
+        reasons = {number: why for picks in readings for number, why in picks.items()}
+        order, most = ask_picks.ranked(readings, by_number, by_author=by_author), room * BODY_SHARE
+    chosen: list[dict] = []
+    used = 0
+    for number in order:
+        size = len(by_number[number]["text"]) + ask_picks.HEAD_CHARS
+        if used + size <= most:
+            used += size
+            chosen.append(by_number[number])
+    widen(chosen, room - used)
+    return sorted(chosen, key=lambda item: item["n"]), reasons
+
+
+def credit(item: dict) -> str:
+    """谁写的、哪一天、哪一篇。"""
+    title = item.get("title") or ""
+    parts = [item.get("author") or "", item.get("date") or "", title if "《" in title else f"《{title}》"]
+    return " · ".join(part for part in parts if part)
+
+
+def material(items: Iterable[dict], pages: Mapping[int, Page], reasons: Mapping[int, str]) -> str:
+    blocks = []
+    for item in items:
+        number = int(item["n"])
+        head = f"[{number}] {credit(item)}" + (f" · 章节：{item['heading']}" if item.get("heading") else "")
+        page = pages[number]
+        why = [f"（挑它是因为：{reasons[number][:60]}）"] if reasons.get(number) else []
+        rows = [f"{index}｜{page.sentence(index - 1)}" for index in range(1, len(page.units) + 1)]
+        blocks.append("\n".join([head, *why, *rows]))
+    return "\n\n".join(blocks)
+
+
+# —— 模型交回来的 ——
+
+
+def parse(reply: str) -> dict | None:
+    """{"groups": [...], "lead": "..."}。不是这个样子的是 None。"""
+    data = ask_quotes.reply_object(reply)
+    return data if data is not None and isinstance(data.get("groups"), list) else None
+
+
+def settle(data: dict, pages: Mapping[int, Page]) -> Arranged:
+    """照编号把原文取出来。编号对不上的、和前面重复的不要，空了的组不要，开头几句的编号换成页面上的第几处。"""
+    groups: list[Group] = []
+    kept: list[Cut] = []
+    for raw in data["groups"]:
+        if not isinstance(raw, dict) or len(groups) == GROUPS:
+            continue
+        cuts: list[Cut] = []
+        for pick in raw.get("picks") or []:
+            cut = _cut(pick, pages) if isinstance(pick, dict) else None
+            if cut is None or len(cuts) == EACH or len(kept) == CUTS or any(_same(cut, other) for other in kept):
+                continue
+            cuts.append(cut)
+            kept.append(cut)
+        if cuts:
+            groups.append(Group(_title(raw.get("title")), tuple(cuts)))
+    return Arranged(_lead(data.get("lead"), kept), tuple(groups))
+
+
+def _number(value) -> int | None:
+    found = re.search(r"\d{1,4}", str(value)) if value is not None and not isinstance(value, bool) else None
+    return int(found[0]) if found else None
+
+
+def _cut(pick: dict, pages: Mapping[int, Page]) -> Cut | None:
+    number = _number(pick.get("n"))
+    page = pages.get(number)
+    if page is None or not page.units:
+        return None
+    first = _number(pick.get("from")) or 1
+    last = _number(pick.get("to")) or first
+    first, last = min(first, last), max(first, last)
+    if first > len(page.units):
+        return None
+    return _fitted(number, page, first - 1, min(last, len(page.units)) - 1, str(pick.get("key") or ""))
+
+
+def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
+    """从第 first 句到第 last 句（从 0 数）。太长的从两头去，留着画线的那半句；断在半句上的补完整；太短的往外带。"""
+    count = len(page.units)
+    marked = page.find(key) or (first, first)
+    if not first <= marked[0] <= marked[1] <= last:
+        marked = (first, first)
+    while page.size(first, last) > CUT_MOST and last > marked[1]:
+        last -= 1
+    while page.size(first, last) > CUT_MOST and first < marked[0]:
+        first += 1
+    for _ in range(CARRY):
+        if not first or not _hangs(page, first) or page.size(first - 1, last) > CUT_MOST:
+            break
+        first -= 1
+    while last + 1 < count and _unfinished(page, last) and page.size(first, last + 1) <= CUT_MOST:
+        last += 1
+    while page.size(first, last) < CUT_LEAST and last + 1 < count:
+        last += 1
+    while page.size(first, last) < CUT_LEAST and first:
+        first -= 1
+    text = page.text(first, last)
+    return Cut(number, text, _key(text, key))
+
+
+def _hangs(page: Page, index: int) -> bool:
+    """从这一句开始摆，看不懂在说谁：接着上一句说的，或者长句子断开的后半截。"""
+    return readable.leans(page.sentence(index)) or _unfinished(page, index - 1)
+
+
+def _unfinished(page: Page, index: int) -> bool:
+    """长句子在逗号、分号处断开的，后面还有半截。"""
+    return page.units[index + 1].line == page.units[index].line and not readable.finished(page.sentence(index))
+
+
+def _key(text: str, key: str) -> str:
+    """画线的半句，换成原文的字。不在选中的几句里的不画，太长的截到前面几小句。"""
+    for line in text.split("\n"):
+        found = ask_quotes.span(key, line)
+        if found is None:
+            continue
+        start, end = found
+        if end - start > KEY_MOST:
+            stops = [match.end() - 1 for match in re.finditer(r"[，,；;：:。！？]", line[start : start + KEY_MOST])]
+            end = start + (stops[-1] if stops else KEY_MOST)
+        exact = line[start:end]
+        return exact if len(ask_quotes.squash(exact)) >= KEY_LEAST else ""
+    return ""
+
+
+def _same(one: Cut, two: Cut) -> bool:
+    """同一段话。数字不一样的不算（两个季度的业绩，句子差不多）。"""
+    short, long = sorted((ask_quotes.squash(one.text), ask_quotes.squash(two.text)), key=len)
+    if short in long:
+        return True
+    matcher = difflib.SequenceMatcher(None, short, long, autojunk=False)
+    return (
+        matcher.quick_ratio() > SAME and matcher.ratio() > SAME
+        and numeric_signature(one.text) == numeric_signature(two.text)
+    )
+
+
+def _title(value) -> str:
+    text = _ORDER.sub("", ask_quotes.plain(ask_quotes.normalize(" ".join(str(value or "").split()))))
+    return text.strip(_EDGE)[:TITLE_MOST]
+
+
+def _lead(value, cuts: Sequence[Cut]) -> str:
+    """开头几句，[资料的编号] 换成 [页面上的第几处]。没选中的那几条的编号去掉。"""
+    text = "".join(map(str, value)) if isinstance(value, list) else str(value or "")
+    line = " ".join(ask_quotes.normalize(text).split())
+
+    def renamed(sentence: str) -> str:
+        words = ask_quotes.plain(sentence)
+
+        def swap(match: re.Match) -> str:
+            homes = [at for at, cut in enumerate(cuts, start=1) if match["n"] and cut.n == int(match["n"])]
+            return f"[{max(homes, key=lambda at: _shared(words, cuts[at - 1].text))}]" if homes else ""
+
+        return _once(ask_quotes.MARK.sub(swap, sentence))
+
+    return "".join(renamed(line[start:end]) for start, end in ask_quotes.sentences(line))
+
+
+def _once(sentence: str) -> str:
+    """一句里同一个编号只标一次，留最后一处。"""
+    marks = ask_quotes.marks(sentence)
+    for at, match in reversed(list(enumerate(marks))):
+        if any(later["n"] == match["n"] for later in marks[at + 1 :]):
+            sentence = sentence[: match.start()] + sentence[match.end() :]
+    return sentence
+
+
+def _shared(one: str, two: str) -> int:
+    pairs = [{text[i : i + 2] for i in range(len(text) - 1)} for text in map(ask_quotes.squash, (one, two))]
+    return len(pairs[0] & pairs[1])
+
+
+# —— 从头看一遍 ——
+
+
+def proof(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Page]) -> str:
+    """排好的一页给模型看：开头、小标题、每一处连同前后几句，选中的句子前面有「●」。"""
+    out = [f"开头\n{arranged.lead or '（没写）'}"]
+    at = 0
+    for index, group in enumerate(arranged.groups, start=1):
+        out.append(f"小标题 {index}：{group.title or '（没写）'}")
+        for cut in group.cuts:
+            at += 1
+            page = pages[cut.n]
+            first, last = page.find(cut.text) or (0, len(page.units) - 1)
+            rows = [
+                f"{'●' if first <= number <= last else '　'}{number + 1}｜{page.sentence(number)}"
+                for number in range(max(0, first - AROUND), min(len(page.units), last + AROUND + 1))
+            ]
+            out.append("\n".join([f"（{at}）{credit(items[cut.n])}", *rows]))
+    return "\n\n".join(out)
+
+
+def corrected(arranged: Arranged, reply: str, pages: Mapping[int, Page]) -> tuple[Arranged, dict] | None:
+    """照看完交回来的改（ask_style.RECHECK 末尾那几样），返回 (改好的, 改了哪几样)。不是 JSON 的是 None。
+
+    每一处都说不该放的不照做：那等于一页都没有了。
+    """
+    data = ask_quotes.reply_object(reply)
+    if data is None:
+        return None
+    told = {name: value if isinstance(value := data.get(name), dict) else {} for name in ("titles", "cuts", "drop")}
+    log: dict = {}
+    dropped = {number: str(why)[:200] for key, why in told["drop"].items() if (number := _number(key))}
+    if len(dropped) >= len(arranged.cuts):
+        dropped = {}
+    groups: list[Group] = []
+    places: dict[int, int] = {}
+    kept: list[Cut] = []
+    at = 0
+    for index, group in enumerate(arranged.groups, start=1):
+        cuts = []
+        for cut in group.cuts:
+            at += 1
+            if at in dropped:
+                log.setdefault("drop", []).append({"n": cut.n, "text": cut.text[:80], "why": dropped[at]})
+                continue
+            wanted = told["cuts"].get(str(at))
+            moved = _cut({"key": cut.key, **wanted, "n": cut.n}, pages) if isinstance(wanted, dict) else None
+            if moved is not None and moved.text != cut.text and not any(_same(moved, other) for other in kept):
+                log.setdefault("cuts", []).append({"n": cut.n, "was": cut.text[:80], "now": moved.text[:80]})
+                cut = moved
+            cuts.append(cut)
+            kept.append(cut)
+            places[at] = len(kept)
+        title = _title(told["titles"].get(str(index)) or group.title)
+        if title != group.title:
+            log.setdefault("titles", []).append({"was": group.title, "now": title})
+        if cuts:
+            groups.append(Group(title, tuple(cuts)))
+    lead = arranged.lead
+    if isinstance(data.get("lead"), str) and data["lead"].strip():
+        lead = " ".join(ask_quotes.normalize(data["lead"]).split())
+        if lead != arranged.lead:
+            log["lead"] = {"was": arranged.lead, "now": lead}
+    return Arranged(_moved(lead, places), tuple(groups)), log
+
+
+def _moved(lead: str, places: Mapping[int, int]) -> str:
+    """去掉了几处以后，开头那几句里的编号跟着变；标的那处去掉了的，编号也去掉。"""
+    def swap(match: re.Match) -> str:
+        at = places.get(int(match["n"])) if match["n"] else None
+        return f"[{at}]" if at else ""
+
+    return ask_quotes.MARK.sub(swap, lead)
+
+
+# —— 开头几句拿选中的原文核对 ——
+
+
+def evidence(arranged: Arranged, items: Mapping[int, dict]) -> list[dict]:
+    """选中的几处各当一条资料，编号是页面上的第几处。只有这几句，前后文不算：读者看得见的才算根据。"""
+    return [
+        {**items[cut.n], "n": at, "text": cut.text, "before": "", "after": ""}
+        for at, cut in enumerate(arranged.cuts, start=1)
+    ]
+
+
+def trusted(lead: str, left: Iterable[dict], cuts: Sequence[Cut]) -> str:
+    """留下来的几句：核对没通过的（left 是 report["repair"]["left"]）去掉；漏标出处的补上最像的那一处，找不到的去掉。"""
+    wrong = {item["sentence"] for item in left if item.get("wrong")}
+    kept = []
+    for start, end in ask_quotes.sentences(lead):
+        sentence = lead[start:end]
+        if ask_quotes.numbered(sentence).strip()[:200] in wrong:
+            continue
+        if not ask_quotes.cited(sentence):
+            words = ask_quotes.plain(sentence)
+            best = max(range(len(cuts)), key=lambda at: _shared(words, cuts[at].text), default=None)
+            if best is None or _shared(words, cuts[best].text) < max(4, len(ask_quotes.squash(words)) // 4):
+                continue
+            body = sentence.rstrip("。！？!? ")
+            sentence = f"{body}[{best + 1}]{sentence[len(body):]}"
+        kept.append(sentence)
+    return "".join(kept).strip()
+
+
+# —— 存和拿 ——
+
+
+def as_json(arranged: Arranged) -> dict:
+    return {
+        "lead": arranged.lead,
+        "groups": [
+            {"title": group.title, "cuts": [{"n": cut.n, "text": cut.text, "key": cut.key} for cut in group.cuts]}
+            for group in arranged.groups
+        ],
+    }
+
+
+def from_json(data) -> Arranged | None:
+    """llm_answers.stats.arranged。以前的回答没有，是 None。"""
+    if not isinstance(data, dict):
+        return None
+    return Arranged(
+        data.get("lead") or "",
+        tuple(
+            Group(group["title"], tuple(Cut(cut["n"], cut["text"], cut["key"]) for cut in group["cuts"]))
+            for group in data.get("groups") or []
+        ),
+    )
+
+
+def markdown(arranged: Arranged, items: Mapping[int, dict], nothing: str) -> str:
+    """接口和 MCP 看的 answer，列表里跟在题目下面的那句也从这里取。编号是资料的编号。一处都没选的是 nothing。"""
+    if not arranged.groups:
+        return nothing
+    cuts = arranged.cuts
+    places = {at: cut.n for at, cut in enumerate(cuts, start=1)}
+    out = [lead] if (lead := _moved(arranged.lead, places)) else []
+    for group in arranged.groups:
+        if group.title:
+            out.append(f"## {group.title}")
+        for cut in group.cuts:
+            quoted = "\n>\n".join(f"> {line}" for line in cut.text.split("\n"))
+            out.append(f"{quoted}\n>\n> {credit(items[cut.n])} [{cut.n}]")
+    return "\n\n".join(out)
+
+
+def laid(item: dict, cut: Cut) -> readable.Shown:
+    """这一处排成页面上的样子：前后文先收着，画线的半句标出来。资料里找不到这几句的，只摆这几句。"""
+    page = paged(item)
+    lines, found = page.lines, page.find(cut.text)
+    if found is None:
+        lines = tuple(cut.text.split("\n"))
+        page = Page(lines, tuple(readable.units(lines)))
+        found = (0, len(page.units) - 1)
+    first, last = page.units[found[0]], page.units[found[1]]
+    key = None
+    for number in range(first.line, last.line + 1):
+        low = first.start if number == first.line else 0
+        high = last.end if number == last.line else len(lines[number])
+        if cut.key and (spot := ask_quotes.span(cut.key, lines[number][low:high])):
+            key = (number, low + spot[0], low + spot[1])
+            break
+    return readable.show(lines, first, last, key)

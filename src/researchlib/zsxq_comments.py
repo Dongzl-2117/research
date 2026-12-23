@@ -201,6 +201,15 @@ def guest_comment_authors(md: str, owners: Sequence[str] = ()) -> list[str] | No
     return guests
 
 
+def comment_guests(conn, owners: dict[int, Sequence[str]]) -> dict[int, list[str]]:
+    """这几篇星球帖的评论区里露出来的别人的名字，没有的不列。owners 是 {文章编号: source_owners}。"""
+    rows = conn.execute(
+        "SELECT id, body_md FROM articles WHERE id = ANY(%s)", (sorted(owners),)
+    ).fetchall() if owners else []
+    found = {row["id"]: guest_comment_authors(row["body_md"] or "", owners[row["id"]]) for row in rows}
+    return {article_id: names for article_id, names in found.items() if names}
+
+
 # 检索文字（body_text）里的评论节：「评论（2）」一行，每条是「名字（2026-02-02 21:57）」再跟正文，
 # 列表横线和加粗都没了。Markdown 原文里是「## 评论（2）」「- **名字**（时间）」，两种都认。
 _TEXT_HEADING = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+)?评论[ \t]*[（(][ \t]*\d+[ \t]*[)）][ \t]*$")

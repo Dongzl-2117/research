@@ -26,9 +26,11 @@ from markupsafe import Markup, escape
 from researchlib import embeddings, readable
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
+from researchlib.own_words import own_words
 from researchlib.present_text import polish_display_text
 from researchlib.retrieval import full_match_counts, search_articles, search_fragments
 from researchlib.snippets import highlight_snippet, highlight_title
+from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web import article_ask, ask_home, queries
 from researchlib.web.present import day_key, format_date, page_window
 from researchlib.web.routes import (
@@ -44,7 +46,6 @@ from researchlib.web.routes import (
     render_page,
 )
 from researchlib.web.scoping import resolve_scope
-from researchlib.zsxq_comments import guest_comment_authors, guest_comment_chunk, source_owners
 
 router = APIRouter()
 
@@ -151,16 +152,18 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     if not (found.query and found.query.terms):
         return None
     zone = settings.display_timezone
-    fragments = _without_guests(conn, found.fragments, by_id)
+    fragments = _own_words(conn, sources, found.fragments)
     titles = display_titles(
         conn,
         [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
          for f in fragments],
         by_id, zone,
     )
-    groups = found.query.snippet_groups()
     current, pages, _offset = page_window(found.total, number, PAGE_SIZE)
     inside = scope.article_id is not None
+    laid = [(fragment, excerpt(fragment, found.query.snippet_groups())) for fragment in fragments]
+    if not (inside and by_position):
+        laid = _best_first(laid, {source.id for source in sources if source.kind in OFFICIAL_KINDS})
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
@@ -173,9 +176,9 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     return {
         "view": "passage",
         "passages": [
-            said(fragment, titles[fragment.article_id], by_id[fragment.source_id], groups, zone,
+            said(fragment, shown, titles[fragment.article_id], by_id[fragment.source_id], zone,
                  more="" if inside else "/search?" + _query_string(**{**base, "article": fragment.article_id}))
-            for fragment in fragments
+            for fragment, shown in laid
         ],
         "count": count,
         "switch": switch,
@@ -189,10 +192,35 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     }
 
 
-def said(fragment, title: str, source, groups, zone: str, *, more: str = "") -> dict:
-    """一段原文排成页面上的样子。先摆哪几句、哪半句画线，见 readable。"""
-    lines = readable.tidy(fragment.text)
-    shown = readable.excerpt(lines, groups, near=fragment.peak.body or "")
+def excerpt(fragment, groups) -> readable.Shown:
+    """一段原文先摆哪几句、哪半句画线。"""
+    return readable.excerpt(readable.tidy(fragment.text), groups, near=fragment.peak.body or "")
+
+
+def _best_first(laid: list, official: set[str]) -> list:
+    """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排。
+
+    检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
+    按意思找来的（一个词都没写到）没法这样比，取中间；公司财报的表格满是「利润」「成本」，也取中间。
+    """
+    def rank(item) -> float:
+        fragment, shown = item
+        known = shown.answers and fragment.source_id not in official
+        return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
+
+    out = sorted(laid, key=rank)
+    # 「这篇还有几处」跟在这篇的最后一条后面。
+    more: dict[int, int] = {}
+    for fragment, _shown in out:
+        more[fragment.article_id] = max(more.get(fragment.article_id, 0), fragment.more)
+    for index in range(len(out) - 1, -1, -1):
+        fragment, shown = out[index]
+        out[index] = (replace(fragment, more=more.pop(fragment.article_id, 0)), shown)
+    return out
+
+
+def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more: str = "") -> dict:
+    """一段原文排成页面上的样子。"""
     heading = polish_display_text(fragment.heading or "").strip()
     if len(heading) > HEADING_CHARS or heading == title:
         heading = ""
@@ -240,25 +268,17 @@ def _line(line) -> Markup:
     return Markup("").join(out)
 
 
-def _without_guests(conn, fragments, by_id):
-    """还没清评论的旧星球帖：读者评论那几块不进结果（文章页和接口也不给），整段都是评论的不列。"""
-    ids = sorted({f.article_id for f in fragments if by_id[f.source_id].kind == "zsxq"})
-    if not ids:
-        return fragments
-    bodies = {row["id"]: row["body_md"] or "" for row in conn.execute(
-        "SELECT id, body_md FROM articles WHERE id = ANY(%s)", (ids,)).fetchall()}
+def _own_words(conn, sources, fragments):
+    """别人在评论区、聊天截图里说的不当成作者的摆出来（own_words），整段都是别人说的不列。"""
+    keep = own_words(conn, sources, [block for fragment in fragments for block in fragment.blocks])
     kept = []
     for fragment in fragments:
-        if fragment.article_id in bodies:
-            guests = guest_comment_authors(bodies[fragment.article_id], source_owners(by_id[fragment.source_id])) or []
-            blocks = [b for b in fragment.blocks if not guest_comment_chunk(
-                {"lang": b.lang, "heading": b.heading, "body": b.body}, guests)]
-            if not blocks:
-                continue
-            if len(blocks) != len(fragment.blocks):
-                peak = fragment.peak if fragment.peak in blocks else blocks[0]
-                fragment = replace(fragment, blocks=blocks, peak=peak)
-        kept.append(fragment)
+        blocks = [
+            replace(block, body=body) for block in fragment.blocks if (body := keep(block, block.body or "")).strip()
+        ]
+        if blocks:
+            peak = next((block for block in blocks if block.ord == fragment.peak.ord), blocks[0])
+            kept.append(replace(fragment, blocks=blocks, peak=peak))
     return kept
 
 

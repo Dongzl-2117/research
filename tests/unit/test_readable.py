@@ -51,6 +51,25 @@ def test_a_heading_line_is_shown_but_never_underlined():
     assert shown.text.startswith("开市客的赚钱方式") and shown.key == ""
 
 
+def test_an_excerpt_stays_inside_its_own_heading():
+    """一段里挨着两件事：讲开市客的几句，和下一个小标题「某某也没法用奢侈品的利润率卖车」底下的，不摆在一起。"""
+    shop = ["开市客只赚会员费，商品按成本卖。", "百年零售史里总有企业能找到平衡。"]
+    car = ["跑车也没法用奢侈品的利润率卖电动车", "跑车是最赚钱的公司之一，毛利很高，定价也高。"]
+    shown = readable.excerpt(shop + car, SHOP)
+    assert shown.text == "\n".join(shop)
+    # 讲的就是小标题底下那件事的，往前带到小标题为止。
+    under = readable.excerpt(["别的公司的事说完了。", "开市客怎么赚钱", "会员每年先交一笔钱，商品按成本卖。"], SHOP)
+    assert under.text == "开市客怎么赚钱\n会员每年先交一笔钱，商品按成本卖。"
+
+
+def test_how_well_the_shown_words_answer():
+    """问的词写全、又讲了道理的分最高；只提了一次的低；一个词都没写到的是 0。"""
+    full = readable.excerpt(["开市客赚钱靠会员费：毛利压低，周转加快，规模又把成本压下去。"], SHOP).answers
+    named = readable.excerpt(["开市客周末人很多。"], SHOP).answers
+    assert full == 1.0 and 0 < named < 0.7
+    assert readable.excerpt(["店里的货不多。"], SHOP).answers == 0
+
+
 def test_a_sentence_leaning_on_the_one_before_brings_it_along():
     lead = "会员每年先交一笔钱。"
     shown = readable.excerpt([("别的事情说了很多很多。" * 12) + lead + "所以开市客不靠差价赚钱。"], SHOP)

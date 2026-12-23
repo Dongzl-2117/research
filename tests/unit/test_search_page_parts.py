@@ -1,6 +1,7 @@
 """搜索页的几块：框下面两栏、一段原文怎么排、整页的样子。文字都是编的。"""
 
 import re
+from dataclasses import dataclass
 from datetime import date
 from types import SimpleNamespace
 
@@ -73,6 +74,32 @@ def test_counts_take_the_larger_of_the_two():
     assert counts({"甲": 200, "乙": 30}, {"甲": 90}, "甲") == [200, 30, 0]
     # 选了丙，只按意思找到一篇：别的来源词写全的数还是准的，照写。
     assert counts({"甲": 200, "乙": 30}, {"丙": 1}, "丙") == [200, 30, 1]
+
+
+@dataclass(frozen=True)
+class Piece:
+    article_id: int
+    score: float
+    source_id: str = "mp"
+    more: int = 0
+
+
+def test_a_passage_that_answers_goes_before_one_that_only_mentions():
+    def shown(answers):
+        return readable.Shown((), 0, 0, answers)
+
+    laid = [
+        (Piece(1, 12.3), shown(0.45)),  # 提了一句，后面在说别家
+        (Piece(2, 11.7, more=3), shown(1.0)),
+        (Piece(3, 11.0), shown(0.0)),  # 按意思找来的，取中间
+        (Piece(4, 11.5, "filing"), shown(1.0)),  # 财报的表格不靠这个往前
+        (Piece(2, 9.0), shown(0.9)),
+    ]
+    out = search_pages._best_first(laid, {"filing"})
+    assert [(piece.article_id, piece.score) for piece, _shown in out] == [
+        (2, 11.7), (1, 12.3), (4, 11.5), (2, 9.0), (3, 11.0)]
+    # 「这篇还有三处」跟在这篇的最后一条后面。
+    assert [piece.more for piece, _shown in out] == [0, 0, 0, 3, 0]
 
 
 def _plain(words):
