@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from researchlib.company_seed import SEEDS
 from researchlib.filings.notices import (
     HALF,
     HONG_KONG,
+    OPEN,
     QUARTER,
     YEAR,
     Company,
@@ -21,6 +23,8 @@ from researchlib.filings.notices import (
     hk_period,
     list_notices,
     load_companies,
+    release_candidates,
+    release_head,
     release_period,
 )
 from researchlib.mentions import CompanyMatcher, mentions_for_document
@@ -285,11 +289,55 @@ def test_the_quarter_a_release_says_it_is_about(text, expected):
     assert release_period(text) == expected
 
 
+@pytest.mark.parametrize(("lines", "expected"), [
+    # 只写着截至哪天的：几个日期取最晚的，去年同期常排在前面。
+    (["Interim report", "For the three and nine-month periods ended 30 September 2025 and three and nine-month periods "
+      "ended 30 September 2026"], (date(2026, 9, 30), False)),
+    (["Results for the half-year ended 30 June 2026"], (date(2026, 6, 30), False)),
+    (["Example plc reports results for the Second Fiscal Quarter Ended August 31, 2026"], (date(2026, 8, 31), True)),
+    (["Example plc", "Announces 3Q26 net income of $312 million"], (date(2026, 9, 30), True)),
+    # 英国公司每份 6-K 的封面上都写着「for the period ended」，回购公告也一样。
+    (["Report of Foreign Private Issuer", "for the period ended 30 November 2026", "Transaction in Own Shares"],
+     (None, False)),
+])
+def test_what_the_first_lines_of_a_6k_say(lines, expected):
+    body = "".join(f"<p>{line}</p>" for line in lines)
+    page = f"<html><head><title>Q1 2026</title><style>.q2 {{}}</style></head><body>{body}</body></html>"
+    assert release_head(page.encode()) == expected
+
+
+def test_a_press_release_is_known_by_its_first_lines():
+    assert release_head(sec_pages.release()) == (date(2026, 9, 30), True)
+
+
+def test_which_6ks_are_worth_opening():
+    """没有季报、文件名又看不出是哪份的外国公司：近四个月里够大的网页，新的在前。"""
+    rows = [
+        sec_pages.filed("6-K", "2026-11-19", "2026-11-19", "results.htm", number=5),
+        sec_pages.filed("6-K", "2026-12-10", "2026-12-10", "later.htm", size=70_000, number=6),
+        sec_pages.filed("6-K", "2026-12-01", "2026-12-01", "vote.htm", size=20_000, number=7),
+        sec_pages.filed("6-K", "2026-07-20", "2026-07-20", "older.htm", number=3),
+        sec_pages.filed("20-F", "2025-12-31", "2026-11-01", "annual.htm", number=4),
+        sec_pages.filed("6-K", "2026-11-20", "2026-11-20", "slides.pdf", number=8),
+    ]
+    company = replace(ABROAD, release=OPEN)
+    found = release_candidates(company, lambda _url, _form: sec_pages.directory(rows), TODAY)
+    assert [notice.url.rsplit("/", 1)[-1] for notice in found] == ["later.htm", "results.htm"]
+    # 每天列名单时，6-K 一份都不认；写了文件名的（拼多多）照文件名认。
+    listed = list_notices(company, lambda _url, _form: sec_pages.directory(rows), TODAY)
+    assert [notice.span for notice in listed.notices] == [YEAR]
+
+
 def test_the_release_is_exhibit_99_1():
     base = "https://www.sec.gov/Archives/edgar/data/2/000000000126000007/0000000001-26-000007-index.htm"
     rows = [("ex7_6k.htm", "6-K"), ("ex7_ex99-1.htm", "EX-99.1"), ("ex7_ex99-2.htm", "EX-99.2")]
     assert exhibit(sec_pages.exhibits(*rows), base) == "https://www.sec.gov/Archives/edgar/data/1/x/ex7_ex99-1.htm"
     assert exhibit(sec_pages.exhibits(rows[0]), base) == ""  # 有的公司季报就写在主文件里
+    # 99.1 只有几句话（宣布派息），报告在后面的附件里：取最大的那个。
+    short = [("ex7_ex99-1.htm", "EX-99.1", 9_000), ("ex7_ex99-2.htm", "EX-99.2", 900_000),
+             ("ex7_ex99-3.htm", "EX-99.3", 50_000)]
+    assert exhibit(sec_pages.exhibits(rows[0], *short), base).endswith("/ex7_ex99-2.htm")
+    assert exhibit(sec_pages.exhibits(rows[0], short[0]), base).endswith("/ex7_ex99-1.htm")
     with pytest.raises(ListingError):
         exhibit(b"<html>busy</html>", base)
 

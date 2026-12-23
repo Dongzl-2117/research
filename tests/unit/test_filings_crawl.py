@@ -9,7 +9,7 @@ import pytest
 
 import sec_pages
 from researchlib.filings import convert, crawl
-from researchlib.filings.notices import Company, Notice
+from researchlib.filings.notices import OPEN, Company, Notice
 
 HK = Company("示例网络", "hk", "09001", "1234", date(2026, 1, 1))
 CN = Company("示例酒业", "cn", "600001", "gssh0600001", date(2026, 1, 1))
@@ -168,15 +168,54 @@ def test_a_6k_without_the_exhibit_is_read_itself():
     assert asked[1:] == ["ex7_6k.htm"] and item.notice == RELEASE and item.listed == RELEASE.url
 
 
-def test_a_guessed_quarter_gives_way_to_the_one_in_the_document():
-    """没写进配置的外国公司，哪一份 6-K 是哪一季的业绩只能猜：照文件里写的算，标题跟着改。什么都没写的照样不收。"""
-    guess = replace(RELEASE, end=date(2026, 6, 30), title="示例商城2026年第二季度业绩公告")
-    item = crawl.fetch_one(guess, _sec(sec_pages.release())[0], runner=_convert_here, guessed=True)
-    assert (item.notice.end, item.notice.title) == (RELEASE.end, RELEASE.title)
-    assert item.notice.external_id == "EXAM:2026-09-30:Q"
-    page = _untitled("Example Holdings Announces Results of Annual General Meeting")
-    with pytest.raises(crawl.DownloadError, match="不是业绩新闻稿"):
-        crawl.fetch_one(guess, _sec(page)[0], runner=_convert_here, guessed=True)
+def _newest(site: sec_pages.Abroad, **options):
+    return crawl.newest_release(replace(US, release=OPEN), site.get, today=date(2026, 12, 23), runner=_convert_here,
+                                **options)
+
+
+def test_the_newest_quarter_is_looked_for_from_the_latest_6k_back():
+    """目录上看不出哪份 6-K 是业绩：从最近的往前一份份打开，开头写着是哪一季业绩的就是。更早的用不着下。"""
+    site = sec_pages.Abroad()
+    site.file("2026-08-20", sec_pages.release(nth="second", ended="June 30"))
+    third = site.file("2026-11-19", sec_pages.release())
+    buyback = site.file("2026-12-10", _untitled("Example Holdings Announces Share Repurchase"))
+    missing = site.file("2026-12-15", None)
+    item = _newest(site)
+    assert (item.notice.title, item.notice.external_id) == ("示例商城2026年第三季度业绩公告", "EXAM:2026-09-30:Q")
+    assert item.notice.url.endswith(f"/ex{third}_ex99-1.htm") and item.listed.endswith(f"/ex{third}_6k.htm")
+    assert site.opened == [missing, buyback, third]  # 一份只下一次
+
+
+def test_nothing_newer_than_what_is_in_the_library():
+    site = sec_pages.Abroad()
+    site.file("2026-11-19", sec_pages.release())
+    assert _newest(site, after=date(2026, 9, 30)) is None
+    # 十二月里又发一份讲第二季度的（更正、中期报告的印刷版），离季末太久，不当成最近一季。
+    late = sec_pages.Abroad()
+    late.file("2026-12-10", sec_pages.release(nth="second", ended="June 30"))
+    assert _newest(late) is None
+
+
+def test_of_several_documents_about_a_quarter_the_results_are_taken():
+    """同一两天里发的还有管理层报告、只宣布派息的：先要题目写着公布业绩的，里面没有报表再看表最多的。"""
+    report = sec_pages.release(title="Example Holdings Inc. Management Report", more=20)
+    site = sec_pages.Abroad()
+    results = site.file("2026-11-18", sec_pages.release())
+    whole = site.file("2026-11-19", report)
+    assert _newest(site).notice.url.endswith(f"/ex{results}_ex99-1.htm")
+    dividend = sec_pages.release(title="Example Holdings Announces Results of Dividend Election")
+    site.pages[results] = dividend[:dividend.index(b"<table")] + b"</body></html>"
+    assert _newest(site).notice.url.endswith(f"/ex{whole}_ex99-1.htm")
+    # 没写「公布业绩」、表又少的（讲稿、演示稿）不要。
+    site.pages[whole] = sec_pages.release(title="Example Holdings Inc. Prepared Remarks")
+    assert _newest(site) is None
+
+
+def test_a_whole_printed_report_is_too_long(monkeypatch):
+    site = sec_pages.Abroad()
+    site.file("2026-11-19", sec_pages.release())
+    monkeypatch.setattr(crawl, "MOST_CHARS", 600)
+    assert _newest(site) is None
 
 
 def test_a_quarterly_report_must_be_a_web_page():
@@ -228,7 +267,8 @@ def test_new_filings_go_before_the_ones_to_convert_again():
     (convert.Result(BODY, 100, (1, 2, 3), 1.0), ""),
     (convert.Result(BODY, 100, tuple(range(30)), 1.0), "乱码"),
     (convert.Result("短", 100, (), 1.0), "扫描件"),
-    (convert.Result("字" * 3000, 100, (), 1.0), "表"),
+    (convert.Result("字" * 3000, 100, (), 1.0, (900, 0, 0, 0)), "表"),
+    (convert.Result("字" * 3000, 6, (), 1.0, (120, 0, 0, 0)), ""),  # 自愿发的季度公告只有几段话
     (convert.Result(BODY, 100, (), 1.0, (1000, 30, 9, 160)), ""),  # 柱状图上的数不收，不算漏
     (convert.Result(BODY, 100, (), 1.0, (60, 18, 2, 20)), ""),
     (convert.Result(BODY, 100, (), 1.0, (1000, 80, 0, 0)), "没转出来"),

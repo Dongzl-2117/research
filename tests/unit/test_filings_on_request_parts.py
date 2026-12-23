@@ -7,7 +7,7 @@ import pytest
 
 from researchlib import ask_wait
 from researchlib.filings.directory import Listed
-from researchlib.filings.notices import HALF, QUARTER, YEAR, Company, Notice, release_candidates, release_pattern
+from researchlib.filings.notices import HALF, QUARTER, YEAR, Company, Notice
 from researchlib.filings.on_request import Asked, _name, _whole, newest, parse
 from researchlib.mentions import CompanyMatcher
 
@@ -73,27 +73,6 @@ def test_only_the_whole_name_counts_as_a_company_in_the_table():
          "alias_rules": None}])
     assert _whole(matcher, "示例电商") == _whole(matcher, " 示商 ") == _whole(matcher, "示例电商集团") == 7
     assert _whole(matcher, "示例电商物流") is None and _whole(matcher, "别的示例电商") is None
-
-
-def test_which_press_releases_to_open_first():
-    """没有季报的外国公司：只看四个月内够大的 6-K，目录里写着季末日期的在前，剩下的先看大的。"""
-    def row(form, reported, on, name, size):
-        return {"accessionNumber": "0000000001-26-000001", "filingDate": on, "reportDate": reported,
-                "acceptanceDateTime": f"{on}T20:05:00.000Z", "form": form, "size": size, "primaryDocument": name}
-    rows = [
-        row("6-K", "2026-11-19", "2026-11-19", "big.htm", 900_000),
-        row("6-K", "2026-09-30", "2026-11-18", "q3.htm", 400_000),
-        row("6-K", "2026-11-02", "2026-11-02", "small.htm", 9_000),
-        row("6-K", "2026-06-30", "2026-07-20", "old.htm", 900_000),
-        row("20-F", "2025-12-31", "2026-11-01", "annual.htm", 900_000),
-        row("6-K", "2026-11-19", "2026-11-19", "a.pdf", 900_000),
-    ]
-    recent = {key: [one[key] for one in rows] for key in rows[0]}
-    page = json.dumps({"filings": {"recent": recent, "files": []}}).encode()
-    company = Company("示例", "us", "EXMP", "1", date(2026, 1, 1))
-    found = release_candidates(company, lambda _url, _form: page, date(2026, 12, 23))
-    assert [notice.url.rsplit("/", 1)[-1] for notice in found] == ["q3.htm", "big.htm"]
-    assert release_pattern("tm2628441d1_6k.htm") == r"^tm\d+d\d+_\d+k\.htm$"
 
 
 def test_the_waiting_line_names_the_companies():

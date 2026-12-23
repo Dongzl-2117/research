@@ -3,10 +3,13 @@
 - quarter()：10-Q。标题是一行加粗的字，一个数拆在三格里，报表上的数带着官方标签（iXBRL）。
 - release()：外国公司附在 6-K 里的业绩新闻稿。印刷公司排的，一个数占四格，没有标签，人民币和折成美元的并排；
   网页前面有几行登记信息，附件都这样。
-- directory()、exhibits()：公开目录和 6-K 列附件的那一页。
+- directory()、exhibits()：公开目录和 6-K 列附件的那一页。Abroad 把它们合成一个网站。
 """
 
 import json
+
+from researchlib.filings.crawl import DownloadError
+from researchlib.filings.directory import SEC_TICKERS
 
 BREAK = '<hr style="page-break-after:always"/>'
 FOLDER = "https://www.sec.gov/Archives/edgar/data/"
@@ -155,15 +158,18 @@ def _printed(tops: list[tuple[str, int]], heads: list[list[str]], rows: list[tup
     return "".join(out) + "</table>"
 
 
-def release(*, title: str = "Example Holdings Announces Third Quarter 2026 Unaudited Financial Results") -> bytes:
+def release(*, title: str = "", nth: str = "third", ended: str = "September 30", more: int = 0) -> bytes:
+    """more：表里另加几行。"""
     years, money = ["2025", "2026", "2026"], ["RMB", "RMB", "US$"]
+    named = f"{nth.title()} Quarter 2026"
+    title = title or f"Example Holdings Announces {named} Unaudited Financial Results"
     return "".join([
         "<DOCUMENT>\n<TYPE>EX-99.1\n<SEQUENCE>2\n<FILENAME>tm26001d1_ex99-1.htm\n<DESCRIPTION>EXHIBIT 99.1\n<TEXT>\n",
         f'<html><head><title>EX-99.1</title></head><body style="{_FONT}">', _para("Exhibit 99.1", bold=True),
         _para(title, bold=True),
         _para("DUBLIN, November 19, 2026 -- Example Holdings Inc. (NASDAQ: EXMP), a commerce group, today announced "
-              "its unaudited financial results for the third quarter ended September 30, 2026."),
-        _para("Third Quarter 2026 Highlights", bold=True),
+              f"its unaudited financial results for the {nth} quarter ended {ended}, 2026."),
+        _para(f"{named} Highlights", bold=True),
         _bullet("<b>Total revenues</b> in the quarter were RMB118,021.4 million (US$<sup>1</sup>16,621.0 million), an "
                 "increase of 9% from RMB108,276.5 million in the same quarter of 2025."),
         _para("“We continued to invest in our merchants,” said Mr. Wang Xiaoming, Chairman of the Board of Directors."),
@@ -174,14 +180,15 @@ def release(*, title: str = "Example Holdings Announces Third Quarter 2026 Unaud
         '<div style="break-before: page"><p>&nbsp;</p></div>', _para("EXAMPLE HOLDINGS INC.", bold=True),
         _para("CONDENSED CONSOLIDATED STATEMENTS OF INCOME", bold=True),
         _para("(Amounts in thousands of RMB and US$, except for per share data)", bold=True),
-        _printed([("For the three months ended September 30,", 3)], [years, money], [
+        _printed([(f"For the three months ended {ended},", 3)], [years, money], [
             ("Revenues", "108,276,543", "118,021,430", "16,621,002"),
             ("Costs of revenues", "(46,840,600)", "(51,000,300)", "(7,182,400)"),
             ("Sales and marketing expenses", "(30,322,000)", "(32,000,000)", "(4,506,600)"),
             ("Operating profit", "25,025,943", "28,121,130", "3,960,302"),
             ("Income tax expenses", "(4,220,000)", "(4,800,000)", "(676,000)"),
             ("Net income", "29,283,943", "32,421,130", "4,565,900"),
-            ("Earnings per ADS (4 ordinary shares equals 1 ADS):",), ("-Basic", "20.99", "23.10", "3.25")]),
+            ("Earnings per ADS (4 ordinary shares equals 1 ADS):",), ("-Basic", "20.99", "23.10", "3.25"),
+            *((f"Revenues of segment {n}", f"{n},201", f"{n},302", f"{n},043") for n in range(1, more + 1))]),
         "</body></html>\n</TEXT>\n</DOCUMENT>\n",
     ]).encode()
 
@@ -199,10 +206,43 @@ def filed(form: str, reported: str, on: str, name: str, *, size: int = 5_000_000
             "acceptanceDateTime": f"{on}T20:05:00.000Z", "form": form, "size": size, "primaryDocument": name}
 
 
-def exhibits(*rows: tuple[str, str]) -> bytes:
-    """6-K 列附件的那一页：(文件名, 是第几号附件)。"""
+def exhibits(*rows: tuple) -> bytes:
+    """6-K 列附件的那一页：(文件名, 是第几号附件)，后面可以再写多大。"""
     listed = "".join(
         f'<tr><td scope="row">{n}</td><td>{kind}</td><td><a href="/Archives/edgar/data/1/x/{name}">{name}</a></td>'
-        f"<td>{kind}</td><td>1000</td></tr>" for n, (name, kind) in enumerate(rows, 1))
+        f"<td>{kind}</td><td>{size[0] if size else 300_000}</td></tr>"
+        for n, (name, kind, *size) in enumerate(rows, 1))
     return ("<html><body><table><tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th><th>Size</th></tr>"
             f"{listed}</table></body></html>").encode()
+
+
+class Abroad:
+    """假的美国证监会，上面只有一家外国公司：公开目录和每份 6-K 的附件 99.1。记着打开过第几份。"""
+
+    def __init__(self):
+        self.rows: list[dict] = []
+        self.pages: dict[int, bytes | None] = {}
+        self.opened: list[int] = []
+
+    def file(self, on: str, page: bytes | None, *, form: str = "6-K", reported: str = "", size: int = 400_000) -> int:
+        """又发了一份，返回是第几份。page 是 None 的下不下来。"""
+        number = len(self.rows) + 1
+        name = f"ex{number}_{form.replace('-', '').lower()}.htm"
+        self.rows.insert(0, filed(form, reported or on, on, name, size=size, number=number))
+        self.pages[number] = page
+        return number
+
+    def get(self, url: str, form: dict | None = None, **_options) -> bytes:
+        if url == SEC_TICKERS:
+            return json.dumps({"0": {"cik_str": 2, "ticker": "EXAM", "title": "Example Holdings Inc."}}).encode()
+        name = url.rsplit("/", 1)[-1]
+        if name.startswith("CIK"):
+            return json.dumps({**json.loads(directory(self.rows)), "fiscalYearEnd": "1231"}).encode()
+        if name.endswith("-index.htm"):
+            number = int(name.split("-")[2])
+            return exhibits((f"ex{number}_6k.htm", "6-K", 30_000), (f"ex{number}_ex99-1.htm", "EX-99.1"))
+        number = int(name[2:name.index("_")])
+        self.opened.append(number)
+        if self.pages[number] is None:
+            raise DownloadError("HTTP 404")
+        return self.pages[number]

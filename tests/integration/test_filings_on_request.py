@@ -2,7 +2,7 @@
 
 import json
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -15,7 +15,7 @@ import sec_pages
 from researchlib import ask as ask_module
 from researchlib import ask_forms, companies, retrieval, views
 from researchlib.config import Settings
-from researchlib.filings import convert, crawl, directory, on_request
+from researchlib.filings import convert, crawl, directory, notices, on_request
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.llm import LLMError
@@ -27,9 +27,9 @@ from researchlib.web.queries import Scope
 
 SOURCE = "company-filings"
 HONG_KONG = ZoneInfo("Asia/Hong_Kong")
-TODAY = datetime.now(HONG_KONG).date()
-# 去年的全年业绩和今年的中报。公告标题写的是哪一年，跟着今天走，过了年也不用改。
-LAST, THIS = TODAY.year - 1, TODAY.year
+# 当成 2026 年 12 月 23 日在问：去年的全年业绩和今年的中报都有了。
+TODAY = date(2026, 12, 23)
+LAST, THIS = 2025, 2026
 SNOW = {"written": "示例雪城", "name": "示例雪城", "english": "Example Snow Group", "brand": "Exsnow", "market": "港股",
         "code": "2999", "ordinary": []}
 WHOLE, HALF = f"示例雪集团{LAST}年全年业绩公告", f"示例雪集团{THIS}年中期业绩公告"
@@ -100,7 +100,7 @@ class Sites:
 def site(conn, monkeypatch):
     fake = Sites()
     monkeypatch.setattr(on_request, "http_get", fake.get)
-    monkeypatch.setattr(on_request, "bring", replace_defaults(on_request.bring, runner=fake.runner))
+    monkeypatch.setattr(on_request, "bring", replace_defaults(on_request.bring, runner=fake.runner, today=TODAY))
     yield fake
     if fake.hold is not None:
         fake.hold.set()
@@ -167,7 +167,7 @@ def test_a_company_not_in_the_library_is_fetched_once(conn, settings, site, mode
     row = _company(conn, "示例雪集团")
     assert (row["ticker"], row["market"], row["name_en"]) == ("02999.HK", "HK", "Example Snow Group")
     assert row["aliases"] == ["示例雪城", "Exsnow"] and row["asked_at"] is not None and not row["seeded"]
-    assert row["listing"] == {"market": "hk", "code": "02999", "org": "7001", "year_end": 12}
+    assert row["listing"] == {"market": "hk", "code": "02999", "org": "7001", "year_end": 12, "release": ""}
     # 早就写到它的文章也挂上了，财报和文章一起按公司找得到；别的公司的提及不用整库重算。
     mentioned = {item["article_id"] for item in conn.execute(
         "SELECT article_id FROM article_mentions WHERE company_id = %s", (row["id"],)).fetchall()}
@@ -187,7 +187,7 @@ def test_the_daily_job_looks_after_it_from_then_on(conn, settings, site, model):
     assert [(one.name, one.market, one.code, one.org, one.since) for one in listed] == [
         ("示例雪集团", "hk", "02999", "7001", date(LAST, 1, 1))]
     site.filed.append(site.notice(f"{THIS}年第三季度業績公告", "季度業績", f"18/11/{THIS} 16:30", "q.pdf"))
-    report = crawl.crawl(conn, SOURCE, listed, get=site.get, runner=site.runner, today=date(THIS, 12, 23), pause=0,
+    report = crawl.crawl(conn, SOURCE, listed, get=site.get, runner=site.runner, today=TODAY, pause=0,
                          say=lambda _line: None)
     assert report.saved == [f"示例雪集团{THIS}年第三季度业绩公告"] and not report.failed
 
@@ -234,40 +234,88 @@ def test_a_company_in_the_table_needs_no_model(conn, settings, site, model):
     assert _bring(conn, settings, "", model, form=form) == {}
 
 
-def test_a_foreign_company_brings_the_latest_quarter_from_a_press_release(conn, settings, monkeypatch, model):
-    """在美国上市的外国公司没有季报：年报之后最近一季的业绩，附在某一份 6-K 里。"""
-    quarter = date(THIS, 9, 30) if TODAY.month > 11 else TODAY
-    rows = [
-        sec_pages.filed("6-K", str(TODAY), str(TODAY - timedelta(days=3)), "ex9_6k.htm", number=9),
-        sec_pages.filed("20-F", f"{LAST}-12-31", f"{THIS}-04-20", "exmp-20f.htm", number=2),
-    ]
-    asked = []
+# —— 在美国上市的外国公司 ——
 
-    def get(url, form=None, **_options):
-        name = url.rsplit("/", 1)[-1]
-        if url == directory.SEC_TICKERS:
-            return json.dumps({"0": {"cik_str": 77, "ticker": "EXMP", "title": "Example Holdings Inc."}}).encode()
-        if name.startswith("CIK"):
-            return json.dumps({**json.loads(sec_pages.directory(rows)), "fiscalYearEnd": "1231"}).encode()
-        asked.append(name)
-        if name.endswith("-index.htm"):
-            return sec_pages.exhibits(("ex9_6k.htm", "6-K"), ("ex9_ex99-1.htm", "EX-99.1"))
-        return sec_pages.release() if "ex99" in name else b"<html>annual</html>"
+THIRD = "示例控股2026年第三季度业绩公告"
 
-    def runner(payload, _market, **options):
-        if b"annual" in payload:
-            return convert.Result("## 财务报表\n\n收入 1,000", 0, (), 1.0, (40, 0, 0, 0))
-        return convert.convert_web(payload, **options)
 
+@pytest.fixture
+def abroad(conn, model):
+    """没有季报：年报之后最近一季的业绩，附在某一份 6-K 里，后面又发过别的。"""
+    fake = sec_pages.Abroad()
+    fake.file("2026-04-20", b"<html>annual</html>", form="20-F", reported="2025-12-31")
+    fake.file("2026-11-19", sec_pages.release())
+    fake.file("2026-12-10", b"<html><body>Example Holdings Announces Results of Annual General Meeting</body></html>")
     model.companies = said({"written": "示例控股", "name": "示例控股", "english": "Example Holdings Inc.",
-                            "brand": "Exmp", "market": "美股", "code": "EXMP", "ordinary": []})
-    report = _bring(conn, settings, "示例控股靠什么赚钱", model, get=get, runner=runner)
-    assert quarter and report["failed"] == [] and "ex9_ex99-1.htm" in asked
-    assert "示例控股2026年第三季度业绩公告" in report["saved"] and len(report["saved"]) == 2
-    row = _company(conn, "示例控股")
-    assert row["ticker"] == "EXMP.US" and row["listing"]["release"] == r"^ex\d+_\d+k\.htm$"
+                            "brand": "Exam", "market": "美股", "code": "EXAM", "ordinary": []})
+    yield fake
+    conn.rollback()
     conn.execute("DELETE FROM articles")
     conn.execute("DELETE FROM companies WHERE asked_at IS NOT NULL")
+    conn.commit()
+
+
+def _converted(payload, _market, **options):
+    if b"annual" in payload:
+        return convert.Result("## 财务报表\n\n收入 1,000", 0, (), 1.0, (40, 0, 0, 0))
+    return convert.convert_web(payload, **options)
+
+
+def _ask_abroad(conn, settings, abroad, model) -> dict:
+    return _bring(conn, settings, "示例控股靠什么赚钱", model, get=abroad.get, runner=_converted, today=TODAY)
+
+
+def test_a_foreign_company_brings_the_latest_quarter_from_a_press_release(conn, settings, abroad, model):
+    report = _ask_abroad(conn, settings, abroad, model)
+    assert report["failed"] == [] and sorted(report["saved"]) == ["示例控股2025年年度报告", THIRD] == _titles(conn)
+    row = _company(conn, "示例控股")
+    assert (row["ticker"], row["listing"]["release"]) == ("EXAM.US", notices.OPEN)
+    body = conn.execute("SELECT body_md FROM articles WHERE title = %s", (THIRD,)).fetchone()["body_md"]
+    assert "118,021,430" in body
+
+
+def test_the_daily_job_looks_for_the_next_quarter_too(conn, settings, abroad, model, monkeypatch):
+    _ask_abroad(conn, settings, abroad, model)
+    listed = crawl.listed_companies(conn, date(2025, 1, 1))
+
+    def nightly(today: date, **options) -> crawl.Report:
+        abroad.opened.clear()
+        return crawl.crawl(conn, SOURCE, listed, get=abroad.get, runner=_converted, today=today, pause=0,
+                           say=lambda _line: None, **options)
+
+    quiet = nightly(TODAY)
+    assert (quiet.saved, quiet.updated, quiet.failed) == ([], [], [])
+    assert abroad.opened == [3]  # 上一份业绩和它以前的打开看过了，不再看
+    abroad.file("2027-02-25", sec_pages.release(nth="fourth", ended="December 31"))
+    found = nightly(date(2027, 3, 1))
+    assert found.saved == ["示例控股2026年第四季度及全年业绩公告"] and found.failed == []
+    assert nightly(date(2027, 3, 2)).saved == [] and abroad.opened == []
+    # 转换程序改过以后，新闻稿照库里记的地址重转，不用再找一遍。
+    monkeypatch.setattr(convert, "VERSION", convert.VERSION + 1)
+    again = nightly(date(2027, 3, 3), redo=True)
+    assert sorted(abroad.opened) == [1, 2, 4] and again.failed == [] and again.saved == []
+    versions = conn.execute("SELECT DISTINCT raw_meta->>'converter' AS v FROM articles").fetchall()
+    assert [one["v"] for one in versions] == [str(convert.VERSION)]
+
+
+def test_a_quarter_that_cannot_be_stored_does_not_stop_the_night(conn, settings, abroad, model, monkeypatch):
+    _ask_abroad(conn, settings, abroad, model)
+    listed = crawl.listed_companies(conn, date(2025, 1, 1))
+    abroad.file("2027-02-25", sec_pages.release(nth="fourth", ended="December 31"))
+    abroad.file("2027-04-20", b"<html>annual</html>", form="20-F", reported="2026-12-31")
+    store = crawl.save
+
+    def broken(conn, source_id, item, matcher):
+        if "季度" in item.notice.title:
+            conn.execute("SELECT 1 / 0")
+        return store(conn, source_id, item, matcher)
+
+    monkeypatch.setattr(crawl, "save", broken)
+    report = crawl.crawl(conn, SOURCE, listed, get=abroad.get, runner=_converted, today=date(2027, 4, 21), pause=0,
+                         say=lambda _line: None)
+    assert report.saved == ["示例控股2026年年度报告"] and not report.needs_a_look
+    assert len(report.failed) == 1 and report.failed[0].startswith("示例控股 最近一季的业绩：")
+    conn.execute("DELETE FROM app_state WHERE key = %s", (crawl.FAILURES_KEY,))
     conn.commit()
 
 
