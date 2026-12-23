@@ -68,6 +68,7 @@ def _two_groups(lead: str):
         return arranging.page(
             ("差价刚够开店，利润在会员费里", [account]), ("对手学不来这个价钱", [rival]),
             lead=lead.replace("{账}", str(account["n"])).replace("{对手}", str(rival["n"])),
+            steps=("钱从哪里来：会员费", "什么会动摇它：没有"),
         )
 
     return arrange
@@ -101,6 +102,8 @@ def test_the_authors_words_are_what_the_reader_gets(conn, settings, model):
     assert lead == "会员费一年收 46 亿美元，几乎全是利润[1]。对手照这个价钱卖，卖一件亏一件[2]。"
     assert saved["stats"]["repair"] == {"found": 1, "changed": 1, "removed": []} and saved["stats"]["recheck"] == {}
     assert saved["checks"] == [] and saved["stats"]["form"] == "explain" and "work" not in saved["stats"]
+    # 哪一步没有讲到，看单子就知道是资料里没有，还是漏了。
+    assert saved["stats"]["steps"] == ["钱从哪里来：会员费", "什么会动摇它：没有"]
     assert {item["title"] for item in saved["citations"] if item["cited"]} == {"仓储店的账", "对手的账"}
     # 接口里是同样的内容排成 Markdown，页面照样摆。
     assert "## 对手学不来这个价钱\n\n> 照着开市客的价钱卖的对手" in saved["answer"]

@@ -593,6 +593,7 @@ def _picked_out(
             logger.warning("排原文那一步交回来的读不出来：%s", reply[:200])
             continue
         arranged = ask_arrange.settle(data, pages, once=once)
+        report["steps"] = ask_arrange.ticked(data)
         if arranged.groups or not data["groups"]:
             return arranged, model
         logger.warning("排原文那一步选的都对不上原文：%s", reply[:200])
@@ -1277,8 +1278,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "form": form["id"],
         }
         # 排好的原文（ask_arrange.as_json）；原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、
-        # 还剩哪几句（_polish）；哪几条整段给了排的那一步；从头看的那一遍改了什么；核对的程序出了什么错（compose）。
-        kept = ("arranged", "quotes", "repair", "picks", "recheck", "recheck_again", "unchecked", "chinese")
+        # 还剩哪几句（_polish）；哪几条整段给了排的那一步，排之前一步一条过的单子；从头看的那一遍改了什么；
+        # 核对的程序出了什么错（compose）。
+        kept = ("arranged", "quotes", "repair", "picks", "steps", "recheck", "recheck_again", "unchecked", "chinese")
         stats.update({key: report[key] for key in kept if key in report})
         if brought:
             stats["filings"] = brought

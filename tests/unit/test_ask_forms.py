@@ -109,6 +109,9 @@ def test_the_example_follows_the_rules_it_teaches():
     sentences = [data["lead"][start:end] for start, end in ask_quotes.sentences(data["lead"])]
     assert all(ask_quotes.cited(sentence) for sentence in sentences)
     assert ask_quotes.cited(arranged.lead) == [1, 2, 3, 4]
+    # 排之前一步一条过的单子：写着用哪一条的，页上都摆了。
+    steps = ask_arrange.ticked(data)
+    assert [number for step in steps for number in ask_quotes.cited(step)] == [cut.n for cut in arranged.cuts]
     # 没选的那几条，说明里都讲了为什么。
     assert set(pages) == {3, 5, 8, 11, 14, 17} and all(f"[{number}]" in told for number in pages)
 

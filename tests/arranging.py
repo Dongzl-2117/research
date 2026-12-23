@@ -42,11 +42,10 @@ def pick(text: str, mark: str | int, first: str = "", last: str = "", key: str =
     return {"n": number, "from": begin, "to": end, "key": key}
 
 
-def page(*groups: tuple[str, list[dict]], lead: str = "") -> str:
-    """排的那一步交回来的一页：几组（小标题，选的几处）和开头几句。"""
-    return json.dumps(
-        {"groups": [{"title": title, "picks": picks} for title, picks in groups], "lead": lead}, ensure_ascii=False,
-    )
+def page(*groups: tuple[str, list[dict]], lead: str = "", steps: tuple[str, ...] = ()) -> str:
+    """排的那一步交回来的一页：一步一条过的单子、几组（小标题，选的几处）和开头几句。"""
+    laid = [{"title": title, "picks": picks} for title, picks in groups]
+    return json.dumps({"steps": steps, "groups": laid, "lead": lead}, ensure_ascii=False)
 
 
 class Model:
