@@ -174,7 +174,7 @@ def test_daily_limit_keeps_the_passages_and_says_when(conn, settings, monkeypatc
         page = client.post("/ask", data={"q": QUESTION})
         assert page.status_code == 200
         assert "最近 24 小时全站已经问了 3 次，到了每天 3 次的上限，约 4 小时后能再问" in page.text
-        assert 'id="c-1"' in page.text
+        assert '<li class="said"' in page.text
         api = client.post("/api/v1/ask", json={"question": QUESTION, "wait": True})
         assert api.status_code == 429
         assert api.json()["id"] is None and api.json()["citations"] and "上限" in api.json()["error"]
@@ -268,23 +268,26 @@ def test_llms_txt_says_no_login_and_how_to_wait(conn, settings):
     assert f"最近 24 小时最多 {ask_module.DAILY_LIMIT} 次" in text
 
 
-def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, settings):
+def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, settings, monkeypatch):
     """设了站长邮箱（site_gate）：llms.txt 写怎么带请求头，问库页不再说来访的人看得到；邮箱本身不写出来。"""
     from dataclasses import replace
 
+    from researchlib.web import search_pages
+
+    monkeypatch.setattr(search_pages, "llm_configured", lambda _settings: True)
     _sample(conn, settings)
     owner = "owner@example.com"
     with TestClient(create_app(replace(settings, site_owner_email=owner)), headers={"X-Site-Owner": owner}) as client:
         text = client.get("/llms.txt").text
-        ask = client.get("/ask").text
+        ask = client.get("/search", params={"q": "毛利率"}).text
         first = client.get("/api/v1/articles", params={"limit": 1}).json()["items"][0]
         article = client.get(f"/articles/{first['id']}").text
         with TestClient(create_app(settings)) as visitor:
-            for path in ("/ask", f"/articles/{first['id']}"):
+            for path in ("/search?q=毛利率", f"/articles/{first['id']}"):
                 assert "来访的人都看得到" in visitor.get(path).text, path
     assert "不用登录" not in text and "X-Site-Owner" in text and "401" in text and owner not in text
     assert "除问答外都只读" in text
-    assert '<form class="dock' in article
+    assert '<form class="dock' in article and '<form class="offer' in ask
     for page in (ask, article):
         assert "公开问库" not in page and "其他访客" not in page and "来访的人" not in page and owner not in page
 

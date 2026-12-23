@@ -501,17 +501,21 @@ def test_a_filing_is_not_a_side_in_a_debate_nor_an_author_who_changed_his_mind(c
     assert "有这几位" in change.text and AUTHOR not in change.text.split("有这几位")[-1]
 
 
-def test_the_ask_pages_never_offer_filings_as_someone_with_a_view(conn, site, settings):
+def test_the_ask_pages_never_offer_filings_as_someone_with_a_view(conn, site, settings, monkeypatch):
+    from researchlib.web import ask_home
+
+    monkeypatch.setattr(ask_home, "llm_configured", lambda _settings: True)
     site.crawl(conn)
     with TestClient(create_app(settings)) as client:
-        home = client.get("/ask", params={"author": "公司财报"}).text
+        home = client.get("/search", params={"author": "公司财报"}).text
         author = client.get("/authors/公司财报").text
         filing = client.get(f"/articles/{_ids(conn)['2026-09-30:Q']}").text
     # 可以只看财报。「看法怎么变的」里没有它，从它那一页点过来也不填上。
-    assert '<option value="公司财报" selected>只看公司财报</option>' in home
+    assert '<option value="author:公司财报" selected>公司财报</option>' in home
     picker = home.split('name="slot_author"', 1)[1].split("</select>", 1)[0]
     assert "公司财报" not in picker and "<option selected>方伟</option>" in picker
-    assert re.search(r'href="/ask\?author=[%\w]+">问 AI：只看公司财报</a>', author) and "三个月的主要判断" not in author
+    # 财报那一页的框只搜财报，没有「最近三个月的主要判断」可问。
+    assert '<input type="hidden" name="author" value="公司财报">' in author and "问 AI" not in author
     # 一份财报上问的是数，不问它讲什么道理、看法怎么变的。
     rows = filing.split('<ul class="rows bare">', 1)[1].split("</ul>", 1)[0]
     assert re.findall(r'data-ask="([^"]+)"', rows) == list(article_ask.IN_A_FILING) and rows.count("<li>") == 3

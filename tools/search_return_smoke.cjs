@@ -1,8 +1,8 @@
-// 用真实 Chromium 和两条可换序的合成片段核对检索回跳；不访问线上或调用模型。
+// 用真实 Chromium 和两条可换序的合成片段核对从文章回搜索页；不访问线上或调用模型。
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {chromium} = require('playwright-core');
+const {chromium} = (() => { try { return require('playwright'); } catch { return require('playwright-core'); } })();
 
 async function exercise(browser, width) {
   const context = await browser.newContext({viewport: {width, height: 844}});
@@ -11,9 +11,9 @@ async function exercise(browser, width) {
   const initial = '/search?q=%E6%AF%9B%E5%88%A9&source=sample&sort=score&page=2';
   let ordinals = [2, 8];
   const script = name => '<script src="/static/' + name + '.js"></script>';
-  const fragment = ordinal => '<article class="fragment"><h3 class="item-title"><a href="' + article +
-    '?chunk=' + ordinal + '#p-' + ordinal + '">查看片段 ' + ordinal +
-    '</a></h3><details class="fragment-more" id="f-' + ordinal + '"><summary>展开</summary>片段全文</details></article>';
+  const fragment = ordinal => '<li class="said" id="f-' + ordinal + '"><div class="words"><p>先看的一句。<span class="rest">片段全文</span></p></div>' +
+    '<p class="from"><a href="' + article + '?chunk=' + ordinal + '#p-' + ordinal + '">查看片段 ' + ordinal +
+    '</a><button class="more" type="button" aria-expanded="false" data-closed="展开 4 字">展开 4 字</button></p></li>';
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -23,8 +23,8 @@ async function exercise(browser, width) {
     }
     let html;
     if (url.pathname === '/search') {
-      html = '<form class="search-bar"><input name="q" value="毛利"></form>' + ordinals.map(fragment).join('') +
-        '<a href="/articles/7?chunk=2" target="_blank" rel="noopener">在新标签阅读</a>' + script('search');
+      html = '<div class="find"><form class="find-head"><textarea name="q">毛利</textarea></form><ol>' + ordinals.map(fragment).join('') +
+        '</ol><a href="/articles/7?chunk=2" target="_blank" rel="noopener">在新标签阅读</a></div>' + script('search');
     } else if (url.pathname.startsWith(article)) {
       html = '<div class="reader-top"></div><div class="reader"><div class="prose">原文</div></div>' +
         '<a href="/articles/7/zh?chunk=8#p-8">中文</a> <a href="/articles/7?section=3">第三节</a> ' +
@@ -41,8 +41,8 @@ async function exercise(browser, width) {
     const [tab] = await Promise.all([context.waitForEvent('page'), page.getByText('在新标签阅读').click()]);
     assert.equal(await tab.locator('.back-search').getAttribute('href'), initial);
     await tab.close();
-    await page.locator('.search-bar input').fill('尚未提交');
-    await page.locator('#f-8 summary').click();
+    await page.locator('.find-head textarea').fill('尚未提交');
+    await page.locator('#f-8 .more').click();
     await page.getByText('查看片段 8').click();
     assert.equal(await back.getAttribute('href'), initial);
     assert.equal(await back.getAttribute('title'), '回到「毛利」的结果');
@@ -57,8 +57,8 @@ async function exercise(browser, width) {
     ordinals = [8, 2];
     await back.click();
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, initial);
-    await page.locator('#f-8[open]').waitFor();
-    assert.equal(await page.locator('#f-2').evaluate(node => node.open), false);
+    await page.locator('#f-8.open').waitFor();
+    assert.equal(await page.locator('#f-2').evaluate(node => node.classList.contains('open')), false);
 
     await page.getByText('查看片段 8').click();
     await page.getByText('作者', {exact: true}).click();

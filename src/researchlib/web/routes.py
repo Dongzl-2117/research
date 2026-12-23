@@ -1689,7 +1689,7 @@ def _day_back(info: dict, company) -> str:
 def day_page(request: Request, day: str):
     """从时间轴点进某一天：问过这一天的先给那条回答，再按作者列出这一天的文章。只含有发布时间的来源。
 
-    这一页不调模型。没问过的给一个按钮，到问库页用同一范围问；缺摘要的卡片在后台补，不挡住这一页。
+    这一页不调模型。没问过的给一个按钮，用同一范围问；缺摘要的卡片在后台补，不挡住这一页。
     """
     try:
         found = date.fromisoformat(day)

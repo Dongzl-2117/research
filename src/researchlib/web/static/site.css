@@ -2004,3 +2004,17 @@ tbody tr:hover td { background: var(--accent-softer); }
   .mark { height: auto; min-height: 40px; padding: 0 14px; }
   .dup-separate { margin-top: 8px; }
 }
+
+/* 搜索页、AI 回答几页和文章页：一栏正文加旁边一栏批注，要 1020 宽。窗口窄一点时先把侧栏收成图标，批注留在旁边。 */
+.shell:has(:is(.askp, .find)) .frame { max-width: none; }
+@media (min-width: 1160px) and (max-width: 1289px) {
+  .shell:has(:is(.askp, .find)) .sidebar { align-items: center; width: 76px; padding: 18px 12px 14px; }
+  .shell:has(:is(.askp, .find)) .sidebar .brand { width: 32px; height: 44px; margin-bottom: 14px; padding: 0; overflow: hidden; font-size: 0; }
+  .shell:has(:is(.askp, .find)) .sidebar .brand .logo { width: 32px; height: 32px; margin: 0; }
+  .shell:has(:is(.askp, .find)) .sidebar .nav-link { justify-content: center; width: 50px; height: 44px; padding: 0; }
+  .shell:has(:is(.askp, .find)) .sidebar .nav-link svg { width: 20px; height: 20px; }
+  .shell:has(:is(.askp, .find)) .sidebar .nav-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .shell:has(:is(.askp, .find)) .sidebar .theme { grid-template-columns: 1fr; grid-auto-rows: 28px; width: 34px; height: auto; margin: 8px 0 0; }
+  .shell:has(:is(.askp, .find)) .sidebar .theme-thumb { right: 3px; bottom: auto; width: auto; height: 28px; transform: translateY(calc(var(--theme-index, 1) * 100%)); }
+  .shell:has(:is(.askp, .find)) main { padding-inline: 20px; }
+}

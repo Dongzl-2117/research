@@ -121,7 +121,8 @@ def _page(**extra):
 
 ITEM = {
     "url": "/articles/7?chunk=3#c-3", "author": "方伟", "date": "2026-11-01", "iso": "2026-11-01",
-    "title": "腾讯的广告", "heading": "视频号", "words": Markup('<p>广告靠时长。<span class="rest">后面。</span></p>'), "hidden": 3, "more": 2,
+    "title": "腾讯的广告", "heading": "视频号", "hidden": 3, "more": 2,
+    "words": Markup('<p>广告靠时长。<span class="rest">后面。</span></p>'),
     "more_href": "/search?q=x&article=7",
 }
 

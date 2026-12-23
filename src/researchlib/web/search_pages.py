@@ -16,6 +16,7 @@ import re
 import secrets
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
@@ -164,6 +165,8 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
         switch = {"text": "按相关度排" if by_position else "按原文顺序排", "href": "/search?" + _query_string(**turned)}
+        if found.total < 2:
+            switch = None
     else:
         count = f"{found.total} 段原文，出自 {found.articles} 篇"
         switch = {"text": "按文章看", "href": "/search?" + _query_string(**base, view="article")}
@@ -178,7 +181,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "switch": switch,
         "form_extra": {"sort": "score"} if inside and not by_position else {},
         "semantic_note": embeddings.status_note(conn) if found.query.content_terms else "",
-        "firms": _firms(conn, found.query, query, scope) if number == 1 and not inside else [],
+        "places": _places(conn, sources, found.query, query, scope) if number == 1 and not inside else [],
         "counts": _counts(conn, found, scope, sources),
         "page": current,
         "pages": pages,
@@ -315,7 +318,7 @@ def _articles(conn, settings, sources, scope, base: dict, query: str, number: in
         "switch": {"text": "按段落看", "href": "/search?" + _query_string(**base)} if asked else None,
         "form_extra": {"view": "article"} if asked else {},
         "semantic_note": embeddings.status_note(conn) if asked and found.query.content_terms else "",
-        "firms": _firms(conn, found.query, query, scope) if number == 1 else [],
+        "places": _places(conn, sources, found.query, query, scope) if number == 1 else [],
         "counts": _counts(conn, found, scope, sources),
         "page": current,
         "pages": pages,
@@ -441,9 +444,13 @@ def _periods(today: date, info: dict) -> list[dict]:
     ]
 
 
-def _firms(conn, query, text: str, scope) -> list[dict]:
-    """问到的公司有公司页的，框下面给个去处。搜的正好是作者名，给作者页。"""
-    firms = [{"id": item["id"], "name_zh": item["name_zh"]} for item in (query.companies if query else [])]
-    if not firms and scope.company_id is None:
-        firms = queries.matching_companies(conn, text)
-    return [{"text": f"{item['name_zh']}公司页", "href": f"/companies/{item['id']}"} for item in firms[:2]]
+def _places(conn, sources, query, text: str, scope) -> list[dict]:
+    """框下面右边的去处：问到的公司有公司页，搜的正好是作者名，有作者页。"""
+    firms = query.companies if query and query.companies else queries.matching_companies(conn, text)
+    order, _grouped = _author_groups(sources)
+    authors = [name for name in order if name == text or (len(text) >= 2 and text in name)]
+    places = [
+        *({"text": f"{item['name_zh']}公司页", "href": f"/companies/{item['id']}"} for item in firms),
+        *({"text": f"{name}的文章", "href": f"/authors/{quote(name)}"} for name in authors),
+    ]
+    return [] if scope.company_id is not None else places[:2]

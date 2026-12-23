@@ -1,4 +1,7 @@
-"""问库的几页（/ask、/ask/{id}、/ask/past、/ask/{id}/passages）：真实数据库、合成资料、假模型。"""
+"""请 AI 读完的几页（POST /ask、/ask/{id}、/ask/past、/ask/{id}/passages）和还没搜时的搜索页。
+
+真实数据库、合成资料、假模型。
+"""
 
 import html
 import re
@@ -12,6 +15,7 @@ from psycopg.types.json import Jsonb
 from researchlib import ask as ask_module
 from researchlib import ask_forms, ask_quotes, ask_wait
 from researchlib.seed import load_sample
+from researchlib.web import ask_home, search_pages
 from researchlib.web.app import create_app
 
 ANSWER = (
@@ -42,7 +46,8 @@ def model(monkeypatch):
         calls.append(messages)
         return ANSWER, "synthetic-model"
 
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    for module in (ask_module, ask_home, search_pages):
+        monkeypatch.setattr(module, "llm_configured", lambda _settings: True)
     monkeypatch.setattr(ask_module, "chat", chat)
     return calls
 
@@ -57,10 +62,10 @@ def _count(conn):
     return conn.execute("SELECT count(*) AS n FROM llm_answers").fetchone()["n"]
 
 
-def test_home_offers_a_box_and_five_sentences_to_fill_in(conn, library):
+def test_home_offers_a_box_and_five_sentences_to_fill_in(conn, library, model):
     with TestClient(create_app(library)) as client:
-        page = client.get("/ask").text
-    assert '<textarea id="ask-q" name="q"' in page
+        page = client.get("/search").text
+    assert '<textarea id="q" name="q"' in page and "想弄懂什么？" in page
     for form in ask_forms.PAGE_FORMS:
         assert f'<li id="f-{form}">' in page
     assert 'name="slot_company" value="泡泡玛特" list="ask-companies"' in page
@@ -69,6 +74,21 @@ def test_home_offers_a_box_and_five_sentences_to_fill_in(conn, library):
     assert 'value="宁德时代"' in listed and 'value="腾讯"' in listed
     assert "<option selected>方伟</option>" in page and "<option>Ben Thompson</option>" in page
     assert "写好的都放在这里" in page and "看全部" not in page
+
+
+def test_without_a_model_the_box_still_searches(conn, library, monkeypatch):
+    monkeypatch.setattr(ask_home, "llm_configured", lambda _settings: False)
+    with TestClient(create_app(library)) as client:
+        page = client.get("/search").text
+    assert '<textarea id="q" name="q"' in page and "这会儿问不了 AI，照样能搜原文" in page and "f-explain" not in page
+
+
+def test_the_old_ask_address_leads_to_the_search_page(conn, library):
+    """12-23 以前单独的问库首页：收藏的、别处贴着的链接都带着原来的问题和范围过来。"""
+    with TestClient(create_app(library)) as client:
+        for query in ("", "?q=%E5%BA%93%E5%AD%98&author=%E6%96%B9%E4%BC%9F", "?form=explain&slot_company=%E8%85%BE"):
+            moved = client.get(f"/ask{query}", follow_redirects=False)
+            assert (moved.status_code, moved.headers["location"]) == (303, f"/search{query}")
 
 
 def test_minutes_left_are_guessed_from_whole_answers_only(conn, library):
@@ -94,15 +114,15 @@ def test_minutes_left_are_guessed_from_whole_answers_only(conn, library):
     assert ask_wait.typical(conn, fast=True, form=True) == ask_wait.TYPICAL["fast"]
 
 
-def test_a_link_can_bring_the_question_the_range_and_a_filled_sentence(conn, library):
+def test_a_link_can_bring_the_question_the_range_and_a_filled_sentence(conn, library, model):
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '宁德时代'").fetchone()["id"]
     with TestClient(create_app(library)) as client:
-        asked = client.get("/ask", params={"q": "库存怎么样", "author": "方伟", "from": "2024-01-01"}).text
-        about = client.get("/ask", params={"company": str(company)}).text
-        filled = client.get("/ask", params={"form": "compare", "slot_a": "Meta", "slot_b": "<谷歌>"}).text
-        missing = client.get("/ask", params={"article": "999999"}).text
-    assert ">库存怎么样</textarea>" in asked and '<option value="方伟" selected>只看方伟</option>' in asked
-    assert '<option value="2024-01-01.." selected>2024-01-01 以后</option>' in asked
+        asked = client.get("/search", params={"q": "库存怎么样", "author": "方伟", "from": "2024-01-01"}).text
+        about = client.get("/search", params={"company": str(company)}).text
+        filled = client.get("/search", params={"form": "compare", "slot_a": "Meta", "slot_b": "<谷歌>"}).text
+        missing = client.get("/search", params={"article": "999999"}).text
+    assert ">库存怎么样</textarea>" in asked and '<option value="author:方伟" selected>' in asked
+    assert '<option value="pick" selected>2024-01-01 以后</option>' in asked
     # 从公司页点过来：只在写到它的文章里找，几句问法里也先填上它。
     assert "只在写到宁德时代的文章里找" in about and f'name="company" value="{company}"' in about
     assert about.count('name="slot_company" value="宁德时代"') == 2 and 'name="slot_a" value="宁德时代"' in about
@@ -115,21 +135,22 @@ def test_a_link_can_bring_the_question_the_range_and_a_filled_sentence(conn, lib
 
 def test_typing_a_question_writes_once_and_opens_the_page(conn, library, model):
     with TestClient(create_app(library)) as client:
-        form = _fields(client.get("/ask").text, '<form class="box"')
-        sent = {"nonce": form["nonce"], "q": "宁德时代的毛利率怎么样"}
+        # 搜出来的原文上面有一个按钮，按下去才交给 AI。
+        sent = _fields(client.get("/search", params={"q": "宁德时代的毛利率怎么样"}).text, '<form class="offer"')
+        assert sent["q"] == "宁德时代的毛利率怎么样" and sent["nonce"] and not model
         first = client.post("/ask", data=sent, follow_redirects=False)
         # 连点两下：还是那一条。换了问题才另写。
         twice = client.post("/ask", data=sent, follow_redirects=False)
         page = client.get(first.headers["location"]).text
-        history = client.get("/ask").text
+        history = client.get("/search").text
     assert first.status_code == 303 and twice.headers["location"] == first.headers["location"]
     assert _count(conn) == 1 and len(model) == 1
     assert "<h1>宁德时代的毛利率怎么样</h1>" in page
     assert '<label class="q f" for="r1">宁德时代的毛利率在回升</label>' in page
     assert [title for title in ("产能", "价格", "需求") if f">{title}</a></li>" in page] == ["产能", "价格", "需求"]
     # 接着问：普通问题填进框里，正好是现成问法的填进那一句；都只是填好，不直接开写。
-    assert 'href="/ask?q=%E5%AE%81%E5%BE%B7' in page
-    assert re.search(r'href="/ask\?form=explain&amp;slot_company=[%\w]+#f-explain"', page)
+    assert 'href="/search?q=%E5%AE%81%E5%BE%B7' in page
+    assert re.search(r'href="/search\?form=explain&amp;slot_company=[%\w]+#f-explain"', page)
     assert "<b>宁德时代的毛利率怎么样</b>" in history and "<span>宁德时代的毛利率在回升。</span>" in history
     scope = conn.execute("SELECT scope FROM llm_answers").fetchone()["scope"]
     assert scope["form"] == {"id": "free", "slots": {"question": "宁德时代的毛利率怎么样"}}
@@ -221,7 +242,7 @@ def test_an_empty_question_goes_back_with_its_range(conn, library, model):
     with TestClient(create_app(library)) as client:
         back = client.post("/ask", data={"q": "  ", "author": "方伟", "when": "2024-01-01.."}, follow_redirects=False)
         assert back.status_code == 303
-        assert back.headers["location"] == "/ask?author=%E6%96%B9%E4%BC%9F&from=2024-01-01"
+        assert back.headers["location"] == "/search?author=%E6%96%B9%E4%BC%9F&from=2024-01-01"
         assert client.post("/ask", data={"q": "库存"}, headers={"Origin": "https://evil.example"}).status_code == 403
     assert _count(conn) == 0 and not model
 
@@ -249,7 +270,7 @@ def test_waiting_page_shows_the_steps_and_the_part_updates(conn, library, monkey
             assert started.wait(10)
             page = client.get(path).text
             part = client.get(f"{path}/part")
-            history = client.get("/ask").text
+            history = client.get("/search").text
         finally:
             release.set()
         for _ in range(100):
@@ -269,14 +290,14 @@ def test_waiting_page_shows_the_steps_and_the_part_updates(conn, library, monkey
 
 def _choices(page, name):
     """某个下拉框里的几项：（值，写的字）。"""
-    box = page.split(f'<select class="sel" name="{name}"', 1)[1].split("</select>", 1)[0]
+    box = page.split(f'<select name="{name}"', 1)[1].split("</select>", 1)[0]
     return re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', box)
 
 
 def test_reader_picks_the_model_and_how_much_to_read(conn, library, model):
-    """读多少、用哪个模型是框底下的两栏，第一项是默认。选了什么记在那一次提问上，写完的页脚写着。"""
+    """读多少、用哪个模型收在按钮下面，第一项是默认。选了什么记在那一次提问上，写完的页脚写着。"""
     with TestClient(create_app(replace(library, llm_provider="deepseek"))) as client:
-        page = client.get("/ask").text
+        page = client.get("/search", params={"q": "宁德时代的库存"}).text
         assert [value for value, _label in _choices(page, "depth")] == ["full", "fast"]
         models = _choices(page, "llm")
         assert models[0][0] == "" and all(":" in value for value, _label in models[1:])

@@ -6,7 +6,7 @@
 <div class="find"><div class="find-sheet">
 <h1{% if query %} class="sr"{% endif %}>{% if query %}搜索「{{ query }}」{% else %}想弄懂什么？{% endif %}</h1>
 {% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
-{{ head(query, who, when, dates, kept, form_extra or {}, firms or [], one_article) }}
+{{ head(query, who, when, dates, kept, form_extra or {}, places or [], one_article) }}
 {% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
 {% if not query %}{% include "_find_home.html" %}
 {% elif passages or results %}

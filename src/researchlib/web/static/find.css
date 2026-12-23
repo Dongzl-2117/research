@@ -2,7 +2,6 @@
    版心和问库几页一样：左边 656 放原文，右边 300 写是谁的、哪一篇；1160 以下收成一栏，作者在原文上面，文章名在下面。
    都写在 .find 下面，不影响别的页。颜色用 site.css 的。 */
 .find { color: var(--ink); font-size: 16px; line-height: 1.6; text-autospace: normal; }
-.shell:has(.find) .frame { max-width: none; }
 .find-sheet { width: 1020px; max-width: 100%; margin: 0 auto; padding-bottom: 72px; }
 .find-sheet > :is(p, h1, form, ol) { margin: 0; }
 .find svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
@@ -27,14 +26,13 @@
 /* 下拉框的箭头。背景图里用不了变量，颜色照 --accent 写死，深色另给一个。 */
 .find { --find-more: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23284f88' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.75 4.5 3.25 3.25L9.25 4.5'/%3E%3C/svg%3E"); }
 [data-theme="dark"] .find { --find-more: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2388b4ed' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.75 4.5 3.25 3.25L9.25 4.5'/%3E%3C/svg%3E"); }
-.find .firm { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); }
-.find .narrow :not(.firm) + .firm { margin-left: auto; }
-.find .firm:hover, .find .from a:hover, .find .count a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.find .place { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); }
+.find .narrow :not(.place) + .place { margin-left: auto; }
+.find .place:hover, .find .from a:hover, .find .count a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .find .dates { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 2px 2px 8px; color: var(--ink-3); font-size: 14px; }
-.find .dates[hidden] { display: none; }
 .find .dates input { min-height: 40px; margin-left: 4px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
 .find .dates button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: none; color: var(--accent-ink); font: inherit; }
-.find .only { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 656px; margin-top: 14px; color: var(--ink-3); font-size: 14.5px; }
+.find .only { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 656px; margin: 14px 0 4px; color: var(--ink-3); font-size: 14.5px; line-height: 1.5; }
 .find .only a { display: inline-flex; flex: none; align-items: center; min-height: 44px; color: var(--accent-ink); }
 .find-sheet > .only + .find-head { margin-top: 0; }
 .find-sheet > .alert { max-width: 656px; margin-top: 12px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
@@ -83,7 +81,7 @@
 @media (scripting: none) {
   .find .said:not(.open) .rest { display: revert; }
   .find :is(.more, .cut) { display: none; }
-  .find .dates[hidden] { display: flex; }
+  .find .dates[hidden] { display: flex !important; }
 }
 @media (min-width: 1160px) {
   .find .said { grid-template: "words who" auto "words from" auto "words others" 1fr / 656px 300px; gap: 0 64px; max-width: none; padding: 24px 0 26px; }
