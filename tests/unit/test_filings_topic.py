@@ -102,9 +102,23 @@ def test_words_run_together_stay_together_in_a_chinese_filing():
     ("门店数", "报告期内，净增5家线下门店，门店收入同比增长30%。", "截至2026年6月30日，本集团在全球共运营731间门店。"),
     ("经销商 数量", "经销商的回款同比增长8%，主要由于返利。", "国内：报告期末经销商数量 2,210；报告期内增加数量 33"),
     ("门店 数量", "门店面积平均为 3,200 平方米，同比增长2%。", "门店数量为 6,120 家。"),
+    ("充电站 数量", "充电站的收入同比增长20%。", "截至2026年9月30日，已投入使用1,206座自营超充站。"),
+    ("付费用户数", "付费用户的收入同比增长20%。", "月均付费用户数创下1,300万的新高。"),
+    ("示例 用户数", "用户时长增长2%。", "示例App的月活跃账户数：2026年9月30日 449；2025年9月30日 414；同比变动 8%"),
 ])
 def test_how_many_there_are_is_the_sentence_that_counts_them(words, rest, best):
     assert pick(words, ("业务回顾", rest), ("业务回顾", best)) == (1, best)
+
+
+@pytest.mark.parametrize(("words", "text"), [
+    ("员工 人数", "我们的“数字员工”已为全行业超过30万家商户提供支持，员工成本占收入3.2%。"),
+    ("员工 人数", "报告期内新增员工1,200人，员工福利开支12,345.67万元。"),
+    ("客户 数量", "前5名客户中存在新增客户的情形，客户销售额35,567.41万元。"),
+    ("会员数", "Deferred revenue consists of membership fees billed, and was $1,776 million at the end of the year."),
+])
+def test_nothing_that_counts_them_is_nothing_to_show(words, text):
+    """别的数挨着它写的不算：没有一句数着它的，不摆，搜索照常往下排。"""
+    assert pick(words, ("业务回顾", text)) is None
 
 
 @pytest.mark.parametrize(("words", "best"), [

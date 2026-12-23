@@ -22,6 +22,7 @@ _SAME = (
     ("海外", "境外", "国外", "国际市场", "国际业务", "国际电商", "国际分部", "亚太", "美洲", "欧洲"),
     ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"),
     ("净息差", "净利息收益率"), ("门店", "零售点", "销售点", "专卖店"),
+    ("用户", "活跃账户"), ("充电站", "超充站"),
 )
 # 美股的财报是英文，配了中文的只有常用的科目和指标，一段里头一次写到的那一处（glossary）。读者常问的，照英文也找。
 _ENGLISH = {
@@ -37,19 +38,23 @@ _ASKED = re.compile("|".join(sorted(_ENGLISH, key=len, reverse=True)))
 _LOOSE = frozenset(("市场", "业务", "板块"))
 # 问有多少的：「员工人数」「门店数量」「经销商数」。财报里常常只写「本集团有 119,398 名雇员」，没有「人数」两个字。
 _HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
-_EACH = "[家名个人间座台架辆户位项件款套]"
+_EACH = "[家名个人间座台架辆户位项件款套股笔]"
+_MANY = "(?:百万|[万亿])"
 _YEAR = r"(?!(?:19|20)\d\d\b(?!,\d))"
 # 数在前面：「731 间门店」「939, 914, and 890 warehouses」「16,000 full-time employees」。
 _COUNT_OF = re.compile(
-    rf"(?<![\d.,$¥€]){_YEAR}\d++(?:[,.]\d++)*+(?:\s?[万亿]?\s?{_EACH}[^\d\s，。；：,;:.%]{{0,8}}"
+    rf"(?<![\d.,$¥€前]){_YEAR}\d++(?:[,.]\d++)*+(?:\s?{_MANY}?\s?{_EACH}[^\d\s，。；：,;:.%]{{0,8}}"
     r"|(?: [mb]illion)?(?: (?!basis |percent|years|months|weeks|days|of |to |in )[a-z-]++){0,3} )$")
-# 数在后面：「门店数量为 60,533 家」「employee headcount worldwide was 134,785」。
+# 数在后面：「门店数量为 60,533 家」「付费用户数创下 3,400 万」「employee headcount worldwide was 134,785」。
+# 中文隔着别的话的不算（「“数字员工”已为全行业超过 30 万家商户提供支持」）。
 _COUNT_IS = re.compile(
-    rf"[^\d，。；：,;:.%$]{{0,30}}(?:\d[\d,.]*+\s?万?{_EACH}"
-    rf"|{_YEAR}(?:\d{{1,3}}(?:,\d{{3}})++|\d{{3,}}+|[\d.]++ [mb]illion)"
-    r"(?=[.,;)]|\s(?:people|persons|full|part|as|in|at|and|or|world|global)|\s*$))")
+    r"[总人家数量目已共合计约近逾超过达到为有是创下\s⁰¹²³⁴-⁹]{0,12}\d[\d,.]*+\s?"
+    rf"(?:{_MANY}?\s?{_EACH}|{_MANY}(?![元港美人]))"
+    r"|(?:〔[^〕]*+〕|[^\d，。；：,;:.%$〔一-鿿]){0,30}+"
+    rf"{_YEAR}(?:\d{{1,3}}(?:,\d{{3}})++|\d{{3,}}+|[\d.]++ [mb]illion)"
+    r"(?=[.,;)](?!\d)|\s(?:people|persons|full|part|as|in|at|and|or|world|global)|\s*$)")
 # 数的是这一期添了几个、减了几个，不是一共有多少。
-_ADDED = re.compile(r"[增减开关]|new\b|net\b|open|clos|add|transfer|convert")
+_ADDED = re.compile(r"增|减|新|开(?!支)|(?<!相)关|new\b|net\b|open|clos|add|transfer|convert")
 _HOLDS = re.compile(r"截至|拥有|超过|设有|\b(?:had|have|operate|employ|more than|over|as of|at the end)\b", re.I)
 _IN_ALL = re.compile(r"全球|共有?|合[共计]|总[数计]|worldwide|global|\btotal|\bcountries", re.I)
 _FIGURE = re.compile(
@@ -138,32 +143,39 @@ def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float]
         for line, starts, unit, end, more in _windows(readable.tidy(chunk["body"]), words):
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
-            many = _counted(line, unit.start, end, words) if counting else 0.0
-            score += many or _worth(line, starts, unit.start, end, words, titled) - 0.2 * counting
-            rank = round(score, 2), -more
+            if counting:
+                worth = _counted(line, unit.start, end, words)
+                if not worth:
+                    continue
+            else:
+                worth = _worth(line, starts, unit.start, end, words, titled)
+            rank = round(score + worth, 2), -more
             if best is None or rank > best[0]:
                 best = rank, at, line[unit.start:unit.end]
     return best and (best[1], best[2], best[0][0])
 
 
 def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]]) -> float:
-    """问有多少的：这几句里数着它，说的又是一共有多少的，分高。没数着的是 0。"""
+    """问有多少的：这几句里数着它的，说的又是一共有多少的，分高。没数着的是 0，不摆。"""
+    forms = [form for forms in words for form in forms]
     cells = row(line)
     if cells and cells.values:
         # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。
         label = re.sub(r"[（(〔].*", "", cells.label).casefold().strip()
-        its = any(label.endswith((form, form + "s")) for forms in words for form in forms)
-        return 0.8 if its or re.search("数[量目]|[人家总]数", line) else 0.0
+        return 0.8 * (label.endswith((*forms, *(form + "s" for form in forms)))
+                      or re.search("数[量目]|[人家户总]数", line) is not None)
     folded = "" if footnote(line) else line[start:end].casefold()
+    adding = any(_ADDED.search(form) for form in forms)  # 问的就是新开了多少家
     best = 0.0
-    for form in (form for forms in words for form in forms):
+    for form in forms:
         at = _find(folded, form)
         while at >= 0:
             of = _COUNT_OF.search(folded, max(0, at - 48), at)
-            if of and _ADDED.search(folded, max(0, of.start() - 12), at):
-                of = None
-            if of or _COUNT_IS.match(folded, at + len(form)):
-                near = folded[max(0, (of.start() if of else at) - 40):at + len(form) + 40]
+            first = of.start() if of else at
+            if (of or _COUNT_IS.match(folded, at + len(form))) and (
+                adding or not _ADDED.search(folded, max(0, first - (12 if of else 4)), at)
+            ):
+                near = folded[max(0, first - 40):at + len(form) + 40]
                 best = max(best, 0.7 + 0.1 * bool(_HOLDS.search(near)) + 0.1 * bool(_IN_ALL.search(near)))
             at = folded.find(form, at + 1)
     return best
