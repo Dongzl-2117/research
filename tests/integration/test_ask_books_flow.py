@@ -127,6 +127,7 @@ def test_comparing_two_companies_or_testing_a_claim_brings_one_year_of_each(libr
 
 
 LEAD = "泡泡玛特卖玩具，2025 年收了 371 亿元，毛利占六成"
+REVENUE = '<tr><th scope="row">收益</th><td>37,100,000</td><td>29,680,000</td></tr>'
 
 
 @pytest.fixture
@@ -162,9 +163,10 @@ def test_the_statement_is_picked_once_and_the_lead_is_checked_against_it(library
     # 表上是千元，开头写的是亿元：对得上，一处不报。
     assert made["checks"] == [] and made["stats"]["repair"] == {"found": 0, "changed": 0, "removed": []}
     assert made["answer"].startswith(f"{LEAD}[") and LEAD in page
-    # 只摘了几行，上面写着是哪一期、什么单位。
+    # 只摘了几行，上面写着是哪一期、什么单位，几行排成一张表。
     rows = page.split('<p class="unit">（截至12月31日止年度，人民币千元）</p>', 1)[1].split("</div>", 1)[0]
-    assert "收益：2025年 37,100,000；2024年 29,680,000" in rows and "毛利：2025年 22,260,000" in rows
+    assert '<th scope="col">2025年</th><th scope="col">2024年</th>' in rows
+    assert REVENUE in rows and '<th scope="row">毛利</th><td>22,260,000</td>' in rows
 
 
 def test_a_wrong_amount_is_dropped_and_the_passages_stay(library, settings, model):
@@ -176,7 +178,7 @@ def test_a_wrong_amount_is_dropped_and_the_passages_stay(library, settings, mode
         page = client.get(f"/ask/{made['id']}").text
     [removed] = made["stats"]["repair"]["removed"]
     assert "317" in removed["sentence"] and made["stats"]["arranged"]["lead"] == ""
-    assert "317" not in page and "收益：2025年 37,100,000" in page
+    assert "317" not in page and REVENUE in page
 
 
 def test_a_bug_in_the_checks_still_delivers_the_passages(library, settings, model, monkeypatch):
@@ -187,4 +189,4 @@ def test_a_bug_in_the_checks_still_delivers_the_passages(library, settings, mode
         page = client.get(f"/ask/{made['id']}")
     assert made["status"] == "done" and made["error"] == "" and made["answer"].startswith(f"{LEAD}[")
     assert made["stats"]["unchecked"] == "ZeroDivisionError: division by zero"
-    assert page.status_code == 200 and "收益：2025年 37,100,000" in page.text
+    assert page.status_code == 200 and REVENUE in page.text
