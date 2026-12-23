@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import has_sentence, regions, title_parts
+from researchlib.filings import has_sentence, payout, regions, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
 from researchlib.filings.topic import TOLD, Groups, about, metrics, named, telling, turned
 from researchlib.financial_evidence import numeric_signature
@@ -1372,8 +1372,11 @@ def _filings_ahead(
     if found and found.around and groups:
         return [], False
     wanted = articles if found is None or found.every else found.reading(articles, FILINGS_FIRST)
-    # 问里面哪一块、没说哪一期的，最近那一份没好好讲，再往前找。
-    earlier = [article for article in articles if article not in wanted] if groups and not found.dated else []
+    # 问里面哪一块的，最近那一份没好好讲，再往前找。说了哪一期的只看那一期的另一份：美国、香港都上市的，全年业绩发两份，
+    # 理想汽车后发的那一份没写经营现金流。
+    periods = {title_parts(article["title"]) for article in wanted}
+    earlier = [article for article in articles if article not in wanted
+               and (not found.dated or title_parts(article["title"]) in periods)] if groups else []
     ids = [article["id"] for article in [*wanted, *earlier][:FILINGS_FIRST]]
     chunks: dict[int, list[dict]] = {article_id: [] for article_id in ids}
     for row in conn.execute(
@@ -1391,6 +1394,9 @@ def _filings_ahead(
         return [_opening(rows) for rows in chunks.values() if rows], False
     why = asks_why(query.raw)
     told = [_telling(rows, groups, found, why) for rows in chunks.values()]
+    if (paid := payout.instead(groups)) and not any(one and "%" in one[0].near for one in told):
+        # 派息率自己写出来的少，没写的给派了多少，不替公司算。
+        groups, told = paid, [_telling(rows, paid, found, why) for rows in chunks.values()]
     ahead, before = ([one for one in part if one] for part in (told[:len(wanted)], told[len(wanted):]))
     if before and all(one.score < TOLD for one, _full in ahead):
         ahead = sorted([*ahead, *before], key=lambda one: one[0].score < TOLD)[:1]

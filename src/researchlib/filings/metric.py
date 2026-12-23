@@ -11,6 +11,8 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
+from researchlib.filings import payout
+
 # 各家怎么写，照 382 份真财报数出来的。问的话里写着的当成一个词找，不拆成「经营」和「利润」：拆开找，「经营活动现金流……
 # 除所得税前利润」也算写到了。
 _NAMES = tuple(tuple(names.split("/")) for names in (
@@ -55,6 +57,7 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "/经调整股东应占溢利/非公认会计准则净利润/非公认会计准则下归属于公司股东的净利润/非美国公认会计准则净利润"
     "/非国际财务报告准则本公司权益持有人应占盈利/非美国公认会计准则下归属于普通股股东的净利润"
     "/non-gaap net income/adjusted net income",
+    "股息收入/股利收入/分红收入/dividend income",  # 别人派给它的，和它派给股东的（payout）是两件事
 ))
 # 一个时点上还有多少的：应收、应付、现金、资产。现金流量表里同名的一行，记的是它这一期变了多少。
 _BALANCES = tuple(tuple(names.split("/")) for names in (
@@ -76,6 +79,8 @@ _BALANCES = tuple(tuple(names.split("/")) for names in (
     "净资产/资产净值/股东权益/所有者权益/权益总额/权益总值/total equity/total shareholders/total stockholders",
     "少数股东权益/非控制性权益/非控股权益/非控股股东权益/noncontrolling interest/non-controlling interest"
     "/minority interest",
+    "应收股利/应收股息/dividends receivable",
+    "应付股利/应付股息/dividends payable/dividend payable",
 ))
 # 周转要几天、负债占几成：也是整个公司一个数，各家叫法差得远。
 _RATIOS = tuple(tuple(names.split("/")) for names in (
@@ -89,10 +94,10 @@ _RATIOS = tuple(tuple(names.split("/")) for names in (
     "投入资本回报率/资本回报率/return on invested capital/return on investment",
     "有效税率/实际税率/有效所得税率/实际所得税率/有效所得税税率/实际所得税税率/effective tax rate"
     "/effective income tax rate",
-    "派息率/派息比率/派付比率/分红率/分红比例/股息支付率/股利支付率/现金分红金额占合并报表中归属于上市公司"
+    "派息率/派息比率/派付比率/分红率/分红比例/现金分红比例/现金分红率/股息支付率/股利支付率/现金分红金额占合并报表中归属于上市公司"
     "/payout ratio",
 ))
-_EVERY = (*_NAMES, *_BALANCES, *_RATIOS)
+_EVERY = (*_NAMES, *_BALANCES, *_RATIOS, payout.NAMES)
 # 费用占收入的几成。财报里很少写「研发费用率」，写的是「研发开支占收入的百分比」，或者在金额旁边多一列、下面多一行。
 _SPENT = {
     name: names for names in _EVERY if names[0] in ("研发费用", "销售费用", "管理费用", "履约费用")
@@ -117,9 +122,9 @@ def _any(names: Iterable[str]) -> str:
 
 
 _ASKED = re.compile(
-    f"(?P<spent>{_any(_SPENT)}){_SHARE}"
+    f"(?<!应[收付])(?:(?P<spent>{_any(_SPENT)}){_SHARE}"
     f"|(?:{_any(name for names in _EVERY for name in names if not name.isascii())})(?!率)"
-    f"|(?P<short>{_any(set(_SHORT) - {'现金'})}|现金(?![流分股红奶牛回及等净结折管]))(?!率)", re.I)
+    f"|(?P<short>{_any(set(_SHORT) - {'现金'})}|现金(?![流分股红奶牛回及等净结折管]))(?!率))", re.I)
 
 # 「高毛利率收入贡献增加」「毛利率较高的产品」「销售费用中的雇员福利开支」：拿它形容别的，没在说它是多少。
 _ADJECTIVE_BEFORE = re.compile(r"(?:[高低占]|资本化的?)$")
@@ -144,6 +149,10 @@ _SUMS = re.compile(
 # billion may not be freely transferable」只是其中一截。
 _MOVED = re.compile(r"净[增减变]|[增减][加少]额|回报|利息|减值|准备|拨备|账龄")
 _MOVED_IN = re.compile(r"\b(?:(?:in|de)crease|change)s? in (?:our |total )?$", re.I)
+# 「Cash, cash equivalents and short-term investments decreased $841 million」；后面写着从多少到多少的不算。
+_MOVED_BY = re.compile(
+    r"[^.;$€¥\d]{0,60}?\b(?:in|de)creased(?: by)? [$€¥]\s?[\d.,]++(?: [mb]illion)?+"
+    r"(?!,? (?:or [\d.]+%,? )?(?:to|from)\b)", re.I)
 _SOME_OF = re.compile(r"(?:〔[^〕]*+〕)?\sof\s[^;]*?\b(?:may|can|could|is|are|was|were) (?:not|held|subject)\b", re.I)
 # 数写在前面的：「we had $53.5 billion in cash, cash equivalents, and marketable debt securities」。付出去的不是。
 _AHEAD = re.compile(
@@ -276,6 +285,11 @@ class Metric:
         return any(self.forms[0] in names for names in _BALANCES)
 
     @property
+    def paid(self) -> bool:
+        """问的是分给股东多少：「分红」「每股派息」。"""
+        return self.forms[0] in payout.NAMES
+
+    @property
     def per_sales(self) -> bool:
         """问的是占收入的几成：「研发费用率」。"""
         return self.forms[0].endswith("费用率")
@@ -397,7 +411,7 @@ class Metric:
     def _moved(line: str, at: int, to: int, value: int) -> bool:
         """line[at:to] 后面 value 那里的数是动了多少，或者只是其中一截，不是还有多少。"""
         return (_MOVED.search(re.sub("（[^）]*）", "", line[to:value])) or _MOVED_IN.search(line, max(0, at - 40), at)
-                or _SOME_OF.match(line, to)) is not None
+                or _MOVED_BY.match(line, to) or _SOME_OF.match(line, to)) is not None
 
     def _whose(self, line: str, start: int, end: int) -> str:
         """说的是整个公司的（all），还是其中一块的（part），看报了数的头一处。看不出来的是空的。"""

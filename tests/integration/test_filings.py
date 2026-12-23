@@ -592,6 +592,13 @@ def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site,
     assert any(item.article_id == ids[year] and "末期股息每股 2.4 元" in item.body for item in read)
     listed = retrieval.search_fragments(conn, "泡泡玛特三季报 分红", scope, sources, limit=20).fragments
     assert not any(item.asked for item in listed)
+    # 美国、香港都上市的，全年业绩发两份：后发的那一份没写的，看同一年的另一份。
+    site.rows.append(site.row("二零二五年第四季度及全年業績公告", "季度業績", "26/03/2026 12:00", "q4.pdf"))
+    site.crawl(conn)
+    assert len([period for period in _ids(conn) if period.startswith("2025-12-31")]) == 2
+    assert first("泡泡玛特年报 分红") == (year, ["董事会建议派发末期股息每股 2.4 元，比上一年增加 18%。"])
+    # 派息率自己没写的，给派了多少。
+    assert first("泡泡玛特年报 派息率") == (year, ["董事会建议派发末期股息每股 2.4 元，比上一年增加 18%。"])
     # 问出了财报以后的事，不是要看这份文件。
     listed = retrieval.search_fragments(conn, "泡泡玛特财报后海外业务怎么样", scope, sources, limit=20).fragments
     assert not any(item.asked for item in listed)
