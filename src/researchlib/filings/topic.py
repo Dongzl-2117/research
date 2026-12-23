@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.filings import NAME_ROW, metric, row
@@ -86,8 +87,8 @@ _FOOTNOTE = re.compile(
 _CHANGED = re.compile(r"同比|较(?:上年|去年|20\d\d)|增[长加]|上升|提[升高]|下降|减少|降低")
 # 格子里写的是文字的表：「悦省电空调：项目目的 开发高效挂机；项目进展 产品已上市」。
 _CELLS = re.compile(r"[^：；。]{1,60}：[^：；。\s]{1,20} [^；]+；[^：；。\s]{1,20} ")
-# 附注、风险、释义里也写着这些词，讲的不是这一期怎么样；讲整个行业的、往后看的也不是。
-_BACK = re.compile(r"附注|注释|风险|释义|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
+# 附注、风险、释义、商誉减值的假设里也写着这些词，讲的不是这一期怎么样；讲整个行业的、往后看的也不是。
+_BACK = re.compile(r"附注|注释|风险|释义|商誉|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
 _AROUND = re.compile(
     r"所处的?行业|市场(?:回顾|环境)|宏观|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
     r"|outlook|guidance", re.I)
@@ -168,11 +169,18 @@ def footnote(line: str) -> bool:
     )
 
 
-def telling(
-    chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, why: bool = False,
-) -> tuple[int, str, float] | None:
-    """各段按先后。返回（第几段, 从哪一句看起, 有多像在讲它），一样像的取一句就说清楚的、前面的；几个词没有一段写全的，
-    是 None。longer：要的是一整年、半年的，只说了一个季度的往后排。why：问的是为什么，讲了原因的先摆。"""
+class Told(NamedTuple):
+    at: int  # 第几段
+    near: str  # 从哪一句看起
+    score: float  # 有多像在讲它
+    explained: bool  # 问的是为什么，这一句说了原因
+
+
+def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, why: bool = False) -> Told | None:
+    """各段按先后。一样像在讲它的，取一句就说清楚的、前面的；几个词没有一段写全的，是 None。
+
+    longer：要的是一整年、半年的，只说了一个季度的往后排。why：问的是为什么，讲了原因的先摆。
+    """
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
     things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
@@ -188,7 +196,8 @@ def telling(
         titled = _said(heading, words)
         if len(titled | _said(chunk["body"], words)) < len(words):
             continue
-        back = 0.2 * (_BACK.search(heading) is not None) + 0.3 * (_AROUND.search(heading) is not None)
+        aside = _BACK.search(heading)  # 问的就是风险、商誉的，那一节正是要看的
+        back = 0.2 * bool(aside and not _said(aside[0], words)) + 0.3 * (_AROUND.search(heading) is not None)
         lines = readable.tidy(chunk["body"])
         for line, starts, unit, end, more in _windows(lines, words):
             told = titled | _said(line[unit.start:end], words)
@@ -208,9 +217,12 @@ def telling(
             if (why and worth > 0 and (reason is None or this[0] > reason[0])
                     and _explains(line, starts, unit.start, end, words)):
                 reason = this
-    if reason and reason[0][0] >= best[0][0] - 0.4:  # 光有数，答不上为什么
-        best = reason
-    return best and (best[1], best[2], best[0][0])
+    if best is None:
+        return None
+    score = best[0][0]
+    if reason and reason[0][0] >= score - 0.4:  # 光有数，答不上为什么
+        return Told(*reason[1:], score, True)
+    return Told(*best[1:], score, False)
 
 
 def _explains(line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]]) -> bool:

@@ -312,6 +312,8 @@ ROW = ("主要财务数据", "营业收入（元）：本报告期 8,173,950,411
 def test_why_is_answered_by_the_reason_and_not_by_a_figure():
     assert pick("收入", ROW, NOTE, why=True) == (1, NOTE[1])
     assert pick("收入", ROW, NOTE)[0] == 0
+    told = telling([{"heading": heading, "body": body} for heading, body in (ROW, NOTE)], [(1.0, ["收入"])], why=True)
+    assert told.explained and told.score >= TOLD  # 这一份讲清楚了，不用往前几份找
     # 没写原因的，照样给那一行数。「抵销」是科目，运费为什么降里提到一句海外收入也不是在讲它。
     parts = ("分部信息", "营业收入：商品销售 4,367；物业 664；分部间抵销 -275；合计 5,307")
     assert pick("收入", ROW, parts, why=True)[0] == 0
@@ -358,6 +360,13 @@ def test_the_reporting_period_of_an_annual_report_is_the_year():
     year = ("关于净息差", "报告期内，净息差为1.87%，同比下降11个基点；第四季度，净息差为1.86%。")
     quarter = ("净利息收入", "第四季度净息差为1.86%，同比下降9个基点。")
     assert pick("净息差", quarter, year, longer=True)[0] == 1
+
+
+def test_notes_go_last_unless_they_are_what_is_asked():
+    tested = ("商誉", "预测期的利润率为 4%，按历史经验确定。")
+    assert pick("利润率", tested, ("业务回顾", "利润率为 3%，保持平稳。"))[0] == 1
+    risk, passing = ("可能面对的风险", "汇率风险：海外收入以美元结算。"), ("业务回顾", "汇率风险可控，海外收入增长。")
+    assert pick("汇率 风险", risk, passing)[0] == 0
 
 
 def test_what_the_market_did_is_not_what_the_company_did():

@@ -1326,11 +1326,15 @@ def _filings_ahead(
         chunks[row["article_id"]].append(row)
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
-    told = [_telling(rows, groups, found.longer, asks_why(query.raw)) for rows in chunks.values()]
-    ahead = [one for one in told[:len(wanted)] if one]
-    if earlier and all(one.score < TOLD for one in ahead):
-        ahead = sorted((one for one in told if one), key=lambda one: one.score < TOLD)[:1]
-    return ahead, True
+    why = asks_why(query.raw)
+    told = [_telling(rows, groups, found.longer, why) for rows in chunks.values()]
+    ahead, before = ([one for one in part if one] for part in (told[:len(wanted)], told[len(wanted):]))
+    if before and all(one.score < TOLD for one, _explained in ahead):
+        ahead = sorted([*ahead, *before], key=lambda one: one[0].score < TOLD)[:1]
+    if why and not any(explained for _one, explained in ahead):
+        # A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。
+        ahead += [one for one in before if one[1] and one[0].score >= TOLD][:1]
+    return [one for one, _explained in ahead], True
 
 
 def _part(query: Query, part: str) -> Groups:
@@ -1364,10 +1368,10 @@ def _opening(rows: list[dict]) -> Fragment:
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
-def _telling(rows: list[dict], groups: Groups, longer: bool, why: bool) -> Fragment | None:
-    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起。没讲的是 None。"""
+def _telling(rows: list[dict], groups: Groups, longer: bool, why: bool) -> tuple[Fragment, bool] | None:
+    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起；还有：说没说为什么。没讲的是 None。"""
     told = telling(rows, groups, longer=longer, why=why)
-    return _ahead([rows[told[0]]], near=told[1], score=told[2], groups=groups) if told else None
+    return told and (_ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), told.explained)
 
 
 def _ahead(rows: list[dict], *, score: float = 0.0, **shown) -> Fragment:
