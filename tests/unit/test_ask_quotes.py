@@ -397,6 +397,28 @@ def test_a_period_later_than_its_source_is_a_wrong_conversion():
         assert late(sentence) == [], sentence
 
 
+def test_a_month_has_to_be_when_the_source_was_written_or_named_in_it():
+    sources = [
+        {"n": 1, "text": "我还没有搞懂谁在买，先不动。", "author": "方伟", "date": "2025-06-10"},
+        {"n": 2, "text": "20 倍买进，一年能赚 8%。去年 9 月贵得多。", "author": "方伟", "date": "2026-04-06"},
+        {"n": 3, "text": "Fiscal year ended September 30, 2026", "author": "SEC", "date": "2026-11-02"},
+    ]
+
+    def off(sentence):
+        _text, issues = quotes.review(sentence, sources, ["方伟"])
+        return [problem for issue in issues for problem in issue["wrong"]]
+
+    assert off("方伟在 2024 年 6 月还没搞懂谁在买[1]。") == ["2024 年 6 月和标的出处（2025-06-10 写的）对不上"]
+    assert off("2025 年 12 月按 20 倍买，一年能赚 8%[2]。") == ["2025 年 12 月和标的出处（2026-04-06 写的）对不上"]
+    # 前一句的出处标在后一句上，照那条查。
+    assert off("他 2025 年 1 月就买了。一年能赚 8%[2]。") == ["2025 年 1 月和标的出处（2026-04-06 写的）对不上"]
+    # 出处就是那时候写的（差一个月以内）、里面提到那个月的、两处各对一条的，都对。
+    for sentence in ("方伟在2025年6月还没搞懂谁在买[1]。", "2026 年 3 月按 20 倍买，一年能赚 8%[2]。",
+                     "2025 年 9 月贵得多[2]。", "他 2025 年 6 月还没搞懂[1]，2026 年 4 月按 20 倍买进[2]。",
+                     "到 2026 年 9 月为止的一年里，它收了更多的钱[3]。", "2024 年 6 月他还没有开始写。"):
+        assert off(sentence) == [], sentence
+
+
 def test_suggested_questions_verdicts_and_the_rewritten_claim_are_not_checked():
     text = "站不住：它不是超市而是印钞机｜费用没算\n\n## 改过的说法\n它一年赚 99 亿。\n\n## 接着问\n- 它贵在哪里？"
     assert _review(text) == (text, [])
