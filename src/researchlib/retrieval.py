@@ -60,6 +60,10 @@ EN_STOPWORDS = frozenset(
 )
 # zhparser 词性：保留名词、动词、形容词、成语、简称、习用语、未知词、外文和数字、状态词、区别词、词根、处所词。
 KEEP_TYPES = frozenset("nvaijlxezbgs")
+# 连词、介词（和、与、在、对）：只把前后连起来，不修饰后面那个字。「和顶」「对酒」不成词。
+LINKING_TYPES = frozenset("cp")
+# 副词（不、更、最、还）：修饰紧跟着的那个字。
+ADVERB_TYPE = "d"
 RECENT_WORDS = ("最近", "近期", "最新", "目前", "现在", "这周", "本周", "今年", "如今", "这段时间")
 TIMELINE_WORDS = (
     "梳理", "变化", "演变", "历史", "时间线", "按时间", "历年", "这些年", "一直", "前后", "脉络", "怎么变",
@@ -546,24 +550,67 @@ def _fill_stats(conn, terms: list[Term]) -> list[Term]:
 
 
 def _segment(conn, text: str) -> list[tuple[str, str]]:
+    """读问题用的切词：每个字、每个词各一项，带它自己的词性，按原文顺序、互不重叠（迁移 043 的 query_tokens）。
+
+    索引那边开着 seg_with_duality：相邻的单字两两拼成二元组，词性记的是后一个字的。读问题不能照着它筛，
+    「底和顶」会成「底和」（连词）「和顶」（动词），前一个当虚词丢掉、只剩「和顶」。这里拿到的是没拼过的单字。
+    """
     if not text.strip():
         return []
-    rows = conn.execute(
-        """
-        SELECT p.token, t.alias
-        FROM ts_parse('zhparser', %s) p
-        JOIN ts_token_type('zhparser') t ON t.tokid = p.tokid
-        """,
-        (text,),
-    ).fetchall()
+    rows = conn.execute("SELECT token, alias FROM query_tokens(%s)", (text,)).fetchall()
     return [(row["token"], row["alias"]) for row in rows]
+
+
+def _run_token(run: list[tuple[str, str]]) -> str:
+    """挨着写的几个单字（字, 词性）里，取出要搜的那一截。
+
+    没进词典的词切出来就是一串单字（抖音、台积电、人名），所以连着的单字要当一个词搜；索引里它们是首尾相接的
+    二元组，整截按短语查正好对得上。从第一个实字到最后一个实字原样连着，中间夹着的虚字留着：
+    「牛市的底和顶在哪里」搜「底和顶」三个字连着写的地方。两头的虚字掐掉，只有紧贴在前面的副词留下
+    （「不懂不做」的「不」、「更强」的「更」是意思的一部分）。
+    只有一个实字时带上前面那个字（「的底」），前面是连词、介词不带（「和顶」不成词），前面没有单字就不要：
+    单个字在索引里多半并在二元组里，单独搜不全。
+    """
+    content = [index for index, (_char, kind) in enumerate(run) if kind in KEEP_TYPES]
+    if not content:
+        return ""
+    first, last = content[0], content[-1]
+    lead = run[first - 1][1] if first > 0 else ""
+    if last > first:
+        start = first - 1 if lead == ADVERB_TYPE else first
+        return "".join(char for char, _kind in run[start:last + 1])
+    if lead and lead not in LINKING_TYPES:
+        return run[first - 1][0] + run[first][0]
+    return ""
 
 
 def _content_tokens(conn, text: str) -> list[str]:
     tokens: list[str] = []
+    run: list[tuple[str, str]] = []  # 正在攒的一串挨着的单字
+    end = 0  # 上一个词在 text 里结束的位置
+
+    def close_run() -> None:
+        token = _run_token(run)
+        run.clear()
+        if token and token not in STOPWORDS and token not in tokens:
+            tokens.append(token)
+
     for token, kind in _segment(conn, text):
         token = token.strip()
-        if not token or kind not in KEEP_TYPES:
+        if not token:
+            continue
+        start = text.find(token, end)
+        adjacent = start == end
+        if start >= 0:
+            end = start + len(token)
+        single = len(token) == 1 and _is_cjk(token)
+        # 中间隔着标点、空白或别的词，就不是连着写的。
+        if run and not (single and adjacent):
+            close_run()
+        if single:
+            run.append((token, kind))
+            continue
+        if kind not in KEEP_TYPES:
             continue
         if _is_cjk(token):
             if len(token) < 2 or token in STOPWORDS:
@@ -576,7 +623,8 @@ def _content_tokens(conn, text: str) -> list[str]:
                 continue
         if token not in tokens:
             tokens.append(token)
-    # multi_short / duality 会在「护城河」之后再给「护城」，只留长的。
+    close_run()
+    # 同一句里长词包着的短词（「护城河」和另一处的「护城」）只留长的。
     return [t for t in tokens if not any(t != other and t in other for other in tokens)]
 
 

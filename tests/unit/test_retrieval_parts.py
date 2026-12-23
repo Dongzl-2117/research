@@ -633,6 +633,58 @@ def test_phrase_drops_the_sub_words_zhparser_adds():
     assert reduce_phrase("") == ""
 
 
+def test_a_run_of_single_characters_is_searched_as_it_is_written():
+    from researchlib.retrieval import _run_token
+
+    # 从第一个实字到最后一个实字原样连着，中间的虚字留着；两头的虚字掐掉。
+    assert _run_token([("底", "n"), ("和", "c"), ("顶", "v")]) == "底和顶"
+    assert _run_token([("的", "u"), ("底", "n"), ("和", "c"), ("顶", "v"), ("在", "p")]) == "底和顶"
+    # 没进词典的词切出来就是一串实字。
+    assert _run_token([("抖", "v"), ("音", "n")]) == "抖音"
+    assert _run_token([("邱", "n"), ("国", "n"), ("鹭", "x"), ("的", "u")]) == "邱国鹭"
+    # 紧贴在前面的副词是意思的一部分，别的虚字不是。
+    assert _run_token([("不", "d"), ("懂", "v"), ("不", "d"), ("做", "v")]) == "不懂不做"
+    assert _run_token([("他", "r"), ("说", "v"), ("要", "v"), ("等", "v")]) == "说要等"
+    assert _run_token([("还", "d"), ("能", "v"), ("涨", "v"), ("吗", "y")]) == "还能涨"
+    # 只有一个实字：带上前面那个字，连词、介词不带，前面没有就不要。
+    assert _run_token([("谁", "r"), ("更", "d"), ("强", "a")]) == "更强"
+    assert _run_token([("的", "u"), ("底", "n")]) == "的底"
+    assert _run_token([("和", "c"), ("顶", "v")]) == ""
+    assert _run_token([("对", "p"), ("酒", "n")]) == ""
+    assert _run_token([("买", "v"), ("吗", "y")]) == ""
+    assert _run_token([("底", "n")]) == ""
+    assert _run_token([("的", "u"), ("了", "u")]) == ""
+
+
+def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypatch):
+    from researchlib import retrieval
+
+    def tokens(text, parsed):
+        monkeypatch.setattr(retrieval, "_segment", lambda _conn, _text: parsed)
+        return retrieval._content_tokens(None, text)
+
+    singles = [("底", "n"), ("和", "c"), ("顶", "v")]
+    assert tokens("底和顶", singles) == ["底和顶"]
+    # 中间隔着标点、引号就不是连着写的：不拼，单个字也不单独搜。
+    assert tokens("“底”和“顶”", singles) == []
+    assert tokens("量，价", [("量", "n"), ("价", "n")]) == []
+    assert tokens("量价", [("量", "n"), ("价", "n")]) == ["量价"]
+    # 词典里的词照旧按词性筛；夹在两个词之间的一串单字各归各的。
+    assert tokens(
+        "牛市的底和顶在哪里",
+        [("牛市", "n"), ("的", "u"), ("底", "n"), ("和", "c"), ("顶", "v"), ("在", "p"), ("哪里", "r")],
+    ) == ["牛市", "底和顶"]
+    assert tokens(
+        "外卖和抖音的竞争",
+        [("外卖", "n"), ("和", "c"), ("抖", "v"), ("音", "n"), ("的", "u"), ("竞争", "v")],
+    ) == ["外卖", "抖音", "竞争"]
+    # 同一个字出现两次，按它在句子里的位置认，不会把后面那个当成挨着的。
+    assert tokens("顶，和顶", [("顶", "v"), ("和", "c"), ("顶", "v")]) == []
+    assert tokens("苹果的护城河是什么", [("苹果", "n"), ("的", "u"), ("护城河", "n"), ("是", "v"), ("什么", "r")]) == [
+        "苹果", "护城河",
+    ]
+
+
 def test_title_counts_less_for_every_passage_of_a_long_compilation():
     """标题写到的词算进每一段：短文照旧；几十块的汇编标题只是个文件名，按 12 / 块数打折（设计 3.7 规则 2）。"""
     from datetime import UTC, datetime

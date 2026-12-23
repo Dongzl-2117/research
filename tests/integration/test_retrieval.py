@@ -756,6 +756,57 @@ def test_minus_only_excludes_a_word_right_after_a_space(conn):
     assert parsed("腾讯 -Tencent")[0] == ["Tencent"]
 
 
+def test_query_tokens_come_one_character_at_a_time_and_leave_the_session_alone(conn):
+    rows = conn.execute("SELECT token, alias FROM query_tokens(%s)", ("牛市的底和顶，苹果的护城河",)).fetchall()
+    assert [(row["token"], row["alias"]) for row in rows] == [
+        ("牛市", "n"), ("的", "u"), ("底", "n"), ("和", "c"), ("顶", "v"), ("苹果", "n"), ("的", "u"), ("护城河", "n"),
+    ]
+    # 函数里关掉的设置出了函数就恢复：同一条连接上，索引和短语查询照旧拼二元组、补子词。
+    after = conn.execute(
+        "SELECT phraseto_tsquery('chinese', '底和顶')::text AS pair, phraseto_tsquery('chinese', '护城河')::text AS sub"
+    ).fetchone()
+    assert after["pair"] == "'底和' <-> '和顶'"
+    assert after["sub"] == "'护城河' <-> '护城'"
+    same_statement = conn.execute(
+        "SELECT (SELECT count(*) FROM query_tokens('底和顶')) AS n, to_tsvector('chinese', '底和顶')::text AS tsv"
+    ).fetchone()
+    assert same_statement["n"] == 3 and same_statement["tsv"] == "'和顶':2 '底和':1"
+
+
+def test_single_characters_around_a_function_word_are_searched_as_written(conn, settings):
+    """「底和顶」以前只剩「和顶」：切词把相邻单字拼成二元组，「底和」按「和」的词性当虚词丢了。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(
+        conn,
+        settings,
+        [
+            ("both", "牛市笔记", 1, "牛市的底和顶都很难猜，只能看估值够不够低。"),
+            ("ceiling", "装修笔记", 2, "天花板和顶在一起看，颜色要统一，别的不用管。"),
+            ("water", "瓶装水", 3, "怡宝的渠道铺得很快，农夫山泉面对的竞争更激烈了。"),
+        ],
+    )
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text):
+        return [t.text for t in analyze(conn, text, sources).terms if t.kind == "word"]
+
+    assert words("底和顶") == ["底和顶"]
+    assert words("牛市的底和顶在哪里") == ["牛市", "底和顶"]
+    # 没进词典的词（怡宝）前面是「和」：以前多出一个「和怡」，正文不写「和怡宝」的文章就算不上全部命中。
+    assert words("农夫山泉和怡宝的竞争") == ["怡宝", "竞争"]
+    assert words("不懂不做") == ["不懂不做"]
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": "底和顶", "view": "article"}).text
+        assert 'href="/articles/1' in page and 'href="/articles/2' not in page
+        assert "1 篇全部命中" in page
+        water = client.get("/search", params={"q": "农夫山泉和怡宝的竞争", "view": "article"}).text
+        assert 'href="/articles/3' in water and "1 篇全部命中" in water
+        api = client.get("/api/v1/search", params={"q": "底和顶"}).json()
+        assert [item["id"] for item in api["items"]] == [1] and api["total"] == 1
+
+
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
     from researchlib.ask import PRESETS
     from researchlib.retrieval import retrieve
