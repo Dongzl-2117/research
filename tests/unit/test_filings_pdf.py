@@ -1521,3 +1521,220 @@ def test_the_tail_of_one_name_is_not_spread_over_its_neighbours():
         "期初余额", "本期计提", "本期减少 转回或转销", "期末余额"]
     assert table_of(names + chars("人民币千元", 322, 114) + body, right=510).rows[0][1:] == [
         "期初余额 人民币千元", "本期计提 人民币千元", "本期减少 人民币千元", "期末余额 人民币千元"]
+
+
+# ---- 又一批没人逐份看过的公司 ----------------------------------------------------------------
+
+
+def test_a_currency_sign_belongs_to_the_figure_on_its_right():
+    """美式报表每一列最左边印「$」，看着像跟在前一列的数后面：「11,039 $」。第一行、最后一行才有，都是数，不是表头。"""
+    rights = (240, 320, 400)
+    signs = [c for right in rights for c in chars("$", right - 62, 120)]
+    found = (row(100, "", "2025年", "2024年", "2023年", rights=rights)
+             + signs + row(120, "餐厅收入", "11,039", "10,651", "—", rights=rights)
+             + row(135, "加盟费收入", "104", "94", "89", rights=rights))
+    assert table_of(found).rows == [["", "2025年", "2024年", "2023年"],
+                                    ["餐厅收入", "$ 11,039", "$ 10,651", "$—"], ["加盟费收入", "104", "94", "89"]]
+
+
+def test_earnings_per_share_in_cents_are_figures():
+    """「15.63美仙」「3.80港仙」：每股盈利两行都进表，不散成两句话。"""
+    found = (row(100, "", "2026年", "2025年") + row(116, "收入", "83,074", "69,076")
+             + row(131, "基本", "15.63美仙", "11.30美仙") + row(146, "摊薄", "13.91美仙", "10.62美仙"))
+    assert table_of(found).rows[2:] == [["基本", "15.63美仙", "11.30美仙"], ["摊薄", "13.91美仙", "10.62美仙"]]
+
+
+def test_a_unit_note_and_a_numbered_heading_stay_above_the_table():
+    """「2、按行业划分的收入」从数字列上面起头，「单位：百万元」靠右印在最后一列上面：都不并进列名。"""
+    rights = (200, 280, 360)
+    found = (chars("2、按行业划分的收入和毛利率", 120, 90, bold=True) + chars("单位：百万元", 0, 106, right=360)
+             + row(122, "行业", "收入", "成本", "毛利率", rights=rights)
+             + row(138, "通信设备", "133,895", "93,391", "30.3%", rights=rights)
+             + row(153, "合计", "133,895", "93,391", "30.3%", rights=rights))
+    out = spaced_tables(to_lines(found), 50, 360, [])
+    assert [line.text for line in out[:2]] == ["2、按行业划分的收入和毛利率", "单位：百万元"]
+    assert out[2].rows[0] == ["行业", "收入", "成本", "毛利率"]
+
+
+def test_a_reason_set_close_to_the_figures_is_cut_from_them():
+    """「变动比例（%）」和「主要变动原因」之间没有缝，「33.61」和「手续费增加」之间只空大半个字：照样分成两列。"""
+    rights = (220, 290, 380)
+    found = (row(100, "科目", "本期数", "上年同期数", "变动比例（%）", rights=rights) + chars("主要变动原因", 380, 100)
+             + row(120, "手续费净收入", "34,847", "26,081", "33.61", rights=rights)
+             + chars("经纪业务手续费增加", 386, 120)
+             + row(135, "利息净收入", "1,630", "1,083", "50.44", rights=rights) + chars("融资利息收入增加", 386, 135))
+    tall = [replace(c, size=1.45 * EM, y0=c.base - 1.1 * EM, y1=c.base + 0.35 * EM) for c in found]
+    assert table_of(tall, right=480).rows == [
+        ["科目", "本期数", "上年同期数", "变动比例（%）", "主要变动原因"],
+        ["手续费净收入", "34,847", "26,081", "33.61", "经纪业务手续费增加"],
+        ["利息净收入", "1,630", "1,083", "50.44", "融资利息收入增加"]]
+
+
+def _tab(text: str, x: float = 572, base: float = 350) -> list:
+    return [c for i, ch in enumerate(text) for c in chars(ch, x, base + 8 * i, em=7)]
+
+
+def test_a_chapter_name_set_upright_down_the_edge_is_left_out():
+    """书口上一个字一行的章名，三页以上都有才去掉；只出现一回的、几个一样的字（「否否否否」是一列答案）留着。"""
+    from researchlib.filings.pdf import _drop_side_tabs as drop_side_tabs
+
+    text = chars("报告期内公司收入增长。", 50, 358)
+    ready = [(page_of([], number=n), [], text + _tab("讨论与分析")) for n in (1, 2, 3)]
+    ready.append((page_of([], number=4), [], text + _tab("资金来源") + _tab("否否否否", x=20)))
+    drop_side_tabs(ready)
+    assert [len(found) for _, _, found in ready] == [len(text)] * 3 + [len(text) + 8]
+
+
+def test_a_title_centred_over_the_whole_table_is_not_part_of_two_names():
+    """「分行业情况」居中印在整张表上面，压着当中一列：说的是整张表，写进第一格。"""
+    rights = (200, 280, 360, 440)
+    names = row(116, "行业", "收入", "成本", "毛利率", "收入增减", rights=rights)
+    body = (row(132, "经纪业务", "20,787", "12,985", "37.5%", "25.6%", rights=rights)
+            + row(147, "自营业务", "27,605", "8,913", "67.7%", "14.8%", rights=rights))
+    assert table_of(chars("分行业情况", 220, 100) + names + body, right=440).rows[0] == [
+        "行业 分行业情况", "收入", "成本", "毛利率", "收入增减"]
+
+
+def test_the_name_over_the_labels_stays_over_them_when_figures_start_close_by():
+    """项目名和第一列数挨得近：「项目名称」和项目名左边对齐，是第一格的名字，不归第一列数。"""
+    found = (row(100, "项目名称", "期末数", "期初数", rights=(180, 260))
+             + row(116, "融出资金", "207,651,674,900", "138,331,661", rights=(180, 260))
+             + row(131, "应收款项", "118,941,216,971", "72,343,295", rights=(180, 260)))
+    assert table_of(found, right=260).rows[0] == ["项目名称", "期末数", "期初数"]
+
+
+def test_a_statement_with_wide_leading_keeps_its_names():
+    """行距宽的资产负债表：列名、「负债和股东权益」「流动负债」之间各空一行，列名照样算这张表的。"""
+    found = (row(100, "", "2025年", "2024年") + chars("负债和股东权益", 50, 139) + chars("流动负债", 50, 178)
+             + row(197, "短期借款", "409", "4,812") + row(216, "应付票据", "337", "146")
+             + row(235, "应付账款", "41,176", "38,815"))
+    assert table_of(found).rows[0] == ["", "2025年", "2024年"]
+
+
+def test_one_row_printed_at_two_heights_is_one_row():
+    """公司名比同一行的「第三方」「一年以内」低三分：错得不到半个字，左右又错开的，是同一行。"""
+    rights = (300, 400)
+    found = (row(100, "单位名称", "金额", "占比", rights=rights)
+             + chars("第三方", 160, 120) + row(123.5, "甲电力公司", "902", "7%", rights=rights)
+             + chars("第三方", 160, 135) + row(138.5, "乙电力公司", "752", "6%", rights=rights))
+    assert table_of(found).rows[1:] == [["甲电力公司 第三方", "902", "7%"], ["乙电力公司 第三方", "752", "6%"]]
+
+
+def test_a_restated_date_covers_the_whole_group():
+    rights, names = (180, 245, 312, 380, 452, 523), ("金额", "比例", "账面价值")
+    found = (chars("2025年12月31日", 200, 100) + chars("2024年12月31日(已重述)", 370, 100)
+             + row(114, "账龄", *names, *names, rights=rights)
+             + row(135, "1年以内", "12,941", "90%", "12,883", "12,265", "89%", "12,252", rights=rights)
+             + row(150, "1至2年", "159", "1%", "149", "185", "1%", "174", rights=rights))
+    assert table_of(found, right=523).rows[0][1:] == [
+        *[f"2025年12月31日 {name}" for name in names], *[f"2024年12月31日(已重述) {name}" for name in names]]
+
+
+def test_eighteen_columns_keep_their_group_and_their_year():
+    """分部表十几列，一行表头一百多个字：照样是表头。「2025年1」只在右边那一列上面，不管左边那一列。"""
+    groups = ("煤炭", "发电", "铁路", "港口", "航运", "化工")
+    rights = tuple(120 + 38 * i for i in range(12))
+    found = [c for i, name in enumerate(groups) for c in chars(name, 118 + 76 * i, 100, em=6)]
+    lines = ((108, "", "2025年1"), (116, "2026年", "月1日至6"), (124, "1月1日至", "月30日止"), (132, "6月30日", "期间"))
+    for base, left, right in lines:
+        found += [c for i, at in enumerate(rights) for c in chars((left, right)[i % 2], 0, base, em=6, right=at)
+                  if (left, right)[i % 2]]
+    for base, label in ((146, "对外收入"), (155, "分部收入"), (164, "分部利润")):
+        found += chars(label, 50, base, em=6)
+        found += [c for at in rights for c in chars("112,375", 0, base, em=6, right=at)]
+    names = table_of(found, right=rights[-1]).rows[0][1:]
+    assert names[:2] == ["煤炭 2026年 1月1日至 6月30日", "煤炭 2025年1 月1日至6 月30日止 期间"]
+    assert [name.split()[0] for name in names] == [name for name in groups for _ in range(2)]
+
+
+def test_the_running_head_is_dropped_from_sideways_pages_even_further_down():
+    """横过来的页矮，页眉按页高算离页边更远：每页都有的那一行，在上面五分之一里都算页眉。"""
+    pages = [(page_of([], number=n), [], to_lines(
+        chars("示例股份2025年年度报告", 200, 40 if n not in (4, 9) else 110) + chars(SENTENCE[:n + 10], 50, 400), n))
+        for n in range(1, 13)]
+    drop_furniture(pages, Filing(12, []))
+    assert [[line.text for line in lines] for _, _, lines in pages] == [[SENTENCE[:n + 10]] for n in range(1, 13)]
+
+
+def test_header_cells_centred_against_each_other_are_one_header():
+    """「占贷款总额的」「借款人 行业 金额」「比重（%）」三行互相错开半行：列名都收进来。
+
+    夹在当中的「（7-9月）」只归它那一列。
+    """
+    found = (chars("占贷款总额的", 0, 100, right=400) + chars("借款人", 50, 107.5) + chars("行业", 140, 107.5)
+             + chars("金额", 0, 107.5, right=300) + chars("比重（%）", 0, 115, right=400)
+             + row(131, "借款人甲", "235,908", "0.8") + chars("交通运输业", 140, 131)
+             + row(147, "借款人乙", "164,439", "0.6") + chars("金融业", 140, 147))
+    assert table_of(found).rows == [["借款人 行业", "金额", "占贷款总额的 比重（%）"],
+                                    ["借款人甲 交通运输业", "235,908", "0.8"], ["借款人乙 金融业", "164,439", "0.6"]]
+    rights = (200, 300, 380, 480)
+    found = (chars("比上年同期", 0, 100, right=300) + chars("比上年同期", 0, 100, right=480)
+             + chars("本报告期", 0, 104, right=380)
+             + chars("项目", 50, 107.5) + chars("年初至期末", 0, 107.5, right=200)
+             + chars("增减幅度", 0, 111, right=300) + chars("增减幅度", 0, 111, right=480)
+             + chars("（7-9月）", 0, 118, right=380)
+             + row(135, "营业收入", "367,812", "(31.6%)", "(66,495)", "不适用", rights=rights)
+             + row(150, "净利润", "89,430", "(46.7%)", "(45,059)", "不适用", rights=rights))
+    names = table_of(found, right=480).rows[0]
+    assert [i for i, name in enumerate(names) if "7-9月" in name] == [3]
+
+
+def test_three_columns_of_words_folded_around_the_figures():
+    """公司名、注册资本都折成两行，数竖着居中：上下两行各归各的列。夹在两个数中间的「下降15.11个」「百分点」也一样。"""
+    rights = (330, 390, 450)
+    found = (row(100, "公司名称", "总资产", "净资产", "净利润", rights=rights) + chars("业务", 160, 100)
+             + chars("注册资本", 210, 100)
+             + chars("示例银行（南洋", 50, 120) + chars("3.71万亿", 210, 120)
+             + chars("商业银行", 160, 127.5) + row(127.5, "", "3,602.57", "468.55", "34.01", rights=rights)
+             + chars("）有限公司", 50, 135) + chars("印尼盾", 220, 135)
+             + chars("示例银行（东洋", 50, 152) + chars("5.89亿", 210, 152)
+             + chars("商业银行", 160, 159.5) + row(159.5, "", "48,328.75", "3,980.61", "16.57", rights=rights)
+             + chars("）有限公司", 50, 167) + chars("日元", 220, 167))
+    assert table_of(found, right=450).rows[1:] == [
+        ["示例银行（南洋）有限公司 商业银行 3.71万亿印尼盾", "3,602.57", "468.55", "34.01"],
+        ["示例银行（东洋）有限公司 商业银行 5.89亿日元", "48,328.75", "3,980.61", "16.57"]]
+    rights = (200, 300, 380)
+    found = (row(100, "项目", "年初至期末", "同比增减", "本报告期", rights=rights)
+             + row(116, "营业收入", "367,812", "(31.6%)", "(66,495)", rights=rights)
+             + row(131, "净利润", "89,430", "(46.7%)", "(45,059)", rights=rights)
+             + chars("下降15.11个", 0, 147, right=300)
+             + row(152, "净资产收益率", "14.16", rights=(200,)) + chars("(6.80)", 0, 152, right=380)
+             + chars("百分点", 0, 157, right=300))
+    assert table_of(found).rows[-1] == ["净资产收益率", "14.16", "下降15.11个百分点", "(6.80)"]
+
+
+def test_a_group_name_cut_from_its_table_by_the_page_break_goes_back_in():
+    """「按产品类别」是表里的小标题，翻页时上边的线留在了前一页，框不住它：连同底下几行接回上一页的表，列名就有了。"""
+    edges = (50, 200, 300, 400)
+    first, = grid_tables(_framed([["类别", "收入", "同比"], ["省内", "8,618", "(32.4%)"]], edges))[0]
+    rows = [["中高档酒", "16,542", "(32.0%)"], ["普通酒", "2,234", "(43.2%)"]]
+    second, = grid_tables(_framed(rows, edges, number=2))[0]
+    second.header_rows = 0
+    above, name, below = (Block("t", 1, table=first, last_page=1), Block("p", 2, "按产品类别", last_page=2),
+                          Block("t", 2, table=second, last_page=2))
+    joined, = join_pages([above, name, below])
+    assert joined.last_page == 2 and joined.table.rows == [
+        ["类别", "收入", "同比"], ["省内", "8,618", "(32.4%)"], ["按产品类别", "", ""],
+        ["中高档酒", "16,542", "(32.0%)"], ["普通酒", "2,234", "(43.2%)"]]
+
+
+def test_a_frame_that_rules_only_some_columns_is_read_by_its_gaps():
+    """竖线隔几列才画一道，「367,812」和「-31.6%」左右排在一格里：留给按空隙分列的那条路。「3% - 5%」挨着，是一个范围。"""
+    def framed(first: str, second: str, apart: float) -> Page:
+        page = _cells([[["项目"], ["本期数"]], *[[[name], []] for name in ("收入", "成本", "利润", "现金")]],
+                      (50, 200, 420), [20] * 5)
+        for i in range(4):
+            page.chars += chars(first, 205, 90 + 20 * (i + 1) + 14, em=8)
+            page.chars += chars(second, 205 + width_of(first, 8) + apart, 90 + 20 * (i + 1) + 14, em=8)
+        return page
+
+    assert grid_tables(framed("367,812", "-31.6%", 60))[0] == []
+    ranged, = grid_tables(framed("3.00%", "-5.00%", 3))[0]
+    assert ranged.rows[1][0] == "收入" and "5.00%" in ranged.rows[1][1]
+
+
+def test_look_alike_radicals_are_turned_back_into_the_characters_people_type():
+    """有的 PDF 把「行」「月」「日」记成部首区里的「⾏」「⽉」「⽇」：读出来是平常的字，搜得到。"""
+    from researchlib.filings.pdf import _RADICALS as radicals
+
+    assert "".join(radicals[ord(c)] for c in "⾏⽉⽇⽐⻓⻔") == "行月日比长门"
