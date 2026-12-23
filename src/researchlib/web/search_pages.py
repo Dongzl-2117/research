@@ -56,6 +56,8 @@ router = APIRouter()
 PAGE_SIZE = 20
 # 公司财报的表格，一条里至少摆几行。
 TABLE_ROWS = 5
+# 和前面一条重了、换成别的几句的，把问的答上这么多才列。
+ANSWERS_LEAST = 0.5
 QUERY_CHARS = 500
 # 时间那一栏逐年列几年，再往前并成一项。
 YEARS = 5
@@ -200,9 +202,13 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     inside = scope.article_id is not None
     official = {source.id for source in sources if source.kind in OFFICIAL_KINDS}
     groups = found.query.snippet_groups()
-    laid = [(f, excerpt(f, groups, filing=f.source_id in official)) for f in fragments]
+
+    def lay(fragment, told: str = "") -> readable.Shown:
+        return excerpt(fragment, groups, filing=fragment.source_id in official, told=told)
+
+    laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
-        laid = _best_first(laid, official)
+        laid = _best_first(laid, official, lay)
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
@@ -231,13 +237,13 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     }
 
 
-def excerpt(fragment, groups, *, filing: bool = False) -> readable.Shown:
+def excerpt(fragment, groups, *, filing: bool = False, told: str = "") -> readable.Shown:
     """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。"""
-    shown = readable.excerpt(readable.tidy(fragment.text), groups, near=fragment.peak.body or "")
+    shown = readable.excerpt(readable.tidy(fragment.text), groups, near=fragment.peak.body or "", told=told)
     return readable.filed(shown, rows=TABLE_ROWS) if filing else shown
 
 
-def _best_first(laid: list, official: set[str]) -> list:
+def _best_first(laid: list, official: set[str], lay) -> list:
     """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排。
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
@@ -248,15 +254,38 @@ def _best_first(laid: list, official: set[str]) -> list:
         known = shown.answers and fragment.source_id not in official
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
-    out = sorted(laid, key=rank)
+    out = sorted(_told_once(sorted(laid, key=rank), lay), key=rank)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
-    for fragment, _shown in out:
+    for fragment, _shown in laid:
         more[fragment.article_id] = max(more.get(fragment.article_id, 0), fragment.more)
     for index in range(len(out) - 1, -1, -1):
         fragment, shown = out[index]
         out[index] = (replace(fragment, more=more.pop(fragment.article_id, 0)), shown)
     return out
+
+
+def _told_once(laid: list, lay) -> list:
+    """先摆的几句和前面一条是同一段话的，换成这一段里别的几句（lay）；换出来没答上问的，这条不列。
+
+    Stratechery 常整段引自己写过的，两篇各译了一遍，检索按字面比（_EvidenceCopies）认不出来；
+    引完接着往下说的几句，才是这一篇要讲的。后面那条多说了不少的照列。
+    """
+    kept: list = []
+
+    def told(shown) -> str:
+        return next((
+            other.text for _fragment, other in kept
+            if len(shown.text) < 1.3 * len(other.text) and readable.alike(shown.text, other.text)
+        ), "")
+
+    for fragment, shown in laid:
+        if before := told(shown):
+            shown = lay(fragment, before)
+            if shown.answers < ANSWERS_LEAST or told(shown):
+                continue
+        kept.append((fragment, shown))
+    return kept
 
 
 def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more: str = "") -> dict:

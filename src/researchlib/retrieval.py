@@ -23,7 +23,7 @@ import math
 import re
 import time
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
@@ -39,6 +39,7 @@ from researchlib.mentions import (
     inside,
     iter_alias_specs,
     load_company_rows,
+    title_subject,
 )
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
@@ -1779,17 +1780,28 @@ def title_reach(context: ScoreContext, article_id: int) -> float:
 
 
 # 问题点了公司时，这段写到的公司里问到的那几家占多少（按次数）。占一半以上是在讲它；占得少，多半是在讲
-# 别家、顺带提到它（「商业模式比人强」讲小米和茅台，提了三次 Costco）。标题写着它的文章不算：那种文章
-# 正文常不再点名（「腾讯投资研究」里的一节只写产品名）。通篇深入（whole）不能当豁免：一篇写到九家公司，
-# 九家都可能记成 whole（文章 90）。系数从 FOCUS_SHARE_FLOOR（一次都没占）线性升到 1（占到 FOCUS_SHARE）。1 关掉这条。
+# 别家、顺带提到它（「商业模式比人强」讲小米和茅台，提了三次 Costco）。标题写着它的文章，只和标题写着的别家比：
+# 那种文章正文常不再点名（「腾讯投资研究」里的一节只写产品名），可是「对拼多多是 Costco+Disney 的思考」里有一段
+# 讲的全是迪士尼。标题只拿它打比方、讲的又不是公司表里的哪一家（「用 Costco 的方式开诊所」），段里只数得出
+# Costco，讲的还是那家诊所。通篇深入（whole）不能当豁免：一篇写到九家公司，九家都可能记成 whole（文章 90）。
+# 系数从 FOCUS_SHARE_FLOOR（一次都没占）线性升到 1（占到 FOCUS_SHARE）。1 关掉这条。
 FOCUS_SHARE = 0.5
 FOCUS_SHARE_FLOOR = 0.4
 
 
-def focus_share_factor(focus_hits: int, all_counts: dict[int, int], focus_ids: list[int], deep: bool) -> float:
-    if deep or FOCUS_SHARE_FLOOR >= 1:
+def focus_share_factor(
+    focus_hits: int, all_counts: Mapping[int, int], focus_ids: Collection[int], *,
+    titled: Collection[int] = (), compared: bool = False,
+) -> float:
+    """titled 是标题在讲的公司，compared 是标题只拿问到的公司打比方。"""
+    if FOCUS_SHARE_FLOOR >= 1:
         return 1.0
-    others = sum(count for cid, count in all_counts.items() if cid not in focus_ids)
+    rivals = {cid: count for cid, count in all_counts.items() if cid not in focus_ids}
+    if any(cid in titled for cid in focus_ids):
+        rivals = {cid: count for cid, count in rivals.items() if cid in titled}
+    elif compared and not titled and not rivals:
+        return FOCUS_SHARE_FLOOR
+    others = sum(rivals.values())
     total = focus_hits + others
     if total <= 0:
         return 1.0
@@ -1829,6 +1841,7 @@ def score_rows(
         cached_matcher("focus", context.company_rows)
         if focus_ids and not query.overview and FOCUS_SHARE_FLOOR < 1 else None
     )
+    titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
     deep_names = context.deep_names
     counters = {
         id(term): [(form, _form_counter(form)) for form in term.forms if form]
@@ -1861,7 +1874,10 @@ def score_rows(
         company_hits = matcher.count(text) if matcher is not None else {}
         title = row.get("title") or ""
         title_lowered = title.lower()
-        title_companies = matcher.count(title) if matcher is not None and title else {}
+        # 标题里只拿它打比方的（「用 Costco 的方式开诊所」），不算标题写到它。
+        subject = title_subject(title)
+        title_companies = matcher.count(subject) if matcher is not None and title else {}
+        compared = matcher is not None and subject != title and not title_companies and bool(matcher.count(title))
         reach = title_reach(context, row["article_id"])
         for company_id in guarded:
             if (row["article_id"], company_id) not in depths:
@@ -1954,10 +1970,15 @@ def score_rows(
                     default=3,
                 )
                 score *= (1.15, 1.1, 1.05, 0.7)[best]
-                anchor *= focus_share_factor(
-                    sum(per_company.values()), others_matcher.count(text) if others_matcher else {}, focus_ids,
-                    any(depths.get((row["article_id"], cid)) == "title" for cid in focus_ids),
-                )
+                if others_matcher is not None:
+                    if row["article_id"] not in titled:
+                        titled[row["article_id"]] = set(others_matcher.count(subject)) | {
+                            cid for cid in focus_ids if depths.get((row["article_id"], cid)) == "title" and not compared
+                        }
+                    anchor *= focus_share_factor(
+                        hits, others_matcher.count(text), focus_ids,
+                        titled=titled[row["article_id"]], compared=compared,
+                    )
         elif query.overview:
             # 只有作者或日期范围：开头那块最能代表全文；谈到具体公司的段落比套话更有信息量。
             score = float(row.get('overview_weight') or (1.0 / (1 + row['ord'] - _ord_range(row['ord'])[0])))
@@ -2787,7 +2808,7 @@ def _title_mentions(term: Term, title: str, matcher: FocusMatcher | None) -> boo
     if not title:
         return False
     if term.kind == "company":
-        return matcher is not None and matcher.count(title).get(term.company_id, 0) > 0
+        return matcher is not None and matcher.count(title_subject(title)).get(term.company_id, 0) > 0
     lowered = title.lower()
     return any(_count(title, lowered, form) for form in term.forms if form)
 
