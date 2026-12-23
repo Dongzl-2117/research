@@ -5,6 +5,7 @@
 
 import io
 from collections import Counter
+from dataclasses import replace
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
@@ -892,8 +893,8 @@ def _two_column_page() -> list:
 
 def test_a_two_column_page_reads_the_left_column_first():
     found = _two_column_page()
-    assert two_columns(found, [])
-    parts = zones(found, [], [], [])
+    assert two_columns(found, [], [])
+    parts = zones(found, [], [], [], [])
     assert len(parts) == 2
     assert max(c.x1 for c in parts[0]) < 300 <= min(c.x0 for c in parts[1])
 
@@ -902,7 +903,7 @@ def test_a_statement_is_not_taken_for_two_columns():
     found = []
     for i in range(12):
         found += row(100 + 15 * i, f"第{i}项资产", f"{i}23,456", f"{i}65,432")
-    assert not two_columns(found, [])
+    assert not two_columns(found, [], [])
 
 
 def test_two_tables_side_by_side_are_read_one_after_the_other():
@@ -912,7 +913,7 @@ def test_two_tables_side_by_side_are_read_one_after_the_other():
         found += row(100 + 11 * i, f"左表第{i}项", f"{i}7,771", f"{i}6,950", rights=(210, 270))
     for i in range(6):
         found += row(105.5 + 22 * i, f"右表第{i}项", f"{i}8.2", f"{i}0.3", x=310, rights=(470, 530))
-    left, right = zones(found, [], [], [])
+    left, right = zones(found, [], [], [], [])
     assert max(c.x1 for c in left) < 300 <= min(c.x0 for c in right)
 
 
@@ -922,7 +923,7 @@ def test_three_columns_of_text_are_read_one_by_one():
     for x in (50, 230, 410):
         for i in range(8):
             found += chars(text, x, 100 + 15 * i, em=9)
-    assert len(zones(found, [], [], [])) == 3
+    assert len(zones(found, [], [], [], [])) == 3
 
 
 def test_a_full_width_table_under_two_columns_keeps_its_header():
@@ -934,7 +935,7 @@ def test_a_full_width_table_under_two_columns_keeps_its_header():
     found += row(230, "", "2026年", "2025年", rights=(450, 530))
     for i in range(5):
         found += row(250 + 15 * i, f"第{i}项现金流", f"{i}3,081", f"{i}0,931", rights=(450, 530))
-    parts = zones(found, [], [], [])
+    parts = zones(found, [], [], [], [])
     assert "".join(c.c for c in sorted(parts[-1], key=lambda c: (c.base, c.x0))).startswith("2026年2025年")
 
 
@@ -959,7 +960,7 @@ def test_the_right_half_of_a_table_is_not_another_block_beside_the_text():
         found += chars(label, 80 if label.endswith("：") else 89, base, em=9)
         for value, right in zip(values, (405, 510), strict=False):
             found += chars(value, 0, base, em=9, right=right)
-    assert len(zones(found, [], [], [])) == 1
+    assert len(zones(found, [], [], [], [])) == 1
 
 
 def test_short_notes_beside_the_text_are_read_on_their_own():
@@ -972,7 +973,7 @@ def test_short_notes_beside_the_text_are_read_on_their_own():
              (367.2, "16万亿元"), (384.3, "2030年健康服务业"), (396.3, "有望达到的总规模")]
     for base, note in notes:
         found += chars(note, 449, base, em=8)
-    left, right = zones(found, [], [], [])
+    left, right = zones(found, [], [], [], [])
     assert max(c.x1 for c in left) < 449 <= min(c.x0 for c in right)
 
 
@@ -983,7 +984,7 @@ def test_columns_full_of_dates_and_percentages_are_still_two_columns():
         for x in (50, 300):
             text = "比下降0.3個百分點至20.7%（二零二四財年：21.0%）" if i % 2 else SENTENCE[i:i + 22]
             found += chars(text, x, 100 + 15 * i)
-    assert two_columns(found, [])
+    assert two_columns(found, [], [])
 
 
 def test_a_bracket_that_hangs_out_of_the_column_does_not_close_the_gap():
@@ -997,7 +998,7 @@ def test_a_bracket_that_hangs_out_of_the_column_does_not_close_the_gap():
             found += chars(SENTENCE[i + 5:i + 26], 305, base)
         else:
             found += chars(SENTENCE[i + 5:i + 27], 300, base)
-    assert len(zones(found, [], [], [])) == 2
+    assert len(zones(found, [], [], [], [])) == 2
 
 
 FRAME = (320, 540, 90, 260)
@@ -1266,3 +1267,257 @@ def test_lines_are_cut_to_what_shows_on_paper():
     with pdfium.PdfDocument(_pdf([[("Revenue", 160, 120)]], draw, clip=(150, 300, 50, 200))) as document:
         page = read_page(document, 0)
     assert [tuple(round(v) for v in line) for line in page.hlines] == [(100, 150, 300)]
+
+
+# ---- 没有人逐份看过的公司里冒出来的版面 ------------------------------------------------------
+
+
+def test_an_explanation_beside_the_figures_is_a_column_of_its_own():
+    """最右边写着变动的原因，折到第二行：原因自成一列，折下来的半句接回上一行，表不断。"""
+    rights = (240, 300, 350)
+    found = (row(100, "项目", "2025年", "2024年", "变动%", rights=rights) + chars("主要原因", 362, 100)
+             + row(120, "应收账款", "30,002", "68,698", "(56.3)", rights=rights) + chars("客户回款加快", 362, 120)
+             + chars("所致", 362, 134)
+             + row(150, "存货", "9,308", "6,811", "36.7", rights=rights) + chars("备货增加", 362, 150)
+             + row(166, "借款", "4,155", "1,528", "171.9", rights=rights) + chars("新增贷款", 362, 166))
+    table = table_of(found, right=440)
+    assert table.rows[1:] == [["应收账款", "30,002", "68,698", "(56.3)", "客户回款加快所致"],
+                              ["存货", "9,308", "6,811", "36.7", "备货增加"],
+                              ["借款", "4,155", "1,528", "171.9", "新增贷款"]]
+
+
+def test_an_explanation_centred_on_its_row_is_read_as_one_cell():
+    """说明折成两行，数竖着居中：上半句印在数的上面，下半句在下面，隔不到一行。项目名折了行的也一样。"""
+    rights = (240, 300, 350)
+    found = (row(100, "项目", "2025年", "2024年", "变动%", rights=rights) + chars("情况说明", 362, 100)
+             + row(120, "经营现金流", "75,429", "48,860", "54.4", rights=rights) + chars("毛利增加所致", 362, 120)
+             + chars("主要是取得子公司支付的", 362, 134)
+             + row(139, "投资现金流", "(47,392)", "(32,238)", "47.0", rights=rights)
+             + chars("现金增加所致", 362, 144)
+             + chars("一年内到期的", 50, 158) + chars("主要是到期的长期应收", 362, 158)
+             + row(163, "", "140,656", "282,452", "(50.2)", rights=rights)
+             + chars("非流动资产", 50, 168) + chars("款减少所致", 362, 168))
+    table = table_of(found, right=480)
+    assert table.rows[1:] == [["经营现金流", "75,429", "48,860", "54.4", "毛利增加所致"],
+                              ["投资现金流", "(47,392)", "(32,238)", "47.0", "主要是取得子公司支付的现金增加所致"],
+                              ["一年内到期的非流动资产", "140,656", "282,452", "(50.2)",
+                               "主要是到期的长期应收款减少所致"]]
+
+
+def test_a_change_in_points_folded_in_a_narrow_column_stays_in_its_row():
+    """「下降0.01个」「百分点」折成两行，印在同一行的上半截、下半截：不当成下一行的列名。"""
+    found = (row(100, "项目", "2025年", "2024年", "变动", rights=(240, 300, 370))
+             + chars("下降0.01个", 0, 116, right=370) + row(121, "不良贷款率", "1.05%", "1.06%", rights=(240, 300))
+             + chars("百分点", 0, 126, right=370)
+             + row(142, "贷款总额", "3,390", "3,374", "0.5%", rights=(240, 300, 370)))
+    table = table_of(found)
+    assert table.rows == [["项目", "2025年", "2024年", "变动"], ["不良贷款率", "1.05%", "1.06%", "下降0.01个百分点"],
+                          ["贷款总额", "3,390", "3,374", "0.5%"]]
+
+
+def test_the_years_over_repeated_groups_leave_the_last_group_to_its_own_name():
+    """「2025年 | 2024年 | 价值变动」底下两组「价值 利润率 保费」，再加「固定汇率 实质汇率」：年份没居中也管一整组。"""
+    rights = (170, 220, 270, 330, 380, 430, 490, 550)
+    names = ("价值", "利润率", "保费")
+    found = (chars("2025年", 185, 100) + chars("2024年", 345, 100) + chars("价值变动", 465, 100)
+             + row(114, "", *names, *names, "固定汇率", "实质汇率", rights=rights)
+             + row(130, "甲地", "1,240", "57.6%", "2,152", "1,217", "56.1%", "2,169", "2%", "2%", rights=rights)
+             + row(145, "乙地", "2,256", "68.5%", "3,293", "1,764", "65.5%", "2,696", "28%", "28%", rights=rights))
+    assert table_of(found, right=550).rows[0][1:] == [
+        *[f"2025年 {name}" for name in names], *[f"2024年 {name}" for name in names],
+        "价值变动 固定汇率", "价值变动 实质汇率"]
+
+
+def test_a_small_table_with_a_note_column_takes_its_years_from_the_statement_above():
+    """「每股盈利 | 11 | 1.22 | 0.82」比上面的利润表多出附注一列，表头只印了「人民币元」。"""
+    found = (row(100, "", "2025年", "2024年") + row(116, "本公司拥有人", "4,908,343", "3,356,081")
+             + row(131, "非控股权益", "824,884", "589,290")
+             + row(160, "", "人民币元", "人民币元")
+             + row(176, "每股盈利", "11", "1.22", "0.82", rights=(200, 300, 400)))
+    _above, below = tables_in(spaced_tables(to_lines(found), 50, 400, []))
+    assert below.rows == [["", "", "2025年 人民币元", "2024年 人民币元"], ["每股盈利", "11", "1.22", "0.82"]]
+
+
+@pytest.mark.parametrize("columns, named", [(6, True), (3, False)])
+def test_a_table_below_the_notes_takes_the_names_above_only_when_many_columns_line_up(columns, named):
+    rights = tuple(170 + 50 * i for i in range(columns))
+    names = ("甲地", "乙地", "丙地", "丁地", "戊地", "总计")[:columns]
+    found = (row(100, "", *names, rights=rights) + row(116, "收入", *["1,733"] * columns, rights=rights)
+             + row(131, "成本", *["(781)"] * columns, rights=rights)
+             + [c for i in range(6) for c in chars("附注说明这一段讲的是上面的数怎么来的", 50, 160 + 12 * i)]
+             + row(250, "费用率", *["4.3%"] * columns, rights=rights)
+             + row(265, "利润率", *["12.6%"] * columns, rights=rights))
+    *_, below = tables_in(spaced_tables(to_lines(found), 50, rights[-1], []))
+    assert (below.header_rows == 1 and below.rows[0][1:] == list(names)) == named
+
+
+def _cells(rows: list[list[list[str]]], columns: tuple[float, ...], heights: list[float], em: float = 8) -> Page:
+    """框线表，一格里可以摞几行字。"""
+    tops = [90.0]
+    for height in heights:
+        tops.append(tops[-1] + height)
+    found = [c for top, cells in zip(tops, rows, strict=False) for lines, x in zip(cells, columns, strict=False)
+             for i, text in enumerate(lines) for c in chars(text, x + 5, top + 14 + 12 * i, em=em)]
+    return page_of(found, hlines=[(top, columns[0], columns[-1]) for top in tops],
+                   vlines=[(x, tops[0], tops[-1]) for x in columns])
+
+
+def test_a_band_that_holds_two_rows_of_figures_is_not_a_ruled_table():
+    """隔几行才画一道线：「43,245」和下一行的「54,685」落在一格里，连起来成了「43,24554,685」。"""
+    edges = (50, 200, 300, 400)
+    page = _cells([[["项目"], ["2025年"], ["2024年"]],
+                   [["股东权益", "合约边际"], ["43,245", "54,685"], ["40,490", "47,110"]],
+                   [["合计"], ["97,930"], ["87,600"]]], edges, [20, 32, 20])
+    assert grid_tables(page) == ([], set())
+    # 表头和头一行数之间没有线：「2025年」和「3,793」在一格里
+    page = _cells([[["", "营运开支"], ["2025年", "3,793"], ["2024年", "3,660"]], [["费用率"], ["8.1%"], ["8.8%"]]],
+                  edges, [32, 20])
+    assert grid_tables(page) == ([], set())
+
+
+def test_a_figure_folded_in_a_narrow_cell_is_still_one_figure():
+    """格子窄，一个数折成三行（「1,471,」「941,96」「0.01」）：接起来是一个数，照样是框线表。"""
+    page = _cells([[["项目"], ["股本"], ["公积"]],
+                   [["期初", "余额"], ["1,471,", "941,96", "0.01"], ["5,439,", "328,10", "0.55"]]],
+                  (50, 200, 300, 400), [20, 44])
+    table, = grid_tables(page)[0]
+    assert table.rows[1] == ["期初余额", "1,471,941,960.01", "5,439,328,100.55"]
+
+
+def test_a_name_set_over_several_rows_is_written_on_each():
+    """「白酒」一格管着销售量、生产量两行：每一行都写上，单看一行也知道说的是哪一样。并起来的数不重复写。"""
+    edges, tops = (50, 150, 250, 350, 450), (90, 110, 130, 150)
+    hlines = [(90, 50, 450), (110, 50, 450), (130, 150, 350), (150, 50, 450)]
+    found = [c for text, x, base in (
+        ("产品", 55, 105), ("项目", 155, 105), ("2025年", 255, 105), ("占比", 355, 105), ("白酒", 55, 125),
+        ("销售量", 155, 125), ("86,089", 255, 125), ("99%", 355, 125), ("生产量", 155, 145), ("98,994", 255, 145))
+        for c in chars(text, x, base)]
+    table, = grid_tables(page_of(found, hlines=hlines, vlines=[(x, tops[0], tops[-1]) for x in edges]))[0]
+    assert table.rows[1:] == [["白酒", "销售量", "86,089", "99%"], ["白酒", "生产量", "98,994", ""]]
+
+
+@pytest.mark.parametrize("first", [["是否分配或转增", "是"], ["治疗药物甲", "● 单药用于既往治疗失败的患者。"]])
+def test_an_answer_or_a_sentence_is_not_a_column_name(first):
+    table, = grid_tables(_framed([first, ["每10股派息数", "2.65"]], (50, 250, 560)))[0]
+    assert table.header_rows == 0 and table.rows == [first, ["每10股派息数", "2.65"]]
+
+
+def test_a_header_whose_first_cell_is_empty_goes_to_the_rows_on_the_next_page():
+    """页底的表头左上角空着，那一列没算进去，下一页的表多出一列：按左边对，列名一个也不错位。"""
+    edges = (50, 200, 300, 400, 500)
+    head = ["", "营业收入", "营业成本", "毛利率"]
+    rows = [["酒类", "25,605", "3,396", "86.7%"], ["其他", "125", "64", "49.0%"]]
+    block, = _over_two_pages([head], rows, edges, edges)
+    assert block.table.rows == [head, *rows]
+
+
+def test_the_last_row_alone_on_the_next_page_belongs_to_the_table():
+    """表格的末一行单独翻到下一页，只有底下一道横线：接回上一页，列名还在。上面还有正文的，不是翻过来的表。"""
+    edges = (50, 200, 300, 400)
+    first, = grid_tables(_framed([["项目", "2025年", "2024年"], ["投资现金流", "(2,740)", "(1,911)"]], edges))[0]
+    found = chars("示例公司年报", 200, 40) + [
+        c for text, x in (("筹资现金流", 55), ("7,781", 205), ("(1,550)", 305)) for c in chars(text, x, 90)]
+    lines = {"hlines": [(97, 50, 400)], "vlines": [(x, 76, 97) for x in edges]}
+    last, = grid_tables(page_of(found, number=2, **lines))[0]
+    block, = join_pages([Block("t", 1, table=first, last_page=1), Block("t", 2, table=last, last_page=2)])
+    assert block.table.rows[-1] == ["筹资现金流", "7,781", "(1,550)"] and block.table.header_rows == 1
+    assert grid_tables(page_of(found + chars("正文里的一行字", 50, 120), hlines=[(147, 50, 400)],
+                               vlines=[(x, 126, 147) for x in edges])) == ([], set())
+
+
+def test_a_numbered_footnote_does_not_come_between_a_table_and_its_next_page():
+    """页底的脚注和正文一样大，开头有个小号数字：跳过去，表接着上一页。"""
+    edges = (50, 200, 300, 400)
+    first, = grid_tables(_framed([["项目", "2025年", "2024年"], ["投资现金流", "(2,740)", "(1,911)"]], edges))[0]
+    second, = grid_tables(_framed([["筹资现金流", "7,781", "(1,550)"]], edges, number=2))[0]
+    marked = chars("4", 50, 700, em=5) + chars("指大修和小修。", 53, 703)
+    note, = zone_blocks(page_of([]), [], to_lines(marked, 1), EM, 1.5)
+    assert note.text == "⁴指大修和小修。" and note.small
+    joined, left = join_pages([Block("t", 1, table=first, last_page=1), note, Block("t", 2, table=second, last_page=2)])
+    assert joined.table.rows[-1] == ["筹资现金流", "7,781", "(1,550)"] and left is note
+
+
+def test_the_running_head_is_dropped_from_pages_turned_on_their_side_too():
+    """横过来印的两页，页眉在另一个高度，只出现两回：字和别的页一样，照样去掉。"""
+    pages = [[("示例股份2025年年度报告", 200, 40 if number not in (4, 9) else 62), (SENTENCE[:number + 10], 50, 400)]
+             for number in range(1, 13)]
+    assert _without_furniture(pages) == [[SENTENCE[:number + 10]] for number in range(1, 13)]
+
+
+def test_one_line_that_fills_the_measure_and_ends_is_a_paragraph():
+    """段首空两格，一行正好写满也说完了；下一段也空两格，写了两行：下一段的第二行不能单甩出去。"""
+    lines = to_lines(chars("在建工程较期初增加主要是工程投入增加所致。", 70, 100)
+                     + chars("其他资产较期初增加主要是预付的工程款和待", 70, 114)
+                     + chars("抵扣税费增加所致。", 50, 128))
+    assert [block.text for block in paragraphs(lines, 50, 280, EM)] == [
+        "在建工程较期初增加主要是工程投入增加所致。", "其他资产较期初增加主要是预付的工程款和待抵扣税费增加所致。"]
+
+
+def test_rows_set_close_together_keep_their_own_names():
+    """行距只比字宽多一点、字框又高的表：上一行的项目名和下一行折了行的项目名挨得近，不能并成一格。"""
+    found = (row(100, "", "2025年", "2024年") + row(120, "经营利润", "807,270", "444,068")
+             + row(130.5, "净利润", "282,718", "444,068") + chars("归属于示例集团普通股", 50, 141)
+             + row(151.5, "股东的净利润", "122,443", "444,068") + chars("归属于普通股股东的每股", 50, 162)
+             + row(172.5, "净利润（人民币）", "0.05", "0.18"))
+    tall = [replace(c, size=1.35 * EM, y0=c.base - 1.05 * EM, y1=c.base + 0.3 * EM) for c in found]
+    names = [cells[0] for cells in table_of(tall).rows[1:]]
+    assert names[:2] == ["经营利润", "净利润"] and names[-1].endswith("净利润（人民币）")
+    assert not any("净利润归属" in name for name in names)
+
+
+def test_a_larger_heading_below_a_table_is_not_one_of_its_rows():
+    """「合计」下面隔一行就是下一节的标题，字比表里大：表到「合计」为止，标题还是标题。"""
+    rights = (260, 440)
+    found = (row(100, "", "期末账面价值", rights=rights) + chars("受限原因", 280, 100)
+             + row(120, "货币资金", "1,105,601", rights=rights) + chars("存放中央银行法定准备金", 280, 120)
+             + row(140, "固定资产", "485,937", rights=rights) + chars("银行借款抵押", 280, 140)
+             + row(160, "合计", "1,591,538", rights=rights) + chars("投资状况分析", 50, 190, em=13, bold=True)
+             + chars("单位：千元", 380, 205))
+    table, *left = spaced_tables(to_lines(found), 50, 440, [])
+    assert table.rows[-1] == ["合计", "1,591,538", ""]
+    assert [line.text for line in left] == ["投资状况分析", "单位：千元"]
+
+
+def test_a_full_width_table_above_two_columns_is_not_cut_where_they_part():
+    """两栏正文上面一张通栏的表，表里两列中间的空正好和两栏中间的缝上下对着。
+
+    表里的横线从缝上穿过去，表不能从这里切成两半（切下来的右半张只剩数，当成图扔了）。
+    """
+    text = "截至期末本集团尚未偿还的可换股债券本金总额为"
+    found = row(100, "募集资金用途", "计划", "已用", "未用", "说明", rights=(200, 270, 370, 440, 560))
+    rows = [("结算", "1,000", "54", "(54)", "–"), ("回购", "300", "300", "–", "300"),
+            ("一般用途", "200", "200", "(200)", "–"), ("", "1,500", "554", "(254)", "300")]
+    for i, (label, *cells) in enumerate(rows):
+        found += row(120 + 15 * i, label, *cells, rights=(200, 270, 370, 440))
+        found += chars("预留用于长期股份回购并超出本公" if label == "回购" else "", 450, 120 + 15 * i, em=8)
+    for i in range(10):
+        found += chars(text, 50, 210 + 15 * i) + chars(text, 310, 210 + 15 * i)
+    ruled = [(153.5, 50, 560), (170, 50, 560)]
+    whole = zones(found, [], ruled, [], [])
+    assert len(whole) == 3 and "1,000" in "".join(c.c for c in whole[0]) and "(54)" in "".join(c.c for c in whole[0])
+    assert len({"".join(c.c for c in part)[:3] for part in whole[1:]}) == 1
+
+
+def test_a_date_with_its_audit_label_covers_the_whole_group():
+    """「2026年6月30日(未经审计)」连着印，压着三列：不拆成日期一列、「(未经审计)」一列。底下的横线断成两截也一样。"""
+    rights, names = (180, 245, 312, 380, 452, 523), ("账面余额", "跌价准备", "账面价值")
+    found = (chars("2026年6月30日(未经审计)", 156, 100) + chars("2025年12月31日(经审计)", 367, 100)
+             + row(114, "", *names, *names, rights=rights)
+             + row(135, "原材料", "24,609", "1,397", "23,211", "17,102", "990", "16,111", rights=rights)
+             + row(150, "在产品", "55,798", "819", "54,979", "35,828", "563", "35,264", rights=rights))
+    for rules in ([], [(103, 135, 253), (103, 254, 312), (103, 335, 523)]):
+        assert table_of(found, right=523, rules=rules).rows[0][1:] == [
+            *[f"2026年6月30日(未经审计) {name}" for name in names],
+            *[f"2025年12月31日(经审计) {name}" for name in names]]
+
+
+def test_the_tail_of_one_name_is_not_spread_over_its_neighbours():
+    """「本期减少」底下折了一行「转回或转销」，旁边几列的名字只有一行：它只归当中那一列。单位印在最下面的照样管每一列。"""
+    rights = (236, 325, 425, 508)
+    body = (row(140, "原材料", "990,567", "572,615", "(165,721)", "1,397,461", rights=rights)
+            + row(155, "在产品", "563,650", "429,037", "(173,629)", "819,058", rights=rights))
+    names = row(100, "", "期初余额", "本期计提", "本期减少", "期末余额", rights=(236, 325, 421, 508))
+    assert table_of(names + chars("转回或转销", 0, 114, right=421) + body, right=510).rows[0][1:] == [
+        "期初余额", "本期计提", "本期减少 转回或转销", "期末余额"]
+    assert table_of(names + chars("人民币千元", 322, 114) + body, right=510).rows[0][1:] == [
+        "期初余额 人民币千元", "本期计提 人民币千元", "本期减少 人民币千元", "期末余额 人民币千元"]

@@ -211,6 +211,26 @@ def test_a_year_that_is_not_the_tables_is_not_written_on_it(above, columns):
     assert all(text.startswith("（接上表：人民币千元）\n") for text in segments(above, columns)[1:])
 
 
+def test_a_table_without_row_names_keeps_the_name_of_its_first_column():
+    """「成品酒 | 半成品酒」底下只有一行数：第一个数也写明说的是什么，不当成项目名，「成品酒」也不当成整张表的说明。"""
+    part = parse("| 成品酒 | 半成品酒（含基础酒） |\n| --- | --- |\n| 45,227.49 | 312,609.81 |")[0]
+    assert part.text == ""
+    assert [line for _row, line in table_lines(part)] == ["成品酒 45,227.49；半成品酒（含基础酒） 312,609.81"]
+    # 序号、年份开头的行还是项目名
+    part = parse("| 序号 | 金额 |\n| --- | --- |\n| 1 | 45,227.49 |\n| 2025 | 312.8 |")[0]
+    assert [line for _row, line in table_lines(part)] == ["1：金额 45,227.49", "2025：金额 312.8"]
+
+
+def test_a_new_group_ends_the_one_before_it():
+    """「分行业：」几行以后是「分产品：」：从分产品起的新段落，不再说在「分行业」之下。"""
+    lines = ["| 项目 | 营业收入 | 营业成本 |", "| --- | --- | --- |", "| 分行业： |  |  |"]
+    lines += [f"| 第{i}类行业 | {i},472,839 | {i},524,521 |" for i in range(1, 30)]
+    lines += ["| 分产品： |  |  |"] + [f"| 第{i}种产品 | {i},472,839 | {i},524,521 |" for i in range(1, 60)]
+    texts = [chunk.text for chunk in make_chunks(parse("### 主营业务\n\n" + "\n".join(lines)))]
+    later = [text for text in texts if "种产品" in text and "类行业" not in text and "\n分产品：" not in text]
+    assert later and all("“分产品”之下" in text and "分行业" not in text for text in later)
+
+
 def test_quoted_passage_marks_exactly_its_rows():
     parts = parse(long_table(80))
     chunks = make_chunks(parts)

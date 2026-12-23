@@ -30,6 +30,8 @@ _NOTE_WORD = re.compile(r"(?:^|\s)附注(?=\s|$)")  # 附注那一列是空的�
 # 「（未经审核）」「（经审核）」每个数后面跟一遍太啰嗦，段落里不写；网页的表头照旧有。
 _AUDITED = re.compile(r"\s*[（(]?(?:未经|经)审[核计][)）]?")
 _PLAIN_NAME = re.compile(r"项\s*目|科\s*目|名称|类别")
+# 带千分位、小数点、百分号的数。光是「1」「2025」的多半是序号、年份
+_AMOUNT_CELL = re.compile(r"[（(]?[-－–—+]?(?:\d{1,3}(?:,\d{3})++(?:\.\d++)?|\d++\.\d++|\d++(?=[%％]))[)）]?[%％]?")
 _TOTAL = re.compile(r"小计|合计|总计|总额|净额$|^总|^本集团$")
 # 段末这么写的多半是后面那张表的说明，和表放在一起。
 _INTRODUCES = re.compile(r"[：:]$|如下(?:表)?(?:所示)?[。.]?$|(?:下|附)表(?:列|载|概述|显示).{0,40}$")
@@ -96,7 +98,8 @@ def parse(body_md: str) -> list[Part]:
             lines = block.split("\n")
             head = _cells(lines[0])
             rows = tuple(_cells(line) for line in lines[2:])
-            parts.append(Part("t", _caption(head[0]), page=page, columns=head, rows=rows))
+            caption = "" if any(_AMOUNT_CELL.fullmatch(row[0]) for row in rows) else _caption(head[0])
+            parts.append(Part("t", caption, page=page, columns=head, rows=rows))
         else:
             parts.append(Part("p", block, page=page))
     return parts
@@ -132,6 +135,9 @@ def table_lines(part: Part) -> list[tuple[int, str]]:
             continue
         label = row[0].rstrip("：:").strip() if row else ""
         values = []
+        if names and names[0] and _AMOUNT_CELL.fullmatch(label):
+            # 没有项目名、第一列就是数的表：「成品酒 | 半成品酒」「报告期投资额（元） | 上年同期投资额（元）」
+            label, values = "", [f"{names[0]} {label}"]
         for index, value in enumerate(row[1:], 1):
             name = _AUDITED.sub("", names[index]).strip() if index < len(names) else ""
             if value and not _NOTE_COLUMN.fullmatch(name):
@@ -344,6 +350,9 @@ def _pack_table(packer: _Packer, index: int, part: Part, period: str = "") -> No
     named = again = False
     for number, line in table_lines(part):
         row = part.rows[number]
+        heads = line.endswith("：") and not any(row[1:])  # 小标题：「分产品：」
+        if heads and not after_label:
+            group = []  # 上一个小标题管到这里
         for piece in _split_long(line):
             if not packer.fits(piece):
                 packer.flush()
@@ -358,8 +367,8 @@ def _pack_table(packer: _Packer, index: int, part: Part, period: str = "") -> No
             if packer.full():
                 packer.flush()
                 named = False
-        if line.endswith("：") and not any(row[1:]):
-            group = [*group, line[:-1]] if after_label else [line[:-1]]
+        if heads:
+            group.append(line[:-1])
             after_label = True
         else:
             after_label = False
