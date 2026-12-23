@@ -402,3 +402,13 @@ def test_runs_of_marks_do_not_stall():
     for mark in ("…", "，", "。", ". ", "；", "！？"):
         readable.excerpt(readable.tidy("开市客赚钱" + mark * 20000 + "开市客"), SHOP)
     assert time.monotonic() - started < 5
+
+
+def test_a_figure_or_a_date_is_not_cut_at_its_comma():
+    """12-23 正式网站上「operates 4,611 stores」从「611 stores」起画线，日期画到「October 31」就断。"""
+    line = "It operates 4,611 stores in the country because the rent is low there, and it plans more."
+    shown = readable.excerpt([line], [(1.0, ["stores"]), (1.0, ["rent"])])
+    assert shown.key == "It operates 4,611 stores in the country because the rent is low there"
+    line = "Net sales of the stores rose 7% for the months ended October 31, 2026, because more people came."
+    shown = readable.excerpt([line], [(1.0, ["sales"]), (1.0, ["stores"])])
+    assert "October 31, 2026" in shown.key

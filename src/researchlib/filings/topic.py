@@ -21,7 +21,7 @@ _SAME = (
     ("利润", "溢利", "盈利"),
     ("海外", "境外", "国外", "国际市场", "国际业务", "国际电商", "国际分部", "亚太", "美洲", "欧洲"),
     ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"),
-    ("净息差", "净利息收益率"),
+    ("净息差", "净利息收益率"), ("门店", "零售点", "销售点", "专卖店"),
 )
 # 美股的财报是英文，配了中文的只有常用的科目和指标，一段里头一次写到的那一处（glossary）。读者常问的，照英文也找。
 _ENGLISH = {
@@ -35,15 +35,32 @@ _ENGLISH = {
 _ASKED = re.compile("|".join(sorted(_ENGLISH, key=len, reverse=True)))
 # 「中国市场」「云业务」说的就是中国、云。英文不这么带上一个词，跟着别的词问的时候不找。
 _LOOSE = frozenset(("市场", "业务", "板块"))
+# 问有多少的：「员工人数」「门店数量」「经销商数」。财报里常常只写「本集团有 119,398 名雇员」，没有「人数」两个字。
+_HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
+_EACH = "[家名个人间座台架辆户位项件款套]"
+_YEAR = r"(?!(?:19|20)\d\d\b(?!,\d))"
+# 数在前面：「731 间门店」「939, 914, and 890 warehouses」「16,000 full-time employees」。
+_COUNT_OF = re.compile(
+    rf"(?<![\d.,$¥€]){_YEAR}\d++(?:[,.]\d++)*+(?:\s?[万亿]?\s?{_EACH}[^\d\s，。；：,;:.%]{{0,8}}"
+    r"|(?: [mb]illion)?(?: (?!basis |percent|years|months|weeks|days|of |to |in )[a-z-]++){0,3} )$")
+# 数在后面：「门店数量为 60,533 家」「employee headcount worldwide was 134,785」。
+_COUNT_IS = re.compile(
+    rf"[^\d，。；：,;:.%$]{{0,30}}(?:\d[\d,.]*+\s?万?{_EACH}"
+    rf"|{_YEAR}(?:\d{{1,3}}(?:,\d{{3}})++|\d{{3,}}+|[\d.]++ [mb]illion)"
+    r"(?=[.,;)]|\s(?:people|persons|full|part|as|in|at|and|or|world|global)|\s*$))")
+# 数的是这一期添了几个、减了几个，不是一共有多少。
+_ADDED = re.compile(r"[增减开关]|new\b|net\b|open|clos|add|transfer|convert")
+_HOLDS = re.compile(r"截至|拥有|超过|设有|\b(?:had|have|operate|employ|more than|over|as of|at the end)\b", re.I)
+_IN_ALL = re.compile(r"全球|共有?|合[共计]|总[数计]|worldwide|global|\btotal|\bcountries", re.I)
 _FIGURE = re.compile(
     r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d")
 _CHANGE = re.compile(
     r"同比|增[长加至幅]|上[升涨]|提[升高]|下[降跌滑]|减[少至]|降[低至]|扩大|收窄|较(?:上年|去年|20\d\d)|相比"
     r"|\b(?:increas|decreas|gr[eo]w|declin|rose|fell|higher|lower|compared|up |down )", re.I)
 # 只和上一季比的：一门生意有淡季旺季，先看和去年同期比的。
-_LAST_QUARTER = re.compile(r"环比(?!.*同比)|sequential|(?:prior|previous|preceding) quarter", re.I)
+_LAST_QUARTER = re.compile(r"^(?!.*同比).*环比|sequential|(?:prior|previous|preceding) quarter", re.I)
 _CAUSE = re.compile(
-    r"由于|因为|得益|受[惠益]|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
+    r"由于|因为|得益|受(?:[惠益]|[^，。；]{1,40}影响)|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
     r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
 # 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
 _TRANSLATED = re.compile(r"[换折]算")
@@ -51,7 +68,7 @@ _TRANSLATED = re.compile(r"[换折]算")
 _SALES = re.compile(r"[^，。；,;]{0,20}?(?:收入|收益|营业额|销售额|销量|revenue|sales)", re.I)
 # 一句话开头说的是哪一期的，不算字数：「截至2026年9月30日止三个月，云业务收入为……」。
 _WHEN = re.compile(
-    r"(?:截至|[于自在])?20\d\d年(?:\d{1,2}月(?:\d{1,2}日)?|第?[一二三四1-4]季度?|[上下]半年|年度)?"
+    r"(?:截至|[于自在])?20\d\d年(?:\d{1,2}(?:-\d{1,2})?月(?:\d{1,2}日)?|第?[一二三四1-4]季度?|[上下]半年|年度)?"
     r"(?:止[^，。；]{1,6}?[月度])?[，,的]?")
 # 页脚的注：「¹ 长青游戏指……」「4 小米汽车销售门店包括……」「(1) Excludes……」。
 _FOOTNOTE = re.compile(
@@ -71,9 +88,13 @@ Groups = Sequence[tuple[float, Sequence[str]]]
 
 
 def named(groups: Groups) -> Groups:
-    """问的几个词，加上财报里的叫法。"""
+    """问的几个词，加上财报里的叫法。「门店数」「（多少）家门店」拆成门店和数量。"""
     every = []
     for weight, forms in groups:
+        thing = _HOW_MANY.sub("", forms[0]).lstrip("家个名间")
+        if thing in _ENGLISH and thing != forms[0]:
+            every.append((weight, ["数量"]))
+            forms = [thing, *forms]
         same = [other for words in _SAME if set(words) & set(forms) for other in words]
         said = [word for form in forms for word in _ENGLISH.get(form, ())]
         every.append((weight, list(dict.fromkeys([*forms, *same, *said]))))
@@ -102,6 +123,9 @@ def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float]
     是 None。"""
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
+    things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
+    counting = 0 < len(things) < len(groups)
+    groups = things if counting else groups
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
     best: tuple[tuple[float, int], int, str] | None = None
@@ -114,10 +138,35 @@ def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float]
         for line, starts, unit, end, more in _windows(readable.tidy(chunk["body"]), words):
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
-            rank = round(score + _worth(line, starts, unit.start, end, words, titled), 2), -more
+            many = _counted(line, unit.start, end, words) if counting else 0.0
+            score += many or _worth(line, starts, unit.start, end, words, titled) - 0.2 * counting
+            rank = round(score, 2), -more
             if best is None or rank > best[0]:
                 best = rank, at, line[unit.start:unit.end]
     return best and (best[1], best[2], best[0][0])
+
+
+def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]]) -> float:
+    """问有多少的：这几句里数着它，说的又是一共有多少的，分高。没数着的是 0。"""
+    cells = row(line)
+    if cells and cells.values:
+        # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。
+        label = re.sub(r"[（(〔].*", "", cells.label).casefold().strip()
+        its = any(label.endswith((form, form + "s")) for forms in words for form in forms)
+        return 0.8 if its or re.search("数[量目]|[人家总]数", line) else 0.0
+    folded = "" if footnote(line) else line[start:end].casefold()
+    best = 0.0
+    for form in (form for forms in words for form in forms):
+        at = _find(folded, form)
+        while at >= 0:
+            of = _COUNT_OF.search(folded, max(0, at - 48), at)
+            if of and _ADDED.search(folded, max(0, of.start() - 12), at):
+                of = None
+            if of or _COUNT_IS.match(folded, at + len(form)):
+                near = folded[max(0, (of.start() if of else at) - 40):at + len(form) + 40]
+                best = max(best, 0.7 + 0.1 * bool(_HOLDS.search(near)) + 0.1 * bool(_IN_ALL.search(near)))
+            at = folded.find(form, at + 1)
+    return best
 
 
 def _windows(lines: Sequence[str], words: Sequence[Sequence[str]]):
@@ -168,8 +217,10 @@ def _worth(
     """这几句有多像在讲它。说的是别的事、到末尾才提到它的（「行政开支增加，主要由于可灵……」），里面的数和原因打对折。"""
     cells = row(line)
     if cells and cells.values:
-        named_here = len(titled | _said(cells.label, words)) == len(words)
-        return 0.4 if named_here and not _TRANSLATED.search(cells.label) else 0.15
+        # 「合并资产负债表」里问「合同负债」，要的是合同负债那一行，不是合同资产。
+        said = _said(cells.label, words)
+        named_here = len(titled | said) == len(words) and not _TRANSLATED.search(cells.label)
+        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words)))
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题

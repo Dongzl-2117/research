@@ -96,6 +96,40 @@ def test_words_run_together_stay_together_in_a_chinese_filing():
     assert pick("广告价格", ads, ("业务回顾", "平均广告价格上升9%。")) == (1, "平均广告价格上升9%。")
 
 
+@pytest.mark.parametrize(("words", "rest", "best"), [
+    # 财报里不写「人数」「数量」两个字，数着它的那一句就是。
+    ("雇员 人数", "雇员成本同比增长12%至人民币90亿元，主要由于奖金增加。", "于2026年9月30日，本集团有81,204名雇员。"),
+    ("门店数", "报告期内，净增5家线下门店，门店收入同比增长30%。", "截至2026年6月30日，本集团在全球共运营731间门店。"),
+    ("经销商 数量", "经销商的回款同比增长8%，主要由于返利。", "国内：报告期末经销商数量 2,210；报告期内增加数量 33"),
+    ("门店 数量", "门店面积平均为 3,200 平方米，同比增长2%。", "门店数量为 6,120 家。"),
+])
+def test_how_many_there_are_is_the_sentence_that_counts_them(words, rest, best):
+    assert pick(words, ("业务回顾", rest), ("业务回顾", best)) == (1, best)
+
+
+@pytest.mark.parametrize(("words", "best"), [
+    ("门店 数量", "Example Corp. operated 812, 790, and 777 stores worldwide at the end of the last three years."),
+    ("员工 人数", "At the end of the year, our employee headcount worldwide was 34,785."),
+    ("员工 人数", "As of the end of the year, we employed approximately 23,000 people on a full-time basis."),
+])
+def test_how_many_in_an_english_filing(words, best):
+    rest = [
+        ("Overview", "We opened 28 new stores in the year, of the 30 that the board had approved."),
+        ("Properties", "The average space of the stores is 148,000 square feet, and the rent of the stores rose 3%."),
+        ("Costs", "The employee costs of the group rose 9% to $410 million in the year, driven by the new stores."),
+    ]
+    assert pick(words, *rest, ("Business", best)) == (3, best)
+
+
+def test_an_affected_figure_is_told_with_its_reason_and_a_row_by_its_own_name():
+    table = ("净利息收入", "（人民币百万元）\n净利息收益率：7-9月 1.82；4-6月 1.82")
+    said = "2026年1-9月，本集团净利差1.76%，净利息收益率1.82%，同比分别下降1和5个基点；7-9月环比持平。"
+    assert pick("净息差", table, ("净利息收入", said + "受市场利率下调影响，贷款收益率有所下降。"))[0] == 1
+    # 标题「合并资产负债表」里也有「负债」。
+    sheet = "合同资产：期末余额 344；期初余额 399\n合同负债：期末余额 779；期初余额 1,520"
+    assert pick("合同 负债", ("合并资产负债表", sheet)) == (0, "合同负债：期末余额 779；期初余额 1,520")
+
+
 def test_how_well_it_is_told():
     """附注里有这几个字的，不到 TOLD：再看看前一份讲没讲。"""
     words = named([(1.0, ["分红"])])
