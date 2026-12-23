@@ -1319,7 +1319,7 @@ def _part(query: Query, part: str) -> Groups:
     if re.search(r"(?:多少|几)(?![钱倍年月天点]|\W|$)", text):  # 「有多少员工」「开了多少家门店」
         more.add("数量")
     most = max((weight for weight, _forms in groups), default=1.0)
-    return named([*groups, *((most, [word]) for word in sorted(more - known))])
+    return named([*groups, *((most, [word]) for word in sorted(more - known))], left)
 
 
 def _opening(rows: list[dict]) -> Fragment:

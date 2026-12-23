@@ -9,7 +9,7 @@ from researchlib.readable import excerpt
 def pick(words: str, *chunks: tuple[str, str]) -> tuple[int, str] | None:
     """在哪一段、从哪一句看起。chunks 是（标题, 正文）。"""
     rows = [{"ord": at, "heading": heading, "body": body} for at, (heading, body) in enumerate(chunks)]
-    told = telling(rows, named([(1.0, [word]) for word in words.split()]))
+    told = telling(rows, named([(1.0, [word]) for word in words.split()], "".join(words.split())))
     return told and told[:2]
 
 
@@ -133,6 +133,82 @@ def test_how_many_in_an_english_filing(words, best):
         ("Costs", "The employee costs of the group rose 9% to $410 million in the year, driven by the new stores."),
     ]
     assert pick(words, *rest, ("Business", best)) == (3, best)
+
+
+@pytest.mark.parametrize(("words", "part", "whole"), [
+    # 一块业务的写得更全，数、变化、原因都有。
+    ("毛利率", "平板电脑毛利率由2025年第三季度的11.4%下降至9.6%，主要是由于核心零部件价格上涨。",
+     "毛利由2025年第三季度的人民币59亿元减少至46亿元。毛利率由2025年第三季度的22.4%下降至20.6%。"),
+    # 后一句没再说是谁的，看这一段前面。
+    ("毛利率", "－示例广告业务毛利同比增长10%至人民币26亿元。毛利率为53%，去年同期为58%，受内容成本影响。",
+     "毛利。2026年第三季的毛利同比增长7%至人民币159亿元，主要受自研游戏所驱动。毛利率为57%，同比基本保持稳定。"),
+    ("经营 利润率", "示例零售分部收入同比增长32%至373亿元。经营亏损环比收窄至13亿元，经营亏损率改善至3.6%。",
+     "我们于2026年第三季度的经营溢利及经营利润率分别为人民币27亿元及2.5%。"),
+    ("研发 费用", "行政开支同比增长29%，主要由于研发开支增加，以升级系列模型。",
+     "2026年第三季度产品研发费用为42亿元人民币，同比上升4%。"),
+    ("毛利率", "管理层在进行商誉减值测试时采用的关键假设包括：毛利率为19.6%至22.9%。",
+     "示例制造业：营业收入 409,272；营业成本 294,954；毛利率 27.9%"),
+    ("毛利率", "• Example Cloud gross margin percentage decreased to 66% driven by sales mix, primarily in hosting.",
+     "Gross margin increased $8.9 billion or 17%."),
+    ("毛利率", "Gross margin for total automotive increased from 16.9% to 18.7% in the nine months, due to lower cost.",
+     "Total gross margin：2026年9月30日止三个月 19.6%；2025年9月30日止三个月 18.0%"),
+    ("毛利率", "Gross margin energy storage segment：2026年9月30日止三个月 33.1%；2025年9月30日止三个月 31.4%",
+     "Total gross margin：2026年9月30日止三个月 19.6%；2025年9月30日止三个月 18.0%"),
+    ("经营 利润", "The Example segment reported operating income of $1,171 million. The increase in operating income"
+     " was primarily driven by an increase of 6% in volume.",
+     "Operating income：2026年10月2日止三个月 4,465；2025年9月26日止三个月 3,982"),
+    # 说的是它的比率、它里面的一样、拿它解释别的，都没报它是多少。
+    ("经营 利润", "2026年上半年收入同比增长46%。经调整经营利润率及净利润率分别提升至6.0%及4.3%。",
+     "经营利润：截至2026年9月30日止三个月 1,936；截至2025年9月30日止三个月 921"),
+    ("销售 费用", "其中推广开支增加；销售费用中的雇员福利开支由3.5亿元增加至4.2亿元，主要是由于业务扩张。",
+     "销售费用由11.6亿元增加至15.5亿元。"),
+    ("净利率", "• 股本回报率达28.4%，受净利率显著提升至9.6%所带动。", "净利率：2026年 9.6%；2025年 6.7%"),
+    ("资本 开支", "The change was due to $96.8 billion of cash from operations, offset by $85.8 billion of capital"
+     " expenditures and $2.0 billion of dividends.",
+     "Purchases of property and equipment：2026年9月30日止九个月 (83,055)；2025年9月30日止九个月 (48,308)"),
+    # 高管的话里也报了数，先看报数的那一句。
+    ("毛利率", "首席财务官王小明补充道：“尽管成本压力仍在，我们的毛利率依然改善，第三季度达到16.7%。这得益于新车型。”",
+     "2026年第三季度的毛利率为16.7%，而2025年第三季度为16.3%。"),
+    # 头一处没报数，报的是后一处的。
+    ("资本 开支", "示例事业群资本性支出增加至3亿元，主要由于新建厂房。",
+     "公司评估各产业分部的资本性支出，2026年前三季度资本性支出为人民币74亿元，同比增加13%。"),
+    ("研发 费用", "示例产品部研发费用增加至3亿元，主要由于新品立项。",
+     "研发费用–截至2026年9月30日止三个月的研发费用为226亿元，占收入8.3%。"),
+])
+def test_a_metric_asked_alone_is_the_whole_company_s(words, part, whole):
+    assert pick(words, ("业务回顾", part), ("业绩", whole))[0] == 1
+    assert pick(words, ("业绩", whole), ("业务回顾", part))[0] == 0
+    assert pick(words, ("业务回顾", part))[0] == 0  # 只有一块业务的，就给那一块的
+
+
+def test_a_metric_told_for_one_part_after_another_belongs_to_the_part():
+    """「North America › Operating Margin」「Example Channel › Operating Margin」：正文里没说是谁的，标题里说了。"""
+    parts = [(f"Results › {name} › Operating Margin", f"Operating margin expanded 560 basis points to {at}%, on mix.")
+             for name, at in (("Home Market", 17.7), ("Example Channel", 46.8))]
+    whole = ("Results › Highlights", "Fiscal 2026 operating margin was 9.7% compared to 7.9% in fiscal 2025.")
+    assert pick("经营 利润率", *parts, whole)[0] == 2
+
+
+def test_a_metric_is_one_phrase_and_a_part_asked_for_is_the_part():
+    cash = "经营所用现金主要是由于除所得税前利润人民币46亿元，经存货增加人民币254亿元所调整。"
+    row = "经营利润：2026年9月30日 6,572.0；2025年9月30日 15,110.1；同比变动 -56.5%"
+    assert pick("经营 利润", ("现金流", cash), ("摘要", row)) == (1, row)
+    whole = "毛利率由2025年第三季度的22.4%下降至20.6%。"
+    part = "平板电脑毛利率由2025年第三季度的11.4%下降至9.6%。"
+    assert pick("平板 毛利率", ("业绩", whole), ("业务回顾", part)) == (1, part)
+
+
+def test_a_shares_have_their_own_name_for_capital_spending():
+    row = "购建固定资产、无形资产和其他长期资产支付的现金：本期发生额 7,425；上期发生额 6,578"
+    assert pick("资本 开支", ("合并利润表", "资产减值损失：本期发生额 12"), ("合并现金流量表", row)) == (1, row)
+
+
+def test_of_two_measures_it_is_the_one_asked_for():
+    """研发投入带着资本化的那部分，和研发费用不是一个数。"""
+    spent = ("四、经营分析 › 4、研发投入", "研发投入金额（元）：2025年 5,364；2024年 4,580")
+    expense = ("四、经营分析 › 3、费用", "研发费用：2025年 4,438；2024年 3,891")
+    assert pick("研发 投入", expense, spent)[0] == 1
+    assert pick("研发 费用", expense, spent)[0] == 0
 
 
 def test_an_affected_figure_is_told_with_its_reason_and_a_row_by_its_own_name():
