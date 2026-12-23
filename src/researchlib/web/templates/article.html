@@ -27,7 +27,7 @@
       {% if revised %}<span aria-hidden="true">·</span><a class="revised" href="/articles/{{ article.id }}/revisions">{{ revised }}</a>{% endif %}
     </p>
     {% if hidden %}
-    <p class="article-note">{% if hidden_reason == "short_post" %}短帖，暂只收长文。{% endif %}这篇不出现在按天、作者列表和检索里。</p>
+    <p class="article-note">{% if hidden_reason == "short_post" %}短帖，暂只收长文。{% endif %}这篇不出现在按天、作者列表和搜索里。</p>
     {% endif %}
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}
@@ -131,7 +131,7 @@
     {% endif %}
   </article>
 </div>
-{# 提问：选中一句、或者在下面的框里写一句，回答写在那一句旁边（article-ask.js）。没有脚本时框照常提交到问库，别的都是链接。 #}
+{# 提问：选中一句、或者在下面的框里写一句，回答写在那一句旁边（article-ask.js）。没有脚本时框照常提交，别的都是链接。 #}
 {% if asks %}
 <section class="askthis askp" aria-labelledby="ask-this">
   <h2 id="ask-this">问这篇</h2>

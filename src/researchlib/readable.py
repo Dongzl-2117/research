@@ -1,0 +1,315 @@
+"""一段原文先给读者看哪几句，哪半句画线。搜索页的每一条、AI 挑出来的每一段（ask_arrange）都这样排。
+
+原文一个字不改，只决定摆出来的从哪一句到哪一句：从整句开始，到整句结束，前后的收着，点「展开」原处打开。
+以前检索页按字数截（220 字，从半句话中间开始，前后各一个省略号），读不成一段话，条条都要点开才看得懂。
+Zhilin 12-23：「我只是觉得搜索结果 和搜索页面都不好」。
+
+纯文字，不连库、不调模型。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from researchlib.ask_quotes import sentences, squash
+from researchlib.output_safety import redact_subscription_links
+from researchlib.present_text import polish_display_text, rejoin_chunk_lines
+
+# 先摆出来的大约这么多字，手机上七八行。
+SHOWN = 170
+# 一句话比这长的（口述稿、识图的字常常一逗到底），在分号、逗号处再分，免得一条就占满一屏。
+LONG = 130
+# 画线的那半句最长这么多字，最短也要有这么多（「美团与淘宝闪购：」这样的几个字不算一句话）。
+KEY = 60
+KEY_LEAST = 8
+# 英文按字母数，同样的意思大约是中文的两倍半长。
+LATIN = 2.5
+
+# 软连字符、零宽空格：有的公众号正文里每隔几个字夹一个，页面上看不见，却让字对不上、行断不开。
+_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
+# 没下下来的外链图在正文里留的那一行，搜索页本来就不放图，不占地方。
+_NO_IMAGE = re.compile(r"\s*\*?\[外部图片已省略\]\*?\s*")
+_ENGLISH_END = re.compile(r"[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
+_CJK = re.compile(r"[\u3400-\u9fff]")
+_STRONG = re.compile(r"[；;]")
+_WEAK = re.compile(r"[，,：:]")
+_CLAUSE = re.compile(r"[^，,；;：:。！？!?]+[，,；;：:。！？!?]*")
+_EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
+# 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
+_LEANS = re.compile(
+    r"(?:所以|因此|因而|于是|但是?|可是|然而|而且?|不过|并且|同时|然后|其中|另外|再|反而|否则|这|那|它|他|她|其|该|前者|后者)"
+)
+_ENDS = "。！？!?…”’」』）)》】"
+_LEFTOVER = " \t，,；;：:。、！？!?”’」』）)》】"
+
+# 讲道理的话里常见的词：因果，和钱从哪里来、花到哪里去。Zhilin 11-17 定的好段落是「讲清公司怎么赚钱、为什么能赚钱」。
+_REASONS = re.compile(
+    r"因为|所以|因此|从而|导致|意味着|只要|只有|才能|才会|靠|省|赚|毛利|净利|利润|成本|费用|周转|复购|规模|差价|定价|价格|"
+    r"效率|粘性|份额|垄断|本质|原因|关键"
+)
+# 这样的词写到这么多个就算讲透了，再多不加分。
+_ENOUGH = 4
+
+Groups = Sequence[tuple[float, Sequence[str]]]
+
+
+@dataclass(frozen=True)
+class Unit:
+    """断句以后的一小截：第几行，在这一行里从哪到哪。"""
+
+    line: int
+    start: int
+    end: int
+
+    def of(self, lines: Sequence[str]) -> str:
+        return lines[self.line][self.start : self.end]
+
+
+@dataclass(frozen=True)
+class Shown:
+    """排好的一段。lines 一行一段，每段切成几截 (文字, 样子)：样子是空的照常显示，"key" 画线，"rest" 先收着。"""
+
+    lines: tuple[tuple[tuple[str, str], ...], ...]
+    chars: int
+    hidden: int
+
+    @property
+    def text(self) -> str:
+        """先摆出来的那几句，不带收着的。"""
+        kept = ("".join(text for text, look in line if look != "rest").strip() for line in self.lines)
+        return "\n".join(line for line in kept if line)
+
+    @property
+    def key(self) -> str:
+        return "".join(text for line in self.lines for text, look in line if look == "key")
+
+
+def tidy(text: str) -> list[str]:
+    """库里的一段正文排成页面上的几行，和阅读页同一套规则：被排版切开的句子接回去，订阅地址遮掉。"""
+    clean = polish_display_text(redact_subscription_links(text or "")).translate(_INVISIBLE)
+    return [line for line in rejoin_chunk_lines(clean) if not _NO_IMAGE.fullmatch(line)]
+
+
+def units(lines: Sequence[str]) -> list[Unit]:
+    out: list[Unit] = []
+    for number, line in enumerate(lines):
+        long = int(LONG * LATIN) if _latin(line) else LONG
+        for start, end in sentences(line):
+            out += [Unit(number, a, b) for a, b in _split(line, start, end, long)]
+    return out
+
+
+def _latin(text: str) -> bool:
+    return len(_CJK.findall(text)) * 5 < len(text)
+
+
+def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
+    """英文先按句号断。太长的一句先在分号处分，还长的在逗号处分；每截至少 long 的一半，不碎成小条。"""
+    pieces = []
+    for mark in _ENGLISH_END.finditer(line, start, end):
+        pieces.append((start, mark.end()))
+        start = mark.end()
+    pieces.append((start, end))
+    for edge in (_STRONG, _WEAK):
+        smaller: list[tuple[int, int]] = []
+        for a, b in pieces:
+            if b - a <= long:
+                smaller.append((a, b))
+                continue
+            for mark in edge.finditer(line, a, b):
+                if mark.end() - a >= long // 2 and b - mark.end() >= long // 4:
+                    smaller.append((a, mark.end()))
+                    a = mark.end()
+            smaller.append((a, b))
+        pieces = smaller
+    return pieces
+
+
+def _hits(text: str, groups: Groups) -> frozenset[int]:
+    folded = text.casefold()
+    return frozenset(
+        number
+        for number, (_weight, forms) in enumerate(groups)
+        if any(form and form.casefold() in folded for form in forms)
+    )
+
+
+def _reasons(text: str, groups: Groups) -> set[str]:
+    """写到的讲道理的词。搜的词自己带着的不算：搜「怎么赚钱」，「很多人问它怎么赚钱」并没有讲为什么。"""
+    own = [form.casefold() for _weight, forms in groups for form in forms]
+    return {word for word in _REASONS.findall(text) if not any(word in form for form in own)}
+
+
+def _weigh(found: Iterable[int], groups: Groups) -> float:
+    return sum(max(groups[number][0], 0.01) for number in found)
+
+
+def excerpt(lines: Sequence[str], groups: Groups = (), *, near: str = "", size: int = SHOWN) -> Shown:
+    """按搜的词挑先看的几句：写到的词最多、最少见的那几句，凑满 size 个字左右。
+
+    groups 是检索的词组和权重（retrieval.Query.snippet_groups）。near 是分最高的那一块原文：词先在它里面找，
+    一个词都没写到（按意思找来的）就从它开头摆起。
+    """
+    every = units(lines)
+    if not every:
+        return Shown((), 0, 0)
+    if _latin("".join(lines)):
+        size = int(size * LATIN)
+    inside = _inside(lines, every, near)
+    found = [_hits(unit.of(lines), groups) for unit in every]
+    why = [_reasons(unit.of(lines), groups) for unit in every]
+    # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
+    # 却没有下一段「不靠商品差价，靠会员费」值得先看。
+    worth = min((weight for weight, _forms in groups), default=0)
+    best: tuple[float, int, int, int] | None = None
+    core = (inside[0], inside[0])
+    for first in inside if any(found[index] for index in inside) else range(len(every)):
+        if not found[first]:
+            continue
+        covered: set[int] = set()
+        reasons: set[str] = set()
+        used = 0
+        for last in range(first, len(every)):
+            used += every[last].end - every[last].start
+            if used > size and last > first:
+                break
+            covered |= found[last]
+            reasons |= why[last]
+            score = _weigh(covered, groups) + worth * min(len(reasons), _ENOUGH) / _ENOUGH
+            # 一样多的取讲道理多的，再取写得最集中的：几个词落在同一句里，比散在三句里的更像在回答问题。
+            rank = (round(score, 3), min(len(reasons), _ENOUGH), first - last, -first)
+            if best is None or rank > best:
+                best, core = rank, (first, last)
+    first, last = _grow(lines, every, core, size)
+    return show(lines, every[first], every[last], _key(lines, every[core[0] : core[1] + 1], groups, worth))
+
+
+def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
+    """near 那一块落在哪几截上。对不上就是全部。"""
+    whole = list(range(len(every)))
+    target = squash("".join(tidy(near))) if near else ""
+    if not target:
+        return whole
+    joined = ""
+    starts: list[int] = []
+    for unit in every:
+        starts.append(len(joined))
+        joined += squash(unit.of(lines))
+    at = joined.find(target[:40])
+    if at < 0:
+        return whole
+    end = at + len(target)
+    kept = [index for index in whole if at <= starts[index] < end]
+    return kept or whole
+
+
+def _grow(lines: Sequence[str], every: list[Unit], core: tuple[int, int], size: int) -> tuple[int, int]:
+    first, last = core
+    used = sum(unit.end - unit.start for unit in every[first : last + 1])
+
+    def fits(index: int, room: float) -> bool:
+        return 0 <= index < len(every) and used + every[index].end - every[index].start <= room
+
+    # 一段话从头开始最好读；接着上一句说的，多超一点也把上一句带上。
+    while first and (_LEANS.match(every[first].of(lines).lstrip(_EDGE)) or every[first].line == every[first - 1].line):
+        leans = _LEANS.match(every[first].of(lines).lstrip(_EDGE)) is not None
+        if not fits(first - 1, size * (1.3 if leans else 1)):
+            break
+        first -= 1
+        used += every[first].end - every[first].start
+    while fits(last + 1, size):
+        last += 1
+        used += every[last].end - every[last].start
+    while fits(first - 1, size) and used < size * 0.6:
+        first -= 1
+        used += every[first].end - every[first].start
+    return first, last
+
+
+def _key(lines: Sequence[str], core: Sequence[Unit], groups: Groups, worth: float) -> tuple[int, int, int] | None:
+    """画线的半句：同一句里挨着的几小句，写到的词和道理最多，又最短。只碰到一个词、又没讲道理的不画，那不叫关键。"""
+    best: tuple[float, int, int] | None = None
+    chosen = None
+    for unit in core:
+        line = lines[unit.line]
+        if _is_heading(line):
+            continue
+        longest = int(KEY * LATIN) if _latin(line) else KEY
+        clauses = [(m.start(), m.end()) for m in _CLAUSE.finditer(line, unit.start, unit.end)]
+        _start, end = _trim(line, unit.start, unit.end)
+        for i in range(len(clauses)):
+            for j in range(i, len(clauses)):
+                a, b = _trim(line, clauses[i][0], clauses[j][1])
+                if b - a > longest and j > i:
+                    break
+                if b - a < KEY_LEAST:
+                    continue
+                text = line[a:b]
+                covered = _hits(text, groups)
+                reasons = min(len(_reasons(text, groups)), _ENOUGH)
+                if _apart(text, covered, groups) + reasons / 2 < 2:
+                    continue
+                rank = (round(_weigh(covered, groups) + worth * reasons / _ENOUGH, 3), reasons, a - b)
+                if best is None or rank > best:
+                    # 后面只剩几个字就到句号的，画到底：「毛利率从很差，变得更差」断在逗号上就读不通。
+                    best, chosen = rank, (unit.line, a, end if end - b <= KEY_LEAST * 2 else b)
+    return chosen
+
+
+def _is_heading(line: str) -> bool:
+    """「拼多多的竞争优势/护城河」这样单独一行、没有标点的短句是小标题，不画线。"""
+    return len(line) <= 30 and not re.search(r"[，,。；;：:！？!?]", line)
+
+
+def _apart(text: str, covered: Iterable[int], groups: Groups) -> int:
+    """写到了几个分开的词。「商业模式」切成「商业」和「模式」两个词，挨在一起的算一个。"""
+    folded = text.casefold()
+    spans = sorted(
+        (at, at + len(form))
+        for number in covered
+        for form in groups[number][1]
+        if form and (at := folded.find(form.casefold())) >= 0
+    )
+    count, reach = 0, -1
+    for start, end in spans:
+        if start > reach:
+            count += 1
+        reach = max(reach, end)
+    return count
+
+
+def _trim(line: str, a: int, b: int) -> tuple[int, int]:
+    while a < b and line[a] in _EDGE:
+        a += 1
+    while b > a and line[b - 1] in _EDGE:
+        b -= 1
+    return a, b
+
+
+def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int] | None = None) -> Shown:
+    """从 first 到 last 摆出来，别的收着。key 是（第几行，从哪，到哪）。"""
+    out = []
+    shown = 0
+    for number, line in enumerate(lines):
+        if not first.line <= number <= last.line:
+            out.append(((line, "rest"),))
+            continue
+        a = first.start if number == first.line else 0
+        # 切块切在半句上的，开头常剩一个逗号或后引号，先不摆。
+        while number == first.line and a < first.end and line[a] in _LEFTOVER:
+            a += 1
+        b = last.end if number == last.line else len(line)
+        cuts = [(0, a, "rest"), (a, b, ""), (b, len(line), "rest")]
+        if key and key[0] == number and a <= key[1] < key[2] <= b:
+            cuts[1:2] = [(a, key[1], ""), (key[1], key[2], "key"), (key[2], b, "")]
+        out.append(tuple((line[i:j], look) for i, j, look in cuts if line[i:j].strip()))
+        shown += b - a
+    chars = sum(len(line) for line in lines)
+    return Shown(tuple(out), chars, chars - shown)
+
+
+def finished(text: str) -> bool:
+    """这几句是在整句处收的尾。不是的（太长的一句在逗号处分开的），页面上后面补省略号。"""
+    return text.rstrip()[-1:] in _ENDS

@@ -43,10 +43,10 @@
       <span aria-hidden="true">·</span>
       <a href="/articles/{{ article.id }}">文章页</a>
       <span aria-hidden="true">·</span>
-      <a href="/ask?article={{ article.id }}">问这篇</a>
+      <a href="/search?article={{ article.id }}">在这篇里搜</a>
       {% if has_children %}
       <span aria-hidden="true">·</span>
-      <a href="/ask?tree={{ article.id }}">问这个目录</a>
+      <a href="/search?tree={{ article.id }}">在这个目录里搜</a>
       {% endif %}
     </p>
     {% if body_html %}<div class="prose">{{ body_html }}</div>{% endif %}

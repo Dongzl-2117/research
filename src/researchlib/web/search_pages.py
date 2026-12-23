@@ -1,0 +1,449 @@
+"""搜索页（/search）：一个框。出来先是能直接读的原文，想省时间再请 AI 读完（交给 ask_pages）。
+
+12-23 起检索和问库合成这一页。Zhilin：「看看搜索和问库能不能直接合并一下 反正问库也是基于搜索结果总结的」；
+「你还是要给出对应的引用部分 而不是点进去一定是全文」。
+
+- 一条是一段原文：先摆最要紧的几句（readable），其余的点「展开」原处打开，点标题才去全文。
+- 打开这一页不调模型。请 AI 读完是读者自己按的按钮，交到 POST /ask。
+- 还没搜的时候，列五句现成的问法和问过的（ask_home）。
+- 框下面两栏是谁写的（who）、哪段时间（when），换成 author、source、from、to 再查；翻页和别的链接只带后面这几个。
+- view=article 一篇一张卡片；article= 只在一篇里找，默认按原文顺序。
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from markupsafe import Markup, escape
+
+from researchlib import embeddings, readable
+from researchlib.financial_evidence import numeric_signature
+from researchlib.llm import llm_configured
+from researchlib.present_text import polish_display_text
+from researchlib.retrieval import full_match_counts, search_articles, search_fragments
+from researchlib.snippets import highlight_snippet, highlight_title
+from researchlib.web import article_ask, ask_home, queries
+from researchlib.web.present import day_key, format_date, page_window
+from researchlib.web.routes import (
+    _author_groups,
+    _card,
+    _decorate,
+    _page_number,
+    _query_string,
+    _source_map,
+    active_sources,
+    database,
+    display_titles,
+    render_page,
+)
+from researchlib.web.scoping import resolve_scope
+from researchlib.zsxq_comments import guest_comment_authors, guest_comment_chunk, source_owners
+
+router = APIRouter()
+
+PAGE_SIZE = 20
+QUERY_CHARS = 500
+# 时间那一栏逐年列几年，再往前并成一项。
+YEARS = 5
+# 小标题比这长的多半是一整段正文（飞书笔记把一段话标成标题），不跟在文章名后面。
+HEADING_CHARS = 40
+
+
+@router.get("/search")
+def search(request: Request):
+    params = narrowed(request.query_params)
+    # 别的页面点过来、带着填好的一句现成的问法。
+    filled = {params.get("form", ""): {name[5:]: value for name, value in params.items() if name[:5] == "slot_"}}
+    with database(request) as conn:
+        sources = active_sources(request, conn)
+        return page(request, conn, sources, params, (params.get("q") or "").strip()[:QUERY_CHARS], filled=filled)
+
+
+def narrowed(params) -> dict[str, str]:
+    """框下面两栏换成 author、source、from、to。链接里直接带着这几个的照旧。"""
+    out = dict(params.items())
+    if "who" in out:
+        kind, _, value = out.pop("who").partition(":")
+        out["author"] = value if kind == "author" else ""
+        out["source"] = value if kind == "source" else ""
+    # 选了「自己选日期」的，用旁边两个日期框里填的。
+    if (when := out.pop("when", "pick")) != "pick":
+        out["from"], _, out["to"] = when.partition("..")
+    return out
+
+
+def page(
+    request: Request, conn, sources, params: dict, query: str, *,
+    filled: dict | None = None, problem: str = "", at: str = "", status_code: int = 200,
+):
+    """这一页。problem 是交给 AI 没交成时给读者看的话，at 是哪一句现成的问法填错了。"""
+    settings = request.app.state.settings
+    scope, info = resolve_scope(params, sources, empty_intersection=True)
+    limited = {key: getattr(scope, key) for key in ("article_id", "tree_id", "company_id")}
+    # 只在一篇、一个目录里找的，框下面不列作者和时间，原来选的由表单带着。
+    one_article = bool(scope.article_id or scope.tree_id)
+    carried = ("company", "article", "tree", *(("author", "source", "from", "to") if one_article else ()))
+    if scope.company_id is not None and queries.get_company(conn, scope.company_id) is None:
+        raise HTTPException(status_code=404)
+    base = {
+        "q": query, "author": info["author"], "source": info["source"], "company": info["company"] or "",
+        "from": info["from"], "to": info["to"], "article": scope.article_id, "tree": scope.tree_id,
+    }
+    context = {
+        "nav": "search",
+        "title": f"搜索 {query[:60]}" if query else "搜索",
+        "sources": sources,
+        "sample_banner": queries.sample_state(conn, [source.id for source in sources]),
+        "query": query,
+        "problem": problem,
+        "problem_at": at,
+        "subject": ask_home.about(limited, ask_home.names(conn, sources, [limited], settings.display_timezone)),
+        "whole_href": "/search?" + _query_string(**{**base, "article": "", "tree": "", "company": ""}),
+        "one_article": one_article,
+        "kept": {key: base[key] for key in carried if base[key]},
+        "when": _periods(datetime.now(ZoneInfo(settings.display_timezone)).date(), info),
+        "dates": info,
+        "passages": [],
+        "results": [],
+    }
+    if not query:
+        context |= ask_home.starters(conn, settings, sources, info, filled)
+        context["who"] = _who(sources, {}, info)
+        return render_page(request, "search.html", context, status_code=status_code)
+    number = _page_number(params.get("page"))
+    found = None
+    if params.get("view") != "article":
+        by_position = params.get("sort") != "score"
+        found = _passages(conn, settings, sources, scope, base, query, number, by_position)
+    # 只写了作者名、没有要找的词时按文章列（这位作者的文章）。
+    if found is None:
+        found = _articles(conn, settings, sources, scope, base, query, number)
+    if found["page"] != number:
+        # 书签里的页码超出现在的结果时，重新取最后一页的内容。
+        last = request.url.include_query_params(page=found["page"]).query
+        return RedirectResponse(f"/search?{last}", status_code=303)
+    context |= found
+    context["who"] = _who(sources, found.pop("counts"), info)
+    context["offer"] = {
+        "ready": llm_configured(settings),
+        "fields": {key: value for key, value in base.items() if value},
+        "models": ask_home.models(settings),
+        "nonce": secrets.token_hex(8),
+    } if number == 1 and (context["passages"] or context["results"]) else None
+    return render_page(request, "search.html", context, status_code=status_code)
+
+
+# —— 一条一段原文 ——
+
+
+def _passages(conn, settings, sources, scope, base: dict, query: str, number: int, by_position: bool) -> dict | None:
+    by_id = _source_map(sources)
+    found = search_fragments(
+        conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE, by_position=by_position
+    )
+    if not (found.query and found.query.terms):
+        return None
+    zone = settings.display_timezone
+    fragments = _without_guests(conn, found.fragments, by_id)
+    titles = display_titles(
+        conn,
+        [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
+         for f in fragments],
+        by_id, zone,
+    )
+    groups = found.query.snippet_groups()
+    current, pages, _offset = page_window(found.total, number, PAGE_SIZE)
+    inside = scope.article_id is not None
+    if inside:
+        count = f"{found.total} 处"
+        turned = {**base, "sort": "score" if by_position else ""}
+        switch = {"text": "按相关度排" if by_position else "按原文顺序排", "href": "/search?" + _query_string(**turned)}
+    else:
+        count = f"{found.total} 段原文，出自 {found.articles} 篇"
+        switch = {"text": "按文章看", "href": "/search?" + _query_string(**base, view="article")}
+    return {
+        "view": "passage",
+        "passages": [
+            said(fragment, titles[fragment.article_id], by_id[fragment.source_id], groups, zone,
+                 more="" if inside else "/search?" + _query_string(**{**base, "article": fragment.article_id}))
+            for fragment in fragments
+        ],
+        "count": count,
+        "switch": switch,
+        "form_extra": {"sort": "score"} if inside and not by_position else {},
+        "semantic_note": embeddings.status_note(conn) if found.query.content_terms else "",
+        "firms": _firms(conn, found.query, query, scope) if number == 1 and not inside else [],
+        "counts": _counts(conn, found, scope, sources),
+        "page": current,
+        "pages": pages,
+        "page_href": "/search?" + _query_string(**base, sort="" if by_position else "score") + "&page=",
+    }
+
+
+def said(fragment, title: str, source, groups, zone: str, *, more: str = "") -> dict:
+    """一段原文排成页面上的样子。先摆哪几句、哪半句画线，见 readable。"""
+    lines = readable.tidy(fragment.text)
+    shown = readable.excerpt(lines, groups, near=fragment.peak.body or "")
+    heading = polish_display_text(fragment.heading or "").strip()
+    if len(heading) > HEADING_CHARS or heading == title:
+        heading = ""
+    stored = fragment.published_at
+    return {
+        "url": fragment.url,
+        "author": source.author,
+        "date": format_date(stored, zone) if stored else "",
+        "iso": day_key(stored, zone) if stored else "",
+        "title": title,
+        "heading": heading,
+        "words": words(shown),
+        "hidden": shown.hidden,
+        "more": fragment.more if more else 0,
+        "more_href": more,
+    }
+
+
+def words(shown: readable.Shown) -> Markup:
+    """排好的几行原文。收着的带 rest，展开才看得见。"""
+    return Markup("").join(
+        Markup('<p class="rest">{}</p>' if all(look == "rest" for _text, look in line) else "<p>{}</p>").format(
+            _line(line)
+        )
+        for line in shown.lines
+    )
+
+
+def _line(line) -> Markup:
+    """一行。收着的字前面断在半句上的，逗号换成省略号，展开以后照原样。"""
+    out = []
+    for at, (text, look) in enumerate(line):
+        tail = ""
+        if look != "rest" and at + 1 == len(line) - 1 and line[-1][1] == "rest" and not readable.finished(text):
+            kept = text.rstrip(" ，,；;：:、")
+            text, tail = kept, text[len(kept):]
+        if look == "key":
+            out.append(Markup("<mark>{}</mark>").format(text))
+        elif look == "rest" and len(line) > 1:
+            out.append(Markup('<span class="rest">{}</span>').format(text))
+        else:
+            out.append(escape(text))
+        if tail:
+            out.append(Markup('<span class="cut">……</span><span class="rest">{}</span>').format(tail))
+    return Markup("").join(out)
+
+
+def _without_guests(conn, fragments, by_id):
+    """还没清评论的旧星球帖：读者评论那几块不进结果（文章页和接口也不给），整段都是评论的不列。"""
+    ids = sorted({f.article_id for f in fragments if by_id[f.source_id].kind == "zsxq"})
+    if not ids:
+        return fragments
+    bodies = {row["id"]: row["body_md"] or "" for row in conn.execute(
+        "SELECT id, body_md FROM articles WHERE id = ANY(%s)", (ids,)).fetchall()}
+    kept = []
+    for fragment in fragments:
+        if fragment.article_id in bodies:
+            guests = guest_comment_authors(bodies[fragment.article_id], source_owners(by_id[fragment.source_id])) or []
+            blocks = [b for b in fragment.blocks if not guest_comment_chunk(
+                {"lang": b.lang, "heading": b.heading, "body": b.body}, guests)]
+            if not blocks:
+                continue
+            if len(blocks) != len(fragment.blocks):
+                peak = fragment.peak if fragment.peak in blocks else blocks[0]
+                fragment = replace(fragment, blocks=blocks, peak=peak)
+        kept.append(fragment)
+    return kept
+
+
+# —— 一篇一张卡片 ——
+
+
+def _articles(conn, settings, sources, scope, base: dict, query: str, number: int) -> dict:
+    by_id = _source_map(sources)
+    zone = settings.display_timezone
+    found = search_articles(conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE)
+    terms = found.terms
+    # 摘录窗口放在问的词最集中、最少见的地方（公司名比「商业」重），不停在第一处碰到常见词的地方。
+    groups = found.query.snippet_groups() if found.query else None
+    # 检索结果不带正文，星球标题是正文开头截下的半句（没有省略号）时认不出来。先按卡片、文章页那一套
+    # 把标题补成整句，再标出命中的词。
+    titles = display_titles(
+        conn,
+        [{"id": hit.article_id, "source_id": hit.source_id, "title": hit.title, "published_at": hit.published_at}
+         for hit in found.hits],
+        by_id, zone,
+    )
+    results = []
+    shown: set[tuple] = set()
+    for hit in found.hits:
+        snippets, best = _card_snippets(hit, query, terms, groups, shown)
+        results.append(_card(
+            {"id": hit.article_id, "title": titles[hit.article_id], "published_at": hit.published_at},
+            by_id[hit.source_id],
+            settings,
+            title=highlight_title(titles[hit.article_id], query, terms=terms),
+            extra={
+                "snippets": snippets,
+                "heading": best.heading if best else "",
+                "chunk": best.ord if best else None,
+                "anchor": best.anchor if best else "",
+                "partial": not hit.full,
+                "semantic": hit.semantic or bool(best and best.semantic_hit),
+            },
+        ))
+    results = _decorate(conn, results)
+    asked = bool(found.query and found.query.terms)
+    current, pages, _offset = page_window(found.available, number, PAGE_SIZE)
+    # 检索按相关度先取 2000 个段落再排，常见词全部命中的文章比这多，翻页翻不到的要说出来。
+    listed = found.available - found.partial - found.semantic
+    count = f"{found.total} 篇写全了" if asked else f"{found.total} 篇"
+    if listed < found.total:
+        count += f"，能翻到前 {listed} 篇，其余的加作者或时间再搜"
+    if found.semantic:
+        count += f"，{found.semantic} 篇意思相近"
+    if found.partial:
+        count += f"，{found.partial} 篇只写到一部分"
+    return {
+        "view": "article",
+        "results": results,
+        "first_partial": next((index for index, item in enumerate(results) if item.get("partial")), None),
+        "count": count,
+        "switch": {"text": "按段落看", "href": "/search?" + _query_string(**base)} if asked else None,
+        "form_extra": {"view": "article"} if asked else {},
+        "semantic_note": embeddings.status_note(conn) if asked and found.query.content_terms else "",
+        "firms": _firms(conn, found.query, query, scope) if number == 1 else [],
+        "counts": _counts(conn, found, scope, sources),
+        "page": current,
+        "pages": pages,
+        "page_href": "/search?" + _query_string(**base, view="article") + "&page=",
+    }
+
+
+_SNIPPET_TEXT = re.compile(r"[0-9A-Za-z一-鿿]+")
+
+
+def _snippet_key(snippet: Markup) -> tuple | None:
+    """只比读者能看到的摘录；标点可以不同，数字的单位和正负仍须相符。"""
+    plain = snippet.striptags()
+    text = "".join(_SNIPPET_TEXT.findall(plain)).lower()
+    if len(text) < 30:
+        return None
+    # 摘录会把换行压成空格。仅在比对表格摘录时，把右括号后的空格也当成可能的行尾，
+    # 免得最后一列的 (5,867) 紧接下一行行名时又和 5,867 合并。引文核对仍读取原始行。
+    numeric_text = re.sub(r"(?<=[)）]) +", "\n", plain) if "|" in plain else plain
+    return text, numeric_signature(numeric_text)
+
+
+def _card_snippets(hit, query: str, terms, groups, shown: set[tuple]):
+    """一张卡片上的摘录（最多两段）和卡片链接指向的那一段。
+
+    摘录是命中最集中处前后的一小段。相邻两块有几句重叠，命中常落在重叠处，同一篇的两段摘录就一字不差；
+    几篇文章里同一段话前后多了几个字，整块认不出重复，截出来的摘录却一样。按显示出来的字比：
+    这一页已经显示过的换这篇下一段备选（hit.spare），都显示过就照旧摘第一段。shown 记着这一页显示过的摘录。
+    """
+    picked = []
+    for passage in [*hit.passages, *hit.spare]:
+        snippet = highlight_snippet(polish_display_text(passage.body), query, terms=terms, groups=groups)
+        key = _snippet_key(snippet)
+        if key and key in shown:
+            continue
+        picked.append((passage, snippet))
+        if key:
+            shown.add(key)
+        if len(picked) >= 2:
+            break
+    if not picked and hit.passages:
+        first = hit.passages[0]
+        picked = [(first, highlight_snippet(polish_display_text(first.body), query, terms=terms, groups=groups))]
+    return [snippet for _, snippet in picked], (picked[0][0] if picked else None)
+
+
+# —— 框下面那一行 ——
+
+
+def _counts(conn, found, scope, sources) -> dict[str, int | None]:
+    """各来源有几篇写到。不受选了谁影响，不然选了一位作者，别的作者都显示 0 篇。
+
+    full 是词写全的篇数（文章级全文索引数的），listed 是列表里真列出来的篇数，取两边大的。整句话问的，常常没有
+    一篇把词写全，列表里却按意思找到几十篇：只看 full 会写着 0 篇，也点不到任何一位作者。
+    选了一位以后只在这位里找，别人列得出几篇不知道：这位列出来的比全库词写全的加起来还多时，别人只写名字（None）。
+    """
+    if not (found.query and found.query.terms):
+        return dict(found.counts)
+    everyone = replace(scope, source_ids=[source.id for source in sources])
+    if found.scope == everyone:
+        full = dict(found.counts)
+    else:
+        full = full_match_counts(conn, found.query, everyone)
+        # 选中的几个用检索时补过的（列表里排到、文章级索引数不到的也算），和总数一致。
+        for source_id, number in found.counts.items():
+            full[source_id] = max(full.get(source_id, 0), number)
+    chosen = set(scope.source_ids) if len(scope.source_ids) < len(sources) else set()
+    return _per_source([source.id for source in sources], full, found.listed, chosen)
+
+
+def _per_source(ids: list[str], full: dict, listed: dict, chosen: set[str]) -> dict[str, int | None]:
+    own = sum(listed.get(source_id, 0) for source_id in chosen)
+    names_only = own > sum(full.get(source_id, 0) for source_id in chosen) and own > sum(full.values())
+    return {
+        source_id: None if names_only and source_id not in chosen
+        else max(full.get(source_id, 0), listed.get(source_id, 0))
+        for source_id in ids
+    }
+
+
+def _who(sources, counts: dict[str, int | None], info: dict) -> dict:
+    """「谁写的」那一栏。一位作者有几个来源的（方伟的公众号和星球），也能只选一个。搜过以后写上各有几篇，没有的不列。"""
+    current = f"source:{info['source']}" if info["source"] else f"author:{info['author']}" if info["author"] else ""
+    order, grouped = _author_groups(sources)
+
+    def option(value: str, label: str, ids: list[str]) -> dict | None:
+        numbers = [counts.get(source_id) for source_id in ids] if counts else []
+        total = None if None in numbers or not numbers else sum(numbers)
+        if total == 0 and value != current:
+            return None
+        return {"value": value, "label": label if total is None else f"{label}（{total} 篇）", "on": value == current}
+
+    options, groups = [], []
+    for author in order:
+        own = grouped[author]
+        single = option(f"author:{author}", author, [source.id for source in own])
+        # 链接里选的是某一个来源，而这位作者只有这一个来源：就是选了这位作者。
+        if single and len(own) == 1 and info["source"] == own[0].id:
+            single["on"] = True
+        if single:
+            options.append(single)
+        if len(own) > 1:
+            split = [option(f"source:{source.id}", source.name, [source.id]) for source in own]
+            if any(split):
+                groups.append({"label": f"只看{author}的", "options": [item for item in split if item]})
+    return {"options": options, "groups": groups}
+
+
+def _periods(today: date, info: dict) -> list[dict]:
+    """「哪段时间」那一栏：几个常用的、逐年的，加上自己选的那一段。"""
+    options = [
+        ("", "不限时间"),
+        (f"{today - timedelta(days=article_ask.RECENT_DAYS)}..", "最近三个月"),
+        (f"{today - timedelta(days=365)}..", "最近一年"),
+        *((f"{year}-01-01..{year}-12-31", f"{year} 年") for year in range(today.year, today.year - YEARS, -1)),
+        (f"..{today.year - YEARS}-12-31", f"{today.year - YEARS} 年以前"),
+    ]
+    current = f"{info['from']}..{info['to']}" if info["from"] or info["to"] else ""
+    picked = current not in {value for value, _label in options}
+    options.append(("pick", ask_home.span(info["from"], info["to"]) if picked else "自己选日期"))
+    return [
+        {"value": value, "label": label, "on": value == ("pick" if picked else current)} for value, label in options
+    ]
+
+
+def _firms(conn, query, text: str, scope) -> list[dict]:
+    """问到的公司有公司页的，框下面给个去处。搜的正好是作者名，给作者页。"""
+    firms = [{"id": item["id"], "name_zh": item["name_zh"]} for item in (query.companies if query else [])]
+    if not firms and scope.company_id is None:
+        firms = queries.matching_companies(conn, text)
+    return [{"text": f"{item['name_zh']}公司页", "href": f"/companies/{item['id']}"} for item in firms[:2]]

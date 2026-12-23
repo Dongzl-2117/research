@@ -1,0 +1,103 @@
+"""一段原文先给读者看哪几句、哪半句画线（readable）。正文都是编的。"""
+
+import time
+
+from researchlib import readable
+
+SHOP = [(1.0, ("开市客", "costco")), (0.4, ("赚钱", "赚的", "赚"))]
+INTRO = "开市客的故事常被讲起，很多人问过它怎么赚钱。店开在城郊，停车场很大，周末总是排队。"
+WHY = "它卖货几乎不加价，利润主要靠会员费，因为价格低，会员才愿意每年续费。"
+REST = "后来又开了加油站。油价比旁边便宜一截，顺路加满的人多了，进店的次数也多了。"
+
+
+def _joined(shown):
+    return ["".join(text for text, _look in line) for line in shown.lines]
+
+
+def test_the_original_is_never_changed_only_folded():
+    lines = [INTRO, WHY, REST * 4]
+    shown = readable.excerpt(lines, SHOP)
+    assert _joined(shown) == lines
+    assert shown.chars == sum(map(len, lines))
+    assert shown.hidden == shown.chars - sum(len(t) for line in shown.lines for t, look in line if look != "rest")
+    assert 0 < shown.hidden < shown.chars
+
+
+def test_what_shows_first_starts_and_ends_on_whole_sentences():
+    shown = readable.excerpt([INTRO + WHY + REST * 6], SHOP)
+    assert shown.text.startswith(("开市客的故事", "店开在城郊", "它卖货"))
+    assert shown.text.endswith("。") and readable.finished(shown.text)
+    assert len(shown.text) <= readable.SHOWN * 1.3
+
+
+def test_the_sentence_that_explains_beats_the_one_that_only_names_the_words():
+    """讲清为什么赚钱的那句排在前面，只把词写全的介绍收着。"""
+    filler = "这家店的装修很简单，货架直接放在地上，灯也没有几盏。" * 5
+    shown = readable.excerpt([INTRO + filler, "开市客" + WHY[1:] + filler], SHOP)
+    assert "利润主要靠会员费" in shown.text and "停车场" not in shown.text
+    assert "利润主要靠会员费" in shown.key
+
+
+def test_the_underline_stays_inside_one_sentence_and_reads_to_the_end():
+    shown = readable.excerpt([INTRO, "开市客" + WHY[1:]], SHOP)
+    assert shown.key and len(shown.key) <= readable.KEY + readable.KEY_LEAST * 2
+    assert "。" not in shown.key and shown.key in "开市客" + WHY[1:]
+    # 只写到一个词、没讲道理的不画线。
+    assert readable.excerpt(["开市客周末人很多。"], SHOP).key == ""
+
+
+def test_a_heading_line_is_shown_but_never_underlined():
+    shown = readable.excerpt(["开市客的赚钱方式和毛利成本", "店里的货不多。"], SHOP)
+    assert shown.text.startswith("开市客的赚钱方式") and shown.key == ""
+
+
+def test_a_sentence_leaning_on_the_one_before_brings_it_along():
+    lead = "会员每年先交一笔钱。"
+    shown = readable.excerpt([("别的事情说了很多很多。" * 12) + lead + "所以开市客不靠差价赚钱。"], SHOP)
+    assert lead + "所以开市客不靠差价赚钱。" in shown.text
+
+
+def test_an_endless_sentence_is_cut_at_a_comma():
+    spoken = "，".join(f"第{n}家店的开市客也是这样赚钱的" for n in range(40)) + "。"
+    shown = readable.excerpt([spoken], SHOP)
+    assert len(shown.text) <= readable.SHOWN * 1.3
+    assert shown.text.endswith("，") and not readable.finished(shown.text)
+
+
+def test_the_best_block_is_searched_first():
+    """分最高的那一块在中间：先看它，不跑到前面一块去。"""
+    first = "开市客很会赚钱，开市客一直很会赚钱。" + "别的话。" * 40
+    second = "开市客赚的是会费。" + "别的话。" * 40
+    shown = readable.excerpt([first, second], SHOP, near=second)
+    assert "开市客赚的是会费" in shown.text
+    # 一个词都没写到（按意思找来的）：从那一块开头摆起。
+    plain = readable.excerpt(["甲说完了。" * 40, "乙接着说。" * 40], SHOP, near="乙接着说。" * 40)
+    assert plain.text.startswith("乙接着说。") and plain.key == ""
+
+
+def test_english_is_measured_by_letters_and_split_at_periods():
+    groups = [(1.0, ("costco",)), (0.4, ("membership",))]
+    story = "The parking lot is large and the lines are long on weekends. " * 8
+    point = "Costco earns nearly all of its profit from the membership fee, so it can sell goods close to cost. "
+    shown = readable.excerpt([story + point + story], groups)
+    assert point.strip() in shown.text
+    assert len(shown.text) <= readable.SHOWN * readable.LATIN * 1.3
+    assert "membership fee" in shown.key
+
+
+def test_tidy_drops_invisible_characters_and_missing_pictures():
+    lines = readable.tidy("开\u00ad市\u200b客靠会员费赚钱。\n\n*[外部图片已省略]*\n\n第二行。")
+    assert lines == ["开市客靠会员费赚钱。", "第二行。"]
+
+
+def test_nothing_to_show():
+    assert readable.excerpt([], SHOP).text == ""
+    assert readable.tidy("") == []
+
+
+def test_runs_of_marks_do_not_stall():
+    """一条坏输入不能卡住网页线程：几万个省略号、逗号、句号也得很快排完。"""
+    started = time.monotonic()
+    for mark in ("…", "，", "。", ". ", "；", "！？"):
+        readable.excerpt(readable.tidy("开市客赚钱" + mark * 20000 + "开市客"), SHOP)
+    assert time.monotonic() - started < 5

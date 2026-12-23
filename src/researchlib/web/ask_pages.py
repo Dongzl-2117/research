@@ -1,5 +1,7 @@
-"""问库的几页：首页（/ask）、回答（/ask/{id}，等着写和写好了是同一页）、问过的（/ask/past）、用到的原文（/ask/{id}/passages）。
+"""请 AI 读完以后的几页：回答（/ask/{id}，等着写和写好了是同一页）、问过的（/ask/past）、
+用到的原文（/ask/{id}/passages）。
 
+- 问的地方在搜索页（search_pages）：框里写的先列原文，要 AI 读完再按一下；五句现成的问法填好直接交。以前的 /ask 转过去。
 - 打开这几页不调用模型。花钱的只有 POST /ask 和「重新写」。
 - 文章页上问的（选中一句、读到一半问一句）写在那一句旁边，内容从 /ask/{id}/note 取，见 article_ask。
 - 问题有三种来法：在框里自己写；五句现成的问法填空（ask_forms）；按天那一页的「这一天讲了什么」。
@@ -15,9 +17,7 @@ import hashlib
 import logging
 import re
 import secrets
-from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -26,23 +26,17 @@ from starlette.concurrency import run_in_threadpool
 from researchlib import ask_forms, ask_gather, ask_layout, ask_quotes, ask_wait
 from researchlib.ask import answer_checks, retry, start
 from researchlib.ask_model import DEPTH_FULL, FAST_EFFORT, form_choice, recorded_choice
-from researchlib.ask_model import menu as ask_model_menu
 from researchlib.feedback import add_missing, citation_hash, toggle_irrelevant
 from researchlib.feedback import marks as feedback_marks
-from researchlib.llm import llm_configured
-from researchlib.sources import authored_sources
-from researchlib.web import article_ask, queries
+from researchlib.web import article_ask, ask_home, queries, search_pages
 from researchlib.web.present import format_date
 from researchlib.web.routes import (
     WITHHELD_NOTE,
-    _author_groups,
     _query_string,
     _same_origin,
-    _source_map,
     active_sources,
     cited_titles,
     database,
-    display_titles,
     render_page,
     withhold_citations,
 )
@@ -52,18 +46,6 @@ router = APIRouter()
 logger = logging.getLogger("researchlib.web.ask_pages")
 
 SCOPE_KEYS = ("author", "source", "saved_sources", "company", "from", "to", "article", "tree")
-# 五句现成的问法里先填好的字：直接点就能问，也看得出该填什么。
-EXAMPLES: dict[str, dict[str, str]] = {
-    "explain": {"company": "泡泡玛特"},
-    "compare": {"a": "开市客", "b": "山姆"},
-    "change": {"author": "方伟", "company": "泡泡玛特"},
-    "debate": {"topic": "Meta 的 AI 投入"},
-    "critique": {"claim": ""},
-}
-TOPICS = ("Meta 的 AI 投入", "拼多多的 Temu", "腾讯的 AI", "即时零售", "英伟达的护城河")
-# 问不了模型时（次数满了、没有凭证）首页上列几段找到的原文。
-FOUND = 12
-PAST_ON_HOME = 4
 PAST_PER_PAGE = 50
 FEEDBACK_ERRORS = {
     "ref": "贴文章链接或编号，例如 /articles/123",
@@ -72,21 +54,14 @@ FEEDBACK_ERRORS = {
 }
 
 
-# —— 首页 ——
+# —— 问 ——
 
 
 @router.get("/ask")
 def ask_page(request: Request):
-    params = request.query_params
-    with database(request) as conn:
-        sources = active_sources(request, conn)
-        _scope, info = resolve_ask_scope(params, sources)
-        filled = {params.get("form") or "": {name[5:]: value for name, value in params.items() if name[:5] == "slot_"}}
-        context = _home(
-            request, conn, sources, info,
-            question=(params.get("q") or "")[:500], filled=filled,
-        )
-    return render_page(request, "ask.html", context)
+    """以前单独的问库首页，12-23 起并进搜索页。旧链接带着的问题、范围、填好的那一句都跟过去。"""
+    query = request.url.query
+    return RedirectResponse("/search" + (f"?{query}" if query else ""), status_code=303)
 
 
 @router.post("/ask")
@@ -102,10 +77,8 @@ async def ask_submit(request: Request):
 
 def _submit(request: Request, fields: dict[str, str]):
     settings = request.app.state.settings
-    params = {key: fields.get(key, "") for key in SCOPE_KEYS}
-    if fields.get("when"):
-        params["from"], _, params["to"] = fields["when"].partition("..")
-    question = fields.get("q", "").strip()[:500]
+    params = {key: search_pages.narrowed(fields).get(key, "") for key in SCOPE_KEYS}
+    question = fields.get("q", "").strip()[: search_pages.QUERY_CHARS]
     picked = fields.get("form", "")
     slots = {name[5:]: value for name, value in fields.items() if name.startswith("slot_")}
     provider, _, effort = fields.get("llm", "").partition(":")
@@ -115,26 +88,27 @@ def _submit(request: Request, fields: dict[str, str]):
     )
     with database(request) as conn:
         sources = active_sources(request, conn)
-        scope, info = resolve_ask_scope(params, sources)
+        scope, _info = resolve_ask_scope(params, sources)
         form, problem = _picked_form(picked, slots, question, scope, sources)
-        if not problem and form is None and not question:
-            return RedirectResponse("/ask?" + _query_string(**params), status_code=303)
-        result: dict = {}
-        if not problem:
-            result = start(
-                conn, settings, question, scope, sources, choice=choice, form=form,
-                request_id=_request_id(fields, question, form, params), reuse=not fields.get("again"),
+        if problem:
+            return search_pages.page(
+                request, conn, sources, params, "", filled={picked: slots}, problem=problem,
+                at=picked if picked in ask_home.EXAMPLES else "", status_code=400,
             )
-            if result["id"] is not None:
-                note = "?again=1" if result.get("reused") else ""
-                return RedirectResponse(f"/ask/{result['id']}{note}", status_code=303)
-        found = cited_titles(conn, result.get("citations") or [], sources, settings.display_timezone)
-        context = _home(
-            request, conn, sources, info, question="" if picked else question, filled={picked: slots},
-            problem=problem or result.get("error") or "", at=picked if picked in EXAMPLES else "",
-            found=found[:FOUND], terms=result.get("terms"),
+        if form is None and not question:
+            return RedirectResponse("/search?" + _query_string(**params), status_code=303)
+        result = start(
+            conn, settings, question, scope, sources, choice=choice, form=form,
+            request_id=_request_id(fields, question, form, params), reuse=not fields.get("again"),
         )
-    return render_page(request, "ask.html", context, status_code=400 if problem else 200)
+        if result["id"] is not None:
+            note = "?again=1" if result.get("reused") else ""
+            return RedirectResponse(f"/ask/{result['id']}{note}", status_code=303)
+        # 没交成（今天的次数满了、没有凭证、一段都没找到）：把话说在前面，原文照样列出来。
+        return search_pages.page(
+            request, conn, sources, params, ask_gather.search_text(form) if picked and form else question,
+            problem=result.get("error") or "",
+        )
 
 
 def _picked_form(picked: str, slots: dict, question: str, scope, sources) -> tuple[dict | None, str]:
@@ -159,172 +133,6 @@ def _request_id(fields: dict, question: str, form: dict | None, params: dict) ->
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:40]
 
 
-def _home(
-    request: Request, conn, sources, info: dict, *, question: str = "", filled: dict | None = None,
-    problem: str = "", at: str = "", found: list[dict] | None = None, terms: list | None = None,
-) -> dict:
-    settings = request.app.state.settings
-    zone = settings.display_timezone
-    allowed = _allowed(sources, info)
-    authors = list(_author_groups(allowed)[1])
-    names = queries.company_names(conn, [source.id for source in sources])
-    subject = _subject(conn, sources, info, zone)
-    values = {name: dict(slots) for name, slots in EXAMPLES.items()}
-    if info["company"] and (company := queries.get_company(conn, info["company"])):
-        about = company["name_zh"]
-        for name, slot in (("explain", "company"), ("change", "company"), ("debate", "topic")):
-            values[name][slot] = about
-        # 和谁比由读者填。正好是例子里的一家，另一家才照例子填上。
-        pair = list(EXAMPLES["compare"].values())
-        values["compare"] = {"a": about, "b": next(name for name in pair if name != about) if about in pair else ""}
-    # 「看法怎么变的」只能问作者，公司财报没有看法。
-    writers = sorted({source.author for source in authored_sources(sources) if source.author}, key=_first_author)
-    if info["author"] in writers:
-        values["change"]["author"] = info["author"]
-    for name, slots in (filled or {}).items():
-        if name in values:
-            values[name].update({slot: text for slot, text in slots.items() if slot in values[name]})
-    return {
-        "nav": "ask",
-        "title": "问库",
-        "sources": sources,
-        "sample_banner": queries.sample_state(conn, [source.id for source in sources]),
-        "question": question,
-        "problem": problem,
-        "problem_at": at,
-        "found": found or [],
-        "terms": terms or [],
-        "filters": info,
-        "subject": subject,
-        "one_article": bool(info.get("article") or info.get("tree")),
-        "authors": authors,
-        "periods": _periods(datetime.now(ZoneInfo(zone)).date(), info),
-        "models": _models(settings),
-        "llm_ready": llm_configured(settings),
-        "forms": values,
-        "form_authors": writers,
-        "companies": names,
-        "topics": TOPICS,
-        "past": _past(conn, sources, zone, PAST_ON_HOME, without=ask_forms.NOTE_FORMS),
-        "nonce": secrets.token_hex(8),
-    }
-
-
-def _allowed(sources, info: dict) -> list:
-    if info.get("source"):
-        return [source for source in sources if source.id == info["source"]]
-    if "source_options" in info:
-        return [source for source in sources if source.id in info["source_options"]]
-    return sources
-
-
-def _first_author(name: str) -> tuple[int, str]:
-    return (0 if name == EXAMPLES["change"]["author"] else 1, name)
-
-
-def _subject(conn, sources, info: dict, zone: str) -> str:
-    """从文章、目录、公司、作者页点过来的，只在那里面找。全库时是空的。"""
-    scope = {f"{key}_id": parse_int(str(info.get(key) or "")) for key in ("article", "tree", "company")}
-    parts = [_about(scope, _names(conn, sources, [scope], zone))]
-    if not (scope["article_id"] or scope["tree_id"]):
-        if info.get("source"):
-            parts.append(next(source.name for source in sources if source.id == info["source"]))
-        elif "source_options" in info and not info["author"] and len(info["source_options"]) < len(sources):
-            kept = [source.name for source in sources if source.id in info["source_options"]]
-            parts.append("、".join(kept) or "原来的来源（现在都停用了）")
-    return "，".join(part for part in parts if part)
-
-
-def _names(conn, sources, scopes: list[dict], zone: str) -> dict:
-    """这几次提问限定的文章、目录和公司现在叫什么。文章只认还展示着的，隐藏了的不把标题露出来。"""
-    ids = [scope.get(key) for scope in scopes for key in ("article_id", "tree_id")]
-    seen = queries.visible_article_ids(conn, ids, [source.id for source in sources])
-    rows = queries.title_rows(conn, sorted(seen))
-    shown = display_titles(conn, rows, _source_map(sources), zone)
-    return {
-        "articles": {row["id"]: shown.get(row["id"]) or row["title"] for row in rows},
-        "companies": queries.company_titles(conn, [scope.get("company_id") for scope in scopes]),
-    }
-
-
-def _about(scope: dict, names: dict) -> str:
-    """限定的那一篇、那个目录或那家公司。"""
-    if article := scope.get("article_id") or scope.get("tree_id"):
-        name = names["articles"].get(article)
-        if name is None:
-            return "一篇已经不在库里的文章"
-        return f"《{name}》" if scope.get("article_id") else f"「{name}」这个目录"
-    if company := scope.get("company_id"):
-        name = names["companies"].get(company)
-        return f"写到{name}的文章" if name else "写到原来那家公司的文章"
-    return ""
-
-
-def _periods(today: date, info: dict) -> list[dict]:
-    """时间那一栏：几个常用的，加上链接里带来的那一段。"""
-    options = [
-        ("", "不限时间"),
-        (f"{today - timedelta(days=article_ask.RECENT_DAYS)}..", "最近三个月"),
-        (f"{today - timedelta(days=365)}..", "最近一年"),
-        (f"{today.year}-01-01..", f"{today.year} 年以来"),
-    ]
-    current = f"{info['from']}..{info['to']}" if info["from"] or info["to"] else ""
-    if current not in {value for value, _label in options}:
-        options.append((current, _span(info["from"], info["to"])))
-    return [{"value": value, "label": label, "on": value == current} for value, label in options]
-
-
-# 思考强度给读者看的说法。
-THINKING = {"low": "想得快", "medium": "想得适中", "high": "想得深", "xhigh": "想得最深", "max": "想得最深"}
-
-
-def _models(settings) -> list[dict]:
-    """用哪家、想多深。第一项是默认：全读想得最深，只读最相关的想得快（ask_model）。"""
-    menu = ask_model_menu(settings)
-    default = menu["default"]["provider"]
-    out = []
-    for provider in sorted(menu["providers"], key=lambda item: item["id"] != default):
-        if provider["id"] == default:
-            out.append({"value": "", "label": provider["label"]})
-        out += [
-            {"value": f"{provider['id']}:{effort['id']}",
-             "label": f"{provider['label']}，{THINKING.get(effort['id'], effort['label'])}"}
-            for effort in provider["efforts"]
-        ]
-    return out
-
-
-def _past(conn, sources, zone: str, limit: int, offset: int = 0, without: tuple[str, ...] = ()) -> list[dict]:
-    rows = queries.recent_answers(conn, limit, offset, without)
-    names = _names(conn, sources, [row["scope"] or {} for row in rows], zone)
-    ids = [source.id for source in sources]
-    seen = queries.visible_article_ids(conn, [item for row in rows for item in row["cited"] or []], ids)
-    out = []
-    for row in rows:
-        kept = all(item in seen for item in row["cited"] or [])
-        said = {"running": "正在写", "error": "没写完，点开可以重写"}.get(row["status"], "")
-        if not said:
-            # 引用的文章后来被隐藏、来源停用了：回答整条收起，列表里也不留开头那句（R6）。
-            said = ask_layout.opening(row["opening"]) if kept else "引用的原文已经不展示了"
-        form, article = ask_forms.stored(row["scope"]), (row["scope"] or {}).get("article_id")
-        # 文章页上问的，点过去看它在那一句旁边。
-        beside = form is not None and ask_forms.of(form).article and article in names["articles"]
-        out.append({
-            "href": f"/articles/{article}#a-{row['id']}" if beside else f"/ask/{row['id']}",
-            "title": _plain_title(form, row),
-            "scope": _scope_line(row, sources, names),
-            "date": format_date(row["created_at"], zone),
-            "said": said,
-        })
-    return out
-
-
-def _plain_title(form: dict | None, row: dict) -> str:
-    if form is not None:
-        return ask_forms.title(form)
-    return ask_forms.OLD_BUTTONS.get(row["question"], row["question"])
-
-
 @router.get("/ask/past")
 def ask_past(request: Request):
     settings = request.app.state.settings
@@ -333,12 +141,12 @@ def ask_past(request: Request):
     with database(request) as conn:
         sources = active_sources(request, conn)
         # 多取一条，看后面还有没有。
-        rows = _past(conn, sources, settings.display_timezone, PAST_PER_PAGE + 1, offset)
+        rows = ask_home.past(conn, sources, settings.display_timezone, PAST_PER_PAGE + 1, offset)
         banner = queries.sample_state(conn, [source.id for source in sources])
     return render_page(
         request, "ask_past.html",
         {
-            "nav": "ask", "title": "问过的", "sources": sources, "sample_banner": banner,
+            "nav": "search", "title": "问过的", "sources": sources, "sample_banner": banner,
             "past": rows[:PAST_PER_PAGE],
             "newer": number - 1,
             "older": number + 1 if len(rows) > PAST_PER_PAGE else 0,
@@ -357,7 +165,7 @@ def ask_answer(request: Request, answer_id: int):
         banner = queries.sample_state(conn, [source.id for source in sources])
     return render_page(
         request, "answer.html",
-        {"nav": "ask", "sources": sources, "sample_banner": banner, **context},
+        {"nav": "search", "sources": sources, "sample_banner": banner, **context},
     )
 
 
@@ -422,7 +230,8 @@ def _answer(request: Request, conn, sources, answer_id: int) -> dict:
     if row["answer"] and not withheld and row["status"] != "error":
         layout = ask_layout.build(row["answer"], shown, form).as_dict()
     choice = recorded_choice(settings, stats)
-    title = _plain_title(form, row)
+    thinking = ask_home.THINKING.get(choice.effort, "") if choice else ""
+    title = ask_home.plain_title(form, row)
     # 重发这个问题用的几个字段：「再写一篇」「读完全部再写一篇」。
     resend = {key: str(value) for key, value in info.items() if key in SCOPE_KEYS and value}
     if len({source.author for source in sources if source.id in (scope.get("source_ids") or [])}) > 1:
@@ -443,7 +252,7 @@ def _answer(request: Request, conn, sources, answer_id: int) -> dict:
         "kind": form["id"] if form else "",
         "title": title,
         "heading": ask_layout.heading(form, title),
-        "scope": _scope_line(row, sources, _names(conn, sources, [scope], zone)),
+        "scope": ask_home.scope_line(row, sources, ask_home.names(conn, sources, [scope], zone)),
         "error": WITHHELD_NOTE if withheld else row["error"],
         "can_retry": row["status"] == "error",
         "layout": layout,
@@ -456,7 +265,7 @@ def _answer(request: Request, conn, sources, answer_id: int) -> dict:
         "failed": len(stats.get("failed_batches") or []),
         "checks": [] if withheld else _mismatches(row, citations, sources),
         "date": format_date(row["created_at"], zone),
-        "model": " · ".join(part for part in (row["model"], THINKING.get(choice.effort, "") if choice else "") if part),
+        "model": " · ".join(part for part in (row["model"], thinking) if part),
         "again": bool(request.query_params.get("again")) and row["status"] == "done",
         # 只读了一部分的，给「读完全部再写一篇」；整篇都读了的（只问一篇短文）不给。
         "partial": bool(row["status"] == "done" and choice and choice.fast and not stats.get("read_all")),
@@ -499,45 +308,13 @@ def _how(choice, *, full: bool = False) -> dict[str, str]:
     return {"depth": DEPTH_FULL if full else choice.depth, "llm": f"{choice.provider}:{effort}"}
 
 
-def _scope_line(row: dict, sources, names: dict) -> str:
-    """题目下面那一行：这次只看了哪里。看的是全库就不写。"""
-    scope = row["scope"] or {}
-    form = ask_forms.stored(scope)
-    if form is not None and ask_forms.of(form).article:
-        # 文章页上的几种问法，有的看这一篇，有的恰好是看别的文章。
-        return f"在{_about(scope, names)}里问的"
-    parts = [_about(scope, names)]
-    recorded = scope.get("source_ids")
-    if recorded is not None and not (scope.get("article_id") or scope.get("tree_id")):
-        chosen = [source for source in sources if source.id in recorded]
-        authors = {source.author for source in chosen}
-        if not chosen:
-            parts.append("现在都停用了的来源")
-        elif len(authors) == 1 and len({source.author for source in sources}) > 1:
-            author = next(iter(authors))
-            every = all(source in chosen for source in sources if source.author == author)
-            parts.append(author if every else "、".join(source.name for source in chosen))
-    since, until = scope.get("date_from") or "", scope.get("date_to") or ""
-    if since or until:
-        parts.append(_span(since, until))
-    kept = "，".join(part for part in parts if part)
-    # 日期、英文名前面空一格。
-    return f"只看{' ' if kept[0].isascii() else ''}{kept}" if kept else ""
-
-
-def _span(since: str, until: str) -> str:
-    if since and until:
-        return since if since == until else f"{since} 至 {until}"
-    return f"{since} 以后" if since else f"{until} 以前"
-
-
 def _question_href(question: str, info: dict) -> str:
     """「接着问」点下去：填进框里或那一句现成的问法里，读者看过再交，不直接开写。"""
     form = ask_forms.match(question)
     if form is not None:
         return article_ask.href(form)
     kept = {key: str(info[key]) for key in ("article", "tree", "author") if info.get(key)}
-    return "/ask?" + urlencode({"q": question, **kept})
+    return "/search?" + urlencode({"q": question, **kept})
 
 
 @router.get("/ask/{answer_id}/passages")
@@ -569,11 +346,11 @@ def ask_passages(request: Request, answer_id: int):
     return render_page(
         request, "ask_passages.html",
         {
-            "nav": "ask",
+            "nav": "search",
             "title": "用到的原文",
             "sources": sources,
             "sample_banner": banner,
-            "result": {"id": answer_id, "title": _plain_title(form, row), "status": row["status"]},
+            "result": {"id": answer_id, "title": ask_home.plain_title(form, row), "status": row["status"]},
             "used": [item for item in items if item.get("cited")],
             "rest": [item for item in items if not item.get("cited")],
             "terms": row["terms"] or [],
