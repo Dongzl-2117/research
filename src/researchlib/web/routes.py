@@ -1440,6 +1440,30 @@ def _search_scope_links(base: dict, source: str) -> dict:
     }
 
 
+def _source_tabs(sources, facet_ids, full: dict, listed: dict, selected: str) -> tuple[list[dict], int | None]:
+    """来源那一排标签：[{id, name, count}]，和「全部来源」后面的篇数。是 None 的只写名字，不写数。
+
+    full 是词写全的篇数（文章级全文索引数的），listed 是列表里真列出来的篇数，取两边大的。整句话问的，常常没有
+    一篇把词写全，列表里却按意思找到几十篇：只看 full 会写着 0 篇，也点不到任何一个来源。
+
+    选了一个来源以后只在它里面找，别的来源列得出几篇不知道：它列出来的比词写全的多，总数就不写；比全库词写全的
+    加起来还多（整句话问的），别的来源也只写名字。
+    """
+    own = listed.get(selected, 0) if selected else 0
+    unsure = own > full.get(selected, 0)
+    names_only = unsure and own > sum(full.values())
+    tabs = [
+        {
+            "id": source.id,
+            "name": source.name,
+            "count": None if names_only and source.id != selected
+            else max(full.get(source.id, 0), listed.get(source.id, 0)),
+        }
+        for source in sources if source.id in facet_ids
+    ]
+    return tabs, None if unsure else sum(tab["count"] for tab in tabs)
+
+
 def _search_page_redirect(request, page: int):
     """书签里的页码超出现在的结果时，重新取最后一页的内容。"""
     query = request.url.include_query_params(page=page).query
@@ -1465,6 +1489,7 @@ def search_page(request: Request):
         page = _page_arg(request)
         found = None
         count_map: dict[str, int] = {}
+        listed_map: dict[str, int] = {}
         semantic_note = ""
         # 检索页默认按片段列（专门讲这件事的那一段，点了直达）；view=article 是原来的一篇一张卡片。
         view = "article" if request.query_params.get("view") == "article" else "passage"
@@ -1491,6 +1516,7 @@ def search_page(request: Request):
                     count_map[source_id] = max(count_map.get(source_id, 0), number)
             else:
                 count_map = dict(found.counts)
+            listed_map = found.listed
             # 有具体的词才走语义检索；没用上（没配、没算向量、服务连不上）或向量没算完时说一句。
             if found.query and found.query.content_terms:
                 semantic_note = embeddings.status_note(conn)
@@ -1532,7 +1558,6 @@ def search_page(request: Request):
                 )
             )
         results = _decorate(conn, results)
-    total_all = sum(count_map.values())
     total = found.total if found else 0
     available = found.available if found else 0
     # 检索按相关度先取 2000 个段落再排，常见词全部命中的文章比这多，翻页翻不到的要说出来。
@@ -1541,12 +1566,8 @@ def search_page(request: Request):
     current_page, pages, _offset = page_window(available, page, SEARCH_PAGE_SIZE)
     if current_page != page:
         return _search_page_redirect(request, current_page)
-    source_counts = []
-    facet_ids = set(facet_scope.source_ids)
-    for source in sources:
-        if source.id not in facet_ids:
-            continue
-        source_counts.append({"id": source.id, "name": source.name, "count": count_map.get(source.id, 0)})
+    source_counts, total_all = _source_tabs(
+        sources, set(facet_scope.source_ids), count_map, listed_map, info["source"])
     _order, grouped = _author_groups(sources)
     entity_authors = [name for name in grouped if query and (name == query or (len(query) >= 2 and query in name))]
     base = {
@@ -1671,15 +1692,11 @@ def _fragment_page(request, conn, query, scope, facet_scope, info, sources, by_i
             ),
         })
         results.append(card)
-    total_all = sum(count_map.values())
     current_page, pages, _offset = page_window(found.total, page, SEARCH_PAGE_SIZE)
     if current_page != page:
         return _search_page_redirect(request, current_page)
-    facet_ids = set(facet_scope.source_ids)
-    source_counts = [
-        {"id": source.id, "name": source.name, "count": count_map.get(source.id, 0)}
-        for source in sources if source.id in facet_ids
-    ]
+    source_counts, total_all = _source_tabs(
+        sources, set(facet_scope.source_ids), count_map, found.listed, info["source"])
     _order, grouped = _author_groups(sources)
     entity_authors = [name for name in grouped if name == query or (len(query) >= 2 and query in name)]
     scoped_title = ""

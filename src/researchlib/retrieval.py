@@ -22,7 +22,7 @@ import json
 import math
 import re
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -262,6 +262,7 @@ class SearchResult:
     available: int = 0  # 能翻到的篇数（全部命中排在前，部分命中在后）
     semantic: int = 0  # 词没写全、按意思排进前面那一档的篇数（标「语义相关」），不算进 total
     scope: Scope | None = None  # counts 是在这个范围里数的（问题里点了作者时比页面选的窄）
+    listed: dict[str, int] = field(default_factory=dict)  # 各来源排在前面那一档的篇数：全部命中加语义相关
 
 
 _QUOTE = re.compile(r'"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』')
@@ -2707,6 +2708,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
         available=len(ordered),
         semantic=by_meaning,
         scope=effective,
+        listed=dict(Counter(counts) + Counter(hit.source_id for hit in full_hits if hit.semantic)),
     )
 
 
@@ -2899,6 +2901,7 @@ class FragmentResult:
     counts: dict[str, int]  # 按来源分的全部命中篇数（来源分面照旧按文章数）
     scope: Scope | None = None
     article_total: int = 0  # 只在一篇里找时：这篇里一共几处
+    listed: dict[str, int] = field(default_factory=dict)  # 列表里的片段来自各来源的几篇
 
 
 def _lang_group(ord_: int) -> int:
@@ -3102,13 +3105,15 @@ def search_fragments(
     else:
         listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
         article_total = 0
+    article_sources = {f.article_id: f.source_id for f in listed}
     return FragmentResult(
         fragments=listed[offset : offset + limit],
         total=len(listed),
-        articles=len({f.article_id for f in listed}),
+        articles=len(article_sources),
         terms=query.highlight_terms(),
         query=query,
         counts=counts,
         scope=effective,
         article_total=article_total,
+        listed=dict(Counter(article_sources.values())),
     )

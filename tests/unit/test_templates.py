@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
@@ -169,6 +170,33 @@ def _search_page(**extra):
     )
     context.update(extra)
     return _env().get_template("search.html").render(**context)
+
+
+def test_source_tabs_say_how_many_are_listed():
+    """词写全的篇数和真列出来的篇数取两边大的；选了一个来源，别的来源没数过就只写名字。"""
+    from researchlib.web.routes import _source_tabs
+
+    sources = [SimpleNamespace(id=name, name=name) for name in ("甲", "乙", "丙", "停用")]
+
+    def tabs(full, listed, selected=""):
+        rows, total = _source_tabs(sources, {"甲", "乙", "丙"}, full, listed, selected)
+        return [row["count"] for row in rows], total
+
+    # 整句话问的，没有一篇把词写全，列表里有 9 篇。
+    assert tabs({}, {"甲": 7, "乙": 2}) == ([7, 2, 0], 9)
+    # 常见词：词写全的比翻得到的多。
+    assert tabs({"甲": 200, "乙": 30}, {"甲": 60, "乙": 8}) == ([200, 30, 0], 230)
+    # 选了甲：整句话问的，别的来源只写名字；常见词照旧写全库的数。
+    assert tabs({"乙": 1}, {"甲": 40}, "甲") == ([40, None, None], None)
+    assert tabs({"甲": 200, "乙": 30}, {"甲": 90}, "甲") == ([200, 30, 0], 230)
+    # 选了丙，只按意思找到一篇：别的来源词写全的数还是准的，照写，只有总数不写。
+    assert tabs({"甲": 200, "乙": 30}, {"丙": 1}, "丙") == ([200, 30, 1], None)
+    html = _search_page(
+        active_source="甲", total_all=None,
+        source_counts=[{"id": "甲", "name": "甲", "count": 40}, {"id": "乙", "name": "乙", "count": None}],
+    )
+    assert "<span>全部来源</span></a>" in html and "<span>乙</span></a>" in html
+    assert '<span>甲</span><span class="num">40</span></a>' in html
 
 
 def test_search_template_without_hits():

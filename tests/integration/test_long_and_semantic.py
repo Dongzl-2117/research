@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime
 
@@ -223,9 +224,40 @@ def test_search_finds_articles_by_meaning_and_marks_them(conn, settings, fake_ve
     assert 0 <= model < store
     assert "语义相关" in page[:store]
     assert 'href="/articles/3' not in page
-    # 它不算「全部命中」：上面的篇数和左边的来源计数（全文索引数的）对得上，语义相关另报。
+    # 它不算「全部命中」，另报；来源标签上的篇数算上它，不然写着 0 篇，点不到任何来源。
     assert "0 篇全部命中 · 1 篇语义相关 · 1 篇部分命中" in page
-    assert '<span>全部来源</span><span class="num">0</span>' in page
+    assert _tabs(page) == [("全部来源", "1"), ("方伟公众号", "1")]
+
+
+def _tabs(page: str) -> list[tuple[str, str]]:
+    """检索页来源那一排：[(名字, 篇数)]，没写数的是空串。"""
+    row = page.split('aria-label="来源"', 1)[1].split("</nav>", 1)[0]
+    return re.findall(r'<span>([^<]+)</span>(?:<span class="num">(\d+)</span>)?', row)
+
+
+def test_source_tabs_count_what_is_listed_when_no_article_has_every_word(conn, settings, fake_vectors):
+    """整句话问的，没有一篇把词写全：以前上面写「全部来源 0」，下面列着几十篇，点不到任何一个来源。"""
+    _store(
+        conn, settings, FANGWEI,
+        [
+            _doc("model", "开市客笔记", "Costco 靠会员费赚钱，商品几乎不赚毛利，低价换来续费率。", month=1),
+            _doc("fee", "会员费", "Costco 的会员费就是利润，续费率九成，低价是会员费换来的。", month=2),
+        ],
+    )
+    _store(conn, settings, FEISHU, [
+        _doc("docs/会员制__x.md", "会员制", "Costco 低价，毛利很薄，靠会员费。", feishu=True)])
+    question = {"q": "costco 商业模式凭什么成立"}
+    with TestClient(create_app(settings)) as client:
+        everything = client.get("/search", params=question).text
+        picked = client.get("/search", params={**question, "source": FANGWEI}).text
+        plain = client.get("/search", params={"q": "会员费", "source": FANGWEI}).text
+    assert "3</span> 处片段" in everything
+    assert _tabs(everything) == [("全部来源", "3"), ("方伟公众号", "2"), ("林文丰飞书", "1")]
+    # 选了一个来源，别的来源列得出几篇没有另搜一遍：只写名字，照样点得到。
+    tabs = dict(_tabs(picked))
+    assert tabs["方伟公众号"] == "2" and tabs["全部来源"] == tabs["林文丰飞书"] == ""
+    # 词写全的照旧按全文索引数，选了来源也数全部来源。
+    assert _tabs(plain) == [("全部来源", "3"), ("方伟公众号", "2"), ("林文丰飞书", "1")]
 
 
 def _costco_notes(conn, settings):
