@@ -59,7 +59,8 @@ _ADDED = re.compile(r"增|减|新|开(?!支)|(?<!相)关|new\b|net\b|open|clos|a
 _HOLDS = re.compile(r"截至|拥有|超过|设有|\b(?:had|have|operate|employ|more than|over|as of|at the end)\b", re.I)
 _IN_ALL = re.compile(r"全球|共有?|合[共计]|总[数计]|worldwide|global|\btotal|\bcountries", re.I)
 _FIGURE = re.compile(
-    r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d")
+    r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d"
+    r"|周转[^。；]{0,45}?(?<![\d.月])\d[\d.]*+\s?[天日]")
 _CHANGE = re.compile(
     r"同比|增[长加至幅]|上[升涨]|提[升高]|下[降跌滑]|减[少至]|降[低至]|扩大|收窄|较(?:上年|去年|20\d\d)|相比"
     r"|\b(?:increas|decreas|gr[eo]w|declin|rose|fell|higher|lower|compared|up |down )", re.I)
@@ -103,6 +104,7 @@ _TURNED = re.compile(
     r"|放缓|放慢|加[速快]|减速|走[高低强弱]|承压|大[增减涨跌]|原因|[涨跌])+")
 _YEAR_ALONE = re.compile(
     r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
+_SET_ASIDE = re.compile("(?:的|之)?(?:拨备|跌价|减值)")  # 问库存，「存货拨备」说的是提了多少拨备
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
 TOLD = 1.25  # 到这个分，是在讲它；不到的，只是附注的表里有这几个字，或者说别的事时带了一句。
 
@@ -115,9 +117,9 @@ def named(groups: Groups, asked: str = "") -> Groups:
     「门店数」「（多少）家门店」拆成门店和数量。
     """
     every = []
-    for names in metric.asked(asked):
-        every.append((max((weight for weight, forms in groups if forms[0] in names[0]), default=1.0), names))
-        groups = [(weight, forms) for weight, forms in groups if forms[0] not in names[0]]
+    for said, names in metric.asked(asked):
+        every.append((max((weight for weight, forms in groups if forms[0] in said), default=1.0), names))
+        groups = [(weight, forms) for weight, forms in groups if forms[0] not in said]
     for weight, forms in groups:
         thing = _HOW_MANY.sub("", forms[0]).lstrip("家个名间")
         if thing in _ENGLISH and thing != forms[0]:
@@ -320,7 +322,7 @@ def _first(folded: str, words: Sequence[Sequence[str]]) -> tuple[int, int]:
 def _stands(folded: str, at: int, form: str) -> bool:
     before = folded[at - 1] if at else " "
     if not form[0].isascii():
-        return before != "非"
+        return before != "非" and metric.is_it(folded, at, form)
     if before.isascii() and before.isalnum():
         return False
     after = folded[at + len(form):][:2]
@@ -344,13 +346,15 @@ def _worth(
         named_here = len(titled | said) == len(words) and not _TRANSLATED.search(cells.label)
         off = only.row_off(cells.label, cells.names, heading) if only else 0.0
         # 「研发投入」这一节的表里是 53.6 亿元，费用表里的「研发费用」是 44.4 亿元：标题写着读者说的那一样的，就是它。
-        section = only is not None and words[0][0] in heading and words[0][0] in cells.label
+        section = only is not None and words[0][0] in cells.label and (only.held or words[0][0] in heading)
         return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * section - 0.2 * off
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
         return 0.0
     at, after = _first(line[start:end].casefold(), words)
+    if _SET_ASIDE.match(line, start + after) and not any(_SET_ASIDE.match(form) for forms in words for form in forms):
+        return 0.0
     said = line[starts:end]
     lead = _lead(line[starts:start + at])
     if only and (reported := only.reported(line, start, end)):  # 「……净溢利为18.16亿元，净利率为11.9%」
@@ -363,4 +367,5 @@ def _worth(
         sales = only is None and _SALES.match(line, start + after) is not None
         told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * sales
     off = only.off(line, start, end, heading) if only else 0.0
+    told += 0.1 * (only is not None and only.sums(line, start, end))
     return 0.3 * lead + told * (0.5 + 0.5 * lead) - 0.45 * off
