@@ -109,6 +109,17 @@ def test_a_piece_never_stops_at_a_colon():
     assert cut.text.endswith("机器坏了自己修。")
 
 
+def test_someone_elses_words_keep_the_name_under_them():
+    """文章里引的是李四的话，下面署着名：挑了引文，署名一起摆，不然读者当成文章作者自己说的。"""
+    text = ("“洗衣店没有回头客就没有生意。客人记得住的只有一件事：上次来，机器是不是好的，衣服干没干透。”\n——李四\n"
+            "周末青石洗衣又开了两家店，一家店一年收 26 万元，不请店员，所以剩得下 8 万。")
+    [cut] = arrange.settle(_reply(("回头客", [_pick(3, 1, 1, "没有回头客就没有生意")])), _pages(_item(3, text))).cuts
+    assert cut.text.endswith("衣服干没干透。”\n——李四")
+    # 挑的是下面那一段，不带上面的署名。
+    [cut] = arrange.settle(_reply(("省工资", [_pick(3, 3)])), _pages(_item(3, text))).cuts
+    assert cut.text.startswith("周末青石洗衣") and "李四" not in cut.text
+
+
 WAYS = (
     "青石洗衣靠三样把价钱压下来：1.店里不请店员，客人自己扫码付钱、自己把衣服搬进搬出，{0}"
     "意味着同样的收入别人亏钱它还能赚钱，隔壁的干洗店就是这样关掉的；"

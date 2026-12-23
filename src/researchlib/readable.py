@@ -23,6 +23,8 @@ from researchlib.present_text import polish_display_text, rejoin_chunk_lines, re
 
 # 先摆出来的大约这么多字，手机上七八行。
 SHOWN = 170
+# 一个词都没写到的一段，从头摆起，摆不满这么多成的（一行标题、一行「文章目录：」）往后找。
+PLENTY = 0.4
 # 一句话比这长的（口述稿、识图的字常常一逗到底），在分号、逗号处再分，免得一条就占满一屏。
 LONG = 130
 # 画线的那半句最长这么多字，最短也要有这么多（「美团与淘宝闪购：」这样的几个字不算一句话）。
@@ -95,23 +97,34 @@ _CUT_OFF = re.compile(r"(?:\.{3}|…)\s*$")
 _ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
 # 评论区每条上面写着谁、什么时候：「乘风破浪 回复网友（2024-11-22 22:40）」（zsxq_comments）。
 _STAMP = re.compile(r"[^（）]{1,40}（\d{4}-\d\d-\d\d \d\d:\d\d）")
+# 截图里的帖子，上面单独一行写着几号几点发的。
+_POSTED = re.compile(r"\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?\s*\d{1,2}:\d\d(?::\d\d)?")
+# 识图给小字加的一行注（ocr_units.SMALL_NOTE），文章开头的「文丨某某」「编辑丨某某」：先不摆，展开了看得到。
+_NOISE = re.compile(
+    r"\s*(?:（小字，可能认错）|(?:文|编辑|采访|撰文|作者|记者|整理|制图|题图|设计|运营|监制)\s*[丨|｜][^。！？!?|]{0,40})\s*")
+# 「——段永平」：上面那段话是谁说的，跟着上面走；下面是另一段话。
+_SIGNED = re.compile(r"\s*(?:—{1,2}|–|--)\s*[^，。；：！？!?]{1,24}")
+# 「王小明：……」「晚点 Auto：……」：这一行是谁说的。
+_SPEAKER = re.compile(r"\s*[^\s，。：:！？!?、；（）“”「」][^，。：:！？!?、；（）“”「」]{0,24}[：:]")
 _ENDS = "。！？!?…”’」』）)》】"
+_QUOTE_OPENS, _QUOTE_CLOSES = "“「『", "”」』"
 _LEFTOVER = " \t，,；;：:。、！？!?”’」』）)》】"
 # 句末标点后面可能还跟着的引号、括号。
 _CLOSERS = " ”’」』）)》】\"'"
 _OPENERS = " “‘「『（(《【"
 
 # 讲道理的话里常见的词：因果，和钱从哪里来、花到哪里去（_DEALS）。Zhilin 11-17 定的好段落是「讲清公司怎么赚钱、
-# 为什么能赚钱」。
+# 为什么能赚钱」。「省」不算「河南省」「省份」「省略」里的，「靠」不算「靠谱」「可靠」里的。
 _DEALS = re.compile(
-    r"省|赚|毛利|净利|利润|成本|费用|周转|复购|规模|差价|定价|价格|效率|粘性|份额|垄断"
+    r"(?<![江东南西北州川徽建苏肃海林宁各反跨个两亚邻壁抖省])省(?![略份市区会级委内外道际长理局重])"
+    r"|赚|毛利|净利|利润|成本|费用|周转|复购|规模|差价|定价|价格|效率|粘性|份额|垄断"
     r"|会员费|年费|加价|采购|租金|库存|佣金|抽成|补贴|续费|留存|差异化|心智"
     r"|\b(?:profit(?:s|able|ability)?|margins?|costs?|pric(?:e|es|ing)|scale|efficien(?:t|cy|cies)"
     r"|monopol(?:y|ies)|differentiat(?:ed|ion)|commoditi[sz]ed?|incentives?)\b",
     re.I,
 )
 _REASONS = re.compile(
-    r"因为|所以|因此|从而|导致|意味着|只要|只有|才能|才会|靠|本质|原因|关键"
+    r"因为|所以|因此|从而|导致|意味着|只要|只有|才能|才会|(?<!可)靠(?![谱近拢])|本质|原因|关键"
     r"|\b(?:because|therefore|thus|hence|means that|which means|leads? to|results? in|due to|thanks to|depends? on"
     r"|reasons?|why)\b|" + _DEALS.pattern,
     re.I,
@@ -335,6 +348,7 @@ def excerpt(
     没有别的写到搜的词，answers 是 0。skip 认出来的行（财报页脚的注）不挑，也不带。
     """
     every = units(lines)
+    every = [unit for unit in every if not _NOISE.fullmatch(lines[unit.line])] or every
     if not every:
         return Shown((), 0, 0)
     if _latin("".join(lines)):
@@ -351,77 +365,138 @@ def excerpt(
         main = lines[key[0]][key[1] : key[2]] if key else ""
         return repeats(unit.of(lines), told, groups) or repeats(main, told, groups)
 
-    again = {index for index, unit in enumerate(every) if told and old(unit)}  # 不挑，也不带
-    # 一篇讲几件事的，开头先把标题列一遍：目录里那一行不挑，后面再出现的那一次才是小标题，底下带着正文。
-    listed, titled = _contents(lines)
-    again |= {index for index, unit in enumerate(every) if unit.line in listed or skip and skip(lines[unit.line])}
-    stamps = {index for index, unit in enumerate(every) if _STAMP.fullmatch(lines[unit.line].strip())}
-    # 「没呢」「纯讲品牌的书没什么印象」：名字下面短短一句是回复，不是小标题。
-    heads = {index for index in _headings(lines, every) if index - 1 not in stamps}
-    opens = heads | {index for index, unit in enumerate(every) if unit.line in titled} | stamps
-    asides = _asides([unit.of(lines) for unit in every]) | stamps
-    # 停在冒号上，要说的在后面：和后面一句合起来才算一段话。
-    colons = {
-        index for index, unit in enumerate(every[:-1])
-        if index + 1 not in opens | again | asides and announces(unit.of(lines))
-    }
-    found = [_hits(unit.of(lines), groups) for unit in every]
+    parts = _parts(lines, every, lambda unit: bool(told and old(unit) or skip and skip(lines[unit.line])))
+    said = parts.said
+    found = [_hits(text, groups) for text in said]
+    for index in parts.signed:  # 署名写到的，算在那句话头上
+        found[index - 1] |= found[index]
+        found[index] = frozenset()
     # 只指着上文的句子不照它挑；别处一个词都没写到，才从它摆起，算没答上。
-    back = {index for index, unit in enumerate(every) if _POINTS_BACK.match(unit.of(lines))}
+    back = {index for index, text in enumerate(said) if _POINTS_BACK.match(text)}
     empty = not any(hits for index, hits in enumerate(found) if index not in back)
     if not empty:
         found = [frozenset() if index in back else hits for index, hits in enumerate(found)]
     # 截断的标题，别处有说全了的一句就不照它挑，哪怕那一句少写到一个最常见的词。
     weighed = [_weigh(hits, groups, asked) for hits in found]
-    cut = {index for index, unit in enumerate(every) if _CUT_OFF.search(unit.of(lines))}
+    cut = {index for index, text in enumerate(said) if _CUT_OFF.search(text)}
     whole = [weight for index, weight in enumerate(weighed) if index not in cut and found[index]]
     cut = {index for index in cut if whole and weighed[index] <= max(whole) + worth}
     found = [frozenset() if index in cut else hits for index, hits in enumerate(found)]
-    asides |= cut
+    parts = replace(parts, asides=parts.asides | cut)
     why = [
-        set() if index in back or _asking(text := unit.of(lines)) else _reasons(text, groups)
-        for index, unit in enumerate(every)
+        set() if index in back or _asking(text) else _reasons(text, groups) for index, text in enumerate(said)
     ]
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
     # 却没有下一段「不靠商品差价，靠会员费」值得先看。
     best: tuple[float, int, int, int] | None = None
-    start = inside[0]
-    if stamps:  # 评论一条一条各说各的：一个词都没写到，就摆说得最多的那一条
-        start = max(set(inside) - stamps, key=lambda index: every[index].end - every[index].start, default=start)
-    core = (start, start)
+    core = (inside[0], inside[0])
     for first in inside if any(found[index] for index in inside) else range(len(every)):
-        if not found[first] or first in again or first in asides:
+        if not found[first] or first in parts.again or first in parts.asides:
             continue
         covered: set[int] = set()
         reasons: set[str] = set()
         used = 0
         for last in range(first, len(every)):
-            used += every[last].end - every[last].start
-            room = size * 1.5 if last - 1 in colons else size
-            if last > first and (used > room or last in opens or last in again):
+            used += len(said[last])
+            room = size * 1.5 if last - 1 in parts.colons else size
+            if last > first and (used > room or last in parts.again or last in parts.opens and not parts.follows(last)):
                 break
             covered |= found[last]
             reasons |= why[last]
-            if last in opens or last in colons or last in asides:  # 光有小标题，下面的话还没带上
+            # 光有小标题，下面的话还没带上。
+            if last in parts.opens or last in parts.colons or last in parts.asides:
                 continue
             score = _weigh(covered, groups, asked, reasons) + worth * min(len(reasons), _ENOUGH) / _ENOUGH
             score -= worth if used > size else 0
+            score -= worth / 2 if parts.asking.issuperset(range(first, last + 1)) else 0
             # 一样多的取讲道理多的，再取写得最集中的：几个词落在同一句里，比散在三句里的更像在回答问题。
             rank = (round(score, 3), min(len(reasons), _ENOUGH), first - last, -first)
             if best is None or rank > best:
                 best, core = rank, (first, last)
-    first, last = _grow(lines, every, core, size, opens, again, asides)
-    told_here = [every[at] for at in range(core[0], core[1] + 1) if at not in opens | back]
+    if best is None:
+        core = _start(parts, inside, found, size)
+    first, last = _grow(parts, core, size)
+    told_here = [every[at] for at in range(core[0], core[1] + 1) if at not in parts.opens | back]
     key = _key(lines, told_here, groups, worth, asked)
     most = _weigh(range(len(groups)), groups) + worth
     answers = min(best[0] / most, 1.0) if best and most and not empty else 0.0
     return replace(show(lines, every[first], every[last], key), answers=answers)
 
 
+@dataclass(frozen=True)
+class _Parts:
+    """一段原文断成的句子，各是什么。几个集合装的都是第几句。"""
+
+    units: list[Unit]
+    said: list[str]
+    heads: set[int]  # 小标题
+    signed: set[int]  # 「——段永平」
+    replies: set[int]  # 评论上面写着谁、什么时候的那一行
+    opens: set[int]  # 上面这些：往前最多带到它，往后碰到它就停
+    asides: set[int]  # 「（参考：……）」、署名、谁什么时候发的：不挑，两头都不停在它上面
+    again: set[int]  # 前面摆过的、目录里的：不挑，也不带
+    colons: set[int]  # 停在冒号上，要说的在后面：和后面一句合起来才算一段话
+    spoken: set[int]  # 写着谁说的那一行里的：「王小明：……」
+    asking: set[int]  # 光是在问的：短短一句问话，对话里别人提的问题。答的话在后面
+
+    def chars(self, first: int, last: int) -> int:
+        return sum(map(len, self.said[first : last + 1]))
+
+    def follows(self, index: int) -> bool:
+        """标题下面紧跟着又一行标题，或者两三行话没打标点：接着往下找正文。再多的是书的封面、图上的标签，
+        数着「1、2、3」的多半是目录，「TSLA | 110.45」是表格。"""
+        run = {index - 1, index} <= self.heads and not {index - 3, index - 2} <= self.heads
+        return run and not counted(self.said[index]) and "|" not in self.said[index]
+
+
+def _parts(lines: Sequence[str], every: list[Unit], old: Callable[[Unit], bool]) -> _Parts:
+    said = [unit.of(lines) for unit in every]
+    # 一篇讲几件事的，开头先把标题列一遍：目录里那一行不挑，后面再出现的那一次才是小标题，底下带着正文。
+    listed, titled = _contents(lines)
+    again = {index for index, unit in enumerate(every) if unit.line in listed or old(unit)}
+    replies = {index for index, unit in enumerate(every) if _STAMP.fullmatch(lines[unit.line].strip())}
+    stamps = replies | {index for index, unit in enumerate(every) if _POSTED.fullmatch(lines[unit.line].strip())}
+    signed = {index for index, text in enumerate(said) if index and _SIGNED.fullmatch(text)}
+    # 「没呢」「纯讲品牌的书没什么印象」：名字下面短短一句是回复，不是小标题。
+    heads = {index for index in _headings(lines, every) if index - 1 not in stamps} - signed
+    opens = heads | {index for index, unit in enumerate(every) if unit.line in titled} | stamps | signed
+    asides = _asides(said) | stamps | signed
+    return _Parts(
+        every, said, heads, signed, replies, opens, asides, again,
+        colons={
+            index for index, text in enumerate(said[:-1])
+            if index + 1 not in opens | again | asides and announces(text)
+        },
+        spoken={index for index, unit in enumerate(every) if _SPEAKER.match(lines[unit.line])},
+        asking={
+            index for index, text in enumerate(said) if _asking(text) or _asked(text) and _SPEAKER.match(text)
+        },
+    )
+
+
+def _start(parts: _Parts, inside: list[int], found: Sequence[Collection[int]], size: int) -> tuple[int, int]:
+    """没有一处写到了词、又带着正文的，从哪一句摆起。写到的只是标题、图表的名字，就是那一行；一个词都没写到的，
+    从头找第一处摆得出一段话的；评论一条一条各说各的，摆说得最多的那一条。"""
+    able = [index for index in inside if index not in parts.again | parts.asides] or inside
+    able = [index for index in able if found[index]] or able
+    if parts.replies:
+        able.sort(key=lambda index: -len(parts.said[index]))
+    most, core = 0, (able[0], able[0])
+    for at in able:
+        body = next((index for index in range(at, len(parts.said)) if index not in parts.heads), at)
+        to = body if all(map(parts.follows, range(at + 1, body))) else at
+        long = parts.chars(*_grow(parts, (at, to), size))
+        if long > most:
+            most, core = long, (at, to)
+        if long >= size * PLENTY or parts.replies:
+            break
+    return core
+
+
 def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
     """near 那一块落在哪几截上。对不上就是全部。"""
     whole = list(range(len(every)))
-    target = squash("".join(tidy(near))) if near else ""
+    target = squash("".join(line for line in tidy(near) if not _NOISE.fullmatch(line))) if near else ""
     if not target:
         return whole
     joined = ""
@@ -437,21 +512,17 @@ def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
     return kept or whole
 
 
-def _grow(
-    lines: Sequence[str], every: list[Unit], core: tuple[int, int], size: int, opens: set[int], again: set[int],
-    asides: set[int],
-) -> tuple[int, int]:
-    """往两头带，凑满 size 个字，两头都尽量是整句。opens 是小标题：往前最多带到它，往后碰到它就停。
-    again 是前面摆过的，不带。asides 是「（参考：……）」，两头都不停在它上面。"""
+def _grow(parts: _Parts, core: tuple[int, int], size: int) -> tuple[int, int]:
+    """往两头带，凑满 size 个字，两头都尽量是整句。"""
     first, last = core
-    ends = [0, *accumulate(unit.end - unit.start for unit in every)]
-    said = [unit.of(lines) for unit in every]
+    every, said, opens, asides = parts.units, parts.said, parts.opens, parts.asides
+    ends = [0, *accumulate(map(len, said))]
 
     def long(a: int, b: int) -> int:
         return ends[b + 1] - ends[a]
 
     def fits(a: int, b: int, room: float) -> bool:
-        return again.isdisjoint(range(a, b + 1)) and long(a, b) <= room
+        return parts.again.isdisjoint(range(a, b + 1)) and long(a, b) <= room
 
     def half(index: int) -> bool:
         """这一截和下一截是一句话：太长，在逗号处分开的，或者原文在逗号后面换了行。数着「1、2、3」讲的，每条算说完了。"""
@@ -469,13 +540,19 @@ def _grow(
             index += 1
         return index
 
+    def questioned(index: int) -> bool:
+        """这一句答的是上一句。对话里问的那一句，常常自己占一行。"""
+        same = every[index - 1].line == every[index].line
+        return _asked(said[index - 1]) and (same or index - 1 in parts.spoken)
+
     # 一段话从头开始最好读；接着上一句说的、答上一句问的、从半句上起的，多超一点也把前面的带上：
     # 「涨了 25%」前面是「你知道美国的物价五年涨了多少吗？」。「3、……」就是开头，前面是另一条。
     while first and first not in opens and not counted(said[first]):
-        beside = every[first].line == every[first - 1].line
-        needs = half(first - 1) or leans(said[first]) or beside and _asked(said[first - 1])
+        needs = half(first - 1) or leans(said[first]) or questioned(first)
         start = opening(first - 1)
-        if not (needs or beside) or start in asides or not fits(start, last, size * (1.3 if needs else 1)):
+        if not (needs or every[first].line == every[first - 1].line) or start in asides or not fits(
+            start, last, size * (1.3 if needs else 1)
+        ):
             break
         first = start
     while last + 1 < len(every) and last + 1 not in opens:
@@ -493,16 +570,30 @@ def _grow(
         last = stop
     while first and first not in opens and not counted(said[first]) and long(first, last) < size * 0.6:
         start = opening(first - 1)
+        while start and start in asides and _CUT_OFF.search(said[start]):  # 「大概率会掉队...」只是停一停
+            start = opening(start - 1)
         if start in asides or not fits(start, last, size):
             break
         first = start
+    # 停在问句上，答的话在后面：带得下就带上；带不下，又不是挑中的那几句，就连它一起收着。
+    while _asked(said[last]) and last + 1 < len(every) and last + 1 not in opens:
+        stop = closing(last + 1)
+        if fits(first, stop, size * 1.5) and last + 1 not in asides:
+            last = stop
+            break
+        stop = opening(last) - 1
+        if stop < max(first, core[1]):
+            break
+        last = stop
     # 停在「摘自《某文》：」上，等于话没说完：再带一句，太长带不下就连它一起收着。
     if announces(said[last]):
         if last + 1 < len(every) and last + 1 not in opens and fits(first, last + 1, size * 1.5):
             last += 1
         elif last > max(first, core[1]):
             last -= 1
-    return first, last
+    # 引的是别人的话，带到下面的署名。
+    by = signature(said, last)
+    return first, by if by and long(first, by) <= size * 1.5 else last
 
 
 def _key(
@@ -564,11 +655,14 @@ def _is_heading(line: str) -> bool:
 
 def _headings(lines: Sequence[str], every: Sequence[Unit]) -> set[int]:
     """哪几截是小标题：上面那段话说完了，它才是下一节的开头。聊天截图一条一行、句末都没有标点，
-    「这个护城河是通过流量分发来实现的」是接着上一条说的，不是小标题。"""
+    「这个护城河是通过流量分发来实现的」是接着上一条说的，不是小标题。对话里问完一句，下一行也不会是小标题。"""
     found: set[int] = set()
     for index, unit in enumerate(every):
-        if _is_heading(unit.of(lines)) and (
-            not index or index - 1 in found or finished(every[index - 1].of(lines))
+        if not _is_heading(unit.of(lines)):
+            continue
+        above = every[index - 1].of(lines) if index else ""
+        if not index or index - 1 in found or finished(above) and not (
+            _asked(above) and _SPEAKER.match(lines[every[index - 1].line])
         ):
             found.add(index)
     return found
@@ -581,7 +675,17 @@ def _contents(lines: Sequence[str]) -> tuple[set[int], set[int]]:
         if TITLE_LEAST <= len(line) <= TITLE_MOST and line[0] not in "（(" and not finished(line):
             places.setdefault(line, []).append(number)
     twice = [found for found in places.values() if len(found) > 1]
-    return {at for found in twice for at in found[:-1]}, {found[-1] for found in twice}
+    listed, titled = {at for found in twice for at in found[:-1]}, {found[-1] for found in twice}
+    # 目录里排在它们下面、数着数的几行也是目录：那几节的正文太远，不在这一段里。
+    for at in sorted(listed):
+        while (at := at + 1) < len(lines) and at not in listed | titled and _entry(lines[at]):
+            listed.add(at)
+    return listed, titled
+
+
+def _entry(line: str) -> bool:
+    """「4.价值传递：深入人心的口号」这样数着数、没有句号的短短一行。"""
+    return counted(line) and len(line) <= TITLE_MOST and not finished(line)
 
 
 def _asides(said: Sequence[str]) -> set[int]:
@@ -626,7 +730,7 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
     out = []
     shown = 0
     for number, line in enumerate(lines):
-        if not first.line <= number <= last.line:
+        if not first.line <= number <= last.line or first.line < number < last.line and _NOISE.fullmatch(line):
             out.append(((line, "rest"),))
             continue
         a = first.start if number == first.line else 0
@@ -746,6 +850,18 @@ def announces(text: str) -> bool:
 def measure(text: str) -> int:
     """读起来有多长，按汉字算。英文按字母数，折成中文的长度。"""
     return int(len(text) / LATIN) if _latin(text) else len(text)
+
+
+def signature(said: Sequence[str], index: int) -> int | None:
+    """第 index 句在一段引文里、引文下面署着名（「——段永平」）的，署名是第几句。后面另起了一段引文的不算。"""
+    for at in range(index, len(said) - 1):
+        if at > index and said[at].lstrip()[:1] in _QUOTE_OPENS:
+            return None
+        if _SIGNED.fullmatch(said[at + 1]):
+            return at + 1
+        if said[at].rstrip()[-1:] in _QUOTE_CLOSES:
+            return None
+    return None
 
 
 def finished(text: str) -> bool:
