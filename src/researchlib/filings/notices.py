@@ -130,6 +130,10 @@ _HALF = re.compile(r"(\d{4})年(?:中期|半年|上半年)")
 _FULL = re.compile(r"(\d{4})年?(?:年度|年报|全年|度)")
 
 
+# 「二零二六/二七年財政年度中期業績」（联想）、「2025/26年度全年業績」（新鸿基地产）：财年跨两个日历年，没写截至哪天。
+_TWO_YEARS = re.compile(r"(20\d\d)/(?:20)?(?:\d\d|[〇零一二三四五六七八九]{2})年?(?:财政|财务)?年?度")
+
+
 def _last_day(year: int, month: int) -> date:
     return date(year, month, monthrange(year, month)[1])
 
@@ -174,10 +178,26 @@ def _label(end: date, span: str, year_end: int, both: bool) -> str:
 # ---- 港交所 ------------------------------------------------------------------------------------
 
 _NOT_HK = re.compile(r"董事会(?:会议)?(?:召开)?日期|股息或分派\(公告表格\)|股息或分派（公告表格）")
-_CORRECTION = re.compile(r"^(?:[(（]?(?:补充|澄清|更正|修订)[)）]?公告|澄清|更正|补充)")
+_CORRECTION = re.compile(  # 「有关2025年年报之补充公告」。「中期业绩公告及授出奖励之补充公告」（泡泡玛特）本身就是业绩公告，留着
+    r"^(?:[(（]?(?:补充|澄清|更正|修订)[)）]?公告|澄清|更正|补充)"
+    r"|(?:^(?:有关|关于|就).*|业绩公[告布](?:之|的)?)(?:补充|澄清|更正)公告$")
 
 
-def hk_period(title: str, category: str) -> tuple[date, str, bool] | None:
+_SPAN_SAID = re.compile(r"(中期业绩|六个月)|全年|止年|年度业绩|末期业绩")
+
+
+def _last_quarter(text: str, published: date) -> date | None:
+    """标题只写着跨两年的财年：讲的是发布前最近结束的那一季。业绩最快半个月、最晚三个月发出来。"""
+    match = _TWO_YEARS.search(text)
+    if match is None:
+        return None
+    end = (published - timedelta(days=15)).replace(day=1) - timedelta(days=1)
+    while end.month % 3:
+        end = end.replace(day=1) - timedelta(days=1)
+    return end if end.year - int(match[1]) in (0, 1) else None
+
+
+def hk_period(title: str, category: str, published: date) -> tuple[date, str, bool] | None:
     """一条公告是哪一期的业绩：(报告期最后一天, 年度/中期/季度, 单独一个季度的数和累计的数都有)。不是业绩公告返回 None。
 
     京东、蔚来、携程把年中的业绩公告归在「中期/半年度报告」类下，标题还是「业绩公告」，一样要。
@@ -195,11 +215,14 @@ def hk_period(title: str, category: str) -> tuple[date, str, bool] | None:
         span = QUARTER
     else:
         return None
-    end = _period_end(text)
+    said = _SPAN_SAID.search(text)
+    if span == YEAR and said and said[1]:
+        span = HALF  # 类别是公司自己选的，有把中期选成末期的（毛戈平）：标题先说的是六个月，照标题
+    end = _period_end(text) or _last_quarter(text, published)
     if end is None:
         return None
     if span == QUARTER:
-        both = end.month == 12 and re.search(r"全年|年度|财年", text.replace("季度", "")) is not None
+        both = end.month == 12 and re.search(r"全年|年度|财年", _TWO_YEARS.sub("", text).replace("季度", "")) is not None
     else:
         both = re.search(r"季度|三个月", text) is not None
     return end, span, both
@@ -242,16 +265,18 @@ def list_hk(company: Company, get: Get, today: date) -> Listing:
         title = html.unescape(str(row.get("TITLE") or "")).replace("\n", " ").strip()
         category = html.unescape(str(row.get("LONG_TEXT") or ""))
         link = str(row.get("FILE_LINK") or "")
-        found = hk_period(title, category)
-        if found is None:
-            results = re.search("[末中]期業績|季度業績", category) and "召開日期" not in category
-            if results and re.search("業績|业绩", title):
-                listing.unknown.append(title)
+        if category.startswith("(取消"):  # 「(取消 - 標題已被取代及更換)」，换过的那条另列着
             continue
         try:
             published = datetime.strptime(str(row.get("DATE_TIME")), "%d/%m/%Y %H:%M").replace(tzinfo=HONG_KONG)
         except ValueError:
             raise ListingError("公告时间的写法变了") from None
+        found = hk_period(title, category, published.date())
+        if found is None:
+            results = re.search("[末中]期業績|季度業績", category) and "召開日期" not in category
+            if results and re.search("業績|业绩", title):
+                listing.unknown.append(title)
+            continue
         if not link.lower().endswith(".pdf"):
             listing.unknown.append(f"{title}（不是 PDF）")
             continue

@@ -324,6 +324,10 @@ _OTHER_YEARS = re.compile(
 # 「2022 Plan」「2021 RSAs」：年份是名字的一部分。
 _NAMED_AFTER = re.compile(
     r"\b(?:19|20)\d\d\s+(?:RSAs?|RSUs?|PSUs?|(?:\w+\s+){0,3}?(?:plans?|programs?|awards?|grants?))\b", re.I)
+# 权益变动表：列名是「Nine Months Ended September 30, 2026 Additional Paid-in Capital」，里面一季一季往下写。
+_EQUITY_COLUMN = re.compile(
+    r"\b(?:equity|deficit|capital|retained|accumulated|non-?controlling|(?:common|preferred|treasury) (?:stock|shares?))\b",
+    re.I)
 # 一年的列里按季分行：「First Quarter」。
 _QUARTER_ROW = re.compile(r"(?:.*:\s*)?(?:(?:first|second|third|fourth)\s+(?:fiscal\s+)?quarter|q[1-4])\b", re.I)
 
@@ -384,9 +388,12 @@ class Tags:
         if period is None or _OTHER_YEARS.search(one.head):
             return None
         one = one._replace(head=_NAMED_AFTER.sub(" ", one.head))
-        said = self._same(one.head, period)
-        if said is not False or period.start is not None:
-            return said if said is not False else self._quarter_of(one, period)
+        if (said := self._same(one.head, period)) is not False:
+            return said
+        if self._part_of(one, period):
+            return True
+        if period.start is not None:
+            return self._quarter_of(one, period)
         year, months = _years(one.head).pop(), _months(one.head)
         if (year, max(months, default=0)) > (self.reported.year, self.reported.month) and year > period.end.year or (
                 months and (year, min(months)) > (self.reported.year, self.reported.month)):
@@ -394,12 +401,20 @@ class Tags:
         after = period.end + timedelta(days=1)
         if months == {after.month} and year == after.year and re.search(rf"\b{after.day}\b", one.head):
             return True  # 「January 1, 2025」
-        if not _OPENING_ROW.search(one.row) and not any(pattern.search(one.head) for pattern, _low, _high in _LENGTHS):
+        opening = _OPENING_ROW.search(one.row) or (  # 「At January 1」
+            _months(one.row) == {after.month} and re.search(rf"\b{after.day}\b", one.row))
+        if not opening and not any(pattern.search(one.head) for pattern, _low, _high in _LENGTHS):
             return False
         return any(other.start == after and self._same(one.head, other) for other in self.periods.values())
 
     def _same(self, head: str, period: Period) -> bool | None:
         return agrees(head, period, self.year_end, self.early)
+
+    def _part_of(self, one: Seen, period: Period) -> bool:
+        """权益变动表里的一行：标签说的那一段在列名说的那一段里面。"""
+        return _EQUITY_COLUMN.search(one.head) is not None and any(
+            whole.start and whole.start <= (period.start or period.end) and period.end <= whole.end
+            and self._same(one.head, whole) for whole in self.periods.values())
 
     def _quarter_of(self, one: Seen, period: Period) -> bool:
         """列名是一整年、行名是「First Quarter」：标签说的那一季在不在那一年里。"""
@@ -409,8 +424,22 @@ class Tags:
 
     @cached_property
     def early(self) -> bool:
-        """财年按开始那年叫：文件自己写的财年比结束那年早一年。只有年初结束的财年才有这种叫法，别的是标错了。"""
-        return self.year_end <= 5 and self.fiscal == fiscal_year(self.reported, self.year_end) - 1
+        """财年按开始那年叫：文件自己写的财年比结束那年早一年。只有年初结束的财年才有这种叫法，别的是标错了。
+        这一格也有填错的（赛富时），拿只写着年份的列名对：一整年的数，写的是哪一年。"""
+        if self.year_end > 5 or self.fiscal != fiscal_year(self.reported, self.year_end) - 1:
+            return False
+        said: Counter = Counter()
+        for one in self.seen:
+            period, years = self.periods.get(one.tag.context), _years(one.head)
+            if (period and period.start and (period.end - period.start).days > 340 and len(years) == 1
+                    and not _months(one.head)):
+                said[years.pop() - fiscal_year(period.end, self.year_end)] += 1
+        return said[-1] >= said[0]
+
+    @property
+    def called(self) -> int:
+        """公司管这一年叫哪个财年。文件里没写的是 0。"""
+        return self.fiscal and fiscal_year(self.reported, self.year_end) - self.early
 
     @cached_property
     def reported(self) -> date:
@@ -540,8 +569,21 @@ _STATEMENT_LINE = re.compile(
     r"(?<!\band)(?<!\bof)", re.I)
 
 
+def _run_in(pieces: list[_Text]) -> list[list[_Text]]:
+    """「BORROWINGS. Consolidated total borrowings were…」：全大写、加粗的小标题后面紧跟着正文（通用电气整份这样写），
+    分成标题和正文两段，标题去掉句号。没有这样的小标题返回空的。"""
+    at = next((i for i, piece in enumerate(pieces) if piece.text.strip() and not piece.style.bold), 0)
+    title = "".join(piece.text for piece in pieces[:at]).strip()
+    rest = sum(len(piece.text) for piece in pieces[at:])
+    if not (title.endswith(".") and title.upper() == title and 6 <= len(title) <= 160 and rest > 40):
+        return []
+    return [[_Text(title[:-1], pieces[0].style)], pieces[at:]]
+
+
 def _lines(pieces: list[_Text]) -> list[list[_Text]]:
     """「公司名<br>报表名<br>（单位）」写在一段里：分成几行，报表名才认得出是标题。别的 <br> 只是换行。"""
+    if parts := _run_in(pieces):
+        return parts
     lines: list[list[_Text]] = [[]]
     for piece in pieces:
         if piece.text == _BREAK:
@@ -851,7 +893,8 @@ def _read_table(node: _Node, style: _Style, page: int, tags: Tags) -> list:
 
 _MONTH = r"(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?"
 _SPAN_NAME = re.compile("|".join((  # 列名里说期间的
-    r"[(（]?(?:for\s+)?(?:the\s+)?(?:three|six|nine|twelve|thirteen|\d{1,2}|(?:twenty|thirty|fifty)-\w+)[\s-]+(?:months?|weeks?)",
+    r"[(（]?(?:for\s+)?(?:the\s+)?(?:first\s+)?"
+    r"(?:three|six|nine|twelve|thirteen|\d{1,2}|(?:twenty|thirty|fifty)-\w+)[\s-]+(?:months?|weeks?)",
     r"(?:for\s+)?(?:the\s+)?(?:(?:first|second|third|fourth|two|three|fiscal)\s+)*(?:years?|quarters?)\b",
     rf"(?:as\s+)?(?:of|at)\s+{_MONTH}", rf"{_MONTH}\s+(?:\d{{1,2}}|(?:19|20)\d\d)\b", r"[1-4]q|q[1-4]",
     r"(?:fiscal\s+(?:year\s+)?|fy\s*)?(?:19|20)\d\d\b")), re.I)
@@ -972,6 +1015,28 @@ def _placed(row: list[_Cell], spans: list[list[int]]) -> list[str]:
 class WebTable(Table):
     unit: str = ""  # 官方标签写的单位：「百万美元」
     nameless: list = field(default_factory=list)  # 数字列都没有名字的表：[(第几列, 带标签的数)]
+    statement: str = ""  # 三张主表里的哪一张
+
+
+# 三张主表各有几项别的表里凑不齐的（后一种写法是按国际准则记账的外国公司用的）。报表叫什么名字、名字印在哪儿，各家不一样。
+_STATEMENTS = (
+    ("Consolidated Balance Sheets", ({"Assets"}, {"LiabilitiesAndStockholdersEquity", "EquityAndLiabilities"})),
+    ("Consolidated Statements of Cash Flows", tuple(
+        {f"NetCashProvidedByUsedIn{kind}Activities", f"NetCashProvidedByUsedIn{kind}ActivitiesContinuingOperations",
+         f"CashFlowsFromUsedIn{kind}Activities"} for kind in ("Operating", "Financing"))),
+    ("Consolidated Statements of Income", (
+        {"IncomeTaxExpenseBenefit", "IncomeTaxExpenseContinuingOperations"},
+        {"NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"},
+        {"EarningsPerShareBasic", "EarningsPerShareBasicAndDiluted", "BasicEarningsLossPerShare",
+         "BasicAndDilutedEarningsLossPerShare", "IncomeLossFromContinuingOperationsPerBasicShare"})),
+)
+
+
+def _statement(cells: list[_Cell], tags: Tags) -> str:
+    """这张表是哪一张主表。分部的、母公司单独的不算，管理层讨论里几行的小结（迪士尼）也不算。"""
+    said = {cell.para.tag.name.rpartition(":")[2] for cell in cells
+            if (period := tags.periods.get(cell.para.tag.context)) and period.whole}
+    return "" if len(said) < 10 else next((name for name, needs in _STATEMENTS if all(said & one for one in needs)), "")
 
 
 def _under_names(rows: list[list[_Cell]], at: int, left: int) -> bool:
@@ -1051,8 +1116,9 @@ def _figures_table(rows: list[list[_Cell]], first: int, page: int, tags: Tags) -
                   if cell.start >= spans[0][1] and not _over(cell, spans) and _named(cell, spans)[0] in named]
         spans.sort()
     names: list[list[str]] = [[] for _ in spans]
-    # 「(in millions, except percentages)」横着写在几列上面，是整张表的单位。几列各写各的留在原处。
-    one_unit = len({cell.text for row in rows[:depth] for cell in row if UNIT_LINE.match(cell.text)}) == 1
+    # 「(in millions, except percentages)」横着写在几列上面，是整张表的单位。几列各写各的（「in units｜in € millions」）留在原处。
+    one_unit = len({cell.text for row in rows[:depth] for cell in row if UNIT_LINE.match(cell.text) or _UNIT_CELL.match(
+        cell.text)}) == 1
     for line in _aligned(rows[:depth], spans):
         for cell, over in line:
             if over[0] == 0 and len(over) > 1 or one_unit and UNIT_LINE.match(cell.text):
@@ -1074,11 +1140,10 @@ def _figures_table(rows: list[list[_Cell]], first: int, page: int, tags: Tags) -
     for _name, cell, _at in tagged:
         if digits := _digits(cell.text):
             tags.printed.setdefault(digits, set()).add(tags.money(cell.para.tag))
-    unit = tags.unit([cell.para.tag for _name, cell, _at in tagged])
-    nameless = [] if any(names[1:]) else seen
-    if not any(names):
-        return WebTable(table, 0, 0, page, header_rows=0, ruled=True, unit=unit, nameless=nameless)
-    return WebTable([head, *table], 0, 0, page, header_rows=1, ruled=True, unit=unit, nameless=nameless)
+    cells = [cell for _name, cell, _at in tagged]
+    rows, named = ([head, *table], 1) if any(names) else (table, 0)
+    return WebTable(rows, 0, 0, page, header_rows=named, ruled=True, unit=tags.unit([cell.para.tag for cell in cells]),
+                    nameless=[] if any(names[1:]) else seen, statement=_statement(cells, tags))
 
 
 def _name_columns(items: list, tags: Tags) -> None:
@@ -1103,8 +1168,10 @@ def _name_columns(items: list, tags: Tags) -> None:
 # 单独一行说单位的：「(In millions, except per share data)」「(in thousands)」「(Unit: NT$ million)」。
 UNIT_LINE = re.compile(
     r"[(（]?\s*(?:all\s+)?(?:(?:dollars?|amounts?|figures|tabular|shares?|U\.?S\.?|RMB|NT\$|US\$|\$|€|euros?)[\w\s.,$&’']{0,40}?)?"
-    r"\b(?:in|expressed in)\s+(?:\w+\s+){0,4}?(?:millions|thousands|billions)\b(?:U\.S\.|[^.]){0,160}[)）]?\.?$"
+    r"\b(?:in|expressed in)\s+(?:[\w€$£]+\s+){0,4}?(?:millions|thousands|billions)\b(?:U\.S\.|[^.]){0,160}[)）]?\.?$"
     r"|[(（]?\s*units?:[^.]{0,40}\b(?:million|thousand|billion)s?\b[^.]{0,60}[)）]?\.?$", re.I)
+
+_UNIT_CELL = re.compile(r"[(（]?in\s+(?:units|%|percent)", re.I)
 
 # ---------------------------------------------------------------- 页眉页脚
 

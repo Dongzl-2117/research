@@ -122,7 +122,7 @@ _CN_STICKY = re.compile(
 # 没有「第几节」的报告（A+H 两地上市的银行、保险、能源公司）靠大标题分。
 _BIG_IN = re.compile(
     _CN_CHAPTER_IN.pattern + r"|^(?:报告|财务|业绩)(?:摘要|概要|概览)$|经营(?:情况)?(?:概览|亮点)|综合(?:财务|经营)分析"
-    r"|业务(?:经营)?分析|财务报表分析"
+    r"|业务(?:经营)?分析|财务报表分析|^业务(?:概览|综述)$|^讨论与分析$|^董事长报告书?$"
     r"|资源量和储量|主要(?:运营产品|经营指标)|(?:计划|规划)[及和与]展望")
 _BIG_OUT = re.compile(
     r"公司治理|企业管治|治理报告|重要事项|股份变动|债券|环境|社会责任|可持续发展|财务报告|财务报表(?!分析)|审计报告"
@@ -130,7 +130,8 @@ _BIG_OUT = re.compile(
 
 # 这些报告的大标题常常不比小标题大：整行就是这几个词的才算大标题（「应付债券利息支出」里有「债券」，它是小标题）。
 _BIG_TITLE = re.compile(
-    r"\d{0,4}年?(?:董事长|行长|总裁|主席)?致辞|董事长报告书?|(?:报告|财务|业绩|会计数据和财务指标)(?:摘要|概要|概览)|公司简介和主要财务指标|管理层讨论与分析"
+    r"\d{0,4}年?(?:董事长|行长|总裁|主席)?致辞|董事长报告书?|(?:报告|财务|业绩|会计数据和财务指标)(?:摘要|概要|概览)|公司简介和主要财务指标"
+    r"|(?:管理层)?讨论与分析"
     r"|(?:业务|经营情况)(?:回顾|概览|概要)|(?:综合)?(?:财务|经营|业务)(?:报表)?分析|资源量和储量|主要(?:运营产品|经营指标)|\d{4}年?计划[及和与]展望"
     r"|(?:公司|企业)(?:治理|管治)(?:报告)?|治理报告|(?:其他)?重要事项|股份变动[及和与]股东情况|(?:公司)?债券(?:相关)?情况|环境[和与及]社会(?:责任)?|(?:企业)?社会责任(?:报告)?"
     r"|可持续发展(?:报告)?|财务报告|财务报表|审计报告|目录|释义|备查文件(?:目录)?|公司(?:简介|信息|荣誉)|优先股(?:相关)?情况|荣誉与?奖项|组织架构图?|机构名录|董事会报告书?")
@@ -243,8 +244,8 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
         if style == "plain" and index - signed <= 6 and re.fullmatch(r"[\u4e00-\u9fff]{2,4}|[A-Za-z .]{4,24}", title):
             signed = index  # 落款里的人名、职务
             continue
-        if style == "chapter" or style == "plain" and (
-                block.level == 2 and _big(title) or chapterless and not whole and _BIG_TITLE.fullmatch(title)):
+        if style == "chapter" or style == "plain" and block.level == 2 and _big(title) or (
+                chapterless and not whole and style in ("plain", "n") and _BIG_TITLE.fullmatch(title)):  # 工行：「8.讨论与分析」
             if re.sub(r"\s", "", title) == re.sub(r"\s", "", chapter.title):
                 continue  # 每页页眉都印着的章名
             stack.clear()
