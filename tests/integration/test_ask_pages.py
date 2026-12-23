@@ -156,6 +156,23 @@ def test_the_button_above_the_results_reads_once_and_opens_the_page(conn, librar
     assert scope["form"] == {"id": "free", "slots": {"question": "宁德时代的毛利率怎么样"}}
 
 
+def test_picks_from_an_earlier_version_stay_on_top_until_read_again(conn, library, model):
+    """说明改了一版，以前读完的不从搜索页上消失；再整理一遍，换成新的那一条。"""
+    asked = {"q": "宁德时代的毛利率怎么样"}
+    with TestClient(create_app(library)) as client:
+        before = client.post("/ask", data=asked, follow_redirects=False).headers["location"]
+        conn.execute("UPDATE llm_answers SET stats = stats || %s", (Jsonb({"version": ask_forms.ARRANGED}),))
+        conn.commit()
+        assert f'<a href="{before}">看挑出来的' in client.get("/search", params=asked).text
+        again = _fields(client.get(before).text, '<footer class="made-foot">')
+        after = client.post("/ask", data=again, follow_redirects=False).headers["location"]
+        assert after != before and f'<a href="{after}">看挑出来的' in client.get("/search", params=asked).text
+        # 新的那条还在读，摆的是读到哪一步。
+        conn.execute("UPDATE llm_answers SET status = 'running' WHERE id = %s", (int(after.rpartition("/")[2]),))
+        conn.commit()
+        assert 'data-status="running"' in client.get("/search", params=asked).text
+
+
 def test_asked_from_the_search_page_only_the_top_block_comes_back(conn, library, model):
     """搜索页上按的带着 X-Part：不跳走，只换回最上面那一块。"""
     with TestClient(create_app(library)) as client:

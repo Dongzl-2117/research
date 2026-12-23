@@ -28,9 +28,13 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def latest(conn, settings, scope: Scope, form: dict) -> dict | None:
-    """这个问题、这个范围最近读完的（没有就是正在读的）那一条，只读了一部分的也算。没有是 None。"""
+    """这个问题、这个范围最近读完的（没有就是正在读的）那一条，只读了一部分的也算。没有是 None。
+
+    写法换过一版以后，以前挑好的照样给：读者等过、花过钱，摆的又是原文；要照新写法再来，全的那一页上有「再整理一遍」。
+    """
     either = replace(default_choice(settings), depth=DEPTH_FAST)
-    found = written(conn, ask_forms.title(form), {**scope_json(scope), "form": form}, either)
+    stored = {**scope_json(scope), "form": form}
+    found = written(conn, ask_forms.title(form), stored, either, since=ask_forms.ARRANGED)
     return queries.get_answer(conn, found) if found else None
 
 
