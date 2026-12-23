@@ -17,8 +17,10 @@ from researchlib.filings import row
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
     ("库存", "存货"), ("分红", "派息", "股息", "股利"), ("回购", "购回"), ("开支", "支出", "费用"), ("营收", "收入"),
-    ("利润", "溢利", "盈利"), ("海外", "境外"), ("电商", "电子商务", "电子商贸"), ("员工", "雇员"),
-    ("二手房", "存量房"), ("中国", "大中华"), ("服务", "services"),
+    ("利润", "溢利", "盈利"),
+    ("海外", "境外", "国外", "国际市场", "国际业务", "国际电商", "国际分部", "亚太", "美洲", "欧洲"),
+    ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"), ("服务", "services"),
+    ("净息差", "净利息收益率"),
 )
 _FIGURE = re.compile(
     r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d")
@@ -28,8 +30,10 @@ _CHANGE = re.compile(
 # 只和上一季比的：一门生意有淡季旺季，先看和去年同期比的。
 _LAST_QUARTER = re.compile(r"环比(?!.*同比)|sequential|(?:prior|previous|preceding) quarter", re.I)
 _CAUSE = re.compile(
-    r"由于|因为|得益|受[惠益]|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为]"
+    r"由于|因为|得益|受[惠益]|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
     r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
+# 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
+_TRANSLATED = re.compile(r"[换折]算")
 # 紧跟着说的是它的收入：一块业务先看卖了多少，再看赚了多少。
 _SALES = re.compile(r"[^，。；,;]{0,20}?(?:收入|收益|营业额|销售额|销量|revenue|sales)", re.I)
 # 一句话开头说的是哪一期的，不算字数：「截至2026年9月30日止三个月，云业务收入为……」。
@@ -125,7 +129,8 @@ def _worth(
     """这几句有多像在讲它。说的是别的事、到末尾才提到它的（「行政开支增加，主要由于可灵……」），里面的数和原因打对折。"""
     cells = row(line)
     if cells and cells.values:
-        return 0.4 if len(titled | _said(cells.label, words)) == len(words) else 0.15
+        named_here = len(titled | _said(cells.label, words)) == len(words)
+        return 0.4 if named_here and not _TRANSLATED.search(cells.label) else 0.15
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
