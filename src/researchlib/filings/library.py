@@ -27,7 +27,7 @@ class Converted:
     pages: int
     sha256: str  # 原件的
     version: int  # 转换程序的版本
-    tally: tuple[int, int, int] = (0, 0, 0)  # 原件上几个数，漏了几个，几个对不上
+    tally: tuple[int, int, int, int] = (0, 0, 0, 0)  # 原件上几个数，漏了几个，几个对不上，几个画在图上不收
     dated: tuple[int, int] = (0, 0)  # 美股：带官方标签的数有几个，几个的列名和标签不是一期
     lead: str = ""  # 美股：列表里那一句，从官方标签里取
     listed: str = ""  # 目录里写的地址。6-K 的新闻稿是附件，地址另外一个
@@ -35,8 +35,8 @@ class Converted:
 
 def meta_of(item: Converted, parts: list[Part]) -> dict:
     notice = item.notice
-    figures, lost, wrong = item.tally
-    checked = {"figures": figures, "lost": lost, "wrong": wrong}
+    figures, lost, wrong, drawn = item.tally
+    checked = {"figures": figures, "lost": lost, "wrong": wrong, "drawn": drawn}
     if item.dated[0]:
         checked |= {"dated": item.dated[0], "misdated": item.dated[1]}
     listed = {"listed": item.listed} if item.listed not in {"", notice.url} else {}

@@ -165,7 +165,7 @@ def test_column_names_against_the_official_periods(head, period, expected):
 def test_a_wrong_column_name_is_counted(report):
     assert report.dated == (12, 0) and problem(report) == ""
     assert convert_web(sec_pages.quarter(head="June 27,<br/>2024"), whole=False).dated == (12, 3)
-    assert "不是标签上那一期" in problem(Result("字" * 2000 + "\n| --- |", 9, (), 1.0, (2000, 0, 0), (2000, 90)))
+    assert "不是标签上那一期" in problem(Result("字" * 2000 + "\n| --- |", 9, (), 1.0, (2000, 0, 0, 0), (2000, 90)))
 
 
 # ---- 挑章节 ----------------------------------------------------------------------------------
@@ -179,7 +179,7 @@ def test_a_quarterly_report_keeps_the_business_and_the_figures(report):
         "Item 2. Management’s Discussion and Analysis of Financial Condition and Results of Operations", "Gross Margin"]
     for gone in ("$42,042", "52- or 53-week", "requires judgment", "market risk", "tariffs", "UNITED STATES"):
         assert gone not in report.body_md
-    assert (report.tally[1:], report.pages) == ((0, 0), 7)
+    assert (report.tally[1:], report.pages) == ((0, 0, 0), 7)
 
 
 def test_the_unit_moves_into_the_corner_of_the_table(report):
@@ -193,7 +193,7 @@ def test_a_release_keeps_everything_but_the_standing_text(release):
     assert "Example Holdings Announces Third Quarter 2026 Unaudited Financial Results" in release.body_md
     for gone in ("Exhibit 99.1", "conference call", "multinational commerce group", "forward-looking"):
         assert gone not in release.body_md
-    assert release.tally[1:] == (0, 0) and problem(release) == ""
+    assert release.tally[1:] == (0, 0, 0) and problem(release) == ""
 
 
 # ---- 列表里那一句 ----------------------------------------------------------------------------

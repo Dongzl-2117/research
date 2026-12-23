@@ -63,8 +63,9 @@ _STATEMENT_OUT = re.compile(r"equity|deficit|stockholders|shareholders|shareowne
 _COMPREHENSIVE = re.compile(r"comprehensive (?:income|loss)\b", re.I)
 _INCOME = re.compile(
     r"statements? of (?:consolidated )?(?:operations|income|earnings|profit|loss)|income statements?", re.I)
-_NOTES = re.compile(
-    r"notes? to (?:the )?(?:unaudited |condensed |interim |consolidated )*(?:financial statements|consolidated)", re.I)
+_NOTES = re.compile(  # 前面有时写着公司名：「INTUIT INC. NOTES TO CONSOLIDATED FINANCIAL STATEMENTS」
+    r"(?:(?!see\b|the\b|refer\b)[A-Z][\w.&’', ]{0,60} )??notes? to (?:the )?"
+    r"(?:unaudited |condensed |interim |consolidated )*(?:financial statements|consolidated)", re.I)
 _NOTE = re.compile(r"(?:note\s*)?[(（]?(\d{1,2})[)）]?\s*[.:–—-]*\s*(?=[A-Z])", re.I)
 
 # 附注里只要这些：收入怎么来的、分部、周转、折旧的家底、报表各行的明细、花在哪（回购、并购）。
@@ -118,8 +119,8 @@ _BY_ITEMS = 6  # 标题里有这么多个「Item 几」的，章按 Item 分
 
 
 def _title(text: str) -> str:
-    """去掉「PART II」「Item 7.」和末尾的「(Continued)」。"""
-    return _CONTINUED.sub("", text[_LEAD.match(text).end():]).strip()
+    """去掉「PART II」「Item 7.」和末尾的「(Continued)」、句号。"""
+    return _CONTINUED.sub("", text[_LEAD.match(text).end():]).strip(" .")
 
 
 def _is_numbered(text: str) -> bool:
@@ -174,12 +175,12 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
     path: list[_Over] = []
     notes = numbered = False  # 到附注了没有，附注开始编号了没有
     picked = Picked([])
-    blocks = _whole_titles(blocks)
+    blocks, statements = _name_statements(_whole_titles(blocks))
     titles = [block.text for block in blocks if block.kind == "h"]
     by_items = sum(_ITEM.match(text) is not None for text in titles) >= _BY_ITEMS
     # 综合收益表一般只比利润表多几行汇率、浮盈，不留；两张合成一张的（拼多多、台积电）留着。
-    two = any(_STATEMENT.match(_title(text)) and _INCOME.search(text) and not _COMPREHENSIVE.search(text)
-              for text in titles)
+    two = any(block.kind == "h" and (id(block) in statements or _STATEMENT.match(_title(block.text)))
+              and _INCOME.search(block.text) and not _COMPREHENSIVE.search(block.text) for block in blocks)
     unnamed = not any(_chapter(text, whole) == "mda" for text in titles)
     for block in blocks:
         size = sum(len(c) for row in block.table.rows for c in row) if block.kind == "t" else len(block.text)
@@ -195,9 +196,10 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
                 found, local = None, found == "drop"
             if _NOTES.match(title):
                 found, notes, numbered = "statements", True, False
-            elif notes and _NOTE.match(title):
-                numbered = True
-            elif _STATEMENT.match(title) and not (notes and numbered) and (chapter != "mda" or block.level <= 3):
+            elif _NOTE.match(title) and (notes or chapter == "statements" and _NOTE.match(title)[1] == "1"):
+                notes = numbered = True  # 有的公司不写「Notes to …」，报表后面直接是「NOTE 1.」
+            elif id(block) in statements or (
+                    _STATEMENT.match(title) and not (notes and numbered) and (chapter != "mda" or block.level <= 3)):
                 found, notes = "statements", False  # 附注一条条开始以后再写着报表名的，是附注里的小标题
             if found and (found != "statements" or not notes or _NOTES.match(title)):
                 stack.clear()
@@ -239,6 +241,63 @@ def _state(title: str, block: Block, chapter: str, above: str, notes: bool) -> s
 _MDA_BEGINS = re.compile(r"introduction$|executive overview$|consolidated results of operations$", re.I)
 _ITEM = re.compile(r"\s*(?:PART\s+[IV]+[\s.,–—-]*)?ITEM\s*\d", re.I)
 _NUMBER_ONLY = re.compile(r"(?:PART\s+[IV]+[\s.,–—-]*)?ITEM\s*\d{1,2}[A-C]?[\s.:–—-]*", re.I)
+
+
+# 整行就是一张报表的名字，前面有时有公司名：「Consolidated Statements of Income」「STATEMENT OF CASH FLOWS」。
+_STATEMENT_NAME = re.compile(
+    r"(?:[A-Z][\w.&’', ]{0,60}? )??(?P<name>(?:(?:unaudited|condensed|interim|consolidated)\s++)*+"
+    r"(?:balance sheets?|income statements?|cash flows? statements?|statements? of (?:(?:consolidated|changes in|other"
+    r"|comprehensive|operations|income|earnings|cash|flows?|profit|loss|or|and|financial|position|condition|equity|redeemable"
+    r"|noncontrolling|interests?|investment|(?:share|stock)(?:holders|owners)|\(loss|\(deficit)\b[’')]*+[\s,/]*+)++))"
+    r"(?P<rest>\s*(?:[(—–-]|(?:for|as of|at|years?|(?:three|six|nine|twelve) months|[a-z]+ \d{1,2})\b).*)?", re.I)
+_ZH_STATEMENT = {
+    "Consolidated Balance Sheets": "〔合并资产负债表〕",
+    "Consolidated Statements of Income": "〔合并利润表〕",
+    "Consolidated Statements of Cash Flows": "〔合并现金流量表〕",
+}
+
+
+def _name_statements(blocks: list[Block]) -> tuple[list[Block], set[int]]:
+    """每张报表前面都要有写着它名字的标题，挑章节才认得出来。各家印法不一样：名字印成普通的一行（康卡斯特）、印在表头第一格里
+    （万事达、财捷），有的没印。凭官方标签找到头一张主表，从那里到附注为止一张张看，缺的补上。
+    返回块和报表标题（按 id）。"""
+    tables = [i for i, block in enumerate(blocks) if block.kind == "t" and getattr(block.table, "statement", "")]
+    if not tables:
+        return blocks, set()
+    first = tables[0]
+    while first and blocks[first - 1].kind != "t" and tables[0] - first < 6:  # 头一张表前面的公司名、报表名、单位
+        first -= 1
+    last = next((i for i in range(tables[0], len(blocks)) if blocks[i].kind == "h" and (
+        _NOTES.match(_title(blocks[i].text)) or _NOTE.match(_title(blocks[i].text)))), len(blocks))
+    out, heads, named = blocks[:first], set(), False
+    for block in blocks[first:last]:
+        if block.kind != "t":
+            title, short = _title(block.text), len(block.text) <= 120 and not block.text.endswith(".")
+            is_name = short and (_STATEMENT_NAME.fullmatch(title) or block.kind == "h" and _STATEMENT.match(title))
+            if block.kind == "p" and short and (is_name or _NOTES.match(title)):
+                block = replace(block, kind="h", level=3)
+            if is_name:
+                named = True
+                heads.add(id(block))
+            out.append(block)
+            continue
+        table = block.table
+        said = _STATEMENT_NAME.fullmatch(table.rows[0][0])
+        title = said["name"].strip() if said else ""
+        if not said and not named:
+            title = _ZH_STATEMENT.get(getattr(table, "statement", ""), "")
+        if title:
+            at = len(out)
+            while at and _says_unit(out[at - 1]):
+                at -= 1
+            out.insert(at, Block("h", block.page, title, 3, bold=True))
+            heads.add(id(out[at]))
+        if said:
+            corner = (said["rest"] or "").strip()
+            block = replace(block, table=replace(table, rows=[[corner, *table.rows[0][1:]], *table.rows[1:]]))
+        named = False
+        out.append(block)
+    return out + blocks[last:], heads
 
 
 def _whole_titles(blocks: list[Block]) -> list[Block]:
@@ -290,7 +349,10 @@ def _no_empty_titles(blocks: list[Block]) -> list[Block]:
     kept: list[Block] = []
     for block in reversed(blocks):
         if block.kind == "h" and (not kept or kept[-1].kind == "h" and kept[-1].level <= block.level):
-            continue
+            if not (kept and _STATEMENT.match(block.text)) or any(
+                    pattern.match(kept[-1].text) for pattern in (_STATEMENT, _NOTES, _NOTE)):
+                continue
+            kept[-1] = replace(kept[-1], kind="p")  # 报表名下一行是公司名（威瑞森）、日期（Spotify），印得一样大
         kept.append(block)
     return kept[::-1]
 
@@ -305,20 +367,21 @@ _AUDITED = re.compile(
 
 
 _FOOTNOTE = re.compile(r"\d{1,2}|[a-z]")  # 「Fab(1)」
+_OR_LOSS = re.compile(r"\((loss(?:es)?|deficit|benefits?|expenses?|gains?|credits?|charges?|used(?: in)?)\)", re.I)
 
 
 def _corner(text: str) -> list[str]:
     """「(In millions, except per share amounts) (Unaudited)」→ ["In millions, except per share amounts"]。括号里还套着
-    括号的（「(Amounts in thousands of Renminbi (“RMB”))」）只去外面一层。"""
+    括号的（「(Amounts in thousands of Renminbi (“RMB”))」）只去外面一层；「NET INCOME (LOSS)」是一个名字，不拆。"""
     pieces, depth = [""], 0
-    for char in text.replace("（", "(").replace("）", ")"):
+    for char in _OR_LOSS.sub(r"（\1）", text.replace("（", "(").replace("）", ")")):
         inside = depth
         depth = max(depth + (char == "(") - (char == ")"), 0)
         if char in "()" and not (inside and depth):
             pieces.append("")
         else:
             pieces[-1] += char
-    said = [piece.strip(" .;:") for piece in pieces]
+    said = [piece.strip(" .;:").replace("（", "(").replace("）", ")") for piece in pieces]
     return [piece for piece in said if piece and not _AUDITED.fullmatch(piece) and not _FOOTNOTE.fullmatch(piece)]
 
 

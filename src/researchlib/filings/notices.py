@@ -15,7 +15,7 @@ import json
 import re
 from calendar import monthrange
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode, urljoin
@@ -125,6 +125,10 @@ _HALF = re.compile(r"(\d{4})年(?:中期|半年|上半年)")
 _FULL = re.compile(r"(\d{4})年?(?:年度|年报|全年|度)")
 
 
+# 「二零二六/二七年財政年度中期業績」（联想）、「2025/26年度全年業績」（新鸿基地产）：财年跨两个日历年，没写截至哪天。
+_TWO_YEARS = re.compile(r"(20\d\d)/(?:20)?(?:\d\d|[〇零一二三四五六七八九]{2})年?(?:财政|财务)?年?度")
+
+
 def _last_day(year: int, month: int) -> date:
     return date(year, month, monthrange(year, month)[1])
 
@@ -152,11 +156,11 @@ def _period_end(text: str) -> date | None:
 
 def _label(end: date, span: str, year_end: int, both: bool) -> str:
     """标题里的报告期。both：里面既有单独一个季度的数、又有累计的数，两个都写出来，搜「第二季度」「全年」才都找得到。"""
-    if year_end == 12:
+    if year_end == 12 and end.month % 3 == 0:
         quarter, prefix = f"{end.year}年第{'一二三四'[end.month // 3 - 1]}季度", f"{end.year}年"
         whole = {YEAR: "全年", HALF: "中期"}.get(span) or ("全年" if both else "")
     else:
-        # 财年不按日历年走（阿里巴巴 3 月底）：写月份，不写第几季度，免得和日历季度混。
+        # 财年不按日历年走（阿里巴巴 3 月底，新东方 5 月底）：写月份，不写第几季度，免得和日历季度混。
         quarter, prefix = f"截至{end.year}年{end.month}月底的季度", f"截至{end.year}年{end.month}月底的"
         whole = {YEAR: f"{end.year}财年", HALF: "半年"}.get(span) or ""
     if not whole:
@@ -169,10 +173,27 @@ def _label(end: date, span: str, year_end: int, both: bool) -> str:
 # ---- 港交所 ------------------------------------------------------------------------------------
 
 _NOT_HK = re.compile(r"董事会(?:会议)?(?:召开)?日期|股息或分派\(公告表格\)|股息或分派（公告表格）")
-_CORRECTION = re.compile(r"^(?:[(（]?(?:补充|澄清|更正|修订)[)）]?公告|澄清|更正|补充)")
+# 「有关2025年年报之补充公告」。「中期业绩公告及授出奖励之补充公告」（泡泡玛特）本身就是业绩公告，留着。
+_CORRECTION = re.compile(
+    r"^(?:[(（]?(?:补充|澄清|更正|修订)[)）]?公告|澄清|更正|补充)"
+    r"|(?:^(?:有关|关于|就).*|业绩公[告布](?:之|的)?)(?:补充|澄清|更正)公告$")
 
 
-def hk_period(title: str, category: str) -> tuple[date, str, bool] | None:
+_SPAN_SAID = re.compile(r"(中期业绩|六个月)|全年|止年|年度业绩|末期业绩")
+
+
+def _last_quarter(text: str, published: date) -> date | None:
+    """标题只写着跨两年的财年：讲的是发布前最近结束的那一季。业绩最快半个月、最晚三个月发出来。"""
+    match = _TWO_YEARS.search(text)
+    if match is None:
+        return None
+    end = (published - timedelta(days=15)).replace(day=1) - timedelta(days=1)
+    while end.month % 3:
+        end = end.replace(day=1) - timedelta(days=1)
+    return end if end.year - int(match[1]) in (0, 1) else None
+
+
+def hk_period(title: str, category: str, published: date) -> tuple[date, str, bool] | None:
     """一条公告是哪一期的业绩：(报告期最后一天, 年度/中期/季度, 单独一个季度的数和累计的数都有)。不是业绩公告返回 None。
 
     京东、蔚来、携程把年中的业绩公告归在「中期/半年度报告」类下，标题还是「业绩公告」，一样要。
@@ -190,11 +211,15 @@ def hk_period(title: str, category: str) -> tuple[date, str, bool] | None:
         span = QUARTER
     else:
         return None
-    end = _period_end(text)
-    if end is None or end.month % 3:
+    said = _SPAN_SAID.search(text)
+    if span == YEAR and said and said[1]:
+        span = HALF  # 类别是公司自己选的，有把中期选成末期的（毛戈平）：标题先说的是六个月，照标题
+    end = _period_end(text) or _last_quarter(text, published)
+    if end is None:
         return None
     if span == QUARTER:
-        both = end.month == 12 and re.search(r"全年|年度|财年", text.replace("季度", "")) is not None
+        rest = _TWO_YEARS.sub("", text).replace("季度", "")
+        both = end.month == 12 and re.search(r"全年|年度|财年", rest) is not None
     else:
         both = re.search(r"季度|三个月", text) is not None
     return end, span, both
@@ -237,16 +262,18 @@ def list_hk(company: Company, get: Get, today: date) -> Listing:
         title = html.unescape(str(row.get("TITLE") or "")).replace("\n", " ").strip()
         category = html.unescape(str(row.get("LONG_TEXT") or ""))
         link = str(row.get("FILE_LINK") or "")
-        found = hk_period(title, category)
-        if found is None:
-            results = re.search("[末中]期業績|季度業績", category) and "召開日期" not in category
-            if results and re.search("業績|业绩", title):
-                listing.unknown.append(title)
+        if category.startswith("(取消"):  # 「(取消 - 標題已被取代及更換)」，换过的那条另列着
             continue
         try:
             published = datetime.strptime(str(row.get("DATE_TIME")), "%d/%m/%Y %H:%M").replace(tzinfo=HONG_KONG)
         except ValueError:
             raise ListingError("公告时间的写法变了") from None
+        found = hk_period(title, category, published.date())
+        if found is None:
+            results = re.search("[末中]期業績|季度業績", category) and "召開日期" not in category
+            if results and re.search("業績|业绩", title):
+                listing.unknown.append(title)
+            continue
         if not link.lower().endswith(".pdf"):
             listing.unknown.append(f"{title}（不是 PDF）")
             continue
@@ -339,21 +366,31 @@ _RELEASE_PERIOD = re.compile(
     r"(?:\s+ended\s+[A-Z][a-z]+\s+\d{1,2})?\s*,?\s*(20\d\d)"
     r"|(20\d\d)\s+(first|second|third|fourth)[\s-]+quarter"
     r"|Q([1-4])\s*,?\s*(20\d\d)|([1-4])Q\s?[’']?(\d\d)\b)", re.I)
+# 「the Second Fiscal Quarter Ended August 31, 2026」「For the nine months ended September 30, 2026」
+_ENDED = re.compile(r"\b(?:quarter|period|months)\s+ended\s+([A-Z][a-z]{2,8})\s+(\d{1,2})\s*,\s*(20\d\d)", re.I)
+_ENGLISH_MONTHS = {name: number for number, name in enumerate(
+    "january february march april may june july august september october november december".split(), 1)}
 _EXHIBIT = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.I | re.S)
+_PAGE_LINK = re.compile(r"href=[\"']([^\"']+\.html?)[\"']", re.I)
 
 
-def _nominal(end: date) -> tuple[int, int]:
+def nominal(end: date) -> tuple[int, int]:
     """财季按周算的公司，最后一天落在下个月头几天（可口可乐 10 月 2 日），算上个月的。"""
     day = end - timedelta(days=7) if end.day <= 7 else end
     return day.year, day.month
 
 
-def us_label(end: date, span: str, year_end: int, kind: str = "报告") -> str:
-    """标题里的报告期。财年不按日历年走的（苹果 9 月底），照公司自己的叫法写财年第几季度，后面注明到哪个月。"""
-    year, month = _nominal(end)
+def us_label(end: date, span: str, year_end: int, kind: str = "报告", said: int = 0) -> str:
+    """标题里的报告期。财年不按日历年走的（苹果 9 月底），照公司自己的叫法写财年第几季度，后面注明到哪个月。
+
+    said 是文件里写的「这是哪个财年」。年初结束的财年叫法有两种：沃尔玛 2026 年 1 月结束的叫 2026 财年，塔吉特叫 2025。
+    """
+    year, month = nominal(end)
     if year_end == 12:
         return f"{year}年{'年度' if span == YEAR else f'第{_CN_NUMBER[(month - 1) // 3]}季度'}{kind}"
     fiscal = year + (month > year_end)
+    if said == fiscal - 1 and year_end <= 5:
+        fiscal = said
     quarter = _CN_NUMBER[(month - year_end - 1) % 12 // 3]
     return f"{fiscal}财年{'年度' if span == YEAR else f'第{quarter}季度'}{kind}（截至{year}年{month}月）"
 
@@ -398,35 +435,71 @@ def list_us(company: Company, get: Get, today: date) -> Listing:
             end, span = date.fromisoformat(row["reportDate"]), _SEC_FORMS[form]
             title = us_label(end, span, company.year_end)
         elif form == RELEASE and company.release and row["size"] >= _RELEASE_BYTES and re.search(company.release, name):
-            end, span = _release_end(row), QUARTER
-            title = _label(end, span, company.year_end, end.month == company.year_end) + "业绩公告"
+            listing.notices.append(_release(company, row, _release_end(row, company.year_end)))
+            continue
         else:
             continue
         if not name.lower().endswith((".htm", ".html")):
             listing.unknown.append(f"{form} {row['reportDate']}（不是网页）")
             continue
-        # 「Meta 2026年…」：英文名字后面空一格，不然认公司时当成一个更长的词，挂不到公司页上。
-        spaced = " " if company.name[-1].isascii() else ""
         listing.notices.append(Notice(
-            company, end, span, company.name + spaced + title, form, datetime.fromisoformat(row["acceptanceDateTime"]),
+            company, end, span, _titled(company, title), form, datetime.fromisoformat(row["acceptanceDateTime"]),
             f"{_sec_folder(company, row)}/{name}",
         ))
     return _one_per_period(listing)
 
 
-def _release_end(row: dict) -> date:
+def _release(company: Company, row: dict, end: date) -> Notice:
+    return dated(Notice(
+        company, end, QUARTER, "", RELEASE, datetime.fromisoformat(row["acceptanceDateTime"]),
+        f"{_sec_folder(company, row)}/{row['primaryDocument']}",
+    ), end)
+
+
+def dated(notice: Notice, end: date) -> Notice:
+    """这份新闻稿讲的是截至 end 的那一季。"""
+    company = notice.company
+    label = _label(end, QUARTER, company.year_end, end.month == company.year_end)
+    return replace(notice, end=end, title=_titled(company, f"{label}业绩公告"))
+
+
+def _titled(company: Company, label: str) -> str:
+    """「Meta 2026年…」：英文名字后面空一格，不然认公司时当成一个更长的词，挂不到公司页上。"""
+    return f"{company.name}{' ' if company.name[-1].isascii() else ''}{label}"
+
+
+def as_said(notice: Notice, fiscal: int) -> Notice:
+    """美股的标题按文件里写的财年改。没写的、按日历年走的不动。"""
+    if not fiscal or notice.company.market != "us" or notice.official_title not in _SEC_FORMS:
+        return notice
+    label = us_label(notice.end, notice.span, notice.company.year_end, said=fiscal)
+    return replace(notice, title=_titled(notice.company, label))
+
+
+def _says_quarter_end(row: dict) -> bool:
+    """目录里写的是季末那天，早于发布日。写的就是发布日的看不出讲的是哪一季。"""
+    return (date.fromisoformat(row["filingDate"]) - date.fromisoformat(row["reportDate"])).days >= 10
+
+
+def _release_end(row: dict, year_end: int = 12) -> date:
     """这份新闻稿讲的是哪一季。目录里写着季末的用它（台积电），写的是发布日的（拼多多）取发布前最近的一个季末。"""
-    filed, said = date.fromisoformat(row["filingDate"]), date.fromisoformat(row["reportDate"])
-    if (filed - said).days >= 10:
-        return _last_day(*_nominal(said))
-    day = filed - timedelta(days=10)
-    month = (day.month - 1) // 3 * 3
-    return _last_day(day.year, month) if month else date(day.year - 1, 12, 31)
+    if _says_quarter_end(row):
+        return _last_day(*nominal(date.fromisoformat(row["reportDate"])))
+    end = date.fromisoformat(row["filingDate"]) - timedelta(days=10)
+    end = end.replace(day=1) - timedelta(days=1)  # 上个月的最后一天
+    while (end.month - year_end) % 3:
+        end = end.replace(day=1) - timedelta(days=1)
+    return end
 
 
 def release_period(text: str) -> date | None:
     """新闻稿开头写的是哪一季的业绩：「PDD Holdings Announces Third Quarter 2026 Unaudited Financial Results」。
-    只用在财年按日历年走的公司上。没写的不是业绩新闻稿。"""
+    写着截至哪天的照那天算，几个日期取最晚的（表里去年同期常排在前面）；只写「第几季度」的按日历年算。
+    都没写的不是业绩新闻稿。"""
+    ends = [nominal(date(int(year), month, min(int(day), 28)))
+            for name, day, year in _ENDED.findall(text) if (month := _ENGLISH_MONTHS.get(name.lower()))]
+    if ends:
+        return _last_day(*max(ends))
     match = _RELEASE_PERIOD.search(text)
     if match is None:
         return None
@@ -436,14 +509,17 @@ def release_period(text: str) -> date | None:
 
 
 def exhibit(index: bytes, base: str) -> str:
-    """列附件的那一页里，附件 99.1（业绩新闻稿）的地址。"""
-    for row in _EXHIBIT.findall(index.decode("utf-8", "replace")):
+    """列附件的那一页里，附件 99.1（业绩新闻稿）的地址。没有这个附件是空的：Spotify 的季报就写在主文件里。"""
+    rows = [(row, link) for row in _EXHIBIT.findall(index.decode("utf-8", "replace"))
+            if (link := _PAGE_LINK.search(row))]
+    if not rows:
+        raise ListingError("列附件的那一页格式变了")
+    for row, link in rows:
         cells = [html.unescape(re.sub(r"<[^>]+>", " ", cell)).strip()
                  for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)]
-        link = re.search(r"href=[\"']([^\"']+\.html?)[\"']", row, re.I)
-        if link and any(re.fullmatch(r"EX-99(?:\.0?1)?", cell, re.I) for cell in cells):
+        if any(re.fullmatch(r"EX-99(?:\.0?1)?", cell, re.I) for cell in cells):
             return urljoin(base, html.unescape(link[1]).replace("/ix?doc=", ""))
-    raise ListingError("6-K 里没有附件 99.1")
+    return ""
 
 
 def _sec_folder(company: Company, row: dict) -> str:

@@ -74,6 +74,7 @@ def test_the_length_written_in_the_corner(corner, name, expected):
     ("In millions, except per-share amounts", "$1,234 56", "百万美元"),
     ("Amounts in thousands of Renminbi", "1,234", "人民币千元"),
     ("RMB in millions", "1,234", "人民币百万元"), ("(In millions)", "1,234", "以百万计"),
+    ("Shares in thousands", "1,234 $12.50", "以千股计"), ("Dollars and shares in millions", "1,234 $12.50", "百万美元"),
     ("In billions of euros", "", "十亿欧元"), ("In thousands of New Taiwan Dollars", "", "千新台币"),
     ("Number of warehouses", "900", ""),
 ])

@@ -39,12 +39,13 @@ def _labels() -> str:
             '</xbrli:measure></xbrli:unit></ix:resources></ix:header></div>')
 
 
-def figures(heads: list[str], rows: list[tuple], *, over: str = "", periods: tuple[str, ...] = ()) -> str:
-    """一张报表。rows 里一行是 (行名, 标签, 数…)，数写成「$1,234」「(56)」「7%」。"""
+def figures(heads: list[str], rows: list[tuple], *, over: str = "", corner: str = "",
+            periods: tuple[str, ...] = ()) -> str:
+    """一张报表。rows 里一行是 (行名, 标签, 数…)，数写成「$1,234」「(56)」「7%」。corner 是左上角那一格。"""
     out = ['<table style="border-collapse:collapse"><tr><td style="width:1%"></td><td style="width:50%"></td></tr>']
     if over:
         out.append(f'<tr><td colspan="3"></td><td colspan="{6 * len(heads) - 3}">{_span(over, bold=True)}</td></tr>')
-    out.append('<tr><td colspan="3"></td>' + "".join(
+    out.append(f'<tr><td colspan="3">{_span(corner, bold=True) if corner else ""}</td>' + "".join(
         f'<td colspan="3">{_span(head, bold=True)}</td><td colspan="3"></td>' for head in heads) + "</tr>")
     for label, name, *values in rows:
         cells = f'<td colspan="3" style="vertical-align:bottom">{_span(label)}</td>'

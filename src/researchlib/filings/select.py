@@ -105,7 +105,7 @@ _HK_IN = re.compile(
 _CN_CHAPTER_IN = re.compile(
     r"管理层讨论|经营情况(?:的)?讨论|董事会报告|董事局报告|业务概要|业务回顾|经营(?:层)?讨论|致(?:全体)?股东|股东的?信|致辞|董事长的话")
 _CN_IN = re.compile(
-    r"主要(?:的)?会计数据|主要财务(?:指标|数据)|会计数据和财务指标|财务(?:指标)?摘要|财务概要|分季度|非经常性损益"
+    r"主要(?:的)?会计数据|主要财务(?:指标|数据)|会计数据[及和与]财务指标|财务(?:指标)?摘要|财务概要|分季度|非经常性损益"
     r"|利润分配|现金分红|员工情况|股份回购|回购股份"
     # 合并财务报表项目注释里只要这几项：周转、预收、收入构成、费用构成、分部。
     r"|^应收账款$|^存货$|^预付款项$|^合同负债|^预收(?:款项|账款)$|^营业(?:总)?收入|^(?:销售|管理|研发|财务)费用$"
@@ -122,7 +122,7 @@ _CN_STICKY = re.compile(
 # 没有「第几节」的报告（A+H 两地上市的银行、保险、能源公司）靠大标题分。
 _BIG_IN = re.compile(
     _CN_CHAPTER_IN.pattern + r"|^(?:报告|财务|业绩)(?:摘要|概要|概览)$|经营(?:情况)?(?:概览|亮点)|综合(?:财务|经营)分析"
-    r"|业务(?:经营)?分析|财务报表分析"
+    r"|业务(?:经营)?分析|财务报表分析|^业务(?:概览|综述)$|^讨论与分析$|^董事长报告书?$"
     r"|资源量和储量|主要(?:运营产品|经营指标)|(?:计划|规划)[及和与]展望")
 _BIG_OUT = re.compile(
     r"公司治理|企业管治|治理报告|重要事项|股份变动|债券|环境|社会责任|可持续发展|财务报告|财务报表(?!分析)|审计报告"
@@ -130,7 +130,8 @@ _BIG_OUT = re.compile(
 
 # 这些报告的大标题常常不比小标题大：整行就是这几个词的才算大标题（「应付债券利息支出」里有「债券」，它是小标题）。
 _BIG_TITLE = re.compile(
-    r"\d{0,4}年?(?:董事长|行长|总裁|主席)?致辞|董事长报告书?|(?:报告|财务|业绩|会计数据和财务指标)(?:摘要|概要|概览)|公司简介和主要财务指标|管理层讨论与分析"
+    r"\d{0,4}年?(?:董事长|行长|总裁|主席)?致辞|董事长报告书?|(?:报告|财务|业绩|会计数据[及和与]财务指标)(?:摘要|概要|概览)|公司简介和主要财务指标"
+    r"|(?:管理层)?讨论与分析"
     r"|(?:业务|经营情况)(?:回顾|概览|概要)|(?:综合)?(?:财务|经营|业务)(?:报表)?分析|资源量和储量|主要(?:运营产品|经营指标)|\d{4}年?计划[及和与]展望"
     r"|(?:公司|企业)(?:治理|管治)(?:报告)?|治理报告|(?:其他)?重要事项|股份变动[及和与]股东情况|(?:公司)?债券(?:相关)?情况|环境[和与及]社会(?:责任)?|(?:企业)?社会责任(?:报告)?"
     r"|可持续发展(?:报告)?|财务报告|财务报表|审计报告|目录|释义|备查文件(?:目录)?|公司(?:简介|信息|荣誉)|优先股(?:相关)?情况|荣誉与?奖项|组织架构图?|机构名录|董事会报告书?")
@@ -217,6 +218,7 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
     parents: set[int] = set()  # 补写出来的上级标题，是留下的第几块
     series: dict[str, tuple[int, list[_Open]]] = {}  # 每种编号上一次数到几，那时挂在哪几级标题底下
     signed = -9
+    booked = False  # 报表开始了没有
     for index, block in enumerate(blocks):
         size = _size(block)
         picked.total += size
@@ -243,8 +245,10 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
         if style == "plain" and index - signed <= 6 and re.fullmatch(r"[\u4e00-\u9fff]{2,4}|[A-Za-z .]{4,24}", title):
             signed = index  # 落款里的人名、职务
             continue
-        if style == "chapter" or style == "plain" and (
-                block.level == 2 and _big(title) or chapterless and not whole and _BIG_TITLE.fullmatch(title)):
+        if style == "chapter" or style == "plain" and block.level == 2 and _big(title) or (
+                # 工行的大标题带编号：「8.讨论与分析」。报表后面带编号的是附注：「1 公司简介」
+                chapterless and not whole and (style == "plain" or style == "n" and not booked)
+                and _BIG_TITLE.fullmatch(title)):
             if re.sub(r"\s", "", title) == re.sub(r"\s", "", chapter.title):
                 continue  # 每页页眉都印着的章名
             stack.clear()
@@ -282,7 +286,7 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
             above = stack[-1].state if stack else chapter.state
             own = _own_state(title, market, noted=style != "plain")
             if own is KEEP and _statement(title, market):
-                state = KEEP
+                state, booked = KEEP, True
                 if market == "hk":
                     chapter = _Open("chapter", 0, "", default)  # 前面那一节「企业管治」到这里为止
             elif above == STICKY:

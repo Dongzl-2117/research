@@ -36,6 +36,8 @@ from researchlib.filings.notices import (
     Company,
     ListingError,
     Notice,
+    as_said,
+    dated,
     exhibit,
     list_notices,
     load_companies,
@@ -140,9 +142,9 @@ def _count(failures: dict[str, dict], key: str, title: str, exc: Exception) -> i
     return times
 
 
-def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) -> Converted:
-    """下载、转换一份。"""
-    url = exhibit(get(notice.index, None), notice.index) if notice.index else notice.url
+def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run, guessed: bool = False) -> Converted:
+    """下载、转换一份。guessed：外国公司的 6-K，是哪一季只是猜的，照文件里写的改。"""
+    url = notice.index and exhibit(get(notice.index, None), notice.index) or notice.url
     payload = get(url, None)
     if notice.company.market == "us":
         if b"<html" not in payload[:4000].lower():
@@ -150,10 +152,15 @@ def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) 
     elif not payload.startswith(b"%PDF"):
         raise DownloadError("下来的不是 PDF")
     result = runner(payload, notice.company.market, whole=notice.whole, url=url)
-    if notice.index and (said := release_period(result.body_md[:4000])) != notice.end:
-        raise DownloadError(f"附件写的是 {said} 那一季的业绩" if said else "附件不是业绩新闻稿")
-    return Converted(replace(notice, url=url), result.body_md, result.pages, hashlib.sha256(payload).hexdigest(),
-                     convert.VERSION, result.tally, result.dated, result.lead, listed=notice.url)
+    listed = notice.url
+    if notice.index:
+        said = release_period(result.body_md[:4000])
+        if said is None or said != notice.end and not guessed:
+            raise DownloadError(f"附件写的是 {said} 那一季的业绩" if said else "附件不是业绩新闻稿")
+        notice = dated(notice, said)
+    return Converted(as_said(replace(notice, url=url), result.fiscal), result.body_md, result.pages,
+                     hashlib.sha256(payload).hexdigest(), convert.VERSION, result.tally, result.dated, result.lead,
+                     listed=listed)
 
 
 def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> list[Notice]:

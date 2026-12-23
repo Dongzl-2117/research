@@ -801,6 +801,10 @@ def test_a_chapter_named_only_in_the_running_head_is_kept_once():
     left = _without_furniture(pages)
     assert [lines[0] for lines in left if len(lines) == 2] == ["第三节 管理层讨论与分析", "第四节 公司治理"]
     assert [len(lines) for lines in left] == [2, 1, 1, 1, 1, 2, 1, 1, 1, 1]
+    # 不写「第几节」的报告，「管理层讨论与分析」也留一次
+    pages = [[(name, 50, 30), (SENTENCE[:number + 10], 50, 400)] for number, name in enumerate(
+        ["示例证券年报"] * 5 + ["管理层讨论与分析"] * 5, 1)]
+    assert [len(lines) for lines in _without_furniture(pages)] == [1, 1, 1, 1, 1, 2, 1, 1, 1, 1]
 
 
 def test_a_section_title_that_happens_to_start_several_pages_is_not_a_running_head():
@@ -862,7 +866,7 @@ def _two_column_page() -> list:
 def test_a_two_column_page_reads_the_left_column_first():
     found = _two_column_page()
     assert two_columns(found, [])
-    parts = zones(found, [], [])
+    parts = zones(found, [], [], [])
     assert len(parts) == 2
     assert max(c.x1 for c in parts[0]) < 300 <= min(c.x0 for c in parts[1])
 
@@ -881,7 +885,7 @@ def test_two_tables_side_by_side_are_read_one_after_the_other():
         found += row(100 + 11 * i, f"左表第{i}项", f"{i}7,771", f"{i}6,950", rights=(210, 270))
     for i in range(6):
         found += row(105.5 + 22 * i, f"右表第{i}项", f"{i}8.2", f"{i}0.3", x=310, rights=(470, 530))
-    left, right = zones(found, [], [])
+    left, right = zones(found, [], [], [])
     assert max(c.x1 for c in left) < 300 <= min(c.x0 for c in right)
 
 
@@ -891,7 +895,7 @@ def test_three_columns_of_text_are_read_one_by_one():
     for x in (50, 230, 410):
         for i in range(8):
             found += chars(text, x, 100 + 15 * i, em=9)
-    assert len(zones(found, [], [])) == 3
+    assert len(zones(found, [], [], [])) == 3
 
 
 def test_a_full_width_table_under_two_columns_keeps_its_header():
@@ -903,7 +907,7 @@ def test_a_full_width_table_under_two_columns_keeps_its_header():
     found += row(230, "", "2026年", "2025年", rights=(450, 530))
     for i in range(5):
         found += row(250 + 15 * i, f"第{i}项现金流", f"{i}3,081", f"{i}0,931", rights=(450, 530))
-    parts = zones(found, [], [])
+    parts = zones(found, [], [], [])
     assert "".join(c.c for c in sorted(parts[-1], key=lambda c: (c.base, c.x0))).startswith("2026年2025年")
 
 
@@ -928,7 +932,7 @@ def test_the_right_half_of_a_table_is_not_another_block_beside_the_text():
         found += chars(label, 80 if label.endswith("：") else 89, base, em=9)
         for value, right in zip(values, (405, 510), strict=False):
             found += chars(value, 0, base, em=9, right=right)
-    assert len(zones(found, [], [])) == 1
+    assert len(zones(found, [], [], [])) == 1
 
 
 def test_short_notes_beside_the_text_are_read_on_their_own():
@@ -941,7 +945,7 @@ def test_short_notes_beside_the_text_are_read_on_their_own():
              (367.2, "16万亿元"), (384.3, "2030年健康服务业"), (396.3, "有望达到的总规模")]
     for base, note in notes:
         found += chars(note, 449, base, em=8)
-    left, right = zones(found, [], [])
+    left, right = zones(found, [], [], [])
     assert max(c.x1 for c in left) < 449 <= min(c.x0 for c in right)
 
 
@@ -966,7 +970,7 @@ def test_a_bracket_that_hangs_out_of_the_column_does_not_close_the_gap():
             found += chars(SENTENCE[i + 5:i + 26], 305, base)
         else:
             found += chars(SENTENCE[i + 5:i + 27], 300, base)
-    assert len(zones(found, [], [])) == 2
+    assert len(zones(found, [], [], [])) == 2
 
 
 FRAME = (320, 540, 90, 260)
@@ -1066,6 +1070,7 @@ def test_a_bar_chart_goes_out_with_its_figures():
     page = page_of(text + figures, hlines=[(230, 330, 530)], fills=fills)
     drop_charts(page)
     assert page.chars == text and page.charts == [fills[0]] and page.hlines == []
+    assert {"601", "901", "401"} <= set(page.drawn)  # 去掉的字记着，对数的时候不算漏
 
 
 def test_shaded_tables_and_text_are_not_charts():
@@ -1142,16 +1147,45 @@ def test_figures_are_counted_against_the_original():
              for number in range(1, 7)]
     source = _pdf(pages)
     filing = convert(source)
-    assert tally(source, filing) == (24, 0, 0)  # 页眉上的股票代码每页都有，去掉了不算漏
+    assert tally(source, filing) == (24, 0, 0, 0)  # 页眉上的股票代码每页都有，去掉了不算漏
     row = next(block.table for block in filing.blocks if block.kind == "t").rows[-1]
     row[1:] = ["", row[2] + "7"]
-    assert tally(source, filing) == (24, 1, 1)
+    assert tally(source, filing) == (24, 1, 1, 0)
+
+
+def test_figures_on_a_chart_are_not_counted_as_lost():
+    """周大福的中期报告一页两三张图，刻度和柱顶上的数有四百个，占整份的一成半，算成漏的话整份不收。"""
+    ticks = [("5,000", 300, 300), ("6,000", 300, 330), ("6,000", 400, 330)]
+    source = _pdf([[("Revenue", 50, 60), ("4,321", 298, 60), *ticks]])
+    kept = [Block("p", 1, "Revenue 4,321")]
+    assert tally(source, Filing(1, kept)) == (4, 3, 0, 0)
+    # 记着是图上的才不算漏，一处只抵一次
+    assert tally(source, Filing(1, kept, drawn={1: ["5,000", "6,000"]})) == (4, 1, 0, 2)
+    assert tally(source, Filing(1, kept, drawn={2: ["5,000", "6,000"]})) == (4, 3, 0, 0)
+    # 图上的数正文里也写着，照样算转出来了
+    assert tally(source, Filing(1, [*kept, Block("p", 1, "5,000 6,000")], drawn={1: ["5,000"]})) == (4, 0, 0, 0)
 
 
 def test_a_figure_folded_inside_its_cell_is_found_in_the_original():
     source = _pdf([[("Inventories", 50, 100), ("5,472,", 300, 100), ("839", 300, 112)]])
-    assert tally(source, Filing(1, [Block("p", 1, "Inventories 5,472,839")])) == (1, 0, 0)
-    assert tally(source, Filing(1, [Block("p", 1, "Inventories")])) == (1, 1, 0)
+    assert tally(source, Filing(1, [Block("p", 1, "Inventories 5,472,839")])) == (1, 0, 0, 0)
+    assert tally(source, Filing(1, [Block("p", 1, "Inventories")])) == (1, 1, 0, 0)
+
+
+def test_a_figure_cut_in_two_by_a_page_break_is_found_on_both_pages():
+    """转的时候把两半接上了。两半不在相邻的两页上，或者这一段没有跨页的，还是算对不上。"""
+    source = _pdf([[("Inventories", 50, 700), ("16,608,85", 300, 700)], [("6,283.14", 300, 60)], [("Total", 50, 60)]])
+    whole = "Inventories 16,608,856,283.14"
+    assert tally(source, Filing(3, [Block("p", 1, whole, last_page=2)])) == (2, 0, 0, 0)
+    assert tally(source, Filing(3, [Block("p", 1, whole)])).wrong == 1
+    assert tally(source, Filing(3, [Block("p", 1, whole.replace("14", "15"), last_page=2)])).wrong == 1
+
+
+def test_a_figure_with_a_footnote_mark_is_found_in_the_original():
+    """「263.5⁴」在原件的字里是「263.54」。"""
+    source = _pdf([[("Daily turnover", 50, 100), ("263.54", 300, 100)]])
+    assert tally(source, Filing(1, [Block("p", 1, "Daily turnover 263.5⁴")])) == (1, 0, 0, 0)
+    assert tally(source, Filing(1, [Block("p", 1, "Daily turnover 263.5")])) == (1, 1, 0, 0)
 
 
 @pytest.mark.parametrize("sideways", [
