@@ -30,7 +30,7 @@ from researchlib import ask_books, ask_forms
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.mentions import iter_alias_specs, load_company_rows
-from researchlib.own_words import own_words
+from researchlib.own_words import OwnWords
 from researchlib.retrieval import (
     _SELECT_COLUMNS,
     ASPECTS_KEY,
@@ -147,11 +147,11 @@ def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions:
 
 
 def _by_authors(conn, sources, passages: list[Passage]) -> list[Passage]:
-    """去掉别人在评论区、聊天截图里说的（own_words），一句都不剩的不要。"""
-    keep = own_words(conn, sources, passages)
+    """去掉别人在评论区、聊天截图里说的（OwnWords），一句都不剩的不要。"""
+    own = OwnWords(conn, sources, passages)
     for passage in passages:
         passage.body, passage.before, passage.after = (
-            keep(passage, text) for text in (passage.body, passage.before, passage.after)
+            own(passage, text) for text in (passage.body, passage.before, passage.after)
         )
     return [passage for passage in passages if passage.body.strip()]
 
@@ -523,7 +523,7 @@ def widen(conn, sources, items: list[dict], extra_chars: int, *, span: int = 2) 
     """整段读的几条（ask._passage_dict），前后文换成更长的：先给每条紧挨着的各一块，还有地方再各往外一块。
 
     items 按要紧的先后排，一共补不超过 extra_chars 个字。原来的前后文先去掉；中间隔着一块没放进去的，更远的也不放。
-    紧挨着的那块是别人在评论区、截图里说的（own_words），也到此为止。
+    紧挨着的那块是别人在评论区、截图里说的（OwnWords），也到此为止。
     """
     chosen = {(item["article_id"], item["ord"]) for item in items}
     wanted: list[tuple[int, str, tuple[int, int]]] = []
@@ -545,8 +545,8 @@ def widen(conn, sources, items: list[dict], extra_chars: int, *, span: int = 2) 
         ([key[0] for key in keys], [key[1] for key in keys]),
     ).fetchall() if keys else []
     blocks = [SimpleNamespace(**row) for row in rows]
-    keep = own_words(conn, sources, blocks)
-    bodies = {(block.article_id, block.ord): keep(block, block.body) for block in blocks}
+    own = OwnWords(conn, sources, blocks)
+    bodies = {(block.article_id, block.ord): own(block, block.body) for block in blocks}
     for item in items:
         item["before"] = item["after"] = ""
     closed: set[tuple[int, str]] = set()

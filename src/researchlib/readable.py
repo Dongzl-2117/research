@@ -306,7 +306,7 @@ def _grow(
         first -= 1
         used += every[first].end - every[first].start
     # 停在「摘自《某文》：」上，等于话没说完：再带一句，太长带不下就连它一起收着。
-    if every[last].of(lines).rstrip().endswith(("：", ":")):
+    if announces(every[last].of(lines)):
         if last + 1 not in opens and fits(last + 1, size * 1.5):
             last += 1
         elif last > max(first, core[1]):
@@ -447,6 +447,11 @@ def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]
 def leans(text: str) -> bool:
     """开头是「所以」「它」「这」的一句，接着上一句说，单独摆出来看不懂在说谁。"""
     return _LEANS.match(text.lstrip(_EDGE)) is not None
+
+
+def announces(text: str) -> bool:
+    """停在冒号上的一句：「他们是这样做的：」，要说的在后面。"""
+    return text.rstrip(" \t*_").endswith(("：", ":"))
 
 
 def measure(text: str) -> int:

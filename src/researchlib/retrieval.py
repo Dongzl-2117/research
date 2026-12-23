@@ -41,6 +41,7 @@ from researchlib.mentions import (
     load_company_rows,
     title_subject,
 )
+from researchlib.own_words import OwnWords
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
 
@@ -1173,8 +1174,10 @@ ASPECT_POOL = 60
 ASPECT_WEIGHT = 0.85
 
 
-# 先用 HNSW 索引取这么多倍的近邻，再按范围过滤；留下的不够数才逐块算距离。
+# 先用 HNSW 索引取这么多倍的近邻，再按范围过滤。留下的不够数，但照这个比例再取四倍就够的，再走一次索引（一次最多
+# ANN_MOST 块）；还不够才逐块算距离。
 ANN_OVERFETCH = 4
+ANN_MOST = 4000
 
 
 def _vector_filter(scope: Scope, company_ids: list[int] | None) -> tuple[str, dict]:
@@ -1186,6 +1189,27 @@ def _vector_filter(scope: Scope, company_ids: list[int] | None) -> tuple[str, di
             " AND vm.company_id = ANY(%(vec_companies)s))"
         )
     return where, params
+
+
+def _nearest(conn, kind: str, vector: str, pool: int, model: str, skipped: list[str]) -> list[dict]:
+    """全库按索引取最近的 pool 块，不管在不在范围里；skipped 是不要的来源。"""
+    embeddings.tune_search(conn, pool)
+    skip = "AND e.article_id NOT IN (SELECT f.id FROM articles f WHERE f.source_id = ANY(%(ann_skip)s))"
+    # 这一句一定要走 HNSW 索引。估价和「整表扫一遍再排」差得不远，加上跳过财报的条件、一次取 960 块时会翻过去，
+    # 二十毫秒变成四百多毫秒。关掉排序，先后就只能由索引给；库里没有这个索引时照旧扫一遍再排。
+    conn.execute("SET LOCAL enable_sort = off")
+    near = conn.execute(
+        f"""
+        SELECT e.article_id, e.ord, e.text_hash, 1 - (e.embedding <=> %(qv)s::{kind}) AS sim
+        FROM chunk_embeddings e
+        WHERE e.model=%(embedding_model)s {skip if skipped else ""}
+        ORDER BY e.embedding <=> %(qv)s::{kind}
+        LIMIT %(ann_pool)s
+        """,
+        {"qv": vector, "ann_pool": pool, 'embedding_model': model, "ann_skip": skipped},
+    ).fetchall()
+    conn.execute("SET LOCAL enable_sort = on")
+    return near
 
 
 def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, company_ids: list[int] | None = None,
@@ -1204,36 +1228,30 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
     skipped = sorted(official.difference(scope.source_ids))
     if scope.article_id is None and scope.tree_id is None and not official.issuperset(scope.source_ids):
         pool = limit * ANN_OVERFETCH
-        embeddings.tune_search(conn, pool)
-        skip = "AND e.article_id NOT IN (SELECT f.id FROM articles f WHERE f.source_id = ANY(%(ann_skip)s))"
-        # 这一句一定要走 HNSW 索引。估价和「整表扫一遍再排」差得不远，加上跳过财报的条件、一次取 960 块时会翻过去，
-        # 二十毫秒变成四百多毫秒。关掉排序，先后就只能由索引给；库里没有这个索引时照旧扫一遍再排。
-        conn.execute("SET LOCAL enable_sort = off")
-        near = conn.execute(
-            f"""
-            SELECT e.article_id, e.ord, e.text_hash, 1 - (e.embedding <=> %(qv)s::{kind}) AS sim
-            FROM chunk_embeddings e
-            WHERE e.model=%(embedding_model)s {skip if skipped else ""}
-            ORDER BY e.embedding <=> %(qv)s::{kind}
-            LIMIT %(ann_pool)s
-            """,
-            {"qv": vector, "ann_pool": pool, 'embedding_model': params['embedding_model'], "ann_skip": skipped},
-        ).fetchall()
-        conn.execute("SET LOCAL enable_sort = on")
-        allowed = {
-            (row['article_id'], row['ord']): row['text_hash']
-            for row in conn.execute(
-                f"SELECT x.article_id, x.ord, x.text_hash"
-                " FROM unnest(%(ann_ids)s::bigint[],%(ann_ords)s::int[]) AS k(article_id,ord)"
-                f" CROSS JOIN LATERAL ({_one_embedding_sql('e.text_hash', where)}) x",
-                {**params, 'ann_ids': [row['article_id'] for row in near], 'ann_ords': [row['ord'] for row in near]},
-            ).fetchall()
-        }
-        kept = sorted((row for row in near if (row['article_id'], row['ord']) in allowed
-                       and row['text_hash'] == allowed[(row['article_id'], row['ord'])]),
-                      key=lambda row: -float(row['sim']))
-        if len(kept) >= limit:
-            return {(row["article_id"], row["ord"]): float(row["sim"]) for row in kept[:limit]}
+        while True:
+            near = _nearest(conn, kind, vector, pool, params['embedding_model'], skipped)
+            allowed = {
+                (row['article_id'], row['ord']): row['text_hash']
+                for row in conn.execute(
+                    f"SELECT x.article_id, x.ord, x.text_hash"
+                    " FROM unnest(%(ann_ids)s::bigint[],%(ann_ords)s::int[]) AS k(article_id,ord)"
+                    f" CROSS JOIN LATERAL ({_one_embedding_sql('e.text_hash', where)}) x",
+                    {**params, 'ann_ids': [row['article_id'] for row in near],
+                     'ann_ords': [row['ord'] for row in near]},
+                ).fetchall()
+            }
+            kept = sorted((row for row in near if (row['article_id'], row['ord']) in allowed
+                           and row['text_hash'] == allowed[(row['article_id'], row['ord'])]),
+                          key=lambda row: -float(row['sim']))
+            if len(kept) >= limit:
+                return {(row["article_id"], row["ord"]): float(row["sim"]) for row in kept[:limit]}
+            # 有的问题近邻里一多半是停用来源和不展示的短帖（「管理层 企业文化」取 960 块，留下的不到 240），范围其实是
+            # 全库：退回去逐块算要把二十万块都算一遍，0.6 秒；再走一次索引只要几十毫秒。范围真窄的留下的极少，不白走；
+            # 只看提到某家公司的文章时，那几百篇逐块算也就三十毫秒，不必再走。
+            if (company_ids or len(near) < pool or len(kept) * ANN_OVERFETCH < limit
+                    or pool * ANN_OVERFETCH > ANN_MOST):
+                break
+            pool *= ANN_OVERFETCH
     params["qv"] = vector
     # 逐块算距离时，向量是不是这块现在的字（md5）只核排在前面的：以前写在条件里，范围内每一块都要读出整段字
     # 算一遍 md5，提到 Costco 的文章有五万块时这一步要六七百毫秒，算距离本身只要五六十毫秒。先按距离取两倍，
@@ -1411,14 +1429,14 @@ def substance(body: str) -> float:
     return _body_features(body or "")[0]
 
 
-def _substance(text: str) -> float:
+def _units(text: str, enough: float = float("inf")) -> float:
+    """多少个字：汉字按字，英文一个词折成 EN_WORD_UNITS 个。光汉字就到 enough 的，英文词不再数。"""
     cjk = len(_CJK.findall(text))
-    if cjk >= SUBSTANCE_UNITS:
-        # 汉字已经够数，系数就是 1，英文词不用再数。
-        factor = 1.0
-    else:
-        units = cjk + EN_WORD_UNITS * len(_EN_WORD.findall(text))
-        factor = min(1.0, max(units, THIN_TEXT_UNITS) / SUBSTANCE_UNITS) ** 0.5
+    return cjk if cjk >= enough else cjk + EN_WORD_UNITS * len(_EN_WORD.findall(text))
+
+
+def _substance(text: str) -> float:
+    factor = min(1.0, max(_units(text, SUBSTANCE_UNITS), THIN_TEXT_UNITS) / SUBSTANCE_UNITS) ** 0.5
     # 两种编号都要半角括号或八位连着的数字，没有就不用跑那两条慢正则。
     if ("(" in text and len(_CITATION.findall(text)) >= 3) or (
         _EIGHT_DIGITS.search(text) is not None and len(_CITATION_RUN.findall(text)) >= 2
@@ -3139,6 +3157,38 @@ def cap_per_article(fragments: list[Fragment], per_article: int = FRAGMENT_PER_A
     return listed
 
 
+# 截图里作者没开口、都是别人在说的（群友、转发的帖子、豆包的回答），排序时打的折。问的就是说话的那个人时不打。
+BORROWED_SHARE = 0.6
+# 去掉别人说的以后，作者自己的话不到这么多个字的不列：聊天截图里只剩一句「对的」，没有东西可读。
+OWN_LEAST = 20
+
+
+def _own_first(conn, sources, query: Query, fragments: list[Fragment]) -> list[Fragment]:
+    """每一段只留作者自己说的（OwnWords），整段都是别人说的不列；按留下来的字重新算信息量，再按分数排。
+
+    分数是照整块字算的：一张聊天截图里别人说了两百字，作者只回了一句「对的」，搜「酒店」也排得进第一页。
+    """
+    own = OwnWords(conn, sources, [block for fragment in fragments for block in fragment.blocks])
+    kept: list[Fragment] = []
+    for fragment in fragments:
+        blocks = [
+            replace(block, body=body) for block in fragment.blocks if (body := own(block, block.body or "")).strip()
+        ]
+        if not blocks:
+            continue
+        peak = next((block for block in blocks if block.ord == fragment.peak.ord), blocks[0])
+        mine = replace(fragment, blocks=blocks, peak=peak)
+        share = 1.0
+        if mine.text != fragment.text:
+            if _units(mine.text) < OWN_LEAST:
+                continue
+            share = _substance(mine.text) / _substance(fragment.text)
+        if (names := own.borrowed(peak, peak.body or "")) and not any(name in query.raw for name in names):
+            share *= BORROWED_SHARE
+        kept.append(replace(mine, score=fragment.score * share))
+    return sorted(kept, key=lambda fragment: -fragment.score)
+
+
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
 ) -> FragmentResult:
@@ -3171,6 +3221,7 @@ def search_fragments(
                          (p.article_id, p.ord) not in seed_keys]
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
+    fragments = _own_first(conn, sources, query, fragments)
     counts = full_match_counts(conn, query, effective)
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
