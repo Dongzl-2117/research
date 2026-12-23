@@ -47,6 +47,29 @@ def test_the_rows_of_an_income_statement_are_known_by_their_different_names():
     assert ask_books.rows(bank) == {"收入", "管理", "税", "利润"}
 
 
+@pytest.mark.parametrize("line, found", [
+    ("净利润／（亏损）：2025年 (10)", {"利润"}), ("净（亏损）收益：2025年 (10)", {"利润"}),
+    ("母公司拥有人应占期内溢利：2025年 10", {"利润"}), ("本公司股东应占溢利：2025年 10", {"利润"}),
+    ("净收益：2025年 900", {"收入"}),
+])
+def test_other_ways_to_write_the_last_line(line, found):
+    assert ask_books.rows(line) == found
+
+
+def test_an_english_statement_is_read_by_the_chinese_added_to_its_rows():
+    statement = "\n".join([
+        "〔第 1 页〕", "（In millions, except per-share amounts〔百万美元〕）", "Net sales〔净销售收入〕：",
+        "Products：2026年6月27日止三个月 $4,900；2025年6月28日止三个月 $4,400",
+        "Total net sales〔净销售收入合计〕：2026年6月27日止三个月 5,900；2025年6月28日止三个月 5,263",
+        "Cost of sales〔销售成本〕：2026年6月27日止三个月 3,100；2025年6月28日止三个月 2,800",
+        "Gross margin〔毛利〕：2026年6月27日止三个月 2,800；2025年6月28日止三个月 2,463",
+        "Research and development〔研发费用〕：2026年6月27日止三个月 700；2025年6月28日止三个月 610",
+        "Selling, general and administrative〔销售、一般及行政费用〕：2026年6月27日止三个月 400",
+        "Provision for income taxes〔所得税〕：2026年6月27日止三个月 300；2025年6月28日止三个月 240",
+        "Net income〔净利润〕：2026年6月27日止三个月 $1,400；2025年6月28日止三个月 $1,250"])
+    assert ask_books.rows(statement) == {"收入", "成本", "毛利", "研发", "销售", "管理", "税", "利润"}
+
+
 @pytest.mark.parametrize("line", [
     "收入：", "利息收入：2025年 12", "其他收入：2025年 12", "毛利率：2025年 45%", "来自海外的收入：2025年 12",
     "除所得税前溢利：2025年 12", "公司全年收入增长 12%，主要由于门店增加。", "成本：", "",
@@ -104,14 +127,18 @@ def test_the_whole_year_comes_before_the_quarter_in_the_same_announcement():
     quarter = _chunk(3, whole.replace("截至12月31日止年度", "截至下列日期止三个月") + "\n研发开支：2025年 (1)")
     year = _chunk(8, whole)
     assert ask_books.statement([quarter, year]) == [year] and ask_books.statement([quarter]) == [quarter]
+    # 美股有的按周数、按几个季度写。
+    weeks = _chunk(3, whole.replace("截至12月31日止年度", "2026年2月15日止12周") + "\n研发开支：2025年 (1)")
+    longer = _chunk(8, whole.replace("截至12月31日止年度", "2026年6月28日止三个季度"))
+    assert ask_books.statement([weeks, longer]) == [longer]
     # 一张表里又列季度又列全年的，本来就两样都有。
     both = _chunk(2, whole.replace("截至12月31日止年度", "截至12月31日止三个月及年度"))
     assert ask_books.statement([both, year]) == [both]
 
 
 def test_every_other_annual_report_and_only_the_newest_interim_are_used():
-    def filing(id_, period, title=""):
-        return {"id": id_, "period": period, "title": title}
+    def filing(id_, period, title="", end=0):
+        return {"id": id_, "period": period, "title": title, "period_end": f"20{end or id_:02}-12-31"}
 
     newest_first = [
         filing(9, "Q"), filing(8, "H1"), filing(7, "FY"), filing(6, "H1"), filing(5, "FY"), filing(4, "FY"),
@@ -127,3 +154,7 @@ def test_every_other_annual_report_and_only_the_newest_interim_are_used():
     # 第四季度和全年一起发的，按季报收的也算一年的。
     together = [filing(3, "Q"), filing(2, "Q", "某公司2025年第四季度及全年业绩公告"), filing(1, "FY")]
     assert [row["id"] for row in ask_books.chosen(together, 1)] == [3, 2]
+    # 同一年既有第四季度和全年的业绩公告、又有年报的，只取年报，不管哪份排在前面。
+    fourth = filing(9, "Q", "某公司2025年第四季度及全年业绩公告", end=5)
+    for both in ([filing(7, "FY", end=5), fourth], [fourth, filing(7, "FY", end=5)]):
+        assert [row["id"] for row in ask_books.chosen([*both, filing(4, "FY"), filing(3, "FY")])] == [7, 3]

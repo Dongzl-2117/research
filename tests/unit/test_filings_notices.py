@@ -1,11 +1,14 @@
-"""到港交所、巨潮查财报名单：认报告期、去掉不是正文的、一期只留一份。列表是编的，不联网。"""
+"""到港交所、巨潮、美国证监会查财报名单：认报告期、去掉不是正文的、一期只留一份。列表是编的，不联网。"""
 
 import json
+import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 
+import sec_pages
+from researchlib.company_seed import SEEDS
 from researchlib.filings.notices import (
     HALF,
     HONG_KONG,
@@ -14,15 +17,20 @@ from researchlib.filings.notices import (
     Company,
     ListingError,
     cn_period,
+    exhibit,
     hk_period,
     list_notices,
     load_companies,
+    release_period,
 )
+from researchlib.mentions import CompanyMatcher, mentions_for_document
 
 ROOT = Path(__file__).resolve().parents[2]
 TODAY = date(2026, 12, 23)
 HK = Company("示例网络", "hk", "09001", "1234", date(2026, 1, 1))
 CN = Company("示例酒业", "cn", "600001", "gssh0600001", date(2026, 1, 1))
+US = Company("示例电子", "us", "EXMP", "1", date(2026, 1, 1), year_end=9)
+ABROAD = Company("示例商城", "us", "EXAM", "2", date(2026, 1, 1), release=r"^ex\d+_6k\.htm$")
 
 ANNOUNCEMENT = "公告及通告 - [季度業績]"
 
@@ -146,6 +154,100 @@ def test_mainland_listing_prefers_the_full_text_and_reads_every_page():
     assert all(n.url.startswith("https://static.cninfo.com.cn/finalpage/") for n in listing.notices)
 
 
+# ---- 美国证监会 ----------------------------------------------------------------------------
+
+
+def _directory(company: Company, *rows: dict, older: dict[str, list[dict]] | None = None):
+    def get(url: str, form: dict | None) -> bytes:
+        assert form is None and url.startswith("https://data.sec.gov/submissions/")
+        name = url.rsplit("/", 1)[-1]
+        if name == f"CIK{int(company.org):010d}.json":
+            return sec_pages.directory(list(rows), older=tuple(older or {}))
+        page = json.loads(sec_pages.directory((older or {})[name]))
+        return json.dumps(page["filings"]["recent"]).encode()  # 更早的几页没有外面那一层
+    return get
+
+
+def test_american_reports_are_named_by_the_companys_own_fiscal_year():
+    filed = sec_pages.filed
+    listing = list_notices(US, _directory(
+        US, filed("10-K", "2026-09-26", "2026-10-30", "exmp-20260926.htm", number=9),
+        filed("4", "2026-10-15", "2026-10-17", "form4.xml", number=8),
+        filed("8-K", "2026-07-30", "2026-07-30", "exmp-8k.htm", number=7),
+        filed("10-Q", "2026-06-27", "2026-07-31", "exmp-20260627.htm", number=6),
+        filed("10-K/A", "2025-09-27", "2026-01-20", "exmp-10ka.htm", number=5),
+        older={"CIK0000000001-submissions-001.json": [
+            filed("10-Q", "2025-12-27", "2026-01-30", "exmp-20251227.htm", number=4),
+            filed("10-K", "2025-09-27", "2025-10-31", "exmp-20250927.htm", number=3)]},
+    ), TODAY)
+    assert [(n.external_id, n.title, n.whole) for n in listing.notices] == [
+        ("EXMP:2026-09-26:FY", "示例电子2026财年年度报告（截至2026年9月）", False),
+        ("EXMP:2026-06-27:Q", "示例电子2026财年第三季度报告（截至2026年6月）", False),
+        ("EXMP:2025-12-27:Q", "示例电子2026财年第一季度报告（截至2025年12月）", False),
+    ]
+    assert listing.notices[0].url == (
+        "https://www.sec.gov/Archives/edgar/data/1/000000000126000009/exmp-20260926.htm")
+    assert listing.notices[0].published_at == datetime(2026, 10, 30, 20, 5, tzinfo=UTC)
+    assert listing.unknown == [] and listing.notices[0].index == ""
+
+
+def test_a_quarter_that_ends_in_the_first_days_of_a_month_belongs_to_the_month_before():
+    company = Company("示例饮料", "us", "EXDR", "3", date(2026, 1, 1))
+    listing = list_notices(company, _directory(
+        company, sec_pages.filed("10-Q", "2026-10-02", "2026-10-28", "exdr.htm")), TODAY)
+    assert listing.notices[0].title == "示例饮料2026年第三季度报告"
+
+
+def test_foreign_companies_have_quarterly_releases_instead():
+    """6-K 什么都报：只要主文件名字对、又够大的。目录里写着季末的用它，写的是发布日的取发布前最近的一个季末。"""
+    filed = sec_pages.filed
+    listing = list_notices(ABROAD, _directory(
+        ABROAD, filed("6-K", "2026-11-19", "2026-11-19", "ex7_6k.htm", number=7),
+        filed("6-K", "2026-11-12", "2026-11-12", "ex6_6k.htm", size=40_000, number=6),
+        filed("6-K", "2026-10-09", "2026-10-09", "notice.htm", number=5),
+        filed("6-K", "2026-06-30", "2026-08-25", "ex4_6k.htm", number=4),
+        filed("20-F", "2025-12-31", "2026-04-16", "ex-20251231.htm", number=3),
+        filed("6-K", "2026-03-18", "2026-03-18", "ex2_6k.htm", number=2),
+    ), TODAY)
+    assert [(n.external_id, n.title, n.whole) for n in listing.notices] == [
+        ("EXAM:2026-09-30:Q", "示例商城2026年第三季度业绩公告", True),
+        ("EXAM:2026-06-30:Q", "示例商城2026年第二季度业绩公告", True),
+        ("EXAM:2025-12-31:FY", "示例商城2025年年度报告", False),
+        ("EXAM:2025-12-31:Q", "示例商城2025年第四季度及全年业绩公告", True),
+    ]
+    assert listing.notices[0].index == (
+        "https://www.sec.gov/Archives/edgar/data/2/000000000126000007/0000000001-26-000007-index.htm")
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Example Holdings Announces Third Quarter 2026 Unaudited Financial Results", date(2026, 9, 30)),
+    ("Announces Fourth Quarter 2025 and Fiscal Year 2025 Unaudited Financial Results", date(2025, 12, 31)),
+    ("Announces Fourth Quarter and Fiscal Year 2025 Unaudited Financial Results", date(2025, 12, 31)),
+    ("reports €7.5 billion total net sales in Q3 2026", date(2026, 9, 30)),
+    ("3Q26 Quarterly Management Report", date(2026, 9, 30)),
+    ("results for the first quarter of 2026", date(2026, 3, 31)),
+    ("announced revenue for the third quarter ended September 30, 2026", date(2026, 9, 30)),
+    ("reports €9.7 billion of 2025 fourth-quarter net sales", date(2025, 12, 31)),
+    ("Notice of Annual General Meeting", None),
+])
+def test_the_quarter_a_release_says_it_is_about(text, expected):
+    assert release_period(text) == expected
+
+
+def test_the_release_is_exhibit_99_1():
+    base = "https://www.sec.gov/Archives/edgar/data/2/000000000126000007/0000000001-26-000007-index.htm"
+    rows = [("ex7_6k.htm", "6-K"), ("ex7_ex99-1.htm", "EX-99.1"), ("ex7_ex99-2.htm", "EX-99.2")]
+    assert exhibit(sec_pages.exhibits(*rows), base) == "https://www.sec.gov/Archives/edgar/data/1/x/ex7_ex99-1.htm"
+    with pytest.raises(ListingError, match="99.1"):
+        exhibit(sec_pages.exhibits(rows[0]), base)
+
+
+@pytest.mark.parametrize("payload", [b"<html>busy</html>", b"[]", b'{"filings": {"recent": {"form": ["10-K"]}}}'])
+def test_a_page_that_is_not_the_directory_is_an_error(payload):
+    with pytest.raises(ListingError):
+        list_notices(US, lambda url, form: payload, TODAY)
+
+
 @pytest.mark.parametrize("payload", [b"<html>busy</html>", b'{"result": "not json"}', b'{"result": [1, 2]}', b"[]"])
 def test_a_page_that_is_not_the_listing_is_an_error_not_an_empty_list(payload):
     with pytest.raises(ListingError):
@@ -162,15 +264,29 @@ def test_an_empty_listing_is_fine():
 
 def test_companies_in_the_config_are_all_readable():
     companies = load_companies(ROOT / "config" / "filings.yaml")
-    assert len(companies) >= 30
-    assert {company.market for company in companies} == {"hk", "cn"}
-    assert all(len(company.code) == (5 if company.market == "hk" else 6) for company in companies)
+    assert len(companies) >= 60
+    codes = {"hk": r"\d{5}", "cn": r"\d{6}", "us": r"[A-Z.]{1,5}"}
+    assert all(re.fullmatch(codes[company.market], company.code) for company in companies)
     assert next(company for company in companies if company.name == "阿里巴巴").year_end == 3
+    assert {company.name for company in companies if company.release} == {"拼多多", "台积电", "阿斯麦"}
+
+
+def test_every_filing_lands_on_its_own_company_page():
+    """标题里的公司名要认得出来，不然财报挂不到公司页。"""
+    seeds = [{**seed._asdict(), "id": number} for number, seed in enumerate(SEEDS)]
+    matcher, names = CompanyMatcher(seeds), {row["id"]: row["name_zh"] for row in seeds}
+    for company in load_companies(ROOT / "config" / "filings.yaml"):
+        title = company.name + "2026年中期业绩公告"
+        if company.market == "us":
+            row = sec_pages.filed("10-K", "2026-09-30", "2026-10-30", "x.htm")
+            title = list_notices(company, _directory(company, row), TODAY).notices[0].title
+        found = mentions_for_document(matcher, title, "Net sales increased 5%.")
+        assert [(names[number], depth) for number, depth, _times in found] == [(company.name, "title")]
 
 
 def test_bad_config_is_refused(tmp_path):
     path = tmp_path / "filings.yaml"
-    path.write_text("since: 2026-01-01\ncompanies:\n  - {name: 甲, market: us, code: '1', org: x}\n", encoding="utf-8")
+    path.write_text("since: 2026-01-01\ncompanies:\n  - {name: 甲, market: jp, code: '1', org: x}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="甲"):
         load_companies(path)
     row = "  - {name: 甲, market: hk, code: '00001', org: x}\n"

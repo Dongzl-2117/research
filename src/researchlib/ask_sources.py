@@ -18,6 +18,7 @@ FOLD_CHARS = 160
 _PAGE = re.compile(r"^〔第 (\d{1,4}) 页〕\s*")
 _YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
 _UNIT = re.compile(r"[元万亿]|百万|千")
+_ADDED = re.compile(r"〔([^〕]+)〕$")  # 英文财报的单位：「In millions, except per share amounts〔百万美元〕」
 
 
 def closest(phrase: str, item: dict) -> str:
@@ -83,7 +84,9 @@ def _cells(item: dict) -> list[dict]:
         label, sep, first = first.rpartition("：")
         if not sep or "。" in line:
             continue
-        unit = next((part for part in re.split(r"[，：]", caption.strip("（）")) if _UNIT.search(part)), "")
+        said = caption.strip("（）")
+        added = _ADDED.search(said)
+        unit = added[1] if added else next((part for part in re.split(r"[，：]", said) if _UNIT.search(part)), "")
         for name in (first, *rest):
             numbers = _filing_numbers(f"〔第 1 页〕\n{caption}\n{label}：{name}")
             out.append({"n": int(item["n"]), "label": label, "name": name.strip(), "unit": unit, "numbers": numbers})

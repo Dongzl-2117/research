@@ -23,7 +23,7 @@ from researchlib.financial_evidence import Number, numbers
 
 # —— 同一个数的几种写法 ——
 
-MONEY = frozenset({"元", "USD", "HKD", "EUR", "GBP", "JPY"})
+MONEY = frozenset({"元", "USD", "HKD", "TWD", "EUR", "GBP", "JPY"})
 _SAME_UNIT = {"CNY": "元"}
 # 上万的金额常不写单位（「其中 3493 亿不能取消」），数值对上就算；小的数要看后面跟着什么字，见 unmarked。
 _BIG = 10**4

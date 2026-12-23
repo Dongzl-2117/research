@@ -51,6 +51,13 @@ def test_columns_with_their_own_currency_and_rows_that_name_their_own_unit():
         3: {"rows": ["每股收益（元/股）：2025年 5.66"], "unit": ""}}
 
 
+def test_an_english_table_names_its_unit_in_chinese():
+    english = {**FIRST, "text": "〔第 1 页〕\n（In millions, except per-share amounts〔百万美元〕）\n"
+                                "Net sales〔净销售收入〕：2026年6月27日止三个月 5,900；2025年6月28日止三个月 5,263"}
+    assert ask_sources.filing_cells("一个季度收了 59 亿美元", "", [english]) == {
+        3: {"rows": ["Net sales〔净销售收入〕：2026年6月27日止三个月 5,900"], "unit": "百万美元"}}
+
+
 def test_where_it_comes_from_names_the_report_the_page_and_the_unit():
     assert ask_sources.origin(FIRST, unit="人民币千元") == f"《{TITLE}》第 2 页 · 人民币千元"
     # 「公司财报」看不出是哪一家哪一年的，财报总写标题。

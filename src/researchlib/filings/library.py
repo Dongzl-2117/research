@@ -28,11 +28,18 @@ class Converted:
     sha256: str  # 原件的
     version: int  # 转换程序的版本
     tally: tuple[int, int, int] = (0, 0, 0)  # 原件上几个数，漏了几个，几个对不上
+    dated: tuple[int, int] = (0, 0)  # 美股：带官方标签的数有几个，几个的列名和标签不是一期
+    lead: str = ""  # 美股：列表里那一句，从官方标签里取
+    listed: str = ""  # 目录里写的地址。6-K 的新闻稿是附件，地址另外一个
 
 
 def meta_of(item: Converted, parts: list[Part]) -> dict:
     notice = item.notice
     figures, lost, wrong = item.tally
+    checked = {"figures": figures, "lost": lost, "wrong": wrong}
+    if item.dated[0]:
+        checked |= {"dated": item.dated[0], "misdated": item.dated[1]}
+    listed = {"listed": item.listed} if item.listed not in {"", notice.url} else {}
     return {
         "format": FORMAT,
         "company": notice.company.name,
@@ -42,12 +49,13 @@ def meta_of(item: Converted, parts: list[Part]) -> dict:
         "period": notice.span,
         "official_title": notice.official_title,
         "url": notice.url,
+        **listed,
         "pages": item.pages,
         "sha256": item.sha256,
         "converter": item.version,
-        "tally": {"figures": figures, "lost": lost, "wrong": wrong},
-        "time_known": notice.company.market == "hk",
-        "lead": lead(parts),  # 列表里那一句摘录
+        "tally": checked,
+        "time_known": notice.company.market != "cn",
+        "lead": item.lead or lead(parts),  # 列表里那一句摘录
     }
 
 

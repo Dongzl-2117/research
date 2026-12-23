@@ -943,6 +943,10 @@ def _corner(line: Line, above, below: Line, left: float, numbers_from: float, nu
 _LONG_LABEL = 24  # 股本那一行的项目名（已授权多少股、已发行多少股）能折成二十行
 
 
+_BOOK_TITLE = re.compile(  # 「未经审计简明综合全面亏损表」「合并现金流量表（续）」
+    r"(?:未[经經][审審][计計核])?(?:中期)?(?:[简簡]明)?(?:中期)?(?:[综綜]合|合[并併])\S{2,14}表(?:[（(][续續][）)])?")
+
+
 def _over_numbers(line: Line, numbers_from: float) -> bool:
     """数字列上方排着两截以上的短字：「资产 | 附注 | 2025年12月31日 | 2024年12月31日」。
     左边那截字长的，上方几截得都是年份、单位：「本集团于某某投资的对账 | 人民币百万元 | 人民币百万元」。"""
@@ -967,6 +971,8 @@ def _names_above(out: list, first: Line, left: float, numbers_from: float, numbe
         gap = (below.base - line.base) / max(line.size, below.size)
         if gap > (6 if _over_numbers(line, numbers_from) else 3.4):  # 有的报表表头和第一行之间空一大截
             break
+        if heads and len(line.segs) == 1 and line.x1 > numbers_from and _BOOK_TITLE.fullmatch(line.text):
+            break  # 报表名居中印在列名上面，是标题；印在项目名那一列上的是表头第一格
         if _header_like(line, left, numbers_from, numbers_to) or heads and h > 1 and _corner(
                 line, out[h - 2], below, left, numbers_from, numbers_to):
             heads.insert(0, line)

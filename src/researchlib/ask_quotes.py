@@ -27,6 +27,7 @@ from itertools import groupby
 from researchlib import ask_numbers
 from researchlib.ask_numbers import sum_problem
 from researchlib.citecheck import passage_numbers, unmatched_numbers
+from researchlib.filings.glossary import as_filed
 from researchlib.llm import first_json_object
 
 # 页面、接口、核对认的三种标记。原话里可以有「」，以「」]」收尾；换行不进标记。
@@ -175,6 +176,11 @@ def _texts(item: dict) -> list[str]:
     return [item[key] for key in ("text", "before", "after") if item.get(key)]
 
 
+def _said(item: dict) -> list[str]:
+    """摘原话用的字：英文财报里本站配的中文去掉，只留公司写的。"""
+    return [as_filed(text) for text in _texts(item)]
+
+
 def settle(answer: str, passages: list[dict]) -> tuple[str, dict]:
     """原话换成库里的原字，编号改对，找不到的退成普通出处。返回 (改好的回答, 各几处)。"""
     by_number = {int(item["n"]): item for item in passages}
@@ -184,7 +190,7 @@ def settle(answer: str, passages: list[dict]) -> tuple[str, dict]:
         if match["n"] is None:
             return match.group()
         number = int(match["n"])
-        say = (match["say"] or "").strip()
+        say = as_filed(match["say"] or "").strip()
         if not say:
             if number in by_number:
                 return match.group()
@@ -192,20 +198,20 @@ def settle(answer: str, passages: list[dict]) -> tuple[str, dict]:
             return ""
         if len(squash(say)) >= SAY_MIN:
             home = by_number.get(number)
-            for text in _texts(home) if home else []:
+            for text in _said(home) if home else []:
                 if exact := find_say(say, text):
                     counts["kept"] += 1
                     return f"[{number}「{_shorten(exact)}」]"
             for other, item in by_number.items():
                 if other == number:
                     continue
-                for text in _texts(item):
+                for text in _said(item):
                     if exact := find_say(say, text):
                         counts["moved"] += 1
                         return f"[{other}「{_shorten(exact)}」]"
             if home:
                 ratio, sentence = max(
-                    (closest_sentence(say, text) for text in _texts(home)), default=(0.0, "")
+                    (closest_sentence(say, text) for text in _said(home)), default=(0.0, "")
                 )
                 if ratio >= CLOSE_ENOUGH:
                     counts["close"] += 1

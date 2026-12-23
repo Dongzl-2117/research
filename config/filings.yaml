@@ -1,12 +1,15 @@
 # 「公司财报」这个来源（config/sources.yaml 的 company-filings）收哪些公司，research-crawl-filings 照这张表去官方披露网站查。
-# 收的标准：库里深入谈到它的文章有 10 篇以上（2026-12-22 数的），港股或 A 股。美股要向 SEC 报联系邮箱、正文是英文，还没收。
+# 收的标准：库里深入谈到它的文章有 10 篇以上（2026-12-22 数的）。
 #
 # name    和公司种子（company_seed.py 的 name_zh）一字不差，财报才挂得到公司页。
-# market  hk 查港交所披露易的业绩公告；cn 查巨潮资讯网的年报、半年报、季报。两地上市的只收一边。
+# market  hk 查港交所披露易的业绩公告；cn 查巨潮资讯网的年报、半年报、季报；us 查美国证监会的年报、季报，要在 .env
+#         里设 SEC_CONTACT_EMAIL，没设就跳过这些公司。两地上市的只收一边。
 # code    股票代码。
-# org     两个网站内部的公司编号（港交所的 stockId、巨潮的 orgId）。加公司时怎么查见 docs/filings.md。
+# org     网站内部的公司编号（港交所的 stockId、巨潮的 orgId、美国证监会的 CIK）。加公司时怎么查见 docs/filings.md。
 # since   收哪天以后的公告，不写就用下面的默认。持仓和关注的公司收得早一些。
 # year_end 财年最后一个月，不写就是 12。
+# release 只有外国公司在美国上市的要写。它们没有季报，季度业绩是附在 6-K 里的新闻稿，6-K 又什么都报：这里写业绩那一份
+#         主文件名字的正则，从公开目录里看近两年的文件名归纳。取下来还要核开头写的是不是那一季，对不上的不收。
 
 since: 2026-01-01
 
@@ -53,3 +56,28 @@ companies:
   - {name: 隆基绿能, market: cn, code: "601012", org: "9900022338"}
   - {name: 立讯精密, market: cn, code: "002475", org: "9900014448"}
   - {name: 海康威视, market: cn, code: "002415", org: "9900012688"}
+
+  # 美股
+  - {name: 拼多多, market: us, code: PDD, org: "1737806", since: 2021-01-01, release: '^tm\d+d1_6k\.htm$'}
+  - {name: 苹果, market: us, code: AAPL, org: "320193", year_end: 9, since: 2021-01-01}
+  - {name: 谷歌, market: us, code: GOOGL, org: "1652044"}
+  - {name: Meta, market: us, code: META, org: "1326801"}
+  - {name: 亚马逊, market: us, code: AMZN, org: "1018724"}
+  - {name: 微软, market: us, code: MSFT, org: "789019", year_end: 6}
+  - {name: 特斯拉, market: us, code: TSLA, org: "1318605"}
+  - {name: 英伟达, market: us, code: NVDA, org: "1045810", year_end: 1}
+  - {name: 台积电, market: us, code: TSM, org: "1046179", release: '^tsm-2'}
+  - {name: 英特尔, market: us, code: INTC, org: "50863"}
+  - {name: 奈飞, market: us, code: NFLX, org: "1065280"}
+  - {name: 迪士尼, market: us, code: DIS, org: "1744489", year_end: 9}
+  - {name: 开市客, market: us, code: COST, org: "909832", year_end: 8}
+  - {name: 星巴克, market: us, code: SBUX, org: "829224", year_end: 9}
+  - {name: 沃尔玛, market: us, code: WMT, org: "104169", year_end: 1}
+  - {name: 可口可乐, market: us, code: KO, org: "21344"}
+  - {name: 高通, market: us, code: QCOM, org: "804328", year_end: 9}
+  - {name: 伯克希尔, market: us, code: BRK.B, org: "1067983"}
+  - {name: 耐克, market: us, code: NKE, org: "320187", year_end: 5}
+  - {name: 超威半导体, market: us, code: AMD, org: "2488"}
+  - {name: 阿斯麦, market: us, code: ASML, org: "937966", release: quarterlyfilings}
+  - {name: 博通, market: us, code: AVGO, org: "1730168", year_end: 10}
+  - {name: 摩根大通, market: us, code: JPM, org: "19617"}

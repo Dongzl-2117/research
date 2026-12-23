@@ -157,6 +157,16 @@ def test_a_title_beside_the_units_is_still_a_row_of_column_names():
     assert table.rows[0] == [title, "2025年 人民幣百萬元", "2024年 人民幣百萬元"]
 
 
+def test_the_name_of_a_statement_printed_over_the_columns_stays_a_line_of_its_own():
+    title, at = "未經審計簡明綜合全面虧損表", (360, 440)
+    found = (chars(title, 325, 86) + chars("截至以下日期止三個月", 335, 100)
+             + row(114, "", "2025年", "2026年", rights=at)
+             + row(134, "總收入", "18,274", "19,743", rights=at) + row(148, "毛利", "3,167", "4,083", rights=at))
+    above, table = spaced_tables(to_lines(found), 50, 440, [])
+    assert above.text == title
+    assert table.rows[0] == ["", "截至以下日期止三個月 2025年", "截至以下日期止三個月 2026年"]
+
+
 @pytest.mark.parametrize(("unit", "start", "em"), [
     ("人民幣百萬元人民幣百萬元", 380, 13), ("（人民幣千元，股份及每股數據除外）", 390, 10)])
 def test_a_unit_wider_than_the_figures_does_not_hide_the_years_above_it(unit, start, em):

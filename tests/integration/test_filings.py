@@ -281,7 +281,7 @@ def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, setti
     assert "门店观察" in articles and "第三季度业绩公告" not in articles.split("官方财报")[-1].split("</p>", 1)[-1]
     assert "泡泡玛特2026年中期业绩公告" in only and "门店观察" not in only
     assert "泡泡玛特" in companies
-    assert authors.index("方伟") < authors.index(AUTHOR)
+    assert "方伟" in authors and AUTHOR not in authors  # 不单独成一栏
     # 列表里那一句是收入，不是交易所的免责声明。
     assert "第三季度内收入为人民币 20 亿元，同比增长 10%" in author and "有财报的公司" in author
 

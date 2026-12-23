@@ -34,6 +34,8 @@ import re
 from collections.abc import Iterable
 from decimal import Decimal
 
+from researchlib.filings import has_sentence
+from researchlib.filings.glossary import as_filed
 from researchlib.financial_evidence import Number, numbers
 
 _CLAIM = re.compile(r"[^。！？!?；;\n]+(?:[。！？!?；;]+)?(?:\s*\[\d{1,3}\])*")
@@ -318,11 +320,12 @@ _BARE_AMOUNT_FROM = 10**4
 # 财报的段落开头写着第几页（filings.article），表名单独占一行，写在括号里：「（截至6月30日止六个月，人民币千元）」。
 _FILING_PAGE = re.compile(r"〔第 \d+ 页〕")
 _FILING_UNIT = re.compile(
-    r"(?P<scale>百万|千万|十亿|千|万|亿)?(?P<unit>美元|港元|港币|元)|以?(?P<count>百万|十亿|千|万)(?=计|股)")
+    r"(?P<scale>百万|千万|十亿|千|万|亿)?(?P<unit>美元|港元|港币|新台币|欧元|元)|以?(?P<count>百万|十亿|千|万)(?=计|股)")
 _FILING_SCALE = {None: 1, "千": 10**3, "万": 10**4, "百万": 10**6, "千万": 10**7, "亿": 10**8, "十亿": 10**9}
-_FILING_CURRENCY = {"美元": "USD", "港元": "HKD", "港币": "HKD"}
+_FILING_CURRENCY = {"美元": "USD", "港元": "HKD", "港币": "HKD", "新台币": "TWD", "欧元": "EUR"}
 _PER_SHARE = re.compile(r"每[^，。；（）()]{0,12}元(?:/股)?")
 _IN_BRACKETS = re.compile(r"[（(][^（）()]*[)）]")
+_NOTE_MARK = re.compile(r"(?<=[$€])[⁰¹²³⁴-⁹⁽⁾]+(?=\d)")  # 「US$¹16,621.0 million」：注的编号夹在币种和数之间
 
 
 def _filing_unit(text: str) -> tuple[int | None, str | None]:
@@ -347,7 +350,7 @@ def _filing_numbers(text: str) -> set[tuple]:
         return set()
     found: set[tuple] = set()
     table: tuple[int | None, str | None] = (None, None)
-    for line in text.split("\n"):
+    for line in _NOTE_MARK.sub("", text).split("\n"):
         if line.startswith("（") and line.endswith("）"):
             table = _filing_unit(_PER_SHARE.sub(" ", line))
             continue
@@ -355,7 +358,7 @@ def _filing_numbers(text: str) -> set[tuple]:
         found |= {(abs(number.value), number.unit, "约") for number in written}  # 「5.2亿元」「11%」自己写全了
         if "。" in line or not ("：" in line or "；" in line):  # 正文
             found |= {(abs(number.value), number.unit or "元", "约") for number in numbers(line)}
-            if "。" in line:
+            if has_sentence(line):
                 table = (None, None)
             continue
         first, *rest = line.split("；")
@@ -482,8 +485,8 @@ def check_claim(
     )
     digits = _digits(raw)
     evidence = _evidence_numbers(raw).union(*(passage_numbers(item) for item in cited))
-    plain = _plain(raw)
-    loose = _loose(raw)
+    plain = _plain(as_filed(raw))
+    loose = _loose(as_filed(raw))
     for number in _claim_numbers(text):
         if not _supported(number, evidence):
             if not number.unit and (number.value, "%") in evidence:
@@ -491,7 +494,7 @@ def check_claim(
             else:
                 problems.append(f"数字 {number.label} 不在所引段落里")
     for match in _QUOTED.finditer(text):
-        quoted = next(group for group in match.groups() if group)
+        quoted = as_filed(next(group for group in match.groups() if group))
         if not _plain(quoted) or _plain(quoted) in plain or _loose(quoted) in loose or _plain(quoted) in asked:
             continue
         if foreign and not _foreign(quoted):
