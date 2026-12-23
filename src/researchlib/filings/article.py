@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from html import escape
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
-from researchlib.filings.glossary import annotated, chapter_zh, column_zh, label_zh
+from researchlib.filings.glossary import annotated, chapter_zh, column_zh, label_zh, rate_zh
 from researchlib.filings.select import BIG_TITLE, RANK, STATEMENT, leads, style_of, title_only
 
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
@@ -219,7 +219,8 @@ def _rows_zh(part: Part) -> list[str]:
     for row in part.rows:
         if not any(row[1:]):
             group = row[0]
-        found.append(label_zh(row[0], group))
+        cells = zip(part.columns[1:], row[1:], strict=False)
+        found.append(rate_zh(label_zh(row[0], group), f"{part.text} {group}", cells))
     return found
 
 

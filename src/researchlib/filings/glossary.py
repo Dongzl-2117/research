@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 # 行名、小标题整个就是这个意思才配。「Total …」「…, net」不用另写，见 label_zh。
 _LABELS: tuple[tuple[str, str], ...] = (
@@ -161,6 +162,7 @@ _CHAPTERS: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(pattern, re.I)
     (r"reconciliations? of .*(?:gaap|measures).*", "非公认会计准则调整"),
 ))
 
+_EITHER = "毛利、毛利率"  # gross margin 两样都叫，看后面写的是金额还是百分数（_margins）
 # 说明文字里头一次出现就在后面跟上中文。空的是不配的：和要配的词写得一样，讲的是另一回事。先写的先算。
 _TERMS: tuple[tuple[str, str], ...] = (
     # 写得一样、意思不同的，占住位置不配
@@ -175,7 +177,7 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"(?:online )?(?:advertising|marketing services) revenues?|online marketing services(?: and others)?", "广告收入"),
     (r"net revenues?|revenues?|net sales|total sales", "收入"),
     (r"gross (?:profit )?margin (?:percentage|rate)s?|gross margin as a percentage", "毛利率"),
-    (r"gross margins?", "毛利、毛利率"),
+    (r"gross margins?", _EITHER),
     (r"gross profits?", "毛利"),
     (r"operating margins?", "经营利润率"),
     (r"operating leverage", "经营杠杆"),
@@ -350,6 +352,20 @@ _OR_LOSS = re.compile(r"\s*/\s*\(loss(?:es)?\)|\(loss(?:es)?\)\s*/\s*", re.I)
 _INCLUDING = re.compile(r"\s*\(including\b.*\)$", re.I)
 
 
+# 列名写的是变动的：底下的百分数是涨了多少，不是占收入多少。
+_MOVED = re.compile(r"change|increase|growth|\bvs\b|versus|better|year[\s-]+over", re.I)
+_RATES = {"毛利": "毛利率", "毛利合计": "毛利率", "经营利润": "经营利润率", "净利润": "净利率"}
+
+
+def rate_zh(zh: str, group: str, cells: Iterable[tuple[str, str]]) -> str:
+    """「Gross margin：42.8%」是毛利率，「Gross margin：62,559」是毛利。zh 是行名配的中文，group 是表名和上面最近一行
+    小标题，cells 是这一行的（列名, 数）。"""
+    values = [value for name, value in cells if re.search(r"\d", value) and not _MOVED.search(name)]
+    if zh in _RATES and values and all("%" in value for value in values) and not _MOVED.search(group):
+        return _RATES[zh]
+    return zh
+
+
 def _label(text: str) -> str:
     text = " ".join(_OR_LOSS.sub(" ", _INCLUDING.sub("", text.replace("'", "’"))).split())
     return next((zh for rule, zh in _LABEL_RULES if rule.fullmatch(text)), "")
@@ -377,31 +393,92 @@ _QUARTERS = {"first": "一", "second": "二", "third": "三", "fourth": "四", "
 _QUARTER = re.compile(  # 「Third Quarter of Fiscal 2026」「Q3 2026」「3Q26」
     r"\b(?:(first|second|third|fourth)\s+quarter|q([1-4])|([1-4])q)(?:\s+of)?[\s,]*(fiscal\s+(?:year\s+)?|fy\s*)?"
     r"[’']?((?:20)?\d\d)\b", re.I)
-_FISCAL = re.compile(r"\b(?:fiscal\s+(?:year\s+)?|fy\s*)((?:19|20)\d\d)\b", re.I)
 
 
-_CHANGES = (
-    (re.compile(r"(?:%|\bpercent(?:age)?)\s*(?:increase\s*/?\s*[(]?decrease[)]?|change)|\bchange\s*[(]?%[)]?", re.I),
-     "变动%"),
-    (re.compile(r"\$\s*change|\bchange\s*[(]?\$[)]?", re.I), "变动金额"),
-    (re.compile(r"\bchange\b", re.I), "变动"),
-    (re.compile(r"(?:%|\bpercent(?:age)?)\s+of\s+(?:total\s+|net\s+)*(?:sales|revenues?)\b", re.I), "占收入%"),
-    (_QUARTER, lambda found: f"{found[5] if len(found[5]) == 4 else '20' + found[5]}{'财年' if found[4] else '年'}"
-                             f"第{_QUARTERS[(found[1] or found[2] or found[3]).lower()]}季度"),
-    (_FISCAL, r"\1财年"),
-    (re.compile(r"\bfirst\s+(six|nine)\s+months(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", re.I),
-     lambda found: f"{found[2]}年前{'六' if found[1].lower() == 'six' else '九'}个月"),
-    (re.compile(r"\bfirst\s+half(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", re.I), r"\1年上半年"),
-    (re.compile(r"\bfull[\s-]+year(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", re.I), r"\1年全年"),
-)
-_AMOUNT = re.compile(r"\s+amounts?(?=[ᵃ-ᶻ]*$)", re.I)
+# 两期相比的：「Q3’26 vs. Q3’25」「YTD’26 vs. YTD’25」「2025 versus 2024」「March 31, 2026 vs. December 31, 2025」。
+_ONE = rf"(?:q[1-4]|ytd)\s?[’']?\d\d|{_MONTH}\s*\d{{1,2}},?\s*(?:19|20)\d\d|(?:19|20)\d\d"
+_VERSUS = re.compile(
+    rf"\b(?P<one>{_ONE})\s+(?:vs\.?|versus|compared\s+(?:to|with))\s+(?P<two>{_ONE})(?![\d,.])", re.I)
+_TO_DATE = re.compile(r"\bytd\s?[’']?(\d\d)\b", re.I)
+
+
+def _quarter_zh(found: re.Match) -> str:
+    year = found[5] if len(found[5]) == 4 else "20" + found[5]
+    return f"{year}{'财年' if found[4] else '年'}第{_QUARTERS[(found[1] or found[2] or found[3]).lower()]}季度"
+
+
+def _first_zh(found: re.Match) -> str:
+    """「First Nine Months 2026」→「2026年前九个月」，「First Three Quarters」→「前三季度」。"""
+    count = {"two": "两", "three": "三", "six": "六", "nine": "九"}[found[1].lower()]
+    return f"{found[3] + '年' if found[3] else ''}前{count}{'个月' if found[2].lower() == 'months' else '季度'}"
+
+
+def _share_zh(found: re.Match) -> str:
+    """「As a % of Total Net Revenues」→「占收入%」，「As a % of North America Total Net Revenues」→「占 North America
+    收入%」。「Percentage of total wafer revenue」只认得一半，照原样。"""
+    if found[1] and not found[1].istitle():
+        return found[0]
+    return f"占{found[1] and ' ' + found[1]}收入%"
+
+
+# 列名里认得的几样，一条条换。认不出的（业务、地区的名字）照原样，不拆开译一半。
+_CHANGES = tuple((re.compile(rule, re.I), zh) for rule, zh in (
+    # 「% Change in NT$ from 2023」。前面已经把 NT$ 换成新台币
+    (r"((?:%|\bpercent(?:age)?)?\s*change)\s+in\s+(新台币|美元|人民币)\s+from\s+((?:19|20)\d\d)\b", r"较\3 \1（按\2）"),
+    (r"(?:%|\bpercent(?:age)?)\s*(?:increase\s*/?\s*[(]?decrease[)]?|change)"
+     r"|\bchange\s*(?:[(]?%[)]?|[(]percent(?:age)?[)])", "变动%"),
+    (r"\$\s*change|\bchange\s*[(]?\$[)]?", "变动金额"),
+    (r"\bchange in constant dollars\b", "剔除汇率影响的变动"),
+    # 「Increase/(decrease) due to change in: Volume」「Change in Unrealized Gains」说的是哪一项变了，照原样。
+    (r"\bnet change\b(?!\s+in\b)", "净变动"),
+    (r"\bchange\b(?!\s+in\b)", "变动"),
+    (r"\byear[\s-]+over[\s-]+year\s+(?=变动)", "同比"),
+    (r"\bquarter[\s-]+over[\s-]+quarter\s+(?=变动)", "环比"),
+    (r"\bbetter\s*[(]worse[)]", "改善（变差）"),
+    (r"\bexcluding currency changes\b", "剔除汇率影响"),
+    (r"\bconstant currency(?=\s+变动)", "按不变汇率"),
+    (r"\bconstant currency revenues\b", "按不变汇率的收入"),
+    (r"\bconstant currency adjustment\b", "汇率调整"),
+    (r"\bexchange rate effect\b|\bforeign exchange changes\b", "汇率影响"),
+    (r"\bprior year rates\b", "按上年汇率"),
+    (r"\bas reported\b|\breported(?=\s+变动)", "报告数"),
+    (r"[(]?(?:\bas\s+a\s+)?(?:%|\bpercent(?:age)?)\s+of\s+((?:[a-z&]+\s+){0,3}?)(?:(?:total|net)\s+){0,2}"
+     r"(?:sales|revenues?)(?![a-z])[)]?", _share_zh),
+    (_QUARTER.pattern, _quarter_zh),
+    (r"\b(?:fiscal\s+(?:year\s+)?|fy\s*)((?:19|20)\d\d)\b", r"\1财年"),
+    (r"\bfirst\s+(two|three|six|nine)\s+(months|quarters)(?:\s+of)?(?:[\s,]*((?:19|20)\d\d))?\b", _first_zh),
+    (r"\bfirst\s+half(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", r"\1年上半年"),
+    (r"\bfull[\s-]+year(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", r"\1年全年"),
+    (r"\b(first|second|third|fourth)\s+quarter\b", lambda found: f"第{_QUARTERS[found[1].lower()]}季度"),
+    (r"\btotal segments\b", "分部合计"),
+    # 后面不再跟着英文的：「Total」「North America Total」「Total 变动%」。「Total retained loans」照原样。
+    (r"\btotal\b(?=[^a-z]*$)", "合计"),
+    (r"^amounts?(?=[^a-z]*$)", "金额"),
+    (r"^(合计|金额) ((?:19|20)\d\d)$", r"\2 \1"),
+))
+_AMOUNT = re.compile(r"(?<=[^A-Za-z])\s+amounts?(?=[ᵃ-ᶻ]*$)", re.I)
+# 「变动% 2026较2025 Volume」：变动摆到后面去。「变动% 剔除汇率影响」「变动% 改善（变差）」是一起说的。
+_CHANGE_FIRST = re.compile(r"(变动(?:%|金额)?)\s+(?!剔除|改善)(.*[^\W\d⁰-⁾¹²³ᵃ-ᶻ].*)")
 
 
 def _changes(name: str) -> str:
+    said = name
     for rule, zh in _CHANGES:
-        if rule.search(name):
-            return " ".join(_AMOUNT.sub("", rule.sub(zh, name)).split())
-    return name
+        said = rule.sub(zh, said)
+    said = " ".join(_AMOUNT.sub("", said).split())
+    if first := _CHANGE_FIRST.fullmatch(said):
+        return first[2] if "变动" in first[2] else f"{first[2]} {first[1]}"
+    return said
+
+
+def _period_zh(one: str) -> str:
+    """「Q3’26」「YTD’26」「December 31, 2025」「2025」里的一个。"""
+    if day := _DATE.search(one):
+        return f"{day[3]}年{_MONTHS[day[1][:3].lower()]}月{int(day[2])}日"
+    if to_date := _TO_DATE.search(one):
+        return f"20{to_date[1]}年初至今"
+    quarter = _QUARTER.search(one)
+    return _quarter_zh(quarter) if quarter else one
 
 
 def _length_zh(count: str, unit: str) -> str:
@@ -433,16 +510,18 @@ def _with_length(name: str, corner: str) -> str:
 def column_zh(name: str, corner: str = "") -> str:
     """「Three Months Ended June 27, 2026」→「2026年6月27日止三个月」，「Three Months Ended June 30, % Change」→
     「6月30日止三个月 变动%」。认不出来的照原样。corner 是表头第一格。"""
-    name = _with_length(name, corner)
+    name = _VERSUS.sub(
+        lambda found: f"{_period_zh(found['one'])}较{_period_zh(found['two'])}", _with_length(name, corner))
     dates = _DATE.findall(name)
     if len(dates) > 1:
         return name
     day = None if dates else _DAY.search(name)
     if not dates and (day is None or _LONG.search(name) is None):
         long = _LONG.match(name)
-        if long is None or not long[1] or _changes(name) == name:
+        if long is None or not (long[1] or long[0].lower().endswith("ended")) or _changes(name) == name:
             return _changes(name)
-        return _length_zh(long[1], long[2]) + _changes(name[long.end():]).strip()
+        lasted = _length_zh(long[1], long[2]) if long[1] else "季度" if long[3].lower() == "quarter" else "年度"
+        return lasted + _changes(name[long.end():]).strip()
     if dates:
         month, number, year = dates[0]
         until, rest = f"{year}年", _DATE.sub(" ", name)
@@ -457,11 +536,12 @@ def column_zh(name: str, corner: str = "") -> str:
         else:
             until += f"止{_length_zh(count, unit)}"
         rest = rest[:long.start()] + rest[long.end():]
-    rest = re.sub(r"\b(?:as (?:of|at)|at)\b|[(（]?\b(?:un)?audited\b[)）]?", " ", rest, flags=re.I).strip(" ,")
+    rest = re.sub(r"\b(?:as (?:of|at)(?: or)?|at)\b|[(（]?\b(?:un)?audited\b[)）]?", " ", rest, flags=re.I).strip(" ,")
     rest = _SIDE_UNIT.sub(lambda found: unit_zh(f"in {found[3] or 'thousands'}", found[1]), rest)
     for sign, zh in _SIDES:
         rest = rest.replace(sign, zh)
-    return " ".join([until, *_changes(rest).split()])
+    rest = _changes(rest)
+    return " ".join([until, *(rest.split() if rest != "金额" else ())])
 
 
 _SCALES = {"thousand": "千", "million": "百万", "billion": "十亿"}
@@ -501,6 +581,20 @@ def chapter_zh(title: str) -> str:
 _NOTE = re.compile(r"(?<=[!-~’”®™])〔[一-鿿、]{1,20}〕")
 
 
+# 「Gross margin increased 150 basis points to 57.1%」说的是毛利率，「Gross margin increased $8.9 billion or 17%」是
+# 毛利：看同一句里后面先写的是百分数还是金额。「Revenue, gross margin, and operating income included …」是一串，看不出。
+_THEN = re.compile(
+    r"(?!,)(?:[^.;$€%\n]|\.(?=\d)){0,140}?(?:(?P<rate>\d\s?%|\d (?:basis|percentage) points)|[$€]\s?\d)")
+
+
+def _margins(text: str) -> str:
+    """这一段里的 gross margin 是「毛利率」还是「毛利」。看不出、两样都有的，两个都写上。"""
+    said = re.finditer(r"\bgross margins?\b(?! (?:percent|rate))", text, re.I)
+    then = [_THEN.match(text, found.end()) for found in said]
+    kinds = {"毛利率" if found["rate"] else "毛利" for found in then if found}
+    return kinds.pop() if len(kinds) == 1 else _EITHER
+
+
 def annotated(text: str) -> str:
     """一段里的说明文字，常用的科目和指标头一次出现时后面跟上中文：「net sales〔收入〕 increased」。表的行名里
     已经写着的不再写。一处只认最长的那个词：「cost of sales」配营业成本，里面的 sales 不另配。"""
@@ -522,6 +616,8 @@ def annotated(text: str) -> str:
             continue
         covered = -end
         zh = _TERM_RULES[order][1]
+        if zh == _EITHER:
+            zh = _margins(text)
         if zh and zh not in found and zh not in said and any(a <= start < b for a, b in prose):
             found[zh] = (order, -end)
     kept = sorted(found, key=found.get)[:MOST]

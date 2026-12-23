@@ -37,13 +37,19 @@ PROMPT = """把公司财报里的几处英文原文译成简体中文，给做�
 - 金额后面没写 million、billion 的，照抄「$27,335」，不换算，也不猜单位。
 - 日期写成 2026年9月30日，fiscal 2026 是 2026财年，third quarter 是第三季度。
 - 〔〕里的中文是前面那个词的通行说法，照着用，译文里不再写〔〕。公司有通行中文名的用中文名，产品名留英文。
+- 财报的行话译成它说的那件事，不照字面：constant dollar、constant currency 是「剔除汇率影响」；occupancy cost 是
+  「门店的租金和物业费」；markdown 是「打折」；deleverage 是「收入跑不赢固定费用，费用率上去了」，leverage 反过来，是
+  「收入摊薄了固定费用」；comparable sales 是「同店销售」；headwind、tailwind 是「拖累」「帮助」。
+- 列成几条的，行尾的「; and」只写「；」，不译成「以及」。
 
 例。原文：
 The increase in gross margin〔毛利率〕 was primarily due to a net increase of 240 basis points in product margin:
 • a net increase of 110 basis points primarily from lower freight costs, partially offset by higher markdowns; and
+• 20 basis points of leverage on occupancy costs; and
 译文：
 毛利率上升，主要是因为产品毛利率净增2.4个百分点：
-• 运费下降，抵掉多打的折扣以后，净增1.1个百分点；"""
+• 运费下降，抵掉多打的折扣以后，净增1.1个百分点；
+• 收入多了，摊薄了门店的租金和物业费，贡献0.2个百分点；"""
 AGAIN = "\n\n这几处上一次的译文里，数字和原文对不上（{}）。重译，原文里的每个数都写出来，数值不变。"
 
 # 英文的词不到这么多，是表格里的一行、一个小标题。
