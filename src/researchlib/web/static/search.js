@@ -28,6 +28,14 @@
     save(stateKey, {y: window.scrollY, open: open, at: Date.now()});
   }
 
+  // 来源多、一行放不下时，选中的那个常在右边外面：横着滚过去，不动页面。
+  var tab = document.querySelector('.search-pills a[aria-current="page"]');
+  if (tab) {
+    var row = tab.parentElement;
+    var offset = tab.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    if (offset + tab.offsetWidth > row.clientWidth) row.scrollLeft = offset - (row.clientWidth - tab.offsetWidth) / 2;
+  }
+
   document.addEventListener('click', function (event) {
     var link = event.target.closest ? event.target.closest('a[href^="/articles/"]') : null;
     if (!link) return;

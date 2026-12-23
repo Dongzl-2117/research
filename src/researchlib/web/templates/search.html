@@ -48,9 +48,9 @@
 {% endif %}
 <div class="facets">
   <nav class="pills search-pills" aria-label="来源">
-    <a href="/search?{{ base_query }}" {% if not active_source %}aria-current="page"{% endif %}><span>全部来源</span><span class="num">{{ total_all }}</span></a>
-    {% for item in source_counts %}{% if item.count or active_source == item.id %}
-    <a href="/search?{{ base_query }}&amp;source={{ item.id }}" {% if active_source == item.id %}aria-current="page"{% endif %}><span>{{ item.name }}</span><span class="num">{{ item.count }}</span></a>
+    <a href="/search?{{ base_query }}" {% if not active_source %}aria-current="page"{% endif %}><span>全部来源</span>{% if total_all is not none %}<span class="num">{{ total_all }}</span>{% endif %}</a>
+    {% for item in source_counts %}{% if item.count != 0 or active_source == item.id %}
+    <a href="/search?{{ base_query }}&amp;source={{ item.id }}" {% if active_source == item.id %}aria-current="page"{% endif %}><span>{{ item.name }}</span>{% if item.count is not none %}<span class="num">{{ item.count }}</span>{% endif %}</a>
     {% endif %}{% endfor %}
   </nav>
 </div>
