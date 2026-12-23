@@ -172,8 +172,28 @@ def _search(conn, text, scope, sources, purpose, expansions, budget: Budget, **o
 
 def _about_company(conn, name, words, scope, sources, purpose, expansions, budget: Budget) -> Retrieval:
     """谈这家公司这几件事的段落。库里写到它、却一个词都对不上的，只按公司找。"""
-    found = _search(conn, f"{name} {words}", scope, sources, purpose, expansions, budget)
+    found = _search(
+        conn, f"{name} {words}", scope, sources, purpose, expansions, budget, drop=_never_named(conn, name))
     return found if found.passages else _search(conn, name, scope, sources, purpose, expansions, budget)
+
+
+def _never_named(conn, name: str) -> Callable[[dict], bool] | None:
+    """这一段、它的标题都没写到这家公司的不要。
+
+    按「怎么赚钱」「管理层」这些方面去找，讲别家生意的段落总有一批挤进来：12-23 数过，「讲懂开市客」读的 239 段里有
+    70 段没写到开市客，讲的是 Docker、泡泡玛特、云计算。不认识的公司，名字是必须原样出现的短语（_known），不用再拦。
+    """
+    rows = load_company_rows(conn)
+    matcher = cached_matcher("aho", rows) if rows else None
+    asked = {company_id for _start, _end, company_id in matcher.spans(name)} if matcher is not None else set()
+    if not asked:
+        return None
+
+    def missing(row: dict) -> bool:
+        text = "\n".join((row.get("title") or "", row.get("heading") or "", row.get("body") or ""))
+        return asked.isdisjoint(matcher.count(text))
+
+    return missing
 
 
 def _with_aspects(form: dict, expansions: dict, name: str = "") -> dict:
