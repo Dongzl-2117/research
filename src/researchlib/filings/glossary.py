@@ -48,7 +48,8 @@ _LABELS: tuple[tuple[str, str], ...] = (
     (r"(?:provision (?:for|\(benefit\) for)|benefit from \(provision for\)|\(?provision for\)? ?(?:\(benefit from\))?) "
      r"income taxes|income tax(?:es| expenses?| provision)(?: \(benefit\))?", "所得税"),
     ("effective tax rate", "有效税率"),
-    (r"(?:consolidated )?net (?:income|earnings|profit)(?: \(loss\))?|net loss", "净利润"),
+    (r"(?:consolidated )?net (?:income|earnings|profit)(?: \(loss\))?(?: including non-?controlling interests?)?"
+     r"|net loss", "净利润"),
     (r"(?:less:? )?(?:consolidated )?net (?:income|earnings|loss).* attributable to (?:non-?controlling|minority).*",
      "少数股东损益"),
     # 「attributable to BHE」是伯克希尔下面一家子公司的，叫「归属公司股东」就认错了人。
@@ -138,7 +139,9 @@ _MARKS = re.compile(r"[⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ*†‡]+|\s*\((?:\d{1,2}|[a
 
 # 年报、季报的几大章，在段落的标题上直接写中文：英文章名一长就把小标题挤掉了。
 # 附注里的小标题也提到报表：「Reclassifications to Condensed Consolidated Statements of Operations」。
-_NOT_ITSELF = r"(?!.*\b(?:disaggregation|reclassif\w+|reconciliation|details?|components?|information)\b)"
+# 摩根大通有一节叫「Consolidated balance sheets analysis」，是管理层讨论。
+_NOT_ITSELF = (r"(?!.*\b(?:disaggregation|reclassif\w+|reconciliation|details?|components?|information|analysis)\b"
+               r"|.*\bchanges$)")
 _CHAPTERS: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(pattern, re.I), zh) for pattern, zh in (
     (r"management[’']s discussion and analysis.*|operating and financial reviews? and prospects.*", "管理层讨论与分析"),
     (r"(?:our )?business|information on the company|description of business", "业务介绍"),
@@ -343,8 +346,12 @@ def label_zh(label: str, group: str = "") -> str:
 _OR_LOSS = re.compile(r"\s*/\s*\(loss(?:es)?\)|\(loss(?:es)?\)\s*/\s*", re.I)
 
 
+# 「Costs of revenues (including services received from related parties of RMB6,031,719 …)」：括号里是说明。
+_INCLUDING = re.compile(r"\s*\(including\b.*\)$", re.I)
+
+
 def _label(text: str) -> str:
-    text = " ".join(_OR_LOSS.sub(" ", text.replace("'", "’")).split())
+    text = " ".join(_OR_LOSS.sub(" ", _INCLUDING.sub("", text.replace("'", "’"))).split())
     return next((zh for rule, zh in _LABEL_RULES if rule.fullmatch(text)), "")
 
 
@@ -379,6 +386,10 @@ _CHANGES = (
     (_QUARTER, lambda found: f"{found[5] if len(found[5]) == 4 else '20' + found[5]}{'财年' if found[4] else '年'}"
                              f"第{_QUARTERS[(found[1] or found[2] or found[3]).lower()]}季度"),
     (_FISCAL, r"\1财年"),
+    (re.compile(r"\bfirst\s+(six|nine)\s+months(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", re.I),
+     lambda found: f"{found[2]}年前{'六' if found[1].lower() == 'six' else '九'}个月"),
+    (re.compile(r"\bfirst\s+half(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", re.I), r"\1年上半年"),
+    (re.compile(r"\bfull[\s-]+year(?:\s+of)?[\s,]*((?:19|20)\d\d)\b", re.I), r"\1年全年"),
 )
 _AMOUNT = re.compile(r"\s+amounts?(?=[ᵃ-ᶻ]*$)", re.I)
 

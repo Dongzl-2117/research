@@ -47,6 +47,15 @@ def test_the_rows_of_an_income_statement_are_known_by_their_different_names():
     assert ask_books.rows(bank) == {"收入", "管理", "税", "利润"}
 
 
+@pytest.mark.parametrize("line, found", [
+    ("净利润／（亏损）：2025年 (10)", {"利润"}), ("净（亏损）收益：2025年 (10)", {"利润"}),
+    ("母公司拥有人应占期内溢利：2025年 10", {"利润"}), ("本公司股东应占溢利：2025年 10", {"利润"}),
+    ("净收益：2025年 900", {"收入"}),
+])
+def test_other_ways_to_write_the_last_line(line, found):
+    assert ask_books.rows(line) == found
+
+
 def test_an_english_statement_is_read_by_the_chinese_added_to_its_rows():
     statement = "\n".join([
         "〔第 1 页〕", "（In millions, except per-share amounts〔百万美元〕）", "Net sales〔净销售收入〕：",

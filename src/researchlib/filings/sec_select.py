@@ -146,10 +146,32 @@ class _Inside:
     state: str
 
 
+@dataclass
+class _Over:
+    level: int
+    chapter: str  # 是一章的开头就写哪一章
+    look: tuple[bool, bool]  # 全大写没有，加粗没有
+
+
+def _nested(path: list[_Over], block: Block, chapter: str) -> Block:
+    """标题按字号、粗细、大小写分，一份里能有十几级，正文只写得下 6 级。照谁套着谁重排：最外面的第 2 级，套一层加
+    一级。chapter：这个标题是一章的开头。它归前面同一章的「Item 8」管；前面讲的是别的一章，从头排。"""
+    if chapter and not (path and path[0].level == 2 < block.level and path[0].chapter == chapter):
+        path.clear()
+    look = (block.text.upper() == block.text, block.bold)
+    # 报表名的级别是按名字定的：后面印得和它一样的标题（新闻稿里的「RECONCILIATION OF NON-GAAP MEASURES」）不归它管。
+    while path and (path[-1].level >= block.level or path[-1].chapter == "statements" and path[-1].level == 3
+                    and path[-1].look == look):
+        path.pop()
+    path.append(_Over(block.level, chapter, look))
+    return replace(block, level=min(len(path) + 1, 6))
+
+
 def choose(blocks: list[Block], whole: bool) -> Picked:
     """每一块留不留。whole 是业绩新闻稿，默认全留。留下的标题下面没有内容的，在 tidy 里去掉。"""
     chapter = "release" if whole else "drop"
     stack: list[_Inside] = []
+    path: list[_Over] = []
     notes = numbered = False  # 到附注了没有，附注开始编号了没有
     picked = Picked([])
     blocks = _whole_titles(blocks)
@@ -163,7 +185,7 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
         size = sum(len(c) for row in block.table.rows for c in row) if block.kind == "t" else len(block.text)
         picked.total += size
         if block.kind == "h":
-            found = _chapter(block.text, whole)
+            found, begins = _chapter(block.text, whole), ""
             title = _title(block.text)
             if unnamed and chapter == "drop" and _MDA_BEGINS.match(title):
                 found = "mda"
@@ -179,7 +201,7 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
                 found, notes = "statements", False  # 附注一条条开始以后再写着报表名的，是附注里的小标题
             if found and (found != "statements" or not notes or _NOTES.match(title)):
                 stack.clear()
-                chapter = found
+                chapter = begins = found
                 state = DROP if found == "drop" or found == "statements" and (
                     _STATEMENT_OUT.search(title) or two and _COMPREHENSIVE.search(title)) else KEEP
                 stack.append(_Inside(0, state))
@@ -190,6 +212,8 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
                 stack.append(_Inside(block.level, DROP if local else _state(title, block, chapter, above, notes)))
             state = stack[-1].state
             picked.titles.append([state == KEEP, block.level, block.page, block.text, 0])
+            if begins != "drop":  # 审计报告夹在「Item 8」和报表中间，报表照样归「Item 8」管
+                block = _nested(path, block, begins)
         else:
             state = stack[-1].state if stack else (DROP if chapter == "drop" else KEEP)
             if picked.titles:

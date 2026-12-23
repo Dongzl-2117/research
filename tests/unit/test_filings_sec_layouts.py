@@ -141,6 +141,15 @@ def test_a_first_row_without_figures_names_the_columns():
     assert rows.header_rows == 1 and rows.rows[0] == ["Per Share", "Amount", "Payment Date"]
 
 
+def test_hidden_cells_do_not_push_the_names_aside():
+    hidden = '<td style="display:none"></td>'
+    page = ("<table><tr><td></td><td colspan='2'>Three Months Ended</td></tr>"
+            f"<tr><td></td>{hidden}<td>June 27, 2026</td>{hidden}<td>June 28, 2025</td></tr>"
+            "<tr><td>Net sales</td><td>$4,900</td><td>$4,400</td></tr></table>")
+    names = _blocks(page)[0].table.rows[0]
+    assert names == ["", "Three Months Ended June 27, 2026", "Three Months Ended June 28, 2025"]
+
+
 def _seen(head: str, start: str, end: str, row: str = "Shares repurchased") -> bool | None:
     tags = Tags()
     tags.periods = {"one": Period(date.fromisoformat(start) if start else None, date.fromisoformat(end), True),
@@ -168,6 +177,14 @@ def test_what_a_column_name_says_about_the_period(head, start, end, row, expecte
 # ---- 标题和章节 ------------------------------------------------------------------------------
 
 
+def test_a_statement_named_in_one_paragraph_with_the_company_is_a_title():
+    books = _table(("", "2026", "2025"), ("Net sales", "$4,900", "$4,400"))
+    name = "EXAMPLE DEVICES INC.<br>CONDENSED CONSOLIDATED STATEMENTS OF INCOME/ (LOSS)<br>(In millions)"
+    assert _titles(_p(LONG), _p(name), books) == ["CONDENSED CONSOLIDATED STATEMENTS OF INCOME/ (LOSS)"]
+    told = "See the notes to the<br>condensed consolidated statements of<br>income for more."
+    assert _said(_p(told)) == ["See the notes to the condensed consolidated statements of income for more."]
+
+
 def test_headings_only_a_little_larger_than_the_text():
     big = '<p style="font-size:14pt">{}</p>'
     kinds = [(block.kind, block.text) for block in _blocks(
@@ -183,6 +200,41 @@ MDA = (_b("Item 2. Management’s Discussion and Analysis of Financial Condition
 END = (_b("Item 3. Quantitative and Qualitative Disclosures About Market Risk", 12), _p(LONG),
        _b("Item 4. Controls and Procedures", 12), _p(LONG), _b("PART II — OTHER INFORMATION", 12),
        _b("Item 1. Legal Proceedings", 12), _p(LONG))
+
+
+def _outline(*parts: str) -> list[str]:
+    body = convert_web(f"<html><body>{''.join(parts)}</body></html>".encode(), whole=False).body_md
+    return re.findall(r"(?m)^#+ .+$", body)
+
+
+def test_headings_are_written_by_what_contains_what():
+    """标题有十几种印法，正文只有 6 级：照谁套着谁写。一样大的，全大写的管着加粗的，加粗的管着斜体的。"""
+    caps, slanted = '<p style="font-size:10pt">{}</p>', '<p style="font-size:10pt;font-style:italic">{}</p>'
+    report = _b("Report of Independent Registered Public Accounting Firm"), _p(LONG)
+    parts = (NOTES[0], *report, *NOTES[1:], MDA[0], caps.format("OPERATING EXPENSES"),
+             _b("Research and Development"), _p(LONG), slanted.format("Chips"), _p(LONG), _b("Marketing"), _p(LONG),
+             caps.format("LIQUIDITY"), _p(LONG), _b("BNSF"), _p(LONG), *END)
+    assert _outline(*parts) == [
+        "## Item 1. Financial Statements", "### CONSOLIDATED STATEMENTS OF INCOME",
+        f"## {re.sub('<[^>]+>', '', MDA[0])}", "### OPERATING EXPENSES", "#### Research and Development", "##### Chips",
+        "#### Marketing", "### LIQUIDITY", "#### BNSF"]
+
+
+def test_a_bank_that_never_prints_the_name_of_the_chapter():
+    """没有一个标题写着「管理层讨论」；「Consolidated balance sheets analysis」是里面的一节，不是资产负债表。"""
+    caps = '<p style="font-size:12pt">{}</p>'
+    parts = (_b("PART I", 12), caps.format("INTRODUCTION"), _p(LONG),
+             caps.format("BALANCE SHEETS ANALYSIS"), _b("Consolidated balance sheets analysis"), _p(LONG),
+             caps.format("COMMERCIAL BANK"), _p(LONG), _b("Quarterly results"), _p(LONG))
+    body = convert_web(f"<html><body>{''.join(parts)}</body></html>".encode(), whole=False).body_md
+    headings = [chunk.heading for chunk in make_chunks(parse(body))]
+    assert "COMMERCIAL BANK › Quarterly results" in headings
+    assert "BALANCE SHEETS ANALYSIS › Consolidated balance sheets analysis" in headings
+
+
+def test_notes_numbered_without_a_space():
+    titles = _titles(*NOTES, _b("5.Inventories"), _p(LONG), _b("8.Derivative Instruments"), _p(LONG), *MDA, *END)
+    assert "5.Inventories" in titles and "8.Derivative Instruments" not in titles
 
 
 def test_a_heading_inside_a_note_does_not_end_the_notes():
@@ -250,6 +302,14 @@ def test_the_length_written_only_in_the_corner_goes_with_every_figure():
     assert chunk.heading == "管理层讨论与分析 › Results › Stores"  # 隔着两级也写着在哪一章
     assert "Net sales〔净销售收入〕：2025年12月27日止年度 $52,853；2024年12月28日止年度 $53,101" in chunk.text
     assert "〔单位：百万美元〕\nNet sales〔净销售收入〕：2026年3月31日止三个月 13,577" in chunk.text
+
+
+def test_the_column_that_points_to_a_note_is_left_out_of_passages():
+    body = ("## Item 18. Financial Statements\n\n### CONSOLIDATED STATEMENTS OF OPERATIONS\n\n"
+            "| 〔百万欧元〕 | Notes | 2025 | 2024 |\n| --- | --- | --- | --- |\n"
+            "| Net system sales | 2, 3 | 25,000 | 21,768 |")
+    text = make_chunks(parse(body))[0].text
+    assert "Net system sales：2025 25,000；2024 21,768" in text and "2, 3" not in text
 
 
 def test_a_company_that_prints_its_chinese_name_still_files_in_english():

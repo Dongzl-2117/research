@@ -25,7 +25,7 @@ from researchlib.filings.select import STATEMENT, leads, style_of, title_only
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
 _HEADING = re.compile(r"(#{2,6}) (.+)")
 # 「附注 16」这一列是翻到后面哪一条附注，切进段落里是噪音；网页上照样有。
-_NOTE_COLUMN = re.compile(r"附注[一二三四五六七八九十]{0,3}(?:编号|号)?|注释")
+_NOTE_COLUMN = re.compile(r"附注[一二三四五六七八九十]{0,3}(?:编号|号)?|注释|Notes?")
 _NOTE_WORD = re.compile(r"(?:^|\s)附注(?=\s|$)")  # 附注那一列是空的，这两个字并进了旁边的列名：「2025年 附注」
 # 「（未经审核）」「（经审核）」每个数后面跟一遍太啰嗦，段落里不写；网页的表头照旧有。
 _AUDITED = re.compile(r"\s*[（(]?(?:未经|经)审[核计][)）]?")

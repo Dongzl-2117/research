@@ -512,6 +512,25 @@ def _same_para(last: _Place, above: _Para, place: _Place, said: _Para) -> bool:
             and (above.bold, round(above.size)) == (said.bold, round(said.size)))
 
 
+_BREAK = "\u2028"  # <br>。接成一段时是一个空格
+_STATEMENT_LINE = re.compile(
+    r"(?:(?:unaudited|condensed|interim|consolidated)\s++)++(?:balance sheets?|statements? of \w[\w\s/()’'-]*+)"
+    r"(?<!\band)(?<!\bof)", re.I)
+
+
+def _lines(pieces: list[_Text]) -> list[list[_Text]]:
+    """「公司名<br>报表名<br>（单位）」写在一段里：分成几行，报表名才认得出是标题。别的 <br> 只是换行。"""
+    lines: list[list[_Text]] = [[]]
+    for piece in pieces:
+        if piece.text == _BREAK:
+            lines.append([])
+        else:
+            lines[-1].append(piece)
+    if len(lines) > 1 and any(_STATEMENT_LINE.fullmatch(_para(line).text) for line in lines):
+        return lines
+    return [pieces]
+
+
 class _Flow:
     """把树摊平：一段段字、一张张表，翻页的地方页码加一。"""
 
@@ -524,12 +543,12 @@ class _Flow:
 
     def flush(self) -> None:
         self._last = None
-        if self._line:
-            para = _para(self._line)
-            self._line = []
+        for pieces in _lines(self._line) if self._line else ():
+            para = _para(pieces)
             if para.text and not _RULE.fullmatch(para.text):
                 para.page = para.last_page = self.page
                 self.items.append(para)
+        self._line = []
 
     def _set_line(self, node: _Node, style: _Style, place: _Place) -> None:
         """印刷版面里的一行：和上一行挨着、字的样子一样的，接成一段。"""
@@ -564,7 +583,7 @@ class _Flow:
             if kid.tag == "br":
                 if blank:
                     self.flush()
-                self._line.append(_Text(" ", style))
+                self._line.append(_Text(_BREAK, style))
                 blank = True
             elif kid.tag == "table":
                 self.flush()
@@ -688,8 +707,9 @@ def _has_text(node: _Node) -> bool:
 
 
 def _row_cells(row: _Node):
+    """一行里的格子。藏起来的（「display:none」）浏览器不给它留位置，算进去的话，列名就和底下的数错开了。"""
     for kid in row.kids:
-        if isinstance(kid, str):
+        if isinstance(kid, str) or _hidden(kid):
             continue
         if kid.tag in _CELL:
             yield kid
@@ -1141,12 +1161,14 @@ def _partly_repeated(by_page, keys: dict[int, str], gone: dict[int, str], items:
 _SECTION_HEAD = re.compile(
     r"(?:notes?\s+to\s+(?:the\s+)?(?:(?:condensed|unaudited|interim)\s+)*consolidated"
     r"|(?:(?:condensed|unaudited|interim)\s+)*consolidated\s+(?:condensed\s+)?(?:statements?|balance)"
+    r"(?!.*\s(?:analysis|changes$))"  # 摩根大通有一节「Consolidated balance sheets analysis」，是管理层讨论里的
     r"|(?:item\s*\d[a-c]?[\s.:–—-]*)?management[’']s\s+discussion\s+and\s+analysis)\b(?!.*\bcontinued\b)", re.I)
 
 # ---------------------------------------------------------------- 标题
 
 _ITEM = re.compile(r"(?:PART\s+[IV]{1,3}\b|ITEM\s*\d{1,2}[A-C]?\b)", re.I)
-_NOTE = re.compile(r"(?:NOTE\s*\d{1,2}\b|\d{1,2}\s*[.–—-]\s+[A-Z]|\(\d{1,2}\)\s+[A-Z])", re.I)
+_NOTE = re.compile(  # 「NOTE 5: Inventories」「5. Inventories」「(5) Inventories」，迪士尼印成「5.Inventories」
+    r"(?:NOTE\s*\d{1,2}\b|\d{1,2}\s*[.–—-]\s+[A-Z]|\(\d{1,2}\)\s+[A-Z]|\d{1,2}\.(?=[A-Z][a-z]))", re.I)
 _PART = re.compile(r"[A-F]\.\s*(?=[A-Z\[][a-zA-Z])")  # 20-F 每个 Item 下面分的「B. Liquidity and Capital Resources」
 
 
@@ -1180,8 +1202,9 @@ def _rank_titles(items: list) -> None:
     titles = [item for item in items if isinstance(item, _Para) and _is_title(item, large)]
 
     def look(para: _Para) -> tuple:
-        caps = para.text.upper() == para.text
-        return (-round(para.size), not para.bold, not caps, para.italic)
+        # 一样大的，全大写的管着加粗的（微软、摩根大通）。「BNSF」「COVID-19」是简称，不算全大写。
+        caps = para.text.upper() == para.text and re.search(r"[A-Z]{6}", para.text) is not None
+        return (-round(para.size), not caps, not para.bold, para.italic)
 
     for para in titles:
         if not any(rule.match(para.text) for rule in (_ITEM, _SECTION_HEAD, _NOTE, _PART)):

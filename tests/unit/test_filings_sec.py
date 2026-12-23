@@ -247,7 +247,7 @@ def test_the_official_words_are_all_still_there(report, release):
 def test_page_shows_the_official_words_with_chinese_in_small_print(report):
     html = to_html(parse(report.body_md))
     assert '<td>Total net sales <small class="filing-zh" lang="zh-CN">净销售收入合计</small></td>' in html
-    assert '<h5>Gross Margin <small class="filing-zh" lang="zh-CN">毛利</small></h5>' in html
+    assert '<h3>Gross Margin <small class="filing-zh" lang="zh-CN">毛利</small></h3>' in html
     assert 'per-share amounts <small class="filing-zh" lang="zh-CN">百万美元</small></th>' in html
     assert "<th>Three Months Ended June 27, 2026</th>" in html and '<td class="num">$4,900</td>' in html
     assert "Gross margin percentage increased" in html  # 正文不夹中文
