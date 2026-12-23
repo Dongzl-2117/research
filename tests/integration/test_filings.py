@@ -316,7 +316,7 @@ def _notes_and_many_filings(conn, site, settings) -> tuple[Scope, Scope, list]:
     """12 篇作者文章和 8 家公司的 16 份财报，都写到存货周转天数，财报写得更密。返回（全部来源，只有作者，来源）。"""
     for n in range(12):
         rest = "".join(chr(0x4E00 + (n * 7919 + k * 104729) % 20000) for k in range(300))
-        _article(conn, settings, f"笔记{n}", f"{rest}。仓库里的存货多了，周转就慢，天数跟着变长。")
+        _article(conn, settings, f"笔记{n}", f"{rest}。仓库里的存货周转慢了，天数跟着变长。")
     _each_filing_differs(site)
     listed = [company for company in load_companies(ROOT / "config" / "filings.yaml") if company.market == "hk"][:8]
     companies = [replace(company, since=date(2026, 1, 1), year_end=12) for company in listed]
