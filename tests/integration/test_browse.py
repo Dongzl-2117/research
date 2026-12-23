@@ -95,7 +95,8 @@ def test_search_ranks_title_above_body_and_matches_author(conn, settings):
         conn,
         source=source,
         docs=[
-            _doc("title-hit", "腾讯专文", datetime(2024, 1, 2, tzinfo=SHANGHAI), "这篇正文不写那个公司名。"),
+            _doc("title-only", "腾讯旧闻", datetime(2023, 1, 2, tzinfo=SHANGHAI), "这篇正文不写那个公司名。"),
+            _doc("title-hit", "腾讯专文", datetime(2024, 1, 2, tzinfo=SHANGHAI), "正文里也写到腾讯一次。"),
             _doc("body-hit", "别的题目", datetime(2024, 6, 1, tzinfo=SHANGHAI), "只在正文里写到腾讯一次。"),
             _doc("body-only", "冷门词", datetime(2024, 6, 2, tzinfo=SHANGHAI), "正文里有一个独有词条甲乙丙。"),
         ],
@@ -110,7 +111,9 @@ def test_search_ranks_title_above_body_and_matches_author(conn, settings):
         assert ranked.status_code == 200
         assert "<mark>腾讯</mark>专文" in ranked.text
         assert ranked.text.find("专文") < ranked.text.find("别的题目")
-        assert '<option value="author:方伟">方伟（2 篇）</option>' in ranked.text
+        # 只有标题写到它的，也列。
+        assert "<mark>腾讯</mark>旧闻" in ranked.text
+        assert '<option value="author:方伟">方伟（3 篇）</option>' in ranked.text
         body = client.get("/search", params={"q": "独有词条甲乙丙"})
         assert "冷门词" in body.text
         author = client.get("/search", params={"q": "方伟"})

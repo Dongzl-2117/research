@@ -17,6 +17,7 @@
 
 --ids 一个词一行，只写「文章.起始块号」；不带就把每条先摆出来的几句也印出来。
 --ask 换成「让 AI 读完」会读的那些，按分数从高到低（模型补的同义词和几个方面不算在内）。
+--articles 换成「按文章看」。
 存在库里的（谈得多深、讲没讲机制）用的都是线上算好的，改了那几样的规则在这里看不出来。
 """
 
@@ -31,9 +32,23 @@ from pathlib import Path
 from researchlib import db
 from researchlib.ask_gather import gather
 from researchlib.config import Settings
+from researchlib.retrieval import search_articles
 from researchlib.sources import enabled_sources, load_sources
 from researchlib.web import search_pages
 from researchlib.web.queries import Scope
+
+
+def by_article(conn, sources, words: str) -> list[dict]:
+    """「按文章看」的第一页，字段和按段落的一样。"""
+    found = search_articles(conn, words, Scope(source_ids=[source.id for source in sources]), sources)
+    authors = {source.id: source.author for source in sources}
+    return [
+        {
+            "url": f"/articles/{hit.article_id}?chunk={hit.passages[0].ord}", "author": authors[hit.source_id],
+            "title": hit.title, "words": html.escape(hit.passages[0].body[:200]),
+        }
+        for hit in found.hits
+    ]
 
 
 def first_page(conn, settings, sources, words: str) -> list[dict]:
@@ -75,6 +90,7 @@ def main() -> None:
     parser.add_argument("--file", type=Path, help="问题清单（tools/quality_eval/queries.json 的样子）")
     parser.add_argument("--ids", action="store_true", help="一个词一行，只写编号")
     parser.add_argument("--ask", action="store_true", help="问库会读的，不是第一页")
+    parser.add_argument("--articles", action="store_true", help="按文章看的第一页")
     parser.add_argument("--top", type=int, default=10, help="印前几条")
     args = parser.parse_args()
     listed = [words for part in json.loads(args.file.read_text()).values() for words in part] if args.file else []
@@ -85,7 +101,10 @@ def main() -> None:
         conn.execute("SET default_transaction_read_only = on")
         conn.commit()
         for words in [*args.words, *listed]:
-            page = asked(conn, sources, words) if args.ask else first_page(conn, settings, sources, words)
+            if args.articles:
+                page = by_article(conn, sources, words)
+            else:
+                page = asked(conn, sources, words) if args.ask else first_page(conn, settings, sources, words)
             page = page[: args.top]
             conn.commit()
             if args.ids:

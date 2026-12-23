@@ -2639,9 +2639,10 @@ def retrieve(
     # 模型补的要点不是检索词，只拿来按意思找（见 semantic_candidates），不进 analyze。
     aspects = [str(text) for text in (expansions or {}).get(ASPECTS_KEY) or [] if str(text).strip()]
     words = {key: value for key, value in (expansions or {}).items() if key != ASPECTS_KEY} or None
-    # 只问一篇的，没有词能找就从头读那一篇（_retrieve_article）。
+    # 只问一篇、一个目录的，没有词能找（「为什么贵」）就从头读。
+    whole_library = scope.article_id is None and scope.tree_id is None
     query = analyze(
-        conn, question, sources, company_rows=company_rows, expansions=words, topical=scope.article_id is None)
+        conn, question, sources, company_rows=company_rows, expansions=words, topical=whole_library)
     # 明确的按日概览仍按日期取文章；内容词零命中不能据此改成概览。
     if (scope.date_from or scope.date_to) and re.fullmatch(
         r"(?:这一天|当天|这天)(?:大家)?(?:都)?在聊(?:什么|啥)[？?。!！\s]*", query.raw
@@ -2980,21 +2981,24 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
         if query.authors:
             return _author_listing(conn, query, effective, limit, offset)
         return SearchResult(0, 0, [], [], query, {})
-    if query.content_terms and embeddings.ready(conn):
+    sought = _about_business(query, effective)
+    if not sought.overview and embeddings.ready(conn):
         # 问题的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
-        embeddings.prefetch_query_vector(query.raw)
+        embeddings.prefetch_query_vector(sought.raw)
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
-    if query.content_terms:
+    if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, query, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, sought, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
+    if effective.article_id is None:
+        rows = without_reports(conn, rows)
     scored = score_rows(
-        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+        conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
-    ordered = rank_articles(scored, query, company_rows, official)
+    ordered = rank_articles(scored, sought, company_rows, official)
     share = official_share(query, effective)
     ahead, _within = _filings_ahead(
         conn, query, effective, official, company_rows, alone=query.overview and within is effective)
