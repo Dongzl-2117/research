@@ -15,6 +15,7 @@ from researchlib.query_words import (
     crossings,
     means_something,
     recut,
+    rejoined,
     run_token,
     sells,
     spelled,
@@ -290,6 +291,17 @@ def test_selling_is_read_from_one_character_only_when_shares_are_sold(texts, sol
 def test_can_and_cannot_are_looked_for_together(word, ways):
     found = spelled(word)
     assert found[0] == word and set(found) == ways and len(found) == len(ways)
+
+
+@pytest.mark.parametrize("typed, read", [
+    ("腾讯每年分多少红", "腾讯每年分红"), ("特斯拉降了多少次价", "特斯拉降价"), ("月之暗面融了几轮资", "月之暗面融资"),
+    ("分过红吗", "分红吗"), ("分了三次红", "分红"), ("分红多少", "分红多少"),
+    # 数是要找的、合回去不更准的、合不成词的，不动。
+    ("降了100元价", "降了100元价"), ("拼多多赚多少钱", "拼多多赚多少钱"), ("海底捞关了多少店", "海底捞关了多少店"),
+    ("分了几次价", "分了几次价"), ("会员卡加了多少价值", "会员卡加了多少价值"), ("融了多少资金", "融了多少资金"),
+])
+def test_a_word_asked_in_two_halves_is_put_back_together(typed, read):
+    assert rejoined(typed) == read
 
 
 def test_how_much_is_not_read_as_part_of_the_next_word():

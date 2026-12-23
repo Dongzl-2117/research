@@ -800,6 +800,9 @@ def test_single_characters_around_a_function_word_are_searched_as_written(conn, 
     assert words("农夫山泉和怡宝的竞争") == ["怡宝", "竞争"]
     assert words("不懂不做") == ["不懂不做"]
     assert words("怎么读财报") == words("财报讲了什么") == ["财报"] and words("理财报告") == ["理财", "报告"]
+    # 一个词拆开来问的合回去；加了引号的照原样找。
+    assert words("每年分多少红") == words("每年分红") == ["分红"]
+    assert [t.text for t in analyze(conn, "「分多少红」", sources).terms] == ["分多少红"]
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "底和顶", "view": "article"}).text
         assert 'href="/articles/1' in page and 'href="/articles/2' not in page

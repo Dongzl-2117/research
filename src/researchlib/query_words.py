@@ -45,6 +45,14 @@ EITHER = re.compile(r"([\u3400-\u9fff]{1,2})[不没]\1")
 # 「值得信任」；留在句子里还会把旁边的字切错，「餐饮这门生意为什么难做」切成「门生」「意为」。「跌到底了」不算。
 FILLER = re.compile(r"为什么|是?什么意思|是什么|值得|需要|能够|究竟|才算|这门|一家公司|(?<![跌降杀探触走一])到底")
 
+# 「每年分多少红」「降了几次价」：一个词拆开来问，切出来全是单字，都扔了，只剩公司名。合回去再切。12-24 在正式库上
+# 一个个比过第一页，更准的才收；涨价、减仓、关店、开店、赚钱、亏钱合回去差不多，或者反而差一点。「多少价值」「多少资金」里的
+# 后一半是另一个词，不合。
+SPLIT = frozenset(("分红", "降价", "提价", "加价", "加仓", "融资"))
+_SPLIT = re.compile(
+    r"([分降提加融])(?:[了过](?:多少|好?几|[一两二三四五六七八九十]|\d{1,2}(?!\d))?|多少|几)[次回轮元块]?"
+    r"([红价仓资])(?![值金本产库])")
+
 # 紧到多少才并成一个词。几个单字：不并就全扔了，最松。
 SINGLES = 0.05
 # 一个词带一个单字：不并还剩那个词。「能力圈」2 倍，「大模型」0.8 倍，「手机卖」不到 0.1 倍。
@@ -129,6 +137,11 @@ def asked(text: str, *, alone: bool = False) -> str:
     if alone and sum(char.isalnum() and char not in "吗呢啊吧嘛么了" for char in bare) < 2:
         return plain
     return bare
+
+
+def rejoined(text: str) -> str:
+    """把拆开来问的词合回去：「腾讯每年分多少红」是「腾讯每年分红」。"""
+    return _SPLIT.sub(lambda found: found[1] + found[2] if found[1] + found[2] in SPLIT else found[0], text)
 
 
 def compared(text: str) -> tuple[str, list[str] | None]:

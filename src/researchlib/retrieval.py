@@ -693,7 +693,7 @@ def analyze(
     """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").strip()[:500]
-    text = raw
+    text = raw = raw if _QUOTE.search(raw) else query_words.rejoined(raw)
     excludes: list[str] = []
     for match in _QUOTED_EXCLUDE.finditer(text):
         phrase = next(group for group in match.groups() if group).strip()
