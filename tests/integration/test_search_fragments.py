@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 from fastapi.testclient import TestClient
 
+from researchlib import mechanism
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.sources import Source, sync_sources
@@ -167,6 +168,35 @@ def test_an_article_that_only_borrows_the_companys_way_comes_after(conn, setting
         page = client.get("/search", params={"q": "Costco商业模式"}).text
     listed = [int(found) for item in _said(page) for found in findall(r'href="/articles/(\d+)', item)[:1]]
     assert listed == [about, borrowed]
+
+
+def test_a_bare_company_name_lists_the_business_before_the_news(conn, settings, tmp_path):
+    """只写公司名，讲它怎么赚钱的排在句句带着公司名的新闻前面；写了「最近」的，要的就是新闻。"""
+    settings, source = _setup(conn, settings, tmp_path)
+    news = _store(conn, settings, source, "news", "Costco 换了财务主管", (
+        "Costco 周三宣布换财务主管。Costco 说新主管一月到任，Costco 的老主管会留到春天。Costco 股价当天没有变化，"
+        "Costco 也没有调整全年指引。分析师在电话会上问 Costco 会不会借机改会员政策，Costco 没有回答。"
+    ), day=2)
+    about = _store(conn, settings, source, "club", "仓储会员店的账", (
+        "Costco 的利润主要在会员费里：货按接近成本的价钱卖，会员觉得划算，每年都续费。"
+        "会员多了，Costco 单品的采购量就大，进价压得更低，便宜又让会员更愿意续费。"
+        "别的超市学 Costco 降价，没有会员费垫着，亏不起。"
+    ), day=1)
+    conn.execute(
+        "INSERT INTO chunk_mechanism (article_id, ord, chunk_hash, score, prompt_version)"
+        f" SELECT c.article_id, c.ord, {mechanism.chunk_hash_sql('c')}, CASE c.article_id WHEN %s THEN 2 ELSE 0 END, %s"
+        " FROM article_chunks c WHERE c.article_id = ANY(%s)",
+        (about, mechanism.PROMPT_VERSION, [about, news]),
+    )
+    conn.commit()
+
+    def listed(words):
+        page = client.get("/search", params={"q": words}).text
+        return [int(found) for item in _said(page) for found in findall(r'href="/articles/(\d+)', item)[:1]]
+
+    with TestClient(create_app(settings)) as client:
+        assert listed("Costco") == [about, news]
+        assert listed("Costco 最近") == [news, about]
 
 
 def test_search_drilldown_keeps_date_source_author_and_selected_sort(conn, settings, tmp_path):

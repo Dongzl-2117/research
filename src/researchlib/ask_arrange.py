@@ -28,6 +28,8 @@ from researchlib.filings.accounts import STATEMENT
 # 一处原文多少字。太短看不出在说什么，太长手机上要翻两三屏，后面的就没人读了。
 CUT_LEAST = 40
 CUT_MOST = 420
+# 再多摆这么些字就能把话说完的，摆完。
+CUT_SPARE = 60
 # 财报表格的一行，抄下来有八九十个字，页面上只摆行名和几个数，占两行：按这么多字算。照抄下来的字数算，
 # 开市客的利润表摆到费用就满了，读者最要看的「经营利润」在下一行（#95）。
 ROW_CHARS = 40
@@ -47,6 +49,8 @@ BODY_SHARE = 0.6
 AROUND = 4
 
 _ORDER = re.compile(r"^(?:第?[一二三四五六七八九十\d]{1,3}[组步]?)\s*[、.．)）:：]\s*")
+# 利润表上减出来的那一行。
+_LEFT = re.compile(r"毛利|利润|溢利|盈利|亏损")
 _EDGE = " 。，、；;：:,.#*"
 
 
@@ -207,7 +211,7 @@ def settle(data: dict, pages: Mapping[int, Page], *, once: Collection[int] = ())
             continue
         cuts: list[Cut] = []
         for pick in raw.get("picks") or []:
-            cut = _cut(pick, pages) if isinstance(pick, dict) else None
+            cut = _cut(pick, pages, once) if isinstance(pick, dict) else None
             if cut is None or len(cuts) == EACH or len(kept) == CUTS or any(_same(cut, other) for other in kept):
                 continue
             if cut.n in once and any(other.n in once for other in kept):
@@ -224,7 +228,7 @@ def _number(value) -> int | None:
     return int(found[0]) if found else None
 
 
-def _cut(pick: dict, pages: Mapping[int, Page]) -> Cut | None:
+def _cut(pick: dict, pages: Mapping[int, Page], books: Collection[int] = ()) -> Cut | None:
     number = _number(pick.get("n"))
     page = pages.get(number)
     if page is None or not page.units:
@@ -234,7 +238,25 @@ def _cut(pick: dict, pages: Mapping[int, Page]) -> Cut | None:
     first, last = min(first, last), max(first, last)
     if first > len(page.units):
         return None
-    return _fitted(number, page, first - 1, min(last, len(page.units)) - 1, str(pick.get("key") or ""))
+    first, last = first - 1, min(last, len(page.units)) - 1
+    if number in books:
+        first, last = _summed(page, first, last)
+    return _fitted(number, page, first, last, str(pick.get("key") or ""))
+
+
+def _summed(page: Page, first: int, last: int) -> tuple[int, int]:
+    """公司自己的利润表：从收入那一行起，摆到减出来的利润为止。只摆收入、不摆剩下多少的，读者算不出钱从哪里来。"""
+    def sums(index: int) -> bool:
+        cells = row(page.sentence(index))
+        return cells is not None and bool(cells.values) and _LEFT.search(cells.label) is not None
+
+    if not any(map(sums, range(first, last + 1))):
+        found = next(filter(sums, range(last + 1, len(page.units))), None)
+        if found is not None and page.size(first, found) <= CUT_MOST:
+            last = found
+    while first and row(page.sentence(first - 1)) and page.size(first - 1, last) <= CUT_MOST:
+        first -= 1
+    return first, last
 
 
 def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
@@ -251,12 +273,20 @@ def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
         if not first or not _hangs(page, first) or page.size(first - 1, last) > CUT_MOST:
             break
         first -= 1
+    if first and _hangs(page, first):
+        # 前面的带不下：从后面读得通的那一句起，画线的那半句留着。
+        first = next((at for at in range(first + 1, marked[0] + 1) if not _hangs(page, at)), first)
     while page.size(first, last) < CUT_LEAST and last + 1 < count:
         last += 1
     while page.size(first, last) < CUT_LEAST and first:
         first -= 1
-    while last + 1 < count and _open(page, last) and page.size(first, last + 1) <= CUT_MOST:
-        last += 1
+    # 停在话说完的地方：往后够得着就补完整，够不着就退回来，画线的那半句留着。
+    after = (at for at in range(last, count) if not _open(page, at))
+    stop = next(after, None)
+    if stop is not None and page.size(first, stop) <= CUT_MOST + CUT_SPARE:
+        last = stop
+    else:
+        last = next((at for at in range(last - 1, marked[1] - 1, -1) if not _open(page, at)), last)
     # 「他们是这样做的：」下面没有了、带不下的，这一句也不摆。
     while last > marked[1] and readable.announces(page.sentence(last)):
         last -= 1
@@ -271,12 +301,15 @@ def _hangs(page: Page, index: int) -> bool:
 
 def _open(page: Page, index: int) -> bool:
     """停在这一句，话还没说完。"""
-    return _unfinished(page, index) or readable.announces(page.sentence(index))
+    return index + 1 < len(page.units) and _unfinished(page, index) or readable.announces(page.sentence(index))
 
 
 def _unfinished(page: Page, index: int) -> bool:
-    """长句子在逗号、分号处断开的，后面还有半截。"""
-    return page.units[index + 1].line == page.units[index].line and not readable.finished(page.sentence(index))
+    """长句子在逗号、分号处断开的，后面还有半截。后面另起一条（「3.靠会员费赚钱……」）的，这一条说完了。"""
+    here, following = page.units[index], page.units[index + 1]
+    if here.line != following.line or readable.finished(page.sentence(index)):
+        return False
+    return not readable.counted(page.sentence(index + 1))
 
 
 def _key(text: str, key: str) -> str:
@@ -356,10 +389,12 @@ def proof(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Pag
     return "\n\n".join(out)
 
 
-def corrected(arranged: Arranged, reply: str, pages: Mapping[int, Page]) -> tuple[Arranged, dict] | None:
+def corrected(
+    arranged: Arranged, reply: str, pages: Mapping[int, Page], *, books: Collection[int] = (),
+) -> tuple[Arranged, dict] | None:
     """照看完交回来的改（ask_style.RECHECK 末尾那几样），返回 (改好的, 改了哪几样)。不是 JSON 的是 None。
 
-    每一处都说不该放的不照做：那等于一页都没有了。
+    每一处都说不该放的不照做：那等于一页都没有了。books 是公司自己的利润表那几条，和 settle 一样取到利润那一行。
     """
     data = ask_quotes.reply_object(reply)
     if data is None:
@@ -381,7 +416,7 @@ def corrected(arranged: Arranged, reply: str, pages: Mapping[int, Page]) -> tupl
                 log.setdefault("drop", []).append({"n": cut.n, "text": cut.text[:80], "why": dropped[at]})
                 continue
             wanted = told["cuts"].get(str(at))
-            moved = _cut({"key": cut.key, **wanted, "n": cut.n}, pages) if isinstance(wanted, dict) else None
+            moved = _cut({"key": cut.key, **wanted, "n": cut.n}, pages, books) if isinstance(wanted, dict) else None
             if moved is not None and moved.text != cut.text and not any(_same(moved, other) for other in kept):
                 log.setdefault("cuts", []).append({"n": cut.n, "was": cut.text[:80], "now": moved.text[:80]})
                 cut = moved

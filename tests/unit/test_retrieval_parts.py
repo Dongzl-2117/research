@@ -519,35 +519,16 @@ def test_phrase_drops_the_sub_words_zhparser_adds():
     assert reduce_phrase("") == ""
 
 
-def test_a_run_of_single_characters_is_searched_as_it_is_written():
-    from researchlib.retrieval import _run_token
-
-    # 从第一个实字到最后一个实字原样连着，中间的虚字留着；两头的虚字掐掉。
-    assert _run_token([("底", "n"), ("和", "c"), ("顶", "v")]) == "底和顶"
-    assert _run_token([("的", "u"), ("底", "n"), ("和", "c"), ("顶", "v"), ("在", "p")]) == "底和顶"
-    # 没进词典的词切出来就是一串实字。
-    assert _run_token([("抖", "v"), ("音", "n")]) == "抖音"
-    assert _run_token([("邱", "n"), ("国", "n"), ("鹭", "x"), ("的", "u")]) == "邱国鹭"
-    # 紧贴在前面的副词是意思的一部分，别的虚字不是。
-    assert _run_token([("不", "d"), ("懂", "v"), ("不", "d"), ("做", "v")]) == "不懂不做"
-    assert _run_token([("他", "r"), ("说", "v"), ("要", "v"), ("等", "v")]) == "说要等"
-    assert _run_token([("还", "d"), ("能", "v"), ("涨", "v"), ("吗", "y")]) == "还能涨"
-    # 只有一个实字：带上前面那个字，连词、介词不带，前面没有就不要。
-    assert _run_token([("谁", "r"), ("更", "d"), ("强", "a")]) == "更强"
-    assert _run_token([("的", "u"), ("底", "n")]) == "的底"
-    assert _run_token([("和", "c"), ("顶", "v")]) == ""
-    assert _run_token([("对", "p"), ("酒", "n")]) == ""
-    assert _run_token([("买", "v"), ("吗", "y")]) == ""
-    assert _run_token([("底", "n")]) == ""
-    assert _run_token([("的", "u"), ("了", "u")]) == ""
-
-
 def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypatch):
     from researchlib import retrieval
 
+    # 库里没写过的，照字面认。
+    monkeypatch.setattr(retrieval, "_corpus_stats", lambda _conn: (10, 100.0))
+    monkeypatch.setattr(retrieval, "_written", lambda _conn, _text, _total: 0)
+
     def tokens(text, parsed):
         monkeypatch.setattr(retrieval, "_segment", lambda _conn, _text: parsed)
-        return retrieval._content_tokens(None, text)
+        return retrieval._content_tokens(None, retrieval._pieces(None, text), alone=True)
 
     singles = [("底", "n"), ("和", "c"), ("顶", "v")]
     assert tokens("底和顶", singles) == ["底和顶"]
@@ -569,10 +550,26 @@ def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypa
     assert tokens("苹果的护城河是什么", [("苹果", "n"), ("的", "u"), ("护城河", "n"), ("是", "v"), ("什么", "r")]) == [
         "苹果", "护城河",
     ]
-    # 「财报」不在词典里，不和旁边的单字连成「看财报讲了」。「理财报告」不是它。
-    paper = [("财", "n"), ("报", "n")]
-    assert tokens("看财报讲了什么", [("看", "v"), *paper, ("讲", "v"), ("了", "v"), ("什么", "r")]) == ["财报"]
-    assert tokens("理财报告", [("理财", "v"), ("报告", "n")]) == ["理财", "报告"]
+
+
+def test_a_bare_company_name_asks_about_its_business_and_anything_more_asks_what_it_says():
+    from researchlib.retrieval import BUSINESS, _about_business
+    from researchlib.web.queries import Scope
+
+    everywhere, one = Scope(source_ids=["synthetic"]), Scope(source_ids=["synthetic"], article_id=3)
+    bare = _query(raw="腾讯", companies=[TENCENT], overview=True, bare=True)
+    asked = _about_business(bare, everywhere)
+    assert asked.raw == f"腾讯 {BUSINESS}" and not asked.overview
+    # 「腾讯贵吗」没认出别的词，意思还在：按那句话排，不换成问生意。
+    dear = _about_business(_query(raw="腾讯贵吗", companies=[TENCENT], overview=True), everywhere)
+    assert dear.raw == "腾讯贵吗" and not dear.overview
+    # 问一段时间的、只在一篇里找的、没写公司名的，照旧。
+    for query, scope in (
+        (_query(raw="腾讯 最近", companies=[TENCENT], overview=True, bare=True, recent=True), everywhere),
+        (_query(raw="腾讯 2024", companies=[TENCENT], overview=True, bare=True, years=[2024]), everywhere),
+        (bare, one), (_query(raw="方伟", authors=["方伟"], overview=True, bare=True), everywhere),
+    ):
+        assert _about_business(query, scope) is query
 
 
 def test_title_counts_less_for_every_passage_of_a_long_compilation():

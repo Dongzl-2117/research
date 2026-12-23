@@ -185,6 +185,16 @@ def test_where_a_sentence_ends(text, whole):
     assert readable.finished(text) is whole
 
 
+def test_a_long_sentence_that_counts_its_points_is_cut_at_each_point():
+    said = ("青石洗衣靠三样把价钱压下来：1.店里不请店员，客人自己扫码付钱、自己把衣服搬进搬出；"
+            "2.机器一次买一百台，厂家便宜 2.5 成；3.店开在房租便宜的小街上，客人都是走路来的，它从来不花钱做广告，"
+            "省下来的钱又拿去把价钱压低一点，这样来的人更多，来的人多了，它又能一次多买几台机器；还有一样他没有说。")
+    cuts = [said[unit.start:unit.end] for unit in readable.units([said])]
+    assert [cut[:8] for cut in cuts] == ["青石洗衣靠三样把", "2.机器一次买一", "3.店开在房租便"]
+    assert "".join(cuts) == said and [readable.counted(cut) for cut in cuts] == [False, True, True]
+    assert not readable.counted("2.5 亿元的货") and readable.counted("第二，机器") and readable.counted("（三）店面")
+
+
 def test_an_english_sentence_that_leans_on_the_one_before():
     assert readable.leans("This process creates handling efficiencies.") and readable.leans("But it works.")
     assert not readable.leans("Italy is a small market.") and not readable.leans("Soft drinks sell well.")
@@ -285,8 +295,14 @@ def test_a_table_of_contents_is_not_what_the_article_says():
 
 
 def test_an_answer_brings_the_question_it_answers():
+    """答的那句已经快占满，问的那句多超一点也带上：光看「涨了四分之一」，不知道什么涨了。"""
     asked = "开市客的年费每隔五六年涨一次，你知道这五年里物价涨了多少吗？"
-    answer = "涨了四分之一，开市客赚的还是那点年费，会员省下的钱反而更多，所以每年都愿意续费。"
+    answer = (
+        "涨了四分之一，开市客赚的还是那点年费，一年也就几十块钱，摊到每个月不到十块，会员在店里多买一箱牛奶、"
+        "两盒鸡蛋就省回来了，剩下的都是白得的，所以每年到期都愿意接着交。"
+        "店里的货照样按接近成本的价钱卖，毛利压得很低，全靠会员多、周转快把费用摊薄，对手没有年费垫着，跟着降价就要亏钱，最后只好认输。"
+    )
+    assert readable.SHOWN < len(asked + answer) < readable.SHOWN * 1.3
     shown = readable.excerpt([ASIDE + asked + answer + "别的话说到这里。" * 12], SHOP)
     assert asked + answer in shown.text
 

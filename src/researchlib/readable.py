@@ -50,9 +50,13 @@ _CLAUSE = re.compile(r"[^，,；;：:。！？!?]+[，,；;：:。！？!?]*")
 _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
-    r"(?:所以|因此|因而|于是|但是?|可是|然而|而且?|不过|并且|同时|然后|其中|另外|再|反而|否则|这|那|它|他|她|其|该|前者|后者)"
+    r"(?:所以|因此|因而|于是|但是?|可是|然而|而且?|不过|并且|同时|然后|其中|另外|再|反而|否则|这|那|它|他|她|其|该|前者|后者"
+    r"|意味着|也就是|换句话说|换言之|由此|可见|甚至|尤其|特别是)"
     r"|(?:This|That|These|Those|It|Its|They|Their|He|She|But|So|However|Therefore|Thus)\b"
 )
+# 原文数着「1、2、3」讲的，某一条的开头：「2.超低成本的门店，……」。「2.5 亿元」不是。
+_COUNTED = re.compile(
+    r"\s*(?:[（(]?(?:\d{1,2}|[一二三四五六七八九十]{1,2})[.．、)）](?!\d)|第[一二三四五六七八九十][，,、：:点条]|其[一二三四五])")
 # 「虽然……」「如果……」只说了半句，要紧的是后面那半句：画线不能停在这里。
 _HALF = re.compile(
     r"(?:^|[，,；;：:。])\s*(?:所以|但是?|而且?|可是|因为)?[，,]?\s*"
@@ -186,7 +190,8 @@ def _latin(text: str) -> bool:
 
 
 def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
-    """英文先按句号断。太长的一句先在分号处分，还长的在逗号处分；每截至少 long 的一半，不碎成小条。"""
+    """英文先按句号断。太长的一句先在分号处分，还长的在逗号处分；每截至少 long 的一半，不碎成小条。
+    数着「1、2、3」讲的，一条再短也自成一截。"""
     pieces = []
     for mark in _ENGLISH_END.finditer(line, start, end):
         pieces.append((start, mark.end()))
@@ -199,7 +204,8 @@ def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
                 smaller.append((a, b))
                 continue
             for mark in edge.finditer(line, a, b):
-                if mark.end() - a >= long // 2 and b - mark.end() >= long // 4:
+                roomy = mark.end() - a >= long // 2 and b - mark.end() >= long // 4
+                if roomy or edge is _STRONG and _COUNTED.match(line, mark.end(), b):
                     smaller.append((a, mark.end()))
                     a = mark.end()
             smaller.append((a, b))
@@ -545,6 +551,11 @@ def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]
 def leans(text: str) -> bool:
     """开头是「所以」「它」「这」的一句，接着上一句说，单独摆出来看不懂在说谁。"""
     return _LEANS.match(text.lstrip(_EDGE)) is not None
+
+
+def counted(text: str) -> bool:
+    """作者数着「1、2、3」讲，这一截是某一条的开头，前面没看过也读得通。"""
+    return _COUNTED.match(text) is not None
 
 
 def announces(text: str) -> bool:

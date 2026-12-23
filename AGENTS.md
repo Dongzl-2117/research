@@ -99,7 +99,7 @@
   - 「这篇在不在命中的文章里」写成 `(a.id IN (…)) IS TRUE`（`retrieval._article_match`）。少了 `IS TRUE`，范围小的时候每篇各找一遍，常见词要好几秒。哪一步慢在正式库上量：`tools/search_timing.py`，见 [docs/deploy.md](docs/deploy.md)「一次搜索慢在哪」。
   - 逐篇翻自己的块核对时，候选先算成 `MATERIALIZED`，`EXISTS` 子查询末尾加 `OFFSET 0`，块里的词用 `ts_match_vq` 不用 `@@`（「引号和排除词的篇数」）。
   - 量用时每次新开连接：同一条连接上同一句 SQL 跑到十来遍会换成不看参数的通用计划。比改前改后要用 `db.CONNECT_OPTIONS` 连（关了 JIT，顺序扫描从表头开始）。
-- 读问题的切词用 `query_tokens`（迁移 043，不拼二元组），别拿 `ts_parse` 出来的二元组按词性筛：它的词性只是后一个字的，「底和顶」会只剩「和顶」。挨着的单字怎么并成一个词见 [docs/retrieval.md](docs/retrieval.md)「连着的单字」。
+- 读问题的切词用 `query_tokens`（迁移 043，不拼二元组），别拿 `ts_parse` 出来的二元组按词性筛：它的词性只是后一个字的，「底和顶」会只剩「和顶」。词典里没有的词（「内卷」「能力圈」）看库里是不是总连着写来认，别为它们改分词词典：改了要全库重切。改门槛前后拿 `tools/search_words.py` 在正式库上各跑一遍，见 [docs/retrieval.md](docs/retrieval.md)「词典里没有的词」。
 - 别拿 `article_mentions.depth` 的 `whole` 当「专门讲它」：一篇写到几家，几家都可能是 `whole`。问到的公司是不是这段的主角看 `retrieval.focus_share_factor`。
 - 段落讲没讲机制的分在 `chunk_mechanism`，检索页只查表、不调模型；乘进排序的系数是 `retrieval.MECHANISM_FACTOR`，要退回把四个数改成 1。
 - 判断「讲机制的」看原句那一段的分，对不上算不知道，别拿全篇最高分顶。「先读这几篇」只数写着这家公司的段落，每个来源先取前两篇再截总数。见 [docs/llm.md](docs/llm.md)「公司页上不调模型的几块」。
