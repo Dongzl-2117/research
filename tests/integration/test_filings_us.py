@@ -6,6 +6,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
+import arranging
 import sec_pages
 from researchlib import ask as ask_module
 from researchlib.filings import convert, crawl
@@ -102,18 +103,15 @@ def test_filings_are_never_sent_to_be_translated(conn, ids, settings):
 
 
 def test_a_question_in_chinese_reads_the_english_filing(ids, settings, monkeypatch):
-    calls = []
-
-    def chat(_settings, messages, **_kwargs):
-        calls.append((messages[0]["content"], messages[1]["content"]))
-        return "{}" if messages[0]["content"] == ask_module.EXPAND_PROMPT else (
-            "2026财年第三季度收入 59 亿美元[1]，净利润 14 亿美元[1]。"), "synthetic"
-
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
-    monkeypatch.setattr(ask_module, "chat", chat)
+    model = arranging.use(monkeypatch)
+    model.arrange = lambda text: arranging.page(
+        ("收了多少，剩了多少", [arranging.pick(text, 1, "Net income")]), lead="净利润 14 亿美元[1]。",
+    )
     with TestClient(create_app(settings)) as client:
         made = client.post("/api/v1/ask", json={"question": "苹果的净销售收入和净利润是多少", "wait": True}).json()
-    system, text = next(call for call in calls if call[1].startswith("题目："))
-    assert system.endswith(ask_module.FILING_RULES + ask_module.FILING_ENGLISH)
-    assert "Net income〔净利润〕：2026年6月27日止三个月 $1,400" in text
-    assert made["status"] == "done" and made["checks"] == [], made["checks"]
+        page = client.get(f"/ask/{made['id']}").text
+    given = model.text("arrange")
+    assert model.system("arrange").endswith(ask_module.FILING_PICKS)
+    assert "Net income〔净利润〕：2026年6月27日止三个月 $1,400" in given
+    assert made["status"] == "done" and made["stats"]["arranged"]["lead"] == "净利润 14 亿美元[1]。"
+    assert made["stats"]["repair"]["removed"] == [] and "Net income" in page

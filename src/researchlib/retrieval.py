@@ -215,7 +215,7 @@ class Passage:
     companies: list[int] = field(default_factory=list)
     # 这段讲没讲生意本身（research-mechanism 打的 0、1、2）；没打过是 None。
     mechanism: int | None = None
-    # 公司自己的利润表，写文章时一定交给模型，见 ask_books。
+    # 公司自己的利润表，一定交给模型，见 ask_books。
     books: bool = False
 
     @property

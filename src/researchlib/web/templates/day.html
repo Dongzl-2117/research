@@ -27,7 +27,7 @@
     {% for item in brief.companies %}<li><a class="tag" href="/companies/{{ item.id }}">{{ item.name }}</a></li>{% endfor %}
   </ul>
   {% endif %}
-  {% if count and not written %}<div class="head-actions">{{ ask("问 AI：这一天讲了什么") }}</div>{% endif %}
+  {% if count and not written %}<div class="head-actions">{{ ask("让 AI 挑出这一天最该读的几段") }}</div>{% endif %}
   {% if prev_href or next_href %}
   <nav class="day-switch" aria-label="相邻的日子">
     {% if prev_href %}<a href="{{ prev_href }}">前一天</a>{% endif %}
@@ -43,8 +43,8 @@
   <h2><a href="{{ written.href }}">这一天讲了什么</a></h2>
   <p>{{ written.said }}</p>
   <div class="more">
-    <a href="{{ written.href }}">读整篇</a>
-    {% if written.later %}<span>写完以后又收进来 {{ written.later }} 篇</span>{{ ask("连新的一起重写", again="1") }}{% endif %}
+    <a href="{{ written.href }}">{{ "看挑出来的原文" if written.arranged else "读整篇" }}</a>
+    {% if written.later %}<span>整理完以后又收进来 {{ written.later }} 篇</span>{{ ask("连新的一起再整理", again="1") }}{% endif %}
   </div>
 </section>
 {% endif %}

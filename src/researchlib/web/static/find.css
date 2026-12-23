@@ -35,7 +35,7 @@
 .find .only { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 656px; margin: 14px 0 4px; color: var(--ink-3); font-size: 14.5px; line-height: 1.5; }
 .find .only a { display: inline-flex; flex: none; align-items: center; min-height: 44px; color: var(--accent-ink); }
 .find-sheet > .only + .find-head { margin-top: 0; }
-.find-sheet > .alert { max-width: 656px; margin-top: 12px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
+.find-sheet > .alert { overflow-wrap: anywhere; max-width: 656px; margin-top: 12px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
 
 /* 请 AI 读完 */
 .find .offer { max-width: 656px; margin-top: 8px; }
@@ -53,8 +53,43 @@
 .find .how > div { display: flex; flex-wrap: wrap; gap: 0 22px; }
 .find .aside { max-width: 656px; margin: 6px 2px 0; color: var(--ink-4); font-size: 13px; line-height: 1.7; }
 
+/* AI 整理：读到哪一步，读完是两三句回答和挑出来的几段原文。小数字对着那一段的编号 */
+.find .made { max-width: 656px; margin-top: 18px; outline: 0; }
+.find .made p { margin: 0; }
+.find .by { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.find .made .lead { font-size: 18px; line-height: 1.85; text-wrap: pretty; }
+.find .ref, .find .no { color: var(--accent); font: 600 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.find .ref { position: relative; margin-left: 1px; vertical-align: .55em; }
+/* 看不见的连字符：小数字紧跟着前一个字，不落到下一行开头 */
+.find .ref::before { content: "\2060"; }
+.find .ref.and { margin-left: 6px; }
+.find .ref::after { content: ""; position: absolute; inset: -16px -12px; }
+.find .ref:hover { text-decoration: underline; text-underline-offset: 2px; }
+.find .picked a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--accent-ink); font-size: 14.5px; }
+.find .picked a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.find .picked svg { width: 16px; height: 16px; stroke-width: 1.8; }
+.find .now { font-size: 17px; line-height: 1.7; }
+.find .bar { height: 3px; margin: 10px 0 8px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
+.find .bar::before { content: ""; display: block; width: var(--part); height: 100%; border-radius: 2px; background: var(--accent); transition: width .6s var(--ease); }
+.find .made .aside { margin: 0; }
+.find .made .aside a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+.find .made .alert { overflow-wrap: anywhere; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
+.find :is(.made, .made-foot) button { min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-size: 14px; }
+.find :is(.made, .made-foot) button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.find :is(.made, .made-foot) button[aria-busy="true"] { opacity: .55; cursor: wait; }
+.find-sheet > h2 { max-width: 656px; margin: 40px 0 0; font: 700 22px/1.5 var(--font-serif); text-wrap: balance; }
+.find h2 + .founds > .said:first-child { padding-top: 16px; }
+.find .made ~ .founds > .said { scroll-margin-top: 24px; }
+.find .made-foot { max-width: 656px; margin-top: 18px; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; }
+.find .made-foot p { margin: 0; }
+.find .made-foot div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; }
+.find .made-foot div p a:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+/* 读者已经往下看原文了，读完就在下面提一声，不把页面换掉 */
+.find .ready { position: fixed; z-index: 30; bottom: calc(68px + env(safe-area-inset-bottom)); left: 50%; display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 18px 0 20px; border-radius: 23px; background: var(--accent); box-shadow: 0 6px 24px #221d1833; color: var(--accent-contrast); font-size: 15px; font-weight: 600; white-space: nowrap; transform: translateX(-50%); }
+.find .ready svg { width: 17px; height: 17px; stroke-width: 2; }
+
 .find .count { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 656px; margin-top: 18px; border-bottom: 1px solid var(--line-strong); color: var(--ink-3); font-size: 13.5px; }
-.find .offer + .count { margin-top: 8px; }
+.find :is(.offer, .made) + .count { margin-top: 8px; }
 .find .count > span { padding: 12px 0; font-variant-numeric: tabular-nums; }
 .find .count a { display: inline-flex; flex: none; align-items: center; min-height: 44px; color: var(--accent-ink); }
 .find .none { margin-top: 40px; color: var(--ink-3); }
@@ -69,6 +104,15 @@
 .find .who a:hover { color: var(--accent-ink); }
 .find .said .words { margin-top: 6px; color: var(--prose-ink); font-size: 17px; line-height: 1.85; overflow-wrap: anywhere; text-wrap: pretty; }
 .find .words p + p { margin-top: 8px; }
+.find .words .unit { color: var(--ink-3); font-size: 14px; line-height: 1.6; }
+.find .words .gloss { color: var(--ink-3); font-size: .86em; }
+/* 公司财报的几行表格。三列以内手机上正好摆下，再多的左右滑。 */
+.find .figures { overflow-x: auto; margin: 6px 0 4px; }
+.find .figures table { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.find .figures :is(th, td) { padding: 8px 0 8px 12px; border-bottom: 1px solid var(--line); background: none; color: inherit; font-size: inherit; font-weight: 400; text-align: right; vertical-align: top; white-space: nowrap; }
+.find .figures tbody th { min-width: 7em; padding-left: 0; text-align: left; white-space: normal; }
+.find .figures + p { margin-top: 10px; }
+.find .figures thead th { min-width: 5em; color: var(--ink-3); font-size: 12.5px; vertical-align: bottom; white-space: normal; }
 .find .words mark { background: none; color: inherit; text-decoration: underline 2px color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 6px; text-decoration-skip-ink: none; }
 .find .said:not(.open) .rest, .find .open .cut { display: none; }
 .find .from { display: flex; align-items: center; gap: 16px; min-height: 44px; color: var(--ink-3); font-size: 13.5px; }
@@ -86,14 +130,17 @@
 @media (min-width: 1160px) {
   .find .said { grid-template: "words who" auto "words from" auto "words others" 1fr / 656px 300px; gap: 0 64px; max-width: none; padding: 24px 0 26px; }
   .find .founds { max-width: none; }
+  .find h2 + .founds > .said:first-child { padding-top: 14px; }
   .find .said .words { grid-area: words; margin: 0; }
   .find .who { grid-area: who; padding-top: 5px; }
   .find .from { grid-area: from; display: block; min-height: 0; margin-top: 4px; line-height: 1.7; }
   .find .from a { display: block; overflow: visible; white-space: normal; }
   .find .more { min-height: 36px; margin-top: 2px; }
   .find .others { grid-area: others; }
+  .find .ready { bottom: 28px; }
 }
 @media (max-width: 760px) {
   .find-sheet > h1:not(.sr) { margin: 12px 0 16px; font-size: 30px; }
   .find-sheet > .find-head { margin-top: 10px; }
+  .find-sheet > h2 { margin-top: 30px; font-size: 21px; }
 }

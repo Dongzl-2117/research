@@ -290,6 +290,12 @@ def speaker_label(block: dict, owners: tuple[str, ...] = ()) -> str:
     return speaker or GUEST
 
 
+def speakers(units: dict | None, owners: tuple[str, ...] = ()) -> set[str]:
+    """一张图里有哪几个人开口，名字和排出来写在冒号前面的一样（speaker_label），引用的那条也算。"""
+    spoken = [block for block in (units or {}).get("blocks") or [] if block.get("type") == _SPOKEN]
+    return {speaker_label(said, owners) for block in spoken for said in (block, block.get("quote")) if said}
+
+
 # 行首「名字：」。和 wechat_dialogue 拆说话人的写法一样：名字里没有空白和句读。
 _LINE_LABEL = re.compile(r"^(?P<label>[^\s：:，。！？!?、；/\\「」]{1,20})\s*[:：]")
 

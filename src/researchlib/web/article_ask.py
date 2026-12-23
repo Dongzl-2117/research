@@ -51,7 +51,7 @@ def of_author(name: str, source: str, last: datetime | None, zone: str) -> dict 
         return None
     since = str(now.date() - timedelta(days=RECENT_DAYS))
     fields = {"author": name, "from": since, "q": RECENT} | ({"source": source} if source else {})
-    return {"text": "问 AI：最近三个月的主要判断", "fields": fields}
+    return {"text": "让 AI 挑出最近三个月的主要判断", "fields": fields}
 
 
 def panel(conn, article: dict, source, sources) -> dict:

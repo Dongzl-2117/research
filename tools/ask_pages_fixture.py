@@ -1,6 +1,6 @@
-"""生成搜索页、AI 回答几页和一篇文章页的合成页面，给 tools/ask_pages_smoke.cjs 在浏览器里验收。不连库、不调模型。
+"""生成搜索页、AI 整理的几页、以前写成的文章和一篇文章页，给 tools/ask_pages_smoke.cjs 在浏览器里验收。
 
-页面用真的模板、真的排版（ask_layout）和真的进度（ask_wait），只有资料和回答是编的。
+不连库、不调模型。页面用真的模板、真的排版（readable、ask_arrange、ask_layout）和真的进度（ask_wait），只有资料和回答是编的。
 """
 
 from __future__ import annotations
@@ -13,11 +13,12 @@ from types import SimpleNamespace
 
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, ask_wait
+from researchlib import ask_arrange, ask_forms, ask_layout, ask_wait
+from researchlib.web import made
 from researchlib.web.article_ask import ON_A_LINE, WHOLE
 from researchlib.web.ask_home import EXAMPLES, TOPICS
 from researchlib.web.routes import templates
-from researchlib.web.search_pages import _periods, _who, said
+from researchlib.web.search_pages import _periods, _who, excerpt, said
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMS = {
@@ -84,25 +85,61 @@ def passages() -> list[dict]:
     ]
 
 
-def result(kind: str, answer: str, status: str, stats: dict | None = None) -> dict:
+def result(kind: str, answer: str, status: str) -> dict:
+    """以前写成的一篇，和 ask_pages._answer 拼的一样。"""
     form = {"id": kind, "slots": FORMS[kind]}
     shown, title = passages(), ask_forms.title(form)
-    row = {"answer": answer, "citations": shown, "stats": stats or {}}
-    wait = None
-    if status == "running":
-        wait = ask_wait.progress(row, ask_wait.TYPICAL["full"])
-        if not answer:
-            wait["glimpses"] = ask_wait.glimpses(shown, [], 0)
     layout = ask_layout.build(answer, shown, form).as_dict() if answer else None
     return {
         "id": 7, "status": status, "kind": kind, "title": title, "heading": ask_layout.heading(form, title),
-        "scope": "只看合成作者甲", "error": "合成的出错原因。可以重写。" if status == "error" else "",
-        "can_retry": status == "error", "layout": layout, "wait": wait,
-        "next": [{"text": text, "href": "/ask"} for text in (layout or {}).get("next", [])],
-        "passages": 3, "articles": 3, "failed": 0, "checks": [{"sentence": "合成的一句。", "problems": ["数字对不上"]}],
-        "date": "2026-12-23", "model": "合成模型", "again": False, "partial": False, "resend": {}, "nonce": "0" * 16,
-        "same": {}, "full": {},
+        "scope": "只看合成作者甲", "error": "合成的出错原因。可以再来一遍。" if status == "error" else "",
+        "can_retry": status == "error", "layout": layout, "long": status == "done",
+        "next": [{"text": text, "href": "/search"} for text in (layout or {}).get("next", [])],
+        "passages": 3, "articles": 3, "checks": [{"sentence": "合成的一句。", "problems": ["数字对不上"]}],
+        "date": "2026-12-23", "model": "合成模型", "resend": {}, "nonce": "0" * 16, "same": {},
     }
+
+
+# AI 挑好、排好的一页：三组，有长有短，有一处是财报里的几行。
+TABLE = (
+    "〔第 12 页〕\n（截至8月30日止年度，百万美元）\n商品收入：2026年 297,247；2025年 269,912\n"
+    "会员费收入：2026年 5,907；2025年 5,323\n经营利润：2026年 11,685；2025年 10,383"
+)
+ASIDE = "".join(f"第{n}家店开在城郊，停车场很大，周末排队的人多，货架直接放在地上。" for n in range(6))
+
+
+def picked(status: str = "done", *, whole: bool = False, **more) -> dict:
+    """「AI 整理」那一块，和 made.block 拼的一样。"""
+    items = [
+        {"n": 1, "text": f"{ASIDE}{LONG}{ASIDE}", "title": "讲会员费的一篇"},
+        {"n": 2, "text": SAID[1] + "，别人进价高，照这个价卖就亏。", "title": "讲四千种货的一篇"},
+        {"n": 3, "text": TABLE, "title": "合成公司2026财年年度报告", "author": "公司财报", "official": True},
+        {"n": 4, "text": f"{ASIDE}{SAID[2]}，年费收得多了才扛得住。", "title": "标题特别长的一篇，" * 5},
+    ]
+    items = [{"author": "合成作者甲", "date": "2026-11-01", "heading": "", "before": "", "after": "",
+              "url": f"/articles/{item['n']}?chunk=0", **item} for item in items]
+    texts = [(LONG, "商品本身几乎按成本价卖"), (items[1]["text"], ""),
+             ("会员费收入：2026年 5,907；2025年 5,323\n经营利润：2026年 11,685；2025年 10,383", ""),
+             (f"{SAID[2]}，年费收得多了才扛得住。", "")]
+    cuts = [ask_arrange.Cut(item["n"], *text) for item, text in zip(items, texts, strict=True)]
+    shown = [
+        {"number": at, **made._picked(item, cut)} for at, (item, cut) in enumerate(zip(items, cuts, strict=True), 1)
+    ]
+    groups = [
+        {"title": "利润在会员费里", "items": [shown[0], shown[2]]},
+        {"title": "货少，进价才压得下来", "items": [shown[1]]}, {"title": "", "items": [shown[3]]},
+    ]
+    lead = "合成公司的货几乎按成本价卖，赚的是会员费[1][3]。一种货的量够大，进价才压得下来[2]。新店先亏三年[4]。"
+    done = {
+        "lead": made._lead(lead, "" if whole else "/ask/7"), "picked": 4, "read": 240, "articles": 95,
+        "groups": groups if whole else [], "model": "合成模型 · 想得最深", "found_href": "/search?q=1",
+        "nonce": "3" * 16, "resend": {"q": "合成公司怎么赚钱"}, "same": {"depth": "full"}, "full": {"depth": "full"},
+        "missed": False, "partial": False,
+    }
+    return {
+        "id": 7, "status": status, "whole": whole, "title": "合成公司怎么赚钱", "error": "", "can_retry": False,
+        "wait": None, "lead": "", "groups": [], "picked": 0, "nothing": "", "date": "2026-12-23",
+    } | (done if status == "done" else {}) | more
 
 
 # 文章页：选中的那句跨着一个加粗，后面还有一长段。
@@ -158,7 +195,8 @@ def founds() -> list[dict]:
             text=text, peak=SimpleNamespace(body=text), heading="合成小节" if more else "", more=more,
             url=f"/articles/{number}?chunk=0", published_at=datetime(2026, 11, number, tzinfo=UTC),
         )
-        out.append(said(fragment, title, WRITERS[writer], GROUPS, "Asia/Shanghai", more="/search?article=2"))
+        shown = excerpt(fragment, GROUPS)
+        out.append(said(fragment, shown, title, WRITERS[writer], "Asia/Shanghai", more="/search?article=2"))
     return out
 
 
@@ -195,7 +233,9 @@ def generate(output: Path) -> None:
         "view": "passage", "passages": founds(), "count": "9 段原文，出自 9 篇",
         "switch": {"text": "按文章看", "href": "/search?view=article"},
         "places": [{"text": "合成公司公司页", "href": "/companies/1"}], "page": 1, "pages": 1, "page_href": "?page=",
-        "offer": {"ready": True, "models": models, "nonce": "2" * 16, "fields": {"q": "合成公司怎么赚钱"}},
+        "offer": {
+            "ready": True, "models": models, "minutes": 5, "nonce": "2" * 16, "fields": {"q": "合成公司怎么赚钱"},
+        },
     }
     write("found.html", "search.html", **found)
     # 重新搜一次，新收进来的资料把次序换了。
@@ -203,20 +243,28 @@ def generate(output: Path) -> None:
     write("past.html", "ask_past.html", title="问过的", past=past, newer=0, older=2)
     shown = passages()
     write(
-        "passages.html", "ask_passages.html", title="用到的原文", used=shown[:2], rest=shown[2:], terms=["续费率"],
-        missing=[], feedback_error="", result={"id": 7, "title": "讲懂合成公司这门生意", "status": "done"},
+        "passages.html", "ask_passages.html", title="读过的原文", used=shown[:2], rest=shown[2:], terms=["续费率"],
+        missing=[], feedback_error="",
+        result={"id": 7, "title": "讲懂合成公司这门生意", "status": "done", "arranged": True},
     )
     for kind, answer in ANSWERS.items():
         write(f"{kind}.html", "answer.html", title=kind, result=result(kind, answer, "done"))
     write("error.html", "answer.html", title="出错", result=result("explain", "", "error"))
-    # 写的过程：还在读，写了三节，写了五节，写好了。ask.js 逐个取 /ask/7/part。
-    writing, full = {"progress": {"stage": "writing"}}, ANSWERS["explain"]
-    steps = [
-        ("", "running", {"progress": {"stage": "reading", "done": 2, "total": 5}}),
-        (full[: full.index("## 第4部分")], "running", writing),
-        (full[: full.index("## 接着问")], "running", writing),
-        (full, "done", None),
+    # 按下去以后：分批读，从头再看一遍，好了。search.js 逐个取 /ask/7/part；没交成的（次数满了）只有一句话。
+    stages = [{"stage": "reading", "done": 2, "total": 5}, {"stage": "checking"}]
+    blocks = [
+        picked("running", wait=ask_wait.progress(
+            {"stats": {"progress": stage}, "citations": [{}] * 240}, ask_wait.TYPICAL["full"]))
+        for stage in stages
     ]
+    for number, block in enumerate([*blocks, picked()]):
+        write(f"made-{number}.html", "_made.html", made=block)
+    refused = {"id": "", "status": "none", "error": "今天问满了，3 小时后能再问。先看找到的原文。"}
+    write("made-none.html", "_made.html", made=refused)
+    write("made-running.html", "search.html", **{**found, "offer": None, "made": blocks[0]})
+    broken = picked("error", error="合成的出错原因。可以再来一遍。", can_retry=True)
+    write("made-error.html", "search.html", **{**found, "offer": None, "made": broken})
+    write("made.html", "ask_made.html", **{**found, "made": picked(whole=True)})
     write("article.html", "article.html", **article(body_language="zh", body_html=Markup(ARTICLE)))
     pairs = [
         {"en": Markup(f"<p>Paragraph {n} about membership fees and thin margins.</p>"),
@@ -230,9 +278,6 @@ def generate(output: Path) -> None:
     write("note-running.html", "_note.html", note=note)
     write("note-done.html", "_note.html", note={**note, "wait": "", "body": said})
     write("note-error.html", "_note.html", note={**note, "wait": "", "error": "合成的出错原因。", "can_retry": True})
-    write("running.html", "answer.html", title="正在写：讲懂合成公司这门生意", result=result("explain", *steps[0]))
-    for number, step in enumerate(steps):
-        write(f"part-{number}.html", "_answer.html", title="", result=result("explain", *step))
 
 
 if __name__ == "__main__":

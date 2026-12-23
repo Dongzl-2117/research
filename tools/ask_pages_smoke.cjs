@@ -1,4 +1,4 @@
-// 搜索页、AI 回答几页和文章页提问的浏览器验收：页面由 tools/ask_pages_fixture.py 生成，只连本机，外网全部拦截，不调模型。
+// 搜索页、AI 整理的几页和文章页提问的浏览器验收：页面由 tools/ask_pages_fixture.py 生成，只连本机，外网全部拦截，不调模型。
 //   ASK_PYTHON=python node tools/ask_pages_smoke.cjs            （要能 require playwright 或 playwright-core）
 //   ASK_EVIDENCE_DIR=/tmp/ask 留下页面和截图；ASK_CHROMIUM 指定浏览器；ASK_ONLY=文章页 只跑名字里有这几个字的
 const assert = require('node:assert/strict');
@@ -21,7 +21,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
   const made = spawnSync(process.env.ASK_PYTHON || 'python', ['tools/ask_pages_fixture.py', directory], { cwd: root, encoding: 'utf8' });
   assert.equal(made.status, 0, made.stderr);
 
-  // /ask/7/part 给第几步、文章页那一条回答写到哪里（note），由各项检查自己拨。
+  // /ask/7 读到第几步（0 分批读，1 从头再看，2 好了）、文章页那一条回答写到哪里（note），由各项检查自己拨。
   const state = { step: 0, down: false, parts: 0, posts: [], note: 'done', limited: false, fetched: [], searched: [], moved: false };
   const server = http.createServer(async (req, res) => {
     const { pathname, searchParams } = new URL(req.url, 'http://localhost');
@@ -34,11 +34,22 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
         res.end(JSON.stringify(state.limited ? { id: null, error: '今天问满了，3 小时后能再问。先看找到的原文。' } : { id: 30 + state.posts.length, status: 'running' }));
         return;
       }
-      state.posts.push({ pathname, ...Object.fromEntries(new URLSearchParams(body)) });
+      const part = Boolean(req.headers['x-part']);
+      state.posts.push({ pathname, part, ...Object.fromEntries(new URLSearchParams(body)) });
+      if (part) {
+        // 搜索页的脚本交的，只要最上面那一块。
+        if (state.down) { res.writeHead(503).end(); return; }
+        const block = await fs.readFile(path.join(directory, state.limited ? 'made-none.html' : 'made-0.html'));
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'X-Answer-Status': state.limited ? 'none' : 'running' });
+        setTimeout(() => res.end(block), 300);
+        return;
+      }
       setTimeout(() => res.writeHead(204).end(), 300);
       return;
     }
-    let name = { '/ask/7/passages': 'passages.html', '/articles/1': 'article.html' }[pathname] || pathname.slice(1);
+    let name = {
+      '/ask/7': state.step === 2 ? 'made.html' : 'made-running.html', '/ask/7/passages': 'passages.html', '/articles/1': 'article.html',
+    }[pathname] || pathname.slice(1);
     // 搜索页：没有要找的词是首页，有就是结果；state.moved 以后次序换过。
     if (pathname === '/search') {
       state.searched.push(Object.fromEntries(searchParams));
@@ -54,9 +65,8 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
     if (pathname === '/ask/7/part') {
       state.parts += 1;
       if (state.down) { res.writeHead(503).end(); return; }
-      name = `part-${state.step}.html`;
-      res.setHeader('X-Answer-Status', state.step === 3 ? 'done' : 'running');
-      res.setHeader('X-Answer-Stage', state.step === 0 ? 'reading' : 'writing');
+      name = `made-${state.step}.html`;
+      res.setHeader('X-Answer-Status', state.step === 2 ? 'done' : 'running');
     }
     const target = path.resolve(directory, decodeURIComponent(name));
     if (!target.startsWith(directory + path.sep)) { res.writeHead(403).end(); return; }
@@ -99,7 +109,8 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
   const settle = (page) => page.waitForTimeout(200);
 
   try {
-    const pages = ['/search', '/search?q=1', '/past.html', '/ask/7/passages', '/error.html', '/articles/1', '/article-pairs.html',
+    const pages = ['/search', '/search?q=1', '/ask/7', '/made.html', '/made-error.html', '/past.html', '/ask/7/passages', '/error.html',
+      '/articles/1', '/article-pairs.html',
       ...KINDS.map((kind) => `/${kind}.html`)];
     for (const file of pages) {
       await check(`各种宽度、深色都不横向溢出：${file}`, DESKTOP, file, async (page) => {
@@ -212,26 +223,86 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       assert(await page.locator('#c-2').isVisible());
     });
 
-    await check('写的过程：一节一节出来，读的地方和开着的出处不动，断线接着等，写好就停', DESKTOP, '/running.html', async (page) => {
-      assert.equal(await page.locator('.steps li').count(), 3);
-      state.step = 1;
-      await page.waitForFunction(() => document.querySelectorAll('.writing section').length === 3);
-      const second = page.locator('.writing section[id]').nth(1);
-      await second.evaluate((node) => window.scrollTo({ top: node.getBoundingClientRect().top + window.scrollY - 60, behavior: 'instant' }));
-      await second.locator('.q.f').first().click();
-      const top = await second.evaluate((node) => Math.round(node.getBoundingClientRect().top));
-      state.down = true; await page.waitForTimeout(500); state.down = false;
-      state.step = 2;
-      await page.waitForFunction(() => document.querySelectorAll('.writing section').length === 7);
-      state.step = 3;
-      await page.waitForFunction(() => document.getElementById('answer').dataset.status === 'done');
-      assert(Math.abs(await page.locator('#answer section[id]').nth(1).evaluate((node) => node.getBoundingClientRect().top) - top) <= 2);
-      assert.equal(await page.locator('.t:checked').count(), 1);
-      assert((await page.title()).startsWith('写好了：'));
-      assert.equal(await page.locator('.steps').count(), 0);
-      const seen = state.parts;
-      await page.waitForTimeout(600);
-      assert.equal(state.parts, seen);
+    // —— AI 整理 ——
+    const now = (page) => page.locator('.made .now').innerText();
+    for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE]]) {
+      await check(`AI 整理：按下去不离开搜索页，按钮换成进度，断线接着等，读完换成挑好的那一页（${where}）`, options, '/search?q=1', async (page) => {
+        await page.locator('.ask').click();
+        await page.locator('.made .now').waitFor();
+        assert.equal(await now(page), '正在读找到的 240 段原文，分 5 批，读完 2 批');
+        assert.deepEqual([new URL(page.url()).pathname, await page.locator('.offer').count(), await page.locator('.said').count()], ['/search', 0, 9]);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'made');
+        const wide = () => page.locator('.bar').evaluate((node) => parseFloat(getComputedStyle(node, '::before').width));
+        const before = await wide();
+        state.down = true; await page.waitForTimeout(500); state.down = false;
+        state.step = 1;
+        await page.locator('.made .now', { hasText: '从头再看一遍' }).waitFor();
+        await page.waitForTimeout(700);
+        assert(await wide() > before, '进度条没有往前走');
+        state.step = 2;
+        await page.waitForURL(`${origin}/ask/7`);
+        assert.equal(await page.locator('.said').count(), 4);
+        const seen = state.parts;
+        await page.waitForTimeout(600);
+        assert.equal(state.parts, seen, '读完了还在取');
+      });
+      await check(`AI 整理：往下看原文的时候读完，正读的那段不动，下面提一声（${where}）`, options, '/ask/7', async (page) => {
+        const reading = page.locator('.said').nth(3);
+        await reading.evaluate((node) => window.scrollTo({ top: node.getBoundingClientRect().top + window.scrollY - 90, behavior: 'instant' }));
+        const top = () => reading.evaluate((node) => Math.round(node.getBoundingClientRect().top));
+        const before = await top();
+        state.step = 2;
+        const ready = page.locator('.ready');
+        await ready.waitFor();
+        assert(Math.abs(await top() - before) < 2, `正读的那段从 ${before} 挪到了 ${await top()}`);
+        assert((await page.title()).startsWith('整理好了：'));
+        const box = await ready.boundingBox();
+        assert(box.height >= 44 && box.x >= 0 && box.x + box.width <= options.viewport.width && box.y + box.height <= options.viewport.height);
+        // 手机上不压着底部导航。
+        const covered = await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest('.ready') !== null, [box.x + box.width / 2, box.y + box.height - 4]);
+        assert(covered, '被别的东西挡住了');
+        await ready.click();
+        await page.waitForURL(`${origin}/ask/7`);
+        await page.locator('.made-foot').waitFor();
+      });
+      await check(`AI 整理：小数字跳到那一段，前后文在原处展开，表格上面写着单位（${where}）`, options, '/made.html', async (page) => {
+        assert.deepEqual(await page.locator('.lead .ref').allInnerTexts(), ['1', '3', '2', '4']);
+        await page.locator('.lead .ref', { hasText: '3' }).click();
+        const third = page.locator('#p-3');
+        const box = await third.boundingBox();
+        assert(box.y > 0 && box.y < 400, `第 3 段停在 ${box.y}`);
+        assert.deepEqual(await third.locator('.words p:visible').allInnerTexts(), ['（截至8月30日止年度，百万美元）']);
+        assert.deepEqual((await third.locator('.figures tr:visible').allInnerTexts()).map((row) => row.trim().split(/\s+/)),
+          [['2026年', '2025年'], ['会员费收入', '5,907', '5,323'], ['经营利润', '11,685', '10,383']]);
+        const table = await third.locator('.figures').evaluate((node) => [node.scrollWidth, node.clientWidth]);
+        assert(table[0] <= table[1], `三列以内要正好摆下：${table}`);
+        assert.equal((await page.locator('.find').innerText()).includes('第 12 页'), false);
+        const first = page.locator('#p-1');
+        assert.equal(await first.locator('mark').innerText(), '商品本身几乎按成本价卖');
+        assert.equal(await first.locator('.more').innerText(), '前后文');
+        assert.equal(await first.locator('.rest:visible').count(), 0);
+        await first.locator('.more').click();
+        assert(await first.locator('.rest').first().isVisible());
+        assert.equal(await first.locator('.more').innerText(), '收起');
+      });
+    }
+    await check('AI 整理：今天问满了写原因，按钮留着；没有回音就照老办法交，编号一样', DESKTOP, '/search?q=1', async (page) => {
+      state.limited = true;
+      await page.locator('.ask').click();
+      await page.locator('.made .alert', { hasText: '今天问满了' }).waitFor();
+      assert.equal(await page.locator('.ask').getAttribute('aria-busy'), null);
+      await page.locator('.ask').click(); await page.waitForTimeout(500);
+      assert.deepEqual([await page.locator('.made').count(), state.posts.length], [1, 2]);
+      Object.assign(state, { limited: false, down: true, posts: [] });
+      await page.locator('.ask').click(); await page.waitForTimeout(700);
+      assert.deepEqual(state.posts.map((post) => [post.part, post.q]), [[true, '合成公司怎么赚钱'], [false, '合成公司怎么赚钱']]);
+      assert.equal(state.posts[0].nonce, state.posts[1].nonce);
+    });
+    await check('AI 整理：没读成的写原因，点「再来一遍」只交一次', DESKTOP, '/made-error.html', async (page) => {
+      assert(await page.locator('.made .alert', { hasText: '合成的出错原因' }).isVisible());
+      assert.equal(await page.locator('.said').count(), 9);
+      await page.locator('.made button', { hasText: '再来一遍' }).dblclick(); await page.waitForTimeout(500);
+      assert.deepEqual(state.posts.map((post) => post.pathname), ['/ask/7/retry']);
     });
 
     await check('搜索：回车先找原文，Shift 加回车换行，空着不搜，现成的一句连点两下只交一次', DESKTOP, '/search', async (page) => {
@@ -459,14 +530,14 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       await page.locator('.askthis .ans .src').waitFor();
       assert.deepEqual(state.posts[1].slots, { question: '这篇讲的是什么道理？' });
     });
-    await check('文章页：没写成的可以重写，不离开这一页', DESKTOP, '/articles/1', async (page) => {
+    await check('文章页：没写成的可以再来一遍，不离开这一页', DESKTOP, '/articles/1', async (page) => {
       state.note = 'error';
       await select(page, '第12段。', '第12段。会员费占了利润的大头，');
       await page.locator('.tools button').first().click();
       const note = page.locator('.ans', { hasText: '这句说的是什么' }).last();
-      await note.locator('button', { hasText: '重写' }).waitFor();
+      await note.locator('button', { hasText: '再来一遍' }).waitFor();
       state.note = 'done';
-      await note.locator('button', { hasText: '重写' }).click();
+      await note.locator('button', { hasText: '再来一遍' }).click();
       await note.locator('.src').waitFor();
       assert.equal(state.posts[1].pathname, '/ask/31/retry');
       assert(page.url().endsWith('/articles/1'));
@@ -522,7 +593,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       const beside = await opened(page);
       await page.locator('.q.f').first().click(); await page.mouse.move(700, 5); await settle(page);
       assert.equal(await opened(page), beside + 1);
-      await page.goto(origin + '/running.html');
+      await page.goto(origin + '/ask/7');
       assert.equal(await page.locator('meta[http-equiv="refresh"]').count(), 1);
       await page.goto(origin + '/articles/1'); state.posts = [];
       assert.equal(await page.locator('.asked a').count(), 5);

@@ -172,7 +172,7 @@ def test_plain_spoken_numbers_are_not_mistaken_for_wrong_ones():
         assert quotes.review(text, source, [])[1] == [], text
     # 真对不上的照样挑出来。
     [issue] = quotes.review("每收 100 元，青石剩下 45 元毛利，一个新款卖 139 元[1]。", source, [])[1]
-    assert issue["wrong"] == ["数字 45元 在标的出处里找不到", "数字 139元 在标的出处里找不到"] == issue["doubt"]
+    assert issue["wrong"] == ["数字 45元 在标的出处里找不到", "数字 139元 在标的出处里找不到"]
 
 
 def test_a_number_with_its_unit_in_the_heading_gets_its_citation_in_its_own_cell():
@@ -225,81 +225,6 @@ def test_a_repeated_title_line_is_dropped_but_section_headings_stay():
         assert quotes.tidy(f"{first}\n\n开头。\n\n## 门店\n正文。", title) == "开头。\n\n## 门店\n正文。"
     assert quotes.tidy("开市客开的是仓库。\n\n正文。", title) == "开市客开的是仓库。\n\n正文。"
     assert quotes.tidy(title, title) == title and quotes.tidy("？\n\n正文。", "？！") == "？\n\n正文。"
-
-
-DRAFT = (
-    "开头一段讲清楚它怎么赚钱[1]。\n\n| | 甲 | 乙 |\n| --- | --- | --- |\n| 门店 | 1[1] | 2[2] |\n\n"
-    "## 门店\n一段话讲门店[1「原话一二三四五」]。\n\n## 费用\n一段话讲费用[2]。\n\n## 现在的分歧\n剩下的分歧[2]。\n\n"
-    "## 接着问\n- 还能开多少店"
-)
-
-
-def test_an_edited_draft_is_used_only_when_nothing_important_went_missing():
-    assert quotes.lost(DRAFT, DRAFT.replace("一段话讲门店", "用几句话把门店这件事讲明白")) == ""
-    for edited, why in (
-        ("只剩一句。", "短了一半以上"),
-        (DRAFT + "又写了很多。" * 40, "长了六成以上"),
-        (DRAFT.replace("## 现在的分歧\n", ""), "少了「现在的分歧」"),
-        (DRAFT.replace("## 门店\n", "").replace("## 费用\n", ""), "小标题少了四成以上"),
-        (DRAFT.replace("[1]", "").replace("[2]", ""), "出处少了一半以上"),
-        (DRAFT.replace("| | 甲 | 乙 |\n| --- | --- | --- |\n| 门店 | 1[1] | 2[2] |\n\n", ""), "少了一张表"),
-        (DRAFT.replace("| 门店 | 1[1] | 2[2] |", "| 门店 | 1[1] |"), "表格写歪了"),
-    ):
-        assert quotes.lost(DRAFT, edited) == why
-    # 为了把账摆平，添一张整齐的表、去掉一行都行。
-    added = DRAFT.replace("费用[2]。", "费用[2]。\n\n| 费用 | 9%[2] |\n| --- | --- |\n| 房租 | 2%[2] |")
-    assert quotes.lost(DRAFT, added) == quotes.lost(added, added.replace("\n| 房租 | 2%[2] |", "")) == ""
-    claim = "站得住：会员费便宜。\n站不住：谁都学得会。｜学不会\n\n开头一段话讲清楚哪里不对。"
-    assert quotes.lost(claim, claim.replace("谁都学得会", "谁都能学会")) == "读者的原话那几行变了"
-    assert quotes.lost(claim, claim.replace("讲清楚", "说明白")) == ""
-
-
-RING = "| 一圈 | 做到什么样 | 收的钱 |\n| --- | --- | --- |\n| 收年费 | 先买卡 | 48 亿 |\n| 回到开头 | 续费 | |"
-ACCOUNT = "| 每收 100 元 | 进货 | 剩下 |\n| --- | --- | --- |\n| 开市客 | 89 | 11 |"
-
-
-def test_a_table_changed_by_the_edit_does_not_cost_the_whole_edit():
-    """12-23 写开市客那篇（回答 80）：改稿把读者卡住的十二处都改好了，只因为账目表多了一格，整篇退回了初稿。"""
-    draft = f"开头一段。\n\n{RING}\n\n## 账\n先讲账。\n\n{ACCOUNT}\n\n再讲为什么。\n\n## 门店\n讲门店。"
-    edited = draft.replace("再讲为什么。", "再把为什么讲明白。")
-
-    def mended(old, new):
-        text = quotes.with_tables(edited.replace(old, new), draft)
-        assert quotes.lost(draft, text) == ""
-        return text
-
-    # 没动表的一个字不改；一笔账添一格、换了个说法，是把账算平了，照改好的。
-    wider = "| 每卖 100 元 | 进货 | 店面和工资 | 剩下 |\n| --- | --- | --- | --- |\n| 开市客 | 89 | 9 | 2 |"
-    assert mended("", "") == edited and mended(ACCOUNT, wider) == edited.replace(ACCOUNT, wider)
-    # 画成一圈的那张少了一列、少写了一格、第一格换了写法、整张丢了：换回初稿那张，正文照改好的。
-    for broken in (
-        "| 一圈 | 做到什么样 |\n| --- | --- |\n| 收年费 | 先买卡 |\n| 回到开头 | 续费 |",
-        RING.replace("| 回到开头 | 续费 | |", "| 回到开头 | 续费 |"),
-        "| 转一圈 | 做到什么样 |\n| --- | --- |\n| 收年费 | 先买卡 |",
-    ):
-        assert mended(RING, broken) == edited
-    assert mended(f"{RING}\n\n", "") == edited
-    assert mended(f"{ACCOUNT}\n\n", "") == edited
-    # 添了一张写歪的，去掉；添了一张整齐的，留着。
-    rent = "| 费用 | 占比 |\n| --- | --- |\n| 房租 | 2% |"
-    assert mended("讲门店。", "讲门店。\n\n" + rent.replace(" | 2% |", " |")).rstrip() == edited
-    assert rent in mended("讲门店。", f"讲门店。\n\n{rent}")
-    # 那一节也没了，没有地方放：照丢了算。
-    assert quotes.lost(draft, quotes.with_tables(edited.replace(f"## 账\n先讲账。\n\n{ACCOUNT}\n\n", ""), draft))
-
-
-def test_the_readers_own_words_touched_by_the_edit_come_back():
-    claim = "站得住：会员费便宜。\n站不住：谁都学得会。｜学不会\n\n开头一段话讲清楚哪里不对。"
-    better = claim.replace("讲清楚", "说明白")
-    assert quotes.with_verdicts(better, claim) == better
-    assert quotes.with_verdicts(better.replace("谁都学得会", "谁都能学会"), claim) == better
-    assert quotes.with_verdicts(better.split("\n\n")[1], claim) == better
-
-
-def test_suggested_questions_dropped_by_the_edit_come_back():
-    edited = DRAFT.split("\n\n## 接着问")[0]
-    assert quotes.with_next(edited, DRAFT) == DRAFT
-    assert quotes.with_next(DRAFT, DRAFT) == DRAFT and quotes.with_next("一段。", "一段。") == "一段。"
 
 
 def test_a_table_may_be_sourced_by_the_sentences_around_it():

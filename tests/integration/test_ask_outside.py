@@ -13,11 +13,13 @@ from html import unescape
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
+import arranging
 from researchlib import ask as ask_module
 from researchlib.seed import load_sample
 from researchlib.web.app import create_app
 
 QUESTION = "宁德时代的毛利率怎么样"
+LEAD = "宁德时代毛利率在回升"
 
 
 def _sample(conn, settings):
@@ -52,17 +54,16 @@ def _count(conn):
 
 
 def _held_model(monkeypatch):
-    """同义词马上回；写回答等到放行。返回放行用的 Event。"""
+    """同义词马上回；排原文等到放行。返回放行用的 Event。"""
     release = threading.Event()
+    model = arranging.use(monkeypatch)
 
-    def chat(_settings, messages, **_kwargs):
-        if messages[0]["content"] == ask_module.EXPAND_PROMPT:
-            return '{"同义": {}}', "synthetic-model"
+    def held(text):
         release.wait(10)
-        return "宁德时代毛利率回升 [1]。", "synthetic-model"
+        [first, *_rest] = arranging.numbers(text)
+        return arranging.page(("一处", [{"n": first, "from": 1, "to": 1}]), lead=f"{LEAD}[{first}]。")
 
-    monkeypatch.setattr(ask_module, "chat", chat)
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    model.arrange = held
     monkeypatch.setattr(ask_module, "_inline", lambda: False)
     return release
 
@@ -133,8 +134,9 @@ def test_mcp_ask_returns_an_id_and_get_answer_reads_the_result(conn, settings, m
         assert "get_answer" in running["next"]
         release.set()
         done = _until_done(lambda: _tool(client, 4, "get_answer", {"id": started["id"]})["structuredContent"])
-        assert done["status"] == "done" and done["answer"] == "宁德时代毛利率回升 [1]。"
-        # 只带回答里引用到的段落，每段带站内链接；没引用的不带。
+        # 开头两三句，下面是挑出来的原文。
+        assert done["status"] == "done" and done["answer"].startswith(f"{LEAD}[1]。\n\n## 一处\n\n> ")
+        # 只带挑出来的段落，每段带站内链接；没挑的不带。
         stored = conn.execute("SELECT citations FROM llm_answers WHERE id = %s", (started["id"],)).fetchone()
         assert len(stored["citations"]) > 1
         assert [item["n"] for item in done["citations"]] == [1]
@@ -158,7 +160,7 @@ def test_api_wait_gives_back_the_id_when_the_answer_takes_longer(conn, settings,
         assert payload["status"] == "running" and payload["id"] and payload["checks"] == []
         release.set()
         done = _until_done(lambda: client.get(f"/api/v1/answers/{payload['id']}").json())
-        assert done["status"] == "done" and done["answer"] == "宁德时代毛利率回升 [1]。"
+        assert done["status"] == "done" and done["answer"].startswith(f"{LEAD}[1]。")
 
 
 def test_daily_limit_keeps_the_passages_and_says_when(conn, settings, monkeypatch):
@@ -218,8 +220,7 @@ def test_questions_on_a_line_have_their_own_limit_and_their_own_workers(conn, se
 
 def test_trials_do_not_use_up_the_questions_readers_can_ask(conn, settings, monkeypatch):
     _sample(conn, settings)
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
-    monkeypatch.setattr(ask_module, "chat", lambda _s, _messages, **_k: ("整合好了 [1]。", "synthetic-model"))
+    arranging.use(monkeypatch)
     monkeypatch.setattr(ask_module, "DAILY_LIMIT", 1)
     monkeypatch.setattr(ask_module, "TRIAL_DAILY_LIMIT", 1)
     trial = {"question": QUESTION, "unlisted": True, "wait": True}
@@ -235,12 +236,11 @@ def test_trials_do_not_use_up_the_questions_readers_can_ask(conn, settings, monk
 
 def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypatch):
     _sample(conn, settings)
-    monkeypatch.setattr(ask_module, "chat", lambda _s, messages, **_k: ("重写好了 [1]。", "synthetic-model"))
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    arranging.use(monkeypatch, lead="这回读完了")
     monkeypatch.setattr(ask_module, "RUNNING_LIMIT", 2)
     failed = conn.execute(
         "INSERT INTO llm_answers (question, scope, answer, citations, model, status, error)"
-        " VALUES (%s, %s, '', '[]', '', 'error', '服务重启，写到一半断了。可以重写。') RETURNING id",
+        " VALUES (%s, %s, '', '[]', '', 'error', '服务重启，做到一半断了。可以再来一遍。') RETURNING id",
         (QUESTION, Jsonb({"source_ids": ["fangwei-mp", "fangwei-zsxq", "chengfengpolang"]})),
     ).fetchone()["id"]
     conn.commit()
@@ -251,12 +251,12 @@ def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypat
         assert "已经有 2 个问题在写，等几分钟再问。先看找到的原文。" in page.text
         assert client.post(f"/ask/{failed}/retry", follow_redirects=False).status_code == 303
         held = conn.execute("SELECT status, error FROM llm_answers WHERE id = %s", (failed,)).fetchone()
-        assert held["status"] == "error" and "到时候再点「重写」" in held["error"]
-        assert "到时候再点「重写」" in client.get(f"/ask/{failed}").text
+        assert held["status"] == "error" and "到时候再来一遍" in held["error"]
+        assert "到时候再来一遍" in client.get(f"/ask/{failed}").text
         conn.execute("UPDATE llm_answers SET status = 'done' WHERE status = 'running'")
         conn.commit()
         client.post(f"/ask/{failed}/retry")
-        assert "重写好了" in client.get(f"/ask/{failed}").text
+        assert "这回读完了" in client.get(f"/ask/{failed}").text
 
 
 def test_llms_txt_says_no_login_and_how_to_wait(conn, settings):

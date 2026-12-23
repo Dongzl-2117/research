@@ -785,6 +785,10 @@ def _llm_json(settings, stats) -> dict | None:
     return choice.as_display() if choice else None
 
 
+# llm_answers.stats 里带着原文、草稿的几项（ask.run_job）。
+WRITTEN_OUT = frozenset({"arranged", "recheck", "repair", "quotes", "work"})
+
+
 def answer_payload(conn, request: Request, sources, answer_id: int) -> dict | None:
     """一次问库的现状。JSON 接口和 MCP 的 get_answer 共用。"""
     if not 0 < answer_id <= BIGINT_MAX:
@@ -796,6 +800,10 @@ def answer_payload(conn, request: Request, sources, answer_id: int) -> dict | No
     stored, withheld = withhold_citations(conn, row["citations"] or [], sources)
     citations = cited_titles(conn, stored, sources, request.app.state.settings.display_timezone)
     answer = None if withheld else row["answer"]
+    stats = row["stats"] or {}
+    if withheld:
+        # 排好的原文、草稿、改动记录里都有那几段的字。
+        stats = {key: value for key, value in stats.items() if key not in WRITTEN_OUT}
     checks = []
     if row["status"] == "done" and answer:
         try:
@@ -817,7 +825,8 @@ def answer_payload(conn, request: Request, sources, answer_id: int) -> dict | No
         # 没核对上的句子：数字、引号、作者、日期和所引段落对不上，或几乎没有一样的说法。
         "checks": checks,
         "terms": row["terms"],
-        "stats": row["stats"] or {},
+        # stats.arranged 是排好的几组原文：{lead, groups: [{title, cuts: [{n, text, key}]}]}，和 answer 同样的内容。
+        "stats": stats,
         # 这次用的哪家、哪一档思考：以前的回答没记，是 null。
         "llm": _llm_json(request.app.state.settings, row["stats"]),
         "model": row["model"],
@@ -827,16 +836,13 @@ def answer_payload(conn, request: Request, sources, answer_id: int) -> dict | No
 
 
 def brief_payload(payload: dict) -> dict:
-    """页面轮询用的轻量版（``?brief=1``）。全库问题的出处有两三百条，全量一次近 500KB，从 Mac mini 经隧道
-    要传二十秒上下，超过脚本的等待时间，进度和半截回答都显示不出来（审核 F1）。
-
-    出处里的 ``before``、``after`` 页面不用，一律不带。整合中只给半截回答里已经引到的那几段（编号、链接、标题、
-    原文），够把 [n] 换成文章链接、列出引用来源；没引到的两三百段等整合完（done、error）那一次再带，
-    页面不用再取一次全量。
+    """轮询用的轻量版（``?brief=1``）。全库问题的出处有两三百条，全量一次近 500KB，从 Mac mini 经隧道
+    要传二十秒上下（审核 F1）。出处里的 ``before``、``after`` 一律不带；还在读的时候只带已经引到的那几段，
+    别的等读完（done、error）那一次再带。
     """
     items = payload.get("citations") or []
     if payload.get("status") == "running":
-        # 整合中的出处还没有 cited 标记（写完才标），按半截回答里写到的 [n] 认。
+        # 还在读的没有 cited 标记（读完才标），按半截回答里写到的 [n] 认。
         cited = set(cited_numbers(payload.get("answer") or "", len(items)))
         items = [item for item in items if item.get("n") in cited]
     citations = [{key: value for key, value in item.items() if key not in {"before", "after"}} for item in items]
@@ -868,7 +874,7 @@ def api_status(request: Request):
 
 def _ask_limits() -> str:
     day = f"最近 24 小时最多 {DAILY_LIMIT} 次" if DAILY_LIMIT else "每天不限次数"
-    running = f"同时整合的最多 {RUNNING_LIMIT} 个" if RUNNING_LIMIT else "同时整合的不限个数"
+    running = f"同时在读的最多 {RUNNING_LIMIT} 个" if RUNNING_LIMIT else "同时在读的不限个数"
     return f"{day}、{running}"
 
 
@@ -907,7 +913,7 @@ def llms_txt(request: Request):
         "",
         f"- [MCP Server]({base}/api/mcp): Streamable HTTP（JSON 响应，无状态），工具 search_library、get_article、"
         "list_companies、get_company、get_company_views、list_authors、get_day、ask_library、get_answer。"
-        "ask_library 立刻返回回答 id，整合在后台跑，用 get_answer 取结果",
+        "ask_library 立刻返回 id，模型在后台读，用 get_answer 取结果",
         f"- [检索文章]({base}/api/v1/search?q=腾讯): JSON。q 可以是关键词也可以是一句话，全部词都命中的排前面；"
         "or 表示任一、-词 排除、引号里的必须原样出现。"
         "范围参数 author、source、company（公司 id）、from、to（YYYY-MM-DD，上海日历）；limit≤50、offset 翻页",
@@ -922,17 +928,18 @@ def llms_txt(request: Request):
         "model 是 grok 或 deepseek，effort 是那一家的思考档"
         "（grok：low、medium、high、xhigh；deepseek：low、high、max），"
         "不传按全站那一家的最高档，填错回 400；返回和 /api/v1/answers/{id} 里的 llm 写着这次用的哪家、哪一档。"
-        "depth 是读多少资料：不传是 full（最多 240 段，分批读完再写），"
+        "depth 是读多少资料：不传是 full（最多 240 段，分批读完再挑），"
         "fast 只读最相关的约 40 段、一次读完，快得多、覆盖面窄一些。"
+        "读完交回来的 answer 是 Markdown：开头两三句是模型写的回答，下面几组引用框里的都是挑出来的原文，一字没改，"
+        "后面写着谁、哪天、哪一篇；stats.arranged 是同样的内容排成 JSON。"
         f"{ask_quotes.MARKS}"
-        "默认 wait=false：立刻返回 id 与召回段落，后台整合（全库的问题一般要 7 到 14 分钟），"
+        "默认 wait=false：立刻返回 id 与召回段落，模型在后台读（全库的问题一般要五六分钟），"
         "客户端隔半分钟左右轮询 /api/v1/answers/{id}，直到 status 不是 running；"
-        f"wait=true 最多等 {WAIT_SECONDS} 秒，写完了带 answer / citations / checks 返回，"
-        "没写完返回 status=running 和 id，照样接着轮询。"
-        "checks 标出数字、引号、作者、日期和所引段落对不上的句子。"
-        "阅读页侧栏使用同一流程；默认整个资料库，选择只问这篇时传 article。"
-        "每轮独立提问，不接受多轮上文。旧 chat=true 请求须刷新入口，不会静默改变检索范围。",
-        "- 问答有几种现成的问法，各有自己的找法和结构。把整句写进 question，"
+        f"wait=true 最多等 {WAIT_SECONDS} 秒，读完了带 answer / citations / checks 返回，"
+        "没读完返回 status=running 和 id，照样接着轮询。"
+        "checks 标出数字、引号、作者、日期和所引段落对不上的句子，只有以前写成文章的回答和文章页上的短答才有。"
+        "默认整个资料库，只问一篇时传 article。每次独立提问，不接受多轮上文。",
+        "- 问答有几种现成的问法，各有自己的找法和排法。把整句写进 question，"
         '或者不给 question、给 form 和 slots，比如 {"form": "explain", "slots": {"company": "腾讯"}}：',
         *(f"  - {ask_forms.sentence(name)}。form 是 {name}，slots 要填 {_slots(name)}" for name in ask_forms.SPOKEN),
         "",

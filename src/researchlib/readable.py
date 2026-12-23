@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from researchlib.ask_quotes import sentences, squash
+from researchlib.filings import PAGE_ROW, Row, name_above, row
 from researchlib.output_safety import redact_subscription_links
 from researchlib.present_text import polish_display_text, rejoin_chunk_lines
 
@@ -26,12 +27,15 @@ KEY = 60
 KEY_LEAST = 8
 # 英文按字母数，同样的意思大约是中文的两倍半长。
 LATIN = 2.5
+# 这么长的一行，在同一段里又一字不差地出现，算写了两遍。
+REPEATED = 20
 
 # 软连字符、零宽空格：有的公众号正文里每隔几个字夹一个，页面上看不见，却让字对不上、行断不开。
 _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
 # 没下下来的外链图在正文里留的那一行，搜索页本来就不放图，不占地方。
 _NO_IMAGE = re.compile(r"\s*\*?\[外部图片已省略\]\*?\s*")
-_ENGLISH_END = re.compile(r"[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
+# 人名中间的缩写（Brian T. Olsavsky）不算一句的结尾。
+_ENGLISH_END = re.compile(r"(?<!\b[A-Z])[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _STRONG = re.compile(r"[；;]")
 _WEAK = re.compile(r"[，,：:]")
@@ -40,6 +44,7 @@ _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
     r"(?:所以|因此|因而|于是|但是?|可是|然而|而且?|不过|并且|同时|然后|其中|另外|再|反而|否则|这|那|它|他|她|其|该|前者|后者)"
+    r"|(?:This|That|These|Those|It|Its|They|Their|He|She|But|So|However|Therefore|Thus)\b"
 )
 _ENDS = "。！？!?…”’」』）)》】"
 _LEFTOVER = " \t，,；;：:。、！？!?”’」』）)》】"
@@ -69,11 +74,16 @@ class Unit:
 
 @dataclass(frozen=True)
 class Shown:
-    """排好的一段。lines 一行一段，每段切成几截 (文字, 样子)：样子是空的照常显示，"key" 画线，"rest" 先收着。"""
+    """排好的一段。lines 一行一段，每段切成几截 (文字, 样子)：样子是空的照常显示，"key" 画线，"rest" 先收着，
+    "name" 是下面几行表格的表名。"""
 
     lines: tuple[tuple[tuple[str, str], ...], ...]
     chars: int
     hidden: int
+    # 先摆的这几句把搜的词写全了几成、讲没讲道理，0 到 1。搜索页同一页里按它再排一遍先后。
+    answers: float = 0.0
+    # 公司财报的（filed）：几行表格在网页上排成一张表。
+    filing: bool = False
 
     @property
     def text(self) -> str:
@@ -87,9 +97,22 @@ class Shown:
 
 
 def tidy(text: str) -> list[str]:
-    """库里的一段正文排成页面上的几行，和阅读页同一套规则：被排版切开的句子接回去，订阅地址遮掉。"""
+    """库里的一段正文排成页面上的几行，和阅读页同一套规则：被排版切开的句子接回去，订阅地址遮掉。
+
+    2016 年前后的 Stratechery，引文在正文里连着写两遍；一字不差的长行只留第一次。公司财报的不去重：两张表里
+    有一样的行；写着第几页的那一行不摆，点标题就到那一页。
+    """
     clean = polish_display_text(redact_subscription_links(text or "")).translate(_INVISIBLE)
-    return [line for line in rejoin_chunk_lines(clean) if not _NO_IMAGE.fullmatch(line)]
+    filing = PAGE_ROW.search(clean) is not None
+    seen: set[str] = set()
+    out = []
+    for line in rejoin_chunk_lines(clean):
+        if _NO_IMAGE.fullmatch(line) or PAGE_ROW.fullmatch(line) or line in seen:
+            continue
+        if len(line) >= REPEATED and not filing:
+            seen.add(line)
+        out.append(line)
+    return out
 
 
 def units(lines: Sequence[str]) -> list[Unit]:
@@ -97,6 +120,10 @@ def units(lines: Sequence[str]) -> list[Unit]:
     for number, line in enumerate(lines):
         long = int(LONG * LATIN) if _latin(line) else LONG
         for start, end in sentences(line):
+            if out and out[-1].line == number and not squash(line[start:end]):
+                # 「（先从利润开始吧！）。」后面单剩一个句号，算前一句的。
+                out[-1] = Unit(number, out[-1].start, end)
+                continue
             out += [Unit(number, a, b) for a, b in _split(line, start, end, long)]
     return out
 
@@ -158,6 +185,7 @@ def excerpt(lines: Sequence[str], groups: Groups = (), *, near: str = "", size: 
     if _latin("".join(lines)):
         size = int(size * LATIN)
     inside = _inside(lines, every, near)
+    opens = {index for index, unit in enumerate(every) if _is_heading(unit.of(lines))}
     found = [_hits(unit.of(lines), groups) for unit in every]
     why = [_reasons(unit.of(lines), groups) for unit in every]
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
@@ -173,7 +201,7 @@ def excerpt(lines: Sequence[str], groups: Groups = (), *, near: str = "", size: 
         used = 0
         for last in range(first, len(every)):
             used += every[last].end - every[last].start
-            if used > size and last > first:
+            if last > first and (used > size or last in opens):
                 break
             covered |= found[last]
             reasons |= why[last]
@@ -182,8 +210,11 @@ def excerpt(lines: Sequence[str], groups: Groups = (), *, near: str = "", size: 
             rank = (round(score, 3), min(len(reasons), _ENOUGH), first - last, -first)
             if best is None or rank > best:
                 best, core = rank, (first, last)
-    first, last = _grow(lines, every, core, size)
-    return show(lines, every[first], every[last], _key(lines, every[core[0] : core[1] + 1], groups, worth))
+    first, last = _grow(lines, every, core, size, opens)
+    key = _key(lines, every[core[0] : core[1] + 1], groups, worth)
+    most = _weigh(range(len(groups)), groups) + worth
+    answers = min(best[0] / most, 1.0) if best and most else 0.0
+    return replace(show(lines, every[first], every[last], key), answers=answers)
 
 
 def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
@@ -205,7 +236,10 @@ def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
     return kept or whole
 
 
-def _grow(lines: Sequence[str], every: list[Unit], core: tuple[int, int], size: int) -> tuple[int, int]:
+def _grow(
+    lines: Sequence[str], every: list[Unit], core: tuple[int, int], size: int, opens: set[int],
+) -> tuple[int, int]:
+    """往两头带，凑满 size 个字。opens 是小标题：往前最多带到它，往后碰到它就停。"""
     first, last = core
     used = sum(unit.end - unit.start for unit in every[first : last + 1])
 
@@ -213,16 +247,17 @@ def _grow(lines: Sequence[str], every: list[Unit], core: tuple[int, int], size: 
         return 0 <= index < len(every) and used + every[index].end - every[index].start <= room
 
     # 一段话从头开始最好读；接着上一句说的，多超一点也把上一句带上。
-    while first and (_LEANS.match(every[first].of(lines).lstrip(_EDGE)) or every[first].line == every[first - 1].line):
-        leans = _LEANS.match(every[first].of(lines).lstrip(_EDGE)) is not None
-        if not fits(first - 1, size * (1.3 if leans else 1)):
+    while first and first not in opens and (
+        leans(every[first].of(lines)) or every[first].line == every[first - 1].line
+    ):
+        if not fits(first - 1, size * (1.3 if leans(every[first].of(lines)) else 1)):
             break
         first -= 1
         used += every[first].end - every[first].start
-    while fits(last + 1, size):
+    while fits(last + 1, size) and last + 1 not in opens:
         last += 1
         used += every[last].end - every[last].start
-    while fits(first - 1, size) and used < size * 0.6:
+    while first not in opens and fits(first - 1, size) and used < size * 0.6:
         first -= 1
         used += every[first].end - every[first].start
     return first, last
@@ -310,6 +345,53 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
     return Shown(tuple(out), chars, chars - shown)
 
 
+def filed(shown: Shown, *, rows: int = 0) -> Shown:
+    """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
+    不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。"""
+    lines = ["".join(text for text, _look in line) for line in shown.lines]
+    cells = [row(line) for line in lines]
+    open_ = {at for at, line in enumerate(shown.lines) if any(look != "rest" for _text, look in line)}
+    more = _beside(cells, open_, rows)
+    laid = [
+        tuple((text, "" if look == "rest" else look) for text, look in line)
+        if at in more or at in open_ and cells[at] else line
+        for at, line in enumerate(shown.lines)
+    ]
+    if open_ and (at := name_above(lines, min(open_ | more))) is not None:
+        laid[at] = ((lines[at], "name"),)
+    hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
+    return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
+
+
+def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]:
+    """表格摆出来的不到 rows 行，再摆同一张表里的哪几行：先往下，不够再往上。小标题后面没有数的不带。"""
+    seen = [at for at in sorted(open_) if cells[at] and cells[at].values]
+    more: set[int] = set()
+    count = len(seen)
+    for at, step in ((seen[-1], 1), (seen[0], -1)) if seen else ():
+        passed: list[int] = []
+        while count < rows and 0 <= (at := at + step) < len(cells) and cells[at]:
+            passed.append(at)
+            if cells[at].values:
+                if cells[at].names != cells[seen[0]].names:
+                    break
+                more.update(passed)
+                passed = []
+                count += 1
+    return more
+
+
+def leans(text: str) -> bool:
+    """开头是「所以」「它」「这」的一句，接着上一句说，单独摆出来看不懂在说谁。"""
+    return _LEANS.match(text.lstrip(_EDGE)) is not None
+
+
+def measure(text: str) -> int:
+    """读起来有多长，按汉字算。英文按字母数，折成中文的长度。"""
+    return int(len(text) / LATIN) if _latin(text) else len(text)
+
+
 def finished(text: str) -> bool:
     """这几句是在整句处收的尾。不是的（太长的一句在逗号处分开的），页面上后面补省略号。"""
-    return text.rstrip()[-1:] in _ENDS
+    kept = text.rstrip()
+    return kept[-1:] in _ENDS or kept.rstrip("\"'").endswith(".")

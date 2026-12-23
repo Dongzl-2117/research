@@ -9,6 +9,7 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
+import arranging
 from researchlib import ask as ask_module
 from researchlib import embeddings
 from researchlib.ingest.model import ParsedDoc
@@ -97,29 +98,17 @@ def test_long_article_is_fully_indexed_and_ask_finds_the_late_section(conn, sett
     # 以前每篇最多切 400 块，后面的内容进不了检索。
     assert chunks["n"] > 400
 
-    seen = {}
-
-    def fake_chat(_settings, messages, **_kwargs):
-        if "检索词扩成" in messages[0]["content"]:
-            return "{}", "grok-test"
-        if "该读的" in messages[0]["content"]:
-            seen.setdefault("read", []).append(messages[1]["content"])
-            return f"该读的\n[{re.search(r'^\[(\d+)\] 《', messages[1]['content'], re.M)[1]}] 怎么调度", "grok-test"
-        if messages[1]["content"].startswith("题目："):
-            seen["written"] = messages[1]["content"]
-        return "地球仪式的供应链调度 [1]。", "grok-test"
-
-    monkeypatch.setattr(ask_module, "chat", fake_chat)
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    model = arranging.use(monkeypatch)
     sources = _sources(settings)
     scope = Scope(source_ids=[s.id for s in sources], article_id=article_id)
     result = ask_module.ask(conn, settings, "地球仪供应链调度", scope, sources)
     assert result["status"] == "done"
-    outline, material = seen["written"].split("\n\n资料：\n", 1)
+    outline, material = model.text("arrange").split("\n\n资料：\n", 1)
     # 按问题定位到第 250 节，不是从开头截 6 万字。
     assert target in material and "第 0 节" not in material
-    # 命中段带着前后文，前面附上全文的章节目录，隔着取。
-    assert "（上文）" in material and "（下文）" in material
+    # 命中的那一条带着前后文，按句编了号；前面附上全文的章节目录，隔着取。
+    _number, said = arranging.block(material, "第 250 节")
+    assert target in said and said.index(target) > 0
     listed = re.findall(r"^- 第 (\d+) 节 讨论零售", outline.split("这篇的章节如下：\n", 1)[1], re.M)
     assert 40 < len(listed) <= 60 and int(listed[0]) < 10 and int(listed[-1]) > 240
 
@@ -378,26 +367,16 @@ def test_medium_article_reaches_the_model_whole(conn, settings, monkeypatch):
     chunks = conn.execute("SELECT count(*) AS n FROM article_chunks WHERE article_id = %s", (article_id,)).fetchone()
     assert chunks["n"] > DISPLAY_ARTICLE_CHUNKS
 
-    seen = {}
-
-    def fake_chat(_settings, messages, **_kwargs):
-        if "检索词扩成" in messages[0]["content"]:
-            return "{}", "grok-test"
-        if messages[1]["content"].startswith("题目："):
-            seen["written"] = messages[1]["content"]
-        return "供应链调度 [1]。", "grok-test"
-
-    monkeypatch.setattr(ask_module, "chat", fake_chat)
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    model = arranging.use(monkeypatch)
     sources = _sources(settings)
     scope = Scope(source_ids=[s.id for s in sources], article_id=article_id)
     result = ask_module.ask(conn, settings, "护城河是什么", scope, sources)
     assert result["status"] == "done"
-    material = seen["written"].split("\n\n资料：\n", 1)[1]
+    material = model.text("arrange").split("\n\n资料：\n", 1)[1]
     # 以前交给模型的也截在 40 块（两万字出头），后半篇读不到，又被当成全文、不附目录，模型只能答「没有」。
     assert target in material
     assert "第 0 节" in material and f"第 {sections - 1} 节" in material
-    assert "这篇的章节如下" not in seen["written"]
+    assert "这篇的章节如下" not in model.text("arrange")
     # 页面上的「相关原文」照旧只列前面这些块。
     shown = retrieve(conn, "护城河是什么", scope, sources, purpose="display")
     assert len(shown.passages) == DISPLAY_ARTICLE_CHUNKS

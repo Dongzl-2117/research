@@ -4,7 +4,7 @@
 
 - explain、critique：按固定的（或模型补的）几个方面各找一遍，一篇里多取几段。explain 另外单找一遍新近的。
 - compare：两家各找一遍，再找同时谈到两家的，三份合起来，谁也不会把对方挤掉。
-- explain、compare、critique：收了财报的公司，把它自己的利润表一定带上（ask_books）。按相关度找，财报里排在前面的是
+- explain、compare、critique：收了财报的公司，把它自己的利润表带上（ask_books）。按相关度找，财报里排在前面的是
   各地区收入、成本明细这类段落，利润表本身进不来，一笔账只好从作者文章里的约数凑。
 - change：先列出这位作者写过这家公司的全部文章，再保证每篇至少有一段。只按相关度取，前几十名会漏掉转折和
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
@@ -23,12 +23,14 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from researchlib import ask_books, ask_forms
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.mentions import iter_alias_specs, load_company_rows
+from researchlib.own_words import own_words
 from researchlib.retrieval import (
     _SELECT_COLUMNS,
     ASPECTS_KEY,
@@ -85,9 +87,12 @@ def check(form: dict, scope: Scope, sources) -> None:
             raise ValueError(f"库里没有{form['slots']['author']}的文章。有这几位：{'、'.join(names)}")
 
 
-def recognise(question: str, scope: Scope, sources) -> dict:
-    """自己打的（或者接口交来的）一句话按哪种问法写：正好是搜索页上某一句现成的问法，按那一种；别的都是 free。"""
+def recognise(conn, question: str, scope: Scope, sources) -> dict:
+    """自己打的（或者接口交来的）一句话按哪种问法写：正好是搜索页上某一句现成的问法，按那一种；只写了一家公司的名字，
+    是要讲懂它（explain）；别的都是 free。"""
     form = ask_forms.match(question)
+    if form is None and _is_company(conn, question):
+        form = ask_forms.clean("explain", {"company": question})
     if form is not None:
         try:
             check(form, scope, sources)
@@ -95,6 +100,16 @@ def recognise(question: str, scope: Scope, sources) -> dict:
         except ValueError:
             pass  # 只是写得像，范围或作者对不上：照普通问题答。
     return ask_forms.clean("free", {"question": question})
+
+
+def _is_company(conn, text: str) -> bool:
+    """这几个字正好是公司表里一家的名字（「开市客」「Costco」）。"""
+    text = text.strip()
+    if not 2 <= len(text) <= ask_forms.NAME_CHARS:
+        return False
+    rows = load_company_rows(conn)
+    spans = cached_matcher("aho", rows).spans(text) if rows else []
+    return any(span[0] == 0 and span[1] == len(text) for span in spans)
 
 
 # 公司名后面跟着找的几个词。
@@ -123,9 +138,22 @@ def gather(conn, form: dict, scope: Scope, sources, *, purpose: str, expansions:
     }[form["id"]]
     found = find(conn, form, scope, sources, purpose, expansions or {})
     found.passages = in_chinese(conn, found.passages)
+    if find is not _line:
+        # 读者停在一篇文章里问的，截图里别人说的话也可能正是问的那句，照原样。
+        found.passages = _by_authors(conn, sources, found.passages)
     if purpose == "fast":
         found.passages = _fit(found.passages, FAST_CHARS)
     return found
+
+
+def _by_authors(conn, sources, passages: list[Passage]) -> list[Passage]:
+    """去掉别人在评论区、聊天截图里说的（own_words），一句都不剩的不要。"""
+    keep = own_words(conn, sources, passages)
+    for passage in passages:
+        passage.body, passage.before, passage.after = (
+            keep(passage, text) for text in (passage.body, passage.before, passage.after)
+        )
+    return [passage for passage in passages if passage.body.strip()]
 
 
 def _budget(purpose: str, share: float = 1.0) -> Budget:
@@ -175,13 +203,15 @@ def _recent_too(search: Callable[[Scope], Retrieval], scope: Scope, purpose: str
 
 
 def _with_books(
-    conn, passages: list[Passage], companies: Iterable[dict], scope: Scope, sources, purpose: str, *, years: int,
+    conn, passages: list[Passage], companies: Iterable[dict], scope: Scope, sources, purpose: str,
 ) -> list[Passage]:
-    """这几家公司自己的利润表（ask_books）排在最前面，一定带上。登记时先列的不多找这一遍；一次要读完的只取最近一年。"""
+    """这几家公司自己的利润表（ask_books）排在最前面，一定带上：最近一份全年的，比它新的季报、中报也带。
+
+    登记时先列的不多找这一遍。
+    """
     if purpose == "display":
         return passages
-    ids = [int(company["id"]) for company in companies]
-    books = ask_books.find(conn, ids, scope, sources, years=1 if purpose == "fast" else years)
+    books = ask_books.find(conn, [int(company["id"]) for company in companies], scope, sources, years=1)
     return _merge([[*books, *passages]], purpose) if books else passages
 
 
@@ -193,8 +223,7 @@ def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
         ),
         scope, purpose, every=3,
     )
-    asked = found.companies[:1]
-    found.passages = _with_books(conn, found.passages, asked, scope, sources, purpose, years=ask_books.YEARS)
+    found.passages = _with_books(conn, found.passages, found.companies[:1], scope, sources, purpose)
     return found
 
 
@@ -211,7 +240,7 @@ def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
         ))
     passages = _merge([item.passages for item in found], purpose)
     both = [company for item in found[1:] for company in item.companies[:1]]
-    merged = replace(found[0], passages=_with_books(conn, passages, both, scope, sources, purpose, years=1))
+    merged = replace(found[0], passages=_with_books(conn, passages, both, scope, sources, purpose))
     merged.companies = list({company["id"]: company for item in found for company in item.companies}.values())
     merged.terms = list(dict.fromkeys(term for item in found for term in item.terms))
     return merged
@@ -231,8 +260,7 @@ def _debate(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     found = _search(conn, search_text(form), scope, sources, purpose, expansions, _budget(purpose))
-    asked = found.companies[:2]
-    found.passages = _with_books(conn, found.passages, asked, scope, sources, purpose, years=1)
+    found.passages = _with_books(conn, found.passages, found.companies[:2], scope, sources, purpose)
     return found
 
 
@@ -491,10 +519,11 @@ def _fit(passages: list[Passage], limit: int) -> list[Passage]:
     return kept
 
 
-def widen(conn, items: list[dict], extra_chars: int, *, span: int = 2) -> None:
+def widen(conn, sources, items: list[dict], extra_chars: int, *, span: int = 2) -> None:
     """整段读的几条（ask._passage_dict），前后文换成更长的：先给每条紧挨着的各一块，还有地方再各往外一块。
 
     items 按要紧的先后排，一共补不超过 extra_chars 个字。原来的前后文先去掉；中间隔着一块没放进去的，更远的也不放。
+    紧挨着的那块是别人在评论区、截图里说的（own_words），也到此为止。
     """
     chosen = {(item["article_id"], item["ord"]) for item in items}
     wanted: list[tuple[int, str, tuple[int, int]]] = []
@@ -507,7 +536,7 @@ def widen(conn, items: list[dict], extra_chars: int, *, span: int = 2) -> None:
     keys = list(dict.fromkeys(key for _index, _side, key in wanted if key not in chosen))
     rows = conn.execute(
         f"""
-        SELECT c.article_id, c.ord, c.body
+        SELECT c.article_id, a.source_id, c.ord, c.lang, c.heading, c.body
         FROM unnest(%s::bigint[], %s::int[]) AS k(article_id, ord)
         JOIN article_chunks c ON c.article_id = k.article_id AND c.ord = k.ord
         JOIN articles a ON a.id = c.article_id
@@ -515,7 +544,9 @@ def widen(conn, items: list[dict], extra_chars: int, *, span: int = 2) -> None:
         """,
         ([key[0] for key in keys], [key[1] for key in keys]),
     ).fetchall() if keys else []
-    bodies = {(row["article_id"], row["ord"]): row["body"] for row in rows}
+    blocks = [SimpleNamespace(**row) for row in rows]
+    keep = own_words(conn, sources, blocks)
+    bodies = {(block.article_id, block.ord): keep(block, block.body) for block in blocks}
     for item in items:
         item["before"] = item["after"] = ""
     closed: set[tuple[int, str]] = set()
