@@ -1373,7 +1373,7 @@ def _filings_ahead(
         return [], False
     wanted = articles if found is None or found.every else found.reading(articles, FILINGS_FIRST)
     # 问里面哪一块的，最近那一份没好好讲，再往前找。说了哪一期的只看那一期的另一份：美国、香港都上市的，全年业绩发两份，
-    # 理想汽车先发的那一份没写派不派息。
+    # 理想汽车后发的那一份没写经营现金流。
     periods = {title_parts(article["title"]) for article in wanted}
     earlier = [article for article in articles if article not in wanted
                and (not found.dated or title_parts(article["title"]) in periods)] if groups else []
