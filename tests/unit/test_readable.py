@@ -222,6 +222,19 @@ def test_what_is_shown_does_not_stop_before_the_point():
     assert readable.excerpt([line], groups).key == "虽然苹果的手机不靠低价赚钱，它的服务却能一年一年收下去"
 
 
+def test_an_excerpt_long_enough_stops_where_the_paragraph_ends():
+    told = (
+        "开市客卖货几乎不加价，商品上赚的钱只够付房租和工资，利润主要靠会员费。价格比旁边低两成，会员才愿意每年续费，"
+        "续费的人多了，它又能向厂家压更低的价。品种只有别家的零头，一样东西卖得多，仓库搬一次货就够，雇的人也少。"
+    )
+    turn = "再来看它今年怎么推加油站，看下图。"
+    assert 0.6 * readable.SHOWN <= len(told) < readable.SHOWN - len(turn)
+    assert readable.excerpt([told, turn], SHOP).text == told
+    # 同一段里还有话就接着带；这一段太短，下一段照带。
+    assert readable.excerpt([told + turn], SHOP).text == told + turn
+    assert readable.excerpt([WHY, REST], SHOP).text.replace("\n", "") == WHY + REST
+
+
 def test_what_was_told_before_is_not_told_again():
     groups = [(1.0, ["回购"]), (1.0, ["现金"])]
     quoted = "这家公司账上躺着三百亿现金，宁可放着，等便宜的时候才回购，因为买贵了是替走掉的股东抬价。"
