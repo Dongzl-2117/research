@@ -910,6 +910,35 @@ def test_a_word_cut_one_character_short_is_put_back_together(conn, settings):
         assert {item["title"].split()[0] for item in items} == {"为什么少拿一点"}
 
 
+def test_a_person_is_found_under_every_name_the_library_uses(conn, settings):
+    """方伟写段永平多半写「阿段」，贝佐斯也有人译成贝索斯：以前只按读者打的那几个字找，剩下的都找不到。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(conn, settings, [
+        ("nick", "看懂了才下手", 1, "阿段说买公司先看能不能看懂，看不懂的再便宜他也不买，宁可拿着现金等。"),
+        ("full", "十年以后", 2, "段永平讲过，买一家公司之前先想十年以后它还在不在，想不清楚就放过它。"),
+        ("asked", "网友问的", 3, "有人留言说：段总您好。回答是先看生意好不好，再看价钱合不合适。"),
+        ("other", "开会不用幻灯片", 4, "贝索斯开会不用幻灯片，写六页纸，大家先安静读完再开口讨论。"),
+        ("none", "渠道笔记", 5, "渠道的库存压了三个月，经销商不愿意再打款，厂里只好先停一条线。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    query = analyze(conn, "段永平为什么不买看不懂的公司", sources)
+    assert query.terms[0].forms[:2] == ["段永平", "阿段"] and not query.overview
+    # 读者写的那种在最前；同一个人写两遍只算一个词。
+    assert [term.text for term in analyze(conn, "阿段和段永平", sources).terms] == ["阿段"]
+    # 引号里的照字面找。
+    assert [term.forms for term in analyze(conn, "“段永平”", sources).terms] == [["段永平"]]
+    with TestClient(create_app(settings)) as client:
+        def found(text):
+            items = client.get("/api/v1/search", params={"q": text, "level": "article"}).json()["items"]
+            return {item["title"] for item in items}
+
+        assert found("段永平") == found("阿段") == {"看懂了才下手", "十年以后", "网友问的"}
+        assert found("贝佐斯") == {"开会不用幻灯片"} and found("“段永平”") == {"十年以后"}
+
+
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
     from researchlib.retrieval import retrieve
     from researchlib.sources import enabled_sources, load_sources

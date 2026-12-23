@@ -407,6 +407,19 @@ def test_an_answer_brings_the_question_it_answers():
     assert asked + answer in shown.text
 
 
+def test_a_headline_cut_off_by_the_app_gives_way_to_the_whole_sentence():
+    """截图里的标题让 App 截断了，正文里说全了：先摆说全了的那一句。"""
+    lines = [
+        "网友「小林」：某货运公司退还不合理费用1.2亿，整体抽成费率由约11%...",
+        "三是切实降低平台抽成费率，整体由整改前约11%降至约9%，每年减轻司机负担超13亿元。",
+    ]
+    shown = readable.excerpt(lines, [(1.0, ["抽成"]), (1.2, ["合理"]), (1.0, ["平台"])])
+    seen = [text for line in shown.lines for text, kind in line if kind != "rest"]
+    assert len(seen) == 1 and "降至约9%" in seen[0]
+    # 只有截断的那一句写到，照样摆出来。
+    assert "11%" in readable.excerpt(lines[:1], [(1.0, ["抽成"])]).text and "11%" in readable.excerpt(lines[:1]).text
+
+
 def test_nothing_to_show():
     assert readable.excerpt([], SHOP).text == ""
     assert readable.tidy("") == []

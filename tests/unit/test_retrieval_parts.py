@@ -597,6 +597,64 @@ def test_title_counts_less_for_every_passage_of_a_long_compilation():
     assert found[1] > found[2] > 0
 
 
+def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him_last():
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import SPEAKING, UNANCHORED, ScoreContext, Term, score_rows
+    from researchlib.web.queries import Scope
+
+    context = ScoreContext(200, [], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    terms = [
+        Term("段永平", "word", 0, forms=["段永平", "阿段"], idf=3.0, person=True),
+        Term("定价权", "word", 1, forms=["定价权"], idf=3.0),
+    ]
+    rest = "提价以后销量没有掉，毛利率连着几年往上走，说明顾客不在乎这点差价。" * 6
+    base = dict(heading="", title="笔记", source_id="synthetic", published_at=None, lang="", ord=3)
+    bodies = {1: "段永平：定价权。" + rest, 2: "段永平和定价权。" + rest, 3: "有人聊起定价权。" + rest}
+    rows = [dict(base, article_id=article_id, body=body) for article_id, body in bodies.items()]
+    rows.append(dict(base, article_id=4, title="段永平的访谈", body=bodies[3]))
+    near = {(article_id, 3): 0.5 for article_id in (1, 2, 3, 4)}
+    found = {
+        p.article_id: p for p in score_rows(
+            None, _query(terms=terms), rows, scope=Scope(source_ids=["synthetic"]), context=context, semantic=near,
+        )
+    }
+    assert sorted(found, key=lambda key: -found[key].score) == [1, 2, 4, 3]
+    assert found[1].score == pytest.approx(found[2].score * SPEAKING, rel=0.01)
+    # 没点名的段落按意思再像，也只算一半；标题写着他的不打这个折。
+    alone = score_rows(
+        None, _query(terms=terms[1:]), rows[2:3], scope=Scope(source_ids=["synthetic"]), context=context,
+        semantic=near,
+    )[0]
+    assert found[3].score < alone.score * UNANCHORED
+
+
+def test_a_title_listing_several_companies_says_nothing_about_a_passage_on_another_of_them():
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import UNANCHORED, ScoreContext, Term, score_rows
+    from researchlib.web.queries import Scope
+
+    depths = [{"article_id": n, "company_id": cid, "depth": "title"} for n in (1, 2) for cid in (1, 2, 3)]
+    context = ScoreContext(200, [TENCENT, APPLE, META], depths, {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    terms = [Term("苹果", "company", 0, forms=["苹果"], weight=1.5, company_id=2, idf=3.0)]
+    rest = "提价以后销量没有掉，毛利率连着几年往上走，说明顾客不在乎这点差价。" * 6
+    base = dict(heading="", source_id="synthetic", published_at=None, lang="", ord=3)
+    rows = [
+        dict(base, article_id=1, title="访谈：聊腾讯、苹果、Meta", body="腾讯做社交。" + rest),
+        dict(base, article_id=2, title="访谈：聊腾讯、苹果、Meta", body="手机这门生意。" + rest),
+    ]
+    near = {(1, 3): 0.5, (2, 3): 0.5}
+    found = {
+        p.article_id: p.score for p in score_rows(
+            None, _query(terms=terms, companies=[APPLE]), rows, scope=Scope(source_ids=["synthetic"]),
+            company_rows=[TENCENT, APPLE, META], context=context, semantic=near,
+        )
+    }
+    # 讲的是标题里的另一家：按「没谈到它」算。谁都没点名的那段，标题还算数。
+    assert found[1] < found[2] * UNANCHORED
+
+
 def test_ask_and_search_fragments_keep_opposite_financial_facts():
     from researchlib.retrieval import _distinct_fragments, build_fragments
 

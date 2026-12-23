@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from researchlib import embeddings, query_words
+from researchlib import embeddings, people, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
@@ -152,6 +152,7 @@ class Term:
     idf: float = 0.0
     # 够少见，才拿来召回。很常见的词只参与打分。
     selective: bool = True
+    person: bool = False  # 人名（people），forms 是这个人的几种叫法
 
 
 @dataclass
@@ -720,6 +721,7 @@ def analyze(
         match.span() for name in author_names if " " in name
         for match in re.finditer(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text)
     ]
+    name_spans.extend((start, end) for start, end, _ in people.named(text) if " " in text[start:end])
     if matcher and " " in text:
         name_spans.extend((start, end) for start, end, _ in matcher.spans(text) if " " in text[start:end])
     for piece, joined in _whitespace_pieces(text, name_spans):
@@ -748,6 +750,14 @@ def analyze(
                 if name not in authors:
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
+        # 人名按这个人的几种叫法找：搜「段永平」，写「阿段」的也要（people）。
+        persons = people.named(masked)
+        for _start, _end, names in persons:
+            bare, told = False, True
+            if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
+                found.append((names[0], "person", names, None))
+        for start, end, _names in reversed(persons):
+            masked = masked[:start] + _SPLITTER + masked[end:]
         whole = masked == piece
         masked = apart(query_words.asked(masked))
         rest = _pieces(conn, masked)
@@ -771,7 +781,9 @@ def analyze(
                 group = next_group
                 next_group += 1
             weight = 1.5 if kind == "company" else 1.0
-            terms.append(Term(text_, kind, group, forms=forms, weight=weight, company_id=company_id))
+            person = kind == "person"
+            terms.append(Term(text_, "word" if person else kind, group, forms=forms, weight=weight,
+                              company_id=company_id, person=person))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
     recent = any(word in raw for word in RECENT_WORDS)
@@ -2051,6 +2063,7 @@ def score_rows(
         if focus_ids and not query.overview and FOCUS_SHARE_FLOOR < 1 else None
     )
     titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
+    persons = [(id(t), people.speaking(t.forms)) for t in query.terms if t.person]
     deep_names = context.deep_names
     counters = {
         id(term): [(form, _form_counter(form)) for form in term.forms if form]
@@ -2095,10 +2108,22 @@ def score_rows(
                 company_hits.pop(company_id, None)
                 title_companies.pop(company_id, None)
         filed = title_parts(title) if row["source_id"] in official else None
+        if others_matcher is not None and row["article_id"] not in titled:
+            titled[row["article_id"]] = set(others_matcher.count(subject)) | {
+                cid for cid in focus_ids if depths.get((row["article_id"], cid)) == "title" and not compared
+            }
+        # 标题列了好几家（「聊茅台、拼多多、苹果」），这一段写的是其中别的一家：标题里那个名字说的不是这一段。
+        elsewhere = bool(
+            title_companies and not any(company_hits.values()) and len(titled.get(row["article_id"], ())) > 1
+            and titled[row["article_id"]].difference(focus_ids).intersection(others_matcher.count(text))
+        )
+        if elsewhere:
+            title_companies = {}
         if filed is not None:
             # 财报段段讲的都是发它的那家，正文只写「本集团」「我们」：当作写到了一次。
             company_hits = {**dict.fromkeys(title_companies, 1), **company_hits}
         score = 0.0
+        met: set[int] = set()  # 问到的人里，这段或者标题写到了的
         matched_groups: set[int] = set()
         title_groups: set[int] = set()  # 只在标题里出现、这段正文没写的词组，覆盖率只算一半
         matched: list[str] = []
@@ -2121,6 +2146,8 @@ def score_rows(
             effective_tf = tf + reach * params.title_tf * min(title_tf, 2)
             if effective_tf <= 0:
                 continue
+            if term.person:
+                met.add(id(term))
             score += term.weight * term.idf * effective_tf * (params.k1 + 1) / (effective_tf + norm)
             if title_tf:
                 score += reach * params.title_bonus * term.idf * term.weight
@@ -2158,9 +2185,9 @@ def score_rows(
             hits = sum(per_company.values())
             # 问题点了公司，这段没写到它、所在文章也不是专门谈它的（标题或全文深入）：按意思再像，
             # 谈的多半是别家的同类事，排在谈这家公司的段落后面。整篇谈它的文章里没再点名的段落不算。
-            if hits == 0 and scope.company_id is None and not any(
+            if hits == 0 and scope.company_id is None and (elsewhere or not any(
                 depths.get((row["article_id"], cid)) in ("title", "whole") for cid in focus_ids
-            ):
+            )):
                 anchor = UNANCHORED
             if query.overview:
                 if hits == 0:
@@ -2183,10 +2210,6 @@ def score_rows(
                 )
                 score *= (1.15, 1.1, 1.05, 0.7)[best]
                 if others_matcher is not None:
-                    if row["article_id"] not in titled:
-                        titled[row["article_id"]] = set(others_matcher.count(subject)) | {
-                            cid for cid in focus_ids if depths.get((row["article_id"], cid)) == "title" and not compared
-                        }
                     anchor *= focus_share_factor(
                         hits, others_matcher.count(text), focus_ids,
                         titled=titled[row["article_id"]], compared=compared,
@@ -2197,6 +2220,11 @@ def score_rows(
             if any(name in text for name in deep_names.get(row["article_id"], ())):
                 score *= 1.8
             coverage = 1.0
+        # 问题点了人也一样：这段和标题都没写到他的往后排，他本人在说的往前。
+        if persons and not met:
+            anchor *= UNANCHORED
+        elif any(key in met and speaking.search(text) for key, speaking in persons):
+            anchor *= SPEAKING
         key = (row["article_id"], row["ord"])
         mechanism = context.mechanism.get(key)
         measured = bool(semantic) and not query.overview and key in semantic
@@ -2295,8 +2323,10 @@ MECHANISM_FACTOR: dict[int | None, float] = {0: 0.5, 1: 0.9, 2: 1.0, None: 0.9}
 LEXICAL_WEIGHT = 0.5
 # 语义分到这个数，就当作「把问题谈到了」，挑选时不因为没写全搜索词被筛掉。
 SEMANTIC_STRONG = 0.6
-# 问题点了公司、这段和所在文章都没谈到它时，整段的分打这个折。
+# 问题点了公司或者人、这段和所在文章都没谈到时，整段的分打这个折。
 UNANCHORED = 0.5
+# 问题点了人、这段是他本人在说时，整段的分乘这个数：搜「段永平 苹果」，他自己怎么说苹果排在别人转述的前面。
+SPEAKING = 1.2
 
 
 def fuse_semantic(
