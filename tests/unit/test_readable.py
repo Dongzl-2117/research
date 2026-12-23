@@ -480,6 +480,80 @@ def test_an_answer_brings_the_question_it_answers():
     assert asked + answer in shown.text
 
 
+def test_what_someone_answered_comes_before_what_was_asked():
+    """截图里网友问、王小明答，两句都写着要找的词：问的那句不算答案，画线画在答的那句上，两句一起摆。"""
+    lines = [
+        "2026-11-12 23:30",
+        "价值投资新手：@王小明 记得上次青石洗衣跌的时候你买了，不知道这次怎么看青石洗衣？",
+        "请教一下青石洗衣算是傻瓜也能管好的公司吗",
+        "王小明：青石洗衣这门生意需要很好的管理团队，不然三五年以后可能就没那么厉害了。",
+    ]
+    shown = readable.excerpt(lines, [(1.0, ["王小明"]), (1.0, ["青石洗衣"])])
+    assert shown.text == "\n".join(lines[1:])
+    assert shown.key and shown.key in lines[3]
+
+
+def test_an_interview_shows_the_question_with_its_answer():
+    """问和答一起摆。停在下一个问题上的：答案带得下就带上，带不下，那一句问话也不摆。"""
+    asked = "记者：去年关了一批店，你从这件事里学到了什么？"
+    told = "王小明：洗衣店赚钱靠的是省工资。店员一多，收入没有变，就从赚钱变成亏钱，所以一个都不请，机器坏了自己去修。"
+    after = "记者：隔壁请了三个店员，也开到了一百家，你怎么看？"
+    groups = [(1.0, ["洗衣店"]), (1.0, ["省工资"])]
+    short, long = "王小明：账和我们不一样。", "王小明：" + "他们的店开在商场里，客人都是来逛街的，" * 9 + "学不来。"
+    assert readable.excerpt([asked, told, after, short], groups).text == "\n".join([asked, told, after, short])
+    assert readable.excerpt([asked, told, after, long], groups).text == "\n".join([asked, told])
+
+
+def test_a_quote_is_shown_with_the_name_under_it():
+    """文章开头引一段别人的话，下面署着名。以前搜这个人，摆出来的是「——某某」和下面不相干的一段。"""
+    quote = "“洗衣店没有回头客就没有生意。客人记得住的只有一件事：上次来，机器是不是好的。”"
+    lines = [quote, "——李四", "周末青石洗衣又开了两家店，排队的人不多。", "隔壁的干洗店关门了。"]
+    shown = readable.excerpt(lines, [(1.0, ["李四"])])
+    assert shown.text == f"{quote}\n——李四" and shown.answers > 0
+    # 搜的词在引的话里，署名也带上；在下面那段里的，不把署名带过来。
+    assert readable.excerpt(lines, [(1.0, ["回头客"])]).text == f"{quote}\n——李四"
+    assert readable.excerpt(lines, [(1.0, ["青石洗衣"])]).text == "\n".join(lines[2:])
+
+
+def test_a_title_in_two_lines_is_followed_down_to_the_text():
+    """标题分成两行，或者几行话没打标点：接着往下摆到正文，不只剩一行标题。"""
+    body = "青石洗衣降价，客人就去青石；隔壁降价，青石的客人不走。因为走路两分钟就到，机器又没有坏过。"
+    lines = ["护城河高低的一个表现是", "对手降价能不能抢走你的客人", body]
+    assert readable.excerpt(lines, [(1.0, ["护城河"])]).text == "\n".join(lines)
+    # 图上一串标签、书的封面：不是一段话，只摆写到词的那一行。
+    labels = ["护城河", "品牌", "规模", "成本", "网络", "口碑", body]
+    assert readable.excerpt(labels, [(1.0, ["护城河"])]).text == "护城河"
+
+
+def test_with_no_word_to_go_by_it_starts_where_there_is_something_to_read():
+    """按意思找来的一段，一个词都没写到：开头只有「目录：」和几行标题的，从第一段话摆起。"""
+    names = ["1.回到生意的本质", "2.价值从哪里来", "3.口号怎么写"]
+    body = "洗衣店的老板都想聊价值。最近看到很多人开店只讲概念，没有一句话落在给客人省了什么上，一年以后都关了门。"
+    lines = ["文章目录：", *names, body, names[0], "先有人愿意拿钱换干净的衣服，才有洗衣店。"]
+    assert readable.excerpt(lines, [(1.0, ["不存在的词"])]).text.startswith("洗衣店的老板都想聊价值。")
+
+
+def test_notes_that_are_nobodys_words_stay_folded():
+    """识图加的「（小字，可能认错）」、文章开头的「文丨某某」：先不摆，展开了一个字不少。"""
+    lines = [
+        "文丨王小明", "编辑丨李四", "青石洗衣一家店一年收 26 万元，不请店员，所以剩得下 8 万。", "（小字，可能认错）",
+        "隔壁多雇两个人，就从赚钱变成亏钱。",
+    ]
+    for groups in ([(1.0, ["青石洗衣"]), (1.0, ["隔壁"])], [(1.0, ["不存在的词"])]):
+        shown = readable.excerpt(lines, groups)
+        assert shown.text == f"{lines[2]}\n{lines[4]}" and _joined(shown) == lines
+
+
+@pytest.mark.parametrize("text", [
+    "青石洗衣在河南省有三十个加盟商", "青石洗衣的生意做到了七个省份", "青石洗衣这个人不太靠谱", "青石洗衣靠近地铁站",
+])
+def test_a_word_inside_another_word_explains_nothing(text):
+    """「省」「靠」是讲道理的词，「河南省」「靠谱」不是。"""
+    groups = [(1.0, ["青石洗衣"])]
+    assert readable.excerpt([text + "。"], groups).answers == 0.5
+    assert readable.excerpt(["青石洗衣靠省店员的工资过日子。"], groups).answers > 0.5
+
+
 def test_a_headline_cut_off_by_the_app_gives_way_to_the_whole_sentence():
     """截图里的标题让 App 截断了，正文里说全了：先摆说全了的那一句。"""
     lines = [
