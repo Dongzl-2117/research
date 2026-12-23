@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
     # 迁移、白名单、公司种子，并给缺块的文章补切。不在启动时跑 research-digest。
     conn = prepare(app.state.settings)
     try:
-        # 上次没跑完的问库整合标成出错，回答页可以重写。
+        # 上次没跑完的问库整合标成出错，页面上可以再来一遍。
         interrupted = mark_interrupted(conn)
         if interrupted:
             logger.warning("有 %s 条问库整合因重启中断", interrupted)

@@ -256,7 +256,7 @@
 .askp .plain { min-height: 44px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink-2); font-size: 14px; }
 .askp .plain:hover { border-color: var(--accent); color: var(--accent-ink); }
 .askp .meta { margin-top: 18px; color: var(--ink-4); font-size: 13px; line-height: 1.8; }
-.askp .alert { margin-top: 22px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
+.askp .alert { overflow-wrap: anywhere; margin-top: 22px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
 .askp .retry { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
 .askp .again { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 28px; padding: 14px 18px; border-radius: 10px; background: var(--bg-sunk); color: var(--ink-3); font-size: 14.5px; }
 
@@ -299,24 +299,6 @@
 .askp .flip { display: flex; gap: 28px; margin-top: 12px; }
 .askp .history { width: 656px; max-width: 100%; }
 
-/* 等回答 */
-.askp .steps { display: grid; grid-template-columns: 1fr 2fr 1fr; margin: 52px 0 0; list-style: none; }
-.askp .steps li { position: relative; padding: 22px 28px 0 0; border-top: 3px solid var(--line-strong); }
-.askp .steps li:is(.done, .now) { border-color: var(--accent); }
-.askp .steps li.now { border-image: linear-gradient(90deg, var(--accent) var(--part, 30%), var(--line-strong) var(--part, 30%)) 1; }
-.askp .steps li::before { content: ""; position: absolute; top: -9px; left: 0; width: 15px; height: 15px; border-radius: 50%; background: var(--line-strong); box-shadow: 0 0 0 6px var(--bg); }
-.askp .steps :is(.done, .now)::before { background: var(--accent); }
-.askp .steps b { display: block; font: 700 18px/1.5 var(--font-serif); }
-.askp .steps span { display: block; margin-top: 2px; color: var(--ink-3); font-size: 14.5px; line-height: 1.7; }
-.askp .steps li.now::before { animation: ask-now 1.8s ease-in-out infinite; }
-@keyframes ask-now { 50% { box-shadow: 0 0 0 6px var(--bg), 0 0 0 11px var(--accent-soft); } }
-.askp .meanwhile { margin-top: 64px; }
-.askp .meanwhile h2 { margin: 0 0 22px; }
-.askp .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 40px; }
-.askp .three h3 { padding-top: 14px; border-top: 1px solid var(--line-strong); color: var(--ink); font: 600 14.5px/1.6 var(--font-sans); overflow-wrap: anywhere; }
-.askp .three .src { margin-top: 8px; font-size: 17px; line-height: 1.9; }
-.askp .writing { margin-top: 48px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
-
 @media (max-width: 1159px) {
   .sheet { width: 656px; }
   .sheet .ruled::before { display: none; }
@@ -345,7 +327,6 @@
   .askp .turns figcaption { display: none; }
   .home-grid { grid-template-columns: minmax(0, 1fr); }
   .askp .home .past h2 { margin-top: 52px; }
-  .askp .three { grid-template-columns: 1fr; gap: 28px; }
 }
 
 @media (max-width: 760px) {
@@ -392,12 +373,6 @@
   .askp .asks .sketch { grid-column: 1 / -1; width: 76px; height: 46px; margin-bottom: 6px; }
   .askp .asks .line, .askp .asks .line :is(input, select) { font-size: 20px; }
   .askp .asks textarea { font-size: 19px; }
-  .askp .steps { display: block; margin-top: 36px; }
-  .askp .steps li, .askp .steps li.now { padding: 0 0 22px 30px; border: 0; border-image: none; }
-  .askp .steps li::before { top: 7px; left: 0; box-shadow: none; }
-  .askp .steps li:not(:last-child)::after { content: ""; position: absolute; top: 28px; bottom: -1px; left: 6.75px; width: 1.5px; background: var(--line-strong); }
-  .askp .steps li.done::after { background: var(--accent); }
-  .askp .meanwhile { margin-top: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .askp *, .askp *::before { transition: none !important; animation: none !important; }

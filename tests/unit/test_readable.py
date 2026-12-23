@@ -2,6 +2,8 @@
 
 import time
 
+import pytest
+
 from researchlib import readable
 
 SHOP = [(1.0, ("开市客", "costco")), (0.4, ("赚钱", "赚的", "赚"))]
@@ -51,6 +53,25 @@ def test_a_heading_line_is_shown_but_never_underlined():
     assert shown.text.startswith("开市客的赚钱方式") and shown.key == ""
 
 
+def test_an_excerpt_stays_inside_its_own_heading():
+    """一段里挨着两件事：讲开市客的几句，和下一个小标题「某某也没法用奢侈品的利润率卖车」底下的，不摆在一起。"""
+    shop = ["开市客只赚会员费，商品按成本卖。", "百年零售史里总有企业能找到平衡。"]
+    car = ["跑车也没法用奢侈品的利润率卖电动车", "跑车是最赚钱的公司之一，毛利很高，定价也高。"]
+    shown = readable.excerpt(shop + car, SHOP)
+    assert shown.text == "\n".join(shop)
+    # 讲的就是小标题底下那件事的，往前带到小标题为止。
+    under = readable.excerpt(["别的公司的事说完了。", "开市客怎么赚钱", "会员每年先交一笔钱，商品按成本卖。"], SHOP)
+    assert under.text == "开市客怎么赚钱\n会员每年先交一笔钱，商品按成本卖。"
+
+
+def test_how_well_the_shown_words_answer():
+    """问的词写全、又讲了道理的分最高；只提了一次的低；一个词都没写到的是 0。"""
+    full = readable.excerpt(["开市客赚钱靠会员费：毛利压低，周转加快，规模又把成本压下去。"], SHOP).answers
+    named = readable.excerpt(["开市客周末人很多。"], SHOP).answers
+    assert full == 1.0 and 0 < named < 0.7
+    assert readable.excerpt(["店里的货不多。"], SHOP).answers == 0
+
+
 def test_a_sentence_leaning_on_the_one_before_brings_it_along():
     lead = "会员每年先交一笔钱。"
     shown = readable.excerpt([("别的事情说了很多很多。" * 12) + lead + "所以开市客不靠差价赚钱。"], SHOP)
@@ -88,6 +109,65 @@ def test_english_is_measured_by_letters_and_split_at_periods():
 def test_tidy_drops_invisible_characters_and_missing_pictures():
     lines = readable.tidy("开\u00ad市\u200b客靠会员费赚钱。\n\n*[外部图片已省略]*\n\n第二行。")
     assert lines == ["开市客靠会员费赚钱。", "第二行。"]
+
+
+def test_rows_of_a_filing_keep_the_name_of_their_table():
+    """财报的表格只摆几行，单位那一行跟着摆；写着第几页的一行不摆，两张表里一样的行都留着。"""
+    same = "支付给职工以及为职工支付的现金：2026年 5,907；2025年 5,323"
+    text = f"〔第 3 页〕\n公司靠会员费赚钱。\n（人民币百万元）\n{same}\n存货：2026年 718\n（人民币千元）\n{same}"
+    lines = readable.tidy(text)
+    assert lines == text.split("\n")[1:]
+    every = readable.units(lines)
+
+    def shown(first, last):
+        return readable.filed(readable.show(lines, every[first], every[last]))
+
+    assert shown(3, 3).text == "（人民币百万元）\n存货：2026年 718"
+    assert shown(5, 5).text == f"（人民币千元）\n{same}"
+    assert shown(3, 3).hidden == shown(3, 3).chars - len("（人民币百万元）存货：2026年 718")
+    # 成句的话、已经带着表名的、什么都没摆的，照旧。
+    assert shown(0, 0).text == lines[0] and shown(1, 2).text == "\n".join(lines[1:3])
+    assert readable.filed(readable.Shown((), 0, 0)).lines == ()
+
+
+def test_a_row_of_a_filing_is_never_cut_in_half():
+    """列多的一行太长，断句时在分号处分开了：只选中半行的，整行一起摆。"""
+    row = "分部收入：" + "；".join(f"第{n}个地区的营业收入合计 {n},907" for n in range(1, 10))
+    lines = [row, "公司靠会员费赚钱。"]
+    every = readable.units(lines)
+    assert len(every) > 2
+    shown = readable.filed(readable.show(lines, every[0], every[0]))
+    assert shown.text == row and shown.hidden == len(lines[1])
+
+
+def test_a_table_in_the_results_shows_a_few_rows_around_the_one_that_matched():
+    lines = [
+        "（百万美元）", "收入：2026年 9；2025年 8", "成本：", "商品：2026年 5；2025年 4", "人工：2026年 2；2025年 2",
+        "费用：", "以下各项不含税。", "北美：收入 1；成本 2",
+    ]
+    every = readable.units(lines)
+
+    def rows(at, least):
+        return readable.filed(readable.show(lines, every[at], every[at]), rows=least).text.split("\n")
+
+    assert rows(3, 1) == [lines[0], lines[3]]
+    # 先往下，下面没有了往上；后面没有数的小标题、别的表和成句的话都不带。
+    assert rows(3, 2) == [lines[0], *lines[3:5]]
+    assert rows(3, 5) == lines[:5] and rows(1, 2) == lines[:4]
+    assert rows(6, 5) == [lines[6]] and rows(7, 5) == [lines[7]]
+
+
+@pytest.mark.parametrize("text, whole", [
+    ("renewal rates were 90.0% worldwide.", True), ('He said "we never raise prices."', True), ("Why?", True),
+    ("货卖得便宜。", True), ("when combined with the operating efficiencies,", False), ("货卖得便宜，", False),
+])
+def test_where_a_sentence_ends(text, whole):
+    assert readable.finished(text) is whole
+
+
+def test_an_english_sentence_that_leans_on_the_one_before():
+    assert readable.leans("This process creates handling efficiencies.") and readable.leans("But it works.")
+    assert not readable.leans("Italy is a small market.") and not readable.leans("Soft drinks sell well.")
 
 
 def test_nothing_to_show():

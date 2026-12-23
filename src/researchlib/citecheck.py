@@ -34,7 +34,7 @@ import re
 from collections.abc import Iterable
 from decimal import Decimal
 
-from researchlib.filings import has_sentence
+from researchlib.filings import NAME_ROW, has_sentence
 from researchlib.filings.glossary import as_filed
 from researchlib.financial_evidence import Number, numbers
 
@@ -317,7 +317,8 @@ def _evidence_numbers(text: str) -> set[tuple]:
 _BARE_AMOUNT_FROM = 10**4
 
 
-# 财报的段落开头写着第几页（filings.article），表名单独占一行，写在括号里：「（截至6月30日止六个月，人民币千元）」。
+# 财报的段落开头写着第几页（filings.article），表名单独占一行：「（截至6月30日止六个月，人民币千元）」，
+# 英文财报只有单位的写成「〔单位：百万美元〕」。
 _FILING_PAGE = re.compile(r"〔第 \d+ 页〕")
 _FILING_UNIT = re.compile(
     r"(?P<scale>百万|千万|十亿|千|万|亿)?(?P<unit>美元|港元|港币|新台币|欧元|元)|以?(?P<count>百万|十亿|千|万)(?=计|股)")
@@ -351,7 +352,7 @@ def _filing_numbers(text: str) -> set[tuple]:
     found: set[tuple] = set()
     table: tuple[int | None, str | None] = (None, None)
     for line in _NOTE_MARK.sub("", text).split("\n"):
-        if line.startswith("（") and line.endswith("）"):
+        if NAME_ROW.fullmatch(line):
             table = _filing_unit(_PER_SHARE.sub(" ", line))
             continue
         written = [number for number in numbers(line) if number.unit and not number.label[-1].isdigit()]

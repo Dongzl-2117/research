@@ -10,7 +10,7 @@
 - 百分之几讲成每 100 元几元，涨百分之几百讲成几倍；
 - 从旁边的式子算出来的：结果换成百分比、去了零头；
 - 表头写着单位的表格：「收入（亿元）」下面的 187.1。
-说的是不是同一件事，规则看不出来，由模型对着资料看（ask_verify）。
+说的是不是同一件事，规则看不出来。
 """
 
 from __future__ import annotations
@@ -57,11 +57,6 @@ def unmarked(text: str) -> frozenset[Decimal]:
     """资料里没写单位、又看不出在数别的东西的数：「薪资只给到 9000，」「4.9 包邮」，多半是省了「元」的价钱。"""
     found = {Decimal(match[1].replace(",", "")) for match in _UNMARKED.finditer(text or "")}
     return frozenset(value for value in found if not 1990 <= value <= 2039)
-
-
-def is_split(header: str) -> bool:
-    """这一行是不是「| 每收 100 元 | 进货 | 费用 | 剩下 |」这种表头。"""
-    return bool(_PER_HUNDRED.match(header or ""))
 
 
 def per_hundred(text: str) -> bool:

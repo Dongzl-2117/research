@@ -112,7 +112,7 @@ def past(conn, sources, zone: str, limit: int, offset: int = 0, without: tuple[s
     out = []
     for row in rows:
         kept = all(item in seen for item in row["cited"] or [])
-        said = {"running": "正在写", "error": "没写完，点开可以重写"}.get(row["status"], "")
+        said = {"running": "正在读", "error": "没做完，点开可以再来一遍"}.get(row["status"], "")
         if not said:
             # 引用的文章后来被隐藏、来源停用了：回答整条收起，列表里也不留开头那句（R6）。
             said = ask_layout.opening(row["opening"]) if kept else "引用的原文已经不展示了"

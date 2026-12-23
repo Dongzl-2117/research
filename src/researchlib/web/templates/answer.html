@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% from "_ask_icons.html" import back %}
 {% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">
-{% if result.status == "running" %}<noscript><meta http-equiv="refresh" content="8"></noscript>{% endif %}{% endblock %}
+{% if result.status == "running" %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block body %}
 <div class="askp">
 <div class="askp-top"><a href="/search">{{ back() }}搜索</a><div><a href="/ask/past">问过的</a></div></div>
-<article class="sheet" id="answer" data-id="{{ result.id }}" data-status="{{ result.status }}" data-title="{{ result.title | truncate(60, true, '……', 0) }}">
+<article class="sheet" id="answer" data-id="{{ result.id }}" data-status="{{ result.status }}">
 {% include "_answer.html" %}
 </article>
 </div>

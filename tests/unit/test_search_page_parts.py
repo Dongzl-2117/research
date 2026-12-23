@@ -1,6 +1,7 @@
 """搜索页的几块：框下面两栏、一段原文怎么排、整页的样子。文字都是编的。"""
 
 import re
+from dataclasses import dataclass
 from datetime import date
 from types import SimpleNamespace
 
@@ -75,6 +76,32 @@ def test_counts_take_the_larger_of_the_two():
     assert counts({"甲": 200, "乙": 30}, {"丙": 1}, "丙") == [200, 30, 1]
 
 
+@dataclass(frozen=True)
+class Piece:
+    article_id: int
+    score: float
+    source_id: str = "mp"
+    more: int = 0
+
+
+def test_a_passage_that_answers_goes_before_one_that_only_mentions():
+    def shown(answers):
+        return readable.Shown((), 0, 0, answers)
+
+    laid = [
+        (Piece(1, 12.3), shown(0.45)),  # 提了一句，后面在说别家
+        (Piece(2, 11.7, more=3), shown(1.0)),
+        (Piece(3, 11.0), shown(0.0)),  # 按意思找来的，取中间
+        (Piece(4, 11.5, "filing"), shown(1.0)),  # 财报的表格不靠这个往前
+        (Piece(2, 9.0), shown(0.9)),
+    ]
+    out = search_pages._best_first(laid, {"filing"})
+    assert [(piece.article_id, piece.score) for piece, _shown in out] == [
+        (2, 11.7), (1, 12.3), (4, 11.5), (2, 9.0), (3, 11.0)]
+    # 「这篇还有三处」跟在这篇的最后一条后面。
+    assert [piece.more for piece, _shown in out] == [0, 0, 0, 3, 0]
+
+
 def _plain(words):
     return re.sub(r"<[^>]+>", "", str(words))
 
@@ -89,6 +116,42 @@ def test_words_fold_the_rest_and_escape_the_original():
     assert '<span class="rest">后面还有很多话。</span></p>' in html
     assert '<p class="rest">最后一句。</p>' in html
     assert "……" not in html
+
+
+def _filing(lines, first, last, key=None):
+    every = readable.units(lines)
+    return str(search_pages.words(readable.filed(readable.show(lines, every[first], every[last], key))))
+
+
+def test_rows_of_a_filing_go_back_into_a_table():
+    lines = [
+        "（百万美元）", "收入：", "会员费〔Fees〕：2026年 5,907；2025年 $(5,323)", "合计：2026年 9；2025年 —",
+        "（千人）", "会员数：2026年 84,600",
+    ]
+    assert _filing(lines, 2, 2, (2, 0, 3)) == (
+        '<p class="unit">（百万美元）</p><div class="figures"><table>'
+        '<thead><tr><td></td><th scope="col">2026年</th><th scope="col">2025年</th></tr></thead><tbody>'
+        '<tr class="rest"><th scope="row" colspan="3">收入</th></tr>'
+        '<tr><th scope="row"><mark>会员费<span class="gloss">〔Fees〕</span></mark></th>'
+        "<td>5,907</td><td>$(5,323)</td></tr>"
+        '<tr class="rest"><th scope="row">合计</th><td>9</td><td>—</td></tr></tbody></table></div>'
+        # 只有一个数的一行不排成表；整张表都收着的，表头也收着。
+        '<p class="rest">（千人）</p><p class="rest">会员数：2026年 84,600</p>')
+    assert '<div class="figures rest"><table><thead><tr><td></td>' in _filing(lines, 5, 5)
+
+
+def test_other_columns_start_another_table_and_a_wide_one_can_be_slid():
+    lines = ["收入：2026年 1；2025年 2", "北美：收入 1；成本 2；费用 3；利润 4", "公司靠会员费赚钱；货按成本价卖。"]
+    html = _filing(lines, 0, 2)
+    assert html.count("<table>") == 2 and html.count('role="region"') == 1
+    assert html.endswith("<p>公司靠会员费赚钱；货按成本价卖。</p>")
+
+
+def test_rows_in_an_article_stay_as_the_author_wrote_them():
+    lines = ["收入：2026年 1；2025年 2", "成本：2026年 1；2025年 2"]
+    every = readable.units(lines)
+    html = str(search_pages.words(readable.show(lines, every[0], every[-1])))
+    assert html == f"<p>{lines[0]}</p><p>{lines[1]}</p>"
 
 
 def test_a_sentence_cut_at_a_comma_gets_dots_until_opened():

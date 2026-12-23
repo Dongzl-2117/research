@@ -678,7 +678,7 @@ def day_answer(conn, form: dict, source_ids: list[str], company_id: int | None, 
     """
     return conn.execute(
         """
-        SELECT id, answer, citations, created_at
+        SELECT id, answer, citations, created_at, coalesce(stats, '{}'::jsonb) ? 'arranged' AS arranged
         FROM llm_answers
         WHERE status = 'done' AND scope->'form' = %(form)s::jsonb
           AND coalesce(scope->>'unlisted', '') <> 'true'
@@ -736,10 +736,10 @@ def company_author_counts(conn, company_id: int, source_ids: list[str]):
 
 
 def expire_stale_answers(conn) -> int:
-    """问库整合超过 ASK_RUNNING_TIMEOUT_S（默认 600 秒）还在 running：标成出错，页面上出「重写」。
+    """问库整合超过 ASK_RUNNING_TIMEOUT_S（默认 600 秒）还在 running：标成出错，页面上出「再来一遍」。
 
     这个进程里还排着队或正在整合的不算（``ask.active_ids``，审核 R3）：它们自己会写回结果或错误。
-    以前排队的也被标成出错，轮到时照样跑完，读者照提示点了「重写」就跑两遍。
+    以前排队的也被标成出错，轮到时照样跑完，读者照提示再点一次就跑两遍。
     """
     import os
 
@@ -752,7 +752,7 @@ def expire_stale_answers(conn) -> int:
         " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
         " WHERE status = 'running' AND updated_at < now() - make_interval(secs => %s)"
         " AND NOT (id = ANY(%s)) RETURNING id",
-        (f"写了超过 {cap // 60} 分钟还没写完，已经停了。可以重写。", cap, active_ids()),
+        (f"超过 {cap // 60} 分钟还没做完，已经停了。可以再来一遍。", cap, active_ids()),
     ).fetchall()
     if rows:
         conn.commit()

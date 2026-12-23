@@ -7,7 +7,7 @@
   <input type="hidden" name="form" value="{{ form }}"><input type="hidden" name="nonce" value="{{ nonce }}">
   {{ sketch(form) }}
   <div>{{ caller() }}<small>{{ about }}</small>{% if problem and problem_at == form %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}</div>
-  <button class="do" type="submit" aria-label="写这一篇">{{ go() }}</button>
+  <button class="do" type="submit" aria-label="让 AI 去读">{{ go() }}</button>
 </form></li>
 {% endmacro %}
 <div class="askp"><div class="home home-grid">
@@ -16,16 +16,16 @@
   <h2>或者从一种问法开始</h2>
   <ul class="asks bare">
     {% call sentence("explain", "读完能跟别人讲清楚它怎么赚钱") %}<p class="line">讲懂{{ blank("explain", "company", "公司", "ask-companies") }}这门生意</p>{% endcall %}
-    {% call sentence("compare", "同一门生意，两家差在哪里，各自怎么走到今天") %}<p class="line">把{{ blank("compare", "a", "第一家公司", "ask-companies") }}和{{ blank("compare", "b", "第二家公司", "ask-companies", "另一家") }}放在一起比</p>{% endcall %}
-    {% call sentence("change", "按时间排，当时的价格和当时的理由") %}<p class="line"><select name="slot_author" aria-label="作者">{% for name in form_authors %}<option{% if forms.change.author == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>对{{ blank("change", "company", "公司", "ask-companies") }}的看法怎么变的</p>{% endcall %}
-    {% call sentence("debate", "两边各自的理由，看到什么事能分出对错") %}<p class="line">关于{{ blank("debate", "topic", "话题", "ask-topics") }}，几位作者在争什么</p>{% endcall %}
-    {% call sentence("critique", "在你的原话上改，附一个站得住的说法") %}<p class="line">我是这么想的，帮我挑毛病</p><label class="sr" for="ask-claim">你的想法</label><textarea id="ask-claim" name="slot_claim" rows="1" maxlength="400" placeholder="比如：海底捞的服务别人学不会，这就是护城河" required>{{ forms.critique.claim }}</textarea>{% endcall %}
+    {% call sentence("compare", "两家从哪件事开始不一样，谁因此多赚") %}<p class="line">把{{ blank("compare", "a", "第一家公司", "ask-companies") }}和{{ blank("compare", "b", "第二家公司", "ask-companies", "另一家") }}放在一起比</p>{% endcall %}
+    {% call sentence("change", "按时间排他当时写的话，看得出哪次改了主意") %}<p class="line"><select name="slot_author" aria-label="作者">{% for name in form_authors %}<option{% if forms.change.author == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>对{{ blank("change", "company", "公司", "ask-companies") }}的看法怎么变的</p>{% endcall %}
+    {% call sentence("debate", "两边各自的原话和理由，看到什么事能分出对错") %}<p class="line">关于{{ blank("debate", "topic", "话题", "ask-topics") }}，几位作者在争什么</p>{% endcall %}
+    {% call sentence("critique", "挑出最能支持它的，和最能推翻它的原文") %}<p class="line">我是这么想的，帮我挑毛病</p><label class="sr" for="ask-claim">你的想法</label><textarea id="ask-claim" name="slot_claim" rows="1" maxlength="400" placeholder="比如：海底捞的服务别人学不会，这就是护城河" required>{{ forms.critique.claim }}</textarea>{% endcall %}
   </ul>
   <datalist id="ask-companies">{% for name in companies %}<option value="{{ name }}"></option>{% endfor %}</datalist>
   <datalist id="ask-topics">{% for name in topics %}<option value="{{ name }}"></option>{% endfor %}</datalist>
   {% else %}<p class="meta">这会儿问不了 AI，照样能搜原文。</p>{% endif %}
 </div>
 <section class="past" id="past"><h2>问过的</h2>
-  {% if past %}{% include "_ask_past.html" %}<a class="all" href="/ask/past">看全部</a>{% else %}<p class="meta">写好的都放在这里。</p>{% endif %}
+  {% if past %}{% include "_ask_past.html" %}<a class="all" href="/ask/past">看全部</a>{% else %}<p class="meta">AI 读完的都放在这里。</p>{% endif %}
 </section>
 </div></div>

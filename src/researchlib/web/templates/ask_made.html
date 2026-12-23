@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{# AI 挑好、排好的几段原文（/ask/{id}）。还在读的、没读成的是搜索页本身（search.html），最上面放着进度。 #}
+{% from "_find.html" import head %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('find.css') }}">
+{% if made.status == "running" %}<noscript><meta http-equiv="refresh" content="8"></noscript>{% endif %}{% endblock %}
+{% block body %}
+<div class="find"><div class="find-sheet">
+<h1{% if query %} class="sr"{% endif %}>{{ made.title }}</h1>
+{% if day_href %}<p class="only"><a href="{{ day_href }}">看这一天的全部文章</a></p>{% endif %}
+{% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
+{% if query %}{{ head(query, who, when, dates, kept, {}, places or [], one_article) }}{% endif %}
+{% include "_made.html" %}
+</div></div>
+<script src="{{ asset('search.js') }}" defer></script>
+{% endblock %}

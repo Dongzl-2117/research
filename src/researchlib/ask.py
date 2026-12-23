@@ -1,17 +1,18 @@
-"""问库：先在库里召回原文段落（马上能看），再交给模型在后台整合，按 [n] 回链到原文。
+"""请 AI 读完：在库里多找一些原文，模型在后台分批读，挑出讲得最透的几处排好，每一处都是原文，开头两三句回答。
 
 流程：
-1. 页面提交问题后，立刻做一次检索，把相关原文段落存进 llm_answers（status=running），跳到回答页。
-   回答页先列出这些原文，模型写完前页面自己轮询，不在一个请求里干等（Cloudflare 大约 100 秒就会断开）。
+1. 页面交上来以后，立刻做一次检索，把相关原文段落存进 llm_answers（status=running）就回，不在一个请求里干等
+   （Cloudflare 大约 100 秒就会断开）。搜索页上照样列着搜到的原文，最上面写走到哪一步，自己隔几秒来问。
    每次提问都落到一种问法（ask_forms）：点的是现成的问法、按天页或文章页上的按钮就是那一种，自己打的、接口和 MCP
    交来的一句话由 ask_gather.recognise 认。
 2. 后台任务先让模型给问题里的词补同义说法（「护城河」→「壁垒」「竞争优势」），再列出回答要找的几个要点
    （每条一句话，各自按意思找一遍），用扩充后的词和要点重新检索，这次取得更多更全。
-3. ``compose`` 写：资料一次读得完就直接写；读不完就分批读（各批同时读），每批挑出最该读的几条，整段交给写的那一步。
-   写完请人读一遍、从头改一遍、拿原文逐句对一遍。
-   读到第几批、写出来的半截回答随时写进 llm_answers（stats.progress、answer），页面轮询时先显示。
-   提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批、不改第二遍。
-4. 写回 answer、citations、status=done。出错时 status=error、清掉半截回答，页面上可以重写。
+3. ``compose``：资料一次读不完就分批读（各批同时读），每批挑出最该读的几条；挑出来的整段再请模型选几处、按道理的
+   先后排好，开头写两三句直接回答；排好以后从头看一遍，开头几句拿选中的原文核对。原文由程序照着句号抄（ask_arrange）。
+   文章页上选中一句来问的（ask_forms.NOTE_FORMS）不排原文，一次写完几句话。
+   读到第几批随时写进 llm_answers（stats.progress），页面轮询时先显示。
+   提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批、不从头看第二遍。
+4. 写回 answer、citations、stats.arranged，status=done。出错时 status=error、清掉半截回答，页面上可以再来一遍。
 
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
 默认是 Grok OAuth；``RESEARCH_LLM_PROVIDER=deepseek`` 时要 DeepSeek 的 key。
@@ -30,23 +31,14 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, fields, replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from researchlib import (
-    ask_forms,
-    ask_gather,
-    ask_picks,
-    ask_quotes,
-    ask_reader,
-    ask_sections,
-    ask_style,
-    ask_verify,
-)
+from researchlib import ask_arrange, ask_forms, ask_gather, ask_picks, ask_quotes, ask_style
 from researchlib.ask_model import AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
@@ -59,7 +51,7 @@ from researchlib.web.queries import Scope
 
 logger = logging.getLogger("researchlib.ask")
 
-# 资料里有公司财报时接在写法后面。
+# 资料里有公司财报时接在说明后面。前一份给写在句子旁边的几种，后一份给挑原文、排原文的两步。
 FILING_RULES = """
 
 资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字：
@@ -71,22 +63,17 @@ FILING_RULES = """
 # 资料里有英文财报（美股）时接这一条。
 FILING_ENGLISH = "\n- 英文财报里〔〕中的中文是程序配的对照词，只帮你读，不是公司写的，摘原话时去掉。"
 _ENGLISH = re.compile(r"[A-Za-z]〔[一-鿿、]+〕")
-# 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
-BOOKS_RULE = """
-- 题头写着「公司自己的利润表」的几条，从收入一行一行减到净利润。讲它的账、放「每收 100 元」的表，都从最近一份全年的
-  取数，写明是哪一年：收入当 100，成本、各项费用、税、净利润都用这一份表里的，一步一步减下来。
-  列名用读者看得懂的说法，不解释它是财报里的哪一行。
-  比它新的季度、半年只拿来说最近变了什么；几年里怎么变的，也从这几份表里取。
-  投资收益、公允价值变动、利息、联营公司的盈利不是卖东西挣来的，单独讲一句添了多少、赔了多少。算上它们就凑不平 100 的，
-  表的最后一格只写收入减掉成本和费用剩下的，投资添了几元、交了几元税、净剩几元，写在表后面的句子里。
-  这几条只标出处，不摘原话。作者文章里的约数和旧数，只在讲那位作者当时怎么看的时候用。"""
-# 写完拿原文逐句对的那一步（ask_verify）：告诉它财报的数怎么读，免得把换算过的当成写错的。
-FILING_CHECK = """
+FILING_PICKS = """
 
-资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字：
-- 表格的单位写在表名的括号里，先换算再比：表上「5,472,839」、单位「人民币千元」，和文章里的「54.7 亿元」是一回事。
-- 一行里每个数前面写着它是哪一期的。文章说的季度、半年、全年和那一期对不上的，改对。
-- 公司对自己业务和前景的说法，写成了作者的看法或者定论的，改成是公司说的。"""
+资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字。公司自己讲清楚钱怎么赚来、为什么变了的
+那几句可以选；从表格转来的一行行数字，读者读不出道理，不选。写到公司对自己业务和前景的说法，写明是公司说的。"""
+# 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
+BOOKS_PICKS = """
+题头写着「公司自己的利润表」的，是从收入一行一行减到净利润的原表。有一组讲的道理要靠这笔账才立得住（例如说利润是从
+会员费里来的），就从表里取挨着的二到五行，放在那一组最后，让读者自己加减得出来。整页最多放一处，没有哪一组要靠它就不放。
+开头写到金额，用表里的，换算成亿元，写明是哪一年。作者文章里的约数和表里的对不上，信表里的。"""
+BOOKS_CHECK = """
+从「公司自己的利润表」取的几行，是给同一组前面那处原文算账用的：前面讲的道理用得上就留着，用不上的去掉。"""
 
 EXPAND_PROMPT = """你在帮一个投资研究库做检索。把用户问题里的检索词扩成库里文章可能用的别的说法，
 再列出回答要在资料里找的要点。
@@ -107,15 +94,10 @@ def _env_count(name: str, default: int) -> int:
 # 一次交给模型的资料上限（字）。超过就分批摘录再汇总。
 # 容器经 Colima 转发到 DeepSeek 时，请求体超过约 150KB（约 5 万汉字）会被断开；单次请求留在这以下。
 SINGLE_CALL_CHARS = 40000
-# 几种问法（compose）写和改的那两步给得比这多。写的那一步放下挑出来的全部整段，加前后文和事实：以前按 4 万字截，
-# 三四十条里有三分之一放不进去，写出来的少了那几条讲的道理。
-WRITE_CHARS = 90_000
-# 提纲用到的资料不到这么多条，多半没列成（_planned），照原来的材料写。
-PLAN_LEAST = 5
-# 从头改的那一步，稿子和它引到的资料一共最多这么多字：一篇引到三四十条，四到六万字，改哪一句都要对着原文改。
-EDIT_CHARS = 100_000
-# 拿原文逐句对的那一步，资料一次给这么多字，多了分几份同时对（ask_verify.parts）。
-VERIFY_CHARS = 24_000
+# 挑出来的几十条连前后文，一共给排的那一步这么多字。快答没有挑过，给到一次读得完为止。
+ARRANGE_CHARS = 60_000
+# 选中的几处原来没带前后文的，再补上给读者点开看，一共最多这么多字。
+CONTEXT_CHARS = 12_000
 BATCH_CHARS = 36000
 # 分批读资料时几批同时读。以前经 mini 上 en1 TCP 转发，4 路并发 TLS 易触发 DECRYPTION_FAILED，默认只开 2 路：
 # 240 段分 6 批要读 3 轮，每轮都要等最慢的那批想完（思考开到最深，一批一两分钟），整合要 8～9 分钟。
@@ -133,11 +115,11 @@ _MAP_SLOT = threading.BoundedSemaphore(MAP_WORKERS)
 MAP_EFFORT = (os.environ.get("ASK_MAP_EFFORT", "high") or "").strip().lower()
 MAP_MAX_TOKENS = _env_count("ASK_MAP_MAX_TOKENS", 32768)
 MAP_TIMEOUT_S = _env_count("ASK_MAP_TIMEOUT_S", 180)
-# 写回答那一步最多输出多少 token（含思考）。最深思考平常三万到六万；12-23 有一次把 39 万全用来想，正文一个字没写，
-# 等了 20 分钟报错。想到这个数还没写出来，就换摘录那一档再写一次（_write）。
+# 排原文、写回答那一步最多输出多少 token（含思考）。最深思考平常三万到六万；12-23 有一次把 39 万全用来想，正文一个字
+# 没写，等了 20 分钟报错。想到这个数还没写出来，就换摘录那一档再要一次（_asked）。
 WRITE_MAX_TOKENS = 131072
-# 一节一节写的时候，一节最多输出这么多 token（含思考）。
-SECTION_MAX_TOKENS = 65536
+# 一处都没选出来时的回答。
+NOTHING = "库里没有谈到这件事。"
 # 半截回答写回数据库的最短间隔（秒）。页面每 2 秒左右轮询一次。
 PROGRESS_EVERY = 1.5
 _JSON = re.compile(r"\{.*\}", re.S)
@@ -190,18 +172,16 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "before": passage.before,
         "after": passage.after,
         "semantic": passage.semantic_hit,
-        # 公司自己的利润表（ask_books），写文章的那一步一定整段带上。
         "books": passage.books,
     }
 
 
 def _filing_rules(passages: list[dict]) -> str:
-    """资料里有公司财报时接在说明后面的几条，没有是空的。"""
+    """资料里有公司财报时接在说明后面的几条，没有是空的。写在句子旁边的几种用。"""
     filings = [item for item in passages if item.get("official")]
     if not filings:
         return ""
-    rules = FILING_RULES + (FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else "")
-    return rules + (BOOKS_RULE if any(item.get("books") for item in filings) else "")
+    return FILING_RULES + (FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else "")
 
 
 def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = True) -> list[dict]:
@@ -222,8 +202,6 @@ def _material(passages: list[dict]) -> str:
         head = f"[{item['n']}] 《{item['title']}》 {item['author']} · {item['source']} · {item['date']}"
         if item["heading"]:
             head += f" · 章节：{item['heading']}"
-        if item.get("books"):
-            head += " · 公司自己的利润表"
         body = item["text"]
         if item.get("before"):
             body = f"（上文）{item['before']}\n（命中段）{body}"
@@ -235,11 +213,6 @@ def _material(passages: list[dict]) -> str:
 
 def _size(item: dict) -> int:
     return len(item["text"]) + len(item.get("before") or "") + len(item.get("after") or "") + 80
-
-
-def _to_pick(passages: list[dict]) -> list[dict]:
-    """分批读的那几批里有哪些：公司自己的利润表一定整段交给写的那一步（ask_picks.dossier），不用挑。"""
-    return [item for item in passages if not item.get("books")]
 
 
 def _batches(passages: list[dict], limit: int) -> list[list[dict]]:
@@ -397,210 +370,206 @@ def compose(
     earlier: dict | None = None,
     progress: Callable[[dict], None] | None = None,
 ) -> tuple[str, str]:
-    """现成的几种问法（ask_forms）写一篇，返回 (回答, 模型名)。
-
-    1. 一次读得完就直接写。读不完分批读，每批挑出最该读的几条、记几件事实（ask_picks），挑出来的整段交给写的那一步，
-       前后文由 widen 补长（直接改 passages 里那几条，核对原话时找得到）。
-       长文章（ask_forms.Form.outlined）动笔以前先列提纲（_planned），照提纲一节一节分开写（_by_sections），
-       写的人只拿这一节用到的几条资料。提纲没列成的照原来的材料一口气写。
-    2. 写完请一位没读过资料的读者读一遍，记下卡在哪里（_stuck），照着从头改一遍（_edited），再拿它引到的原文逐句
-       对一遍（_verified）。快答和写在句子旁边的几种没有这三步。
-    3. 按规则逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
-
-    第 2、3 步的程序自己出了错，写好的文章照样交：交出错以前的那一稿，原因记在 report["unchecked"]。
+    """返回 (回答, 模型名)。文章页上那几种是写在句子旁边的几句话（_beside），别的是挑好、排好的原文（_arranged）。
 
     about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
-    trial、earlier 是试写用的：换掉几步的提示词、换个模型写，接着用上一次分批读的结果（earlier_work）和初稿。
-    progress 多一步 {"stage": "checking", "text"}（在改、在核对，text 是写好的初稿）。
+    widen(几条资料, 最多补多少字) 把它们的前后文补长，直接改 passages 里那几条。
+    trial、earlier 是试写用的：换掉几步的提示词、换个模型，接着用上一次分批读的结果（earlier_work）。
+    progress 报进度：{"stage": "reading", "done", "total"}、{"stage": "arranging"}、{"stage": "checking"}；
+    写在句子旁边的几种是 {"stage": "writing", "text": 写到一半的}。
     """
-    question = ask_forms.title(form)
-    trial, earlier = trial or {}, earlier or {}
-    notes = earlier.get("notes")
-    usage: dict = {}
-
-    def by(step: str) -> tuple[Settings, dict]:
-        """这一步用哪个模型，用量记在哪里。试写换了模型的，那几步的用量另记：两个模型价钱不一样。"""
-        if not trial.get("model") or step not in trial.get("model_for", ask_forms.TRIAL_STEPS):
-            return settings, usage
-        return replace(settings, llm_model=trial["model"]), report.setdefault("writer_usage", {})
+    report["usage"] = {}
 
     def tell(event: dict) -> None:
         if progress is not None:
             progress(event)
 
-    head = f"题目：{question}{about}"
-    filings = _filing_rules(passages)
-    if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
-        rest = _to_pick(passages)
-        notes = _read_batches(
-            settings, _batches(rest, BATCH_CHARS),
-            ask_forms.pick_prompt(form, trial.get("pick") or ask_style.PICK) + _filing_rules(rest),
-            f"题目：{question}", accept=ask_picks.checked, usage=usage, report=report, tell=tell,
-        )
-    if notes is None:
-        material = f"\n\n资料：\n{_material(passages)}"
-    else:
-        material, report["picks"] = ask_picks.dossier(
-            notes, passages, WRITE_CHARS - len(head), show=_material, widen=widen,
-            by_author=form["id"] == "debate",
-        )
-    write_prompt = trial.get("write") or ask_forms.write_prompt(form)
-    plan = ""
+    if ask_forms.of(form).short:
+        return _beside(settings, form, passages, authors, report, about=about, tell=tell, live=progress is not None)
+    return _arranged(
+        settings, form, passages, authors, report, widen=widen, about=about, fast=fast, trial=trial or {},
+        earlier=earlier or {}, tell=tell,
+    )
+
+
+def _beside(
+    settings: Settings, form: dict, passages: list[dict], authors: Iterable[str], report: dict, *,
+    about: str, tell: Callable[[dict], None], live: bool,
+) -> tuple[str, str]:
+    """文章页上选中一句来问的：资料一次给完，写几句话，按规则逐句核对，核不过的改一遍（_polish）。
+
+    核对的程序自己出了错，写好的照样交，原因记在 report["unchecked"]。
+    """
+    question, usage = ask_forms.title(form), report["usage"]
     began = time.monotonic()
-    # 资料多到要分批读的长文章先列提纲。试写时 plan 给空的就不列，给了 plan、outline 的总要用。
-    usual = notes is not None and ask_forms.of(form).outlined
-    if (trial.get("outline") or trial.get("plan", usual)) and not trial.get("draft"):
-        planner, spent = by("plan")
-        plan = _planned(
-            planner, ask_forms.plan_prompt(form, trial.get("plan", "")) + filings, head + material, passages, report,
-            ready=trial.get("outline", ""), widen=widen, usage=spent, tell=tell,
-        )
-        if plan:
-            write_prompt += "\n\n" + ask_style.WITH_PLAN
-            material = plan
     messages = [
-        {"role": "system", "content": write_prompt + filings},
-        {"role": "user", "content": head + material},
+        {
+            "role": "system",
+            "content": ask_forms.write_prompt(form) + _filing_rules(passages),
+        },
+        {"role": "user", "content": f"题目：{question}{about}\n\n资料：\n{_material(passages)}"},
     ]
-    draft = model = ""
-    writer, spent = by("write")
-    if trial.get("draft") and earlier.get("draft"):
-        draft, model = earlier["draft"], earlier.get("model") or ""
-    elif plan and trial.get("sections", True):
-        draft, model = _by_sections(
-            writer, write_prompt + filings, head, passages, report,
-            size=ask_forms.size(form), usage=spent, tell=tell, live=progress is not None,
-        )
-    if not draft:
-        draft, model = _write(writer, messages, usage=spent, report=report, tell=tell, live=progress is not None)
+    draft, model = _write(settings, messages, usage=usage, report=report, tell=tell, live=live)
     report["write_s"] = round(time.monotonic() - began, 2)
-    report["work"] = {"about": about, "notes": notes, "draft": draft}
+    report["work"] = {"about": about, "notes": None, "reply": draft}
     started = time.monotonic()
     answer = draft
     try:
         answer, report["quotes"] = ask_quotes.settle(draft, passages)
         answer = ask_quotes.tidy(answer, question)
-        evidence = ask_quotes.Evidence(passages)
-        verify = ""
-        if not fast and not ask_forms.of(form).short:
-            prompt = trial.get("edit", ask_style.EDIT)
-            if prompt:
-                tell({"stage": "checking", "text": answer})
-                reader = ask_forms.reader_prompt(form, trial.get("reader", ask_style.READER))
-                stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
-                # 分批读过的才算资料多（SINGLE_CALL_CHARS 以上）。
-                editing = ask_forms.edit_prompt(form, prompt, answer, plenty=notes is not None) + filings
-                editor, spent = by("edit")
-                answer = _edited(editor, editing, answer, stuck, passages, evidence, report, usage=spent)
-            verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
-            if verify and filings:
-                verify += FILING_CHECK
         answer = _polish(
-            settings, question, answer, passages, authors, evidence, report, verify=verify, usage=usage, tell=tell
+            settings, question, answer, passages, authors, ask_quotes.Evidence(passages), report, usage=usage, tell=tell
         )
-        if not ask_forms.of(form).short:
-            answer = ask_reader.joined(answer)  # 核对时删掉几句，一段可能只剩一句。
-    except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟写好的文章丢掉
+    except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把写好的丢掉
         logger.exception("写好以后的几步出错，交出错以前的那一稿")
         report["unchecked"] = f"{type(exc).__name__}: {exc}"[:200]
         answer = _unchecked(answer, passages, question)
     report["check_s"] = round(time.monotonic() - started, 2)
-    report["usage"] = usage
     return answer, model
 
 
-def _planned(
-    settings: Settings, prompt: str, content: str, passages: list[dict], report: dict, *,
-    ready: str = "", widen: Callable[[list[dict], int], None], usage: dict, tell: Callable[[dict], None],
-) -> str:
-    """动笔以前先列提纲（ask_style.PLAN）：每一节回答哪个问题，用哪几件讲得出原因的事。返回写的那一步的材料：
-    提纲，和它用到的几条资料的全文。没列成是空的，照原来的材料写，原因在 report["plan"]。
-    ready 是现成的一份提纲，直接拿来用，不调模型。
-
-    写的人手边有九万字，什么都想写进去，写出来一句一件事（12-23 的「方伟对拼多多的看法怎么变的」，回答 89）。
-    先把用哪几件事定下来，写的时候只看得到那几条。
-    """
-    tell({"stage": "planning"})
-    started = time.monotonic()
-    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
-    try:
-        text = ready or _asked(settings, messages, report, usage=usage, exact_max_tokens=WRITE_MAX_TOKENS)[0]
-    except (LLMError, LLMUnavailable) as exc:
-        logger.warning("提纲没列成，直接写：%s", exc)
-        report["plan"] = {"why": "模型没交回来"}
-        return ""
-    plan = ask_quotes.normalize(text).strip()
-    cited = set(ask_quotes.cited(ask_sections.told(plan)))
-    used = [item for item in passages if item["n"] in cited or item.get("books")]
-    report["plan"] = {"text": plan, "given": [item["n"] for item in used], "s": round(time.monotonic() - started, 2)}
-    if len(cited) < PLAN_LEAST:
-        report["plan"]["why"] = f"只用到 {len(cited)} 条资料"
-        return ""
-    room = WRITE_CHARS - len(plan) - sum(_size(item) for item in used)
-    given = set((report.get("picks") or {}).get("given") or [])
-    more = [item for item in used if item["n"] not in given and not item.get("books")]
-    if more and room > 0:
-        widen(more, room // 2)  # 挑出来的几条前面补过了，只记了一行事实的几条现在补。
-    return f"\n\n提纲：\n{plan}\n\n资料：\n{_material(used)}"
-
-
-def _by_sections(
-    settings: Settings, system: str, head: str, passages: list[dict], report: dict, *,
-    size: tuple[int, int], usage: dict, tell: Callable[[dict], None], live: bool,
+def _arranged(
+    settings: Settings, form: dict, passages: list[dict], authors: Iterable[str], report: dict, *,
+    widen: Callable[[list[dict], int], None], about: str, fast: bool, trial: dict, earlier: dict,
+    tell: Callable[[dict], None],
 ) -> tuple[str, str]:
-    """照提纲一节一节写，几节同时写（ask_sections）：每一节只给它自己用到的几条资料。返回 (回答, 模型名)。
-    提纲拆不开、有一节没写成的，返回空的，照提纲一口气写，原因在 report["plan"]["whole"]。
+    """从原文里挑出讲得最透的几处，按道理的先后排好，开头两三句直接回答（ask_arrange）。
+    返回 (同样的内容排成 Markdown, 模型名)，页面照 report["arranged"] 排。
 
-    提纲是 _planned 列的，用到哪几条资料记在 report["plan"]["given"]。
+    1. 一次读不完的先分批读，每批挑出最该读的几条（ask_picks）。
+    2. 挑出来的整段给，前后文补长，请模型选、排、写开头（_picked_out）。
+    3. 从头看一遍，开头几句拿选中的原文核对（_looked_over）。这一步出了错，照排好的交，原因记在 report["unchecked"]。
     """
-    plan = report["plan"]
-    parts = ask_sections.split(plan["text"])
-    if len(parts) < 3:
-        plan["whole"] = f"提纲只拆出 {len(parts)} 节"
-        return "", ""
-    given = [item for item in passages if item["n"] in set(plan["given"])]
-    tell({"stage": "writing"})
-
-    def write(index: int) -> tuple[str, str, dict, float]:
-        spent: dict = {}
-        used = ask_sections.uses(parts[index], given)
-        asked = ask_sections.instruction(parts, index, size)
-        content = f"{head}\n\n提纲：\n{plan['text']}\n\n资料：\n{_material(used)}\n\n{asked}"
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
-        began = time.monotonic()
-        text, model = _asked(
-            settings, messages, report, usage=spent, slot=_MAP_SLOT, exact_max_tokens=SECTION_MAX_TOKENS,
+    question = ask_forms.title(form)
+    # 公司自己的利润表不用挑，一定交给排的那一步。
+    books = {item["n"] for item in passages if item.get("books")}
+    filings = FILING_PICKS if any(item.get("official") for item in passages) else ""
+    notes = earlier.get("notes")
+    if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
+        notes = _read_batches(
+            settings, _batches([item for item in passages if item["n"] not in books], BATCH_CHARS),
+            ask_forms.pick_prompt(form, trial.get("pick") or ask_style.SIFT) + filings,
+            f"题目：{question}", accept=ask_picks.checked, usage=report["usage"], report=report, tell=tell,
         )
-        return ask_sections.fitted(text, parts, index), model, spent, time.monotonic() - began
+    # 试写换了模型的，后面几步用它，用量另记：两个模型价钱不一样。
+    usage = report["usage"]
+    if trial.get("model"):
+        settings, usage = replace(settings, llm_model=trial["model"]), report.setdefault("writer_usage", {})
+    began = time.monotonic()
+    tell({"stage": "arranging"})
+    room = (SINGLE_CALL_CHARS if fast else ARRANGE_CHARS) - len(about)
+    items, reasons = ask_arrange.candidates(notes, passages, room, widen=widen, by_author=form["id"] == "debate")
+    by_number = {item["n"]: item for item in items}
+    pages = {number: ask_arrange.paged(item) for number, item in by_number.items()}
+    report["picks"] = list(by_number)
+    report["work"] = {"about": about, "notes": notes, "reply": ""}
+    arranged, model = ask_arrange.Arranged(), settings.llm_model or ""
+    if items:
+        prompt = ask_forms.arrange_prompt(form, trial["arrange"]) if trial.get("arrange") else (
+            ask_forms.arrange_prompt(form))
+        messages = [
+            {"role": "system", "content": prompt + filings + (BOOKS_PICKS if books else "")},
+            {
+                "role": "user",
+                "content": f"题目：{question}{about}\n\n资料：\n{ask_arrange.material(items, pages, reasons)}",
+            },
+        ]
+        arranged, model = _picked_out(settings, messages, pages, report, once=books, usage=usage)
+    report["write_s"] = round(time.monotonic() - began, 2)
+    if arranged.groups:
+        started = time.monotonic()
+        tell({"stage": "checking"})
+        recheck = "" if fast else ask_forms.recheck_prompt(form, trial.get("recheck", ask_style.RECHECK))
+        if recheck and any(cut.n in books for cut in arranged.cuts):
+            recheck += BOOKS_CHECK
+        try:
+            _more_around(arranged, by_number, pages, widen)
+            if recheck:
+                arranged = _looked_over(settings, recheck, arranged, by_number, pages, report, usage=usage)
+            arranged = _lead_checked(settings, question, arranged, by_number, pages, authors, report, usage=usage)
+        except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟排好的丢掉
+            logger.exception("排好以后的几步出错，照排好的交")
+            report["unchecked"] = f"{type(exc).__name__}: {exc}"[:200]
+        report["check_s"] = round(time.monotonic() - started, 2)
+    report["arranged"] = ask_arrange.as_json(arranged)
+    return ask_arrange.markdown(arranged, by_number, pages, ask_forms.of(form).nothing or NOTHING), model
 
-    written: list[str] = [""] * len(parts)
-    timing: list[dict] = [{} for _ in parts]
-    model = ""
-    # 不用 with：有一节没写成就不等别的几节了，线程在后台自己收尾。
-    pool = ThreadPoolExecutor(max_workers=MAP_WORKERS, thread_name_prefix="ask-section")
+
+def _picked_out(
+    settings: Settings, messages: list[dict], pages: dict[int, ask_arrange.Page], report: dict, *,
+    once: set[int], usage: dict,
+) -> tuple[ask_arrange.Arranged, str]:
+    """请模型选几处、排好、写开头，返回 (照编号取出来的原文, 模型名)。交回来的读不出来，换低一档的思考再要一次。
+
+    一组都没给是库里没讲到；给了却一处都对不上原文，和两次都读不出来一样报错，页面上可以再来一遍。
+    """
+    for chosen in (settings, _map_settings(settings)):
+        reply, model = _asked(
+            chosen, messages, report, usage=usage, exact_max_tokens=WRITE_MAX_TOKENS, json_object=True
+        )
+        report["work"]["reply"] = reply
+        data = ask_arrange.parse(reply)
+        if data is None:
+            logger.warning("排原文那一步交回来的读不出来：%s", reply[:200])
+            continue
+        arranged = ask_arrange.settle(data, pages, once=once)
+        if arranged.groups or not data["groups"]:
+            return arranged, model
+        logger.warning("排原文那一步选的都对不上原文：%s", reply[:200])
+    raise LLMError("AI 交回来的对不上原文")
+
+
+def _more_around(
+    arranged: ask_arrange.Arranged, by_number: dict[int, dict], pages: dict[int, ask_arrange.Page],
+    widen: Callable[[list[dict], int], None],
+) -> None:
+    """选中的几处，原来没放下前后文的补上：从头看的那一步、读者点「前后文」都要用。"""
+    chosen = [by_number[number] for number in dict.fromkeys(cut.n for cut in arranged.cuts)]
+    bare = [item for item in chosen if not item["before"] and not item["after"]]
+    widen(bare, CONTEXT_CHARS)
+    pages.update({item["n"]: ask_arrange.paged(item) for item in bare})
+
+
+def _looked_over(
+    settings: Settings, prompt: str, arranged: ask_arrange.Arranged, by_number: dict[int, dict],
+    pages: dict[int, ask_arrange.Page], report: dict, *, usage: dict,
+) -> ask_arrange.Arranged:
+    """排好的一页请模型从头看一遍（ask_style.RECHECK），照它说的改。改了哪几样、没看成的原因在 report["recheck"]。"""
     try:
-        futures = {pool.submit(write, index): index for index in range(len(parts))}
-        for future in as_completed(futures):
-            index = futures[future]
-            text, name, spent, seconds = future.result()
-            for key, value in spent.items():
-                usage[key] = usage.get(key, 0) + value
-            if not text:
-                raise LLMError("交回来是空的")
-            written[index], model = text, name
-            chars = len(ask_quotes.plain(text))
-            timing[index] = {"heading": parts[index].heading, "chars": chars, "s": round(seconds, 1)}
-            ready = written[: written.index("")] if "" in written else written
-            if live and ready:
-                tell({"stage": "writing", "text": "\n\n".join(ready)})
+        reply, _model = chat(
+            _map_settings(settings),
+            [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": ask_arrange.proof(arranged, by_number, pages)},
+            ],
+            usage=usage, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
+        )
     except (LLMError, LLMUnavailable) as exc:
-        logger.warning("有一节没写成，照提纲一口气写：%s", exc)
-        plan["whole"] = f"「{parts[index].heading or '开头'}」没写成"
-        return "", ""
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-    plan["sections"] = timing
-    return "\n\n".join(written), model
+        logger.warning("排好的没能从头看一遍，照原样交：%s", exc)
+        report["recheck"] = {"why": "模型没交回来"}
+        return arranged
+    done = ask_arrange.corrected(arranged, reply, pages)
+    if done is None:
+        report["recheck"] = {"why": "交回来的格式不对"}
+        return arranged
+    arranged, report["recheck"] = done
+    return arranged
+
+
+def _lead_checked(
+    settings: Settings, question: str, arranged: ask_arrange.Arranged, by_number: dict[int, dict],
+    pages: dict[int, ask_arrange.Page], authors: Iterable[str], report: dict, *, usage: dict,
+) -> ask_arrange.Arranged:
+    """开头几句只拿选中的几处核对，改一遍还对不上的整句去掉，去掉的记在 report["repair"]["removed"]。"""
+    found = ask_arrange.evidence(arranged, by_number, pages)
+    lead = _polish(
+        settings, question, arranged.lead, found, authors, ask_quotes.Evidence(found), report, usage=usage,
+        tell=lambda _event: None,
+    )
+    repair = report["repair"]
+    lead = ask_arrange.trusted(lead, repair["left"], arranged.cuts)
+    repair["removed"] = [item for item in repair.pop("left") if item["wrong"]]
+    return replace(arranged, lead=lead)
 
 
 def _unchecked(text: str, passages: list[dict], question: str) -> str:
@@ -612,178 +581,25 @@ def _unchecked(text: str, passages: list[dict], question: str) -> str:
         return ask_quotes.numbered(text)
 
 
-def _cited_material(text: str, passages: list[dict], also: Iterable[int] = ()) -> str:
-    """稿子引到的那几条资料，放得下再加上 also 那几条，都照原来的先后。"""
-    cited, kept, room = set(ask_quotes.cited(text)), set(), EDIT_CHARS - len(text)
-    for wanted in (cited, set(also) - cited):
-        for item in passages:
-            if item["n"] in wanted and _size(item) <= room:
-                room -= _size(item)
-                kept.add(item["n"])
-    return _material([item for item in passages if item["n"] in kept])
-
-
-def _stuck(settings: Settings, prompt: str, draft: str, report: dict, *, usage: dict) -> list[tuple[str, str]]:
-    """没读过资料的读者读一遍初稿（ask_reader），返回 [(哪一句, 卡在哪里)]，照文章里的先后。
-
-    没读成不影响往下改，原因和记下来的几处都在 report["reader"]。
-    """
-    text, said = ask_reader.numbered(draft)
-    try:
-        reply, _model = chat(
-            _map_settings(settings),
-            [{"role": "system", "content": prompt}, {"role": "user", "content": f"请读：\n\n{text}"}],
-            usage=usage, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
-        )
-    except (LLMError, LLMUnavailable) as exc:
-        logger.warning("没能请读者先读一遍，照初稿改：%s", exc)
-        report["reader"] = {"why": "模型没交回来"}
-        return []
-    found = ask_reader.parse(reply, len(said))
-    if found is None:
-        report["reader"] = {"why": "交回来的格式不对"}
-        return []
-    stuck = [(said[number - 1], why) for number, why in sorted(found.items())]
-    report["reader"] = {"stuck": [{"sentence": sentence[:300], "why": why} for sentence, why in stuck]}
-    return stuck
-
-
-def _edited(
-    settings: Settings, prompt: str, draft: str, stuck: list[tuple[str, str]], passages: list[dict],
-    evidence: ask_quotes.Evidence, report: dict, *, usage: dict,
-) -> str:
-    """初稿从头改一遍（ask_style.EDIT），附上读者卡住的几处（stuck）、程序数出来的几段（ask_reader.asks），和三种资料：
-    稿子引到的、公司自己的利润表、可能答得上那几处的。没改成、改完丢了东西的照初稿，原因记在 report["edit"]。
-    """
-    cited = ask_quotes.cited(draft)
-    also = [item["n"] for item in passages if item.get("books")]
-    also += [n for sentence, why in stuck for n in evidence.near(f"{sentence}\n{why}", cited)]
-    material = _cited_material(draft, passages, also)
-    try:
-        text, _model = chat(
-            _map_settings(settings),
-            [
-                {"role": "system", "content": prompt},
-                {
-                    "role": "user",
-                    "content": f"稿子：\n\n{draft}\n\n\n{ask_reader.asks(draft, stuck)}稿子引到的资料：\n\n{material}",
-                },
-            ],
-            usage=usage,
-            exact_max_tokens=MAP_MAX_TOKENS or None,
-        )
-    except (LLMError, LLMUnavailable) as exc:
-        logger.warning("初稿没改成，照初稿往下核对：%s", exc)
-        report["edit"] = {"used": False, "why": "模型没交回来"}
-        return draft
-    text = ask_quotes.with_next(ask_quotes.tidy(ask_quotes.normalize(text)), draft)
-    mended = ask_quotes.with_verdicts(ask_quotes.with_tables(text, draft), draft)
-    whole = ask_reader.joined(mended)
-    why = ask_quotes.lost(draft, whole)
-    report["edit"] = {"used": not why, "why": why, "chars": [len(draft), len(whole)]}
-    # 数太多的、一句一件事的各有几段，又讲一遍的有几句，税占得不合常理的有几行，改完还剩多少。
-    for name, count in (
-        ("crowded", ask_reader.crowded), ("scattered", ask_reader.scattered), ("repeated", ask_reader.repeated),
-        ("taxed", ask_reader.taxed),
-    ):
-        report["edit"][name] = [len(count(version)) for version in (draft, whole)]
-    if mended != text:
-        report["edit"]["mended"] = True
-    if why:
-        logger.warning("改过的稿子丢了东西（%s），照初稿往下核对", why)
-    return draft if why else whole
-
-
-def _verified(
-    settings: Settings, prompt: str, question: str, answer: str, issues: list[dict], passages: list[dict],
-    names: list[str], evidence: ask_quotes.Evidence, report: dict, *, usage: dict,
-) -> tuple[str, set[str]]:
-    """整篇拿它引到的原文逐句对一遍（ask_verify），对不上的几句改掉。引到的资料多的分几份同时对。
-    改了什么、没对成的原因记在 report["verify"]。
-
-    返回 (回答, 规则挑出来、模型说对得上的几句)。
-    """
-    text, units = ask_verify.numbered(answer, issues, evidence)
-    # 一处出处都没标的那一份没有东西可对，不问。
-    sizes = {item["n"]: _size(item) for item in passages}
-    parts = [part for part in ask_verify.parts(units, sizes, VERIFY_CHARS) if part[1]]
-
-    def check(part: tuple[range, set[int]]) -> tuple[tuple[dict, dict] | str, dict]:
-        """对这一份，返回 (要改的和对得上的，没对成是原因, 用量)。"""
-        among, refs = part
-        spent: dict = {}
-        only = f"这次只对第 {among[0]} 到 {among[-1]} 句，别的几句另外有人对。\n\n\n" if len(parts) > 1 else ""
-        material = _material([item for item in passages if item["n"] in refs])
-        try:
-            reply, _model = chat(
-                _map_settings(settings),
-                [
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": f"文章：\n\n{text}\n\n\n{only}文章引到的资料：\n\n{material}"},
-                ],
-                usage=spent, slot=_MAP_SLOT, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
-            )
-        except (LLMError, LLMUnavailable) as exc:
-            logger.warning("没能拿原文逐句对第 %s 到 %s 句，这几句只按规则核对：%s", among[0], among[-1], exc)
-            return "模型没交回来", spent
-        told = ask_verify.parse(reply, len(units))
-        if told is None:
-            return "交回来的格式不对", spent
-        fixes, fine = ({n: value for n, value in kind.items() if n in among} for kind in told)
-        return (fixes, fine), spent
-
-    fixes: dict[int, tuple[str, str]] = {}
-    fine: dict[int, str] = {}
-    missed: list[dict] = []
-    with ThreadPoolExecutor(max_workers=max(1, len(parts)), thread_name_prefix="ask-verify") as pool:
-        for (among, _refs), (told, spent) in zip(parts, pool.map(check, parts), strict=True):
-            for name, value in spent.items():
-                usage[name] = usage.get(name, 0) + value
-            if isinstance(told, str):
-                missed.append({"from": among[0], "to": among[-1], "why": told})
-                continue
-            fixes.update(told[0])
-            fine.update(told[1])
-    if parts and len(missed) == len(parts):
-        report["verify"] = {"why": missed[0]["why"]}
-        return answer, set()
-    texts, cleared = ask_verify.settled(units, fixes, fine)
-    answer, changed = ask_verify.apply(answer, units, fixes, passages, names, given=question, evidence=evidence)
-    report["verify"] = {
-        "sentences": len(units), "parts": len(parts), "found": len(fixes), "changed": changed, "cleared": cleared,
-        **({"missed": missed} if missed else {}),
-    }
-    return answer, texts
-
-
 def _polish(
     settings: Settings, question: str, draft: str, passages: list[dict], authors: Iterable[str],
-    evidence: ask_quotes.Evidence, report: dict, *, verify: str = "", usage: dict, tell: Callable[[dict], None],
+    evidence: ask_quotes.Evidence, report: dict, *, usage: dict, tell: Callable[[dict], None],
 ) -> str:
     """写好的初稿：原话换成库里的原字，文字收拾干净，按规则逐句核对；核不过的交给模型改一遍，再核一次。
-    给了 verify（说明）的，先由模型拿原文把整篇对一遍，规则挑出来的毛病一起交给它；它说对得上的不再改。
 
-    改这两遍出错不影响交稿：初稿照用，没改成的几句记在 report["repair"]["left"]。
+    改这一遍出错不影响交稿：初稿照用，没改成的几句记在 report["repair"]["left"]。
     """
     names = list(authors)
-    fine: set[str] = set()
 
     def check(text: str) -> tuple[str, list[dict]]:
         text, _counts = ask_quotes.settle(text, passages)
         text = ask_quotes.tidy(text, question)
-        text, issues = ask_quotes.review(text, passages, names, given=question, evidence=evidence)
-        return text, ask_verify.unsettled(issues, fine)
+        return ask_quotes.review(text, passages, names, given=question, evidence=evidence)
 
     answer, issues = check(draft)
     repair = {"found": len(issues), "changed": 0}
-    if issues or verify:
-        tell({"stage": "checking", "text": answer})
-    if verify:
-        answer, fine = _verified(
-            settings, verify, question, answer, issues, passages, names, evidence, report, usage=usage
-        )
-        answer, issues = check(answer)
     if issues:
+        tell({"stage": "checking", "text": answer})
         try:
             fixes, _model = chat(
                 _map_settings(settings), ask_quotes.repair_messages(question, answer, issues, passages),
@@ -995,7 +811,7 @@ def registered(conn, request_id: str) -> int | None:
     return int(row["id"]) if row else None
 
 
-# 同一个问题这么多天里写好过，再问就打开那一篇，要重写由读者自己点。
+# 同一个问题这么多天里读完过，再问就打开那一次的，要再来一遍由读者自己点。
 REUSE_DAYS = 30
 
 
@@ -1057,7 +873,7 @@ def start(
         return {"id": existing, "duplicate": True}
     choice = choice or default_choice(settings)
     chosen = apply_model(settings, choice)
-    form = form or ask_gather.recognise(question, scope, sources)
+    form = form or ask_gather.recognise(conn, question, scope, sources)
     question = ask_forms.title(form)
     found = ask_gather.gather(conn, form, scope, sources, purpose="display")
     stored_scope = {**scope_json(scope), "form": form}
@@ -1127,7 +943,7 @@ def start(
 
 def preview(conn, settings: Settings, question: str, form: dict | None, scope: Scope, sources, *, fast: bool) -> dict:
     """只看会交给模型哪些原文：不登记、不调模型（模型补的同义词和要点也就没有）。调检索时用。"""
-    form = form or ask_gather.recognise(question, scope, sources)
+    form = form or ask_gather.recognise(conn, question, scope, sources)
     found = _gathered(conn, form, scope, sources, fast=fast)
     passages = _passages(found, sources, settings)
     about = ask_gather.about(conn, form, scope, found, passages, _today(settings))
@@ -1220,7 +1036,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         ensure_search_session(conn)
     try:
         # 认领：还是 running 才整合（审核 R3）。排队时被标成出错（expire_stale_answers、服务重启）的不再跑，
-        # 免得读者点了「重写」以后同一条跑两遍、两份半截回答交替写同一行。
+        # 免得读者点了「再来一遍」以后同一条跑两遍、两份半截回答交替写同一行。
         row = conn.execute(
             "UPDATE llm_answers SET updated_at = now() WHERE id = %s AND status = 'running'"
             " RETURNING question, scope, stats",
@@ -1229,7 +1045,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         conn.commit()
         if row is None:
             return
-        # 登记时选的模型和强度（重写也沿用这一份）：扩词、分批读资料、写回答都用它。
+        # 登记时选的模型和强度（再来一遍也沿用这一份）：扩词、分批读资料、挑和排都用它。
         choice = stored_choice(settings, row["stats"])
         settings = apply_model(settings, choice)
         stored = row["scope"] or {}
@@ -1237,8 +1053,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         scope = live_scope(scope_from_json(stored), sources)
         form = ask_forms.stored(stored)
         if form is None:
-            # 以前登记的、没写成的，点「重写」照现在的写法写。
-            form = ask_gather.recognise(ask_forms.OLD_BUTTONS.get(row["question"], row["question"]), scope, sources)
+            # 以前登记的、没写成的，点「再来一遍」照现在的做法来。
+            asked = ask_forms.OLD_BUTTONS.get(row["question"], row["question"])
+            form = ask_gather.recognise(conn, asked, scope, sources)
             stored = {**stored, "form": form}
         question = ask_forms.title(form)
         expansions: dict[str, list[str]] = {}
@@ -1299,7 +1116,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             conn.commit()
 
         def widen(items: list[dict], extra_chars: int) -> None:
-            ask_gather.widen(conn, items, extra_chars)
+            ask_gather.widen(conn, sources, items, extra_chars)
             conn.commit()
 
         answer, model = compose(
@@ -1309,7 +1126,10 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         if not (answer or "").strip():
             raise LLMError("模型返回了空回答")
         finished = time.monotonic()
-        cited = set(cited_numbers(answer, len(passages)))
+        if arranged := report.get("arranged"):
+            cited = {cut["n"] for group in arranged["groups"] for cut in group["cuts"]}
+        else:
+            cited = set(cited_numbers(answer, len(passages)))
         unread = set(report.get("unread_citations", []))
         for item in passages:
             if item["n"] in unread:
@@ -1325,7 +1145,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "passages": len(passages),
             "cited": len(cited),
             "chars": chars,
-            "batches": 1 if chars <= SINGLE_CALL_CHARS else len(_batches(_to_pick(passages), BATCH_CHARS)),
+            "batches": 1 if chars <= SINGLE_CALL_CHARS else len(_batches(passages, BATCH_CHARS)),
             "failed_batches": report.get("failed_batches", []),
             "timed_out_batches": report.get("timed_out_batches", []),
             "map_effort": report.get("map_effort", ""),
@@ -1334,12 +1154,12 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "version": ask_forms.VERSION,
             "form": form["id"],
         }
-        # 原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、还剩哪几句（ask._polish）；
-        # 挑了几条、哪几条整段给了写的那一步；提纲；从头改的那一遍用没用上；核对的程序出了什么错（compose）。
-        kept = ("quotes", "repair", "picks", "plan", "reader", "edit", "verify", "unchecked")
+        # 排好的原文（ask_arrange.as_json）；原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、
+        # 还剩哪几句（_polish）；哪几条整段给了排的那一步；从头看的那一遍改了什么；核对的程序出了什么错（compose）。
+        kept = ("arranged", "quotes", "repair", "picks", "recheck", "unchecked")
         stats.update({key: report[key] for key in kept if key in report})
         if stored.get("unlisted"):
-            # 试写的留着底稿：初稿、分批读的结果，下一次换了提示词可以接着写（earlier_work）。
+            # 试写的留着底稿：分批读的结果、模型交回来的原样，下一次换了提示词可以接着排（earlier_work）。
             stats["work"] = report["work"]
         if choice.fast and scope.article_id is not None and found is not None and found.whole:
             # 快答只问一篇、整篇都读了：和全读读到的一样，页面上不再给「全读再答一遍」。
@@ -1369,9 +1189,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         conn.rollback()
         # 模型那边的原因（余额、限流、超时）照写；程序自己的错读者用不上，记进 stats.failure 给维护的人看。
         told = isinstance(exc, LLMError | LLMUnavailable)
-        message = str(exc) if told else "没写成，程序出了错。可以重写。"
+        message = str(exc) if told else "程序出了错，没做成。可以再来一遍。"
         failure = {} if told else {"failure": f"{type(exc).__name__}: {exc}"[:300]}
-        # 写到一半的回答不留：页面上只给「重写」，不把没写完的当成回答。
+        # 写到一半的回答不留：页面上只给「再来一遍」，不把没写完的当成回答。
         conn.execute(
             "UPDATE llm_answers SET status = 'error', error = %s, answer = '',"
             " stats = (coalesce(stats, '{}'::jsonb) - 'progress') || %s, updated_at = now() WHERE id = %s",
@@ -1384,7 +1204,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
 
 def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None = None) -> bool:
-    """出错的那次再写一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重写」。"""
+    """出错的那次照现在的做法再来一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「再来一遍」。"""
     asked = conn.execute("SELECT scope FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()
     form = ask_forms.stored(asked["scope"]) if asked else None
     note = form is not None and form["id"] in ask_forms.NOTE_FORMS
@@ -1392,15 +1212,15 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",
-            (f"{reason}。到时候再点「重写」。", answer_id),
+            (f"{reason}。到时候再来一遍。", answer_id),
         )
         conn.commit()
         return False
     row = conn.execute(
         "UPDATE llm_answers SET status = 'running', error = '', answer = '',"
-        " stats = coalesce(stats, '{}'::jsonb) - 'progress' - 'failure', updated_at = now()"
+        " stats = (coalesce(stats, '{}'::jsonb) - 'progress' - 'failure') || %s, updated_at = now()"
         " WHERE id = %s AND status = 'error' RETURNING id",
-        (answer_id,),
+        (Jsonb({"version": ask_forms.VERSION}), answer_id),
     ).fetchone()
     conn.commit()
     if row is None:
@@ -1416,9 +1236,9 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
 
 
 def mark_interrupted(conn) -> int:
-    """进程重启时，上次没写完的标成出错，页面上可以重写。"""
+    """进程重启时，上次没做完的标成出错，页面上可以再来一遍。"""
     rows = conn.execute(
-        "UPDATE llm_answers SET status = 'error', error = '服务重启，写到一半断了。可以重写。', answer = '',"
+        "UPDATE llm_answers SET status = 'error', error = '服务重启，做到一半断了。可以再来一遍。', answer = '',"
         " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
         " WHERE status = 'running' RETURNING id"
     ).fetchall()
