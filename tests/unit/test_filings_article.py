@@ -240,6 +240,10 @@ def sentence_of(*paragraphs: str) -> str:
      ("23.76", "下降2.39个百分点")),
     ("截至2026年9月 1,493；截至2025年末 $—", "", ("截至2026年9月", "截至2025年末"), ("1,493", "$—")),
     ("Total：$53,398", "Total", ("",), ("$53,398",)),
+    ("Gross margin：2026年第三季度 57.1%；同比变动 150 basis points", "Gross margin", ("2026年第三季度", "同比变动"),
+     ("57.1%", "150 basis points")),
+    ("有效税率：2026年 21.5%；变动 (1) ppt", "有效税率", ("2026年", "变动"), ("21.5%", "(1) ppt")),
+    ("Buildings：30 years", "Buildings", ("",), ("30 years",)),
     ("流动资产：", "流动资产", (), ()),
 ])
 def test_a_line_of_a_table_goes_back_into_its_cells(line, label, names, values):
@@ -250,6 +254,7 @@ def test_a_line_of_a_table_goes_back_into_its_cells(line, label, names, values):
     "（人民币千元）", "公司靠会员费赚钱。", "－增值服务；", "变动原因：本期 增加较多；上期 主要是销量增加",
     "A quarterly cash dividend was declared on October 14, 2026, and paid on November 13, 2026.",
     "调整项目：(i)以股份为基础的薪酬开支；(ii)收购产生的无形资产摊销。", "",
+    "• Gross margin increased 150 basis points", "• increase of 360 basis points; and",
 ])
 def test_words_are_not_taken_for_a_table(line):
     assert filings.row(line) is None

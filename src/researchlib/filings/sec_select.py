@@ -506,7 +506,7 @@ def _columns(head: list[str], row: list[str]) -> dict[tuple[date, date], tuple[D
     for name, text in zip(head[1:], row[1:], strict=False):
         named, digits = column_zh(name, head[0]), re.search(r"\d[\d,]*(?:\.\d+)?", text)
         column, quarter = _COLUMN.match(named), _QUARTER_COLUMN.match(named)
-        if not digits or "%" in text or not (column or quarter):
+        if not digits or "%" in text or not (column or quarter) or "变动" in named:
             continue
         if column:
             end = date(int(column[1]), int(column[2]), int(column[3]))

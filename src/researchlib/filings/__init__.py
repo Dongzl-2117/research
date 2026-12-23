@@ -19,6 +19,10 @@ _VALUE = re.compile(
     r"(?:HK|US|RMB)?[$¥€£\d,.%％()（）+\-–—−*/⁽⁾⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉx倍]{1,24}(?:bps|pp)?"
     r"|(?:增加|减少|上升|下降|提[高升]|降低)?\d[\d,.]*个百分点|不[适適]用|(?i:n[/.]?[am]\.?)\*{0,2}")
 
+# 数和单位中间空一格的：「150 basis points」「(1) ppt」「30 years」。前面是列名。
+_MEASURED = re.compile(
+    r"(?:(.*) )?(\(?\d[\d.,]*+\)? (?:basis points?|percentage points?|bps|ppts?|points|days|weeks|months|years))")
+
 
 @dataclass(frozen=True)
 class Row:
@@ -35,11 +39,19 @@ def row(line: str) -> Row | None:
     label, _colon, first = first.rpartition("：")
     if label and not first and not others:
         return Row(label)
-    cells = [piece.rpartition(" ") for piece in (first, *others)]
     # 「… paid on November 13, 2026.」最后也是个数，前面没有行名，是一句话。
-    if not (label or others) or not all(_VALUE.fullmatch(value) for _name, _space, value in cells):
+    cells = [_cell(piece) for piece in (first, *others)] if label or others else []
+    if not cells or None in cells:
         return None
-    return Row(label, tuple(name for name, _space, _value in cells), tuple(value for _name, _space, value in cells))
+    return Row(label, tuple(name for name, _value in cells), tuple(value for _name, value in cells))
+
+
+def _cell(piece: str) -> tuple[str, str] | None:
+    """「2026年第三季度 $1,338,193」拆成列名和数。最后不是数的，是 None。"""
+    if measured := _MEASURED.fullmatch(piece):
+        return measured[1] or "", measured[2]
+    name, _space, value = piece.rpartition(" ")
+    return (name, value) if _VALUE.fullmatch(value) else None
 
 
 def is_filing(raw_meta: Mapping | None) -> bool:

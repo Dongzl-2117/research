@@ -1,8 +1,19 @@
 """英文财报里的科目、列名、单位配什么中文。"""
 
+import re
+
 import pytest
 
-from researchlib.filings.glossary import MOST, annotated, as_filed, chapter_zh, column_zh, label_zh, unit_zh
+from researchlib.filings.glossary import (
+    MOST,
+    annotated,
+    as_filed,
+    chapter_zh,
+    column_zh,
+    label_zh,
+    rate_zh,
+    unit_zh,
+)
 
 
 @pytest.mark.parametrize("label, expected", [
@@ -57,6 +68,36 @@ def test_diluted_is_read_with_the_line_above(group, expected):
     ("As at September 30, 2026 (Unaudited) RMB’000", "2026年9月30日 人民币千元"),
     ("For the nine months ended September 30, 2026 US$ million", "2026年9月30日止九个月 百万美元"),
     ("Three Months Ended September 30, 2026 HK$", "2026年9月30日止三个月 港元"),
+    # 两期相比的，变动写在后面；只写在一项上面的「变动%」留在那一项后面。
+    ("Change Q3’26 vs. Q3’25", "2026年第三季度较2025年第三季度 变动"),
+    ("Change YTD’26 vs. YTD’25 Constant Currency Change", "2026年初至今较2025年初至今 按不变汇率 变动"),
+    ("Change March 31, 2026 vs. December 31, 2025", "2026年3月31日较2025年12月31日 变动"),
+    ("Percent Change 2026 versus 2025 Three Months Ended October 2, 2026 Unit Cases¹", (
+        "2026年10月2日止三个月 2026较2025 Unit Cases¹ 变动%")),
+    ("2025 vs. 2024 Change $", "2025较2024 变动金额"), ("Percentage Change Third Quarter", "第三季度 变动%"),
+    ("Year-over-Year Change", "同比变动"), ("Quarter-over-Quarter % Change", "环比变动%"),
+    ("% Change Better (Worse)", "变动% 改善（变差）"),
+    ("THREE MONTHS ENDED AUGUST 31, % CHANGE EXCLUDING CURRENCY CHANGES⁽¹⁾", "8月31日止三个月 变动% 剔除汇率影响⁽¹⁾"),
+    ("For the year ended December 31, % Change in NT$ from 2023", "12月31日止年度 较2023 变动%（按新台币）"),
+    ("Quarter Ended $ Change", "季度变动金额"), ("Year Ended Change", "年度变动"),
+    ("Quarter Ended Jun 28, 2026 As a % of Total Net Revenues", "2026年6月28日止季度 占收入%"),
+    ("Quarter Ended Jun 28, 2026 As a % of North America Total Net Revenues", (
+        "2026年6月28日止季度 占 North America 收入%")),
+    ("Fiscal Quarter Ended August 2, 2026 (As a percentage of net revenue)", "2026年8月2日止季度 占收入%"),
+    ("Three Months Ended Sep 26, 2026 % of Net Revenue¹", "2026年9月26日止三个月 占收入%¹"),
+    ("Three Months Ended Sep 26, 2026 Amount", "2026年9月26日止三个月"), ("Amount", "金额"), ("2026 Amount", "2026"),
+    ("As of or for the three months ended September 30, 2026", "2026年9月30日止三个月"),
+    ("Total", "合计"), ("Total 2026", "2026 合计"),
+    ("Three Months Ended June 27, 2026 Total", "2026年6月27日止三个月 合计"),
+    ("First Three Quarters 2026 Total Segments", "2026年前三季度 分部合计"),
+    ("First Three Quarters Year over year change", "前三季度 同比变动"),
+    ("2025 Compared to 2024 Change in constant dollars", "2025较2024 剔除汇率影响的变动"),
+    ("Third Quarter Year over year change (Percentage)", "第三季度 同比变动%"),
+    # 认得一半的照原样，不拆开译。
+    ("Total retained loans", "Total retained loans"), ("Gross Carrying Amount", "Gross Carrying Amount"),
+    ("Percentage of total wafer revenue(1)", "Percentage of total wafer revenue(1)"),
+    ("Change in Unrealized Gains (Losses)", "Change in Unrealized Gains (Losses)"),
+    ("Year of commencement of commercial production", "Year of commencement of commercial production"),
 ])
 def test_column_names(name, expected):
     assert column_zh(name) == expected
@@ -129,3 +170,28 @@ def test_a_long_passage_is_not_buried_in_chinese():
 def test_page_marks_and_official_brackets_are_not_taken_off():
     assert as_filed("〔第 9 页〕\nNet sales〔净销售收入〕 rose") == "〔第 9 页〕\nNet sales rose"
     assert as_filed("收入〔注一〕上升") == "收入〔注一〕上升"
+
+
+@pytest.mark.parametrize("zh, group, cells, expected", [
+    ("毛利", "", [("2026", "42.8%"), ("2025", "42.2%"), ("% Change", "60 bps")], "毛利率"),
+    ("毛利", "", [("2026", "62,559"), ("2025", "53,630"), ("% Change", "17%")], "毛利"),
+    ("经营利润", "As a percentage of net sales:", [("2026", "4.2%")], "经营利润率"),
+    ("经营利润", "Year-over-Year Percentage Change:", [("2026", "12%")], "经营利润"),
+    ("净利润", "", [("2026 vs. 2025", "12%")], "净利润"), ("收入", "", [("2026", "100%")], "收入"),
+])
+def test_a_row_of_percentages_is_a_rate(zh, group, cells, expected):
+    assert rate_zh(zh, group, cells) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Gross margin increased 150 basis points to 57.1%, on lower costs.", "毛利率"),
+    ("Gross margin was 54% and 52% for the three months ended June 27, 2026.", "毛利率"),
+    ("Gross margin increased $8.9 billion or 17%. Cloud gross margin percentage decreased to 66%.", "毛利"),
+    ("Net income of €5.0 billion on a gross margin of 57.5%", "毛利率"),
+    ("Lower gross margin at two units. Gross margin decreased 20 basis points.", "毛利率"),  # 同一段里别处看得出
+    ("Revenue, gross margin, and operating income included an impact of 3%.", "毛利、毛利率"),
+    ("Our business could face lower gross margins.", "毛利、毛利率"),
+])
+def test_gross_margin_is_an_amount_or_a_rate(text, expected):
+    shown = annotated(text)
+    assert re.search(r"gross margins?〔([^〕]+)〕", shown, re.I)[1] == expected and as_filed(shown) == text
