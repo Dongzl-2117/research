@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from researchlib import embeddings, people, query_words
+from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
@@ -749,14 +749,6 @@ def analyze(
                 if name not in authors:
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
-        # 人名按这个人的几种叫法找：搜「段永平」，写「阿段」的也要（people）。
-        persons = people.named(masked)
-        for _start, _end, names in persons:
-            bare, told = False, True
-            if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
-                found.append((names[0], "word", names, None))
-        for start, end, _names in reversed(persons):
-            masked = masked[:start] + _SPLITTER + masked[end:]
         whole = masked == piece
         masked = apart(query_words.asked(masked))
         rest = _pieces(conn, masked)
