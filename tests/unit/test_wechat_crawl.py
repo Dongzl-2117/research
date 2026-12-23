@@ -3,7 +3,7 @@
 import io
 import json
 import urllib.request
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -11,6 +11,7 @@ import pytest
 
 from researchlib import wechat_crawl
 from researchlib.sources import Source, load_sources, require_source
+from researchlib.textutil import SHANGHAI
 from researchlib.wechat_crawl import (
     Dajiala,
     DajialaError,
@@ -634,6 +635,76 @@ def test_main_does_not_count_the_month_done_when_posts_are_left_or_a_page_failed
     # 试跑不记。
     _run_main(tmp_path, monkeypatch, [*argv, "--dry-run"], left)
     assert not path.exists()
+
+
+def test_idle_source_is_listed_once_a_week_until_it_posts_again(tmp_path):
+    """停更的号（库里最新一篇早于 --idle-after 天）7 天查一次列表；有了新文章、没记过上次哪天查的，都照常查。"""
+    old = datetime(2026, 8, 28, 9, 0, tzinfo=SHANGHAI)
+    listed = date(2026, 12, 20)
+    wait = wechat_crawl.idle_wait
+    assert wait(old, listed, date(2026, 12, 20), 30) == date(2026, 12, 27)
+    assert wait(old, listed, date(2026, 12, 26), 30) == date(2026, 12, 27)
+    assert wait(old, listed, date(2026, 12, 27), 30) is None
+    # 库里的时间不带时区时当成 UTC，照样能比。
+    assert wait(datetime(2026, 8, 28, 1, 0), listed, date(2026, 12, 23), 30) == date(2026, 12, 27)
+    # 又发文章了：最新一篇在 30 天以内，回到每次都查。
+    assert wait(datetime(2026, 12, 10, 9, 0, tzinfo=SHANGHAI), listed, date(2026, 12, 23), 30) is None
+    assert wait(old, None, date(2026, 12, 23), 30) is None
+    assert wait(None, listed, date(2026, 12, 23), 30) is None
+    assert wait(old, listed, date(2026, 12, 23), 0) is None
+    # 记下的日子在今天以后（钟调过）不信它。
+    assert wait(old, date(2026, 12, 30), date(2026, 12, 23), 30) is None
+
+    assert wechat_crawl._last_listed(tmp_path) is None
+    wechat_crawl._note_listed(tmp_path, listed)
+    assert wechat_crawl._last_listed(tmp_path) == listed
+    (tmp_path / "raw" / "last-listed.json").write_text("坏了", encoding="utf-8")
+    assert wechat_crawl._last_listed(tmp_path) is None
+
+
+def test_main_skips_the_paid_list_call_for_an_idle_source_and_resumes_by_itself(tmp_path, monkeypatch, capsys):
+    argv = ["--source", "gudujinhuati", "--no-import", "--idle-after", "30"]
+    inbox = tmp_path / "inbox" / "gudujinhuati"
+    today = datetime.now(SHANGHAI).date()
+    newest = {"at": datetime.now(SHANGHAI) - timedelta(days=100)}
+    monkeypatch.setattr(wechat_crawl, "newest_article", lambda conn, source_id: newest["at"])
+    plain = wechat_crawl.CrawlReport(source_id="gudujinhuati", source_name="孤独进化体")
+
+    # 第一次没有记录：照常查，记下今天查过。
+    code, seen = _run_main(tmp_path, monkeypatch, argv, plain)
+    assert code == 0 and "look_back" in seen
+    assert wechat_crawl._last_listed(inbox) == today
+    capsys.readouterr()
+    # 同一周里再跑：不查列表，照样算成功，说清下次哪天查。
+    code, seen = _run_main(tmp_path, monkeypatch, argv, plain)
+    out = capsys.readouterr().out
+    assert code == 0 and seen == {}
+    assert "这次不查" in out and (today + timedelta(days=7)).isoformat() in out
+    # 手动 --dry-run 是人要看列表，不管歇不歇；也不改记录。
+    wechat_crawl._note_listed(inbox, today - timedelta(days=3))
+    code, seen = _run_main(tmp_path, monkeypatch, [*argv, "--dry-run"], plain)
+    assert "look_back" in seen and wechat_crawl._last_listed(inbox) == today - timedelta(days=3)
+    # 满 7 天：再查一次。这次有文章没取完，不记，明天照常再查。
+    wechat_crawl._note_listed(inbox, today - timedelta(days=7))
+    left = wechat_crawl.CrawlReport(source_id="gudujinhuati", source_name="孤独进化体", later=1)
+    code, seen = _run_main(tmp_path, monkeypatch, argv, left)
+    assert "look_back" in seen and wechat_crawl._last_listed(inbox) == today - timedelta(days=7)
+    code, seen = _run_main(tmp_path, monkeypatch, argv, plain)
+    assert "look_back" in seen and wechat_crawl._last_listed(inbox) == today
+    # 又发文章了：昨天刚查过也照常查。
+    newest["at"] = datetime.now(SHANGHAI) - timedelta(days=2)
+    code, seen = _run_main(tmp_path, monkeypatch, argv, plain)
+    assert code == 0 and "look_back" in seen
+    # 不带 --idle-after 的来源不看也不写这份记录。
+    code, seen = _run_main(tmp_path, monkeypatch, ["--source", "latepost", "--no-import"], plain)
+    assert "look_back" in seen and not (tmp_path / "inbox" / "latepost" / "raw" / "last-listed.json").exists()
+
+
+def test_main_rejects_idle_after_outside_the_daily_crawl(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    assert wechat_crawl.main(["--source", "gudujinhuati", "--idle-after", "-1"]) == 2
+    assert wechat_crawl.main(["--source", "gudujinhuati", "--backfill", "--idle-after", "30"]) == 2
+    assert wechat_crawl.main(["--source", "gudujinhuati", "--list-only", "--idle-after", "30"]) == 2
 
 
 def test_look_back_is_refused_with_backfill(monkeypatch, tmp_path, capsys):

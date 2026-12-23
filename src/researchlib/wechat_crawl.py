@@ -38,7 +38,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from html import unescape
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -69,6 +69,9 @@ LOOK_BACK_RUNS = 5
 ARTICLE_CALL_CNY = 0.03
 LISTING_NAME = "post-history.jsonl"
 LOOK_BACK_NAME = "look-back.json"
+# 停更的号（--idle-after）这么多天才查一次列表。
+IDLE_EVERY_DAYS = 7
+LAST_LISTED_NAME = "last-listed.json"
 STATE_NAME = "post-history-state.json"
 # 纯视频、纯音乐没有可归档的正文。纯图片、纯文字、图文、转载留下。
 _NON_ARTICLE_TYPES = frozenset({5, 7})
@@ -1205,6 +1208,38 @@ def _note_look_back(inbox: Path, today: date, *, pages: int, done: bool) -> None
     _write(inbox / "raw" / LOOK_BACK_NAME, json.dumps(record, ensure_ascii=False))
 
 
+def _shanghai_day(moment: datetime) -> date:
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(SHANGHAI).date()
+
+
+def _last_listed(inbox: Path) -> date | None:
+    """上一次查到列表是哪天（--idle-after 记的）。没记过、读不出来都当成没查过。"""
+    try:
+        data = json.loads((inbox / "raw" / LAST_LISTED_NAME).read_text(encoding="utf-8"))
+        return date.fromisoformat(data["day"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _note_listed(inbox: Path, today: date) -> None:
+    _write(inbox / "raw" / LAST_LISTED_NAME, json.dumps({"day": today.isoformat()}, ensure_ascii=False))
+
+
+def idle_wait(newest: datetime | None, last: date | None, today: date, idle_after: int) -> date | None:
+    """停更的号不用天天花钱查列表。这次该歇着就返回下次查的日期，该查返回 None。
+
+    库里最新一篇早于 idle_after 天算停更，停更期间 IDLE_EVERY_DAYS 天查一次。一查到新文章，库里最新一篇变近，
+    自己回到每次都查。库里一篇都没有、还没记过上次哪天查的，都照常查。
+    """
+    if idle_after <= 0 or newest is None or last is None:
+        return None
+    if (today - _shanghai_day(newest)).days < idle_after:
+        return None
+    due = last + timedelta(days=IDLE_EVERY_DAYS)
+    # 记下的日子在今天以后（钟调过），不信它。
+    return due if last <= today < due else None
+
+
 def _parse_since(text: str) -> date | None:
     if not text:
         return None
@@ -1258,10 +1293,20 @@ def main(argv: list[str] | None = None) -> int:
         default=0,
         help=f"同上，但一个月只核一次，核完就不再核；没核完的隔天再核，一个月最多 {LOOK_BACK_RUNS} 次。定时脚本用",
     )
+    parser.add_argument(
+        "--idle-after",
+        type=int,
+        default=0,
+        help=f"库里最新一篇早于这么多天就算停更：停更期间 {IDLE_EVERY_DAYS} 天才查一次列表，"
+        "有了新文章自己回到每次都查。定时脚本用，--dry-run 时不管它",
+    )
     args = parser.parse_args(argv)
     paging = bool(args.backfill or args.list_only)
     if args.look_back < 0 or args.monthly_look_back < 0:
         print("拒绝：--look-back 和 --monthly-look-back 不能是负数", file=sys.stderr)
+        return 2
+    if args.idle_after < 0 or (args.idle_after and paging):
+        print("拒绝：--idle-after 不能是负数，也只用于日常抓取", file=sys.stderr)
         return 2
     if (args.look_back or args.monthly_look_back) and paging:
         print("拒绝：--look-back 和 --monthly-look-back 只用于日常抓取，回填用 --max-pages / --since", file=sys.stderr)
@@ -1352,15 +1397,30 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.db import prepare
     from researchlib.ingest.cli import run_markdown_ingest
 
+    idle = args.idle_after if not paging and not args.dry_run else 0
     conn = prepare(settings)
     try:
-        report = run(conn)
+        newest = newest_article(conn, source.id) if idle else None
+        wait = idle_wait(newest, _last_listed(inbox), today, idle)
+        report = CrawlReport(source_id=source.id, source_name=source.name) if wait else run(conn)
     except DajialaError as exc:
         print(f"抓取失败：{exc}（这次花费 {client.cost:.2f} 元）", file=sys.stderr)
         return 1
     finally:
         conn.close()
-    print(report.render())
+    if wait:
+        print(
+            f"来源: {source.id}（{source.name}）\n"
+            f"库里最新一篇是 {_shanghai_day(newest).isoformat()}，超过 {idle} 天没有新文章："
+            f"这段时间 {IDLE_EVERY_DAYS} 天查一次列表。\n"
+            f"这次不查，下次 {wait.isoformat()}（省约 {LIST_CALL_CNY:.2f} 元）",
+            flush=True,
+        )
+    else:
+        print(report.render())
+        # 列表查到了、新文章也都取下来了才记：有没取完或取失败的，明天照常再查。
+        if idle and not report.failed and not report.later:
+            _note_listed(inbox, today)
     # 这个月算核完：多核的几页都查到了，这次也没有取不完留到下次的。没核完的隔天再核，一个月最多 LOOK_BACK_RUNS 次。
     if monthly and not args.dry_run and report.look_back:
         _note_look_back(
