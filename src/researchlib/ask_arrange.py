@@ -298,6 +298,10 @@ def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
     # 「他们是这样做的：」下面没有了、带不下的，这一句也不摆。
     while last > marked[1] and readable.announces(page.sentence(last)):
         last -= 1
+    # 引的是别人的话，下面署着「——巴菲特」：署名一起摆，不然读者当成文章作者自己说的。
+    by = readable.signature([page.sentence(at) for at in range(count)], last)
+    if by and page.size(first, by) <= CUT_MOST + CUT_SPARE:
+        last = by
     text = page.text(first, last)
     return Cut(number, text, _key(text, key))
 
