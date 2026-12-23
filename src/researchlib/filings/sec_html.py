@@ -313,7 +313,9 @@ class Seen(NamedTuple):
     text: str  # 印着的字
 
 
-CURRENCY = {"USD": "美元", "CNY": "人民币", "TWD": "新台币", "EUR": "欧元"}
+CURRENCY = {"USD": "美元", "CNY": "人民币", "TWD": "新台币", "EUR": "欧元", "HKD": "港元", "GBP": "英镑", "JPY": "日元",
+            "CHF": "瑞士法郎", "DKK": "丹麦克朗", "SEK": "瑞典克朗", "CAD": "加元", "AUD": "澳元", "SGD": "新加坡元",
+            "BRL": "雷亚尔"}
 _TIMES = {3: "千", 6: "百万", 9: "十亿"}
 # 期初余额印在这一期的列里，标签上写的是前一天。
 _OPENING_ROW = re.compile(r"\b(?:beginning|opening|start of)\b|^balances?\b", re.I)
@@ -439,13 +441,13 @@ class Tags:
     @property
     def called(self) -> int:
         """公司管这一年叫哪个财年。文件里没写的是 0。"""
-        return self.fiscal and fiscal_year(self.reported, self.year_end) - self.early
+        return fiscal_year(self.reported, self.year_end) - self.early if self.fiscal and self.reported else 0
 
     @cached_property
-    def reported(self) -> date:
-        """这份财报截到哪一天：表里的数标得最多的那一天。"""
+    def reported(self) -> date | None:
+        """这份财报截到哪一天：表里的数标得最多的那一天。只标了封面、表里一个数都没标的没有。"""
         ends = Counter(self.periods[one.tag.context].end for one in self.seen if one.tag.context in self.periods)
-        return ends.most_common(1)[0][0]
+        return ends.most_common(1)[0][0] if ends else None
 
 
 def _most(units: Counter) -> str:
@@ -701,7 +703,8 @@ _DASHES = frozenset(("—", "–", "-", "−", "--", "N/A", "n/a", "NM", "nm", "
 _LONE = re.compile(r"[-–−—+]|\*+")  # 自己就能当一个数的记号
 _DECORATION = re.compile(rf"{_MONEY}|[\s()（）%+\-–—−*⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ]|(?:bps|bp|pts?\.?|pp|[xX])$")
 _PLAIN_FIGURE = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?")
-_YEAR = re.compile(r"(?:19|20)\d\d(?:\s*[-–—]\s*(?:19|20)\d\d)?\s*(?:[⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ*†‡]+|\(\w\))?")
+_YEAR = re.compile(  # 「2025」「2027-2028」「2026 US$」
+    r"(?:19|20)\d\d(?:\s*[-–—]\s*(?:19|20)\d\d)?\s*(?:RMB|(?:US|NT|HK)?\$|€)?\s*(?:[⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ*†‡]+|\(\w\))?")
 
 
 _RANGE = re.compile(r"(\S*\d\S*)\s*(?:-|–|—|to)\s*(\S*\d\S*)")
@@ -842,7 +845,7 @@ def _values(row: list[_Cell]) -> list[_Cell]:
 
 
 def _dated(text: str) -> bool:
-    """单独一个年份（「2027-2028」也算），后面顶多带个注号：多半是列名。"""
+    """单独一个年份（「2027-2028」也算），后面顶多带币种、注号：多半是列名。"""
     return _YEAR.fullmatch(text) is not None
 
 

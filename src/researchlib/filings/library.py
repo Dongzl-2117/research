@@ -60,9 +60,10 @@ def meta_of(item: Converted, parts: list[Part]) -> dict:
 
 
 def stored_versions(conn, source_id: str) -> dict[str, dict]:
-    """库里已有的：{external_id: raw_meta}。"""
-    rows = conn.execute("SELECT external_id, raw_meta FROM articles WHERE source_id = %s", (source_id,)).fetchall()
-    return {row["external_id"]: row["raw_meta"] or {} for row in rows}
+    """库里已有的：{external_id: raw_meta，加上发布时间}。"""
+    rows = conn.execute(
+        "SELECT external_id, published_at, raw_meta FROM articles WHERE source_id = %s", (source_id,)).fetchall()
+    return {row["external_id"]: {**(row["raw_meta"] or {}), "published_at": row["published_at"]} for row in rows}
 
 
 def save(conn, source_id: str, item: Converted, matcher: CompanyMatcher) -> str:
