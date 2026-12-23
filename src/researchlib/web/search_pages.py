@@ -53,6 +53,8 @@ from researchlib.web.scoping import resolve_scope
 router = APIRouter()
 
 PAGE_SIZE = 20
+# 公司财报的表格，一条里至少摆几行。
+TABLE_ROWS = 5
 QUERY_CHARS = 500
 # 时间那一栏逐年列几年，再往前并成一项。
 YEARS = 5
@@ -228,9 +230,9 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
 
 def excerpt(fragment, groups, *, filing: bool = False) -> readable.Shown:
-    """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆。"""
+    """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。"""
     shown = readable.excerpt(readable.tidy(fragment.text), groups, near=fragment.peak.body or "")
-    return readable.named(shown) if filing else shown
+    return readable.filed(shown, rows=TABLE_ROWS) if filing else shown
 
 
 def _best_first(laid: list, official: set[str]) -> list:

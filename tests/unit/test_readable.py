@@ -2,6 +2,8 @@
 
 import time
 
+import pytest
+
 from researchlib import readable
 
 SHOP = [(1.0, ("开市客", "costco")), (0.4, ("赚钱", "赚的", "赚"))]
@@ -118,15 +120,54 @@ def test_rows_of_a_filing_keep_the_name_of_their_table():
     every = readable.units(lines)
 
     def shown(first, last):
-        return readable.named(readable.show(lines, every[first], every[last]))
+        return readable.filed(readable.show(lines, every[first], every[last]))
 
     assert shown(3, 3).text == "（人民币百万元）\n存货：2026年 718"
     assert shown(5, 5).text == f"（人民币千元）\n{same}"
     assert shown(3, 3).hidden == shown(3, 3).chars - len("（人民币百万元）存货：2026年 718")
     # 成句的话、已经带着表名的、什么都没摆的，照旧。
     assert shown(0, 0).text == lines[0] and shown(1, 2).text == "\n".join(lines[1:3])
-    nothing = readable.Shown((), 0, 0)
-    assert readable.named(nothing) == nothing
+    assert readable.filed(readable.Shown((), 0, 0)).lines == ()
+
+
+def test_a_row_of_a_filing_is_never_cut_in_half():
+    """列多的一行太长，断句时在分号处分开了：只选中半行的，整行一起摆。"""
+    row = "分部收入：" + "；".join(f"第{n}个地区的营业收入合计 {n},907" for n in range(1, 10))
+    lines = [row, "公司靠会员费赚钱。"]
+    every = readable.units(lines)
+    assert len(every) > 2
+    shown = readable.filed(readable.show(lines, every[0], every[0]))
+    assert shown.text == row and shown.hidden == len(lines[1])
+
+
+def test_a_table_in_the_results_shows_a_few_rows_around_the_one_that_matched():
+    lines = [
+        "（百万美元）", "收入：2026年 9；2025年 8", "成本：", "商品：2026年 5；2025年 4", "人工：2026年 2；2025年 2",
+        "费用：", "以下各项不含税。", "北美：收入 1；成本 2",
+    ]
+    every = readable.units(lines)
+
+    def rows(at, least):
+        return readable.filed(readable.show(lines, every[at], every[at]), rows=least).text.split("\n")
+
+    assert rows(3, 1) == [lines[0], lines[3]]
+    # 先往下，下面没有了往上；后面没有数的小标题、别的表和成句的话都不带。
+    assert rows(3, 2) == [lines[0], *lines[3:5]]
+    assert rows(3, 5) == lines[:5] and rows(1, 2) == lines[:4]
+    assert rows(6, 5) == [lines[6]] and rows(7, 5) == [lines[7]]
+
+
+@pytest.mark.parametrize("text, whole", [
+    ("renewal rates were 90.0% worldwide.", True), ('He said "we never raise prices."', True), ("Why?", True),
+    ("货卖得便宜。", True), ("when combined with the operating efficiencies,", False), ("货卖得便宜，", False),
+])
+def test_where_a_sentence_ends(text, whole):
+    assert readable.finished(text) is whole
+
+
+def test_an_english_sentence_that_leans_on_the_one_before():
+    assert readable.leans("This process creates handling efficiencies.") and readable.leans("But it works.")
+    assert not readable.leans("Italy is a small market.") and not readable.leans("Soft drinks sell well.")
 
 
 def test_nothing_to_show():

@@ -271,8 +271,11 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
         const third = page.locator('#p-3');
         const box = await third.boundingBox();
         assert(box.y > 0 && box.y < 400, `第 3 段停在 ${box.y}`);
-        assert.deepEqual(await third.locator('.words p:visible').allInnerTexts(),
-          ['（截至8月30日止年度，百万美元）', '会员费收入：2026年 5,907；2025年 5,323', '经营利润：2026年 11,685；2025年 10,383']);
+        assert.deepEqual(await third.locator('.words p:visible').allInnerTexts(), ['（截至8月30日止年度，百万美元）']);
+        assert.deepEqual((await third.locator('.figures tr:visible').allInnerTexts()).map((row) => row.trim().split(/\s+/)),
+          [['2026年', '2025年'], ['会员费收入', '5,907', '5,323'], ['经营利润', '11,685', '10,383']]);
+        const table = await third.locator('.figures').evaluate((node) => [node.scrollWidth, node.clientWidth]);
+        assert(table[0] <= table[1], `三列以内要正好摆下：${table}`);
         assert.equal((await page.locator('.find').innerText()).includes('第 12 页'), false);
         const first = page.locator('#p-1');
         assert.equal(await first.locator('mark').innerText(), '商品本身几乎按成本价卖');

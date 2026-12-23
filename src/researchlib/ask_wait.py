@@ -1,4 +1,4 @@
-"""AI 在后台读的时候，页面上写什么：走到哪一步，大约还要几分钟。
+"""AI 在后台读的时候，页面上写什么：走到哪一步，大约还要几分钟；没做成的，为什么、该做什么。
 
 进度来自 llm_answers.stats.progress（ask._Progress），还要多久按最近排好的十几条的中位数估，不调模型。
 """
@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 from researchlib.ask_forms import ARRANGED, NOTE_FORMS
 from researchlib.ask_model import DEPTH_FAST
@@ -73,6 +74,28 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
         "stage": stage, "text": text, "part": min(95, max(4, round(100 * (1 - left / whole)))),
         "minutes": max(1, math.ceil(left / 60)),
     }
+
+
+def trouble(error: str) -> str:
+    """没做成的原因，说成读者看得懂、知道该做什么的一句。
+
+    接口报错的原话是一长串代码，留在 llm_answers.error 里给接口和排查用；别的本来就是写给读者看的，照样放。
+    """
+    named = re.match(r"(?:连不上 )?(\S+) 接口", error)
+    if named is None:
+        return error
+    name = named[1]
+    code = re.search(r"接口返回 (\d{3})", error)
+    status = int(code[1]) if code else 0
+    if status == 402:
+        return f"{name} 的余额用完了。充了值再来一遍。"
+    if status in (401, 403):
+        return f"{name} 不认现在用的密钥，要在 Mac mini 上换一个。"
+    if status == 429 or status >= 500:
+        return f"{name} 这会儿太忙，没做成。过几分钟再来一遍。"
+    if error.startswith("连不上"):
+        return f"连不上 {name}，没做成。过几分钟再来一遍。"
+    return f"{name} 交回来的东西读不出来，没做成。可以再来一遍。"
 
 
 def brief(row: dict) -> str:

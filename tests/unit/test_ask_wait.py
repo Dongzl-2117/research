@@ -1,4 +1,4 @@
-"""AI 在后台读的时候页面上写什么（ask_wait）：走到哪一步，还要几分钟。"""
+"""AI 在后台读的时候页面上写什么（ask_wait）：走到哪一步，还要几分钟，没做成的为什么。"""
 
 import pytest
 
@@ -48,3 +48,17 @@ def test_an_answer_beside_the_article_gets_a_few_words():
     said = [ask_wait.brief(_row({"stage": stage} if stage else None)) for stage in ("", "writing", "checking")]
     assert said == ["正在找原文", "正在写", "正在核对原话"]
     assert ask_wait.is_fast({"llm": {"depth": "fast"}}) and not ask_wait.is_fast(None) and not ask_wait.is_fast({})
+
+
+@pytest.mark.parametrize("stored, said", [
+    ('DeepSeek 接口返回 402：{"error":{"message":"Insufficient Balance"}}', "DeepSeek 的余额用完了。充了值再来一遍。"),
+    ('DeepSeek 接口返回 401：{"error":{"code":"invalid"}}', "DeepSeek 不认现在用的密钥，要在 Mac mini 上换一个。"),
+    ("DeepSeek 接口返回 429：too many", "DeepSeek 这会儿太忙，没做成。过几分钟再来一遍。"),
+    ("DeepSeek 接口返回 503：<html>", "DeepSeek 这会儿太忙，没做成。过几分钟再来一遍。"),
+    ("连不上 DeepSeek 接口：<urlopen error [Errno 111]>", "连不上 DeepSeek，没做成。过几分钟再来一遍。"),
+    ("DeepSeek 接口返回的不是 JSON", "DeepSeek 交回来的东西读不出来，没做成。可以再来一遍。"),
+    ("程序出了错，没做成。可以再来一遍。", "程序出了错，没做成。可以再来一遍。"),
+    ("", ""),
+])
+def test_a_failure_says_what_the_reader_can_do(stored, said):
+    assert ask_wait.trouble(stored) == said

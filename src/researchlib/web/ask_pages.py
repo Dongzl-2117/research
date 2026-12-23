@@ -232,7 +232,7 @@ def ask_note(request: Request, answer_id: int):
         "id": answer_id,
         "body": body,
         "wait": ask_wait.brief(row) if status == "running" else "",
-        "error": WITHHELD_NOTE if withheld else row["error"] if status == "error" else "",
+        "error": WITHHELD_NOTE if withheld else ask_wait.trouble(row["error"]) if status == "error" else "",
         "can_retry": status == "error" and not withheld,
         "checks": [] if withheld else _mismatches(row, citations, sources),
     }
@@ -271,7 +271,7 @@ def _answer(request: Request, conn, sources, row: dict) -> dict:
         "title": title,
         "heading": ask_layout.heading(form, title),
         "scope": ask_home.scope_line(row, sources, ask_home.names(conn, sources, [scope], zone)),
-        "error": WITHHELD_NOTE if withheld else row["error"],
+        "error": WITHHELD_NOTE if withheld else ask_wait.trouble(row["error"]),
         "can_retry": row["status"] == "error",
         "layout": layout,
         "next": [

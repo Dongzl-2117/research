@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 # 段落里写在原件第几页的那一行（article._Packer）。
 PAGE_ROW = re.compile(r"〔第 \d+ 页〕")
@@ -11,6 +12,34 @@ PAGE_ROW = re.compile(r"〔第 \d+ 页〕")
 NAME_ROW = re.compile(r"（.+）|〔单位：.+〕")
 # 财报的文章在 raw_meta.format 里写这个词。切段、提及、清洗、网页看到它就走 filings 自己那一套。
 FORMAT = "filing"
+
+
+# 表格里的一个数：「$297,247」「$(1,970.4)」「(0.2)%」「增加0.7个百分点」，还有「$—」「nm」「不适用」。
+_VALUE = re.compile(
+    r"(?:HK|US|RMB)?[$¥€£\d,.%％()（）+\-–—−*/⁽⁾⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉx倍]{1,24}(?:bps|pp)?"
+    r"|(?:增加|减少)?\d[\d,.]*个百分点|nm|NM|N/A|n/a|不适用")
+
+
+@dataclass(frozen=True)
+class Row:
+    """段落里表格的一行拆回几格。names 是各格的列名；没有数的小标题（「流动资产：」）两样都是空的。"""
+
+    label: str
+    names: tuple[str, ...] = ()
+    values: tuple[str, ...] = ()
+
+
+def row(line: str) -> Row | None:
+    """「存货：2025年 5,472,839；2024年 1,524,521」拆回几格（写法见 article.table_lines）。不是表格的行是 None。"""
+    first, *others = line.split("；")
+    label, _colon, first = first.rpartition("：")
+    if label and not first and not others:
+        return Row(label)
+    cells = [piece.rpartition(" ") for piece in (first, *others)]
+    # 「… paid on November 13, 2026.」最后也是个数，前面没有行名，是一句话。
+    if not (label or others) or not all(_VALUE.fullmatch(value) for _name, _space, value in cells):
+        return None
+    return Row(label, tuple(name for name, _space, _value in cells), tuple(value for _name, _space, value in cells))
 
 
 def is_filing(raw_meta: Mapping | None) -> bool:

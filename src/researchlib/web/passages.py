@@ -1,24 +1,83 @@
-"""一段原文在页面上怎么摆：搜索结果的每一条、AI 挑出来的每一段都用它。先摆哪几句由 readable 定，这里只排成 HTML。"""
+"""一段原文在页面上怎么摆：搜索结果的每一条、AI 挑出来的每一段都用它。先摆哪几句由 readable 定，这里只排成 HTML。
+
+公司财报的表格在段落里一行写成一句「会员费收入：2026年 5,907；2025年 5,323」，几行连着在手机上是一片数字，
+这里照原来的列排回一张小表，一个字不改。美股财报里程序配的中文〔会员费〕颜色浅一点，看得出哪些是原文。
+"""
 
 from __future__ import annotations
 
+import re
+
 from markupsafe import Markup, escape
 
-from researchlib import readable
+from researchlib import filings, readable
 from researchlib.present_text import polish_display_text
 
 # 小标题比这长的多半是一整段正文（飞书笔记把一段话标成标题），不跟在文章名后面。
 HEADING_CHARS = 40
 
 
+# 手机上摆得下的列数，再多的左右滑着看。
+_COLUMNS = 3
+_GLOSS = re.compile(r"〔[^〔〕]{1,40}〕")
+
+
 def words(shown: readable.Shown) -> Markup:
     """排好的几行原文。收着的带 rest，展开才看得见；表名带 unit。"""
-    out = Markup("")
-    for line in shown.lines:
+    out, at = Markup(""), 0
+    while at < len(shown.lines):
+        if rows := _rows(shown.lines[at:]) if shown.filing else []:
+            out += _table(rows)
+            at += len(rows)
+            continue
+        line = shown.lines[at]
         looks = {look for _text, look in line}
         tag = '<p class="rest">' if looks == {"rest"} else '<p class="unit">' if looks == {"name"} else "<p>"
-        out += Markup(tag) + _line(line) + Markup("</p>")
+        out += Markup(tag) + (_glossed(_line(line)) if shown.filing else _line(line)) + Markup("</p>")
+        at += 1
     return out
+
+
+def _rows(lines) -> list[tuple[tuple, filings.Row]]:
+    """从这一行起，同一张表的几行：列名一样，夹在中间的小标题（「流动资产：」）也算。凑不成表的是空的。"""
+    rows: list[tuple[tuple, filings.Row]] = []
+    names = None
+    for line in lines:
+        row = filings.row("".join(text for text, _look in line))
+        if row is None or row.values and names is not None and row.names != names:
+            break
+        names = row.names if row.values else names
+        rows.append((line, row))
+    while rows and not rows[-1][1].values:
+        rows.pop()
+    cells = [len(row.values) for _line, row in rows if row.values]
+    return rows if len(cells) > 1 or cells and cells[0] > 1 else []
+
+
+def _table(rows: list[tuple[tuple, filings.Row]]) -> Markup:
+    names = next(row.names for _line, row in rows if row.values)
+    head, body = Markup(""), Markup("")
+    if any(names):
+        cells = Markup("").join(Markup('<th scope="col">{}</th>').format(_glossed(escape(name))) for name in names)
+        head = Markup("<thead><tr><td></td>{}</tr></thead>").format(cells)
+    hidden = [all(look == "rest" for _text, look in line) for line, _row in rows]
+    for (line, row), rest in zip(rows, hidden, strict=True):
+        label = _glossed(escape(row.label))
+        if any(look == "key" for _text, look in line):
+            label = Markup("<mark>{}</mark>").format(label)
+        cells = Markup("").join(Markup("<td>{}</td>").format(value) for value in row.values)
+        body += Markup('<tr{}><th scope="row"{}>{}</th>{}</tr>').format(
+            Markup(' class="rest"') if rest and not all(hidden) else "",
+            "" if row.values else Markup(' colspan="{}"').format(len(names) + 1), label, cells,
+        )
+    wide = Markup(' tabindex="0" role="region" aria-label="数据表，可左右滑动"') if len(names) > _COLUMNS else ""
+    return Markup('<div class="figures{}"{}><table>{}<tbody>{}</tbody></table></div>').format(
+        " rest" if all(hidden) else "", wide, head, body
+    )
+
+
+def _glossed(html: Markup) -> Markup:
+    return Markup(_GLOSS.sub(lambda match: f'<span class="gloss">{match[0]}</span>', html))
 
 
 def _line(line) -> Markup:

@@ -118,11 +118,40 @@ def test_words_fold_the_rest_and_escape_the_original():
     assert "……" not in html
 
 
-def test_the_name_of_a_table_is_set_apart_from_its_rows():
-    lines = ["（人民币千元）", "存货：2026年 718", "收入：2026年 5,907"]
+def _filing(lines, first, last, key=None):
     every = readable.units(lines)
-    html = str(search_pages.words(readable.named(readable.show(lines, every[2], every[2]))))
-    assert html == '<p class="unit">（人民币千元）</p><p class="rest">存货：2026年 718</p><p>收入：2026年 5,907</p>'
+    return str(search_pages.words(readable.filed(readable.show(lines, every[first], every[last], key))))
+
+
+def test_rows_of_a_filing_go_back_into_a_table():
+    lines = [
+        "（百万美元）", "收入：", "会员费〔Fees〕：2026年 5,907；2025年 $(5,323)", "合计：2026年 9；2025年 —",
+        "（千人）", "会员数：2026年 84,600",
+    ]
+    assert _filing(lines, 2, 2, (2, 0, 3)) == (
+        '<p class="unit">（百万美元）</p><div class="figures"><table>'
+        '<thead><tr><td></td><th scope="col">2026年</th><th scope="col">2025年</th></tr></thead><tbody>'
+        '<tr class="rest"><th scope="row" colspan="3">收入</th></tr>'
+        '<tr><th scope="row"><mark>会员费<span class="gloss">〔Fees〕</span></mark></th>'
+        "<td>5,907</td><td>$(5,323)</td></tr>"
+        '<tr class="rest"><th scope="row">合计</th><td>9</td><td>—</td></tr></tbody></table></div>'
+        # 只有一个数的一行不排成表；整张表都收着的，表头也收着。
+        '<p class="rest">（千人）</p><p class="rest">会员数：2026年 84,600</p>')
+    assert '<div class="figures rest"><table><thead><tr><td></td>' in _filing(lines, 5, 5)
+
+
+def test_other_columns_start_another_table_and_a_wide_one_can_be_slid():
+    lines = ["收入：2026年 1；2025年 2", "北美：收入 1；成本 2；费用 3；利润 4", "公司靠会员费赚钱；货按成本价卖。"]
+    html = _filing(lines, 0, 2)
+    assert html.count("<table>") == 2 and html.count('role="region"') == 1
+    assert html.endswith("<p>公司靠会员费赚钱；货按成本价卖。</p>")
+
+
+def test_rows_in_an_article_stay_as_the_author_wrote_them():
+    lines = ["收入：2026年 1；2025年 2", "成本：2026年 1；2025年 2"]
+    every = readable.units(lines)
+    html = str(search_pages.words(readable.show(lines, every[0], every[-1])))
+    assert html == f"<p>{lines[0]}</p><p>{lines[1]}</p>"
 
 
 def test_a_sentence_cut_at_a_comma_gets_dots_until_opened():

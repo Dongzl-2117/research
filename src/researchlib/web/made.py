@@ -47,7 +47,7 @@ def block(conn, settings, sources, row: dict, *, whole: bool = False) -> dict:
     out = {
         "id": row["id"], "status": status, "whole": whole,
         "title": ask_home.plain_title(form, row),
-        "error": WITHHELD_NOTE if withheld else row["error"] if status == "error" else "",
+        "error": WITHHELD_NOTE if withheld else ask_wait.trouble(row["error"]) if status == "error" else "",
         "can_retry": status == "error",
         "wait": None, "lead": "", "groups": [], "picked": 0,
         "nothing": ask_forms.of(form).nothing or row["answer"],

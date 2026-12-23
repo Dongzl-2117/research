@@ -14,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from researchlib.ask_quotes import sentences, squash
-from researchlib.filings import PAGE_ROW, name_above
+from researchlib.filings import PAGE_ROW, Row, name_above, row
 from researchlib.output_safety import redact_subscription_links
 from researchlib.present_text import polish_display_text, rejoin_chunk_lines
 
@@ -44,6 +44,7 @@ _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
     r"(?:所以|因此|因而|于是|但是?|可是|然而|而且?|不过|并且|同时|然后|其中|另外|再|反而|否则|这|那|它|他|她|其|该|前者|后者)"
+    r"|(?:This|That|These|Those|It|Its|They|Their|He|She|But|So|However|Therefore|Thus)\b"
 )
 _ENDS = "。！？!?…”’」』）)》】"
 _LEFTOVER = " \t，,；;：:。、！？!?”’」』）)》】"
@@ -81,6 +82,8 @@ class Shown:
     hidden: int
     # 先摆的这几句把搜的词写全了几成、讲没讲道理，0 到 1。搜索页同一页里按它再排一遍先后。
     answers: float = 0.0
+    # 公司财报的（filed）：几行表格在网页上排成一张表。
+    filing: bool = False
 
     @property
     def text(self) -> str:
@@ -342,15 +345,40 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
     return Shown(tuple(out), chars, chars - shown)
 
 
-def named(shown: Shown) -> Shown:
-    """公司财报的表格只摆出几行的，把上面那行表名也摆出来：不知道哪一期、什么单位，「5,907」读不懂。"""
+def filed(shown: Shown, *, rows: int = 0) -> Shown:
+    """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
+    不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。"""
     lines = ["".join(text for text, _look in line) for line in shown.lines]
-    first = next((at for at, line in enumerate(shown.lines) if any(look != "rest" for _text, look in line)), None)
-    at = name_above(lines, first) if first is not None else None
-    if at is None:
-        return shown
-    laid = (*shown.lines[:at], ((lines[at], "name"),), *shown.lines[at + 1 :])
-    return replace(shown, lines=laid, hidden=shown.hidden - len(lines[at]))
+    cells = [row(line) for line in lines]
+    open_ = {at for at, line in enumerate(shown.lines) if any(look != "rest" for _text, look in line)}
+    more = _beside(cells, open_, rows)
+    laid = [
+        tuple((text, "" if look == "rest" else look) for text, look in line)
+        if at in more or at in open_ and cells[at] else line
+        for at, line in enumerate(shown.lines)
+    ]
+    if open_ and (at := name_above(lines, min(open_ | more))) is not None:
+        laid[at] = ((lines[at], "name"),)
+    hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
+    return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
+
+
+def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]:
+    """表格摆出来的不到 rows 行，再摆同一张表里的哪几行：先往下，不够再往上。小标题后面没有数的不带。"""
+    seen = [at for at in sorted(open_) if cells[at] and cells[at].values]
+    more: set[int] = set()
+    count = len(seen)
+    for at, step in ((seen[-1], 1), (seen[0], -1)) if seen else ():
+        passed: list[int] = []
+        while count < rows and 0 <= (at := at + step) < len(cells) and cells[at]:
+            passed.append(at)
+            if cells[at].values:
+                if cells[at].names != cells[seen[0]].names:
+                    break
+                more.update(passed)
+                passed = []
+                count += 1
+    return more
 
 
 def leans(text: str) -> bool:
@@ -365,4 +393,5 @@ def measure(text: str) -> int:
 
 def finished(text: str) -> bool:
     """这几句是在整句处收的尾。不是的（太长的一句在逗号处分开的），页面上后面补省略号。"""
-    return text.rstrip()[-1:] in _ENDS
+    kept = text.rstrip()
+    return kept[-1:] in _ENDS or kept.rstrip("\"'").endswith(".")

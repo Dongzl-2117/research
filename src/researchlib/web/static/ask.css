@@ -256,7 +256,7 @@
 .askp .plain { min-height: 44px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink-2); font-size: 14px; }
 .askp .plain:hover { border-color: var(--accent); color: var(--accent-ink); }
 .askp .meta { margin-top: 18px; color: var(--ink-4); font-size: 13px; line-height: 1.8; }
-.askp .alert { margin-top: 22px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
+.askp .alert { overflow-wrap: anywhere; margin-top: 22px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
 .askp .retry { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
 .askp .again { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 28px; padding: 14px 18px; border-radius: 10px; background: var(--bg-sunk); color: var(--ink-3); font-size: 14.5px; }
 

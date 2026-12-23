@@ -501,4 +501,4 @@ def laid(item: dict, cut: Cut) -> readable.Shown:
             key = (number, low + spot[0], low + spot[1])
             break
     shown = readable.show(lines, first, last, key)
-    return readable.named(shown) if item.get("official") else shown
+    return readable.filed(shown) if item.get("official") else shown
