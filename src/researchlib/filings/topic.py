@@ -87,7 +87,7 @@ _AROUND = re.compile(
     r"所处的?行业|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
     r"|outlook|guidance", re.I)
 # 港股年底的公告把第四季度和全年各讲一遍，年中的把第二季度和上半年各讲一遍，常常季度的在前面。
-_QUARTER = re.compile(r"(?<!前)[一二三四]季|[三3]个月|止季度|\bthree months\b|\bquarter\b", re.I)
+_QUARTER = re.compile(r"(?<!前)[一二三四]季|[本该]季|[三3]个月|止季度|\bthree months\b|\bquarter\b", re.I)
 _LONGER = re.compile(
     r"年度|全年|财年|止一年|[上下]半年|(?:[六九]|十二|6|9|12)个月|前三季"
     r"|\b(?:year|(?:six|nine|twelve) months) ended\b|\b(?:fiscal|full)[ -]year\b", re.I)
@@ -165,21 +165,24 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False) 
                     continue
             else:
                 worth = _worth(line, starts, unit.start, end, words, titled, only, heading)
-            if longer and _of_a_quarter([heading, *lines[:unit.line], line[:unit.start]], line[unit.start:end]):
-                worth -= 0.35
+            if longer and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
+                # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
+                worth -= 0.35 if only else 0.2
             rank = round(score + worth, 2), -more
             if best is None or rank > best[0]:
                 best = rank, at, line[unit.start:unit.end]
     return best and (best[1], best[2], best[0][0])
 
 
-def _of_a_quarter(before: Sequence[str], said: str) -> bool:
-    """说的只是一个季度的。自己没写哪一期的（「经营现金流为 26 亿元」），看前面最近写着的是哪一期：同一段前面、表名、
-    标题。before 是标题和它前面的各行。"""
-    cells = row(said)
+def _of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end: int) -> bool:
+    """line[start:end] 说的只是一个季度的。自己没写哪一期的（「经营现金流为 26 亿元」），看前面最近写着的是哪一期：
+    同一段前面、上面几行（表格的行看表名）、标题。"""
+    cells = row(line)
     a_row = cells is not None and bool(cells.values)
     if a_row:  # 列名只写「2025」的，是一年还是一季看表名
-        said, before = " ".join(cells.names), [before[0], *(line for line in before[1:] if NAME_ROW.fullmatch(line))]
+        said, before = " ".join(cells.names), [heading, *(name for name in above if NAME_ROW.fullmatch(name))]
+    else:
+        said, before = line[start:end], [heading, *above, line[:start]]
     if _QUARTER.search(said) or _LONGER.search(said):
         return _LONGER.search(said) is None
     if _YEAR_ALONE.search(said) and not a_row:

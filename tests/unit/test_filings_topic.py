@@ -234,6 +234,24 @@ def test_an_annual_report_tells_the_year_and_not_its_last_quarter(quarter, year)
     assert telling(chunks[:1], words, longer=True)[0] == 0
 
 
+def test_a_part_of_the_business_in_an_annual_report():
+    """一行里三个月、一年的都写着的，不算只说了一个季度，再长也是；只有表里一个数的，不如讲了为什么的那一季。"""
+    columns = [f"截至以下日期止{span} {year}年12月31日 {money} {number}"
+               for span, number in (("三个月", "14,085"), ("年度", "49,282"))
+               for year in (2024, 2025) for money in ("人民币", "美元")]
+    row = "示例业务：" + "；".join(columns)
+    rate = "示例业务：截至12月31日止年度 2025年 157.3%；截至12月31日止年度 2024年 28.0%"
+    told = "示例业务收入由2025年第三季度的人民币28亿元增加至2025年第四季度的人民币32亿元，主要由于门店增加。"
+    words = named([(1.0, ["示例业务"])], "示例业务")
+
+    def first(*bodies: str) -> int:
+        return telling([{"heading": "补充资料", "body": body} for body in bodies], words, longer=True)[0]
+
+    assert first(row, rate) == 0
+    assert first(rate, told) == 1
+    assert first(told, "示例业务的收入2025年全年为人民币120亿元，同比增长18%，主要由于门店增加。") == 1
+
+
 def test_a_metric_is_one_phrase_and_a_part_asked_for_is_the_part():
     cash = "经营所用现金主要是由于除所得税前利润人民币46亿元，经存货增加人民币254亿元所调整。"
     row = "经营利润：2026年9月30日 6,572.0；2025年9月30日 15,110.1；同比变动 -56.5%"
