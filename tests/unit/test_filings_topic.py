@@ -33,6 +33,8 @@ def test_what_the_company_says_comes_before_a_table_in_the_notes():
      "视频业务的新模型支持更长的片段，由更多创作者使用。"),
     ("电商", "2026年第三季度，在非电商营销服务方面，内容行业的投放同比增长30%。", "电商营销的投放同比增长12%。"),
     # 先看卖了多少，再看赚了多少。日期不算字数。
+    ("游戏", "游戏收入环比增长1%至人民币189亿元，由于社交收入下降。",
+     "游戏收入同比下降9%至人民币189亿元，主要受去年同期基数较高影响。"),
     ("云", "云业务截至2026年9月30日止三个月的利润为人民币88亿元，同比增长121%。",
      "截至2026年9月30日止三个月，云业务的收入为人民币517亿元，同比增长53%。"),
 ])
@@ -56,14 +58,42 @@ def test_a_table_is_read_by_its_rows():
     rows = "（人民币元）\n批发代理：营业收入 84,231；毛利率（%） 87.86\n直销：营业收入 84,543；毛利率（%） 94.58"
     assert pick("直销", ("研发投入", model), ("销售模式", rows)) == (1, "直销：营业收入 84,543；毛利率（%） 94.58")
     assert pick("毛利率", ("研发投入", "提升毛利率。"), ("销售模式", rows))[0] == 0
+    # 折算外币的那一行写着「海外」，讲的是汇率。
+    rate = "因换算海外业务而产生的汇兑差额：2025年 (7,192)；2024年 (3,237)"
+    assert pick("海外", ("综合收益表", rate), ("业务回顾", "在海外，我们持续深耕东南亚市场。"))[0] == 1
 
 
 @pytest.mark.parametrize(("asked", "said"), [
     ("库存", "存货周转天数增加到123天。"), ("分红", "董事会建议派发末期股息每股5.30港元。"),
-    ("海外", "境外市场收入为人民币32亿元。"), ("回购", "本公司购回15,867,600股股份。"),
+    ("海外", "境外市场收入为人民币32亿元。"), ("海外", "国际市场游戏收入同比下降9%。"),
+    ("回购", "本公司购回15,867,600股股份。"), ("净息差", "净利息收益率1.82%，同比下降6个基点。"),
 ])
 def test_filings_have_their_own_words_for_it(asked, said):
     assert pick(asked, ("业务回顾", "这一段讲别的。"), ("业务回顾", said)) == (1, said)
+
+
+# 英文的财报。一段里写着好几个 the，和真的一样。
+INSURANCE = ("Insurance", "The combined ratio of the insurance group was 91.2% in the year, up from the 90.1% of 2025.")
+FLOAT = ("Insurance", "Float was $41 million at the end of the year. The cost of float in the insurance arm was low.")
+ADS = ("Results", "Average price per ad in the year increased 9%, driven by the growth of the advertising market.")
+RESEARCH = ("Results", "The research and training team is part of the group. The aim of the plan is said to be growth.")
+
+
+@pytest.mark.parametrize(("asked", "at"), [
+    ("保险 浮存金", 1), ("浮存金", 1), ("保险", 0),
+    ("广告价格", 2), ("广告 价格 增长", 2), ("广告 市场", 2),  # 连着问的拆开找；「市场」跟着「广告」问，写没写都行
+    ("搜索", None), ("AI", None),  # research 里没有 search，aim、said 里没有 AI
+    ("外卖", None),
+])
+def test_an_english_filing_is_read_by_its_english_words(asked, at):
+    told = pick(asked, INSURANCE, FLOAT, ADS, RESEARCH)
+    assert (told and told[0]) == at
+
+
+def test_words_run_together_stay_together_in_a_chinese_filing():
+    ads = ("业务回顾", "广告收入同比增长19%，单次点击价格上升。")
+    assert pick("广告价格", ads) is None
+    assert pick("广告价格", ads, ("业务回顾", "平均广告价格上升9%。")) == (1, "平均广告价格上升9%。")
 
 
 def test_how_well_it_is_told():

@@ -1293,7 +1293,8 @@ def _filings_ahead(
 def _part(query: Query, part: str) -> Groups:
     """在财报里找哪几个词，带上财报里的叫法。part 是问题里说哪一块的那几个字（Asked.part）。
 
-    产品名（「腾讯财报 视频号」）算公司的别名，单独写着的一个字（「阿里巴巴财报 云」）搜不了，都不在检索词里，照样要找。
+    产品名（「腾讯财报 视频号」）算公司的别名，单独写着的一个字（「阿里巴巴财报 云」）搜不了，「内容」平时是套话
+    （「奈飞年报 内容支出」里不是），都不在检索词里，照样要找。
     """
     text, left = query.raw.casefold(), part.casefold()
 
@@ -1307,6 +1308,8 @@ def _part(query: Query, part: str) -> Groups:
     more = {form.casefold() for term in query.terms if term.kind == "company" for form in term.forms if len(form) > 1}
     more = {word for word in more if word in left} | {
         word for word in left.split() if len(word) == 1 and _is_cjk(word) and word in text.split()}
+    if "内容" in left and not any("内容" in form for form in known):
+        more.add("内容")
     most = max((weight for weight, _forms in groups), default=1.0)
     return named([*groups, *((most, [word]) for word in sorted(more - known))])
 

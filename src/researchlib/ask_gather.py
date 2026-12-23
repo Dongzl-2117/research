@@ -45,6 +45,7 @@ from researchlib.retrieval import (
     Retrieval,
     _article_rows,
     _EvidenceCopies,
+    _filings_ahead,
     _form_tsquery_sql,
     _ord_range,
     _passage_from_row,
@@ -310,9 +311,12 @@ def _with_filings(
     按相关度找，一份财报最多进来两三段。12-23 在线上问「分析一下拼多多最近的财报」，读的 238 段里财报只有 18 段，散在
     九期里，最近那一期只有两段。
     """
-    asked, articles = asked_filings(conn, found.query, scope, official_ids(sources), load_company_rows(conn))
+    within = (scope, official_ids(sources), load_company_rows(conn))
+    asked, articles = asked_filings(conn, found.query, *within)
     if not articles:
         return found.passages
+    # 问里面哪一块的，搜索页最前面摆的那一段一定读到：最近那一份没讲分红的，它在前面那一份里。
+    first = [] if asked.whole else _filings_ahead(conn, found.query, *within, alone=False)[0]
     reading = asked.reading(articles, FILINGS_READ)
     others = [article for article in articles if article not in reading]
     count, chars = BUDGETS[purpose].passages // 2, BUDGETS[purpose].chars // 2
@@ -322,15 +326,16 @@ def _with_filings(
         article, *reading = reading
         left = 1 + len(reading)
         share = Budget(count // left, chars // left, count // left)  # 前面几份没用完的，留给后面的
-        within = replace(scope, article_id=article["id"])
-        part = _read_filing(conn, "" if asked.whole else text, within, sources, purpose, expansions, share)
+        this = replace(scope, article_id=article["id"])
+        part = _read_filing(conn, "" if asked.whole else text, this, sources, purpose, expansions, share)
         count -= len(part)
         chars -= sum(_length(passage) for passage in part)
         own += part
         if not reading and others and sum(_length(passage) for passage in own) < enough:
             # A 股的一季报、三季报只有几张表，为什么变没有写：它前面那一份（半年报、年报）也读。
             reading, others = others[:1], []
-    return _merge([[*own, *found.passages]], purpose)
+    told = [passage for fragment in first for passage in fragment.blocks]
+    return _merge([[*own, *told, *found.passages]], purpose)
 
 
 def _read_filing(conn, text: str, scope: Scope, sources, purpose, expansions, share: Budget) -> list[Passage]:

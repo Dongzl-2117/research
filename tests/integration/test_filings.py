@@ -581,6 +581,10 @@ def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site,
     assert "Labubu 系列的收入同比增长两成。" in first("泡泡玛特财报 LABUBU")[1]
     # 最近一份没讲的，往前找；说了哪一期的，只看那一期。
     assert first("泡泡玛特财报 分红") == (year, ["董事会建议派发末期股息每股 2.4 元，比上一年增加 18%。"])
+    # 请 AI 读的，除了最近那一份，这一段也读到。
+    read = _read(conn, settings, "泡泡玛特财报 分红怎么样")
+    assert any(item.article_id == ids[newest] for item in read)
+    assert any(item.article_id == ids[year] and "末期股息每股 2.4 元" in item.body for item in read)
     listed = retrieval.search_fragments(conn, "泡泡玛特三季报 分红", scope, sources, limit=20).fragments
     assert not any(item.asked for item in listed)
     # 问出了财报以后的事，不是要看这份文件。

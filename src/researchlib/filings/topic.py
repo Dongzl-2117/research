@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from researchlib import readable
 from researchlib.filings import row
@@ -17,9 +18,23 @@ from researchlib.filings import row
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
     ("库存", "存货"), ("分红", "派息", "股息", "股利"), ("回购", "购回"), ("开支", "支出", "费用"), ("营收", "收入"),
-    ("利润", "溢利", "盈利"), ("海外", "境外"), ("电商", "电子商务", "电子商贸"), ("员工", "雇员"),
-    ("二手房", "存量房"), ("中国", "大中华"), ("服务", "services"),
+    ("利润", "溢利", "盈利"),
+    ("海外", "境外", "国外", "国际市场", "国际业务", "国际电商", "国际分部", "亚太", "美洲", "欧洲"),
+    ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"),
+    ("净息差", "净利息收益率"),
 )
+# 美股的财报是英文，配了中文的只有常用的科目和指标，一段里头一次写到的那一处（glossary）。读者常问的，照英文也找。
+_ENGLISH = {
+    word: said.split("/")
+    for asked, _, said in (
+        line.partition("\t")
+        for line in Path(__file__).with_name("asked_en.tsv").read_text(encoding="utf-8").splitlines()
+    )
+    for word in asked.split() if said
+}
+_ASKED = re.compile("|".join(sorted(_ENGLISH, key=len, reverse=True)))
+# 「中国市场」「云业务」说的就是中国、云。英文不这么带上一个词，跟着别的词问的时候不找。
+_LOOSE = frozenset(("市场", "业务", "板块"))
 _FIGURE = re.compile(
     r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d")
 _CHANGE = re.compile(
@@ -28,8 +43,10 @@ _CHANGE = re.compile(
 # 只和上一季比的：一门生意有淡季旺季，先看和去年同期比的。
 _LAST_QUARTER = re.compile(r"环比(?!.*同比)|sequential|(?:prior|previous|preceding) quarter", re.I)
 _CAUSE = re.compile(
-    r"由于|因为|得益|受[惠益]|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为]"
+    r"由于|因为|得益|受[惠益]|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
     r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
+# 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
+_TRANSLATED = re.compile(r"[换折]算")
 # 紧跟着说的是它的收入：一块业务先看卖了多少，再看赚了多少。
 _SALES = re.compile(r"[^，。；,;]{0,20}?(?:收入|收益|营业额|销售额|销量|revenue|sales)", re.I)
 # 一句话开头说的是哪一期的，不算字数：「截至2026年9月30日止三个月，云业务收入为……」。
@@ -55,10 +72,24 @@ Groups = Sequence[tuple[float, Sequence[str]]]
 
 def named(groups: Groups) -> Groups:
     """问的几个词，加上财报里的叫法。"""
-    return [
-        (weight, [*forms, *(other for same in _SAME if set(same) & set(forms) for other in same if other not in forms)])
-        for weight, forms in groups
-    ]
+    every = []
+    for weight, forms in groups:
+        same = [other for words in _SAME if set(words) & set(forms) for other in words]
+        said = [word for form in forms for word in _ENGLISH.get(form, ())]
+        every.append((weight, list(dict.fromkeys([*forms, *same, *said]))))
+    return every
+
+
+def _in_english(chunks: Sequence[Mapping], groups: Groups) -> Groups:
+    """英文的财报里怎么找。「广告价格」连着问、又没配这几个字的，拆开找「广告」和「价格」。"""
+    every = []
+    for weight, forms in groups:
+        words = _ASKED.findall(forms[0])
+        if not words or words == [forms[0]] or any(forms[0] in chunk["body"] for chunk in chunks):
+            every.append((weight, forms))
+        else:
+            every += [(weight / len(words), [word, *_ENGLISH[word]]) for word in words]
+    return [group for group in every if not _LOOSE.intersection(group[1])] or every
 
 
 def footnote(line: str) -> bool:
@@ -69,6 +100,8 @@ def footnote(line: str) -> bool:
 def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float] | None:
     """各段按先后。返回（第几段, 从哪一句看起, 有多像在讲它），一样像的取一句就说清楚的、前面的；几个词没有一段写全的，
     是 None。"""
+    if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
+        groups = _in_english(chunks, groups)
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
     best: tuple[tuple[float, int], int, str] | None = None
@@ -112,11 +145,21 @@ def _said(text: str, words: Sequence[Sequence[str]]) -> frozenset[int]:
 
 
 def _find(folded: str, form: str) -> int:
-    """第一次写到的地方，没有是 -1。「非电商业务」讲的不是电商。"""
+    """第一次写到的地方，没有是 -1。「非电商业务」讲的不是电商，research 里没有 search。"""
     at = folded.find(form)
-    while at > 0 and folded[at - 1] == "非":
+    while at >= 0 and not _stands(folded, at, form):
         at = folded.find(form, at + 1)
     return at
+
+
+def _stands(folded: str, at: int, form: str) -> bool:
+    before = folded[at - 1] if at else " "
+    if not form[0].isascii():
+        return before != "非"
+    if before.isascii() and before.isalnum():
+        return False
+    after = folded[at + len(form):][:2]
+    return len(form) > 3 or re.match(r"s?(?![a-z])", after) is not None  # AI 不是 aim，GPU 也写 GPUs
 
 
 def _worth(
@@ -125,7 +168,8 @@ def _worth(
     """这几句有多像在讲它。说的是别的事、到末尾才提到它的（「行政开支增加，主要由于可灵……」），里面的数和原因打对折。"""
     cells = row(line)
     if cells and cells.values:
-        return 0.4 if len(titled | _said(cells.label, words)) == len(words) else 0.15
+        named_here = len(titled | _said(cells.label, words)) == len(words)
+        return 0.4 if named_here and not _TRANSLATED.search(cells.label) else 0.15
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题

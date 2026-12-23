@@ -1,0 +1,153 @@
+# 读者常问的词（几种叫法用空格隔开）→ 美股财报的英文原文里怎么写（斜杠隔开，写词头：pric 认 price、pricing）。topic.py 用。
+云 云业务 云计算 云服务	cloud
+搜索	search
+广告	advertis/ads
+订阅	subscri
+会员	member
+软件	software
+硬件 设备	hardware/device/equipment
+服务器	server
+机器人	robot
+应用商店	app store
+操作系统	operating system
+服务	service
+平台	platform
+内容	content
+短视频	reels/shorts/short-form
+社交	social
+支付	payment
+专利	patent
+授权 许可	licens
+游戏	gaming/games
+影视 电影	film/theatrical/studio
+流媒体	streaming/svod
+体育	sports
+票房	box office/theatrical
+乐园	park
+汽车	automotive/vehicle
+电动车 电动汽车	electric vehicle
+电池	batter
+能源	energy
+储能	energy storage
+铁路	railroad
+保险	insurance
+再保险	reinsurance
+浮存金	float
+承保	underwriting
+信用卡	credit card/card
+手机	iphone/smartphone/handset
+可穿戴	wearable
+元宇宙	reality labs/metaverse
+数据中心	data center
+芯片	chip/semiconductor
+推理	inferenc
+训练	training
+模型 大模型	model
+算力	compute/computing
+先进	advanced
+制程	technolog/nanometer
+产能	capacity
+第三方	third-party
+跨境	cross-border
+自营	online stores/first-party
+电商 电子商务	e-commerce/ecommerce/digitally
+门店	store/warehouse/coffeehouse
+开店	openings/opened/plan to open/new warehouse/new store/new coffeehouse
+直销	direct-to-consumer/direct to consumer/nike direct
+仓库 仓储	warehouse/fulfillment center/distribution center
+工厂	fab/factory/factories/plant/manufacturing facilit
+品牌	brand/label
+自有	private
+商家	merchant
+农业	agricultur
+生鲜	fresh/grocery
+食品	food
+饮料	beverage
+咖啡	coffee
+服装	apparel
+鞋 鞋类	footwear
+医疗 健康	health
+汽油	gasoline
+物流 配送	shipping/logistics/delivery
+履约	fulfillment
+合作	partner/collaborat
+经销商	distributor/dealer
+装瓶 装瓶商	bottl
+加盟 特许经营	franchis/licensed
+产品	product
+技术	technolog
+收入 营收	revenue/net sales/sales increas/sales grew/sales decreas
+销售	sales
+营销	marketing
+利润	operating income/profit/earnings
+利润率 净利率	margin
+毛利率	gross margin
+成本	cost
+费用 开支 支出	expense/expenditure/spend
+费用率	percentage of/percent of
+薪酬 工资	compensation/wage
+折旧	depreciation
+增长 增速	increas/grew/grow
+下滑 下降	decreas/declin
+需求	demand
+价格 定价 涨价 提价	pric
+销量	volume/deliveries/units
+库存 存货	inventor
+周转	turnover/turns
+用户	user
+日活	daily active
+月活	monthly active
+付费	paid member/subscri/premium
+客单价	ticket
+客流	traffic/transactions
+数量	operated/number of/open at/at period end/units
+同店	comparable
+退货 退款	returns/refund
+客户	customer
+消费者	consumer
+员工	employee/associates
+裁员	severance/workforce/headcount
+激励 期权	stock-based/share-based
+补贴	subsidy/subsidies/coupon/incentive
+佣金 抽成	commission/transaction service
+债务	debt/borrowing
+现金流	cash flow/operating activities
+拨备 坏账	credit loss/allowance
+税率	tax rate
+净息差	net interest margin/net yield
+租金	rent/lease
+分红 股息	dividend
+回购	share repurchase/stock repurchase/repurchase of/repurchases of/repurchased/repurchase program
+投资 投入	invest
+收购 并购	acqui
+重组	restructuring
+积压 订单	backlog/remaining performance/orders/bookings
+份额 市占率	market share
+竞争 对手	compet
+生态	ecosystem
+网络效应	network effect
+计划	plan/expect/intend
+规模	scale
+效率	efficien
+集中度	concentrat
+供应链	supply chain
+供应商	supplier/vendor
+关税	tariff
+汇率	foreign currenc/foreign exchange/exchange rate
+通胀	inflation
+监管	regulat
+反垄断	antitrust
+限制 管制	restrict/control/licens
+出口	export
+诉讼	legal proceeding/litigation/lawsuit
+风险	risk
+指引 展望	outlook/guidance/we expect
+地区	geograph/region
+中国 大中华 大中华区	china
+美国	united states/u.s./domestic
+日本	japan
+印度	india
+欧洲	europe/emea
+亚太	asia pacific
+国际	international
+海外 境外	overseas/outside the u/outside of the u/non-u.s./international sales/international segment/international net/international total/international revenue/international operations
