@@ -59,6 +59,11 @@ def unmarked(text: str) -> frozenset[Decimal]:
     return frozenset(value for value in found if not 1990 <= value <= 2039)
 
 
+def is_split(header: str) -> bool:
+    """这一行是不是「| 每收 100 元 | 进货 | 费用 | 剩下 |」这种表头。"""
+    return bool(_PER_HUNDRED.match(header or ""))
+
+
 def per_hundred(text: str) -> bool:
     """这一段是不是在讲 100 元怎么分：「每收 100 元，剩 32 元毛利」。"""
     return bool(_HUNDRED.search(text or ""))

@@ -55,6 +55,26 @@ def test_a_hundred_split_into_parts_is_drawn_as_bars_with_the_table_underneath()
     assert "<summary>看表</summary>" in table and table.count("<tr>") == 3
 
 
+def test_a_small_part_with_a_long_name_goes_under_the_bar():
+    """12-23 写泡泡玛特那篇（回答 79）：「其他经营收支（净支出） 0.06，剩 45.5」写在条的右边，宽屏伸出了正文那一栏，
+    手机上压着这一行的名字。"""
+    table = ("| 每收 100 元 | 做货 | 店面和工资 | 利息、汇兑和别的净支出 | 剩下 |\n| - | - | - | - | - |\n"
+             "| 青石 | 27.9 | 26.5 | 0.06 | 45.5 |\n| 隔壁 | 60 | 30 | 4 | 6 |")
+    figure = str(_page(f"开头一段。\n\n## 账\n\n{table}").sections[0].html).split("<details>")[0]
+    assert re.findall(r"<span>([^<]*)</span></div>(?:<small>([^<]*)</small>)?</div>", figure) == [
+        ("剩 45.5", "利息、汇兑和别的净支出 0.06"), ("剩 6", "利息、汇兑和别的净支出 4")]
+    # 窄得只剩一条缝的不画；哪一家都没画出来的，图例里也不列。
+    assert re.findall(r'class="(p\d|rest)" style="--w:([\d.]+)"', figure) == [
+        ("p1", "27.9"), ("p2", "26.5"), ("rest", "45.5"), ("p1", "60"), ("p2", "30"), ("p3", "4"), ("rest", "6")]
+    assert '<i class="p3"></i>' in figure
+    alone = str(_page(f"开头一段。\n\n## 账\n\n{table.rsplit(chr(10), 1)[0]}").sections[0].html)
+    assert '<i class="p3"></i>' not in alone and "<small>利息、汇兑和别的净支出 0.06</small>" in alone
+    # 剩下的那一格名字太长，条旁边只写「剩」，全名在图例里。
+    named = table.replace("| 剩下 |", "| 归到股东名下的净利润 |")
+    figure = str(_page(f"开头一段。\n\n## 账\n\n{named}").sections[0].html)
+    assert "<span>剩 45.5</span>" in figure and '<i class="rest"></i>归到股东名下的净利润' in figure
+
+
 @pytest.mark.parametrize("table", [
     # 加起来不到 100；写着别的字；花掉的是负数；块数太多；左上角没写 100 元。
     SPLIT.replace("| 4 |", "| 14 |"), SPLIT.replace("| 4 |", "| 没公布 |"),
@@ -140,6 +160,18 @@ def test_the_ring_is_drawn_across_the_top_and_keeps_its_sources():
     whole = str(page.lead) + ring + str(page.sections[0].html)
     ids = re.findall(r'type="checkbox" id="(\w+)"', whole)
     assert len(ids) == len(set(ids)) == 6 and not page.intro
+
+
+def test_every_cell_of_the_ring_is_shown():
+    """12-23 写泡泡玛特那篇（回答 79）：「收钱」那一环只写了收的钱，没写做到什么样，整张表就没画成圈。"""
+    rows = [["一圈", "做到什么样", "收的钱"], ["签形象", "先备货试卖", ""], ["收钱", "", "一年 371 亿元"],
+            ["授权", "给别人用", "再收一笔"], ["会员", "", "年费"], ["回到开头", "再签", ""]]
+    assert ask_figures.is_ring(rows)
+    ring = str(ask_figures.ring(rows, lambda row, column: ask_figures.Markup(rows[row][column])))
+    assert re.findall(r"<li><b>(.*?)</b><span>(.*?)</span>(.*?)</li>", ring) == [
+        ("签形象", "先备货试卖", ""), ("收钱", "", "<em>一年 371 亿元</em>"), ("授权", "给别人用，再收一笔", ""),
+        ("会员", "年费", ""),
+    ]
 
 
 @pytest.mark.parametrize("table", [

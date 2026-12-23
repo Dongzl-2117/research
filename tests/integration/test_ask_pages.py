@@ -63,7 +63,7 @@ def test_home_offers_a_box_and_five_sentences_to_fill_in(conn, library):
     assert '<textarea id="ask-q" name="q"' in page
     for form in ask_forms.PAGE_FORMS:
         assert f'<li id="f-{form}">' in page
-    assert 'name="slot_company" value="开市客" list="ask-companies"' in page
+    assert 'name="slot_company" value="泡泡玛特" list="ask-companies"' in page
     # 公司表里的都是候选，作者从来源里来。
     listed = page.split('<datalist id="ask-companies">', 1)[1].split("</datalist>", 1)[0]
     assert 'value="宁德时代"' in listed and 'value="腾讯"' in listed

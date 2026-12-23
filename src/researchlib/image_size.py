@@ -1,8 +1,10 @@
 """阅读页正文里的图补上宽高，竖长的截图另标 ``data-shape="tall"``。
 
 宽高从 ``/media`` 对应的本地文件读（Pillow 只读文件头，不解码整张图），按 EXIF 方向转正。
-浏览器拿 ``width``/``height`` 先按比例占好位置，图滚到附近才下（``loading="lazy"``）时，
-下面的字不再往下跳；CSS 里 ``width: auto; height: auto`` 照旧，图显示多大不由这两个属性定。
+图滚到附近才下（``loading="lazy"``）。没下来以前要先占好位置，不然下面的字会往下跳：``width: auto`` 的图没下来时
+宽高都是 0，``width``/``height`` 两个属性不管用（12-23 量的，一篇三张图的文章滚到中间会多出 1500px）。
+所以把宽写进 ``style="--w:1080px"``，site.css 照它定宽，高由属性里的比例算出来；宽了照旧由 ``max-width`` 收住，
+下来以后显示多大和以前一样。
 
 竖长截图（高至少是宽的 ``TALL_RATIO`` 倍）在阅读栏里按手机屏宽显示（site.css 里
 ``img[data-shape="tall"]`` 那条）：手机截图铺满 680px 的栏时，里面的字有正文两倍大。
@@ -27,6 +29,7 @@ _IMG_TAG = re.compile(r"<img\b[^>]*>", re.I)
 _SRC = re.compile(r"""(?<![\w-])src\s*=\s*(["'])/media/([^"'?#]+)\1""", re.I)
 _HAS_SIZE = re.compile(r"\s(?:width|height)\s*=", re.I)
 _HAS_SHAPE = re.compile(r"\sdata-shape\s*=", re.I)
+_HAS_STYLE = re.compile(r"\sstyle\s*=", re.I)
 
 _sizes: dict[str, tuple[int, int]] = {}
 _lock = threading.Lock()
@@ -81,7 +84,7 @@ def _media_size(root: Path, storage_path: str) -> tuple[int, int] | None:
 
 
 def size_images(html: str, media_root: Path) -> str:
-    """给 ``src="/media/…"`` 的图补 ``width``/``height``，竖长的加 ``data-shape="tall"``。
+    """给 ``src="/media/…"`` 的图补 ``width``/``height`` 和占位置用的 ``--w``，竖长的加 ``data-shape="tall"``。
 
     已经写了宽或高的不改那两个属性（原文自带的），只按文件实际比例判断是不是竖长图。可以重复跑。
     """
@@ -102,6 +105,8 @@ def size_images(html: str, media_root: Path) -> str:
         extra = ""
         if not _HAS_SIZE.search(tag):
             extra += f' width="{width}" height="{height}"'
+            if not _HAS_STYLE.search(tag):
+                extra += f' style="--w:{width}px"'
         if height >= width * TALL_RATIO and not _HAS_SHAPE.search(tag):
             extra += ' data-shape="tall"'
         if not extra:

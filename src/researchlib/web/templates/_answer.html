@@ -19,7 +19,7 @@
 </div>
 {% if page and not result.wait and (page.marks or page.toc) %}
 <aside class="edge">
-  {% if page.marks %}<p class="inks">{% if page.quotes %}黑字是讲解，<b>蓝字是作者原话</b>。{% endif %}<span class="hover">画了线的字都能点开，看原文那一段。</span><span class="touch">点画了线的字，看原文怎么说。</span></p>{% endif %}
+  {% if page.marks %}<p class="inks">{% if page.quotes %}正文是讲解，<b>蓝字是作者原话</b>。{% endif %}<span class="hover">画了线的字都能点开，看原文那一段。</span><span class="touch">点画了线的字，看原文怎么说。</span></p>{% endif %}
   {% if page.toc %}<nav class="toc" aria-label="这一篇的目录"><ol>{% for item in page.toc %}<li><a href="#{{ item.id }}">{{ item.title }}</a></li>{% endfor %}</ol></nav>{% endif %}
 </aside>
 {% endif %}

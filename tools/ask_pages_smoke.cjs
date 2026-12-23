@@ -131,18 +131,28 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 
     for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE]]) {
       await check(`图：条的长短照数画，写的数不叠、不出界，原来的表收在下面（${where}）`, options, '/explain.html', async (page) => {
-        const [bars, words, column] = await page.evaluate(() => {
+        const [bars, beside, words, column] = await page.evaluate(() => {
           const boxes = (what) => [...document.querySelectorAll(what)].map((node) => node.getBoundingClientRect().toJSON());
-          return [boxes('.sp:first-child u'), boxes('.plot span, .plot em').filter((box) => box.width), boxes('.fig')[0]];
+          // 一整行宽的，量里面的字有多宽。
+          const written = (what) => [...document.querySelectorAll(what)].map((node) => {
+            const range = document.createRange(); range.selectNodeContents(node);
+            return range.getBoundingClientRect().toJSON();
+          });
+          return [boxes('.sp:first-child u'), written('.sp > b, .sp > div > span, .sp > small'),
+            boxes('.plot span, .plot em').filter((box) => box.width), boxes('.fig')[0]];
         });
         assert.deepEqual(bars.map((box) => Math.round(box.width / bars[2].width)), [88, 9, 1, 2]);
+        // 三家的名字、剩多少，和头一家放不下、写在条下面的那一小块。
+        assert.equal(beside.length, 7);
         assert(words.length >= 8, `只写了 ${words.length} 处`);
-        words.forEach((one, at) => {
-          assert(one.left >= column.left - 1 && one.right <= column.right + 1, '数写到栏外去了');
-          for (const two of words.slice(at + 1)) {
-            assert(one.right <= two.left || two.right <= one.left || one.bottom <= two.top || two.bottom <= one.top, '两个数叠在一起');
-          }
-        });
+        for (const said of [beside, words]) {
+          said.forEach((one, at) => {
+            assert(one.left >= column.left - 1 && one.right <= column.right + 1, '字写到栏外去了');
+            for (const two of said.slice(at + 1)) {
+              assert(one.right <= two.left || two.right <= one.left || one.bottom <= two.top || two.bottom <= one.top, '两处字叠在一起');
+            }
+          });
+        }
         assert.equal(await page.locator('.fig table:visible').count(), 0);
         await page.locator('.fig summary').first().click();
         assert.equal(await page.locator('.fig table:visible').count(), 1);
@@ -228,14 +238,14 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       assert.deepEqual(state.posts.map((post) => [post.pathname, post.q, post.depth]), [['/ask', '合成问题', 'full']]);
       await page.goto(origin + '/ask'); state.posts = [];
       await page.locator('#f-explain button').dblclick(); await page.waitForTimeout(500);
-      assert.deepEqual(state.posts.map((post) => [post.form, post.slot_company]), [['explain', '开市客']]);
+      assert.deepEqual(state.posts.map((post) => [post.form, post.slot_company]), [['explain', '泡泡玛特']]);
     });
     await check('首页：填空点进去清空、离开放回，改了按改的交，选过的读法记住', DESKTOP, '/ask', async (page) => {
       const blank = page.locator('#f-explain input[name="slot_company"]');
       await blank.click();
       assert.equal(await blank.inputValue(), '');
       await page.locator('h1').click();
-      assert.equal(await blank.inputValue(), '开市客');
+      assert.equal(await blank.inputValue(), '泡泡玛特');
       await blank.click(); await blank.pressSequentially('另一家'); await blank.press('Enter'); await page.waitForTimeout(500);
       assert.equal(state.posts[0].slot_company, '另一家');
       await page.locator('select[name="depth"]').selectOption('fast');
@@ -319,6 +329,22 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       assert.equal(state.posts.length, 0);
       const gaps = await page.evaluate(() => [...document.querySelectorAll('.prose > p')].slice(1).map((node) => getComputedStyle(node).marginTop));
       assert.equal(new Set(gaps).size, 1, `插进去以后段距变了：${gaps}`);
+    });
+    await check('文章页：图没下来以前也占着位置，上面的正文变长了按钮跟着那一句走', DESKTOP, '/articles/1', async (page) => {
+      const waiting = await page.evaluate(() => {
+        const add = (html) => { const line = document.createElement('p'); line.innerHTML = html; document.querySelector('.prose').prepend(line); return line.firstElementChild; };
+        const size = (image) => { const box = image.getBoundingClientRect(); return [Math.round(box.width), Math.round(box.height)]; };
+        return [add('<img alt="" src="/none.png" width="300" height="150" style="--w:300px">'),
+          add('<img alt="" src="/none.png" width="1080" height="720" style="--w:1080px">')].map(size);
+      });
+      assert.deepEqual(waiting[0], [300, 150]);
+      assert(waiting[1][0] > 600 && Math.abs(waiting[1][1] / waiting[1][0] - 2 / 3) < 0.01, `${waiting[1]}`);
+      await select(page, '第18段。', '第18段。会员费占了利润的大头，');
+      const apart = async () => (await top(page.locator('.tools'))) - (await top(page.locator('.prose > p', { hasText: '第18段。' })));
+      const before = await apart();
+      await page.evaluate(() => { document.querySelector('.prose > p').style.paddingBottom = '400px'; });
+      await settle(page);
+      assert(Math.abs((await apart()) - before) < 2, `按钮离那一句 ${before}，正文变长以后 ${await apart()}`);
     });
     await check('文章页：选得太短按一个词问，太长说明原因', DESKTOP, '/articles/1', async (page) => {
       await select(page, '会员费占了', '会员费占了');
