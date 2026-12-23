@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from researchlib import ask_arrange, ask_forms, ask_quotes, ask_style, readable
+from researchlib import ask, ask_arrange, ask_forms, ask_quotes, ask_style, readable
 
 # 挑原文、排成一页的几种；其余的写在文章里那一句旁边。
 WHOLE = (*ask_forms.PAGE_FORMS, "free", "day")
@@ -108,12 +108,14 @@ def test_the_example_follows_the_rules_it_teaches():
             assert cut.text == pages[cut.n].text(pick["from"] - 1, pick["to"] - 1) and 40 <= len(cut.text) <= 250
     sentences = [data["lead"][start:end] for start, end in ask_quotes.sentences(data["lead"])]
     assert all(ask_quotes.cited(sentence) for sentence in sentences)
-    assert ask_quotes.cited(arranged.lead) == [1, 2, 3, 4]
+    assert ask_quotes.cited(arranged.lead) == list(range(1, len(arranged.cuts) + 1))
+    # 讲通一步常常要两处（一处算账，一处讲客人为什么愿意），只有一处讲透的就一处：两种样子都要有。
+    assert sorted({len(group.cuts) for group in arranged.groups}) == [1, 2]
     # 排之前一步一条过的单子：写着用哪一条的，页上都摆了。
     steps = ask_arrange.ticked(data)
     assert [number for step in steps for number in ask_quotes.cited(step)] == [cut.n for cut in arranged.cuts]
     # 没选的那几条，说明里都讲了为什么。
-    assert set(pages) == {3, 5, 8, 11, 14, 17} and all(f"[{number}]" in told for number in pages)
+    assert set(pages) == {3, 5, 8, 9, 11, 14, 17, 20} and all(f"[{number}]" in told for number in pages)
 
 
 def test_the_example_adds_up():
@@ -121,6 +123,16 @@ def test_the_example_adds_up():
     text = ask_style.ARRANGE_EXAMPLE
     assert 26 - 18 == 8 and 8 - 14 == -6
     assert all(said in text for said in ("一年收 26 万元", "花掉 18 万", "剩下 8 万", "一年工资 14 万", "变成亏 6 万"))
+    # 修理工以前一天修两台，在青石修六台，摊到每台上是三分之一。
+    assert all(said in text for said in ("他修了六台机器", "一天只修得了两台", "只有三分之一"))
+
+
+def test_the_statement_in_the_filing_note_has_a_number_of_its_own():
+    """带着利润表时接的那一段说明也拿示例举例：它的编号示例里没有用过，加到哪一组是示例里真有的那一组。"""
+    pages, data, _told = _example()
+    number = int(re.search(r"^\[(\d+)\] 公司财报", ask.BOOKS_PICKS, re.M)[1])
+    assert number not in pages and f'"n": {number},' in ask.BOOKS_PICKS
+    assert re.search(r"就在「(.+?)」那一组", ask.BOOKS_PICKS)[1] in [group["title"] for group in data["groups"]]
 
 
 def test_trials_are_checked_before_anything_runs():
