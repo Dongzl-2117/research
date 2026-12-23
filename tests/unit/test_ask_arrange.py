@@ -248,6 +248,16 @@ def _two():
     return page, pages, items
 
 
+def test_the_list_of_steps_is_kept_short_and_never_breaks_a_page():
+    assert arrange.ticked({"steps": [" 钱从哪里来：会员费[3] ", 7, "什么会动摇它：没有", "长" * 300]}) == [
+        "钱从哪里来：会员费[3]", "什么会动摇它：没有", "长" * arrange.STEP_CHARS,
+    ]
+    assert len(arrange.ticked({"steps": ["一步"] * 40})) == arrange.STEPS
+    for steps in (None, "没有", {"1": "一步"}):
+        assert arrange.ticked({"steps": steps}) == []
+    assert arrange.ticked({}) == []
+
+
 def test_the_proof_marks_what_the_reader_will_see():
     page, pages, items = _two()
     text = arrange.proof(page, items, pages)

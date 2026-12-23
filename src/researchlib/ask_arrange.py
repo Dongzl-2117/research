@@ -39,6 +39,8 @@ CARRY = 2
 GROUPS = 6
 EACH = 4
 CUTS = 14
+# 排之前过的那张单子最多留几条、一条多少字。
+STEPS, STEP_CHARS = 12, 80
 # 一句话至少这么多字，两处都有才算摆了两遍。短的（「为什么？」）哪里都有。
 SAID_LEAST = 12
 # 画线的半句最少、最多多少字。
@@ -207,6 +209,13 @@ def parse(reply: str) -> dict | None:
     """{"groups": [...], "lead": "..."}。不是这个样子的是 None。"""
     data = ask_quotes.reply_object(reply)
     return data if data is not None and isinstance(data.get("groups"), list) else None
+
+
+def ticked(data: dict) -> list[str]:
+    """模型排之前一步一条过的那张单子（ask_style.ARRANGE 的 steps），留着看哪一步没有、为什么没有。"""
+    steps = data.get("steps")
+    said = [step for step in steps if isinstance(step, str)] if isinstance(steps, list) else []
+    return [step.strip()[:STEP_CHARS] for step in said[:STEPS]]
 
 
 def settle(data: dict, pages: Mapping[int, Page], *, once: Mapping[int, str] | None = None) -> Arranged:
