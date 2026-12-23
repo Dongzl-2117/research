@@ -39,6 +39,8 @@ CARRY = 2
 GROUPS = 6
 EACH = 4
 CUTS = 14
+# 排之前过的那张单子最多留几条、一条多少字。
+STEPS, STEP_CHARS = 12, 80
 # 一句话至少这么多字，两处都有才算摆了两遍。短的（「为什么？」）哪里都有。
 SAID_LEAST = 12
 # 画线的半句最少、最多多少字。
@@ -209,6 +211,13 @@ def parse(reply: str) -> dict | None:
     return data if data is not None and isinstance(data.get("groups"), list) else None
 
 
+def ticked(data: dict) -> list[str]:
+    """模型排之前一步一条过的那张单子（ask_style.ARRANGE 的 steps），留着看哪一步没有、为什么没有。"""
+    steps = data.get("steps")
+    said = [step for step in steps if isinstance(step, str)] if isinstance(steps, list) else []
+    return [step.strip()[:STEP_CHARS] for step in said[:STEPS]]
+
+
 def settle(data: dict, pages: Mapping[int, Page], *, once: Mapping[int, str] | None = None) -> Arranged:
     """照编号把原文取出来。编号对不上的、和前面重复的不要，空了的组不要，开头几句的编号换成页面上的第几处。
 
@@ -304,7 +313,8 @@ def _number(value) -> int | None:
     return int(found[0]) if found else None
 
 
-def _cut(pick: dict, pages: Mapping[int, Page], books: Collection[int] = ()) -> Cut | None:
+def _cut(pick: dict, pages: Mapping[int, Page], books: Collection[int] = (), *, was: str = "") -> Cut | None:
+    """was 是这一处原来画的半句：改了起止、没说改画哪里的，还在里面就接着画它。"""
     number = _number(pick.get("n"))
     page = pages.get(number)
     if page is None or not page.units:
@@ -314,10 +324,23 @@ def _cut(pick: dict, pages: Mapping[int, Page], books: Collection[int] = ()) -> 
     first, last = min(first, last), max(first, last)
     if first > len(page.units):
         return None
-    first, last = first - 1, min(last, len(page.units)) - 1
+    key = str(pick.get("key") or "")
+    first, last = _counted(page, first - 1, min(last, len(page.units)) - 1, key)
     if number in books:
         first, last = _summed(page, first, last)
-    return _fitted(number, page, first, last, str(pick.get("key") or ""))
+    return _fitted(number, page, first, last, key or was)
+
+
+def _counted(page: Page, first: int, last: int, key: str) -> tuple[int, int]:
+    """画线的半句是从选中的几句里抄的，不在里面就是编号数错了：差一两句的连它一起摆，差得远的从它那一句摆起。
+    #121 选茅台的一处，「到第几句」少数了两句，讲原因的那句没摆上，停在了「2、……；」。
+    """
+    words = ask_quotes.squash(key)
+    found = page.find(key) if len(words) >= KEY_LEAST else None
+    if found is None or words in ask_quotes.squash(page.text(first, last)):
+        return first, last
+    apart = max(found[0] - last, first - found[1]) - 1
+    return (min(first, found[0]), max(last, found[1])) if apart <= CARRY else found
 
 
 def _summed(page: Page, first: int, last: int) -> tuple[int, int]:
@@ -526,7 +549,7 @@ def _recut(
     why, was = str(wanted.get("why") or "")[:200], cut
     if "from" in wanted or "to" in wanted:
         first, last = pages[cut.n].find(cut.text) or (0, 0)
-        moved = _cut({"from": first + 1, "to": last + 1, "key": cut.key, **wanted, "n": cut.n}, pages, books)
+        moved = _cut({"from": first + 1, "to": last + 1, **wanted, "n": cut.n}, pages, books, was=cut.key)
         if (
             moved is not None and moved.text != cut.text and _overlap(pages[cut.n], moved, cut)
             and not any(_same(moved, other) for other in kept)

@@ -109,6 +109,24 @@ def test_a_piece_never_stops_at_a_colon():
     assert cut.text.endswith("机器坏了自己修。")
 
 
+def test_a_piece_that_stops_short_of_its_own_key_is_stretched_to_reach_it():
+    """画线的半句是从选中的几句里抄的，不在里面就是编号数错了。"""
+    def cut(text, first, last, key):
+        return arrange.settle(_reply(("省工资", [_pick(3, first, last, key)])), _pages(_item(3, text))).cuts[0]
+
+    # 「到第几句」少数了一句：讲原因的那句一起摆上。
+    key = "同样的收入就从赚 8 万变成亏 6 万"
+    short = cut(SHOP, 2, 3, key)
+    assert short.text == SHOP.split("\n")[1] and short.key == key
+    # 差得远的从它那一句摆起，中间跑题的不带。
+    walk = "".join(f"第{number}天他接着往山上走，路边开满了花，晚上住在一间木屋里。" for number in "一二三四五六七八")
+    far = cut(f"{walk}\n{SHOP}", 1, 2, key)
+    assert far.text.startswith("我问过老板") and far.key == key
+    # 照抄得不对、短得哪里都有的，不拿来找。
+    kept = SHOP.split("\n")[1].split("所以")[0]
+    assert cut(SHOP, 2, 3, "省下两个店员的工资").text == cut(SHOP, 2, 3, "工资").text == kept
+
+
 def test_someone_elses_words_keep_the_name_under_them():
     """文章里引的是李四的话，下面署着名：挑了引文，署名一起摆，不然读者当成文章作者自己说的。"""
     text = ("“洗衣店没有回头客就没有生意。客人记得住的只有一件事：上次来，机器是不是好的，衣服干没干透。”\n——李四\n"
@@ -248,6 +266,16 @@ def _two():
     return page, pages, items
 
 
+def test_the_list_of_steps_is_kept_short_and_never_breaks_a_page():
+    assert arrange.ticked({"steps": [" 钱从哪里来：会员费[3] ", 7, "什么会动摇它：没有", "长" * 300]}) == [
+        "钱从哪里来：会员费[3]", "什么会动摇它：没有", "长" * arrange.STEP_CHARS,
+    ]
+    assert len(arrange.ticked({"steps": ["一步"] * 40})) == arrange.STEPS
+    for steps in (None, "没有", {"1": "一步"}):
+        assert arrange.ticked({"steps": steps}) == []
+    assert arrange.ticked({}) == []
+
+
 def test_the_proof_marks_what_the_reader_will_see():
     page, pages, items = _two()
     text = arrange.proof(page, items, pages)
@@ -334,6 +362,13 @@ def test_the_last_look_may_mark_another_half_sentence_of_the_same_piece():
     # 只说从哪一句开始的，停在哪里不动。
     longer, log = marked(**{"from": 1})
     assert longer.text == REPAIRS and longer.key == was.key and set(log) == {"cuts"}
+    # 从头看的时候去掉了画线的那一句，也没说改画哪里：照它的，不把那一句带回来。
+    page, pages, _items = _two()
+    first = replace(page.cuts[0], key="店里没有店员")
+    page = replace(page, groups=(replace(page.groups[0], cuts=(first, page.cuts[1])), page.groups[1]))
+    told = {"cuts": {"1": {"why": "开头跑题", "from": 3, "to": 4}}}
+    done, _log = arrange.corrected(page, json.dumps(told, ensure_ascii=False), pages)
+    assert done.cuts[0].text.startswith("我问过老板") and done.cuts[0].key == ""
 
 
 def test_a_last_look_that_changes_nothing_or_throws_everything_out_leaves_the_page_alone():
