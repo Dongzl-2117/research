@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
-from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
+from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening, whose
 from researchlib.filings.topic import TOLD, Groups, named, telling
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
@@ -699,7 +699,10 @@ def analyze(
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
     by_id = {int(row["id"]): row for row in rows}
-    author_names = sorted({source.author for source in sources if source.author}, key=len, reverse=True)
+    # 「上市公司财报造假」里的「公司财报」不是在点那个来源。
+    author_names = sorted({
+        source.author for source in sources if source.author and getattr(source, "kind", "") not in OFFICIAL_KINDS
+    }, key=len, reverse=True)
     comparison_spans = _article_comparison_spans(text, author_names)
 
     terms: list[Term] = []
@@ -1199,6 +1202,13 @@ def _names_a_part(query: Query) -> bool:
 def _inside(query: Query) -> Query:
     """在财报里找时的检索词。要求写到「财报」，一段都算不上写全。只剩这种词的照原样。"""
     return replace(query, terms=[term for term in query.terms if not _outside(term)]) if _names_a_part(query) else query
+
+
+def uncollected(query: Query) -> str:
+    """写着财报、可是公司表里没有的那一家（「申洲国际年报 毛利率」）：申洲国际。没有是空的。"""
+    if query.companies or query.authors or query.author_intent:
+        return ""
+    return whose(query.raw, [term.text for term in query.terms if term.kind == "word" and not _outside(term)])
 
 
 # 搜的就是财报（「拼多多 财报」）：最前面列这么多份，正好一年的。
@@ -2068,6 +2078,8 @@ def score_rows(
     newest = _newest_filings(rows, official) if official else {}
     filed_terms = _inside(query).terms if official else query.terms
     filed_weight = sum(group_weight.get(group, 0.0) for group in {term.group for term in filed_terms})
+    # 要的是一家没收录的公司的财报：别家的财报再像也不是它的，写到了它的才列。只在财报里找的照旧。
+    absent = uncollected(query).lower() if len(_apart(scope, official)) > 1 and not focus_ids else ""
     passages: list[Passage] = []
     multipliers: list[float] = []
     for row in rows:
@@ -2094,6 +2106,8 @@ def score_rows(
                 company_hits.pop(company_id, None)
                 title_companies.pop(company_id, None)
         filed = title_parts(title) if row["source_id"] in official else None
+        if absent and row["source_id"] in official and absent not in lowered:
+            continue
         if filed is not None:
             # 财报段段讲的都是发它的那家，正文只写「本集团」「我们」：当作写到了一次。
             company_hits = {**dict.fromkeys(title_companies, 1), **company_hits}

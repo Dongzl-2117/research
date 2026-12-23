@@ -31,7 +31,7 @@ from researchlib.filings.topic import footnote
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
-from researchlib.retrieval import analyze, full_match_counts, search_articles, search_fragments
+from researchlib.retrieval import analyze, full_match_counts, search_articles, search_fragments, uncollected
 from researchlib.snippets import highlight_snippet, highlight_title
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web import article_ask, ask_home, made, queries
@@ -113,6 +113,7 @@ def page(
         # 书签里的页码超出现在的结果时，重新取最后一页的内容。
         last = request.url.include_query_params(page=found["page"]).query
         return RedirectResponse(f"/search?{last}", status_code=303)
+    absent = found.pop("absent")
     context |= found
     context["who"] = _who(sources, found.pop("counts"), info)
     context["problem"] = problem
@@ -122,15 +123,20 @@ def page(
             answer = made.latest(conn, settings, scope, form)
         if answer is not None:
             context["made"] = made.block(conn, settings, sources, answer)
-        elif context["passages"] or context["results"] or (not problem and on_request.worth_trying(
-                conn, ask_gather.recognise(conn, query, scope, sources), scope, sources)):
-            context["offer"] = {
-                "ready": llm_configured(settings),
-                "fields": {key: value for key, value in base.items() if value},
-                "models": ask_home.models(settings),
-                "minutes": ask_wait.minutes(ask_wait.typical(conn, fast=False)),
-                "nonce": secrets.token_hex(8),
-            }
+        else:
+            listed = bool(context["passages"] or context["results"])
+            # 一段都没搜到，或者要的是一家没收录的公司的财报：交给 AI，它读之前先去取（on_request）。
+            fetches = (not listed or absent != "") and not problem and on_request.worth_trying(
+                conn, ask_gather.recognise(conn, query, scope, sources), scope, sources)
+            if listed or fetches:
+                context["offer"] = {
+                    "ready": llm_configured(settings),
+                    "fetches": fetches,
+                    "fields": {key: value for key, value in base.items() if value},
+                    "models": ask_home.models(settings),
+                    "minutes": ask_wait.minutes(ask_wait.typical(conn, fast=False)),
+                    "nonce": secrets.token_hex(8),
+                }
     return render_page(request, "search.html", context, status_code=status_code)
 
 
@@ -221,6 +227,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         count = f"{found.total} 段原文，出自 {found.articles} 篇"
         switch = {"text": "按文章看", "href": "/search?" + _query_string(**base, view="article")}
     return {
+        "absent": uncollected(found.query),
         "view": "passage",
         "passages": [
             said(fragment, shown, titles[fragment.article_id], by_id[fragment.source_id], zone,
@@ -370,6 +377,7 @@ def _articles(conn, settings, sources, scope, base: dict, query: str, number: in
     if found.partial:
         count += f"，{found.partial} 篇只写到一部分"
     return {
+        "absent": uncollected(found.query) if found.query else "",
         "view": "article",
         "results": results,
         "first_partial": next((index for index, item in enumerate(results) if item.get("partial")), None),

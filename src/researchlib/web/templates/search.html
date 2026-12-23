@@ -21,9 +21,10 @@
   {% if not site_gated %}<p class="aside" id="ask-visibility">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
 </form>
 {% endif %}{% endmacro %}
+{% macro read_it() %}{% if offer and offer.fetches %}{{ ask_ai("是上市公司的话，让 AI 去读它的财报", "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% elif offer %}{{ ask_ai("让 AI 读完，挑出讲得最透的几段", offer.minutes ~ " 分钟左右，先写两三句，每句连着原文") }}{% endif %}{% endmacro %}
 {% if not query %}{% include "_find_home.html" %}
 {% elif passages or results %}
-{% if offer %}{{ ask_ai("让 AI 读完，挑出讲得最透的几段", offer.minutes ~ " 分钟左右，先写两三句，每句连着原文") }}{% endif %}
+{{ read_it() }}
 <p class="count"><span>{{ count }}</span>{% if switch %}<a href="{{ switch.href }}">{{ switch.text }}</a>{% endif %}</p>
 {% if semantic_note %}<p class="aside semantic-note">{{ semantic_note }}</p>{% endif %}
 {% if view == "passage" %}
@@ -36,7 +37,7 @@
 {{ pager(page, pages, page_href ~ (page - 1), page_href ~ (page + 1)) }}
 {% else %}
 <p class="none">没有找到「{{ query }}」。{% if subject or dates.author or dates.source or dates.from or dates.to %}<a href="/search?q={{ query | urlencode }}">换成全库再找</a>{% endif %}</p>
-{% if offer %}{{ ask_ai("是上市公司的话，让 AI 去读它的财报", "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% endif %}
+{{ read_it() }}
 {% endif %}
 </div></div>
 <script src="{{ asset('search.js') }}" defer></script>
