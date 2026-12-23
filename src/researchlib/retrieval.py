@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, query_words
-from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
+from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
 from researchlib.filings.topic import TOLD, Groups, named, telling
@@ -225,8 +225,7 @@ class Passage:
 
     @property
     def url(self) -> str:
-        link = f"/articles/{self.article_id}?chunk={self.ord}"
-        return link + (f"#{self.anchor}" if self.anchor else "")
+        return chunk_url(self.article_id, self.ord, self.anchor)
 
 
 @dataclass
@@ -3210,11 +3209,7 @@ class Fragment:
 
     @property
     def url(self) -> str:
-        link = f"/articles/{self.article_id}?chunk={self.first}"
-        if self.last != self.first:
-            link += f"&to={self.last}"
-        anchor = self.blocks[0].anchor
-        return link + (f"#{anchor}" if anchor else "")
+        return chunk_url(self.article_id, self.first, self.blocks[0].anchor, self.last)
 
 
 @dataclass

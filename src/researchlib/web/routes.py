@@ -21,6 +21,7 @@ from researchlib import theses as thesis_map
 from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
 from researchlib.boilerplate import LIBRARY_KINDS, clean_article, clean_markdown, image_hashes
+from researchlib.chunks import moved_links
 from researchlib.db import connect, ensure_search_session
 from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_rows, mark_open
 from researchlib.duplicates import separate as separate_duplicate
@@ -428,14 +429,18 @@ def withhold_citations(conn, citations: list[dict], sources) -> tuple[list[dict]
 
 def cited_titles(conn, citations: list[dict], sources, zone: str) -> list[dict]:
     """问库出处里的标题是写回答时存下的快照（星球的「泡泡玛特：」、正文开头截下的半句），
-    换成按现在的库算的、和卡片一样的标题再显示。核对引用照旧用快照，那是模型当时读到的。"""
+    换成按现在的库算的、和卡片一样的标题再显示。文章重切过、那一段挪了地方的，链接跟过去（chunks.moved_links）。
+    核对引用照旧用快照，那是模型当时读到的。"""
     ids = [int(item["article_id"]) for item in citations if item.get("article_id") is not None]
     if not ids:
         return citations
     titles = display_titles(conn, queries.title_rows(conn, ids), _source_map(sources), zone)
-    return [
+    shown = [
         {**item, "title": titles.get(item.get("article_id")) or item.get("title") or ""} for item in citations
     ]
+    for at, link in moved_links(conn, citations).items():
+        shown[at]["url"] = link
+    return shown
 
 
 def _decorate(conn, cards: list[dict]) -> list[dict]:
