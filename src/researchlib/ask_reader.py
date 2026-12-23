@@ -33,8 +33,11 @@ LEAD_CHARS = 60
 CROWD = 9
 # 一段不到这么多字，每句平均不到 SHORT 个字，说的又是两处以上资料里的事，多半是一句一件事排在一起。
 # 同一天写的「讲懂开市客」（80）22 段里有 12 段这样，读着散；「讲懂泡泡玛特」一段也没有。
+# 比这长的，排着 MANY 件以上、出自三处以上资料的也算：「开市客和山姆」（88）10 段里有 7 段这样，最长的一段 16 句，
+# 报完销售额报净利润，报完净利润报会员数。几篇示例里一段也没有。
 THIN = 130
 SHORT = 33
+MANY = 5
 # 两句话里接连四个字（一个英文词、一个数算一个字）都一样的地方占到一半，讲的就是同一件事；两三个数也一样的，少一些也算。
 # 12-23 的「方伟对泡泡玛特的看法怎么变的」（85）最后一节把中报那几个数、检验对错的那个办法各又写了一遍。量过当天写的
 # 44 稿，报出来的 9 处都是真的重复。不到 RUNS 截的短句不比。
@@ -117,7 +120,8 @@ def scattered(answer: str) -> list[tuple[str, str]]:
     return [
         (text, f"{len(text)} 个字里 {said} 句话，出自 {refs} 处资料")
         for text, numbers, said, refs in _paragraphs(answer)[1:]
-        if numbers < CROWD and refs > 1 and said > 2 and len(text) < min(THIN, SHORT * said)
+        if numbers < CROWD and refs > 1 and said > 2 and len(text) < SHORT * said
+        and (len(text) < THIN or said >= MANY and refs > 2)
     ]
 
 
@@ -203,7 +207,7 @@ def asks(draft: str, stuck: list[tuple[str, str]]) -> str:
             crowded(draft),
         ),
         (
-            "一句一件事的几段，几件事排在一起，哪件也没讲完。每段挑最要紧的一件，照资料把它为什么这样、带来什么结果讲完，"
+            "一句一件事的几段，几件事排在一起，哪件也没讲完。每段挑最要紧的一两件，照资料把它为什么这样、带来什么结果讲完，"
             "讲到一百多字；别的并进讲同一件事的段，并不进的删掉：",
             scattered(draft),
         ),

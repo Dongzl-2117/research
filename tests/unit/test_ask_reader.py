@@ -56,6 +56,13 @@ def test_short_paragraphs_with_a_fact_per_sentence_are_pointed_out():
     piled = "、".join(["1"] * 9) + "[1]。涨价[2]。续费[3]。"
     found = reader.scattered("\n\n".join([listed, same, "## 自有品牌", two, listed, full, piled]))
     assert [(text[:3], why) for text, why in found] == [("柯克兰", "32 个字里 3 句话，出自 3 处资料")]
+    # 长一些的段，五件以上、出自三处以上才算：几句短话讲同一个人的一件事，是在讲故事。
+    said = [f"{name}店开在车站旁边，头一年收回了装修的钱，客人比想的多" for name in "甲乙丙丁戊"]
+    listed, story = (
+        "".join(f"{text}[{n % sources}]。" for n, text in enumerate(said)) for sources in (5, 2)
+    )
+    found = reader.scattered(f"开头。\n\n{listed}\n\n{story}\n\n{listed.rpartition('戊')[0]}")
+    assert [why for _text, why in found] == ["135 个字里 5 句话，出自 5 处资料", "108 个字里 4 句话，出自 4 处资料"]
 
 
 def test_a_sentence_said_again_later_is_pointed_out():
