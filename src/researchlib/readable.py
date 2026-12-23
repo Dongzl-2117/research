@@ -308,8 +308,12 @@ def excerpt(
         index for index, unit in enumerate(every[:-1])
         if index + 1 not in opens | again | asides and announces(unit.of(lines))
     }
+    found = [_hits(unit.of(lines), groups) for unit in every]
+    # 只指着上文的句子不照它挑；别处一个词都没写到，才从它摆起，算没答上。
     back = {index for index, unit in enumerate(every) if _POINTS_BACK.match(unit.of(lines))}
-    found = [frozenset() if index in back else _hits(unit.of(lines), groups) for index, unit in enumerate(every)]
+    empty = not any(hits for index, hits in enumerate(found) if index not in back)
+    if not empty:
+        found = [frozenset() if index in back else hits for index, hits in enumerate(found)]
     why = [
         set() if index in back or _asking(text := unit.of(lines)) else _reasons(text, groups)
         for index, unit in enumerate(every)
@@ -344,7 +348,7 @@ def excerpt(
     told_here = [every[at] for at in range(core[0], core[1] + 1) if at not in opens | back]
     key = _key(lines, told_here, groups, worth, asked)
     most = _weigh(range(len(groups)), groups) + worth
-    answers = min(best[0] / most, 1.0) if best and most else 0.0
+    answers = min(best[0] / most, 1.0) if best and most and not empty else 0.0
     return replace(show(lines, every[first], every[last], key), answers=answers)
 
 

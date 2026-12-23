@@ -333,8 +333,10 @@ def test_a_sentence_that_only_points_back_is_not_the_answer():
     groups = [(2.0, ["好店", "店好"]), (1.0, ["标准"])]
     shown = readable.excerpt([listed, points, told], groups)
     assert "标准只有这一条" in shown.key and "以上" not in shown.key
-    # 整段只有这一句写着要找的词：没有答上，排到后面去。
-    assert readable.excerpt([listed, points], groups).answers == 0
+    # 整段只有这一句写着要找的词：从它摆起，不画线，算没答上，排到后面去。
+    after = "我不去的那几家，机器坏了三天没人管。" * 6
+    only = readable.excerpt([listed, "别的话说了很多很多。" * 12, points + after], groups)
+    assert only.text == points + after and only.answers == 0 and not only.key
     # 「以上海为例」「10 元以上」说的不是前面那一列。
     for text in ("以上海的店为例，好店的标准是客人排不排得上机器。", "标准是一天洗 80 桶以上，这样的好店才赚钱。"):
         assert readable.excerpt([text], groups).answers > 0
