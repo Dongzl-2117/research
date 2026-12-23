@@ -526,6 +526,54 @@ def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
             assert "提纲" not in model.text("write") and "它讲清楚了" in model.text("write") and len(given()) > 1
 
 
+def test_a_trial_can_write_section_by_section(conn, settings, model, monkeypatch):
+    """照提纲一节交给一个人写，只给它这一节用到的几条；拼起来照提纲的先后。有一节没写成的，照提纲一口气写。"""
+    _long_library(conn, settings, monkeypatch)
+    monkeypatch.setattr(ask_module, "PLAN_LEAST", 2)
+    model.plan = (
+        "主线：靠会员费\n开头：一年收多少[2]\n\n## 会员费\n- 一年收 46 亿美元[2]\n接下去：谁付这笔钱\n\n"
+        "## 续费\n- 几乎全是利润[4]\n不讲的：创始人[3]"
+    )
+    asked = {
+        "form": "explain", "slots": {"company": "开市客"}, "unlisted": True, "wait": True,
+        "trial": {"plan": "列提纲：{title}", "sections": True, "reader": "", "edit": "", "verify": ""},
+    }
+
+    def section(text):
+        if "你写开头" in text:
+            return "会员费一年收 46 亿美元[2]。\n\n## 会员费\n多写的一节[2]。"
+        name = re.search(r"你写「(.+?)」这一节", text)[1]
+        return f"## {name}\n\n{name}几乎全是利润[{4 if name == '续费' else 2}]。\n\n## 接着问\n- 一年涨多少"
+
+    model.draft = section
+    gated = replace(settings, site_owner_email="owner@example.com")
+    with TestClient(create_app(gated), headers={"X-Site-Owner": "owner@example.com"}) as client:
+        made = client.post("/api/v1/ask", json=asked).json()
+        writing = [text for step, _system, text in model.calls if step == "write"]
+        shown = {
+            re.search(r"你写(「.+?」|开头)", text)[1]: [int(n) for n in re.findall(r"^\[(\d+)\] 《", text, re.M)]
+            for text in writing
+        }
+        assert shown == {"开头": [2, 4], "「会员费」": [2], "「续费」": [4]}
+        assert all("提纲：\n主线：靠会员费" in text for text in writing)
+        assert re.findall(r"^## (.+)$", made["answer"], re.M) == ["会员费", "续费", "接着问"]
+        assert made["answer"].startswith("会员费一年收 46 亿美元[2]。\n\n## 会员费") and "多写的" not in made["answer"]
+        plan = made["stats"]["plan"]
+        assert [item["heading"] for item in plan["sections"]] == ["", "会员费", "续费"] and "whole" not in plan
+        assert made["stats"]["usage"]["calls"] >= 4
+
+        def fails(text):
+            if "你写「续费」" in text:
+                raise LLMError("没有额度")
+            return section(text) if "你写" in text else "一口气写完的[2]。"
+
+        model.calls.clear()
+        model.draft = fails
+        made = client.post("/api/v1/ask", json=asked).json()
+        assert made["status"] == "done" and made["answer"] == "一口气写完的[2]。"
+        assert made["stats"]["plan"]["whole"] == "「续费」没写成" and "sections" not in made["stats"]["plan"]
+
+
 def test_a_trial_can_write_with_another_model(conn, settings, model, monkeypatch):
     """只有列提纲、写、改换成点名的那个，用量另记；读资料、请读者读、拿原文对照旧用平常的。"""
     _long_library(conn, settings, monkeypatch)
