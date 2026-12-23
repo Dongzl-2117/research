@@ -10,8 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-# 每批最多挑几条，写进 SIFT。五六批挑出四五十条，放不下时排在后面的去掉。给少了讲管理层和文化的、讲短处的让讲怎么赚钱的
-# 挤掉：「讲懂开市客」6 条时一条都没有（#95），8 条时只剩一段员工守则（#97）。
+# 每批最多挑几条，写进 SIFT。五六批挑出四五十条，放不下时排在后面的去掉。要讲的分成几样的（ask_forms.Form.steps）
+# 不看这个数，一样一样挑：以前只嘱咐「每样先挑一条」，讲管理层和文化的、讲短处的还是让讲怎么赚钱的挤掉。「讲懂开市客」
+# 6 条时一条都没有（#95），8 条时只剩一段员工守则（#97），10 条时读到了「热狗四十年不涨价」，那一批满了，没挑（#100）。
 PICKS = 10
 # 一条资料的题头（编号、标题、作者、日期）和「它讲清楚了」那一行大约占多少字。
 HEAD_CHARS = 120
@@ -20,6 +21,8 @@ NOTHING = "无"
 
 _REF = re.compile(r"[\[【](\d{1,3})[\]】]")
 _BULLET = re.compile(r"^(?:[-*•·]|\d{1,2}[.、)）])\s*")
+# 「# 对手照着做卡在哪里」：下面几条是为这一样挑的。
+_STEP = re.compile(r"^#+\s*(\S.*)$")
 _EDGE = " 。；;：:，,、"
 
 
@@ -51,12 +54,34 @@ def parse(text: str, allowed: Iterable[int]) -> dict[int, str] | None:
     return picks or loose or None
 
 
+def steps(text: str) -> dict[int, str]:
+    """{编号: 为哪一样挑的}，照上面那行「# 对手照着做卡在哪里」。没分样的是空的。"""
+    step, out = "", {}
+    for line in (text or "").replace("**", "").split("\n"):
+        if head := _STEP.match(line.strip()):
+            step = head[1].strip(_EDGE)
+        elif step:
+            for number in _leading(_BULLET.sub("", line.strip(), count=1)):
+                out.setdefault(number, step)
+    return out
+
+
 def checked(text: str, batch: list[dict]) -> str | None:
-    """ask._read_batches 用：只留编号在这一批里的几行；「无」是读了没有相关的，None 是没读到。"""
+    """ask._read_batches 用：只留编号在这一批里的几行，和它们上面写着哪一样的那行；「无」是读了没有相关的，
+    None 是没读到。"""
     picks = parse(text, (item["n"] for item in batch))
     if picks is None:
-        return None
-    return "\n".join(f"[{number}] {why}".strip() for number, why in picks.items()) or NOTHING
+        # 每一样下面都写着「无」的，是读了没有值得挑的。
+        lines = [line.strip(_EDGE + "「」") for line in (text or "").split("\n") if line.strip()]
+        kept = [line for line in lines if not _STEP.match(line)]
+        return NOTHING if kept and set(kept) == {NOTHING} else None
+    meant, out, step = steps(text), [], ""
+    for number, why in picks.items():
+        if (named := meant.get(number, "")) != step:
+            step = named
+            out.append(f"# {step}")
+        out.append(f"[{number}] {why}".strip())
+    return "\n".join(out) or NOTHING
 
 
 def in_turns(groups: Iterable[Iterable[int]]) -> list[int]:
@@ -70,9 +95,20 @@ def in_turns(groups: Iterable[Iterable[int]]) -> list[int]:
     return list(out)
 
 
-def ranked(readings: Iterable[dict[int, str]], by_number: dict[int, dict], *, by_author: bool = False) -> list[int]:
-    """挑出来的排成一队：几批轮流取（一批是一段时间，前后都有）；找几位作者的分歧时按作者轮流取。"""
+def ranked(
+    readings: Iterable[dict[int, str]], by_number: dict[int, dict], *, by_author: bool = False,
+    meant: dict[int, str] | None = None,
+) -> list[int]:
+    """挑出来的排成一队：几批轮流取（一批是一段时间，前后都有）；找几位作者的分歧时按作者轮流取。
+
+    meant 是哪一条为哪一样挑的（steps）：几样轮流取，放不下的时候每一样都去掉后面的，不会整样没有。
+    """
     order = in_turns(readings)
+    if meant:
+        by_step: dict[str, list[int]] = {}
+        for number in order:
+            by_step.setdefault(meant.get(number, ""), []).append(number)
+        return in_turns(by_step.values())
     if by_author:
         authors: dict[str, list[int]] = {}
         for number in order:

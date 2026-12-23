@@ -196,6 +196,11 @@ def test_the_proof_marks_what_the_reader_will_see():
     block = text.split("（3）")[1]
     assert block.split("\n")[0] == "王小明 · 2026-04-12 · 《第 5 篇》"
     assert "　1｜这两年照着青石开店的人不少，每次还便宜一块钱。" in block and "●2｜开店的老板多半只有三五家店" in block
+    # 画线的是哪半句也给看；没有画线的不写这一行。
+    assert block.endswith("\n画线：请不起修理工")
+    bare = [replace(group, cuts=tuple(replace(cut, key="") for cut in group.cuts)) for group in page.groups]
+    assert "画线" not in arrange.proof(
+        replace(page, groups=tuple(bare)), {3: _item(3, SHOP), 5: _item(5, REPAIRS)}, pages)
 
 
 def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
@@ -203,7 +208,7 @@ def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
     assert len(page.cuts) == 3
     reply = json.dumps({
         "lead": "没有店员，一家店一年剩下 8 万[1]。别人的机器坏了要等一个星期[3]。",
-        "titles": {"2": "修理队两小时就到"},
+        "titles": {"1": "省下两个店员的工资", "2": {"why": "没说快在哪里", "now": "修理队两小时就到"}},
         "cuts": {"3": {"from": 1, "to": 3}}, "drop": {"2": "和第 1 处讲的一样"},
     }, ensure_ascii=False)
     done, log = arrange.corrected(page, reply, pages)
@@ -212,6 +217,7 @@ def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
     assert [cut.n for cut in done.cuts] == [3, 5] and done.lead.endswith("要等一个星期[2]。")
     assert done.cuts[1].text == REPAIRS and done.cuts[1].key == "请不起修理工"
     assert set(log) == {"lead", "titles", "cuts", "drop"} and log["drop"][0]["why"] == "和第 1 处讲的一样"
+    assert log["titles"] == [{"was": "养得起修理工", "now": "修理队两小时就到", "why": "没说快在哪里"}]
 
 
 def test_the_last_look_changes_only_the_sentences_it_says_are_wrong():
@@ -249,6 +255,26 @@ def test_the_last_look_may_stretch_or_trim_a_cut_but_not_swap_it_for_another():
     assert moved(3, 4)[0].startswith("第三家")
     # 选上它的那几句一句都没留下，等于换了一处：不照做。
     assert moved(5, 6) == (was, {})
+
+
+def test_the_last_look_may_mark_another_half_sentence_of_the_same_piece():
+    page, pages = _two()
+    was = page.cuts[2]
+
+    def marked(**told):
+        cuts = {"3": {"why": "画的和小标题说的是两件事", **told}}
+        done, log = arrange.corrected(page, json.dumps({"cuts": cuts}, ensure_ascii=False), pages)
+        return done.cuts[2], log
+
+    # 只换画线，起止不动；抄错了标点的换成原文的字。
+    now, log = marked(key="客人提着湿衣服，白跑两趟")
+    assert now.text == was.text and now.key == "客人提着湿衣服白跑两趟"
+    assert log == {"keys": [{"n": 5, "was": was.key, "now": now.key, "why": "画的和小标题说的是两件事"}]}
+    # 原文里没有的、不在选中的几句里的，照旧。
+    assert marked(key="客人再也不来了") == marked(key="这两年照着青石开店的人不少") == (was, {})
+    # 只说从哪一句开始的，停在哪里不动。
+    longer, log = marked(**{"from": 1})
+    assert longer.text == REPAIRS and longer.key == was.key and set(log) == {"cuts"}
 
 
 def test_a_last_look_that_changes_nothing_or_throws_everything_out_leaves_the_page_alone():
@@ -389,6 +415,17 @@ def test_what_is_picked_stays_within_the_room():
 
 
 # —— 存、拿、交给接口 ——
+
+
+def test_a_step_few_passages_cover_still_gets_in_when_room_is_short():
+    items = [_item(n, f"第 {n} 条。" * 40) for n in range(1, 13)]
+    earns = "\n".join(f"[{n}] 讲怎么赚钱" for n in range(1, 11))
+    notes = [f"# 钱从哪里来\n{earns}\n# 管理层怎么做事\n[12] 能多赚的时候没有多赚"]
+    # 放得下四条。
+    chosen, why = arrange.candidates(notes, items, 2500, widen=lambda items, room: None)
+    assert [item["n"] for item in chosen] == [1, 2, 3, 12]
+    pages = _pages(*chosen)
+    assert "（挑它是因为：讲「管理层怎么做事」：能多赚的时候没有多赚）" in arrange.material(chosen, pages, why)
 
 
 def test_stored_pages_come_back_the_same_and_read_as_markdown():

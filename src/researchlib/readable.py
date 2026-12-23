@@ -51,7 +51,7 @@ _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
     r"(?:所以|因此|因而|于是|但是?|可是|然而|而且?|不过|并且|同时|然后|其中|另外|再|反而|否则|这|那|它|他|她|其|该|前者|后者"
-    r"|意味着|也就是|换句话说|换言之|由此|可见|甚至|尤其|特别是)"
+    r"|意味着|也就是|换句话说|换言之|由此|可见|甚至|尤其|特别是|上述)"
     r"|(?:This|That|These|Those|It|Its|They|Their|He|She|But|So|However|Therefore|Thus)\b"
 )
 # 原文数着「1、2、3」讲的，某一条的开头：「2.超低成本的门店，……」。「2.5 亿元」不是。
@@ -71,6 +71,8 @@ _TURNS = re.compile(r"\s*而(?:是|在于)")
 _PAIRS = (("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("《", "》"), ("（", "）"), ("(", ")"))
 # 原文在这样的地方换了行，下一行接着说：「……的入场券，但」。
 _DANGLING = re.compile(r"[，,、（(“‘「『《]\s*(?:但是?|而且?|因为|所以|如果|并且?|和)?\s*$")
+# 「以上 15 点基本诠释了好公司的标准」：说的是前面那一列，光看这一句等于没答。「以上海为例」不算。
+_POINTS_BACK = re.compile(r"\s*以上\s*(?:[\d一二两三四五六七八九十几]+\s*[点条个种项]|就?是|这)")
 # 作者指到自己别的文章：「（参考：某篇的标题）」，标题常常另起一行。见 _asides。
 _ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
 _ENDS = "。！？!?…”’」』）)》】"
@@ -306,8 +308,12 @@ def excerpt(
         index for index, unit in enumerate(every[:-1])
         if index + 1 not in opens | again | asides and announces(unit.of(lines))
     }
-    found = [_hits(unit.of(lines), groups) for unit in every]
-    why = [set() if _asking(text := unit.of(lines)) else _reasons(text, groups) for unit in every]
+    back = {index for index, unit in enumerate(every) if _POINTS_BACK.match(unit.of(lines))}
+    found = [frozenset() if index in back else _hits(unit.of(lines), groups) for index, unit in enumerate(every)]
+    why = [
+        set() if index in back or _asking(text := unit.of(lines)) else _reasons(text, groups)
+        for index, unit in enumerate(every)
+    ]
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
     # 却没有下一段「不靠商品差价，靠会员费」值得先看。
     worth = min((weight for weight, _forms in groups), default=0)
@@ -335,7 +341,8 @@ def excerpt(
             if best is None or rank > best:
                 best, core = rank, (first, last)
     first, last = _grow(lines, every, core, size, opens, again, asides)
-    key = _key(lines, [every[at] for at in range(core[0], core[1] + 1) if at not in opens], groups, worth, asked)
+    told_here = [every[at] for at in range(core[0], core[1] + 1) if at not in opens | back]
+    key = _key(lines, told_here, groups, worth, asked)
     most = _weigh(range(len(groups)), groups) + worth
     answers = min(best[0] / most, 1.0) if best and most else 0.0
     return replace(show(lines, every[first], every[last], key), answers=answers)

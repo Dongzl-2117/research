@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from researchlib import ask_picks, ask_quotes, readable
 from researchlib.filings import PAGE_ROW, name_above, row
@@ -45,6 +45,8 @@ KEY_MOST = 80
 TITLE_MOST = 30
 # 挑出来的几十条，自己的字占这么多，剩下的给前后文。
 BODY_SHARE = 0.6
+# 分批读的时候写的「它讲清楚了什么」最多给多少字，连着是为哪一样挑的。
+REASON_CHARS = 90
 # 请模型从头看一遍的时候，每一处前后各附几句。
 AROUND = 4
 
@@ -149,8 +151,13 @@ def candidates(
         order, reasons, most = list(by_number), {}, room
     else:
         readings = [picks for note in notes if note and (picks := ask_picks.parse(note, by_number))]
-        reasons = {number: why for picks in readings for number, why in picks.items()}
-        order, most = ask_picks.ranked(readings, by_number, by_author=by_author), room * BODY_SHARE
+        meant = {number: step for note in notes if note for number, step in ask_picks.steps(note).items()}
+        reasons = {
+            number: f"讲「{meant[number]}」：{why}" if meant.get(number) else why
+            for picks in readings for number, why in picks.items()
+        }
+        order = ask_picks.ranked(readings, by_number, by_author=by_author, meant=meant)
+        most = room * BODY_SHARE
     chosen: list[dict] = []
     used = 0
     for number in order:
@@ -184,7 +191,7 @@ def material(items: Iterable[dict], pages: Mapping[int, Page], reasons: Mapping[
         number = int(item["n"])
         head = f"[{number}] {credit(item)}" + (f" · 章节：{item['heading']}" if item.get("heading") else "")
         page = pages[number]
-        why = [f"（挑它是因为：{reasons[number][:60]}）"] if reasons.get(number) else []
+        why = [f"（挑它是因为：{reasons[number][:REASON_CHARS]}）"] if reasons.get(number) else []
         rows = [f"{index}｜{page.sentence(index - 1)}" for index in range(1, len(page.units) + 1)]
         blocks.append("\n".join([head, *why, *rows]))
     return "\n\n".join(blocks)
@@ -372,7 +379,7 @@ def _shared(one: str, two: str) -> int:
 
 
 def proof(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Page]) -> str:
-    """排好的一页给模型看：开头一句一行、小标题、每一处连同前后几句，选中的句子前面有「●」。"""
+    """排好的一页给模型看：开头一句一行、小标题、每一处连同前后几句，选中的句子前面有「●」，画线的是哪半句写在下面。"""
     told = [f"{number}｜{sentence}" for number, sentence in _sentences(arranged.lead).items()]
     out = ["\n".join(["开头", *(told or ["（没写）"])])]
     at = 0
@@ -387,7 +394,8 @@ def proof(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Pag
                 for number in range(max(0, first - AROUND), min(len(page.units), last + AROUND + 1))
             ]
             named = name_row(items[cut.n], page, cut)
-            out.append("\n".join([f"（{at}）{credit(items[cut.n])}{named}", *rows]))
+            marked = [f"画线：{cut.key}"] if cut.key else []
+            out.append("\n".join([f"（{at}）{credit(items[cut.n])}{named}", *rows, *marked]))
     return "\n\n".join(out)
 
 
@@ -420,27 +428,44 @@ def corrected(
                 log.setdefault("drop", []).append({"n": cut.n, "text": cut.text[:80], "why": dropped[at]})
                 continue
             wanted = told["cuts"].get(str(at))
-            moved = _cut({"key": cut.key, **wanted, "n": cut.n}, pages, books) if isinstance(wanted, dict) else None
-            if (
-                moved is not None and moved.text != cut.text and _overlap(pages[cut.n], moved, cut)
-                and not any(_same(moved, other) for other in kept)
-            ):
-                log.setdefault("cuts", []).append({
-                    "n": cut.n, "was": cut.text[:80], "now": moved.text[:80], "why": str(wanted.get("why") or "")[:200],
-                })
-                cut = moved
+            if isinstance(wanted, dict):
+                cut = _recut(cut, wanted, pages, books, kept, log)
             cuts.append(cut)
             kept.append(cut)
             places[at] = len(kept)
-        title = _title(told["titles"].get(str(index)) or group.title)
+        said = told["titles"].get(str(index))
+        said, reason = (said.get("now"), str(said.get("why") or "")[:200]) if isinstance(said, dict) else (said, "")
+        title = _title(said) or group.title
         if title != group.title:
-            log.setdefault("titles", []).append({"was": group.title, "now": title})
+            log.setdefault("titles", []).append({"was": group.title, "now": title, "why": reason})
         if cuts:
             groups.append(Group(title, tuple(cuts)))
     lead, why = _lead_changed(arranged.lead, data.get("lead"))
     if lead != arranged.lead:
         log["lead"] = {"was": arranged.lead, "now": lead, "why": why}
     return Arranged(_moved(lead, places), tuple(groups)), log
+
+
+def _recut(
+    cut: Cut, wanted: dict, pages: Mapping[int, Page], books: Collection[int], kept: Sequence[Cut], log: dict,
+) -> Cut:
+    """这一处照着改起止、改画线的半句。换成了另一处的、和前面重复的、画的不是这几句里的字，照旧。"""
+    why, was = str(wanted.get("why") or "")[:200], cut
+    if "from" in wanted or "to" in wanted:
+        first, last = pages[cut.n].find(cut.text) or (0, 0)
+        moved = _cut({"from": first + 1, "to": last + 1, "key": cut.key, **wanted, "n": cut.n}, pages, books)
+        if (
+            moved is not None and moved.text != cut.text and _overlap(pages[cut.n], moved, cut)
+            and not any(_same(moved, other) for other in kept)
+        ):
+            log.setdefault("cuts", []).append(
+                {"n": cut.n, "was": cut.text[:80], "now": moved.text[:80], "why": why})
+            cut = moved
+    if key := _key(cut.text, str(wanted.get("key") or "")):
+        cut = replace(cut, key=key)
+    if cut.key != was.key:
+        log.setdefault("keys", []).append({"n": cut.n, "was": was.key, "now": cut.key, "why": why})
+    return cut
 
 
 def _sentences(lead: str) -> dict[int, str]:

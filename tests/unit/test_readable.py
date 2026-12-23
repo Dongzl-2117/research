@@ -326,6 +326,20 @@ def test_pointing_to_another_article_is_not_part_of_the_point():
     assert readable.excerpt([told + "（"], STREET).text == told
 
 
+def test_a_sentence_that_only_points_back_is_not_the_answer():
+    listed = "3.机器坏了两小时就有人来修。"
+    points = "以上 3 点就是好店的标准，青石、白石都是这样做的。"
+    told = "一家店好不好，看客人来第二次的时候还排不排得上机器，标准只有这一条。"
+    groups = [(2.0, ["好店", "店好"]), (1.0, ["标准"])]
+    shown = readable.excerpt([listed, points, told], groups)
+    assert "标准只有这一条" in shown.key and "以上" not in shown.key
+    # 整段只有这一句写着要找的词：没有答上，排到后面去。
+    assert readable.excerpt([listed, points], groups).answers == 0
+    # 「以上海为例」「10 元以上」说的不是前面那一列。
+    for text in ("以上海的店为例，好店的标准是客人排不排得上机器。", "标准是一天洗 80 桶以上，这样的好店才赚钱。"):
+        assert readable.excerpt([text], groups).answers > 0
+
+
 def test_what_was_told_before_is_not_told_again():
     groups = [(1.0, ["回购"]), (1.0, ["现金"])]
     quoted = "这家公司账上躺着三百亿现金，宁可放着，等便宜的时候才回购，因为买贵了是替走掉的股东抬价。"

@@ -50,3 +50,38 @@ def test_batches_take_turns_and_debates_go_by_author():
     assert ask_picks.ranked(readings, items) == [1, 11, 21, 2, 12, 22, 3, 4]
     # 只有两条的那位也排在前面。
     assert ask_picks.ranked(readings, items, by_author=True) == [1, 12, 11, 22, 21, 2, 3, 4]
+
+
+BY_STEP = """# 钱从谁那里来
+[3] 一家店一年剩下 8 万
+[1] 会员费先收
+# **管理层和员工怎么做事**：
+- [7] 电费涨了也没有涨价
+# 什么会动摇它
+无"""
+
+
+def test_picks_listed_under_a_step_remember_which_one():
+    assert ask_picks.steps(BY_STEP) == {3: "钱从谁那里来", 1: "钱从谁那里来", 7: "管理层和员工怎么做事"}
+    assert ask_picks.steps("[3] 没分样的\n[1] 照旧") == {}
+    kept = ask_picks.checked(BY_STEP, _items(8))
+    assert kept == (
+        "# 钱从谁那里来\n[3] 一家店一年剩下 8 万\n[1] 会员费先收\n# 管理层和员工怎么做事\n[7] 电费涨了也没有涨价")
+    # 试写接着用上一次的，读回来还是这样。
+    assert ask_picks.checked(kept, _items(8)) == kept and ask_picks.steps(kept) == ask_picks.steps(BY_STEP)
+
+
+def test_every_step_left_empty_means_nothing_worth_picking():
+    batch = _items(4)
+    assert ask_picks.checked("# 钱从谁那里来\n无\n# 什么会动摇它\n「无」。", batch) == "无"
+    # 只有小标题、一条都没写的，和写了话却没有编号的，都当没读到。
+    assert ask_picks.checked("# 钱从谁那里来\n# 什么会动摇它", batch) is None
+    assert ask_picks.checked("# 钱从谁那里来\n讲得都不错\n# 什么会动摇它\n无", batch) is None
+
+
+def test_steps_take_turns_so_a_rare_one_is_not_cut_off():
+    notes = ["# 怎么赚钱\n[1] 甲\n[2] 乙\n[3] 丙", "# 怎么赚钱\n[11] 甲\n[12] 乙\n# 管理层\n[13] 丁", "[21] 没分样的"]
+    items = {item["n"]: item for item in _items(30)}
+    readings = [ask_picks.parse(note, items) for note in notes]
+    meant = {number: step for note in notes for number, step in ask_picks.steps(note).items()}
+    assert ask_picks.ranked(readings, items, meant=meant) == [1, 21, 13, 11, 2, 12, 3]
