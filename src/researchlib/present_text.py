@@ -520,6 +520,32 @@ def present_article_text(text: str) -> str:
     return rejoin_broken_paragraphs(polish_display_text(normalize_dialogue_labels(text)))
 
 
+# 加粗、换色的几个字在公众号里自成一段，一句话从中间断开：「淘宝美团」「的终局都是」「让消费者……」。没有一段从「的」
+# 「了」「们」开头（「的确」「了解」不算），也没有一段停在「是」「在」「但」「因为」上（「存在」「实事求是」是标题）。
+_GOES_ON = re.compile(r"的(?![确士])|了(?![解结不然却])|们")
+_NOT_DONE = re.compile(r"(?:(?<![\s是求为])是|(?<![现存所实内外潜自还])在|但|因为|以及)$")
+_DONE = "。！？!?…；;：:”"
+
+
+def rejoin_phrases(lines: list[str]) -> list[str]:
+    """一句话切成几行的接回去。只给检索页、AI 整理的摘录用：阅读页照原文分段，译文要和原文一段对一段。
+
+    聊天截图一条一行、句末不点标点，一行就是一句（「茅台是」「他们只能难受地等待」）：多半的行没有句号的，不接。
+    """
+    if sum(line[-1:] in _DONE for line in lines) * 2 < len(lines):
+        return lines
+    out: list[str] = []
+    for line in lines:
+        cut = out and not _SPEAKER_LEAD.match(line) and not _ITEM_LEAD.match(line) and (
+            _NOT_DONE.search(out[-1]) or _GOES_ON.match(line) and out[-1][-1:] not in _DONE
+        )
+        if cut:
+            out[-1] = _glue(out[-1], line)
+        else:
+            out.append(line)
+    return out
+
+
 def rejoin_chunk_lines(text: str) -> list[str]:
     """段落块的正文（一行一段）→ 接好的段落，给检索页的片段用。块里每个换行都是原文的段落边界。"""
     lines = [line.strip() for line in (text or "").split("\n") if line.strip()]

@@ -19,7 +19,7 @@ from researchlib.ask_quotes import sentences, squash
 from researchlib.filings import PAGE_ROW, Row, name_above, row
 from researchlib.financial_evidence import numeric_signature
 from researchlib.output_safety import redact_subscription_links
-from researchlib.present_text import polish_display_text, rejoin_chunk_lines
+from researchlib.present_text import polish_display_text, rejoin_chunk_lines, rejoin_phrases
 
 # 先摆出来的大约这么多字，手机上七八行。
 SHOWN = 170
@@ -55,7 +55,14 @@ _STRONG = re.compile(r"[；;]")
 # 「4,611 家」「10:30」「August 30, 2026」里的逗号、冒号不断句。
 _INSIDE = r"(?<=\d)(?:[,:](?=\d)|,(?=\s(?:19|20)\d\d\b))"
 _WEAK = re.compile(rf"(?!{_INSIDE})[，,：:]")
-_CLAUSE = re.compile(rf"(?:[^，,；;：:。！？!?]|{_INSIDE})++[，,；;：:。！？!?]*")
+# 文章名里的逗号、问号不断句：「如文章《买入苹果，苹果到底强在哪里？》所说」。
+_NAME = re.compile(r"《[^《》\n]{1,80}》")
+# 长的是文章的标题，说的是另一篇讲什么，这一段没有讲：自成一小句，里面的词不算。《穷查理宝典》这样的书名短，照常。
+_TITLE = re.compile(r"《[^《》\n]{8,80}》")
+_CLAUSE = re.compile(
+    rf"(?:{_TITLE.pattern}|(?:《[^《》\n]{{1,7}}》|(?!{_TITLE.pattern})[^，,；;：:。！？!?]|{_INSIDE})++)"
+    r"[，,；;：:。！？!?]*"
+)
 _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
@@ -219,7 +226,7 @@ def tidy(text: str) -> list[str]:
         if len(line) >= REPEATED and not filing:
             seen.add(line)
         out.append(line)
-    return out
+    return out if filing else rejoin_phrases(out)
 
 
 def units(lines: Sequence[str]) -> list[Unit]:
@@ -247,6 +254,7 @@ def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
         pieces.append((start, mark.end()))
         start = mark.end()
     pieces.append((start, end))
+    names = [name.span() for name in _NAME.finditer(line, start, end)]
     for edge in (_STRONG, _WEAK):
         smaller: list[tuple[int, int]] = []
         for a, b in pieces:
@@ -254,6 +262,8 @@ def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
                 smaller.append((a, b))
                 continue
             for mark in edge.finditer(line, a, b):
+                if any(left < mark.start() < right for left, right in names):
+                    continue
                 roomy = mark.end() - a >= long // 2 and b - mark.end() >= long // 4
                 if roomy or edge is _STRONG and _COUNTED.match(line, mark.end(), b):
                     smaller.append((a, mark.end()))
@@ -504,9 +514,10 @@ def _key(
                 a, b = _trim(line, clauses[i][0], clauses[j][1])
                 if b - a > longest and j > i:
                     break
-                if b - a < KEY_LEAST:
+                # 后面紧跟着文章标题（「如文章《…》」），或者标题后面紧跟着字（「《…》所说」），话没说完，不停在这里。
+                if b - a < KEY_LEAST or j + 1 < len(clauses) and line[clauses[j][1] - 1] not in "，,；;：:。！？!?":
                     continue
-                text = line[a:b]
+                text = _TITLE.sub("《》", line[a:b])
                 covered, why = _hits(text, groups), set() if asking else _reasons(text, groups)
                 reasons = min(len(why), _ENOUGH)
                 if _apart(text, covered, groups) + reasons / 2 < 2:

@@ -111,6 +111,24 @@ def test_tidy_drops_invisible_characters_and_missing_pictures():
     assert lines == ["开市客靠会员费赚钱。", "第二行。"]
 
 
+def test_a_sentence_cut_into_lines_by_bold_type_is_put_back_together():
+    """公众号里加粗的几个字自成一段，摆出来就是半句话一行。"""
+    text = (
+        "洗衣这条街上，青石洗衣\n的打算是\n让附近的人不用再买洗衣机。\n别家学不来，因为\n年卡把常来的人都留住了。\n"
+        "的确，它也有短处。\n短处在哪里\n单洗几乎不赚。"
+    )
+    assert readable.tidy(text) == [
+        "洗衣这条街上，青石洗衣的打算是让附近的人不用再买洗衣机。", "别家学不来，因为年卡把常来的人都留住了。",
+        "的确，它也有短处。", "短处在哪里", "单洗几乎不赚。",
+    ]
+    # 说话人、下一条开头的是另一句。
+    apart = ["王小明问的是", "小林：年卡多少钱？", "答案是", "1、一百块。", "2、看哪家店。"]
+    assert readable.tidy("\n".join(apart)) == apart
+    # 聊天截图一条一行，句末不点标点。
+    chat = ["它家的年卡", "的确不贵", "单洗的话是", "隔壁便宜一点", "你自己看吧"]
+    assert readable.tidy("\n".join(chat)) == chat
+
+
 def test_rows_of_a_filing_keep_the_name_of_their_table():
     """财报的表格只摆几行，单位那一行跟着摆；写着第几页的一行不摆，两张表里一样的行都留着。"""
     same = "支付给职工以及为职工支付的现金：2026年 5,907；2025年 5,323"
@@ -267,6 +285,31 @@ def test_what_is_shown_does_not_stop_before_the_point():
 ])
 def test_the_underline_does_not_stop_at_half_a_sentence(line, key):
     assert readable.excerpt([line], [(1.0, ["竞争"]), (1.0, ["利润"])]).key == key
+
+
+@pytest.mark.parametrize(("line", "key"), [
+    # 标题里写着搜的词，说的是另一篇：画这一段自己讲的那句，从标题后面画起，不带半个书名号。
+    ("昨天的《青石洗衣的年卡，顶住了多少次降价？》讲了青石洗衣的利润靠年卡，会员一年来五十次。",
+     "讲了青石洗衣的利润靠年卡，会员一年来五十次"),
+    # 标题前后的话接着说同一件事，就连着标题一起画，不停在标题中间，也不停在「如文章」。
+    ("青石洗衣的利润，如文章《洗衣店，靠什么活下来？》所说，全靠年卡。",
+     "青石洗衣的利润，如文章《洗衣店，靠什么活下来？》所说，全靠年卡"),
+    # 只有标题里写着搜的词，这一段什么也没说：不画。
+    ("昨天写了《青石洗衣的利润，到底从哪里来？》，下面有朋友留言问了很多，今天接着回。", ""),
+])
+def test_the_title_of_another_article_is_not_what_this_one_says(line, key):
+    assert readable.excerpt([line], [(1.0, ("青石洗衣",)), (1.0, ("利润",))]).key == key
+
+
+def test_a_long_sentence_is_never_cut_inside_a_title():
+    line = (
+        "这条街上最典型的就是青石洗衣这一家，在文章《青石洗衣三季度简评：单洗降价是老板给所有年卡会员的一封公开信》与"
+        "《青石洗衣的年卡不如白云洗衣，但门店比它多》讲过：两年前改了年卡的规矩，当年少收了一百万，"
+        "但光是后来新开的那几家门店，两年里就多挣回来五百万，当时还没多少人知道它们在哪里呢。"
+    )
+    said = [unit.of([line]) for unit in readable.units([line])]
+    assert "".join(said) == line and len(said) > 1
+    assert all(part.count("《") == part.count("》") for part in said), said
 
 
 def test_an_excerpt_long_enough_stops_where_the_paragraph_ends():

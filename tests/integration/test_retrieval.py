@@ -963,6 +963,19 @@ def test_asking_why_it_was_sold_finds_who_sold_it_however_that_is_written(conn, 
         assert first("为什么卖拼多多") == first("拼多多卖了吗") == "这个月做了什么"
 
 
+def test_what_was_done_to_a_company_beats_the_same_word_said_of_goods(conn, settings):
+    """「为什么卖美团」以前前几条是讲闪购的：「能卖掉的商品」，和卖股票说的不是一件事。"""
+    _store(conn, settings, [
+        ("goods", "果农的橙子", 2, "拼多多上能卖掉的多半是便宜货，果农把橙子卖掉一批再摘一批，省掉了两层批发商，"
+         "买的人就多，冬天也有橙子吃，县里的工厂跟着多招了两百个装箱的人。"),
+        ("shares", "这个月做了什么", 1, "朋友问我为什么要卖掉拼多多。管理层两年不回答竞争的问题，看不清它"
+         "以后靠什么赚钱。钱先放在国债里，等下一家看得懂的公司，这几个月别的什么也没有做，每天读年报。"),
+    ])
+    with TestClient(create_app(settings)) as client:
+        for text in ("为什么卖拼多多", "卖掉拼多多"):
+            assert client.get("/api/v1/search", params={"q": text}).json()["items"][0]["title"] == "这个月做了什么"
+
+
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
     from researchlib.retrieval import retrieve
     from researchlib.sources import enabled_sources, load_sources
