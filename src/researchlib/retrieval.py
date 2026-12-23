@@ -636,8 +636,13 @@ def analyze(
     *,
     company_rows: list[dict] | None = None,
     expansions: dict[str, list[str]] | None = None,
+    literal: bool = False,
 ) -> Query:
-    """把问题拆成公司、作者、短语、排除词和检索词。expansions 是模型给的同义词：{原词: [同义词]}。"""
+    """把问题拆成公司、作者、短语、排除词和检索词。expansions 是模型给的同义词：{原词: [同义词]}。
+
+    literal：一个能找的词都没有时（「酒」「公司」「怎么看」）照字面整截去找，搜索页用。问库不用：
+    「总结一下最近的观点」这样的，没有词就是要范围里各篇的开头。
+    """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").strip()[:500]
     text = raw
@@ -726,6 +731,11 @@ def analyze(
             terms.append(Term(text_, kind, group, forms=forms, weight=weight, company_id=company_id))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
+    if literal and not terms and not authors:
+        terms = [
+            Term(piece, "word", group, forms=[piece])
+            for group, (piece, _joined) in enumerate(_whitespace_pieces(text))
+        ]
     if expansions:
         next_group = max([t.group for t in terms] + [-1]) + 1
         for original, alternatives in expansions.items():
@@ -2745,7 +2755,7 @@ def _fresh_first(hits: list[ArticleHit], shown_keys: set[tuple]) -> list[Article
 def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0) -> SearchResult:
     """关键词检索：全部词都命中的文章排前面，其后是只命中一部分的。每篇带最相关的两段原文。"""
     company_rows = load_company_rows(conn)
-    query = analyze(conn, text, sources, company_rows=company_rows)
+    query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         if query.authors:
@@ -3203,7 +3213,7 @@ def search_fragments(
 ) -> FragmentResult:
     """检索页默认：按片段列。只在一篇里找（scope.article_id）时不封顶，by_position 按原文顺序排。"""
     company_rows = load_company_rows(conn)
-    query = analyze(conn, text, sources, company_rows=company_rows)
+    query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         return FragmentResult([], 0, 0, [], query, {}, effective)

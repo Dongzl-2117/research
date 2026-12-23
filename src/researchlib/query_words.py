@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 # 能单独拿去找的几种词性：名词、动词、形容词、成语、简称、习用语、未知词、外文和数字、状态词、区别词、词根、处所词。
 KEEP_TYPES = frozenset("nvaijlxezbgs")
@@ -80,13 +81,15 @@ def words(
     found: list[tuple[int, int, str]] = []
     for line in _lines(pieces, skipped):
         found.extend(_read(line, written, total, searchable))
+    if _typed_alone(pieces, found, written, total, skipped):
+        return [_text(pieces)]
     # 一串单字里什么都没认出来的，照字面整截去找。
     for run in _runs(pieces):
         start, end = run[0].start, run[-1].end
-        if not any(left < end and start < right for left, right, _text in found):
-            if text := run_token([(piece.text, piece.kind) for piece in run]):
-                found.append((start, end, text))
-    return list(dict.fromkeys(text for _start, _end, text in sorted(found)))
+        if not any(left < end and start < right for left, right, _word in found):
+            if word := run_token([(piece.text, piece.kind) for piece in run]):
+                found.append((start, end, word))
+    return list(dict.fromkeys(word for _start, _end, word in sorted(found)))
 
 
 def run_token(run: Sequence[tuple[str, str]]) -> str:
@@ -148,10 +151,44 @@ def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:
     return runs
 
 
+def _text(parts: Sequence[Piece]) -> str:
+    return "".join(piece.text for piece in parts)
+
+
+def _idle(piece: Piece) -> bool:
+    """虚字：自己没有要找的意思，不为了它去并。"""
+    return piece.single and (piece.kind in LINKING_TYPES or piece.text in PLAIN)
+
+
+def _seams(parts: Sequence[Piece], written: Written, total: int) -> list[float]:
+    """从每一处接缝断开，连着写的块数是两边碰巧落在同一块里的多少倍。"""
+    whole = written(_text(parts))
+    return [
+        whole * total / (max(written(_text(parts[:at])), whole, 1) * max(written(_text(parts[at:])), whole, 1))
+        for at in range(1, len(parts))
+    ]
+
+
+def _typed_alone(
+    pieces: Sequence[Piece], found: Sequence[tuple[int, int, str]], written: Written, total: int,
+    skipped: Callable[[str], bool],
+) -> bool:
+    """整句就是一个说法（「好公司」「做对的事情」），切开会丢字：只打这几个字的人，要找的就是这几个字。"""
+    if not 1 < len(pieces) <= LONGEST or any(left.end != right.start for left, right in pairwise(pieces)):
+        return False
+    if any(skipped(piece.text) or (piece.kind in "yewr" and is_cjk(piece.text)) for piece in pieces):
+        return False
+    lost = [
+        piece for piece in pieces
+        if not _idle(piece) and piece.kind != "u" and not any(left <= piece.start < right for left, right, _w in found)
+    ]
+    return bool(lost) and written(_text(pieces)) >= LEAST and min(_seams(pieces, written, total)) >= SINGLES
+
+
 def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
     """这几截要紧到多少才并成一个词，0 是不并。known 是各截能不能单独拿去找。"""
     last = parts[-1]
-    idle = [piece.single and (piece.kind in LINKING_TYPES or piece.text in PLAIN) for piece in parts]
+    idle = [_idle(piece) for piece in parts]
     if all(sure or dull for sure, dull in zip(known, idle, strict=True)):
         return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
     if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
@@ -171,39 +208,39 @@ def _read(
     """连着写的一段切成词，每个词（从哪, 到哪, 字）：并得最紧的那种切法。"""
     size = len(line)
     known = [searchable(piece) for piece in line]
-    merged: dict[tuple[int, int], float] = {}  # 从第几截到第几截并成一个词，有多紧
+    merged: dict[tuple[int, int], list[float]] = {}  # 从第几截到第几截并成一个词，每处接缝有多紧
 
     def count(left: int, right: int) -> int:
-        return written("".join(piece.text for piece in line[left:right]))
+        return written(_text(line[left:right]))
 
     def singles(left: int, right: int) -> bool:
         return all(piece.single for piece in line[left:right])
 
     def stands(left: int, right: int) -> bool:
         """这一段本来就各是词。几个单字并得不紧的（「不做」）不算。"""
-        return all(known[left:right]) or merged.get((left, right), 0.0) >= (TIGHT if singles(left, right) else LOOSE)
-
-    def tightness(left: int, right: int) -> float:
-        # 短的一截没人写，长的也不会有。
-        if right - left > 2 and not (count(left, right - 1) and count(left + 1, right)):
-            return 0.0
-        whole = count(left, right)
-        if whole < (1 if singles(left, right) else LEAST):
-            return 0.0
-        found = math.inf
-        for middle in range(left + 1, right):
-            sides = count(left, middle), count(middle, right)
-            if whole < SHARE * min(sides) and stands(left, middle) and stands(middle, right):
-                return 0.0
-            found = min(found, whole * total / (max(sides[0], whole) * max(sides[1], whole)))
-        return found
+        if all(known[left:right]):
+            return True
+        return min(merged.get((left, right), [0.0])) >= (TIGHT if singles(left, right) else LOOSE)
 
     for length in range(2, min(size, LONGEST) + 1):
         for left in range(size - length + 1):
             right = left + length
             least = _least(line[left:right], known[left:right])
-            if least and (found := tightness(left, right)) >= least:
-                merged[left, right] = found
+            # 短的一截没人写，长的也不会有。
+            if not least or (length > 2 and not (count(left, right - 1) and count(left + 1, right))):
+                continue
+            whole = count(left, right)
+            if whole < (1 if singles(left, right) else LEAST):
+                continue
+            if any(
+                whole < SHARE * min(count(left, middle), count(middle, right))
+                and stands(left, middle) and stands(middle, right)
+                for middle in range(left + 1, right)
+            ):
+                continue
+            seams = _seams(line[left:right], written, total)
+            if min(seams) >= least:
+                merged[left, right] = seams
     best: list[tuple[float, list[tuple[int, int]]]] = [(0.0, [])]
     for right in range(1, size + 1):
         score, spans = best[right - 1]
@@ -211,10 +248,11 @@ def _read(
         for left in range(max(0, right - LONGEST), right - 1):
             if (left, right) in merged:
                 score, spans = best[left]
-                gain = (right - left - 1) * math.log(merged[left, right] / SINGLES)
+                # 写得多的、每处接缝都紧的值得多：「永辉」「调改」胜过碰巧挨着写过五次的「辉调改」。
+                gain = math.log(count(left, right)) * sum(math.log(seam / SINGLES) for seam in merged[left, right])
                 options.append((score + gain, [*spans, (left, right)]))
         best.append(max(options, key=lambda option: option[0]))
     return [
-        (line[left].start, line[right - 1].end, "".join(piece.text for piece in line[left:right]))
+        (line[left].start, line[right - 1].end, _text(line[left:right]))
         for left, right in best[size][1] if right - left > 1 or known[left]
     ]

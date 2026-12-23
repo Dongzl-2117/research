@@ -39,7 +39,7 @@ def main() -> None:
         for words in [*args.words, *listed]:
             retrieval.reset_stats_cache()
             began = time.perf_counter()
-            query = retrieval.analyze(conn, words, sources, company_rows=companies)
+            query = retrieval.analyze(conn, words, sources, company_rows=companies, literal=True)
             spent = (time.perf_counter() - began) * 1000
             conn.commit()
             print(f"{words}：" + " ".join(f"{term.text}（{term.df}）" for term in query.terms))
