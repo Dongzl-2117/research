@@ -4,6 +4,8 @@ import json
 import re
 from datetime import datetime
 
+import pytest
+
 from researchlib import ask as ask_module
 from researchlib.ask import parse_expansions
 from researchlib.retrieval import (
@@ -93,17 +95,23 @@ def test_focus_matcher_ignores_case_for_long_english_names():
 def test_focus_share_factor_demotes_passages_about_other_companies():
     # 问的是 41（Costco），这段写了 3 次 Costco、4 次小米、2 次茅台、1 次苹果：主角是别家。
     counts = {41: 3, 7: 4, 49: 2, 25: 1}
-    low = focus_share_factor(3, counts, [41], deep=False)
+    low = focus_share_factor(3, counts, [41])
     assert 0.4 < low < 1
     # 只写它、或者它占一半以上：不动。
-    assert focus_share_factor(3, {41: 3}, [41], deep=False) == 1.0
-    assert focus_share_factor(5, {41: 5, 7: 5}, [41], deep=False) == 1.0
-    # 标题写着它的文章不算。
-    assert focus_share_factor(3, counts, [41], deep=True) == 1.0
+    assert focus_share_factor(3, {41: 3}, [41]) == 1.0
+    assert focus_share_factor(5, {41: 5, 7: 5}, [41]) == 1.0
+    # 标题写着它的文章，只和标题写着的别家比。
+    assert focus_share_factor(3, counts, [41], titled=[41]) == 1.0
+    assert focus_share_factor(3, counts, [41], titled=[41, 7]) == pytest.approx(0.4 + 0.6 * (3 / 7) / 0.5)
+    # 标题只拿它打比方，讲的是没登记的一家（诊所）：段里只数得出 Costco，讲的还是诊所。
+    assert focus_share_factor(13, {41: 13}, [41], compared=True) == 0.4
+    # 标题讲的是登记过的小米，这一段只写 Costco，就是在讲 Costco；两家都写的按占比。
+    assert focus_share_factor(13, {41: 13}, [41], titled=[7], compared=True) == 1.0
+    assert focus_share_factor(3, {41: 3, 7: 9}, [41], titled=[7], compared=True) == pytest.approx(0.7)
     # 问了两家时两家都算主角。
-    assert focus_share_factor(7, {41: 3, 7: 4, 49: 2}, [41, 7], deep=False) == 1.0
+    assert focus_share_factor(7, {41: 3, 7: 4, 49: 2}, [41, 7]) == 1.0
     # 越边缘打得越狠，最低到下限。
-    assert focus_share_factor(1, {41: 1, 7: 20}, [41], deep=False) < low
+    assert focus_share_factor(1, {41: 1, 7: 20}, [41]) < low
 
 
 def test_whitespace_pieces_mark_or_groups():

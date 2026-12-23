@@ -102,6 +102,21 @@ def test_a_passage_that_answers_goes_before_one_that_only_mentions():
     assert [piece.more for piece, _shown in out] == [0, 0, 0, 3, 0]
 
 
+def test_the_same_words_are_listed_once_unless_the_later_one_says_more():
+    def shown(text):
+        return readable.Shown((((text, ""),),), len(text), 0, 1.0)
+
+    first = "聚合者的利润来自直接握住用户：供给方多了，用户体验更好，来的用户更多，供给方就更离不开它。"
+    again = "聚合者的利润来自直接握住用户：供给方越多，用户体验越好，来的用户也越多，供给方就越离不开它。"
+    longer = first + "所以它可以向供给方收钱，供给方要么交佣金，要么买广告，两样都躲不开。"
+    laid = [(Piece(1, 9.0), shown(first)), (Piece(2, 8.0, more=2), shown(again)), (Piece(3, 7.0), shown(longer)),
+            (Piece(2, 6.0), shown("供给方分散，谁也没有谈价的本钱。"))]
+    out = search_pages._best_first(laid, set())
+    # 第 2 篇的第一处不列了，「这篇还有 2 处」改跟在它列着的那一处后面。
+    assert [(piece.article_id, piece.score, piece.more) for piece, _shown in out] == [
+        (1, 9.0, 0), (3, 7.0, 0), (2, 6.0, 2)]
+
+
 def _plain(words):
     return re.sub(r"<[^>]+>", "", str(words))
 

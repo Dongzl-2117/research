@@ -246,15 +246,30 @@ def _best_first(laid: list, official: set[str]) -> list:
         known = shown.answers and fragment.source_id not in official
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
-    out = sorted(laid, key=rank)
+    out = _told_once(sorted(laid, key=rank))
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
-    for fragment, _shown in out:
+    for fragment, _shown in laid:
         more[fragment.article_id] = max(more.get(fragment.article_id, 0), fragment.more)
     for index in range(len(out) - 1, -1, -1):
         fragment, shown = out[index]
         out[index] = (replace(fragment, more=more.pop(fragment.article_id, 0)), shown)
     return out
+
+
+def _told_once(laid: list) -> list:
+    """摆出来的是同一段话的只留前面那条，后面那条多说了不少的照列。
+
+    Stratechery 常整段引自己写过的，两篇各译了一遍，检索按字面比（_EvidenceCopies）认不出来。
+    """
+    kept: list = []
+    for fragment, shown in laid:
+        if not any(
+            len(shown.text) < 1.3 * len(other.text) and readable.alike(shown.text, other.text)
+            for _fragment, other in kept
+        ):
+            kept.append((fragment, shown))
+    return kept
 
 
 def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more: str = "") -> dict:

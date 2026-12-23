@@ -9,12 +9,14 @@ Zhilin 12-23：「我只是觉得搜索结果 和搜索页面都不好」。
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from researchlib.ask_quotes import sentences, squash
 from researchlib.filings import PAGE_ROW, Row, name_above, row
+from researchlib.financial_evidence import numeric_signature
 from researchlib.output_safety import redact_subscription_links
 from researchlib.present_text import polish_display_text, rejoin_chunk_lines
 
@@ -29,6 +31,10 @@ KEY_LEAST = 8
 LATIN = 2.5
 # 这么长的一行，在同一段里又一字不差地出现，算写了两遍。
 REPEATED = 20
+# 两段字这么像，算同一段话。
+ALIKE = 0.75
+# 用汉字写的数（三百亿、五十）。numeric_signature 只认阿拉伯数字。
+_SPELLED = re.compile("[一二两三四五六七八九十百千][十百千万亿][零一二三四五六七八九十百千万亿]*")
 
 # 软连字符、零宽空格：有的公众号正文里每隔几个字夹一个，页面上看不见，却让字对不上、行断不开。
 _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
@@ -94,6 +100,22 @@ class Shown:
     @property
     def key(self) -> str:
         return "".join(text for line in self.lines for text, look in line if look == "key")
+
+
+def alike(one: str, two: str) -> bool:
+    """是不是同一段话：一篇发在公众号又发在星球，自己又说了一遍，同一段英文引文在两篇里各译了一遍。
+
+    数字不一样的不算（两个季度的业绩，句子差不多）。
+    """
+    short, long = sorted((squash(one), squash(two)), key=len)
+    if short in long:
+        return True
+    matcher = difflib.SequenceMatcher(None, short, long, autojunk=False)
+    return matcher.quick_ratio() > ALIKE and matcher.ratio() > ALIKE and _figures(one) == _figures(two)
+
+
+def _figures(text: str) -> tuple:
+    return numeric_signature(text), _SPELLED.findall(text)
 
 
 def tidy(text: str) -> list[str]:

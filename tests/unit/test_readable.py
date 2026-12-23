@@ -170,6 +170,16 @@ def test_an_english_sentence_that_leans_on_the_one_before():
     assert not readable.leans("Italy is a small market.") and not readable.leans("Soft drinks sell well.")
 
 
+def test_the_same_paragraph_translated_twice_is_one_paragraph():
+    one = "聚合者的利润来自直接握住用户：供给方多了，用户体验更好，来的用户更多，供给方就更离不开它。它拿走三成佣金。"
+    two = "聚合者的利润来自直接握住用户：供给方越多，用户体验越好，来的用户也越多，供给方就越离不开它。它拿走三成佣金。"
+    assert readable.alike(one, two) and readable.alike(one, one[:30])
+    # 数不一样的是两件事，阿拉伯数字和汉字写的都算。
+    assert not readable.alike(one + "去年赚了 300 亿。", two + "去年赚了 500 亿。")
+    assert not readable.alike(one + "去年赚了三百亿。", two + "去年赚了五百亿。")
+    assert not readable.alike(one, "开市客的利润来自会员费：货按成本价卖，会员觉得划算，年年续费，采购量大了进价更低。")
+
+
 def test_nothing_to_show():
     assert readable.excerpt([], SHOP).text == ""
     assert readable.tidy("") == []

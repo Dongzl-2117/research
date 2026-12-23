@@ -17,14 +17,12 @@ Zhilin 12-23：「问库出来的不应该是原文结果吗 怎么变成总结�
 
 from __future__ import annotations
 
-import difflib
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from researchlib import ask_picks, ask_quotes, readable
 from researchlib.filings import PAGE_ROW, name_above
-from researchlib.financial_evidence import numeric_signature
 
 # 一处原文多少字。太短看不出在说什么，太长手机上要翻两三屏，后面的就没人读了。
 CUT_LEAST = 40
@@ -39,8 +37,6 @@ CUTS = 14
 KEY_LEAST = 6
 KEY_MOST = 80
 TITLE_MOST = 30
-# 两处这么像，算同一段话（同一篇发在公众号和星球，或者自己又说了一遍）。
-SAME = 0.75
 # 挑出来的几十条，自己的字占这么多，剩下的给前后文。
 BODY_SHARE = 0.6
 # 请模型从头看一遍的时候，每一处前后各附几句。
@@ -282,15 +278,7 @@ def _key(text: str, key: str) -> str:
 
 
 def _same(one: Cut, two: Cut) -> bool:
-    """同一段话。数字不一样的不算（两个季度的业绩，句子差不多）。"""
-    short, long = sorted((ask_quotes.squash(one.text), ask_quotes.squash(two.text)), key=len)
-    if short in long:
-        return True
-    matcher = difflib.SequenceMatcher(None, short, long, autojunk=False)
-    return (
-        matcher.quick_ratio() > SAME and matcher.ratio() > SAME
-        and numeric_signature(one.text) == numeric_signature(two.text)
-    )
+    return readable.alike(one.text, two.text)
 
 
 def _title(value) -> str:
