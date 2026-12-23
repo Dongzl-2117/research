@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from researchlib import embeddings, query_words
+from researchlib import embeddings, people, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
@@ -54,7 +54,8 @@ STOPWORDS = frozenset(
     {
         "什么", "怎么", "怎么样", "怎么看", "如何", "哪些", "哪个", "哪位", "为什么", "是否", "有没有", "能否",
         "看法", "观点", "认为", "看待", "觉得", "判断", "讨论", "讨论过", "提到", "提过", "说过", "讲过", "谈到",
-        "谈过", "写过", "最近", "近期", "最新", "目前", "现在", "如今", "这个", "那个", "这些", "那些", "他们",
+        "谈过", "写过", "最近", "近期", "最新", "目前", "现在", "如今", "时候", "东西", "事情",
+        "这个", "那个", "这些", "那些", "他们",
         "我们", "你们", "一下", "一些", "以及", "还是", "可以", "应该", "关于", "对于", "有关", "相关", "文章",
         "作者", "库里", "资料", "内容", "出处", "梳理", "汇总", "总结", "整合", "介绍", "分析", "问题", "情况",
         "怎样", "多少", "意味着", "还有", "各位", "分别", "主要", "核心", "每条", "条带", "一般", "大家", "公司",
@@ -748,6 +749,14 @@ def analyze(
                 if name not in authors:
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
+        # 人名按这个人的几种叫法找：搜「段永平」，写「阿段」的也要（people）。
+        persons = people.named(masked)
+        for _start, _end, names in persons:
+            bare, told = False, True
+            if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
+                found.append((names[0], "word", names, None))
+        for start, end, _names in reversed(persons):
+            masked = masked[:start] + _SPLITTER + masked[end:]
         whole = masked == piece
         masked = apart(query_words.asked(masked))
         rest = _pieces(conn, masked)
@@ -2237,7 +2246,7 @@ def score_rows(
                 mechanism=mechanism,
             )
         )
-    return fuse_semantic(passages, multipliers, official)
+    return fuse_semantic(passages, multipliers, official, full=total_weight)
 
 
 def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[str, datetime]:
@@ -2299,19 +2308,21 @@ UNANCHORED = 0.5
 
 
 def fuse_semantic(
-    passages: list[Passage], multipliers: list[float], official: frozenset[str] = frozenset(),
+    passages: list[Passage], multipliers: list[float], official: frozenset[str] = frozenset(), *, full: float = 0.0,
 ) -> list[Passage]:
     """关键词分按候选里的最高分归一，和语义分加权，再乘回时间加权。分数尺度保持和只用关键词时相近。
 
     没有语义分时原样返回（只乘时间加权）。靠语义进来的段落覆盖率按语义分算，挑选时不会因为没写全词被筛掉。
     最高分只看作者的文章：拿财报的当尺子，两样分的比重会变，文章之间的先后跟着变。只有财报时才看财报的。
+    full 是每个搜索词都写到一次该得的分，最高分不到它的按它归一：一段都没写全时，拿碰上一半的当满分，等于当它写全了。
+    搜「护城河变窄」，讲轮胎变窄的一段碰上了少见的「变窄」，以前就排到第二，讲护城河的反而在后面。
     """
     if not any(p.semantic > 0 for p in passages):
         for passage, mult in zip(passages, multipliers, strict=True):
             passage.score *= mult
         return passages
     top = max((p.score for p in passages if p.source_id not in official), default=0.0)
-    top = top or max(p.score for p in passages) or 1.0
+    top = max(top or max(p.score for p in passages), full) or 1.0
     for passage, mult in zip(passages, multipliers, strict=True):
         lexical = passage.score / top
         passage.score = mult * top * (LEXICAL_WEIGHT * lexical + (1 - LEXICAL_WEIGHT) * passage.semantic)
