@@ -581,6 +581,7 @@ def _stacked(row: list, ch: Char) -> bool:
 
 # 千分位后面一定正好三位：「7,451,119,051」不会有第四位，多出来的是下一个数。
 _AMOUNT = re.compile(r"[(（]?[\-–—−]?\d{1,3}(?:,\d{3})+(?:\.\d{1,2}(?!\d))?[)）]?")
+_PRICE_THEN = re.compile(r"\d{1,4}\.\d\d(?=[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$)")
 _NEXT_FIGURE = re.compile(r"[(（]?\d+(?:,\d{3}|\.\d)")
 _NOTE_THEN = re.compile(
     r"(?:[一二三四五六七八九十]{1,3}[(（]\d{1,2}[)）](?:\([a-z0-9]{1,2}\))*(?=[(（\-–—]?\d)"
@@ -610,6 +611,8 @@ def _unglue(chars: list) -> list[Seg]:
         return [_seg(chars[a:b]) for a, b in pairwise(cuts)]
     if (note := _NOTE_THEN.match(text)) and _all_amounts(text[note.end():]):  # 「四(64)(d)(164,904,908)」
         return [_seg(chars[:note.end()]), *_unglue(chars[note.end():])]
+    if price := _PRICE_THEN.match(text):  # 「66.50199,758,961.49」：每股价格和总代价
+        return [_seg(chars[:price.end()]), *_unglue(chars[price.end():])]
     cuts = [0]
     while found := _AMOUNT.match(text, cuts[-1]):
         cuts.append(found.end())
@@ -918,6 +921,8 @@ def _header_like(line: Line, left: float, numbers_from: float, numbers_to: float
     if re.search(r"[。；]$", text) or len(text) > 110 or _is_row(line, left, numbers_to):
         return False
     slack = 3.2 * line.size
+    if len(line.segs) == 1 and _WIDE_UNIT.fullmatch(text):
+        slack *= 2  # 单位居中印在年份底下，字比两列数还宽，往左伸得更多
     if line.x0 >= numbers_from - slack:  # 五六列的列名连着印成一截，字再多也没有标点
         return all(len(s.text) <= 40 or not re.search(r"[，,。；;]", s.text) for s in line.segs)
     # 最左边是「项目」「附注」这类列名，右边还有别的列名
@@ -1156,6 +1161,8 @@ _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)|[零〇一二三四五六七八�
 _WHEN_OR_MONEY = re.compile(rf"(?:[{_CN}\d]+[年月日])+|人民[币幣]元?|美元|港[元币幣]")
 _ONLY_UNIT = re.compile(
     r"[(（][^()（）]{1,8}[)）]|(?:人民[币幣]|美|港)?(?:[百千][万萬]?|[亿億])?元|人民[币幣]|港[币幣]|[%％]")
+_WIDE_UNIT = re.compile(  # 「人民币百万元人民币百万元」「（人民币千元，股份及每股数据除外）」
+    r"(?:(?:人民[币幣]|美|港)?[百千][万萬]?元\s*){2,}|[（(](?:以?人民[币幣]|美元|港[元币幣])?[百千][万萬]?元?[^（）()]*除外[)）]")
 _AUDIT = re.compile(r"[(（]?未?[经經]?[审審][核计計阅閱][)）]?")
 _WHEN = re.compile(rf"{_YEAR.pattern}|截至|[{_CN}\d]月|[{_CN}\d]日|年度$|季度$|[个個]月")
 

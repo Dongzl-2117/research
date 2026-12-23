@@ -156,6 +156,18 @@ def test_a_title_beside_the_units_is_still_a_row_of_column_names():
     assert table.rows[0] == [title, "2025年 人民幣百萬元", "2024年 人民幣百萬元"]
 
 
+@pytest.mark.parametrize(("unit", "start", "em"), [
+    ("人民幣百萬元人民幣百萬元", 380, 13), ("（人民幣千元，股份及每股數據除外）", 390, 10)])
+def test_a_unit_wider_than_the_figures_does_not_hide_the_years_above_it(unit, start, em):
+    """单位居中印在年份底下，比两列数还宽，起头离第一列数很远：上面的「2025年 2024年」照样是列名。"""
+    at = (450, 550)
+    found = (chars("截至6月30日止六個月", 415, 100, em=9) + row(114, "", "2025年", "2024年", rights=at)
+             + chars(unit, start, 128, em=em)
+             + row(156, "借貸利息", "502", "902", rights=at) + row(170, "租賃負債利息", "174", "177", rights=at))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 580, []))
+    assert ["2025年" in table.rows[0][1], "2024年" in table.rows[0][2]] == [True, True]
+
+
 def test_two_rows_printed_very_close_stay_two_rows():
     """行距比字框还小：下一行的字压在上一行下面，不并进同一行。"""
     found = row(100.0, "收入", "200", "100") + row(102.4, "成本", "90", "50")
@@ -175,6 +187,8 @@ def test_figures_glued_together_are_cut_at_the_unit():
     ("1,234,56712.5%", ["1,234,567", "12.5%"]),
     ("1,234,567.89", ["1,234,567.89"]),
     ("5,472,839(1)", ["5,472,839(1)"]),
+    ("66.50199,758,961.49", ["66.50", "199,758,961.49"]),
+    ("66.5019", ["66.5019"]),
 ])
 def test_two_amounts_that_touch_are_cut_where_the_thousands_end(glued, cut):
     """相邻两列的数很长时中间没有缝。千分位后面一定正好三位，多出来的是下一个数。"""
