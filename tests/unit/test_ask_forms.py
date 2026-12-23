@@ -148,10 +148,16 @@ def test_trials_are_checked_before_anything_runs():
     assert ask_forms.clean_trial(given, form, allowed=True) == {
         "write": "换一种写法", "reader": "", "edit": "", "reuse": 12, "draft": True,
     }
-    given = {"model": "deepseek-v4-pro", "plan": "先列提纲", "sections": True}
+    given = {"model": "deepseek-v4-pro", "model_for": ["plan"], "plan": "先列提纲", "sections": True}
+    assert ask_forms.clean_trial(given, form, allowed=True) == given
+    given = {"outline": "## 会员费", "sections": True, "reuse": 12}
     assert ask_forms.clean_trial(given, form, allowed=True) == given
     for value, asked, allowed, said in (
-        ({"sections": True}, form, True, "和 plan 一起"),
+        ({"sections": True}, form, True, "和 plan 或 outline 一起"),
+        ({"plan": "先列提纲", "outline": "## 会员费"}, form, True, "只给一样"),
+        ({"model_for": ["plan"]}, form, True, "和 model 一起"),
+        ({"model": "deepseek-v4-pro", "model_for": ["verify"]}, form, True, "trial.model_for"),
+        ({"model": "deepseek-v4-pro", "model_for": "plan"}, form, True, "trial.model_for"),
         ({"model": "deepseek-chat"}, form, True, "trial.model"),
         ({"model": ["deepseek-flash"]}, form, True, "trial.model"),
         ({"write": "x"}, form, False, "unlisted"),

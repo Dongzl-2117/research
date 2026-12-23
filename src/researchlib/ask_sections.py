@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from researchlib import ask_quotes
+from researchlib import ask_numbers, ask_quotes
 
 _HEADING = re.compile(r"^##(?!#)[ \t]*(.+?)[ \t]*$", re.M)
 _LEFT_OUT = re.compile(r"^[ \t]*(?:[-*][ \t]*)?\**不讲的\**[：:]", re.M)
@@ -64,7 +64,7 @@ def uses(part: Part, passages: list[dict]) -> list[dict]:
     """这一节用到的几条资料。开头要把整件事说完，下面那张表也从各节里来，全给；提纲里没标编号的那一节也全给。
     算「每收 100 元」那笔账的一节，提纲没标也给公司自己的利润表（ask_books）。"""
     cited = set(ask_quotes.cited(part.plan)) if part.heading else set()
-    counts = "每收" in part.plan
+    counts = ask_numbers.per_hundred(f"{part.heading}\n{part.plan}")
     used = [item for item in passages if item["n"] in cited or (counts and item.get("books"))]
     return used if cited else passages
 
