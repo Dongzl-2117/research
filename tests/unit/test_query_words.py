@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import accumulate
+
 import pytest
 
 from researchlib.query_words import KEEP_TYPES, Piece, asked, crossings, means_something, recut, run_token, words
@@ -42,6 +44,7 @@ WRITTEN = {
     "现金": 13500, "现金流": 7050, "流好": 37, "现金流好": 34, "现金流好的": 6, "流好的": 6, "好的": 9000,
     "好的公司": 276, "的公司": 14600, "现金流好的公司": 4, "书会": 40, "会": 66500, "好生": 16, "生意": 7930, "意": 970,
     "和实": 102, "实际": 14100, "际": 20, "人工": 5000, "智能": 9000, "能": 49800,
+    "毛利": 8230, "不一": 424, "不一定": 1820, "定好": 157, "小公司": 497, "小": 12170, "标准": 10340, "大公司": 2335,
 }
 KINDS = {
     "能力": "n", "圈": "n", "是": "v", "什么": "r", "反": "v", "内": "f", "卷": "q", "车": "n", "企": "n",
@@ -54,7 +57,7 @@ KINDS = {
     "小红": "n", "书": "n", "商业化": "v", "吗": "y", "最近": "t",
     "股价": "n", "跌": "v", "里": "f", "朋友圈": "n", "现金流": "n",
     "太": "d", "多": "m", "越": "d", "便宜": "a", "再": "d", "保险": "n", "看好": "v", "要": "v", "投资": "v",
-    "看": "v", "财": "n", "报": "n", "讲": "v", "了": "v",
+    "看": "v", "财": "n", "报": "n", "讲": "v", "了": "v", "小": "a", "怎么": "r", "标准": "n",
 }
 PLATITUDES = {"核心", "公司"}
 
@@ -108,13 +111,17 @@ def cut(*texts: str, alone: bool = True) -> list[str]:
     (("股价", "跌", "赚钱", "吗"), ["股价", "赚钱"]),
     (("股价", "跌"), ["股价跌"]),
     (("好", "公司"), ["好公司"]),
+    # 形容词带着一个太常见的名词，哪个都不能单独拿去找，合起来能。
+    (("小", "公司", "怎么", "做"), ["小公司"]),
+    (("好", "公司", "的", "标准"), ["好公司", "标准"]),
     # 里面有词能找，整句又没几块这么写：找那个词。
     (("买", "基金"), ["基金"]),
     (("现金流", "好", "的", "公司"), ["现金流"]),
     # 在哪儿不是要找的词。
     (("朋友圈", "里"), ["朋友圈"]),
     (("做", "对", "的", "事情"), ["做对的事情"]),
-    (("最近", "好", "公司"), []),
+    (("最近", "好", "公司"), ["好公司"]),
+    (("最近", "股价", "跌"), ["股价"]),
     # 挨着的几个单字里，只有总连着写的那两个是词。
     (("看", "财", "报", "讲", "了", "什么"), ["财报"]),
     # 只说多少的不是要找的词；「越便宜」找「便宜」，去掉「不」意思就反了的留着，「再保险」总连着写才是一个词。
@@ -140,8 +147,9 @@ def test_what_is_left_beside_a_company_name_is_not_a_phrase_typed_on_its_own():
     (("巴菲", "特卖"), ["巴菲特", "卖"]),
     (("护城", "河大"), ["护城河", "大"]),
     (("现金", "流好", "的", "公司"), ["现金流", "好", "的", "公司"]),
-    # 词典里没有的，后一截库里很少写的才看。
-    (("小红", "书会"), ["小红书", "会"]),
+    # 词典里没有的，后一截库里很少写的才看，挪完照词典切：「小红书」由 words 并，「不一定」是两个虚词。
+    (("小红", "书会"), ["小红", "书", "会"]),
+    (("毛利", "不一", "定好"), ["毛利", "不", "一定", "好"]),
     # 本来就切对了的不动，隔着空白的不算挨着。
     (("好", "生意"), ["好", "生意"]),
     (("和", "实际"), ["和", "实际"]),
@@ -155,10 +163,14 @@ def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, fou
             pieces.append(Piece(text, "n", at, at + len(text)))
         at += len(text) or 1
     entries = {word for word in crossings(pieces) if word in ("巴菲特", "护城河", "现金流", "好生", "和实")}
-    moved = recut(
-        pieces, lambda text: WRITTEN.get(text, 0), entries,
-        lambda text: [Piece(char, "v", index, index + 1) for index, char in enumerate(text)],
-    )
+
+    def cut(text):
+        known = {word: [word] for word in entries} | {"小红书": ["小红", "书"], "不一定": ["不", "一定"]}
+        parts = known.get(text, [*text])
+        starts = [0, *accumulate(map(len, parts))]
+        return [Piece(part, "v", start, start + len(part)) for part, start in zip(parts, starts, strict=False)]
+
+    moved = recut(pieces, lambda text: WRITTEN.get(text, 0), entries, cut)
     assert [piece.text for piece in moved] == found
     assert all("".join(texts)[piece.start:piece.end] == piece.text for piece in moved if "" not in texts)
 

@@ -104,17 +104,18 @@ def recut(
 
     两种切点要看一看：前一截带上后一截的头一个字也是词典里的词（entries，从 crossings 里挑出来的）；后一截库里很少写
     （「小红书会涨」的「书会」）。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是「特」，挪；
-    「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。剩下的半截用 cut 重新切。
+    「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。挪完两截都用 cut 重新切：「高毛利不一定好」切成
+    「不一」「定好」，挪出来的「不一定」是「不」「一定」，不是要找的词。
     """
     found = list(pieces)
     at = 0
     while at + 1 < len(found):
         left, right = found[at], found[at + 1]
         if _touching(left, right) and _crossed(left.text, right.text, written, entries):
-            end = left.end + 1
             found[at:at + 2] = [
-                Piece(left.text + right.text[0], left.kind, left.start, end),
-                *(Piece(part.text, part.kind, end + part.start, end + part.end) for part in cut(right.text[1:])),
+                Piece(part.text, part.kind, start + part.start, start + part.end)
+                for text, start in ((left.text + right.text[0], left.start), (right.text[1:], left.end + 1))
+                for part in cut(text)
             ]
         at += 1
     return found
@@ -267,6 +268,8 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
         return 0.0
     if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
         return TIGHT
+    if len(parts) == 2 and parts[0].single and parts[0].kind == "a" and last.kind == "n" and not any(known):
+        return SINGLES  # 「好公司」「大公司」：两截都太常见，哪个都不能单独拿去找，合起来才是要找的
     if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):
         return TIGHT
     if parts[0].single and parts[0].kind == ADVERB_TYPE and parts[0].text not in NEGATIVE and any(known):
