@@ -1,4 +1,5 @@
-"""分批读资料的三道限：降档、token 上限、单批超时按读取失败处理（12-14）；排原文想得太久时换低一档（12-23）。
+"""分批读资料的三道限：降档、token 上限、单批超时按读取失败处理（12-14）；没读到的一批再读一遍（12-24）；
+排原文想得太久时换低一档（12-23）。
 
 各批同时读、一批出错不拖累别的、报进度、交回来的读不出来再要一次也在这里。
 """
@@ -7,6 +8,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -105,6 +107,7 @@ def test_reading_uses_lower_effort_and_token_cap_while_arranging_keeps_effort(mo
 
 def test_slow_batch_is_dropped_as_read_failure(monkeypatch):
     monkeypatch.setattr(ask, "MAP_TIMEOUT_S", 1)
+    monkeypatch.setattr(ask, "MAP_AGAIN_S", 1)
     release = threading.Event()
     given = []
 
@@ -114,7 +117,7 @@ def test_slow_batch_is_dropped_as_read_failure(monkeypatch):
             given.append(messages[1]["content"])
             return _page(2), "m"
         if first == 1:
-            release.wait(10)  # 第 1 批迟迟不交回
+            release.wait(10)  # 第 1 批迟迟不交回，再读一遍也一样
         return f"[{first}] 讲透了", "m"
 
     monkeypatch.setattr(ask, "chat", fake_chat)
@@ -127,9 +130,48 @@ def test_slow_batch_is_dropped_as_read_failure(monkeypatch):
     assert time.monotonic() - started < 6
     assert picked == [2]
     assert "《文2》" in given[0] and "《文1》" not in given[0]
-    assert report["timed_out_batches"] == [1]
+    assert report["timed_out_batches"] == report["read_again"] == [1]
     assert report["failed_batches"] == [1]
     assert 1 in report["unread_citations"]
+
+
+def test_a_batch_that_did_not_come_back_is_read_once_more_with_the_least_thinking(monkeypatch):
+    """一样一批地读，丢一批就是丢一样：超时的、出错的换最低一档再读一遍，读到了就和别的一样用。"""
+    monkeypatch.setattr(ask, "SINGLE_CALL_CHARS", 1000)
+    monkeypatch.setattr(ask, "BATCH_CHARS", 700)
+    monkeypatch.setattr(ask, "MAP_TIMEOUT_S", 1)
+    release, lock = threading.Event(), threading.Lock()
+    asked: list[tuple[int, str]] = []
+    given = []
+
+    def fake_chat(settings, messages, usage=None, **_kwargs):
+        first = _batch(messages)
+        if not first:
+            given.append(messages[1]["content"])
+            return _page(1), "m"
+        with lock:
+            asked.append((first, settings.llm_effort))
+        if settings.llm_effort == "high" and first == 1:
+            release.wait(10)
+        if settings.llm_effort == "high" and first == 2:
+            raise LLMError("接口返回 503：busy")
+        usage["total_tokens"] = usage.get("total_tokens", 0) + 5
+        return f"[{first}] 讲透了", "m"
+
+    monkeypatch.setattr(ask, "chat", fake_chat)
+    events: list[dict] = []
+    report: dict = {}
+    try:
+        assert _pick(_settings(), _passages(3, 500), report, progress=events.append) == [1]
+    finally:
+        release.set()
+    assert "《文1》" in given[0] and "《文2》" in given[0]
+    assert sorted(asked) == [(1, "high"), (1, "low"), (2, "high"), (2, "low"), (3, "high")]
+    assert report["read_again"] == [1, 2] and report["timed_out_batches"] == [1]
+    assert report["failed_batches"] == report["unread_citations"] == []
+    assert report["usage"]["total_tokens"] == 15
+    # 读到一批才往前走一格，没读到的不算。
+    assert [event["done"] for event in events if event["stage"] == "reading"] == [0, 1, 2, 3]
 
 
 def test_one_failed_batch_does_not_stop_the_rest_but_all_failing_does(monkeypatch):
@@ -179,6 +221,27 @@ def test_a_batch_that_names_no_source_counts_as_unread(monkeypatch):
     with pytest.raises(LLMError, match="每一批都失败"):
         _pick(_settings(), _passages(2, 80), report)
     assert report["failed_batches"] == report["unread_citations"] == [1, 2]
+
+
+def test_two_answers_written_at_once_do_not_wait_for_each_other(monkeypatch):
+    """两篇同时写，各有各的几路：以前合用一份，后面几批光排队就等满了三分钟，当成没读到。"""
+    monkeypatch.setattr(ask, "SINGLE_CALL_CHARS", 1000)
+    monkeypatch.setattr(ask, "BATCH_CHARS", 700)
+    items = _passages(2 * ask.MAP_WORKERS, 250)
+    assert len(ask._batches(items, ask.BATCH_CHARS)) == ask.MAP_WORKERS
+    everyone = threading.Barrier(ask.WRITERS * ask.MAP_WORKERS, timeout=5)
+
+    def fake_chat(_settings, messages, slot=None, **_kwargs):
+        if not (first := _batch(messages)):
+            return _page(1), "m"
+        with slot:
+            everyone.wait()
+        return f"[{first}] 讲透了", "m"
+
+    monkeypatch.setattr(ask, "chat", fake_chat)
+    with ThreadPoolExecutor(ask.WRITERS) as pool:
+        written = [pool.submit(_pick, _settings(), items, {}) for _ in range(ask.WRITERS)]
+        assert [answer.result() for answer in written] == [[1]] * ask.WRITERS
 
 
 def test_batches_are_read_at_once_and_progress_is_reported(monkeypatch):

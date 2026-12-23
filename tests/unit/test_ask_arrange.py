@@ -162,6 +162,23 @@ def test_the_same_words_are_shown_once_but_two_quarters_are_two_things():
     assert [cut.n for cut in page.cuts] == [1, 3]
 
 
+def test_a_sentence_two_passages_share_is_read_once():
+    # 一篇切成前后两段，中间重着一句，两组各选了一处。
+    middle = "青石一个城市开上百家店，养一支修理队，两小时内就有人到，摊到每家店一年才 6000 元。"
+    first = f"开店的老板多半只有三五家店，请不起修理工，机器坏了要等一个星期。\n{middle}"
+    other = "同时它的机器都是一个型号，零件在仓库里常年备着，换起来只要十分钟，不用等厂家寄过来。"
+    pages = _pages(_item(3, first), _item(4, f"{middle}\n{other}"))
+    quick, stocked = _pick(3, 1, 2, "两小时内就有人到"), _pick(4, 1, 2, "换起来只要十分钟")
+    # 重着的那句留在先读到的那处；画线的就是它，就从另一处去掉。
+    for groups, shown in (([quick, stocked], [first, other]), ([stocked, quick], [other, first])):
+        page = arrange.settle(_reply(*(("修得快", [pick]) for pick in groups)), pages)
+        assert [cut.text for cut in page.cuts] == shown
+    # 从头看的那一步叫它往前带一句，带回来的正是另一处摆着的：照样只摆一次。
+    reply = json.dumps({"cuts": {"1": {"why": "从头开始", "from": 1, "to": 2}}})
+    done, _log = arrange.corrected(page, reply, pages)
+    assert [cut.text for cut in done.cuts] == [other, first]
+
+
 def test_a_page_never_grows_into_a_long_list():
     said = "{0} 号店的老板换了机器，一年少修 {0} 次，省下 {1} 千元，都给了客人。"
     items = [_item(n, said.format(n, n * 7) + said.format(n + 50, n * 9)) for n in range(1, 40)]
@@ -180,6 +197,35 @@ def test_the_lead_points_to_the_piece_that_says_it_when_a_passage_is_used_twice(
     assert page.lead == "别人的机器坏了等厂家来修，一等一个星期[2]。一家店一年收 26 万元，剩下 8 万[1]。"
 
 
+def test_pieces_of_one_passage_that_touch_are_shown_as_one():
+    """「所以隔壁……」往前带了一句，和前面那处重了一句：摆成两处，读者要把同一句话读两遍。"""
+    pages = _pages(_item(3, SHOP), _item(5, REPAIRS))
+    page = arrange.settle(_reply(
+        ("省下两个店员的工资", [_pick(3, 2, 3), _pick(5, 2, 3), _pick(3, 4, 4, "从赚 8 万变成亏 6 万")]),
+        lead="一家店一年剩下 8 万[3]。隔壁多雇两个店员，就亏 6 万[3]。别人的机器坏了要等一个星期[5]。",
+    ), pages)
+    joined, other = page.cuts
+    assert joined.text == SHOP.split("\n")[1] and joined.key == "从赚 8 万变成亏 6 万" and other.n == 5
+    assert page.lead == "一家店一年剩下 8 万[1]。隔壁多雇两个店员，就亏 6 万[1]。别人的机器坏了要等一个星期[2]。"
+    # 不在一组里的各讲各的，不并；隔着一句的也不并。
+    apart = arrange.settle(_reply(("账", [_pick(3, 2)]), ("工资", [_pick(3, 4)])), pages)
+    assert len(apart.cuts) == 2
+    assert len(arrange.settle(_reply(("账", [_pick(3, 1, 2), _pick(3, 5)])), pages).cuts) == 2
+
+
+def test_pieces_stretched_until_they_touch_are_joined_and_the_lead_follows():
+    pages = _pages(_item(3, REPAIRS + CHEAPER), _item(5, SHOP))
+    first = REPAIRS[: REPAIRS.index("开店的老板")]
+    page = arrange.Arranged("照着开店的人不少，来洗的人多了一半[1][2]。一家店一年剩下 8 万[3]。", (
+        arrange.Group("照着开的店", (arrange.Cut(3, first), arrange.Cut(3, CHEAPER))),
+        arrange.Group("一家店的账", (arrange.Cut(5, SHOP.split("\n")[1]),)),
+    ))
+    reply = json.dumps({"cuts": {"2": {"why": "从头说起", "from": 2, "to": 4}}}, ensure_ascii=False)
+    done, _log = arrange.corrected(page, reply, pages)
+    assert [cut.n for cut in done.cuts] == [3, 5] and done.cuts[0].text == REPAIRS + CHEAPER
+    assert done.lead == "照着开店的人不少，来洗的人多了一半[1]。一家店一年剩下 8 万[2]。"
+
+
 @pytest.mark.parametrize("reply", ["", "先讲工资，再讲修理。", "[]", '{"groups": 3}', '{"lead": "甲"}'])
 def test_a_reply_that_is_not_a_page_is_told_apart_from_an_empty_page(reply):
     assert arrange.parse(reply) is None
@@ -189,33 +235,35 @@ def test_a_reply_that_is_not_a_page_is_told_apart_from_an_empty_page(reply):
 # —— 从头看一遍 ——
 
 
+CHEAPER = "大学城那家店的老板把省下的工资退给了客人，洗一次从 9 元降到 7 元，来洗的人多了一半。"
+
+
 def _two():
-    pages = _pages(_item(3, SHOP), _item(5, REPAIRS))
+    items = {3: _item(3, SHOP), 4: _item(4, CHEAPER), 5: _item(5, REPAIRS)}
+    pages = _pages(*items.values())
     page = arrange.settle(_reply(
-        ("省下两个店员的工资", [_pick(3, 2, 3), _pick(3, 4, 4)]), ("养得起修理工", [_pick(5, 2, 3, "请不起修理工")]),
+        ("省下两个店员的工资", [_pick(3, 2, 3), _pick(4, 1)]), ("养得起修理工", [_pick(5, 2, 3, "请不起修理工")]),
         lead="一家店一年剩下 8 万[3]。别人的机器坏了要等一个星期[5]。",
     ), pages)
-    return page, pages
+    return page, pages, items
 
 
 def test_the_proof_marks_what_the_reader_will_see():
-    page, pages = _two()
-    text = arrange.proof(page, {3: _item(3, SHOP), 5: _item(5, REPAIRS)}, pages)
+    page, pages, items = _two()
+    text = arrange.proof(page, items, pages)
     assert text.startswith("开头\n1｜一家店一年剩下 8 万[1]。\n2｜") and "小标题 2：养得起修理工" in text
-    assert arrange.proof(replace(page, lead=""), {3: _item(3, SHOP), 5: _item(5, REPAIRS)}, pages).startswith(
-        "开头\n（没写）\n\n小标题 1")
+    assert arrange.proof(replace(page, lead=""), items, pages).startswith("开头\n（没写）\n\n小标题 1")
     block = text.split("（3）")[1]
     assert block.split("\n")[0] == "王小明 · 2026-04-12 · 《第 5 篇》"
     assert "　1｜这两年照着青石开店的人不少，每次还便宜一块钱。" in block and "●2｜开店的老板多半只有三五家店" in block
     # 画线的是哪半句也给看；没有画线的不写这一行。
     assert block.endswith("\n画线：请不起修理工")
     bare = [replace(group, cuts=tuple(replace(cut, key="") for cut in group.cuts)) for group in page.groups]
-    assert "画线" not in arrange.proof(
-        replace(page, groups=tuple(bare)), {3: _item(3, SHOP), 5: _item(5, REPAIRS)}, pages)
+    assert "画线" not in arrange.proof(replace(page, groups=tuple(bare)), items, pages)
 
 
 def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
-    page, pages = _two()
+    page, pages, _items = _two()
     assert len(page.cuts) == 3
     reply = json.dumps({
         "lead": "没有店员，一家店一年剩下 8 万[1]。别人的机器坏了要等一个星期[3]。",
@@ -232,7 +280,7 @@ def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
 
 
 def test_the_last_look_changes_only_the_sentences_it_says_are_wrong():
-    page, pages = _two()
+    page, pages, _items = _two()
     first, second = "一家店一年剩下 8 万[1]。", "别人的机器坏了要等一个星期[3]。"
     assert page.lead == first + second
 
@@ -269,7 +317,7 @@ def test_the_last_look_may_stretch_or_trim_a_cut_but_not_swap_it_for_another():
 
 
 def test_the_last_look_may_mark_another_half_sentence_of_the_same_piece():
-    page, pages = _two()
+    page, pages, _items = _two()
     was = page.cuts[2]
 
     def marked(**told):
@@ -289,7 +337,7 @@ def test_the_last_look_may_mark_another_half_sentence_of_the_same_piece():
 
 
 def test_a_last_look_that_changes_nothing_or_throws_everything_out_leaves_the_page_alone():
-    page, pages = _two()
+    page, pages, _items = _two()
     assert arrange.corrected(page, "{}", pages) == (page, {})
     assert arrange.corrected(page, "都挺好", pages) is None
     everything = json.dumps({"drop": {"1": "差", "2": "差", "3": "差"}, "titles": [], "cuts": {"1": "从头"}})
@@ -308,7 +356,7 @@ def test_the_lead_is_checked_against_what_the_reader_sees_only():
 
 
 def test_sentences_that_do_not_hold_are_dropped_and_missing_marks_are_filled_in():
-    page, _pages_ = _two()
+    page, _pages_, _items = _two()
     lead = "一家店一年剩下 9 万[1]。开店的老板多半只有三五家店，请不起修理工。他们很有理想。"
     left = [{"sentence": "一家店一年剩下 9 万[1]。", "wrong": ["数字 9万 在标的出处里找不到"]},
             {"sentence": "他们很有理想。", "wrong": []}]
@@ -440,8 +488,7 @@ def test_a_step_few_passages_cover_still_gets_in_when_room_is_short():
 
 
 def test_stored_pages_come_back_the_same_and_read_as_markdown():
-    page, pages = _two()
-    items = {3: _item(3, SHOP), 5: _item(5, REPAIRS)}
+    page, pages, items = _two()
     assert arrange.from_json(json.loads(json.dumps(arrange.as_json(page)))) == page
     assert arrange.from_json(None) is None and arrange.from_json({"groups": []}) == arrange.Arranged()
     text = arrange.markdown(page, items, pages, "没有")
