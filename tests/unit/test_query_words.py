@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from researchlib.query_words import KEEP_TYPES, Piece, run_token, words
+from researchlib.query_words import KEEP_TYPES, Piece, means_something, run_token, words
 
 TOTAL = 300_000
 # 库里各有多少块连着写了这几个字，照正式库里数出来的写；没列的是 0。
@@ -47,7 +47,7 @@ KINDS = {
 PLATITUDES = {"核心", "公司"}
 
 
-def cut(*texts: str) -> list[str]:
+def cut(*texts: str, alone: bool = True) -> list[str]:
     """一句话切成的几截，空串是隔着的标点或空白。"""
     pieces, at = [], 0
     for text in texts:
@@ -57,7 +57,7 @@ def cut(*texts: str) -> list[str]:
     return words(
         pieces, lambda text: WRITTEN.get(text, 0), TOTAL,
         searchable=lambda piece: piece.kind in KEEP_TYPES and len(piece.text) > 1 and piece.text not in PLATITUDES,
-        skipped=lambda text: text == "最近",
+        skipped=lambda text: text == "最近", alone=alone,
     )
 
 
@@ -104,6 +104,18 @@ def cut(*texts: str) -> list[str]:
 ])
 def test_words_follow_how_the_library_writes_them(texts, found):
     assert cut(*texts) == found
+
+
+def test_what_is_left_beside_a_company_name_is_not_a_phrase_typed_on_its_own():
+    """「买基金茅台」拿掉公司名剩下「买基金」：不是读者打的一整截，动词不并进来。"""
+    assert cut("买", "基金") == ["买基金"]
+    assert cut("买", "基金", alone=False) == ["基金"]
+
+
+def test_which_pieces_mean_something():
+    said = {"税": "n", "贵": "a", "酒": "n", "95": "u", "的": "u", "怎么": "r", "看": "v", "和": "c", "吗": "y"}
+    pieces = [Piece(text, kind, 0, len(text)) for text, kind in said.items()]
+    assert [piece.text for piece in pieces if means_something(piece)] == ["税", "贵", "酒", "95"]
 
 
 def test_an_unread_library_falls_back_to_the_letters_as_typed():

@@ -165,6 +165,16 @@ def test_where_a_sentence_ends(text, whole):
     assert readable.finished(text) is whole
 
 
+def test_a_long_sentence_that_counts_its_points_is_cut_at_each_point():
+    said = ("青石洗衣靠三样把价钱压下来：1.店里不请店员，客人自己扫码付钱、自己把衣服搬进搬出；"
+            "2.机器一次买一百台，厂家便宜 2.5 成；3.店开在房租便宜的小街上，客人都是走路来的，它从来不花钱做广告，"
+            "省下来的钱又拿去把价钱压低一点，这样来的人更多，来的人多了，它又能一次多买几台机器；还有一样他没有说。")
+    cuts = [said[unit.start:unit.end] for unit in readable.units([said])]
+    assert [cut[:8] for cut in cuts] == ["青石洗衣靠三样把", "2.机器一次买一", "3.店开在房租便"]
+    assert "".join(cuts) == said and [readable.counted(cut) for cut in cuts] == [False, True, True]
+    assert not readable.counted("2.5 亿元的货") and readable.counted("第二，机器") and readable.counted("（三）店面")
+
+
 def test_an_english_sentence_that_leans_on_the_one_before():
     assert readable.leans("This process creates handling efficiencies.") and readable.leans("But it works.")
     assert not readable.leans("Italy is a small market.") and not readable.leans("Soft drinks sell well.")

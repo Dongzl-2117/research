@@ -161,6 +161,7 @@ class Query:
     overview: bool
     timeline: bool
     author_intent: bool
+    bare: bool = False  # 除了公司名、作者名，别的有意思的字一个没写；「苹果税」「茅台贵吗」不是
 
     @property
     def content_terms(self) -> list[Term]:
@@ -579,7 +580,7 @@ def _written(conn, text: str, total: int) -> int:
     return _document_frequency(conn, Term(text, "word", 0, forms=forms), total) if forms else 0
 
 
-def _content_tokens(conn, text: str) -> list[str]:
+def _pieces(conn, text: str) -> list[query_words.Piece]:
     pieces: list[query_words.Piece] = []
     end = 0  # 上一截在 text 里结束的位置
     for token, kind in _segment(conn, text):
@@ -589,6 +590,10 @@ def _content_tokens(conn, text: str) -> list[str]:
             continue
         end = start + len(token)
         pieces.append(query_words.Piece(token, kind, start, end))
+    return pieces
+
+
+def _content_tokens(conn, pieces: list[query_words.Piece], *, alone: bool) -> list[str]:
     if not pieces:
         return []
     total, _avgdl = _corpus_stats(conn)
@@ -601,7 +606,7 @@ def _content_tokens(conn, text: str) -> list[str]:
         return counts[part]
 
     found = query_words.words(
-        pieces, written, max(total, 1), searchable=_searchable,
+        pieces, written, max(total, 1), searchable=_searchable, alone=alone,
         skipped=lambda part: part in RECENT_WORDS or bool(_YEAR.fullmatch(part)),
     )
     tokens = [token for token in found if token not in STOPWORDS]
@@ -681,6 +686,7 @@ def analyze(
     next_group = len(phrases)
     piece_group = -1
     piece_cursor = 0
+    bare = not phrases
     # 先在整句标出跨空格的名字，避免把 Ping An Bank 拆成普通词或错认成 Ping An。
     name_spans = [
         match.span() for name in author_names if " " in name
@@ -714,7 +720,13 @@ def analyze(
                 if name not in authors:
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
-        tokens = _content_tokens(conn, masked)
+        rest = _pieces(conn, masked)
+        tokens = _content_tokens(conn, rest, alone=masked == piece)
+        if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
+            bare = False
+            # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
+            if not tokens and masked != piece and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
+                tokens = [piece]
         for token in tokens:
             if not any(t.text == token and t.kind == "word" for t in terms):
                 found.append((token, "word", [token], None))
@@ -773,6 +785,7 @@ def analyze(
         overview=not content,
         timeline=timeline,
         author_intent=author_intent,
+        bare=bare,
     )
 
 
@@ -3197,15 +3210,15 @@ BUSINESS = "商业模式 怎么赚钱"
 
 
 def _about_business(query: Query, scope: Scope) -> Query:
-    """框里只写了公司名的，按「这家公司 + 怎么赚钱」排，别的照原样。
+    """只认出公司名的搜法按意思排：框里只写了公司名的，按「这家公司 + 怎么赚钱」；还写了别的字的，按那句话。
 
     按概览排的是谁写到它的次数多：搜「腾讯」「英伟达」，前十条里大半是句句带着公司名的新闻。读者要的是讲这门生意的
-    段落（Zhilin 11-17：「关注生意本身」）。字面上仍只看公司名，「商业模式」写没写不算。
-    写了「最近」「历年」、哪一年的，问的是那段时间的事；只在一篇里找的，要的是每一处：都照旧。
+    段落（Zhilin 11-17：「关注生意本身」）。字面上仍只看公司名，「商业模式」写没写不算。「茅台贵吗」的「贵」单独
+    找不了，意思还在。写了「最近」「历年」、哪一年的，问的是那段时间的事；只在一篇里找的，要的是每一处：都照旧。
     """
     if not (query.overview and query.companies) or query.recent or query.timeline or query.years or scope.article_id:
         return query
-    return replace(query, raw=f"{query.raw} {BUSINESS}", overview=False)
+    return replace(query, raw=f"{query.raw} {BUSINESS}" if query.bare else query.raw, overview=False)
 
 
 def search_fragments(

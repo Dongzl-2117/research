@@ -808,6 +808,72 @@ def test_single_characters_around_a_function_word_are_searched_as_written(conn, 
         assert [item["id"] for item in api["items"]] == [1] and api["total"] == 1
 
 
+def test_words_the_dictionary_lacks_are_searched_the_way_the_library_writes_them(conn, settings):
+    """词典里没有的词切出来是一个词加一个单字、或者几个单字：以前「内卷」「比特币」一个词都不剩，
+    一条也搜不到，「能力圈」只按「能力」找。库里总连着这么写的，就是一个词。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    def three(key, title, month, said):
+        openings = ("老师先讲了一个故事。", "课间又有人来问。", "下课以前再说一遍。")
+        return [(f"{key}{n}", f"{title} {n}", month + n, opening + said) for n, opening in enumerate(openings)]
+
+    _store(conn, settings, [
+        *three("circle", "只买看得懂的", 1, "能力圈有多大不要紧，知道边界在哪里才要紧，圈外的钱他一分也不挣。"),
+        *three("rivals", "外卖三家", 4, "外卖平台内卷得厉害，内卷到最后谁也没有多赚一块钱，骑手反而更累。"),
+        *three("coin", "数字资产", 7, "比特币没有现金流，买比特币的人指望的是后来的人出更高的价钱。"),
+        ("skill", "招聘笔记", 10, "这位厨师的能力很强，学习能力也好，管人的能力差一点，三项能力都写进了表里。"),
+        ("wine", "过年喝什么", 11, "过年走亲戚带两瓶酒，酒的价钱比平时贵三成，买的人还是排着队。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text, **options):
+        return [t.text for t in analyze(conn, text, sources, **options).terms if t.kind == "word"]
+
+    assert words("能力圈") == ["能力圈"] and words("什么是能力圈") == ["能力圈"]
+    assert words("内卷") == ["内卷"] and words("外卖内卷") == ["外卖", "内卷"]
+    assert words("比特币") == ["比特币"]
+    # 一个能找的词都没有的，搜索页照字面找；问库照旧当成要这个范围里的概览。
+    assert words("酒") == [] and words("酒", literal=True) == ["酒"]
+    asked = analyze(conn, "总结一下最近的观点", sources)
+    assert asked.overview and not asked.terms
+    with TestClient(create_app(settings)) as client:
+        def found(text):
+            items = client.get("/api/v1/search", params={"q": text, "level": "article"}).json()["items"]
+            return {item["title"].split()[0] for item in items}
+
+        assert found("能力圈") == {"只买看得懂的"} and found("能力") == {"只买看得懂的", "招聘笔记"}
+        assert found("内卷") == {"外卖三家"} and found("比特币") == {"数字资产"} and found("酒") == {"过年喝什么"}
+        assert "没有找到" not in client.get("/search", params={"q": "内卷"}).text
+
+
+def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, settings):
+    """「苹果税」拿掉公司名只剩一个「税」，以前就只按公司名找。库里连着这么写过三次以上的，整截去找。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    fees = [
+        (f"fee{n}", f"游戏公司的账 {n}", n, f"{said}做游戏的管这笔钱叫苹果税，玩家充一百块，应用商店先拿走三十块。")
+        for n, said in enumerate(("先看收入。", "再看成本。", "最后看剩下的。"), 1)
+    ]
+    report = ("company", "年报笔记", 4, "苹果今年的服务收入又多了一成，苹果的手机卖得和去年差不多。")
+    _store(conn, settings, [*fees, report])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def read(text):
+        query = analyze(conn, text, sources, literal=True)
+        assert [company["name_zh"] for company in query.companies] == ["苹果"]
+        return [t.text for t in query.terms if t.kind == "word"], query.bare
+
+    assert read("苹果税") == (["苹果税"], False)
+    # 没人这么写过的不凑成词，也不当成只写了公司名。
+    assert read("苹果贵吗") == ([], False)
+    assert read("苹果") == ([], True) and read("怎么看苹果？") == ([], True)
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": "苹果税"}).text
+        assert "游戏公司的账" in page and "年报笔记" not in page
+
+
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
     from researchlib.retrieval import retrieve
     from researchlib.sources import enabled_sources, load_sources

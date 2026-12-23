@@ -528,7 +528,7 @@ def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypa
 
     def tokens(text, parsed):
         monkeypatch.setattr(retrieval, "_segment", lambda _conn, _text: parsed)
-        return retrieval._content_tokens(None, text)
+        return retrieval._content_tokens(None, retrieval._pieces(None, text), alone=True)
 
     singles = [("底", "n"), ("和", "c"), ("顶", "v")]
     assert tokens("底和顶", singles) == ["底和顶"]
@@ -550,6 +550,26 @@ def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypa
     assert tokens("苹果的护城河是什么", [("苹果", "n"), ("的", "u"), ("护城河", "n"), ("是", "v"), ("什么", "r")]) == [
         "苹果", "护城河",
     ]
+
+
+def test_a_bare_company_name_asks_about_its_business_and_anything_more_asks_what_it_says():
+    from researchlib.retrieval import BUSINESS, _about_business
+    from researchlib.web.queries import Scope
+
+    everywhere, one = Scope(source_ids=["synthetic"]), Scope(source_ids=["synthetic"], article_id=3)
+    bare = _query(raw="腾讯", companies=[TENCENT], overview=True, bare=True)
+    asked = _about_business(bare, everywhere)
+    assert asked.raw == f"腾讯 {BUSINESS}" and not asked.overview
+    # 「腾讯贵吗」没认出别的词，意思还在：按那句话排，不换成问生意。
+    dear = _about_business(_query(raw="腾讯贵吗", companies=[TENCENT], overview=True), everywhere)
+    assert dear.raw == "腾讯贵吗" and not dear.overview
+    # 问一段时间的、只在一篇里找的、没写公司名的，照旧。
+    for query, scope in (
+        (_query(raw="腾讯 最近", companies=[TENCENT], overview=True, bare=True, recent=True), everywhere),
+        (_query(raw="腾讯 2024", companies=[TENCENT], overview=True, bare=True, years=[2024]), everywhere),
+        (bare, one), (_query(raw="方伟", authors=["方伟"], overview=True, bare=True), everywhere),
+    ):
+        assert _about_business(query, scope) is query
 
 
 def test_title_counts_less_for_every_passage_of_a_long_compilation():

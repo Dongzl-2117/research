@@ -36,7 +36,7 @@ LOOSE = 0.2
 # 平常也修饰别的（「长期」「核心」「第二」），两头是虚字，名词后面跟着动词、形容词（「毛利率高」是在说它怎么样）。
 # 「自动驾驶」25 倍，「长期主义」1.6 倍，「已经上市」不到 0.1 倍。
 TIGHT = 1.0
-# 带着词典里的词并，库里至少要有这么多块这么写。
+# 几个实字挨着写的，见过一次就算；带着词典里的词、带着虚字的，库里至少要有这么多块这么写。
 LEAST = 3
 # 两边本来就各是一个词的，合起来写的不到少的那边的一半，照旧分开找（「小红书」「商业化」）。
 SHARE = 0.5
@@ -71,17 +71,18 @@ def is_cjk(text: str) -> bool:
 
 def words(
     pieces: Sequence[Piece], written: Written, total: int, *, searchable: Callable[[Piece], bool],
-    skipped: Callable[[str], bool] = lambda _text: False,
+    skipped: Callable[[str], bool] = lambda _text: False, alone: bool = True,
 ) -> list[str]:
     """要拿去找的几个词，按句子里的先后。
 
     written 是库里多少块连着写了这几个字，total 是一共多少块；searchable 说一截能不能单独拿去找，
     不能的（「核心」「长期」、单个字）和旁边的总连着写才一起找；skipped 的（「最近」、年份）怎么写都不要。
+    alone 是这几截就是读者打的一整截；拿掉公司名剩下的几个字（「段永平买茅台」的「段永平买」）不是。
     """
     found: list[tuple[int, int, str]] = []
     for line in _lines(pieces, skipped):
         found.extend(_read(line, written, total, searchable))
-    if _typed_alone(pieces, found, written, total, skipped):
+    if alone and _typed_alone(pieces, found, written, total, skipped):
         return [_text(pieces)]
     # 一串单字里什么都没认出来的，照字面整截去找。
     for run in _runs(pieces):
@@ -160,6 +161,11 @@ def _idle(piece: Piece) -> bool:
     return piece.single and (piece.kind in LINKING_TYPES or piece.text in PLAIN)
 
 
+def means_something(piece: Piece) -> bool:
+    """这一截有没有意思，能不能单独拿去找另说：「税」「贵」有，「的」「怎么」「看」没有。"""
+    return not _idle(piece) and (piece.kind not in BREAKING_TYPES or not is_cjk(piece.text))
+
+
 def _seams(parts: Sequence[Piece], written: Written, total: int) -> list[float]:
     """从每一处接缝断开，连着写的块数是两边碰巧落在同一块里的多少倍。"""
     whole = written(_text(parts))
@@ -230,7 +236,7 @@ def _read(
             if not least or (length > 2 and not (count(left, right - 1) and count(left + 1, right))):
                 continue
             whole = count(left, right)
-            if whole < (1 if singles(left, right) else LEAST):
+            if whole < (1 if singles(left, right) and least < TIGHT else LEAST):
                 continue
             if any(
                 whole < SHARE * min(count(left, middle), count(middle, right))
@@ -249,7 +255,7 @@ def _read(
             if (left, right) in merged:
                 score, spans = best[left]
                 # 写得多的、每处接缝都紧的值得多：「永辉」「调改」胜过碰巧挨着写过五次的「辉调改」。
-                gain = math.log(count(left, right)) * sum(math.log(seam / SINGLES) for seam in merged[left, right])
+                gain = math.log1p(count(left, right)) * sum(math.log(seam / SINGLES) for seam in merged[left, right])
                 options.append((score + gain, [*spans, (left, right)]))
         best.append(max(options, key=lambda option: option[0]))
     return [
