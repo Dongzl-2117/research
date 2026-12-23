@@ -101,11 +101,12 @@ class Page:
 
 @dataclass(frozen=True)
 class Cut:
-    """选中的一处：第几条资料里的哪几句，画线的是哪半句。都是原文的字。"""
+    """选中的一处：第几条资料里的哪几句，画线的是哪半句，都是原文的字。原文是英文的，zh 是配的中文（ask_chinese）。"""
 
     n: int
     text: str
     key: str = ""
+    zh: str = ""
 
 
 @dataclass(frozen=True)
@@ -549,7 +550,10 @@ def as_json(arranged: Arranged) -> dict:
     return {
         "lead": arranged.lead,
         "groups": [
-            {"title": group.title, "cuts": [{"n": cut.n, "text": cut.text, "key": cut.key} for cut in group.cuts]}
+            {"title": group.title, "cuts": [
+                {"n": cut.n, "text": cut.text, "key": cut.key, **({"zh": cut.zh} if cut.zh else {})}
+                for cut in group.cuts
+            ]}
             for group in arranged.groups
         ],
     }
@@ -562,7 +566,8 @@ def from_json(data) -> Arranged | None:
     return Arranged(
         data.get("lead") or "",
         tuple(
-            Group(group["title"], tuple(Cut(cut["n"], cut["text"], cut["key"]) for cut in group["cuts"]))
+            Group(group["title"], tuple(
+                Cut(cut["n"], cut["text"], cut["key"], cut.get("zh") or "") for cut in group["cuts"]))
             for group in data.get("groups") or []
         ),
     )
@@ -580,9 +585,24 @@ def markdown(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, 
             out.append(f"## {group.title}")
         for cut in group.cuts:
             named = name_row(items[cut.n], pages[cut.n], cut)
-            quoted = "\n>\n".join(f"> {line}" for line in [named, *cut.text.split("\n")] if line)
+            told = [f"译文：{cut.zh}"] if cut.zh else []
+            quoted = "\n>\n".join(
+                f"> {line}" for text in [named, cut.text, *told] for line in text.split("\n") if line)
             out.append(f"{quoted}\n>\n> {credit(items[cut.n])} [{cut.n}]")
     return "\n\n".join(out)
+
+
+def with_chinese(arranged: Arranged, chinese: Mapping[int, str]) -> Arranged:
+    """chinese 是 {页面上第几处: 译文}，没有的照旧只摆原文。"""
+    at = 0
+    groups = []
+    for group in arranged.groups:
+        cuts = []
+        for cut in group.cuts:
+            at += 1
+            cuts.append(replace(cut, zh=chinese.get(at, "")))
+        groups.append(Group(group.title, tuple(cuts)))
+    return Arranged(arranged.lead, tuple(groups))
 
 
 def told(lead: str, at: int) -> str:

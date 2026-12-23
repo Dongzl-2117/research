@@ -206,7 +206,8 @@ def test_uncited_statement_is_flagged_separately_from_headings_and_no_evidence()
 
 
 def test_basis_points_compare_as_points_and_currency_does_not_cross():
-    assert check_answer("毛利率提高0.25个百分点[1]。", [{"n": 1, "text": "毛利率提高25基点。"}], []) == []
+    for said in ("25基点", "25个基点", "0.25百分点", "25 basis points"):
+        assert check_answer("毛利率提高0.25个百分点[1]。", [{"n": 1, "text": f"毛利率提高{said}。"}], []) == []
     assert check_answer("成本增加12元[1]。", [{"n": 1, "text": "成本增加12美元。"}], [])
 
 
