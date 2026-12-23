@@ -936,8 +936,9 @@ def test_a_linking_character_is_not_part_of_the_word_after_it(conn, settings):
 
 def test_what_is_different_between_two_things_is_found_however_it_is_put(conn, settings):
     """「超市和便利店有什么区别」：讲它们哪里不一样的写的是「不同」，以前只找「区别」两个字，算它没有写全。"""
-    from researchlib.retrieval import analyze
+    from researchlib.retrieval import _candidates, analyze
     from researchlib.sources import enabled_sources, load_sources
+    from researchlib.web.queries import Scope
 
     _store(conn, settings, [
         ("both", "街上的店", 1, "超市开在路口，便利店开在小区门口。超市周末排队，便利店半夜还亮着灯，"
@@ -963,6 +964,12 @@ def test_what_is_different_between_two_things_is_found_however_it_is_put(conn, s
     with TestClient(create_app(settings)) as client:
         found = client.get("/api/v1/search", params={"q": "超市和便利店有什么区别"}).json()
         assert found["items"][0]["title"] == "店里的账" and found["total"] == 1
+
+    # 「区别、不同」只排先后，不拿去找：顺口写了它、和两家都没关系的，在正式库上有几千段。光写着「区别」的照旧。
+    scope = Scope(source_ids=[source.id for source in sources])
+    recalled = {text: {row["title"] for row in _candidates(conn, analyze(conn, text, sources), scope)}
+                for text in ("超市和便利店有什么区别", "区别")}
+    assert recalled == {"超市和便利店有什么区别": {"街上的店", "店里的账"}, "区别": {"名词解释"}}
 
 
 def test_a_person_is_found_under_every_name_the_library_uses(conn, settings):
