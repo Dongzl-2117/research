@@ -66,13 +66,14 @@ _BALANCES = tuple(tuple(names.split("/")) for names in (
     "/customer advances/customer deposits/deferred membership fees",
     "现金储备/现金状况/现金头寸/现金余额/在手现金/手头现金/账上现金/现金及投资总额/现金及其他流动性投资/可利用资金总额"
     "/现金及现金等价物/现金、现金等价物/现金及现金等值项目/现金及等同现金项目/现金及银行结余/现金及银行存款/货币资金"
-    "/cash and cash equivalents/cash, cash equivalents/cash and equivalents",
+    "/cash and cash equivalents/cash, cash equivalents/cash and equivalents/cash and short-term investments"
+    "/cash and marketable securities/cash and investments",
     "净现金/现金╱（债务）净额/（债务）╱现金净额",
     "有息负债/有息债务/带息负债/带息债务/计息负债/计息债务/计息借贷/计息借款/计息银行/借款总额/总借款/借款/借贷"
     "/total debt",
     "总资产/资产总额/资产总计/资产合计/total assets",
     "总负债/负债总额/负债合计/负债总计/total liabilities",
-    "净资产/股东权益/所有者权益/权益总额/total equity/total shareholders/total stockholders",
+    "净资产/资产净值/股东权益/所有者权益/权益总额/权益总值/total equity/total shareholders/total stockholders",
 ))
 # 周转要几天、负债占几成：也是整个公司一个数，各家叫法差得远。
 _RATIOS = tuple(tuple(names.split("/")) for names in (
@@ -101,7 +102,8 @@ _SHORT = {
     "调整后净利润": "经调整净利润", "roe": "净资产收益率", "roic": "投入资本回报率", "eps": "每股收益",
     "capex": "资本开支", "fcf": "自由现金流", "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额",
 }
-_ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷"))  # 前面还连着字的是别的：「其他应付款项」「短期借款」
+# 前面还连着字的是别的：「其他应付款项」「短期借款」「流动资产净值」。
+_ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值"))
 _ANOTHER = re.compile("库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)")
 
 
@@ -126,14 +128,23 @@ _FLOWS = re.compile("现金流量表|statements? of cash flows", re.I)
 _BOOKS = re.compile("资产负债表|财务状况表|流动资金|流动性|财务资源|balance sheet|liquidity", re.I)
 _NOT_HELD = re.compile(
     r"[期年]初|利息|减值|准备|拨备|坏账|账龄|变动|周转|汇[兑率]|增[加减]|减[少：]|[合总][计额](?:减|及)|allowance|aging"
-    r"|beginning|exchange|(?:in|de)crease|liabilities\b.*\band\b.*equity", re.I)
+    r"|beginning|exchange|\bchange|(?:in|de)crease|liabilities\b.*\band\b.*equity", re.I)
 # 「应收账款（扣除坏账准备）」是净的，照样算。
 _NET_OF = re.compile(r"[（(，,\s]*(?:扣除|\bnet of|\bless)\b.*|[（(]扣除.*", re.I)
 # 加总了的：「现金及投资总额为 2,766 亿元」「现金及现金等价物、定期存款及短期投资为 630 亿元」。
 _SUMS = re.compile(
     r"现金(?:储备|状况|头寸|及其他流动性投资|及[^，。；、]{1,8}总额)|在手现金|可利用资金总额"
     r"|现金(?:及现金等价物)?(?:、|[及和与](?!现金))[^。；]{0,60}?(?:投资|存款|理财)"
-    r"|cash(?: and cash equivalents|, cash equivalents),?(?: and)? [^.;$]{0,60}?(?:investments|securities)", re.I)
+    r"|cash(?:(?: and|,) cash equivalents(?:〔[^〕]*+〕)?)?,?(?: and)? [^.;$]{0,60}?"
+    r"(?:investments|securities)", re.I)
+# 句子里动了多少、赚了多少的，不是还有多少：「现金及现金等价物净增加额同比增加 380%」「cash and cash equivalents of $3.9
+# billion may not be freely transferable」只是其中一截。
+_MOVED = re.compile(r"净[增减变]|[增减][加少]额|回报|利息|减值|准备|拨备|账龄")
+_MOVED_IN = re.compile(r"\b(?:(?:in|de)crease|change)s? in (?:our |total )?$", re.I)
+_SOME_OF = re.compile(r"(?:〔[^〕]*+〕)?\sof\s[^;]*?\b(?:may|can|could|is|are|was|were) (?:not|held|subject)\b", re.I)
+# 数写在前面的：「we had $53.5 billion in cash, cash equivalents, and marketable debt securities」。付出去的不是。
+_AHEAD = re.compile(
+    r"\b(?:had|have|held|ended)\b[^.;$€]{0,60}[$€]\s?\d[^;]{0,40}?\s(?:in|of)\s$", re.I)
 _MEASURE = re.compile(
     r"(?:毛利|利润|溢利|盈利|收入|收益|营业额|销售额|亏损)"
     r"(?=[率额]?\W*(?:同比|环比|按[年季]|[由为达较约增减创]|实现|录得|突破|保持|持续|上升|下降|人民币|\d))")
@@ -142,9 +153,11 @@ _RATE = re.compile(
     r"|\s(?:margin|percentage|rate|as a (?:percentage|percent|%))\b)", re.I)
 # 英文的中间还隔着是哪一期：「… for the years ended December 31, 2025 and 2024 was $7,408 million」。
 _BEFORE_VALUE = r"(?:（[^）]*+）)?+(?:[^。；;]{0,45}?|(?:〔[^〕]*+〕|(?!\.\s)[^;〔㐀-鿿]){0,90}?)"
+# 「existing cash and cash equivalents and a $6.5 billion term loan」：前面带 a 的，说的是后面那样东西。
 _VALUE = re.compile(
     _BEFORE_VALUE
-    + r"(\d[\d,.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d|\d{1,3},\d{3})")
+    + r"((?<![\d.,])(?<!\sa\s[$¥€])\d[\d,.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)"
+    r"|(?<!\sa\s)[$¥€]\s?\d|(?<![\d.,])\d{1,3},\d{3})")
 _EACH = re.compile(_BEFORE_VALUE + r"(\d[\d.]*\s?(?:元|美元|分|港仙|cents|[%％])|[$¥€]\s?\d)")  # 每股几元几角
 # 「销售和市场费用为 543 亿元，占收入比例 21.9%」「R&D expenses as a percentage of revenue increased from 7% to 9%」。
 _PER_SALES = re.compile(
@@ -270,6 +283,10 @@ class Metric:
         told = self._told(line, start, end) if self.held else None
         return told is not None and _SUMS.match(line, told[0]) is not None
 
+    def summed_up(self, label: str) -> bool:
+        """表里这一行是加总了的现金：「Cash, cash equivalents, and marketable debt securities」。"""
+        return self.held and any(_SUMS.match(label, at) for at, _to in self._said(label, 0, len(label)))
+
     def row_off(self, label: str, columns: Sequence[str], heading: str, below: str) -> float:
         """表里这一行离「整个公司的它是多少」有多远：是其中一块业务的（「Gross margin energy generation and storage
         segment」），是 1；只写占收入的百分之几，近一些。below 是它下面一行。
@@ -300,6 +317,8 @@ class Metric:
             return 1.0
         if self._told(line, start, end):
             return 0.5 * (self.per_sales and not any(_PER_SALES.match(line, to - 1) for _at, to in said))
+        if self.held and any(self._moved(line, at, to, to + 12) for at, to in said):
+            return 1.0
         return 0.2 if any(self._rate(line, to) for _at, to in said) else 0.4
 
     def _of_a_part(self, line: str, start: int, end: int, heading: str) -> bool:
@@ -365,9 +384,17 @@ class Metric:
         for (at, to), (after, _to) in pairwise([*said, (len(line), 0)]):
             each = re.match("每股|.*per .*share", line[at:to], re.I)
             value = (_DAYS if "周转" in line[at:to + 6] else _EACH if each else _VALUE).match(line, to)
-            if value and value.start(1) < after and not self._explains(line, at):
+            told = value and value.start(1) < after and not (self.held and self._moved(line, at, to, value.start(1)))
+            told = told or self.held and _AHEAD.search(line, max(0, at - 120), at)
+            if told and not self._explains(line, at):
                 return at, to
         return None
+
+    @staticmethod
+    def _moved(line: str, at: int, to: int, value: int) -> bool:
+        """line[at:to] 后面 value 那里的数是动了多少，或者只是其中一截，不是还有多少。"""
+        return (_MOVED.search(re.sub("（[^）]*）", "", line[to:value])) or _MOVED_IN.search(line, max(0, at - 40), at)
+                or _SOME_OF.match(line, to)) is not None
 
     def _whose(self, line: str, start: int, end: int) -> str:
         """说的是整个公司的（all），还是其中一块的（part），看报了数的头一处。看不出来的是空的。"""

@@ -353,7 +353,8 @@ def _worth(
         off = only.row_off(cells.label, cells.names, heading, below) if only else 0.0
         # 「研发投入」这一节的表里是 53.6 亿元，费用表里的「研发费用」是 44.4 亿元：标题写着读者说的那一样的，就是它。
         section = only is not None and words[0][0] in cells.label and (only.held or words[0][0] in heading)
-        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * section - 0.2 * off
+        best = section or only is not None and only.summed_up(cells.label)
+        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * best - 0.2 * off
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
@@ -366,6 +367,8 @@ def _worth(
     if only and (reported := only.reported(line, start, end)):  # 「……净溢利为18.16亿元，净利率为11.9%」
         clause, quoted = reported
         lead = max(lead, _lead(clause) - (0.5 if quoted else 0.3))
+    if summed := only is not None and only.sums(line, start, end):
+        lead = max(lead, 0.8)
     why = _CAUSE.search(said) is not None
     told = 0.1 * why
     if _FIGURE.search(said):
@@ -373,5 +376,5 @@ def _worth(
         sales = only is None and _SALES.match(line, start + after) is not None
         told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * sales
     off = only.off(line, start, end, heading) if only else 0.0
-    told += 0.1 * (only is not None and only.sums(line, start, end))
+    told += 0.1 * summed
     return 0.3 * lead + told * (0.5 + 0.5 * lead) - 0.45 * off
