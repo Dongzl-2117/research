@@ -132,6 +132,40 @@ def test_a_paragraph_told_before_gives_way_to_what_else_that_article_says():
     assert search_pages._told_once(laid, lay) == laid
 
 
+def test_a_sentence_already_underlined_gives_way_even_inside_another_passage():
+    """作者在几篇里引自己写过的同一句，前后带的话不一样：整段比不像，画线的还是那一句。"""
+    groups = [(3.0, ["青石洗衣"]), (2.0, ["护城河"])]
+    first = (
+        "青石洗衣自己就是这张取送网最大的客户。我预计它会把取送网开放给别的店，这会提高规模收益，"
+        "进而加深青石洗衣最终的护城河。"
+    )
+    quote = "我预计公司会把取送网开放给别的店使用，这会提高规模回报，进而加深青石洗衣最终的护城河。"
+    own = "不过青石洗衣的护城河有缺口：住得近的客人，自己走两步就把衣服送到隔壁去了。"
+    texts = {
+        1: first, 2: "去年它添了两百辆车，还租下一座旧仓库改成分拣中心，这两件事我都没有料到。" + quote + own,
+        3: "上个月的新闻说它在谈第二座仓库，这让我想起那篇旧文章。" + quote,
+        4: "青石洗衣的护城河是取送网：别人要从头铺一张，单子不够就天天亏钱，因为车和人都得先养着。",
+        5: quote + "青石洗衣的护城河就是这张取送网：别人从头铺一张，单子不够天天亏钱，车和人都得先养着。"
+        "要是哪天有人肯亏三年，青石洗衣的护城河也就浅了。",
+    }
+
+    def lay(fragment, told=""):
+        return readable.excerpt(readable.tidy(texts[fragment.article_id]), groups, size=60, told=told)
+
+    laid = [(Piece(n, 10.0 - n), lay(Piece(n, 10.0 - n))) for n in texts]
+    assert not any(readable.alike(shown.text, laid[0][1].text) for _piece, shown in laid[1:])
+    assert all("加深青石洗衣最终的护城河" in shown.key for _piece, shown in laid[:3])
+    out = {piece.article_id: shown for piece, shown in search_pages._best_first(laid, set(), lay, groups)}
+    # 第二篇换成它自己接着说的那句，引的那句也不带出来；第三篇没有别的，不列；第四篇说的是另一件事；
+    # 第五篇引了两句，前面两条各说过一句，再往下换。
+    assert sorted(out) == [1, 2, 4, 5] and out[1] is laid[0][1] and out[4] is laid[3][1]
+    assert "缺口" in out[2].text and "规模回报" not in out[2].text and out[2].key
+    assert out[5].text == "要是哪天有人肯亏三年，青石洗衣的护城河也就浅了。"
+    # 点名要的财报每一份都列。
+    named = [(Piece(n, 1.0, asked=True), shown) for (_piece, shown), n in zip(laid[:3], (1, 2, 3), strict=True)]
+    assert search_pages._told_once(named, lay, groups) == named
+
+
 def _plain(words):
     return re.sub(r"<[^>]+>", "", str(words))
 

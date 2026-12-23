@@ -185,7 +185,7 @@ def test_a_batch_gathered_for_one_side_is_picked_for_that_side_first():
 
 def test_each_side_is_looked_for_with_and_without_the_company_name():
     explain = ask_forms.step_sentences(ask_forms.clean("explain", {"company": "青石洗衣"}))
-    assert ("对手照着做卡在哪里", ("对手照着做卡在哪里", "青石洗衣，对手照着做卡在哪里")) in explain
+    assert ("什么会动摇它", ("什么会动摇它", "青石洗衣，什么会动摇它")) in explain
     compare = dict(ask_forms.step_sentences(ask_forms.clean("compare", {"a": "青石洗衣", "b": "Bluewash"})))
     assert compare["客人在两家之间怎么选"][1] == "青石洗衣和Bluewash，客人在两家之间怎么选"
 

@@ -34,8 +34,14 @@ LATIN = 2.5
 REPEATED = 20
 # 两段字这么像，算同一段话。
 ALIKE = 0.75
+# 一句话里这么多成的字，三个三个连着出现在另一段里，算那一段已经说过这一句。去掉搜的词剩不到 SAID_LEAST 个的看不出来。
+SAID = 0.55
+SAID_LEAST = 8
 # 用汉字写的数（三百亿、五十）。numeric_signature 只认阿拉伯数字。
 _SPELLED = re.compile("[一二两三四五六七八九十百千][十百千万亿][零一二三四五六七八九十百千万亿]*")
+
+# 比两句话时，一个汉字、一个英文词、一个数各算一个字。
+_WORD = re.compile(r"[a-z]+|\d+(?:\.\d+)?|[^\W_a-z\d]")
 
 # 软连字符、零宽空格：有的公众号正文里每隔几个字夹一个，页面上看不见，却让字对不上、行断不开。
 _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
@@ -174,6 +180,29 @@ def _figures(text: str) -> tuple:
     return numeric_signature(text), _SPELLED.findall(text)
 
 
+def repeats(said: str, before: str, groups: Groups = ()) -> bool:
+    """这一句，前面那一段里是不是已经说过了。
+
+    比 alike 松：作者反复引自己写过的一句，每次译得不一样，前后带的话也不一样，整段比不像，这一句还是那一句。
+    搜的词（groups）条条都写着，去掉再比；写着前面没有的数的不算，两个季度的业绩句子差不多。
+    """
+    now, then = _words(said, groups), _words(before, groups)
+    if len(now) < SAID_LEAST:
+        return False
+    known = {tuple(then[at : at + 3]) for at in range(len(then) - 2)}
+    same = {at + step for at in range(len(now) - 2) if tuple(now[at : at + 3]) in known for step in range(3)}
+    return len(same) >= SAID * len(now) and all(
+        set(new) <= set(old) for new, old in zip(_figures(said), _figures(before), strict=True)
+    )
+
+
+def _words(text: str, groups: Groups) -> list[str]:
+    folded = text.casefold()
+    for form in sorted({form.casefold() for _weight, forms in groups for form in forms if form}, key=len, reverse=True):
+        folded = folded.replace(form, " ")
+    return _WORD.findall(folded)
+
+
 def tidy(text: str) -> list[str]:
     """库里的一段正文排成页面上的几行，和阅读页同一套规则：被排版切开的句子接回去，订阅地址遮掉。
 
@@ -290,8 +319,8 @@ def excerpt(
 
     groups 是检索的词组和权重（retrieval.Query.snippet_groups），asked 是其中问哪一类道理的几组（asks）。
     near 是分最高的那一块原文：词先在它里面找，
-    一个词都没写到（按意思找来的）就从它开头摆起。told 是前面一条已经摆出来的话：和它是同一段的几句不挑，
-    挑别的几句；没有别的写到搜的词，answers 是 0。skip 认出来的行（财报页脚的注）不挑，也不带。
+    一个词都没写到（按意思找来的）就从它开头摆起。told 是前面一条已经摆出来的话：它说过的几句不挑，挑别的几句；
+    没有别的写到搜的词，answers 是 0。skip 认出来的行（财报页脚的注）不挑，也不带。
     """
     every = units(lines)
     if not every:
@@ -299,12 +328,18 @@ def excerpt(
     if _latin("".join(lines)):
         size = int(size * LATIN)
     inside = _inside(lines, every, near)
+    worth = min((weight for weight, _forms in groups), default=0)
     before = told.split("\n")
-    # 前面一条摆过的，不挑，也不带。
-    again = {
-        index for index, unit in enumerate(every)
-        if told and any(alike(unit.of(lines), one.of(before)) for one in units(before))
-    }
+
+    def old(unit: Unit) -> bool:
+        """前面一条说过的：整句是同一句，或者它要紧的那半句前面有了。"""
+        if any(alike(unit.of(lines), one.of(before)) for one in units(before)):
+            return True
+        key = _key(lines, [unit], groups, worth, asked)
+        main = lines[key[0]][key[1] : key[2]] if key else ""
+        return repeats(unit.of(lines), told, groups) or repeats(main, told, groups)
+
+    again = {index for index, unit in enumerate(every) if told and old(unit)}  # 不挑，也不带
     # 一篇讲几件事的，开头先把标题列一遍：目录里那一行不挑，后面再出现的那一次才是小标题，底下带着正文。
     listed, titled = _contents(lines)
     again |= {index for index, unit in enumerate(every) if unit.line in listed or skip and skip(lines[unit.line])}
@@ -322,7 +357,6 @@ def excerpt(
     if not empty:
         found = [frozenset() if index in back else hits for index, hits in enumerate(found)]
     # 截断的标题，别处有说全了的一句就不照它挑，哪怕那一句少写到一个最常见的词。
-    worth = min((weight for weight, _forms in groups), default=0)
     weighed = [_weigh(hits, groups, asked) for hits in found]
     cut = {index for index, unit in enumerate(every) if _CUT_OFF.search(unit.of(lines))}
     whole = [weight for index, weight in enumerate(weighed) if index not in cut and found[index]]

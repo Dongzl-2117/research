@@ -641,6 +641,45 @@ def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him
     assert alone[1] == pytest.approx(alone[2], rel=0.02) and alone[5] < alone[1]
 
 
+def test_questions_about_how_to_invest_do_not_halve_passages_that_discuss_no_business():
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import MECHANISM_FACTOR, ScoreContext, Term, mechanism_factors, score_rows
+    from researchlib.web.queries import Scope
+
+    sell = Term("该卖", "word", 0, forms=["该卖"], idf=3.0)
+    tencent = Term("腾讯", "company", 1, forms=["腾讯"], weight=1.5, company_id=1, idf=3.0)
+    base = dict(
+        heading="", title="笔记", source_id="synthetic", published_at=None, lang="", ord=0,
+        body="看错了就该卖，和买腾讯的时候花了多少钱没有关系；留着等回本，等于让成本替你做决定。" * 6,
+    )
+    rows = [dict(base, article_id=n) for n in range(60)]
+    near = {(n, 0): 0.5 if n < 30 else 0.1 for n in range(60)}
+
+    def scores(aside):
+        """意思最近的三十段里有 aside 段没在讲生意。再远的三十段都没在讲，不算在里面。"""
+        return {(n, 0): 0 if n < aside or n >= 30 else 2 for n in range(60)}
+
+    def left(aside, *terms):
+        """没在讲生意的一段，分是讲生意那段的几成。"""
+        context = ScoreContext(200, [TENCENT], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC), mechanism=scores(aside))
+        query = _query(terms=[*terms], companies=[TENCENT] if tencent in terms else [])
+        found = {p.article_id: p.score for p in score_rows(
+            None, query, rows, scope=Scope(source_ids=["synthetic"]), context=context, semantic=near)}
+        return found[0] / found[29]
+
+    # 问生意的（三十段里只有几段没在讲）照样对折；多半没在讲的，和讲到一些的一样；两头之间慢慢放松。
+    assert left(5, sell) == pytest.approx(MECHANISM_FACTOR[0]) and left(25, sell) == pytest.approx(MECHANISM_FACTOR[1])
+    assert left(5, sell) < left(13, sell) < left(16, sell) < left(25, sell)
+    # 点了公司，问的就是它的生意。
+    assert left(25, sell, tencent) == pytest.approx(MECHANISM_FACTOR[0])
+    # 公司财报不打分，不参加数；一段有向量的都没有，照原来的。
+    filed = [dict(base, article_id=n, source_id="filings") for n in range(100, 130)]
+    closer = near | {(n, 0): 0.9 for n in range(100, 130)}
+    assert mechanism_factors([*filed, *rows], closer, scores(25), frozenset({"filings"}))[0] == MECHANISM_FACTOR[1]
+    assert mechanism_factors(rows, {}, scores(25)) == MECHANISM_FACTOR
+
+
 def test_a_title_listing_several_companies_says_nothing_about_a_passage_on_another_of_them():
     from datetime import UTC, datetime
 

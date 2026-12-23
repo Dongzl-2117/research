@@ -187,12 +187,21 @@ def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, fou
 
 @pytest.mark.parametrize("typed, left", [
     ("数据中心的投资是不是太多", "数据中心的投资是太多"), ("拼多多会不会被颠覆", "拼多多会被颠覆"),
-    ("值不值得买", "值得买"), ("茅台贵不贵", "茅台贵"), ("护城河重要不重要", "护城河重要"), ("他买没买", "他买"),
+    ("茅台贵不贵", "茅台贵"), ("护城河重要不重要", "护城河重要"), ("他买没买", "他买"),
     # 别的「不」是意思的一部分。
-    ("不懂不做", "不懂不做"), ("为什么不涨价", "为什么不涨价"), ("做不做得到不好说", "做得到不好说"),
+    ("不懂不做", "不懂不做"), ("做不做得到不好说", "做得到不好说"),
+    # 只带着口气的几个字换成空格，旁边的字不跟着切错。
+    ("餐饮这门生意为什么难做", "餐饮 生意 难做"), ("洗衣到底值不值得做", "洗衣  做"), ("本分是什么意思", "本分 "),
+    ("茅台跌到底了吗", "茅台跌到底了吗"),
 ])
 def test_asking_whether_is_not_what_to_look_for(typed, left):
     assert asked(typed) == left
+
+
+def test_a_question_that_is_nothing_but_the_way_of_asking_keeps_its_words():
+    assert asked("值不值得买？", alone=True) == "值得买？" and asked("为什么贵呢", alone=True) == "为什么贵呢"
+    # 旁边有公司名的、还有别的字的，照旧拿掉。
+    assert asked(",值不值得买", alone=False) == ", 买" and asked("什么样的公司值得买", alone=True) == "什么样的公司 买"
 
 
 def _said(*texts: str) -> tuple[list[Piece], str]:
