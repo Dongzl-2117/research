@@ -72,6 +72,24 @@ def test_a_sentence_said_again_later_is_pointed_out():
     )]
 
 
+def test_a_tax_that_only_makes_the_account_add_up_is_pointed_out():
+    head = "| 每收 100 元 | 进货 | 工资和房租 | 税 | 剩下 |\n| --- | --- | --- | --- | --- |\n"
+    # 毛利率、费用率、净利率取自三处约数，减出来的税占到四成。
+    forced = f"{head}| 开市客 | 86[1] | 9[2] | 2[算：100-86-9-3=2] | 3.0[3] |"
+    assert reader.taxed(forced) == [("开市客，86，9，2，3.0", "税 2 元，占扣税以前利润的 40%")]
+    asked = reader.asks(f"开头。\n\n## 账\n{forced}", [])
+    assert asked.startswith("「每收 100 元」那张表里，税是拿别的几格减出来的") and "占扣税以前利润的 40%\n" in asked
+    # 占得合常理的，照资料写的，拿财报里两个数相除算的，亏钱的，没有税这一格的，别的表，都不算。
+    fine = [
+        "| 开市客 | 87[1] | 9[2] | 1[算：100-87-9-3=1] | 3[3] |", "| 沃尔玛 | 75[1] | 20[2] | 2.4[4] | 2.6[3] |",
+        "| 泡泡玛特 | 28[1] | 26[1] | 16[算：59.4/371.2*100=16] | 30[1] |",
+        "| 干洗店 | 27[1] | 91[1] | 5[算：100-27-91+23=5] | -23[1] |",
+    ]
+    assert reader.taxed("\n".join([head.strip(), *fine])) == []
+    assert reader.taxed(forced.replace("| 税 |", "| 别的 |")) == []
+    assert reader.taxed(forced.replace("每收 100 元", "公司")) == [] and reader.taxed("没有表。") == []
+
+
 def test_one_line_paragraphs_are_joined_with_their_neighbours():
     long = "机器坏了要等厂家来修，客人提着湿衣服白跑两趟，下次就去别家了。" * 8
     first, second = "年费是 260 元，三年没有变过[1]。", "会员有 1000 万[2「会员过了一千万」]。"

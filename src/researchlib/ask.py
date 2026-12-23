@@ -597,9 +597,10 @@ def _edited(
     whole = ask_reader.joined(mended)
     why = ask_quotes.lost(draft, whole)
     report["edit"] = {"used": not why, "why": why, "chars": [len(draft), len(whole)]}
-    # 数太多的、一句一件事的各有几段，又讲一遍的有几句，改完还剩多少。
+    # 数太多的、一句一件事的各有几段，又讲一遍的有几句，税占得不合常理的有几行，改完还剩多少。
     for name, count in (
         ("crowded", ask_reader.crowded), ("scattered", ask_reader.scattered), ("repeated", ask_reader.repeated),
+        ("taxed", ask_reader.taxed),
     ):
         report["edit"][name] = [len(count(version)) for version in (draft, whole)]
     if mended != text:
