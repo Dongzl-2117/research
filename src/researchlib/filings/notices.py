@@ -178,7 +178,8 @@ def _label(end: date, span: str, year_end: int, both: bool) -> str:
 # ---- 港交所 ------------------------------------------------------------------------------------
 
 _NOT_HK = re.compile(r"董事会(?:会议)?(?:召开)?日期|股息或分派\(公告表格\)|股息或分派（公告表格）")
-_CORRECTION = re.compile(  # 「有关2025年年报之补充公告」。「中期业绩公告及授出奖励之补充公告」（泡泡玛特）本身就是业绩公告，留着
+# 「有关2025年年报之补充公告」。「中期业绩公告及授出奖励之补充公告」（泡泡玛特）本身就是业绩公告，留着。
+_CORRECTION = re.compile(
     r"^(?:[(（]?(?:补充|澄清|更正|修订)[)）]?公告|澄清|更正|补充)"
     r"|(?:^(?:有关|关于|就).*|业绩公[告布](?:之|的)?)(?:补充|澄清|更正)公告$")
 
@@ -222,7 +223,8 @@ def hk_period(title: str, category: str, published: date) -> tuple[date, str, bo
     if end is None:
         return None
     if span == QUARTER:
-        both = end.month == 12 and re.search(r"全年|年度|财年", _TWO_YEARS.sub("", text).replace("季度", "")) is not None
+        rest = _TWO_YEARS.sub("", text).replace("季度", "")
+        both = end.month == 12 and re.search(r"全年|年度|财年", rest) is not None
     else:
         both = re.search(r"季度|三个月", text) is not None
     return end, span, both

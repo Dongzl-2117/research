@@ -326,8 +326,8 @@ _NAMED_AFTER = re.compile(
     r"\b(?:19|20)\d\d\s+(?:RSAs?|RSUs?|PSUs?|(?:\w+\s+){0,3}?(?:plans?|programs?|awards?|grants?))\b", re.I)
 # 权益变动表：列名是「Nine Months Ended September 30, 2026 Additional Paid-in Capital」，里面一季一季往下写。
 _EQUITY_COLUMN = re.compile(
-    r"\b(?:equity|deficit|capital|retained|accumulated|non-?controlling|(?:common|preferred|treasury) (?:stock|shares?))\b",
-    re.I)
+    r"\b(?:equity|deficit|capital|retained|accumulated|non-?controlling"
+    r"|(?:common|preferred|treasury) (?:stock|shares?))\b", re.I)
 # 一年的列里按季分行：「First Quarter」。
 _QUARTER_ROW = re.compile(r"(?:.*:\s*)?(?:(?:first|second|third|fourth)\s+(?:fiscal\s+)?quarter|q[1-4])\b", re.I)
 
@@ -1018,7 +1018,8 @@ class WebTable(Table):
     statement: str = ""  # 三张主表里的哪一张
 
 
-# 三张主表各有几项别的表里凑不齐的（后一种写法是按国际准则记账的外国公司用的）。报表叫什么名字、名字印在哪儿，各家不一样。
+# 三张主表各有几项别的表里凑不齐的（后一种写法是按国际准则记账的外国公司用的）。
+# 报表叫什么名字、名字印在哪儿，各家不一样。
 _STATEMENTS = (
     ("Consolidated Balance Sheets", ({"Assets"}, {"LiabilitiesAndStockholdersEquity", "EquityAndLiabilities"})),
     ("Consolidated Statements of Cash Flows", tuple(
@@ -1116,9 +1117,10 @@ def _figures_table(rows: list[list[_Cell]], first: int, page: int, tags: Tags) -
                   if cell.start >= spans[0][1] and not _over(cell, spans) and _named(cell, spans)[0] in named]
         spans.sort()
     names: list[list[str]] = [[] for _ in spans]
-    # 「(in millions, except percentages)」横着写在几列上面，是整张表的单位。几列各写各的（「in units｜in € millions」）留在原处。
-    one_unit = len({cell.text for row in rows[:depth] for cell in row if UNIT_LINE.match(cell.text) or _UNIT_CELL.match(
-        cell.text)}) == 1
+    # 「(in millions, except percentages)」横着写在几列上面，是整张表的单位。
+    # 几列各写各的（「in units｜in € millions」）留在原处。
+    one_unit = len({cell.text for row in rows[:depth] for cell in row
+                    if UNIT_LINE.match(cell.text) or _UNIT_CELL.match(cell.text)}) == 1
     for line in _aligned(rows[:depth], spans):
         for cell, over in line:
             if over[0] == 0 and len(over) > 1 or one_unit and UNIT_LINE.match(cell.text):

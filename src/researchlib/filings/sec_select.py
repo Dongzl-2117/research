@@ -64,8 +64,8 @@ _COMPREHENSIVE = re.compile(r"comprehensive (?:income|loss)\b", re.I)
 _INCOME = re.compile(
     r"statements? of (?:consolidated )?(?:operations|income|earnings|profit|loss)|income statements?", re.I)
 _NOTES = re.compile(  # 前面有时写着公司名：「INTUIT INC. NOTES TO CONSOLIDATED FINANCIAL STATEMENTS」
-    r"(?:(?!see\b|the\b|refer\b)[A-Z][\w.&’', ]{0,60} )??notes? to (?:the )?(?:unaudited |condensed |interim |consolidated )*"
-    r"(?:financial statements|consolidated)", re.I)
+    r"(?:(?!see\b|the\b|refer\b)[A-Z][\w.&’', ]{0,60} )??notes? to (?:the )?"
+    r"(?:unaudited |condensed |interim |consolidated )*(?:financial statements|consolidated)", re.I)
 _NOTE = re.compile(r"(?:note\s*)?[(（]?(\d{1,2})[)）]?\s*[.:–—-]*\s*(?=[A-Z])", re.I)
 
 # 附注里只要这些：收入怎么来的、分部、周转、折旧的家底、报表各行的明细、花在哪（回购、并购）。
@@ -250,8 +250,11 @@ _STATEMENT_NAME = re.compile(
     r"|comprehensive|operations|income|earnings|cash|flows?|profit|loss|or|and|financial|position|condition|equity|redeemable"
     r"|noncontrolling|interests?|investment|(?:share|stock)(?:holders|owners)|\(loss|\(deficit)\b[’')]*+[\s,/]*+)++))"
     r"(?P<rest>\s*(?:[(—–-]|(?:for|as of|at|years?|(?:three|six|nine|twelve) months|[a-z]+ \d{1,2})\b).*)?", re.I)
-_ZH_STATEMENT = {"Consolidated Balance Sheets": "〔合并资产负债表〕", "Consolidated Statements of Income": "〔合并利润表〕",
-                 "Consolidated Statements of Cash Flows": "〔合并现金流量表〕"}
+_ZH_STATEMENT = {
+    "Consolidated Balance Sheets": "〔合并资产负债表〕",
+    "Consolidated Statements of Income": "〔合并利润表〕",
+    "Consolidated Statements of Cash Flows": "〔合并现金流量表〕",
+}
 
 
 def _name_statements(blocks: list[Block]) -> tuple[list[Block], set[int]]:
@@ -280,7 +283,9 @@ def _name_statements(blocks: list[Block]) -> tuple[list[Block], set[int]]:
             continue
         table = block.table
         said = _STATEMENT_NAME.fullmatch(table.rows[0][0])
-        title = said["name"].strip() if said else "" if named else _ZH_STATEMENT.get(getattr(table, "statement", ""), "")
+        title = said["name"].strip() if said else ""
+        if not said and not named:
+            title = _ZH_STATEMENT.get(getattr(table, "statement", ""), "")
         if title:
             at = len(out)
             while at and _says_unit(out[at - 1]):
@@ -362,20 +367,21 @@ _AUDITED = re.compile(
 
 
 _FOOTNOTE = re.compile(r"\d{1,2}|[a-z]")  # 「Fab(1)」
+_OR_LOSS = re.compile(r"\((loss(?:es)?|deficit|benefits?|expenses?|gains?|credits?|charges?|used(?: in)?)\)", re.I)
 
 
 def _corner(text: str) -> list[str]:
     """「(In millions, except per share amounts) (Unaudited)」→ ["In millions, except per share amounts"]。括号里还套着
-    括号的（「(Amounts in thousands of Renminbi (“RMB”))」）只去外面一层。"""
+    括号的（「(Amounts in thousands of Renminbi (“RMB”))」）只去外面一层；「NET INCOME (LOSS)」是一个名字，不拆。"""
     pieces, depth = [""], 0
-    for char in text.replace("（", "(").replace("）", ")"):
+    for char in _OR_LOSS.sub(r"（\1）", text.replace("（", "(").replace("）", ")")):
         inside = depth
         depth = max(depth + (char == "(") - (char == ")"), 0)
         if char in "()" and not (inside and depth):
             pieces.append("")
         else:
             pieces[-1] += char
-    said = [piece.strip(" .;:") for piece in pieces]
+    said = [piece.strip(" .;:").replace("（", "(").replace("）", ")") for piece in pieces]
     return [piece for piece in said if piece and not _AUDITED.fullmatch(piece) and not _FOOTNOTE.fullmatch(piece)]
 
 

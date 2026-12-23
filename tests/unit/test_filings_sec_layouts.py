@@ -114,6 +114,13 @@ def test_the_unit_printed_over_the_columns_belongs_to_the_whole_table():
     assert rows == [[["(in millions, except percentages)", "2026", "2025"], ["Net sales", "5,900", "5,263"]]]
 
 
+def test_units_printed_column_by_column_stay_with_their_columns():
+    rows = _rows("<table><tr><td></td><td colspan=2>2026</td></tr>"
+                 "<tr><td></td><td>in units</td><td>in € millions</td></tr>"
+                 "<tr><td>EUV systems</td><td>12</td><td>2,310</td></tr></table>")
+    assert rows == [[["", "2026 in units", "2026 in € millions"], ["EUV systems", "12", "2,310"]]]
+
+
 def test_a_table_without_a_unit_takes_it_from_the_same_figures_tagged_elsewhere():
     tagged = sec_pages.figures(["2026", "2025"], [("Total net sales", "Revenues", "5,900", "5,263")],
                                periods=("q26", "q25"))
@@ -131,6 +138,12 @@ def test_a_footnote_mark_in_the_first_corner_is_not_part_of_the_caption():
     table = _table(("Plant(1)", "2026", "2025"), ("Riverside", "1,900", "1,700"))
     body = convert_web(f"<html><body>{_b('Results')}{_p(LONG)}{table}</body></html>".encode(), whole=True).body_md
     assert "| Plant | 2026 | 2025 |" in body
+
+
+def test_a_loss_in_brackets_is_part_of_the_caption():
+    table = _table(("NET INCOME (LOSS) (In millions)", "2026", "2025"), ("Stores", "$1,900", "$1,700"))
+    body = convert_web(f"<html><body>{_b('Results')}{_p(LONG)}{table}</body></html>".encode(), whole=True).body_md
+    assert "| NET INCOME (LOSS); In millions〔百万美元〕 | 2026 | 2025 |" in body
 
 
 def test_names_printed_once_serve_the_table_right_below():
@@ -175,9 +188,47 @@ def _seen(head: str, start: str, end: str, row: str = "Shares repurchased") -> b
     ("Resolution Date May 9, 2023", "2025-07-01", "2025-09-30", "Cash dividends", None),
     ("June 30, 2026", "", "2025-06-30", "Cash", False),
     ("June 30, 2026", "", "2025-06-30", "Balance at beginning of year", True),  # 期初余额印在这一期的列里
+    ("Year Ended June 30, 2026", "", "2025-06-30", "At July 1", True),
+    ("June 30, 2026", "", "2025-06-30", "At May 1", False),
+    # 权益变动表：列名说的是一整年，里面一季一季往下写
+    ("Year Ended June 30, 2026 Retained Earnings", "2026-04-01", "2026-06-30", "Net income", True),
+    ("Year Ended June 30, 2026 Net Sales", "2026-04-01", "2026-06-30", "Net income", False),
 ])
 def test_what_a_column_name_says_about_the_period(head, start, end, row, expected):
     assert _seen(head, start, end, row) is expected
+
+
+def test_the_first_nine_months_stacked_under_the_quarter():
+    """一张表上下两截：上面是这一季，下面是前九个月，各印各的列名。"""
+    rows = _rows(_table(("", "Third Quarter 2026", "Third Quarter 2025"), ("Net sales", "5,900", "5,263"),
+                        ("", "First Nine Months 2026", "First Nine Months 2025"), ("Net sales", "18,800", "16,600")))
+    assert [table[0][1:] for table in rows] == [["Third Quarter 2026", "Third Quarter 2025"],
+                                                ["First Nine Months 2026", "First Nine Months 2025"]]
+
+
+def _year_page(focus: str, *heads: str) -> bytes:
+    """2026 年 1 月 31 日结束的一年。focus：文件自己填的财年；heads：列名。"""
+    spans = (("y1", "2025-02-02", "2026-01-31"), ("y0", "2024-02-04", "2025-02-01"))
+    contexts = "".join(
+        f'<xbrli:context id="{name}"><xbrli:period><xbrli:startDate>{start}</xbrli:startDate><xbrli:endDate>{end}'
+        "</xbrli:endDate></xbrli:period></xbrli:context>" for name, start, end in spans)
+    said = ('<ix:nonNumeric name="dei:CurrentFiscalYearEndDate" contextRef="y1">--01-31</ix:nonNumeric>'
+            f'<ix:nonNumeric name="dei:DocumentFiscalYearFocus" contextRef="y1">{focus}</ix:nonNumeric>')
+    table = sec_pages.figures(list(heads), [("Net sales", "Revenues", "5,900", "5,263"),
+                                            ("Net income", "NetIncomeLoss", "1,400", "1,250")], periods=("y1", "y0"))
+    return (f'<html><body><div style="display:none"><ix:header><ix:hidden>{said}</ix:hidden><ix:resources>{contexts}'
+            '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit></ix:resources></ix:header>'
+            f"</div>{_b('Results')}{_p(LONG)}{table}</body></html>").encode()
+
+
+@pytest.mark.parametrize("focus, heads, called", [
+    ("2025", ("2025", "2024"), 2025),  # 按开始那年叫（塔吉特）
+    ("2026", ("2026", "2025"), 2026),  # 按结束那年叫（沃尔玛）
+    ("2025", ("2026", "2025"), 2026),  # 自己填的那一格错了（赛富时），照列名
+])
+def test_the_fiscal_year_is_what_the_company_calls_it(focus, heads, called):
+    result = convert_web(_year_page(focus, *heads), whole=True)
+    assert (result.fiscal, result.dated[1]) == (called, 0)
 
 
 # ---- 标题和章节 ------------------------------------------------------------------------------

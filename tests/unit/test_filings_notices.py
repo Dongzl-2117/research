@@ -46,9 +46,27 @@ ANNOUNCEMENT = "公告及通告 - [季度業績]"
     # 有的公司年中的业绩公告归在「中期/半年度报告」类下。
     ("2026年第二季度及中期業績公告", "財務報表 - [中期/半年度報告]", (date(2026, 6, 30), HALF, True)),
     ("截至2026年5月31日止年度的年度業績公告", "公告及通告 - [末期業績]", (date(2026, 5, 31), YEAR, False)),
+    # 类别是公司自己选的，选错了照标题。
+    ("截至2026年6月30日止六個月之中期業績公告", "公告及通告 - [末期業績]", (date(2026, 6, 30), HALF, False)),
+    ("1. 截至2026年6月30日止六個月之中期業績公告 2. 有關行動計劃實施情況", "公告及通告 - [中期業績]",
+     (date(2026, 6, 30), HALF, False)),
+    # 业绩公告后面带着另一件事的补充公告：它本身还是业绩公告。
+    ("截至2026年6月30日止六個月之中期業績公告及授出獎勵之補充公告", "公告及通告 - [中期業績]",
+     (date(2026, 6, 30), HALF, False)),
 ])
 def test_hong_kong_titles(title, category, expected):
-    assert hk_period(title, category) == expected
+    assert hk_period(title, category, TODAY) == expected
+
+
+@pytest.mark.parametrize("title, kind, published, expected", [
+    ("二零二六/二七年財政年度中期業績公佈", "中期業績", date(2026, 11, 19), (date(2026, 9, 30), HALF, False)),
+    ("二零二六/ 二七年財政年度第一季業績公佈", "季度業績", date(2026, 8, 13), (date(2026, 6, 30), QUARTER, False)),
+    ("二零二五/二六年財政年度第三季業績公佈", "季度業績", date(2026, 2, 12), (date(2025, 12, 31), QUARTER, False)),
+    ("二零二五/ 二六年財政年度全年業績公佈", "末期業績", date(2026, 5, 22), (date(2026, 3, 31), YEAR, False)),
+    ("二零二一/二二年財政年度全年業績公佈", "末期業績", date(2026, 5, 22), None),  # 财年和发布时间对不上
+])
+def test_a_title_that_names_only_the_fiscal_year_is_dated_by_when_it_came_out(title, kind, published, expected):
+    assert hk_period(title, f"公告及通告 - [{kind}]", published) == expected
 
 
 @pytest.mark.parametrize("title, category", [
@@ -56,11 +74,13 @@ def test_hong_kong_titles(title, category, expected):
     ("截至二零二六年六月三十日止六個月的中期股息", "公告及通告 - [中期業績 / 股息或分派(公告表格)]"),
     ("澄清公告 - 二零二六年中期業績", "公告及通告 - [中期業績]"),
     ("中期報告 2026", "財務報表/環境、社會及管治資料 - [中期/半年度報告]"),
+    ("有關2025年年報之補充公告", "公告及通告 - [末期業績 / 股份計劃]"),
+    ("截至2025年12月31日止年度業績公告之澄清公告", "公告及通告 - [末期業績]"),
     ("業績公告", ANNOUNCEMENT),  # 认不出哪一期
     ("持續關連交易", "公告及通告 - [持續關連交易]"),
 ])
 def test_other_hong_kong_notices_are_not_filings(title, category):
-    assert hk_period(title, category) is None
+    assert hk_period(title, category, TODAY) is None
 
 
 @pytest.mark.parametrize("title, expected", [
@@ -112,6 +132,17 @@ def test_hong_kong_listing_keeps_the_last_version_of_each_period():
     assert listing.unknown == ["季度業績", "二零二六年第一季度業績公告（不是 PDF）"]
     assert all("stockId=1234" in url and "fromDate=20260101" in url and "toDate=20261223" in url for url in seen)
     assert len(seen) == 2
+
+
+def test_a_cancelled_notice_gives_way_to_the_one_that_replaced_it():
+    listing = list_notices(HK, _hk_site([
+        _hk_row("截至二零二六年六月三十日止六個月業績公告", "公告及通告 - [中期業績]",
+                "20/08/2026 12:05", "/listedco/b.pdf"),
+        _hk_row("截至二零二六年六月三十日止年度業績公告", "(取消 - 標題已被取代及更換) 公告及通告 - [末期業績]",
+                "20/08/2026 12:01", "/listedco/a.pdf"),
+    ]), TODAY)
+    assert [n.external_id for n in listing.notices] == ["09001:2026-06-30:H1"]
+    assert listing.unknown == []
 
 
 def test_company_whose_year_ends_in_march_is_not_given_calendar_quarters():
