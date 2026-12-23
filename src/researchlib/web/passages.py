@@ -81,10 +81,13 @@ def _glossed(html: Markup) -> Markup:
 
 
 def _line(line) -> Markup:
-    """一行。从半句上开始的，前面写省略号；收着的字前面断在半句上的，逗号换成省略号。展开以后照原样。"""
+    """一行。从半句上开始的，前面写省略号（「3.……」是一条的头，不写）；收着的字前面断在半句上的，逗号换成省略号。
+    展开以后照原样。"""
     out = []
     for at, (text, look) in enumerate(line):
-        if at == 1 and look != "rest" and line[0][1] == "rest" and not readable.finished(line[0][0]):
+        if at == 1 and look != "rest" and line[0][1] == "rest" and not (
+            readable.finished(line[0][0]) or readable.counted(text)
+        ):
             out.append(Markup('<span class="cut">……</span>'))
         tail = ""
         if look != "rest" and at + 1 == len(line) - 1 and line[-1][1] == "rest" and not readable.finished(text):

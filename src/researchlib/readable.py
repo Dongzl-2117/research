@@ -66,10 +66,18 @@ _HALF = re.compile(
 )
 # 只画了一小句，里面说了因为什么，结果在后面：「美团外卖的单均毛利确实因为竞争，从1.23掉到了1.09元」。
 _CAUSE = re.compile(r"[^，,；;：:。]*(?<!是)(?:因为|由于)[^，,；;：:。]{1,15}")
+# 下一小句这样开头，要说的在那里：「内核不是大仓库、会员费，而是……」。
+_TURNS = re.compile(r"\s*而(?:是|在于)")
+_PAIRS = (("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("《", "》"), ("（", "）"), ("(", ")"))
+# 原文在这样的地方换了行，下一行接着说：「……的入场券，但」。
+_DANGLING = re.compile(r"[，,、（(“‘「『《]\s*(?:但是?|而且?|因为|所以|如果|并且?|和)?\s*$")
+# 作者指到自己别的文章：「（参考：某篇的标题）」，标题常常另起一行。见 _asides。
+_ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
 _ENDS = "。！？!?…”’」』）)》】"
 _LEFTOVER = " \t，,；;：:。、！？!?”’」』）)》】"
 # 句末标点后面可能还跟着的引号、括号。
 _CLOSERS = " ”’」』）)》】\"'"
+_OPENERS = " “‘「『（(《【"
 
 # 讲道理的话里常见的词：因果，和钱从哪里来、花到哪里去（_DEALS）。Zhilin 11-17 定的好段落是「讲清公司怎么赚钱、
 # 为什么能赚钱」。
@@ -292,6 +300,12 @@ def excerpt(
     listed, titled = _contents(lines)
     again |= {index for index, unit in enumerate(every) if unit.line in listed or skip and skip(lines[unit.line])}
     opens = _headings(lines, every) | {index for index, unit in enumerate(every) if unit.line in titled}
+    asides = _asides([unit.of(lines) for unit in every])
+    # 停在冒号上，要说的在后面：和后面一句合起来才算一段话。
+    colons = {
+        index for index, unit in enumerate(every[:-1])
+        if index + 1 not in opens | again | asides and announces(unit.of(lines))
+    }
     found = [_hits(unit.of(lines), groups) for unit in every]
     why = [set() if _asking(text := unit.of(lines)) else _reasons(text, groups) for unit in every]
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
@@ -300,25 +314,27 @@ def excerpt(
     best: tuple[float, int, int, int] | None = None
     core = (inside[0], inside[0])
     for first in inside if any(found[index] for index in inside) else range(len(every)):
-        if not found[first] or first in again:
+        if not found[first] or first in again or first in asides:
             continue
         covered: set[int] = set()
         reasons: set[str] = set()
         used = 0
         for last in range(first, len(every)):
             used += every[last].end - every[last].start
-            if last > first and (used > size or last in opens or last in again):
+            room = size * 1.5 if last - 1 in colons else size
+            if last > first and (used > room or last in opens or last in again):
                 break
             covered |= found[last]
             reasons |= why[last]
-            if last in opens:  # 光有小标题，下面的话还没带上
+            if last in opens or last in colons or last in asides:  # 光有小标题，下面的话还没带上
                 continue
             score = _weigh(covered, groups, asked, reasons) + worth * min(len(reasons), _ENOUGH) / _ENOUGH
+            score -= worth if used > size else 0
             # 一样多的取讲道理多的，再取写得最集中的：几个词落在同一句里，比散在三句里的更像在回答问题。
             rank = (round(score, 3), min(len(reasons), _ENOUGH), first - last, -first)
             if best is None or rank > best:
                 best, core = rank, (first, last)
-    first, last = _grow(lines, every, core, size, opens, again)
+    first, last = _grow(lines, every, core, size, opens, again, asides)
     key = _key(lines, [every[at] for at in range(core[0], core[1] + 1) if at not in opens], groups, worth, asked)
     most = _weigh(range(len(groups)), groups) + worth
     answers = min(best[0] / most, 1.0) if best and most else 0.0
@@ -346,37 +362,66 @@ def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
 
 def _grow(
     lines: Sequence[str], every: list[Unit], core: tuple[int, int], size: int, opens: set[int], again: set[int],
+    asides: set[int],
 ) -> tuple[int, int]:
-    """往两头带，凑满 size 个字。opens 是小标题：往前最多带到它，往后碰到它就停。again 是前面摆过的，不带。"""
+    """往两头带，凑满 size 个字，两头都尽量是整句。opens 是小标题：往前最多带到它，往后碰到它就停。
+    again 是前面摆过的，不带。asides 是「（参考：……）」，两头都不停在它上面。"""
     first, last = core
-    used = sum(unit.end - unit.start for unit in every[first : last + 1])
+    ends = [0, *accumulate(unit.end - unit.start for unit in every)]
+    said = [unit.of(lines) for unit in every]
 
-    def fits(index: int, room: float) -> bool:
-        return (
-            0 <= index < len(every) and index not in again
-            and used + every[index].end - every[index].start <= room
-        )
+    def long(a: int, b: int) -> int:
+        return ends[b + 1] - ends[a]
 
-    # 一段话从头开始最好读；接着上一句说的、答上一句问的，多超一点也把上一句带上：
-    # 「涨了 25%」前面是「你知道美国的物价五年涨了多少吗？」。
-    while first and first not in opens:
+    def fits(a: int, b: int, room: float) -> bool:
+        return again.isdisjoint(range(a, b + 1)) and long(a, b) <= room
+
+    def half(index: int) -> bool:
+        """这一截和下一截是一句话：太长，在逗号处分开的，或者原文在逗号后面换了行。数着「1、2、3」讲的，每条算说完了。"""
+        if not 0 <= index < len(every) - 1 or finished(said[index]) or counted(said[index + 1]):
+            return False
+        return every[index].line == every[index + 1].line or _DANGLING.search(said[index]) is not None
+
+    def opening(index: int) -> int:
+        while half(index - 1):
+            index -= 1
+        return index
+
+    def closing(index: int) -> int:
+        while half(index):
+            index += 1
+        return index
+
+    # 一段话从头开始最好读；接着上一句说的、答上一句问的、从半句上起的，多超一点也把前面的带上：
+    # 「涨了 25%」前面是「你知道美国的物价五年涨了多少吗？」。「3、……」就是开头，前面是另一条。
+    while first and first not in opens and not counted(said[first]):
         beside = every[first].line == every[first - 1].line
-        needs = leans(every[first].of(lines)) or beside and _asked(every[first - 1].of(lines))
-        if not (needs or beside) or not fits(first - 1, size * (1.3 if needs else 1)):
+        needs = half(first - 1) or leans(said[first]) or beside and _asked(said[first - 1])
+        start = opening(first - 1)
+        if not (needs or beside) or start in asides or not fits(start, last, size * (1.3 if needs else 1)):
             break
-        first -= 1
-        used += every[first].end - every[first].start
-    while fits(last + 1, size) and last + 1 not in opens:
-        if used >= size * 0.6 and every[last + 1].line != every[last].line:
+        first = start
+    while last + 1 < len(every) and last + 1 not in opens:
+        short = long(first, last) < size * 0.6
+        if not half(last) and (
+            not short and every[last + 1].line != every[last].line or last + 1 in asides
+        ):
             break  # 这一段说完了，也够读了：下一段多半换了话头（「再来看……，看下图」）
-        last += 1
-        used += every[last].end - every[last].start
-    while first not in opens and fits(first - 1, size) and used < size * 0.6:
-        first -= 1
-        used += every[first].end - every[first].start
+        stop = closing(last + 1)
+        if not fits(first, stop, size * (1.5 if short or half(last) else 1)):
+            # 整句带不下。字还太少的，先摆这句的前半截。
+            if not short or not fits(first, last + 1, size):
+                break
+            stop = last + 1
+        last = stop
+    while first and first not in opens and not counted(said[first]) and long(first, last) < size * 0.6:
+        start = opening(first - 1)
+        if start in asides or not fits(start, last, size):
+            break
+        first = start
     # 停在「摘自《某文》：」上，等于话没说完：再带一句，太长带不下就连它一起收着。
-    if announces(every[last].of(lines)):
-        if last + 1 not in opens and fits(last + 1, size * 1.5):
+    if announces(said[last]):
+        if last + 1 < len(every) and last + 1 not in opens and fits(first, last + 1, size * 1.5):
             last += 1
         elif last > max(first, core[1]):
             last -= 1
@@ -410,19 +455,28 @@ def _key(
                 score = _weigh(covered, groups, asked, why) + worth * reasons / _ENOUGH
                 rank = (round(score, 3), reasons, a - b)
                 if best is None or rank > best:
-                    if j + 1 < len(clauses) and (_HALF.search(text) or _CAUSE.fullmatch(text)):
+                    if j + 1 < len(clauses) and (
+                        _HALF.search(text) or _CAUSE.fullmatch(text) or _TURNS.match(line, clauses[j + 1][0])
+                    ):
                         b = _trim(line, *clauses[j + 1])[1]
                     # 后面只剩几个字就到句号的，画到底：「毛利率从很差，变得更差」断在逗号上就读不通。
-                    best, chosen = rank, (unit.line, a, end if end - b <= KEY_LEAST * 2 else _outside(line, a, b))
+                    best = rank
+                    chosen = (unit.line, *_whole(line, a, end if end - b <= KEY_LEAST * 2 else b))
     return chosen
 
 
-def _outside(line: str, a: int, b: int) -> int:
-    """画到哪：停在还没关上的括号里的，退到括号前面。"""
+def _whole(line: str, a: int, b: int) -> tuple[int, int]:
+    """引号、括号配成对：掐标点时掐掉的那一个补回来，停在还没关上的括号里的退到括号前面。"""
+    for left, right in _PAIRS:
+        lacking = line.count(right, a, b) - line.count(left, a, b)
+        if lacking > 0 and line[a - 1 : a] == left:
+            a -= 1
+        elif lacking < 0 and line[b : b + 1] == right:
+            b += 1
     opened = max(line.rfind(mark, a, b) for mark in "（(")
     if opened - a < KEY_LEAST or any(mark in line[opened:b] for mark in "）)"):
-        return b
-    return _trim(line, a, opened)[1]
+        return a, b
+    return a, _trim(line, a, opened)[1]
 
 
 def _is_heading(line: str) -> bool:
@@ -450,6 +504,18 @@ def _contents(lines: Sequence[str]) -> tuple[set[int], set[int]]:
             places.setdefault(line, []).append(number)
     twice = [found for found in places.values() if len(found) > 1]
     return {at for found in twice for at in found[:-1]}, {found[-1] for found in twice}
+
+
+def _asides(said: Sequence[str]) -> set[int]:
+    """「（参考：某篇的标题）」是哪几截，到右括号为止。"""
+    found: set[int] = set()
+    left = 0
+    for index, text in enumerate(said):
+        left = 3 if _ASIDE.match(text) else left
+        if left:
+            found.add(index)
+            left = 0 if "）" in text or ")" in text else left - 1
+    return found
 
 
 def _apart(text: str, covered: Iterable[int], groups: Groups) -> int:
@@ -490,6 +556,8 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
         while number == first.line and a < first.end and line[a] in _LEFTOVER:
             a += 1
         b = last.end if number == last.line else len(line)
+        while number == last.line and b > a and line[b - 1] in _OPENERS:  # 切块切在括号前半边上的
+            b -= 1
         cuts = [(0, a, "rest"), (a, b, ""), (b, len(line), "rest")]
         if key and key[0] == number and a <= key[1] < key[2] <= b:
             cuts[1:2] = [(a, key[1], ""), (key[1], key[2], "key"), (key[2], b, "")]
