@@ -4,7 +4,8 @@
 「你还是要给出对应的引用部分 而不是点进去一定是全文」。
 
 - 一条是一段原文：先摆最要紧的几句（readable），其余的点「展开」原处打开，点标题才去全文。
-- 打开这一页不调模型。请 AI 读完是读者自己按的按钮，交到 POST /ask。
+- 打开这一页不调模型。请 AI 读完是读者自己按的按钮，交到 POST /ask；读完挑出来的几段在 /ask/{id}（ask_pages），
+  同一个问题以前读过的，最上面直接写那两三句（made）。
 - 还没搜的时候，列五句现成的问法和问过的（ask_home）。
 - 框下面两栏是谁写的（who）、哪段时间（when），换成 author、source、from、to 再查；翻页和别的链接只带后面这几个。
 - view=article 一篇一张卡片；article= 只在一篇里找，默认按原文顺序。
@@ -21,18 +22,20 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from markupsafe import Markup, escape
+from markupsafe import Markup
 
-from researchlib import embeddings, readable
+from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.own_words import own_words
 from researchlib.present_text import polish_display_text
-from researchlib.retrieval import full_match_counts, search_articles, search_fragments
+from researchlib.retrieval import analyze, full_match_counts, search_articles, search_fragments
 from researchlib.snippets import highlight_snippet, highlight_title
 from researchlib.sources import OFFICIAL_KINDS
-from researchlib.web import article_ask, ask_home, queries
+from researchlib.web import article_ask, ask_home, made, queries
+from researchlib.web.passages import heading, words
 from researchlib.web.present import day_key, format_date, page_window
+from researchlib.web.queries import Scope
 from researchlib.web.routes import (
     _author_groups,
     _card,
@@ -53,8 +56,6 @@ PAGE_SIZE = 20
 QUERY_CHARS = 500
 # 时间那一栏逐年列几年，再往前并成一项。
 YEARS = 5
-# 小标题比这长的多半是一整段正文（飞书笔记把一段话标成标题），不跟在文章名后面。
-HEADING_CHARS = 40
 
 
 @router.get("/search")
@@ -82,9 +83,58 @@ def narrowed(params) -> dict[str, str]:
 
 def page(
     request: Request, conn, sources, params: dict, query: str, *,
-    filled: dict | None = None, problem: str = "", at: str = "", status_code: int = 200,
+    filled: dict | None = None, problem: str = "", at: str = "", status_code: int = 200, answer: dict | None = None,
 ):
-    """这一页。problem 是交给 AI 没交成时给读者看的话，at 是哪一句现成的问法填错了。"""
+    """这一页。problem 是交给 AI 没交成时给读者看的话，at 是哪一句现成的问法填错了。
+
+    answer 是正在读的、没读成的那一条（/ask/{id}，ask_pages），进度放在最上面；没给的看这个问题以前读过没有。
+    """
+    settings = request.app.state.settings
+    scope, info, context = frame(request, conn, sources, params, query)
+    if not query:
+        context |= ask_home.starters(conn, settings, sources, info, filled)
+        context |= {"who": _who(sources, {}, info), "problem": problem, "problem_at": at}
+        return render_page(request, "search.html", context, status_code=status_code)
+    looked, base, number = looks_for(query), context.pop("base"), _page_number(params.get("page"))
+    found = None
+    if params.get("view") != "article":
+        by_position = params.get("sort") != "score"
+        found = _passages(conn, settings, sources, scope, base, looked, number, by_position)
+    # 只写了作者名、没有要找的词时按文章列（这位作者的文章）。
+    if found is None:
+        found = _articles(conn, settings, sources, scope, base, looked, number)
+    if found["page"] != number:
+        # 书签里的页码超出现在的结果时，重新取最后一页的内容。
+        last = request.url.include_query_params(page=found["page"]).query
+        return RedirectResponse(f"/search?{last}", status_code=303)
+    context |= found
+    context["who"] = _who(sources, found.pop("counts"), info)
+    context["problem"] = problem
+    if number == 1:
+        if answer is None and not problem:
+            form = ask_gather.recognise(conn, query, scope, sources)
+            answer = made.latest(conn, settings, sources, params, form)
+        if answer is not None:
+            context["made"] = made.block(conn, settings, sources, answer)
+        elif context["passages"] or context["results"]:
+            context["offer"] = {
+                "ready": llm_configured(settings),
+                "fields": {key: value for key, value in base.items() if value},
+                "models": ask_home.models(settings),
+                "minutes": ask_wait.minutes(ask_wait.typical(conn, fast=False)),
+                "nonce": secrets.token_hex(8),
+            }
+    return render_page(request, "search.html", context, status_code=status_code)
+
+
+def looks_for(query: str) -> str:
+    """拿什么去找。框里写的正好是一句现成的问法（「讲懂开市客这门生意」），找它问的那件事，不找「讲懂」「这门」这些字。"""
+    form = ask_forms.match(query)
+    return ask_gather.search_text(form) if form and form["id"] in ask_forms.PAGE_FORMS else query
+
+
+def frame(request: Request, conn, sources, params: dict, query: str) -> tuple[Scope, dict, dict]:
+    """框、框下面两栏和「只在……里找」那一行。AI 挑好的那一页（ask_pages）也用。返回 (范围, 填的几栏, 页面要的)。"""
     settings = request.app.state.settings
     scope, info = resolve_scope(params, sources, empty_intersection=True)
     limited = {key: getattr(scope, key) for key in ("article_id", "tree_id", "company_id")}
@@ -97,14 +147,13 @@ def page(
         "q": query, "author": info["author"], "source": info["source"], "company": info["company"] or "",
         "from": info["from"], "to": info["to"], "article": scope.article_id, "tree": scope.tree_id,
     }
-    context = {
+    return scope, info, {
         "nav": "search",
         "title": f"搜索 {query[:60]}" if query else "搜索",
         "sources": sources,
         "sample_banner": queries.sample_state(conn, [source.id for source in sources]),
+        "base": base,
         "query": query,
-        "problem": problem,
-        "problem_at": at,
         "subject": ask_home.about(limited, ask_home.names(conn, sources, [limited], settings.display_timezone)),
         "whole_href": "/search?" + _query_string(**{**base, "article": "", "tree": "", "company": ""}),
         "one_article": one_article,
@@ -114,31 +163,15 @@ def page(
         "passages": [],
         "results": [],
     }
-    if not query:
-        context |= ask_home.starters(conn, settings, sources, info, filled)
-        context["who"] = _who(sources, {}, info)
-        return render_page(request, "search.html", context, status_code=status_code)
-    number = _page_number(params.get("page"))
-    found = None
-    if params.get("view") != "article":
-        by_position = params.get("sort") != "score"
-        found = _passages(conn, settings, sources, scope, base, query, number, by_position)
-    # 只写了作者名、没有要找的词时按文章列（这位作者的文章）。
-    if found is None:
-        found = _articles(conn, settings, sources, scope, base, query, number)
-    if found["page"] != number:
-        # 书签里的页码超出现在的结果时，重新取最后一页的内容。
-        last = request.url.include_query_params(page=found["page"]).query
-        return RedirectResponse(f"/search?{last}", status_code=303)
-    context |= found
-    context["who"] = _who(sources, found.pop("counts"), info)
-    context["offer"] = {
-        "ready": llm_configured(settings),
-        "fields": {key: value for key, value in base.items() if value},
-        "models": ask_home.models(settings),
-        "nonce": secrets.token_hex(8),
-    } if number == 1 and (context["passages"] or context["results"]) else None
-    return render_page(request, "search.html", context, status_code=status_code)
+
+
+def around(request: Request, conn, sources, params: dict, query: str) -> dict:
+    """AI 挑好的那一页上，框和框下面两栏。没有搜过，不写各有几篇。"""
+    scope, info, context = frame(request, conn, sources, params, query)
+    context.pop("base")
+    looked = looks_for(query)
+    places = [] if context["one_article"] else _places(conn, sources, analyze(conn, looked, sources), looked, scope)
+    return {**context, "who": _who(sources, {}, info), "places": places}
 
 
 # —— 一条一段原文 ——
@@ -221,9 +254,6 @@ def _best_first(laid: list, official: set[str]) -> list:
 
 def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more: str = "") -> dict:
     """一段原文排成页面上的样子。"""
-    heading = polish_display_text(fragment.heading or "").strip()
-    if len(heading) > HEADING_CHARS or heading == title:
-        heading = ""
     stored = fragment.published_at
     return {
         "url": fragment.url,
@@ -231,41 +261,12 @@ def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more
         "date": format_date(stored, zone) if stored else "",
         "iso": day_key(stored, zone) if stored else "",
         "title": title,
-        "heading": heading,
+        "heading": heading(fragment.heading, title),
         "words": words(shown),
         "hidden": shown.hidden,
         "more": fragment.more if more else 0,
         "more_href": more,
     }
-
-
-def words(shown: readable.Shown) -> Markup:
-    """排好的几行原文。收着的带 rest，展开才看得见。"""
-    return Markup("").join(
-        Markup('<p class="rest">{}</p>' if all(look == "rest" for _text, look in line) else "<p>{}</p>").format(
-            _line(line)
-        )
-        for line in shown.lines
-    )
-
-
-def _line(line) -> Markup:
-    """一行。收着的字前面断在半句上的，逗号换成省略号，展开以后照原样。"""
-    out = []
-    for at, (text, look) in enumerate(line):
-        tail = ""
-        if look != "rest" and at + 1 == len(line) - 1 and line[-1][1] == "rest" and not readable.finished(text):
-            kept = text.rstrip(" ，,；;：:、")
-            text, tail = kept, text[len(kept):]
-        if look == "key":
-            out.append(Markup("<mark>{}</mark>").format(text))
-        elif look == "rest" and len(line) > 1:
-            out.append(Markup('<span class="rest">{}</span>').format(text))
-        else:
-            out.append(escape(text))
-        if tail:
-            out.append(Markup('<span class="cut">……</span><span class="rest">{}</span>').format(tail))
-    return Markup("").join(out)
 
 
 def _own_words(conn, sources, fragments):

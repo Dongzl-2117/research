@@ -1,4 +1,4 @@
-// 搜索页的脚本：框和框下面两栏、原处展开、从文章回到这里时还在原来的地方。
+// 搜索页的脚本：框和框下面两栏、原处展开、AI 读到哪一步、从文章回到这里时还在原来的地方。
 // 没有它也能用：按箭头搜，每段直接摆全文（find.css 的 scripting: none）。
 (function () {
   'use strict';
@@ -76,20 +76,115 @@
     if (button) toggle(button.closest('.said'));
   });
 
-  // —— 请 AI 读完：交出去到跳转要一两秒，按钮变灰，第二下不算 ——
+  // —— 请 AI 读完：不离开这一页，按钮那里换成进度，隔几秒取一次；读者照样往下看原文 ——
 
+  var EVERY = 4000;
+  var SLOW = 20000;
   var CHOICE = 'research-ask-choice';
   var offer = root.querySelector('.offer');
+  var made = document.getElementById('made');
+  var misses = 0;
+  var timer = 0;
+  var busy = false;
+
+  // 交出去到有回音要两三秒：按钮变灰，第二下不算。
+  root.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (form.method !== 'post') return;
+    if (form.dataset.sent) { event.preventDefault(); return; }
+    form.dataset.sent = '1';
+    form.querySelectorAll('button[type="submit"]').forEach(function (button) { button.setAttribute('aria-busy', 'true'); });
+    if (form === offer && window.fetch && window.URLSearchParams) { event.preventDefault(); ask(); }
+  });
+  function free(form) {
+    delete form.dataset.sent;
+    form.querySelectorAll('[aria-busy]').forEach(function (button) { button.removeAttribute('aria-busy'); });
+  }
+  window.addEventListener('pageshow', function () { root.querySelectorAll('form[data-sent]').forEach(free); });
+
+  function ask() {
+    var body = new URLSearchParams(new FormData(offer));
+    fetch('/ask', { method: 'POST', body: body, headers: { 'X-Part': '1' } }).then(piece).then(function (got) {
+      if (got.status === 'done') { location.assign('/ask/' + got.node.dataset.id); return; }
+      if (made) made.remove();
+      made = got.node;
+      offer.before(made);
+      // 没交成的（今天的次数满了），话写在按钮上面，按钮留着。
+      if (got.status === 'none') { free(offer); return; }
+      offer.remove();
+      made.focus({ preventScroll: true });
+      watch(EVERY);
+    }).catch(function () {
+      // 没有回音不等于没交上：照老办法再交一次，编号一样，已经交上的不会读两遍。
+      offer.submit();
+    });
+  }
+  function piece(response) {
+    var status = response.headers.get('X-Answer-Status');
+    if (!response.ok || !status) throw new Error(String(response.status));
+    return response.text().then(function (html) {
+      var box = document.createElement('template');
+      box.innerHTML = html;
+      return { status: status, node: box.content.querySelector('.made') };
+    });
+  }
+
+  function watch(wait) {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(poll, document.hidden ? SLOW : wait);
+  }
+  function poll() {
+    if (busy) return;
+    busy = true;
+    fetch('/ask/' + made.dataset.id + '/part', { cache: 'no-store' }).then(piece).then(function (got) {
+      misses = 0;
+      if (got.status === 'running') { step(got.node); watch(EVERY); } else finish(got);
+    }).catch(function () {
+      misses += 1;
+      watch(Math.min(SLOW, EVERY * (misses + 1)));
+    }).then(function () { busy = false; });
+  }
+  // 还在读：只改字和进度条，不整块换掉。
+  function step(next) {
+    ['.now', '.aside'].forEach(function (name) {
+      var was = made.querySelector(name), will = next.querySelector(name);
+      if (was && will && was.innerHTML !== will.innerHTML) was.innerHTML = will.innerHTML;
+    });
+    made.querySelector('.bar').style.cssText = next.querySelector('.bar').style.cssText;
+  }
+  // 读完了。还看着进度的，直接换成挑好的那一页；已经往下看原文的不打断，在下面提一声。
+  function finish(got) {
+    var box = made.getBoundingClientRect();
+    var watching = box.bottom > 0 && box.top < window.innerHeight;
+    var there = '/ask/' + made.dataset.id;
+    var ready = got.node.querySelector('.picked');
+    if (ready && watching) {
+      if (location.pathname === there) location.reload(); else location.assign(there);
+      return;
+    }
+    // 进度在上面、已经看不见了：换掉以后高矮不一样，正读着的那一段留在原处。
+    var reading = Array.prototype.find.call(root.querySelectorAll('.said'), function (item) { return item.getBoundingClientRect().bottom > 0; });
+    var before = reading && reading.getBoundingClientRect().top;
+    made.replaceWith(got.node);
+    made = got.node;
+    if (reading && !watching) window.scrollBy({ top: reading.getBoundingClientRect().top - before, behavior: 'instant' });
+    if (!ready) return;
+    document.title = '整理好了：' + (asked || document.title);
+    var link = document.createElement('a');
+    link.className = 'ready';
+    link.href = there;
+    link.append('AI 整理好了，去看');
+    link.append(ready.querySelector('svg').cloneNode(true));
+    root.append(link);
+  }
+  if (made && made.dataset.status === 'running') watch(EVERY);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden || !made || !made.querySelector('.now')) return;
+    window.clearTimeout(timer);
+    poll();
+  });
+
   if (offer) {
-    offer.addEventListener('submit', function (event) {
-      if (offer.dataset.sent) { event.preventDefault(); return; }
-      offer.dataset.sent = '1';
-      offer.querySelector('.ask').setAttribute('aria-busy', 'true');
-    });
-    window.addEventListener('pageshow', function () {
-      delete offer.dataset.sent;
-      offer.querySelector('.ask').removeAttribute('aria-busy');
-    });
     // 读多少、用哪个模型，记住上次选的；和默认不一样时露着，免得忘了改过。
     offer.querySelectorAll('select').forEach(function (select) {
       var saved = (local(CHOICE) || {})[select.name];

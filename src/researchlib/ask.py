@@ -873,7 +873,7 @@ def start(
         return {"id": existing, "duplicate": True}
     choice = choice or default_choice(settings)
     chosen = apply_model(settings, choice)
-    form = form or ask_gather.recognise(question, scope, sources)
+    form = form or ask_gather.recognise(conn, question, scope, sources)
     question = ask_forms.title(form)
     found = ask_gather.gather(conn, form, scope, sources, purpose="display")
     stored_scope = {**scope_json(scope), "form": form}
@@ -943,7 +943,7 @@ def start(
 
 def preview(conn, settings: Settings, question: str, form: dict | None, scope: Scope, sources, *, fast: bool) -> dict:
     """只看会交给模型哪些原文：不登记、不调模型（模型补的同义词和要点也就没有）。调检索时用。"""
-    form = form or ask_gather.recognise(question, scope, sources)
+    form = form or ask_gather.recognise(conn, question, scope, sources)
     found = _gathered(conn, form, scope, sources, fast=fast)
     passages = _passages(found, sources, settings)
     about = ask_gather.about(conn, form, scope, found, passages, _today(settings))
@@ -1054,7 +1054,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         form = ask_forms.stored(stored)
         if form is None:
             # 以前登记的、没写成的，点「重写」照现在的写法写。
-            form = ask_gather.recognise(ask_forms.OLD_BUTTONS.get(row["question"], row["question"]), scope, sources)
+            asked = ask_forms.OLD_BUTTONS.get(row["question"], row["question"])
+            form = ask_gather.recognise(conn, asked, scope, sources)
             stored = {**stored, "form": form}
         question = ask_forms.title(form)
         expansions: dict[str, list[str]] = {}

@@ -87,9 +87,12 @@ def check(form: dict, scope: Scope, sources) -> None:
             raise ValueError(f"库里没有{form['slots']['author']}的文章。有这几位：{'、'.join(names)}")
 
 
-def recognise(question: str, scope: Scope, sources) -> dict:
-    """自己打的（或者接口交来的）一句话按哪种问法写：正好是搜索页上某一句现成的问法，按那一种；别的都是 free。"""
+def recognise(conn, question: str, scope: Scope, sources) -> dict:
+    """自己打的（或者接口交来的）一句话按哪种问法写：正好是搜索页上某一句现成的问法，按那一种；只写了一家公司的名字，
+    是要讲懂它（explain）；别的都是 free。"""
     form = ask_forms.match(question)
+    if form is None and _is_company(conn, question):
+        form = ask_forms.clean("explain", {"company": question})
     if form is not None:
         try:
             check(form, scope, sources)
@@ -97,6 +100,16 @@ def recognise(question: str, scope: Scope, sources) -> dict:
         except ValueError:
             pass  # 只是写得像，范围或作者对不上：照普通问题答。
     return ask_forms.clean("free", {"question": question})
+
+
+def _is_company(conn, text: str) -> bool:
+    """这几个字正好是公司表里一家的名字（「开市客」「Costco」）。"""
+    text = text.strip()
+    if not 2 <= len(text) <= ask_forms.NAME_CHARS:
+        return False
+    rows = load_company_rows(conn)
+    spans = cached_matcher("aho", rows).spans(text) if rows else []
+    return any(span[0] == 0 and span[1] == len(text) for span in spans)
 
 
 # 公司名后面跟着找的几个词。
