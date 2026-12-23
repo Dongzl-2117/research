@@ -206,7 +206,8 @@ def excerpt(lines: Sequence[str], groups: Groups = (), *, near: str = "", size: 
     first, last = _grow(lines, every, core, size, opens)
     key = _key(lines, every[core[0] : core[1] + 1], groups, worth)
     most = _weigh(range(len(groups)), groups) + worth
-    return replace(show(lines, every[first], every[last], key), answers=min(best[0] / most, 1.0) if best and most else 0.0)
+    answers = min(best[0] / most, 1.0) if best and most else 0.0
+    return replace(show(lines, every[first], every[last], key), answers=answers)
 
 
 def _inside(lines: Sequence[str], every: list[Unit], near: str) -> list[int]:
