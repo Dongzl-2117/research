@@ -24,11 +24,12 @@ TIMEOUT_S = 300
 # 字库没带对照表的页取出来是乱码。整份里超过这个比例就不收。
 MAX_GARBLED = 0.05
 MIN_CHARS = 1500
-# 拿原件对一遍数（tally.py）：漏了这么多、对不上这么多的不收。已有的里面，漏得最多的是 6.6%（柱顶上的数不收），
-# 对不上最多的是 0.9%。零星几个不算：短公告里一张图就有十几个数。
-MAX_LOST = 0.15
+# 拿原件对一遍数（tally.py）：漏了这么多、对不上这么多的不收。零星几个不算：短公告里一张图就有十几个数。
+MAX_LOST = 0.05
 MAX_WRONG = 0.03
 FEW = 20
+# 画在图上的不收，不算漏。图最多的（周大福的中期报告，一页两三张）占一成半；占到这么多，多半是把表认成了图。
+MAX_DRAWN = 0.4
 # 美股的数带着官方标签，写着是哪一期的：和列名写的日期对不上的超过这个比例不收。
 MAX_MISDATED = 0.02
 
@@ -43,7 +44,7 @@ class Result:
     pages: int
     garbled: tuple[int, ...]
     kept: float  # 留下的字占整份的几成
-    tally: tuple[int, int, int] = (0, 0, 0)  # 原件上几个数，漏了几个，几个对不上
+    tally: tuple[int, int, int, int] = (0, 0, 0, 0)  # 原件上几个数，漏了几个，几个对不上，几个画在图上不收
     dated: tuple[int, int] = (0, 0)  # 美股：带官方标签、列名又写着日期的数有几个，几个和标签对不上
     lead: str = ""  # 美股：收入、净利润和上年同期，列表里的那一句
     fiscal: int = 0  # 美股：文件自己说这是哪个财年
@@ -81,9 +82,11 @@ def problem(result: Result) -> str:
         return f"只取出 {len(result.body_md)} 个字，多半是扫描件"
     if "\n| --- |" not in result.body_md:
         return "一张表也没认出来"
-    figures, lost, wrong = result.tally
+    figures, lost, wrong, drawn = result.tally
     if lost > max(FEW, MAX_LOST * figures):
         return f"原件上 {figures} 个数，有 {lost} 个没转出来"
+    if drawn > max(FEW, MAX_DRAWN * figures):
+        return f"原件上 {figures} 个数，有 {drawn} 个当成图上的没收"
     if wrong > max(FEW, MAX_WRONG * figures):
         return f"转出来的数有 {wrong} 个在原件那几页上找不到"
     dated, misdated = result.dated

@@ -82,6 +82,7 @@ class Page:
     curves: list = field(default_factory=list)  # 斜线、曲线经过的点。表格的线都是横平竖直的，有这些的地方是图
     fills: list = field(default_factory=list)   # 填了底色的方块：(左, 右, 上, 下)
     charts: list = field(default_factory=list)  # drop_charts 去掉的图，写法同上
+    drawn: list = field(default_factory=list)   # 画在图上、不收的字，一截一条
 
 
 _LATIN = re.compile(r"[A-Za-z0-9.,;:%)\]”’'\"$&]")
@@ -1509,6 +1510,7 @@ class Filing:
     blank_pages: list = field(default_factory=list)        # 没有字，多半是图或封面
     garbled_pages: list = field(default_factory=list)      # 字库没带对照表，取出来是乱码
     figure_pages: list = field(default_factory=list)       # 整页是图表，只有刻度和图例
+    drawn: dict = field(default_factory=dict)              # 别的页上画在图里、不收的字：{第几页: [一截一条]}
 
 
 def join_text(a: str, b: str) -> str:
@@ -1879,8 +1881,8 @@ def two_columns(chars: list, tables: list[Table]) -> bool:
                for gutter in _gutters(runs, left, right))
 
 
-def zones(chars: list, tables: list[Table], curves: list, depth: int = 0) -> list[list]:
-    """杂志式版面的一页分成几块字，按先后读。不用分的页就是一块。贴在正文、表格旁边的图不要。"""
+def zones(chars: list, tables: list[Table], curves: list, drawn: list, depth: int = 0) -> list[list]:
+    """杂志式版面的一页分成几块字，按先后读。不用分的页就是一块。贴在正文、表格旁边的图不要，图上的字记进 drawn。"""
     runs = _runs(chars)
     if depth > 6 or len(runs) < 8:
         return [chars]
@@ -1919,7 +1921,8 @@ def zones(chars: list, tables: list[Table], curves: list, depth: int = 0) -> lis
         for side in ([r for r in inside if r.x1 < middle], [r for r in inside if r.x0 >= middle]):
             if _figure(side, curves):
                 gone = {id(c) for r in side for c in r.chars}
-                return zones([c for c in chars if id(c) not in gone], tables, curves, depth + 1)
+                drawn += [join_chars(r.chars) for r in side]
+                return zones([c for c in chars if id(c) not in gone], tables, curves, drawn, depth + 1)
     parts: list[list] = []
     rest = sorted(chars, key=lambda c: c.base)
     for top, bottom in best[2]:
@@ -1928,7 +1931,8 @@ def zones(chars: list, tables: list[Table], curves: list, depth: int = 0) -> lis
         parts += [[c for c in inside if c.mid < middle], [c for c in inside if c.mid >= middle]]
         rest = [c for c in rest if c.base > bottom + 1.0]
     parts.append(rest)
-    return [zone for part in parts if any(c.c != " " for c in part) for zone in zones(part, tables, curves, depth + 1)]
+    return [zone for part in parts if any(c.c != " " for c in part)
+            for zone in zones(part, tables, curves, drawn, depth + 1)]
 
 
 def _frames(page: Page, runs: list[_Run]) -> list[tuple[float, float, float, float]]:
@@ -1967,6 +1971,8 @@ def _unframed(page: Page, chars: list) -> list[list]:
         drawn = any(_holds((x0, x1, top, bottom), chart) for chart in page.charts)
         if not drawn or _named(runs) >= 3 or sum(r.prose for r in runs) >= 3:
             boxes.append(inside)
+        else:
+            page.drawn += [join_chars(r.chars) for r in runs]
         # 框旁边那几行比别处窄，自成一块，写没写满跟自己比。框底下紧挨着的几行多半也还窄着：一句话没完，一张表没排完。
         below = _runs([c for c in rest if c.base > bottom])
         for _, row in groupby(below, key=lambda r: r.row):
@@ -1988,7 +1994,7 @@ def _in_zones(page: Page, chars: list, tables: list[Table], magazine: bool) -> l
     boxes: list[tuple] = []
     parts = _unframed(page, chars)
     if magazine:
-        parts = [zone for part in parts for zone in zones(part, tables, page.curves)]
+        parts = [zone for part in parts for zone in zones(part, tables, page.curves, page.drawn)]
     for index, zone in enumerate(parts):
         found = to_lines(zone, page.number)
         for line in found:
@@ -2102,7 +2108,9 @@ def drop_charts(page: Page) -> None:
         found = [f for f in found if not _holds(plate, f)]
         found.append(max((p for p, _ in plates if _holds(p, plate) and area(p) <= 4 * area(plate)), key=area))
     for plate in found:
-        gone = {id(c) for c in inside(plate, page.chars)}
+        dropped = inside(plate, page.chars)
+        gone = {id(c) for c in dropped}
+        page.drawn += [join_chars(r.chars) for r in _runs(dropped)]
         page.chars = [c for c in page.chars if id(c) not in gone]
         page.hlines, page.rules = ([ln for ln in lines if not _holds(plate, (ln[1], ln[2], ln[0], ln[0]))]
                                    for lines in (page.hlines, page.rules))
@@ -2147,6 +2155,8 @@ def convert(source, pages=None) -> Filing:
     blocks: list[Block] = []
     for page, tables, lines in loaded:
         blocks.extend(_page_blocks(page, tables, lines, body_size, pitch, magazine))
+        if page.drawn:
+            result.drawn[page.number] = page.drawn
     result.blocks = _join_pages(blocks)
     for block in result.blocks:
         if block.kind == "t" and block.table.ruled:
@@ -2231,9 +2241,15 @@ def _page_blocks(page: Page, tables, lines, body_size: float, pitch: float, maga
         if out and found and _follows(out[-1], found[0]):  # 左栏最后一段接着右栏第一段
             _append(out[-1], found.pop(0))
         out += found
-    if magazine:  # 剩下的图：排成「表」的刻度，单独的一个数、一排数
-        out = [b for b in out if not (_chart(b.table) if b.kind == "t" else not any(c.isalpha() for c in b.text))]
-    return out
+    if not magazine:
+        return out
+    kept: list[Block] = []
+    for block in out:  # 剩下的图：排成「表」的刻度，单独的一个数、一排数
+        if _chart(block.table) if block.kind == "t" else not any(c.isalpha() for c in block.text):
+            page.drawn += [cell for row in block.table.rows for cell in row if cell] if block.table else [block.text]
+        else:
+            kept.append(block)
+    return kept
 
 
 def _zone_blocks(page: Page, tables, lines, body_size: float, pitch: float) -> list[Block]:

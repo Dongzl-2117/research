@@ -45,6 +45,7 @@ ANNOUNCEMENT = "公告及通告 - [季度業績]"
     ("截至2026年6月30日止三個月及六個月中期業績公告", "公告及通告 - [中期業績]", (date(2026, 6, 30), HALF, True)),
     # 有的公司年中的业绩公告归在「中期/半年度报告」类下。
     ("2026年第二季度及中期業績公告", "財務報表 - [中期/半年度報告]", (date(2026, 6, 30), HALF, True)),
+    ("截至2026年5月31日止年度的年度業績公告", "公告及通告 - [末期業績]", (date(2026, 5, 31), YEAR, False)),
 ])
 def test_hong_kong_titles(title, category, expected):
     assert hk_period(title, category) == expected
@@ -121,6 +122,21 @@ def test_company_whose_year_ends_in_march_is_not_given_calendar_quarters():
     ]), TODAY)
     assert [n.title for n in listing.notices] == [
         "示例商城截至2026年9月底的季度业绩公告", "示例商城截至2026年3月底的季度及2026财年业绩公告"]
+
+
+def test_a_year_can_end_in_any_month():
+    """新东方的财年 5 月底结束，每一季都不落在 3、6、9、12 月。"""
+    rows = [
+        _hk_row("截至2026年5月31日止年度的年度業績公告", "公告及通告 - [末期業績]", "21/08/2026 19:49", "/a.pdf"),
+        _hk_row("截至2026年8月31日止第一季度的業績公告", ANNOUNCEMENT, "28/10/2026 18:00", "/b.pdf"),
+        _hk_row("截至2025年11月30日止六個月的中期業績公告", "公告及通告 - [中期業績]", "28/01/2026 17:51", "/c.pdf"),
+    ]
+    may = Company("示例教育", "hk", "09003", "5679", date(2026, 1, 1), year_end=5)
+    titles = [f"示例教育{label}业绩公告" for label in ("截至2026年8月底的季度", "2026财年", "截至2025年11月底的半年")]
+    assert [n.title for n in list_notices(may, _hk_site(rows), TODAY).notices] == titles
+    # 还不知道它的财年几月结束时，也写不出「5 月是第几季度」这种错的
+    unknown = Company("示例教育", "hk", "09003", "5679", date(2026, 1, 1))
+    assert [n.title for n in list_notices(unknown, _hk_site(rows), TODAY).notices] == titles
 
 
 def _cn_site(pages: list[list[dict]]):
@@ -228,6 +244,10 @@ def test_foreign_companies_have_quarterly_releases_instead():
     ("results for the first quarter of 2026", date(2026, 3, 31)),
     ("announced revenue for the third quarter ended September 30, 2026", date(2026, 9, 30)),
     ("reports €9.7 billion of 2025 fourth-quarter net sales", date(2025, 12, 31)),
+    # 财年不按日历年走的写着截至哪天；表里去年同期排在前面
+    ("Results for the Second Fiscal Quarter Ended August 31, 2026 (second quarter of 2027)", date(2026, 8, 31)),
+    ("For the nine months ended September 27, 2025, and nine months ended October 2, 2026", date(2026, 9, 30)),
+    ("the quarter ended soon after", None),
     ("Notice of Annual General Meeting", None),
 ])
 def test_the_quarter_a_release_says_it_is_about(text, expected):
@@ -238,8 +258,9 @@ def test_the_release_is_exhibit_99_1():
     base = "https://www.sec.gov/Archives/edgar/data/2/000000000126000007/0000000001-26-000007-index.htm"
     rows = [("ex7_6k.htm", "6-K"), ("ex7_ex99-1.htm", "EX-99.1"), ("ex7_ex99-2.htm", "EX-99.2")]
     assert exhibit(sec_pages.exhibits(*rows), base) == "https://www.sec.gov/Archives/edgar/data/1/x/ex7_ex99-1.htm"
-    with pytest.raises(ListingError, match="99.1"):
-        exhibit(sec_pages.exhibits(rows[0]), base)
+    assert exhibit(sec_pages.exhibits(rows[0]), base) == ""  # 有的公司季报就写在主文件里
+    with pytest.raises(ListingError):
+        exhibit(b"<html>busy</html>", base)
 
 
 @pytest.mark.parametrize("payload", [b"<html>busy</html>", b"[]", b'{"filings": {"recent": {"form": ["10-K"]}}}'])

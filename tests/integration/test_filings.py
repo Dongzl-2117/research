@@ -86,7 +86,7 @@ class Site:
         if name in self.broken:
             raise convert.ConvertError("转换超过 300 秒")
         period, stock = ("第三季度", "5,472,839") if name.startswith("q3") else ("上半年", "4,111,222")
-        return convert.Result(body(period, stock, url=url), 40, (), 1.0, (331, 2, 0))
+        return convert.Result(body(period, stock, url=url), 40, (), 1.0, (331, 2, 0, 5))
 
     def crawl(self, conn, companies=(COMPANY,), **options) -> crawl.Report:
         return crawl.crawl(
@@ -127,7 +127,7 @@ def test_new_filings_are_stored_once_and_a_corrected_one_replaces_the_old(conn, 
     row = conn.execute("SELECT * FROM articles WHERE id = %s", (ids["2026-09-30:Q"],)).fetchone()
     assert row["published_at"] == datetime(2026, 11, 18, 16, 30, tzinfo=ZoneInfo("Asia/Hong_Kong"))
     assert row["raw_meta"]["format"] == "filing" and row["raw_meta"]["pages"] == 40
-    assert row["raw_meta"]["tally"] == {"figures": 331, "lost": 2, "wrong": 0}
+    assert row["raw_meta"]["tally"] == {"figures": 331, "lost": 2, "wrong": 0, "drawn": 5}
     assert row["raw_meta"]["url"] == "https://www1.hkexnews.hk/listedco/q3.pdf"
     assert "存货：2026年 5,472,839；2025年 1,524,521" in row["body_text"] and row["duplicate_of"] is None
     mentions = conn.execute(

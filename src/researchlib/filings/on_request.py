@@ -4,6 +4,7 @@ Zhilin 12-23：「如果有需要 就下载对应公司的财报一起分析 作
 
 1. 问的是哪几家：公司表认得的直接用；认不得的（「蜜雪冰城」「P&G」）请模型说出名字和代码，再和官方名录对（directory）。
 2. 取最近一份全年的，再加比它新的最近一份。两份同时下、同时转，十几秒到四十秒。更早的不急，当晚 22:10 的任务补齐。
+   在美国上市的外国公司（瑞幸、唯品会）没有季报，最近一季的业绩夹在别的 6-K 里，打开看了才知道是哪一份（_release）。
 3. 公司表里没有的添一行，记着到哪里查（listing），以后每天和别的公司一起查新财报。库里早就写到它的文章也补挂上，这一次就
    能按公司找。这样添的公司（asked_at）不抽判断、不进公司列表：前一样花模型钱，后一样改页面，扩公司表另外定。
 
@@ -19,6 +20,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from functools import partial
 
 import psycopg
@@ -27,8 +29,10 @@ from psycopg.types.json import Jsonb
 from researchlib.filings import convert, directory
 from researchlib.filings.crawl import DownloadError, fetch_one, http_get
 from researchlib.filings.directory import Listed
-from researchlib.filings.library import save
+from researchlib.filings.library import Converted, save
 from researchlib.filings.notices import (
+    HONG_KONG,
+    RELEASE,
     YEAR,
     Company,
     Get,
@@ -37,6 +41,9 @@ from researchlib.filings.notices import (
     list_notices,
     load_companies,
     load_since,
+    nominal,
+    release_candidates,
+    release_pattern,
 )
 from researchlib.llm import LLMError, LLMUnavailable, chat, first_json_object
 from researchlib.mentions import (
@@ -55,6 +62,8 @@ logger = logging.getLogger("researchlib.filings")
 WAIT_S = 90.0
 # 一个问题最多替它取几家。
 COMPANIES = 2
+# 外国公司的业绩新闻稿，最多打开几份 6-K 找。
+RELEASES = 4
 SITES = {"hk": "港交所", "cn": "巨潮资讯网", "us": "美国证监会"}
 # 下不来时不多等：读者正等着。
 TIMEOUT_S = 25
@@ -70,7 +79,7 @@ PROMPT = """读者向一个投资资料库提了一个问题。找出问题里�
 - english：公司的英文全名。
 - brand：英文文章里通常怎么叫它，例如 P&G。
 - market：在哪里上市，只写「A股」「港股」「美股」「别处」「没上市」里的一个。几处都上市的，有 A 股写 A股，没有 A 股、
-  有港股写港股。
+  有港股写港股。在美国场外交易的（瑞幸）也写美股。
 - code：在那个市场的股票代码，记不准就空着。
 - ordinary：written、name、brand 里平时也当普通词用的，例如「机器人」「太平洋」「Target」。没有就是空的。
 
@@ -186,8 +195,8 @@ def newest(notices: list[Notice]) -> list[Notice]:
     return [notice for notice in (whole, latest) if notice is not None]
 
 
-def _listing(company: Company, get: Get) -> tuple[Company, list[Notice]]:
-    """它发过的财报。财年不在 12 月结束的先弄清楚在几月，标题才写得对。"""
+def _remembering(get: Get) -> Get:
+    """名单页要看两三遍，只取一次。"""
     seen: dict[tuple, bytes] = {}
 
     def once(url: str, form: dict | None = None) -> bytes:
@@ -195,15 +204,32 @@ def _listing(company: Company, get: Get) -> tuple[Company, list[Notice]]:
         if key not in seen:
             seen[key] = get(url, form)
         return seen[key]
+    return once
 
+
+def _listing(company: Company, get: Get) -> tuple[Company, list[Notice]]:
+    """它发过的财报。财年不在 12 月结束的先弄清楚在几月，标题才写得对。"""
     if company.market == "us":
-        company = replace(company, year_end=directory.fiscal_year_end(company.org, once))
-    notices = list_notices(company, once).notices
-    ends = {notice.end.month for notice in notices if notice.span == YEAR}
-    if company.market == "hk" and len(ends) == 1 and ends != {company.year_end}:
+        company = replace(company, year_end=directory.fiscal_year_end(company.org, get))
+    notices = list_notices(company, get).notices
+    ends = {nominal(notice.end)[1] for notice in notices if notice.span == YEAR}
+    if len(ends) == 1 and ends != {company.year_end}:
         company = replace(company, year_end=ends.pop())
-        notices = list_notices(company, once).notices
+        notices = list_notices(company, get).notices
     return company, notices
+
+
+def _release(company: Company, look: Get, get: Get, runner, after: date | None) -> Converted | None:
+    """外国公司最近一季的业绩：最像的几份 6-K 从头打开看，是业绩新闻稿、又比年报新的那份。"""
+    tomorrow = datetime.now(HONG_KONG).date() + timedelta(days=1)
+    for notice in release_candidates(company, look, tomorrow)[:RELEASES]:
+        try:
+            item = fetch_one(notice, get, runner=runner, guessed=True)
+        except (DownloadError, ListingError, convert.ConvertError):
+            continue
+        if after is None or item.notice.end > after:
+            return item
+    return None
 
 
 def _identify(
@@ -287,22 +313,26 @@ def fetch(
         return done
     if row is not None and has_filings(conn, source_id, int(row["id"])):
         return done  # 换了个写法问的，或者刚才别人问过
+    look = _remembering(get)
     if listed is None:
-        notices = list_notices(company, get).notices
+        notices = list_notices(company, look).notices
     else:
-        company, notices = _listing(company, get)
+        company, notices = _listing(company, look)
     wanted = newest(notices)
-    if not wanted:
-        done["failed"].append("官方网站上没有它的年报和季报")
-        return done
     items = []
-    with ThreadPoolExecutor(len(wanted)) as pool:
-        for notice, future in [(notice, pool.submit(fetch_one, notice, get, runner=runner)) for notice in wanted]:
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [(notice.title, pool.submit(fetch_one, notice, get, runner=runner)) for notice in wanted]
+        if listed is not None and company.market == "us" and all(notice.span == YEAR for notice in notices):
+            after = wanted[0].end if wanted else None
+            jobs.append(("最近一季的业绩新闻稿", pool.submit(_release, company, look, get, runner, after)))
+        for title, future in jobs:
             try:
                 items.append(future.result())
             except (DownloadError, ListingError, convert.ConvertError) as exc:
-                done["failed"].append(f"{notice.title}：{exc}")
+                done["failed"].append(f"{title}：{exc}")
+    items = [item for item in items if item is not None]
     if not items:
+        done["failed"] = done["failed"] or ["官方网站上没有它的年报和季报"]
         return done
     current = not mentions_stale(conn)
     new = row is None
@@ -310,6 +340,9 @@ def fetch(
         row = _add_company(conn, asked, listed, company.name)
     if listed is not None:
         listing = {"market": company.market, "code": company.code, "org": company.org, "year_end": company.year_end}
+        found = next((item for item in items if item.notice.official_title == RELEASE), None)
+        if found is not None:  # 以后每天照这个文件名查新的
+            listing["release"] = release_pattern(found.listed.rsplit("/", 1)[-1])
         conn.execute("UPDATE companies SET listing = %s WHERE id = %s", (Jsonb(listing), row["id"]))
     matcher = CompanyMatcher(load_company_rows(conn))
     for item in items:

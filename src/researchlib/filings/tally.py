@@ -15,12 +15,15 @@ import pypdfium2 as pdfium
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _HALF = str.maketrans("０１２３４５６７８９，．", "0123456789,.")
+# 数后面的注号，转出来写成「263.5⁴」，原件的字里是连着的「263.54」。
+_MARKS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 
 
 class Tally(NamedTuple):
-    total: int  # 原件上有几个数
-    lost: int   # 其中没转出来的。画在图上的字本来就不收，也算在里面
-    wrong: int  # 转出来了、原件那几页上找不到的
+    total: int      # 原件上有几个数
+    lost: int       # 其中没转出来的
+    wrong: int      # 转出来了、原件那几页上找不到的
+    drawn: int = 0  # 画在柱状图、折线图上的刻度和标注，本来就不收，不算漏
 
 
 def figures(text: str) -> list[str]:
@@ -62,15 +65,24 @@ def tally(source, filing) -> Tally:
         text, last = _text_of(block), max(block.page, block.last_page or 0)
         near = "\n".join(squeezed.get(page, "") for page in range(block.page - 1, last + 2))
         wrong += sum(number not in near for number in figures(text))
+        said = _squeeze(text)
         for page in range(block.page, last + 1):
-            on[page].append(_squeeze(text))
+            on[page] += [said, said.translate(_MARKS)]
     counted = {page: figures(text) for page, text in raw.items()}
     everywhere = Counter(number for numbers in counted.values() for number in set(numbers))
-    total = lost = 0
+    total = lost = drawn = 0
     for page, numbers in counted.items():
         near = "\n".join(text for other in range(page - 2, page + 3) for text in on[other])
+        charts = Counter(figures("\n".join(filing.drawn.get(page, ()))))
         for number in numbers:
-            if everywhere[number] < max(4, 0.5 * len(raw)):  # 页眉上的股票代码每页都有，转的时候去掉了
-                total += 1
-                lost += number not in near
-    return Tally(total, lost, wrong)
+            if everywhere[number] >= max(4, 0.5 * len(raw)):  # 页眉上的股票代码每页都有，转的时候去掉了
+                continue
+            total += 1
+            if number in near:
+                continue
+            if charts[number]:
+                charts[number] -= 1
+                drawn += 1
+            else:
+                lost += 1
+    return Tally(total, lost, wrong, drawn)

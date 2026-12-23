@@ -120,11 +120,13 @@ def _america(english: str, code: str, get: Get) -> Listed | None:
     if not isinstance(data, dict):
         raise ListingError("美国证监会的名录格式变了")
     rows = [row for row in data.values() if alike_en(row["title"], english)]
-    # 一家公司几类股票、几个代码，编号是同一个。代码对得上的优先，再取排在前面的（表按市值排）。
-    rows.sort(key=lambda row: row["ticker"] != code.replace(".", "-"))
-    if not rows:
+    # 代码也对得上的优先，再是名字一个词不差的。都没有，只剩名字开头一样的：几家公司都这样开头就分不出是哪一家
+    # （「American」）。一家公司几类股票、几个代码，编号是同一个，取排在前面的（表按市值排）。
+    best = ([row for row in rows if row["ticker"] == code.replace(".", "-")]
+            or [row for row in rows if words_of(row["title"]) == words_of(english)] or rows)
+    if len({row["cik_str"] for row in best}) != 1:
         return None
-    return Listed("us", rows[0]["ticker"], rows[0]["title"], str(rows[0]["cik_str"]))
+    return Listed("us", best[0]["ticker"], best[0]["title"], str(best[0]["cik_str"]))
 
 
 def look_up(names: Iterable[str], english: str, market: str, code: str, get: Get) -> Listed | None:

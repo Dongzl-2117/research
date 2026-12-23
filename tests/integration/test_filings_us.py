@@ -86,7 +86,7 @@ def test_the_reading_page(ids, settings):
         quoted = client.get(f"/articles/{ids[QUARTER]}?chunk=0").text
         listed = client.get("/authors/公司财报").text
     assert "程序从美国证监会网站上的英文原件转成文字" in page and "公告 PDF" not in page
-    assert 'data-lost="0" data-wrong="0" data-dated="12" data-misdated="0"' in page
+    assert 'data-lost="0" data-wrong="0" data-drawn="0" data-dated="12" data-misdated="0"' in page
     assert '<div class="prose filing" lang="en">' in page
     assert '<td>Total net sales <small class="filing-zh" lang="zh-CN">净销售收入合计</small></td>' in page
     assert "Gross margin percentage increased during the third quarter" in page

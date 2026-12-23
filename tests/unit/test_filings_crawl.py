@@ -9,7 +9,7 @@ import pytest
 
 import sec_pages
 from researchlib.filings import convert, crawl
-from researchlib.filings.notices import Company, ListingError, Notice
+from researchlib.filings.notices import Company, Notice
 
 HK = Company("示例网络", "hk", "09001", "1234", date(2026, 1, 1))
 CN = Company("示例酒业", "cn", "600001", "gssh0600001", date(2026, 1, 1))
@@ -145,20 +145,38 @@ def test_a_release_is_taken_from_the_exhibit():
     assert crawl.wanted([RELEASE], stored, redo=True) == []
 
 
+def _untitled(title: str) -> bytes:
+    """换个标题，正文里也不写是哪一季。"""
+    return sec_pages.release(title=title).replace(b"third quarter ended", b"period to").replace(
+        b"Third Quarter 2026 Highlights", b"Highlights").replace(b"months ended", b"months to")
+
+
 @pytest.mark.parametrize("title, says", [
     ("Example Holdings Announces Second Quarter 2026 Unaudited Financial Results", "2026-06-30"),
     ("Example Holdings Announces Results of Annual General Meeting", "不是业绩新闻稿"),
 ])
 def test_a_release_about_something_else_is_refused(title, says):
-    page = sec_pages.release(title=title).replace(b"third quarter ended", b"period ended").replace(
-        b"Third Quarter 2026 Highlights", b"Highlights")
+    page = _untitled(title)
     with pytest.raises(crawl.DownloadError, match=says):
         crawl.fetch_one(RELEASE, _sec(page)[0], runner=_convert_here)
 
 
-def test_a_6k_without_a_release_is_refused():
-    with pytest.raises(ListingError, match="99.1"):
-        crawl.fetch_one(RELEASE, _sec(b"", ("ex7_6k.htm", "6-K"))[0], runner=_convert_here)
+def test_a_6k_without_the_exhibit_is_read_itself():
+    """Spotify 的季报写在主文件里，没有附件 99.1。"""
+    get, asked = _sec(sec_pages.release(), ("ex7_6k.htm", "6-K"))
+    item = crawl.fetch_one(RELEASE, get, runner=_convert_here)
+    assert asked[1:] == ["ex7_6k.htm"] and item.notice == RELEASE and item.listed == RELEASE.url
+
+
+def test_a_guessed_quarter_gives_way_to_the_one_in_the_document():
+    """没写进配置的外国公司，哪一份 6-K 是哪一季的业绩只能猜：照文件里写的算，标题跟着改。什么都没写的照样不收。"""
+    guess = replace(RELEASE, end=date(2026, 6, 30), title="示例商城2026年第二季度业绩公告")
+    item = crawl.fetch_one(guess, _sec(sec_pages.release())[0], runner=_convert_here, guessed=True)
+    assert (item.notice.end, item.notice.title) == (RELEASE.end, RELEASE.title)
+    assert item.notice.external_id == "EXAM:2026-09-30:Q"
+    page = _untitled("Example Holdings Announces Results of Annual General Meeting")
+    with pytest.raises(crawl.DownloadError, match="不是业绩新闻稿"):
+        crawl.fetch_one(guess, _sec(page)[0], runner=_convert_here, guessed=True)
 
 
 def test_a_quarterly_report_must_be_a_web_page():
@@ -169,7 +187,7 @@ def test_a_quarterly_report_must_be_a_web_page():
 
 def test_a_web_page_is_converted_in_a_separate_process_too():
     done = convert.run(sec_pages.quarter(), "us", whole=False, url=f"{FOLDER}/exam-20260627.htm")
-    assert done.dated == (12, 0) and done.tally[1:] == (0, 0) and "Net sales" in done.body_md
+    assert done.dated == (12, 0) and done.tally[1:] == (0, 0, 0) and "Net sales" in done.body_md
 
 
 # ---- 先做哪些 --------------------------------------------------------------------------------
@@ -211,10 +229,11 @@ def test_new_filings_go_before_the_ones_to_convert_again():
     (convert.Result(BODY, 100, tuple(range(30)), 1.0), "乱码"),
     (convert.Result("短", 100, (), 1.0), "扫描件"),
     (convert.Result("字" * 3000, 100, (), 1.0), "表"),
-    (convert.Result(BODY, 100, (), 1.0, (1000, 66, 9)), ""),  # 柱状图上的数不收
-    (convert.Result(BODY, 100, (), 1.0, (60, 18, 2)), ""),
-    (convert.Result(BODY, 100, (), 1.0, (1000, 400, 0)), "没转出来"),
-    (convert.Result(BODY, 100, (), 1.0, (1000, 0, 60)), "找不到"),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 30, 9, 160)), ""),  # 柱状图上的数不收，不算漏
+    (convert.Result(BODY, 100, (), 1.0, (60, 18, 2, 20)), ""),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 80, 0, 0)), "没转出来"),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 0, 0, 500)), "当成图上的"),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 0, 60, 0)), "找不到"),
 ])
 def test_scans_garbled_files_and_lost_figures_are_refused(result, says):
     found = convert.problem(result)
