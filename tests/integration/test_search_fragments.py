@@ -136,6 +136,39 @@ def test_one_long_section_takes_one_card_and_a_paragraph_long_heading_is_left_ou
         assert ">《投资札记汇编》</a>" in page and f"<span> · {sentence}" not in page
 
 
+def test_a_paragraph_quoted_in_two_articles_is_listed_once(conn, settings, tmp_path):
+    """作者整段引自己写过的，两篇各译了一遍，字面对不上，意思和数字一样：只列一次。数字不同的照列。"""
+    settings, source = _setup(conn, settings, tmp_path)
+    one = ("资本配置这件事，难在忍住不花钱。这家公司账上躺着三百亿现金，股东年年催它做点什么，它宁可放着，"
+           "等到便宜的时候一次买回百分之十的股份，回报比做任何一笔并购都高。")
+    two = ("资本配置这件事，难就难在忍住不花钱。这家公司的账上躺着三百亿现金，股东每年都催它做点什么，它宁可先放着，"
+           "等便宜的时候一次买回百分之十的股份，回报比做任何一笔收购都要高。")
+    first = _store(conn, settings, source, "one", "旧文", one, day=1)
+    again = _store(conn, settings, source, "two", "新文", two, day=2)
+    other = _store(conn, settings, source, "three", "另一家", one.replace("三百亿", "五百亿"), day=3)
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": "资本配置"}).text
+    listed = [int(found) for item in _said(page) for found in findall(r'href="/articles/(\d+)', item)[:1]]
+    assert len(listed) == 2 and other in listed and listed != [first, again]
+
+
+def test_an_article_that_only_borrows_the_companys_way_comes_after(conn, settings, tmp_path):
+    """标题是「用某家的方式做另一件事」的访谈，通篇提某家也不是在讲它的生意。"""
+    settings, source = _setup(conn, settings, tmp_path)
+    borrowed = _store(conn, settings, source, "clinic", "对话某某医疗王小明：用 Costco 的方式开私立诊所", (
+        "Costco 的商业模式给了我们启发，我们也想做诊所里的 Costco。Costco 的商业模式是少而精，我们只看最常见的几种病。"
+        "Costco 收会员费，我们也收年费。Costco 的商业模式能不能搬到医疗，我们还在试。"
+    ), day=2)
+    about = _store(conn, settings, source, "club", "仓储会员店的账", (
+        "Costco 的商业模式，利润主要在会员费里：货按接近成本的价钱卖，会员觉得划算，每年都续费。"
+        "会员多了，单品的采购量就大，进价压得更低，便宜又让会员更愿意续费。"
+    ), day=1)
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": "Costco商业模式"}).text
+    listed = [int(found) for item in _said(page) for found in findall(r'href="/articles/(\d+)', item)[:1]]
+    assert listed == [about, borrowed]
+
+
 def test_search_drilldown_keeps_date_source_author_and_selected_sort(conn, settings, tmp_path):
     settings, source = _setup(conn, settings, tmp_path)
     body = "\n\n".join(_section(f"章节{i}", i % 2 == 0) for i in range(8))

@@ -170,6 +170,60 @@ def test_an_english_sentence_that_leans_on_the_one_before():
     assert not readable.leans("Italy is a small market.") and not readable.leans("Soft drinks sell well.")
 
 
+def test_the_same_paragraph_translated_twice_is_one_paragraph():
+    one = "聚合者的利润来自直接握住用户：供给方多了，用户体验更好，来的用户更多，供给方就更离不开它。它拿走三成佣金。"
+    two = "聚合者的利润来自直接握住用户：供给方越多，用户体验越好，来的用户也越多，供给方就越离不开它。它拿走三成佣金。"
+    assert readable.alike(one, two) and readable.alike(one, one[:30])
+    # 数不一样的是两件事，阿拉伯数字和汉字写的都算。
+    assert not readable.alike(one + "去年赚了 300 亿。", two + "去年赚了 500 亿。")
+    assert not readable.alike(one + "去年赚了三百亿。", two + "去年赚了五百亿。")
+    assert not readable.alike(one, "开市客的利润来自会员费：货按成本价卖，会员觉得划算，年年续费，采购量大了进价更低。")
+
+
+def test_a_heading_alone_is_never_all_that_is_shown():
+    """段落切在小标题上：小标题把搜的词写全了，光摆它一行等于什么都没说。"""
+    groups = [(1.0, ["聚合"]), (1.0, ["理论"])]
+    body = ["聚合者直接握住用户，供给方只能跟着用户走。", "供给方越分散，它越有本钱谈价。", "聚合理论"]
+    shown = readable.excerpt(body, groups)
+    assert shown.text.startswith(body[0]) and shown.text != "聚合理论"
+    # 小标题下面有话的，连着下面的话一起摆。
+    assert readable.excerpt(["聚合理论", body[0]], groups).text == "\n".join(["聚合理论", body[0]])
+
+
+def test_lines_of_a_chat_without_full_stops_are_not_headings():
+    """聊天截图一条一行、句末没有标点：「护城河是通过流量分发来实现的」是接着上一条说的，不是小标题。"""
+    groups = [(1.0, ["拼多多"]), (1.0, ["护城河"])]
+    lines = ["作者：拼多多逼商家给最低价，成了它的牌", "护城河是通过流量分发来实现的", "你没有价格优势，就会失去流量"]
+    assert readable.excerpt(lines, groups).text == "\n".join(lines)
+    # 上面那段说完了，才是小标题：不接到上一节里。
+    parts = ["拼多多靠低价赚钱。", "怎么看护城河", "先看订单够不够密，再看商家离不离得开。" * 5]
+    assert readable.excerpt(parts, [(1.0, ["低价"])]).text == parts[0]
+
+
+def test_what_is_shown_does_not_stop_before_the_point():
+    groups = [(1.0, ["苹果"]), (1.0, ["赚钱"])]
+    # 停在「摘自某文：」上等于话没说完：带得下就带上后面那句，带不下连它一起收着。
+    quoted = "只有它的设备能装这个系统，别人想用也买不到。"
+    lines = ["从赚钱的角度看，苹果就是垄断。", "摘自《一切皆服务》：", quoted]
+    assert readable.excerpt(lines, groups).text.endswith(quoted)
+    assert readable.excerpt([*lines[:2], "别人想用也买不到" * 6 + "。"], groups, size=40).text == lines[0]
+    # 「虽然」后面那半句才是要紧的，画线画过去。
+    line = "虽然苹果的手机不靠低价赚钱，它的服务却能一年一年收下去，而且越收越多，用户还越来越离不开它这一套东西。"
+    assert readable.excerpt([line], groups).key == "虽然苹果的手机不靠低价赚钱，它的服务却能一年一年收下去"
+
+
+def test_what_was_told_before_is_not_told_again():
+    groups = [(1.0, ["回购"]), (1.0, ["现金"])]
+    quoted = "这家公司账上躺着三百亿现金，宁可放着，等便宜的时候才回购，因为买贵了是替走掉的股东抬价。"
+    own = "回购花的是现金，所以要先问：这笔现金留在手里，还有没有更好的去处？"
+    told = quoted.replace("宁可放着", "它宁可先放着").replace("才回购", "才去回购")
+    lines = [quoted, own]
+    assert readable.excerpt(lines, groups, size=60).text == quoted
+    assert readable.excerpt(lines, groups, size=60, told=told).text == own
+    # 除了那一段没有写到搜的词：答不上。
+    assert readable.excerpt([quoted, "下面说点别的。"], groups, size=60, told=told).answers == 0
+
+
 def test_nothing_to_show():
     assert readable.excerpt([], SHOP).text == ""
     assert readable.tidy("") == []

@@ -8,6 +8,7 @@ from researchlib.mentions import (
     CompanyMatcher,
     classify_depth,
     mentions_for_document,
+    title_subject,
 )
 
 
@@ -51,6 +52,38 @@ def test_latin_boundaries_and_case():
     assert found.count("代码 COST") == {names["开市客"]: 1}
     assert found.count("Ping An Bank 不同于 Ping An")[names["平安银行"]] == 1
     assert found.count("Ping An Bank 不同于 Ping An")[names["中国平安"]] == 1
+
+
+def test_a_company_the_title_only_compares_with_is_not_its_subject():
+    found, names = matcher()
+
+    def subjects(title):
+        return set(found.count(title_subject(title)))
+
+    # 线上一万三千篇标题里，拿公司打比方的就是这几种写法。
+    assert subjects("对话某某医疗王小明：用 Costco 的方式在全球开私立诊所") == set()
+    assert subjects("小米是想用 Costco 的模式做消费电子") == {names["小米"]}
+    assert subjects("宁德时代做换电：学支付宝做基建，像英特尔那样做标准化") >= {names["宁德时代"]}
+    assert names["英特尔"] not in subjects("宁德时代做换电：学支付宝做基建，像英特尔那样做标准化")
+    assert subjects("1.4万亿的小米是不是下一个特斯拉？") == {names["小米"]}
+    assert subjects("像做 iPhone 一样做女鞋，找准需求") == set()
+    # 真在讲它的，一个字也不去。
+    for title in (
+        "把送礼物塞进聊天，这不像是微信风格的做法",
+        "问界的业绩怎么可能会好呢，华为没有标杆的时候拿你来立标杆",
+        "国产特斯拉 Model 3 生产效率持平",
+    ):
+        assert set(found.count(title)) == subjects(title), title
+
+
+def test_a_compared_company_is_judged_by_the_body():
+    found, names = matcher()
+    title = "对话某某医疗王小明：用 Costco 的方式在全球开私立诊所"
+    costco = names["开市客"]
+    assert mentions_for_document(found, title, "诊所只选最常见的病来看。") == [(costco, DEPTH_PASSING, 1)]
+    body = "Costco 只卖三千八百种商品。Costco 的毛利率十二个点。会员每年给 Costco 交年费。"
+    assert mentions_for_document(found, title, body) == [(costco, DEPTH_WHOLE, 3)]
+    assert mentions_for_document(found, "Costco 为什么能赚钱", body) == [(costco, DEPTH_TITLE, 4)]
 
 
 def test_depth_rules():

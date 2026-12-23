@@ -23,7 +23,7 @@ DEPTH_PASSING = "passing"
 DEPTHS = (DEPTH_TITLE, DEPTH_WHOLE, DEPTH_SECTION, DEPTH_PASSING)
 
 # 判断深度的规则改了就加一：应用启动时发现和上次重算时不一样，在后台把全部提及重算一遍。
-MENTION_RULES_VERSION = "3"
+MENTION_RULES_VERSION = "4"
 
 # 无结构正文里，达到这个次数视为整篇都在谈。
 UNSTRUCTURED_WHOLE_HITS = 3
@@ -83,6 +83,12 @@ DEPTH_LABELS = {
 # 类比、举例、顺带一提。这些句子里的公司名不拿来升级成「全文」或「单节」。
 _INCIDENTAL = re.compile(
     r"(例如|比如|譬如|好比|就像|犹如|类似|举例|打个比方|作为例子|举个例子|顺带|顺便|提一句|说句题外话)"
+)
+# 标题里拿它打比方的那几个字：「对话卓正医疗：用 Costco 的方式在全球开私立诊所」讲的是诊所，
+# 「小米是不是下一个特斯拉」讲的是小米。
+_COMPARED = re.compile(
+    r"(?:用|(?<!不)像|学|以|按|照)\s?[^，。：:；;、！!？?]{1,16}?\s?(?:的(?:方式|模式|打法|思路|做法|方法)|那样|一样)"
+    r"|下一[个家]\s?[^，。：:；;、！!？?吗呢]{1,8}"
 )
 _SENTENCE = re.compile(r"[^。！？!?\n；;]+[。！？!?\n；;]?")
 
@@ -458,6 +464,11 @@ def substantive_text(text: str) -> str:
     return "\n".join(part for part in sentence_pieces(text) if not incidental_sentence(part))
 
 
+def title_subject(title: str) -> str:
+    """标题去掉拿别家打比方的那几个字。剩下的还写着这家公司，才算标题在讲它。"""
+    return _COMPARED.sub(" ", title or "")
+
+
 def early_main_text(body: str) -> str:
     """正文开头几段，去掉类比和顺带一提的句子。卡片用它判断是不是主线。"""
     blocks = [block.strip() for block in re.split(r"\n\s*\n", body or "") if block.strip()]
@@ -588,10 +599,25 @@ def mentions_for_document(matcher: CompanyMatcher, title: str, body_md: str) -> 
     raw_sections, structured = split_markdown_sections(body)
     sections = [markdown_to_text(section) for section in raw_sections]
     matcher = matcher.document(title, "\n".join(sections))
-    title_counts = matcher.count(title)
+    title_counts = matcher.count(title_subject(title))
     raw_counts = [matcher.count(section) for section in sections]
     if is_latin_text("\n".join(sections)):
-        return _latin_mentions(matcher, title_counts, raw_counts, raw_sections, sections, structured)
+        found = _latin_mentions(matcher, title_counts, raw_counts, raw_sections, sections, structured)
+    else:
+        found = _chinese_mentions(matcher, title_counts, raw_counts, sections, structured)
+    # 标题里拿它打了比方、正文一次没写到的，记成一带而过。
+    listed = {company_id for company_id, _depth, _count in found}
+    compared = matcher.count(title).items()
+    return found + [(cid, DEPTH_PASSING, count) for cid, count in compared if cid not in listed]
+
+
+def _chinese_mentions(
+    matcher: DocumentMatcher,
+    title_counts: dict[int, int],
+    raw_counts: list[dict[int, int]],
+    sections: list[str],
+    structured: bool,
+) -> list[tuple[int, str, int]]:
     substantive_counts = [matcher.count(substantive_text(section)) for section in sections]
     sentences = sentence_pieces("\n".join(sections))
     sentence_hits: dict[int, int] = {}
