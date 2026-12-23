@@ -404,13 +404,16 @@ def compose(
     第 2、3 步的程序自己出了错，写好的文章照样交：交出错以前的那一稿，原因记在 report["unchecked"]。
 
     about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
-    trial、earlier 是试写用的：换掉几步的提示词，接着用上一次分批读的结果（earlier_work）和初稿。
+    trial、earlier 是试写用的：换掉几步的提示词、换个模型写，接着用上一次分批读的结果（earlier_work）和初稿。
     progress 多一步 {"stage": "checking", "text"}（在改、在核对，text 是写好的初稿）。
     """
     question = ask_forms.title(form)
     trial, earlier = trial or {}, earlier or {}
     notes = earlier.get("notes")
     usage: dict = {}
+    # 试写换了模型的，列提纲、写、改都用它，用量另记：两个模型价钱不一样。
+    writer = replace(settings, llm_model=trial["model"]) if trial.get("model") else settings
+    spent = usage if writer is settings else report.setdefault("writer_usage", {})
 
     def tell(event: dict) -> None:
         if progress is not None:
@@ -435,8 +438,8 @@ def compose(
     write_prompt = trial.get("write") or ask_forms.write_prompt(form)
     if trial.get("plan") and not trial.get("draft"):
         plan = _planned(
-            settings, ask_forms.plan_prompt(form, trial["plan"]) + filings, head + material, passages, report,
-            widen=widen, usage=usage, tell=tell,
+            writer, ask_forms.plan_prompt(form, trial["plan"]) + filings, head + material, passages, report,
+            widen=widen, usage=spent, tell=tell,
         )
         if plan:
             write_prompt += "\n\n" + ask_style.WITH_PLAN
@@ -448,7 +451,7 @@ def compose(
     if trial.get("draft") and earlier.get("draft"):
         draft, model = earlier["draft"], earlier.get("model") or ""
     else:
-        draft, model = _write(settings, messages, usage=usage, report=report, tell=tell, live=progress is not None)
+        draft, model = _write(writer, messages, usage=spent, report=report, tell=tell, live=progress is not None)
     report["work"] = {"about": about, "notes": notes, "draft": draft}
     started = time.monotonic()
     answer = draft
@@ -465,7 +468,7 @@ def compose(
                 stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
                 # 分批读过的才算资料多（SINGLE_CALL_CHARS 以上）。
                 editing = ask_forms.edit_prompt(form, prompt, answer, plenty=notes is not None) + filings
-                answer = _edited(settings, editing, answer, stuck, passages, evidence, report, usage=usage)
+                answer = _edited(writer, editing, answer, stuck, passages, evidence, report, usage=spent)
             verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
             if verify and filings:
                 verify += FILING_CHECK
@@ -1265,7 +1268,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             if (row["stats"] or {}).get(key):
                 stats[key] = row["stats"][key]
         # 分批读资料、写回答各用了多久，各次调用的 token（含思考）加起来：看整合慢在哪一步。
-        for key in ("read_s", "write_s", "lighter", "check_s", "usage"):
+        # 试写换了模型的，那几步的 token 单放一份（compose）。
+        for key in ("read_s", "write_s", "lighter", "check_s", "usage", "writer_usage"):
             if key in report:
                 stats[key] = report[key]
         conn.execute(

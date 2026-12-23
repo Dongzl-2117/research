@@ -10,6 +10,7 @@ import json
 import ssl
 import time
 import urllib.error
+from dataclasses import replace
 
 import pytest
 
@@ -172,6 +173,24 @@ def test_deepseek_chat_uses_official_endpoint_and_max_strength(tmp_path, monkeyp
     assert "temperature" not in body
     assert body["stream"] is True
     assert body["messages"] == [{"role": "user", "content": "hi"}]
+
+
+def test_one_call_can_name_another_deepseek_model(tmp_path, monkeypatch):
+    """问库试写时换一个模型比着看：只换名字，思考强度和额度照旧；不给就是平常那个。"""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-not-real")
+    sent = []
+
+    def fake_urlopen(req, timeout=None):
+        sent.append(json.loads(req.data.decode()))
+        return _Response({"choices": [{"message": {"content": "好"}}], "model": sent[-1]["model"]})
+
+    monkeypatch.setattr(llm_module.urllib.request, "urlopen", fake_urlopen)
+    settings = _settings(tmp_path)
+    asked = [{"role": "user", "content": "hi"}]
+    assert chat(settings, asked) == ("好", "deepseek-flash")
+    assert chat(replace(settings, llm_model="deepseek-v4-pro"), asked) == ("好", "deepseek-v4-pro")
+    usual, other = sent
+    assert {**usual, "model": "deepseek-v4-pro"} == other
 
 
 def test_deepseek_chat_rejects_empty_content(tmp_path, monkeypatch):
