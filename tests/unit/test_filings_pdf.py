@@ -921,6 +921,20 @@ def test_the_right_half_of_a_table_is_not_another_block_beside_the_text():
     assert len(zones(found, [], [])) == 1
 
 
+def test_short_notes_beside_the_text_are_read_on_their_own():
+    """正文右边贴着几块大字小注（平安年报）：「2030年中国中产阶级规模」带着年份，也是一句话，不是表的列名。"""
+    text = "群体不仅拥有较高的收入水平其资产财富也呈现多元化特征包括多账户多保"
+    found = []
+    for i in range(13):
+        found += chars(text, 42, 254 + 14.5 * i)
+    notes = [(256.5, "1/3"), (273.6, "2030年中国中产阶级规模"), (285.6, "占全球中产阶级规模的比例"),
+             (367.2, "16万亿元"), (384.3, "2030年健康服务业"), (396.3, "有望达到的总规模")]
+    for base, note in notes:
+        found += chars(note, 449, base, em=8)
+    left, right = zones(found, [], [])
+    assert max(c.x1 for c in left) < 449 <= min(c.x0 for c in right)
+
+
 def test_columns_full_of_dates_and_percentages_are_still_two_columns():
     """正文里有的行一多半是数字：「比下降0.3个百分点至20.7%（二零二四」。"""
     found = []

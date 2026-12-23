@@ -1806,10 +1806,14 @@ def _without_head(band: list[_Run], gutter: float) -> list[_Run]:
     return band[:keep]
 
 
+_COLUMN_NAME = re.compile(
+    rf"(?:截至|[于於]|止|[{_CN}\d]+(?:年度?|[个個]?月|日)|\d{{4}}|期[间間]|人民[币幣]|[百千][万萬]?元|年度|{_AUDIT.pattern}|\s)++")
+
+
 def _column_name(run: _Run) -> bool:
-    """「截至2026年6月30日止」「6个月期间」「(未经审计)」：表头里的字，底下是数，不是另一块文章。"""
-    text = "".join(c.c for c in run.chars).strip()
-    return len(text) <= 16 and bool(_PERIOD.search(text) or re.search(r"[个個]月", text))
+    """「截至2026年6月30日止」「6个月期间」「(未经审计)」：表头里的字，底下是数，不是另一块文章。
+    整截都得是期间、单位：「2030年中国中产阶级规模」是贴在正文旁边的话。"""
+    return bool(_COLUMN_NAME.fullmatch("".join(c.c for c in run.chars).strip()))
 
 
 def _level(runs: list[_Run], with_: list[_Run]) -> float:
