@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from researchlib.filings import row, title_parts
-from researchlib.filings.accounts import Report, figures
+from researchlib.filings.accounts import TOTALS, Report, figures
 
 
 def _short(letter: str, number: str) -> str:
@@ -62,8 +62,7 @@ _AT_LARGE = re.compile(
 
 
 # 只问这几样的，要的也是这一期的总数。
-_TOTALS = re.compile(
-    r"(?:归母)?(?:总|净)?(?:营收|营业收入|收入|利润|盈利|溢利|业绩)|同比|环比|增[长速]|涨跌|多少", re.I)
+_TOTALS = re.compile(TOTALS.pattern + r"|同比|环比|增[长速]|涨跌|多少", re.I)
 # 「财报后为什么大跌」问的是那几天的事，不是要看这份文件。
 _AROUND_IT = re.compile(r"(?:财报|[年中季]报|业绩)(?:发布|公布|披露|出来)?[之以]?[前后]")
 

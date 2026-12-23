@@ -2,7 +2,7 @@
 
 import pytest
 
-from researchlib.filings.topic import TOLD, about, footnote, named, telling, turned, written
+from researchlib.filings.topic import TOLD, about, footnote, metrics, named, telling, turned, written
 from researchlib.readable import excerpt
 
 
@@ -259,6 +259,50 @@ def test_a_metric_is_one_phrase_and_a_part_asked_for_is_the_part():
     whole = "毛利率由2025年第三季度的22.4%下降至20.6%。"
     part = "平板电脑毛利率由2025年第三季度的11.4%下降至9.6%。"
     assert pick("平板 毛利率", ("业绩", whole), ("业务回顾", part)) == (1, part)
+
+
+MARGIN = ("毛利及毛利率", "毛利率由去年第三季度的22.9%下降至今年第三季度的20.2%。")
+
+
+def test_two_metrics_asked_together_are_each_the_whole_company_s():
+    phones = ("业务回顾 › 手机", "手机收入为人民币412亿元，手机毛利率由11.1%下降至9.2%，主要是由于零部件涨价。")
+    spent = ("研发开支", "研发开支由去年第三季度的人民币91亿元增加2.0%至人民币92亿元。")
+    # 一块业务的一句里两样都有，也不拿它当全公司的。
+    assert pick("收入 毛利率", phones, MARGIN) == (1, MARGIN[1])
+    assert pick("毛利率 净利润", phones, MARGIN) == (1, MARGIN[1])
+    # 各在各的一段里，给先问的；有一段两样都报了，给那一段，从前面的一样看起。
+    assert pick("毛利率 研发 费用", spent, MARGIN)[0] == 1
+    assert pick("研发 费用 毛利率", spent, MARGIN)[0] == 0
+    both = ("财务摘要", "毛利率为20.2%，去年第三季度为22.9%。\n研发开支为人民币92亿元，同比增加2.0%。")
+    assert pick("研发 费用 毛利率", spent, MARGIN, both) == (2, "毛利率为20.2%，去年第三季度为22.9%。")
+    # 还问了一块业务的，要的是那一块。
+    assert pick("手机 收入 毛利率", MARGIN, phones)[0] == 1
+
+
+def test_a_metric_beside_the_revenue_is_read_from_the_revenue():
+    summary = ("财务摘要", "收入：今年 1,069；去年 1,131\n毛利率：今年 20.2%；去年 22.9%\n期内利润：今年 62；去年 123")
+    apart = ("财务摘要", "\n".join((
+        "收入：今年 1,069；去年 1,131", "期内利润：今年 62；去年 123", "每股盈利：今年 0.24；去年 0.47",
+        "资产总额：今年 5,080；去年 4,031", "毛利率：今年 20.2%；去年 22.9%")))
+    assert pick("收入 毛利率", MARGIN, summary) == (1, "收入：今年 1,069；去年 1,131")
+    # 隔得远，一屏里摆不下，就从毛利率看起。
+    assert pick("收入 毛利率", apart) == (0, "毛利率：今年 20.2%；去年 22.9%")
+
+
+def test_a_metric_only_brought_up_is_no_figure_when_revenue_was_asked_too():
+    """报收入和利润的那几行比它有用（retrieval._filings_ahead 换成那几行）。"""
+    summary = ("财务摘要", "收入：今年 1,069；去年 1,131\n期内利润：今年 62；去年 123")
+    said = ("业务回顾", "经营利润率转为负数，主要由于毛利率下降。")
+    assert pick("毛利率", summary, said)[0] == 1
+    assert pick("收入 毛利率", summary, said) is None
+
+
+def test_metrics_are_figures_other_than_revenue_and_profit():
+    def left(words: str) -> list[str]:
+        return [forms[0] for _weight, forms in metrics(named([(1.0, [word]) for word in words.split()], words))]
+
+    assert left("收入 毛利率 研发费用") == ["毛利率", "研发费用"]
+    assert left("营业收入 净利润") == left("游戏 收入 毛利率") == []
 
 
 def test_a_shares_have_their_own_name_for_capital_spending():
