@@ -12,13 +12,15 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
+import arranging
 from researchlib import ask as ask_module
-from researchlib import ask_forms, ask_quotes, ask_wait
+from researchlib import ask_forms, ask_wait
 from researchlib.seed import load_sample
 from researchlib.web import ask_home, search_pages
 from researchlib.web.app import create_app
 
-ANSWER = (
+# 12-23 下午以前写成的一篇。
+ARTICLE = (
     "宁德时代的毛利率在回升[1]。\n\n## 产能\n\n库存在降[1]。\n\n## 价格\n\n还在跌[2]。\n\n"
     "## 需求\n\n储能涨得快[1]。\n\n## 接着问\n- 宁德时代的储能业务值多少钱\n- 讲懂比亚迪这门生意\n"
 )
@@ -33,23 +35,14 @@ def library(conn, settings, monkeypatch):
 
 @pytest.fixture
 def model(monkeypatch):
-    calls = []
-
-    def chat(_settings, messages, **_kwargs):
-        system = messages[0]["content"]
-        # 扩词、没读过资料的读者、拿原文核对、改核不过的几句：都没有要说的。
-        nothing = (ask_module.EXPAND_PROMPT, "你是一位认真做投资的读者", "你是核对员", ask_quotes.REPAIR)
-        if system.startswith(nothing):
-            return "{}", "synthetic"
-        if system.startswith("你是编辑"):
-            return ANSWER, "synthetic-model"
-        calls.append(messages)
-        return ANSWER, "synthetic-model"
-
-    for module in (ask_module, ask_home, search_pages):
+    for module in (ask_home, search_pages):
         monkeypatch.setattr(module, "llm_configured", lambda _settings: True)
-    monkeypatch.setattr(ask_module, "chat", chat)
-    return calls
+    return arranging.use(monkeypatch, lead="宁德时代的库存在降")
+
+
+def _arranged_times(model) -> int:
+    """真的请模型排了几次。"""
+    return model.steps().count("arrange")
 
 
 def _fields(page, marker):
@@ -73,7 +66,7 @@ def test_home_offers_a_box_and_five_sentences_to_fill_in(conn, library, model):
     listed = page.split('<datalist id="ask-companies">', 1)[1].split("</datalist>", 1)[0]
     assert 'value="宁德时代"' in listed and 'value="腾讯"' in listed
     assert "<option selected>方伟</option>" in page and "<option>Ben Thompson</option>" in page
-    assert "写好的都放在这里" in page and "看全部" not in page
+    assert "AI 读完的都放在这里" in page and "看全部" not in page
 
 
 def test_without_a_model_the_box_still_searches(conn, library, monkeypatch):
@@ -91,11 +84,11 @@ def test_the_old_ask_address_leads_to_the_search_page(conn, library):
             assert (moved.status_code, moved.headers["location"]) == (303, f"/search{query}")
 
 
-def test_minutes_left_are_guessed_from_whole_answers_only(conn, library):
-    def written(form, seconds, depth="full", **more):
+def test_minutes_left_are_guessed_from_whole_readings_only(conn, library):
+    def done(form, seconds, depth="full", **more):
         read, write, check = seconds
         stats = {"llm": {"depth": depth}, "expand_s": 4, "retrieve_s": 5, "read_s": read, "write_s": write,
-                 "check_s": check} | more
+                 "check_s": check, "version": ask_forms.ARRANGED} | more
         conn.execute(
             "INSERT INTO llm_answers (question, scope, answer, citations, model, status, terms, stats)"
             " VALUES ('问', %s, '答', '[]', '', 'done', '[]', %s)",
@@ -103,15 +96,16 @@ def test_minutes_left_are_guessed_from_whole_answers_only(conn, library):
         )
 
     for extra in range(ask_wait.ENOUGH - 1):
-        written("explain", (80 + extra, 150, 130))
-    assert ask_wait.typical(conn, fast=False, form=True) == ask_wait.TYPICAL["full"]  # 写好的还不够多
-    written("free", (90, 150, 130))
-    # 试写的跳过了分批读，写在文章旁边的几秒就好：都不拿来估。
+        done("explain", (80 + extra, 150, 60))
+    assert ask_wait.typical(conn, fast=False) == ask_wait.TYPICAL["full"]  # 读完的还不够多
+    done("free", (90, 150, 60))
+    # 以前写成文章的久得多，试写的跳过了分批读，写在文章旁边的几秒就好：都不拿来估。
     for _ in range(20):
-        written("explain", (None, 10, 10), trial={"reuse": 1})
-        written("line", (None, 5, 0), depth="fast")
-    assert ask_wait.typical(conn, fast=False, form=True) == {"find": 9.0, "read": 82.0, "write": 150.0, "check": 130.0}
-    assert ask_wait.typical(conn, fast=True, form=True) == ask_wait.TYPICAL["fast"]
+        done("explain", (300, 400, 300), version=ask_forms.ARRANGED - 1)
+        done("explain", (None, 10, 10), trial={"reuse": 1})
+        done("line", (None, 5, 0))
+    assert ask_wait.typical(conn, fast=False) == {"find": 9.0, "read": 82.0, "write": 150.0, "check": 60.0}
+    assert ask_wait.typical(conn, fast=True) == ask_wait.TYPICAL["fast"]
 
 
 def test_a_link_can_bring_the_question_the_range_and_a_filled_sentence(conn, library, model):
@@ -133,27 +127,85 @@ def test_a_link_can_bring_the_question_the_range_and_a_filled_sentence(conn, lib
     assert "一篇已经不在库里的文章" in missing
 
 
-def test_typing_a_question_writes_once_and_opens_the_page(conn, library, model):
+def test_the_button_above_the_results_reads_once_and_opens_the_page(conn, library, model):
     with TestClient(create_app(library)) as client:
         # 搜出来的原文上面有一个按钮，按下去才交给 AI。
         sent = _fields(client.get("/search", params={"q": "宁德时代的毛利率怎么样"}).text, '<form class="offer"')
-        assert sent["q"] == "宁德时代的毛利率怎么样" and sent["nonce"] and not model
+        assert sent["q"] == "宁德时代的毛利率怎么样" and sent["nonce"] and model.calls == []
         first = client.post("/ask", data=sent, follow_redirects=False)
-        # 连点两下：还是那一条。换了问题才另写。
+        # 连点两下：还是那一条。换了问题才另读。
         twice = client.post("/ask", data=sent, follow_redirects=False)
         page = client.get(first.headers["location"]).text
+        found = client.get("/search", params={"q": "宁德时代的毛利率怎么样"}).text
         history = client.get("/search").text
     assert first.status_code == 303 and twice.headers["location"] == first.headers["location"]
-    assert _count(conn) == 1 and len(model) == 1
-    assert "<h1>宁德时代的毛利率怎么样</h1>" in page
+    assert _count(conn) == 1 and _arranged_times(model) == 1
+    stats = conn.execute("SELECT stats FROM llm_answers").fetchone()["stats"]
+    # 开头那句标的小数字连到下面那一段，下面摆的是原文。
+    lead = page.split('<p class="lead">', 1)[1].split("</p>", 1)[0]
+    assert lead.startswith("宁德时代的库存在降<a ") and 'href="#p-1"' in lead and 'id="p-1"' in page
+    [group] = stats["arranged"]["groups"]
+    assert f"<h2>{group['title']}</h2>" in page
+    for cut in group["cuts"]:
+        assert cut["text"].split("\n")[0] in page
+    # 再搜这一句，最上面就是这几句，连到挑出来的那几段；按钮收起来，下面照样是搜到的原文。
+    assert f'<a href="{first.headers["location"]}">看挑出来的 {len(group["cuts"])} 段原文' in found
+    assert '<form class="offer"' not in found and '<ol class="founds">' in found
+    assert "<b>宁德时代的毛利率怎么样</b>" in history and "<span>宁德时代的库存在降。</span>" in history
+    scope = conn.execute("SELECT scope FROM llm_answers").fetchone()["scope"]
+    assert scope["form"] == {"id": "free", "slots": {"question": "宁德时代的毛利率怎么样"}}
+
+
+def test_asked_from_the_search_page_only_the_top_block_comes_back(conn, library, model):
+    """搜索页上按的带着 X-Part：不跳走，只换回最上面那一块。"""
+    with TestClient(create_app(library)) as client:
+        block = client.post("/ask", data={"q": "宁德时代的毛利率怎么样"}, headers={"X-Part": "1"})
+        nothing = client.post("/ask", data={"q": "这件事库里没有人写过xyzzy"}, headers={"X-Part": "1"})
+        wrong = client.post("/ask", data={"form": "explain", "slot_company": " "}, headers={"X-Part": "1"})
+    assert (block.status_code, block.headers["X-Answer-Status"]) == (200, "done")
+    assert block.text.lstrip().startswith("<section") and "<html" not in block.text
+    assert "宁德时代的库存在降" in block.text and "段原文" in block.text
+    assert "no-store" in block.headers["Cache-Control"]
+    # 没交成的，把话写在那一块里，不登记。
+    assert nothing.headers["X-Answer-Status"] == "none" and "没有找到相关的原文" in nothing.text
+    assert wrong.status_code == 400 and _count(conn) == 1
+
+
+def test_a_long_answer_from_before_still_opens_and_can_be_swapped(conn, library, model):
+    """12-23 下午以前写成文章的照原来的样子排，可以换成挑出来的原文。"""
+    question = "宁德时代的毛利率怎么样"
+    citations = [
+        {"n": n, "article_id": row["id"], "ord": 0, "source_id": row["source_id"], "title": row["title"],
+         "author": "方伟", "date": "2024-05-01", "heading": "", "text": row["body_text"][:200], "cited": True,
+         "url": f"/articles/{row['id']}"}
+        for n, row in enumerate(conn.execute(
+            "SELECT id, source_id, title, body_text FROM articles ORDER BY id LIMIT 2").fetchall(), start=1)
+    ]
+    scope = {"form": ask_forms.clean("free", {"question": question}),
+             "source_ids": [row["id"] for row in conn.execute("SELECT id FROM sources").fetchall()]}
+    old = conn.execute(
+        "INSERT INTO llm_answers (question, scope, answer, citations, model, status, stats)"
+        " VALUES (%s, %s, %s, %s, 'synthetic', 'done', %s) RETURNING id",
+        (question, Jsonb(scope), ARTICLE, Jsonb(citations),
+         Jsonb({"version": ask_forms.ARRANGED - 1, "llm": {"provider": library.llm_provider, "effort": "high"}})),
+    ).fetchone()["id"]
+    conn.commit()
+    with TestClient(create_app(library)) as client:
+        page = client.get(f"/ask/{old}").text
+        sources_page = client.get(f"/ask/{old}/passages").text
+        # 在搜索页再搜一遍，不拿这一篇顶。
+        found = client.get("/search", params={"q": question}).text
+        swapped = client.post("/ask", data=_fields(page, '<div class="again">'), follow_redirects=False)
+        fresh = client.get(swapped.headers["location"]).text
+    assert f"<h1>{question}</h1>" in page and "AI 写的一篇长文" in page and "换成挑出来的原文" in page
     assert '<label class="q f" for="r1">宁德时代的毛利率在回升</label>' in page
     assert [title for title in ("产能", "价格", "需求") if f">{title}</a></li>" in page] == ["产能", "价格", "需求"]
     # 接着问：普通问题填进框里，正好是现成问法的填进那一句；都只是填好，不直接开写。
     assert 'href="/search?q=%E5%AE%81%E5%BE%B7' in page
     assert re.search(r'href="/search\?form=explain&amp;slot_company=[%\w]+#f-explain"', page)
-    assert "<b>宁德时代的毛利率怎么样</b>" in history and "<span>宁德时代的毛利率在回升。</span>" in history
-    scope = conn.execute("SELECT scope FROM llm_answers").fetchone()["scope"]
-    assert scope["form"] == {"id": "free", "slots": {"question": "宁德时代的毛利率怎么样"}}
+    assert "写进去的 2 段" in sources_page
+    assert '<form class="offer"' in found and f"/ask/{old}" not in found
+    assert swapped.headers["location"] != f"/ask/{old}" and 'id="made"' in fresh and _arranged_times(model) == 1
 
 
 def test_buttons_that_stored_instructions_are_listed_by_what_they_ask(conn, library):
@@ -170,8 +222,8 @@ def test_buttons_that_stored_instructions_are_listed_by_what_they_ask(conn, libr
         assert "每条带出处" not in listed and "结论：" not in listed
 
 
-def test_an_old_one_that_failed_is_rewritten_the_new_way(conn, library, model):
-    """12-23 以前登记的没记问法。没写成的点「重写」，照现在的写法写，题目也换成它问的事。"""
+def test_an_old_one_that_failed_is_read_the_new_way(conn, library, model):
+    """12-23 以前登记的没记问法。没写成的点「再来一遍」，照现在的做法来，题目也换成它问的事。"""
     asked, told = next((asked, told) for asked, told in ask_forms.OLD_BUTTONS.items() if "这家公司" in told)
     old = conn.execute(
         "INSERT INTO llm_answers (question, scope, answer, status, error) VALUES (%s, %s, '', 'error', '超时')"
@@ -180,45 +232,48 @@ def test_an_old_one_that_failed_is_rewritten_the_new_way(conn, library, model):
     ).fetchone()["id"]
     conn.commit()
     with TestClient(create_app(library)) as client:
+        before = client.get(f"/ask/{old}").text
         client.post(f"/ask/{old}/retry", follow_redirects=False)
         page = client.get(f"/ask/{old}").text
+    assert "超时" in before and "再来一遍</button>" in before
     row = conn.execute("SELECT question, scope, status FROM llm_answers").fetchone()
     assert (row["question"], row["status"]) == (told, "done")
-    assert row["scope"]["form"] == {"id": "free", "slots": {"question": told}} and f"<h1>{told}</h1>" in page
+    assert row["scope"]["form"] == {"id": "free", "slots": {"question": told}} and f"{told}</h1>" in page
 
 
-def test_the_same_question_opens_what_was_written_before(conn, library, model):
+def test_the_same_question_opens_what_was_read_before(conn, library, model):
+    question = {"q": "宁德时代的毛利率怎么样"}
     with TestClient(create_app(library)) as client:
-        first = client.post("/ask", data={"q": "宁德时代的毛利率怎么样"}, follow_redirects=False).headers["location"]
-        again = client.post("/ask", data={"q": "宁德时代的毛利率怎么样"}, follow_redirects=False).headers["location"]
+        first = client.post("/ask", data=question, follow_redirects=False).headers["location"]
+        again = client.post("/ask", data=question, follow_redirects=False).headers["location"]
         page = client.get(again).text
-        assert again == f"{first}?again=1" and len(model) == 1
-        assert "写的。</span>" in page and "再写一篇</button>" in page
-        assert "再写一篇" not in client.get(first).text
-        # 点「再写一篇」：同一个问题、同一个范围，另写一篇。
-        fields = _fields(page, '<div class="again">')
+        assert again == first and _arranged_times(model) == 1
+        # 点「再整理一遍」：同一个问题、同一个范围，另读一次。
+        assert "再整理一遍</button>" in page
+        fields = _fields(page.split('<footer class="made-foot">', 1)[1], '<form action="/ask" method="post">')
         fresh = client.post("/ask", data=fields, follow_redirects=False).headers["location"]
-        assert fresh != first and len(model) == 2 and "again" not in fresh
-        # 只看方伟是另一个范围，不拿全库的那篇顶。
-        client.post("/ask", data={"q": "宁德时代的毛利率怎么样", "author": "方伟"})
-        assert len(model) == 3
-        # 30 天以前写的不算。
+        assert fresh != first and _arranged_times(model) == 2
+        # 只看方伟是另一个范围，不拿全库的那次顶。
+        client.post("/ask", data={**question, "author": "方伟"})
+        assert _arranged_times(model) == 3
+        # 30 天以前读的不算。
         conn.execute("UPDATE llm_answers SET created_at = now() - interval '40 days'")
         conn.commit()
-        client.post("/ask", data={"q": "宁德时代的毛利率怎么样"})
-    assert len(model) == 4
+        client.post("/ask", data=question)
+    assert _arranged_times(model) == 4
 
 
-def test_a_filled_sentence_is_written_its_own_way(conn, library, model):
+def test_a_filled_sentence_is_read_its_own_way(conn, library, model):
     with TestClient(create_app(library)) as client:
         posted = client.post("/ask", data={"form": "explain", "slot_company": "宁德时代"}, follow_redirects=False)
         page = client.get(posted.headers["location"]).text
-        # 在框里写成一样的一句，也按这种问法，还是同一篇。
+        # 在框里写成一样的一句，也按这种问法，还是同一条。
         typed = client.post("/ask", data={"q": "讲懂宁德时代这门生意？"}, follow_redirects=False)
-    assert '<h1>讲懂<span class="fill short">宁德时代</span>这门生意</h1>' in page
-    assert typed.headers["location"] == f"{posted.headers['location']}?again=1" and _count(conn) == 1
+    assert "讲懂宁德时代这门生意</h1>" in page
+    assert typed.headers["location"] == posted.headers["location"] and _count(conn) == 1
     scope = conn.execute("SELECT scope FROM llm_answers").fetchone()["scope"]
     assert scope["form"] == {"id": "explain", "slots": {"company": "宁德时代"}}
+    assert model.system("arrange") == ask_forms.arrange_prompt(scope["form"])
 
 
 @pytest.mark.parametrize(("data", "said"), [
@@ -231,7 +286,7 @@ def test_a_wrongly_filled_sentence_says_so_and_keeps_what_was_typed(conn, librar
     with TestClient(create_app(library)) as client:
         answer = client.post("/ask", data=data)
     assert answer.status_code == 400 and said in html.unescape(answer.text)
-    assert 'role="alert"' in answer.text and _count(conn) == 0 and not model
+    assert 'role="alert"' in answer.text and _count(conn) == 0 and model.calls == []
     if data.get("slot_a"):
         # 提示写在那一句下面，填的字还在。问法认不出来的写在最上面。
         row = answer.text.split('<li id="f-compare">', 1)[1].split("</li>", 1)[0]
@@ -244,25 +299,20 @@ def test_an_empty_question_goes_back_with_its_range(conn, library, model):
         assert back.status_code == 303
         assert back.headers["location"] == "/search?author=%E6%96%B9%E4%BC%9F&from=2024-01-01"
         assert client.post("/ask", data={"q": "库存"}, headers={"Origin": "https://evil.example"}).status_code == 403
-    assert _count(conn) == 0 and not model
+    assert _count(conn) == 0 and model.calls == []
 
 
-def test_waiting_page_shows_the_steps_and_the_part_updates(conn, library, monkeypatch):
-    release = threading.Event()
-    started = threading.Event()
+def test_while_it_reads_the_search_page_stays_with_the_step_on_top(conn, library, monkeypatch, model):
+    """还在读的时候，/ask/{id} 就是搜索页：进度在最上面，下面照样是搜到的原文。"""
+    release, started = threading.Event(), threading.Event()
+    arrange = model.arrange
 
-    def chat(_settings, messages, on_text=None, **_kwargs):
-        if messages[0]["content"].startswith(ask_module.EXPAND_PROMPT):
-            return "{}", "synthetic"
-        if on_text:
-            on_text("宁德时代的毛利率在回升[1]。\n\n## 产能\n\n库存在降[1「写到一")
-            started.set()
-            release.wait(10)
-        return ANSWER, "synthetic-model"
+    def held(text):
+        started.set()
+        release.wait(10)
+        return arrange(text)
 
-    monkeypatch.setattr(ask_module, "PROGRESS_EVERY", 0)
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
-    monkeypatch.setattr(ask_module, "chat", chat)
+    model.arrange = held
     monkeypatch.setattr(ask_module, "_inline", lambda: False)
     with TestClient(create_app(library)) as client:
         path = client.post("/ask", data={"q": "宁德时代的毛利率怎么样"}, follow_redirects=False).headers["location"]
@@ -270,7 +320,8 @@ def test_waiting_page_shows_the_steps_and_the_part_updates(conn, library, monkey
             assert started.wait(10)
             page = client.get(path).text
             part = client.get(f"{path}/part")
-            history = client.get("/search").text
+            searched = client.get("/search", params={"q": "宁德时代的毛利率怎么样"}).text
+            history = client.get("/ask/past").text
         finally:
             release.set()
         for _ in range(100):
@@ -278,14 +329,13 @@ def test_waiting_page_shows_the_steps_and_the_part_updates(conn, library, monkey
             if done.headers["X-Answer-Status"] != "running":
                 break
             threading.Event().wait(0.05)
-    assert "<title>正在写：宁德时代的毛利率怎么样" in page and "可以关掉这一页" in page
-    assert "正在写</b>" in page and "找到了</b>" in page and "读完了</b>" in page
-    assert part.headers["X-Answer-Status"] == "running" and part.headers["X-Answer-Stage"] == "writing"
-    # 写出来的半截先看，没写完的标记不露出来；写完以前没有「接着问」和页脚。
-    assert "库存在降" in part.text and "写到一" not in part.text and "<footer" not in part.text
-    assert "<span>正在写</span>" in history
-    assert done.headers["X-Answer-Status"] == "done" and 'class="steps"' not in done.text
-    assert "接着问" in done.text and "synthetic-model" in done.text
+    for shown in (page, searched):
+        assert "正在挑讲得最透的几段" in shown and "可以关掉这一页" in shown
+        assert '<ol class="founds">' in shown and '<form class="offer"' not in shown
+    assert part.headers["X-Answer-Status"] == "running" and part.text.lstrip().startswith("<section")
+    assert "<span>正在读</span>" in history
+    assert done.headers["X-Answer-Status"] == "done" and "可以关掉这一页" not in done.text
+    assert "宁德时代的库存在降" in done.text
 
 
 def _choices(page, name):
@@ -295,7 +345,7 @@ def _choices(page, name):
 
 
 def test_reader_picks_the_model_and_how_much_to_read(conn, library, model):
-    """读多少、用哪个模型收在按钮下面，第一项是默认。选了什么记在那一次提问上，写完的页脚写着。"""
+    """读多少、用哪个模型收在按钮下面，第一项是默认。选了什么记在那一次提问上，读完的页脚写着。"""
     with TestClient(create_app(replace(library, llm_provider="deepseek"))) as client:
         page = client.get("/search", params={"q": "宁德时代的库存"}).text
         assert [value for value, _label in _choices(page, "depth")] == ["full", "fast"]
@@ -308,9 +358,9 @@ def test_reader_picks_the_model_and_how_much_to_read(conn, library, model):
         stats = conn.execute("SELECT stats FROM llm_answers").fetchone()["stats"]
         assert stats["llm"] == {"provider": "deepseek", "effort": "high", "depth": "fast"}
         answer = client.get(path).text
-        # 只读了一部分：页脚写着读了几段，给一个读完全部再写的按钮，问题、范围和模型照旧。
-        assert "synthetic-model · 想得深</p>" in answer and "这一篇只读了最相关的 " in answer
-        fields = _fields(answer, "这一篇只读了最相关的")
+        # 只读了一部分：页脚写着读了几段，给一个读完全部再整理的按钮，问题、范围和模型照旧。
+        assert f"{arranging.NAME} · 想得深</p>" in answer and "这一次只读了最相关的 " in answer
+        fields = _fields(answer, "这一次只读了最相关的")
         assert (fields["q"], fields["depth"], fields["llm"]) == ("宁德时代的库存", "full", "deepseek:high")
         full = client.post("/ask", data=fields, follow_redirects=False).headers["location"]
         assert full != path and "只读了最相关的" not in client.get(full).text
@@ -318,21 +368,21 @@ def test_reader_picks_the_model_and_how_much_to_read(conn, library, model):
         odd = client.post(
             "/ask", data={"q": "宁德时代的产能", "depth": "很深", "llm": "没有:这个"}, follow_redirects=False,
         )
-    assert odd.status_code == 303 and len(model) == 3
+    assert odd.status_code == 303 and _arranged_times(model) == 3
 
 
-def test_passages_page_splits_what_was_used_from_what_was_only_read(conn, library, model, monkeypatch):
-    monkeypatch.setattr(ask_module, "chat", lambda *_args, **_kwargs: ("宁德时代的库存在降[1]。", "synthetic-model"))
+def test_passages_page_splits_what_was_picked_from_what_was_only_read(conn, library, model):
+    model.arrange = arranging.page(("库存", [{"n": 1, "from": 1, "to": 2}]), lead="宁德时代的库存在降[1]。")
     with TestClient(create_app(library)) as client:
         path = client.post("/ask", data={"q": "宁德时代的产能和库存"}, follow_redirects=False).headers["location"]
         page = client.get(path).text
         passages = client.get(f"{path}/passages")
         total = len(client.get(f"/api/v1/answers/{path.rsplit('/', 1)[1]}").json()["citations"])
         assert client.get("/ask/999999/passages").status_code == client.get("/ask/999999/part").status_code == 404
-    assert total > 1 and f"用到的原文 {total} 段，出自 " in page
-    assert "写进去的 1 段" in passages.text and f"读过，没写进去的 {total - 1} 段" in passages.text
-    # 写进去的直接摆出来，只读过的点一下才展开。
-    used, rest = passages.text.split("读过，没写进去的", 1)
+    assert total > 1 and f"读了 {total} 段，出自 " in page
+    assert "挑出来的 1 段" in passages.text and f"读过，没挑的 {total - 1} 段" in passages.text
+    # 挑出来的直接摆出来，只读过的点一下才展开。
+    used, rest = passages.text.split("读过，没挑的", 1)
     assert "<details>" not in used.split('<ol class="passages">', 1)[1] and rest.count("<details>") == total - 1
     assert passages.text.count('name="mark"') == total
     assert f'<a href="{path}">' in passages.text
@@ -374,21 +424,17 @@ def test_a_range_is_written_under_the_title_and_in_the_history(conn, library):
     }
 
 
-def test_an_unexpected_failure_is_told_plainly_and_kept_for_the_maintainers(conn, library, monkeypatch):
-    def broken(*_args, **_kwargs):
-        raise RuntimeError("synthetic /home/secret/path")
-
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
-    monkeypatch.setattr(ask_module, "expand_terms", lambda *_args, **_kwargs: {})
-    monkeypatch.setattr(ask_module, "chat", broken)
+def test_an_unexpected_failure_is_told_plainly_and_kept_for_the_maintainers(conn, library, model):
+    arrange, model.arrange = model.arrange, RuntimeError("synthetic /home/secret/path")
     with TestClient(create_app(library)) as client:
         path = client.post("/ask", data={"q": "宁德时代的产能"}, follow_redirects=False).headers["location"]
         page = client.get(path).text
         row = conn.execute("SELECT status, error, stats FROM llm_answers").fetchone()
-        monkeypatch.setattr(ask_module, "chat", lambda *_args, **_kwargs: ("写好了[1]。", "synthetic"))
+        model.arrange = arrange
         client.post(f"{path}/retry")
         after = conn.execute("SELECT status, stats FROM llm_answers").fetchone()
-    assert row["status"] == "error" and row["error"] == "没写成，程序出了错。可以重写。"
+    assert row["status"] == "error" and row["error"] == "程序出了错，没做成。可以再来一遍。"
     assert row["stats"]["failure"] == "RuntimeError: synthetic /home/secret/path"
-    assert "可以重写。" in page and "/home/secret" not in page and "先看找到的原文" in page
+    # 原因在最上面，下面照样是搜到的原文。
+    assert "可以再来一遍。" in page and "/home/secret" not in page and '<ol class="founds">' in page
     assert after["status"] == "done" and "failure" not in after["stats"]

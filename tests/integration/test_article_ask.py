@@ -76,13 +76,13 @@ def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, setting
         line = _ask(client, article, "line", {"line": LINE})
         here = _ask(client, article, "here", {"question": "为什么库存会降？", "beside": AROUND[:40]})
         whole = _ask(client, article, "here", {"question": "这篇讲的是什么道理？"})
-        # 试写的不出现；同一个问题重写过，只留最后一次。
+        # 试写的不出现；同一个问题又问过，只留最后一次。
         hidden = _ask(client, article, "line", {"line": "电池的价格两年里跌了一半"}, unlisted=True)
         again = _ask(client, article, "line", {"line": LINE})
         page = client.get(f"/articles/{article}").text
         note = client.get(f"/ask/{again}/note")
         history = client.get("/ask/past").text
-        home = client.get("/ask").text
+        home = client.get("/search").text
         assert client.get("/ask/999999/note").status_code == 404
     asked = _asked(page)
     assert again != line and hidden not in asked
@@ -96,10 +96,10 @@ def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, setting
     # 旁边那一条：只有正文，出处点开看原文，编号带上是哪一条，几条放在一页上不重名。
     assert note.headers["X-Answer-Status"] == "done" and "no-store" in note.headers["Cache-Control"]
     assert '<div class="txt">' in note.text and f'id="a{again}-' in note.text and "<h1" not in note.text
-    assert 'role="status"' not in note.text and "重写" not in note.text
-    # 「问过的」整页里有它，点过去回到文章里那一句；首页只列问库里问的。
+    assert 'role="status"' not in note.text and "再来一遍" not in note.text
+    # 「问过的」整页里有它，点过去回到文章里那一句；搜索页下面只列在那里问的。
     assert f'href="/articles/{article}#a-{again}"' in history and "在《电池厂的账》里问的" in history
-    assert "写好的都放在这里" in home and f"#a-{again}" not in home
+    assert "AI 读完的都放在这里" in home and f"#a-{again}" not in home
 
 
 def test_a_note_says_what_it_is_waiting_for_and_offers_another_try(conn, settings, model):
@@ -120,7 +120,7 @@ def test_a_note_says_what_it_is_waiting_for_and_offers_another_try(conn, setting
         assert '<p class="wait" role="status">正在写</p>' in waiting.text and 'class="txt"' not in waiting.text
         failed = note("error", error="问库没有写成，请再试一次。")
         assert failed.headers["X-Answer-Status"] == "error" and "问库没有写成，请再试一次。" in failed.text
-        assert f'action="/ask/{answer}/retry"' in failed.text and "重写" in failed.text
+        assert f'action="/ask/{answer}/retry"' in failed.text and "再来一遍" in failed.text
         # 没写成的不摆回文章页。
         assert answer not in _asked(client.get(f"/articles/{article}").text)
 
