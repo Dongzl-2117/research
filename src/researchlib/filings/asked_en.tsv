@@ -1,5 +1,5 @@
 # 读者常问的词（几种叫法用空格隔开）→ 美股财报的英文原文里怎么写（斜杠隔开，写词头：pric 认 price、pricing）。topic.py 用。
-云 云业务 云计算 云服务	cloud
+云 云业务 云计算 云服务	cloud/aws
 搜索	search
 广告	advertis/ads
 订阅	subscri

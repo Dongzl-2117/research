@@ -1299,8 +1299,8 @@ def _filings_ahead(
 def _part(query: Query, part: str) -> Groups:
     """在财报里找哪几个词，带上财报里的叫法。part 是问题里说哪一块的那几个字（Asked.part）。
 
-    产品名（「腾讯财报 视频号」）算公司的别名，单独写着的一个字（「阿里巴巴财报 云」）搜不了，「内容」平时是套话
-    （「奈飞年报 内容支出」里不是），都不在检索词里，照样要找。「有多少员工」和「员工数量」是一回事。
+    产品名（「腾讯财报 视频号」）算公司的别名，一个字的词（「阿里巴巴财报 云」「谷歌财报 云收入」）搜不了，「内容」平时
+    是套话（「奈飞年报 内容支出」里不是），都不在检索词里，照样要找。「有多少员工」和「员工数量」是一回事。
     """
     text, left = query.raw.casefold(), part.casefold()
 
@@ -1314,8 +1314,7 @@ def _part(query: Query, part: str) -> Groups:
     more = {form.casefold() for term in query.terms if term.kind == "company" for form in term.forms if len(form) > 1}
     more = {word for word in more if word in left} | {
         word for word in left.split() if len(word) == 1 and _is_cjk(word) and word in text.split()}
-    if "内容" in left and not any("内容" in form for form in known):
-        more.add("内容")
+    more |= {word for word in ("内容", "云") if word in left and not any(word in form for form in known)}
     if re.search(r"(?:多少|几)(?![钱倍年月天点]|\W|$)", text):  # 「有多少员工」「开了多少家门店」
         more.add("数量")
     most = max((weight for weight, _forms in groups), default=1.0)
