@@ -418,3 +418,25 @@ def test_runs_of_marks_do_not_stall():
     for mark in ("…", "，", "。", ". ", "；", "！？"):
         readable.excerpt(readable.tidy("开市客赚钱" + mark * 20000 + "开市客"), SHOP)
     assert time.monotonic() - started < 5
+
+
+def test_the_rows_the_opening_talks_about_are_pointed_out():
+    lines = [
+        "（截至12月31日止年度，百万元）", "Net sales〔净销售收入〕：2026年 972；2025年 880",
+        "会员费收入：2026年 59；2025年 53", "经营费用：", "Merchandise costs〔销售成本〕：2026年 842；2025年 780",
+        "经营利润：2026年 116；2025年 103",
+        "所得税：2026年 30；2025年 27",
+    ]
+    every = readable.units(lines)
+    table = readable.filed(readable.show(lines, every[1], every[5]))
+
+    def rows(said, shown=table):
+        return [line[0][0].split("：")[0] for line in readable.pointed(shown, said).lines if line[0][1] == "key"]
+
+    assert rows("经营利润约一半来自会员费。") == ["会员费收入", "经营利润"]
+    # 没说到的、只有两个字一样的（「经营」「销售」）、收着没摆出来的那一行，都不标；字一个不改。
+    assert rows("它在经营上省，销售也省。") == rows("所得税交得少。") == rows("") == []
+    assert readable.pointed(table, "会员费").text == table.text
+    # 摆出来的行行都说到，标了等于没标。
+    two = readable.filed(readable.show(lines, every[2], every[2]))
+    assert rows("会员费收入涨了。", two) == []

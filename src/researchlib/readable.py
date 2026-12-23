@@ -44,6 +44,7 @@ _NO_IMAGE = re.compile(r"\s*\*?\[外部图片已省略\]\*?\s*")
 # 人名中间的缩写（Brian T. Olsavsky）不算一句的结尾。
 _ENGLISH_END = re.compile(r"(?<!\b[A-Z])[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
 _CJK = re.compile(r"[\u3400-\u9fff]")
+_CJK_RUN = re.compile(r"[\u3400-\u9fff]{3,}")
 _STRONG = re.compile(r"[；;]")
 _WEAK = re.compile(r"[，,：:]")
 _CLAUSE = re.compile(r"[^，,；;：:。！？!?]+[，,；;：:。！？!?]*")
@@ -621,6 +622,26 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         laid[at] = ((lines[at], "name"),)
     hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
     return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
+
+
+def pointed(shown: Shown, said: str) -> Shown:
+    """摆出来的几行表格里，said 说到的那几行标出来：行名和它有三个字连着一样。说的是「经营利润约一半来自会员费」，
+    读者不用自己在七八行里找 11,685 和 5,907。没说到哪一行的、行行都说到的，不标。"""
+    def threes(text: str) -> set[str]:
+        return {run[at : at + 3] for run in _CJK_RUN.findall(text) for at in range(len(run) - 2)}
+
+    wanted = threes(said)
+    cells = [row("".join(text for text, _look in line)) for line in shown.lines]
+    seen = [
+        at for at, line in enumerate(shown.lines)
+        if cells[at] and cells[at].values and any(look != "rest" for _text, look in line)
+    ]
+    hits = {at for at in seen if threes(cells[at].label) & wanted}
+    if not hits or len(hits) == len(seen):
+        return shown
+    return replace(shown, lines=tuple(
+        tuple((text, "key") for text, _look in line) if at in hits else line for at, line in enumerate(shown.lines)
+    ))
 
 
 def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]:

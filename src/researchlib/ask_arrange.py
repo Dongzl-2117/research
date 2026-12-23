@@ -581,8 +581,14 @@ def markdown(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, 
     return "\n\n".join(out)
 
 
-def laid(item: dict, cut: Cut) -> readable.Shown:
-    """这一处排成页面上的样子：前后文先收着，画线的半句标出来。资料里找不到这几句的，只摆这几句。"""
+def told(lead: str, at: int) -> str:
+    """开头几句里，标着页面上第 at 处的那几句。"""
+    return "".join(lead[a:b] for a, b in ask_quotes.sentences(lead) if at in ask_quotes.cited(lead[a:b]))
+
+
+def laid(item: dict, cut: Cut, said: str = "") -> readable.Shown:
+    """这一处排成页面上的样子：前后文先收着，画线的半句标出来。资料里找不到这几句的，只摆这几句。
+    said 是开头和小标题怎么说它的，财报里的几行表格照它标出说到的那几行。"""
     page = paged(item)
     lines, found = page.lines, page.find(cut.text)
     if found is None:
@@ -598,4 +604,4 @@ def laid(item: dict, cut: Cut) -> readable.Shown:
             key = (number, low + spot[0], low + spot[1])
             break
     shown = readable.show(lines, first, last, key)
-    return readable.filed(shown) if item.get("official") else shown
+    return readable.pointed(readable.filed(shown), said) if item.get("official") else shown

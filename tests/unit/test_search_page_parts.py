@@ -175,6 +175,9 @@ def test_other_columns_start_another_table_and_a_wide_one_can_be_slid():
     html = _filing(lines, 0, 2)
     assert html.count("<table>") == 2 and html.count('role="region"') == 1
     assert html.endswith("<p>公司靠会员费赚钱；货按成本价卖。</p>")
+    # 列名太长要折行：折在月、止后面，不把「52周」拆开。
+    dated = _filing(["收入：2026年8月30日止52周 1；2025年8月31日止52周 2"], 0, 0)
+    assert '<th scope="col">2026年<wbr>8月<wbr>30日止<wbr>52周</th>' in dated
 
 
 def test_rows_in_an_article_stay_as_the_author_wrote_them():

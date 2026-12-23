@@ -448,3 +448,14 @@ def test_the_page_shows_the_piece_with_its_neighbours_tucked_away():
     # 资料后来重新切过、找不到这几句了，照样摆得出来。
     lost = arrange.laid({**item, "text": "改过了的一段，和原来的没有一句一样。"}, cut)
     assert lost.text == cut.text and lost.hidden == 0
+
+
+def test_the_opening_sentences_about_a_piece_are_found_by_its_number():
+    lead = "货按成本价卖[1]。经营利润约一半来自会员费[3][4]；对手学不会[7]。新店先亏[2]。"
+    assert arrange.told(lead, 4) == "经营利润约一半来自会员费[3][4]；对手学不会[7]。"
+    assert arrange.told(lead, 2) == "新店先亏[2]。" and arrange.told(lead, 5) == ""
+    rows = "会员费收入：2026年 59；2025年 53\n经营利润：2026年 116；2025年 103"
+    item, cut = _item(3, f"（百万元）\n{rows}") | {"official": True}, arrange.Cut(3, rows, "")
+    looks = {line[0][0].split("：")[0]: line[0][1] for line in arrange.laid(item, cut, "赚的是会员费").lines}
+    assert looks == {"（百万元）": "name", "会员费收入": "key", "经营利润": ""}
+    assert not any(look == "key" for line in arrange.laid(item, cut).lines for _text, look in line)
