@@ -476,7 +476,8 @@ def unit_zh(caption: str, cells: str) -> str:
     if scale is None:
         return ""
     many = _SCALES[scale[1].lower()]
-    if re.search(r"\bshares\s+$", caption[:scale.start()], re.I) and not any(sign.search(caption) for sign, _ in _MONEY):
+    shares = re.search(r"\bshares\s+$", caption[:scale.start()], re.I)
+    if shares and not any(sign.search(caption) for sign, _form in _MONEY):
         return f"以{many}股计"  # 「Shares in thousands」：表里的「$」是每股的价钱
     money = next((form for said in (caption, cells) for sign, form in _MONEY if sign.search(said)), "")
     return money.format(many) if money else f"以{many}计"
