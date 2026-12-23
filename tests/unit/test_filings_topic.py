@@ -2,14 +2,14 @@
 
 import pytest
 
-from researchlib.filings.topic import TOLD, footnote, named, telling
+from researchlib.filings.topic import TOLD, about, footnote, named, telling, turned, written
 from researchlib.readable import excerpt
 
 
-def pick(words: str, *chunks: tuple[str, str]) -> tuple[int, str] | None:
+def pick(words: str, *chunks: tuple[str, str], **how) -> tuple[int, str] | None:
     """在哪一段、从哪一句看起。chunks 是（标题, 正文）。"""
     rows = [{"ord": at, "heading": heading, "body": body} for at, (heading, body) in enumerate(chunks)]
-    told = telling(rows, named([(1.0, [word]) for word in words.split()], "".join(words.split())))
+    told = telling(rows, named([(1.0, [word]) for word in words.split()], "".join(words.split())), **how)
     return told and told[:2]
 
 
@@ -296,6 +296,71 @@ def test_a_footnote_is_neither_chosen_nor_carried():
     assert [footnote(line) for line in lines] == [True, False, True]
     assert footnote("附注：") and footnote("⁽¹⁾ 2026年宣派的股息。")
     assert not footnote("4. 汽车业务") and not footnote("5 汽车：2026年 3")
+    # 也这么起头，讲的是为什么变了、变了多少。
+    assert not footnote("注1：因市场需求偏弱，公司产品销量减少，本报告期收入同比下降。")
+    assert not footnote("(2) 上半年毛利率为 26.8%，较去年同期上升 0.4 个百分点。")
+    assert footnote("(2) 同比变动按可比口径计算。")
     groups = [(1.0, ["汽车"])]
     assert excerpt(lines, groups).text.startswith("4 汽车门店")
     assert excerpt(lines, groups, skip=footnote).text == "汽车收入为人民币227亿元。"
+
+
+NOTE = ("变动的情况及原因", "注1：因市场需求偏弱，公司产品销量减少，本报告期收入同比下降。")
+ROW = ("主要财务数据", "营业收入（元）：本报告期 8,173,950,411；本报告期比上年同期增减 -52.66%")
+
+
+def test_why_is_answered_by_the_reason_and_not_by_a_figure():
+    assert pick("收入", ROW, NOTE, why=True) == (1, NOTE[1])
+    assert pick("收入", ROW, NOTE)[0] == 0
+    # 没写原因的，照样给那一行数。「抵销」是科目，运费为什么降里提到一句海外收入也不是在讲它。
+    parts = ("分部信息", "营业收入：商品销售 4,367；物业 664；分部间抵销 -275；合计 5,307")
+    assert pick("收入", ROW, parts, why=True)[0] == 0
+    freight = ("开支", "运输开支由去年上半年的人民币677百万元下降4.8%至645百万元，主要因为海外收入下降。")
+    abroad = ("按地区划分的收入", "海外收入由去年上半年的人民币30亿元下降至人民币25亿元。")
+    assert pick("海外 收入", freight, abroad, why=True)[0] == 1
+    # 全公司的那一句没说为什么，就从最像在讲它的、讲了原因的那一块业务看起。
+    whole = ("毛利率", "毛利率由去年第三季度的22.9%下降至今年第三季度的20.2%。下表载列各分部的毛利率。")
+    phones = ("毛利率", "手机毛利率由去年第三季度的11.1%下降至今年第三季度的9.2%，主要是由于零部件涨价。")
+    assert pick("毛利率", whole, phones, why=True)[0] == 1 and pick("毛利率", whole, phones)[0] == 0
+
+
+def test_the_reason_is_read_out_of_the_ways_filings_put_it():
+    dull = ("业务回顾", "存货为人民币23亿元，较去年同期增加。")
+    for said in ("存货随门店增加而相应增加至人民币23亿元。", "存货同比增加，新店备货使得期末余额达到人民币23亿元。",
+                 "渠道调整带来了存货的优化，期末为人民币23亿元。", "存货增加的主要原因如下。原料涨价前多备了货。"):
+        assert pick("存货", dull, ("业务回顾", said), why=True)[0] == 1, said
+    for said in ("因地制宜地管理存货，期末为人民币23亿元。", "基于上述原因，存货为人民币23亿元。"):
+        assert pick("存货", dull, ("业务回顾", said), why=True)[0] == 0, said
+
+
+@pytest.mark.parametrize(("word", "direction"), [
+    ("下滑", True), ("上升", True), ("提升原因", True), ("变化", True), ("放缓", True), ("涨", True),
+    ("增值", False), ("提取", False), ("变现", False), ("上市", False), ("原材料", False), ("", False),
+])
+def test_which_way_it_moved(word, direction):
+    assert turned(word) is direction
+
+
+def test_which_way_it_moved_is_not_something_to_look_for():
+    """读者写「下滑」，财报写「减少」。只问了「为什么涨」的，也只有这个词能找。"""
+    sales, fell = (1.0, ["收入"]), (2.0, ["下滑"])
+    assert about([sales, fell]) == [sales] and about([fell]) == [fell]
+
+
+def test_a_passage_is_searched_in_the_words_it_uses():
+    asked = [(1.0, ["库存"])]
+    assert written(asked, "渠道库存健康，存货增加。") == asked
+    assert "存货" in written(asked, "期末存货为人民币23亿元。")[0][1]
+    assert "inventor" in written(asked, "In the quarter the inventories fell, and the stores reopened.")[0][1]
+
+
+def test_the_reporting_period_of_an_annual_report_is_the_year():
+    year = ("关于净息差", "报告期内，净息差为1.87%，同比下降11个基点；第四季度，净息差为1.86%。")
+    quarter = ("净利息收入", "第四季度净息差为1.86%，同比下降9个基点。")
+    assert pick("净息差", quarter, year, longer=True)[0] == 1
+
+
+def test_what_the_market_did_is_not_what_the_company_did():
+    market = ("市场回顾", "海外消费需求持续受压，部分品牌的增长放缓至3%。")
+    own = ("业务回顾", "在海外，我们与当地零售商合作开设门店。")
+    assert pick("海外", market, own)[0] == 1

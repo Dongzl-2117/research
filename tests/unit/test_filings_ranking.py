@@ -168,19 +168,23 @@ def test_a_filing_title_says_whose_and_which_year(title, parts):
 def test_the_newest_filing_of_a_company_comes_first():
     now, before = datetime(2026, 8, 20, tzinfo=SHANGHAI), datetime(2024, 8, 20, tzinfo=SHANGHAI)
     said = "存货周转天数从 123 天增加到 201 天。"
-    assert filing_factor(ASKED, said, now, now, asked=True) == 1.0
-    assert 0.6 < filing_factor(ASKED, said, before, now, asked=True) < 0.7
+    assert filing_factor(ASKED, said, now, now, tables=True) == 1.0
+    assert 0.6 < filing_factor(ASKED, said, before, now, tables=True) < 0.7
     # 问了哪一年、问来龙去脉的，旧的不压。
-    assert filing_factor(replace(ASKED, years=[2024]), said, before, now, asked=True) == 1.0
-    assert filing_factor(replace(ASKED, timeline=True), said, before, now, asked=True) == 1.0
+    assert filing_factor(replace(ASKED, years=[2024]), said, before, now, tables=True) == 1.0
+    assert filing_factor(replace(ASKED, timeline=True), said, before, now, tables=True) == 1.0
 
 
-def test_a_bare_table_counts_half_when_no_company_is_named():
+def test_a_bare_table_counts_half_when_a_figure_is_no_answer():
+    """没点公司的、问为什么的。"""
     day = datetime(2026, 8, 20, tzinfo=SHANGHAI)
     table = "〔第 9 页〕\n（人民币千元）\n原材料：期初余额 360,585；期末余额 644,898"
-    assert filing_factor(QUERY, table, day, day, asked=False) == 0.5
-    assert filing_factor(ASKED, table, day, day, asked=True) == 1.0
-    assert filing_factor(QUERY, table + "\n跌价主要因为部分车型降价。", day, day, asked=False) == 1.0
+    assert filing_factor(QUERY, table, day, day, tables=False) == 0.5
+    assert filing_factor(ASKED, table, day, day, tables=True) == 1.0
+    assert filing_factor(QUERY, table + "\n跌价主要因为部分车型降价。", day, day, tables=False) == 1.0
+    # A 股利润表底下照例写着的一句，不算说明。
+    boiler = "\n本期发生同一控制下企业合并的，被合并方在合并前实现的净利润为：0元，上期为：0元。"
+    assert filing_factor(QUERY, table + boiler, day, day, tables=False) == 0.5
 
 
 @pytest.mark.parametrize(("body", "expected"), [
