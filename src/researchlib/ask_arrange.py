@@ -23,6 +23,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from researchlib import ask_picks, ask_quotes, readable
+from researchlib.filings import PAGE_ROW, name_above
 from researchlib.financial_evidence import numeric_signature
 
 # 一处原文多少字。太短看不出在说什么，太长手机上要翻两三屏，后面的就没人读了。
@@ -155,24 +156,17 @@ def candidates(
 
 
 def credit(item: dict) -> str:
-    """谁写的、哪一天、哪一篇。公司自己的利润表再写上是哪一期、什么单位。"""
+    """谁写的、哪一天、哪一篇。"""
     title = item.get("title") or ""
     parts = [item.get("author") or "", item.get("date") or "", title if "《" in title else f"《{title}》"]
-    if item.get("books"):
-        parts += ["公司自己的利润表", caption(item)]
-    return " · ".join(part for part in parts if part)
+    return " · ".join(part for part in [*parts, "公司自己的利润表" if item.get("books") else ""] if part)
 
 
-def _table_head(item: dict) -> list[str]:
-    """财报原表开头写着第几页、哪一期、什么单位的几行：「〔第 2 页〕」「（截至6月30日止六个月，人民币千元）」。"""
-    rows = item["text"].split("\n")
-    return [row for row in rows[:3] if row[:1] + row[-1:] in ("〔〕", "（）")]
-
-
-def caption(item: dict) -> str:
-    """公司自己的利润表是哪一期、什么单位。只摘几行出来时，读者要靠它才看得懂。别的资料是空的。"""
-    head = _table_head(item) if item.get("books") else []
-    return next((row[1:-1] for row in head if row[0] == "（"), "")
+def name_row(item: dict, page: Page, cut: Cut) -> str:
+    """摘的是公司财报里表格的几行时，它们的表名（哪一期、什么单位），照原样。别的是空的。"""
+    found = page.find(cut.text) if item.get("official") else None
+    at = name_above(page.lines, page.units[found[0]].line) if found else None
+    return page.lines[at] if at is not None else ""
 
 
 def material(items: Iterable[dict], pages: Mapping[int, Page], reasons: Mapping[int, str]) -> str:
@@ -352,7 +346,8 @@ def proof(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Pag
                 f"{'●' if first <= number <= last else '　'}{number + 1}｜{page.sentence(number)}"
                 for number in range(max(0, first - AROUND), min(len(page.units), last + AROUND + 1))
             ]
-            out.append("\n".join([f"（{at}）{credit(items[cut.n])}", *rows]))
+            named = name_row(items[cut.n], page, cut)
+            out.append("\n".join([f"（{at}）{credit(items[cut.n])}{named}", *rows]))
     return "\n\n".join(out)
 
 
@@ -413,17 +408,17 @@ def _moved(lead: str, places: Mapping[int, int]) -> str:
 # —— 开头几句拿选中的原文核对 ——
 
 
-def evidence(arranged: Arranged, items: Mapping[int, dict]) -> list[dict]:
+def evidence(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Page]) -> list[dict]:
     """选中的几处各当一条资料，编号是页面上的第几处。只有这几句，前后文不算：读者看得见的才算根据。
 
-    公司自己的利润表带上表头那两行，不然不知道单位，「53.2 亿美元」和「5,323」对不上。
+    公司财报的带上第几页和表名那两行，citecheck 靠它们认：没有单位，「53.2 亿美元」和「5,323」对不上。
     """
     out = []
     for at, cut in enumerate(arranged.cuts, start=1):
         item = items[cut.n]
-        head = _table_head(item) if item.get("books") else []
-        text = "\n".join([*(row for row in head if row not in cut.text), cut.text])
-        out.append({**item, "n": at, "text": text, "before": "", "after": ""})
+        marked = PAGE_ROW.search(item["text"]) if item.get("official") else None
+        rows = [marked[0] if marked else "", name_row(item, pages[cut.n], cut), cut.text]
+        out.append({**item, "n": at, "text": "\n".join(row for row in rows if row), "before": "", "after": ""})
     return out
 
 
@@ -472,7 +467,7 @@ def from_json(data) -> Arranged | None:
     )
 
 
-def markdown(arranged: Arranged, items: Mapping[int, dict], nothing: str) -> str:
+def markdown(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Page], nothing: str) -> str:
     """接口和 MCP 看的 answer，列表里跟在题目下面的那句也从这里取。编号是资料的编号。一处都没选的是 nothing。"""
     if not arranged.groups:
         return nothing
@@ -483,7 +478,8 @@ def markdown(arranged: Arranged, items: Mapping[int, dict], nothing: str) -> str
         if group.title:
             out.append(f"## {group.title}")
         for cut in group.cuts:
-            quoted = "\n>\n".join(f"> {line}" for line in cut.text.split("\n"))
+            named = name_row(items[cut.n], pages[cut.n], cut)
+            quoted = "\n>\n".join(f"> {line}" for line in [named, *cut.text.split("\n")] if line)
             out.append(f"{quoted}\n>\n> {credit(items[cut.n])} [{cut.n}]")
     return "\n\n".join(out)
 
@@ -504,4 +500,5 @@ def laid(item: dict, cut: Cut) -> readable.Shown:
         if cut.key and (spot := ask_quotes.span(cut.key, lines[number][low:high])):
             key = (number, low + spot[0], low + spot[1])
             break
-    return readable.show(lines, first, last, key)
+    shown = readable.show(lines, first, last, key)
+    return readable.named(shown) if item.get("official") else shown

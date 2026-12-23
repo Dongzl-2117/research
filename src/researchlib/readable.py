@@ -14,6 +14,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from researchlib.ask_quotes import sentences, squash
+from researchlib.filings import PAGE_ROW, name_above
 from researchlib.output_safety import redact_subscription_links
 from researchlib.present_text import polish_display_text, rejoin_chunk_lines
 
@@ -72,7 +73,8 @@ class Unit:
 
 @dataclass(frozen=True)
 class Shown:
-    """排好的一段。lines 一行一段，每段切成几截 (文字, 样子)：样子是空的照常显示，"key" 画线，"rest" 先收着。"""
+    """排好的一段。lines 一行一段，每段切成几截 (文字, 样子)：样子是空的照常显示，"key" 画线，"rest" 先收着，
+    "name" 是下面几行表格的表名。"""
 
     lines: tuple[tuple[tuple[str, str], ...], ...]
     chars: int
@@ -94,15 +96,17 @@ class Shown:
 def tidy(text: str) -> list[str]:
     """库里的一段正文排成页面上的几行，和阅读页同一套规则：被排版切开的句子接回去，订阅地址遮掉。
 
-    2016 年前后的 Stratechery，引文在正文里连着写两遍；一字不差的长行只留第一次。
+    2016 年前后的 Stratechery，引文在正文里连着写两遍；一字不差的长行只留第一次。公司财报的不去重：两张表里
+    有一样的行；写着第几页的那一行不摆，点标题就到那一页。
     """
     clean = polish_display_text(redact_subscription_links(text or "")).translate(_INVISIBLE)
+    filing = PAGE_ROW.search(clean) is not None
     seen: set[str] = set()
     out = []
     for line in rejoin_chunk_lines(clean):
-        if _NO_IMAGE.fullmatch(line) or line in seen:
+        if _NO_IMAGE.fullmatch(line) or PAGE_ROW.fullmatch(line) or line in seen:
             continue
-        if len(line) >= REPEATED:
+        if len(line) >= REPEATED and not filing:
             seen.add(line)
         out.append(line)
     return out
@@ -336,6 +340,17 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
         shown += b - a
     chars = sum(len(line) for line in lines)
     return Shown(tuple(out), chars, chars - shown)
+
+
+def named(shown: Shown) -> Shown:
+    """公司财报的表格只摆出几行的，把上面那行表名也摆出来：不知道哪一期、什么单位，「5,907」读不懂。"""
+    lines = ["".join(text for text, _look in line) for line in shown.lines]
+    first = next((at for at, line in enumerate(shown.lines) if any(look != "rest" for _text, look in line)), None)
+    at = name_above(lines, first) if first is not None else None
+    if at is None:
+        return shown
+    laid = (*shown.lines[:at], ((lines[at], "name"),), *shown.lines[at + 1 :])
+    return replace(shown, lines=laid, hidden=shown.hidden - len(lines[at]))
 
 
 def leans(text: str) -> bool:

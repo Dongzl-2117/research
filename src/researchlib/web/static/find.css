@@ -104,6 +104,7 @@
 .find .who a:hover { color: var(--accent-ink); }
 .find .said .words { margin-top: 6px; color: var(--prose-ink); font-size: 17px; line-height: 1.85; overflow-wrap: anywhere; text-wrap: pretty; }
 .find .words p + p { margin-top: 8px; }
+.find .words .unit { color: var(--ink-3); font-size: 14px; line-height: 1.6; }
 .find .words mark { background: none; color: inherit; text-decoration: underline 2px color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 6px; text-decoration-skip-ink: none; }
 .find .said:not(.open) .rest, .find .open .cut { display: none; }
 .find .from { display: flex; align-items: center; gap: 16px; min-height: 44px; color: var(--ink-3); font-size: 13.5px; }

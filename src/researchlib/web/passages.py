@@ -12,13 +12,13 @@ HEADING_CHARS = 40
 
 
 def words(shown: readable.Shown) -> Markup:
-    """排好的几行原文。收着的带 rest，展开才看得见。"""
-    return Markup("").join(
-        Markup('<p class="rest">{}</p>' if all(look == "rest" for _text, look in line) else "<p>{}</p>").format(
-            _line(line)
-        )
-        for line in shown.lines
-    )
+    """排好的几行原文。收着的带 rest，展开才看得见；表名带 unit。"""
+    out = Markup("")
+    for line in shown.lines:
+        looks = {look for _text, look in line}
+        tag = '<p class="rest">' if looks == {"rest"} else '<p class="unit">' if looks == {"name"} else "<p>"
+        out += Markup(tag) + _line(line) + Markup("</p>")
+    return out
 
 
 def _line(line) -> Markup:

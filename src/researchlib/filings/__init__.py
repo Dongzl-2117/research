@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
+# 段落里写在原件第几页的那一行（article._Packer）。
+PAGE_ROW = re.compile(r"〔第 \d+ 页〕")
+# 表格的行上面写着哪一期、什么单位的那一行（article._table_name）。
+NAME_ROW = re.compile(r"（.+）|〔单位：.+〕")
 # 财报的文章在 raw_meta.format 里写这个词。切段、提及、清洗、网页看到它就走 filings 自己那一套。
 FORMAT = "filing"
 
@@ -34,3 +38,16 @@ def has_sentence(body: str) -> bool:
     return any(
         "：" not in line and "；" not in line and _STOP.search(line) is not None and len(_WORD.findall(line)) >= 5
         for line in body.split("\n"))
+
+
+def name_above(lines: Sequence[str], at: int) -> int | None:
+    """只摘出表格的几行时，它们的表名在第几行：「（截至6月30日止六个月，人民币千元）」。段落里每张表的行前面都写着。
+
+    at 是摘出来的第一行。它是成句的话、自己就是表名、上面没有表名的，是 None。
+    """
+    for number in range(at, -1, -1):
+        if NAME_ROW.fullmatch(lines[number]):
+            return number if number < at else None
+        if has_sentence(lines[number]):
+            return None
+    return None

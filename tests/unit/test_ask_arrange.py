@@ -182,7 +182,7 @@ def test_the_lead_is_checked_against_what_the_reader_sees_only():
     """前后文不算根据：读者在页面上看不到。"""
     item = _item(3, SHOP, before="去年开了 40 家店。")
     page = arrange.settle(_reply(("工资", [_pick(3, 3, 4)])), _pages(item))
-    [seen] = arrange.evidence(page, {3: item})
+    [seen] = arrange.evidence(page, {3: item}, _pages(item))
     assert seen["n"] == 1 and seen["text"] == page.cuts[0].text and seen["before"] == seen["after"] == ""
 
 
@@ -209,20 +209,39 @@ def _books(n):
     return _item(n, BOOKS, books=True, official=True, author="公司财报", title=f"青石洗衣第 {n} 份业绩公告")
 
 
-def test_a_companys_own_books_are_used_once_a_page_with_period_and_unit():
+def test_a_companys_own_books_are_used_once_a_page():
     shop, one, two = _item(3, SHOP), _books(8), _books(9)
-    pages = _pages(shop, one, two)
     page = arrange.settle(
-        _reply(("工资", [_pick(3, 2, 3), _pick(8, 4, 6)]), ("利润", [_pick(9, 4, 6)]), lead="毛利 97 亿元[8]。"),
-        pages, once={8, 9},
+        _reply(("工资", [_pick(3, 2, 3), _pick(8, 3, 5)]), ("利润", [_pick(9, 3, 5)]), lead="毛利 97 亿元[8]。"),
+        _pages(shop, one, two), once={8, 9},
     )
     assert [cut.n for cut in page.cuts] == [3, 8] and page.lead == "毛利 97 亿元[2]。"
-    assert arrange.caption(one) == "截至6月30日止六个月，人民币千元" and arrange.caption(shop) == ""
-    assert arrange.credit(one).endswith("公司自己的利润表 · 截至6月30日止六个月，人民币千元")
-    # 只摘几行出来，核对时把单位那一行带上。
-    seen = arrange.evidence(page, {3: shop, 8: one})[1]
-    assert seen["text"].split("\n")[1] == "（截至6月30日止六个月，人民币千元）"
-    assert "毛利：2026年 9,749,174" in seen["text"]
+    assert arrange.credit(one).endswith("》 · 公司自己的利润表") and arrange.credit(shop).endswith("》")
+
+
+@pytest.mark.parametrize(("text", "first", "row", "name"), [
+    (BOOKS, 3, "收入：2026年 13,876,276；2025年 4,557,833", "（截至6月30日止六个月，人民币千元）"),
+    ("〔第 26 页〕\nMembership fees were flat.\n〔单位：百万美元〕\n"
+     "Membership fees〔会员费收入〕：2026年8月30日止52周 $5,907；2025年8月31日止52周 $5,323\n"
+     "Total cardholders (000s)：2026年8月30日止52周 151,500；2025年8月31日止52周 145,900", 3,
+     "Membership fees〔会员费收入〕：2026年8月30日止52周 $5,907；2025年8月31日止52周 $5,323", "〔单位：百万美元〕"),
+], ids=["中文", "英文"])
+def test_rows_picked_from_a_filing_come_with_their_period_and_unit(text, first, row, name):
+    """只摘几行出来，读者、核对的程序、从头看的模型、接口都要知道是哪一期、什么单位。"""
+    item = _item(8, text, official=True)
+    pages = _pages(item)
+    page = arrange.settle(_reply(("账", [_pick(8, first, first + 1)])), pages)
+    [cut] = page.cuts
+    assert cut.text.split("\n")[0] == row and name not in cut.text
+    shown = arrange.laid(item, cut)
+    assert shown.text.split("\n")[:2] == [name, row] and "〔第" not in shown.text
+    [seen] = arrange.evidence(page, {8: item}, pages)
+    assert seen["text"].split("\n")[1:3] == [name, row] and seen["text"].startswith("〔第 ")
+    assert arrange.proof(page, {8: item}, pages).split("\n\n")[-1].split("\n")[0].endswith(name)
+    assert f"> {name}\n>\n> {row}" in arrange.markdown(page, {8: item}, pages, "没有")
+    # 表名自己也摘进来的，不写两遍。
+    [whole] = arrange.settle(_reply(("账", [_pick(8, first - 1 if name[0] == "〔" else 1, first)])), pages).cuts
+    assert arrange.name_row(item, pages[8], whole) == ""
 
 
 def test_the_books_always_go_in_and_are_not_widened():
@@ -254,15 +273,15 @@ def test_what_is_picked_stays_within_the_room():
 
 
 def test_stored_pages_come_back_the_same_and_read_as_markdown():
-    page, _pages_ = _two()
+    page, pages = _two()
     items = {3: _item(3, SHOP), 5: _item(5, REPAIRS)}
     assert arrange.from_json(json.loads(json.dumps(arrange.as_json(page)))) == page
     assert arrange.from_json(None) is None and arrange.from_json({"groups": []}) == arrange.Arranged()
-    text = arrange.markdown(page, items, "没有")
+    text = arrange.markdown(page, items, pages, "没有")
     # 接口里标的是资料的编号，不是页面上的第几处。
     assert text.startswith("一家店一年剩下 8 万[3]。别人的机器坏了要等一个星期[5]。\n\n## 省下两个店员的工资\n\n> 我家")
     assert "> 王小明 · 2026-04-12 · 《第 5 篇》 [5]" in text
-    assert arrange.markdown(arrange.Arranged(), items, "没有") == "没有"
+    assert arrange.markdown(arrange.Arranged(), items, pages, "没有") == "没有"
 
 
 def test_the_page_shows_the_piece_with_its_neighbours_tucked_away():

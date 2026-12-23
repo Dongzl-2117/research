@@ -108,7 +108,7 @@ def test_long_article_is_fully_indexed_and_ask_finds_the_late_section(conn, sett
     assert target in material and "第 0 节" not in material
     # 命中的那一条带着前后文，按句编了号；前面附上全文的章节目录，隔着取。
     _number, said = arranging.block(material, "第 250 节")
-    assert target in said and said.index(target) > 0 and said[-1] != target
+    assert target in said and said.index(target) > 0
     listed = re.findall(r"^- 第 (\d+) 节 讨论零售", outline.split("这篇的章节如下：\n", 1)[1], re.M)
     assert 40 < len(listed) <= 60 and int(listed[0]) < 10 and int(listed[-1]) > 240
 

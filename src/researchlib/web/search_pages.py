@@ -194,9 +194,11 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     )
     current, pages, _offset = page_window(found.total, number, PAGE_SIZE)
     inside = scope.article_id is not None
-    laid = [(fragment, excerpt(fragment, found.query.snippet_groups())) for fragment in fragments]
+    official = {source.id for source in sources if source.kind in OFFICIAL_KINDS}
+    groups = found.query.snippet_groups()
+    laid = [(f, excerpt(f, groups, filing=f.source_id in official)) for f in fragments]
     if not (inside and by_position):
-        laid = _best_first(laid, {source.id for source in sources if source.kind in OFFICIAL_KINDS})
+        laid = _best_first(laid, official)
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
@@ -225,9 +227,10 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     }
 
 
-def excerpt(fragment, groups) -> readable.Shown:
-    """一段原文先摆哪几句、哪半句画线。"""
-    return readable.excerpt(readable.tidy(fragment.text), groups, near=fragment.peak.body or "")
+def excerpt(fragment, groups, *, filing: bool = False) -> readable.Shown:
+    """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆。"""
+    shown = readable.excerpt(readable.tidy(fragment.text), groups, near=fragment.peak.body or "")
+    return readable.named(shown) if filing else shown
 
 
 def _best_first(laid: list, official: set[str]) -> list:

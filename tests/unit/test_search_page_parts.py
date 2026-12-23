@@ -118,6 +118,13 @@ def test_words_fold_the_rest_and_escape_the_original():
     assert "……" not in html
 
 
+def test_the_name_of_a_table_is_set_apart_from_its_rows():
+    lines = ["（人民币千元）", "存货：2026年 718", "收入：2026年 5,907"]
+    every = readable.units(lines)
+    html = str(search_pages.words(readable.named(readable.show(lines, every[2], every[2]))))
+    assert html == '<p class="unit">（人民币千元）</p><p class="rest">存货：2026年 718</p><p>收入：2026年 5,907</p>'
+
+
 def test_a_sentence_cut_at_a_comma_gets_dots_until_opened():
     line = "，".join(f"第{n}家店也是这样开起来的" for n in range(30)) + "。"
     shown = readable.excerpt([line], [(1.0, ("第0家",))])

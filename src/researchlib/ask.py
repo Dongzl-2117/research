@@ -486,13 +486,13 @@ def _arranged(
             _more_around(arranged, by_number, pages, widen)
             if recheck:
                 arranged = _looked_over(settings, recheck, arranged, by_number, pages, report, usage=usage)
-            arranged = _lead_checked(settings, question, arranged, by_number, authors, report, usage=usage)
+            arranged = _lead_checked(settings, question, arranged, by_number, pages, authors, report, usage=usage)
         except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟排好的丢掉
             logger.exception("排好以后的几步出错，照排好的交")
             report["unchecked"] = f"{type(exc).__name__}: {exc}"[:200]
         report["check_s"] = round(time.monotonic() - started, 2)
     report["arranged"] = ask_arrange.as_json(arranged)
-    return ask_arrange.markdown(arranged, by_number, ask_forms.of(form).nothing or NOTHING), model
+    return ask_arrange.markdown(arranged, by_number, pages, ask_forms.of(form).nothing or NOTHING), model
 
 
 def _picked_out(
@@ -558,10 +558,10 @@ def _looked_over(
 
 def _lead_checked(
     settings: Settings, question: str, arranged: ask_arrange.Arranged, by_number: dict[int, dict],
-    authors: Iterable[str], report: dict, *, usage: dict,
+    pages: dict[int, ask_arrange.Page], authors: Iterable[str], report: dict, *, usage: dict,
 ) -> ask_arrange.Arranged:
     """开头几句只拿选中的几处核对，改一遍还对不上的整句去掉，去掉的记在 report["repair"]["removed"]。"""
-    found = ask_arrange.evidence(arranged, by_number)
+    found = ask_arrange.evidence(arranged, by_number, pages)
     lead = _polish(
         settings, question, arranged.lead, found, authors, ask_quotes.Evidence(found), report, usage=usage,
         tell=lambda _event: None,

@@ -458,6 +458,11 @@ AMERICAN = [
             "an increase of 9% from the same quarter of 2025."
         ),
     },
+    {
+        "n": 3, "title": "示例仓储2026财年年度报告（截至2026年8月）", "heading": "会员费", "author": "公司财报",
+        "date": "2026-10-07",
+        "text": "〔第 26 页〕\n〔单位：百万美元〕\nMembership fees〔会员费收入〕：2026 $5,907；2025 $5,323",
+    },
 ]
 
 
@@ -472,6 +477,7 @@ def test_filings_in_english():
         "【事实】摊薄每股收益 1.85 美元[1]。",
         "【事实】毛利率 47.5%，存货降到 41 亿美元[1]。",
         "【事实】收入 1,180 亿元，约 166 亿美元，同比增长 9%[2]。",
+        "【事实】会员费收了 59.1 亿美元，上一年 53.2 亿美元[3]。",
         # 摘原话时配的中文带不带都对得上。
         "【事实】公司说「Gross margin percentage was 47.5%, and inventories fell to $4.1 billion」[1]。",
         "【事实】公司说「Gross margin percentage〔毛利率〕 was 47.5%」[1]。",

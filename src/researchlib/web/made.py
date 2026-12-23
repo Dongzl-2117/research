@@ -98,7 +98,7 @@ def _picked(item: dict, cut: ask_arrange.Cut) -> dict:
         "url": item["url"], "author": item["author"], "date": item["date"],
         "iso": item["date"] if _DATE.fullmatch(item["date"]) else "",
         "title": item["title"],
-        "heading": ask_arrange.caption(item) or heading(item["heading"], item["title"]),
+        "heading": heading(item["heading"], item["title"]),
         "words": words(shown), "hidden": shown.hidden, "opener": "前后文",
     }
 

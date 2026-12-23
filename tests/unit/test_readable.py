@@ -109,6 +109,26 @@ def test_tidy_drops_invisible_characters_and_missing_pictures():
     assert lines == ["开市客靠会员费赚钱。", "第二行。"]
 
 
+def test_rows_of_a_filing_keep_the_name_of_their_table():
+    """财报的表格只摆几行，单位那一行跟着摆；写着第几页的一行不摆，两张表里一样的行都留着。"""
+    same = "支付给职工以及为职工支付的现金：2026年 5,907；2025年 5,323"
+    text = f"〔第 3 页〕\n公司靠会员费赚钱。\n（人民币百万元）\n{same}\n存货：2026年 718\n（人民币千元）\n{same}"
+    lines = readable.tidy(text)
+    assert lines == text.split("\n")[1:]
+    every = readable.units(lines)
+
+    def shown(first, last):
+        return readable.named(readable.show(lines, every[first], every[last]))
+
+    assert shown(3, 3).text == "（人民币百万元）\n存货：2026年 718"
+    assert shown(5, 5).text == f"（人民币千元）\n{same}"
+    assert shown(3, 3).hidden == shown(3, 3).chars - len("（人民币百万元）存货：2026年 718")
+    # 成句的话、已经带着表名的、什么都没摆的，照旧。
+    assert shown(0, 0).text == lines[0] and shown(1, 2).text == "\n".join(lines[1:3])
+    nothing = readable.Shown((), 0, 0)
+    assert readable.named(nothing) == nothing
+
+
 def test_nothing_to_show():
     assert readable.excerpt([], SHOP).text == ""
     assert readable.tidy("") == []
