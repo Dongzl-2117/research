@@ -607,7 +607,7 @@ def authors_page(request: Request):
         ids = [source.id for source in sources]
         stats = queries.source_stats(conn, ids)
         banner = queries.sample_state(conn, ids)
-        _order, grouped = _author_groups(sources)
+        _order, grouped = _author_groups(authored_sources(sources))  # 公司财报不是谁写的，从公司页和检索找
         authors = []
         for name, items in grouped.items():
             item_ids = [item.id for item in items]
@@ -624,14 +624,13 @@ def authors_page(request: Request):
                     "last": format_date(max(lasts), settings.display_timezone) if lasts else "",
                     "latest": dict(latest[0]) if latest else None,
                     "companies": queries.top_companies(conn, item_ids, 6),
-                    "official": all(item.kind in OFFICIAL_KINDS for item in items),
                 }
             )
         newest = [author["latest"] for author in authors if author["latest"]]
         titles = display_titles(conn, newest, _source_map(sources), settings.display_timezone)
         for row in newest:
             row["title"] = titles[row["id"]]
-    authors.sort(key=lambda item: (item["official"], -item["articles"], item["name"]))  # 公司财报排在作者后面
+    authors.sort(key=lambda item: (-item["articles"], item["name"]))
     return render_page(
         request,
         "authors.html",
