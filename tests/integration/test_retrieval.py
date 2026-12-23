@@ -877,6 +877,32 @@ def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, setti
         assert "游戏公司的账" in page and "年报笔记" not in page
 
 
+def test_a_word_cut_one_character_short_is_put_back_together(conn, settings):
+    """词典把「巴菲特卖苹果」切成「巴菲」「特卖」，「护城河大不大」切成「护城」「河大」：写巴菲特、写护城河的
+    一段都对不上字。库里这个字总跟着前面那截的，切点往后挪一个字。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    openings = ("先说结论。", "再看一遍账。", "最后讲讲为什么。")
+    _store(conn, settings, [
+        *[(f"sold{n}", f"为什么少拿一点 {n}", 1 + n, opening + "巴菲特把苹果减了一半，嫌它涨得比赚的钱快。")
+          for n, opening in enumerate(openings)],
+        *[(f"moat{n}", f"靠什么守住 {n}", 4 + n, opening + "这门生意的护城河是牌照，同行想进也进不来。")
+          for n, opening in enumerate(openings)],
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text):
+        return [t.text for t in analyze(conn, text, sources).terms if t.kind == "word"]
+
+    assert words("巴菲特卖苹果") == ["巴菲特"] and words("护城河大不大") == ["护城河"]
+    # 没有这么写过的不挪。
+    assert words("商场特卖") == ["商场", "特卖"]
+    with TestClient(create_app(settings)) as client:
+        items = client.get("/api/v1/search", params={"q": "巴菲特卖苹果", "level": "article"}).json()["items"]
+        assert {item["title"].split()[0] for item in items} == {"为什么少拿一点"}
+
+
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
     from researchlib.retrieval import retrieve
     from researchlib.sources import enabled_sources, load_sources

@@ -29,6 +29,8 @@ BREAKING_TYPES = frozenset("uyewr")
 NUMBER_TYPES = frozenset("mq")
 # 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
+# 跟在一个词后面只说在哪儿：「朋友圈里」「能力圈外」找的还是前面那个词。
+PLACES = frozenset("里中上下内外")
 # 去掉它意思就反了的副词。别的副词（太、越、更、都）去掉，要找的还是那件事。
 NEGATIVE = frozenset("不没未无非")
 # 「是不是」「会不会」「值不值得」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「值得」「贵」「重要」。
@@ -51,8 +53,9 @@ LONGEST = 5
 CROSSED = 10
 # 词典里的词，库里不到这么多块的算很少写：「书会」40 块、「特卖」132 块。
 RARE = 200
-# 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写。
-PHRASED = 10
+# 整句当一个说法找，里面又有别的词能找的，写到那个词的块里至少要有这么多是这么写的：「毛利率高」过得去，
+# 写到「现金流」的有七千块，「现金流好的公司」只有四块。
+PHRASED = 0.01
 
 Written = Callable[[str], int]
 
@@ -123,10 +126,8 @@ def _crossed(left: str, right: str, written: Written, entries: Collection[str]) 
     if whole not in entries and written(right) > RARE:
         return False
     together = written(whole)
-    # 「人工」「智能」：「人工智」后面总跟着「能」，还是一个词的一半。
-    if together < LEAST or written(left + right) * 2 > together:
-        return False
-    return together * max(written(rest), 1) > CROSSED * written(right) * max(written(left), 1)
+    apart = written(right) * max(written(left), 1)
+    return together >= LEAST and together * max(written(rest), 1) > CROSSED * apart
 
 
 def words(
@@ -247,10 +248,10 @@ def _typed_alone(
         return False
     lost = [
         piece for piece in pieces
-        if not _idle(piece) and piece.kind != "u" and not any(left <= piece.start < right for left, right, _w in found)
+        if not (_idle(piece) or piece.kind == "u" or piece.text in PLACES)
+        and not any(left <= piece.start < right for left, right, _word in found)
     ]
-    # 「现金流好的公司」一字不差的只有 4 块，照「现金流」找。
-    least = PHRASED if found else LEAST
+    least = max(LEAST, PHRASED * min((written(word) for _start, _end, word in found), default=0))
     return bool(lost) and written(_text(pieces)) >= least and min(_seams(pieces, written, total)) >= SINGLES
 
 
@@ -262,6 +263,8 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
         return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
     if all(dull or piece.kind in "dm" for piece, dull in zip(parts, idle, strict=True)):
         return 0.0  # 「太多」「不多」只说多少，没说是什么
+    if last.text in PLACES and any(known):
+        return 0.0
     if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
         return TIGHT
     if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):
