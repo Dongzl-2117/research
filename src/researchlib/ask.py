@@ -415,9 +415,12 @@ def compose(
     trial, earlier = trial or {}, earlier or {}
     notes = earlier.get("notes")
     usage: dict = {}
-    # 试写换了模型的，列提纲、写、改都用它，用量另记：两个模型价钱不一样。
-    writer = replace(settings, llm_model=trial["model"]) if trial.get("model") else settings
-    spent = usage if writer is settings else report.setdefault("writer_usage", {})
+
+    def by(step: str) -> tuple[Settings, dict]:
+        """这一步用哪个模型，用量记在哪里。试写换了模型的，那几步的用量另记：两个模型价钱不一样。"""
+        if not trial.get("model") or step not in trial.get("model_for", ask_forms.TRIAL_STEPS):
+            return settings, usage
+        return replace(settings, llm_model=trial["model"]), report.setdefault("writer_usage", {})
 
     def tell(event: dict) -> None:
         if progress is not None:
@@ -441,10 +444,11 @@ def compose(
         )
     write_prompt = trial.get("write") or ask_forms.write_prompt(form)
     plan = ""
-    if trial.get("plan") and not trial.get("draft"):
+    if (trial.get("plan") or trial.get("outline")) and not trial.get("draft"):
+        planner, spent = by("plan")
         plan = _planned(
-            writer, ask_forms.plan_prompt(form, trial["plan"]) + filings, head + material, passages, report,
-            widen=widen, usage=spent, tell=tell,
+            planner, ask_forms.plan_prompt(form, trial.get("plan", "")) + filings, head + material, passages, report,
+            ready=trial.get("outline", ""), widen=widen, usage=spent, tell=tell,
         )
         if plan:
             write_prompt += "\n\n" + ask_style.WITH_PLAN
@@ -454,6 +458,7 @@ def compose(
         {"role": "user", "content": head + material},
     ]
     draft = model = ""
+    writer, spent = by("write")
     if trial.get("draft") and earlier.get("draft"):
         draft, model = earlier["draft"], earlier.get("model") or ""
     elif plan and trial.get("sections"):
@@ -479,7 +484,8 @@ def compose(
                 stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
                 # 分批读过的才算资料多（SINGLE_CALL_CHARS 以上）。
                 editing = ask_forms.edit_prompt(form, prompt, answer, plenty=notes is not None) + filings
-                answer = _edited(writer, editing, answer, stuck, passages, evidence, report, usage=spent)
+                editor, spent = by("edit")
+                answer = _edited(editor, editing, answer, stuck, passages, evidence, report, usage=spent)
             verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
             if verify and filings:
                 verify += FILING_CHECK
@@ -499,21 +505,20 @@ def compose(
 
 def _planned(
     settings: Settings, prompt: str, content: str, passages: list[dict], report: dict, *,
-    widen: Callable[[list[dict], int], None], usage: dict, tell: Callable[[dict], None],
+    ready: str = "", widen: Callable[[list[dict], int], None], usage: dict, tell: Callable[[dict], None],
 ) -> str:
     """动笔以前先列提纲（ask_style.PLAN）：每一节回答哪个问题，用哪几件讲得出原因的事。返回写的那一步的材料：
     提纲，和它用到的几条资料的全文。没列成是空的，照原来的材料写，原因在 report["plan"]。
+    ready 是现成的一份提纲，直接拿来用，不调模型。
 
     写的人手边有九万字，什么都想写进去，写出来一句一件事（12-23 的「方伟对拼多多的看法怎么变的」，回答 89）。
     先把用哪几件事定下来，写的时候只看得到那几条。
     """
     tell({"stage": "writing"})
     started = time.monotonic()
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
     try:
-        text, _model = chat(
-            settings, [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
-            usage=usage, exact_max_tokens=WRITE_MAX_TOKENS,
-        )
+        text = ready or chat(settings, messages, usage=usage, exact_max_tokens=WRITE_MAX_TOKENS)[0]
     except (LLMError, LLMUnavailable) as exc:
         logger.warning("提纲没列成，直接写：%s", exc)
         report["plan"] = {"why": "模型没交回来"}

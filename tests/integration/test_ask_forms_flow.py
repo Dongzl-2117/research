@@ -518,6 +518,13 @@ def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
         assert writing == f"{usual}\n\n{ask_style.WITH_PLAN}"
         assert made["stats"]["plan"]["given"] == [2, 4] and "why" not in made["stats"]["plan"]
 
+        # 上一次的提纲拿来接着写，不再列一遍。
+        model.calls.clear()
+        trial = {"outline": made["stats"]["plan"]["text"], "reuse": made["id"], "reader": "", "edit": "", "verify": ""}
+        again = client.post("/api/v1/ask", json={**asked, "trial": trial}).json()
+        assert model.steps() == ["write"] and given() == [2, 4]
+        assert again["stats"]["plan"]["text"] == made["stats"]["plan"]["text"]
+
         for plan, why in (("只有一条[2]", "只用到 1 条资料"), (LLMError("没有额度"), "模型没交回来")):
             model.calls.clear()
             model.plan = plan
@@ -588,13 +595,18 @@ def test_a_trial_can_write_with_another_model(conn, settings, model, monkeypatch
         other = client.post("/api/v1/ask", json={**asked, "model": "grok"})
         assert other.status_code == 400 and "DeepSeek" in other.json()["error"]["message"] and model.calls == []
         stats = client.post("/api/v1/ask", json={**asked, "model": "deepseek"}).json()["stats"]
-    named = {step: {name for called, name in model.named if called == step} for step, _name in model.named}
+        used = model.named[:]
+        model.named.clear()
+        only = {**asked, "model": "deepseek", "trial": {**asked["trial"], "model_for": ["plan"]}}
+        planned = client.post("/api/v1/ask", json=only).json()["stats"]
+    assert [step for step, name in model.named if name] == ["plan"] and planned["writer_usage"] == {"calls": 1}
+    named = {step: {name for called, name in used if called == step} for step, _name in used}
     writing = ("plan", "write", "edit")
     assert named == {
         **dict.fromkeys(("expand", "read", "reader", "verify"), {""}), **dict.fromkeys(writing, {"deepseek-v4-pro"}),
     }
     assert stats["trial"]["model"] == "deepseek-v4-pro" and stats["writer_usage"] == {"calls": 3}
-    assert stats["usage"]["calls"] == sum(step in ("read", "reader", "verify") for step, _name in model.named)
+    assert stats["usage"]["calls"] == sum(step in ("read", "reader", "verify") for step, _name in used)
 
 
 def test_free_questions_can_be_answered_as_an_article(conn, settings, model):

@@ -46,8 +46,11 @@ def test_each_section_only_gets_its_own_passages():
     ]
     assert ask_sections.uses(ask_sections.Part("没标编号的", "- 一件事"), passages) == passages
     books = [*passages, {"n": 8, "books": True}]
-    counted = ask_sections.Part("一笔账", "- 收入减到净利[2]\n放表格：每收 100 元")
-    assert [item["n"] for item in ask_sections.uses(counted, books)] == [2, 8]
+    for part in (
+        ask_sections.Part("一笔账", "- 收入减到净利[2]\n放表格：每收 100 元"),
+        ask_sections.Part("每卖 100 美元", "- 收入减到净利[2]"),
+    ):
+        assert [item["n"] for item in ask_sections.uses(part, books)] == [2, 8]
 
 
 def test_every_writer_is_told_where_the_section_before_stopped():
