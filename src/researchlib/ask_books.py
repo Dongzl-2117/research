@@ -43,8 +43,10 @@ _STATEMENT = re.compile(r"(?:利润|损益|收益|亏损|营运报|经营报|经
 _PARENT = re.compile(r"母公司[^›]{0,6}表")
 _GOES_ON = re.compile(r"^(?:〔第 \d{1,4} 页〕\s*)?（接上表")
 _NEXT_PAGE = re.compile(r"[（(]续[）)]\s*$")
-_QUARTER = re.compile(r"(?:三|3)\s?个月")
-_LONGER = re.compile(r"年度|财年|全年|半年|一年|(?:六|九|十二|6|9|12)\s?个月")
+# 美股有的按周数、按几个季度写：「2026年2月15日止12周」「2026年6月28日止三个季度」。
+_QUARTER = re.compile(r"(?:三|3)\s?个月|季度|(?<!\d)1[2-7]\s?周")
+_LONGER = re.compile(
+    r"年度|财年|全年|半年|一年|(?:六|九|十二|6|9|12)\s?个月|[两三四]个季度|(?<!\d)(?:2[4-8]|3[69]|40|5[23])\s?周")
 
 
 def rows(text: str) -> set[str]:

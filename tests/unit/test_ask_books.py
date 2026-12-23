@@ -118,6 +118,10 @@ def test_the_whole_year_comes_before_the_quarter_in_the_same_announcement():
     quarter = _chunk(3, whole.replace("截至12月31日止年度", "截至下列日期止三个月") + "\n研发开支：2025年 (1)")
     year = _chunk(8, whole)
     assert ask_books.statement([quarter, year]) == [year] and ask_books.statement([quarter]) == [quarter]
+    # 美股有的按周数、按几个季度写。
+    weeks = _chunk(3, whole.replace("截至12月31日止年度", "2026年2月15日止12周") + "\n研发开支：2025年 (1)")
+    longer = _chunk(8, whole.replace("截至12月31日止年度", "2026年6月28日止三个季度"))
+    assert ask_books.statement([weeks, longer]) == [longer]
     # 一张表里又列季度又列全年的，本来就两样都有。
     both = _chunk(2, whole.replace("截至12月31日止年度", "截至12月31日止三个月及年度"))
     assert ask_books.statement([both, year]) == [both]

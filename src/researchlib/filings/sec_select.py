@@ -19,9 +19,9 @@ from researchlib.filings.select import Picked, article_md
 
 KEEP, DROP = "留", "不留"
 
-_LEAD = re.compile(
+_LEAD = re.compile(  # 「PART II」「Item 7.」，20-F 小节的「D.」
     r"(?:PART\s+[IV]{1,3}\b[\s.,:–—-]*)?"
-    r"(?:ITEMS?\s*\d{1,2}[A-C]?(?:\s*(?:and|,)\s*\d{1,2}[A-C]?)*\b[\s.:–—-]*)?", re.I)
+    r"(?:ITEMS?\s*\d{1,2}[A-C]?(?:\s*(?:and|,)\s*\d{1,2}[A-C]?)*\b[\s.:–—-]*|(?-i:[A-F])\.\s*(?=[A-Z\[]))?", re.I)
 _CONTINUED = re.compile(r"\s*[(（—–-]*\s*\bcontinued\b\s*[)）]?\s*$", re.I)
 
 
@@ -33,31 +33,36 @@ def _any(*words: str) -> str:
 _CHAPTERS: tuple[tuple[str, re.Pattern], ...] = (
     ("drop", re.compile(_any(
         "unresolved staff", "risk factors", "cybersecurity", "properties$", "legal proceedings", "mine safety",
-        "market for (?:the )?registrant", r"\[?reserved", "selected financial data", "quantitative and qualitative",
+        "market for (?:the )?registrant", r"\[?reserved", "quantitative and qualitative",
+        "selected (?:condensed |consolidated |consolidating )*(?:financial data|statements?|balance|cash|schedule)",
         "changes in and disagreements", "controls and procedures", "other information$", "disclosure regarding foreign",
         "directors,? ", "executive compensation", "security ownership", "certain relationships", "principal account",
-        r"exhibits?\b", "form 10-k (?:summary|cross)", "signatures?$", "unregistered sales", "defaults upon",
+        r"exhibits?\b", "form 10-[kq] (?:summary|cross)", "signatures?$", "unregistered sales", "defaults upon",
         "report of independent", "reports? of management", "management[’']s (?:annual )?report", "index to",
         "table of contents", "available information", "glossary", "key information$", "identity of directors",
         "offer statistics", "major shareholders", "the offer and listing", "additional information$",
         "description of securities", "purchases of equity securities", r"schedule i\b",
-        "supplemental financial (?:data|information)$", "selected quarterly"), re.I)),
+        "supplemental financial (?:data|information)$", "selected quarterly", "risk and security$",
+        "corporate governance$", "supervisory board", "remuneration", "sustainability statements$",
+        "(?:other )?appendices$", "key terms$", "other key information$", "financial information$"), re.I)),
     ("mda", re.compile(_any(
-        "management[’']s discussion and analysis", "operating and financial review and prospects",
-        "operating results$"), re.I)),
+        "management[’']s discussion and analysis", "operating and financial reviews? and prospects",
+        "operating results$", "financial performance$"), re.I)),
     ("statements", re.compile(_any(
-        r"(?:unaudited |condensed |consolidated |interim )*financial statements\b(?!.*\b(?:schedules?|exhibits?)\b)",
-        "financial information$"), re.I)),
+        r"(?:unaudited |condensed |consolidated |interim )*financial statements\b"
+        r"(?!.*\b(?:schedules?|exhibits?|allocation|other financial)\b)"), re.I)),
     ("business", re.compile(_any(
-        "(?:our |description of )?business$", "general development", "fundamentals of our business",
+        "(?:our |description of )?business$", "our strategy$", "general development", "fundamentals of our business",
         "information on the company"), re.I)),
 )
 
 _STATEMENT = re.compile(
-    r"(?:the |[A-Z][\w.&’' ]{0,40} )?(?:unaudited |condensed |interim |consolidated ){1,4}"
+    r"(?!selected|.*\banalysis\b)(?:the |[A-Z][\w.&’', ]{0,80} )?(?:unaudited |condensed |interim |consolidated ){1,4}"
     r"(?:statements? of |balance sheets?|income statements?|cash flows? statements?)", re.I)
-_STATEMENT_OUT = re.compile(
-    r"equity|deficit|stockholders|shareholders|shareowners|comprehensive (?:income|loss)\s*(?:\(|$)|parent", re.I)
+_STATEMENT_OUT = re.compile(r"equity|deficit|stockholders|shareholders|shareowners|parent", re.I)
+_COMPREHENSIVE = re.compile(r"comprehensive (?:income|loss)\b", re.I)
+_INCOME = re.compile(
+    r"statements? of (?:consolidated )?(?:operations|income|earnings|profit|loss)|income statements?", re.I)
 _NOTES = re.compile(
     r"notes? to (?:the )?(?:unaudited |condensed |interim |consolidated )*(?:financial statements|consolidated)", re.I)
 _NOTE = re.compile(r"(?:note\s*)?[(（]?(\d{1,2})[)）]?\s*[.:–—-]*\s*(?=[A-Z])", re.I)
@@ -69,9 +74,9 @@ _NOTE_IN = re.compile(_any(
     "capitalized", "content assets", "balance sheet (?:components|details)",
     "financial statement (?:details|components)", "supplement(?:al|ary)", "other (?:current )?(?:assets|liabilities)",
     "accrued", "restructuring", "acquisitions?", "business combinations?", "divestitures?",
-    "(?:share|stock)(?:holders|owners)?[’']? ?(?:repurchase|equity)", "repurchase",
+    "(?:share|stock)(?:holders|owners)?[’']? ?(?:repurchase|equity)", "repurchase", "^equity$",
     "equity (?:method )?investments?", "long-term investments", "strategic investments", "subsequent events?",
-    "cost of (?:revenues?|sales)", "research and development", "advertising", "warranty",
+    "cost of (?:revenues?|sales)", "expenses by nature", "research and development", "advertising", "warranty",
     "insurance (?:claims|reserves|losses)", "unpaid losses", "loans?$", "interest income and interest expense"), re.I)
 _NOTE_OUT = re.compile(_any(
     "significant accounting", "basis of presentation", "(?:share|stock|equity)-based", "compensation",
@@ -89,12 +94,13 @@ _INSIDE_OUT = {
         "permissions? required", "cash and asset flows"), re.I),
     "mda": re.compile(_any(
         "critical accounting", "(?:recent|new)(?:ly)? .{0,24}accounting",
-        "accounting (?:pronouncements|standards|guidance)", "forward-looking", "safe harbor", "off-balance",
+        "accounting (?:pronouncements|standards|guidance)", "accounting and reporting developments",
+        "forward-looking", "safe harbor", "off-balance", "risk management$",
         "quantitative and qualitative", "market risk", "(?:use|definition)s? of non-gaap", "about non-gaap",
-        "holding company structure", "directors", "trend information$", "tabular disclosure"), re.I),
+        "holding company structure", "directors", "trend information$", "tabular disclosure", "obligor group"), re.I),
     "statements": re.compile(_any(
         "report of independent", "critical audit", "basis for opinion", "opinions? on", "schedule",
-        "(?:share|stock)(?:holders|owners)[’'] equity statements?", "comprehensive income statements?"), re.I),
+        "(?:share|stock)(?:holders|owners)[’'] equity statements?"), re.I),
     "release": re.compile(_any(
         "^about ", "safe harbor", "forward-looking", "conference call",
         "(?:investor|media|press) (?:and media )?(?:contact|relation|inquir)", "for (?:more|further)",
@@ -102,15 +108,27 @@ _INSIDE_OUT = {
 }
 
 
+# 没写 Item 几也一定是一章结束的：审计报告、签字页、附件目录。别的（「Legal Proceedings」「Available Information」）
+# 在按 Item 排的财报里、在附注里，多半只是一个小标题。
+_ENDS = re.compile(_any(
+    "report of independent", "reports? of management", "management[’']s (?:annual )?report", "signatures?$",
+    r"exhibits?\b", "index to", "glossary", "form 10-[kq] (?:summary|cross)", r"schedule i\b",
+    "supplemental financial (?:data|information)$", "selected quarterly"), re.I)
+_BY_ITEMS = 6  # 标题里有这么多个「Item 几」的，章按 Item 分
+
+
 def _title(text: str) -> str:
     """去掉「PART II」「Item 7.」和末尾的「(Continued)」。"""
     return _CONTINUED.sub("", text[_LEAD.match(text).end():]).strip()
 
 
+def _is_numbered(text: str) -> bool:
+    return len(_title(text)) < len(text.strip()) and re.match(r"\s*(?:PART|ITEM)", text, re.I) is not None
+
+
 def _chapter(text: str, whole: bool) -> str | None:
     """这个标题是哪一章的开头：business、mda、statements、drop。不是章名返回 None。"""
-    title = _title(text)
-    numbered = len(title) < len(text.strip()) and re.match(r"\s*(?:PART|ITEM)", text, re.I) is not None
+    title, numbered = _title(text), _is_numbered(text)
     if not title:
         return None
     for name, pattern in _CHAPTERS:
@@ -132,28 +150,44 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
     """每一块留不留。whole 是业绩新闻稿，默认全留。留下的标题下面没有内容的，在 tidy 里去掉。"""
     chapter = "release" if whole else "drop"
     stack: list[_Inside] = []
-    notes = False
+    notes = numbered = False  # 到附注了没有，附注开始编号了没有
     picked = Picked([])
-    for block in _whole_titles(blocks):
+    blocks = _whole_titles(blocks)
+    titles = [block.text for block in blocks if block.kind == "h"]
+    by_items = sum(_ITEM.match(text) is not None for text in titles) >= _BY_ITEMS
+    # 综合收益表一般只比利润表多几行汇率、浮盈，不留；两张合成一张的（拼多多、台积电）留着。
+    two = any(_STATEMENT.match(_title(text)) and _INCOME.search(text) and not _COMPREHENSIVE.search(text)
+              for text in titles)
+    unnamed = not any(_chapter(text, whole) == "mda" for text in titles)
+    for block in blocks:
         size = sum(len(c) for row in block.table.rows for c in row) if block.kind == "t" else len(block.text)
         picked.total += size
         if block.kind == "h":
             found = _chapter(block.text, whole)
             title = _title(block.text)
+            if unnamed and chapter == "drop" and _MDA_BEGINS.match(title):
+                found = "mda"
+            local = False  # 只是一个小标题：它底下的不要，后面的照旧
+            if found in ("drop", "business") and (by_items or notes) and not (
+                    _is_numbered(block.text) or _ENDS.match(title)):
+                found, local = None, found == "drop"
             if _NOTES.match(title):
-                found, notes = "statements", True
-            elif _STATEMENT.match(title) and (chapter != "mda" or block.level <= 3):
-                found, notes = "statements", False
+                found, notes, numbered = "statements", True, False
+            elif notes and _NOTE.match(title):
+                numbered = True
+            elif _STATEMENT.match(title) and not (notes and numbered) and (chapter != "mda" or block.level <= 3):
+                found, notes = "statements", False  # 附注一条条开始以后再写着报表名的，是附注里的小标题
             if found and (found != "statements" or not notes or _NOTES.match(title)):
                 stack.clear()
                 chapter = found
-                state = DROP if found == "drop" or found == "statements" and _STATEMENT_OUT.search(title) else KEEP
+                state = DROP if found == "drop" or found == "statements" and (
+                    _STATEMENT_OUT.search(title) or two and _COMPREHENSIVE.search(title)) else KEEP
                 stack.append(_Inside(0, state))
             else:
                 while stack and stack[-1].level >= block.level:
                     stack.pop()
                 above = stack[-1].state if stack else (DROP if chapter == "drop" else KEEP)
-                stack.append(_Inside(block.level, _state(title, block, chapter, above, notes)))
+                stack.append(_Inside(block.level, DROP if local else _state(title, block, chapter, above, notes)))
             state = stack[-1].state
             picked.titles.append([state == KEEP, block.level, block.page, block.text, 0])
         else:
@@ -177,6 +211,9 @@ def _state(title: str, block: Block, chapter: str, above: str, notes: bool) -> s
     return DROP if _INSIDE_OUT.get(chapter) and _INSIDE_OUT[chapter].search(title) else KEEP
 
 
+# 摩根大通的季报没有一个标题写着「管理层讨论」，从这几个开始。
+_MDA_BEGINS = re.compile(r"introduction$|executive overview$|consolidated results of operations$", re.I)
+_ITEM = re.compile(r"\s*(?:PART\s+[IV]+[\s.,–—-]*)?ITEM\s*\d", re.I)
 _NUMBER_ONLY = re.compile(r"(?:PART\s+[IV]+[\s.,–—-]*)?ITEM\s*\d{1,2}[A-C]?[\s.:–—-]*", re.I)
 
 
@@ -206,6 +243,8 @@ def tidy(blocks: list[Block]) -> list[Block]:
     for block in blocks:
         if block.kind != "t" and _SEE_NOTES.fullmatch(block.text.strip()):
             continue
+        if block.kind == "t" and _right_half(block.table):
+            continue
         if block.kind == "t":
             units: list[str] = []
             while len(units) < 2 and out and _says_unit(out[-1]):
@@ -214,6 +253,13 @@ def tidy(blocks: list[Block]) -> list[Block]:
             block = replace(block, table=_captioned(block.table, units, above))
         out.append(block)
     return _no_empty_titles(out)
+
+
+def _right_half(table: Table) -> bool:
+    """太宽的表拆成两页印，后一页只有数、没有行名：「Table continued from previous page」。不知道是什么的数不收。"""
+    first = [row[0] for row in table.rows[table.header_rows:]]
+    return (re.search(r"continued from previous page", table.rows[0][0], re.I) is not None
+            and sum(not re.search(r"[A-Za-z]", name) for name in first) >= 0.8 * len(first))
 
 
 def _no_empty_titles(blocks: list[Block]) -> list[Block]:
@@ -229,7 +275,9 @@ def _says_unit(block: Block) -> bool:
     return block.kind != "t" and len(block.text) <= 200 and UNIT_LINE.match(block.text.strip()) is not None
 
 
-_AUDITED = re.compile(r"(?:un)?audited|(?:as )?(?:adjusted|restated|recast)|continued", re.I)
+_AUDITED = re.compile(
+    r"(?:un)?audited|(?:as )?(?:adjusted|restated|recast)|(?:table )?continued(?: (?:on next|from previous) page)?",
+    re.I)
 
 
 def _corner(text: str) -> list[str]:
@@ -260,7 +308,8 @@ def _captioned(table: Table, units: list[str], above: str) -> Table:
 
 
 _EXHIBIT = re.compile(r"Exhibit\s+99[.\d]*", re.I)
-_RELEASE_TITLE = re.compile(r"\b(?:announces?|reports?|releases?)\b.*\b(?:results|earnings)\b", re.I)
+_RELEASE_TITLE = re.compile(
+    r"\b(?:announces?|reports?|releases?)\b.*\b(?:results|earnings|net income|net sales|revenues?)\b", re.I)
 
 
 def _untitled(blocks: list[Block]) -> list[Block]:
@@ -281,13 +330,14 @@ def sec_article(read: Read, *, whole: bool, url: str = "") -> tuple[str, Picked]
 # ---------------------------------------------------------------- 列表里那一句
 
 _REVENUE = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
-            "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet", "Revenue")
+            "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet", "Revenue",
+            "RevenueFromContractsWithCustomers")
 _PROFIT = ("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent", "ProfitLoss")
 
 
-def headline(tags: Tags, blocks: list[Block]) -> str:
+def headline(tags: Tags, blocks: list[Block], whole: bool = False) -> str:
     """「截至2026年6月27日的三个月，收入 1,065.94 亿美元，同比增长 13.4%；净利润……」，从官方标签里取。
-    新闻稿没有标签，从利润表里取。"""
+    新闻稿（whole）没有标签，从利润表里取。"""
     revenue, profit = (_facts(tags, names) for names in (_REVENUE, _PROFIT))
     if not revenue:
         revenue, profit = _stated(blocks)
@@ -295,8 +345,9 @@ def headline(tags: Tags, blocks: list[Block]) -> str:
         return ""
     last = max(end for _start, end in revenue)
     ends = [days for days in revenue if days[1] == last]
-    # 年报里一整年的，季报里最近一季的（同一天结束的还有前九个月的）。
-    start, end = min(ends, key=lambda days: abs((days[1] - days[0]).days - (365 if _annual(ends) else 91)))
+    # 年报里一整年的，季报和业绩公告里最近一季的（同一天结束的还有前九个月、全年的）。
+    lasting = 365 if _annual(ends) and not whole else 91
+    start, end = min(ends, key=lambda days: abs((days[1] - days[0]).days - lasting))
     said = [_change(what, facts, start, end) for what, facts in (("收入", revenue), ("净利润", profit))]
     long = (end - start).days + 1
     lasted = "一年" if long > 340 else "三个月" if 88 <= long <= 100 else f"{round(long / 7)} 周"
@@ -311,7 +362,7 @@ def _facts(tags: Tags, names: tuple[str, ...]) -> dict[tuple[date, date], tuple[
     """整个公司的这一项：{(起, 止): (多少, 币种)}。几个标签都有的，先列的先用。"""
     found: dict[tuple[date, date], tuple[Decimal, str]] = {}
     for name in names:
-        for _head, tag, text in tags.seen:
+        for _head, _row, tag, text in tags.seen:
             period = tags.periods.get(tag.context)
             if tag.name.rpartition(":")[2] != name or period is None or not period.whole or period.start is None:
                 continue
@@ -325,6 +376,8 @@ def _facts(tags: Tags, names: tuple[str, ...]) -> dict[tuple[date, date], tuple[
 _COLUMN = re.compile(
     r"(20\d\d)年(\d{1,2})月(\d{1,2})日止(?:(三|六|九|十二)个月|(\d{1,2})周|(季度|年度))(?:\s+(人民币|美元|新台币|欧元))?")
 _MONTHS = {"三": 91, "六": 182, "九": 274, "十二": 365, "季度": 91, "年度": 365}
+# 「Q3 2026」「3Q26 Amount」。只有新闻稿走到这里，几家的财年都按日历年走。
+_QUARTER_COLUMN = re.compile(r"(20\d\d)年第([一二三四])季度")
 _UNIT = re.compile(r"(千|百万|十亿)")
 _TOTAL_REVENUE = re.compile(r"净?(?:销售)?收入(?:合计)?")
 
@@ -341,27 +394,38 @@ def _stated(blocks: list[Block]) -> tuple[dict, dict]:
             what = "收入" if _TOTAL_REVENUE.fullmatch(zh) else zh if zh == "净利润" else ""
             if what and any(row[1:]) and (what not in lines or zh.endswith("合计")):
                 lines[what] = row
-        if len(lines) == 2:
-            return tuple(_columns(head, lines[what]) for what in ("收入", "净利润"))
+        found = tuple(_columns(head, lines[what]) for what in ("收入", "净利润")) if len(lines) == 2 else ()
+        if all(found) and found:
+            return found
     return {}, {}
 
 
 def _columns(head: list[str], row: list[str]) -> dict[tuple[date, date], tuple[Decimal, str]]:
     unit = head[0].rpartition("〔")[2]
     many = _UNIT.search(unit)
-    scale = {"千": 10**3, "百万": 10**6, "十亿": 10**9}[many[1]] if many else 1
+    if not many:  # 不知道单位的不报：占收入几成的那张表也有收入和净利润两行
+        return {}
+    scale = {"千": 10**3, "百万": 10**6, "十亿": 10**9}[many[1]]
     of_table = next((code for code, name in CURRENCY.items() if name in unit), "")
     names = {name: code for code, name in CURRENCY.items()}
     found: dict[tuple[date, date], tuple[Decimal, str]] = {}
     for name, text in zip(head[1:], row[1:], strict=False):
-        column, digits = _COLUMN.match(column_zh(name)), re.search(r"\d[\d,]*(?:\.\d+)?", text)
-        if not column or not digits:
+        named, digits = column_zh(name, head[0]), re.search(r"\d[\d,]*(?:\.\d+)?", text)
+        column, quarter = _COLUMN.match(named), _QUARTER_COLUMN.match(named)
+        if not digits or "%" in text or not (column or quarter):
             continue
-        end = date(int(column[1]), int(column[2]), int(column[3]))
-        days = int(column[5]) * 7 if column[5] else _MONTHS[column[4] or column[6]]
+        if column:
+            end = date(int(column[1]), int(column[2]), int(column[3]))
+            days = int(column[5]) * 7 if column[5] else _MONTHS[column[4] or column[6]]
+            side = column[7] or ""
+        else:
+            month = 3 * "一二三四".index(quarter[2]) + 1
+            start = date(int(quarter[1]), month, 1)
+            end = date(start.year + (month == 10), (month + 2) % 12 + 1, 1) - timedelta(days=1)
+            days, side = (end - start).days + 1, ""
         value = Decimal(digits[0].replace(",", "")) * scale
         found.setdefault((end - timedelta(days=days - 1), end),
-                         (-value if text.strip().startswith("(") else value, names.get(column[7] or "", of_table)))
+                         (-value if text.strip().startswith("(") else value, names.get(side, of_table)))
     return found
 
 

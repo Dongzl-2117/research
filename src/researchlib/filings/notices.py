@@ -332,9 +332,12 @@ _SEC_FORMS = {"10-K": YEAR, "20-F": YEAR, "10-Q": QUARTER}
 RELEASE = "6-K"
 _RELEASE_BYTES = 150_000
 _ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4}
-# 「Third Quarter 2026」「Fourth Quarter and Fiscal Year 2025」「Q3 2026」「3Q26」。
+# 「Third Quarter 2026」「Fourth Quarter and Fiscal Year 2025」「third quarter ended September 30, 2026」「2026
+# third-quarter」「Q3 2026」「3Q26」。
 _RELEASE_PERIOD = re.compile(
-    r"\b(?:(first|second|third|fourth)[\s-]+quarter(?:\s+(?:and|of|fiscal|full|year)\b){0,4}\s*,?\s*(20\d\d)"
+    r"\b(?:(first|second|third|fourth)[\s-]+quarter(?:\s+(?:and|of|fiscal|full|year)\b){0,4}"
+    r"(?:\s+ended\s+[A-Z][a-z]+\s+\d{1,2})?\s*,?\s*(20\d\d)"
+    r"|(20\d\d)\s+(first|second|third|fourth)[\s-]+quarter"
     r"|Q([1-4])\s*,?\s*(20\d\d)|([1-4])Q\s?[’']?(\d\d)\b)", re.I)
 _EXHIBIT = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.I | re.S)
 
@@ -427,8 +430,9 @@ def release_period(text: str) -> date | None:
     match = _RELEASE_PERIOD.search(text)
     if match is None:
         return None
-    quarter = _ORDINAL[match[1].lower()] if match[1] else int(match[3] or match[5])
-    return _last_day(int(match[2] or match[4] or f"20{match[6]}"), 3 * quarter)
+    name, digit = match[1] or match[4], match[5] or match[7]
+    year = match[2] or match[3] or match[6] or f"20{match[8]}"
+    return _last_day(int(year), 3 * (_ORDINAL[name.lower()] if name else int(digit)))
 
 
 def exhibit(index: bytes, base: str) -> str:

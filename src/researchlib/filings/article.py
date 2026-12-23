@@ -194,9 +194,9 @@ _SENTENCE = re.compile(r"(?<=[.!?;])\s+(?=[A-Z(“\"•])")
 
 
 def is_english(parts: list[Part]) -> bool:
-    """美股财报：标题和段落里没有汉字。"""
-    said = [part.text for part in parts if part.kind in {"h", "p"}]
-    return bool(said) and not any(re.search(r"[一-鿿]", text) for text in said)
+    """美股财报：标题和段落几乎全是英文。台积电的年报里写着自己的中文名。"""
+    said = " ".join(part.text for part in parts if part.kind in {"h", "p"})
+    return len(re.findall(r"[a-z]", said)) > 20 * len(re.findall(r"[一-鿿]", said))
 
 
 _ITEM = re.compile(r"^(?:PART\s+[IV]+\W+)?ITEMS?\s*\d+[A-C]?\W+", re.I)
@@ -206,8 +206,11 @@ _NOTE_NUMBER = re.compile(r"^(?:NOTE\s*)?\(?\d{1,2}\)?\W+", re.I)
 def _title_zh(title: str) -> tuple[str, str]:
     """英文标题的中文：(是几大章之一的, 是小标题的)，认不出都是空的。"""
     title = _ITEM.sub("", title)
-    chapter = chapter_zh(title)
-    return chapter, "" if chapter else label_zh(_NOTE_NUMBER.sub("", title))
+    if chapter := chapter_zh(title):
+        return chapter, ""
+    zh = label_zh(_NOTE_NUMBER.sub("", title))
+    # 业务介绍里的「Research and Development」讲的是研发这件事，利润表里的才是费用。
+    return "", zh if re.search(r"expense|cost", title, re.I) else zh.removesuffix("费用")
 
 
 def _rows_zh(part: Part) -> list[str]:
@@ -231,7 +234,7 @@ def _bilingual(parts: list[Part]) -> list[Part]:
         elif part.kind == "t":
             rows = tuple((f"{row[0].rstrip(':')}〔{zh}〕", *row[1:]) if zh else row
                          for row, zh in zip(part.rows, _rows_zh(part), strict=True))
-            part = replace(part, columns=tuple(column_zh(name) for name in part.columns), rows=rows)
+            part = replace(part, columns=tuple(column_zh(name, part.text) for name in part.columns), rows=rows)
         out.append(part)
     return out
 
@@ -312,6 +315,8 @@ def _table_name(caption: str, group: str, *, again: bool) -> str:
     said = "，".join(piece for piece in (caption, f"“{group}”之下" if again and group else "") if piece)
     if again:
         return f"（接上表：{said}）" if said else "（接上表）"
+    if re.fullmatch(r"〔[^〔〕]+〕", said):  # 英文财报的表头第一格是空的，只有配上的单位
+        return f"〔单位：{said[1:-1]}〕"
     return f"（{said}）" if said else ""
 
 
@@ -387,11 +392,13 @@ def make_chunks(parts: list[Part]) -> list[Chunk]:
     if not is_english(parts):
         return _make_chunks(parts, _Packer(), _split_long)
     packer = _Packer(*_ENGLISH_SIZE)
-    chunks = _make_chunks(_bilingual(parts), packer, lambda text: _sentences(text, packer.most))
+    chunks = _make_chunks(_bilingual(parts), packer, lambda text: _sentences(text, packer.most), chapter=True)
     return [replace(chunk, text=annotated(chunk.text)) for chunk in chunks]
 
 
-def _make_chunks(parts: list[Part], packer: _Packer, cut: Callable[[str], list[str]]) -> list[Chunk]:
+def _make_chunks(
+        parts: list[Part], packer: _Packer, cut: Callable[[str], list[str]], *, chapter: bool = False) -> list[Chunk]:
+    """chapter：小标题隔着几级，也写上它在哪一大章（英文财报的小标题多，光看「Cayman Islands」不知道在讲什么）。"""
     path: list[_Over] = []
     times = Counter(part.text for part in parts if part.kind == "h")
     led = None
@@ -414,6 +421,8 @@ def _make_chunks(parts: list[Part], packer: _Packer, cut: Callable[[str], list[s
                 path = _over_number(path, part.text, here.level)
             path = [item for item in path if item.level < here.level] + [here]
             names = [item for item in path[:-2] if item.leads][-1:] + path[-2:]  # 分部的名字隔着一级也写上
+            if chapter and path[0] not in names and path[0].level == 2:
+                names.insert(0, path[0])
             packer.section(" › ".join(item.text for item in names)[:_HEADING_CHARS])
         elif part.kind == "page":
             packer.page = part.page

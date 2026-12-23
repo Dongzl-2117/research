@@ -51,7 +51,12 @@ _LABELS: tuple[tuple[str, str], ...] = (
     (r"(?:consolidated )?net (?:income|earnings|profit)(?: \(loss\))?|net loss", "净利润"),
     (r"(?:less:? )?(?:consolidated )?net (?:income|earnings|loss).* attributable to (?:non-?controlling|minority).*",
      "少数股东损益"),
-    (r"(?:consolidated )?net (?:income|earnings|\(?loss\)?)(?: \(loss\))? attributable to .*", "归属公司股东的净利润"),
+    # 「attributable to BHE」是伯克希尔下面一家子公司的，叫「归属公司股东」就认错了人。
+    (r"(?:consolidated )?net (?:income|earnings|loss(?:es)?|\(?loss\)?)(?: \(loss\))? attributable to "
+     r"(?:.* )?(?:common|ordinary) (?:share|stock)(?:holder|owner)s.*", "归属普通股股东的净利润"),
+    (r"(?:consolidated )?net (?:income|earnings|loss(?:es)?|\(?loss\)?)(?: \(loss\))? attributable to "
+     r"(?:.* )?(?:share|stock)(?:holder|owner)s.*", "归属公司股东的净利润"),
+    (r"(?:consolidated )?net (?:income|earnings|\(?loss\)?)(?: \(loss\))? attributable to .*", "归属母公司的净利润"),
     (r"(?:(?:basic|diluted) )?(?:net )?(?:income|earnings)(?: \(loss\))? per .*(?:share|ads).*", "每股收益"),
     ("(?:cash )?dividends?(?: declared)? per .*share.*", "每股股息"),
     ("(?:cash )?dividends?(?: declared)?", "股息"),
@@ -132,15 +137,19 @@ _LABEL_RULES = tuple((re.compile(rf"(?:{pattern})", re.I), zh) for pattern, zh i
 _MARKS = re.compile(r"[⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ*†‡]+|\s*\((?:\d{1,2}|[a-z])\)(?=\s*$)")
 
 # 年报、季报的几大章，在段落的标题上直接写中文：英文章名一长就把小标题挤掉了。
+# 附注里的小标题也提到报表：「Reclassifications to Condensed Consolidated Statements of Operations」。
+_NOT_ITSELF = r"(?!.*\b(?:disaggregation|reclassif\w+|reconciliation|details?|components?|information)\b)"
 _CHAPTERS: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(pattern, re.I), zh) for pattern, zh in (
-    (r"management[’']s discussion and analysis.*|operating and financial review and prospects.*", "管理层讨论与分析"),
+    (r"management[’']s discussion and analysis.*|operating and financial reviews? and prospects.*", "管理层讨论与分析"),
     (r"(?:our )?business|information on the company|description of business", "业务介绍"),
     (r"(?:unaudited |condensed |consolidated )*financial statements(?: and supplementary data)?(?: \(unaudited\))?"
      r"|financial information", "财务报表"),
-    (r".*\b(?:balance sheets?|statements? of financial (?:position|condition))\b.*", "资产负债表"),
-    (r".*\bstatements? of cash flows?\b.*|.*\bcash flows? statements?\b.*", "现金流量表"),
-    (r".*\bstatements? of comprehensive (?:income|loss|earnings)\b.*", "综合收益表"),
-    (r".*\b(?:statements? of (?:consolidated )?(?:operations|income|earnings)|income statements?)\b.*", "利润表"),
+    (rf"{_NOT_ITSELF}.*\b(?:balance sheets?|statements? of financial (?:position|condition))\b.*", "资产负债表"),
+    (rf"{_NOT_ITSELF}.*\b(?:statements? of cash flows?|cash flows? statements?)\b.*", "现金流量表"),
+    (rf"{_NOT_ITSELF}.*\b(?:statements? of comprehensive (?:income|loss|earnings)"
+     r"|comprehensive (?:income|loss) statements?)\b.*", "综合收益表"),
+    (rf"{_NOT_ITSELF}.*\b(?:statements? of (?:consolidated )?(?:operations|income|earnings|loss|profit or loss)"
+     r"|income statements?)\b.*", "利润表"),
     (r"notes? to (?:the )?(?:unaudited |condensed |consolidated )*financial statements.*", "财务报表附注"),
     (r"(?:(?:first|second|third|fourth) quarter|full year|fiscal|q[1-4]|and|\W|(?:20)?\d\d|business|financial"
      r"|key )+highlights?:?", "业绩要点"),
@@ -330,8 +339,12 @@ def label_zh(label: str, group: str = "") -> str:
     return ""
 
 
+# 「Net (loss)/ income」「Operating profit/ (loss)」：盈亏都列着的，按赚的那个词认。
+_OR_LOSS = re.compile(r"\s*/\s*\(loss(?:es)?\)|\(loss(?:es)?\)\s*/\s*", re.I)
+
+
 def _label(text: str) -> str:
-    text = text.replace("'", "’")
+    text = " ".join(_OR_LOSS.sub(" ", text.replace("'", "’")).split())
     return next((zh for rule, zh in _LABEL_RULES if rule.fullmatch(text)), "")
 
 
@@ -346,9 +359,9 @@ _ONES = {name: number for number, name in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen".split(), 1)}
 _COUNT = rf"(?:(?:{'|'.join(_TENS)})[\s-]+)?(?:{'|'.join(_ONES)})|\d{{1,2}}"
 _LONG = re.compile(
-    rf"(?:\bfor\s+the\s+)?\b(?:({_COUNT})[\s-]+(months?|weeks?)|(?:fiscal\s+)?(quarters?|years?))"
+    rf"(?:\bfor\s+the\s+)?\b(?:({_COUNT})[\s-]+(?:fiscal\s+)?(months?|weeks?|quarters)|(?:fiscal\s+)?(quarter|years?))"
     r"(?:\s+(?:period\s+)?ended)?\b(?:\s+on)?", re.I)
-_MONTHS_ZH = {3: "三", 6: "六", 9: "九", 12: "十二"}
+_MONTHS_ZH = {2: "两", 3: "三", 6: "六", 9: "九", 12: "十二"}
 _SIDES = (("RMB", "人民币"), ("US$", "美元"), ("NT$", "新台币"), ("HK$", "港币"))
 _QUARTERS = {"first": "一", "second": "二", "third": "三", "fourth": "四", "1": "一", "2": "二", "3": "三", "4": "四"}
 _QUARTER = re.compile(  # 「Third Quarter of Fiscal 2026」「Q3 2026」「3Q26」
@@ -367,25 +380,46 @@ _CHANGES = (
                              f"第{_QUARTERS[(found[1] or found[2] or found[3]).lower()]}季度"),
     (_FISCAL, r"\1财年"),
 )
+_AMOUNT = re.compile(r"\s+amounts?(?=[ᵃ-ᶻ]*$)", re.I)
 
 
 def _changes(name: str) -> str:
     for rule, zh in _CHANGES:
         if rule.search(name):
-            return " ".join(rule.sub(zh, name).split())
+            return " ".join(_AMOUNT.sub("", rule.sub(zh, name)).split())
     return name
 
 
 def _length_zh(count: str, unit: str) -> str:
-    """「Three」「months」→「三个月」，「thirty-nine」「weeks」→「39周」。"""
+    """「Three」「months」→「三个月」，「thirty-nine」「weeks」→「39周」，「Two」「quarters」→「两个季度」。"""
     tens, _, ones = count.lower().rpartition("-" if "-" in count else " ")
     number = int(ones) if ones.isdigit() else _TENS.get(tens.strip(), 0) + _ONES[ones]
-    return f"{_MONTHS_ZH.get(number, number)}个月" if unit.lower().startswith("m") else f"{number}周"
+    if unit.lower().startswith("w"):
+        return f"{number}周"
+    return f"{_MONTHS_ZH.get(number, number)}个{'月' if unit.lower().startswith('m') else '季度'}"
 
 
-def column_zh(name: str) -> str:
+_YEAR = re.compile(r"(?<![\d,.$])(?:19|20)\d\d(?![\d,.%])")
+
+
+def _with_length(name: str, corner: str) -> str:
+    """多长一段只写在表头第一格的（「Years Ended」「Three Months Ended March 31,」），接到列名的日期、年份前面。
+    「As of or for the year ended」底下有的是某一天的数，不接。"""
+    long = _LONG.search(corner)
+    if long is None or not re.search(r"\bended\b", long[0], re.I) or re.search(r"\bas of\b", corner, re.I):
+        return name
+    if _LONG.search(name) or _QUARTER.search(name) or len(_YEAR.findall(name)) != 1:
+        return name
+    if _DATE.search(name):
+        return f"{long[0]} {name}"
+    day = _DAY.search(corner)
+    return _YEAR.sub(f"{long[0]} {day[1]} {day[2]}, \\g<0>", name) if day and not _DAY.search(name) else name
+
+
+def column_zh(name: str, corner: str = "") -> str:
     """「Three Months Ended June 27, 2026」→「2026年6月27日止三个月」，「Three Months Ended June 30, % Change」→
-    「6月30日止三个月 变动%」。认不出来的照原样。"""
+    「6月30日止三个月 变动%」。认不出来的照原样。corner 是表头第一格。"""
+    name = _with_length(name, corner)
     dates = _DATE.findall(name)
     if len(dates) > 1:
         return name
@@ -416,7 +450,8 @@ def column_zh(name: str) -> str:
 
 
 _SCALES = {"thousand": "千", "million": "百万", "billion": "十亿"}
-_SCALE = re.compile(r"\bin\s+(?:[\w.$]+\s+){0,4}?(thousand|million|billion)s?\b", re.I)
+_SCALE = re.compile(  # 「in millions」「in thousands of RMB」「Unit: NT$ million」
+    r"(?:\bin\s+(?:[\w.$]+\s+){0,4}?|\bunits?:\s*(?:[\w.$€]+\s+){0,3}?)(thousand|million|billion)s?\b", re.I)
 _MONEY = (
     (re.compile(r"RMB|Renminbi", re.I), "人民币{}元"), (re.compile(r"NT\$|New Taiwan"), "{}新台币"),
     (re.compile(r"€|\beuros?\b", re.I), "{}欧元"), (re.compile(r"\$|\bdollars?\b", re.I), "{}美元"),
@@ -436,7 +471,8 @@ def unit_zh(caption: str, cells: str) -> str:
 
 def chapter_zh(title: str) -> str:
     """年报、季报几大章的中文，不是这几章的是空的。"""
-    return next((zh for rule, zh in _CHAPTERS if rule.fullmatch(title.strip())), "")
+    title = re.sub(r"[\s.(—–-]*(?:\bunaudited\)?)?$", "", title.strip(), flags=re.I)
+    return next((zh for rule, zh in _CHAPTERS if rule.fullmatch(title)), "")
 
 
 _NOTE = re.compile(r"(?<=[!-~’”®™])〔[一-鿿、]{1,20}〕")

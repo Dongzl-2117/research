@@ -226,6 +226,8 @@ def test_foreign_companies_have_quarterly_releases_instead():
     ("reports €7.5 billion total net sales in Q3 2026", date(2026, 9, 30)),
     ("3Q26 Quarterly Management Report", date(2026, 9, 30)),
     ("results for the first quarter of 2026", date(2026, 3, 31)),
+    ("announced revenue for the third quarter ended September 30, 2026", date(2026, 9, 30)),
+    ("reports €9.7 billion of 2025 fourth-quarter net sales", date(2025, 12, 31)),
     ("Notice of Annual General Meeting", None),
 ])
 def test_the_quarter_a_release_says_it_is_about(text, expected):

@@ -69,7 +69,7 @@ def convert_web(payload: bytes, *, whole: bool, url: str = "") -> Result:
     page = read(payload)
     body, picked = sec_article(page, whole=whole, url=url)
     return Result(body, page.filing.pages, (), picked.kept / max(picked.total, 1), tally(page.raw, page.filing),
-                  page.tags.dated(), headline(page.tags, picked.blocks))
+                  page.tags.dated(), headline(page.tags, picked.blocks, whole))
 
 
 def problem(result: Result) -> str:

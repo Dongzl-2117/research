@@ -6,6 +6,7 @@
 - 列名横跨几格，分两三行写：「Three Months Ended」下面才是日期。
 - 标题没有 <h2>，只是一行加粗的字；项目编号、列表的圆点常常排在一张没有框的表里。
 - 整份是一张长网页，翻页是一根带 page-break 的横线，页眉、页脚、页码混在正文里。
+- 也有照着印刷版面排的（阿斯麦、台积电的年报）：一页一个定死大小的框，每一行字单独写着离框顶多远，段落要自己接。
 
 三张报表和附注里的数都带着官方标签（iXBRL）：是哪一期的、按百万还是按千列、是不是美元。拿它核列名写的日期，补单位。
 """
@@ -16,7 +17,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from functools import cache, lru_cache
+from functools import cache, cached_property, lru_cache
 from html.parser import HTMLParser
 from itertools import pairwise
 from typing import NamedTuple
@@ -189,6 +190,38 @@ def _breaks(node: _Node) -> tuple[bool, bool]:
             (css.get("page-break-after") or css.get("break-after")) in paged)
 
 
+def _is_sheet(node: _Node) -> bool:
+    """印刷版面的一页：高和宽都定死、装不下就切掉的大框。"""
+    style = node.attrs.get("style") or ""
+    if "overflow" not in style:
+        return False
+    css = _css(style)
+    sides = [_length(css.get(side, ""), 1.0) or 0 for side in ("height", "width")]
+    return css.get("overflow") == "hidden" and css.get("position") == "relative" and min(sides) >= 400
+
+
+class _Place(NamedTuple):
+    """印刷版面里的一行：在哪个框里，离框顶多远，行高多少。"""
+
+    box: _Node
+    top: float
+    height: float
+
+
+def _place(node: _Node, box: _Node) -> _Place | None:
+    """不是定死位置的一行字返回 None。"""
+    style = node.attrs.get("style") or ""
+    if "line-height" not in style or "position" not in style:
+        return None
+    css = _css(style)
+    height = _length(css.get("line-height", ""), 10.0)
+    if not height or not css.get("position", "").startswith(("var(", "absolute")):
+        return None
+    if any(kid.tag in _BLOCK or kid.tag == "table" for kid in _all(node)):
+        return None
+    return _Place(box, _length(css.get("top", ""), 10.0) or 0.0, height)
+
+
 class _Tag(NamedTuple):
     """一个数的官方标签。"""
 
@@ -230,7 +263,8 @@ class _Para:
     tag: _Tag | None = None  # 格子里那个数的官方标签
 
 
-_MARKED = re.compile(r"^(\(\w{1,3}\)|[•●○■▪])(?=[^\s,;.)%])")  # 注的编号、列表的圆点和后面的字之间，网页上靠缩进隔开
+# 注的编号、列表的圆点、「ITEM 4.」和后面的字之间，网页上靠缩进隔开
+_MARKED = re.compile(r"^(\(\w{1,3}\)|[•●○■▪]|ITEM\s*\d{1,2}[A-K]?\.)(?=[^\s,;.)%])", re.I)
 
 
 # 注号、「th」「TM」才写成角标。整段字都标了靠上对齐的不算。
@@ -270,8 +304,28 @@ class Period(NamedTuple):
     whole: bool  # 整个公司的；分部、地区、某一类产品的另外标着
 
 
+class Seen(NamedTuple):
+    """表里一个带官方标签的数。"""
+
+    head: str  # 列名，前面接着表头第一格的话
+    row: str   # 行名
+    tag: _Tag
+    text: str  # 印着的字
+
+
 CURRENCY = {"USD": "美元", "CNY": "人民币", "TWD": "新台币", "EUR": "欧元"}
 _TIMES = {3: "千", 6: "百万", 9: "十亿"}
+# 期初余额印在这一期的列里，标签上写的是前一天。
+_OPENING_ROW = re.compile(r"\b(?:beginning|opening|start of)\b|^balances?\b", re.I)
+# 往后几年要付的租金、到期的债，标签写的是报告日；按哪年放出去的贷款分列的，列名是放款那年。都核不了。
+# 股东会、董事会哪天决议的，也不是数的期间。
+_OTHER_YEARS = re.compile(
+    r"\b(?:thereafter|remainder|remaining|origination|vintage|(?:resolution|record|payment|declaration) date)\b", re.I)
+# 「2022 Plan」「2021 RSAs」：年份是名字的一部分。
+_NAMED_AFTER = re.compile(
+    r"\b(?:19|20)\d\d\s+(?:RSAs?|RSUs?|PSUs?|(?:\w+\s+){0,3}?(?:plans?|programs?|awards?|grants?))\b", re.I)
+# 一年的列里按季分行：「First Quarter」。
+_QUARTER_ROW = re.compile(r"(?:.*:\s*)?(?:(?:first|second|third|fourth)\s+(?:fiscal\s+)?quarter|q[1-4])\b", re.I)
 
 
 class Tags:
@@ -280,9 +334,13 @@ class Tags:
     def __init__(self, root: _Node | None = None) -> None:
         self.periods: dict[str, Period] = {}
         self.units: dict[str, str] = {}
-        self.seen: list[tuple[str, _Tag, str]] = []  # 表里每个带标签的数：(列名, 标签, 印着的字)
+        self.seen: list[Seen] = []
+        self.printed: dict[str, set] = {}  # 印着的数 → 它的标签说的币种和按多少列，不是金额的记成 None
+        self.year_end = 12  # 财年在几月结束
         for node in _all(root) if root else ():
             kind, name = node.tag.rpartition(":")[2], node.attrs.get("id", "")
+            if node.attrs.get("name") == "dei:CurrentFiscalYearEndDate":
+                self.year_end = _month_of("".join(k for k in node.kids if isinstance(k, str))) or self.year_end
             if kind == "context":
                 said = {kid.tag.rpartition(":")[2]: "".join(k for k in kid.kids if isinstance(k, str))
                         for kid in _all(node)}
@@ -295,21 +353,73 @@ class Tags:
                 if len(measures) == 1 and measures[0].lower().startswith("iso4217:"):
                     self.units[name] = measures[0][8:].upper()
 
+    def money(self, tag: _Tag) -> tuple[str, int] | None:
+        """一个金额是什么币种、按多少列的：("USD", 6)。每股多少、多少股不算金额。"""
+        currency = self.units.get(tag.unit, "")
+        return (currency, tag.scale) if currency in CURRENCY and tag.scale in _TIMES else None
+
     def unit(self, tags: list[_Tag]) -> str:
-        """这张表里的金额是什么单位，差不多全一样才说。每股多少、多少股不算金额。"""
-        money = Counter((self.units[tag.unit], tag.scale) for tag in tags if tag.unit in self.units)
-        if not money:
-            return ""
-        (currency, scale), count = money.most_common(1)[0]
-        if count < 0.9 * money.total() or currency not in CURRENCY or scale not in _TIMES:
-            return ""
-        return f"人民币{_TIMES[scale]}元" if currency == "CNY" else _TIMES[scale] + CURRENCY[currency]
+        """这张表里的金额是什么单位：「百万美元」。差不多全一样才说。"""
+        return _most(Counter(self.money(tag) for tag in tags if tag.unit in self.units))
+
+    def implied(self, table: Table) -> str:
+        """管理层讨论里的表没有标签，常常也不写单位（写在这一章的开头）。里面的数在别的表里带着标签的，单位照那边的。"""
+        said = [self.printed.get(_digits(cell), set()) for row in table.rows[table.header_rows:] for cell in row[1:]]
+        sure = Counter(next(iter(units)) for units in said if len(units) == 1)
+        return _most(sure) if sure.total() >= 2 else ""
 
     def dated(self) -> tuple[int, int]:
         """列名写着哪一期、又带着标签的数有几个，其中期间对不上的几个。"""
-        said = [agrees(head, self.periods[tag.context]) for head, tag, _text in self.seen
-                if tag.context in self.periods]
+        said = [self.agrees(one) for one in self.seen]
         return sum(one is not None for one in said), sum(one is False for one in said)
+
+    def agrees(self, one: Seen) -> bool | None:
+        """这个数的列名说的期间和它的标签一样不一样，看不出的返回 None。"""
+        period = self.periods.get(one.tag.context)
+        if period is None or _OTHER_YEARS.search(one.head):
+            return None
+        one = one._replace(head=_NAMED_AFTER.sub(" ", one.head))
+        said = agrees(one.head, period, self.year_end)
+        if said is not False or period.start is not None:
+            return said if said is not False else self._quarter_of(one, period)
+        year, months = _years(one.head).pop(), _months(one.head)
+        if (year, max(months, default=0)) > (self.reported.year, self.reported.month) and year > period.end.year or (
+                months and (year, min(months)) > (self.reported.year, self.reported.month)):
+            return None  # 比报告日还晚：往后几年的付款表
+        after = period.end + timedelta(days=1)
+        if months == {after.month} and year == after.year and re.search(rf"\b{after.day}\b", one.head):
+            return True  # 「January 1, 2025」
+        if not _OPENING_ROW.search(one.row) and not any(pattern.search(one.head) for pattern, _low, _high in _LENGTHS):
+            return False
+        return any(other.start == after and agrees(one.head, other, self.year_end) for other in self.periods.values())
+
+    def _quarter_of(self, one: Seen, period: Period) -> bool:
+        """列名是一整年、行名是「First Quarter」：标签说的那一季在不在那一年里。"""
+        return _QUARTER_ROW.match(one.row) is not None and any(
+            year.start and year.start <= period.start and period.end <= year.end
+            and agrees(one.head, year, self.year_end) for year in self.periods.values())
+
+    @cached_property
+    def reported(self) -> date:
+        """这份财报截到哪一天：表里的数标得最多的那一天。"""
+        ends = Counter(self.periods[one.tag.context].end for one in self.seen if one.tag.context in self.periods)
+        return ends.most_common(1)[0][0]
+
+
+def _most(units: Counter) -> str:
+    """差不多全一样的那个单位。人民币的列旁边又折成美元列一遍的，币种写在列名上，按占多数的那种说。"""
+    if not units or (most := units.most_common(1)[0][0]) is None:
+        return ""
+    currency, scale = most
+    if sum(count for unit, count in units.items() if unit and unit[1] == scale) < 0.9 * units.total():
+        return ""
+    return f"人民币{_TIMES[scale]}元" if currency == "CNY" else _TIMES[scale] + CURRENCY[currency]
+
+
+def _digits(text: str) -> str:
+    """「$(4,352)」→「4,352」。四位以下的到处都有，凑巧一样的多，返回空的。"""
+    digits = "".join(re.findall(r"[\d,.]+", text)).strip(",.")
+    return digits if sum(c.isdigit() for c in digits) >= 4 else ""
 
 
 def _all(node: _Node):
@@ -334,23 +444,41 @@ _MONTH_NAMES = {name: number for number, names in enumerate((
 _LENGTHS = tuple(  # 列名说的多长 → 天数在哪两个数之间
     (re.compile(rf"\b(?:(?:{months})[\s-]+months?|(?:{weeks})[\s-]+weeks?|{other})\b", re.I), low, high)
     for months, weeks, other, low, high in (
-        ("three|3", "twelve|thirteen|sixteen|seventeen|12|13|14|16|17", "quarters?", 75, 125),
-        ("six|6", "twenty-four|twenty-six|24|26|27|28", "half", 160, 200),
-        ("nine|9", "thirty-six|thirty-nine|36|39|40", "_", 245, 290),
+        ("three|3", "twelve|thirteen|sixteen|seventeen|12|13|14|16|17",
+         "(?<!two )(?<!two fiscal )(?<!three )(?<!three fiscal )quarters?", 75, 125),
+        ("six|6", "twenty-four|twenty-six|24|26|27|28", "half|two (?:fiscal )?quarters", 160, 200),
+        ("nine|9", "thirty-six|thirty-nine|36|39|40", "three (?:fiscal )?quarters", 245, 290),
         ("twelve|12", "fifty-two|fifty-three|52|53", r"years?\s+ended", 345, 385)))
 
 
-def agrees(head: str, period: Period) -> bool | None:
-    """列名说的期间和官方标签一样不一样。列名看不出是哪一年的返回 None。"""
-    years = {int(year) for year in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", head)}
+def _years(head: str) -> set[int]:
+    return {int(year) for year in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", head)}
+
+
+def _months(head: str) -> set[int]:
+    return {_MONTH_NAMES[word] for word in re.findall(r"[a-z]+", head.lower()) if word in _MONTH_NAMES}
+
+
+def _month_of(text: str) -> int | None:
+    """「--09-27」「12/31」「December 27」是几月。"""
+    if found := _months(text):
+        return found.pop()
+    match = re.search(r"(\d{1,2})[-/]\d{1,2}", text)
+    return int(match[1]) if match and 1 <= int(match[1]) <= 12 else None
+
+
+def agrees(head: str, period: Period, year_end: int = 12) -> bool | None:
+    """列名说的期间和官方标签一样不一样。列名看不出是哪一年的返回 None。year_end 是财年在几月结束。"""
+    years = _years(head)
     if len(years) != 1:
         return None
     start, end, _whole = period
-    year = years.pop()
-    months = {_MONTH_NAMES[word] for word in re.findall(r"[a-z]+", head.lower()) if word in _MONTH_NAMES}
-    # 财年结束在 1 月头几天的，照样叫上一年；财年叫法比日历早一年的（2026 财年 2026 年 1 月底结束）年份一样。
-    ends = {end.year} | ({end.year - 1} if end.month == 1 and end.day <= 10 and not months else set())
-    if year not in ends or len(months) == 1 and end.month not in months and not (
+    months = _months(head)
+    # 财年结束在 1 月头几天的，照样叫上一年。只写年份的多半说的是财年：2025 年 12 月那一季算 2026 财年的。
+    ends = {end.year}
+    if not months:
+        ends |= {end.year + (end.month > year_end)} | ({end.year - 1} if end.month == 1 and end.day <= 10 else set())
+    if years.isdisjoint(ends) or len(months) == 1 and end.month not in months and not (
             end.day <= 7 and (end - timedelta(days=7)).month in months):
         return False
     said = [(low, high) for pattern, low, high in _LENGTHS if pattern.search(head)]
@@ -362,6 +490,28 @@ def agrees(head: str, period: Period) -> bool | None:
 # ---------------------------------------------------------------- 从上往下读
 
 
+_RULE = re.compile(r"[-—–―_=*\s]{3,}")  # 画成一条线的「——————」
+
+
+def _flows(node: _Node) -> bool:
+    """写成块、其实接在一行里的：「<span>•</span><div style="display:inline">…」。"""
+    style = node.attrs.get("style") or ""
+    return "inline" in style and _css(style).get("display") == "inline"
+
+
+def _same_para(last: _Place, above: _Para, place: _Place, said: _Para) -> bool:
+    """印刷版面里的两行是不是一段。行距是行高的 1.2 倍左右，另起一段的多空出半行。"""
+    down = place.top - last.top
+    if place.box is not last.box or re.match(r"[•●○■▪]", said.text):
+        return False
+    if said.bold and (said.text[0] in "(（" or said.text.isupper() != above.text.isupper()):
+        return False  # 公司名、报表名、单位各占一行的大标题
+    if abs(down) <= 0.3 * place.height:  # 同一行的：圆点、编号和后面的字
+        return len(above.text) <= 4
+    return (0 < down <= 1.4 * max(place.height, last.height)
+            and (above.bold, round(above.size)) == (said.bold, round(said.size)))
+
+
 class _Flow:
     """把树摊平：一段段字、一张张表，翻页的地方页码加一。"""
 
@@ -370,14 +520,29 @@ class _Flow:
         self.page = 1
         self.tags = tags or Tags()
         self._line: list[_Text] = []
+        self._last: tuple[_Place, _Para] | None = None  # 印刷版面里刚读完、还没结束的那一行
 
     def flush(self) -> None:
+        self._last = None
         if self._line:
             para = _para(self._line)
             self._line = []
-            if para.text:
+            if para.text and not _RULE.fullmatch(para.text):
                 para.page = para.last_page = self.page
                 self.items.append(para)
+
+    def _set_line(self, node: _Node, style: _Style, place: _Place) -> None:
+        """印刷版面里的一行：和上一行挨着、字的样子一样的，接成一段。"""
+        before, self._line = self._line, []
+        self.read(node, style)
+        here, self._line = self._line, before
+        said = _para(here)
+        if not said.text:
+            return
+        if self._last is None or not _same_para(*self._last, place, said):
+            self.flush()
+        self._line += [_Text(" ", style), *here]
+        self._last = place, said
 
     def turn(self) -> None:
         self.flush()
@@ -394,7 +559,7 @@ class _Flow:
             if _hidden(kid):
                 continue
             before, after = _breaks(kid)
-            if before:
+            if before or self.items and _is_sheet(kid):
                 self.turn()
             if kid.tag == "br":
                 if blank:
@@ -409,7 +574,9 @@ class _Flow:
                 for item in _read_table(kid, _styled(kid, style), self.page, self.tags):
                     item.page = item.last_page = self.page
                     self.items.append(item)
-            elif kid.tag == "hr" or kid.tag in _BLOCK:
+            elif place := kid.tag in _BLOCK and _place(kid, node):
+                self._set_line(kid, _styled(kid, style), place)
+            elif kid.tag == "hr" or kid.tag in _BLOCK and not _flows(kid):
                 self.flush()
                 self.read(kid, _styled(kid, style))
                 self.flush()
@@ -451,12 +618,17 @@ _DASHES = frozenset(("—", "–", "-", "−", "--", "N/A", "n/a", "NM", "nm", "
 _LONE = re.compile(r"[-–−—+]|\*+")  # 自己就能当一个数的记号
 _DECORATION = re.compile(rf"{_MONEY}|[\s()（）%+\-–—−*⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ]|(?:bps|bp|pts?\.?|pp|[xX])$")
 _PLAIN_FIGURE = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?")
-_YEAR = re.compile(r"(?:19|20)\d\d\s*(?:[⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ*†‡]+|\(\w\))?")
+_YEAR = re.compile(r"(?:19|20)\d\d(?:\s*[-–—]\s*(?:19|20)\d\d)?\s*(?:[⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ*†‡]+|\(\w\))?")
+
+
+_RANGE = re.compile(r"(\S*\d\S*)\s*(?:-|–|—|to)\s*(\S*\d\S*)")
 
 
 def is_figure(text: str) -> bool:
-    """「$201,183」「(4.2)%」「—」「$—」「N/A」。"""
+    """「$201,183」「(4.2)%」「—」「$—」「N/A」，区间「3.93% - 4.11%」也算。"""
     if text in _DASHES:
+        return True
+    if (ends := _RANGE.fullmatch(text)) and all(is_figure(end) for end in ends.groups()):
         return True
     bare = _DECORATION.sub("", text)
     if not bare:
@@ -503,12 +675,16 @@ def _cells_of(table: _Node, style: _Style) -> list[list[_Cell]]:
 
 
 def _is_frame(table: _Node) -> bool:
-    """格子里另有两行以上的表，或者整张表只有一格、里面排着好几段的，是拿来当框的。"""
+    """格子里另有两行以上的表，或者整张表只有一格有字、里面排着好几段的，是拿来当框的。"""
     inside = list(_all(table))
     if any(node.tag == "table" and sum(kid.tag == "tr" for kid in _all(node)) > 1 for node in inside):
         return True
-    cells = [node for node in inside if node.tag in _CELL]
+    cells = [node for node in inside if node.tag in _CELL and _has_text(node)]
     return len(cells) == 1 and sum(kid.tag in ("p", "div", "table") for kid in _all(cells[0])) > 3
+
+
+def _has_text(node: _Node) -> bool:
+    return any(isinstance(kid, str) and kid.strip() for part in (node, *_all(node)) for kid in part.kids)
 
 
 def _row_cells(row: _Node):
@@ -582,7 +758,7 @@ def _values(row: list[_Cell]) -> list[_Cell]:
 
 
 def _dated(text: str) -> bool:
-    """单独一个年份，后面顶多带个注号：多半是列名。"""
+    """单独一个年份（「2027-2028」也算），后面顶多带个注号：多半是列名。"""
     return _YEAR.fullmatch(text) is not None
 
 
@@ -634,7 +810,7 @@ def _read_table(node: _Node, style: _Style, page: int, tags: Tags) -> list:
 _MONTH = r"(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?"
 _SPAN_NAME = re.compile("|".join((  # 列名里说期间的
     r"[(（]?(?:for\s+)?(?:the\s+)?(?:three|six|nine|twelve|thirteen|\d{1,2}|(?:twenty|thirty|fifty)-\w+)[\s-]+(?:months?|weeks?)",
-    r"(?:for\s+)?(?:the\s+)?(?:(?:first|second|third|fourth|fiscal)\s+)?(?:years?|quarters?)\b",
+    r"(?:for\s+)?(?:the\s+)?(?:(?:first|second|third|fourth|two|three|fiscal)\s+)*(?:years?|quarters?)\b",
     rf"(?:as\s+)?(?:of|at)\s+{_MONTH}", rf"{_MONTH}\s+(?:\d{{1,2}}|(?:19|20)\d\d)\b", r"[1-4]q|q[1-4]",
     r"(?:fiscal\s+(?:year\s+)?|fy\s*)?(?:19|20)\d\d\b")), re.I)
 _OTHER_NAME = re.compile(  # 和期间并排的别的列名
@@ -650,21 +826,62 @@ def _all_names(row: list[_Cell]) -> bool:
                for cell in said)
 
 
+_PERIOD_WORD = re.compile(
+    rf"\b(?:as|of|at|for|the|and|ended|ending|fiscal|years?|quarters?|months?|weeks?|(?:un)?audited|first|second|third|fourth"
+    rf"|two|three|six|nine|twelve|(?:thir|four)teen|(?:twenty|thirty|forty|fifty)-\w+|{_MONTH}|\d{{1,2}}|(?:19|20)\d\d)(?!\w)",
+    re.I)
+
+
+def _is_period(text: str) -> bool:
+    """整句只说是哪一期：「2024」「December 31, 2024 (in millions)」「Two Quarters Ended」。"""
+    bare = re.sub(r"[(（][^)）]*[)）]", " ", text).strip()
+    bare = re.sub(r"^as of (?:or|and) (?=for\b)", "", bare, flags=re.I)
+    return (len(text) <= 90 and _SPAN_NAME.match(bare) is not None
+            and re.search(r"\d|\bended\b", bare, re.I) is not None
+            and re.search(r"\w", _PERIOD_WORD.sub(" ", bare)) is None)
+
+
+_LASTED = re.compile(r"\bended\b", re.I)
+
+
+def _titled(row: list[_Cell]) -> bool:
+    """项目名那一列写着这一段是哪一期。"""
+    return row[0].start == 0 and _is_period(row[0].text)
+
+
 def _stacked(rows: list[list[_Cell]], data: list[int]) -> list[tuple[list[list[_Cell]], int]]:
-    """一张表里上下叠着几段，中间又印一遍列名（三个月的一段、九个月的一段）：拆成几张，不然后一段全挂在前一段的期间下。
+    """一张表里上下叠着几段，拆成几张，不然后一段全挂在前一段的期间下。两种叠法：中间又印一遍列名（三个月的一段、
+    九个月的一段）；列名只印一遍，每段头上单独一行写着「2025」「December 31, 2024」。
     返回 [(这一段的行, 第几行开始有数)]。"""
-    starts = [i for i in range(data[0] + 1, data[-1]) if _all_names(rows[i]) and not _all_names(rows[i - 1])]
+    figures = set(data)
+    titled = any(_titled(row) for row in rows[:data[0]])
+    starts: list[int] = []
+    for i in range(data[0] + 1, data[-1]):
+        if i in figures or not (_all_names(rows[i]) or titled and _titled(rows[i])):
+            continue
+        if figures.isdisjoint(range(starts[-1] if starts else 0, i)):  # 列名分几行写的，接着上一行
+            continue
+        while i - 1 not in figures and rows[i - 1][0].start > 0:  # 上面还有一行管几列的大列名
+            i -= 1
+        starts.append(i)
     out = []
-    names: list[list[_Cell]] = []  # 前一段一列一个的那几行列名
+    names: list[list[_Cell]] = []  # 前面那段一列一个的那几行列名
     for start, end in pairwise([0, *starts, len(rows)]):
         part = rows[start:end]
-        first = next((i for i, at in enumerate(range(start, end)) if at in data), None)
+        first = next((i for i, at in enumerate(range(start, end)) if at in figures), None)
         if first is None:  # 只有列名没有数
             continue
-        heads = part[:first]
-        columns = [row for row in heads if sum(cell.start > 0 for cell in row) > 1]
-        if start and not columns:  # 只写了「Nine Months Ended」：年份照前一段的
-            part, first = [*heads, *names, *part[first:]], first + len(names)
+        columns = [row for row in part[:first] if sum(cell.start > 0 for cell in row) > 1]
+        if start and not columns:  # 只写了「Nine Months Ended」「2024」：别的列名照前一段的
+            top = next((i for i, row in enumerate(part[:first]) if not (_all_names(row) or _titled(row))), first)
+            said = " ".join(row[0].text for row in part[:top])
+            kept = [[cell for cell in row if cell.start or not _is_period(cell.text) or not (
+                re.search(r"\d", cell.text) or _LASTED.search(said))] for row in names]
+            kept = [row for row in kept if row]
+            # 管着几列的大列名放在前一段的列名上面，写在项目名那一列的放在下面。
+            above = all(cell.start for row in part[:top] for cell in row)
+            part = [*part[:top], *kept, *part[top:]] if above else [*kept, *part]
+            first += len(kept)
         else:
             names = columns
         out.append((part, first))
@@ -690,8 +907,15 @@ def _words_only(rows: list[list[_Cell]], page: int) -> Table:
         widest = max(rows, key=len)
         spans = [[cell.start, cell.end] for cell in widest]
     table = [_placed(row, spans) for row in rows]
-    named = all(cell.para.bold for cell in rows[0]) and not all(cell.para.bold for row in rows for cell in row)
-    return Table(table, 0, 0, page, header_rows=1 if named else 0, ruled=True)
+    bold = all(cell.para.bold for cell in rows[0]) and not all(cell.para.bold for row in rows for cell in row)
+    told = [any(re.search(r"\d", cell.text) for cell in row) for row in rows]
+    if bold or len(rows[0]) > 1 and not told[0] and sum(told) > 0.5 * len(rows):
+        table[0] = [""] * len(spans)
+        for cell in rows[0]:  # 横跨几列的，几列都写上
+            for at in _over(cell, spans) or [_nearest(cell, spans)]:
+                table[0][at] = f"{table[0][at]} {cell.text}".strip()
+        return Table(table, 0, 0, page, header_rows=1, ruled=True)
+    return Table(table, 0, 0, page, header_rows=0, ruled=True)
 
 
 def _placed(row: list[_Cell], spans: list[list[int]]) -> list[str]:
@@ -705,15 +929,55 @@ def _placed(row: list[_Cell], spans: list[list[int]]) -> list[str]:
 @dataclass
 class WebTable(Table):
     unit: str = ""  # 官方标签写的单位：「百万美元」
+    nameless: list = field(default_factory=list)  # 数字列都没有名字的表：[(第几列, 带标签的数)]
 
 
 def _under_names(rows: list[list[_Cell]], at: int, left: int) -> bool:
-    """列名底下、第一行数上面的小标题：「Net sales:」。有的只占项目名那一列，有的横跨整张表。"""
+    """列名底下、第一行数上面的小标题：「Net sales:」。有的只占项目名那一列，有的横跨整张表。写着是哪一期的算列名。"""
     row = rows[at]
+    if _titled(row) or len(row) == 1 and UNIT_LINE.match(row[0].text):
+        return False
     if not any(cell.end > left for cell in row):
         return True
-    return (len(row) == 1 and row[0].start == 0 and not UNIT_LINE.match(row[0].text)
+    return (len(row) == 1 and row[0].start == 0
             and any(cell.start >= left for above in rows[:at] for cell in above))
+
+
+def _heads(row: list[_Cell], spans: list[list[int]]) -> list[_Cell]:
+    """这一行里项目名那一列右边的列名。"""
+    return [cell for cell in row if cell.start >= spans[0][1]]
+
+
+def _shifted(row: list[_Cell], spans: list[list[int]]) -> bool:
+    """这一行列名和底下的数左右错开了，可是个数一样：有的网页列名那一行少几个留白的格子。按先后一一对应。"""
+    heads = _heads(row, spans)
+    if len(heads) != len(spans) - 1 or len(heads) < 2:
+        return False
+    over = [_over(cell, spans) for cell in heads]
+    return any(len(found) != 1 for found in over) or len({found[0] for found in over}) < len(over)
+
+
+def _aligned(rows: list[list[_Cell]], spans: list[list[int]]) -> list[list[tuple[_Cell, list[int]]]]:
+    """每一行列名各管哪几列。照位置看；错开的按先后数。底下一行的列名几个一组重复的（「2025｜2026｜2025｜2026」），
+    上面个数能整除的，一格管一组。"""
+    columns = list(range(1, len(spans)))
+    below: dict[int, str] = {}  # 第几列底下最近的一行写着什么
+    out = []
+    for row in reversed(rows):
+        heads = _heads(row, spans)
+        line = {id(cell): _named(cell, spans) for cell in row}
+        if _shifted(row, spans):
+            line |= {id(cell): [at] for cell, at in zip(heads, columns, strict=True)}
+        elif 1 < len(heads) < len(columns) and len(columns) % len(heads) == 0:
+            size = len(columns) // len(heads)
+            names = [below.get(at, "") for at in columns]
+            if all(names) and len(set(names[:size])) == size and names == names[:size] * len(heads):
+                line |= {id(cell): columns[size * k:size * (k + 1)] for k, cell in enumerate(heads)}
+        for cell in row:
+            for at in line[id(cell)]:
+                below.setdefault(at, cell.text)
+        out.append([(cell, line[id(cell)]) for cell in row])
+    return out[::-1]
 
 
 def _figures_table(rows: list[list[_Cell]], first: int, page: int, tags: Tags) -> Table:
@@ -738,36 +1002,76 @@ def _figures_table(rows: list[list[_Cell]], first: int, page: int, tags: Tags) -
         depth -= 1
     if not depth:  # 没有列名。最上面单独说单位的一行还是放在表头
         depth = next((i for i, row in enumerate(rows[:first]) if not UNIT_LINE.match(row[0].text)), first)
-    for row in rows[:depth]:  # 有列名、底下一个数都没有的列：旁边那列自己有列名，这个就单成一列，不并过去
+    slipped = any(_shifted(row, spans) for row in rows[:depth])
+    for row in rows[:0 if slipped else depth]:  # 有列名、底下一个数都没有的列：旁边那列自己有列名，就单成一列，不并过去
         named = {at for cell in row for at in _over(cell, spans)}
         spans += [[cell.start, cell.end] for cell in row
                   if cell.start >= spans[0][1] and not _over(cell, spans) and _named(cell, spans)[0] in named]
         spans.sort()
     names: list[list[str]] = [[] for _ in spans]
-    for row in rows[:depth]:
-        for cell in row:
-            over = _named(cell, spans)
-            if over[0] == 0 and len(over) > 1:
+    # 「(in millions, except percentages)」横着写在几列上面，是整张表的单位。几列各写各的留在原处。
+    one_unit = len({cell.text for row in rows[:depth] for cell in row if UNIT_LINE.match(cell.text)}) == 1
+    for line in _aligned(rows[:depth], spans):
+        for cell, over in line:
+            if over[0] == 0 and len(over) > 1 or one_unit and UNIT_LINE.match(cell.text):
                 over = [0]  # 横跨整张表的一行：表名、单位
             for at in over:
                 if not names[at] or names[at][-1] != cell.text:
                     names[at].append(cell.text)
     table = [_placed(row, spans) for row in rows[depth:]]
     head = [" ".join(name) for name in names]
-    tagged = [(cell, _over(cell, spans)) for row in rows[depth:] for cell in row if cell.para.tag]
-    tags.seen += [(f"{head[0]} {head[at[0]]}", cell.para.tag, cell.text) for cell, at in tagged if at]
-    unit = tags.unit([cell.para.tag for cell, _at in tagged])
+    under, group = [], ""  # 每一行连着它上面的小标题：「Balances at beginning of year: Gross liabilities」
+    for line in table:
+        group = group if any(line[1:]) else line[0]
+        under.append(f"{group} {line[0]}".strip())
+    tagged = [(name, cell, _over(cell, spans))
+              for row, name in zip(rows[depth:], under, strict=True) for cell in row if cell.para.tag]
+    seen = [(at[0], Seen(f"{head[0]} {head[at[0]]}", name, cell.para.tag, cell.text))
+            for name, cell, at in tagged if at]
+    tags.seen += [one for _at, one in seen]
+    for _name, cell, _at in tagged:
+        if digits := _digits(cell.text):
+            tags.printed.setdefault(digits, set()).add(tags.money(cell.para.tag))
+    unit = tags.unit([cell.para.tag for _name, cell, _at in tagged])
+    nameless = [] if any(names[1:]) else seen
     if not any(names):
-        return WebTable(table, 0, 0, page, header_rows=0, ruled=True, unit=unit)
-    return WebTable([head, *table], 0, 0, page, header_rows=1, ruled=True, unit=unit)
+        return WebTable(table, 0, 0, page, header_rows=0, ruled=True, unit=unit, nameless=nameless)
+    return WebTable([head, *table], 0, 0, page, header_rows=1, ruled=True, unit=unit, nameless=nameless)
 
 
-# 单独一行说单位的：「(In millions, except per share data)」「(in thousands)」「RMB in millions」。
+def _name_columns(items: list, tags: Tags) -> None:
+    """列名只在上一张表印了一遍：「毛利」下面紧挨着「毛利率」，2025 年的分部下面紧挨着 2024 年的。列数一样就照用，
+    官方标签说的期间和它对不上的不用。"""
+    for above, table in pairwise(items):
+        if not (isinstance(above, WebTable) and isinstance(table, WebTable) and above.header_rows):
+            continue
+        head = above.rows[0]
+        told = table.rows[0] if table.header_rows else [""] * len(table.rows[0])
+        if len(head) != len(told) or len(head) < 3 or any(told[1:]) or not all(head[1:]):
+            continue
+        corner = told[0] or head[0]
+        named = [one._replace(head=f"{corner} {head[at]}") for at, one in table.nameless]
+        if any(tags.agrees(one) is False for one in named):
+            continue
+        table.rows = [[corner, *head[1:]], *table.rows[table.header_rows:]]
+        table.header_rows = 1
+        tags.seen += named
+
+
+# 单独一行说单位的：「(In millions, except per share data)」「(in thousands)」「(Unit: NT$ million)」。
 UNIT_LINE = re.compile(
     r"[(（]?\s*(?:all\s+)?(?:(?:dollars?|amounts?|figures|tabular|shares?|U\.?S\.?|RMB|NT\$|US\$|\$|€|euros?)[\w\s.,$&’']{0,40}?)?"
-    r"\b(?:in|expressed in)\s+(?:\w+\s+){0,4}?(?:millions|thousands|billions)\b(?:U\.S\.|[^.]){0,160}[)）]?\.?$", re.I)
+    r"\b(?:in|expressed in)\s+(?:\w+\s+){0,4}?(?:millions|thousands|billions)\b(?:U\.S\.|[^.]){0,160}[)）]?\.?$"
+    r"|[(（]?\s*units?:[^.]{0,40}\b(?:million|thousand|billion)s?\b[^.]{0,60}[)）]?\.?$", re.I)
 
 # ---------------------------------------------------------------- 页眉页脚
+
+
+def _line_of(item: _Para | Table) -> str:
+    """一段字，或者排成一两行小表的「52｜JPMorgan Chase & Co./2025 Form 10-K」。"""
+    if isinstance(item, _Para):
+        return item.text
+    return " ".join(cell for row in item.rows for cell in row if cell) if len(item.rows) - item.header_rows <= 2 else ""
 
 
 def _drop_furniture(items: list, pages: int) -> tuple[list, dict[int, int], Counter]:
@@ -775,80 +1079,121 @@ def _drop_furniture(items: list, pages: int) -> tuple[list, dict[int, int], Coun
     by_page: dict[int, list[int]] = {}
     for index, item in enumerate(items):
         by_page.setdefault(item.page, []).append(index)
-    seen: Counter = Counter()
-    ends: list[tuple[int, str]] = []
-    for found in by_page.values():
-        edge = dict.fromkeys([*found[:4], *found[-3:]])
-        for index in edge:
-            item = items[index]
-            if isinstance(item, _Para) and len(item.text) <= 120:
-                key = re.sub(r"\d+|\b[ivxl]+\b", "#", item.text.lower())
-                ends.append((index, key))
-        seen.update({key for index, key in ends if items[index].page == items[found[0]].page})
-    need = max(3, 0.2 * pages)
-    gone: dict[int, str] = {}
+    lines: dict[int, str] = {}  # 第几块 → 写着什么
+    for index, item in enumerate(items):
+        said = _line_of(item)
+        # 「(In millions)」每页都印在表的上面，那是表的单位，留着。
+        if said and len(said) <= 120 and not UNIT_LINE.match(said):
+            lines[index] = re.sub(r"\d+|\b[ivxl]+\b", "#", said.lower())
+    keys: dict[int, str] = {}  # 每页头四行、末三行的
+    seen: dict[str, set[int]] = {}
+    for page, found in by_page.items():
+        for index in {*found[:4], *found[-3:]} & lines.keys():
+            keys[index] = lines[index]
+            seen.setdefault(keys[index], set()).add(page)
+    gone = {index: key for index, key in keys.items() if len(seen[key]) >= max(3, 0.2 * pages)}
+    gone |= _partly_repeated(by_page.values(), keys, gone, items, Counter(lines.values()))
     kept: set[str] = set()
-    for index, key in ends:
-        if seen[key] < need:
-            continue
-        text = items[index].text
-        if _SECTION_HEAD.match(text) and key not in kept:
-            kept.add(key)  # 「Notes to Consolidated Financial Statements」每页都印：头一次的留着
-            continue
-        gone[index] = key
+    for index, key in sorted(gone.items()):  # 章名每页都印的，头一次的留着
+        text = _line_of(items[index])
+        if key not in kept and _SECTION_HEAD.match(text) and not re.search(r"\bcontinued\b", text, re.I):
+            kept.add(key)
+            del gone[index]
     shifts = Counter()
     for index in gone:
-        if number := re.search(r"(?<![\d,.])(\d{1,3})(?![\d,.])\D*$", items[index].text):
+        if number := re.search(r"(?<![\d,.])(\d{1,3})(?![\d,.])\D*$", _line_of(items[index])):
             shifts[items[index].page - int(number[1])] += 1
     shift = shifts.most_common(1)[0][0] if shifts else 0
     labels = {page: page - shift if page > shift else page for page in range(1, pages + 1)}
+    for page, found in by_page.items():  # 每章写法不一样、凑不够次数的页脚：「Our Strategy | 5」
+        left = [index for index in found if index not in gone]
+        for index in {left[0], left[-1]} if left else ():
+            if re.fullmatch(rf"[A-Za-z ,&’'.-]{{0,80}}\b{labels[page]}", _line_of(items[index])):
+                gone[index] = lines.get(index, "#")
     return [item for index, item in enumerate(items) if index not in gone], labels, Counter(gone.values())
 
 
+def _partly_repeated(by_page, keys: dict[int, str], gone: dict[int, str], items: list,
+                     times: Counter) -> dict[int, str]:
+    """只在一截里印的：「Notes to Consolidated Financial Statements (Continued)」，有的只印在双数页上。那一截三成以上的
+    页上都是最外面一行，而且多半就在最外面的才算：每页都有的小标题（「Operating margin」）碰巧也会排在页头。
+    times 是每种写法一共出现几次。"""
+    more: dict[int, str] = {}
+    for _ in range(4):
+        outside: dict[str, dict[int, int]] = {}
+        for found in by_page:
+            for side in (found[:4], found[:-4:-1]):
+                index = next((at for at in side if at not in gone and at not in more), None)
+                if index in keys:
+                    outside.setdefault(keys[index], {})[items[index].page] = index
+        new = {index: key for key, at in outside.items() for index in at.values()
+               if len(at) >= max(5, 0.3 * (max(at) - min(at) + 1), 0.7 * times[key])}
+        if not new:
+            break
+        more |= new
+    first = {key: index for index, key in sorted(more.items(), reverse=True)}
+    # 头一次的多半是真标题，留着：「(27) Business segment data」。写着接上页的、只有页码的不留。
+    keep = {index for key, index in first.items()
+            if re.search(r"[a-z]{4}", key) and not re.search(r"\bcontinued\b", key)}
+    return {index: key for index, key in more.items() if index not in keep}
+
+
 _SECTION_HEAD = re.compile(
-    r"(?:notes?\s+to\s+(?:the\s+)?(?:condensed\s+|unaudited\s+|interim\s+)*consolidated|(?:condensed\s+|unaudited\s+)*consolidated\s+"
-    r"(?:statements?|balance))\b(?!.*\bcontinued\b)", re.I)
+    r"(?:notes?\s+to\s+(?:the\s+)?(?:(?:condensed|unaudited|interim)\s+)*consolidated"
+    r"|(?:(?:condensed|unaudited|interim)\s+)*consolidated\s+(?:condensed\s+)?(?:statements?|balance)"
+    r"|(?:item\s*\d[a-c]?[\s.:–—-]*)?management[’']s\s+discussion\s+and\s+analysis)\b(?!.*\bcontinued\b)", re.I)
 
 # ---------------------------------------------------------------- 标题
 
 _ITEM = re.compile(r"(?:PART\s+[IV]{1,3}\b|ITEM\s*\d{1,2}[A-C]?\b)", re.I)
 _NOTE = re.compile(r"(?:NOTE\s*\d{1,2}\b|\d{1,2}\s*[.–—-]\s+[A-Z]|\(\d{1,2}\)\s+[A-Z])", re.I)
+_PART = re.compile(r"[A-F]\.\s*(?=[A-Z\[][a-zA-Z])")  # 20-F 每个 Item 下面分的「B. Liquidity and Capital Resources」
 
 
-def _is_title(para: _Para) -> bool:
+def _is_title(para: _Para, large: set[float]) -> bool:
+    """加粗、全大写、斜体的短行是标题；有的公司标题不加粗，只把字放大（英特尔）。large 是比正文大、又很少用的字号。"""
     text = para.text
-    if not 2 <= len(text) <= 180 or para.linked or not re.search(r"[A-Za-z]{2}", text):
+    if para.linked or not re.search(r"[A-Za-z]{2}", text):
         return False
-    if _ITEM.match(text) and len(text) <= 160:
-        return True
+    if _ITEM.match(text) and (len(text) <= 160 or len(text) <= 300 and not text.endswith(".")):
+        return True  # 章名后面有时跟着一长句单位说明
+    if not 2 <= len(text) <= 180:
+        return False
     if re.search(r"[;,:]$|[a-z)”\"]\.$", text) and not re.search(r"\b(?:Inc|Co|Corp|Ltd|U\.S)\.$", text):
         return False
     if text[0] in "•●○■▪–—-*(" and not _NOTE.match(text):
         return False
     caps = text.upper() == text and len(text) >= 6
-    return para.bold or caps and len(text) <= 120 or para.italic and len(text) <= 100
+    return (para.bold or caps and len(text) <= 120 or para.italic and len(text) <= 100
+            or para.size in large and len(text) <= 120 and text[0].isupper())
 
 
 def _rank_titles(items: list) -> None:
-    """字越大、越粗的级别越高。「Item 7.」固定是第 2 级，报表和附注的大标题第 3 级，往下按样子排。"""
+    """字越大、越粗的级别越高。「Item 7.」固定是第 2 级，它分的「B.」、报表和附注的大标题第 3 级，往下按样子排。"""
     looks: Counter = Counter()
-    titles = [item for item in items if isinstance(item, _Para) and _is_title(item)]
+    sizes: Counter = Counter()
+    for item in items:
+        if isinstance(item, _Para):
+            sizes[item.size] += len(item.text)
+    body = max(sizes, key=sizes.get, default=10.0)
+    large = {size for size, count in sizes.items() if size >= 1.1 * body and count <= 0.05 * sizes.total()}
+    titles = [item for item in items if isinstance(item, _Para) and _is_title(item, large)]
 
     def look(para: _Para) -> tuple:
         caps = para.text.upper() == para.text
         return (-round(para.size), not para.bold, not caps, para.italic)
 
     for para in titles:
-        if not (_ITEM.match(para.text) or _SECTION_HEAD.match(para.text) or _NOTE.match(para.text)):
+        if not any(rule.match(para.text) for rule in (_ITEM, _SECTION_HEAD, _NOTE, _PART)):
             looks[look(para)] += 1
     order = {key: place for place, key in enumerate(sorted(looks))}
     for para in titles:
         if _ITEM.match(para.text):
             para.level = 2
-        elif _SECTION_HEAD.match(para.text) or _NOTE.match(para.text):
+        elif any(rule.match(para.text) for rule in (_SECTION_HEAD, _NOTE, _PART)):
             para.level = 3
         else:
-            para.level = min(4 + order[look(para)], 6)
+            para.level = 4 + order[look(para)]  # 写成正文时最多到第 6 级，这里不封顶：谁套着谁靠它分
 
 
 # ---------------------------------------------------------------- 接段落
@@ -923,7 +1268,11 @@ def read(payload: bytes | str) -> Read:
     for item in flow.items:
         said = item.text if isinstance(item, _Para) else "\n".join(c for row in item.rows for c in row if c)
         raw[item.page] = raw.get(item.page, "") + said + "\n"
+    for item in flow.items:
+        if isinstance(item, WebTable) and not item.unit:
+            item.unit = tags.implied(item)
     items, labels, dropped = _drop_furniture(flow.items, pages)
+    _name_columns(items, tags)
     _rank_titles(items)
     items = _join(items)
     whole = re.sub(r"\s+", " ", " ".join(raw.values()))
@@ -937,7 +1286,10 @@ def read(payload: bytes | str) -> Read:
         else:
             kind = "h" if item.level else "p"
             blocks.append(Block(kind, page, item.text, item.level, bold=item.bold, last_page=last))
-    return Read(Filing(pages, blocks, dropped=dropped), {labels.get(p, p): t for p, t in raw.items()}, links, tags)
+    printed: dict[int, str] = {}  # 封面、目录和正文头几页的页码会撞上，接在一起
+    for number, text in raw.items():
+        printed[labels.get(number, number)] = printed.get(labels.get(number, number), "") + text
+    return Read(Filing(pages, blocks, dropped=dropped), printed, links, tags)
 
 
 # 附件的网页前面还有几行登记信息，浏览器照样显示：「EX-99.1 2 tm2331044d1_ex99-1.htm EXHIBIT 99.1」。
