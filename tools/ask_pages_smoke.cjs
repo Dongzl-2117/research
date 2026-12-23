@@ -252,6 +252,17 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       await page.goto(origin + '/ask');
       assert.equal(await page.locator('select[name="depth"]').inputValue(), 'fast');
     });
+    await check('首页：和谁比空着的时候提示一直在，空着不交', PHONE, '/home-company.html', async (page) => {
+      const other = page.locator('#f-compare input[name="slot_b"]');
+      const seen = () => other.evaluate((node) => [node.value, node.placeholder, node.scrollWidth <= node.clientWidth + 1]);
+      assert.deepEqual(await seen(), ['', '另一家', true]);
+      await other.tap(); await page.locator('h1').tap();
+      assert.deepEqual(await seen(), ['', '另一家', true]);
+      await page.locator('#f-compare button').tap(); await page.waitForTimeout(400);
+      assert.equal(state.posts.length, 0);
+      await other.fill('山姆'); await other.press('Enter'); await page.waitForTimeout(500);
+      assert.deepEqual(state.posts.map((post) => [post.slot_a, post.slot_b]), [['合成公司', '山姆']]);
+    });
     // —— 文章页 ——
     // 在正文里选中从 from 到 to 的字（可以跨标签），像鼠标放开、手指抬起那样告诉页面。
     const select = (page, from, to) => page.evaluate(([start, end]) => {

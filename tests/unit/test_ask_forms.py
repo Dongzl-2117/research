@@ -35,16 +35,22 @@ def test_every_form_has_a_title_and_prompts_without_leftover_slots(form):
     assert form.article is form.short is (form.id not in (*ask_forms.PAGE_FORMS, "free"))
 
 
-def test_a_draft_that_runs_long_is_sent_back_with_the_length_to_reach():
+def test_a_draft_that_runs_long_or_short_is_sent_back_with_the_length_to_reach():
     for form_id in (*ask_forms.PAGE_FORMS, "free"):
-        assert ask_forms.longest({"id": form_id}) >= 1500, form_id
-    assert ask_forms.longest({"id": "line"}) == ask_forms.longest(None) == 0
+        least, most = ask_forms.size({"id": form_id})
+        assert 400 <= least < most >= 1500, form_id
+    assert ask_forms.size({"id": "line"}) == ask_forms.size(None) == (0, 0)
     data = ask_forms.clean("debate", {"topic": "自营电商"})
-    most = ask_forms.longest(data)
+    least, most = ask_forms.size(data)
     # 标记不算字数；超出一成以内的不管。
     assert ask_style.SAME_SIZE in ask_forms.edit_prompt(data, draft="字" * most + "[12「原话原话原话」]" * 99)
     long = ask_forms.edit_prompt(data, draft="字" * most * 2)
     assert f"原稿 {most * 2} 字" in long and f"改到 {most} 字以内" in long and ask_style.SAME_SIZE not in long
+    # 太短的，资料多才叫它写够；资料少的本来就写不长。
+    brief = "字" * (least - 1)
+    assert ask_style.SAME_SIZE in ask_forms.edit_prompt(data, draft=brief)
+    short = ask_forms.edit_prompt(data, draft=brief, plenty=True)
+    assert f"原稿 {least - 1} 字" in short and f"写到 {least} 字以上" in short and ask_style.SAME_SIZE not in short
 
 
 def test_title_puts_a_space_between_chinese_and_latin_only():

@@ -107,6 +107,8 @@ def test_a_link_can_bring_the_question_the_range_and_a_filled_sentence(conn, lib
     assert "只在写到宁德时代的文章里找" in about and f'name="company" value="{company}"' in about
     assert about.count('name="slot_company" value="宁德时代"') == 2 and 'name="slot_a" value="宁德时代"' in about
     assert 'name="slot_topic" value="宁德时代"' in about
+    # 和谁比不替读者猜，空着；例子里的一家，另一家照例子。
+    assert 'name="slot_b" value=""' in about and 'placeholder="另一家"' in about
     assert 'name="slot_a" value="Meta"' in filled and 'name="slot_b" value="&lt;谷歌&gt;"' in filled
     assert "一篇已经不在库里的文章" in missing
 

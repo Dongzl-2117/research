@@ -647,10 +647,9 @@ def compose(
                 tell({"stage": "checking", "text": answer})
                 reader = ask_forms.reader_prompt(form, trial.get("reader", ask_style.READER))
                 stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
-                answer = _edited(
-                    settings, ask_forms.edit_prompt(form, prompt, answer) + filings, answer, stuck, passages, evidence,
-                    report, usage=usage,
-                )
+                # 分批读过的才算资料多（SINGLE_CALL_CHARS 以上）。
+                editing = ask_forms.edit_prompt(form, prompt, answer, plenty=notes is not None) + filings
+                answer = _edited(settings, editing, answer, stuck, passages, evidence, report, usage=usage)
             verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
             if verify and filings:
                 verify += FILING_CHECK
@@ -715,20 +714,22 @@ def _edited(
     settings: Settings, prompt: str, draft: str, stuck: list[tuple[str, str]], passages: list[dict],
     evidence: ask_quotes.Evidence, report: dict, *, usage: dict,
 ) -> str:
-    """初稿从头改一遍（ask_style.EDIT），附上读者卡住的几处（stuck），和三种资料：稿子引到的、公司自己的利润表、
-    可能答得上那几处的。没改成、改完丢了东西的照初稿，原因记在 report["edit"]。
+    """初稿从头改一遍（ask_style.EDIT），附上读者卡住的几处（stuck）、程序数出来的几段（ask_reader.asks），和三种资料：
+    稿子引到的、公司自己的利润表、可能答得上那几处的。没改成、改完丢了东西的照初稿，原因记在 report["edit"]。
     """
     cited = ask_quotes.cited(draft)
     also = [item["n"] for item in passages if item.get("books")]
     also += [n for sentence, why in stuck for n in evidence.near(f"{sentence}\n{why}", cited)]
-    asked = f"读者卡住的地方：\n\n{ask_reader.notes(stuck)}\n\n\n" if stuck else ""
     material = _cited_material(draft, passages, also)
     try:
         text, _model = chat(
             _map_settings(settings),
             [
                 {"role": "system", "content": prompt},
-                {"role": "user", "content": f"稿子：\n\n{draft}\n\n\n{asked}稿子引到的资料：\n\n{material}"},
+                {
+                    "role": "user",
+                    "content": f"稿子：\n\n{draft}\n\n\n{ask_reader.asks(draft, stuck)}稿子引到的资料：\n\n{material}",
+                },
             ],
             usage=usage,
             exact_max_tokens=MAP_MAX_TOKENS or None,
@@ -741,6 +742,9 @@ def _edited(
     whole = ask_quotes.with_verdicts(ask_quotes.with_tables(text, draft), draft)
     why = ask_quotes.lost(draft, whole)
     report["edit"] = {"used": not why, "why": why, "chars": [len(draft), len(whole)]}
+    # 数太多的、一句一件事的各有几段，改完还剩几段。
+    report["edit"]["crowded"] = [len(ask_reader.crowded(version)) for version in (draft, whole)]
+    report["edit"]["scattered"] = [len(ask_reader.scattered(version)) for version in (draft, whole)]
     if whole != text:
         report["edit"]["mended"] = True
     text = whole

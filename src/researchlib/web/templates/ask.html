@@ -3,7 +3,7 @@
 {% from "_ask_passage.html" import passage %}
 {% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endblock %}
 {# 填空里的一家公司：可以从表里挑，也可以直接写表里没有的。 #}
-{% macro blank(form, slot, label, options) %}{% set text = forms[form][slot] %}<input type="text" name="slot_{{ slot }}" value="{{ text }}" list="{{ options }}" maxlength="{{ 60 if slot == 'topic' else 40 }}" size="{{ [(text | length) * 2, 4] | max }}" aria-label="{{ label }}" autocomplete="off" required>{% endmacro %}
+{% macro blank(form, slot, label, options, hint="") %}{% set text = forms[form][slot] %}<input type="text" name="slot_{{ slot }}" value="{{ text }}" list="{{ options }}" maxlength="{{ 60 if slot == 'topic' else 40 }}" size="{{ [((text or hint) | length) * 2, 4] | max }}" aria-label="{{ label }}"{% if hint %} placeholder="{{ hint }}"{% endif %} autocomplete="off" required>{% endmacro %}
 {% macro sentence(form, about) %}
 <li id="f-{{ form }}"><form action="/ask" method="post">
   <input type="hidden" name="form" value="{{ form }}"><input type="hidden" name="nonce" value="{{ nonce }}">
@@ -43,7 +43,7 @@
   <h2>或者从一种问法开始</h2>
   <ul class="asks bare">
     {% call sentence("explain", "读完能跟别人讲清楚它怎么赚钱") %}<p class="line">讲懂{{ blank("explain", "company", "公司", "ask-companies") }}这门生意</p>{% endcall %}
-    {% call sentence("compare", "同一门生意，两家差在哪里，各自怎么走到今天") %}<p class="line">把{{ blank("compare", "a", "第一家公司", "ask-companies") }}和{{ blank("compare", "b", "第二家公司", "ask-companies") }}放在一起比</p>{% endcall %}
+    {% call sentence("compare", "同一门生意，两家差在哪里，各自怎么走到今天") %}<p class="line">把{{ blank("compare", "a", "第一家公司", "ask-companies") }}和{{ blank("compare", "b", "第二家公司", "ask-companies", "另一家") }}放在一起比</p>{% endcall %}
     {% call sentence("change", "按时间排，当时的价格和当时的理由") %}<p class="line"><select name="slot_author" aria-label="作者">{% for name in form_authors %}<option{% if forms.change.author == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>对{{ blank("change", "company", "公司", "ask-companies") }}的看法怎么变的</p>{% endcall %}
     {% call sentence("debate", "两边各自的理由，看到什么事能分出对错") %}<p class="line">关于{{ blank("debate", "topic", "话题", "ask-topics") }}，几位作者在争什么</p>{% endcall %}
     {% call sentence("critique", "在你的原话上改，附一个站得住的说法") %}<p class="line">我是这么想的，帮我挑毛病</p><label class="sr" for="ask-claim">你的想法</label><textarea id="ask-claim" name="slot_claim" rows="1" maxlength="400" placeholder="比如：海底捞的服务别人学不会，这就是护城河" required>{{ forms.critique.claim }}</textarea>{% endcall %}

@@ -353,13 +353,13 @@ FORMS: dict[str, Form] = {
         ),
     )
 }
-_SIZE = re.compile(r"整篇 \d+ 到 (\d+) 字")
+_SIZE = re.compile(r"整篇 (\d+) 到 (\d+) 字")
 
 
-def longest(form: dict | None) -> int:
-    """这种问法最多写多少字（LAYOUT_* 里写着的），没有写的是 0。"""
+def size(form: dict | None) -> tuple[int, int]:
+    """这种问法最少、最多写多少字（LAYOUT_* 里写着的），没有写的是 (0, 0)。"""
     match = _SIZE.search(FORMS[form["id"]].layout) if form else None
-    return int(match[1]) if match else 0
+    return (int(match[1]), int(match[2])) if match else (0, 0)
 
 
 # 问库页上的五种，按这个先后列。
@@ -527,10 +527,12 @@ def pick_prompt(data: dict, text: str = ask_style.PICK) -> str:
     return ask_style.fill(text, title=title(data), wants=of(data).wants, picks=PICKS, facts=FACTS)
 
 
-def edit_prompt(data: dict, text: str = ask_style.EDIT, draft: str = "") -> str:
-    """改稿的说明。draft 是初稿，长过这种问法的上限时，写明现在多少字、改到多少字。"""
-    size = ask_style.size_note(len(ask_quotes.plain(draft)), longest(data))
-    return ask_style.fill(text, title=title(data), size=size)
+def edit_prompt(data: dict, text: str = ask_style.EDIT, draft: str = "", *, plenty: bool = False) -> str:
+    """改稿的说明。draft 是初稿，太长的写明现在多少字、改到多少字；太短的只在资料多（plenty）的时候说，
+    资料少的本来就写不长，叫它写够字数就会编。"""
+    least, most = size(data)
+    note = ask_style.size_note(len(ask_quotes.plain(draft)), least if plenty else 0, most)
+    return ask_style.fill(text, title=title(data), size=note)
 
 
 def reader_prompt(data: dict, text: str = ask_style.READER) -> str:

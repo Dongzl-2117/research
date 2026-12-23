@@ -125,13 +125,14 @@
     });
   });
 
-  // 填空：点进去先清空，候选才列得全；没改就离开，放回原来的字。
+  // 填空：点进去先清空，候选才列得全；没改就离开，放回原来的字。本来空着的，提示照旧。
   root.querySelectorAll('.asks input[list]').forEach((input) => {
     let before = input.value;
+    const hint = input.placeholder;
     const fit = () => { input.size = Math.max(4, [...(input.value || input.placeholder)].reduce((sum, char) => sum + (char > '\u2e7f' ? 2 : 1), 0)); };
-    input.addEventListener('focus', () => { before = input.value; input.placeholder = before; input.value = ''; fit(); });
+    input.addEventListener('focus', () => { before = input.value; input.placeholder = before || hint; input.value = ''; fit(); });
     input.addEventListener('input', fit);
-    input.addEventListener('blur', () => { if (!input.value.trim()) input.value = before; input.placeholder = ''; fit(); });
+    input.addEventListener('blur', () => { if (!input.value.trim()) input.value = before; input.placeholder = hint; fit(); });
     input.form.addEventListener('submit', () => { if (!input.value.trim()) input.value = before; });
     input.addEventListener('keydown', (event) => {
       // 清空着按回车也按原来的字交。
