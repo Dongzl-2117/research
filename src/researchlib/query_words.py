@@ -49,6 +49,10 @@ SHARE = 0.8
 LONGEST = 5
 # 切点往后挪一个字：这个字跟着前面那截的机会，要是跟着后半截的这么多倍。
 CROSSED = 10
+# 词典里的词，库里不到这么多块的算很少写：「书会」40 块、「特卖」132 块。
+RARE = 200
+# 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写。
+PHRASED = 10
 
 Written = Callable[[str], int]
 
@@ -82,11 +86,12 @@ def asked(text: str) -> str:
 
 
 def crossings(pieces: Sequence[Piece]) -> list[str]:
-    """每两截之间，前一截带上后一截的头一个字：「巴菲」「特卖」是「巴菲特」。词典里也有的才用问库里怎么写（recut）。"""
-    return [
-        left.text + right.text[0] for left, right in pairwise(pieces)
-        if left.end == right.start and len(right.text) > 1 and is_cjk(left.text + right.text)
-    ]
+    """每两截之间，前一截带上后一截的头一个字：「巴菲」「特卖」是「巴菲特」。看词典里有没有这个词（recut）。"""
+    return [left.text + right.text[0] for left, right in pairwise(pieces) if _touching(left, right)]
+
+
+def _touching(left: Piece, right: Piece) -> bool:
+    return left.end == right.start and len(right.text) > 1 and is_cjk(left.text + right.text)
 
 
 def recut(
@@ -94,25 +99,34 @@ def recut(
 ) -> list[Piece]:
     """切点错了一个字的挪回来：「巴菲特卖苹果」切成「巴菲」「特卖」，「护城河大不大」切成「护城」「河大」，哪个都找不到。
 
-    entries 是 crossings 里词典也认得的那几个。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是
-    「特」，挪；「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。剩下的半截用 cut 重新切。
+    两种切点要看一看：前一截带上后一截的头一个字也是词典里的词（entries，从 crossings 里挑出来的）；后一截库里很少写
+    （「小红书会涨」的「书会」）。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是「特」，挪；
+    「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。剩下的半截用 cut 重新切。
     """
     found = list(pieces)
     at = 0
     while at + 1 < len(found):
         left, right = found[at], found[at + 1]
-        whole, rest = left.text + right.text[:1], right.text[1:]
-        if rest and left.end == right.start and whole in entries and written(whole) >= LEAST:
-            follows = written(whole) / max(written(left.text), 1)
-            belongs = written(right.text) / max(written(rest), 1)
-            if follows > CROSSED * belongs:
-                end = left.end + 1
-                found[at:at + 2] = [
-                    Piece(whole, left.kind, left.start, end),
-                    *(Piece(part.text, part.kind, end + part.start, end + part.end) for part in cut(rest)),
-                ]
+        if _touching(left, right) and _crossed(left.text, right.text, written, entries):
+            end = left.end + 1
+            found[at:at + 2] = [
+                Piece(left.text + right.text[0], left.kind, left.start, end),
+                *(Piece(part.text, part.kind, end + part.start, end + part.end) for part in cut(right.text[1:])),
+            ]
         at += 1
     return found
+
+
+def _crossed(left: str, right: str, written: Written, entries: Collection[str]) -> bool:
+    """后一截的头一个字其实是前一截的。"""
+    whole, rest = left + right[0], right[1:]
+    if whole not in entries and written(right) > RARE:
+        return False
+    together = written(whole)
+    # 「人工」「智能」：「人工智」后面总跟着「能」，还是一个词的一半。
+    if together < LEAST or written(left + right) * 2 > together:
+        return False
+    return together * max(written(rest), 1) > CROSSED * written(right) * max(written(left), 1)
 
 
 def words(
@@ -235,7 +249,9 @@ def _typed_alone(
         piece for piece in pieces
         if not _idle(piece) and piece.kind != "u" and not any(left <= piece.start < right for left, right, _w in found)
     ]
-    return bool(lost) and written(_text(pieces)) >= LEAST and min(_seams(pieces, written, total)) >= SINGLES
+    # 「现金流好的公司」一字不差的只有 4 块，照「现金流」找。
+    least = PHRASED if found else LEAST
+    return bool(lost) and written(_text(pieces)) >= least and min(_seams(pieces, written, total)) >= SINGLES
 
 
 def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:

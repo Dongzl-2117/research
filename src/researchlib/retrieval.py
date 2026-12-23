@@ -597,13 +597,13 @@ def _pieces(conn, text: str) -> list[query_words.Piece]:
     """切词，再把切点错了一个字的挪回来（query_words.recut）。"""
     pieces = _cut(conn, text)
     crossings = query_words.crossings(pieces)
-    entries = set() if not crossings else {
+    if not crossings:
+        return pieces
+    entries = {
         row["word"] for row in conn.execute(
             "SELECT word FROM unnest(%s::text[]) word WHERE (SELECT count(*) FROM query_tokens(word)) = 1", (crossings,)
         )
     }
-    if not entries:
-        return pieces
     total, _avgdl = _corpus_stats(conn)
     return query_words.recut(pieces, lambda part: _written(conn, part, total), entries, lambda part: _cut(conn, part))
 
