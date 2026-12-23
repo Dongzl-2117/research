@@ -10,7 +10,9 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
+from researchlib import ask as ask_mod
 from researchlib import digest as digest_mod
 from researchlib import llm as llm_mod
 from researchlib import theses as theses_mod
@@ -329,8 +331,14 @@ def test_opening_pages_never_starts_paid_work(conn, settings, monkeypatch):
         asked.append(True)
         raise AssertionError("打开网页不该调模型")
 
-    for module in (digest_mod, views_mod, theses_mod, llm_mod):
+    for module in (digest_mod, views_mod, theses_mod, llm_mod, ask_mod):
         monkeypatch.setattr(module, "chat", refuse)
+    # 没写成的一条：打开它、打开文章页都不会自己重写。
+    answer_id = conn.execute(
+        "INSERT INTO llm_answers(question, scope, answer, status, error) VALUES ('腾讯怎么样', %s, '', 'error', '断了')"
+        " RETURNING id", (Jsonb({"article_id": late_id}),),
+    ).fetchone()["id"]
+    conn.commit()
     started = []
     real_start = threading.Thread.start
 
@@ -354,6 +362,12 @@ def test_opening_pages_never_starts_paid_work(conn, settings, monkeypatch):
         f"/api/v1/companies/{company['id']}",
         f"/api/v1/companies/{company['id']}/views",
         "/api/v1/days/2026-09-25",
+        "/ask",
+        "/ask/past",
+        f"/ask/{answer_id}",
+        f"/ask/{answer_id}/part",
+        f"/ask/{answer_id}/note",
+        f"/ask/{answer_id}/passages",
     ]
     with TestClient(create_app(live)) as client:
         # 以前三条队列在测试进程里只排队、不起线程。应用启动已经过了（启动时那两个维护线程按这个标记跳过），

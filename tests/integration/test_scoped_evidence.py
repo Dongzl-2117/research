@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from researchlib import ask as ask_module
 from researchlib import retrieval as r
 from researchlib.sources import enabled_sources, load_sources
-from researchlib.web import api, mcp, routes
+from researchlib.web import api, ask_pages, mcp
 from researchlib.web.app import create_app
 from researchlib.web.queries import Scope
 
@@ -54,7 +54,7 @@ def test_scoped_lexical_and_semantic_miss_returns_no_evidence(conn, settings, mo
     monkeypatch.setattr(ask_module, 'chat', no_model)
     result = ask_module.ask(conn, settings, question, scope, sources)
     assert result['id'] is None and result['citations'] == []
-    assert '范围内没有召回到任何段落' in result['error']
+    assert '没有找到相关的原文' in result['error']
     assert conn.execute('SELECT count(*) AS n FROM llm_answers').fetchone()['n'] == 0
 
 
@@ -78,7 +78,7 @@ def test_invalid_filters_stop_search_and_ask_at_each_entrypoint(conn, settings, 
     def unexpected(*args, **kwargs):
         pytest.fail("无效的证据范围进入了问库登记或模型")
 
-    for endpoint in (api, routes, mcp):
+    for endpoint in (api, ask_pages, mcp):
         monkeypatch.setattr(endpoint, "start", unexpected)
     with TestClient(create_app(settings)) as client:
         for field, value in (("from", "2026-02-30"), ("to", "2026-01-01错"),

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_ask_icons.html" import back %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endblock %}
+{% block body %}
+<div class="askp">
+<div class="askp-top"><a href="/ask">{{ back() }}问库</a><div><a class="go" href="/ask">再问一个</a></div></div>
+<div class="sheet">
+  <h1>问过的</h1>
+  <section class="past history" aria-label="问过的">{% if past %}{% include "_ask_past.html" %}{% else %}<p class="lead">{% if newer %}后面没有了。{% else %}还没有问过。{% endif %}</p>{% endif %}
+  {% if newer or older %}<nav class="flip" aria-label="翻页">{% if newer %}<a href="/ask/past{% if newer > 1 %}?page={{ newer }}{% endif %}">新一点的</a>{% endif %}{% if older %}<a href="/ask/past?page={{ older }}">更早的</a>{% endif %}</nav>{% endif %}</section>
+</div>
+</div>
+{% endblock %}

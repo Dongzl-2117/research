@@ -1,0 +1,3 @@
+<ul class="bare">{% for row in past %}
+  <li><a href="{{ row.href }}"><time datetime="{{ row.date }}">{{ row.date }}</time><b>{{ row.title }}</b>{% if row.scope %}<small>{{ row.scope }}</small>{% endif %}<span>{{ row.said }}</span></a></li>
+{% endfor %}</ul>

@@ -109,7 +109,7 @@ def test_search_page_completes_a_star_title_cut_without_ellipsis(conn, settings)
 
 
 def test_ask_page_shows_the_repaired_star_title_for_citations(conn, settings):
-    """问库出处的标题是写回答时存下的快照。回答页、接口和「只用这篇」按卡片那一套显示整句，核对照旧用快照。"""
+    """问库出处的标题是写回答时存下的快照。原文页、接口和「只看这篇」按卡片那一套显示整句，核对照旧用快照。"""
     when = datetime(2026, 9, 27, 14, 41, tzinfo=SHANGHAI)
     _store(conn, settings, "chengfengpolang", [ParsedDoc("cf-temu", CUT, when, BODY, {"format": "markdown"}, [])])
     article_id = _row(conn, "cf-temu")["id"]
@@ -134,8 +134,12 @@ def test_ask_page_shows_the_repaired_star_title_for_citations(conn, settings):
     conn.commit()
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/ask/{answer_id}").text
+        passages = client.get(f"/ask/{answer_id}/passages").text
+        history = client.get("/ask/past").text
         data = client.get(f"/api/v1/answers/{answer_id}").json()
-    assert f">{WHOLE}</a>" in page and CUT not in page
+    assert f">{WHOLE}</a>" in passages and CUT not in passages
+    assert f"只看《{WHOLE}》" in page and CUT not in page
+    assert f"<small>只看《{WHOLE}》</small>" in history
     assert [item["title"] for item in data["citations"]] == [WHOLE]
     assert data["checks"] == []
     # 写回答时存下的快照不改。

@@ -37,5 +37,6 @@ def test_reader_comment_title_is_not_shown(conn, settings):
     assert "2026-02-02 短帖" in home
     assert "<h1>2026-02-02 短帖</h1>" in page
     assert data["title"] == "2026-02-02 短帖"
-    for text in (home, page, data["title"]):
+    # 文章页底下「谁不同意」几个按钮不算。
+    for text in (home, page.split('<section class="askthis', 1)[0], data["title"]):
         assert "王小明" not in text and "资产负债表" not in text and "同意" not in text

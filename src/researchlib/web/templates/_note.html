@@ -1,0 +1,6 @@
+{# 文章页上写在那一句旁边的一条。article-ask.js 取来放进去，等的时候隔几秒再取（/ask/{id}/note）。 #}
+{% if note.body %}<div class="txt">{{ note.body }}</div>{% endif %}
+{% for flag in note.checks %}<p class="wait">「{{ flag.sentence }}」这一句和原文没对上：{{ flag.problems | join("；") }}。</p>
+{% endfor %}{% if note.wait %}<p class="wait" role="status">{{ note.wait }}</p>{% endif %}
+{% if note.error %}<p class="wait">{{ note.error }}</p>{% endif %}
+{% if note.can_retry %}<form action="/ask/{{ note.id }}/retry" method="post"><button class="plain" type="submit">重写</button></form>{% endif %}

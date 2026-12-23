@@ -76,8 +76,8 @@ def test_fragments_link_to_the_passage_and_expand(conn, settings, tmp_path):
         assert parse_qs(urlsplit(ask_link).query) == {"q": ["资本配置"], "article": [str(long_id)]}
         composer = client.get(ask_link).text
         assert f'name="article" value="{long_id}"' in composer
-        assert "只用这篇：投资札记汇编" in composer
-        assert composer.index("公开问库：") < composer.index('id="ask-q"')
+        assert "只在《投资札记汇编》里找" in composer
+        assert 'aria-describedby="ask-visibility"' in composer and "来访的人都看得到" in composer
         order = [inside.find(name) for name in ("的三种做法第", "回购的时机", "并购的教训", "分红政策")]
         assert order == sorted(order) and min(order) > 0
         # 按文章看：原来的一篇一张卡片。
