@@ -22,27 +22,35 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
+import re
 from pathlib import Path
 
 from researchlib import db
 from researchlib.config import Settings
-from researchlib.retrieval import search_fragments
-from researchlib.sources import OFFICIAL_KINDS, enabled_sources, load_sources
+from researchlib.sources import enabled_sources, load_sources
 from researchlib.web import search_pages
 from researchlib.web.queries import Scope
 
 
-def first_page(conn, sources, words: str) -> list:
-    """照 search_pages._passages 的办法排好的第一页：[(片段, 先摆的几句)]。"""
-    found = search_fragments(
-        conn, words, Scope(source_ids=[source.id for source in sources]), sources, limit=search_pages.PAGE_SIZE
-    )
-    official = {source.id for source in sources if source.kind in OFFICIAL_KINDS}
-    groups = found.query.snippet_groups()
-    fragments = search_pages._own_words(conn, sources, found.fragments)
-    laid = [(f, search_pages.excerpt(f, groups, filing=f.source_id in official)) for f in fragments]
-    return search_pages._best_first(laid, official)
+def first_page(conn, settings, sources, words: str) -> list[dict]:
+    """和网页同一条路排出来的第一页。改了 _passages 的参数，要拿新旧两版比时这里跟着改。"""
+    scope = Scope(source_ids=[source.id for source in sources])
+    page = search_pages._passages(conn, settings, sources, scope, {"q": words}, words, 1, False)
+    return page["passages"] if page else []
+
+
+def place(passage: dict) -> str:
+    found = re.search(r"/articles/(\d+)\?chunk=(\d+)", passage["url"])
+    return f"{found[1]}.{found[2]}" if found else passage["url"]
+
+
+def told(words) -> str:
+    """先摆出来的几句，不带收着的，画线的写在【】里。"""
+    text = re.sub(r'<(p|span) class="rest".*?</\1>', "", str(words), flags=re.S)
+    text = re.sub(r"<(/?)mark[^>]*>", lambda mark: "】" if mark[1] else "【", text)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))).strip()
 
 
 def main() -> None:
@@ -60,15 +68,15 @@ def main() -> None:
         conn.execute("SET default_transaction_read_only = on")
         conn.commit()
         for words in [*args.words, *listed]:
-            page = first_page(conn, sources, words)[: args.top]
+            page = first_page(conn, settings, sources, words)[: args.top]
             conn.commit()
             if args.ids:
-                print(f"{words}：" + " ".join(f"{f.article_id}.{f.first}" for f, _shown in page))
+                print(f"{words}：" + " ".join(place(passage) for passage in page))
                 continue
             print(f"\n== {words}")
-            for number, (fragment, shown) in enumerate(page, 1):
-                print(f"{number:2d}. {fragment.article_id}.{fragment.first} {fragment.score:.2f} 《{fragment.title}》")
-                print("    " + shown.text.replace("\n", "\n    "))
+            for number, passage in enumerate(page, 1):
+                print(f"{number:2d}. {place(passage)} {passage['author']}《{passage['title']}》")
+                print("    " + told(passage["words"]))
 
 
 if __name__ == "__main__":

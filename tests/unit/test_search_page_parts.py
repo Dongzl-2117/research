@@ -95,26 +95,34 @@ def test_a_passage_that_answers_goes_before_one_that_only_mentions():
         (Piece(4, 11.5, "filing"), shown(1.0)),  # 财报的表格不靠这个往前
         (Piece(2, 9.0), shown(0.9)),
     ]
-    out = search_pages._best_first(laid, {"filing"})
+    out = search_pages._best_first(laid, {"filing"}, None)
     assert [(piece.article_id, piece.score) for piece, _shown in out] == [
         (2, 11.7), (1, 12.3), (4, 11.5), (2, 9.0), (3, 11.0)]
     # 「这篇还有三处」跟在这篇的最后一条后面。
     assert [piece.more for piece, _shown in out] == [0, 0, 0, 3, 0]
 
 
-def test_the_same_words_are_listed_once_unless_the_later_one_says_more():
-    def shown(text):
-        return readable.Shown((((text, ""),),), len(text), 0, 1.0)
-
+def test_a_paragraph_told_before_gives_way_to_what_else_that_article_says():
+    groups = [(1.0, ["聚合者"]), (1.0, ["利润"])]
     first = "聚合者的利润来自直接握住用户：供给方多了，用户体验更好，来的用户更多，供给方就更离不开它。"
     again = "聚合者的利润来自直接握住用户：供给方越多，用户体验越好，来的用户也越多，供给方就越离不开它。"
-    longer = first + "所以它可以向供给方收钱，供给方要么交佣金，要么买广告，两样都躲不开。"
-    laid = [(Piece(1, 9.0), shown(first)), (Piece(2, 8.0, more=2), shown(again)), (Piece(3, 7.0), shown(longer)),
-            (Piece(2, 6.0), shown("供给方分散，谁也没有谈价的本钱。"))]
-    out = search_pages._best_first(laid, set())
-    # 第 2 篇的第一处不列了，「这篇还有 2 处」改跟在它列着的那一处后面。
-    assert [(piece.article_id, piece.score, piece.more) for piece, _shown in out] == [
-        (1, 9.0, 0), (3, 7.0, 0), (2, 6.0, 2)]
+    own = "聚合者的利润也有上限：监管一来，佣金就得降，因为供给方都去告它。"
+    other = "聚合者要是不赚钱，多半是供给方太集中，利润都让供给方拿走了。"
+    texts = {9.0: first, 8.0: again + own, 7.0: again + "下面说点别的。", 6.0: other}
+
+    def lay(fragment, told=""):
+        return readable.excerpt(readable.tidy(texts[fragment.score]), groups, size=60, told=told)
+
+    pieces = [Piece(1, 9.0), Piece(2, 8.0), Piece(3, 7.0, more=2), Piece(3, 6.0)]
+    out = search_pages._best_first([(piece, lay(piece)) for piece in pieces], set(), lay)
+    # 第二篇引的是同一段，摆它自己接着说的那句。第三篇的第一处除了引的那段没有别的，不列，
+    # 「这篇还有 2 处」改跟在它列着的那一处后面。
+    assert [(piece.article_id, piece.more, shown.text) for piece, shown in out] == [
+        (1, 0, first), (2, 0, own), (3, 2, other)]
+    # 后面那条多说了不少的照列。
+    longer = first + "所以它可以向供给方收钱，供给方要么交佣金，要么买广告，两样都躲不开，这才是它的利润。"
+    laid = [(Piece(1, 9.0), lay(Piece(1, 9.0))), (Piece(4, 5.0), readable.Shown((((longer, ""),),), len(longer), 0))]
+    assert search_pages._told_once(laid, lay) == laid
 
 
 def _plain(words):
