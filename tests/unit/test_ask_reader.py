@@ -58,12 +58,46 @@ def test_short_paragraphs_with_a_fact_per_sentence_are_pointed_out():
     assert [(text[:3], why) for text, why in found] == [("柯克兰", "32 个字里 3 句话，出自 3 处资料")]
 
 
+def test_a_sentence_said_again_later_is_pointed_out():
+    first = "8 月的中报收入同比增 23.8%，利润增 8.9%，海外降 11.1%[1]。"
+    again = "2026 年中报收入同比增 23.8%，利润增 8.9%，海外降 11.1%，他说没有惊喜[2]。"
+    # 同一个月的另一件事、同一位作者的另一个看法、只有几个字的、开头那段说过的，都不算重复。
+    other = "2026 年 8 月，国内的门店多开了 40 家，新店半年里就把装修的钱收了回来[3]。"
+    thompson = "Ben Thompson 在 2025 年 11 月还拿 Alphabet 作对照。Ben Thompson 更看重 Alphabet 的付费用户。"
+    opening = "店里没有店员，客人洗一次付 9 元，一家店一年收 26 万元，能剩 8 万元。"
+    body = f"{opening}\n\n## 账\n{opening}{first}店里没有人。\n\n{other}{thompson}店里没有人。\n\n## 现在\n{again}"
+    assert reader.repeated(body + f"\n\n## 接着问\n- {first}") == [(
+        "2026 年中报收入同比增 23.8%，利润增 8.9%，海外降 11.1%，他说没有惊喜。",
+        "前面写过「8 月的中报收入同比增 23.8%，利润增 8.9%，海外降 11.1%。」",
+    )]
+
+
+def test_one_line_paragraphs_are_joined_with_their_neighbours():
+    long = "机器坏了要等厂家来修，客人提着湿衣服白跑两趟，下次就去别家了。" * 8
+    first, second = "年费是 260 元，三年没有变过[1]。", "会员有 1000 万[2「会员过了一千万」]。"
+    third = "一年收 26 亿元[算：260*0.1=26]。"
+    table = "| 门店 | 年费 |\n| --- | --- |\n| 山姆 | 260 |"
+    head, after = ["开头再短也单独成段。", first, "## 会员"], [table, first, "---", second, "### 王小明", long, long]
+    ending = ["## 接着问", "- 年费还能涨多少\n- 山姆为什么先赚到钱"]
+    # 挨着的才并，隔着小标题、表格、「---」的不并；并起来超过一段该有的长度也不并。标记跟着自己那句走。
+    answer = "\n\n".join([*head, first, second, third, long, "只有一句。", *after, *ending])
+    assert reader.joined(answer) == "\n\n".join(
+        [*head, first + second + third, long + "只有一句。", *after, *ending]
+    )
+    assert reader.joined("只有一段。") == "只有一段。" and reader.joined("") == ""
+    # 分点的几行、读者自己的原话不当成段落。
+    listed = "开头。\n\n- 一件\n\n- 两件\n\n站得住：便宜。\n\n短。"
+    assert reader.joined(listed) == listed
+
+
 def test_the_editor_gets_what_the_reader_said_and_what_the_program_counted():
     listed = "柯克兰一年卖 900 亿美元[1]。它不打广告[2]。纸巾这类商品性能过剩[3]。"
     piled = "、".join(["1"] * 9) + "[1]。"
-    told = reader.asks(f"开头。\n\n{listed}\n\n{piled}", [("开头。", "接不上")])
-    stuck, many, loose, rest = told.split("\n\n\n")
+    twice = "坏了的机器从来不过夜，客人什么时候提着衣服去都洗得上[4]。"
+    told = reader.asks(f"开头。\n\n{listed}\n\n{piled}\n\n{twice}\n\n{twice}", [("开头。", "接不上")])
+    stuck, many, loose, again, rest = told.split("\n\n\n")
     assert stuck == "读者卡住的地方：\n\n- 「开头。」：接不上" and rest == ""
     assert many.startswith("数太多的几段，") and many.endswith("」：有 9 个数")
     assert loose.startswith("一句一件事的几段，") and loose.endswith("句话，出自 3 处资料")
+    assert again.startswith("又讲一遍的几句，") and "」：前面写过「坏了的机器从来不过夜，" in again
     assert reader.asks("开头。\n\n都讲清楚了[1]。", []) == ""

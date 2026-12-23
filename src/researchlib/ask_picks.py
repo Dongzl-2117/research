@@ -96,11 +96,16 @@ def parse(text: str, allowed: Iterable[int]) -> Reading | None:
 
 
 def checked(text: str, batch: list[dict]) -> str | None:
-    """ask._read_batches 用：能用的照原样留着，「无」是读了没有相关的，None 是没读到。"""
+    """ask._read_batches 用：只留编号在这一批里的几行；「无」是读了没有相关的，None 是没读到。"""
     reading = parse(text, (item["n"] for item in batch))
     if reading is None:
         return None
-    return text.strip() if reading.picks or reading.facts else NOTHING
+    if not (reading.picks or reading.facts):
+        return NOTHING
+    lines = ["该读的", *(f"[{number}] {why}".strip() for number, why in reading.picks)] if reading.picks else []
+    if reading.facts:
+        lines += ["用得上的事实", *reading.facts]
+    return "\n".join(lines)
 
 
 def in_turns(groups: Iterable[list[int]]) -> list[int]:

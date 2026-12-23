@@ -333,8 +333,22 @@ def test_paragraphs_the_program_counts_go_to_the_editor_even_when_nothing_is_har
     assert "\n\n- 「开市客的毛利率 11%，费用率 9%" in seen[0] and "」：有 12 个数\n\n\n稿子引到的资料：" in seen[0]
     assert "读者卡住的地方" not in seen[0] and "一句一件事的几段" not in seen[0]
     kept = made["stats"]["edit"]
-    assert kept["crowded"] == [1, 0] and kept["scattered"] == [0, 0] and kept["used"] is True
+    assert kept["crowded"] == [1, 0] and kept["scattered"] == kept["repeated"] == [0, 0] and kept["used"] is True
     assert made["answer"].endswith("开市客一家店只放 3800 种商品[1]。")
+
+
+def test_a_paragraph_the_editor_split_into_lines_is_put_back_together(conn, settings, model):
+    _store(conn, settings, "fangwei-mp", "costco", COSTCO, title="仓储店的账")
+    kept = "每种商品的采购量是同行的几十倍，供应商愿意给最低价，省下来的钱留在货价里，会员第二年还来交费[1]。" * 2
+    said = ["开市客毛利率 11%[1]。", "费用率 9%[1]。", "会员费一年 46 亿美元，几乎全是利润[1]。"]
+    model.draft = f"{kept}\n\n## 商品\n\n{''.join(said)}"
+    model.edit = lambda _text: "\n\n".join([kept, "## 商品", *said])
+    with TestClient(create_app(settings)) as client:
+        made = client.post(
+            "/api/v1/ask", json={"form": "explain", "slots": {"company": "开市客"}, "wait": True},
+        ).json()
+    assert made["answer"] == model.draft and made["stats"]["edit"]["used"] is True
+    assert "mended" not in made["stats"]["edit"]
 
 
 def _long_library(conn, settings, monkeypatch):
