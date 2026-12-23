@@ -102,10 +102,15 @@ def parse(body_md: str) -> list[Part]:
     return parts
 
 
+# 列名里的数只有哪一年、几月；还写着别的数的、只有一道横杠的，是格子里的内容：「$—」「—*」「7.0 years」「87 %」。
+_PERIODS = re.compile(r"(?:19|20)\d\d年?|\d{1,2}(?:[-–至]\d{1,2})?[月日]")
+_VALUE = re.compile(r"\d|^[$¥€£\s]*[-—–－]+[\s*]*$")
+
+
 def _new_names(names: tuple[str, ...], row: tuple[str, ...], below: tuple[str, ...]) -> bool:
     """这一行是表格中间又写了一遍的列名：「分产品 | 营业收入 | 营业成本」，或者换成「2025年末 | 2024年末」。"""
     values = [cell for cell in row[1:] if cell]
-    if len(values) < 2 or any(_NUMBER.fullmatch(cell) for cell in values):
+    if len(values) < 2 or any(_NUMBER.fullmatch(cell) or _VALUE.search(_PERIODS.sub("", cell)) for cell in values):
         return False
     if all(cell == names[index] for index, cell in enumerate(row[1:], 1) if cell and index < len(names)):
         return True

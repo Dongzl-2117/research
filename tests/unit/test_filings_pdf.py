@@ -561,6 +561,33 @@ def test_the_next_page_may_repeat_the_header_or_leave_out_an_empty_column():
     assert empty.table.rows == [heads, *rows]
 
 
+@pytest.mark.parametrize("empty", [[], [["发放贷款", "", ""]]])
+def test_a_page_that_opens_with_a_heading_keeps_the_dates_of_the_table(empty):
+    """翻到下一页，头一行是通栏的「流动负债：」：它不是列名，下面的数还是上一页那两个日期的。紧跟着的一行没填数的也不是。"""
+    edges, rows = (50, 200, 300, 400), [["流动负债：", "", ""], *empty, ["短期借款", "59,876", "45,630"]]
+    hlines, _vlines = _box(len(rows), edges)
+    below = 90 + 20
+    vlines = [(x, 90 if x in (50, 400) else below, 90 + 20 * len(rows)) for x in edges]
+    found = [one for i, cells in enumerate(rows) for text, x in zip(cells, edges, strict=False)
+             for one in chars(text, x + 5, 105 + 20 * i)]
+    first, = grid_tables(_framed([["项目", "9月30日", "12月31日"], ["商誉", "13,962", "16,522"]], edges))[0]
+    second, = grid_tables(page_of(found, hlines=hlines, vlines=vlines, number=2))[0]
+    block, = join_pages([Block("t", 1, table=first, last_page=1), Block("t", 2, table=second, last_page=2)])
+    assert block.table.rows == [["项目", "9月30日", "12月31日"], ["商誉", "13,962", "16,522"], *rows]
+
+
+def test_new_column_names_on_the_next_page_do_not_stick_to_the_figures_above():
+    """上一页最后一行是「净资产收益率 3.28% 2.51%」，下一页头一行换了列名，前一格空着：不是一行切成了两半。"""
+    edges = (50, 200, 300, 400)
+    rows = [["", "本报告期末", "上年度末"], ["总资产", "135,311", "138,049"]]
+    block, = _over_two_pages([["项目", "本报告期", "上年同期"], ["净资产收益率", "3.28%", "2.51%"]], rows, edges, edges)
+    assert block.table.rows[1:] == [["净资产收益率", "3.28%", "2.51%"], *rows]
+    # 「-2.49%」的百分号翻到了下一页，照样拼回去。
+    cut, = _over_two_pages([["项目", "本报告期", "上年同期"], ["存单余额", "5.05%", "-2.49"]],
+                           [["", "", "%"], ["总资产", "135,311", "138,049"]], edges, edges)
+    assert cut.table.rows[1] == ["存单余额", "5.05%", "-2.49%"]
+
+
 def test_a_last_row_with_figures_is_not_a_header():
     """页底只有一行、那一行是数的，不当表头搬走。"""
     edges = (50, 200, 300, 400)

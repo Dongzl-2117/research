@@ -878,7 +878,9 @@ def _header_depth(grid, keep_r, keep_c) -> int:
         depth += 1
         if not any(grid[r][c][2] > 1 or grid[r][c][3] > 1 for c in keep_c):
             break
-    return depth
+    # 翻到下一页，从小标题起的：「流动负债：」通栏一行，没有哪一格是列名，不是表头。
+    named = any(grid[r][c][0] not in ("", grid[r][keep_c[0]][0]) for r in keep_r[:depth] for c in keep_c[1:])
+    return depth if named else 0
 
 
 def _cell_text(chars: list) -> str:
@@ -2392,7 +2394,9 @@ def _join_tables(a: Table, b: Table) -> bool:
         if rows is None:
             return False
     if rows and a.ruled and (_cut_in_two(a.rows[-1], rows[0]) or (
-            not rows[0][0] and any(rows[0]) and not any(NUMBER.match(c) for c in rows[0]))):
+            not rows[0][0] and any(rows[0]) and not any(NUMBER.match(c) for c in rows[0])
+            and not any(NUMBER.match(x) and y and not NUMBER.match(x + y)
+                        for x, y in zip(a.rows[-1], rows[0], strict=False)))):
         a.rows[-1] = [x + y for x, y in zip(a.rows[-1], rows[0], strict=False)]  # 一格的字被分页切成两半
         rows = rows[1:]
     elif (rows and a.ruled and rows[0][0] and not any(rows[0][1:]) and any(a.rows[-1][1:]) and len(a.rows[-1][0]) >= 16
