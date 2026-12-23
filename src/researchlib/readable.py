@@ -13,6 +13,7 @@ import difflib
 import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
+from itertools import accumulate
 
 from researchlib.ask_quotes import sentences, squash
 from researchlib.filings import PAGE_ROW, Row, name_above, row
@@ -476,6 +477,33 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
         shown += b - a
     chars = sum(len(line) for line in lines)
     return Shown(tuple(out), chars, chars - shown)
+
+
+def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
+    """先摆写着这几句原话的那几句、那几行，别的收着。一句都对不上的，从头摆起。"""
+    every = units(lines)
+    text = [squash(unit.of(lines)) for unit in every]
+    joined, starts = "".join(text), [0, *accumulate(map(len, text))]
+    open_: set[int] = set()
+    for quote in quotes:
+        target = squash(quote)
+        if target and (at := joined.find(target)) >= 0:
+            end = at + len(target)
+            open_ |= {index for index in range(len(every)) if starts[index] < end and starts[index + 1] > at}
+    if not open_:
+        return excerpt(lines)
+    out = []
+    for number, line in enumerate(lines):
+        cuts: list[tuple[str, str]] = []
+        end = 0
+        for index in sorted(open_):
+            if every[index].line == number:
+                start = end if not line[end : every[index].start].strip() else every[index].start
+                cuts += [(line[end:start], "rest"), (line[start : every[index].end], "")]
+                end = every[index].end
+        out.append(tuple((text, look) for text, look in (*cuts, (line[end:], "rest")) if text.strip()))
+    chars = sum(len(line) for line in lines)
+    return Shown(tuple(out), chars, sum(len(text) for line in out for text, look in line if look == "rest"))
 
 
 def filed(shown: Shown, *, rows: int = 0) -> Shown:

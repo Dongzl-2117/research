@@ -115,17 +115,19 @@ def test_every_company_named_gets_its_own_filing():
     assert [item["id"] for item in asked("对比 和 今年的财报", TODAY).reading(articles, 2)] == [1, 3]
 
 
-def test_the_excerpt_starts_at_the_first_figures():
+def test_what_a_filing_shows_first():
+    def first(*bodies: str) -> tuple:
+        told = opening([{"ord": at, "heading": "", "body": body} for at, body in enumerate(bodies)])
+        return told.at, len(told.lines)
+
     promise = "本公司董事会保证本公告内容真实、准确、完整，并承担法律责任。"
-    rows = [f"{name}：2026年 5,472；2025年 4,111" for name in ("收入", "毛利", "净利润")]
-    figures = "\n".join(["（人民币千元）", *rows])
-    assert opening([promise, "收入：2026年 5,472；2025年 4,111", figures]) == 2
-    assert opening([promise, "这一段只有话。"]) == 0
-    assert opening([]) == 0
-    # 在美国上市的公司用几句话报；致股东的信里提一句的，后面有表就看表。
+    table = [f"{name}：2026年 5,472；2025年 4,111" for name in ("收入", "毛利", "净利润")]
+    figures = "\n".join(["（人民币千元）", *table])
+    assert first(promise, "收入：2026年 5,472；2025年 4,111", figures) == ((2,), 3)
+    # 在美国上市的公司用几句话报；收入、利润切在两段里的，两段都摆。
     said = "• 净收入为人民币279亿元，同比减少1.8%。\n• 净利润为人民币84亿元。"
     shops = "\n".join(f"{name}：2026年 5；2025年 4" for name in ("门店", "员工", "城市"))
-    assert opening([promise, shops, said]) == 2
-    assert opening([said, promise, figures]) == 2
-    # 收入、利润切在两段里的，从报收入的那一段看起。
-    assert opening([promise, "净营业收入为193亿元人民币，同比上升5%。", "净利润为49亿元人民币。"]) == 1
+    assert first(promise, shops, said) == ((2,), 2)
+    assert first(promise, "净营业收入为193亿元人民币，同比上升5%。", "净利润为49亿元人民币。") == ((1, 2), 2)
+    # 哪里都没报的，从头一段写着几行数的看起；一行数都没有，从头看起。
+    assert first(promise, shops) == ((1,), 0) and first(promise, "这一段只有话。") == ((0,), 0)

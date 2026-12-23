@@ -157,6 +157,26 @@ def test_a_table_in_the_results_shows_a_few_rows_around_the_one_that_matched():
     assert rows(6, 5) == [lines[6]] and rows(7, 5) == [lines[7]]
 
 
+def test_the_lines_named_beforehand_show_first():
+    """「腾讯 财报」：先摆它报收入和利润的那几句、那几行，中间隔着的收起来。"""
+    lines = [
+        "摘要：", "净收入为人民币 500 亿元，同比增加 25%。门店多开了 90 家。• 净利润为人民币 139 亿元。",
+        "（人民币百万元）", "收入：2026年 500", "成本：2026年 300", "净利润：2026年 139", "每股盈利：2026年 3",
+    ]
+    words = readable.quoted(lines, ["净收入为人民币500亿", "净利润为人民币 139 亿"])
+    assert words.text == "净收入为人民币 500 亿元，同比增加 25%。• 净利润为人民币 139 亿元。"
+    assert _joined(words) == lines and words.key == ""
+    assert words.hidden == words.chars - len(words.text)
+    table = readable.quoted(lines, [lines[3], lines[5]])
+    assert table.text == "\n".join([lines[3], lines[5]])
+    # 表格再带上表名，不够几行的往下带。
+    assert readable.filed(table).text == "\n".join([lines[2], lines[3], lines[5]])
+    assert readable.filed(table, rows=3).text == "\n".join([lines[2], lines[3], *lines[5:]])
+    # 没有要先摆的、对不上的，从头摆起。
+    assert readable.quoted(lines, []) == readable.quoted(lines, ["没有这一句。", ""]) == readable.excerpt(lines)
+    assert readable.quoted([], ["收入"]).lines == ()
+
+
 @pytest.mark.parametrize("text, whole", [
     ("renewal rates were 90.0% worldwide.", True), ('He said "we never raise prices."', True), ("Why?", True),
     ("货卖得便宜。", True), ("when combined with the operating efficiencies,", False), ("货卖得便宜，", False),

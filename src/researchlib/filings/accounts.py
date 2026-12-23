@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
 # 写在题头上，告诉排原文的模型这一段是什么：讲一家公司的账时带上的利润表；问的就是财报时，它自己报的收入和利润。
 STATEMENT = "公司自己的利润表"
@@ -26,7 +27,7 @@ _ROWS = {
     # 有的公司只写「母公司拥有人应占期内溢利」「归属母公司的净利润」，有的和综合收益写在一行；「净（亏损）收益」是利润，
     # 「净收益」是收入。
     "利润": re.compile(
-        r"(?:\S{0,8}(?:拥有人|持有人|股东)应占|归属(?:母公司|于\S{2,12}(?:股东|所有者))的)?"
+        r"(?:(?!经调整)\S{0,8}(?:拥有人|持有人|股东)应占|归属(?:母公司|于\S{2,12}(?:股东|所有者))的)?"
         r"(?:年内|年度|全年|期内|期间|本年度?|本期间?)?净?(?:利润|溢利|盈利|亏损)"
         r"(?:以?及(?:其他)?(?:综合|全面)(?:收益|亏损|溢利|开支)?(?:总额)?)?|净亏损收益"),
 }
@@ -46,20 +47,28 @@ _LONGER = re.compile(
     r"年度|财年|全年|半年|一年|(?:六|九|十二|6|9|12)\s?个月|[两三四]个季度|(?<!\d)(?:2[4-8]|3[69]|40|5[23])\s?周")
 
 
+def _label(line: str) -> str:
+    """表格的一行去掉序号、括注以后的主名。没有数的行、写的是占比的行（「收入：2026年 100%」）是空的。"""
+    label, sep, value = line.split("；", 1)[0].rpartition("：")
+    if not sep or not re.search(r"\d[^%％]*$", value):
+        return ""
+    if added := _ADDED.search(label):
+        label = added[1]
+    # 「减:所得税费用」「其中：营业收入」取最后一截；「归属于本公司普通股股东」换了一行才写「的净利润」。
+    # 只写「的利润」的，上一行是「除所得税支出之前」，不是净利润。
+    name = _ORDER.sub("", re.sub("^的(?=净)", "", re.split(r"[:：]", label)[-1].strip()))
+    return _ASIDE.sub("", _LOSS.sub("亏损", name)).strip()
+
+
 def rows(text: str) -> set[str]:
     """这一段里有利润表的哪几行。一行写成「行名：2026年 43,507；2025年 38,544」，没有数的行不算。"""
-    found: set[str] = set()
-    for line in (text or "").split("\n"):
-        label, sep, value = line.split("；", 1)[0].rpartition("：")
-        if not sep or not re.search(r"\d", value):
-            continue
-        if added := _ADDED.search(label):
-            label = added[1]
-        # 「减:所得税费用」「其中：营业收入」取最后一截。
-        name = _ORDER.sub("", re.split(r"[:：]", label)[-1].strip())
-        name = _ASIDE.sub("", _LOSS.sub("亏损", name)).strip()
-        found |= {row for row, pattern in _ROWS.items() if pattern.fullmatch(name)}
-    return found
+    names = [name for line in (text or "").split("\n") if (name := _label(line))]
+    return {row for row, pattern in _ROWS.items() if any(pattern.fullmatch(name) for name in names)}
+
+
+def _named(heading: str) -> bool:
+    """章节标题写着是公司自己的利润表。"""
+    return bool(_STATEMENT.search(_ASIDE.sub("", heading))) and not _PARENT.search(heading)
 
 
 def statement(chunks: list[dict]) -> list[dict]:
@@ -80,7 +89,7 @@ def statement(chunks: list[dict]) -> list[dict]:
                 break
             run.append(later)
             found |= rows(later["body"])
-        named = bool(_STATEMENT.search(_ASIDE.sub("", heading)))
+        named = _named(heading)
         quarter = bool(_QUARTER.search(first["body"])) and not _LONGER.search(first["body"])
         score = len(found) + 2 * named - 2 * quarter
         if "利润" in found and len(found) + named >= 4 and score > best[0]:
@@ -89,29 +98,146 @@ def statement(chunks: list[dict]) -> list[dict]:
 
 
 # 用文字报的：「净收入为人民币279亿元」「股东应占利润为人民币1,062亿元」。每股收益、其他收益、利润率不算。
-_SAID = r"(?!率)[^。；\n]{0,90}?\d[\d,.]*+\s?(?:亿|百万|万元|千元|million|billion)"
-_SAID_SALES = re.compile(rf"(?:(?<![其利投综每凭][他息资合股证])(?:收入|收益|营业额)|\b[Rr]evenues?\b){_SAID}")
-_SAID_PROFIT = re.compile(rf"(?:利润|溢利|盈利|亏损|\b[Nn]et (?:income|earnings|loss)\b){_SAID}")
-# 先报收入、隔着费用再报利润的，切成了几段：隔这么多段以内，从头一段报收入的算起。
-APART = 2
+_NUMBER = r"(\d[\d,.]*+)\s?(?:亿|百万|万元|千元|million|billion)"
+_HERE = rf"(?!率)(?:(?!\.\s)[^。；\n]){{0,90}}?{_NUMBER}"
+_THERE = rf"(?:(?!\.\s)[^。；\n]){{0,200}}?{_NUMBER}"
+# 「经调整净利润」「非公认会计准则净利润」不是利润表上的那个数。
+_ADJUSTED = re.compile(r"(?:经调整|非[^，。；]{0,14}准则|[Nn]on-GAAP|[Aa]djusted)[^，。；]{0,20}$")
+_WORDS = {
+    "收入": re.compile(rf"(?<![其利投综每凭][他息资合股证])(?:收入|收益|营业额){_HERE}|\b[Rr]evenues?\b{_THERE}"),
+    "利润": re.compile(
+        rf"(?<!经营)(?<!营业)(?<!营运)(?<!毛)(?<!税前)(?:利润|溢利|盈利|亏损){_HERE}"
+        rf"|\b[Nn]et (?:income|earnings|loss)\b{_THERE}"),
+}
+# 先报收入、隔着费用再报利润，切成了几段：隔这么多段以内算一处。用文字报的，近处没有可以再远一点。
+APART, WORDS_APART = 2, 8
+_OWNERS = re.compile(
+    r"^(?!.*(?:综合|全面|每股|调整|准则|per share|GAAP)).*(?:股东|拥有人|持有人|所有者|归属|应占|[Aa]ttributable)")
+# 从表里摘给读者先看的，每样最多几行。港股的利润分全部股东的和本公司股东的，美股的收入分商品的和合计。
+_TOLD = {"收入": 2, "毛利": 1, "经营利润": 1, "利润": 2}
+_OPERATING = re.compile(r"(?:经营|营业|营运)(?:业务)?(?:利润|溢利|盈利|亏损)")
 
 
-def figures(bodies: Iterable[str]) -> list[int]:
-    """一份财报的各段（按先后）里，公司自己报这一期收了多少、赚了多少的是第几段：最早把收入、利润都报出来的一段或者挨着的
-    两段。是用文字报的，后面头一张又有收入、又有利润的表也算上：年报开头的致股东信里提一句，也是用文字报的。
+@dataclass(frozen=True)
+class Report:
+    """公司自己报这一期收了多少、赚了多少的一处。at 是在第几段（一段，或者挨着的两段），lines 是写着的那几行。"""
 
-    12-23 拿 244 份真财报看：港股、A 股在开头的财务摘要、主要会计数据，在美国上市的多半是业绩要点那几条。
+    at: tuple[int, ...]
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Said:
+    """报收入或者报利润的一行、一句，和里面的数。"""
+
+    at: int
+    name: str
+    text: str
+    values: tuple[str, ...]
+    table: bool
+
+
+def figures(chunks: Sequence[Mapping]) -> list[Report]:
+    """一份财报的各段（按先后）里，公司自己报这一期收了多少、赚了多少的几处，先给读者看的在前。
+
+    先找利润表前面的摘要：最早把收入、利润都报出来的一段或者挨着的两段，数要和合并利润表对得上，四舍五入成几亿的也算。
+    光看字面分不出来：「核心AI新业务收入超过110亿元」是一块业务的，附注里还有联营公司的、担保人的。
+    摘要是用文字报的，利润表也算一处；没有摘要的，只有利润表。没认出利润表的，摘要照字面找。
     """
-    first: list[int] = []
-    sales: list[int] = []
-    for number, body in enumerate(bodies):
-        shown = {"收入", "利润"} & rows(body)
-        if len(shown) == 2:
-            return [*first, number]
-        if first:
+    run = statement(chunks)
+    start = next((at for at, chunk in enumerate(chunks) if run and chunk is run[0]), len(chunks))
+    booked = [said for at, chunk in enumerate(run, start) for said in _reported(at, chunk["body"]) if said.table]
+    itself = [next((said for said in booked if said.name == name), None) for name in _WORDS]
+    said = (said for at, chunk in enumerate(chunks[:start]) for said in _reported(at, chunk["body"]))
+    before = _pair(said, _booked(chunks, run) if run else {})
+    found = [before] if before else []
+    if all(itself) and not (before and all(said.table for said in before)):
+        found.append(itself)
+    return [_report(chunks, pair) for pair in found]
+
+
+def _booked(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> dict[str, set[str]]:
+    """合并利润表里写着的收入和利润。季度的、半年的常常各有一张，都算；归公司股东的利润也算，摘要里报的多半是它。"""
+    found: dict[str, set[str]] = {name: set() for name in _WORDS}
+    for chunk in chunks:
+        if any(chunk is one for one in run) or _named(chunk["heading"] or ""):
+            for line in chunk["body"].split("\n"):
+                for name in rows(line) & _WORDS.keys() | ({"利润"} if _OWNERS.search(_label(line)) else set()):
+                    found[name].update(_values(line))
+    # 利润表自己没写收入合计是哪一行的，别处认到的不能拿来核。
+    named = set().union(*(rows(chunk["body"]) for chunk in run))
+    return {name: values for name, values in found.items() if name in named}
+
+
+def _reported(at: int, body: str) -> list[_Said]:
+    found = []
+    for line in body.split("\n"):
+        if named := rows(line) & _WORDS.keys():
+            found += [_Said(at, name, line, _values(line), True) for name in named]
+        else:
+            found += [
+                _Said(at, name, match[0], (match[1] or match[2],), False)
+                for name, pattern in _WORDS.items() for match in pattern.finditer(line)
+                if not _ADJUSTED.search(line, 0, match.start())
+            ]
+    return found
+
+
+def _values(line: str) -> tuple[str, ...]:
+    return tuple(cell.rpartition("：")[2].rpartition(" ")[2] for cell in line.split("；"))
+
+
+def _pair(reported: Iterable[_Said], booked: Mapping[str, Collection[str]]) -> list[_Said] | None:
+    """最早挨着的一对收入和利润。booked 是利润表里的数，有就要对得上（腾讯的利润表，收入合计那一行没有名字）。"""
+    seen: dict[str, list[_Said]] = {name: [] for name in _WORDS}
+    for said in reported:
+        exact = booked.get(said.name)
+        if exact and not any(_same(one, two) for one in said.values for two in exact):
             continue
-        if "收入" in shown or _SAID_SALES.search(body):
-            sales.append(number)
-        if sales and ("利润" in shown or _SAID_PROFIT.search(body)):
-            first = sorted({next((at for at in sales if number - at <= APART), sales[-1]), number})
-    return first
+        near = [one for name, others in seen.items() if name != said.name for one in others if _beside(one, said)]
+        if near:
+            # 同一段里的最好，一段里先报的是合计、后面是各块业务。
+            here = [one for one in near if one.at == said.at] or [one for one in near if said.at - one.at <= APART]
+            other = (here or [one for one in near if one.at == near[-1].at])[0]
+            return sorted((other, said), key=lambda one: one.name != "收入")
+        seen[said.name].append(said)
+    return None
+
+
+def _beside(one: _Said, two: _Said) -> bool:
+    """是不是一起报的：都在表里、同一期的（腾讯的摘要先列第四季度、再列全年），或者都是用文字报的。不在一段里的，
+    先报收入：好未来的年报上一段收在今年的利润上，下一段从去年的收入讲起。"""
+    return (
+        one.table == two.table
+        and two.at - one.at <= (APART if one.table else WORDS_APART)
+        and (not one.table or _period(one.text) == _period(two.text))
+        and (one.at == two.at or one.name == "收入")
+    )
+
+
+def _period(line: str) -> str:
+    """表格这一行头一格是哪一期的。"""
+    return line.split("；", 1)[0].rpartition("：")[2].rpartition(" ")[0]
+
+
+def _same(one: str, two: str) -> bool:
+    """是不是同一个数，位数少的是另一个四舍五入来的：「279亿」和表里的「27,860,652」千元。只有一位数的、占比的不比。"""
+    if "%" in one + two:
+        return False
+    short, long = sorted((re.sub(r"\D", "", value).lstrip("0") for value in (one, two)), key=len)
+    return len(short) > 1 and int(short) == int(int(long) / 10 ** (len(long) - len(short)) + 0.5)
+
+
+def _report(chunks: Sequence[Mapping], pair: Sequence[_Said]) -> Report:
+    at = sorted({said.at for said in pair})
+    if not all(said.table for said in pair):
+        return Report(tuple(at), tuple(said.text for said in sorted(pair, key=lambda said: said.at)))
+    lines: dict[str, list[str]] = {name: [] for name in _TOLD}
+    for number in at:
+        for line in chunks[number]["body"].split("\n"):
+            for name in rows(line) | ({"经营利润"} if _OPERATING.fullmatch(_label(line)) else set()):
+                kept = lines.get(name)
+                if kept is None or len(kept) == _TOLD[name] or line in kept or _period(line) != _period(pair[0].text):
+                    continue
+                kept.append(line)
+    return Report(tuple(at), tuple(line for found in lines.values() for line in found))

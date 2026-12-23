@@ -318,7 +318,7 @@ def _read_filing(conn, text: str, scope: Scope, sources, purpose, expansions, sh
     赚了多少。
     """
     rows = _article_rows(conn, scope)
-    books = set() if text else {rows[number]["ord"] for number in figures(row["body"] for row in rows)}
+    books = set() if text else {rows[number]["ord"] for told in figures(rows) for number in told.at}
     if len(rows) > share.passages or sum(len(row["body"]) for row in rows) > share.chars:
         if text:
             found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions, budget=share)

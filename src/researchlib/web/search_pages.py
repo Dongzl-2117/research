@@ -239,10 +239,15 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
 
 def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=()) -> readable.Shown:
-    """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。"""
-    shown = readable.excerpt(
-        readable.tidy(fragment.text), groups, near=fragment.peak.body or "", told=told, asked=asked
-    )
+    """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。
+
+    点名要的那份财报（「腾讯 财报」）正文里没有这几个字，先摆它报收入和利润的那几行（fragment.quotes）。
+    """
+    lines = readable.tidy(fragment.text)
+    if fragment.quotes is not None:
+        shown = readable.quoted(lines, fragment.quotes)
+    else:
+        shown = readable.excerpt(lines, groups, near=fragment.peak.body or "", told=told, asked=asked)
     return readable.filed(shown, rows=TABLE_ROWS) if filing else shown
 
 

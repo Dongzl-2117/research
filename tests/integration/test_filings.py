@@ -27,6 +27,7 @@ from researchlib.sources import authored_sources, enabled_sources, load_sources
 from researchlib.web import article_ask
 from researchlib.web.app import create_app
 from researchlib.web.queries import Scope
+from researchlib.web.search_pages import excerpt
 
 ROOT = Path(__file__).resolve().parents[2]
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -489,6 +490,32 @@ def test_searching_for_the_filing_lists_it_first(conn, site, settings):
         shown = client.get("/search", params={"q": "泡泡玛特 财报"}).text
     # 摆的是开头那几行数，带着单位和年份。
     assert shown.count("人民币千元") == 4 and shown.count("第1类产品") == 4
+
+
+def test_a_filing_shows_what_the_company_took_in_and_made(conn, site, settings):
+    """开头先讲的是一块业务，利润表隔着二十来段：先摆的是和利润表对得上的那两句，别的收着。"""
+    text = "\n\n".join((
+        "## 业绩概要", "新业务收入为人民币 110 亿元，占收入的四成，这块业务的利润为人民币 28 亿元。",
+        *("".join(f"第{n}家门店在{at}号街上，开了{n}个月。" for n in range(at, at + 40))
+          for at in range(100, 1300, 60)),
+        "净收入为人民币 500 亿元，同比增加 25%。门店多了 90 家。净利润为人民币 139 亿元。", "## 合并利润表",
+        "\n".join(("| （人民币千元） | 2026年 | 2025年 |", "| --- | --- | --- |", *(
+            f"| {name} | {now:,} | {now // 10 * 8:,} |" for name, now in (
+                ("收入", 50_000_000), ("营业成本", 27_000_000), ("毛利", 23_000_000), ("销售费用", 4_900_000),
+                ("所得税费用", 4_200_000), ("净利润", 13_900_000))))),
+    ))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    [first] = retrieval.search_fragments(conn, "泡泡玛特 财报", scope, sources, limit=20).fragments
+    assert first.asked and first.first > 16
+    assert excerpt(first, (), filing=True).text == "净收入为人民币 500 亿元，同比增加 25%。净利润为人民币 139 亿元。"
+    # 问库也一样：标给排原文那一步的，是这一段和利润表。
+    marked = [item for item in _read(conn, settings, "分析一下泡泡玛特最近的财报") if item.books]
+    assert [item.ord for item in marked] == [first.first, first.first + 1] and "所得税费用" in marked[1].body
 
 
 def test_the_filing_named_comes_first_when_it_says_it(conn, site, settings):

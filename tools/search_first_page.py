@@ -48,7 +48,7 @@ def place(passage: dict) -> str:
 
 def told(words) -> str:
     """先摆出来的几句，不带收着的，画线的写在【】里。"""
-    text = re.sub(r'<(p|span) class="rest".*?</\1>', "", str(words), flags=re.S)
+    text = re.sub(r'<(p|span|tr|div) class="(?:figures )?rest".*?</\1>', "", str(words), flags=re.S)
     text = re.sub(r"<(/?)mark[^>]*>", lambda mark: "】" if mark[1] else "【", text)
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))).strip()
 

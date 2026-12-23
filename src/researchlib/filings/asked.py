@@ -7,12 +7,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
 from researchlib.filings import row, title_parts
-from researchlib.filings.accounts import figures, rows
+from researchlib.filings.accounts import Report, figures
 
 
 def _short(letter: str, number: str) -> str:
@@ -120,13 +120,12 @@ def asked(text: str, today: date) -> Asked | None:
         several=len(years) > 1 or _SEVERAL.search(text) is not None)
 
 
-def opening(bodies: Iterable[str]) -> int:
-    """一份财报开头的几段里，先给读者看第几段：收入、利润都有的那张表，没有这样一张的看用文字报的那几句，再没有的看头一段
-    写着几行数的。再往前是董事会保证内容真实、公布业绩的套话。"""
-    bodies = list(bodies)
-    if found := figures(bodies):
-        return next((at for at in found if {"收入", "利润"} <= rows(bodies[at])), found[0])
-    for number, body in enumerate(bodies):
-        if sum(1 for line in body.split("\n") if (cells := row(line)) and cells.values) >= 3:
-            return number
-    return 0
+def opening(chunks: Sequence[Mapping]) -> Report:
+    """一份财报（各段按先后）先给读者看哪里：公司自己报收入和利润的那几行。没认出来的，从头一段写着几行数的看起；
+    再往前是董事会保证内容真实、公布业绩的套话。"""
+    if found := figures(chunks):
+        return found[0]
+    for number, chunk in enumerate(chunks):
+        if sum(1 for line in chunk["body"].split("\n") if (cells := row(line)) and cells.values) >= 3:
+            return Report((number,), ())
+    return Report((0,), ())

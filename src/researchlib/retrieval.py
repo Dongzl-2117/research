@@ -1170,8 +1170,6 @@ def _inside(query: Query) -> Query:
 
 # 搜的就是财报（「拼多多 财报」）：最前面列这么多份，正好一年的。
 FILINGS_FIRST = 4
-# 一份财报先给看哪一段，在开头这么多段里挑。
-OPENING_CHUNKS = 16
 
 
 def asked_filings(
@@ -1208,11 +1206,11 @@ def _filings_of(conn, company_ids: list[int], scope: Scope) -> list[dict]:
 
 def _filings_ahead(
     conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict], *, alone: bool,
-) -> tuple[list[Passage], list[int]]:
+) -> tuple[list[Fragment], list[int]]:
     """搜索结果最前面摆哪几份财报。
 
-    搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），给每一份开头那几行数。问到里面哪一块的
-    （「茅台年报 直销」），给是哪几份，照旧按写到的词找（_split_named）。
+    搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），每一份先给看它报收入和利润的那几行。问到
+    里面哪一块的（「茅台年报 直销」），给是哪几份，照旧按写到的词找（_split_named）。
     """
     found, articles = asked_filings(conn, query, scope, official, company_rows)
     if found is not None and not found.every:
@@ -1224,13 +1222,29 @@ def _filings_ahead(
     if found is not None and not found.whole:
         return [], ids
     chunks: dict[int, list[dict]] = defaultdict(list)
-    for row in _rows_for_keys(conn, [(article_id, ord_) for article_id in ids for ord_ in range(OPENING_CHUNKS)]):
+    for row in conn.execute(
+        f"""
+        SELECT {_SELECT_COLUMNS}
+        FROM article_chunks c
+        JOIN articles a ON a.id = c.article_id
+        WHERE c.article_id = ANY(%s) AND {current_chunk_sql()}
+        ORDER BY c.ord
+        """,
+        (ids,),
+    ):
         chunks[row["article_id"]].append(row)
-    picked = []
-    for article_id in ids:
-        if rows := sorted(chunks[article_id], key=lambda row: row["ord"]):
-            picked.append(_passage_from_row(rows[opening(row["body"] or "" for row in rows)]))
-    return picked, []
+    return [_opening(chunks[article_id]) for article_id in ids if chunks[article_id]], []
+
+
+def _opening(rows: list[dict]) -> Fragment:
+    """一份财报先给看它报收入和利润的那几行。rows 是它的各段，按先后。"""
+    told = opening(rows)
+    blocks = [_passage_from_row(row) for row in rows[told.at[0] : told.at[-1] + 1]]
+    peak = blocks[0]
+    return Fragment(
+        peak.article_id, peak.title, peak.source_id, peak.published_at, peak.heading or "", peak.lang, peak, blocks,
+        peak.score, False, asked=True, quotes=told.lines,
+    )
 
 
 def _split_named(items: list, ids: list[int], full: Callable[[object], bool]) -> tuple[list, list]:
@@ -2895,8 +2909,8 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
         conn, query, effective, official, company_rows, alone=query.overview and within is effective)
     top = max((hit.score for hit in ordered), default=1.0)
     first = [
-        ArticleHit(passage.article_id, passage.title, passage.source_id, passage.published_at, top, True, [passage])
-        for passage in ahead
+        ArticleHit(filing.article_id, filing.title, filing.source_id, filing.published_at, top, True, [filing.peak])
+        for filing in ahead
     ]
     shown = {hit.article_id for hit in first}
     ordered = [hit for hit in ordered if hit.article_id not in shown]
@@ -3085,6 +3099,7 @@ class Fragment:
     semantic_hit: bool
     more: int = 0  # 这篇还有几处（只在它在列表里的最后一个片段上给）
     asked: bool = False  # 点名要的那份财报（_filings_ahead），固定在最前面，不和别的比分数
+    quotes: tuple[str, ...] | None = None  # 先摆这几行原话，空的从头摆；None 是按搜的词挑
 
     @property
     def first(self) -> int:
@@ -3359,11 +3374,11 @@ def search_fragments(
         listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
         ahead, named = _filings_ahead(
             conn, query, effective, official, company_rows, alone=query.overview and within is effective)
-        shown = {passage.article_id for passage in ahead}
+        shown = {filing.article_id for filing in ahead}
         chosen, others = _split_named(
             [fragment for fragment in listed if fragment.article_id not in shown], named,
             lambda fragment: fragment.peak.coverage >= 0.99)
-        listed = [replace(fragment, asked=True) for fragment in (*build_fragments(ahead), *chosen)] + others
+        listed = [*ahead, *(replace(fragment, asked=True) for fragment in chosen), *others]
         article_total = 0
     article_sources = {f.article_id: f.source_id for f in listed}
     return FragmentResult(
