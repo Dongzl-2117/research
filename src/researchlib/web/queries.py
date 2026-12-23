@@ -914,7 +914,6 @@ def company_names(conn, source_ids: list[str]) -> list[str]:
 
 
 def list_companies(conn, source_ids: list[str]):
-    """公司列表。问库里问到才添的（asked_at）不列，从检索和问库的引用照样点得到它的公司页。"""
     return conn.execute(
         f"""
         SELECT c.id, c.ticker, c.name_zh, c.name_en, c.market, c.aliases,
@@ -925,7 +924,6 @@ def list_companies(conn, source_ids: list[str]):
         LEFT JOIN article_mentions m ON m.company_id = c.id
         LEFT JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
           AND {site_visible_sql("a")} AND a.source_id = ANY(%s)
-        WHERE c.asked_at IS NULL
         GROUP BY c.id
         ORDER BY mentions DESC, c.name_zh
         """,

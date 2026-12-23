@@ -769,21 +769,16 @@ def rebuild_all(conn) -> int:
             continue
         replace_mentions(conn, article["id"], article_mention_rows(conn, article, matcher))
         conn.commit()
-    mark_current(conn, rows_for_matcher)
-    conn.commit()
-    _set_algo_version(conn)
-    return len(articles)
-
-
-def mark_current(conn, rows: list[dict]) -> None:
-    """记下全部提及是按这张公司表算的。不提交。"""
     conn.execute(
         """
         INSERT INTO app_state (key, value, updated_at) VALUES (%s, %s, now())
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
         """,
-        (FINGERPRINT_KEY, companies_fingerprint(rows)),
+        (FINGERPRINT_KEY, companies_fingerprint(rows_for_matcher)),
     )
+    conn.commit()
+    _set_algo_version(conn)
+    return len(articles)
 
 
 def mentions_stale(conn) -> bool:

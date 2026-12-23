@@ -92,11 +92,6 @@ class Listing:
     unknown: list[str] = field(default_factory=list)
 
 
-def load_since(path: Path) -> date:
-    """没单独写 since 的公司，收哪天以后的公告。"""
-    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {})["since"]
-
-
 def load_companies(path: Path) -> list[Company]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     default = raw.get("since")
@@ -466,24 +461,6 @@ def dated(notice: Notice, end: date) -> Notice:
     company = notice.company
     label = _label(end, QUARTER, company.year_end, end.month == company.year_end)
     return replace(notice, end=end, title=_titled(company, f"{label}业绩公告"))
-
-
-def release_candidates(company: Company, get: Get, today: date) -> list[Notice]:
-    """外国公司最近一季的业绩可能在哪几份 6-K 里，最像的在前。
-
-    写进配置的公司，业绩那一份的文件名有规律（Company.release）。没写进配置的只能一份份打开看里面写的是哪一季：
-    只看四个月内、够大的，目录里写着季末日期的在前，剩下的先看大的。
-    """
-    rows = [row for row in _sec_rows(replace(company, since=max(company.since, today - timedelta(days=130))), get)
-            if row["form"] == RELEASE and row["size"] >= _RELEASE_BYTES
-            and row["primaryDocument"].lower().endswith((".htm", ".html"))]
-    rows.sort(key=lambda row: (not _says_quarter_end(row), -row["size"]))
-    return [_release(company, row, _release_end(row, company.year_end)) for row in rows]
-
-
-def release_pattern(name: str) -> str:
-    """「tm2628441d1_6k.htm」→ 数字换成别的也认的正则：同一家每季的文件名只差几个数字，以后每天照这个查。"""
-    return "^" + re.sub(r"\d+", lambda _match: r"\d+", re.escape(name)) + "$"
 
 
 def _titled(company: Company, label: str) -> str:

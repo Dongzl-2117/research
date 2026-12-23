@@ -65,27 +65,9 @@ def validate_seed() -> None:
     validate_rules()
 
 
-def _adopt(conn, seed) -> None:
-    """问库里问到时先添的公司（asked_at），后来写进了种子：同一行接着用。名字和代码都不许重，重了应用起不来。"""
-    rows = conn.execute(
-        "SELECT id, asked_at IS NOT NULL AS asked FROM companies"
-        " WHERE name_zh = %(name)s OR (asked_at IS NOT NULL AND ticker = ANY(%(codes)s))"
-        " ORDER BY (name_zh = %(name)s) DESC",
-        {"name": seed.name_zh, "codes": [seed.ticker, f"{seed.ticker}.US"] if seed.ticker else []},
-    ).fetchall()
-    for row in rows[1:]:
-        conn.execute("UPDATE companies SET ticker = NULL WHERE id = %s", (row["id"],))
-    if rows and rows[0]["asked"]:
-        conn.execute(
-            "UPDATE companies SET name_zh = %s, seeded = true, asked_at = NULL WHERE id = %s",
-            (seed.name_zh, rows[0]["id"]),
-        )
-
-
 def seed_companies(conn) -> int:
     validate_seed()
     for seed in SEEDS:
-        _adopt(conn, seed)
         conn.execute(
             """
             INSERT INTO companies (ticker, name_zh, name_en, market, aliases, alias_rules, seeded)
