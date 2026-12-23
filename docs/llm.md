@@ -40,7 +40,7 @@
 
 提交后先找一遍原文（40 段以内），和问题一起存进 `llm_answers`（`status = running`）就回。模型在后台读，页面隔几秒取一次 `/ask/{id}/part` 换上最上面那一块，读完就停；文章页上问的那几条取 `/ask/{id}/note`。不在一个请求里等模型：Cloudflare 大约 100 秒就会断开请求。
 
-后台：先让模型给检索词补同义说法，再用扩充后的词检索一遍（240 段、18 万字以内），分批读、挑、排、核对（见下面「怎么挑、怎么排」）。各批同时读（默认 6 批，`ASK_MAP_WORKERS`），用问库自己的一份并发上限，不占摘要、观点、识图共用的 `RESEARCH_LLM_CONCURRENCY`。分批读默认用 high 档、每次最多 32768 token、每批最多等 3 分钟（`ASK_MAP_EFFORT`、`ASK_MAP_MAX_TOKENS`、`ASK_MAP_TIMEOUT_S`，12-14 起：11-16 有一批想了约 55 万 token，光这一步 23 分钟），排原文那一步用选的档；想到 13 万 token（`ASK` 的 `WRITE_MAX_TOKENS`）还没写出一个字的，换成分批读那一档再要一次（`stats.lighter`）。某一批失败或超时了，其余几批照常往下做，页面上写明有一部分原文没读到，给「再整理一遍」；全部失败才算没做成。
+后台：先让模型给检索词补同义说法，再用扩充后的词检索一遍（240 段、18 万字以内），分批读、挑、排、核对（见下面「怎么挑、怎么排」）。各批同时读（默认 6 批，`ASK_MAP_WORKERS`），用问库自己的一份并发上限，不占摘要、观点、识图共用的 `RESEARCH_LLM_CONCURRENCY`。分批读默认用 high 档、每次最多 32768 token、每批最多等 3 分钟（`ASK_MAP_EFFORT`、`ASK_MAP_MAX_TOKENS`、`ASK_MAP_TIMEOUT_S`，12-14 起：11-16 有一批想了约 55 万 token，光这一步 23 分钟），排原文那一步用选的档；想到 13 万 token（`ask.WRITE_MAX_TOKENS`）还没写出一个字的，换成分批读那一档再要一次（`stats.lighter`）。某一批失败或超时了，其余几批照常往下做，页面上写明有一部分原文没读到，给「再整理一遍」；全部失败才算没做成。
 
 走到哪一步记在 `llm_answers.stats.progress`（`{"stage": "reading", "done": 3, "total": 6}`，后面是 `arranging`、`checking`），页面写成一句话和一根条。做完以后 `stats` 另记 `expand_s`、`retrieve_s`、`read_s`（分批读）、`write_s`（挑和排）、`check_s`（从头看和核对）各用了多久，和 `usage`（各次调用的 token 加起来，含思考；接口报了才有）。时间几乎都花在思考上：Zhilin 11-09 定了问库保持最深的思考，别为提速调低。
 
