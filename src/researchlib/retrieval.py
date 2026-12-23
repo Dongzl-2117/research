@@ -623,14 +623,13 @@ def _entries(conn, words: list[str]) -> set[str]:
 
 
 def _pieces(conn, text: str) -> list[query_words.Piece]:
-    """切词，再把切点错了一个字的挪回来（query_words.recut）。"""
+    """切词，再把切错了地方的挪回来（query_words.recut）。"""
     pieces = _cut(conn, text)
     crossings = query_words.crossings(pieces)
-    if not crossings:
-        return pieces
     total, _avgdl = _corpus_stats(conn)
     return query_words.recut(
-        pieces, lambda part: _written(conn, part, total), _entries(conn, crossings), lambda part: _cut(conn, part)
+        pieces, lambda part: _written(conn, part, total), _entries(conn, crossings) if crossings else set(),
+        lambda part: _cut(conn, part), max(total, 1),
     )
 
 
@@ -711,6 +710,10 @@ def analyze(
         if match.group(1) and match.group(1) not in excludes:
             excludes.append(match.group(1))
     text = exclude_pattern.sub(" ", text)
+    # 问两样东西有什么不一样的，读者写的是哪个词；None 是没问。
+    differs: list[str] | None = None
+    if query_words.VERSUS.search(text):
+        text, differs = query_words.VERSUS.sub(" ", text), []
     years = sorted({int(year) for year in _YEAR.findall(text)})
 
     rows = company_rows if company_rows is not None else load_company_rows(conn)
@@ -776,6 +779,11 @@ def analyze(
                 found.append((names[0], "person", names, None))
         for start, end, _names in reversed(persons):
             masked = masked[:start] + _SPLITTER + masked[end:]
+        if not comparison_spans:
+            masked, versus = query_words.compared(masked)
+            if versus is not None:
+                differs = [*(differs or []), *versus]
+                bare, told = False, True
         whole = masked == piece
         masked = apart(query_words.asked(masked, alone=whole))
         rest = _pieces(conn, masked)
@@ -809,6 +817,10 @@ def analyze(
                               company_id=company_id, person=person))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
+    if differs is not None:
+        # 光写着「区别」两个字的，就找这两个字。
+        differs += query_words.DIFFERS if terms or authors else ()
+        terms.extend(Term(word, "word", next_group, forms=[word]) for word in dict.fromkeys(differs))
     recent = any(word in raw for word in RECENT_WORDS)
     timeline = any(word in raw for word in TIMELINE_WORDS)
     if topical and told and not (recent or timeline or years):

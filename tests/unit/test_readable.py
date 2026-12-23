@@ -129,6 +129,21 @@ def test_a_sentence_cut_into_lines_by_bold_type_is_put_back_together():
     assert readable.tidy("\n".join(chat)) == chat
 
 
+def test_a_link_in_brackets_is_put_back_into_its_sentence():
+    """「（参考：另一篇的标题）」里的标题是链接，公众号里自成一段，一句话切成三行。标题说的是另一篇，不画，也不从它起头。"""
+    text = (
+        "青石的年卡今年卖到 28 块（参考：\n大学城这门生意，青石的利润到底从哪里来？\n），我自己等的是 25 块，"
+        "会员一少，青石的利润就薄。\n门口的灯坏了很久。"
+    )
+    lines = readable.tidy(text)
+    assert lines == [text.split("\n门口")[0].replace("\n", ""), "门口的灯坏了很久。"]
+    shown = readable.excerpt(lines, STREET)
+    assert (shown.text.split("\n")[0], shown.key) == (lines[0], "会员一少，青石的利润就薄")
+    # 括号里自己有几段话的，一段还是一段。
+    apart = ["青石去年关了一家店。（房东要涨租。", "谈了三个月没谈下来。）", "今年又开了两家。"]
+    assert readable.tidy("\n".join(apart)) == apart
+
+
 def test_rows_of_a_filing_keep_the_name_of_their_table():
     """财报的表格只摆几行，单位那一行跟着摆；写着第几页的一行不摆，两张表里一样的行都留着。"""
     same = "支付给职工以及为职工支付的现金：2026年 5,907；2025年 5,323"
@@ -277,9 +292,11 @@ def test_what_is_shown_does_not_stop_before_the_point():
      "青石一家店的利润确实因为竞争，从一年八万掉到了五万"),
     ("洗衣店这一行，当小店的利润被竞争打光以后，留下来的那几家就能慢慢把价钱涨回去，客人附近也没有别的地方可去，只好照着付。",
      "当小店的利润被竞争打光以后，留下来的那几家就能慢慢把价钱涨回去"),
-    # 停在没关上的括号里的，退到括号前面。
+    # 括号里说着整句话的，画到括号前面，不从括号里、也不从它后面那半句画起。
     ("洗衣店这一行，当小店的利润被竞争打光以后，留下来的几家一年能多赚两成（只算大学城那几条街，算上别处还要多），"
      "客人附近也没有别的地方可去，只好照着付。", "当小店的利润被竞争打光以后，留下来的几家一年能多赚两成"),
+    ("开店先看街口（说的是整条街怎么走人，不光看利润和竞争）、房租和客人，三样都要过得去，差一样我都不会签这个字。",
+     "开店先看街口（说的是整条街怎么走人，不光看利润和竞争）、房租和客人"),
     # 原因说在后面的已经说完了，「当然」也不是「当……的时候」。
     ("青石的利润守得住，是因为竞争对手养不起修理队，机器坏了要等一个星期，客人提着湿衣服白跑两趟，就不来了。",
      "青石的利润守得住，是因为竞争对手养不起修理队"),
@@ -323,6 +340,26 @@ def test_a_long_sentence_is_never_cut_inside_a_title():
     assert all(part.count("《") == part.count("》") for part in said), said
 
 
+def test_a_long_sentence_is_cut_outside_its_brackets():
+    """数着一家一家说、逗号都在括号里的，断在括号后面：不然摆出来的从「去年花掉一半收入）、」起头。"""
+    line = (
+        "说到底要看手里能剩多少现钱，先看看青石洗衣、白云洗衣和大学城那几家开了二十年的老店，再去看看城西那几家洗衣厂"
+        "（一直在添机器，光去年就花掉了一多半收入）、南门的连锁店（平均挣十块钱只剩三块是现钱）、干洗店、洗鞋的铺子和酒店里的洗衣房，"
+        "谁家手里攒得下钱，谁家只是看着热闹，差距就看得明白了。"
+    )
+    said = [unit.of([line]) for unit in readable.units([line])]
+    assert "".join(said) == line and len(said) == 2
+    assert all(part.count("（") == part.count("）") for part in said), said
+    # 别处断不开的，才断在括号里。
+    line = (
+        "青石洗衣这些年多出来的利润差不多都是靠涨价得来的（开不到城西去，也没法叫人多洗几桶，学校就那么几所）；"
+        "白云洗衣这些年多出来的利润差不多都是靠多开店得来的（它也能涨价，可老板说先不动这一手，等店开满了、街上找不到空铺面了再说，"
+        "到那时候一桶加一块钱，客人多半也不会走）。"
+    )
+    assert len(line) > readable.LONG
+    assert [len(unit.of([line])) <= readable.LONG for unit in readable.units([line])] == [True, True]
+
+
 def test_an_excerpt_long_enough_stops_where_the_paragraph_ends():
     told = (
         "开市客卖货几乎不加价，商品上赚的钱只够付房租和工资，利润主要靠会员费。价格比旁边低两成，会员才愿意每年续费，"
@@ -350,6 +387,8 @@ def test_a_colon_is_not_where_a_passage_ends():
     before = "青石洗衣的客人比同行多，靠的是学生：一台机器一天能多洗五桶。" + "店里的灯晚上十点才关。" * 8
     point = ["青石守住利润还有第二样东西：", "一是机器当天就有人修，" + "二是换一家就得重新办卡，" * 9 + "很麻烦。"]
     assert readable.excerpt([before, *point], STREET).text == "\n".join(point)
+    linked = point[0] + "（参考：大学城的生意经）"
+    assert readable.excerpt([before, linked, point[1]], STREET).text == f"{linked}\n{point[1]}"
     # 后面什么都没有了，才停在冒号上。
     assert readable.excerpt([point[0]], STREET).text == point[0]
 

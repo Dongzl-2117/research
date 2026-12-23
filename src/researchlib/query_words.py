@@ -21,6 +21,10 @@ from itertools import pairwise
 KEEP_TYPES = frozenset("nvaijlxezbgs")
 # 连词、介词（和、与、在、对）：只把前后连起来，不修饰后面那个字。「和顶」「对酒」不成词。
 LINKING_TYPES = frozenset("cp")
+# 词典标成动词，写的多半也是「和」：「开市客跟山姆」。
+WITH = frozenset("跟")
+# 这几个字常和后面那个词的头一个字切成一截：「对大模型」切成「对大」「模型」，「商家和平台」切成「和平」「台」。
+HEADS = frozenset("和与跟同比对向从把被给在")
 # 副词（不、更、最、还）：修饰紧跟着的那个字。
 ADVERB_TYPE = "d"
 # 的、了、吗、啊、他、什么：前后的字到这里断开。
@@ -56,6 +60,8 @@ SHARE = 0.8
 LONGEST = 5
 # 切点往后挪一个字：这个字跟着前面那截的机会，要是跟着后半截的这么多倍。
 CROSSED = 10
+# 开头的「和、对、比」单独分开：同样是比两种切法哪种常见，拿一万多块真实原文里切错的 400 多处试出来的。
+HEADED = 3
 # 词典里的词，库里不到这么多块的算很少写：「书会」40 块、「特卖」132 块。
 RARE = 200
 # 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写，第一页 20 条才有得挑：「好价格」154 块、
@@ -70,6 +76,17 @@ SOLD = ("卖出", "卖掉", "卖了", "卖光", "清仓", "减仓", "减持", "�
 _SOLD_WHAT = re.compile(r"(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
 # 「这么多店」「那么大市场」：这个字说的是到什么程度，跟着前面，不和后面的并成「多店」「大市场」。
 DEGREE = frozenset(("这么", "那么", "多么"))
+
+# 「瑞幸和星巴克有什么区别」「差别在哪里」「哪里不一样」问的是同一件事，讲它的段落也是几种写法都有：只找「区别」，写着
+# 「不同」的就漏了。「差异」多半在说「差异化」，读者写了才找。
+DIFFERS = ("区别", "不同", "差别", "不一样")
+_DIFFERS = re.compile(
+    r"(?:有(?:没有)?(?:什么|啥|何|哪些|多大)?)?(?<!与众)(?<!和而)(区别|差别|差异|不同|不一样|异同)(?:之处|点|的?地方|的)?"
+    r"(?:在哪[里儿]?|是什么|是啥|大不大|大吗|有多大|了|呢|吗|啊|吧)*+(?![^\W_])"
+    r"|(?:对比|比较)(?:一下|(?![^\W_]))"
+)
+# 「苹果 vs 小米」：两边都有东西才是在比，「VS Code」是一个名字。
+VERSUS = re.compile(r"(?<=\S)\s*(?<![A-Za-z0-9])vs\.?(?![A-Za-z0-9]|\s*code\b)\s*(?=\S)", re.IGNORECASE)
 
 # 「拿不住」「拿得住」「很难拿住」说的是同一件事。「学会」「买到」「卖掉」单写时多半在说别的，只在写着「不」「得」时换。
 _COULD = re.compile(
@@ -114,6 +131,17 @@ def asked(text: str, *, alone: bool = False) -> str:
     return bare
 
 
+def compared(text: str) -> tuple[str, list[str] | None]:
+    """拿掉「有什么区别」「差别在哪里」「对比一下」，再给出读者写的是哪个词：没在比较是 None，「对比」不用去找，是空的。
+
+    人名、公司名要先遮住，「对比亚迪的看法」不是在比较。「不同国家」「差异化」「区别对待」「比较好」也不是。
+    """
+    found = [match[1] for match in _DIFFERS.finditer(text)]
+    if not found:
+        return text, None
+    return _DIFFERS.sub(" ", text), [word for word in dict.fromkeys(found) if word]
+
+
 def spelled(word: str) -> list[str]:
     """一个词按哪几种写法找。问「为什么拿不住好公司」，写「拿得住」「很难拿住」的也在讲这件事；「拿的住」是常见的错写。"""
     found = _COULD.fullmatch(word)
@@ -135,26 +163,58 @@ def _touching(left: Piece, right: Piece) -> bool:
 
 def recut(
     pieces: Sequence[Piece], written: Written, entries: Collection[str], cut: Callable[[str], Sequence[Piece]],
+    total: int,
 ) -> list[Piece]:
-    """切点错了一个字的挪回来：「巴菲特卖苹果」切成「巴菲」「特卖」，「护城河大不大」切成「护城」「河大」，哪个都找不到。
+    """切点错了的挪回来，挪完两截都用 cut 重新切。total 是库里一共多少块。
 
-    两种切点要看一看：前一截带上后一截的头一个字也是词典里的词（entries，从 crossings 里挑出来的）；后一截库里很少写
-    （「小红书会涨」的「书会」）。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是「特」，挪；
-    「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。挪完两截都用 cut 重新切：「高毛利不一定好」切成
-    「不一」「定好」，挪出来的「不一定」是「不」「一定」，不是要找的词。
+    错了一个字的：「巴菲特卖苹果」切成「巴菲」「特卖」，「护城河大不大」切成「护城」「河大」，哪个都找不到。两种切点要看
+    一看：前一截带上后一截的头一个字也是词典里的词（entries，从 crossings 里挑出来的）；后一截库里很少写（「小红书会涨」
+    的「书会」）。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是「特」，挪；「好」后面很少是「生」，
+    「意」前面总是「生」，「好生意」不挪。「高毛利不一定好」切成「不一」「定好」，挪出来的「不一定」是「不」「一定」，
+    不是要找的词。
+
+    「和、对、比、在」和后面那个词的头一个字切成一截的，单独分开：「对大」「模型」是「对」「大模型」（_headed），
+    「消费者和平台」的「和平台」词典里就是一个词，也是「和」「平台」（_swallowed）。
     """
-    found = list(pieces)
+    found: list[Piece] = []
+    for piece in pieces:
+        found.extend(_apart(piece.text, piece.start, 1, cut) if _swallowed(piece.text, written, total) else [piece])
     at = 0
     while at + 1 < len(found):
         left, right = found[at], found[at + 1]
         if _touching(left, right) and _crossed(left.text, right.text, written, entries):
-            found[at:at + 2] = [
-                Piece(part.text, part.kind, start + part.start, start + part.end)
-                for text, start in ((left.text + right.text[0], left.start), (right.text[1:], left.end + 1))
-                for part in cut(text)
-            ]
+            found[at:at + 2] = _apart(left.text + right.text, left.start, len(left.text) + 1, cut)
+        elif _headed(left, right, written):
+            found[at:at + 2] = _apart(left.text + right.text, left.start, 1, cut)
         at += 1
     return found
+
+
+def _apart(text: str, start: int, seam: int, cut: Callable[[str], Sequence[Piece]]) -> list[Piece]:
+    """text 从第 seam 个字断开，两边各自切词。start 是它在整句里从哪开始。"""
+    return [
+        Piece(part.text, part.kind, start + begin + part.start, start + begin + part.end)
+        for begin, side in ((0, text[:seam]), (seam, text[seam:])) for part in cut(side)
+    ]
+
+
+def _headed(left: Piece, right: Piece, written: Written) -> bool:
+    """「对大」「模型」其实是「对」「大模型」：前面没有「对」的「大模型」，比「对大」碰巧挨着「模型」的多得多。"""
+    if left.end != right.start or len(left.text) < 2 or left.text[0] not in HEADS or right.kind in BREAKING_TYPES:
+        return False
+    whole = left.text[1:] + right.text
+    if not is_cjk(whole):
+        return False
+    alone = written(whole) - written(left.text + right.text)
+    return alone >= LEAST and alone * written(left.text[0]) > HEADED * written(left.text) * max(written(right.text), 1)
+
+
+def _swallowed(text: str, written: Written, total: int) -> bool:
+    """词典把「和平台」当一个词。库里这三个字挨着写，比「和」碰巧写在「平台」前面的还少。"""
+    if len(text) < 3 or text[0] not in HEADS or not is_cjk(text):
+        return False
+    whole, rest = written(text), written(text[1:])
+    return rest - whole >= LEAST and written(text[0]) * rest > HEADED * max(whole, 1) * total
 
 
 def _crossed(left: str, right: str, written: Written, entries: Collection[str]) -> bool:
@@ -264,9 +324,14 @@ def _text(parts: Sequence[Piece]) -> str:
     return "".join(piece.text for piece in parts)
 
 
+def _links(piece: Piece) -> bool:
+    """「和、跟、比、向」：把前后连起来，不是后面那个词里的字。"""
+    return piece.single and (piece.kind in LINKING_TYPES or piece.text in WITH)
+
+
 def _idle(piece: Piece) -> bool:
     """虚字：自己没有要找的意思，不为了它去并。"""
-    return piece.single and (piece.kind in LINKING_TYPES or piece.text in PLAIN)
+    return _links(piece) or piece.single and piece.text in PLAIN
 
 
 def means_something(piece: Piece) -> bool:
@@ -327,6 +392,8 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
     idle = [_idle(piece) for piece in parts]
     if all(sure or dull for sure, dull in zip(known, idle, strict=True)):
         return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
+    if _links(parts[0]) and known[1]:
+        return 0.0  # 「比淘宝强」「对消费者好」：找的是后面那个词
     if all(dull or piece.kind in "dm" for piece, dull in zip(parts, idle, strict=True)):
         return 0.0  # 「太多」「不多」只说多少，没说是什么
     if last.text in PLACES and any(known):

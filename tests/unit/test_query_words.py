@@ -8,8 +8,10 @@ import pytest
 
 from researchlib.query_words import (
     KEEP_TYPES,
+    VERSUS,
     Piece,
     asked,
+    compared,
     crossings,
     means_something,
     recut,
@@ -56,6 +58,9 @@ WRITTEN = {
     "好的公司": 276, "的公司": 14600, "现金流好的公司": 4, "书会": 40, "会": 66500, "好生": 16, "生意": 7930, "意": 970,
     "和实": 102, "实际": 14100, "际": 20, "人工": 5000, "智能": 9000, "能": 49800,
     "毛利": 8230, "不一": 424, "不一定": 1820, "定好": 157, "小公司": 497, "小": 12170, "标准": 10340, "大公司": 2335,
+    "对大": 620, "模型": 15000, "大模型": 4600, "对大模型": 115, "对手": 11100, "机": 2500, "手机": 10700, "对手机": 46,
+    "和平台": 370, "平台": 23000, "和平": 580, "台": 7700, "对不起": 115, "不起": 740, "同花顺": 46, "效率": 9000,
+    "跟": 27000, "山姆": 2300, "跟山姆": 90, "比": 35000, "淘宝": 5200, "比淘宝": 110, "淘宝强": 12, "强": 13000,
 }
 KINDS = {
     "能力": "n", "圈": "n", "是": "v", "什么": "r", "反": "v", "内": "f", "卷": "q", "车": "n", "企": "n",
@@ -69,6 +74,7 @@ KINDS = {
     "股价": "n", "跌": "v", "里": "f", "朋友圈": "n", "现金流": "n",
     "太": "d", "多": "m", "越": "d", "便宜": "a", "再": "d", "保险": "n", "看好": "v", "要": "v", "投资": "v",
     "看": "v", "财": "n", "报": "n", "讲": "v", "了": "v", "小": "a", "怎么": "r", "标准": "n",
+    "跟": "v", "山姆": "n", "比": "p", "淘宝": "n", "强": "a",
 }
 PLATITUDES = {"核心", "公司"}
 
@@ -106,6 +112,9 @@ def cut(*texts: str, alone: bool = True) -> list[str]:
     (("同", "店", "销售"), ["同店", "销售"]),
     (("向", "商家", "收费"), ["商家", "收费"]),
     (("底", "和", "顶"), ["底和顶"]),
+    # 「跟、比」把前后连起来：找的是后面那个词，不是连它一起。
+    (("跟", "山姆"), ["山姆"]),
+    (("比", "淘宝", "强"), ["淘宝"]),
     # 副词、套话、数自己不拿去找，跟后面的总连着写才并进去。
     (("长期", "主义"), ["长期主义"]),
     (("已经", "上市", "吗"), ["上市"]),
@@ -166,6 +175,14 @@ def test_what_is_left_beside_a_company_name_is_not_a_phrase_typed_on_its_own():
     (("和", "实际"), ["和", "实际"]),
     (("人工", "智能"), ["人工", "智能"]),
     (("巴菲", "", "特卖"), ["巴菲", "特卖"]),
+    # 「对、和」和后面那个词的头一个字切成一截的，单独分开。
+    (("对大", "模型", "的"), ["对", "大模型", "的"]),
+    (("对手", "机"), ["对", "手机"]),
+    (("商家", "和平台"), ["商家", "和", "平台"]),
+    # 真是一个词的不动。
+    (("对手", "效率"), ["对手", "效率"]),
+    (("对不起",), ["对不起"]),
+    (("同花顺",), ["同花顺"]),
 ])
 def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, found):
     pieces, at = [], 0
@@ -176,12 +193,13 @@ def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, fou
     entries = {word for word in crossings(pieces) if word in ("巴菲特", "护城河", "现金流", "好生", "和实")}
 
     def cut(text):
-        known = {word: [word] for word in entries} | {"小红书": ["小红", "书"], "不一定": ["不", "一定"]}
+        known = {word: [word] for word in entries | {"大模型", "手机", "平台"}}
+        known |= {"小红书": ["小红", "书"], "不一定": ["不", "一定"]}
         parts = known.get(text, [*text])
         starts = [0, *accumulate(map(len, parts))]
         return [Piece(part, "v", start, start + len(part)) for part, start in zip(parts, starts, strict=False)]
 
-    moved = recut(pieces, lambda text: WRITTEN.get(text, 0), entries, cut)
+    moved = recut(pieces, lambda text: WRITTEN.get(text, 0), entries, cut, TOTAL)
     assert [piece.text for piece in moved] == found
     assert all("".join(texts)[piece.start:piece.end] == piece.text for piece in moved if "" not in texts)
 
@@ -203,6 +221,29 @@ def test_a_question_that_is_nothing_but_the_way_of_asking_keeps_its_words():
     assert asked("值不值得买？", alone=True) == "值得买？" and asked("为什么贵呢", alone=True) == "为什么贵呢"
     # 旁边有公司名的、还有别的字的，照旧拿掉。
     assert asked(",值不值得买", alone=False) == ", 买" and asked("什么样的公司值得买", alone=True) == "什么样的公司 买"
+
+
+@pytest.mark.parametrize(("text", "left", "words"), [
+    # 公司名、人名在 analyze 里换成了逗号。
+    (",和,有什么区别", ",和, ", ["区别"]), ("会员店跟超市的差别在哪里", "会员店跟超市的 ", ["差别"]),
+    (",和,有什么不一样的地方", ",和, ", ["不一样"]), ("老店和新店有何异同？", "老店和新店 ？", ["异同"]),
+    ("你知道这个差别了吗", "你知道这个 ", ["差别"]), ("区别", " ", ["区别"]),
+    # 「对比」说的是要做什么，不拿去找。
+    ("对比,和,", " ,和,", []), ("对比一下老店和新店", " 老店和新店", []), ("同行比较", "同行 ", []),
+    # 不是在比较的。
+    ("不同国家的定价", "不同国家的定价", None), ("差异化", "差异化", None), ("区别对待", "区别对待", None),
+    ("与众不同", "与众不同", None), ("比较好的洗衣店", "比较好的洗衣店", None), ("对,的看法", "对,的看法", None),
+])
+def test_what_is_different_is_asked_in_many_ways(text, left, words):
+    assert compared(text) == (left, words)
+
+
+@pytest.mark.parametrize(("text", "left"), [
+    ("老店 vs 新店", "老店 新店"), ("老店VS新店", "老店 新店"), ("青石 vs. 白云", "青石 白云"),
+    ("VS Code 为什么成功", "VS Code 为什么成功"), ("微软 VS Code", "微软 VS Code"), ("canvas 画布", "canvas 画布"),
+])
+def test_versus_stands_between_two_names(text, left):
+    assert VERSUS.sub(" ", text) == left
 
 
 def _said(*texts: str) -> tuple[list[Piece], str]:

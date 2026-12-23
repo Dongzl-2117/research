@@ -910,6 +910,61 @@ def test_a_word_cut_one_character_short_is_put_back_together(conn, settings):
         assert {item["title"].split()[0] for item in items} == {"为什么少拿一点"}
 
 
+def test_a_linking_character_is_not_part_of_the_word_after_it(conn, settings):
+    """「对大模型的看法」切成「对大」「模型」，写大模型的一段都对不上字；「便利店跟超市」以前把「跟超市」当一个词，
+    只写「超市」的不算写到了。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    openings = ("先说结论。", "再看一遍账。", "最后讲讲为什么。", "补一句。")
+    _store(conn, settings, [
+        *[(f"model{n}", f"花了多少钱 {n}", 1 + n, opening + "大模型训练一次要花很多钱，谁都在做，对客人来说都差不多。")
+          for n, opening in enumerate(openings)],
+        *[(f"shop{n}", f"谁说了算 {n}", 5 + n, opening + "平台越大，商家越离不开它，跟超市收进场费是一个道理。")
+          for n, opening in enumerate(openings)],
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text):
+        return [t.text for t in analyze(conn, text, sources).terms if t.kind == "word"]
+
+    assert words("对大模型的看法") == ["大模型"] and words("便利店跟超市") == ["便利店", "超市"]
+    with TestClient(create_app(settings)) as client:
+        items = client.get("/api/v1/search", params={"q": "对大模型的看法", "level": "article"}).json()["items"]
+        assert {item["title"].split()[0] for item in items} == {"花了多少钱"}
+
+
+def test_what_is_different_between_two_things_is_found_however_it_is_put(conn, settings):
+    """「超市和便利店有什么区别」：讲它们哪里不一样的写的是「不同」，以前只找「区别」两个字，算它没有写全。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(conn, settings, [
+        ("both", "街上的店", 1, "超市开在路口，便利店开在小区门口。超市周末排队，便利店半夜还亮着灯，"
+         "超市和便利店去年都涨了房租。"),
+        ("told", "店里的账", 2, "超市靠一车一车地卖，便利店靠随手拿一瓶，两种店最大的不同是客人为什么进门："
+         "一个为了省钱，一个为了省时间。"),
+        ("word", "名词解释", 3, "毛利和净利的区别，是有没有扣掉房租和工资。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text):
+        groups: dict[int, list[str]] = {}
+        for term in analyze(conn, text, sources, literal=True).terms:
+            groups.setdefault(term.group, []).append(term.text)
+        return list(groups.values())
+
+    differs = ["区别", "不同", "差别", "不一样"]
+    assert words("超市和便利店有什么区别") == words("超市 便利店 区别") == [["超市"], ["便利店"], differs]
+    assert words("超市 vs 便利店") == words("对比一下超市和便利店") == [["超市"], ["便利店"], differs]
+    # 读者写的那个词也找；光写着这一个词的，就找它。
+    assert words("超市和便利店的差异") == [["超市"], ["便利店"], ["差异", *differs]] and words("差别") == [["差别"]]
+    assert words("不同超市的租金") == [["不同"], ["超市"], ["租金"]]
+    with TestClient(create_app(settings)) as client:
+        found = client.get("/api/v1/search", params={"q": "超市和便利店有什么区别"}).json()
+        assert found["items"][0]["title"] == "店里的账" and found["total"] == 1
+
+
 def test_a_person_is_found_under_every_name_the_library_uses(conn, settings):
     """方伟写段永平多半写「阿段」，贝佐斯也有人译成贝索斯：以前只按读者打的那几个字找，剩下的都找不到。"""
     from researchlib.retrieval import analyze
