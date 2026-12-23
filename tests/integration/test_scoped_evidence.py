@@ -84,7 +84,7 @@ def test_invalid_filters_stop_search_and_ask_at_each_entrypoint(conn, settings, 
         for field, value in (("from", "2026-02-30"), ("to", "2026-01-01错"),
                              ("article", "bad"), ("tree", 2**63), ("article", 0)):
             options = {field: value, "source": "fangwei-mp"}
-            for path in ("/api/v1/articles", "/api/v1/search", "/search", "/ask"):
+            for path in ("/api/v1/articles", "/api/v1/search", "/search"):
                 response = client.get(path, params=options)
                 assert response.status_code == 400, (path, options, response.status_code)
                 assert field in response.text
@@ -105,7 +105,10 @@ def test_invalid_filters_stop_search_and_ask_at_each_entrypoint(conn, settings, 
         assert client.get("/api/v1/articles", params={"article": 999999}).json()["total"] == 0
 
 
-def test_tree_scope_survives_search_navigation_and_mcp(conn, settings):
+def test_tree_scope_survives_search_navigation_and_mcp(conn, settings, monkeypatch):
+    from researchlib.web import search_pages
+
+    monkeypatch.setattr(search_pages, "llm_configured", lambda _settings: True)
     _corpus(conn)
     rows = conn.execute("SELECT id FROM articles ORDER BY id").fetchall()
     wanted, outside = (row["id"] for row in rows)
@@ -114,13 +117,16 @@ def test_tree_scope_survives_search_navigation_and_mcp(conn, settings):
             params = {"q": "scopedneedle", "tree": wanted, "view": view, "from": "2019-01-01"}
             page = client.get("/search", params=params)
             assert page.status_code == 200
-            assert f'name="tree" value="{wanted}"' in page.text
-            ask_url = re.search(r'<a class="ask-card" href="([^"]+)"', page.text).group(1)
-            clear_url = re.search(r'<a href="([^"]+)">清除</a>', page.text).group(1)
-            ask_params = parse_qs(urlsplit(unescape(ask_url)).query)
-            clear_params = parse_qs(urlsplit(unescape(clear_url)).query)
-            assert ask_params["tree"] == clear_params["tree"] == [str(wanted)]
-            assert ask_params["from"] == ["2019-01-01"] and "from" not in clear_params
+            # 再搜一次、交给 AI、看另一种列法，都还在这个目录里。
+            forms = page.text.split("<form ")[1:]
+            for name in ("find-head", "offer"):
+                [form] = [part.split("</form>", 1)[0] for part in forms if part.startswith(f'class="{name}"')]
+                assert f'name="tree" value="{wanted}"' in form and 'name="from" value="2019-01-01"' in form
+            links = {text: parse_qs(urlsplit(unescape(url)).query) for url, text in re.findall(
+                r'<a href="(/search\?[^"]+)">([^<]+)</a>', page.text)}
+            switched = links["按文章看" if view == "passage" else "按段落看"]
+            assert switched["tree"] == [str(wanted)] and switched["from"] == ["2019-01-01"]
+            assert "tree" not in links["换成全库"] and links["换成全库"]["from"] == ["2019-01-01"]
         for tree, expected in ((wanted, [wanted]), (outside, [])):
             arguments = {"q": "scopedneedle", "level": "article", "tree": tree}
             result = client.post("/api/mcp", json={

@@ -19,6 +19,7 @@
 | 抓取、导入、去重、认星主、外链图片 | [docs/ingest.md](docs/ingest.md) |
 | 公司提及、别名 | [docs/mentions.md](docs/mentions.md) |
 | 公司财报：下载、转文字、挑章节、加公司 | [docs/filings.md](docs/filings.md) |
+| 搜索页：一段原文先摆哪几句、展开、交给 AI | [docs/search-page.md](docs/search-page.md) |
 | 检索、排序、向量、段落打分 | [docs/retrieval.md](docs/retrieval.md) |
 | 问库、摘要、判断、论点、公司页、接口、模型和费用 | [docs/llm.md](docs/llm.md) |
 | 译制、中英对照 | [docs/translate.md](docs/translate.md)、[docs/bilingual-mapping-2026-11-02.md](docs/bilingual-mapping-2026-11-02.md) |

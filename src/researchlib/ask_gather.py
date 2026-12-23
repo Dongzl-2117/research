@@ -86,7 +86,7 @@ def check(form: dict, scope: Scope, sources) -> None:
 
 
 def recognise(question: str, scope: Scope, sources) -> dict:
-    """自己打的（或者接口交来的）一句话按哪种问法写：正好是问库页上某一句现成的问法，按那一种；别的都是 free。"""
+    """自己打的（或者接口交来的）一句话按哪种问法写：正好是搜索页上某一句现成的问法，按那一种；别的都是 free。"""
     form = ask_forms.match(question)
     if form is not None:
         try:

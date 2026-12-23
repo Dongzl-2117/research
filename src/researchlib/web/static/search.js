@@ -1,8 +1,117 @@
-// 从检索结果点进文章以后回得来（Zhilin 11-16：点进去就回不到全部结果）。
-// 记下这页检索滚到哪、哪些片段展开着（sessionStorage，只在这个标签页里）；
-// 点文章的「返回检索结果」或浏览器后退回到这里时，把展开的片段和滚动位置还原。
-// 存不了（隐私模式、禁用存储）就什么都不做，浏览器后退照旧能用。
+// 搜索页的脚本：框和框下面两栏、原处展开、从文章回到这里时还在原来的地方。
+// 没有它也能用：按箭头搜，每段直接摆全文（find.css 的 scripting: none）。
 (function () {
+  'use strict';
+  var root = document.querySelector('.find');
+  if (!root) return;
+
+  // —— 框 ——
+
+  var head = root.querySelector('.find-head');
+  if (head) {
+    var box = head.querySelector('textarea[name="q"]');
+    var when = head.querySelector('select[name="when"]');
+    var dates = head.querySelector('.dates');
+    var asked = box.value.trim();
+    // 回车就搜，换行用 Shift 加回车；输入法正在选字时的回车不算。
+    box.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      head.requestSubmit();
+    });
+    head.addEventListener('submit', function (event) {
+      if (!box.value.trim()) { event.preventDefault(); box.focus(); return; }
+      // 空着的几栏不写进地址；日期框只在自己选日期时算数。
+      var picking = when && when.value === 'pick';
+      head.querySelectorAll('select, .dates input').forEach(function (field) {
+        field.disabled = !field.value || (field.type === 'date' && !picking);
+      });
+    });
+    window.addEventListener('pageshow', function () {
+      head.querySelectorAll(':disabled').forEach(function (field) { field.disabled = false; });
+    });
+    if (!(window.CSS && CSS.supports('field-sizing', 'content'))) {
+      var grow = function () { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
+      box.addEventListener('input', grow);
+      grow();
+    }
+    // 搜过了再换作者、时间，按框里现在的字重新找；还没搜的等读者写好再说。
+    head.addEventListener('change', function (event) {
+      if (event.target === when && dates) {
+        dates.hidden = when.value !== 'pick';
+        if (when.value === 'pick') { dates.querySelector('input').focus(); return; }
+      }
+      if (event.target.matches('select') && asked) head.requestSubmit();
+    });
+  }
+
+  // —— 展开一段：先看到的那几句停在原来的地方，前后的字往两头长 ——
+
+  function anchor(item) {
+    return item.querySelector('.words p:not(.rest)') || item;
+  }
+  function turn(item, open) {
+    var button = item.querySelector('.more');
+    item.classList.toggle('open', open);
+    if (!button) return;
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    button.textContent = open ? '收起' : button.dataset.closed;
+  }
+  // 收起以后回到这一段开头，不落到下面几段去。
+  function toggle(item) {
+    var open = !item.classList.contains('open');
+    var line = anchor(item);
+    // 前面也有收着的字时，这一行在展开以后从中间开始：量第一个露着的字。
+    var spot = document.createRange();
+    var first = Array.prototype.find.call(line.childNodes, function (node) { return !(node.classList && node.classList.contains('rest')); }) || line;
+    spot.selectNodeContents(first);
+    var before = spot.getClientRects()[0] || line.getBoundingClientRect();
+    turn(item, open);
+    var after = spot.getClientRects()[0] || line.getBoundingClientRect();
+    window.scrollBy({ top: after.top - before.top, behavior: 'instant' });
+    if (!open && item.getBoundingClientRect().top < 0) item.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+  root.addEventListener('click', function (event) {
+    var button = event.target.closest('.more');
+    if (button) toggle(button.closest('.said'));
+  });
+
+  // —— 请 AI 读完：交出去到跳转要一两秒，按钮变灰，第二下不算 ——
+
+  var CHOICE = 'research-ask-choice';
+  var offer = root.querySelector('.offer');
+  if (offer) {
+    offer.addEventListener('submit', function (event) {
+      if (offer.dataset.sent) { event.preventDefault(); return; }
+      offer.dataset.sent = '1';
+      offer.querySelector('.ask').setAttribute('aria-busy', 'true');
+    });
+    window.addEventListener('pageshow', function () {
+      delete offer.dataset.sent;
+      offer.querySelector('.ask').removeAttribute('aria-busy');
+    });
+    // 读多少、用哪个模型，记住上次选的；和默认不一样时露着，免得忘了改过。
+    offer.querySelectorAll('select').forEach(function (select) {
+      var saved = (local(CHOICE) || {})[select.name];
+      if (saved && Array.prototype.some.call(select.options, function (option) { return option.value === saved; })) {
+        select.value = saved;
+        select.closest('details').open = true;
+      }
+      select.addEventListener('change', function () {
+        var all = local(CHOICE) || {};
+        all[select.name] = select.value;
+        try { localStorage.setItem(CHOICE, JSON.stringify(all)); } catch (e) { /* 记不住就算了 */ }
+      });
+    });
+  }
+  function local(key) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; }
+  }
+
+  // —— 从结果点进文章以后回得来（Zhilin 11-16：点进去就回不到全部结果）——
+  // 记下这页滚到哪、哪几段展开着（sessionStorage，只在这个标签页里）；点文章的「返回搜索结果」或浏览器后退
+  // 回到这里时还原。存不了（隐私模式、禁用存储）就什么都不做，浏览器后退照旧能用。
+
   var RETURNING = 'research-search-returning';
   var here = location.pathname + location.search;
   var stateKey = 'research-search-state:' + here;
@@ -17,32 +126,21 @@
   function drop(key) {
     try { sessionStorage.removeItem(key); } catch (e) { /* 同上 */ }
   }
-  function expandable() {
-    return Array.prototype.slice.call(document.querySelectorAll('details.fragment-more'));
+  function passages() {
+    return Array.prototype.slice.call(root.querySelectorAll('.said'));
   }
-  function passageHref(item) {
-    return item.closest('.fragment')?.querySelector('.item-title a')?.getAttribute('href');
+  function address(item) {
+    return item.querySelector('.from a').getAttribute('href');
   }
   function snapshot() {
-    var open = expandable().filter(function (item) { return item.open; }).map(passageHref).filter(Boolean);
-    save(stateKey, {y: window.scrollY, open: open, at: Date.now()});
+    var open = passages().filter(function (item) { return item.classList.contains('open'); }).map(address);
+    save(stateKey, { y: window.scrollY, open: open, at: Date.now() });
   }
-
-  // 来源多、一行放不下时，选中的那个常在右边外面：横着滚过去，不动页面。
-  var tab = document.querySelector('.search-pills a[aria-current="page"]');
-  if (tab) {
-    var row = tab.parentElement;
-    var offset = tab.getBoundingClientRect().left - row.getBoundingClientRect().left;
-    if (offset + tab.offsetWidth > row.clientWidth) row.scrollLeft = offset - (row.clientWidth - tab.offsetWidth) / 2;
-  }
-
   document.addEventListener('click', function (event) {
     var link = event.target.closest ? event.target.closest('a[href^="/articles/"]') : null;
-    if (!link) return;
-    snapshot();
+    if (link) snapshot();
   });
   window.addEventListener('pagehide', snapshot);
-
   window.addEventListener('pageshow', function (event) {
     // 浏览器整页缓存着的（后退时原样拿回来）不用动。
     if (event.persisted) return;
@@ -53,9 +151,9 @@
     if (!back && !returning) return;
     var saved = read(stateKey);
     if (!saved || Date.now() - saved.at > MAX_AGE) return;
-    // 新资料可能改变排序，按原文及片段锚点恢复，不能拿旧位置去展开另一条。
+    // 新资料可能改变排序，按那一段的地址恢复，不能拿旧位置去展开另一段。
     var open = new Set(saved.open || []);
-    expandable().forEach(function (item) { item.open = open.has(passageHref(item)); });
+    passages().forEach(function (item) { if (open.has(address(item))) turn(item, true); });
     if (saved.y) window.scrollTo(0, saved.y);
   });
 }());

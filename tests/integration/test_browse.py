@@ -106,17 +106,17 @@ def test_search_ranks_title_above_body_and_matches_author(conn, settings):
     )
     app = create_app(settings)
     with TestClient(app) as client:
-        ranked = client.get("/search", params={"q": "腾讯"})
+        ranked = client.get("/search", params={"q": "腾讯", "view": "article"})
         assert ranked.status_code == 200
         assert "<mark>腾讯</mark>专文" in ranked.text
         assert ranked.text.find("专文") < ranked.text.find("别的题目")
-        assert 'class="pills search-pills"' in ranked.text
+        assert '<option value="author:方伟">方伟（2 篇）</option>' in ranked.text
         body = client.get("/search", params={"q": "独有词条甲乙丙"})
         assert "冷门词" in body.text
         author = client.get("/search", params={"q": "方伟"})
         assert "冷门词" in author.text
-        # 搜作者名时「直达」里有这位作者（按作者数命中的那一行 11-10 改版去掉了）。
-        assert 'href="/authors/%E6%96%B9%E4%BC%9F">作者 · 方伟</a>' in author.text
+        # 搜作者名：列他的文章，框下面给作者页的链接。
+        assert 'href="/authors/%E6%96%B9%E4%BC%9F">方伟的文章</a>' in author.text
         missing = client.get("/search", params={"q": "绝无此词xyz"})
         assert "没有找到" in missing.text
         assert "换个词" not in missing.text
@@ -127,7 +127,7 @@ def test_search_links_cross_listed_aliases_in_both_views(conn, settings):
         def targets(query, view):
             page = client.get("/search", params={"q": query, "view": view, "author": "方伟"})
             assert page.status_code == 200
-            return re.findall(r'<a class="tag" href="/companies/\d+">([^ <]+)', page.text)
+            return re.findall(r'<a class="place" href="/companies/\d+">([^ <]+)公司页', page.text)
 
         for view in ("passage", "article"):
             assert targets("baba", view) == targets("BABA", view) == ["阿里巴巴"]
@@ -135,7 +135,8 @@ def test_search_links_cross_listed_aliases_in_both_views(conn, settings):
             assert targets("JD", view) == ["京东"]
             assert targets("jd", view) == []
             assert targets("b站", view) == []
-            assert targets("baba收益", view) == []
+            # 问题里写到的公司也给公司页，不只是整个框里就写着公司名的时候。
+            assert targets("BABA收益", view) == ["阿里巴巴"]
 
 
 def test_search_says_how_many_matches_paging_reaches(conn, settings, monkeypatch):
@@ -168,12 +169,12 @@ def test_search_says_how_many_matches_paging_reaches(conn, settings, monkeypatch
     monkeypatch.setattr(retrieval, "_candidates", one_passage)
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "独有词条甲乙丙", "view": "article"})
-        assert "3 篇全部命中，按相关度能翻到前 1 篇" in page.text
+        assert "3 篇写全了，能翻到前 1 篇" in page.text
         api = client.get("/api/v1/search", params={"q": "独有词条甲乙丙"}).json()
         assert api["total"] == 3 and api["listed"] == 1 and api["next_offset"] is None
     monkeypatch.undo()
     with TestClient(create_app(settings)) as client:
-        assert "按相关度能翻到" not in client.get("/search", params={"q": "独有词条甲乙丙", "view": "article"}).text
+        assert "能翻到前" not in client.get("/search", params={"q": "独有词条甲乙丙", "view": "article"}).text
 
 
 def test_backfill_fills_null_dates_from_stored_text(conn, settings):

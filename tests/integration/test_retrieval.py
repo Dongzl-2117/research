@@ -80,7 +80,7 @@ def test_company_page_shows_mention_context_and_author_filter(conn, settings):
         page = client.get(f"/companies/{company_id}")
         assert "<mark>腾讯" in page.text
         assert "全部作者" in page.text
-        assert "问 AI" in page.text
+        assert f'href="/search?company={company_id}">搜索腾讯</a>' in page.text
         scoped = client.get(f"/companies/{company_id}", params={"author": "方伟"})
         assert scoped.status_code == 200
         assert "亚马逊云和广告" not in scoped.text
@@ -109,21 +109,27 @@ def test_following_author_and_company_actions_preserves_evidence_filters(conn, s
         return unescape(re.search(r'href="([^"]+)">' + re.escape(label) + '</a>', page.text)[1])
 
     with TestClient(create_app(settings)) as client:
-        author = client.get("/authors/方伟", params={"source": "fangwei-mp"})
-        question = client.get(destination(author, "问 AI"))
-        assert 'name="source" value="fangwei-mp"' in question.text and 'value="方伟" selected' in question.text
-        unfiltered = client.get("/authors/方伟")
-        assert "source=" not in destination(unfiltered, "问 AI")
+        def carried(page):
+            form = page.text.split('<form class="search-track"', 1)[1].split("</form>", 1)[0]
+            return dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', form))
+
+        # 作者页的框只搜这位作者；正看着他的一个来源，就只搜这个来源。
+        only = carried(client.get("/authors/方伟", params={"source": "fangwei-mp"}))
+        assert only == {"author": "方伟", "source": "fangwei-mp"}
+        assert '<option value="source:fangwei-mp" selected>' in client.get("/search", params=only).text
+        assert carried(client.get("/authors/方伟")) == {"author": "方伟"}
 
         # 这一位只顺带谈过亚马逊；另一个作者有专门讲亚马逊的文章。
         company = client.get(f"/companies/{amazon}", params={"author": "方伟", "tab": "articles"})
         everything = client.get(destination(company, "看全部提及"))
         assert "苹果链的冷暖" in everything.text and "亚马逊云和广告" not in everything.text
-        results = client.get(destination(company, "在提到它的文章里检索"))
-        assert 'value="方伟" selected' in results.text
-        assert "亚马逊云和广告" not in results.text
+        # 从公司页去搜：只在写到它的文章里找，正看着哪位作者就带着这位。
+        start = client.get(destination(company, "搜索亚马逊"))
+        assert "只在写到亚马逊的文章里找" in start.text and '<option value="author:方伟" selected>' in start.text
+        results = client.get("/search", params={"q": "亚马逊", "company": amazon, "author": "方伟"})
+        assert '<li class="said"' in results.text and "亚马逊云和广告" not in results.text
         all_authors = client.get(f"/companies/{amazon}")
-        assert "author=" not in destination(all_authors, "在提到它的文章里检索")
+        assert "author=" not in destination(all_authors, "搜索亚马逊")
 
 
 def test_json_api_and_markdown(conn, settings):
@@ -257,7 +263,7 @@ def test_ask_without_llm_returns_passages(conn, settings, monkeypatch):
             assert "这会儿问不了 AI" in page.text
             assert "凭证" not in page.text
             assert "should-not-enable-ask" not in page.text
-            assert 'id="c-1"' in page.text
+            assert '<li class="said"' in page.text and "毛利率" in page.text
         assert conn.execute("SELECT count(*) AS n FROM llm_answers").fetchone()["n"] == 0
 
 
@@ -371,9 +377,9 @@ def test_search_matches_words_not_one_long_phrase(conn, settings):
         ad = client.get("/search", params={"q": "腾讯广告加载率", "view": "article"}).text
         assert 'href="/articles/1' in ad
         assert "<mark>广告</mark>笔记" in ad
-        # 只命中「广告」的那篇排在「部分命中」之后。
-        assert ad.find('href="/articles/1') < ad.find("部分命中</p>") < ad.find('href="/articles/3')
-        assert "1 篇全部命中" in ad
+        # 只命中「广告」的那篇排在「只写到一部分的」之后。
+        assert ad.find('href="/articles/1') < ad.find("只写到一部分的</p>") < ad.find('href="/articles/3')
+        assert "1 篇写全了，1 篇只写到一部分" in ad
         price = client.get("/search", params={"q": "苹果定价权", "view": "article"}).text
         assert 'href="/articles/2' in price
         excluded = client.get("/search", params={"q": "广告 -腾讯", "view": "article"}).text
@@ -401,7 +407,7 @@ def test_quoted_phrase_is_counted_the_way_it_is_listed(conn, settings):
         page = client.get("/search", params={"q": '"小程序://"', "view": "article"}).text
         quoted = client.get("/api/v1/search", params={"q": '"小程序://"'}).json()
         plain = client.get("/api/v1/search", params={"q": "小程序"}).json()
-    assert "1 篇全部命中" in page and "其余的加来源" not in page
+    assert "1 篇写全了</span>" in page
     assert quoted["total"] == 1 and [item["id"] for item in quoted["items"]] == [1]
     assert plain["total"] == 3 and len(plain["items"]) == 3
 
@@ -426,7 +432,7 @@ def test_exact_search_counts_only_articles_with_a_qualifying_passage(conn, setti
             assert sorted(item["id"] for item in result["items"]) == ids
             assert result["total"] == result["listed"] == len(ids), question
             page = client.get("/search", params={"q": question, "view": "article"}).text
-            assert f"{len(ids)} 篇全部命中" in page
+            assert f"{len(ids)} 篇写全了</span>" in page
 
 
 def test_counting_with_quotes_or_excludes_checks_each_candidate_by_its_own_chunks(conn, settings):
@@ -489,7 +495,7 @@ def test_excluded_word_is_counted_the_way_it_is_listed(conn, settings):
         plain = client.get("/api/v1/search", params={"q": "小程序"}).json()
     assert sorted(item["id"] for item in found["items"]) == [1, 3]
     assert found["total"] == 2
-    assert "2 篇全部命中" in page and "其余的加来源" not in page
+    assert "2 篇写全了</span>" in page
     assert plain["total"] == 3
 
 def test_company_only_with_excluded_word_counts_like_the_list(conn, settings):
@@ -800,9 +806,9 @@ def test_single_characters_around_a_function_word_are_searched_as_written(conn, 
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "底和顶", "view": "article"}).text
         assert 'href="/articles/1' in page and 'href="/articles/2' not in page
-        assert "1 篇全部命中" in page
+        assert "1 篇写全了" in page
         water = client.get("/search", params={"q": "农夫山泉和怡宝的竞争", "view": "article"}).text
-        assert 'href="/articles/3' in water and "1 篇全部命中" in water
+        assert 'href="/articles/3' in water and "1 篇写全了" in water
         api = client.get("/api/v1/search", params={"q": "底和顶"}).json()
         assert [item["id"] for item in api["items"]] == [1] and api["total"] == 1
 

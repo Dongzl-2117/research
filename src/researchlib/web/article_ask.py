@@ -1,8 +1,8 @@
-"""文章页、作者页、公司页上的提问入口：「问这篇」列哪几句，这一篇以前问过什么，按钮带着什么去问库页。只查库，不调模型。
+"""文章页、作者页上的提问入口：「问这篇」列哪几句，这一篇以前问过什么，作者页那个按钮问什么。只查库，不调模型。
 
 - 选中一句再问（解释这句、以前也这么说吗、谁不同意），或者在下面的框里问一句，回答写在那一句旁边。
   问法在 ask_forms（line、before、against、here），脚本是 static/article-ask.js，每一条的内容从 /ask/{id}/note 取。
-- 「问这篇」后几句要看全库的文章，写好是一整篇：点过去问库页已经填好，读者看过再交。
+- 「问这篇」后几句要看全库的文章，点过去搜索页已经填好，读者看过再交。
 """
 
 from __future__ import annotations
@@ -36,28 +36,29 @@ WRITING_DAYS = 31
 
 
 def href(form: dict) -> str:
-    """问库页上那一句现成的问法，填好。"""
+    """搜索页上那一句现成的问法，填好。"""
     slots = {f"slot_{name}": text for name, text in form["slots"].items()}
-    return "/ask?" + urlencode({"form": form["id"], **slots}) + f"#f-{form['id']}"
+    return "/search?" + urlencode({"form": form["id"], **slots}) + f"#f-{form['id']}"
 
 
-def of_author(name: str, source: str, last: datetime | None, zone: str, *, official: bool = False) -> dict:
-    """作者页上的按钮。还在写的，问最近三个月的主要判断；停更了的只带上这位作者，问什么由读者写，公司财报也一样。"""
-    scope = {"author": name} | ({"source": source} if source else {})
-    if official:
-        return {"text": f"问 AI：只看{name}", "href": "/ask?" + urlencode(scope)}
+def of_author(name: str, source: str, last: datetime | None, zone: str) -> dict | None:
+    """作者页上的按钮：还在写的，问最近三个月的主要判断。按下去直接交（和按天那一页一样），这句话里没有可搜的词。
+
+    停更了的没有这一句，旁边的框就能搜这位作者。
+    """
     now = datetime.now(ZoneInfo(zone))
     if last is None or last < now - timedelta(days=WRITING_DAYS):
-        return {"text": "问 AI", "href": "/ask?" + urlencode(scope)}
-    scope |= {"from": str(now.date() - timedelta(days=RECENT_DAYS)), "q": RECENT}
-    return {"text": "问 AI：最近三个月的主要判断", "href": "/ask?" + urlencode(scope)}
+        return None
+    since = str(now.date() - timedelta(days=RECENT_DAYS))
+    fields = {"author": name, "from": since, "q": RECENT} | ({"source": source} if source else {})
+    return {"text": "问 AI：最近三个月的主要判断", "fields": fields}
 
 
 def panel(conn, article: dict, source, sources) -> dict:
     """文章页要的：「问这篇」的几句，和这一篇上问过的。"""
     official = source.kind in OFFICIAL_KINDS
     rows = [
-        {"text": question, "href": "/ask?" + urlencode({"article": article["id"], "q": question}), "here": True}
+        {"text": question, "href": "/search?" + urlencode({"article": article["id"], "q": question}), "here": True}
         for question in (IN_A_FILING if official else (WHOLE,))
     ]
     subject = None if official else queries.article_subject(conn, article["id"], [item.id for item in sources])

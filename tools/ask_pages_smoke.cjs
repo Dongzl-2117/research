@@ -1,4 +1,4 @@
-// 问库几页和文章页提问的浏览器验收：页面由 tools/ask_pages_fixture.py 生成，只连本机，外网全部拦截，不调模型。
+// 搜索页、AI 回答几页和文章页提问的浏览器验收：页面由 tools/ask_pages_fixture.py 生成，只连本机，外网全部拦截，不调模型。
 //   ASK_PYTHON=python node tools/ask_pages_smoke.cjs            （要能 require playwright 或 playwright-core）
 //   ASK_EVIDENCE_DIR=/tmp/ask 留下页面和截图；ASK_CHROMIUM 指定浏览器；ASK_ONLY=文章页 只跑名字里有这几个字的
 const assert = require('node:assert/strict');
@@ -22,9 +22,9 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
   assert.equal(made.status, 0, made.stderr);
 
   // /ask/7/part 给第几步、文章页那一条回答写到哪里（note），由各项检查自己拨。
-  const state = { step: 0, down: false, parts: 0, posts: [], note: 'done', limited: false, fetched: [] };
+  const state = { step: 0, down: false, parts: 0, posts: [], note: 'done', limited: false, fetched: [], searched: [], moved: false };
   const server = http.createServer(async (req, res) => {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const { pathname, searchParams } = new URL(req.url, 'http://localhost');
     if (req.method === 'POST') {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -38,7 +38,13 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       setTimeout(() => res.writeHead(204).end(), 300);
       return;
     }
-    let name = { '/ask': 'home.html', '/ask/7/passages': 'passages.html', '/articles/1': 'article.html' }[pathname] || pathname.slice(1);
+    let name = { '/ask/7/passages': 'passages.html', '/articles/1': 'article.html' }[pathname] || pathname.slice(1);
+    // 搜索页：没有要找的词是首页，有就是结果；state.moved 以后次序换过。
+    if (pathname === '/search') {
+      state.searched.push(Object.fromEntries(searchParams));
+      name = !searchParams.get('q') ? 'home.html' : state.moved ? 'found-moved.html' : 'found.html';
+    }
+    if (/^\/articles\/[2-9]$/.test(pathname)) name = 'article.html';
     if (/^\/ask\/\d+\/note$/.test(pathname)) {
       state.fetched.push(Number(pathname.split('/')[2]));
       if (state.down) { res.writeHead(503).end(); return; }
@@ -78,7 +84,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       const native = window.setTimeout.bind(window);
       window.setTimeout = (run, delay, ...rest) => native(run, delay >= 2000 ? 150 : delay, ...rest);
     });
-    Object.assign(state, { step: 0, down: false, parts: 0, posts: [], note: 'done', limited: false, fetched: [] });
+    Object.assign(state, { step: 0, down: false, parts: 0, posts: [], note: 'done', limited: false, fetched: [], searched: [], moved: false });
     try {
       await page.goto(origin + file);
       await run(page);
@@ -93,7 +99,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
   const settle = (page) => page.waitForTimeout(200);
 
   try {
-    const pages = ['/ask', '/past.html', '/ask/7/passages', '/error.html', '/articles/1', '/article-pairs.html',
+    const pages = ['/search', '/search?q=1', '/past.html', '/ask/7/passages', '/error.html', '/articles/1', '/article-pairs.html',
       ...KINDS.map((kind) => `/${kind}.html`)];
     for (const file of pages) {
       await check(`各种宽度、深色都不横向溢出：${file}`, DESKTOP, file, async (page) => {
@@ -228,19 +234,85 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       assert.equal(state.parts, seen);
     });
 
-    await check('首页：回车就交，Shift 加回车换行，空着不交，连点两下只交一次', DESKTOP, '/ask', async (page) => {
-      const area = page.locator('#ask-q');
+    await check('搜索：回车先找原文，Shift 加回车换行，空着不搜，现成的一句连点两下只交一次', DESKTOP, '/search', async (page) => {
+      const area = page.locator('#q');
       await area.press('Enter'); await settle(page);
-      assert.equal(state.posts.length, 0);
-      await area.fill('第一行'); await area.press('Shift+Enter');
-      assert.equal(state.posts.length, 0);
-      await area.fill('合成问题'); await area.press('Enter'); await page.waitForTimeout(500);
-      assert.deepEqual(state.posts.map((post) => [post.pathname, post.q, post.depth]), [['/ask', '合成问题', 'full']]);
-      await page.goto(origin + '/ask'); state.posts = [];
+      await area.fill('第一行'); await area.press('Shift+Enter'); await settle(page);
+      assert.equal(state.searched.length, 1);
+      await area.fill('合成问题'); await area.press('Enter'); await page.waitForURL(/q=/);
+      // 没选的两栏、空着的日期不写进地址；搜原文不花钱，什么都没交给 AI。
+      assert.deepEqual([state.searched.at(-1), state.posts], [{ q: '合成问题' }, []]);
+      await page.goto(origin + '/search');
       await page.locator('#f-explain button').dblclick(); await page.waitForTimeout(500);
       assert.deepEqual(state.posts.map((post) => [post.form, post.slot_company]), [['explain', '泡泡玛特']]);
     });
-    await check('首页：填空点进去清空、离开放回，改了按改的交，选过的读法记住', DESKTOP, '/ask', async (page) => {
+    await check('搜索：换作者就重新找，自己选日期先出两个框', DESKTOP, '/search?q=1', async (page) => {
+      await page.locator('select[name="who"]').selectOption('author:合成作者甲');
+      await page.waitForURL(/who=/);
+      assert.deepEqual(state.searched.at(-1), { q: '合成公司怎么赚钱', who: 'author:合成作者甲' });
+      const asked = state.searched.length;
+      assert.equal(await page.locator('.dates').isVisible(), false);
+      await page.locator('select[name="when"]').selectOption('pick'); await settle(page);
+      assert(await page.locator('.dates').isVisible());
+      assert.equal(state.searched.length, asked, '还没填日期就重新找了');
+      await page.locator('input[name="from"]').fill('2026-01-02');
+      await page.locator('.dates button').click(); await page.waitForURL(/from=/);
+      assert.deepEqual(state.searched.at(-1), { q: '合成公司怎么赚钱', when: 'pick', from: '2026-01-02' });
+    });
+    for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE]]) {
+      await check(`搜索：长的在原处展开，正读着的那句不动，收起回到这一段（${where}）`, options, '/search?q=1', async (page) => {
+        const item = page.locator('.said').nth(1);
+        const key = item.locator('mark');
+        assert.equal(await key.innerText(), '合成公司赚钱靠会员费，因为商品按成本价卖，会员才愿意每年续费');
+        assert.equal(await item.locator('.rest:visible').count(), 0);
+        // 只有一句的不用展开。
+        assert.equal(await page.locator('.said').first().locator('.more').count(), 0);
+        // 按下去那一刻那句在哪（按钮被底部导航挡着时，点之前页面会先滚一下）。
+        await key.evaluate((node) => { window.addEventListener('click', () => { window.keyTop = node.getBoundingClientRect().top; }, true); });
+        await item.locator('.more').click();
+        const moved = await key.evaluate((node) => node.getBoundingClientRect().top - window.keyTop);
+        assert(Math.abs(moved) < 2, `展开以后那一句挪了 ${moved}px`);
+        assert(await item.locator('.rest').count() > 0 && await item.locator('.rest').first().isVisible());
+        assert.equal(await item.locator('.more').innerText(), '收起');
+        assert(await item.locator('.others').isVisible());
+        await item.locator('.more').click();
+        const box = await item.boundingBox();
+        assert(box.y > -2 && box.y < options.viewport.height, `收起以后停在 ${box.y}`);
+        assert.equal(await item.locator('.more').getAttribute('aria-expanded'), 'false');
+      });
+    }
+    await check('搜索：从文章回来还在原来的地方，次序变了也认得哪一段开着；后退也一样', DESKTOP, '/search?q=1', async (page) => {
+      const long = page.locator('.said', { hasText: '《长的一篇》' });
+      const opened = () => page.locator('.said.open').evaluateAll((items) => items.map((item) => item.querySelector('.from a').getAttribute('href')));
+      const leave = async () => {
+        await long.locator('.from a').scrollIntoViewIfNeeded();
+        const y = await page.evaluate(() => window.scrollY);
+        await long.locator('.from a').click(); await page.waitForURL(/articles/);
+        return y;
+      };
+      await long.locator('.more').click();
+      const y = await leave();
+      const back = page.locator('.back-search');
+      assert.equal(await back.innerText(), '返回搜索结果');
+      await page.goBack(); await page.waitForURL(/search/); await settle(page);
+      assert.deepEqual(await opened(), ['/articles/2?chunk=0']);
+      assert(Math.abs(await page.evaluate(() => window.scrollY) - y) < 2);
+      await leave();
+      state.moved = true;
+      await back.click(); await page.waitForURL(/search/); await settle(page);
+      assert.deepEqual(await opened(), ['/articles/2?chunk=0']);
+    });
+    await check('搜索：按了才交给 AI，连点两下只交一次，读多少记住', DESKTOP, '/search?q=1', async (page) => {
+      assert.equal(await page.locator('select[name="depth"]').isVisible(), false);
+      await page.locator('.how summary').click();
+      await page.locator('select[name="depth"]').selectOption('fast');
+      await page.locator('.ask').dblclick(); await page.waitForTimeout(500);
+      assert.deepEqual(state.posts.map((post) => [post.pathname, post.q, post.depth]), [['/ask', '合成公司怎么赚钱', 'fast']]);
+      await page.goto(origin + '/search?q=1');
+      assert.equal(await page.locator('select[name="depth"]').inputValue(), 'fast');
+      assert(await page.locator('select[name="depth"]').isVisible(), '改过的要露着');
+    });
+    await check('现成的问法：填空点进去清空、离开放回，改了按改的交', DESKTOP, '/search', async (page) => {
       const blank = page.locator('#f-explain input[name="slot_company"]');
       await blank.click();
       assert.equal(await blank.inputValue(), '');
@@ -248,11 +320,8 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       assert.equal(await blank.inputValue(), '泡泡玛特');
       await blank.click(); await blank.pressSequentially('另一家'); await blank.press('Enter'); await page.waitForTimeout(500);
       assert.equal(state.posts[0].slot_company, '另一家');
-      await page.locator('select[name="depth"]').selectOption('fast');
-      await page.goto(origin + '/ask');
-      assert.equal(await page.locator('select[name="depth"]').inputValue(), 'fast');
     });
-    await check('首页：和谁比空着的时候提示一直在，空着不交', PHONE, '/home-company.html', async (page) => {
+    await check('现成的问法：和谁比空着的时候提示一直在，空着不交', PHONE, '/home-company.html', async (page) => {
       const other = page.locator('#f-compare input[name="slot_b"]');
       const seen = () => other.evaluate((node) => [node.value, node.placeholder, node.scrollWidth <= node.clientWidth + 1]);
       assert.deepEqual(await seen(), ['', '另一家', true]);
@@ -441,9 +510,14 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       assert(box.y >= 0 && box.y < PHONE.viewport.height, `停在 ${box.y}`);
     });
 
-    await check('没有脚本：提问、填空、出处照样能用', { ...DESKTOP, javaScriptEnabled: false }, '/ask', async (page) => {
-      await page.locator('#ask-q').fill('合成问题'); await page.locator('.box .send').click(); await page.waitForTimeout(500);
-      assert.equal(state.posts[0].q, '合成问题');
+    await check('没有脚本：搜索、交给 AI、出处照样能用，长的直接摆全文', { ...DESKTOP, javaScriptEnabled: false }, '/search', async (page) => {
+      await page.locator('#q').fill('合成问题'); await page.locator('.find-box button').click(); await page.waitForURL(/q=/);
+      assert.equal(state.searched.at(-1).q, '合成问题');
+      assert.equal(await page.locator('.more:visible').count(), 0);
+      assert(await page.locator('.said').nth(1).locator('.rest').first().isVisible());
+      assert(await page.locator('.dates').isVisible());
+      await page.locator('.ask').click(); await page.waitForTimeout(500);
+      assert.deepEqual([state.posts[0].pathname, state.posts[0].q], ['/ask', '合成公司怎么赚钱']);
       await page.goto(origin + '/explain.html');
       const beside = await opened(page);
       await page.locator('.q.f').first().click(); await page.mouse.move(700, 5); await settle(page);

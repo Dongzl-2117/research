@@ -51,11 +51,7 @@
           </a>
           <a class="nav-link" href="/search" {% if nav == "search" %}aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span>检索</span>
-          </a>
-          <a class="nav-link" href="/ask" {% if nav == "ask" %}aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14v10H10l-4 3.5v-3.5H5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 10.5h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span>问库</span>
+            <span>搜索</span>
           </a>
         </div>
         {% if experiment_admin_url %}
@@ -94,11 +90,7 @@
     </a>
     <a href="/search" {% if nav == "search" %}aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-      <span>检索</span>
-    </a>
-    <a href="/ask" {% if nav == "ask" %}aria-current="page"{% endif %}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14v10H10l-4 3.5v-3.5H5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 10.5h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-      <span>问库</span>
+      <span>搜索</span>
     </a>
   </nav>
   <div class="img-zoom" id="img-zoom" role="dialog" aria-modal="true" aria-label="放大的图片，按 Esc 或点一下关闭" tabindex="-1" hidden><img alt=""></div>
@@ -159,24 +151,10 @@
         if (event.key !== "/") return;
         var target = event.target;
         if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable) return;
-        var field = document.querySelector('input[name="q"], #company-filter');
+        var field = document.querySelector('.find-box textarea, input[name="q"], #company-filter');
         if (!field || !field.getClientRects().length) return;
         event.preventDefault();
         field.focus();
-      });
-      // 浮层式的 <details data-popover>（问库的资料范围和最近问过、检索的作者和时间）：点外面或按 Esc 收起。
-      document.addEventListener("click", function (event) {
-        document.querySelectorAll("details[data-popover][open]").forEach(function (box) {
-          if (!box.contains(event.target)) box.open = false;
-        });
-      });
-      document.addEventListener("keydown", function (event) {
-        if (event.key !== "Escape") return;
-        document.querySelectorAll("details[data-popover][open]").forEach(function (box) {
-          var inside = box.contains(document.activeElement);
-          box.open = false;
-          if (inside) box.querySelector("summary").focus();
-        });
       });
       var recent = document.querySelector("details.holdings-now");
       if (recent) {

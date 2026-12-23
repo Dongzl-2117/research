@@ -65,9 +65,9 @@ def test_the_box_works_without_scripts_and_without_a_model(conn, settings, monke
         dock = page.split('<form class="dock', 1)[1].split("</form>", 1)[0]
         assert 'action="/ask" method="post"' in dock and f'name="article" value="{article}"' in dock
         found = client.post("/ask", data={"q": "宁德时代的毛利率", "article": str(article)})
-    # 问不了模型：问库首页上列出这一篇里找到的原文。
+    # 问不了模型：搜索页上列出这一篇里找到的原文。
     assert found.status_code == 200 and "先看找到的原文" in found.text
-    assert "<h2>找到的原文</h2>" in found.text and "只在《电池厂的账》" in found.text
+    assert '<li class="said"' in found.text and "只在《电池厂的账》里找" in found.text
 
 
 def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, settings, model):
@@ -153,5 +153,5 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
     assert [text for _link, _here, text in more] == [
         "这篇讲的是什么道理？", "方伟对宁德时代的看法怎么变的", "关于宁德时代，几位作者在争什么", "挑这篇的毛病",
     ]
-    # 点过去问库页已经填好，看过再交；这一页自己不开写。
-    assert all(link.startswith("/ask?form=") and not here for link, here, _text in more[1:])
+    # 点过去搜索页上那一句已经填好，看过再交；这一页自己不开写。
+    assert all(link.startswith("/search?form=") and not here for link, here, _text in more[1:])

@@ -1,4 +1,4 @@
-"""生成问库几页和一篇文章页的合成页面，给 tools/ask_pages_smoke.cjs 在浏览器里验收；不连库、不启动主应用、不调模型。
+"""生成搜索页、AI 回答几页和一篇文章页的合成页面，给 tools/ask_pages_smoke.cjs 在浏览器里验收。不连库、不调模型。
 
 页面用真的模板、真的排版（ask_layout）和真的进度（ask_wait），只有资料和回答是编的。
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,8 +15,9 @@ from markupsafe import Markup
 
 from researchlib import ask_forms, ask_layout, ask_wait
 from researchlib.web.article_ask import ON_A_LINE, WHOLE
-from researchlib.web.ask_pages import EXAMPLES, TOPICS, _periods
+from researchlib.web.ask_home import EXAMPLES, TOPICS
 from researchlib.web.routes import templates
+from researchlib.web.search_pages import _periods, _who, said
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMS = {
@@ -132,11 +133,40 @@ def article(**context) -> dict:
     }
 
 
+# 搜索页上的几段原文：短的一眼看完，长的中间一句最要紧（前后都收着），英文的，几十个字的长标题。
+GROUPS = [(1.0, ("合成公司",)), (0.5, ("赚钱",))]
+KEY = "合成公司赚钱靠会员费，因为商品按成本价卖，会员才愿意每年续费。"
+FILLER = "第{}家店开在城郊，停车场很大，周末排队的人多，货架直接放在地上。"
+WRITERS = [
+    SimpleNamespace(id="one", author="合成作者甲", name="合成来源甲"),
+    SimpleNamespace(id="two", author="合成作者甲", name="合成来源乙"),
+    SimpleNamespace(id="three", author="Synthetic Writer", name="Synthetic Letter"),
+]
+
+
+def founds() -> list[dict]:
+    around = ["".join(FILLER.format(f"{k}{n}") for n in range(8)) for k in (1, 2)]
+    english = "The parking lot is large and the lines are long on weekends. " * 9
+    texts = [
+        ("短的一篇", KEY, 0, 0), ("长的一篇", f"{around[0]}\n\n{KEY}\n\n{around[1]}", 1, 3),
+        ("A long letter about 合成公司 membership economics", english + KEY + english, 2, 0),
+        ("标题特别长的一篇，" * 6, around[0], 0, 0), *((f"后面第 {n} 篇", KEY + around[0], 1, 0) for n in range(5)),
+    ]
+    out = []
+    for number, (title, text, writer, more) in enumerate(texts, 1):
+        fragment = SimpleNamespace(
+            text=text, peak=SimpleNamespace(body=text), heading="合成小节" if more else "", more=more,
+            url=f"/articles/{number}?chunk=0", published_at=datetime(2026, 11, number, tzinfo=UTC),
+        )
+        out.append(said(fragment, title, WRITERS[writer], GROUPS, "Asia/Shanghai", more="/search?article=2"))
+    return out
+
+
 def generate(output: Path) -> None:
     shutil.copytree(ROOT / "src/researchlib/web/static", output / "static", dirs_exist_ok=True)
     env = templates().env
     base = {
-        "nav": "ask", "canonical": "http://127.0.0.1/ask", "public_host": "127.0.0.1", "query": "", "sources": [],
+        "nav": "search", "canonical": "http://127.0.0.1/search", "public_host": "127.0.0.1", "query": "", "sources": [],
         "sample_banner": False, "site_gated": True,
     }
 
@@ -145,18 +175,31 @@ def generate(output: Path) -> None:
 
     past = [{"href": f"/ask/{n}", "title": f"合成问题之{n}", "scope": "只看合成作者甲" if n % 2 else "",
              "date": "2026-12-23", "said": LONG} for n in range(1, 5)]
-    info = dict.fromkeys(("author", "source", "saved_sources", "company", "from", "to", "article", "tree"), "")
+    info = dict.fromkeys(("author", "source", "company", "from", "to"), "")
+    search = dict(
+        title="搜索", problem="", problem_at="", subject="", whole_href="/search", one_article=False, kept={},
+        when=_periods(date(2026, 12, 23), info), dates=info, passages=[], results=[],
+    )
     home = dict(
-        title="问库", question="", problem="", problem_at="", found=[], terms=[], filters=info,
-        subject="", one_article=False, authors=["合成作者甲", "合成作者乙"], periods=_periods(date(2026, 12, 23), info),
-        models=[{"value": "", "label": "合成模型"}, {"value": "deepseek:high", "label": "合成模型，想得深"}],
-        llm_ready=True, form_authors=["合成作者甲", "合成作者乙"], companies=["合成公司", "另一家"], topics=TOPICS,
-        past=past, nonce="1" * 16,
+        **search, who=_who(WRITERS, {}, info), llm_ready=True, form_authors=["合成作者甲", "合成作者乙"],
+        companies=["合成公司", "另一家"], topics=TOPICS, past=past, nonce="1" * 16,
     )
     forms = {name: dict(slots) for name, slots in EXAMPLES.items()}
-    write("home.html", "ask.html", **home, forms=forms)
+    write("home.html", "search.html", **home, forms=forms)
     # 从一家公司的页面点过来：和谁比空着，等读者填。
-    write("home-company.html", "ask.html", **home, forms={**forms, "compare": {"a": "合成公司", "b": ""}})
+    write("home-company.html", "search.html", **{**home, "kept": {"company": 1}, "subject": "写到合成公司的文章"},
+          forms={**forms, "compare": {"a": "合成公司", "b": ""}})
+    models = [{"value": "", "label": "合成模型"}, {"value": "deepseek:high", "label": "合成模型，想得深"}]
+    found = {
+        **search, "query": "合成公司怎么赚钱", "who": _who(WRITERS, {"one": 3, "two": 5, "three": 1}, info),
+        "view": "passage", "passages": founds(), "count": "9 段原文，出自 9 篇",
+        "switch": {"text": "按文章看", "href": "/search?view=article"},
+        "places": [{"text": "合成公司公司页", "href": "/companies/1"}], "page": 1, "pages": 1, "page_href": "?page=",
+        "offer": {"ready": True, "models": models, "nonce": "2" * 16, "fields": {"q": "合成公司怎么赚钱"}},
+    }
+    write("found.html", "search.html", **found)
+    # 重新搜一次，新收进来的资料把次序换了。
+    write("found-moved.html", "search.html", **{**found, "passages": found["passages"][::-1]})
     write("past.html", "ask_past.html", title="问过的", past=past, newer=0, older=2)
     shown = passages()
     write(

@@ -1,6 +1,5 @@
 import re
 from pathlib import Path
-from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
@@ -140,107 +139,6 @@ def test_theme_thumb_position_comes_from_a_css_variable():
     assert "translateX(" not in base
     thumb = (STATIC / "site.css").read_text(encoding="utf-8").split(".theme-thumb {", 1)[1].split("}", 1)[0]
     assert "transform: translateX(calc(var(--theme-index, 1) * 100%));" in thumb
-
-
-def _search_page(**extra):
-    context = dict(
-        title="搜索 腾讯",
-        canonical="https://investment.zldong.com/search?q=%E8%85%BE%E8%AE%AF",
-        public_host="investment.zldong.com",
-        query="腾讯",
-        nav="search",
-        sample_banner=False,
-        sources=[],
-        active_source="",
-        source_counts=[{"id": "fangwei-mp", "name": "方伟公众号", "count": 3}],
-        results=[],
-        first_partial=None,
-        total=0,
-        total_all=3,
-        filters={"author": "", "source": "", "company": None, "from": "", "to": ""},
-        authors=["方伟", "乘风破浪"],
-        has_filter=False,
-        company=None,
-        entity_companies=[],
-        entity_authors=[],
-        page=1,
-        pages=1,
-        base_query="q=%E8%85%BE%E8%AE%AF",
-        page_query="q=%E8%85%BE%E8%AE%AF",
-        clear_scope_query="q=%E8%85%BE%E8%AE%AF",
-        ask_query="q=%E8%85%BE%E8%AE%AF",
-    )
-    context.update(extra)
-    return _env().get_template("search.html").render(**context)
-
-
-def test_source_tabs_say_how_many_are_listed():
-    """词写全的篇数和真列出来的篇数取两边大的；选了一个来源，别的来源没数过就只写名字。"""
-    from researchlib.web.routes import _source_tabs
-
-    sources = [SimpleNamespace(id=name, name=name) for name in ("甲", "乙", "丙", "停用")]
-
-    def tabs(full, listed, selected=""):
-        rows, total = _source_tabs(sources, {"甲", "乙", "丙"}, full, listed, selected)
-        return [row["count"] for row in rows], total
-
-    # 整句话问的，没有一篇把词写全，列表里有 9 篇。
-    assert tabs({}, {"甲": 7, "乙": 2}) == ([7, 2, 0], 9)
-    # 常见词：词写全的比翻得到的多。
-    assert tabs({"甲": 200, "乙": 30}, {"甲": 60, "乙": 8}) == ([200, 30, 0], 230)
-    # 选了甲：整句话问的，别的来源只写名字；常见词照旧写全库的数。
-    assert tabs({"乙": 1}, {"甲": 40}, "甲") == ([40, None, None], None)
-    assert tabs({"甲": 200, "乙": 30}, {"甲": 90}, "甲") == ([200, 30, 0], 230)
-    # 选了丙，只按意思找到一篇：别的来源词写全的数还是准的，照写，只有总数不写。
-    assert tabs({"甲": 200, "乙": 30}, {"丙": 1}, "丙") == ([200, 30, 1], None)
-    html = _search_page(
-        active_source="甲", total_all=None,
-        source_counts=[{"id": "甲", "name": "甲", "count": 40}, {"id": "乙", "name": "乙", "count": None}],
-    )
-    assert "<span>全部来源</span></a>" in html and "<span>乙</span></a>" in html
-    assert '<span>甲</span><span class="num">40</span></a>' in html
-
-
-def test_search_template_without_hits():
-    html = _search_page()
-    assert "investment.zldong.com" in html
-    assert "research.zldong.com" not in html
-    assert 'class="pills search-pills"' in html
-    assert "没有找到" in html
-    # 没有结果时不摆「让 AI 读这些结果」；按作者数命中的那一行 11-10 改版去掉了，来源标签上有篇数。
-    assert "ask-card" not in html
-    assert "author-facets" not in html
-    assert '<span>作者、时间</span>' in html and "is-set" not in html
-
-
-def test_search_results_carry_the_date_in_the_meta_line_and_offer_the_ask_card():
-    """检索改版（Zhilin 11-10 选的）：搜索框是一个大圆角框，箭头收在框里；作者、时间收成框下的小标签，
-    选了范围就写出来；「问 AI」改成一张卡片；结果的日期并进作者那一行，不要左边的日期栏。"""
-    item = {
-        "id": 7, "title": "腾讯的广告", "author": "方伟", "show_author": True, "source": "方伟公众号",
-        "source_href": "/sources/fangwei-mp", "iso": "2026-11-01T08:00:00+08:00", "date": "2026-11-01",
-        "snippet": "腾讯广告收入增长",
-    }
-    html = _search_page(
-        results=[item],
-        total=1,
-        filters={"author": "方伟", "source": "", "company": None, "from": "2026-10-01", "to": ""},
-        has_filter=True,
-        clear_scope_query="q=%E8%85%BE%E8%AE%AF",
-        ask_query="q=%E8%85%BE%E8%AE%AF&author=%E6%96%B9%E4%BC%9F&from=2026-10-01",
-    )
-    box = html.split('<div class="search-box">', 1)[1].split('<details class="search-filters"', 1)[0]
-    assert 'id="q"' in box and 'type="submit" aria-label="搜索"' in box
-    assert '<summary class="is-set">' in html
-    assert "<span>方伟 · 2026-10-01 至 最近</span>" in html
-    assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">清除</a>' in html
-    ask_href = "/ask?q=%E8%85%BE%E8%AE%AF&amp;author=%E6%96%B9%E4%BC%9F&amp;from=2026-10-01"
-    assert f'<a class="ask-card" href="{ask_href}">' in html
-    assert "用问库整理「腾讯」的观点" in html
-    assert '<ol class="slots flat results">' in html
-    assert "slot-time" not in html and "slot-rail" not in html
-    meta = html.split('<header class="item-meta">', 1)[1].split("</header>", 1)[0]
-    assert '<time class="item-date" datetime="2026-11-01T08:00:00+08:00">2026-11-01</time>' in meta
 
 
 class _Source:
@@ -552,7 +450,10 @@ def test_english_titles_and_original_text_are_marked_lang_en():
 
 def test_reader_pages_do_not_tell_readers_to_check_logs_or_run_commands():
     # 审核 F9：页面上只放读者用得上的话，命令名、环境变量、「看日志」写进日志。
-    for name in ("tree.html", "home.html", "ask.html", "_company_views.html"):
+    names = (
+        "tree.html", "home.html", "search.html", "_find.html", "_find_home.html", "answer.html", "_company_views.html"
+    )
+    for name in names:
         text = (TEMPLATES / name).read_text(encoding="utf-8")
         for phrase in ("research-", "日志", "凭证", "EMBEDDING_", "<p class=\"empty\">没有。</p>"):
             assert phrase not in text, (name, phrase)

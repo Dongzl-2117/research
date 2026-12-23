@@ -1,0 +1,42 @@
+{# 搜索页的几块：框和框下面两栏、一段原文。样式 static/find.css，脚本 static/search.js。 #}
+{% macro arrow() %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12m-5-5 5 5-5 5"/></svg>{% endmacro %}
+
+{# 框里写词或者写问题，回车都是先找原文。谁写的、哪段时间，换了就重新找；没有脚本时按箭头。 #}
+{% macro head(query, who, when, dates, kept, extra, places, one_article) %}
+<form class="find-head" action="/search" method="get" role="search">
+  {% for name, value in dict(kept, **extra).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <div class="find-box">
+    <label class="sr" for="q">搜一个词，或者问一个问题</label>
+    <textarea id="q" name="q" rows="1" maxlength="500" enterkeyhint="search" autocomplete="off" placeholder="搜一个词，或者问一个问题">{{ query }}</textarea>
+    <button type="submit" aria-label="搜索">{{ arrow() }}</button>
+  </div>
+  {% if not one_article or places %}
+  <div class="narrow">
+    {% if not one_article %}
+    <select name="who" aria-label="谁写的"><option value="">全部作者</option>
+      {%- for item in who.options %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}
+      {%- for group in who.groups %}<optgroup label="{{ group.label }}">{% for item in group.options %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</optgroup>{% endfor %}</select>
+    <select name="when" aria-label="哪段时间">{% for item in when %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>
+    {% endif %}
+    {% for place in places %}<a class="place" href="{{ place.href }}">{{ place.text }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  {% if not one_article %}
+  <div class="dates"{% if not (when | selectattr("on") | map(attribute="value") | first == "pick") %} hidden{% endif %}>
+    <label>从 <input type="date" name="from" value="{{ dates.from }}"></label>
+    <label>到 <input type="date" name="to" value="{{ dates.to }}"></label>
+    <button type="submit">按这段时间找</button>
+  </div>
+  {% endif %}
+</form>
+{% endmacro %}
+
+{# 一段原文。收着的几句带 rest，点「展开」在原处打开；标题连到文章里那一段。 #}
+{% macro said(item, number="") %}
+<li class="said"{% if number %} id="p-{{ number }}"{% endif %}>
+  <p class="who">{% if number %}<span class="no">{{ number }}</span>{% endif %}<a href="/authors/{{ item.author | urlencode }}">{{ item.author }}</a>{% if item.iso %}<time datetime="{{ item.iso }}">{{ item.date }}</time>{% else %}<span>日期不详</span>{% endif %}</p>
+  <div class="words"{% if item.title is english and item.words is english %} lang="en"{% endif %}>{{ item.words }}</div>
+  <p class="from"><a href="{{ item.url }}"{% if item.title is english %} lang="en"{% endif %}>{% if "《" in item.title %}{{ item.title }}{% else %}《{{ item.title }}》{% endif %}{% if item.heading %}<span> · {{ item.heading }}</span>{% endif %}</a>{% if item.hidden %}<button class="more" type="button" aria-expanded="false" data-closed="展开 {{ item.hidden }} 字">展开 {{ item.hidden }} 字</button>{% endif %}</p>
+  {% if item.more %}<p class="others{% if item.hidden %} rest{% endif %}"><a href="{{ item.more_href }}">这篇还有 {{ item.more }} 处</a></p>{% endif %}
+</li>
+{% endmacro %}

@@ -162,10 +162,10 @@ def test_ask_scoped_to_a_feishu_folder_only_reads_its_subtree(conn, settings, mo
     monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: False)
     with TestClient(create_app(settings)) as client:
         tree = client.get(f"/sources/{FEISHU}/tree/{pdd}").text
-        assert f'href="/ask?tree={pdd}"' in tree and f'href="/ask?article={pdd}"' in tree
+        assert f'href="/search?tree={pdd}"' in tree and f'href="/search?article={pdd}"' in tree
         leaf = client.get(f"/sources/{FEISHU}/tree/{child}").text
-        assert "问这个目录" not in leaf
-        page = client.get("/ask", params={"tree": str(pdd)}).text
+        assert "在这篇里搜" in leaf and "在这个目录里搜" not in leaf
+        page = client.get("/search", params={"tree": str(pdd)}).text
         assert "只在「拼多多投资研究」这个目录里找" in page and f'name="tree" value="{pdd}"' in page
         asked = client.post("/ask", data={"q": "飞轮效应", "tree": str(pdd)}).text
         assert "全托管" in asked and "渠道库存" not in asked
@@ -229,18 +229,18 @@ def test_search_finds_articles_by_meaning_and_marks_them(conn, settings, fake_ve
     assert "语义相关" in page[:store]
     assert 'href="/articles/3' not in page
     # 它不算「全部命中」，另报；来源标签上的篇数算上它，不然写着 0 篇，点不到任何来源。
-    assert "0 篇全部命中 · 1 篇语义相关 · 1 篇部分命中" in page
-    assert _tabs(page) == [("全部来源", "1"), ("方伟公众号", "1")]
+    assert "0 篇写全了，1 篇意思相近，1 篇只写到一部分" in page
+    assert _writers(page) == [("方伟", "1")]
 
 
-def _tabs(page: str) -> list[tuple[str, str]]:
-    """检索页来源那一排：[(名字, 篇数)]，没写数的是空串。"""
-    row = page.split('aria-label="来源"', 1)[1].split("</nav>", 1)[0]
-    return re.findall(r'<span>([^<]+)</span>(?:<span class="num">(\d+)</span>)?', row)
+def _writers(page: str) -> list[tuple[str, str]]:
+    """框下面「谁写的」那一栏：[(名字, 篇数)]，没写数的是空串。"""
+    box = page.split('<select name="who"', 1)[1].split("</select>", 1)[0].split("<optgroup", 1)[0]
+    return re.findall(r'<option value="author:[^"]+"[^>]*>([^<（]+)(?:（(\d+) 篇）)?</option>', box)
 
 
-def test_source_tabs_count_what_is_listed_when_no_article_has_every_word(conn, settings, fake_vectors):
-    """整句话问的，没有一篇把词写全：以前上面写「全部来源 0」，下面列着几十篇，点不到任何一个来源。"""
+def test_the_writers_are_counted_by_what_is_listed_when_no_article_has_every_word(conn, settings, fake_vectors):
+    """整句话问的，没有一篇把词写全：以前上面写着 0 篇，下面列着几十篇，点不到任何一位作者。"""
     _store(
         conn, settings, FANGWEI,
         [
@@ -255,13 +255,13 @@ def test_source_tabs_count_what_is_listed_when_no_article_has_every_word(conn, s
         everything = client.get("/search", params=question).text
         picked = client.get("/search", params={**question, "source": FANGWEI}).text
         plain = client.get("/search", params={"q": "会员费", "source": FANGWEI}).text
-    assert "3</span> 处片段" in everything
-    assert _tabs(everything) == [("全部来源", "3"), ("方伟公众号", "2"), ("林文丰飞书", "1")]
-    # 选了一个来源，别的来源列得出几篇没有另搜一遍：只写名字，照样点得到。
-    tabs = dict(_tabs(picked))
-    assert tabs["方伟公众号"] == "2" and tabs["全部来源"] == tabs["林文丰飞书"] == ""
+    assert "3 段原文，出自 3 篇" in everything
+    assert _writers(everything) == [("方伟", "2"), ("林文丰", "1")]
+    # 选了一个来源，别人列得出几篇没有另搜一遍：只写名字，照样点得到。
+    assert '<option value="source:fangwei-mp" selected>方伟公众号（2 篇）</option>' in picked
+    assert dict(_writers(picked))["林文丰"] == ""
     # 词写全的照旧按全文索引数，选了来源也数全部来源。
-    assert _tabs(plain) == [("全部来源", "3"), ("方伟公众号", "2"), ("林文丰飞书", "1")]
+    assert _writers(plain) == [("方伟", "2"), ("林文丰", "1")]
 
 
 def _costco_notes(conn, settings):

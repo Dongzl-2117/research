@@ -1,0 +1,99 @@
+/* 搜索页（12-23 检索和问库合成的一页）：原文是正文，作者、日期、文章名是边上的批注。
+   版心和问库几页一样：左边 656 放原文，右边 300 写是谁的、哪一篇；1160 以下收成一栏，作者在原文上面，文章名在下面。
+   都写在 .find 下面，不影响别的页。颜色用 site.css 的。 */
+.find { color: var(--ink); font-size: 16px; line-height: 1.6; text-autospace: normal; }
+.find-sheet { width: 1020px; max-width: 100%; margin: 0 auto; padding-bottom: 72px; }
+.find-sheet > :is(p, h1, form, ol) { margin: 0; }
+.find svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.find-sheet > h1:not(.sr) { margin: 18px 0 20px; font: 700 40px/1.4 var(--font-serif); letter-spacing: .01em; }
+
+/* 框，和框下面两栏 */
+.find-head { max-width: 656px; }
+.find-sheet > .find-head { margin-top: 18px; }
+.find-sheet > h1:not(.sr) + .find-head { margin-top: 0; }
+.find-box { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 18px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); }
+[data-theme="dark"] .find-box { background: var(--raised); }
+.find-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.find-box textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 40vh; padding: 9px 0 7px; border: 0; outline: 0; background: none; color: var(--ink); font: 400 17px/1.6 var(--font-sans); resize: none; field-sizing: content; }
+.find ::placeholder { color: var(--ink-4); opacity: 1; }
+.find-box button { display: grid; flex: none; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-contrast); }
+.find-box button:hover { background: var(--accent-ink); }
+.find-box button svg { width: 20px; height: 20px; stroke-width: 1.9; }
+.find .narrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding: 0 2px; font-size: 14px; }
+.find :is(.narrow, .how) select { appearance: none; -webkit-appearance: none; max-width: 100%; min-height: 44px; margin: 0; padding: 0 17px 0 0; border: 0; border-radius: 0; color: var(--ink-3); font: 400 14px/1.6 var(--font-sans); cursor: pointer; field-sizing: content; background: var(--find-more) 100% 50% / 12px 12px no-repeat; }
+.find :is(.narrow, .how) select:hover { color: var(--ink); }
+.find select option { background: var(--surface); color: var(--ink); }
+/* 下拉框的箭头。背景图里用不了变量，颜色照 --accent 写死，深色另给一个。 */
+.find { --find-more: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23284f88' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.75 4.5 3.25 3.25L9.25 4.5'/%3E%3C/svg%3E"); }
+[data-theme="dark"] .find { --find-more: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2388b4ed' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.75 4.5 3.25 3.25L9.25 4.5'/%3E%3C/svg%3E"); }
+.find .place { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); }
+.find .narrow :not(.place) + .place { margin-left: auto; }
+.find .place:hover, .find .from a:hover, .find .count a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.find .dates { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 2px 2px 8px; color: var(--ink-3); font-size: 14px; }
+.find .dates input { min-height: 40px; margin-left: 4px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
+.find .dates button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: none; color: var(--accent-ink); font: inherit; }
+.find .only { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 656px; margin: 14px 0 4px; color: var(--ink-3); font-size: 14.5px; line-height: 1.5; }
+.find .only a { display: inline-flex; flex: none; align-items: center; min-height: 44px; color: var(--accent-ink); }
+.find-sheet > .only + .find-head { margin-top: 0; }
+.find-sheet > .alert { max-width: 656px; margin-top: 12px; padding: 14px 18px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.75; }
+
+/* 请 AI 读完 */
+.find .offer { max-width: 656px; margin-top: 8px; }
+.find .ask { display: flex; align-items: center; gap: 14px; width: 100%; padding: 13px 16px 14px 18px; border: 1px solid var(--line-strong); border-radius: 14px; background: none; color: var(--ink); font: inherit; text-align: left; }
+.find .ask:hover { border-color: var(--accent); background: var(--accent-softer); }
+.find .ask[aria-busy="true"] { opacity: .55; cursor: wait; }
+.find .ask > span { flex: 1; min-width: 0; }
+.find .ask b { display: block; font-weight: 600; }
+.find .ask small { display: block; margin-top: 1px; color: var(--ink-3); font-size: 13.5px; }
+.find .ask svg { flex: none; width: 18px; height: 18px; color: var(--accent); stroke-width: 1.9; }
+.find .how { padding: 0 2px; color: var(--ink-3); font-size: 13.5px; }
+.find .how summary { display: inline-flex; align-items: center; min-height: 40px; cursor: pointer; list-style: none; }
+.find .how summary::-webkit-details-marker { display: none; }
+.find .how summary:hover { color: var(--ink); }
+.find .how > div { display: flex; flex-wrap: wrap; gap: 0 22px; }
+.find .aside { max-width: 656px; margin: 6px 2px 0; color: var(--ink-4); font-size: 13px; line-height: 1.7; }
+
+.find .count { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 656px; margin-top: 18px; border-bottom: 1px solid var(--line-strong); color: var(--ink-3); font-size: 13.5px; }
+.find .offer + .count { margin-top: 8px; }
+.find .count > span { padding: 12px 0; font-variant-numeric: tabular-nums; }
+.find .count a { display: inline-flex; flex: none; align-items: center; min-height: 44px; color: var(--accent-ink); }
+.find .none { margin-top: 40px; color: var(--ink-3); }
+.find .none a { margin-left: .5em; color: var(--accent-ink); }
+
+/* 一段原文 */
+.find .founds { padding: 0; list-style: none; }
+.find .said { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 656px; padding: 20px 0 10px; border-bottom: 1px solid var(--line); }
+.find .said :is(p, .words) { margin: 0; }
+.find .who { display: flex; align-items: baseline; gap: 8px; color: var(--ink-3); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.find .who a { color: var(--ink); font-weight: 600; }
+.find .who a:hover { color: var(--accent-ink); }
+.find .said .words { margin-top: 6px; color: var(--prose-ink); font-size: 17px; line-height: 1.85; overflow-wrap: anywhere; text-wrap: pretty; }
+.find .words p + p { margin-top: 8px; }
+.find .words mark { background: none; color: inherit; text-decoration: underline 2px color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 6px; text-decoration-skip-ink: none; }
+.find .said:not(.open) .rest, .find .open .cut { display: none; }
+.find .from { display: flex; align-items: center; gap: 16px; min-height: 44px; color: var(--ink-3); font-size: 13.5px; }
+.find .from a { flex: 1; min-width: 0; overflow: hidden; color: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.find .more { flex: none; min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-variant-numeric: tabular-nums; }
+.find .others { margin-top: 0; }
+.find .others a { display: inline-flex; align-items: center; min-height: 40px; color: var(--accent-ink); font-size: 13.5px; }
+.find .find-cards { max-width: 656px; }
+/* 没有脚本点不开：全文直接摆着，日期框也露出来。 */
+@media (scripting: none) {
+  .find .said:not(.open) .rest { display: revert; }
+  .find :is(.more, .cut) { display: none; }
+  .find .dates[hidden] { display: flex !important; }
+}
+@media (min-width: 1160px) {
+  .find .said { grid-template: "words who" auto "words from" auto "words others" 1fr / 656px 300px; gap: 0 64px; max-width: none; padding: 24px 0 26px; }
+  .find .founds { max-width: none; }
+  .find .said .words { grid-area: words; margin: 0; }
+  .find .who { grid-area: who; padding-top: 5px; }
+  .find .from { grid-area: from; display: block; min-height: 0; margin-top: 4px; line-height: 1.7; }
+  .find .from a { display: block; overflow: visible; white-space: normal; }
+  .find .more { min-height: 36px; margin-top: 2px; }
+  .find .others { grid-area: others; }
+}
+@media (max-width: 760px) {
+  .find-sheet > h1:not(.sr) { margin: 12px 0 16px; font-size: 30px; }
+  .find-sheet > .find-head { margin-top: 10px; }
+}

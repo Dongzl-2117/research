@@ -54,9 +54,11 @@
   window.addEventListener('hashchange', openBilingualReference);
 }());
 
-// 回链属于这一次阅读。由检索页进来时取它的实际地址，翻节或切换语言时再传给同一篇的下一页。
+// 回链属于这一次阅读。由搜索页进来时取它的实际地址，翻节或切换语言时再传给同一篇的下一页。
 (function () {
   const readerPath = /^\/articles\/(\d+)(?:\/(?:zh|original))?$/;
+  // AI 读完挑出来的几段和搜索结果是同一种页面，点进文章也要回得去。
+  const answer = /^\/ask\/\d+(?:$|\?)/;
   const article = location.pathname.match(readerPath);
   const top = document.querySelector('.reader-top');
   if (!article || !top) return;
@@ -69,18 +71,18 @@
   let url = history.state && history.state.researchSearchUrl;
   if (!url && previous && previous.origin === location.origin) {
     const from = previous.pathname + previous.search;
-    if (previous.pathname === '/search' && previous.search) url = from;
+    if ((previous.pathname === '/search' && previous.search) || answer.test(previous.pathname)) url = from;
     else if (recent && recent.from === from && previous.pathname.match(readerPath)?.[1] === article[1]) url = recent.url;
   }
   const navigation = performance.getEntriesByType?.('navigation')[0];
   if (!url && navigation?.type === 'reload' && recent && recent.from === here) url = recent.url;
 
-  if (typeof url !== 'string' || !url.startsWith('/search?')) url = null;
+  if (typeof url !== 'string' || !(url.startsWith('/search?') || answer.test(url))) url = null;
   function markActiveReader() {
     try {
       if (url) sessionStorage.setItem(key, JSON.stringify({from: here, url}));
       else sessionStorage.removeItem(key);
-    } catch (_) { /* 仍可从当前浏览历史项或检索页恢复 */ }
+    } catch (_) { /* 仍可从当前浏览历史项或搜索页恢复 */ }
   }
   // 从作者或公司页打开同一篇，也要清掉前一轮阅读的来路；原页面从浏览器缓存恢复时则重新标记。
   markActiveReader();
@@ -107,8 +109,8 @@
   path.setAttribute('stroke-linecap', 'round');
   path.setAttribute('stroke-linejoin', 'round');
   icon.append(path);
-  link.append(icon, document.createTextNode('返回检索结果'));
-  const query = new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('q');
+  link.append(icon, document.createTextNode('返回搜索结果'));
+  const query = url.startsWith('/search?') && new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('q');
   if (query) link.title = '回到「' + query + '」的结果';
   link.addEventListener('click', function () {
     try { sessionStorage.setItem('research-search-returning', JSON.stringify(url)); } catch (_) { /* 照常跳转 */ }
