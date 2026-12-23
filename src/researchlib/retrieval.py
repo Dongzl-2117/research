@@ -1173,8 +1173,10 @@ ASPECT_POOL = 60
 ASPECT_WEIGHT = 0.85
 
 
-# 先用 HNSW 索引取这么多倍的近邻，再按范围过滤；留下的不够数才逐块算距离。
+# 先用 HNSW 索引取这么多倍的近邻，再按范围过滤。留下的不够数，但照这个比例再取四倍就够的，再走一次索引（一次最多
+# ANN_MOST 块）；还不够才逐块算距离。
 ANN_OVERFETCH = 4
+ANN_MOST = 4000
 
 
 def _vector_filter(scope: Scope, company_ids: list[int] | None) -> tuple[str, dict]:
@@ -1186,6 +1188,27 @@ def _vector_filter(scope: Scope, company_ids: list[int] | None) -> tuple[str, di
             " AND vm.company_id = ANY(%(vec_companies)s))"
         )
     return where, params
+
+
+def _nearest(conn, kind: str, vector: str, pool: int, model: str, skipped: list[str]) -> list[dict]:
+    """全库按索引取最近的 pool 块，不管在不在范围里；skipped 是不要的来源。"""
+    embeddings.tune_search(conn, pool)
+    skip = "AND e.article_id NOT IN (SELECT f.id FROM articles f WHERE f.source_id = ANY(%(ann_skip)s))"
+    # 这一句一定要走 HNSW 索引。估价和「整表扫一遍再排」差得不远，加上跳过财报的条件、一次取 960 块时会翻过去，
+    # 二十毫秒变成四百多毫秒。关掉排序，先后就只能由索引给；库里没有这个索引时照旧扫一遍再排。
+    conn.execute("SET LOCAL enable_sort = off")
+    near = conn.execute(
+        f"""
+        SELECT e.article_id, e.ord, e.text_hash, 1 - (e.embedding <=> %(qv)s::{kind}) AS sim
+        FROM chunk_embeddings e
+        WHERE e.model=%(embedding_model)s {skip if skipped else ""}
+        ORDER BY e.embedding <=> %(qv)s::{kind}
+        LIMIT %(ann_pool)s
+        """,
+        {"qv": vector, "ann_pool": pool, 'embedding_model': model, "ann_skip": skipped},
+    ).fetchall()
+    conn.execute("SET LOCAL enable_sort = on")
+    return near
 
 
 def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, company_ids: list[int] | None = None,
@@ -1204,36 +1227,28 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
     skipped = sorted(official.difference(scope.source_ids))
     if scope.article_id is None and scope.tree_id is None and not official.issuperset(scope.source_ids):
         pool = limit * ANN_OVERFETCH
-        embeddings.tune_search(conn, pool)
-        skip = "AND e.article_id NOT IN (SELECT f.id FROM articles f WHERE f.source_id = ANY(%(ann_skip)s))"
-        # 这一句一定要走 HNSW 索引。估价和「整表扫一遍再排」差得不远，加上跳过财报的条件、一次取 960 块时会翻过去，
-        # 二十毫秒变成四百多毫秒。关掉排序，先后就只能由索引给；库里没有这个索引时照旧扫一遍再排。
-        conn.execute("SET LOCAL enable_sort = off")
-        near = conn.execute(
-            f"""
-            SELECT e.article_id, e.ord, e.text_hash, 1 - (e.embedding <=> %(qv)s::{kind}) AS sim
-            FROM chunk_embeddings e
-            WHERE e.model=%(embedding_model)s {skip if skipped else ""}
-            ORDER BY e.embedding <=> %(qv)s::{kind}
-            LIMIT %(ann_pool)s
-            """,
-            {"qv": vector, "ann_pool": pool, 'embedding_model': params['embedding_model'], "ann_skip": skipped},
-        ).fetchall()
-        conn.execute("SET LOCAL enable_sort = on")
-        allowed = {
-            (row['article_id'], row['ord']): row['text_hash']
-            for row in conn.execute(
-                f"SELECT x.article_id, x.ord, x.text_hash"
-                " FROM unnest(%(ann_ids)s::bigint[],%(ann_ords)s::int[]) AS k(article_id,ord)"
-                f" CROSS JOIN LATERAL ({_one_embedding_sql('e.text_hash', where)}) x",
-                {**params, 'ann_ids': [row['article_id'] for row in near], 'ann_ords': [row['ord'] for row in near]},
-            ).fetchall()
-        }
-        kept = sorted((row for row in near if (row['article_id'], row['ord']) in allowed
-                       and row['text_hash'] == allowed[(row['article_id'], row['ord'])]),
-                      key=lambda row: -float(row['sim']))
-        if len(kept) >= limit:
-            return {(row["article_id"], row["ord"]): float(row["sim"]) for row in kept[:limit]}
+        while True:
+            near = _nearest(conn, kind, vector, pool, params['embedding_model'], skipped)
+            allowed = {
+                (row['article_id'], row['ord']): row['text_hash']
+                for row in conn.execute(
+                    f"SELECT x.article_id, x.ord, x.text_hash"
+                    " FROM unnest(%(ann_ids)s::bigint[],%(ann_ords)s::int[]) AS k(article_id,ord)"
+                    f" CROSS JOIN LATERAL ({_one_embedding_sql('e.text_hash', where)}) x",
+                    {**params, 'ann_ids': [row['article_id'] for row in near],
+                     'ann_ords': [row['ord'] for row in near]},
+                ).fetchall()
+            }
+            kept = sorted((row for row in near if (row['article_id'], row['ord']) in allowed
+                           and row['text_hash'] == allowed[(row['article_id'], row['ord'])]),
+                          key=lambda row: -float(row['sim']))
+            if len(kept) >= limit:
+                return {(row["article_id"], row["ord"]): float(row["sim"]) for row in kept[:limit]}
+            # 有的问题近邻里一多半是停用来源和不展示的短帖（「管理层 企业文化」取 960 块，留下的不到 240），范围其实是
+            # 全库：退回去逐块算要把二十万块都算一遍，0.6 秒；再走一次索引只要几十毫秒。范围真窄的留下的极少，不白走。
+            if len(near) < pool or len(kept) * ANN_OVERFETCH < limit or pool * ANN_OVERFETCH > ANN_MOST:
+                break
+            pool *= ANN_OVERFETCH
     params["qv"] = vector
     # 逐块算距离时，向量是不是这块现在的字（md5）只核排在前面的：以前写在条件里，范围内每一块都要读出整段字
     # 算一遍 md5，提到 Costco 的文章有五万块时这一步要六七百毫秒，算距离本身只要五六十毫秒。先按距离取两倍，
