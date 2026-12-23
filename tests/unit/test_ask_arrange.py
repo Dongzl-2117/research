@@ -1,6 +1,7 @@
 """把挑出来的原文排成一页：照编号取原文、收拾长短、从头看过以后照着改、开头几句拿选中的核对（ask_arrange）。"""
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -189,7 +190,9 @@ def _two():
 def test_the_proof_marks_what_the_reader_will_see():
     page, pages = _two()
     text = arrange.proof(page, {3: _item(3, SHOP), 5: _item(5, REPAIRS)}, pages)
-    assert text.startswith("开头\n一家店一年剩下 8 万[1]。") and "小标题 2：养得起修理工" in text
+    assert text.startswith("开头\n1｜一家店一年剩下 8 万[1]。\n2｜") and "小标题 2：养得起修理工" in text
+    assert arrange.proof(replace(page, lead=""), {3: _item(3, SHOP), 5: _item(5, REPAIRS)}, pages).startswith(
+        "开头\n（没写）\n\n小标题 1")
     block = text.split("（3）")[1]
     assert block.split("\n")[0] == "王小明 · 2026-04-12 · 《第 5 篇》"
     assert "　1｜这两年照着青石开店的人不少，每次还便宜一块钱。" in block and "●2｜开店的老板多半只有三五家店" in block
@@ -209,6 +212,43 @@ def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
     assert [cut.n for cut in done.cuts] == [3, 5] and done.lead.endswith("要等一个星期[2]。")
     assert done.cuts[1].text == REPAIRS and done.cuts[1].key == "请不起修理工"
     assert set(log) == {"lead", "titles", "cuts", "drop"} and log["drop"][0]["why"] == "和第 1 处讲的一样"
+
+
+def test_the_last_look_changes_only_the_sentences_it_says_are_wrong():
+    page, pages = _two()
+    first, second = "一家店一年剩下 8 万[1]。", "别人的机器坏了要等一个星期[3]。"
+    assert page.lead == first + second
+
+    def lead(told):
+        done, log = arrange.corrected(page, json.dumps({"lead": told}, ensure_ascii=False), pages)
+        return done.lead, log.get("lead", {}).get("why")
+
+    assert lead({"2": {"why": "没说为什么等", "now": "只有三五家店的请不起修理工，要等一个星期[3]。"}}) == (
+        first + "只有三五家店的请不起修理工，要等一个星期[3]。", ["没说为什么等"])
+    # 空着的去掉，多出来的接在后面；一句不剩的、格式不对的不照做。
+    assert lead({"1": {"why": "没有根据", "now": ""}}) == (second, ["没有根据"])
+    more = "客人下次就去青石了[3]。"
+    assert lead({"3": {"why": "少一步", "now": more}}) == (first + second + more, ["少一步"])
+    assert lead({"1": {"now": ""}, "2": {"now": ""}}) == lead({"2": 3}) == lead(["2"]) == (page.lead, None)
+
+
+def test_the_last_look_may_stretch_or_trim_a_cut_but_not_swap_it_for_another():
+    shop = "第{}家店开在大学城，隔壁就是食堂，学生下课顺路把一个星期的衣服送过来。"
+    text = "".join(shop.format(number) for number in "一二三四五六")
+    pages = _pages(_item(3, text))
+    page = arrange.settle(_reply(("开在大学城", [_pick(3, 2, 3)]), lead="学生顺路送衣服[3]。"), pages)
+
+    def moved(first, last):
+        cuts = {"1": {"why": "看不出在说哪家店", "from": first, "to": last}}
+        done, log = arrange.corrected(page, json.dumps({"cuts": cuts}, ensure_ascii=False), pages)
+        return done.cuts[0].text, log
+
+    was = page.cuts[0].text
+    longer, log = moved(1, 3)
+    assert longer.startswith("第一家") and longer.endswith(was) and log["cuts"][0]["why"] == "看不出在说哪家店"
+    assert moved(3, 4)[0].startswith("第三家")
+    # 选上它的那几句一句都没留下，等于换了一处：不照做。
+    assert moved(5, 6) == (was, {})
 
 
 def test_a_last_look_that_changes_nothing_or_throws_everything_out_leaves_the_page_alone():

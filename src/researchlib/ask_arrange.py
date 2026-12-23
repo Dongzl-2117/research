@@ -368,8 +368,9 @@ def _shared(one: str, two: str) -> int:
 
 
 def proof(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Page]) -> str:
-    """排好的一页给模型看：开头、小标题、每一处连同前后几句，选中的句子前面有「●」。"""
-    out = [f"开头\n{arranged.lead or '（没写）'}"]
+    """排好的一页给模型看：开头一句一行、小标题、每一处连同前后几句，选中的句子前面有「●」。"""
+    told = [f"{number}｜{sentence}" for number, sentence in _sentences(arranged.lead).items()]
+    out = ["\n".join(["开头", *(told or ["（没写）"])])]
     at = 0
     for index, group in enumerate(arranged.groups, start=1):
         out.append(f"小标题 {index}：{group.title or '（没写）'}")
@@ -391,7 +392,9 @@ def corrected(
 ) -> tuple[Arranged, dict] | None:
     """照看完交回来的改（ask_style.RECHECK 末尾那几样），返回 (改好的, 改了哪几样)。不是 JSON 的是 None。
 
-    每一处都说不该放的不照做：那等于一页都没有了。books 是公司自己的利润表那几条，和 settle 一样取到利润那一行。
+    每一处都说不该放的不照做：那等于一页都没有了。换起止只许往两头多带、少带几句，换成一句都不重的另一处不照做：
+    「讲懂开市客」#97 把「一年周转 12 次就能赚 1 块 2」那笔账换成了光说周转 12 次的两句。
+    books 是公司自己的利润表那几条，和 settle 一样取到利润那一行。
     """
     data = ask_quotes.reply_object(reply)
     if data is None:
@@ -414,8 +417,13 @@ def corrected(
                 continue
             wanted = told["cuts"].get(str(at))
             moved = _cut({"key": cut.key, **wanted, "n": cut.n}, pages, books) if isinstance(wanted, dict) else None
-            if moved is not None and moved.text != cut.text and not any(_same(moved, other) for other in kept):
-                log.setdefault("cuts", []).append({"n": cut.n, "was": cut.text[:80], "now": moved.text[:80]})
+            if (
+                moved is not None and moved.text != cut.text and _overlap(pages[cut.n], moved, cut)
+                and not any(_same(moved, other) for other in kept)
+            ):
+                log.setdefault("cuts", []).append({
+                    "n": cut.n, "was": cut.text[:80], "now": moved.text[:80], "why": str(wanted.get("why") or "")[:200],
+                })
                 cut = moved
             cuts.append(cut)
             kept.append(cut)
@@ -425,12 +433,35 @@ def corrected(
             log.setdefault("titles", []).append({"was": group.title, "now": title})
         if cuts:
             groups.append(Group(title, tuple(cuts)))
-    lead = arranged.lead
-    if isinstance(data.get("lead"), str) and data["lead"].strip():
-        lead = " ".join(ask_quotes.normalize(data["lead"]).split())
-        if lead != arranged.lead:
-            log["lead"] = {"was": arranged.lead, "now": lead}
+    lead, why = _lead_changed(arranged.lead, data.get("lead"))
+    if lead != arranged.lead:
+        log["lead"] = {"was": arranged.lead, "now": lead, "why": why}
     return Arranged(_moved(lead, places), tuple(groups)), log
+
+
+def _sentences(lead: str) -> dict[int, str]:
+    """开头的第几句 → 那一句，连着它的编号。"""
+    return {at: lead[start:end] for at, (start, end) in enumerate(ask_quotes.sentences(lead), start=1)}
+
+
+def _lead_changed(lead: str, told: object) -> tuple[str, list[str]]:
+    """开头照着改，返回 (改好的, 每一句为什么改)。told 是 {第几句: {"why": 哪里不对, "now": 改好的}}：没写到的照旧，
+    now 空着的去掉，比原来多的接在后面，改得一句不剩的不照做。没照格式、整段重写一遍的也认。"""
+    if isinstance(told, str):
+        return " ".join(ask_quotes.normalize(told).split()) or lead, []
+    parts, reasons = _sentences(lead), []
+    for key, value in told.items() if isinstance(told, dict) else ():
+        number, now = _number(key), value.get("now") if isinstance(value, dict) else value
+        if number and isinstance(now, str):
+            parts[number] = " ".join(ask_quotes.normalize(now).split())
+            reasons.append(str(value.get("why") or "")[:200] if isinstance(value, dict) else "")
+    return ("".join(parts[at] for at in sorted(parts)) or lead, reasons) if reasons else (lead, [])
+
+
+def _overlap(page: Page, one: Cut, other: Cut) -> bool:
+    """两处有没有一句是重的。"""
+    (first, last), (start, end) = (page.find(cut.text) or (0, len(page.units)) for cut in (one, other))
+    return first <= end and start <= last
 
 
 def _moved(lead: str, places: Mapping[int, int]) -> str:
