@@ -27,6 +27,7 @@ from researchlib.author_voice import not_comment_shell_sql, not_guest_sql
 from researchlib.boilerplate import clean_article
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, replace_translation_chunks
 from researchlib.render import canonical_body_html, render_body
+from researchlib.sources import OFFICIAL_KINDS
 from researchlib.textutil import content_hash, split_frontmatter, strip_duplicate_title
 from researchlib.translate.language import article_is_chinese, is_chinese
 from researchlib.translate.llm import (
@@ -1311,6 +1312,10 @@ HAN_OUTSIDE = "[^一-鿿]"
 SITE_VISIBLE = f"({not_guest_sql('a')} AND coalesce({not_comment_shell_sql('a')}, true))"
 
 
+# 公司财报不译：官方文件一个字不改，英文的那些检索段落里已经给科目配了中文（filings/glossary.py）。
+AUTHORED = f"s.kind NOT IN ({', '.join(repr(kind) for kind in sorted(OFFICIAL_KINDS))})"
+
+
 def list_pending_english(
     conn, *, limit: int = 20, source_id: str | None = None, article_ids: list[int] | None = None,
     include_deferred: bool = False,
@@ -1325,6 +1330,7 @@ def list_pending_english(
     params: list[object] = [HAN_OUTSIDE]
     where = [
         "a.duplicate_of IS NULL",
+        AUTHORED,
         visible_sql("a"),
         SITE_VISIBLE,
         "NOT EXISTS ("

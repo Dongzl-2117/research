@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 
 from researchlib import embeddings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
-from researchlib.filings import title_parts
+from researchlib.filings import has_sentence, title_parts
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -215,6 +215,8 @@ class Passage:
     companies: list[int] = field(default_factory=list)
     # 这段讲没讲生意本身（research-mechanism 打的 0、1、2）；没打过是 None。
     mechanism: int | None = None
+    # 公司自己的利润表，一定交给模型，见 ask_books。
+    books: bool = False
 
     @property
     def url(self) -> str:
@@ -1976,9 +1978,9 @@ def score_rows(
             mult *= filing_factor(query, body, row.get("published_at"), newest.get(filed[0]), asked=bool(focus_ids))
         if query.years:
             # 财报按报告期算年份：2025 年的年报是 2026 年 3 月发的。
-            year = filed[1] if filed is not None else _year_of(row.get("published_at"))
-            if year is not None:
-                mult *= 1.6 if year in query.years else 0.6
+            years = filed[1] if filed is not None else (_year_of(row.get("published_at")),)
+            if years != (None,):
+                mult *= 1.6 if any(year in query.years for year in years) else 0.6
         multipliers.append(mult)
         passages.append(
             Passage(
@@ -2014,7 +2016,8 @@ def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[str, dat
     return newest
 
 
-_FIGURE = re.compile(r"\d\s?(?:[%％倍天]|个百分点|(?:百万|十亿|[千万亿])?(?:人民币|美|港)?(?:元|币))")
+_FIGURE = re.compile(
+    r"\d\s?(?:[%％倍天]|个百分点|(?:百万|十亿|[千万亿])?(?:人民币|美|港)?(?:元|币)|(?:m|b)illion\b)")
 
 
 def _states_a_figure(body: str) -> bool:
@@ -2023,7 +2026,7 @@ def _states_a_figure(body: str) -> bool:
     短段落打折（substance）是为一句话的帖子、只剩标题的块定的。财报的这种短句就是答案，不打折；
     不然问「上半年收入是多少」，它排在同一份公告的二十几张分地区、分渠道的小表后面。
     """
-    return "。" in body and _FIGURE.search(body) is not None
+    return has_sentence(body) and _FIGURE.search(body) is not None
 
 
 def filing_factor(query: Query, body: str, published, newest, *, asked: bool) -> float:
@@ -2037,7 +2040,7 @@ def filing_factor(query: Query, body: str, published, newest, *, asked: bool) ->
     factor = 1.0
     if published is not None and newest is not None and not query.years and not query.timeline:
         factor *= 0.6 + 0.4 * math.exp(-max((newest - published).days, 0) / 400)
-    if not asked and "。" not in body:
+    if not asked and not has_sentence(body):
         factor *= 0.5
     return factor
 

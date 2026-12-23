@@ -14,16 +14,18 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from html import escape
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
+from researchlib.filings.glossary import annotated, chapter_zh, column_zh, label_zh
 from researchlib.filings.select import STATEMENT, leads, style_of, title_only
 
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
 _HEADING = re.compile(r"(#{2,6}) (.+)")
 # 「附注 16」这一列是翻到后面哪一条附注，切进段落里是噪音；网页上照样有。
-_NOTE_COLUMN = re.compile(r"附注[一二三四五六七八九十]{0,3}(?:编号|号)?|注释")
+_NOTE_COLUMN = re.compile(r"附注[一二三四五六七八九十]{0,3}(?:编号|号)?|注释|Notes?")
 _NOTE_WORD = re.compile(r"(?:^|\s)附注(?=\s|$)")  # 附注那一列是空的，这两个字并进了旁边的列名：「2025年 附注」
 # 「（未经审核）」「（经审核）」每个数后面跟一遍太啰嗦，段落里不写；网页的表头照旧有。
 _AUDITED = re.compile(r"\s*[（(]?(?:未经|经)审[核计][)）]?")
@@ -186,10 +188,72 @@ def lead(parts: list[Part], limit: int = 180) -> str:
     return ""
 
 
+# 英文一个意思要用两三倍的字符写，一段放得长一些。
+_ENGLISH_SIZE = (1000, 1600)
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+(?=[A-Z(“\"•])")
+
+
+def is_english(parts: list[Part]) -> bool:
+    """美股财报：标题和段落几乎全是英文。台积电的年报里写着自己的中文名。"""
+    said = " ".join(part.text for part in parts if part.kind in {"h", "p"})
+    return len(re.findall(r"[a-z]", said)) > 20 * len(re.findall(r"[一-鿿]", said))
+
+
+_ITEM = re.compile(r"^(?:PART\s+[IV]+\W+)?ITEMS?\s*\d+[A-C]?\W+", re.I)
+_NOTE_NUMBER = re.compile(r"^(?:NOTE\s*)?\(?\d{1,2}\)?\W+", re.I)
+
+
+def _title_zh(title: str) -> tuple[str, str]:
+    """英文标题的中文：(是几大章之一的, 是小标题的)，认不出都是空的。"""
+    title = _ITEM.sub("", title)
+    if chapter := chapter_zh(title):
+        return chapter, ""
+    zh = label_zh(_NOTE_NUMBER.sub("", title))
+    # 业务介绍里的「Research and Development」讲的是研发这件事，利润表里的才是费用。
+    return "", zh if re.search(r"expense|cost", title, re.I) else zh.removesuffix("费用")
+
+
+def _rows_zh(part: Part) -> list[str]:
+    """表里每一行行名的中文，认不出是空的。"""
+    found, group = [], ""
+    for row in part.rows:
+        if not any(row[1:]):
+            group = row[0]
+        found.append(label_zh(row[0], group))
+    return found
+
+
+def _bilingual(parts: list[Part]) -> list[Part]:
+    """英文财报切段用的那一份：几大章写成中文，小标题、行名后面配上中文，列名里的日期换成中文。"""
+    out = []
+    for part in parts:
+        if part.kind == "h":
+            chapter, zh = _title_zh(part.text)
+            title = _ITEM.sub("", part.text)
+            part = replace(part, text=chapter or (f"{title}〔{zh}〕" if zh else title))
+        elif part.kind == "t":
+            rows = tuple((f"{row[0].rstrip(':')}〔{zh}〕", *row[1:]) if zh else row
+                         for row, zh in zip(part.rows, _rows_zh(part), strict=True))
+            part = replace(part, columns=tuple(column_zh(name, part.text) for name in part.columns), rows=rows)
+        out.append(part)
+    return out
+
+
+def _sentences(text: str, most: int) -> list[str]:
+    """英文长段落在句号后面切开。"""
+    pieces = [""]
+    for sentence in _SENTENCE.split(text) if len(text) > most else [text]:
+        if pieces[-1] and len(pieces[-1]) + len(sentence) > most:
+            pieces.append("")
+        pieces[-1] = f"{pieces[-1]} {sentence}".strip()
+    return [cut for piece in pieces for cut in _split_long(piece)] if len(pieces[0]) > 2 * most else pieces
+
+
 class _Packer:
     """在一节里把字装成几百字一段。每段开头写着在原件第几页。"""
 
-    def __init__(self) -> None:
+    def __init__(self, target: int = TARGET_CHARS, most: int = MAX_CHARS) -> None:
+        self.target, self.most = target, most
         self.found: list[Chunk] = []
         self.heading = ""
         self.page = 0
@@ -209,7 +273,7 @@ class _Packer:
         self._section_start = len(self.found)
 
     def fits(self, text: str) -> bool:
-        return not self.lines or self.size + len(text) <= MAX_CHARS
+        return not self.lines or self.size + len(text) <= self.most
 
     def add(self, text: str, spot: tuple[int, int] | None, *, repeated: bool = False) -> None:
         if self.page != self._shown and self.page:
@@ -223,7 +287,7 @@ class _Packer:
             self.spots.append(spot)
 
     def full(self) -> bool:
-        return self.size >= TARGET_CHARS
+        return self.size >= self.target
 
     def flush(self) -> None:
         if not self.lines or not self.spots:
@@ -251,6 +315,8 @@ def _table_name(caption: str, group: str, *, again: bool) -> str:
     said = "，".join(piece for piece in (caption, f"“{group}”之下" if again and group else "") if piece)
     if again:
         return f"（接上表：{said}）" if said else "（接上表）"
+    if re.fullmatch(r"〔[^〔〕]+〕", said):  # 英文财报的表头第一格是空的，只有配上的单位
+        return f"〔单位：{said[1:-1]}〕"
     return f"（{said}）" if said else ""
 
 
@@ -323,7 +389,16 @@ def _over_number(path: list[_Over], title: str, level: float) -> list[_Over]:
 
 
 def make_chunks(parts: list[Part]) -> list[Chunk]:
-    packer = _Packer()
+    if not is_english(parts):
+        return _make_chunks(parts, _Packer(), _split_long)
+    packer = _Packer(*_ENGLISH_SIZE)
+    chunks = _make_chunks(_bilingual(parts), packer, lambda text: _sentences(text, packer.most), chapter=True)
+    return [replace(chunk, text=annotated(chunk.text)) for chunk in chunks]
+
+
+def _make_chunks(
+        parts: list[Part], packer: _Packer, cut: Callable[[str], list[str]], *, chapter: bool = False) -> list[Chunk]:
+    """chapter：小标题隔着几级，也写上它在哪一大章（英文财报的小标题多，光看「Cayman Islands」不知道在讲什么）。"""
     path: list[_Over] = []
     times = Counter(part.text for part in parts if part.kind == "h")
     led = None
@@ -346,15 +421,17 @@ def make_chunks(parts: list[Part]) -> list[Chunk]:
                 path = _over_number(path, part.text, here.level)
             path = [item for item in path if item.level < here.level] + [here]
             names = [item for item in path[:-2] if item.leads][-1:] + path[-2:]  # 分部的名字隔着一级也写上
+            if chapter and path[0] not in names and path[0].level == 2:
+                names.insert(0, path[0])
             packer.section(" › ".join(item.text for item in names)[:_HEADING_CHARS])
         elif part.kind == "page":
             packer.page = part.page
         elif part.kind == "p":
             following = next((p for p in parts[index + 1:index + 3] if p.kind != "page"), None)
-            if (following is not None and following.kind == "t" and packer.size > TARGET_CHARS // 2
+            if (following is not None and following.kind == "t" and packer.size > packer.target // 2
                     and len(part.text) <= 200 and _INTRODUCES.search(part.text)):
                 packer.flush()
-            for piece in _split_long(part.text):
+            for piece in cut(part.text):
                 if not packer.fits(piece):
                     packer.flush()
                 packer.add(piece, (index, -1))
@@ -376,33 +453,51 @@ def spots_of(parts: list[Part], bodies: list[str]) -> set[tuple[int, int]]:
 
 # ---- 网页 --------------------------------------------------------------------------------------
 
-_NUMBER = re.compile(r"[（(]?[-－–—+]?[\d,.]+[)）]?(?:%|％|倍|个百分点)?|[-－–—]|不适用|N/?[AM]\.?", re.I)
+_NUMBER = re.compile(
+    r"(?:(?:US|HK|NT)?\$|[€£¥]|RMB)?\s?[（(]?[-－–—+]?(?:US\$|\$)?[\d,.]+[)）]?(?:%|％|倍|个百分点)?[)）]?|[-－–—]|不适用|N/?[AM]\.?",
+    re.I)
 
 
-def _table_html(index: int, part: Part, marked: set[tuple[int, int]]) -> str:
+def _added(zh: str) -> str:
+    """英文标题、行名后面的中文：浅色小字，一看就是配上去的。"""
+    return f' <small class="filing-zh" lang="zh-CN">{escape(zh)}</small>' if zh else ""
+
+
+_UNIT_ZH = re.compile(r"〔([^〕]+)〕$")  # 表头第一格末尾配的单位：「In millions〔百万美元〕」
+
+
+def _table_html(index: int, part: Part, marked: set[tuple[int, int]], english: bool) -> str:
     width = max([len(part.columns), *(len(row) for row in part.rows)])
+    names = _rows_zh(part) if english else []
 
-    def cell(tag: str, text: str) -> str:
+    def cell(tag: str, text: str, zh: str = "") -> str:
         number = ' class="num"' if tag == "td" and _NUMBER.fullmatch(text) else ""
-        return f"<{tag}{number}>{escape(text)}</{tag}>"
+        return f"<{tag}{number}>{escape(text)}{_added(zh)}</{tag}>"
 
     head = ""
     if any(part.columns):
-        head = "<thead><tr>" + "".join(cell("th", text) for text in part.columns) + "</tr></thead>"
+        first, *rest = part.columns
+        unit = _UNIT_ZH.search(first) if english else None
+        names_of = [(first[:unit.start()], unit[1]) if unit else (first, ""), *((text, "") for text in rest)]
+        head = "<thead><tr>" + "".join(cell("th", text, zh) for text, zh in names_of) + "</tr></thead>"
     body = []
     for number, row in enumerate(part.rows):
         quoted = ' class="is-quoted"' if (index, number) in marked else ""
-        cells = "".join(cell("td", row[i] if i < len(row) else "") for i in range(width))
+        cells = "".join(
+            cell("td", row[i] if i < len(row) else "", names[number] if names and i == 0 else "") for i in range(width))
         body.append(f"<tr{quoted}>{cells}</tr>")
     return f"<table>{head}<tbody>{''.join(body)}</tbody></table>"
 
 
 def to_html(parts: list[Part], marked: set[tuple[int, int]] = frozenset()) -> str:
-    """网页正文。marked 是要标出来的块和行。目录由页面上的 article.js 按标题建。"""
+    """网页正文。marked 是要标出来的块和行。目录由页面上的 article.js 按标题建。英文财报的标题、行名后面用浅色小字
+    写上中文，方便扫读；官方的字原样。"""
     out: list[str] = []
+    english = is_english(parts)
     for index, part in enumerate(parts):
         if part.kind == "h":
-            out.append(f"<h{part.level}>{escape(part.text)}</h{part.level}>")
+            zh = "".join(_title_zh(part.text)) if english else ""
+            out.append(f"<h{part.level}>{escape(part.text)}{_added(zh)}</h{part.level}>")
         elif part.kind == "page":
             label = f"第 {part.page} 页"
             if part.url.startswith("https://"):
@@ -413,5 +508,5 @@ def to_html(parts: list[Part], marked: set[tuple[int, int]] = frozenset()) -> st
             quoted = ' class="is-quoted"' if (index, -1) in marked else ""
             out.append(f"<p{quoted}>{escape(part.text)}</p>")
         else:
-            out.append(_table_html(index, part, marked))
+            out.append(_table_html(index, part, marked, english))
     return "\n".join(out)

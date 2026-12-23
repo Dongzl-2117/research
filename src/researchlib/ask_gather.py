@@ -4,6 +4,8 @@
 
 - explain、critique：按固定的（或模型补的）几个方面各找一遍，一篇里多取几段。explain 另外单找一遍新近的。
 - compare：两家各找一遍，再找同时谈到两家的，三份合起来，谁也不会把对方挤掉。
+- explain、compare、critique：收了财报的公司，把它自己的利润表带上（ask_books）。按相关度找，财报里排在前面的是
+  各地区收入、成本明细这类段落，利润表本身进不来，一笔账只好从作者文章里的约数凑。
 - change：先列出这位作者写过这家公司的全部文章，再保证每篇至少有一段。只按相关度取，前几十名会漏掉转折和
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
@@ -24,7 +26,7 @@ from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_forms
+from researchlib import ask_books, ask_forms
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.mentions import iter_alias_specs, load_company_rows
@@ -187,14 +189,29 @@ def _recent_too(search: Callable[[Scope], Retrieval], scope: Scope, purpose: str
     return replace(found, passages=_merge([*groups, recent.passages], purpose))
 
 
+def _with_books(
+    conn, passages: list[Passage], companies: Iterable[dict], scope: Scope, sources, purpose: str,
+) -> list[Passage]:
+    """这几家公司自己的利润表（ask_books）排在最前面，一定带上：最近一份全年的，比它新的季报、中报也带。
+
+    登记时先列的不多找这一遍。
+    """
+    if purpose == "display":
+        return passages
+    books = ask_books.find(conn, [int(company["id"]) for company in companies], scope, sources, years=1)
+    return _merge([[*books, *passages]], purpose) if books else passages
+
+
 def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     company, wanted = _known(conn, form["slots"]["company"]), _with_aspects(form, expansions)
-    return _recent_too(
+    found = _recent_too(
         lambda within: _about_company(
             conn, company, BUSINESS, within, sources, purpose, wanted, _budget(purpose),
         ),
         scope, purpose, every=3,
     )
+    found.passages = _with_books(conn, found.passages, found.companies[:1], scope, sources, purpose)
+    return found
 
 
 def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
@@ -208,7 +225,9 @@ def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
             conn, text, BUSINESS, scope, sources, purpose, _with_aspects(form, expansions, name),
             _budget(purpose, 0.375),
         ))
-    merged = replace(found[0], passages=_merge([item.passages for item in found], purpose))
+    passages = _merge([item.passages for item in found], purpose)
+    both = [company for item in found[1:] for company in item.companies[:1]]
+    merged = replace(found[0], passages=_with_books(conn, passages, both, scope, sources, purpose))
     merged.companies = list({company["id"]: company for item in found for company in item.companies}.values())
     merged.terms = list(dict.fromkeys(term for item in found for term in item.terms))
     return merged
@@ -227,7 +246,9 @@ def _debate(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 
 def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
-    return _search(conn, search_text(form), scope, sources, purpose, expansions, _budget(purpose))
+    found = _search(conn, search_text(form), scope, sources, purpose, expansions, _budget(purpose))
+    found.passages = _with_books(conn, found.passages, found.companies[:2], scope, sources, purpose)
+    return found
 
 
 def _free(conn, form, scope, sources, purpose, expansions) -> Retrieval:

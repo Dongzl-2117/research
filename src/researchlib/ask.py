@@ -60,10 +60,20 @@ FILING_RULES = """
 - 表格的单位写在表名的括号里（「人民币千元」「人民币百万元」）。换算成亿元按它算，保留一到两位小数；
   看不到单位的照抄原数。
 - 作者的说法和财报的数对不上时，两边都写，各带出处。"""
+# 资料里有英文财报（美股）时接这一条。
+FILING_ENGLISH = "\n- 英文财报里〔〕中的中文是程序配的对照词，只帮你读，不是公司写的，摘原话时去掉。"
+_ENGLISH = re.compile(r"[A-Za-z]〔[一-鿿、]+〕")
 FILING_PICKS = """
 
 资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字。公司自己讲清楚钱怎么赚来、为什么变了的
 那几句可以选；从表格转来的一行行数字，读者读不出道理，不选。写到公司对自己业务和前景的说法，写明是公司说的。"""
+# 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
+BOOKS_PICKS = """
+题头写着「公司自己的利润表」的，是从收入一行一行减到净利润的原表。有一组讲的道理要靠这笔账才立得住（例如说利润是从
+会员费里来的），就从表里取挨着的二到五行，放在那一组最后，让读者自己加减得出来。整页最多放一处，没有哪一组要靠它就不放。
+开头写到金额，用表里的，换算成亿元，写明是哪一年。作者文章里的约数和表里的对不上，信表里的。"""
+BOOKS_CHECK = """
+从「公司自己的利润表」取的几行，是给同一组前面那处原文算账用的：前面讲的道理用得上就留着，用不上的去掉。"""
 
 EXPAND_PROMPT = """你在帮一个投资研究库做检索。把用户问题里的检索词扩成库里文章可能用的别的说法，
 再列出回答要在资料里找的要点。
@@ -162,11 +172,16 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "before": passage.before,
         "after": passage.after,
         "semantic": passage.semantic_hit,
+        "books": passage.books,
     }
 
 
-def _has_filings(passages: list[dict]) -> bool:
-    return any(item.get("official") for item in passages)
+def _filing_rules(passages: list[dict]) -> str:
+    """资料里有公司财报时接在说明后面的几条，没有是空的。写在句子旁边的几种用。"""
+    filings = [item for item in passages if item.get("official")]
+    if not filings:
+        return ""
+    return FILING_RULES + (FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else "")
 
 
 def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = True) -> list[dict]:
@@ -390,7 +405,7 @@ def _beside(
     messages = [
         {
             "role": "system",
-            "content": ask_forms.write_prompt(form) + (FILING_RULES if _has_filings(passages) else ""),
+            "content": ask_forms.write_prompt(form) + _filing_rules(passages),
         },
         {"role": "user", "content": f"题目：{question}{about}\n\n资料：\n{_material(passages)}"},
     ]
@@ -426,11 +441,13 @@ def _arranged(
     3. 从头看一遍，开头几句拿选中的原文核对（_looked_over）。这一步出了错，照排好的交，原因记在 report["unchecked"]。
     """
     question = ask_forms.title(form)
-    filings = FILING_PICKS if _has_filings(passages) else ""
+    # 公司自己的利润表不用挑，一定交给排的那一步。
+    books = {item["n"] for item in passages if item["books"]}
+    filings = FILING_PICKS if any(item["official"] for item in passages) else ""
     notes = earlier.get("notes")
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
         notes = _read_batches(
-            settings, _batches(passages, BATCH_CHARS),
+            settings, _batches([item for item in passages if item["n"] not in books], BATCH_CHARS),
             ask_forms.pick_prompt(form, trial.get("pick") or ask_style.SIFT) + filings,
             f"题目：{question}", accept=ask_picks.checked, usage=report["usage"], report=report, tell=tell,
         )
@@ -451,18 +468,20 @@ def _arranged(
         prompt = ask_forms.arrange_prompt(form, trial["arrange"]) if trial.get("arrange") else (
             ask_forms.arrange_prompt(form))
         messages = [
-            {"role": "system", "content": prompt + filings},
+            {"role": "system", "content": prompt + filings + (BOOKS_PICKS if books else "")},
             {
                 "role": "user",
                 "content": f"题目：{question}{about}\n\n资料：\n{ask_arrange.material(items, pages, reasons)}",
             },
         ]
-        arranged, model = _picked_out(settings, messages, pages, report, usage=usage)
+        arranged, model = _picked_out(settings, messages, pages, report, once=books, usage=usage)
     report["write_s"] = round(time.monotonic() - began, 2)
     if arranged.groups:
         started = time.monotonic()
         tell({"stage": "checking"})
         recheck = "" if fast else ask_forms.recheck_prompt(form, trial.get("recheck", ask_style.RECHECK))
+        if recheck and any(cut.n in books for cut in arranged.cuts):
+            recheck += BOOKS_CHECK
         try:
             _more_around(arranged, by_number, pages, widen)
             if recheck:
@@ -477,7 +496,8 @@ def _arranged(
 
 
 def _picked_out(
-    settings: Settings, messages: list[dict], pages: dict[int, ask_arrange.Page], report: dict, *, usage: dict,
+    settings: Settings, messages: list[dict], pages: dict[int, ask_arrange.Page], report: dict, *,
+    once: set[int], usage: dict,
 ) -> tuple[ask_arrange.Arranged, str]:
     """请模型选几处、排好、写开头，返回 (照编号取出来的原文, 模型名)。交回来的读不出来，换低一档的思考再要一次。
 
@@ -492,7 +512,7 @@ def _picked_out(
         if data is None:
             logger.warning("排原文那一步交回来的读不出来：%s", reply[:200])
             continue
-        arranged = ask_arrange.settle(data, pages)
+        arranged = ask_arrange.settle(data, pages, once=once)
         if arranged.groups or not data["groups"]:
             return arranged, model
         logger.warning("排原文那一步选的都对不上原文：%s", reply[:200])

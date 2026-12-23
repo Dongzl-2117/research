@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from researchlib import ask_picks, ask_quotes, readable
@@ -132,8 +132,11 @@ def candidates(
     """拿来选的几十条资料，和分批读的时候记下的「它讲清楚了什么」。
 
     notes 是各批交回来的（ask._read_batches），挑出来的按要紧的先后放，连前后文不超过 room 个字。没分批读的全都给。
+    公司自己的利润表（ask_books）不用挑，一定放进去，也不补前后文。
     """
-    by_number = {int(item["n"]): item for item in passages}
+    books = [item for item in passages if item.get("books")]
+    room -= sum(len(item["text"]) + ask_picks.HEAD_CHARS for item in books)
+    by_number = {int(item["n"]): item for item in passages if not item.get("books")}
     if notes is None:
         order, reasons, most = list(by_number), {}, room
     else:
@@ -148,14 +151,28 @@ def candidates(
             used += size
             chosen.append(by_number[number])
     widen(chosen, room - used)
-    return sorted(chosen, key=lambda item: item["n"]), reasons
+    return sorted([*chosen, *books], key=lambda item: item["n"]), reasons
 
 
 def credit(item: dict) -> str:
-    """谁写的、哪一天、哪一篇。"""
+    """谁写的、哪一天、哪一篇。公司自己的利润表再写上是哪一期、什么单位。"""
     title = item.get("title") or ""
     parts = [item.get("author") or "", item.get("date") or "", title if "《" in title else f"《{title}》"]
+    if item.get("books"):
+        parts += ["公司自己的利润表", caption(item)]
     return " · ".join(part for part in parts if part)
+
+
+def _table_head(item: dict) -> list[str]:
+    """财报原表开头写着第几页、哪一期、什么单位的几行：「〔第 2 页〕」「（截至6月30日止六个月，人民币千元）」。"""
+    rows = item["text"].split("\n")
+    return [row for row in rows[:3] if row[:1] + row[-1:] in ("〔〕", "（）")]
+
+
+def caption(item: dict) -> str:
+    """公司自己的利润表是哪一期、什么单位。只摘几行出来时，读者要靠它才看得懂。别的资料是空的。"""
+    head = _table_head(item) if item.get("books") else []
+    return next((row[1:-1] for row in head if row[0] == "（"), "")
 
 
 def material(items: Iterable[dict], pages: Mapping[int, Page], reasons: Mapping[int, str]) -> str:
@@ -179,8 +196,11 @@ def parse(reply: str) -> dict | None:
     return data if data is not None and isinstance(data.get("groups"), list) else None
 
 
-def settle(data: dict, pages: Mapping[int, Page]) -> Arranged:
-    """照编号把原文取出来。编号对不上的、和前面重复的不要，空了的组不要，开头几句的编号换成页面上的第几处。"""
+def settle(data: dict, pages: Mapping[int, Page], *, once: Collection[int] = ()) -> Arranged:
+    """照编号把原文取出来。编号对不上的、和前面重复的不要，空了的组不要，开头几句的编号换成页面上的第几处。
+
+    once 是公司自己的利润表那几条，一页最多用一处。
+    """
     groups: list[Group] = []
     kept: list[Cut] = []
     for raw in data["groups"]:
@@ -190,6 +210,8 @@ def settle(data: dict, pages: Mapping[int, Page]) -> Arranged:
         for pick in raw.get("picks") or []:
             cut = _cut(pick, pages) if isinstance(pick, dict) else None
             if cut is None or len(cuts) == EACH or len(kept) == CUTS or any(_same(cut, other) for other in kept):
+                continue
+            if cut.n in once and any(other.n in once for other in kept):
                 continue
             cuts.append(cut)
             kept.append(cut)
@@ -392,11 +414,17 @@ def _moved(lead: str, places: Mapping[int, int]) -> str:
 
 
 def evidence(arranged: Arranged, items: Mapping[int, dict]) -> list[dict]:
-    """选中的几处各当一条资料，编号是页面上的第几处。只有这几句，前后文不算：读者看得见的才算根据。"""
-    return [
-        {**items[cut.n], "n": at, "text": cut.text, "before": "", "after": ""}
-        for at, cut in enumerate(arranged.cuts, start=1)
-    ]
+    """选中的几处各当一条资料，编号是页面上的第几处。只有这几句，前后文不算：读者看得见的才算根据。
+
+    公司自己的利润表带上表头那两行，不然不知道单位，「53.2 亿美元」和「5,323」对不上。
+    """
+    out = []
+    for at, cut in enumerate(arranged.cuts, start=1):
+        item = items[cut.n]
+        head = _table_head(item) if item.get("books") else []
+        text = "\n".join([*(row for row in head if row not in cut.text), cut.text])
+        out.append({**item, "n": at, "text": text, "before": "", "after": ""})
+    return out
 
 
 def trusted(lead: str, left: Iterable[dict], cuts: Sequence[Cut]) -> str:

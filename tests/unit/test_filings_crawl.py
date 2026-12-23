@@ -7,11 +7,13 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+import sec_pages
 from researchlib.filings import convert, crawl
-from researchlib.filings.notices import Company, Notice
+from researchlib.filings.notices import Company, ListingError, Notice
 
 HK = Company("示例网络", "hk", "09001", "1234", date(2026, 1, 1))
 CN = Company("示例酒业", "cn", "600001", "gssh0600001", date(2026, 1, 1))
+US = Company("示例商城", "us", "EXAM", "2", date(2026, 1, 1), release="6k")
 BODY = "## 摘要\n\n" + "期内收入增长 10%。" * 200 + "\n\n|  | 2026年 |\n| --- | --- |\n| 收入 | 200 |\n"
 
 
@@ -77,6 +79,16 @@ def test_requests_do_not_say_who_is_asking(monkeypatch):
     assert log[0].data == b"stock=600001"
 
 
+def test_the_contact_address_is_given_only_to_the_sec(monkeypatch):
+    """美国证监会要自动取件的报联系邮箱。别的网站一概不报，长得像它的地址也不报。"""
+    log = _answers(monkeypatch, *[b"x"] * 5)
+    for url in ("https://www.sec.gov/Archives/edgar/data/1/a.htm", "https://data.sec.gov/submissions/CIK1.json",
+                "https://www1.hkexnews.hk/a.pdf", "https://www.sec.gov.example.invalid/a", "http://www.sec.gov/a"):
+        crawl.http_get(url, contact="reader@example.invalid")
+    assert ["reader@example.invalid" in request.get_header("User-agent") for request in log] == [
+        True, True, False, False, False]
+
+
 # ---- 下载、转换一份 --------------------------------------------------------------------------
 
 
@@ -99,6 +111,68 @@ def test_only_mainland_annual_and_half_year_reports_are_cut_down(item, whole):
 def test_an_error_page_is_not_taken_for_a_filing():
     with pytest.raises(crawl.DownloadError, match="PDF"):
         crawl.fetch_one(notice(), lambda url, form: b"<html>busy</html>", runner=lambda *a, **k: None)
+
+
+# ---- 美股 ------------------------------------------------------------------------------------
+
+FOLDER = "https://www.sec.gov/Archives/edgar/data/2/000000000126000007"
+RELEASE = Notice(US, date(2026, 9, 30), "Q", "示例商城2026年第三季度业绩公告", "6-K",
+                 datetime(2026, 11, 19, 12, 0, tzinfo=UTC), f"{FOLDER}/ex7_6k.htm")
+
+
+def _sec(page: bytes, *rows: tuple[str, str]):
+    """列附件的那一页，和上面列着的新闻稿。"""
+    asked = []
+
+    def get(url, form):
+        asked.append(url.rsplit("/", 1)[-1])
+        return sec_pages.exhibits(*(rows or (("ex7_ex99-1.htm", "EX-99.1"),))) if url.endswith("-index.htm") else page
+    return get, asked
+
+
+def _convert_here(payload, _market, *, whole, url):
+    return convert.convert_web(payload, whole=whole, url=url)
+
+
+def test_a_release_is_taken_from_the_exhibit():
+    get, asked = _sec(sec_pages.release())
+    item = crawl.fetch_one(RELEASE, get, runner=_convert_here)
+    assert asked == ["0000000001-26-000007-index.htm", "ex7_ex99-1.htm"]
+    assert item.notice.url == "https://www.sec.gov/Archives/edgar/data/1/x/ex7_ex99-1.htm"  # 「看官方原件」点开的
+    assert item.listed == RELEASE.url and item.lead.startswith("截至2026年9月30日的三个月，收入 1,180.21 亿元")
+    # 目录里写的是主文件的地址，认得出是同一份，不会天天重下。
+    stored = {RELEASE.external_id: {"url": item.notice.url, "listed": item.listed, "converter": convert.VERSION}}
+    assert crawl.wanted([RELEASE], stored, redo=True) == []
+
+
+@pytest.mark.parametrize("title, says", [
+    ("Example Holdings Announces Second Quarter 2026 Unaudited Financial Results", "2026-06-30"),
+    ("Example Holdings Announces Results of Annual General Meeting", "不是业绩新闻稿"),
+])
+def test_a_release_about_something_else_is_refused(title, says):
+    page = sec_pages.release(title=title).replace(b"third quarter ended", b"period ended").replace(
+        b"Third Quarter 2026 Highlights", b"Highlights")
+    with pytest.raises(crawl.DownloadError, match=says):
+        crawl.fetch_one(RELEASE, _sec(page)[0], runner=_convert_here)
+
+
+def test_a_6k_without_a_release_is_refused():
+    with pytest.raises(ListingError, match="99.1"):
+        crawl.fetch_one(RELEASE, _sec(b"", ("ex7_6k.htm", "6-K"))[0], runner=_convert_here)
+
+
+def test_a_quarterly_report_must_be_a_web_page():
+    report = replace(RELEASE, official_title="10-Q", url=f"{FOLDER}/exam-20260930.htm")
+    with pytest.raises(crawl.DownloadError, match="网页"):
+        crawl.fetch_one(report, lambda url, form: b"%PDF-1.7", runner=_convert_here)
+
+
+def test_a_web_page_is_converted_in_a_separate_process_too():
+    done = convert.run(sec_pages.quarter(), "us", whole=False, url=f"{FOLDER}/exam-20260627.htm")
+    assert done.dated == (12, 0) and done.tally[1:] == (0, 0) and "Net sales" in done.body_md
+
+
+# ---- 先做哪些 --------------------------------------------------------------------------------
 
 
 def test_what_is_missing_changed_or_old():

@@ -1,6 +1,7 @@
 """转完当场拿原件对一遍数：原件上的数有没有漏，转出来的数原件上有没有。
 
-转换是按每个字的位置拼行、拼表的；这里读 pypdfium2 自己排好的整页文字，走的是另一条路，拼错了两边对不上。
+PDF 的转换是按每个字的位置拼行、拼表的；这里读 pypdfium2 自己排好的整页文字，走的是另一条路，拼错了两边对不上。
+网页原件（美股）拿页面上从头到尾的字对。
 只看带千分位、带小数点的和五位以上的数。短的到处都有，碰巧对上说明不了什么。
 """
 
@@ -37,8 +38,8 @@ def _text_of(block) -> str:
     return "\n".join([block.text or "", *cells])
 
 
-def tally(source, filing) -> Tally:
-    """source 是原件的路径或 bytes，filing 是 ``pdf.convert`` 转出来的（还没挑章节）。"""
+def pages_of(source, filing) -> dict[int, str]:
+    """PDF 每一页的字。"""
     skipped = {*filing.garbled_pages, *filing.blank_pages, *filing.figure_pages}
     raw: dict[int, str] = {}
     pdf = pdfium.PdfDocument(source)
@@ -48,6 +49,12 @@ def tally(source, filing) -> Tally:
                 raw[index + 1] = pdf[index].get_textpage().get_text_range()
     finally:
         pdf.close()
+    return raw
+
+
+def tally(source, filing) -> Tally:
+    """source 是 PDF 的路径或 bytes，网页原件是 {第几页: 字}；filing 是转出来的（还没挑章节）。"""
+    raw = source if isinstance(source, dict) else pages_of(source, filing)
     squeezed = {page: _squeeze(text) for page, text in raw.items()}
     on: dict[int, list[str]] = defaultdict(list)
     wrong = 0

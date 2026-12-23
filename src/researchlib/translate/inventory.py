@@ -51,6 +51,7 @@ from researchlib.translate.provenance import (
 from researchlib.translate.remote_media import pair_sources
 from researchlib.translate.segments import translatable_blocks
 from researchlib.translate.service import (
+    AUTHORED,
     COARSE_SCAN_CAP,
     HAN_OUTSIDE,
     REJECT_RETRY_BUDGET,
@@ -88,7 +89,7 @@ ENGLISH_SQL = f"""
         OFFSET 0
     ) lang
     LEFT JOIN article_translations t ON t.article_id = a.id
-    WHERE a.duplicate_of IS NULL AND {visible_sql("a")}
+    WHERE a.duplicate_of IS NULL AND {AUTHORED} AND {visible_sql("a")}
       AND CASE a.raw_meta->>'language'
             WHEN 'zh' THEN false
             WHEN 'en' THEN true
