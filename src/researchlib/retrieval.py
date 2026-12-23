@@ -1245,8 +1245,10 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
             if len(kept) >= limit:
                 return {(row["article_id"], row["ord"]): float(row["sim"]) for row in kept[:limit]}
             # 有的问题近邻里一多半是停用来源和不展示的短帖（「管理层 企业文化」取 960 块，留下的不到 240），范围其实是
-            # 全库：退回去逐块算要把二十万块都算一遍，0.6 秒；再走一次索引只要几十毫秒。范围真窄的留下的极少，不白走。
-            if len(near) < pool or len(kept) * ANN_OVERFETCH < limit or pool * ANN_OVERFETCH > ANN_MOST:
+            # 全库：退回去逐块算要把二十万块都算一遍，0.6 秒；再走一次索引只要几十毫秒。范围真窄的留下的极少，不白走；
+            # 只看提到某家公司的文章时，那几百篇逐块算也就三十毫秒，不必再走。
+            if (company_ids or len(near) < pool or len(kept) * ANN_OVERFETCH < limit
+                    or pool * ANN_OVERFETCH > ANN_MOST):
                 break
             pool *= ANN_OVERFETCH
     params["qv"] = vector
