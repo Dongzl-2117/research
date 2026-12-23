@@ -143,6 +143,15 @@ def test_the_last_look_changes_the_page_only_as_far_as_the_sources_go(conn, sett
             model.recheck = reply
             kept = client.post("/api/v1/ask", json=ASKED).json()
             assert kept["stats"]["recheck"] == {"why": why} and len(kept["stats"]["arranged"]["groups"]) == 2
+        # 额度用完、只交回半截的，换最低一档的思考再看一遍。
+        model.calls.clear()
+        replies = ['{"titles": {"1": "利润在会', '{"titles": {"1": "利润在会员费里"}}']
+        model.recheck = lambda _text: replies.pop(0)
+        again = client.post("/api/v1/ask", json=ASKED).json()
+        first, second = [chosen.llm_effort for step, chosen in model.used if step == "recheck"][-2:]
+        assert model.steps().count("recheck") == 2 and again["stats"]["recheck_again"] is True
+        assert first == "high" and second == "low"
+        assert again["stats"]["arranged"]["groups"][0]["title"] == "利润在会员费里"
         # 快答不看第二遍。
         model.calls.clear()
         fast = client.post("/api/v1/ask", json={**ASKED, "depth": "fast"}).json()

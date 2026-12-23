@@ -154,6 +154,9 @@ MAP_AGAIN_S = _env_count("ASK_MAP_AGAIN_S", 90)
 # 排原文、写回答那一步最多输出多少 token（含思考）。最深思考平常三万到六万；12-23 有一次把 39 万全用来想，正文一个字
 # 没写，等了 20 分钟报错。想到这个数还没写出来，就换摘录那一档再要一次（_asked）。
 WRITE_MAX_TOKENS = 131072
+# 从头看的那一步最多输出多少 token（含思考）。平常一万五到两万五；12-24「讲懂开市客」#116 想到 32768 被截断，
+# 交回来半截 JSON，等于没看。
+CHECK_MAX_TOKENS = 65536
 # 一处都没选出来时的回答。
 NOTHING = "库里没有谈到这件事。"
 # 半截回答写回数据库的最短间隔（秒）。页面每 2 秒左右轮询一次。
@@ -611,26 +614,29 @@ def _looked_over(
     settings: Settings, prompt: str, arranged: ask_arrange.Arranged, by_number: dict[int, dict],
     pages: dict[int, ask_arrange.Page], report: dict, *, usage: dict,
 ) -> ask_arrange.Arranged:
-    """排好的一页请模型从头看一遍（ask_style.RECHECK），照它说的改。改了哪几样、没看成的原因在 report["recheck"]。"""
-    try:
-        reply, _model = chat(
-            _map_settings(settings),
-            [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": ask_arrange.proof(arranged, by_number, pages)},
-            ],
-            usage=usage, exact_max_tokens=MAP_MAX_TOKENS or None, json_object=True,
-        )
-    except (LLMError, LLMUnavailable) as exc:
-        logger.warning("排好的没能从头看一遍，照原样交：%s", exc)
-        report["recheck"] = {"why": "模型没交回来"}
-        return arranged
+    """排好的一页请模型从头看一遍（ask_style.RECHECK），照它说的改。改了哪几样、没看成的原因在 report["recheck"]。
+
+    想得太久、额度用完的只交回半截，读不出来：换最低一档的思考再看一遍（report["recheck_again"]）。
+    """
     statements = {number for number, item in by_number.items() if item.get("books") and item["books"] != FIGURES}
-    done = ask_arrange.corrected(arranged, reply, pages, books=statements)
-    if done is None:
-        report["recheck"] = {"why": "交回来的格式不对"}
-        return arranged
-    arranged, report["recheck"] = done
+    messages = [
+        {"role": "system", "content": prompt},
+        {"role": "user", "content": ask_arrange.proof(arranged, by_number, pages)},
+    ]
+    usual = _map_settings(settings)
+    for chosen in (usual, _lightest(usual)):
+        try:
+            reply, _model = chat(chosen, messages, usage=usage, exact_max_tokens=CHECK_MAX_TOKENS, json_object=True)
+        except (LLMError, LLMUnavailable) as exc:
+            logger.warning("排好的没能从头看一遍，照原样交：%s", exc)
+            report["recheck"] = {"why": "模型没交回来"}
+            return arranged
+        if (done := ask_arrange.corrected(arranged, reply, pages, books=statements)) is not None:
+            arranged, report["recheck"] = done
+            return arranged
+        logger.warning("从头看的那一步交回来的读不出来：%s", reply[-200:])
+        report["recheck_again"] = True
+    report["recheck"] = {"why": "交回来的格式不对"}
     return arranged
 
 
@@ -1272,7 +1278,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         }
         # 排好的原文（ask_arrange.as_json）；原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、
         # 还剩哪几句（_polish）；哪几条整段给了排的那一步；从头看的那一遍改了什么；核对的程序出了什么错（compose）。
-        kept = ("arranged", "quotes", "repair", "picks", "recheck", "unchecked", "chinese")
+        kept = ("arranged", "quotes", "repair", "picks", "recheck", "recheck_again", "unchecked", "chinese")
         stats.update({key: report[key] for key in kept if key in report})
         if brought:
             stats["filings"] = brought
