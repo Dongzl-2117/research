@@ -27,10 +27,12 @@ class Converted:
     pages: int
     sha256: str  # 原件的
     version: int  # 转换程序的版本
+    tally: tuple[int, int, int] = (0, 0, 0)  # 原件上几个数，漏了几个，几个对不上
 
 
 def meta_of(item: Converted, parts: list[Part]) -> dict:
     notice = item.notice
+    figures, lost, wrong = item.tally
     return {
         "format": FORMAT,
         "company": notice.company.name,
@@ -43,6 +45,7 @@ def meta_of(item: Converted, parts: list[Part]) -> dict:
         "pages": item.pages,
         "sha256": item.sha256,
         "converter": item.version,
+        "tally": {"figures": figures, "lost": lost, "wrong": wrong},
         "time_known": notice.company.market == "hk",
         "lead": lead(parts),  # 列表里那一句摘录
     }

@@ -134,7 +134,8 @@ def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) 
         raise DownloadError("下来的不是 PDF")
     whole = notice.company.market == "hk" or notice.span == QUARTER
     result = runner(payload, notice.company.market, whole=whole, url=notice.url)
-    return Converted(notice, result.body_md, result.pages, hashlib.sha256(payload).hexdigest(), convert.VERSION)
+    return Converted(notice, result.body_md, result.pages, hashlib.sha256(payload).hexdigest(), convert.VERSION,
+                     result.tally)
 
 
 def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> list[Notice]:

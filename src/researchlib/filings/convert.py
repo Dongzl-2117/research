@@ -24,6 +24,11 @@ TIMEOUT_S = 300
 # 字库没带对照表的页取出来是乱码。整份里超过这个比例就不收。
 MAX_GARBLED = 0.05
 MIN_CHARS = 1500
+# 拿原件对一遍数（tally.py）：漏了这么多、对不上这么多的不收。已有的里面，漏得最多的是 6.6%（柱顶上的数不收），
+# 对不上最多的是 0.9%。零星几个不算：短公告里一张图就有十几个数。
+MAX_LOST = 0.15
+MAX_WRONG = 0.03
+FEW = 20
 
 
 class ConvertError(RuntimeError):
@@ -36,15 +41,18 @@ class Result:
     pages: int
     garbled: tuple[int, ...]
     kept: float  # 留下的字占整份的几成
+    tally: tuple[int, int, int] = (0, 0, 0)  # 原件上几个数，漏了几个，几个对不上
 
 
 def convert(path: Path, market: str, *, whole: bool, url: str = "") -> Result:
     from researchlib.filings.pdf import convert as read_filing
     from researchlib.filings.select import filing_article
+    from researchlib.filings.tally import tally
 
     filing = read_filing(str(path))
+    checked = tally(str(path), filing)  # 挑章节以前对：整份里转丢了的都算
     body, picked = filing_article(filing, market, whole=whole, url=url)
-    return Result(body, filing.pages, tuple(filing.garbled_pages), picked.kept / max(picked.total, 1))
+    return Result(body, filing.pages, tuple(filing.garbled_pages), picked.kept / max(picked.total, 1), checked)
 
 
 def problem(result: Result) -> str:
@@ -55,6 +63,11 @@ def problem(result: Result) -> str:
         return f"只取出 {len(result.body_md)} 个字，多半是扫描件"
     if "\n| --- |" not in result.body_md:
         return "一张表也没认出来"
+    figures, lost, wrong = result.tally
+    if lost > max(FEW, MAX_LOST * figures):
+        return f"原件上 {figures} 个数，有 {lost} 个没转出来"
+    if wrong > max(FEW, MAX_WRONG * figures):
+        return f"转出来的数有 {wrong} 个在原件那几页上找不到"
     return ""
 
 
@@ -76,7 +89,7 @@ def run(pdf: bytes, market: str, *, whole: bool, url: str = "", timeout: float =
             last = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"退出码 {done.returncode}"]
             raise ConvertError(f"转换出错：{last[0][:200]}")
         data = json.loads(target.read_text(encoding="utf-8"))
-    result = Result(data["body_md"], data["pages"], tuple(data["garbled"]), data["kept"])
+    result = Result(data["body_md"], data["pages"], tuple(data["garbled"]), data["kept"], tuple(data["tally"]))
     if reason := problem(result):
         raise ConvertError(reason)
     return result
@@ -93,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     result = convert(args.pdf, args.market, whole=args.whole, url=args.url)
     args.target.write_text(json.dumps({
         "body_md": result.body_md, "pages": result.pages, "garbled": list(result.garbled), "kept": result.kept,
+        "tally": list(result.tally),
     }, ensure_ascii=False), encoding="utf-8")
     return 0
 

@@ -37,6 +37,7 @@ from researchlib.filings.pdf import _join_pages as join_pages
 from researchlib.filings.pdf import _join_tables as join_tables
 from researchlib.filings.pdf import _one_statement as one_statement
 from researchlib.filings.pdf import _zone_blocks as zone_blocks
+from researchlib.filings.tally import tally
 
 EM = 10.0
 
@@ -898,14 +899,20 @@ def test_a_full_width_table_under_two_columns_keeps_its_header():
 
 def test_the_right_half_of_a_table_is_not_another_block_beside_the_text():
     """现金流量表附注：左边几句「……列示如下：」，右边只有日期和零星几行数，对着左边的项目名，不能切成两块。"""
-    names = [("", "截至2026年6月30日止", "截至2025年6月30日止"), ("", "6个月期间", "6个月期间"), ("", "(未经审计)", "(未经审计)")]
     page = [
-        (351, "与投资活动有关的现金"), *((380 + 12 * i, *name) for i, name in enumerate(names)),
-        (427, "收到的其他与投资活动有关的大额现金流入列示如下："), (439, "收回理财产品及其他投资款", "28,006,197", "16,725,000"),
-        (462, "支付的其他与投资活动有关的大额现金流出列示如下："), (473, "购买理财产品及其他投资款", "40,675,415", "11,905,673"),
-        (502, "与筹资活动有关的现金"), *((531 + 12 * i, *name) for i, name in enumerate(names)),
-        (578, "支付其他与筹资活动有关的的大额现金流出列示如下："), (590, "少数股东权益回购款", "-", "2,213,534"),
-        (601, "库存股增加", "-", "4,026,343"), (613, "支付租赁负债", "1,481,667", "1,382,879")]
+        (351, "与投资活动有关的现金"),
+        (427, "收到的其他与投资活动有关的大额现金流入列示如下："),
+        (439, "收回理财产品及其他投资款", "28,006,197", "16,725,000"),
+        (462, "支付的其他与投资活动有关的大额现金流出列示如下："),
+        (473, "购买理财产品及其他投资款", "40,675,415", "11,905,673"),
+        (502, "与筹资活动有关的现金"),
+        (578, "支付其他与筹资活动有关的的大额现金流出列示如下："),
+        (590, "少数股东权益回购款", "-", "2,213,534"),
+        (601, "库存股增加", "-", "4,026,343"),
+        (613, "支付租赁负债", "1,481,667", "1,382,879")]
+    for top in (380, 531):
+        page += [(top, "", "截至2026年6月30日止", "截至2025年6月30日止"), (top + 12, "", "6个月期间", "6个月期间"),
+                 (top + 23, "", "(未经审计)", "(未经审计)")]
     found = []
     for base, label, *values in page:
         found += chars(label, 80 if label.endswith("：") else 89, base, em=9)
@@ -1101,6 +1108,26 @@ def test_a_real_pdf_file_goes_all_the_way():
     assert filing.pages == 2 and filing.blank_pages == [2]
     tables = [block.table for block in filing.blocks if block.kind == "t"]
     assert tables[0].rows[1:] == [["Revenue", "4,321", "1,234"], ["Cost of sales", "2,100", "1,000"]]
+
+
+def test_figures_are_counted_against_the_original():
+    """转完拿原件对一遍数：原件上有、没转出来的，和转出来了、原件上没有的，各有几个。"""
+    pages = [[("Stock code 300059", 50, 40), (f"Note {number}", 50, 80), ("2026", 300, 100), ("2025", 400, 100),
+              ("Revenue", 50, 120), (f"{number}4,321", 293, 120), (f"{number}1,234", 393, 120),
+              ("Cost of sales", 50, 140), (f"{number}2,100", 293, 140), (f"{number}1,000", 393, 140)]
+             for number in range(1, 7)]
+    source = _pdf(pages)
+    filing = convert(source)
+    assert tally(source, filing) == (24, 0, 0)  # 页眉上的股票代码每页都有，去掉了不算漏
+    row = next(block.table for block in filing.blocks if block.kind == "t").rows[-1]
+    row[1:] = ["", row[2] + "7"]
+    assert tally(source, filing) == (24, 1, 1)
+
+
+def test_a_figure_folded_inside_its_cell_is_found_in_the_original():
+    source = _pdf([[("Inventories", 50, 100), ("5,472,", 300, 100), ("839", 300, 112)]])
+    assert tally(source, Filing(1, [Block("p", 1, "Inventories 5,472,839")])) == (1, 0, 0)
+    assert tally(source, Filing(1, [Block("p", 1, "Inventories")])) == (1, 1, 0)
 
 
 @pytest.mark.parametrize("sideways", [

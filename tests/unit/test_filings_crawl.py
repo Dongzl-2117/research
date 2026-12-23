@@ -137,8 +137,12 @@ def test_new_filings_go_before_the_ones_to_convert_again():
     (convert.Result(BODY, 100, tuple(range(30)), 1.0), "乱码"),
     (convert.Result("短", 100, (), 1.0), "扫描件"),
     (convert.Result("字" * 3000, 100, (), 1.0), "表"),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 66, 9)), ""),  # 柱状图上的数不收
+    (convert.Result(BODY, 100, (), 1.0, (60, 18, 2)), ""),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 400, 0)), "没转出来"),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 0, 60)), "找不到"),
 ])
-def test_scans_and_garbled_files_are_refused(result, says):
+def test_scans_garbled_files_and_lost_figures_are_refused(result, says):
     found = convert.problem(result)
     assert (says in found) if says else found == ""
 

@@ -86,7 +86,7 @@ class Site:
         if name in self.broken:
             raise convert.ConvertError("转换超过 300 秒")
         period, stock = ("第三季度", "5,472,839") if name.startswith("q3") else ("上半年", "4,111,222")
-        return convert.Result(body(period, stock, url=url), 40, (), 1.0)
+        return convert.Result(body(period, stock, url=url), 40, (), 1.0, (331, 2, 0))
 
     def crawl(self, conn, companies=(COMPANY,), **options) -> crawl.Report:
         return crawl.crawl(
@@ -127,6 +127,7 @@ def test_new_filings_are_stored_once_and_a_corrected_one_replaces_the_old(conn, 
     row = conn.execute("SELECT * FROM articles WHERE id = %s", (ids["2026-09-30:Q"],)).fetchone()
     assert row["published_at"] == datetime(2026, 11, 18, 16, 30, tzinfo=ZoneInfo("Asia/Hong_Kong"))
     assert row["raw_meta"]["format"] == "filing" and row["raw_meta"]["pages"] == 40
+    assert row["raw_meta"]["tally"] == {"figures": 331, "lost": 2, "wrong": 0}
     assert row["raw_meta"]["url"] == "https://www1.hkexnews.hk/listedco/q3.pdf"
     assert "存货：2026年 5,472,839；2025年 1,524,521" in row["body_text"] and row["duplicate_of"] is None
     mentions = conn.execute(
@@ -250,6 +251,7 @@ def test_the_reading_page_shows_tables_and_marks_the_quoted_rows(conn, site, set
         exported = client.get(f"/api/v1/articles/{article_id}.md")
         data = client.get(f"/api/v1/articles/{article_id}").json()
     assert "看官方原件" in page and 'href="https://www1.hkexnews.hk/listedco/q3.pdf#page=7"' in page
+    assert 'data-figures="331" data-lost="2" data-wrong="0"' in page
     assert '<tr><td>存货</td><td class="num">5,472,839</td><td class="num">1,524,521</td></tr>' in page
     assert "is-quoted" not in page and quoted.count('<tr class="is-quoted">') > 3
     assert "16:30" in page and "收入和利润为什么变化？" in page
