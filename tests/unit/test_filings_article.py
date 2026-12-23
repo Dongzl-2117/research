@@ -44,6 +44,16 @@ def test_column_names_repeated_inside_a_table_take_over():
         "甲产品：营业收入 20；营业成本 10", "华东：2025年末 5；2024年末 4"]
 
 
+@pytest.mark.parametrize("cells", [
+    ("$—", "$—"), ("—*", "—*"), ("7.0 years", "6.9 years"), ("87 %", "85 %"), ("28.50亿美元", "0.30%至0.50%"),
+])
+def test_a_row_of_dashes_or_odd_figures_is_not_a_row_of_names(cells):
+    body = "\n".join(["| Item | 2026 | 2025 |", "| --- | --- | --- |", f"| Leases | {cells[0]} | {cells[1]} |",
+                      "| Rate | 3.8% | 3.5% |"])
+    assert [line for _row, line in table_lines(parse(body)[0])] == [
+        f"Leases：2026 {cells[0]}；2025 {cells[1]}", "Rate：2026 3.8%；2025 3.5%"]
+
+
 def test_the_note_column_and_the_audit_label_stay_out_of_the_sentence():
     body = "\n".join([
         "| （人民币千元） | 附注七 | 2026年6月30日 （未经审核） | 2025年12月31日 (经审计) |",
