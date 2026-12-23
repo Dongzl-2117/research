@@ -808,6 +808,9 @@ def _article_match(tsq: str, *, ocr: bool = False) -> str:
     """文章级的全文命中：原文的标题和正文，加上中文译文的标题和正文。
 
     写成几个子查询的并集，各自都能走 GIN 索引；写成 OR EXISTS 会退化成逐行过滤，库大了很慢。
+    末尾的 IS TRUE 不能省：有它，命中的文章先算成一张哈希表，每篇只查一次表。没有它，规划器把这一条改写成连接，
+    范围小的时候（只找公司财报、一个小来源、几天的文章）挑嵌套循环，每篇都把命中「广告」的几千篇重找一遍：
+    12-23 财报进到一百多份，常见词的搜索从半秒变成四到六秒。
     ocr：再算上图片里的字（lang = 'ocr' 的检索块）。只在截图里写了这个词的星球帖，结果里列着，
     数篇数时也要数到（「送货上门」结果 55 篇，来源计数只数到 16 篇）。
     """
@@ -818,7 +821,7 @@ def _article_match(tsq: str, *, ocr: bool = False) -> str:
     ]
     if ocr:
         parts.append(f"SELECT oc.article_id FROM article_chunks oc WHERE oc.lang = 'ocr' AND oc.search_tsv @@ {tsq}")
-    return f"a.id IN ({' UNION ALL '.join(parts)})"
+    return f"(a.id IN ({' UNION ALL '.join(parts)})) IS TRUE"
 
 
 def _prefer_translation(rows: list[dict], phrases: list[str] | None = None) -> list[dict]:

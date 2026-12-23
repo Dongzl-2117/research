@@ -3,7 +3,8 @@
 页面响应里的 Server-Timing 只有一个总数。这个脚本照搜索页的办法搜一遍，列出每条 SQL 花了多久、是哪个函数发的，
 最慢的几条再附上 EXPLAIN (ANALYZE, BUFFERS)。镜像里没有 tools/，从标准输入喂进去：
 
-    docker compose exec -T app python - 广告 'Costco 商业模式' < tools/search_timing.py
+    curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/search_timing.py |
+        docker compose exec -T app python - 广告 'Costco 商业模式'
 
 参数是要搜的词，--explain N 是最慢的几条附计划（默认 2，0 不附）。每个词搜两遍：第一遍含读盘，第二遍在缓存里。
 """

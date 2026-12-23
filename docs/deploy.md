@@ -71,6 +71,12 @@ curl -s -o /dev/null -D - -w 'total %{time_total}s\n' 'https://investment.zldong
 
 总耗时减去 `dur` 就是路上的时间（Cloudflare Tunnel 到 Mac mini 再回来）。检索在服务器上花多少、改过哪些，见 [retrieval.md](retrieval.md)「检索页提速（2026-11-11）」。
 
+`dur` 大的，看是哪一步：`tools/search_timing.py` 照搜索页的办法搜一遍，列出每条 SQL 花了多久、是哪个函数发的，最慢的附执行计划。只读，不调模型，在 Mac mini 上跑：
+
+```bash
+curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/search_timing.py | docker compose exec -T app python - 广告 'Costco 商业模式'
+```
+
 ## 页面传得慢（2026-11-14）
 
 11-13 审核从云端量过：服务器上只花零点几秒的页面，读者要等 5 到 15 秒，一张 475KB 的截图 24 秒。慢在 Mac mini 经隧道到 Cloudflare 那一段（约每秒 25 到 30KB，另有每个请求 0.8 到 2 秒的固定延迟），读者那头不慢：同一时间 Cloudflare 边缘缓存命中的 `site.css` 0.16 秒。代码里做了三件事（审核 O1、F1、F14）：
