@@ -1,0 +1,84 @@
+"""问的是财报里的哪一块，先摆的是不是公司自己讲它的那一句。公司和数字都是编的。"""
+
+import pytest
+
+from researchlib.filings.topic import TOLD, footnote, named, telling
+from researchlib.readable import excerpt
+
+
+def pick(words: str, *chunks: tuple[str, str]) -> tuple[int, str] | None:
+    """在哪一段、从哪一句看起。chunks 是（标题, 正文）。"""
+    rows = [{"ord": at, "heading": heading, "body": body} for at, (heading, body) in enumerate(chunks)]
+    told = telling(rows, named([(1.0, [word]) for word in words.split()]))
+    return told and told[:2]
+
+
+REVIEW = ("管理层讨论及分析 › 收入", "－营销服务业务2026年第三季的收入同比增长19%至人民币430亿元。我们改进了推荐模型。")
+TABLE = ("财务资料附注 › 2 分部资料及收入", "收入成本：\n折旧：截至9月30日止三个月 营销服务 2,185；截至9月30日 其他 4")
+
+
+def test_what_the_company_says_comes_before_a_table_in_the_notes():
+    assert pick("营销 服务 收入", TABLE, REVIEW) == (1, "－营销服务业务2026年第三季的收入同比增长19%至人民币430亿元。")
+    assert pick("营销 服务 收入", TABLE)[0] == 0  # 只有表里写着的，就是那张表
+    assert pick("营销 服务 外卖", TABLE, REVIEW) is None
+
+
+@pytest.mark.parametrize(("words", "rest", "best"), [
+    # 页脚的注，只解释一个词。
+    ("游戏", "¹ 长青游戏指季度流水超过人民币40亿元的游戏。", "本土市场游戏收入为人民币454亿元，同比增长6%。"),
+    ("汽车", "4 汽车销售门店包括交付中心和体验店。", "汽车收入减少19.9%至人民币227亿元，主要由于交付量减少。"),
+    # 和上一季比的，说别的事时带到的，讲不是它的。
+    ("广告", "广告收入环比下降1%至人民币430亿元。", "广告收入同比增长19%至人民币430亿元。"),
+    ("视频", "我们的行政开支由去年同期的人民币7亿元增加至人民币16亿元，主要由于视频业务的奖金。",
+     "视频业务的新模型支持更长的片段，由更多创作者使用。"),
+    ("电商", "2026年第三季度，在非电商营销服务方面，内容行业的投放同比增长30%。", "电商营销的投放同比增长12%。"),
+    # 先看卖了多少，再看赚了多少。日期不算字数。
+    ("云", "云业务截至2026年9月30日止三个月的利润为人民币88亿元，同比增长121%。",
+     "截至2026年9月30日止三个月，云业务的收入为人民币517亿元，同比增长53%。"),
+])
+def test_the_sentence_that_is_about_it(words, rest, best):
+    """两句分在两段、哪一段在前都一样；放在一段里也是从那一句看起。"""
+    assert pick(words, ("业务回顾", rest), ("业务回顾", best)) == (1, best)
+    assert pick(words, ("业务回顾", best), ("业务回顾", rest)) == (0, best)
+    assert pick(words, ("业务回顾", f"{rest}\n{best}")) == (0, best)
+
+
+def test_the_company_comes_before_its_industry_and_equals_keep_their_order():
+    industry = ("二、所处行业情况", "储能装机同比增长73%，主要由于成本下降。")
+    own = ("1、概述 › 储能业务", "公司储能电池销量121GWh，同比增长29%。")
+    assert pick("储能", industry, own)[0] == 1
+    assert pick("储能", ("业务回顾及展望", own[1]), own)[0] == 0
+
+
+def test_a_table_is_read_by_its_rows():
+    """A 股的常常只有一张表：行名写着它的那一行。写在格子里的字不算。"""
+    model = "产品系列：项目目的 开发直销系统，效率提升30%；项目进展 已上线"
+    rows = "（人民币元）\n批发代理：营业收入 84,231；毛利率（%） 87.86\n直销：营业收入 84,543；毛利率（%） 94.58"
+    assert pick("直销", ("研发投入", model), ("销售模式", rows)) == (1, "直销：营业收入 84,543；毛利率（%） 94.58")
+    assert pick("毛利率", ("研发投入", "提升毛利率。"), ("销售模式", rows))[0] == 0
+
+
+@pytest.mark.parametrize(("asked", "said"), [
+    ("库存", "存货周转天数增加到123天。"), ("分红", "董事会建议派发末期股息每股5.30港元。"),
+    ("海外", "境外市场收入为人民币32亿元。"), ("回购", "本公司购回15,867,600股股份。"),
+])
+def test_filings_have_their_own_words_for_it(asked, said):
+    assert pick(asked, ("业务回顾", "这一段讲别的。"), ("业务回顾", said)) == (1, said)
+
+
+def test_how_well_it_is_told():
+    """附注里有这几个字的，不到 TOLD：再看看前一份讲没讲。"""
+    words = named([(1.0, ["分红"])])
+    booked = {"heading": "附注 › 4 其他收益", "body": "股息收入：2026年 957；2025年 443"}
+    paid = {"heading": "股息", "body": "董事会建议派发末期股息每股5.30港元，比上一年增加18%。"}
+    assert telling([booked], words)[2] < TOLD <= telling([paid], words)[2]
+
+
+def test_a_footnote_is_neither_chosen_nor_carried():
+    lines = ["4 汽车门店包括交付中心。", "汽车收入为人民币227亿元。", "5 数据来自乘用车协会。"]
+    assert [footnote(line) for line in lines] == [True, False, True]
+    assert footnote("附注：") and footnote("⁽¹⁾ 2026年宣派的股息。")
+    assert not footnote("4. 汽车业务") and not footnote("5 汽车：2026年 3")
+    groups = [(1.0, ["汽车"])]
+    assert excerpt(lines, groups).text.startswith("4 汽车门店")
+    assert excerpt(lines, groups, skip=footnote).text == "汽车收入为人民币227亿元。"

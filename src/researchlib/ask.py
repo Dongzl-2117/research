@@ -43,7 +43,8 @@ from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
 from researchlib.config import Settings
-from researchlib.filings import on_request
+from researchlib.filings import on_request, title_parts
+from researchlib.filings.accounts import FIGURES
 from researchlib.llm import EmptyReply, LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers
 from researchlib.sources import OFFICIAL_KINDS
@@ -67,7 +68,8 @@ _ENGLISH = re.compile(r"[A-Za-z]〔[一-鿿、]+〕")
 FILING_PICKS = """
 
 资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字。公司自己讲清楚钱怎么赚来、为什么变了的
-那几句可以选；从表格转来的一行行数字，读者读不出道理，不选。写到公司对自己业务和前景的说法，写明是公司说的。
+那几句可以选；从表格转来的一行行数字，读者读不出道理，不选。他问的就是哪个数的，取写着它的那几行，连着上年同期的。
+写到公司对自己业务和前景的说法，写明是公司说的。
 同一个意思，几位作者讲过的，选作者讲的：读者读中文，英文财报只在作者都没讲到、少了它就讲不通的时候才选，一页最多一处。
 「竞争激烈」「成本上涨会影响利润」「管理层会持续投入」这种哪家公司的财报里都有的话，不选。"""
 # 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
@@ -84,11 +86,22 @@ BOOKS_PICKS = """
 6｜所得税：2025年 1,950；2024年 1,425
 7｜净利润：2025年 5,850；2024年 4,275
 就在「省下两个店员的工资」那一组的 picks 最后加上 {"n": 17, "from": 2, "to": 5, "key": ""}。
-整页只放这一处，那一组讲的道理在表里一点都看不出来的才不放。有全年的表就用全年的，季度的只在没有全年的时候用。
+一家公司整页只放一处；放在一起比的两家都有表，就各放一处，挨着放，取一样的几行。那一组讲的道理在表里一点都看不出来的
+才不放。有全年的表就用全年的，季度的只在没有全年的时候用。
 开头写到金额，用表里的，换算成亿元，写明是哪一年。作者文章里的约数和表里的对不上，信表里的。"""
 BOOKS_CHECK = """
 从「公司自己的利润表」取的几行，是给同一组前面那处原文算账用的，不按「只有数字」去掉：
 前面讲的道理在这几行里看得见就留着，一点都看不见的才去掉。"""
+# 问的就是财报这份文件的（ask_gather._with_filings），带的是它自己报的主要数字，换成这两条：先看这一期的账，再看
+# 为什么变。
+FIGURES_PICKS = """
+他问的就是财报这份文件。题头写着「这一期的主要数字」的，是公司自己报的收入和利润。第一组第一处从里面取挨着的几行（写成句子的
+取那几句，收入和利润分在两段里的各取一句，算一处），让读者先看到这一期收了多少、赚了多少、比上年同期变了多少，最多十行。
+问一份的整页只放一处，问几份的一份最多一处。
+别的几处都选讲为什么变的：公司自己说原因的那几句，作者怎么看这一期的那几段。
+开头写到金额，用它的，换算成亿元，写明是哪一期，比上年同期多了还是少了。"""
+FIGURES_CHECK = """
+题头写着「这一期的主要数字」的，是他点名要看的那份财报报的收入和利润，留着，不算只有数字的。"""
 
 EXPAND_PROMPT = """你在帮一个投资研究库做检索。把用户问题里的检索词扩成库里文章可能用的别的说法，
 再列出回答要在资料里找的要点。
@@ -456,8 +469,10 @@ def _arranged(
     3. 从头看一遍，开头几句拿选中的原文核对（_looked_over）。这一步出了错，照排好的交，原因记在 report["unchecked"]。
     """
     question = ask_forms.title(form)
-    # 公司自己的利润表不用挑，一定交给排的那一步。
-    books = {item["n"] for item in passages if item.get("books")}
+    # 公司自己报的账不用挑，一定交给排的那一步。{编号: 哪家公司的}
+    books = {item["n"]: (title_parts(item.get("title") or "") or [""])[0] for item in passages if item.get("books")}
+    # 问的就是财报的，它报的主要数字；别的是利润表，一家只摆一处。
+    figures = any(item.get("books") == FIGURES for item in passages)
     filings = FILING_PICKS if any(item.get("official") for item in passages) else ""
     notes = earlier.get("notes")
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
@@ -483,20 +498,21 @@ def _arranged(
         prompt = ask_forms.arrange_prompt(form, trial["arrange"]) if trial.get("arrange") else (
             ask_forms.arrange_prompt(form))
         messages = [
-            {"role": "system", "content": prompt + filings + (BOOKS_PICKS if books else "")},
+            {"role": "system",
+             "content": prompt + filings + (FIGURES_PICKS if figures else BOOKS_PICKS if books else "")},
             {
                 "role": "user",
                 "content": f"题目：{question}{about}\n\n资料：\n{ask_arrange.material(items, pages, reasons)}",
             },
         ]
-        arranged, model = _picked_out(settings, messages, pages, report, once=books, usage=usage)
+        arranged, model = _picked_out(settings, messages, pages, report, once={} if figures else books, usage=usage)
     report["write_s"] = round(time.monotonic() - began, 2)
     if arranged.groups:
         started = time.monotonic()
         tell({"stage": "checking"})
         recheck = "" if fast else ask_forms.recheck_prompt(form, trial.get("recheck", ask_style.RECHECK))
         if recheck and any(cut.n in books for cut in arranged.cuts):
-            recheck += BOOKS_CHECK
+            recheck += FIGURES_CHECK if figures else BOOKS_CHECK
         try:
             _more_around(arranged, by_number, pages, widen)
             if recheck:
@@ -512,7 +528,7 @@ def _arranged(
 
 def _picked_out(
     settings: Settings, messages: list[dict], pages: dict[int, ask_arrange.Page], report: dict, *,
-    once: set[int], usage: dict,
+    once: dict[int, str], usage: dict,
 ) -> tuple[ask_arrange.Arranged, str]:
     """请模型选几处、排好、写开头，返回 (照编号取出来的原文, 模型名)。交回来的读不出来，换低一档的思考再要一次。
 
@@ -563,8 +579,8 @@ def _looked_over(
         logger.warning("排好的没能从头看一遍，照原样交：%s", exc)
         report["recheck"] = {"why": "模型没交回来"}
         return arranged
-    done = ask_arrange.corrected(
-        arranged, reply, pages, books={number for number, item in by_number.items() if item.get("books")})
+    statements = {number for number, item in by_number.items() if item.get("books") and item["books"] != FIGURES}
+    done = ask_arrange.corrected(arranged, reply, pages, books=statements)
     if done is None:
         report["recheck"] = {"why": "交回来的格式不对"}
         return arranged

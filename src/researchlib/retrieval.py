@@ -26,10 +26,13 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
+from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
+from researchlib.filings.topic import TOLD, Groups, named, telling
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -56,6 +59,7 @@ STOPWORDS = frozenset(
         "作者", "库里", "资料", "内容", "出处", "梳理", "汇总", "总结", "整合", "介绍", "分析", "问题", "情况",
         "怎样", "多少", "意味着", "还有", "各位", "分别", "主要", "核心", "每条", "条带", "一般", "大家", "公司",
         "这家公司", "今天", "昨天", "一天", "当天", "这周", "本周", "这几天", "这段时间", "这一天",
+        "说了", "讲了", "写了",
     }
 )
 EN_STOPWORDS = frozenset(
@@ -215,8 +219,8 @@ class Passage:
     companies: list[int] = field(default_factory=list)
     # 这段讲没讲生意本身（research-mechanism 打的 0、1、2）；没打过是 None。
     mechanism: int | None = None
-    # 公司自己的利润表，一定交给模型，见 ask_books。
-    books: bool = False
+    # 公司自己报的账，一定交给模型。写着是哪一种（filings.accounts 的 STATEMENT、FIGURES），别的段落是空的。
+    books: str = ""
 
     @property
     def url(self) -> str:
@@ -741,7 +745,7 @@ def analyze(
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
         whole = masked == piece
-        masked = query_words.asked(masked)
+        masked = apart(query_words.asked(masked))
         rest = _pieces(conn, masked)
         tokens = _content_tokens(conn, rest, alone=whole)
         if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
@@ -1171,9 +1175,161 @@ def _candidates_apart(conn, query: Query, scope: Scope, official: frozenset[str]
     written, *filed = _apart(scope, official)
     rows = _candidates(conn, query, written, limit=limit, enough=enough)
     for part in filed:
-        rows += _candidates(conn, query, part, limit=min(limit // FILED_CANDIDATES, FILED_MOST),
+        rows += _candidates(conn, _inside(query), part, limit=min(limit // FILED_CANDIDATES, FILED_MOST),
                             enough=min(enough // FILED_CANDIDATES, FILED_ENOUGH))
     return rows
+
+
+def _outside(term: Term) -> bool:
+    """「财报」「年报」是别人的叫法，财报正文里不写。"""
+    return term.kind == "word" and any(word in term.text for word in OUTSIDE_WORDS)
+
+
+def _names_a_part(query: Query) -> bool:
+    """有没有能在财报里找的词。「阿里巴巴财报 云」没有：单个字搜不了。"""
+    return any(term.kind in ("word", "phrase") and not _outside(term) for term in query.terms)
+
+
+def _inside(query: Query) -> Query:
+    """在财报里找时的检索词。要求写到「财报」，一段都算不上写全。只剩这种词的照原样。"""
+    return replace(query, terms=[term for term in query.terms if not _outside(term)]) if _names_a_part(query) else query
+
+
+# 搜的就是财报（「拼多多 财报」）：最前面列这么多份，正好一年的。
+FILINGS_FIRST = 4
+
+
+def asked_filings(
+    conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict],
+) -> tuple[Asked | None, list[dict]]:
+    """问的是哪几份财报：（怎么问的, 这几篇，新的在前）。没点公司、没提到财报、问作者怎么看的，是 (None, [])。"""
+    ids = [int(company["id"]) for company in query.companies] or ([scope.company_id] if scope.company_id else [])
+    within = sorted(official.intersection(scope.source_ids))
+    if not ids or not within or query.author_intent or query.authors or scope.article_id or scope.tree_id:
+        return None, []
+    found = asked(_unnamed(query.raw, company_rows), datetime.now(ZoneInfo("Asia/Shanghai")).date())
+    if found is None:
+        return None, []
+    return found, [article for article in _filings_of(conn, ids, replace(scope, source_ids=within))
+                   if found.fits(article["title"])]
+
+
+def _unnamed(text: str, company_rows: list[dict]) -> str:
+    """公司名换成一样长的空格。又写了它的产品（「腾讯财报 视频号」「苹果年报 iPhone」），产品留着：问的是它。"""
+    rows = {int(row["id"]): row for row in company_rows}
+    spans = [
+        (start, end, company_id, _product(text[start:end], rows[company_id]))
+        for start, end, company_id in cached_matcher("aho", company_rows).spans(text)
+    ]
+    called = {company_id for _start, _end, company_id, product in spans if not product}
+    for start, end, company_id, product in spans:
+        if not (product and company_id in called):
+            text = text[:start] + " " * (end - start) + text[end:]
+    return text
+
+
+def _product(said: str, company: dict) -> bool:
+    """这个别名是它的产品，不是公司的另一个叫法、股票代码。"""
+    said = said.casefold()
+    names = [(company[key] or "").casefold() for key in ("name_zh", "name_en")]
+    written = next((alias for alias in company["aliases"] or [] if alias.casefold() == said), said)
+    return not written.isupper() and not any(name and (said in name or name in said) for name in names)
+
+
+def _filings_of(conn, company_ids: list[int], scope: Scope) -> list[dict]:
+    where, params = scope_clause(scope)
+    return conn.execute(
+        f"""
+        SELECT a.id, a.title FROM articles a
+        WHERE {where} AND EXISTS (
+          SELECT 1 FROM article_mentions m WHERE m.article_id = a.id AND m.company_id = ANY(%(filed_by)s)
+        )
+        ORDER BY a.published_at DESC, a.id DESC
+        """,
+        {**params, "filed_by": company_ids},
+    ).fetchall()
+
+
+def _filings_ahead(
+    conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict], *, alone: bool,
+) -> tuple[list[Fragment], bool]:
+    """搜索结果最前面摆哪几份财报，一份一段；还有：是不是只要里面的一块（同一份里别处写到的，下面照列）。
+
+    搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），先给看它报收入和利润的那几行。问到里面哪一块
+    的（「茅台年报 直销」），给公司自己讲它的那几句（filings.topic）；最近那一份没讲的，往前找到讲了的，都没讲的不摆。
+    """
+    found, articles = asked_filings(conn, query, scope, official, company_rows)
+    if found is None and alone:
+        within = replace(scope, source_ids=sorted(official.intersection(scope.source_ids)))
+        articles = _filings_of(conn, [int(company["id"]) for company in query.companies], within)
+    groups = _part(query, found.part) if found and not found.whole else ()
+    if found and found.around and groups:
+        return [], False
+    wanted = articles if found is None or found.every else found.reading(articles, FILINGS_FIRST)
+    # 问里面哪一块、没说哪一期的，最近那一份没好好讲，再往前找。
+    earlier = [article for article in articles if article not in wanted] if groups and not found.dated else []
+    ids = [article["id"] for article in [*wanted, *earlier][:FILINGS_FIRST]]
+    chunks: dict[int, list[dict]] = {article_id: [] for article_id in ids}
+    for row in conn.execute(
+        f"""
+        SELECT {_SELECT_COLUMNS}
+        FROM article_chunks c
+        JOIN articles a ON a.id = c.article_id
+        WHERE c.article_id = ANY(%s) AND {current_chunk_sql()}
+        ORDER BY c.ord
+        """,
+        (ids,),
+    ):
+        chunks[row["article_id"]].append(row)
+    if not groups:
+        return [_opening(rows) for rows in chunks.values() if rows], False
+    told = [_telling(rows, groups) for rows in chunks.values()]
+    ahead = [one for one in told[:len(wanted)] if one]
+    if earlier and all(one.score < TOLD for one in ahead):
+        ahead = sorted((one for one in told if one), key=lambda one: one.score < TOLD)[:1]
+    return ahead, True
+
+
+def _part(query: Query, part: str) -> Groups:
+    """在财报里找哪几个词，带上财报里的叫法。part 是问题里说哪一块的那几个字（Asked.part）。
+
+    产品名（「腾讯财报 视频号」）算公司的别名，单独写着的一个字（「阿里巴巴财报 云」）搜不了，都不在检索词里，照样要找。
+    """
+    text, left = query.raw.casefold(), part.casefold()
+
+    def asked_for(term: Term) -> bool:
+        at = text.find(term.text.casefold())
+        return term.kind in ("word", "phrase") and not _outside(term) and (
+            at < 0 or bool(left[at:at + len(term.text)].strip()))
+
+    groups = replace(query, terms=[term for term in query.terms if asked_for(term)]).snippet_groups()
+    known = {form.casefold() for _weight, forms in groups for form in forms}
+    more = {form.casefold() for term in query.terms if term.kind == "company" for form in term.forms if len(form) > 1}
+    more = {word for word in more if word in left} | {
+        word for word in left.split() if len(word) == 1 and _is_cjk(word) and word in text.split()}
+    most = max((weight for weight, _forms in groups), default=1.0)
+    return named([*groups, *((most, [word]) for word in sorted(more - known))])
+
+
+def _opening(rows: list[dict]) -> Fragment:
+    """一份财报先给看它报收入和利润的那几行。rows 是它的各段，按先后。"""
+    told = opening(rows)
+    return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
+
+
+def _telling(rows: list[dict], groups: Groups) -> Fragment | None:
+    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起。没讲的是 None。"""
+    told = telling(rows, groups)
+    return _ahead([rows[told[0]]], near=told[1], score=told[2], groups=groups) if told else None
+
+
+def _ahead(rows: list[dict], *, score: float = 0.0, **shown) -> Fragment:
+    blocks = [_passage_from_row(row) for row in rows]
+    peak = blocks[0]
+    return Fragment(
+        peak.article_id, peak.title, peak.source_id, peak.published_at, peak.heading or "", peak.lang, peak, blocks,
+        score, False, asked=True, **shown,
+    )
 
 
 # —— 语义召回 ——
@@ -1900,6 +2056,8 @@ def score_rows(
     phrases = [t for t in query.terms if t.kind == "phrase"]
 
     newest = _newest_filings(rows, official) if official else {}
+    filed_terms = _inside(query).terms if official else query.terms
+    filed_weight = sum(group_weight.get(group, 0.0) for group in {term.group for term in filed_terms})
     passages: list[Passage] = []
     multipliers: list[float] = []
     for row in rows:
@@ -1933,7 +2091,7 @@ def score_rows(
         matched_groups: set[int] = set()
         title_groups: set[int] = set()  # 只在标题里出现、这段正文没写的词组，覆盖率只算一半
         matched: list[str] = []
-        for term in query.terms:
+        for term in query.terms if filed is None else filed_terms:
             if term.kind == "company":
                 tf = company_hits.get(term.company_id, 0)
                 title_tf = title_companies.get(term.company_id, 0)
@@ -1961,10 +2119,11 @@ def score_rows(
                 else:
                     title_groups.add(term.group)
             matched.extend(found_forms)
-        if total_weight > 0:
+        asked_weight = total_weight if filed is None else filed_weight
+        if asked_weight > 0:
             own = sum(group_weight[g] for g in matched_groups if g in group_weight)
             from_title = sum(group_weight[g] for g in title_groups - matched_groups if g in group_weight)
-            coverage = (own + 0.5 * from_title) / total_weight
+            coverage = (own + 0.5 * from_title) / asked_weight
         else:
             coverage = 1.0
         for first, second in query.pairs:
@@ -2457,10 +2616,12 @@ def retrieve(
 ) -> Retrieval:
     """sources 是已启用来源，用来从问题里认作者。scope 是页面或接口给的显式范围。
 
-    后面五个给问库的几种问法用（ask_gather）：budget 自己定份量；aspect_limit 多找几个方面；by_author 按作者
-    轮流取；narrow=False 时句子里写到作者名字也不只找这位作者的（读者拿来挑毛病的那句话里常有）；
-    drop 说不要的段落不进候选（拿一句原文去别处找时，这句自己和它的转载分数最高，会把别的都压到门槛以下）。
+    后面五个给问库的几种问法用（ask_gather）：budget 自己定份量（只问一篇时，超过它的按问题在这一篇里挑）；
+    aspect_limit 多找几个方面；by_author 按作者轮流取；narrow=False 时句子里写到作者名字也不只找这位作者的（读者
+    拿来挑毛病的那句话里常有）；drop 说不要的段落不进候选（拿一句原文去别处找时，这句自己和它的转载分数最高，会把
+    别的都压到门槛以下）。
     """
+    set_by_caller = budget is not None
     budget = budget or BUDGETS.get(purpose, BUDGETS["llm"])
     if limit:
         budget = Budget(limit, max(budget.chars, limit * 900), budget.per_article)
@@ -2493,6 +2654,7 @@ def retrieve(
     if scope.article_id is not None:
         return _retrieve_article(
             conn, query, effective, budget, purpose=purpose, semantic_ok=semantic_ok, aspects=aspects,
+            strict=set_by_caller,
         )
     if scope.tree_id is not None:
         # 一个目录下往往就几篇长文：每篇封顶放宽，不然最长那篇只能进两三段。
@@ -2558,9 +2720,12 @@ ARTICLE_PICK_SHARE = 0.5
 
 def _retrieve_article(
     conn, query: Query, scope: Scope, budget: Budget, *, purpose: str, semantic_ok: bool,
-    aspects: list[str] | None = None,
+    aspects: list[str] | None = None, strict: bool = False,
 ) -> Retrieval:
-    """只问这一篇。短文整篇按原文顺序给；长文按问题在这篇里检索，命中的块连同前后文按原文顺序给，再附上章节目录。"""
+    """只问这一篇。短文整篇按原文顺序给；长文按问题在这篇里检索，命中的块连同前后文按原文顺序给，再附上章节目录。
+
+    strict：就按 budget 给，装不下就算长文。不然多少算长文按用途定。
+    """
     rows = _article_rows(conn, scope)
     total = sum(len(r["body"]) for r in rows)
     outline = list(dict.fromkeys(r["heading"] for r in rows if r.get("heading")))
@@ -2586,8 +2751,8 @@ def _retrieve_article(
     # 页面列表才按块数截。交给模型的以前也截在 40 块（两万多字），两万到六万字的文章后半篇模型读不到，
     # 还被当成全文、不附章节目录，问到后半篇的内容就答「没有」。
     count = None if purpose in CONTEXT_PURPOSES else DISPLAY_ARTICLE_CHUNKS
-    whole_chars = FAST_ARTICLE_CHARS if purpose == "fast" else CHAR_BUDGET_ARTICLE
-    if total <= whole_chars:
+    whole_chars = budget.chars if strict else FAST_ARTICLE_CHARS if purpose == "fast" else CHAR_BUDGET_ARTICLE
+    if total <= whole_chars and not (strict and len(rows) > budget.passages):
         picked = in_order(whole_chars, count)
         return result(picked, len(picked) == len(rows))
     if query.overview:
@@ -2604,7 +2769,7 @@ def _retrieve_article(
             conn, query, scope, candidates, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
         )
     scored = score_rows(conn, query, candidates, scope=scope, semantic=semantic)
-    chars = whole_chars if purpose == "fast" else max(budget.chars, CHAR_BUDGET_ARTICLE)
+    chars = whole_chars if strict or purpose == "fast" else max(budget.chars, CHAR_BUDGET_ARTICLE)
     local = Budget(budget.passages, int(chars * ARTICLE_PICK_SHARE), budget.passages)
     picked = select(scored, query, local, {})
     if not picked:
@@ -2704,12 +2869,15 @@ def _full_match_tsquery(query: Query, params: dict) -> str:
     return _group_tsquery(query, params, only_selective=False, operator="&&", prefix="full")
 
 
-def rank_articles(scored: list[Passage], query: Query, company_rows: list[dict]) -> list[ArticleHit]:
+def rank_articles(
+    scored: list[Passage], query: Query, company_rows: list[dict], official: frozenset[str] = frozenset(),
+) -> list[ArticleHit]:
     """文章聚合规则与线上检索共用；离线实验不复制另一套排序。"""
     by_article: dict[int, list[Passage]] = defaultdict(list)
     for passage in scored:
         by_article[passage.article_id].append(passage)
     groups = {t.group for t in query.terms if t.group >= 0}
+    filed_groups = {t.group for t in _inside(query).terms if t.group >= 0}
     company_groups = {t.group for t in query.terms if t.group >= 0 and t.kind == "company"}
     titles = {p.article_id: p.title for p in scored}
     asked = {t.company_id for t in query.terms if t.kind == "company"}
@@ -2726,7 +2894,7 @@ def rank_articles(scored: list[Passage], query: Query, company_rows: list[dict])
                 matched_groups.add(term.group)
             elif _title_mentions(term, title, title_matcher):
                 matched_groups.add(term.group)
-        full = groups <= matched_groups
+        full = (filed_groups if items[0].source_id in official else groups) <= matched_groups
         # 词没写全、但语义上就是在谈这件事的（「costco 商业模式」→ 讲会员费和低毛利的段落），
         # 问到的公司又确实提到了，也排进前面那一档，页面上标「语义相关」。
         by_meaning = (
@@ -2811,9 +2979,18 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     scored = score_rows(
         conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
-    ordered = rank_articles(scored, query, company_rows)
+    ordered = rank_articles(scored, query, company_rows, official)
     share = official_share(query, effective)
-    full_hits = hold_back([h for h in ordered if h.full], official, share)
+    ahead, _within = _filings_ahead(
+        conn, query, effective, official, company_rows, alone=query.overview and within is effective)
+    top = max((hit.score for hit in ordered), default=1.0)
+    first = [
+        ArticleHit(filing.article_id, filing.title, filing.source_id, filing.published_at, top, True, [filing.peak])
+        for filing in ahead
+    ]
+    shown = {hit.article_id for hit in first}
+    ordered = [hit for hit in ordered if hit.article_id not in shown]
+    full_hits = first + hold_back([h for h in ordered if h.full], official, share)
     partial_hits = hold_back([h for h in ordered if not h.full], official, share)
     counts = full_match_counts(conn, query, effective)
     # 文章级索引要全部词落在同一处（原文、译文或同一张图）：词分在正文和截图里的那篇数不到，
@@ -2995,6 +3172,10 @@ class Fragment:
     score: float
     semantic_hit: bool
     more: int = 0  # 这篇还有几处（只在它在列表里的最后一个片段上给）
+    asked: bool = False  # 点名要的那份财报（_filings_ahead），固定在最前面，不和别的比分数
+    quotes: tuple[str, ...] | None = None  # 先摆这几行原话，空的从头摆；None 是按搜的词挑
+    near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
+    groups: Groups = ()
 
     @property
     def first(self) -> int:
@@ -3255,21 +3436,21 @@ def search_fragments(
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         return FragmentResult([], 0, 0, [], query, {}, effective)
-    asked = _about_business(query, effective)
-    if not asked.overview and embeddings.ready(conn):
-        embeddings.prefetch_query_vector(asked.raw)
+    sought = _about_business(query, effective)
+    if not sought.overview and embeddings.ready(conn):
+        embeddings.prefetch_query_vector(sought.raw)
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
-    if not asked.overview:
+    if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, asked, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, sought, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
     scored = score_rows(
-        conn, asked, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+        conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
-    kept = _one_language(filter_passages(scored, asked, official))
+    kept = _one_language(filter_passages(scored, sought, official))
     seeds = kept[:FRAGMENT_SEEDS] if effective.article_id is None else kept
     seed_keys = {(p.article_id, p.ord) for p in seeds}
     if len(kept) > len(seeds):
@@ -3286,6 +3467,13 @@ def search_fragments(
         article_total = len(listed)
     else:
         listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
+        ahead, part = _filings_ahead(
+            conn, query, effective, official, company_rows, alone=query.overview and within is effective)
+        shown = {filing.article_id: filing.first for filing in ahead}
+        listed = ahead + [
+            fragment for fragment in listed if fragment.article_id not in shown
+            or part and not fragment.first <= shown[fragment.article_id] <= fragment.last
+        ]
         article_total = 0
     article_sources = {f.article_id: f.source_id for f in listed}
     return FragmentResult(

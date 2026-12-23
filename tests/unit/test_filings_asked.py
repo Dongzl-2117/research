@@ -1,0 +1,164 @@
+"""认不认得出问的是财报这份文件，是哪一家的、哪一期的。公司名在问题里已经换成了空格。"""
+
+from datetime import date
+
+import pytest
+
+from researchlib.filings.asked import apart, asked, opening
+
+TODAY = date(2026, 12, 23)
+# 库里会有的几种标题（notices 按报告期统一写的），新的在前。
+HK = ("示例2026年第三季度业绩公告", "示例2026年第二季度及中期业绩公告", "示例2026年第一季度业绩公告",
+      "示例2025年第四季度及全年业绩公告")
+CN = ("示例2026年第三季度报告", "示例2026年半年度报告", "示例2026年第一季度报告", "示例2025年年度报告",
+      "示例2024年年度报告", "示例2023年年度报告")
+US = ("示例2027财年第一季度报告（截至2026年9月）", "示例2026财年年度报告（截至2026年6月）")
+FISCAL = ("示例截至2026年9月底的季度及半年业绩公告", "示例截至2026年6月底的季度业绩公告",
+          "示例截至2026年3月底的季度及2026财年业绩公告", "示例截至2025年12月底的季度业绩公告")
+
+
+def fitting(text: str, titles) -> list[int]:
+    """问的是标题里的第几份。"""
+    found = asked(text, TODAY)
+    return [place for place, title in enumerate(titles) if found.fits(title)]
+
+
+@pytest.mark.parametrize("text", [
+    " 的护城河", " 业绩", " 业绩会说了什么", " 财报季怎么看", "今年报税 ", "集中报道 ", " earnings call",
+    " 三季度毛利率",
+])
+def test_other_questions_are_left_alone(text):
+    assert asked(text, TODAY) is None
+
+
+@pytest.mark.parametrize(("text", "titles", "places"), [
+    (" 财报", CN, [0, 1, 2, 3, 4, 5]),
+    (" 年报", CN, [3, 4, 5]),
+    (" 年报", HK, [3]),
+    (" 年报", US, [1]),
+    (" 年报", FISCAL, [2]),
+    (" 10-K", US, [1]),
+    (" 半年报", CN, [1]),
+    (" 中报", HK, [1]),
+    (" 中期业绩公告", FISCAL, [0]),
+    (" 三季报", CN, [0]),
+    (" 前三季度财报", CN, [0]),
+    (" 三季报", FISCAL, [0]),
+    (" 二季度财报", HK, [1]),
+    (" 二季度财报", CN, [1]),
+    (" 四季度业绩", HK, [3]),
+    (" Q3财报", HK, [0]),
+    (" 2026Q1财报", CN, [2]),
+    (" 3Q26 财报", HK, [0]),
+    (" 1H26 财报", CN, [1]),
+    (" 季报", CN, [0, 2]),
+    (" 10-Q", US, [0]),
+    (" 最近几个季度的财报", CN, [0, 1, 2, 3, 4, 5]),
+    (" 2025年报", CN, [3]),
+    (" 25年年报", CN, [3]),
+    (" 去年的财报", CN, [3]),
+    (" 今年的财报", CN, [0, 1, 2]),
+    (" 2024年和2025年的年报", CN, [3, 4]),
+    (" 近10年财报", CN, [0, 1, 2, 3, 4, 5]),
+    (" 2027财年 财报", US, [0]),
+    (" 2019年年报", CN, []),
+])
+def test_which_filings_a_question_means(text, titles, places):
+    assert fitting(text, titles) == places
+
+
+@pytest.mark.parametrize("text", [
+    " 财报", " 年报", " 2025年的财报", " 2026年第三季度业绩", " 历年年报", " 的财报 pdf", " FY2025 财报",
+    "帮我找 的年报原文",
+])
+def test_searching_for_the_document_itself_lists_them_all(text):
+    found = asked(text, TODAY)
+    assert found.every and found.whole
+
+
+@pytest.mark.parametrize("text", [
+    " 最新财报", " 最近的财报", " 财报解读", "分析一下 最近的财报", " 最新财报讲了什么", "总结一下 三季报的要点",
+    "对比 和 最近的财报", "帮我看看 的年报有没有值得注意的地方", " 上个季度的业绩怎么样", " 今年的业绩怎么样",
+])
+def test_a_question_about_the_whole_filing(text):
+    found = asked(text, TODAY)
+    assert found.whole and not found.every
+
+
+@pytest.mark.parametrize(("text", "part"), [
+    (" 年报 直销", "直销"), (" 财报 广告收入", "广告收入"), (" 2025年财报里直销怎么样", "直销"), (" 财报 云", "云"),
+    (" 2026年第三季度业绩公告 游戏", "游戏"), (" 财报 毛利率为什么下降", "毛利率为 下降"),
+])
+def test_a_question_about_one_part_of_it(text, part):
+    """part 和问题一样长，留下的字还在原来的地方。"""
+    found = asked(text, TODAY)
+    assert not found.whole and not found.around
+    assert found.part.split() == part.split() and len(found.part) == len(text)
+
+
+@pytest.mark.parametrize("text", [" 财报 收入", " 最新财报的利润同比增长多少", " 财报 营收"])
+def test_the_totals_are_the_whole_of_it(text):
+    assert asked(text, TODAY).whole
+
+
+def test_what_happened_around_the_day_it_came_out():
+    assert asked(" 财报后为什么大跌", TODAY).around and asked(" 三季报发布前后股价", TODAY).around
+    assert not asked(" 财报 前景", TODAY).around and not asked(" 财报里的后付费", TODAY).around
+
+
+def test_whether_a_period_was_named():
+    assert asked(" 三季报 分红", TODAY).dated and asked(" 2025年财报 分红", TODAY).dated
+    assert not asked(" 财报 分红", TODAY).dated and not asked(" 最新财报 分红", TODAY).dated
+
+
+@pytest.mark.parametrize(("text", "titles", "places"), [
+    ("分析一下 的财报", CN, [0]),
+    (" 财报 毛利率", HK, [0]),
+    (" 三季报讲了什么", CN, [0]),
+    (" 历年财报", CN, [0, 3, 4, 5]),  # 最近一期，加各年的年报
+    (" 近三年年报的变化", CN, [3, 4, 5]),
+    (" 最近几个季度的财报", CN, [0, 1, 2, 3]),
+    (" 去年的财报讲了什么", CN, [3]),
+    (" 今年的财报讲了什么", CN, [0, 1, 2]),
+    (" 2025年和2026年的财报", HK, [0, 3]),
+])
+def test_which_filings_are_read(text, titles, places):
+    found = asked(text, TODAY)
+    articles = [{"id": place, "title": title} for place, title in enumerate(titles) if found.fits(title)]
+    assert [article["id"] for article in found.reading(articles, 4)] == places
+
+
+def test_every_company_named_gets_its_own_filing():
+    articles = [{"id": 1, "title": HK[0]}, {"id": 2, "title": HK[1]}, {"id": 3, "title": "另一家2026年中期业绩公告"},
+                {"id": 4, "title": "另一家2025年全年业绩公告"}]
+    assert [item["id"] for item in asked("对比 和 最近的财报", TODAY).reading(articles, 4)] == [1, 3]
+    assert [item["id"] for item in asked("对比 和 历年财报", TODAY).reading(articles, 4)] == [1, 2, 3, 4]
+    assert [item["id"] for item in asked("对比 和 今年的财报", TODAY).reading(articles, 2)] == [1, 3]
+
+
+@pytest.mark.parametrize("said, cut", [
+    (" 财报里营销服务收入", " 财报 营销服务收入"), (" 年报里面电池卖给谁", " 年报 电池卖给谁"),
+    (" 三季报中营业收入", " 三季报 营业收入"), (" 财报上外卖亏多少", " 财报 外卖亏多少"),
+    (" 财报中心", " 财报中心"), (" 年报上市前", " 年报上市前"), (" 公里里程", " 公里里程"),
+])
+def test_the_topic_is_kept_apart_from_the_word_inside(said, cut):
+    """「财报里营销服务收入」，切词切出来的是「里营」。"""
+    assert apart(said) == cut
+
+
+def test_what_a_filing_shows_first():
+    def first(*bodies: str) -> tuple:
+        told = opening([{"ord": at, "heading": "", "body": body} for at, body in enumerate(bodies)])
+        return told.at, len(told.lines)
+
+    promise = "本公司董事会保证本公告内容真实、准确、完整，并承担法律责任。"
+    table = [f"{name}：2026年 5,472；2025年 4,111" for name in ("收入", "毛利", "净利润")]
+    figures = "\n".join(["（人民币千元）", *table])
+    assert first(promise, "收入：2026年 5,472；2025年 4,111", figures) == ((2,), 3)
+    # 在美国上市的公司用几句话报；收入、利润切在两段里的，两段都摆。
+    said = "• 净收入为人民币279亿元，同比减少1.8%。\n• 净利润为人民币84亿元。"
+    shops = "\n".join(f"{name}：2026年 5；2025年 4" for name in ("门店", "员工", "城市"))
+    assert first(promise, shops, said) == ((2,), 2)
+    assert first(promise, "净营业收入为193亿元人民币，同比上升5%。", "净利润为49亿元人民币。") == ((1, 2), 2)
+    # 哪里都没报的，从头一段写着几行数的看起；一行数都没有，从头看起。
+    assert first(promise, shops) == ((1,), 0) and first(promise, "这一段只有话。") == ((0,), 0)

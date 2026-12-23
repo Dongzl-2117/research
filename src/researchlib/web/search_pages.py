@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import secrets
 from dataclasses import replace
@@ -26,6 +27,7 @@ from markupsafe import Markup
 
 from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
 from researchlib.filings import on_request
+from researchlib.filings.topic import footnote
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
@@ -238,10 +240,19 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
 
 def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=()) -> readable.Shown:
-    """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。"""
-    shown = readable.excerpt(
-        readable.tidy(fragment.text), groups, near=fragment.peak.body or "", told=told, asked=asked
-    )
+    """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。
+
+    点名要的那份财报（「腾讯 财报」）正文里没有这几个字，先摆它报收入和利润的那几行（fragment.quotes）；问的是里面
+    哪一块的，从公司讲它的那一句摆起（fragment.near）。
+    """
+    lines = readable.tidy(fragment.text)
+    if fragment.quotes is not None:
+        shown = readable.quoted(lines, fragment.quotes)
+    elif fragment.near:
+        shown = readable.excerpt(lines, fragment.groups, near=fragment.near, skip=footnote)
+    else:
+        shown = readable.excerpt(
+            lines, groups, near=fragment.peak.body or "", told=told, asked=asked, skip=footnote if filing else None)
     return readable.filed(shown, rows=TABLE_ROWS) if filing else shown
 
 
@@ -250,9 +261,12 @@ def _best_first(laid: list, official: set[str], lay) -> list:
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
     按意思找来的（一个词都没写到）没法这样比，取中间；公司财报的表格满是「利润」「成本」，也取中间。
+    点名要的那份财报（「腾讯 财报」）不参加，一直在最前面。
     """
     def rank(item) -> float:
         fragment, shown = item
+        if fragment.asked:
+            return -math.inf
         known = shown.answers and fragment.source_id not in official
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
@@ -271,7 +285,7 @@ def _told_once(laid: list, lay) -> list:
     """先摆的几句和前面一条是同一段话的，换成这一段里别的几句（lay）；换出来没答上问的，这条不列。
 
     Stratechery 常整段引自己写过的，两篇各译了一遍，检索按字面比（_EvidenceCopies）认不出来；
-    引完接着往下说的几句，才是这一篇要讲的。后面那条多说了不少的照列。
+    引完接着往下说的几句，才是这一篇要讲的。后面那条多说了不少的照列，点名要的财报每一份都列。
     """
     kept: list = []
 
@@ -282,7 +296,7 @@ def _told_once(laid: list, lay) -> list:
         ), "")
 
     for fragment, shown in laid:
-        if before := told(shown):
+        if not fragment.asked and (before := told(shown)):
             shown = lay(fragment, before)
             if shown.answers < ANSWERS_LEAST or told(shown):
                 continue

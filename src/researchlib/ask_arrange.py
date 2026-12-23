@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 from researchlib import ask_picks, ask_quotes, readable
 from researchlib.filings import PAGE_ROW, name_above, row
+from researchlib.filings.accounts import STATEMENT
 
 # 一处原文多少字。太短看不出在说什么，太长手机上要翻两三屏，后面的就没人读了。
 CUT_LEAST = 40
@@ -139,7 +140,7 @@ def candidates(
     """拿来选的几十条资料，和分批读的时候记下的「它讲清楚了什么」。
 
     notes 是各批交回来的（ask._read_batches），挑出来的按要紧的先后放，连前后文不超过 room 个字。没分批读的全都给。
-    公司自己的利润表（ask_books）不用挑，一定放进去，也不补前后文。
+    公司自己报的账（ask_books）不用挑，一定放进去，也不补前后文。
     """
     books = [item for item in passages if item.get("books")]
     room -= sum(len(item["text"]) + ask_picks.HEAD_CHARS for item in books)
@@ -165,7 +166,9 @@ def credit(item: dict) -> str:
     """谁写的、哪一天、哪一篇。"""
     title = item.get("title") or ""
     parts = [item.get("author") or "", item.get("date") or "", title if "《" in title else f"《{title}》"]
-    return " · ".join(part for part in [*parts, "公司自己的利润表" if item.get("books") else ""] if part)
+    # 12-23 以前存下来的回答，利润表那几条写的是 true。
+    books = STATEMENT if item.get("books") is True else item.get("books")
+    return " · ".join(part for part in [*parts, books] if part)
 
 
 def name_row(item: dict, page: Page, cut: Cut) -> str:
@@ -196,11 +199,12 @@ def parse(reply: str) -> dict | None:
     return data if data is not None and isinstance(data.get("groups"), list) else None
 
 
-def settle(data: dict, pages: Mapping[int, Page], *, once: Collection[int] = ()) -> Arranged:
+def settle(data: dict, pages: Mapping[int, Page], *, once: Mapping[int, str] | None = None) -> Arranged:
     """照编号把原文取出来。编号对不上的、和前面重复的不要，空了的组不要，开头几句的编号换成页面上的第几处。
 
-    once 是公司自己的利润表那几条，一页最多用一处。
+    once 是公司自己的利润表那几条：{编号: 哪家公司的}，一家最多用一处，比两家的各摆一处。
     """
+    once = once or {}
     groups: list[Group] = []
     kept: list[Cut] = []
     for raw in data["groups"]:
@@ -211,7 +215,7 @@ def settle(data: dict, pages: Mapping[int, Page], *, once: Collection[int] = ())
             cut = _cut(pick, pages, once) if isinstance(pick, dict) else None
             if cut is None or len(cuts) == EACH or len(kept) == CUTS or any(_same(cut, other) for other in kept):
                 continue
-            if cut.n in once and any(other.n in once for other in kept):
+            if cut.n in once and any(once.get(other.n) == once[cut.n] for other in kept):
                 continue
             cuts.append(cut)
             kept.append(cut)

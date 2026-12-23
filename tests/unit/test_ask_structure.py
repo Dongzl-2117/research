@@ -8,6 +8,7 @@ import pytest
 from researchlib import ask as ask_module
 from researchlib import ask_arrange, ask_forms, ask_quotes, ask_style
 from researchlib.config import Settings
+from researchlib.filings import accounts
 
 SAID = "客人为了抽到喜欢的那一个会一买再买，一个盲盒卖 59 元，做出来只要十几块，差的四十多块就是它赚的钱"
 BOOKS = "\n".join((
@@ -138,6 +139,34 @@ def test_the_companys_own_books_skip_the_readers_and_always_reach_the_arranger(m
     fake = model(picks=[(1, 1, 1)])
     _compose(FORM, items)
     assert ask_module.BOOKS_CHECK not in fake.rechecking[0][0]
+
+
+def test_comparing_two_companies_shows_the_books_of_each(model):
+    """放在一起比的两家各摆一处利润表，同一家的几份只摆先选的那份。"""
+    items = _items(4)
+    titles = {1: "泡泡玛特2025年全年业绩公告", 2: "泡泡玛特2024年全年业绩公告", 3: "农夫山泉2025年全年业绩公告"}
+    for at, title in titles.items():
+        items[at] = _filing(items[at], books=accounts.STATEMENT, title=title, text=BOOKS.replace("9,749", f"{at},749"))
+    model(picks=[(1, 1, 1), (2, 3, 5), (3, 3, 5), (4, 3, 5)])
+    answer, _name = _compose(ask_forms.clean("compare", {"a": "泡泡玛特", "b": "农夫山泉"}), items)
+    assert [f"毛利：2025年 {at},749,174" in answer for at in (1, 2, 3)] == [True, False, True]
+
+
+def test_asking_about_a_filing_puts_its_main_figures_first(model, monkeypatch):
+    """问的就是财报：它报的收入和利润不用挑、一定拿得到，照另一份说明排；问两家的可以各放一处，从头看的那一步不删。"""
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 300)
+    monkeypatch.setattr(ask_module, "BATCH_CHARS", 100)
+    items = _items(5)
+    for at in (1, 3):
+        items[at] = _filing(items[at], books=accounts.FIGURES, text=BOOKS.replace("9,749", f"{at},749"))
+    fake = model(picks=[(2, 3, 5), (4, 3, 5), (1, 1, 1)])
+    answer, _name = _compose(ask_forms.clean("free", {"question": "对比两家最近的财报"}), items)
+    assert len(fake.reading) == 3 and not any(accounts.FIGURES in text for _system, text in fake.reading)
+    [(system, text)] = fake.arranging
+    assert system.endswith(ask_module.FIGURES_PICKS) and ask_module.BOOKS_PICKS not in system
+    assert text.count(f" · {accounts.FIGURES}\n") == 2
+    assert "毛利：2025年 1,749,174" in answer and "毛利：2025年 3,749,174" in answer
+    assert fake.rechecking[0][0].endswith(ask_module.FIGURES_CHECK)
 
 
 def test_a_company_with_only_its_books_in_the_library_still_gets_an_answer(model, monkeypatch):

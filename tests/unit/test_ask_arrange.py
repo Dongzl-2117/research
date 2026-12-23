@@ -295,12 +295,14 @@ def _books(n):
 
 def test_a_companys_own_books_are_used_once_a_page():
     shop, one, two = _item(3, SHOP), _books(8), _books(9)
-    page = arrange.settle(
-        _reply(("工资", [_pick(3, 2, 3), _pick(8, 3, 5)]), ("利润", [_pick(9, 3, 5)]), lead="毛利 97 亿元[8]。"),
-        _pages(shop, one, two), once={8, 9},
-    )
+    reply = _reply(("工资", [_pick(3, 2, 3), _pick(8, 3, 5)]), ("利润", [_pick(9, 3, 5)]), lead="毛利 97 亿元[8]。")
+    page = arrange.settle(reply, _pages(shop, one, two), once={8: "青石洗衣", 9: "青石洗衣"})
     assert [cut.n for cut in page.cuts] == [3, 8] and page.lead == "毛利 97 亿元[2]。"
     assert arrange.credit(one).endswith("》 · 公司自己的利润表") and arrange.credit(shop).endswith("》")
+    # 放在一起比的两家，各摆一处。
+    other = _books(9) | {"text": BOOKS.replace("76；", "11；").replace("02；", "35；")}
+    page = arrange.settle(reply, _pages(shop, one, other), once={8: "青石洗衣", 9: "白鹭洗衣"})
+    assert [cut.n for cut in page.cuts] == [3, 8, 9]
 
 
 def test_a_table_reaches_the_profit_line():
@@ -320,7 +322,7 @@ def test_a_table_reaches_the_profit_line():
         for name, values in figures.items()
     ]
     table = _item(8, "\n".join(["〔第 37 页〕", "（百万美元）", *rows]), books=True, official=True)
-    [cut] = arrange.settle(_reply(("账", [_pick(8, 2, 8)])), _pages(table), once={8}).cuts
+    [cut] = arrange.settle(_reply(("账", [_pick(8, 2, 8)])), _pages(table), once={8: "青石洗衣"}).cuts
     assert cut.text.split("\n") == rows and len(cut.text) > arrange.CUT_MOST
 
 
@@ -328,7 +330,7 @@ def test_an_income_statement_is_shown_from_revenue_down_to_what_is_left():
     """只摆收入、不摆剩下多少，读者算不出钱从哪里来。别的表格照模型取的几行摆。"""
     other = BOOKS.replace("76；", "11；").replace("02；", "35；")
     pages = _pages(_books(8), _item(9, other, official=True))
-    page = arrange.settle(_reply(("账", [_pick(8, 3)]), ("别的", [_pick(9, 3, 4)])), pages, once={8})
+    page = arrange.settle(_reply(("账", [_pick(8, 3)]), ("别的", [_pick(9, 3, 4)])), pages, once={8: "青石洗衣"})
     whole = BOOKS.split("\n")[3:6]
     assert [cut.text.split("\n") for cut in page.cuts] == [whole, other.split("\n")[3:5]]
     # 从头看的那一步把它改短了，照样摆到利润。
