@@ -198,6 +198,12 @@ def test_asking_whether_is_not_what_to_look_for(typed, left):
     assert asked(typed) == left
 
 
+def test_a_question_that_is_nothing_but_the_way_of_asking_keeps_its_words():
+    assert asked("值不值得买？", alone=True) == "值得买？" and asked("为什么贵呢", alone=True) == "为什么贵呢"
+    # 旁边有公司名的、还有别的字的，照旧拿掉。
+    assert asked(",值不值得买", alone=False) == ", 买" and asked("什么样的公司值得买", alone=True) == "什么样的公司 买"
+
+
 def _said(*texts: str) -> tuple[list[Piece], str]:
     starts = [0, *accumulate(map(len, texts))]
     pieces = [

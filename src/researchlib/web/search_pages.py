@@ -65,7 +65,7 @@ PAGE_SIZE = 20
 # 公司财报的表格，一条里至少摆几行。
 TABLE_ROWS = 5
 # 和前面一条重了、换成别的几句的，把问的答上这么多才列。
-ANSWERS_LEAST = 0.5
+ANSWERS_LEAST = 0.65
 QUERY_CHARS = 500
 # 时间那一栏逐年列几年，再往前并成一项。
 YEARS = 5

@@ -777,7 +777,7 @@ def analyze(
         for start, end, _names in reversed(persons):
             masked = masked[:start] + _SPLITTER + masked[end:]
         whole = masked == piece
-        masked = apart(query_words.asked(masked))
+        masked = apart(query_words.asked(masked, alone=whole))
         rest = _pieces(conn, masked)
         tokens = _content_tokens(conn, rest, alone=whole)
         # 整句就是一个说法的（「越跌越卖」）照原样找。

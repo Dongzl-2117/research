@@ -35,7 +35,7 @@ PLACES = frozenset("里中上下内外")
 WHEN = frozenset("年月周日天新")
 # 去掉它意思就反了的副词。别的副词（太、越、更、都）去掉，要找的还是那件事。
 NEGATIVE = frozenset("不没未无非")
-# 「是不是」「会不会」「值不值得」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「值得」「贵」「重要」。
+# 「是不是」「会不会」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「是」「会」「贵」「重要」。
 EITHER = re.compile(r"([\u3400-\u9fff]{1,2})[不没]\1")
 # 问句里只带着口气、说不出在问什么的几个字，切词以前先拿掉。拿它们去找，「什么样的管理层值得信任」头一条是官方通稿里的
 # 「值得信任」；留在句子里还会把旁边的字切错，「餐饮这门生意为什么难做」切成「门生」「意为」。「跌到底了」不算。
@@ -97,9 +97,16 @@ def is_cjk(text: str) -> bool:
     return bool(text) and all("\u3400" <= char <= "\u9fff" for char in text)
 
 
-def asked(text: str) -> str:
-    """把「是不是太贵」「会不会被颠覆」里的问法还原成「是太贵」「会被颠覆」，只带着口气的字（FILLER）换成空格。"""
-    return FILLER.sub(" ", EITHER.sub(r"\1", text))
+def asked(text: str, *, alone: bool = False) -> str:
+    """把「是不是太贵」「会不会被颠覆」里的问法还原成「是太贵」「会被颠覆」，只带着口气的字（FILLER）换成空格。
+
+    alone 是读者一共就打了这几个字：换完只剩一个字的（「值不值得买」）不换，照「值得买」找。
+    """
+    plain = EITHER.sub(r"\1", text)
+    bare = FILLER.sub(" ", plain)
+    if alone and sum(char.isalnum() and char not in "吗呢啊吧嘛么了" for char in bare) < 2:
+        return plain
+    return bare
 
 
 def crossings(pieces: Sequence[Piece]) -> list[str]:
