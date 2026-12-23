@@ -30,6 +30,8 @@ from zoneinfo import ZoneInfo
 from researchlib import ask_books, ask_forms, embeddings
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
+from researchlib.filings import row as cells_in
+from researchlib.filings import title_parts
 from researchlib.filings.accounts import FIGURES, figures
 from researchlib.mentions import iter_alias_specs, load_company_rows
 from researchlib.own_words import OwnWords
@@ -72,6 +74,10 @@ LISTED = 60
 RECENT_DAYS = 300
 # 问的是好几期财报的，最多读这么多份。
 FILINGS_READ = 4
+# A 股的一季报、三季报只有几张表：写成句子的不到这么多字。357 份里 A 股季报多半在一千五以下，别的几乎都在两千以上。
+TABLES_ONLY = 2000
+_QUARTER = re.compile(r"第[一三]季度报告$")
+_SENTENCE = re.compile(r"。|[a-z]\.(?:\s|$)")
 # 美股年报开头这一章有几十页，讲公司做什么，数和原因都在后面几章（filings.glossary）。
 BUSINESS_CHAPTER = "业务介绍"
 # 按天的那一页：这一天的几篇整篇给，最多占这么多，别的留给更早的。
@@ -318,7 +324,14 @@ def _with_filings(
     # 问里面哪一块的，搜索页最前面摆的那一段一定读到：最近那一份没讲分红的，它在前面那一份里。
     first = [] if asked.whole else _filings_ahead(conn, found.query, *within, alone=False)[0]
     reading = asked.reading(articles, FILINGS_READ)
+    rows = {article["id"]: _article_rows(conn, replace(scope, article_id=article["id"])) for article in reading}
     others = [article for article in articles if article not in reading]
+    if not (asked.dated or asked.several):
+        # 只有几张表的，生意怎么样、为什么变都没有写：它前面最近的一份半年报、年报也读。
+        fuller = {article["id"]: _fuller(article, articles) for article in reading
+                  if _told(rows[article["id"]]) < TABLES_ONLY}
+        if any(fuller.values()):
+            reading, others = [one for article in reading for one in (article, *fuller.get(article["id"], []))], []
     count, chars = BUDGETS[purpose].passages // 2, BUDGETS[purpose].chars // 2
     enough = chars // 3
     own: list[Passage] = []
@@ -327,30 +340,51 @@ def _with_filings(
         left = 1 + len(reading)
         share = Budget(count // left, chars // left, count // left)  # 前面几份没用完的，留给后面的
         this = replace(scope, article_id=article["id"])
-        part = _read_filing(conn, "" if asked.whole else text, this, sources, purpose, expansions, share)
+        part = _read_filing(
+            conn, "" if asked.whole else text, rows.get(article["id"]) or _article_rows(conn, this), this, sources,
+            purpose, expansions, share, totals=asked.totals)
         count -= len(part)
         chars -= sum(_length(passage) for passage in part)
         own += part
         if not reading and others and sum(_length(passage) for passage in own) < enough:
-            # A 股的一季报、三季报只有几张表，为什么变没有写：它前面那一份（半年报、年报）也读。
             reading, others = others[:1], []
     told = [passage for fragment in first for passage in fragment.blocks]
     return _merge([[*own, *told, *found.passages]], purpose)
 
 
-def _read_filing(conn, text: str, scope: Scope, sources, purpose, expansions, share: Budget) -> list[Passage]:
-    """这一份财报。装得下的整份给；装不下的按问题挑，没问具体哪一块的（text 是空的）从头读，业务介绍放到最后。
+def _told(rows: list[dict]) -> int:
+    """写成句子的有多少字，表格的行不算。"""
+    lines = (line for row in rows for line in row["body"].split("\n") if _SENTENCE.search(line))
+    return sum(len(line) for line in lines if not ((cells := cells_in(line)) and cells.values))
 
-    没问具体哪一块的，报主要数字的那一段先占好地方、标上 books：排的那一步一定拿得到，读者先看到这一期收了多少、
-    赚了多少。
+
+def _fuller(article: dict, articles: list[dict]) -> list[dict]:
+    """同一家的，它前面最近的一份半年报、年报。articles 新的在前。"""
+    company = title_parts(article["title"])[0]
+    before = articles[articles.index(article) + 1 :]
+    return [
+        other for other in before if title_parts(other["title"])[0] == company and not _QUARTER.search(other["title"])
+    ][:1]
+
+
+def _read_filing(
+    conn, text: str, rows: list[dict], scope: Scope, sources, purpose, expansions, share: Budget, *, totals: bool,
+) -> list[Passage]:
+    """这一份财报（rows 是它的各段）。装得下的整份给；装不下的按问题挑，没问具体哪一块的（text 是空的）从头读，业务介绍
+    放到最后。
+
+    要先看这一期收了多少、赚了多少的（totals），报主要数字的那一段先占好地方、标上 books：排的那一步一定拿得到。
     """
-    rows = _article_rows(conn, scope)
-    books = set() if text else {rows[number]["ord"] for told in figures(rows) for number in told.at}
+    books = {rows[number]["ord"] for told in figures(rows) for number in told.at} if totals else set()
     if len(rows) > share.passages or sum(len(row["body"]) for row in rows) > share.chars:
         if text:
-            found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions, budget=share)
+            first = [row for row in rows if row["ord"] in books]
+            left = Budget(
+                share.passages - len(first), share.chars - sum(len(row["body"]) for row in first), share.per_article)
+            found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions, budget=left)
             if found.passages:
-                return found.passages
+                asked = [passage for passage in found.passages if passage.ord not in books]
+                return sorted([*_marked(first, books), *asked], key=lambda passage: passage.ord)
         kept, used = [], 0
         for row in sorted(
             rows, key=lambda row: (row["ord"] not in books, (row["heading"] or "").startswith(BUSINESS_CHAPTER)),
@@ -360,6 +394,10 @@ def _read_filing(conn, text: str, scope: Scope, sources, purpose, expansions, sh
                 break
             kept.append(row)
         rows = sorted(kept, key=lambda row: row["ord"])
+    return _marked(rows, books)
+
+
+def _marked(rows: list[dict], books: set[int]) -> list[Passage]:
     return [replace(_passage_from_row(row), books=FIGURES if row["ord"] in books else "") for row in rows]
 
 
