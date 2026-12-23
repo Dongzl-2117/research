@@ -854,21 +854,25 @@ def _version(form: dict | None) -> int:
     return ask_forms.VERSION if form is not None else 0
 
 
-def written(conn, question: str, stored_scope: dict, choice: AskModel) -> int | None:
-    """同一个问题、同一个范围最近写好的（没有就是正在写的）那一条。写法旧了的、有几批资料没读到的不算；
-    这次要全读，只读了一部分的快答也不算。"""
+def written(
+    conn, question: str, stored_scope: dict, choice: AskModel, *, since: int | None = None
+) -> int | None:
+    """同一个问题、同一个范围最近写好的（没有就是正在写的）那一条。有几批资料没读到的不算；这次要全读，只读了一部分的
+    快答也不算。写法旧了的不算，除非给了 since：从那一版起的都算，先认现在这一版的。"""
+    current = _version(stored_scope.get("form"))
+    versions = [str(version) for version in range(current if since is None else min(since, current), current + 1)]
     row = conn.execute(
         """
         SELECT id FROM llm_answers
         WHERE question = %s AND scope = %s AND status IN ('done', 'running')
           AND created_at > now() - make_interval(days => %s)
-          AND coalesce(stats ->> 'version', '0') = %s
+          AND coalesce(stats ->> 'version', '0') = ANY (%s)
           AND coalesce(stats -> 'failed_batches', '[]') = '[]'
           AND (%s OR coalesce(stats -> 'llm' ->> 'depth', 'full') = 'full' OR stats -> 'read_all' = 'true')
-        ORDER BY status = 'done' DESC, created_at DESC
+        ORDER BY coalesce(stats ->> 'version', '0') = %s DESC, status = 'done' DESC, created_at DESC
         LIMIT 1
         """,
-        (question, Jsonb(stored_scope), REUSE_DAYS, str(_version(stored_scope.get("form"))), choice.fast),
+        (question, Jsonb(stored_scope), REUSE_DAYS, versions, choice.fast, str(current)),
     ).fetchone()
     return int(row["id"]) if row else None
 

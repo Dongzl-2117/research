@@ -326,6 +326,22 @@ def test_pointing_to_another_article_is_not_part_of_the_point():
     assert readable.excerpt([told + "（"], STREET).text == told
 
 
+def test_a_sentence_that_only_points_back_is_not_the_answer():
+    listed = "3.机器坏了两小时就有人来修。"
+    points = "以上 3 点就是好店的标准，青石、白石都是这样做的。"
+    told = "一家店好不好，看客人来第二次的时候还排不排得上机器，标准只有这一条。"
+    groups = [(2.0, ["好店", "店好"]), (1.0, ["标准"])]
+    shown = readable.excerpt([listed, points, told], groups)
+    assert "标准只有这一条" in shown.key and "以上" not in shown.key
+    # 整段只有这一句写着要找的词：从它摆起，不画线，算没答上，排到后面去。
+    after = "我不去的那几家，机器坏了三天没人管。" * 6
+    only = readable.excerpt([listed, "别的话说了很多很多。" * 12, points + after], groups)
+    assert only.text == points + after and only.answers == 0 and not only.key
+    # 「以上海为例」「10 元以上」说的不是前面那一列。
+    for text in ("以上海的店为例，好店的标准是客人排不排得上机器。", "标准是一天洗 80 桶以上，这样的好店才赚钱。"):
+        assert readable.excerpt([text], groups).answers > 0
+
+
 def test_what_was_told_before_is_not_told_again():
     groups = [(1.0, ["回购"]), (1.0, ["现金"])]
     quoted = "这家公司账上躺着三百亿现金，宁可放着，等便宜的时候才回购，因为买贵了是替走掉的股东抬价。"
@@ -402,6 +418,28 @@ def test_runs_of_marks_do_not_stall():
     for mark in ("…", "，", "。", ". ", "；", "！？"):
         readable.excerpt(readable.tidy("开市客赚钱" + mark * 20000 + "开市客"), SHOP)
     assert time.monotonic() - started < 5
+
+
+def test_the_rows_the_opening_talks_about_are_pointed_out():
+    lines = [
+        "（截至12月31日止年度，百万元）", "Net sales〔净销售收入〕：2026年 972；2025年 880",
+        "会员费收入：2026年 59；2025年 53", "经营费用：", "Merchandise costs〔销售成本〕：2026年 842；2025年 780",
+        "经营利润：2026年 116；2025年 103",
+        "所得税：2026年 30；2025年 27",
+    ]
+    every = readable.units(lines)
+    table = readable.filed(readable.show(lines, every[1], every[5]))
+
+    def rows(said, shown=table):
+        return [line[0][0].split("：")[0] for line in readable.pointed(shown, said).lines if line[0][1] == "key"]
+
+    assert rows("经营利润约一半来自会员费。") == ["会员费收入", "经营利润"]
+    # 没说到的、只有两个字一样的（「经营」「销售」）、收着没摆出来的那一行，都不标；字一个不改。
+    assert rows("它在经营上省，销售也省。") == rows("所得税交得少。") == rows("") == []
+    assert readable.pointed(table, "会员费").text == table.text
+    # 摆出来的行行都说到，标了等于没标。
+    two = readable.filed(readable.show(lines, every[2], every[2]))
+    assert rows("会员费收入涨了。", two) == []
 
 
 def test_a_figure_or_a_date_is_not_cut_at_its_comma():

@@ -147,6 +147,9 @@ def test_ask_scoped_to_a_feishu_folder_only_reads_its_subtree(conn, settings, mo
     assert {p.article_id for p in found.passages} == {child}
     assert found.outline_label == "这个目录下的文章"
     assert found.outline[0] == "拼多多投资研究" and "物流" in found.outline
+    # 没有词能找的，读目录里各篇的开头，不按这句话的意思去找。
+    whole = retrieve(conn, "为什么贵", scope, sources, purpose="llm")
+    assert {p.article_id for p in whole.passages} == {pdd, child}
 
     monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: False)
     with TestClient(create_app(settings)) as client:

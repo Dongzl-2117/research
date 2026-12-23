@@ -11,6 +11,7 @@ import re
 from markupsafe import Markup, escape
 
 from researchlib import filings, readable
+from researchlib.ask_quotes import squash
 from researchlib.present_text import polish_display_text
 
 # 小标题比这长的多半是一整段正文（飞书笔记把一段话标成标题），不跟在文章名后面。
@@ -20,6 +21,8 @@ HEADING_CHARS = 40
 # 手机上摆得下的列数，再多的左右滑着看。
 _COLUMNS = 3
 _GLOSS = re.compile(r"〔[^〔〕]{1,40}〕")
+# 列名「2026年8月30日止52周」在手机上要折成两三行：折在这几处，不把「52周」拆开。
+_FOLD = re.compile(r"(?<=[年月止])(?=\d)")
 
 
 def words(shown: readable.Shown) -> Markup:
@@ -58,7 +61,8 @@ def _table(rows: list[tuple[tuple, filings.Row]]) -> Markup:
     names = next(row.names for _line, row in rows if row.values)
     head, body = Markup(""), Markup("")
     if any(names):
-        cells = Markup("").join(Markup('<th scope="col">{}</th>').format(_glossed(escape(name))) for name in names)
+        folded = (Markup(_FOLD.sub("<wbr>", _glossed(escape(name)))) for name in names)
+        cells = Markup("").join(Markup('<th scope="col">{}</th>').format(name) for name in folded)
         head = Markup("<thead><tr><td></td>{}</tr></thead>").format(cells)
     hidden = [all(look == "rest" for _text, look in line) for line, _row in rows]
     for (line, row), rest in zip(rows, hidden, strict=True):
@@ -105,6 +109,8 @@ def _line(line) -> Markup:
 
 
 def heading(text: str | None, title: str) -> str:
-    """跟在文章名后面的小标题。太长的、和文章名一样的不写。"""
+    """跟在文章名后面的小标题。太长的、和文章名一样的、只是文章名截短了的（「青石洗衣不请店员，...」）不写。"""
     shown = polish_display_text(text or "").strip()
-    return "" if len(shown) > HEADING_CHARS or shown == title else shown
+    start = shown.rstrip(".… ")
+    same = shown == title or start != shown and squash(title).startswith(squash(start))
+    return "" if len(shown) > HEADING_CHARS or same else shown

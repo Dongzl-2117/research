@@ -150,6 +150,24 @@ def test_replaced_prompts_keep_their_own_braces():
     )
 
 
+def test_a_question_with_several_steps_asks_every_batch_for_each_of_them():
+    explain = ask_forms.pick_prompt(ask_forms.clean("explain", {"company": "青石洗衣"}))
+    steps = ask_forms.FORMS["explain"].steps
+    assert explain.count("\n# ") == len(steps) == 7 and all(f"\n# {step}\n[编号]" in explain for step in steps)
+    assert "每一样最多 2 条" in explain and "最多挑" not in explain
+    compare = ask_forms.pick_prompt(ask_forms.clean("compare", {"a": "青石洗衣", "b": "Bluewash"}))
+    assert "\n# 青石洗衣怎么赚钱" in compare and "\n# Bluewash 怎么赚钱" in compare
+    # 真的买了多少、卖了多少单列一样，写着「只谈股价的不挑」也不算进去。
+    change = ask_forms.clean("change", {"author": "王小明", "company": "青石洗衣"})
+    assert "\n# 当时的价钱，他买了、加了、卖了，还是没有动\n[编号]" in ask_forms.pick_prompt(change)
+    assert "不算只谈股价" in ask_forms.pick_prompt(change)
+    assert "不算下面说的「只谈股价」" in ask_forms.arrange_prompt(change)
+    # 要讲哪几样事先不知道的，照旧挑一串。
+    free = ask_forms.pick_prompt(ask_forms.clean("free", {"question": "青石洗衣贵吗"}))
+    assert "最多挑 10 条，一行一条" in free and "\n# " not in free
+    assert not any("{" in text for text in (explain, compare, free))
+
+
 @pytest.mark.parametrize("text", ["2026-12-02", "2026/12/2", "2026年12月2日", " 2026 年 12 月 2 日 ", "2026-12-02日"])
 def test_a_day_is_stored_one_way_however_it_was_written(text):
     form = ask_forms.clean("day", {"day": text})

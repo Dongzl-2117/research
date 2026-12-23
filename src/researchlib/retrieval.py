@@ -54,7 +54,8 @@ STOPWORDS = frozenset(
     {
         "什么", "怎么", "怎么样", "怎么看", "如何", "哪些", "哪个", "哪位", "为什么", "是否", "有没有", "能否",
         "看法", "观点", "认为", "看待", "觉得", "判断", "讨论", "讨论过", "提到", "提过", "说过", "讲过", "谈到",
-        "谈过", "写过", "最近", "近期", "最新", "目前", "现在", "如今", "这个", "那个", "这些", "那些", "他们",
+        "谈过", "写过", "最近", "近期", "最新", "目前", "现在", "如今", "时候", "东西", "事情",
+        "这个", "那个", "这些", "那些", "他们",
         "我们", "你们", "一下", "一些", "以及", "还是", "可以", "应该", "关于", "对于", "有关", "相关", "文章",
         "作者", "库里", "资料", "内容", "出处", "梳理", "汇总", "总结", "整合", "介绍", "分析", "问题", "情况",
         "怎样", "多少", "意味着", "还有", "各位", "分别", "主要", "核心", "每条", "条带", "一般", "大家", "公司",
@@ -2237,7 +2238,7 @@ def score_rows(
                 mechanism=mechanism,
             )
         )
-    return fuse_semantic(passages, multipliers, official)
+    return fuse_semantic(passages, multipliers, official, full=total_weight)
 
 
 def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[str, datetime]:
@@ -2299,19 +2300,21 @@ UNANCHORED = 0.5
 
 
 def fuse_semantic(
-    passages: list[Passage], multipliers: list[float], official: frozenset[str] = frozenset(),
+    passages: list[Passage], multipliers: list[float], official: frozenset[str] = frozenset(), *, full: float = 0.0,
 ) -> list[Passage]:
     """关键词分按候选里的最高分归一，和语义分加权，再乘回时间加权。分数尺度保持和只用关键词时相近。
 
     没有语义分时原样返回（只乘时间加权）。靠语义进来的段落覆盖率按语义分算，挑选时不会因为没写全词被筛掉。
     最高分只看作者的文章：拿财报的当尺子，两样分的比重会变，文章之间的先后跟着变。只有财报时才看财报的。
+    full 是每个搜索词都写到一次该得的分，最高分不到它的按它归一：一段都没写全时，拿碰上一半的当满分，等于当它写全了。
+    搜「护城河变窄」，讲轮胎变窄的一段碰上了少见的「变窄」，以前就排到第二，讲护城河的反而在后面。
     """
     if not any(p.semantic > 0 for p in passages):
         for passage, mult in zip(passages, multipliers, strict=True):
             passage.score *= mult
         return passages
     top = max((p.score for p in passages if p.source_id not in official), default=0.0)
-    top = top or max(p.score for p in passages) or 1.0
+    top = max(top or max(p.score for p in passages), full) or 1.0
     for passage, mult in zip(passages, multipliers, strict=True):
         lexical = passage.score / top
         passage.score = mult * top * (LEXICAL_WEIGHT * lexical + (1 - LEXICAL_WEIGHT) * passage.semantic)
@@ -2639,9 +2642,10 @@ def retrieve(
     # 模型补的要点不是检索词，只拿来按意思找（见 semantic_candidates），不进 analyze。
     aspects = [str(text) for text in (expansions or {}).get(ASPECTS_KEY) or [] if str(text).strip()]
     words = {key: value for key, value in (expansions or {}).items() if key != ASPECTS_KEY} or None
-    # 只问一篇的，没有词能找就从头读那一篇（_retrieve_article）。
+    # 只问一篇、一个目录的，没有词能找（「为什么贵」）就从头读。
+    whole_library = scope.article_id is None and scope.tree_id is None
     query = analyze(
-        conn, question, sources, company_rows=company_rows, expansions=words, topical=scope.article_id is None)
+        conn, question, sources, company_rows=company_rows, expansions=words, topical=whole_library)
     # 明确的按日概览仍按日期取文章；内容词零命中不能据此改成概览。
     if (scope.date_from or scope.date_to) and re.fullmatch(
         r"(?:这一天|当天|这天)(?:大家)?(?:都)?在聊(?:什么|啥)[？?。!！\s]*", query.raw
@@ -2980,21 +2984,24 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
         if query.authors:
             return _author_listing(conn, query, effective, limit, offset)
         return SearchResult(0, 0, [], [], query, {})
-    if query.content_terms and embeddings.ready(conn):
+    sought = _about_business(query, effective)
+    if not sought.overview and embeddings.ready(conn):
         # 问题的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
-        embeddings.prefetch_query_vector(query.raw)
+        embeddings.prefetch_query_vector(sought.raw)
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
-    if query.content_terms:
+    if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, query, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, sought, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
+    if effective.article_id is None:
+        rows = without_reports(conn, rows)
     scored = score_rows(
-        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+        conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
-    ordered = rank_articles(scored, query, company_rows, official)
+    ordered = rank_articles(scored, sought, company_rows, official)
     share = official_share(query, effective)
     ahead, _within = _filings_ahead(
         conn, query, effective, official, company_rows, alone=query.overview and within is effective)

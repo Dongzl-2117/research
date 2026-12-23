@@ -465,6 +465,33 @@ def test_rejoin_split_sentence_pieces():
     assert "<p>》" not in html and "《</p>" not in html
 
 
+def test_a_bold_quote_goes_back_between_its_marks():
+    split = "我对之前疑虑的“\n\n**热卖的一款过气了怎么办**\n\n”也有了答案。\n\n答案就是等下一款。\n"
+    joined = "我对之前疑虑的“**热卖的一款过气了怎么办**”也有了答案。\n\n答案就是等下一款。\n"
+    assert rejoin_broken_paragraphs(split) == joined == rejoin_broken_paragraphs(joined)
+    # 引了几段话的，只把头一段接上来，别的照旧分段。
+    long = "他是这样反击的：“\n\n开机画面必须是我。\n\n顾客要认得是谁在卖货。”\n\n后来呢？\n"
+    assert rejoin_broken_paragraphs(long) == long.replace("“\n\n", "“")
+    # 隔着图的，图挪到整句话后面，不落在「娱乐应用，」后面。
+    shown = "他讲过：“\n\n![](a.jpg)\n\n真正有影响的还是娱乐应用，\n\n听歌和看剧都算。”\n\n后来呢？\n"
+    assert rejoin_broken_paragraphs(shown) == (
+        "他讲过：“真正有影响的还是娱乐应用，听歌和看剧都算。”\n\n![](a.jpg)\n\n后来呢？\n")
+    # 检索的一段在引号中间断开：后面没有闭上的，看得出是一句话说到一半，照样接。
+    assert rejoin_chunk_lines("这到底是“\n抄底机会") == ["这到底是“抄底机会"]
+
+
+def test_an_opening_quote_typed_for_a_closing_one_joins_nothing():
+    for text in (
+        "干洗衣这些年，都白干了。“\n\n当时还劝过几位朋友：\n\n别开店。\n",
+        # 后面引的是另一句完整的话。
+        "一台机器”顶两个人“\n\n他说：“不请人。”\n",
+        "他说：“不请人。“\n\n他又说：“机器会修。”\n",
+        "他说：“不请人。“\n\n后来机器多了。\n\n会修的人也来了。”\n",
+        "He could have a “\n\nsignificant contribution” there.\n",
+    ):
+        assert rejoin_broken_paragraphs(text) == text
+
+
 def test_rejoin_split_sentence_leaves_other_people_items_and_soft_breaks():
     # 说话人、编号开头的是下一条；同一段里的单个换行是作者自己断的；英文不碰。
     chat = "网友：建议用一下汽水音乐，\n我刚用没几天，感觉超棒。\n\n网友：你好，\n\n方伟：好的。\n"

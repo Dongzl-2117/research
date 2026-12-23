@@ -367,6 +367,7 @@ _PERIOD = re.compile(
     r"(?<!\d)(?P<year>20\d{2})\s?年\s?(?:第?(?P<quarter>[一二三四1-4])\s?季度?|(?P<month>\d{1,2})\s?月|(?P<half>[上下])半年)"
 )
 _QUARTER = {"一": 1, "二": 4, "三": 7, "四": 10, "1": 1, "2": 4, "3": 7, "4": 10}
+_MONTH_NAMES = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _AHEAD = re.compile(
     r"预计|预期|预测|预告|估计|估算|推算|指引|目标|计划|打算|承诺|有望|可能|到期|未来|往后|如果|假如|将|会|要"
 )
@@ -623,8 +624,8 @@ def review(
             refs = cited(sentence)
             # 表格第一列常写起止的月份，一行里的出处只管其中一格，不查。
             sources = [] if cell_row else evidence.sources(refs, line[end:])
-            if late := _too_early(plain(sentence), sources):
-                wrong.append(late)
+            if off := _too_early(plain(sentence), sources) or _another_month(plain(sentence), sources):
+                wrong.append(off)
                 refs = [int(item["n"]) for item in sources]
             style = [] if cell_row else _style_problems(sentence)
             rebuilt.append(line[cursor:start])
@@ -739,6 +740,27 @@ def _too_early(text: str, homes: list[dict]) -> str:
         month = _QUARTER.get(match["quarter"]) or (7 if match["half"] == "下" else int(match["month"] or 1))
         if f"{match['year']}-{month:02d}-01" > latest:
             return f"{match.group()}比标的出处（{latest}）还晚。资料里的「上季度」「去年」要按它写的日期换算"
+    return ""
+
+
+def _another_month(text: str, homes: list[dict]) -> str:
+    """写着哪年哪月，标的出处却不是那时候写的（前后差一个月以内算同时），里面也没有提到那个月。
+
+    12-23 起开头几句要写明价钱、看法是哪年哪月的，月份写错了，读者会把旧看法当成新的。写到哪一天的另外核。
+    """
+    if not homes:
+        return ""
+    raw = "\n".join("\n".join([item.get("title") or "", *_texts(item)]) for item in homes)
+    dates = [item.get("date") or "" for item in homes]
+    for match in _PERIOD.finditer(text):
+        month = int(match["month"] or 0)
+        if not 1 <= month <= 12 or _DATE_IN_TEXT.match(text, match.start()):
+            continue
+        at = int(match["year"]) * 12 + month
+        if any(abs(int(date[:4]) * 12 + int(date[5:7]) - at) <= 1 for date in dates if date):
+            continue
+        if not re.search(rf"(?<!\d)0?{month}\s?月|-0?{month}(?!\d)|{_MONTH_NAMES[month - 1]}", raw, re.IGNORECASE):
+            return f"{match.group()}和标的出处（{'、'.join(filter(None, dates))} 写的）对不上"
     return ""
 
 
