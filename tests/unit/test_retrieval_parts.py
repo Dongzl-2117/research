@@ -610,7 +610,8 @@ def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him
     ]
     rest = "提价以后销量没有掉，毛利率连着几年往上走，说明顾客不在乎这点差价。" * 6
     base = dict(heading="", title="笔记", source_id="synthetic", published_at=None, lang="", ord=3)
-    bodies = {1: "段永平：定价权。" + rest, 2: "段永平和定价权。" + rest, 3: "有人聊起定价权。" + rest}
+    # 第二段把他的名字写了三遍：是别人在转述，不比他自己说的那段更该排前面。
+    bodies = {1: "段永平：定价权。" + rest, 2: "阿段阿段阿段定价权。" + rest, 3: "有人聊起定价权。" + rest}
     rows = [dict(base, article_id=article_id, body=body) for article_id, body in bodies.items()]
     rows.append(dict(base, article_id=4, title="段永平的访谈", body=bodies[3]))
     near = {(article_id, 3): 0.5 for article_id in (1, 2, 3, 4)}

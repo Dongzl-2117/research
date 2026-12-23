@@ -2142,6 +2142,9 @@ def score_rows(
                         tf += n
                         found_forms.append(form)
                     title_tf += counter(title, title_lowered) if title else 0
+            # 人名写到就是写到，不数几次：他自己说的话里，名字多半只在开头或者落款出现一次。
+            if term.person:
+                tf, title_tf = min(tf, 1), min(title_tf, 1)
             # 标题写到的词，算进这篇每一段的上下文：标题是「腾讯专文」，正文不必句句写腾讯。
             effective_tf = tf + reach * params.title_tf * min(title_tf, 2)
             if effective_tf <= 0:
