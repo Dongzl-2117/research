@@ -168,6 +168,28 @@ def test_a_question_with_several_steps_asks_every_batch_for_each_of_them():
     assert not any("{" in text for text in (explain, compare, free))
 
 
+def test_a_batch_gathered_for_one_side_is_picked_for_that_side_first():
+    form = ask_forms.clean("explain", {"company": "青石洗衣"})
+    staff = "管理层和员工怎么做事，文化健不健康"
+    told = ask_forms.pick_prompt(form, first=staff)
+    assert f"最可能讲到「{staff}」" in told and "最多 5 条" in told and "每样最多一条" in told
+    # 几样都列着，先挑的那一样在最前。
+    listed = [line[2:] for line in told.split("\n") if line.startswith("# ")]
+    assert listed[0] == staff and sorted(listed) == sorted(ask_forms.steps(form)) and "{" not in told
+    # 说明里别的话不跟它打架：「每样先挑一条，都有了再挑第二条」只写给没分样的。
+    assert "都有了再挑第二条" not in told
+    assert "都有了再挑第二条" in ask_forms.pick_prompt(ask_forms.clean("free", {"question": "青石洗衣贵吗"}))
+    # 看法怎么变的、挑毛病，几样和先后有关、和题目连着，照旧按日期读。
+    assert [name for name, form in ask_forms.FORMS.items() if form.by_step] == ["explain", "compare"]
+
+
+def test_each_side_is_looked_for_with_and_without_the_company_name():
+    explain = ask_forms.step_sentences(ask_forms.clean("explain", {"company": "青石洗衣"}))
+    assert ("对手照着做卡在哪里", ("对手照着做卡在哪里", "青石洗衣，对手照着做卡在哪里")) in explain
+    compare = dict(ask_forms.step_sentences(ask_forms.clean("compare", {"a": "青石洗衣", "b": "Bluewash"})))
+    assert compare["客人在两家之间怎么选"][1] == "青石洗衣和Bluewash，客人在两家之间怎么选"
+
+
 @pytest.mark.parametrize("text", ["2026-12-02", "2026/12/2", "2026年12月2日", " 2026 年 12 月 2 日 ", "2026-12-02日"])
 def test_a_day_is_stored_one_way_however_it_was_written(text):
     form = ask_forms.clean("day", {"day": text})

@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 
 # 每批最多挑几条，写进 SIFT。五六批挑出四五十条，放不下时排在后面的去掉。要讲的分成几样的（ask_forms.Form.steps）
 # 不看这个数，一样一样挑：以前只嘱咐「每样先挑一条」，讲管理层和文化的、讲短处的还是让讲怎么赚钱的挤掉。「讲懂开市客」
 # 6 条时一条都没有（#95），8 条时只剩一段员工守则（#97），10 条时读到了「热狗四十年不涨价」，那一批满了，没挑（#100）。
 PICKS = 10
+# 一样一批地读时（shares），这一批先挑的那一样最多几条。
+FIRST_PICKS = 5
 # 一条资料的题头（编号、标题、作者、日期）和「它讲清楚了」那一行大约占多少字。
 HEAD_CHARS = 120
 
@@ -82,6 +84,28 @@ def checked(text: str, batch: list[dict]) -> str | None:
             out.append(f"# {step}")
         out.append(f"[{number}] {why}".strip())
     return "\n".join(out) or NOTHING
+
+
+def shares(orders: Sequence[Sequence[int]], sizes: Mapping[int, int], limit: int) -> list[list[int]]:
+    """一样一批：几样轮流从自己最可能讲到的取起，取到一批放不下为止。返回每一样取到的编号；谁都没取的不在里面。
+
+    按日期分批时，讲管理层和文化的散在六七批里，每批都和一堆讲怎么赚钱的放在一起。「讲懂开市客」那次，讲它能涨价时
+    为什么不涨的两段都读到了，那一批一共只挑了三条，没有它们；别的批里也没有，页面上用了季报里的一段英文（#104）。
+    """
+    taken: set[int] = set()
+    out: list[list[int]] = [[] for _order in orders]
+    room = [limit] * len(orders)
+    queues = {index: iter(order) for index, order in enumerate(orders)}
+    while queues:
+        for index, queue in list(queues.items()):
+            number = next((number for number in queue if number not in taken), None)
+            if number is None or (out[index] and sizes[number] > room[index]):
+                del queues[index]
+                continue
+            taken.add(number)
+            room[index] -= sizes[number]
+            out[index].append(number)
+    return out
 
 
 def in_turns(groups: Iterable[Iterable[int]]) -> list[int]:
