@@ -251,6 +251,15 @@ def test_a_ticked_box_between_two_titles_does_not_part_them():
         "(五)投资状况分析", "新建两个仓库。"]
 
 
+def test_a_line_that_points_elsewhere_does_not_part_two_titles():
+    """「（四）」底下只有一句「详见本节……」，接着是它里面的一节，印得还更大。"""
+    blocks = [head("第三节 管理层讨论与分析", 2, 2), head("(四)行业经营性信息分析", 4, 2), para("√适用 □不适用"),
+              para("详见本节“二、行业情况”相关内容。"), head("食品行业经营性信息分析", 3, 2),
+              head("1、产能状况", 4, 2), para("年产能 20 万吨。")]
+    assert [block.text for block in tidy(choose(blocks, "cn", whole=False).blocks) if block.kind == "h"] == [
+        "第三节 管理层讨论与分析", "(四)行业经营性信息分析", "食品行业经营性信息分析", "1、产能状况"]
+
+
 def test_an_item_picked_out_of_a_dropped_chapter_brings_its_parents():
     """财务报告默认不要，只捡存货、报表这几样。上级标题要一起写上，不然会挂到前面「管理层讨论与分析」底下。"""
     picked = tidy(choose(annual_report(), "cn", whole=False).blocks)
@@ -272,6 +281,8 @@ def test_two_items_of_the_same_rank_do_not_lead_each_other():
     ("三、分部情况", "零售金融业务", True),
     ("3.2 利润表分析", "3.2.1 财务业绩摘要", True),
     ("3.2 利润表分析", "3.3 资产负债表分析", False),
+    ("4. 收入", "4.1 按产品划分", True),
+    ("4、其他情况说明", "2.2.8 股份、储备相关", False),
     ("(二) 主营业务分析", "1. 收入和成本", True),
     ("1. 收入和成本", "(二) 主营业务分析", False),
     ("27. 商誉", "37. 预收款项", False),
@@ -288,6 +299,12 @@ def test_the_date_under_a_statement_title_is_not_a_title():
     picked = choose(blocks, "hk", whole=True)
     assert [(block.kind, block.text) for block in picked.blocks] == [
         ("h", "综合财务状况表"), ("p", "于2025年12月31日"), ("p", "（百万元）")]
+
+
+def test_where_a_figure_comes_from_is_not_a_title():
+    blocks = [head("二、行业情况", 3, 5), head("资料来源：国家统计局", 3, 5), para("行业需求平稳。", 5)]
+    assert [(block.kind, block.text) for block in choose(blocks, "cn", whole=True).blocks] == [
+        ("h", "二、行业情况"), ("p", "资料来源：国家统计局"), ("p", "行业需求平稳。")]
 
 
 def test_unit_line_moves_into_the_table():

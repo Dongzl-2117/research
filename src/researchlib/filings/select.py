@@ -129,7 +129,7 @@ _BIG_OUT = re.compile(
     r"|目录|释义|备查文件|公司简介(?!和)|公司信息|优先股|荣誉|组织架构|机构名录")
 
 # 这些报告的大标题常常不比小标题大：整行就是这几个词的才算大标题（「应付债券利息支出」里有「债券」，它是小标题）。
-_BIG_TITLE = re.compile(
+BIG_TITLE = re.compile(
     r"\d{0,4}年?(?:董事长|行长|总裁|主席)?致辞|董事长报告书?|(?:报告|财务|业绩|会计数据[及和与]财务指标)(?:摘要|概要|概览)|公司简介和主要财务指标"
     r"|(?:管理层)?讨论与分析"
     r"|(?:业务|经营情况)(?:回顾|概览|概要)|(?:综合)?(?:财务|经营|业务)(?:报表)?分析|资源量和储量|主要(?:运营产品|经营指标)|\d{4}年?计划[及和与]展望"
@@ -140,6 +140,7 @@ _BIG_TITLE = re.compile(
 STATEMENT = re.compile(rf"(?:资产负债表|财务状况表|利润表|损益表|收益表|现金流量表|权益变动表)(?:{_CONTINUED})?$")
 _PERIOD_LINE = re.compile(
     r"(?:截至|于)?\d{4}年(?:度|\d{1,2}月\d{1,2}日|\d{1,2}[-－–—至]\d{1,2}月|第?[一二三四1-4]季度|半年度|上半年)?(?:止.{0,12})?")
+_CREDIT = re.compile(r"(?:数据|资料)?来源[:：]")
 
 # 落款。美股港股两地上市的公司，公告开头先是一页落款，后面才是业绩新闻稿：落款之后从头算。
 _SIGNED = re.compile(r"^承董事会命|^代表董事会|^香港[,，]?\s*\d{4}年|^\d{4}年\d{1,2}月\d{1,2}日$")
@@ -222,8 +223,9 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
     for index, block in enumerate(blocks):
         size = _size(block)
         picked.total += size
-        if block.kind == "h" and index - signed > 6 and _PERIOD_LINE.fullmatch(re.sub(r"\s+", "", block.text)):
-            # 报表名底下加粗的「2025年1-12月」「于2025年12月31日」
+        if block.kind == "h" and (_CREDIT.match(block.text) or index - signed > 6 and _PERIOD_LINE.fullmatch(
+                re.sub(r"\s+", "", block.text))):
+            # 报表名底下加粗的「2025年1-12月」「于2025年12月31日」，图底下加粗的「资料来源：国家统计局」
             block = Block("p", block.page, block.text, last_page=block.last_page)
         if block.kind != "h":
             state = stack[-1].state if stack else chapter.state
@@ -248,7 +250,7 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
         if style == "chapter" or style == "plain" and block.level == 2 and _big(title) or (
                 # 工行的大标题带编号：「8.讨论与分析」。报表后面带编号的是附注：「1 公司简介」
                 chapterless and not whole and (style == "plain" or style == "n" and not booked)
-                and _BIG_TITLE.fullmatch(title)):
+                and BIG_TITLE.fullmatch(title)):
             if re.sub(r"\s", "", title) == re.sub(r"\s", "", chapter.title):
                 continue  # 每页页眉都印着的章名
             stack.clear()
@@ -317,8 +319,8 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
             picked.kept += size
     heading = 0
     for at, block in enumerate(picked.blocks):
-        if block.kind != "h" and _ticked_yes(block):
-            continue  # 「（三）资产、负债情况分析」「√适用 □不适用」「1、资产及负债状况」
+        if block.kind == "p" and (_ticked_yes(block) or _SEE_ELSEWHERE.match(block.text.strip())):
+            continue  # 「（四）行业经营性信息分析」「√适用 □不适用」「详见本节……」「食品行业经营性信息分析」
         above = picked.blocks[heading]
         if block.kind == above.kind == "h" and at > heading and (heading in parents or (
                 places[at] - places[heading] == at - heading and above.page > 1 and leads(above.text, block.text))):
@@ -332,7 +334,7 @@ def _ticked_yes(block: Block) -> bool:
     return block.kind == "p" and bool(_NOT_APPLICABLE.match(bare)) and not _TICKED_NO.search(bare)
 
 
-_RANK = {"chapter": 0, "cn": 1, "(cn)": 2, "n": 3, "n.n": 4, "(n)": 5, "n)": 6, "(a)": 7}
+RANK = {"chapter": 0, "cn": 1, "(cn)": 2, "n": 3, "n.n": 4, "(n)": 5, "n)": 6, "(a)": 7}
 _SIGNATURE = re.compile(
     r"^(?:董事会|董事[会局]主席|董事长|行长|总裁|(?:财务|会计).{0,6}负责人|董事会秘书|公司秘书)$"
     r"|公司$|Inc\.?$|Limited$|Ltd\.?$|股份代号")
@@ -343,11 +345,11 @@ def leads(above: str, below: str) -> bool:
     平级的两条，27 下面的字没留下。"""
     a, _number, title = style_of(above)
     b = style_of(below)[0]
-    if a == b == "n.n":  # 「3.2 利润表分析」「3.2.1 财务业绩摘要」
+    if a in ("n", "n.n") and b == "n.n":  # 「3.2 利润表分析」「3.2.1 财务业绩摘要」；「4、其他情况」不管「2.2.8 股份」
         upper, lower = (re.match(r"[\d.]+", text)[0].rstrip(".") for text in (above, below))
         return lower.startswith(upper + ".")
     if "plain" not in (a, b):
-        return _RANK[a] < _RANK[b]
+        return RANK[a] < RANK[b]
     if a == "plain" and b in ("chapter", "cn"):
         return _big(title)
     return not _SIGNATURE.search(title)

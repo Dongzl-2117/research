@@ -20,7 +20,7 @@ from html import escape
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
 from researchlib.filings.glossary import annotated, chapter_zh, column_zh, label_zh
-from researchlib.filings.select import STATEMENT, leads, style_of, title_only
+from researchlib.filings.select import BIG_TITLE, RANK, STATEMENT, leads, style_of, title_only
 
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
 _HEADING = re.compile(r"(#{2,6}) (.+)")
@@ -374,17 +374,94 @@ class _Over:
     level: float
     text: str
     leads: bool = False  # 和下一级印得一样大，靠编号、靠紧挨着认出来的
+    until: int = 0  # 带编号的，同一串编号的下一条是第几块：到那里为止的标题都在它里面
+    within: bool = False  # 没编号的，在带编号的那一条里面
+
+
+# 单独成一章的标题：「业务回顾」「财务摘要」「合并利润表」。
+_CHAPTER = re.compile(
+    r"摘要|概[要览]$|回顾|展望|前景|讨论[与及和]分析|(?:主席|董事长)报告|审计报告$|致辞|(?:致|给)(?:全体)?股东"
+    r"|财务(?:报表|资料)(?:的?附注)?$|人力资源$")
+_FIGURE = re.compile(r"图\s?\d")  # 图的名字，底下的字不归它管
+
+
+def _alone(item: _Over) -> bool:
+    """没有编号、也不是一章的名字：封面上的一行、一张图里的大字，印得再大也管不到后面的章。
+    跨页重印的「合并资产负债表（续）」也管不到后面的利润表。"""
+    if STATEMENT.search(item.text):
+        return title_only(item.text) != item.text
+    return not item.leads and style_of(item.text)[0] == "plain" and not _CHAPTER.search(item.text)
+
+
+class _Counting:
+    """带编号的标题接着哪一条往下数。
+
+    小标题常常和上一级印得一样大，甚至更大，光看字号会挂错地方，编号不会：「4. 收入」里分了「销售商品」「提供劳务」
+    两个没编号的，后面的「5. 其他收益」接着 4 往下数，和 4 平级，不归「提供劳务」管；5 还没来，这两个就都在 4 里面。
+    """
+
+    def __init__(self, parts: list[Part]) -> None:
+        heads = [(index, self._place(part.text)) for index, part in enumerate(parts)
+                 if part.kind == "h" and not _FIGURE.match(part.text)]
+        self._at = {index: at for index, at in heads if at}
+        self._over: dict[tuple, list[_Over]] = {}  # {(第几级, 编号的写法): 上一条上面是哪几级}
+        self._from: dict[int, tuple] = {}  # 接着前面那一条往下数的
+        self.until: dict[int, int] = {}  # 下一条是第几块
+        last: dict[tuple, tuple[int, int]] = {}  # {(第几级, 编号的写法): (是第几块, 数到几)}
+        ends = []  # 分了小标题的那一条的下一条
+        plain = chapter = 0  # 前面最近一个没编号的标题、最近一章，是第几块
+        for index, at in heads:
+            if not at:
+                plain, title = index, parts[index].text
+                if _CHAPTER.search(title) or STATEMENT.search(title):
+                    chapter = index
+                if title.endswith("附注") or BIG_TITLE.fullmatch(title) and parts[index].level == 2:
+                    last = {}  # 另起一章：前面「一、公司债券」那一串到头了，「审计报告」后面的「二、」不接它
+                continue
+            place, number = at
+            before, count = last.get(place, (index, number))
+            # A 股的附注是挑着留的，「22、在建工程」后面就是「48、管理费用」。缺了几条，就不知道前一条到哪里为止。
+            if count < number and (number <= count + 2 or before > chapter):
+                self._from[index] = place
+                self.until[before] = index if number == count + 1 else 0
+                if plain > before:
+                    ends.append(index)
+            last = {other: seen for other, seen in last.items() if other[0] < place[0]} | {place: (index, number)}
+        # 「1）家用空调」「2）暖通设备」都分了小标题，最后一条「3）生活电器」也分：到它上一级的下一条为止。
+        for index in ends:
+            over = [until for other, until in self.until.items()
+                    if other < index < until and self._at[other][0][0] < self._at[index][0][0]]
+            if index not in self.until and over:
+                self.until[index] = min(over)
+
+    @staticmethod
+    def _place(title: str) -> tuple[tuple[float, str], int] | None:
+        style, number, _title = style_of(title)
+        if style == "n.n":  # 「3.11.5」是「3.11」底下的第 5 条
+            *above, last = re.match(r"[\d.]+", title)[0].strip(".").split(".")
+            return (RANK[style] + 0.1 * len(above), ".".join(above)), int(last)
+        return ((RANK[style], style), number) if style != "plain" else None
+
+    def over(self, index: int, path: list[_Over]) -> list[_Over]:
+        """第 index 块这个带编号的标题上面的几级：接着前面那一条往下数的，和那一条一样。"""
+        return self._over.get(self._from.get(index), path)
+
+    def note(self, index: int, path: list[_Over]) -> None:
+        self._over[self._at[index][0]] = path
 
 
 def _over_number(path: list[_Over], title: str, level: float) -> list[_Over]:
     """带编号的标题上面还剩哪几级：「14. 应付账款」来了，「13. 应收账款」和它底下的都到头了；
-    报表后面的「（五）项目注释」不归报表管；「（五）」和「7、预付款项」印得一样大，照样是它的上一级。"""
+    报表后面的「（五）项目注释」不归报表管；「（五）」和「7、预付款项」印得一样大，照样是它的上一级。
+    「（三）资产情况」里的「食品行业经营性信息分析」，后面从 1 数起的几条归它管。"""
     out = []
+    first = style_of(title)[1] == 1
     for item in path:
         plain = style_of(item.text)[0] == "plain"
-        if not leads(item.text, title) or plain and (item.level >= level or STATEMENT.search(item.text)):
+        if not leads(item.text, title) or plain and (
+                item.level >= level and not (item.within and first) or STATEMENT.search(item.text)):
             break
-        out.append(item if item.level < level else _Over(level - 0.5, item.text, True))
+        out.append(item if item.level < level else replace(item, level=level - 0.5, leads=True))
     return out
 
 
@@ -400,11 +477,12 @@ def _make_chunks(
         parts: list[Part], packer: _Packer, cut: Callable[[str], list[str]], *, chapter: bool = False) -> list[Chunk]:
     """chapter：小标题隔着几级，也写上它在哪一大章（英文财报的小标题多，光看「Cayman Islands」不知道在讲什么）。"""
     path: list[_Over] = []
+    counting = _Counting([] if chapter else parts)
     times = Counter(part.text for part in parts if part.kind == "h")
     led = None
     for index, part in enumerate(parts):
         if part.kind == "h":
-            here = _Over(part.level, part.text)
+            here = _Over(part.level, part.text, until=counting.until.get(index, 0))
             below = _led(parts, index)
             numbered = style_of(part.text)[0] != "plain"
             again = next((at for at, item in enumerate(path) if title_only(item.text) == title_only(part.text)), None)
@@ -412,13 +490,22 @@ def _make_chunks(
                 here = replace(path[again], text=part.text)
                 path = path[:again]
             elif below is not None and (numbered or times[below.text] > 1):
-                here = _Over(below.level - 0.5, part.text, True)  # 排在小标题上面半级
+                here = replace(here, level=below.level - 0.5, leads=True)  # 排在小标题上面半级
             elif not numbered and part is not led and times[part.text] == 1:
                 # 几个分部底下都有的那几节（「业绩分析」）归前面的分部管；只出现一次的标题说不准，不写
-                path = [item for item in path if not item.leads or item.level + 0.5 < part.level]
+                path = [item for item in path if not item.leads or item.until > index or item.level + 0.5 < part.level]
+                if _FIGURE.match(part.text):
+                    here = replace(here, level=9)
+                elif not chapter and (_CHAPTER.search(part.text) or STATEMENT.search(part.text)):
+                    path = [item for item in path if not _alone(item)]
             led = below
             if numbered and again is None:
-                path = _over_number(path, part.text, here.level)
+                path = _over_number(counting.over(index, path), part.text, here.level)
+                if not chapter:
+                    counting.note(index, path)
+            elif inside := max((item.level for item in path if item.until > index), default=0):
+                here = replace(
+                    here, level=max(here.level, inside + 0.1 + here.level / 100), within=not _FIGURE.match(part.text))
             path = [item for item in path if item.level < here.level] + [here]
             names = [item for item in path[:-2] if item.leads][-1:] + path[-2:]  # 分部的名字隔着一级也写上
             if chapter and path[0] not in names and path[0].level == 2:
