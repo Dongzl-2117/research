@@ -21,6 +21,7 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 from itertools import groupby
 
 from researchlib import ask_numbers
@@ -508,9 +509,11 @@ _HANGING = re.compile(
 TEASER = 11
 # 「毛利率资料未给出」「数字来自[119][91]」：读者要看的是生意，出处点编号就看得到。
 _ABOUT_SOURCES = re.compile(
-    r"(?:资料|出处)(?:里|中)?(?:都|并|也)?(?:没|未|不详|不全|不足|有限)|按资料里?"
+    r"(?:资料|出处)(?:里|中)?(?:都|并|也)?(?:没|未|不详|不全|不足|有限|说|写|称|提到|显示)|按资料里?"
     r"|(?:数字|数据)(?:都|均)?(?:来自|出自|取自|见)\s?\[\d"
 )
+# 「作者估计这种投入是数百亿元」：库里有好几位作者，读者不知道是哪一位。「三位作者」「签约的作者」「原作者」不算。
+_THE_AUTHOR = re.compile(r"(?<![位名个的原])作者(?:写文|认为|觉得|估计|估算|判断|说|称|把|算|拿|指出|提到|形容)")
 
 
 def _style_problems(sentence: str) -> list[str]:
@@ -521,8 +524,10 @@ def _style_problems(sentence: str) -> list[str]:
         found.append("这半句只是引出旁边的原话。把原话里的意思用自己的话讲出来，标记留着")
     if _SOMEONE.search(text.strip()):
         found.append("「有人」没有交代是谁。是道理就直接讲，是谁的看法就写名字")
+    if _THE_AUTHOR.search(text):
+        found.append("光写「作者」不知道是哪一位。要交代就写名字，不用交代的直接讲这件事")
     if _ABOUT_SOURCES.search(sentence):
-        found.append("别写资料有没有给、数字从哪里来。编号标在那个数后面，没有的不提")
+        found.append("别写资料怎么说、有没有给，数字从哪里来。编号标在那个数后面，没有的不提")
     if _CONTRAST.search(text):
         found.append("用了「不是……而是……」这类先否定再肯定的句子，改成直接说")
     if match := _FILLER.search(text):
@@ -726,17 +731,41 @@ def drop_stubs(answer: str) -> str:
 
 # 这几节的小标题是定死的，页面按它们认。
 _FIXED_HEADINGS = (FIXED_HEADING, "现在的判断", "现在的分歧")
+# 一笔账怎么分的那种表（「| 每收 100 元 | 进货 | 费用 | 剩下 |」）。
+_ACCOUNT = "一笔账"
 
 
 def _headings(text: str) -> list[str]:
     return [match[2] for line in (text or "").split("\n") if (match := HEADING.match(line)) and len(match[1]) == 2]
 
 
-def _tables(text: str) -> list[set[int]]:
-    """每张表各行有几格。一张表里不一样多的，页面上是歪的。"""
-    return [
-        {line.count("|") for line in lines} for row, lines in groupby((text or "").split("\n"), key=is_row) if row
-    ]
+@dataclass(frozen=True)
+class _Table:
+    """稿子里的一张表：第一格写的什么（kind），在哪个小标题下面（under，开头那段里的是空的），从第几行到第几行。"""
+
+    kind: str
+    under: str
+    start: int
+    rows: tuple[str, ...]
+
+    @property
+    def widths(self) -> set[int]:
+        """各行有几格。不一样多的，页面上是歪的。"""
+        return {row.count("|") for row in self.rows}
+
+
+def _tables(text: str) -> list[_Table]:
+    found, under, at = [], "", 0
+    for row, group in groupby((text or "").split("\n"), key=is_row):
+        lines = tuple(group)
+        if row:
+            first = lines[0].strip().strip("|").split("|")[0]
+            kind = _ACCOUNT if ask_numbers.is_split(lines[0]) else squash(plain(first))
+            found.append(_Table(kind, under, at, lines))
+        else:
+            under = (_headings("\n".join(lines)) or [under])[-1]
+        at += len(lines)
+    return found
 
 
 def with_next(text: str, draft: str) -> str:
@@ -746,6 +775,69 @@ def with_next(text: str, draft: str) -> str:
     lines = draft.split("\n")
     start = next(i for i, line in enumerate(lines) if (m := HEADING.match(line)) and m[2] == NEXT_HEADING)
     return text.rstrip() + "\n\n" + "\n".join(lines[start:])
+
+
+def with_tables(text: str, draft: str) -> str:
+    """改的时候动坏的表，照初稿那张放回去，正文照改好的。
+
+    一笔账（「每收 100 元」）添一格、减一格，是把账算平了，照改好的。别的表页面照着固定的几列排，列数变了的、
+    一行里格数写得不一样多的、整张丢了的，换回初稿那张；初稿没有的表写歪了，去掉。
+    12-23 写开市客那篇，改稿把读者卡住的十二处都改好了，只因为账目表多了一格，整篇退回了初稿。
+    """
+    taken: set[int] = set()
+    swaps: list[tuple[int, int, tuple[str, ...]]] = []
+    missing: list[_Table] = []
+    was, now = _tables(draft), _tables(text)
+    kinds = {table.kind for table in was}
+    for old in was:
+        same = [t for t in now if t.start not in taken and t.kind == old.kind]
+        # 第一格换了个写法的，认同一节里新冒出来的那张。
+        renamed = [t for t in now if t.start not in taken and t.under == old.under and t.kind not in kinds]
+        if not same and not renamed:
+            missing.append(old)
+            continue
+        new = (same or renamed)[0]
+        taken.add(new.start)
+        fits = len(new.widths) == 1 and (new.widths == old.widths or new.kind == old.kind == _ACCOUNT)
+        if not fits and len(old.widths) == 1:
+            swaps.append((new.start, len(new.rows), old.rows))
+    swaps += [(t.start, len(t.rows), ()) for t in now if t.start not in taken and len(t.widths) > 1]
+    lines = text.split("\n")
+    for start, count, rows in sorted(swaps, reverse=True):
+        lines[start:start + count] = rows
+    for old in missing:
+        at = _place(lines, old, draft.split("\n"))
+        if at is not None:
+            lines[at:at] = ["", *old.rows, ""]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") if swaps or missing else text
+
+
+def _place(lines: list[str], table: _Table, draft: list[str]) -> int | None:
+    """丢了的表放回哪一行前面：原来那一节里，原来在第几段后面就还在第几段后面。那一节也没了的是 None。"""
+    titles = [i for i, line in enumerate(lines) if _headings(line)]
+    if table.under:
+        start = next((i for i in titles if _headings(lines[i]) == [table.under]), None)
+        if start is None:
+            return None
+    else:
+        start = -1
+    end = next((i for i in titles if i > start), len(lines))
+    head = max((i for i, line in enumerate(draft[:table.start]) if _headings(line)), default=-1)
+    ahead = sum(bool(line.strip()) and not is_row(line) for line in draft[head + 1:table.start])
+    for at in range(start + 1, end):
+        if not ahead:
+            return at
+        ahead -= bool(lines[at].strip()) and not is_row(lines[at])
+    return end
+
+
+def with_verdicts(text: str, draft: str) -> str:
+    """挑毛病那种，开头逐句抄着读者的原话，一个字都不能动。改的时候动了的照初稿放回去。"""
+    was = [line for line in draft.split("\n") if VERDICT.match(line)]
+    lines = text.split("\n")
+    if not was or [line.strip() for line in lines if VERDICT.match(line)] == [line.strip() for line in was]:
+        return text
+    return "\n".join([*was, "", *(line for line in lines if not VERDICT.match(line))]).replace("\n\n\n", "\n\n")
 
 
 def lost(draft: str, edited: str) -> str:
@@ -762,10 +854,12 @@ def lost(draft: str, edited: str) -> str:
         return "小标题少了四成以上"
     if len(marks(edited)) < len(marks(draft)) * 0.5:
         return "出处少了一半以上"
-    # 摆账时添一张表可以。
+    # 摆账时添一张表、添一格都可以。
     was, now = _tables(draft), _tables(edited)
-    if any(table not in now for table in was) or sum(len(t) > 1 for t in now) > sum(len(t) > 1 for t in was):
-        return "表格变了样"
+    if len(now) < len(was):
+        return "少了一张表"
+    if sum(len(table.widths) > 1 for table in now) > sum(len(table.widths) > 1 for table in was):
+        return "表格写歪了"
     verdicts = [[line.strip() for line in text.split("\n") if VERDICT.match(line)] for text in (draft, edited)]
     return "读者的原话那几行变了" if verdicts[0] != verdicts[1] else ""
 

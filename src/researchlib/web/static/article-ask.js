@@ -223,7 +223,7 @@
     page.style.minHeight = `${Math.ceil(floor)}px`;
   }
   function later() {
-    if (!queued) queued = window.requestAnimationFrame(arrange);
+    if (!queued) queued = window.requestAnimationFrame(() => { arrange(); seat(); });
   }
   const grown = new ResizeObserver(later);
   grown.observe(page.querySelector('.reader-grid'));
@@ -401,10 +401,17 @@
       dock.classList.remove('away');
       return;
     }
-    const rects = found.range.getClientRects();
+    seat();
+  }
+
+  // 按钮挨着选中的那一句。图下完了、窗口变宽了，正文会挪，跟着再放一次。
+  function seat() {
+    if (!current || touch.matches) return;
+    const rects = current.range.getClientRects();
+    if (!rects.length) return;
     const last = rects[rects.length - 1];
     const base = page.getBoundingClientRect();
-    const column = block(found.range.endContainer).getBoundingClientRect();
+    const column = block(current.range.endContainer).getBoundingClientRect();
     const x = Math.max(column.left, Math.min(last.left, column.right - tools.offsetWidth));
     const below = last.bottom + tools.offsetHeight + 22 < window.innerHeight;
     const y = below ? last.bottom + 10 : rects[0].top - tools.offsetHeight - 10;

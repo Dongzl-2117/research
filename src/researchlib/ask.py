@@ -110,6 +110,7 @@ FILING_NO_SUMS = "\n- 同比、环比和占比只写资料里有的，不自己�
 BOOKS_RULE = """
 - 题头写着「公司自己的利润表」的几条，从收入一行一行减到净利润。讲它的账、放「每收 100 元」的表，都从最近一份全年的
   取数，写明是哪一年：收入当 100，成本、各项费用、税、净利润都用这一份表里的，一步一步减下来。
+  列名用读者看得懂的说法，不解释它是财报里的哪一行。
   比它新的季度、半年只拿来说最近变了什么；几年里怎么变的，也从这几份表里取。
   投资收益、公允价值变动、利息、联营公司的盈利不是卖东西挣来的，单独讲一句添了多少、赔了多少。算上它们就凑不平 100 的，
   表的最后一格只写收入减掉成本和费用剩下的，投资添了几元、交了几元税、净剩几元，写在表后面的句子里。
@@ -737,8 +738,12 @@ def _edited(
         report["edit"] = {"used": False, "why": "模型没交回来"}
         return draft
     text = ask_quotes.with_next(ask_quotes.tidy(ask_quotes.normalize(text)), draft)
-    why = ask_quotes.lost(draft, text)
-    report["edit"] = {"used": not why, "why": why, "chars": [len(draft), len(text)]}
+    whole = ask_quotes.with_verdicts(ask_quotes.with_tables(text, draft), draft)
+    why = ask_quotes.lost(draft, whole)
+    report["edit"] = {"used": not why, "why": why, "chars": [len(draft), len(whole)]}
+    if whole != text:
+        report["edit"]["mended"] = True
+    text = whole
     if why:
         logger.warning("改过的稿子丢了东西（%s），照初稿往下核对", why)
     return draft if why else text

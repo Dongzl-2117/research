@@ -43,8 +43,11 @@ def _keys(names: Iterable[tuple[str, str]]) -> Markup:
 _HUNDRED = re.compile(r"每[^\d|]{0,6}(?:100|一百)\s?(?:元|块|美元|美金|港元|欧元)[^\d|]{0,6}")
 # 一行加起来和 100 差这么多以内的，是四舍五入；再多就是漏了一块，不画。
 SLACK = 2.0
-# 窄于这个份额的一段放不下数字，写到条的外面去。
+# 窄于这个份额的一段放不下数字，写到条的外面去；比 HAIR 还窄的画出来只剩一条缝，不画。
 ROOM = 6.0
+HAIR = 0.4
+# 条的右边（手机上是这一行名字的右边）只有这么宽，再长的写到条的下面。单位是像素，按 _wide 量。
+BESIDE = 120.0
 PARTS = 4
 
 
@@ -62,18 +65,23 @@ def split(cells: list[list[str]]) -> Markup | None:
     for row, (*spent, left) in zip(rows, values, strict=True):
         bars = [
             Markup('<u class="p{}" style="--w:{:g}">{}</u>').format(at, value, f"{value:g}" if value >= ROOM else "")
-            for at, value in enumerate(spent, 1) if value
+            for at, value in enumerate(spent, 1) if value >= HAIR
         ]
         if left > 0:
             bars.append(Markup('<u class="rest" style="--w:{:g}"></u>').format(left))
-        beside = [f"{name} {value:g}" for name, value in zip(names, spent, strict=True) if 0 < value < ROOM]
-        beside.append(f"亏 {-left:g}" if left < 0 else f"{'剩' if rest.startswith('剩') else rest} {left:g}")
-        drawn.append(Markup('<div class="sp"><b>{}</b><div>{}<span>{}</span></div></div>').format(
-            row[0], _join(bars), "，".join(beside)))
+        small = "，".join(f"{name} {value:g}" for name, value in zip(names, spent, strict=True) if 0 < value < ROOM)
+        end = f"亏 {-left:g}" if left < 0 else f"{rest} {left:g}"
+        if left >= 0 and (rest.startswith("剩") or _wide(end) > BESIDE):
+            end = f"剩 {left:g}"
+        beside = f"{small}，{end}" if small else end
+        fits = _wide(beside) <= BESIDE
+        drawn.append(Markup('<div class="sp"><b>{}</b><div>{}<span>{}</span></div>{}</div>').format(
+            row[0], _join(bars), beside if fits else end, "" if fits else Markup("<small>{}</small>").format(small)))
         told.append(f"{row[0]}：" + "，".join(
             f"{name} {value:g}" for name, value in zip(head[1:], [*spent, left], strict=True)))
     longest = max(sum(value for value in found if value > 0) for found in values)
-    keys = _keys([*((f"p{at}", name) for at, name in enumerate(names, 1)), ("rest", rest)])
+    seen = [at for at in range(len(names)) if max(found[at] for found in values) >= HAIR]
+    keys = _keys([*((f"p{at + 1}", names[at]) for at in seen), ("rest", rest)])
     return Markup(
         '<figure><div class="split" role="img" aria-label="{}" style="--m:{:g}">{}</div>'
         '<figcaption class="keys"><span>{}</span>{}</figcaption></figure>'
@@ -267,10 +275,10 @@ _BACK = re.compile(r"(?:再|又)?回到(?:开头|第一环|起点)")
 
 
 def is_ring(cells: list[list[str]]) -> bool:
-    """表头写着「一圈」，三到六环，每一环都写了做到什么样。"""
+    """表头写着「一圈」，三到六环，每一环都写了做到什么样，或者收的是什么钱。"""
     links = [row for row in cells[1:] if not _BACK.fullmatch(row[0])]
     return bool(cells and _RING.fullmatch(cells[0][0])) and 2 <= len(cells[0]) <= 3 and 3 <= len(links) <= 6 and all(
-        row[0] and row[1] for row in links
+        row[0] and any(row[1:]) for row in links
     )
 
 
@@ -282,9 +290,15 @@ def ring(cells: list[list[str]], show: Callable[[int, int], Markup]) -> Markup:
     links = [at for at, row in enumerate(cells) if at and not _BACK.fullmatch(row[0])]
     back = next((at for at, row in enumerate(cells) if _BACK.fullmatch(row[0]) and row[1]), 0)
     paid = next((at for at in links if len(cells[at]) > 2 and cells[at][2]), 0)
+
+    def inside(at: int) -> Markup:
+        """圈里那行小字。收的钱在线上面只标一处，别的环也写了的接在后面，不丢。"""
+        shown = [column for column, text in enumerate(cells[at]) if column and text and (at, column) != (paid, 2)]
+        return Markup("<span>{}</span>").format(Markup("，").join(show(at, column) for column in shown))
+
     items = _join(
-        Markup("<li><b>{}</b><span>{}</span>{}</li>").format(
-            show(at, 0), show(at, 1), Markup("<em>{}</em>").format(show(at, 2)) if at == paid else "")
+        Markup("<li><b>{}</b>{}{}</li>").format(
+            show(at, 0), inside(at), Markup("<em>{}</em>").format(show(at, 2)) if at == paid else "")
         for at in links
     )
     closing = Markup("<figcaption>{}</figcaption>").format(show(back, 1)) if back else ""

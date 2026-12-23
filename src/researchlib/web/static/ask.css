@@ -1,5 +1,5 @@
 /* 问库（12-22 改版，「批注本」）：首页、等回答、回答、问过的，四页共用。
-   一条规矩贯穿：黑字是讲解，蓝色宋体是作者原话，点开回到原文那一段。
+   一条规矩贯穿：正文是讲解，蓝色宋体是作者原话，点开回到原文那一段。
    版心 1020：左边正文 656，右边 300 放原话，中间一条细线。1160 以下收成一栏，原话点一下在原处展开。
    都写在 .askp 下面，不影响别的页。颜色用 site.css 的，另外只加一个画图用的灰。 */
 .askp {
@@ -140,6 +140,7 @@
 .askp .sp > div { display: flex; align-items: center; height: 36px; }
 .askp .sp u { display: grid; flex: none; place-items: center; width: calc(var(--w) / var(--m) * 84%); height: 100%; border-right: 2px solid var(--bg); font-size: 14px; font-variant-numeric: tabular-nums; text-decoration: none; }
 .askp .sp > div > span { margin-left: 8px; color: var(--accent-ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.askp .sp > small { display: block; margin-top: 8px; color: var(--ink-3); font-size: 13.5px; }
 .askp .p1 { background: var(--ask-p1); color: #221d18; }
 .askp .p2 { background: var(--ask-p2); color: #221d18; }
 .askp .p3 { background: var(--ask-p3); color: #fff; }

@@ -847,6 +847,8 @@ tbody tr:hover td { background: var(--accent-softer); }
   object-fit: contain;
 }
 .prose img { cursor: zoom-in; }
+/* 图滚到附近才下。没下来以前照原图的宽（服务端写的 --w，见 image_size.py）先占好位置，下面的字不往下跳。 */
+.prose img[style] { width: var(--w, auto); }
 /* 竖长截图（高至少是宽的 1.25 倍，服务端读文件头标 data-shape="tall"，见 image_size.py）按手机屏宽显示。
    以前铺满 680px 的栏，手机截图里的字有正文两倍大；26em 约 440px，截图里的字和正文差不多大。
    长截图也不再按 1800px 限高压窄（以前拼接长图被压到两三百像素宽，字看不清），照手机上那样往下滚着读。 */

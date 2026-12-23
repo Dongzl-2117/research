@@ -242,10 +242,8 @@ def test_an_edited_draft_is_used_only_when_nothing_important_went_missing():
         (DRAFT.replace("## 现在的分歧\n", ""), "少了「现在的分歧」"),
         (DRAFT.replace("## 门店\n", "").replace("## 费用\n", ""), "小标题少了四成以上"),
         (DRAFT.replace("[1]", "").replace("[2]", ""), "出处少了一半以上"),
-        (DRAFT.replace("| 门店 | 1[1] | 2[2] |", "| 门店 | 1[1] |").replace("| | 甲 | 乙 |", "| | 甲 |")
-         .replace("| --- | --- | --- |", "| --- | --- |"), "表格变了样"),
-        (DRAFT.replace("| 门店 | 1[1] | 2[2] |", "| 门店 | 1[1] |"), "表格变了样"),
-        (DRAFT.replace("费用[2]", "费用[2]。\n\n| 费用 | 9%[2] |\n| --- | --- |\n| 房租 |"), "表格变了样"),
+        (DRAFT.replace("| | 甲 | 乙 |\n| --- | --- | --- |\n| 门店 | 1[1] | 2[2] |\n\n", ""), "少了一张表"),
+        (DRAFT.replace("| 门店 | 1[1] | 2[2] |", "| 门店 | 1[1] |"), "表格写歪了"),
     ):
         assert quotes.lost(DRAFT, edited) == why
     # 为了把账摆平，添一张整齐的表、去掉一行都行。
@@ -254,6 +252,48 @@ def test_an_edited_draft_is_used_only_when_nothing_important_went_missing():
     claim = "站得住：会员费便宜。\n站不住：谁都学得会。｜学不会\n\n开头一段话讲清楚哪里不对。"
     assert quotes.lost(claim, claim.replace("谁都学得会", "谁都能学会")) == "读者的原话那几行变了"
     assert quotes.lost(claim, claim.replace("讲清楚", "说明白")) == ""
+
+
+RING = "| 一圈 | 做到什么样 | 收的钱 |\n| --- | --- | --- |\n| 收年费 | 先买卡 | 48 亿 |\n| 回到开头 | 续费 | |"
+ACCOUNT = "| 每收 100 元 | 进货 | 剩下 |\n| --- | --- | --- |\n| 开市客 | 89 | 11 |"
+
+
+def test_a_table_changed_by_the_edit_does_not_cost_the_whole_edit():
+    """12-23 写开市客那篇（回答 80）：改稿把读者卡住的十二处都改好了，只因为账目表多了一格，整篇退回了初稿。"""
+    draft = f"开头一段。\n\n{RING}\n\n## 账\n先讲账。\n\n{ACCOUNT}\n\n再讲为什么。\n\n## 门店\n讲门店。"
+    edited = draft.replace("再讲为什么。", "再把为什么讲明白。")
+
+    def mended(old, new):
+        text = quotes.with_tables(edited.replace(old, new), draft)
+        assert quotes.lost(draft, text) == ""
+        return text
+
+    # 没动表的一个字不改；一笔账添一格、换了个说法，是把账算平了，照改好的。
+    wider = "| 每卖 100 元 | 进货 | 店面和工资 | 剩下 |\n| --- | --- | --- | --- |\n| 开市客 | 89 | 9 | 2 |"
+    assert mended("", "") == edited and mended(ACCOUNT, wider) == edited.replace(ACCOUNT, wider)
+    # 画成一圈的那张少了一列、少写了一格、第一格换了写法、整张丢了：换回初稿那张，正文照改好的。
+    for broken in (
+        "| 一圈 | 做到什么样 |\n| --- | --- |\n| 收年费 | 先买卡 |\n| 回到开头 | 续费 |",
+        RING.replace("| 回到开头 | 续费 | |", "| 回到开头 | 续费 |"),
+        "| 转一圈 | 做到什么样 |\n| --- | --- |\n| 收年费 | 先买卡 |",
+    ):
+        assert mended(RING, broken) == edited
+    assert mended(f"{RING}\n\n", "") == edited
+    assert mended(f"{ACCOUNT}\n\n", "") == edited
+    # 添了一张写歪的，去掉；添了一张整齐的，留着。
+    rent = "| 费用 | 占比 |\n| --- | --- |\n| 房租 | 2% |"
+    assert mended("讲门店。", "讲门店。\n\n" + rent.replace(" | 2% |", " |")).rstrip() == edited
+    assert rent in mended("讲门店。", f"讲门店。\n\n{rent}")
+    # 那一节也没了，没有地方放：照丢了算。
+    assert quotes.lost(draft, quotes.with_tables(edited.replace(f"## 账\n先讲账。\n\n{ACCOUNT}\n\n", ""), draft))
+
+
+def test_the_readers_own_words_touched_by_the_edit_come_back():
+    claim = "站得住：会员费便宜。\n站不住：谁都学得会。｜学不会\n\n开头一段话讲清楚哪里不对。"
+    better = claim.replace("讲清楚", "说明白")
+    assert quotes.with_verdicts(better, claim) == better
+    assert quotes.with_verdicts(better.replace("谁都学得会", "谁都能学会"), claim) == better
+    assert quotes.with_verdicts(better.split("\n\n")[1], claim) == better
 
 
 def test_suggested_questions_dropped_by_the_edit_come_back():
@@ -384,9 +424,16 @@ def test_authors_dates_style_and_headings():
     assert any("自问自答" in item for item in _problems("为什么它能这么便宜？"))
     assert any("这意味着" in item for item in _problems("这意味着利润全靠会员费[1]。"))
     # 读者要看的是生意：资料有没有写、数字从哪里来，都不写进文章。
-    for sentence in ("费用率是运营口径，毛利率资料未给出[1]。", "数字来自[1][2]。", "按资料里的标准，它能赚钱[1]。"):
-        assert any("资料有没有给" in item for item in _problems(sentence)), sentence
+    for sentence in ("费用率是运营口径，毛利率资料未给出[1]。", "数字来自[1][2]。", "按资料里的标准，它能赚钱[1]。",
+                     "靠这套筛选，资料说新店一年内都能盈利[1]。"):
+        assert any("别写资料怎么说" in item for item in _problems(sentence)), sentence
     for sentence in ("这些数据来自劳工部的统计[1]。", "公司没有披露这一块的数字[1]。", "它把用户资料卖给广告商[1]。"):
+        assert _problems(sentence) == [], sentence
+    # 库里有好几位作者，光写「作者」不知道是哪一位。
+    for sentence in ("作者估计这要花几百亿元[1]。", "差了十倍，作者写文时拿它和对手比[1]。"):
+        assert any("写名字" in item for item in _problems(sentence)), sentence
+    for sentence in ("几位作者都写过它[1]。", "三位作者算的账不一样[1]。", "签约的作者把版权交给它[1]。",
+                     "这个形象的原作者把版权卖给了它[1]。"):
         assert _problems(sentence) == [], sentence
     for heading in ("## 为什么便宜", "## 会员费：利润的来源", "## 它贵吗？"):
         assert any("小标题" in item for item in _problems(heading)), heading

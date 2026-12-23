@@ -28,10 +28,10 @@ def test_media_images_get_size_and_tall_screenshots_are_marked(tmp_path):
     )
     out = size_images(html, root)
     assert '<img id="img-aa" alt="" src="/media/src/aa/chat.png" loading="lazy" decoding="async" ' \
-        'width="1170" height="2532" data-shape="tall" />' in out
-    assert '<img alt="" src="/media/src/bb/chart.png" width="1200" height="800">' in out
+        'width="1170" height="2532" style="--w:1170px" data-shape="tall" />' in out
+    assert '<img alt="" src="/media/src/bb/chart.png" width="1200" height="800" style="--w:1200px">' in out
     # 高不到宽的 1.25 倍：照旧铺满一栏，只补宽高。
-    assert '<img alt="" src="/media/src/cc/near-square.png" width="1000" height="1200">' in out
+    assert '<img alt="" src="/media/src/cc/near-square.png" width="1000" height="1200" style="--w:1000px">' in out
     assert size_images(out, root) == out
 
 
@@ -41,7 +41,7 @@ def test_exif_rotation_counts_as_displayed(tmp_path):
     path = _save(root, "src/dd/photo.jpg", (2400, 1080), orientation=6, fmt="JPEG")
     assert image_size(path) == (1080, 2400)
     out = size_images('<img src="/media/src/dd/photo.jpg">', root)
-    assert 'width="1080" height="2400" data-shape="tall"' in out
+    assert 'width="1080" height="2400" style="--w:1080px" data-shape="tall"' in out
 
 
 def test_existing_size_kept_and_unknown_images_untouched(tmp_path):
@@ -50,6 +50,8 @@ def test_existing_size_kept_and_unknown_images_untouched(tmp_path):
     # 原文自带宽高的不改，只按文件实际比例标竖图。
     out = size_images('<img src="/media/src/ee/long.png" width="300">', root)
     assert out == '<img src="/media/src/ee/long.png" width="300" data-shape="tall">'
+    out = size_images('<img src="/media/src/ee/long.png" style="float: left">', root)
+    assert out == '<img src="/media/src/ee/long.png" style="float: left" width="1080" height="6000" data-shape="tall">'
     untouched = [
         '<img src="/media/src/ff/missing.png">',  # 外链图还没下载
         '<img src="https://example.com/a.png">',

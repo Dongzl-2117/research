@@ -54,7 +54,7 @@ logger = logging.getLogger("researchlib.web.ask_pages")
 SCOPE_KEYS = ("author", "source", "saved_sources", "company", "from", "to", "article", "tree")
 # 五句现成的问法里先填好的字：直接点就能问，也看得出该填什么。
 EXAMPLES: dict[str, dict[str, str]] = {
-    "explain": {"company": "开市客"},
+    "explain": {"company": "泡泡玛特"},
     "compare": {"a": "开市客", "b": "山姆"},
     "change": {"author": "方伟", "company": "泡泡玛特"},
     "debate": {"topic": "Meta 的 AI 投入"},
