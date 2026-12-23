@@ -15,7 +15,7 @@ import json
 import re
 from calendar import monthrange
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode, urljoin
@@ -90,6 +90,11 @@ class Listing:
     notices: list[Notice] = field(default_factory=list)
     # 分类像财报、却认不出是哪一期的标题。
     unknown: list[str] = field(default_factory=list)
+
+
+def load_since(path: Path) -> date:
+    """没单独写 since 的公司，收哪天以后的公告。"""
+    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {})["since"]
 
 
 def load_companies(path: Path) -> list[Company]:
@@ -348,12 +353,17 @@ def _nominal(end: date) -> tuple[int, int]:
     return day.year, day.month
 
 
-def us_label(end: date, span: str, year_end: int, kind: str = "报告") -> str:
-    """标题里的报告期。财年不按日历年走的（苹果 9 月底），照公司自己的叫法写财年第几季度，后面注明到哪个月。"""
+def us_label(end: date, span: str, year_end: int, kind: str = "报告", said: int = 0) -> str:
+    """标题里的报告期。财年不按日历年走的（苹果 9 月底），照公司自己的叫法写财年第几季度，后面注明到哪个月。
+
+    said 是文件里写的「这是哪个财年」。年初结束的财年叫法有两种：沃尔玛 2026 年 1 月结束的叫 2026 财年，塔吉特叫 2025。
+    """
     year, month = _nominal(end)
     if year_end == 12:
         return f"{year}年{'年度' if span == YEAR else f'第{_CN_NUMBER[(month - 1) // 3]}季度'}{kind}"
     fiscal = year + (month > year_end)
+    if said == fiscal - 1 and year_end <= 5:
+        fiscal = said
     quarter = _CN_NUMBER[(month - year_end - 1) % 12 // 3]
     return f"{fiscal}财年{'年度' if span == YEAR else f'第{quarter}季度'}{kind}（截至{year}年{month}月）"
 
@@ -405,13 +415,24 @@ def list_us(company: Company, get: Get, today: date) -> Listing:
         if not name.lower().endswith((".htm", ".html")):
             listing.unknown.append(f"{form} {row['reportDate']}（不是网页）")
             continue
-        # 「Meta 2026年…」：英文名字后面空一格，不然认公司时当成一个更长的词，挂不到公司页上。
-        spaced = " " if company.name[-1].isascii() else ""
         listing.notices.append(Notice(
-            company, end, span, company.name + spaced + title, form, datetime.fromisoformat(row["acceptanceDateTime"]),
+            company, end, span, _titled(company, title), form, datetime.fromisoformat(row["acceptanceDateTime"]),
             f"{_sec_folder(company, row)}/{name}",
         ))
     return _one_per_period(listing)
+
+
+def _titled(company: Company, label: str) -> str:
+    """「Meta 2026年…」：英文名字后面空一格，不然认公司时当成一个更长的词，挂不到公司页上。"""
+    return f"{company.name}{' ' if company.name[-1].isascii() else ''}{label}"
+
+
+def as_said(notice: Notice, fiscal: int) -> Notice:
+    """美股的标题按文件里写的财年改。没写的、按日历年走的不动。"""
+    if not fiscal or notice.company.market != "us" or notice.official_title not in _SEC_FORMS:
+        return notice
+    label = us_label(notice.end, notice.span, notice.company.year_end, said=fiscal)
+    return replace(notice, title=_titled(notice.company, label))
 
 
 def _release_end(row: dict) -> date:

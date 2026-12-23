@@ -394,7 +394,7 @@ def pending_companies(conn, article_id: int, only_ids: list[int] | None = None) 
         JOIN articles a ON a.id = m.article_id
         JOIN companies c ON c.id = m.company_id
         LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
-        WHERE m.article_id = %s {clause} AND {PENDING_VIEW_SQL}
+        WHERE m.article_id = %s {clause} AND c.asked_at IS NULL AND {PENDING_VIEW_SQL}
         ORDER BY c.id
         """,
         tuple(params),
@@ -402,14 +402,14 @@ def pending_companies(conn, article_id: int, only_ids: list[int] | None = None) 
 
 
 def mentioned_companies(conn, source_ids: list[str]) -> list[dict]:
-    """被这些来源深入谈到过的公司。不限持仓。"""
+    """被这些来源深入谈到过的公司。不限持仓。问库里问到才添的（asked_at）不算：抽判断要花模型钱。"""
     if not source_ids:
         return []
     return conn.execute(
         f"""
         SELECT c.id, c.name_zh
         FROM companies c
-        WHERE EXISTS (
+        WHERE c.asked_at IS NULL AND EXISTS (
           SELECT 1
           FROM article_mentions m
           JOIN articles a ON a.id = m.article_id
@@ -438,7 +438,7 @@ def view_companies(conn, source_ids: list[str]) -> list[dict]:
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id
         JOIN companies c ON c.id = m.company_id
-        WHERE a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN}
+        WHERE a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN} AND c.asked_at IS NULL
           AND {_OCR_CARRIES}
         ORDER BY c.name_zh, c.id
         """,
@@ -1243,7 +1243,7 @@ def _queued_jobs(conn, args: argparse.Namespace, authors: dict[str, str]) -> lis
             raise SystemExit(f"{'、'.join(unknown)} 不在公司表里")
         wanted = [int(known[name]["id"]) for name in args.company]
     elif args.gap or args.articles:
-        wanted = [int(row["id"]) for row in conn.execute("SELECT id FROM companies").fetchall()]
+        wanted = [int(row["id"]) for row in conn.execute("SELECT id FROM companies WHERE asked_at IS NULL").fetchall()]
     else:
         wanted = [int(row["id"]) for row in view_companies(conn, list(authors))]
     if not wanted:

@@ -46,6 +46,7 @@ class Result:
     tally: tuple[int, int, int] = (0, 0, 0)  # 原件上几个数，漏了几个，几个对不上
     dated: tuple[int, int] = (0, 0)  # 美股：带官方标签、列名又写着日期的数有几个，几个和标签对不上
     lead: str = ""  # 美股：收入、净利润和上年同期，列表里的那一句
+    fiscal: int = 0  # 美股：文件自己说这是哪个财年
 
 
 def convert(path: Path, market: str, *, whole: bool, url: str = "") -> Result:
@@ -69,7 +70,7 @@ def convert_web(payload: bytes, *, whole: bool, url: str = "") -> Result:
     page = read(payload)
     body, picked = sec_article(page, whole=whole, url=url)
     return Result(body, page.filing.pages, (), picked.kept / max(picked.total, 1), tally(page.raw, page.filing),
-                  page.tags.dated(), headline(page.tags, picked.blocks, whole))
+                  page.tags.dated(), headline(page.tags, picked.blocks, whole), page.tags.fiscal)
 
 
 def problem(result: Result) -> str:

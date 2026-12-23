@@ -36,9 +36,11 @@ from researchlib.filings.notices import (
     Company,
     ListingError,
     Notice,
+    as_said,
     exhibit,
     list_notices,
     load_companies,
+    load_since,
     release_period,
 )
 
@@ -152,8 +154,9 @@ def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) 
     result = runner(payload, notice.company.market, whole=notice.whole, url=url)
     if notice.index and (said := release_period(result.body_md[:4000])) != notice.end:
         raise DownloadError(f"附件写的是 {said} 那一季的业绩" if said else "附件不是业绩新闻稿")
-    return Converted(replace(notice, url=url), result.body_md, result.pages, hashlib.sha256(payload).hexdigest(),
-                     convert.VERSION, result.tally, result.dated, result.lead, listed=notice.url)
+    return Converted(as_said(replace(notice, url=url), result.fiscal), result.body_md, result.pages,
+                     hashlib.sha256(payload).hexdigest(), convert.VERSION, result.tally, result.dated, result.lead,
+                     listed=notice.url)
 
 
 def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> list[Notice]:
@@ -167,6 +170,12 @@ def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> lis
         elif redo and have.get("converter") != convert.VERSION:
             older.append(notice)
     return fresh + older
+
+
+def listed_companies(conn, since: date) -> list[Company]:
+    """问库里问到才添的公司（on_request），每天和配置里的一起查。"""
+    rows = conn.execute("SELECT name_zh, listing FROM companies WHERE listing IS NOT NULL ORDER BY id").fetchall()
+    return [Company(row["name_zh"], since=since, **row["listing"]) for row in rows]
 
 
 def crawl(
@@ -260,19 +269,22 @@ def main(argv: list[str] | None = None) -> int:
     if source is None:
         print("公司财报这个来源没启用，不抓")
         return 0
-    companies = load_companies(settings.filings_path)
-    if args.company:
-        unknown = set(args.company) - {company.name for company in companies}
-        if unknown:
-            raise SystemExit(f"{settings.filings_path} 里没有 {'、'.join(sorted(unknown))}")
-        companies = [company for company in companies if company.name in args.company]
-    if not settings.sec_contact_email and any(company.market == "us" for company in companies):
-        print("没设 SEC_CONTACT_EMAIL，美股这次不查")
-        companies = [company for company in companies if company.market != "us"]
-    if args.since:
-        companies = [replace(company, since=args.since) for company in companies]
     conn = prepare(settings)
     try:
+        companies = load_companies(settings.filings_path)
+        codes = {company.code for company in companies}
+        added = listed_companies(conn, load_since(settings.filings_path))
+        companies += [company for company in added if company.code not in codes]
+        if args.company:
+            unknown = set(args.company) - {company.name for company in companies}
+            if unknown:
+                raise SystemExit(f"{settings.filings_path} 里没有 {'、'.join(sorted(unknown))}")
+            companies = [company for company in companies if company.name in args.company]
+        if not settings.sec_contact_email and any(company.market == "us" for company in companies):
+            print("没设 SEC_CONTACT_EMAIL，美股这次不查")
+            companies = [company for company in companies if company.market != "us"]
+        if args.since:
+            companies = [replace(company, since=args.since) for company in companies]
         report = crawl(
             conn, source.id, companies, get=partial(http_get, contact=settings.sec_contact_email),
             limit=max(args.limit, 0), max_minutes=args.max_minutes, redo=args.redo, retry_failed=args.retry_failed,

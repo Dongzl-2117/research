@@ -337,10 +337,15 @@ class Tags:
         self.seen: list[Seen] = []
         self.printed: dict[str, set] = {}  # 印着的数 → 它的标签说的币种和按多少列，不是金额的记成 None
         self.year_end = 12  # 财年在几月结束
+        self.fiscal = 0  # 文件自己说这是哪个财年
         for node in _all(root) if root else ():
             kind, name = node.tag.rpartition(":")[2], node.attrs.get("id", "")
-            if node.attrs.get("name") == "dei:CurrentFiscalYearEndDate":
-                self.year_end = _month_of("".join(k for k in node.kids if isinstance(k, str))) or self.year_end
+            if (said := node.attrs.get("name")) in {"dei:CurrentFiscalYearEndDate", "dei:DocumentFiscalYearFocus"}:
+                words = "".join(k for k in node.kids if isinstance(k, str)).strip()
+                if said.endswith("EndDate"):
+                    self.year_end = _month_of(words) or self.year_end
+                elif re.fullmatch(r"20\d\d", words):
+                    self.fiscal = int(words)
             if kind == "context":
                 said = {kid.tag.rpartition(":")[2]: "".join(k for k in kid.kids if isinstance(k, str))
                         for kid in _all(node)}
@@ -379,7 +384,7 @@ class Tags:
         if period is None or _OTHER_YEARS.search(one.head):
             return None
         one = one._replace(head=_NAMED_AFTER.sub(" ", one.head))
-        said = agrees(one.head, period, self.year_end)
+        said = self._same(one.head, period)
         if said is not False or period.start is not None:
             return said if said is not False else self._quarter_of(one, period)
         year, months = _years(one.head).pop(), _months(one.head)
@@ -391,13 +396,21 @@ class Tags:
             return True  # 「January 1, 2025」
         if not _OPENING_ROW.search(one.row) and not any(pattern.search(one.head) for pattern, _low, _high in _LENGTHS):
             return False
-        return any(other.start == after and agrees(one.head, other, self.year_end) for other in self.periods.values())
+        return any(other.start == after and self._same(one.head, other) for other in self.periods.values())
+
+    def _same(self, head: str, period: Period) -> bool | None:
+        return agrees(head, period, self.year_end, self.early)
 
     def _quarter_of(self, one: Seen, period: Period) -> bool:
         """列名是一整年、行名是「First Quarter」：标签说的那一季在不在那一年里。"""
         return _QUARTER_ROW.match(one.row) is not None and any(
             year.start and year.start <= period.start and period.end <= year.end
-            and agrees(one.head, year, self.year_end) for year in self.periods.values())
+            and self._same(one.head, year) for year in self.periods.values())
+
+    @cached_property
+    def early(self) -> bool:
+        """财年按开始那年叫：文件自己写的财年比结束那年早一年。只有年初结束的财年才有这种叫法，别的是标错了。"""
+        return self.year_end <= 5 and self.fiscal == fiscal_year(self.reported, self.year_end) - 1
 
     @cached_property
     def reported(self) -> date:
@@ -467,8 +480,15 @@ def _month_of(text: str) -> int | None:
     return int(match[1]) if match and 1 <= int(match[1]) <= 12 else None
 
 
-def agrees(head: str, period: Period, year_end: int = 12) -> bool | None:
-    """列名说的期间和官方标签一样不一样。列名看不出是哪一年的返回 None。year_end 是财年在几月结束。"""
+def fiscal_year(end: date, year_end: int) -> int:
+    """这一天在哪个财年里，按财年结束那年叫。落在月头几天的算上个月。"""
+    day = end - timedelta(days=7) if end.day <= 7 else end
+    return day.year + (day.month > year_end)
+
+
+def agrees(head: str, period: Period, year_end: int = 12, early: bool = False) -> bool | None:
+    """列名说的期间和官方标签一样不一样。列名看不出是哪一年的返回 None。year_end 是财年在几月结束，early 是按开始那年叫
+    （塔吉特 2026 年 1 月结束的叫 2025 财年）。"""
     years = _years(head)
     if len(years) != 1:
         return None
@@ -478,6 +498,8 @@ def agrees(head: str, period: Period, year_end: int = 12) -> bool | None:
     ends = {end.year}
     if not months:
         ends |= {end.year + (end.month > year_end)} | ({end.year - 1} if end.month == 1 and end.day <= 10 else set())
+        if early:
+            ends = {fiscal_year(end, year_end) - 1}
     if years.isdisjoint(ends) or len(months) == 1 and end.month not in months and not (
             end.day <= 7 and (end - timedelta(days=7)).month in months):
         return False
