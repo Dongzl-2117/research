@@ -103,11 +103,11 @@ def worded(column: Sequence[str]) -> bool:
 
 
 def _headed(rows: Sequence[tuple[str, ...]]) -> bool:
-    """第一行是列名：里面没有数（年份不算），下面的格子里有。全是字的表，列名比下面的格子短得多。"""
+    """第一行是列名：里面没有数（年份不算），下面有一列多半是数。写着字的表，列名比下面的格子短得多。"""
     head, body = rows[0], rows[1:]
     if any(map(number, head[1:])):
         return False
-    if any(number(cell) for row in body for cell in row[1:]):
+    if any(any(map(number, column)) and not worded(column) for column in list(zip(*body, strict=True))[1:]):
         return True
     long = sum(len(cell) for row in body for cell in row) / len(body)
     return len(head) > 2 and all(head[1:]) and sum(map(len, head)) < long * _SHORTER
