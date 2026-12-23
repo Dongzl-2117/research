@@ -1,0 +1,275 @@
+"""把挑出来的原文排成一页：照编号取原文、收拾长短、从头看过以后照着改、开头几句拿选中的核对（ask_arrange）。"""
+
+import json
+
+import pytest
+
+from researchlib import ask_arrange as arrange
+from researchlib import readable
+
+SHOP = (
+    "周末降温了，大家注意保暖。\n"
+    "我家楼下的青石洗衣开了两年，店里没有店员，客人自己扫码，洗一次付 9 元。"
+    "我问过老板，一家店一年收 26 万元，房租、水电和机器花掉 18 万，剩下 8 万。"
+    "所以隔壁多雇两个店员的干洗店，一年工资 14 万，同样的收入就从赚 8 万变成亏 6 万。\n"
+    "下周写写我最近看的一本书，讲的是一个人怎么走完一条很长的山路。"
+)
+REPAIRS = (
+    "这两年照着青石开店的人不少，每次还便宜一块钱。开店的老板多半只有三五家店，请不起修理工，机器坏了等厂家来修，"
+    "一等一个星期。客人提着湿衣服白跑两趟，下次就去青石了。"
+)
+
+
+def _item(n, text, **more):
+    return {"n": n, "article_id": n, "author": "王小明", "date": "2026-04-12", "title": f"第 {n} 篇", "heading": "",
+            "text": text, "before": "", "after": "", **more}
+
+
+def _pages(*items):
+    return {item["n"]: arrange.paged(item) for item in items}
+
+
+def _reply(*groups, lead=""):
+    return {"groups": [{"title": title, "picks": picks} for title, picks in groups], "lead": lead}
+
+
+def _pick(n, first, last=None, key=""):
+    return {"n": n, "from": first, "to": last or first, "key": key}
+
+
+def test_the_material_numbers_every_sentence_and_says_why_it_was_picked():
+    item = _item(3, SHOP, before="前一段。", heading="洗衣店")
+    text = arrange.material([item], _pages(item), {3: "一家店的账"})
+    assert text.split("\n") == [
+        "[3] 王小明 · 2026-04-12 · 《第 3 篇》 · 章节：洗衣店",
+        "（挑它是因为：一家店的账）",
+        "1｜前一段。",
+        "2｜周末降温了，大家注意保暖。",
+        "3｜我家楼下的青石洗衣开了两年，店里没有店员，客人自己扫码，洗一次付 9 元。",
+        "4｜我问过老板，一家店一年收 26 万元，房租、水电和机器花掉 18 万，剩下 8 万。",
+        "5｜所以隔壁多雇两个店员的干洗店，一年工资 14 万，同样的收入就从赚 8 万变成亏 6 万。",
+        "6｜下周写写我最近看的一本书，讲的是一个人怎么走完一条很长的山路。",
+    ]
+
+
+def test_sentences_are_copied_from_the_source_and_the_key_is_its_own_words():
+    pages = _pages(_item(3, SHOP), _item(5, REPAIRS))
+    page = arrange.settle(_reply(
+        ("一、省下两个店员的工资：", [_pick(3, 2, 4, "同样的收入，就从赚8万变成亏6万")]),
+        ("开得密，才养得起修理工", [_pick("5", "1", "3", "这句话资料里没有，是模型自己写的")]),
+        lead="一家店一年省下 14 万元工资[3]。别人的机器坏了要等一个星期[5]。",
+    ), pages)
+    first, second = page.cuts
+    assert page.groups[0].title == "省下两个店员的工资"
+    # 原来分段的照样分段，一字不改；画线的换成原文的字，资料里没有的不画。
+    assert first.text == SHOP.split("\n")[1] and first.key == "同样的收入就从赚 8 万变成亏 6 万"
+    assert second.text == REPAIRS and second.key == ""
+    # 开头标的换成页面上的第几处。
+    assert page.lead == "一家店一年省下 14 万元工资[1]。别人的机器坏了要等一个星期[2]。"
+
+
+@pytest.mark.parametrize("pick", [
+    {"n": 9, "from": 1, "to": 2}, {"n": 3, "from": 40, "to": 41}, {"from": 1}, {"n": None}, {"n": True, "from": 1}, "3",
+])
+def test_picks_that_point_nowhere_are_left_out(pick):
+    pages = _pages(_item(3, SHOP))
+    assert arrange.settle(_reply(("一组", [pick])), pages) == arrange.Arranged()
+    # 整组都落空的不留小标题；别的组照旧。
+    page = arrange.settle(_reply(("空的", [pick]), ("留着的", [_pick(3, 2, 3)]), lead="甲[9]。乙[3]。"), pages)
+    assert [group.title for group in page.groups] == ["留着的"] and page.lead == "甲。乙[1]。"
+
+
+def test_a_piece_starting_with_so_or_it_brings_the_sentence_before_it():
+    """「所以……」单独摆出来看不懂在说谁：往前带到说清楚的那一句。"""
+    page = arrange.settle(_reply(("工资", [_pick(3, 4)])), _pages(_item(3, SHOP)))
+    assert page.cuts[0].text.startswith("我问过老板") and page.cuts[0].text.endswith("亏 6 万。")
+
+
+def test_pieces_too_short_or_too_long_are_brought_into_reach():
+    [short] = arrange.settle(_reply(("保暖", [_pick(3, 1)])), _pages(_item(3, SHOP))).cuts
+    assert readable.measure(short.text) >= arrange.CUT_LEAST and short.text.startswith("周末降温了")
+    # 太长的从两头去，留着画线的那半句。
+    said = [f"{n}号店的老板说，他一天要洗两百件衣服，烘干要等四十分钟，客人坐在门口看手机。" for n in range(1, 11)]
+    whole = _item(7, "".join(said) + "真正省钱的是不请店员。" + "".join(said))
+    [cut] = arrange.settle(_reply(("省钱", [_pick(7, 1, 21, "真正省钱的是不请店员")])), _pages(whole)).cuts
+    assert readable.measure(cut.text) <= arrange.CUT_MOST and "真正省钱的是不请店员。" in cut.text
+
+
+def test_the_same_words_are_shown_once_but_two_quarters_are_two_things():
+    """同一篇发在公众号和星球，或者自己又说了一遍，只留一处；句子差不多、数字不一样的是两件事。"""
+    said = "这一季青石洗衣收入 3.1 亿元，比去年同一季多了 24%，多出来的一半是新开的店带来的，老店也涨了一点。"
+    pages = _pages(
+        _item(1, said), _item(2, said.replace("老店也涨了一点", "老店也涨了一些")),
+        _item(3, said.replace("3.1", "3.4").replace("24%", "19%")),
+    )
+    page = arrange.settle(_reply(("两个季度", [_pick(1, 1), _pick(2, 1), _pick(3, 1), _pick(1, 1)])), pages)
+    assert [cut.n for cut in page.cuts] == [1, 3]
+
+
+def test_a_page_never_grows_into_a_long_list():
+    said = "{0} 号店的老板换了机器，一年少修 {0} 次，省下 {1} 千元，都给了客人。"
+    items = [_item(n, said.format(n, n * 7) + said.format(n + 50, n * 9)) for n in range(1, 40)]
+    groups = [(f"第 {g} 组", [_pick(g * 5 + n, 1, 2) for n in range(1, 6)]) for g in range(7)]
+    page = arrange.settle(_reply(*groups), _pages(*items))
+    assert len(page.groups) <= arrange.GROUPS and len(page.cuts) == arrange.CUTS
+    assert max(len(group.cuts) for group in page.groups) == arrange.EACH
+
+
+def test_the_lead_points_to_the_piece_that_says_it_when_a_passage_is_used_twice():
+    pages = _pages(_item(3, SHOP + REPAIRS))
+    page = arrange.settle(_reply(
+        ("工资", [_pick(3, 2, 3)]), ("修理", [_pick(3, 7, 8)]),
+        lead="别人的机器坏了等厂家来修，一等一个星期[3][3]。一家店一年收 26 万元，剩下 8 万[3]。",
+    ), pages)
+    assert page.lead == "别人的机器坏了等厂家来修，一等一个星期[2]。一家店一年收 26 万元，剩下 8 万[1]。"
+
+
+@pytest.mark.parametrize("reply", ["", "先讲工资，再讲修理。", "[]", '{"groups": 3}', '{"lead": "甲"}'])
+def test_a_reply_that_is_not_a_page_is_told_apart_from_an_empty_page(reply):
+    assert arrange.parse(reply) is None
+    assert arrange.parse('```json\n{"groups": [], "lead": ""}\n```') == {"groups": [], "lead": ""}
+
+
+# —— 从头看一遍 ——
+
+
+def _two():
+    pages = _pages(_item(3, SHOP), _item(5, REPAIRS))
+    page = arrange.settle(_reply(
+        ("省下两个店员的工资", [_pick(3, 2, 3), _pick(3, 4, 4)]), ("养得起修理工", [_pick(5, 2, 3, "请不起修理工")]),
+        lead="一家店一年剩下 8 万[3]。别人的机器坏了要等一个星期[5]。",
+    ), pages)
+    return page, pages
+
+
+def test_the_proof_marks_what_the_reader_will_see():
+    page, pages = _two()
+    text = arrange.proof(page, {3: _item(3, SHOP), 5: _item(5, REPAIRS)}, pages)
+    assert text.startswith("开头\n一家店一年剩下 8 万[1]。") and "小标题 2：养得起修理工" in text
+    block = text.split("（3）")[1]
+    assert block.split("\n")[0] == "王小明 · 2026-04-12 · 《第 5 篇》"
+    assert "　1｜这两年照着青石开店的人不少，每次还便宜一块钱。" in block and "●2｜开店的老板多半只有三五家店" in block
+
+
+def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
+    page, pages = _two()
+    assert len(page.cuts) == 3
+    reply = json.dumps({
+        "lead": "没有店员，一家店一年剩下 8 万[1]。别人的机器坏了要等一个星期[3]。",
+        "titles": {"2": "修理队两小时就到"},
+        "cuts": {"3": {"from": 1, "to": 3}}, "drop": {"2": "和第 1 处讲的一样"},
+    }, ensure_ascii=False)
+    done, log = arrange.corrected(page, reply, pages)
+    assert [group.title for group in done.groups] == ["省下两个店员的工资", "修理队两小时就到"]
+    # 去掉一处以后，后面的编号往前挪，开头标的跟着变。
+    assert [cut.n for cut in done.cuts] == [3, 5] and done.lead.endswith("要等一个星期[2]。")
+    assert done.cuts[1].text == REPAIRS and done.cuts[1].key == "请不起修理工"
+    assert set(log) == {"lead", "titles", "cuts", "drop"} and log["drop"][0]["why"] == "和第 1 处讲的一样"
+
+
+def test_a_last_look_that_changes_nothing_or_throws_everything_out_leaves_the_page_alone():
+    page, pages = _two()
+    assert arrange.corrected(page, "{}", pages) == (page, {})
+    assert arrange.corrected(page, "都挺好", pages) is None
+    everything = json.dumps({"drop": {"1": "差", "2": "差", "3": "差"}, "titles": [], "cuts": {"1": "从头"}})
+    assert arrange.corrected(page, everything, pages) == (page, {})
+
+
+# —— 开头几句拿选中的原文核对 ——
+
+
+def test_the_lead_is_checked_against_what_the_reader_sees_only():
+    """前后文不算根据：读者在页面上看不到。"""
+    item = _item(3, SHOP, before="去年开了 40 家店。")
+    page = arrange.settle(_reply(("工资", [_pick(3, 3, 4)])), _pages(item))
+    [seen] = arrange.evidence(page, {3: item})
+    assert seen["n"] == 1 and seen["text"] == page.cuts[0].text and seen["before"] == seen["after"] == ""
+
+
+def test_sentences_that_do_not_hold_are_dropped_and_missing_marks_are_filled_in():
+    page, _pages_ = _two()
+    lead = "一家店一年剩下 9 万[1]。开店的老板多半只有三五家店，请不起修理工。他们很有理想。"
+    left = [{"sentence": "一家店一年剩下 9 万[1]。", "wrong": ["数字 9万 在标的出处里找不到"]},
+            {"sentence": "他们很有理想。", "wrong": []}]
+    # 对不上的整句去掉；漏标出处的补上最像的那一处；哪一处都不像的去掉。
+    assert arrange.trusted(lead, left, page.cuts) == "开店的老板多半只有三五家店，请不起修理工[3]。"
+    assert arrange.trusted("", [], page.cuts) == ""
+
+
+# —— 公司自己的利润表 ——
+
+BOOKS = (
+    "〔第 6 页〕\n（截至6月30日止六个月，人民币千元）\n合并损益表\n收入：2026年 13,876,276；2025年 4,557,833\n"
+    "销售成本：2026年 -4,127,102；2025年 -1,640,019\n毛利：2026年 9,749,174；2025年 2,917,814\n"
+    "经销及销售开支：2026年 -3,196,337；2025年 -1,353,012"
+)
+
+
+def _books(n):
+    return _item(n, BOOKS, books=True, official=True, author="公司财报", title=f"青石洗衣第 {n} 份业绩公告")
+
+
+def test_a_companys_own_books_are_used_once_a_page_with_period_and_unit():
+    shop, one, two = _item(3, SHOP), _books(8), _books(9)
+    pages = _pages(shop, one, two)
+    page = arrange.settle(
+        _reply(("工资", [_pick(3, 2, 3), _pick(8, 4, 6)]), ("利润", [_pick(9, 4, 6)]), lead="毛利 97 亿元[8]。"),
+        pages, once={8, 9},
+    )
+    assert [cut.n for cut in page.cuts] == [3, 8] and page.lead == "毛利 97 亿元[2]。"
+    assert arrange.caption(one) == "截至6月30日止六个月，人民币千元" and arrange.caption(shop) == ""
+    assert arrange.credit(one).endswith("公司自己的利润表 · 截至6月30日止六个月，人民币千元")
+    # 只摘几行出来，核对时把单位那一行带上。
+    seen = arrange.evidence(page, {3: shop, 8: one})[1]
+    assert seen["text"].split("\n")[1] == "（截至6月30日止六个月，人民币千元）"
+    assert "毛利：2026年 9,749,174" in seen["text"]
+
+
+def test_the_books_always_go_in_and_are_not_widened():
+    items = [_item(n, f"第 {n} 条。" * 40) for n in range(1, 31)]
+    items[3], items[28] = _books(4), _books(29)
+    asked = []
+
+    def widen(chosen, room):
+        asked.append(([item["n"] for item in chosen], room))
+
+    chosen, why = arrange.candidates(["[4] 利润表\n[2] 讲得最透\n[9] 也不错", None], items, 3000, widen=widen)
+    assert [item["n"] for item in chosen] == [2, 4, 9, 29] and why == {2: "讲得最透", 9: "也不错"}
+    assert asked[0][0] == [2, 9] and 0 < asked[0][1] < 3000
+    # 没分批读过的（快答、资料少）全都给。
+    chosen, why = arrange.candidates(None, items[:3], 9000, widen=widen)
+    assert [item["n"] for item in chosen] == [1, 2, 3] and why == {}
+
+
+def test_what_is_picked_stays_within_the_room():
+    items = [_item(n, "字" * 400) for n in range(1, 60)]
+    notes = ["\n".join(f"[{n}] 讲透了" for n in range(start, start + 6)) for start in (1, 21, 41)]
+    given = []
+    chosen, _why = arrange.candidates(notes, items, 6000, widen=lambda found, room: given.append(room))
+    # 六成给挑出来的，剩下的给前后文；几批轮着来，摆出来还是按编号，也就是按时间。
+    assert [item["n"] for item in chosen] == [1, 2, 21, 22, 41, 42] and given == [6000 - 6 * 520]
+
+
+# —— 存、拿、交给接口 ——
+
+
+def test_stored_pages_come_back_the_same_and_read_as_markdown():
+    page, _pages_ = _two()
+    items = {3: _item(3, SHOP), 5: _item(5, REPAIRS)}
+    assert arrange.from_json(json.loads(json.dumps(arrange.as_json(page)))) == page
+    assert arrange.from_json(None) is None and arrange.from_json({"groups": []}) == arrange.Arranged()
+    text = arrange.markdown(page, items, "没有")
+    # 接口里标的是资料的编号，不是页面上的第几处。
+    assert text.startswith("一家店一年剩下 8 万[3]。别人的机器坏了要等一个星期[5]。\n\n## 省下两个店员的工资\n\n> 我家")
+    assert "> 王小明 · 2026-04-12 · 《第 5 篇》 [5]" in text
+    assert arrange.markdown(arrange.Arranged(), items, "没有") == "没有"
+
+
+def test_the_page_shows_the_piece_with_its_neighbours_tucked_away():
+    item = _item(3, SHOP)
+    [cut] = arrange.settle(_reply(("工资", [_pick(3, 2, 4, "一家店一年收 26 万元")])), _pages(item)).cuts
+    shown = arrange.laid(item, cut)
+    assert shown.key == "一家店一年收 26 万元" and shown.hidden > 30 and shown.text == cut.text
+    # 资料后来重新切过、找不到这几句了，照样摆得出来。
+    lost = arrange.laid({**item, "text": "改过了的一段，和原来的没有一句一样。"}, cut)
+    assert lost.text == cut.text and lost.hidden == 0

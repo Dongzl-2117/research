@@ -1721,7 +1721,7 @@ def day_page(request: Request, day: str):
         saved = queries.day_answer(conn, about, scope.source_ids, scope.company_id, elsewhere)
         # 后来被隐藏或来源停用的原文不再展示；写到它们的那篇也不放（R6）。
         withheld = withhold_citations(conn, saved["citations"] or [], sources)[1] if saved else 0
-        # 写完以后这一天又收进来的几篇，那篇里没有。
+        # 整理完以后这一天又收进来的几篇，那一页里没有。
         later = sum(1 for row in rows if row["created_at"] > saved["created_at"]) if saved else 0
         company = queries.get_company(conn, info["company"]) if info["company"] else None
         banner = queries.sample_state(conn, [source.id for source in sources])
@@ -1736,7 +1736,10 @@ def day_page(request: Request, day: str):
 
     written = None
     if saved and not withheld:
-        written = {"href": f"/ask/{saved['id']}", "said": ask_layout.opening(saved["answer"], 200), "later": later}
+        written = {
+            "href": f"/ask/{saved['id']}", "said": ask_layout.opening(saved["answer"], 200),
+            "later": later, "arranged": saved["arranged"],
+        }
     if company:
         nav = "companies"
     elif info["author"]:

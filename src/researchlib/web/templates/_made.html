@@ -11,7 +11,7 @@
   <p class="aside">大约还要 {{ made.wait.minutes }} 分钟。可以关掉这一页，读完放在「<a href="/ask/past">问过的</a>」里。</p>
   {% elif made.error %}
   <p class="alert" role="alert">{{ made.error }}</p>
-  {% if made.can_retry %}<form action="/ask/{{ made.id }}/retry" method="post"><button type="submit">再读一遍</button></form>{% endif %}
+  {% if made.can_retry %}<form action="/ask/{{ made.id }}/retry" method="post"><button type="submit">再来一遍</button></form>{% endif %}
   {% elif made.picked %}
   {% if made.lead %}<p class="lead">{{ made.lead }}</p>{% endif %}
   {% if not made.whole %}<p class="picked"><a href="/ask/{{ made.id }}">看挑出来的 {{ made.picked }} 段原文{{ arrow() }}</a></p>{% endif %}

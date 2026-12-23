@@ -345,7 +345,7 @@
     window.setTimeout(() => load(note), document.hidden ? Math.max(wait, 10000) : wait);
   }
 
-  // 「重写」不离开这一页。
+  // 「再来一遍」不离开这一页。
   page.addEventListener('submit', async (event) => {
     const el = event.target.closest('.ans');
     const note = el && notes.find((item) => item.el === el);

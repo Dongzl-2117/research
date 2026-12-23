@@ -248,7 +248,7 @@ def _piece(request: Request, template: str, context: dict, status: str):
 
 
 def _answer(request: Request, conn, sources, row: dict) -> dict:
-    """以前写成文章的那些，只剩写好的和没写成的。"""
+    """以前写成文章的那些，和文章页上几句话的短答。"""
     settings = request.app.state.settings
     zone = settings.display_timezone
     scope = row["scope"] or {}
@@ -279,16 +279,14 @@ def _answer(request: Request, conn, sources, row: dict) -> dict:
         ],
         "passages": len(citations),
         "articles": len({item["article_id"] for item in citations if item.get("article_id")}),
-        "failed": len(stats.get("failed_batches") or []),
         "checks": [] if withheld else _mismatches(row, citations, sources),
         "date": format_date(row["created_at"], zone),
         "model": " · ".join(part for part in (row["model"], thinking) if part),
-        # 只读了一部分的，给「读完全部再写一篇」；整篇都读了的（只问一篇短文）不给。
-        "partial": bool(row["status"] == "done" and choice and choice.fast and not stats.get("read_all")),
+        # 写成长文的那些，给「换成挑出来的原文」。
+        "long": row["status"] == "done" and not (form and ask_forms.of(form).short),
         "resend": made.resend(row, form, info, sources),
         "nonce": secrets.token_hex(8),
         "same": made.how(choice),
-        "full": made.how(choice, full=True),
     }
     return {"title": title[:60], "result": result}
 

@@ -1,4 +1,4 @@
-{# 回答页中间那一块。等着写、写到一半、写好了都是它；ask.js 隔几秒取一次换上（/ask/{id}/part）。 #}
+{# 12-23 下午以前写成文章的那些回答，和文章页上几句话的短答单独打开时。现在读完是挑出来的几段原文（_made.html）。 #}
 {% from "_ask_icons.html" import onward %}
 {% macro resend(label, how) %}
 <form action="/ask" method="post">{% for name, value in dict(result.resend, **how).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="again" value="1"><input type="hidden" name="nonce" value="{{ result.nonce }}"><button class="plain" type="submit">{{ label }}</button></form>
@@ -11,29 +11,20 @@
 <header class="head{% if not (page and page.figure) %} open{% endif %}"><div class="col">
   {% if not claim %}<h1>{{ result.heading }}</h1>{% endif %}
   {% if result.scope %}<p class="scope">{{ result.scope }}</p>{% endif %}
-  {% if result.again %}<div class="again"><span>这是 {{ result.date }} 写的。</span>{{ resend("再写一篇", result.same) }}</div>{% endif %}
+  {% if result.long %}<div class="again"><span>这是 {{ result.date }} AI 写的一篇长文。</span>{{ resend("换成挑出来的原文", result.same) }}</div>{% endif %}
   {% if result.error %}<p class="alert" role="alert">{{ result.error }}</p>{% endif %}
-  {% if result.can_retry %}<div class="retry"><form action="/ask/{{ result.id }}/retry" method="post"><button class="plain" type="submit">重写</button></form>{% if result.passages %}<a href="/ask/{{ result.id }}/passages">先看找到的原文</a>{% endif %}</div>{% endif %}
-  {% if result.wait %}<p class="lead" role="status">{% if result.wait.minutes > 1 %}大约还要 {{ result.wait.minutes }} 分钟。{% else %}快写好了。{% endif %}可以关掉这一页，写完放在「<a href="/ask/past">问过的</a>」里。</p>{% endif %}
-  {% if page and page.lead and not result.wait %}<div class="lead">{{ page.lead }}</div>{% endif %}
+  {% if result.can_retry %}<div class="retry"><form action="/ask/{{ result.id }}/retry" method="post"><button class="plain" type="submit">再来一遍</button></form>{% if result.passages %}<a href="/ask/{{ result.id }}/passages">先看找到的原文</a>{% endif %}</div>{% endif %}
+  {% if result.status == "running" %}<p class="lead" role="status">正在写，几秒就好。</p>{% endif %}
+  {% if page and page.lead %}<div class="lead">{{ page.lead }}</div>{% endif %}
 </div>
-{% if page and not result.wait and (page.marks or page.toc) %}
+{% if page and (page.marks or page.toc) %}
 <aside class="edge">
   {% if page.marks %}<p class="inks">{% if page.quotes %}正文是讲解，<b>蓝字是作者原话</b>。{% endif %}<span class="hover">画了线的字都能点开，看原文那一段。</span><span class="touch">点画了线的字，看原文怎么说。</span></p>{% endif %}
   {% if page.toc %}<nav class="toc" aria-label="这一篇的目录"><ol>{% for item in page.toc %}<li><a href="#{{ item.id }}">{{ item.title }}</a></li>{% endfor %}</ol></nav>{% endif %}
 </aside>
 {% endif %}
 </header>
-{% if result.wait %}
-<ol class="steps" aria-label="进度">{% for step in result.wait.steps %}
-  <li{% if step.state %} class="{{ step.state }}"{% endif %}{% if step.state == "now" %} style="--part:{{ step.part }}%" aria-current="step"{% endif %}><b>{{ step.name }}</b><span>{{ step.note }}</span></li>
-{% endfor %}</ol>
-{% if result.wait.glimpses %}
-<section class="meanwhile"><h2>先读几段</h2><div class="three">{% for item in result.wait.glimpses %}<div><h3>{{ item.title }}</h3><a class="src" href="{{ item.url }}"><span class="say">{{ item.text }}</span><small>{{ item.author }} · {{ item.date }}</small></a></div>{% endfor %}</div></section>
-{% endif %}
-{% endif %}
 {% if page and not page.empty %}
-{% if result.wait %}<div class="writing">{% if page.lead %}<div class="col lead">{{ page.lead }}</div>{% endif %}{% endif %}
 {{ page.figure }}
 {% if page.intro %}<div class="col{% if page.quotes %} ruled{% endif %} intro txt">{{ page.intro }}</div>{% endif %}
 {% for part in page.parts %}
@@ -49,15 +40,12 @@
 {% endfor %}</div>
 {% endif %}
 {% endfor %}
-{% if result.wait %}</div>{% endif %}
 {% endif %}
 {% if result.status == "done" %}
 {% if result.next %}
 <section class="next col" aria-labelledby="next"><h2 id="next">接着问</h2><ul class="bare">{% for item in result.next %}<li><a href="{{ item.href }}"><span>{{ item.text }}</span>{{ onward() }}</a></li>{% endfor %}</ul></section>
 {% endif %}
 <footer class="foot col">
-  {% if result.failed %}<div class="again"><span>有一部分原文这次没读到，这一篇可能缺内容。</span>{{ resend("重写", result.same) }}</div>
-  {% elif result.partial %}<div class="again"><span>这一篇只读了最相关的 {{ result.passages }} 段。</span>{{ resend("读完全部再写一篇", result.full) }}</div>{% endif %}
   {% if result.checks %}
   <details id="answer-checks"><summary>有 {{ result.checks | length }} 句和原文没对上</summary><ul class="checks bare">{% for flag in result.checks %}<li>{{ flag.sentence }}<small>{{ flag.problems | join("；") }}</small></li>{% endfor %}</ul></details>
   {% endif %}

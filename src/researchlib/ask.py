@@ -1,8 +1,8 @@
-"""问库：先在库里召回原文段落（马上能看），再请模型在后台读完，挑出讲得最透的几处排好，每一处都是原文。
+"""请 AI 读完：在库里多找一些原文，模型在后台分批读，挑出讲得最透的几处排好，每一处都是原文，开头两三句回答。
 
 流程：
-1. 页面提交问题后，立刻做一次检索，把相关原文段落存进 llm_answers（status=running），跳到回答页。
-   回答页先列出搜到的原文，模型读完前页面自己轮询，不在一个请求里干等（Cloudflare 大约 100 秒就会断开）。
+1. 页面交上来以后，立刻做一次检索，把相关原文段落存进 llm_answers（status=running）就回，不在一个请求里干等
+   （Cloudflare 大约 100 秒就会断开）。搜索页上照样列着搜到的原文，最上面写走到哪一步，自己隔几秒来问。
    每次提问都落到一种问法（ask_forms）：点的是现成的问法、按天页或文章页上的按钮就是那一种，自己打的、接口和 MCP
    交来的一句话由 ask_gather.recognise 认。
 2. 后台任务先让模型给问题里的词补同义说法（「护城河」→「壁垒」「竞争优势」），再列出回答要找的几个要点
@@ -12,7 +12,7 @@
    文章页上选中一句来问的（ask_forms.NOTE_FORMS）不排原文，一次写完几句话。
    读到第几批随时写进 llm_answers（stats.progress），页面轮询时先显示。
    提问时选了快答（``ask_model`` 的 depth=fast）就只取最相关的、一次读得完的那些，不分批、不从头看第二遍。
-4. 写回 answer、citations、status=done。出错时 status=error、清掉半截回答，页面上可以重写。
+4. 写回 answer、citations、stats.arranged，status=done。出错时 status=error、清掉半截回答，页面上可以再来一遍。
 
 没有可用的 LLM 凭证时只给原文段落，不存记录，也不在两个提供方之间自动切换。
 默认是 Grok OAuth；``RESEARCH_LLM_PROVIDER=deepseek`` 时要 DeepSeek 的 key。
@@ -442,8 +442,8 @@ def _arranged(
     """
     question = ask_forms.title(form)
     # 公司自己的利润表不用挑，一定交给排的那一步。
-    books = {item["n"] for item in passages if item["books"]}
-    filings = FILING_PICKS if any(item["official"] for item in passages) else ""
+    books = {item["n"] for item in passages if item.get("books")}
+    filings = FILING_PICKS if any(item.get("official") for item in passages) else ""
     notes = earlier.get("notes")
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
         notes = _read_batches(
@@ -501,7 +501,7 @@ def _picked_out(
 ) -> tuple[ask_arrange.Arranged, str]:
     """请模型选几处、排好、写开头，返回 (照编号取出来的原文, 模型名)。交回来的读不出来，换低一档的思考再要一次。
 
-    一组都没给是库里没讲到；给了却一处都对不上原文，和两次都读不出来一样报错，页面上可以重写。
+    一组都没给是库里没讲到；给了却一处都对不上原文，和两次都读不出来一样报错，页面上可以再来一遍。
     """
     for chosen in (settings, _map_settings(settings)):
         reply, model = _asked(
@@ -811,7 +811,7 @@ def registered(conn, request_id: str) -> int | None:
     return int(row["id"]) if row else None
 
 
-# 同一个问题这么多天里写好过，再问就打开那一篇，要重写由读者自己点。
+# 同一个问题这么多天里读完过，再问就打开那一次的，要再来一遍由读者自己点。
 REUSE_DAYS = 30
 
 
@@ -1036,7 +1036,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         ensure_search_session(conn)
     try:
         # 认领：还是 running 才整合（审核 R3）。排队时被标成出错（expire_stale_answers、服务重启）的不再跑，
-        # 免得读者点了「重写」以后同一条跑两遍、两份半截回答交替写同一行。
+        # 免得读者点了「再来一遍」以后同一条跑两遍、两份半截回答交替写同一行。
         row = conn.execute(
             "UPDATE llm_answers SET updated_at = now() WHERE id = %s AND status = 'running'"
             " RETURNING question, scope, stats",
@@ -1045,7 +1045,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         conn.commit()
         if row is None:
             return
-        # 登记时选的模型和强度（重写也沿用这一份）：扩词、分批读资料、写回答都用它。
+        # 登记时选的模型和强度（再来一遍也沿用这一份）：扩词、分批读资料、挑和排都用它。
         choice = stored_choice(settings, row["stats"])
         settings = apply_model(settings, choice)
         stored = row["scope"] or {}
@@ -1053,7 +1053,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         scope = live_scope(scope_from_json(stored), sources)
         form = ask_forms.stored(stored)
         if form is None:
-            # 以前登记的、没写成的，点「重写」照现在的写法写。
+            # 以前登记的、没写成的，点「再来一遍」照现在的做法来。
             asked = ask_forms.OLD_BUTTONS.get(row["question"], row["question"])
             form = ask_gather.recognise(conn, asked, scope, sources)
             stored = {**stored, "form": form}
@@ -1189,9 +1189,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         conn.rollback()
         # 模型那边的原因（余额、限流、超时）照写；程序自己的错读者用不上，记进 stats.failure 给维护的人看。
         told = isinstance(exc, LLMError | LLMUnavailable)
-        message = str(exc) if told else "没写成，程序出了错。可以重写。"
+        message = str(exc) if told else "程序出了错，没做成。可以再来一遍。"
         failure = {} if told else {"failure": f"{type(exc).__name__}: {exc}"[:300]}
-        # 写到一半的回答不留：页面上只给「重写」，不把没写完的当成回答。
+        # 写到一半的回答不留：页面上只给「再来一遍」，不把没写完的当成回答。
         conn.execute(
             "UPDATE llm_answers SET status = 'error', error = %s, answer = '',"
             " stats = (coalesce(stats, '{}'::jsonb) - 'progress') || %s, updated_at = now() WHERE id = %s",
@@ -1204,7 +1204,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
 
 def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None = None) -> bool:
-    """出错的那次照现在的写法再写一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「重写」。"""
+    """出错的那次照现在的做法再来一遍。次数满了不重跑，把原因写进 error，页面上照旧留着「再来一遍」。"""
     asked = conn.execute("SELECT scope FROM llm_answers WHERE id = %s", (answer_id,)).fetchone()
     form = ask_forms.stored(asked["scope"]) if asked else None
     note = form is not None and form["id"] in ask_forms.NOTE_FORMS
@@ -1212,7 +1212,7 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",
-            (f"{reason}。到时候再点「重写」。", answer_id),
+            (f"{reason}。到时候再来一遍。", answer_id),
         )
         conn.commit()
         return False
@@ -1236,9 +1236,9 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
 
 
 def mark_interrupted(conn) -> int:
-    """进程重启时，上次没写完的标成出错，页面上可以重写。"""
+    """进程重启时，上次没做完的标成出错，页面上可以再来一遍。"""
     rows = conn.execute(
-        "UPDATE llm_answers SET status = 'error', error = '服务重启，写到一半断了。可以重写。', answer = '',"
+        "UPDATE llm_answers SET status = 'error', error = '服务重启，做到一半断了。可以再来一遍。', answer = '',"
         " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
         " WHERE status = 'running' RETURNING id"
     ).fetchall()

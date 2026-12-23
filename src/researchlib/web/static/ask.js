@@ -1,4 +1,4 @@
-// 回答页（answer.html）和搜索页上五句现成的问法（_find_home.html）的脚本。没有它也能用：表单照常提交，等回答的页面每 8 秒自己刷新。
+// 以前写成文章的回答（answer.html）和搜索页上五句现成的问法（_find_home.html）的脚本。没有它也能用：表单照常提交。
 (() => {
   'use strict';
   const root = document.querySelector('.askp');
@@ -20,73 +20,6 @@
   settle();
   beside.addEventListener('change', settle);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle);
-
-  // —— 等回答：隔几秒取一次中间那一块换上去 ——
-
-  const READING = 4000;
-  const WRITING = 2500;
-  const SLOW = 20000;
-  let misses = 0;
-  let last = '';
-  let timer = 0;
-
-  // 换之前记下窗口最上面那一节停在哪里、哪几处原话开着，换完摆回去：正读着的地方不跳。
-  function place() {
-    const spots = [...sheet.querySelectorAll('section[id], h1')];
-    const spot = spots.filter((node) => node.getBoundingClientRect().top <= 80).pop();
-    return spot && spot.id ? { id: spot.id, top: spot.getBoundingClientRect().top } : null;
-  }
-
-  function swap(html) {
-    const at = place();
-    const open = [...sheet.querySelectorAll('.t:checked')].map((box) => box.id);
-    const focused = document.activeElement && sheet.contains(document.activeElement) ? document.activeElement.id : '';
-    sheet.innerHTML = html;
-    open.forEach((id) => { const box = document.getElementById(id); if (box) box.checked = true; });
-    if (focused && document.getElementById(focused)) document.getElementById(focused).focus({ preventScroll: true });
-    settle();
-    const now = at && document.getElementById(at.id);
-    if (now) window.scrollBy({ top: now.getBoundingClientRect().top - at.top, behavior: 'instant' });
-  }
-
-  function selecting() {
-    const range = window.getSelection();
-    return !!range && !range.isCollapsed && sheet.contains(range.anchorNode);
-  }
-
-  async function poll() {
-    let wait = READING;
-    try {
-      const response = await fetch(`/ask/${sheet.dataset.id}/part`, { headers: { Accept: 'text/html' }, cache: 'no-store' });
-      if (!response.ok) throw new Error(String(response.status));
-      const status = response.headers.get('X-Answer-Status');
-      const html = await response.text();
-      misses = 0;
-      if (html !== last && !selecting()) {
-        swap(html);
-        last = html;
-        sheet.dataset.status = status;
-      }
-      if (status !== 'running' && last === html) {
-        document.title = document.title.replace(/^正在写：/, status === 'done' ? '写好了：' : '没写完：');
-        return;
-      }
-      if (response.headers.get('X-Answer-Stage') === 'writing') wait = WRITING;
-    } catch (error) {
-      misses += 1;
-      wait = Math.min(SLOW, READING * misses);
-    }
-    timer = window.setTimeout(poll, document.hidden ? SLOW : wait);
-  }
-
-  if (sheet && sheet.dataset.status === 'running') {
-    timer = window.setTimeout(poll, WRITING);
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden || sheet.dataset.status !== 'running') return;
-      window.clearTimeout(timer);
-      poll();
-    });
-  }
 
   // —— 出处：一次只开一处，点别处或按 Esc 收起 ——
 
