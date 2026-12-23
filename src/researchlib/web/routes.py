@@ -1129,7 +1129,7 @@ def _filing_view(request: Request, conn, article, source, sources):
             "relative": relative_label(article["published_at"], zone),
             "body_html": Markup(filing_html(parts, marked)),
             "body_language": "original",
-            "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0},
+            "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {}},
             "quoted": quoted,
             "quoted_marked": bool(marked),
             "digest_summary": (digest or {}).get("summary") or "",

@@ -27,10 +27,12 @@ class Converted:
     pages: int
     sha256: str  # 原件的
     version: int  # 转换程序的版本
+    tally: tuple[int, int, int] = (0, 0, 0)  # 原件上几个数，漏了几个，几个对不上
 
 
 def meta_of(item: Converted, parts: list[Part]) -> dict:
     notice = item.notice
+    figures, lost, wrong = item.tally
     return {
         "format": FORMAT,
         "company": notice.company.name,
@@ -43,6 +45,7 @@ def meta_of(item: Converted, parts: list[Part]) -> dict:
         "pages": item.pages,
         "sha256": item.sha256,
         "converter": item.version,
+        "tally": {"figures": figures, "lost": lost, "wrong": wrong},
         "time_known": notice.company.market == "hk",
         "lead": lead(parts),  # 列表里那一句摘录
     }
@@ -65,8 +68,11 @@ def save(conn, source_id: str, item: Converted, matcher: CompanyMatcher) -> str:
         (source_id, notice.external_id),
     ).fetchone()
     if existing is not None and existing["content_hash"] == digest:
-        if (existing["raw_meta"] or {}) != meta:
+        before = existing["raw_meta"] or {}
+        if before != meta:
             conn.execute("UPDATE articles SET raw_meta = %s WHERE id = %s", (Jsonb(meta), existing["id"]))
+        if before.get("converter") != item.version:
+            replace_chunks(conn, existing["id"], notice.title, item.body_md)  # 怎么切段、段落上写什么标题也跟着程序走
         return "unchanged"
     values = {
         "source": source_id,

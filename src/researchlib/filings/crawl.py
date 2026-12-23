@@ -134,17 +134,21 @@ def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) 
         raise DownloadError("下来的不是 PDF")
     whole = notice.company.market == "hk" or notice.span == QUARTER
     result = runner(payload, notice.company.market, whole=whole, url=notice.url)
-    return Converted(notice, result.body_md, result.pages, hashlib.sha256(payload).hexdigest(), convert.VERSION)
+    return Converted(notice, result.body_md, result.pages, hashlib.sha256(payload).hexdigest(), convert.VERSION,
+                     result.tally)
 
 
 def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> list[Notice]:
-    """库里没有的；官方又发了更正版（地址变了）的；redo 时再加上用旧版程序转的。"""
-    todo = []
-    for notice in notices:
+    """库里没有的，和官方又发了更正版（地址变了）的；redo 时后面再接上用旧版程序转的。两截都是新发的在前：
+    一次做不完时，今天的财报不排在几年前的后面，也不排在重转的后面。"""
+    fresh, older = [], []
+    for notice in sorted(notices, key=lambda notice: notice.published_at, reverse=True):
         have = stored.get(notice.external_id)
-        if have is None or have.get("url") != notice.url or redo and have.get("converter") != convert.VERSION:
-            todo.append(notice)
-    return todo
+        if have is None or have.get("url") != notice.url:
+            fresh.append(notice)
+        elif redo and have.get("converter") != convert.VERSION:
+            older.append(notice)
+    return fresh + older
 
 
 def crawl(
@@ -176,8 +180,6 @@ def crawl(
         report.unknown += [f"{company.name}：{title}" for title in listing.unknown]
     report.listed = len(notices)
     todo = wanted(notices, stored_versions(conn, source_id), redo=redo)
-    # 新发的先做：一次做不完时，今天的财报不排在几年前的后面。
-    todo.sort(key=lambda notice: notice.published_at, reverse=True)
     if list_only:
         for notice in todo:
             say(f"{notice.published_at:%Y-%m-%d}  {notice.title}  {notice.url}")

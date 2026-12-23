@@ -2,6 +2,7 @@
 
 import io
 import urllib.error
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -113,6 +114,20 @@ def test_what_is_missing_changed_or_old():
     assert crawl.wanted([one], old, redo=True) == [one]
 
 
+def test_new_filings_go_before_the_ones_to_convert_again():
+    """转换程序改过以后要重转两百来份，一晚上不一定做得完：新财报不等它们。"""
+    def on(day: date, company=HK) -> Notice:
+        return replace(notice(company, url=f"https://example.invalid/{day}.pdf"), end=day,
+                       published_at=datetime(day.year, day.month, day.day, 8, 30, tzinfo=UTC))
+
+    older, newer = on(date(2025, 3, 31)), on(date(2026, 9, 30))
+    missing, latest = on(date(2024, 3, 31), CN), on(date(2026, 6, 30), CN)
+    stored = {one.external_id: {"url": one.url, "converter": convert.VERSION - 1} for one in (older, newer)}
+    listed = [older, missing, newer, latest]
+    assert crawl.wanted(listed, stored, redo=True) == [latest, missing, newer, older]
+    assert crawl.wanted(listed, stored, redo=False) == [latest, missing]
+
+
 # ---- 转出来的东西能不能要 --------------------------------------------------------------------
 
 
@@ -122,8 +137,12 @@ def test_what_is_missing_changed_or_old():
     (convert.Result(BODY, 100, tuple(range(30)), 1.0), "乱码"),
     (convert.Result("短", 100, (), 1.0), "扫描件"),
     (convert.Result("字" * 3000, 100, (), 1.0), "表"),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 66, 9)), ""),  # 柱状图上的数不收
+    (convert.Result(BODY, 100, (), 1.0, (60, 18, 2)), ""),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 400, 0)), "没转出来"),
+    (convert.Result(BODY, 100, (), 1.0, (1000, 0, 60)), "找不到"),
 ])
-def test_scans_and_garbled_files_are_refused(result, says):
+def test_scans_garbled_files_and_lost_figures_are_refused(result, says):
     found = convert.problem(result)
     assert (says in found) if says else found == ""
 

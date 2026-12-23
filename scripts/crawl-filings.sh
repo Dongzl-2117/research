@@ -2,7 +2,8 @@
 # 公司财报每天查一次（launchd 22:10，香港时间）：容器里的 research-crawl-filings 到港交所披露易、巨潮资讯网看
 # config/filings.yaml 里的公司有没有新财报，下载 PDF、转成文字、入库，段落的向量用本机的服务当场算。
 # 不调模型，不花钱。港股在收盘后、A 股多在傍晚到夜里挂出来，22:10 能赶上当天的大部分，更晚的第二天补。
-# 一次最多做 MAX_MINUTES 分钟，没做完的下次接着做，新发的先做：刚上线要补两百来份，头一两天补完。
+# 一次最多做 MAX_MINUTES 分钟，没做完的下次接着做，新发的先做。转换程序改过（convert.VERSION 加了一）以后，
+# 库里用旧程序转的那两百来份也在这里自己重转（--redo），排在新财报后面，一两天做完。
 # 偶尔一次查不到、下不来不算失败，第二天自己补；连着三次没成，或者一家都没查到，才记成失败。
 # 财报不进「处理新文章」：不写摘要、不抽判断、不打分。见 docs/filings.md。
 #   scripts/crawl-filings.sh
@@ -21,6 +22,6 @@ compose() {
 }
 
 echo "$(date '+%F %T') 开始查新财报（最多做 ${MAX_MINUTES} 分钟）"
-run_step "抓取、转换并入库" compose_exec app research-crawl-filings --max-minutes "$MAX_MINUTES"
+run_step "抓取、转换并入库" compose_exec app research-crawl-filings --redo --max-minutes "$MAX_MINUTES"
 
 status_ok "公司财报抓取完成"

@@ -13,10 +13,12 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from html import escape
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
+from researchlib.filings.select import STATEMENT, leads, style_of, title_only
 
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
 _HEADING = re.compile(r"(#{2,6}) (.+)")
@@ -29,6 +31,15 @@ _PLAIN_NAME = re.compile(r"项\s*目|科\s*目|名称|类别")
 _TOTAL = re.compile(r"小计|合计|总计|总额|净额$|^总|^本集团$")
 # 段末这么写的多半是后面那张表的说明，和表放在一起。
 _INTRODUCES = re.compile(r"[：:]$|如下(?:表)?(?:所示)?[。.]?$|(?:下|附)表(?:列|载|概述|显示).{0,40}$")
+# 表前面单独一行写着的那一年：「截至2024年12月31日止年度（经重列）」「(b) 2024年度及2024年12月31日分部信息列示如下：」
+_WHEN = (
+    r"(?:截至|于|於)?(?:19|20)\d\d年"
+    r"(?:度|\d{1,2}月\d{1,2}日|\d{1,2}[-－–—至]\d{1,2}月|第?[一二三四1-4]季度|半年度|上半年)?"
+    r"(?:止(?:[^，。：:；;]{0,6}?(?:个月|季度|年度)(?:期间)?))?")
+_PERIOD = re.compile(
+    rf"(?:[(（][0-9a-z一二三四五六七八九十]{{1,3}}[)）]\s*)?"
+    rf"({_WHEN}(?:[及和]{_WHEN})?(?:\s*[（(][^（()）]{{2,6}}[)）])?)")
+_DATED = re.compile(r"(?:19|20)\d\d|本[期年]|上[期年]|期[末初]|年[末初]|去年|同期")
 _SHORT_TAIL = 80
 _HEADING_CHARS = 200
 
@@ -243,8 +254,19 @@ def _table_name(caption: str, group: str, *, again: bool) -> str:
     return f"（{said}）" if said else ""
 
 
-def _pack_table(packer: _Packer, index: int, part: Part) -> None:
-    """一行一句。装满了从下一行另起一段，开头写明接的是哪张表、在哪个小标题下面。"""
+def _period_above(parts: list[Part], index: int) -> str:
+    """分部表的列名是「智能家居业务｜楼宇科技｜合计」，讲的是哪一年只写在表前面那一行。"""
+    if _DATED.search(" ".join((parts[index].text, *parts[index].columns))):
+        return ""
+    above = next((parts[at] for at in range(index - 1, -1, -1) if parts[at].kind != "page"), None)
+    match = _PERIOD.match(above.text) if above is not None and above.kind == "p" else None
+    if match is None or match.end() < len(above.text) and not _INTRODUCES.search(above.text):
+        return ""
+    return _AUDITED.sub("", match[1]) if len(set(re.findall(r"(?:19|20)\d\d", match[1]))) == 1 else ""
+
+
+def _pack_table(packer: _Packer, index: int, part: Part, period: str = "") -> None:
+    """一行一句。装满了从下一行另起一段，开头写明接的是哪张表、哪一年的、在哪个小标题下面。"""
     group: list[str] = []
     after_label = False
     named = again = False
@@ -255,7 +277,9 @@ def _pack_table(packer: _Packer, index: int, part: Part) -> None:
                 packer.flush()
                 named = False
             if not named:
-                if name := _table_name(part.text, " › ".join(group), again=again):
+                when = "" if any(period in line for line in packer.lines) else period
+                said = "，".join(piece for piece in (when, part.text) if piece)
+                if name := _table_name(said, " › ".join(group), again=again):
                     packer.add(name, None, repeated=again)
                 named = again = True
             packer.add(piece, (index, number))
@@ -271,13 +295,58 @@ def _pack_table(packer: _Packer, index: int, part: Part) -> None:
                 group = []  # 到了合计，后面的行不归这个小标题管
 
 
+def _led(parts: list[Part], index: int) -> Part | None:
+    """这个标题后面没有字、紧跟着同级的小标题（「现货分部」「业绩分析」）：它管着的那个小标题。"""
+    below = next((part for part in parts[index + 1:] if part.kind != "page"), None)
+    return below if below is not None and below.kind == "h" and below.level <= parts[index].level else None
+
+
+@dataclass(frozen=True)
+class _Over:
+    """段落上面的一级标题。"""
+
+    level: float
+    text: str
+    leads: bool = False  # 和下一级印得一样大，靠编号、靠紧挨着认出来的
+
+
+def _over_number(path: list[_Over], title: str, level: float) -> list[_Over]:
+    """带编号的标题上面还剩哪几级：「14. 应付账款」来了，「13. 应收账款」和它底下的都到头了；
+    报表后面的「（五）项目注释」不归报表管；「（五）」和「7、预付款项」印得一样大，照样是它的上一级。"""
+    out = []
+    for item in path:
+        plain = style_of(item.text)[0] == "plain"
+        if not leads(item.text, title) or plain and (item.level >= level or STATEMENT.search(item.text)):
+            break
+        out.append(item if item.level < level else _Over(level - 0.5, item.text, True))
+    return out
+
+
 def make_chunks(parts: list[Part]) -> list[Chunk]:
     packer = _Packer()
-    path: list[tuple[int, str]] = []
+    path: list[_Over] = []
+    times = Counter(part.text for part in parts if part.kind == "h")
+    led = None
     for index, part in enumerate(parts):
         if part.kind == "h":
-            path = [item for item in path if item[0] < part.level] + [(part.level, part.text)]
-            packer.section(" › ".join(text for _level, text in path[-2:])[:_HEADING_CHARS])
+            here = _Over(part.level, part.text)
+            below = _led(parts, index)
+            numbered = style_of(part.text)[0] != "plain"
+            again = next((at for at, item in enumerate(path) if title_only(item.text) == title_only(part.text)), None)
+            if again is not None:  # 「合并利润表（续）」：和前一页那半张归同一级管
+                here = replace(path[again], text=part.text)
+                path = path[:again]
+            elif below is not None and (numbered or times[below.text] > 1):
+                here = _Over(below.level - 0.5, part.text, True)  # 排在小标题上面半级
+            elif not numbered and part is not led and times[part.text] == 1:
+                # 几个分部底下都有的那几节（「业绩分析」）归前面的分部管；只出现一次的标题说不准，不写
+                path = [item for item in path if not item.leads or item.level + 0.5 < part.level]
+            led = below
+            if numbered and again is None:
+                path = _over_number(path, part.text, here.level)
+            path = [item for item in path if item.level < here.level] + [here]
+            names = [item for item in path[:-2] if item.leads][-1:] + path[-2:]  # 分部的名字隔着一级也写上
+            packer.section(" › ".join(item.text for item in names)[:_HEADING_CHARS])
         elif part.kind == "page":
             packer.page = part.page
         elif part.kind == "p":
@@ -292,7 +361,7 @@ def make_chunks(parts: list[Part]) -> list[Chunk]:
                 if packer.full():
                     packer.flush()
         else:
-            _pack_table(packer, index, part)
+            _pack_table(packer, index, part, _period_above(parts, index))
         if len(packer.found) >= MAX_CHUNKS:
             break
     packer.flush()
