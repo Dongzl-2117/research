@@ -15,6 +15,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from itertools import accumulate
 
+from researchlib import grids
 from researchlib.ask_quotes import sentences, squash
 from researchlib.filings import PAGE_ROW, Row, name_above, row
 from researchlib.financial_evidence import numeric_signature
@@ -23,6 +24,8 @@ from researchlib.present_text import polish_display_text, rejoin_chunk_lines, re
 
 # 先摆出来的大约这么多字，手机上七八行。
 SHOWN = 170
+# 文章里的表格，除了列名，至少摆这么多行。
+GRID_ROWS = 4
 # 一个词都没写到的一段，从头摆起，摆不满这么多成的（一行标题、一行「文章目录：」）往后找。
 PLENTY = 0.4
 # 一句话比这长的（口述稿、识图的字常常一逗到底），在分号、逗号处再分，免得一条就占满一屏。
@@ -807,6 +810,38 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         laid[at] = ((lines[at], "name"),)
     hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
     return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
+
+
+def gridded(shown: Shown) -> Shown:
+    """文章里的表格（grids）：一行要么整行摆，要么整行收着。摆了哪一行，表名和列名也摆，不然不知道哪个数是谁的；
+    只摆了一两行的带上下面几行，单看一行看不出在比什么。"""
+    lines = ["".join(text for text, _look in line) for line in shown.lines]
+    laid = list(shown.lines)
+
+    def kept(at: int) -> bool:
+        return any(look != "rest" for _text, look in laid[at])
+
+    for grid in grids.grids(lines):
+        whole = [at for at in range(grid.first, grid.last + 1) if kept(at)]
+        if not whole:
+            continue
+        room = SHOWN * 1.5 - sum(len(lines[at]) for at in whole)
+        if grid.head and grid.first not in whole:
+            whole.insert(0, grid.first)
+        for at in range(whole[-1] + 1, grid.last + 1):
+            room -= len(lines[at])
+            if len(whole) >= GRID_ROWS + grid.head or room < 0:
+                break
+            if any(grids.cells(lines[at])[1:]):  # 图上没写数的几行，摆出来是空格子
+                whole.append(at)
+        for at in whole:
+            key = any(look == "key" for _text, look in laid[at])
+            laid[at] = ((lines[at], "key" if key else ""),)
+        for at in grids.titles(lines, grid.first):
+            if not kept(at):
+                laid[at] = ((lines[at], "name"),)
+    hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
+    return replace(shown, lines=tuple(laid), hidden=hidden)
 
 
 def pointed(shown: Shown, said: str) -> Shown:

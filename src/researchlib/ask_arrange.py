@@ -697,4 +697,4 @@ def laid(item: dict, cut: Cut, said: str = "") -> readable.Shown:
             key = (number, low + spot[0], low + spot[1])
             break
     shown = readable.show(lines, first, last, key)
-    return readable.pointed(readable.filed(shown), said) if item.get("official") else shown
+    return readable.pointed(readable.filed(shown), said) if item.get("official") else readable.gridded(shown)

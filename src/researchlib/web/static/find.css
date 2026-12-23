@@ -112,18 +112,41 @@
 .find .words .filed .gloss { display: none; }
 .find .words .filed .figures { color: var(--prose-ink); }
 .find .words .filed .figures .gloss { display: inline-block; }
-/* 公司财报的几行表格。三列以内手机上正好摆下，再多的左右滑。 */
-.find .figures { overflow-x: auto; margin: 6px 0 4px; }
+/* 公司财报的几行表格。三列以内手机上正好摆下，再多的左右滑：没露出来的那一边留一道影子，滑到头就没有了。 */
+.find .figures {
+  overflow-x: auto; margin: 6px 0 4px;
+  background:
+    linear-gradient(90deg, var(--bg) 40%, transparent) left / 30px 100% no-repeat local,
+    linear-gradient(270deg, var(--bg) 40%, transparent) right / 30px 100% no-repeat local,
+    linear-gradient(90deg, color-mix(in srgb, var(--ink) 20%, transparent), transparent) left / 8px calc(100% - 4px) no-repeat scroll,
+    linear-gradient(270deg, color-mix(in srgb, var(--ink) 20%, transparent), transparent) right / 8px calc(100% - 4px) no-repeat scroll;
+}
 .find .figures table { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .find .figures :is(th, td) { padding: 8px 0 8px 12px; border-bottom: 1px solid var(--line); background: none; color: inherit; font-size: inherit; font-weight: 400; text-align: right; vertical-align: top; white-space: nowrap; }
 .find .figures tbody th { min-width: 7em; padding-left: 0; text-align: left; white-space: normal; }
 .find .figures + p { margin-top: 10px; }
 .find .figures thead th { min-width: 5em; color: var(--ink-3); font-size: 12.5px; vertical-align: bottom; white-space: normal; word-break: keep-all; }
 .find .figures .gloss { display: inline-block; }
+/* 文章里的表格：写着字的几列靠左、折行，数不折。格子里写着整句话的，手机上一行拆成一段，列名写在每一格前面，不用左右滑着读。 */
+.find .figures thead td:not(:empty) { padding-left: 0; color: var(--ink-3); font-size: 12.5px; text-align: left; vertical-align: bottom; white-space: normal; }
+.find .figures.drawn thead th:not(.wrap) { min-width: 0; white-space: nowrap; }
+.find .figures .wrap { min-width: 6.5em; white-space: normal; }
+.find .figures .text { text-align: left; }
+.find .figures.told .text.wrap { min-width: 14em; }
+@media (max-width: 640px) {
+  .find .figures.told thead { display: none; }
+  .find .figures.told :is(table, tbody, tr, th, td) { display: block; padding: 0; border: 0; text-align: left; }
+  .find .figures.told tbody tr { padding: 9px 0 10px; border-bottom: 1px solid var(--line); }
+  .find .figures.told tbody th { font-weight: 600; }
+  .find .figures.told tbody td { min-width: 0; }
+  .find .figures.told td:not(.text) { display: inline-block; margin-right: 18px; }
+  .find .figures.told td[data-name]::before { content: attr(data-name) "\00a0\00a0"; color: var(--ink-3); font-size: 13px; }
+}
 .find .words mark { padding: 0; background: none; color: inherit; text-decoration: underline 2px color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 6px; text-decoration-skip-ink: none; }
 /* 表格里标的是一整行：行名在手机上要折成两三行，一行一道线太花，加粗就够。 */
 .find .figures mark { text-decoration: none; }
 .find .figures tr:has(mark) :is(th, td) { font-weight: 600; }
+.find .figures tr:has(mark) td.text { font-weight: 400; }
 .find .said:not(.open) .rest, .find .open .cut { display: none; }
 .find .from { display: flex; align-items: center; gap: 16px; min-height: 44px; color: var(--ink-3); font-size: 13.5px; }
 .find .from a { flex: 1; min-width: 0; overflow: hidden; color: inherit; text-overflow: ellipsis; white-space: nowrap; }

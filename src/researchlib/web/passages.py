@@ -1,7 +1,8 @@
 """一段原文在页面上怎么摆：搜索结果的每一条、AI 挑出来的每一段都用它。先摆哪几句由 readable 定，这里只排成 HTML。
 
-公司财报的表格在段落里一行写成一句「会员费收入：2026年 5,907；2025年 5,323」，几行连着在手机上是一片数字，
-这里照原来的列排回一张小表，一个字不改。美股财报里程序配的中文〔会员费〕颜色浅一点，看得出哪些是原文。
+公司财报的表格在段落里一行写成一句「会员费收入：2026年 5,907；2025年 5,323」，文章里的（多半在图片里）写成
+「门店租金 | 12% | 8%」，几行连着在手机上是一片数字，这里照原来的列排回一张小表，一个字不改。
+美股财报里程序配的中文〔会员费〕颜色浅一点，看得出哪些是原文。
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import re
 
 from markupsafe import Markup, escape
 
-from researchlib import filings, readable
+from researchlib import filings, grids, readable
 from researchlib.ask_quotes import squash
 from researchlib.present_text import polish_display_text
 
@@ -20,6 +21,9 @@ HEADING_CHARS = 40
 
 # 手机上摆得下的列数，再多的左右滑着看。
 _COLUMNS = 3
+# 格子里的字比这多，是一句话；比 _WRAPPED 多的折行。按汉字算。
+_SENTENCE = 24
+_WRAPPED = 6
 _GLOSS = re.compile(r"〔[^〔〕]{1,40}〕")
 # 列名「2026年8月30日止52周」在手机上要折成两三行：折在这几处，不把「52周」拆开。
 _FOLD = re.compile(r"(?<=[年月止])(?=\d)")
@@ -28,10 +32,16 @@ _FOLD = re.compile(r"(?<=[年月止])(?=\d)")
 def words(shown: readable.Shown) -> Markup:
     """排好的几行原文。收着的带 rest，展开才看得见；表名带 unit。"""
     out, at = Markup(""), 0
+    found = [] if shown.filing else grids.grids(["".join(text for text, _look in line) for line in shown.lines])
+    drawn = {grid.first: grid for grid in found}
     while at < len(shown.lines):
         if rows := _rows(shown.lines[at:]) if shown.filing else []:
             out += _table(rows)
             at += len(rows)
+            continue
+        if grid := drawn.get(at):
+            out += _grid(shown.lines[at:grid.last + 1], grid.head)
+            at = grid.last + 1
             continue
         line = shown.lines[at]
         looks = {look for _text, look in line}
@@ -78,6 +88,42 @@ def _table(rows: list[tuple[tuple, filings.Row]]) -> Markup:
     return Markup('<div class="figures{}"{}><table>{}<tbody>{}</tbody></table></div>').format(
         " rest" if all(hidden) else "", wide, head, body
     )
+
+
+def _grid(lines, head: bool) -> Markup:
+    """文章里的表格。格子里写着整句话的（told），手机上一行拆成一段：列名写在每一格前面，不用左右滑着读。"""
+    rows = [grids.cells("".join(text for text, _look in line)) for line in lines]
+    hidden = [all(look == "rest" for _text, look in line) for line in lines]
+    names, body = rows[0] if head else ("",) * len(rows[0]), rows[int(head):]
+    told = any(grids.width(cell) > _SENTENCE for row in rows for cell in row[1:])
+    # 多半是数的列靠右对齐，写着字的靠左；数和几个字的不折行。
+    kinds = [" text" if grids.worded([row[at] for row in body]) else "" for at in range(len(rows[0]))]
+
+    def look(at: int, text: str) -> Markup:
+        long = grids.width(text) > _WRAPPED and not grids.number(text)
+        found = (kinds[at] + (" wrap" if long else "")).strip()
+        return Markup(' class="{}"').format(found) if found else Markup("")
+
+    def value(at: int, text: str) -> Markup:
+        name = Markup(' data-name="{}"').format(names[at]) if told and names[at] and text else Markup("")
+        return Markup("<td{}{}>{}</td>").format(look(at, text), name, text)
+
+    out = Markup("")
+    if head:
+        columns = Markup("").join(
+            Markup('<th scope="col"{}>{}</th>').format(look(at, name), name) for at, name in enumerate(names) if at)
+        out = Markup("<thead><tr><td>{}</td>{}</tr></thead>").format(names[0], columns)
+    out += Markup("<tbody>")
+    for line, row, rest in zip(lines[int(head):], body, hidden[int(head):], strict=True):
+        label = escape(row[0])
+        if any(look == "key" for _text, look in line):
+            label = Markup("<mark>{}</mark>").format(label)
+        values = Markup("").join(value(at, text) for at, text in enumerate(row) if at)
+        out += Markup('<tr{}><th scope="row">{}</th>{}</tr>').format(
+            Markup(' class="rest"') if rest and not all(hidden) else "", label, values)
+    wide = Markup(' tabindex="0" role="region" aria-label="数据表，可左右滑动"') if len(rows[0]) > _COLUMNS + 1 else ""
+    return Markup('<div class="figures drawn{}{}"{}><table>{}</tbody></table></div>').format(
+        " told" if told else "", " rest" if all(hidden) else "", wide, out)
 
 
 def _glossed(html: Markup) -> Markup:
