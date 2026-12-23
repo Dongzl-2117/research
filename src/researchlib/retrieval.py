@@ -27,7 +27,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from researchlib import embeddings
+from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.financial_evidence import numeric_signature
@@ -42,6 +42,7 @@ from researchlib.mentions import (
     title_subject,
 )
 from researchlib.own_words import OwnWords
+from researchlib.query_words import KEEP_TYPES
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
 
@@ -60,12 +61,6 @@ STOPWORDS = frozenset(
 EN_STOPWORDS = frozenset(
     {"the", "and", "for", "with", "what", "how", "why", "about", "does", "did", "are", "was", "is", "of", "to", "in"}
 )
-# zhparser 词性：保留名词、动词、形容词、成语、简称、习用语、未知词、外文和数字、状态词、区别词、词根、处所词。
-KEEP_TYPES = frozenset("nvaijlxezbgs")
-# 连词、介词（和、与、在、对）：只把前后连起来，不修饰后面那个字。「和顶」「对酒」不成词。
-LINKING_TYPES = frozenset("cp")
-# 副词（不、更、最、还）：修饰紧跟着的那个字。
-ADVERB_TYPE = "d"
 RECENT_WORDS = ("最近", "近期", "最新", "目前", "现在", "这周", "本周", "今年", "如今", "这段时间")
 TIMELINE_WORDS = (
     "梳理", "变化", "演变", "历史", "时间线", "按时间", "历年", "这些年", "一直", "前后", "脉络", "怎么变",
@@ -76,6 +71,8 @@ K1 = 1.2
 B = 0.4
 CANDIDATES = 1500
 DF_TTL_S = 600.0
+# 认一句话里的词，最多去库里数这么多截（一截 1 到 15 毫秒）。
+WRITTEN_LOOKUPS = 40
 
 
 @dataclass(frozen=True)
@@ -164,6 +161,7 @@ class Query:
     overview: bool
     timeline: bool
     author_intent: bool
+    bare: bool = False  # 除了公司名、作者名，别的有意思的字一个没写；「苹果税」「茅台贵吗」不是
 
     @property
     def content_terms(self) -> list[Term]:
@@ -278,7 +276,7 @@ _EXCLUDE = re.compile(r"(?:^|(?<=[ \t\u3000]))[-－](?=[A-Za-z\u3400-\u9fff])([^
 _EXCLUDE_LINES = re.compile(r"(?<=[ \t\u3000])[-－](?=[A-Za-z\u3400-\u9fff])([^\s]+)")
 _QUOTED_EXCLUDE = re.compile(r'(?:^|(?<=\s))[-－](?:"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』)')
 _YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
-_LATIN_WORD = re.compile(r"^[A-Za-z][A-Za-z0-9.+\-]*$")
+_LATIN_WORD = re.compile(r"^(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9.+\-]*$")
 _CJK = re.compile(r"[㐀-鿿]")
 _SPLITTER = "，"
 # 文章指代必须直接处在比较句尾结构中，不能把日本文化、脚本文件里的「本文」当指代。
@@ -563,69 +561,55 @@ def _segment(conn, text: str) -> list[tuple[str, str]]:
     return [(row["token"], row["alias"]) for row in rows]
 
 
-def _run_token(run: list[tuple[str, str]]) -> str:
-    """挨着写的几个单字（字, 词性）里，取出要搜的那一截。
-
-    没进词典的词切出来就是一串单字（抖音、台积电、人名），所以连着的单字要当一个词搜；索引里它们是首尾相接的
-    二元组，整截按短语查正好对得上。从第一个实字到最后一个实字原样连着，中间夹着的虚字留着：
-    「牛市的底和顶在哪里」搜「底和顶」三个字连着写的地方。两头的虚字掐掉，只有紧贴在前面的副词留下
-    （「不懂不做」的「不」、「更强」的「更」是意思的一部分）。
-    只有一个实字时带上前面那个字（「的底」），前面是连词、介词不带（「和顶」不成词），前面没有单字就不要：
-    单个字在索引里多半并在二元组里，单独搜不全。
-    """
-    content = [index for index, (_char, kind) in enumerate(run) if kind in KEEP_TYPES]
-    if not content:
-        return ""
-    first, last = content[0], content[-1]
-    lead = run[first - 1][1] if first > 0 else ""
-    if last > first:
-        start = first - 1 if lead == ADVERB_TYPE else first
-        return "".join(char for char, _kind in run[start:last + 1])
-    if lead and lead not in LINKING_TYPES:
-        return run[first - 1][0] + run[first][0]
-    return ""
+def _searchable(piece: query_words.Piece) -> bool:
+    """切出来的一截能不能单独拿去找。"""
+    if re.match(r"\d{3}", piece.text) and piece.kind == "m":
+        return True  # 「100 亿」；「3 个」「20 倍」要和旁边的连着写才要
+    if piece.kind not in KEEP_TYPES or len(piece.text) < 2:
+        return False
+    if _is_cjk(piece.text):
+        return piece.text not in STOPWORDS
+    if piece.text.isdigit():
+        return len(piece.text) > 2 and not _YEAR.fullmatch(piece.text)
+    return bool(_LATIN_WORD.match(piece.text)) and piece.text.lower() not in EN_STOPWORDS
 
 
-def _content_tokens(conn, text: str) -> list[str]:
-    tokens: list[str] = []
-    run: list[tuple[str, str]] = []  # 正在攒的一串挨着的单字
-    end = 0  # 上一个词在 text 里结束的位置
+def _written(conn, text: str, total: int) -> int:
+    """库里多少块连着写了这几个字。"""
+    forms = _usable_forms(conn, [text])
+    return _document_frequency(conn, Term(text, "word", 0, forms=forms), total) if forms else 0
 
-    def close_run() -> None:
-        token = _run_token(run)
-        run.clear()
-        if token and token not in STOPWORDS and token not in tokens:
-            tokens.append(token)
 
+def _pieces(conn, text: str) -> list[query_words.Piece]:
+    pieces: list[query_words.Piece] = []
+    end = 0  # 上一截在 text 里结束的位置
     for token, kind in _segment(conn, text):
         token = token.strip()
-        if not token:
+        start = text.find(token, end) if token else -1
+        if start < 0:
             continue
-        start = text.find(token, end)
-        adjacent = start == end
-        if start >= 0:
-            end = start + len(token)
-        single = len(token) == 1 and _is_cjk(token)
-        # 中间隔着标点、空白或别的词，就不是连着写的。
-        if run and not (single and adjacent):
-            close_run()
-        if single:
-            run.append((token, kind))
-            continue
-        if kind not in KEEP_TYPES:
-            continue
-        if _is_cjk(token):
-            if len(token) < 2 or token in STOPWORDS:
-                continue
-        elif token.isdigit():
-            if len(token) < 3 or _YEAR.fullmatch(token):
-                continue
-        else:
-            if not _LATIN_WORD.match(token) or len(token) < 2 or token.lower() in EN_STOPWORDS:
-                continue
-        if token not in tokens:
-            tokens.append(token)
-    close_run()
+        end = start + len(token)
+        pieces.append(query_words.Piece(token, kind, start, end))
+    return pieces
+
+
+def _content_tokens(conn, pieces: list[query_words.Piece], *, alone: bool) -> list[str]:
+    if not pieces:
+        return []
+    total, _avgdl = _corpus_stats(conn)
+    counts: dict[str, int] = {}
+
+    def written(part: str) -> int:
+        if part not in counts:
+            # 一句话最多问这么多次；再多就当没见过，照字面找。
+            counts[part] = _written(conn, part, total) if len(counts) < WRITTEN_LOOKUPS else 0
+        return counts[part]
+
+    found = query_words.words(
+        pieces, written, max(total, 1), searchable=_searchable, alone=alone,
+        skipped=lambda part: part in RECENT_WORDS or bool(_YEAR.fullmatch(part)),
+    )
+    tokens = [token for token in found if token not in STOPWORDS]
     # 同一句里长词包着的短词（「护城河」和另一处的「护城」）只留长的。
     return [t for t in tokens if not any(t != other and t in other for other in tokens)]
 
@@ -657,8 +641,13 @@ def analyze(
     *,
     company_rows: list[dict] | None = None,
     expansions: dict[str, list[str]] | None = None,
+    literal: bool = False,
 ) -> Query:
-    """把问题拆成公司、作者、短语、排除词和检索词。expansions 是模型给的同义词：{原词: [同义词]}。"""
+    """把问题拆成公司、作者、短语、排除词和检索词。expansions 是模型给的同义词：{原词: [同义词]}。
+
+    literal：一个能找的词都没有时（「酒」「公司」「怎么看」）照字面整截去找，搜索页用。问库不用：
+    「总结一下最近的观点」这样的，没有词就是要范围里各篇的开头。
+    """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").strip()[:500]
     text = raw
@@ -697,6 +686,7 @@ def analyze(
     next_group = len(phrases)
     piece_group = -1
     piece_cursor = 0
+    bare = not phrases
     # 先在整句标出跨空格的名字，避免把 Ping An Bank 拆成普通词或错认成 Ping An。
     name_spans = [
         match.span() for name in author_names if " " in name
@@ -730,7 +720,15 @@ def analyze(
                 if name not in authors:
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
-        tokens = _content_tokens(conn, masked)
+        whole = masked == piece
+        masked = query_words.asked(masked)
+        rest = _pieces(conn, masked)
+        tokens = _content_tokens(conn, rest, alone=whole)
+        if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
+            bare = False
+            # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
+            if not tokens and not whole and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
+                tokens = [piece]
         for token in tokens:
             if not any(t.text == token and t.kind == "word" for t in terms):
                 found.append((token, "word", [token], None))
@@ -747,6 +745,11 @@ def analyze(
             terms.append(Term(text_, kind, group, forms=forms, weight=weight, company_id=company_id))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
+    if literal and not terms and not authors:
+        terms = [
+            Term(piece, "word", group, forms=[piece])
+            for group, (piece, _joined) in enumerate(_whitespace_pieces(text))
+        ]
     if expansions:
         next_group = max([t.group for t in terms] + [-1]) + 1
         for original, alternatives in expansions.items():
@@ -784,6 +787,7 @@ def analyze(
         overview=not content,
         timeline=timeline,
         author_intent=author_intent,
+        bare=bare,
     )
 
 
@@ -2766,7 +2770,7 @@ def _fresh_first(hits: list[ArticleHit], shown_keys: set[tuple]) -> list[Article
 def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0) -> SearchResult:
     """关键词检索：全部词都命中的文章排前面，其后是只命中一部分的。每篇带最相关的两段原文。"""
     company_rows = load_company_rows(conn)
-    query = analyze(conn, text, sources, company_rows=company_rows)
+    query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         if query.authors:
@@ -3203,29 +3207,46 @@ def _own_first(conn, sources, query: Query, fragments: list[Fragment]) -> list[F
     return sorted(kept, key=lambda fragment: -fragment.score)
 
 
+# 公司名后面补上的几个字：讲懂一门生意（ask_gather），和检索页上只写了公司名的。
+BUSINESS = "商业模式 怎么赚钱"
+
+
+def _about_business(query: Query, scope: Scope) -> Query:
+    """只认出公司名的搜法按意思排：框里只写了公司名的，按「这家公司 + 怎么赚钱」；还写了别的字的，按那句话。
+
+    按概览排的是谁写到它的次数多：搜「腾讯」「英伟达」，前十条里大半是句句带着公司名的新闻。读者要的是讲这门生意的
+    段落（Zhilin 11-17：「关注生意本身」）。字面上仍只看公司名，「商业模式」写没写不算。「茅台贵吗」的「贵」单独
+    找不了，意思还在。写了「最近」「历年」、哪一年的，问的是那段时间的事；只在一篇里找的，要的是每一处：都照旧。
+    """
+    if not (query.overview and query.companies) or query.recent or query.timeline or query.years or scope.article_id:
+        return query
+    return replace(query, raw=f"{query.raw} {BUSINESS}" if query.bare else query.raw, overview=False)
+
+
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
 ) -> FragmentResult:
     """检索页默认：按片段列。只在一篇里找（scope.article_id）时不封顶，by_position 按原文顺序排。"""
     company_rows = load_company_rows(conn)
-    query = analyze(conn, text, sources, company_rows=company_rows)
+    query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         return FragmentResult([], 0, 0, [], query, {}, effective)
-    if query.content_terms and embeddings.ready(conn):
-        embeddings.prefetch_query_vector(query.raw)
+    asked = _about_business(query, effective)
+    if not asked.overview and embeddings.ready(conn):
+        embeddings.prefetch_query_vector(asked.raw)
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
-    if query.content_terms:
+    if not asked.overview:
         rows, semantic = semantic_candidates(
-            conn, query, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, asked, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
     scored = score_rows(
-        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+        conn, asked, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
-    kept = _one_language(filter_passages(scored, query, official))
+    kept = _one_language(filter_passages(scored, asked, official))
     seeds = kept[:FRAGMENT_SEEDS] if effective.article_id is None else kept
     seed_keys = {(p.article_id, p.ord) for p in seeds}
     if len(kept) > len(seeds):

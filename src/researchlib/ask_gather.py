@@ -35,6 +35,7 @@ from researchlib.retrieval import (
     _SELECT_COLUMNS,
     ASPECTS_KEY,
     BUDGETS,
+    BUSINESS,
     CONTEXT_PURPOSES,
     CONTEXT_SHARE,
     Budget,
@@ -112,8 +113,7 @@ def _is_company(conn, text: str) -> bool:
     return any(span[0] == 0 and span[1] == len(text) for span in spans)
 
 
-# 公司名后面跟着找的几个词。
-BUSINESS = "商业模式 怎么赚钱"
+# 公司名后面跟着找的几个词，讲生意的见 retrieval.BUSINESS。
 DIFFERENCE = "对比 差别"
 OPINION = "看法 估值"
 

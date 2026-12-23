@@ -1,0 +1,279 @@
+"""读问题：词典里没有的词，看它在库里是不是总这么写，来认。
+
+分词的词典老，「内卷」「能力圈」「续费率」「胖东来」「大模型」都没有，切出来是一个词加一个单字，或者一串单字。
+单个字在索引里搜不全，以前一律扔掉：「能力圈」只按「能力」找，「续费率」按「费率」找，「反内卷」一个词都不剩，
+一条也搜不到。往词典里加词要全库重切，加完这一批还有下一批。库里的原文就是现成的词典：「能力」后面紧跟着「圈」的
+有六百块，比碰巧多得多，那就是一个词。
+
+一截有多紧：这几个字连着写的块数，除以从中间断开、两边各写各的、碰巧落在同一块里的块数；几处能断开的取最松的那处。
+这里只看切词的结果和库里的块数（written），不连库、不调模型。
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from itertools import pairwise
+
+# 能单独拿去找的几种词性：名词、动词、形容词、成语、简称、习用语、未知词、外文和数字、状态词、区别词、词根、处所词。
+KEEP_TYPES = frozenset("nvaijlxezbgs")
+# 连词、介词（和、与、在、对）：只把前后连起来，不修饰后面那个字。「和顶」「对酒」不成词。
+LINKING_TYPES = frozenset("cp")
+# 副词（不、更、最、还）：修饰紧跟着的那个字。
+ADVERB_TYPE = "d"
+# 的、了、吗、啊、他、什么：前后的字到这里断开。
+BREAKING_TYPES = frozenset("uyewr")
+# 数词、量词。
+NUMBER_TYPES = frozenset("mq")
+# 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
+PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
+# 去掉它意思就反了的副词。别的副词（太、越、更、都）去掉，要找的还是那件事。
+NEGATIVE = frozenset("不没未无非")
+# 「是不是」「会不会」「值不值得」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「值得」「贵」「重要」。
+EITHER = re.compile(r"([\u3400-\u9fff]{1,2})[不没]\1")
+
+# 紧到多少才并成一个词。几个单字：不并就全扔了，最松。
+SINGLES = 0.05
+# 一个词带一个单字：不并还剩那个词。「能力圈」2 倍，「大模型」0.8 倍，「手机卖」不到 0.1 倍。
+LOOSE = 0.2
+# 平常也修饰别的（「长期」「核心」「第二」），两头是虚字，名词后面跟着动词、形容词（「毛利率高」是在说它怎么样）。
+# 「自动驾驶」25 倍，「长期主义」1.6 倍，「已经上市」不到 0.1 倍。
+TIGHT = 1.0
+# 几个实字挨着写的，见过一次就算；带着词典里的词、带着虚字的，库里至少要有这么多块这么写。
+LEAST = 3
+# 两边本来就各是一个词的，少的那边八成以上都这么连着写才并：分开找也找得到，挨着写的本来就加分（「山姆」「会员店」）。
+SHARE = 0.8
+# 最多几截并成一个词。
+LONGEST = 5
+
+Written = Callable[[str], int]
+
+
+@dataclass(frozen=True)
+class Piece:
+    """切出来的一截：字、词性、在句子里从哪到哪。"""
+
+    text: str
+    kind: str
+    start: int
+    end: int
+
+    @property
+    def single(self) -> bool:
+        return len(self.text) == 1 and is_cjk(self.text)
+
+    @property
+    def broad(self) -> bool:
+        """不是单字，平常也修饰别的：「长期」「核心」「百亿」。「95 后」的 95、「A 股」的 A 不算。"""
+        return len(self.text) > 1 and (is_cjk(self.text) or self.kind == "m")
+
+
+def is_cjk(text: str) -> bool:
+    return bool(text) and all("\u3400" <= char <= "\u9fff" for char in text)
+
+
+def asked(text: str) -> str:
+    """把「是不是太贵」「会不会被颠覆」「值不值得买」里的问法还原成「是太贵」「会被颠覆」「值得买」。"""
+    return EITHER.sub(r"\1", text)
+
+
+def words(
+    pieces: Sequence[Piece], written: Written, total: int, *, searchable: Callable[[Piece], bool],
+    skipped: Callable[[str], bool] = lambda _text: False, alone: bool = True,
+) -> list[str]:
+    """要拿去找的几个词，按句子里的先后。
+
+    written 是库里多少块连着写了这几个字，total 是一共多少块；searchable 说一截能不能单独拿去找，
+    不能的（「核心」「长期」、单个字）和旁边的总连着写才一起找；skipped 的（「最近」、年份）怎么写都不要。
+    alone 是这几截就是读者打的一整截；拿掉公司名剩下的几个字（「段永平买茅台」的「段永平买」）不是。
+    """
+    found: list[tuple[int, int, str]] = []
+    for line in _lines(pieces, skipped):
+        found.extend(_read(line, written, total, searchable))
+    if alone and _typed_alone(pieces, found, written, total, skipped):
+        return [_text(pieces)]
+    # 一串单字里什么都没认出来的，照字面整截去找。
+    for run in _runs(pieces):
+        start, end = run[0].start, run[-1].end
+        if not any(left < end and start < right for left, right, _word in found):
+            if word := run_token([(piece.text, piece.kind) for piece in run]):
+                found.append((start, end, word))
+    return list(dict.fromkeys(word for _start, _end, word in sorted(found)))
+
+
+def run_token(run: Sequence[tuple[str, str]]) -> str:
+    """挨着写的几个单字（字, 词性）里，取出要搜的那一截。库里也认不出来时用。
+
+    没进词典的词切出来就是一串单字（抖音、台积电、人名），所以连着的单字要当一个词搜；索引里它们是首尾相接的
+    二元组，整截按短语查正好对得上。从第一个实字到最后一个实字原样连着，中间夹着的虚字留着：
+    「牛市的底和顶在哪里」搜「底和顶」三个字连着写的地方。两头的虚字掐掉，只有紧贴在前面的副词留下
+    （「不懂不做」的「不」、「更强」的「更」是意思的一部分）。
+    只有一个实字时带上前面那个字（「的底」），前面是连词、介词不带（「和顶」不成词），前面没有单字就不要：
+    单个字在索引里多半并在二元组里，单独搜不全。「要」「能」「会」「有」这些到处都是，不算实字：「要不要买苹果」
+    搜「要买」，出来的是「为什么要买 iPad」。
+    """
+    content = [index for index, (char, kind) in enumerate(run) if kind in KEEP_TYPES and char not in PLAIN]
+    if not content:
+        return ""
+    first, last = content[0], content[-1]
+    before, lead = run[first - 1] if first > 0 else ("", "")
+    if last > first:
+        start = first - 1 if lead == ADVERB_TYPE else first
+        return "".join(char for char, _kind in run[start:last + 1])
+    if before and lead not in LINKING_TYPES and before not in PLAIN:
+        return before + run[first][0]
+    return ""
+
+
+def _lines(pieces: Sequence[Piece], skipped: Callable[[str], bool]) -> list[list[Piece]]:
+    """连着写的一段一段：隔着标点、空白、「的」「了」「什么」的断开。"""
+    lines: list[list[Piece]] = [[]]
+    end = -1
+    for piece in pieces:
+        if piece.start != end:
+            lines.append([])
+        end = piece.end
+        # 词典把「95 后」的 95 标成助词：数字、字母不算。
+        breaking = piece.kind in BREAKING_TYPES or (piece.kind in LINKING_TYPES and not piece.single)
+        before = lines[-1][-1] if lines[-1] else None
+        if skipped(piece.text) or (breaking and is_cjk(piece.text)):
+            lines.append([])
+        elif before and piece.kind in NUMBER_TYPES and (before.kind == "m" or before.text.isdigit()):
+            # 数和后面的单位是一截：「20 倍」「百亿」「两三年」。
+            lines[-1][-1] = Piece(before.text + piece.text, "m", before.start, piece.end)
+        else:
+            lines[-1].append(piece)
+    return [line for line in lines if line]
+
+
+def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:
+    """挨着写的单字，一串一串。"""
+    runs: list[list[Piece]] = []
+    end = -1
+    for piece in pieces:
+        if not piece.single:
+            continue
+        if piece.start == end:
+            runs[-1].append(piece)
+        else:
+            runs.append([piece])
+        end = piece.end
+    return runs
+
+
+def _text(parts: Sequence[Piece]) -> str:
+    return "".join(piece.text for piece in parts)
+
+
+def _idle(piece: Piece) -> bool:
+    """虚字：自己没有要找的意思，不为了它去并。"""
+    return piece.single and (piece.kind in LINKING_TYPES or piece.text in PLAIN)
+
+
+def means_something(piece: Piece) -> bool:
+    """这一截有没有意思，能不能单独拿去找另说：「税」「贵」有，「的」「怎么」「看」没有。"""
+    return not _idle(piece) and (piece.kind not in BREAKING_TYPES or not is_cjk(piece.text))
+
+
+def _seams(parts: Sequence[Piece], written: Written, total: int) -> list[float]:
+    """从每一处接缝断开，连着写的块数是两边碰巧落在同一块里的多少倍。"""
+    whole = written(_text(parts))
+    return [
+        whole * total / (max(written(_text(parts[:at])), whole, 1) * max(written(_text(parts[at:])), whole, 1))
+        for at in range(1, len(parts))
+    ]
+
+
+def _typed_alone(
+    pieces: Sequence[Piece], found: Sequence[tuple[int, int, str]], written: Written, total: int,
+    skipped: Callable[[str], bool],
+) -> bool:
+    """整句就是一个说法（「好公司」「做对的事情」），切开会丢字：只打这几个字的人，要找的就是这几个字。"""
+    if not 1 < len(pieces) <= LONGEST or any(left.end != right.start for left, right in pairwise(pieces)):
+        return False
+    if any(skipped(piece.text) or (piece.kind in "yewr" and is_cjk(piece.text)) for piece in pieces):
+        return False
+    lost = [
+        piece for piece in pieces
+        if not _idle(piece) and piece.kind != "u" and not any(left <= piece.start < right for left, right, _w in found)
+    ]
+    return bool(lost) and written(_text(pieces)) >= LEAST and min(_seams(pieces, written, total)) >= SINGLES
+
+
+def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
+    """这几截要紧到多少才并成一个词，0 是不并。known 是各截能不能单独拿去找。"""
+    last = parts[-1]
+    idle = [_idle(piece) for piece in parts]
+    if all(sure or dull for sure, dull in zip(known, idle, strict=True)):
+        return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
+    if all(dull or piece.kind in "dm" for piece, dull in zip(parts, idle, strict=True)):
+        return 0.0  # 「太多」「不多」只说多少，没说是什么
+    if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
+        return TIGHT
+    if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):
+        return TIGHT
+    if parts[0].single and parts[0].kind == ADVERB_TYPE and parts[0].text not in NEGATIVE and any(known):
+        return TIGHT  # 「越便宜」「太多人」找后面那个词就行，「再保险」总连着写才是一个词
+    if last.single and last.kind in "av" and is_cjk(parts[-2].text) and (parts[-2].kind == "n" or parts[-2].broad):
+        return TIGHT
+    if all(dull or (piece.single and piece.kind not in KEEP_TYPES) for piece, dull in zip(parts, idle, strict=True)):
+        return TIGHT  # 「内卷」两个字按词性一个是方位、一个是量词，哪个都不要，可是它们总连着写
+    return SINGLES if all(piece.single for piece in parts) else LOOSE
+
+
+def _read(
+    line: Sequence[Piece], written: Written, total: int, searchable: Callable[[Piece], bool],
+) -> list[tuple[int, int, str]]:
+    """连着写的一段切成词，每个词（从哪, 到哪, 字）：并得最紧的那种切法。"""
+    size = len(line)
+    known = [searchable(piece) for piece in line]
+    merged: dict[tuple[int, int], list[float]] = {}  # 从第几截到第几截并成一个词，每处接缝有多紧
+
+    def count(left: int, right: int) -> int:
+        return written(_text(line[left:right]))
+
+    def singles(left: int, right: int) -> bool:
+        return all(piece.single for piece in line[left:right])
+
+    def stands(left: int, right: int) -> bool:
+        """这一段本来就各是词。几个单字并得不紧的（「不做」）不算。"""
+        if all(known[left:right]):
+            return True
+        return min(merged.get((left, right), [0.0])) >= (TIGHT if singles(left, right) else LOOSE)
+
+    for length in range(2, min(size, LONGEST) + 1):
+        for left in range(size - length + 1):
+            right = left + length
+            least = _least(line[left:right], known[left:right])
+            # 短的一截没人写，长的也不会有。
+            if not least or (length > 2 and not (count(left, right - 1) and count(left + 1, right))):
+                continue
+            whole = count(left, right)
+            if whole < (1 if singles(left, right) and least < TIGHT else LEAST):
+                continue
+            if any(
+                whole < SHARE * min(count(left, middle), count(middle, right))
+                and stands(left, middle) and stands(middle, right)
+                for middle in range(left + 1, right)
+            ):
+                continue
+            seams = _seams(line[left:right], written, total)
+            if min(seams) >= least:
+                merged[left, right] = seams
+    best: list[tuple[float, list[tuple[int, int]]]] = [(0.0, [])]
+    for right in range(1, size + 1):
+        score, spans = best[right - 1]
+        options = [(score, [*spans, (right - 1, right)])]
+        for left in range(max(0, right - LONGEST), right - 1):
+            if (left, right) in merged:
+                score, spans = best[left]
+                # 写得多的、每处接缝都紧的值得多：「永辉」「调改」胜过碰巧挨着写过五次的「辉调改」。
+                gain = math.log1p(count(left, right)) * sum(math.log(seam / SINGLES) for seam in merged[left, right])
+                options.append((score + gain, [*spans, (left, right)]))
+        best.append(max(options, key=lambda option: option[0]))
+    return [
+        (line[left].start, line[right - 1].end, _text(line[left:right]))
+        for left, right in best[size][1] if right - left > 1 or known[left]
+    ]

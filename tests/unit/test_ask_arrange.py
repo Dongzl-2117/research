@@ -108,6 +108,37 @@ def test_a_piece_never_stops_at_a_colon():
     assert cut.text.endswith("机器坏了自己修。")
 
 
+WAYS = (
+    "青石洗衣靠三样把价钱压下来：1.店里不请店员，客人自己扫码付钱、自己把衣服搬进搬出，{0}"
+    "意味着同样的收入别人亏钱它还能赚钱，隔壁的干洗店就是这样关掉的；"
+    "2.机器一次买一百台，厂家便宜两成，坏了有自己的修理队，两小时就有人到店里来修，客人不会提着湿衣服白跑一趟；"
+    "3.店开在房租便宜的小街上，客人都是走路来的，它从来不花钱做广告，{1}省下来的钱又拿去把洗一次的价钱压低一点。"
+)
+SPUN = "一家店一年省下两个人的工资，老板把这笔钱记在墙上给我看，"
+
+
+def _way(text, first, last, key):
+    """从写着 first 的那句取到写着 last 的那句，画线的是 key。"""
+    page = _pages(_item(3, text))
+    said = page[3]
+    begin, end = (next(at for at in range(len(said.units)) if words in said.sentence(at)) for words in (first, last))
+    [cut] = arrange.settle(_reply(("省钱的办法", [_pick(3, begin + 1, end + 1, key)])), page).cuts
+    return cut.text
+
+
+def test_a_piece_from_a_counted_list_starts_and_stops_at_whole_items():
+    """作者数着「1、2、3」讲、中间一个句号都没有的长段：从半条开始、停在半条上都读不通。"""
+    # 从第一条的半截开始，前面的又太长带不下：画线的在第二条，就从第二条的头上起。
+    long = WAYS.format(SPUN * 16, "")
+    assert _way(long, "意味着", "客人不会提着湿衣服", "厂家便宜两成").startswith("2.机器一次买一百台")
+    # 前面带得下的，还是往前带。
+    assert _way(WAYS.format("", ""), "意味着", "客人不会", "厂家便宜两成").startswith("青石洗衣靠三样")
+    # 停在第三条的半截上：后面够得着就补完整，够不着就停在第二条的末尾。
+    assert _way(WAYS.format("", ""), "2.机器", "3.店开在", "厂家便宜两成").endswith("压低一点。")
+    cut = _way(WAYS.format("", SPUN * 16), "2.机器", "3.店开在", "厂家便宜两成")
+    assert cut.startswith("2.机器") and cut.endswith("白跑一趟；")
+
+
 def test_the_same_words_are_shown_once_but_two_quarters_are_two_things():
     """同一篇发在公众号和星球，或者自己又说了一遍，只留一处；句子差不多、数字不一样的是两件事。"""
     said = "这一季青石洗衣收入 3.1 亿元，比去年同一季多了 24%，多出来的一半是新开的店带来的，老店也涨了一点。"
@@ -251,6 +282,18 @@ def test_a_table_reaches_the_profit_line():
     table = _item(8, "\n".join(["〔第 37 页〕", "（百万美元）", *rows]), books=True, official=True)
     [cut] = arrange.settle(_reply(("账", [_pick(8, 2, 8)])), _pages(table), once={8}).cuts
     assert cut.text.split("\n") == rows and len(cut.text) > arrange.CUT_MOST
+
+
+def test_an_income_statement_is_shown_from_revenue_down_to_what_is_left():
+    """只摆收入、不摆剩下多少，读者算不出钱从哪里来。别的表格照模型取的几行摆。"""
+    other = BOOKS.replace("76；", "11；").replace("02；", "35；")
+    pages = _pages(_books(8), _item(9, other, official=True))
+    page = arrange.settle(_reply(("账", [_pick(8, 3)]), ("别的", [_pick(9, 3, 4)])), pages, once={8})
+    whole = BOOKS.split("\n")[3:6]
+    assert [cut.text.split("\n") for cut in page.cuts] == [whole, other.split("\n")[3:5]]
+    # 从头看的那一步把它改短了，照样摆到利润。
+    fixed, _log = arrange.corrected(page, json.dumps({"cuts": {"1": {"from": 4, "to": 4}}}), pages, books={8})
+    assert fixed.cuts[0].text.split("\n") == whole
 
 
 @pytest.mark.parametrize(("text", "first", "row", "name"), [
