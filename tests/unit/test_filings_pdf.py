@@ -1719,7 +1719,7 @@ def test_a_group_name_cut_from_its_table_by_the_page_break_goes_back_in():
 
 
 def test_a_frame_that_rules_only_some_columns_is_read_by_its_gaps():
-    """竖线隔几列才画一道，「367,812」和「-31.6%」左右排在一格里：留给按空隙分列的那条路。「3% - 5%」挨着，是一个范围。"""
+    """竖线隔几列才画一道，「367,812」和「-31.6%」左右排在一格里：留给按空隙分列的那条路。「3% -5%」是一个范围。"""
     def framed(first: str, second: str, apart: float) -> Page:
         page = _cells([[["项目"], ["本期数"]], *[[[name], []] for name in ("收入", "成本", "利润", "现金")]],
                       (50, 200, 420), [20] * 5)

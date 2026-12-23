@@ -69,6 +69,8 @@ _STATEMENTS = re.compile(
     r"(?:(?:中期)?(?:简明|未经审核|未经审计)*)?(?:合并|综合)(?:及(?:母)?公司|及银行|及本行)?"
     rf"(?:资产负债表|财务状况表|利润表|损益表|收益表|全面收益表|损益及其他全面收益表|现金流量表)(?:{_CONTINUED})?$")
 
+_EQUITY = re.compile(rf"[^表，。]{{0,32}}权益变动表(?:{_CONTINUED})?")  # 这一张不要，标题也得认出来
+
 # 港股的写法多：「未经审计中期简明合并经营状况及全面（亏损）╱收益表」。附注的大标题也算。
 _HK_STATEMENTS = re.compile(
     r"^(?:中期|简明|未经审核|未经审计)*(?:(?:合并|综合)(?:资产负债表|财务状况表|现金流量表|[^表]{0,12}?(?:利润|损益|收益|亏损)[)）]?表)"
@@ -719,12 +721,15 @@ _QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:�
 def in_plain_chinese(filing: Filing) -> list[Block]:
     """每一块的字换成简体、日期换成阿拉伯数字。没编号、带逗号的长句子不当标题（封面上加粗的公司说明），问句也不当。"""
     out = []
-    for block in filing.blocks:
+    for index, block in enumerate(filing.blocks):
         if block.kind == "h" and style_of(block.text)[0] == "plain" and (
                 len(block.text) > 14 and re.search(r"[，,]", block.text) or _QUESTION.search(block.text)):
             block = replace(block, kind="p", level=0)
-        if block.kind == "p" and len(block.text) <= 40 and _STATEMENTS.match(re.sub(r"\s+", "", plain(block.text))):
-            block = replace(block, kind="h", level=3)  # 没加粗的报表名
+        if block.kind == "p" and len(block.text) <= 40:
+            name = re.sub(r"\s+", "", plain(block.text))
+            if _STATEMENTS.match(name) or _EQUITY.fullmatch(name) and any(
+                    b.kind == "t" for b in filing.blocks[index + 1:index + 4]):
+                block = replace(block, kind="h", level=3)  # 没加粗的报表名
         if block.kind == "t":
             rows = [[plain(cell) for cell in row] for row in block.table.rows]
             out.append(replace(block, table=replace(block.table, rows=rows)))
