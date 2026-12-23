@@ -767,21 +767,19 @@ def analyze(
         masked = apart(query_words.asked(masked))
         rest = _pieces(conn, masked)
         tokens = _content_tokens(conn, rest, alone=whole)
-        # 只写了一个字的买卖涨跌，换成几种写法去找；整句就是一个说法的（「越跌越买」）照原样找。
-        traded = [] if tokens == [masked.strip()] else query_words.trades(rest, masked)
-        if traded:
-            singles = {part.text for part, _forms in traded}
-            tokens = _content_tokens(conn, [part for part in rest if part.text not in singles], alone=False)
+        # 整句就是一个说法的（「越跌越卖」）照原样找。
+        sells = tokens != [masked.strip()] and query_words.sells(rest, masked)
+        if sells:
+            tokens = _content_tokens(conn, [part for part in rest if part.text != "卖"], alone=False)
         told = told or any(query_words.says_what(part) and part.text not in STOPWORDS for part in rest)
         if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
             bare = False
             # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
             if not tokens and not whole and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
                 tokens = [piece]
-        for word, forms in [*((part.text, forms) for part, forms in traded),
-                            *((token, query_words.written_as(token)) for token in tokens)]:
-            if not any(forms[0] in [*t.forms, t.text] for t in terms if t.kind == "word"):
-                found.append((word, "word", list(forms), None))
+        for token, forms in [*([("卖", query_words.SOLD)] if sells else []), *((token, [token]) for token in tokens)]:
+            if not any(t.text == token and t.kind == "word" for t in terms):
+                found.append((token, "word", list(forms), None))
         for first, second in zip(tokens, tokens[1:], strict=False):
             if first + second in masked:
                 pairs.append((first, second))

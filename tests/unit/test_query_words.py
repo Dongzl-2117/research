@@ -14,9 +14,8 @@ from researchlib.query_words import (
     means_something,
     recut,
     run_token,
-    trades,
+    sells,
     words,
-    written_as,
 )
 
 TOTAL = 300_000
@@ -205,36 +204,21 @@ def _said(*texts: str) -> tuple[list[Piece], str]:
     return pieces, "".join(texts)
 
 
-@pytest.mark.parametrize(("texts", "word", "wanted"), [
-    # 公司名、人名在 analyze 里换成了逗号：「为什么卖美团」「拼多多为什么跌」「美团跌了多少」「小米现在能买吗」。
-    (("为什么", "卖", ","), "卖", ("卖出", "清仓", "撤离")),
-    ((",", "为什么", "跌"), "跌", ("下跌", "大跌")),
-    ((",", "跌", "了", "多少"), "跌", ("下跌", "大跌")),
-    ((",", "现在", "能", "买", "吗"), "买", ("买入", "加仓")),
-    ((",", "贵", "吗"), "贵", ("估值", "便宜")),
-    # 「苹果为什么能卖这么贵」问的是东西的价钱，不是估值，也没有在问卖股票。
-    ((",", "为什么", "能", "卖", "这么", "贵"), "贵", ("溢价", "定价")),
-    # 后面跟着买的、卖的、涨的是什么：说的不是股票。
-    ((",", "卖", "什么"), "卖", ()),
-    (("买", "基金"), "买", ()),
-    (("为什么", "涨", "会员费"), "涨", ()),
+@pytest.mark.parametrize(("texts", "sold"), [
+    # 公司名、人名在 analyze 里换成了逗号：「为什么卖美团」「拼多多卖了吗」「什么时候该卖」「苹果卖这么多」。
+    (("为什么", "卖", ","), True),
+    ((",", "卖", "了", "吗"), True),
+    (("什么时候", "该", "卖"), True),
+    ((",", "卖", "这么", "多"), True),
+    # 后面跟着卖的是什么：说的不是股票。
+    ((",", "卖", "什么"), False),
+    ((",", "为什么", "能", "卖", "这么", "贵"), False),
+    (("怎么", "把", "货", "卖", "到", "海外"), False),
+    # 别的字照旧。
+    (("要", "买", ","), False),
 ])
-def test_one_character_for_trading_stands_for_the_usual_ways_of_writing_it(texts, word, wanted):
-    pieces, text = _said(*texts)
-    found = {piece.text: forms for piece, forms in trades(pieces, text)}
-    assert set(wanted) <= set(found.get(word, ())) and (word in found) == bool(wanted)
-    assert "估值" not in found.get("贵", ()) or "卖" not in texts
-
-
-def test_the_same_trade_asked_twice_is_looked_for_once():
-    pieces, text = _said("买", ",", "还是", "买", ",")
-    assert [piece.start for piece, _forms in trades(pieces, text)] == [0]
-
-
-def test_a_trade_typed_in_full_also_finds_the_other_ways_of_writing_it():
-    assert written_as("卖掉")[0] == "卖掉" and {"卖出", "清仓"} <= set(written_as("卖掉"))
-    assert len(written_as("大跌")) == len(set(written_as("大跌")))
-    assert written_as("护城河") == ("护城河",) and written_as("买单") == ("买单",)
+def test_selling_is_read_from_one_character_only_when_shares_are_sold(texts, sold):
+    assert sells(*_said(*texts)) is sold
 
 
 def test_how_much_is_not_read_as_part_of_the_next_word():

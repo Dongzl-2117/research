@@ -59,22 +59,12 @@ RARE = 200
 # 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
 PHRASED = 50
 
-# 买卖涨跌，读者只打一个字，库里多半写成两三个字。单个字在索引里搜不全，扔掉又丢了问的是什么：「为什么卖美团」
-# 只剩「美团」，第一页没有一段讲卖。换成平常的几种写法去找，写到哪种都算。
-TRADES: dict[str, tuple[str, ...]] = {
-    "买": ("买入", "买了", "买进", "买过", "加仓", "建仓", "重仓", "抄底"),
-    "卖": ("卖出", "卖掉", "卖了", "卖光", "清仓", "减仓", "减持", "抛售", "撤离"),
-    "涨": ("上涨", "大涨", "暴涨", "涨了", "涨到", "涨幅"),
-    "跌": ("下跌", "大跌", "暴跌", "跌了", "跌到", "跌幅", "腰斩"),
-    "贵": ("太贵", "很贵", "不贵", "贵了", "便宜", "估值", "市盈率"),
-    "亏": ("亏损", "亏钱", "亏了"),
-}
-# 「苹果为什么能卖这么贵」问的是东西的价钱。
-DEAR = ("溢价", "定价", "提价", "高价", "售价")
-# 这几个字后面跟着公司名、人名（analyze 换成了逗号），或者话到这里说完了，才是在问股票：「山姆卖什么」「涨会员费」不是。
-_OF_SHARES = frozenset("买卖涨")
-_DONE = re.compile(r"(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
-
+# 「为什么卖美团」的「卖」只有一个字，在索引里搜不全，扔掉又丢了问的是什么：第一页没有一段讲卖。换成平常的几种写法去找。
+# 买、涨、跌、贵不换：12-23 在正式库上比过，「要不要买腾讯」「苹果还能涨吗」「茅台贵吗」「跌了怎么办」按整句的意思找得
+# 更准，换成「买入」「上涨」「估值」去找，顺口写到这几个词的挤到了前面。
+SOLD = ("卖出", "卖掉", "卖了", "卖光", "清仓", "减仓", "减持", "抛售", "撤离")
+# 后面跟着公司名、人名（analyze 换成了逗号），或者话到这里说完了，才是在问股票：「山姆卖什么」「把货卖到海外」不是。
+_SOLD_WHAT = re.compile(r"(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
 # 「这么多店」「那么大市场」：这个字说的是到什么程度，跟着前面，不和后面的并成「多店」「大市场」。
 DEGREE = frozenset(("这么", "那么", "多么"))
 
@@ -267,24 +257,9 @@ def says_what(piece: Piece) -> bool:
     return piece.kind in KEEP_TYPES and piece.kind != "v" and piece.text not in WHEN and means_something(piece)
 
 
-def trades(pieces: Sequence[Piece], text: str) -> list[tuple[Piece, tuple[str, ...]]]:
-    """只写了一个字的买、卖、涨、跌、贵、亏（TRADES）：哪一截，换成哪几种写法去找。text 是切词以前的那句话。"""
-    found: dict[str, tuple[Piece, tuple[str, ...]]] = {}
-    for at, piece in enumerate(pieces):
-        if piece.text not in TRADES or (piece.text in _OF_SHARES and not _DONE.match(text, piece.end)):
-            continue
-        sold = piece.text == "贵" and any(before.text == "卖" for before in pieces[:at])
-        # 「买苹果还是买谷歌」两个「买」是一回事。
-        found.setdefault(piece.text, (piece, DEAR if sold else TRADES[piece.text]))
-    return list(found.values())
-
-
-def written_as(word: str) -> tuple[str, ...]:
-    """读者自己写了两个字的（「卖掉」「大跌」），同一件事的别的写法也算，他写的那种在最前。别的词只有它自己。"""
-    for char, forms in TRADES.items():
-        if char in word and word in forms:
-            return (word, *(form for form in forms if form != word))
-    return (word,)
+def sells(pieces: Sequence[Piece], text: str) -> bool:
+    """问的是不是卖股票，只写了一个「卖」字的（SOLD）。text 是切词以前的那句话。"""
+    return any(piece.text == "卖" and _SOLD_WHAT.match(text, piece.end) for piece in pieces)
 
 
 def _everyday(parts: Sequence[Piece], known: Sequence[bool]) -> bool:
