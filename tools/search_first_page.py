@@ -16,6 +16,7 @@
         diff /tmp/was /tmp/now; rm -rf /tmp/try /tmp/was /tmp/now'
 
 --ids 一个词一行，只写「文章.起始块号」；不带就把每条先摆出来的几句也印出来。
+--ask 换成「让 AI 读完」会读的那些，按分数从高到低（模型补的同义词和几个方面不算在内）。
 存在库里的（谈得多深、讲没讲机制）用的都是线上算好的，改了那几样的规则在这里看不出来。
 """
 
@@ -28,6 +29,7 @@ import re
 from pathlib import Path
 
 from researchlib import db
+from researchlib.ask_gather import gather
 from researchlib.config import Settings
 from researchlib.sources import enabled_sources, load_sources
 from researchlib.web import search_pages
@@ -39,6 +41,20 @@ def first_page(conn, settings, sources, words: str) -> list[dict]:
     scope = Scope(source_ids=[source.id for source in sources])
     page = search_pages._passages(conn, settings, sources, scope, {"q": words}, words, 1, False)
     return page["passages"] if page else []
+
+
+def asked(conn, sources, words: str) -> list[dict]:
+    """问库读的原文，先后按分数，字段和第一页的一样。"""
+    form = {"id": "free", "slots": {"question": words}}
+    found = gather(conn, form, Scope(source_ids=[source.id for source in sources]), sources, purpose="deep")
+    authors = {source.id: source.author for source in sources}
+    return [
+        {
+            "url": f"/articles/{passage.article_id}?chunk={passage.ord}", "author": authors[passage.source_id],
+            "title": passage.title, "words": html.escape(passage.body[:200]),
+        }
+        for passage in found.passages
+    ]
 
 
 def place(passage: dict) -> str:
@@ -58,6 +74,7 @@ def main() -> None:
     parser.add_argument("words", nargs="*", help="要搜的词，一个参数一次搜索")
     parser.add_argument("--file", type=Path, help="问题清单（tools/quality_eval/queries.json 的样子）")
     parser.add_argument("--ids", action="store_true", help="一个词一行，只写编号")
+    parser.add_argument("--ask", action="store_true", help="问库会读的，不是第一页")
     parser.add_argument("--top", type=int, default=10, help="印前几条")
     args = parser.parse_args()
     listed = [words for part in json.loads(args.file.read_text()).values() for words in part] if args.file else []
@@ -68,7 +85,8 @@ def main() -> None:
         conn.execute("SET default_transaction_read_only = on")
         conn.commit()
         for words in [*args.words, *listed]:
-            page = first_page(conn, settings, sources, words)[: args.top]
+            page = asked(conn, sources, words) if args.ask else first_page(conn, settings, sources, words)
+            page = page[: args.top]
             conn.commit()
             if args.ids:
                 print(f"{words}：" + " ".join(place(passage) for passage in page))
