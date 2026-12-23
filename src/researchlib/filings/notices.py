@@ -1,4 +1,5 @@
-"""到官方披露网站查一家公司发过哪些财报：港股查港交所披露易的业绩公告，A 股查巨潮资讯网的年报、半年报、季报。
+"""到官方披露网站查一家公司发过哪些财报：港股查港交所披露易的业绩公告，A 股查巨潮资讯网的年报、半年报、季报，
+美股查美国证监会的 10-K、10-Q，外国公司的 20-F 和附在 6-K 里的业绩新闻稿。
 
 只要正文：股息表格、董事会日期、摘要、英文版、H 股的重复件都不要。一期只留一份，后来发的更正版顶掉先发的。
 标题按报告期统一写成「腾讯2026年第三季度业绩公告」，公告原来的标题另外记着。
@@ -27,8 +28,10 @@ from researchlib.filings.text import plain
 HKEX = "https://www1.hkexnews.hk"
 CNINFO = "https://www.cninfo.com.cn"
 CNINFO_FILES = "https://static.cninfo.com.cn/"
+SEC_DIRECTORY = "https://data.sec.gov/submissions/"
+SEC_FILES = "https://www.sec.gov/Archives/edgar/data/"
 HONG_KONG = ZoneInfo("Asia/Hong_Kong")
-MARKETS = ("hk", "cn")
+MARKETS = ("hk", "cn", "us")
 # 年报、中报（半年报）、季报。
 YEAR, HALF, QUARTER = "FY", "H1", "Q"
 
@@ -48,6 +51,7 @@ class Company:
     org: str
     since: date
     year_end: int = 12
+    release: str = ""  # 外国公司没有 10-Q，哪些 6-K 是业绩新闻稿：主文件名字的正则
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,22 @@ class Notice:
     @property
     def external_id(self) -> str:
         return f"{self.company.code}:{self.end.isoformat()}:{self.span}"
+
+    @property
+    def whole(self) -> bool:
+        """业绩公告和 A 股季报只讲经营和财务，全留。年报、半年报、美股的 10-K 和 10-Q 只挑几章。"""
+        if self.company.market == "us":
+            return self.official_title == RELEASE
+        return self.company.market == "hk" or self.span == QUARTER
+
+    @property
+    def index(self) -> str:
+        """6-K 主文件只有一页封面，业绩新闻稿是附件：列着附件的那一页。别的是空的。"""
+        if self.official_title != RELEASE:
+            return ""
+        folder = self.url.rpartition("/")[0]
+        number = folder.rpartition("/")[2]
+        return f"{folder}/{number[:10]}-{number[10:12]}-{number[12:]}-index.htm"
 
 
 @dataclass
@@ -84,6 +104,7 @@ def load_companies(path: Path) -> list[Company]:
             org=str(item["org"]).strip(),
             since=item.get("since") or default,
             year_end=int(item.get("year_end") or 12),
+            release=str(item.get("release") or ""),
         )
         if company.market not in MARKETS or not isinstance(company.since, date) or not company.org:
             raise ValueError(f"{path} 里 {company.name} 的 market、org 或 since 不对")
@@ -304,6 +325,127 @@ def list_cn(company: Company, get: Get, today: date) -> Listing:
     return _one_per_period(listing, shortened)
 
 
+# ---- 美国证监会 --------------------------------------------------------------------------------
+
+_SEC_FORMS = {"10-K": YEAR, "20-F": YEAR, "10-Q": QUARTER}
+# 外国公司没有 10-Q，季度业绩是 6-K 里附的一份新闻稿。带报表的都在这个大小以上，董事会决议、每月营收这类都小得多。
+RELEASE = "6-K"
+_RELEASE_BYTES = 150_000
+_ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+# 「Third Quarter 2026」「Fourth Quarter and Fiscal Year 2025」「Q3 2026」「3Q26」。
+_RELEASE_PERIOD = re.compile(
+    r"\b(?:(first|second|third|fourth)[\s-]+quarter(?:\s+(?:and|of|fiscal|full|year)\b){0,4}\s*,?\s*(20\d\d)"
+    r"|Q([1-4])\s*,?\s*(20\d\d)|([1-4])Q\s?[’']?(\d\d)\b)", re.I)
+_EXHIBIT = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.I | re.S)
+
+
+def _nominal(end: date) -> tuple[int, int]:
+    """财季按周算的公司，最后一天落在下个月头几天（可口可乐 10 月 2 日），算上个月的。"""
+    day = end - timedelta(days=7) if end.day <= 7 else end
+    return day.year, day.month
+
+
+def us_label(end: date, span: str, year_end: int, kind: str = "报告") -> str:
+    """标题里的报告期。财年不按日历年走的（苹果 9 月底），照公司自己的叫法写财年第几季度，后面注明到哪个月。"""
+    year, month = _nominal(end)
+    if year_end == 12:
+        return f"{year}年{'年度' if span == YEAR else f'第{_CN_NUMBER[(month - 1) // 3]}季度'}{kind}"
+    fiscal = year + (month > year_end)
+    quarter = _CN_NUMBER[(month - year_end - 1) % 12 // 3]
+    return f"{fiscal}财年{'年度' if span == YEAR else f'第{quarter}季度'}{kind}（截至{year}年{month}月）"
+
+
+_CN_NUMBER = "一二三四"
+
+
+def _sec_page(payload: bytes) -> dict:
+    try:
+        data = json.loads(payload)
+    except ValueError as exc:
+        raise ListingError(f"列表回的不是 JSON（{type(exc).__name__}）") from None
+    if not isinstance(data, dict):
+        raise ListingError("列表的格式变了")
+    return data
+
+
+def _sec_rows(company: Company, get: Get) -> list[dict]:
+    """公开目录里 since 以后的每一份文件，新的在前。近一年的在第一页，更早的另外分页。"""
+    since = company.since.isoformat()
+    filings = _sec_page(get(f"{SEC_DIRECTORY}CIK{int(company.org):010d}.json", None)).get("filings") or {}
+    try:
+        pages = [filings["recent"]]
+        for older in filings.get("files") or []:
+            if older["filingTo"] >= since:
+                pages.append(_sec_page(get(SEC_DIRECTORY + older["name"], None)))
+        return [
+            {name: values[at] for name, values in page.items()}
+            for page in pages for at in range(len(page["form"])) if page["filingDate"][at] >= since
+        ]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise ListingError("列表的格式变了") from None
+
+
+def list_us(company: Company, get: Get, today: date) -> Listing:
+    """更正版（10-K/A）多半只补董事薪酬、附件，不收。"""
+    listing = Listing()
+    rows = [row for row in _sec_rows(company, get) if row["filingDate"] <= today.isoformat()]
+    for row in rows:
+        name, form = row["primaryDocument"], row["form"]
+        if form in _SEC_FORMS:
+            end, span = date.fromisoformat(row["reportDate"]), _SEC_FORMS[form]
+            title = us_label(end, span, company.year_end)
+        elif form == RELEASE and company.release and row["size"] >= _RELEASE_BYTES and re.search(company.release, name):
+            end, span = _release_end(row), QUARTER
+            title = _label(end, span, company.year_end, end.month == company.year_end) + "业绩公告"
+        else:
+            continue
+        if not name.lower().endswith((".htm", ".html")):
+            listing.unknown.append(f"{form} {row['reportDate']}（不是网页）")
+            continue
+        # 「Meta 2026年…」：英文名字后面空一格，不然认公司时当成一个更长的词，挂不到公司页上。
+        spaced = " " if company.name[-1].isascii() else ""
+        listing.notices.append(Notice(
+            company, end, span, company.name + spaced + title, form, datetime.fromisoformat(row["acceptanceDateTime"]),
+            f"{_sec_folder(company, row)}/{name}",
+        ))
+    return _one_per_period(listing)
+
+
+def _release_end(row: dict) -> date:
+    """这份新闻稿讲的是哪一季。目录里写着季末的用它（台积电），写的是发布日的（拼多多）取发布前最近的一个季末。"""
+    filed, said = date.fromisoformat(row["filingDate"]), date.fromisoformat(row["reportDate"])
+    if (filed - said).days >= 10:
+        return _last_day(*_nominal(said))
+    day = filed - timedelta(days=10)
+    month = (day.month - 1) // 3 * 3
+    return _last_day(day.year, month) if month else date(day.year - 1, 12, 31)
+
+
+def release_period(text: str) -> date | None:
+    """新闻稿开头写的是哪一季的业绩：「PDD Holdings Announces Third Quarter 2026 Unaudited Financial Results」。
+    只用在财年按日历年走的公司上。没写的不是业绩新闻稿。"""
+    match = _RELEASE_PERIOD.search(text)
+    if match is None:
+        return None
+    quarter = _ORDINAL[match[1].lower()] if match[1] else int(match[3] or match[5])
+    return _last_day(int(match[2] or match[4] or f"20{match[6]}"), 3 * quarter)
+
+
+def exhibit(index: bytes, base: str) -> str:
+    """列附件的那一页里，附件 99.1（业绩新闻稿）的地址。"""
+    for row in _EXHIBIT.findall(index.decode("utf-8", "replace")):
+        cells = [html.unescape(re.sub(r"<[^>]+>", " ", cell)).strip()
+                 for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)]
+        link = re.search(r"href=[\"']([^\"']+\.html?)[\"']", row, re.I)
+        if link and any(re.fullmatch(r"EX-99(?:\.0?1)?", cell, re.I) for cell in cells):
+            return urljoin(base, html.unescape(link[1]).replace("/ix?doc=", ""))
+    raise ListingError("6-K 里没有附件 99.1")
+
+
+def _sec_folder(company: Company, row: dict) -> str:
+    return f"{SEC_FILES}{int(company.org)}/{row['accessionNumber'].replace('-', '')}"
+
+
 def _one_per_period(listing: Listing, shortened: set[str] = frozenset()) -> Listing:
     """一期只留一份：全文优先于「正文」，再取最后发的（更正版比原来的晚）。新的在前。"""
     best: dict[str, Notice] = {}
@@ -318,4 +460,4 @@ def _one_per_period(listing: Listing, shortened: set[str] = frozenset()) -> List
 
 def list_notices(company: Company, get: Get, today: date | None = None) -> Listing:
     day = today or (datetime.now(HONG_KONG).date() + timedelta(days=1))
-    return list_hk(company, get, day) if company.market == "hk" else list_cn(company, get, day)
+    return {"hk": list_hk, "cn": list_cn, "us": list_us}[company.market](company, get, day)

@@ -34,6 +34,15 @@ def test_filing_rules_are_added_only_when_a_filing_is_in_the_material(monkeypatc
     assert "人民币千元" in ask_module.FILING_RULES and "公司说的" in ask_module.FILING_RULES
 
 
+def test_the_note_on_english_filings_comes_only_with_one():
+    """英文财报里〔〕中的中文是程序配的，要告诉写的人别当原话摘；只有港股、A 股财报时不说。"""
+    chinese = {**_items(1, 100)[0], "official": True, "text": "〔第 9 页〕\n（人民币千元）\n存货：2026年 5,472,839"}
+    english = {**chinese, "n": 2, "text": "〔第 1 页〕\nTotal net sales〔净销售收入合计〕：2026年 5,900"}
+    assert ask_module.FILING_ENGLISH not in ask_module._filing_rules([chinese])
+    assert ask_module.FILING_ENGLISH in ask_module._filing_rules([chinese, english])
+    assert ask_module._filing_rules([{**english, "official": False}]) == ""
+
+
 def test_filing_rules_reach_every_step_of_a_form(monkeypatch):
     """分几步写：挑资料、写、改、拿原文对。
 

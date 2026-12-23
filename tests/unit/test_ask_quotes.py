@@ -353,6 +353,16 @@ def test_numbers_from_a_filing_are_checked_in_the_units_people_write():
     assert problems(f"2025 年的账[4]。\n\n{account}") == []
 
 
+def test_words_from_an_english_filing_are_quoted_without_the_chinese_added_to_them():
+    english = {**FILING, "n": 5, "title": "某公司2026财年第三季度报告（截至2026年6月）", "heading": "管理层讨论与分析",
+               "text": "〔第 9 页〕\nGross margin percentage〔毛利率〕 increased to 47.5% due to a better product mix."}
+    exact = "Gross margin percentage increased to 47.5% due to a better product mix"
+    for said in ("Gross margin percentage〔毛利率〕 increased to 47.5% due to a better product mix", exact,
+                 "gross margin percentage increased to 47.5% due to better product mix"):
+        text, _counts = quotes.settle(f"毛利率涨到 47.5%[5「{said}」]。", [*PASSAGES, english])
+        assert text.replace(".」", "」") == f"毛利率涨到 47.5%[5「{exact}」]。"
+
+
 def test_a_table_of_how_a_hundred_is_split_has_to_add_up():
     """「每收 100 元」的表，页面照着画成条：加起来不到 100，就是漏了一块。"""
     def found(row):

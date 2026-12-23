@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from researchlib import retrieval
-from researchlib.filings import title_parts
+from researchlib.filings import has_sentence, title_parts
 from researchlib.retrieval import (
     Budget,
     Passage,
@@ -151,10 +151,13 @@ def test_questions_about_views_do_not_look_in_filings():
 
 
 @pytest.mark.parametrize(("title", "parts"), [
-    ("泡泡玛特2025年全年业绩公告", ("泡泡玛特", 2025)),
-    ("贵州茅台2026年第三季度报告", ("贵州茅台", 2026)),
-    ("阿里巴巴截至2026年9月底的季度及半年业绩公告", ("阿里巴巴", 2026)),
-    ("阿里巴巴2026财年业绩公告", ("阿里巴巴", 2026)),
+    ("泡泡玛特2025年全年业绩公告", ("泡泡玛特", (2025,))),
+    ("贵州茅台2026年第三季度报告", ("贵州茅台", (2026,))),
+    ("阿里巴巴截至2026年9月底的季度及半年业绩公告", ("阿里巴巴", (2026,))),
+    ("阿里巴巴2026财年业绩公告", ("阿里巴巴", (2026,))),
+    ("苹果2026财年第三季度报告（截至2026年6月）", ("苹果", (2026,))),
+    ("微软2027财年第一季度报告（截至2026年9月）", ("微软", (2027, 2026))),
+    ("Meta 2026年第三季度报告", ("Meta", (2026,))),
     ("随便一篇文章", None),
     ("", None),
 ])
@@ -178,6 +181,18 @@ def test_a_bare_table_counts_half_when_no_company_is_named():
     assert filing_factor(QUERY, table, day, day, asked=False) == 0.5
     assert filing_factor(ASKED, table, day, day, asked=True) == 1.0
     assert filing_factor(QUERY, table + "\n跌价主要因为部分车型降价。", day, day, asked=False) == 1.0
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("〔第 9 页〕\n（人民币千元）\n原材料：期初余额 360,585；期末余额 644,898", False),
+    ("〔第 9 页〕\n跌价主要因为部分车型降价。", True),
+    ("〔第 1 页〕\n（In millions〔百万美元〕）\nTotal net sales〔净销售收入合计〕：2026年 5,900；2025年 5,263", False),
+    ("（In millions〔百万美元〕）\nInventories〔存货〕：2026年 718\n"
+     "Inventories fell because the new phones sold well.", True),
+    ("Phones\nWearables, Home and Accessories\nU.S. dollars", False),
+])
+def test_a_table_or_a_passage_with_sentences(body, expected):
+    assert has_sentence(body) is expected
 
 
 def test_one_sentence_with_the_figure_is_not_marked_down_for_being_short():

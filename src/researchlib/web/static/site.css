@@ -1741,6 +1741,10 @@ tbody tr:hover td { background: var(--accent-softer); }
 .filing-note a { text-decoration: underline; text-underline-offset: 3px; }
 .prose.filing .filing-page { margin: 1.4em 0 .6em; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
 .prose.filing .filing-page a { color: inherit; }
+/* 英文财报的标题、行名后面配的中文。一个词不拆成两行。 */
+.prose.filing .filing-zh {
+  display: inline-block; margin-left: .25em; font-size: .86em; font-weight: 400; color: var(--ink-3);
+}
 .prose.filing tr.is-quoted { border-radius: 0; background: var(--amber-soft); box-shadow: none; }
 .prose.filing tr.is-quoted td:first-child { background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--cell); }
 .prose img[id^="img-"] { scroll-margin-top: 96px; }

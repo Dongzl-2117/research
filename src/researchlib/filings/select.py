@@ -727,12 +727,15 @@ def in_plain_chinese(filing: Filing) -> list[Block]:
     return out
 
 
-def page_mark(page: int, url: str) -> str:
-    return f"[〔第 {page} 页〕]({url}#page={page})" if url else f"〔第 {page} 页〕"
+def page_mark(page: int, link: str) -> str:
+    return f"[〔第 {page} 页〕]({link})" if link else f"〔第 {page} 页〕"
 
 
-def article_md(blocks: list[Block], url: str = "") -> str:
-    """每翻一页写一行页码，点开是官方原件的那一页。"""
+def article_md(blocks: list[Block], url: str = "", links: dict[int, str] | None = None) -> str:
+    """每翻一页写一行页码，点开是官方原件的那一页。links 是网页原件每页各自的链接，PDF 都是「#page=几」。"""
+    def mark(page: int) -> str:
+        return page_mark(page, links.get(page, url) if links is not None else url and f"{url}#page={page}")
+
     parts: list[str] = []
     page = 0
     for block in blocks:
@@ -740,11 +743,11 @@ def article_md(blocks: list[Block], url: str = "") -> str:
             parts.append("#" * min(max(2, block.level), 6) + " " + re.sub(r"\s+", " ", block.text).strip())
             if block.page != page:
                 page = block.page
-                parts.append(page_mark(page, url))
+                parts.append(mark(page))
             continue
         if block.page != page:
             page = block.page
-            parts.append(page_mark(page, url))
+            parts.append(mark(page))
         parts.append(table_md(block.table) if block.kind == "t" else _paragraph(block.text))
     return "\n\n".join(p for p in parts if p) + "\n"
 

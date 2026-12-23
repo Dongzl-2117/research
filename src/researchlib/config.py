@@ -79,6 +79,8 @@ class Settings:
     portfolio_path: Path | None = None
     # 收哪些公司的财报（research-crawl-filings）。
     filings_path: Path | None = None
+    # 查美股财报时报给美国证监会的联系邮箱，空着就不查美股。只写在 .env，别用登录本站的那个。
+    sec_contact_email: str = ""
     # 首页断更提示。只看最近几天确实在做定时抓取的来源，抓取停着、只手动导归档时不会假警报。
     # 不想要时设 RESEARCH_STALE_BANNER=0。
     stale_banner_enabled: bool = True
@@ -136,6 +138,7 @@ class Settings:
                 if environ.get("FILINGS_FILE")
                 else _existing_or_repo("config/filings.yaml")
             ),
+            sec_contact_email=environ.get("SEC_CONTACT_EMAIL", "").strip(),
             stale_banner_enabled=environ.get("RESEARCH_STALE_BANNER", "1").strip() != "0",
             embedding_base_url=environ.get("EMBEDDING_BASE_URL", "").strip().rstrip("/"),
             embedding_model=environ.get("EMBEDDING_MODEL", "").strip() or "bge-m3",

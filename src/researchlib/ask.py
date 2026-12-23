@@ -67,6 +67,9 @@ FILING_RULES = """
 - 表格的单位写在表名的括号里（「人民币千元」「人民币百万元」）。换算成亿元按它算，保留一到两位小数；
   看不到单位的照抄原数。
 - 作者的说法和财报的数对不上时，两边都写，各带出处。"""
+# 资料里有英文财报（美股）时接这一条。
+FILING_ENGLISH = "\n- 英文财报里〔〕中的中文是程序配的对照词，只帮你读，不是公司写的，摘原话时去掉。"
+_ENGLISH = re.compile(r"[A-Za-z]〔[一-鿿、]+〕")
 # 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
 BOOKS_RULE = """
 - 题头写着「公司自己的利润表」的几条，从收入一行一行减到净利润。讲它的账、放「每收 100 元」的表，都从最近一份全年的
@@ -191,9 +194,11 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
 
 def _filing_rules(passages: list[dict]) -> str:
     """资料里有公司财报时接在说明后面的几条，没有是空的。"""
-    if not any(item.get("official") for item in passages):
+    filings = [item for item in passages if item.get("official")]
+    if not filings:
         return ""
-    return FILING_RULES + (BOOKS_RULE if any(item.get("books") for item in passages) else "")
+    rules = FILING_RULES + (FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else "")
+    return rules + (BOOKS_RULE if any(item.get("books") for item in filings) else "")
 
 
 def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = True) -> list[dict]:

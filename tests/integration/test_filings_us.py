@@ -1,0 +1,119 @@
+"""美股财报从公开目录到页面：目录、10-Q、6-K 的新闻稿都是编的（tests/sec_pages.py），转换和数据库是真的。"""
+
+import json
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+import sec_pages
+from researchlib import ask as ask_module
+from researchlib.filings import convert, crawl
+from researchlib.filings.notices import Company
+from researchlib.translate import inventory, service
+from researchlib.web.app import create_app
+
+SOURCE = "company-filings"
+TODAY = date(2026, 12, 23)
+APPLE = Company("苹果", "us", "AAPL", "1", date(2026, 1, 1), year_end=9)
+PDD = Company("拼多多", "us", "PDD", "2", date(2026, 1, 1), release="_6k")
+QUARTER = "苹果2026财年第三季度报告（截至2026年6月）"
+RELEASE = "拼多多2026年第三季度业绩公告"
+
+
+class Site:
+    """假的美国证监会：公开目录、列附件的那一页、两份正文。"""
+
+    def __init__(self):
+        self.asked: list[str] = []
+        self.rows = {
+            "CIK0000000001.json": [sec_pages.filed("10-Q", "2026-06-27", "2026-07-31", "exmp-20260627.htm")],
+            "CIK0000000002.json": [sec_pages.filed("6-K", "2026-11-19", "2026-11-19", "ex7_6k.htm", number=7)],
+        }
+
+    def get(self, url: str, form: dict | None) -> bytes:
+        name = url.rsplit("/", 1)[-1]
+        if name in self.rows:
+            return sec_pages.directory(self.rows[name])
+        self.asked.append(name)
+        if name.endswith("-index.htm"):
+            return sec_pages.exhibits(("ex7_6k.htm", "6-K"), ("ex7_ex99-1.htm", "EX-99.1"))
+        return sec_pages.release() if "ex99" in name else sec_pages.quarter()
+
+    def crawl(self, conn, **options) -> crawl.Report:
+        return crawl.crawl(
+            conn, SOURCE, [APPLE, PDD], get=self.get, today=TODAY, pause=0, say=lambda _line: None,
+            runner=lambda payload, _market, **said: convert.convert_web(payload, **said), **options)
+
+
+@pytest.fixture
+def ids(conn) -> dict[str, int]:
+    conn.execute("DELETE FROM app_state WHERE key = %s", (crawl.FAILURES_KEY,))
+    conn.commit()
+    report = Site().crawl(conn)
+    assert report.saved == [RELEASE, QUARTER] and report.failed == []
+    rows = conn.execute("SELECT id, title FROM articles WHERE source_id = %s", (SOURCE,)).fetchall()
+    return {row["title"]: row["id"] for row in rows}
+
+
+def test_both_kinds_are_stored_once_under_their_companies(conn, ids):
+    rows = {row["title"]: row for row in conn.execute(
+        "SELECT a.title, a.raw_meta, c.name_zh FROM articles a JOIN article_mentions m ON m.article_id = a.id"
+        " JOIN companies c ON c.id = m.company_id").fetchall()}
+    assert {title: row["name_zh"] for title, row in rows.items()} == {QUARTER: "苹果", RELEASE: "拼多多"}
+    report, release = rows[QUARTER]["raw_meta"], rows[RELEASE]["raw_meta"]
+    assert report["tally"]["lost"] == report["tally"]["wrong"] == report["tally"]["misdated"] == 0
+    assert report["tally"]["dated"] == 12 and report["lead"].startswith("截至2026年6月27日的三个月，收入 59.00 亿美元")
+    assert (release["url"].rsplit("/", 1)[-1], release["listed"].rsplit("/", 1)[-1]) == ("ex7_ex99-1.htm", "ex7_6k.htm")
+    again = Site()
+    assert again.crawl(conn, redo=True).saved == [] and again.asked == []
+
+
+@pytest.mark.parametrize(("question", "title", "words"), [
+    ("苹果 毛利率", QUARTER, "Gross margin percentage"), ("苹果 摊薄每股收益", QUARTER, "Diluted"),
+    ("拼多多 营业成本", RELEASE, "Costs of revenues"), ("gross margin", QUARTER, "Gross margin"),
+])
+def test_english_filings_are_found_with_chinese_words(ids, settings, question, title, words):
+    with TestClient(create_app(settings)) as client:
+        found = client.get("/api/v1/search", params={"q": question}).json()["items"]
+    assert found[0]["title"] == title
+    assert words.lower() in json.dumps(found[0], ensure_ascii=False).lower()
+
+
+def test_the_reading_page(ids, settings):
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/articles/{ids[QUARTER]}").text
+        quoted = client.get(f"/articles/{ids[QUARTER]}?chunk=0").text
+        listed = client.get("/authors/公司财报").text
+    assert "程序从美国证监会网站上的英文原件转成文字" in page and "公告 PDF" not in page
+    assert 'data-lost="0" data-wrong="0" data-dated="12" data-misdated="0"' in page
+    assert '<div class="prose filing" lang="en">' in page
+    assert '<td>Total net sales <small class="filing-zh" lang="zh-CN">净销售收入合计</small></td>' in page
+    assert "Gross margin percentage increased during the third quarter" in page
+    assert '<tr class="is-quoted">' in quoted
+    assert "收入 59.00 亿美元，同比增长 12.1%" in listed
+
+
+def test_filings_are_never_sent_to_be_translated(conn, ids, settings):
+    """官方文件一个字不改；一份年报也抵得上几十篇文章的译制费。"""
+    assert ids and service.list_pending_english(conn) == []
+    counted = inventory.collect(conn, settings, pages=False)
+    assert not any(set(found) & set(ids.values()) for found in counted["ids"].values())
+
+
+def test_a_question_in_chinese_reads_the_english_filing(ids, settings, monkeypatch):
+    calls = []
+
+    def chat(_settings, messages, **_kwargs):
+        calls.append((messages[0]["content"], messages[1]["content"]))
+        return "{}" if messages[0]["content"] == ask_module.EXPAND_PROMPT else (
+            "2026财年第三季度收入 59 亿美元[1]，净利润 14 亿美元[1]。"), "synthetic"
+
+    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
+    monkeypatch.setattr(ask_module, "chat", chat)
+    with TestClient(create_app(settings)) as client:
+        made = client.post("/api/v1/ask", json={"question": "苹果的净销售收入和净利润是多少", "wait": True}).json()
+    system, text = next(call for call in calls if call[1].startswith("题目："))
+    assert system.endswith(ask_module.FILING_RULES + ask_module.FILING_ENGLISH)
+    assert "Net income〔净利润〕：2026年6月27日止三个月 $1,400" in text
+    assert made["status"] == "done" and made["checks"] == [], made["checks"]

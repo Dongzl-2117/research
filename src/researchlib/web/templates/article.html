@@ -31,7 +31,7 @@
     {% endif %}
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}
-    <p class="article-note filing-note"{% if filing.tally %} data-figures="{{ filing.tally.figures }}" data-lost="{{ filing.tally.lost }}" data-wrong="{{ filing.tally.wrong }}"{% endif %}>程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字，只留经营和财务部分。{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
+    <p class="article-note filing-note"{% if filing.tally %} data-figures="{{ filing.tally.figures }}" data-lost="{{ filing.tally.lost }}" data-wrong="{{ filing.tally.wrong }}"{% if filing.tally.dated %} data-dated="{{ filing.tally.dated }}" data-misdated="{{ filing.tally.misdated }}"{% endif %}{% endif %}>{% if filing.web %}程序从美国证监会网站上的英文原件转成文字，只留经营和财务部分，浅色的中文是对照。{% else %}程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字，只留经营和财务部分。{% endif %}{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
     {% endif %}
     {% if digest_summary %}
     <section class="article-digest" aria-label="总结">
@@ -101,7 +101,7 @@
       {% endif %}
     </nav>
     {% endif %}
-    <div class="prose{% if filing %} filing{% endif %}{% if has_translation %} with-toolbar{% endif %}"{% if has_translation and body_language == "original" %} lang="en"{% endif %}>{{ body_html }}</div>
+    <div class="prose{% if filing %} filing{% endif %}{% if has_translation %} with-toolbar{% endif %}"{% if filing and filing.web or has_translation and body_language == "original" %} lang="en"{% endif %}>{{ body_html }}</div>
     {% endif %}
     {% if excerpt and (excerpt.prev or excerpt.next) %}
     <p class="excerpt-meta excerpt-foot">

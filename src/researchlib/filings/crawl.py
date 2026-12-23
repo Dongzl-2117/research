@@ -17,24 +17,36 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import partial
 from urllib.parse import urlencode
 
 import psycopg
 
 from researchlib.filings import convert
 from researchlib.filings.library import Converted, save, stored_versions
-from researchlib.filings.notices import QUARTER, Company, ListingError, Notice, list_notices, load_companies
+from researchlib.filings.notices import (
+    Company,
+    ListingError,
+    Notice,
+    exhibit,
+    list_notices,
+    load_companies,
+    release_period,
+)
 
 KIND = "filing"
 # 两个网站都只认普通的客户端名。不写站名和邮箱。
 USER_AGENT = "filings-fetcher/1.0 (automated client)"
+# 美国证监会要自动取件的报一个联系邮箱，不报就回 403。邮箱只写在 .env 的 SEC_CONTACT_EMAIL，只报给它。
+_SEC = re.compile(r"https://(?:www|data)\.sec\.gov/")
 PAUSE_S = 1.0
 RETRY_WAIT_S = (3, 10)
 # 带插图的年报见过 80 MB 的。
@@ -47,10 +59,11 @@ class DownloadError(RuntimeError):
     pass
 
 
-def http_get(url: str, form: dict | None = None, *, timeout: float = 60) -> bytes:
-    """取一个地址。连不上、限流和 5xx 等几秒再试两次。"""
+def http_get(url: str, form: dict | None = None, *, contact: str = "", timeout: float = 60) -> bytes:
+    """取一个地址。连不上、限流和 5xx 等几秒再试两次。contact 是报给美国证监会的邮箱。"""
     data = urlencode(form).encode() if form is not None else None
-    request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+    agent = f"filings-fetcher/1.0 ({contact})" if contact and _SEC.match(url) else USER_AGENT
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": agent, "Accept": "*/*"})
     for wait in (*RETRY_WAIT_S, None):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 固定的 https 地址
@@ -129,13 +142,18 @@ def _count(failures: dict[str, dict], key: str, title: str, exc: Exception) -> i
 
 def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) -> Converted:
     """下载、转换一份。"""
-    payload = get(notice.url, None)
-    if not payload.startswith(b"%PDF"):
+    url = exhibit(get(notice.index, None), notice.index) if notice.index else notice.url
+    payload = get(url, None)
+    if notice.company.market == "us":
+        if b"<html" not in payload[:4000].lower():
+            raise DownloadError("下来的不是网页")
+    elif not payload.startswith(b"%PDF"):
         raise DownloadError("下来的不是 PDF")
-    whole = notice.company.market == "hk" or notice.span == QUARTER
-    result = runner(payload, notice.company.market, whole=whole, url=notice.url)
-    return Converted(notice, result.body_md, result.pages, hashlib.sha256(payload).hexdigest(), convert.VERSION,
-                     result.tally)
+    result = runner(payload, notice.company.market, whole=notice.whole, url=url)
+    if notice.index and (said := release_period(result.body_md[:4000])) != notice.end:
+        raise DownloadError(f"附件写的是 {said} 那一季的业绩" if said else "附件不是业绩新闻稿")
+    return Converted(replace(notice, url=url), result.body_md, result.pages, hashlib.sha256(payload).hexdigest(),
+                     convert.VERSION, result.tally, result.dated, result.lead, listed=notice.url)
 
 
 def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> list[Notice]:
@@ -144,7 +162,7 @@ def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> lis
     fresh, older = [], []
     for notice in sorted(notices, key=lambda notice: notice.published_at, reverse=True):
         have = stored.get(notice.external_id)
-        if have is None or have.get("url") != notice.url:
+        if have is None or (have.get("listed") or have.get("url")) != notice.url:
             fresh.append(notice)
         elif redo and have.get("converter") != convert.VERSION:
             older.append(notice)
@@ -201,7 +219,7 @@ def crawl(
         try:
             item = fetch_one(notice, get, runner=runner)
             outcome = save(conn, source_id, item, matcher)
-        except (DownloadError, convert.ConvertError, psycopg.Error) as exc:
+        except (DownloadError, ListingError, convert.ConvertError, psycopg.Error) as exc:
             if conn.closed or conn.broken:
                 raise  # 库断了，后面的也存不进去
             conn.rollback()
@@ -228,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.ingest.store import record_import
     from researchlib.sources import enabled_sources, load_sources
 
-    parser = argparse.ArgumentParser(description="到港交所披露易和巨潮资讯网查新财报，下载、转成文字、入库。不调模型")
+    parser = argparse.ArgumentParser(description="到港交所、巨潮、美国证监会查新财报，下载、转成文字、入库。不调模型")
     parser.add_argument("--company", action="append", default=[], help="只查这一家（filings.yaml 里的 name），可重复")
     parser.add_argument("--since", type=date.fromisoformat, help="收这天以后的公告，不写就按配置里各家的 since")
     parser.add_argument("--limit", type=int, default=0, help="这次最多处理几份，0 是不限")
@@ -248,15 +266,17 @@ def main(argv: list[str] | None = None) -> int:
         if unknown:
             raise SystemExit(f"{settings.filings_path} 里没有 {'、'.join(sorted(unknown))}")
         companies = [company for company in companies if company.name in args.company]
+    if not settings.sec_contact_email and any(company.market == "us" for company in companies):
+        print("没设 SEC_CONTACT_EMAIL，美股这次不查")
+        companies = [company for company in companies if company.market != "us"]
     if args.since:
-        from dataclasses import replace
-
         companies = [replace(company, since=args.since) for company in companies]
     conn = prepare(settings)
     try:
         report = crawl(
-            conn, source.id, companies, limit=max(args.limit, 0), max_minutes=args.max_minutes, redo=args.redo,
-            retry_failed=args.retry_failed, list_only=args.list_only, say=lambda line: print(line, flush=True),
+            conn, source.id, companies, get=partial(http_get, contact=settings.sec_contact_email),
+            limit=max(args.limit, 0), max_minutes=args.max_minutes, redo=args.redo, retry_failed=args.retry_failed,
+            list_only=args.list_only, say=lambda line: print(line, flush=True),
         )
         if not args.list_only:
             record_import(conn, source.id, IngestReport(

@@ -439,6 +439,52 @@ def test_columns_in_two_currencies_share_the_scale_of_the_table():
         assert any(number in problem for problem in _currency_problems(sentence)), sentence
 
 
+AMERICAN = [
+    {
+        "n": 1, "title": "示例电子2026财年第三季度报告（截至2026年6月）", "heading": "财务报表 › 利润表",
+        "author": "公司财报", "date": "2026-07-31",
+        "text": (
+            "〔第 1 页〕\n（In millions, except per-share amounts〔百万美元〕）\n"
+            "Total net sales〔净销售收入合计〕：2026年6月27日止三个月 5,900；2025年6月28日止三个月 5,263\n"
+            "Diluted〔摊薄每股收益〕：2026年6月27日止三个月 $1.85；2025年6月28日止三个月 $1.57\n"
+            "Gross margin percentage〔毛利率〕 was 47.5%, and inventories〔存货〕 fell to $4.1 billion in the quarter."
+        ),
+    },
+    {
+        "n": 2, "title": "示例商城2026年第三季度业绩公告", "heading": "业绩要点", "author": "公司财报",
+        "date": "2026-11-19",
+        "text": (
+            "〔第 1 页〕\nTotal revenues〔收入〕 in the quarter were RMB118,021.4 million (US$¹16,621.0 million), "
+            "an increase of 9% from the same quarter of 2025."
+        ),
+    },
+]
+
+
+def _american_problems(sentence: str) -> list[str]:
+    return [problem for flag in check_answer(sentence, AMERICAN, AUTHORS) for problem in flag["problems"]]
+
+
+def test_filings_in_english():
+    """美股：单位和行名后面配的中文写在〔〕里，正文写 million、billion，注的编号会夹在币种和数之间。"""
+    for sentence in (
+        "【事实】这个季度收入 59 亿美元，上年同期 52.6 亿美元[1]。",
+        "【事实】摊薄每股收益 1.85 美元[1]。",
+        "【事实】毛利率 47.5%，存货降到 41 亿美元[1]。",
+        "【事实】收入 1,180 亿元，约 166 亿美元，同比增长 9%[2]。",
+        # 摘原话时配的中文带不带都对得上。
+        "【事实】公司说「Gross margin percentage was 47.5%, and inventories fell to $4.1 billion」[1]。",
+        "【事实】公司说「Gross margin percentage〔毛利率〕 was 47.5%」[1]。",
+    ):
+        assert _american_problems(sentence) == [], sentence
+    for sentence, number in (
+        ("【事实】这个季度收入 59 亿元[1]。", "59亿元"), ("【事实】存货降到 4.1 亿美元[1]。", "4.1亿美元"),
+        ("【事实】收入约 166 亿元[2]。", "166亿元"),
+    ):
+        assert any(number in problem for problem in _american_problems(sentence)), sentence
+    assert _american_problems("【事实】公司说「Gross margin percentage was very strong」[1]。")
+
+
 def test_a_wrong_scale_or_digit_from_a_filing_is_still_flagged():
     for sentence, number in (
         ("【事实】收入 28.9 亿元[1]。", "28.9亿元"),
@@ -460,5 +506,6 @@ def test_amounts_written_in_thousands_and_millions_are_read():
     assert values("收入人民币43,507百万元") == [(43_507_000_000, "元")]
     assert values("成本 2,830千元") == [(2_830_000, "元")]
     assert values("回购 12百万股")[0][0] == 12_000_000
+    assert values("NT$989.92 billion，约 9,899.2 亿新台币") == [(989_920_000_000, "TWD")] * 2
     # 后面跟的不是钱、股、人：不是数位。
     assert values("装机 50千瓦时")[0][0] == 50 and values("一亿像素、12百万像素")[-1][0] == 12

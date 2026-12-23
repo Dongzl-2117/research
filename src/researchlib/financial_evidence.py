@@ -18,17 +18,18 @@ _UNITS = {
     "percentage points": "个百分点", "times": "倍", "x": "倍", "×": "倍",
     "$": "USD", "usd": "USD", "美元": "USD", "美金": "USD", "人民币": "CNY",
     "rmb": "CNY", "cny": "CNY", "元": "元", "港元": "HKD", "港币": "HKD", "hk$": "HKD", "hkd": "HKD",
+    "nt$": "TWD", "新台币": "TWD",
     "eur": "EUR", "€": "EUR", "欧元": "EUR", "gbp": "GBP", "£": "GBP", "英镑": "GBP",
     "jpy": "JPY", "日元": "JPY", "日圆": "JPY",
 }
 _TOKEN = re.compile(
-    r"(?<![\d.])(?:(?P<currency_sign>[+-])?(?P<currency>HK\$|[$£€¥]|人民币|港币|港元|美元|欧元|英镑|日元|日圆"
+    r"(?<![\d.])(?:(?P<currency_sign>[+-])?(?P<currency>(?:HK|NT)\$|[$£€¥]|人民币|新台币|港币|港元|美元|欧元|英镑|日元|日圆"
     r"|USD|HKD|CNY|RMB|EUR|GBP|JPY)\s*)?"
     r"(?P<number>[+-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+))"
     # 「百万」「千」只在后面跟着钱、股、人时算数位（人民币43,507百万元）；「50千瓦时」「百万像素」照旧。
     r"(?:\s*(?:[多余个](?=万|亿))?(?P<scale>万亿|万|亿|(?:百万|千万|千)(?=元|美元|美金|港元|港币|人民币|欧元|日元|英镑|股|人(?!民))"
     r"|(?:trillion|billion|million|thousand|bn|mn|[kmb])(?![a-z])))?"
-    r"(?:\s*(?P<unit>个百分点|百分比|%|‰|倍|×|基点|美元|美金|人民币|港元|港币|欧元|英镑|日元|日圆|元"
+    r"(?:\s*(?P<unit>个百分点|百分比|%|‰|倍|×|基点|美元|美金|人民币|新台币|港元|港币|欧元|英镑|日元|日圆|元"
     r"|(?:percentage points|basis points|percent|times|bps?|x|usd|hkd|cny|rmb|eur|gbp|jpy)(?![a-z])))?",
     re.I,
 )
