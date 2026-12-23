@@ -19,7 +19,7 @@ from researchlib.ask_quotes import sentences, squash
 from researchlib.filings import PAGE_ROW, Row, name_above, row
 from researchlib.financial_evidence import numeric_signature
 from researchlib.output_safety import redact_subscription_links
-from researchlib.present_text import polish_display_text, rejoin_chunk_lines
+from researchlib.present_text import polish_display_text, rejoin_chunk_lines, rejoin_phrases
 
 # 先摆出来的大约这么多字，手机上七八行。
 SHOWN = 170
@@ -55,7 +55,14 @@ _STRONG = re.compile(r"[；;]")
 # 「4,611 家」「10:30」「August 30, 2026」里的逗号、冒号不断句。
 _INSIDE = r"(?<=\d)(?:[,:](?=\d)|,(?=\s(?:19|20)\d\d\b))"
 _WEAK = re.compile(rf"(?!{_INSIDE})[，,：:]")
-_CLAUSE = re.compile(rf"(?:[^，,；;：:。！？!?]|{_INSIDE})++[，,；;：:。！？!?]*")
+# 文章名里的逗号、问号不断句：「如文章《买入苹果，苹果到底强在哪里？》所说」。
+_NAME = re.compile(r"《[^《》\n]{1,80}》")
+# 长的是文章的标题，说的是另一篇讲什么，这一段没有讲：自成一小句，里面的词不算。《穷查理宝典》这样的书名短，照常。
+_TITLE = re.compile(r"《[^《》\n]{8,80}》")
+_CLAUSE = re.compile(
+    rf"(?:{_TITLE.pattern}|(?:《[^《》\n]{{1,7}}》|(?!{_TITLE.pattern})[^，,；;：:。！？!?]|{_INSIDE})++)"
+    r"[，,；;：:。！？!?]*"
+)
 _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
@@ -86,6 +93,8 @@ _POINTS_BACK = re.compile(r"\s*以上\s*(?:[\d一二两三四五六七八九十�
 _CUT_OFF = re.compile(r"(?:\.{3}|…)\s*$")
 # 作者指到自己别的文章：「（参考：某篇的标题）」，标题常常另起一行。见 _asides。
 _ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
+# 评论区每条上面写着谁、什么时候：「乘风破浪 回复网友（2024-11-22 22:40）」（zsxq_comments）。
+_STAMP = re.compile(r"[^（）]{1,40}（\d{4}-\d\d-\d\d \d\d:\d\d）")
 _ENDS = "。！？!?…”’」』）)》】"
 _LEFTOVER = " \t，,；;：:。、！？!?”’」』）)》】"
 # 句末标点后面可能还跟着的引号、括号。
@@ -219,7 +228,7 @@ def tidy(text: str) -> list[str]:
         if len(line) >= REPEATED and not filing:
             seen.add(line)
         out.append(line)
-    return out
+    return out if filing else rejoin_phrases(out)
 
 
 def units(lines: Sequence[str]) -> list[Unit]:
@@ -247,6 +256,7 @@ def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
         pieces.append((start, mark.end()))
         start = mark.end()
     pieces.append((start, end))
+    names = [name.span() for name in _NAME.finditer(line, start, end)]
     for edge in (_STRONG, _WEAK):
         smaller: list[tuple[int, int]] = []
         for a, b in pieces:
@@ -254,6 +264,8 @@ def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
                 smaller.append((a, b))
                 continue
             for mark in edge.finditer(line, a, b):
+                if any(left < mark.start() < right for left, right in names):
+                    continue
                 roomy = mark.end() - a >= long // 2 and b - mark.end() >= long // 4
                 if roomy or edge is _STRONG and _COUNTED.match(line, mark.end(), b):
                     smaller.append((a, mark.end()))
@@ -343,8 +355,11 @@ def excerpt(
     # 一篇讲几件事的，开头先把标题列一遍：目录里那一行不挑，后面再出现的那一次才是小标题，底下带着正文。
     listed, titled = _contents(lines)
     again |= {index for index, unit in enumerate(every) if unit.line in listed or skip and skip(lines[unit.line])}
-    opens = _headings(lines, every) | {index for index, unit in enumerate(every) if unit.line in titled}
-    asides = _asides([unit.of(lines) for unit in every])
+    stamps = {index for index, unit in enumerate(every) if _STAMP.fullmatch(lines[unit.line].strip())}
+    # 「没呢」「纯讲品牌的书没什么印象」：名字下面短短一句是回复，不是小标题。
+    heads = {index for index in _headings(lines, every) if index - 1 not in stamps}
+    opens = heads | {index for index, unit in enumerate(every) if unit.line in titled} | stamps
+    asides = _asides([unit.of(lines) for unit in every]) | stamps
     # 停在冒号上，要说的在后面：和后面一句合起来才算一段话。
     colons = {
         index for index, unit in enumerate(every[:-1])
@@ -370,7 +385,10 @@ def excerpt(
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
     # 却没有下一段「不靠商品差价，靠会员费」值得先看。
     best: tuple[float, int, int, int] | None = None
-    core = (inside[0], inside[0])
+    start = inside[0]
+    if stamps:  # 评论一条一条各说各的：一个词都没写到，就摆说得最多的那一条
+        start = max(set(inside) - stamps, key=lambda index: every[index].end - every[index].start, default=start)
+    core = (start, start)
     for first in inside if any(found[index] for index in inside) else range(len(every)):
         if not found[first] or first in again or first in asides:
             continue
@@ -504,9 +522,10 @@ def _key(
                 a, b = _trim(line, clauses[i][0], clauses[j][1])
                 if b - a > longest and j > i:
                     break
-                if b - a < KEY_LEAST:
+                # 后面紧跟着文章标题（「如文章《…》」），或者标题后面紧跟着字（「《…》所说」），话没说完，不停在这里。
+                if b - a < KEY_LEAST or j + 1 < len(clauses) and line[clauses[j][1] - 1] not in "，,；;：:。！？!?":
                     continue
-                text = line[a:b]
+                text = _TITLE.sub("《》", line[a:b])
                 covered, why = _hits(text, groups), set() if asking else _reasons(text, groups)
                 reasons = min(len(why), _ENOUGH)
                 if _apart(text, covered, groups) + reasons / 2 < 2:

@@ -597,6 +597,40 @@ def test_title_counts_less_for_every_passage_of_a_long_compilation():
     assert found[1] > found[2] > 0
 
 
+def test_asking_what_was_done_to_a_company_wants_the_two_words_side_by_side():
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import ACTING, ScoreContext, Term, _acts_on, score_rows
+    from researchlib.web.queries import Scope
+
+    company = {"id": 1, "name_zh": "青石洗衣", "aliases": []}
+    context = ScoreContext(200, [company], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    named = Term("青石洗衣", "company", 0, forms=["青石洗衣", "Bluestone"], company_id=1, idf=3.0)
+    sold = Term("卖", "word", 1, forms=["卖出", "卖掉"], idf=3.0)
+    rest = "管理层两年不回答对手降价怎么办，看不清它五年以后靠什么赚钱。" * 6
+    base = dict(heading="", title="笔记", source_id="synthetic", published_at=None, lang="", ord=3)
+    rows = [
+        dict(base, article_id=1, body="上个月我卖掉了青石洗衣。\n" + rest),
+        dict(base, article_id=2, body="青石洗衣能卖掉的是旧机器。\n" + rest),
+    ]
+
+    def score(raw):
+        asked = _query(raw=raw, terms=[named, sold], companies=[company])
+        passages = score_rows(None, asked, rows, scope=Scope(source_ids=["synthetic"]), context=context)
+        return {p.article_id: p.score for p in passages}
+
+    found = score("为什么卖青石洗衣")
+    assert found[1] == pytest.approx(found[2] * ACTING, rel=0.02)
+    # 读者没有挨着写的，看不出是对它做了什么，不分先后。
+    found = score("青石洗衣 卖得好吗")
+    assert found[1] == pytest.approx(found[2], rel=0.02)
+    # 英文名按整个词认：「学习 Bluestones」说的是别的。
+    learn = Term("学习", "word", 1, forms=["学习"], idf=3.0)
+    asked = _acts_on(_query(raw="学习bluestone", terms=[named, learn]))
+    assert asked.search("都在学习 Bluestone 的做法")
+    assert not asked.search("学习 Bluestones") and not asked.search("青石洗衣学习别人")
+
+
 def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him_last():
     from datetime import UTC, datetime
 

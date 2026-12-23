@@ -963,6 +963,36 @@ def test_asking_why_it_was_sold_finds_who_sold_it_however_that_is_written(conn, 
         assert first("为什么卖拼多多") == first("拼多多卖了吗") == "这个月做了什么"
 
 
+def test_what_was_done_to_a_company_beats_the_same_word_said_of_goods(conn, settings):
+    """「为什么卖美团」以前前几条是讲闪购的：「能卖掉的商品」，和卖股票说的不是一件事。"""
+    _store(conn, settings, [
+        ("goods", "果农的橙子", 2, "拼多多上能卖掉的多半是便宜货，果农把橙子卖掉一批再摘一批，省掉了两层批发商，"
+         "买的人就多，冬天也有橙子吃，县里的工厂跟着多招了两百个装箱的人。"),
+        ("shares", "这个月做了什么", 1, "朋友问我为什么要卖掉拼多多。管理层两年不回答竞争的问题，看不清它"
+         "以后靠什么赚钱。钱先放在国债里，等下一家看得懂的公司，这几个月别的什么也没有做，每天读年报。"),
+    ])
+    with TestClient(create_app(settings)) as client:
+        for text in ("为什么卖拼多多", "卖掉拼多多"):
+            assert client.get("/api/v1/search", params={"q": text}).json()["items"][0]["title"] == "这个月做了什么"
+
+
+def test_can_and_cannot_are_one_question(conn, settings):
+    """「为什么拿不住好公司」以前只找写着「拿不住」三个字的，写「拿得住」「很难拿住」的只算写到了「好公司」。"""
+    left = ((1, "嫌工钱少"), (2, "嫌路远"), (3, "家里有事"))
+    _store(conn, settings, [
+        ("perks", "会员的好处", 1, "会员买东西有折扣，会员能提前半小时进店，会员生日有礼，会员停车不要钱。"),
+        ("card", "年卡的用处", 2, "一年来五次就划算，这样才留得住会员，不然办完卡人就走了，第二年再也不来。"),
+        ("hard", "难在哪里", 3, "街上的人很难留住：路过看一眼就走，下雨天更是一个也没有，灯开着也没有用。"),
+        *((f"m{n}", f"{n} 月小结", 3 + n, f"{n} 月又走了一个伙计，{why}，说到底是店里留不住人。") for n, why in left),
+    ])
+    with TestClient(create_app(settings)) as client:
+        def titles(text):
+            return [item["title"] for item in client.get("/api/v1/search", params={"q": text}).json()["items"]]
+
+        assert titles("为什么留不住会员")[0] == "年卡的用处"
+        assert {"年卡的用处", "难在哪里"} <= set(titles("留不住"))
+
+
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
     from researchlib.retrieval import retrieve
     from researchlib.sources import enabled_sources, load_sources

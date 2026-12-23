@@ -790,7 +790,8 @@ def analyze(
             # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
             if not tokens and not whole and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
                 tokens = [piece]
-        for token, forms in [*([("卖", query_words.SOLD)] if sells else []), *((token, [token]) for token in tokens)]:
+        spelled = [(token, query_words.spelled(token)) for token in tokens]
+        for token, forms in [*([("卖", query_words.SOLD)] if sells else []), *spelled]:
             if not any(t.text == token and t.kind == "word" for t in terms):
                 found.append((token, "word", list(forms), None))
         for first, second in zip(tokens, tokens[1:], strict=False):
@@ -2078,6 +2079,25 @@ def focus_share_factor(
     return FOCUS_SHARE_FLOOR + (1 - FOCUS_SHARE_FLOOR) * share / FOCUS_SHARE
 
 
+def _acts_on(query: Query) -> re.Pattern | None:
+    """问的是对谁做什么的（「为什么卖美团」「看好腾讯」「学习段永平」）：这个词紧挨着写在名字前面。
+
+    段落里也挨着写的，说的才是这件事；讲闪购「能卖掉的商品」的段落里，「卖掉」和「美团」各写各的。
+    """
+    names = [form for term in query.terms if term.kind == "company" or term.person for form in term.forms if form]
+    if not names:
+        return None
+    whom = "|".join(
+        re.escape(name) if _is_cjk(name) else rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])"
+        for name in sorted(names, key=len, reverse=True)
+    )
+    acts = [
+        re.escape(form) for term in query.terms if term.kind == "word" and not term.person
+        if re.search(rf"{re.escape(term.text)}[了过掉出]?\s*(?:{whom})", query.raw, re.I) for form in term.forms if form
+    ]
+    return re.compile(rf"(?:{'|'.join(acts)})[了过]?\s*(?:{whom})", re.I) if acts else None
+
+
 def score_rows(
     conn,
     query: Query,
@@ -2138,6 +2158,7 @@ def score_rows(
         MECHANISM_FACTOR if focus_ids or not semantic
         else mechanism_factors(rows, semantic, context.mechanism, official)
     )
+    acts = _acts_on(query)
     newest = _newest_filings(rows, official) if official else {}
     filed_terms = _inside(query).terms if official else query.terms
     filed_weight = sum(group_weight.get(group, 0.0) for group in {term.group for term in filed_terms})
@@ -2298,6 +2319,8 @@ def score_rows(
             speech = "\n".join(words(text) for person, words in persons if person in met)
             his = bool(speech) and _about(speech)
             anchor *= SPEAKING if his else 1.0
+        if acts is not None and filed is None and acts.search(text):
+            anchor *= ACTING
         key = (row["article_id"], row["ord"])
         mechanism = context.mechanism.get(key)
         measured = bool(semantic) and not query.overview and key in semantic
@@ -2426,6 +2449,8 @@ SEMANTIC_STRONG = 0.6
 UNANCHORED = 0.5
 # 问题点了人、这段里他本人在说问到的这件事，整段的分乘这个数：搜「段永平 苹果」，他自己怎么说苹果排在别人转述的前面。
 SPEAKING = 1.2
+# 问的是对谁做什么、这段里这个词也挨着他的名字写的（_acts_on），整段的分乘这个数。
+ACTING = 1.2
 
 
 def fuse_semantic(
