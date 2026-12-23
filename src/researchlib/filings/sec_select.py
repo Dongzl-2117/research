@@ -304,6 +304,9 @@ _AUDITED = re.compile(
     re.I)
 
 
+_FOOTNOTE = re.compile(r"\d{1,2}|[a-z]")  # 「Fab(1)」
+
+
 def _corner(text: str) -> list[str]:
     """「(In millions, except per share amounts) (Unaudited)」→ ["In millions, except per share amounts"]。括号里还套着
     括号的（「(Amounts in thousands of Renminbi (“RMB”))」）只去外面一层。"""
@@ -315,8 +318,8 @@ def _corner(text: str) -> list[str]:
             pieces.append("")
         else:
             pieces[-1] += char
-    said = [piece.strip(" .;") for piece in pieces]
-    return [piece for piece in said if piece and not _AUDITED.fullmatch(piece)]
+    said = [piece.strip(" .;:") for piece in pieces]
+    return [piece for piece in said if piece and not _AUDITED.fullmatch(piece) and not _FOOTNOTE.fullmatch(piece)]
 
 
 def _captioned(table: Table, units: list[str], above: str) -> Table:

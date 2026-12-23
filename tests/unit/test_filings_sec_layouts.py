@@ -127,6 +127,12 @@ def test_a_table_without_a_unit_takes_it_from_the_same_figures_tagged_elsewhere(
 # ---- 列名 ------------------------------------------------------------------------------------
 
 
+def test_a_footnote_mark_in_the_first_corner_is_not_part_of_the_caption():
+    table = _table(("Plant(1)", "2026", "2025"), ("Riverside", "1,900", "1,700"))
+    body = convert_web(f"<html><body>{_b('Results')}{_p(LONG)}{table}</body></html>".encode(), whole=True).body_md
+    assert "| Plant | 2026 | 2025 |" in body
+
+
 def test_names_printed_once_serve_the_table_right_below():
     margin = _table(("", "2026", "2025"), ("Products", "$4,900", "$4,400"))
     percent = _table(("Gross margin percentage:", "", ""), ("Products", "36.8%", "37.2%"))
