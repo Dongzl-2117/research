@@ -55,6 +55,9 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     stats = row.get("stats") or {}
     state = stats.get("progress") or {}
     stage = state.get("stage") or "finding"
+    # 动笔以前列提纲，算在写的那一步里。
+    if planning := stage == "planning":
+        stage = "writing"
     citations = row.get("citations") or []
     written = len(row.get("answer") or "")
     done, total = int(state.get("done") or 0), int(state.get("total") or 0)
@@ -83,6 +86,8 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     # 快答没有从头改、拿原文对那两遍。
     then = "逐句核对原话" if _reads_at_once(stats) else "从头改一遍，再拿原文逐句对"
     writing = f"写完了，正在{then}" if stage == "checking" else f"写完{then}"
+    if planning:
+        writing = "先定好每一节讲哪几件事"
     order = {"finding": 0, "reading": 1, "writing": 2, "checking": 2}.get(stage, 0)
     names = (("正在找", "找到了"), ("读", "读完了"), ("写", "写"))
     steps = []
@@ -95,7 +100,7 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     if stage == "reading" and total:
         steps[1]["part"] = max(6, round(100 * done / total))
     elif stage == "writing":
-        steps[2]["part"] = 70 if written else 25
+        steps[2]["part"] = 70 if written else 10 if planning else 25
     elif stage == "checking":
         steps[2]["part"] = 90
     minutes = math.ceil(left / 60)

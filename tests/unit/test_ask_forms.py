@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from researchlib import ask_forms, ask_quotes, ask_style
+from researchlib import ask_forms, ask_quotes, ask_sections, ask_style
 
 # 写成一整篇的几种；其余的写在文章里那一句旁边。
 WHOLE = (*ask_forms.PAGE_FORMS, "free", "day")
@@ -24,7 +24,8 @@ def _filled(form):
 def test_every_form_has_a_title_and_prompts_without_leftover_slots(form):
     data = _filled(form)
     title = ask_forms.title(data)
-    prompts = [ask_forms.write_prompt(data), ask_forms.pick_prompt(data), ask_forms.edit_prompt(data),
+    prompts = [ask_forms.write_prompt(data), ask_forms.pick_prompt(data), ask_forms.plan_prompt(data),
+               ask_forms.edit_prompt(data),
                ask_forms.reader_prompt(data), ask_forms.verify_prompt(data),
                ask_forms.expand_note(data), title, *ask_forms.aspects(data, "开市客")]
     for text in prompts:
@@ -141,6 +142,28 @@ def test_the_examples_agree_with_each_other_on_the_made_up_numbers():
     assert round(26 / 12 + 1) == 10 - 7
 
 
+@pytest.mark.parametrize("form_id", [form.id for form in ask_forms.FORMS.values() if form.outlined])
+def test_the_example_outlines_follow_the_rules_they_teach(form_id):
+    """先列提纲的几种各有一份示范，拆得开；一节一个问题、最多三件事，件件标出处，最后一节以外都写着接下去问什么。"""
+    outline = ask_style.OUTLINES[form_id]
+    assert outline in ask_forms.plan_prompt(_filled(ask_forms.FORMS[form_id]))
+    opening, *parts = ask_sections.split(outline)
+    assert opening.plan.startswith("主线：") and "\n开头：" in opening.plan and len(parts) >= 2
+    for part in parts:
+        told = [line for line in part.plan.split("\n") if line.startswith("- ")]
+        facts = [line for line in told if not line.startswith("- 表「")]
+        # 「另外几篇」是某一天收在末尾的零碎，没有一个问题要答。
+        assert part.plan.startswith("问题：") or part.heading == "另外几篇", part
+        assert 1 <= len(facts) <= 3, part
+        assert all(ask_quotes.cited(line) for line in facts), part
+        assert ("\n接下去：" in part.plan) is (part is not parts[-1]), part
+    assert "不讲的：" in outline and "不讲的" not in ask_sections.told(outline)
+    # 和示例文章是同一件事：文章里的几节都在提纲里，先后一样。
+    written = re.findall(r"^## (.+)$", ask_style.EXAMPLES[form_id], re.M)
+    planned = [part.heading for part in parts]
+    assert [heading for heading in planned if heading in written] == written
+
+
 def test_trials_are_checked_before_anything_runs():
     form = ask_forms.clean("explain", {"company": "开市客"})
     assert ask_forms.clean_trial(None, None, allowed=False) is None
@@ -150,10 +173,10 @@ def test_trials_are_checked_before_anything_runs():
     }
     given = {"model": "deepseek-v4-pro", "model_for": ["plan"], "plan": "先列提纲", "sections": True}
     assert ask_forms.clean_trial(given, form, allowed=True) == given
-    given = {"outline": "## 会员费", "sections": True, "reuse": 12}
+    given = {"outline": "## 会员费", "sections": False, "reuse": 12}
     assert ask_forms.clean_trial(given, form, allowed=True) == given
     for value, asked, allowed, said in (
-        ({"sections": True}, form, True, "和 plan 或 outline 一起"),
+        ({"sections": "true"}, form, True, "trial.sections"),
         ({"plan": "先列提纲", "outline": "## 会员费"}, form, True, "只给一样"),
         ({"model_for": ["plan"]}, form, True, "和 model 一起"),
         ({"model": "deepseek-v4-pro", "model_for": ["verify"]}, form, True, "trial.model_for"),

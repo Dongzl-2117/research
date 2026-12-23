@@ -63,6 +63,8 @@ def test_every_writer_is_told_where_the_section_before_stopped():
     assert "写 " not in first
     sized = ask_sections.instruction(parts, 1, (1500, 2300))
     assert "写 600 到 1000 字，原话放一两处。" in sized
+    # 篇幅跟着资料多少走的，平分下来的下限没有意义，只说上限。
+    assert "最多 750 字，原话放一两处。" in ask_sections.instruction(parts, 1, (400, 1800))
     assert not any("{" in text for text in (opening, first, last, sized))
 
 

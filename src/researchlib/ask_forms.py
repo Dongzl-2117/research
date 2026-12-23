@@ -71,6 +71,8 @@ class Form:
     aspects: tuple[str, ...] = ()
     # 让模型再补几条这个题目特有的，见 expand_note。
     own: str = ""
+    # 资料多到要分批读的，动笔以前先列提纲，再一节一节分开写（ask.compose）。
+    outlined: bool = False
     # 文章页的问法：资料少，一次读完，回答只有一两段。
     short: bool = False
     article: bool = False
@@ -126,7 +128,7 @@ LAYOUT_EXPLAIN = """这一篇讲一门生意。读者读完，能自己向别人
   环的名字不超过 5 个字；「做到什么样」不超过 18 个字，能带一个数就带；「收的钱」只写在收钱的那一环，
   收的是什么钱、有多少，不超过 18 个字，别的环空着；收钱不单算一环。
   靠一张牌照、一个专利吃饭，转不成一圈的生意，不放这张表。
-- 后面分 7 到 9 节，每节一行「## 小标题」，300 到 500 字，整篇 2800 到 3800 字。
+- 后面分 5 到 7 节，每节一行「## 小标题」，400 到 650 字，整篇 2800 到 3800 字。一节讲透一件事，讲不透的并进别的节。
 - 节的先后跟着理解的先后。先讲它的账：收进来 100 元花到哪里、剩下多少，放一张「每收 100 元」的表，同行的数凑得齐，
   就在下面加一行同行。收入减掉进货或者生产的钱是毛利，再减掉店面、工资、运费、广告是营业利润，再扣税是净利；会员费、
   佣金这类不用进货的收入单独算一笔，讲清楚加上它是多少。没有它还剩多少，先从扣税以前的利润里减，再扣税；
@@ -134,7 +136,7 @@ LAYOUT_EXPLAIN = """这一篇讲一门生意。读者读完，能自己向别人
   从毛利到净利每减一步，都说得出是什么钱；要靠一块「其他成本」、一笔占了利润三四成的「税」才平得了的，换一套数重算，
   换不了就停在说得清的那一步，例如只算到扣税以前。
   再讲这笔账为什么只有它算得成：
-  它和同行做法不一样的几件事，一件一节，讲清楚怎么做、省下或者多赚的是谁的钱、同行为什么没有照做。
+  它和同行做法不一样的事，挑最要紧的两三件，一件一节，讲清楚怎么做、省下或者多赚的是谁的钱、同行为什么没有照做。
   创办人当初怎么想到这样做的，放在最能说明道理的地方讲。然后讲主要的对手试过什么、为什么没有学成，别的市场，
   增长从哪里来。最后一节算现在的价钱：用资料里日期最近的股价或者市值，写明是哪年哪月的，照这个价买进去，
   往后要发生什么才赚得到钱。哪一块资料少就并进别的节。
@@ -255,8 +257,9 @@ FORMS: dict[str, Form] = {
             id="explain",
             pattern="讲懂{company}这门生意",
             slots=(COMPANY,),
-            gives="一家公司怎么赚钱、为什么是它赚到，七到九节，三千字上下",
+            gives="一家公司怎么赚钱、为什么是它赚到，五到七节，三千字上下",
             layout=LAYOUT_EXPLAIN,
+            outlined=True,
             wants="文章要讲清楚：它的钱怎么收进来、花到哪里、剩下多少；客人为什么来，为什么一直留下；它和同行做法不一样的"
             "几件事，各省下或者多赚了谁的钱，同行为什么没有照做；它怎么走到今天的；主要的对手；往后靠什么增长；日期最近的股价和市值，"
             "这个价钱贵不贵。",
@@ -280,6 +283,7 @@ FORMS: dict[str, Form] = {
             slots=(Slot("a", "第一家公司"), Slot("b", "第二家公司")),
             gives="两家公司差在哪里、差距怎么拉开的，开头一张对照表，后面四到六节",
             layout=LAYOUT_COMPARE,
+            outlined=True,
             wants="文章要讲清楚：两家差在哪里，差距是哪一年、因为什么事拉开的，各自凭什么，眼下各自难受的地方。"
             "两家都要挑到，把两家放在一起讲的最好。",
             aspects=(
@@ -298,6 +302,7 @@ FORMS: dict[str, Form] = {
             slots=(AUTHOR, COMPANY),
             gives="一位作者对一家公司的看法按时间怎么变、什么让他改的主意，当时的价格和他的做法",
             layout=LAYOUT_CHANGE,
+            outlined=True,
             wants="文章要讲清楚：他原来怎么看，卡在哪个问题上，哪件事或者哪个想法让他改了主意，当时的价钱，"
             "他买没买、放多少仓位，现在担心什么。他把说过的话再说一遍的，不挑。",
             aspects=(
@@ -315,6 +320,7 @@ FORMS: dict[str, Form] = {
             slots=(Slot("topic", "话题", TOPIC_CHARS),),
             gives="几位作者对一件事都认什么、分歧在哪、各自的理由，争论点左右对着写",
             layout=LAYOUT_DEBATE,
+            outlined=True,
             wants="文章要讲清楚：这件事本身是怎么回事，几位作者都认的事实，在哪几点上想法不同，各自怎么推到那个结论的，"
             "看到什么就能分出对错。每位作者都要挑到，几位谈的是同一点的最好。",
             aspects=(
@@ -350,6 +356,7 @@ FORMS: dict[str, Form] = {
             slots=(Slot("day", "日子", 20, read=_read_day),),
             gives="这一天的几篇文章讲了哪几件事、各自的道理，和作者从前的说法、别的作者的看法接上",
             layout=LAYOUT_DAY,
+            outlined=True,
             wants="文章要讲清楚：这一天的几篇各讲了什么事，作者怎么一步步推到那个结论的，和他从前的说法比哪里变了，"
             "别的作者有什么不同的看法。这一天的每一篇都要挑到，更早的只挑能接上它们的。",
             nothing="这一天没有文章。",
@@ -493,9 +500,8 @@ TRIAL_STEPS = ("plan", "write", "edit")
 def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     """试写（docs/llm.md「不上线就试提示词」）核过才用。没给是 None，不对抛 ValueError。
 
-    pick、write、reader、edit、verify 换掉那一步的提示词，后三样给空字符串是不要那一步；给了 plan 就在动笔以前多一步，
-    照它先列提纲（样子见 ask_style.PLAN）；outline 是现成的一份提纲，不用再列。这两样给了一样，再带 sections: true，
-    照提纲一节一节分开写（ask_sections）。
+    pick、plan、write、reader、edit、verify 换掉那一步的提示词；plan 和后三样给空字符串是不要那一步。
+    outline 是现成的一份提纲，不用再列。有提纲的照它一节一节分开写（ask_sections），sections: false 是一口气写。
     model 是列提纲、写、改这几步换用的模型（TRIAL_MODELS），model_for 写明只换其中哪几步。
     reuse 是上一次试写的编号，接着用它的资料和分批读的结果；再带 draft: true，连初稿也用它的，只重做改和核对。
     allowed：带了 unlisted、站点又设了站长邮箱才准用，别人拿不到一个随便写提示词的口子。
@@ -517,10 +523,10 @@ def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
         out[name] = text.replace("\x00", " ").strip()
     if out.get("plan") and out.get("outline"):
         raise ValueError("trial 里 plan 和 outline 只给一样：有现成的提纲就不用再列")
-    if value.get("sections") is True:
-        if not (out.get("plan") or out.get("outline")):
-            raise ValueError("trial.sections 要和 plan 或 outline 一起给：照提纲才能一节一节写")
-        out["sections"] = True
+    if (sections := value.get("sections")) is not None:
+        if not isinstance(sections, bool):
+            raise ValueError("trial.sections 只能是 true 或 false")
+        out["sections"] = sections
     if (model := value.get("model")) is not None:
         if model not in TRIAL_MODELS:
             raise ValueError(f"trial.model 只能是 {' 或 '.join(TRIAL_MODELS)}")
@@ -621,9 +627,10 @@ def pick_prompt(data: dict, text: str = ask_style.PICK) -> str:
     return ask_style.fill(text, title=title(data), wants=of(data).wants, picks=PICKS, facts=FACTS)
 
 
-def plan_prompt(data: dict, text: str = ask_style.PLAN) -> str:
-    """动笔以前先列提纲的说明，这种问法的结构也写在里面。"""
-    return ask_style.fill(text, title=title(data), layout=of(data).layout)
+def plan_prompt(data: dict, text: str = "") -> str:
+    """动笔以前先列提纲的说明，这种问法的结构、一份示范也写在里面。text 换成别的就照那份列（试写时用）。"""
+    form = of(data)
+    return ask_style.fill(text or ask_style.plan_prompt(form.id), title=title(data), layout=form.layout)
 
 
 def edit_prompt(data: dict, text: str = ask_style.EDIT, draft: str = "", *, plenty: bool = False) -> str:

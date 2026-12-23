@@ -70,7 +70,7 @@ class Model:
         step = {ask_module.EXPAND_PROMPT: "expand", ask_quotes.REPAIR: "repair"}.get(system)
         if step is None:
             step = "read" if "该读的" in system else self.ASKED.get(text[:3], "write")
-            step = "plan" if system.startswith("列提纲") else step
+            step = "plan" if "列提纲" in system[:20] else step
         self.calls.append((step, system, text))
         self.named.append((step, settings.llm_model))
         if usage is not None:
@@ -460,10 +460,10 @@ def test_trials_swap_prompts_and_continue_from_an_earlier_reading(conn, settings
         work = first["stats"]["work"]
         assert work["draft"] == model.draft and len(work["notes"]) == len(reads) and "今天是 20" in work["about"]
 
-        # 接着写：不扩词、不找原文、不分批读，只换写的那一步；edit、verify 给空的，写完不改、不拿原文对。
+        # 接着写：不扩词、不找原文、不分批读；plan、edit、verify 给空的，不列提纲、写完不改、不拿原文对。
         model.calls.clear()
         model.draft = "第二稿[1]。"
-        trial = {"write": "换一种写法", "edit": "", "verify": "", "reuse": first["id"]}
+        trial = {"write": "换一种写法", "plan": "", "edit": "", "verify": "", "reuse": first["id"]}
         second = client.post("/api/v1/ask", json={**asked, "trial": trial}).json()
         assert model.steps() == ["write"] and model.calls[0][1] == "换一种写法"
         assert second["answer"] == "第二稿[1]。" and second["stats"]["trial"] == trial
@@ -498,7 +498,7 @@ def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
     monkeypatch.setattr(ask_module, "PLAN_LEAST", 2)
     asked = {
         "form": "explain", "slots": {"company": "开市客"}, "unlisted": True, "wait": True,
-        "trial": {"plan": "列提纲：{title}\n{layout}", "reader": "", "edit": "", "verify": ""},
+        "trial": {"plan": "列提纲：{title}\n{layout}", "sections": False, "reader": "", "edit": "", "verify": ""},
     }
     gated = replace(settings, site_owner_email="owner@example.com")
 
@@ -520,7 +520,10 @@ def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
 
         # 上一次的提纲拿来接着写，不再列一遍。
         model.calls.clear()
-        trial = {"outline": made["stats"]["plan"]["text"], "reuse": made["id"], "reader": "", "edit": "", "verify": ""}
+        trial = {
+            "outline": made["stats"]["plan"]["text"], "sections": False, "reuse": made["id"],
+            "reader": "", "edit": "", "verify": "",
+        }
         again = client.post("/api/v1/ask", json={**asked, "trial": trial}).json()
         assert model.steps() == ["write"] and given() == [2, 4]
         assert again["stats"]["plan"]["text"] == made["stats"]["plan"]["text"]
@@ -533,18 +536,16 @@ def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
             assert "提纲" not in model.text("write") and "它讲清楚了" in model.text("write") and len(given()) > 1
 
 
-def test_a_trial_can_write_section_by_section(conn, settings, model, monkeypatch):
-    """照提纲一节交给一个人写，只给它这一节用到的几条；拼起来照提纲的先后。有一节没写成的，照提纲一口气写。"""
+def test_long_articles_are_outlined_and_written_section_by_section(conn, settings, model, monkeypatch):
+    """要分批读的长文章先列提纲，一节交给一个人写，只给它这一节用到的几条；拼起来照提纲的先后。
+    有一节没写成的，照提纲一口气写。"""
     _long_library(conn, settings, monkeypatch)
     monkeypatch.setattr(ask_module, "PLAN_LEAST", 2)
     model.plan = (
         "主线：靠会员费\n开头：一年收多少[2]\n\n## 会员费\n- 一年收 46 亿美元[2]\n接下去：谁付这笔钱\n\n"
         "## 续费\n- 几乎全是利润[4]\n不讲的：创始人[3]"
     )
-    asked = {
-        "form": "explain", "slots": {"company": "开市客"}, "unlisted": True, "wait": True,
-        "trial": {"plan": "列提纲：{title}", "sections": True, "reader": "", "edit": "", "verify": ""},
-    }
+    asked = {"form": "explain", "slots": {"company": "开市客"}, "wait": True}
 
     def section(text):
         if "你写开头" in text:
@@ -553,9 +554,13 @@ def test_a_trial_can_write_section_by_section(conn, settings, model, monkeypatch
         return f"## {name}\n\n{name}几乎全是利润[{4 if name == '续费' else 2}]。\n\n## 接着问\n- 一年涨多少"
 
     model.draft = section
-    gated = replace(settings, site_owner_email="owner@example.com")
-    with TestClient(create_app(gated), headers={"X-Site-Owner": "owner@example.com"}) as client:
+    with TestClient(create_app(settings)) as client:
         made = client.post("/api/v1/ask", json=asked).json()
+        steps = [step for step in model.steps() if step != "read"]
+        assert steps == ["expand", "plan", "write", "write", "write", "reader", "edit", "verify"]
+        planning = next(system for step, system, _text in model.calls if step == "plan")
+        assert planning == ask_forms.plan_prompt(ask_forms.clean("explain", asked["slots"]))
+        assert ask_forms.LAYOUT_EXPLAIN in planning and ask_style.OUTLINES["explain"] in planning
         writing = [text for step, _system, text in model.calls if step == "write"]
         shown = {
             re.search(r"你写(「.+?」|开头)", text)[1]: [int(n) for n in re.findall(r"^\[(\d+)\] 《", text, re.M)]
