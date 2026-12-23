@@ -519,7 +519,7 @@ def chat(
     ``slot``：调用方自己管并发时传进来的信号量（问库分批读资料），不占摘要、观点、识图共用的那份上限。
     ``json_object``：要模型只交回一个 JSON 对象（摘要、判断、论点、段落打分）。DeepSeek 的请求带上
     ``response_format: json_object``，和译制一样，交回来的一定解析得了；不带时正文里的英文双引号常不转义，
-    摘要每晚约一成因此「JSON 解析失败」（12-08 量的）。提示词里要有「JSON」字样。Grok 那边不带，照旧。
+    摘要每晚约一成因此「JSON 解析失败」（12-08 量的）。Grok 那边不带，照旧。
     """
     provider = _provider(settings)
     label = provider_label(provider)
@@ -537,6 +537,7 @@ def chat(
             payload["model"] = model
         if json_object:
             payload["response_format"] = {"type": "json_object"}
+            payload["messages"] = _says_json(messages)
     if exact_max_tokens is not None:
         payload["max_tokens"] = int(exact_max_tokens)
     streaming = on_text is not None or str(payload.get("model", "")).startswith("deepseek")
@@ -637,6 +638,14 @@ def chat(
         _stream_usage_ok()
     record_llm(settings.data_dir, ok=True, provider=label)
     return text, str(body.get("model") or payload["model"])
+
+
+def _says_json(messages: list[dict]) -> list[dict]:
+    """DeepSeek 的 JSON 模式要求消息里写着「json」这个词，没写的整个请求退回来（400）。漏写的替它补上一句。"""
+    if any("json" in str(message.get("content") or "").lower() for message in messages):
+        return messages
+    first, *rest = messages
+    return [{**first, "content": f"{first.get('content') or ''}\n\n只输出一个 JSON 对象。"}, *rest]
 
 
 def _forget_stream_usage() -> None:

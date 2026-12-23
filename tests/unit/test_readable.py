@@ -224,6 +224,53 @@ def test_what_was_told_before_is_not_told_again():
     assert readable.excerpt([quoted, "下面说点别的。"], groups, size=60, told=told).answers == 0
 
 
+# 「青石洗衣商业模式」：「商业模式」切成两个词，公司名比它们重。
+MODEL = [(5.0, ("青石洗衣",)), (2.5, ("商业",)), (2.5, ("模式",))]
+ASIDE = "店开在城郊，停车场很大，周末总是排队，附近的人都认得这块招牌。" * 6
+
+
+def test_asked_how_it_makes_money_the_account_comes_before_the_phrase():
+    """搜「Costco商业模式」，第一条先摆的是「讨论它很重要，因为关系到公司整个商业模式的基础」，讲怎么赚钱的那句收在下面。"""
+    asked = readable.asks("青石洗衣商业模式", MODEL)
+    assert asked == {1, 2}
+    named = "讨论青石洗衣很重要，因为关系到公司整个商业模式的基础，所以有必要说清楚。"
+    told = "青石洗衣不请店员，把机器和水电的成本压到最低，洗一次只收一半的价格，靠会员费赚钱。"
+    lines = [named + ASIDE, told + ASIDE]
+    assert named in readable.excerpt(lines, MODEL).text
+    shown = readable.excerpt(lines, MODEL, asked=asked)
+    assert told in shown.text and named not in shown.text and "会员费" in shown.key
+    # 只搜「商业模式」，要找的就是写着它的，照旧。
+    assert readable.asks("商业模式", MODEL[1:]) == frozenset()
+    assert readable.asks("青石洗衣 护城河", [MODEL[0], (3.8, ("护城河",))]) == frozenset()
+
+
+def test_asking_and_reporting_figures_are_not_explaining():
+    """「大包装？高周转？收会员费？」是在问；「净利润为 20 亿美元，同比增长 11%」是报数字。两种都没有讲为什么。"""
+    asked = readable.asks("青石洗衣商业模式", MODEL)
+    told = "青石洗衣把毛利压到最低，利润来自会员费，客人省下的钱比年费多。"
+    asking = "青石洗衣好在哪里？大包装？高周转？收会员费？成本低？价格低？都对，都不全。"
+    figures = "青石洗衣上一季营收为 673 亿元，同比增长 8%，净利润为 20 亿元，毛利为 82 亿元，费用同比减少 3%。"
+    for empty in (asking, figures):
+        shown = readable.excerpt([empty + ASIDE, told + ASIDE], MODEL, asked=asked)
+        assert told in shown.text and empty[:12] not in shown.text
+
+
+def test_a_table_of_contents_is_not_what_the_article_says():
+    """一篇讲几件事的，开头先列一遍标题：同一行后面又出现一次，那次才带着正文。"""
+    title = "开市客赚钱，会员费涨价"
+    body = "开市客今年的利润靠会员费，涨价以后续费的人没有少。"
+    lines = [title, "跑车降价", "飞机晚点", title, body]
+    shown = readable.excerpt(lines, SHOP)
+    assert shown.text == f"{title}\n{body}"
+
+
+def test_an_answer_brings_the_question_it_answers():
+    asked = "开市客的年费每隔五六年涨一次，你知道这五年里物价涨了多少吗？"
+    answer = "涨了四分之一，开市客赚的还是那点年费，会员省下的钱反而更多，所以每年都愿意续费。"
+    shown = readable.excerpt([ASIDE + asked + answer + "别的话说到这里。" * 12], SHOP)
+    assert asked + answer in shown.text
+
+
 def test_nothing_to_show():
     assert readable.excerpt([], SHOP).text == ""
     assert readable.tidy("") == []

@@ -22,11 +22,14 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from researchlib import ask_picks, ask_quotes, readable
-from researchlib.filings import PAGE_ROW, name_above
+from researchlib.filings import PAGE_ROW, name_above, row
 
 # 一处原文多少字。太短看不出在说什么，太长手机上要翻两三屏，后面的就没人读了。
 CUT_LEAST = 40
 CUT_MOST = 420
+# 财报表格的一行，抄下来有八九十个字，页面上只摆行名和几个数，占两行：按这么多字算。照抄下来的字数算，
+# 开市客的利润表摆到费用就满了，读者最要看的「经营利润」在下一行（#95）。
+ROW_CHARS = 40
 # 从「所以」「它」开头的，最多往前带这么多句。
 CARRY = 2
 # 最多几组、一组几处、一共几处。说明里要的比这少，多交了也不至于排出一长串。
@@ -66,7 +69,10 @@ class Page:
         return "\n".join(piece for piece in pieces if piece)
 
     def size(self, first: int, last: int) -> int:
-        return readable.measure(self.text(first, last))
+        """读起来有多长，按汉字算。"""
+        lines = self.text(first, last).split("\n")
+        told = [line for line in lines if not ((cells := row(line)) and any(cells.names))]
+        return readable.measure("\n".join(told)) + ROW_CHARS * (len(lines) - len(told))
 
     def find(self, text: str) -> tuple[int, int] | None:
         """这几句话是第几句到第几句，不看空白和标点。找不到是 None。"""

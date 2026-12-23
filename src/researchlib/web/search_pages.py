@@ -199,9 +199,10 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     inside = scope.article_id is not None
     official = {source.id for source in sources if source.kind in OFFICIAL_KINDS}
     groups = found.query.snippet_groups()
+    asked = readable.asks(query, groups)
 
     def lay(fragment, told: str = "") -> readable.Shown:
-        return excerpt(fragment, groups, filing=fragment.source_id in official, told=told)
+        return excerpt(fragment, groups, filing=fragment.source_id in official, told=told, asked=asked)
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
@@ -234,9 +235,11 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     }
 
 
-def excerpt(fragment, groups, *, filing: bool = False, told: str = "") -> readable.Shown:
+def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=()) -> readable.Shown:
     """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。"""
-    shown = readable.excerpt(readable.tidy(fragment.text), groups, near=fragment.peak.body or "", told=told)
+    shown = readable.excerpt(
+        readable.tidy(fragment.text), groups, near=fragment.peak.body or "", told=told, asked=asked
+    )
     return readable.filed(shown, rows=TABLE_ROWS) if filing else shown
 
 

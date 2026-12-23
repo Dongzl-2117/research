@@ -10,8 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-# 每批最多挑几条，写进 SIFT。六七批挑出三四十条，放不下时排在后面的去掉。
-PICKS = 6
+# 每批最多挑几条，写进 SIFT。六七批挑出四五十条，放不下时排在后面的去掉。6 条时每批都挑满了，讲管理层和文化的、
+# 讲短处的让讲怎么赚钱的挤掉（「讲懂开市客」#95）。
+PICKS = 8
 # 一条资料的题头（编号、标题、作者、日期）和「它讲清楚了」那一行大约占多少字。
 HEAD_CHARS = 120
 

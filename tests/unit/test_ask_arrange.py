@@ -232,6 +232,27 @@ def test_a_companys_own_books_are_used_once_a_page():
     assert arrange.credit(one).endswith("》 · 公司自己的利润表") and arrange.credit(shop).endswith("》")
 
 
+def test_a_table_reaches_the_profit_line():
+    """列名在页面的表头只写一次。照抄下来的字数算长短，表停在费用那一行，减出来的利润在下一行，读者算不平。"""
+    figures = {
+        "Net sales〔净销售收入〕": ("$297,247", "$269,912", "$249,625"),
+        "Membership fees〔会员费收入〕": ("5,907", "5,323", "4,828"),
+        "Total revenue〔收入合计〕": ("303,154", "275,235", "254,453"),
+        "OPERATING EXPENSES〔经营费用〕": (),
+        "Merchandise costs〔销售成本〕": ("264,279", "239,886", "222,358"),
+        "Selling, general and administrative〔销售、一般及行政费用〕": ("27,190", "24,966", "22,810"),
+        "Operating income〔经营利润〕": ("11,685", "10,383", "9,285"),
+    }
+    years = ("2026年8月30日止52周", "2025年8月31日止52周", "2024年9月1日止52周")
+    rows = [
+        f"{name}：" + "；".join(f"{year} {value}" for year, value in zip(years, values, strict=False))
+        for name, values in figures.items()
+    ]
+    table = _item(8, "\n".join(["〔第 37 页〕", "（百万美元）", *rows]), books=True, official=True)
+    [cut] = arrange.settle(_reply(("账", [_pick(8, 2, 8)])), _pages(table), once={8}).cuts
+    assert cut.text.split("\n") == rows and len(cut.text) > arrange.CUT_MOST
+
+
 @pytest.mark.parametrize(("text", "first", "row", "name"), [
     (BOOKS, 3, "收入：2026年 13,876,276；2025年 4,557,833", "（截至6月30日止六个月，人民币千元）"),
     ("〔第 26 页〕\nMembership fees were flat.\n〔单位：百万美元〕\n"
