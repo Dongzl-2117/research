@@ -38,7 +38,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from researchlib import ask_arrange, ask_chinese, ask_forms, ask_gather, ask_picks, ask_quotes, ask_style
+from researchlib import ask_arrange, ask_chinese, ask_forms, ask_gather, ask_picks, ask_quotes, ask_style, embeddings
 from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
@@ -1200,7 +1200,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         if earlier is not None:
             passages, terms = earlier["passages"], earlier["terms"]
         else:
-            found = _gathered(conn, form, scope, sources, fast=choice.fast, expansions=expansions)
+            found = embeddings.patiently(
+                lambda: _gathered(conn, form, scope, sources, fast=choice.fast, expansions=expansions))
             passages = _passages(found, sources, settings)
             terms = found.terms
         retrieved = time.monotonic()
@@ -1238,7 +1239,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             conn.commit()
 
         def nearest(items: list[dict]) -> list[tuple[str, list[int]]]:
-            order = ask_gather.nearest(conn, form, items)
+            order = embeddings.patiently(lambda: ask_gather.nearest(conn, form, items))
             conn.commit()
             return order
 

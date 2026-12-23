@@ -21,6 +21,11 @@ _BYLINE = re.compile(r"(?:文字?|图片?|作者|撰文|编辑|记者|采访|来
 # 数旁边的单位和一两个说明的字：「约1.33亿股」「850 - 900（崩盘）」。字再多的是名字：「拼多多3人团」「iPhone 17」。
 _BESIDE = 4
 _LETTER = re.compile(r"[^\W\d_]")
+# 名字后面跟着编号：「理想 L7」「GLM 5.1」「GPT-4o」「沪深300」「极氪 001」。写着「约」「最高」的、写着哪国钱的是数。
+_NAMED = re.compile(
+    r"(?<![A-Za-z])(?!(?:RMB|CNY|USD|HKD|EUR|GBP|JPY|TWD|KRW)(?![A-Za-z]))"
+    r"[A-Za-z]{1,8}[-. ]?\d+(?:\.\d+)?[A-Za-z]{0,2}\+?$"
+    r"|^(?!约|近|超|大于|小于|不足|不到|最|累计|合计|同比|环比)[^\W\d_]{2,}(?:\d+| 0\d+)$")
 _SHORTER = 0.7
 # 表名不会比这长（按汉字算），再长的是正文的一段。
 _TITLE = 40
@@ -81,9 +86,9 @@ def _is_grid(rows: Sequence[tuple[str, ...]]) -> bool:
 
 
 def number(cell: str) -> bool:
-    """这一格是一个数：「12% - 15%」「约1.33亿股」。哪一年、哪一季不算。"""
+    """这一格是一个数：「12% - 15%」「约1.33亿股」。哪一年、哪一季不算，名字里带着的编号也不算。"""
     rest = _PERIOD.sub("", cell)
-    return _DIGIT.search(rest) is not None and len(_LETTER.findall(rest)) <= _BESIDE
+    return _DIGIT.search(rest) is not None and len(_LETTER.findall(rest)) <= _BESIDE and not _NAMED.search(cell)
 
 
 def width(cell: str) -> float:

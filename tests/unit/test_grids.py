@@ -28,6 +28,9 @@ COSTS = [
     # 全是字的表，列名比格子短得多。
     (["品牌 | 谁找点位 | 谁拍板", "青石咖啡 | 总部找，加盟商只能提建议 | 总部说了算，每家店都批"], [Grid(0, 1, True)]),
     (["北区 | 黑吉辽蒙鲁 | 王小明", "东区 | 江浙沪皖赣闽 | 李四"], [Grid(0, 1, False)]),
+    # 列名是几款产品，名字里带着编号；一格一个名字、一个数都没有的图，第一行不是列名。
+    (["| 青石 L7 | Hy4 | GLM 5.1", "价钱 | 26.8 | 21.9 | 30.5", "续航 | 520 | 610 | 480"], [Grid(0, 2, True)]),
+    (["青石 PLUS | 飞鱼 DM | 隔壁 EV", "青石 L7 | 白云 S7 | 飞鱼 001"], [Grid(0, 1, False)]),
     # 格数不一样的是两张表，隔着一句话的也是。
     (["甲 | 1", "乙 | 2", "丙 | 3 | 4", "丁 | 5 | 6"], [Grid(0, 1, False), Grid(2, 3, False)]),
     # 署名、单独一行标题、只有行名没认出数的图：不是表。
@@ -42,7 +45,10 @@ def test_which_lines_make_a_table(lines, found):
 
 @pytest.mark.parametrize("cell, number", [
     ("12% - 15%", True), ("约1.33亿股", True), ("850 - 900（崩盘）", True), ("$106 (1999.12)", True),
+    ("RMB 23", True), ("CA$34.08", True), ("超20亿", True), ("最高 378 元", True), ("第3", True),
     ("2016年一季度", False), ("2025E", False), ("拼多多3人团", False), ("iPhone 17", False), ("", False),
+    # 名字里带着的编号。
+    ("青石 L7", False), ("GLM 5.1", False), ("GPT-4o", False), ("沪深300", False), ("极氪 001", False), ("FY27", False),
 ])
 def test_a_number_is_told_from_a_period_and_a_name(cell, number):
     assert grids.number(cell) is number
