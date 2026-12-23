@@ -98,7 +98,7 @@
 /* 一段原文 */
 .find .founds { padding: 0; list-style: none; }
 .find .said { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 656px; padding: 20px 0 10px; border-bottom: 1px solid var(--line); }
-.find .said :is(p, .words) { margin: 0; }
+.find .said :where(p, .words) { margin: 0; }
 .find .who { display: flex; align-items: baseline; gap: 8px; color: var(--ink-3); font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .find .who a { color: var(--ink); font-weight: 600; }
 .find .who a:hover { color: var(--accent-ink); }
@@ -107,7 +107,6 @@
 .find .words .unit { color: var(--ink-3); font-size: 14px; line-height: 1.6; }
 .find .words .gloss { color: var(--ink-3); font-size: .86em; }
 /* 英文原文配了译文的：先读译文，原文小一号跟在下面。表格照旧是平常的大小。 */
-.find .said .both > p + p { margin-top: 8px; }
 .find .words .filed { margin-top: 10px; color: var(--ink-3); font-size: 14px; line-height: 1.65; }
 .find .words .filed p + p { margin-top: 4px; }
 .find .words .filed .gloss { display: none; }

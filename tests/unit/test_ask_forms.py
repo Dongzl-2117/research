@@ -108,9 +108,9 @@ def test_the_example_follows_the_rules_it_teaches():
             assert cut.text == pages[cut.n].text(pick["from"] - 1, pick["to"] - 1) and 40 <= len(cut.text) <= 250
     sentences = [data["lead"][start:end] for start, end in ask_quotes.sentences(data["lead"])]
     assert all(ask_quotes.cited(sentence) for sentence in sentences)
-    assert ask_quotes.cited(arranged.lead) == [1, 2, 3]
+    assert ask_quotes.cited(arranged.lead) == [1, 2, 3, 4]
     # 没选的那几条，说明里都讲了为什么。
-    assert set(pages) == {3, 5, 8, 11, 14} and all(f"[{number}]" in told for number in pages)
+    assert set(pages) == {3, 5, 8, 11, 14, 17} and all(f"[{number}]" in told for number in pages)
 
 
 def test_the_example_adds_up():

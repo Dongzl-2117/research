@@ -56,15 +56,22 @@ _CJK_RUN = re.compile(r"[\u3400-\u9fff]{3,}")
 _STRONG = re.compile(r"[；;]")
 # 「4,611 家」「10:30」「August 30, 2026」里的逗号、冒号不断句。
 _INSIDE = r"(?<=\d)(?:[,:](?=\d)|,(?=\s(?:19|20)\d\d\b))"
-_WEAK = re.compile(rf"(?!{_INSIDE})[，,：:]")
-# 文章名里的逗号、问号不断句：「如文章《买入苹果，苹果到底强在哪里？》所说」。
+_STOPS = "，,；;：:。！？!?"
+# 括号里说着整句话的：「一年多赚两成（只算这几条街，别处还要多）」。
+_REMARK = rf"[（(][^（）(){_STOPS}\n]{{1,80}}[{_STOPS}][^（）()\n]{{1,80}}[）)]"
+# 逗号都在括号里的，断在括号后面的顿号：「青石洗衣（还在开店，去年多了三家）、大学城的几家……」。
+_WEAK = re.compile(rf"(?!{_INSIDE})[，,：:]|{_REMARK}、")
+# 文章名、括号里的逗号、问号不断句：「如文章《买入苹果，苹果到底强在哪里？》所说」。
 _NAME = re.compile(r"《[^《》\n]{1,80}》")
-# 长的是文章的标题，说的是另一篇讲什么，这一段没有讲：自成一小句，里面的词不算。《穷查理宝典》这样的书名短，照常。
-_TITLE = re.compile(r"《[^《》\n]{8,80}》")
-_CLAUSE = re.compile(
-    rf"(?:{_TITLE.pattern}|(?:《[^《》\n]{{1,7}}》|(?!{_TITLE.pattern})[^，,；;：:。！？!?]|{_INSIDE})++)"
-    r"[，,；;：:。！？!?]*"
-)
+_BRACKETS = re.compile(rf"{_NAME.pattern}|[（(][^（）()\n]{{1,80}}[）)]")
+# 指到作者另一篇：「28 倍市盈率（参考：苹果到底强在哪里？）」。
+_SEE = re.compile(r"[（(](?:参考|参见|详见|见)[：:][^（）()\n]{1,80}[）)]")
+# 长的书名号里是文章的标题，说的是另一篇讲什么，这一段没有讲：自成一小句，里面的词不算，指到另一篇的也是。
+# 《穷查理宝典》这样的书名短，照常。
+_TITLE = re.compile(rf"《[^《》\n]{{8,80}}》|{_SEE.pattern}")
+# 一句话中间说着整句话的括号，也自成一小句。
+_ALONE = rf"{_TITLE.pattern}|(?<=[^{_STOPS}\s]){_REMARK}"
+_CLAUSE = re.compile(rf"(?:{_ALONE}|(?:《[^《》\n]{{1,7}}》|(?!{_ALONE})[^{_STOPS}]|{_INSIDE})++)[{_STOPS}]*")
 _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
@@ -262,15 +269,15 @@ def _latin(text: str) -> bool:
 
 
 def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
-    """英文先按句号断。太长的一句先在分号处分，还长的在逗号处分；每截至少 long 的一半，不碎成小条。
-    数着「1、2、3」讲的，一条再短也自成一截。"""
+    """英文先按句号断。太长的一句先在分号处分，还长的在逗号处分，再长的才在括号里的逗号处分；每截至少 long 的一半，
+    不碎成小条。数着「1、2、3」讲的，一条再短也自成一截。"""
     pieces = []
     for mark in _ENGLISH_END.finditer(line, start, end):
         pieces.append((start, mark.end()))
         start = mark.end()
     pieces.append((start, end))
-    names = [name.span() for name in _NAME.finditer(line, start, end)]
-    for edge in (_STRONG, _WEAK):
+    for edge, held in ((_STRONG, _BRACKETS), (_WEAK, _BRACKETS), (_WEAK, _NAME)):
+        names = [name.span() for name in held.finditer(line, start, end)]
         smaller: list[tuple[int, int]] = []
         for a, b in pieces:
             if b - a <= long:
@@ -465,7 +472,7 @@ def _parts(lines: Sequence[str], every: list[Unit], old: Callable[[Unit], bool])
         every, said, heads, signed, replies, opens, asides, again,
         colons={
             index for index, text in enumerate(said[:-1])
-            if index + 1 not in opens | again | asides and announces(text)
+            if index + 1 not in opens | again | asides and announces(_SEE.sub("", text))
         },
         spoken={index for index, unit in enumerate(every) if _SPEAKER.match(lines[unit.line])},
         asking={
@@ -614,7 +621,10 @@ def _key(
                 if b - a > longest and j > i:
                     break
                 # 后面紧跟着文章标题（「如文章《…》」），或者标题后面紧跟着字（「《…》所说」），话没说完，不停在这里。
-                if b - a < KEY_LEAST or j + 1 < len(clauses) and line[clauses[j][1] - 1] not in "，,；;：:。！？!?":
+                # 括号可以停在它前面，不从它、也不从它后面起：「一年多赚两成（只算这几条街，别处还要多）的那几家」。
+                if b - a < KEY_LEAST or i and line[clauses[i][0] - 1] not in f"{_STOPS}》":
+                    continue
+                if j + 1 < len(clauses) and line[clauses[j][1] - 1] not in _STOPS and line[clauses[j][1]] not in "（(":
                     continue
                 text = _TITLE.sub("《》", line[a:b])
                 covered, why = _hits(text, groups), set() if asking else _reasons(text, groups)

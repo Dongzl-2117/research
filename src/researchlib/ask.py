@@ -129,12 +129,15 @@ ARRANGE_CHARS = 60_000
 # 选中的几处原来没带前后文的，再补上给读者点开看，一共最多这么多字。
 CONTEXT_CHARS = 12_000
 BATCH_CHARS = 36000
-# 分批读资料时几批同时读。以前经 mini 上 en1 TCP 转发，4 路并发 TLS 易触发 DECRYPTION_FAILED，默认只开 2 路：
+# 同时写几篇。
+WRITERS = 2
+# 一篇分批读资料时几批同时读。以前经 mini 上 en1 TCP 转发，4 路并发 TLS 易触发 DECRYPTION_FAILED，默认只开 2 路：
 # 240 段分 6 批要读 3 轮，每轮都要等最慢的那批想完（思考开到最深，一批一两分钟），整合要 8～9 分钟。
 # 11-08 起识图在同一台机器上 20～40 路同时认、没有失败，llm.chat 碰上断线也会自己重发，所以默认 6 路，一轮读完。
 # 问库用自己的一份并发上限（_MAP_SLOT），不占摘要、观点、识图共用的 RESEARCH_LLM_CONCURRENCY。可用 ASK_MAP_WORKERS 改。
+# 同时写的两篇各有各的几路：12-24 以前合用 6 路，两篇十四批挤在一起，排队的时间也算进那三分钟，#107、#108 丢了三批。
 MAP_WORKERS = max(1, int(os.environ.get("ASK_MAP_WORKERS", "6") or "6"))
-_MAP_SLOT = threading.BoundedSemaphore(MAP_WORKERS)
+_MAP_SLOT = threading.BoundedSemaphore(MAP_WORKERS * WRITERS)
 # 分批摘录的三道限。12-14 Zhilin 同意「每批摘录加 token 上限和 3 分钟超时，超时按读取失败处理；
 # 摘录降档，汇总保持高档」。
 # 11-16 #32：六批里一批想了约 55 万 token，光摘录 23 分钟，整条 26.5 分钟；常态全读 6 到 9 分钟，慢在摘录加最深思考。
@@ -142,9 +145,12 @@ _MAP_SLOT = threading.BoundedSemaphore(MAP_WORKERS)
 # ASK_MAP_MAX_TOKENS：摘录一次最多输出多少 token（含思考）；正文被思考挤空时 llm.chat 自己加一次额度。0 不设。
 # ASK_MAP_TIMEOUT_S：一批从开始读算起最多等多少秒，到点没交回的按读取失败处理，回答里照常注明哪批没读到。
 # 到点的那次请求不会被掐断，在后台跑到 token 上限为止（钱照花，结果不用），所以上限和超时要一起设。0 不设。
+# ASK_MAP_AGAIN_S：没读到的几批（超时、出错、编号全错）换最低一档的思考再读一遍，最多等多少秒，0 不再读。
+# 要讲的分成几样的，一样一批（_by_step）：丢一批就是丢一样，#107 讲开市客，少的就是「它在哪里输给对手」。
 MAP_EFFORT = (os.environ.get("ASK_MAP_EFFORT", "high") or "").strip().lower()
 MAP_MAX_TOKENS = _env_count("ASK_MAP_MAX_TOKENS", 32768)
 MAP_TIMEOUT_S = _env_count("ASK_MAP_TIMEOUT_S", 180)
+MAP_AGAIN_S = _env_count("ASK_MAP_AGAIN_S", 90)
 # 排原文、写回答那一步最多输出多少 token（含思考）。最深思考平常三万到六万；12-23 有一次把 39 万全用来想，正文一个字
 # 没写，等了 20 分钟报错。想到这个数还没写出来，就换摘录那一档再要一次（_asked）。
 WRITE_MAX_TOKENS = 131072
@@ -154,7 +160,7 @@ NOTHING = "库里没有谈到这件事。"
 PROGRESS_EVERY = 1.5
 _JSON = re.compile(r"\{.*\}", re.S)
 
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ask")
+_executor = ThreadPoolExecutor(max_workers=WRITERS, thread_name_prefix="ask")
 # 文章页上选中一句来问的几十秒就写完。和整篇的排在一起，前面两篇正在写的时候，读者选一句要等五分钟。
 _note_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ask-note")
 _inline_lock = threading.Lock()
@@ -293,6 +299,14 @@ def _map_settings(settings: Settings | None) -> Settings | None:
     return replace(settings, llm_effort=MAP_EFFORT)
 
 
+def _lightest(settings: Settings | None) -> Settings | None:
+    """最低一档的思考：没读到的那几批再读一遍时用。"""
+    from researchlib.ask_model import EFFORTS
+
+    order = EFFORTS.get(settings.llm_provider, ()) if settings is not None else ()
+    return replace(settings, llm_effort=order[0]) if order else settings
+
+
 def _read_batches(
     settings: Settings,
     batches: list[list[dict]],
@@ -304,66 +318,71 @@ def _read_batches(
     report: dict | None,
     tell: Callable[[dict], None],
 ) -> list[str | None]:
-    """分批读资料，几批同时读，每批交回一份摘录。读了、没有相关内容的是「无」；没读到的（出错、超时、编号全错）是 None。
+    """分批读资料，几批同时读，每批交回一份摘录。读了、没有相关内容的是「无」；没读到的（出错、超时、编号全错）换最低一档的
+    思考再读一遍（MAP_AGAIN_S），还是没有的是 None。
 
     全部没读到才报错。systems 是每一批的说明，lead 是资料前面那几行（问题或题目）；accept 看交回来的能不能用，
-    按上面三种交回。用掉的 token 加进 usage；report 记下分了几批、读了多久、哪几批没读到、哪几批超时。
+    按上面三种交回。用掉的 token 加进 usage；report 记下分了几批、读了多久、哪几批超过时间、哪几批读了第二遍、最后还缺
+    哪几批。
     """
     map_settings = _map_settings(settings)
-    began: dict[int, float] = {}
+    notes: list[str | None] = [None] * len(batches)
+    timed_out: set[int] = set()
 
-    def extract(index: int, batch: list[dict]) -> tuple[str | None, dict]:
+    def extract(index: int, chosen: Settings | None, began: dict[int, float]) -> tuple[str | None, dict]:
         began[index] = time.monotonic()
         spent: dict = {}
         try:
             text, _model = chat(
-                map_settings,
+                chosen,
                 [
                     {"role": "system", "content": systems[index]},
-                    {"role": "user", "content": f"{lead}\n\n资料：\n{_material(batch)}"},
+                    {"role": "user", "content": f"{lead}\n\n资料：\n{_material(batches[index])}"},
                 ],
                 usage=spent,
                 slot=_MAP_SLOT,
                 exact_max_tokens=MAP_MAX_TOKENS or None,
             )
         except LLMError as exc:
-            logger.warning("分批摘录失败：%s", exc)
+            logger.warning("分批摘录第 %s 批失败：%s", index + 1, exc)
             return None, spent
-        return accept(text.strip(), batch), spent
+        return accept(text.strip(), batches[index]), spent
+
+    def read(indexes: Iterable[int], chosen: Settings | None, limit: int) -> None:
+        """读这几批，读到的放进 notes。等了 limit 秒还没交回来的不再等，0 是一直等。"""
+        began: dict[int, float] = {}
+        # 不用 with：with 退出时要等所有线程结束，超时的那批就白设了。到点的不再等，线程在后台自己收尾。
+        pool = ThreadPoolExecutor(max_workers=MAP_WORKERS, thread_name_prefix="ask-map")
+        try:
+            futures = {pool.submit(extract, index, chosen, began): index for index in indexes}
+            pending = set(futures)
+            while pending:
+                finished, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    notes[futures[future]], spent = future.result()
+                    for name, value in spent.items():
+                        usage[name] = usage.get(name, 0) + value
+                    if notes[futures[future]] is not None:
+                        done = sum(note is not None for note in notes)
+                        tell({"stage": "reading", "done": done, "total": len(batches)})
+                now = time.monotonic()
+                late = {future for future in pending if limit and now - began.get(futures[future], now) > limit}
+                pending -= late
+                for index in sorted(futures[future] for future in late):
+                    timed_out.add(index + 1)
+                    logger.warning("分批摘录第 %s 批超过 %s 秒，不等了", index + 1, limit)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     reading = time.monotonic()
-    notes: list[str | None] = [None] * len(batches)
     tell({"stage": "reading", "done": 0, "total": len(batches)})
-    timed_out: list[int] = []
-    # 不用 with：with 退出时要等所有线程结束，超时的那批就白设了。到点的不再等，线程在后台自己收尾。
-    pool = ThreadPoolExecutor(max_workers=MAP_WORKERS, thread_name_prefix="ask-map")
-    try:
-        futures = {pool.submit(extract, index, batch): index for index, batch in enumerate(batches)}
-        pending = set(futures)
-        done_count = 0
-        while pending:
-            finished, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
-            for future in finished:
-                text, spent = future.result()
-                notes[futures[future]] = text
-                for name, value in spent.items():
-                    usage[name] = usage.get(name, 0) + value
-                done_count += 1
-                tell({"stage": "reading", "done": done_count, "total": len(batches)})
-            if not MAP_TIMEOUT_S:
-                continue
-            now = time.monotonic()
-            for future in list(pending):
-                index = futures[future]
-                if index in began and now - began[index] > MAP_TIMEOUT_S:
-                    # 到点：按读取失败处理（notes 里留 None），不再等它。
-                    pending.discard(future)
-                    timed_out.append(index + 1)
-                    logger.warning("分批摘录第 %s 批超过 %s 秒，按读取失败处理", index + 1, MAP_TIMEOUT_S)
-                    done_count += 1
-                    tell({"stage": "reading", "done": done_count, "total": len(batches)})
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+    read(range(len(batches)), map_settings, MAP_TIMEOUT_S)
+    missing = [index for index, note in enumerate(notes) if note is None]
+    # 每一批都是出错的，多半是余额或者接口的事，再读一遍也一样。
+    if missing and MAP_AGAIN_S and (timed_out or len(missing) < len(batches)):
+        read(missing, _lightest(map_settings), MAP_AGAIN_S)
+        if report is not None:
+            report["read_again"] = [index + 1 for index in missing]
     failed = [index for index, excerpt in enumerate(notes, start=1) if excerpt is None]
     if report is not None:
         report["batches"] = len(batches)
@@ -1269,7 +1288,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
                 stats[key] = row["stats"][key]
         # 分批读资料、写回答各用了多久，各次调用的 token（含思考）加起来：看整合慢在哪一步。
         # 试写换了模型的，那几步的 token 单放一份（compose）。
-        for key in ("read_s", "write_s", "lighter", "check_s", "usage", "writer_usage"):
+        for key in ("read_s", "read_again", "write_s", "lighter", "check_s", "usage", "writer_usage"):
             if key in report:
                 stats[key] = report[key]
         conn.execute(

@@ -39,6 +39,8 @@ CARRY = 2
 GROUPS = 6
 EACH = 4
 CUTS = 14
+# 一句话至少这么多字，两处都有才算摆了两遍。短的（「为什么？」）哪里都有。
+SAID_LEAST = 12
 # 画线的半句最少、最多多少字。
 KEY_LEAST = 6
 KEY_MOST = 80
@@ -213,7 +215,7 @@ def settle(data: dict, pages: Mapping[int, Page], *, once: Mapping[int, str] | N
     once 是公司自己的利润表那几条：{编号: 哪家公司的}，一家最多用一处，比两家的各摆一处。
     """
     once = once or {}
-    groups: list[Group] = []
+    groups: list[tuple[str, list[Cut]]] = []
     kept: list[Cut] = []
     for raw in data["groups"]:
         if not isinstance(raw, dict) or len(groups) == GROUPS:
@@ -228,8 +230,73 @@ def settle(data: dict, pages: Mapping[int, Page], *, once: Mapping[int, str] | N
             cuts.append(cut)
             kept.append(cut)
         if cuts:
-            groups.append(Group(_title(raw.get("title")), tuple(cuts)))
-    return Arranged(_lead(data.get("lead"), kept), tuple(groups))
+            groups.append((_title(raw.get("title")), cuts))
+    laid, _places = _laid(groups, pages)
+    return Arranged(_lead(data.get("lead"), [cut for group in laid for cut in group.cuts]), laid)
+
+
+def _laid(
+    groups: Sequence[tuple[str, Sequence[Cut]]], pages: Mapping[int, Page],
+) -> tuple[tuple[Group, ...], dict[int, int]]:
+    """选好的几组排上页面：一句话只摆一次，同一组里挨着的并成一处。返回 (几组, {选的时候是第几处: 页面上是第几处})。"""
+    cuts = [cut for _title, group in groups for cut in group]
+    # 从后往前收：后面的让给先读到的；后面那处画线的就是这一句，才从前面那处去掉。
+    for at in reversed(range(len(cuts))):
+        cuts[at] = _unsaid(cuts[at], pages[cuts[at].n], [*cuts[:at], *cuts[at + 1 :]])
+    out: list[Group] = []
+    places: dict[int, int] = {}
+    at = shown = 0
+    for title, group in groups:
+        joined = _joined(cuts[at : at + len(group)], pages)
+        for _cut, homes in joined:
+            shown += 1
+            places.update({at + home + 1: shown for home in homes})
+        out.append(Group(title, tuple(cut for cut, _homes in joined)))
+        at += len(group)
+    return tuple(out), places
+
+
+def _unsaid(cut: Cut, page: Page, others: Iterable[Cut]) -> Cut:
+    """开头、结尾几句别的地方已经摆着的，这里不摆：一篇切成的前后两段重着几句，各选一处，同一句话要读两遍（#110）。
+    去掉以后剩得太短的、画线的半句没了的，照旧。
+    """
+    said = [ask_quotes.squash(other.text) for other in others]
+    found = page.find(cut.text) if said else None
+    if found is None:
+        return cut
+    first, last = found
+
+    def told(index: int) -> bool:
+        words = ask_quotes.squash(page.sentence(index))
+        return len(words) >= SAID_LEAST and any(words in text for text in said)
+
+    while first < last and told(first):
+        first += 1
+    while first < last and told(last):
+        last -= 1
+    text = page.text(first, last)
+    if (first, last) == found or page.size(first, last) < CUT_LEAST or cut.key not in text:
+        return cut
+    return replace(cut, text=text)
+
+
+def _joined(cuts: Sequence[Cut], pages: Mapping[int, Page]) -> list[tuple[Cut, list[int]]]:
+    """同一组里，同一条资料挨着的、重了几句的几处并成一处：分开摆，重的那几句读者要读两遍（#109）。
+    返回 [(并好的, 它是原来的哪几处)]，从 0 数。
+    """
+    out: list[tuple[Cut, list[int]]] = []
+    for at, cut in enumerate(cuts):
+        page = pages[cut.n]
+        here = page.find(cut.text)
+        for index, (other, homes) in enumerate(out):
+            there = page.find(other.text) if here and other.n == cut.n else None
+            if there and here[0] <= there[1] + 1 and there[0] <= here[1] + 1:
+                text = page.text(min(here[0], there[0]), max(here[1], there[1]))
+                out[index] = Cut(cut.n, text, other.key or cut.key), [*homes, at]
+                break
+        else:
+            out.append((cut, [at]))
+    return out
 
 
 def _number(value) -> int | None:
@@ -421,8 +488,8 @@ def corrected(
     dropped = {number: str(why)[:200] for key, why in told["drop"].items() if (number := _number(key))}
     if len(dropped) >= len(arranged.cuts):
         dropped = {}
-    groups: list[Group] = []
-    places: dict[int, int] = {}
+    groups: list[tuple[str, list[Cut]]] = []
+    numbers: list[int] = []
     kept: list[Cut] = []
     at = 0
     for index, group in enumerate(arranged.groups, start=1):
@@ -436,19 +503,20 @@ def corrected(
             if isinstance(wanted, dict):
                 cut = _recut(cut, wanted, pages, books, kept, log)
             cuts.append(cut)
+            numbers.append(at)
             kept.append(cut)
-            places[at] = len(kept)
         said = told["titles"].get(str(index))
         said, reason = (said.get("now"), str(said.get("why") or "")[:200]) if isinstance(said, dict) else (said, "")
         title = _title(said) or group.title
         if title != group.title:
             log.setdefault("titles", []).append({"was": group.title, "now": title, "why": reason})
         if cuts:
-            groups.append(Group(title, tuple(cuts)))
+            groups.append((title, cuts))
+    laid, places = _laid(groups, pages)
     lead, why = _lead_changed(arranged.lead, data.get("lead"))
     if lead != arranged.lead:
         log["lead"] = {"was": arranged.lead, "now": lead, "why": why}
-    return Arranged(_moved(lead, places), tuple(groups)), log
+    return Arranged(_moved(lead, {numbers[at - 1]: shown for at, shown in places.items()}), laid), log
 
 
 def _recut(
@@ -499,12 +567,13 @@ def _overlap(page: Page, one: Cut, other: Cut) -> bool:
 
 
 def _moved(lead: str, places: Mapping[int, int]) -> str:
-    """去掉了几处以后，开头那几句里的编号跟着变；标的那处去掉了的，编号也去掉。"""
+    """去掉了、并起来了几处以后，开头那几句里的编号跟着变；标的那处去掉了的，编号也去掉。"""
     def swap(match: re.Match) -> str:
         at = places.get(int(match["n"])) if match["n"] else None
         return f"[{at}]" if at else ""
 
-    return ask_quotes.MARK.sub(swap, lead)
+    moved = ask_quotes.MARK.sub(swap, lead)
+    return "".join(_once(moved[start:end]) for start, end in ask_quotes.sentences(moved))
 
 
 # —— 开头几句拿选中的原文核对 ——

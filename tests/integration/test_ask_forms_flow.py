@@ -165,7 +165,7 @@ def test_long_material_is_read_in_batches_and_the_best_passages_come_in_full(con
     failed: list[str] = []
 
     def read(text):
-        if not failed:
+        if not failed or text == failed[0]:
             failed.append(text)
             raise LLMError("合成的一批失败")
         return f"[{arranging.numbers(text)[0]}] 会员费怎么撑起利润"
@@ -179,7 +179,9 @@ def test_long_material_is_read_in_batches_and_the_best_passages_come_in_full(con
     given = model.text("arrange")
     assert "（挑它是因为：会员费怎么撑起利润）" in given and "采购量是同行的几十倍" in given
     assert len(given) <= ask_module.ARRANGE_CHARS + 600  # 多出来的是句子的编号和题头
+    # 再读一遍还是失败的才算没读到。
     assert len(made["stats"]["failed_batches"]) == 1 and made["stats"]["batches"] > 1
+    assert set(made["stats"]["failed_batches"]) <= set(made["stats"]["read_again"]) and failed.count(failed[0]) == 2
     # 交过去的几条前后文补长了，存下来的出处也是补长以后的：核对原话、读者点「前后文」都找得到。
     picks = made["stats"]["picks"]
     assert arranging.numbers(given) == picks and 1 < len(picks) < len(made["citations"])

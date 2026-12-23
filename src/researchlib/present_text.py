@@ -525,6 +525,9 @@ def present_article_text(text: str) -> str:
 _GOES_ON = re.compile(r"的(?![确士])|了(?![解结不然却])|们")
 _NOT_DONE = re.compile(r"(?:(?<![\s是求为])是|(?<![现存所实内外潜自还])在|但|因为|以及)$")
 _DONE = "。！？!?…；;：:”"
+# 括号开在这一行、关在下一行：「28 倍市盈率（参考：」「另一篇的标题」「），我自己等的是 25 倍」。标题是链接，自成一段。
+_OPENED = re.compile(r"[（(][^（）()]*(?<![。！？!?…])$")
+_CLOSED = re.compile(r"[^（）()]{0,80}[）)]")
 
 
 def rejoin_phrases(lines: list[str]) -> list[str]:
@@ -538,6 +541,7 @@ def rejoin_phrases(lines: list[str]) -> list[str]:
     for line in lines:
         cut = out and not _SPEAKER_LEAD.match(line) and not _ITEM_LEAD.match(line) and (
             _NOT_DONE.search(out[-1]) or _GOES_ON.match(line) and out[-1][-1:] not in _DONE
+            or _OPENED.search(out[-1]) and _CLOSED.match(line)
         )
         if cut:
             out[-1] = _glue(out[-1], line)

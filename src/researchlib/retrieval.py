@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from researchlib import embeddings, people, query_words
+from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
@@ -155,6 +155,7 @@ class Term:
     # 够少见，才拿来召回。很常见的词只参与打分。
     selective: bool = True
     person: bool = False  # 人名（people），forms 是这个人的几种叫法
+    aside: bool = False  # 只用来排先后，写没写到都算写全了（_wanted）
 
 
 @dataclass
@@ -623,14 +624,13 @@ def _entries(conn, words: list[str]) -> set[str]:
 
 
 def _pieces(conn, text: str) -> list[query_words.Piece]:
-    """切词，再把切点错了一个字的挪回来（query_words.recut）。"""
+    """切词，再把切错了地方的挪回来（query_words.recut）。"""
     pieces = _cut(conn, text)
     crossings = query_words.crossings(pieces)
-    if not crossings:
-        return pieces
     total, _avgdl = _corpus_stats(conn)
     return query_words.recut(
-        pieces, lambda part: _written(conn, part, total), _entries(conn, crossings), lambda part: _cut(conn, part)
+        pieces, lambda part: _written(conn, part, total), _entries(conn, crossings) if crossings else set(),
+        lambda part: _cut(conn, part), max(total, 1),
     )
 
 
@@ -711,6 +711,10 @@ def analyze(
         if match.group(1) and match.group(1) not in excludes:
             excludes.append(match.group(1))
     text = exclude_pattern.sub(" ", text)
+    # 问两样东西有什么不一样的，读者写的是哪个词；None 是没问。
+    differs: list[str] | None = None
+    if query_words.VERSUS.search(text):
+        text, differs = query_words.VERSUS.sub(" ", text), []
     years = sorted({int(year) for year in _YEAR.findall(text)})
 
     rows = company_rows if company_rows is not None else load_company_rows(conn)
@@ -739,7 +743,8 @@ def analyze(
         match.span() for name in author_names if " " in name
         for match in re.finditer(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text)
     ]
-    name_spans.extend((start, end) for start, end, _ in people.named(text) if " " in text[start:end])
+    name_spans.extend(
+        (start, end) for start, end, _ in [*people.named(text), *wordings.named(text)] if " " in text[start:end])
     if matcher and " " in text:
         name_spans.extend((start, end) for start, end, _ in matcher.spans(text) if " " in text[start:end])
     for piece, joined in _whitespace_pieces(text, name_spans):
@@ -776,6 +781,19 @@ def analyze(
                 found.append((names[0], "person", names, None))
         for start, end, _names in reversed(persons):
             masked = masked[:start] + _SPLITTER + masked[end:]
+        # 一样东西的几种叫法一起找：搜「安卓」，写「Android」的也要（wordings）。
+        spoken, things = masked, wordings.named(masked)
+        for _start, _end, names in things:
+            bare, told = False, True
+            if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
+                found.append((names[0], "word", names, None))
+        for start, end, _names in reversed(things):
+            masked = masked[:start] + _SPLITTER + masked[end:]
+        if not comparison_spans:
+            masked, versus = query_words.compared(masked)
+            if versus is not None:
+                differs = [*(differs or []), *versus]
+                bare, told = False, True
         whole = masked == piece
         masked = apart(query_words.asked(masked, alone=whole))
         rest = _pieces(conn, masked)
@@ -797,6 +815,10 @@ def analyze(
         for first, second in zip(tokens, tokens[1:], strict=False):
             if first + second in masked:
                 pairs.append((first, second))
+        for start, end, names in things:
+            pairs.extend((token, names[0]) for token in tokens if spoken.endswith(token, 0, start))
+            pairs.extend((names[0], token) for token in tokens if spoken.startswith(token, end))
+            pairs.extend((names[0], other[0]) for follows, _end, other in things if follows == end)
         for text_, kind, forms, company_id in found:
             if shared is not None:
                 group = shared
@@ -809,6 +831,13 @@ def analyze(
                               company_id=company_id, person=person))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
+    if differs is not None:
+        # 光写着「区别」两个字的，就找这两个字。
+        others = terms or authors
+        differs += query_words.DIFFERS if others else ()
+        weight, aside = DIFFERS_WEIGHT if others else 1.0, bool(terms)
+        terms.extend(
+            Term(word, "word", next_group, forms=[word], weight=weight, aside=aside) for word in dict.fromkeys(differs))
     recent = any(word in raw for word in RECENT_WORDS)
     timeline = any(word in raw for word in TIMELINE_WORDS)
     if topical and told and not (recent or timeline or years):
@@ -827,7 +856,8 @@ def analyze(
                 if not alternative or len(alternative) > 20 or any(alternative in (t.forms or [t.text]) for t in terms):
                     continue
                 if base is not None:
-                    terms.append(Term(alternative, "expansion", base.group, forms=[alternative], weight=0.7))
+                    terms.append(Term(
+                        alternative, "expansion", base.group, forms=[alternative], weight=0.7, aside=base.aside))
                 else:
                     # 模型补充的新词：单独成组，只加分，不计入覆盖率。
                     terms.append(Term(alternative, "expansion", -1 - next_group, forms=[alternative], weight=0.4))
@@ -903,6 +933,16 @@ def _prefer_translation(rows: list[dict], phrases: list[str] | None = None) -> l
 
 def _phrases(query: Query) -> list[str]:
     return [term.forms[0] for term in query.terms if term.kind == "phrase" and term.forms]
+
+
+def _wanted(query: Query) -> Query:
+    """要写到的词：拿去找段落的、算这篇写没写全的，都只看它们。
+
+    「区别、不同」只排先后：两家都写到的段落本来就找得到，顺口写了「不同」的有几千段，找出来再排要多花半秒。
+    别的一个词也没有的（光写着「区别」），照旧看它。
+    """
+    kept = [term for term in query.terms if not term.aside]
+    return replace(query, terms=kept) if kept else query
 
 
 def _group_tsquery(query: Query, params: dict, *, only_selective: bool, operator: str, prefix: str) -> str:
@@ -1136,8 +1176,10 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
                 found[key] = dict(row)
                 seen.add(key)
 
+    only_companies = not query.content_terms
+    query = _wanted(query)
     groups = {t.group for t in query.terms if t.group >= 0}
-    word_terms = [t for t in query.terms if t.kind in ("word", "phrase", "expansion")]
+    word_terms = query.content_terms
     company_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
     if scope.company_id is not None and scope.company_id not in company_ids:
         company_ids.append(scope.company_id)
@@ -1172,7 +1214,7 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
             if tsq:
                 add_keys(_fts_keys(conn, scope, tsq, params, limit))
         add_rows(_rows_for_keys(conn, keys))
-    if not word_terms:
+    if only_companies:
         companies = [t for t in query.terms if t.kind == "company"]
         targets = [{"id": t.company_id, **_company_lookup(query, t.company_id)} for t in companies]
         if scope.company_id is not None and all(t["id"] != scope.company_id for t in targets):
@@ -2082,6 +2124,29 @@ def focus_share_factor(
     return FOCUS_SHARE_FLOOR + (1 - FOCUS_SHARE_FLOOR) * share / FOCUS_SHARE
 
 
+def _any_of(forms: Collection[str]) -> str:
+    """正则里「写成其中哪一种都算」，和 _form_counter 同一个口径：英文按词边界。"""
+    return "|".join(
+        re.escape(form) if _is_cjk(form) else rf"(?<![A-Za-z0-9]){re.escape(form)}(?![A-Za-z0-9])"
+        for form in sorted(forms, key=len, reverse=True)
+    )
+
+
+def _beside(query: Query) -> list[tuple[re.Pattern, float]]:
+    """问题里挨着写的两个词（「供给侧」「创新」）：段落里也这么挨着写的认法，两个词加起来有多少见。
+
+    写成别的叫法的（「供给端创新」）也算，英文和中文之间空不空一格不管。认法是对着转成小写的段落写的。
+    """
+    terms = {term.text: term for term in reversed(query.terms)}
+    found = []
+    for pair in dict.fromkeys(query.pairs):
+        first, second = (
+            _any_of([form.lower() for form in (terms[text].forms if text in terms else [text])]) for text in pair)
+        both = re.compile(rf"(?:{first})(?:(?<=[a-z0-9])\s|\s(?=[a-z0-9]))?(?:{second})")
+        found.append((both, sum(terms[text].idf for text in pair if text in terms)))
+    return found
+
+
 def _acts_on(query: Query) -> re.Pattern | None:
     """问的是对谁做什么的（「为什么卖美团」「看好腾讯」「学习段永平」）：这个词紧挨着写在名字前面。
 
@@ -2090,10 +2155,7 @@ def _acts_on(query: Query) -> re.Pattern | None:
     names = [form for term in query.terms if term.kind == "company" or term.person for form in term.forms if form]
     if not names:
         return None
-    whom = "|".join(
-        re.escape(name) if _is_cjk(name) else rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])"
-        for name in sorted(names, key=len, reverse=True)
-    )
+    whom = _any_of(names)
     acts = [
         re.escape(form) for term in query.terms if term.kind == "word" and not term.person
         if re.search(rf"{re.escape(term.text)}[了过掉出]?\s*(?:{whom})", query.raw, re.I) for form in term.forms if form
@@ -2162,6 +2224,7 @@ def score_rows(
         else mechanism_factors(rows, semantic, context.mechanism, official)
     )
     acts = _acts_on(query)
+    beside = _beside(query)
     newest = _newest_filings(rows, official) if official else {}
     filed_terms = _inside(query).terms if official else query.terms
     filed_weight = sum(group_weight.get(group, 0.0) for group in {term.group for term in filed_terms})
@@ -2258,11 +2321,7 @@ def score_rows(
             coverage = (own + 0.5 * from_title) / asked_weight
         else:
             coverage = 1.0
-        for first, second in query.pairs:
-            if first + second in text:
-                idf_a = next((t.idf for t in query.terms if t.text == first), 0.0)
-                idf_b = next((t.idf for t in query.terms if t.text == second), 0.0)
-                score += params.phrase_bonus * (idf_a + idf_b)
+        score += params.phrase_bonus * sum(idf for both, idf in beside if both.search(lowered))
         score *= 0.1 + 0.9 * coverage**params.coverage_power
 
         # 公司：段落里确实谈到了这家公司才算；整篇深入谈的文章再加一点。
@@ -2454,6 +2513,10 @@ UNANCHORED = 0.5
 SPEAKING = 1.2
 # 问的是对谁做什么、这段里这个词也挨着他的名字写的（_acts_on），整段的分乘这个数。
 ACTING = 1.2
+# 问两样东西有什么不一样的，「区别、不同、差别、不一样」这一组词的分量。把两家放在一起讲的，常常一个字不提「不同」，
+# 别处顺口写着「不同」的倒很多：算足（1）时「开市客和山姆」第一页丢掉讲毛利、会员费差在哪里的三段；不到 0.1，
+# 「茅台和五粮液」当面问当面答的那段掉到第八。10 组对比的问法、五种分量在正式库上逐段读过，这个数最好。
+DIFFERS_WEIGHT = 0.5
 
 
 def fuse_semantic(
@@ -3056,8 +3119,9 @@ def rank_articles(
     by_article: dict[int, list[Passage]] = defaultdict(list)
     for passage in scored:
         by_article[passage.article_id].append(passage)
-    groups = {t.group for t in query.terms if t.group >= 0}
-    filed_groups = {t.group for t in _inside(query).terms if t.group >= 0}
+    wanted = _wanted(query)
+    groups = {t.group for t in wanted.terms if t.group >= 0}
+    filed_groups = {t.group for t in _inside(wanted).terms if t.group >= 0}
     company_groups = {t.group for t in query.terms if t.group >= 0 and t.kind == "company"}
     titles = {p.article_id: p.title for p in scored}
     asked = {t.company_id for t in query.terms if t.kind == "company"}
@@ -3224,6 +3288,7 @@ def full_match_counts(conn, query: Query, scope: Scope) -> dict[str, int]:
     每个候选各查一遍（「"广告加载率" -腾讯」3 到 5 秒）；有时又拿整张块表做哈希连接，每块正文都过一遍
     （「Apple -回购」1.7 秒）。见 docs/retrieval.md「引号和排除词的篇数」。
     """
+    query = _wanted(query)
     params: dict = {}
     word_groups = Query(**{**query.__dict__, "terms": [t for t in query.terms if t.kind != "company"]})
     tsq = _full_match_tsquery(word_groups, params) if word_groups.terms else ""
