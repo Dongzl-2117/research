@@ -181,6 +181,13 @@ def chunk_url(article_id: int, first: int, anchor: str = "", last: int | None = 
 _SNIPS = 16
 _SNIP = 16
 _NOT_LETTERS = re.compile(r"[\W_]+")
+# 财报的列名换了写法，表里每隔十几个字就断一截，数还是那几个：三位以上的数也比，年份不比。
+_FIGURE = re.compile(r"(?<![\d,.])(?!(?:19|20)\d\d(?![\d,.]))\d[\d,.]+\d")
+
+
+def _written(text: str) -> tuple[str, frozenset[str]]:
+    """一段话里只剩字和数字的样子，和里面的那些数。"""
+    return _NOT_LETTERS.sub("", text), frozenset(_FIGURE.findall(text))
 
 
 def moved_links(conn, cited: Sequence[Mapping]) -> dict[int, str]:
@@ -203,43 +210,45 @@ def moved_links(conn, cited: Sequence[Mapping]) -> dict[int, str]:
     )]
     if not changed:
         return {}
-    bodies: dict[tuple[int, str], dict[int, str]] = defaultdict(dict)
+    bodies: dict[tuple[int, str], dict[int, tuple[str, frozenset[str]]]] = defaultdict(dict)
     anchors = {}
     for row in conn.execute(
         "SELECT article_id, ord, lang, anchor, body FROM article_chunks WHERE article_id = ANY(%s)",
         (list({cited[at]["article_id"] for at in changed}),),
     ):
-        bodies[row["article_id"], row["lang"]][row["ord"]] = _NOT_LETTERS.sub("", row["body"])
+        bodies[row["article_id"], row["lang"]][row["ord"]] = _written(row["body"])
         anchors[row["article_id"], row["ord"]] = row["anchor"]
     moved = {}
     for at in changed:
         article_id, was, lang = cited[at]["article_id"], cited[at]["ord"], cited[at].get("lang") or ""
-        place = _holding(_NOT_LETTERS.sub("", cited[at]["text"]), was, bodies[article_id, lang])
+        place = _holding(cited[at]["text"], was, bodies[article_id, lang])
         if place and place != (was, was):
             moved[at] = chunk_url(article_id, place[0], anchors[article_id, place[0]], place[1])
     return moved
 
 
-def _holding(text: str, was: int, bodies: Mapping[int, str]) -> tuple[int, int] | None:
-    """写着这段话的是第几块到第几块。text 和 bodies 都只剩字和数字。
+def _holding(
+    said: str, was: int, bodies: Mapping[int, tuple[str, frozenset[str]]],
+) -> tuple[int, int] | None:
+    """写着这段话的是第几块到第几块。bodies 是每一块 _written 以后的样子。
 
-    整段原样还在的就是它，几块一样的取离原来最近的。改过几个字、换了切法的，认写着最多截的那一块；这段话
-    切成了两半的，紧挨着的那一块写着剩下的（要四分之一以上），一起算上。连四分之一都没写着，算没找到。
+    整段原样还在的就是它，几块一样的取离原来最近的。改过几个字、换了切法的，认写着最多截、最多个数的那一块；
+    这段话切成了两半的，紧挨着的那一块写着剩下的（要四分之一以上），一起算上。连四分之一都没写着，算没找到。
     """
-    same = [ord_ for ord_, body in bodies.items() if body == text]
+    text, figures = _written(said)
+    same = [ord_ for ord_, (body, _figures) in bodies.items() if body == text]
     if same:
         nearest = min(same, key=lambda ord_: abs(ord_ - was))
         return nearest, nearest
     step = max(1, (len(text) - _SNIP) // (_SNIPS - 1))
     snips = {text[at : at + _SNIP] for at in range(0, max(1, len(text) - _SNIP + 1), step)}
-    held = {ord_: sum(snip in body for snip in snips) for ord_, body in bodies.items()}
-    best = max(held, key=lambda ord_: (held[ord_], -abs(ord_ - was)), default=None)
-    if best is None or held[best] * 4 < len(snips):
+    has = {
+        ord_: {snip for snip in snips if snip in body} | figures & numbers for ord_, (body, numbers) in bodies.items()}
+    most = len(snips) + len(figures)
+    best = max(has, key=lambda ord_: (len(has[ord_]), -abs(ord_ - was)), default=None)
+    if best is None or len(has[best]) * 4 < most:
         return None
-    rest = [snip for snip in snips if snip not in bodies[best]]
-    beside = [
-        ord_ for ord_ in (best - 1, best + 1) if sum(snip in bodies.get(ord_, "") for snip in rest) * 4 >= len(snips)
-    ]
+    beside = [ord_ for ord_ in (best - 1, best + 1) if len(has.get(ord_, set()) - has[best]) * 4 >= most]
     return min([best, *beside]), max([best, *beside])
 
 
