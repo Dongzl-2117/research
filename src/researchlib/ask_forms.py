@@ -310,7 +310,7 @@ SPOKEN = (*PAGE_FORMS, "day")
 # 文章页上的几种，回答写在那一句旁边。资料少、一次写完，次数和排队都跟上面几种分开算（ask.over_quota）。
 NOTE_FORMS = tuple(form.id for form in FORMS.values() if form.article)
 # 写法改得多了就加一：同一个问题 30 天里写过的直接打开旧的那篇，只认同一版的（ask.start 的 reuse）。
-VERSION = 6
+VERSION = 7
 # 从这一版起，前七种问法交出来的是挑好的原文（ask_arrange）。以前的是一篇文章，页面照旧排。
 ARRANGED = 4
 

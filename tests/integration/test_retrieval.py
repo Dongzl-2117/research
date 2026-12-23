@@ -835,10 +835,15 @@ def test_words_the_dictionary_lacks_are_searched_the_way_the_library_writes_them
     assert words("能力圈") == ["能力圈"] and words("什么是能力圈") == ["能力圈"]
     assert words("内卷") == ["内卷"] and words("外卖内卷") == ["外卖", "内卷"]
     assert words("比特币") == ["比特币"]
-    # 一个能找的词都没有的，搜索页照字面找；问库照旧当成要这个范围里的概览。
-    assert words("酒") == [] and words("酒", literal=True) == ["酒"]
-    asked = analyze(conn, "总结一下最近的观点", sources)
-    assert asked.overview and not asked.terms
+    # 一个能找的词都没有的，搜索页照字面找；问库也是，只有说不出在问什么的才当成要这个范围里的概览。
+    assert words("酒") == [] and words("酒", literal=True) == words("酒", topical=True) == ["酒"]
+    for text in ("什么是好公司", "小公司怎么活", "为什么贵"):
+        assert words(text, topical=True) == [text]
+    for text in (
+        "总结一下最近的观点", "帮我总结", "大家在聊什么", "汇总这一天", "有什么新的", "2025 年写了什么", "怎么看",
+    ):
+        asked = analyze(conn, text, sources, topical=True)
+        assert asked.overview and not asked.terms, text
     with TestClient(create_app(settings)) as client:
         def found(text):
             items = client.get("/api/v1/search", params={"q": text, "level": "article"}).json()["items"]

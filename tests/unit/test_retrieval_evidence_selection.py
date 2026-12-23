@@ -75,6 +75,41 @@ def test_zero_df_without_vectors_returns_no_unrelated_overview(monkeypatch):
     assert found.passages == [] and not found.query.overview
 
 
+def test_a_question_that_only_names_a_company_reads_what_the_search_page_would_list(monkeypatch):
+    """「腾讯」按这门生意怎么赚钱排，「腾讯贵吗」按这句话排，和检索页一样；几家公司的、页面给的概览照旧。"""
+    company = r.Term('腾讯', 'company', 0, forms=['腾讯'], company_id=1, df=3, idf=1)
+    row = dict(article_id=1, ord=0, body='替商家把人找来，按成交收钱。', heading='', title='合成',
+               source_id='synthetic', published_at=None)
+    ranked = []
+
+    def meaning(conn, got, scope, rows, **_options):
+        ranked.append(got)
+        return rows, {}
+
+    def score(conn, got, rows, **_options):
+        ranked.append(got)
+        return []
+
+    monkeypatch.setattr(r, 'load_company_rows', lambda c: [])
+    monkeypatch.setattr(r, '_candidates', lambda *a, **k: [row])
+    monkeypatch.setattr(r, 'semantic_candidates', meaning)
+    monkeypatch.setattr(r, 'without_reports', lambda c, rows: rows)
+    monkeypatch.setattr(r, 'score_rows', score)
+
+    def asked(raw, companies=1, bare=False, **options):
+        ranked.clear()
+        named = [{'id': number} for number in range(1, companies + 1)]
+        found = query(raw=raw, terms=[company], companies=named, overview=True, bare=bare)
+        monkeypatch.setattr(r, 'analyze', lambda *a, **k: found)
+        r.retrieve(Conn(), raw, Scope(source_ids=['synthetic']), [SimpleNamespace(id='synthetic')], **options)
+        return [(got.raw, got.overview) for got in ranked]
+
+    assert asked('腾讯', bare=True) == [(f'腾讯 {r.BUSINESS}', False)] * 2
+    assert asked('腾讯贵吗') == [('腾讯贵吗', False)] * 2
+    assert asked('腾讯和网易', companies=2, bare=True) == [('腾讯和网易', True)]
+    assert asked('腾讯', bare=True, preset=True) == [('腾讯', True)]
+
+
 @pytest.mark.parametrize('restriction', ['date', 'company', 'author', 'source'])
 def test_globally_known_content_without_scoped_evidence_stays_empty(monkeypatch, restriction):
     """词在别处出现过，不等于所选范围里有证据。"""

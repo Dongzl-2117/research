@@ -31,6 +31,8 @@ NUMBER_TYPES = frozenset("mq")
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
 # 跟在一个词后面只说在哪儿：「朋友圈里」「能力圈外」找的还是前面那个词。
 PLACES = frozenset("里中上下内外")
+# 只说什么时候、是不是新的。
+WHEN = frozenset("年月周日天新")
 # 去掉它意思就反了的副词。别的副词（太、越、更、都）去掉，要找的还是那件事。
 NEGATIVE = frozenset("不没未无非")
 # 「是不是」「会不会」「值不值得」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「值得」「贵」「重要」。
@@ -104,17 +106,18 @@ def recut(
 
     两种切点要看一看：前一截带上后一截的头一个字也是词典里的词（entries，从 crossings 里挑出来的）；后一截库里很少写
     （「小红书会涨」的「书会」）。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是「特」，挪；
-    「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。剩下的半截用 cut 重新切。
+    「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。挪完两截都用 cut 重新切：「高毛利不一定好」切成
+    「不一」「定好」，挪出来的「不一定」是「不」「一定」，不是要找的词。
     """
     found = list(pieces)
     at = 0
     while at + 1 < len(found):
         left, right = found[at], found[at + 1]
         if _touching(left, right) and _crossed(left.text, right.text, written, entries):
-            end = left.end + 1
             found[at:at + 2] = [
-                Piece(left.text + right.text[0], left.kind, left.start, end),
-                *(Piece(part.text, part.kind, end + part.start, end + part.end) for part in cut(right.text[1:])),
+                Piece(part.text, part.kind, start + part.start, start + part.end)
+                for text, start in ((left.text + right.text[0], left.start), (right.text[1:], left.end + 1))
+                for part in cut(text)
             ]
         at += 1
     return found
@@ -143,6 +146,11 @@ def words(
     found: list[tuple[int, int, str]] = []
     for line in _lines(pieces, skipped):
         found.extend(_read(line, written, total, searchable))
+    # 「什么是好公司」「小公司怎么活」只剩这一个词：照字面找来的大半是顺口提到它的，不如按整句的意思找。
+    # 旁边还有别的词的（「好公司的标准」）一起找。
+    parts = [[piece for piece in pieces if left <= piece.start < right] for left, right, _word in found]
+    if all(_everyday(part, [searchable(piece) for piece in part]) for part in parts):
+        found = []
     if alone and _typed_alone(pieces, found, written, total, skipped):
         return [_text(pieces)]
     # 一串单字里什么都没认出来的，照字面整截去找。
@@ -228,6 +236,21 @@ def means_something(piece: Piece) -> bool:
     return not _idle(piece) and (piece.kind not in BREAKING_TYPES or not is_cjk(piece.text))
 
 
+def says_what(piece: Piece) -> bool:
+    """这一截说得出在问什么：「酒」「贵」「好公司」的「好」。
+
+    「帮我总结」「大家在聊什么」「汇总这一天」「有什么新的」说不出，要的是这个范围里都写了些什么。
+    """
+    return piece.kind in KEEP_TYPES and piece.kind != "v" and piece.text not in WHEN and means_something(piece)
+
+
+def _everyday(parts: Sequence[Piece], known: Sequence[bool]) -> bool:
+    """「好公司」「大公司」「小公司」：一个形容词带一个名词，两截都太常见，哪个都不能单独拿去找。"""
+    return (
+        len(parts) == 2 and parts[0].single and parts[0].kind == "a" and parts[1].kind == "n" and not any(known)
+    )
+
+
 def _seams(parts: Sequence[Piece], written: Written, total: int) -> list[float]:
     """从每一处接缝断开，连着写的块数是两边碰巧落在同一块里的多少倍。"""
     whole = written(_text(parts))
@@ -267,6 +290,8 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
         return 0.0
     if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
         return TIGHT
+    if _everyday(parts, known):
+        return SINGLES
     if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):
         return TIGHT
     if parts[0].single and parts[0].kind == ADVERB_TYPE and parts[0].text not in NEGATIVE and any(known):

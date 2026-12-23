@@ -256,6 +256,14 @@ def test_what_is_shown_does_not_stop_before_the_point():
      "青石的利润守得住，是因为竞争对手养不起修理队"),
     ("同行当然知道竞争会打掉利润，可谁也不肯先停下来，停下来的那家店客人马上就走光了，再也回不来。",
      "同行当然知道竞争会打掉利润"),
+    # 「不是……，而是……」画到后半句，要说的在那里。
+    ("洗衣店扛得住竞争，利润不是靠位置好守住的，而是靠机器从来不坏，客人哪天来都洗得上，慢慢就不去别家了，这一点很少有人提起。",
+     "洗衣店扛得住竞争，利润不是靠位置好守住的，而是靠机器从来不坏"),
+    # 引号配成对：开头掐掉的那半个补回来，后面的也补上。
+    ("“竞争把利润打光”这句话在青石街上听了三十年，说的人换了好几批，店倒是越开越多，谁也没有真的走。",
+     "“竞争把利润打光”这句话在青石街上听了三十年"),
+    ("王小明把这条街上的竞争叫作“拿利润换时间”，这话说得不客气，听的人倒是都笑了，笑完接着去进货，谁也没当真。",
+     "王小明把这条街上的竞争叫作“拿利润换时间”"),
 ])
 def test_the_underline_does_not_stop_at_half_a_sentence(line, key):
     assert readable.excerpt([line], [(1.0, ["竞争"]), (1.0, ["利润"])]).key == key
@@ -272,6 +280,50 @@ def test_an_excerpt_long_enough_stops_where_the_paragraph_ends():
     # 同一段里还有话就接着带；这一段太短，下一段照带。
     assert readable.excerpt([told + turn], SHOP).text == told + turn
     assert readable.excerpt([WHY, REST], SHOP).text.replace("\n", "") == WHY + REST
+
+
+STREET = [(1.0, ("青石",)), (1.0, ("利润",))]
+# 130 字以上的一句，会在逗号处再分成两截。
+ONE_BREATH = (
+    "青石洗衣的利润一半来自大学城那几条街，学生没有洗衣机，一个礼拜来两趟，机器从早转到晚，房租却比市中心便宜一半，"
+    "店里只留一个人看着，坏了的机器当天晚上就有人来修，"
+    "所以同样一台机器别家一天洗六桶它能洗十一桶，多出来的五桶几乎都是赚的，这笔账算下来别人很难跟着学，学了也找不到第二个大学城。"
+)
+
+
+def test_a_colon_is_not_where_a_passage_ends():
+    """写到搜的词的那一行停在冒号上：要说的在后面，连后面那句一起摆，前面那段就不带了。"""
+    before = "青石洗衣的客人比同行多，靠的是学生：一台机器一天能多洗五桶。" + "店里的灯晚上十点才关。" * 8
+    point = ["青石守住利润还有第二样东西：", "一是机器当天就有人修，" + "二是换一家就得重新办卡，" * 9 + "很麻烦。"]
+    assert readable.excerpt([before, *point], STREET).text == "\n".join(point)
+    # 后面什么都没有了，才停在冒号上。
+    assert readable.excerpt([point[0]], STREET).text == point[0]
+
+
+def test_both_ends_are_whole_sentences_when_there_is_room():
+    """一句话太长、在逗号处分成两截的：后面带得下就把它说完，前面带不下整句就一截都不带。"""
+    assert len(ONE_BREATH) > readable.LONG
+    assert readable.excerpt([ONE_BREATH, "对面的店去年关了。" * 9], STREET).text == ONE_BREATH
+    told = "青石的利润就是这样一桶一桶洗出来的，" + "客人排队的时候还会顺手买一瓶洗衣液，" * 5 + "这也是钱。"
+    shown = readable.excerpt([ONE_BREATH.replace("青石", "这家").replace("利润", "收入"), told], STREET)
+    assert shown.text == told
+    # 原文在逗号后面换了行的，也是一句话。
+    broken = [
+        "青石的利润靠学生撑着，" + "一台机器一天能洗十一桶，" * 8 + "但",
+        "暑假学校没人，" + "机器就停在那里，" * 8 + "很可惜。",
+    ]
+    assert readable.excerpt([*broken, "对面的店去年关了。" * 20], STREET).text == "\n".join(broken)
+
+
+def test_pointing_to_another_article_is_not_part_of_the_point():
+    """「（参考：某篇的标题）」夹在中间照原样，不拿它开头，也不停在它上面。"""
+    told = "青石的利润靠学生撑着，学校在哪里，店就开到哪里，别处的客人它并不太在意。"
+    aside = ["（参考：", "大学城的生意经）"]
+    assert readable.excerpt([told + aside[0], aside[1], "对面的店去年关了。" * 20], STREET).text == told
+    title = ["（参考：", "青石的利润从哪里来）"]
+    assert readable.excerpt(["门口的灯坏了很久。" + title[0], title[1], told], STREET).text == told
+    # 切块切在括号前半边上的，不摆那半个括号。
+    assert readable.excerpt([told + "（"], STREET).text == told
 
 
 def test_what_was_told_before_is_not_told_again():

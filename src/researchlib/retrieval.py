@@ -58,7 +58,8 @@ STOPWORDS = frozenset(
         "我们", "你们", "一下", "一些", "以及", "还是", "可以", "应该", "关于", "对于", "有关", "相关", "文章",
         "作者", "库里", "资料", "内容", "出处", "梳理", "汇总", "总结", "整合", "介绍", "分析", "问题", "情况",
         "怎样", "多少", "意味着", "还有", "各位", "分别", "主要", "核心", "每条", "条带", "一般", "大家", "公司",
-        "这家公司", "今天", "昨天", "一天", "当天", "这周", "本周", "这几天", "这段时间", "这一天",
+        "这家公司", "一家", "请问", "不见得",
+        "今天", "昨天", "一天", "当天", "这周", "本周", "这几天", "这段时间", "这一天",
         "说了", "讲了", "写了",
     }
 )
@@ -666,11 +667,13 @@ def analyze(
     company_rows: list[dict] | None = None,
     expansions: dict[str, list[str]] | None = None,
     literal: bool = False,
+    topical: bool = False,
 ) -> Query:
     """把问题拆成公司、作者、短语、排除词和检索词。expansions 是模型给的同义词：{原词: [同义词]}。
 
-    literal：一个能找的词都没有时（「酒」「公司」「怎么看」）照字面整截去找，搜索页用。问库不用：
-    「总结一下最近的观点」这样的，没有词就是要范围里各篇的开头。
+    literal：一个能找的词都没有时（「酒」「公司」「怎么看」）照字面整截去找，搜索页用。
+    topical：说得出在问什么的（「酒」「什么是好公司」）才这样，问库用。「总结一下最近的观点」「帮我总结」「2025 年写了
+    什么」说不出，要的是范围里各篇的开头。
     """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").strip()[:500]
@@ -711,6 +714,7 @@ def analyze(
     piece_group = -1
     piece_cursor = 0
     bare = not phrases
+    told = False
     # 先在整句标出跨空格的名字，避免把 Ping An Bank 拆成普通词或错认成 Ping An。
     name_spans = [
         match.span() for name in author_names if " " in name
@@ -748,6 +752,7 @@ def analyze(
         masked = apart(query_words.asked(masked))
         rest = _pieces(conn, masked)
         tokens = _content_tokens(conn, rest, alone=whole)
+        told = told or any(query_words.says_what(part) and part.text not in STOPWORDS for part in rest)
         if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
             bare = False
             # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
@@ -769,6 +774,10 @@ def analyze(
             terms.append(Term(text_, kind, group, forms=forms, weight=weight, company_id=company_id))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
+    recent = any(word in raw for word in RECENT_WORDS)
+    timeline = any(word in raw for word in TIMELINE_WORDS)
+    if topical and told and not (recent or timeline or years):
+        literal = True
     if literal and not terms and not authors:
         terms = [
             Term(piece, "word", group, forms=[piece])
@@ -796,8 +805,6 @@ def analyze(
         keep = {id(t) for t in sorted(originals, key=lambda t: t.idf, reverse=True)[:12]}
         terms = [t for t in terms if t.kind == "expansion" or id(t) in keep]
     content = [t for t in terms if t.kind in ("word", "phrase")]
-    recent = any(word in raw for word in RECENT_WORDS)
-    timeline = any(word in raw for word in TIMELINE_WORDS)
     author_intent = any(word in raw for word in AUTHOR_INTENT)
     return Query(
         raw=raw,
@@ -2632,13 +2639,15 @@ def retrieve(
     # 模型补的要点不是检索词，只拿来按意思找（见 semantic_candidates），不进 analyze。
     aspects = [str(text) for text in (expansions or {}).get(ASPECTS_KEY) or [] if str(text).strip()]
     words = {key: value for key, value in (expansions or {}).items() if key != ASPECTS_KEY} or None
-    query = analyze(conn, question, sources, company_rows=company_rows, expansions=words)
+    # 只问一篇的，没有词能找就从头读那一篇（_retrieve_article）。
+    query = analyze(
+        conn, question, sources, company_rows=company_rows, expansions=words, topical=scope.article_id is None)
     # 明确的按日概览仍按日期取文章；内容词零命中不能据此改成概览。
     if (scope.date_from or scope.date_to) and re.fullmatch(
         r"(?:这一天|当天|这天)(?:大家)?(?:都)?在聊(?:什么|啥)[？?。!！\s]*", query.raw
     ):
         query = preset_query(query)
-    # 语义检索只用在有具体内容的问题上：「汇总这一天」「库里怎么看腾讯」这类没有可比的语义。
+    # 语义检索只用在有具体内容的问题上：「汇总这一天」「帮我总结」这类没有可比的语义。
     semantic_ok = not preset and any(t.kind in ("word", "phrase") for t in query.terms)
     semantic_only = semantic_ok and not any(t.df > 0 for t in query.terms if t.kind in ('word', 'phrase'))
     if preset:
@@ -2652,6 +2661,9 @@ def retrieve(
                 query = replace(query, terms=kept, overview=not content)
     if by_author:
         query = replace(query, author_intent=True)
+    # 只认出一家公司名的，和检索页一样按意思排：AI 读的就是读者搜到的那些。几家的照旧按公司轮流取（select）。
+    sought = _about_business(query, scope) if not preset and len(query.companies) == 1 else query
+    semantic_ok = semantic_ok or sought is not query
     effective = _scope_for_question(scope, query, sources) if narrow else scope
     sources_by_id = {source.id: source for source in sources}
     if scope.article_id is not None:
@@ -2664,9 +2676,9 @@ def retrieve(
         budget = replace(budget, per_article=max(budget.per_article, TREE_PER_ARTICLE))
     official = official_ids(sources)
     per_channel = min(CANDIDATES, max(400, budget.passages * 8))
-    if semantic_ok and not query.overview and embeddings.ready(conn):
+    if semantic_ok and not sought.overview and embeddings.ready(conn):
         # 问题（和要点）的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
-        for text in [query.raw, *aspects[:aspect_limit]]:
+        for text in [sought.raw, *aspects[:aspect_limit]]:
             embeddings.prefetch_query_vector(text)
     effective, rows = _viewed(
         conn, query, effective, official, limit=per_channel, enough=budget.passages * 6)
@@ -2679,16 +2691,16 @@ def retrieve(
     if drop is not None:
         rows = [row for row in rows if not drop(row)]
     semantic: dict[tuple[int, int], float] = {}
-    if semantic_ok and not query.overview:
+    if semantic_ok and not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
+            conn, sought, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
             aspect_limit=aspect_limit, drop=drop, official=official,
         )
     rows = without_reports(conn, rows)
     scored = score_rows(
-        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+        conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
-    picked = select(scored, query, budget, sources_by_id, scope=effective)
+    picked = select(scored, sought, budget, sources_by_id, scope=effective)
     # 具体内容在当前范围没有词汇或语义证据时，保持无证据。
     # 概览意图已在 analyze / preset_query 中确定，不能因召回为空而丢掉问题里的内容条件。
     if purpose in CONTEXT_PURPOSES:

@@ -193,6 +193,17 @@ def test_a_sentence_cut_at_a_comma_gets_dots_until_opened():
     assert _plain(html.replace('<span class="cut">……</span>', "")) == line
 
 
+def test_a_numbered_point_does_not_look_cut_off():
+    """长长一句数着「1、2、3」讲，从第三条摆起：它自己就是开头，前面不写省略号。从半句上起的照写。"""
+    before = "1.东西卖得便宜，" + "搬一次货就上架，" * 9
+    counted = before + "3.店开在城郊，房租低，停车也方便。"
+    at = readable.Unit(0, len(before), len(counted))
+    assert "……" not in search_pages.words(readable.show([counted], at, at))
+    plain = before + "店开在城郊，房租低，停车也方便。"
+    at = readable.Unit(0, len(before), len(plain))
+    assert '<span class="cut">……</span>店开在城郊' in search_pages.words(readable.show([plain], at, at))
+
+
 def _page(**extra):
     env = Environment(
         loader=FileSystemLoader(search_pages.__file__.rsplit("/", 1)[0] + "/templates"),
