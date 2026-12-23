@@ -32,6 +32,7 @@ from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
+from researchlib.filings.topic import TOLD, Groups, named, telling
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -1186,14 +1187,33 @@ def asked_filings(
     within = sorted(official.intersection(scope.source_ids))
     if not ids or not within or query.author_intent or query.authors or scope.article_id or scope.tree_id:
         return None, []
-    text = query.raw
-    for start, end, _company_id in cached_matcher("aho", company_rows).spans(query.raw):
-        text = text[:start] + " " * (end - start) + text[end:]
-    found = asked(text, datetime.now(ZoneInfo("Asia/Shanghai")).date())
+    found = asked(_unnamed(query.raw, company_rows), datetime.now(ZoneInfo("Asia/Shanghai")).date())
     if found is None:
         return None, []
     return found, [article for article in _filings_of(conn, ids, replace(scope, source_ids=within))
                    if found.fits(article["title"])]
+
+
+def _unnamed(text: str, company_rows: list[dict]) -> str:
+    """公司名换成一样长的空格。又写了它的产品（「腾讯财报 视频号」「苹果年报 iPhone」），产品留着：问的是它。"""
+    rows = {int(row["id"]): row for row in company_rows}
+    spans = [
+        (start, end, company_id, _product(text[start:end], rows[company_id]))
+        for start, end, company_id in cached_matcher("aho", company_rows).spans(text)
+    ]
+    called = {company_id for _start, _end, company_id, product in spans if not product}
+    for start, end, company_id, product in spans:
+        if not (product and company_id in called):
+            text = text[:start] + " " * (end - start) + text[end:]
+    return text
+
+
+def _product(said: str, company: dict) -> bool:
+    """这个别名是它的产品，不是公司的另一个叫法、股票代码。"""
+    said = said.casefold()
+    names = [(company[key] or "").casefold() for key in ("name_zh", "name_en")]
+    written = next((alias for alias in company["aliases"] or [] if alias.casefold() == said), said)
+    return not written.isupper() and not any(name and (said in name or name in said) for name in names)
 
 
 def _filings_of(conn, company_ids: list[int], scope: Scope) -> list[dict]:
@@ -1212,22 +1232,24 @@ def _filings_of(conn, company_ids: list[int], scope: Scope) -> list[dict]:
 
 def _filings_ahead(
     conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict], *, alone: bool,
-) -> tuple[list[Fragment], list[int]]:
-    """搜索结果最前面摆哪几份财报。
+) -> tuple[list[Fragment], bool]:
+    """搜索结果最前面摆哪几份财报，一份一段；还有：是不是只要里面的一块（同一份里别处写到的，下面照列）。
 
-    搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），每一份先给看它报收入和利润的那几行。问到
-    里面哪一块的（「茅台年报 直销」），给是哪几份，照旧按写到的词找（_split_named）。
+    搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），先给看它报收入和利润的那几行。问到里面哪一块
+    的（「茅台年报 直销」），给公司自己讲它的那几句（filings.topic）；最近那一份没讲的，往前找到讲了的，都没讲的不摆。
     """
     found, articles = asked_filings(conn, query, scope, official, company_rows)
-    if found is not None and not found.every:
-        articles = found.reading(articles, FILINGS_FIRST)
-    elif found is None and alone:
+    if found is None and alone:
         within = replace(scope, source_ids=sorted(official.intersection(scope.source_ids)))
         articles = _filings_of(conn, [int(company["id"]) for company in query.companies], within)
-    ids = [item["id"] for item in articles[:FILINGS_FIRST]]
-    if found is not None and not found.whole and _names_a_part(query):
-        return [], ids
-    chunks: dict[int, list[dict]] = defaultdict(list)
+    groups = _part(query, found.part) if found and not found.whole else ()
+    if found and found.around and groups:
+        return [], False
+    wanted = articles if found is None or found.every else found.reading(articles, FILINGS_FIRST)
+    # 问里面哪一块、没说哪一期的，最近那一份没好好讲，再往前找。
+    earlier = [article for article in articles if article not in wanted] if groups and not found.dated else []
+    ids = [article["id"] for article in [*wanted, *earlier][:FILINGS_FIRST]]
+    chunks: dict[int, list[dict]] = {article_id: [] for article_id in ids}
     for row in conn.execute(
         f"""
         SELECT {_SELECT_COLUMNS}
@@ -1239,28 +1261,55 @@ def _filings_ahead(
         (ids,),
     ):
         chunks[row["article_id"]].append(row)
-    return [_opening(chunks[article_id]) for article_id in ids if chunks[article_id]], []
+    if not groups:
+        return [_opening(rows) for rows in chunks.values() if rows], False
+    told = [_telling(rows, groups) for rows in chunks.values()]
+    ahead = [one for one in told[:len(wanted)] if one]
+    if earlier and all(one.score < TOLD for one in ahead):
+        ahead = sorted((one for one in told if one), key=lambda one: one.score < TOLD)[:1]
+    return ahead, True
+
+
+def _part(query: Query, part: str) -> Groups:
+    """在财报里找哪几个词，带上财报里的叫法。part 是问题里说哪一块的那几个字（Asked.part）。
+
+    产品名（「腾讯财报 视频号」）算公司的别名，单独写着的一个字（「阿里巴巴财报 云」）搜不了，都不在检索词里，照样要找。
+    """
+    text, left = query.raw.casefold(), part.casefold()
+
+    def asked_for(term: Term) -> bool:
+        at = text.find(term.text.casefold())
+        return term.kind in ("word", "phrase") and not _outside(term) and (
+            at < 0 or bool(left[at:at + len(term.text)].strip()))
+
+    groups = replace(query, terms=[term for term in query.terms if asked_for(term)]).snippet_groups()
+    known = {form.casefold() for _weight, forms in groups for form in forms}
+    more = {form.casefold() for term in query.terms if term.kind == "company" for form in term.forms if len(form) > 1}
+    more = {word for word in more if word in left} | {
+        word for word in left.split() if len(word) == 1 and _is_cjk(word) and word in text.split()}
+    most = max((weight for weight, _forms in groups), default=1.0)
+    return named([*groups, *((most, [word]) for word in sorted(more - known))])
 
 
 def _opening(rows: list[dict]) -> Fragment:
     """一份财报先给看它报收入和利润的那几行。rows 是它的各段，按先后。"""
     told = opening(rows)
-    blocks = [_passage_from_row(row) for row in rows[told.at[0] : told.at[-1] + 1]]
+    return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
+
+
+def _telling(rows: list[dict], groups: Groups) -> Fragment | None:
+    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起。没讲的是 None。"""
+    told = telling(rows, groups)
+    return _ahead([rows[told[0]]], near=told[1], score=told[2], groups=groups) if told else None
+
+
+def _ahead(rows: list[dict], *, score: float = 0.0, **shown) -> Fragment:
+    blocks = [_passage_from_row(row) for row in rows]
     peak = blocks[0]
     return Fragment(
         peak.article_id, peak.title, peak.source_id, peak.published_at, peak.heading or "", peak.lang, peak, blocks,
-        peak.score, False, asked=True, quotes=told.lines,
+        score, False, asked=True, **shown,
     )
-
-
-def _split_named(items: list, ids: list[int], full: Callable[[object], bool]) -> tuple[list, list]:
-    """点了名的那几份财报，把搜的词写全了的那一条挑出来放在最前面，一份一条。返回（挑出来的, 其余的）。"""
-    best: dict[int, object] = {}
-    for item in items:
-        if item.article_id in ids and full(item):
-            best.setdefault(item.article_id, item)
-    ahead = [best[article_id] for article_id in ids if article_id in best]
-    return ahead, [item for item in items if item is not best.get(item.article_id)]
 
 
 # —— 语义召回 ——
@@ -2911,7 +2960,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     )
     ordered = rank_articles(scored, query, company_rows, official)
     share = official_share(query, effective)
-    ahead, named = _filings_ahead(
+    ahead, _within = _filings_ahead(
         conn, query, effective, official, company_rows, alone=query.overview and within is effective)
     top = max((hit.score for hit in ordered), default=1.0)
     first = [
@@ -2920,9 +2969,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     ]
     shown = {hit.article_id for hit in first}
     ordered = [hit for hit in ordered if hit.article_id not in shown]
-    chosen, others = _split_named(
-        hold_back([h for h in ordered if h.full], official, share), named, lambda hit: not hit.semantic)
-    full_hits = first + chosen + others
+    full_hits = first + hold_back([h for h in ordered if h.full], official, share)
     partial_hits = hold_back([h for h in ordered if not h.full], official, share)
     counts = full_match_counts(conn, query, effective)
     # 文章级索引要全部词落在同一处（原文、译文或同一张图）：词分在正文和截图里的那篇数不到，
@@ -3106,6 +3153,8 @@ class Fragment:
     more: int = 0  # 这篇还有几处（只在它在列表里的最后一个片段上给）
     asked: bool = False  # 点名要的那份财报（_filings_ahead），固定在最前面，不和别的比分数
     quotes: tuple[str, ...] | None = None  # 先摆这几行原话，空的从头摆；None 是按搜的词挑
+    near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
+    groups: Groups = ()
 
     @property
     def first(self) -> int:
@@ -3395,13 +3444,13 @@ def search_fragments(
         article_total = len(listed)
     else:
         listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
-        ahead, named = _filings_ahead(
+        ahead, part = _filings_ahead(
             conn, query, effective, official, company_rows, alone=query.overview and within is effective)
-        shown = {filing.article_id for filing in ahead}
-        chosen, others = _split_named(
-            [fragment for fragment in listed if fragment.article_id not in shown], named,
-            lambda fragment: fragment.peak.coverage >= 0.99)
-        listed = [*ahead, *(replace(fragment, asked=True) for fragment in chosen), *others]
+        shown = {filing.article_id: filing.first for filing in ahead}
+        listed = ahead + [
+            fragment for fragment in listed if fragment.article_id not in shown
+            or part and not fragment.first <= shown[fragment.article_id] <= fragment.last
+        ]
         article_total = 0
     article_sources = {f.article_id: f.source_id for f in listed}
     return FragmentResult(

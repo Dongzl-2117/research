@@ -27,6 +27,7 @@ from markupsafe import Markup
 
 from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
 from researchlib.filings import on_request
+from researchlib.filings.topic import footnote
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
@@ -241,13 +242,17 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=()) -> readable.Shown:
     """一段原文先摆哪几句、哪半句画线。公司财报的表格连表名一起摆，至少摆几行，单看一行数不知道在比什么。
 
-    点名要的那份财报（「腾讯 财报」）正文里没有这几个字，先摆它报收入和利润的那几行（fragment.quotes）。
+    点名要的那份财报（「腾讯 财报」）正文里没有这几个字，先摆它报收入和利润的那几行（fragment.quotes）；问的是里面
+    哪一块的，从公司讲它的那一句摆起（fragment.near）。
     """
     lines = readable.tidy(fragment.text)
     if fragment.quotes is not None:
         shown = readable.quoted(lines, fragment.quotes)
+    elif fragment.near:
+        shown = readable.excerpt(lines, fragment.groups, near=fragment.near, skip=footnote)
     else:
-        shown = readable.excerpt(lines, groups, near=fragment.peak.body or "", told=told, asked=asked)
+        shown = readable.excerpt(
+            lines, groups, near=fragment.peak.body or "", told=told, asked=asked, skip=footnote if filing else None)
     return readable.filed(shown, rows=TABLE_ROWS) if filing else shown
 
 

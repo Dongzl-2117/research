@@ -533,10 +533,59 @@ def test_the_filing_named_comes_first_when_it_says_it(conn, site, settings):
     assert first("泡泡玛特一季报 存货周转天数") == ids["2026-03-31:Q"]
     words = [term.text for term in retrieval.analyze(conn, "泡泡玛特年报里营销服务收入怎么样", sources).terms]
     assert words == ["泡泡玛特", "年报", "营销", "服务", "收入"]
-    # 问的那一块只有一个字，搜不了，给最近那一份，从它报的数看起。
-    assert first("泡泡玛特财报 云") == ids["2026-09-30:Q"]
-    # 那一份里没写到这几个字的，照平常的先后排。
+    # 财报里没写到这几个字的，照平常的先后排。
     assert first("泡泡玛特年报 赚钱") not in ids.values()
+
+
+def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site, settings):
+    """按检索的分，先摆出来的是附注里的折旧表、页脚的注。要的是公司自己讲它的那一句。"""
+    rows = (f"| {name} | {at}1 | {at}2 | {at}3 |" for at, name in enumerate(("折旧", "摊销", "海外业务的减值"), 4))
+    notes = "## 财务资料附注 › 分部资料\n\n" + "\n".join((
+        "| （人民币百万元） | 云业务 | 海外业务 | 合计 |", "| --- | --- | --- | --- |", *rows))
+    told = {
+        "q3.pdf": "\n\n".join((
+            "¹ 海外业务指中国以外的门店。", "云业务收入同比增长 53%，主要由于客户增加。",
+            "Labubu 系列的收入同比增长两成。", "行政开支同比增加 5%，主要由于海外业务的差旅。",
+            "海外业务收入同比增长 31%，达到人民币 60 亿元。")),
+        "fy.pdf": "董事会建议派发末期股息每股 2.4 元，比上一年增加 18%。",
+    }
+    plain = site.runner
+
+    def runner(payload, market, **more):
+        result, name = plain(payload, market, **more), more["url"].rsplit("/", 1)[-1]
+        return replace(result, body_md="\n\n".join((notes, "## 业务回顾", told.get(name, "这一期没有变化。"))))
+
+    site.runner = runner
+    site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
+    site.crawl(conn)
+    _article(conn, settings, "读财报", "泡泡玛特的财报里，海外业务、云业务、分红和 Labubu 都写得很简单。" * 3)
+    ids, sources = _ids(conn), enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def first(words) -> tuple[str, str]:
+        """最前面那一条是哪一期的，先摆的那几句从哪里开始。"""
+        listed = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+        top = listed[0]
+        assert top.asked and not any(item.asked for item in listed[1:])
+        assert retrieval.search_articles(conn, words, scope, sources).hits[0].article_id == top.article_id
+        assert len({(item.article_id, item.first) for item in listed}) == len(listed)
+        period = next(key for key, article_id in ids.items() if article_id == top.article_id)
+        return period, excerpt(top, (), filing=True).text.split("\n")
+
+    newest, year = "2026-09-30:Q", "2025-12-31:FY"
+    period, shown = first("泡泡玛特财报里海外业务怎么样")
+    assert period == newest and shown[-1] == "海外业务收入同比增长 31%，达到人民币 60 亿元。"
+    assert not any("¹" in line for line in shown)
+    # 一个字的、也是公司别名的产品名，检索词里没有，照样在里面找。
+    assert first("泡泡玛特财报 云")[1][0].startswith("云业务收入同比增长 53%")
+    assert "Labubu 系列的收入同比增长两成。" in first("泡泡玛特财报 LABUBU")[1]
+    # 最近一份没讲的，往前找；说了哪一期的，只看那一期。
+    assert first("泡泡玛特财报 分红") == (year, ["董事会建议派发末期股息每股 2.4 元，比上一年增加 18%。"])
+    listed = retrieval.search_fragments(conn, "泡泡玛特三季报 分红", scope, sources, limit=20).fragments
+    assert not any(item.asked for item in listed)
+    # 问出了财报以后的事，不是要看这份文件。
+    listed = retrieval.search_fragments(conn, "泡泡玛特财报后海外业务怎么样", scope, sources, limit=20).fragments
+    assert not any(item.asked for item in listed)
 
 
 def test_a_company_nobody_wrote_about_shows_its_filings(conn, site, settings):

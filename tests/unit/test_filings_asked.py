@@ -85,9 +85,30 @@ def test_a_question_about_the_whole_filing(text):
     assert found.whole and not found.every
 
 
-@pytest.mark.parametrize("text", [" 年报 直销", " 财报 广告收入", " 财报后为什么大跌", " 2025年财报里直销怎么样"])
-def test_a_question_about_one_part_of_it(text):
-    assert not asked(text, TODAY).whole
+@pytest.mark.parametrize(("text", "part"), [
+    (" 年报 直销", "直销"), (" 财报 广告收入", "广告收入"), (" 2025年财报里直销怎么样", "直销"), (" 财报 云", "云"),
+    (" 2026年第三季度业绩公告 游戏", "游戏"), (" 财报 毛利率为什么下降", "毛利率为 下降"),
+])
+def test_a_question_about_one_part_of_it(text, part):
+    """part 和问题一样长，留下的字还在原来的地方。"""
+    found = asked(text, TODAY)
+    assert not found.whole and not found.around
+    assert found.part.split() == part.split() and len(found.part) == len(text)
+
+
+@pytest.mark.parametrize("text", [" 财报 收入", " 最新财报的利润同比增长多少", " 财报 营收"])
+def test_the_totals_are_the_whole_of_it(text):
+    assert asked(text, TODAY).whole
+
+
+def test_what_happened_around_the_day_it_came_out():
+    assert asked(" 财报后为什么大跌", TODAY).around and asked(" 三季报发布前后股价", TODAY).around
+    assert not asked(" 财报 前景", TODAY).around and not asked(" 财报里的后付费", TODAY).around
+
+
+def test_whether_a_period_was_named():
+    assert asked(" 三季报 分红", TODAY).dated and asked(" 2025年财报 分红", TODAY).dated
+    assert not asked(" 财报 分红", TODAY).dated and not asked(" 最新财报 分红", TODAY).dated
 
 
 @pytest.mark.parametrize(("text", "titles", "places"), [

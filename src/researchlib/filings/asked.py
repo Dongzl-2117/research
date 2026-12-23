@@ -60,16 +60,29 @@ _AT_LARGE = re.compile(
     r"|[讲说写读懂啥样最给把从到这那个份期你我他它们是有没吗呢吧啊里]")
 
 
+# 只问这几样的，要的也是这一期的总数。
+_TOTALS = re.compile(r"(?:总|净)?(?:营收|营业收入|收入|利润|盈利|溢利|业绩)|同比|环比|增[长速]|涨跌|多少", re.I)
+# 「财报后为什么大跌」问的是那几天的事，不是要看这份文件。
+_AROUND_IT = re.compile(r"(?:财报|[年中季]报|业绩)(?:发布|公布|披露|出来)?[之以]?[前后]")
+
+
 @dataclass(frozen=True)
 class Asked:
     """every：搜的就是财报，没说要最近的，对得上的几份都列。whole：问的是整份讲了什么，没问里面具体哪一块。
-    several：要的是好几年、好几期。"""
+    several：要的是好几年、好几期。around：说的是出财报前后的事。part：问的是里面哪一块，和问题一样长，别的字换成空格。"""
 
     periods: tuple[re.Pattern, ...] = ()
     years: frozenset[int] = field(default_factory=frozenset)
     every: bool = False
     whole: bool = False
     several: bool = False
+    around: bool = False
+    part: str = ""
+
+    @property
+    def dated(self) -> bool:
+        """说了是哪一期、哪一年的。"""
+        return bool(self.periods or self.years)
 
     def fits(self, title: str) -> bool:
         parts = title_parts(title)
@@ -115,15 +128,19 @@ def asked(text: str, today: date) -> Asked | None:
         periods = (re.compile(""),)  # 「最近几个季度的财报」：哪一期都算，一期一期读
     years = {2000 + int(next(filter(None, match.groups()))) for match in _YEAR.finditer(text)}
     years |= {today.year + back for word, back in _RELATIVE.items() if word in text}
-    rest = _YEAR.sub(" ", _NOUN.sub(" ", text))
+    rest = _blank(_YEAR, _blank(_NOUN, text))
     for word in _RELATIVE:
-        rest = rest.replace(word, " ")
-    rest = _FILLER.sub(" ", rest)
-    only = not re.search(r"\w", rest)
+        rest = rest.replace(word, " " * len(word))
+    rest = _blank(_FILLER, rest)
+    part = _blank(_AT_LARGE, rest)
     return Asked(
-        periods, frozenset(years), every=only and not _LATEST.search(text),
-        whole=only or not re.search(r"\w", _AT_LARGE.sub(" ", rest)),
-        several=len(years) > 1 or _SEVERAL.search(text) is not None)
+        periods, frozenset(years), every=not re.search(r"\w", rest) and not _LATEST.search(text),
+        whole=not re.search(r"\w", _blank(_TOTALS, part)), several=len(years) > 1 or _SEVERAL.search(text) is not None,
+        around=_AROUND_IT.search(text) is not None, part=part)
+
+
+def _blank(pattern: re.Pattern, text: str) -> str:
+    return pattern.sub(lambda match: " " * len(match[0]), text)
 
 
 def opening(chunks: Sequence[Mapping]) -> Report:
