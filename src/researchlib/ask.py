@@ -30,7 +30,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from dataclasses import asdict, fields, replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -43,6 +43,7 @@ from researchlib import (
     ask_picks,
     ask_quotes,
     ask_reader,
+    ask_sections,
     ask_style,
     ask_verify,
 )
@@ -132,6 +133,8 @@ MAP_TIMEOUT_S = _env_count("ASK_MAP_TIMEOUT_S", 180)
 # 写回答那一步最多输出多少 token（含思考）。最深思考平常三万到六万；12-23 有一次把 39 万全用来想，正文一个字没写，
 # 等了 20 分钟报错。想到这个数还没写出来，就换摘录那一档再写一次（_write）。
 WRITE_MAX_TOKENS = 131072
+# 一节一节写的时候，一节最多输出这么多 token（含思考）。
+SECTION_MAX_TOKENS = 65536
 # 半截回答写回数据库的最短间隔（秒）。页面每 2 秒左右轮询一次。
 PROGRESS_EVERY = 1.5
 _JSON = re.compile(r"\{.*\}", re.S)
@@ -396,7 +399,8 @@ def compose(
 
     1. 一次读得完就直接写。读不完分批读，每批挑出最该读的几条、记几件事实（ask_picks），挑出来的整段交给写的那一步，
        前后文由 widen 补长（直接改 passages 里那几条，核对原话时找得到）。
-       试写时可以在动笔以前多一步：先列提纲（_planned），写的人只拿提纲用到的几条资料。
+       试写时可以在动笔以前多一步：先列提纲（_planned），写的人只拿提纲用到的几条资料；再带 sections，照提纲一节一节
+       分开写（_by_sections）。
     2. 写完请一位没读过资料的读者读一遍，记下卡在哪里（_stuck），照着从头改一遍（_edited），再拿它引到的原文逐句
        对一遍（_verified）。快答和写在句子旁边的几种没有这三步。
     3. 按规则逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
@@ -404,13 +408,16 @@ def compose(
     第 2、3 步的程序自己出了错，写好的文章照样交：交出错以前的那一稿，原因记在 report["unchecked"]。
 
     about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
-    trial、earlier 是试写用的：换掉几步的提示词，接着用上一次分批读的结果（earlier_work）和初稿。
+    trial、earlier 是试写用的：换掉几步的提示词、换个模型写，接着用上一次分批读的结果（earlier_work）和初稿。
     progress 多一步 {"stage": "checking", "text"}（在改、在核对，text 是写好的初稿）。
     """
     question = ask_forms.title(form)
     trial, earlier = trial or {}, earlier or {}
     notes = earlier.get("notes")
     usage: dict = {}
+    # 试写换了模型的，列提纲、写、改都用它，用量另记：两个模型价钱不一样。
+    writer = replace(settings, llm_model=trial["model"]) if trial.get("model") else settings
+    spent = usage if writer is settings else report.setdefault("writer_usage", {})
 
     def tell(event: dict) -> None:
         if progress is not None:
@@ -433,10 +440,11 @@ def compose(
             by_author=form["id"] == "debate",
         )
     write_prompt = trial.get("write") or ask_forms.write_prompt(form)
+    plan = ""
     if trial.get("plan") and not trial.get("draft"):
         plan = _planned(
-            settings, ask_forms.plan_prompt(form, trial["plan"]) + filings, head + material, passages, report,
-            widen=widen, usage=usage, tell=tell,
+            writer, ask_forms.plan_prompt(form, trial["plan"]) + filings, head + material, passages, report,
+            widen=widen, usage=spent, tell=tell,
         )
         if plan:
             write_prompt += "\n\n" + ask_style.WITH_PLAN
@@ -445,10 +453,16 @@ def compose(
         {"role": "system", "content": write_prompt + filings},
         {"role": "user", "content": head + material},
     ]
+    draft = model = ""
     if trial.get("draft") and earlier.get("draft"):
         draft, model = earlier["draft"], earlier.get("model") or ""
-    else:
-        draft, model = _write(settings, messages, usage=usage, report=report, tell=tell, live=progress is not None)
+    elif plan and trial.get("sections"):
+        draft, model = _by_sections(
+            writer, write_prompt + filings, head, passages, report,
+            size=ask_forms.size(form), usage=spent, tell=tell, live=progress is not None,
+        )
+    if not draft:
+        draft, model = _write(writer, messages, usage=spent, report=report, tell=tell, live=progress is not None)
     report["work"] = {"about": about, "notes": notes, "draft": draft}
     started = time.monotonic()
     answer = draft
@@ -465,7 +479,7 @@ def compose(
                 stuck = _stuck(settings, reader, answer, report, usage=usage) if reader else []
                 # 分批读过的才算资料多（SINGLE_CALL_CHARS 以上）。
                 editing = ask_forms.edit_prompt(form, prompt, answer, plenty=notes is not None) + filings
-                answer = _edited(settings, editing, answer, stuck, passages, evidence, report, usage=usage)
+                answer = _edited(writer, editing, answer, stuck, passages, evidence, report, usage=spent)
             verify = ask_forms.verify_prompt(form, trial.get("verify", ask_style.VERIFY))
             if verify and filings:
                 verify += FILING_CHECK
@@ -505,7 +519,7 @@ def _planned(
         report["plan"] = {"why": "模型没交回来"}
         return ""
     plan = ask_quotes.normalize(text).strip()
-    cited = set(ask_quotes.cited(plan))
+    cited = set(ask_quotes.cited(ask_sections.told(plan)))
     used = [item for item in passages if item["n"] in cited or item.get("books")]
     report["plan"] = {"text": plan, "given": [item["n"] for item in used], "s": round(time.monotonic() - started, 2)}
     if len(cited) < PLAN_LEAST:
@@ -517,6 +531,72 @@ def _planned(
     if more and room > 0:
         widen(more, room // 2)  # 挑出来的几条前面补过了，只记了一行事实的几条现在补。
     return f"\n\n提纲：\n{plan}\n\n资料：\n{_material(used)}"
+
+
+def _by_sections(
+    settings: Settings, system: str, head: str, passages: list[dict], report: dict, *,
+    size: tuple[int, int], usage: dict, tell: Callable[[dict], None], live: bool,
+) -> tuple[str, str]:
+    """照提纲一节一节写，几节同时写（ask_sections）：每一节只给它自己用到的几条资料。返回 (回答, 模型名)。
+    提纲拆不开、有一节没写成的，返回空的，照提纲一口气写，原因在 report["plan"]["whole"]。
+
+    提纲是 _planned 列的，用到哪几条资料记在 report["plan"]["given"]。
+    """
+    plan = report["plan"]
+    parts = ask_sections.split(plan["text"])
+    if len(parts) < 3:
+        plan["whole"] = f"提纲只拆出 {len(parts)} 节"
+        return "", ""
+    given = [item for item in passages if item["n"] in set(plan["given"])]
+    tell({"stage": "writing"})
+    started = time.monotonic()
+
+    def write(index: int) -> tuple[str, str, dict, float]:
+        spent: dict = {}
+        used = ask_sections.uses(parts[index], given)
+        asked = ask_sections.instruction(parts, index, size)
+        content = f"{head}\n\n提纲：\n{plan['text']}\n\n资料：\n{_material(used)}\n\n{asked}"
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
+        began = time.monotonic()
+        for chosen in (settings, _map_settings(settings)):
+            try:
+                text, model = chat(
+                    chosen, messages, usage=spent, slot=_MAP_SLOT, exact_max_tokens=SECTION_MAX_TOKENS,
+                )
+            except EmptyReply:
+                continue  # 额度全用来想了，换低一档再写一次
+            return ask_sections.fitted(text, parts, index), model, spent, time.monotonic() - began
+        return "", "", spent, time.monotonic() - began
+
+    written: list[str] = [""] * len(parts)
+    timing: list[dict] = [{} for _ in parts]
+    model = ""
+    # 不用 with：有一节没写成就不等别的几节了，线程在后台自己收尾。
+    pool = ThreadPoolExecutor(max_workers=MAP_WORKERS, thread_name_prefix="ask-section")
+    try:
+        futures = {pool.submit(write, index): index for index in range(len(parts))}
+        for future in as_completed(futures):
+            index = futures[future]
+            text, name, spent, seconds = future.result()
+            for key, value in spent.items():
+                usage[key] = usage.get(key, 0) + value
+            if not text:
+                raise LLMError("交回来是空的")
+            written[index], model = text, name
+            chars = len(ask_quotes.plain(text))
+            timing[index] = {"heading": parts[index].heading, "chars": chars, "s": round(seconds, 1)}
+            ready = written[: written.index("")] if "" in written else written
+            if live and ready:
+                tell({"stage": "writing", "text": "\n\n".join(ready)})
+    except (LLMError, LLMUnavailable) as exc:
+        logger.warning("有一节没写成，照提纲一口气写：%s", exc)
+        plan["whole"] = f"「{parts[index].heading or '开头'}」没写成"
+        return "", ""
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+        report["write_s"] = round(time.monotonic() - started, 2)
+    plan["sections"] = timing
+    return "\n\n".join(written), model
 
 
 def _unchecked(text: str, passages: list[dict], question: str) -> str:
@@ -1265,7 +1345,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             if (row["stats"] or {}).get(key):
                 stats[key] = row["stats"][key]
         # 分批读资料、写回答各用了多久，各次调用的 token（含思考）加起来：看整合慢在哪一步。
-        for key in ("read_s", "write_s", "lighter", "check_s", "usage"):
+        # 试写换了模型的，那几步的 token 单放一份（compose）。
+        for key in ("read_s", "write_s", "lighter", "check_s", "usage", "writer_usage"):
             if key in report:
                 stats[key] = report[key]
         conn.execute(

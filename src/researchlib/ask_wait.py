@@ -1,6 +1,6 @@
 """问库在后台写的时候，页面上显示什么：走到哪一步、大约还要多久、先读哪几段原文。
 
-一篇全读的要写六分钟上下（分批读资料一分多钟，写两分多钟，从头改、拿原文逐句对两分多钟）。进度来自
+一篇全读的要写十分钟上下（分批读资料一分半，写四分多钟，请读者读、从头改、拿原文逐句对三分钟）。进度来自
 llm_answers.stats.progress（ask._Progress），还要多久按最近写好的十几篇的中位数估，不调模型。
 """
 
@@ -13,9 +13,9 @@ from researchlib.ask_forms import NOTE_FORMS
 from researchlib.ask_model import DEPTH_FAST
 from researchlib.chunks import OCR_ORD_BASE
 
-# 写好的不够这么多篇时用的默认秒数：找原文、分批读、写、从头改和拿原文逐句对（12-23 试写的中位数）。
+# 写好的不够这么多篇时用的默认秒数：找原文、分批读、写、从头改和拿原文逐句对（12-23 上线后写的 11 篇的中位数）。
 TYPICAL = {
-    "full": {"find": 10.0, "read": 80.0, "write": 130.0, "check": 135.0},
+    "full": {"find": 10.0, "read": 85.0, "write": 260.0, "check": 190.0},
     "fast": {"find": 8.0, "read": 0.0, "write": 60.0, "check": 0.0},
 }
 ENOUGH = 5

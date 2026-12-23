@@ -485,22 +485,25 @@ def clean(form_id, slots) -> dict | None:
 # 试写时能换的几段提示词（挑、写、改、对原文），每段最多这么长。
 TRIAL_TEXTS = ("pick", "plan", "write", "reader", "edit", "verify")
 TRIAL_CHARS = 16000
+# 试写时列提纲、写、改这几步能换的模型。后一个贵三四倍、出字慢一半多，价钱见 docs/llm.md「不上线就试提示词」。
+TRIAL_MODELS = ("deepseek-flash", "deepseek-v4-pro")
 
 
 def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     """试写（docs/llm.md「不上线就试提示词」）核过才用。没给是 None，不对抛 ValueError。
 
     pick、write、reader、edit、verify 换掉那一步的提示词，后三样给空字符串是不要那一步；给了 plan 就在动笔以前多一步，
-    照它先列提纲（样子见 ask_style.PLAN）。reuse 是上一次试写的编号，接着用它的资料和分批读的结果；再带 draft: true，
-    连初稿也用它的，只重做改和核对。
+    照它先列提纲（样子见 ask_style.PLAN），再带 sections: true，照提纲一节一节分开写（ask_sections）。
+    model 是列提纲、写、改这几步换用的模型（TRIAL_MODELS）。
+    reuse 是上一次试写的编号，接着用它的资料和分批读的结果；再带 draft: true，连初稿也用它的，只重做改和核对。
     allowed：带了 unlisted、站点又设了站长邮箱才准用，别人拿不到一个随便写提示词的口子。
     """
     if value is None:
         return None
     if not allowed or form is None:
         raise ValueError("试写要带 form 和 unlisted，站点要设了站长邮箱")
-    if not isinstance(value, dict) or not set(value) <= {*TRIAL_TEXTS, "reuse", "draft"}:
-        raise ValueError(f"trial 里只能有 {'、'.join(TRIAL_TEXTS)}、reuse、draft")
+    if not isinstance(value, dict) or not set(value) <= {*TRIAL_TEXTS, "sections", "model", "reuse", "draft"}:
+        raise ValueError(f"trial 里只能有 {'、'.join(TRIAL_TEXTS)}、sections、model、reuse、draft")
     out: dict = {}
     for name in TRIAL_TEXTS:
         if name not in value:
@@ -509,6 +512,14 @@ def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
         if not isinstance(text, str) or len(text) > TRIAL_CHARS:
             raise ValueError(f"trial.{name} 要是 {TRIAL_CHARS} 字以内的文字")
         out[name] = text.replace("\x00", " ").strip()
+    if value.get("sections") is True:
+        if not out.get("plan"):
+            raise ValueError("trial.sections 要和 plan 一起给：照提纲才能一节一节写")
+        out["sections"] = True
+    if (model := value.get("model")) is not None:
+        if model not in TRIAL_MODELS:
+            raise ValueError(f"trial.model 只能是 {' 或 '.join(TRIAL_MODELS)}")
+        out["model"] = model
     if (reuse := value.get("reuse")) is not None:
         if not isinstance(reuse, int) or isinstance(reuse, bool) or reuse <= 0:
             raise ValueError("trial.reuse 要是上一次试写的编号")

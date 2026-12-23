@@ -533,6 +533,8 @@ def chat(
     else:
         # 思考模式下 temperature 不起作用，DeepSeek 的请求里不带。
         payload = {**deepseek_params(max_tokens=max_tokens, effort=effort), "messages": messages}
+        if model := getattr(settings, "llm_model", ""):
+            payload["model"] = model
         if json_object:
             payload["response_format"] = {"type": "json_object"}
     if exact_max_tokens is not None:
