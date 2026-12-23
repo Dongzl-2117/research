@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
+from itertools import accumulate
 
 from researchlib.ask_quotes import sentences, squash
 from researchlib.filings import PAGE_ROW, Row, name_above, row
@@ -262,14 +263,14 @@ def _weigh(found: Iterable[int], groups: Groups, asked: Collection[int] = (), re
 
 def excerpt(
     lines: Sequence[str], groups: Groups = (), *, near: str = "", size: int = SHOWN, told: str = "",
-    asked: Collection[int] = (),
+    asked: Collection[int] = (), skip: Callable[[str], bool] | None = None,
 ) -> Shown:
     """按搜的词挑先看的几句：写到的词最多、最少见的那几句，凑满 size 个字左右。
 
     groups 是检索的词组和权重（retrieval.Query.snippet_groups），asked 是其中问哪一类道理的几组（asks）。
     near 是分最高的那一块原文：词先在它里面找，
     一个词都没写到（按意思找来的）就从它开头摆起。told 是前面一条已经摆出来的话：和它是同一段的几句不挑，
-    挑别的几句；没有别的写到搜的词，answers 是 0。
+    挑别的几句；没有别的写到搜的词，answers 是 0。skip 认出来的行（财报页脚的注）不挑，也不带。
     """
     every = units(lines)
     if not every:
@@ -285,7 +286,7 @@ def excerpt(
     }
     # 一篇讲几件事的，开头先把标题列一遍：目录里那一行不挑，后面再出现的那一次才是小标题，底下带着正文。
     listed, titled = _contents(lines)
-    again |= {index for index, unit in enumerate(every) if unit.line in listed}
+    again |= {index for index, unit in enumerate(every) if unit.line in listed or skip and skip(lines[unit.line])}
     opens = _headings(lines, every) | {index for index, unit in enumerate(every) if unit.line in titled}
     found = [_hits(unit.of(lines), groups) for unit in every]
     why = [set() if _asking(text := unit.of(lines)) else _reasons(text, groups) for unit in every]
@@ -482,6 +483,33 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
         shown += b - a
     chars = sum(len(line) for line in lines)
     return Shown(tuple(out), chars, chars - shown)
+
+
+def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
+    """先摆写着这几句原话的那几句、那几行，别的收着。一句都对不上的，从头摆起。"""
+    every = units(lines)
+    text = [squash(unit.of(lines)) for unit in every]
+    joined, starts = "".join(text), [0, *accumulate(map(len, text))]
+    open_: set[int] = set()
+    for quote in quotes:
+        target = squash(quote)
+        if target and (at := joined.find(target)) >= 0:
+            end = at + len(target)
+            open_ |= {index for index in range(len(every)) if starts[index] < end and starts[index + 1] > at}
+    if not open_:
+        return excerpt(lines)
+    out = []
+    for number, line in enumerate(lines):
+        cuts: list[tuple[str, str]] = []
+        end = 0
+        for index in sorted(open_):
+            if every[index].line == number:
+                start = end if not line[end : every[index].start].strip() else every[index].start
+                cuts += [(line[end:start], "rest"), (line[start : every[index].end], "")]
+                end = every[index].end
+        out.append(tuple((text, look) for text, look in (*cuts, (line[end:], "rest")) if text.strip()))
+    chars = sum(len(line) for line in lines)
+    return Shown(tuple(out), chars, sum(len(text) for line in out for text, look in line if look == "rest"))
 
 
 def filed(shown: Shown, *, rows: int = 0) -> Shown:

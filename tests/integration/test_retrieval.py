@@ -786,6 +786,7 @@ def test_single_characters_around_a_function_word_are_searched_as_written(conn, 
             ("both", "牛市笔记", 1, "牛市的底和顶都很难猜，只能看估值够不够低。"),
             ("ceiling", "装修笔记", 2, "天花板和顶在一起看，颜色要统一，别的不用管。"),
             ("water", "瓶装水", 3, "怡宝的渠道铺得很快，农夫山泉面对的竞争更激烈了。"),
+            ("report", "读书笔记", 4, "财报里先看收入，再看剩下多少。"),
         ],
     )
     sources = enabled_sources(load_sources(settings.sources_path))
@@ -798,6 +799,7 @@ def test_single_characters_around_a_function_word_are_searched_as_written(conn, 
     # 没进词典的词（怡宝）前面是「和」：以前多出一个「和怡」，正文不写「和怡宝」的文章就算不上全部命中。
     assert words("农夫山泉和怡宝的竞争") == ["怡宝", "竞争"]
     assert words("不懂不做") == ["不懂不做"]
+    assert words("怎么读财报") == words("财报讲了什么") == ["财报"] and words("理财报告") == ["理财", "报告"]
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "底和顶", "view": "article"}).text
         assert 'href="/articles/1' in page and 'href="/articles/2' not in page
