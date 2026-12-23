@@ -15,11 +15,13 @@ from researchlib import embeddings
 from researchlib.db import connect
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
-from researchlib.retrieval import reset_stats_cache
+from researchlib.retrieval import _title_keys as title_keys
+from researchlib.retrieval import analyze, reset_stats_cache
 from researchlib.sources import load_sources
 from researchlib.textutil import SHANGHAI
 from researchlib.web import search_pages
 from researchlib.web.app import create_app
+from researchlib.web.queries import Scope
 
 FANGWEI = "fangwei-mp"
 FEISHU = "linwenfeng-feishu"
@@ -65,6 +67,27 @@ def test_planner_knows_how_many_articles_are_visible(conn):
     ).fetchone()
     estimate = plan["QUERY PLAN"][0]["Plan"]["Plan Rows"]
     assert 300 < estimate <= 400
+
+
+def test_title_matches_are_looked_up_once_whatever_the_scope(conn, settings):
+    # 12-23 财报进到一百多份，统计还没更新，规划器当成只有一篇，选了嵌套循环：命中「广告」的两千多篇，每份财报各找一遍，
+    # 一条 SQL 三秒。命中的文章要先算成一张哈希表，不许改写成连接。
+    _store(conn, settings, FANGWEI, [_doc("ad", "广告笔记", "广告是平台收的过路费。")])
+    plans = []
+
+    class Explained:
+        def execute(self, sql, params=None):
+            if "title_limit" in sql:
+                plans.append("\n".join(row["QUERY PLAN"] for row in conn.execute("EXPLAIN " + sql, params).fetchall()))
+            return conn.execute(sql, params)
+
+    sources = load_sources(settings.sources_path)
+    for source_ids in ([FANGWEI], [source.id for source in sources]):
+        found = title_keys(Explained(), analyze(conn, "广告", sources), Scope(source_ids=source_ids), 10)
+        assert len(found) == 1
+    assert len(plans) == 2
+    for plan in plans:
+        assert "hashed SubPlan" in plan and "Semi Join" not in plan
 
 
 def test_app_connections_scan_tables_from_the_start_without_jit(settings):

@@ -95,6 +95,7 @@
   - 按（文章, 块号）取行写成 `CROSS JOIN LATERAL (… OFFSET 0)`，写成普通连接常被估错。
   - 核向量新鲜度的 md5 别放在要扫几万块的条件里。
   - 只有 `LIMIT` 没有 `ORDER BY` 的子查询，取到哪些行看计划。
+  - 「这篇在不在命中的文章里」写成 `(a.id IN (…)) IS TRUE`（`retrieval._article_match`）。少了 `IS TRUE`，范围小的时候每篇各找一遍，常见词要好几秒。哪一步慢在正式库上量：`tools/search_timing.py`，见 [docs/deploy.md](docs/deploy.md)「一次搜索慢在哪」。
   - 逐篇翻自己的块核对时，候选先算成 `MATERIALIZED`，`EXISTS` 子查询末尾加 `OFFSET 0`，块里的词用 `ts_match_vq` 不用 `@@`（「引号和排除词的篇数」）。
   - 量用时每次新开连接：同一条连接上同一句 SQL 跑到十来遍会换成不看参数的通用计划。比改前改后要用 `db.CONNECT_OPTIONS` 连（关了 JIT，顺序扫描从表头开始）。
 - 读问题的切词用 `query_tokens`（迁移 043，不拼二元组），别拿 `ts_parse` 出来的二元组按词性筛：它的词性只是后一个字的，「底和顶」会只剩「和顶」。挨着的单字怎么并成一个词见 [docs/retrieval.md](docs/retrieval.md)「连着的单字」。
