@@ -3203,6 +3203,22 @@ def _own_first(conn, sources, query: Query, fragments: list[Fragment]) -> list[F
     return sorted(kept, key=lambda fragment: -fragment.score)
 
 
+# 公司名后面补上的几个字：讲懂一门生意（ask_gather），和检索页上只写了公司名的。
+BUSINESS = "商业模式 怎么赚钱"
+
+
+def _about_business(query: Query, scope: Scope) -> Query:
+    """框里只写了公司名的，按「这家公司 + 怎么赚钱」排，别的照原样。
+
+    按概览排的是谁写到它的次数多：搜「腾讯」「英伟达」，前十条里大半是句句带着公司名的新闻。读者要的是讲这门生意的
+    段落（Zhilin 11-17：「关注生意本身」）。字面上仍只看公司名，「商业模式」写没写不算。
+    写了「最近」「历年」、哪一年的，问的是那段时间的事；只在一篇里找的，要的是每一处：都照旧。
+    """
+    if not (query.overview and query.companies) or query.recent or query.timeline or query.years or scope.article_id:
+        return query
+    return replace(query, raw=f"{query.raw} {BUSINESS}", overview=False)
+
+
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
 ) -> FragmentResult:
@@ -3212,20 +3228,21 @@ def search_fragments(
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         return FragmentResult([], 0, 0, [], query, {}, effective)
-    if query.content_terms and embeddings.ready(conn):
-        embeddings.prefetch_query_vector(query.raw)
+    asked = _about_business(query, effective)
+    if not asked.overview and embeddings.ready(conn):
+        embeddings.prefetch_query_vector(asked.raw)
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
-    if query.content_terms:
+    if not asked.overview:
         rows, semantic = semantic_candidates(
-            conn, query, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, asked, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
     scored = score_rows(
-        conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+        conn, asked, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
-    kept = _one_language(filter_passages(scored, query, official))
+    kept = _one_language(filter_passages(scored, asked, official))
     seeds = kept[:FRAGMENT_SEEDS] if effective.article_id is None else kept
     seed_keys = {(p.article_id, p.ord) for p in seeds}
     if len(kept) > len(seeds):

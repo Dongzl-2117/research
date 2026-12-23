@@ -265,8 +265,14 @@ def test_a_table_of_contents_is_not_what_the_article_says():
 
 
 def test_an_answer_brings_the_question_it_answers():
+    """答的那句已经快占满，问的那句多超一点也带上：光看「涨了四分之一」，不知道什么涨了。"""
     asked = "开市客的年费每隔五六年涨一次，你知道这五年里物价涨了多少吗？"
-    answer = "涨了四分之一，开市客赚的还是那点年费，会员省下的钱反而更多，所以每年都愿意续费。"
+    answer = (
+        "涨了四分之一，开市客赚的还是那点年费，一年也就几十块钱，摊到每个月不到十块，会员在店里多买一箱牛奶、"
+        "两盒鸡蛋就省回来了，剩下的都是白得的，所以每年到期都愿意接着交。"
+        "店里的货照样按接近成本的价钱卖，毛利压得很低，全靠会员多、周转快把费用摊薄，对手没有年费垫着，跟着降价就要亏钱，最后只好认输。"
+    )
+    assert readable.SHOWN < len(asked + answer) < readable.SHOWN * 1.3
     shown = readable.excerpt([ASIDE + asked + answer + "别的话说到这里。" * 12], SHOP)
     assert asked + answer in shown.text
 
