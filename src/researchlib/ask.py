@@ -352,33 +352,30 @@ def _read_batches(
     return notes
 
 
+def _asked(settings: Settings, messages: list[dict], report: dict, **options) -> tuple[str, str]:
+    """要一次回话，返回 (正文, 模型名)。思考把输出额度用完、正文一个字没有的，换低一档（MAP_EFFORT）再要一次，
+    report["lighter"] 记下换到哪一档；已经是低档的照常报错。
+    """
+    try:
+        return chat(settings, messages, **options)
+    except EmptyReply:
+        lighter = _map_settings(settings)
+        if lighter is settings:
+            raise
+        logger.warning("思考把额度用完了，换 %s 档再要一次", lighter.llm_effort)
+        report["lighter"] = lighter.llm_effort
+        return chat(lighter, messages, **options)
+
+
 def _write(
     settings: Settings, messages: list[dict], *, usage: dict, report: dict, tell: Callable[[dict], None], live: bool,
 ) -> tuple[str, str]:
-    """写回答，返回 (回答, 模型名)。live 时边写边报。
-
-    思考把输出额度用完、正文一个字没有的，换低一档（MAP_EFFORT）再写一次，report["lighter"] 记下换到哪一档；
-    已经是低档的照常报错。
-    """
+    """一口气写完，返回 (回答, 模型名)。live 时边写边报。"""
     tell({"stage": "writing"})
-    started = time.monotonic()
-    options = {
-        "usage": usage,
-        "on_text": (lambda text: tell({"stage": "writing", "text": text})) if live else None,
-        "exact_max_tokens": WRITE_MAX_TOKENS,
-    }
-    try:
-        try:
-            return chat(settings, messages, **options)
-        except EmptyReply:
-            lighter = _map_settings(settings)
-            if lighter is settings:
-                raise
-            logger.warning("写回答时思考把额度用完了，换 %s 档再写一次", lighter.llm_effort)
-            report["lighter"] = lighter.llm_effort
-            return chat(lighter, messages, **options)
-    finally:
-        report["write_s"] = round(time.monotonic() - started, 2)
+    return _asked(
+        settings, messages, report, usage=usage, exact_max_tokens=WRITE_MAX_TOKENS,
+        on_text=(lambda text: tell({"stage": "writing", "text": text})) if live else None,
+    )
 
 
 def compose(
@@ -399,8 +396,8 @@ def compose(
 
     1. 一次读得完就直接写。读不完分批读，每批挑出最该读的几条、记几件事实（ask_picks），挑出来的整段交给写的那一步，
        前后文由 widen 补长（直接改 passages 里那几条，核对原话时找得到）。
-       试写时可以在动笔以前多一步：先列提纲（_planned），写的人只拿提纲用到的几条资料；再带 sections，照提纲一节一节
-       分开写（_by_sections）。
+       长文章（ask_forms.Form.outlined）动笔以前先列提纲（_planned），照提纲一节一节分开写（_by_sections），
+       写的人只拿这一节用到的几条资料。提纲没列成的照原来的材料一口气写。
     2. 写完请一位没读过资料的读者读一遍，记下卡在哪里（_stuck），照着从头改一遍（_edited），再拿它引到的原文逐句
        对一遍（_verified）。快答和写在句子旁边的几种没有这三步。
     3. 按规则逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
@@ -444,7 +441,10 @@ def compose(
         )
     write_prompt = trial.get("write") or ask_forms.write_prompt(form)
     plan = ""
-    if (trial.get("plan") or trial.get("outline")) and not trial.get("draft"):
+    began = time.monotonic()
+    # 资料多到要分批读的长文章先列提纲。试写时 plan 给空的就不列，给了 plan、outline 的总要用。
+    usual = notes is not None and ask_forms.of(form).outlined
+    if (trial.get("outline") or trial.get("plan", usual)) and not trial.get("draft"):
         planner, spent = by("plan")
         plan = _planned(
             planner, ask_forms.plan_prompt(form, trial.get("plan", "")) + filings, head + material, passages, report,
@@ -461,13 +461,14 @@ def compose(
     writer, spent = by("write")
     if trial.get("draft") and earlier.get("draft"):
         draft, model = earlier["draft"], earlier.get("model") or ""
-    elif plan and trial.get("sections"):
+    elif plan and trial.get("sections", True):
         draft, model = _by_sections(
             writer, write_prompt + filings, head, passages, report,
             size=ask_forms.size(form), usage=spent, tell=tell, live=progress is not None,
         )
     if not draft:
         draft, model = _write(writer, messages, usage=spent, report=report, tell=tell, live=progress is not None)
+    report["write_s"] = round(time.monotonic() - began, 2)
     report["work"] = {"about": about, "notes": notes, "draft": draft}
     started = time.monotonic()
     answer = draft
@@ -514,11 +515,11 @@ def _planned(
     写的人手边有九万字，什么都想写进去，写出来一句一件事（12-23 的「方伟对拼多多的看法怎么变的」，回答 89）。
     先把用哪几件事定下来，写的时候只看得到那几条。
     """
-    tell({"stage": "writing"})
+    tell({"stage": "planning"})
     started = time.monotonic()
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
     try:
-        text = ready or chat(settings, messages, usage=usage, exact_max_tokens=WRITE_MAX_TOKENS)[0]
+        text = ready or _asked(settings, messages, report, usage=usage, exact_max_tokens=WRITE_MAX_TOKENS)[0]
     except (LLMError, LLMUnavailable) as exc:
         logger.warning("提纲没列成，直接写：%s", exc)
         report["plan"] = {"why": "模型没交回来"}
@@ -554,7 +555,6 @@ def _by_sections(
         return "", ""
     given = [item for item in passages if item["n"] in set(plan["given"])]
     tell({"stage": "writing"})
-    started = time.monotonic()
 
     def write(index: int) -> tuple[str, str, dict, float]:
         spent: dict = {}
@@ -563,15 +563,10 @@ def _by_sections(
         content = f"{head}\n\n提纲：\n{plan['text']}\n\n资料：\n{_material(used)}\n\n{asked}"
         messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
         began = time.monotonic()
-        for chosen in (settings, _map_settings(settings)):
-            try:
-                text, model = chat(
-                    chosen, messages, usage=spent, slot=_MAP_SLOT, exact_max_tokens=SECTION_MAX_TOKENS,
-                )
-            except EmptyReply:
-                continue  # 额度全用来想了，换低一档再写一次
-            return ask_sections.fitted(text, parts, index), model, spent, time.monotonic() - began
-        return "", "", spent, time.monotonic() - began
+        text, model = _asked(
+            settings, messages, report, usage=spent, slot=_MAP_SLOT, exact_max_tokens=SECTION_MAX_TOKENS,
+        )
+        return ask_sections.fitted(text, parts, index), model, spent, time.monotonic() - began
 
     written: list[str] = [""] * len(parts)
     timing: list[dict] = [{} for _ in parts]
@@ -599,7 +594,6 @@ def _by_sections(
         return "", ""
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-        report["write_s"] = round(time.monotonic() - started, 2)
     plan["sections"] = timing
     return "\n\n".join(written), model
 

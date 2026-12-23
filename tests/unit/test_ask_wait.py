@@ -20,6 +20,7 @@ def _names(state):
     (None, "", [("正在找", "now"), ("读", ""), ("写", "")], 8),
     ({"stage": "reading", "done": 0, "total": 6}, "", [("找到了", "done"), ("正在读", "now"), ("写", "")], 8),
     ({"stage": "reading", "done": 3, "total": 6}, "", [("找到了", "done"), ("正在读", "now"), ("写", "")], 6),
+    ({"stage": "planning"}, "", [("找到了", "done"), ("读完了", "done"), ("正在写", "now")], 5),
     ({"stage": "writing"}, "", [("找到了", "done"), ("读完了", "done"), ("正在写", "now")], 5),
     ({"stage": "writing"}, "写了一段", [("找到了", "done"), ("读完了", "done"), ("正在写", "now")], 2),
     ({"stage": "checking"}, "写完了", [("找到了", "done"), ("读完了", "done"), ("正在写", "now")], 1),
@@ -36,6 +37,10 @@ def test_what_the_reader_is_told_at_each_step():
     reading = ask_wait.progress(_row({"stage": "reading", "done": 2, "total": 6}), USUAL)
     assert reading["steps"][0]["note"] == "8 段原文，出自 5 篇"
     assert reading["steps"][1]["note"] == "分 6 批读，读完 2 批" and reading["steps"][1]["part"] == 33
+    # 列提纲算在写的那一步里，说明现在在做什么。
+    planning, writing = (ask_wait.progress(_row({"stage": stage}), USUAL) for stage in ("planning", "writing"))
+    assert planning["steps"][2]["note"] == "先定好每一节讲哪几件事" and writing["steps"][2]["note"].startswith("写完")
+    assert planning["steps"][2]["part"] < writing["steps"][2]["part"] and planning["minutes"] == writing["minutes"]
     # 只读一部分的不分批，找到就写。
     fast = ask_wait.progress(_row(depth="fast"), {"find": 8.0, "read": 180.0, "write": 60.0, "check": 0.0})
     assert fast["minutes"] == 2

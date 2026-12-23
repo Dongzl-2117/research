@@ -1,4 +1,4 @@
-"""照提纲一节一节写（试写用，ask.compose 的 trial.sections）：提纲怎么拆，每一节给写的人看什么，写好怎么拼。
+"""照提纲一节一节写（ask._by_sections）：提纲怎么拆，每一节给写的人看什么，写好怎么拼。
 
 一个人一口气写七八节，手边是整份提纲和几十条资料，写到哪一节都想把记得的事实带上，结果一句一件事
 （12-23 的「讲懂开市客」，回答 80、91、93）。提纲已经定好每一节用哪几件事，就一节交给一个人写，只给它这一节用到的
@@ -82,7 +82,8 @@ def instruction(parts: list[Part], index: int, size: tuple[int, int] = (0, 0)) -
     least, most = (max(0, chars - OPENING_CHARS) // (len(parts) - 1) // 10 * 10 for chars in size)
     values = {
         "{heading}": part.heading,
-        "{length}": f"写 {least} 到 {most} 字，" if most else "",
+        # 篇幅跟着资料走的几种（400 到 1800 字），平分下来的下限没有意义，只说上限。
+        "{length}": (f"写 {least} 到 {most} 字，" if least >= 150 else f"最多 {most} 字，") if most else "",
         "{before}": f"{lead}。从这里接着讲。",
         "{last}": "，和写法里说的「## 接着问」那三行" if index == len(parts) - 1 else "，不写「## 接着问」",
     }
