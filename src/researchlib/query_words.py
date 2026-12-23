@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -47,6 +47,8 @@ LEAST = 3
 SHARE = 0.8
 # 最多几截并成一个词。
 LONGEST = 5
+# 切点往后挪一个字：这个字跟着前面那截的机会，要是跟着后半截的这么多倍。
+CROSSED = 10
 
 Written = Callable[[str], int]
 
@@ -77,6 +79,40 @@ def is_cjk(text: str) -> bool:
 def asked(text: str) -> str:
     """把「是不是太贵」「会不会被颠覆」「值不值得买」里的问法还原成「是太贵」「会被颠覆」「值得买」。"""
     return EITHER.sub(r"\1", text)
+
+
+def crossings(pieces: Sequence[Piece]) -> list[str]:
+    """每两截之间，前一截带上后一截的头一个字：「巴菲」「特卖」是「巴菲特」。词典里也有的才用问库里怎么写（recut）。"""
+    return [
+        left.text + right.text[0] for left, right in pairwise(pieces)
+        if left.end == right.start and len(right.text) > 1 and is_cjk(left.text + right.text)
+    ]
+
+
+def recut(
+    pieces: Sequence[Piece], written: Written, entries: Collection[str], cut: Callable[[str], Sequence[Piece]],
+) -> list[Piece]:
+    """切点错了一个字的挪回来：「巴菲特卖苹果」切成「巴菲」「特卖」，「护城河大不大」切成「护城」「河大」，哪个都找不到。
+
+    entries 是 crossings 里词典也认得的那几个。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是
+    「特」，挪；「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。剩下的半截用 cut 重新切。
+    """
+    found = list(pieces)
+    at = 0
+    while at + 1 < len(found):
+        left, right = found[at], found[at + 1]
+        whole, rest = left.text + right.text[:1], right.text[1:]
+        if rest and left.end == right.start and whole in entries and written(whole) >= LEAST:
+            follows = written(whole) / max(written(left.text), 1)
+            belongs = written(right.text) / max(written(rest), 1)
+            if follows > CROSSED * belongs:
+                end = left.end + 1
+                found[at:at + 2] = [
+                    Piece(whole, left.kind, left.start, end),
+                    *(Piece(part.text, part.kind, end + part.start, end + part.end) for part in cut(rest)),
+                ]
+        at += 1
+    return found
 
 
 def words(

@@ -580,7 +580,7 @@ def _written(conn, text: str, total: int) -> int:
     return _document_frequency(conn, Term(text, "word", 0, forms=forms), total) if forms else 0
 
 
-def _pieces(conn, text: str) -> list[query_words.Piece]:
+def _cut(conn, text: str) -> list[query_words.Piece]:
     pieces: list[query_words.Piece] = []
     end = 0  # 上一截在 text 里结束的位置
     for token, kind in _segment(conn, text):
@@ -591,6 +591,21 @@ def _pieces(conn, text: str) -> list[query_words.Piece]:
         end = start + len(token)
         pieces.append(query_words.Piece(token, kind, start, end))
     return pieces
+
+
+def _pieces(conn, text: str) -> list[query_words.Piece]:
+    """切词，再把切点错了一个字的挪回来（query_words.recut）。"""
+    pieces = _cut(conn, text)
+    crossings = query_words.crossings(pieces)
+    entries = set() if not crossings else {
+        row["word"] for row in conn.execute(
+            "SELECT word FROM unnest(%s::text[]) word WHERE (SELECT count(*) FROM query_tokens(word)) = 1", (crossings,)
+        )
+    }
+    if not entries:
+        return pieces
+    total, _avgdl = _corpus_stats(conn)
+    return query_words.recut(pieces, lambda part: _written(conn, part, total), entries, lambda part: _cut(conn, part))
 
 
 def _content_tokens(conn, pieces: list[query_words.Piece], *, alone: bool) -> list[str]:
