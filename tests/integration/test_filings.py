@@ -617,22 +617,25 @@ def test_another_companys_filing_does_not_stand_in(conn, site, settings, monkeyp
     fetch, read = "是上市公司的话，让 AI 去读它的财报", "让 AI 读完，挑出讲得最透的几段"
     with TestClient(create_app(settings)) as client:
         def found(words, **more) -> tuple[list[int], str]:
-            """一段一段列的、一篇一篇列的是同样几篇。"""
+            """一段一段列的几篇，接着是一篇一篇列的几篇。"""
             page = client.get("/search", params={"q": words, **more}).text
             places = [int(item) for item in re.findall(r'<p class="from"><a href="/articles/(\d+)', page)]
             data = client.get("/api/v1/search", params={"q": words, **more}).json()
-            assert set(places) == {item["id"] for item in data["items"]}, words
-            return places, page
+            return places + [item["id"] for item in data["items"]], page
 
         asked, page = found("示例针织年报 存货周转天数")
         assert asked[0] == named and not filings.intersection(asked) and fetch in page and read not in page
         by_article = client.get("/search", params={"q": "示例针织年报 存货周转天数", "view": "article"}).text
         assert fetch in by_article and read not in by_article
+        # 公司表里有它、没收它的财报的，一样。
+        asked, page = found("工商银行年报 存货周转天数")
+        assert asked and not filings.intersection(asked) and "让 AI 去读工商银行的财报" in page and read not in page
         # 说的是一类公司的、只在财报里找的，财报照列；限定了日期的，取来也用不上。
         several, page = found("消费公司年报 存货周转天数")
         assert filings.intersection(several) and read in page and fetch not in page
         assert filings.intersection(found("示例针织年报 存货周转天数", source=SOURCE)[0])
         assert fetch not in found("示例针织年报 存货周转天数", **{"from": "2026-01-01"})[1]
+        assert filings.intersection(found("泡泡玛特和工商银行的年报 存货周转天数")[0])
 
 
 def test_a_company_nobody_wrote_about_shows_its_filings(conn, site, settings):

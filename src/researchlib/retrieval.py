@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
-from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening, whose
+from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, mentioned, opening, whose
 from researchlib.filings.topic import TOLD, Groups, named, telling
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
@@ -1205,11 +1205,24 @@ def _inside(query: Query) -> Query:
     return replace(query, terms=[term for term in query.terms if not _outside(term)]) if _names_a_part(query) else query
 
 
-def uncollected(query: Query) -> str:
-    """写着财报、可是公司表里没有的那一家（「申洲国际年报 毛利率」）：申洲国际。没有是空的。"""
-    if query.companies or query.authors or query.author_intent:
+def uncollected(conn, query: Query, official: frozenset[str]) -> str:
+    """要的是财报、库里又没有的那一家：「申洲国际年报 毛利率」公司表里没有它，「工商银行年报 净息差」没收它的财报。
+
+    不是这样问的，是空的。
+    """
+    if not official or query.authors or query.author_intent:
         return ""
-    return whose(query.raw, [term.text for term in query.terms if term.kind == "word" and not _outside(term)])
+    if not query.companies:
+        return whose(query.raw, [term.text for term in query.terms if term.kind == "word" and not _outside(term)])
+    if not mentioned(query.raw):
+        return ""
+    # 财报只挂在发它的那一家下面。
+    held = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM article_mentions m JOIN articles a ON a.id = m.article_id"
+        " WHERE m.company_id = ANY(%s) AND a.source_id = ANY(%s)) AS held",
+        ([int(company["id"]) for company in query.companies], sorted(official)),
+    ).fetchone()["held"]
+    return "" if held else query.companies[0]["name_zh"]
 
 
 # 搜的就是财报（「拼多多 财报」）：最前面列这么多份，正好一年的。
@@ -2079,8 +2092,6 @@ def score_rows(
     newest = _newest_filings(rows, official) if official else {}
     filed_terms = _inside(query).terms if official else query.terms
     filed_weight = sum(group_weight.get(group, 0.0) for group in {term.group for term in filed_terms})
-    # 要的是一家没收录的公司的财报：别家的财报再像也不是它的，写到了它的才列。只在财报里找的照旧。
-    absent = uncollected(query).lower() if len(_apart(scope, official)) > 1 and not focus_ids else ""
     passages: list[Passage] = []
     multipliers: list[float] = []
     for row in rows:
@@ -2107,8 +2118,6 @@ def score_rows(
                 company_hits.pop(company_id, None)
                 title_companies.pop(company_id, None)
         filed = title_parts(title) if row["source_id"] in official else None
-        if absent and row["source_id"] in official and absent not in lowered:
-            continue
         if filed is not None:
             # 财报段段讲的都是发它的那家，正文只写「本集团」「我们」：当作写到了一次。
             company_hits = {**dict.fromkeys(title_companies, 1), **company_hits}
@@ -2448,8 +2457,12 @@ def _viewed(
     只写了一家公司的名字、作者又一篇都没写过它的，财报也找：问库里问到才现取财报的公司（filings.on_request）就是这样。
     """
     within = _views_only(scope, query, official)
+    # 要的是一家公司的财报，库里没有：别家的再像也不是它的，不拿来顶。只在财报里找的照旧。
+    lacking = within is scope and len(_apart(scope, official)) > 1 and uncollected(conn, query, official) != ""
+    if lacking:
+        within = _apart(scope, official)[0]
     rows = _candidates_apart(conn, query, within, official, limit=limit, enough=enough)
-    if not rows and within is not scope and query.companies and not query.author_intent:
+    if not rows and within is not scope and not lacking and query.companies and not query.author_intent:
         return scope, _candidates_apart(conn, query, scope, official, limit=limit, enough=enough)
     return within, rows
 

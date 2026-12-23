@@ -154,6 +154,11 @@ def asked(text: str, today: date) -> Asked | None:
         and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))))
 
 
+def mentioned(text: str) -> bool:
+    """写没写到财报这份文件。"""
+    return _NOUN.search(text) is not None
+
+
 def whose(text: str, words: Sequence[str]) -> str:
     """写着财报、可是公司表里一家都没认出来的，紧挨在「年报」前面的那个名字：「分析一下申洲国际最近的年报」里是「申洲国际」。
 
