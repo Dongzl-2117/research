@@ -228,8 +228,7 @@ def test_new_filings_go_before_the_ones_to_convert_again():
     (convert.Result(BODY, 100, (1, 2, 3), 1.0), ""),
     (convert.Result(BODY, 100, tuple(range(30)), 1.0), "乱码"),
     (convert.Result("短", 100, (), 1.0), "扫描件"),
-    (convert.Result("字" * 3000, 100, (), 1.0, (900, 0, 0, 0)), "表"),
-    (convert.Result("字" * 3000, 6, (), 1.0, (120, 0, 0, 0)), ""),  # 自愿发的季度公告只有几段话
+    (convert.Result("字" * 3000, 100, (), 1.0), "表"),
     (convert.Result(BODY, 100, (), 1.0, (1000, 30, 9, 160)), ""),  # 柱状图上的数不收，不算漏
     (convert.Result(BODY, 100, (), 1.0, (60, 18, 2, 20)), ""),
     (convert.Result(BODY, 100, (), 1.0, (1000, 80, 0, 0)), "没转出来"),

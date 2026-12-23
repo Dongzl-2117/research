@@ -10,19 +10,20 @@
 {{ head(query, who, when, dates, kept, form_extra or {}, places or [], one_article) }}
 {% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
 {% if made %}{% include "_made.html" %}{% endif %}
-{% if not query %}{% include "_find_home.html" %}
-{% elif passages or results %}
-{% if offer and offer.ready %}
+{% macro ask_ai(what, about) %}{% if offer and offer.ready %}
 <form class="offer" action="/ask" method="post">
   {% for name, value in offer.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="nonce" value="{{ offer.nonce }}">
-  <button class="ask" type="submit"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %}><span><b>让 AI 读完，挑出讲得最透的几段</b><small>{{ offer.minutes }} 分钟左右，先写两三句，每句连着原文</small></span>{{ arrow() }}</button>
+  <button class="ask" type="submit"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %}><span><b>{{ what }}</b><small>{{ about }}</small></span>{{ arrow() }}</button>
   <details class="how"><summary>读多少、用哪个模型</summary><div>
     <select name="depth" aria-label="读多少"><option value="full">全部读完，{{ offer.minutes }} 分钟左右</option><option value="fast">只读最相关的，一两分钟</option></select>
     <select name="llm" aria-label="用哪个模型">{% for item in offer.models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
   </div></details>
   {% if not site_gated %}<p class="aside" id="ask-visibility">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
 </form>
-{% endif %}
+{% endif %}{% endmacro %}
+{% if not query %}{% include "_find_home.html" %}
+{% elif passages or results %}
+{% if offer %}{{ ask_ai("让 AI 读完，挑出讲得最透的几段", offer.minutes ~ " 分钟左右，先写两三句，每句连着原文") }}{% endif %}
 <p class="count"><span>{{ count }}</span>{% if switch %}<a href="{{ switch.href }}">{{ switch.text }}</a>{% endif %}</p>
 {% if semantic_note %}<p class="aside semantic-note">{{ semantic_note }}</p>{% endif %}
 {% if view == "passage" %}
@@ -35,6 +36,7 @@
 {{ pager(page, pages, page_href ~ (page - 1), page_href ~ (page + 1)) }}
 {% else %}
 <p class="none">没有找到「{{ query }}」。{% if subject or dates.author or dates.source or dates.from or dates.to %}<a href="/search?q={{ query | urlencode }}">换成全库再找</a>{% endif %}</p>
+{% if offer %}{{ ask_ai("是上市公司的话，让 AI 去取它的财报来读", "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% endif %}
 {% endif %}
 </div></div>
 <script src="{{ asset('search.js') }}" defer></script>

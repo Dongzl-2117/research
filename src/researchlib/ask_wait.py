@@ -17,6 +17,8 @@ TYPICAL = {
     "fast": {"find": 10.0, "read": 0.0, "write": 60.0, "check": 10.0},
 }
 ENOUGH = 5
+# 现去官方网站取财报（filings.on_request），多花这么久。
+FETCH_S = 30.0
 
 
 def typical(conn, *, fast: bool) -> dict[str, float]:
@@ -58,7 +60,10 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     done, total = int(state.get("done") or 0), int(state.get("total") or 0)
     found = len(row.get("citations") or [])
     left = sum(usual.values())
-    if stage == "finding":
+    if stage == "fetching":
+        text = f"库里还没有{'、'.join(state.get('companies') or [])}的财报，正在去官方网站取最近的年报和季报"
+        left += FETCH_S
+    elif stage == "finding":
         text = "按这件事的几个方面，再多找一些原文"
     elif stage == "reading":
         text = f"正在读找到的 {found} 段原文" + (f"，分 {total} 批，读完 {done} 批" if total and done else "")
