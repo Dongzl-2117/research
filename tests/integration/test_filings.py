@@ -593,6 +593,47 @@ def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site,
     assert not any(item.asked for item in listed)
 
 
+def test_a_filing_is_asked_why(conn, site, settings):
+    """问「库存为什么上升」：财报写的是「存货增加」；三季报光有一行数，半年报说了为什么；「排名上升」说的是别的事。"""
+    ranked = "泡泡玛特在品牌榜上的排名较去年上升 15 位。" + "泡泡玛特城市乐园的客人多了，泡泡玛特的会员也多了。" * 9
+    reason = "存货由去年的人民币 15 亿元增加至人民币 41 亿元，主要由于新店开业前先备了货。"
+    crowd, later = "泡泡玛特城市乐园接待了更多客人。" * 9, "新店开业以后按周补货，旧款按季节打折。" * 12
+    plain = site.runner
+
+    def runner(*args, **more):
+        result = plain(*args, **more)
+        told = f"\n\n## 营运资金\n\n{crowd}\n\n{reason}{later}" if more["url"].endswith("h1.pdf") else ""
+        return replace(result, body_md=f"{result.body_md}\n## 品牌\n\n{ranked}{told}\n")
+
+    site.runner = runner
+    site.crawl(conn)
+    _article(conn, settings, "看库存", "泡泡玛特的存货要和门店一起看，存货上升不一定是卖不动。" * 3)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def filed(words) -> list:
+        listed = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+        return [item for item in listed if item.source_id == SOURCE]
+
+    def first(words) -> list[str]:
+        return [excerpt(item, (), filing=True).text for item in filed(words) if item.asked]
+
+    # 数给最近的一份，原因给往前最近一份说了的；点明了哪一期的，只看那一期。
+    figure, why = first("泡泡玛特财报 库存为什么上升")
+    assert "存货：2026年 5,472,839" in figure and why.startswith(reason)
+    assert first("泡泡玛特三季报 库存为什么上升") == [figure] == first("泡泡玛特财报 库存")
+    # 没写「财报」两个字的也一样。段段讲的都是它自己，不从写着公司名的那几句摆起。
+    words = "泡泡玛特存货为什么上升"
+    places = [item.heading for item in filed(words)]
+    assert places.index("营运资金") < places.index("品牌")
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": words}).text
+        by_article = client.get("/search", params={"q": words, "view": "article"}).text
+    assert re.search(rf'<p class="rest">{crowd}</p><p>{reason[:12]}', page)
+    shown = re.sub("<[^>]+>", "", by_article)
+    assert f"{reason}新店" in shown and f"{crowd}\n" not in shown
+
+
 def test_the_words_company_filing_are_not_the_name_of_the_source(conn, site, settings):
     """「上市公司财报造假」：来源就叫「公司财报」，以前当成在点它，作者写的一篇都不列。"""
     ids, note = _year_of_filings(conn, site, settings)

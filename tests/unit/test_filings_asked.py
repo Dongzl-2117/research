@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from researchlib.filings.asked import apart, asked, opening, whose
+from researchlib.filings.asked import apart, asked, asks_why, opening, whose
 
 TODAY = date(2026, 12, 23)
 # 库里会有的几种标题（notices 按报告期统一写的），新的在前。
@@ -190,3 +190,12 @@ def test_what_a_filing_shows_first():
     assert first(promise, "净营业收入为193亿元人民币，同比上升5%。", "净利润为49亿元人民币。") == ((1, 2), 2)
     # 哪里都没报的，从头一段写着几行数的看起；一行数都没有，从头看起。
     assert first(promise, shops) == ((1,), 0) and first(promise, "这一段只有话。") == ((0,), 0)
+
+
+@pytest.mark.parametrize(("said", "why"), [
+    ("收入为什么下滑", True), ("毛利率提升原因", True), ("怎么做到零库存", True), ("靠什么赚钱", True),
+    ("why margins fell", True), ("海外业务怎么样", False), ("怎么看库存", False), ("如何看待分红", False),
+    ("毛利率", False), ("how much cash", False), ("showroom", False),
+])
+def test_whether_it_asks_why(said, why):
+    assert asks_why(said) is why

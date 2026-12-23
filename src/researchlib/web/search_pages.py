@@ -27,7 +27,7 @@ from markupsafe import Markup
 
 from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
 from researchlib.filings import on_request
-from researchlib.filings.topic import footnote
+from researchlib.filings.topic import footnote, written
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
@@ -227,11 +227,12 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     current, pages, _offset = page_window(found.total, number, PAGE_SIZE)
     inside = scope.article_id is not None
     official = {source.id for source in sources if source.kind in OFFICIAL_KINDS}
-    groups = found.query.snippet_groups()
-    asked = readable.asks(query, groups)
+    groups, filed = found.query.snippet_groups(), found.query.snippet_groups(filing=True)
 
     def lay(fragment, told: str = "") -> readable.Shown:
-        return excerpt(fragment, groups, filing=fragment.source_id in official, told=told, asked=asked)
+        filing = fragment.source_id in official
+        within = written(filed, fragment.text) if filing else groups
+        return excerpt(fragment, within, filing=filing, told=told, asked=readable.asks(query, within))
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
@@ -357,6 +358,7 @@ def _articles(conn, settings, sources, scope, base: dict, query: str, number: in
     terms = found.terms
     # 摘录窗口放在问的词最集中、最少见的地方（公司名比「商业」重），不停在第一处碰到常见词的地方。
     groups = found.query.snippet_groups() if found.query else None
+    official = official_ids(sources)
     # 检索结果不带正文，星球标题是正文开头截下的半句（没有省略号）时认不出来。先按卡片、文章页那一套
     # 把标题补成整句，再标出命中的词。
     titles = display_titles(
@@ -368,7 +370,8 @@ def _articles(conn, settings, sources, scope, base: dict, query: str, number: in
     results = []
     shown: set[tuple] = set()
     for hit in found.hits:
-        snippets, best = _card_snippets(hit, query, terms, groups, shown)
+        filed = found.query.snippet_groups(filing=True) if found.query and hit.source_id in official else None
+        snippets, best = _card_snippets(hit, query, terms, groups, shown, filed)
         results.append(_card(
             {"id": hit.article_id, "title": titles[hit.article_id], "published_at": hit.published_at},
             by_id[hit.source_id],
@@ -427,16 +430,20 @@ def _snippet_key(snippet: Markup) -> tuple | None:
     return text, numeric_signature(numeric_text)
 
 
-def _card_snippets(hit, query: str, terms, groups, shown: set[tuple]):
-    """一张卡片上的摘录（最多两段）和卡片链接指向的那一段。
+def _card_snippets(hit, query: str, terms, groups, shown: set[tuple], filed=None):
+    """一张卡片上的摘录（最多两段）和卡片链接指向的那一段。filed：这一篇是公司财报时，在里面找的词。
 
     摘录是命中最集中处前后的一小段。相邻两块有几句重叠，命中常落在重叠处，同一篇的两段摘录就一字不差；
     几篇文章里同一段话前后多了几个字，整块认不出重复，截出来的摘录却一样。按显示出来的字比：
     这一页已经显示过的换这篇下一段备选（hit.spare），都显示过就照旧摘第一段。shown 记着这一页显示过的摘录。
     """
+    def lay(passage):
+        within = written(filed, passage.body) if filed else groups
+        return highlight_snippet(polish_display_text(passage.body), query, terms=terms, groups=within)
+
     picked = []
     for passage in [*hit.passages, *hit.spare]:
-        snippet = highlight_snippet(polish_display_text(passage.body), query, terms=terms, groups=groups)
+        snippet = lay(passage)
         key = _snippet_key(snippet)
         if key and key in shown:
             continue
@@ -446,8 +453,7 @@ def _card_snippets(hit, query: str, terms, groups, shown: set[tuple]):
         if len(picked) >= 2:
             break
     if not picked and hit.passages:
-        first = hit.passages[0]
-        picked = [(first, highlight_snippet(polish_display_text(first.body), query, terms=terms, groups=groups))]
+        picked = [(hit.passages[0], lay(hit.passages[0]))]
     return [snippet for _, snippet in picked], (picked[0][0] if picked else None)
 
 

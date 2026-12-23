@@ -31,8 +31,8 @@ from zoneinfo import ZoneInfo
 from researchlib import embeddings, people, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
-from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, mentioned, opening, whose
-from researchlib.filings.topic import TOLD, Groups, named, telling
+from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
+from researchlib.filings.topic import TOLD, Groups, about, named, telling, turned
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -184,16 +184,29 @@ class Query:
                     found.append(form)
         return found
 
-    def snippet_groups(self) -> list[tuple[float, list[str]]]:
-        """检索页摆摘录窗口用：每个词组一项，(权重, 各种写法)。权重和打分一样按少见程度，公司名比「商业」「模式」重。"""
+    def snippet_groups(self, *, filing: bool = False) -> list[tuple[float, list[str]]]:
+        """检索页摆摘录窗口用：每个词组一项，(权重, 各种写法)。权重和打分一样按少见程度，公司名比「商业」「模式」重。
+
+        filing：摆的是公司财报。段段讲的都是它自己，公司名不算（写的是产品的留着：「微信广告」），不然问「李宁库存压力大
+        吗」，摆出来的是写着「李宁YOUNG」、讲品牌营销的几句。
+        """
+        others = filing and any(term.kind != "company" for term in self.terms)
         groups: dict[int, tuple[float, list[str]]] = {}
         for term in self.terms:
-            if term.group < 0:
+            names = term.forms or [term.text]
+            if others and term.kind == "company":
+                names = [name for name in names if name and self._product(name, term.company_id)]
+            if term.group < 0 or not names:
                 continue
             weight, forms = groups.get(term.group, (0.0, []))
-            forms = forms + [form for form in (term.forms or [term.text]) if form and form not in forms]
+            forms = forms + [form for form in names if form and form not in forms]
             groups[term.group] = (max(weight, term.idf * term.weight), forms)
-        return list(groups.values())
+        return list(about([*groups.values()]) if filing else groups.values())
+
+    def _product(self, name: str, company_id: int | None) -> bool:
+        """问题里写的是这家公司的这个产品。"""
+        return name.casefold() in self.raw.casefold() and any(
+            _product(name, company) for company in self.companies if int(company["id"]) == company_id)
 
 
 @dataclass
@@ -1331,11 +1344,15 @@ def _filings_ahead(
         chunks[row["article_id"]].append(row)
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
-    told = [_telling(rows, groups, found.longer) for rows in chunks.values()]
-    ahead = [one for one in told[:len(wanted)] if one]
-    if earlier and all(one.score < TOLD for one in ahead):
-        ahead = sorted((one for one in told if one), key=lambda one: one.score < TOLD)[:1]
-    return ahead, True
+    why = asks_why(query.raw)
+    told = [_telling(rows, groups, found.longer, why) for rows in chunks.values()]
+    ahead, before = ([one for one in part if one] for part in (told[:len(wanted)], told[len(wanted):]))
+    if before and all(one.score < TOLD for one, _explained in ahead):
+        ahead = sorted([*ahead, *before], key=lambda one: one[0].score < TOLD)[:1]
+    if why and not any(explained for _one, explained in ahead):
+        # A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。
+        ahead += [one for one in before if one[1] and one[0].score >= TOLD][:1]
+    return [one for one, _explained in ahead], True
 
 
 def _part(query: Query, part: str) -> Groups:
@@ -1360,7 +1377,7 @@ def _part(query: Query, part: str) -> Groups:
     if re.search(r"(?:多少|几)(?![钱倍年月天点]|\W|$)", text):  # 「有多少员工」「开了多少家门店」
         more.add("数量")
     most = max((weight for weight, _forms in groups), default=1.0)
-    return named([*groups, *((most, [word]) for word in sorted(more - known))], left)
+    return named(about([*groups, *((most, [word]) for word in sorted(more - known))]), left)
 
 
 def _opening(rows: list[dict]) -> Fragment:
@@ -1369,10 +1386,10 @@ def _opening(rows: list[dict]) -> Fragment:
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
-def _telling(rows: list[dict], groups: Groups, longer: bool) -> Fragment | None:
-    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起。没讲的是 None。"""
-    told = telling(rows, groups, longer=longer)
-    return _ahead([rows[told[0]]], near=told[1], score=told[2], groups=groups) if told else None
+def _telling(rows: list[dict], groups: Groups, longer: bool, why: bool) -> tuple[Fragment, bool] | None:
+    """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起；还有：说没说为什么。没讲的是 None。"""
+    told = telling(rows, groups, longer=longer, why=why)
+    return told and (_ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), told.explained)
 
 
 def _ahead(rows: list[dict], *, score: float = 0.0, **shown) -> Fragment:
@@ -2119,6 +2136,11 @@ def score_rows(
     newest = _newest_filings(rows, official) if official else {}
     filed_terms = _inside(query).terms if official else query.terms
     filed_weight = sum(group_weight.get(group, 0.0) for group in {term.group for term in filed_terms})
+    tables = bool(focus_ids) and not asks_why(query.raw)
+    # 财报里只写着「上升」的一句，讲的可能是排名：没写到问的那样东西（财报里的叫法也算），「上升」「下降」不算写到。
+    turns = {term.group for term in filed_terms if official and term.kind != "company" and turned(term.text)}
+    said = named(query.snippet_groups(filing=True)) if turns else []
+    things = [form.casefold() for _weight, forms in said for form in forms]
     passages: list[Passage] = []
     multipliers: list[float] = []
     for row in rows:
@@ -2159,12 +2181,15 @@ def score_rows(
         if filed is not None:
             # 财报段段讲的都是发它的那家，正文只写「本集团」「我们」：当作写到了一次。
             company_hits = {**dict.fromkeys(title_companies, 1), **company_hits}
+        astray = turns if filed is not None and not any(thing in lowered for thing in things) else ()
         score = 0.0
         met: set[int] = set()  # 问到的人里，这段或者标题写到了的
         matched_groups: set[int] = set()
         title_groups: set[int] = set()  # 只在标题里出现、这段正文没写的词组，覆盖率只算一半
         matched: list[str] = []
         for term in query.terms if filed is None else filed_terms:
+            if term.group in astray:
+                continue
             if term.kind == "company":
                 tf = company_hits.get(term.company_id, 0)
                 title_tf = title_companies.get(term.company_id, 0)
@@ -2283,7 +2308,7 @@ def score_rows(
         if query.recent and age is not None:
             mult *= 0.55 + 0.9 * math.exp(-age / 400)
         if filed is not None:
-            mult *= filing_factor(query, body, row.get("published_at"), newest.get(filed[0]), asked=bool(focus_ids))
+            mult *= filing_factor(query, body, row.get("published_at"), newest.get(filed[0]), tables=tables)
         if query.years:
             # 财报按报告期算年份：2025 年的年报是 2026 年 3 月发的。
             years = filed[1] if filed is not None else (_year_of(row.get("published_at")),)
@@ -2337,18 +2362,23 @@ def _states_a_figure(body: str) -> bool:
     return has_sentence(body) and _FIGURE.search(body) is not None
 
 
-def filing_factor(query: Query, body: str, published, newest, *, asked: bool) -> float:
+# A 股利润表底下照例写着的一句，什么都没讲。
+_SAME_CONTROL = re.compile(r"本期发生同一控制下企业合并的，[^。]*。")
+
+
+def filing_factor(query: Query, body: str, published, newest, *, tables: bool) -> float:
     """财报段落另乘的系数。
 
     同一家公司每期财报的同一节几乎一样，只有数不同，字面和意思分不出先后：搜「泡泡玛特 存货周转天数」，2020 到
     2024 年的都排在 2026 年中报前面。没问哪一年、也不是问来龙去脉时，离最近一期越远的压得越低。
-    没点公司的问题问的是道理，一张只有数字的表压一半，和「没讲机制」的文章段落（MECHANISM_FACTOR）一样。
-    表格一行写成一句，不带句号；带说明的段落才有。1.6 万段里，表格 88% 没有句号，说明文字只有 4% 没有。
+    没点公司的、问为什么的（「科大讯飞利润为什么低」），问的是道理（tables 是 False）：一张只有数字的表压一半，和「没讲
+    机制」的文章段落（MECHANISM_FACTOR）一样。表格一行写成一句，不带句号；带说明的段落才有。1.6 万段里，表格 88%
+    没有句号，说明文字只有 4% 没有。
     """
     factor = 1.0
     if published is not None and newest is not None and not query.years and not query.timeline:
         factor *= 0.6 + 0.4 * math.exp(-max((newest - published).days, 0) / 400)
-    if not asked and not has_sentence(body):
+    if not tables and not has_sentence(_SAME_CONTROL.sub("", body)):
         factor *= 0.5
     return factor
 

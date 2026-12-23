@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.filings import NAME_ROW, metric, row
@@ -66,6 +67,8 @@ _CHANGE = re.compile(
 _LAST_QUARTER = re.compile(r"^(?!.*同比).*环比|sequential|(?:prior|previous|preceding) quarter", re.I)
 _CAUSE = re.compile(
     r"由于|因为|得益|受(?:[惠益]|[^，。；]{1,40}影响)|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
+    r"|因(?![此而素子地应人时势])[^，。；]{2,30}[，,]|随[^，。；]{2,20}(?:而|相应)|导致|使得|抵[消销]"
+    r"|带来了?[^，。；]{0,12}(?:[增减升降]|优化|改善)|(?<!上述)原因(?!分析)"
     r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
 # 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
 _TRANSLATED = re.compile(r"[换折]算")
@@ -79,18 +82,25 @@ _WHEN = re.compile(
 _FOOTNOTE = re.compile(
     r"\s*(?:[¹²³⁴⁵⁶⁷⁸⁹⁰⁽]+|\d{1,2}\s(?=[\u3400-\u9fff])|[（(][\da-z]{1,2}[）)]\s|\*+\s?(?=\w)"
     r"|附?注(?:[:：\d一二三四五]|\s*$))")
+# 也这么起头，讲的是为什么变了、变了多少，不是注：「注1：因市场需求偏弱，公司相关产品销量减少，本报告期收入利润同比
+# 下降」「(2) 同比下降主要归因于对即时零售的投入」，还有正文里数着写的「(1) 上半年毛利率为 26.8%，较去年同期上升……」。
+_CHANGED = re.compile(r"同比|较(?:上年|去年|20\d\d)|增[长加]|上升|提[升高]|下降|减少|降低")
 # 格子里写的是文字的表：「悦省电空调：项目目的 开发高效挂机；项目进展 产品已上市」。
 _CELLS = re.compile(r"[^：；。]{1,60}：[^：；。\s]{1,20} [^；]+；[^：；。\s]{1,20} ")
-# 附注、风险、释义里也写着这些词，讲的不是这一期怎么样；讲整个行业的、往后看的也不是。
-_BACK = re.compile(r"附注|注释|风险|释义|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
+# 附注、风险、释义、商誉减值的假设里也写着这些词，讲的不是这一期怎么样；讲整个行业的、往后看的也不是。
+_BACK = re.compile(r"附注|注释|风险|释义|商誉|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
 _AROUND = re.compile(
-    r"所处的?行业|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
+    r"所处的?行业|市场(?:回顾|环境)|宏观|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
     r"|outlook|guidance", re.I)
 # 港股年底的公告把第四季度和全年各讲一遍，年中的把第二季度和上半年各讲一遍，常常季度的在前面。
 _QUARTER = re.compile(r"(?<!前)[一二三四]季|[本该]季|[三3]个月|止季度|\bthree months\b|\bquarter\b", re.I)
 _LONGER = re.compile(
-    r"年度|全年|财年|止一年|[上下]半年|(?:[六九]|十二|6|9|12)个月|前三季"
+    r"年度|全年|财年|止一年|[上下]半年|(?:[六九]|十二|6|9|12)个月|前三季|(?<!本)报告期内"
     r"|\b(?:year|(?:six|nine|twelve) months) ended\b|\b(?:fiscal|full)[ -]year\b", re.I)
+# 往哪边变、为什么变。问的是变的那件事：读者写「下滑」，财报写「减少」「下降」，写没写到这几个字不挑。
+_TURNED = re.compile(
+    r"(?:上升|上涨|下降|下滑|下跌|增长|增加|增多|减少|提高|提升|降低|回落|回升|扩大|收窄|缩小|改善|恶化|变[化动高低多少大小好差]"
+    r"|放缓|放慢|加[速快]|减速|走[高低强弱]|承压|大[增减涨跌]|原因|[涨跌])+")
 _YEAR_ALONE = re.compile(
     r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
@@ -132,14 +142,45 @@ def _in_english(chunks: Sequence[Mapping], groups: Groups) -> Groups:
     return [group for group in every if not _LOOSE.intersection(group[1])] or every
 
 
+def turned(word: str) -> bool:
+    return _TURNED.fullmatch(word) is not None
+
+
+def about(groups: Groups) -> Groups:
+    """问的是哪件事，不带往哪边变、为什么（_TURNED）。只有这样的词的，照原样。"""
+    return [group for group in groups if not turned(group[1][0])] or groups
+
+
+def written(groups: Groups, text: str) -> Groups:
+    """这一段财报里照哪几个写法找：读者写的那几个字，段里没有的，换成财报里的叫法（库存写成存货）；英文的，英文的叫法也找。"""
+    folded, english = text.casefold(), text.count(" the ") > 1
+    every: list[tuple[float, Sequence[str]]] = []
+    for group in groups:
+        here = any(form and form.casefold() in folded for form in group[1])
+        every += [group] if here and not english else named([group])
+    return every
+
+
 def footnote(line: str) -> bool:
-    """页脚的注。写着搜的词，单独摆出来却不知道在注哪一句。"""
-    return _FOOTNOTE.match(line) is not None and not ((cells := row(line)) and cells.values)
+    """页脚的注。写着搜的词，单独摆出来却不知道在注哪一句。讲为什么变了、变了多少的（_CHANGED）不算。"""
+    return (
+        _FOOTNOTE.match(line) is not None and not ((cells := row(line)) and cells.values)
+        and not (_CHANGED.search(line) and (_CAUSE.search(line) or _FIGURE.search(line)))
+    )
 
 
-def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False) -> tuple[int, str, float] | None:
-    """各段按先后。返回（第几段, 从哪一句看起, 有多像在讲它），一样像的取一句就说清楚的、前面的；几个词没有一段写全的，
-    是 None。longer：要的是一整年、半年的，只说了一个季度的往后排。"""
+class Told(NamedTuple):
+    at: int  # 第几段
+    near: str  # 从哪一句看起
+    score: float  # 有多像在讲它
+    explained: bool  # 问的是为什么，这一句说了原因
+
+
+def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, why: bool = False) -> Told | None:
+    """各段按先后。一样像在讲它的，取一句就说清楚的、前面的；几个词没有一段写全的，是 None。
+
+    longer：要的是一整年、半年的，只说了一个季度的往后排。why：问的是为什么，讲了原因的先摆。
+    """
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
     things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
@@ -149,12 +190,14 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False) 
     weights = [max(weight, 0.01) for weight, _forms in groups]
     only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
     best: tuple[tuple[float, int], int, str] | None = None
+    reason = best
     for at, chunk in enumerate(chunks):
         heading = chunk["heading"] or ""
         titled = _said(heading, words)
         if len(titled | _said(chunk["body"], words)) < len(words):
             continue
-        back = 0.2 * (_BACK.search(heading) is not None) + 0.3 * (_AROUND.search(heading) is not None)
+        aside = _BACK.search(heading)  # 问的就是风险、商誉的，那一节正是要看的
+        back = 0.2 * bool(aside and not _said(aside[0], words)) + 0.3 * (_AROUND.search(heading) is not None)
         lines = readable.tidy(chunk["body"])
         for line, starts, unit, end, more in _windows(lines, words):
             told = titled | _said(line[unit.start:end], words)
@@ -168,10 +211,27 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False) 
             if longer and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
-            rank = round(score + worth, 2), -more
-            if best is None or rank > best[0]:
-                best = rank, at, line[unit.start:unit.end]
-    return best and (best[1], best[2], best[0][0])
+            this = (round(score + worth, 2), -more), at, line[unit.start:unit.end]
+            if best is None or this[0] > best[0]:
+                best = this
+            if (why and worth > 0 and (reason is None or this[0] > reason[0])
+                    and _explains(line, starts, unit.start, end, words)):
+                reason = this
+    if best is None:
+        return None
+    score = best[0][0]
+    if reason and reason[0][0] >= score - 0.4:  # 光有数，答不上为什么
+        return Told(*reason[1:], score, True)
+    return Told(*best[1:], score, False)
+
+
+def _explains(line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]]) -> bool:
+    """这几句讲的是它，又讲了原因。表里的一行不算（「分部间抵销」是科目），讲运费降了、到末尾才提到海外收入的也不算。"""
+    cells = row(line)
+    if cells and cells.values or _CAUSE.search(line, starts, end) is None:
+        return False
+    at, _after = _first(line[start:end].casefold(), words)
+    return _lead(line[starts:start + at]) > 0
 
 
 def _of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end: int) -> bool:
@@ -252,6 +312,11 @@ def _find(folded: str, form: str) -> int:
     return at
 
 
+def _first(folded: str, words: Sequence[Sequence[str]]) -> tuple[int, int]:
+    """问的几个词里最先写到的那个，从哪到哪。"""
+    return min((at, at + len(form)) for forms in words for form in forms if (at := _find(folded, form)) >= 0)
+
+
 def _stands(folded: str, at: int, form: str) -> bool:
     before = folded[at - 1] if at else " "
     if not form[0].isascii():
@@ -285,9 +350,7 @@ def _worth(
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
         return 0.0
-    folded = line[start:end].casefold()
-    at, after = min(
-        (found, found + len(form)) for forms in words for form in forms if (found := _find(folded, form)) >= 0)
+    at, after = _first(line[start:end].casefold(), words)
     said = line[starts:end]
     lead = _lead(line[starts:start + at])
     if only and (reported := only.reported(line, start, end)):  # 「……净溢利为18.16亿元，净利率为11.9%」

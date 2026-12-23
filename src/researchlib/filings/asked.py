@@ -154,6 +154,16 @@ def asked(text: str, today: date) -> Asked | None:
         and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))))
 
 
+# 「怎么样」「怎么看」问的是情况，数也是答案，不算。
+_WHY = re.compile(
+    r"为什么|为何|为啥|原因|怎么(?![样看])|如何(?!看)|[靠凭]的?是?什么|\bwhy\b|\bhow\b(?! (?:much|many)\b)", re.I)
+
+
+def asks_why(text: str) -> bool:
+    """问的是为什么、怎么做到的，光给几行数不算答上。"""
+    return _WHY.search(text) is not None
+
+
 def mentioned(text: str) -> bool:
     """写没写到财报这份文件。"""
     return _NOUN.search(text) is not None
