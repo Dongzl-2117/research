@@ -90,7 +90,8 @@
   // 交出去到有回音要两三秒：按钮变灰，第二下不算。
   root.addEventListener('submit', function (event) {
     var form = event.target;
-    if (form.method !== 'post') return;
+    // 还没搜时下面那几句现成的问法由 ask.js 管，两边都管就谁也交不出去。
+    if (form.method !== 'post' || form.closest('.askp')) return;
     if (form.dataset.sent) { event.preventDefault(); return; }
     form.dataset.sent = '1';
     form.querySelectorAll('button[type="submit"]').forEach(function (button) { button.setAttribute('aria-busy', 'true'); });
