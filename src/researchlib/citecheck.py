@@ -14,8 +14,8 @@
 小标题和「资料只覆盖了谁、哪几年」这类交代资料范围的话不要出处。以前这三种都报「这句没有标注出处」，
 一篇回答 20 条提示里常有十七八条是它们，数字、引语对不上的真问题被挤到上限以外（11-27）。
 
-回答每句开头带标签（【事实】【观点·作者】【推断】，见 ask.ANSWER_FORMAT）。标成【推断】的句子是模型从前面带出处的内容
-推出来的，资料里没有人这样说过，可以不带出处：不报「这句没有标注出处」，分号接着写的后半句也算推断。
+12-23 以前的回答每句开头带标签（【事实】【观点·作者】【推断】），那些回答还打得开。标成【推断】的句子是模型从前面
+带出处的内容推出来的，资料里没有人这样说过，可以不带出处：不报「这句没有标注出处」，分号接着写的后半句也算推断。
 推断带了 [n] 的照常核数字、引语、作者和日期，只是不查「几乎没有一样的说法」（推断本来就换了说法）；
 推断里写了数字却没带出处的，报「推断里的数字没有出处」，数字只能照抄带出处的原文。
 标签本身不算句子里的说法：「【观点·方伟】」里的方伟照旧要和所引段落的作者对上。
@@ -573,18 +573,3 @@ def check_answer(
             if len(flags) >= MAX_FLAGS:
                 break
     return flags
-
-
-def label_counts(answer: str) -> dict[str, int]:
-    """回答里各类句子各有几句：事实、观点、推断，没标签的算「未标」。小标题、交代资料范围的话不算。
-
-    问库写完时记进 stats.labels，新旧提示词比的时候看推断占多少、有多少句没按要求标。
-    """
-    counts = {"事实": 0, "观点": 0, "推断": 0, "未标": 0}
-    answer = answer or ""
-    for text, refs, start, end in _claim_spans(answer, include_uncited=True):
-        label = sentence_label(text)
-        if not label and not refs and (_about_sources(text) or _needs_no_source(answer, text, start, end)):
-            continue
-        counts[label or "未标"] += 1
-    return counts

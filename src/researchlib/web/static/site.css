@@ -1363,18 +1363,13 @@ tbody tr:hover td { background: var(--accent-softer); }
 .day-kicker, .day-stats { margin: 8px 0 0; color: var(--ink-4); font-size: 13px; }
 .day-switch { display: flex; gap: 16px; margin-top: 14px; font-size: 13px; }
 .day-switch a:hover { color: var(--accent); }
-.day-lead {
-  margin: 20px 0 8px;
-  padding: 16px 18px;
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius-tile);
-  background: var(--accent-softer);
-  font-size: 16px;
-  line-height: 1.8;
-}
+.day-lead { margin: 20px 0 8px; padding: 16px 18px; border-radius: var(--radius-tile); background: var(--accent-softer); }
 .day-lead h2 { margin: 0 0 8px; font-size: 16px; }
-.day-lead p { margin: 0; }
-.day-lead .quiet { margin-top: 10px; color: var(--ink-4); font-size: 12.5px; }
+.day-lead h2 a:hover { color: var(--accent); }
+.day-lead p { max-width: 44em; margin: 0; font-size: 16px; line-height: 1.8; }
+.day-lead .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; font-size: 13px; }
+.day-lead .more > a { padding: 10px 0; color: var(--accent); font-weight: 600; }
+.day-lead .more > span { color: var(--ink-3); }
 .day-section { margin-top: 22px; }
 .day-section h2 { margin: 0 0 8px; font-size: 15px; }
 .day-section ol { margin: 0; padding: 0; list-style: none; }
@@ -2168,6 +2163,8 @@ tbody tr:hover td { background: var(--accent-softer); }
   .lang-tabs a { height: 36px; padding: 0 12px; }
   .day-switch a, .sort-links a { display: inline-flex; align-items: center; min-height: 40px; }
   .day-switch { margin-top: 6px; }
+  .btn.ask-btn { min-height: 44px; }
+  .day-lead .more > a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
   .tag { min-height: 34px; }
   .jrow-open::after { content: ""; position: absolute; inset: -7px -4px; }
   .recent-views-toggle { min-height: 44px; }

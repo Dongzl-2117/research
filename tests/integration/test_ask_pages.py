@@ -135,30 +135,35 @@ def test_typing_a_question_writes_once_and_opens_the_page(conn, library, model):
     assert scope["form"] == {"id": "free", "slots": {"question": "宁德时代的毛利率怎么样"}}
 
 
-def test_the_fixed_questions_from_other_pages_keep_their_own_way_of_searching(conn, library, model):
-    """按天页、作者页、公司页带过来的几句有自己的找法（一天里每篇都取到），不按普通问题写。"""
-    day = {"q": ask_module.PRESETS["day"], "from": "2026-01-15", "to": "2026-01-15"}
-    with TestClient(create_app(library)) as client:
-        client.post("/ask", data=day)
-    row = conn.execute("SELECT scope FROM llm_answers").fetchone()
-    assert "form" not in row["scope"] and row["scope"]["preset"] is True and row["scope"]["preset_key"] == "day"
-
-
 def test_buttons_that_stored_instructions_are_listed_by_what_they_ask(conn, library):
-    for key, scope in (("day", {"date_from": "2026-01-15"}), ("author", {}), ("company", {}), ("article", {})):
+    for question in ask_forms.OLD_BUTTONS:
         conn.execute(
             "INSERT INTO llm_answers (question, scope, answer, status) VALUES (%s, %s, '结论：先讲这一句。', 'done')",
-            (ask_module.PRESETS[key], Jsonb({"preset": True, **scope})),
+            (question, Jsonb({"preset": True})),
         )
     conn.commit()
     with TestClient(create_app(library)) as client:
         listed = client.get("/ask/past").text
-        for told in (
-            "2026-01-15 这一天的主要判断", "近期最核心的判断有哪些？", "几位作者怎么看这家公司？",
-            "这篇讲的是什么道理？",
-        ):
+        for told in ask_forms.OLD_BUTTONS.values():
             assert f"<b>{told}</b><span>先讲这一句。" in listed
         assert "每条带出处" not in listed and "结论：" not in listed
+
+
+def test_an_old_one_that_failed_is_rewritten_the_new_way(conn, library, model):
+    """12-23 以前登记的没记问法。没写成的点「重写」，照现在的写法写，题目也换成它问的事。"""
+    asked, told = next((asked, told) for asked, told in ask_forms.OLD_BUTTONS.items() if "这家公司" in told)
+    old = conn.execute(
+        "INSERT INTO llm_answers (question, scope, answer, status, error) VALUES (%s, %s, '', 'error', '超时')"
+        " RETURNING id",
+        (asked, Jsonb({"preset": True, "source_ids": ["fangwei-mp"]})),
+    ).fetchone()["id"]
+    conn.commit()
+    with TestClient(create_app(library)) as client:
+        client.post(f"/ask/{old}/retry", follow_redirects=False)
+        page = client.get(f"/ask/{old}").text
+    row = conn.execute("SELECT question, scope, status FROM llm_answers").fetchone()
+    assert (row["question"], row["status"]) == (told, "done")
+    assert row["scope"]["form"] == {"id": "free", "slots": {"question": told}} and f"<h1>{told}</h1>" in page
 
 
 def test_the_same_question_opens_what_was_written_before(conn, library, model):

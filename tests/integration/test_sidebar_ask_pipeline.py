@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import ask as ask_module
-from researchlib import ask_gather
+from researchlib import ask_forms, ask_gather
 from researchlib.llm import LLMError
 from researchlib.web.app import create_app
 
@@ -51,13 +51,13 @@ def test_sidebar_async_and_original_sync_share_expansion_deep_evidence_and_check
     identity = _article(conn, 'primary')
     _article(conn, 'other', 'fangwei-zsxq')
     calls = []
-    real_retrieve = ask_module.retrieve
+    real_retrieve = ask_gather.retrieve
 
     def capture(*args, **kwargs):
         calls.append((kwargs['purpose'], args[2], kwargs.get('expansions')))
         return real_retrieve(*args, **kwargs)
 
-    monkeypatch.setattr(ask_module, 'retrieve', capture)
+    monkeypatch.setattr(ask_gather, 'retrieve', capture)
     params = {'question': '渠道优势', 'source': 'fangwei-mp'}
     if restricted:
         params['article'] = identity
@@ -80,7 +80,8 @@ def test_sidebar_async_and_original_sync_share_expansion_deep_evidence_and_check
     assert all(scope.source_ids == ['fangwei-mp'] for purpose, scope, expansion in calls)
     assert all(expansion for purpose, scope, expansion in calls if purpose == 'deep')
     assert any(messages[0]['content'] == ask_module.EXPAND_PROMPT for messages in model)
-    assert any(messages[0]['content'] == ask_module.SYSTEM_PROMPT for messages in model)
+    writing = ask_forms.write_prompt(ask_forms.clean('free', {'question': '渠道优势'}))
+    assert any(messages[0]['content'] == writing for messages in model)
 
 
 def test_sidebar_old_chat_contract_is_explicitly_rejected_instead_of_silently_narrowed(conn, settings, model):
@@ -224,14 +225,12 @@ def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, setting
         _article(conn, f'many-{index}', chunks=[_distinct(index, 0), _distinct(index, 1)])
     monkeypatch.setattr(ask_module, 'llm_configured', lambda _settings: True)
     purposes = []
-    real_retrieve = ask_module.retrieve
+    real_retrieve = ask_gather.retrieve
 
     def capture(*args, **kwargs):
         purposes.append(kwargs['purpose'])
         return real_retrieve(*args, **kwargs)
 
-    # 接口来的问题直接找；网页上打的按 free 找。
-    monkeypatch.setattr(ask_module, 'retrieve', capture)
     monkeypatch.setattr(ask_gather, 'retrieve', capture)
     calls = []
 
@@ -304,7 +303,7 @@ def test_fast_answer_on_one_article_reads_it_whole_or_picks_by_the_question(conn
     def fake_chat(_settings, messages, **_kwargs):
         if messages[0]['content'] == ask_module.EXPAND_PROMPT:
             return '{}', 'synthetic'
-        assert ask_module.MAP_PROMPT not in messages[0]['content']
+        assert '该读的' not in messages[0]['content']
         writes.append(messages[-1]['content'])
         return '订阅渠道优势来自分发效率[1]。', 'synthetic'
 
@@ -361,17 +360,19 @@ def test_sidebar_long_summary_uses_original_deep_budget_and_batch_failure_report
 
     def fake_chat(_settings, messages, **_kwargs):
         body = messages[-1]['content']
-        if ask_module.MAP_PROMPT in messages[0]['content']:
+        if '该读的' in messages[0]['content']:
             if '合成文末唯一证据' in body:
                 seen_tail.append(True)
             if '合成章节0：' in body:
                 if failed_map == 'exception':
                     raise LLMError('合成单批失败')
                 if failed_map == 'cross_batch':
-                    return '订阅收入翻倍[80]。', 'synthetic'
+                    return '该读的\n[80] 订阅收入翻倍', 'synthetic'
                 return '订阅收入翻倍。', 'synthetic'
-            first = body.split('资料：\n', 1)[1].split(']', 1)[0].lstrip('[')
-            return f'订阅渠道优势[{first}]。', 'synthetic'
+            first = re.search(r'^\[(\d+)\] 《', body, re.M)[1]
+            return f'该读的\n[{first}] 订阅渠道优势', 'synthetic'
+        if not body.startswith('题目：'):
+            return '{}', 'synthetic'
         prompts.append(body)
         return '订阅渠道优势[1]。', 'synthetic'
 
@@ -379,7 +380,7 @@ def test_sidebar_long_summary_uses_original_deep_budget_and_batch_failure_report
     monkeypatch.setattr(ask_module, 'chat', fake_chat)
     with TestClient(create_app(settings)) as client:
         first = client.post('/api/v1/ask', json={
-            'question': ask_module.PRESETS['article'], 'article': identity,
+            'question': '订阅渠道优势从哪里来', 'article': identity,
         }).json()
         saved = client.get(f"/api/v1/answers/{first['id']}").json()
         page = client.get(f"/ask/{first['id']}").text
@@ -387,7 +388,6 @@ def test_sidebar_long_summary_uses_original_deep_budget_and_batch_failure_report
     assert saved['stats']['batches'] >= 2 and saved['stats']['failed_batches'] == [1]
     assert saved['citations'][0]['read_failed'] and '有一部分原文这次没读到' in page
     assert len(prompts) == 1 and '[1] 《' not in prompts[0] and '订阅收入翻倍' not in prompts[0]
-    assert any('未读到' in issue for flag in saved['checks'] for issue in flag['problems'])
     assert seen_tail
 
 

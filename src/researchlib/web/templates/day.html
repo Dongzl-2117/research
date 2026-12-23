@@ -1,4 +1,11 @@
 {% extends "base.html" %}
+{% macro ask(label, again="") %}
+<form action="/ask" method="post">
+  <input type="hidden" name="form" value="day"><input type="hidden" name="again" value="{{ again }}">
+  {% for name, value in asked.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <button class="btn ask-btn" type="submit">{{ label }}</button>
+</form>
+{% endmacro %}
 {% block body %}
 <div class="reader-top">
   <a class="back" href="{{ back_href }}">
@@ -20,9 +27,7 @@
     {% for item in brief.companies %}<li><a class="tag" href="/companies/{{ item.id }}">{{ item.name }}</a></li>{% endfor %}
   </ul>
   {% endif %}
-  {% if count and not answer %}
-  <p class="head-actions"><a class="btn ask-btn" href="{{ ask_href }}">问 AI：这一天的主要判断</a></p>
-  {% endif %}
+  {% if count and not written %}<div class="head-actions">{{ ask("问 AI：这一天讲了什么") }}</div>{% endif %}
   {% if prev_href or next_href %}
   <nav class="day-switch" aria-label="相邻的日子">
     {% if prev_href %}<a href="{{ prev_href }}">前一天</a>{% endif %}
@@ -33,23 +38,14 @@
 {% if count == 0 %}
 <p class="empty">这一天没有文章。</p>
 {% else %}
-{% if answer %}
-<section class="day-lead" aria-label="这一天的总结">
-  <h2>{{ answer.question }}</h2>
-  {% if answer.failed_batches %}<p>资料分 {{ answer.batches }} 批读，第 {{ answer.failed_batches | join("、") }} 批未读到，回答可能不全。</p>{% endif %}
-  <div class="prose answer-body">{{ answer.answer | answer_html(answer.citations) }}</div>
-  {% if answer.checks %}<p><a href="/ask/{{ answer.id }}#answer-checks">{{ answer.checks | length }} 处需要回原文核对</a></p>{% endif %}
-  <p class="quiet">{% if answer.model %}{{ answer.model }} · {% endif %}<a href="/ask/{{ answer.id }}">查看这条汇总的出处</a></p>
-  {% if answer.citations %}
-  <ol class="citations">
-    {% for item in answer.citations %}
-    <li id="c-{{ item.n }}">
-      <p class="item-meta"><span class="num">[{{ item.n }}]</span> <a href="{{ item.url }}">{{ item.title }}</a>{% if item.author %} · {{ item.author }}{% endif %}{% if item.date %} · {{ item.date }}{% endif %}</p>
-      {% if item.text %}<p class="item-excerpt">{{ item.text | highlight_snippet([], 75) }}</p>{% endif %}
-    </li>
-    {% endfor %}
-  </ol>
-  {% endif %}
+{% if written %}
+<section class="day-lead" aria-label="这一天讲了什么">
+  <h2><a href="{{ written.href }}">这一天讲了什么</a></h2>
+  <p>{{ written.said }}</p>
+  <div class="more">
+    <a href="{{ written.href }}">读整篇</a>
+    {% if written.later %}<span>写完以后又收进来 {{ written.later }} 篇</span>{{ ask("连新的一起重写", again="1") }}{% endif %}
+  </div>
 </section>
 {% endif %}
 {% for section in brief.sections %}

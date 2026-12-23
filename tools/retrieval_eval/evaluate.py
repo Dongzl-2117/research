@@ -30,16 +30,15 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-from researchlib.ask import PRESETS
 from researchlib.db import ensure_search_session
 from researchlib.sources import enabled_sources, load_sources
 
 URL = os.environ.get("EVAL_URL", "postgresql://research:research@127.0.0.1:5432/research_eval")
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = enabled_sources(load_sources(ROOT / "config" / "sources.yaml"))
-# 和公司页、作者页上的「问 AI」用同一句预设问题。
-PRESET_COMPANY = PRESETS["company"]
-PRESET_AUTHOR = PRESETS["author"]
+# 不带具体内容的两句：这家公司、这位作者的都要（retrieve 的 preset）。
+PRESET_COMPANY = "这家公司在库里被怎么讨论？按时间梳理各位作者的核心判断和背后的机制，标出分歧和态度变化，每条带出处。"
+PRESET_AUTHOR = "这位作者近期最核心的判断有哪些？每条写清他给出的机制，涉及哪些公司和行业，每条带出处。"
 # 准确率、召回率比基线低出这么多算退步。
 TOLERANCE = 0.02
 

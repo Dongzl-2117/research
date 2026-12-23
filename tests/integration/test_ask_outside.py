@@ -86,7 +86,7 @@ def test_stream_freezes_actual_numbered_citations_before_first_answer_text(conn,
 
     def different_order(found, sources, settings, **kwargs):
         items = original(found, sources, settings, **kwargs)
-        if "chronological" not in kwargs:
+        if kwargs.get("chronological") is False:
             old_first.update(items[0])
             return items
         assert len(items) >= 2
@@ -96,7 +96,7 @@ def test_stream_freezes_actual_numbered_citations_before_first_answer_text(conn,
         items[0].update(before="模型实际读到的上文", after="模型实际读到的下文")
         return items
 
-    def write(_settings, _question, passages, _report, _note, progress, background=""):
+    def write(_settings, _form, passages, _authors, _report, *, progress, **_kwargs):
         progress({"stage": "writing", "text": "第一段的证据[1]。"})
         row = conn.execute("SELECT answer, citations FROM llm_answers WHERE status='running'").fetchone()
         assert row["answer"] == "第一段的证据[1]。"
@@ -105,7 +105,7 @@ def test_stream_freezes_actual_numbered_citations_before_first_answer_text(conn,
         return row["answer"], "synthetic"
 
     monkeypatch.setattr(ask_module, "_passages", different_order)
-    monkeypatch.setattr(ask_module, "synthesize", write)
+    monkeypatch.setattr(ask_module, "compose", write)
     with TestClient(create_app(settings)) as client:
         answer_id = client.post("/api/v1/ask", json={"question": QUESTION}).json()["id"]
         data = client.get(f"/api/v1/answers/{answer_id}").json()

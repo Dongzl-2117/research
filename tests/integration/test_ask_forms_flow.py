@@ -686,8 +686,37 @@ def test_preview_shows_what_would_be_read_without_asking_the_model(conn, setting
         }).json()
         free = client.post("/api/v1/ask", json={"question": "开市客的毛利率", "preview": True}).json()
     assert seen["id"] is None and seen["status"] == "preview" and seen["citations"] and "方伟" in seen["about"]
-    assert free["citations"] and free["about"] == ""
+    assert free["citations"] and "方伟（2024-01-10 到 2024-01-10）" in free["about"]
     assert model.calls == [] and conn.execute("SELECT count(*) AS n FROM llm_answers").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize(("question", "form"), [
+    ("讲懂开市客这门生意", {"id": "explain", "slots": {"company": "开市客"}}),
+    ("2024-01-10 讲了什么", {"id": "day", "slots": {"day": "2024 年 1 月 10 日"}}),
+    ("开市客的毛利率怎么这么低", {"id": "free", "slots": {"question": "开市客的毛利率怎么这么低"}}),
+    # 只是写得像：没有这位作者，照普通问题答。
+    ("王小明对毛利率的看法怎么变的", {"id": "free", "slots": {"question": "王小明对毛利率的看法怎么变的"}}),
+])
+def test_a_plain_question_from_the_api_or_a_tool_is_written_the_same_way(conn, settings, model, question, form):
+    _store(conn, settings, "fangwei-mp", "costco", COSTCO)
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "ask_library", "arguments": {"question": question}}}
+    with TestClient(create_app(settings)) as client:
+        asked = client.post("/api/v1/ask", json={"question": question}).json()
+        steps = model.steps()
+        tool = client.post("/api/mcp", json=call).json()["result"]["structuredContent"]
+    assert asked["scope"]["form"] == tool["scope"]["form"] == form and asked["question"] == ask_forms.title(form)
+    assert steps[-4:] == ["write", "reader", "edit", "verify"]
+
+
+def test_ai_callers_are_told_the_ready_made_questions(conn, settings):
+    with TestClient(create_app(settings)) as client:
+        told = client.get("/llms.txt").text
+        listed = client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()
+    tool = next(tool for tool in listed["result"]["tools"] if tool["name"] == "ask_library")
+    for form_id in ask_forms.SPOKEN:
+        assert ask_forms.sentence(form_id) in told and ask_forms.sentence(form_id) in tool["description"]
+    assert "「讲懂〔公司〕这门生意」" in told and "form 是 compare，slots 要填 a、b" in told
 
 
 @pytest.mark.parametrize(("body", "said"), [

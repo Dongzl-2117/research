@@ -1,16 +1,22 @@
 """几种现成问法的题目、填空校验和提示词（ask_forms）。"""
 
 import re
+from datetime import date
 
 import pytest
 
 from researchlib import ask_forms, ask_quotes, ask_style
+
+# 写成一整篇的几种；其余的写在文章里那一句旁边。
+WHOLE = (*ask_forms.PAGE_FORMS, "free", "day")
 
 
 def _filled(form):
     given = {slot.name: "原话里的一句" if slot.name in ("claim", "line") else "开市客" for slot in form.slots}
     if form.id == "compare":
         given["b"] = "沃尔玛"
+    if form.id == "day":
+        given["day"] = "2026-12-22"
     return ask_forms.clean(form.id, given)
 
 
@@ -32,11 +38,11 @@ def test_every_form_has_a_title_and_prompts_without_leftover_slots(form):
     # 整篇的几种结尾给三个可以接着问的，配一篇示例；写在句子旁边的不给。
     assert (ask_quotes.NEXT_HEADING in prompts[0]) is not form.short
     assert (ask_style.EXAMPLE_NOTE in prompts[0]) is not form.short
-    assert form.article is form.short is (form.id not in (*ask_forms.PAGE_FORMS, "free"))
+    assert form.article is form.short is (form.id not in WHOLE)
 
 
 def test_a_draft_that_runs_long_or_short_is_sent_back_with_the_length_to_reach():
-    for form_id in (*ask_forms.PAGE_FORMS, "free"):
+    for form_id in WHOLE:
         least, most = ask_forms.size({"id": form_id})
         assert 400 <= least < most >= 1500, form_id
     assert ask_forms.size({"id": "line"}) == ask_forms.size(None) == (0, 0)
@@ -104,7 +110,7 @@ def _sources_for(example):
 @pytest.mark.parametrize("form_id", ask_style.EXAMPLES)
 def test_the_examples_follow_the_rules_they_teach(form_id):
     """示例里的标记认得出、式子算得对、没有自己禁掉的句式和小标题：模型照着学的就是它。"""
-    example = ask_style.EXAMPLES[form_id].replace("（题目是「青石洗衣为什么不去小城市」）\n\n", "")
+    example = re.sub(r"^（题目是「[^」]+」）\n\n", "", ask_style.EXAMPLES[form_id])
     marks = ask_quotes.marks(example)
     assert [mark for mark in marks if mark["say"]], "示例里要有放在正文旁边的原话"
     assert [ask_quotes.sum_problem(mark["sum"]) for mark in marks if mark["sum"] ] == [
@@ -131,6 +137,8 @@ def test_the_examples_agree_with_each_other_on_the_made_up_numbers():
     assert 2400 / 1200 == 2
     # 一年新开 150 家，八年 2400 家；22 倍跌到 15 倍，一年不到 4%。
     assert 1200 + 150 * 8 == 2400 and (2 * 15 / 22) ** (1 / 8) - 1 < 0.04
+    # 搬一次少收一个月、拆装 1 万，和一年要涨的房租（7 万到 10 万）一样多。
+    assert round(26 / 12 + 1) == 10 - 7
 
 
 def test_trials_are_checked_before_anything_runs():
@@ -160,3 +168,18 @@ def test_replaced_prompts_keep_their_own_braces():
     assert ask_forms.pick_prompt(form, '题目是{title}，交回 {"1": "甲"} {别的}') == (
         '题目是讲懂开市客这门生意，交回 {"1": "甲"} {别的}'
     )
+
+
+@pytest.mark.parametrize("text", ["2026-12-02", "2026/12/2", "2026年12月2日", " 2026 年 12 月 2 日 ", "2026-12-02日"])
+def test_a_day_is_stored_one_way_however_it_was_written(text):
+    form = ask_forms.clean("day", {"day": text})
+    assert form["slots"] == {"day": "2026 年 12 月 2 日"} and ask_forms.day(form) == date(2026, 12, 2)
+    assert ask_forms.title(form) == "2026 年 12 月 2 日讲了什么"
+    # 存下来的再读一遍还是它；题目当成一句问题打进来，也认得出问的是哪一天。
+    assert ask_forms.stored({"form": form}) == form == ask_forms.match(ask_forms.title(form))
+
+
+@pytest.mark.parametrize("text", ["昨天", "2026-13-01", "2026-02-30", "12-02", "2026-12-02 到 12-05", "0000-01-01"])
+def test_a_day_that_cannot_be_read_is_refused(text):
+    with pytest.raises(ValueError, match="日子要写成 2026-12-22 这样"):
+        ask_forms.clean("day", {"day": text})

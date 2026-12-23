@@ -7,7 +7,7 @@ import yaml
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from researchlib import ask
+from researchlib import ask, ask_gather
 from researchlib.experiments.capture import capture
 from researchlib.experiments.schema import QuerySpec
 from researchlib.experiments.store import Store
@@ -328,7 +328,8 @@ def test_article_ask_keeps_selected_article_when_question_names_another_author(
         assert any("王小明" in message["content"] and "虚构札记甲" in message["content"]
                    for call in seen for message in call)
         assert all("库里其他文章" not in message["content"] for call in seen for message in call)
-        assert len(seen) > 1 if batched else len(seen) == 1
+        batches = payload["stats"]["batches"]
+        assert batches > 1 if batched else batches == 1
 
 
 @pytest.mark.parametrize("filters", ["source", "author", "date", "empty-date", "company", "tree", "source-tree"])
@@ -397,7 +398,7 @@ def test_queued_ask_intersects_saved_scope_with_live_sources(
         model_calls.append(messages)
         return "剩余授权资料 [1]", "synthetic-model"
 
-    real_retrieve = ask.retrieve
+    real_retrieve = ask_gather.retrieve
 
     def capture(conn, question, scope, sources, **kwargs):
         scopes.append((kwargs.get("purpose"), scope))
@@ -405,7 +406,7 @@ def test_queued_ask_intersects_saved_scope_with_live_sources(
 
     monkeypatch.setattr(ask, "_inline", lambda: False)
     monkeypatch.setattr(ask._executor, "submit", submit)
-    monkeypatch.setattr(ask, "retrieve", capture)
+    monkeypatch.setattr(ask_gather, "retrieve", capture)
     monkeypatch.setattr(ask, "llm_configured", lambda _: True)
     monkeypatch.setattr(ask, "chat", chat)
     with TestClient(create_app(settings)) as client:

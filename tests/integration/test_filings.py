@@ -461,7 +461,7 @@ def model(monkeypatch):
         calls.append((system, text))
         if system == ask_module.EXPAND_PROMPT:
             return "{}", "synthetic"
-        return "【事实】2026年第三季度末存货 54.7 亿元[1]。", "synthetic"
+        return "2026年第三季度末存货 54.7 亿元[1]。", "synthetic"
 
     monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
     monkeypatch.setattr(ask_module, "chat", chat)
@@ -473,8 +473,8 @@ def test_a_question_reads_the_filing_and_checks_the_converted_amount(conn, site,
     site.crawl(conn)
     with TestClient(create_app(settings)) as client:
         made = client.post("/api/v1/ask", json={"question": "泡泡玛特的存货是多少", "wait": True}).json()
-    system, text = model[-1]
-    assert system.endswith(ask_module.FILING_RULES + ask_module.FILING_NO_SUMS)
+    system, text = next(call for call in model if call[1].startswith("题目："))
+    assert system.endswith(ask_module.FILING_RULES)
     assert "公司财报" in text and "（人民币千元）\n存货：2026年 5,472,839" in text
     assert made["status"] == "done" and made["citations"][0]["author"] == AUTHOR
     assert made["checks"] == [], made["checks"]

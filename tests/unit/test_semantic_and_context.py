@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from researchlib import embeddings
-from researchlib.ask import _batches, _material, _size, outline_note
+from researchlib.ask import _batches, _material, _size
 from researchlib.retrieval import (
     LEXICAL_WEIGHT,
     SEMANTIC_BAND,
@@ -150,14 +150,6 @@ def test_context_counts_toward_batch_size():
     wide = _item(2, "乙" * 100, before="丙" * 1000, after="丁" * 1000)
     assert _size(wide) - _size(small) == 2000
     assert len(_batches([wide, wide], 2500)) == 2
-
-
-def test_outline_note_lists_sections_and_trims_long_headings():
-    note = outline_note(["零售是什么生意", "长" * 100], "这篇的章节")
-    assert "这篇的章节如下" in note
-    assert "- 零售是什么生意" in note
-    assert "长" * 60 + "…" in note
-    assert outline_note([], "这篇的章节") == ""
 
 
 # —— 查询向量：本机 Ollama 闲置后会卸下模型，重新加载要几秒 ——

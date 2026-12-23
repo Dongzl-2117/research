@@ -285,7 +285,7 @@ CHAT_UNITS = normalize_units(
 
 def test_ask_prompt_includes_an_ocr_chunk_beside_the_body():
     """问这篇吃的是检索块。图片文字块进资料，不靠阅读页 HTML。"""
-    from researchlib.ask import build_messages
+    from researchlib.ask import _material
 
     body = "瑞幸古茗是比较头部的。"
     ocr = compose_ocr_text([ImageText("ab" * 32, CHAT, CHAT_UNITS)])
@@ -313,7 +313,7 @@ def test_ask_prompt_includes_an_ocr_chunk_beside_the_body():
             "after": "",
         },
     ]
-    prompt = build_messages("同店怎么样", passages)[1]["content"]
+    prompt = _material(passages)
     assert body in prompt and "图片里的字" in prompt
     assert "张三：" in prompt and "瑞幸和古茗都算头部" in prompt
     assert prompt.index(body) < prompt.index("图片里的字")

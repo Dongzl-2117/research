@@ -8,6 +8,8 @@
 - critique 帮我挑毛病：{claim}
 一种是读者自己打的问题：
 - free     {question}
+一种在按天的那一页：
+- day      {day}讲了什么
 三种在文章页，选中一句再问，回答写在那一句旁边：
 - line      解释这句
 - before    以前也这么说吗
@@ -27,7 +29,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from functools import cache
 
 from researchlib import ask_quotes, ask_style
@@ -48,6 +52,8 @@ class Slot:
     limit: int = NAME_CHARS
     # 可以不填，不写进题目。
     optional: bool = False
+    # 填的字换成固定的写法再存，认不出就抛 ValueError（中文，直接给人看）。
+    read: Callable[[str], str] | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +76,26 @@ class Form:
     article: bool = False
     # 一段原文都没找到时告诉读者的话，不给就用通用的那句。
     nothing: str = ""
+
+
+_DAY = re.compile(r"(\d{4}) ?[-/年] ?(\d{1,2}) ?[-/月] ?(\d{1,2}) ?日?")
+
+
+def _read_day(text: str) -> str:
+    """「2026-12-22」「2026年12月22日」都认得，存成题目里的写法。"""
+    match = _DAY.fullmatch(text)
+    try:
+        found = date(*(int(part) for part in match.groups())) if match else None
+    except ValueError:
+        found = None
+    if found is None:
+        raise ValueError("日子要写成 2026-12-22 这样")
+    return f"{found.year} 年 {found.month} 月 {found.day} 日"
+
+
+def day(data: dict) -> date:
+    """day 这种问法问的是哪一天。"""
+    return date(*(int(part) for part in _DAY.fullmatch(data["slots"]["day"]).groups()))
 
 
 COMPANY = Slot("company", "公司")
@@ -189,6 +215,19 @@ LAYOUT_FREE = """题目是读者自己打的一个问题。他要的是这个问
 - 整篇 400 到 1800 字，跟着问题的大小走。放在正文旁边的原话，每 300 字左右一处。
 - 资料里没有谈到问的这件事，就只写一两句：这件事没有谈到，谈到的相近的是什么。""" + FIGURES
 
+LAYOUT_DAY = """题目里的这一天，库里收了几篇文章，标题列在题目后面。资料里日期是这一天的，就是这几篇，整篇都在；
+日期更早的几条，是同一位作者从前写的，或者别的作者谈同一件事时写的。读者还没有读这几篇，想知道这一天有什么值得弄懂的，
+读完自己去挑一篇点开。
+
+写法：
+- 第一段没有小标题，80 到 160 字：这几篇里最值得弄懂的是哪件事，道理是什么。
+- 后面按事情分 1 到 5 节，每节一行「## 小标题」，200 到 400 字，最值得弄懂的排在最前面。几篇讲的是同一件事，并成一节。
+  先讲作者看到了什么，再讲他怎么一步步推到那个结论。讲完这一天的，再拿更早的资料接上：他从前怎么说（写到年月），
+  这次多想通了哪一步、哪里改了；别的作者看法不同的，写谁、理由是什么。和从前一样、也没有人不同意的，就不提从前。
+- 几句话的短帖、转来的材料、通知，放进最后一节「## 另外几篇」，一篇一两句，说清楚它讲了什么。没有这样的就不写这一节。
+- 每一篇都写到。只有一篇的那天，就把这一篇讲透，不用凑几节。
+- 整篇 400 到 1800 字，跟着这一天文章的多少走。放在正文旁边的原话，每 300 字左右一处，从这一天的文章里挑。"""
+
 LAYOUT_LINE = """读者在读一篇文章，选中了里面的一句来问。你的回答印在那一句旁边的窄栏里，所以要短：
 100 到 220 字，一到两段，没有小标题，没有表格。"""
 
@@ -301,6 +340,16 @@ FORMS: dict[str, Form] = {
             own="完整回答这个问题，资料里要讲到的几个方面",
         ),
         Form(
+            id="day",
+            pattern="{day}讲了什么",
+            slots=(Slot("day", "日子", 20, read=_read_day),),
+            gives="这一天的几篇文章讲了哪几件事、各自的道理，和作者从前的说法、别的作者的看法接上",
+            layout=LAYOUT_DAY,
+            wants="文章要讲清楚：这一天的几篇各讲了什么事，作者怎么一步步推到那个结论的，和他从前的说法比哪里变了，"
+            "别的作者有什么不同的看法。这一天的每一篇都要挑到，更早的只挑能接上它们的。",
+            nothing="这一天没有文章。",
+        ),
+        Form(
             id="line",
             pattern="解释这句：{line}",
             slots=(Slot("line", "选中的那句", CLAIM_CHARS),),
@@ -362,8 +411,20 @@ def size(form: dict | None) -> tuple[int, int]:
     return (int(match[1]), int(match[2])) if match else (0, 0)
 
 
+# 12-23 以前，按天页、公司页、作者页、文章页的按钮带到问库页的是一段给模型的指令。旧回答的题目换成它问的事。
+OLD_BUTTONS = {
+    "汇总这段时间里各位作者的主要判断和提到的公司，按作者分组，每条带出处。": "这段时间的主要判断有哪些？",
+    "这家公司在库里被怎么讨论？按时间梳理各位作者的核心判断和背后的机制，标出分歧和态度变化，每条带出处。":
+        "几位作者怎么看这家公司？",
+    "这位作者近期最核心的判断有哪些？每条写清他给出的机制，涉及哪些公司和行业，每条带出处。":
+        "近期最核心的判断有哪些？",
+    "概括这篇文章的核心论点和作者给出的机制，提到了哪些公司，每条带出处。": "这篇讲的是什么道理？",
+}
+
 # 问库页上的五种，按这个先后列。
 PAGE_FORMS = ("explain", "compare", "change", "debate", "critique")
+# 把整句写出来就认得的几种（match）。
+SPOKEN = (*PAGE_FORMS, "day")
 # 文章页上的几种，回答写在那一句旁边。资料少、一次写完，次数和排队都跟上面几种分开算（ask.over_quota）。
 NOTE_FORMS = tuple(form.id for form in FORMS.values() if form.article)
 # 写法改得多了就加一：同一个问题 30 天里写过的直接打开旧的那篇，只认同一版的（ask.start 的 reuse）。
@@ -410,7 +471,7 @@ def clean(form_id, slots) -> dict | None:
             raise ValueError(f"还没填{slot.label}")
         if len(text) > slot.limit:
             raise ValueError(f"{slot.label}不超过 {slot.limit} 个字")
-        values[slot.name] = text
+        values[slot.name] = slot.read(text) if slot.read else text
     if form.id == "compare" and values["a"].casefold() == values["b"].casefold():
         raise ValueError("两家公司要不一样")
     return {"id": form.id, "slots": values}
@@ -466,9 +527,9 @@ def of(data: dict) -> Form:
 
 
 def match(question: str) -> dict | None:
-    """读者自己写的（或上一篇末尾列的）问题正好是问库页上某一句现成的问法，就按那种问法走。对不上是 None。"""
+    """读者自己写的（或上一篇末尾列的）问题正好是某一句现成的问法，就按那种问法走。对不上是 None。"""
     text = " ".join((question or "").split())
-    for form_id in PAGE_FORMS:
+    for form_id in SPOKEN:
         found = _shape(form_id).fullmatch(text)
         if found is None:
             continue
@@ -492,6 +553,13 @@ def _shape(form_id: str) -> re.Pattern:
 
 def title(data: dict) -> str:
     return _fill(of(data).pattern, data["slots"])
+
+
+def sentence(form_id: str) -> str:
+    """「讲懂〔公司〕这门生意」：要填的地方写着填什么。和读完能得到什么一起，写给调接口的 AI 看（/llms.txt、MCP）。"""
+    form = FORMS[form_id]
+    labels = {slot.name: f"〔{slot.label}〕" for slot in form.slots}
+    return f"「{_fill(form.pattern, labels)}」，{form.gives}"
 
 
 def parts(data: dict) -> list[tuple[str, str]]:
