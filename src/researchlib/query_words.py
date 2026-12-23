@@ -186,6 +186,8 @@ def recut(
             found[at:at + 2] = _apart(left.text + right.text, left.start, len(left.text) + 1, cut)
         elif _headed(left, right, written):
             found[at:at + 2] = _apart(left.text + right.text, left.start, 1, cut)
+        elif _tailed(left, right, written):
+            found[at:at + 2] = _apart(left.text + right.text, left.start, len(left.text + right.text) - 1, cut)
         at += 1
     return found
 
@@ -207,6 +209,15 @@ def _headed(left: Piece, right: Piece, written: Written) -> bool:
         return False
     alone = written(whole) - written(left.text + right.text)
     return alone >= LEAST and alone * written(left.text[0]) > HEADED * written(left.text) * max(written(right.text), 1)
+
+
+def _tailed(left: Piece, right: Piece, written: Written) -> bool:
+    """「能力」「圈里」其实是「能力圈」「里」：后面没有「里」的「能力圈」，比「能力」碰巧挨着「圈里」的多得多。"""
+    if left.end != right.start or len(right.text) != 2 or right.text[1] not in PLACES or not is_cjk(left.text):
+        return False
+    whole = left.text + right.text[0]
+    alone = written(whole) - written(left.text + right.text)
+    return alone >= LEAST and alone * written(right.text[1]) > HEADED * written(right.text) * max(written(left.text), 1)
 
 
 def _swallowed(text: str, written: Written, total: int) -> bool:
@@ -305,15 +316,25 @@ def _lines(pieces: Sequence[Piece], skipped: Callable[[str], bool]) -> list[list
     return [line for line in lines if line]
 
 
+def _placed(pieces: Sequence[Piece], index: int) -> bool:
+    """「小红书上卖货」「直播间里卖什么」的「上」「里」：跟着前面那个东西，后面说的是做什么。「补贴中高端」「下一轮」不是。"""
+    if not 0 < index < len(pieces) - 1 or not pieces[index].single or pieces[index].text not in PLACES:
+        return False
+    before, piece, after = pieces[index - 1:index + 2]
+    return before.end == piece.start and before.kind == "n" and piece.end == after.start and after.kind in "vdp"
+
+
 def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:
-    """挨着写的单字，一串一串。"""
+    """挨着写的单字，一串一串。「直播间里卖什么」的「里」跟着前面的词，不算。"""
     runs: list[list[Piece]] = []
     end = -1
-    for piece in pieces:
+    for index, piece in enumerate(pieces):
         if not piece.single:
             continue
         if piece.start == end:
             runs[-1].append(piece)
+        elif _placed(pieces, index):
+            continue
         else:
             runs.append([piece])
         end = piece.end
@@ -419,6 +440,7 @@ def _read(
     """连着写的一段切成词，每个词（从哪, 到哪, 字）：并得最紧的那种切法。"""
     size = len(line)
     known = [searchable(piece) for piece in line]
+    placed = [_placed(line, index) for index in range(size)]
     merged: dict[tuple[int, int], list[float]] = {}  # 从第几截到第几截并成一个词，每处接缝有多紧
 
     def count(left: int, right: int) -> int:
@@ -437,8 +459,12 @@ def _read(
         for left in range(size - length + 1):
             right = left + length
             least = _least(line[left:right], known[left:right])
+            if least and placed[left]:
+                least = TIGHT  # 「行业内卷」的「内卷」总连着写才并
             # 短的一截没人写，长的也不会有。
             if not least or (length > 2 and not (count(left, right - 1) and count(left + 1, right))):
+                continue
+            if any(placed[left + 1:right - 1]):
                 continue
             whole = count(left, right)
             if whole < (1 if singles(left, right) and least < TIGHT else LEAST):

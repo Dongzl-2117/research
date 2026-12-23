@@ -587,6 +587,11 @@ def _grow(parts: _Parts, core: tuple[int, int], size: int) -> tuple[int, int]:
         stop = closing(last + 1)
         if fits(first, stop, size * 1.5) and last + 1 not in asides:
             last = stop
+            # 接着又是问句（「……呢？你要问……？」），答的那句也带得下才再带。
+            while _asked(said[stop]) and stop + 1 < len(every) and stop + 1 not in opens | asides:
+                stop = closing(stop + 1)
+            if not _asked(said[stop]) and fits(first, stop, size * 1.5):
+                last = stop
             break
         stop = opening(last) - 1
         if stop < max(first, core[1]):

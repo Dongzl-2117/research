@@ -91,7 +91,7 @@ curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/sear
 
 ## 更新
 
-合并进 main 的改动自己上线。Mac mini 上的定时任务 `com.zldong.research.deploy` 每 10 分钟看一次 main：有新提交，而且这个提交在 GitHub 上的 CI（Tests）通过了，就拉代码、`docker compose up -d --build`（镜像带上这次的提交号），等 `/health` 报出这个提交算上线（`scripts/deploy.sh`）。一般合并后 10 到 20 分钟上线。迁移和后台重算在应用启动时自己做；定时任务的模板改了，按上次安装的设置重装。上线成功后删掉换下来的旧镜像，只删 Dockerfile 打了 `com.zldong.research` 标签的，Mac mini 上别的项目的不碰。
+合并进 main 的改动自己上线。Mac mini 上的定时任务 `com.zldong.research.deploy` 每 10 分钟看一次 main：有新提交，而且这个提交在 GitHub 上的 CI（Tests）通过了，就拉代码、`docker compose up -d --build`（镜像带上这次的提交号；有 AI 整理正在写的，等它写完再换容器），等 `/health` 报出这个提交算上线（`scripts/deploy.sh`）。一般合并后 10 到 20 分钟上线。迁移和后台重算在应用启动时自己做；定时任务的模板改了，按上次安装的设置重装。上线成功后删掉换下来的旧镜像，只删 Dockerfile 打了 `com.zldong.research` 标签的，Mac mini 上别的项目的不碰。
 
 部署脚本通过 Mac mini 的回环地址核对源站。值班时运行 `docker compose exec app research-status`，它同时从应用容器请求已配置的公网入口 `/health`（5 秒超时），报告 HTTP 错误、异常响应或公网与本机镜像提交不一致。公网请求仅在命令运行时执行，结果反映容器经该域名看到的状态。重建和回退仍以源站就绪为准。
 
@@ -116,6 +116,8 @@ scripts/install-launchd.sh   # 以前装过备份的，BACKUP_DIR 从装好的�
 - 取不到 main、查不到 CI（断网、GitHub 出错）超过 6 小时才提示。一装好就提示「取不到 origin/main」的，多半是 origin 用的 SSH、launchd 里读不到钥匙；仓库是公开的，改成 HTTPS：`git remote set-url origin https://github.com/Dongzl-2117/research.git`。
 
 夜间补齐、定时抓取、备份，以及容器里手动起的 `research-translate`、`research-ocr` 正在跑时先不重启，等它们跑完：重建会把它们打断。`research-translate --loop` 和全库重认（`research-ocr --redo`）自己不会很快跑完，以前开着一个就把之后的合并一直挡在外面；现在挡着的是 `research-translate` 或 `research-ocr`、要上线的提交 CI 又过了，自动上线每一轮写一次 `data/status/.deploy-waiting`，译制译完手上这篇、识图认完手上这张就停下（`--loop` 也停），打印「自动上线在等」，下一轮（10 分钟内）上线。上线后要接着做就再开一次，新版本的规则这时才生效，识图从没认完的接着认。点名的 `--article-id`、`--article` 做完才停；自动上线半小时没重写这个文件就不算数。这样等着本来不留记录：10-29 夜里合并的改动约 4 小时没上线，从外面看不出卡在哪。现在最早一个没上线的合并等了 3 小时还被挡着，或者上一轮自动上线跑了 2 小时还没完（比如重建卡住），`deploy.json` 记成失败，`research-status` 会打出来。以前按 main 上最新的提交算，10-31 一直有新合并，挡了四个多小时也没报。等不及就 `FORCE=1 scripts/deploy.sh`，正在跑的会被打断。
+
+读者正等着的 AI 整理（三到六分钟一篇）也会被换容器打断，花的钱白费，页面上只剩一句没写完。所以先把镜像建好，旧容器照常答话，再看 `/health` 的 `writing`（正在写的有几篇），写完了才换容器。最多等 15 分钟（`ANSWER_WAIT`，秒），一直有人问也会上线；`FORCE=1` 不等。
 
 Mac mini 上的 `~/research` 只给自动上线用。在那台机器上改代码的人和 AI 另外 clone 一份（比如 `~/research-dev`）或者用 `git worktree`，改完推分支走 PR；不在 `~/research` 里切分支、改文件、提交。只在本机要忽略的文件写进 `.git/info/exclude`，不改 `.gitignore`。`data/status/deploy.json` 写着卡住了，按它说的那种处理：
 

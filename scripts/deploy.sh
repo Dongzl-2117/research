@@ -20,6 +20,7 @@
 # 译制每译完一篇、识图每认完一张看一眼，在就停下（--loop、全库重认也停），下一轮上线，之后再开从没做完的接着做。
 # 定时任务会自己跑完，不用让路。
 # 这样等着不记失败；最早一个没上线的合并等了 3 小时还被挡着，或者上一轮自动上线 2 小时还没跑完，才记成失败。
+# 读者正等着的 AI 整理也会被打断：镜像先建好，等手上的几篇写完再换容器，最多等 ANSWER_WAIT 秒（FORCE=1 不等）。
 # 定时任务的模板（deploy/launchd/、install-launchd.sh）改了，上线后按上次安装的设置重装一遍。
 #
 # 拉代码会改到这个脚本自己，所以全部写在函数里，bash 先读完整个文件再跑。
@@ -31,6 +32,7 @@ BRANCH="${DEPLOY_BRANCH:-main}"
 CHECK_NAME="${DEPLOY_CHECK:-Tests}"
 APP_URL="${APP_URL:-http://127.0.0.1:8088/health}"
 DEPLOY_WAIT="${DEPLOY_WAIT:-600}"
+ANSWER_WAIT="${ANSWER_WAIT:-900}"
 MAX_TRIES=3
 TASK=deploy
 # 这个目录里的文件变了就是有新迁移，上线前先备份。
@@ -92,6 +94,30 @@ wait_serving() {
     sleep 5
     waited=$((waited + 5))
   done
+}
+
+answers_writing() {
+  # 正在写的 AI 整理有几篇（/health 的 writing）。读不到，或者在跑的版本还没有这一项，都算没有。
+  curl -fsS --max-time 5 "$APP_URL" 2> /dev/null | sed -n 's/.*"writing": *\([1-9][0-9]*\).*/\1/p' || true
+}
+
+replace_app() {
+  # 先建镜像：要几分钟，旧容器照常答话。再等正在写的 AI 整理写完，才换容器。
+  # 一直有人问的，等满 ANSWER_WAIT 秒就换，被打断的那篇页面上能再点一次。
+  local waited=0 writing
+  compose build || return 1
+  while [ "${FORCE:-0}" != "1" ] && [ "$waited" -lt "$ANSWER_WAIT" ]; do
+    writing="$(answers_writing)"
+    if [ -z "$writing" ]; then
+      break
+    fi
+    if [ "$waited" -eq 0 ]; then
+      note "有 ${writing} 篇 AI 整理正在写，写完再换容器"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  compose up -d --build
 }
 
 saved_backup_dir() {
@@ -350,7 +376,7 @@ deploy_main() {
   run_step "拉代码" git -C "$REPO" merge --ff-only --quiet "origin/$BRANCH"
 
   export GIT_SHA="$target"
-  if ! attempt compose up -d --build; then
+  if ! attempt replace_app; then
     go_back "$before" "重建并重启失败${LAST_ERR:+：}${LAST_ERR}"
     exit 1
   fi
