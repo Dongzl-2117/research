@@ -218,6 +218,7 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
     parents: set[int] = set()  # 补写出来的上级标题，是留下的第几块
     series: dict[str, tuple[int, list[_Open]]] = {}  # 每种编号上一次数到几，那时挂在哪几级标题底下
     signed = -9
+    booked = False  # 报表开始了没有
     for index, block in enumerate(blocks):
         size = _size(block)
         picked.total += size
@@ -245,8 +246,9 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
             signed = index  # 落款里的人名、职务
             continue
         if style == "chapter" or style == "plain" and block.level == 2 and _big(title) or (
-                # 工行的大标题带编号：「8.讨论与分析」
-                chapterless and not whole and style in ("plain", "n") and _BIG_TITLE.fullmatch(title)):
+                # 工行的大标题带编号：「8.讨论与分析」。报表后面带编号的是附注：「1 公司简介」
+                chapterless and not whole and (style == "plain" or style == "n" and not booked)
+                and _BIG_TITLE.fullmatch(title)):
             if re.sub(r"\s", "", title) == re.sub(r"\s", "", chapter.title):
                 continue  # 每页页眉都印着的章名
             stack.clear()
@@ -284,7 +286,7 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
             above = stack[-1].state if stack else chapter.state
             own = _own_state(title, market, noted=style != "plain")
             if own is KEEP and _statement(title, market):
-                state = KEEP
+                state, booked = KEEP, True
                 if market == "hk":
                     chapter = _Open("chapter", 0, "", default)  # 前面那一节「企业管治」到这里为止
             elif above == STICKY:

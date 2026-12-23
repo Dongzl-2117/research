@@ -801,6 +801,10 @@ def test_a_chapter_named_only_in_the_running_head_is_kept_once():
     left = _without_furniture(pages)
     assert [lines[0] for lines in left if len(lines) == 2] == ["第三节 管理层讨论与分析", "第四节 公司治理"]
     assert [len(lines) for lines in left] == [2, 1, 1, 1, 1, 2, 1, 1, 1, 1]
+    # 不写「第几节」的报告，「管理层讨论与分析」也留一次
+    pages = [[(name, 50, 30), (SENTENCE[:number + 10], 50, 400)] for number, name in enumerate(
+        ["示例证券年报"] * 5 + ["管理层讨论与分析"] * 5, 1)]
+    assert [len(lines) for lines in _without_furniture(pages)] == [1, 1, 1, 1, 1, 2, 1, 1, 1, 1]
 
 
 def test_a_section_title_that_happens_to_start_several_pages_is_not_a_running_head():

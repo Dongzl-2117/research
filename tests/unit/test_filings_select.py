@@ -117,6 +117,23 @@ def test_chapter_name_printed_on_every_page_does_not_restart_the_chapter():
     assert kept(blocks) == ["甲。", "乙。"]
 
 
+def test_a_report_without_numbered_chapters_is_divided_by_its_big_titles():
+    """两地上市的公司不写「第几节」。大标题有的带编号（「8.讨论与分析」），有的不比小标题大。报表后面带编号的是附注。"""
+    blocks = [
+        head("1.释义", 4), para("本行指某银行。"), head("7.行长致辞", 4), para("全年息差企稳。"),
+        head("8.讨论与分析", 4), head("8.2财务报表分析", 5), head("利息净收入", 2), para("利息净收入下降 2%。"),
+        head("9.环境和社会责任", 4), para("公益捐赠若干。"), head("10.公司治理", 4), para("召开三次会议。"),
+        head("合并资产负债表", 2), para("合并报表的数。"),
+        head("1 公司简介", 4), para("本行于某年设立。"), head("9 应收账款", 4), para("应收账款 82 亿元。"),
+    ]
+    assert kept(blocks) == ["全年息差企稳。", "利息净收入下降 2%。", "合并报表的数。", "应收账款 82 亿元。"]
+    titles = [block.text for block in choose(blocks, "cn", whole=False).blocks if block.kind == "h"]
+    assert "1 公司简介" not in titles
+    named = [head("公司简介"), para("成立于某年。"), head("业务概览"), para("客户 10 亿户。"),
+             head("重要事项"), para("无重大诉讼。"), head("董事长报告书"), para("各位股东。")]
+    assert kept(named) == ["客户 10 亿户。", "各位股东。"]
+
+
 # ---- 港股业绩公告：默认都要，去掉格式文字 ----------------------------------------------------
 
 
