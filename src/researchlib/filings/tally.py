@@ -41,6 +41,12 @@ def _text_of(block) -> str:
     return "\n".join([block.text or "", *cells])
 
 
+def _cut_by_the_page(number: str, squeezed: dict[int, str], first: int, last: int) -> bool:
+    """一行被翻页切成两半的数（「16,608,85」和「6,283.14」），转的时候接上了：两半各在相邻的两页上。"""
+    return any(number[:at] in squeezed.get(page, "") and number[at:] in squeezed.get(page + 1, "")
+               for page in range(first, last) for at in range(2, len(number) - 1))
+
+
 def pages_of(source, filing) -> dict[int, str]:
     """PDF 每一页的字。"""
     skipped = {*filing.garbled_pages, *filing.blank_pages, *filing.figure_pages}
@@ -64,7 +70,8 @@ def tally(source, filing) -> Tally:
     for block in filing.blocks:
         text, last = _text_of(block), max(block.page, block.last_page or 0)
         near = "\n".join(squeezed.get(page, "") for page in range(block.page - 1, last + 2))
-        wrong += sum(number not in near for number in figures(text))
+        wrong += sum(number not in near and not _cut_by_the_page(number, squeezed, block.page, last)
+                     for number in figures(text))
         said = _squeeze(text)
         for page in range(block.page, last + 1):
             on[page] += [said, said.translate(_MARKS)]

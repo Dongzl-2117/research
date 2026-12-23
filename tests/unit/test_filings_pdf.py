@@ -1172,6 +1172,15 @@ def test_a_figure_folded_inside_its_cell_is_found_in_the_original():
     assert tally(source, Filing(1, [Block("p", 1, "Inventories")])) == (1, 1, 0, 0)
 
 
+def test_a_figure_cut_in_two_by_a_page_break_is_found_on_both_pages():
+    """转的时候把两半接上了。两半不在相邻的两页上，或者这一段没有跨页的，还是算对不上。"""
+    source = _pdf([[("Inventories", 50, 700), ("16,608,85", 300, 700)], [("6,283.14", 300, 60)], [("Total", 50, 60)]])
+    whole = "Inventories 16,608,856,283.14"
+    assert tally(source, Filing(3, [Block("p", 1, whole, last_page=2)])) == (2, 0, 0, 0)
+    assert tally(source, Filing(3, [Block("p", 1, whole)])).wrong == 1
+    assert tally(source, Filing(3, [Block("p", 1, whole.replace("14", "15"), last_page=2)])).wrong == 1
+
+
 def test_a_figure_with_a_footnote_mark_is_found_in_the_original():
     """「263.5⁴」在原件的字里是「263.54」。"""
     source = _pdf([[("Daily turnover", 50, 100), ("263.54", 300, 100)]])
