@@ -32,7 +32,7 @@ from datetime import date
 from functools import cache
 
 from researchlib import ask_style
-from researchlib.ask_picks import PICKS
+from researchlib.ask_picks import FIRST_PICKS, PICKS
 
 # 填空的长度。题目整句不超过 500 字（ask 的上限）。
 NAME_CHARS = 40
@@ -65,6 +65,8 @@ class Form:
     wants: str = ""
     # 要讲的正好分成几样的，每一批都一样一样挑，写到的人少的那一样才不会被挤没（ask_picks）。
     steps: tuple[str, ...] = ()
+    # 几样和先后没有关系的，一样一批地读：最可能讲到它的几十段放在一起比（ask_picks.shares）。别的按日期分批。
+    by_step: bool = False
     # 挑出来的按什么先后排，分几组（ask_style.ARRANGE）。
     order: str = ""
     # 固定要找的几个方面，各写成文章里会出现的一句话，按意思各找一遍。
@@ -139,6 +141,7 @@ FORMS: dict[str, Form] = {
                 "管理层和员工怎么做事，文化健不健康",
                 "什么会动摇它",
             ),
+            by_step=True,
             order="从根本讲起，常见的先后是：它替谁做事，做决定的时候把什么放在第一位；钱因此从哪里来，卖什么赚、卖什么不赚；"
             "凭什么比同行卖得便宜，或者卖得更贵；客人为什么来，为什么一直留下；对手照着做卡在哪里；"
             "管理层和员工怎么做事，文化健不健康；往后什么会动摇它。"
@@ -174,6 +177,7 @@ FORMS: dict[str, Form] = {
                 "客人在两家之间怎么选",
                 "往后谁先难受，为什么",
             ),
+            by_step=True,
             order="常见的先后是：两家从哪件事开始不一样；这件事怎么让一家多赚、一家少赚；客人在两家之间怎么选；往后谁先难受，"
             "为什么。先用把两家放在一起讲的原文；没有的，一组里一家选一处。分三到五组，一共六到十处。",
             aspects=(
@@ -339,7 +343,7 @@ SPOKEN = (*PAGE_FORMS, "day")
 # 文章页上的几种，回答写在那一句旁边。资料少、一次写完，次数和排队都跟上面几种分开算（ask.over_quota）。
 NOTE_FORMS = tuple(form.id for form in FORMS.values() if form.article)
 # 写法改得多了就加一：同一个问题 30 天里写过的直接打开旧的那篇，只认同一版的（ask.start 的 reuse）。
-VERSION = 8
+VERSION = 9
 # 从这一版起，前七种问法交出来的是挑好的原文（ask_arrange）。以前的是一篇文章，页面照旧排。
 ARRANGED = 4
 
@@ -512,12 +516,31 @@ def write_prompt(data: dict) -> str:
     return f"{ask_style.WRITING}\n\n{of(data).layout}"
 
 
-def pick_prompt(data: dict, text: str = ask_style.SIFT) -> str:
-    """分批读、挑出最该读的那一步。text 换成别的就按那份读（试写时用），下面几步一样。"""
-    form, how = of(data), ask_style.SIFT_LIST
-    if form.steps:
-        steps = [ask_style.fill(ask_style.SIFT_STEP, step=_fill(step, data["slots"])) for step in form.steps]
-        how = ask_style.fill(ask_style.SIFT_STEPS, each=max(2, PICKS // len(steps)), steps="\n".join(steps))
+def steps(data: dict) -> list[str]:
+    """要讲清楚的几样（Form.steps），填好了名字。"""
+    return [_fill(step, data["slots"]) for step in of(data).steps]
+
+
+def step_sentences(data: dict) -> list[tuple[str, tuple[str, str]]]:
+    """拿去和资料比意思的（ask_gather.nearest）：[(哪一样, (光写这一样的, 前面带着公司名的))]。
+
+    光写道理的那句，讲得透可是没提名字的段落排得上来；带名字的那句，主角是别家的不会占满。两句的分加起来用。
+    """
+    named = "和".join(data["slots"].values())
+    return [(step, (step, f"{named}，{step}")) for step in steps(data)]
+
+
+def pick_prompt(data: dict, text: str = ask_style.SIFT, *, first: str = "") -> str:
+    """分批读、挑出最该读的那一步。first 是这一批照哪一样放到一起的，先挑它。
+    text 换成别的就按那份读（试写时用），下面几步一样。"""
+    form, how, listed = of(data), ask_style.SIFT_LIST, steps(data)
+    if listed:
+        listed.sort(key=lambda step: step != first)
+        shown = "\n".join(ask_style.fill(ask_style.SIFT_STEP, step=step) for step in listed)
+        how = ask_style.fill(
+            ask_style.SIFT_FIRST if first else ask_style.SIFT_STEPS,
+            step=first, most=FIRST_PICKS, each=max(2, PICKS // len(listed)), steps=shown,
+        )
     return ask_style.fill(ask_style.fill(text, how=how), title=title(data), wants=form.wants, picks=PICKS)
 
 

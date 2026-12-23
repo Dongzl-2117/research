@@ -188,6 +188,46 @@ def test_long_material_is_read_in_batches_and_the_best_passages_come_in_full(con
     assert "没读到" not in given and "没读到" in page
 
 
+def test_what_is_told_about_one_side_is_read_together(conn, settings, model, monkeypatch):
+    """讲员工的几段散在三年里：一样一批地读，它们在同一批里比；向量服务停着的，照旧按日期分批。"""
+    if embeddings.column_type(conn) is None:
+        pytest.skip("测试库没有 pgvector")
+
+    def embed(texts):
+        # 都在讲这家公司，差得不远；讲员工的偏一个方向，别的偏另一个方向。
+        sides = [(0.3, 0.0) if "员工" in text else (0.0, 0.3) for text in texts]
+        return [[1.0, *side, *[0.0] * (embeddings.DIM - 3)] for side in sides]
+
+    embeddings.use_embedder(embed)
+    try:
+        staffed = (2, 9, 17)
+        for index in range(21):
+            told = f"开市客第 {index} 年给员工涨了工资" if index in staffed else f"开市客第 {index} 年的会员费"
+            _store(conn, settings, "fangwei-mp", f"costco-{index}", day=index * 40,
+                   body=f"{told}。" + f"{told}，这是第 {index} 条经验。" * 6)
+        embeddings.backfill(conn)
+        monkeypatch.setattr(ask_module, "BATCH_CHARS", 900)
+        monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 3000)
+        with TestClient(create_app(settings)) as client:
+            made = client.post("/api/v1/ask", json=ASKED).json()
+            read = [(system, text) for step, system, text in model.calls if step == "read"]
+            model.calls.clear()
+            embeddings.use_embedder(None)
+            by_date = client.post("/api/v1/ask", json=ASKED).json()
+    finally:
+        embeddings.use_embedder(None)
+    [(system, text)] = [(system, text) for system, text in read if "员工涨了工资" in text]
+    assert "最可能讲到「管理层和员工怎么做事，文化健不健康」" in system
+    assert all(f"第 {index} 年给员工涨了工资" in text for index in staffed)
+    # 每一样一批，一条资料只读一遍。
+    numbers = [number for _system, text in read for number in arranging.numbers(text)]
+    assert made["stats"]["batches"] == len(read) >= 7 and sorted(numbers) == [i["n"] for i in made["citations"]]
+    read = [(system, arranging.numbers(text)) for step, system, text in model.calls if step == "read"]
+    assert by_date["stats"]["batches"] == len(read) and not any("最可能讲到" in system for system, _numbers in read)
+    assert sorted(number for _system, batch in read for number in batch) == [i["n"] for i in by_date["citations"]]
+    assert all(batch == list(range(batch[0], batch[-1] + 1)) for _system, batch in read)
+
+
 def test_trials_swap_prompts_and_continue_from_an_earlier_reading(conn, settings, model, monkeypatch):
     _long_library(conn, settings, monkeypatch)
     asked = {**ASKED, "unlisted": True}

@@ -76,6 +76,8 @@ _PAIRS = (("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("《"
 _DANGLING = re.compile(r"[，,、（(“‘「『《]\s*(?:但是?|而且?|因为|所以|如果|并且?|和)?\s*$")
 # 「以上 15 点基本诠释了好公司的标准」：说的是前面那一列，光看这一句等于没答。「以上海为例」不算。
 _POINTS_BACK = re.compile(r"\s*以上\s*(?:[\d一二两三四五六七八九十几]+\s*[点条个种项]|就?是|这)")
+# 截图里的标题让 App 截断了：「整体抽成费率由约11%...」。
+_CUT_OFF = re.compile(r"(?:\.{3}|…)\s*$")
 # 作者指到自己别的文章：「（参考：某篇的标题）」，标题常常另起一行。见 _asides。
 _ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
 _ENDS = "。！？!?…”’」』）)》】"
@@ -99,8 +101,10 @@ _REASONS = re.compile(
     r"|reasons?|why)\b|" + _DEALS.pattern,
     re.I,
 )
-# 报数字的小句，写着「利润」「费用」也没有讲为什么：「净利润为 20 亿美元，同比增长 11%」。
-_REPORTED = re.compile(r"(?:为|达|约|是|：|:) ?\d[\d,.]* ?亿|同比|环比|\byear[- ]over[- ]year\b", re.I)
+# 报数字的小句，写着「利润」「费用」也没有讲为什么：「净利润为 20 亿美元，同比增长 11%」「毛利 2200 亿美元」。
+_REPORTED = re.compile(
+    r"(?:为|达|约|是|：|:|营收|收入|利润|毛利|净利|费用|成本|开支) ?\d[\d,.]* ?亿|同比|环比"
+    r"|\byear[- ]over[- ]year\b", re.I)
 # 目录里的标题多少字，见 _contents。
 TITLE_LEAST = 6
 TITLE_MOST = 40
@@ -317,13 +321,20 @@ def excerpt(
     empty = not any(hits for index, hits in enumerate(found) if index not in back)
     if not empty:
         found = [frozenset() if index in back else hits for index, hits in enumerate(found)]
+    # 截断的标题，别处有说全了的一句就不照它挑，哪怕那一句少写到一个最常见的词。
+    worth = min((weight for weight, _forms in groups), default=0)
+    weighed = [_weigh(hits, groups, asked) for hits in found]
+    cut = {index for index, unit in enumerate(every) if _CUT_OFF.search(unit.of(lines))}
+    whole = [weight for index, weight in enumerate(weighed) if index not in cut and found[index]]
+    cut = {index for index in cut if whole and weighed[index] <= max(whole) + worth}
+    found = [frozenset() if index in cut else hits for index, hits in enumerate(found)]
+    asides |= cut
     why = [
         set() if index in back or _asking(text := unit.of(lines)) else _reasons(text, groups)
         for index, unit in enumerate(every)
     ]
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
     # 却没有下一段「不靠商品差价，靠会员费」值得先看。
-    worth = min((weight for weight, _forms in groups), default=0)
     best: tuple[float, int, int, int] | None = None
     core = (inside[0], inside[0])
     for first in inside if any(found[index] for index in inside) else range(len(every)):

@@ -380,7 +380,8 @@ def test_asking_and_reporting_figures_are_not_explaining():
     told = "青石洗衣把毛利压到最低，利润来自会员费，客人省下的钱比年费多。"
     asking = "青石洗衣好在哪里？大包装？高周转？收会员费？成本低？价格低？都对，都不全。"
     figures = "青石洗衣上一季营收为 673 亿元，同比增长 8%，净利润为 20 亿元，毛利为 82 亿元，费用同比减少 3%。"
-    for empty in (asking, figures):
+    bare = "青石洗衣上一季营收 673 亿元，毛利 82 亿元，经营利润 31 亿元，净利润 20 亿元，费用 51 亿元。"
+    for empty in (asking, figures, bare):
         shown = readable.excerpt([empty + ASIDE, told + ASIDE], MODEL, asked=asked)
         assert told in shown.text and empty[:12] not in shown.text
 
@@ -405,6 +406,19 @@ def test_an_answer_brings_the_question_it_answers():
     assert readable.SHOWN < len(asked + answer) < readable.SHOWN * 1.3
     shown = readable.excerpt([ASIDE + asked + answer + "别的话说到这里。" * 12], SHOP)
     assert asked + answer in shown.text
+
+
+def test_a_headline_cut_off_by_the_app_gives_way_to_the_whole_sentence():
+    """截图里的标题让 App 截断了，正文里说全了：先摆说全了的那一句。"""
+    lines = [
+        "网友「小林」：某货运公司退还不合理费用1.2亿，整体抽成费率由约11%...",
+        "三是切实降低平台抽成费率，整体由整改前约11%降至约9%，每年减轻司机负担超13亿元。",
+    ]
+    shown = readable.excerpt(lines, [(1.0, ["抽成"]), (1.2, ["合理"]), (1.0, ["平台"])])
+    seen = [text for line in shown.lines for text, kind in line if kind != "rest"]
+    assert len(seen) == 1 and "降至约9%" in seen[0]
+    # 只有截断的那一句写到，照样摆出来。
+    assert "11%" in readable.excerpt(lines[:1], [(1.0, ["抽成"])]).text and "11%" in readable.excerpt(lines[:1]).text
 
 
 def test_nothing_to_show():

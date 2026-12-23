@@ -59,6 +59,15 @@ RARE = 200
 # 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
 PHRASED = 50
 
+# 「为什么卖美团」的「卖」只有一个字，在索引里搜不全，扔掉又丢了问的是什么：第一页没有一段讲卖。换成平常的几种写法去找。
+# 买、涨、跌、贵不换：12-23 在正式库上比过，「要不要买腾讯」「苹果还能涨吗」「茅台贵吗」「跌了怎么办」按整句的意思找得
+# 更准，换成「买入」「上涨」「估值」去找，顺口写到这几个词的挤到了前面。
+SOLD = ("卖出", "卖掉", "卖了", "卖光", "清仓", "减仓", "减持", "抛售", "撤离")
+# 后面跟着公司名、人名（analyze 换成了逗号），或者话到这里说完了，才是在问股票：「山姆卖什么」「把货卖到海外」不是。
+_SOLD_WHAT = re.compile(r"(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
+# 「这么多店」「那么大市场」：这个字说的是到什么程度，跟着前面，不和后面的并成「多店」「大市场」。
+DEGREE = frozenset(("这么", "那么", "多么"))
+
 Written = Callable[[str], int]
 
 
@@ -143,6 +152,10 @@ def words(
     不能的（「核心」「长期」、单个字）和旁边的总连着写才一起找；skipped 的（「最近」、年份）怎么写都不要。
     alone 是这几截就是读者打的一整截；拿掉公司名剩下的几个字（「段永平买茅台」的「段永平买」）不是。
     """
+    pieces = [
+        piece for index, piece in enumerate(pieces)
+        if not (index and piece.single and pieces[index - 1].text in DEGREE and pieces[index - 1].end == piece.start)
+    ]
     found: list[tuple[int, int, str]] = []
     for line in _lines(pieces, skipped):
         found.extend(_read(line, written, total, searchable))
@@ -242,6 +255,11 @@ def says_what(piece: Piece) -> bool:
     「帮我总结」「大家在聊什么」「汇总这一天」「有什么新的」说不出，要的是这个范围里都写了些什么。
     """
     return piece.kind in KEEP_TYPES and piece.kind != "v" and piece.text not in WHEN and means_something(piece)
+
+
+def sells(pieces: Sequence[Piece], text: str) -> bool:
+    """问的是不是卖股票，只写了一个「卖」字的（SOLD）。text 是切词以前的那句话。"""
+    return any(piece.text == "卖" and _SOLD_WHAT.match(text, piece.end) for piece in pieces)
 
 
 def _everyday(parts: Sequence[Piece], known: Sequence[bool]) -> bool:
