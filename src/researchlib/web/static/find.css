@@ -106,6 +106,13 @@
 .find .words p + p { margin-top: 8px; }
 .find .words .unit { color: var(--ink-3); font-size: 14px; line-height: 1.6; }
 .find .words .gloss { color: var(--ink-3); font-size: .86em; }
+/* 英文原文配了译文的：先读译文，原文小一号跟在下面。表格照旧是平常的大小。 */
+.find .said .both > p + p { margin-top: 8px; }
+.find .words .filed { margin-top: 10px; color: var(--ink-3); font-size: 14px; line-height: 1.65; }
+.find .words .filed p + p { margin-top: 4px; }
+.find .words .filed .gloss { display: none; }
+.find .words .filed .figures { color: var(--prose-ink); }
+.find .words .filed .figures .gloss { display: inline-block; }
 /* 公司财报的几行表格。三列以内手机上正好摆下，再多的左右滑。 */
 .find .figures { overflow-x: auto; margin: 6px 0 4px; }
 .find .figures table { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }

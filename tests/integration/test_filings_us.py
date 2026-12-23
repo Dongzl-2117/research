@@ -1,6 +1,7 @@
 """美股财报从公开目录到页面：目录、10-Q、6-K 的新闻稿都是编的（tests/sec_pages.py），转换和数据库是真的。"""
 
 import json
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -115,3 +116,28 @@ def test_a_question_in_chinese_reads_the_english_filing(ids, settings, monkeypat
     assert "Net income〔净利润〕：2026年6月27日止三个月 $1,400" in given
     assert made["status"] == "done" and made["stats"]["arranged"]["lead"] == "净利润 14 亿美元[1]。"
     assert made["stats"]["repair"]["removed"] == [] and "Net income" in page
+
+
+def test_a_trial_puts_the_english_words_into_chinese(ids, settings, monkeypatch):
+    """配中文的那一步先只在试跑里开（trial.chinese）：页面上译文在上、原文在下，表格的行照旧。"""
+    model = arranging.use(monkeypatch)
+    model.arrange = lambda text: arranging.page(
+        ("赚得多了", [arranging.pick(text, "Gross", "Gross margin percentage"), arranging.pick(text, 1, "Net income")]),
+        lead="毛利率涨了[1]。",
+    )
+    asked = {"form": "free", "slots": {"question": "苹果的毛利率为什么变"}, "unlisted": True, "wait": True}
+    said = "2026财年第三季度的毛利率比上年同期高。"
+    model.chinese = json.dumps({"1": said}, ensure_ascii=False)
+    gated = replace(settings, site_owner_email="owner@example.com")
+    with TestClient(create_app(gated), headers={"X-Site-Owner": "owner@example.com"}) as client:
+        plain = client.post("/api/v1/ask", json=asked).json()
+        assert "chinese" not in model.steps() and "chinese" not in plain["stats"]
+        made = client.post("/api/v1/ask", json={**asked, "trial": {"chinese": True}}).json()
+        page = client.get(f"/ask/{made['id']}").text
+    first, second = made["stats"]["arranged"]["groups"][0]["cuts"]
+    assert first["zh"] == said and first["text"].startswith("Gross margin percentage") and "zh" not in second
+    assert list(json.loads(model.text("chinese"))) == ["1"] and made["stats"]["chinese"]["done"] == 1
+    assert f"> 译文：{said}" in made["answer"]
+    shown, rest = page[page.index('id="p-1"'):].split('id="p-2"')
+    assert shown.index(said) < shown.index('<div class="filed" lang="en">') < shown.index("different mix of products")
+    assert "译文，原文在下面" in shown and "译文，原文在下面" not in rest and "Net income" in rest

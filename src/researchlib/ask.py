@@ -38,7 +38,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from researchlib import ask_arrange, ask_forms, ask_gather, ask_picks, ask_quotes, ask_style
+from researchlib import ask_arrange, ask_chinese, ask_forms, ask_gather, ask_picks, ask_quotes, ask_style
 from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
@@ -543,6 +543,8 @@ def _arranged(
             if recheck:
                 arranged = _looked_over(settings, recheck, arranged, by_number, pages, report, usage=usage)
             arranged = _lead_checked(settings, question, arranged, by_number, pages, authors, report, usage=usage)
+            if trial.get("chinese"):
+                arranged = _in_chinese(settings, arranged, report, usage=usage)
         except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟排好的丢掉
             logger.exception("排好以后的几步出错，照排好的交")
             report["unchecked"] = f"{type(exc).__name__}: {exc}"[:200]
@@ -627,6 +629,19 @@ def _lead_checked(
     lead = ask_arrange.trusted(lead, repair["left"], arranged.cuts)
     repair["removed"] = [item for item in repair.pop("left") if item["wrong"]]
     return replace(arranged, lead=lead)
+
+
+def _in_chinese(
+    settings: Settings, arranged: ask_arrange.Arranged, report: dict, *, usage: dict,
+) -> ask_arrange.Arranged:
+    """挑出来的英文原文（美股公司的财报）配一份中文。译几处、哪几处没成，记在 report["chinese"]。"""
+    texts = {at: text for at, cut in enumerate(arranged.cuts, start=1) if (text := ask_chinese.english(cut.text))}
+    if not texts:
+        return arranged
+    began = time.monotonic()
+    chinese, told = ask_chinese.translated(settings, texts, usage)
+    report["chinese"] = {**told, "seconds": round(time.monotonic() - began, 2)}
+    return ask_arrange.with_chinese(arranged, chinese)
 
 
 def _unchecked(text: str, passages: list[dict], question: str) -> str:
@@ -1238,7 +1253,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         }
         # 排好的原文（ask_arrange.as_json）；原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、
         # 还剩哪几句（_polish）；哪几条整段给了排的那一步；从头看的那一遍改了什么；核对的程序出了什么错（compose）。
-        kept = ("arranged", "quotes", "repair", "picks", "recheck", "unchecked")
+        kept = ("arranged", "quotes", "repair", "picks", "recheck", "unchecked", "chinese")
         stats.update({key: report[key] for key in kept if key in report})
         if brought:
             stats["filings"] = brought

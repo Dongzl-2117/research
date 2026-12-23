@@ -127,6 +127,8 @@ def test_trials_are_checked_before_anything_runs():
     assert ask_forms.clean_trial(given, form, allowed=True) == {
         "arrange": "换一种排法", "recheck": "", "reuse": 12, "model": "deepseek-v4-pro",
     }
+    assert ask_forms.clean_trial({"chinese": True}, form, allowed=True) == {"chinese": True}
+    assert ask_forms.clean_trial({"chinese": False}, form, allowed=True) == {}
     for value, asked, allowed, said in (
         ({"model": "deepseek-chat"}, form, True, "trial.model"),
         ({"model": ["deepseek-flash"]}, form, True, "trial.model"),

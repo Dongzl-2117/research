@@ -105,6 +105,7 @@ def _picked(item: dict, cut: ask_arrange.Cut, said: str = "") -> dict:
         "title": item["title"],
         "heading": heading(item["heading"], item["title"]),
         "words": words(shown), "hidden": shown.hidden, "opener": "前后文",
+        "zh": [line for line in cut.zh.split("\n") if line.strip()],
     }
 
 

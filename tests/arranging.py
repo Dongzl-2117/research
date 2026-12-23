@@ -1,8 +1,8 @@
 """替身模型：请 AI 读完的每一步（ask.compose）都交回一份合规矩的答复，集成测试里接在 ask.chat 上，不花钱。
 
 认得出是哪一步，记在 calls 里：expand 扩词、read 分批挑、arrange 排、recheck 从头看、repair 改核不过的句子、
-note 文章页上写在句子旁边的几句。每一步的答复都能换：给字符串、异常，或者看了交过去的字再回话的函数。
-读之前先认问的是哪家公司（filings.on_request），那一步另外记在 asked 里，默认一家也没认出来。
+note 文章页上写在句子旁边的几句、chinese 给英文原文配中文。每一步的答复都能换：给字符串、异常，或者看了交过去的字
+再回话的函数。读之前先认问的是哪家公司（filings.on_request），那一步另外记在 asked 里，默认一家也没认出来。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 
-from researchlib import ask, ask_quotes, ask_style
+from researchlib import ask, ask_chinese, ask_quotes, ask_style
 from researchlib.filings import on_request
 
 NAME = "synthetic-model"
@@ -58,7 +58,7 @@ class Model:
         self.asked: list[str] = []
         self.companies = '{"companies": []}'
         self.lead = lead
-        self.expand = self.recheck = self.repair = "{}"
+        self.expand = self.recheck = self.repair = self.chinese = "{}"
         self.read = lambda text: "\n".join(f"[{number}] 讲透了" for number in numbers(text))
         self.arrange = lambda text: page(
             ("讲得最清楚的几处", [{"n": number, "from": 1, "to": 1} for number in numbers(text)[:3]]),
@@ -74,6 +74,7 @@ class Model:
         step = {ask.EXPAND_PROMPT: "expand", ask_quotes.REPAIR: "repair"}.get(system) or next(
             (name for name, said in _OPENING.items() if system.startswith(said)), "note"
         )
+        step = "chinese" if system.startswith(ask_chinese.PROMPT) else step
         self.calls.append((step, system, text))
         self.used.append((step, settings))
         if usage is not None:
@@ -99,4 +100,5 @@ def use(monkeypatch, **options) -> Model:
     model = Model(**options)
     monkeypatch.setattr(ask, "llm_configured", lambda _settings: True)
     monkeypatch.setattr(ask, "chat", model)
+    monkeypatch.setattr(ask_chinese, "chat", model)
     return model

@@ -826,6 +826,7 @@ def answer_payload(conn, request: Request, sources, answer_id: int) -> dict | No
         "checks": checks,
         "terms": row["terms"],
         # stats.arranged 是排好的几组原文：{lead, groups: [{title, cuts: [{n, text, key}]}]}，和 answer 同样的内容。
+        # 英文原文配了中文的，那一处另有 zh。
         "stats": stats,
         # 这次用的哪家、哪一档思考：以前的回答没记，是 null。
         "llm": _llm_json(request.app.state.settings, row["stats"]),
