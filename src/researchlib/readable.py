@@ -412,8 +412,16 @@ def _key(
                     if j + 1 < len(clauses) and (_HALF.search(text) or _CAUSE.fullmatch(text)):
                         b = _trim(line, *clauses[j + 1])[1]
                     # 后面只剩几个字就到句号的，画到底：「毛利率从很差，变得更差」断在逗号上就读不通。
-                    best, chosen = rank, (unit.line, a, end if end - b <= KEY_LEAST * 2 else b)
+                    best, chosen = rank, (unit.line, a, end if end - b <= KEY_LEAST * 2 else _outside(line, a, b))
     return chosen
+
+
+def _outside(line: str, a: int, b: int) -> int:
+    """画到哪：停在还没关上的括号里的，退到括号前面。"""
+    opened = max(line.rfind(mark, a, b) for mark in "（(")
+    if opened - a < KEY_LEAST or any(mark in line[opened:b] for mark in "）)"):
+        return b
+    return _trim(line, a, opened)[1]
 
 
 def _is_heading(line: str) -> bool:
