@@ -56,6 +56,13 @@ def test_short_paragraphs_with_a_fact_per_sentence_are_pointed_out():
     piled = "、".join(["1"] * 9) + "[1]。涨价[2]。续费[3]。"
     found = reader.scattered("\n\n".join([listed, same, "## 自有品牌", two, listed, full, piled]))
     assert [(text[:3], why) for text, why in found] == [("柯克兰", "32 个字里 3 句话，出自 3 处资料")]
+    # 长一些的段，五件以上、出自三处以上才算：几句短话讲同一个人的一件事，是在讲故事。
+    said = [f"{name}店开在车站旁边，头一年收回了装修的钱，客人比想的多" for name in "甲乙丙丁戊"]
+    listed, story = (
+        "".join(f"{text}[{n % sources}]。" for n, text in enumerate(said)) for sources in (5, 2)
+    )
+    found = reader.scattered(f"开头。\n\n{listed}\n\n{story}\n\n{listed.rpartition('戊')[0]}")
+    assert [why for _text, why in found] == ["135 个字里 5 句话，出自 5 处资料", "108 个字里 4 句话，出自 4 处资料"]
 
 
 def test_a_sentence_said_again_later_is_pointed_out():
@@ -70,6 +77,24 @@ def test_a_sentence_said_again_later_is_pointed_out():
         "2026 年中报收入同比增 23.8%，利润增 8.9%，海外降 11.1%，他说没有惊喜。",
         "前面写过「8 月的中报收入同比增 23.8%，利润增 8.9%，海外降 11.1%。」",
     )]
+
+
+def test_a_tax_that_only_makes_the_account_add_up_is_pointed_out():
+    head = "| 每收 100 元 | 进货 | 工资和房租 | 税 | 剩下 |\n| --- | --- | --- | --- | --- |\n"
+    # 毛利率、费用率、净利率取自三处约数，减出来的税占到四成。
+    forced = f"{head}| 开市客 | 86[1] | 9[2] | 2[算：100-86-9-3=2] | 3.0[3] |"
+    assert reader.taxed(forced) == [("开市客，86，9，2，3.0", "税 2 元，占扣税以前利润的 40%")]
+    asked = reader.asks(f"开头。\n\n## 账\n{forced}", [])
+    assert asked.startswith("「每收 100 元」那张表里，税是拿别的几格减出来的") and "占扣税以前利润的 40%\n" in asked
+    # 占得合常理的，照资料写的，拿财报里两个数相除算的，亏钱的，没有税这一格的，别的表，都不算。
+    fine = [
+        "| 开市客 | 87[1] | 9[2] | 1[算：100-87-9-3=1] | 3[3] |", "| 沃尔玛 | 75[1] | 20[2] | 2.4[4] | 2.6[3] |",
+        "| 泡泡玛特 | 28[1] | 26[1] | 16[算：59.4/371.2*100=16] | 30[1] |",
+        "| 干洗店 | 27[1] | 91[1] | 5[算：100-27-91+23=5] | -23[1] |",
+    ]
+    assert reader.taxed("\n".join([head.strip(), *fine])) == []
+    assert reader.taxed(forced.replace("| 税 |", "| 别的 |")) == []
+    assert reader.taxed(forced.replace("每收 100 元", "公司")) == [] and reader.taxed("没有表。") == []
 
 
 def test_one_line_paragraphs_are_joined_with_their_neighbours():

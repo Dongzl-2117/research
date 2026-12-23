@@ -72,6 +72,7 @@
 
 /* 正文 */
 .askp section > h2 { position: relative; margin: 60px 0 16px; scroll-margin-top: 24px; }
+.askp section > h2 small { margin-left: 8px; color: var(--ink-3); font: 400 15px/1.5 var(--font-sans); }
 .askp .txt { color: var(--prose-ink); font-size: 17px; line-height: 1.95; }
 .askp .txt > * + * { margin-top: 16px; }
 .askp .intro { margin-top: 20px; }
@@ -194,6 +195,8 @@
 .askp .turns .pe b { position: absolute; bottom: calc(100% + 6px); left: 0; color: var(--ink-2); font: 600 14px/1.3 var(--font-sans); white-space: nowrap; }
 .askp .turns li > b { position: relative; display: block; margin-right: -12px; padding: 14px 12px 0 0; border-top: 3px solid var(--ask-line); font: 700 18px/1.5 var(--font-serif); }
 .askp .turns li.now > b { border-color: var(--accent); }
+.askp .turns b a { display: block; margin-top: -14px; padding: 14px 0 3px; color: inherit; }
+.askp .turns b a:hover { color: var(--accent-ink); }
 .askp .turns li > span:not(.pe) { display: block; margin-top: 4px; color: var(--ink-3); font-size: 14px; line-height: 1.65; }
 .askp figcaption { margin-top: 18px; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; }
 
@@ -384,6 +387,7 @@
   .askp .lead { margin-top: 16px; font-size: 17.5px; line-height: 1.85; }
   .askp h2 { font-size: 21px; }
   .askp section > h2 { margin: 44px 0 12px; }
+  .askp section > h2 small { display: block; margin: 2px 0 0; }
   .askp .txt { font-size: 16.5px; line-height: 1.9; }
   .askp .duo { font-size: 14.5px; }
   /* 条右边放不下字：剩多少写到名字那一行的右头 */

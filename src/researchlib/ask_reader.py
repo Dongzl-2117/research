@@ -8,8 +8,9 @@
 所以另问一次：只给文章，不给资料，也不给出处，它卡住的地方就是读者会卡住的地方。它只管指出来，怎么改由看得到资料的
 那一步定（ask_style.EDIT）。记下了什么在 stats.reader。
 
-有三种毛病不用问，程序数得出来：一段里堆了十几个数，读完一个也记不住（crowded）；一段几十个字，一句一件事，哪件也没讲完
-（scattered）；前面讲过的一句，后面又讲一遍（repeated）。和读者记下的一起交给改稿的那一步（asks）。
+有四种毛病不用问，程序数得出来：一段里堆了十几个数，读完一个也记不住（crowded）；一段几十个字，一句一件事，哪件也没讲完
+（scattered）；前面讲过的一句，后面又讲一遍（repeated）；账是拿一笔不合常理的税凑平的（taxed）。和读者记下的一起交给
+改稿的那一步（asks）。
 
 改稿的那一步会偷懒：告诉它哪几段数太多，它把一段拆成五段，每段一句话，数是不多了，读着更散（87）。所以改完由程序把
 一两句就断开的段并回去（joined）。
@@ -32,8 +33,11 @@ LEAD_CHARS = 60
 CROWD = 9
 # 一段不到这么多字，每句平均不到 SHORT 个字，说的又是两处以上资料里的事，多半是一句一件事排在一起。
 # 同一天写的「讲懂开市客」（80）22 段里有 12 段这样，读着散；「讲懂泡泡玛特」一段也没有。
+# 比这长的，排着 MANY 件以上、出自三处以上资料的也算：「开市客和山姆」（88）10 段里有 7 段这样，最长的一段 16 句，
+# 报完销售额报净利润，报完净利润报会员数。几篇示例里一段也没有。
 THIN = 130
 SHORT = 33
+MANY = 5
 # 两句话里接连四个字（一个英文词、一个数算一个字）都一样的地方占到一半，讲的就是同一件事；两三个数也一样的，少一些也算。
 # 12-23 的「方伟对泡泡玛特的看法怎么变的」（85）最后一节把中报那几个数、检验对错的那个办法各又写了一遍。量过当天写的
 # 44 稿，报出来的 9 处都是真的重复。不到 RUNS 截的短句不比。
@@ -43,10 +47,14 @@ RUNS = 14
 # 不到 STUB 个字，别的稿子最多两段。
 STUB = 70
 FULL = 280
+# 税占扣税以前利润的多少还算平常。美国和内地的公司多在两成到两成五，有优惠的低到一成出头。
+# 12-23 的「讲懂开市客」（91）毛利率、费用率、净利率取自三处约数，减出来的税占到 36%，它实际交的是四分之一。
+TAX_SHARE = (0.1, 0.32)
 _WHEN = re.compile(r"(?:19|20)\d\d\s*年|(?:19|20)\d\d(?=\s*[到至~-])|\d{1,2}\s*[月日]")
 _NUMBER = re.compile(r"(?<![A-Za-z\d.])\d[\d,]*(?:\.\d+)?")
 _LETTER = re.compile(r"[A-Za-z]+|\d+(?:\.\d+)?|[\u3400-\u9fff]")
 _LISTED = re.compile(r"\s*(?:[-*•]|\d{1,2}[.、)）])\s")
+_YUAN = re.compile(r"(?:约\s*)?(\d+(?:\.\d+)?)\s*元?")
 # 「数字来自[1][2]。」去掉标记只剩半句，读者会问来自哪里。
 _SOURCE_ONLY = re.compile(r"[^，。；]{0,12}(?:来自|出自|来源|见)[：:。]*")
 
@@ -112,7 +120,8 @@ def scattered(answer: str) -> list[tuple[str, str]]:
     return [
         (text, f"{len(text)} 个字里 {said} 句话，出自 {refs} 处资料")
         for text, numbers, said, refs in _paragraphs(answer)[1:]
-        if numbers < CROWD and refs > 1 and said > 2 and len(text) < min(THIN, SHORT * said)
+        if numbers < CROWD and refs > 1 and said > 2 and len(text) < SHORT * said
+        and (len(text) < THIN or said >= MANY and refs > 2)
     ]
 
 
@@ -162,17 +171,43 @@ def repeated(answer: str) -> list[tuple[str, str]]:
     return found
 
 
+def taxed(answer: str) -> list[tuple[str, str]]:
+    """「每收 100 元」那张表里，税是拿别的几格减出来的、占得又不合常理的几行：[(这一行, 税占多少)]。
+
+    税从资料里取、写着出处的，和拿两个数相除算出来的，占多少都不算。
+    """
+    found: list[tuple[str, str]] = []
+    for head, *rows in ask_quotes.accounts(answer):
+        column = next((at for at, name in enumerate(head) if "税" in name), 0)
+        for cells in rows if 0 < column < len(head) - 1 else []:
+            sums = [mark["sum"] for mark in ask_quotes.marks(cells[column]) if mark["sum"]]
+            tax, left = (_YUAN.fullmatch(ask_quotes.plain(cells[at]).strip()) for at in (column, -1))
+            if not sums or re.search(r"[/÷]", sums[0]) or not tax or not left:
+                continue
+            share = float(tax[1]) / max(float(tax[1]) + float(left[1]), 0.01)
+            if not TAX_SHARE[0] <= share <= TAX_SHARE[1]:
+                row = "，".join(ask_quotes.plain(cell).strip() for cell in cells)
+                found.append((row, f"税 {tax[1]} 元，占扣税以前利润的 {share:.0%}"))
+    return found
+
+
 def asks(draft: str, stuck: list[tuple[str, str]]) -> str:
-    """附在稿子后面、写给改稿的人看的：读者卡住的地方，和程序数出来的三种。都没有是空字符串。"""
+    """附在稿子后面、写给改稿的人看的：读者卡住的地方，和程序数出来的四种。都没有是空字符串。"""
     parts = (
         ("读者卡住的地方：", stuck),
+        (
+            "「每收 100 元」那张表里，税是拿别的几格减出来的，占得不合常理。公司一般交扣税以前利润的一成半到两成五，"
+            "差得远，是毛利率、费用率、净利率不是同一处、同一年的数。从资料里换一套对得上的重算，表和正文里照它算的几句"
+            "一起改；换不了就去掉税那一格，只算到扣税以前，最后一格的表头写成「扣税以前剩下」：",
+            taxed(draft),
+        ),
         (
             "数太多的几段，读完一个也记不住。每段留最说明问题的三四个，和算完一笔账要用的，只为报数写的半句都删掉。"
             "一段还是一段，不拆成几段；一件事后来怎样了，要留着：",
             crowded(draft),
         ),
         (
-            "一句一件事的几段，几件事排在一起，哪件也没讲完。每段挑最要紧的一件，照资料把它为什么这样、带来什么结果讲完，"
+            "一句一件事的几段，几件事排在一起，哪件也没讲完。每段挑最要紧的一两件，照资料把它为什么这样、带来什么结果讲完，"
             "讲到一百多字；别的并进讲同一件事的段，并不进的删掉：",
             scattered(draft),
         ),

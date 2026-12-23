@@ -338,7 +338,8 @@ def test_paragraphs_the_program_counts_go_to_the_editor_even_when_nothing_is_har
     assert "\n\n- 「开市客的毛利率 11%，费用率 9%" in seen[0] and "」：有 12 个数\n\n\n稿子引到的资料：" in seen[0]
     assert "读者卡住的地方" not in seen[0] and "一句一件事的几段" not in seen[0]
     kept = made["stats"]["edit"]
-    assert kept["crowded"] == [1, 0] and kept["scattered"] == kept["repeated"] == [0, 0] and kept["used"] is True
+    assert kept["crowded"] == [1, 0] and kept["scattered"] == kept["repeated"] == kept["taxed"] == [0, 0]
+    assert kept["used"] is True
     assert made["answer"].endswith("开市客一家店只放 3800 种商品[1]。")
 
 

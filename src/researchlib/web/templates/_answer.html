@@ -45,7 +45,7 @@
 </section>
 {% endfor %}{% else %}
 <div class="col{% if page.quotes %} ruled{% endif %}">{% for section in part.sections %}
-<section id="{{ section.id }}"{% if section.fixed %} class="fixed"{% endif %}>{% if section.title %}<h2>{{ section.title }}</h2>{% endif %}<div class="txt">{{ section.html }}</div></section>
+<section id="{{ section.id }}"{% if section.fixed %} class="fixed"{% endif %}>{% if section.title %}<h2>{{ section.title }}{% if section.about %} <small>{{ section.about }}</small>{% endif %}</h2>{% endif %}<div class="txt">{{ section.html }}</div></section>
 {% endfor %}</div>
 {% endif %}
 {% endfor %}

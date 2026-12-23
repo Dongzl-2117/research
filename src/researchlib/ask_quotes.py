@@ -770,6 +770,14 @@ def _tables(text: str) -> list[_Table]:
     return found
 
 
+def accounts(text: str) -> list[list[list[str]]]:
+    """文章里「每收 100 元」那种表，一张是几行、一行是几格，第一行是表头。各行格数不一样多的不算。"""
+    return [
+        [[cell.strip() for cell in row.strip().strip("|").split("|")] for row in table.rows if not is_rule(row)]
+        for table in _tables(text) if table.kind == _ACCOUNT and len(table.widths) == 1
+    ]
+
+
 def with_next(text: str, draft: str) -> str:
     """改的时候常把末尾的「接着问」丢了，照初稿补回去。"""
     if NEXT_HEADING in _headings(text) or NEXT_HEADING not in _headings(draft):
