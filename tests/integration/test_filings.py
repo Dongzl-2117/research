@@ -24,7 +24,7 @@ from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.mentions import load_company_rows
 from researchlib.sources import authored_sources, enabled_sources, load_sources
-from researchlib.web import article_ask
+from researchlib.web import article_ask, search_pages
 from researchlib.web.app import create_app
 from researchlib.web.queries import Scope
 from researchlib.web.search_pages import excerpt
@@ -591,6 +591,51 @@ def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site,
     # 问出了财报以后的事，不是要看这份文件。
     listed = retrieval.search_fragments(conn, "泡泡玛特财报后海外业务怎么样", scope, sources, limit=20).fragments
     assert not any(item.asked for item in listed)
+
+
+def test_the_words_company_filing_are_not_the_name_of_the_source(conn, site, settings):
+    """「上市公司财报造假」：来源就叫「公司财报」，以前当成在点它，作者写的一篇都不列。"""
+    ids, note = _year_of_filings(conn, site, settings)
+    fraud = _article(conn, settings, "看假账", "上市公司财报造假，先从存货和应收看起，利润能编，现金难编。" * 3)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def found(words) -> list[int]:
+        return [hit.article_id for hit in retrieval.search_articles(conn, words, scope, sources).hits]
+
+    assert found("上市公司财报造假")[0] == fraud and note in found("怎么看一家公司财报")
+    assert found("泡泡玛特公司财报") == found("泡泡玛特 财报")
+    assert found("泡泡玛特公司年报 存货周转天数")[0] == ids["2025-12-31:FY"]
+
+
+def test_another_companys_filing_does_not_stand_in(conn, site, settings, monkeypatch):
+    """库里没有它的财报，别家的财报写着毛利率也不是它的。按钮写明可以去取。"""
+    monkeypatch.setattr(search_pages, "llm_configured", lambda _settings: True)
+    _year_of_filings(conn, site, settings)
+    filings = set(_ids(conn).values())
+    named = _article(conn, settings, "示例针织", "示例针织的存货周转天数从 90 天降到 60 天，因为客户下单更早。" * 3)
+    fetch, read = "是上市公司的话，让 AI 去读它的财报", "让 AI 读完，挑出讲得最透的几段"
+    with TestClient(create_app(settings)) as client:
+        def found(words, **more) -> tuple[list[int], str]:
+            """一段一段列的几篇，接着是一篇一篇列的几篇。"""
+            page = client.get("/search", params={"q": words, **more}).text
+            places = [int(item) for item in re.findall(r'<p class="from"><a href="/articles/(\d+)', page)]
+            data = client.get("/api/v1/search", params={"q": words, **more}).json()
+            return places + [item["id"] for item in data["items"]], page
+
+        asked, page = found("示例针织年报 存货周转天数")
+        assert asked[0] == named and not filings.intersection(asked) and fetch in page and read not in page
+        by_article = client.get("/search", params={"q": "示例针织年报 存货周转天数", "view": "article"}).text
+        assert fetch in by_article and read not in by_article
+        # 公司表里有它、没收它的财报的，一样。
+        asked, page = found("工商银行年报 存货周转天数")
+        assert asked and not filings.intersection(asked) and "让 AI 去读工商银行的财报" in page and read not in page
+        # 说的是一类公司的、只在财报里找的，财报照列；限定了日期的，取来也用不上。
+        several, page = found("消费公司年报 存货周转天数")
+        assert filings.intersection(several) and read in page and fetch not in page
+        assert filings.intersection(found("示例针织年报 存货周转天数", source=SOURCE)[0])
+        assert fetch not in found("示例针织年报 存货周转天数", **{"from": "2026-01-01"})[1]
+        assert filings.intersection(found("泡泡玛特和工商银行的年报 存货周转天数")[0])
 
 
 def test_a_company_nobody_wrote_about_shows_its_filings(conn, site, settings):
