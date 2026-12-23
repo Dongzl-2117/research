@@ -44,6 +44,7 @@ _NO_IMAGE = re.compile(r"\s*\*?\[外部图片已省略\]\*?\s*")
 # 人名中间的缩写（Brian T. Olsavsky）不算一句的结尾。
 _ENGLISH_END = re.compile(r"(?<!\b[A-Z])[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
 _CJK = re.compile(r"[\u3400-\u9fff]")
+_CJK_RUN = re.compile(r"[\u3400-\u9fff]{3,}")
 _STRONG = re.compile(r"[；;]")
 # 「4,611 家」「10:30」「August 30, 2026」里的逗号、冒号不断句。
 _INSIDE = r"(?<=\d)(?:[,:](?=\d)|,(?=\s(?:19|20)\d\d\b))"
@@ -53,7 +54,7 @@ _EDGE = " \t，,；;：:。！？!?、.…“”‘’「」『』\"'"
 # 接着上一句说的开头，单独摆出来看不懂在说谁：前面还有地方就把上一句带上。
 _LEANS = re.compile(
     r"(?:所以|因此|因而|于是|但是?|可是|然而|而且?|不过|并且|同时|然后|其中|另外|再|反而|否则|这|那|它|他|她|其|该|前者|后者"
-    r"|意味着|也就是|换句话说|换言之|由此|可见|甚至|尤其|特别是)"
+    r"|意味着|也就是|换句话说|换言之|由此|可见|甚至|尤其|特别是|上述)"
     r"|(?:This|That|These|Those|It|Its|They|Their|He|She|But|So|However|Therefore|Thus)\b"
 )
 # 原文数着「1、2、3」讲的，某一条的开头：「2.超低成本的门店，……」。「2.5 亿元」不是。
@@ -73,6 +74,8 @@ _TURNS = re.compile(r"\s*而(?:是|在于)")
 _PAIRS = (("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("《", "》"), ("（", "）"), ("(", ")"))
 # 原文在这样的地方换了行，下一行接着说：「……的入场券，但」。
 _DANGLING = re.compile(r"[，,、（(“‘「『《]\s*(?:但是?|而且?|因为|所以|如果|并且?|和)?\s*$")
+# 「以上 15 点基本诠释了好公司的标准」：说的是前面那一列，光看这一句等于没答。「以上海为例」不算。
+_POINTS_BACK = re.compile(r"\s*以上\s*(?:[\d一二两三四五六七八九十几]+\s*[点条个种项]|就?是|这)")
 # 作者指到自己别的文章：「（参考：某篇的标题）」，标题常常另起一行。见 _asides。
 _ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
 _ENDS = "。！？!?…”’」』）)》】"
@@ -309,7 +312,15 @@ def excerpt(
         if index + 1 not in opens | again | asides and announces(unit.of(lines))
     }
     found = [_hits(unit.of(lines), groups) for unit in every]
-    why = [set() if _asking(text := unit.of(lines)) else _reasons(text, groups) for unit in every]
+    # 只指着上文的句子不照它挑；别处一个词都没写到，才从它摆起，算没答上。
+    back = {index for index, unit in enumerate(every) if _POINTS_BACK.match(unit.of(lines))}
+    empty = not any(hits for index, hits in enumerate(found) if index not in back)
+    if not empty:
+        found = [frozenset() if index in back else hits for index, hits in enumerate(found)]
+    why = [
+        set() if index in back or _asking(text := unit.of(lines)) else _reasons(text, groups)
+        for index, unit in enumerate(every)
+    ]
     # 讲道理的词写够了，顶得上少写到一个最常见的搜索词：「两家的赚钱方式完全不一样」把两个词都写到了，
     # 却没有下一段「不靠商品差价，靠会员费」值得先看。
     worth = min((weight for weight, _forms in groups), default=0)
@@ -337,9 +348,10 @@ def excerpt(
             if best is None or rank > best:
                 best, core = rank, (first, last)
     first, last = _grow(lines, every, core, size, opens, again, asides)
-    key = _key(lines, [every[at] for at in range(core[0], core[1] + 1) if at not in opens], groups, worth, asked)
+    told_here = [every[at] for at in range(core[0], core[1] + 1) if at not in opens | back]
+    key = _key(lines, told_here, groups, worth, asked)
     most = _weigh(range(len(groups)), groups) + worth
-    answers = min(best[0] / most, 1.0) if best and most else 0.0
+    answers = min(best[0] / most, 1.0) if best and most and not empty else 0.0
     return replace(show(lines, every[first], every[last], key), answers=answers)
 
 
@@ -612,6 +624,26 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         laid[at] = ((lines[at], "name"),)
     hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
     return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
+
+
+def pointed(shown: Shown, said: str) -> Shown:
+    """摆出来的几行表格里，said 说到的那几行标出来：行名和它有三个字连着一样。说的是「经营利润约一半来自会员费」，
+    读者不用自己在七八行里找 11,685 和 5,907。没说到哪一行的、行行都说到的，不标。"""
+    def threes(text: str) -> set[str]:
+        return {run[at : at + 3] for run in _CJK_RUN.findall(text) for at in range(len(run) - 2)}
+
+    wanted = threes(said)
+    cells = [row("".join(text for text, _look in line)) for line in shown.lines]
+    seen = [
+        at for at, line in enumerate(shown.lines)
+        if cells[at] and cells[at].values and any(look != "rest" for _text, look in line)
+    ]
+    hits = {at for at in seen if threes(cells[at].label) & wanted}
+    if not hits or len(hits) == len(seen):
+        return shown
+    return replace(shown, lines=tuple(
+        tuple((text, "key") for text, _look in line) if at in hits else line for at, line in enumerate(shown.lines)
+    ))
 
 
 def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]:

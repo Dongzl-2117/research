@@ -274,6 +274,8 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
         assert.deepEqual(await third.locator('.words p:visible').allInnerTexts(), ['（截至8月30日止年度，百万美元）']);
         assert.deepEqual((await third.locator('.figures tr:visible').allInnerTexts()).map((row) => row.trim().split(/\s+/)),
           [['2026年', '2025年'], ['会员费收入', '5,907', '5,323'], ['经营利润', '11,685', '10,383']]);
+        // 开头说「赚的是会员费」，表里标出来的就是会员费那一行。
+        assert.deepEqual(await third.locator('.figures tr:has(mark) th').allInnerTexts(), ['会员费收入']);
         const table = await third.locator('.figures').evaluate((node) => [node.scrollWidth, node.clientWidth]);
         assert(table[0] <= table[1], `三列以内要正好摆下：${table}`);
         assert.equal((await page.locator('.find').innerText()).includes('第 12 页'), false);

@@ -167,9 +167,11 @@ def test_an_ai_report_pasted_into_an_article_is_not_the_authors_words(conn, sett
     with TestClient(create_app(settings)) as client:
         said = _said(client.get("/search", params={"q": "资本配置"}).text)
         inside = _said(client.get("/search", params={"q": "资本配置", "article": pasted}).text)
+        cards = client.get("/search", params={"q": "资本配置", "view": "article"}).text
     listed = [int(found) for item in said for found in findall(r'href="/articles/(\d+)', item)[:1]]
     assert sorted(listed) == [pasted, own] and not any("macrumors" in item for item in said)
     assert any("macrumors" in item for item in inside)
+    assert "macrumors" not in cards and "更好的去处" in cards and "先修仓库" in cards
 
     def read(article=None):
         scope = Scope(source_ids=[source.id], article_id=article)
@@ -221,9 +223,13 @@ def test_a_bare_company_name_lists_the_business_before_the_news(conn, settings, 
         page = client.get("/search", params={"q": words}).text
         return [int(found) for item in _said(page) for found in findall(r'href="/articles/(\d+)', item)[:1]]
 
+    def by_article(words):
+        items = client.get("/api/v1/search", params={"q": words, "level": "article"}).json()["items"]
+        return [item["id"] for item in items]
+
     with TestClient(create_app(settings)) as client:
-        assert listed("Costco") == [about, news]
-        assert listed("Costco 最近") == [news, about]
+        assert listed("Costco") == by_article("Costco") == [about, news]
+        assert listed("Costco 最近") == by_article("Costco 最近") == [news, about]
 
 
 def test_search_drilldown_keeps_date_source_author_and_selected_sort(conn, settings, tmp_path):

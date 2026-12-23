@@ -119,6 +119,18 @@ def test_fuse_lifts_passage_that_means_the_same_thing():
     assert not exact.semantic_hit
 
 
+def test_half_the_words_is_not_a_full_match_when_nothing_matches_fully():
+    """搜「护城河变窄」，一段都没写全：讲轮胎变窄的碰上了少见的「变窄」，不能拿它当满分，压过讲护城河的。"""
+    tyre = _p(1, 0, 5.0, coverage=0.7, semantic=0.15)
+    moat = _p(2, 0, 1.2, coverage=0.3, semantic=1.0)
+    fuse_semantic([tyre, moat], [1.0, 1.0], full=13.0)
+    assert moat.score > 2 * tyre.score
+    # 有一段写全了、分比 full 高的，照旧拿它当尺子。
+    both, moat = _p(3, 0, 20.0, coverage=1.0, semantic=0.4), _p(2, 0, 1.2, coverage=0.3, semantic=1.0)
+    fuse_semantic([both, moat], [1.0, 1.0], full=13.0)
+    assert both.score == 20.0 * (LEXICAL_WEIGHT + (1 - LEXICAL_WEIGHT) * 0.4) > moat.score
+
+
 def test_long_article_with_many_strong_passages_gets_more_room():
     ranked = [_p(1, i, 10.0 - i * 0.1) for i in range(8)] + [_p(2, 0, 9.0), _p(2, 1, 1.0)]
     caps = article_caps(ranked, 2)

@@ -122,14 +122,15 @@ def picked(status: str = "done", *, whole: bool = False, **more) -> dict:
              ("会员费收入：2026年 5,907；2025年 5,323\n经营利润：2026年 11,685；2025年 10,383", ""),
              (f"{SAID[2]}，年费收得多了才扛得住。", "")]
     cuts = [ask_arrange.Cut(item["n"], *text) for item, text in zip(items, texts, strict=True)]
+    lead = "合成公司的货几乎按成本价卖，赚的是会员费[1][3]。一种货的量够大，进价才压得下来[2]。新店先亏三年[4]。"
     shown = [
-        {"number": at, **made._picked(item, cut)} for at, (item, cut) in enumerate(zip(items, cuts, strict=True), 1)
+        {"number": at, **made._picked(item, cut, ask_arrange.told(lead, at))}
+        for at, (item, cut) in enumerate(zip(items, cuts, strict=True), 1)
     ]
     groups = [
         {"title": "利润在会员费里", "items": [shown[0], shown[2]]},
         {"title": "货少，进价才压得下来", "items": [shown[1]]}, {"title": "", "items": [shown[3]]},
     ]
-    lead = "合成公司的货几乎按成本价卖，赚的是会员费[1][3]。一种货的量够大，进价才压得下来[2]。新店先亏三年[4]。"
     done = {
         "lead": made._lead(lead, "" if whole else "/ask/7"), "picked": 4, "read": 240, "articles": 95,
         "groups": groups if whole else [], "model": "合成模型 · 想得最深", "found_href": "/search?q=1",

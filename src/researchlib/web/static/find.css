@@ -112,8 +112,12 @@
 .find .figures :is(th, td) { padding: 8px 0 8px 12px; border-bottom: 1px solid var(--line); background: none; color: inherit; font-size: inherit; font-weight: 400; text-align: right; vertical-align: top; white-space: nowrap; }
 .find .figures tbody th { min-width: 7em; padding-left: 0; text-align: left; white-space: normal; }
 .find .figures + p { margin-top: 10px; }
-.find .figures thead th { min-width: 5em; color: var(--ink-3); font-size: 12.5px; vertical-align: bottom; white-space: normal; }
-.find .words mark { background: none; color: inherit; text-decoration: underline 2px color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 6px; text-decoration-skip-ink: none; }
+.find .figures thead th { min-width: 5em; color: var(--ink-3); font-size: 12.5px; vertical-align: bottom; white-space: normal; word-break: keep-all; }
+.find .figures .gloss { display: inline-block; }
+.find .words mark { padding: 0; background: none; color: inherit; text-decoration: underline 2px color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 6px; text-decoration-skip-ink: none; }
+/* 表格里标的是一整行：行名在手机上要折成两三行，一行一道线太花，加粗就够。 */
+.find .figures mark { text-decoration: none; }
+.find .figures tr:has(mark) :is(th, td) { font-weight: 600; }
 .find .said:not(.open) .rest, .find .open .cut { display: none; }
 .find .from { display: flex; align-items: center; gap: 16px; min-height: 44px; color: var(--ink-3); font-size: 13.5px; }
 .find .from a { flex: 1; min-width: 0; overflow: hidden; color: inherit; text-overflow: ellipsis; white-space: nowrap; }
