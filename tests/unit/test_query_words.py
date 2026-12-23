@@ -6,7 +6,18 @@ from itertools import accumulate
 
 import pytest
 
-from researchlib.query_words import KEEP_TYPES, Piece, asked, crossings, means_something, recut, run_token, words
+from researchlib.query_words import (
+    KEEP_TYPES,
+    Piece,
+    asked,
+    crossings,
+    means_something,
+    recut,
+    run_token,
+    trades,
+    words,
+    written_as,
+)
 
 TOTAL = 300_000
 # 库里各有多少块连着写了这几个字，照正式库里数出来的写；没列的是 0。
@@ -183,6 +194,58 @@ def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, fou
 ])
 def test_asking_whether_is_not_what_to_look_for(typed, left):
     assert asked(typed) == left
+
+
+def _said(*texts: str) -> tuple[list[Piece], str]:
+    starts = [0, *accumulate(map(len, texts))]
+    pieces = [
+        Piece(text, KINDS.get(text, "v"), at, at + len(text)) for text, at in zip(texts, starts, strict=False)
+        if text != ","
+    ]
+    return pieces, "".join(texts)
+
+
+@pytest.mark.parametrize(("texts", "word", "wanted"), [
+    # 公司名、人名在 analyze 里换成了逗号：「为什么卖美团」「拼多多为什么跌」「美团跌了多少」「小米现在能买吗」。
+    (("为什么", "卖", ","), "卖", ("卖出", "清仓", "撤离")),
+    ((",", "为什么", "跌"), "跌", ("下跌", "大跌")),
+    ((",", "跌", "了", "多少"), "跌", ("下跌", "大跌")),
+    ((",", "现在", "能", "买", "吗"), "买", ("买入", "加仓")),
+    ((",", "贵", "吗"), "贵", ("估值", "便宜")),
+    # 「苹果为什么能卖这么贵」问的是东西的价钱，不是估值，也没有在问卖股票。
+    ((",", "为什么", "能", "卖", "这么", "贵"), "贵", ("溢价", "定价")),
+    # 后面跟着买的、卖的、涨的是什么：说的不是股票。
+    ((",", "卖", "什么"), "卖", ()),
+    (("买", "基金"), "买", ()),
+    (("为什么", "涨", "会员费"), "涨", ()),
+])
+def test_one_character_for_trading_stands_for_the_usual_ways_of_writing_it(texts, word, wanted):
+    pieces, text = _said(*texts)
+    found = {piece.text: forms for piece, forms in trades(pieces, text)}
+    assert set(wanted) <= set(found.get(word, ())) and (word in found) == bool(wanted)
+    assert "估值" not in found.get("贵", ()) or "卖" not in texts
+
+
+def test_the_same_trade_asked_twice_is_looked_for_once():
+    pieces, text = _said("买", ",", "还是", "买", ",")
+    assert [piece.start for piece, _forms in trades(pieces, text)] == [0]
+
+
+def test_a_trade_typed_in_full_also_finds_the_other_ways_of_writing_it():
+    assert written_as("卖掉")[0] == "卖掉" and {"卖出", "清仓"} <= set(written_as("卖掉"))
+    assert len(written_as("大跌")) == len(set(written_as("大跌")))
+    assert written_as("护城河") == ("护城河",) and written_as("买单") == ("买单",)
+
+
+def test_how_much_is_not_read_as_part_of_the_next_word():
+    # 「这么多店」不是「多店」；没有「这么」的照旧看库里怎么写。
+    here = {"多": 33700, "店": 6550, "多店": 90}
+
+    def found(*texts):
+        pieces, _text = _said(*texts)
+        return words(pieces, lambda text: here.get(text, 0), TOTAL, searchable=lambda piece: False)
+
+    assert found("为什么", "能", "开", "这么", "多", "店") == [] and found("多", "店") == ["多店"]
 
 
 def test_which_pieces_mean_something():

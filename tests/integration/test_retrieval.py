@@ -837,7 +837,7 @@ def test_words_the_dictionary_lacks_are_searched_the_way_the_library_writes_them
     assert words("比特币") == ["比特币"]
     # 一个能找的词都没有的，搜索页照字面找；问库也是，只有说不出在问什么的才当成要这个范围里的概览。
     assert words("酒") == [] and words("酒", literal=True) == words("酒", topical=True) == ["酒"]
-    for text in ("什么是好公司", "小公司怎么活", "为什么贵"):
+    for text in ("什么是好公司", "小公司怎么活", "为什么慢"):
         assert words(text, topical=True) == [text]
     for text in (
         "总结一下最近的观点", "帮我总结", "大家在聊什么", "汇总这一天", "有什么新的", "2025 年写了什么", "怎么看",
@@ -874,10 +874,10 @@ def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, setti
 
     assert read("苹果税") == (["苹果税"], False)
     # 没人这么写过的不凑成词，也不当成只写了公司名。
-    assert read("苹果贵吗") == ([], False)
+    assert read("苹果强吗") == ([], False)
     assert read("苹果") == ([], True) and read("怎么看苹果？") == ([], True)
-    # 问是不是这么回事的字不算要找的词，留下的是问的那件事。
-    assert read("要不要买苹果") == ([], False)
+    # 问是不是这么回事的字不算要找的词，留下的是问的那件事。买卖涨跌只写一个字的，按平常的几种写法找。
+    assert read("要不要买苹果") == (["买"], False) and read("苹果贵吗") == (["贵"], False)
     assert read("苹果的服务收入是不是太多") == (["服务", "收入"], False)
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "苹果税"}).text
@@ -902,7 +902,7 @@ def test_a_word_cut_one_character_short_is_put_back_together(conn, settings):
     def words(text):
         return [t.text for t in analyze(conn, text, sources).terms if t.kind == "word"]
 
-    assert words("巴菲特卖苹果") == ["巴菲特"] and words("护城河大不大") == ["护城河"]
+    assert words("巴菲特卖苹果") == ["巴菲特", "卖"] and words("护城河大不大") == ["护城河"]
     # 没有这么写过的不挪。
     assert words("商场特卖") == ["商场", "特卖"]
     with TestClient(create_app(settings)) as client:
@@ -937,6 +937,32 @@ def test_a_person_is_found_under_every_name_the_library_uses(conn, settings):
 
         assert found("段永平") == found("阿段") == {"看懂了才下手", "十年以后", "网友问的"}
         assert found("贝佐斯") == {"开会不用幻灯片"} and found("“段永平”") == {"十年以后"}
+
+
+def test_asking_why_it_was_sold_finds_who_sold_it_however_that_is_written(conn, settings):
+    """「为什么卖拼多多」以前只剩「拼多多」，第一页没有一段讲卖：单个字在索引里搜不全，扔掉了。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(conn, settings, [
+        ("ads", "拼多多怎么赚钱", 1, "拼多多靠广告赚钱，商家在拼多多上买流量，拼多多不用自己进货，拼多多的库存是零。"),
+        ("farm", "拼多多和果农", 2, "拼多多让果农直接发货，拼多多省掉了两层批发商，拼多多上的橙子便宜，买的人就多。"),
+        ("sold", "这个月做了什么", 3, "拼多多我这个月清仓了。管理层两年不回答竞争的问题，看不清它五年以后靠什么赚钱。"),
+        ("fell", "上周的事", 4, "拼多多上周跌了两成，管理层说往后几年利润会少，要把钱花在商家身上。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text):
+        return [term.text for term in analyze(conn, text, sources).terms if term.kind == "word"]
+
+    assert words("为什么卖拼多多") == ["卖"] and words("买拼多多还是买苹果") == ["买"]
+    assert words("拼多多卖什么") == [] and words("拼多多为什么能开这么多店") == []
+    with TestClient(create_app(settings)) as client:
+        def first(text):
+            return client.get("/api/v1/search", params={"q": text}).json()["items"][0]["title"]
+
+        assert first("为什么卖拼多多") == first("拼多多卖掉了吗") == "这个月做了什么"
+        assert first("拼多多为什么跌") == "上周的事"
 
 
 def test_day_and_author_overview_include_tail_and_image_evidence(conn, settings):
