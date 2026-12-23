@@ -57,7 +57,8 @@ def test_a_table_is_read_by_its_rows():
     model = "产品系列：项目目的 开发直销系统，效率提升30%；项目进展 已上线"
     rows = "（人民币元）\n批发代理：营业收入 84,231；毛利率（%） 87.86\n直销：营业收入 84,543；毛利率（%） 94.58"
     assert pick("直销", ("研发投入", model), ("销售模式", rows)) == (1, "直销：营业收入 84,543；毛利率（%） 94.58")
-    assert pick("毛利率", ("研发投入", "提升毛利率。"), ("销售模式", rows))[0] == 0
+    assert pick("客单价", ("研发投入", "提升客单价。"), ("销售模式", rows.replace("毛利率", "客单价")))[0] == 0
+    assert pick("毛利率", ("研发投入", "提升毛利率。"), ("销售模式", rows))[0] == 1  # 问的是指标，先给有数的
     # 折算外币的那一行写着「海外」，讲的是汇率。
     rate = "因换算海外业务而产生的汇兑差额：2025年 (7,192)；2024年 (3,237)"
     assert pick("海外", ("综合收益表", rate), ("业务回顾", "在海外，我们持续深耕东南亚市场。"))[0] == 1
@@ -175,6 +176,21 @@ def test_how_many_in_an_english_filing(words, best):
      "公司评估各产业分部的资本性支出，2026年前三季度资本性支出为人民币74亿元，同比增加13%。"),
     ("研发 费用", "示例产品部研发费用增加至3亿元，主要由于新品立项。",
      "研发费用–截至2026年9月30日止三个月的研发费用为226亿元，占收入8.3%。"),
+    # 是哪块业务的，写在同一句的前半截。
+    ("经营 利润", "平板电脑收入同比增长17%，受惠于新品。示例方案业务的全年收入创192亿元新高，全年经营溢利达0.7亿元。",
+     "经营溢利：2026年 3,262；2025年 2,164"),
+    ("经营 利润", "Operating income：2025年12月27日止年度 Example Group $9,317；2025年12月27日止年度 Total $12,739",
+     "Operating income (loss)：2025年12月27日止年度 (2,214)；2024年12月28日止年度 (11,678)"),
+    ("资本 开支", "Capital expenditures at Example Parks were $5,657 million in fiscal 2026, on new attractions.",
+     "Total capital expenditures：2026 $8,698；2025 $8,024"),
+    ("经营 利润", "The impact of higher operating income was partially offset by a $487 million increase in taxes.",
+     "Operating income：2025年12月31日止年度 13,326；2024年12月31日止年度 10,417"),
+    # 只说了占收入的百分之几、包括些什么。
+    ("研发 费用", "R&D expense as a percentage of revenue increased from 5% to 7% in 2025, due to higher spending.",
+     "R&D expense increased $1.87 billion, or 41%, in 2025, primarily due to new programs."),
+    ("销售 费用", "Sales and marketing expenses consist primarily of advertising and payments to partners.",
+     "Sales and marketing：2025年12月31日止年度 $3,301；2024年12月31日止年度 $2,917"),
+    ("研发 费用", "研发投入资本化金额为0.9亿元，主要系合并范围增加新业务。", "研发费用：2025年 1,054；2024年 817"),
 ])
 def test_a_metric_asked_alone_is_the_whole_company_s(words, part, whole):
     assert pick(words, ("业务回顾", part), ("业绩", whole))[0] == 1
@@ -188,6 +204,34 @@ def test_a_metric_told_for_one_part_after_another_belongs_to_the_part():
              for name, at in (("Home Market", 17.7), ("Example Channel", 46.8))]
     whole = ("Results › Highlights", "Fiscal 2026 operating margin was 9.7% compared to 7.9% in fiscal 2025.")
     assert pick("经营 利润率", *parts, whole)[0] == 2
+
+
+def test_a_section_named_after_its_parent_is_about_the_parent():
+    """两块业务各有一节「Example Foundry › Example Foundry Performance」，表里的行名都只写「Operating income」。"""
+    row = "Operating income：2025年12月27日止年度 9,317；2024年12月28日止年度 11,678"
+    parts = [(f"Results › {name} › {name} Performance", row) for name in ("Example Foundry", "Example Products")]
+    assert pick("经营 利润", *parts, ("Results › Consolidated Results", row))[0] == 2
+
+
+@pytest.mark.parametrize(("quarter", "year"), [
+    (("财务摘要", "（未经审核，截至下列日期止三个月，人民币百万元）\n经营盈利：2025年12月31日 338；2024年12月31日 478"),
+     ("财务摘要", "（截至12月31日止年度，人民币百万元）\n经营盈利：2025年 1,562；2024年 1,099")),
+    # 正文没写是哪一期，标题写了；前面一行写了。
+    (("公布2025年第四季度及全年业绩 › 2025年第四季度业绩", "经营利润为人民币15亿元，同比增长8%，主要由于收入增加。"),
+     ("公布2025年第四季度及全年业绩 › 2025年全年业绩", "经营利润为人民币58亿元。")),
+    (("业绩概要", "截至2026年3月31日止季度：\n• 经营利润为人民币8亿元，相较2025年同期的284亿元下降，由于投入增加。"),
+     ("业绩概要", "截至2026年3月31日止财政年度：\n• 经营利润为人民币501亿元，下降64%。")),
+    # 列名只写了年份，表名里说的是三个月。
+    (("成本和费用", "（截至3月31日止三个月，以百万计）\n经营利润：2025 人民币 36；2026 人民币 53"),
+     ("成本和费用", "（截至3月31日止年度，以百万计）\n经营利润：2025 人民币 144；2026 人民币 245")),
+])
+def test_an_annual_report_tells_the_year_and_not_its_last_quarter(quarter, year):
+    """港股年底的公告把第四季度和全年各讲一遍，季度的在前面、写得更细。没点明要年报的，照旧看哪一句说得清楚。"""
+    chunks = [{"heading": heading, "body": body} for heading, body in (quarter, year)]
+    words = named([(1.0, ["经营"]), (1.0, ["利润"])], "经营利润")
+    assert telling(chunks, words, longer=True)[0] == 1
+    assert telling(chunks, words)[0] == 0
+    assert telling(chunks[:1], words, longer=True)[0] == 0
 
 
 def test_a_metric_is_one_phrase_and_a_part_asked_for_is_the_part():

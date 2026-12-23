@@ -1289,7 +1289,7 @@ def _filings_ahead(
         chunks[row["article_id"]].append(row)
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
-    told = [_telling(rows, groups) for rows in chunks.values()]
+    told = [_telling(rows, groups, found.longer) for rows in chunks.values()]
     ahead = [one for one in told[:len(wanted)] if one]
     if earlier and all(one.score < TOLD for one in ahead):
         ahead = sorted((one for one in told if one), key=lambda one: one.score < TOLD)[:1]
@@ -1327,9 +1327,9 @@ def _opening(rows: list[dict]) -> Fragment:
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
-def _telling(rows: list[dict], groups: Groups) -> Fragment | None:
+def _telling(rows: list[dict], groups: Groups, longer: bool) -> Fragment | None:
     """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起。没讲的是 None。"""
-    told = telling(rows, groups)
+    told = telling(rows, groups, longer=longer)
     return _ahead([rows[told[0]]], near=told[1], score=told[2], groups=groups) if told else None
 
 

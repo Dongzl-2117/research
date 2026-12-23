@@ -28,7 +28,9 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "/销售及推广开支/销售及经销开支/销售开支/销售及行政开支/销售、一般及行政费用/销售、一般及行政开支"
     "/销售、一般及管理费用/销售及管理费用/销售和市场费用/销售及市场费用/市场推广开支/市场推广支出/市场费用"
     "/sales and marketing/marketing and sales/selling and marketing/selling, general and administrative"
-    "/marketing, general and administrative/marketing expense/selling expense/demand creation",
+    "/selling, general, and administrative/selling, general, administrative/sales, general and administrative"
+    "/marketing, general and administrative/marketing, general, and administrative/marketing expense/selling expense"
+    "/demand creation",
     "管理费用/行政开支/行政费用/一般及行政费用/一般及行政开支/一般及管理费用/general and administrative"
     "/administrative expense",
     "经营现金流/经营性现金流/经营活动现金流/经营活动产生的现金/经营活动产生现金/经营活动所得现金/经营活动所得的现金"
@@ -44,19 +46,26 @@ _ASKED = re.compile("(?:" + "|".join(sorted(
     (name for names in _NAMES for name in names if not name.isascii()), key=len, reverse=True)) + ")(?!率)")
 
 # 「高毛利率收入贡献增加」「毛利率较高的产品」「销售费用中的雇员福利开支」：拿它形容别的，没在说它是多少。
-_ADJECTIVE_BEFORE = re.compile(r"[高低]$")
-_ADJECTIVE_AFTER = re.compile(r"率?(?:较|更)?[高低][^，。；]{0,2}的|之?中")
+_ADJECTIVE_BEFORE = re.compile(r"(?:[高低占]|资本化的?)$")
+_ADJECTIVE_AFTER = re.compile(r"率?(?:较|更)?[高低][^，。；]{0,2}的|之?中|资本化")
 _GLOSS = re.compile("〔([^〕]*+)〕")
 _CLAUSE = re.compile(r"[，。；：,;:•·–—－]|\.\s")
 _MEASURE = re.compile(
     r"(?:毛利|利润|溢利|盈利|收入|收益|营业额|销售额|亏损)"
     r"(?=[率额]?\W*(?:同比|环比|按[年季]|[由为达较约增减创]|实现|录得|突破|保持|持续|上升|下降|人民币|\d))")
-_RATE = re.compile(r"率|\s(?:margin|percentage|rate)\b", re.I)
+_RATE = re.compile(
+    r"(?:〔[^〕]*+〕)?+(?:率|占[^，。；：\d]{1,12}?(?:百分比|比[例重率]|\d[\d.]*+[%％])"
+    r"|\s(?:margin|percentage|rate|as a (?:percentage|percent|%))\b)", re.I)
+# 英文的中间还隔着是哪一期：「… for the years ended December 31, 2025 and 2024 was $7,408 million」。
 _VALUE = re.compile(
-    r"[^。；;]{0,45}?(\d[\d,.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d)")
+    r"(?:[^。；;]{0,45}?|(?:〔[^〕]*+〕|(?!\.\s)[^;〔㐀-鿿]){0,90}?)"
+    r"(\d[\d,.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d|\d{1,3},\d{3})")
 _ASSUMED = re.compile(r"假设|减值测试|assum", re.I)  # 商誉减值测试里假设的毛利率
 # 「受净利率提升至9.6%所带动，股本回报率……」「被资本开支付款651亿元抵销」说的是别的。英文的一串里也这么带一句。
-_REASON = re.compile("受|被|由于|因(?![此而])|随着|得益")
+_REASON = re.compile(
+    r"受|被|由于|因(?![此而])|随着|得益"
+    r"|\b(?:due to|because of|driven by|as a result of|resulting from|attributable to|offset by"
+    r"|(?:impact|effect)s? of)\b", re.I)
 _STATES = re.compile(
     r"(?:〔[^〕]*+〕|[^.;,〔]){0,60}?\b(?:was|were|(?:in|de)creased|grew|rose|fell|declined|totaled|expanded|contracted"
     r"|improved)\b")
@@ -73,18 +82,22 @@ _PLAIN = _WHOLE | frozenset(
     "the its in of and or by on to as with a both for from cash net gaap non-gaap quarterly annual lower higher"
     " improved increased decreased".split())
 _FOR_A_PART = re.compile(
-    r"(?:〔[^〕]*+〕|\s(?:percentage|rate))*+\s(?:for|in|of|from|total)\s(?!(?:the\s)?(?:(?:three|six|nine|twelve|first"
+    r"(?:〔[^〕]*+〕|\s(?:percentage|rate))*+\s(?:for|in|of|from|at|total)\s(?!(?:the\s)?(?:(?:three|six|nine|twelve|first"
     r"|second|third|fourth|fiscal|quarter|year|same|prior|current|period|company|years)\b|[\d$])"
     r"|(?:our\s)?(?:net\s)?(?:sales|revenue))")
 _PART_HEADING = re.compile(
     r"分部(?!资料|信息|划分|业绩)|业务集团|事业群|\bsegments?\b"
-    r"|\b(?:north america|international|emea|europe|asia|apla|apac|americas?|(?:greater )?china|latin america|japan)\b",
-    re.I)
+    r"|\b(?:north america|international|emea|europe|asia|apla|apac|americas?|(?:greater )?china|latin america|japan)\b"
+    r"|品牌$", re.I)
 _PERIOD = re.compile(r"20\d\d|季度?|年度|compared|versus|\bvs\b|months|weeks", re.I)
 # 表里的行名写到这里就完了（「Gross margin percentage〔毛利率〕」），后面还有别的，是其中一块的。
 _ROW_ENDS = re.compile(
     r"(?:〔[^〕]*+〕|\W|\d|s\b|percentage|rate|as an?\b|of\b|net\b|sales|revenues?|total|expenses?|costs?|loss"
     r"|(?:plant )?and equipment|[^\x00-\x7f])*+$", re.I)
+
+
+# 「CCG $9,317；DCAI $3,422；Total $12,739」：一列是一块业务，整个公司的在利润表里有单独的一行。
+_SUMMED = re.compile(r"(?:^|\s)(?:total|合计|总计)$", re.I)
 
 
 def asked(text: str) -> list[list[str]]:
@@ -95,6 +108,14 @@ def asked(text: str) -> list[list[str]]:
 
 def named(text: str) -> bool:
     return _ASKED.fullmatch(text) is not None
+
+
+def _split(heading: str) -> tuple[str, str, bool]:
+    """标题的最后两级。「Intel Foundry › Intel Foundry Financial Performance」最后一级去掉上一级的名字，记下来。"""
+    rest, _, last = heading.rpartition(" › ")
+    above = rest.rpartition(" › ")[2]
+    named_after = bool(above) and last.startswith(above) and last != above
+    return above, last.removeprefix(above).strip() if named_after else last, named_after
 
 
 @dataclass(frozen=True)
@@ -111,28 +132,33 @@ class Metric:
             return None
         under: dict[str, set[str]] = {}  # 「North America › Operating Margin」「International › Operating Margin」
         for heading in set(headings):
-            above, _, last = heading.rpartition(" › ")
-            if (above and not _PERIOD.search(above.rpartition(" › ")[2])
-                    and any(form in last.casefold() for form in words[0])):
+            above, last, named_after = _split(heading)
+            if above and not _PERIOD.search(above) and (
+                    named_after or any(form in last.casefold() for form in words[0])):
                 under.setdefault(last, set()).add(above)
         return cls(words[0], frozenset(last for last, above in under.items() if len(above) > 1))
 
-    def row_of_a_part(self, label: str, heading: str) -> bool:
-        """表里这一行是其中一块业务的：「Gross margin energy generation and storage segment」。"""
-        after = max((to for _at, to in self._said(label, 0, len(label))), default=0)
-        return self._of_a_part(label, 0, len(label), heading) or after > 0 and not _ROW_ENDS.match(label, after)
+    def row_off(self, label: str, columns: Sequence[str], heading: str) -> float:
+        """表里这一行离「整个公司的它是多少」有多远：是其中一块业务的（「Gross margin energy generation and storage
+        segment」），是 1；只写占收入的百分之几，近一些。"""
+        said = list(self._said(label, 0, len(label)))
+        after = max((to for _at, to in said), default=0)
+        summed = [_SUMMED.search(column) is not None for column in columns]
+        if (self._of_a_part(label, 0, len(label), heading) or after and not _ROW_ENDS.match(label, after)
+                or any(summed) and not all(summed)):
+            return 1.0
+        return 0.4 * (bool(said) and all(self._rate(label, to) for _at, to in said))
 
     def off(self, line: str, start: int, end: int, heading: str) -> float:
-        """line[start:end] 这几句离「整个公司的它是多少」有多远：说的是一块业务的、只拿它解释别的，是 1；只说了占收入的
-        百分之几，近一些。"""
+        """line[start:end] 这几句离「整个公司的它是多少」有多远：说的是一块业务的、只拿它解释别的，是 1；没报数的
+        （「包括广告费」）近一些，只报了占收入百分之几的更近。"""
         said = list(self._said(line, start, end))
-        if not said and not self._glossed(line[start:end]):
+        explains = all(self._explains(line, at) for at, _to in said) if said else not self._glossed(line[start:end])
+        if explains or self._of_a_part(line, start, end, heading):
             return 1.0
-        if said and _REASON.search(self._clause(line, (self._told(line, start, end) or said[0])[0])):
-            return 1.0
-        if self._of_a_part(line, start, end, heading):
-            return 1.0
-        return 0.2 * (bool(said) and all(self._rate(line, to) for _at, to in said))
+        if self._told(line, start, end):
+            return 0.0
+        return 0.2 if any(self._rate(line, to) for _at, to in said) else 0.4
 
     def _of_a_part(self, line: str, start: int, end: int, heading: str) -> bool:
         """说的是其中一块业务的：「营销服务业务毛利同比增长10%……。毛利率为52%」。
@@ -141,20 +167,23 @@ class Metric:
         """
         whose = self._whose(line, start, end) or start and self._whose(line, 0, start)
         return whose == "part" or _ASSUMED.search(line, 0, end) is not None or not whose and (
-            heading.rpartition(" › ")[2] in self.apart or _PART_HEADING.search(heading) is not None)
+            _split(heading)[1] in self.apart or _PART_HEADING.search(heading) is not None)
 
     def reported(self, line: str, start: int, end: int) -> tuple[str, bool] | None:
-        """line[start:end] 里报它是多少的那个分句，写到它为止；是不是引着谁的话。没报数、拿它解释别的，是 None。"""
+        """line[start:end] 里报它是多少的那个分句，写到它为止；是不是引着谁的话。没报数的是 None。"""
         at, to = self._told(line, start, end) or (-1, -1)
         if at < 0 or line[at:to].isascii() and not _STATES.match(line, to):
             return None
-        clause = self._clause(line, at)
-        return None if _REASON.search(clause) else (clause, line.count("“", 0, at) > line.count("”", 0, at))
+        return self._clause(line, at), line.count("“", 0, at) > line.count("”", 0, at)
 
     @staticmethod
     def _clause(line: str, at: int) -> str:
         """这个分句写到 at 为止。"""
         return line[max((gap.end() for gap in _CLAUSE.finditer(line, 0, at)), default=0):at]
+
+    def _explains(self, line: str, at: int) -> bool:
+        """拿它解释别的：「被资本开支付款 651 亿元抵销」。"""
+        return _REASON.search(self._clause(line, at)) is not None
 
     def _glossed(self, said: str) -> bool:
         """配的中文是它：「brand marketing expense〔销售与营销费用〕」。"""
@@ -177,15 +206,16 @@ class Metric:
         past = 0
         for at, to in sorted(found):
             if at >= past and line.rfind("〔", 0, at) <= line.rfind("〕", 0, at) and not (
-                _ADJECTIVE_BEFORE.search(line, max(0, at - 1), at) or _ADJECTIVE_AFTER.match(line, -to)
+                _ADJECTIVE_BEFORE.search(line, max(0, at - 4), at) or _ADJECTIVE_AFTER.match(line, -to)
             ):
-                past = -to
+                past = -to + (line[-to:-to + 1] == "s")  # capital expenditure 也写 capital expenditures
                 yield at, past
 
     def _told(self, line: str, start: int, end: int) -> tuple[int, int] | None:
         """报了数的头一处。「……评估各分部的资本性支出，前三季度资本性支出为74亿元」报的是后一处的。"""
-        for (at, to), (after, _to) in pairwise([*self._said(line, start, end), (len(line), 0)]):
-            if not self._rate(line, to) and (value := _VALUE.match(line, to)) and value.start(1) < after:
+        said = [(at, to) for at, to in self._said(line, start, end) if not self._rate(line, to)]
+        for (at, to), (after, _to) in pairwise([*said, (len(line), 0)]):
+            if (value := _VALUE.match(line, to)) and value.start(1) < after and not self._explains(line, at):
                 return at, to
         return None
 
@@ -201,10 +231,11 @@ class Metric:
             if _FOR_A_PART.match(line, to) or last and last not in _PLAIN and not last[-1].isdigit():
                 return "part"
             return "all" if last in _WHOLE else ""
-        owners = [before[-1]]
-        if not re.search(r"\w", owners[0]):  # 「毛利率为52%」：往前看说的是谁的收入、毛利
-            owners = [one[:found.start()] for one in reversed(before) if (found := _MEASURE.search(one))]
-        for of in owners:
+        # 「毛利率为52%」：往前看说的是谁的收入、毛利。写了哪一期的（「……收入创新高，全年经营溢利达……」），只看这句话。
+        if re.search(r"\w", before[-1]):
+            before = _CLAUSE.split(line[line.rfind("。", 0, at) + 1:at])
+        measured = ((one, _MEASURE.search(one)) for one in reversed(before[:-1]))
+        for of in (before[-1], *(one[:found.start()] for one, found in measured if found)):
             if re.search(r"\w\w", _OVERALL.sub(" ", of)):
                 return "part"
             if _NAMED_WHOLE.search(of):

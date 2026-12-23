@@ -69,7 +69,8 @@ _AROUND_IT = re.compile(r"(?:财报|[年中季]报|业绩)(?:发布|公布|披�
 @dataclass(frozen=True)
 class Asked:
     """every：搜的就是财报，没说要最近的，对得上的几份都列。whole：问的是整份讲了什么，没问里面具体哪一块。
-    several：要的是好几年、好几期。around：说的是出财报前后的事。part：问的是里面哪一块，和问题一样长，别的字换成空格。"""
+    several：要的是好几年、好几期。around：说的是出财报前后的事。part：问的是里面哪一块，和问题一样长，别的字换成空格。
+    longer：要的是一整年、半年的，不是其中一个季度的。"""
 
     periods: tuple[re.Pattern, ...] = ()
     years: frozenset[int] = field(default_factory=frozenset)
@@ -78,6 +79,7 @@ class Asked:
     several: bool = False
     around: bool = False
     part: str = ""
+    longer: bool = False
 
     @property
     def dated(self) -> bool:
@@ -136,7 +138,9 @@ def asked(text: str, today: date) -> Asked | None:
     return Asked(
         periods, frozenset(years), every=not re.search(r"\w", rest) and not _LATEST.search(text),
         whole=not re.search(r"\w", _blank(_TOTALS, part)), several=len(years) > 1 or _SEVERAL.search(text) is not None,
-        around=_AROUND_IT.search(text) is not None, part=part)
+        around=_AROUND_IT.search(text) is not None, part=part,
+        longer="季" not in text and not any(said.search(text) for said, _title in _PERIODS[1:-1])
+        and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))))
 
 
 def _blank(pattern: re.Pattern, text: str) -> str:

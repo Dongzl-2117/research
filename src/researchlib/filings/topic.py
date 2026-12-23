@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from researchlib import readable
-from researchlib.filings import metric, row
+from researchlib.filings import NAME_ROW, metric, row
 
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
@@ -86,6 +86,13 @@ _BACK = re.compile(r"附注|注释|风险|释义|(?:^|› )notes?\b|risk factors
 _AROUND = re.compile(
     r"所处的?行业|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
     r"|outlook|guidance", re.I)
+# 港股年底的公告把第四季度和全年各讲一遍，年中的把第二季度和上半年各讲一遍，常常季度的在前面。
+_QUARTER = re.compile(r"(?<!前)[一二三四]季|[三3]个月|止季度|\bthree months\b|\bquarter\b", re.I)
+_LONGER = re.compile(
+    r"年度|全年|财年|止一年|[上下]半年|(?:[六九]|十二|6|9|12)个月|前三季"
+    r"|\b(?:year|(?:six|nine|twelve) months) ended\b|\b(?:fiscal|full)[ -]year\b", re.I)
+_YEAR_ALONE = re.compile(
+    r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
 TOLD = 1.25  # 到这个分，是在讲它；不到的，只是附注的表里有这几个字，或者说别的事时带了一句。
 
@@ -130,9 +137,9 @@ def footnote(line: str) -> bool:
     return _FOOTNOTE.match(line) is not None and not ((cells := row(line)) and cells.values)
 
 
-def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float] | None:
+def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False) -> tuple[int, str, float] | None:
     """各段按先后。返回（第几段, 从哪一句看起, 有多像在讲它），一样像的取一句就说清楚的、前面的；几个词没有一段写全的，
-    是 None。"""
+    是 None。longer：要的是一整年、半年的，只说了一个季度的往后排。"""
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
     things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
@@ -148,7 +155,8 @@ def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float]
         if len(titled | _said(chunk["body"], words)) < len(words):
             continue
         back = 0.2 * (_BACK.search(heading) is not None) + 0.3 * (_AROUND.search(heading) is not None)
-        for line, starts, unit, end, more in _windows(readable.tidy(chunk["body"]), words):
+        lines = readable.tidy(chunk["body"])
+        for line, starts, unit, end, more in _windows(lines, words):
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
             if counting:
@@ -157,10 +165,30 @@ def telling(chunks: Sequence[Mapping], groups: Groups) -> tuple[int, str, float]
                     continue
             else:
                 worth = _worth(line, starts, unit.start, end, words, titled, only, heading)
+            if longer and _of_a_quarter([heading, *lines[:unit.line], line[:unit.start]], line[unit.start:end]):
+                worth -= 0.35
             rank = round(score + worth, 2), -more
             if best is None or rank > best[0]:
                 best = rank, at, line[unit.start:unit.end]
     return best and (best[1], best[2], best[0][0])
+
+
+def _of_a_quarter(before: Sequence[str], said: str) -> bool:
+    """说的只是一个季度的。自己没写哪一期的（「经营现金流为 26 亿元」），看前面最近写着的是哪一期：同一段前面、表名、
+    标题。before 是标题和它前面的各行。"""
+    cells = row(said)
+    a_row = cells is not None and bool(cells.values)
+    if a_row:  # 列名只写「2025」的，是一年还是一季看表名
+        said, before = " ".join(cells.names), [before[0], *(line for line in before[1:] if NAME_ROW.fullmatch(line))]
+    if _QUARTER.search(said) or _LONGER.search(said):
+        return _LONGER.search(said) is None
+    if _YEAR_ALONE.search(said) and not a_row:
+        return False
+    for text in reversed(before):
+        quarter, longer = (max((one.end() for one in kind.finditer(text)), default=0) for kind in (_QUARTER, _LONGER))
+        if quarter or longer or not a_row and _YEAR_ALONE.search(text):
+            return quarter > longer
+    return False
 
 
 def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]]) -> float:
@@ -246,10 +274,10 @@ def _worth(
         # 「合并资产负债表」里问「合同负债」，要的是合同负债那一行，不是合同资产。
         said = _said(cells.label, words)
         named_here = len(titled | said) == len(words) and not _TRANSLATED.search(cells.label)
-        a_part = only is not None and only.row_of_a_part(cells.label, heading)
+        off = only.row_off(cells.label, cells.names, heading) if only else 0.0
         # 「研发投入」这一节的表里是 53.6 亿元，费用表里的「研发费用」是 44.4 亿元：标题写着读者说的那一样的，就是它。
         section = only is not None and words[0][0] in heading and words[0][0] in cells.label
-        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * section - 0.2 * a_part
+        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * section - 0.2 * off
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
@@ -266,6 +294,7 @@ def _worth(
     told = 0.1 * why
     if _FIGURE.search(said):
         change = _CHANGE.search(said) is not None and not _LAST_QUARTER.search(said)
-        told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * (_SALES.match(line, start + after) is not None)
+        sales = only is None and _SALES.match(line, start + after) is not None
+        told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * sales
     off = only.off(line, start, end, heading) if only else 0.0
     return 0.3 * lead + told * (0.5 + 0.5 * lead) - 0.45 * off
