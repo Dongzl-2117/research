@@ -2,6 +2,7 @@
 
 认得出是哪一步，记在 calls 里：expand 扩词、read 分批挑、arrange 排、recheck 从头看、repair 改核不过的句子、
 note 文章页上写在句子旁边的几句。每一步的答复都能换：给字符串、异常，或者看了交过去的字再回话的函数。
+读之前先认问的是哪家公司（filings.on_request），那一步另外记在 asked 里，默认一家也没认出来。
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import json
 import re
 
 from researchlib import ask, ask_quotes, ask_style
+from researchlib.filings import on_request
 
 NAME = "synthetic-model"
 _OPENING = {
@@ -53,6 +55,8 @@ class Model:
     def __init__(self, lead: str = "原文把这件事讲清楚了"):
         self.calls: list[tuple[str, str, str]] = []
         self.used: list[tuple[str, object]] = []  # 每次调用用的设置：模型、档位
+        self.asked: list[str] = []
+        self.companies = '{"companies": []}'
         self.lead = lead
         self.expand = self.recheck = self.repair = "{}"
         self.read = lambda text: "\n".join(f"[{number}] 讲透了" for number in numbers(text))
@@ -64,6 +68,9 @@ class Model:
 
     def __call__(self, settings, messages, *, usage=None, **_options):
         system, text = messages[0]["content"], messages[-1]["content"]
+        if system == on_request.PROMPT:
+            self.asked.append(text)
+            return self.companies, NAME
         step = {ask.EXPAND_PROMPT: "expand", ask_quotes.REPAIR: "repair"}.get(system) or next(
             (name for name, said in _OPENING.items() if system.startswith(said)), "note"
         )

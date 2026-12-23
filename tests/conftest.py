@@ -40,6 +40,19 @@ def _never_deepseek_peak(monkeypatch):
     monkeypatch.setattr(cli, "deepseek_peak_until", lambda now: None)
 
 
+@pytest.fixture(autouse=True)
+def _never_fetch_filings(monkeypatch):
+    """请 AI 读之前，问到的公司没有财报就去官方网站取。测试一律连不上外面；要测取的用例自己换掉 on_request.http_get。"""
+    from researchlib.filings import on_request
+    from researchlib.filings.crawl import DownloadError
+
+    def offline(_url, _form=None, **_options):
+        raise DownloadError("测试不连外网")
+
+    monkeypatch.setattr(on_request, "http_get", offline)
+    monkeypatch.setattr(on_request, "_FAILED", {})
+
+
 @pytest.fixture(scope="session")
 def database_url() -> str:
     url = os.environ.get(

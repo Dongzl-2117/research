@@ -39,10 +39,11 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
 from researchlib import ask_arrange, ask_forms, ask_gather, ask_picks, ask_quotes, ask_style
-from researchlib.ask_model import AskModel, default_choice, stored_choice
+from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
 from researchlib.config import Settings
+from researchlib.filings import on_request
 from researchlib.llm import EmptyReply, LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers
 from researchlib.sources import OFFICIAL_KINDS
@@ -896,7 +897,8 @@ def start(
         "detected": _detected(found),
         "llm": choice.as_display(),
     }
-    if not passages:
+    # 一段都没有的，问的可能是没收录的上市公司，交给后台去取它的财报。
+    if not passages and not on_request.worth_trying(conn, form, scope, sources):
         result["error"] = ask_forms.of(form).nothing or "没有找到相关的原文。换个问法，或者放宽作者、公司和日期。"
         return result
     if not llm_configured(chosen):
@@ -1074,6 +1076,19 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             return
         trial = (row["stats"] or {}).get("trial") or {}
         earlier = earlier_work(conn, trial["reuse"], form) if trial.get("reuse") else None
+        progress = _Progress(conn, answer_id)
+        # 问到的上市公司库里没有财报的，先去官方网站取来，和作者的文章一起找。认公司名用低档，一两句话的事。
+        brought = {} if earlier is not None else on_request.bring(
+            conn, replace(settings, llm_effort=FAST_EFFORT[settings.llm_provider]), form, scope, sources,
+            say=progress, ask=chat,
+        )
+        if brought:
+            progress({"stage": "finding"})
+        if brought.get("saved") and form["id"] == "free":
+            # 只写了一个名字的（「蜜雪冰城」），刚才公司表里没有它，这会儿认得了，按「讲懂它」来。
+            form = ask_gather.recognise(conn, question, scope, sources)
+            question, stored = ask_forms.title(form), {**stored, "form": form}
+        fetched = time.monotonic()
         # 文章页和按天那一页的问法资料就在手边，不扩词；别的让模型补这个题目特有的几条要点。
         if earlier is None and (note := ask_forms.expand_note(form)):
             text = ask_gather.search_text(form)
@@ -1089,13 +1104,15 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             terms = found.terms
         retrieved = time.monotonic()
         if not passages:
+            nothing = "没有找到相关的原文，也没取到它的财报。" if brought.get("failed") else "没有找到相关的原文。"
             conn.execute(
                 """
                 UPDATE llm_answers
-                SET status = 'error', error = %s, citations = %s, updated_at = now()
+                SET status = 'error', error = %s, citations = %s, stats = coalesce(stats, '{}'::jsonb) || %s,
+                    updated_at = now()
                 WHERE id = %s
                 """,
-                ("没有找到相关的原文。", Jsonb([]), answer_id),
+                (nothing, Jsonb([]), Jsonb({"filings": brought} if brought else {}), answer_id),
             )
             conn.commit()
             return
@@ -1121,7 +1138,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
         answer, model = compose(
             settings, form, passages, {source.author for source in sources}, report, widen=widen, about=about,
-            fast=choice.fast, trial=trial, earlier=earlier, progress=_Progress(conn, answer_id),
+            fast=choice.fast, trial=trial, earlier=earlier, progress=progress,
         )
         if not (answer or "").strip():
             raise LLMError("模型返回了空回答")
@@ -1138,7 +1155,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         chars = sum(_size(item) for item in passages)
         # 各步耗时、读了多少资料、模型给的同义词：research-eval-feedback 用来看真实效果。
         stats = {
-            "expand_s": round(expanded - started, 2),
+            "expand_s": round(expanded - fetched, 2),
             "retrieve_s": round(retrieved - expanded, 2),
             "synthesize_s": round(finished - retrieved, 2),
             "total_s": round(finished - started, 2),
@@ -1158,6 +1175,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         # 还剩哪几句（_polish）；哪几条整段给了排的那一步；从头看的那一遍改了什么；核对的程序出了什么错（compose）。
         kept = ("arranged", "quotes", "repair", "picks", "recheck", "unchecked")
         stats.update({key: report[key] for key in kept if key in report})
+        if brought:
+            stats["filings"] = brought
         if stored.get("unlisted"):
             # 试写的留着底稿：分批读的结果、模型交回来的原样，下一次换了提示词可以接着排（earlier_work）。
             stats["work"] = report["work"]

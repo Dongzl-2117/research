@@ -25,6 +25,7 @@ from fastapi.responses import RedirectResponse
 from markupsafe import Markup
 
 from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
+from researchlib.filings import on_request
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
@@ -119,7 +120,8 @@ def page(
             answer = made.latest(conn, settings, scope, form)
         if answer is not None:
             context["made"] = made.block(conn, settings, sources, answer)
-        elif context["passages"] or context["results"]:
+        elif context["passages"] or context["results"] or (not problem and on_request.worth_trying(
+                conn, ask_gather.recognise(conn, query, scope, sources), scope, sources)):
             context["offer"] = {
                 "ready": llm_configured(settings),
                 "fields": {key: value for key, value in base.items() if value},

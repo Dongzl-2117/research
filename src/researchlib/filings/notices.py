@@ -51,7 +51,7 @@ class Company:
     org: str
     since: date
     year_end: int = 12
-    release: str = ""  # 外国公司没有 10-Q，哪些 6-K 是业绩新闻稿：主文件名字的正则
+    release: str = ""  # 外国公司没有 10-Q，哪些 6-K 是业绩新闻稿：主文件名字的正则，或者 OPEN
 
 
 @dataclass(frozen=True)
@@ -90,6 +90,11 @@ class Listing:
     notices: list[Notice] = field(default_factory=list)
     # 分类像财报、却认不出是哪一期的标题。
     unknown: list[str] = field(default_factory=list)
+
+
+def load_since(path: Path) -> date:
+    """没单独写 since 的公司，收哪天以后的公告。"""
+    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {})["since"]
 
 
 def load_companies(path: Path) -> list[Company]:
@@ -358,6 +363,12 @@ _SEC_FORMS = {"10-K": YEAR, "20-F": YEAR, "10-Q": QUARTER}
 # 外国公司没有 10-Q，季度业绩是 6-K 里附的一份新闻稿。带报表的都在这个大小以上，董事会决议、每月营收这类都小得多。
 RELEASE = "6-K"
 _RELEASE_BYTES = 150_000
+# 一季的业绩，多久以内发的。年底那一季的最晚，跟着年报走。
+RELEASE_WITHIN = timedelta(days=130)
+# Company.release 写着这个的：文件名看不出哪份是业绩，要打开看（crawl.newest_release）。问库里问到才添的公司都是。
+# 这么大以上的才打开：携程的业绩新闻稿只有 118 KB。
+OPEN = "打开看"
+_OPEN_BYTES = 60_000
 _ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4}
 # 「Third Quarter 2026」「Fourth Quarter and Fiscal Year 2025」「third quarter ended September 30, 2026」「2026
 # third-quarter」「Q3 2026」「3Q26」。
@@ -366,8 +377,11 @@ _RELEASE_PERIOD = re.compile(
     r"(?:\s+ended\s+[A-Z][a-z]+\s+\d{1,2})?\s*,?\s*(20\d\d)"
     r"|(20\d\d)\s+(first|second|third|fourth)[\s-]+quarter"
     r"|Q([1-4])\s*,?\s*(20\d\d)|([1-4])Q\s?[’']?(\d\d)\b)", re.I)
-# 「the Second Fiscal Quarter Ended August 31, 2026」「For the nine months ended September 30, 2026」
-_ENDED = re.compile(r"\b(?:quarter|period|months)\s+ended\s+([A-Z][a-z]{2,8})\s+(\d{1,2})\s*,\s*(20\d\d)", re.I)
+# 「the Second Fiscal Quarter Ended August 31, 2026」「three and nine-month periods ended 30 September 2026」。
+# 英国公司每份 6-K 的封面上都写着「for the period ended …」，不算。
+_ENDED = re.compile(
+    r"\b(?:quarter|half[\s-]year|months?(?:\s+periods?)?)\s+ended\s+(?:([A-Z][a-z]{2,8})\s+(\d{1,2})|(\d{1,2})\s+([A-Z][a-z]{2,8}))"
+    r"\s*,?\s*(20\d\d)", re.I)
 _ENGLISH_MONTHS = {name: number for number, name in enumerate(
     "january february march april may june july august september october november december".split(), 1)}
 _EXHIBIT = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.I | re.S)
@@ -434,7 +448,8 @@ def list_us(company: Company, get: Get, today: date) -> Listing:
         if form in _SEC_FORMS:
             end, span = date.fromisoformat(row["reportDate"]), _SEC_FORMS[form]
             title = us_label(end, span, company.year_end)
-        elif form == RELEASE and company.release and row["size"] >= _RELEASE_BYTES and re.search(company.release, name):
+        elif (form == RELEASE and company.release not in {"", OPEN} and row["size"] >= _RELEASE_BYTES
+              and re.search(company.release, name)):
             listing.notices.append(_release(company, row, _release_end(row, company.year_end)))
             continue
         else:
@@ -461,6 +476,15 @@ def dated(notice: Notice, end: date) -> Notice:
     company = notice.company
     label = _label(end, QUARTER, company.year_end, end.month == company.year_end)
     return replace(notice, end=end, title=_titled(company, f"{label}业绩公告"))
+
+
+def release_candidates(company: Company, get: Get, today: date) -> list[Notice]:
+    """近四个月够大的 6-K，新的在前。哪份是业绩、讲的是哪一季，打开才知道。"""
+    rows = [row for row in _sec_rows(replace(company, since=max(company.since, today - RELEASE_WITHIN)), get)
+            if row["form"] == RELEASE and row["size"] >= _OPEN_BYTES
+            and row["primaryDocument"].lower().endswith((".htm", ".html"))]
+    found = [_release(company, row, _release_end(row, company.year_end)) for row in rows]
+    return sorted(found, key=lambda notice: notice.published_at, reverse=True)
 
 
 def _titled(company: Company, label: str) -> str:
@@ -492,12 +516,25 @@ def _release_end(row: dict, year_end: int = 12) -> date:
     return end
 
 
+_NOT_TEXT = re.compile(
+    r"<(?:title|style|script|ix:header)\b.*?</(?:title|style|script|ix:header)\s*>|<[^>]*+>", re.I | re.S)
+_RESULTS = re.compile(
+    r"\b(?:announces?|reports?|releases?)\b.{0,120}?\b(?:results|earnings|net income|net sales|revenues?)\b", re.I)
+
+
+def release_head(payload: bytes) -> tuple[date | None, bool]:
+    """不用转整份，只看开头：写的是哪一季的业绩，题目是不是「某某公布第三季度业绩」。"""
+    page = payload[:600_000].decode("utf-8", "replace")
+    said = " ".join(html.unescape(_NOT_TEXT.sub(" ", page[max(page.lower().find("<body"), 0):])).split())
+    return release_period(said[:4000]), _RESULTS.search(said[:1500]) is not None
+
+
 def release_period(text: str) -> date | None:
     """新闻稿开头写的是哪一季的业绩：「PDD Holdings Announces Third Quarter 2026 Unaudited Financial Results」。
     写着截至哪天的照那天算，几个日期取最晚的（表里去年同期常排在前面）；只写「第几季度」的按日历年算。
     都没写的不是业绩新闻稿。"""
-    ends = [nominal(date(int(year), month, min(int(day), 28)))
-            for name, day, year in _ENDED.findall(text) if (month := _ENGLISH_MONTHS.get(name.lower()))]
+    ends = [nominal(date(int(said[5]), month, min(int(said[2] or said[3]), 28)))
+            for said in _ENDED.finditer(text) if (month := _ENGLISH_MONTHS.get((said[1] or said[4]).lower()))]
     if ends:
         return _last_day(*max(ends))
     match = _RELEASE_PERIOD.search(text)
@@ -508,18 +545,29 @@ def release_period(text: str) -> date | None:
     return _last_day(int(year), 3 * (_ORDINAL[name.lower()] if name else int(digit)))
 
 
+_BARE_BYTES = 20_000
+
+
 def exhibit(index: bytes, base: str) -> str:
-    """列附件的那一页里，附件 99.1（业绩新闻稿）的地址。没有这个附件是空的：Spotify 的季报就写在主文件里。"""
+    """列附件的那一页里，附件 99.1（业绩新闻稿）的地址。没有这个附件是空的：Spotify 的季报就写在主文件里。
+    99.1 只有几句话的，报告在别的附件里（壳牌），取最大的那个。"""
     rows = [(row, link) for row in _EXHIBIT.findall(index.decode("utf-8", "replace"))
             if (link := _PAGE_LINK.search(row))]
     if not rows:
         raise ListingError("列附件的那一页格式变了")
+    first, others = "", []
     for row, link in rows:
         cells = [html.unescape(re.sub(r"<[^>]+>", " ", cell)).strip()
                  for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)]
-        if any(re.fullmatch(r"EX-99(?:\.0?1)?", cell, re.I) for cell in cells):
-            return urljoin(base, html.unescape(link[1]).replace("/ix?doc=", ""))
-    return ""
+        if not any(re.fullmatch(r"EX-99(?:\.\d+)?", cell, re.I) for cell in cells):
+            continue
+        size = int(cells[-1]) if cells[-1].isdigit() else 0
+        others.append((size, urljoin(base, html.unescape(link[1]).replace("/ix?doc=", ""))))
+        if not first and any(re.fullmatch(r"EX-99(?:\.0?1)?", cell, re.I) for cell in cells):
+            first = others[-1][1]
+            if size >= _BARE_BYTES or not size:
+                return first
+    return max(others)[1] if first else ""
 
 
 def _sec_folder(company: Company, row: dict) -> str:

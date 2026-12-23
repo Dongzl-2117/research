@@ -175,7 +175,7 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
     path: list[_Over] = []
     notes = numbered = False  # 到附注了没有，附注开始编号了没有
     picked = Picked([])
-    blocks, statements = _name_statements(_whole_titles(blocks))
+    blocks, statements = _name_statements(_whole_titles(blocks), whole)
     titles = [block.text for block in blocks if block.kind == "h"]
     by_items = sum(_ITEM.match(text) is not None for text in titles) >= _BY_ITEMS
     # 综合收益表一般只比利润表多几行汇率、浮盈，不留；两张合成一张的（拼多多、台积电）留着。
@@ -257,11 +257,12 @@ _ZH_STATEMENT = {
 }
 
 
-def _name_statements(blocks: list[Block]) -> tuple[list[Block], set[int]]:
+def _name_statements(blocks: list[Block], whole: bool) -> tuple[list[Block], set[int]]:
     """每张报表前面都要有写着它名字的标题，挑章节才认得出来。各家印法不一样：名字印成普通的一行（康卡斯特）、印在表头第一格里
-    （万事达、财捷），有的没印。凭官方标签找到头一张主表，从那里到附注为止一张张看，缺的补上。
-    返回块和报表标题（按 id）。"""
-    tables = [i for i, block in enumerate(blocks) if block.kind == "t" and getattr(block.table, "statement", "")]
+    （万事达、财捷），有的没印。凭官方标签找到头一张主表，从那里到附注为止一张张看，缺的补上。新闻稿（whole）没有标签，
+    从头一张自己写着报表名的看起。返回块和报表标题（按 id）。"""
+    tables = [i for i, block in enumerate(blocks) if block.kind == "t" and (
+        getattr(block.table, "statement", "") or whole and _STATEMENT_NAME.fullmatch(block.table.rows[0][0]))]
     if not tables:
         return blocks, set()
     first = tables[0]
@@ -440,7 +441,9 @@ def headline(tags: Tags, blocks: list[Block], whole: bool = False) -> str:
     start, end = min(ends, key=lambda days: abs((days[1] - days[0]).days - lasting))
     said = [_change(what, facts, start, end) for what, facts in (("收入", revenue), ("净利润", profit))]
     long = (end - start).days + 1
-    lasted = "一年" if long > 340 else "三个月" if 88 <= long <= 100 else f"{round(long / 7)} 周"
+    lasted = "一年" if long > 340 else next(
+        (zh for zh, least, most in (("三个月", 88, 100), ("六个月", 178, 186), ("九个月", 269, 277))
+         if least <= long <= most), f"{round(long / 7)} 周")
     return f"截至{end.year}年{end.month}月{end.day}日的{lasted}，{'；'.join(piece for piece in said if piece)}。"
 
 
@@ -464,7 +467,8 @@ def _facts(tags: Tags, names: tuple[str, ...]) -> dict[tuple[date, date], tuple[
 
 
 _COLUMN = re.compile(
-    r"(20\d\d)年(\d{1,2})月(\d{1,2})日止(?:(三|六|九|十二)个月|(\d{1,2})周|(季度|年度))(?:\s+(人民币|美元|新台币|欧元))?")
+    r"(20\d\d)年(\d{1,2})月(\d{1,2})日止(?:(三|六|九|十二)个月|(\d{1,2})周|(季度|年度))"
+    rf"(?:\s+({'|'.join(CURRENCY.values())}))?")
 _MONTHS = {"三": 91, "六": 182, "九": 274, "十二": 365, "季度": 91, "年度": 365}
 # 「Q3 2026」「3Q26 Amount」。只有新闻稿走到这里，几家的财年都按日历年走。
 _QUARTER_COLUMN = re.compile(r"(20\d\d)年第([一二三四])季度")
@@ -514,8 +518,9 @@ def _columns(head: list[str], row: list[str]) -> dict[tuple[date, date], tuple[D
             end = date(start.year + (month == 10), (month + 2) % 12 + 1, 1) - timedelta(days=1)
             days, side = (end - start).days + 1, ""
         value = Decimal(digits[0].replace(",", "")) * scale
-        found.setdefault((end - timedelta(days=days - 1), end),
-                         (-value if text.strip().startswith("(") else value, names.get(side, of_table)))
+        if currency := names.get(side, of_table):  # 不知道币种的不报
+            found.setdefault((end - timedelta(days=days - 1), end),
+                             (-value if text.strip().startswith("(") else value, currency))
     return found
 
 

@@ -160,7 +160,8 @@ def test_asked_from_the_search_page_only_the_top_block_comes_back(conn, library,
     """搜索页上按的带着 X-Part：不跳走，只换回最上面那一块。"""
     with TestClient(create_app(library)) as client:
         block = client.post("/ask", data={"q": "宁德时代的毛利率怎么样"}, headers={"X-Part": "1"})
-        nothing = client.post("/ask", data={"q": "这件事库里没有人写过xyzzy"}, headers={"X-Part": "1"})
+        absent = {"q": "这件事库里没有人写过xyzzy", "from": "2020-01-01", "to": "2020-01-02"}
+        nothing = client.post("/ask", data=absent, headers={"X-Part": "1"})
         wrong = client.post("/ask", data={"form": "explain", "slot_company": " "}, headers={"X-Part": "1"})
     assert (block.status_code, block.headers["X-Answer-Status"]) == (200, "done")
     assert block.text.lstrip().startswith("<section") and "<html" not in block.text

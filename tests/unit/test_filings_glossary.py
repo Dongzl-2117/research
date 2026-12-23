@@ -52,6 +52,11 @@ def test_diluted_is_read_with_the_line_above(group, expected):
     ("Three Quarters Ended June 28, 2026", "2026年6月28日止三个季度"),
     ("First Nine Months 2026", "2026年前九个月"), ("First Half of 2026", "2026年上半年"),
     ("Full-year 2025", "2025年全年"), ("Full year change", "Full year 变动"),
+    ("For three months ended September 30, 2026 US$", "2026年9月30日止三个月 美元"),
+    ("First nine months Ended September 30 2026 RMB", "2026年9月30日止九个月 人民币"),
+    ("As at September 30, 2026 (Unaudited) RMB’000", "2026年9月30日 人民币千元"),
+    ("For the nine months ended September 30, 2026 US$ million", "2026年9月30日止九个月 百万美元"),
+    ("Three Months Ended September 30, 2026 HK$", "2026年9月30日止三个月 港元"),
 ])
 def test_column_names(name, expected):
     assert column_zh(name) == expected
@@ -76,7 +81,9 @@ def test_the_length_written_in_the_corner(corner, name, expected):
     ("RMB in millions", "1,234", "人民币百万元"), ("(In millions)", "1,234", "以百万计"),
     ("Shares in thousands", "1,234 $12.50", "以千股计"), ("Dollars and shares in millions", "1,234 $12.50", "百万美元"),
     ("In billions of euros", "", "十亿欧元"), ("In thousands of New Taiwan Dollars", "", "千新台币"),
-    ("Number of warehouses", "900", ""),
+    ("Number of warehouses", "900", ""), ("HK$ millions, unless otherwise stated", "", "百万港元"),
+    ("HK$ in thousands", "HK$1,234", "千港元"), ("CHF in millions", "931.4", "百万瑞士法郎"),
+    ("€ million, unless otherwise stated", "", "百万欧元"), ("Amounts in millions of Canadian dollars", "", "百万加元"),
 ])
 def test_units(caption, cells, expected):
     assert unit_zh(caption, cells) == expected

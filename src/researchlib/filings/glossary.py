@@ -366,10 +366,13 @@ _ONES = {name: number for number, name in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen".split(), 1)}
 _COUNT = rf"(?:(?:{'|'.join(_TENS)})[\s-]+)?(?:{'|'.join(_ONES)})|\d{{1,2}}"
 _LONG = re.compile(
-    rf"(?:\bfor\s+the\s+)?\b(?:({_COUNT})[\s-]+(?:fiscal\s+)?(months?|weeks?|quarters)|(?:fiscal\s+)?(quarter|years?))"
+    rf"(?:\bfor\s+(?:the\s+)?)?(?:\bfirst\s+(?=\S+\s+months\s+ended))?"
+    rf"\b(?:({_COUNT})[\s-]+(?:fiscal\s+)?(months?|weeks?|quarters)|(?:fiscal\s+)?(quarter|years?))"
     r"(?:\s+(?:period\s+)?ended)?\b(?:\s+on)?", re.I)
 _MONTHS_ZH = {2: "两", 3: "三", 6: "六", 9: "九", 12: "十二"}
-_SIDES = (("RMB", "人民币"), ("US$", "美元"), ("NT$", "新台币"), ("HK$", "港币"))
+_SIDES = (("RMB", "人民币"), ("US$", "美元"), ("USD", "美元"), ("NT$", "新台币"), ("HK$", "港元"))
+# 「RMB million」「US$’000」
+_SIDE_UNIT = re.compile(r"(RMB|US\$|USD|NT\$|HK\$)\s*(?:([’']000)|(thousand|million|billion)s?\b)", re.I)
 _QUARTERS = {"first": "一", "second": "二", "third": "三", "fourth": "四", "1": "一", "2": "二", "3": "三", "4": "四"}
 _QUARTER = re.compile(  # 「Third Quarter of Fiscal 2026」「Q3 2026」「3Q26」
     r"\b(?:(first|second|third|fourth)\s+quarter|q([1-4])|([1-4])q)(?:\s+of)?[\s,]*(fiscal\s+(?:year\s+)?|fy\s*)?"
@@ -454,19 +457,25 @@ def column_zh(name: str, corner: str = "") -> str:
         else:
             until += f"止{_length_zh(count, unit)}"
         rest = rest[:long.start()] + rest[long.end():]
-    rest = re.sub(r"\b(?:as of|at)\b|[(（]?\b(?:un)?audited\b[)）]?", " ", rest, flags=re.I).strip(" ,")
+    rest = re.sub(r"\b(?:as (?:of|at)|at)\b|[(（]?\b(?:un)?audited\b[)）]?", " ", rest, flags=re.I).strip(" ,")
+    rest = _SIDE_UNIT.sub(lambda found: unit_zh(f"in {found[3] or 'thousands'}", found[1]), rest)
     for sign, zh in _SIDES:
         rest = rest.replace(sign, zh)
     return " ".join([until, *_changes(rest).split()])
 
 
 _SCALES = {"thousand": "千", "million": "百万", "billion": "十亿"}
-_SCALE = re.compile(  # 「in millions」「in thousands of RMB」「Unit: NT$ million」
-    r"(?:\bin\s+(?:[\w.$]+\s+){0,4}?|\bunits?:\s*(?:[\w.$€]+\s+){0,3}?)(thousand|million|billion)s?\b", re.I)
-_MONEY = (
-    (re.compile(r"RMB|Renminbi", re.I), "人民币{}元"), (re.compile(r"NT\$|New Taiwan"), "{}新台币"),
-    (re.compile(r"€|\beuros?\b", re.I), "{}欧元"), (re.compile(r"\$|\bdollars?\b", re.I), "{}美元"),
-)
+_SCALE = re.compile(  # 「in millions」「in thousands of RMB」「Unit: NT$ million」「HK$ millions」
+    r"(?:\bin\s+(?:[\w.$]+\s+){0,4}?|\bunits?:\s*(?:[\w.$€]+\s+){0,3}?|(?:\bRMB|\b(?:DKK|CHF|SEK)|[$€£])\s*)"
+    r"(thousand|million|billion)s?\b", re.I)
+_MONEY = tuple((re.compile(sign, re.I), form) for sign, form in (  # 「HK$」里也有「$」，美元最后认
+    (r"RMB|Renminbi", "人民币{}元"), (r"NT\$|New Taiwan", "{}新台币"), (r"HK\$|\bHKD\b|Hong Kong dollars?", "{}港元"),
+    (r"€|\beuros?\b", "{}欧元"), (r"£|\bGBP\b|pounds? sterling", "{}英镑"), (r"\byen\b|\bJPY\b", "{}日元"),
+    (r"\bCHF\b|Swiss francs?", "{}瑞士法郎"), (r"\bDKK\b|Danish kron", "{}丹麦克朗"), (r"\bSEK\b", "{}瑞典克朗"),
+    (r"\bC\$|\bCAD\b|Canadian dollars?", "{}加元"), (r"\bA\$|\bAUD\b|Australian dollars?", "{}澳元"),
+    (r"\bS\$|\bSGD\b|Singapore dollars?", "{}新加坡元"), (r"\bR\$|\bBRL\b|\breais\b", "{}雷亚尔"),
+    (r"\$|\bdollars?\b|\bUSD\b", "{}美元"),
+))
 
 
 def unit_zh(caption: str, cells: str) -> str:

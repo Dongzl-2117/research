@@ -2230,6 +2230,20 @@ def _views_only(scope: Scope, query: Query, official: frozenset[str]) -> Scope:
     return replace(scope, source_ids=written)
 
 
+def _viewed(
+    conn, query: Query, scope: Scope, official: frozenset[str], *, limit: int, enough: int,
+) -> tuple[Scope, list[dict]]:
+    """按 _views_only 收窄了再召回，返回（实际找的范围, 召回的块）。
+
+    只写了一家公司的名字、作者又一篇都没写过它的，财报也找：问库里问到才现取财报的公司（filings.on_request）就是这样。
+    """
+    within = _views_only(scope, query, official)
+    rows = _candidates_apart(conn, query, within, official, limit=limit, enough=enough)
+    if not rows and within is not scope and query.companies and not query.author_intent:
+        return scope, _candidates_apart(conn, query, scope, official, limit=limit, enough=enough)
+    return within, rows
+
+
 def hold_back(items: list, official: frozenset[str], share: float) -> list:
     """检索页的一串结果里，任何一页的财报都不超过 share：多出来的往后挪，不丢，各自的先后不变。"""
     filings = [item for item in items if item.source_id in official]
@@ -2460,13 +2474,13 @@ def retrieve(
         # 一个目录下往往就几篇长文：每篇封顶放宽，不然最长那篇只能进两三段。
         budget = replace(budget, per_article=max(budget.per_article, TREE_PER_ARTICLE))
     official = official_ids(sources)
-    effective = _views_only(effective, query, official)
     per_channel = min(CANDIDATES, max(400, budget.passages * 8))
     if semantic_ok and not query.overview and embeddings.ready(conn):
         # 问题（和要点）的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
         for text in [query.raw, *aspects[:aspect_limit]]:
             embeddings.prefetch_query_vector(text)
-    rows = _candidates_apart(conn, query, effective, official, limit=per_channel, enough=budget.passages * 6)
+    effective, rows = _viewed(
+        conn, query, effective, official, limit=per_channel, enough=budget.passages * 6)
     if semantic_only:
         # 正文块词频不包含文章标题；只保留实际命中内容词的标题证据，不保留公司概览。
         rows = [row for row in rows if any(
@@ -2762,8 +2776,8 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
         # 问题的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
         embeddings.prefetch_query_vector(query.raw)
     official = official_ids(sources)
-    within = _views_only(effective, query, official)  # 各来源篇数照旧按读者选的范围数
-    rows = _candidates_apart(conn, query, within, official, limit=2000, enough=2000)
+    # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
+    within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
     if query.content_terms:
         rows, semantic = semantic_candidates(
@@ -3201,8 +3215,8 @@ def search_fragments(
     if query.content_terms and embeddings.ready(conn):
         embeddings.prefetch_query_vector(query.raw)
     official = official_ids(sources)
-    within = _views_only(effective, query, official)  # 各来源篇数照旧按读者选的范围数
-    rows = _candidates_apart(conn, query, within, official, limit=2000, enough=2000)
+    # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
+    within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
     if query.content_terms:
         rows, semantic = semantic_candidates(

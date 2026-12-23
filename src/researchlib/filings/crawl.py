@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, timedelta
 from functools import partial
 from urllib.parse import urlencode
 
@@ -33,7 +33,13 @@ import psycopg
 from researchlib.filings import convert
 from researchlib.filings.library import Converted, save, stored_versions
 from researchlib.filings.notices import (
+    HONG_KONG,
+    OPEN,
+    QUARTER,
+    RELEASE,
+    RELEASE_WITHIN,
     Company,
+    Get,
     ListingError,
     Notice,
     as_said,
@@ -41,6 +47,9 @@ from researchlib.filings.notices import (
     exhibit,
     list_notices,
     load_companies,
+    load_since,
+    release_candidates,
+    release_head,
     release_period,
 )
 
@@ -54,6 +63,12 @@ RETRY_WAIT_S = (3, 10)
 # 带插图的年报见过 80 MB 的。
 MAX_BYTES = 150 * 1024 * 1024
 MAX_ATTEMPTS = 3
+# 外国公司最近一季的业绩，最多打开几份 6-K 找。每周发一次回购公告的（诺和诺德）四个月里有二十多份。
+RELEASES = 24
+# 题目没写「公布业绩」的，少说要有这么多行表才算：只宣布派息的那份开头也写着第几季度。写着的有几行就行。
+ROWS, FEW_ROWS = 25, 10
+# 比这还长的是整份中期报告（保诚 60 万字），不收。
+MOST_CHARS = 400_000
 FAILURES_KEY = "filings:failures"
 
 
@@ -142,8 +157,8 @@ def _count(failures: dict[str, dict], key: str, title: str, exc: Exception) -> i
     return times
 
 
-def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run, guessed: bool = False) -> Converted:
-    """下载、转换一份。guessed：外国公司的 6-K，是哪一季只是猜的，照文件里写的改。"""
+def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) -> Converted:
+    """下载、转换一份。"""
     url = notice.index and exhibit(get(notice.index, None), notice.index) or notice.url
     payload = get(url, None)
     if notice.company.market == "us":
@@ -152,15 +167,57 @@ def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run, 
     elif not payload.startswith(b"%PDF"):
         raise DownloadError("下来的不是 PDF")
     result = runner(payload, notice.company.market, whole=notice.whole, url=url)
-    listed = notice.url
-    if notice.index:
-        said = release_period(result.body_md[:4000])
-        if said is None or said != notice.end and not guessed:
-            raise DownloadError(f"附件写的是 {said} 那一季的业绩" if said else "附件不是业绩新闻稿")
-        notice = dated(notice, said)
+    if notice.index and (said := release_period(result.body_md[:4000])) != notice.end:
+        raise DownloadError(f"附件写的是 {said} 那一季的业绩" if said else "附件不是业绩新闻稿")
     return Converted(as_said(replace(notice, url=url), result.fiscal), result.body_md, result.pages,
                      hashlib.sha256(payload).hexdigest(), convert.VERSION, result.tally, result.dated, result.lead,
-                     listed=listed)
+                     listed=notice.url)
+
+
+def remembering(get: Get) -> Get:
+    """同一个地址只取一次。"""
+    seen: dict[tuple, bytes] = {}
+
+    def once(url: str, form: dict | None = None) -> bytes:
+        key = (url, *sorted((form or {}).items()))
+        if key not in seen:
+            seen[key] = get(url, form)
+        return seen[key]
+    return once
+
+
+def newest_release(
+    company: Company, get: Get, *, after: date | None = None, today: date | None = None, runner=convert.run,
+) -> Converted | None:
+    """外国公司最近一季的业绩在哪份 6-K 里，目录上看不出来：从最近的一份往前一份份打开，开头写着是哪一季业绩的就是。
+
+    差不多同一天发、写着同一季的还有别的（管理层报告、演示稿），先试题目写着「公布业绩」的，再试表多的。
+    after 那天和以前结束的不要，年报里、库里已经有了。
+    """
+    get = remembering(get)
+    found: list[tuple[bool, int, Notice]] = []
+    day = today or datetime.now(HONG_KONG).date() + timedelta(days=1)
+    for notice in [*release_candidates(company, get, day)[:RELEASES], None]:
+        if found and (notice is None or found[0][2].published_at - notice.published_at > timedelta(days=3)):
+            for titled, _rows, one in sorted(found, key=lambda item: item[:2], reverse=True):
+                try:
+                    item = fetch_one(one, get, runner=runner)
+                except (DownloadError, ListingError, convert.ConvertError):
+                    continue
+                enough = item.body_md.count("\n|") >= (FEW_ROWS if titled else ROWS)
+                if enough and len(item.body_md) <= MOST_CHARS:
+                    return item
+            found = []
+        if notice is None:
+            break
+        try:
+            page = get(exhibit(get(notice.index, None), notice.index) or notice.url, None)
+        except (DownloadError, ListingError):
+            continue
+        end, titled = release_head(page)
+        if end and (after is None or end > after) and end < notice.published_at.date() <= end + RELEASE_WITHIN:
+            found.append((titled, page.lower().count(b"<tr"), dated(notice, end)))
+    return None
 
 
 def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> list[Notice]:
@@ -176,6 +233,22 @@ def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> lis
     return fresh + older
 
 
+def listed_companies(conn, since: date) -> list[Company]:
+    """问库里问到才添的公司（on_request），每天和配置里的一起查。"""
+    rows = conn.execute("SELECT name_zh, listing FROM companies WHERE listing IS NOT NULL ORDER BY id").fetchall()
+    return [Company(row["name_zh"], since=since, **row["listing"]) for row in rows]
+
+
+def _kept_releases(company: Company, stored: dict[str, dict]) -> list[Notice]:
+    """文件名看不出哪份 6-K 是业绩的公司：收过的照库里记的列上，转换程序改过以后才重转得到。"""
+    kept = [meta for meta in stored.values()
+            if meta.get("code") == company.code and meta.get("official_title") == RELEASE]
+    return [
+        dated(Notice(company, end, QUARTER, "", RELEASE, meta["published_at"], meta.get("listed") or meta["url"]), end)
+        for meta in kept for end in [date.fromisoformat(meta["period_end"])]
+    ]
+
+
 def crawl(
     conn, source_id: str, companies: list[Company], *, get: Callable[..., bytes] = http_get, today: date | None = None,
     limit: int = 0, max_minutes: float = 0, redo: bool = False, retry_failed: bool = False, list_only: bool = False,
@@ -186,6 +259,8 @@ def crawl(
     report = Report(companies=len(companies))
     deadline = time.monotonic() + max_minutes * 60 if max_minutes > 0 else None
     notices: list[Notice] = []
+    unnamed: list[Company] = []
+    stored = stored_versions(conn, source_id)
     failures = {} if retry_failed else _failures(conn)
     for company in companies:
         listing_key = f"list:{company.market}:{company.code}"
@@ -202,9 +277,12 @@ def crawl(
             time.sleep(pause)
         failures.pop(listing_key, None)
         notices += listing.notices
+        if company.release == OPEN:
+            unnamed.append(company)
+            notices += _kept_releases(company, stored)
         report.unknown += [f"{company.name}：{title}" for title in listing.unknown]
     report.listed = len(notices)
-    todo = wanted(notices, stored_versions(conn, source_id), redo=redo)
+    todo = wanted(notices, stored, redo=redo)
     if list_only:
         for notice in todo:
             say(f"{notice.published_at:%Y-%m-%d}  {notice.title}  {notice.url}")
@@ -214,37 +292,56 @@ def crawl(
     matcher = CompanyMatcher(load_company_rows(conn))
     conn.commit()
     tried = 0
-    for position, notice in enumerate(todo):
-        past = failures.get(notice.url) or {}
-        if int(past.get("times") or 0) >= MAX_ATTEMPTS:
-            report.given_up += 1
-            continue
-        if limit and tried >= limit or deadline is not None and time.monotonic() > deadline:
-            report.left = len(todo) - position
-            break
-        tried += 1
+
+    def full() -> bool:
+        return bool(limit) and tried >= limit or deadline is not None and time.monotonic() > deadline
+
+    def keep(name: str, key: str, fetch: Callable[[], Converted | None]) -> bool:
+        """取一份存一份，没成的记下来。返回有没有做（最近一季没有新业绩的公司不算）。"""
         try:
-            item = fetch_one(notice, get, runner=runner)
-            outcome = save(conn, source_id, item, matcher)
+            item = fetch()
+            outcome = save(conn, source_id, item, matcher) if item else ""
         except (DownloadError, ListingError, convert.ConvertError, psycopg.Error) as exc:
             if conn.closed or conn.broken:
                 raise  # 库断了，后面的也存不进去
             conn.rollback()
-            report.failed.append(f"{notice.title}：{exc}")
-            if _count(failures, notice.url, notice.title, exc) >= MAX_ATTEMPTS:
+            report.failed.append(f"{name}：{exc}")
+            if _count(failures, key, name, exc) >= MAX_ATTEMPTS:
                 report.stuck.append(report.failed[-1])
             _save_failures(conn, failures)
-            say(f"没成：{notice.title}：{exc}")
+            say(f"没成：{name}：{exc}")
         else:
-            if failures.pop(notice.url, None) is not None:
+            if failures.pop(key, None) is not None:
                 _save_failures(conn, failures)
             conn.commit()
-            {"inserted": report.saved, "updated": report.updated}.get(outcome, []).append(notice.title)
+            if item is None:
+                return False
+            title = item.notice.title
+            {"inserted": report.saved, "updated": report.updated}.get(outcome, []).append(title)
             report.unchanged += outcome == "unchanged"
-            say(f"入库：{notice.title}（原件 {item.pages} 页，留下 {len(item.body_md)} 字）")
+            say(f"入库：{title}（原件 {item.pages} 页，留下 {len(item.body_md)} 字）")
         time.sleep(pause)
-    return report
+        return True
 
+    for company in unnamed:
+        if full():
+            break
+        kept = [meta for meta in stored.values() if meta.get("code") == company.code]
+        after = max((date.fromisoformat(meta["period_end"]) for meta in kept), default=None)
+        # 上一份业绩和它以前的都打开看过了。
+        seen = [meta["published_at"].date() for meta in kept if meta.get("official_title") == RELEASE]
+        company = replace(company, since=max([company.since, *(day + timedelta(days=1) for day in seen)]))
+        tried += keep(f"{company.name} 最近一季的业绩", f"release:{company.code}",
+                      partial(newest_release, company, get, after=after, today=today, runner=runner))
+    for position, notice in enumerate(todo):
+        if int((failures.get(notice.url) or {}).get("times") or 0) >= MAX_ATTEMPTS:
+            report.given_up += 1
+            continue
+        if full():
+            report.left = len(todo) - position
+            break
+        tried += keep(notice.title, notice.url, partial(fetch_one, notice, get, runner=runner))
+    return report
 
 def main(argv: list[str] | None = None) -> int:
     from researchlib.config import Settings
@@ -267,19 +364,22 @@ def main(argv: list[str] | None = None) -> int:
     if source is None:
         print("公司财报这个来源没启用，不抓")
         return 0
-    companies = load_companies(settings.filings_path)
-    if args.company:
-        unknown = set(args.company) - {company.name for company in companies}
-        if unknown:
-            raise SystemExit(f"{settings.filings_path} 里没有 {'、'.join(sorted(unknown))}")
-        companies = [company for company in companies if company.name in args.company]
-    if not settings.sec_contact_email and any(company.market == "us" for company in companies):
-        print("没设 SEC_CONTACT_EMAIL，美股这次不查")
-        companies = [company for company in companies if company.market != "us"]
-    if args.since:
-        companies = [replace(company, since=args.since) for company in companies]
     conn = prepare(settings)
     try:
+        companies = load_companies(settings.filings_path)
+        codes = {company.code for company in companies}
+        added = listed_companies(conn, load_since(settings.filings_path))
+        companies += [company for company in added if company.code not in codes]
+        if args.company:
+            unknown = set(args.company) - {company.name for company in companies}
+            if unknown:
+                raise SystemExit(f"{settings.filings_path} 里没有 {'、'.join(sorted(unknown))}")
+            companies = [company for company in companies if company.name in args.company]
+        if not settings.sec_contact_email and any(company.market == "us" for company in companies):
+            print("没设 SEC_CONTACT_EMAIL，美股这次不查")
+            companies = [company for company in companies if company.market != "us"]
+        if args.since:
+            companies = [replace(company, since=args.since) for company in companies]
         report = crawl(
             conn, source.id, companies, get=partial(http_get, contact=settings.sec_contact_email),
             limit=max(args.limit, 0), max_minutes=args.max_minutes, redo=args.redo, retry_failed=args.retry_failed,
