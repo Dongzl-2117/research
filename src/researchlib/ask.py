@@ -106,6 +106,8 @@ SINGLE_CALL_CHARS = 40000
 # 几种问法（compose）写和改的那两步给得比这多。写的那一步放下挑出来的全部整段，加前后文和事实：以前按 4 万字截，
 # 三四十条里有三分之一放不进去，写出来的少了那几条讲的道理。
 WRITE_CHARS = 90_000
+# 提纲用到的资料不到这么多条，多半没列成（_planned），照原来的材料写。
+PLAN_LEAST = 5
 # 从头改的那一步，稿子和它引到的资料一共最多这么多字：一篇引到三四十条，四到六万字，改哪一句都要对着原文改。
 EDIT_CHARS = 100_000
 # 拿原文逐句对的那一步，资料一次给这么多字，多了分几份同时对（ask_verify.parts）。
@@ -394,6 +396,7 @@ def compose(
 
     1. 一次读得完就直接写。读不完分批读，每批挑出最该读的几条、记几件事实（ask_picks），挑出来的整段交给写的那一步，
        前后文由 widen 补长（直接改 passages 里那几条，核对原话时找得到）。
+       试写时可以在动笔以前多一步：先列提纲（_planned），写的人只拿提纲用到的几条资料。
     2. 写完请一位没读过资料的读者读一遍，记下卡在哪里（_stuck），照着从头改一遍（_edited），再拿它引到的原文逐句
        对一遍（_verified）。快答和写在句子旁边的几种没有这三步。
     3. 按规则逐句核对（ask_quotes），核不过的几句交给模型改一遍再核，剩下的记在 report["repair"]["left"]，不写进回答。
@@ -429,8 +432,17 @@ def compose(
             notes, passages, WRITE_CHARS - len(head), show=_material, widen=widen,
             by_author=form["id"] == "debate",
         )
+    write_prompt = trial.get("write") or ask_forms.write_prompt(form)
+    if trial.get("plan") and not trial.get("draft"):
+        plan = _planned(
+            settings, ask_forms.plan_prompt(form, trial["plan"]) + filings, head + material, passages, report,
+            widen=widen, usage=usage, tell=tell,
+        )
+        if plan:
+            write_prompt += "\n\n" + ask_style.WITH_PLAN
+            material = plan
     messages = [
-        {"role": "system", "content": (trial.get("write") or ask_forms.write_prompt(form)) + filings},
+        {"role": "system", "content": write_prompt + filings},
         {"role": "user", "content": head + material},
     ]
     if trial.get("draft") and earlier.get("draft"):
@@ -469,6 +481,42 @@ def compose(
     report["check_s"] = round(time.monotonic() - started, 2)
     report["usage"] = usage
     return answer, model
+
+
+def _planned(
+    settings: Settings, prompt: str, content: str, passages: list[dict], report: dict, *,
+    widen: Callable[[list[dict], int], None], usage: dict, tell: Callable[[dict], None],
+) -> str:
+    """动笔以前先列提纲（ask_style.PLAN）：每一节回答哪个问题，用哪几件讲得出原因的事。返回写的那一步的材料：
+    提纲，和它用到的几条资料的全文。没列成是空的，照原来的材料写，原因在 report["plan"]。
+
+    写的人手边有九万字，什么都想写进去，写出来一句一件事（12-23 的「方伟对拼多多的看法怎么变的」，回答 89）。
+    先把用哪几件事定下来，写的时候只看得到那几条。
+    """
+    tell({"stage": "writing"})
+    started = time.monotonic()
+    try:
+        text, _model = chat(
+            settings, [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
+            usage=usage, exact_max_tokens=WRITE_MAX_TOKENS,
+        )
+    except (LLMError, LLMUnavailable) as exc:
+        logger.warning("提纲没列成，直接写：%s", exc)
+        report["plan"] = {"why": "模型没交回来"}
+        return ""
+    plan = ask_quotes.normalize(text).strip()
+    cited = set(ask_quotes.cited(plan))
+    used = [item for item in passages if item["n"] in cited or item.get("books")]
+    report["plan"] = {"text": plan, "given": [item["n"] for item in used], "s": round(time.monotonic() - started, 2)}
+    if len(cited) < PLAN_LEAST:
+        report["plan"]["why"] = f"只用到 {len(cited)} 条资料"
+        return ""
+    room = WRITE_CHARS - len(plan) - sum(_size(item) for item in used)
+    given = set((report.get("picks") or {}).get("given") or [])
+    more = [item for item in used if item["n"] not in given and not item.get("books")]
+    if more and room > 0:
+        widen(more, room // 2)  # 挑出来的几条前面补过了，只记了一行事实的几条现在补。
+    return f"\n\n提纲：\n{plan}\n\n资料：\n{_material(used)}"
 
 
 def _unchecked(text: str, passages: list[dict], question: str) -> str:
@@ -1202,8 +1250,8 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             "form": form["id"],
         }
         # 原话几处照原样、几处挪了编号、几处退成普通出处；核不过几句、改了几句、还剩哪几句（ask._polish）；
-        # 挑了几条、哪几条整段给了写的那一步；从头改的那一遍用没用上；核对的程序出了什么错（compose）。
-        kept = ("quotes", "repair", "picks", "reader", "edit", "verify", "unchecked")
+        # 挑了几条、哪几条整段给了写的那一步；提纲；从头改的那一遍用没用上；核对的程序出了什么错（compose）。
+        kept = ("quotes", "repair", "picks", "plan", "reader", "edit", "verify", "unchecked")
         stats.update({key: report[key] for key in kept if key in report})
         if stored.get("unlisted"):
             # 试写的留着底稿：初稿、分批读的结果，下一次换了提示词可以接着写（earlier_work）。

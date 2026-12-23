@@ -157,7 +157,9 @@ LAYOUT_CHANGE = """这一篇讲一位作者对一家公司的看法怎么变的�
 后来看到什么、想通了什么，现在担心什么。资料按时间排好了，前面附着他写过这家公司的文章的日期和标题。
 
 写法：
-- 第一段没有小标题，120 到 200 字：原来怎么看，转折在哪个月，什么让他改的，现在怎么看、怎么做（买没买，放多少仓位）。
+- 第一段没有小标题，120 到 200 字。第一句就讲他从怎么看改成了怎么看、在哪个月；接着讲什么让他改的，
+  现在怎么做（买没买，放多少仓位），最担心什么。没改过主意的，讲他一直怎么看，后来换了哪条理由。
+  不从他第一次写到这家公司讲起。
 - 接着一张 Markdown 表格，表头是「| 时间 | 在想的事 | 当时的做法 | 当时的估值 |」，3 到 5 行，一行一段时期。
   「在想的事」不超过 8 个字，「当时的做法」不超过 14 个字，不谈自己买卖的作者写他那时的结论，
   「当时的估值」写他那时提到的市盈率或市值，资料里没有就空着。
@@ -478,15 +480,16 @@ def clean(form_id, slots) -> dict | None:
 
 
 # 试写时能换的几段提示词（挑、写、改、对原文），每段最多这么长。
-TRIAL_TEXTS = ("pick", "write", "reader", "edit", "verify")
+TRIAL_TEXTS = ("pick", "plan", "write", "reader", "edit", "verify")
 TRIAL_CHARS = 16000
 
 
 def clean_trial(value, form: dict | None, *, allowed: bool) -> dict | None:
     """试写（docs/llm.md「不上线就试提示词」）核过才用。没给是 None，不对抛 ValueError。
 
-    pick、write、reader、edit、verify 换掉那一步的提示词，后三样给空字符串是不要那一步。reuse 是上一次试写的编号，接着用
-    它的资料和分批读的结果；再带 draft: true，连初稿也用它的，只重做改和核对。
+    pick、write、reader、edit、verify 换掉那一步的提示词，后三样给空字符串是不要那一步；给了 plan 就在动笔以前多一步，
+    照它先列提纲（样子见 ask_style.PLAN）。reuse 是上一次试写的编号，接着用它的资料和分批读的结果；再带 draft: true，
+    连初稿也用它的，只重做改和核对。
     allowed：带了 unlisted、站点又设了站长邮箱才准用，别人拿不到一个随便写提示词的口子。
     """
     if value is None:
@@ -593,6 +596,11 @@ def write_prompt(data: dict) -> str:
 def pick_prompt(data: dict, text: str = ask_style.PICK) -> str:
     """分批读的那一步的系统提示。text 换成别的就按那份读（试写时用）。"""
     return ask_style.fill(text, title=title(data), wants=of(data).wants, picks=PICKS, facts=FACTS)
+
+
+def plan_prompt(data: dict, text: str = ask_style.PLAN) -> str:
+    """动笔以前先列提纲的说明，这种问法的结构也写在里面。"""
+    return ask_style.fill(text, title=title(data), layout=of(data).layout)
 
 
 def edit_prompt(data: dict, text: str = ask_style.EDIT, draft: str = "", *, plenty: bool = False) -> str:

@@ -46,13 +46,15 @@ def _scope(settings, **extra):
 
 
 class Model:
-    """按系统提示分得出是哪一步：扩词、分批读、写、请读者读、从头改、拿原文对一遍、改核不过的几句。每一步的回话可以换。"""
+    """按系统提示分得出是哪一步：扩词、分批读、列提纲、写、请读者读、从头改、拿原文对一遍、改核不过的几句。
+    每一步的回话可以换。"""
 
     ASKED = {"请读：": "reader", "稿子：": "edit", "文章：": "verify"}
 
     def __init__(self):
         self.calls: list[tuple[str, str, str]] = []
         self.draft = "写好了[1]。"
+        self.plan: str | Exception = ""
         self.fixes: str | Exception = "{}"
         self.pick = lambda text: f"该读的\n[{re.search(r'^\[(\d+)\]', text, re.M)[1]}] 一年的账"
         # 没读过资料的读者，不另给就是都读得懂；拿原文对一遍的，不另给就是都对得上。
@@ -67,6 +69,7 @@ class Model:
         step = {ask_module.EXPAND_PROMPT: "expand", ask_quotes.REPAIR: "repair"}.get(system)
         if step is None:
             step = "read" if "该读的" in system else self.ASKED.get(text[:3], "write")
+            step = "plan" if system.startswith("列提纲") else step
         self.calls.append((step, system, text))
         if step == "expand":
             return '{"要点": ["仓储店一共卖多少种商品"]}', "synthetic"
@@ -74,8 +77,10 @@ class Model:
             return self.pick(text), "synthetic"
         if step == "edit":
             return self.edit(text), "synthetic"
-        if step in ("reader", "verify", "repair"):
-            reply = {"reader": self.stuck, "verify": self.verdict, "repair": self.fixes}[step]
+        if step in ("plan", "reader", "verify", "repair"):
+            reply = {
+                "plan": self.plan, "reader": self.stuck, "verify": self.verdict, "repair": self.fixes,
+            }[step]
             if isinstance(reply, Exception):
                 raise reply
             return reply(text) if callable(reply) else reply, "synthetic"
@@ -480,6 +485,40 @@ def test_trials_swap_prompts_and_continue_from_an_earlier_reading(conn, settings
         listed = client.post("/api/v1/ask", json={**asked, "unlisted": False, "trial": {"reuse": first["id"]}})
         assert other.status_code == listed.status_code == 400 and model.calls == []
         assert "讲懂开市客" not in client.get("/ask").text
+
+
+def test_a_trial_can_plan_before_writing(conn, settings, model, monkeypatch):
+    """动笔以前先列提纲：写的人只拿到提纲和它用到的几条。没列成的照原来的材料写。"""
+    _long_library(conn, settings, monkeypatch)
+    monkeypatch.setattr(ask_module, "PLAN_LEAST", 2)
+    asked = {
+        "form": "explain", "slots": {"company": "开市客"}, "unlisted": True, "wait": True,
+        "trial": {"plan": "列提纲：{title}\n{layout}", "reader": "", "edit": "", "verify": ""},
+    }
+    gated = replace(settings, site_owner_email="owner@example.com")
+
+    def given() -> list[int]:
+        return [int(number) for number in re.findall(r"^\[(\d+)\] 《", model.text("write"), re.M)]
+
+    with TestClient(create_app(gated), headers={"X-Site-Owner": "owner@example.com"}) as client:
+        model.plan = "主线：靠会员费\n## 会员费\n- 一年收 46 亿美元【2】；几乎全是利润[4]"
+        made = client.post("/api/v1/ask", json=asked).json()
+        steps = [step for step in model.steps() if step != "read"]
+        assert steps == ["expand", "plan", "write"] and given() == [2, 4]
+        _step, system, text = next(call for call in model.calls if call[0] == "plan")
+        assert system == f"列提纲：讲懂开市客这门生意\n{ask_forms.LAYOUT_EXPLAIN}" and "它讲清楚了" in text
+        assert "\n\n提纲：\n主线：靠会员费\n## 会员费\n- 一年收 46 亿美元[2]" in model.text("write")
+        writing = next(system for step, system, _text in model.calls if step == "write")
+        usual = ask_forms.write_prompt(ask_forms.clean("explain", asked["slots"]))
+        assert writing == f"{usual}\n\n{ask_style.WITH_PLAN}"
+        assert made["stats"]["plan"]["given"] == [2, 4] and "why" not in made["stats"]["plan"]
+
+        for plan, why in (("只有一条[2]", "只用到 1 条资料"), (LLMError("没有额度"), "模型没交回来")):
+            model.calls.clear()
+            model.plan = plan
+            made = client.post("/api/v1/ask", json=asked).json()
+            assert made["status"] == "done" and made["stats"]["plan"]["why"] == why
+            assert "提纲" not in model.text("write") and "它讲清楚了" in model.text("write") and len(given()) > 1
 
 
 def test_free_questions_can_be_answered_as_an_article(conn, settings, model):
