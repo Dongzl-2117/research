@@ -18,6 +18,7 @@ from markupsafe import Markup
 from researchlib import ask_forms, ask_layout, company_brief
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
+from researchlib.ask import active_ids
 from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
 from researchlib.boilerplate import LIBRARY_KINDS, clean_article, clean_markdown, image_hashes
@@ -1826,6 +1827,7 @@ def deployed_commit() -> str:
 @router.get("/health")
 def health(request: Request):
     # commit 是线上在跑的提交：scripts/deploy.sh 等它报出新提交才算上线，外面也能拿它核对上线了没有。
+    # writing 是正在写的 AI 整理有几篇：scripts/deploy.sh 等它写完再换容器。
     try:
         conn = connect(request.app.state.settings)
         try:
@@ -1838,7 +1840,7 @@ def health(request: Request):
             status_code=503,
             media_type="application/json",
         )
-    return {"status": "ok", "commit": deployed_commit()}
+    return {"status": "ok", "commit": deployed_commit(), "writing": len(active_ids())}
 
 
 @router.get("/robots.txt")

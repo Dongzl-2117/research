@@ -511,6 +511,8 @@ def test_phrase_drops_the_sub_words_zhparser_adds():
     assert single_lexeme(reduce_phrase("'护城河' <-> '护城'")) == "护城河"
     # 去掉中间的子词时，后面词条的距离照原样累加。
     assert reduce_phrase("'管理层' <-> '管理' <-> '激励'") == "'管理层' <2> '激励'"
+    # 子词总跟在长词后面，前面的「线」是另一个词：去掉就找到「上线下」去了。
+    assert reduce_phrase("'线' <-> '上线' <-> '下'") == "'线' <-> '上线' <-> '下'"
     # 真正的短语、重复的词、不是简单链的查询都原样用。
     assert reduce_phrase("'渠道' <-> '库存'") == "'渠道' <-> '库存'"
     assert reduce_phrase("'市场' <-> '市场'") == "'市场' <-> '市场'"

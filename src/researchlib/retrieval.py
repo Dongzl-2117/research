@@ -412,7 +412,8 @@ def reduce_phrase(tsquery_text: str) -> str:
 
     multi_short / seg_with_duality 打开后，「护城河」切成 '护城河' <-> '护城'。索引里两者总是挨着出现，
     所以只查 '护城河' 结果一样，但短语要回表核对位置（逐行解压 tsvector），单个词条全文索引就能直接答。
-    只处理「词 <-> 词 <-> …」这种简单的链；词条被相邻的另一个词条包含、又不相同，就去掉，距离照原样累加。
+    只处理「词 <-> 词 <-> …」这种简单的链；词条被前一个词条包含、又不相同，就去掉，距离照原样累加。
+    子词总跟在长词后面，排在前面的是另一个词：「线上线下」是 '线' <-> '上线' <-> '下'，去掉「线」就找到「上线下」去了。
     """
     text = (tsquery_text or "").strip()
     if not text:
@@ -432,8 +433,7 @@ def reduce_phrase(tsquery_text: str) -> str:
         positions.append(positions[-1] + (1 if operator == "<->" else int(operator[1:-1])))
     kept: list[tuple[int, str]] = []
     for index, word in enumerate(words):
-        neighbours = [words[other] for other in (index - 1, index + 1) if 0 <= other < len(words)]
-        if any(word != other and word in other for other in neighbours):
+        if index and word != words[index - 1] and word in words[index - 1]:
             continue
         kept.append((positions[index], word))
     if not kept:

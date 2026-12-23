@@ -543,6 +543,20 @@ def test_an_interview_shows_the_question_with_its_answer():
     assert readable.excerpt([asked, told, after, long], groups).text == "\n".join([asked, told])
 
 
+def test_two_questions_in_a_row_come_with_the_answer():
+    """一段停在反问上，下一段又是一句问话：答的那句带得下就一起带上，以前停在第二句问话上。"""
+    told = (
+        "青石洗衣的护城河就在“近”这一个字上，店开得越密，客人越懒得换，机器用得越满，一桶衣服摊到的房租就越少，隔壁跟着降价只会亏钱。"
+        "你今天嫌它一桶贵两块，这是事实，可是五年以前，大家都说它会关门，你再看看五年以后的青石洗衣呢？"
+    )
+    asked = "你要问青石洗衣有什么东西，隔壁是学不会的？"
+    short, long = "它只在走路两分钟就到的地方开店。", "它只在走路两分钟就到的地方开店，" * 9 + "隔壁学不来。"
+    assert readable.SHOWN * 0.6 < len(told) < readable.SHOWN
+    groups = [(1.0, ["青石洗衣"]), (1.0, ["护城河"])]
+    assert readable.excerpt([told, asked, short], groups).text == "\n".join([told, asked, short])
+    assert readable.excerpt([told, asked, long], groups).text == "\n".join([told, asked])
+
+
 def test_a_quote_is_shown_with_the_name_under_it():
     """文章开头引一段别人的话，下面署着名。以前搜这个人，摆出来的是「——某某」和下面不相干的一段。"""
     quote = "“洗衣店没有回头客就没有生意。客人记得住的只有一件事：上次来，机器是不是好的。”"

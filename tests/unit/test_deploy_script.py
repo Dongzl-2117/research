@@ -46,6 +46,7 @@ esac
 """
 # GitHub 接口返回测试写好的 CI 结果；没写就当接口出错。
 # 应用的健康检查报出在跑的提交；在跑的提交列在 BROKEN 里（空格隔开）就当应用没起来。
+# WRITING 里一行一个数，问一次用掉一行：正在写的 AI 整理有几篇。用完了、没有这个文件的不报这一项。
 FAKE_CURL = """#!/bin/bash
 case "$*" in
   *api.github.com*)
@@ -59,9 +60,19 @@ case "$*" in
     case " ${BROKEN:-} " in
       *" $running "*) exit 7 ;;
     esac
-    printf '{"status":"ok","commit":"%s"}' "$running"
+    writing="$(head -n 1 "$WRITING" 2> /dev/null)"
+    if [ -n "$writing" ]; then
+      tail -n +2 "$WRITING" > "$WRITING.rest"
+      mv "$WRITING.rest" "$WRITING"
+      writing=',"writing":'"$writing"
+    fi
+    printf '{"status":"ok","commit":"%s"%s}' "$running" "$writing"
     ;;
 esac
+"""
+# 等的时候不真等。
+FAKE_SLEEP = """#!/bin/bash
+echo "sleep $*" >> "$CALLS"
 """
 FAKE_INSTALL = """#!/bin/bash
 echo "install DEPLOY_SELF=${DEPLOY_SELF:-}" >> "$CALLS"
@@ -104,9 +115,11 @@ class World:
         self.calls = tmp / "calls.log"
         self.ci = tmp / "ci.json"
         self.serving = tmp / "running.txt"
+        self.writing = tmp / "writing.txt"
         bin_dir = tmp / "bin"
         _write(bin_dir / "docker", FAKE_DOCKER, 0o755)
         _write(bin_dir / "curl", FAKE_CURL, 0o755)
+        _write(bin_dir / "sleep", FAKE_SLEEP, 0o755)
         self.path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
         subprocess.run(["git", "init", "--quiet", "--bare", "-b", "main", str(self.origin)], check=True)
         _git(tmp, "clone", "--quiet", str(self.origin), str(self.work))
@@ -148,6 +161,7 @@ class World:
             "CALLS": str(self.calls),
             "CI_JSON": str(self.ci),
             "RUNNING": str(self.serving),
+            "WRITING": str(self.writing),
             "DEPLOY_REPO": "example/research",
             "APP_URL": "http://app.test/health",
             **env,
@@ -315,6 +329,34 @@ def test_a_failed_release_stops_asking_translate_to_make_way(world: World):
     assert world.head() == first and not waiting.exists()
 
 
+def test_an_answer_being_written_is_finished_before_the_container_is_replaced(world: World):
+    world.ci_says("completed", "success")
+    sha = world.commit("第二版")
+    world.writing.write_text("2\n1\n0\n", encoding="utf-8")
+    result = world.deploy()
+    assert result.returncode == 0, result.stderr
+    # 镜像先建，等的这几分钟旧容器照常答话；写完了才换。
+    steps = [call.split()[-1] if call.startswith("docker compose -") else call for call in world.called()]
+    assert steps == [
+        "docker compose top app", "curl ci", "build", "curl app", "sleep 5", "curl app", "sleep 5", "curl app",
+        "--build", "curl app", "docker image prune -f --filter label=com.zldong.research",
+    ]
+    assert "有 2 篇 AI 整理正在写，写完再换容器" in result.stdout
+    assert world.running() == sha and world.status()["ok"] is True
+
+
+def test_a_release_does_not_wait_for_answers_for_ever(world: World):
+    world.ci_says("completed", "success")
+    sha = world.commit("第二版")
+    world.writing.write_text("1\n" * 50, encoding="utf-8")
+    assert world.deploy(ANSWER_WAIT="15").returncode == 0
+    assert world.called().count("sleep 5") == 3 and world.running() == sha
+    # FORCE=1 不等。
+    sha = world.commit("第三版")
+    assert world.deploy(FORCE="1").returncode == 0
+    assert "sleep 5" not in world.called() and world.running() == sha
+
+
 def test_waiting_three_hours_behind_a_long_job_is_reported(world: World):
     world.ci_says("completed", "success")
     shipped = world.head()
@@ -462,8 +504,10 @@ def test_broken_release_goes_back_to_the_previous_commit(world: World):
     assert f"已退回 {good[:7]}，线上照常" in status["message"]
     # 退回去会换掉起不来的那个容器，它的日志先存下来。
     calls = world.called()
-    assert "docker compose --project-directory" in calls[calls.index("curl app") + 1]
-    assert calls[calls.index("curl app") + 1].endswith("logs --no-color --tail 300 app")
+    logs_at = next(index for index, call in enumerate(calls) if call.endswith("logs --no-color --tail 300 app"))
+    assert "docker compose --project-directory" in calls[logs_at]
+    replaced = [index for index, call in enumerate(calls) if call.endswith("up -d --build")]
+    assert len(replaced) == 2 and replaced[0] < logs_at < replaced[1]
     assert (world.mini / "data" / "status" / "deploy-failed.log").exists()
     assert not any("image prune" in call for call in calls)
     # 起不来的不自动重试：下一轮什么都不做，提示留着。

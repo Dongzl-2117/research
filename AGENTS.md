@@ -34,7 +34,7 @@
 - 云端的 AI 连不上 Mac mini。开工前读 `GET /api/v1/status`：`problems` 不是 0 就看哪个任务 `failed`、`stale`，`last_ok_at` 是上一次成功的时间，报错原话经飞书请那边跑 `docker compose exec app research-status` 看。出了问题没有任何推送，要有人去读。这个接口只给任务名、状态、时间，别往里加 `message`：报错原文里可能有地址、路径、订阅凭证。
 - 只能在 Mac mini 上跑的命令（比如一次性的数据修复）写进 PR 描述的「上线后」一节，由 Zhilin 跑；平时合并就上线，不用他动手。改了 `deploy/launchd` 或 `scripts/install-launchd.sh` 的提交，上线时自己重装定时任务；要改 `BACKUP_DIR` 这类设置时才手动跑。
 - Mac mini 上的 `~/research` 只给自动上线用，不在里面切分支、改文件、提交；要干活另外 clone 一份或者用 `git worktree`，本机才要忽略的文件写进 `.git/info/exclude`。它不在 main、有本机改动或者有没推送的提交，自动上线都会停下，原因写在 `data/status/deploy.json`，处理办法见 [docs/deploy.md](docs/deploy.md)「更新」。
-- 上线会换容器，打断里面正在跑的命令。自动上线只等定时任务（夜间、抓取、备份）和 `research-translate`、`research-ocr`；手动补的 `research-views`、`research-digest`、`research-mechanism` 不等。合并前看一眼有没有别的线程在 Mac mini 上跑长任务。
+- 上线会换容器，打断里面正在跑的命令。自动上线只等定时任务（夜间、抓取、备份）、`research-translate`、`research-ocr` 和网站上正在写的 AI 整理（最多 15 分钟）；手动补的 `research-views`、`research-digest`、`research-mechanism` 不等。合并前看一眼有没有别的线程在 Mac mini 上跑长任务。
 - **停站**：两次（11-22 到 11-25、11-27 到 12-08）都是 Mac mini 上域名解析全部失败。代理开着 fake-ip、接管了整台机器的 DNS，代理一出问题，隧道、抓取、夜间补齐、自动上线、模型调用一起断。从云端看是 `/health` 530（Cloudflare 1033）加飞书助理不回话：这时告诉 Zhilin 去看代理，别连发飞书。网络恢复后隧道自己连回来。见 [docs/deploy.md](docs/deploy.md)「停站」「隧道常驻」。
 - 改底座 digest、`docker/postgres/Dockerfile` 或 `requirements.lock` 的 PR，上线时 Mac mini 要重新拉、重新装，可能要几个小时（11-13 重建数据库镜像花了 3 小时 20 分）：PR 里写明，挑没有长任务的时候合，见 [docs/deploy.md](docs/deploy.md)「基础镜像」。
 - Mac mini 的盘 228 GB，11-20 写到只剩 970 MB。往上放大文件、跑会写几个 GB 的任务之前，先请那边看一眼 `df -h`。备份只留 7 天，和正式库在同一块盘上。
