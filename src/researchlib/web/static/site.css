@@ -1363,11 +1363,12 @@ tbody tr:hover td { background: var(--accent-softer); }
 .day-kicker, .day-stats { margin: 8px 0 0; color: var(--ink-4); font-size: 13px; }
 .day-switch { display: flex; gap: 16px; margin-top: 14px; font-size: 13px; }
 .day-switch a:hover { color: var(--accent); }
-.day-lead { margin: 20px 0 8px; padding: 16px 18px; border-radius: var(--radius-tile); background: var(--accent-softer); }
-.day-lead h2 { margin: 0 0 8px; font-size: 16px; }
+/* 问库写好的那篇的开头：和问库的文章一个样子，宋体小标题，一栏正文，不加底色。 */
+.day-lead { max-width: var(--reading-column); margin: 26px 0 14px; }
+.day-lead h2 { margin: 0 0 8px; font-family: var(--font-serif); font-size: 21px; line-height: 1.4; }
 .day-lead h2 a:hover { color: var(--accent); }
-.day-lead p { max-width: 44em; margin: 0; font-size: 16px; line-height: 1.8; }
-.day-lead .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; font-size: 13px; }
+.day-lead p { margin: 0; font-size: 17px; line-height: 1.8; }
+.day-lead .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 4px; font-size: 14px; }
 .day-lead .more > a { padding: 10px 0; color: var(--accent); font-weight: 600; }
 .day-lead .more > span { color: var(--ink-3); }
 .day-section { margin-top: 22px; }

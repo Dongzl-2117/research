@@ -30,7 +30,7 @@
       <select class="sel" name="author" aria-label="看谁写的"><option value="">全库</option>{% for name in authors %}<option value="{{ name }}"{% if filters.author == name %} selected{% endif %}>只看{% if name is english %} {% endif %}{{ name }}</option>{% endfor %}</select>
       <select class="sel" name="when" aria-label="看哪段时间">{% for item in periods %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>
       {% endif %}
-      <select class="sel" name="depth" aria-label="读多少"><option value="full">全部读完，六分钟上下</option><option value="fast">只读最相关的，一两分钟</option></select>
+      <select class="sel" name="depth" aria-label="读多少"><option value="full">全部读完，十分钟上下</option><option value="fast">只读最相关的，一两分钟</option></select>
       <select class="sel" name="llm" aria-label="用哪个模型">{% for item in models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
       <button class="send" type="submit" aria-label="提问">{{ up() }}</button>
     </div>
