@@ -111,18 +111,19 @@ def run_token(run: Sequence[tuple[str, str]]) -> str:
     「牛市的底和顶在哪里」搜「底和顶」三个字连着写的地方。两头的虚字掐掉，只有紧贴在前面的副词留下
     （「不懂不做」的「不」、「更强」的「更」是意思的一部分）。
     只有一个实字时带上前面那个字（「的底」），前面是连词、介词不带（「和顶」不成词），前面没有单字就不要：
-    单个字在索引里多半并在二元组里，单独搜不全。
+    单个字在索引里多半并在二元组里，单独搜不全。「要」「能」「会」「有」这些到处都是，不算实字：「要不要买苹果」
+    搜「要买」，出来的是「为什么要买 iPad」。
     """
-    content = [index for index, (_char, kind) in enumerate(run) if kind in KEEP_TYPES]
+    content = [index for index, (char, kind) in enumerate(run) if kind in KEEP_TYPES and char not in PLAIN]
     if not content:
         return ""
     first, last = content[0], content[-1]
-    lead = run[first - 1][1] if first > 0 else ""
+    before, lead = run[first - 1] if first > 0 else ("", "")
     if last > first:
         start = first - 1 if lead == ADVERB_TYPE else first
         return "".join(char for char, _kind in run[start:last + 1])
-    if lead and lead not in LINKING_TYPES:
-        return run[first - 1][0] + run[first][0]
+    if before and lead not in LINKING_TYPES and before not in PLAIN:
+        return before + run[first][0]
     return ""
 
 

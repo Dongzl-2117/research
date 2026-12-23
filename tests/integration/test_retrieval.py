@@ -869,6 +869,9 @@ def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, setti
     # 没人这么写过的不凑成词，也不当成只写了公司名。
     assert read("苹果贵吗") == ([], False)
     assert read("苹果") == ([], True) and read("怎么看苹果？") == ([], True)
+    # 问是不是这么回事的字不算要找的词，留下的是问的那件事。
+    assert read("要不要买苹果") == ([], False)
+    assert read("苹果的服务收入是不是太多") == (["服务", "收入"], False)
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "苹果税"}).text
         assert "游戏公司的账" in page and "年报笔记" not in page
