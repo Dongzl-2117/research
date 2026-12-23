@@ -113,7 +113,7 @@ def page(
     if number == 1:
         if answer is None and not problem:
             form = ask_gather.recognise(conn, query, scope, sources)
-            answer = made.latest(conn, settings, sources, params, form)
+            answer = made.latest(conn, settings, scope, form)
         if answer is not None:
             context["made"] = made.block(conn, settings, sources, answer)
         elif context["passages"] or context["results"]:

@@ -18,17 +18,17 @@ from researchlib.ask_model import DEPTH_FAST, DEPTH_FULL, FAST_EFFORT, default_c
 from researchlib.web import ask_home, queries
 from researchlib.web.passages import heading, words
 from researchlib.web.present import format_date
+from researchlib.web.queries import Scope
 from researchlib.web.routes import WITHHELD_NOTE, _query_string, cited_titles, withhold_citations
-from researchlib.web.scoping import resolve_ask_scope, saved_ask_filters
+from researchlib.web.scoping import saved_ask_filters
 
 # 换一次地方就要跟着带的几栏：谁写的、哪家公司、哪段时间、哪一篇。
 SCOPE_KEYS = ("author", "source", "saved_sources", "company", "from", "to", "article", "tree")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def latest(conn, settings, sources, params: dict, form: dict) -> dict | None:
+def latest(conn, settings, scope: Scope, form: dict) -> dict | None:
     """这个问题、这个范围最近读完的（没有就是正在读的）那一条，只读了一部分的也算。没有是 None。"""
-    scope, _info = resolve_ask_scope(params, sources)
     either = replace(default_choice(settings), depth=DEPTH_FAST)
     found = written(conn, ask_forms.title(form), {**scope_json(scope), "form": form}, either)
     return queries.get_answer(conn, found) if found else None

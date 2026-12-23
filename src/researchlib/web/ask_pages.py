@@ -325,7 +325,7 @@ def _question_href(question: str, info: dict) -> str:
 
 @router.get("/ask/{answer_id}/passages")
 def ask_passages(request: Request, answer_id: int):
-    """写这一篇时读过的原文。写进去的在前，可以标「不相关」、补一篇漏了的。"""
+    """这一次读过的原文。挑出来的（以前是写进去的）在前，可以标「不相关」、补一篇漏了的。"""
     settings = request.app.state.settings
     zone = settings.display_timezone
     with database(request) as conn:
@@ -353,10 +353,13 @@ def ask_passages(request: Request, answer_id: int):
         request, "ask_passages.html",
         {
             "nav": "search",
-            "title": "用到的原文",
+            "title": "读过的原文",
             "sources": sources,
             "sample_banner": banner,
-            "result": {"id": answer_id, "title": ask_home.plain_title(form, row), "status": row["status"]},
+            "result": {
+                "id": answer_id, "title": ask_home.plain_title(form, row), "status": row["status"],
+                "arranged": ask_forms.arranged(row["scope"], row["stats"]),
+            },
             "used": [item for item in items if item.get("cited")],
             "rest": [item for item in items if not item.get("cited")],
             "terms": row["terms"] or [],

@@ -12,6 +12,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+import arranging
 from researchlib import ask as ask_module
 from researchlib import digest, embeddings, mechanism, retrieval, views
 from researchlib.boilerplate import rewash
@@ -460,30 +461,30 @@ def test_paid_batches_skip_filings(conn, site, settings):
 
 @pytest.fixture
 def model(monkeypatch):
-    calls: list[tuple[str, str]] = []
-
-    def chat(_settings, messages, **_kwargs):
-        system, text = messages[0]["content"], messages[1]["content"]
-        calls.append((system, text))
-        if system == ask_module.EXPAND_PROMPT:
-            return "{}", "synthetic"
-        return "2026年第三季度末存货 54.7 亿元[1]。", "synthetic"
-
-    monkeypatch.setattr(ask_module, "llm_configured", lambda _settings: True)
-    monkeypatch.setattr(ask_module, "chat", chat)
-    return calls
+    return arranging.use(monkeypatch)
 
 
 def test_a_question_reads_the_filing_and_checks_the_converted_amount(conn, site, settings, model):
+    """表上是千元，开头那句写的是亿元：对得上就留着。换算错了的，改一遍还不对，去掉。"""
     site.rows = site.rows[:1]
     site.crawl(conn)
+    asked = {"question": "泡泡玛特的存货是多少", "wait": True}
+    said = "公司说存货周转慢了"
+
+    def arrange(text):
+        number, _said = arranging.block(text, "公司财报")
+        return arranging.page(("库存", [arranging.pick(text, number, "存货：")]), lead=f"{said}，{{}}[{number}]。")
+
     with TestClient(create_app(settings)) as client:
-        made = client.post("/api/v1/ask", json={"question": "泡泡玛特的存货是多少", "wait": True}).json()
-    system, text = next(call for call in model if call[1].startswith("题目："))
-    assert system.endswith(ask_module.FILING_RULES)
-    assert "公司财报" in text and "（人民币千元）\n存货：2026年 5,472,839" in text
-    assert made["status"] == "done" and made["citations"][0]["author"] == AUTHOR
-    assert made["checks"] == [], made["checks"]
+        model.arrange = lambda text: arrange(text).replace("{}", "2026年第三季度末存货 54.7 亿元")
+        right = client.post("/api/v1/ask", json=asked).json()
+        model.arrange = lambda text: arrange(text).replace("{}", "2026年第三季度末存货 547 亿元")
+        wrong = client.post("/api/v1/ask", json=asked).json()
+    assert model.system("arrange").endswith(ask_module.FILING_PICKS)
+    assert "公司财报" in model.text("arrange") and "存货：2026年 5,472,839" in model.text("arrange")
+    assert right["status"] == "done" and right["citations"][0]["author"] == AUTHOR
+    assert "54.7 亿元[1]" in right["stats"]["arranged"]["lead"] and right["stats"]["repair"]["found"] == 0
+    assert wrong["stats"]["arranged"]["lead"] == "" and "547" in wrong["stats"]["repair"]["removed"][0]["wrong"][0]
 
 
 def test_a_filing_is_not_a_side_in_a_debate_nor_an_author_who_changed_his_mind(conn, site, settings, model):
@@ -515,7 +516,7 @@ def test_the_ask_pages_never_offer_filings_as_someone_with_a_view(conn, site, se
     picker = home.split('name="slot_author"', 1)[1].split("</select>", 1)[0]
     assert "公司财报" not in picker and "<option selected>方伟</option>" in picker
     # 财报那一页的框只搜财报，没有「最近三个月的主要判断」可问。
-    assert '<input type="hidden" name="author" value="公司财报">' in author and "问 AI" not in author
+    assert '<input type="hidden" name="author" value="公司财报">' in author and "让 AI" not in author
     # 一份财报上问的是数，不问它讲什么道理、看法怎么变的。
     rows = filing.split('<ul class="rows bare">', 1)[1].split("</ul>", 1)[0]
     assert re.findall(r'data-ask="([^"]+)"', rows) == list(article_ask.IN_A_FILING) and rows.count("<li>") == 3

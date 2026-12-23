@@ -7,6 +7,7 @@ import yaml
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
+import arranging
 from researchlib import ask, ask_gather
 from researchlib.experiments.capture import capture
 from researchlib.experiments.schema import QuerySpec
@@ -274,26 +275,19 @@ def test_library_ask_other_author_stays_inside_that_author(conn, settings, tmp_p
     settings, sources = setup_sources(conn, settings, tmp_path)
     seed_retrieval(conn, settings, sources[1])
     current = store_text(conn, settings, sources[0], "current-note", "当前文章", "这里是王小明谈苹果的资料。" * 30)
-    seen = []
-
-    def chat(settings, messages, **kwargs):
-        seen.append(messages)
-        return "李四的判断 [1]", "synthetic-model"
-
-    monkeypatch.setattr(ask, "llm_configured", lambda _: True)
-    monkeypatch.setattr(ask, "chat", chat)
+    model = arranging.use(monkeypatch)
     with TestClient(create_app(settings)) as client:
         rejected = client.post("/api/v1/ask", json={"question": question, "article": current, "chat": True})
         assert rejected.status_code == 400
         response = client.post("/api/v1/ask", json={"question": question, "wait": True})
         assert response.status_code == 200, response.text
         payload = response.json()
-        assert payload["status"] == "done" and seen
+        assert payload["status"] == "done"
         assert payload["citations"] and all(p["source_id"] == "audit-b" for p in payload["citations"])
         assert all(p["article_id"] != current for p in payload["citations"])
         assert payload["scope"]["article_id"] is None
-        assert any("虚构札记乙" in message["content"] for call in seen for message in call)
-        assert all("库里其他文章" not in message["content"] for call in seen for message in call)
+        assert any("李四 · " in text for _step, _system, text in model.calls)
+        assert all("库里其他文章" not in text for _step, _system, text in model.calls)
 
 
 @pytest.mark.parametrize("batched", [False, True])
@@ -306,14 +300,7 @@ def test_article_ask_keeps_selected_article_when_question_names_another_author(
     current = store_text(
         conn, settings, sources[0], "current-note", "当前判断", "王小明认为苹果的渠道成本稳定。" * 80,
     )
-    seen = []
-
-    def chat(settings, messages, **kwargs):
-        seen.append(messages)
-        return "合成比较 [1]", "synthetic-model"
-
-    monkeypatch.setattr(ask, "llm_configured", lambda _: True)
-    monkeypatch.setattr(ask, "chat", chat)
+    model = arranging.use(monkeypatch)
     if batched:
         monkeypatch.setattr(ask, "SINGLE_CALL_CHARS", 1000)
         monkeypatch.setattr(ask, "BATCH_CHARS", 600)
@@ -325,9 +312,8 @@ def test_article_ask_keeps_selected_article_when_question_names_another_author(
         assert response.status_code == 200 and payload["status"] == "done", response.text
         assert payload["citations"] and {p["article_id"] for p in payload["citations"]} == {current}
         assert payload["scope"]["article_id"] == current
-        assert any("王小明" in message["content"] and "虚构札记甲" in message["content"]
-                   for call in seen for message in call)
-        assert all("库里其他文章" not in message["content"] for call in seen for message in call)
+        assert any("王小明" in text and "当前判断" in text for _step, _system, text in model.calls)
+        assert all("库里其他文章" not in text for _step, _system, text in model.calls)
         batches = payload["stats"]["batches"]
         assert batches > 1 if batched else batches == 1
 
@@ -354,14 +340,7 @@ def test_ask_preserves_explicit_filters(conn, settings, tmp_path, monkeypatch, f
     from researchlib.web.queries import scope_clause
     where, params = scope_clause(scope)
     allowed = {r["id"] for r in conn.execute(f"SELECT a.id FROM articles a WHERE {where}", params).fetchall()}
-    calls = []
-
-    def chat(settings, messages, **kwargs):
-        calls.append(messages)
-        return "合成回答 [1]", "synthetic-model"
-
-    monkeypatch.setattr(ask, "llm_configured", lambda _: True)
-    monkeypatch.setattr(ask, "chat", chat)
+    model = arranging.use(monkeypatch)
     with TestClient(create_app(settings)) as client:
         response = client.post("/api/v1/ask", json={"question": "收入结构", "wait": True, **options})
         assert response.status_code == 200, response.text
@@ -370,9 +349,9 @@ def test_ask_preserves_explicit_filters(conn, settings, tmp_path, monkeypatch, f
         if payload["citations"]:
             assert all(payload["scope"][key] == value for key, value in ask.scope_json(scope).items())
         if not allowed:
-            assert payload["id"] is None and payload["citations"] == [] and not calls
+            assert payload["id"] is None and payload["citations"] == [] and not model.calls
         else:
-            assert payload["status"] == "done" and calls
+            assert payload["status"] == "done" and model.calls
             assert payload["citations"]
 
 
@@ -389,14 +368,11 @@ def test_queued_ask_intersects_saved_scope_with_live_sources(
     for sid, aid, parent in (("audit-a", current, None), ("audit-b", both, current)):
         conn.execute("INSERT INTO doc_tree(source_id,article_id,parent_id,ord) VALUES(%s,%s,%s,0)", (sid, aid, parent))
     conn.commit()
-    scopes, model_calls, submitted = [], [], []
+    scopes, submitted = [], []
+    model = arranging.use(monkeypatch)
 
     def submit(*args, **kwargs):
         submitted.append((args, kwargs))
-
-    def chat(settings, messages, **kwargs):
-        model_calls.append(messages)
-        return "剩余授权资料 [1]", "synthetic-model"
 
     real_retrieve = ask_gather.retrieve
 
@@ -407,14 +383,12 @@ def test_queued_ask_intersects_saved_scope_with_live_sources(
     monkeypatch.setattr(ask, "_inline", lambda: False)
     monkeypatch.setattr(ask._executor, "submit", submit)
     monkeypatch.setattr(ask_gather, "retrieve", capture)
-    monkeypatch.setattr(ask, "llm_configured", lambda _: True)
-    monkeypatch.setattr(ask, "chat", chat)
     with TestClient(create_app(settings)) as client:
         pending = client.post("/api/v1/ask", json={
             "question": "苹果收入", "company": apple, "from": "2026-01-01", "to": "2026-01-01",
             "tree": current, "wait": False,
         }).json()
-    assert pending["status"] == "running" and len(submitted) == 1 and not model_calls
+    assert pending["status"] == "running" and len(submitted) == 1 and not model.calls
     live = [replace(sources[0], enabled=False), replace(sources[1], enabled=other_enabled)]
     settings.sources_path.write_text(yaml.safe_dump({"sources": [asdict(s) for s in live]}, allow_unicode=True))
     sync_sources(conn, live)
@@ -424,16 +398,16 @@ def test_queued_ask_intersects_saved_scope_with_live_sources(
     args[0](*args[1:], conn=conn, **kwargs)
     saved = conn.execute("SELECT status,citations FROM llm_answers WHERE id=%s", (pending["id"],)).fetchone()
     job_scopes = [scope for purpose, scope in scopes[marked:] if purpose == "deep"]
-    assert all(private not in message["content"] for call in model_calls for message in call)
+    assert all(private not in text for _step, _system, text in model.calls)
     if other_enabled:
         assert job_scopes and all(scope.source_ids == ["audit-b"] for scope in job_scopes)
         assert all((scope.company_id, scope.date_from.isoformat(), scope.date_to.isoformat(), scope.tree_id) ==
                    (apple, "2026-01-01", "2026-01-01", current) for scope in job_scopes)
-        assert saved["status"] == "done" and model_calls
+        assert saved["status"] == "done" and model.calls
         assert saved["citations"] and all(item["article_id"] != current for item in saved["citations"])
         assert all(item["source_id"] == "audit-b" for item in saved["citations"])
     else:
-        assert job_scopes == [] and not model_calls
+        assert job_scopes == [] and not model.calls
         assert saved["status"] == "error" and not saved["citations"]
 
 
