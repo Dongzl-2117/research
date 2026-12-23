@@ -24,6 +24,7 @@ _SAME = (
     ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"),
     ("净息差", "净利息收益率"), ("门店", "零售点", "销售点", "专卖店"),
     ("用户", "活跃账户"), ("充电站", "超充站"), ("云", "云业务", "云服务", "云计算", "智能云"),
+    ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"),
 )
 # 美股的财报是英文，配了中文的只有常用的科目和指标，一段里头一次写到的那一处（glossary）。读者常问的，照英文也找。
 _ENGLISH = {
@@ -77,7 +78,7 @@ _TRANSLATED = re.compile(r"[换折]算")
 _SALES = re.compile(r"[^，。；,;]{0,20}?(?:收入|收益|营业额|销售额|销量|revenue|sales)", re.I)
 # 一句话开头说的是哪一期的，不算字数：「截至2026年9月30日止三个月，云业务收入为……」。
 _WHEN = re.compile(
-    r"(?:截至|[于自在])?20\d\d年(?:\d{1,2}(?:-\d{1,2})?月(?:\d{1,2}日)?|[第前]?[一二三四1-4]季度?|[上下]半年|年度)?"
+    r"(?:截至|[于自在])?20\d\d年(?:\d{1,2}(?:-\d{1,2})?月(?:\d{1,2}日)?|[第前]?[一二三四1-4]季度?|[上下]半年|年度|全年)?"
     r"(?:止[^，。；]{1,6}?[月度])?[，,的]?")
 # 页脚的注：「¹ 长青游戏指……」「4 小米汽车销售门店包括……」「(1) Excludes……」。
 _FOOTNOTE = re.compile(
@@ -118,8 +119,9 @@ def named(groups: Groups, asked: str = "") -> Groups:
     """
     every = []
     for said, names in metric.asked(asked):
-        every.append((max((weight for weight, forms in groups if forms[0] in said), default=1.0), names))
-        groups = [(weight, forms) for weight, forms in groups if forms[0] not in said]
+        said = said.casefold()
+        every.append((max((weight for weight, forms in groups if forms[0].casefold() in said), default=1.0), names))
+        groups = [(weight, forms) for weight, forms in groups if forms[0].casefold() not in said]
     for weight, forms in groups:
         thing = _HOW_MANY.sub("", forms[0]).lstrip("家个名间")
         if thing in _ENGLISH and thing != forms[0]:
@@ -209,7 +211,8 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
                 if not worth:
                     continue
             else:
-                worth = _worth(line, starts, unit.start, end, words, titled, only, heading)
+                below = lines[unit.line + 1] if unit.line + 1 < len(lines) else ""
+                worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below)
             if longer and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
@@ -336,15 +339,18 @@ def _lead(before: str) -> float:
 
 def _worth(
     line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]], titled: frozenset[int],
-    only: metric.Metric | None, heading: str,
+    only: metric.Metric | None, heading: str, below: str,
 ) -> float:
     """这几句有多像在讲它。说的是别的事、到末尾才提到它的（「行政开支增加，主要由于可灵……」），里面的数和原因打对折。"""
     cells = row(line)
+    if only and cells and not cells.values and (under := row(below)) and under.values:
+        # 「每股盈利（每股人民币元）：」下面才是「－基本」「－摊薄」两行。
+        return 0.25 * bool(_said(cells.label, words)) - 0.2 * only.row_off(cells.label, under.names, heading, "")
     if cells and cells.values:
         # 「合并资产负债表」里问「合同负债」，要的是合同负债那一行，不是合同资产。
         said = _said(cells.label, words)
         named_here = len(titled | said) == len(words) and not _TRANSLATED.search(cells.label)
-        off = only.row_off(cells.label, cells.names, heading) if only else 0.0
+        off = only.row_off(cells.label, cells.names, heading, below) if only else 0.0
         # 「研发投入」这一节的表里是 53.6 亿元，费用表里的「研发费用」是 44.4 亿元：标题写着读者说的那一样的，就是它。
         section = only is not None and words[0][0] in cells.label and (only.held or words[0][0] in heading)
         return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * section - 0.2 * off

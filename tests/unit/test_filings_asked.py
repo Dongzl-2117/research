@@ -97,7 +97,7 @@ def test_a_question_about_one_part_of_it(text, part):
     assert found.part.split() == part.split() and len(found.part) == len(text)
 
 
-@pytest.mark.parametrize("text", [" 财报 收入", " 最新财报的利润同比增长多少", " 财报 营收"])
+@pytest.mark.parametrize("text", [" 财报 收入", " 最新财报的利润同比增长多少", " 财报 营收", " 年报 归母净利润"])
 def test_the_totals_are_the_whole_of_it(text):
     assert asked(text, TODAY).whole
 

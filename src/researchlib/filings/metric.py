@@ -22,8 +22,8 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "/operating income/operating profit/income from operations/profit from operations/operating earnings/operating loss"
     "/loss from operations/income (loss) from operations",
     "研发费用/研发开支/研发投入/研发支出/产品开发费用/产品研发费用/研究及开发费用/研究及开发开支/研究开发费用"
-    "/研究与开发支出/技术投入/研发成本/research and development/r&d expense/product development expense"
-    "/technology and infrastructure/technology and development/technology and content",
+    "/研究与开发支出/研发产生的开支/研发活动成本比率/技术投入/研发成本/research and development/r&d expense"
+    "/product development expense/technology and infrastructure/technology and development/technology and content",
     "销售费用/营销费用/营销开支/营销支出/销售与营销费用/销售及营销开支/销售及营销费用/销售及分销开支/销售及分销费用"
     "/销售及推广开支/销售及经销开支/销售开支/销售及行政开支/销售、一般及行政费用/销售、一般及行政开支"
     "/销售、一般及管理费用/销售及管理费用/销售和市场费用/销售及市场费用/市场推广开支/市场推广支出/市场费用"
@@ -32,7 +32,7 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "/marketing, general and administrative/marketing, general, and administrative/marketing expense/selling expense"
     "/demand creation",
     "管理费用/行政开支/行政费用/一般及行政费用/一般及行政开支/一般及管理费用/general and administrative"
-    "/administrative expense",
+    "/general, and administrative/general, administrative/administrative expense",
     "经营现金流/经营性现金流/经营活动现金流/经营活动产生的现金/经营活动产生现金/经营活动所得现金/经营活动所得的现金"
     "/经营活动所用现金/经营活动所用的现金/经营活动净现金/经营活动现金净流/经营活动提供的现金/经营现金净流/经营所得现金"
     "/营运现金流/operating activities/operating cash flow/cash flows from operations/cash flow from operations"
@@ -41,6 +41,20 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "资本开支/资本支出/资本性支出/资本性开支/购建固定资产/购买物业、厂房/购置物业、厂房/购买物业、设备"
     "/capital expenditure/purchases of property/purchase of property/additions to property/acquisition of property"
     "/purchases related to property/investments in property/expenditures for property",
+    "履约费用/履约开支/fulfillment",
+    "商品交易总额/电商商品交易总额/电商gmv/成交总额/总交易额/gmv/gross merchandise volume/gross merchandise value",
+    "每股收益/每股盈利/每股盈余/每股溢利/每股净收益/每股净利润/每股净亏损/每股净（亏损）╱利润/每股亏损/每股（亏损）╱盈利/每股基本盈利/每股基本收益"
+    "/每股基本及摊薄/每股基本（亏损）╱盈利/每股摊薄盈利/每股摊薄收益/每股摊薄（亏损）╱盈利/每股普通股净亏损"
+    "/每股普通股和每股存托凭证收益/每股普通股和每股存托凭证亏损/每股普通股╱美国存托股份基本及摊薄净利润"
+    "/每股普通股╱美国存托股份基本及摊薄净亏损/每股美国存托股摊薄收益/每股美国存托股稀释收益/每股美国存托股净收益"
+    "/每股美国存托股份净收益/earnings per share/earnings (loss) per share/earnings per ordinary share"
+    "/earnings per diluted share/net income per share/net income per common share/net income per diluted share",
+    "扣非净利润/扣非归母净利润/扣非后净利润/扣非净利/扣除非经常性损益的净利润/扣除非经常性损益后的净利润"
+    "/扣除非经常性损益后净利润/扣除非经常性损益后归属于本行股东的净利润",
+    "经调整净利润/经调整利润净额/经调整溢利净额/经调整（亏损）╱溢利净额/经调整溢利╱（亏损）净额/经调整净（亏损）╱利润"
+    "/经调整股东应占溢利/非公认会计准则净利润/非公认会计准则下归属于公司股东的净利润/非美国公认会计准则净利润"
+    "/非国际财务报告准则本公司权益持有人应占盈利/非美国公认会计准则下归属于普通股股东的净利润"
+    "/non-gaap net income/adjusted net income",
 ))
 # 一个时点上还有多少的：应收、应付、现金、资产。现金流量表里同名的一行，记的是它这一期变了多少。
 _BALANCES = tuple(tuple(names.split("/")) for names in (
@@ -69,14 +83,38 @@ _RATIOS = tuple(tuple(names.split("/")) for names in (
     "/应付款项与应付票据周转天数/应付贸易账款周转日数/应付贸易款项周转天数/应付贸易款项周转期",
     "资产负债率/资产负债比率/资本负债比率/资本负债率/负债比率/杠杆比率/净负债率/净负债比率/gearing ratio",
     "净资产收益率/净资产回报率/股本回报率/权益回报率/股东权益回报率/股东回报率/return on equity",
+    "投入资本回报率/资本回报率/return on invested capital/return on investment",
+    "有效税率/实际税率/有效所得税率/实际所得税率/有效所得税税率/实际所得税税率/effective tax rate"
+    "/effective income tax rate",
+    "派息率/派息比率/派付比率/分红率/分红比例/股息支付率/股利支付率/现金分红金额占合并报表中归属于上市公司"
+    "/payout ratio",
 ))
 _EVERY = (*_NAMES, *_BALANCES, *_RATIOS)
+# 费用占收入的几成。财报里很少写「研发费用率」，写的是「研发开支占收入的百分比」，或者在金额旁边多一列、下面多一行。
+_SPENT = {
+    name: names for names in _EVERY if names[0] in ("研发费用", "销售费用", "管理费用", "履约费用")
+    for name in names if re.search("(?:费用|开支|支出|投入)$", name)}
+_SHARE = r"(?:率|占(?:总|营业)?(?:收入|营收)?的?(?:比[例重率]?|百分比))"
+# 读者的简称。只写「现金」两个字的，问的是手上有多少。
+_SHORT = {
+    "现金": "现金储备", "税率": "有效税率", "所得税率": "有效税率", "扣非": "扣非净利润",
+    "调整后净利润": "经调整净利润", "roe": "净资产收益率", "roic": "投入资本回报率", "eps": "每股收益",
+    "capex": "资本开支", "fcf": "自由现金流", "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额",
+}
 _ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷"))  # 前面还连着字的是别的：「其他应付款项」「短期借款」
 _ANOTHER = re.compile("库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)")
-_CASH = "现金"  # 只写这两个字的，问的是手上有多少
-_ASKED = re.compile("(?:" + "|".join(sorted(
-    (name for names in _EVERY for name in names if not name.isascii()), key=len, reverse=True))
-    + f"|{_CASH}(?![流分股红奶牛回及等净结折管]))(?!率)")
+
+
+def _any(names: Iterable[str]) -> str:
+    """长的在前：「扣非净利润」不能先认成「扣非」。英文的简称前后不连着字母。"""
+    longest = sorted(names, key=len, reverse=True)
+    return "|".join(rf"(?<![a-z]){name}(?![a-z])" if name.isascii() else name for name in longest)
+
+
+_ASKED = re.compile(
+    f"(?P<spent>{_any(_SPENT)}){_SHARE}"
+    f"|(?:{_any(name for names in _EVERY for name in names if not name.isascii())})(?!率)"
+    f"|(?P<short>{_any(set(_SHORT) - {'现金'})}|现金(?![流分股红奶牛回及等净结折管]))(?!率)", re.I)
 
 # 「高毛利率收入贡献增加」「毛利率较高的产品」「销售费用中的雇员福利开支」：拿它形容别的，没在说它是多少。
 _ADJECTIVE_BEFORE = re.compile(r"(?:[高低占]|资本化的?)$")
@@ -103,9 +141,19 @@ _RATE = re.compile(
     r"(?:〔[^〕]*+〕)?+(?:率|占[^，。；：\d]{1,12}?(?:百分比|比[例重率]|\d[\d.]*+[%％])"
     r"|\s(?:margin|percentage|rate|as a (?:percentage|percent|%))\b)", re.I)
 # 英文的中间还隔着是哪一期：「… for the years ended December 31, 2025 and 2024 was $7,408 million」。
+_BEFORE_VALUE = r"(?:（[^）]*+）)?+(?:[^。；;]{0,45}?|(?:〔[^〕]*+〕|(?!\.\s)[^;〔㐀-鿿]){0,90}?)"
 _VALUE = re.compile(
-    r"(?:（[^）]*+）)?+(?:[^。；;]{0,45}?|(?:〔[^〕]*+〕|(?!\.\s)[^;〔㐀-鿿]){0,90}?)"
-    r"(\d[\d,.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d|\d{1,3},\d{3})")
+    _BEFORE_VALUE
+    + r"(\d[\d,.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d|\d{1,3},\d{3})")
+_EACH = re.compile(_BEFORE_VALUE + r"(\d[\d.]*\s?(?:元|美元|分|港仙|cents|[%％])|[$¥€]\s?\d)")  # 每股几元几角
+# 「销售和市场费用为 543 亿元，占收入比例 21.9%」「R&D expenses as a percentage of revenue increased from 7% to 9%」。
+_PER_SALES = re.compile(
+    r".(?<=率)|.(?:〔[^〕]*+〕)?+(?:率|[^。；;]{0,70}?(?:占[^，。；：\d]{0,10}?(?:收入|收益|营业额|营收|比[例重率]|百分比)"
+    r"|\bpercent(?:age)? of [a-z ]{0,30}))[^。；;]{0,30}?\d[\d.]*\s?(?:[%％]|个?百分点|basis points)", re.I)
+# 表里占收入几成的：行名、列名里写着，或者金额旁边一列只写「%」。「变动%」不是。
+_SHARE_OF = re.compile(
+    r"占.{0,10}?(?:收入|收益|营业额|营收)|比率|(?:\bpercent(?:age)?\b.{0,20}|%\s)\bof\b"
+    r"|(?<![变动增减比])\s%$", re.I)
 _DAYS = re.compile(r"[^。；;]{0,45}?((?<!月)(?<![\d.])\d{1,3}(?:\.\d+)?\s?(?:[天日]|days))")
 _ASSUMED = re.compile(r"假设|减值测试|assum", re.I)  # 商誉减值测试里假设的毛利率
 # 「受净利率提升至9.6%所带动，股本回报率……」「被资本开支付款651亿元抵销」说的是别的。英文的一串里也这么带一句。
@@ -119,8 +167,9 @@ _STATES = re.compile(
 _BROUGHT = re.compile("带来了?|带动了?|推动了?|驱动|导致|使得|促使")  # 前面写的是原因，不是谁的
 # 指标前面只剩这些的，说的是整个公司。
 _OVERALL = re.compile(
-    r"截至|20\d\d(?:财政?)?年|\d{1,2}月(?:\d{1,2}日)?|[前第首]?[一二三四1-4\d]{1,2}个?(?:季度?|月)|[上下]半年"
-    r"|\d+|加权|[本同全当年半季度财政报告期间内]{1,6}|归属于|归母|上市|股东|权益|持有人|应占|集团|公司|我们|整体|综合|合并|平均"
+    r"归属于?[^，。；的]{0,24}?(?:公司|集团)|截至|20\d\d(?:财政?)?年|\d{1,2}月(?:\d{1,2}日)?"
+    r"|[前第首]?[一二三四1-4\d]{1,2}个?(?:季度?|月)|[上下]半年|\d+|加权|[本同全当年半季度财政报告期间内]{1,6}|归属于|归母|上市|股东|权益|[持拥]有人|应占|集团|母?公司|我们"
+    r"|整体|综合|合并|平均|基本|稀释|摊薄|普通股?|美国存托股份?"
     r"|主营业务|(?:产品|商品)?销售|营业|经营|税前|毛利|利润|溢利|盈利|收入|实现|达成|录得|取得|带动|推动|导致"
     r"|[提上]升|提高|改善|优化|影响|使得|下降|经?调整后?|非公认会计准则|扣非"
     r"|其中|因此|所以|然而|尽管|虽然|以及|同时|此外|同比|环比|按[年季月]比?|[的之止于自在而令使致及和与由总净毛较但惟故]|\W")
@@ -128,7 +177,7 @@ _NAMED_WHOLE = re.compile("集团|公司|我们|整体|综合|合并")
 _WHOLE = frozenset(("our", "total", "consolidated", "overall", "company"))
 _PLAIN = _WHOLE | frozenset(
     "the its in of and or by on to as with a both for from cash net gaap non-gaap quarterly annual lower higher"
-    " improved increased decreased trade current short-term".split())
+    " improved increased decreased trade current short-term basic diluted".split())
 _FOR_A_PART = re.compile(
     r"(?:〔[^〕]*+〕|\s(?:percentage|rate))*+\s(?:for|in|of|from|at|total)\s(?!(?:the\s)?(?:(?:three|six|nine|twelve|first"
     r"|second|third|fourth|fiscal|quarter|year|same|prior|current|period|company|years)\b|[\d$])"
@@ -140,8 +189,10 @@ _PART_HEADING = re.compile(
 _PERIOD = re.compile(r"20\d\d|季度?|年度|compared|versus|\bvs\b|months|weeks", re.I)
 # 表里的行名写到这里就完了（「Gross margin percentage〔毛利率〕」），后面还有别的，是其中一块的。
 _ROW_ENDS = re.compile(
-    r"(?:〔[^〕]*+〕|\W|\d|s\b|percentage|rate|ttm\b|as an?\b|of\b|net\b|sales|revenues?|total|expenses?|costs?|loss"
-    r"|(?:plant )?and equipment|[^\x00-\x7f])*+$", re.I)
+    r"(?:〔[^〕]*+〕|[（(][a-z]{1,5}[)）]|\W|\d|s\b|percentage|rate|ttm\b|basic|diluted|as an?\b|of\b|net\b|sales"
+    r"|revenues?|total|expenses?|costs?|loss|(?:plant )?and equipment|[^\x00-\x7f])*+$", re.I)
+# 「计算每股摊薄盈利时用作分母的加权平均数」「Weighted-average shares used in computation of earnings per share」。
+_USED = re.compile(r"^(?:用[以于作来])?计算|分[子母]|\bused (?:in|to) (?:the )?(?:comput|calculat)", re.I)
 
 
 # 「CCG $9,317；DCAI $3,422；Total $12,739」：一列是一块业务，整个公司的在利润表里有单独的一行。
@@ -150,11 +201,15 @@ _SUMMED = re.compile(r"(?:^|\s)(?:total|合计|总计)$", re.I)
 
 def asked(text: str) -> list[tuple[str, list[str]]]:
     """问的话里写着的指标，各是怎么问的、财报里有哪些写法，问的那个写法在最前面。"""
-    found = {said: "现金储备" if said == _CASH else said for said in _ASKED.findall(text)}
-    return [
-        (said, [name, *(other for names in _EVERY if name in names for other in names if other != name)])
-        for said, name in found.items()
-    ]
+    found: dict[str, list[str]] = {}
+    for match in _ASKED.finditer(text):
+        name = match[0]
+        if spent := match["spent"]:
+            found[name] = [_SPENT[spent][0] + "率", *_SPENT[spent]]
+            continue
+        name = _SHORT[name.casefold()] if match["short"] else name.casefold()
+        found[match[0]] = [name, *(other for names in _EVERY if name in names for other in names if other != name)]
+    return list(found.items())
 
 
 def named(text: str) -> bool:
@@ -162,7 +217,10 @@ def named(text: str) -> bool:
 
 
 def is_it(text: str, at: int, name: str) -> bool:
-    """text 从 at 写着的是 name，还是包着它的另一样东西：「库存股份」不是库存，「短期借款」只是借款里的一种。"""
+    """text 从 at 写着的是 name，还是包着它的另一样东西：「库存股份」不是库存，「短期借款」只是借款里的一种，「截至 30
+    日活跃门店」说的不是日活。"""
+    if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit():
+        return False
     longer = _ANOTHER.match(text, at)
     return (longer is None or longer.end() - at <= len(name)) and (
         name not in _ALONE or at == 0 or re.match(r"[^㐀-鿿]|[的及和与]", text[at - 1]) is not None)
@@ -201,15 +259,22 @@ class Metric:
         """问的是一个时点上还有多少的。"""
         return any(self.forms[0] in names for names in _BALANCES)
 
+    @property
+    def per_sales(self) -> bool:
+        """问的是占收入的几成：「研发费用率」。"""
+        return self.forms[0].endswith("费用率")
+
     def sums(self, line: str, start: int, end: int) -> bool:
         """line[start:end] 报的是加总了的现金。财务状况表里一行只是其中一样，百度的「现金及现金等价物」310 亿元，
         「现金及投资总额」2,766 亿元。"""
         told = self._told(line, start, end) if self.held else None
         return told is not None and _SUMS.match(line, told[0]) is not None
 
-    def row_off(self, label: str, columns: Sequence[str], heading: str) -> float:
+    def row_off(self, label: str, columns: Sequence[str], heading: str, below: str) -> float:
         """表里这一行离「整个公司的它是多少」有多远：是其中一块业务的（「Gross margin energy generation and storage
-        segment」），是 1；只写占收入的百分之几，近一些。"""
+        segment」），是 1；只写占收入的百分之几，近一些。below 是它下面一行。
+
+        问的就是占收入几成的（「研发费用率」），报了这个的最近，只有金额的和一块业务的一样远。"""
         if self.held:
             # 「Total current assets〔流动资产合计〕」也写着「资产合计」。
             label = _NET_OF.sub("", re.sub("[〔〕]", " ", label))
@@ -220,8 +285,10 @@ class Metric:
         after = max((to for _at, to in said), default=0)
         summed = [_SUMMED.search(column) is not None for column in columns]
         if (self._of_a_part(label, 0, len(label), heading) or after and not _ROW_ENDS.match(label, after)
-                or any(summed) and not all(summed)):
+                or _USED.search(label) or any(summed) and not all(summed)):
             return 1.0
+        if self.per_sales:
+            return -0.5 if any(map(_SHARE_OF.search, (label, *columns, below.partition("：")[0]))) else 0.8
         return 0.4 * (bool(said) and all(self._rate(label, to) for _at, to in said))
 
     def off(self, line: str, start: int, end: int, heading: str) -> float:
@@ -232,7 +299,7 @@ class Metric:
         if explains or self._of_a_part(line, start, end, heading):
             return 1.0
         if self._told(line, start, end):
-            return 0.0
+            return 0.5 * (self.per_sales and not any(_PER_SALES.match(line, to - 1) for _at, to in said))
         return 0.2 if any(self._rate(line, to) for _at, to in said) else 0.4
 
     def _of_a_part(self, line: str, start: int, end: int, heading: str) -> bool:
@@ -293,8 +360,11 @@ class Metric:
     def _told(self, line: str, start: int, end: int) -> tuple[int, int] | None:
         """报了数的头一处。「……评估各分部的资本性支出，前三季度资本性支出为74亿元」报的是后一处的。"""
         said = [(at, to) for at, to in self._said(line, start, end) if not self._rate(line, to)]
+        if self.per_sales and (rated := [(at, to) for at, to in said if _PER_SALES.match(line, to - 1)]):
+            said = rated
         for (at, to), (after, _to) in pairwise([*said, (len(line), 0)]):
-            value = (_DAYS if "周转" in line[at:to + 6] else _VALUE).match(line, to)
+            each = re.match("每股|.*per .*share", line[at:to], re.I)
+            value = (_DAYS if "周转" in line[at:to + 6] else _EACH if each else _VALUE).match(line, to)
             if value and value.start(1) < after and not self._explains(line, at):
                 return at, to
         return None
