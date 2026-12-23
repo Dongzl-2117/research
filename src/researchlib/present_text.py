@@ -411,6 +411,7 @@ def rejoin_broken_paragraphs(text: str) -> str:
 _OPENERS = "《「『【〈（"
 _CLOSERS = {"》": "《", "」": "「", "』": "『", "】": "【", "〉": "〈", "）": "（", "”": "“", "’": "‘"}
 _HAN = re.compile(r"[㐀-鿿]")
+_CURLY = re.compile("[“”]")
 # 「网友：」「方伟：」这样的说话人开头是另一个人的话，「4、」「（2）」「第三，」开头是下一条，都不接。
 _SPEAKER_LEAD = re.compile(r"^[^\s：:，。]{1,12}[：:]")
 _ITEM_LEAD = re.compile(r"^(?:\d+\s*[、.．)）]|[（(]\d+[）)]|第[一二三四五六七八九十\d]+[，、：:])")
@@ -436,10 +437,51 @@ def _dangling_opener(line: str) -> bool:
     return line.count(last) > line.count(closer)
 
 
+# 往后看几段，找闭上这个引号的那一个。
+_QUOTE_AHEAD = 12
+
+
+def _opens_quote(lines: list[str], mask: list[bool], index: int) -> bool:
+    """这一行以开引号结尾，引的话在后面几段：「我对之前疑虑的“」「一个大 IP 掉下去怎么办」「”也有了答案」，
+    中间那段原来是加粗的。后面几段里要有闭上它的那个；一直到头都没有的（检索的一段在引号中间断开），前面是一句话的结尾就
+    算闭引号写反了（「都白干了。“」），不接。这一行里前面还有一个没闭上的，末尾这个也是写反了的。"""
+    line = lines[index].strip()
+    if line[-1] != "“" or line.count("“") != line.count("”") + 1:
+        return False
+    depth, at = 1, index
+    for _ in range(_QUOTE_AHEAD):
+        at = _next_prose(lines, mask, at)
+        if at is None:
+            return line[:-1].rstrip()[-1:] not in ("", "。", "！", "？", "”")
+        for mark in _CURLY.findall(lines[at]):
+            depth += 1 if mark == "“" else -1
+            if not depth:
+                return True
+    return False
+
+
 def _glue(left: str, right: str) -> str:
     if left and right and left[-1].isascii() and left[-1].isalnum() and right[0].isascii() and right[0].isalnum():
         return left + " " + right
     return left + right
+
+
+def _merge(lines: list[str], mask: list[bool], index: int, nxt: int) -> None:
+    """把 nxt 这一行接到 index 这一行后面。"""
+    indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
+    lines[index] = indent + _glue(lines[index].strip(), lines[nxt].strip())
+    _delete_line(lines, mask, nxt)
+
+
+def _comma_continues(lines: list[str], mask: list[bool], index: int) -> bool:
+    """逗号结尾，下一段是它的后半句。只接只隔了空行的下一段：同一段里的单个换行（星球帖子里常见）是作者自己断的行；
+    隔着图的照 rejoin_broken_paragraphs 的老规矩，字留在图后面。"""
+    nxt = _next_prose(lines, mask, index)
+    return (
+        nxt is not None and lines[index].rstrip().endswith("，") and nxt > index + 1
+        and _only_blanks_between(lines, index, nxt)
+        and not _SPEAKER_LEAD.match(lines[nxt].strip()) and not _ITEM_LEAD.match(lines[nxt].strip())
+    )
 
 
 def _rejoin_split_sentences(lines: list[str], mask: list[bool]) -> bool:
@@ -448,35 +490,25 @@ def _rejoin_split_sentences(lines: list[str], mask: list[bool]) -> bool:
     changed = False
     index = 0
     while index < len(lines):
-        if not _is_prose_line(lines[index], mask[index]):
-            index += 1
-            continue
-        current = lines[index].strip()
-        nxt = _next_prose(lines, mask, index)
+        nxt = _next_prose(lines, mask, index) if _is_prose_line(lines[index], mask[index]) else None
         if nxt is None:
             index += 1
             continue
-        following = lines[nxt].strip()
-        if not _HAN.search(current + following):
+        current, following = lines[index].strip(), lines[nxt].strip()
+        if not _HAN.search(current + following) or _ITEM_LEAD.match(following):
             index += 1
             continue
-        if _ITEM_LEAD.match(following):
+        if quoting := _opens_quote(lines, mask, index):
+            # 引的那段自己还没说完的先接完，隔着的图才不会落在它的半句话中间。
+            while _comma_continues(lines, mask, nxt):
+                _merge(lines, mask, nxt, _next_prose(lines, mask, nxt))
+        if not (
+            quoting or _dangling_opener(current) or _unpaired_closer(following)
+            or _comma_continues(lines, mask, index)
+        ):
             index += 1
             continue
-        join = (
-            _dangling_opener(current)
-            or _unpaired_closer(following)
-            # 逗号结尾只接只隔了空行的下一段：同一段里的单个换行（星球帖子里常见）是作者自己断的行；
-            # 隔着图的照 rejoin_broken_paragraphs 的老规矩，字留在图后面。
-            or (current.endswith("，") and not _SPEAKER_LEAD.match(following)
-                and nxt > index + 1 and _only_blanks_between(lines, index, nxt))
-        )
-        if not join:
-            index += 1
-            continue
-        indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
-        lines[index] = indent + _glue(current, following)
-        _delete_line(lines, mask, nxt)
+        _merge(lines, mask, index, nxt)
         changed = True
     return changed
 
