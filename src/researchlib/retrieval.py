@@ -41,6 +41,7 @@ from researchlib.mentions import (
     load_company_rows,
     title_subject,
 )
+from researchlib.own_words import OwnWords
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
 
@@ -1428,14 +1429,14 @@ def substance(body: str) -> float:
     return _body_features(body or "")[0]
 
 
-def _substance(text: str) -> float:
+def _units(text: str, enough: float = float("inf")) -> float:
+    """多少个字：汉字按字，英文一个词折成 EN_WORD_UNITS 个。光汉字就到 enough 的，英文词不再数。"""
     cjk = len(_CJK.findall(text))
-    if cjk >= SUBSTANCE_UNITS:
-        # 汉字已经够数，系数就是 1，英文词不用再数。
-        factor = 1.0
-    else:
-        units = cjk + EN_WORD_UNITS * len(_EN_WORD.findall(text))
-        factor = min(1.0, max(units, THIN_TEXT_UNITS) / SUBSTANCE_UNITS) ** 0.5
+    return cjk if cjk >= enough else cjk + EN_WORD_UNITS * len(_EN_WORD.findall(text))
+
+
+def _substance(text: str) -> float:
+    factor = min(1.0, max(_units(text, SUBSTANCE_UNITS), THIN_TEXT_UNITS) / SUBSTANCE_UNITS) ** 0.5
     # 两种编号都要半角括号或八位连着的数字，没有就不用跑那两条慢正则。
     if ("(" in text and len(_CITATION.findall(text)) >= 3) or (
         _EIGHT_DIGITS.search(text) is not None and len(_CITATION_RUN.findall(text)) >= 2
@@ -3156,6 +3157,38 @@ def cap_per_article(fragments: list[Fragment], per_article: int = FRAGMENT_PER_A
     return listed
 
 
+# 截图里作者没开口、都是别人在说的（群友、转发的帖子、豆包的回答），排序时打的折。问的就是说话的那个人时不打。
+BORROWED_SHARE = 0.6
+# 去掉别人说的以后，作者自己的话不到这么多个字的不列：聊天截图里只剩一句「对的」，没有东西可读。
+OWN_LEAST = 20
+
+
+def _own_first(conn, sources, query: Query, fragments: list[Fragment]) -> list[Fragment]:
+    """每一段只留作者自己说的（OwnWords），整段都是别人说的不列；按留下来的字重新算信息量，再按分数排。
+
+    分数是照整块字算的：一张聊天截图里别人说了两百字，作者只回了一句「对的」，搜「酒店」也排得进第一页。
+    """
+    own = OwnWords(conn, sources, [block for fragment in fragments for block in fragment.blocks])
+    kept: list[Fragment] = []
+    for fragment in fragments:
+        blocks = [
+            replace(block, body=body) for block in fragment.blocks if (body := own(block, block.body or "")).strip()
+        ]
+        if not blocks:
+            continue
+        peak = next((block for block in blocks if block.ord == fragment.peak.ord), blocks[0])
+        mine = replace(fragment, blocks=blocks, peak=peak)
+        share = 1.0
+        if mine.text != fragment.text:
+            if _units(mine.text) < OWN_LEAST:
+                continue
+            share = _substance(mine.text) / _substance(fragment.text)
+        if (names := own.borrowed(peak, peak.body or "")) and not any(name in query.raw for name in names):
+            share *= BORROWED_SHARE
+        kept.append(replace(mine, score=fragment.score * share))
+    return sorted(kept, key=lambda fragment: -fragment.score)
+
+
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
 ) -> FragmentResult:
@@ -3188,6 +3221,7 @@ def search_fragments(
                          (p.article_id, p.ord) not in seed_keys]
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
+    fragments = _own_first(conn, sources, query, fragments)
     counts = full_match_counts(conn, query, effective)
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments

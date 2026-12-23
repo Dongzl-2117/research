@@ -95,6 +95,19 @@ def test_pieces_too_short_or_too_long_are_brought_into_reach():
     assert readable.measure(cut.text) <= arrange.CUT_MOST and "真正省钱的是不请店员。" in cut.text
 
 
+def test_a_piece_never_stops_at_a_colon():
+    """「他是这样做的：」要说的在后面：带上下一句。下面没有了、带不下的，这一句也不摆。"""
+    ways = ("青石洗衣一家店一年收 26 万元，老板说他从来不请店员，机器坏了自己修。\n他把省钱的办法讲给我听：\n"
+            "机器一次买十台，厂家便宜两成；水电走晚上的价钱。\n下周写写我最近看的一本书。")
+    [cut] = arrange.settle(_reply(("省钱的办法", [_pick(3, 1, 2)])), _pages(_item(3, ways))).cuts
+    assert cut.text.endswith("水电走晚上的价钱。")
+    [cut] = arrange.settle(_reply(("省钱的办法", [_pick(3, 1, 2)])), _pages(_item(3, ways.split("\n机器")[0]))).cuts
+    assert cut.text.endswith("机器坏了自己修。")
+    long = ways.replace("机器一次买十台", "机器一次买十台" * 60)
+    [cut] = arrange.settle(_reply(("省钱的办法", [_pick(3, 1, 2)])), _pages(_item(3, long))).cuts
+    assert cut.text.endswith("机器坏了自己修。")
+
+
 def test_the_same_words_are_shown_once_but_two_quarters_are_two_things():
     """同一篇发在公众号和星球，或者自己又说了一遍，只留一处；句子差不多、数字不一样的是两件事。"""
     said = "这一季青石洗衣收入 3.1 亿元，比去年同一季多了 24%，多出来的一半是新开的店带来的，老店也涨了一点。"

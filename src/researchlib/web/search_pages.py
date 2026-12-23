@@ -27,7 +27,6 @@ from markupsafe import Markup
 from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
-from researchlib.own_words import own_words
 from researchlib.present_text import polish_display_text
 from researchlib.retrieval import analyze, full_match_counts, search_articles, search_fragments
 from researchlib.snippets import highlight_snippet, highlight_title
@@ -189,7 +188,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     if not (found.query and found.query.terms):
         return None
     zone = settings.display_timezone
-    fragments = _own_words(conn, sources, found.fragments)
+    fragments = found.fragments
     titles = display_titles(
         conn,
         [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
@@ -301,20 +300,6 @@ def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more
         "more": fragment.more if more else 0,
         "more_href": more,
     }
-
-
-def _own_words(conn, sources, fragments):
-    """别人在评论区、聊天截图里说的不当成作者的摆出来（own_words），整段都是别人说的不列。"""
-    keep = own_words(conn, sources, [block for fragment in fragments for block in fragment.blocks])
-    kept = []
-    for fragment in fragments:
-        blocks = [
-            replace(block, body=body) for block in fragment.blocks if (body := keep(block, block.body or "")).strip()
-        ]
-        if blocks:
-            peak = next((block for block in blocks if block.ord == fragment.peak.ord), blocks[0])
-            kept.append(replace(fragment, blocks=blocks, peak=peak))
-    return kept
 
 
 # —— 一篇一张卡片 ——

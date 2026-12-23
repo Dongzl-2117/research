@@ -229,7 +229,7 @@ def _cut(pick: dict, pages: Mapping[int, Page]) -> Cut | None:
 
 
 def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
-    """从第 first 句到第 last 句（从 0 数）。太长的从两头去，留着画线的那半句；断在半句上的补完整；太短的往外带。"""
+    """从第 first 句到第 last 句（从 0 数）。太长的从两头去，留着画线的那半句；太短的往外带；话没说完的补完整。"""
     count = len(page.units)
     marked = page.find(key) or (first, first)
     if not first <= marked[0] <= marked[1] <= last:
@@ -242,12 +242,15 @@ def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
         if not first or not _hangs(page, first) or page.size(first - 1, last) > CUT_MOST:
             break
         first -= 1
-    while last + 1 < count and _unfinished(page, last) and page.size(first, last + 1) <= CUT_MOST:
-        last += 1
     while page.size(first, last) < CUT_LEAST and last + 1 < count:
         last += 1
     while page.size(first, last) < CUT_LEAST and first:
         first -= 1
+    while last + 1 < count and _open(page, last) and page.size(first, last + 1) <= CUT_MOST:
+        last += 1
+    # 「他们是这样做的：」下面没有了、带不下的，这一句也不摆。
+    while last > marked[1] and readable.announces(page.sentence(last)):
+        last -= 1
     text = page.text(first, last)
     return Cut(number, text, _key(text, key))
 
@@ -255,6 +258,11 @@ def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
 def _hangs(page: Page, index: int) -> bool:
     """从这一句开始摆，看不懂在说谁：接着上一句说的，或者长句子断开的后半截。"""
     return readable.leans(page.sentence(index)) or _unfinished(page, index - 1)
+
+
+def _open(page: Page, index: int) -> bool:
+    """停在这一句，话还没说完。"""
+    return _unfinished(page, index) or readable.announces(page.sentence(index))
 
 
 def _unfinished(page: Page, index: int) -> bool:
