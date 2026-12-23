@@ -519,31 +519,12 @@ def test_phrase_drops_the_sub_words_zhparser_adds():
     assert reduce_phrase("") == ""
 
 
-def test_a_run_of_single_characters_is_searched_as_it_is_written():
-    from researchlib.retrieval import _run_token
-
-    # 从第一个实字到最后一个实字原样连着，中间的虚字留着；两头的虚字掐掉。
-    assert _run_token([("底", "n"), ("和", "c"), ("顶", "v")]) == "底和顶"
-    assert _run_token([("的", "u"), ("底", "n"), ("和", "c"), ("顶", "v"), ("在", "p")]) == "底和顶"
-    # 没进词典的词切出来就是一串实字。
-    assert _run_token([("抖", "v"), ("音", "n")]) == "抖音"
-    assert _run_token([("邱", "n"), ("国", "n"), ("鹭", "x"), ("的", "u")]) == "邱国鹭"
-    # 紧贴在前面的副词是意思的一部分，别的虚字不是。
-    assert _run_token([("不", "d"), ("懂", "v"), ("不", "d"), ("做", "v")]) == "不懂不做"
-    assert _run_token([("他", "r"), ("说", "v"), ("要", "v"), ("等", "v")]) == "说要等"
-    assert _run_token([("还", "d"), ("能", "v"), ("涨", "v"), ("吗", "y")]) == "还能涨"
-    # 只有一个实字：带上前面那个字，连词、介词不带，前面没有就不要。
-    assert _run_token([("谁", "r"), ("更", "d"), ("强", "a")]) == "更强"
-    assert _run_token([("的", "u"), ("底", "n")]) == "的底"
-    assert _run_token([("和", "c"), ("顶", "v")]) == ""
-    assert _run_token([("对", "p"), ("酒", "n")]) == ""
-    assert _run_token([("买", "v"), ("吗", "y")]) == ""
-    assert _run_token([("底", "n")]) == ""
-    assert _run_token([("的", "u"), ("了", "u")]) == ""
-
-
 def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypatch):
     from researchlib import retrieval
+
+    # 库里没写过的，照字面认。
+    monkeypatch.setattr(retrieval, "_corpus_stats", lambda _conn: (10, 100.0))
+    monkeypatch.setattr(retrieval, "_written", lambda _conn, _text, _total: 0)
 
     def tokens(text, parsed):
         monkeypatch.setattr(retrieval, "_segment", lambda _conn, _text: parsed)

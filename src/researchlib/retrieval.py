@@ -27,7 +27,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from researchlib import embeddings
+from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
 from researchlib.financial_evidence import numeric_signature
@@ -42,6 +42,7 @@ from researchlib.mentions import (
     title_subject,
 )
 from researchlib.own_words import OwnWords
+from researchlib.query_words import KEEP_TYPES
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
 
@@ -60,12 +61,6 @@ STOPWORDS = frozenset(
 EN_STOPWORDS = frozenset(
     {"the", "and", "for", "with", "what", "how", "why", "about", "does", "did", "are", "was", "is", "of", "to", "in"}
 )
-# zhparser 词性：保留名词、动词、形容词、成语、简称、习用语、未知词、外文和数字、状态词、区别词、词根、处所词。
-KEEP_TYPES = frozenset("nvaijlxezbgs")
-# 连词、介词（和、与、在、对）：只把前后连起来，不修饰后面那个字。「和顶」「对酒」不成词。
-LINKING_TYPES = frozenset("cp")
-# 副词（不、更、最、还）：修饰紧跟着的那个字。
-ADVERB_TYPE = "d"
 RECENT_WORDS = ("最近", "近期", "最新", "目前", "现在", "这周", "本周", "今年", "如今", "这段时间")
 TIMELINE_WORDS = (
     "梳理", "变化", "演变", "历史", "时间线", "按时间", "历年", "这些年", "一直", "前后", "脉络", "怎么变",
@@ -76,6 +71,8 @@ K1 = 1.2
 B = 0.4
 CANDIDATES = 1500
 DF_TTL_S = 600.0
+# 认一句话里的词，最多去库里数这么多截（一截 1 到 15 毫秒）。
+WRITTEN_LOOKUPS = 40
 
 
 @dataclass(frozen=True)
@@ -278,7 +275,7 @@ _EXCLUDE = re.compile(r"(?:^|(?<=[ \t\u3000]))[-－](?=[A-Za-z\u3400-\u9fff])([^
 _EXCLUDE_LINES = re.compile(r"(?<=[ \t\u3000])[-－](?=[A-Za-z\u3400-\u9fff])([^\s]+)")
 _QUOTED_EXCLUDE = re.compile(r'(?:^|(?<=\s))[-－](?:"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』)')
 _YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
-_LATIN_WORD = re.compile(r"^[A-Za-z][A-Za-z0-9.+\-]*$")
+_LATIN_WORD = re.compile(r"^(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9.+\-]*$")
 _CJK = re.compile(r"[㐀-鿿]")
 _SPLITTER = "，"
 # 文章指代必须直接处在比较句尾结构中，不能把日本文化、脚本文件里的「本文」当指代。
@@ -563,69 +560,49 @@ def _segment(conn, text: str) -> list[tuple[str, str]]:
     return [(row["token"], row["alias"]) for row in rows]
 
 
-def _run_token(run: list[tuple[str, str]]) -> str:
-    """挨着写的几个单字（字, 词性）里，取出要搜的那一截。
+def _searchable(piece: query_words.Piece) -> bool:
+    """切出来的一截能不能单独拿去找。"""
+    if piece.kind not in KEEP_TYPES or len(piece.text) < 2:
+        return False
+    if _is_cjk(piece.text):
+        return piece.text not in STOPWORDS
+    if piece.text.isdigit():
+        return len(piece.text) > 2 and not _YEAR.fullmatch(piece.text)
+    return bool(_LATIN_WORD.match(piece.text)) and piece.text.lower() not in EN_STOPWORDS
 
-    没进词典的词切出来就是一串单字（抖音、台积电、人名），所以连着的单字要当一个词搜；索引里它们是首尾相接的
-    二元组，整截按短语查正好对得上。从第一个实字到最后一个实字原样连着，中间夹着的虚字留着：
-    「牛市的底和顶在哪里」搜「底和顶」三个字连着写的地方。两头的虚字掐掉，只有紧贴在前面的副词留下
-    （「不懂不做」的「不」、「更强」的「更」是意思的一部分）。
-    只有一个实字时带上前面那个字（「的底」），前面是连词、介词不带（「和顶」不成词），前面没有单字就不要：
-    单个字在索引里多半并在二元组里，单独搜不全。
-    """
-    content = [index for index, (_char, kind) in enumerate(run) if kind in KEEP_TYPES]
-    if not content:
-        return ""
-    first, last = content[0], content[-1]
-    lead = run[first - 1][1] if first > 0 else ""
-    if last > first:
-        start = first - 1 if lead == ADVERB_TYPE else first
-        return "".join(char for char, _kind in run[start:last + 1])
-    if lead and lead not in LINKING_TYPES:
-        return run[first - 1][0] + run[first][0]
-    return ""
+
+def _written(conn, text: str, total: int) -> int:
+    """库里多少块连着写了这几个字。"""
+    forms = _usable_forms(conn, [text])
+    return _document_frequency(conn, Term(text, "word", 0, forms=forms), total) if forms else 0
 
 
 def _content_tokens(conn, text: str) -> list[str]:
-    tokens: list[str] = []
-    run: list[tuple[str, str]] = []  # 正在攒的一串挨着的单字
-    end = 0  # 上一个词在 text 里结束的位置
-
-    def close_run() -> None:
-        token = _run_token(run)
-        run.clear()
-        if token and token not in STOPWORDS and token not in tokens:
-            tokens.append(token)
-
+    pieces: list[query_words.Piece] = []
+    end = 0  # 上一截在 text 里结束的位置
     for token, kind in _segment(conn, text):
         token = token.strip()
-        if not token:
+        start = text.find(token, end) if token else -1
+        if start < 0:
             continue
-        start = text.find(token, end)
-        adjacent = start == end
-        if start >= 0:
-            end = start + len(token)
-        single = len(token) == 1 and _is_cjk(token)
-        # 中间隔着标点、空白或别的词，就不是连着写的。
-        if run and not (single and adjacent):
-            close_run()
-        if single:
-            run.append((token, kind))
-            continue
-        if kind not in KEEP_TYPES:
-            continue
-        if _is_cjk(token):
-            if len(token) < 2 or token in STOPWORDS:
-                continue
-        elif token.isdigit():
-            if len(token) < 3 or _YEAR.fullmatch(token):
-                continue
-        else:
-            if not _LATIN_WORD.match(token) or len(token) < 2 or token.lower() in EN_STOPWORDS:
-                continue
-        if token not in tokens:
-            tokens.append(token)
-    close_run()
+        end = start + len(token)
+        pieces.append(query_words.Piece(token, kind, start, end))
+    if not pieces:
+        return []
+    total, _avgdl = _corpus_stats(conn)
+    counts: dict[str, int] = {}
+
+    def written(part: str) -> int:
+        if part not in counts:
+            # 一句话最多问这么多次；再多就当没见过，照字面找。
+            counts[part] = _written(conn, part, total) if len(counts) < WRITTEN_LOOKUPS else 0
+        return counts[part]
+
+    found = query_words.words(
+        pieces, written, max(total, 1), searchable=_searchable,
+        skipped=lambda part: part in RECENT_WORDS or bool(_YEAR.fullmatch(part)),
+    )
+    tokens = [token for token in found if token not in STOPWORDS]
     # 同一句里长词包着的短词（「护城河」和另一处的「护城」）只留长的。
     return [t for t in tokens if not any(t != other and t in other for other in tokens)]
 

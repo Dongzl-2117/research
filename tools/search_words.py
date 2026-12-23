@@ -1,29 +1,52 @@
-"""一句话切出来的每一截，和右边那一截挨着写的有多少块。只读，不调模型。
-输出：句子<TAB>截/词性…<TAB>左|右 左块数 右块数 挨着块数 毫秒"""
-import sys, time
-from researchlib import db
+"""一句话按哪几个词去找：一个问题一行，每个词后面是它在库里有多少块。只读，不调模型，在 Mac mini 的容器里跑。
+
+词典里没有的词靠数库里的块认（researchlib/query_words.py），本机的库小、认不出来，要在正式库上看：
+
+    curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/search_words.py |
+        docker compose exec -T app python - --why 能力圈 反内卷
+
+--why 把数过的几截和各有多少块也印出来，末尾是这一句认词花的时间。
+还没合的分支和线上的比，做法见 tools/search_first_page.py 开头，把那里的脚本换成这一个。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+from researchlib import db, retrieval
 from researchlib.config import Settings
-CAP = 20000
-settings = Settings.from_env()
-seen = {}
-with db.connect(settings) as conn:
-    db.ensure_search_session(conn)
-    conn.execute("SET default_transaction_read_only = on"); conn.commit()
-    total = conn.execute("SELECT reltuples::bigint AS n FROM pg_class WHERE oid='article_chunks'::regclass").fetchone()["n"]
-    print("总块数", total)
-    def df(text):
-        if text not in seen:
-            began = time.perf_counter()
-            n = conn.execute("SELECT count(*) AS n FROM (SELECT 1 FROM article_chunks WHERE search_tsv @@ phraseto_tsquery('chinese', %s) LIMIT %s) s", (text, CAP)).fetchone()["n"]
-            seen[text] = (n, (time.perf_counter() - began) * 1000)
-        return seen[text]
-    for q in sys.argv[1:]:
-        rows = conn.execute("SELECT token, alias FROM query_tokens(%s)", (q,)).fetchall()
-        parts = [(r["token"], r["alias"]) for r in rows]
-        out = []
-        for (a, _x), (b, _y) in zip(parts, parts[1:]):
-            if a + b not in q: continue
-            n, ms = df(a + b)
-            out.append(f"{a}|{b} {df(a)[0]} {df(b)[0]} {n} {ms:.0f}ms")
-        print(q + "\t" + " ".join(f"{t}/{k}" for t, k in parts) + "\t" + "; ".join(out))
+from researchlib.mentions import load_company_rows
+from researchlib.sources import enabled_sources, load_sources
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("words", nargs="*", help="要搜的词，一个参数一次搜索")
+    parser.add_argument("--file", type=Path, help="问题清单（tools/quality_eval/queries.json 的样子）")
+    parser.add_argument("--why", action="store_true", help="印出数过的几截和花的时间")
+    args = parser.parse_args()
+    listed = [words for part in json.loads(args.file.read_text()).values() for words in part] if args.file else []
+    settings = Settings.from_env()
+    sources = enabled_sources(load_sources(settings.sources_path))
+    with db.connect(settings) as conn:
+        db.ensure_search_session(conn)
+        conn.execute("SET default_transaction_read_only = on")
         conn.commit()
+        companies = load_company_rows(conn)
+        for words in [*args.words, *listed]:
+            retrieval.reset_stats_cache()
+            began = time.perf_counter()
+            query = retrieval.analyze(conn, words, sources, company_rows=companies)
+            spent = (time.perf_counter() - began) * 1000
+            conn.commit()
+            print(f"{words}：" + " ".join(f"{term.text}（{term.df}）" for term in query.terms))
+            if args.why:
+                counted = [f"{key.partition(':')[2]} {found}" for key, (found, _at) in retrieval._df_cache.items()]
+                print(f"    {'，'.join(counted)}；{spent:.0f} 毫秒")
+
+
+if __name__ == "__main__":
+    main()
