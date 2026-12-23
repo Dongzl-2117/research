@@ -314,6 +314,29 @@ def test_where_a_newcomer_gets_stuck_goes_to_the_editor_with_passages_that_may_e
             assert "读者卡住的地方" not in model.text("edit") and kept["stats"]["edit"]["used"] is True
 
 
+def test_paragraphs_the_program_counts_go_to_the_editor_even_when_nothing_is_hard_to_read(conn, settings, model):
+    _store(conn, settings, "fangwei-mp", "costco", COSTCO, title="仓储店的账")
+    piled = "开市客的毛利率 11%，费用率 9%，" + "，".join(f"第 {n} 家店放 3800 种商品" for n in range(1, 6)) + "[1]。"
+    kept = "每种商品的采购量是同行的几十倍，供应商愿意给最低价，省下来的钱留在货价里，会员第二年还来交费[1]。" * 2
+    model.draft = f"{kept}\n\n## 商品\n\n{piled}"
+    seen: list[str] = []
+
+    def edit(text):
+        seen.append(text)
+        return model.draft.replace(piled, "开市客一家店只放 3800 种商品[1]。")
+
+    model.edit = edit
+    with TestClient(create_app(settings)) as client:
+        made = client.post(
+            "/api/v1/ask", json={"form": "explain", "slots": {"company": "开市客"}, "wait": True},
+        ).json()
+    assert "\n\n- 「开市客的毛利率 11%，费用率 9%" in seen[0] and "」：有 12 个数\n\n\n稿子引到的资料：" in seen[0]
+    assert "读者卡住的地方" not in seen[0] and "一句一件事的几段" not in seen[0]
+    kept = made["stats"]["edit"]
+    assert kept["crowded"] == [1, 0] and kept["scattered"] == [0, 0] and kept["used"] is True
+    assert made["answer"].endswith("开市客一家店只放 3800 种商品[1]。")
+
+
 def _long_library(conn, settings, monkeypatch):
     """六篇，每篇一段讲开市客，后面跟着一大段讲选址、没写公司名字的。"""
     for index in range(6):

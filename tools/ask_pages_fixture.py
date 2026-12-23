@@ -146,14 +146,17 @@ def generate(output: Path) -> None:
     past = [{"href": f"/ask/{n}", "title": f"合成问题之{n}", "scope": "只看合成作者甲" if n % 2 else "",
              "date": "2026-12-23", "said": LONG} for n in range(1, 5)]
     info = dict.fromkeys(("author", "source", "saved_sources", "company", "from", "to", "article", "tree"), "")
-    write(
-        "home.html", "ask.html", title="问库", question="", problem="", problem_at="", found=[], terms=[], filters=info,
+    home = dict(
+        title="问库", question="", problem="", problem_at="", found=[], terms=[], filters=info,
         subject="", one_article=False, authors=["合成作者甲", "合成作者乙"], periods=_periods(date(2026, 12, 23), info),
         models=[{"value": "", "label": "合成模型"}, {"value": "deepseek:high", "label": "合成模型，想得深"}],
-        llm_ready=True, forms={name: dict(slots) for name, slots in EXAMPLES.items()},
-        form_authors=["合成作者甲", "合成作者乙"], companies=["合成公司", "另一家"], topics=TOPICS, past=past,
-        nonce="1" * 16,
+        llm_ready=True, form_authors=["合成作者甲", "合成作者乙"], companies=["合成公司", "另一家"], topics=TOPICS,
+        past=past, nonce="1" * 16,
     )
+    forms = {name: dict(slots) for name, slots in EXAMPLES.items()}
+    write("home.html", "ask.html", **home, forms=forms)
+    # 从一家公司的页面点过来：和谁比空着，等读者填。
+    write("home-company.html", "ask.html", **home, forms={**forms, "compare": {"a": "合成公司", "b": ""}})
     write("past.html", "ask_past.html", title="问过的", past=past, newer=0, older=2)
     shown = passages()
     write(

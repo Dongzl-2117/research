@@ -181,10 +181,12 @@ def _home(
     subject = _subject(conn, sources, info, zone)
     values = {name: dict(slots) for name, slots in EXAMPLES.items()}
     if info["company"] and (company := queries.get_company(conn, info["company"])):
-        for name, slot in (("explain", "company"), ("compare", "a"), ("change", "company"), ("debate", "topic")):
-            values[name][slot] = company["name_zh"]
-        if values["compare"]["b"] == values["compare"]["a"]:
-            values["compare"]["b"] = ""
+        about = company["name_zh"]
+        for name, slot in (("explain", "company"), ("change", "company"), ("debate", "topic")):
+            values[name][slot] = about
+        # 和谁比由读者填。正好是例子里的一家，另一家才照例子填上。
+        pair = list(EXAMPLES["compare"].values())
+        values["compare"] = {"a": about, "b": next(name for name in pair if name != about) if about in pair else ""}
     # 「看法怎么变的」只能问作者，公司财报没有看法。
     writers = sorted({source.author for source in authored_sources(sources) if source.author}, key=_first_author)
     if info["author"] in writers:

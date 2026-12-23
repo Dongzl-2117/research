@@ -246,6 +246,7 @@ EDIT = """你是编辑。下面是一篇写给投资者读的稿子，题目是�
   范围、年份不一样的两个数，摆在一起会看错的，只留最说明问题的那一个，不在文章里解释口径。
 - 资料里也找不到答案的，把那句删掉，或者改成讲得通的说法。
 补进去的事实和数字，照样在后面标出处 [编号]，算出来的写 [算：式子=结果]。
+后面还列着「数太多的几段」「一句一件事的几段」的，是程序数出来的，每一段都照那里写的改。
 
 再改这些地方
 1. 讲不出道理的段：读完一段，说不出它讲明白了哪个为什么，就从资料里找到原因补进去；补不上的，把有用的一两句
@@ -320,6 +321,11 @@ TOO_LONG = (
     "原稿 {now} 字，这种文章最多 {most} 字，改到 {most} 字以内。先删讲过的、说明不了问题的例子和数字，"
     "再删没有给出理由的看法，几段讲同一个道理的合成一段。"
 )
+# 不够长的多半是把原因省掉了：12-23 的「讲懂开市客」（回答 80）2600 字，要求 2800 起，读着散。
+TOO_SHORT = (
+    "原稿 {now} 字，这种文章要写到 {least} 字以上。补在「为什么」上：哪一段只讲了结果，照资料把原因和中间那几步讲出来，"
+    "不靠多摆几个数字、多举几个例子来凑。"
+)
 
 # 模板里的空格子。提示词里另有 JSON、大括号之类的不受影响，试写时换进来的文字也不用转义。
 _HOLE = re.compile(r"\{(title|wants|picks|facts|size)\}")
@@ -329,11 +335,13 @@ def fill(text: str, **values: object) -> str:
     return _HOLE.sub(lambda match: str(values.get(match[1], match[0])), text)
 
 
-def size_note(now: int, most: int) -> str:
+def size_note(now: int, least: int, most: int) -> str:
     """改稿那一步的篇幅要求。超出一成以内的不管。"""
-    if not most or now <= most * 1.1:
-        return SAME_SIZE
-    return TOO_LONG.replace("{now}", str(now)).replace("{most}", str(most))
+    if most and now > most * 1.1:
+        return TOO_LONG.replace("{now}", str(now)).replace("{most}", str(most))
+    if now < least:
+        return TOO_SHORT.replace("{now}", str(now)).replace("{least}", str(least))
+    return SAME_SIZE
 
 
 def write_prompt(form_id: str, layout: str, *, short: bool) -> str:
