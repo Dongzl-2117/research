@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import arranging
 from researchlib import ask as ask_module
-from researchlib import ask_forms, ask_gather, ask_style
+from researchlib import ask_forms, ask_gather, ask_style, embeddings
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.llm import LLMError
@@ -353,6 +353,29 @@ def test_compare_keeps_both_companies_when_one_is_written_about_far_more(conn, s
         assert {small, both} <= set(ids[:12]), purpose
         assert len({(p.article_id, p.ord) for p in found.passages}) == len(found.passages)
         assert {company["name_zh"] for company in found.companies} == {"拼多多", "沃尔玛"}
+
+
+def test_explaining_a_company_reads_only_what_names_it(conn, settings):
+    """讲别家生意的段落也在讲怎么赚钱、管理层，按意思去找时总有一批挤进来，占着要读的份量。"""
+    if embeddings.column_type(conn) is None:
+        pytest.skip("测试库没有 pgvector")
+    # 每段的意思都一样近：只剩写没写到这家公司来分。
+    embeddings.use_embedder(lambda texts: [[1.0] + [0.0] * (embeddings.DIM - 1) for _text in texts])
+    try:
+        for index in range(8):
+            _store(conn, settings, "fangwei-mp", f"other-{index}", day=index,
+                   body=f"做生意第 {index} 条：商业模式怎么赚钱，管理层和企业文化最要紧。" * 4)
+        named = _store(conn, settings, "latepost", "named", day=50, title="两家超市",
+                       body="沃尔玛靠门店赚钱，商业模式是薄利多销，一年收入 6500 亿美元。" * 3)
+        titled = _store(conn, settings, "latepost", "titled", day=60, title="沃尔玛的账",
+                        body="这家公司把门店开到镇上，靠薄利多销赚钱，管理层从来不坐头等舱。" * 3)
+        embeddings.backfill(conn)
+        form = ask_forms.clean("explain", {"company": "沃尔玛"})
+        for purpose in ("display", "deep"):
+            found = ask_gather.gather(conn, form, _scope(settings), _sources(settings), purpose=purpose)
+            assert {passage.article_id for passage in found.passages} == {named, titled}, purpose
+    finally:
+        embeddings.use_embedder(None)
 
 
 def test_debate_gives_every_author_a_turn(conn, settings):

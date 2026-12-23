@@ -43,7 +43,7 @@ from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
 from researchlib.config import Settings
-from researchlib.filings import on_request
+from researchlib.filings import on_request, title_parts
 from researchlib.filings.accounts import FIGURES
 from researchlib.llm import EmptyReply, LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers
@@ -74,12 +74,24 @@ FILING_PICKS = """
 「竞争激烈」「成本上涨会影响利润」「管理层会持续投入」这种哪家公司的财报里都有的话，不选。"""
 # 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
 BOOKS_PICKS = """
-题头写着「公司自己的利润表」的，是从收入一行一行减到净利润的原表。有一组讲的道理要靠这笔账才立得住（例如说利润是从
-会员费里来的），就从表里取挨着的几行，从收入取到减出来的那个利润（例如「经营利润」）为止，放在那一组最后，让读者自己加减得出来。
-整页最多放一处，没有哪一组要靠它就不放。有全年的表就用全年的，季度的只在没有全年的时候用。
+题头写着「公司自己的利润表」的不受上面这几条管，也不算「只有数字」。它是从收入一行一行减到净利润的原表。
+讲钱从哪里来的那一组，最后一处从这张表里取：挨着的几行，从收入取到减出来的那个利润（例如「经营利润」）为止，
+让读者自己加减得出来，也看得见作者说的那笔钱占了多少。例如示例里青石洗衣还有这一条资料：
+[17] 公司财报 · 2026-03-20 · 《青石洗衣2025年年度报告》 · 公司自己的利润表
+1｜（单位：万元）
+2｜营业收入：2025年 31,000；2024年 25,000
+3｜门店房租、水电和机器：2025年 21,460；2024年 17,800
+4｜修理队和总部：2025年 1,740；2024年 1,500
+5｜经营利润：2025年 7,800；2024年 5,700
+6｜所得税：2025年 1,950；2024年 1,425
+7｜净利润：2025年 5,850；2024年 4,275
+就在「省下两个店员的工资」那一组的 picks 最后加上 {"n": 17, "from": 2, "to": 5, "key": ""}。
+一家公司整页只放一处；放在一起比的两家都有表，就各放一处，挨着放，取一样的几行。那一组讲的道理在表里一点都看不出来的
+才不放。有全年的表就用全年的，季度的只在没有全年的时候用。
 开头写到金额，用表里的，换算成亿元，写明是哪一年。作者文章里的约数和表里的对不上，信表里的。"""
 BOOKS_CHECK = """
-从「公司自己的利润表」取的几行，是给同一组前面那处原文算账用的：前面讲的道理用得上就留着，用不上的去掉。"""
+从「公司自己的利润表」取的几行，是给同一组前面那处原文算账用的，不按「只有数字」去掉：
+前面讲的道理在这几行里看得见就留着，一点都看不见的才去掉。"""
 # 问的就是财报这份文件的（ask_gather._with_filings），带的是它自己报的主要数字，换成这两条：先看这一期的账，再看
 # 为什么变。
 FIGURES_PICKS = """
@@ -457,9 +469,9 @@ def _arranged(
     3. 从头看一遍，开头几句拿选中的原文核对（_looked_over）。这一步出了错，照排好的交，原因记在 report["unchecked"]。
     """
     question = ask_forms.title(form)
-    # 公司自己报的账不用挑，一定交给排的那一步。
-    books = {item["n"] for item in passages if item.get("books")}
-    # 问的就是财报的，它报的主要数字；别的是利润表，一页只摆一处。
+    # 公司自己报的账不用挑，一定交给排的那一步。{编号: 哪家公司的}
+    books = {item["n"]: (title_parts(item.get("title") or "") or [""])[0] for item in passages if item.get("books")}
+    # 问的就是财报的，它报的主要数字；别的是利润表，一家只摆一处。
     figures = any(item.get("books") == FIGURES for item in passages)
     filings = FILING_PICKS if any(item.get("official") for item in passages) else ""
     notes = earlier.get("notes")
@@ -493,7 +505,7 @@ def _arranged(
                 "content": f"题目：{question}{about}\n\n资料：\n{ask_arrange.material(items, pages, reasons)}",
             },
         ]
-        arranged, model = _picked_out(settings, messages, pages, report, once=set() if figures else books, usage=usage)
+        arranged, model = _picked_out(settings, messages, pages, report, once={} if figures else books, usage=usage)
     report["write_s"] = round(time.monotonic() - began, 2)
     if arranged.groups:
         started = time.monotonic()
@@ -516,7 +528,7 @@ def _arranged(
 
 def _picked_out(
     settings: Settings, messages: list[dict], pages: dict[int, ask_arrange.Page], report: dict, *,
-    once: set[int], usage: dict,
+    once: dict[int, str], usage: dict,
 ) -> tuple[ask_arrange.Arranged, str]:
     """请模型选几处、排好、写开头，返回 (照编号取出来的原文, 模型名)。交回来的读不出来，换低一档的思考再要一次。
 
@@ -1152,7 +1164,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             conn.commit()
 
         def widen(items: list[dict], extra_chars: int) -> None:
-            ask_gather.widen(conn, sources, items, extra_chars)
+            ask_gather.widen(conn, sources, items, extra_chars, inside=scope.article_id is not None)
             conn.commit()
 
         answer, model = compose(

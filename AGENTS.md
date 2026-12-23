@@ -144,7 +144,7 @@ python tools/retrieval_eval/evaluate.py --check tools/retrieval_eval/baseline.js
 
 知道、没修：
 
-- 长文按块分几次问，每块不知道自己是不是作者转贴的材料。21118（Thompson 贴的几份 OpenAI Deep Research 样例报告）的推翻条件和风险因此记在了作者名下，苹果「先读这几篇」排第一的也是它。要修得让每块知道这一节是谁的话，再重抽长文（约 6 美元），等 Zhilin 定。
+- 长文按块分几次问，每块不知道自己是不是作者转贴的材料。21118（Thompson 贴的几份 OpenAI Deep Research 样例报告）的推翻条件和风险因此记在了作者名下，苹果「先读这几篇」排第一的也是它。要修得让每块知道这一节是谁的话，再重抽长文（约 6 美元），等 Zhilin 定。搜索和 AI 整理已经不列这种报告（`own_words._reports`），公司页还没用上。
 - 译制还剩 5 篇，建议不动：21607 有两句中文重了一遍，重译还这样；20971、20991、21329、22640 各有一段先放英文。
 - 方伟公众号老文章的图按原文页挪完以后（`research-place-wechat-images --dry-run --limit 0` 报 0），看挪不了的有多少，再决定删不删阅读页按识图挪图那套（`render._relocate_images`）。
 - #56（星球账户资格和引用边界）合进 main 后撤回了（58483db），别直接重新合：它和现在按 `owner_ids` 认星主、启动时跑迁移的做法冲突，还会让乘风破浪整个不显示。上线前提写在分支 `codex/wechat-color-ci-savings-20261022` 的 `docs/availability-gate-2026-10-23.md`。

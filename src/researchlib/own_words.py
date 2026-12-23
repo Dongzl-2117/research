@@ -2,11 +2,14 @@
 
 - 星球帖评论区里别人写的、问答帖里读者问的那一节，整块不要。
 - 「评论里的回复」和聊天截图，作者正和别人说话的，只留作者那几条。
+- 作者整段贴出来的 AI 研究报告（_reports），在全库里找时不要，只在这一篇里找的照列。12-23 搜「苹果 服务收入」，前两条
+  是 Thompson 贴的 Deep Research 样例，挂在 Thompson 名下。
 - 访谈、转发的帖子、群友之间的聊天里没有作者在说话，照原样，另外认得出是谁在说（borrowed），排在作者自己的话后面。
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 
 from researchlib import ocr_units
@@ -20,16 +23,21 @@ REPLIES = "评论里的回复"
 # 旧帖里「评论里的回复」这样写说话人，新的写「网友：」和作者的名字（ingest.parse.comments_section）。
 _READER = (GUEST, "读者问")
 _ANSWERED = ("作者答", "作者补充")
+# AI 研究报告每句后面注着网址：「创下新高（macrumors.com）」。作者自己写东西不这样注出处，偶尔提一句「（amazon.com）」。
+_SOURCED = r"[(（]\s?[a-z0-9.-]+\.com\s?[)）]"
+# 注着网址的几块，中间隔着不超过这么多块的算一份；一份至少有这么多块注着。
+REPORT_GAP = 12
+REPORT_LEAST = 5
 
 
 class OwnWords:
     """一次查好这几块里别人叫什么，own(块, 字) 留下作者自己的几句，整块都是别人说的是空的。
 
     块要有 article_id、source_id、ord、lang、heading（retrieval.Passage 就是）；字是这一块的正文或者它的前后文。
-    来源停用了的，一个字都不留。
+    来源停用了的，一个字都不留。inside 是只在一篇里找：读者就在那一篇里，贴出来的 AI 报告照留。
     """
 
-    def __init__(self, conn, sources, blocks: Iterable):
+    def __init__(self, conn, sources, blocks: Iterable, *, inside: bool = False):
         self._sources = {source.id: source for source in sources}
         known = [block for block in blocks if block.source_id in self._sources]
         owners = {block.article_id: source_owners(self._sources[block.source_id]) for block in known}
@@ -40,6 +48,7 @@ class OwnWords:
         self._guests = comment_guests(conn, {article_id: owners[article_id] for article_id in self._posts})
         pictured = {block.article_id: owners[block.article_id] for block in known if block.ord >= OCR_ORD_BASE}
         self._chats, self._strangers = _speakers(conn, pictured)
+        self._reports = {} if inside else _reports(conn, ((block.article_id, block.ord) for block in known))
 
     def __call__(self, block, text: str) -> str:
         if block.source_id not in self._sources:
@@ -48,6 +57,8 @@ class OwnWords:
         if block.ord >= OCR_ORD_BASE:
             others = self._chats.get(block.article_id)
             return _turns(text, others, (author,)) if others else text
+        if self.reported(block):
+            return ""
         if block.article_id not in self._posts:
             return text
         chunk = {"lang": block.lang, "heading": block.heading, "body": text}
@@ -55,12 +66,47 @@ class OwnWords:
             return ""
         return _turns(text, _READER, (author, *_ANSWERED)) if block.heading == REPLIES else text
 
+    def reported(self, block, step: int = 0) -> bool:
+        """这一块（往后数 step 块）在作者贴出来的 AI 报告里。"""
+        return _within(self._reports, block.article_id, block.ord + step)
+
     def borrowed(self, block, text: str) -> set[str]:
         """截图里作者没开口，一多半是别人说的：是哪几个人（群友、转发的帖子、豆包的回答）。不是这样的是空的。"""
         names = self._strangers.get(block.article_id, set()) if block.ord >= OCR_ORD_BASE else set()
         speaking = {name for name in names if any(line.startswith(f"{name}：") for line in text.split("\n"))}
         author = self._sources[block.source_id].author if speaking else ""
         return speaking if speaking and 2 * len(_turns(text, speaking, (author,))) < len(text) else set()
+
+
+def without_reports(conn, rows: list[dict]) -> list[dict]:
+    """全库里找到的块，去掉作者贴出来的 AI 报告。要赶在每篇按名额挑之前：报告先占了名额，作者自己的话就进不来了。"""
+    reports = _reports(conn, ((row["article_id"], row["ord"]) for row in rows))
+    return [row for row in rows if not _within(reports, row["article_id"], row["ord"])]
+
+
+def _reports(conn, keys: Iterable[tuple[int, int]]) -> dict[int, list[tuple[int, int]]]:
+    """这些（文章, 块号）所在的几篇里，贴出来的 AI 报告各从第几块到第几块（原文和译文各算各的）。"""
+    article_ids = {article_id for article_id, ord_ in keys if ord_ < OCR_ORD_BASE}
+    marked: dict[int, list[list[int]]] = defaultdict(list)
+    # CASE：先看有没有「.com」，有的才套正则，快一倍。
+    for row in conn.execute(
+        "SELECT article_id, ord FROM article_chunks WHERE article_id = ANY(%s) AND ord < %s"
+        " AND CASE WHEN strpos(body, '.com') > 0 THEN body ~* %s ELSE false END ORDER BY article_id, ord",
+        (sorted(article_ids), OCR_ORD_BASE, _SOURCED),
+    ).fetchall() if article_ids else ():
+        parts = marked[row["article_id"]]
+        if parts and row["ord"] - parts[-1][-1] <= REPORT_GAP:
+            parts[-1].append(row["ord"])
+        else:
+            parts.append([row["ord"]])
+    return {
+        article_id: [(part[0], part[-1]) for part in parts if len(part) >= REPORT_LEAST]
+        for article_id, parts in marked.items()
+    }
+
+
+def _within(reports: dict[int, list[tuple[int, int]]], article_id: int, ord_: int) -> bool:
+    return any(first <= ord_ <= last for first, last in reports.get(article_id, ()))
 
 
 def _speakers(conn, owners: dict[int, tuple[str, ...]]) -> tuple[dict[int, set[str]], dict[int, set[str]]]:

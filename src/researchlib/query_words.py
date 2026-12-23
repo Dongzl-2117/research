@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -29,6 +29,8 @@ BREAKING_TYPES = frozenset("uyewr")
 NUMBER_TYPES = frozenset("mq")
 # 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
+# 跟在一个词后面只说在哪儿：「朋友圈里」「能力圈外」找的还是前面那个词。
+PLACES = frozenset("里中上下内外")
 # 去掉它意思就反了的副词。别的副词（太、越、更、都）去掉，要找的还是那件事。
 NEGATIVE = frozenset("不没未无非")
 # 「是不是」「会不会」「值不值得」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「值得」「贵」「重要」。
@@ -47,6 +49,13 @@ LEAST = 3
 SHARE = 0.8
 # 最多几截并成一个词。
 LONGEST = 5
+# 切点往后挪一个字：这个字跟着前面那截的机会，要是跟着后半截的这么多倍。
+CROSSED = 10
+# 词典里的词，库里不到这么多块的算很少写：「书会」40 块、「特卖」132 块。
+RARE = 200
+# 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写，第一页 20 条才有得挑：「好价格」154 块、
+# 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
+PHRASED = 50
 
 Written = Callable[[str], int]
 
@@ -77,6 +86,48 @@ def is_cjk(text: str) -> bool:
 def asked(text: str) -> str:
     """把「是不是太贵」「会不会被颠覆」「值不值得买」里的问法还原成「是太贵」「会被颠覆」「值得买」。"""
     return EITHER.sub(r"\1", text)
+
+
+def crossings(pieces: Sequence[Piece]) -> list[str]:
+    """每两截之间，前一截带上后一截的头一个字：「巴菲」「特卖」是「巴菲特」。看词典里有没有这个词（recut）。"""
+    return [left.text + right.text[0] for left, right in pairwise(pieces) if _touching(left, right)]
+
+
+def _touching(left: Piece, right: Piece) -> bool:
+    return left.end == right.start and len(right.text) > 1 and is_cjk(left.text + right.text)
+
+
+def recut(
+    pieces: Sequence[Piece], written: Written, entries: Collection[str], cut: Callable[[str], Sequence[Piece]],
+) -> list[Piece]:
+    """切点错了一个字的挪回来：「巴菲特卖苹果」切成「巴菲」「特卖」，「护城河大不大」切成「护城」「河大」，哪个都找不到。
+
+    两种切点要看一看：前一截带上后一截的头一个字也是词典里的词（entries，从 crossings 里挑出来的）；后一截库里很少写
+    （「小红书会涨」的「书会」）。挪不挪看库里这个字跟着谁：「巴菲」后面总是「特」，「卖」前面很少是「特」，挪；
+    「好」后面很少是「生」，「意」前面总是「生」，「好生意」不挪。剩下的半截用 cut 重新切。
+    """
+    found = list(pieces)
+    at = 0
+    while at + 1 < len(found):
+        left, right = found[at], found[at + 1]
+        if _touching(left, right) and _crossed(left.text, right.text, written, entries):
+            end = left.end + 1
+            found[at:at + 2] = [
+                Piece(left.text + right.text[0], left.kind, left.start, end),
+                *(Piece(part.text, part.kind, end + part.start, end + part.end) for part in cut(right.text[1:])),
+            ]
+        at += 1
+    return found
+
+
+def _crossed(left: str, right: str, written: Written, entries: Collection[str]) -> bool:
+    """后一截的头一个字其实是前一截的。"""
+    whole, rest = left + right[0], right[1:]
+    if whole not in entries and written(right) > RARE:
+        return False
+    together = written(whole)
+    apart = written(right) * max(written(left), 1)
+    return together >= LEAST and together * max(written(rest), 1) > CROSSED * apart
 
 
 def words(
@@ -197,9 +248,11 @@ def _typed_alone(
         return False
     lost = [
         piece for piece in pieces
-        if not _idle(piece) and piece.kind != "u" and not any(left <= piece.start < right for left, right, _w in found)
+        if not (_idle(piece) or piece.kind == "u" or piece.text in PLACES)
+        and not any(left <= piece.start < right for left, right, _word in found)
     ]
-    return bool(lost) and written(_text(pieces)) >= LEAST and min(_seams(pieces, written, total)) >= SINGLES
+    least = PHRASED if found else LEAST
+    return bool(lost) and written(_text(pieces)) >= least and min(_seams(pieces, written, total)) >= SINGLES
 
 
 def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
@@ -210,6 +263,8 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
         return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
     if all(dull or piece.kind in "dm" for piece, dull in zip(parts, idle, strict=True)):
         return 0.0  # 「太多」「不多」只说多少，没说是什么
+    if last.text in PLACES and any(known):
+        return 0.0
     if idle[0] or idle[-1] or (last.single and last.kind == ADVERB_TYPE):
         return TIGHT
     if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):

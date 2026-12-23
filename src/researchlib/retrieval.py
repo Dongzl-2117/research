@@ -44,7 +44,7 @@ from researchlib.mentions import (
     load_company_rows,
     title_subject,
 )
-from researchlib.own_words import OwnWords
+from researchlib.own_words import OwnWords, without_reports
 from researchlib.query_words import KEEP_TYPES
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web.queries import Scope, scope_clause
@@ -584,7 +584,7 @@ def _written(conn, text: str, total: int) -> int:
     return _document_frequency(conn, Term(text, "word", 0, forms=forms), total) if forms else 0
 
 
-def _pieces(conn, text: str) -> list[query_words.Piece]:
+def _cut(conn, text: str) -> list[query_words.Piece]:
     pieces: list[query_words.Piece] = []
     end = 0  # 上一截在 text 里结束的位置
     for token, kind in _segment(conn, text):
@@ -595,6 +595,26 @@ def _pieces(conn, text: str) -> list[query_words.Piece]:
         end = start + len(token)
         pieces.append(query_words.Piece(token, kind, start, end))
     return pieces
+
+
+def _entries(conn, words: list[str]) -> set[str]:
+    """哪几个是词典里的词：整个切成一截的。"""
+    rows = conn.execute(
+        "SELECT word FROM unnest(%s::text[]) word WHERE (SELECT count(*) FROM query_tokens(word)) = 1", (words,)
+    )
+    return {row["word"] for row in rows}
+
+
+def _pieces(conn, text: str) -> list[query_words.Piece]:
+    """切词，再把切点错了一个字的挪回来（query_words.recut）。"""
+    pieces = _cut(conn, text)
+    crossings = query_words.crossings(pieces)
+    if not crossings:
+        return pieces
+    total, _avgdl = _corpus_stats(conn)
+    return query_words.recut(
+        pieces, lambda part: _written(conn, part, total), _entries(conn, crossings), lambda part: _cut(conn, part)
+    )
 
 
 def _content_tokens(conn, pieces: list[query_words.Piece], *, alone: bool) -> list[str]:
@@ -2661,6 +2681,7 @@ def retrieve(
             conn, query, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
             aspect_limit=aspect_limit, drop=drop, official=official,
         )
+    rows = without_reports(conn, rows)
     scored = score_rows(
         conn, query, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
     )
@@ -3362,12 +3383,14 @@ BORROWED_SHARE = 0.6
 OWN_LEAST = 20
 
 
-def _own_first(conn, sources, query: Query, fragments: list[Fragment]) -> list[Fragment]:
+def _own_first(
+    conn, sources, query: Query, fragments: list[Fragment], *, inside: bool = False,
+) -> list[Fragment]:
     """每一段只留作者自己说的（OwnWords），整段都是别人说的不列；按留下来的字重新算信息量，再按分数排。
 
     分数是照整块字算的：一张聊天截图里别人说了两百字，作者只回了一句「对的」，搜「酒店」也排得进第一页。
     """
-    own = OwnWords(conn, sources, [block for fragment in fragments for block in fragment.blocks])
+    own = OwnWords(conn, sources, [block for fragment in fragments for block in fragment.blocks], inside=inside)
     kept: list[Fragment] = []
     for fragment in fragments:
         blocks = [
@@ -3437,7 +3460,7 @@ def search_fragments(
                          (p.article_id, p.ord) not in seed_keys]
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
-    fragments = _own_first(conn, sources, query, fragments)
+    fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
     counts = full_match_counts(conn, query, effective)
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
