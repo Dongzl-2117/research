@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import replace
 from datetime import date, datetime
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -14,9 +15,10 @@ from fastapi.testclient import TestClient
 
 import arranging
 from researchlib import ask as ask_module
-from researchlib import digest, embeddings, mechanism, retrieval, views
+from researchlib import ask_forms, ask_gather, digest, embeddings, mechanism, retrieval, views
 from researchlib.boilerplate import rewash
 from researchlib.filings import convert, crawl
+from researchlib.filings.accounts import FIGURES
 from researchlib.filings.notices import Company, load_companies
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
@@ -444,6 +446,79 @@ def test_the_newest_filing_comes_first_and_years_mean_the_reporting_year(conn, s
 # ---- 花钱的活不碰财报 --------------------------------------------------------------------------
 
 
+def _year_of_filings(conn, site, settings, profit: str = "") -> tuple[dict[str, int], int]:
+    """一年四份财报，数各不相同，开头报收入，profit 是接在后面报利润的那句；一篇作者写财报的点评。
+    返回（报告期 → 编号, 点评的编号）。"""
+    made, plain = iter(range(101, 999, 7)), site.runner
+
+    def runner(*args, **more):
+        number, result = next(made), plain(*args, **more)
+        body = result.body_md.replace("毛利率 45%。", f"毛利率 45%。{profit}")
+        return replace(result, body_md=re.sub(r"(?<=\d,)(?:472|524)(?=,)", str(number), body))
+
+    site.runner = runner
+    site.rows += [
+        site.row("二零二六年第一季度業績公告", "季度業績", "18/05/2026 16:30", "q1.pdf"),
+        site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"),
+    ]
+    site.crawl(conn)
+    note = _article(conn, settings, "读财报", "泡泡玛特的财报不好读，要看的是它为什么赚钱，存货只是结果。" * 3)
+    return _ids(conn), note
+
+
+def test_searching_for_the_filing_lists_it_first(conn, site, settings):
+    """财报正文里不写「财报」两个字，以前搜「泡泡玛特 财报」，出来的全是作者写的点评。"""
+    ids, note = _year_of_filings(conn, site, settings)
+    newest, half, first, year = (ids[key] for key in ("2026-09-30:Q", "2026-06-30:H1", "2026-03-31:Q", "2025-12-31:FY"))
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    with TestClient(create_app(settings)) as client:
+        def found(words, **more) -> list[int]:
+            """两种列法（一段一段、一篇一篇）前后一样，返回列的是哪几篇。"""
+            data = client.get("/api/v1/search", params={"q": words, **more}).json()
+            page = client.get("/search", params={"q": words, **more}).text
+            places = [int(item) for item in re.findall(r'<p class="from"><a href="/articles/(\d+)', page)]
+            assert places == [item["id"] for item in data["items"]], words
+            return places
+
+        assert found("泡泡玛特 财报") == [newest, half, first, year, note]
+        assert found("泡泡玛特 年报") == [year, note] and found("泡泡玛特 中报") == [half, note]
+        assert found("泡泡玛特最新财报") == found("泡泡玛特最新财报讲了什么") == [newest, note]
+        assert found("泡泡玛特", limit=20) == [note] and found("财报") == [note]
+        assert found("财报", company=company) == [newest, half, first, year, note]
+        assert found("泡泡玛特 财报", author="方伟") == [note]
+        shown = client.get("/search", params={"q": "泡泡玛特 财报"}).text
+    # 摆的是开头那几行数，带着单位和年份。
+    assert shown.count("人民币千元") == 4 and shown.count("第1类产品") == 4
+
+
+def test_the_filing_named_comes_first_when_it_says_it(conn, site, settings):
+    ids, _note = _year_of_filings(conn, site, settings)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def first(words) -> list[int]:
+        listed = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+        assert listed[0].article_id == retrieval.search_articles(conn, words, scope, sources).hits[0].article_id
+        assert len({(item.article_id, item.first) for item in listed}) == len(listed)
+        return listed[0].article_id
+
+    assert first("泡泡玛特年报 存货周转天数") == ids["2025-12-31:FY"]
+    assert first("泡泡玛特一季报 存货周转天数") == ids["2026-03-31:Q"]
+    # 那一份里没写到这几个字的，照平常的先后排。
+    assert first("泡泡玛特年报 赚钱") not in ids.values()
+
+
+def test_a_company_nobody_wrote_about_shows_its_filings(conn, site, settings):
+    ids, note = _year_of_filings(conn, site, settings)
+    conn.execute("UPDATE articles SET duplicate_of = %s WHERE id = %s", (ids["2025-12-31:FY"], note))
+    conn.commit()
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    listed = retrieval.search_fragments(conn, "泡泡玛特", scope, sources, limit=4).fragments
+    assert [item.article_id for item in listed] == [
+        ids[key] for key in ("2026-09-30:Q", "2026-06-30:H1", "2026-03-31:Q", "2025-12-31:FY")]
+
+
 def test_paid_batches_skip_filings(conn, site, settings):
     article_id = _article(conn, settings, "门店观察", "泡泡玛特的门店还在加，存货周转慢了一些。" * 6)
     site.crawl(conn)
@@ -485,6 +560,78 @@ def test_a_question_reads_the_filing_and_checks_the_converted_amount(conn, site,
     assert right["status"] == "done" and right["citations"][0]["author"] == AUTHOR
     assert "54.7 亿元[1]" in right["stats"]["arranged"]["lead"] and right["stats"]["repair"]["found"] == 0
     assert wrong["stats"]["arranged"]["lead"] == "" and "547" in wrong["stats"]["repair"]["removed"][0]["wrong"][0]
+
+
+def _read(conn, settings, question: str, purpose: str = "deep", **scope) -> list:
+    """问库按这句话会读哪几段。"""
+    sources = enabled_sources(load_sources(settings.sources_path))
+    everyone = Scope(source_ids=[source.id for source in sources])
+    form = ask_forms.clean("free", {"question": question})
+    return ask_gather.gather(conn, form, replace(everyone, **scope), sources, purpose=purpose).passages
+
+
+def _parts(passages) -> list[tuple[int, list[int]]]:
+    """按先后读了哪几篇，各是第几块。"""
+    return [(article, [passage.ord for passage in group])
+            for article, group in groupby(passages, key=lambda passage: passage.article_id)]
+
+
+def test_asking_about_a_filing_reads_it_from_the_first_page(conn, site, settings):
+    """以前按相关度找，最近那一份只进来两段，散在好几期里。"""
+    ids, note = _year_of_filings(conn, site, settings, "期内溢利为人民币 3 亿元。")
+    newest, half, year = (ids[key] for key in ("2026-09-30:Q", "2026-06-30:H1", "2025-12-31:FY"))
+    whole = {row["article_id"]: row["ords"] for row in conn.execute(
+        "SELECT article_id, array_agg(ord ORDER BY ord) AS ords FROM article_chunks GROUP BY article_id")}
+    # 最近那一份只有几张表，占不满份量，连它前面那一份也读。作者的文章照旧跟在后面。
+    read = _parts(_read(conn, settings, "分析一下泡泡玛特最近的财报"))
+    assert read[:2] == [(newest, whole[newest]), (half, whole[half])] and note in {article for article, _ in read[2:]}
+    assert _parts(_read(conn, settings, "泡泡玛特年报讲了什么"))[0] == (year, whole[year])
+    assert [article for article, _ in _parts(_read(conn, settings, "泡泡玛特历年财报的变化"))[:2]] == [newest, year]
+    # 它自己报收入和利润的那一段标出来，一定交给排原文的那一步。问的是其中一块的不标。
+    marked = [item for item in _read(conn, settings, "分析一下泡泡玛特最近的财报") if item.books]
+    assert [(item.article_id, item.ord, item.books) for item in marked] == [(newest, 0, FIGURES), (half, 0, FIGURES)]
+    assert "收入为人民币 20 亿元" in marked[0].body and "溢利为人民币 3 亿元" in marked[0].body
+    assert not any(item.books for item in _read(conn, settings, "泡泡玛特年报里存货是多少"))
+    # 快答一次读完，财报最多占一半。没问财报的、只看作者的，照旧。
+    fast = _read(conn, settings, "分析一下泡泡玛特最近的财报", "fast")
+    assert fast[0].article_id == newest and sum(item.source_id == SOURCE for item in fast) <= 20
+    assert {item.article_id for item in _read(conn, settings, "泡泡玛特为什么赚钱")} == {note}
+    only = _read(conn, settings, "分析一下泡泡玛特最近的财报", source_ids=["fangwei-mp"])
+    assert {item.article_id for item in only} == {note}
+
+
+def test_a_long_filing_is_read_by_question_or_from_the_accounts(conn, site, settings):
+    """装不下的：没问哪一块，先读经营讨论和报表，业务介绍最后；问了哪一块，写在最后一章里的也读得到。"""
+    def chapter(name: str, start: int, count: int, extra: str = "") -> str:
+        said = "".join(
+            f"第{n}号事项说明了经营上的一处安排，涉及{n}家门店和{n}名店员。" for n in range(start, start + count))
+        pieces = [said[at:at + 700] for at in range(0, len(said), 700)]
+        return "\n\n".join([f"## {name}", *pieces, extra, ""])
+
+    long = (chapter("业务介绍", 10_000, 1800) + chapter("管理层讨论与分析", 20_000, 1500)
+            + chapter("财务报表", 30_000, 300, "单店盈亏平衡要九个月，坪效最高的是旗舰店。"))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=long)
+    site.rows = [site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf")]
+    site.crawl(conn)
+    filing = _ids(conn)["2025-12-31:FY"]
+    rows = {row["ord"]: row for row in conn.execute(
+        "SELECT ord, heading, body FROM article_chunks WHERE article_id = %s", (filing,))}
+    assert sum(len(row["body"]) for row in rows.values()) > 120_000
+
+    def read(question: str, purpose: str = "deep") -> list:
+        found = [item for item in _read(conn, settings, question, purpose) if item.article_id == filing]
+        assert [item.ord for item in found] == sorted({item.ord for item in found})
+        return found
+
+    whole = read("分析一下泡泡玛特的年报")
+    chars = sum(len(item.body) for item in whole)
+    assert 80_000 < chars <= 90_000 and {item.heading for item in whole} >= {"管理层讨论与分析", "财务报表"}
+    assert any("单店盈亏平衡" in item.body for item in whole)
+    asked = read("泡泡玛特年报里单店盈亏平衡要多久")
+    assert any("单店盈亏平衡" in item.body for item in asked) and len(asked) < len(whole)
+    quick = read("泡泡玛特年报里单店盈亏平衡要多久", "fast")
+    assert any("单店盈亏平衡" in item.body for item in quick) and sum(len(item.body) for item in quick) <= 13_000
 
 
 def test_a_filing_is_not_a_side_in_a_debate_nor_an_author_who_changed_his_mind(conn, site, settings, model):

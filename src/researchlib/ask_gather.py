@@ -10,6 +10,7 @@
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
   别的问法照样用它的数。
+- free：问的是财报这份文件的（「分析一下拼多多最近的财报」），把那一份读全，最多占一半的份量（_with_filings）。
 - day：这一天的几篇整篇给，再拿每一篇的要点去更早的文章里找：同一位作者从前怎么说，别的作者怎么看。
 - line、here：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
@@ -29,6 +30,7 @@ from zoneinfo import ZoneInfo
 from researchlib import ask_books, ask_forms
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
+from researchlib.filings.accounts import FIGURES, figures
 from researchlib.mentions import iter_alias_specs, load_company_rows
 from researchlib.own_words import OwnWords
 from researchlib.retrieval import (
@@ -46,9 +48,11 @@ from researchlib.retrieval import (
     _ord_range,
     _passage_from_row,
     _usable_forms,
+    asked_filings,
     attach_context,
     cached_matcher,
     mechanism_scores,
+    official_ids,
     retrieve,
 )
 from researchlib.sources import authored_sources, timeline_sources
@@ -64,6 +68,10 @@ LISTED = 60
 # 新近的另找一遍，往前看这么多天。只按相关度取，库里十年的文章会把最近几个月的几篇挤掉：12-23 量「Meta 的 AI 投入」，
 # 方伟和 Thompson 最近一次谈它的两篇都没排进 240 段。
 RECENT_DAYS = 300
+# 问的是好几期财报的，最多读这么多份。
+FILINGS_READ = 4
+# 美股年报开头这一章有几十页，讲公司做什么，数和原因都在后面几章（filings.glossary）。
+BUSINESS_CHAPTER = "业务介绍"
 # 按天的那一页：这一天的几篇整篇给，最多占这么多，别的留给更早的。
 DAY_SHARE = 0.7
 # 一天里拿来往前找的最多几篇（字多的先来），每篇往前找几条，一篇文章只取一条。
@@ -265,7 +273,71 @@ def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 
 def _free(conn, form, scope, sources, purpose, expansions) -> Retrieval:
-    return retrieve(conn, search_text(form), scope, sources, purpose=purpose, expansions=expansions)
+    text = search_text(form)
+    found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions)
+    if purpose != "display":
+        found.passages = _with_filings(conn, text, found, scope, sources, purpose, expansions)
+    return found
+
+
+def _with_filings(
+    conn, text: str, found: Retrieval, scope: Scope, sources, purpose: str, expansions: dict,
+) -> list[Passage]:
+    """问的是财报这份文件的，把它排在最前面读，最多占一半的份量，几份的平分。
+
+    按相关度找，一份财报最多进来两三段。12-23 在线上问「分析一下拼多多最近的财报」，读的 238 段里财报只有 18 段，散在
+    九期里，最近那一期只有两段。
+    """
+    asked, articles = asked_filings(conn, found.query, scope, official_ids(sources), load_company_rows(conn))
+    if not articles:
+        return found.passages
+    reading = asked.reading(articles, FILINGS_READ)
+    others = [article for article in articles if article not in reading]
+    count, chars = BUDGETS[purpose].passages // 2, BUDGETS[purpose].chars // 2
+    enough = chars // 3
+    own: list[Passage] = []
+    while reading:
+        article, *reading = reading
+        left = 1 + len(reading)
+        share = Budget(count // left, chars // left, count // left)  # 前面几份没用完的，留给后面的
+        within = replace(scope, article_id=article["id"])
+        part = _read_filing(conn, "" if asked.whole else text, within, sources, purpose, expansions, share)
+        count -= len(part)
+        chars -= sum(_length(passage) for passage in part)
+        own += part
+        if not reading and others and sum(_length(passage) for passage in own) < enough:
+            # A 股的一季报、三季报只有几张表，为什么变没有写：它前面那一份（半年报、年报）也读。
+            reading, others = others[:1], []
+    return _merge([[*own, *found.passages]], purpose)
+
+
+def _read_filing(conn, text: str, scope: Scope, sources, purpose, expansions, share: Budget) -> list[Passage]:
+    """这一份财报。装得下的整份给；装不下的按问题挑，没问具体哪一块的（text 是空的）从头读，业务介绍放到最后。
+
+    没问具体哪一块的，报主要数字的那一段先占好地方、标上 books：排的那一步一定拿得到，读者先看到这一期收了多少、
+    赚了多少。
+    """
+    rows = _article_rows(conn, scope)
+    books = set() if text else {rows[number]["ord"] for number in figures(row["body"] for row in rows)}
+    if len(rows) > share.passages or sum(len(row["body"]) for row in rows) > share.chars:
+        if text:
+            found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions, budget=share)
+            if found.passages:
+                return found.passages
+        kept, used = [], 0
+        for row in sorted(
+            rows, key=lambda row: (row["ord"] not in books, (row["heading"] or "").startswith(BUSINESS_CHAPTER)),
+        ):
+            used += len(row["body"])
+            if len(kept) == share.passages or used > share.chars:
+                break
+            kept.append(row)
+        rows = sorted(kept, key=lambda row: row["ord"])
+    return [replace(_passage_from_row(row), books=FIGURES if row["ord"] in books else "") for row in rows]
+
+
+def _length(passage: Passage) -> int:
+    return len(passage.body) + len(passage.before) + len(passage.after)
 
 
 # —— 这一天讲了什么 ——
@@ -505,7 +577,7 @@ def _fit(passages: list[Passage], limit: int) -> list[Passage]:
     """超过字数时先从排在后面的段落去掉前后文，还不够再去掉段落。"""
 
     def size(passage: Passage) -> int:
-        return len(passage.body) + len(passage.before) + len(passage.after) + HEAD_CHARS
+        return _length(passage) + HEAD_CHARS
 
     total = sum(size(passage) for passage in passages)
     for passage in reversed(passages):

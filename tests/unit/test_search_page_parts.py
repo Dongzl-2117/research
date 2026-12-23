@@ -82,6 +82,7 @@ class Piece:
     score: float
     source_id: str = "mp"
     more: int = 0
+    asked: bool = False
 
 
 def test_a_passage_that_answers_goes_before_one_that_only_mentions():
@@ -100,6 +101,12 @@ def test_a_passage_that_answers_goes_before_one_that_only_mentions():
         (2, 11.7), (1, 12.3), (4, 11.5), (2, 9.0), (3, 11.0)]
     # 「这篇还有三处」跟在这篇的最后一条后面。
     assert [piece.more for piece, _shown in out] == [0, 0, 0, 3, 0]
+    # 搜的就是财报的，那几份不比分数，字一样也都列着。
+    figures = "（人民币千元）\n收入：2026年 5,472；2025年 4,111\n毛利：2026年 2,472；2025年 2,111"
+    same = readable.Shown((((figures, ""),),), len(figures), 0)
+    named = [(Piece(8, 0.0, "filing", asked=True), same), (Piece(9, 0.0, "filing", asked=True), same)]
+    out = search_pages._best_first([*named, *laid], {"filing"}, None)
+    assert [piece.article_id for piece, _shown in out] == [8, 9, 2, 1, 4, 2, 3]
 
 
 def test_a_paragraph_told_before_gives_way_to_what_else_that_article_says():

@@ -569,6 +569,10 @@ def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypa
     assert tokens("苹果的护城河是什么", [("苹果", "n"), ("的", "u"), ("护城河", "n"), ("是", "v"), ("什么", "r")]) == [
         "苹果", "护城河",
     ]
+    # 「财报」不在词典里，不和旁边的单字连成「看财报讲了」。「理财报告」不是它。
+    paper = [("财", "n"), ("报", "n")]
+    assert tokens("看财报讲了什么", [("看", "v"), *paper, ("讲", "v"), ("了", "v"), ("什么", "r")]) == ["财报"]
+    assert tokens("理财报告", [("理财", "v"), ("报告", "n")]) == ["理财", "报告"]
 
 
 def test_title_counts_less_for_every_passage_of_a_long_compilation():

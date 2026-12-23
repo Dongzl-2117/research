@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import secrets
 from dataclasses import replace
@@ -250,9 +251,12 @@ def _best_first(laid: list, official: set[str], lay) -> list:
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
     按意思找来的（一个词都没写到）没法这样比，取中间；公司财报的表格满是「利润」「成本」，也取中间。
+    点名要的那份财报（「腾讯 财报」）不参加，一直在最前面。
     """
     def rank(item) -> float:
         fragment, shown = item
+        if fragment.asked:
+            return -math.inf
         known = shown.answers and fragment.source_id not in official
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
@@ -271,7 +275,7 @@ def _told_once(laid: list, lay) -> list:
     """先摆的几句和前面一条是同一段话的，换成这一段里别的几句（lay）；换出来没答上问的，这条不列。
 
     Stratechery 常整段引自己写过的，两篇各译了一遍，检索按字面比（_EvidenceCopies）认不出来；
-    引完接着往下说的几句，才是这一篇要讲的。后面那条多说了不少的照列。
+    引完接着往下说的几句，才是这一篇要讲的。后面那条多说了不少的照列，点名要的财报每一份都列。
     """
     kept: list = []
 
@@ -282,7 +286,7 @@ def _told_once(laid: list, lay) -> list:
         ), "")
 
     for fragment, shown in laid:
-        if before := told(shown):
+        if not fragment.asked and (before := told(shown)):
             shown = lay(fragment, before)
             if shown.answers < ANSWERS_LEAST or told(shown):
                 continue

@@ -1,0 +1,132 @@
+"""问的是财报这份文件：「腾讯 财报」「苹果年报」「茅台三季报」「分析一下拼多多最近的财报」。
+
+财报正文里不写「财报」「年报」这几个字，按字面、按意思都排不到它，第一页全是作者写的财报点评（12-23 在线上看到的）。
+认出来以后直接按公司和报告期去拿：搜索页把这几份列在最前面，请 AI 读的把它读全（retrieval.asked_filings）。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import date
+
+from researchlib.filings import row, title_parts
+from researchlib.filings.accounts import figures, rows
+
+
+def _short(letter: str, number: str) -> str:
+    """「Q3」「2026Q3」「3Q26」，「H1」「1H26」。"""
+    return rf"(?<![a-z]){letter}{number}(?!\d)|(?<!\d){number}{letter}(?![a-z])"
+
+
+# 财报这份文件的叫法。「财报季」「今年报税」「业绩会」不是；光说「腾讯业绩」多半是问生意，前面写着哪一期的才算。
+_NOUN = re.compile(
+    r"财报(?!季)|财务报[告表]|(?<![今明去前本])年报(?![税名考])|年度报告|半年报|(?<!集)中报(?![道告])|中期报告"
+    r"|[一二三四1-4]?季报|季度报告|业绩(?:公告|报告|快报)|(?:(?<=[季年度期近新次])|(?<=[季年度期近新次]的))业绩(?!会|说明|交流|电话)"
+    r"|(?<![a-z\d])(?:10-?[kq]|20-?f|earnings(?! call)|(?:annual|quarterly) reports?)(?![a-z\d])", re.I)
+# 财报自己的正文里不写、只有别人才这么叫的几个词。在财报里找原文时不算检索词。
+OUTSIDE_WORDS = frozenset(("财报", "年报", "半年报", "中报", "季报"))
+_ANNUAL = r"(?<!半)年度|全年|财年业绩"
+# 问题里写的是哪一期 → 标题里怎么写。标题是 notices 按报告期统一写的：港股年中的写「第二季度及中期」，年底的写
+# 「第四季度及全年」，财年不跟着自然年走的写「截至2026年9月底的季度」；A 股没有第二、第四季度的报告。
+_PERIODS = tuple((re.compile(said, re.I), re.compile(title)) for said, title in (
+    (r"半年|中报|中期|" + _short("h", "1"), r"半年|中期"),
+    (r"[一1首]季|" + _short("q", "1"), r"第一季度|年3月底的季度"),
+    (r"[二2]季|" + _short("q", "2"), r"第二季度|年6月底的季度|半年度|中期"),
+    (r"[三3]季|" + _short("q", "3"), r"第三季度|年9月底的季度"),
+    (r"[四4]季|" + _short("q", "4"), r"第四季度|年12月底的季度|" + _ANNUAL),
+    (r"(?<![半今明去前])年报|(?<!半)年度|全年|10-?k|20-?f|annual|fy", _ANNUAL),
+))
+_QUARTERLY = re.compile(r"季报|季度(?:报告|业绩)|10-?q|quarterly", re.I)
+_ANNUAL_TITLE = re.compile(_ANNUAL)
+_YEAR = re.compile(
+    r"(?<![\d近去这前])(?:20)?(\d\d)\s*(?:财年|年|(?=[qh][1-4]))|(?<!\d)20(\d\d)(?!\d)|(?<=[1-4][qh])(\d\d)(?!\d)"
+    r"|(?<=fy)(\d\d)(?!\d)", re.I)
+_RELATIVE = {"今年": 0, "去年": -1, "前年": -2}
+_LATEST = re.compile(r"最新|最近|近期|latest", re.I)
+_SEVERAL = re.compile(r"历年|历次|每年|逐年|[这近去](?:[几两三四五]|\d{1,2})\s?个?[年份期季]|所有|全部|以来")
+# 除了公司名、期间和上面那些叫法，只剩这些的，要的就是文件本身。
+_FILLER = re.compile(
+    r"第?[一二三四1-4]季度?|[上这那近首前每][一二两几三四五1-5]?个?[年份期季篇次]度?|[近去]?[几两三四五\d]{1,2}个?[年季]度?"
+    r"|最新|最近|近期|目前|过去|历[年次]|逐年|所有|全部|以来|[上下]半年|半年度?|年度|全年|季度|中期|截至|\d{1,2}月底?|的|了|和|与|及"
+    r"|原[文件版]|全文|正文|官方|公布|发布|披露|公告|报告|看看|[看找查]|我[要想]|帮我|请|在哪里?|链接|地址|下载|pdf|latest|fy|"
+    + _short("[qh]", "[1-4]"), re.I)
+# 再去掉这些就什么都不剩的，问的是整份财报讲了什么，没问里面具体哪一块。
+_AT_LARGE = re.compile(
+    r"分析|解读|总结|概括|梳理|整理|归纳|介绍|点评|评价|一下|什么|哪些|哪里|怎么|怎样|如何|[要重亮看]点|核心|主要|关键|重要"
+    r"|内容|信息|情况|数据|表现|变化|不同|区别|差别|对比|比较|值得|注意|关注|留意|地方|问题|简单|详细|具体|全面|大概|结合|文章|作者"
+    r"|[讲说写读懂啥样最给把从到这那个份期你我他它们是有没吗呢吧啊里]")
+
+
+@dataclass(frozen=True)
+class Asked:
+    """every：搜的就是财报，没说要最近的，对得上的几份都列。whole：问的是整份讲了什么，没问里面具体哪一块。
+    several：要的是好几年、好几期。"""
+
+    periods: tuple[re.Pattern, ...] = ()
+    years: frozenset[int] = field(default_factory=frozenset)
+    every: bool = False
+    whole: bool = False
+    several: bool = False
+
+    def fits(self, title: str) -> bool:
+        parts = title_parts(title)
+        if parts is None or (self.years and not self.years.intersection(parts[1])):
+            return False
+        return not self.periods or any(pattern.search(title) for pattern in self.periods)
+
+    def reading(self, articles: Iterable[dict], most: int) -> list[dict]:
+        """对得上的这几份（新的在前）里，请 AI 读哪几份：最近那一份；写了年份、要好几期的多读几份。
+
+        一共最多 most 份，问到几家公司的平分。
+        """
+        queues: dict[str, list[dict]] = {}
+        for article in articles:
+            queues.setdefault(title_parts(article["title"])[0], []).append(article)
+        each = max(1, most // max(1, len(queues)))
+        return [article for queue in queues.values() for article in self._of_one(queue)[:each]][:most]
+
+    def _of_one(self, articles: list[dict]) -> list[dict]:
+        if not (self.several or self.years):
+            return articles[:1]
+        if self.periods:
+            return articles
+        # 年报写了全年，它前面那几期不用再读。比年报新的，要好几年的只读最近一期，写了今年的都读。
+        annual = [place for place, article in enumerate(articles) if _ANNUAL_TITLE.search(article["title"])]
+        newer = articles[:annual[0]] if annual else articles
+        return (newer[:1] if self.several and annual else newer) + [articles[place] for place in annual]
+
+
+def asked(text: str, today: date) -> Asked | None:
+    """text 是公司名已经换成空格的问题。没提到财报的是 None。"""
+    if not _NOUN.search(text):
+        return None
+    periods = tuple(title for said, title in _PERIODS if said.search(text))
+    if not periods and _QUARTERLY.search(text):
+        periods = (re.compile("季度"),)
+    elif not periods and "季" in text:
+        periods = (re.compile(""),)  # 「最近几个季度的财报」：哪一期都算，一期一期读
+    years = {2000 + int(next(filter(None, match.groups()))) for match in _YEAR.finditer(text)}
+    years |= {today.year + back for word, back in _RELATIVE.items() if word in text}
+    rest = _YEAR.sub(" ", _NOUN.sub(" ", text))
+    for word in _RELATIVE:
+        rest = rest.replace(word, " ")
+    rest = _FILLER.sub(" ", rest)
+    only = not re.search(r"\w", rest)
+    return Asked(
+        periods, frozenset(years), every=only and not _LATEST.search(text),
+        whole=only or not re.search(r"\w", _AT_LARGE.sub(" ", rest)),
+        several=len(years) > 1 or _SEVERAL.search(text) is not None)
+
+
+def opening(bodies: Iterable[str]) -> int:
+    """一份财报开头的几段里，先给读者看第几段：收入、利润都有的那张表，没有这样一张的看用文字报的那几句，再没有的看头一段
+    写着几行数的。再往前是董事会保证内容真实、公布业绩的套话。"""
+    bodies = list(bodies)
+    if found := figures(bodies):
+        return next((at for at in found if {"收入", "利润"} <= rows(bodies[at])), found[0])
+    for number, body in enumerate(bodies):
+        if sum(1 for line in body.split("\n") if (cells := row(line)) and cells.values) >= 3:
+            return number
+    return 0
