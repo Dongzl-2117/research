@@ -525,6 +525,7 @@ def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypa
     # 库里没写过的，照字面认。
     monkeypatch.setattr(retrieval, "_corpus_stats", lambda _conn: (10, 100.0))
     monkeypatch.setattr(retrieval, "_written", lambda _conn, _text, _total: 0)
+    monkeypatch.setattr(retrieval, "_entries", lambda _conn, _words: set())
 
     def tokens(text, parsed):
         monkeypatch.setattr(retrieval, "_segment", lambda _conn, _text: parsed)

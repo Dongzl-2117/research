@@ -53,9 +53,9 @@ LONGEST = 5
 CROSSED = 10
 # 词典里的词，库里不到这么多块的算很少写：「书会」40 块、「特卖」132 块。
 RARE = 200
-# 整句当一个说法找，里面又有别的词能找的，写到那个词的块里至少要有这么多是这么写的：「毛利率高」过得去，
-# 写到「现金流」的有七千块，「现金流好的公司」只有四块。
-PHRASED = 0.01
+# 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写，第一页 20 条才有得挑：「好价格」154 块、
+# 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
+PHRASED = 50
 
 Written = Callable[[str], int]
 
@@ -251,7 +251,7 @@ def _typed_alone(
         if not (_idle(piece) or piece.kind == "u" or piece.text in PLACES)
         and not any(left <= piece.start < right for left, right, _word in found)
     ]
-    least = max(LEAST, PHRASED * min((written(word) for _start, _end, word in found), default=0))
+    least = PHRASED if found else LEAST
     return bool(lost) and written(_text(pieces)) >= least and min(_seams(pieces, written, total)) >= SINGLES
 
 

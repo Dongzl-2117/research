@@ -593,19 +593,24 @@ def _cut(conn, text: str) -> list[query_words.Piece]:
     return pieces
 
 
+def _entries(conn, words: list[str]) -> set[str]:
+    """哪几个是词典里的词：整个切成一截的。"""
+    rows = conn.execute(
+        "SELECT word FROM unnest(%s::text[]) word WHERE (SELECT count(*) FROM query_tokens(word)) = 1", (words,)
+    )
+    return {row["word"] for row in rows}
+
+
 def _pieces(conn, text: str) -> list[query_words.Piece]:
     """切词，再把切点错了一个字的挪回来（query_words.recut）。"""
     pieces = _cut(conn, text)
     crossings = query_words.crossings(pieces)
     if not crossings:
         return pieces
-    entries = {
-        row["word"] for row in conn.execute(
-            "SELECT word FROM unnest(%s::text[]) word WHERE (SELECT count(*) FROM query_tokens(word)) = 1", (crossings,)
-        )
-    }
     total, _avgdl = _corpus_stats(conn)
-    return query_words.recut(pieces, lambda part: _written(conn, part, total), entries, lambda part: _cut(conn, part))
+    return query_words.recut(
+        pieces, lambda part: _written(conn, part, total), _entries(conn, crossings), lambda part: _cut(conn, part)
+    )
 
 
 def _content_tokens(conn, pieces: list[query_words.Piece], *, alone: bool) -> list[str]:
