@@ -8,8 +8,11 @@
 所以另问一次：只给文章，不给资料，也不给出处，它卡住的地方就是读者会卡住的地方。它只管指出来，怎么改由看得到资料的
 那一步定（ask_style.EDIT）。记下了什么在 stats.reader。
 
-有两种毛病不用问，程序数得出来（crowded、scattered）：一段里堆了十几个数，读完一个也记不住；一段几十个字，一句一件事，
-哪件也没讲完。和读者记下的一起交给改稿的那一步（asks）。
+有三种毛病不用问，程序数得出来：一段里堆了十几个数，读完一个也记不住（crowded）；一段几十个字，一句一件事，哪件也没讲完
+（scattered）；前面讲过的一句，后面又讲一遍（repeated）。和读者记下的一起交给改稿的那一步（asks）。
+
+改稿的那一步会偷懒：告诉它哪几段数太多，它把一段拆成五段，每段一句话，数是不多了，读着更散（87）。所以改完由程序把
+一两句就断开的段并回去（joined）。
 """
 
 from __future__ import annotations
@@ -31,8 +34,19 @@ CROWD = 9
 # 同一天写的「讲懂开市客」（80）22 段里有 12 段这样，读着散；「讲懂泡泡玛特」一段也没有。
 THIN = 130
 SHORT = 33
+# 两句话里接连四个字（一个英文词、一个数算一个字）都一样的地方占到一半，讲的就是同一件事；两三个数也一样的，少一些也算。
+# 12-23 的「方伟对泡泡玛特的看法怎么变的」（85）最后一节把中报那几个数、检验对错的那个办法各又写了一遍。量过当天写的
+# 44 稿，报出来的 9 处都是真的重复。不到 RUNS 截的短句不比。
+SAME = 0.5
+RUNS = 14
+# 不到 STUB 个字的段，和挨着的并成一段，并起来不超过 FULL 个字。写的规矩是一段 100 到 250 字。87 改完 27 段里有 13 段
+# 不到 STUB 个字，别的稿子最多两段。
+STUB = 70
+FULL = 280
 _WHEN = re.compile(r"(?:19|20)\d\d\s*年|(?:19|20)\d\d(?=\s*[到至~-])|\d{1,2}\s*[月日]")
 _NUMBER = re.compile(r"(?<![A-Za-z\d.])\d[\d,]*(?:\.\d+)?")
+_LETTER = re.compile(r"[A-Za-z]+|\d+(?:\.\d+)?|[\u3400-\u9fff]")
+_LISTED = re.compile(r"\s*(?:[-*•]|\d{1,2}[.、)）])\s")
 # 「数字来自[1][2]。」去掉标记只剩半句，读者会问来自哪里。
 _SOURCE_ONLY = re.compile(r"[^，。；]{0,12}(?:来自|出自|来源|见)[：:。]*")
 
@@ -102,18 +116,69 @@ def scattered(answer: str) -> list[tuple[str, str]]:
     ]
 
 
+def joined(answer: str) -> str:
+    """一两句话就断开的几段并成一段，字和标记都不动。只并同一节里挨着的正文；开头那段、分点的几行不动。"""
+    out: list[str] = []
+    last = 0  # 上一块是正文的有多少字，不是正文是 0。
+    opened = False
+    for block in answer.split("\n\n"):
+        body = not (
+            "\n" in block or HEADING.match(block) or ask_quotes.is_row(block) or ask_quotes.is_rule(block)
+            or VERDICT.match(block) or _LISTED.match(block) or not block.strip()
+        )
+        chars = len(ask_quotes.plain(block).strip()) if body and opened else 0
+        if last and chars and min(last, chars) < STUB and last + chars <= FULL:
+            out[-1] = out[-1].rstrip() + block.strip()
+            last += chars
+            continue
+        out.append(block)
+        last, opened = chars, opened or body
+    return "\n\n".join(out)
+
+
+def _shape(text: str) -> tuple[set[tuple[str, ...]], set[str]]:
+    """一句话里接连四个字的各截，和写到的数。日期不算：同一个月的两件事不是一件事。"""
+    text = _WHEN.sub("", text)
+    letters = _LETTER.findall(text)
+    return set(zip(letters, letters[1:], letters[2:], letters[3:], strict=False)), set(_NUMBER.findall(text))
+
+
+def repeated(answer: str) -> list[tuple[str, str]]:
+    """前面讲过、后面又讲一遍的几句：[(后面这一句, 前面哪一句写过)]。开头那段本来就是全篇的缩写，不算。"""
+    found: list[tuple[str, str]] = []
+    before: list[tuple[str, set, set]] = []
+    for paragraph, *_counts in _paragraphs(answer)[1:]:
+        for start, end in ask_quotes.sentences(paragraph):
+            text = paragraph[start:end].strip()
+            runs, numbers = _shape(text)
+            if len(runs) < RUNS:
+                continue
+            for was, their_runs, their_numbers in before:
+                same = len(runs & their_runs) / min(len(runs), len(their_runs))
+                if same >= SAME - 0.1 * min(len(numbers & their_numbers), 2):
+                    found.append((text, f"前面写过「{was[:LEAD_CHARS]}」"))
+                    break
+            before.append((text, runs, numbers))
+    return found
+
+
 def asks(draft: str, stuck: list[tuple[str, str]]) -> str:
-    """附在稿子后面、写给改稿的人看的：读者卡住的地方，和程序数出来的两种段落。都没有是空字符串。"""
+    """附在稿子后面、写给改稿的人看的：读者卡住的地方，和程序数出来的三种。都没有是空字符串。"""
     parts = (
         ("读者卡住的地方：", stuck),
         (
-            "数太多的几段，读完一个也记不住。每段留最说明问题的三四个，和算完一笔账要用的，只为报数写的半句都删掉：",
+            "数太多的几段，读完一个也记不住。每段留最说明问题的三四个，和算完一笔账要用的，只为报数写的半句都删掉。"
+            "一段还是一段，不拆成几段；一件事后来怎样了，要留着：",
             crowded(draft),
         ),
         (
             "一句一件事的几段，几件事排在一起，哪件也没讲完。每段挑最要紧的一件，照资料把它为什么这样、带来什么结果讲完，"
             "讲到一百多字；别的并进讲同一件事的段，并不进的删掉：",
             scattered(draft),
+        ),
+        (
+            "又讲一遍的几句，前面已经写过。只留讲得最全的那一处，别处删掉，删了接不上的，换成那一节自己要讲、前面没讲过的：",
+            repeated(draft),
         ),
     )
     return "".join(f"{what}\n\n{notes(found)}\n\n\n" for what, found in parts if found)

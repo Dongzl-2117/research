@@ -51,6 +51,9 @@ def test_nothing_relevant_and_unusable_replies_are_told_apart():
     assert ask_picks.checked("开市客很会省钱。", batch) is None
     assert ask_picks.checked("该读的\n[40] 编号错了", batch) is None
     assert ask_picks.checked(" 该读的\n[4] 好 \n", batch) == "该读的\n[4] 好"
+    # 串到别的批次的编号去掉：那一批没读到的话，它就成了挑出来的头一条。
+    mixed = "该读的\n[40] 别的批次\n[4] 好\n用得上的事实\n- 甲[40]\n- 乙[3]"
+    assert ask_picks.checked(mixed, batch) == "该读的\n[4] 好\n用得上的事实\n- 乙[3]"
 
 
 def test_long_blank_runs_do_not_stall_the_reading():

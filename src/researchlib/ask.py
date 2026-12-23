@@ -656,6 +656,8 @@ def compose(
         answer = _polish(
             settings, question, answer, passages, authors, evidence, report, verify=verify, usage=usage, tell=tell
         )
+        if not ask_forms.of(form).short:
+            answer = ask_reader.joined(answer)  # 核对时删掉几句，一段可能只剩一句。
     except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟写好的文章丢掉
         logger.exception("写好以后的几步出错，交出错以前的那一稿")
         report["unchecked"] = f"{type(exc).__name__}: {exc}"[:200]
@@ -739,18 +741,20 @@ def _edited(
         report["edit"] = {"used": False, "why": "模型没交回来"}
         return draft
     text = ask_quotes.with_next(ask_quotes.tidy(ask_quotes.normalize(text)), draft)
-    whole = ask_quotes.with_verdicts(ask_quotes.with_tables(text, draft), draft)
+    mended = ask_quotes.with_verdicts(ask_quotes.with_tables(text, draft), draft)
+    whole = ask_reader.joined(mended)
     why = ask_quotes.lost(draft, whole)
     report["edit"] = {"used": not why, "why": why, "chars": [len(draft), len(whole)]}
-    # 数太多的、一句一件事的各有几段，改完还剩几段。
-    report["edit"]["crowded"] = [len(ask_reader.crowded(version)) for version in (draft, whole)]
-    report["edit"]["scattered"] = [len(ask_reader.scattered(version)) for version in (draft, whole)]
-    if whole != text:
+    # 数太多的、一句一件事的各有几段，又讲一遍的有几句，改完还剩多少。
+    for name, count in (
+        ("crowded", ask_reader.crowded), ("scattered", ask_reader.scattered), ("repeated", ask_reader.repeated),
+    ):
+        report["edit"][name] = [len(count(version)) for version in (draft, whole)]
+    if mended != text:
         report["edit"]["mended"] = True
-    text = whole
     if why:
         logger.warning("改过的稿子丢了东西（%s），照初稿往下核对", why)
-    return draft if why else text
+    return draft if why else whole
 
 
 def _verified(
