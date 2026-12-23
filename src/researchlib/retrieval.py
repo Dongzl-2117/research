@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 from researchlib import embeddings, query_words
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import has_sentence, title_parts
-from researchlib.filings.asked import OUTSIDE_WORDS, Asked, asked, opening
+from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, opening
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -724,7 +724,7 @@ def analyze(
                     authors.append(name)
                 masked = masked.replace(name, _SPLITTER)
         whole = masked == piece
-        masked = query_words.asked(masked)
+        masked = apart(query_words.asked(masked))
         rest = _pieces(conn, masked)
         tokens = _content_tokens(conn, rest, alone=whole)
         if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
@@ -1159,12 +1159,19 @@ def _candidates_apart(conn, query: Query, scope: Scope, official: frozenset[str]
     return rows
 
 
+def _outside(term: Term) -> bool:
+    """「财报」「年报」是别人的叫法，财报正文里不写。"""
+    return term.kind == "word" and any(word in term.text for word in OUTSIDE_WORDS)
+
+
+def _names_a_part(query: Query) -> bool:
+    """有没有能在财报里找的词。「阿里巴巴财报 云」没有：单个字搜不了。"""
+    return any(term.kind in ("word", "phrase") and not _outside(term) for term in query.terms)
+
+
 def _inside(query: Query) -> Query:
-    """在财报里找时的检索词。「财报」「年报」是别人的叫法，正文里不写，要求写到它，一段都算不上写全。只剩这种词的照原样。"""
-    kept = [
-        term for term in query.terms if term.kind != "word" or not any(word in term.text for word in OUTSIDE_WORDS)
-    ]
-    return replace(query, terms=kept) if any(term.kind in ("word", "phrase") for term in kept) else query
+    """在财报里找时的检索词。要求写到「财报」，一段都算不上写全。只剩这种词的照原样。"""
+    return replace(query, terms=[term for term in query.terms if not _outside(term)]) if _names_a_part(query) else query
 
 
 # 搜的就是财报（「拼多多 财报」）：最前面列这么多份，正好一年的。
@@ -1218,7 +1225,7 @@ def _filings_ahead(
         within = replace(scope, source_ids=sorted(official.intersection(scope.source_ids)))
         articles = _filings_of(conn, [int(company["id"]) for company in query.companies], within)
     ids = [item["id"] for item in articles[:FILINGS_FIRST]]
-    if found is not None and not found.whole:
+    if found is not None and not found.whole and _names_a_part(query):
         return [], ids
     chunks: dict[int, list[dict]] = defaultdict(list)
     for row in conn.execute(

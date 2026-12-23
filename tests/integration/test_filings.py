@@ -531,6 +531,10 @@ def test_the_filing_named_comes_first_when_it_says_it(conn, site, settings):
 
     assert first("泡泡玛特年报 存货周转天数") == ids["2025-12-31:FY"]
     assert first("泡泡玛特一季报 存货周转天数") == ids["2026-03-31:Q"]
+    words = [term.text for term in retrieval.analyze(conn, "泡泡玛特年报里营销服务收入怎么样", sources).terms]
+    assert words == ["泡泡玛特", "年报", "营销", "服务", "收入"]
+    # 问的那一块只有一个字，搜不了，给最近那一份，从它报的数看起。
+    assert first("泡泡玛特财报 云") == ids["2026-09-30:Q"]
     # 那一份里没写到这几个字的，照平常的先后排。
     assert first("泡泡玛特年报 赚钱") not in ids.values()
 

@@ -27,6 +27,7 @@ _NOUN = re.compile(
     r"|(?<![a-z\d])(?:10-?[kq]|20-?f|earnings(?! call)|(?:annual|quarterly) reports?)(?![a-z\d])", re.I)
 # 财报自己的正文里不写、只有别人才这么叫的几个词。在财报里找原文时不算检索词。
 OUTSIDE_WORDS = frozenset(("财报", "年报", "半年报", "中报", "季报"))
+_INSIDE = re.compile(r"((?:财|年|中|季)报)(?:里[面头]?|当中|中(?![心国概])|上(?![市涨海升调]))")
 _ANNUAL = r"(?<!半)年度|全年|财年业绩"
 # 问题里写的是哪一期 → 标题里怎么写。标题是 notices 按报告期统一写的：港股年中的写「第二季度及中期」，年底的写
 # 「第四季度及全年」，财年不跟着自然年走的写「截至2026年9月底的季度」；A 股没有第二、第四季度的报告。
@@ -96,6 +97,11 @@ class Asked:
         annual = [place for place, article in enumerate(articles) if _ANNUAL_TITLE.search(article["title"])]
         newer = articles[:annual[0]] if annual else articles
         return (newer[:1] if self.several and annual else newer) + [articles[place] for place in annual]
+
+
+def apart(text: str) -> str:
+    """「财报里营销服务收入怎么样」：「里」和后面的话断开，不然切出来的是「里营」。"""
+    return _INSIDE.sub(r"\1 ", text)
 
 
 def asked(text: str, today: date) -> Asked | None:

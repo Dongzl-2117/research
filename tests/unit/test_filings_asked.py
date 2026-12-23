@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from researchlib.filings.asked import asked, opening
+from researchlib.filings.asked import apart, asked, opening
 
 TODAY = date(2026, 12, 23)
 # 库里会有的几种标题（notices 按报告期统一写的），新的在前。
@@ -113,6 +113,16 @@ def test_every_company_named_gets_its_own_filing():
     assert [item["id"] for item in asked("对比 和 最近的财报", TODAY).reading(articles, 4)] == [1, 3]
     assert [item["id"] for item in asked("对比 和 历年财报", TODAY).reading(articles, 4)] == [1, 2, 3, 4]
     assert [item["id"] for item in asked("对比 和 今年的财报", TODAY).reading(articles, 2)] == [1, 3]
+
+
+@pytest.mark.parametrize("said, cut", [
+    (" 财报里营销服务收入", " 财报 营销服务收入"), (" 年报里面电池卖给谁", " 年报 电池卖给谁"),
+    (" 三季报中营业收入", " 三季报 营业收入"), (" 财报上外卖亏多少", " 财报 外卖亏多少"),
+    (" 财报中心", " 财报中心"), (" 年报上市前", " 年报上市前"), (" 公里里程", " 公里里程"),
+])
+def test_the_topic_is_kept_apart_from_the_word_inside(said, cut):
+    """「财报里营销服务收入」，切词切出来的是「里营」。"""
+    assert apart(said) == cut
 
 
 def test_what_a_filing_shows_first():
