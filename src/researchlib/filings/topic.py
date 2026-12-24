@@ -89,8 +89,9 @@ CAUSE = re.compile(
     r"|带来了?[^，。；]{0,12}(?:[增减升降]|优化|改善)|(?<!上述)原因(?!分析|详见)|影响因素|[增减加长少降升]主要来自"
     r"|(?:主要来?|[升增跌降]幅|[，,])源[于自]|主因|有赖于)"
     r"|\b(?=[a-z])"
-    rf"(?:due to|driven by|because|reflect|primarily|{ATTRIBUTED}|attributed to|as a result|offset by|resulting from"
-    r"|led by|(?:came|resulted|stemmed) from|benefit(?:t?ed|s) from|contribut(?:ed|ing) to the (?:in|de)crease"
+    rf"(?:due to|driven by|because|reflect|primarily(?! of\b)|{ATTRIBUTED}|attributed to|as a result|offset by"
+    r"|resulting from|led by|(?:came|resulted|stemmed) from|benefit(?:t?ed|s) from"
+    r"|contribut(?:ed|ing) to the (?:in|de)crease"
     r"|(?:negative|adverse|(?:un)?favorab|positive)ly (?:impact|affect)ed by)", re.I)
 # 「主要由于海外收入占比提升，……所以我们增加了库存」讲的是库存，海外收入是原因。
 _AS_CAUSE = re.compile(

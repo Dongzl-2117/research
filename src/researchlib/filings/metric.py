@@ -109,9 +109,10 @@ _SPENT = {
     name: names for names in _EVERY if names[0] in ("研发费用", "销售费用", "管理费用", "履约费用")
     for name in names if re.search("(?:费用|开支|支出|投入)$", name)}
 _SHARE = r"(?:率|占(?:总|营业)?(?:收入|营收)?的?(?:比[例重率]?|百分比))"
-# 读者的简称。只写「现金」两个字的，问的是手上有多少。
+# 读者的简称。只写「现金」两个字的，问的是手上有多少；只写「债务」的，问的是欠多少。
 _SHORT = {
-    "现金": "现金储备", "税率": "有效税率", "所得税率": "有效税率", "扣非": "扣非净利润",
+    "现金": "现金储备", "债务": "有息负债", "欠债": "有息负债", "税率": "有效税率", "所得税率": "有效税率",
+    "扣非": "扣非净利润",
     "调整后净利润": "经调整净利润", "roe": "净资产收益率", "roic": "投入资本回报率", "eps": "每股收益",
     "现金流": "经营现金流/自由现金流", "现金流量": "经营现金流/自由现金流", "capex": "资本开支", "fcf": "自由现金流",
     "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额",
@@ -135,7 +136,8 @@ def _any(names: Iterable[str]) -> str:
 _ASKED = re.compile(
     f"(?<!应[收付])(?:(?P<spent>{_any(_SPENT)}){_SHARE}"
     f"|(?:{_any(name for names in _EVERY for name in names if not name.isascii())})(?!率)"
-    f"|(?P<short>{_any(set(_SHORT) - {'现金', '现金流', '现金流量'})}"
+    f"|(?P<short>{_any(set(_SHORT) - {'现金', '现金流', '现金流量', '债务'})}"
+    r"|(?<![净方地外])债务(?![重净工融投证人风])"
     r"|(?<!投资|筹资|融资|活动|所[得用])(?<!产生的|使用的)现金流量?+(?![表入出对套折贴])"
     r"|(?<![到付关]的)现金(?![流分股红奶牛回及等净结折管]))(?!率))", re.I)
 
@@ -158,8 +160,8 @@ _SUMS = re.compile(
     r"|现金(?:及现金等价物)?(?:、|[及和与](?!现金))[^。；]{0,60}?(?:投资|存款|理财)"
     r"|cash(?:(?: and|,) cash equivalents(?:〔[^〕]*+〕)?)?,?(?: and)? [^.;$]{0,60}?"
     r"(?:investments|securities)", re.I)
-_DEBT = next(names for names in _BALANCES if names[0] == "有息负债")
-_ALL_DEBT = re.compile(
+DEBT = next(names for names in _BALANCES if names[0] == "有息负债")
+ALL_DEBT = re.compile(
     r"total (?:debt|borrowings)\b|(?:有息|带息|计息)(?:负债|债务|借款)(?:总额|合计)|借款(?:总额|合计)", re.I)
 # 句子里动了多少、赚了多少的，不是还有多少：「现金及现金等价物净增加额同比增加 380%」「cash and cash equivalents of $3.9
 # billion may not be freely transferable」只是其中一截。
@@ -389,7 +391,7 @@ class Metric:
     def summed_up(self, label: str) -> bool:
         """表里这一行是加总了的：「Cash, cash equivalents, and marketable debt securities」「Total debt」。"""
         return self.held and (
-            self.forms[0] in _DEBT and _ALL_DEBT.match(label) is not None
+            self.forms[0] in DEBT and ALL_DEBT.match(label) is not None
             or any(_SUMS.match(label, at) for at, _to in self._said(label, 0, len(label))))
 
     def row_off(self, label: str, columns: Sequence[str], heading: str, below: str) -> float:

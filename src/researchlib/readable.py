@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import accumulate, groupby, pairwise
 
@@ -804,6 +804,7 @@ def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
 
 
 _ADDED = re.compile(r"\btotals?\b", re.I)
+_SUMMED = re.compile(rf"{_ADDED.pattern}|合计|总[计额值]|小计", re.I)
 _WORDED = re.compile(r"[A-Za-z]{4}")
 _STATEMENT = re.compile(r"\b(?:assets|liabilities|equity|deficit|investing|financing|adjustments|data)\b", re.I)
 _UNDER = re.compile("，?“([^”]*+)”之下(?=）$)")
@@ -819,23 +820,26 @@ _HEADS = re.compile(
     r"|[A-Za-z].*|其中")
 
 
-def _joined(lines: Iterable[tuple[str, tuple]]) -> list[tuple[str, tuple]]:
-    """挨着的两段连起来摆，表格断在这里的，后一段开头的「（接上表：……）」不用再写。中间隔着几段的，是另一张表的，留着。"""
-    out, name = [], ""
+def _joined(lines: Iterable[tuple[str, tuple]]) -> tuple[list[tuple[str, tuple]], dict[int, str]]:
+    """挨着的两段连起来摆，表格断在这里的，后一段开头的「（接上表：……）」不用再写。中间隔着几段的，是另一张表的，留着。
+    还有：没写的那一行说后一段是从哪个小标题下面接着的（「“流动负债”之下」），{后一段的第一行: 小标题}。"""
+    out, name, carried = [], "", {}
     for text, line in lines:
         if NAME_ROW.fullmatch(text):
             again = _UNDER.sub("", text)[1:-1].removeprefix("接上表").lstrip("：")
             if out and text.startswith("（接上表") and again == name:
+                if under := _UNDER.search(text):
+                    carried[len(out)] = under[1].split(" › ")[-1]
                 continue
             name = again
         out.append((text, line))
-    return out
+    return out, carried
 
 
 def filed(shown: Shown, *, rows: int = 0) -> Shown:
     """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
     不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。"""
-    every = _joined([("".join(text for text, _look in line), line) for line in shown.lines])
+    every, carried = _joined([("".join(text for text, _look in line), line) for line in shown.lines])
     lines = [text for text, _line in every]
     cells = [row(line) for line in lines]
     open_ = {at for at, (_text, line) in enumerate(every) if any(look != "rest" for _said, look in line)}
@@ -857,8 +861,48 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         names.append(lines[at])
         for number in _headed(cells, at + 1, first):
             laid[number] = ((lines[number], "name"),)
-    hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
-    return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
+    added: dict[int, tuple] = {}
+    for first, head in _told_apart(cells, carried, sorted(open_ | more)):
+        if isinstance(head, int):
+            laid[head] = ((lines[head], "name"),)
+        else:
+            added[first] = ((f"{head}：", "name"),)
+    out = tuple(line for at, one in enumerate(laid) for line in ((added[at], one) if at in added else (one,)))
+    hidden = sum(len(text) for line in out for text, look in line if look == "rest")
+    return replace(shown, lines=out, hidden=hidden, filing=True)
+
+
+def _told_apart(
+    cells: Sequence[Row | None], carried: Mapping[int, str], shown: Sequence[int],
+) -> Iterator[tuple[int, int | str]]:
+    """摆出来的几行里有同名的（流动负债、非流动负债里各有一行「借款」），把它们在哪个小标题下面也摆出来。
+
+    (小标题管的头一行, 小标题在第几行；从上一段接过来的，是它的字)。shown 是摆了哪几行，carried 见 _joined。
+    """
+    empty = _left_empty(cells)
+
+    def head(at: int) -> int | str | None:
+        for number in range(at, -1, -1):
+            cell = cells[number]
+            if cell is None or number < at and cell.values and _SUMMED.search(cell.label):
+                return None
+            if not cell.values and number not in empty:
+                return number
+            if number in carried:
+                return carried[number]
+        return None
+
+    heads = {at: head(at) for at in shown if cells[at] and cells[at].values}
+    named: dict[str, set] = {}
+    for at, found in heads.items():
+        named.setdefault(cells[at].label, set()).add(found)
+    if all(len(found) < 2 for found in named.values()):
+        return
+    before = None
+    for at, found in heads.items():
+        if found is not None and found != before:
+            yield at, found
+        before = found
 
 
 def gridded(shown: Shown) -> Shown:

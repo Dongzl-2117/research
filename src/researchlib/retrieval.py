@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import free_cash, has_sentence, movers, payout, plain, regions, results, title_parts
+from researchlib.filings import debts, free_cash, has_sentence, movers, payout, plain, regions, results, title_parts
 from researchlib.filings import row as filing_row
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
 from researchlib.filings.topic import (
@@ -1573,6 +1573,8 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
     if free_cash.asked(groups):
         said = (one if one and _with_number(one.shown) else None for one in told)
         return _or_else(said, bool, (_free_cash(rows, found, why) for rows in filings))
+    if debts.asked(groups):
+        return (_owed(rows, groups, found, why) for rows in filings)
     if costs := results.instead(groups):
         return _or_else(
             told, lambda one: one.score >= TOLD or results.MARGIN.search(one.near),
@@ -1664,6 +1666,15 @@ def _free_cash(rows: list[dict], found: Asked, why: bool) -> _Read | None:
     told = free_cash.instead(rows, longer=found.longer, why=why)
     return told and _Read(told.score, lambda: (
         _connected(rows, told, table=True), bool(told.more) and (told.explained or not why)))
+
+
+def _owed(rows: list[dict], groups: Groups, found: Asked, why: bool) -> _Read | None:
+    """问有息负债的，一份财报里欠在哪几处、各多少（debts）。公司自己加了总的给那一句。"""
+    said = telling(rows, groups, longer=found.longer, why=why)
+    if told := debts.instead(rows, said, why=why):
+        return _Read(told.score, lambda: (_connected(rows, told, table=True), told.explained or not why))
+    return said and _Read(said.score, lambda: (
+        _ahead([rows[said.at]], near=said.near, score=said.score, groups=groups), said.explained or not why))
 
 
 def _connected(rows: list[dict], told: Told, *, table: bool = False) -> Fragment:

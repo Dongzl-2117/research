@@ -784,3 +784,33 @@ def test_a_figure_or_a_date_is_not_cut_at_its_comma():
     line = "Net sales of the stores rose 7% for the months ended October 31, 2026, because more people came."
     shown = readable.excerpt([line], [(1.0, ["sales"]), (1.0, ["stores"])])
     assert "October 31, 2026" in shown.key
+
+
+def test_rows_of_one_name_say_which_part_of_the_table_they_are_in():
+    """「借款」在非流动负债、流动负债里各有一行：只摆这两行，不知道哪一笔是一年里要还的。"""
+    first = ["（人民币千元）", "权益总额：2026年 90；2025年 80", "非流动负债：", "借款：2026年 25；2025年 18",
+             "租赁负债：2026年 5；2025年 3"]
+    page = ["流动负债：", "合同负债：2026年 8；2025年 7", "借款：2026年 9；2025年 4", "负债总额：2026年 47；2025年 32"]
+
+    def laid(lines, *quotes) -> list[str]:
+        return readable.filed(readable.quoted(lines, quotes)).text.split("\n")
+
+    table = [*first, *page]
+    loans = first[3], page[2]
+    assert laid(table, *loans) == [first[0], "非流动负债：", loans[0], "流动负债：", loans[1]]
+    # 挨着的两段，表格断在这里：后一段开头写着「（接上表：……，“流动负债”之下）」，只摆小标题。
+    carried = [*first, "（接上表：人民币千元，“负债 › 流动负债”之下）", *page[1:]]
+    assert laid(carried, *loans) == [first[0], "非流动负债：", loans[0], "流动负债：", loans[1]]
+    # 名字不一样的看名字就知道，小标题收着；合计下面的不在那个小标题里。
+    assert laid(table, first[3], page[1]) == [first[0], first[3], page[1]]
+    summed = ["（人民币千元）", "流动负债：", "借款：2026年 9；2025年 4", "流动负债合计：2026年 17；2025年 11",
+              "借款：2026年 25；2025年 18"]
+    assert laid(summed, summed[2], summed[4]) == summed[:3] + summed[4:]
+
+
+def test_an_empty_row_of_the_template_is_not_a_part_of_the_table():
+    """A 股的报表照模板空着的「拆出资金：」和小标题一个样。"""
+    lines = ["（单位：元）", "分行业：", "白酒：营业收入 90；毛利率 80%", "拆出资金：", "应收保费：", "应收分保账款：",
+             "分保准备金：", "分产品：", "白酒：营业收入 88；毛利率 81%"]
+    shown = readable.filed(readable.quoted(lines, [lines[2], lines[-1]])).text.split("\n")
+    assert shown == [lines[0], lines[1], lines[2], lines[-2], lines[-1]]
