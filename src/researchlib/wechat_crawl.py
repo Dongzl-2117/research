@@ -58,6 +58,9 @@ USER_AGENT = (
 # 这些原因说明原文已经没了，以后也取不到：记下来不再取，也不算失败。
 GONE = frozenset({"原文已删除", "原文因违规无法查看", "原文被投诉，无法查看"})
 _SN = re.compile(r"sn(?:=|\s*[：:]\s*`?)([0-9a-f]{32})")
+# 归档头里写着这一篇自己的 sn 的几行：「- sn：」「- 原链接：」，老归档是 front matter 的「url:」。正文里链接到的别的文章
+# 地址上也带 sn，不能算。
+_OWN_SN = re.compile(r"^(?=- (?:sn|原链接)：|url:).*?" + _SN.pattern, re.M)
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 # 极致了价目（他们的文档：post_history 按 ghid 0.14 元/次，article_detail 约 0.03 元/次）。
 # 接口回了 cost_money 就以接口为准；没回才用这两个数估。
@@ -254,9 +257,17 @@ def _day(moment: datetime | None) -> str:
     return moment.astimezone(SHANGHAI).date().isoformat() if moment else ""
 
 
+def own_sn(head: str) -> str:
+    """归档头里写的、这一篇自己的 sn；头里没写的是空串。"""
+    found = _OWN_SN.search(head or "")
+    return found.group(1) if found else ""
+
+
 def known_articles(conn, source_id: str) -> tuple[set[str], set[tuple[str, str]]]:
     """库里这个来源已有的文章：sn（正文开头的归档头或原链接里），和查不到 sn 的老文章的（标题, 日期）。
 
+    只认这一篇自己的 sn。以前开头 4,000 字里的 sn 都算：11-30 那篇一上来就链接到漏抓的 11-27 那篇，往前核的时候
+    就当成库里已经有了，一直补不回来。
     同一天同标题只给没有 sn 的老文章兜底：作者同一天发两篇同名文章（长文和短图文版）时 sn 不同，两篇都要取。
     """
     rows = conn.execute(
@@ -269,9 +280,10 @@ def known_articles(conn, source_id: str) -> tuple[set[str], set[tuple[str, str]]
     sns: set[str] = set()
     titles: set[tuple[str, str]] = set()
     for row in rows:
-        found = _SN.findall(f"{row['head'] or ''}\n{row['meta'] or ''}")
-        if found:
-            sns.update(found)
+        in_meta = _SN.search(row["meta"] or "")
+        sn = own_sn(row["head"]) or (in_meta.group(1) if in_meta else "")
+        if sn:
+            sns.add(sn)
         else:
             titles.add((_title_key(row["title"]), _day(row["published_at"])))
     return sns, titles

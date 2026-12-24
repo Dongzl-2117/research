@@ -155,3 +155,19 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
     ]
     # 点过去搜索页上那一句已经填好，看过再交；这一页自己不开写。
     assert all(link.startswith("/search?form=") and not here for link, here, _text in more[1:])
+
+
+def test_a_companys_own_papers_do_not_count_as_another_author(conn, settings):
+    """只有一位作者写过这家公司、另外只有它自己的文件：没有「几位作者在争什么」可问。"""
+    mine = [
+        _store(conn, settings, "fangwei-mp", day, title=f"宁德时代第 {day} 篇", body=body * 9)
+        for day, body in enumerate((
+            "宁德时代把电池卖给车企，价格两年里跌了一半。", "海外的两座工厂要从头教工人，宁德时代派了三百个师傅。",
+            "储能的订单排到了明年夏天，宁德时代正在挑客户。"), 1)
+    ]
+    paper = _store(conn, settings, "company-disclosures", 4, title="宁德时代投资者问答（2026年9月4日）")
+    assert conn.execute(
+        "SELECT depth FROM article_mentions WHERE article_id = %s", (paper,)).fetchone()["depth"] == "title"
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/articles/{mine[0]}").text
+    assert "方伟对宁德时代的看法怎么变的" in page and "几位作者在争什么" not in page
