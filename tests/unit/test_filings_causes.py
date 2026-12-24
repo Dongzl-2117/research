@@ -60,6 +60,14 @@ def test_english_reports():
     ) == {"Umbrellas": "driven by a longer rainy season."}
 
 
+def test_a_part_with_its_reasons_listed_below():
+    parts = split(("Umbrellas", 7, 5), ("Raincoats", 3, 3.2))
+    assert part_reasons(
+        "Umbrellas revenue was $700 million, up 40% year-over-year, reflecting the net impact of:",
+        "• higher sales in the rainy north, and", "• lower sales to hotels.", parts=parts,
+    ) == {"Umbrellas": "higher sales in the rainy north"}
+
+
 # —— 利润表上的一项、净利润 ——
 
 HK, US = (bridge.read(book, book.ledger(), 3) for book in (reader(QUARTER, HK_INCOME), reader(US_QUARTER, US_INCOME)))
@@ -106,6 +114,18 @@ def test_reasons_listed_below_a_colon():
         "Research and development expenses increased 80% to $900 million, primarily due to:",
         "• Higher headcount in our umbrella labs.", "• Depreciation.",
     ) == ["Higher headcount in our umbrella labs."]
+
+
+def test_a_reason_split_into_smaller_ones_takes_the_first_of_those():
+    """露露乐蒙：「an increase in head office costs of $88.5 million, comprised of:」，钱花在哪写在再下一行。"""
+    lines = (
+        "Research and development expenses increased 80% to $900 million, primarily due to:",
+        "• an increase in head office costs of $300 million, comprised of:",
+        "–an increase in lab costs of $200 million primarily due to a new wind tunnel; and",
+        "–an increase in depreciation of $100 million.")
+    assert reasons(US, "Research", *lines) == [
+        "an increase in lab costs of $200 million primarily due to a new wind tunnel"]
+    assert reasons(US, "Research", *lines[:2]) == []  # 下面没有了
 
 
 def test_various_factors_say_nothing():

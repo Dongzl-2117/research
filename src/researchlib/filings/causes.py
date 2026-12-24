@@ -52,6 +52,7 @@ _ALSO = tuple((re.compile(full, re.I), re.compile(short)) for full, short in (
 _FROM = re.compile(
     r"(?:is |are |was |were )?(?:primarily|mainly|largely) (?:related to|from)|\bincluded (?:a )?\$", re.I)
 _BULLET = re.compile(r"^[\s•·‧‒–—－+\-]+")
+_ITEM_END = re.compile(r"\s?[;；,，](?:\s?(?:and|以及|及))?$")
 # 「各种因素，没有一项是重大的」等于没说。
 _NOTHING = re.compile(r"none of which|various factors", re.I)
 _UP = re.compile(r"增[加长至多]|上[升涨]|提[升高]|\bincreas|\bup\b|\bgrew\b|\bgrow|\brose\b|\bhigher\b", re.I)
@@ -118,11 +119,11 @@ def of_parts(chunks: Sequence[Mapping], split: Split) -> dict[str, Why]:
         part = _about(head, split.parts, keys)
         if part is None or not (sure := _agrees(head, part)):
             continue
-        for later in every[at:at + 1 + _NEXT]:
+        for number, later in enumerate(every[at:at + 1 + _NEXT], at):
             told_of = part if later is said else _about(_head(later.text), split.parts, keys)
             if (later.at, later.heading) != (said.at, said.heading) or told_of not in (part, None):
                 break
-            if why := _why(later.text, itself=told_of is part) or _next(every, at, later):
+            if why := _listed(every, number, _why(later.text, itself=told_of is part)) or _next(every, at, later):
                 rank = sure * 2 + (later is said)
                 if part.name not in found or rank > found[part.name][0]:
                     found[part.name] = rank, Why(later.at, why)
@@ -196,11 +197,19 @@ def _why_item(every: Sequence[_Said], number: int, moved: float) -> str:
         return said.text[because.start():].strip()
     if _by_last_quarter(said.text[:because.start()]):
         return ""
-    why = _from_lead(said.text, because)
-    if why.endswith((":", "：")):  # 「primarily due to:」，原因一条一条列在下面，头一条最大
-        listed = every[number + 1] if number + 1 < len(every) else None
-        why = _BULLET.sub("", listed.text) if listed and listed.at == said.at else ""
+    why = _listed(every, number, _from_lead(said.text, because))
     return "" if _NOTHING.search(why) else why
+
+
+def _listed(every: Sequence[_Said], number: int, why: str) -> str:
+    """「primarily due to:」，原因一条一条列在下面：取头一条，它最大。头一条自己又往下分的（「an increase in head office
+    costs of $88.5 million, comprised of:」），再往下取一层，那里才写着钱花在哪。"""
+    while why.endswith((":", "：")):
+        at, number = every[number].at, number + 1
+        if number >= len(every) or every[number].at != at:
+            return ""
+        why = _ITEM_END.sub("", _BULLET.sub("", every[number].text))
+    return why
 
 
 def _reasoned_rows(chunks: Sequence[Mapping]) -> Iterator[tuple[int, Row]]:
