@@ -20,7 +20,6 @@ _TOLD = {ratio: re.compile(
     rf"(?:{'|'.join(map(re.escape, names))})"
     r"(?:\s?[（(][%％]|[^。；;\n]{0,60}?(?:\d[\d.]*+\s?[)）]?[%％]|[（(]百分比[)）]\s?\d))", re.I)
     for ratio, names in _NAMES.items()}
-_ASSETS = re.compile(r"资产(?:总[计额值]|合计)|总资产|total assets", re.I)
 # 美股一半的资产负债表不写负债合计，写的是股东权益合计。
 _CLAIMS = (
     re.compile(r"负债(?:总[计额值]|合计)|总负债|total liabilities", re.I),
@@ -59,7 +58,7 @@ def _on_sheet(chunks: Sequence[Mapping]) -> list[tuple[int, str]]:
     """合并资产负债表上的资产总计、负债合计；没写负债合计的，拿股东权益合计。"""
     sheet = [(accounts.item(line.text), (line.at, line.text)) for line in ledger.on_sheet(chunks)]
     assets, *claims = (
-        [line for name, line in sheet if wanted.fullmatch(name)] for wanted in (_ASSETS, *_CLAIMS))
+        [line for name, line in sheet if wanted.fullmatch(name)] for wanted in (ledger.ALL_ASSETS, *_CLAIMS))
     owed = next(filter(None, claims), [])
     return [assets[0], owed[0]] if assets and owed else []
 
