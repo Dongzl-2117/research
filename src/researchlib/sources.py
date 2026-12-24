@@ -39,6 +39,8 @@ class Source:
     ghid: str = ""
     # 极致了列表返回的公众号名。站内展示名可以不同。
     wechat_nickname: str = ""
+    # 读者平时怎么叫这位作者（「Thompson」「晚点」）。搜索、提问时写它等于写了 author（retrieval._in_full）。
+    called: tuple[str, ...] = ()
 
 
 def load_sources(path: Path) -> list[Source]:
@@ -74,23 +76,24 @@ def load_sources(path: Path) -> list[Source]:
                 description=str(item.get("description") or ""),
                 timeline=_timeline_flag(item, kind, source_id),
                 min_chars=int(item.get("min_chars") or 0),
-                poster_names=_poster_names(item, source_id),
+                poster_names=_names(item, "poster_names", source_id),
                 owner_ids=_owner_ids(item, source_id),
                 ghid=str(item.get("ghid") or "").strip(),
                 wechat_nickname=str(item.get("wechat_nickname") or "").strip(),
+                called=_names(item, "called", source_id),
             )
         )
     return sources
 
 
-def _poster_names(item: dict, source_id: str) -> tuple[str, ...]:
-    value = item.get("poster_names")
+def _names(item: dict, key: str, source_id: str) -> tuple[str, ...]:
+    value = item.get(key)
     if value is None:
         return ()
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, list):
-        raise ValueError(f"{source_id} 的 poster_names 必须是名字列表")
+        raise ValueError(f"{source_id} 的 {key} 必须是名字列表")
     return tuple(str(name).strip() for name in value if str(name).strip())
 
 

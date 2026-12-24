@@ -342,6 +342,40 @@ def _article_comparison_spans(text: str, author_names: list[str]) -> list[tuple[
     return [match.span("reference"), match.span("request")]
 
 
+# 两个字的简称（「晚点」）也是平常的词：前面没有别的字，后面空着，或者接着问看法、问写了什么的，才是在点作者的名。
+_BEFORE_NAME = r"(?<![^\s，。？！、：,?!:])"
+_AFTER_NAME = (
+    r"(?=\s|$|(?:最近|以前|之前)?(?:是)?(?:怎么|怎样|如何|咋)(?:看|说|写|讲|想|理解|评价|报道)|写|报道|采访"
+    r"|(?:对[^\s，。？！]{1,12})?的?(?:看法|观点|评价|文章|报道|采访))"
+)
+
+
+def _in_full(text: str, sources) -> str:
+    """作者的简称换成全名：「Thompson 怎么看 Meta」和「Ben Thompson 怎么看 Meta」问的是一回事。引号里的、排除的不动。"""
+    called = {
+        name.casefold(): source.author
+        for source in sources for name in (source.author, *getattr(source, "called", ())) if name
+    }
+    if not called:
+        return text
+
+    def named(name: str) -> str:
+        if len(name) == 2:
+            return _BEFORE_NAME + re.escape(name) + _AFTER_NAME
+        # 拉丁字母的名字要是一整个词，「Ben Thompsonss」不算。
+        return (r"(?<![A-Za-z0-9])" if name[0].isascii() else "") + re.escape(name) + (
+            r"(?![A-Za-z0-9])" if name[-1].isascii() else "")
+
+    kept = [match.span() for pattern in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE) for match in pattern.finditer(text)]
+
+    def full(match: re.Match) -> str:
+        aside = any(start < match.end() and match.start() < end for start, end in kept)
+        return match[0] if aside else called[match[0].casefold()]
+
+    either = "|".join(named(name) for name in sorted(called, key=len, reverse=True))
+    return re.sub(either, full, text, flags=re.IGNORECASE)
+
+
 def _is_cjk(text: str) -> bool:
     return bool(_CJK.search(text or ""))
 
@@ -708,7 +742,7 @@ def analyze(
     """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").strip()[:500]
-    text = raw = raw if _QUOTE.search(raw) else query_words.rejoined(raw)
+    text = raw = _in_full(raw if _QUOTE.search(raw) else query_words.rejoined(raw), sources)
     excludes: list[str] = []
     for match in _QUOTED_EXCLUDE.finditer(text):
         phrase = next(group for group in match.groups() if group).strip()
