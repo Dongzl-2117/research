@@ -25,7 +25,19 @@ OLD_MAX_CHUNKS = 400
 _HEADING_LINE = re.compile(r"\A\s*#{1,6}\s+(\S.*?)\s*(?:\n|$)")
 # 长段在句号后面、换行后面切开。换行留在前一句末尾：以前按换行切会把换行吃掉，接回去时一张长表
 # 的几行粘成一行（「IP 拥有者11 | 哈利·波特」），英文的两行粘成一个词。
-_SENTENCE_END = re.compile(r"(?<=[。！？；!?;\n])")
+# 英文的句号后面空一格、接着大写字母的才算句末：「U.S. 」「3.5」「Mr. 」不算。
+_SENTENCE_END = re.compile(
+    r"(?<=[。！？；!?;\n])|(?:(?<=[a-z\d%)]\.\s)|(?<=\.[”\"’)]\s))(?<!\b[MD][rs]\.\s)(?<!\bMrs\.\s)(?=[A-Z“\"‘(])")
+# 一句话就比一块长的，英文退到前面的空格再切，不从词中间切开。退这么远还没有空格的（网址、一长串数）照切。
+_WORD = 40
+
+
+def _fits(sentence: str) -> int:
+    """太长的一句，头一块切到第几个字。"""
+    around = sentence[MAX_CHARS - 1:MAX_CHARS + 1]
+    if around.isascii() and around.isalnum():
+        return sentence.rfind(" ", MAX_CHARS - _WORD, MAX_CHARS) + 1 or MAX_CHARS
+    return MAX_CHARS
 
 
 def _split_long(paragraph: str) -> list[str]:
@@ -40,8 +52,9 @@ def _split_long(paragraph: str) -> list[str]:
             if buf:
                 pieces.append(buf)
                 buf = ""
-            pieces.append(sentence[:MAX_CHARS])
-            sentence = sentence[MAX_CHARS:]
+            end = _fits(sentence)
+            pieces.append(sentence[:end])
+            sentence = sentence[end:]
         if len(buf) + len(sentence) > MAX_CHARS and buf:
             pieces.append(buf)
             buf = ""

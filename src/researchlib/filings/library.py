@@ -12,11 +12,11 @@ from datetime import datetime
 from psycopg.types.json import Jsonb
 
 from researchlib.chunks import replace_chunks
-from researchlib.filings import FORMAT
+from researchlib.filings import FORMAT, is_filing
 from researchlib.filings.article import Part, lead, parse, plain_text
 from researchlib.filings.notices import Notice
 from researchlib.mentions import CompanyMatcher, article_mention_rows, replace_mentions
-from researchlib.textutil import content_hash
+from researchlib.textutil import content_hash, markdown_to_text
 
 
 @dataclass(frozen=True)
@@ -81,8 +81,8 @@ def store(
 ) -> str:
     """一份官方文件写进库，返回 inserted、updated 或 unchanged；编号一样的换掉旧的。不提交。
 
-    title 里要写着公司名：挂公司照它认（mentions.article_mention_rows）。meta 是 raw_meta，整个换：format 是 FORMAT，
-    converter 是转换程序的版本，变了的话字一样也重切一遍。
+    title 里要写着公司名：挂公司照它认（mentions.article_mention_rows）。meta 是 raw_meta，整个换：format 是 FORMAT 的照
+    财报切段、排版，写 markdown 的（逐字稿）照平常的文章；converter 是转换程序的版本，变了的话字一样也重切一遍。
     """
     digest = content_hash(title, body_md, published_at)
     existing = conn.execute(
@@ -103,7 +103,7 @@ def store(
         "title": title,
         "at": published_at,
         "body": body_md,
-        "text": plain_text(parse(body_md)),
+        "text": plain_text(parse(body_md)) if is_filing(meta) else markdown_to_text(body_md),
         "meta": Jsonb(meta),
     }
     # keep_separate、fingerprint_of：不参加认重复稿。同一家公司相邻两期有大半句子一样。

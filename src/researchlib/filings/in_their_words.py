@@ -45,7 +45,7 @@ from researchlib.filings import books, glossary, told
 from researchlib.filings.books import Filing, Paper
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.ledger import YEAR
-from researchlib.filings.papers import RELATIONS
+from researchlib.filings.papers import CALL, RELATIONS, TALK
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_llm
 from researchlib.web import filing_brief
 from researchlib.web.present import day_key, is_english
@@ -251,7 +251,10 @@ def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> li
     papers 是一家公司的，新的在前（books.load、books.papers）。
 
     同一年又有年报又有业绩公告的（拼多多、台积电），年报晚发，排在前面，用的是它。没有年报的读最新一份。
+
+    逐字稿不读：一份四五万字，放进来能不能挑得更好还没试过，登着逐字稿的十二家却都要跟着重挑一遍。
     """
+    papers = [one for one in papers if one.kind not in (CALL, TALK)]
     year = next((one for one in filings if one.span == YEAR), None)
     chosen = prose(conn, year) if year else []
     for one in filings:

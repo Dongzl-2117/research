@@ -1,11 +1,12 @@
-"""定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、深市公司的投资者关系活动记录表。去哪里查，
-叫什么名字，用哪个程序转。
+"""定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、深市公司的投资者关系活动记录表、美股公司的
+逐字稿。去哪里查，叫什么名字，用哪个程序转。
 
     python -m researchlib.filings.papers 原件.pdf 结果.json --paper prospectus --url https://…
 
-三样都写公司怎么做生意，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来发的年报里
+几样都写公司怎么做生意，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来发的年报里
 （``annual``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；记录表是管理层回答投资者的追问，存货为什么涨、现金流
-为什么降（``relations``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
+为什么降（``relations``）；逐字稿是管理层在业绩电话会（``call``）、投行大会上（``talk``）当场答的，登在公司自己的网站
+（``call_sites``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
 
 再收一种，写好怎么查、怎么转，在 ``KINDS`` 里加一条：查新的、下载、入库、程序改了重转，``disclosures`` 都照这张表做。
 """
@@ -26,19 +27,30 @@ from typing import NamedTuple
 from urllib.parse import urlencode, urljoin
 from zoneinfo import ZoneInfo
 
-from researchlib.filings import NotWanted, annual, convert, prospectus, relations
-from researchlib.filings.notices import CNINFO, CNINFO_FILES, HKEX, HONG_KONG, Company, ListingError, _rows
+from researchlib.filings import FORMAT, NotWanted, annual, call_sites, calls, convert, prospectus, relations
+from researchlib.filings.notices import (
+    CNINFO,
+    CNINFO_FILES,
+    HKEX,
+    HONG_KONG,
+    QUARTER,
+    Company,
+    ListingError,
+    _rows,
+    _titled,
+    us_label,
+)
 
 Get = Callable[..., bytes]
 
-ANNUAL, PROSPECTUS, RELATIONS = "annual", "prospectus", "relations"
+ANNUAL, PROSPECTUS, RELATIONS, CALL, TALK = "annual", "prospectus", "relations", "call", "talk"
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True)
 class Paper:
     """官方网站上登着的一份。title 是我们起的，里面有公司名和日期；official_title 是原来的。
-    end 是那一期的最后一天，不跟着哪一期走的是 None。"""
+    end 是那一期的最后一天，不跟着哪一期走的是 None。dated 是 False 的，published_at 只是估的，照原件里写的日期改。"""
 
     company: Company
     external_id: str
@@ -47,6 +59,7 @@ class Paper:
     published_at: datetime
     url: str
     end: date | None = None
+    dated: bool = True
 
 
 def _clean(text: object) -> str:
@@ -171,6 +184,44 @@ def find_relations(company: Company, get: Get, today: date) -> list[Paper]:
     return found
 
 
+# ---- 逐字稿 ------------------------------------------------------------------------------------
+
+# 列表上没写哪天开的，先当成季度结束以后这么多天。
+_LAG = timedelta(days=30)
+
+
+def on_the_day(day: date) -> datetime:
+    """只知道是哪天的，记成那天中午：在哪个时区看都是这一天。"""
+    return datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
+
+
+def _posted(company: Company, get: Get, today: date, *, talks: bool) -> list[Paper]:
+    found = []
+    for one in call_sites.listed(company, get, today):
+        if (one.end is None) is not talks:
+            continue
+        if one.end is None:
+            key, label = one.key, f"{one.held.year}年{one.held.month}月{one.held.day}日"
+        else:
+            key = one.end.isoformat()
+            label = us_label(one.end, QUARTER, company.year_end, kind="").replace("（", "，").rstrip("）")
+        found.append(Paper(
+            company, f"{company.code}:{TALK if talks else CALL}:{key}",
+            _titled(company, f"{'管理层访谈' if talks else '业绩电话会'}（{label}）"), one.title,
+            on_the_day(one.held or one.end + _LAG), one.url, one.end, one.held is not None))
+    return found
+
+
+def find_calls(company: Company, get: Get, today: date) -> list[Paper]:
+    """公司自己网站上登的业绩电话会逐字稿，一季一份。"""
+    return _posted(company, get, today, talks=False)
+
+
+def find_talks(company: Company, get: Get, today: date) -> list[Paper]:
+    """管理层在投行大会上答主持人的问题，公司把逐字稿登了出来的。"""
+    return _posted(company, get, today, talks=True)
+
+
 # ---- 收哪几种 ----------------------------------------------------------------------------------
 
 
@@ -186,6 +237,8 @@ class Kind:
     lead: Callable[[str], str]  # 正文 → 文章列表里摆的那一句
     once: bool = False  # 一家只有一份，收过就不再查
     fresh: Callable[[str, str], str] | None = None  # 正文、同一期财报的正文 → 财报里没写过的
+    held: Callable[[str], date | None] | None = None  # 原件 → 里面写的是哪天
+    format: str = FORMAT  # raw_meta.format。「markdown」的照平常的英文文章切段、排版、译成中文
 
 
 KINDS = {kind.name: kind for kind in (
@@ -197,6 +250,8 @@ KINDS = {kind.name: kind for kind in (
     # 沪市的不登在巨潮这一栏。
     Kind(RELATIONS, 1, lambda company: company.market == "cn" and company.code.startswith(("0", "3")), find_relations,
          relations.convert, relations.lead),
+    *(Kind(name, 1, lambda company: company.code in call_sites.SITES, find, calls.convert, calls.lead,
+           held=calls.held, format="markdown") for name, find in ((CALL, find_calls), (TALK, find_talks))),
 )}
 
 
@@ -207,6 +262,7 @@ class Text:
     body_md: str
     pages: int
     lead: str
+    held: date | None = None
 
 
 def run(kind: Kind, payload: bytes, url: str) -> Text:
@@ -214,11 +270,12 @@ def run(kind: Kind, payload: bytes, url: str) -> Text:
     done = convert.isolated("researchlib.filings.papers", payload, ["--paper", kind.name, "--url", url])
     if done["refused"]:
         raise NotWanted(done["refused"])
-    return Text(done["body_md"], done["pages"], done["lead"])
+    held = done.get("held")
+    return Text(done["body_md"], done["pages"], done["lead"], date.fromisoformat(held) if held else None)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="一份港股年报、招股书、投资者关系记录表转成文章的 Markdown")
+    parser = argparse.ArgumentParser(description="一份港股年报、招股书、投资者关系记录表、逐字稿转成文章的 Markdown")
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--paper", choices=sorted(KINDS), required=True)
@@ -227,7 +284,9 @@ def main(argv: list[str] | None = None) -> int:
     kind = KINDS[args.paper]
     try:
         body, pages = kind.convert(str(args.source), args.url)
-        done = {"body_md": body, "pages": pages, "lead": kind.lead(body), "refused": ""}
+        held = kind.held(str(args.source)) if kind.held else None
+        done = {"body_md": body, "pages": pages, "lead": kind.lead(body), "held": held and held.isoformat(),
+                "refused": ""}
     except NotWanted as exc:
         done = {"refused": str(exc)}
     args.target.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")

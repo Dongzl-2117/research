@@ -123,4 +123,4 @@ sources:
     kind: disclosure
     enabled: true
     timeline: false
-    description: 财报以外、公司自己登的官方文件：港股年报、招股书里讲生意的几章，深市公司回答投资者的问题。收哪几种写在 filings/papers.py 的 KINDS，每天抓完财报接着查（research-crawl-disclosures），不调模型。见 docs/filings.md。
+    description: 财报以外、公司自己登的官方文件：港股年报、招股书里讲生意的几章，深市公司回答投资者的问题，美股公司电话会和访谈的逐字稿。收哪几种写在 filings/papers.py 的 KINDS，每天抓完财报接着查（research-crawl-disclosures），不调模型；新登的逐字稿当晚译成中文。见 docs/filings.md。
