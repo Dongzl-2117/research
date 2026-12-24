@@ -223,8 +223,9 @@ def _points(moved: float) -> str:
 
 
 def _why(filing: Filing, why: Why) -> dict:
-    """zh：英文的配的中文，查出来再填（filings.in_chinese.pair）。"""
-    return {"text": why.text, "href": passage(filing.id, why.at), "english": is_english(why.text), "zh": ""}
+    """zh：英文的配的中文，查出来再填（filings.in_chinese.pair）。place、period：在哪一段、说的是哪一期，译的时候用。"""
+    return {"text": why.text, "href": passage(filing.id, why.at), "english": is_english(why.text), "zh": "",
+            "place": (filing.id, why.at), "period": period(filing)}
 
 
 def reasons(brief: Mapping | None) -> list[tuple[str, dict]]:
@@ -394,7 +395,8 @@ def board(filings: Iterable[Filing], companies: Mapping[int, Mapping], zone: str
         rows.append({
             "id": company_id,
             "name": company["name_zh"],
-            "ticker": company["ticker"] or "",
+            # 问到才现取的美股，公司表里的代码带着「.US」（filings/directory.py），页面上和别家一样只写代码。
+            "ticker": (company["ticker"] or "").removesuffix(".US"),
             "market": company["market"],
             "href": f"/companies/{company_id}?tab=filings",
             "period": period(one),

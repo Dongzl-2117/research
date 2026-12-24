@@ -1490,30 +1490,29 @@ def companies_page(request: Request):
     )
 
 
-def _company_tab(params, *, views: int, articles: int, filings: int) -> str:
-    """公司页开哪一页。一条判断都没有的公司只有文章和财报，深入谈它的文章也没有的先开财报。
+def _company_tab(params, *, views: int, filings: int) -> str:
+    """公司页开哪一页。没有判断的公司，收了财报的有概览（最近一期财报），没收的只有文章。
 
     没写 tab 的旧链接按带的参数认：筛判断的（views、thesis、stance、vpage）去「判断」，筛文章的（depth、page）
     去「文章」，只带作者的去「判断」看这位作者怎么说，什么都不带是概览。
     """
     tab = params.get("tab") or ""
-    if tab == "filings" and filings:
+    has = {"overview": views or filings, "views": views, "articles": True, "filings": filings}
+    if has.get(tab):
         return tab
-    if not views:
-        return "articles" if articles or tab == "articles" or not filings else "filings"
-    if tab in company_brief.TABS and tab != "filings":
-        return tab
-    if any(params.get(key) for key in ("views", "thesis", "stance", "vpage", "mech")):
+    if views and any(params.get(key) for key in ("views", "thesis", "stance", "vpage", "mech")):
         return "views"
-    if any(params.get(key) for key in ("depth", "page")):
+    if not has["overview"] or any(params.get(key) for key in ("depth", "page")):
         return "articles"
-    return "views" if (params.get("author") or "").strip() else "overview"
+    if (params.get("author") or "").strip():
+        return "views" if views else "articles"
+    return "overview"
 
 
 @router.get("/companies/{company_id}")
 def company_page(request: Request, company_id: int):
     """一家公司。分四页：概览（最近一期财报、各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候
-    谈它）、财报（几年的数、每一期）。没有判断的没有前两页，没收财报的没有最后一页。
+    谈它）、财报（几年的数、每一期）。没有判断的，概览上只有最近一期财报；没收财报的没有最后一页。
 
     每一页只取自己要的数。判断、论点、财报里的数都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
     """
@@ -1542,14 +1541,15 @@ def company_page(request: Request, company_id: int):
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
         theses = thesis_map.present(thesis_map.stored(conn, company_id), items, company["name_zh"])
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
-        tab = _company_tab(params, views=len(items), articles=who["deep_total"], filings=len(filings))
+        tab = _company_tab(params, views=len(items), filings=len(filings))
         context = {
             "nav": "companies",
             "title": company["name_zh"],
             "company": company,
             "market": market_label(company["market"]),
             "tab": tab,
-            "tabs": company_brief.tabs(company_id, len(items), who["deep_total"], len(filings)),
+            "tabs": company_brief.tabs(
+                company_id, len(items), who["deep_total"], len(filings), mentioned=who["all_total"]),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
             "active_author": author,
             "views_pending": pending,

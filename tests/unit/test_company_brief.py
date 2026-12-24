@@ -203,6 +203,16 @@ def test_index_marks_tabs_and_links():
     assert cb.company_href(7, "overview", author="") == "/companies/7"
 
 
+def test_a_company_with_filings_has_an_overview_even_if_nobody_judged_it():
+    def labels(*totals, **more):
+        return [(tab["label"], tab["count"]) for tab in cb.tabs(7, *totals, **more)]
+
+    assert labels(3, 12, 5) == [("概览", None), ("判断", 3), ("文章", 12), ("财报", 5)]
+    # 只被一带而过的，「文章」后面不写 0；没有文章提到的，没有这一栏。
+    assert labels(0, 0, 5, mentioned=2) == [("概览", None), ("文章", None), ("财报", 5)]
+    assert labels(0, 0, 5) == [("概览", None), ("财报", 5)]
+
+
 def test_decorate_views_links_to_the_quoted_passage():
     items = [
         _view(1, "2026-11-01", "positive", chunk=3, anchor="p-3", quote="原句", mechanism=""),

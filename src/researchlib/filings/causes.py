@@ -87,6 +87,10 @@ _WORDY = re.compile(r"(?:分部|业务|产品|收入|销售额?|及相关服务|
 # 「其他」这种名字哪里都有，后面紧跟着写收入的才是它。
 _VAGUE = re.compile(r"(?:其[他它].{0,3}|(?:all)?others?(?:revenues?)?|服务|产品|services?|products?)", re.I)
 _ITS_SALES = re.compile(r"(?:业务|产品|服务|分部|营业|净|net|operating)*(?:收[入益]|销售|revenue|sales)")
+# 英文的名字和 revenue 之间可以有的字。
+_BETWEEN = re.compile(
+    r"(?:and|segment|business(?:es)?|comparable|operating|products?|services?|solutions?|net|total)*"
+    r"(?:(?:had|recorded|saw|reported|posted|achieved|generated).*)?")
 # 几块都叫「Intel Products ……」的，话里只写「DCAI revenue was」。
 _SHORT = re.compile(r" ([A-Z]{3,})$")
 _FIGURE = re.compile(r"\d[\d,.]*+\s?(?:[%％亿]|百万|billion|million)|[$€¥]\s?\d", re.I)
@@ -162,26 +166,44 @@ def _told(every: Sequence[_Said], item: Item, bridge: Bridge, year: int) -> Why 
     best, found = 0, None
     for at, said in enumerate(every):
         sure = _reports(said, item, bridge, year)
-        if sure <= best:
-            continue
-        for number, later in enumerate(every[at:at + 1 + _NEXT], at):
-            if (later.at, later.heading) != (said.at, said.heading):
-                break
-            head = _head(later.text)
-            still = later is said or _STILL.match(later.text) or _alike(item.name, head) >= _SAME_NAME or any(
-                _written(head, value) for value in (item.now, item.last))
-            if still and (why := _why_item(every, number, abs(item.now - item.last))):
-                best, found = sure, Why(later.at, why)
-                break
-            if not still and _MONEY.search(head):  # 换了一项
-                break
+        if sure > best and (why := _explained(every, at, item)):
+            best, found = sure, why
     return found
+
+
+def _explained(every: Sequence[_Said], at: int, item: Item) -> Why | None:
+    """报了这一项的那一句，和后面几句里，讲原因的头一句。
+
+    讲的是去年那笔的（「The net gain of $1.1 billion in Q2 2025 is primarily from ……」），接着往下找讲今年的；没有，
+    才用它，整句留下：只留原因，会当成今年的。
+    """
+    said, of_last, until = every[at], None, at + _NEXT
+    for number in range(at, len(every)):
+        later = every[number]
+        if number > until or (later.at, later.heading) != (said.at, said.heading):
+            break
+        head = _head(later.text)
+        still = later is said or _STILL.match(later.text) or _alike(item.name, head) >= _SAME_NAME or any(
+            _written(head, value) for value in (item.now, item.last))
+        if still and (why := _why_item(every, number, abs(item.now - item.last))):
+            if not _only_last(head, item):
+                return Why(later.at, why)
+            of_last, until = of_last or Why(later.at, later.text), number + _NEXT
+        elif not still and not of_last and _MONEY.search(head):  # 换了一项
+            break
+    return of_last
 
 
 def _written(said: str, value: float) -> bool:
     """这一句里写着这个数。"""
     return any(abs(one - abs(value)) <= max(step, abs(value) * 0.005)
                for one, step in (_amount(found) for found in _MONEY.finditer(said)))
+
+
+def _only_last(head: str, item: Item) -> bool:
+    """报数的这半句只写了去年的数，也没说涨跌。"""
+    return _written(head, item.last) and not _written(head, item.now) and not (
+        _RATE.search(head) or _UP.search(head) or _DOWN.search(head))
 
 
 def _why_item(every: Sequence[_Said], number: int, moved: float) -> str:
@@ -340,8 +362,20 @@ def _about(head: str, parts: Sequence[Part], keys: Mapping[str, tuple[str, ...]]
     hits = [
         (len(key), part) for part in parts for key in keys.get(part.name, ())
         if (said.startswith(key) and _ITS_SALES.match(said, len(key)) if _VAGUE.fullmatch(key)
-            else 0 <= said.find(key) <= _BEFORE)]
+            else 0 <= said.find(key) <= _BEFORE and not _narrower(said.partition(key)[2], keys))]
     return max(hits, key=lambda hit: hit[0], default=(0, None))[1]
+
+
+def _narrower(after: str, keys: Mapping[str, tuple[str, ...]]) -> bool:
+    """名字和 revenue 之间还夹着别的词，说的是这一块里的一样：「Parks & Experiences merchandise, food and beverage
+    revenue」是乐园里卖的商品和餐饮。夹着的是另一块的名字不算（「Hyperscale and AI Clouds revenue both grew」）。"""
+    sales = re.search("revenue|sales", after)
+    between = after[:sales.start()] if sales else ""
+    if not between.isascii():
+        return False
+    for key in sorted((key for names in keys.values() for key in names), key=len, reverse=True):
+        between = between.replace(key, "")
+    return _BETWEEN.fullmatch(between) is None
 
 
 def _agrees(head: str, part: Part) -> int:

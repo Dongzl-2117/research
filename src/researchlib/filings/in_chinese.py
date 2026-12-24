@@ -28,16 +28,20 @@ from researchlib import ask_chinese, llm_batch
 from researchlib.config import Settings
 from researchlib.db import prepare
 from researchlib.filings import books
+from researchlib.filings.glossary import as_filed
 from researchlib.llm import llm_configured
 from researchlib.web import filing_brief, queries
 
 # ABOUT 改了就加一：存着的下一次跑的时候重译，译好以前页面上照旧用旧的。
-VERSION = 1
+# 2：给上前面的原文。「股权激励分别增加1.78亿美元和5.11亿美元」，不看前面，看不出是一季的和九个月的。
+VERSION = 2
 TRIES = 3
 # 一次最多译几句。平常是零，头一次五十来句；防的是哪天认错了，把整份财报当成原因。
 LIMIT = 200
 # 连着几家一句也没交回来，就当接口不通，明天再说。
 SILENT = 2
+# 一句前面的原文给多少个字母。
+BEFORE = 500
 
 # 接在 ask_chinese.PROMPT 后面。
 ABOUT = """
@@ -47,20 +51,25 @@ ABOUT = """
 - 译文也只写这半句，从原因本身说起：开头的 due to、driven by、reflecting 不译，primarily、mainly 写「主要是」。
 - 读者扫一眼就要懂，不写「归因于」「受……推动」「……所致」。partially offset by 后面的是往回拉的，写
   「，但……，抵掉一部分」。
+- 前面的原文也给了，只用来弄懂这半句，不译出来。页面上比的是{period}和上年同期：这一期的日期写「这一季」「这一年」，
+  上年同期的写「去年同期」，不写起止日期；两个数后面跟着 respectively 的，写清哪个是哪一段时间的。
 
 例。原文：primarily due to higher net sales from advertising and cloud services, partially offset by lower licensing
 revenue.
 译文：主要是广告和云服务卖得多了，但授权收入少了，抵掉一部分。
 
-各处说的是哪一项：{items}。"""
+各处说的是哪一项，前面的原文是什么：
+{items}"""
 
 
 class Said(NamedTuple):
-    """概览上摆着的一句英文原因。"""
+    """概览上摆着的一句英文原因。period：说的是哪一期；before：财报里它前面的原文。"""
 
     company: str
     item: str
     text: str
+    period: str = ""
+    before: str = ""
 
 
 def _key(text: str) -> str:
@@ -82,15 +91,24 @@ def pair(conn, reasons: Iterable[tuple[str, dict]]) -> None:
 
 
 def shown(conn, zone: str) -> list[Said]:
-    """各家概览上现在摆着的英文原因，一家一家排。停用的来源不算（books.load）；问库问到才现取的公司没有概览，也不算。"""
-    companies = {key: one for key, one in queries.companies_by_id(conn).items() if one["asked_at"] is None}
+    """各家概览上现在摆着的英文原因，一家一家排。停用的来源不算（books.load）；问库问到才现取的公司也有概览，一样算。"""
+    companies = queries.companies_by_id(conn)
     mine: dict[int, list[books.Filing]] = {}
     for filing in books.load(conn):
         mine.setdefault(filing.company_id, []).append(filing)
     return [
-        Said(company["name_zh"], item, why["text"])
+        Said(company["name_zh"], item, why["text"], why["period"], _before(conn, *why["place"], why["text"]))
         for company_id, filings in mine.items() if (company := companies.get(company_id))
         for item, why in filing_brief.reasons(filing_brief.overview(filings, company, zone)) if why["english"]]
+
+
+def _before(conn, article_id: int, at: int, text: str) -> str:
+    """同一段里，这半句前面的原文，最多 BEFORE 个字母，从一个词的开头起。"""
+    row = conn.execute(
+        "SELECT body FROM article_chunks WHERE article_id = %s AND ord = %s AND lang = ''", (article_id, at)).fetchone()
+    body = " ".join(as_filed(row["body"]).split()) if row else ""
+    front = body[:max(body.find(" ".join(text.split())[:BEFORE]), 0)]
+    return front if len(front) <= BEFORE else front[-BEFORE:].partition(" ")[2]
 
 
 def waiting(conn, reasons: Sequence[Said]) -> list[Said]:
@@ -128,10 +146,10 @@ def translate(conn, settings: Settings, reasons: Sequence[Said], usage: dict, sa
         if quiet >= SILENT:
             counts["silent"] += len(mine)
             continue
-        items = "；".join(f"第 {at} 处，{one.item}" for at, one in mine.items())
+        items = "\n".join(f"第 {at} 处：{one.item}。前面是「{one.before}」" for at, one in mine.items())
         chinese, told = ask_chinese.translated(
             settings, {at: one.text for at, one in mine.items()}, usage,
-            about=ABOUT.format(company=company, items=items))
+            about=ABOUT.format(company=company, period=mine[1].period, items=items))
         failed = told.get("wrong", {})
         quiet += 1
         for at, one in mine.items():
