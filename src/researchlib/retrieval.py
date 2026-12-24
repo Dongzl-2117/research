@@ -319,6 +319,7 @@ class SearchResult:
     semantic: int = 0  # 词没写全、按意思排进前面那一档的篇数（标「语义相关」），不算进 total
     scope: Scope | None = None  # counts 是在这个范围里数的（问题里点了作者时比页面选的窄）
     listed: dict[str, int] = field(default_factory=dict)  # 各来源排在前面那一档的篇数：全部命中加语义相关
+    by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
 
 
 _QUOTE = re.compile(r'"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』')
@@ -1909,24 +1910,25 @@ def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
     aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
     drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(),
-) -> tuple[list[dict], dict[tuple[int, int], float]]:
+) -> tuple[list[dict], dict[tuple[int, int], float] | None]:
     """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
 
     aspects：问库时模型补的「要点」（一个好回答该覆盖的几个方面，各写成一句话）。每条要点自己算一次向量、
     取一批近邻，语义分按要点各自折算后打 ASPECT_WEIGHT 折，和问题本身的取大。问题很短（「costco 商业模式」）
     时，讲会员费、讲低毛利的段落离问题本身都不算最近，按要点找才进得来。
 
-    没配向量服务、库里没有向量表、服务连不上时原样返回，语义分为空。
+    没配向量服务、库里没有向量表、服务连不上时原样返回，语义分是 None：这一次只按字面找了，页面上说一声
+    （embeddings.status_note 的 missed）。
     """
     kind = embeddings.ready(conn)
     if kind is None:
-        return rows, {}
+        return rows, None
     model = embeddings.model_name()
     vector = embeddings.query_vector(query.raw)
     if vector is None:
-        return rows, {}
+        return rows, None
     if embeddings.model_name() != model:
-        return rows, {}
+        return rows, None
     company_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
     aspect_texts = [text for text in dict.fromkeys((aspects or [])[:aspect_limit]) if text and text != query.raw]
     extra = [(text, embeddings.query_vector(text)) for text in aspect_texts]
@@ -1941,9 +1943,9 @@ def semantic_candidates(
             ]
     except Exception as exc:  # 向量这一路出错不能拖垮检索：退回只用关键词。
         embeddings.logger.warning("语义召回失败，只用关键词：%s", exc)
-        return rows, {}
+        return rows, None
     if embeddings.model_name() != model:
-        return rows, {}
+        return rows, None
     have = {(row["article_id"], row["ord"]): row for row in rows}
     found_keys = list(dict.fromkeys([*sims, *(key for found in aspect_sims for key in found)]))
     fetched = {(row["article_id"], row["ord"]): dict(row)
@@ -2288,6 +2290,15 @@ def _form_counter(form: str):
     return lambda _text, lowered: len(pattern.findall(lowered))
 
 
+def _counters(term: Term) -> list[tuple[str, Callable[[str, str], int]]]:
+    """这个词的每种写法，和数一段话里写了它几次的函数。人名套在别人名字里的不算（people.around）。"""
+    def apart(form: str):
+        count, longer = _form_counter(form), [_form_counter(name) for name in people.around(form)]
+        return lambda text, lowered: count(text, lowered) - sum(other(text, lowered) for other in longer)
+
+    return [(form, apart(form) if term.person else _form_counter(form)) for form in term.forms if form]
+
+
 _REGEX_SPECIAL = re.compile(r"([\\^$.|?*+()\[\]{}])")
 
 
@@ -2517,8 +2528,7 @@ def score_rows(
     persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
     deep_names = context.deep_names
     counters = {
-        id(term): [(form, _form_counter(form)) for form in term.forms if form]
-        for term in query.terms if term.kind != "company"
+        id(term): _counters(term) for term in query.terms if term.kind != "company"
     }
     depths = {(item["article_id"], item["company_id"]): item["depth"] for item in context.depths}
 
@@ -3246,7 +3256,7 @@ def retrieve(
         )]
     if drop is not None:
         rows = [row for row in rows if not drop(row)]
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if semantic_ok and not sought.overview:
         rows, semantic = semantic_candidates(
             conn, meant, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
@@ -3334,7 +3344,7 @@ def _retrieve_article(
             picked = in_order(whole_chars, count)
         return result(picked, len(picked) == len(rows))
     candidates = _candidates(conn, query, scope, limit=2000, enough=2000)
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if semantic_ok:
         candidates, semantic = semantic_candidates(
             conn, query, scope, candidates, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
@@ -3545,7 +3555,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
             conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
@@ -3592,6 +3602,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
         semantic=by_meaning,
         scope=effective,
         listed=dict(Counter(counts) + Counter(hit.source_id for hit in full_hits if hit.semantic)),
+        by_words=semantic is None,
     )
 
 
@@ -3793,7 +3804,9 @@ class FragmentResult:
     listed: dict[str, int] = field(default_factory=dict)  # 列表里的片段（aside 的不算）来自各来源的几篇
     asked: str = ""  # 问的是哪件事（_meant），搜索页拿它和原文一起给小模型读
     lacking: str = ""  # 列表末尾那几段（aside）没写到的是什么，都写到了是空的
+    partly: tuple[str, ...] = ()  # 那几段里只写着它的哪几个词（_partly）
     others: int = 0  # 列表末尾有几段是这样的
+    by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
 
 
 def _lang_group(ord_: int) -> int:
@@ -3994,6 +4007,12 @@ def _own_first(
 
 # 没写到问的那样东西、只是意思相近的段落，连写到它的一起最多这么多段，正好一页。写到它的够一页就一段也不列。
 ASIDE_UP_TO = 20
+# 名字拆成几个词去找的，少见程度不到最少见那个词的这么多的，写没写着都不看：「股份」「食品」到处都是，写着「洋河」
+# 「安井」就算写到；「重庆」和「啤酒」差不多常见，「海螺」多半是另一样东西，两个都得有。
+TELLING = 2 / 3
+# 最多凭两个词认。要三个词都写着的，少写一个的常常一样好：搜「光伏产能过剩」，讲得最清楚的那段摆的是产能和需求两个数，
+# 没写「过剩」。三个以上的，写着一个就不分。
+TOLD_BY = 2
 
 
 def _only_asked(query: Query) -> str:
@@ -4006,45 +4025,89 @@ def _only_asked(query: Query) -> str:
     return "" if rest.strip() or query_words.ASKS.search(name) else name
 
 
+@dataclass(frozen=True)
+class _Part:
+    """问的那样东西拆成几个词去找，其中一个。telling：写着它才算写到了那样东西。"""
+
+    text: str
+    telling: bool
+    counters: list[tuple[str, Callable[[str, str], int]]]
+
+    def written(self, block: Passage) -> bool:
+        """这一块或者标题写着它。"""
+        return any(form in block.matched or count(block.title, block.title.lower()) for form, count in self.counters)
+
+
+def _parts(query: Query) -> list[_Part]:
+    terms = [term for term in query.terms if term.group >= 0 and not term.aside]
+    rarest = max((term.idf for term in terms), default=0.0)
+    return [_Part(term.text, term.idf >= rarest * TELLING, _counters(term)) for term in terms]
+
+
+# 两样东西中间的空格；「Elon Musk」中间的不是。
+_APART = re.compile(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])")
+
+
+def _told_by(name: str, parts: list[_Part]) -> str:
+    """凭哪几个字认的，写明的就是哪几个字：「洋河股份」是「洋河」，「药店 集采」是「药店和集采」。"""
+    for part in parts:
+        if not part.telling:
+            name = name.replace(part.text, " ")
+    *others, last = _APART.split(" ".join(name.split()))
+    return "、".join(others) + "和" + last if others else last
+
+
 def _told_apart(
     query: Query, fragments: list[Fragment], scored: list[Passage], counts: dict[str, int],
 ) -> tuple[list[Fragment], list[Fragment], str]:
     """（写到问的那样东西的, 没写到的, 那样东西是什么）。不用分的，第二样是空的。
 
     写得少的时候才有没写到的：搜「药明生物」，全库只有一段写到它，后面跟着的二十几段都在泛泛地讲商业模式；搜公司表里
-    没有的「好利来」，两段写到它，后面一百多段是别的。同一节里紧挨着写到它的那一块，接着说的还是它，算写到。
+    没有的「好利来」，两段写到它，后面一百多段是别的；「海螺水泥」拆成两个词去找，第一页 20 段里只有 2 段两个都写着。
+    同一节里紧挨着写到它的那一块，接着说的还是它，算写到。
     """
     name = "或".join(company["name_zh"] for company in query.companies) or _only_asked(query)
+    parts = [] if query.companies else _parts(query)
+    telling = [part for part in parts if part.telling]
+    many = len(telling) > TOLD_BY
     if not name:
         return fragments, [], ""
-    forms = [form.lower() for term in query.terms for form in term.forms]
 
-    def mentions(block: Passage) -> bool:
+    def mentions(*blocks: Passage) -> bool:
         if query.companies:
-            return not block.aside
-        return bool(block.matched) or any(form in block.title.lower() for form in forms)
+            return any(not block.aside for block in blocks)
+        return (any if many else all)(any(map(part.written, blocks)) for part in telling)
 
     beside = {
         (p.article_id, p.ord + step, p.heading)
         for p in scored if (p.companies or p.matched) and mentions(p) for step in (-1, 1)
     }
     about: list[Fragment] = []
-    aside: list[Fragment] = []
+    rest: list[Fragment] = []
     for fragment in fragments:
         # 夹在中间补上的块没算过分，不看它。
         found = [block for block in fragment.blocks if block.score > 0]
-        if not found or any(
-                mentions(block) or (block.article_id, block.ord, block.heading) in beside for block in found):
-            about.append(fragment)
-        else:
-            aside.append(replace(fragment, aside=True))
+        told = not found or mentions(*found) or any(
+            (block.article_id, block.ord, block.heading) in beside for block in found)
+        (about if told else rest).append(fragment)
     if not query.companies and (
-        # 写到它的够一页了，先后照旧。拆成几个词找的（「恒立」「液压」），碰上一个说明不了写没写到它。
-        len(about) >= ASIDE_UP_TO or about and len({term.group for term in query.terms}) > 1
-        or not about and any(counts.values())
+        # 写到它的够一页了，不用分。一段都没认出来、全文索引却说有的，不敢说没有；拆成几个词的，索引说的是几个词都在
+        # 这一篇的哪个地方，不是写着这个名字。
+        len(about) >= ASIDE_UP_TO or about and many or not about and len(parts) == 1 and any(counts.values())
     ):
-        return fragments, [], ""
-    return about, aside, name
+        # 一个词的先后照旧，没写着它的是按意思找来的。拆成几个词的，只写到「集团」的排在写到「公牛」的后面。
+        return ([*about, *rest] if len(parts) > 1 and not many else fragments), [], ""
+    name = _told_by(name, parts) if len(parts) > 1 else name
+    return about, [replace(fragment, aside=True) for fragment in rest], name
+
+
+def _partly(query: Query, aside: list[Fragment], by_words: bool = False) -> tuple[str, ...]:
+    """没写到「海螺水泥」的那几段里，写着「海螺」还是「水泥」。「中国飞鹤」的「中国」到处都是，不提；只按字面找的
+    那一次（by_words），那几段就是凭它找来的，也提。"""
+    blocks = [block for fragment in aside for block in fragment.blocks]
+    return tuple(
+        part.text for part in ([] if query.companies else _parts(query))
+        if (part.telling or by_words) and any(map(part.written, blocks)))
 
 
 # 公司名后面补上的几个字：讲懂一门生意（ask_gather），和检索页上只写了公司名的。
@@ -4109,7 +4172,7 @@ def search_fragments(
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
             conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
@@ -4162,5 +4225,7 @@ def search_fragments(
         listed=dict(Counter({f.article_id: f.source_id for f in listed if not f.aside}.values())),
         asked=meant.raw,
         lacking=lacking if any(fragment.aside for fragment in listed) else "",
+        partly=_partly(query, [fragment for fragment in listed if fragment.aside], semantic is None),
         others=sum(fragment.aside for fragment in listed),
+        by_words=semantic is None,
     )

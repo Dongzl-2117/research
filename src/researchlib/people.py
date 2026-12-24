@@ -44,6 +44,11 @@ _ANY = "|".join(re.escape(name) for name in sorted(_NAMES, key=len, reverse=True
 _NAMED = re.compile(rf"(?<![A-Za-z]){_GIVEN}({_ANY})(?![A-Za-z])", re.IGNORECASE)
 
 
+def around(name: str) -> list[str]:
+    """名字里套着 name 的别人：「王兴兴」里有「王兴」，说的是宇树的创始人。"""
+    return [other for names in dict.fromkeys(_NAMES.values()) if name not in names for other in names if name in other]
+
+
 def named(text: str) -> list[tuple[int, int, list[str]]]:
     """text 里写到的人：从哪到哪，这个人的几种叫法，读者写的那种在最前。"""
     found = []

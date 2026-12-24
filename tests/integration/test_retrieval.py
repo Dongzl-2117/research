@@ -1040,6 +1040,22 @@ def test_a_person_is_found_under_every_name_the_library_uses(conn, settings):
         assert found("贝佐斯") == {"开会不用幻灯片"} and found("“段永平”") == {"十年以后"}
 
 
+def test_a_person_whose_name_sits_inside_another_persons_name(conn, settings):
+    """搜「王兴」，第一条是宇树的「王兴兴」：前两个字一样，说的是另一个人。"""
+    _store(conn, settings, [
+        ("boss", "外卖要打十年", 1, "王兴说外卖这门生意要打十年，先把骑手和商家都留住，再谈赚不赚钱。"),
+        ("robot", "机器人先学走路", 2, "王兴兴做的机器人先学走路，再学拧螺丝。王兴兴说订单多半来自学校和实验室。"),
+        ("both", "两位创始人", 3, "饭局上王兴问王兴兴，机器人什么时候能送外卖，回答是先把楼梯走稳。"),
+        ("none", "渠道笔记", 4, "渠道的库存压了三个月，经销商不愿意再打款，厂里只好先停一条线。"),
+    ])
+    with TestClient(create_app(settings)) as client:
+        def found(text):
+            items = client.get("/api/v1/search", params={"q": text, "level": "passage"}).json()["passages"]
+            return {item["title"] for item in items}
+
+        assert found("王兴") == {"外卖要打十年", "两位创始人"} and found("王兴兴") == {"机器人先学走路", "两位创始人"}
+
+
 def test_a_thing_is_found_under_every_wording_and_side_by_side_counts_in_any_of_them(conn, settings):
     """库里写「安卓」的和写「Android」的各占一半，两种都写的很少：以前只按读者打的那种找，另一半找不到。"""
     from researchlib.retrieval import _beside, analyze

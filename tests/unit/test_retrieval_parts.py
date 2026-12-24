@@ -825,10 +825,6 @@ def test_one_rare_word_is_told_apart_and_a_common_one_is_left_as_it_was():
     # 标题写着它的，每一段都算。
     titled = [replace(block, title="好利来的半熟芝士") for block in pieces(0, 3)]
     assert told(query, [*titled, *pieces(0, 5)[3:]]) == (3, 2, "好利来")
-    # 拆成两个词找的，碰上一个说明不了写没写到它；一个都没碰上，就是没写到。
-    halves = [Term(half, "word", group, forms=[half]) for group, half in enumerate(("恒立", "液压"))]
-    two = _query(raw="恒立液压", terms=halves)
-    assert told(two, pieces(2, 5)) == (7, 0, "") and told(two, pieces(0, 5)) == (0, 5, "恒立液压")
     for raw in ("方伟对好利来的看法", "方伟关于好利来的观点", "「好利来」"):
         assert _only_asked(_query(raw=raw, authors=["方伟"], terms=[word])) == "好利来", raw
     # 问的是一句话，不分。「方伟对比」说的是比较。
@@ -840,3 +836,63 @@ def test_one_rare_word_is_told_apart_and_a_common_one_is_left_as_it_was():
         assert _only_asked(_query(raw=name, terms=[Term(name, "word", 0, forms=[name])])) == name
     assert _only_asked(_query(raw="方伟对比好利来", authors=["方伟"], terms=[word])) == ""
     assert told(_query(raw="好利来为什么关店", terms=[word]), pieces(2, 5)) == (7, 0, "")
+
+
+def test_a_name_cut_in_two_needs_both_halves_unless_one_of_them_is_everywhere():
+    """「海螺水泥」切成「海螺」「水泥」去找：只写着「水泥」的说的是别家。「股份」谁都有，写着「洋河」就是它。"""
+    from researchlib.retrieval import ASIDE_UP_TO, Term, _partly, _told_apart
+
+    def told(name, words, wrote, *, titles=(), by_words=False):
+        """words：切成哪几个词，各有多少见。wrote：每条各块写着哪几个词。返回写到的是第几条、没写到的是什么、只写着哪几个。"""
+        query = _query(raw=name, terms=[
+            Term(word, "word", group, forms=[word], idf=idf) for group, (word, idf) in enumerate(words.items())])
+        fragments = [
+            _fragment(*(
+                replace(_passage(n, ord_, 9.0, 2025), matched=block.split(), title=dict(titles).get(n, "随手记"))
+                for ord_, block in enumerate(blocks.split("/"))))
+            for n, blocks in enumerate(wrote)
+        ]
+        # 全文索引说有三篇，说的是两个词都在这一篇的哪个地方。
+        about, aside, lacking = _told_apart(
+            query, fragments, [block for one in fragments for block in one.blocks], {"mp": 3})
+        return [one.article_id for one in about], lacking, _partly(query, aside, by_words)
+
+    cement = {"海螺": 8.3, "水泥": 7.7}
+    wrote = ["水泥", "海螺 水泥", "", "海螺"]
+    assert told("海螺水泥", cement, wrote) == ([1], "海螺水泥", ("海螺", "水泥"))
+    assert told("海螺水泥", cement, ["水泥", ""]) == ([], "海螺水泥", ("水泥",))
+    # 标题写着一半、这一段写着另一半，或者接着的一块写着另一半，也算写全了。
+    assert told("海螺水泥", cement, wrote, titles={0: "海螺的账本"}) == ([0, 1], "海螺水泥", ("海螺",))
+    assert told("海螺水泥", cement, ["海螺/水泥", "海螺/"]) == ([0], "海螺水泥", ("海螺",))
+    # 凭「洋河」认的，写明的也是「洋河」，不说写到了「洋河股份」。
+    spirits = {"洋河": 8.0, "股份": 3.9}
+    assert told("洋河股份", spirits, ["股份", "洋河", "", "洋河 股份"]) == ([1, 3], "洋河", ())
+    # 只按字面找的那一次，剩下的就是凭「股份」两个字找来的，说出来。
+    assert told("洋河股份", spirits, ["股份", "洋河"], by_words=True) == ([1], "洋河", ("股份",))
+    # 写到它的够一页，不另放一堆，只写着「股份」的还是排在后面。
+    many = ["股份", *["洋河"] * ASIDE_UP_TO]
+    assert told("洋河股份", spirits, many) == ([*range(1, ASIDE_UP_TO + 1), 0], "", ())
+    # 隔着空格写的几样东西，都得有；顺带写的常见词不看。
+    assert told("药店 集采", {"药店": 6.9, "集采": 7.6}, ["药店", "集采"]) == ([], "药店和集采", ("药店", "集采"))
+    named = {"恒立": 10.8, "液压": 8.7, "护城河": 4.0}
+    assert told("恒立液压 护城河", named, ["液压 护城河", "恒立 液压"]) == ([1], "恒立液压", ("液压",))
+    # 要三个词都写着的，少写一个的常常一样好，先后照旧，按意思找来的也是；一个都没写着，才说没写到。
+    three = {"光伏": 6.3, "过剩": 5.8, "产能": 4.4}
+    assert told("光伏产能过剩", three, ["光伏 产能", "", "光伏 产能 过剩"]) == ([0, 1, 2], "", ())
+    assert told("光伏 产能 过剩", three, ["", ""]) == ([], "光伏、产能和过剩", ())
+    # 库里从来没出现过的两个词，一样重。
+    assert told("青石洗衣", {"青石": 0.0, "洗衣": 0.0}, ["青石", "青石 洗衣"]) == ([1], "青石洗衣", ("青石",))
+
+
+def test_a_name_inside_another_persons_name_is_not_that_person():
+    """搜「王兴」，第一条是宇树的「王兴兴」。"""
+    from researchlib.retrieval import Term, _counters
+
+    def said(term, text):
+        return [count(text, text.lower()) for _form, count in _counters(term)]
+
+    person = Term("王兴", "word", 0, forms=["王兴"], person=True)
+    assert said(person, "王兴兴在宇树做机器人，王兴兴不缺订单。") == [0]
+    assert said(person, "王兴说外卖要打十年，王兴兴做的是机器人。") == [1]
+    # 引号里的照字面数。
+    assert said(replace(person, person=False), "王兴兴在宇树做机器人。") == [1]
