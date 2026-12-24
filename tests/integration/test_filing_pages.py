@@ -665,7 +665,9 @@ def test_the_prospectus_speaks_too_and_a_new_talk_changes_nothing(conn, client, 
     assert re.search(rf'<a href="/articles/{book}\?chunk=\d+[^"]*">\s*<h3>机器人商店</h3>', block)
     assert f'<a href="/articles/{book}">招股书（2020年12月）</a>' in block and f"/articles/{first}" not in block
     second = disclosed(
-        conn, "投资者问答（2026年12月2日）", "relations", date(2026, 12, 3), f"### 问\n\n答。{talk('再答')}")
+        conn, "投资者问答（2026年12月2日）", "relations", date(2026, 12, 3),
+        f"### 管理层介绍\n\n{talk('先讲')}\n\n### 海外：深耕细作\n\n{talk('海外')}\n\n"
+        f"### 明年开几家店？\n\n{talk('开店')}\n\n#### 北方\n\n{talk('北方')}\n\n### 门店的租金\n\n{talk('租金')}")
     capsys.readouterr()
     assert in_their_words.main([]) == 0 and len(asked) == 2 and "要挑 0 家" in capsys.readouterr().out
     # 「财报」一栏另起一段列着，框里打名字直接打开；数和「各期财报」里没有它们。
@@ -674,6 +676,9 @@ def test_the_prospectus_speaks_too_and_a_new_talk_changes_nothing(conn, client, 
     assert ">投资者问答、招股书</h2>" in listed and "招股书是上市那年写的" in listed
     question = re.search(rf'href="(/articles/{first}\?chunk=\d+)">存货为什么涨了</a>', listed)
     assert "在路上的时间长" in client.get(question[1]).text
+    # 问了什么：管理层讲稿里的小标题、答里分的小节不算。
+    assert re.findall(rf'href="/articles/{second}\?chunk=\d+">([^<]+)</a>', listed) == [
+        "管理层介绍", "明年开几家店？", "门店的租金"]
     assert [int(found) for found in re.findall(r'class="issue-name" href="/articles/(\d+)"', listed)] == [
         second, first, book]
     assert "招股书" not in section(tab, 'id="issues-h"') and '<span class="num">3</span> 份' in tab

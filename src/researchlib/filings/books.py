@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
 
-from researchlib.filings import FORMAT, bridge, causes, sections, split
+from researchlib.filings import FORMAT, bridge, causes, relations, sections, split
 from researchlib.filings.bridge import Bridge, Item
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, YEAR, Ledger, Period, Reader
@@ -286,16 +286,21 @@ def papers(conn, *, company_id: int | None = None, article_ids: Sequence[int] | 
 
 
 def questions(conn, papers: Iterable[Paper]) -> dict[int, list[tuple[str, int]]]:
-    """投资者问答里问了什么：{哪一份: [(问题, 答在第几段)]}。问题就是段落的小标题；答得长的占好几段，取头一段。"""
+    """投资者问答里问了什么：{哪一份: [(问题, 答在第几段)]}。
+
+    问题是段落的小标题，答里分的小节不算。管理层先讲一段的，后面跟着的小标题是讲稿的提纲（「行业方面」「快运：深耕工
+    业」），到第一个问题为止都不算。
+    """
     found: dict[int, list[tuple[str, int]]] = {}
     for row in conn.execute(
             """
-            SELECT article_id, heading, min(ord) AS at FROM article_chunks
-            WHERE article_id = ANY(%s) AND lang = '' AND heading <> ''
-            GROUP BY article_id, heading ORDER BY article_id, at
+            SELECT article_id, split_part(heading, ' › ', 1) AS title, min(ord) AS at FROM article_chunks
+            WHERE article_id = ANY(%s) AND lang = '' AND heading <> '' GROUP BY 1, 2 ORDER BY 1, 3
             """,
             ([one.id for one in papers if one.kind == RELATIONS],)):
-        found.setdefault(row["article_id"], []).append((row["heading"], row["at"]))
+        asked = found.setdefault(row["article_id"], [])
+        if not asked or asked[-1][0] != relations.INTRO or row["title"].endswith(relations.ASKS):
+            asked.append((row["title"], row["at"]))
     return found
 
 
