@@ -905,3 +905,44 @@ def test_a_row_that_only_mentions_the_word_does_not_stand_out(word, right, wrong
     assert answered(both, asked).key == lines[1]
     other, _lines = table(wrong, "合计")
     assert answered(other, asked).key == ""
+
+
+def test_revenue_goes_by_another_name_in_some_filings():
+    """有的公司利润表上收入叫「收益」，别家写的「收益」是投资赚的。"""
+    ours = ("综合损益表", "（人民币千元）\n收益：2026年 29,718,000；2025年 25,622,000\n其他收益：2026年 900")
+    told = "报告期内茶饮料业务录得收益人民币13,122百万元，较上年同期增长30.1%，占总收益的44.2%。"
+    notes = ("财务资料附注 › 经营分部", "分部收入包括茶饮料产品分部。")
+    assert pick("茶饮料 收入", ours, notes, ("茶饮料产品", told)) == (2, told)
+    theirs = ("综合损益表", "（人民币千元）\n收入：2026年 29,718,000；2025年 25,622,000")
+    assert pick("茶饮料 收入", theirs, notes, ("茶饮料产品", "茶饮料合营公司的投资录得收益人民币3百万元。"))[0] == 1
+
+
+def test_the_cell_that_was_asked_for():
+    """「直销：营业收入 520 亿元」，问直销收入的就是这一格，不是标题写着「收入」、讲直销成本的那一句。"""
+    row = "直销：营业收入 5,200,668；营业成本 367,718"
+    table = ("主要财务数据 › 销售情况", f"（人民币万元）\n{row}\n批发代理：营业收入 3,869,657；营业成本 9,999")
+    cost = ("收入和成本分析", "直销营业成本增长主要是直销销量增加及生产成本上涨。")
+    assert pick("直销 收入", cost, table) == (1, row)
+
+
+def test_the_word_the_reader_used_comes_before_another_name_for_it():
+    """问销量的，先摆写着销量的那一句；问卖了多少辆的（交付量），只写了销量的公司也找得到。"""
+    sold = "公司全年实现新能源汽车销量47.23万辆，同比增长10.63%。"
+    handed = "问界交付量（万辆）：2025年 42.6；2024年 38.7"
+    assert pick("销量", ("经营情况", handed), ("经营情况", sold)) == (1, sold)
+    assert pick("交付量", ("经营情况", sold)) == (0, sold)
+
+
+def test_advertising_is_not_the_depositary_shares():
+    shares = "Diluted earnings per ADS were RMB20.04, compared with the RMB19.70 per ADS in the same quarter of 2025."
+    ads = "The revenue from advertising services was RMB59.8 billion, an increase of 12% from the prior year."
+    assert pick("广告", ("the results", shares), ("the results", ads)) == (1, ads)
+    assert pick("广告", ("the results", shares)) is None
+
+
+def test_a_loss_is_the_profit_of_a_year_that_went_badly():
+    said = "Operating loss was $1.9 billion in the quarter, compared to $2.3 billion in 2025, driven by the charges."
+    later = ("the outlook", "The foundry will grow in the future.")
+    assert pick("代工 利润", ("Segments › Foundry › Operating Loss Summary", said), later) == (0, said)
+    narrower = "外卖业务的经营亏损同比收窄至人民币13亿元。"
+    assert pick("外卖 利润", ("业务回顾", narrower)) == (0, narrower)

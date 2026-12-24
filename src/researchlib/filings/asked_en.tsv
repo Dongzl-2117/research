@@ -1,12 +1,13 @@
 # 读者常问的词（几种叫法用空格隔开）→ 美股财报的英文原文里怎么写（斜杠隔开，写词头：pric 认 price、pricing）。topic.py 用。
 云 云业务 云计算 云服务	cloud/aws
 搜索	search
-广告	advertis/ads
+广告	advertis
 订阅	subscri
 会员	member
 软件	software
 硬件 设备	hardware/device/equipment
 服务器	server
+代工 晶圆代工	foundry
 机器人	robot
 应用商店	app store
 操作系统	operating system
@@ -79,7 +80,7 @@
 收入 营收	revenue/net sales/sales increas/sales grew/sales decreas
 销售	sales
 营销	marketing
-利润	operating income/profit/earnings
+利润	operating income/profit/earnings/operating loss/net loss
 利润率 净利率	margin
 毛利率	gross margin
 成本	cost

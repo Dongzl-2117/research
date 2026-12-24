@@ -537,8 +537,9 @@ def test_the_filing_named_comes_first_when_it_says_it(conn, site, settings):
     assert first("泡泡玛特一季报 存货周转天数") == ids["2026-03-31:Q"]
     words = [term.text for term in retrieval.analyze(conn, "泡泡玛特年报里营销服务收入怎么样", sources).terms]
     assert words == ["泡泡玛特", "年报", "营销", "服务", "收入"]
-    # 财报里没写到这几个字的，照平常的先后排。
-    assert first("泡泡玛特年报 赚钱") not in ids.values()
+    # 大白话换成财报里的叫法：「赚钱」找的是利润。财报里没写到这几个字的，照平常的先后排。
+    assert first("泡泡玛特年报 赚钱") == ids["2025-12-31:FY"]
+    assert first("泡泡玛特年报 好读") not in ids.values()
 
 
 def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site, settings):
@@ -584,6 +585,9 @@ def test_a_question_about_one_part_starts_where_the_company_tells_it(conn, site,
     for asked in ("泡泡玛特财报 云", "泡泡玛特财报 云收入"):
         assert first(asked)[1][0].startswith("云业务收入同比增长 53%")
     assert "Labubu 系列的收入同比增长两成。" in first("泡泡玛特财报 LABUBU")[1]
+    # 没写占几成、赚了多少的，给它收入多少；写都没写到的，不拿一句没有数的顶。
+    for asked in ("泡泡玛特财报 海外业务占多少", "泡泡玛特财报 海外业务卖得怎么样", "泡泡玛特财报 海外业务赚钱吗"):
+        assert first(asked) == (newest, shown)
     # 最近一份没讲的，往前找；说了哪一期的，只看那一期。
     assert first("泡泡玛特财报 分红") == (year, ["董事会建议派发末期股息每股 2.4 元，比上一年增加 18%。"])
     # 请 AI 读的，除了最近那一份，这一段也读到。
@@ -1000,6 +1004,25 @@ def test_asking_about_a_filing_reads_it_from_the_first_page(conn, site, settings
     assert fast[0].article_id == newest and sum(item.source_id == SOURCE for item in fast) <= 20
     assert {item.article_id for item in _read(conn, settings, "泡泡玛特为什么赚钱")} == {note}
     only = _read(conn, settings, "分析一下泡泡玛特最近的财报", source_ids=["fangwei-mp"])
+    assert {item.article_id for item in only} == {note}
+
+
+def test_a_question_about_a_reported_figure_reads_what_the_company_says(conn, site, settings):
+    """没说要看财报的：按相关度找，排在前面的全是作者的文章，公司讲为什么变的那一段常常读不到。"""
+    ids, note = _year_of_filings(conn, site, settings, "期内溢利为人民币 3 亿元。")
+    newest = ids["2026-09-30:Q"]
+    rows = conn.execute("SELECT ord, body FROM article_chunks WHERE article_id = %s ORDER BY ord", (newest,)).fetchall()
+    said = next(row["ord"] for row in rows if "存货周转天数" in row["body"])
+    for purpose in ("deep", "fast"):
+        for question in ("泡泡玛特的存货周转天数为什么变长", "泡泡玛特的存货周转天数是多少"):
+            read = _read(conn, settings, question, purpose)
+            assert (read[0].article_id, read[0].ord) == (newest, said)
+            assert note in {item.article_id for item in read}
+            assert len({(item.article_id, item.ord) for item in read}) == len(read)
+    # 大白话也一样。问的是生意的，不多读；只看作者的，一段财报都不读。
+    assert _read(conn, settings, "泡泡玛特今年赚了多少钱", "fast")[0].article_id == newest
+    assert {item.article_id for item in _read(conn, settings, "泡泡玛特靠什么赚钱")} == {note}
+    only = _read(conn, settings, "泡泡玛特的存货周转天数为什么变长", source_ids=["fangwei-mp"])
     assert {item.article_id for item in only} == {note}
 
 
