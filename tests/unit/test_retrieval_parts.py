@@ -532,7 +532,7 @@ def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypa
 
     def tokens(text, parsed):
         monkeypatch.setattr(retrieval, "_segment", lambda _conn, _text: parsed)
-        return retrieval._content_tokens(None, retrieval._pieces(None, text), alone=True)
+        return retrieval._content_tokens(None, retrieval._pieces(None, text), alone=True)[0]
 
     singles = [("底", "n"), ("和", "c"), ("顶", "v")]
     assert tokens("底和顶", singles) == ["底和顶"]
@@ -574,6 +574,24 @@ def test_a_bare_company_name_asks_about_its_business_and_anything_more_asks_what
         (bare, one), (_query(raw="方伟", authors=["方伟"], overview=True, bare=True), everywhere),
     ):
         assert _about_business(query, scope) is query
+
+
+def test_a_brand_typed_on_its_own_asks_about_its_business_when_enough_is_written_about_it():
+    """公司表里没有的牌子（brands）：写到它的够摆一页，和只搜公司名一样；不够的，照名字找意思相近的。"""
+    from researchlib.retrieval import ASIDE_UP_TO, BUSINESS, Term, _about_business
+    from researchlib.web.queries import Scope
+
+    everywhere = Scope(source_ids=["synthetic"])
+
+    def asked(raw, df, *, named=True, bare=True):
+        query = _query(raw=raw, terms=[Term(raw, "word", 0, forms=[raw], df=df, named=named)], bare=bare)
+        found = _about_business(query, everywhere)
+        return found.raw if found is not query else None
+
+    assert asked("得物", ASIDE_UP_TO) == f"得物 {BUSINESS}"
+    assert asked("得物", ASIDE_UP_TO - 1) is None
+    # 普通的词、还问了别的话的，照旧。
+    assert asked("定价权", 400, named=False) is None and asked("得物为什么赚钱", 400, bare=False) is None
 
 
 def test_title_counts_less_for_every_passage_of_a_long_compilation():
@@ -836,6 +854,36 @@ def test_one_rare_word_is_told_apart_and_a_common_one_is_left_as_it_was():
         assert _only_asked(_query(raw=name, terms=[Term(name, "word", 0, forms=[name])])) == name
     assert _only_asked(_query(raw="方伟对比好利来", authors=["方伟"], terms=[word])) == ""
     assert told(_query(raw="好利来为什么关店", terms=[word]), pieces(2, 5)) == (7, 0, "")
+
+
+def test_passages_that_name_what_is_asked_about_come_first():
+    """「外婆家为什么衰落」：写到外婆家的排在最前，门槛挡掉的也捡回来，后面是讲别家衰落的。"""
+    from researchlib.retrieval import Term, _asked_about, _asked_first, _told_apart
+
+    asked = Term("外婆家", "word", 0, forms=["外婆家"], named=True)
+    fading = Term("衰落", "word", 1, forms=["衰落"])
+    about_others = [replace(_passage(n, 0, 9.0 - n, 2025), matched=["衰落"]) for n in range(3)]
+    low, lower = (replace(_passage(n, 0, 1.0 / n, 2025), matched=["外婆家"]) for n in (7, 8))
+    query = _query(raw="外婆家为什么衰落", terms=[asked, fading])
+    scored = [*about_others, lower, low]
+    ordered = _asked_first(query, scored, about_others)
+    assert [p.article_id for p in ordered] == [7, 8, 0, 1, 2]
+    about, aside, name = _told_apart(query, [_fragment(p) for p in ordered], scored, {})
+    assert [one.article_id for one in about] == [7, 8] and [one.article_id for one in aside] == [0, 1, 2]
+    assert name == "外婆家"
+    # 库里一段都没写到的，照实说；没点名的问话照旧。
+    assert _asked_first(query, about_others, about_others) == about_others
+    assert _told_apart(query, [_fragment(p) for p in about_others], about_others, {})[2] == "外婆家"
+    assert _asked_first(_query(raw="为什么衰落", terms=[fading]), scored, about_others) == about_others
+    # 和公司表里的公司一起问，两家都要：捡回来的照分数排，写到哪一家的都算写到。
+    both = replace(query, raw="外婆家和腾讯为什么衰落", companies=[TENCENT])
+    assert [p.article_id for p in _asked_first(both, scored, about_others)] == [0, 1, 2, 7, 8]
+    assert _told_apart(both, [_fragment(replace(low, aside=True))], [low], {})[2] == "腾讯或外婆家"
+    # 人名和公司一起问，要的是写到这家公司的。
+    person = Term("王小明", "word", 0, forms=["王小明"], person=True, named=True)
+    alone = _query(raw="王小明为什么喜欢开店", terms=[person, fading])
+    assert [part.text for part in _asked_about(alone)] == ["王小明"]
+    assert _asked_about(replace(alone, companies=[TENCENT])) == []
 
 
 def test_a_name_cut_in_two_needs_both_halves_unless_one_of_them_is_everywhere():

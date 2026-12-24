@@ -181,3 +181,28 @@ def test_a_name_cut_in_two_puts_what_has_both_halves_first(search, conn, setting
     embeddings.use_embedder(None)
     named, rest = _lists(page := search("青石洗衣"))
     assert len(named) == len(rest) == 1 and "下面 1 段只写到「洗衣」</span>" in page
+
+
+def test_a_brand_the_company_table_does_not_know_leads_the_answer(search, conn, settings):
+    """「得物为什么赚钱」以前按整句的意思排，写到得物的几段埋在讲别家怎么赚钱的后面；切成单字的「得物」还会找到「觉得物流」。"""
+    store_documents(conn, source=SOURCES[1], docs=[
+        ParsedDoc(f"brand-{n}", f"逛街记第 {n} 篇", datetime(2026, 2, 1 + n, tzinfo=UTC), text,
+                  {"format": "markdown"}, []) for n, text in enumerate((
+                      "鞋子先寄到得物的仓库验过真假再发出去，买的人图个放心，卖的人多等三天，手续费就是这么来的。",
+                      "我觉得物流这门生意赚钱靠的是装得满，护城河在线路密，车跑空一趟，商业模式再好也白搭。",
+                      "优衣库的货架常年是那几十样，一样卖几百万件，布料先谈好价，所以便宜也不亏，这就是它的护城河。",
+                  ))
+    ], data_dir=settings.data_dir, archive_files=3, images_in_archive=0, errors=[])
+    conn.commit()
+    embeddings.backfill(conn)
+    reset_stats_cache()
+    named, rest = _lists(page := search("得物为什么赚钱"))
+    assert len(named) == 1 and "得物的仓库" in named[0] and "1 段原文写到得物</span>" in page
+    assert any("觉得物流" in text for text in rest) and f"下面 {len(rest)} 段没写到得物，只是意思相近" in page
+    # 写成别的叫法的也算写到。
+    named, _rest = _lists(search("UNIQLO 为什么便宜"))
+    assert len(named) == 1 and "优衣库" in named[0]
+    # 和公司表里的一起问，写到哪家的都算。
+    named, rest = _lists(page := search("药明生物和得物哪个赚钱"))
+    assert len(named) == 3 and all("药明生物" in text or "得物的仓库" in text for text in named)
+    assert "3 段原文写到药明生物或得物</span>" in page and not any("药明生物" in text for text in rest)
