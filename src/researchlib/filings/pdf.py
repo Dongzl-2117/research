@@ -280,6 +280,8 @@ def read_page(pdf, index: int) -> Page:
     vlines: list = []
     curves: list = []
     fills: list = []
+    pale: list = []  # 白色的横线：表格没有框的那几边也照样画，白纸上看不见
+    shades: list = []  # 垫的底色，白线画在上面就看得见
     texts: list = []
     arrows: list[Char] = []
     for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH, raw.FPDF_PAGEOBJ_TEXT], max_depth=4):
@@ -288,19 +290,26 @@ def read_page(pdf, index: int) -> Page:
         elif arrow := _drawn_arrow(obj, place, chars):
             arrows.append(arrow)
         else:
-            flat, upright = len(hlines), len(vlines)
+            flat, upright, filled = len(hlines), len(vlines), len(fills)
             _collect_lines(obj, place, hlines, vlines, curves, fills)
             if (len(hlines), len(vlines)) != (flat, upright) and (shown := _clip_box(obj, place)):
                 x0, x1, y0, y1 = shown
                 hlines[flat:] = _shown(hlines[flat:], y0, y1, x0, x1)
                 vlines[upright:] = _shown(vlines[upright:], x0, x1, y0, y1)
+            if (len(hlines), len(fills)) != (flat, filled):
+                if _white(obj):
+                    pale += hlines[flat:]
+                else:
+                    shades += fills[filled:]
     doubled.extend(_printed_twice(texts, drawn))
     if len(doubled) < 0.5 * len(chars):
         for char in doubled:
             char.bold = True
     chars += arrows
+    unseen = {ln for ln in pale if not any(
+        x0 - 1 <= ln[1] and ln[2] <= x1 + 1 and y0 - 1 <= ln[0] <= y1 + 1 for x0, x1, y0, y1 in shades)}
     result = Page(index + 1, width, height, chars, _merge_lines(hlines), _merge_lines(vlines),
-                  _merge_lines(hlines, gap=0.8), curves, fills)
+                  _merge_lines([ln for ln in hlines if ln not in unseen], gap=0.8), curves, fills)
     tp.close()
     page.close()
     return result
@@ -400,6 +409,19 @@ def _shown(lines: list, near: float, far: float, start: float, end: float) -> li
     """线露出来的那一截。柱状图伸到图框外面的边是裁掉的，纸上看不见。"""
     cut = [(at, max(a, start), min(b, end)) for at, a, b in lines if near - 1 <= at <= far + 1]
     return [line for line in cut if line[2] - line[1] > 3]
+
+
+def _white(obj) -> bool:
+    """这个图形画出来是白的。颜色读不出来的不算。"""
+    fill, stroke = ctypes.c_int(), ctypes.c_int()
+    raw.FPDFPath_GetDrawMode(obj.raw, fill, stroke)
+    seen = []
+    for drawn, colour in ((fill, raw.FPDFPageObj_GetFillColor), (stroke, raw.FPDFPageObj_GetStrokeColor)):
+        if drawn.value:
+            red, green, blue, alpha = (ctypes.c_uint(0) for _ in range(4))
+            known = colour(obj.raw, red, green, blue, alpha)
+            seen.append(bool(known) and min(red.value, green.value, blue.value) >= 250)
+    return bool(seen) and all(seen)
 
 
 def _collect_lines(obj, place, hlines: list, vlines: list, curves: list, fills: list) -> None:
@@ -761,7 +783,7 @@ class Table:
     zone: int = 0
     heads_only: tuple = ()     # 整张只有表头（页底只剩表头、数排在下一页）：压成一行的列名
     rights: tuple = ()         # 照横线分行的：每一列数的右边在哪里
-    full: tuple = ()           # 框线表最后一行：哪几格的字写到了格子的右边（没写完的才会接到下一页）
+    room: tuple = ()           # 框线表最后一行：每一格里最后一个字的右边还放得下几个字（放不下了才会接到下一页）
 
 
 def grid_tables(page: Page) -> tuple[list[Table], set[int]]:
@@ -1285,10 +1307,10 @@ def _fill_grid(page: Page, xs, ys, hs, vs, used, bare: bool = False):
     for r in keep_r[header:]:
         out.append([grid[r][c][0] if grid[r][c][1] or _covers(*grid[r][c]) else "" for c in keep_c])
     edges = tuple(round(xs[c]) for c in keep_c)
-    full = tuple(_fills(cells.get(k, []), xs[max(m[1] for m in span[k]) + 1])
+    room = tuple(_room(cells.get(k, []), xs[max(m[1] for m in span[k]) + 1])
                  for k in (find((keep_r[-1], c)) for c in keep_c))
     return Table(out, ys[0], ys[-1], page.number, 1 if header else 0, edges, True, page.number, xs[0], xs[-1],
-                 heads_only=tuple(heads) if heads_only else (), full=full), taken
+                 heads_only=tuple(heads) if heads_only else (), room=room), taken
 
 
 def _covers(value: str, _first: bool, wide: int, tall: int) -> bool:
@@ -1377,10 +1399,10 @@ def _header_depth(grid, keep_r, keep_c) -> int:
     return depth if named else 0
 
 
-def _fills(chars: list, right: float) -> bool:
-    """一格里最后一行字写到了格子的右边，再放一个字就要换行。"""
+def _room(chars: list, right: float) -> float:
+    """一格里最后一行字的右边还放得下几个字。空的格子不算。"""
     lines = to_lines(chars) if any(ch.c != " " for ch in chars) else []
-    return bool(lines) and right - lines[-1].x1 < 1.1 * lines[-1].em + 6.5  # 格子里左右各留五六点的空
+    return (right - 6.5 - lines[-1].x1) / lines[-1].em if lines else float("inf")  # 格子里左右各留五六点的空
 
 
 def _cell_text(chars: list) -> str:
@@ -1890,10 +1912,11 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
         above, was, before = merged[-1] if merged else (line, False, [])
         if was and not flag and row[0] and not any(row[1:]):
             near = _sticks_up(lines, flags, at)
-            below = body[at + 1] if at + 1 < len(body) else None
+            below = body[at + 1][0] if at + 1 < len(body) and body[at + 1][1] else None
+            # 底下有数的那一行缩进了：贴着上一行的这半截，是下一个项目名的头一行；没贴着的，是一个小标题
+            starts = (line if near else above).x0 + 0.5 * line.size
             if _hangs_from(above, tail, line, first, [x for x, k in ends if k != id(tail)], near) and (
-                    near or below is None or not below[1]
-                    or below[0].segs[0].x0 < above.segs[0].x0 + 0.5 * line.size):
+                    below is None or below.x0 < starts):
                 before[0], tail = join_text(before[0], row[0]), line
                 continue
         if at and before and not flag and any(row[1:]) and _cells_go_on(lines, flags, at, first):
@@ -2031,7 +2054,8 @@ def _split_heads(line: Line, columns) -> list[Seg]:
             elif at != len(solid) or len(cuts) - 1 > len(touched) + 1:
                 cuts = [0]
                 wide = columns[touched[-1]][1] - columns[touched[0]][0]
-                if len(segs) > 1 and seg.x1 - seg.x0 > 0.72 * wide and not re.search(r"[，,;；]|截至|人民", solid):
+                if len(segs) > 1 and seg.x1 - seg.x0 > 0.72 * wide and not re.search(
+                        r"[，,;；]|截至|人民|年初至", solid):
                     cuts = _fit_cuts(seg, [columns[c] for c in touched], line.size)
         if len(cuts) < 2:
             out.append(seg)
@@ -2131,6 +2155,7 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
     start = 1 if notes and count > 1 else 0
     below: dict[int, Seg] = {}  # 各列下面那一行的字
     groups = _repeats(heads, cols, start)
+    lined: list[tuple[float, list[int]]] = []  # 下面那一行里照横线盖着几列的字：中线、盖哪几列
     for line in reversed(heads):
         ruled_at = [r for r in rules if line.y1 - 0.25 * line.size <= r[0] <= line.y1 + 0.9 * line.size]
         segs = _split_heads(line, cols)
@@ -2152,10 +2177,18 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
             lone = lone or bool(hit) and not inside
         if lone:
             ruled = {k: hit for k, hit in ruled.items() if len(hit) > 1}
+        # 「百分比或」正对着底下一行的「百分点变动」，那一行的横线盖着两列：一句话折成两行，盖的也是这两列
+        for k, s in enumerate(segs):
+            same = next((hit for mid, hit in lined if abs(mid - (s.x0 + s.x1) / 2) < 0.35 * line.size), None)
+            if same and k not in ruled:
+                ruled[k] = same
+        lined = [((segs[k].x0 + segs[k].x1) / 2, hit) for k, hit in ruled.items() if len(hit) > 1]
         shares = None
         if len(groups) == len(segs) and not any(_PERIOD.search(s.text) for s in segs):
-            inside = [cols[g[0]][0] - line.size <= (s.x0 + s.x1) / 2 <= cols[g[-1]][1] + line.size
-                      for s, g in zip(segs, groups, strict=False)]
+            spans = [(cols[g[0]][0], cols[g[-1]][1]) for g in groups]
+            # 一组的名字印在这一组的当中，或者从左边写起；偏在一边的「不计及」是底下那一列「外币换算」的头一行
+            inside = [abs(s.x0 + s.x1 - a - b) / 2 <= 0.25 * (b - a) + line.size or abs(s.x0 - a) < line.size
+                      for s, (a, b) in zip(segs, spans, strict=True)]
             shares = groups if all(inside) else None
         grouped = _over_groups(segs, [" ".join(t) for t in texts[1:]], cols, line.size, start)
         if lone and grouped:  # 一组底下的横线断成了两截：按底下重复的列名分
@@ -3375,7 +3408,7 @@ def _join_tables(a: Table, b: Table) -> bool:
         a.rows[-1] = [join_text(x, y) for x, y in zip(a.rows[-1], rows[0], strict=True)]
         rows = rows[1:]
     if rows:
-        a.full = b.full if fits else ()
+        a.room = b.room if fits else ()
     a.rows.extend(rows)
     a.last_page = b.page
     return True
@@ -3397,12 +3430,21 @@ def _under_the_names(names: list[str], again: list[str]) -> list[str] | None:
 
 
 def _row_goes_on(a: Table, row: list[str]) -> bool:
-    """下一页的头一行是上一页最后一行折下来的：没有数，有字的那几格上面都写到了格子的右边。"""
+    """下一页的头一行是上一页最后一行折下来的：没有数，有字的那几格上面都写到了格子的右边。
+
+    上面那一格是数的，底下的字接不上去；「在某一时点确认」「在某一时段内确认」开头一样，是并排的两个项目。
+    """
     last, told = a.rows[-1], [c for c, v in enumerate(row) if v]
     if (not row[0] or not any(last[1:]) or any(NUMBER.match(v) for v in row) or not _open(last[0])
-            or _ITEM.match(row[0]) or re.search(r"[：:]$", row[0])):
+            or _ITEM.match(row[0]) or re.search(r"[：:]$", row[0]) or last[0][:3] == row[0][:3]
+            or any(NUMBER.match(last[c]) for c in told)):
         return False
-    return all(last[c] and a.full[c] for c in told) if a.full else told == [0] and len(last[0]) >= 16
+    if not a.room:
+        return told == [0] and len(last[0]) >= 16
+    return all(last[c] and a.room[c] < len(_FIRST_PIECE.match(row[c])[0]) + 0.1 for c in told)
+
+
+_FIRST_PIECE = re.compile(r".[，。、；：）”』」！？]*+")  # 折行时一起到下一行去的：标点不放在一行的开头
 
 
 _CUT_FIGURE = re.compile(r"[-−－(（]?\d{1,3}(?:,\d{3})*(?:,\d{0,2}|,\d{3}\.)")

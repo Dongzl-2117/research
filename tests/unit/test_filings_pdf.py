@@ -170,6 +170,17 @@ def test_the_only_long_name_goes_on_under_its_figures():
     assert names == ["", "营业收入", "归属于上市公司股东的扣除非经常性损益的净利润", "经营活动现金流"]
 
 
+def test_a_line_close_under_a_row_may_begin_the_next_name():
+    """「总账面值－应收」紧贴着上一行，可接着的「款项」缩进了、数也在那一行：是下一个项目名的头一行，不接到「预期信用亏损比率」后面。"""
+    rights = (200, 270)
+    found = row(100, "", "1至2年", "2至3年", rights=rights) + row(
+        120, "预期信用亏损比率", "15.44%", "56.47%", rights=rights)
+    found += chars("总账面值－贸易应收", 50, 133) + row(146, "款项", "230,398", "118,399", x=60, rights=rights)
+    found += row(172, "亏损拨备", "(35,566)", "(66,857)", rights=rights)
+    table, = tables_in(spaced_tables(to_lines(found), 50, 420, []))
+    assert [r[0] for r in table.rows[1:]] == ["预期信用亏损比率", "总账面值－贸易应收款项", "亏损拨备"]
+
+
 def test_the_last_name_folds_like_the_rows_above_it():
     """每个项目名都折成两行、不缩进：最后一行底下没有了，照前面几行隔开的样子接。"""
     rights = (200, 300)
@@ -751,15 +762,34 @@ def test_a_row_cut_by_the_page_goes_on_under_the_names_printed_again(name, rest)
                                  ["总资产", "185,949", "173,299", "173,300"]]
 
 
-@pytest.mark.parametrize(("last", "name"), [
-    ("净利润", "按产品分类"), ("归属于上市公司", "二、负债"), ("归属于上市公司", "其中：")])
-def test_a_small_heading_at_the_top_of_the_next_page_is_a_row_of_its_own(last, name):
-    """上一页最后一个项目名没有写到格子的右边，就是写完了；带编号、冒号的另起一行。"""
-    pages = [_two_level([[last, "2,042", "1,696", "1,697"]]),
-             _two_level([[name, "", "", ""], ["总资产", "185,949", "173,299", "173,300"]], number=2)]
+def _names_over_a_page(last: list[str], *first: str) -> list[str]:
+    """上一页最后一行、下一页头一行，接起来以后各行的名字。"""
+    below = [[*first, "", "", ""][:4], ["总资产", "185,949", "173,299", "173,300"]]
+    pages = [_two_level([last]), _two_level(below, number=2)]
     joined, = join_pages([Block("t", page.number, table=table, last_page=page.number)
                           for page in pages for table in grid_tables(page)[0]])
-    assert [r[0] for r in joined.table.rows] == ["项目", last, name, "总资产"]
+    return [r[0] for r in joined.table.rows]
+
+
+@pytest.mark.parametrize(("last", "name"), [
+    ("净利润", "按产品分类"), ("归属于上市公司", "二、负债"), ("归属于上市公司", "其中："),
+    ("归属于上市公司", "归属于少数股东")])
+def test_a_small_heading_at_the_top_of_the_next_page_is_a_row_of_its_own(last, name):
+    """上一页最后一个项目名没有写到格子的右边，就是写完了；带编号、冒号的，和上一个项目开头一样的，另起一行。"""
+    assert _names_over_a_page([last, "2,042", "1,696", "1,697"], name) == ["项目", last, name, "总资产"]
+
+
+def test_words_do_not_go_on_from_a_figure():
+    """下一页的头一行在数的底下也写着字：是另一层列名（「主要会计数据 | 2025年末」），不是上一行折下来的。"""
+    last = ["归属于上市公司", "2,042,387,696.55", "1,696", "1,697"]
+    assert _names_over_a_page(last, "主要会计数据", "期末数") == ["项目", last[0], "主要会计数据", "总资产"]
+
+
+def test_a_comma_takes_the_word_before_it_to_the_next_page():
+    """格子里还放得下一个字，下一页却从「外，」写起：逗号不放在行首，前面那个字跟着它折了下去。"""
+    names = _names_over_a_page(["套期保值业务", "2,042", "1,696", "1,697"], "外，持有的损益")
+    assert names == ["项目", "套期保值业务外，持有的损益", "总资产"]
+    assert _names_over_a_page(["套期保值业务", "2,042", "1,696", "1,697"], "外持有的损益")[2] == "外持有的损益"
 
 
 @pytest.mark.parametrize("cells", [["", "", ""], ["--", "--", "--"], ["—", "", "—"]])
@@ -1483,14 +1513,15 @@ def test_a_table_printed_sideways_is_turned_the_right_way(sideways):
                           ["Transit centres", "5,396", "4,158"]]
 
 
-def _fill(page, *corners: tuple[float, float]) -> None:
-    """在页上画一个实心的多边形，角给（左, 上）。"""
+def _fill(page, *corners: tuple[float, float], grey: int = 0) -> None:
+    """在页上画一个实心的多边形，角给（左, 上）。grey：0 是黑，255 是白。"""
     (x, top), *others = corners
     path = raw.FPDFPageObj_CreateNewPath(x, 842 - top)
     for x, top in others:
         raw.FPDFPath_LineTo(path, x, 842 - top)
     raw.FPDFPath_Close(path)
     raw.FPDFPath_SetDrawMode(path, raw.FPDF_FILLMODE_WINDING, 0)
+    raw.FPDFPageObj_SetFillColor(path, grey, grey, grey, 255)
     raw.FPDFPage_InsertObject(page, path)
 
 
@@ -1517,6 +1548,24 @@ def test_lines_are_cut_to_what_shows_on_paper():
     with pdfium.PdfDocument(_pdf([[("Revenue", 160, 120)]], draw, clip=(150, 300, 50, 200))) as document:
         page = read_page(document, 0)
     assert [tuple(round(v) for v in line) for line in page.hlines] == [(100, 150, 300)]
+
+
+def test_a_white_rule_is_only_seen_on_a_shaded_ground():
+    """表格没有框的那几边也照样画，用的是白色：白纸上看不见，不能和旁边的黑线连成一道。底纹上的白线看得见。"""
+    def bar(page, left, right, top, bottom, grey):
+        _fill(page, (left, top), (right, top), (right, bottom), (left, bottom), grey=grey)
+
+    def draw(page):
+        bar(page, 100, 200, 100, 100.5, 255)
+        bar(page, 200, 300, 100, 100.5, 0)
+        bar(page, 100, 300, 200, 240, 210)
+        bar(page, 100, 300, 220, 220.5, 255)
+
+    with pdfium.PdfDocument(_pdf([[("Revenue", 160, 120)]], draw)) as document:
+        page = read_page(document, 0)
+    assert (100, 200, 300) in [tuple(round(v) for v in line) for line in page.rules]
+    assert (220, 100, 300) in [tuple(round(v) for v in line) for line in page.rules]
+    assert (100, 100, 300) in [tuple(round(v) for v in line) for line in page.hlines]
 
 
 # ---- 没有人逐份看过的公司里冒出来的版面 ------------------------------------------------------
@@ -2154,6 +2203,23 @@ def _quarters(title: str, x: float, *, names=("一季度", "二季度", "三季�
 def test_a_year_centred_over_four_quarters_belongs_to_all_of_them():
     """「2025」只有四个字，居中印着，正好压在二季度、三季度中间：四个季度都是它的。"""
     assert _quarters("2025", 255) == ["2025 一季度", "2025 二季度", "2025 三季度", "2025 四季度"]
+
+
+def test_a_group_name_folded_over_its_rule_covers_the_same_columns():
+    """「百分比或」折下来是「百分点变动」，横线盖着两列：两行盖的一样。「不计及」只在一列上面，是那一列的名字。"""
+    rights = (180, 220, 260, 310, 350, 390, 430, 480)
+    found = chars("第三季度", 195, 60) + chars("年初至9月30日", 352, 60)
+    rules = [(63, 150, 310), (63, 320, 480), (87, 230, 310), (87, 400, 480)]
+    for shift in (0, 170):
+        found += chars("百分比或", 250 + shift, 72) + chars("百分点变动", 245 + shift, 84)
+        found += chars("不计及", 278 + shift, 96)
+    found += row(108, "", *("2026年", "2025年", "呈报", "外币换算") * 2, rights=rights)
+    found += row(124, "收入", "3,211", "3,071", "5", "6", "9,344", "8,857", "7", "8", rights=rights)
+    found += row(140, "成本", "2,111", "2,071", "4", "5", "6,344", "5,857", "6", "7", rights=rights)
+    change = "百分比或 百分点变动"
+    assert table_of(found, right=490, rules=rules).rows[0] == [
+        "", *(f"{when} {name}" for when in ("第三季度", "年初至9月30日")
+              for name in ("2026年", "2025年", f"{change} 呈报", f"{change} 不计及 外币换算"))]
 
 
 def test_a_short_rule_under_a_name_says_which_columns_it_covers():
