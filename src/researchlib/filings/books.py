@@ -22,7 +22,7 @@ from researchlib.sources import OFFICIAL_KINDS
 from researchlib.visibility import visible_sql
 
 # ledger、split、bridge、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
-VERSION = 3
+VERSION = 4
 ITEMS = (REVENUE, GROSS, NET, CASH, CAPEX)
 
 # 净利润比跟着收入一起涨跌该有的数，差出净利润的这么多，才讲差在哪几项；每一项至少占到差的 ENOUGH，最多讲 MOST 项。

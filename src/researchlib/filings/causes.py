@@ -173,7 +173,7 @@ def of_parts(chunks: Sequence[Mapping], split: Split) -> dict[str, Why]:
             if why := _listed(every, number, _why(later.text, itself=told_of is part)) or _next(every, at, later):
                 rank = sure * 2 + (later is said)
                 if part.name not in found or rank > found[part.name][0]:
-                    found[part.name] = rank, Why(later.at, why)
+                    found[part.name] = rank, Why(later.at, _OF_THEM.sub("", _ITEM_END.sub("", why)))
                 break
             if later is not said and _NOT_SALES.search(later.text):  # 讲到成本、利润去了
                 break
