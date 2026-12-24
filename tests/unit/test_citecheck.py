@@ -1,4 +1,4 @@
-from researchlib.citecheck import check_answer, sentence_label, split_claims
+from researchlib.citecheck import check_answer, passage_numbers, sentence_label, split_claims, unmatched_numbers
 
 CITATIONS = [
     {
@@ -490,6 +490,15 @@ def test_filings_in_english():
     ):
         assert any(number in problem for problem in _american_problems(sentence)), sentence
     assert _american_problems("【事实】公司说「Gross margin percentage was very strong」[1]。")
+
+
+def test_an_amount_in_the_text_is_read_by_the_unit_beside_it():
+    """正文里只写了数的金额，单位配在后面：「to $1,412〔百万美元〕」。"""
+    known = passage_numbers({"text": "〔第 21 页〕\nMembership fee revenue increased 6% to $1,412〔百万美元〕."})
+    for right in ("会员费收入 14.12 亿美元", "会员费收入约 14.1 亿美元", "会员费收入涨了 6%"):
+        assert unmatched_numbers(right, known) == []
+    for wrong in ("会员费收入 1.412 亿美元", "会员费收入 1412 万美元", "会员费收入 14.12 亿元"):
+        assert unmatched_numbers(wrong, known), wrong
 
 
 def test_a_wrong_scale_or_digit_from_a_filing_is_still_flagged():

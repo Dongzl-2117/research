@@ -10,8 +10,11 @@ from researchlib.filings.glossary import (
     as_filed,
     chapter_zh,
     column_zh,
+    declared,
     label_zh,
     rate_zh,
+    scaled,
+    spelled_out,
     unit_zh,
 )
 
@@ -31,11 +34,60 @@ from researchlib.filings.glossary import (
     ("Net (loss)/ income", "净利润"), ("Operating profit/ (loss)", "经营利润"),  # 盈亏都写着的
     ("Net earnings including noncontrolling interests", "净利润"),
     ("Costs of revenues (including services received from related parties of RMB6,031,719)", "营业成本"),
-    # 认不出的不配：产品名、公司自己的叫法。
-    ("Phones", ""), ("Wearables, Home and Accessories", ""), ("净利润", ""), ("", ""),
+    # 几张明细表和现金流量表里的
+    ("Raw materials", "原材料"), ("Work in process", "在制品"), ("Work-in-process", "在制品"),
+    ("Finished goods ⁽¹⁾", "产成品"), ("Construction in progress", "在建工程"),
+    ("Leasehold improvements", "租入资产改良"),
+    ("Less: accumulated depreciation and amortization", "累计折旧和摊销"),
+    ("Less accumulated depreciation", "累计折旧"),
+    ("Gross property, plant and equipment", "固定资产原值"), ("Total long-lived assets", "长期资产合计"),
+    ("Deferred income taxes", "递延所得税"), ("Deferred tax liabilities, net", "递延所得税负债净额"),
+    ("Deferred tax assets", "递延所得税资产"), ("Commitments and contingencies (Note 11)", "承诺及或有事项"),
+    ("Non-marketable equity securities", "非上市股权投资"), ("Marketable debt securities", "可流通债券"),
+    ("Accumulated other comprehensive income (loss)", "累计其他综合损益"), ("Thereafter", "以后年度"),
+    ("Common stock, $0.01 par value; 900 shares authorized; 443 shares issued", "普通股股本"),
+    ("Common stock and additional paid-in capital, $0.01 par value: 900 shares authorized", "普通股股本和资本公积"),
+    ("Net interest income", "净利息收入"), ("Provision for credit losses", "信用损失计提"),
+    ("Allowance for credit losses", "信用损失准备"), ("Interest (income) expense, net", "利息净支出"),
+    ("Other (expense) income, net", "其他收支净额"), ("Income tax (benefit) expense", "所得税"),
+    ("Loss before income taxes", "税前利润"), ("Weighted-average shares outstanding", "加权平均股数"),
+    ("Adjustments to reconcile net income to net cash provided by operating activities:",
+     "净利润调节为经营活动现金流"),
+    ("Changes in operating assets and liabilities, net of acquisitions:", "营运资产和负债的变动"),
+    ("Effect of exchange rate changes on cash, cash equivalents and restricted cash", "汇率影响"),
+    ("Purchases of marketable securities", "购买投资"), ("Purchases of equity securities", "购买股票"),
+    ("Proceeds from sales of marketable securities", "出售投资"),
+    ("Maturities of short-term investments", "投资到期收回"),
+    ("Acquisitions of businesses, net of cash acquired", "并购支付的现金"),
+    ("Other investing activities", "其他投资活动"),
+    ("Proceeds from issuance of long-term debt, net", "举债收到的现金"), ("Repayments of term debt", "偿还债务"),
+    ("Cash paid for interest, net of amounts capitalized", "支付的利息"), ("Income taxes paid", "支付的所得税"),
+    # 欠的钱：一年内要还的和一年以后还的分开写
+    ("Current portion of long-term debt, net", "短期债务"), ("Current portion of borrowings", "短期债务"),
+    ("Current portion of debt and finance leases", "短期债务"), ("Borrowings", "借款"),
+    ("Debt and finance leases, net of current portion", "长期债务"), ("Term debt", "长期债务"),
+    ("Notes payable and other borrowings", "票据和其他借款"),
+    ("Premiums earned", "已赚保费"), ("Losses and LAE", "赔付和理赔费用"),
+    ("Less: Purchases of property and equipment", "资本开支"),
+    # 可赎回的少数股东也是少数股东；分给参与证券的不是归母公司的。
+    ("Less: net loss attributable to redeemable non-controlling interests", "少数股东损益"),
+    ("Less: net income attributable to participating securities", ""),
+    # 认不出的不配：产品名、公司自己的叫法。运动品牌的「Equipment」是器材。占收入几成的一行不是金额。
+    ("Phones", ""), ("Wearables, Home and Accessories", ""), ("净利润", ""), ("", ""), ("Equipment", ""),
+    ("Less: Purchases of property and equipment (as a percentage of revenue)", ""),
+    ("Gross profit as a percentage of revenue", "毛利率"), ("Deposits", ""), ("Less:", ""),
 ])
 def test_row_names(label, expected):
     assert label_zh(label) == expected
+
+
+@pytest.mark.parametrize("group, expected", [
+    ("Shareholders’ equity:", "少数股东权益"), ("", "少数股东权益"),
+    ("NET INCOME (LOSS) ATTRIBUTABLE TO:", "少数股东损益"),
+    ("TOTAL COMPREHENSIVE INCOME (LOSS) ATTRIBUTABLE TO:", "归属少数股东的综合损益"),
+])
+def test_minority_interests_are_read_with_the_line_above(group, expected):
+    assert label_zh("Non-controlling interests", group) == label_zh("Add: Noncontrolling interest", group) == expected
 
 
 @pytest.mark.parametrize("group, expected", [
@@ -170,6 +222,47 @@ def test_a_long_passage_is_not_buried_in_chinese():
 def test_page_marks_and_official_brackets_are_not_taken_off():
     assert as_filed("〔第 9 页〕\nNet sales〔净销售收入〕 rose") == "〔第 9 页〕\nNet sales rose"
     assert as_filed("收入〔注一〕上升") == "收入〔注一〕上升"
+
+
+@pytest.mark.parametrize("line, scale", [
+    ("(amounts in millions, except per share, share, percentages and warehouse count data)", "million"),
+    ("(Amounts in thousands of RMB and US$, except for number of shares and per share data)", "thousand"),
+    ("Item 7—Management's Discussion and Analysis (dollars in millions, except per share)", "million"),
+    ("(Tabular dollars in millions, except per share data)", ""), ("(unaudited)", ""), ("(in the first quarter)", ""),
+    ("(Amounts in tables are in thousands except per share data, or as otherwise noted)", ""),
+    ("(Tables present dollars in millions, except per-share data)", ""),
+])
+def test_a_line_that_says_what_the_amounts_are_counted_in(line, scale):
+    assert declared(line) == scale
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Membership fee revenue increased 6% to $1,412, driven by new members.", "to $1,412〔百万美元〕, driven"),
+    ("tax benefits of $72.5 and $100 related to stock", "of $72.5〔百万美元〕 and $100〔百万美元〕 related"),
+    ("Net income was $2,514, $5.66 per diluted share.", "was $2,514〔百万美元〕, $5.66 per diluted share."),
+    ("expenses of RMB672,020 (US$94,652), respectively", "RMB672,020〔人民币百万元〕 (US$94,652〔百万美元〕)"),
+])
+def test_an_amount_that_is_only_a_number_gets_its_unit(text, expected):
+    shown = scaled(text, "million")
+    assert expected in shown and as_filed(shown) == text
+
+
+@pytest.mark.parametrize("text", [
+    "Total revenue was $219,823 million and $40.5 billion.", "A dividend of $30 per share was declared.",
+    "It raised the dividend from $30 to $35 per share.", "at an average price per share of $944.27 and $932.02",
+    "We increased annual membership fees by $5, from $60 to $65.", "issued US$1,000,000,000 of notes and paid $250,000",
+    "The average price was $85 when oil fell.", "27 new warehouses and 12% growth", "The charge was $0 in 2025.",
+    "customers with more than $10,000 in yearly spending", "Each share has a stated value of $1,000 today.",
+    "the number of shares, determined by dividing $1,000 by the market value", "0.4 shares per $1,000 of principal",
+])
+def test_prices_and_amounts_written_in_full_are_left_alone(text):
+    assert scaled(text, "million") == text
+
+
+def test_the_unit_is_read_as_the_word_when_numbers_are_checked():
+    shown = scaled("Fees rose to $1,412; it paid RMB672,020 and £250.", "thousand")
+    assert spelled_out(shown) == "Fees rose to $1,412 thousand; it paid RMB672,020 thousand and £250 thousand."
+    assert spelled_out("Gross margin〔毛利率〕 was 57%.") == "Gross margin〔毛利率〕 was 57%."
 
 
 @pytest.mark.parametrize("zh, group, cells, expected", [

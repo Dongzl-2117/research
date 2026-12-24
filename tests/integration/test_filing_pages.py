@@ -155,6 +155,11 @@ def test_one_box_finds_a_company_or_searches_the_filings(conn, client, reports):
         if found.status_code == 303:
             assert found.headers["location"] == shelf
     assert client.get("/filings", params={"q": NAME}).headers["location"] == shelf
+    # 打的是哪家的哪一份，直接打开。
+    for typed, key in ((f"{NAME} 2026年三季报", "third"), (f"{NAME}最新财报", "third")):
+        found = client.get("/filings", params={"q": typed})
+        assert (found.status_code, found.headers["location"]) == (303, f"/articles/{reports[key]}"), typed
+    assert client.get("/filings", params={"q": f"{NAME}财报"}).headers["location"] == shelf
     text = client.get("/filings", params={"q": "存货周转"})
     assert text.status_code == 303 and text.headers["location"].startswith("/search?author=")
     assert len(client.get("/filings?market=HK").text.split('<li class="fl-row"')) == 2

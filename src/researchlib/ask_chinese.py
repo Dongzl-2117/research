@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 
 from researchlib import ask_quotes
@@ -34,8 +34,10 @@ PROMPT = """把公司财报里的几处英文原文译成简体中文，给做�
 - 一句不漏，不解释，不评论，原文没有的话不写。原文分几行，译文就分几行，行首的「•」「–」照留。
 - 数字一个不差，写成中文的习惯：$1.3 billion 是 13亿美元，$85.5 million 是 8,550万美元，RMB108,900.6 million 是
   人民币1,089.006亿元，150 basis points 是 1.5个百分点。
-- 金额后面没写 million、billion 的，照抄「$27,335」，不换算，也不猜单位。别的数也一样：「represented 43,500 of total
-  paid members」写「占 43,500」，不添「人」「家」，它那张表多半以千为单位。
+- 金额后面跟着〔百万美元〕〔人民币千元〕的，单位就是它：$1,412〔百万美元〕是 14.12亿美元，RMB672,020〔人民币千元〕是
+  人民币6.7202亿元。
+- 金额后面没写 million、billion，也没有〔〕的，照抄「$27,335」，不换算，也不猜单位。别的数也一样：「represented 43,500
+  of total paid members」写「占 43,500」，不添「人」「家」，它那张表多半以千为单位。
 - 日期写成 2026年9月30日，fiscal 2026 是 2026财年，third quarter 是第三季度。
 - 〔〕里的中文是前面那个词的通行说法，照着用，译文里不再写〔〕。公司有通行中文名的用中文名，产品名留英文。
 - 财报的行话译成它说的那件事，不照字面：constant dollar、constant currency 是「剔除汇率影响」；occupancy cost 是
@@ -84,9 +86,12 @@ def _in_chinese(text: str) -> bool:
     return is_chinese(text) or len(_HAN.findall(text)) >= 4 and not _LEFT_OVER.search(text)
 
 
-def wrong(source: str, chinese: str) -> list[str]:
-    """译文哪里不对：原文里找不到的数，少了几个数，添了原文没写的「人」「家」，不是中文。没有不对的是空的。"""
-    source = glossary.as_filed(source)
+def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
+    """译文哪里不对：原文里找不到的数，少了几个数，添了原文没写的「人」「家」，不是中文。没有不对的是空的。
+
+    whole 是假的：说好只写要紧的，少几个数不算。
+    """
+    source = glossary.as_filed(glossary.spelled_out(source))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
     evidence = ask_quotes.Evidence([{"n": 1, "text": source}])
@@ -94,7 +99,7 @@ def wrong(source: str, chinese: str) -> list[str]:
         number.label for number in unmatched_numbers(chinese, set())
         if not evidence.has(number, chinese, [1])
     ]
-    fewer = len(_SOURCE_NUMBER.findall(source)) - len(_CHINESE_NUMBER.findall(chinese))
+    fewer = len(_SOURCE_NUMBER.findall(source)) - len(_CHINESE_NUMBER.findall(chinese)) if whole else 0
     counted = [number for number in _BARE.findall(source) if re.search(re.escape(number) + _COUNTED, chinese)]
     return [
         *(f"原文里没有 {label}" for label in made_up), *(f"原文没写 {number} 是多少什么" for number in counted),
@@ -124,12 +129,12 @@ def _object(reply: str) -> dict:
 
 
 def translated(
-    settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "",
+    settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "", shorter: Collection[int] = (),
 ) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
     用快答那一档思考：几处短句，几秒到十几秒译完。模型那边出错就当没译（NO_REPLY），回答照样交。about 接在说明后面：
-    这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）。
+    这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处。
     """
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
@@ -146,7 +151,7 @@ def translated(
             problems |= {at: [NO_REPLY] for at in left}
             break
         for at, text in left.items():
-            if why := wrong(text, found.get(at, "")):
+            if why := wrong(text, found.get(at, ""), whole=at not in shorter):
                 problems[at] = why
             else:
                 done[at] = found[at]

@@ -76,7 +76,8 @@ _BALANCES = tuple(tuple(names.split("/")) for names in (
     "/cash and marketable securities/cash and investments",
     "净现金/现金╱（债务）净额/（债务）╱现金净额",
     "有息负债/有息债务/带息负债/带息债务/计息负债/计息债务/计息借贷/计息借款/计息银行/借款总额/总借款/借款/借贷"
-    "/total debt",
+    "/total debt/long-term debt/short-term debt/term debt/borrowings/notes payable and other borrowings"
+    "/长期债务/短期债务/票据和其他借款",
     "总资产/资产总额/资产总计/资产合计/total assets",
     "总负债/负债总额/负债合计/负债总计/total liabilities",
     "净资产/资产净值/股东权益/所有者权益/权益总额/权益总值/total equity/total shareholders/total stockholders",
@@ -153,6 +154,9 @@ _SUMS = re.compile(
     r"|现金(?:及现金等价物)?(?:、|[及和与](?!现金))[^。；]{0,60}?(?:投资|存款|理财)"
     r"|cash(?:(?: and|,) cash equivalents(?:〔[^〕]*+〕)?)?,?(?: and)? [^.;$]{0,60}?"
     r"(?:investments|securities)", re.I)
+_DEBT = next(names for names in _BALANCES if names[0] == "有息负债")
+_ALL_DEBT = re.compile(
+    r"total (?:debt|borrowings)\b|(?:有息|带息|计息)(?:负债|债务|借款)(?:总额|合计)|借款(?:总额|合计)", re.I)
 # 句子里动了多少、赚了多少的，不是还有多少：「现金及现金等价物净增加额同比增加 380%」「cash and cash equivalents of $3.9
 # billion may not be freely transferable」只是其中一截。
 _MOVED = re.compile(r"净[增减变]|[增减][加少]额|回报|利息|减值|准备|拨备|账龄")
@@ -374,8 +378,10 @@ class Metric:
         return any(self.forms[0] in names for names in _RATIOS) and _DEFINED.search(said) is not None
 
     def summed_up(self, label: str) -> bool:
-        """表里这一行是加总了的现金：「Cash, cash equivalents, and marketable debt securities」。"""
-        return self.held and any(_SUMS.match(label, at) for at, _to in self._said(label, 0, len(label)))
+        """表里这一行是加总了的：「Cash, cash equivalents, and marketable debt securities」「Total debt」。"""
+        return self.held and (
+            self.forms[0] in _DEBT and _ALL_DEBT.match(label) is not None
+            or any(_SUMS.match(label, at) for at, _to in self._said(label, 0, len(label))))
 
     def row_off(self, label: str, columns: Sequence[str], heading: str, below: str) -> float:
         """表里这一行离「整个公司的它是多少」有多远：是其中一块业务的（「Gross margin energy generation and storage

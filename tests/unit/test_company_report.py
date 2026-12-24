@@ -225,7 +225,37 @@ def test_build_failure_keeps_what_was_done(monkeypatch):
 
 
 def test_refs_written_after_the_full_stop_move_in_front():
-    assert report_write.tidy("钱从商家来。[3][4] 商家愿意付[5]。") == "钱从商家来[3][4]。 商家愿意付[5]。"
+    assert report_write.tidy("钱从商家来。[3][4] 商家愿意付[5]。") == "钱从商家来[3][4]。商家愿意付[5]。"
+
+
+def test_polish_drops_spaces_after_chinese_punctuation_and_turns_curly_quotes_into_corner_quotes():
+    text = ("## 七、新拼姆\n\n平台买断库存[89]。 首期约百人团队[90]。 公司文化写成“本分”，"
+            "黄峥说「我们要“本分”」，Trader Joe's 这些零售商。")
+    assert report_write.polish(text) == (
+        "## 七、新拼姆\n\n平台买断库存[89]。首期约百人团队[90]。公司文化写成「本分」，"
+        "黄峥说「我们要『本分』」，Trader Joe's这些零售商。")
+
+
+def test_first_person_copied_from_a_source_is_flagged_but_quotes_and_names_are_not():
+    text = ("## 七、新拼姆\n\n据笔者了解，新拼姆会同时在三条线上推进[95]。黄峥本人选择不减持[86]。"
+            "管理层说「我们将合规视为首要任务」[130]。")
+    assert report_write.first_person(text) == ["据笔者了解，新拼姆会同时在三条线上推进[95]。"]
+    flags = report_write.problems(text, {})
+    assert [flag["sentence"] for flag in flags if report_write.FIRST_PERSON in flag["problems"]] == [
+        "据笔者了解，新拼姆会同时在三条线上推进[95]。"]
+
+
+def test_a_section_retelling_an_earlier_section_is_flagged():
+    temu = ("## 六、Temu跨境\n\n美国从2025年5月2日起取消对不超过800美元小额包裹的免税，"
+            "占Temu约30% GMV的美国市场基本停摆[83]。公司因此不再追逐增长，2026年多个欧美市场GMV下滑超过30%[72]。")
+    risks = ("## 八、会动摇这套生意的事\n\n美国从5月2日起取消对中国小额包裹免税政策，所有价值不超过800美元的"
+             "小包裹都要被征收关税，这基本把占Temu 30% GMV的美国市场干停摆[83]。"
+             "本地仓能否把成本压到低于原来的免税直邮，决定Temu还能不能充当增长引擎。"
+             "本地仓能否把成本压到低于原来的免税直邮，决定它还能不能当增长引擎。")
+    flags = report_write.repeats(risks, [temu])
+    assert [flag["sentence"][:8] for flag in flags] == ["美国从5月2日起", "本地仓能否把成本"]
+    assert "六、Temu跨境" in flags[0]["problems"][0] and "这一节前面" in flags[1]["problems"][0]
+    assert report_write.repeats(temu, []) == []
 
 
 def test_review_is_undone_when_sections_no_longer_split_back(monkeypatch):
