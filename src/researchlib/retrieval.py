@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import has_sentence, movers, payout, regions, results, title_parts
+from researchlib.filings import free_cash, has_sentence, movers, payout, regions, results, title_parts
 from researchlib.filings import row as filing_row
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
 from researchlib.filings.topic import (
@@ -1517,11 +1517,19 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
     told = (_telling(rows, _listed(query, found.part, rows, groups), found, why, asked) for rows in filings)
     if paid := payout.instead(groups):
         return _or_else(told, lambda one: "%" in one.near, (_telling(rows, paid, found, why) for rows in filings))
+    if free_cash.asked(groups):
+        said = (one if one and _with_number(one.shown) else None for one in told)
+        return _or_else(said, bool, (_free_cash(rows, found, why) for rows in filings))
     if costs := results.instead(groups):
         return _or_else(
             told, lambda one: one.score >= TOLD or results.MARGIN.search(one.near),
             (_costing(rows, costs, found, why, asked) for rows in filings))
     return told
+
+
+def _with_number(shown: Fragment) -> bool:
+    """说了是多少。「风险包括……可用的流动资金和自由现金流……」没说。"""
+    return any(map(str.isdigit, "".join(shown.quotes or (shown.near,))))
 
 
 def _or_else(
@@ -1598,18 +1606,25 @@ def _costing(
                           asked and asked * results.margin_way(told))
 
 
-def _connected(rows: list[dict], told: Told) -> Fragment:
+def _free_cash(rows: list[dict], found: Asked, why: bool) -> _Read | None:
+    """没报自由现金流的，一份财报里算它用的两样（free_cash.instead）。"""
+    told = free_cash.instead(rows, longer=found.longer, why=why)
+    return told and _Read(told.score, lambda: (
+        _connected(rows, told, table=True), bool(told.more) and (told.explained or not why)))
+
+
+def _connected(rows: list[dict], told: Told, *, table: bool = False) -> Fragment:
     """整个公司的那个数先摆，接着是它为什么变的几句（Told.more）。只拿写着这几句的几段，隔着的不要。
 
-    接着摆的有三行以上是利润表上的（经营利润、净利润两行和中间的几行），已经是一张小表，不用再带上挨着的；里面有它自己
-    那一行的，照表里的先后。
+    接着摆的有三行以上是利润表上的（经营利润、净利润两行和中间的几行），已经是一张小表，不用再带上挨着的（table）；里面有
+    它自己那一行的，照表里的先后。
     """
     itself = any(at == told.at and told.near in line for at, line in told.more)
     said = told.more if itself else [(told.at, told.near), *told.more]
     return _ahead(
         [rows[at] for at in dict.fromkeys(at for at, _line in said)],
         quotes=tuple(dict.fromkeys(line for _at, line in said)),
-        table=sum(cells is not None and not cells.reasoned for cells in (
+        table=table or sum(cells is not None and not cells.reasoned for cells in (
             filing_row(line) for _at, line in told.more)) > 2, score=told.score)
 
 

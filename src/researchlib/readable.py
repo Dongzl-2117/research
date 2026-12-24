@@ -17,7 +17,7 @@ from itertools import accumulate, groupby, pairwise
 
 from researchlib import grids
 from researchlib.ask_quotes import sentences, squash
-from researchlib.filings import PAGE_ROW, Row, name_above, row
+from researchlib.filings import NAME_ROW, PAGE_ROW, Row, name_above, row
 from researchlib.financial_evidence import numeric_signature
 from researchlib.output_safety import redact_subscription_links
 from researchlib.present_text import polish_display_text, rejoin_chunk_lines, rejoin_phrases
@@ -813,12 +813,23 @@ _HEADS = re.compile(
     r"|[A-Za-z].*|其中")
 
 
+def _joined(lines: Iterable[tuple[str, tuple]]) -> list[tuple[str, tuple]]:
+    """挨着的两段连起来摆，表格断在这里的，后一段开头的「（接上表：……）」不用再写。中间隔着几段的，是另一张表的，留着。"""
+    out, name = [], ""
+    for text, line in lines:
+        if NAME_ROW.fullmatch(text):
+            again = _UNDER.sub("", text)[1:-1].removeprefix("接上表").lstrip("：")
+            if out and text.startswith("（接上表") and again == name:
+                continue
+            name = again
+        out.append((text, line))
+    return out
+
+
 def filed(shown: Shown, *, rows: int = 0) -> Shown:
     """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
     不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。"""
-    every = [("".join(text for text, _look in line), line) for line in shown.lines]
-    # 挨着的两段连起来摆：表格断在这里，后一段开头的「（接上表：……）」不用再写。
-    every = [(text, line) for at, (text, line) in enumerate(every) if not at or not text.startswith("（接上表")]
+    every = _joined([("".join(text for text, _look in line), line) for line in shown.lines])
     lines = [text for text, _line in every]
     cells = [row(line) for line in lines]
     open_ = {at for at, (_text, line) in enumerate(every) if any(look != "rest" for _said, look in line)}
@@ -831,11 +842,15 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         if at in more or at in open_ and cells[at] else ((text, "rest"),) if at not in open_ else line
         for at, (text, line) in enumerate(every)
     ]
-    if open_ and (at := name_above(lines, min(open_ | more))) is not None:
-        first = min(open_ | more)
+    names: list[str] = []
+    for first in sorted(open_ | more):  # 摘的几行不在一张表里的，各写各的表名：一张「百万元」，一张「千元」
+        at = name_above(lines, first)
+        if at is None or any(look == "name" for _text, look in laid[at]) or names and names[-1] == lines[at]:
+            continue
         # 「（接上表：单位：元，“分产品”之下）」：下面换了小标题的，那几行不在「分产品」之下了。
         moved = any(cells[number] and not cells[number].values for number in range(at + 1, first + 1))
         laid[at] = ((_UNDER.sub("", lines[at]) if moved else lines[at], "name"),)
+        names.append(lines[at])
         for number in _headed(cells, at + 1, first):
             laid[number] = ((lines[number], "name"),)
     hidden = sum(len(text) for line in laid for text, look in line if look == "rest")

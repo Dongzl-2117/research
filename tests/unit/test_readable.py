@@ -247,6 +247,23 @@ def test_a_table_cut_in_two_reads_as_one():
     assert readable.filed(readable.quoted(lines[2:], [lines[3]])).text == "\n".join(lines[2:4])
 
 
+def test_rows_from_two_tables_each_come_with_their_own_name():
+    """经营溢利在第 3 段，厂房在第 40 段：一张百万元，一张千元，只写头一张的表名，后一行读成三十亿。"""
+    lines = ["（人民币百万元）", "经营溢利：2026年 12", "存货：2026年 5",
+             "（接上表：人民币千元）", "使用权资产：2026年 800", "厂房：2026年 3,000"]
+    apart = readable.filed(readable.quoted(lines, [lines[1], lines[5]]))
+    assert apart.text == "\n".join([lines[0], lines[1], lines[3], lines[5]])
+    assert [look for ((_text, look),) in apart.lines] == ["name", "", "rest", "name", "rest", ""]
+    # 挨着的行只在自己那张表里找。
+    assert readable.filed(readable.quoted(lines, [lines[2]]), rows=3).text == "\n".join(lines[:3])
+    # 两张表的表名一个字不差的，写一遍；隔着话的一张张照样认得出来。
+    same = [lines[0], lines[1], "上面各数未经审计。", *lines[:1], lines[5]]
+    assert readable.filed(readable.quoted(same, [same[1], same[4]])).text == "\n".join([same[0], same[1], same[4]])
+    # 没写表名的一张表断在两段里，后一段开头光写「（接上表）」，还是一张表。
+    bare = ["境内：2026年 700", "（接上表）", "境外：2026年 300"]
+    assert readable.filed(readable.quoted(bare, bare[:1]), rows=2).text == "\n".join([bare[0], bare[2]])
+
+
 def test_items_left_empty_are_not_shown_as_headings():
     """A 股的报表照模板把没有的项目也列上（「拆出资金：」），和小标题一个样：不摆。"""
     lines = [
