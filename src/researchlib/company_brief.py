@@ -389,73 +389,12 @@ def evidence_lines(lines: list[str], by_article: dict[int, dict]) -> list[dict]:
     return shaped
 
 
-# 「可能错在哪、该盯什么」各列几条。
-DOUBT_LEAD = 8
-BEARISH_LEAD = 5
-METRIC_LEAD = 10
-DATAPOINT_LEAD = 12
-_TEXT_KEY = re.compile(r"[\W_]+")
-_DIGIT = re.compile(r"\d")
-
-
-def _text_key(text: str) -> str:
-    """合并用的键：去掉空白和标点，英文转小写。只合一字不差的说法，同义不同字的不硬合。"""
-    return _TEXT_KEY.sub("", str(text or "")).lower()
-
-
-def _merged(items: list[dict], field: str, keep=None) -> list[dict]:
-    """把每条判断里 field 那一列（风险、推翻条件、指标）合并去重。items 新的在前，每组记最新那条的出处。"""
-    groups: dict[str, dict] = {}
-    for item in items:
-        for line in item.get(field) or []:
-            line = str(line or "").strip()
-            key = _text_key(line)
-            if not key or (keep is not None and not keep(line)):
-                continue
-            group = groups.get(key)
-            if group is None:
-                groups[key] = {
-                    "text": line,
-                    "count": 1,
-                    "authors": [item.get("author") or ""],
-                    "date": item.get("date") or "",
-                    "href": item.get("href") or f"/articles/{item['article_id']}",
-                }
-            else:
-                group["count"] += 1
-                if (item.get("author") or "") not in group["authors"]:
-                    group["authors"].append(item.get("author") or "")
-    return list(groups.values())
-
-
-def doubts(items: list[dict], company_id: int) -> dict:
-    """概览「可能错在哪、该盯什么」：把散在每条判断里的推翻条件、风险、看淡的判断、要盯的指标归到公司一级。
-
-    只合并、计数、排序，不调模型。推翻条件按最近一次提到排；风险和指标按提到次数排；
-    指标里带数字的是作者引用的数（「Q3 营收 1083 亿」），单独收起来，不和指标名混在一起。
-    """
-    falsifiers = _merged(items, "falsifiers")[:DOUBT_LEAD]
-    risks = sorted(_merged(items, "risks"), key=lambda group: -group["count"])[:DOUBT_LEAD]
-    bearish = [item for item in items if item.get("stance") in ("negative", "mixed")]
-    metrics = sorted(_merged(items, "metrics", lambda line: not _DIGIT.search(line)), key=lambda g: -g["count"])
-    datapoints = _merged(items, "metrics", lambda line: bool(_DIGIT.search(line)))
-    return {
-        "falsifiers": falsifiers,
-        "risks": risks,
-        "bearish": bearish[:BEARISH_LEAD],
-        "bearish_total": len(bearish),
-        "negative_href": company_href(company_id, "views", stance="negative"),
-        "metrics": metrics[:METRIC_LEAD],
-        "datapoints": datapoints[:DATAPOINT_LEAD],
-        "empty": not (falsifiers or risks or bearish or metrics or datapoints),
-    }
-
-
 def overview(items: list[dict], theses: list[dict], company_id: int, last: str) -> dict:
     """概览：各位作者现在怎么看，加主要论点。theses 是 ``theses.present`` 的结果。"""
     brief = author_briefs(items, month_axis(items, last))
     for row in brief["main"] + brief["minor"]:
         row["href"] = company_href(company_id, "views", author=row["name"])
+        row["against"] = company_href(company_id, "views", author=row["name"], stance="negative")
     by_article = {item["article_id"]: item for item in items}
     shaped = []
     for thesis in theses:
@@ -478,7 +417,7 @@ def overview(items: list[dict], theses: list[dict], company_id: int, last: str) 
                 "href": company_href(company_id, "views", thesis=thesis["key"]),
             }
         )
-    return {"brief": brief, "theses": shaped, "doubts": doubts(items, company_id)}
+    return {"brief": brief, "theses": shaped}
 
 
 def judgments(

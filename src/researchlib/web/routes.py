@@ -30,7 +30,7 @@ from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_row
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import citation_hash
-from researchlib.filings import books, in_chinese, in_their_words, is_filing
+from researchlib.filings import books, in_chinese, in_their_words, is_filing, on_theses
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
@@ -1604,6 +1604,8 @@ def company_page(request: Request, company_id: int):
         else:
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])
+            on_theses.match(
+                conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone)
             context["told"] = in_their_words.present(
                 conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
             context["filing"] = filing_brief.overview(filings, company, zone)

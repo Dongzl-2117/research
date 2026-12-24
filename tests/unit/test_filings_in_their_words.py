@@ -1,4 +1,4 @@
-"""公司自述：读哪几章，照抄的原话怎么认，哪些请模型重抄。财报都是编的。
+"""公司自述、论点下面的「公司说」：读哪几章，照抄的原话怎么认，哪些请模型重抄。财报都是编的。
 
 库和页面见 integration/test_filing_pages。
 """
@@ -10,11 +10,10 @@ from types import SimpleNamespace
 import pytest
 
 from researchlib import ask_chinese
-from researchlib.filings import in_their_words
+from researchlib.filings import in_their_words, on_theses
 from researchlib.filings.books import Filing
 from researchlib.filings.in_their_words import Passage, checked, quoted, reading
 from researchlib.filings.ledger import Period
-from researchlib.llm import LLMError
 
 SETTINGS = SimpleNamespace(display_timezone="Asia/Hong_Kong")
 
@@ -95,6 +94,9 @@ def test_a_very_long_filing_is_cut(monkeypatch):
     ('our "take rate" is a fee on each order', FEE, 'Our "take rate" is a fee on each order.'),
     ("sellers ship directly to buyers.", FEE, "sellers ship directly to buyers."),
     ("只占收入的4%", SOLD, None),
+    # 前面是圆点、编号的，就是从头抄起；句号前面空了一格的，也是抄到了底。
+    ("我们自己送货", "下面几条：\n（3）我们自己送货 。", "我们自己送货"),
+    ("sellers ship directly", "We own no stock.\n• sellers ship directly", "sellers ship directly"),
 ])
 def test_what_is_shown_is_what_the_company_wrote(say, text, shown):
     assert quoted(say, text) == shown
@@ -147,7 +149,7 @@ GOOD = ("两个大客户", 2, "前两大客户分别占本年收入的22%和17%"
 
 def test_the_model_sees_which_filing_and_chapter_a_passage_is_in(monkeypatch):
     asked = answering(monkeypatch, reply(GOOD))
-    kept, wrong = in_their_words.pick(SETTINGS, "甲公司", PASSAGES, {})
+    kept, wrong = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
     assert [one["name"] for one in kept] == ["两个大客户"] and not wrong and len(asked) == 1
     system, given = (message["content"] for message in asked[0])
     assert "110 个汉字" in system and "60 个词" in system
@@ -160,7 +162,7 @@ def test_a_wrong_quote_is_asked_for_once_more(monkeypatch):
     fee = ("成交才收费", 3, "sellers ship directly to buyers.")
     asked = answering(monkeypatch, reply(GOOD, made_up), reply(GOOD, fee))
     usage: dict = {}
-    kept, wrong = in_their_words.pick(SETTINGS, "甲公司", PASSAGES, usage)
+    kept, wrong = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, usage)
     assert [one["name"] for one in kept] == ["两个大客户", "成交才收费"] and not wrong and usage == {"calls": 2}
     assert asked[1][-2] == {"role": "assistant", "content": reply(GOOD, made_up)}
     assert "- 「自营」：「我们自己经营全部门店」在财报里找不到" in asked[1][-1]["content"]
@@ -168,14 +170,34 @@ def test_a_wrong_quote_is_asked_for_once_more(monkeypatch):
 
 def test_a_worse_second_try_is_not_taken(monkeypatch):
     answering(monkeypatch, reply(GOOD, ("自营", 1, "我们自己经营全部门店")), "没有")
-    kept, wrong = in_their_words.pick(SETTINGS, "甲公司", PASSAGES, {})
+    kept, wrong = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
     assert [one["name"] for one in kept] == ["两个大客户"] and len(wrong) == 1
 
 
-def test_nothing_usable_is_a_failure(monkeypatch):
-    answering(monkeypatch, "没有", '{"words": []}')
-    with pytest.raises(LLMError, match="一处也没挑出来"):
-        in_their_words.pick(SETTINGS, "甲公司", PASSAGES, {})
+THESES = {"theses": [
+    {"title": "关店潮说明加盟商不赚钱", "judgment": "加盟商在亏钱", "disagreement": "有人说只是换址", "mechanism": ""},
+    {"title": " ", "judgment": "没有标题的不算"},
+    {"title": "加盟费是主要收入", "judgment": "加盟费是主要收入", "mechanism": "收得多"}]}
+
+
+def test_the_theses_are_numbered_as_they_are_shown(monkeypatch):
+    names = on_theses.titles(THESES)
+    assert names == ["关店潮说明加盟商不赚钱", "加盟费是主要收入"] and on_theses.titles(None) == []
+    fee = SOLD[:SOLD.index("。") + 1]
+    asked = answering(monkeypatch, json.dumps({"words": [
+        {"thesis": 2, "at": 1, "say": fee}, {"thesis": 1, "at": 2, "say": "两国门店数量仍有所减少"},
+        {"thesis": 3, "at": 2, "say": GOOD[2]}]}, ensure_ascii=False), '{"words": []}')
+    kept, wrong = in_their_words.pick(
+        SETTINGS, on_theses.PROMPT, on_theses._asked("甲公司", THESES), PASSAGES, {}, on_theses._numbered(names))
+    # 没有第 3 条看法：请它改；改回来是空的，还用第一次对的两处。
+    assert [(one["name"], one["said"]) for one in kept] == [
+        ("加盟费是主要收入", fee), ("关店潮说明加盟商不赚钱", "……两国门店数量仍有所减少……")]
+    assert len(wrong) == 1 and len(asked) == 2
+    system, given = (message["content"] for message in asked[0])
+    assert "怎么抄：" in system and "一处最多 110 个汉字" in system
+    assert "看法 1：关店潮说明加盟商不赚钱\n判断：加盟商在亏钱\n争在哪里：有人说只是换址\n" in given
+    assert "\n\n看法 2：加盟费是主要收入\n理由：收得多\n" in given  # 判断和标题一字不差的不写两遍
+    assert given.index("看法 2") < given.index("# 公司自己在财报里写的话") < given.index("[1] 我们向加盟商")
 
 
 def test_only_the_english_ones_are_translated(monkeypatch):
@@ -189,9 +211,10 @@ def test_only_the_english_ones_are_translated(monkeypatch):
     words = [{"name": "两个大客户", "said": SHUT[-20:], "zh": ""},
              {"name": "成交才收费", "said": "sellers ship directly to buyers.", "zh": ""},
              {"name": "收费比例", "said": 'Our "take rate" is a fee on each order.', "zh": ""}]
-    assert in_their_words.in_chinese(None, "甲公司", words, {}) == ["第 3 处的中文：原文里没有 21%"]
+    about = in_their_words.ABOUT.format("甲公司")
+    assert in_their_words.in_chinese(None, about, words, {}) == ["第 3 处的中文：原文里没有 21%"]
     assert [one["zh"] for one in words] == ["", "卖家直接发货给买家。", ""]
     (texts, about), = asked
     assert list(texts) == [2, 3] and "甲公司的公司页" in about
     assert about.endswith("第 2 处：成交才收费\n第 3 处：收费比例")
-    assert in_their_words.in_chinese(None, "甲公司", words[:1], {}) == [] and len(asked) == 1
+    assert in_their_words.in_chinese(None, "", words[:1], {}) == [] and len(asked) == 1
