@@ -10,7 +10,7 @@
 # 要译的。模型不通、没有凭证不算失败，页面照旧摆英文，第二天再补。
 # 再给出了新财报的公司重挑概览头一块「公司自述」、论点下面的「公司说」（research-filings-words，调模型）：一家三四美分，
 # 一晚最多 12 家，平常一两家。没挑成的照旧摆上一次的，也不算失败。
-# 最后查财报以外的文件（research-crawl-disclosures，不调模型）：港股招股书、深市公司回答投资者的记录，转好入库，
+# 最后查财报以外的文件（research-crawl-disclosures，不调模型）：港股年报里讲生意的几章、招股书、深市公司回答投资者的记录，转好入库，
 # 最多做 PAPERS_MINUTES 分钟。平常一晚没有几份，某一种的转换程序改过才要重转一遍。
 # 财报不进「处理新文章」：不写摘要、不抽判断、不打分。见 docs/filings.md。
 #   scripts/crawl-filings.sh
@@ -42,6 +42,6 @@ echo "$(date '+%F %T') 开始查新财报（最多做 ${MAX_MINUTES} 分钟）"
 run_step "抓取、转换并入库" compose_exec app research-crawl-filings --redo --max-minutes "$MAX_MINUTES"
 run_step "给概览上的英文原因配中文" compose_exec app research-filings-chinese
 run_step "挑公司自己的话" pick_words
-run_step "查招股书、投资者问答" compose_exec app research-crawl-disclosures --redo --max-minutes "$PAPERS_MINUTES"
+run_step "查年报、招股书、投资者问答" compose_exec app research-crawl-disclosures --redo --max-minutes "$PAPERS_MINUTES"
 
 status_ok "公司财报抓取完成"

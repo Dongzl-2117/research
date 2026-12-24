@@ -50,6 +50,23 @@ def test_tables_and_words_printed_on_pictures_are_left_out():
         para("门店多开在一二线城市的商场里。")) == ["我们的门店", SAID, "门店多开在一二线城市的商场里。"]
 
 
+def test_the_line_that_leads_to_a_chart_goes_with_the_chart():
+    assert kept(head("我们的门店"), para(f"{SAID}下表载列所示期间按渠道划分的收入明细：")) == ["我们的门店", SAID]
+    # 说的就是图上的事，不是引子。
+    assert kept(head("我们的门店"), para(f"{SAID}下图可见门店集中在一二线城市。")) == [
+        "我们的门店", f"{SAID}下图可见门店集中在一二线城市。"]
+
+
+@pytest.mark.parametrize("after", ["我们的平台", "业务", "产品", "我们产品", "我们的品牌及产品", "业务模式"])
+def test_what_is_listed_under_strengths_and_strategy_belongs_to_them(after):
+    """「我们的优势」底下一条一个标题，印得一样大：放到它下面一级，到下一个大一点的小节为止。"""
+    titles = ["概览", "我们的优势", "我们的创始团队专注未来、执著坚持", "最密的配送网络",
+              "增长战略", "开更多的店", after, "定价"]
+    levels = [block.level for block in prune([block for title in titles for block in (head(title), para(SAID))])
+              if block.kind == "h"]
+    assert levels == [3, 3, 4, 4, 3, 4, 3, 3]
+
+
 def test_the_disclaimer_that_opens_the_market_chapter_is_left_out():
     market = "我们有理由相信，雨伞行业还会再长十年：雨季越来越长。"
     assert kept(

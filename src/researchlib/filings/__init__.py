@@ -117,7 +117,9 @@ def is_filing(raw_meta: Mapping | None) -> bool:
     return (raw_meta or {}).get("format") == FORMAT
 
 
-_TITLE = re.compile(r"(?P<company>.+?) ?(?:截至|(?P<paper>招股书|投资者问答)（)?20\d\d")
+# 财报以外的几样文件，标题里写的名字（papers 起的），后面括号里是哪一年、哪一天。
+ANNUAL, PROSPECTUS, RELATIONS = "年报", "招股书", "投资者问答"
+_TITLE = re.compile(rf"(?P<company>.+?) ?(?:截至|(?P<paper>{ANNUAL}|{PROSPECTUS}|{RELATIONS})（)?20\d\d")
 _YEAR = re.compile(r"20\d\d")
 _WORD = re.compile(r"[a-z]{2,}")
 _STOP = re.compile(r"[a-z)%\d][.!?][”\")]?(?:\s|$)")

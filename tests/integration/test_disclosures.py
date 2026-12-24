@@ -1,19 +1,22 @@
-"""招股书、投资者问答从抓取到搜索：公告列表、PDF、转换结果都是编的，数据库是真的。"""
+"""年报里讲生意的几章、招股书、投资者问答从抓取到搜索：公告列表、PDF、转换结果都是编的，数据库是真的。"""
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
-from researchlib.filings import NotWanted, convert, crawl, disclosures, papers
-from researchlib.filings.notices import Company
-from researchlib.filings.papers import KINDS, PROSPECTUS, RELATIONS
+from researchlib.filings import FORMAT, NotWanted, convert, crawl, disclosures, papers
+from researchlib.filings.library import store
+from researchlib.filings.notices import HONG_KONG, Company
+from researchlib.filings.papers import ANNUAL, KINDS, PROSPECTUS, RELATIONS
+from researchlib.mentions import CompanyMatcher, load_company_rows
 from researchlib.retrieval import search_fragments
 from researchlib.sources import authored_sources, enabled_sources, load_sources
 from researchlib.web.app import create_app
 from researchlib.web.queries import Scope
+from researchlib.web.search_pages import excerpt
 
 SOURCE = "company-disclosures"
 TODAY = date(2026, 12, 23)
@@ -30,6 +33,34 @@ BOOK = """## 业务
 ### 我们的价值观
 
 我们尊重设计师，不赚快钱，一个形象至少养三年再判断值不值得做下去。
+
+### 我们的优势
+
+设计师愿意把新形象先给我们，靠的是独家授权和全国的机器人商店，这样的优势别人很难复制。
+"""
+# 年报里挑出来的几章。主席报告那一段，三月的业绩公告里已经写过了。
+SAID_BEFORE = "二零二五年我们新开了一百二十家门店，把机器人商店放进机场和高铁站，单店收入比前一年多了一成。"
+YEARLY = f"""## 主席报告
+
+[〔第 6 页〕](https://example.org/2025.pdf#page=6)
+
+{SAID_BEFORE}
+
+## 业务介绍
+
+### 业务概览
+
+[〔第 20 页〕](https://example.org/2025.pdf#page=20)
+
+我们主要从事潮流玩具的设计和零售，收入大部分来自自己的门店和机器人商店，其余来自批发给经销商。
+
+### 销售渠道
+
+#### 竞争
+
+[〔第 31 页〕](https://example.org/2025.pdf#page=31)
+
+我们与绿叶玩具、港湾玩具及晨豆文化等潮玩品牌竞争，它们也在和设计师签独家授权。
 """
 TALK = """### 经营性现金流为什么下降？
 
@@ -44,6 +75,7 @@ class Site:
 
     def __init__(self):
         self.talks = {f"122500000{n}": f"2026年{month}月20日投资者关系活动记录表" for n, month in ((2, 10), (1, 8))}
+        self.yearly: list[tuple[str, str]] = []  # 登着的年报：哪一天、哪个文件
         self.listed: list[str] = []
         self.asked: list[str] = []
         self.down = False
@@ -53,6 +85,11 @@ class Site:
     def get(self, url: str, form: dict | None) -> bytes:
         if self.down:
             raise crawl.DownloadError("HTTP 503")
+        if "t1code=40000" in url:
+            self.listed.append(ANNUAL)
+            return json.dumps({"result": json.dumps([{
+                "TITLE": "年報", "LONG_TEXT": "財務報表/環境、社會及管治資料 - [年報]", "DATE_TIME": f"{day} 17:01",
+                "FILE_LINK": f"/listedco/{name}"} for day, name in self.yearly])}).encode()
         if "titleSearchServlet" in url:
             self.listed.append(PROSPECTUS)
             return json.dumps({"result": json.dumps([{
@@ -73,7 +110,7 @@ class Site:
             raise NotWanted("附的是演示稿，字散在图上")
         if name in self.broken:
             raise convert.ConvertError("转换超过 300 秒")
-        body = BOOK if kind.name == PROSPECTUS else TALK.replace("第 2 页", f"第 {name[9]} 页")
+        body = {PROSPECTUS: BOOK, ANNUAL: YEARLY}.get(kind.name) or TALK.replace("第 2 页", f"第 {name[9]} 页")
         return papers.Text(body, 600, kind.lead(body))
 
     def crawl(self, conn, **options) -> crawl.Report:
@@ -111,7 +148,7 @@ def test_new_papers_are_stored_and_a_prospectus_is_looked_for_only_once(conn, si
     # 没有报表，不认数。
     assert conn.execute("SELECT 1 FROM filing_ledger WHERE article_id = %s", (book["id"],)).fetchone() is None
     again = site.crawl(conn)
-    assert site.listed == [RELATIONS] and site.asked == [] and again.saved == []
+    assert site.listed == [ANNUAL, RELATIONS] and site.asked == [] and again.saved == []
     site.talks["1225000003"] = "2026年10月21日投资者关系活动记录表"
     assert site.crawl(conn).saved == ["宁德时代投资者问答（2026年10月20日）"]
 
@@ -125,6 +162,69 @@ def test_only_the_kind_whose_converter_changed_is_converted_again(conn, site):
     assert site.asked == ["book.pdf"] and report.unchanged == 1  # 字没变，版本记上了
     assert _stored(conn)["09992:prospectus"]["raw_meta"]["converter"] == newer.version
     assert site.crawl(conn, kinds=kinds, redo=True).unchanged == 0 and site.asked == []
+
+
+def _announced(conn, *lines: str) -> int:
+    """三月登的全年业绩公告，在财报那个来源里。"""
+    body = "\n\n".join(("## 财务摘要", "[〔第 1 页〕](https://example.org/fy.pdf#page=1)", *lines))
+    matcher = CompanyMatcher(load_company_rows(conn))
+    store(conn, "company-filings", matcher, external_id="09992:2025-12-31:FY",
+          title="泡泡玛特2025年第四季度及全年业绩公告", body_md=f"{body}\n",
+          published_at=datetime(2026, 3, 25, 12, tzinfo=HONG_KONG),
+          meta={"format": FORMAT, "company": "泡泡玛特", "code": "09992", "period_end": "2025-12-31", "period": "FY"})
+    conn.commit()
+    return conn.execute("SELECT id FROM articles WHERE external_id = '09992:2025-12-31:FY'").fetchone()["id"]
+
+
+def test_an_annual_report_adds_what_the_announcement_left_out(conn, site):
+    """只收最近一年的；三月的业绩公告里写过的那一段不再存；隔着几级小标题，每一段也写着在哪一章。"""
+    _announced(conn, SAID_BEFORE)
+    site.yearly = [("24/04/2025", "2024.pdf"), ("23/04/2026", "2025.pdf")]
+    assert site.crawl(conn).saved == [
+        "泡泡玛特年报（2025年）", "泡泡玛特招股书（2020年12月）", "宁德时代投资者问答（2026年10月20日）",
+        "宁德时代投资者问答（2026年8月20日）"]
+    paper = _stored(conn)["09992:annual:2025"]
+    assert paper["raw_meta"]["paper"] == ANNUAL and "period_end" not in paper["raw_meta"]
+    assert "新开了一百二十家门店" not in paper["body_md"] and "主席报告" not in paper["body_md"]
+    assert paper["raw_meta"]["lead"].startswith("我们主要从事潮流玩具的设计和零售")
+    passages = conn.execute(
+        "SELECT heading FROM article_chunks WHERE article_id = %s ORDER BY ord", (paper["id"],)).fetchall()
+    assert [row["heading"] for row in passages] == ["业务介绍 › 业务概览", "业务介绍 › 销售渠道 › 竞争"]
+    # 明年的来了，多存一份；转过的不再下载。
+    site.yearly.append(("22/04/2027", "2026.pdf"))
+    assert site.crawl(conn).saved == ["泡泡玛特年报（2026年）"] and site.asked == ["2026.pdf"]
+
+
+def test_an_annual_report_that_only_repeats_the_announcement_is_put_aside(conn, site):
+    _announced(conn, *(line for line in YEARLY.splitlines() if line and line[0] not in "#["))
+    site.yearly = [("23/04/2026", "2025.pdf")]
+    report = site.crawl(conn)
+    assert report.refused == ["泡泡玛特年报（2025年）：同一年的业绩公告里都写着了"] and not report.needs_a_look
+    assert site.crawl(conn).refused == [] and site.asked == []
+
+
+def test_the_annual_report_tells_first_and_the_prospectus_what_is_left(conn, site, settings):
+    """怎么赚钱、对手是谁，年报讲了的摆年报的；凭什么赢年报没讲，才摆上市时招股书里的。搜「某某 财报」列的还是财报。"""
+    filing = _announced(conn, "期内收入为人民币 380 亿元，同比增长 190%，毛利率 72%。", "门店增加至 571 家。")
+    site.yearly = [("23/04/2026", "2025.pdf")]
+    site.crawl(conn)
+    annual, book = (_stored(conn)[key]["id"] for key in ("09992:annual:2025", "09992:prospectus"))
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def ahead(words: str) -> list[tuple[int, str]]:
+        """最前面摆的公司原话：（哪一份, 哪几句）。"""
+        found = search_fragments(conn, words, scope, sources, limit=20).fragments
+        return [(item.article_id, excerpt(item, (), filing=True).text) for item in found if item.asked]
+
+    (which, said), = ahead("泡泡玛特财报 怎么赚钱")
+    assert which == annual and "收入大部分来自自己的门店和机器人商店" in said and "盲盒" not in said
+    assert ahead("泡泡玛特年报 竞争对手是谁") == [
+        (annual, "我们与绿叶玩具、港湾玩具及晨豆文化等潮玩品牌竞争，它们也在和设计师签独家授权。")]
+    (which, said), = ahead("泡泡玛特财报 护城河")
+    assert which == book and "独家授权和全国的机器人商店" in said
+    assert ahead("泡泡玛特三季报 护城河") == []
+    assert {article for article, _said in ahead("泡泡玛特 财报")} == {filing}
 
 
 def test_slides_are_put_aside_and_failures_are_tried_three_times(conn, site):

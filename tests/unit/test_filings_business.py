@@ -172,6 +172,64 @@ def test_the_company_under_its_full_legal_name():
     assert shown([other], EARNING, "Bluestone") == []
 
 
+# 港股年报的写法：整章「业务介绍」，底下没有「经营模式」「竞争对手」这样的小节。
+HONG_KONG = part(
+    "业务介绍",
+    "青石咖啡为投资控股公司。有关本集团业务的讨论载于本年报「管理层讨论及分析」一节。",
+    "我们是中国领先的连锁咖啡品牌，在四十个城市开着门店，也把烘好的豆卖给其他咖啡馆。",
+    "我们的收入模式主要包括以下元素：",
+    "我们的收入绝大部分来自门店卖出的咖啡，其余来自向加盟店收取的服务费。",
+    "青石咖啡物流是一家中国领先的冷链配送公司，由我们在二零一九年分拆上市。")
+
+
+def test_a_hong_kong_annual_report_says_we():
+    """「我们是中国领先的……」也算在讲做什么。投资控股、请看别处、没有下文的引子、底下另一家公司的，都不摆。"""
+    _, does, _, earns, _ = HONG_KONG["body"].split("\n")
+    assert shown([HONG_KONG], EARNING, "青石咖啡") == [does, earns]
+    # 招股书里那一章就叫「业务」。
+    assert shown([{**HONG_KONG, "heading": "业务 › 概览"}], EARNING, "青石咖啡") == [does, earns]
+
+
+def test_a_line_that_leads_to_a_list_needs_the_list():
+    lines = ("我们的收入主要来自以下三项：", "• 门店卖出的咖啡", "• 卖给其他咖啡馆的豆", "• 加盟店的服务费")
+    assert shown([part("业务介绍", *lines)], EARNING) == [*lines]
+    assert shown([part("业务介绍", lines[0], "我们于二零一二年开出第一家门店。")], EARNING) == []
+
+
+@pytest.mark.parametrize("said", [
+    "我们与绿叶咖啡、港湾咖啡及晨豆就门店位置和咖啡师展开竞争。",
+    "本集团目前与其他连锁咖啡品牌（包括绿叶咖啡和港湾咖啡）以及便利店竞争。",
+    "我们的竞争对手为全国的连锁咖啡品牌，例如绿叶咖啡、港湾咖啡及晨豆。",
+    "卖现磨咖啡的不止咖啡馆，还有不少零售商（例如便利店、面包房及加油站）。",
+])
+def test_rivals_named_the_way_hong_kong_reports_do(said):
+    assert shown([part("业务介绍", "我们在四十个城市开着门店。", said)], RIVALS) == [said]
+
+
+@pytest.mark.parametrize("said", [
+    "我们与该等竞争对手的竞争可能令咖啡的售价下跌。",
+    "我们与规模更大的对手比较，门店的位置更好，竞争压力较小。",
+    "我们与供应商一同提升产品的竞争力，务求每一杯都一样好喝。",
+])
+def test_nobody_is_named_as_a_rival(said):
+    """说到竞争，没说和谁争。"""
+    assert not RIVALS.says[0].plainly.search(said)
+
+
+def test_a_section_of_its_own_beats_scattered_mentions():
+    """年报的业务介绍里零散提到几处战略，业绩公告有一节「业务展望」专门讲：挑专门讲的。"""
+    lines = [f"我们的战略是把第{one}条街上的门店做到最好，再去开下一条街。" for one in "一二三四五六"]
+    scattered = business.told([part("业务介绍", *lines)], STRATEGY)
+    outlook = business.told([part("业务展望", "我们的战略是只做咖啡，五年内把门店开到县城。")], STRATEGY)
+    assert outlook.apart and not scattered.apart and scattered.amount > outlook.amount
+    assert business.fullest([scattered, outlook]) == 1 and business.fullest([outlook, scattered]) == 0
+
+
+def test_a_risk_the_company_calls_small_is_not_one():
+    fear = "倘两家烘焙厂同时停产，可能会影响我们一半的门店，当天就没有豆可用。"
+    assert shown([part("主要风险", "我们的客户都以现金付款，坏账的风险甚低。", fear)], RISKS) == [fear]
+
+
 RISK_CHAPTER = part(
     "风险因素 › RISKS RELATED TO OUR OPERATIONS",
     "Unfavorable macroeconomic conditions could reduce what our customers spend and harm our results.",

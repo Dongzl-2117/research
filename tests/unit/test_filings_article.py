@@ -231,6 +231,18 @@ def test_a_line_on_the_cover_is_over_nothing():
     assert under("### 合并资产负债表（续）", "#### 合并利润表") == ["合并资产负债表（续）", "合并利润表"]
 
 
+def test_a_paper_cut_down_to_a_few_chapters_says_which_one_each_passage_is_in():
+    """年报、招股书只留了讲生意的几章，第二级标题一定是章名：隔着几级的也写上。只多写了在哪，切成几段、字都一样。"""
+    body = "\n\n".join([
+        "## 业务介绍", "### 我们的门店", "#### 选址", "##### 地铁站", "地铁站里的门店早上最忙。",
+        "### 竞争", "便利店也卖咖啡。", "## 主要风险", "### 豆价风险", "豆价可能上涨。"])
+    plain, chaptered = make_chunks(parse(body)), make_chunks(parse(body), chapters=True)
+    assert [chunk.text for chunk in chaptered] == [chunk.text for chunk in plain]
+    assert plain[0].heading == "选址 › 地铁站"
+    assert [chunk.heading for chunk in chaptered] == [
+        "业务介绍 › 选址 › 地铁站", "业务介绍 › 竞争", "主要风险 › 豆价风险"]
+
+
 def long_table(rows: int) -> str:
     lines = ["| 项目（人民币千元） | 2025年 | 2024年 |", "| --- | --- | --- |", "| 非流动资产 |  |  |"]
     lines += [f"| 第{i}号资产 | {i},472,839 | {i},524,521 |" for i in range(1, rows)]
