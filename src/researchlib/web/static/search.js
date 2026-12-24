@@ -76,6 +76,25 @@
     if (button) toggle(button.closest('.said'));
   });
 
+  // —— AI 整理的目录（折叠屏展开、横着的平板上在左边）：正读到哪一步，那一步加粗 ——
+
+  var steps = Array.prototype.slice.call(root.querySelectorAll('.steps a'));
+  function mark() {
+    if (!steps[0].offsetParent) return;
+    var line = window.innerHeight / 3;
+    var end = window.innerHeight + window.scrollY > document.documentElement.scrollHeight - 2;
+    var now = steps.filter(function (link) {
+      return end || document.getElementById(link.hash.slice(1)).getBoundingClientRect().top < line;
+    }).pop() || steps[0];
+    steps.forEach(function (link) {
+      if (link === now) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
+    });
+  }
+  if (steps.length) {
+    mark();
+    ['scroll', 'resize'].forEach(function (name) { window.addEventListener(name, mark, { passive: true }); });
+  }
+
   // —— 请 AI 读完：不离开这一页，按钮那里换成进度，隔几秒取一次；读者照样往下看原文 ——
 
   var EVERY = 4000;

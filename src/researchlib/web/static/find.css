@@ -1,5 +1,7 @@
-/* 搜索页（12-23 检索和问库合成的一页）：原文是正文，作者、日期、文章名是边上的批注。
-   版心和问库几页一样：左边 656 放原文，右边 300 写是谁的、哪一篇；1160 以下收成一栏，作者在原文上面，文章名在下面。
+/* 搜索页（12-23 检索和问库合成的一页）：原文是正文，作者、日期、文章名是边上的批注。三种版式：
+   1160 起和问库几页一样，左边 656 放原文，右边 300 写是谁的、哪一篇；
+   860 到 1159（折叠屏展开、横着的平板）排两栏：搜到的原文一行两段，AI 整理的左边留着开头和目录、右边是原文；
+   再窄就是一栏，作者在原文上面，文章名在下面。
    都写在 .find 下面，不影响别的页。颜色用 site.css 的。 */
 .find { color: var(--ink); font-size: 16px; line-height: 1.6; text-autospace: normal; }
 .find-sheet { width: 1020px; max-width: 100%; margin: 0 auto; padding-bottom: 72px; }
@@ -62,8 +64,11 @@
 .find .ref { position: relative; margin-left: 1px; vertical-align: .55em; }
 /* 看不见的连字符：小数字紧跟着前一个字，不落到下一行开头 */
 .find .ref::before { content: "\2060"; }
-.find .ref.and { margin-left: 6px; }
+.find .ref.and { margin-left: 8px; }
 .find .ref::after { content: ""; position: absolute; inset: -16px -12px; }
+/* 两个数字挨着，点得到的地方在中间分开：后一个不盖住前一个。 */
+.find .ref.and::after { left: -4px; }
+.find .ref:has(+ .and)::after { right: -4px; }
 .find .ref:hover { text-decoration: underline; text-underline-offset: 2px; }
 .find .picked a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--accent-ink); font-size: 14.5px; }
 .find .picked a:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -77,9 +82,10 @@
 .find :is(.made, .made-foot) button { min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-size: 14px; }
 .find :is(.made, .made-foot) button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .find :is(.made, .made-foot) button[aria-busy="true"] { opacity: .55; cursor: wait; }
-.find-sheet > h2 { max-width: 656px; margin: 40px 0 0; font: 700 22px/1.5 var(--font-serif); text-wrap: balance; }
+.find .steps { display: none; }
+.find .picks > h2 { max-width: 656px; margin: 40px 0 0; font: 700 22px/1.5 var(--font-serif); text-wrap: balance; }
 .find h2 + .founds > .said:first-child { padding-top: 16px; }
-.find .made ~ .founds > .said { scroll-margin-top: 24px; }
+.find .picks .said { scroll-margin-top: 24px; }
 .find .made-foot { max-width: 656px; margin-top: 18px; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; }
 .find .made-foot p { margin: 0; }
 .find .made-foot div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; }
@@ -96,7 +102,7 @@
 .find .none a { margin-left: .5em; color: var(--accent-ink); }
 
 /* 一段原文 */
-.find .founds { padding: 0; list-style: none; }
+.find .founds { margin: 0; padding: 0; list-style: none; }
 .find .said { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 656px; padding: 20px 0 10px; border-bottom: 1px solid var(--line); }
 .find .said :where(p, .words) { margin: 0; }
 .find .who { display: flex; align-items: baseline; gap: 8px; color: var(--ink-3); font-size: 13.5px; font-variant-numeric: tabular-nums; }
@@ -185,5 +191,36 @@
 @media (max-width: 760px) {
   .find-sheet > h1:not(.sr) { margin: 12px 0 16px; font-size: 30px; }
   .find-sheet > .find-head { margin-top: 10px; }
-  .find-sheet > h2 { margin-top: 30px; font-size: 21px; }
+  .find .picks > h2 { margin-top: 30px; font-size: 21px; }
+}
+/* 折叠屏展开、横着的平板。只有一栏的时候右边空着两百来像素，框、按钮和筹码又占掉半屏高：
+   框和两栏筛选并成一行，按钮收成一行，下面排两栏。 */
+@media (min-width: 860px) and (max-width: 1159px) {
+  .find :is(.find-head, .only, .offer, .aside, .made, .count, .find-cards, .said, .made-foot), .find .picks > h2, .find-sheet > .alert { max-width: none; }
+  .find-head:has(.narrow) { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); gap: 0 22px; }
+  .find .narrow { align-content: center; min-height: 56px; }
+  .find .dates { grid-column: 1 / -1; }
+  .find .offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 22px; margin-top: 10px; }
+  .find .offer:has(.how[open]) { grid-template-columns: minmax(0, 1fr); }
+  .find .offer > .aside { grid-column: 1 / -1; }
+  .find .ask { min-height: 52px; padding: 8px 16px 8px 18px; }
+  .find .ask > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+  .find .ask small { margin: 0; }
+  .find :is(.find-sheet > .founds, .find-cards .slots) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 44px; }
+  .find .said { align-content: start; }
+  .find :is(.said, .slot):only-child { grid-column: 1 / -1; }
+  /* 一行两段高矮不一，矮的那段下面空一块；认得这种排法的浏览器（Safari 26.4 起）让后一段补上去，先后不变。 */
+  @supports (display: grid-lanes) { .find :is(.find-sheet > .founds, .find-cards .slots) { display: grid-lanes; } }
+  .find-sheet:has(> .picks) { display: grid; grid-template-columns: 288px minmax(0, 1fr); gap: 0 44px; align-items: start; }
+  .find-sheet:has(> .picks) > * { grid-column: 1 / -1; }
+  .find-sheet:has(> .picks) > .made { position: sticky; top: 12px; grid-column: 1; max-height: calc(100dvh - 24px); margin-top: 16px; overflow: hidden auto; }
+  .find-sheet:has(> .picks) > .picks { grid-column: 2; min-width: 0; margin-top: 16px; }
+  .find .made:has(+ .picks) .lead { font-size: 16.5px; line-height: 1.7; }
+  .find .steps { display: grid; margin-top: 12px; border-top: 1px solid var(--line-strong); }
+  .find .steps a { display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line); color: var(--ink-3); font-size: 14.5px; line-height: 1.4; }
+  .find .steps a:hover, .find .steps a[aria-current] { color: var(--ink); }
+  .find .steps a[aria-current] { font-weight: 600; }
+  .find .picks > h2 { margin-top: 34px; font-size: 21px; scroll-margin-top: 16px; }
+  .find .picks > h2:first-child { margin-top: -4px; }
+  .find .picks .said { scroll-margin-top: 8px; }
 }

@@ -368,6 +368,24 @@ def test_a_passage_is_read_in_place_and_the_title_leads_to_the_article():
     assert "《读《基业长青》》" not in _page(passages=[{**ITEM, "title": "读《基业长青》"}])
 
 
+def test_the_outline_leads_to_every_step():
+    """开头几句旁边的目录：一步一行，点了到那一步；没有小标题的一组不列，只有一步的不用目录。"""
+    def made(*titles):
+        groups = [{"title": title, "items": [ITEM | {"number": at}]} for at, title in enumerate(titles, 1)]
+        told = {"lead": "广告靠时长。", "picked": 3, "groups": groups, "resend": {}, "same": {}}
+        return {"id": 7, "status": "done", "whole": True, **told}
+
+    html = _page(made=made("时长换来广告", "", "别人学不走"))
+    outline = html.split('<nav class="steps" aria-label="目录">', 1)[1].split("</nav>", 1)[0]
+    steps = [("g-1", "时长换来广告"), ("g-3", "别人学不走")]
+    assert re.findall('<a href="#(.+?)">(.+?)</a>', outline) == steps
+    assert re.findall('<h2 id="(.+?)">(.+?)</h2>', html) == steps
+    # 目录和开头几句在一块里，原文在另一块里：宽屏上左右各放一块。
+    left, right = html.split('id="made"', 1)[1].split("</section>", 1)
+    assert "</nav>" in left and right.lstrip().startswith('<div class="picks">') and 'id="p-3"' in right
+    assert 'class="steps"' not in _page(made=made("时长换来广告"))
+
+
 def test_one_box_and_two_quiet_selects():
     html = _page(passages=[ITEM])
     head = html.split('<form class="find-head"', 1)[1].split("</form>", 1)[0]

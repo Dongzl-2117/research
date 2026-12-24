@@ -145,7 +145,7 @@ def test_the_button_above_the_results_reads_once_and_opens_the_page(conn, librar
     lead = page.split('<p class="lead">', 1)[1].split("</p>", 1)[0]
     assert lead.startswith("宁德时代的库存在降<a ") and 'href="#p-1"' in lead and 'id="p-1"' in page
     [group] = stats["arranged"]["groups"]
-    assert f"<h2>{group['title']}</h2>" in page
+    assert f'<h2 id="g-1">{group["title"]}</h2>' in page
     for cut in group["cuts"]:
         assert cut["text"].split("\n")[0] in page
     # 再搜这一句，最上面就是这几句，连到挑出来的那几段；按钮收起来，下面照样是搜到的原文。
