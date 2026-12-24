@@ -55,7 +55,7 @@ LISTED = """
 家乐福=Carrefour、物美、麦德龙、奥乐齐=ALDI=阿尔迪、Lidl=历德、乔氏超市=Trader Joe's、全食超市=全食=Whole Foods
 克罗格=Kroger、塔吉特=Target、凯马特=Kmart、西尔斯=Sears、7-Eleven=7-11=711、罗森=Lawson、美宜佳=美宜家、便利蜂
 全家便利店=FamilyMart、伊藤洋华堂、永旺=AEON、唐吉诃德、钱大妈、百果园、叮咚买菜=叮咚、朴朴=朴朴超市、每日优鲜
-小象超市、七鲜=七鲜超市、快乐猴、多多买菜、淘菜菜、兴盛优选、十荟团、多点Dmall=多点数智、华润万家、步步高、大悦城
+小象超市、小象生鲜、七鲜=七鲜超市、快乐猴、多多买菜、淘菜菜、兴盛优选、十荟团、多点Dmall=多点数智、华润万家、步步高、大悦城
 万象城=华润万象生活、万达=万达集团=万达商管、太古里、太古汇、太古地产、银泰=银泰百货=银泰商业、王府井集团
 百联=百联集团、SKP、苏宁=苏宁易购、国美=国美电器、百思买=Best Buy、家得宝=Home Depot、劳氏=Lowe's、宜家=IKEA
 名创优品=名创=MINISO、TOP TOY=TOPTOY、无印良品=MUJI、迪卡侬=Decathlon、屈臣氏、丝芙兰=Sephora、孩子王、爱婴室、大参林
@@ -155,7 +155,7 @@ Cadence、Arm=ARM=安谋、德州仪器=Texas Instruments、英飞凌=Infineon�
 万华化学、恒力石化、荣盛石化、桐昆股份、卫星化学、龙佰集团、云天化、盐湖股份、东方雨虹、三棵树、立邦、多乐士
 海螺水泥=海螺集团、西部水泥、埃克森美孚=ExxonMobil=Exxon、雪佛龙=Chevron、壳牌、西方石油=OXY=Occidental
 沙特阿美=Aramco、三一重工=三一集团、徐工=徐工机械、中联重科、潍柴=潍柴动力、恒立液压、汇川技术=汇川、埃斯顿、绿的谐波
-先导智能、双环传动、柯力传感、中控技术、上海电气、东方电气、卡特彼勒=Caterpillar、波音=Boeing、空客=Airbus、中国船舶
+先导智能、双环传动、五洲新春、柯力传感、中控技术、上海电气、东方电气、卡特彼勒=Caterpillar、波音=Boeing、空客=Airbus、中国船舶
 SpaceX、星链=Starlink、蓝色起源=Blue Origin、洛克希德=Lockheed Martin、蓝箭航天、AST SpaceMobile、阿特斯、TCL中环
 捷佳伟创、迈为股份、容百科技、宝钢=宝钢股份=宝武=中国宝武
 医药、医疗：诺和诺德=Novo Nordisk、辉瑞=Pfizer、默沙东=Merck、强生=Johnson & Johnson、罗氏=Roche、诺华=Novartis
