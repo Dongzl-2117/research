@@ -1007,9 +1007,41 @@ def test_amortised_cost_is_not_amortisation():
     assert pick("摊销", ("资产负债表", held), ("现金流量表", "无形资产摊销：2026年 12；2025年 11"))[0] == 1
 
 
-def test_a_note_named_after_it_says_how_much():
-    """谷歌的在手订单只写在附注「Revenue Backlog」里。最近一季的那句说了是多少，不用再往前找讲得更多的一份。"""
-    told = "As of September 30, 2026, we had $567.7 billion of remaining performance obligations, related to the cloud."
-    asked = named([(1.0, ["在手订单", *metric.names("在手订单")])])
-    assert telling([{"heading": "Note 2. Revenues › Revenue Backlog", "body": told}], asked).score >= TOLD
-    assert telling([{"heading": "Note 2. Revenues › Deferred Revenue", "body": told}], asked).score < TOLD
+def test_a_note_that_says_how_much_is_good_enough():
+    """谷歌的在手订单、Meta 的递延收入，最近一季只在附注里写了一句。说了是多少，就不用再往前找讲得更多的一份。"""
+    def score(name: str, heading: str, body: str) -> float:
+        return telling([{"heading": heading, "body": body}], named([(1.0, [name, *metric.names(name)])])).score
+
+    backlog = "As of September 30, 2026, we had $567.7 billion of remaining performance obligations, mostly cloud."
+    deferred = "Deferred revenue was $1.19 billion and $1.08 billion as of September 30, 2026 and December 31, 2025."
+    assert score("在手订单", "Note 2. Revenues › Revenue Backlog", backlog) >= TOLD
+    assert score("合同负债", "Note 2. Revenue", deferred) >= TOLD
+    assert score("合同负债", "Note 2. Revenue", "Deferred revenue relates to advertising prepayments.") < TOLD
+
+
+def test_fixed_assets_go_by_other_names():
+    """港股写「物业、厂房及设备」，美股写 property and equipment。买设备花的钱、折旧、处置不是还有多少。"""
+    sheet = ("资产负债表", "使用权资产：2026年 70；2025年 60\n物业、设备及软件（净值）：2026年 900；2025年 800")
+    assert pick("固定资产", ("附注 › 折旧", "固定资产折旧：2026年 30；2025年 20"), sheet)[0] == 1
+    in_english = ("资产负债表", "Property and equipment, net of accumulated depreciation of $5：2026年 900；2025年 800")
+    spent = ("投资活动", "Total investments in parks, resorts and other property：2026年 (80)；2025年 (60)")
+    assert pick("固定资产", spent, in_english)[0] == 1
+    assert [name for name, _forms in metric.asked("固定资产")] == ["固定资产"]
+    assert not metric.asked("固定资产折旧")
+
+
+def test_a_row_of_units_between_the_name_and_the_numbers():
+    """小米三季报：「每股盈利：」下面先是「（以每股人民币元列示）：」，再是「基本」「摊薄」两行。"""
+    rows = "每股盈利：\n（以每股人民币元列示）：\n基本：2026年 0.15；2025年 0.47\n摊薄：2026年 0.15；2025年 0.46"
+    found = telling([{"heading": "合并损益表", "body": rows}], named([(1.0, ["每股收益", *metric.names("每股收益")])]))
+    assert found.score >= TOLD and found.near == "每股盈利："
+
+
+def test_capital_expenditure_with_another_comma():
+    """英特尔写「property, plant, and equipment」，原来当成只是其中一块的。"""
+    asked = metric.Metric(metric.names("资本开支"))
+    for label in ("Additions to property, plant, and equipment〔资本开支〕",
+                  "Purchases of property, plant and equipment",
+                  "Purchases related to property and equipment and intangible assets"):
+        assert asked.row_off(label, ["2026年"], "现金流量表", "") == 0
+    assert asked.row_off("Additions to property and equipment of Azure", ["2026年"], "现金流量表", "") == 1
