@@ -273,13 +273,18 @@ def test_the_box_goes_straight_to_a_company_only_when_its_name_is_typed():
     ("雨伞 2025年报", ""), ("示例雨 存货", ""),
     # 财报以外的：招股书就一份，投资者问答开最近的那一份；这家没有的，去原文里搜
     ("示例雨伞招股书", "/articles/30"), ("伞王 投资者问答", "/articles/32"), ("示例水杯招股书", ""), ("招股书", ""),
+    ("9999 招股书", "/articles/30"), ("示例雨伞 电话会", "/articles/33"), ("示例雨伞业绩电话会", "/articles/33"),
+    # 写了哪一年、哪个月的是那一份；没有的、写的是季度的（标题上是开会那天），看那一栏
+    ("示例雨伞 2026年8月 投资者问答", "/articles/31"), ("示例雨伞 投资者问答 2026年", "/articles/32"),
+    ("示例雨伞 2025年 投资者问答", "/companies/7?tab=filings"), ("示例雨伞 三季度电话会", "/companies/7?tab=filings"),
 ])
 def test_the_box_opens_the_filing_that_is_named(typed, there):
     """「腾讯 2024年报」「美团招股书」打开那一份；还说了别的、写了几家的、没收财报的那家，去原文里搜。"""
     mine = [third(), replace(third(), id=4, title="示例雨伞2025年全年业绩公告")]
     mine[0] = replace(mine[0], title="示例雨伞2026年第三季度业绩公告")
     companies = {7: COMPANY, 9: COMPANY | {"id": 9, "name_zh": "示例水杯", "name_en": "", "ticker": "", "aliases": []}}
-    assert pointed(mine, PAPERS, companies, typed, date(2026, 12, 24)) == there
+    call = replace(PAPERS[0], id=33, title="示例雨伞业绩电话会（2026年11月20日）", kind="call")
+    assert pointed(mine, [call, *PAPERS], companies, typed, date(2026, 12, 24)) == there
 
 
 # —— 判断、文章、阅读页 ——
