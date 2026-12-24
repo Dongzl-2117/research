@@ -143,3 +143,30 @@ def test_the_english_words_come_with_their_chinese(ids, settings, monkeypatch):
     assert "译文，原文在下面" in shown and "译文，原文在下面" not in rest and "Net income" in rest
     assert wrong["id"] != made["id"] and wrong["status"] == "done" and "99.9" in str(wrong["stats"]["chinese"]["wrong"])
     assert "译文，原文在下面" not in plain and "different mix of products" in plain
+
+
+def test_the_latest_quarter_is_the_newest_filing(conn, settings, monkeypatch):
+    """读到的是早先一份，开头写成「最近一季」：换成它自己说的那一期。库里最近的是哪一份，写的时候就告诉模型。"""
+    older = "苹果2026财年第二季度报告（截至2026年3月）"
+    site = Site()
+    site.rows["CIK0000000001.json"].append(
+        sec_pages.filed("10-Q", "2026-03-28", "2026-05-01", "exmp-20260328.htm", number=3))
+    conn.execute("DELETE FROM app_state WHERE key = %s", (crawl.FAILURES_KEY,))
+    conn.commit()
+    assert sorted(site.crawl(conn).saved) == sorted([RELEASE, QUARTER, older])
+    model = arranging.use(monkeypatch)
+    model.arrange = lambda text: arranging.page(
+        ("最近一季卖得多了", [arranging.pick(text, 1, "Net income")]), lead="最近一季净利润 14 亿美元[1]。")
+    with TestClient(create_app(settings)) as client:
+        old, new = (
+            client.post("/api/v1/ask", json={"question": question, "wait": True}).json()
+            for question in ("苹果2026财年第二季度财报的净利润是多少", "苹果的净利润是多少"))
+        page = client.get(f"/ask/{old['id']}").text
+    given = [text for step, _system, text in model.calls if step == "arrange"]
+    assert all(f"最近的一份财报：《{QUARTER}》。" in text for text in given)
+    assert {item["title"] for item in old["citations"]} == {older}
+    arranged = old["stats"]["arranged"]
+    assert arranged["lead"] == "截至2026年3月那一季净利润 14 亿美元[1]。"
+    assert arranged["groups"][0]["title"] == "截至2026年3月那一季卖得多了" and "截至2026年3月那一季卖得多了" in page
+    assert new["citations"][0]["title"] == QUARTER
+    assert new["stats"]["arranged"]["lead"] == "最近一季净利润 14 亿美元[1]。"

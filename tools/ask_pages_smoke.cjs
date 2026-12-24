@@ -286,6 +286,10 @@ const DUO = { viewport: { width: 951, height: 585 }, hasTouch: true, isMobile: t
         assert.deepEqual(await third.locator('.figures tr:has(mark) th').allInnerTexts(), ['会员费收入']);
         const table = await third.locator('.figures').evaluate((node) => [node.scrollWidth, node.clientWidth]);
         assert(table[0] <= table[1], `三列以内要正好摆下：${table}`);
+        // 财报的出处写全：讲哪一样、哪一期的在后半截，手机上也不截掉。
+        const home = third.locator('.from a');
+        assert((await home.innerText()).endsWith('毛利 › 全年比上年'));
+        assert(await home.evaluate((node) => node.scrollWidth <= node.clientWidth), '财报的出处截掉了');
         assert.equal((await page.locator('.find').innerText()).includes('第 12 页'), false);
         const first = page.locator('#p-1');
         assert.equal(await first.locator('mark').innerText(), '商品本身几乎按成本价卖');

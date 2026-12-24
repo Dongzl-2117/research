@@ -113,7 +113,8 @@ def picked(status: str = "done", *, whole: bool = False, **more) -> dict:
     items = [
         {"n": 1, "text": f"{ASIDE}{LONG}{ASIDE}", "title": "讲会员费的一篇"},
         {"n": 2, "text": SAID[1] + "，别人进价高，照这个价卖就亏。", "title": "讲四千种货的一篇"},
-        {"n": 3, "text": TABLE, "title": "合成公司2026财年年度报告", "author": "公司财报", "official": True},
+        {"n": 3, "text": TABLE, "title": "合成公司2026财年年度报告（截至2026年8月）", "author": "公司财报",
+         "official": True, "heading": "管理层讨论与分析 › GROSS MARGIN〔毛利〕 › FISCAL 2026 COMPARED TO FISCAL 2025"},
         {"n": 4, "text": f"{ASIDE}{SAID[2]}，年费收得多了才扛得住。", "title": "标题特别长的一篇，" * 5},
     ]
     items = [{"author": "合成作者甲", "date": "2026-11-01", "heading": "", "before": "", "after": "",
@@ -176,9 +177,9 @@ GROUPS = [(1.0, ("合成公司",)), (0.5, ("赚钱",))]
 KEY = "合成公司赚钱靠会员费，因为商品按成本价卖，会员才愿意每年续费。"
 FILLER = "第{}家店开在城郊，停车场很大，周末排队的人多，货架直接放在地上。"
 WRITERS = [
-    SimpleNamespace(id="one", author="合成作者甲", name="合成来源甲"),
-    SimpleNamespace(id="two", author="合成作者甲", name="合成来源乙"),
-    SimpleNamespace(id="three", author="Synthetic Writer", name="Synthetic Letter"),
+    SimpleNamespace(id="one", author="合成作者甲", name="合成来源甲", kind="markdown"),
+    SimpleNamespace(id="two", author="合成作者甲", name="合成来源乙", kind="wechat_mp"),
+    SimpleNamespace(id="three", author="Synthetic Writer", name="Synthetic Letter", kind="markdown"),
 ]
 
 
