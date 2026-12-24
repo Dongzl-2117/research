@@ -132,8 +132,10 @@ IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、�
 
 _WORDS = re.compile(r"[A-Za-z][A-Za-z'’-]*")
 _HAN = re.compile("[一-鿿]")
-# 一句话的开头在哪里：前面是句号、换行，或者就是段落开头。
-_STARTS = re.compile(r"(?:^|[。！？!?；;：:\n•●▪·][”’」』）)]?|[.!?][”\")]?\s)\s*$")
+# 一句话的开头在哪里：前面是句号、换行，或者就是段落开头；中间隔着圆点、「（3）」「1、」这种编号也算。
+_STARTS = re.compile(
+    r"(?:^|\n|[。！？!?；;：:][”’」』）)]?|[.!?][”\")]?\s)"
+    r"[\s•●▪■◆○◦‧·*\-－–—（(\[【“‘「『\"⁽]*+(?:[\dA-Za-z一二三四五六七八九十]{1,4}[)）\]】⁾、.．][\s（(“\"]*+)?$")
 _ENDED = re.compile(r"[。！？!?；;][”’」』）)]?$")
 
 
@@ -214,7 +216,7 @@ def quoted(say: str, text: str) -> str | None:
     first, last = ask_quotes.span(pieces[0], text), ask_quotes.span(pieces[-1], text)
     if first and not _STARTS.search(text[:first[0]]):
         said = f"……{said}"
-    rest = text[last[1]:].lstrip("”’\")」』") if last else ""
+    rest = text[last[1]:].lstrip(" \u3000”’\")」』") if last else ""
     if rest[:1] == ".":  # find_say 收句末的标点，不收英文的句点
         return f"{said}."
     return said if _ENDED.search(said) or not rest or rest[0] in "。！？!?；;\n" else f"{said}……"

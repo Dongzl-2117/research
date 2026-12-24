@@ -94,6 +94,9 @@ def test_a_very_long_filing_is_cut(monkeypatch):
     ('our "take rate" is a fee on each order', FEE, 'Our "take rate" is a fee on each order.'),
     ("sellers ship directly to buyers.", FEE, "sellers ship directly to buyers."),
     ("只占收入的4%", SOLD, None),
+    # 前面是圆点、编号的，就是从头抄起；句号前面空了一格的，也是抄到了底。
+    ("我们自己送货", "下面几条：\n（3）我们自己送货 。", "我们自己送货"),
+    ("sellers ship directly", "We own no stock.\n• sellers ship directly", "sellers ship directly"),
 ])
 def test_what_is_shown_is_what_the_company_wrote(say, text, shown):
     assert quoted(say, text) == shown
