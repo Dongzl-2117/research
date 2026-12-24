@@ -85,7 +85,7 @@ class Page:
     fills: list = field(default_factory=list)   # 填了底色的方块：(左, 右, 上, 下)
     charts: list = field(default_factory=list)  # drop_charts 去掉的图，写法同上
     drawn: list = field(default_factory=list)   # 画在图上、不收的字，一截一条
-    aside: int = 1000                           # 从第几块起是正文旁边放大了印的数
+    aside: dict = field(default_factory=dict)   # 正文旁边放大了印的数：{它是第几块: 挨着第几块}
 
 
 _LATIN = re.compile(r"[A-Za-z0-9.,;:%)\]”’'\"$&]")
@@ -614,7 +614,8 @@ _HOLLOW = re.compile(r"(?:[(（]\s*[)）]\s*)++")  # 「( )」：里面没有字
 def _with_raised(above: list, below: list) -> list | None:
     """上下两排里字小的那一排是上标、下标，叠在大字那一排上：并成一排。"""
     big, small = (above, below) if len(above[2]) >= len(below[2]) else (below, above)
-    if len(big[2]) <= 3 and _em(big[2]) < 0.82 * _em(small[2]) and all(c.c in _RAISED for c in big[2]):
+    if (len(big[2]) <= 3 and _em(big[2]) < 0.82 * _em(small[2]) and all(c.c in _RAISED for c in big[2])
+            and any(c.c.isalpha() for c in small[2])):
         big, small = small, big  # 一段的末一行只有「元。」，上面印着「14」：字少，也是正文
     bt, bb = min(c.y0 for c in big[2]), max(c.y1 for c in big[2])
     st, sb = min(c.y0 for c in small[2]), max(c.y1 for c in small[2])
@@ -926,15 +927,17 @@ def _row_ruled(page: Page, used: set[int], framed: list[Table]) -> list[tuple[Ta
 def _shaded(page: Page, used: set[int], framed: list[Table]) -> list[tuple[Table, set[int]]]:
     """一根线也没有、隔一行垫一条底色的表，格子里是折了几行的话（恒瑞的创新产品矩阵）：底色一格一块，块的边就是格子的边。
 
-    左右边都对得上的底色三条以上才算，没垫底色的行在两条中间。格子里多半是数的不走这里，按对齐分列读得更准。
+    左右边都对得上的底色三条以上才算，没垫底色的行在两条中间，第一条上面、最后一条底下也可以各有一行。
+    底下还接着好几行的，底色只垫了表头（安踏的报表），不走这里；格子里多半是数的也不走，按对齐分列读得更准。
     """
     bands = _colour_bands(page)
+    every = _runs([c for i, c in enumerate(page.chars) if i not in used]) if len(bands) > 2 else []
     found = []
     while bands:
         edges = Counter(tuple(round(x) for x in xs) for _, _, xs in bands).most_common(1)[0][0]
         same = [band for band in bands if all(any(abs(x - e) <= 2 for x in band[2]) for e in edges)]
         bands = [band for band in bands if band not in same]
-        for rows in _down_the_page(page, same, edges):
+        for rows in _down_the_page(every, same, edges):
             top, bottom = rows[0][0], rows[-1][1]
             left, right = edges[0], edges[-1]
             ruled = (any(top < y < bottom and a < right and b > left for y, a, b in page.hlines)
@@ -948,7 +951,23 @@ def _shaded(page: Page, used: set[int], framed: list[Table]) -> list[tuple[Table
             xs = [min(f[0] for f in side), *edges] if side else list(edges)
             hs = [(top, xs[0], right), (bottom, xs[0], right)]
             hs += [(y, left, right) for row in rows for y in row[:2]] + [(y, xs[0], left) for f in side for y in f[2:4]]
-            runs = _runs([c for i, c in enumerate(page.chars) if i not in used and top <= c.base <= bottom])
+            gaps = [b[0] - a[1] for a, b in pairwise(rows) if b[0] - a[1] > 4]
+            tallest = max([*gaps, *(b - a for a, b, _ in rows)])
+            over, under = _beyond(every, xs, top, -1), _beyond(every, xs, bottom, 1)
+            after = [r.row for r in every if 0 < r.base - bottom <= 2.4 * _em(r.chars)]
+            if not gaps and (under or after.count(min(after, default=0)) > 1):
+                continue  # 底下接着一行行的数：底色只垫了表头
+            if under and under[-1] - bottom > 1.5 * tallest or over and top - over[-1] > 1.5 * tallest:
+                continue
+            if over:
+                top = over[-1] - 2 * _em(page.chars)
+                hs.append((top, xs[0], right))
+            if under:
+                if side and not any(bottom < r.base <= under[-1] and r.x1 <= left + 2 for r in every):
+                    hs[1] = (bottom, left, right)  # 左边那一格没有字：还是上面那一组的
+                bottom = under[-1] + _em(page.chars)
+                hs.append((bottom, xs[0], right))
+            runs = [r for r in every if top <= r.base <= bottom]
             inside = [r for r in runs if r.x0 >= xs[0] - 1 and r.x1 <= xs[-1] + 1]
             figures = sum(not re.search(r"[^\W\d_]", "".join(c.c for c in r.chars)) for r in inside)
             if len(inside) < max(6, len(runs)) or figures > 0.3 * len(inside):
@@ -975,9 +994,32 @@ def _colour_bands(page: Page) -> list[tuple[float, float, list[float]]]:
     return out
 
 
-def _down_the_page(page: Page, bands: list, edges: tuple) -> Iterator[list]:
+def _beyond(runs: list[_Run], xs: list[float], at: float, way: int) -> list[float]:
+    """第一条底色上面（way 是 -1）、最后一条底下（1）紧挨着的几行字，也照表的几列排的：它们的基线，由近到远。
+
+    隔开了的、有一截跨过列边或者伸到表外面的为止。从头到尾只有一列有字的，是标题、注，不算。
+    """
+    out: list[float] = []
+    columns: list[set[int]] = []
+    for _, group in groupby(runs[::way], key=lambda r: r.row):
+        row = list(group)
+        base = row[0].base
+        if (base - at) * way <= 0:
+            continue
+        if (base - at) * way > 2.4 * _em(row[0].chars) or any(
+                r.x0 < xs[0] - 2 or r.x1 > xs[-1] + 2 or any(r.x0 < x - 2 and r.x1 > x + 2 for x in xs) for r in row):
+            break
+        out.append(base)
+        columns.append({_bisect(xs, (r.x0 + r.x1) / 2) for r in row})
+        at = base
+    while way < 0 and columns and len(columns[-1]) < 2 <= len(set().union(*columns[:-1])):  # 表上面的标题
+        out.pop()
+        columns.pop()
+    return out if len(set().union(*columns)) > 1 else []
+
+
+def _down_the_page(runs: list[_Run], bands: list, edges: tuple) -> Iterator[list]:
     """一张表的几条底色：两条中间没垫底色的那一行，字也照这几列排，没有一截跨过列边。"""
-    runs = _runs(page.chars)
     row: list = []
     for band in bands:
         if row and (band[0] - row[-1][1] > 100 or any(
@@ -2624,6 +2666,7 @@ class Block:
     full: bool = False         # 最后一行写到了右边，下一页可能接着
     small: bool = False        # 字比正文小一截，是脚注
     leads: str = ""            # 大标题后面没有字，紧跟着小标题：那个小标题（select.choose 标的）
+    base: float = field(default=0.0, compare=False)  # 段落末一行的基线，排这一页的先后用
 
 
 @dataclass
@@ -2656,11 +2699,15 @@ _MARKER = re.compile(r"[•●■◆▪➢►‧·*–—]|[(（]?[0-9０-９⁰
 _CHAPTER = re.compile(r"^第[一二三四五六七八九十百]+[节節章]|^管理层讨论[与及和]分析$")
 
 
+_FIRST_COLUMN = re.compile(r"[项項]目|日期")
+
+
 def heading_level(text: str, line: Line, body_size: float) -> int:
     """标题的层级，0 表示不是标题。"""
     plain = text.strip()
     if (not plain or len(plain) > 60 or re.search(r"[。；;，,、：:]$", plain) or numeric(plain)
-            or _UNIT_NOTE.match(plain)):  # 表前面粗体的「单位：人民币百万元」
+            or _UNIT_NOTE.match(plain)  # 表前面粗体的「单位：人民币百万元」「（千元）」「项目」
+            or _ONLY_UNIT.fullmatch(plain) or _FIRST_COLUMN.fullmatch(plain)):
         return 0
     if _CHAPTER.match(plain) and len(plain) <= 30:
         return 2
@@ -2767,7 +2814,8 @@ def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_siz
             level = heading_level(text, cur[0], body_size)
         full = cur[-1].x1 >= edge(cur[-1]) - 2.2 * cur[-1].size
         note = cur[0].em < 0.85 * body_size or bool(_NOTE_MARK.match(text))
-        out.append(Block("h" if level else "p", cur[0].page, text, level, None, cur[0].bold, cur[-1].page, full, note))
+        out.append(Block("h" if level else "p", cur[0].page, text, level, None, cur[0].bold, cur[-1].page, full, note,
+                         base=cur[-1].base))
         cur.clear()
 
     for line, after in pairwise([*lines, None]):
@@ -2785,8 +2833,10 @@ def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_siz
             fresh = fresh or (len(cur) == 1 and abs(indent) < 0.3 * line.size and prev.x0 > left + 1.2 * line.size
                               and not _open(prev.text))
             # 再下一行往左回两格接着写：这一行是段首，上一行是标题或者说完了的一段。靠右印的「单位：千元」也自成一行
-            fresh = fresh or line.x1 >= edge(line) - 2.2 * line.size and _leads(line, after, pitch_limit)
-            fresh = fresh or len(cur) == 1 and len(prev.text) < 25 and indent < -4 * line.size
+            fresh = fresh or line.x1 >= edge(line) - 2.2 * line.size and _leads(line, after, pitch_limit) \
+                and after.base - line.base <= 1.3 * pitch
+            fresh = fresh or len(cur) == 1 and indent < -4 * line.size and len(prev.text) < 25 and not re.search(
+                r"[，。、；]", prev.text)
             item = _ITEM.match(line.text) and not (_open(prev.text) and abs(indent) < 0.5 * line.size and len(cur) > 1)
             weight = line.bold != prev.bold and len(prev.text) < 40 and len(cur) == 1 and not (
                 # 段首空两格、开头几句加粗，写满了没说完；下一行回到左边接着写，是同一段
@@ -2819,6 +2869,7 @@ def _own_edges(lines: list[Line]) -> dict[int, float]:
 
     这一块里四行以上停在同一处、挨着的一串字里没有一行伸得更远（行末的句号可以挂出去半个字）：那里就是右边。
     停得参差不齐的，要从同一处起头、写的是带逗号的话，多半的行都离最远的那一行不到两个字。
+    同一处起头的段落有宽有窄（旁边印着图的那几段窄），先拿开最宽的几段，再看剩下的。
     """
     out: dict[int, float] = {}
     columns: dict = defaultdict(list)
@@ -2832,11 +2883,20 @@ def _own_edges(lines: list[Line]) -> dict[int, float]:
         else:
             columns[_type_size(line), line.x0] = [line]
     for group in columns.values():
-        far = max(ln.x1 for ln in group)
-        near = [ln for ln in group if far - ln.x1 <= 2.2 * ln.size]
-        if len(near) >= 4 and 2 * len(near) >= len(group) and far - group[0].x0 >= 12 * group[0].em and 2 * sum(
-                bool(re.search(r"[，、]", ln.text)) for ln in near) >= len(near):
-            out.update((id(ln), far) for ln in group)
+        parts: list[list[Line]] = []  # 上下挨着的几行一段
+        for line in sorted(group, key=lambda ln: ln.base):
+            if parts and line.base - parts[-1][-1].base <= 2.1 * line.size:
+                parts[-1].append(line)
+            else:
+                parts.append([line])
+        while rest := [ln for part in parts for ln in part]:
+            far = max(ln.x1 for ln in rest)
+            near = {id(ln): ln.text for ln in rest if far - ln.x1 <= 2.2 * ln.size}
+            if len(near) >= 4 and 2 * len(near) >= len(rest) and far - rest[0].x0 >= 12 * rest[0].em and 2 * sum(
+                    bool(re.search(r"[，、]", text)) for text in near.values()) >= len(near):
+                out.update((id(ln), far) for ln in rest)
+                break
+            parts = [part for part in parts if not any(id(ln) in near for ln in part)]
     run: list[Line] = []
     for line in [*lines, None]:
         if run and (line is None or abs(line.em - run[-1].em) > 0.06 * line.em
@@ -3222,7 +3282,7 @@ def _unframed(page: Page, chars: list) -> list[list]:
 
 
 def _pulled_out(chars: list) -> tuple[list, list[list]]:
-    """正文旁边放大了印的数（「17,272.94亿元」，底下一行小字「个人贷款余额」）单独拿出来，放在这一页最后。
+    """正文旁边放大了印的数（「17,272.94亿元」，底下一行小字「个人贷款余额」）单独拿出来。
 
     它和旁边的正文印在同样高的几行上，留在原处，一句话会被它从中间切断。返回 (剩下的字, [一处的字])。
     """
@@ -3236,7 +3296,7 @@ def _pulled_out(chars: list) -> tuple[list, list[list]]:
     body = sizes.most_common(1)[0][0]
     found: list[list[_Run]] = []
     for big in runs:
-        if big.size > 14 or max(c.em for c in big.chars) < 1.5 * body or not any(c.c.isdigit() for c in big.chars):
+        if big.size > 14 or not any(c.c.isdigit() and c.em >= 1.5 * body for c in big.chars):
             continue
         group = [big]
         for run in runs:
@@ -3246,7 +3306,8 @@ def _pulled_out(chars: list) -> tuple[list, list[list]]:
         x0, x1 = min(r.x0 for r in group), max(r.x1 for r in group)
         level = [r for r in runs if r.prose and r not in group
                  and big.base - big.chars[0].em <= r.base <= group[-1].base + body]
-        if len(group) > 1 and level and all(r.x0 >= x1 + 0.8 * body or r.x1 <= x0 - 0.8 * body for r in level):
+        named = any(c.c.isalpha() for r in group[1:] for c in r.chars)  # 底下是「2025」的，是柱状图的标注
+        if named and level and all(r.x0 >= x1 + 0.8 * body or r.x1 <= x0 - 0.8 * body for r in level):
             found.append(group)
     gone = {id(c) for group in found for run in group for c in run.chars}
     return [c for c in chars if id(c) not in gone], [[c for run in group for c in run.chars] for group in found]
@@ -3275,8 +3336,11 @@ def _in_zones(page: Page, chars: list, tables: list[Table], magazine: bool) -> l
     if magazine:
         parts = [zone for part in parts for half in _halves(page, part)
                  for zone in zones(half, tables, _long_rules(page), page.curves, page.drawn)]
-    page.aside = len(parts)
-    parts += aside
+    for found in aside:  # 记下它挨着哪一块正文，排段落时放回那一段前面
+        top, bottom = min(c.base for c in found), max(c.base for c in found)
+        level = [sum(top <= c.base <= bottom for c in part) for part in parts[:len(parts) - len(page.aside)]]
+        page.aside[len(parts)] = level.index(max(level))
+        parts.append(found)
     for index, zone in enumerate(parts):
         found = to_lines(zone, page.number)
         for line in found:
@@ -3562,6 +3626,11 @@ def _drop_furniture(loaded, result: Filing) -> None:
             result.dropped[re.sub(r"\d+", "#", line.text)[:60]] += 1
             if _UNIT_LINE.match(line.text) and line.y1 < 0.5 * heights[line.page]:
                 result.units[line.page] = line.text
+    # 分了栏的页，页脚从中间切成两截，只剩公司名的那一截散在几页上：带页码的整行认出来了，它是里面的一截
+    whole = {key for line, key in keyed if id(line) in gone and "#" in key[0]}
+    for line, (text, level) in keyed:
+        if id(line) not in gone and len(text) >= 6 and any(text in t and abs(y - level) <= 1 for t, y in whole):
+            gone.add(id(line))
     # 横过来印的几页，页眉在另一个高度，按页高算也离页边更远。留着的话夹在两页中间，跨页的表就接不上
     always = {text for text, hits in running.items() if len(text) >= 6 and hits >= 0.3 * len(loaded)}
     for page, _tables, lines in loaded:
@@ -3574,11 +3643,15 @@ def _drop_furniture(loaded, result: Filing) -> None:
 
 
 def _page_blocks(page: Page, tables, lines, body_size: float, pitch: float, magazine: bool) -> list[Block]:
+    zoned = {zone: _zone_blocks(page, [t for t in tables if t.zone == zone], [ln for ln in lines if ln.zone == zone],
+                                body_size, pitch)
+             for zone in sorted({ln.zone for ln in lines} | {t.zone for t in tables})}
+    for zone, host in reversed(page.aside.items()):
+        if zone in zoned and host in zoned:
+            _set_beside(zoned[host], zoned.pop(zone), min(ln.base for ln in lines if ln.zone == zone))
     out: list[Block] = []
-    for zone in sorted({ln.zone for ln in lines} | {t.zone for t in tables}):
-        inside = [t for t in tables if t.zone == zone], [ln for ln in lines if ln.zone == zone]
-        found = _zone_blocks(page, *inside, body_size, pitch)
-        if out and found and zone < page.aside and _follows(out[-1], found[0]):  # 左栏最后一段接着右栏第一段
+    for found in zoned.values():
+        if out and found and _follows(out[-1], found[0]):  # 左栏最后一段接着右栏第一段
             _append(out[-1], found.pop(0))
         out += found
     if not magazine:
@@ -3590,6 +3663,16 @@ def _page_blocks(page: Page, tables, lines, body_size: float, pitch: float, maga
         else:
             kept.append(block)
     return kept
+
+
+def _set_beside(blocks: list[Block], aside: list[Block], top: float) -> None:
+    """旁边的大号数放在它挨着的那一段前面，在同一节里。那一段打头的放在后面：它可能接着上一页没说完的话。"""
+    at = next((i for i, block in enumerate(blocks) if block.kind == "p" and block.base >= top), len(blocks))
+    if at == 0 and len(blocks) > 1:
+        at = 1
+    for block in aside:  # 字再大也不是标题
+        block.kind, block.level, block.full = "t" if block.table else "p", 0, False
+    blocks[at:at] = aside
 
 
 def _zone_blocks(page: Page, tables, lines, body_size: float, pitch: float) -> list[Block]:
@@ -3618,6 +3701,9 @@ def _zone_blocks(page: Page, tables, lines, body_size: float, pitch: float) -> l
             run = []
             out.append(Block("t", page.number, table=item, last_page=page.number))
         out.extend(paragraphs(run, left, edges, body_size, pitch))
+    # 「项目」比同一层的列名印得高，落在了表外面：它只是头一列的名字，隔在中间，「单位：千元」就归不到这张表上
+    out = [block for block, after in pairwise([*out, None]) if not (
+        block.kind != "t" and after is not None and after.kind == "t" and re.fullmatch(r"[项項]\s*目", block.text))]
     out = _one_statement(out)
     for at, block in enumerate(out):  # 上半张照横线读、下半张靠对齐读的报表：下半张也要写明是哪一年
         above = at - 1
@@ -3789,6 +3875,9 @@ def _join_tables(a: Table, b: Table) -> bool:
         rows = _refit(a, b, rows)
         if rows is None:
             return False
+    if rows and a.ruled and not rows[0][0] and _ITEM.match(rows[0][1]) and _ITEM.match(a.rows[-1][1]):
+        # 头一列是几行一组的名字（「代谢和心血管疾病」管着 1 到 7），翻页以后没有重印
+        rows = [[a.rows[-1][0], *rows[0][1:]], *rows[1:]]
     if rows and a.ruled and (_cut_in_two(a.rows[-1], rows[0]) or (
             not rows[0][0] and any(rows[0]) and not any(NUMBER.match(c) for c in rows[0])
             and not any(x and x == y or NUMBER.match(x) and y and not NUMBER.match(x + y)

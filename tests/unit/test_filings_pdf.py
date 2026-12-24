@@ -7,6 +7,7 @@ import io
 from collections import Counter
 from dataclasses import replace
 from itertools import pairwise
+from types import SimpleNamespace
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
@@ -1054,6 +1055,48 @@ def test_closing_marks_go_down_with_the_character_before_them():
     assert _joined(_prose(texts, pitch=15)) == ["".join(texts)]
 
 
+def test_a_last_line_before_a_gap_is_not_taken_for_a_first_line():
+    """编号下面缩进的一段，末一行正好写满，隔开一截才是下一段：下一段往左回两格，它不因此变成段首。"""
+    lines = to_lines(chars("(i) " + SENTENCE[:33], 50, 100) + chars(SENTENCE[:32], 74, 115)
+                     + chars(SENTENCE[3:36] + "，", 50, 137) + chars(SENTENCE[:5] + "。", 50, 152))
+    assert _joined(lines)[0] == "(i) " + SENTENCE[:33] + SENTENCE[:32]
+
+
+def test_the_second_half_of_a_line_is_not_a_unit_printed_at_the_right():
+    """破折号的基线高一点，一行从那里断成两截：后半截从中间起头，下一行回到左边，照样接着写。
+    靠右印的「单位：千元」自成一行。"""
+    lines = to_lines(chars(SENTENCE[:18] + "，" + SENTENCE[:17], 50, 100) + chars(SENTENCE[:18], 50, 115)
+                     + chars("精准识别碎片化场景，需求正在变", 260, 119) + chars(SENTENCE[:9] + "。", 50, 130))
+    assert _joined(lines)[-1].endswith("需求正在变" + SENTENCE[:9] + "。")
+    lines = to_lines(chars("单位：千元", 0, 100, right=410) + chars(SENTENCE[:36], 50, 115)
+                     + chars(SENTENCE[:9] + "。", 50, 130))
+    assert _joined(lines) == ["单位：千元", SENTENCE[:36] + SENTENCE[:9] + "。"]
+
+
+def test_paragraphs_beside_a_picture_are_narrower_than_the_rest():
+    """同一处起头的段落有宽有窄：上面几段写满一行，图旁边的几段只写到一半（中国平安的证券业务）。窄的也各接成一段。"""
+    wide = [SENTENCE[:36], SENTENCE[:36], SENTENCE[:8] + "。"]
+    narrow = [SENTENCE[:11] + "，" + SENTENCE[:11 - i % 2] for i in range(6)]
+    texts = [*wide, "", *narrow[:3], SENTENCE[:6] + "。", "", *narrow[3:], SENTENCE[:9] + "。"]
+    lines = to_lines([c for i, text in enumerate(texts) for c in chars(text, 50, 100 + 15 * i)])
+    assert _joined(lines) == ["".join(texts[:3]), "".join(texts[4:8]), "".join(texts[9:])]
+
+
+def test_the_name_of_the_first_column_is_not_a_heading():
+    """「单位：千元」靠右，「项目」粗体、比旁边的列名高半行，落在了表外面（中兴的主要会计数据）：当成标题，
+    整张表会算到「项目」那一节里去。它不留下，单位紧挨着表。「（千元）」也不是标题。"""
+    found = (chars("单位：千元", 0, 100, right=410) + chars("项目", 50, 116, bold=True)
+             + row(134, "经营业绩", "2026年1-6月", "2025年1-6月", rights=(300, 410))
+             + row(152, "营业收入", "78,025", "71,552", rights=(300, 410))
+             + row(170, "净利润", "2,752", "5,057", rights=(300, 410)))
+    page = page_of(found)
+    blocks = page_blocks(page, [], in_zones(page, page.chars, [], False), EM, 2.1, False)
+    assert [block.kind for block in blocks] == ["p", "t"]
+    assert blocks[1].table.rows[0] == ["经营业绩", "2026年1-6月", "2025年1-6月"]
+    line, = to_lines(chars("（千元）", 50, 100, bold=True))
+    assert heading_level("（千元）", line, EM) == 0
+
+
 def test_loose_lines_under_a_bullet_are_one_paragraph():
     """行距排得松（字高的两倍多），项目符号下面的几行又比正文缩进：和上一行一样缩进的接着写。"""
     body = [SENTENCE[:36], SENTENCE[1:37]]
@@ -1210,6 +1253,21 @@ def test_running_heads_and_page_numbers_are_dropped():
     assert [[line.text for line in lines] for _page, _tables, lines in loaded] == [
         [SENTENCE[:number + 10]] for number in range(1, 7)]
     assert report.dropped
+
+
+def test_half_of_a_page_foot_is_dropped_too():
+    """分了栏的几页，页脚从中间切成两截（中国平安）：带页码的整行每页都有，认得出来；公司名那一截只在三页上，也去掉。"""
+    loaded = []
+    for number in range(1, 41):
+        lines = to_lines(chars(SENTENCE[:number % 20 + 10], 50, 400), number)
+        name = chars("示例控股（集团）股份有限公司", 120, 820)
+        folio = chars(f"{number}二零二六年中报", 30, 820)
+        halves = [folio, name] if number in (6, 17, 29) else [folio + name]
+        lines += [line for half in halves for line in to_lines(half, number)]
+        loaded.append((page_of(lines, number=number), [], lines))
+    drop_furniture(loaded, SimpleNamespace(dropped=Counter(), units={}))
+    assert all([line.text for line in lines] == [SENTENCE[:number % 20 + 10]]
+               for number, (_page, _tables, lines) in enumerate(loaded, 1))
 
 
 def test_a_unit_printed_at_the_top_of_every_page_is_remembered():
@@ -1595,6 +1653,29 @@ def test_a_table_drawn_only_with_colour_reads_one_row_per_item():
         ["肿瘤", f"{i}、示例单抗", SENTENCE[i:i + 28] + SENTENCE[:4 + i] + "。"] for i in (1, 2, 3)]
 
 
+def test_the_plain_rows_above_and_below_the_bands_belong_to_the_table():
+    """隔一行垫一条底色的，头一行、末一行常常正好没垫：也是这张表的。表上面的标题、隔开了的注不是。"""
+    pairs = [("公司名称", "示例股份有限公司"), ("英文名称", "Example Holdings Limited"), ("法定代表人", "王小明"),
+             ("注册地址", "示例市示例区示例路一号"), ("网址", "example.com"), ("办公地址", "示例市示例区示例路二号"),
+             ("董事会秘书", "李四")]
+    found = [c for i, pair in enumerate(pairs) for text, x in zip(pair, (55, 200), strict=True)
+             for c in chars(text, x, 118 + 20 * i)]
+    fills = [(a, b, 104 + 20 * i, 124 + 20 * i) for i in (1, 3, 5) for a, b in pairwise((50, 190, 480))]
+    around = chars("公司基本信息", 50, 98) + chars("注：本公司网站所载资料不是本报告的一部分。", 50, 268)
+    tables, used = grid_tables(page_of(found + around, fills=fills))
+    assert [table.rows for table in tables] == [[list(pair) for pair in pairs]] and len(used) == len(found)
+
+
+def test_shading_under_the_heads_alone_is_not_the_whole_table():
+    """底色只垫了三行列名，底下接着一行行的数（安踏的报表）：列名和数是一张表，按对齐分列读。"""
+    heads = [c for i, texts in enumerate((("2026年", "2025年"), ("人民币百万元", "人民币百万元"), ("", "（经审核）")))
+             for c in row(118 + 20 * i, "附注" if i == 1 else "", *texts, rights=(320, 440))]
+    figures = [c for i, name in enumerate(("物业、厂房及设备", "使用权资产", "在建工程", "无形资产"))
+               for c in row(178 + 15 * i, name, f"{i + 5},640", f"{i + 5},366", rights=(320, 440))]
+    fills = [(a, b, 104 + 20 * i, 124 + 20 * i) for i in range(3) for a, b in pairwise((50, 240, 330, 450))]
+    assert grid_tables(page_of(heads + figures, fills=fills)) == ([], set())
+
+
 def test_shading_that_covers_part_of_a_table_or_rows_of_figures_is_left_alone():
     """底色只垫了头两列、右边还有数的（中兴的证券投资表），格子里多半是数的，都按对齐分列读；有线的照线读。"""
     found, fills = _matrix(rows=6)
@@ -1608,19 +1689,33 @@ def test_shading_that_covers_part_of_a_table_or_rows_of_figures_is_left_alone():
 
 
 def test_an_enlarged_figure_beside_the_text_does_not_cut_a_sentence():
-    """正文右边放大了印的「17,272.94亿元」和它底下的小字，跟正文排在同样高的几行上：单独拿出来，放在这一页最后。"""
+    """正文右边放大了印的「17,272.94亿元」和它底下的小字，跟正文排在同样高的几行上：放在它挨着的那一段前面。"""
     texts = [SENTENCE[:26], SENTENCE[4:30], SENTENCE[2:28], SENTENCE[:7] + "。"]
-    body = [c for i, text in enumerate(texts) for c in chars(text, 50, 100 + 15 * i)]
-    big = chars("17,272.94亿元", 340, 108, em=20) + chars("个人贷款余额", 340, 132)
-    page = page_of(body + big)
+    body = [c for i, text in enumerate(texts) for c in chars(text, 50, 130 + 15 * i)]
+    above = chars(SENTENCE[:9] + "。", 50, 80) + chars("二、零售业务", 50, 105, em=13, bold=True)
+    big = chars("17,272.94亿元", 340, 138, em=20) + chars("个人贷款余额", 340, 162)
+    page = page_of(above + body + big)
     lines = in_zones(page, page.chars, [], False)
-    blocks = _page_texts(page, lines)
-    assert blocks == ["".join(texts), "17,272.94亿元", "个人贷款余额"]
-    # 旁边没有正文的（一排大数），底下没有小字的，都照原来的位置读
-    for found in (big, body + big[:11]):
+    blocks = page_blocks(page, [], lines, EM, 2.1, False)
+    assert [block.text for block in blocks] == [
+        SENTENCE[:9] + "。", "二、零售业务", "17,272.94亿元", "个人贷款余额", "".join(texts)]
+    assert [block.kind for block in blocks] == ["p", "h", "p", "p", "p"]  # 字再大也不是标题
+    # 那一段在一页的开头，后面还有别的：可能接着上一页没说完的话，放在它后面
+    more = [c for i, text in enumerate(texts) for c in chars(text, 50, 210 + 15 * i)]
+    page = page_of(body + big + more)
+    assert _page_texts(page, in_zones(page, page.chars, [], False))[1:3] == ["17,272.94亿元", "个人贷款余额"]
+
+
+def test_figures_that_only_look_enlarged_stay_where_they_are():
+    """旁边没有正文的（一排大数）、底下没有小字的，照原来的位置读。底下是「2025」的是柱状图的标注。
+    「2026年」里只有「年」报的字号大、数字不大的，是字库的毛病（李宁、顺丰的表）。"""
+    body = [c for i in range(3) for c in chars(SENTENCE[i:i + 26], 50, 130 + 15 * i)]
+    number, label = chars("17,272.94亿元", 340, 138, em=20), chars("个人贷款余额", 340, 162)
+    odd = chars("2026", 340, 138) + [replace(c, em=25) for c in chars("年", 360, 138)]
+    for found in (number + label, body + number, body + number + chars("2025", 340, 162), body + odd + label):
         page = page_of(list(found))
         in_zones(page, page.chars, [], False)
-        assert page.aside == 1
+        assert page.aside == {}
 
 
 def _page_texts(page: Page, lines: list) -> list[str]:
@@ -2679,6 +2774,10 @@ def test_a_note_number_in_raised_brackets_stays_with_its_name():
              + raised("）", 119, 115))
     line, = to_lines(found)
     assert [s.text for s in line.segs] == ["贷款减值准备⁽⁴⁾", "896", "852"]
+    # 括号印得比中间那个数字还小（工商银行）：三个都是上标，数字没有因为比括号大就当成正文
+    found = row(120, "其他净收入", "8,851") + chars("（", 101, 115.5, em=4.6) + chars("1", 105, 117, em=6)
+    line, = to_lines(found + chars("）", 109, 115.5, em=4.6))
+    assert [s.text for s in line.segs] == ["其他净收入⁽¹⁾", "8,851"]
 
 
 @pytest.mark.parametrize("note", ["人民币百万元，百分比除外", "（人民币百万元，百分比除外）"])

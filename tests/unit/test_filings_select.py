@@ -334,6 +334,16 @@ def test_where_a_figure_comes_from_is_not_a_title():
         ("h", "二、行业情况"), ("p", "资料来源：国家统计局"), ("p", "行业需求平稳。")]
 
 
+def test_a_unit_above_the_small_name_of_a_table_is_about_that_table():
+    """「单位：元 币种：人民币」和表中间隔着「分行业情况」（隆基、紫金的成本分析表）：单位照样写进表头，那一行留着。
+    中间隔着别的话的不算。"""
+    figures = grid(["分行业", "本期金额", "上年同期金额"], ["光伏行业", "5,472", "1,524"])
+    blocks = tidy([para("单位：元 币种：人民币"), para("分行业情况"), figures])
+    assert blocks[-1].table.rows[0][0] == "分行业（人民币元）" and blocks[-2].text == "分行业情况"
+    other = grid(["分行业", "本期金额", "上年同期金额"], ["光伏行业", "5,472", "1,524"])
+    assert tidy([para("单位：元 币种：人民币"), para("成本下降"), other])[-1].table.rows[0][0] == "分行业"
+
+
 def test_unit_line_moves_into_the_table():
     blocks = tidy([para("单位：万元 币种：人民币"), grid(["项目", "2025年", "2024年"], ["收入", "2", "1"])])
     assert [block.kind for block in blocks] == ["t"]

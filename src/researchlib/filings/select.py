@@ -589,9 +589,10 @@ def tidy(blocks: list[Block]) -> list[Block]:
             if not any(any(row) for row in block.table.rows):
                 continue
             unit = ""
-            if (out and out[-1].kind == "p" and len(out[-1].text) <= 60
-                    and (_UNIT.match(out[-1].text.strip()) or _UNIT_HEAD.match(out[-1].text.strip()))):
+            if out and _tells_unit(out[-1]):
                 unit = _short_unit(out.pop().text)
+            elif len(out) > 1 and out[-1].kind != "t" and _tells_unit(out[-2]) and _SMALL_NAME.fullmatch(out[-1].text):
+                unit = _short_unit(out[-2].text)  # 「单位：元」和表中间隔着「分行业情况」，那一行留着
             block = Block("t", block.page, table=_captioned(block.table, unit), last_page=block.last_page)
         out.append(block)
     # 下面没有内容的标题：后面紧跟着同级或更高级的标题，或者已经到头。原件上就紧跟着小标题的大标题（leads）留着。
@@ -604,6 +605,15 @@ def tidy(blocks: list[Block]) -> list[Block]:
                 continue
         kept.append(block)
     return kept if len(kept) == len(out) else tidy(kept)
+
+
+# 印在表上面的表名
+_SMALL_NAME = re.compile(r"\s*(?:分.{1,6}情况|(?:合并)?(?:资产负债表|利润表|现金流量表)(?:项目)?)\s*")
+
+
+def _tells_unit(block: Block) -> bool:
+    return block.kind == "p" and len(block.text) <= 60 and bool(
+        _UNIT.match(block.text.strip()) or _UNIT_HEAD.match(block.text.strip()))
 
 
 def _short_unit(text: str) -> str:
