@@ -205,6 +205,8 @@ def test_filings_are_crawled_once_a_day():
     assert crawl < commands.index('run_step "给概览上的英文原因配中文"') < commands.index('run_step "挑公司自己的话"')
     assert "compose_exec app research-filings-chinese" in commands
     assert "compose_exec app research-filings-words" in commands
+    # 财报以外的文件排在最后：它没查成，前面几样已经做完。
+    assert commands.index('run_step "挑公司自己的话"') < commands.index("app research-crawl-disclosures --redo")
     assert "run_step" in commands and "status_ok" in commands
     assert "process_new" not in commands and "crawl_with_receipt" not in commands
     plist = (ROOT / "deploy" / "launchd" / "com.zldong.research.crawl-filings.plist").read_text(encoding="utf-8")

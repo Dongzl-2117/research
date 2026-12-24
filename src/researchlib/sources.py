@@ -9,9 +9,12 @@ from pathlib import Path
 import yaml
 
 SOURCE_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-KINDS = frozenset({"wechat_mp", "zsxq", "feishu", "markdown", "filing"})
-# 公司发的官方文件（财报），没有作者的看法：不抽判断、不归论点，也不当某位作者的文章写摘要、打分。
-OFFICIAL_KINDS = frozenset({"filing"})
+KINDS = frozenset({"wechat_mp", "zsxq", "feishu", "markdown", "filing", "disclosure"})
+# 财报：一期一份，有报表。
+REPORT_KINDS = frozenset({"filing"})
+# 公司发的官方文件，没有作者的看法：不抽判断、不归论点，也不当某位作者的文章写摘要、打分。disclosure 是财报以外的，
+# 招股书、投资者问答这些：没有报告期，也没有报表，要数的、要「最近一期」的只找 REPORT_KINDS。
+OFFICIAL_KINDS = REPORT_KINDS | {"disclosure"}
 
 
 class SourceRejected(Exception):
@@ -112,7 +115,7 @@ def _owner_ids(item: dict, source_id: str) -> tuple[str, ...]:
 def _timeline_flag(item: dict, kind: str, source_id: str) -> bool:
     """没写 timeline 时，飞书默认不进按天，其余来源默认进。"""
     if "timeline" not in item:
-        return kind not in {"feishu", "filing"}
+        return kind != "feishu" and kind not in OFFICIAL_KINDS
     value = item.get("timeline")
     if not isinstance(value, bool):
         raise ValueError(f"{source_id} 的 timeline 必须是 true 或 false")
