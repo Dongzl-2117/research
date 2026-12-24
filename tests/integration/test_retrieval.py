@@ -840,10 +840,11 @@ def test_words_the_dictionary_lacks_are_searched_the_way_the_library_writes_them
     assert words("比特币") == ["比特币"]
     # 一个能找的词都没有的，搜索页照字面找；问库也是，只有说不出在问什么的才当成要这个范围里的概览。
     assert words("酒") == [] and words("酒", literal=True) == words("酒", topical=True) == ["酒"]
-    for text in ("什么是好公司", "小公司怎么活", "为什么贵"):
+    for text in ("什么是好公司", "小公司怎么活", "为什么贵", "怎么判断一家公司", "看公司先看什么"):
         assert words(text, topical=True) == [text]
     for text in (
         "总结一下最近的观点", "帮我总结", "大家在聊什么", "汇总这一天", "有什么新的", "2025 年写了什么", "怎么看",
+        "写了哪些公司", "这家公司怎么看", "最近怎么看公司",
     ):
         asked = analyze(conn, text, sources, topical=True)
         assert asked.overview and not asked.terms, text
@@ -906,8 +907,11 @@ def test_what_an_author_is_asked_about_is_cut_on_its_own(conn, settings):
     assert words("方伟怎么看好生意") == words("方伟 好生意") == ["好生意"]
     assert words("方伟怎么看护城河") == words("方伟如何看待护城河") == ["护城河"]
     assert words("方伟怎么看酒") == words("方伟 酒") == ["酒"]
+    assert words("方伟怎么看公司") == ["公司"] and words("方伟怎么判断一家公司") == ["怎么判断一家公司"]
     # 要的是他的文章，不是在问哪样东西的，照旧按时间列。
-    for text in ("方伟", "方伟怎么看", "方伟最近写了什么", "方伟 今天", "方伟的观点", "方伟 2026 年"):
+    for text in (
+        "方伟", "方伟怎么看", "方伟最近写了什么", "方伟 今天", "方伟的观点", "方伟 2026 年", "方伟写过哪些公司",
+    ):
         assert words(text) == [], text
     with TestClient(create_app(settings)) as client:
         def first(text):
