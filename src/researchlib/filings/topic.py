@@ -71,15 +71,25 @@ CHANGE = re.compile(
     r"|\b(?:increas|decreas|gr[eo]w|declin|rose|fell|higher|lower|compared|up |down )", re.I)
 # 只和上一季比的：一门生意有淡季旺季，先看和去年同期比的。
 _LAST_QUARTER = re.compile(r"^(?!.*同比).*环比|sequential|(?:prior|previous|preceding) quarter", re.I)
+# 「net income attributable to Disney decreased $2.5 billion」说的是归谁，不是为什么。
+ATTRIBUTED = "".join(rf"(?<!{word} )" for word in (
+    "income", "earnings", "loss", r"loss\)", "share", "equity", r"EPS\)", "净利润〕", "净亏损〕", "每股收益〕",
+)) + "attributable"
+# 每个字都要把几十种写法试一遍，先看它是不是字母、数字、半角标点（逗号除外），英文的只试后一半，快一倍多。
 CAUSE = re.compile(
-    r"由于|因为|得益|受(?:[惠益]|[^，。；]{1,40}影响)|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
+    r"(?![\x00-\x2b\x2d-\x7f])"
+    r"(?:由于|因为|得益|受(?:[惠益]|[^，。；]{1,40}影响)|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
     r"|因(?![此而素子地应人时势])[^，。；]{2,30}[，,]|随[^，。；]{2,20}(?:而|相应)|导致|使得|抵[消销]"
-    r"|带来了?[^，。；]{0,12}(?:[增减升降]|优化|改善)|(?<!上述)原因(?!分析)|影响因素|[增减加长少降升]主要来自"
-    r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
+    r"|带来了?[^，。；]{0,12}(?:[增减升降]|优化|改善)|(?<!上述)原因(?!分析|详见)|影响因素|[增减加长少降升]主要来自"
+    r"|(?:主要来?|[升增跌降]幅|[，,])源[于自]|主因|有赖于)"
+    r"|\b(?=[a-z])"
+    rf"(?:due to|driven by|because|reflect|primarily|{ATTRIBUTED}|attributed to|as a result|offset by|resulting from"
+    r"|led by|(?:came|resulted|stemmed) from|benefit(?:t?ed|s) from|contribut(?:ed|ing) to the (?:in|de)crease"
+    r"|(?:negative|adverse|(?:un)?favorab|positive)ly (?:impact|affect)ed by)", re.I)
 # 「主要由于海外收入占比提升，……所以我们增加了库存」讲的是库存，海外收入是原因。
 _AS_CAUSE = re.compile(
     r"(?:由于|因(?:为|(?![此而素子地应人时势]))|得益于?|归因于|受(?![惠益])|随着|被(?=[^，。；]{1,40}抵[消销])"
-    r"|\b(?:due to|driven by|because|attributable to|as a result of|resulting from|led by|offset by)\b)[^，。；,;]*",
+    rf"|\b(?:due to|driven by|because|{ATTRIBUTED} to|as a result of|resulting from|led by|offset by)\b)[^，。；,;]*",
     re.I)
 # 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
 _TRANSLATED = re.compile(r"[换折]算")
