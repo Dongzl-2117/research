@@ -200,7 +200,8 @@ NONE = "（没找到）"
 
 ABOUT = "\n\n这几处摆在{}的公司页最前面，抬头写着「公司自述」，读者靠它们弄懂这家公司是怎么做生意的。"
 IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、为什么，一句话太长就拆成几句。we、the Company 译成「我们」。
-名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。
+名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。电话会
+上是口头说的，说到一半改口的（it actually – you see a surge）、重复的，译成说顺了的一句，不写破折号。
 下面是各处的小标题和大意，读过整份的人记的，用来弄清谁对谁做什么、对谁有利；译的是原文，大意里多出来的不写：
 """
 # 没译成的（模型那边没答，译文里的数对不上）以后每晚再补一次，补过这么多次还不行就只摆英文。
