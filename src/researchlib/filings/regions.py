@@ -193,7 +193,7 @@ def telling(chunks: Sequence[Mapping], where: Where) -> Answer | None:
 
 def _elsewhere(name: str, home: bool) -> bool:
     """这个地方是不是国外。「其他地区」要和国内的列在一起才是：中国中免的是海南、上海以外。"""
-    return bool(_place(name)) and not _INNER.match(name) and (
+    return bool(place_of(name)) and not _INNER.match(name) and (
         _ABROAD.search(name) or not _HOME.search(name)) and (home or not re.match("其[他它]|other", name, re.I))
 
 
@@ -240,9 +240,9 @@ def _tables(chunks: Sequence[Mapping]) -> Iterator[_Table]:
                     table.lines.append(_Line(at, f"{place}\n{text}", _bare(place), _bare(place), cells))
                     place = ""
                 else:
-                    table.lines.append(_Line(at, text, label, _place(cells.label), cells))
+                    table.lines.append(_Line(at, text, label, place_of(cells.label), cells))
                 continue
-            if cells and _place(cells.label):
+            if cells and place_of(cells.label):
                 place = text
                 continue
             if table:
@@ -262,7 +262,8 @@ def _bare(label: str) -> str:
     return _ASIDE.sub("", label).strip(" ：:")
 
 
-def _place(label: str) -> str:
+def place_of(label: str) -> str:
+    """行名、列名写的就是一个地方，去掉注号的名字；不是的是空的。"""
     name = _bare(label)
     return name if _AREA.fullmatch(name) or _AREA_ZH.fullmatch(name) else ""
 
@@ -324,7 +325,7 @@ def _across(table: _Table, booked: Sequence[float]) -> Split | None:
         named: dict[str, str] = {}
         for column, value in zip(line.cells.names, line.cells.values, strict=True):
             ends = (column[at:] for at in range(len(column)) if not at or column[at - 1] == " ")
-            if place := next((place for end in ends if (place := _place(end))), ""):
+            if place := next((place for end in ends if (place := place_of(end))), ""):
                 named.setdefault(place, value)
         if len(named) < 2:
             continue

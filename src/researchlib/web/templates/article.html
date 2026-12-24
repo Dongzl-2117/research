@@ -1,14 +1,15 @@
 {% extends "base.html" %}
 {% from "_ask_icons.html" import onward, up %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% if filing or filed %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endif %}{% endblock %}
+{% set shelf = filing.shelf if filing else none %}
 {% block body %}
 <div class="reading" data-article="{{ article.id }}">
 <div class="reader-grid">
   <article class="reader">
     <div class="reader-top">
-      <a class="back" href="{% if tree_back %}{{ tree_back }}{% elif source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">
+      <a class="back" href="{% if tree_back %}{{ tree_back }}{% elif shelf %}{{ shelf.all }}{% elif source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5 8.5 12l6 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        {% if tree_back %}返回目录{% else %}返回{% endif %}
+        {% if tree_back %}返回目录{% elif shelf %}{{ shelf.company }}的财报{% else %}返回{% endif %}
       </a>
     </div>
     <h1{% if (display_title or article.title) is english %} lang="en"{% endif %}>{{ display_title or article.title }}</h1>
@@ -16,7 +17,8 @@
     <p class="title-zh">{{ title_zh }}</p>
     {% endif %}
     <p class="byline">
-      <a href="{% if source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">{{ source.name }}</a>
+      {% if shelf %}<a href="{{ shelf.href }}">{{ shelf.company }}</a>
+      {% else %}<a href="{% if source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">{{ source.name }}</a>{% endif %}
       {# 来源名就是作者名时（乘风破浪、孤独进化体、黑黑无常）只写一次，和列表卡片一样。 #}
       {% if guest %}<span aria-hidden="true">·</span><span>发帖人 {{ poster_name }}</span><span class="quiet">不是{{ source.author }}的原创</span>
       {% elif source.author != source.name %}<span aria-hidden="true">·</span><a href="/authors/{{ source.author | urlencode }}">{{ source.author }}</a>{% endif %}
@@ -32,6 +34,13 @@
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}
     <p class="article-note filing-note"{% if filing.tally %} data-figures="{{ filing.tally.figures }}" data-lost="{{ filing.tally.lost }}" data-wrong="{{ filing.tally.wrong }}" data-drawn="{{ filing.tally.drawn or 0 }}"{% if filing.tally.dated %} data-dated="{{ filing.tally.dated }}" data-misdated="{{ filing.tally.misdated }}"{% endif %}{% endif %}>{% if filing.web %}程序从美国证监会网站上的英文原件转成文字，只留经营和财务部分，浅色的中文是对照。{% else %}程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字，只留经营和财务部分。{% endif %}{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
+    {% endif %}
+    {% if shelf %}
+    {# 财报很长：几节直接到，前后两期挨着翻。 #}
+    <nav class="filing-nav" aria-label="这份财报">
+      {% if shelf.places %}<p>{% for place in shelf.places %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endfor %}</p>{% endif %}
+      {% if shelf.earlier or shelf.later %}<p class="filing-near">{% if shelf.earlier %}<a href="{{ shelf.earlier.href }}">← {{ shelf.earlier.name }}</a>{% endif %}{% if shelf.later %}<a href="{{ shelf.later.href }}">{{ shelf.later.name }} →</a>{% endif %}</p>{% endif %}
+    </nav>
     {% endif %}
     {% if digest_summary %}
     <section class="article-digest" aria-label="总结">
@@ -110,15 +119,27 @@
       <a href="{{ excerpt.full }}">看全文</a>
     </p>
     {% endif %}
+    {% if filed %}
+    {# 写的时候和后来的财报各一行：当时说的，后来的数对不对得上。 #}
+    <section class="same-period filed" aria-labelledby="filed-h">
+      <h2 id="filed-h">{{ filed.company }}的财报</h2>
+      <ul>
+        {% for item in filed["rows"] %}
+        <li><a href="{{ item.href }}"><span class="filed-when">{{ item.when }}</span><b>{{ item.name }}</b><span class="num">{{ item.text }}</span></a><time class="num" datetime="{{ item.date }}">{{ item.date }} 发布</time></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
     {% if same_period %}
-    <section class="same-period" aria-label="同期别人怎么看">
-      <h2>同期别人怎么看</h2>
+    {% set beside = "财报出来以后作者怎么看" if shelf else "同期别人怎么看" %}
+    <section class="same-period" aria-label="{{ beside }}">
+      <h2>{{ beside }}</h2>
       <ul>
         {% for item in same_period %}
         <li>
           <p class="item-meta">
-            <a href="/companies/{{ item.company_id }}">{{ item.company }}</a>
-            <span aria-hidden="true">·</span>
+            {% if item.company %}<a href="/companies/{{ item.company_id }}">{{ item.company }}</a>
+            <span aria-hidden="true">·</span>{% endif %}
             <span>{{ item.author }}</span>
             <time class="num">{{ item.date }}</time>
             {% if item.stance_label %}<span class="stance stance-{{ item.stance }}">{{ item.stance_label }}</span>{% endif %}

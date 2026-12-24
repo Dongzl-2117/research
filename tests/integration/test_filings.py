@@ -270,7 +270,7 @@ def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, setti
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
     with TestClient(create_app(settings)) as client:
         home = client.get("/").text
-        overview = client.get(f"/companies/{company}").text
+        shelf = client.get(f"/companies/{company}?tab=filings").text
         articles = client.get(f"/companies/{company}?tab=articles").text
         only = client.get(f"/companies/{company}?tab=articles&author={quote(AUTHOR)}").text
         companies = client.get("/companies").text
@@ -278,11 +278,11 @@ def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, setti
         author = client.get(f"/authors/{quote(AUTHOR)}").text
     assert "门店观察" in home and "业绩公告" not in home
     # 按报告期排：去年的更正版发得最晚，照样排在后面。
-    row = overview.split("官方财报</span>", 1)[1].split("</nav>", 1)[0]
+    row = shelf.split('class="issue-list"', 1)[1].split("</ol>", 1)[0]
     order = [row.index(f">{label}业绩公告<") for label in ("2026年第三季度", "2026年中期", "2025年全年")]
     assert order == sorted(order)
     # 作者的篇数里不算公司自己的财报；点「公司财报」才列出来。
-    assert "门店观察" in articles and "第三季度业绩公告" not in articles.split("官方财报")[-1].split("</p>", 1)[-1]
+    assert "门店观察" in articles and "第三季度业绩公告" not in articles
     assert "泡泡玛特2026年中期业绩公告" in only and "门店观察" not in only
     assert "泡泡玛特" in companies
     assert "方伟" in authors and AUTHOR not in authors  # 不单独成一栏

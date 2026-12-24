@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_filing_parts.html" import figure %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endblock %}
+{% block body %}
+<header class="page-head head-row">
+  <div>
+    <h1>财报</h1>
+  </div>
+  <form class="search-track filter-track company-filter" action="/filings" method="get" role="search">
+    <label class="sr" for="filing-find">公司、代码，或者财报里的话</label>
+    <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    <input id="filing-find" name="q" type="search" value="{{ query }}" placeholder="公司、代码，或财报里的话" autocomplete="off">
+  </form>
+</header>
+<section class="filing-board" aria-label="各家公司的财报">
+  <div class="list-tools">
+    <nav class="pills" aria-label="市场">
+      <a href="/filings" {% if not market %}aria-current="page"{% endif %}><span>全部</span><span class="num">{{ total }}</span></a>
+      {% for item in markets %}
+      <a href="/filings?market={{ item.key }}" {% if market == item.key %}aria-current="page"{% endif %}><span>{{ item.label }}</span><span class="num">{{ item.count }}</span></a>
+      {% endfor %}
+    </nav>
+    {% if in_text %}<p class="find-text" id="find-text"{% if not query %} hidden{% endif %}><a href="{{ in_text }}{{ query | urlencode }}" data-base="{{ in_text }}">在财报原文里搜「<span>{{ query }}</span>」</a></p>{% endif %}
+  </div>
+  {% if rows %}
+  <div class="fl-table">
+    <div class="fl-head" aria-hidden="true"><span>公司</span><span>最近一期</span><span class="fl-figure"><b>收入</b><span>同比</span></span><span class="fl-figure"><b>净利润</b><span>同比</span></span><span>发布</span><span class="fl-count">一共</span></div>
+    <ol class="fl-rows">
+      {% for row in rows %}
+      <li class="fl-row" data-name="{{ row.filter }}">
+        <a class="fl-name" href="{{ row.href }}"><b>{{ row.name }}</b><span class="ticker">{{ row.ticker }}</span></a>
+        <a class="fl-period" href="{{ row.newest }}">{{ row.period }}</a>
+        <span class="fl-figures">{{ figure(row.revenue, "fl-figure") }}{{ figure(row.net, "fl-figure") }}</span>
+        <time class="fl-date num" datetime="{{ row.date }}">{{ row.date[5:] if row.date[:4] == rows[0].date[:4] else row.date }}</time>
+        <span class="fl-count"><span class="num">{{ row.count }}</span> 份</span>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+  {% else %}
+  <p class="empty">还没有收财报。</p>
+  {% endif %}
+</section>
+<script>
+  (function () {
+    var box = document.getElementById("filing-find");
+    var line = document.getElementById("find-text");
+    if (!box) return;
+    function narrow() {
+      var typed = box.value.trim();
+      document.querySelectorAll(".fl-row").forEach(function (row) {
+        row.hidden = Boolean(typed) && row.dataset.name.toLowerCase().indexOf(typed.toLowerCase()) === -1;
+      });
+      if (!line) return;
+      var link = line.querySelector("a");
+      line.hidden = !typed;
+      link.href = link.dataset.base + encodeURIComponent(typed);
+      link.querySelector("span").textContent = typed;
+    }
+    box.addEventListener("input", narrow);
+    narrow();
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,233 @@
+"""财报在页面上怎么摆：一个数怎么写，概览、财报一栏、判断、文章、阅读页各拿哪几样。公司和数字都是编的。"""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime
+
+import pytest
+
+from filing_samples import annual, filing, quarter, regions, series, split
+from researchlib.filings.bridge import MARGIN, Bridge, Item
+from researchlib.filings.causes import Why
+from researchlib.filings.ledger import CAPEX, CASH, GROSS, NET, REVENUE
+from researchlib.filings.split import Part, Split
+from researchlib.web import filing_brief as brief
+from researchlib.web.filing_pages import named
+
+ZONE = "Asia/Hong_Kong"
+COMPANY = {
+    "id": 7, "name_zh": "示例雨伞", "name_en": "Sample Umbrella", "ticker": "09999", "market": "HK",
+    "aliases": ["伞王"]}
+
+
+# —— 一个数怎么写 ——
+
+@pytest.mark.parametrize(("value", "currency", "text"), [
+    (204_300_000_000, "CNY", "2,043 亿元"), (1_320_000_000_000, "USD", "1.32 万亿美元"),
+    (4_560_000_000, "HKD", "45.6 亿港元"), (-250_000_000, "CNY", "−2.50 亿元"),
+    (32_000_000, "CNY", "3,200 万元"), (890, "CNY", "890 元"),
+])
+def test_money(value, currency, text):
+    assert brief.money(value, currency) == text
+
+
+@pytest.mark.parametrize(("value", "last", "grew", "text"), [
+    (115, 100, 15.0, "+15%"), (99.2, 100, None, "−0.8%"), (100, 100, 0.0, "持平"), (100, None, 8.84, "+8.8%"),
+    (112.5, 100, None, "+13%"), (100, 104, None, "−3.8%"), (50, -30, None, "扭亏"), (-50, 30, None, "转亏"),
+    (-60, -30, None, "亏损扩大 100%"), (-15, -30, None, "亏损收窄 50%"),
+    (-15, None, None, "亏损"), (100, None, None, ""),
+])
+def test_change(value, last, grew, text):
+    assert brief.change(value, last, grew) == text
+
+
+def test_a_negative_margin_has_a_real_minus_sign():
+    assert (brief.rate(-5.31), brief.rate(48.8)) == ("−5.3%", "48.8%")
+
+
+# —— 概览 ——
+
+LINES = split(("雨伞", 7, 5), ("雨衣", 2.5, 2.6), ("其他", 0.5, 0.4))
+
+
+def third(**more):
+    figures = {REVENUE: {3: series(1, 10, 8)}, GROSS: {3: series(1, 4, 3.6)}, NET: {3: series(2, 1.5, 1.8)}}
+    return filing(5, "2026年第三季度业绩公告", date(2026, 9, 30), published=date(2026, 11, 20), figures=figures, **more)
+
+
+BRIDGE = Bridge(3, (10e8, 8e8), (1.5e8, 1.8e8), (
+    Item(MARGIN, 4e8, 3.6e8, 1), Item("研发开支", -1.2e8, -0.6e8, 1), Item("行政开支", -0.9e8, -0.8e8, 1)))
+
+
+def test_the_overview_says_where_the_money_comes_from_and_why_profit_fell():
+    one = third(splits=[LINES], bridge=BRIDGE, why={"雨伞": Why(3, "主要由于新开了两百家店。")},
+                why_item={"研发开支": Why(4, "主要由于增聘了工程师。")})
+    found = brief.overview([one], COMPANY, ZONE)
+    assert (found["name"], found["date"], found["total"]) == ("2026年第三季度", "2026-11-20", 1)
+    assert [(figure["label"], figure["text"], figure["grew"]) for figure in found["figures"]] == [
+        ("收入", "10.0 亿元", "+25%"), ("毛利率", "40.0%", "低 5.0 个百分点"), ("净利润", "1.50 亿元", "−17%")]
+    assert [(part["name"], part["share"], part["grew"]) for part in found["parts"]] == [
+        ("雨伞", "70%", "+40%"), ("雨衣", "25%", "−3.8%"), ("其他", "5.0%", "+25%")]
+    assert found["parts"][0]["why"] == {
+        "text": "主要由于新开了两百家店。", "href": "/articles/5?chunk=3", "english": False, "zh": ""}
+    assert found["net"]["said"] == "收入 +25%，净利润 −17%"
+    assert [
+        (row["name"], row["text"], row["grew"], row["why"] and row["why"]["text"]) for row in found["net"]["rows"]] == [
+        ("毛利率", "45.0% → 40.0%", "", None), ("研发开支", "0.60 → 1.20 亿元", "+100%", "主要由于增聘了工程师。")]
+    # 每一处原因和它说的是哪一项，给英文的配中文时用（filings.in_chinese）。
+    assert [(item, why["text"]) for item, why in brief.reasons(found)] == [
+        ("雨伞", "主要由于新开了两百家店。"), ("研发开支", "主要由于增聘了工程师。")]
+
+
+def test_the_overview_of_a_company_without_filings():
+    assert brief.overview([], COMPANY, ZONE) is None
+    assert brief.reasons(None) == []
+
+
+def test_the_one_reason_for_net_profit_as_a_whole_is_listed_last():
+    one = third(splits=[LINES], bridge=BRIDGE, why={"雨伞": Why(3, "新开了两百家店。")},
+                why_net=Why(4, "卖了一处仓库。"))
+    assert [item for item, _why in brief.reasons(brief.overview([one], COMPANY, ZONE))] == ["雨伞", "净利润"]
+
+
+def test_profit_that_follows_revenue_needs_no_explanation():
+    whole = Bridge(3, (10e8, 8e8), (2.25e8, 1.8e8), (Item(MARGIN, 4.5e8, 3.6e8, 1),))
+    assert brief.overview([third(bridge=whole)], COMPANY, ZONE)["net"] is None
+
+
+@pytest.mark.parametrize(("sold", "net", "pull", "said"), [
+    ((120, 100), (15, 10), 3, "净利润 +50%，比收入的 +20% 涨得多"),
+    ((120, 100), (11, 10), -1, "净利润 +10%，没跟上收入的 +20%"),
+    ((90, 100), (5, 10), -4, "净利润 −50%，比收入的 −10% 跌得多"),
+    ((80, 100), (9, 10), 1, "净利润 −10%，比收入的 −20% 跌得少"),
+    ((90, 100), (12, 10), 3, "收入 −10%，净利润 +20%"), ((120, 100), (5, -10), 15, "净利润扭亏"),
+    ((120, 100), (-20, -10), -10, "亏损扩大 100%"),
+])
+def test_how_profit_compares_with_revenue(sold, net, pull, said):
+    assert brief._said(Bridge(12, sold, net, (Item("别的", pull, 0, 0),))) == said
+
+
+def test_a_quarter_without_a_split_borrows_the_last_one_that_has():
+    parts, source = brief.mix([third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1), splits=[LINES])])
+    assert (parts[0]["href"], source.id) == ("/articles/4?chunk=10", 4)
+    found = brief.overview([third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1), splits=[LINES])], COMPANY, ZONE)
+    assert found["parts_of"] == "2026年第二季度"
+
+
+def test_a_split_where_one_part_is_everything_is_no_help():
+    lopsided = split(("雨伞", 9.9, 7.9), ("雨衣", 0.1, 0.1))
+    by_place = regions(("中国", 6, 5), ("海外", 4, 3))
+    parts, _ = brief.mix([third(splits=[lopsided, by_place])])
+    assert [part["name"] for part in parts] == ["中国", "海外"]
+    assert brief.mix([third(splits=[lopsided])]) == ([], None)
+
+
+def test_small_parts_are_folded_into_one_line():
+    many = split(("其他", 0.5, 0.5), *((f"伞{n}", 9 - n, 8 - n) for n in range(1, 8)))
+    parts, _ = brief.mix([third(splits=[many])])
+    assert [part["name"] for part in parts] == ["伞1", "伞2", "伞3", "伞4", "伞5", "伞6", "其余 2 块"]
+    assert parts[-1]["official"] == "伞7、其他"
+    assert parts[-1]["grew"] == "+67%"
+
+
+def test_what_a_mainland_split_leaves_out_is_shown():
+    one = Split("business", 6, 10e8, (Part("雨伞", 7e8, 3, None, 25.0, 50.0), Part("雨衣", 2e8, 3, None, -5.0, 25.0)))
+    parts, _ = brief.mix([third(splits=[one])])
+    assert [(part["name"], part["share"], part["margin"]) for part in parts] == [
+        ("雨伞", "70%", "50.0%"), ("雨衣", "20%", "25.0%"), ("没分的其他业务", "10%", "")]
+
+
+# —— 公司页「财报」——
+
+def test_the_shelf_puts_the_years_side_by_side():
+    filings = [
+        third(places={"income": 1, "cash": 6}),
+        annual(3, 2025, (40, 30), (8, 5), gross=(20, 13), cash=(9, 6)),
+        annual(2, 2024, (30, 20), (5, 2), gross=(13, 8))]
+    found = brief.shelf(filings, COMPANY, ZONE)
+    assert found["unit"] == "亿元"
+    assert [column["name"] for column in found["columns"]] == ["2026年第三季度", "2025年", "2024年", "2023年"]
+    # 每一栏通到写着那一年的那份；2023 年的年报没收，通到写着它的 2024 年年报。
+    assert [column["href"] for column in found["columns"]] == [f"/articles/{at}" for at in (5, 3, 2, 2)]
+    rows = {
+        (row["label"], at): [cell and cell["text"] for cell in row["cells"]] for at, row in enumerate(found["rows"])}
+    assert rows == {
+        ("收入", 0): ["10.0", "40.0", "30.0", "20.0"], ("同比", 1): ["+25%", "+33%", "+50%", ""],
+        ("毛利率", 2): ["40.0%", "50.0%", "43.3%", "40.0%"], ("净利润", 3): ["1.50", "8.00", "5.00", "2.00"],
+        ("同比", 4): ["−17%", "+60%", "+150%", ""], ("经营现金流", 5): [None, "9.00", "6.00", None]}
+    first = found["issues"][0]
+    assert (first["name"], first["date"]) == ("2026年第三季度业绩公告", "2026-11-20")
+    assert [(place["name"], place["href"]) for place in first["places"] if place["href"]] == [
+        ("利润表", "/articles/5?chunk=1"), ("现金流", "/articles/5?chunk=6")]
+
+
+def test_older_filings_wait_behind_a_fold():
+    filings = [quarter(n, date(2026 - n // 4, 3 * (4 - n % 4), 30), (9, 8), (2, 1)) for n in range(8)]
+    found = brief.shelf(filings, COMPANY, ZONE)
+    assert (len(found["issues"]), len(found["earlier"])) == (6, 2)
+
+
+def test_the_board_has_one_row_for_each_company_newest_first():
+    mine, older = third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1))
+    other = quarter(8, date(2026, 9, 30), (3, 2), (1, 1), published=date(2026, 12, 1))
+    other = replace(other, company_id=9)
+    rows = brief.board([mine, older, other], {7: COMPANY, 9: COMPANY | {"id": 9, "name_zh": "示例水杯"}}, ZONE)
+    assert [(row["name"], row["period"], row["count"], row["date"]) for row in rows] == [
+        ("示例水杯", "2026年第三季度", 1, "2026-12-01"), ("示例雨伞", "2026年第三季度", 2, "2026-11-20")]
+    assert "伞王" in rows[1]["filter"]
+
+
+def test_the_box_goes_straight_to_a_company_only_when_its_name_is_typed():
+    rows = brief.board([third()], {7: COMPANY}, ZONE)
+    assert named(rows, "雨伞")["id"] == 7
+    assert named(rows, "09999")["id"] == 7
+    assert named(rows, "sample umbrella")["id"] == 7
+    assert named(rows, "伞王") is None  # 只对上别名的，可能是想在原文里搜
+    assert named([*rows, *rows], "雨") is None  # 对上两家
+
+
+# —— 判断、文章、阅读页 ——
+
+def test_filings_are_marked_on_the_day_they_came_out():
+    early = third()
+    late = replace(third(), id=6, published_at=datetime(2026, 12, 9, tzinfo=UTC))
+    found = brief.marks([late, early], ZONE)
+    assert found == [{
+        "date": "2026-11-20", "name": "2026年第三季度", "href": "/articles/5", "text": "收入 +25%，净利润 −17%"}]
+    groups = [
+        {"key": "2026-11", "items": [{"date": "2026-11-25"}, {"date": "2026-11-20"}, {"date": "2026-11-02"}]},
+        {"key": "2026-10", "items": [{"date": "2026-10-08"}]}, {"key": "", "items": [{"date": ""}]}]
+    brief.weave(groups, found)
+    assert [item["date"] for item in groups[0]["items"]] == ["2026-11-25", "2026-11-20", "2026-11-20", "2026-11-02"]
+    assert [item.get("filing", False) for item in groups[0]["items"]] == [False, False, True, False]
+    assert [len(group["items"]) for group in groups[1:]] == [1, 1]
+
+
+def test_an_article_gets_the_filing_before_it_and_the_one_after():
+    before = quarter(4, date(2026, 6, 30), (9, 8), (2, 1), published=date(2026, 8, 20))
+    after = third()
+    when = datetime(2026, 10, 1, tzinfo=UTC)
+    assert [(row["when"], row["name"], row["text"]) for row in brief.around([after, before], when, ZONE)] == [
+        ("写的时候", "2026年第二季度", "收入 +13%，净利润 +100%"),
+        ("后来", "2026年第三季度", "收入 +25%，净利润 −17%")]
+    later = datetime(2026, 12, 1, tzinfo=UTC)
+    assert [row["when"] for row in brief.around([after, before], later, ZONE)] == ["写的时候"]
+    assert brief.around([after, before], datetime(2020, 1, 1, tzinfo=UTC), ZONE) == []  # 隔了几年的不算
+    assert brief.around([after, before], None, ZONE) == []
+
+
+def test_reading_a_filing_leads_to_the_ones_before_and_after():
+    filings = [third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1), places={"income": 2}),
+               quarter(3, date(2026, 3, 31), (9, 8), (2, 1))]
+    found = brief.reading(filings, 4, COMPANY)
+    assert (found["earlier"]["name"], found["later"]["name"]) == ("2026年第一季度", "2026年第三季度")
+    assert [place["name"] for place in found["places"]] == ["利润表"]
+    assert brief.reading(filings, 5, COMPANY)["later"] is None
+    assert brief.reading(filings, 99, COMPANY) is None
+
+
+def test_capital_spending_has_its_own_row():
+    one = annual(3, 2025, (40, 30), (8, 5), cash=(9, 6))
+    one = replace(one, figures={**one.figures, CAPEX: {12: series(5, 3, 2)}})
+    assert [row["label"] for row in brief.shelf([one], COMPANY, ZONE)["rows"]] == [
+        "收入", "同比", "净利润", "同比", "经营现金流", "资本开支"]
+    assert one.cell(CASH, 12).value == 9e8

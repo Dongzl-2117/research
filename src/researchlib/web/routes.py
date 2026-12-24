@@ -28,7 +28,7 @@ from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_row
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import citation_hash
-from researchlib.filings import is_filing
+from researchlib.filings import books, in_chinese, is_filing
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
@@ -70,12 +70,12 @@ from researchlib.translate.display import (
     join_split_paragraphs,
 )
 from researchlib.translate.remote_media import bilingual_sources
+from researchlib.views import after_report, format_recent_company_views, quote_repeats, same_period
 from researchlib.views import count_pending as count_view_pending
-from researchlib.views import format_recent_company_views, quote_repeats, same_period
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
-from researchlib.web import article_ask, queries
+from researchlib.web import article_ask, filing_brief, filing_theses, queries
 from researchlib.web.assets import STATIC_DIR, asset_url
 from researchlib.web.daybrief import compose_day_brief
 from researchlib.web.excerpt import EXCERPT_MIN_CHUNKS, build_outline, local_occurrence, locate
@@ -883,6 +883,7 @@ def _article_view(request: Request, article_id: int, mode: str):
         ]
         revised = revision_log.label(revision_log.summary(conn, [article_id]).get(article_id))
         others = same_period(conn, article_id, None, by_id, settings) if article["duplicate_of"] is None else []
+        filed = _filings_around(conn, article, sources, settings.display_timezone)
         parent = str((article["raw_meta"] or {}).get("parent") or "")
         zh_blob = (translation or {}).get("body_html") or ""
         link_index = None
@@ -1087,12 +1088,24 @@ def _article_view(request: Request, article_id: int, mode: str):
             "elsewhere": elsewhere,
             "revised": revised,
             "same_period": others,
+            "filed": filed,
             "tree_back": f"/sources/{source.id}/tree/{article['id']}" if source.kind == "feishu" else "",
             "sources": sources,
             "sample_banner": banner,
             "asks": asks,
         },
     )
+
+
+def _filings_around(conn, article, sources, zone: str) -> dict | None:
+    """文章页底部：它主要讲的那家公司，写的时候和后来的财报各说了什么。讲好几家的、没有财报的是 None。"""
+    if article["duplicate_of"] is not None or not any(source.kind in OFFICIAL_KINDS for source in sources):
+        return None
+    company = queries.main_company(conn, article["id"])
+    if company is None:
+        return None
+    rows = filing_brief.around(books.load(conn, company_id=company["company_id"]), article["published_at"], zone)
+    return {"company": company["name"], "href": f"/companies/{company['company_id']}", "rows": rows} if rows else None
 
 
 def _filing_view(request: Request, conn, article, source, sources):
@@ -1110,11 +1123,14 @@ def _filing_view(request: Request, conn, article, source, sources):
     digest = queries.digests_for(conn, [article["id"]]).get(article["id"])
     known = bool(meta.get("time_known"))
     zone = settings.display_timezone
+    company = next(iter(queries.article_mentions(conn, article["id"])), None)
+    shelf = filing_brief.reading(
+        books.load(conn, company_id=company["id"]), article["id"], company) if company else None
     return render_page(
         request,
         "article.html",
         {
-            "nav": "archive",
+            "nav": "filings",
             "title": article["title"],
             "display_title": article["title"],
             "article": article,
@@ -1126,7 +1142,9 @@ def _filing_view(request: Request, conn, article, source, sources):
             "body_html": Markup(filing_html(parts, marked)),
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
-                       "web": meta.get("market") == "us"},
+                       "web": meta.get("market") == "us", "shelf": shelf},
+            "same_period": after_report(
+                conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],
             "quoted": quoted,
             "quoted_marked": bool(marked),
             "digest_summary": (digest or {}).get("summary") or "",
@@ -1472,16 +1490,18 @@ def companies_page(request: Request):
     )
 
 
-def _company_tab(params, has_views: bool) -> str:
-    """公司页开哪一页。一条判断都没有的公司只有文章。
+def _company_tab(params, *, views: int, articles: int, filings: int) -> str:
+    """公司页开哪一页。一条判断都没有的公司只有文章和财报，深入谈它的文章也没有的先开财报。
 
     没写 tab 的旧链接按带的参数认：筛判断的（views、thesis、stance、vpage）去「判断」，筛文章的（depth、page）
     去「文章」，只带作者的去「判断」看这位作者怎么说，什么都不带是概览。
     """
-    if not has_views:
-        return "articles"
     tab = params.get("tab") or ""
-    if tab in company_brief.TABS:
+    if tab == "filings" and filings:
+        return tab
+    if not views:
+        return "articles" if articles or tab == "articles" or not filings else "filings"
+    if tab in company_brief.TABS and tab != "filings":
         return tab
     if any(params.get(key) for key in ("views", "thesis", "stance", "vpage", "mech")):
         return "views"
@@ -1492,9 +1512,10 @@ def _company_tab(params, has_views: bool) -> str:
 
 @router.get("/companies/{company_id}")
 def company_page(request: Request, company_id: int):
-    """一家公司。有判断的分三页：概览（各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候谈它）。
+    """一家公司。分四页：概览（最近一期财报、各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候
+    谈它）、财报（几年的数、每一期）。没有判断的没有前两页，没收财报的没有最后一页。
 
-    每一页只取自己要的数。判断和论点都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
+    每一页只取自己要的数。判断、论点、财报里的数都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
     """
     settings = request.app.state.settings
     zone = settings.display_timezone
@@ -1520,16 +1541,16 @@ def company_page(request: Request, company_id: int):
         )
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
         theses = thesis_map.present(thesis_map.stored(conn, company_id), items, company["name_zh"])
-        tab = _company_tab(params, bool(items))
+        filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
+        tab = _company_tab(params, views=len(items), articles=who["deep_total"], filings=len(filings))
         context = {
             "nav": "companies",
             "title": company["name_zh"],
             "company": company,
             "market": market_label(company["market"]),
             "tab": tab,
-            "tabs": company_brief.tabs(company_id, len(items), who["deep_total"]),
+            "tabs": company_brief.tabs(company_id, len(items), who["deep_total"], len(filings)),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
-            "filings": _company_filings(conn, company, sources),
             "active_author": author,
             "views_pending": pending,
             "sources": sources,
@@ -1558,29 +1579,19 @@ def company_page(request: Request, company_id: int):
             )
             company_brief.decorate_views(block["items"], quote_repeats)
             block.update(pending=pending, pending_author=author)
+            filing_brief.weave(block["groups"], filing_brief.marks(filings, zone))
             context["views"] = block
+        elif tab == "filings":
+            context["shelf"] = filing_brief.shelf(filings, company, zone)
+            context["filings_total"] = len(filings)
         else:
             company_brief.decorate_views(items, quote_repeats)
+            filing_theses.match(theses, filings, company["name_zh"])
+            context["filing"] = filing_brief.overview(filings, company, zone)
+            in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
-
-
-FILINGS_SHOWN = 4
-
-
-def _company_filings(conn, company, sources) -> dict | None:
-    """公司页顶上那一行「官方财报」：最近几期，全部有几份。没收这家的财报就没有这一行。"""
-    official = [source for source in sources if source.kind in OFFICIAL_KINDS]
-    rows = queries.company_filings(conn, int(company["id"]), [source.id for source in official], FILINGS_SHOWN)
-    if not rows:
-        return None
-    name = company["name_zh"]
-    return {
-        "items": [{"id": row["id"], "label": row["title"].split(name, 1)[-1] or row["title"]} for row in rows],
-        "total": rows[0]["total"],
-        "author": official[0].author,
-    }
 
 
 def _company_authors(source_stats, by_id: dict, settings) -> dict:
