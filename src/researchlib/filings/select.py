@@ -421,10 +421,21 @@ _SAID_ONCE = re.compile(
     r"(?:(?:除|如无|若无|未经).{0,14}?(?:注明|说明|指明|标明|指出|数据).{0,40}?|报表(?:及附注)?的单位为[:：]\s*)"
     r"((?:人民币|港币)?(?:百万|千|万|亿)?(?:元|美元|港元)(?:人民币)?)(?=为?单位|列示|列报|表示|呈列|计|[)）。，,]|\s*$)")
 _MONEY = re.compile(r"元|港币|美元|人民币|RMB|USD|HK\$|US\$")
-_SCALE = re.compile(r"[百千万亿](?:元|美元|港元|计)|百万(?=[，,）)\s]|$)|单位[:：]")
+# 前面挨着数字的是一笔钱（行名里的「人民币20亿元」），没有说这张表的单位。
+_SCALE = re.compile(r"(?<!\d)(?<!\d )[百千万亿](?:元|美元|港元|计)|百万(?=[，,）)\s]|$)|单位[:：]")
 _TABLE_LINE = re.compile(r"[（(]?(?:金额)?单位[:：]|币种[:：]|[□☐√☑✓✔]")  # 这两种行跟着后面那张表，每页都有也不是页眉
-_COUNTED = re.compile(r"[（(](?:人|股|辆|台|家|吨|件|个|名)[)）]|人数|股数|股份数|数量|产量|销量|库存量")
-_AN_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)")
+_COUNTED = re.compile(r"[（(](?:人|股|辆|台|家|吨|件|个|名)[)）]|人数|股数|股份数|数目|数量|产量|销量|库存量")
+# 数后面自己写着「元」的（「5,000,000美元」）不用另说单位。
+_AN_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})++(?!\d|\s?(?:元|美元|港元|人民币元))")
+_CURRENCY = re.compile(r"人民币|美元|港元|港币")
+# 港股整节只说一次的：「（除另有说明外，所有金额均以人民币百万元为单位）」「表格金额以百万美元呈列（……除外）」。
+_ALL_AMOUNTS = re.compile(
+    r"(?:除[^。，（）()]{2,20}外，)?(?:所有|表内|表格|表中)的?金额均?[以按]"
+    r"[^。，（）()]{0,8}(?:[百千]万?|亿)[^。，（）()]{0,10}(?:（[^。（）]*）)?")
+# 单位写在表上面那句话的末尾：「下表载列了……明细（以千元计）：」「……列示如下（千元，每股数额除外）：」。
+_UNIT_AT_END = re.compile(r"[（(]([^（）()]*(?<!\d)[百千万亿](?:元|美元|港元|计)[^（）()]*)[）)]\s?[:：]?$")
+# 财务报表的附注到这里为止。
+_NEXT_PART = re.compile(r"管理层(?:讨论|就|之)|业务回顾|财务回顾|企业管治|其他资料|主席报告")
 
 
 def _once(text: str) -> str:
@@ -453,7 +464,9 @@ def _words_of(table: Table) -> tuple[str, str, str]:
 
 
 def _has_amounts(table: Table) -> bool:
-    return any(_AN_AMOUNT.search(cell) for row in table.rows for cell in row[1:])
+    """有没有要说单位的金额：有带千分位的数；数都不到一千的，看列名写没写币种（「人民币 50」其实是 50 百万元）。"""
+    return any(_AN_AMOUNT.search(cell) for row in table.rows for cell in row[1:]) or bool(
+        _CURRENCY.search(" ".join(cell for row in table.rows[:table.header_rows] for cell in row[1:])))
 
 
 def with_page_units(blocks: list[Block], units: dict[int, str], market: str) -> list[Block]:
@@ -503,6 +516,7 @@ _RUNNING_SECTION = re.compile(r"附注|注释|会计政策|^(?:董事会|企业�
 def notes_ready(blocks: list[Block], market: str) -> list[Block]:
     """挑章节之前先收拾附注：每页重印的几行去掉，没加粗的标题认出来，整节只说一次的单位写到每张没写单位的表前面。"""
     running = _running_lines(blocks)
+    says = _says_unit if market == "cn" else _says_scale
     printed: set[str] = set()
     out: list[Block] = []
     unit = ""    # 整节只说一次的
@@ -512,21 +526,30 @@ def notes_ready(blocks: list[Block], market: str) -> list[Block]:
             above = out[-1].text.strip() if out and out[-1].kind != "t" else ""
             if _UNIT.match(above) or _UNIT_HEAD.match(above):
                 direct = above
-            elif (unit or direct) and not _says_unit(block.table) and _has_amounts(block.table):
-                out.append(Block("p", block.page, direct or f"金额单位：{unit}"))
+            elif _has_amounts(block.table) and not says(block.table):
+                at_end = _UNIT_AT_END.search(above)
+                if said := f"（{at_end[1]}）" if at_end else direct or unit:
+                    out.append(Block("p", block.page, said))
             out.append(block)
             continue
         text = block.text.strip()
         style, _number, title = style_of(text)
+        on_table = index + 1 < len(blocks) and blocks[index + 1].kind == "t"
         if block.kind == "h":
             direct = ""
         if style == "chapter":
             unit = ""
         elif market == "cn" and len(text) <= 400 and (said := _once(text)):
-            unit = said
+            unit = f"金额单位：{said}"
+        elif market == "hk" and block.kind == "h" and _NEXT_PART.search(text):
+            unit = ""
+        elif market == "hk" and len(text) <= 400 and not on_table and (said := _ALL_AMOUNTS.search(text)):
+            unit = f"（{said.group()}）"
         name = title_only(title)
         section = style == "cn" and len(name) <= 24 and re.match(_NOTE_SECTION, name)
-        if index in running and style == "plain":  # 带编号的留着，choose 会认出「（续）」
+        if market == "hk" and on_table and _UNIT_HEAD.match(text):
+            pass  # 每页都印着的单位，挨着表的留下
+        elif index in running and style == "plain":  # 带编号的留着，choose 会认出「（续）」
             first = name not in printed and _RUNNING_SECTION.search(name)
             printed.add(name)
             if not first:
@@ -558,8 +581,10 @@ _COVER = re.compile(
 
 
 _SHARE_CLASS = re.compile(r"不同投票权架构|单一类别的?股份|持有人每股可投")
+# 里面可以再套一层括号：「（以百万计，每股股份（或美国存托股）资料除外，未经审计）」。
 _UNIT_HEAD = re.compile(
-    r"^[（(][^（）()]*(?:[千万亿]元|千计|百万计|千港元|美元)[^（）()]*[)）]$|^[（(].*金额以.*[)）]$")
+    r"^[（(](?=.*(?:(?<!\d)[千万亿]港?元|千计|百万计|美元))(?:[^（）()]|[（(][^（）()]*+[)）])*+[)）]$"
+    r"|^[（(].*金额以.*[)）]$")
 
 
 def tidy(blocks: list[Block]) -> list[Block]:
@@ -737,6 +762,10 @@ def _captioned(table: Table, unit: str) -> Table:
 _QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:适用|不适用|是|否)|[：:]\s*(?:[无無]|不[适適]用)$")
 
 
+# 单位那一行印成两行的头一行：「（除股份、每股数据及美国存托股份数据外，」，下面是「所有金额以千计）」。
+_OPEN_UNIT = re.compile(r"[（(][^）)]{1,60}$")
+
+
 def in_plain_chinese(filing: Filing) -> list[Block]:
     """每一块的字换成简体、日期换成阿拉伯数字。没编号、带逗号的长句子不当标题（封面上加粗的公司说明），问句也不当。"""
     out = []
@@ -752,8 +781,13 @@ def in_plain_chinese(filing: Filing) -> list[Block]:
         if block.kind == "t":
             rows = [[plain(cell) for cell in row] for row in block.table.rows]
             out.append(replace(block, table=replace(block.table, rows=rows)))
+            continue
+        text = plain(block.text)
+        above = out[-1] if out and out[-1].kind != "t" and out[-1].page == block.page else None
+        if above and _OPEN_UNIT.match(above.text) and _UNIT_HEAD.match(above.text + text):
+            out[-1] = replace(above, kind="p", level=0, text=above.text + text)
         else:
-            out.append(replace(block, text=plain(block.text)))
+            out.append(replace(block, text=text))
     return out
 
 

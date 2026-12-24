@@ -401,6 +401,7 @@ def test_the_unit_printed_on_top_of_a_page_is_written_on_its_tables():
         grid(["", "2026年 人民币百万元"], ["收入", "309,593"], page=2),
         grid(["", "2026年"], ["门店数量", "1,524"], page=2),
         grid(["", "2026年"], ["每股盈利", "1.52"], page=2),
+        head("存货", page=3),
         grid(["", "2026年 人民币"], ["存货", "82,115"], page=3),
     ], Counter(), units={2: "（以百萬計，每股數據除外）"})
     body, _picked = filing_article(filing, "hk", whole=True)
@@ -514,6 +515,89 @@ def test_a_table_split_in_two_keeps_the_unit_of_its_first_part():
     ready = notes_ready(blocks, "cn")
     assert [block.text for block in ready if block.kind == "p"] == ["单位：元 币种：人民币"] * 2
     assert [b.table.rows[0][0] for b in tidy(ready) if b.kind == "t"] == ["（人民币元）", "（人民币元）", ""]
+
+
+def hk_names(blocks, units=None) -> list[str]:
+    """港股一份转完以后，每张表头第一格写着什么。"""
+    _body, picked = filing_article(Filing(9, blocks, Counter(), units=units or {}), "hk", whole=True)
+    return [block.table.rows[0][0] for block in picked.blocks if block.kind == "t"]
+
+
+def test_a_unit_with_brackets_inside_its_brackets_is_a_unit():
+    said = para("（以百萬計，每股股份（或美國存託股）資料除外，未經審計）")
+    assert hk_names([head("簡明合併損益表"), said, grid(["", "二零二六年"], ["收入", "38,263"])]) == [
+        "（以百万计，每股股份（或美国存托股）资料除外，未经审计）"]
+
+
+def test_a_unit_printed_on_two_lines_is_one_unit():
+    """第二行加粗的，以前当成了小标题，表上面没有单位。"""
+    printed = [para("（除股份及每股數據外，"), head("所有金額以千計）", 3, 2)]
+    assert hk_names([head("簡明合併營運報表"), *printed, grid(["", "二零二六年"], ["收入", "38,263"])]) == [
+        "（除股份及每股数据外，所有金额以千计）"]
+
+
+def test_a_second_table_that_only_names_the_currency_takes_the_unit_of_the_first():
+    """同一个标题下面第二张表的列名只写「人民币（元）」，数其实也是千元。"""
+    first, second = (grid(["", "二零二六年 人民幣（元）"], [name, "5,472,839"]) for name in ("收入", "交付成本"))
+    counted = grid(["", "二零二六年"], ["門店數目", "1,524"])
+    own = grid(["", "二零二六年 人民幣百萬元"], ["存貨", "1,524"])
+    said = para("（除股份外，所有金額均以千計）")
+    assert hk_names([head("簡明合併營運報表"), said, first, second, counted, own]) == [
+        "（除股份外，所有金额均以千计）"] * 2 + ["", ""]
+
+
+def test_an_amount_inside_a_row_name_is_not_the_unit_of_the_table():
+    """「（包括……人民币20亿元）」是一笔钱，没有说这张表以什么为单位。"""
+    row_name = "應收款項（包括消費信貸應收款項人民幣20億元）"
+    assert hk_names([grid(["", "二零二六年 人民幣"], [row_name, "25,596"], ["存貨", "1,524"])],
+                    units={2: "（以百萬計）"}) == ["（以百万计）"]
+
+
+def test_small_amounts_need_their_unit_too():
+    """数都不到一千，列名写着「人民币」：50 其实是 50 百万元。没写币种的看不出是不是金额，不添。"""
+    paid = grid(["", "二零二六年 人民幣"], ["銷售成本", "50"])
+    unnamed = grid(["", "二零二六年"], ["銷售成本", "50"])
+    assert hk_names([paid, unnamed], units={2: "（以百萬計）"}) == ["（以百万计）", ""]
+
+
+def test_a_unit_said_once_for_a_whole_section_of_a_results_notice():
+    """「（除另有说明外，所有金额均以人民币百万元为单位）」写在附注开头，管到附注完。数门店的、数后面写着「美元」的不添。"""
+    amounts = [grid(["", "二零二六年"], [name, "5,472"]) for name in ("貿易收入", "其他借款利息", "汽油")]
+    counted = grid(["", "二零二六年"], ["餐廳數目", "1,965"])
+    paid_up = grid(["", "註冊資本"], ["示例能源（香港）", "5,000,000美元"])
+    said = "（除另有說明外，所有金額均以人民幣百萬元為單位）"
+    assert hk_names([
+        head("附註"), para(said), para("本公司從事油氣業務。"), head("3. 貿易收入", 4), amounts[0],
+        head("6. 財務費用", 4), amounts[1], counted, paid_up, head("管理層討論與分析"), amounts[2],
+    ]) == [f"{plain(said)}"] * 2 + [""] * 3
+
+
+def test_a_unit_at_the_end_of_the_sentence_above_a_table():
+    """单位跟着那句话留着，也写到表上：这一行单独摆出来时才知道是千元。"""
+    said = para("下表載列了收入分類明細（以千元計）：")
+    body, _picked = filing_article(Filing(3, [
+        head("2. 收入", 4), said, grid(["", "二零二六年 人民幣"], ["在線音樂服務", "3,067,428"]),
+        para("以下為門店分佈（單位：間）："), grid(["", "二零二六年"], ["門店", "1,524"]),
+    ], Counter()), "hk", whole=True)
+    assert "下表载列了收入分类明细（以千元计）：" in body
+    assert [line for line in body.split("\n") if line.endswith("人民币 |") or line.endswith("2026年 |")] == [
+        "| （以千元计） | 2026年 人民币 |", "|  | 2026年 |"]
+
+
+def test_a_unit_repeated_on_every_page_stays_on_the_tables():
+    """单位印在每一页最上面，附注又连着十来页：重复的页首去掉时，单位那一行不能跟着去掉。"""
+    pages = [[head("簡明合併財務資料附註（續）", 3, page),
+              grid(["", "二零二六年 人民幣"], [f"第{page}項", "1,636,390"], page=page)] for page in range(2, 14)]
+    names = hk_names([block for page in pages for block in page],
+                     units={page: "（除每股數據外，所有金額以千計）" for page in range(2, 14)})
+    assert names == ["（除每股数据外，所有金额以千计）"] * 12
+
+
+def test_a_unit_said_once_in_the_middle_of_a_paragraph():
+    said = para("附註指本公告之附註。表格金額以百萬美元呈列（每股及單位數目除外）。百分比可能無法重新計算。")
+    table = grid(["", "二零二六年"], ["收入", "5,472"])
+    assert hk_names([head("管理層就經營業績之討論及分析"), said, head("概要"), table]) == [
+        "（表格金额以百万美元呈列（每股及单位数目除外））"]
 
 
 @pytest.mark.parametrize("line, caption", [
