@@ -11,6 +11,7 @@ import re
 from markupsafe import Markup
 
 from researchlib.company_report import store
+from researchlib.company_report.write import polish
 from researchlib.snippets import answer_html
 
 _CITE_LINK = re.compile(r'<a class="cite" href="#c-(\d+)">')
@@ -24,7 +25,8 @@ def present(conn, row: dict, zone: str) -> dict:
 
     cited = store.links(conn, row)
     by_number = {str(item["n"]): item for item in cited}
-    body = str(answer_html(row["body"], cited))
+    # 第 4 版以前写成的报告里有「。 下一句」这样的空格、混着“”：显示时统一。
+    body = str(answer_html(polish(row["body"]), cited))
 
     def link(match: re.Match) -> str:
         item = by_number.get(match.group(1))
