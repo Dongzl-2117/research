@@ -19,7 +19,7 @@ from researchlib import readable
 from researchlib.ask_quotes import sentences
 from researchlib.filings import row
 from researchlib.filings.glossary import as_filed
-from researchlib.filings.subjects import RISKS, SUBJECTS, Subject, any_of
+from researchlib.filings.subjects import RISKS, SUBJECTS, Says, Subject, any_of
 
 # 说了等于没说的：「核心竞争力未发生重大变化」「具体可参见 2025 年年度报告」「公司需遵守……的披露要求」。
 _STUB = any_of(
@@ -38,6 +38,9 @@ _LEADS_TO_NOTHING = re.compile(r"(?:以下|下列|下述|如下)[^，。：:]{0,
 _PRIZE = any_of(
     r"荣[获膺]|获评|入选|上榜|跻身|斩获|奖项|大奖|称号|荣誉|百强|500\s?强|信用评级|满意度|(?:绿色|灯塔|示范)工厂",
     r"\bawards?\b|\brecognized (?:as|by)\b|\bnamed (?:one|a|the)\b|\branked\b")
+# 「最大的风险」「主要竞争对手」去掉问的那一样，剩下的「最大的」「主要」没有问别的。
+_HOW = re.compile(
+    r"(?:最(?:大|主要|重要|强|直接|核心|关键)|主要|重要|核心|关键|真正|直接|潜在|目前|现在|当前|未来|今后|到底|究竟)的?(?=\s|$)")
 _FIGURES = re.compile(r"\d[\d,.]*+\s?(?:[%％]|亿|万|百万|billion|million|percent)|介乎", re.I)
 # 哪一家都有的：说了宏观经济、汇率、政策，还是不知道这家公司怕什么。
 _COMMON = any_of(
@@ -51,6 +54,16 @@ _COMMON = any_of(
     r"|insurance|intellectual property|patents?|infring\w+|management team|internal controls?|indebtedness"
     r"|(?:key|qualified|highly skilled|talented) (?:\w+ )?(?:personnel|employees?|people|executives|talent)"
     r"|credit ratings?|impairments?|goodwill|acquisitions?)\b")
+# 哪一家都能这么写的词：「持续深化核心能力建设，不断巩固行业领先地位，实现高质量发展」通篇都是它们，说不出这家怎么做。
+_HOLLOW = any_of(
+    r"持续|坚持|始终|深化|夯实|筑牢|锚定|赋能|引领|打造|构[建筑]|推动|推进|提[升高]|强化|巩固|优化|完善|聚焦|深耕|致力于?",
+    r"加[强快速]|增强|不断|进一步|全面|积极|稳步|坚定|坚守|实现|促进|助力|践行|秉[持承]|驱动|围绕|释放|培育|升级|转型",
+    r"落地|锻造|激活|统筹|贯彻|落实|扎实|务实|有序|充分|深度|努力|继续|(?:公司|集团|我们)(?=[^，。]{0,2}[将在持坚])",
+    r"高质量|(?:核心)?竞争力|体系|能力|生态|协同|创新|价值|格局|动能|韧性|优势|水平|发展|布局|战略|效[率能]|[质品]质",
+    r"质量|一流|卓越|领[先军]|愿景|使命|理念|目标|方向|壁垒|地位|基础|模式|机制|成果|融合|可持续|健康|稳健|长期|未来",
+    r"全球|世界|国际|行业|市场|业务|产业|企业|领域|技术|科技|研发|产品|服务|客户|用户|股东|员工|人才|团队|组织|管理",
+    r"[运经]营|数[字智]化|智能化|绿色|文化|品牌|影响力|增长|机遇|挑战|先进|强大|优质|高效|核心|关键|重要|独特|显著")
+_HAN = re.compile(r"[\u4e00-\u9fff]")
 # 说的是大环境，不是公司怎么做。
 _BACKGROUND = re.compile(r"(?:展望|当前|近年来|目前|随着|过去|近期|从[^，。]{2,12}看|20\d\d\s?年)[^公集本我]{0,120}$")
 _BESIDES = re.compile(r"(?:others?|in addition|additionally|we also|此外|另外|其[他它]|除此之外)\b", re.I)
@@ -75,17 +88,27 @@ MOST = 1.5 * readable.SHOWN  # 一共摆多长
 _LEAST = 12  # 比这还短的一句说不出什么
 _TITLE = 40  # 正文里的小标题最长多少字
 _NEAR = 1.5  # 分数差这么多以内的，讲得差不多清楚
+# 一句话的汉字里空话（_HOLLOW）过了 _HOLLOW_FROM 的往后排，每多一成扣 _HOLLOWER 的一成；挑出来的几句过了 _TOO_HOLLOW
+# 的，等于没答。拿 62 家的战略、长处逐条读过定的：过了一半的，读完不知道这家公司要做什么；四成以下的，都说得出一两件具体
+# 的事。
+_HOLLOW_FROM, _HOLLOWER, _TOO_HOLLOW = 0.45, 4.0, 0.5
 _OWN, _ROOMY, _CHAPTER, _ELSEWHERE = 3.0, 1.5, 0.5, 0.0  # 在专门的一节里，在装着好几样的大标题底下，在那几章里
 
 
 class Said(NamedTuple):
-    """一份财报里公司自己讲这一样的话。at、lines：先摆哪几句，各在第几段。section：讲它的几段，最像在讲它的在前。
-    kinds：要摆的几样讲了几样。apart：有专门讲它的一节。amount：讲它的几章里一共讲了多少；只在别处带到一句的，是 0。"""
+    """一份财报里公司自己讲这一样的话。
+
+    at、lines：先摆哪几句，各在第几段。section：讲它的几段，最像在讲它的在前。kinds：要摆的几样讲了几样。
+    answers：摆出来的几句答上了问的那一样：在专门讲它的一节里，或者一句话说全了（subjects.Says 的 whole）；问怎么赚钱，
+    只说了做什么的不算（key）；大半是空话的不算（_HOLLOW）。apart：有专门讲它的一节。amount：讲它的几章里一共讲了多少；
+    只在别处带到一句的，是 0。
+    """
 
     at: tuple[int, ...]
     lines: tuple[str, ...]
     section: tuple[int, ...]
     kinds: int
+    answers: bool
     apart: bool
     amount: int
 
@@ -133,8 +156,8 @@ def asked(text: str) -> tuple[Subject, ...]:
 
 def besides(text: str, subjects: Iterable[Subject]) -> str:
     """去掉这几样的问法，还问了什么。和 text 一样长。"""
-    for subject in subjects:
-        text = subject.asked.sub(lambda match: " " * len(match[0]), text)
+    for one in (*(subject.asked for subject in subjects), _HOW):
+        text = one.sub(lambda match: " " * len(match[0]), text)
     return text
 
 
@@ -159,6 +182,9 @@ def told(
     return Said(
         tuple(at for at, _text in shown), tuple(text for _at, text in shown), tuple(order),
         sum(any(one.scores[kind] > 0 for one in every if one.place >= _CHAPTER) for kind in range(len(subject.says))),
+        _hollow("".join(text for _at, text in shown)) <= _TOO_HOLLOW and any(
+            says.key and score > 0 and (one.place > _CHAPTER or _outright(says, one.text))
+            for one in best for says, score in zip(subject.says, one.scores, strict=True)),
         any(one.place > _CHAPTER for one in every),
         sum(readable.measure(one.text) for one in every if one.place >= _CHAPTER))
 
@@ -300,7 +326,7 @@ def _scores(text: str, line: _Line, subject: Subject, place: float, first: bool)
     figures = len(_FIGURES.findall(text))
     minus = min(1.5, 0.1 * line.late) + (readable.measure(text) > readable.SHOWN) + (figures > 1)
     aside = _BACKGROUND.match(text) is not None
-    minus += 2 * aside
+    minus += 2 * aside + _HOLLOWER * max(0.0, _hollow(text) - _HOLLOW_FROM)
     out = []
     for says in subject.says:
         strong, weak = (min(2, len({found[0].casefold() for found in pattern.finditer(text)}))
@@ -314,8 +340,19 @@ def _scores(text: str, line: _Line, subject: Subject, place: float, first: bool)
                 not subject.listed or line.whole or line.title or itself and not line.late))
         told = strong or not aside and (opening or weak and (titled or place > _CHAPTER and says.loose))
         listing = (1 + says.names) * bool(line.more)
-        out.append(2 * strong + weak + place + 2 * titled + listing - minus if told else -9.0)
+        whole = 1.5 * (strong > 0 and _outright(says, text))
+        out.append(2 * strong + weak + place + 2 * titled + listing + whole - minus if told else -9.0)
     return tuple(out)
+
+
+def _hollow(text: str) -> float:
+    """汉字里有几成是哪一家都能写的词。"""
+    han = len(_HAN.findall(text))
+    return sum(match.end() - match.start() for match in _HOLLOW.finditer(text)) / han if han else 0.0
+
+
+def _outright(says: Says, text: str) -> bool:
+    return says.whole is not None and says.whole.search(text) is not None
 
 
 def _split(line: str) -> Iterator[str]:
@@ -358,7 +395,9 @@ def _several(every: list[_Sentence], *, common: bool) -> list[_Sentence]:
         heads = [max(item, key=lambda one: one.score) for item in items.values()]
         telling = [one for one in heads if not _COMMON.search(as_filed(one.title + one.text))]
         return _within((telling if len(telling) > 1 else heads)[:SHOWS])
-    heads = [one for one in every if one.head and one.line.starts] or every
+    heads = [one for one in every if one.head and one.line.starts]
+    if len(heads) < 2:  # 只有一条，写成一段话的（美团的「2026年公司前景及战略」）：头一句是背景，后面几句才说往哪走
+        heads = every
     apart = {as_filed(one.text): one for one in reversed(heads)}  # 顺丰的同一句话在致股东的信里又写了一遍
     best = sorted(apart.values(), key=lambda one: (-one.score, every.index(one)))[:SHOWS]
     return _within(sorted(best, key=every.index))

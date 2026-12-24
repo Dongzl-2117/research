@@ -32,8 +32,13 @@ from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
 from researchlib.retrieval import (
+    OFFICIAL_ON_A_PAGE,
+    OFFICIAL_SHARE,
     analyze,
+    filings_wanted,
     full_match_counts,
+    hold_back,
+    in_its_words,
     official_ids,
     report_ids,
     search_articles,
@@ -70,6 +75,8 @@ TABLE_ROWS = 5
 ANSWERS_LEAST = 0.65
 # 小模型重排时，这段讲没讲生意的分（chunk_mechanism）加多少：主体在讲的 2，没在讲的 0，讲到一些的、没打过的不加不减。
 TELLS = {2: 1.7, 0: -1.1}
+# 公司自己讲生意的那一段，摆在作者的几段后面（_with_its_words）。
+AFTER = 3
 QUERY_CHARS = 500
 # 时间那一栏逐年列几年，再往前并成一项。
 YEARS = 5
@@ -222,15 +229,9 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         return None
     zone = settings.display_timezone
     fragments = found.fragments
-    titles = display_titles(
-        conn,
-        [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
-         for f in fragments],
-        by_id, zone,
-    )
     current, pages, _offset = page_window(found.total, number, PAGE_SIZE)
     inside = scope.article_id is not None
-    official = {source.id for source in sources if source.kind in OFFICIAL_KINDS}
+    official = official_ids(sources)
     groups, filed = found.query.snippet_groups(), found.query.snippet_groups(filing=True)
     part = next((fragment.groups for fragment in fragments if fragment.groups), ())  # 问的是财报里的哪一块
 
@@ -244,12 +245,25 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     if not (inside and by_position):
         # 框里只写了公司名的，那几家的各种叫法。
         names = tuple(form.lower() for _weight, forms in groups for form in forms) if found.query.bare else ()
-        # 没写到问的那样东西的（aside）自己排，一直在写到的后面。
+        # 公司自己的文件多出来的（beyond）、没写到问的那样东西的（aside）各自排，一直在后面。
         laid = [
-            one for aside in (False, True)
-            for one in _best_first([one for one in laid if one[0].aside is aside], official, lay, groups,
+            one for kind in sorted({_kind(fragment) for fragment in fragments})
+            for one in _best_first([one for one in laid if _kind(one[0]) == kind], official, lay, groups,
                                    "" if inside else found.asked, names)
         ]
+    if not inside and not filings_wanted(found.query, found.scope, official):
+        own = None
+        if number == 1 and not any(base[key] for key in base if key != "q"):
+            own = in_its_words(conn, found.query, found.scope, official)
+        if own is not None:
+            found, laid = _with_its_words(found, laid, own, official)
+        laid = _apart(laid, official)
+    titles = display_titles(
+        conn,
+        [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
+         for f, _shown in laid],
+        by_id, zone,
+    )
     asides = ""
     if inside:
         count = f"{found.total} 处"
@@ -281,6 +295,47 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "pages": pages,
         "page_href": "/search?" + _query_string(**base, sort="" if by_position else "score") + "&page=",
     }
+
+
+def _kind(fragment) -> tuple[bool, bool]:
+    """一页分三拨：写到问的那样东西的，公司自己的文件多出来的，没写到的。"""
+    return fragment.aside, fragment.beyond
+
+
+def _with_its_words(found, laid: list, own, official: frozenset[str]) -> tuple:
+    """公司自己讲生意的那一段（retrieval.in_its_words）放进第一页：（数字跟着改过的 found, 排好的）。
+
+    读者来看的是作者怎么讲，公司怎么说自己当一处对照：固定在作者的三段后面，不和别的比分数；作者写到这家公司的不到三段，
+    紧跟在它们后面，不混进「没写到它」的那一堆。它也算公司的文件，一页一共还是那么几段（OFFICIAL_ON_A_PAGE）。一页还是
+    这么多段：同一份文件已经摆着的，换成这一段；没有的，满一页就去掉最后一段。
+    """
+    others = [one for one in laid if one[0].article_id != own.article_id]
+    ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:AFTER]
+    room = OFFICIAL_ON_A_PAGE - 1
+    after = []
+    for fragment, shown in others:
+        if any(fragment is one for one, _shown in ahead):
+            continue
+        if not any(_kind(fragment)) and fragment.source_id in official:
+            fragment, room = (fragment, room - 1) if room else (replace(fragment, beyond=True), 0)
+        after.append((fragment, shown))
+    after.sort(key=lambda one: _kind(one[0]))
+    kept = [*ahead, *after][:PAGE_SIZE - 1]
+    articles = {fragment.article_id for fragment, _shown in laid}
+    left = {fragment.article_id for fragment, _shown in kept} | {own.article_id}
+    found = replace(
+        found, total=found.total + 1 + len(kept) - len(laid),
+        others=found.others + sum(one.aside for one, _shown in kept) - sum(one.aside for one, _shown in laid),
+        articles=found.articles + len(left - articles) - len(articles - left))
+    return found, [*kept[:len(ahead)], (own, excerpt(own, (), filing=True)), *kept[len(ahead):]]
+
+
+def _apart(laid: list, official: frozenset[str]) -> list:
+    """写到问的那样东西的那一拨里，公司自己的文件隔开摆：列的时候隔开过（retrieval.hold_back），照摆出来的几句重排以后又
+    挨到一起了。"""
+    items = {id(one[0]): one for one in laid}
+    about = hold_back([fragment for fragment, _shown in laid if not any(_kind(fragment))], official, OFFICIAL_SHARE)
+    return [items[id(fragment)] for fragment in about] + laid[len(about):]
 
 
 def _written(found, named: int, others: int) -> tuple[str, str]:
