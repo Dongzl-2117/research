@@ -10,7 +10,8 @@
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
   别的问法照样用它的数。
-- free：问的是财报这份文件的（「分析一下拼多多最近的财报」），把那一份读全，最多占一半的份量（_with_filings）。
+- free：问的是财报这份文件的（「分析一下拼多多最近的财报」），把那一份读全，最多占一半的份量；问公司报的一个数、没提
+  财报的，公司讲它的那一段也读（_with_filings）。
 - day：这一天的几篇整篇给，再拿每一篇的要点去更早的文章里找：同一位作者从前怎么说，别的作者怎么看。
 - line、here：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
@@ -30,8 +31,8 @@ from zoneinfo import ZoneInfo
 from researchlib import ask_books, ask_forms, embeddings
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
+from researchlib.filings import plain, title_parts
 from researchlib.filings import row as cells_in
-from researchlib.filings import title_parts
 from researchlib.filings.accounts import FIGURES, figures
 from researchlib.mentions import iter_alias_specs, load_company_rows
 from researchlib.own_words import OwnWords
@@ -44,6 +45,7 @@ from researchlib.retrieval import (
     CONTEXT_SHARE,
     Budget,
     Passage,
+    Query,
     Retrieval,
     _article_rows,
     _EvidenceCopies,
@@ -320,7 +322,8 @@ def _with_filings(
     within = (scope, official_ids(sources), load_company_rows(conn))
     asked, articles = asked_filings(conn, found.query, *within)
     if not articles:
-        return found.passages
+        told = _reported(conn, found.query, within)
+        return _merge([[*told, *found.passages]], purpose) if told else found.passages
     # 问里面哪一块的，搜索页最前面摆的那一段一定读到：最近那一份没讲分红的，它在前面那一份里。
     first = [] if asked.whole else _filings_ahead(conn, found.query, *within, alone=False)[0]
     reading = asked.reading(articles, FILINGS_READ)
@@ -350,6 +353,16 @@ def _with_filings(
             reading, others = others[:1], []
     told = [passage for fragment in first for passage in fragment.blocks]
     return _merge([[*own, *told, *found.passages]], purpose)
+
+
+def _reported(conn, query: Query, within: tuple) -> list[Passage]:
+    """没说要看财报，问的是公司报的一个数、它为什么变（「特斯拉的毛利率为什么下降」）：搜「特斯拉财报 毛利率为什么下降」
+    先摆的那一段也读。按相关度找，排在前面的是作者的文章；12-24 在线上试了 60 个这样的问题，14 个没读到这一段。
+    """
+    if not plain.asks_a_number(query.raw):
+        return []
+    ahead, _part = _filings_ahead(conn, replace(query, raw=f"{query.raw} 财报"), *within, alone=False)
+    return [passage for fragment in ahead for passage in fragment.blocks]
 
 
 def _told(rows: list[dict]) -> int:

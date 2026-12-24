@@ -1,0 +1,89 @@
+"""大白话换成财报里的叫法。
+
+读者问「赚了多少钱」「欠了多少债」「开了多少家店」「汽车卖了多少辆」，财报写的是净利润、有息负债、门店数量、交付量，没有一段
+写着「赚了」。在财报里找之前先换过来（retrieval._filings_ahead），作者的文章照读者的原话找。
+"""
+
+from __future__ import annotations
+
+import re
+
+from researchlib.filings import metric
+from researchlib.filings.accounts import TOTALS
+from researchlib.filings.topic import Groups
+
+_MANY = "(?:多少|几)"
+_YET = "(?:了?(?:吗|没有?|么))?"
+_STILL = "(?:还在?|一直在?|仍然?在?|又)?"
+# 「信用亏损」「累计亏损」说的不是这一期亏了多少。
+_LOSS = r"(?<!信用|减值|累计|弥补|汇兑|兑换)(经营|营业|净)?亏损(?!合同|率)"
+_SAID = tuple((re.compile(said), name) for said, name in (
+    (rf"(?:一共|总共|现在|目前)?(?:开了?|有)?{_MANY}[家间个](?:门店|店铺|专卖店|直营店|仓储店|店)", "门店数量"),
+    (rf"(?:账上|手[里上头])?还?有{_MANY}钱|钱[多够]不[多够]", "现金储备"),
+    (rf"[欠借](?:了|着|下)?{_MANY}[钱债]|(?:负债|债务|欠债|借款)[多重高大]不[多重高大]", "有息负债"),
+    (rf"(?:交付|卖|售)(?:出去?|掉)?了?{_MANY}万?辆(?:新?车|汽车|电动车)?", "交付量"),
+    (rf"(?:出货|卖|售)(?:出去?|掉)?了?{_MANY}万?[台部](?:手机)?", "出货量"),
+    (rf"[卖销]了?{_MANY}钱|卖[得的](?:怎么样|如何|好吗|好不好)", "收入"),
+    (rf"(?:分红|派息)(?:[分派]了?)?{_MANY}钱?|每股[分派]了?{_MANY}钱?", "分红"),
+    (rf"回购(?:花?了)?{_MANY}(?:股票|股份|股|钱)?", "回购"),
+    (rf"{_STILL}(?:[赚挣亏]不[赚挣亏]钱?|[赚挣亏](?:到|掉|损)?了?{_MANY}钱?|[赚挣亏]钱{_YET})", "利润"),
+    (rf"{_STILL}(?:扭亏|盈利|亏损|[赚亏])了(?:吗|没有?|么)?|(?:还|一直|仍)在亏(?!损)", "利润"),
+    # 亏损扩大就是利润下降。财报里那一行、那一句，盈利的时候和亏损的时候是同一处。
+    (rf"{_LOSS}([^，。；？！\s]{{0,6}}?)(?:有所)?(?:扩大|增[加大]|加[大剧]|变大)|增亏", r"\1利润\2下降"),
+    (rf"{_LOSS}([^，。；？！\s]{{0,6}}?)(?:有所)?(?:收窄|缩[小窄]|减少|降低|变[小窄])|减亏", r"\1利润\2上升"),
+    (rf"{_STILL}{_LOSS}", r"\1利润"),
+    (r"(?:什么时候|何时|哪一?年)?(?:开始)?扭亏(?:为盈)?的?", "利润"),
+    (r"卖车", "汽车"),
+    (rf"占(?:比|到)?(?:是|有)?(?:{_MANY}|几成|多[大高少])", "占比"),
+    (rf"[投砸](?:入|资|进去)?了?{_MANY}钱?", "投入"),
+))
+# 问的是公司报的一个数：指标、收入和利润，还有几家店、卖了几辆、占几成、涨得多快。
+_COUNTED = re.compile(
+    "门店数|交付量|出货|销[售量]|分红|派息|股息|回购|员工|雇员|库存|预收|日活|月活|用户数|付费|不良|拨备|坏账|产能|单量|订单|占比|份额"
+    "|同店|客单价|单价|售价|成交额|gmv|保费|浮存金|息差|存款|贷款|新业务价值|会员费|续[费约]率|复购率|翻台率|渗透率|周转|增速|增长"
+    "|多[少大高快]", re.I)
+
+
+# 和一块业务一起问的：「直销占比多高」「流媒体赚钱了吗」「AI 投了多少钱」。
+_SHARE = re.compile("占比|份额")
+_SPENT = re.compile("投入")
+_SOLD = (1.0, ("收入", "营收"))
+
+
+def _things(groups: Groups) -> tuple[Groups, Groups, bool]:
+    """问的是哪一块业务的几个词，问它哪个数的几个词，问没问占几成。"""
+    kinds: dict[str, list] = {"thing": [], "number": [], "share": []}
+    for group in groups:
+        said = group[1][0]
+        a_number = metric.named(said) or TOTALS.fullmatch(said) or _SPENT.fullmatch(said)
+        kinds["share" if _SHARE.fullmatch(said) else "number" if a_number else "thing"].append(group)
+    return kinds["thing"], kinds["number"], bool(kinds["share"])
+
+
+def sold(groups: Groups) -> Groups:
+    """问一块业务占几成的，改找它收入多少：茅台的表里，直销只写了卖了多少钱。不是问这个的是空的。"""
+    things, numbers, share = _things(groups)
+    return [*things, *(numbers or [_SOLD])] if things and share else []
+
+
+def things(groups: Groups) -> Groups:
+    """只留问的是哪一块业务。没问是哪一块的、没问它哪个数的，是空的。"""
+    things, numbers, share = _things(groups)
+    return things if numbers or share else []
+
+
+def reported(text: str) -> str:
+    """问题里的大白话换成财报里的叫法，别的字不动。"""
+    for said, name in _SAID:
+        text = said.sub(rf" {name} ", text)
+    return text
+
+
+# 「开市客为什么这么赚钱」「靠什么赚钱」问的是它的生意，不是哪一期赚了多少。
+_HOW_IT_EARNS = re.compile("(?:为什么|为何|怎么|如何|[靠凭]的?是?什么)(?:[就还]|能|会|可以|[这那]么)*[赚挣]钱")
+
+
+def asks_a_number(text: str) -> bool:
+    """问的是公司在财报里报的一个数，或者它为什么变。"""
+    text = reported(_HOW_IT_EARNS.sub("", text))
+    return bool(metric.asked(text) or TOTALS.search(text) or _COUNTED.search(text))

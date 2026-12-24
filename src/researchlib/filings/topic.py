@@ -20,16 +20,22 @@ from researchlib.ask_quotes import squash
 from researchlib.filings import NAME_ROW, metric, name_above, payout, row
 from researchlib.filings.accounts import TOTALS, figures, item, rows
 
+# 农夫山泉、泡泡玛特的利润表上，收入叫「收益」。同一份里「其他收益」「全面收益」说的还是别的，只认这几种写法。
+_AS_GAINS = re.compile(r"^收益(?:总额)?(?:[（(][^）)]*+[）)])?：", re.M)
+_GAINS = ("录得收益", "总收益", "的收益", "销售收益", "分部收益", "年 收益")
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
     ("库存", "存货"), ("分红", "派息", "股息", "股利"), ("回购", "购回"), ("开支", "支出", "费用"), ("营收", "收入"),
-    ("利润", "溢利", "盈利"),
+    ("利润", "溢利", "盈利", "亏损", "减亏"),
     ("海外", "境外", "国外", "国际市场", "国际业务", "国际电商", "国际分部", "亚太", "美洲", "欧洲"),
     ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"),
     ("净息差", "净利息收益率"), ("门店", "零售点", "销售点", "专卖店"),
+    ("包装水", "包装饮用水", "瓶装水"), ("茶饮料", "即饮茶", "茶类饮料"),
     ("用户", "活跃账户"), ("充电站", "超充站"), ("云", "云业务", "云服务", "云计算", "智能云"),
-    ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"),
+    ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"), ("labubu", "the monsters"),
 )
+# 问「卖了多少辆」找的是交付量（plain），比亚迪只写销量。问销量的，写着销量的那一句先摆，不找交付量。
+_ALSO = {"交付量": ("销量", "销售量"), "出货量": ("销量", "销售量")}
 # 美股的财报是英文，配了中文的只有常用的科目和指标，一段里头一次写到的那一处（glossary）。读者常问的，照英文也找。
 _ENGLISH = {
     word: said.split("/")
@@ -128,10 +134,12 @@ _QUARTER = re.compile(r"(?<!前)[一二三四]季|[本该]季|[三3]个月|止�
 _LONGER = re.compile(
     r"年度|全年|财年|止一年|[上下]半年|(?:[六九]|十二|6|9|12)个月|前三季|(?<!本)报告期内"
     r"|\b(?:year|(?:six|nine|twelve) months) ended\b|\b(?:fiscal|full)[ -]year\b", re.I)
-# 往哪边变、为什么变。问的是变的那件事：读者写「下滑」，财报写「减少」「下降」，写没写到这几个字不挑。
+# 往哪边变、为什么变、有多大。问的是变的那件事：读者写「下滑」，财报写「减少」「下降」，写没写到这几个字不挑；「有多大」
+# 「花了多少」「手里还有多少」财报里都不这么写。
 _TURNED = re.compile(
     r"(?:上升|上涨|下降|下滑|下跌|增长|增加|增多|减少|提高|提升|降低|回落|回升|扩大|收窄|缩小|改善|恶化|变[化动高低多少大小好差]"
-    r"|放缓|放慢|加[速快]|减速|走[高低强弱]|承压|大[增减涨跌]|原因|[涨跌])+")
+    r"|放缓|放慢|加[速快]|减速|走[高低强弱]|承压|大[增减涨跌]|原因|[涨跌]|有?多[大高低少快慢强]|[高低大小多少快慢]不[高低大小多少快慢]"
+    r"|[花涨跌降升增掉]了|缩水|手[里上头]|怎么样|如何|影响)+")
 _YEAR_ALONE = re.compile(
     r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
 _SET_ASIDE = re.compile("(?:的|之)?(?:拨备|跌价|减值)")  # 问库存，「存货拨备」说的是提了多少拨备
@@ -161,7 +169,7 @@ def named(groups: Groups, asked: str = "") -> Groups:
             every.append((weight, ["数量"]))
             forms = [thing, *forms]
         same = [other for words in _SAME if set(words) & set(forms) for other in words]
-        said = [word for form in forms for word in _ENGLISH.get(form, ())]
+        said = [word for form in forms for word in (*_ALSO.get(form, ()), *_ENGLISH.get(form, ()))]
         every.append((weight, list(dict.fromkeys([*forms, *same, *said]))))
     return every
 
@@ -279,6 +287,8 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
     """
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
+    elif any("收入" in forms for _weight, forms in groups) and any(_AS_GAINS.search(one["body"]) for one in chunks):
+        groups = [(weight, [*forms, *_GAINS] if "收入" in forms else forms) for weight, forms in groups]
     if len(groups) > 1 and (asked := metrics(groups)):
         totals = _totals(chunks) if len(asked) < len(groups) else {}
         return _together([_lines(chunks, [group], longer, alone=False) for group in asked], why, totals)
@@ -586,17 +596,20 @@ def _worth(
         said = _said(cells.label, words)
         if cells.why and not said and not _said(" ".join(cells.names), words):  # 只在解释别的数的原因时提到
             return 0.0
-        named_here = len(titled | said) == len(words) and not _TRANSLATED.search(cells.label)
+        # 「直销：营业收入 520 亿元；营业成本 37 亿元」，问直销收入的就是这一格。
+        cell = len(words) > 1 and bool(said) and len(said | _said(" ".join(cells.names), words)) == len(words)
+        named_here = (cell or len(titled | said) == len(words)) and not _TRANSLATED.search(cells.label)
         off = only.row_off(cells.label, cells.names, heading, below) if only else 0.0
         # 「研发投入」这一节的表里是 53.6 亿元，费用表里的「研发费用」是 44.4 亿元：标题写着读者说的那一样的，就是它。
         section = only is not None and words[0][0] in cells.label and (only.held or words[0][0] in heading)
         just = len(words) == 1 and _just(line, cells.label, words[0])
-        best = section or (only.summed_up(cells.label) if only else just)
+        best = section or cell or (only.summed_up(cells.label) if only else just)
         # 同一个数，写着为什么变的那张表先摆。只写变了百分之几、没写是多少的不先摆；问占收入几成的（「销售费用率」），
         # 金额和原因都不是答案；一次问几样的，先看哪一段几样都有。
         told = alone and cells.reasoned and (just or len(words) > 1) and any(
             map(_AMOUNT.match, cells.names)) and not (only and only.per_sales)
-        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words)) + 0.07 * told) + 0.02 * best - 0.2 * off
+        exact = 0.1 * (cell or len(said) == len(words))
+        return 0.15 + named_here * (0.15 + exact + 0.07 * told) + 0.02 * best - 0.2 * off
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题

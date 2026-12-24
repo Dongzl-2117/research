@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import free_cash, has_sentence, movers, payout, regions, results, title_parts
+from researchlib.filings import free_cash, has_sentence, movers, payout, plain, regions, results, title_parts
 from researchlib.filings import row as filing_row
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
 from researchlib.filings.topic import (
@@ -1362,7 +1362,8 @@ def asked_filings(
     within = sorted(official.intersection(scope.source_ids))
     if not ids or not within or query.author_intent or query.authors or scope.article_id or scope.tree_id:
         return None, []
-    found = asked(_unnamed(query.raw, company_rows), datetime.now(ZoneInfo("Asia/Shanghai")).date())
+    said = _unnamed(plain.reported(query.raw), company_rows)
+    found = asked(said, datetime.now(ZoneInfo("Asia/Shanghai")).date())
     if found is None:
         return None, []
     return found, [article for article in _filings_of(conn, ids, replace(scope, source_ids=within))
@@ -1413,6 +1414,9 @@ def _filings_ahead(
     搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），先给看它报收入和利润的那几行。问到里面哪一块
     的（「茅台年报 直销」），给公司自己讲它的那几句（filings.topic）；最近那一份没讲的，往前找到讲了的，都没讲的不摆。
     """
+    if (said := plain.reported(query.raw)) != query.raw:  # 「赚了多少钱」照「利润」找
+        query = replace(analyze(conn, said, (), company_rows=company_rows, literal=True),
+                        authors=query.authors, author_intent=query.author_intent)
     found, articles = asked_filings(conn, query, scope, official, company_rows)
     if found is None and alone:
         within = replace(scope, source_ids=sorted(official.intersection(scope.source_ids)))
@@ -1441,18 +1445,33 @@ def _filings_ahead(
         chunks[row["article_id"]].append(row)
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
-    told = _tellings(query, found, groups, chunks.values())
-    ahead = [one for one in islice(told, len(wanted)) if one]
+
+    def fewer(groups: Groups) -> list[_Read]:
+        told = _lately(query, found, groups, chunks.values(), len(wanted)) if groups else []
+        return [one for one in told if one.score >= TOLD and _with_number(one.shown)]
+
+    ahead = _lately(query, found, groups, chunks.values(), len(wanted))
+    if all(one.score < TOLD for one in ahead):  # 「腾讯财报 游戏占多少」，腾讯没说占几成，说了收入多少
+        ahead = fewer(plain.sold(groups)) or ahead
+    # 「阿里巴巴财报 云毛利率」，没报这个数的，看它怎么讲这块业务。
+    ahead = ahead or fewer(plain.things(groups))
+    if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
+        # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
+        return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
+    return [one.shown for one in ahead], True
+
+
+def _lately(query: Query, found: Asked, groups: Groups, filings: Iterable[list[dict]], wanted: int) -> list[_Read]:
+    """最近的 wanted 份财报（filings 从近到远）里讲问的这一块的那几段；没好好讲的，往前找到讲了的。"""
+    told = _tellings(query, found, groups, filings)
+    ahead = [one for one in islice(told, wanted) if one]
     before, again = tee(one for one in told if one)  # 前几份用得着了才看，一份份往前，找到就停
     if all(one.score < TOLD for one in ahead):
         if one := next((one for one in before if one.score >= TOLD), None) or next(again, None):
             ahead = sorted([*ahead, one], key=lambda one: one.score < TOLD)[:1]
     if not any(one.full and one.way >= 0 for one in ahead):
         ahead = _further(ahead, (one for one in again if one.score >= TOLD), _way_asked(query))
-    if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
-        # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
-        return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
-    return [one.shown for one in ahead], True
+    return ahead
 
 
 @dataclass
