@@ -28,7 +28,7 @@ from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_row
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import citation_hash
-from researchlib.filings import is_filing
+from researchlib.filings import books, is_filing
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
@@ -75,7 +75,7 @@ from researchlib.views import format_recent_company_views, quote_repeats, same_p
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
-from researchlib.web import article_ask, queries
+from researchlib.web import article_ask, filing_brief, queries
 from researchlib.web.assets import STATIC_DIR, asset_url
 from researchlib.web.daybrief import compose_day_brief
 from researchlib.web.excerpt import EXCERPT_MIN_CHUNKS, build_outline, local_occurrence, locate
@@ -1472,16 +1472,18 @@ def companies_page(request: Request):
     )
 
 
-def _company_tab(params, has_views: bool) -> str:
-    """公司页开哪一页。一条判断都没有的公司只有文章。
+def _company_tab(params, *, views: int, articles: int, filings: int) -> str:
+    """公司页开哪一页。一条判断都没有的公司只有文章和财报，深入谈它的文章也没有的先开财报。
 
     没写 tab 的旧链接按带的参数认：筛判断的（views、thesis、stance、vpage）去「判断」，筛文章的（depth、page）
     去「文章」，只带作者的去「判断」看这位作者怎么说，什么都不带是概览。
     """
-    if not has_views:
-        return "articles"
     tab = params.get("tab") or ""
-    if tab in company_brief.TABS:
+    if tab == "filings" and filings:
+        return tab
+    if not views:
+        return "articles" if articles or tab == "articles" or not filings else "filings"
+    if tab in company_brief.TABS and tab != "filings":
         return tab
     if any(params.get(key) for key in ("views", "thesis", "stance", "vpage", "mech")):
         return "views"
@@ -1492,9 +1494,10 @@ def _company_tab(params, has_views: bool) -> str:
 
 @router.get("/companies/{company_id}")
 def company_page(request: Request, company_id: int):
-    """一家公司。有判断的分三页：概览（各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候谈它）。
+    """一家公司。分四页：概览（最近一期财报、各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候
+    谈它）、财报（几年的数、每一期）。没有判断的没有前两页，没收财报的没有最后一页。
 
-    每一页只取自己要的数。判断和论点都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
+    每一页只取自己要的数。判断、论点、财报里的数都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
     """
     settings = request.app.state.settings
     zone = settings.display_timezone
@@ -1520,16 +1523,16 @@ def company_page(request: Request, company_id: int):
         )
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
         theses = thesis_map.present(thesis_map.stored(conn, company_id), items, company["name_zh"])
-        tab = _company_tab(params, bool(items))
+        filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
+        tab = _company_tab(params, views=len(items), articles=who["deep_total"], filings=len(filings))
         context = {
             "nav": "companies",
             "title": company["name_zh"],
             "company": company,
             "market": market_label(company["market"]),
             "tab": tab,
-            "tabs": company_brief.tabs(company_id, len(items), who["deep_total"]),
+            "tabs": company_brief.tabs(company_id, len(items), who["deep_total"], len(filings)),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
-            "filings": _company_filings(conn, company, sources),
             "active_author": author,
             "views_pending": pending,
             "sources": sources,
@@ -1558,29 +1561,17 @@ def company_page(request: Request, company_id: int):
             )
             company_brief.decorate_views(block["items"], quote_repeats)
             block.update(pending=pending, pending_author=author)
+            filing_brief.weave(block["groups"], filing_brief.marks(filings, zone))
             context["views"] = block
+        elif tab == "filings":
+            context["shelf"] = filing_brief.shelf(filings, company, zone)
+            context["filings_total"] = len(filings)
         else:
             company_brief.decorate_views(items, quote_repeats)
+            context["filing"] = filing_brief.overview(filings, company, zone)
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
-
-
-FILINGS_SHOWN = 4
-
-
-def _company_filings(conn, company, sources) -> dict | None:
-    """公司页顶上那一行「官方财报」：最近几期，全部有几份。没收这家的财报就没有这一行。"""
-    official = [source for source in sources if source.kind in OFFICIAL_KINDS]
-    rows = queries.company_filings(conn, int(company["id"]), [source.id for source in official], FILINGS_SHOWN)
-    if not rows:
-        return None
-    name = company["name_zh"]
-    return {
-        "items": [{"id": row["id"], "label": row["title"].split(name, 1)[-1] or row["title"]} for row in rows],
-        "total": rows[0]["total"],
-        "author": official[0].author,
-    }
 
 
 def _company_authors(source_stats, by_id: dict, settings) -> dict:

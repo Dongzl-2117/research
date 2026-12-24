@@ -1,0 +1,37 @@
+{# 概览头一块：最近一期财报。钱从哪几块来、哪块多了少了、公司自己说为什么；别的留在「财报」一栏。 #}
+{% from "_filing_parts.html" import figure %}
+{% macro because(why) %}<a class="fb-why" href="{{ why.href }}"{% if why.english %} lang="en"{% endif %}>{{ why.text }}</a>{% endmacro %}
+<section class="fb-block" aria-labelledby="fb-h">
+  <div class="block-head">
+    <h2 id="fb-h">最近一期财报</h2>
+    <p class="block-note"><a href="{{ filing.href }}">{{ filing.name }}</a> · <time class="num" datetime="{{ filing.date }}">{{ filing.date }}</time> 发布 · <a href="{{ filing.all }}">全部 {{ filing.total }} 份</a></p>
+  </div>
+  <div class="fb">
+    <p class="fb-figures">{% for item in filing.figures %}{{ figure(item, "fb-figure") }}{% endfor %}</p>
+    {% if filing.parts %}
+    <ul class="fb-parts{% if not filing.reasoned %} is-plain{% endif %}" aria-label="收入从哪几块来{% if filing.parts_of %}（{{ filing.parts_of }}）{% endif %}">
+      <li class="fb-part fb-head" aria-hidden="true"><span class="fb-name">{% if filing.parts_of %}{{ filing.parts_of }}{% endif %}</span><span></span><span class="fb-share">占收入</span><span class="fb-grew">同比</span><span class="fb-why">公司说的原因</span></li>
+      {% for part in filing.parts %}
+      <li class="fb-part">
+        <a class="fb-name" href="{{ part.href }}"{% if part.official %} title="{{ part.official }}"{% endif %}>{{ part.name }}</a>
+        <span class="fb-bar" aria-hidden="true"><i style="width: {{ part.bar }}%"></i></span>
+        <span class="fb-share num">{{ part.share }}</span>
+        <span class="fb-grew num">{{ part.grew }}</span>
+        {% if part.why %}{{ because(part.why) }}{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if filing.net %}
+    <ul class="fb-parts fb-net" aria-label="净利润为什么没跟着收入走">
+      {% for item in filing.net %}
+      <li class="fb-part">
+        <span class="fb-name">{{ item.name }}</span><span></span><span></span>
+        <span class="fb-grew num">{{ item.grew }}</span>
+        {% if item.why %}{{ because(item.why) }}{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</section>

@@ -1,0 +1,5 @@
+{# 财报里的一个数：叫什么、多少、比上年同期，点开是财报里那一段。 #}
+{% macro figure(item, cls) %}
+{% if item %}<a class="{{ cls }}" href="{{ item.href }}"><span class="fig-label">{{ item.label }}</span><b class="num">{{ item.text }}</b>{% if item.grew %}<span class="fig-grew num">{{ item.grew }}</span>{% endif %}</a>
+{% else %}<span class="{{ cls }}"></span>{% endif %}
+{% endmacro %}

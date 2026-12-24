@@ -944,6 +944,12 @@ def get_company(conn, company_id: int):
     ).fetchone()
 
 
+def companies_by_id(conn) -> dict[int, dict]:
+    """全部公司，连问库里问到才添的（asked_at）也在：财报区列的是财报，收了谁的就有谁。"""
+    rows = conn.execute("SELECT id, ticker, name_zh, name_en, market, aliases FROM companies").fetchall()
+    return {row["id"]: row for row in rows}
+
+
 def company_depth_counts(conn, company_id: int, source_ids: list[str]):
     return conn.execute(
         f"""
@@ -1120,23 +1126,6 @@ def company_source_stats(conn, company_id: int, source_ids: list[str]):
         GROUP BY a.source_id
         """,
         (company_id, source_ids),
-    ).fetchall()
-
-
-def company_filings(conn, company_id: int, source_ids: list[str], limit: int):
-    """这家公司自己的财报，报告期新的在前（更正版会晚发一年，按公告日期排就跑到前面去了）。total 是一共几份。"""
-    if not source_ids:
-        return []
-    return conn.execute(
-        f"""
-        SELECT a.id, a.title, count(*) OVER ()::int AS total
-        FROM article_mentions m
-        JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
-        WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth <> 'passing'
-        ORDER BY a.raw_meta->>'period_end' DESC, a.published_at DESC, a.id DESC
-        LIMIT %s
-        """,
-        (company_id, source_ids, limit),
     ).fetchall()
 
 

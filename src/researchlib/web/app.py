@@ -35,6 +35,7 @@ from researchlib.web.assets import (
     asset_version,
     hashed_media,
 )
+from researchlib.web.filing_pages import router as filing_router
 from researchlib.web.mcp import mcp
 from researchlib.web.routes import TEMPLATES, render_page, router
 from researchlib.web.search_pages import router as search_router
@@ -137,6 +138,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
     app.include_router(mcp)
     app.include_router(ask_router)
     app.include_router(search_router)
+    app.include_router(filing_router)
     app.include_router(router)
 
     if app.state.settings.experiments_enabled:

@@ -32,7 +32,7 @@ logger = logging.getLogger("researchlib.filings.books")
 
 @dataclass(frozen=True)
 class Cell:
-    """一个数。value 是整元，last 是上年同期，grew 是同比（%）。article_id 是哪份财报，title 是它的标题，at 是第几段。"""
+    """一个数。value 是整元，last 是上年同期，grew 是同比（%）。在哪份财报（article_id，标题 title）的第几段（at）。"""
 
     value: float
     article_id: int
