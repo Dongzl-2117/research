@@ -38,7 +38,8 @@ def run(out: str) -> None:
             listed = []
             for item in page["passages"] if page else []:
                 # 收着的几句读者先看不到，不算。
-                first = re.sub(r'<(p|span|tr|div) class="(?:[a-z]+ )*rest".*?</\1>', " ", str(item["words"]), flags=re.S)
+                first = re.sub(
+                    r'<(p|span|tr|div) class="(?:[a-z]+ )*rest".*?</\1>', " ", str(item["words"]), flags=re.S)
                 text = html.unescape(re.sub(r"<[^>]+>", "", f"{item['title']} {item['heading']} {first}"))
                 found = re.search(r"/articles/(\d+)\?chunk=(\d+)", item["url"])
                 said = [any(form.lower() in text.lower() for form in term.forms) for term in terms]

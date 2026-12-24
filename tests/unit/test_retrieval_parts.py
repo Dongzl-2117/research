@@ -842,40 +842,46 @@ def test_a_name_cut_in_two_needs_both_halves_unless_one_of_them_is_everywhere():
     """「海螺水泥」切成「海螺」「水泥」去找：只写着「水泥」的说的是别家。「股份」谁都有，写着「洋河」就是它。"""
     from researchlib.retrieval import ASIDE_UP_TO, Term, _partly, _told_apart
 
-    def told(halves, wrote, titles=(), by_words=False, between=""):
-        """wrote：每段正文写着哪几个词。返回写到的是第几段、没写到的是什么、那几段里只写着哪几个词。"""
-        query = _query(raw=between.join(halves), terms=[
-            Term(half, "word", group, forms=[half], idf=idf) for group, (half, idf) in enumerate(halves.items())])
-        blocks = [
-            replace(_passage(n, 0, 9.0 - n / 100, 2025), matched=list(words), title=dict(titles).get(n, "随手记"))
-            for n, words in enumerate(wrote)
+    def told(name, words, wrote, *, titles=(), by_words=False):
+        """words：切成哪几个词，各有多少见。wrote：每条各块写着哪几个词。返回写到的是第几条、没写到的是什么、只写着哪几个。"""
+        query = _query(raw=name, terms=[
+            Term(word, "word", group, forms=[word], idf=idf) for group, (word, idf) in enumerate(words.items())])
+        fragments = [
+            _fragment(*(
+                replace(_passage(n, ord_, 9.0, 2025), matched=block.split(), title=dict(titles).get(n, "随手记"))
+                for ord_, block in enumerate(blocks.split("/"))))
+            for n, blocks in enumerate(wrote)
         ]
         # 全文索引说有三篇，说的是两个词都在这一篇的哪个地方。
-        about, aside, name = _told_apart(query, [_fragment(block) for block in blocks], blocks, {"mp": 3})
-        return [one.article_id for one in about], name, _partly(query, aside, by_words)
+        about, aside, lacking = _told_apart(
+            query, fragments, [block for one in fragments for block in one.blocks], {"mp": 3})
+        return [one.article_id for one in about], lacking, _partly(query, aside, by_words)
 
-    cement = {"海螺": 7.4, "水泥": 6.7}
-    wrote = [["水泥"], ["海螺", "水泥"], [], ["海螺"]]
-    assert told(cement, wrote) == ([1], "海螺水泥", ("海螺", "水泥"))
-    assert told(cement, [["水泥"], []]) == ([], "海螺水泥", ("水泥",))
-    # 标题写着一半、这一段写着另一半，也算写全了。
-    assert told(cement, wrote, {0: "海螺的账本"}) == ([0, 1], "海螺水泥", ("海螺",))
-    spirits = {"洋河": 7.1, "股份": 3.0}
+    cement = {"海螺": 8.3, "水泥": 7.7}
+    wrote = ["水泥", "海螺 水泥", "", "海螺"]
+    assert told("海螺水泥", cement, wrote) == ([1], "海螺水泥", ("海螺", "水泥"))
+    assert told("海螺水泥", cement, ["水泥", ""]) == ([], "海螺水泥", ("水泥",))
+    # 标题写着一半、这一段写着另一半，或者接着的一块写着另一半，也算写全了。
+    assert told("海螺水泥", cement, wrote, titles={0: "海螺的账本"}) == ([0, 1], "海螺水泥", ("海螺",))
+    assert told("海螺水泥", cement, ["海螺/水泥", "海螺/"]) == ([0], "海螺水泥", ("海螺",))
     # 凭「洋河」认的，写明的也是「洋河」，不说写到了「洋河股份」。
-    assert told(spirits, [["股份"], ["洋河"], [], ["洋河", "股份"]]) == ([1, 3], "洋河", ())
+    spirits = {"洋河": 8.0, "股份": 3.9}
+    assert told("洋河股份", spirits, ["股份", "洋河", "", "洋河 股份"]) == ([1, 3], "洋河", ())
     # 只按字面找的那一次，剩下的就是凭「股份」两个字找来的，说出来。
-    assert told(spirits, [["股份"], ["洋河"]], by_words=True) == ([1], "洋河", ("股份",))
+    assert told("洋河股份", spirits, ["股份", "洋河"], by_words=True) == ([1], "洋河", ("股份",))
     # 写到它的够一页，不另放一堆，只写着「股份」的还是排在后面。
-    many = [["股份"], *[["洋河"]] * ASIDE_UP_TO]
-    assert told(spirits, many) == ([*range(1, ASIDE_UP_TO + 1), 0], "", ())
-    # 隔着空格写的两样东西。
-    assert told({"药店": 6.9, "集采": 7.6}, [["药店"], ["集采"]], between=" ") == ([], "药店和集采", ("药店", "集采"))
+    many = ["股份", *["洋河"] * ASIDE_UP_TO]
+    assert told("洋河股份", spirits, many) == ([*range(1, ASIDE_UP_TO + 1), 0], "", ())
+    # 隔着空格写的几样东西，都得有；顺带写的常见词不看。
+    assert told("药店 集采", {"药店": 6.9, "集采": 7.6}, ["药店", "集采"]) == ([], "药店和集采", ("药店", "集采"))
+    three = {"瑞幸": 5.9, "库迪": 7.5, "价格战": 5.1}
+    assert told("瑞幸 库迪 价格战", three, ["瑞幸 库迪", "瑞幸 库迪 价格战"])[:2] == ([1], "瑞幸、库迪和价格战")
+    named = {"恒立": 10.8, "液压": 8.7, "护城河": 4.0}
+    assert told("恒立液压 护城河", named, ["液压 护城河", "恒立 液压"]) == ([1], "恒立液压", ("液压",))
+    # 一口气写了四样，不分。
+    assert told("甲 乙 丙 丁", dict.fromkeys("甲乙丙丁", 7.0), ["甲", "甲 乙 丙 丁"]) == ([0, 1], "", ())
     # 库里从来没出现过的两个词，一样重。
-    assert told({"青石": 0.0, "洗衣": 0.0}, [["青石"], ["青石", "洗衣"]]) == ([1], "青石洗衣", ("青石",))
-    # 一条由几块接成：一块写着「海螺」，接着的一块写着「水泥」。
-    blocks = [replace(_passage(7, n, 9.0, 2025), matched=[half]) for n, half in enumerate(cement)]
-    query = _query(raw="海螺水泥", terms=[Term(half, "word", n, forms=[half]) for n, half in enumerate(cement)])
-    assert [len(part) for part in _told_apart(query, [_fragment(*blocks)], blocks, {})[:2]] == [1, 0]
+    assert told("青石洗衣", {"青石": 0.0, "洗衣": 0.0}, ["青石", "青石 洗衣"]) == ([1], "青石洗衣", ("青石",))
 
 
 def test_a_name_inside_another_persons_name_is_not_that_person():
