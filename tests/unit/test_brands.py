@@ -79,8 +79,14 @@ def test_counting_skips_the_same_letters_in_other_words():
 
 
 @pytest.mark.parametrize(("name", "text", "count"), [
-    ("洽洽", "原因洽洽相反，难点洽洽是人。洽洽瓜子涨价了", 1),  # 「恰恰」打成了「洽洽」
-    ("同花顺", "手里一把同花顺，同花顺的年报", 1),
+    ("洽洽", "原因洽洽相反，难点洽洽是人，笔记洽洽只是原料。洽洽瓜子涨价了", 1),  # 「恰恰」打成了「洽洽」
+    ("同花顺", "手里一把同花顺，同花顺7x24快讯，同花顺 iFinD 的统计，据同花顺数据，同花顺的年报", 1),
+    ("瑞信", "威瑞信管域名，百瑞信托和工银瑞信基金，瑞银收购瑞信", 1),
+    ("益丰", "日益丰富，鼎益丰暴雷，益丰大药房", 1),
+    ("保利", "保利润，保利协鑫做硅料，保利拿地", 1),
+    ("达美", "触达美国用户，达美乐的披萨，达美的枢纽", 1),
+    ("全食", "安全食品，三全食品，亚马逊收购全食", 1),
+    ("蛋壳", "鸡蛋壳，蛋壳爆雷", 1),
     ("宜家", "便宜家电、美宜家便利店，宜家的餐厅", 1),
     ("致欧", "导致欧洲涨价，致欧科技", 1),
     ("集度", "人口密集度，集度汽车", 1),
@@ -90,6 +96,16 @@ def test_counting_skips_the_same_letters_in_other_words():
 ])
 def test_what_the_library_writes_with_the_same_letters(name, text, count):
     assert times(name, text) == count
+
+
+def test_a_credit_under_a_picture_or_a_table_does_not_count():
+    assert times("QuestMobile", "资料来源：QuestMobile 制图") == times("大疆", "题图来源: 大疆") == 0
+    assert times("大疆", "大疆的飞控。题图来源：大疆") == 1
+
+
+def test_a_company_that_changed_its_name_is_asked_about_under_both():
+    assert brands.named("集度为什么失败")[0][2] == ["集度", "极越"]
+    assert brands.named("极越汽车怎么了")[0][2] == ["极越汽车", "集度", "极越"]
 
 
 def test_reading_a_question_costs_almost_nothing():

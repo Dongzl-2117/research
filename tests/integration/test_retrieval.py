@@ -1115,7 +1115,10 @@ def test_a_thing_is_found_under_every_wording_and_side_by_side_counts_in_any_of_
 
 
 def test_what_is_asked_about_is_a_name_only_when_the_dictionary_does_not_know_it(conn, settings):
-    """公司表和名单里都没有的名字，凭词典里没有这几个字来认。同一个词挨着别的字有时会切散：「OpenAI 的关系」切成「关」「系」。"""
+    """公司表和名单里都没有的名字，凭词典里没有这几个字来认。
+
+    同一个词挨着别的字有时会切散：「OpenAI 的关系」切成「关」「系」。
+    """
     from researchlib.retrieval import analyze
     from researchlib.sources import enabled_sources, load_sources
 
