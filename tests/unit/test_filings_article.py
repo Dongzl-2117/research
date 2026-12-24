@@ -5,6 +5,7 @@ import pytest
 from researchlib import filings
 from researchlib.chunks import MAX_CHARS
 from researchlib.filings.article import lead, make_chunks, parse, plain_text, spots_of, table_lines, to_html
+from researchlib.filings.glossary import as_filed
 
 URL = "https://example.invalid/a.pdf"
 BODY = f"""## 财务摘要
@@ -449,3 +450,28 @@ def test_a_table_name_goes_with_its_rows_and_not_with_the_text_below():
     # 列名写得长的一行还是表格的，下面几行照样有表名。
     rows = ["（百万美元）", "2016年 Losses and expenses incurred through the year", "2017：2016年 $656；2017年 $1,3"]
     assert filings.name_above(rows, 2) == 0
+
+
+FEES = "Membership fee revenue increased 6% to $1,412, primarily driven by new members and upgrades of old ones."
+IN_MILLIONS = "(amounts in millions, except per share data)"
+BALANCE = "| In millions | June 27, 2026 | June 28, 2025 |\n| --- | --- | --- |\n| Total assets | 5,718 | 4,945 |"
+
+
+@pytest.mark.parametrize(("blocks", "with_unit"), [
+    # 一章开头说了一次，管到这一章完，小标题隔开的几节都算。
+    (["## Item 2—Discussion", IN_MILLIONS, "### Overview", FEES, "## Item 3—Market Risk", FEES], [True, False]),
+    (["## Item 2—Discussion", IN_MILLIONS, "### Results", BALANCE, "#### Fees", FEES], [True]),
+    # 年报写在章名里。
+    ([f"## Item 7—Discussion {IN_MILLIONS}", "### Overview", FEES, "## Item 8—Statements", FEES], [True, False]),
+    # 附注的总标题和各条附注一样大。
+    (["## Item 8—Statements", "### NOTES TO THE STATEMENTS", IN_MILLIONS, "### Note 5—Equity", FEES, "### Note 6—Fees",
+      FEES, "## Item 9—Controls", FEES], [True, True, False]),
+    # 底下就是一张表的，说的是那张表。
+    (["## Item 8—Statements", "### BALANCE SHEETS", IN_MILLIONS, "(unaudited)", BALANCE, FEES], [False]),
+    (["## Item 1—Business", FEES], [False]),
+])
+def test_the_unit_a_chapter_opens_with_goes_onto_its_amounts(blocks, with_unit):
+    chunks = make_chunks(parse("\n\n".join(blocks)))
+    said = [line for chunk in chunks for line in chunk.text.split("\n") if "1,412" in line]
+    assert ["$1,412〔百万美元〕, primarily" in line for line in said] == with_unit
+    assert all(as_filed(line) == FEES for line in said)

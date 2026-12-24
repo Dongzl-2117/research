@@ -51,14 +51,16 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("effective tax rate", "有效税率"),
     (r"(?:consolidated )?net (?:income|earnings|profit)(?: \(loss\))?(?: including non-?controlling interests?)?"
      r"|net loss", "净利润"),
-    (r"(?:less:? )?(?:consolidated )?net (?:income|earnings|loss).* attributable to (?:non-?controlling|minority).*",
+    (r"(?:consolidated )?net (?:income|earnings|loss).* attributable to (?:redeemable )?"
+     r"(?:non-?controlling|minority).*",
      "少数股东损益"),
     # 「attributable to BHE」是伯克希尔下面一家子公司的，叫「归属公司股东」就认错了人。
     (r"(?:consolidated )?net (?:income|earnings|loss(?:es)?|\(?loss\)?)(?: \(loss\))? attributable to "
      r"(?:.* )?(?:common|ordinary) (?:share|stock)(?:holder|owner)s.*", "归属普通股股东的净利润"),
     (r"(?:consolidated )?net (?:income|earnings|loss(?:es)?|\(?loss\)?)(?: \(loss\))? attributable to "
      r"(?:.* )?(?:share|stock)(?:holder|owner)s.*", "归属公司股东的净利润"),
-    (r"(?:consolidated )?net (?:income|earnings|\(?loss\)?)(?: \(loss\))? attributable to .*", "归属母公司的净利润"),
+    (r"(?:consolidated )?net (?:income|earnings|\(?loss\)?)(?: \(loss\))? attributable to (?!participating\b).*",
+     "归属母公司的净利润"),
     (r"(?:(?:basic|diluted) )?(?:net )?(?:income|earnings)(?: \(loss\))? per .*(?:share|ads).*", "每股收益"),
     ("(?:cash )?dividends?(?: declared)? per .*share.*", "每股股息"),
     ("(?:cash )?dividends?(?: declared)?", "股息"),
@@ -90,8 +92,10 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("(?:short-term |long-term |current )?(?:deferred|unearned) (?:revenues?|income|membership fees)(?:, .*)?"
      "|contract liabilities", "递延收入（合同负债）"),
     ("commercial paper", "商业票据"),
-    ("(?:long-term|term) debt(?:,? .*)?|long-term borrowings|convertible (?:senior )?notes.*", "长期债务"),
-    ("short-term (?:debt|borrowings)|current portion of .*debt.*|current maturities of .*", "短期债务"),
+    ("(?:long-term|term) debt(?:,? .*)?|long-term borrowings|convertible (?:senior )?notes.*"
+     "|debt(?: and finance leases)?, net of current portion", "长期债务"),
+    ("short-term (?:debt|borrowings)|current portion of .*(?:debt|borrowings).*|current maturities of .*", "短期债务"),
+    ("borrowings", "借款"), ("notes payable and other borrowings", "票据和其他借款"),
     ("(?:long-term )?operating lease liabilities|lease liabilities", "租赁负债"),
     ("other current liabilities", "其他流动负债"),
     ("other (?:non-?current |long-term )?liabilities", "其他非流动负债"),
@@ -134,9 +138,126 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("tariffs?(?: and .*)?", "关税"),
     ("outlook|guidance|business outlook", "展望"),
     ("comparable (?:store )?sales|same-store sales|comparable sales", "同店销售"),
+    # 存货、固定资产、无形资产这几张明细表
+    ("raw materials(?: and supplies)?", "原材料"),
+    ("work[ -]in[ -](?:process|progress)", "在制品"),
+    ("finished (?:goods|products)", "产成品"),
+    ("land", "土地"),
+    ("buildings", "房屋"),
+    ("land and buildings", "土地和房屋"),
+    ("buildings and (?:building )?improvements", "房屋及改良"),
+    ("leasehold improvements", "租入资产改良"),
+    ("machinery and equipment", "机器设备"),
+    ("computer equipment", "计算机设备"),
+    ("computer equipment and software", "计算机设备和软件"),
+    ("furniture,? (?:and )?fixtures(?:,? and (?:other|equipment))?", "家具和装置"),
+    ("(?:capital )?(?:construction|work)[ -]in[ -](?:process|progress)", "在建工程"),
+    ("accumulated depreciation", "累计折旧"),
+    ("accumulated amortization", "累计摊销"),
+    ("accumulated depreciation and amortization", "累计折旧和摊销"),
+    ("property(?:, plant,?)? and equipment, gross|gross property, plant,? and equipment", "固定资产原值"),
+    ("long-lived assets", "长期资产"),
+    ("customer relationships", "客户关系"),
+    ("developed technology", "已开发技术"),
+    ("trade ?marks?", "商标"),
+    ("trade ?names?", "商号"),
+    ("trade ?(?:marks?|names?) and trade ?(?:marks?|names?)", "商标和商号"),
+    ("patents", "专利"),
+    ("(?:finite|definite)-lived intangible assets", "使用寿命有限的无形资产"),
+    ("indefinite-lived intangible assets", "使用寿命不确定的无形资产"),
+    # 资产负债表上不太常问的
+    ("restricted cash", "受限资金"),
+    ("marketable debt securities", "可流通债券"),
+    ("marketable equity securities", "可流通股票"),
+    ("non-?marketable (?:equity )?(?:securities|investments)", "非上市股权投资"),
+    ("equity[ -]method investments", "权益法投资"),
+    ("prepaid expenses and other assets", "预付及其他资产"),
+    ("contract assets", "合同资产"),
+    ("other receivables", "其他应收款"),
+    ("amounts? due from related parties", "应收关联方款项"),
+    ("amounts? due to related parties", "应付关联方款项"),
+    ("assets held for sale", "持有待售资产"),
+    ("liabilities held for sale", "持有待售负债"),
+    ("loans", "贷款"),
+    ("allowances? for credit losses", "信用损失准备"),
+    ("allowances? for loan losses", "贷款损失准备"),
+    ("accrued and other(?: current)? liabilities", "应计及其他负债"),
+    ("income tax(?:es)? payable", "应交所得税"),
+    ("taxes payable", "应交税费"),
+    ("(?:net )?deferred (?:income )?tax liabilit(?:y|ies)", "递延所得税负债"),
+    ("deferred (?:income )?tax(?:es)?", "递延所得税"),
+    (r"commitments and contingencies(?: \([^()]*\))?", "承诺及或有事项"),
+    ("purchase (?:obligations|commitments)", "采购承诺"),
+    ("preferred stock(?:,.*)?", "优先股"),
+    ("common stock and (?:additional )?paid-in capital.*", "普通股股本和资本公积"),
+    ("(?:common stock|ordinary shares)[, ].*par value.*", "普通股股本"),
+    ("non-?controlling interests?", "少数股东权益"),
+    (r"accumulated other comprehensive (?:income|\(?loss\)?).*", "累计其他综合损益"),
+    ("working capital", "营运资金"),
+    ("thereafter", "以后年度"),
+    # 利润表
+    ("net interest income", "净利息收入"),
+    ("non-?interest (?:revenues?|income)", "非利息收入"),
+    ("provisions? for credit losses", "信用损失计提"),
+    ("net charge-offs", "净核销"),
+    ("interest", "利息"),
+    (r"interest, net|interest (?:\(income\) expense|expense \(income\)), net", "利息净支出"),
+    (r"interest income \(expense\)", "利息收支"),
+    ("interest income and other", "利息和其他收入"),
+    (r"interest and other (?:\(income\) expense|income \(expense\)|expense \(income\))", "利息和其他收支"),
+    (r"other \((?:income|expenses?)\) (?:income|expenses?)", "其他收支"),
+    ("other revenues?", "其他收入"),
+    ("loss(?:es)? before (?:provision for )?income tax(?:es)?", "税前利润"),
+    (r"income tax(?:es)? (?:\((?:benefit|provision|expense)\) (?:benefit|provision|expense)"
+     r"|(?:benefit|provision) \((?:benefit|provision|expense)\)|benefit)", "所得税"),
+    ("effective income tax rate", "有效税率"),
+    (r"other comprehensive (?:income|loss)(?:[ /]{1,2}\(loss\))?(?:, net of tax(?:es)?)?", "其他综合损益"),
+    ("weighted[ -]average (?:number of )?(?:common |ordinary )?shares(?: outstanding)?", "加权平均股数"),
+    # 现金流量表
+    ("adjustments to reconcile .{0,120}(?:operating activities|operations|operating cash flows)",
+     "净利润调节为经营活动现金流"),
+    ("(?:net )?changes? in (?:certain )?(?:operating )?assets and liabilities(?:, net of .*)?", "营运资产和负债的变动"),
+    ("(?:effects?|impacts?) of (?:changes in )?(?:currency )?exchange rates?.*|exchange rate effects? on cash.*",
+     "汇率影响"),
+    ("purchases of (?:marketable |available-for-sale )?equity securities", "购买股票"),
+    ("(?:proceeds from )?sales? of (?:marketable |available-for-sale )?equity securities", "出售股票"),
+    ("purchases? of (?:(?:marketable|available-for-sale|debt) )*securities"
+     "|purchases? of (?:short-term |long-term |other )?investments", "购买投资"),
+    ("(?:proceeds from )?sales? of (?:(?:marketable|available-for-sale|debt) )*securities"
+     "|(?:proceeds from )?sales? of (?:short-term |long-term |other )?investments", "出售投资"),
+    ("(?:proceeds from )?maturities of (?:(?:marketable|available-for-sale|debt) )*securities"
+     "|(?:proceeds from )?maturities of (?:short-term |long-term |other )?investments", "投资到期收回"),
+    ("(?:proceeds from )?(?:sales and maturities|maturities and sales) of "
+     "(?:(?:(?:marketable|available-for-sale|debt) )*securities|(?:short-term |long-term |other )?investments)",
+     "出售投资和到期收回"),
+    ("(?:cash paid for |payments for )?(?:business )?(?:acquisitions?|combinations?)(?: of (?:businesses|companies))?"
+     ", net of cash acquired", "并购支付的现金"),
+    ("other investing activities", "其他投资活动"),
+    ("other financing activities", "其他筹资活动"),
+    ("other operating activities", "其他经营活动"),
+    ("proceeds from (?:the )?(?:issuances? of )?(?:(?:long-term|short-term|term|senior|convertible) )*"
+     "(?:debt|borrowings|notes)(?:, net.*)?", "举债收到的现金"),
+    ("(?:re)?payments? of (?:(?:long-term|short-term|term|senior|convertible) )*(?:debt|borrowings|notes)", "偿还债务"),
+    ("principal payments on finance leases", "偿还融资租赁"),
+    ("proceeds from (?:the )?issuances? of (?:common |ordinary )?(?:stock|shares).*", "发行股票收到的现金"),
+    ("proceeds from (?:the )?exercises? of stock options", "员工行权收到的现金"),
+    ("(?:taxes paid|payments? (?:for|of) taxes) related to net share settlements? of .*", "代扣员工股票的税"),
+    ("cash paid (?:during the (?:period|year) )?for interest(?:, net.*)?|interest paid", "支付的利息"),
+    ("cash paid (?:during the (?:period|year) )?for (?:income )?taxes(?:, net.*)?|income tax(?:es)? paid(?:, net.*)?",
+     "支付的所得税"),
+    ("supplemental (?:cash flow (?:information|data|disclosures?)|disclosures?(?: of cash flow information)?)",
+     "现金流量补充资料"),
+    ("non-?cash investing and financing activities", "不涉及现金的投资和筹资"),
+    # 保险
+    ("premiums written", "承保保费"),
+    ("premiums earned", "已赚保费"),
+    ("losses and (?:lae|loss adjustment expenses)", "赔付和理赔费用"),
+    ("underwriting expenses", "承保费用"),
+    ("pre-tax underwriting earnings", "税前承保利润"),
 )
 _LABEL_RULES = tuple((re.compile(rf"(?:{pattern})", re.I), zh) for pattern, zh in _LABELS)
 _MARKS = re.compile(r"[⁰¹²³⁴-⁹⁽⁾ᵃ-ᶻ*†‡]+|\s*\((?:\d{1,2}|[a-z])\)(?=\s*$)")
+_LESS = re.compile(r"(?:less|add|plus):? (?=\S)", re.I)  # 「Less: accumulated depreciation」认的是累计折旧
 
 # 年报、季报的几大章，在段落的标题上直接写中文：英文章名一长就把小标题挤掉了。
 # 附注里的小标题也提到报表：「Reclassifications to Condensed Consolidated Statements of Operations」。
@@ -328,12 +449,17 @@ def label_zh(label: str, group: str = "") -> str:
     text = " ".join(_MARKS.sub(" ", label).split()).strip(" :：.-–—•·")
     if not text or re.search(r"[一-鿿]", text):
         return ""
+    if less := _LESS.match(text):
+        text = text[less.end():]
     if kind := {"basic": "基本", "diluted": "摊薄"}.get(text.lower()):
         # 「Shares used in computing earnings per share:」下面是股数，「Earnings per share:」下面是每股收益。
         if re.match(r"\W*(?:weighted|average|shares|number of|common shares)\b", group, re.I):
             return kind + "股数"
         return kind + ("每股收益" if re.search(r"\bper\b", group, re.I) else "")
     if found := _label(text):
+        if found == "少数股东权益" and (whose := re.search(r"comprehensive|income|loss|profit", group, re.I)):
+            # 台积电的利润表最底下：「Net income (loss) attributable to:」底下一行「Non-controlling interests」。
+            return "归属少数股东的综合损益" if whose[0].lower() == "comprehensive" else "少数股东损益"
         return found
     total = re.fullmatch(r"total,? (.+)", text, re.I)
     if total and (found := _label(total[1])):
@@ -366,9 +492,14 @@ def rate_zh(zh: str, group: str, cells: Iterable[tuple[str, str]]) -> str:
     return zh
 
 
+# 「Purchases of property and equipment (as a percentage of revenue)」：占收入的几成，不是多少钱。
+_SHARE_OF = re.compile(r"\bas an? (?:percentage|percent|%) of\b", re.I)
+
+
 def _label(text: str) -> str:
     text = " ".join(_OR_LOSS.sub(" ", _INCLUDING.sub("", text.replace("'", "’"))).split())
-    return next((zh for rule, zh in _LABEL_RULES if rule.fullmatch(text)), "")
+    found = next((zh for rule, zh in _LABEL_RULES if rule.fullmatch(text)), "")
+    return found if found.endswith("率") or not _SHARE_OF.search(text) else ""
 
 
 _MONTHS = {name[:3]: number for number, name in enumerate(
@@ -625,6 +756,58 @@ def annotated(text: str) -> str:
         end = found[zh][1]
         text = f"{text[:end]}〔{zh}〕{text[end:]}"
     return text
+
+
+# 一章开头写着「(amounts in millions, except per share …)」，后面正文里的金额就只写数：「revenue increased 6% to
+# $1,412」。单看这一句差一百万倍。写「tabular amounts」「amounts in tables」的只管表。
+_DECLARED = re.compile(
+    r"\((?![^()]{0,60}\btab(?:ular|les?)\b)[^()]{0,60}\b(?:amounts?|dollars?|figures|RMB)\b[^()]{0,30}?\bin\s+"
+    r"(thousand|million|billion)s\b", re.I)
+_SIGN = r"(?:US|HK|NT|[CAS])?\$|RMB|[€£]"
+# 自己写着 million 的、每股的价钱、带两位小数的不算。
+_ONLY_A_NUMBER = re.compile(
+    rf"({_SIGN})\s?(\d{{1,3}}(?:,\d{{3}})*+(?:\.\d)?)(?![\d,.]*\d)"
+    r"(?!\s?(?:〔|%|/|thousand|million|billion|trillion|[KMB]\b))"
+    rf"(?!(?:\s(?:to|and|or)\s(?:{_SIGN})\s?[\d.,]*\d)?\s(?:per\b|a\s(?:share|unit|month|year)\b|an\shour\b|each\b))",
+    re.I)
+# 整几十万往上的（「$250,000」「US$1,000,000,000」）多半是照全数写的，看不出，不配。
+_WHOLE = re.compile(r"\d{3}(?:,000)+|\d{1,3}(?:,\d{3})*(?:,000){2,}")
+# 年费、单价也不是：「annual fees … from $60 to $65」「an average price of $85」。
+_A_PRICE = re.compile(
+    r"\b(?:price|wage)s?\b(?: per \w+)? (?:of|from|to|at|was|were|is|by) (?:approximately |about )?$"
+    r"|\b(?:annual|monthly|membership)\b[^.;]{0,40}\bfees?\b(?! revenue)[^.;]{0,80}$", re.I)
+# 整数的门槛、面值也说不准：「customers with more than $10,000 in ARR」「a stated value of $1,000」「for each $1,000」。
+_A_LINE = re.compile(
+    r"\b(?:(?:more|greater|less|fewer) than|at least|up to|per|each|dividing"
+    r"|(?:in excess|(?:stated|par|face) value|preference|denominations|an average) of) $", re.I)
+
+
+def declared(text: str) -> str:
+    """这一行说后面的金额都以多少计：thousand、million、billion。没说的是空的。"""
+    found = _DECLARED.search(text)
+    return found[1].lower() if found else ""
+
+
+def scaled(text: str, scale: str) -> str:
+    """正文里只写了数的金额，后面跟上单位：「increased 6% to $1,412〔百万美元〕」。"""
+    def with_unit(found: re.Match) -> str:
+        sign, number = found.groups()
+        before = text[max(0, found.start() - 130):found.start()]
+        if (number == "0" or _WHOLE.fullmatch(number) or number.endswith("000") and _A_LINE.search(before)
+                or "," not in number and _A_PRICE.search(before)):
+            return found[0]
+        return f"{found[0]}〔{unit_zh(f'in {scale}s', sign)}〕"
+
+    return _ONLY_A_NUMBER.sub(with_unit, text)
+
+
+_UNIT_NOTE = re.compile(r"(?<=\d)〔(?:人民币)?(千|百万|十亿)[^〔〕]{1,8}〕")
+_IN_ENGLISH = {zh: word for word, zh in _SCALES.items()}
+
+
+def spelled_out(text: str) -> str:
+    """「$1,412〔百万美元〕」写成「$1,412 million」，核数用。"""
+    return _UNIT_NOTE.sub(lambda found: f" {_IN_ENGLISH[found[1]]}", text)
 
 
 def as_filed(text: str) -> str:
