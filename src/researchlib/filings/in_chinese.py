@@ -10,6 +10,7 @@ Zhilin 12-24 看过样子定的：财报的英文原文「中文在上，英文�
 
     research-filings-chinese              # 译还没有中文的
     research-filings-chinese --dry-run    # 只列要译哪几句，不调模型
+    research-filings-chinese --show       # 摆着的全部重译一遍，只印不存：改了 ABOUT 先看一眼，两三美分
 
 退出码：都是 0，出了代码错误才不是。没有模型凭证、接口不通时页面照旧摆英文，第二天自己补。
 """
@@ -34,7 +35,8 @@ from researchlib.web import filing_brief, queries
 
 # ABOUT 改了就加一：存着的下一次跑的时候重译，译好以前页面上照旧用旧的。
 # 2：给上前面的原文。「股权激励分别增加1.78亿美元和5.11亿美元」，不看前面，看不出是一季的和九个月的。
-VERSION = 2
+# 3：长的只写要紧的。亚马逊那一句译全了 217 个字，页面上只露出三行，要紧的在后半截。
+VERSION = 3
 TRIES = 3
 # 一次最多译几句。平常是零，头一次五十来句；防的是哪天认错了，把整份财报当成原因。
 LIMIT = 200
@@ -42,21 +44,38 @@ LIMIT = 200
 SILENT = 2
 # 一句前面的原文给多少个字母。
 BEFORE = 500
+# 一处最多摆三行，合上的折叠屏上六十来个字。英文超过这么多个字母的译全了放不下。
+LONG = 200
 
 # 接在 ask_chinese.PROMPT 后面。
 ABOUT = """
 
 这几处是{company}在财报里解释一项收入、费用或者利润为什么变了的话，多半只有半句，页面上摆在那一项的右边，抬头写着
 「公司说的原因」，读者已经看到是哪一项、比去年多了还是少了。
-- 译文也只写这半句，从原因本身说起：开头的 due to、driven by、reflecting 不译，primarily、mainly 写「主要是」。
+- 译文也只写这半句，从原因本身说起：开头的 due to、driven by、reflecting 不译；原文写着 primarily、mainly、largely 的
+  才写「主要是」。
 - 读者扫一眼就要懂，不写「归因于」「受……推动」「……所致」。partially offset by 后面的是往回拉的，写
   「，但……，抵掉一部分」。
 - 前面的原文也给了，只用来弄懂这半句，不译出来。页面上比的是{period}和上年同期：这一期的日期写「这一季」「这一年」，
-  上年同期的写「去年同期」，不写起止日期；两个数后面跟着 respectively 的，写清哪个是哪一段时间的。
+  上年同期的写「去年同期」，不写起止日期。两个数后面跟着 respectively 的拆开写，哪个数是哪一段时间的要看得出来。
+- 一处只摆得下三行，六十来个字，后半截看不到。标着「要短」的原文太长，不用一句不漏：只写{period}为什么比上年同期多了
+  或者少了，挑最要紧的两三条，再加往回拉的那一条。累计几个月的数、会计上怎么算的、举的例子略去。写出来的数照旧一个
+  不差，没标的照旧一句不漏。
+- net sales 写「销售额」，grocery 是食品杂货，general merchandise 是日用百货。芯片公司的 client 说的是用在个人电脑上的
+  芯片，ramp 是放量。
 
 例。原文：primarily due to higher net sales from advertising and cloud services, partially offset by lower licensing
 revenue.
-译文：主要是广告和云服务卖得多了，但授权收入少了，抵掉一部分。
+译文：主要是广告和云服务的销售额多了，但授权收入少了，抵掉一部分。
+
+例。原文：included $30 million of net gains and $1.2 billion of net losses for the three months ended September 30, 2026
+and 2025, respectively, from investments in Acme.
+译文：这一季投资 Acme 的净收益有3,000万美元，去年同期是净亏损12亿美元。
+
+例，要短的。原文：The net gain of $2.4 billion in Q3 2025, and $3.1 billion and $5.2 billion for the nine months ended
+September 30, 2025 and 2026 is primarily from upward adjustments for observable changes in price relating to our
+preferred stock in Acme and the reclassification adjustment for the gains on the notes that were converted.
+译文：去年同期的24亿美元净收益，主要是手里的 Acme 优先股估值上调。
 
 各处说的是哪一项，前面的原文是什么：
 {items}"""
@@ -138,18 +157,22 @@ def _save(conn, text: str, chinese: str, wrong: str) -> None:
     conn.commit()
 
 
-def translate(conn, settings: Settings, reasons: Sequence[Said], usage: dict, say: Callable[[str], None]) -> dict:
-    """一家一次请求。返回 {"done": 译成几句, "wrong": 数对不上几句, "silent": 模型没交回来几句}。"""
+def translate(
+    conn, settings: Settings, reasons: Sequence[Said], usage: dict, say: Callable[[str], None], *, keep: bool = True,
+) -> dict:
+    """一家一次请求。返回 {"done": 译成几句, "wrong": 数对不上几句, "silent": 没交回来几句}。keep 是假的只印不存。"""
     counts, quiet = {"done": 0, "wrong": 0, "silent": 0}, 0
     for company, group in groupby(reasons, key=lambda one: one.company):
         mine = dict(enumerate(group, start=1))
         if quiet >= SILENT:
             counts["silent"] += len(mine)
             continue
-        items = "\n".join(f"第 {at} 处：{one.item}。前面是「{one.before}」" for at, one in mine.items())
+        long = {at for at, one in mine.items() if len(one.text) > LONG}
+        items = "\n".join(
+            f"第 {at} 处：{one.item}{'，要短' * (at in long)}。前面是「{one.before}」" for at, one in mine.items())
         chinese, told = ask_chinese.translated(
             settings, {at: one.text for at, one in mine.items()}, usage,
-            about=ABOUT.format(company=company, period=mine[1].period, items=items))
+            about=ABOUT.format(company=company, period=mine[1].period, items=items), shorter=long)
         failed = told.get("wrong", {})
         quiet += 1
         for at, one in mine.items():
@@ -159,8 +182,11 @@ def translate(conn, settings: Settings, reasons: Sequence[Said], usage: dict, sa
                 continue
             quiet = 0
             counts["done" if at in chinese else "wrong"] += 1
-            _save(conn, one.text, chinese.get(at, ""), "；".join(why))
-            say(f"{company} {one.item}：{chinese.get(at) or f'没译成（{'；'.join(why)}）'} ← {one.text}")
+            # 半句话译出来，有的带句号有的不带，几处挨着摆不齐。
+            text = f"{chinese[at].rstrip('。；')}。" if at in chinese else ""
+            if keep:
+                _save(conn, one.text, text, "；".join(why))
+            say(f"{company} {one.item}：{text or f'没译成（{'；'.join(why)}）'} ← {one.text}")
     return counts
 
 
@@ -169,13 +195,14 @@ def main(argv: list[str] | None = None) -> int:
         description="公司页概览上，美股公司说的原因配一份中文（调模型，头一次五十来句两三美分，平常是零）")
     parser.add_argument("--limit", type=int, default=LIMIT, help=f"一次最多译几句，默认 {LIMIT}")
     parser.add_argument("--dry-run", action="store_true", help="只列要译哪几句，不调模型")
+    parser.add_argument("--show", action="store_true", help="摆着的全部重译一遍，只印不存，两三美分：改了提示词先看")
     args = parser.parse_args(argv)
     settings = Settings.from_env()
     conn = prepare(settings)
     try:
         reasons = shown(conn, settings.display_timezone)
-        todo = waiting(conn, reasons)
-        print(f"概览上摆着 {len(reasons)} 句英文原因，{len(todo)} 句还没有中文，"
+        todo = reasons if args.show else waiting(conn, reasons)
+        print(f"概览上摆着 {len(reasons)} 句英文原因，{len(todo)} 句{'重译一遍看看' if args.show else '还没有中文'}，"
               f"共 {sum(len(one.text) for one in todo):,} 个字母")
         todo = todo[:max(args.limit, 0)]
         if args.dry_run:
@@ -190,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         conn.commit()  # 等模型的时候不占着事务
         usage: dict = {}
         begun = time.monotonic()
-        counts = translate(conn, settings, todo, usage, lambda line: print(line, flush=True))
+        counts = translate(conn, settings, todo, usage, lambda line: print(line, flush=True), keep=not args.show)
     finally:
         conn.close()
     print(f"译成 {counts['done']} 句，数对不上 {counts['wrong']} 句，模型没交回来 {counts['silent']} 句 · "

@@ -1,16 +1,22 @@
 """财报区（/filings）：收了财报的公司一家一行，最近一期的收入和净利润，刚发的在前。
 
-一个框两用：打公司名、代码是筛这张表，打别的是到财报原文里搜。没有脚本也能用，回车以后在这里分（named）。
+一个框：打公司名、代码进那家的「财报」一栏，打「腾讯 2024年报」打开那一份，打别的到财报原文里搜。没有脚本也能用，
+回车以后在这里分（named、pointed）。
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from researchlib.filings import books
+from researchlib.filings.asked import asked, mentioned
+from researchlib.retrieval import cached_matcher
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web import queries
 from researchlib.web.filing_brief import board
@@ -30,12 +36,15 @@ def filings_page(request: Request):
     with database(request) as conn:
         sources = active_sources(request, conn)
         official = [source for source in sources if source.kind in OFFICIAL_KINDS]
-        rows = board(books.load(conn), queries.companies_by_id(conn), zone) if official else []
+        filings, companies = (books.load(conn), queries.companies_by_id(conn)) if official else ([], {})
+        rows = board(filings, companies, zone)
         banner = queries.sample_state(conn, [source.id for source in sources])
     author = official[0].author if official else ""
     if query:
         if company := named(rows, query):
             return RedirectResponse(company["href"], status_code=303)
+        if there := pointed(filings, companies, query, datetime.now(ZoneInfo(zone)).date()):
+            return RedirectResponse(there, status_code=303)
         rows = [row for row in rows if query.casefold() in row["filter"].casefold()]
         if not rows and author:
             return RedirectResponse(in_text(author, query), status_code=303)
@@ -61,6 +70,57 @@ def named(rows: list[dict], query: str) -> dict | None:
     exact = [row for row in rows if wanted in {name.casefold() for name in row["names"]}]
     found = exact or [row for row in rows if any(wanted in name.casefold() for name in row["names"])]
     return found[0] if len(found) == 1 else None
+
+
+def pointed(filings: Sequence[books.Filing], companies: Mapping[int, dict], query: str, today: date) -> str:
+    """打的是哪家公司的哪一份，在哪儿看。「腾讯 2024年报」「腾讯2024Q3」「英伟达最新财报」是那一份；光说「腾讯财报」、
+    那一年有好几份的（「腾讯 2024」），是那家的「财报」一栏。
+
+    没写是哪家的、写了几家的、还说了别的（「腾讯 2024 毛利率」）、只打了别名的（「微信」，见 named），是空的。
+    """
+    having = {one.company_id: companies[one.company_id] for one in filings if one.company_id in companies}
+    spans = _whose(query, companies) or _begun(query, having, today)
+    named_ids = {company_id for _start, _end, company_id in spans}
+    mine = [one for one in filings if one.company_id in named_ids]
+    if len(named_ids) != 1 or not mine:
+        return ""
+    rest = query
+    for start, end, _company_id in spans:
+        rest = rest[:start] + " " * (end - start) + rest[end:]
+    if not rest.strip():
+        return ""
+    # 在这一页上，「腾讯 2024年第三季度」说的就是财报，不用再写「财报」两个字。
+    said = asked(rest if mentioned(rest) else f"{rest} 财报", today)
+    if said is None or not said.bare:
+        return ""
+    place = said.one([(one.title, one.end) for one in mine])
+    return f"/companies/{mine[0].company_id}?tab=filings" if place is None else f"/articles/{mine[place].id}"
+
+
+def _whose(query: str, companies: Mapping[int, dict]) -> list[tuple[int, int, int]]:
+    """写着哪几家公司，从第几个字到第几个字：(起, 止, 公司 id)。"""
+    if not companies:
+        return []
+    matcher = cached_matcher("aho", list(companies.values()))
+    # 文章里小写的 meta 多半不是公司，框里打的是：没认出来的，换成大写、首字母大写再认。
+    return next(filter(None, map(matcher.spans, (query, query.upper(), query.title()))), [])
+
+
+def _begun(query: str, companies: Mapping[int, dict], today: date) -> list[tuple[int, int, int]]:
+    """打的是代码（「9988 财报」「LULU 10-Q」）、名字的开头（「蜜雪 年报」）：去掉说哪一份的字，剩下的正好是一家的。"""
+    part = asked(f"{query} 财报", today).part
+    typed = part.strip()
+    found = [company_id for company_id, company in companies.items() if _goes_by(company, typed.casefold())]
+    start = len(part) - len(part.lstrip())
+    return [(start, start + len(typed), found[0])] if len(found) == 1 else []
+
+
+def _goes_by(company: dict, typed: str) -> bool:
+    """typed 是不是这家的代码（前面的 0 可以不打），或者名字的开头。"""
+    code = (company["ticker"] or "").partition(".")[0].casefold().lstrip("0")
+    names = [name.casefold() for name in (company["name_zh"], company["name_en"]) if name]
+    return bool(code) and typed.lstrip("0") == code or (
+        len(typed) >= (3 if typed.isascii() else 2) and any(name.startswith(typed) for name in names))
 
 
 def in_text(author: str, query: str) -> str:

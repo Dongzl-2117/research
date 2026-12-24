@@ -121,6 +121,15 @@ def test_what_the_lines_are_about_is_told_every_time(monkeypatch):
     assert [system.count("第 1 处说的是毛利率") for _effort, system, _given in asked] == [1, 1]
 
 
+def test_the_ones_asked_for_in_short_may_leave_figures_out(monkeypatch):
+    """shorter 里的几处只写要紧的，少几个数收下；写出来的数还是要对。"""
+    short = RIGHT.split("\n")[0]
+    asked = _model(monkeypatch, {"1": short, "2": short}, {"2": RIGHT})
+    done, _told = ask_chinese.translated(SETTINGS, {1: MARGIN, 2: MARGIN}, {}, shorter={1})
+    assert done == {1: short, 2: RIGHT} and [list(given) for *_rest, given in asked] == [["1", "2"], ["2"]]
+    assert ask_chinese.wrong(MARGIN, short.replace("57.1%", "75.1%"), whole=False)
+
+
 def test_line_breaks_in_the_reply_are_kept():
     assert ask_chinese._object(json.dumps({"1": "第一行\n第二行"})) == {"1": "第一行\n第二行"}
     # 换行没有转义的 JSON 不合规矩，也读得出来。

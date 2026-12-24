@@ -406,7 +406,7 @@ def board(filings: Iterable[Filing], companies: Mapping[int, Mapping], zone: str
             "date": _day(one, zone),
             "count": counts[company_id],
             "names": (names := [name for name in (company["name_zh"], company["name_en"], company["ticker"]) if name]),
-            "filter": " ".join([*names, *(company["aliases"] or [])]),
+            "filter": "|".join([*names, *(company["aliases"] or [])]),
         })
     return sorted(rows, key=lambda row: (row["date"], row["count"], row["id"]), reverse=True)
 
