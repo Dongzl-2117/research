@@ -14,6 +14,7 @@ from researchlib.zsxq_title import (
     TITLE_LIMIT,
     polish_title_typos,
     strip_narrator,
+    title_material,
     title_needs_repair,
     unwrap_title,
 )
@@ -47,9 +48,9 @@ def generate_ai_title(
     """调站内 LLM 起题。失败或不合格返回 None，由调用方退回确定性规则。"""
     if not llm_configured(settings):
         return None
-    material = _material(body=body, ocr=ocr, digest=digest, when=when, old_title=old_title)
-    if not material.strip():
+    if not any(title_material(text) for text in (body, ocr, digest)):
         return None
+    material = _material(body=body, ocr=ocr, digest=digest, when=when, old_title=old_title)
     try:
         text, _model = chat(
             settings,

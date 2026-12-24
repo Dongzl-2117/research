@@ -124,7 +124,11 @@ body {
   font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: 1.5;
+  overflow-wrap: break-word;
 }
+/* 一长串没有空格的字（网址、文件名）当了标题也折行，不把整页撑宽。标题多在弹性框里，break-word 不算进最小宽度，
+   框照样被撑开，要写 anywhere。 */
+main :is(h1, h2, h3, h4), .reading-title, .doubt-text { overflow-wrap: anywhere; }
 ::selection { background: var(--selection); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 a { color: inherit; text-decoration: none; }

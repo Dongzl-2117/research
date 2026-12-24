@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
@@ -12,6 +13,7 @@ from researchlib.sources import load_sources
 from researchlib.textutil import SHANGHAI, content_hash
 from researchlib.web.app import create_app
 from researchlib.zsxq_comments import source_owners
+from researchlib.zsxq_repair import main as repair_main
 from researchlib.zsxq_repair import repair_zsxq
 from researchlib.zsxq_title import title_needs_repair
 
@@ -204,3 +206,73 @@ def test_other_zsxq_sources_keep_their_own_host_comments(conn, settings):
 
     again = repair_zsxq(conn, "chengfengpolang", owners=owners["chengfengpolang"])
     assert again["comments_cleaned"] == 0
+
+
+def test_retitle_ignores_a_readers_comment_kept_as_title(conn, settings, monkeypatch):
+    """以前拿读者的评论起过题（14845「银行股的分红：」存成了一位读者的话）。那是一句通顺的话，规则认不出来：
+    平常的回写不动它，点名重起时从导出的标题行重新来。作者自己写了题的用他的，只有图的按摘要，都不问模型。"""
+    when = datetime(2026, 7, 11, 10, 0, tzinfo=SHANGHAI)
+    guest = "分红对国企来说也不是坏事吧，大股东拿了钱可以做别的事"
+    shot = "![](../../images/a.jpg)"
+    headings = {"own-topic": "银行股的分红：", "shot-only": "「图片」", "left-alone": "「图片」"}
+    store_documents(
+        conn,
+        source=_source(settings),
+        docs=[
+            ParsedDoc(name, guest, when, f"# {heading}\n\n{heading}\n\n{shot}\n", {"format": "markdown"}, [])
+            for name, heading in headings.items()
+        ],
+        data_dir=settings.data_dir,
+        archive_files=3,
+        images_in_archive=0,
+        errors=[],
+    )
+    rows = {
+        row["external_id"]: row
+        for row in conn.execute("SELECT id, external_id, title, content_hash FROM articles").fetchall()
+    }
+    assert {row["title"] for row in rows.values()} == {guest}
+    conn.execute(
+        """
+        INSERT INTO article_digests (article_id, content_hash, prompt_version, summary, points, tags, model)
+        VALUES (%s, %s, 2, '鞋业和大模型不能简单类比，库存周转才是关键。', '[]', '[]', 'test')
+        """,
+        (rows["shot-only"]["id"], rows["shot-only"]["content_hash"]),
+    )
+    conn.execute(
+        "UPDATE articles SET ocr_text = '方伟：鞋业要看库存，和大模型不是一回事，这里写得长一些。' WHERE id = %s",
+        (rows["shot-only"]["id"],),
+    )
+    conn.commit()
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("这里不该问模型")
+
+    monkeypatch.setattr("researchlib.zsxq_title_ai.chat", forbidden)
+
+    def titles():
+        rows = conn.execute("SELECT external_id, title FROM articles").fetchall()
+        return {row["external_id"]: row["title"] for row in rows}
+
+    repair_zsxq(conn, titles_only=True)
+    conn.commit()
+    assert set(titles().values()) == {guest}
+
+    picked = [rows["own-topic"]["id"], rows["shot-only"]["id"]]
+    stats = repair_zsxq(conn, titles_only=True, article_ids=picked, retitle=True)
+    conn.commit()
+    assert stats["titles"] == 2
+    assert titles() == {
+        "own-topic": "银行股的分红",
+        "shot-only": "鞋业和大模型不能简单类比，库存周转才是关键",
+        "left-alone": guest,
+    }
+    # 再点名一次，题没变就不算改过。
+    assert repair_zsxq(conn, titles_only=True, article_ids=picked, retitle=True)["titles"] == 0
+
+
+def test_retitle_needs_named_articles(capsys):
+    """不点名就重起全部标题会盖掉以前起好的题。"""
+    with pytest.raises(SystemExit):
+        repair_main(["--retitle"])
+    assert "--article" in capsys.readouterr().err

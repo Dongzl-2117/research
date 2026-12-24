@@ -195,27 +195,38 @@ def parse_scores(text: str, count: int) -> list[int]:
     return [scores[index] for index in range(1, count + 1)]
 
 
+def ask_again(count: int, reason: object) -> str:
+    """再问一次时接在后面的话。方伟公众号的合集每段正文里自己编了号（「423.」「424.」），模型照着正文的编号打分，
+    一段也对不上：原样再问还是一样，204、344 从 11 月起每周失败一次。"""
+    return (
+        f"上一次的回答用不了：{reason}。这里一共 {count} 段，id 只能是【】里的编号，1 到 {count}；"
+        "段落正文自己带的编号不算。把每一段的分数重新输出一遍，一段也不要少。"
+    )
+
+
 def score_chunks(
     settings: Settings, title: str, chunks: list[dict], usage: dict, on_batch=None
 ) -> tuple[list[int], str]:
     """给这些块打分（分批问），交回和 chunks 一一对应的分数和模型名。
 
-    一批的回答缺段、读不出时这一批再问一次，还不行才抛错。``on_batch(batch, scores, model)`` 在每批打完后调，
-    让调用方当场存下：几千块的长文要问上百次，以前一批出错整篇白打（11-18 飞书文档 1319 打到第 21 段时丢了
-    已花的 56 万 token），下次也要从头再来。
+    一批的回答缺段、读不出时这一批再问一次，说清上次哪里不对，还不行才抛错。``on_batch(batch, scores, model)``
+    在每批打完后调，让调用方当场存下：几千块的长文要问上百次，以前一批出错整篇白打（11-18 飞书文档 1319 打到
+    第 21 段时丢了已花的 56 万 token），下次也要从头再来。
     """
     scores: list[int] = []
     model = ""
     for batch in batches(chunks):
-        messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": render(title, batch)}]
+        content = render(title, batch)
         for attempt in range(2):
+            messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": content}]
             text, model = chat(settings, messages, temperature=0.0, usage=usage, json_object=True)
             try:
                 batch_scores = parse_scores(text, len(batch))
                 break
-            except LLMError:
+            except LLMError as exc:
                 if attempt:
                     raise
+                content += "\n\n" + ask_again(len(batch), exc)
         if on_batch is not None:
             on_batch(batch, batch_scores, model)
         scores.extend(batch_scores)
