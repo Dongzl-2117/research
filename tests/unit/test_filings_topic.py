@@ -229,6 +229,20 @@ def test_a_ratio_is_not_answered_by_an_amount_and_a_reason():
     assert pick("销售费用率", CHANGED, share)[0] == 1
 
 
+def test_a_filing_without_the_ratio_leaves_the_earlier_ones_to_be_read():
+    """「研发费用率」：最近一份只写了花多少、为什么多花，前面一份写着占收入几成，给前面那一份。"""
+    def score(*chunks) -> float:
+        rows = [{"heading": heading, "body": body} for heading, body in chunks]
+        return telling(rows, named([(1.0, ["研发费用率"])], "研发费用率")).score
+
+    spent = "研发费用由去年的人民币91亿元增加2.0%至人民币92亿元，主要由于招了人。"
+    assert score(("经营费用", spent)) < TOLD <= score(("经营费用", spent[:-1] + "，占收入比例8.4%。"))
+    # 费用里头谁占几成，说的不是占收入几成；没有一份写了的，还是先给讲了原因的那一句。
+    inside = "研发费用主要为人员人工费用及直接投入费用，占研发费用总额比例超过80%。"
+    assert score(("附注 › 60.研发费用", inside)) < TOLD
+    assert pick("研发费用率", ("合并利润表", "研发费用：2026年 92；2025年 91"), ("经营费用", spent)) == (1, spent)
+
+
 def test_an_item_is_looked_up_by_the_name_in_the_statement():
     """「其他应收款」「收回投资收到的现金」就是表里一行的名字，不切成几个词，也不当成问手上有多少现金。"""
     rows = [{"heading": "合并报表", "body": body} for body in (

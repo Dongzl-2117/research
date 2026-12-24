@@ -383,6 +383,8 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
             else:
                 below = lines[unit.line + 1] if unit.line + 1 < len(lines) else ""
                 worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below, alone)
+                if only and only.per_sales and not only.rated(line, unit.start, end, below):
+                    worth -= 0.25  # 没写占几成的，先往前几份找写了的
             if longer and not paid and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
