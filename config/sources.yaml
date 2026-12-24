@@ -115,3 +115,12 @@ sources:
     # 不进首页按天：财报是资料，不是作者发的文章。公司页、检索、问库都有。
     timeline: false
     description: 港交所披露易的业绩公告、巨潮资讯网的年报半年报季报，从 PDF 转成文字，只留经营和财务部分。收哪些公司写在 config/filings.yaml，每天查一次（research-crawl-filings），不调模型。见 docs/filings.md。
+
+  - id: company-disclosures
+    name: 公司披露
+    # 和财报是同一位「作者」：都是公司自己写的，按作者筛、按作者分组的地方归在一起。
+    author: 公司财报
+    kind: disclosure
+    enabled: true
+    timeline: false
+    description: 财报以外、公司自己登的官方文件：港股招股书里讲生意的几章，深市公司回答投资者的问题。收哪几种写在 filings/papers.py 的 KINDS，每天抓完财报接着查（research-crawl-disclosures），不调模型。见 docs/filings.md。

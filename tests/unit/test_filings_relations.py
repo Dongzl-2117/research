@@ -4,8 +4,9 @@ from collections import Counter
 
 import pytest
 
+from researchlib.filings import NotWanted
 from researchlib.filings.pdf import Block, Filing, Table
-from researchlib.filings.relations import HEAD, NotARecord, blocks_of, exchanges
+from researchlib.filings.relations import HEAD, blocks_of, exchanges, lead
 from researchlib.filings.select import article_md
 
 
@@ -118,6 +119,15 @@ def test_what_management_says_before_the_questions_is_kept():
     assert [question for question, _ in pairs(filing)] == ["储能占多少？", "换电站建了多少？"]
 
 
+@pytest.mark.parametrize("opening", ["一、公司经营情况介绍", "一、周七女士介绍公司情况", "一、公司经营情况说明"])
+def test_a_title_stuck_to_the_first_sentence_is_taken_off(opening):
+    """表里小标题和正文挤在一格，有的还写着是谁介绍的。"""
+    text = text_of(record(
+        para("1、毛利率为什么下降？"), para("原材料涨价，第三季度已经提价。"),
+        cell=f"{opening}2026年第三季度，公司收入增长两成，主要靠海外新开的门店，国内持平。"))
+    assert "\n2026年第三季度，公司收入增长两成" in text and "原材料涨价" in text and opening not in text
+
+
 def test_a_long_question_gets_a_short_heading_and_is_written_out_below():
     asked = ("请问公司注意到近期原材料价格波动比较大，同行业的几家公司都在调整产品价格和促销节奏，"
              "公司会不会跟着涨价？如果涨价，幅度和时间怎么安排，对销量的影响有没有测算过")
@@ -142,10 +152,16 @@ def test_two_questions_answered_together():
 
 
 def test_a_slide_deck_or_a_scan_is_refused():
-    with pytest.raises(NotARecord):
+    with pytest.raises(NotWanted):
         exchanges(Filing(1, [para("2026年第三季度业绩")], Counter()))
-    with pytest.raises(NotARecord):
+    with pytest.raises(NotWanted):
         exchanges(record())
-    with pytest.raises(NotARecord):
+    with pytest.raises(NotWanted):
         exchanges(record(para("7.93亿"), para("35.07"), para("2025 2026"), para("单位：亿元"),
                          para("回款是公司健康运行的基础，三季度回款六十亿元，增长三成。")))
+
+
+def test_the_line_in_lists_is_what_was_asked():
+    talk = "### 管理层介绍\n\n收入增长。\n\n### 毛利率为什么下降？\n\n原料涨价。\n\n### 明年开几家店？\n\n三十家。\n"
+    assert lead(talk) == "毛利率为什么下降？明年开几家店？"
+    assert lead("### 管理层介绍\n\n今年收入增长一成。利润持平。\n") == "今年收入增长一成"

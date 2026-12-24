@@ -14,6 +14,10 @@ NAME_ROW = re.compile(r"（.+）|〔单位：.+〕")
 FORMAT = "filing"
 
 
+class NotWanted(ValueError):
+    """取下来一看，不是要收的那一种文件：申请表格、演示稿。再试也一样。"""
+
+
 # 表格里的一个数：「$297,247」「$(1,970.4)」「(0.2)%」「▲34.6」「增加0.7个百分点」「-30基点」「3.84元」，还有「$—」
 # 「不适用」「NM」「N/M*」「NA」「稳定」，和只标了注的「(c)」。后面可以标着注号：「-37.68%（注1）」。
 _VALUE = re.compile(
@@ -113,7 +117,7 @@ def is_filing(raw_meta: Mapping | None) -> bool:
     return (raw_meta or {}).get("format") == FORMAT
 
 
-_TITLE = re.compile(r"(?P<company>.+?) ?(?:截至)?20\d\d")
+_TITLE = re.compile(r"(?P<company>.+?) ?(?:截至|(?P<paper>招股书|投资者问答)（)?20\d\d")
 _YEAR = re.compile(r"20\d\d")
 _WORD = re.compile(r"[a-z]{2,}")
 _STOP = re.compile(r"[a-z)%\d][.!?][”\")]?(?:\s|$)")
@@ -125,6 +129,12 @@ def title_parts(title: str) -> tuple[str, tuple[int, ...]] | None:
     「微软2027财年第一季度报告（截至2026年9月）」两个年份都算，问 2026 年、问 2027 财年的都找得到。"""
     match = _TITLE.match(title or "")
     return (match["company"], tuple(dict.fromkeys(map(int, _YEAR.findall(title))))) if match else None
+
+
+def series(title: str) -> tuple[str, str] | None:
+    """哪家公司的哪一样文件：（泡泡玛特, 招股书）。财报的后一项是空的。哪一份最近，在同一样里比。"""
+    match = _TITLE.match(title or "")
+    return (match["company"], match["paper"] or "") if match else None
 
 
 def has_sentence(body: str) -> bool:

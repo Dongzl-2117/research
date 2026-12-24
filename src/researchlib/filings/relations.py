@@ -11,7 +11,10 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from researchlib.filings import NotWanted, pdf
+from researchlib.filings.article import parse
 from researchlib.filings.pdf import Block, Filing, join_text
+from researchlib.filings.select import article_md
 
 _NUMERALS = "一二三四五六七八九十"
 
@@ -313,28 +316,31 @@ def _headline(question: str) -> str:
     return re.sub(r"[，,、；;：:][^，,、；;：:]*$", "", text[:HEAD]) + "……"
 
 
-class NotARecord(ValueError):
-    """不是记录表：演示稿，或者扫描件。"""
-
-
 def exchanges(filing: Filing) -> list[Exchange]:
-    """这一份里值得收的一问一答，前面可能有管理层自己讲的几节。"""
+    """这一份里值得收的一问一答，前面可能有管理层自己讲的几节。演示稿、扫描件不是记录表。"""
     if not any("活动类别" in cell for block in filing.blocks if block.kind == "t" for row in block.table.rows
                for cell in row):
-        raise NotARecord("没有「投资者关系活动类别」那张表")
+        raise NotWanted("没有「投资者关系活动类别」那张表")
     found = [one for one in _split(_pieces(filing.blocks)) if one.answer and _worth(one)]
     said = [piece.text for one in found for piece in one.answer]
     if not found:
-        raise NotARecord("没认出谈了什么")
+        raise NotWanted("没认出谈了什么")
     if not any(one.asked for one in found) and sum(len(text) < 20 for text in said) * 2 > len(said):
-        raise NotARecord("附的是演示稿，字散在图上")
+        raise NotWanted("附的是演示稿，字散在图上")
     return found
+
+
+# 小标题和正文挤在一格里：「一、公司经营情况介绍2026年第三季度，……」。有的还写着是谁介绍的。
+_OPENING = re.compile(
+    r"^[一二三]、\s*(?:管理层|[^，。：]{1,4}(?:女士|先生))?(?:介绍)?公司(?:经营)?情况(?:介绍|说明)?(?=[^，。：；\s])")
 
 
 def blocks_of(found: list[Exchange]) -> list[Block]:
     """写成文章的段落：问题是小标题，回答跟在下面。"""
     out: list[Block] = []
     for one in found:
+        if one.answer and not one.asked:
+            one.answer[0].text = _OPENING.sub("", one.answer[0].text)
         title = _headline(one.question) if one.asked else one.question or "管理层介绍"
         out.append(Block("h", one.page, title, 3, bold=True, last_page=one.page))
         if one.asked and len(one.question) > HEAD:
@@ -343,3 +349,16 @@ def blocks_of(found: list[Exchange]) -> list[Block]:
             out.append(Block("h" if piece.bold else "p", piece.page, piece.text, 4 if piece.bold else 0,
                              bold=piece.bold, last_page=piece.page))
     return out
+
+
+def convert(source, url: str = "") -> tuple[str, int]:
+    """一份记录表 → (正文, 总页数)。"""
+    filing = pdf.convert(source)
+    return article_md(blocks_of(exchanges(filing)), url), filing.pages
+
+
+def lead(body_md: str) -> str:
+    """问了什么。一个问题也没有的（管理层自己讲的），是头一句话。"""
+    parts = parse(body_md)
+    asked = [part.text for part in parts if part.kind == "h" and part.text.endswith(("？", "?", "……"))]
+    return "".join(asked) or next((part.text for part in parts if part.kind == "p"), "").partition("。")[0]

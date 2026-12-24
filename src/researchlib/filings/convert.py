@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -99,11 +100,20 @@ def problem(result: Result) -> str:
 
 def run(payload: bytes, market: str, *, whole: bool, url: str = "", timeout: float = TIMEOUT_S) -> Result:
     """另开一个进程转。崩了、超时、不能入库都抛 ConvertError。"""
+    data = isolated("researchlib.filings.convert", payload,
+                    ["--market", market, "--url", url, *(["--whole"] if whole else [])], timeout=timeout)
+    result = Result(**{key: tuple(value) if isinstance(value, list) else value for key, value in data.items()})
+    if reason := problem(result):
+        raise ConvertError(reason)
+    return result
+
+
+def isolated(module: str, payload: bytes, options: Sequence[str], *, timeout: float = TIMEOUT_S) -> dict:
+    """另开一个进程跑 ``python -m module 原件 结果.json …``，返回它写下的结果。崩了、超时都抛 ConvertError。"""
     with tempfile.TemporaryDirectory(prefix="filing-") as folder:
         source, target = Path(folder) / "filing", Path(folder) / "filing.json"
         source.write_bytes(payload)
-        command = [sys.executable, "-m", "researchlib.filings.convert", str(source), str(target),
-                   "--market", market, "--url", url, *(["--whole"] if whole else [])]
+        command = [sys.executable, "-m", module, str(source), str(target), *options]
         # 子进程用不着数据库地址、模型 key 这些。
         keep = {"PATH", "PYTHONPATH", "HOME", "LANG", "TMPDIR"}
         env = {key: value for key, value in os.environ.items() if key in keep}
@@ -114,11 +124,7 @@ def run(payload: bytes, market: str, *, whole: bool, url: str = "", timeout: flo
         if done.returncode != 0 or not target.exists():
             last = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"退出码 {done.returncode}"]
             raise ConvertError(f"转换出错：{last[0][:200]}")
-        data = json.loads(target.read_text(encoding="utf-8"))
-    result = Result(**{key: tuple(value) if isinstance(value, list) else value for key, value in data.items()})
-    if reason := problem(result):
-        raise ConvertError(reason)
-    return result
+        return json.loads(target.read_text(encoding="utf-8"))
 
 
 def main(argv: list[str] | None = None) -> int:

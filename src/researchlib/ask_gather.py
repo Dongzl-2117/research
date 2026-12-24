@@ -62,7 +62,7 @@ from researchlib.retrieval import (
     attach_context,
     cached_matcher,
     mechanism_scores,
-    official_ids,
+    report_ids,
     retrieve,
     told_by_company,
     told_of,
@@ -282,7 +282,7 @@ def _with_words(
     """
     if purpose == "display":
         return passages
-    own = _in_their_words(told_of(conn, companies, [*subjects], scope, official_ids(sources)))
+    own = _in_their_words(told_of(conn, companies, [*subjects], scope, report_ids(sources)))
     return _merge([[*own, *passages]], purpose) if own else passages
 
 
@@ -356,7 +356,7 @@ def _with_filings(
     按相关度找，一份财报最多进来两三段。12-23 在线上问「分析一下拼多多最近的财报」，读的 238 段里财报只有 18 段，散在
     九期里，最近那一期只有两段。
     """
-    within = (scope, official_ids(sources), load_company_rows(conn))
+    within = (scope, report_ids(sources), load_company_rows(conn))
     asked, articles = asked_filings(conn, found.query, *within)
     if not articles:
         told = _reported(conn, found.query, within)

@@ -35,6 +35,7 @@ from researchlib.retrieval import (
     analyze,
     full_match_counts,
     official_ids,
+    report_ids,
     search_articles,
     search_fragments,
     uncollected,
@@ -156,7 +157,7 @@ IF_LISTED = "是上市公司的话，让 AI 去读它的财报"
 
 def _to_fetch(conn, sources, query) -> str:
     """要的是财报、库里又没有那一家的（uncollected），按钮上写什么；别的是空的。"""
-    if query is None or not (name := uncollected(conn, query, official_ids(sources))):
+    if query is None or not (name := uncollected(conn, query, report_ids(sources))):
         return ""
     listed = any(company["name_zh"] == name and company["ticker"] for company in query.companies)
     return f"让 AI 去读{name}的财报" if listed else IF_LISTED

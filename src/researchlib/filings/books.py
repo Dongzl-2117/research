@@ -18,7 +18,7 @@ from researchlib.filings.bridge import Bridge, Item
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, YEAR, Ledger, Period, Reader
 from researchlib.filings.split import Part, Split
-from researchlib.sources import OFFICIAL_KINDS
+from researchlib.sources import REPORT_KINDS
 from researchlib.visibility import visible_sql
 
 # ledger、split、bridge、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
@@ -187,7 +187,12 @@ def _period(title: str, meta: Mapping) -> Period:
 
 
 def record(conn, article_id: int, title: str, meta: Mapping, chunks: Sequence[Mapping]) -> None:
-    """认出这份财报的数，存好。认的时候出错就存一份空的：一份认不出，不能挡住它入库，也不用每次启动都再算一遍。不提交。"""
+    """认出这份财报的数，存好。认的时候出错就存一份空的：一份认不出，不能挡住它入库，也不用每次启动都再算一遍。不提交。
+
+    没有报告期的（招股书、投资者问答）没有报表，不认。
+    """
+    if "period_end" not in meta:
+        return
     try:
         body = measure(title, meta, chunks)
     except Exception:
@@ -211,7 +216,8 @@ def rebuild_if_stale(settings) -> int:
         stale = conn.execute(
             """
             SELECT a.id FROM articles a LEFT JOIN filing_ledger f ON f.article_id = a.id
-            WHERE a.raw_meta->>'format' = %s AND f.version IS DISTINCT FROM %s ORDER BY a.id DESC
+            WHERE a.raw_meta->>'format' = %s AND a.raw_meta ? 'period_end' AND f.version IS DISTINCT FROM %s
+            ORDER BY a.id DESC
             """,
             (FORMAT, VERSION),
         ).fetchall()
@@ -244,7 +250,7 @@ def load(conn, *, company_id: int | None = None, article_ids: Sequence[int] | No
           AND (%(ids)s::bigint[] IS NULL OR a.id = ANY(%(ids)s))
         ORDER BY a.raw_meta->>'period_end' DESC, a.published_at DESC NULLS LAST, a.id DESC
         """,
-        {"kinds": sorted(OFFICIAL_KINDS), "company": company_id,
+        {"kinds": sorted(REPORT_KINDS), "company": company_id,
          "ids": None if article_ids is None else list(article_ids)},
     ).fetchall()
     found = [_filing(row) for row in rows]

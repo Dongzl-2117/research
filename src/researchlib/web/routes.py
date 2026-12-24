@@ -1151,7 +1151,7 @@ def _filing_view(request: Request, conn, article, source, sources):
             "body_html": Markup(filing_html(parts, marked)),
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
-                       "web": meta.get("market") == "us", "shelf": shelf},
+                       "web": meta.get("market") == "us", "paper": meta.get("paper") or "", "shelf": shelf},
             "same_period": after_report(
                 conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],
             "quoted": quoted,

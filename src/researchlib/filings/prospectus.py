@@ -12,7 +12,8 @@ from dataclasses import dataclass, replace
 
 import pypdfium2 as pdfium
 
-from researchlib.filings import pdf
+from researchlib.filings import NotWanted, pdf
+from researchlib.filings.article import parse
 from researchlib.filings.pdf import Block
 from researchlib.filings.select import article_md, in_plain_chinese, tidy
 from researchlib.filings.text import plain
@@ -25,10 +26,6 @@ _CHAPTERS = (
     (BUSINESS, re.compile(r"(?:我们的)?业务")),
 )
 _FOLIO = re.compile(r"[-—–\s\divxlcIVXLC.]+")
-
-
-class NotAProspectus(ValueError):
-    """没有「业务」那一章：申请表格、供股章程，或者页眉换了写法。"""
 
 
 @dataclass(frozen=True)
@@ -53,7 +50,7 @@ def _header(document: pdfium.PdfDocument, index: int) -> str:
 
 
 def chapters(source) -> list[Chapter]:
-    """要留的几章各从第几页到第几页。照页眉认，书签有的缺、有的不写页码。"""
+    """要留的几章各从第几页到第几页。照页眉认，书签有的缺、有的不写页码。没有「业务」那一章的不是招股书。"""
     document = pdfium.PdfDocument(source)
     try:
         headers = [_header(document, index) for index in range(len(document))]
@@ -68,7 +65,7 @@ def chapters(source) -> list[Chapter]:
                 last += 1
             found.append(Chapter(name, pages[0], last))
     if not any(chapter.name == BUSINESS and chapter.last - chapter.first >= 9 for chapter in found):
-        raise NotAProspectus("没找到「业务」一章")
+        raise NotWanted("没找到「业务」一章")
     return sorted(found, key=lambda chapter: chapter.first)
 
 
@@ -90,6 +87,9 @@ _BULLET = re.compile(r"^[‧•·●■◆\s]+")
 # 不收的段落：来源和脚注，引出表和图的那一句，图上几截字拼成的一行。
 _ASIDE = re.compile(
     r"(?:资料|数据)?来源[：:]|附?注[：:]|\(\d+\)|[*†‡¹²³⁴⁵⁶⁷⁸⁹]|\d{1,2}\s+(?:根据|基于|指|包括|按)|(?:以)?下(?:表|图)")
+# 行业概览开头那一段：资料从哪里摘来，没有理由认为有虚假，保荐人没有核实过。
+_DISCLAIMER = re.compile(
+    r"理由(?:相信|认为).{0,60}(?:虚假|误导|不实|失实)|(?:保荐人|经办人|管理人).{0,200}(?:核实|核证|声明)")
 _SENTENCE = re.compile(r"[。！？；：:!?;”」]$|.{25,}[）)]$")
 _SCRAPS = re.compile(r"[（(][^）)]{1,6}[）)]|\d{4}年|[\s\-–—至]")
 
@@ -101,8 +101,8 @@ def _is_title(text: str) -> bool:
 
 
 def _reads(text: str) -> bool:
-    """是一段话，不是图上、表上的字。"""
-    if _ASIDE.match(text) and len(text) <= 120 or len(_SCRAPS.sub("", text)) < 6:
+    """是一段话，不是图上、表上的字，也不是免责声明。"""
+    if _ASIDE.match(text) and len(text) <= 120 or len(_SCRAPS.sub("", text)) < 6 or _DISCLAIMER.search(text):
         return False
     return len(text) > 60 or bool(_SENTENCE.search(text)) and "。 " not in text
 
@@ -137,3 +137,16 @@ def convert(source, url: str = "") -> tuple[str, int]:
             title = replace(found[0], kind="h", text=chapter.name, level=2, bold=True, table=None)
             blocks += [title, *found]
     return article_md(blocks, url), pages
+
+
+# 「我们是中国领先的……」：公司自己说它是谁。
+_WHO = re.compile(r"[^。]*?(?:我们|本公司|公司)?(?:已经?成为|是)[^。]{10,}。")
+
+
+def lead(body_md: str) -> str:
+    """「业务」一章开头几段里，公司说自己是做什么的那一句。没有就用头一句。"""
+    parts = parse(body_md)
+    start = next((at for at, part in enumerate(parts) if part.kind == "h" and part.text == BUSINESS), 0)
+    said = [part.text for part in parts[start:] if part.kind == "p"][:8]
+    found = next((match[0] for text in said if (match := _WHO.match(text))), "")
+    return found or next(iter(said), "").partition("。")[0]

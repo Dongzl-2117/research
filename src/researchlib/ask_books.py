@@ -16,7 +16,7 @@ from dataclasses import replace
 from researchlib.chunks import current_chunk_sql
 from researchlib.filings.accounts import STATEMENT, statement
 from researchlib.retrieval import _SELECT_COLUMNS, Passage, _passage_from_row
-from researchlib.sources import OFFICIAL_KINDS
+from researchlib.sources import REPORT_KINDS
 from researchlib.web.queries import Scope, scope_clause
 
 # 全年的隔一年取一份，最多取这么多份。
@@ -37,10 +37,10 @@ def chosen(filings: list[dict], years: int = YEARS) -> list[dict]:
 
 def find(conn, company_ids: Iterable[int], scope: Scope, sources, *, years: int = YEARS) -> list[Passage]:
     """这几家公司自己的利润表，一家接一家，新的在前。范围里不含财报的、没收这家财报的，什么都没有。"""
-    official = [source.id for source in sources if source.kind in OFFICIAL_KINDS and source.id in scope.source_ids]
-    if not official:
+    reports = [source.id for source in sources if source.kind in REPORT_KINDS and source.id in scope.source_ids]
+    if not reports:
         return []
-    where, params = scope_clause(replace(scope, source_ids=official))
+    where, params = scope_clause(replace(scope, source_ids=reports))
     found: list[Passage] = []
     for company_id in dict.fromkeys(company_ids):
         filings = conn.execute(
