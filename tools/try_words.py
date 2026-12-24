@@ -1,78 +1,78 @@
-"""临时：一句话按哪几个词去找，改前改后各跑一遍，只印变了的。合并前删掉。run 存哪里 清单… | cmp 旧 新"""
-import json
-import os
+"""临时：一句话按哪几个词去找，改前改后各切一遍，只印变了的。合并前删掉。
+
+PYTHONPATH=…/src python tools/try_words.py 清单…（titles 是文章标题里的短语，asked 是网站上问过的，别的是文件名）
+"""
+import importlib.util
 import re
-import subprocess
 import sys
+import time
+from multiprocessing import Pool
 from pathlib import Path
+
+from researchlib import db, query_words, retrieval
+from researchlib.company_seed import ALIAS_RULES
+from researchlib.config import Settings
+from researchlib.mentions import load_company_rows
+from researchlib.sources import enabled_sources, load_sources
+from researchlib.visibility import visible_sql
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("try_old", HERE / "try_old.py")
+old_words = importlib.util.module_from_spec(spec)
+sys.modules["try_old"] = old_words
+spec.loader.exec_module(old_words)
 
 
 def texts(conn, name: str) -> list[str]:
-    """titles 是文章标题里两到八个字的短语，asked 是网站上问过的，别的是文件名。"""
-    from researchlib.visibility import visible_sql
     if name == "asked":
         rows = conn.execute("SELECT DISTINCT question FROM llm_answers ORDER BY question").fetchall()
         return [row["question"].replace("\n", " ")[:80] for row in rows]
     if name != "titles":
-        return Path(__file__).with_name(name).read_text().split("\n")
-    rows = conn.execute(f"SELECT title FROM articles WHERE {visible_sql()} ORDER BY md5(id::text)").fetchall()
-    found = dict.fromkeys(
-        part for row in rows for part in re.findall(r"[\u3400-\u9fff]+", row["title"] or "") if 2 <= len(part) <= 8)
-    return list(found)[:3000]
+        return [line for line in (HERE / name).read_text().split("\n") if line.strip()]
+    where = visible_sql()
+    rows = conn.execute(f"SELECT title FROM articles WHERE {where} ORDER BY md5(id::text)").fetchall()
+    return list(dict.fromkeys(
+        part for row in rows for part in re.findall(r"[\u3400-\u9fff]+", row["title"] or "") if 2 <= len(part) <= 8
+    ))[:4000]
 
 
-def run(out: str, *lists: str) -> None:
-    from researchlib import db, retrieval
-    from researchlib.config import Settings
-    from researchlib.mentions import load_company_rows
-    from researchlib.sources import enabled_sources, load_sources
-
+def read(asked: list[str]) -> list[tuple[str, str, str, str]]:
     settings = Settings.from_env()
     sources = enabled_sources(load_sources(settings.sources_path))
-    got = {}
+    found = []
     with db.connect(settings) as conn:
         db.ensure_search_session(conn)
         conn.execute("SET default_transaction_read_only = on")
         conn.commit()
-        companies = load_company_rows(conn)
-        for name in lists:
-            for asked in texts(conn, name):
-                if not asked.strip():
-                    continue
-                query = retrieval.analyze(conn, asked, sources, company_rows=companies, literal=True)
-                got[asked] = [
-                    ("＊" if term.kind == "company" else "") + f"{term.text} {term.df}" for term in query.terms]
+        was = load_company_rows(conn)
+        now = [{**row, "alias_rules": ALIAS_RULES.get(row["name_zh"], {})} for row in was]
+        for text in asked:
+            pair, left = [], ""
+            for module, rows in (query_words, now), (old_words, was):
+                retrieval.query_words = module
+                terms = retrieval.analyze(conn, text, sources, company_rows=rows, literal=True).terms
                 conn.commit()
-    Path(out).write_text(json.dumps(got, ensure_ascii=False))
-
-
-def cmp(was: str, now: str) -> None:
-    old, new = (json.loads(Path(path).read_text()) for path in (was, now))
-    changed = [asked for asked in new if old[asked] != new[asked]]
-    print("一共", len(new), "变了", len(changed))
-    for asked in changed:
-        print(f"{asked}：{'、'.join(old[asked])} → {'、'.join(new[asked])}")
-    lost = []
-    for asked in new:
-        rest = asked.lower()
-        if any(term.startswith("＊") for term in new[asked]):
-            continue
-        for term in sorted((term.rsplit(" ", 1)[0].lower() for term in new[asked]), key=len, reverse=True):
-            rest = rest.replace(term, "·")
-        if rest.strip("· "):
-            lost.append(f"{asked}[{rest}]")
-    print("改后还丢字的", len(lost), " ".join(lost[:40]))
-
-
-def every(*lists: str) -> None:
-    """线上那份和这一份各跑一遍，一张单子印一次。"""
-    here = Path(__file__).resolve()
-    for name in lists:
-        for out, more in ("was.json", {}), ("now.json", {"PYTHONPATH": str(here.parent.parent / "src")}):
-            subprocess.run([sys.executable, str(here), "run", out, name], env={**os.environ, **more}, check=True)
-        print("==", name, flush=True)
-        cmp("was.json", "now.json")
+                pair.append("、".join(
+                    f"{'＊' if term.kind == 'company' else ''}{term.text} {term.df}" for term in terms))
+                if module is query_words and not any(term.kind == "company" for term in terms):
+                    left = text.lower()
+                    for term in sorted((term.text.lower() for term in terms), key=len, reverse=True):
+                        left = left.replace(term, "·")
+            found.append((text, pair[1], pair[0], left.strip("· ")))
+    return found
 
 
 if __name__ == "__main__":
-    {"run": run, "cmp": cmp, "every": every}[sys.argv[1]](*sys.argv[2:])
+    began = time.time()
+    with Pool(4) as pool:
+        for name in sys.argv[1:]:
+            with db.connect(Settings.from_env()) as conn:
+                asked = texts(conn, name)
+            parts = pool.map(read, [asked[at::4] for at in range(4)])
+            found = sorted((row for part in parts for row in part), key=lambda row: asked.index(row[0]))
+            changed = [row for row in found if row[1] != row[2]]
+            print(f"== {name} 一共 {len(found)} 变了 {len(changed)}，{time.time() - began:.0f} 秒", flush=True)
+            for text, was, now, _left in changed:
+                print(f"{text}：{was} → {now}")
+            lost = [f"{text}[{left}]" for text, _was, _now, left in found if left]
+            print("改后还丢字的", len(lost), " ".join(lost[:60]), flush=True)

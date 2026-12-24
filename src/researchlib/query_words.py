@@ -85,7 +85,7 @@ RARE = 200
 # 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写，第一页 20 条才有得挑：「好价格」154 块、
 # 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
 PHRASED = 50
-# 打头丢了这几个字，剩下的还是那件事：「这生意」「某品牌」。「今世缘」的「今」词典也标成代词，是名字里的字。
+# 带着这几个字的是一句话，不是名字：「这生意」「某品牌」「汇总这一天」。「今世缘」的「今」词典也标成代词，是名字里的字。
 POINTING = frozenset("这那哪我你您咱谁某该此本其各每另")
 # 末尾说它怎么样的一个字：「毛利率高」「房价跌」「行业卷」。
 SAYS_HOW = frozenset("高低大小多少好坏差贵强弱快慢深浅厚薄长短宽窄涨跌升降增减热冷难易稳乱卷旺满空轻重老新旧亏赚")
@@ -460,7 +460,8 @@ def _half_a_name(
     if len(found) != 1 or not 1 < len(pieces) <= LONGEST or not is_cjk(_text(pieces)):
         return False
     if any(left.end != right.start for left, right in pairwise(pieces)) or any(
-        skipped(piece.text) or piece.kind in "uyew" or piece.kind == "r" and not piece.single for piece in pieces
+        skipped(piece.text) or piece.kind in "uyew" or piece.text in POINTING or piece.kind == "r" and not piece.single
+        for piece in pieces
     ):
         return False
     start, end, word = found[0]
@@ -471,9 +472,8 @@ def _half_a_name(
     if before and before[0].kind == "m" and all(piece.kind in NUMBER_TYPES for piece in before):
         # 「三种护城河」是在数数，库里没这么写过就照「护城河」找。
         return written(_text(pieces)) > 0 or written(word) < PHRASED
-    return any(
-        piece.single and piece.kind not in "vad" and piece.text not in POINTING for piece in before
-    ) or len(after) == 1 and after[0].single and not (_idle(after[0]) or after[0].text in SAYS_HOW | SORTS | PLACES)
+    return any(piece.single and piece.kind not in "vad" for piece in before) or (
+        len(after) == 1 and after[0].single and not (_idle(after[0]) or after[0].text in SAYS_HOW | SORTS | PLACES))
 
 
 def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
