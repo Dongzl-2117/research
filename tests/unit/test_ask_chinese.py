@@ -48,6 +48,18 @@ def test_a_number_that_is_not_in_the_filing_is_caught(chinese, why):
     assert why in "；".join(ask_chinese.wrong(MARGIN, chinese))
 
 
+@pytest.mark.parametrize(("chinese", "counted"), [
+    ("高级会员在付费会员中分别占43,500和39,700。", []), ("高级会员分别为43,500人和39,700人。", ["43,500", "39,700"]),
+    ("高级会员在付费会员中占43,500，去年是39,700多名。", ["39,700"]),
+])
+def test_what_is_counted_is_not_made_up(chinese, counted):
+    """这张表以千为单位，原文没写，译文添上「人」就差了一千倍。"""
+    source = "Executive members represented 43,500 and 39,700 of total paid members."
+    assert ask_chinese.wrong(source, chinese) == [f"原文没写 {number} 是多少什么" for number in counted]
+    staff = "We had 341,000 employees worldwide, compared with 333,000 a year ago."
+    assert ask_chinese.wrong(staff, "我们在全球有341,000名员工，一年前是333,000。") == []
+
+
 def _model(monkeypatch, *replies):
     asked, left = [], list(replies)
 

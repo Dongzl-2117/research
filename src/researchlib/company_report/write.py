@@ -5,10 +5,12 @@
 2. 提纲（OUTLINE）：看全部笔记和利润表，照苹果报告的骨架定几节、每节几段、每段讲哪一步道理、用哪几条资料。
 3. 写（SECTION）：一节交给一次请求，只给它这一节用到的资料（带前后文）、整份提纲、利润表和苹果报告。几节同时写。
    一口气写七八节，写到哪一节都想把记得的事实带上，结果一句一件事（问库 12-23 试过）。
-4. 开头（OPENING）：各节写好以后，看全部写开头两段。
-5. 核：先由程序逐句核数字、引语、作者、日期（citecheck），再把这一节、它引到的资料和程序查出的毛病交给模型（VERIFY），
+4. 通读（REVIEW）：几节分头写，同一个数、同一个例子常在两三节里各讲一遍（12-24 拼多多第一稿）。拼起来交给模型通读，
+   它交回要改的句子：重复的删掉或者改成「第三节讲过」，一句一件事的段落改顺，没有分歧的地方去掉作者名。
+5. 开头（OPENING）：通读过的各节交给它写开头两段。
+6. 核：先由程序逐句核数字、引语、作者、日期（citecheck），再把这一节、它引到的资料和程序查出的毛病交给模型（VERIFY），
    它交回要改的那几句，程序照原句找到了才换；找不到的不换。破折号程序直接换成逗号。改完再核一遍，剩下的记进 stats。
-6. 拼：出处照第一次出现的先后重新编号，cited 记着每一条是哪篇文章的哪一段、当时的原话。
+7. 拼：出处照第一次出现的先后重新编号，cited 记着每一条是哪篇文章的哪一段、当时的原话。
 
 每一步交回来的都记进 work，写坏了看得出坏在哪一步。用量按步记，最后算钱（非高峰价，llm_cost.dollars）。
 """
@@ -42,14 +44,19 @@ WORKERS = 6
 SECTION_CHARS = 60_000
 CONTEXT_CHARS = 24_000
 # 各步的思考强度和输出上限。读和核只要找得准，写和定提纲用最深的思考。
-EFFORT = {"read": "high", "outline": "max", "section": "max", "opening": "max", "verify": "high"}
-MAX_TOKENS = {"read": 32_768, "outline": 65_536, "section": 65_536, "opening": 32_768, "verify": 32_768}
+EFFORT = {"read": "high", "outline": "max", "section": "max", "review": "max", "opening": "max", "verify": "high"}
+MAX_TOKENS = {
+    "read": 32_768, "outline": 65_536, "section": 65_536, "review": 65_536, "opening": 32_768, "verify": 32_768,
+}
 # 程序核出的毛病里，这几种在报告里不算毛病：自己推出来的道理本来就不带出处。
 IGNORED = ("这句没有标注出处",)
 _DASH = re.compile(r"\s*——\s*")
 _NOT_BUT = re.compile(r"不是[^。！？；\n]{1,40}?[，,]?\s*而是")
 _REF = re.compile(r"\[(\d{1,3})\]")
 _HEADING = re.compile(r"^(#{2,3})\s*(.+?)\s*$", re.M)
+# 出处写在句号后面的（「……。[3][4]」）挪到句号前面：程序核对按句号切句，写在后面会算到下一句头上。
+_REFS_AFTER_END = re.compile(r"([。！？；])((?:\[\d{1,3}\])+)")
+_SECTION_START = re.compile(r"^## ", re.M)
 
 
 class ReportFailed(Exception):
@@ -109,6 +116,10 @@ def build(
         )
         work["drafts"] = [draft["text"] for draft in drafts]
         log("各节写完")
+        reviewed = review(ask, name, [draft["text"] for draft in drafts])
+        work["review"] = reviewed["log"]
+        log(f"通读改了 {len(reviewed['log']['applied'])} 处")
+        drafts = [{**draft, "text": text} for draft, text in zip(drafts, reviewed["sections"], strict=True)]
         # 核的时候也给前后文：写的那一步看得到前后文，标的出处可能落在前后文里。
         evidence = {**everything, **{item["n"]: item for draft in drafts for item in draft["items"]}}
         checked = _parallel(lambda draft: verify(ask, draft["text"], evidence), drafts)
@@ -311,9 +322,10 @@ def write_opening(ask, name: str, sections: list[str]) -> str:
 
 
 def tidy(text: str) -> str:
-    """去掉模型常加的代码块围栏、多余的空行；破折号换成逗号。"""
+    """去掉模型常加的代码块围栏、多余的空行；破折号换成逗号；句号后面的出处挪到句号前面。"""
     text = re.sub(r"^```(?:markdown)?\s*|\s*```$", "", (text or "").strip())
     text = _DASH.sub("，", text)
+    text = _REFS_AFTER_END.sub(r"\2\1", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
@@ -324,7 +336,37 @@ def _with_heading(text: str, heading: str) -> str:
     return f"## {heading}\n\n{text}"
 
 
-# —— 5. 核 ——
+# —— 4. 通读 ——
+
+
+def review(ask, name: str, sections: list[str]) -> dict:
+    """拼起来通读一遍。返回 {"sections", "log"}：改过的各节（和传进来的一样多、一样的先后），改了什么。
+
+    改完拆不回原来那么多节（模型把小标题也改了），就当没改。
+    """
+    whole = "\n\n".join(sections)
+    reply = ask(
+        "review",
+        [{"role": "system", "content": prompts.REVIEW.format(name=name)}, {"role": "user", "content": whole}],
+        json_object=True,
+    )
+    fixes = parse_fixes(reply)
+    fixed, applied, missed = apply_fixes(whole, fixes)
+    parts = split_sections(fixed)
+    if len(parts) != len(sections):
+        return {"sections": sections, "log": {"applied": [], "missed": fixes, "undone": "拆不回原来的几节"}}
+    return {"sections": [tidy(part) for part in parts], "log": {"applied": applied, "missed": missed}}
+
+
+def split_sections(text: str) -> list[str]:
+    """按「## 」开头的行切成几节，每节带着自己的标题。"""
+    starts = [match.start() for match in _SECTION_START.finditer(text)]
+    if not starts:
+        return [text.strip()] if text.strip() else []
+    return [text[start:end].strip() for start, end in zip(starts, [*starts[1:], len(text)], strict=True)]
+
+
+# —— 6. 核 ——
 
 
 def problems(text: str, everything: dict[int, dict]) -> list[dict]:
@@ -407,7 +449,7 @@ def apply_fixes(text: str, fixes: list[dict]) -> tuple[str, list[dict], list[dic
     return text, applied, missed
 
 
-# —— 6. 拼 ——
+# —— 7. 拼 ——
 
 
 def renumber(body: str, everything: dict[int, dict]) -> tuple[str, list[dict]]:
