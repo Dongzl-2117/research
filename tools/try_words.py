@@ -1,6 +1,8 @@
 """临时：一句话按哪几个词去找，改前改后各跑一遍，只印变了的。合并前删掉。run 存哪里 清单… | cmp 旧 新"""
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -62,5 +64,15 @@ def cmp(was: str, now: str) -> None:
     print("改后还丢字的", len(lost), " ".join(lost[:40]))
 
 
+def every(*lists: str) -> None:
+    """线上那份和这一份各跑一遍，一张单子印一次。"""
+    here = Path(__file__).resolve()
+    for name in lists:
+        for out, more in ("was.json", {}), ("now.json", {"PYTHONPATH": str(here.parent.parent / "src")}):
+            subprocess.run([sys.executable, str(here), "run", out, name], env={**os.environ, **more}, check=True)
+        print("==", name, flush=True)
+        cmp("was.json", "now.json")
+
+
 if __name__ == "__main__":
-    {"run": run, "cmp": cmp}[sys.argv[1]](*sys.argv[2:])
+    {"run": run, "cmp": cmp, "every": every}[sys.argv[1]](*sys.argv[2:])
