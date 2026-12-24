@@ -457,10 +457,10 @@ def due(
     return jobs
 
 
-def waiting(conn, names: Sequence[str] = (), *, again: bool = False) -> list[dict]:
-    """要挑「公司自述」的：没挑过的，财报换了一期、提示词改过的。again 是挑过也重挑。"""
+def waiting(conn, names: Sequence[str] = (), *, again: bool = False, drafts: bool = False) -> list[dict]:
+    """要挑「公司自述」的：没挑过的，财报换了一期、提示词改过的。again 是挑过也重挑，drafts 是试挑过的也算挑过。"""
     def done(company_id: int, passages: Sequence[Passage]) -> bool:
-        kept = None if again else latest(conn, company_id)
+        kept = None if again else latest(conn, company_id, drafts=drafts)
         return bool(kept) and kept["version"] >= VERSION and kept["filings"] == papers(passages)
 
     return due(conn, KIND, names, done)
@@ -539,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", choices=list(parts), help="只挑公司自述（words），或者只配论点（theses）")
     parser.add_argument("--limit", type=int, default=LIMIT, help=f"每样一次最多挑几家，默认 {LIMIT}")
     parser.add_argument("--dry-run", action="store_true", help="只列要读哪几份、多少字、大约多少钱，不调模型")
-    parser.add_argument("--draft", action="store_true", help="试挑：存成 draft，页面不显示")
+    parser.add_argument("--draft", action="store_true", help="试挑：存成 draft，页面不显示；断了再跑一次接着挑")
     parser.add_argument("--promote", action="store_true", help="不挑，把读过的试挑结果摆上页面，不调模型")
     parser.add_argument("--force", action="store_true", help="挑过的也重挑")
     llm_batch.add_arguments(parser, "挑")
@@ -562,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
 def _run(settings: Settings, args: argparse.Namespace, part: Part) -> int:
     conn = prepare(settings)
     try:
-        jobs = part.waiting(conn, args.company, again=args.force or args.draft)
+        jobs = part.waiting(conn, args.company, again=args.force, drafts=args.draft)
     finally:
         conn.close()
     # 英文四个字母大约一个 token，汉字一个半字一个：照一个字一个 token 估，是上沿。

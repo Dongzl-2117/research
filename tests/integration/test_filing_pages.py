@@ -653,6 +653,7 @@ def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, 
     page = f"/companies/{company_id(conn)}"
     choosing(monkeypatch, told["asked"], *PICKED, (1, LATER_WORDS))
     assert in_their_words.main(["--draft"]) == 0 and len(told["asked"]) == 2
+    assert in_their_words.main(["--draft"]) == 0 and len(told["asked"]) == 2  # 上线打断了再跑一次，试过的不重来
     assert in_their_words.main(["--promote", "--company", "没有这家"]) == 0
     assert "公司自述" not in client.get(page).text
     capsys.readouterr()
