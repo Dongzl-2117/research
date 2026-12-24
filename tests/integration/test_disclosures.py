@@ -1,19 +1,30 @@
-"""年报里讲生意的几章、招股书、投资者问答从抓取到搜索：公告列表、PDF、转换结果都是编的，数据库是真的。"""
+"""年报里讲生意的几章、招股书、投资者问答、逐字稿从抓取到搜索：公告列表、PDF、转换结果都是编的，数据库是真的。"""
 
 import json
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from researchlib.filings import FORMAT, NotWanted, convert, crawl, disclosures, papers
+from researchlib.filings import (
+    FORMAT,
+    NotWanted,
+    books,
+    call_sites,
+    convert,
+    crawl,
+    disclosures,
+    in_their_words,
+    papers,
+)
 from researchlib.filings.library import store
 from researchlib.filings.notices import HONG_KONG, Company
 from researchlib.filings.papers import ANNUAL, KINDS, PROSPECTUS, RELATIONS
 from researchlib.mentions import CompanyMatcher, load_company_rows
 from researchlib.retrieval import search_fragments
 from researchlib.sources import authored_sources, enabled_sources, load_sources
+from researchlib.translate.service import list_pending_english
 from researchlib.web.app import create_app
 from researchlib.web.queries import Scope
 from researchlib.web.search_pages import excerpt
@@ -68,6 +79,21 @@ TALK = """### 经营性现金流为什么下降？
 
 公司把付给供应商的账期缩短到六十天以内，钱付得更早，所以经营性现金流净额下降，和销售回款没有关系。
 """
+SPOKEN = """## Prepared remarks
+
+### Jane Doe, CEO
+
+Revenue grew because shoppers in Osaka and Paris came back to our stores, and the vending machines paid for themselves.
+
+## Questions and answers
+
+### Mary Major (Example Bank): Why did gross margin fall in the vending business?
+
+**Mary Major:** Thanks for taking my question. Why did gross margin fall in the vending business?
+
+**Jane Doe:** Freight. We flew in the holiday toys because the ships were late, and that cost us two points of margin.
+Disney does the same every winter, and Tencent asked us about it too.
+"""
 
 
 class Site:
@@ -113,10 +139,10 @@ class Site:
         body = {PROSPECTUS: BOOK, ANNUAL: YEARLY}.get(kind.name) or TALK.replace("第 2 页", f"第 {name[9]} 页")
         return papers.Text(body, 600, kind.lead(body))
 
-    def crawl(self, conn, **options) -> crawl.Report:
+    def crawl(self, conn, *, today: date = TODAY, **options) -> crawl.Report:
         self.listed, self.asked = [], []
         return disclosures.crawl(
-            conn, SOURCE, [TOYS, BATTERY], get=self.get, runner=self.runner, today=TODAY, pause=0,
+            conn, SOURCE, [TOYS, BATTERY], get=self.get, runner=self.runner, today=today, pause=0,
             say=lambda _line: None, **options)
 
 
@@ -270,3 +296,63 @@ def test_they_are_found_by_what_the_company_says_and_do_not_pass_for_reports(con
     assert "泡泡玛特招股书（2020年12月）" in page and "不赚快钱" in page
     assert "招股书" not in shelf.split("<main", 1)[1]
     assert "账期缩短到六十天以内" in search
+
+
+@pytest.fixture
+def spoken(site, monkeypatch):
+    """登着逐字稿的公司：一场刚开的业绩电话会（列表上没写哪天开的）、一场半年前的、一场投行大会访谈。"""
+    today = datetime.now(UTC).date()
+    ended = [today - timedelta(days=days) for days in (45, 200)]
+
+    def rows(_site, _company, _get):
+        for number, end in enumerate(ended):
+            yield call_sites.Posted("Earnings Call", f"https://ir.example.org/call-{number}.pdf", "", end)
+        yield call_sites.Posted("Example Bank Conference", "https://ir.example.org/talk.pdf", "77", None, ended[1])
+
+    def runner(kind, payload, url):
+        held = ended["call-1" in url] + timedelta(days=28)
+        return papers.Text(SPOKEN, 12, kind.lead(SPOKEN), None if kind.name == papers.TALK else held)
+
+    monkeypatch.setattr(call_sites, "SITES", {TOYS.code: (rows, "https://ir.example.org")})
+    monkeypatch.setattr(call_sites, "SINCE", date(2020, 1, 1))
+    monkeypatch.setattr(site, "runner", runner)
+    return [end + timedelta(days=28) for end in ended]
+
+
+def test_transcripts_are_kept_as_english_articles_and_the_new_ones_translated(conn, site, spoken, settings):
+    held, before = spoken
+    today = datetime.now(UTC).date()
+    report = site.crawl(conn, kinds=[KINDS[papers.CALL], KINDS[papers.TALK]], today=today)
+    assert len(report.saved) == 3 and not report.needs_a_look
+    rows = {row["external_id"].split(":")[1] + str(row["published_at"].date()): row for row in _stored(conn).values()}
+    assert sorted(rows) == sorted([f"call{held}", f"call{before}", f"talk{today - timedelta(days=200)}"])
+    call = rows[f"call{held}"]  # 哪天开的照原件里写的
+    assert call["raw_meta"]["format"] == "markdown" and call["raw_meta"]["time_known"] is False
+    assert call["raw_meta"]["lead"] == "Why did gross margin fall in the vending business?"
+    assert "**" not in call["body_text"] and "##" not in call["body_text"]
+    # 只挂在开会的这家公司下面，话里带到的不算。
+    attached = conn.execute(
+        "SELECT c.name_zh FROM article_mentions m JOIN companies c ON c.id = m.company_id WHERE m.article_id = %s",
+        (call["id"],)).fetchall()
+    assert [row["name_zh"] for row in attached] == ["泡泡玛特"]
+    # 刚登的当场译；半年前的要先批钱，不进队列。
+    assert list_pending_english(conn, source_id=SOURCE) == [call["id"]]
+    passages = conn.execute(
+        "SELECT heading, body FROM article_chunks WHERE article_id = %s ORDER BY ord", (call["id"],)).fetchall()
+    assert [row["heading"] for row in passages] == [
+        "Jane Doe, CEO", "Mary Major (Example Bank): Why did gross margin fall in the vending business?"]
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[one.id for one in sources])
+    found = search_fragments(conn, "泡泡玛特 vending margin freight", scope, sources)
+    assert call["id"] in {fragment.article_id for fragment in found.fragments}
+    # 公司页「财报」列着；挑「公司自述」时先不读它。
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    shelf = books.papers(conn, company_id=company)
+    assert {one.kind for one in shelf} == {papers.CALL, papers.TALK}
+    assert in_their_words.reading(conn, [], shelf) == []
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/articles/{call['id']}").text
+    assert f'href="/companies/{company}?tab=filings"' in page and "泡泡玛特的财报" in page
+    assert "程序从 12 页的 PDF 转成文字" in page and f'href="{call["raw_meta"]["url"]}"' in page
+    assert "<strong>Jane Doe:</strong> Freight." in page
+    assert "分析师最担心什么，管理层怎么答？" in page

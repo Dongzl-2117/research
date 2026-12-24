@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from researchlib.filings import is_filing
+from researchlib.filings import is_official
 from researchlib.textutil import markdown_to_text, split_frontmatter, split_markdown_sections, strip_duplicate_title
 
 DEPTH_TITLE = "title"
@@ -677,8 +677,8 @@ def article_mention_rows(conn, article, matcher: CompanyMatcher) -> list[tuple[i
         ocr_text=article.get("ocr_text") or "",
     )
     rows = mentions_for_document(matcher, article["title"] or "", body)
-    if is_filing(article.get("raw_meta")):
-        # 财报只挂在发它的那家公司下面（标题里写着）：正文里的客户、竞品、被投公司只是带到。
+    if is_official(article.get("raw_meta")):
+        # 官方文件只挂在发它的那家公司下面（标题里写着）：正文里的客户、竞品、被投公司只是带到。
         return [row for row in rows if row[1] == "title"]
     return rows
 

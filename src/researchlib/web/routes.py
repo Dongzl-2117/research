@@ -30,7 +30,7 @@ from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_row
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import citation_hash
-from researchlib.filings import books, in_chinese, in_their_words, is_filing, on_theses
+from researchlib.filings import books, in_chinese, in_their_words, is_filing, is_official, on_theses
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
@@ -887,6 +887,12 @@ def _article_view(request: Request, article_id: int, mode: str):
         revised = revision_log.label(revision_log.summary(conn, [article_id]).get(article_id))
         others = same_period(conn, article_id, None, by_id, settings) if article["duplicate_of"] is None else []
         filed = _filings_around(conn, article, sources, settings.display_timezone)
+        spoken = None
+        if is_official(article["raw_meta"]):  # 公司登的逐字稿：正文怎么来的，回到这家公司的财报那一页
+            spoken = {
+                "url": article["raw_meta"].get("url") or "", "pages": article["raw_meta"].get("pages") or 0,
+                "company": next(iter(queries.article_mentions(conn, article_id)), None),
+            }
         parent = str((article["raw_meta"] or {}).get("parent") or "")
         zh_blob = (translation or {}).get("body_html") or ""
         link_index = None
@@ -1061,7 +1067,7 @@ def _article_view(request: Request, article_id: int, mode: str):
         request,
         "article.html",
         {
-            "nav": "archive",
+            "nav": "filings" if spoken else "archive",
             "title": display_title,
             "display_title": display_title,
             "article": article,
@@ -1098,6 +1104,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             "revised": revised,
             "same_period": others,
             "filed": filed,
+            "spoken": spoken,
             "tree_back": f"/sources/{source.id}/tree/{article['id']}" if source.kind == "feishu" else "",
             "sources": sources,
             "sample_banner": banner,

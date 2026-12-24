@@ -45,6 +45,26 @@ def test_long_translated_lines_split_at_line_breaks_stay_separate_words():
     assert [line for _heading, text, _anchor in chunks for line in text.split("\n")] == lines
 
 
+def test_long_english_is_cut_after_a_sentence_and_never_inside_a_word():
+    """英文没有「。」。以前过了一块就在第 800 个字上切，「launch at scale in t」「he second quarter」分在两段。"""
+    said = ("We opened 120 stores in the U.S. Midwest this quarter. Dr. Doe asked why margins fell 2.5% in the "
+            "quarter; the answer is freight. “We will not raise prices.” That is still the plan. ")
+    whole = (said * 12).strip()
+    texts = [text for _, text in make_chunks("Example call", whole)]
+    assert len(texts) > 1 and all(len(text) <= MAX_CHARS for text in texts)
+    assert " ".join(text.strip() for text in texts) == whole
+    # 停在句号、分号后面；「U.S.」「Dr.」后面不算一句完了。
+    assert all(text.rstrip().endswith((".", ".”", ";")) for text in texts)
+    assert not any(text.rstrip().endswith(("U.S.", "Dr.")) for text in texts)
+    # 一句就比一块长的，退到前面的空格。
+    endless = " ".join(["and the capacity that customers have already committed to"] * 40) + "."
+    texts = [text for _, text in make_chunks("Example call", endless)]
+    assert len(texts) > 1 and " ".join(text.strip() for text in texts) == endless
+    # 中文照旧在句号后面切，网址这种没有空格的照切。
+    link = "https://example.org/" + "a" * 1200
+    assert "".join(text for _, text in make_chunks("标题", link)) == link
+
+
 def test_chunks_strip_frontmatter_and_empty_body():
     assert make_chunks("t", "---\ndate: 2024-01-01\n---\n") == []
     assert make_chunks("t", "---\ndate: 2024-01-01\n---\n正文") == [("", "正文")]

@@ -117,9 +117,16 @@ def is_filing(raw_meta: Mapping | None) -> bool:
     return (raw_meta or {}).get("format") == FORMAT
 
 
+def is_official(raw_meta: Mapping | None) -> bool:
+    """公司自己登的文件：财报，和财报以外的几样（papers.KINDS，名字写在 raw_meta.paper）。"""
+    return is_filing(raw_meta) or bool((raw_meta or {}).get("paper"))
+
+
 # 财报以外的几样文件，标题里写的名字（papers 起的），后面括号里是哪一年、哪一天。
 ANNUAL, PROSPECTUS, RELATIONS = "年报", "招股书", "投资者问答"
-_TITLE = re.compile(rf"(?P<company>.+?) ?(?:截至|(?P<paper>{ANNUAL}|{PROSPECTUS}|{RELATIONS})（)?20\d\d")
+CALL, TALK = "业绩电话会", "管理层访谈"
+_TITLE = re.compile(
+    rf"(?P<company>.+?) ?(?:截至|(?P<paper>{ANNUAL}|{PROSPECTUS}|{RELATIONS}|{CALL}|{TALK})（)?20\d\d")
 _YEAR = re.compile(r"20\d\d")
 _WORD = re.compile(r"[a-z]{2,}")
 _STOP = re.compile(r"[a-z)%\d][.!?][”\")]?(?:\s|$)")

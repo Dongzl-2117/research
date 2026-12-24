@@ -1,8 +1,10 @@
-"""research-crawl-disclosures：到官方披露网站查财报以外的文件（港股年报、招股书、投资者问答），下载、转成文字、入库。
+"""research-crawl-disclosures：到官方披露网站、公司自己的网站查财报以外的文件（港股年报、招股书、投资者问答、逐字稿），
+下载、转成文字、入库。
 
     research-crawl-disclosures                            # 查 config/filings.yaml 里的公司，库里没有的都补上
     research-crawl-disclosures --list-only                # 只看会收哪些，不下载
     research-crawl-disclosures --company 美团 --paper prospectus
+    research-crawl-disclosures --paper call --paper talk  # 只查逐字稿
     research-crawl-disclosures --redo                     # 哪一种的转换程序改过，就把那一种重转一遍
 
 收哪几种、去哪里查、怎么转写在 ``papers.KINDS``。和 research-crawl-filings 一样：不调模型，不花钱；一份出错记下来接着
@@ -47,7 +49,7 @@ RECENT = 5
 def meta_of(kind: papers.Kind, paper: papers.Paper, text: papers.Text, digest: str) -> dict:
     """没有 period_end：不是一期一份，也没有报表。"""
     return {
-        "format": FORMAT,
+        "format": kind.format,
         "paper": kind.name,
         "company": paper.company.name,
         "code": paper.company.code,
@@ -57,7 +59,7 @@ def meta_of(kind: papers.Kind, paper: papers.Paper, text: papers.Text, digest: s
         "pages": text.pages,
         "sha256": digest,
         "converter": kind.version,
-        "time_known": paper.company.market != "cn",
+        "time_known": paper.company.market != "cn" and kind.held is None,
         "lead": text.lead,
     }
 
@@ -160,7 +162,8 @@ def crawl(
         text = only_new(conn, kind, paper, runner(kind, payload, paper.url))
         outcome = store(
             conn, source_id, matcher, external_id=paper.external_id, title=paper.title,
-            published_at=paper.published_at, body_md=text.body_md,
+            published_at=papers.on_the_day(text.held) if text.held and not paper.dated else paper.published_at,
+            body_md=text.body_md,
             meta=meta_of(kind, paper, text, hashlib.sha256(payload).hexdigest()))
         return Kept(paper.title, outcome, text.pages, len(text.body_md))
 
@@ -184,7 +187,8 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.sources import enabled_sources, load_sources
 
     parser = argparse.ArgumentParser(
-        description="到港交所、巨潮查港股年报、招股书、投资者关系记录表这些财报以外的文件，下载、转成文字、入库。不调模型")
+        description="到港交所、巨潮、公司自己的网站查财报以外的文件（港股年报、招股书、投资者关系记录表、电话会逐字稿），"
+                    "下载、转成文字、入库。不调模型")
     parser.add_argument("--company", action="append", default=[], help="只查这一家（filings.yaml 里的 name），可重复")
     parser.add_argument("--paper", action="append", default=[], choices=sorted(papers.KINDS), help="只查这一种，可重复")
     parser.add_argument("--limit", type=int, default=0, help="这次最多处理几份，0 是不限")
