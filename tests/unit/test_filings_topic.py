@@ -270,6 +270,25 @@ def test_one_kind_of_loan_or_payment_is_not_the_whole(words):
     assert metric.asked("借款") and metric.asked("账上的现金") and metric.asked("应收款项")
 
 
+def test_cash_flow_asked_without_saying_which():
+    """「现金流怎么样」：生意进来多少现金，扣掉买设备的还剩多少。"""
+    (said, names), = metric.asked("现金流怎么样")
+    assert said == "现金流" and names[0] == "经营现金流" and "自由现金流" in names
+    (_said, free), = metric.asked("自由现金流")
+    assert free[0] == "自由现金流" and "经营现金流" not in free
+    lawsuit = ("或有事项", "诉讼的结案需要较长时间，可能对本集团的经营业绩或现金流量产生不利影响。")
+    books = ("合并现金流量表", "（百万元）\n经营活动产生（使用）的现金净额：2026年 28；2025年 (17)")
+    assert pick("现金流", lawsuit, books)[0] == 1
+    free = ("流动资金", "2026年第三季，本集团录得自由现金流人民币69亿元，由于资本开支减少。")
+    assert pick("现金流", books, free)[0] == 1
+
+
+@pytest.mark.parametrize("words", [
+    "投资活动现金流", "筹资活动产生的现金流量净额", "投资活动所用现金流量净额", "现金流量表", "现金流入", "现金流对冲"])
+def test_other_cash_flows_are_not_what_the_business_brings_in(words):
+    assert metric.asked(words) == []
+
+
 def test_how_much_of_a_metric_is_its_amount():
     """「有多少存货」问的是金额，不是数着几件。"""
     stock = ("财务报表 › 合并资产负债表", "（单位：元）\n存货：期末余额 221.5；期初余额 138.4")

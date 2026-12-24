@@ -62,6 +62,7 @@ _CURRENCIES = (
 )
 
 _CASH_HEADING = re.compile(r"现金流|cash flow", re.I)
+_CASH_STATEMENT = re.compile(r"现金流量表|statements? of cash flow", re.I)
 _PARENT_STATEMENT = re.compile("母公司[^›]{0,6}表")
 _CASH = re.compile(
     r"经营(?:活动|业务)?[^；：]{0,16}现金[^；：]{0,12}(?:净额|净流[入出]|流[入出]净额)|经营活动[^；：]{0,6}净现金流?[入出]?"
@@ -263,6 +264,27 @@ def _lines(chunks: Sequence[Mapping]) -> Iterator[Line]:
             fresh = bool(NAME_ROW.fullmatch(text))
 
 
+def _on_cash(lines: Iterable[Line], chunks: Sequence[Mapping]) -> list[Line]:
+    """讲现金流的几行：现金流量表在前，管理层讨论里摘出来的几行在后。母公司自己的那张不算。"""
+    def heading(line: Line) -> str:
+        return chunks[line.at]["heading"] or ""
+
+    return sorted(
+        (line for line in lines if _CASH_HEADING.search(heading(line)) and not _PARENT_STATEMENT.search(heading(line))),
+        key=lambda line: not _CASH_STATEMENT.search(heading(line)))
+
+
+def behind_free_cash(chunks: Sequence[Mapping]) -> tuple[Line, ...]:
+    """公司没报自由现金流的，算它用的两行：现金流量表上的经营活动现金流、资本开支。缺一行的，是空的。"""
+    books = _on_cash(_lines(chunks), chunks)
+    for roughly in (False, True):
+        for at, line in enumerate(books):
+            if Reader._is_cash(line, roughly):
+                spent = next(filter(Reader._is_capex, books[at + 1:]), None)
+                return (line, spent) if spent else ()
+    return ()
+
+
 class Reader:
     """读一份财报。chunks 是它的各段，按先后。"""
 
@@ -271,14 +293,9 @@ class Reader:
         self.lines = list(_lines(chunks))
         statement = set(self._statement())
         self.income = [line for line in self.lines if line.at in statement]
-        cash = {
-            at for at, chunk in enumerate(chunks) if at not in statement
-            and _CASH_HEADING.search(chunk["heading"] or "") and not _PARENT_STATEMENT.search(chunk["heading"])}
-        # 现金流量表在前，管理层讨论里摘出来的几行在后。
-        self.cash = sorted(
-            (line for line in self.lines if line.at in cash),
-            key=lambda line: not re.search(r"现金流量表|statements? of cash flow", chunks[line.at]["heading"], re.I))
-        self.rest = [line for line in self.lines if line.at not in statement | cash]
+        self.cash = _on_cash((line for line in self.lines if line.at not in statement), chunks)
+        statement.update(line.at for line in self.cash)
+        self.rest = [line for line in self.lines if line.at not in statement]
         self.found = ""
         self.size = self._implied()
 
@@ -419,11 +436,13 @@ class Reader:
             return heads or _EARNED.search(label) is not None
         return heads and "利润" in accounts.kinds(line.text)
 
-    def _is_cash(self, line: Line, roughly: bool = False) -> bool:
+    @staticmethod
+    def _is_cash(line: Line, roughly: bool = False) -> bool:
         label = line.cells.label
         return bool(_CASH.search(label)) and not _NOT_CASH.search(label) and (roughly or not _ROUGHLY.search(label))
 
-    def _is_capex(self, line: Line) -> bool:
+    @staticmethod
+    def _is_capex(line: Line) -> bool:
         label = line.cells.label
         listed = _CAPEX_UNDER.search(line.under) and _PLANT.search(label)
         return bool(listed or _CAPEX.search(label)) and not _NOT_CAPEX.search(label)

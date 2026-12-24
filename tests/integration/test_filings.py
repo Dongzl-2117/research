@@ -795,6 +795,33 @@ def test_the_profit_that_fell_is_the_one_that_is_told(conn, site, settings):
     assert shown("泡泡玛特财报 利润为什么增长") == shown("泡泡玛特财报 利润为什么变") == [sold]
 
 
+def test_free_cash_flow_that_is_not_reported_is_shown_as_its_two_parts(conn, site, settings):
+    """公司自己不报自由现金流：摆现金流量表上的经营活动现金流、资本开支两行。风险提示里提了一句的不算报了。
+    问「现金流怎么样」，先摆经营活动现金流那一行。"""
+    rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", "经营活动产生的现金流量净额 | 900,000 | 1,300,000",
+            "收回投资收到的现金 | 70,000 | 40,000", "购建固定资产支付的现金 | (820,000) | (310,000)",
+            "投资活动产生的现金流量净额 | (750,000) | (270,000)")
+    text = "\n\n".join((
+        "## 前瞻性陈述", "风险包括汇率变动、可用的流动资金和自由现金流，可能对现金流量产生不利影响。",
+        "## 门店", "门店的陈列按季节更换，换下来的旧款打折卖。" * 60,
+        "## 合并现金流量表", "\n".join(f"| {row} |" for row in rows)))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def shown(words: str) -> list[str]:
+        top = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments[0]
+        lines = ("".join(said for said, look in line if look != "rest") for line in excerpt(top, (), filing=True).lines)
+        return [line.partition("：2")[0] for line in lines if line]
+
+    parts = ["（人民币千元）", "经营活动产生的现金流量净额", "购建固定资产支付的现金"]
+    assert shown("泡泡玛特财报 自由现金流") == parts
+    assert shown("泡泡玛特财报 现金流怎么样")[:2] == parts[:2]
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):
