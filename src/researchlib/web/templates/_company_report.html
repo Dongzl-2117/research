@@ -1,0 +1,30 @@
+{# 公司页「报告」：research-company-report 离线写好存在 company_reports 里的那一份。只读表，不调模型。
+   句子后面的小数字直接链到原文那一段（company_report.render）；最后附几年的数，和「财报」一页同一张表。 #}
+{% from "_filing_parts.html" import years_table %}
+<div class="report-layout">
+  {% if report.toc %}
+  <nav class="report-toc" aria-label="报告目录">
+    <ol>
+      {% for item in report.toc %}<li><a href="#{{ item.id }}">{{ item.label }}</a></li>{% endfor %}
+      {% if shelf and shelf["columns"] %}<li><a href="#r-years">附：历年数据</a></li>{% endif %}
+    </ol>
+  </nav>
+  {% endif %}
+  <div class="report-main">
+    <p class="report-written">根据 {{ report.written }} 以前的文章和财报写</p>
+    <article class="prose report" data-report="{{ report.id }}" data-written="{{ report.written }}">
+      {{ report.html }}
+    </article>
+    {% if shelf and shelf["columns"] %}{{ years_table(shelf, "r-years", "附：历年数据") }}{% endif %}
+    {% if report.sources %}
+    <details class="report-sources">
+      <summary>出处 <span class="num">{{ report.sources | length }}</span> 条</summary>
+      <ol>
+        {% for item in report.sources %}
+        <li id="c-{{ item.n }}"><a href="{{ item.url }}">{{ item.author }} · {{ item.date }} · {{ item.title }}</a></li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </div>
+</div>

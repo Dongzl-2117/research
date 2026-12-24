@@ -448,3 +448,15 @@ def test_a_source_that_is_switched_off_shows_nowhere(conn, settings, reports, tm
         assert "还没有收财报" in client.get("/filings").text
         assert "最近一期财报" not in client.get(f"/companies/{company_id(conn)}").text
         assert 'id="filed-h"' not in client.get(f"/articles/{article_id}").text
+
+
+def test_the_report_ends_with_the_same_years_as_the_filings_tab(conn, client, reports):
+    from researchlib.company_report import VERSION, store
+
+    store.save(conn, company_id(conn), VERSION, status="ok", model="fake", body="## 一、商业模式\n\n靠盲盒赚钱。")
+    page = client.get(f"/companies/{company_id(conn)}").text
+    years = section(page, 'aria-labelledby="r-years"')
+    assert "附：历年数据" in years and "收入" in plain(years)
+    assert plain(section(page, '<table class="fy-table">', "</table>")) == plain(section(
+        client.get(f"/companies/{company_id(conn)}?tab=filings").text, '<table class="fy-table">', "</table>"))
+    assert 'href="#r-years">附：历年数据<' in page

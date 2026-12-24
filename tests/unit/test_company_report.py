@@ -86,6 +86,45 @@ def test_tidy_drops_fences_and_dashes():
     assert report_write.tidy(fenced) == "## 一、商业模式\n\n钱，从商家来。"
 
 
+def test_tidy_drops_spaces_between_chinese_and_digits_but_not_between_english_words():
+    text = "## 六、Temu\n\n苹果 FY2026 赚了 1322 亿美元，Temu 先走全托管，Amazon Basic 只占 1%。"
+    assert report_write.tidy(text) == "## 六、Temu\n\n苹果FY2026赚了1322亿美元，Temu先走全托管，Amazon Basic只占1%。"
+
+
+def test_pointer_only_sentences_are_flagged_but_reasoning_that_points_back_is_not():
+    text = ("## 九、管理层和企业文化\n\n新拼姆是同一方法的最新一次下注。投入和ROI纪律第七节讲过[112]。"
+            "新拼姆的投入第七节讲过[165]，这笔钱能赚回什么，今天只有计划，没有结果。平台的流量分配规则第二节会具体讲[8][9]。")
+    assert report_write.pointer_only(text) == [
+        "投入和ROI纪律第七节讲过[112]。", "平台的流量分配规则第二节会具体讲[8][9]。"
+    ]
+    flagged = report_write.problems(text, {})
+    pointers = [flag["sentence"] for flag in flagged if report_write.POINTER_ONLY in flag["problems"]]
+    assert pointers == report_write.pointer_only(text)
+
+
+def test_opening_sentence_copied_from_a_section_is_flagged_and_sent_to_the_check():
+    section = ("## 一、商业模式\n\n拼多多的钱从商家来。消费者按商品价付款，平台不赚商品差价；"
+               "商家在站内买流量，付在线营销服务费，成交后再付交易服务费，后者包括平台服务费、履约和物流相关收入[1][2]。")
+    copied = ("买家按商品价格付款，平台不赚进销差价；商家买站内曝光，付在线营销服务费，成交后再付交易服务费，"
+              "里面含平台服务费以及履约、物流相关收入[1][2]。")
+    opening = "拼多多向商家收钱。" + copied + "低价和订单互相推动，单子集中让工厂转得更快、摊薄成本[1]。"
+    flags = report_write.echoes(opening, [section])
+    assert [flag["sentence"] for flag in flags] == [copied]
+    assert "一、商业模式" in flags[0]["problems"][0]
+
+    seen = {}
+
+    def ask(step, messages, json_object):
+        seen["content"] = messages[1]["content"]
+        return json.dumps({"fixes": [{"old": copied, "new": "", "why": "照抄第一节"}]}, ensure_ascii=False)
+
+    everything = {1: _item(1, "商家付广告费和交易服务费。"), 2: _item(2, "平台不赚差价。")}
+    checked = report_write.verify(ask, opening, everything, more=lambda text: report_write.echoes(text, [section]))
+    assert "几乎一样" in seen["content"]
+    assert copied not in checked["text"]
+    assert not any("几乎一样" in problem for flag in checked["left"] for problem in flag["problems"])
+
+
 def test_batches_stay_under_the_limit():
     items = [_item(n, "字" * 400) for n in range(1, 11)]
     parts = report_write.batches(items, limit=1200)
@@ -142,7 +181,7 @@ class _FakeModel:
             return "开头：钱从商家来[1]。", "fake"
         else:
             self.calls.append("verify")
-            wrong = re.search(r"它的利润率是 99%\[\d+\]。", content)
+            wrong = re.search(r"它的利润率是 ?99%\[\d+\]。", content)
             reply = {"fixes": [{"old": wrong.group(0), "new": "", "why": "资料里没有 99%"}] if wrong else []}
         return json.dumps(reply, ensure_ascii=False), "fake"
 
@@ -162,6 +201,8 @@ def test_build_runs_every_step_and_fixes_what_the_check_finds(monkeypatch):
     assert body.startswith("开头：钱从商家来[1]。")
     assert "## 一、商业模式" in body and "## 八、管理层和企业文化" in body
     assert body.split("## 八、管理层和企业文化", 1)[1].strip().startswith("第一节讲过钱从哪里来。")
+    # 通读换成的这一句只是指路，程序查得出来；假的核对那一步没删它，就记在没核平的里。
+    assert any("只为指路" in problem for flag in result["stats"]["left"] for problem in flag["problems"])
     assert result["work"]["review"]["applied"][0]["why"] == "重复"
     assert "99%" not in body and "——" not in body
     assert result["stats"]["sections"] == ["一、商业模式", "八、管理层和企业文化"]
@@ -197,3 +238,20 @@ def test_review_is_undone_when_sections_no_longer_split_back(monkeypatch):
     assert undone["sections"] == sections and undone["log"]["undone"]
     assert report_write.split_sections("开头\n\n## 一、甲\n\n正文\n\n## 二、乙\n\n### 小\n\n正文") == [
         "## 一、甲\n\n正文", "## 二、乙\n\n### 小\n\n正文"]
+
+
+def test_render_links_each_number_to_its_passage_and_lists_headings(monkeypatch):
+    from datetime import UTC, datetime
+
+    from researchlib.company_report import render, store
+
+    cited = [{**_item(1, "甲"), "n": 1}, {**_item(2, "乙"), "n": 2}]
+    monkeypatch.setattr(store, "links", lambda _conn, row: row["cited"])
+    row = {"id": 7, "created_at": datetime(2026, 12, 24, 9, tzinfo=UTC), "cited": cited,
+           "body": "开头[1]。\n\n## 一、商业模式\n\n钱从商家来[2]。\n\n## 二、定价\n\n便宜[1][9]。"}
+    shown = render.present(None, row, "Asia/Shanghai")
+    page = str(shown["html"])
+    assert '<a class="cite" href="/articles/101?chunk=2" title="方伟 2025-03-01《第1篇》">' in page
+    assert '<h2 id="r-1">一、商业模式</h2>' in page
+    assert [item["label"] for item in shown["toc"]] == ["一、商业模式", "二、定价"]
+    assert "[9]" in page and shown["written"] == "2026-12-24"
