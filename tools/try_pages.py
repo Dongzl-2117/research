@@ -1,40 +1,19 @@
-"""临时：第一页改前改后各跑一遍，只印变了的。合并前删掉。run 存哪里 [first] | cmp 旧 新"""
+"""临时：第一页改前改后各跑一遍，只印变了的。合并前删掉。run 存哪里 | cmp 旧 新"""
 import html
 import json
 import re
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 
 
-def named_first(retrieval) -> None:
-    """另一种排法：拆成几个词的，写到它的够一页了也先摆，不另写一行。"""
-    plain = retrieval._told_apart
-
-    def told(query, fragments, scored, counts):
-        about, aside, name = plain(query, fragments, scored, counts)
-        if name or query.companies or len({term.group for term in query.terms}) < 2:
-            return about, aside, name
-        cap, retrieval.ASIDE_UP_TO = retrieval.ASIDE_UP_TO, 10**6
-        try:
-            about, aside, name = plain(query, fragments, scored, counts)
-        finally:
-            retrieval.ASIDE_UP_TO = cap
-        return [*about, *(replace(one, aside=False) for one in aside)], [], ""
-
-    retrieval._told_apart = told
-
-
-def run(out: str, *mode: str) -> None:
+def run(out: str) -> None:
     from researchlib import db, embeddings, retrieval
     from researchlib.config import Settings
     from researchlib.sources import enabled_sources, load_sources
     from researchlib.web import search_pages
     from researchlib.web.queries import Scope
 
-    if mode:
-        named_first(retrieval)
     settings = Settings.from_env()
     sources = enabled_sources(load_sources(settings.sources_path))
     scope = Scope(source_ids=[source.id for source in sources])
@@ -58,11 +37,16 @@ def run(out: str, *mode: str) -> None:
             took = time.monotonic() - begun
             listed = []
             for item in page["passages"] if page else []:
-                text = html.unescape(re.sub(r"<[^>]+>", "", f"{item['title']} {item['heading']} {item['words']}"))
+                # 收着的几句读者先看不到，不算。
+                first = re.sub(r'<(p|span|tr|div) class="(?:[a-z]+ )*rest".*?</\1>', " ", str(item["words"]), flags=re.S)
+                text = html.unescape(re.sub(r"<[^>]+>", "", f"{item['title']} {item['heading']} {first}"))
                 found = re.search(r"/articles/(\d+)\?chunk=(\d+)", item["url"])
                 said = [any(form.lower() in text.lower() for form in term.forms) for term in terms]
                 flag = "2" if all(said) else "1" if said and said[0] else "-" if any(said) else "0"
-                listed.append([f"{found[1]}.{found[2]}" if found else item["url"], flag, bool(item.get("aside"))])
+                share = sum(term.idf for term, has in zip(terms, said, strict=True) if has) / (
+                    sum(term.idf for term in terms) or 1)
+                listed.append([
+                    f"{found[1]}.{found[2]}" if found else item["url"], flag, bool(item.get("aside")), share >= 0.6])
             got[asked] = dict(
                 page=listed, count=page["count"] if page else "", asides=page.get("asides", "") if page else "",
                 idf=[f"{term.text}{term.idf:.1f}" for term in terms], time=took,
@@ -76,7 +60,7 @@ def cmp(was: str, now: str) -> None:
     same = 0
 
     def flags(page):
-        out = "".join(("|" if aside else "") + flag for _place, flag, aside in page)
+        out = "".join(("|" if aside else "") + flag for _place, flag, aside, _named in page)
         return re.sub(r"(?<!^)\|", "", out.replace("|", "<", 1)) if "|" in out else out
 
     def short(count, asides):
@@ -97,6 +81,14 @@ def cmp(was: str, now: str) -> None:
         second = [x[0] for x in b["page"]][:8]
         if [x[0] for x in a["page"]][:8] != second:
             print(" " + " ".join(second))
+    names = list(new)[:list(new).index("库存周转")]
+    for kind, listed in (("公司名", names), ("普通词", [asked for asked in new if asked not in names])):
+        for mark, got in (("旧", old), ("新", new)):
+            pages = [got[asked]["page"] for asked in listed]
+            print(kind, len(listed), mark, "混着没写到的", sum(not all(x[3] for x in page) for page in pages),
+                  "前五段里有的", sum(not all(x[3] for x in page[:5]) for page in pages),
+                  "一共几段", sum(not x[3] for page in pages for x in page), "/", sum(map(len, pages)),
+                  "没另放一堆的", sum(not x[3] and not x[2] for page in pages for x in page))
     print("没变的", same, "/", len(new), "；连不上", sum(bool(x["note"]) for x in [*old.values(), *new.values()]))
     for name, got in (("旧", old), ("新", new)):
         times = sorted(x["time"] for x in got.values())
