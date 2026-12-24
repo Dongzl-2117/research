@@ -1,0 +1,158 @@
+"""从财报里挑公司自己讲生意的那几句。样本里的公司、数字都是编的。"""
+
+import pytest
+
+from researchlib.filings import business
+from researchlib.filings.subjects import EARNING, RISKS, RIVALS, STRATEGY, STRENGTHS
+
+DISCUSSION = "第三节 管理层讨论与分析"
+AHEAD = f"{DISCUSSION} › 六、公司关于公司未来发展的讨论与分析"
+
+
+def part(heading: str, *lines: str) -> dict:
+    return {"heading": heading, "body": "\n".join(lines)}
+
+
+def shown(chunks: list[dict], subject, *names: str, about=()) -> list[str]:
+    """先摆的那几句，一句一行；正文里的小标题也是一行。"""
+    said = business.told(chunks, subject, names, about)
+    return [] if said is None else list(said.lines)
+
+
+@pytest.mark.parametrize(("question", "names"), [
+    ("怎么赚钱", ["生意"]), ("靠什么赚钱", ["生意"]), ("赚的是谁的钱", ["生意"]), ("是做什么的", ["生意"]),
+    ("商业模式", ["生意"]), ("主要业务有哪些", ["生意"]), ("how does it make money", ["生意"]),
+    ("竞争对手是谁", ["对手"]), ("行业地位", ["对手"]), ("竞争激烈吗", ["对手"]), ("和同行比", ["对手"]),
+    ("护城河", ["长处"]), ("核心竞争力", ["长处"]), ("竞争优势", ["长处"]), ("凭什么领先", ["长处"]),
+    ("发展战略", ["战略"]), ("下一步怎么走", ["战略"]), ("明年的计划", ["战略"]),
+    ("有什么风险", ["风险"]), ("最怕什么", ["风险"]), ("risk factors", ["风险"]),
+    ("护城河 竞争对手", ["长处", "对手"]), ("有什么风险 怎么赚钱", ["风险", "生意"]),
+    # 沾着这几个词，问的是一个数、一个科目。
+    ("赚了多少钱", []), ("主营业务收入", []), ("一般风险准备", []), ("信用风险敞口", []), ("战略投资", []),
+    ("毛利率", []),
+])
+def test_which_subjects_a_question_asks(question, names):
+    assert [subject.name for subject in business.asked(question)] == names
+
+
+def test_what_else_is_asked_keeps_its_place():
+    said = "  2025年年报 直销 战略"
+    left = business.besides(said, business.asked(said))
+    assert left.split() == ["2025年年报", "直销"] and len(left) == len(said)
+
+
+def test_how_it_makes_money_is_what_it_does_and_how_it_charges():
+    """「采购模式」讲的是怎么进货；没有变化的那句、表格、附注，都不是在讲生意。"""
+    chunks = [
+        part(f"{DISCUSSION} › 一、经营情况讨论与分析", "报告期内，公司实现营业收入 31.2 亿元，同比增长 8%。"),
+        part(f"{DISCUSSION} › 二、报告期内公司从事的业务情况",
+             "（一）主要业务",
+             "公司主要从事咖啡豆烘焙和连锁咖啡馆的经营，在 40 个城市有门店。",
+             "门店：直营 1,204 家；加盟 3,310 家", "报告期内主要业务未发生重大变化。",
+             "（二）经营模式",
+             "1、采购模式",
+             "公司主要从事生豆的集中采购，每年和产地签一次长约。",
+             "2、盈利模式",
+             "公司的收入主要来自门店卖出的咖啡，另外向加盟店收取原料款和每月的服务费。"),
+        part("第十节 财务报告 › 附注", "营业收入：本期 3,120；上期 2,889"),
+    ]
+    assert shown(chunks, EARNING) == [
+        "（一）主要业务", "公司主要从事咖啡豆烘焙和连锁咖啡馆的经营，在 40 个城市有门店。",
+        "2、盈利模式", "公司的收入主要来自门店卖出的咖啡，另外向加盟店收取原料款和每月的服务费。",
+    ]
+
+
+STRONG = part(
+    f"{DISCUSSION} › 三、报告期内核心竞争力分析",
+    "1、品牌优势", "公司的品牌在咖啡馆里认知度最高，难以复制。公司连续三年荣获最受欢迎品牌称号。",
+    "2、选址优势", "公司的门店多数开在地铁口，竞争对手很难拿到同样的位置。",
+    "3、人才优势", "公司重视人才培养，形成了独特的人才优势。",
+    "4、成本优势", "公司自建烘焙厂，单杯成本比同行低两成，形成了显著的成本优势。",
+)
+
+
+def test_strengths_are_the_items_the_company_lists():
+    """一条摆一句，连着它的小标题。得了什么奖，说的不是凭什么赢。"""
+    lines = shown([STRONG], STRENGTHS)
+    assert lines[:2] == ["1、品牌优势", "公司的品牌在咖啡馆里认知度最高，难以复制。"]
+    assert "公司自建烘焙厂，单杯成本比同行低两成，形成了显著的成本优势。" in lines
+    assert len([line for line in lines if line.endswith("优势")]) == business.SHOWS
+    assert not any("荣获" in line for line in lines)
+
+
+def test_nothing_changed_says_nothing():
+    """半年报常常只有一句。挑讲得全的那一份，差不多全的挑新的。"""
+    half = [part(STRONG["heading"], "报告期内，公司核心竞争力未发生重大变化。具体可参见 2025 年年度报告。")]
+    assert business.told(half, STRENGTHS) is None
+    full = business.told([STRONG], STRENGTHS)
+    brief = business.told([part(STRONG["heading"], "公司的品牌优势依然明显，难以复制。")], STRENGTHS)
+    assert business.fullest([None, full]) == 1 and business.fullest([brief, full]) == 1
+    assert business.fullest([full, full]) == 0 and business.fullest([None, None]) is None
+
+
+OUTLOOK = [
+    part(f"{AHEAD} › （一）行业格局和趋势",
+         "随着消费习惯改变，咖啡馆越来越多。", "行业竞争加剧，前三家合计的市场份额接近六成，公司排名第二。"),
+    part(f"{AHEAD} › （二）公司发展战略",
+         "公司将坚持只做咖啡，把门店开到县城，五年内让八成门店有盈利。", "公司计划回购股份并提高分红。"),
+    part(f"{AHEAD} › （四）可能面对的风险",
+         "1、宏观经济波动风险", "如果宏观经济下行，消费者可能减少外出，影响公司的收入。",
+         "2、生豆价格上涨风险", "生豆占成本的四成，价格上涨可能导致毛利率下降。公司将通过签长约降低采购风险。",
+         "3、加盟店流失风险", "如果加盟店赚不到钱，可能转投别的品牌，影响公司的原料销售。"),
+]
+
+
+def test_each_section_answers_its_own_question():
+    """行业格局、战略、风险都在「未来发展」这一个大标题底下。"""
+    assert shown(OUTLOOK, RIVALS) == ["行业竞争加剧，前三家合计的市场份额接近六成，公司排名第二。"]
+    assert shown(OUTLOOK, STRATEGY) == ["公司将坚持只做咖啡，把门店开到县城，五年内让八成门店有盈利。"]
+
+
+def test_risks_are_the_ones_only_this_company_has():
+    """宏观经济哪一家都写；怎么应对，说的不是怕什么。只有哪一家都写的，也照摆。"""
+    assert shown(OUTLOOK, RISKS) == [
+        "2、生豆价格上涨风险", "生豆占成本的四成，价格上涨可能导致毛利率下降。",
+        "3、加盟店流失风险", "如果加盟店赚不到钱，可能转投别的品牌，影响公司的原料销售。",
+    ]
+    heading, lines = OUTLOOK[2]["heading"], OUTLOOK[2]["body"].split("\n")
+    assert shown([part(heading, *lines[:2])], RISKS) == lines[:2]
+
+
+def test_only_what_mentions_the_other_thing_asked():
+    """「青石咖啡 加盟 风险」：只要写到加盟的。"""
+    assert shown(OUTLOOK, RISKS, about=[("加盟",)])[0] == "3、加盟店流失风险"
+    assert shown(OUTLOOK, RISKS, about=[("外卖", "配送")]) == []
+
+
+def test_an_annual_report_in_english():
+    """公司自己的名字当「公司」认；底下一家子公司的不算。只说「竞争很激烈」的那句说不出什么。"""
+    overview = part(
+        "业务介绍 › Overview",
+        "Bluestone Coffee, Inc. operates coffee shops and sells roasted beans in 40 cities.",
+        "Bluestone Roasters LLC was incorporated in Delaware in 2015.",
+        "We generate most of our revenue from coffee sold in our shops, and the rest from fees paid by franchisees.")
+    rivals = part(
+        "业务介绍 › Competition",
+        "Our industry is highly competitive. Smaller chains may be better able to compete with us on price.",
+        "We compete primarily with other coffee chains, including Greenleaf Coffee, Harbor Roasters and Sunny Cup.",
+        "The principal competitive factors in our market are price, location and speed of service.")
+    names = ("Bluestone Coffee", "Bluestone")
+    assert shown([overview, rivals], EARNING, *names) == [
+        "Bluestone Coffee, Inc. operates coffee shops and sells roasted beans in 40 cities.",
+        "We generate most of our revenue from coffee sold in our shops, and the rest from fees paid by franchisees."]
+    assert shown([overview, rivals], RIVALS, *names) == [
+        "We compete primarily with other coffee chains, including Greenleaf Coffee, Harbor Roasters and Sunny Cup.",
+        "The principal competitive factors in our market are price, location and speed of service."]
+
+
+def test_a_list_goes_with_the_line_above_it():
+    """「主要竞争对手包括：」下面一条条列着的，跟着它一起摆。"""
+    lines = ("公司的主要竞争对手包括：", "• 绿叶咖啡，门店 5,000 家", "• 港湾咖啡，门店 3,000 家")
+    assert shown([part(f"{DISCUSSION} › 行业竞争格局", *lines)], RIVALS) == [*lines]
+
+
+def test_the_passages_a_reader_needs_come_with_the_sentences():
+    """section：讲它的几段，最像在讲它的在前，问库照这个读。at：先摆的几句各在第几段。"""
+    said = business.told([part("封面", "青石咖啡 2025 年年度报告"), STRONG], STRENGTHS)
+    assert said.section == (1,) and set(said.at) == {1} and len(said.at) == len(said.lines)
+    assert said.kinds == 1 and said.amount > 0

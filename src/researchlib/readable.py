@@ -53,7 +53,7 @@ _INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
 # 没下下来的外链图在正文里留的那一行，搜索页本来就不放图，不占地方。
 _NO_IMAGE = re.compile(r"\s*\*?\[外部图片已省略\]\*?\s*")
 # 人名中间的缩写（Brian T. Olsavsky）不算一句的结尾。
-_ENGLISH_END = re.compile(r"(?<!\b[A-Z])[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
+ENGLISH_END = re.compile(r"(?<!\b[A-Z])[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _CJK_RUN = re.compile(r"[\u3400-\u9fff]{3,}")
 _STRONG = re.compile(r"[；;]")
@@ -280,7 +280,7 @@ def _split(line: str, start: int, end: int, long: int) -> list[tuple[int, int]]:
     """英文先按句号断。太长的一句先在分号处分，还长的在逗号处分，再长的才在括号里的逗号处分；每截至少 long 的一半，
     不碎成小条。数着「1、2、3」讲的，一条再短也自成一截。"""
     pieces = []
-    for mark in _ENGLISH_END.finditer(line, start, end):
+    for mark in ENGLISH_END.finditer(line, start, end):
         pieces.append((start, mark.end()))
         start = mark.end()
     pieces.append((start, end))
