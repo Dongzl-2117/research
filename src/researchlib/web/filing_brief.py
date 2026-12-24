@@ -5,8 +5,8 @@ Zhilin 12-24：「财报也可以单独组织一个地方放 方便我直接查�
 
 - 查的地方要全：财报区（board）每家一行；公司页「财报」（shelf）几年的数并排，每一期都在，点得到三张报表。
 - 别的环节只放帮得上那一步的：概览（overview）讲最近一期钱从哪几块来、哪块多了少了、公司说为什么；判断（marks）
-  一期一行，标在发布那天；论点（evidence）说到资本开支、毛利率、哪块业务的，配上财报里的那个数；文章（around）
-  是写的时候最近的一份和后来的一份。
+  一期一行，标在发布那天；论点（filing_theses.match）配上财报里对得上的那个数；文章（around）是写的时候最近的一份和
+  后来的一份。
 
 每个数都有链接，点开是财报里那一段。只排库里存好的，不调模型。
 """
@@ -33,7 +33,7 @@ PARTS = 6
 SHOWN = 6  # 「每一期」先列几份，更早的点开
 # 占不到这么多（%）的不列；有两块占到 WORTH（%）以上才值得分开讲。
 LEAST, WORTH = 0.05, 2.5
-_REST = re.compile(r"^(?:其[他它余]|所有其他|未分|外采|(?:all )?others?\b|corporate)", re.I)
+REST = re.compile(r"^(?:其[他它余]|所有其他|未分|外采|(?:all )?others?\b|corporate)", re.I)
 # 一份财报里能直接到的几节，页面上写短一点。
 _SECTIONS = {
     "digest": "数字", "discussion": "讨论", "split": "分业务", "outlook": "展望",
@@ -45,7 +45,7 @@ _SECTIONS = {
 def money(value: float, currency: str) -> str:
     """「2,043 亿元」「1.32 万亿美元」，三四位有效数字。"""
     size, word = _scale(value)
-    return f"{_number(value / size)} {word}{UNITS.get(currency, '')}"
+    return f"{number(value / size)} {word}{UNITS.get(currency, '')}"
 
 
 def _scale(value: float) -> tuple[float, str]:
@@ -55,7 +55,7 @@ def _scale(value: float) -> tuple[float, str]:
     return 1, ""
 
 
-def _number(value: float, digits: int | None = None) -> str:
+def number(value: float, digits: int | None = None) -> str:
     if digits is None:
         digits = 0 if abs(value) >= 100 else 1 if abs(value) >= 10 else 2
     text = f"{value:,.{digits}f}"
@@ -66,6 +66,11 @@ def percent(value: float) -> str:
     """占比、毛利率、涨跌的幅度：一成以下留一位小数，「8.8%」「47%」。"""
     size = abs(value)
     return f"{size:.0f}%" if round(size, 1) >= 10 else f"{size:.1f}%"
+
+
+def rate(value: float) -> str:
+    """毛利率，一位小数：「48.8%」「−5.3%」。"""
+    return f"{number(value, 1)}%"
 
 
 def signed(value: float | None) -> str:
@@ -174,7 +179,7 @@ def _pull(filing: Filing, item: Item) -> dict:
             now, last = (100 * gross / sold for gross, sold in zip(
                 (item.now, item.last), filing.bridge.revenue, strict=True))
         if (now - last) * filing.bridge.pull > 0:
-            return row | {"text": f"{last:.1f}% → {now:.1f}%"}
+            return row | {"text": f"{rate(last)} → {rate(now)}"}
         name, row["name"] = "", "毛利"  # 去年亏着，卖得多了毛利跟着多，毛利率倒低了
     now, last = (-item.now, -item.last) if spent(item.name) or "税" in name else (item.now, item.last)
     if "税" in name and now * last < 0:
@@ -189,7 +194,7 @@ def _pair(last: float, now: float, currency: str, before: str = "") -> str:
     most = max(abs(last), abs(now))
     size, word = _scale(most)
     digits = 0 if most / size >= 100 else 1 if most / size >= 10 else 2
-    return (f"{_number(last / size, digits)} → {before}{' ' if before else ''}{_number(now / size, digits)} "
+    return (f"{number(last / size, digits)} → {before}{' ' if before else ''}{number(now / size, digits)} "
             f"{word}{UNITS.get(currency, '')}")
 
 
@@ -208,7 +213,7 @@ def _margin(filing: Filing, months: int) -> dict | None:
     if now is None or gross is None:
         return None
     moved = "" if last is None else _points(now - last)
-    return {"label": "毛利率", "text": f"{now:.1f}%", "grew": moved, "href": passage(filing.id, gross.at)}
+    return {"label": "毛利率", "text": rate(now), "grew": moved, "href": passage(filing.id, gross.at)}
 
 
 def _points(moved: float) -> str:
@@ -232,13 +237,13 @@ def mix(filings: Sequence[Filing], most: int = PARTS) -> tuple[list[dict], Filin
 def _rows(filing: Filing, one: Split, most: int | None) -> list[dict]:
     parts = sorted(
         (part for part in one.parts if abs(part.value) >= one.whole * LEAST / 100),
-        key=lambda part: (part.value < 0, _REST.match(part.name) is not None, -part.value))
+        key=lambda part: (part.value < 0, REST.match(part.name) is not None, -part.value))
     kept, more = parts, []
     if most is not None and len(parts) > most + 1:
         kept, more = parts[:most], parts[most:]
-    rows = [_part(filing, one, part) for part in kept]
+    rows = [part_row(filing, one, part) for part in kept]
     if more:
-        rows.append(_together(filing, one, more))
+        rows.append(together(filing, one, more))
     # A 股「分产品」只分到主营业务，差的是没分的其他业务。
     if (left := one.whole - sum(part.value for part in one.parts)) > one.whole * 0.005:
         rows.append({**_blank("没分的其他业务", left, one, filing.currency),
@@ -254,20 +259,20 @@ def _blank(name: str, value: float, one: Split, currency: str) -> dict:
         "grew": "", "margin": "", "why": None}
 
 
-def _part(filing: Filing, one: Split, part: Part) -> dict:
+def part_row(filing: Filing, one: Split, part: Part) -> dict:
     name = chinese(part.name)
     why = filing.why.get(part.name)
     return {
         **_blank(name, part.value, one, filing.currency),
         "official": part.name if name != part.name else "",
         "grew": grown(part) if part.value > 0 else "",
-        "margin": "" if part.margin is None else f"{part.margin:.1f}%",
+        "margin": "" if part.margin is None else rate(part.margin),
         "href": passage(filing.id, part.at),
         "why": _why(filing, why) if why else None,
     }
 
 
-def _together(filing: Filing, one: Split, parts: Sequence[Part]) -> dict:
+def together(filing: Filing, one: Split, parts: Sequence[Part]) -> dict:
     """「其余几块」合成一行。"""
     value = sum(part.value for part in parts)
     last = sum(part.last for part in parts) if all(part.last is not None for part in parts) else None
@@ -315,7 +320,7 @@ def _table(columns: Sequence[Year]) -> list[dict]:
         digits = 0 if largest >= 1000 else 1 if largest >= 10 else 2
         rows.append({
             "label": LABELS[item], "main": True,
-            "cells": [cell and {"text": _number(cell.value / 1e8, digits), "href": passage(cell.article_id, cell.at),
+            "cells": [cell and {"text": number(cell.value / 1e8, digits), "href": passage(cell.article_id, cell.at),
                                 "title": cell.title} for cell in cells]})
         if item in (REVENUE, NET):
             rows.append({"label": "同比", "main": False,
@@ -324,7 +329,7 @@ def _table(columns: Sequence[Year]) -> list[dict]:
             rows.append({
                 "label": "毛利率", "main": True,
                 "cells": [None if year.margin is None else {
-                    "text": f"{year.margin:.1f}%",
+                    "text": rate(year.margin),
                     "href": passage(gross.article_id, gross.at) if (gross := year.figures.get("gross")) else ""}
                     for year in columns]})
     return rows

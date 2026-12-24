@@ -230,6 +230,7 @@ def chinese(name: str) -> str:
 _GLOSS = re.compile(r"〔([^〔〕]+)〕$")
 # 「其他收益╱（亏损）净额」是「其他收益」，「其他（亏损）╱收益－净额」也是。
 _ASIDE = re.compile(r"[（(][^（）()]*[）)]|[⁽⁾¹²³⁴*]")
+_LOSS_FIRST = re.compile(r"[（(](?:亏损|损失|支出|开支|费用)[）)]\s?[╱/]")
 _NET_OF = re.compile(r"[，,－-]?(?:净额|净值)$")
 
 
@@ -237,7 +238,7 @@ def item(name: str) -> str:
     """利润表上的一项，页面上怎么写：配着中文的用中文，去掉括注和「净额」。"""
     if gloss := _GLOSS.search(name):
         return gloss[1]
-    plain = re.sub(r"\s+", " ", _ASIDE.sub("", name)).replace("╱", "/").strip(" /")
+    plain = re.sub(r"\s+", " ", _ASIDE.sub("", _LOSS_FIRST.sub("", name))).replace("╱", "/").strip(" /")
     if not _HAN.search(plain):
         return _ITEM.get(plain.casefold(), plain)
     plain = re.sub("/+", "/", _NET_OF.sub("", plain)).strip("/ ")

@@ -94,6 +94,13 @@ a.fb-name:hover { color: var(--accent); }
   .fb-net .fb-part { grid-template-columns: 15em 206px minmax(0, 1fr); }
 }
 
+/* 论点下面，财报里对得上的那个数。 */
+.argue-filing { margin: -6px 0 0; padding: 0 16px 14px; }
+.argue-filing a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; color: var(--ink-2); font-size: 13.5px; line-height: 1.7; }
+.argue-filing a:hover { color: var(--accent); }
+.argue-filing b { padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; font-weight: 600; line-height: 1.6; }
+.argue-filing small { color: var(--ink-4); font-size: 12px; }
+
 /* 公司页「财报」：几年的数。窄屏横着滑，项目那一列不动。 */
 .fy-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
 .fy-table { width: 100%; border-collapse: separate; border-spacing: 0; }

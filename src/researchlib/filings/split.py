@@ -47,12 +47,15 @@ _WHEN = re.compile(r"时[点段间]|\bpoint in time\b|over time|transferred", re
 _CHANNEL = re.compile(
     r"直销|直接(?:经营)?销售|经销|分销|批发|代理|线上|线下|渠道|电子商务|自营|加盟"
     r"|wholesale|\bdirect\b|channel|retail", re.I)
-# 只分成「产品」「服务」两样的，有别的分法就不要它。
-_GOODS_OR_SERVICES = re.compile(
+# 只分成「产品、服务」「鞋、服装、配件」「利息、非利息收入」的，有别的分法就不要它：安踏按品牌分，摩根大通按业务分。
+_KINDS_OF_GOODS = re.compile(
     r"(?:net )?(?:products?|services?|subscriptions?|商品|产品|服务|销售商品|提供劳务)(?: and (?:other|services?))?"
     r"(?: (?:sales|revenues?))?"
-    r"|(?:商品|产品|服务)(?:及其他)?(?:收入|销售)?", re.I)
-_AREA = re.compile(r"片区|大区|地区$|区域$|[东南西北中]亚|非洲|澳大利亚|新西兰|mainland|hong kong|geographic", re.I)
+    r"|(?:商品|产品|服务)(?:及其他)?(?:收入|销售)?"
+    r"|鞋类?|服[装饰]|配[饰件]|器材(?:及配件)?|footwear|apparel|accessories"
+    r"|(?:net |non-?)?interest (?:income|revenue)|noninterest revenue|非?利息(?:净)?收入|净利息收入", re.I)
+_AREA = re.compile(
+    r"片区|大区|地区$|区域$|^[东南西北]部$|[东南西北中]亚|非洲|澳大利亚|新西兰|mainland|hong kong|geographic", re.I)
 _REST = re.compile(r"^(?:其[他它]|未分[配摊]|others?\b)", re.I)
 _MARK = re.compile(r"〔[^〕]*+〕|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾ᵃᵇᶜᵈᵉ*＊†#]++|[（(](?:附?注\S{0,6}|\d{1,2}|[a-z])[）)]")
 _ORDER = re.compile(
@@ -225,34 +228,51 @@ def _across(reader: Reader, column: Column, whole: float) -> Iterator[Split | No
     """各块写在列名上的：「总收入：截至2025年12月31日止年度 核心本地商业 260,826,094；…… 新业务 104,028,652；……
     总计 364,854,746」。上年的在同一行，或者在下一张表同名的那一行。"""
     now, then = [], []
-    for line in reader.lines:
-        label = line.cells.label
-        if not _SALES.search(label) or _NOT_SALES.search(label):
-            continue
-        for back, names in reader.columns(line, column.months).items():
-            shared = _shared([name for name, _ in names])
-            cells = {
-                bare(re.sub(r"(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])", "", " ".join(name.split(" ")[shared:]))): amount
-                for name, amount in names}
-            pieces = {name: amount for name, amount in cells.items() if name and not _TOTAL.search(name) and amount}
-            if back == 1:
-                then.append((label, pieces))
-            elif back == 0 and len(pieces) > 1 and _adds_up(sum(pieces.values()), whole, cells):
-                now.append((line, pieces))
+    for line, back, cells in _wide(reader, column.months):
+        pieces = {name: amount for name, amount in cells.items() if name and not _TOTAL.search(name) and amount}
+        if back == 1:
+            then.append((line, pieces))
+        elif back == 0 and len(pieces) > 1 and _adds_up(sum(pieces.values()), whole, cells):
+            now.append((line, pieces))
     for line, pieces in now:
-        before = next(
-            (old for label, old in then if label == line.cells.label and len(old.keys() & pieces.keys()) > 1), {})
+        before = next((
+            old for one, old in then
+            if one.cells.label == line.cells.label and len(old.keys() & pieces.keys()) > 1), {})
         yield _made(reader, column.months, sum(pieces.values()), [
             Part(name, amount, line.at, before.get(name)) for name, amount in pieces.items()])
 
 
+def _wide(reader: Reader, months: int) -> Iterator[tuple[Line, int, dict[str, float]]]:
+    """收入那一行，今年、去年的各一份：{列名: 多少}。列太多、一张表排成上下两张的（摩根大通），接成一行。"""
+    open_: dict[int, tuple[Line, dict[str, float]]] = {}
+    for line in reader.lines:
+        label = line.cells.label
+        if not _SALES.search(label) or _NOT_SALES.search(label):
+            continue
+        for back, names in reader.columns(line, months).items():
+            shared = _shared([name for name, _ in names])
+            cells = {
+                bare(re.sub(r"(?<=[^\x00-\x7f]) (?=[^\x00-\x7f])", "", " ".join(name.split(" ")[shared:]))): amount
+                for name, amount in names}
+            if back in open_:
+                first, begun = open_.pop(back)
+                if first.cells.label == label and line.at - first.at <= 3 and not begun.keys() & cells.keys() \
+                        and reader.chunks[first.at]["heading"] == reader.chunks[line.at]["heading"]:
+                    line, cells = first, begun | cells
+                else:
+                    yield first, back, begun
+            if any(map(_TOTAL.search, cells)):
+                yield line, back, cells
+            else:
+                open_[back] = line, cells
+    for back, (line, cells) in open_.items():
+        yield line, back, cells
+
+
 def _adds_up(added: float, whole: float, cells: Mapping[str, float]) -> bool:
-    """加起来是公司的收入。口径差一点的，要加起来是这一行自己的合计；合计排在下一张表里的，只能少，不能多。"""
-    if abs(added / whole - 1) <= CLOSE:
-        return True
-    totals = [amount for name, amount in cells.items() if _TOTAL.search(name) and amount]
-    return abs(added / whole - 1) <= OWN_TOTAL and (
-        any(abs(added / one - 1) <= CLOSE for one in totals) if totals else added < whole and len(cells) > 2)
+    """加起来是公司的收入。口径差一点的，要加起来是这一行自己的合计。"""
+    return abs(added / whole - 1) <= CLOSE or abs(added / whole - 1) <= OWN_TOTAL and any(
+        abs(added / amount - 1) <= CLOSE for name, amount in cells.items() if _TOTAL.search(name) and amount)
 
 
 def _apart(reader: Reader, column: Column, whole: float) -> Split | None:
@@ -307,7 +327,7 @@ def _worth(split: Split, own: int, industry: bool, close: bool) -> tuple:
     names = [part.name for part in split.parts]
     mixed = sum(_is_place(name) != (split.by == REGION) and not _REST.search(name) for name in names)
     return (
-        split.months == own, not all(map(_GOODS_OR_SERVICES.fullmatch, names)), not industry,
+        split.months == own, not all(map(_KINDS_OF_GOODS.fullmatch, names)), not industry,
         min(part.value for part in split.parts) >= -OFFSET * split.whole, -mixed,
         sum(part.grew is not None for part in split.parts) >= len(names) / 2, min(len(names), 9),
         sum(part.margin is not None for part in split.parts), close, -split.parts[0].at)

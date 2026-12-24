@@ -162,6 +162,7 @@
           <p class="argue-go"><a href="{{ thesis.href }}">只看这条论点下的 {{ thesis.articles | length }} 条判断</a></p>
         </div>
       </details>
+      {% if thesis.filing %}<p class="argue-filing"><a href="{{ thesis.filing.href }}"><b>财报</b><span class="num">{{ thesis.filing.text }}</span>{% if thesis.filing.when %}<small>{{ thesis.filing.when }}</small>{% endif %}</a></p>{% endif %}
     </li>
     {% endfor %}
   </ol>

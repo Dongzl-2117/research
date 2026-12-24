@@ -75,7 +75,7 @@ from researchlib.views import format_recent_company_views, quote_repeats, same_p
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
-from researchlib.web import article_ask, filing_brief, queries
+from researchlib.web import article_ask, filing_brief, filing_theses, queries
 from researchlib.web.assets import STATIC_DIR, asset_url
 from researchlib.web.daybrief import compose_day_brief
 from researchlib.web.excerpt import EXCERPT_MIN_CHUNKS, build_outline, local_occurrence, locate
@@ -1568,6 +1568,7 @@ def company_page(request: Request, company_id: int):
             context["filings_total"] = len(filings)
         else:
             company_brief.decorate_views(items, quote_repeats)
+            filing_theses.match(theses, filings, company["name_zh"])
             context["filing"] = filing_brief.overview(filings, company, zone)
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
             context["views_pending"] = pending_all
