@@ -85,8 +85,8 @@ RARE = 200
 # 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写，第一页 20 条才有得挑：「好价格」154 块、
 # 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
 PHRASED = 50
-# 带着这几个字的是一句话，不是名字：「这生意」「某品牌」「汇总这一天」。「今世缘」的「今」词典也标成代词，是名字里的字。
-POINTING = frozenset("这那哪我你您咱谁某该此本其各每另")
+# 带着这几个字的是一句话，不是名字：「这生意」「某品牌」「谢谢了」。「今世缘」的「今」词典也标成代词，是名字里的字。
+SENTENCE = frozenset("这那哪我你您咱谁某该此本其各每另吗呢吧啊嘛了着过")
 # 末尾说它怎么样的一个字：「毛利率高」「房价跌」「行业卷」。
 SAYS_HOW = frozenset("高低大小多少好坏差贵强弱快慢深浅厚薄长短宽窄涨跌升降增减热冷难易稳乱卷旺满空轻重老新旧亏赚")
 # 末尾说它是哪一类的一个字，跟在什么词后面都行：「渔具店」「提价潮」「维修费」找的还是前面那个词。
@@ -276,45 +276,39 @@ def _crossed(left: str, right: str, written: Written, entries: Collection[str]) 
 
 def words(
     pieces: Sequence[Piece], written: Written, total: int, *, searchable: Callable[[Piece], bool],
-    skipped: Callable[[str], bool] = lambda _text: False, alone: bool = True,
+    skipped: Callable[[str], bool] = lambda _text: False, alone: bool = True, named: bool = True,
 ) -> list[str]:
     """要拿去找的几个词，按句子里的先后。
 
     written 是库里多少块连着写了这几个字，total 是一共多少块；searchable 说一截能不能单独拿去找，
     不能的（「核心」「长期」、单个字）和旁边的总连着写才一起找；skipped 的（「最近」、年份）怎么写都不要。
-    alone 是这几截就是读者打的一整截；拿掉公司名剩下的几个字（「段永平买茅台」的「段永平买」）不是。
+    alone 是这几截就是读者打的一整截；拿掉公司名剩下的几个字（「段永平买茅台」的「段永平买」）不是。named 是这一整截
+    可能是一个名字；问话（「副品牌要不要做」）不是。
     """
     pieces = [
         piece for index, piece in enumerate(pieces)
         if not (index and piece.single and pieces[index - 1].text in DEGREE and pieces[index - 1].end == piece.start)
     ]
     lines = _lines(pieces, skipped)
-
-    def read(fewest: bool) -> list[tuple[int, int, str]]:
-        found = [span for line in lines for span in _read(line, written, total, searchable, fewest)]
-        # 「什么是好公司」「小公司怎么活」只剩这一个词：照字面找来的大半是顺口提到它的，不如按整句的意思找。
-        # 旁边还有别的词的（「好公司的标准」）一起找。
-        parts = [[piece for piece in pieces if left <= piece.start < right] for left, right, _word in found]
-        return [] if all(_everyday(part, [searchable(piece) for piece in part]) for part in parts) else found
-
-    # 「小马智行」「降本增效」库里总这么连着写，照整句找，不因为拆成两个词不丢字就拆开。
-    if alone and _typed_alone(pieces, read(fewest=False), written, total, skipped):
+    read = [_read(line, written, total, searchable) for line in lines]
+    found = [span for tight, _moved in read for span in tight]
+    # 「什么是好公司」「小公司怎么活」只剩这一个词：照字面找来的大半是顺口提到它的，不如按整句的意思找。
+    # 旁边还有别的词的（「好公司的标准」）一起找。
+    parts = [[piece for piece in pieces if left <= piece.start < right] for left, right, _word in found]
+    if all(_everyday(part, [searchable(piece) for piece in part]) for part in parts):
+        found = []
+    if alone and _typed_alone(pieces, found, written, total, skipped):
         return [_text(pieces)]
-    found = read(fewest=True)
+    found = [span for _tight, moved in read for span in moved] if found else []
     # 一串单字里什么都没认出来的，照字面整截去找。
     for run in _runs(pieces):
         start, end = run[0].start, run[-1].end
         if not any(left < end and start < right for left, right, _word in found):
             if word := run_token([(piece.text, piece.kind) for piece in run]):
                 found.append((start, end, word))
-    if alone and _half_a_name(pieces, found, written, skipped):
+    if alone and named and _half_a_name(pieces, found, written, skipped):
         return [_text(pieces)]
-    if BY_LINE:
-        for line in lines:
-            left, right = line[0].start, line[-1].end
-            inside = [span for span in found if left <= span[0] < right]
-            if len(line) < len(pieces) and _half_a_name(line, inside, written, skipped, clause=True):
-                found = [*(span for span in found if span not in inside), (left, right, _text(line))]
+    found = [_with_the_noun_before(lines, *span) for span in found]
     return list(dict.fromkeys(word for _start, _end, word in sorted(found)))
 
 
@@ -454,38 +448,48 @@ def _typed_alone(
     return bool(lost) and written(_text(pieces)) >= least and min(_seams(pieces, written, total)) >= SINGLES
 
 
-BY_LINE = False
-
-
 def _half_a_name(
     pieces: Sequence[Piece], found: Sequence[tuple[int, int, str]], written: Written, skipped: Callable[[str], bool],
-    clause: bool = False,
 ) -> bool:
-    """整句是一个名字，只认出了半截，那半截是另一样东西：「天味食品」剩「味食品」，找来的全是绝味食品；「六个核桃」剩
-    「核桃」，「王小卤」剩「王小」。照原样找，库里没写过就照实说一段也没有。
+    """读者打的是一个名字，只认出了半截，那半截是另一样东西：「天味食品」剩「味食品」，找来的全是绝味食品；「六个核桃」剩
+    「核桃」，「王小卤」剩「王小」。照整个名字找，库里没写过就照实说一段也没有。
 
     看丢的是哪个字。打头的，除了动词、形容词、副词（「抢市场」「高估值」「越便宜」还是在说那件事）；末尾的，除了说它怎么样
-    的（SAYS_HOW）、说它是哪一类的（SORTS）。认出了两个词的是一句话（「白酒业库存」），照那两个词找。
+    的（SAYS_HOW）、说它是哪一类的（SORTS）。认出了两个词的（「白酒业库存」）照那两个词找。
     """
     if len(found) != 1 or not 1 < len(pieces) <= LONGEST or not is_cjk(_text(pieces)):
         return False
     if any(left.end != right.start for left, right in pairwise(pieces)) or any(
-        skipped(piece.text) or piece.kind in "uyew" or piece.text in POINTING or piece.kind == "r" and not piece.single
+        skipped(piece.text) or piece.text in SENTENCE or piece.kind in "uye" or piece.kind == "r" and not piece.single
         for piece in pieces
     ):
         return False
     start, end, word = found[0]
     before = [piece for piece in pieces if piece.end <= start and not _idle(piece)]
-    after = [piece for piece in pieces if piece.start >= end]
-    if any(piece.kind == "v" for piece in before) or clause and any(piece.kind in "vadp" for piece in after):
+    after = [piece for piece in pieces if piece.start >= end and not _idle(piece)]
+    if any(piece.kind == "v" for piece in before):
         return False
-    if (before or after) and not written(word):
-        return True  # 剩下的半截库里一段也没写
-    if before and before[0].kind == "m" and all(piece.kind in NUMBER_TYPES for piece in before):
-        # 「三种护城河」是在数数，库里没这么写过就照「护城河」找。
-        return written(_text(pieces)) > 0 or written(word) < PHRASED
-    return any(piece.single and piece.kind not in "vad" for piece in before) or (
-        len(after) == 1 and after[0].single and not (_idle(after[0]) or after[0].text in SAYS_HOW | SORTS | PLACES))
+    common = written(word) >= PHRASED
+    if before and after or before and before[0].kind == "m":
+        # 「三种护城河」是在数数，「护城河」到处都写着，照它找；「六个核桃」的「核桃」只有 27 块。
+        return not common or len(before) == 1 and not after and written(_text(pieces)) >= LEAST
+    if before:
+        return not written(word) or any(piece.single and piece.kind not in "ad" for piece in before)
+    return len(after) == 1 and after[0].single and (
+        not written(word) or after[0].kind != ADVERB_TYPE and after[0].text not in SAYS_HOW | SORTS | PLACES)
+
+
+def _with_the_noun_before(lines: Sequence[Sequence[Piece]], start: int, end: int, word: str) -> tuple[int, int, str]:
+    """「茶行业怎么赚钱」「油价格为什么跌」：一个字的名词打头，后面紧跟着一个名词，要问的是前面那个字。单个字找不了，丢了就
+    只剩「行业」，连着后面的一起找。"""
+    for line in lines:
+        first = next((piece for piece in line if not _links(piece)), line[0])
+        if (
+            first.end == start and first.single and first.kind == "n"
+            and any(piece.end == end and piece.kind == "n" for piece in line)
+        ):
+            return first.start, end, first.text + word
+    return start, end, word
 
 
 def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
@@ -516,13 +520,9 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
 
 
 def _read(
-    line: Sequence[Piece], written: Written, total: int, searchable: Callable[[Piece], bool], fewest: bool,
-) -> list[tuple[int, int, str]]:
-    """连着写的一段切成词，每个词（从哪, 到哪, 字）：取并得最紧的切法。
-
-    fewest 是先看哪种切法丢字最少，一样多的再比松紧：「歌尔股份」切成「歌尔」「股份」，不切成「尔股份」。韦尔股份也有
-    「尔股份」，写得比「歌尔」多。
-    """
+    line: Sequence[Piece], written: Written, total: int, searchable: Callable[[Piece], bool],
+) -> tuple[list[tuple[int, int, str]], list[tuple[int, int, str]]]:
+    """连着写的一段切成词，每个词（从哪, 到哪, 字）：并得最紧的切法，和切点挪过以后的（moved）。"""
     size = len(line)
     known = [searchable(piece) for piece in line]
     placed = [_placed(line, index) for index in range(size)]
@@ -563,24 +563,40 @@ def _read(
             seams = _seams(line[left:right], written, total)
             if min(seams) >= least:
                 merged[left, right] = seams
-    # 单剩下就没法找的：不在词典里的单字。「是」「里」不算，末尾说它怎么样的也不算：「复购率高」不为了一个「高」切成
-    # 「复购」「率高」。
-    lost = [
-        fewest and not (sure or _idle(piece) or piece.text in PLACES or index == size - 1 and piece.text in SAYS_HOW)
-        for index, (piece, sure) in enumerate(zip(line, known, strict=True))
-    ]
-    best: list[tuple[int, float, list[tuple[int, int]]]] = [(0, 0.0, [])]
+    best: list[tuple[float, list[tuple[int, int]]]] = [(0.0, [])]
     for right in range(1, size + 1):
-        kept, score, spans = best[right - 1]
-        options = [(kept - lost[right - 1], score, [*spans, (right - 1, right)])]
+        score, spans = best[right - 1]
+        options = [(score, [*spans, (right - 1, right)])]
         for left in range(max(0, right - LONGEST), right - 1):
             if (left, right) in merged:
-                kept, score, spans = best[left]
+                before, spans = best[left]
                 # 写得多的、每处接缝都紧的值得多：「永辉」「调改」胜过碰巧挨着写过五次的「辉调改」。
                 gain = math.log1p(count(left, right)) * sum(math.log(seam / SINGLES) for seam in merged[left, right])
-                options.append((kept, score + gain, [*spans, (left, right)]))
-        best.append(max(options, key=lambda option: option[:2]))
-    return [
-        (line[left].start, line[right - 1].end, _text(line[left:right]))
-        for left, right in best[size][2] if right - left > 1 or known[left]
-    ]
+                options.append((before + gain, [*spans, (left, right)]))
+        best.append(max(options, key=lambda option: option[0]))
+
+    def moved(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        """「歌尔股份」里「尔股份」并得最紧（韦尔股份也有这三个字），丢了「歌」：「歌尔」写得差不多一样多，剩下的「股份」
+        自己是词，从这里断开。"""
+        for at in range(len(spans) - 1):
+            (left, middle), (_middle, right) = first, second = spans[at:at + 2]
+            for lost, held, pair, rest in (
+                (first, second, (left, left + 2), (left + 2, right)),
+                (second, first, (middle - 1, right), (left, middle - 1)),
+            ):
+                if (
+                    lost[1] - lost[0] == 1 and not known[lost[0]] and not _idle(line[lost[0]])
+                    and rest[0] < rest[1] and (rest in merged or all(known[slice(*rest)]))
+                    and pair in merged and count(*pair) >= SHARE * count(*held)
+                ):
+                    apart = [rest] if rest in merged else [(one, one + 1) for one in range(*rest)]
+                    return [*spans[:at], *sorted([pair, *apart]), *spans[at + 2:]]
+        return spans
+
+    def spelled_out(spans: list[tuple[int, int]]) -> list[tuple[int, int, str]]:
+        return [
+            (line[left].start, line[right - 1].end, _text(line[left:right]))
+            for left, right in spans if right - left > 1 or known[left]
+        ]
+
+    return spelled_out(best[size][1]), spelled_out(moved(best[size][1]))

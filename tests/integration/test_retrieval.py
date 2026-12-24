@@ -857,6 +857,31 @@ def test_words_the_dictionary_lacks_are_searched_the_way_the_library_writes_them
         assert "没有找到" not in client.get("/search", params={"q": "内卷"}).text
 
 
+def test_half_a_name_is_not_what_was_asked_for(conn, settings):
+    """「天味食品」切成「天」「味」「食品」，库里「味食品」总连着写，写的全是绝味食品：以前就按「味食品」找，列出来的一段段
+    都像是找对了。现在照整个名字找，一段也没有就直说。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    openings = ("先看门店。", "再看加盟商。", "最后看成本。")
+    _store(conn, settings, [
+        *[(f"duck{n}", f"卤味店的账 {n}", 1 + n, opening + "绝味食品赚的是把货卖给加盟商的钱，门店越密，送货越省。")
+          for n, opening in enumerate(openings)],
+        ("tea", "茶叶铺子", 5, "茶行业没有大品牌，一家一个价，买的人说不清好坏。茶叶的价钱全看卖的人怎么说。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text):
+        return [term.text for term in analyze(conn, text, sources, literal=True).terms]
+
+    assert words("绝味食品") == ["绝味食品"] and words("天味食品") == ["天味食品"]
+    # 丢的那个字才是要问的。
+    assert words("茶行业") == ["茶行业"]
+    with TestClient(create_app(settings)) as client:
+        found = client.get("/api/v1/search", params={"q": "天味食品", "level": "passage"}).json()
+        assert not any("绝味食品" in str(passage) for passage in found["passages"]) or found["lacking"] == "天味食品"
+
+
 def test_what_an_author_is_asked_about_is_cut_on_its_own(conn, settings):
     """「方伟怎么看好生意」连着切是「看好」「生意」，「怎么看护城河」是「看护」「城河」，找来的是看好谁、病房里的看护。
     只剩一个字的（「酒」）以前不去找，列出来的是他全部文章。"""
