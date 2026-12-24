@@ -22,6 +22,7 @@ from researchlib.chunks import relabel_ocr_chunks_if_needed
 from researchlib.config import Settings, assert_bind_allowed
 from researchlib.db import connect, prepare
 from researchlib.duplicates import dedupe_if_needed
+from researchlib.filings import books
 from researchlib.health import read_status, write_status
 from researchlib.mentions import rebuild_if_stale
 from researchlib.web.api import api
@@ -54,7 +55,8 @@ async def lifespan(app: FastAPI):
             logger.warning("有 %s 条问库整合因重启中断", interrupted)
     finally:
         conn.close()
-    # 后台顺序做两件事，不挡启动：先认重复文章（第一次部署时全库认一遍），再在公司别名或规则变了时重算提及。
+    # 后台按顺序做几件事，不挡启动：先认重复文章（第一次部署时全库认一遍），再在公司别名或规则变了时重算提及，
+    # 最后把没认过数的财报认一遍。
     # 放在同一个线程里依次跑，免得重算提及时把刚认出的重复又记上提及。测试进程里不跑。
     if "PYTEST_CURRENT_TEST" not in os.environ:
         threading.Thread(
@@ -108,6 +110,11 @@ def _background_upkeep(settings: Settings) -> None:
     except Exception as exc:
         logger.exception("后台重切图片文字块失败，可以手动跑 research-rebuild-chunks --ocr")
         failed.append(f"重切图片文字块（{exc}），可以手动跑 research-rebuild-chunks --ocr")
+    try:
+        books.rebuild_if_stale(settings)
+    except Exception as exc:
+        logger.exception("后台重算财报里的数失败，重启一次会接着算")
+        failed.append(f"重算财报里的数（{exc}），重启一次会接着算")
     previous = read_status(settings.data_dir, "upkeep")
     if failed:
         write_status(settings.data_dir, "upkeep", False, "；".join(failed))

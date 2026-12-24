@@ -133,7 +133,8 @@ def replace_chunks(conn, article_id: int, title: str, body_md: str) -> int:
     from researchlib.filings import is_filing
 
     row = conn.execute("SELECT source_id, raw_meta FROM articles WHERE id = %s", (article_id,)).fetchone()
-    if row is not None and is_filing(row["raw_meta"]):
+    filing = row is not None and is_filing(row["raw_meta"])
+    if filing:
         # 财报：表格一行写成一句，每段开头写着第几页，字一个不改。
         from researchlib.filings.article import make_chunks as filing_chunks
         from researchlib.filings.article import parse
@@ -150,6 +151,12 @@ def replace_chunks(conn, article_id: int, title: str, body_md: str) -> int:
                 "INSERT INTO article_chunks (article_id, ord, heading, body) VALUES (%s, %s, %s, %s)",
                 [(article_id, index, heading, text) for index, (heading, text) in enumerate(chunks)],
             )
+    if filing:
+        # 财报区、公司页要的数写着在第几段，段落换了就跟着重认。
+        from researchlib.filings.books import record
+
+        cut = [{"heading": heading, "body": text} for heading, text in chunks]
+        record(conn, article_id, title, row["raw_meta"], cut)
     sync_article(conn, article_id, (0, TRANSLATION_ORD_BASE))
     return len(chunks)
 
