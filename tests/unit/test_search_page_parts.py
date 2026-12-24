@@ -550,8 +550,8 @@ def _names(laid: list) -> list[str]:
     return [fragment.title for fragment, _shown in laid]
 
 
-def _with_own(laid: list, own: str = "司99", more: int = 0) -> tuple[FragmentResult, list[str]]:
-    (said, _shown), = _listed(own)
+def _with_own(laid: list, *own: str, more: int = 0) -> tuple[FragmentResult, list[str]]:
+    said = [fragment for fragment, _shown in _listed(*own or ("司99",))]
     found, laid = search_pages._with_its_words(_found(laid, more), laid, said, OFFICIAL)
     return found, _names(search_pages._apart(laid, OFFICIAL))
 
@@ -587,6 +587,19 @@ def test_it_counts_as_one_of_the_three_company_documents():
     names = _with_own(laid)[1]
     assert [at for at, name in enumerate(names) if name.startswith("司")] == [3, 5, 10, 15]
     assert names[-1] == "司9"  # 第四份排到最后
+
+
+def test_two_passages_of_its_own_words_are_kept_apart():
+    """问怎么赚钱的：先是它怎么说，隔开以后是按业务分的收入那几行。两段都算在三份里。"""
+    laid = _listed("司70", "司80", *(f"作{number}" for number in range(1, 9)))
+    found, names = _with_own(laid, "司99", "司98")
+    assert names == ["作1", "作2", "作3", "司99", "作4", "司98", "作5", "作6", "作7", "作8", "司70", "司80"]
+    assert (found.total, found.articles) == (12, 12)
+    # 两段出自同一份的，本来摆着的那一段换掉。
+    found, names = _with_own(_listed("作1", "司99", "作2"), "司99", "司99")
+    assert names == ["作1", "作2", "司99", "司99"] and (found.total, found.articles) == (4, 3)
+    laid = _listed("作1", "作2")
+    assert search_pages._with_its_words(_found(laid), laid, [], OFFICIAL)[1] is laid
 
 
 def test_company_documents_stay_apart_after_the_page_is_sorted():

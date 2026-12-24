@@ -31,17 +31,19 @@ from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
 
-from researchlib import brands, embeddings, people, query_words, wordings
+from researchlib import ask_quotes, brands, embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import (
     ANNUAL,
     PROSPECTUS,
+    RELATIONS,
     books,
     business,
     debts,
     free_cash,
     guidance,
     has_sentence,
+    in_their_words,
     mix,
     movers,
     net_cash,
@@ -1489,7 +1491,7 @@ def _chunks_of(conn, articles: Iterable[dict]) -> dict[int, list[dict]]:
 
 # 一份财报里公司自己讲的：（它的各段, 问的几样各讲在哪）。
 CompanyTold = tuple[list[dict], list[business.Said]]
-# 财报以外，公司还在哪里讲它的生意。投资者问答是一问一答，挑不出哪一句是在讲生意，不算。
+# 财报以外，公司还在哪里讲它的生意。投资者问答是一问一答，照规则挑不出哪一句是在讲生意，不算。
 TOLD_IN = (ANNUAL, PROSPECTUS)
 
 
@@ -1537,30 +1539,78 @@ def _papers_of(
     return _filings_of(conn, ids, replace(scope, source_ids=within), papers=papers)
 
 
-def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> Fragment | None:
+def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment]:
     """没提「财报」，问一家公司怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险的（「茅台的护城河」）：它自己讲这个的那几句，
-    拼成一段。问收入构成的，还有问怎么赚钱、它只说了做什么的，是它按业务分的收入那几行。
+    拼成一段。问怎么赚钱的，后面再给一段它按业务分的收入那几行；问收入构成的，只给那几行。
 
-    没问这些、问了几家、点了作者、还问了别的又没讲到的、只有空话的，是 None。招股书只在问怎么赚钱时看（lasting）。写的是
-    英文的不给，一大段英文夹在中文里读不下去。不进排序，摆在哪由搜索页定。
+    没问这些、问了几家、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
+    读不下去。不进排序，摆在哪由搜索页定。
     """
     if len(query.companies) != 1 or query.authors or query.author_intent:
-        return None
+        return []
     said = _unnamed(query.raw, load_company_rows(conn))
     if mix.mentioned(said) and not mix.besides(said).strip():
-        return next(iter(_money_from(conn, _papers_of(conn, query.companies, scope, official))), None)
+        return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     subjects = business.asked(said)
     if not subjects or plain.asks_a_number(rest := _besides(said, subjects)):
-        return None
+        return []
     things = [forms for _weight, forms in _part(query, rest)]
+    if subjects == (EARNING,):
+        own = _how_it_earns(conn, query, scope, official, things)
+    else:
+        own = _told_in_chinese(conn, query, subjects, scope, official, things)
+    out = [own] if own else []
+    if EARNING in subjects and not things:
+        out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
+    return out
+
+
+def _told_in_chinese(
+    conn, query: Query, subjects: Sequence[Subject], scope: Scope, official: frozenset[str],
+    things: Sequence[Sequence[str]],
+) -> Fragment | None:
+    """照规则在财报、年报里找到的那几句（told_of），空话和英文的不要。招股书只在问怎么赚钱时看（lasting）。"""
     papers = TOLD_IN if all(subject.lasting for subject in subjects) else (ANNUAL,)
     told = told_of(conn, query.companies, subjects, scope, official, things, papers)
     if told and any(one.answers for one in told[0][1]) and is_chinese(
             as_filed("".join(line for one in told[0][1] for line in one.lines))):
         return _in_its_words(*told[0])
-    if EARNING not in subjects or things:
-        return None
-    return next(iter(_money_from(conn, _papers_of(conn, query.companies, scope, official))), None)
+    return None
+
+
+def _how_it_earns(
+    conn, query: Query, scope: Scope, official: frozenset[str], things: Sequence[Sequence[str]],
+) -> Fragment | None:
+    """它自己讲钱怎么来的，讲得最明白的一处。
+
+    先看公司页「公司自述」挑好的几处（filings.in_their_words）：几处照「钱怎么来在最前」排，头一处说了谁付钱、按什么收的，
+    比照规则找的清楚，英文的还配着中文。第二处常常只讲其中一块业务，照规则找不到了才用。还问了哪一块业务的（things），看
+    讲到它的那一处。
+    """
+    row = in_their_words.latest(conn, int(query.companies[0]["id"])) or {"words": ()}
+    words = [one if business.charges(one["zh"] or one["said"], things) else None for one in row["words"]]
+    best, second = (words, []) if things else (words[:1], words[1:2])
+    articles = _papers_of(conn, query.companies, scope, official, (*TOLD_IN, RELATIONS)) if any(words) else []
+    return (_chosen(conn, filter(None, best), articles)
+            or _told_in_chinese(conn, query, (EARNING,), scope, official, things)
+            or _chosen(conn, filter(None, second), articles))
+
+
+def _chosen(conn, words: Iterable[Mapping], articles: Sequence[dict]) -> Fragment | None:
+    """公司自述的几处里，头一处在这几份文件（articles）里找得到原文的。没配中文的英文不要。"""
+    for one in words:
+        article = next((article for article in articles if article["id"] == one["article_id"]), None)
+        if article is None or not is_chinese(one["zh"] or one["said"]):
+            continue
+        rows = _chunks_of(conn, [article])[article["id"]]
+        # 财报重转过的，这几句可能挪到了别的段。
+        for at in sorted(range(len(rows)), key=lambda at: rows[at]["ord"] != one["ord"]):
+            if ask_quotes.find_say(one["said"], as_filed(rows[at]["body"])):
+                lines = in_their_words.noted_in(one["said"], rows[at]["body"]).split("……")
+                zh = in_their_words.neat({"text": one["said"], "zh": one["zh"]})["zh"].strip("…")
+                return replace(
+                    _from_sections(rows, [(at, line) for line in lines if line]), zh=(zh,) if zh else ())
+    return None
 
 
 def _money_from(conn, articles: Sequence[dict]) -> list[Fragment]:
@@ -4043,6 +4093,7 @@ class Fragment:
     table: bool = False  # quotes 就是一整张小表，不用再带上挨着的几行
     near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
     groups: Groups = ()
+    zh: tuple[str, ...] = ()  # quotes 是英文的，配的中文，一条一行
     aside: bool = False  # 没写到问的那样东西（FragmentResult.lacking），只是意思相近
     beyond: bool = False  # 公司自己的文件摆够了几段以后多出来的（_few_official），排在写到它的那几段最后
 
