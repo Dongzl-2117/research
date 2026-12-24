@@ -237,7 +237,10 @@ MIXED = """
 安克[雷拉]、[手]中兴、[以加用向]上汽、[任]一汽、[推]广汽、步步高[升]、[上板]钉钉[子]、[林]三星[堆级]、[点]滴滴[答]
 山姆[·]、[其手]中金[融额属钱牌价]、[其]中粮、[其]中车、[红土]豆包、[应业全值]链家、[情]脉脉、[周]三全、八马[力]
 [南北]宋城、[精]美图[片]、新氧[化]、可灵[活]、[统唯第之周万]一加[一仑盟成上工入息价大快强热]
-[公平长西保治币]安进[行步入一]、[升]华为
+[公平长西保治币]安进[行步入一]、[升]华为、红杉[树]、[中万]华住、[购外]汇丰[富厚]、[上出下入]海天[瑞空生然国一盛下]
+江淮[河地流]、[没只所还国]有赞[助同赏美扬许]、[晶椭]圆通[滑]、[便适]宜家、[比例诸]如家[电居具庭用长里中人务族]
+[内]蒙牛、[战]百胜、[理]财新[规]、[一万几]名创[业始作造]、[捅]马蜂窝、[命人经]脉动、倍思[维考]、糖豆[人]
+[台伟]达达[主尼到成]、[淳质纯简]朴朴[实素]
 """
 
 # 小写的是平常的词：box、target、visa（签证）。一段话里大小写一字不差才算写到。
@@ -247,9 +250,9 @@ GE GM Grab HP LINE Lucid Manner MANNER Nest Notion Oracle Signal Slack Snap Soul
 Target Telegram Tidal Unity UPS Valve Vanguard Vans Visa Zoom
 """.split())
 
-_LINES = [
+LINES = [
     item.split("=") for line in LISTED.strip().split("\n") for item in re.sub(r"^[^：]+：", "", line).split("、")]
-_CALLED = {name: names for names in _LINES for name in names}
+_CALLED = {name: names for names in LINES for name in names}
 _HEADS: dict[str, list[str]] = {}  # 头两个字 → 这么开头的名字，长的在前
 for _name in sorted(_CALLED, key=len, reverse=True):
     _HEADS.setdefault(_name[:2].lower(), []).append(_name)

@@ -210,7 +210,7 @@ class Query:
     overview: bool
     timeline: bool
     author_intent: bool
-    bare: bool = False  # 除了公司名、作者名，别的有意思的字一个没写；「苹果税」「茅台贵吗」不是
+    bare: bool = False  # 除了公司名、牌子、作者名，别的有意思的字一个没写；「苹果税」「茅台贵吗」不是
 
     @property
     def content_terms(self) -> list[Term]:
@@ -873,7 +873,7 @@ def analyze(
         spoken, things = masked, []
         for kind, called in (("name", brands.named), ("word", wordings.named)):
             for start, end, names in called(masked):
-                bare, told = False, True
+                bare, told = bare and kind == "name", True
                 if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
                     found.append((names[0], kind, names, None))
                 things.append((start, end, names))
@@ -4205,22 +4205,29 @@ def _parts(query: Query) -> list[_Part]:
 def _asked_about(query: Query) -> list[_Part]:
     """一句问话里问的那样东西（Term.named），写着它才算写到了，别的词写没写着都行：「好利来为什么关店」是「好利来」。
 
-    没写别的话的见 _only_asked，不在这里。
+    没写别的话的见 _only_asked，不在这里。一起问到了公司的，人名不算：「芒格为什么喜欢开市客」要的是写到开市客的。
     """
     if _only_asked(query):
         return []
-    return [_Part(term.text, True, _counters(term)) for term in query.terms if term.named]
+    return [
+        _Part(term.text, True, _counters(term))
+        for term in query.terms if term.named and not (term.person and query.companies)
+    ]
 
 
 def _asked_first(query: Query, scored: list[Passage], kept: list[Passage]) -> list[Passage]:
     """写着问的那样东西的排在最前，门槛挡掉的也捡回来。拼片段只拿前面 FRAGMENT_SEEDS 块：问「外婆家为什么衰落」，库里
-    写到外婆家的 17 段，照分数排，头一段在第 107。点了公司的不用：写到它的段落是照公司去取的。"""
-    asked = [] if query.companies else _asked_about(query)
+    写到外婆家的 17 段，照分数排，头一段在第 107。一起问到了公司的（「山姆和开市客」），捡回来以后照分数排：写到公司的
+    段落也是要找的。"""
+    asked = _asked_about(query)
     told = {id(p) for p in scored if any(part.written(p) for part in asked)} if asked else set()
     if not told:
         return kept
-    first = sorted((p for p in scored if id(p) in told), key=lambda p: p.score, reverse=True)
-    return first + [p for p in kept if id(p) not in told]
+    ranked = sorted(scored, key=lambda p: p.score, reverse=True)
+    if query.companies:
+        told.update(map(id, kept))
+        return [p for p in ranked if id(p) in told]
+    return [p for p in ranked if id(p) in told] + [p for p in kept if id(p) not in told]
 
 
 # 两样东西中间的空格；「Elon Musk」中间的不是。
@@ -4307,8 +4314,11 @@ def _about_business(query: Query, scope: Scope) -> Query:
     按概览排的是谁写到它的次数多：搜「腾讯」「英伟达」，前十条里大半是句句带着公司名的新闻。读者要的是讲这门生意的
     段落（Zhilin 11-17：「关注生意本身」）。字面上仍只看公司名，「商业模式」写没写不算。「茅台贵吗」的「贵」单独
     找不了，意思还在。写了「最近」「历年」、哪一年的，问的是那段时间的事；只在一篇里找的，要的是每一处：都照旧。
+    公司表里没有的（brands），写到它的够摆一页才这样；不够的照它的名字找意思相近的，摆在后面。
     """
-    if not (query.overview and query.companies) or query.recent or query.timeline or query.years or scope.article_id:
+    known = query.overview and query.companies or query.bare and any(
+        term.named and term.df >= ASIDE_UP_TO for term in query.terms)
+    if not known or query.recent or query.timeline or query.years or scope.article_id:
         return query
     return replace(query, raw=f"{query.raw} {BUSINESS}" if query.bare else query.raw, overview=False)
 
