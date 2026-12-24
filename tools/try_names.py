@@ -9,7 +9,8 @@ from researchlib import db
 from researchlib.config import Settings
 
 OTHER = re.compile(r"[^\u4e00-\u9fff]")
-WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9&-]*[A-Za-z0-9])?")
+WORD = re.compile(r"[a-z0-9]+")
+END = re.compile(r"[a-z0-9]")
 
 
 def main(paths):
@@ -27,18 +28,30 @@ def main(paths):
             print(row["n"], row["tag"].replace("\n", " "))
         if not names:
             return
-        plain = {name.lower(): name for name in names if name.isascii()}
+        starts = defaultdict(list)  # 西文名字的头一个词 → 名字
+        for name in names:
+            if re.match(r"[A-Za-z0-9]", name):
+                starts[re.match(r"[A-Za-z0-9]+", name)[0].lower()].append(name)
         heads = defaultdict(list)
         for name in names:
-            if not name.isascii():
+            if not re.match(r"[A-Za-z0-9]", name):
                 heads[name[0], name[1]].append(name)
-        blocks, seen, where = Counter(), Counter(), {}
+        blocks, exact, seen, where = Counter(), Counter(), Counter(), {}
         with conn.cursor(name="scan") as cursor:
             cursor.itersize = 2000
             cursor.execute("SELECT article_id, body FROM article_chunks")
             for row in cursor:
                 body = row["body"] or ""
-                here = {plain[word] for word in {w.lower() for w in WORD.findall(body)} if word in plain}
+                here, cased, lowered = set(), set(), body.lower()
+                if len(lowered) == len(body):
+                    for word in WORD.finditer(lowered):
+                        for name in starts.get(word[0], ()):
+                            end = word.start() + len(name)
+                            if lowered.startswith(name.lower(), word.start()) and not END.match(lowered, end):
+                                here.add(name)
+                                if body.startswith(name, word.start()):
+                                    cased.add(name)
+                exact.update(cased)
                 for head in heads.keys() & set(zip(body, body[1:], strict=False)):
                     for name in heads[head]:
                         at = body.find(name)
@@ -88,10 +101,19 @@ def main(paths):
                 word = f"{head or name[:at]}|{tail or name[at:]}"
                 split[name][word] += count
                 example.setdefault((name, word), where[left, name, right])
+    left_of, right_of = defaultdict(Counter), defaultdict(Counter)
+    for (left, name, right), count in seen.items():
+        if left:
+            left_of[name][left[-1:] + name] += count
+        if right:
+            right_of[name][name + right[:1]] += count
     print("== names")
     for name in sorted(names, key=lambda name: -blocks[name]):
-        print(name, blocks[name], total[name],
-              " ".join(f"{word}{count}@{example[name, word]}" for word, count in split[name].most_common(8)))
+        common = [f"{word}{count}" for side in (left_of[name], right_of[name]) for word, count in side.most_common(3)
+                  if count > max(2, total[name] * 0.06)]
+        print(name, blocks[name], exact[name] if name in exact else "-", total[name],
+              " ".join(f"{word}{count}@{example[name, word]}" for word, count in split[name].most_common(8)),
+              "//", " ".join(common))
 
 
 if __name__ == "__main__":
