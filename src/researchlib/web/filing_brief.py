@@ -240,11 +240,15 @@ def reasons(brief: Mapping | None) -> list[tuple[str, dict]]:
 def mix(filings: Sequence[Filing], most: int = PARTS) -> tuple[list[dict], Filing | None]:
     """收入从哪几块来，大的在前，「其他」和分部之间互相抵销的在后。按业务分的有就用它，没有用按地区分的。"""
     for by in (BUSINESS, REGION):
-        for filing in filings:
-            one = filing.split(by)
-            if one and sum(part.value >= one.whole * WORTH / 100 for part in one.parts) >= 2:
-                return _rows(filing, one, most), filing
+        if filing := _split_in(filings, by):
+            return _rows(filing, filing.split(by), most), filing
     return [], None
+
+
+def _split_in(filings: Iterable[Filing], by: str) -> Filing | None:
+    """最近一份分开讲了、又说得出东西的。汾酒的年报分成汾酒和其他酒，半年报只写「酒类销售」占 99%。"""
+    return next((filing for filing in filings if (one := filing.split(by)) and sum(
+        part.value >= one.whole * WORTH / 100 for part in one.parts) >= 2), None)
 
 
 def _rows(filing: Filing, one: Split, most: int | None) -> list[dict]:
@@ -369,7 +373,8 @@ def places(filing: Filing, kept: Iterable[str] = tuple(_SECTIONS)) -> list[dict]
 
 
 def _split_table(filings: Sequence[Filing], by: str) -> dict | None:
-    filing = next((one for one in filings if one.split(by)), None)
+    # 按业务分的，最近一份说不出东西就往前找；按地区分的用最近一份，茅台的国外只剩 1.1% 也是新的一期。
+    filing = by == BUSINESS and _split_in(filings, by) or next((one for one in filings if one.split(by)), None)
     if filing is None:
         return None
     one = filing.split(by)

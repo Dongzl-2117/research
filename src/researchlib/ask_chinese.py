@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 
 from researchlib import ask_quotes
@@ -54,7 +54,7 @@ The increase in gross margin〔毛利率〕 was primarily due to a net increase 
 • 运费下降，抵掉多打的折扣以后，净增1.1个百分点；
 • 收入多了，摊薄了门店的租金和物业费，贡献0.2个百分点；"""
 NO_REPLY = "模型没交回来"
-AGAIN = "\n\n这几处上一次的译文里，数字和原文对不上（{}）。重译，原文里的每个数都写出来，数值不变。"
+AGAIN = "\n\n这几处上一次的译文有错（{}）。重译，原文里的每个数都写出来，数值不变。"
 
 # 英文的词不到这么多，是表格里的一行、一个小标题。
 LEAST_WORDS = 8
@@ -130,11 +130,13 @@ def _object(reply: str) -> dict:
 
 def translated(
     settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "", shorter: Collection[int] = (),
+    also: Callable[[int, str], list[str]] = lambda _at, _chinese: [],
 ) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
     用快答那一档思考：几处短句，几秒到十几秒译完。模型那边出错就当没译（NO_REPLY），回答照样交。about 接在说明后面：
-    这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处。
+    这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处；also 看
+    第几处的译文还有什么不对，和 wrong 一起算。
     """
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
@@ -151,7 +153,7 @@ def translated(
             problems |= {at: [NO_REPLY] for at in left}
             break
         for at, text in left.items():
-            if why := wrong(text, found.get(at, ""), whole=at not in shorter):
+            if why := wrong(text, found.get(at, ""), whole=at not in shorter) or also(at, found[at]):
                 problems[at] = why
             else:
                 done[at] = found[at]
