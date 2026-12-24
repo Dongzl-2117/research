@@ -119,6 +119,8 @@ scripts/install-launchd.sh   # 以前装过备份的，BACKUP_DIR 从装好的�
 
 读者正等着的 AI 整理（三到六分钟一篇）也会被换容器打断，花的钱白费，页面上只剩一句没写完。所以先把镜像建好，旧容器照常答话，再看 `/health` 的 `writing`（正在写的有几篇），写完了才换容器。最多等 15 分钟（`ANSWER_WAIT`，秒），一直有人问也会上线；`FORCE=1` 不等。
 
+换容器之前再看一遍有没有定时任务。建镜像要几分钟，22:08 开始建，22:10 抓财报的到点开始跑，以前建完就换容器，把它打断。现在碰上了就不换：仓库退回原来的提交，等它跑完，下一轮再上线，不算试过一次。
+
 Mac mini 上的 `~/research` 只给自动上线用。在那台机器上改代码的人和 AI 另外 clone 一份（比如 `~/research-dev`）或者用 `git worktree`，改完推分支走 PR；不在 `~/research` 里切分支、改文件、提交。只在本机要忽略的文件写进 `.git/info/exclude`，不改 `.gitignore`。`data/status/deploy.json` 写着卡住了，按它说的那种处理：
 
 - 不在 main：`git -C ~/research checkout main`。

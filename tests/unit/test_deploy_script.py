@@ -21,13 +21,14 @@ pytestmark = pytest.mark.skipif(
     reason="要 bash、git 和 python3",
 )
 
-# compose top app 的标准输出由 DOCKER_TOP 决定，用来假装容器里正在跑的进程。
+# compose top app 的标准输出由 DOCKER_TOP 决定，用来假装容器里正在跑的进程。STARTS：建镜像的时候开始跑的。
 # STUCK=1：compose 没换容器，旧的接着跑；假的 docker 建镜像时把传进来的 GIT_SHA 记成「在跑的提交」。
 FAKE_DOCKER = """#!/bin/bash
 case "$*" in
   *" top app")
     echo "docker compose top app" >> "$CALLS"
     printf '%s\n' "${DOCKER_TOP:-}"
+    if grep -q "yml build" "$CALLS"; then printf '%s\n' "${STARTS:-}"; fi
     exit 0
     ;;
 esac
@@ -339,7 +340,7 @@ def test_an_answer_being_written_is_finished_before_the_container_is_replaced(wo
     steps = [call.split()[-1] if call.startswith("docker compose -") else call for call in world.called()]
     assert steps == [
         "docker compose top app", "curl ci", "build", "curl app", "sleep 5", "curl app", "sleep 5", "curl app",
-        "--build", "curl app", "docker image prune -f --filter label=com.zldong.research",
+        "docker compose top app", "--build", "curl app", "docker image prune -f --filter label=com.zldong.research",
     ]
     assert "有 2 篇 AI 整理正在写，写完再换容器" in result.stdout
     assert world.running() == sha and world.status()["ok"] is True
@@ -355,6 +356,26 @@ def test_a_release_does_not_wait_for_answers_for_ever(world: World):
     sha = world.commit("第三版")
     assert world.deploy(FORCE="1").returncode == 0
     assert "sleep 5" not in world.called() and world.running() == sha
+
+
+def test_a_job_that_starts_while_the_image_is_built_is_not_interrupted(world: World):
+    world.ci_says("completed", "success")
+    shipped = world.head()
+    sha = world.commit("第二版")
+    # 22:08 开始建镜像，22:10 抓财报的任务到点开始跑：以前建完就换容器，把它打断，那一晚就没抓。
+    for _ in range(4):  # 一晚上碰上几次都不算试过，重试的次数留给真失败的
+        result = world.deploy(STARTS="root 31 1 0 Dec24 ? 00:00:03 research-ocr --redo")
+        assert result.returncode == 0, result.stderr
+        assert "建镜像的时候 research-ocr 开始跑了，跑完再上线" in result.stdout
+        assert not any("up -d" in call for call in world.called())
+        assert world.head() == shipped and world.status() is None
+    result = world.deploy()
+    assert result.returncode == 0, result.stderr
+    assert world.head() == sha == world.running() and world.status()["ok"] is True
+    # FORCE=1 不等。
+    sha = world.commit("第三版")
+    assert world.deploy(STARTS="root 31 1 0 Dec24 ? 00:00:03 research-ocr --redo", FORCE="1").returncode == 0
+    assert world.running() == sha
 
 
 def test_waiting_three_hours_behind_a_long_job_is_reported(world: World):

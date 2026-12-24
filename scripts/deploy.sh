@@ -18,7 +18,7 @@
 # 夜间补齐、定时抓取、备份，以及容器里的 research-translate / research-ocr / research-company-report 正在跑时先不重启：重建会把它们打断。
 # 挡着的是这三样、要上线的提交 CI 又过了，就写 data/status/.deploy-waiting 请它让路：
 # 译制每译完一篇、识图每认完一张、公司报告每写完一家看一眼，在就停下（--loop、全库重认、--pending 也停），下一轮上线，之后再开从没做完的接着做。
-# 定时任务会自己跑完，不用让路。
+# 定时任务会自己跑完，不用让路。建镜像要几分钟，换容器之前再看一遍有没有刚开始跑的。
 # 这样等着不记失败；最早一个没上线的合并等了 3 小时还被挡着，或者上一轮自动上线 2 小时还没跑完，才记成失败。
 # 读者正等着的 AI 整理也会被打断：镜像先建好，等手上的几篇写完再换容器，最多等 ANSWER_WAIT 秒（FORCE=1 不等）。
 # 定时任务的模板（deploy/launchd/、install-launchd.sh）改了，上线后按上次安装的设置重装一遍。
@@ -101,12 +101,10 @@ answers_writing() {
   curl -fsS --max-time 5 "$APP_URL" 2> /dev/null | sed -n 's/.*"writing": *\([1-9][0-9]*\).*/\1/p' || true
 }
 
-replace_app() {
-  # 先建镜像：要几分钟，旧容器照常答话。再等正在写的 AI 整理写完，才换容器。
-  # 一直有人问的，等满 ANSWER_WAIT 秒就换，被打断的那篇页面上能再点一次。
+wait_answers() {
+  # 等正在写的 AI 整理写完。一直有人问的，等满 ANSWER_WAIT 秒就不等了，被打断的那篇页面上能再点一次。
   local waited=0 writing
-  compose build || return 1
-  while [ "${FORCE:-0}" != "1" ] && [ "$waited" -lt "$ANSWER_WAIT" ]; do
+  while [ "$waited" -lt "$ANSWER_WAIT" ]; do
     writing="$(answers_writing)"
     if [ -z "$writing" ]; then
       break
@@ -117,7 +115,6 @@ replace_app() {
     sleep 5
     waited=$((waited + 5))
   done
-  compose up -d --build
 }
 
 saved_backup_dir() {
@@ -251,7 +248,7 @@ else:
 }
 
 deploy_main() {
-  local fetch_err target short last_sha="" last_state="" tries=1 current dirty ahead busy yielding ci oldest age before waited backup_dir=""
+  local fetch_err target short last_sha="" last_state="" tries=1 current dirty ahead busy yielding ci oldest age before waited backup_dir="" tried=""
 
   take_lock
   # 网速掉到每秒 1KB 以下超过一分钟就放弃这一轮，不让一次卡住的拉取挡住以后的每一轮。
@@ -377,11 +374,29 @@ deploy_main() {
     note "${short} 带新的数据库迁移，先备份到 ${backup_dir}"
     run_step "迁移前备份" env BACKUP_DIR="$backup_dir" "$REPO/scripts/backup.sh"
   fi
+  tried="$(cat "$LAST" 2> /dev/null || true)"
   echo "$target $tries" > "$LAST"
   run_step "拉代码" git -C "$REPO" merge --ff-only --quiet "origin/$BRANCH"
 
   export GIT_SHA="$target"
-  if ! attempt replace_app; then
+  # 先建镜像：要几分钟，旧容器照常答话。
+  if ! attempt compose build; then
+    go_back "$before" "重建并重启失败${LAST_ERR:+：}${LAST_ERR}"
+    exit 1
+  fi
+  if [ "${FORCE:-0}" != "1" ]; then
+    wait_answers
+    busy="$(busy_job)"
+    if [ -n "$busy" ]; then
+      # 建镜像这几分钟里它到点开始跑了（22:10 抓财报）。和一开始就在跑的一样，这一轮不换容器、不算试过；
+      # 仓库也退回去，它用的脚本和容器里的程序才是同一版。镜像建好了，下一轮很快。
+      printf '%s\n' "$tried" > "$LAST"
+      run_step "退回 ${before:0:7}，等 ${busy} 跑完" git -C "$REPO" reset --quiet --keep "$before"
+      note "建镜像的时候 ${busy} 开始跑了，跑完再上线 ${short}"
+      exit 0
+    fi
+  fi
+  if ! attempt compose up -d --build; then
     go_back "$before" "重建并重启失败${LAST_ERR:+：}${LAST_ERR}"
     exit 1
   fi
