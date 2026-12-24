@@ -87,10 +87,11 @@ TALKS = [paper(id_, f"甲公司投资者问答（{day.year}年{day.month}月{day
 
 
 def test_the_prospectus_and_the_latest_talks_are_read_after_the_reports(monkeypatch):
-    """招股书就一份，多早都读；投资者问答只读最近十个月的。"""
+    """招股书就一份，多早都读；投资者问答只读最近十个月的，很久没登的不读。"""
     monkeypatch.setattr(in_their_words, "prose", lambda _conn, one: [passage("话" * 2000, one=one)])
     assert [one.filing.id for one in reading(None, [HALF, YEAR], [*TALKS, BOOK])] == [1, 2, 13, 12, 20]
     assert [one.filing.id for one in reading(None, [], [BOOK])] == [20]
+    assert [one.filing.id for one in reading(None, [QUARTER, YEAR], [TALKS[-1], BOOK])] == [1, 3, 20]
 
 
 @pytest.mark.parametrize(("before", "now", "done"), [

@@ -58,7 +58,7 @@ STATUSES = ("ok", "draft")
 LIMIT = 12
 # 年报以后出的那一份，成句的话不到这么多字就不读：A 股的三季报只有表。
 LATER_LEAST = 1500
-# 招股书、投资者问答，同一种里读最近一份和它以前这么久的：招股书就一份，问答一年十来份。
+# 投资者问答一年十来份，读最近十个月的；停了很久没登的（宁德时代停在 2025 年 5 月），说的事多半过去了，不读。
 RECENT = timedelta(days=300)
 # 一段不到这么多字的不给：「股东应注意」「下表载列」。
 LEAST = 30
@@ -237,8 +237,8 @@ def prose(conn, filing: Filing | Paper) -> list[Passage]:
 
 
 def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> list[Passage]:
-    """读哪几段：最近一份年报，和它以后出的最新一份有话说的；再读招股书、最近的投资者问答。filings、papers 是一家公司
-    的，新的在前（books.load、books.papers）。
+    """读哪几段：最近一份年报，和它以后出的最新一份有话说的；再读最近的投资者问答，别的（招股书）每种一份。filings、
+    papers 是一家公司的，新的在前（books.load、books.papers）。
 
     同一年又有年报又有业绩公告的（拼多多、台积电），年报晚发，排在前面，用的是它。没有年报的读最新一份。
     """
@@ -251,10 +251,12 @@ def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> li
         if sum(len(passage.text) for passage in later) >= LATER_LEAST:
             chosen += later
             break
-    newest: dict[str, Paper] = {}
+    last = max((one.published_at for one in (*filings, *papers) if one.published_at), default=None)
+    kinds = set()
     for one in papers:
-        if newest.setdefault(one.kind, one).published_at - one.published_at <= RECENT:
+        if last - one.published_at <= RECENT if one.kind == RELATIONS else one.kind not in kinds:
             chosen += prose(conn, one)
+        kinds.add(one.kind)
     size = 0
     for at, passage in enumerate(chosen):
         size += len(passage.text)
