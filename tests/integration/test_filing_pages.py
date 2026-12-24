@@ -538,6 +538,7 @@ def test_the_report_says_when_a_newer_filing_has_come_out(conn, client, reports)
 ANNUAL_WORDS = "我们向经销商收取的使用费只占收入的3%，其余来自向他们销售盲盒。"
 LATER_WORDS = "两国的门店数量仍有所减少，关闭的都是商场外的小店。"
 FEE_WORDS = "We do not take ownership of inventory; sellers ship directly to buyers."
+SLOGAN = "本集团始终坚持以顾客为中心，不断巩固行业领先地位。"
 
 
 def talk(name: str, count: int = 60) -> str:
@@ -554,7 +555,8 @@ def told(conn, settings, monkeypatch) -> dict:
     return {
         "asked": [],
         "year": filed(conn, "2025年年度报告", date(2025, 12, 31), "FY", date(2026, 3, 25),
-                      body(YEAR, 2025, sold=(3000, 2000), net=(600, 500), more=f"\n\n{ANNUAL_WORDS}{talk('年报')}")),
+                      body(YEAR, 2025, sold=(3000, 2000), net=(600, 500),
+                           more=f"\n\n{ANNUAL_WORDS}\n\n{SLOGAN}{talk('年报')}")),
         "half": filed(conn, "2026年中期业绩公告", date(2026, 6, 30), "H1", date(2026, 8, 20),
                       body("截至6月30日止六个月", 2026, more=f"\n\n{LATER_WORDS}\n\n{FEE_WORDS}{talk('中报')}")),
         "quarter": filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
@@ -562,9 +564,11 @@ def told(conn, settings, monkeypatch) -> dict:
     }
 
 
-def choosing(monkeypatch, asked: list, *words: tuple[str | int, str]) -> None:
-    """模型挑这几处；英文的都译成同一句。写的是第几条论点的（数字），是配给论点的。"""
+def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int = 0) -> None:
+    """模型挑这几处；英文的都译成同一句。写的是第几条论点的（数字），是配给论点的。定稿的时候最后 left 处不留。"""
     def chat(_settings, messages, *, usage, json_object):
+        if messages[0]["content"] in (in_their_words.CHOOSE, on_theses.CHOOSE):
+            return json.dumps({"keep": list(range(1, len(words) + 1 - left))}), "synthetic"
         asked.append(messages[-1]["content"])
         kind = {in_their_words.PROMPT: (str, "name"), on_theses.PROMPT: (int, "thesis")}[messages[0]["content"]]
         at = {say: next(int(found[1]) for found in re.finditer(r"^\[(\d+)\] (.*(?:\n(?!\[|\n).*)*)", asked[-1], re.M)
@@ -584,7 +588,7 @@ PICKED = (("使用费占比", ANNUAL_WORDS), ("关掉的门店", LATER_WORDS), (
 def test_the_overview_opens_with_what_the_company_says_of_itself(conn, client, told, monkeypatch, capsys):
     page = f"/companies/{company_id(conn)}"
     assert "公司自述" not in client.get(page).text
-    choosing(monkeypatch, told["asked"], *PICKED)
+    choosing(monkeypatch, told["asked"], *PICKED, ("以顾客为中心", SLOGAN), left=1)
     assert in_their_words.main(["--dry-run"]) == 0 and not told["asked"]
     said = capsys.readouterr().out
     assert "要挑 1 家" in said and f"字，{NAME}2025年年度报告、{NAME}2026年中期业绩公告" in said
@@ -597,7 +601,7 @@ def test_the_overview_opens_with_what_the_company_says_of_itself(conn, client, t
     block = section(html, 'id="told-h"')
     assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED]
     assert f'<a href="/articles/{told["year"]}">2025年年度报告</a>、<a href="/articles/{told["half"]}">' in block
-    assert f"{ANNUAL_WORDS} <span" in block and f"{LATER_WORDS} <span" in block
+    assert f"{ANNUAL_WORDS} <span" in block and f"{LATER_WORDS} <span" in block and SLOGAN not in block
     assert "货不归我们，卖家直接发给买家。" in block and f'lang="en" title="{FEE_WORDS}">{FEE_WORDS}</p>' in block
     # 点开就是写着这一句的那一段。
     link = re.search(r'href="(/articles/\d+\?chunk=(\d+)[^"]*)">\s*<h3>关掉的门店', block)
@@ -643,13 +647,37 @@ def test_a_trial_is_only_seen_through_the_api(conn, client, told, monkeypatch):
     assert client.get(api).json()["words"]["status"] == "ok" and len(told["asked"]) == 2
 
 
-def test_a_reply_without_quotes_leaves_the_page_alone(conn, client, told, monkeypatch, capsys):
+def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, client, told, monkeypatch, capsys):
+    """重挑一遍挑出来的不会一样：读过的试挑结果直接摆上页面，不再问模型。照旧说明挑的不摆。"""
+    argued(conn, settings)
+    page = f"/companies/{company_id(conn)}"
+    choosing(monkeypatch, told["asked"], *PICKED, (1, LATER_WORDS))
+    assert in_their_words.main(["--draft"]) == 0 and len(told["asked"]) == 2
+    assert in_their_words.main(["--promote", "--company", "没有这家"]) == 0
+    assert "公司自述" not in client.get(page).text
+    capsys.readouterr()
+    assert in_their_words.main(["--promote"]) == 0
+    assert capsys.readouterr().out == f"公司自述：摆上页面 1 家：{NAME}\n论点下面的「公司说」：摆上页面 1 家：{NAME}\n"
+    assert "关掉的门店" in client.get(page).text and beside_theses(conn, client)[0].startswith("公司说 ")
+    assert in_their_words.main([]) == 0 and len(told["asked"]) == 2  # 摆上去的就是挑好的，不再挑
+    monkeypatch.setattr(in_their_words, "VERSION", in_their_words.VERSION + 1)
+    assert in_their_words.main(["--promote", "--only", "words"]) == 0
+    assert "公司自述：摆上页面 0 家\n" in capsys.readouterr().out
+
+
+def test_nothing_worth_showing_is_asked_once_and_never_empties_the_page(conn, client, told, monkeypatch, capsys):
+    """财报里没有说得具体的：不摆这一块，也不每晚再问。摆过的重挑没挑出来，照旧用上一次的。"""
+    page = f"/companies/{company_id(conn)}"
+    choosing(monkeypatch, told["asked"])
+    assert in_their_words.main([]) == 0 and in_their_words.main([]) == 0
+    assert "0 处" in capsys.readouterr().out and len(told["asked"]) == 1
+    assert "公司自述" not in client.get(page).text
     choosing(monkeypatch, told["asked"], *PICKED)
-    assert in_their_words.main([]) == 0
-    monkeypatch.setattr(in_their_words, "chat", lambda *_args, **_kw: ('{"words": []}', "synthetic"))
+    assert in_their_words.main(["--force"]) == 0
+    choosing(monkeypatch, told["asked"], *PICKED, left=len(PICKED))
     assert in_their_words.main(["--force"]) == 0
     assert "没挑成 1 家" in capsys.readouterr().out
-    assert "关掉的门店" in client.get(f"/companies/{company_id(conn)}").text
+    assert "关掉的门店" in client.get(page).text
 
 
 def test_companies_added_on_request_are_left_out(conn, told, monkeypatch, capsys):

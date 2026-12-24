@@ -178,7 +178,7 @@ def test_a_wrong_amount_is_dropped_and_the_passages_stay(library, settings, mode
         page = client.get(f"/ask/{made['id']}").text
     [removed] = made["stats"]["repair"]["removed"]
     assert "317" in removed["sentence"] and made["stats"]["arranged"]["lead"] == ""
-    assert "317" not in page and REVENUE in page
+    assert "317 亿元" not in page and REVENUE in page  # 页面里还有随机的口令，光找「317」碰得上
 
 
 def test_a_bug_in_the_checks_still_delivers_the_passages(library, settings, model, monkeypatch):
