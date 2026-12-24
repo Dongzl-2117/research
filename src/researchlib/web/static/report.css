@@ -8,6 +8,10 @@
 .report-toc a:hover { color: var(--accent-ink); }
 .report-main { min-width: 0; }
 .report-written { margin: 16px 0 0; color: var(--ink-4); font-size: 12.5px; }
+.report-since { margin: 4px 0 14px; color: var(--ink-2); font-size: 14.5px; line-height: 1.65; }
+.report-since a { color: var(--accent-ink); }
+.report-since time { white-space: nowrap; }
+.report-since a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .report.prose { margin-top: 18px; padding-top: 0; border-top: 0; }
 .report.prose :is(h2, h3) { scroll-margin-top: 52px; }
 .report-main .fy-block { margin-top: 40px; scroll-margin-top: 52px; }

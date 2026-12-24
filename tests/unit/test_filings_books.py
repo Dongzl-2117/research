@@ -32,7 +32,8 @@ def stored(title: str, meta: dict, *parts: tuple[str, str], number: int = 9) -> 
     """认出来、存进库、再读出来的样子。"""
     body = measure(title, meta, chunks(*parts))
     return books._filing({
-        "id": number, "title": title, "company_id": 7, "published_at": None, "raw_meta": meta, "body": body})
+        "id": number, "title": title, "company_id": 7, "published_at": None, "created_at": None,
+        "raw_meta": meta, "body": body})
 
 
 def test_what_is_read_from_a_filing_comes_back_from_the_database():
@@ -53,7 +54,8 @@ def test_what_is_read_from_a_filing_comes_back_from_the_database():
 
 def test_a_filing_that_could_not_be_read_is_empty_but_still_there():
     one = books._filing({
-        "id": 9, "title": "示例雨伞2026年第三季度业绩公告", "company_id": 7, "published_at": None, "raw_meta": META,
+        "id": 9, "title": "示例雨伞2026年第三季度业绩公告", "company_id": 7, "published_at": None,
+        "created_at": None, "raw_meta": META,
         "body": None})
     assert (one.own, one.spans, one.pulls, one.cell(REVENUE, 3)) == (0, (), [], None)
 

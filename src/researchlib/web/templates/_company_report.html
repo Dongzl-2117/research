@@ -12,6 +12,9 @@
   {% endif %}
   <div class="report-main">
     <p class="report-written">根据 {{ report.written }} 以前的文章和财报写</p>
+    {% if since %}
+    <p class="report-since">写完以后又出了 <a href="{{ since.href }}">{{ since.name }}的财报</a>（<time class="num" datetime="{{ since.date }}">{{ since.date }}</time> 发布）{% if since.text %}：{{ since.text }}{% endif %}。<a href="/companies/{{ company.id }}?tab=overview">看各块业务怎么变的</a></p>
+    {% endif %}
     <article class="prose report" data-report="{{ report.id }}" data-written="{{ report.written }}">
       {{ report.html }}
     </article>

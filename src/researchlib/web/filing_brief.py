@@ -6,7 +6,7 @@ Zhilin 12-24：「财报也可以单独组织一个地方放 方便我直接查�
 - 查的地方要全：财报区（board）每家一行；公司页「财报」（shelf）几年的数并排，每一期都在，点得到三张报表。
 - 别的环节只放帮得上那一步的：概览（overview）讲最近一期钱从哪几块来、哪块多了少了、公司说为什么；判断（marks）
   一期一行，标在发布那天；论点（filing_theses.match）配上财报里对得上的那个数；文章（around）是写的时候最近的一份和
-  后来的一份。
+  后来的一份；报告（since）只在写完以后又出了一期时说一句。
 
 每个数都有链接，点开是财报里那一段。只排库里存好的，不调模型。
 """
@@ -480,3 +480,20 @@ def around(filings: Sequence[Filing], when: datetime | None, zone: str) -> list[
         rows.append(("后来", after[0]))
     return [{"when": word, "name": period(one), "href": f"/articles/{one.id}", "date": _day(one, zone),
              "text": results(one)} for word, one in rows]
+
+
+# —— 报告：写完以后又出的一期 ——
+
+
+def since(filings: Sequence[Filing], written: datetime, zone: str) -> dict | None:
+    """公司的研究报告写完以后才进库的最近一期。写好报告的公司默认打开报告，不说一声，读者不知道有新的一季。
+
+    同一期发了两次的（业绩公告和年报），写的时候有一份就不算新的。报告写完以后才开始收这家财报的，早就发了的不算。
+    """
+    newest = [one for one in filings if one.end == filings[0].end]
+    if any(one.stored_at is None or one.published_at is None or one.stored_at <= written for one in newest):
+        return None
+    first = min(newest, key=lambda one: one.published_at, default=None)
+    if first is None or _day(first, zone) < day_key(written, zone):
+        return None
+    return {"name": period(first), "href": f"/articles/{first.id}", "date": _day(first, zone), "text": results(first)}
