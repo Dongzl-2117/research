@@ -833,7 +833,7 @@ def analyze(
     piece_group = -1
     piece_cursor = 0
     bare = not phrases
-    told = False
+    told = bool(query_words.ON_COMPANIES.search(raw))  # 说没说出来在问什么
     # 先在整句标出跨空格的名字，避免把 Ping An Bank 拆成普通词或错认成 Ping An。
     name_spans = [
         match.span() for name in author_names if " " in name
