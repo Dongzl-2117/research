@@ -515,7 +515,7 @@ def numeric(text: str) -> bool:
     return bool(NUMBER.match(text) or DASH.match(text))
 
 
-_RAISED = dict(zip("0123456789(),*#^†", "⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾,*#^†", strict=True))
+_RAISED = dict(zip("0123456789()（）,*#^†", "⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾⁽⁾,*#^†", strict=True))
 
 
 def _seg(chars: list) -> Seg:
@@ -545,18 +545,10 @@ def to_lines(chars: list, number: int = 0) -> list[Line]:
             rows.append([ch.base, ch.size, [ch]])
     rows.sort(key=lambda r: r[0])
     merged: list = []
-    for row in rows:  # 上标、下标并进压着它的那一行
-        if merged:
-            big, small = (merged[-1], row) if len(merged[-1][2]) >= len(row[2]) else (row, merged[-1])
-            bt, bb = min(c.y0 for c in big[2]), max(c.y1 for c in big[2])
-            st, sb = min(c.y0 for c in small[2]), max(c.y1 for c in small[2])
-            if _em(small[2]) < 0.82 * _em(big[2]) and min(bb, sb) - max(bt, st) > 0.6 * (sb - st):
-                if small[0] < big[0] - 0.12 * big[1] and all(c.c in _RAISED for c in small[2]):
-                    for c in small[2]:  # 脚注编号写成上标，免得和前面的数连成一个
-                        c.c = _RAISED[c.c]
-                big[2].extend(small[2])
-                merged[-1] = big
-                continue
+    for row in rows:  # 上标、下标并进压着它的那一行；「（4）」的括号和数字高低差一点，是两排
+        while merged and (whole := _with_raised(merged[-1], row)):
+            merged.pop()
+            row = whole
         merged.append(row)
     lines = []
     spaces.sort(key=lambda ch: ch.base)
@@ -579,8 +571,26 @@ def to_lines(chars: list, number: int = 0) -> list[Line]:
         heavy = sum(c.bold for c in cs) > 0.8 * len(cs)
         top, bottom = min(c.y0 for c in cs), max(c.y1 for c in cs)
         line = Line([_seg(s) for s in segs], top, bottom, base, size, number, heavy, _em(cs))
-        lines.append(_tidy(line))
+        if not _HOLLOW.fullmatch(line.text):
+            lines.append(_tidy(line))
     return lines
+
+
+_HOLLOW = re.compile(r"(?:[(（]\s*[)）]\s*)++")  # 「( )」：里面没有字的括号，印在两行中间，不算一行
+
+
+def _with_raised(above: list, below: list) -> list | None:
+    """上下两排里字小的那一排是上标、下标，叠在大字那一排上：并成一排。"""
+    big, small = (above, below) if len(above[2]) >= len(below[2]) else (below, above)
+    bt, bb = min(c.y0 for c in big[2]), max(c.y1 for c in big[2])
+    st, sb = min(c.y0 for c in small[2]), max(c.y1 for c in small[2])
+    if _em(small[2]) >= 0.82 * _em(big[2]) or min(bb, sb) - max(bt, st) <= 0.6 * (sb - st):
+        return None
+    if small[0] < big[0] - 0.12 * big[1] and all(c.c in _RAISED for c in small[2]):
+        for c in small[2]:  # 脚注编号写成上标，免得和前面的数连成一个
+            c.c = _RAISED[c.c]
+    big[2].extend(small[2])
+    return big
 
 
 def _stacked(row: list, ch: Char) -> bool:
@@ -799,34 +809,71 @@ def _row_ruled(page: Page, used: set[int], framed: list[Table]) -> list[tuple[Ta
     return found
 
 
+def _touched(word: Seg, columns: list[list[float]]) -> list[int]:
+    return [c for c, (a, b) in enumerate(columns) if min(word.x1, b) - max(word.x0, a) > 0.5]
+
+
 def _heads_over(heads: list[Line], columns: list[list[float]], xs: list[float], rules: list) -> list[str]:
-    """列名放到各列上，从最下面一行往上。压着两列以上的字管一组：底下画着一截横线的，不出这截线；再看它居中在哪几列上面，
-    够居中就取最窄的一组。"""
+    """列名放到各列上，从最下面一行往上。一行里的字比列少，说的又是几列一组的（_titles），照重复的列名、居中来分；
+    别的行一截字归一列，名字再长也是折了行。字底下画着一截只管它的横线的，横线多长就管几列。"""
     names: list[list[str]] = [[] for _ in columns]
     wide = [list(column) for column in columns]  # 连列名的宽窄一起算
-    for line in reversed(heads):
-        words = _words(line)
-        touched = [[c for c, (a, b) in enumerate(columns) if min(w.x1, b) - max(w.x0, a) > 0.5] for w in words]
-        for k, (word, own) in enumerate(zip(words, touched, strict=True)):
-            mid = (word.x0 + word.x1) / 2
-            if len(own) > 1:
-                low = max((max(t) + 1 for t in touched[:k] if t), default=1)
-                high = min((min(t) - 1 for t in touched[k + 1:] if t), default=len(columns) - 1)
-                under = next((r for r in rules if line.base < r[0] < line.base + 1.2 * line.size
-                              and r[1] <= word.x0 and r[2] >= word.x1), None)
-                if under:
-                    inside = [c for c, (a, b) in enumerate(columns) if under[1] <= (a + b) / 2 <= under[2]]
-                    low, high = max(low, min(inside)), min(high, max(inside))
-                groups = [range(a, b + 1) for a in range(min(low, own[0]), own[0] + 1)
-                          for b in range(own[-1], max(high, own[-1]) + 1)]
-                own = min(groups, key=lambda g: (max(0.6 * line.em, abs(
-                    (wide[g[0]][0] + wide[g[-1]][1]) / 2 - mid)), len(g)))
-            else:
-                own = [_bisect(xs, mid)]
-                wide[own[0]] = [min(wide[own[0]][0], word.x0), max(wide[own[0]][1], word.x1)]
-            for c in own:
+    below: dict[int, Seg] = {}  # 各列下面那一行的字
+    cut = [(line, _words(line)) for line in heads]
+    for line, words in reversed(cut):
+        own = [_bisect(xs, (w.x0 + w.x1) / 2) for w in words]
+        said = [" ".join(name) for name in names]
+        named = all(said[1:]) and len(words) < len(columns) - 1  # 底下各列都有名字了
+        where = [[c] for c in own]
+        if named and len(words) > 1 and (groups := _over_groups(words, said[1:], columns[1:], line.size, 0)):
+            where = [[c + 1 for c in group] for group in groups]
+        elif _titles(line, words, own, columns, wide, said, named):
+            # 同一高度上，别的行有字的列（竖着居中的「主要业务」）自己有名字，不归这一行管
+            taken = {c for other, others in cut if other is not line and abs(other.base - line.base) < 0.9 * line.em
+                     for w in others for c in _touched(w, columns)} - {c for w in words for c in _touched(w, columns)}
+            first = 1 + max((c for c in taken if c < min(own)), default=0)
+            last = min((c for c in taken if c > max(own)), default=len(columns)) - 1
+            over = [k for k, c in enumerate(own) if first <= c <= last]
+            if over:
+                shares = _share_out(
+                    [words[k] for k in over], [list(c) for c in wide[first:last + 1]], line.size, 0,
+                    [False] * (last + 1 - first), set(), {c - first: w for c, w in below.items() if first <= c <= last},
+                    said[first:last + 1])
+                for k, share in zip(over, shares, strict=True):
+                    where[k] = [c + first for c in share]
+        level = [w for other, others in cut if abs(other.base - line.base) < 1.2 * line.em for w in others]
+        for y, a, b in rules:
+            if not line.base < y < line.base + 1.2 * line.size or b - a > 0.9 * (xs[-1] - xs[0]):
+                continue
+            under = [c for c, (x0, x1) in enumerate(columns) if a <= (x0 + x1) / 2 <= b]
+            for k, word in enumerate(words):
+                if under and all(said[c] for c in under) and a - 2 <= (word.x0 + word.x1) / 2 <= b + 2 and not any(
+                        a <= (w.x0 + w.x1) / 2 <= b and (w.x1 < word.x0 or w.x0 > word.x1) for w in level):
+                    where[k] = under
+        for word, group in zip(words, where, strict=True):
+            for c in group:
                 names[c].insert(0, word.text)
+                below.pop(c, None)
+            if len(group) == 1:
+                c = group[0]
+                wide[c] = [min(wide[c][0], word.x0), max(wide[c][1], word.x1)]
+                below[c] = word
     return [" ".join(dict.fromkeys(name)) for name in names]
+
+
+def _titles(line: Line, words: list[Seg], own: list[int], columns, wide, said: list[str], named: bool) -> bool:
+    """这一行是不是几列一组的名字：有字压着两列以上；有字和自己那一列哪头都对不齐；
+    或者底下各列都有名字、都没写年份，这一行只有年份（「2026年8月」底下接着「31日后的最近回售日」，是折了行，不算）。"""
+    slack = 0.6 * line.em
+    for word, c in zip(words, own, strict=True):
+        a, b = wide[c]
+        lined = (min(abs(word.x0 + word.x1 - a - b) / 2, abs(word.x0 - a), abs(word.x1 - b)) <= slack
+                 or word.x0 >= a - slack and word.x1 <= b + slack)
+        if len(_touched(word, columns)) > 1 or said[c] and not lined:
+            return True
+    return named and not any(map(_YEAR.search, said[1:])) and all(
+        _YEAR.search(word.text) and not (c and re.match(r"\d{1,2}[日號号]", said[c]))
+        for word, c in zip(words, own, strict=True))
 
 
 def _full_rules(hlines: list, width: float) -> list[list[tuple[float, float, float]]]:
@@ -875,6 +922,17 @@ def _words(line: Line) -> list[Seg]:
     return [_seg(chars) for chars in cut]
 
 
+def _band(top: float, bottom: float, lines: list[Line]) -> _Band:
+    words = [w for line in lines for w in _words(line)]
+    spans: list[list[float]] = []
+    for word in sorted(words, key=lambda w: w.x0):
+        if spans and word.x0 <= spans[-1][1] + 1:
+            spans[-1][1] = max(spans[-1][1], word.x1)
+        else:
+            spans.append([word.x0, word.x1])
+    return _Band(top, bottom, lines, words, spans)
+
+
 def _ruled_bands(page: Page, used: set[int], rules: list[tuple[float, float, float]]) -> list[list[_Band]]:
     """一行一行连着的几条，中间夹着的小标题（「境内矿山」）也算在里面，一段话不算。"""
     lo, hi = rules[0][1], rules[0][2]
@@ -885,28 +943,33 @@ def _ruled_bands(page: Page, used: set[int], rules: list[tuple[float, float, flo
         lines = to_lines(inside, page.number) if any(ch.c != " " for ch in inside) else []
         if not lines:
             continue
-        words = [w for line in lines for w in _words(line)]
-        spans: list[list[float]] = []
-        for word in sorted(words, key=lambda w: w.x0):
-            if spans and word.x0 <= spans[-1][1] + 1:
-                spans[-1][1] = max(spans[-1][1], word.x1)
-            else:
-                spans.append([word.x0, word.x1])
-        band = _Band(top, bottom, lines, words, spans)
-        if band.row and all(b - a < 0.6 * (hi - lo) for a, b in spans) or len(spans) == 1 and len(lines) == 1 and len(
-                lines[0].text) <= 40:
+        band = _band(top, bottom, lines)
+        if (band.row and all(b - a < 0.6 * (hi - lo) for a, b in band.spans)
+                or len(band.spans) == 1 and len(lines) == 1 and len(lines[0].text) <= 40):
             runs[-1].append(band)
         else:
             runs.append([])
     out = []
-    for run in runs:
-        while run and not run[0].row:
-            run.pop(0)
-        while run and not run[-1].row:
-            run.pop()
-        if sum(band.row for band in run) >= 3:
-            out.append(run)
+    for table in (part for run in runs for part in _tables_in(run)):
+        while table and not table[0].row:
+            table.pop(0)
+        while table and not table[-1].row:
+            table.pop()
+        if sum(band.row for band in table) >= 3:
+            out.append(table)
     return out
+
+
+def _tables_in(run: list[_Band]) -> list[list[_Band]]:
+    """同样宽的两张表上下挨着：几行数后面又来一行列名（没有数，最左边空着，或者「项目」居中印着），从那儿起是下一张。"""
+    parts: list[list[_Band]] = [[]]
+    left = min((band.spans[0][0] for band in run), default=0.0)
+    for i, band in enumerate(run):
+        if (band.row and not _figure_band(band) and band.spans[0][0] > left + band.lines[0].em
+                and any(map(_figure_band, parts[-1])) and any(map(_figure_band, run[i + 1:]))):
+            parts.append([])
+        parts[-1].append(band)
+    return parts
 
 
 def _figure_band(band: _Band) -> bool:
@@ -948,8 +1011,10 @@ def _shared_columns(rows: list[_Band]) -> list[list[float]]:
 
 def _from_bands(page: Page, used: set[int], bands: list[_Band]) -> tuple[Table, set[int]] | None:
     heads: list[Line] = []
-    top = bands[0].top
+    top, names = bands[0].top, min(band.spans[0][0] for band in bands)
     while len(bands) > 2 and not _figure_band(bands[0]) and any(map(_figure_band, bands[1:])) and len(heads) < 9:
+        if heads and not bands[0].row and bands[0].spans[0][0] < names + bands[0].lines[0].em:
+            break  # 列名底下的小标题「资产」
         heads += bands.pop(0).lines
     rows = [band for band in bands if band.row]
     columns = _shared_columns(rows)
@@ -958,6 +1023,8 @@ def _from_bands(page: Page, used: set[int], bands: list[_Band]) -> tuple[Table, 
         columns = max((_shared_columns([b for b in rows if b is not band]) for band in rows), key=len)
     if len(columns) < 3 or sum(len(band.spans) > len(columns) for band in rows) > max(1, 0.15 * len(rows)):
         return None  # 有的行分得出更多列：几列并到一起了
+    if _names_outside(page, used, rows, columns[0][1]):
+        return None
     wrapped = 0
     for band in rows:
         for a, b in columns:
@@ -982,7 +1049,7 @@ def _from_bands(page: Page, used: set[int], bands: list[_Band]) -> tuple[Table, 
         return None
     index = {id(ch): i for i, ch in enumerate(page.chars)}
     left, right = columns[0][0], columns[-1][1]
-    if not heads:  # 列名在第一道横线上面
+    if not heads and any(map(_figure_band, bands)):  # 列名在第一道横线上面。全是字的表分不出上面那行是不是列名
         above = to_lines([ch for i, ch in enumerate(page.chars) if i not in used and i not in taken
                           and top - 90 < ch.base < top], page.number)
         first = max(rows[0].lines, key=lambda ln: len(ln.segs))
@@ -994,6 +1061,22 @@ def _from_bands(page: Page, used: set[int], bands: list[_Band]) -> tuple[Table, 
         taken = taken | {index[id(ch)] for line in heads for s in line.segs for ch in s.chars if id(ch) in index}
     table.y0 = top
     return table, taken
+
+
+def _names_outside(page: Page, used: set[int], rows: list[_Band], edge: float) -> bool:
+    """横线没有画到头：只画在几列数底下，项目名在线外面，头一列就是金额；中间还夹着更长的横线；
+    或者紧挨着线的右头还有一列（竖着并成一格的「主要原因」）。"""
+    first = ["".join(w.text for w in band.words if w.x1 <= edge + 1) for band in rows]
+    if sum(numeric(t) and len(re.sub(r"\D", "", t)) >= 3 and not YEAR.match(t) for t in first) >= 0.4 * len(rows):
+        return True
+    own = [ln for ln in page.hlines if abs(ln[0] - rows[0].bottom) <= 1.5]
+    start, end, em = min(ln[1] for ln in own), max(ln[2] for ln in own), rows[0].lines[0].em
+    longer = [(a, b) for y, a, b in page.hlines if rows[0].top + 2 < y < rows[-1].bottom - 2 and b - a > end - start]
+    if any(a < start - 2 * em or b > end + 2 * em for a, b in longer):
+        return True
+    beside = [ch.x0 for i, ch in enumerate(page.chars) if i not in used and ch.c != " "
+              and rows[0].top < ch.base < rows[-1].bottom and ch.x0 > end + 1]
+    return len(beside) >= 4 and min(beside) < end + 3 * em
 
 
 def _last_row(page: Page, y: float, vs: list) -> bool:
@@ -1202,8 +1285,9 @@ def _cell_text(chars: list) -> str:
     out, before = "", ""
     for line in to_lines(chars):
         part = line.text.replace("  ", " ")
-        apart = re.search(r"[A-Za-z,;]$", out) and re.match(r"[A-Za-z(]", part) or (
-            _RANGE.fullmatch(before) and _RANGE.fullmatch(part))  # 一格里一行一个区间：「2.21-4.49」「1.64-24.14」
+        # 一格里一行一个：「2.21-4.49」「1.64-24.14」，「董事」「董事」
+        apart = (re.search(r"[A-Za-z,;]$", out) and re.match(r"[A-Za-z(]", part) or part == before
+                 or _RANGE.fullmatch(before) and _RANGE.fullmatch(part))
         out, before = out + (" " if apart else "") + part, part
     return out.strip()
 
@@ -1258,8 +1342,6 @@ def _header_like(line: Line, left: float, numbers_from: float, numbers_to: float
     text = line.text
     if re.search(r"[。；]$", text) or len(text) > max(110, 14 * len(line.segs)) or _is_row(line, left, numbers_to):
         return False
-    if not re.search(r"[^\W_]|[%％$]", text):
-        return False  # 「( )」：没有字
     slack = 3.2 * line.size
     if len(line.segs) == 1 and _WIDE_UNIT.fullmatch(text):
         slack *= 2  # 单位、「（未经审核）（未经审核）」居中印在年份底下，字比两列数还宽，往左伸得更多
@@ -1806,9 +1888,11 @@ def _fit_cuts(seg: Seg, cols, size: float) -> list[int]:
 
 
 _CHANGE = re.compile(r"[变變][动動化幅]|增[减減长長幅]|同比|[环環]比|按年|按季")
-# 单占一行的单位说明：「（除股份及每股數據外，所有金額以千計）」「（千元，每股數額除外）」「單位：元」。
+# 单占一行的单位说明：「（除股份及每股數據外，所有金額以千計）」「（千元，每股數額除外）」「單位：元」、
+# 「人民币百万元，百分比除外」。
 _UNIT_LINE = re.compile(
-    r"^(?=.{2,70}$)(?:[（(].*(?:[百千万萬亿億](?:[元计計]|美元|港元)|[单單]位).*[)）]|(?:金[额額])?[单單]位[:：].*)$")
+    r"^(?=.{2,70}$)(?:[（(].*(?:[百千万萬亿億](?:[元计計]|美元|港元)|[单單]位).*[)）]|(?:金[额額])?[单單]位[:：].*"
+    r"|(?:人民[币幣]|美|港)?[百千万萬亿億]{0,2}元[，,][^。]{2,20}除外)$")
 
 
 def _about_the_table(line: Line, columns) -> bool:

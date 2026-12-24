@@ -1738,3 +1738,218 @@ def test_look_alike_radicals_are_turned_back_into_the_characters_people_type():
     from researchlib.filings.pdf import _RADICALS as radicals
 
     assert "".join(radicals[ord(c)] for c in "⾏⽉⽇⽐⻓⻔") == "行月日比长门"
+
+
+# ---- 只画横线的表 ----------------------------------------------------------------------------
+
+
+def _ruled(bands: list, columns: tuple, heights: list[float], *, more=(), em: float = 8) -> Page:
+    """一行底下一道横线，没有竖线；一格里可以摞几行字。more：另外画的横线。"""
+    page = _cells(bands, columns, heights, em)
+    return replace(page, hlines=[*page.hlines, *more], rules=[*page.hlines, *more], vlines=[])
+
+
+MINES = [[["矿山名称"], ["品种"], ["储量", "（吨）"], ["采矿许可证", "有效期"]],
+         [["东山铜业", "有限公司"], ["铜"], ["1,988"], ["2031年5月至", "2040年5月"]],
+         [["西山金矿"], ["金"], ["940"], ["2029年1月"]]]
+MINE_COLUMNS = (50, 150, 220, 300, 400)
+
+
+def test_rows_ruled_off_from_each_other_are_read_band_by_band():
+    """矿山储量那种表，一格里的字折成几行，和旁边列的数错开：两道横线中间是一行。"""
+    table, = grid_tables(_ruled(MINES, MINE_COLUMNS, [32, 32, 20]))[0]
+    assert table.header_rows == 1 and table.rows == [
+        ["矿山名称", "品种", "储量 （吨）", "采矿许可证 有效期"],
+        ["东山铜业有限公司", "铜", "1,988", "2031年5月至2040年5月"], ["西山金矿", "金", "940", "2029年1月"]]
+
+
+def test_a_table_whose_cells_are_all_one_line_is_left_to_the_gaps():
+    bands = [[["项目"], ["2025年"], ["2024年"]], [["收入"], ["200"], ["100"]], [["成本"], ["90"], ["50"]]]
+    assert grid_tables(_ruled(bands, (50, 200, 300, 400), [20, 20, 20])) == ([], set())
+
+
+def test_names_printed_above_the_first_rule_head_the_columns():
+    page = _ruled(MINES[1:] + [[["北山银矿"], ["银"], ["86"], ["2030年6月"]]], MINE_COLUMNS, [32, 20, 20])
+    heads = [c for text, x in zip(("矿山名称", "品种", "储量", "有效期"), MINE_COLUMNS, strict=False)
+             for c in chars(text, x + 5, 84, em=8)]
+    table, = grid_tables(replace(page, chars=heads + page.chars))[0]
+    assert table.header_rows == 1 and table.rows[0] == ["矿山名称", "品种", "储量", "有效期"]
+
+
+def test_a_label_under_the_names_is_a_row_of_its_own():
+    """「资产」单占一行，排在列名底下：是小标题，不接在「项目」后面。"""
+    bands = [[["项目"], ["平均", "余额"], ["利息", "收入"]], [["资产"]],
+             [["客户贷款", "及垫款"], ["29,873"], ["838"]], [["投资"], ["14,366"], ["387"]]]
+    table, = grid_tables(_ruled(bands, (50, 200, 300, 400), [32, 20, 32, 20]))[0]
+    assert table.rows[:2] == [["项目", "平均 余额", "利息 收入"], ["资产", "", ""]]
+
+
+def test_two_ruled_tables_set_one_above_the_other_keep_their_own_names():
+    """同样宽的两张表上下挨着，横线对得齐：后一张的「项目」居中印着，从那一行起另是一张表。"""
+    first = [[["", "项目"], ["本报告期末"], ["上年度末"]], [["归属于母公司的", "股东权益"], ["651"], ["595"]],
+             [["资产总计"], ["8,152"], ["7,591"]]]
+    bands = [*first, [["", "项目"], ["年初至", "报告期末"], ["本报告期"]],
+             [["归属于母公司的", "净利润"], ["89"], ["45"]], [["营业收入"], ["367"], ["66"]]]
+    page = _ruled(bands, (50, 200, 300, 400), [32, 32, 20, 32, 32, 20])
+    page.chars = [replace(c, x0=c.x0 + 30, x1=c.x1 + 30, mid=c.mid + 30) if c.c in "项目" else c for c in page.chars]
+    tables = grid_tables(page)[0]
+    assert [t.rows[0] for t in tables] == [
+        ["项目", "本报告期末", "上年度末"], ["项目", "年初至 报告期末", "本报告期"]]
+    assert [len(t.rows) for t in tables] == [3, 3]
+
+
+@pytest.mark.parametrize("bands", [
+    # 线只画在几列数底下，项目名在线外面：头一列就是金额
+    [[["2025年", "12月31日"], ["2024年", "12月31日"], ["变动"]], [["8,551"], ["10,222"], ["1,506"]],
+     [["4,159"], ["4,064"], ["598"]], [["4,140"], ["4,045"], ["596"]]],
+    # 两道线中间排着两行数
+    [[["项目"], ["2025年"], ["2024年"]], [["现金", "应收款项"], ["945", "372"], ["470", "388"]],
+     [["存货", "商誉"], ["131", "120"], ["85", "72"]], [["合计"], ["1,568"], ["1,015"]]]])
+def test_a_rule_that_does_not_mark_whole_rows_is_not_followed(bands):
+    heights = [32 if any(len(cell) > 1 for cell in cells) else 20 for cells in bands]
+    assert grid_tables(_ruled(bands, (50, 200, 300, 400), heights)) == ([], set())
+
+
+def test_a_column_outside_the_rules_or_a_longer_rule_inside_leaves_the_table_alone():
+    """「主要原因」竖着并成一格，几行的横线都画到它左边为止；中间夹着更长的横线，说明表比这几道线宽。"""
+    page = _ruled(MINES, MINE_COLUMNS, [32, 32, 20])
+    reason = chars("受价格波动影响", 410, 140, em=8)
+    assert grid_tables(replace(page, chars=page.chars + reason)) == ([], set())
+    assert grid_tables(_ruled(MINES, MINE_COLUMNS, [32, 32, 20], more=[(130, 20, 420)])) == ([], set())
+
+
+def test_a_table_of_words_alone_does_not_take_the_row_above_for_its_names():
+    """管线表全是字：上面那一行是别的药，不是列名。"""
+    page = _ruled([[["乙单抗"], ["靶点二"], ["眼科"], ["糖尿病黄斑", "水肿"]],
+                   [["丙片剂"], ["靶点三"], ["代谢"], ["高血压"]],
+                   [["丁注射液"], ["靶点四"], ["自免"], ["特应性皮炎、", "鼻窦炎"]]], MINE_COLUMNS, [32, 20, 32])
+    above = [c for text, x in zip(("甲单抗", "靶点一", "自免", "银屑病"), MINE_COLUMNS, strict=False)
+             for c in chars(text, x + 5, 80, em=8)]
+    table, = grid_tables(replace(page, chars=above + page.chars))[0]
+    assert table.header_rows == 0 and [r[0] for r in table.rows] == ["乙单抗", "丙片剂", "丁注射液"]
+
+
+def test_words_between_two_framed_tables_are_not_a_table():
+    """上下两张框线表同样宽，中间一段话：上一张的底线和下一张的顶线不是一行的上下两道。"""
+    edges = (50, 200, 300, 400)
+    first = _cells([[["项目"], ["2025年"], ["2024年"]], [["收入"], ["20"], ["10"]]], edges, [20, 20])
+    second = [replace(c, base=c.base + 80, y0=c.y0 + 80, y1=c.y1 + 80) for c in first.chars]
+    words = [c for i, text in enumerate(("甲 100 200", "乙 300 400")) for k, part in enumerate(text.split())
+             for c in chars(part, edges[k] + 5, 143 + 12 * i, em=8)]
+    page = replace(first, chars=first.chars + words + second,
+                   hlines=first.hlines + [(y + 80, a, b) for y, a, b in first.hlines],
+                   vlines=first.vlines + [(x, a + 80, b + 80) for x, a, b in first.vlines])
+    assert [t.rows[0] for t in grid_tables(page)[0]] == [["项目", "2025年", "2024年"]] * 2
+
+
+def _quarters(title: str, x: float, *, names=("一季度", "二季度", "三季度", "四季度"), more=()) -> list[str]:
+    """一行共用的名字压在几列上面，列名在下面一行。"""
+    columns = (50, 150, 210, 270, 330, 390)
+    bands = [[["", "（百万元）"], *[["", name] for name in names]],
+             [["归属于母公司的", "净利润"], *[[f"{84 + k},156"] for k in range(4)]],
+             [["营业收入"], *[[f"{212 + k},774"] for k in range(4)]]]
+    page = _ruled(bands, columns, [32, 32, 20], more=more)
+    page.chars += chars(title, x, 104, em=8)
+    table, = grid_tables(page)[0]
+    return table.rows[0][1:]
+
+
+def test_a_year_centred_over_four_quarters_belongs_to_all_of_them():
+    """「2025」只有四个字，居中印着，正好压在二季度、三季度中间：四个季度都是它的。"""
+    assert _quarters("2025", 255) == ["2025 一季度", "2025 二季度", "2025 三季度", "2025 四季度"]
+
+
+def test_a_short_rule_under_a_name_says_which_columns_it_covers():
+    """「增减原因」没有居中，底下的横线画过「规模」「利率」两列：两列都是它的，旁边的「净增」不是。"""
+    names = _quarters("增减原因", 152, names=("规模", "利率", "净增", "占比"), more=[(107, 150, 262)])
+    assert names == ["增减原因 规模", "增减原因 利率", "净增", "占比"]
+
+
+def test_the_first_line_of_a_folded_name_is_not_spread():
+    """「2026年8月」下面接着「31日后的」：折了行的列名，写着年份也不管旁边几列。"""
+    assert _quarters("2026年8月", 212, names=("到期日", "31日后的", "利率", "余额")) == [
+        "到期日", "2026年8月 31日后的", "利率", "余额"]
+
+
+# ---- 列名、单位和上标 --------------------------------------------------------------------------
+
+
+def test_a_note_number_in_raised_brackets_stays_with_its_name():
+    """「贷款减值准备（4）」的号写成上标，全角的括号比数字高一点：不另占一行。"""
+    def raised(text: str, x: float, base: float) -> list:
+        mark, = [c for c in chars(text, x, base, em=5)]
+        return [replace(mark, y0=base - 4.5, y1=base + 1)]
+    found = (row(120, "贷款减值准备", "896", "852") + raised("（", 111, 115) + raised("4", 116, 116.5)
+             + raised("）", 119, 115))
+    line, = to_lines(found)
+    assert [s.text for s in line.segs] == ["贷款减值准备⁽⁴⁾", "896", "852"]
+
+
+@pytest.mark.parametrize("note", ["人民币百万元，百分比除外", "（人民币百万元，百分比除外）"])
+def test_a_unit_printed_over_the_last_column_is_about_the_whole_table(note):
+    """「人民币百万元，百分比除外」靠右印在最后一列上面：写进第一格，不算「占比」的名字。"""
+    found = (chars(note, 0, 100, right=400) + row(114, "资产类别", "金额", "占比") + row(130, "债券", "794,966", "39.0")
+             + row(145, "现金", "901,540", "44.2"))
+    assert table_of(found).rows[0] == [f"资产类别 {note}", "金额", "占比"]
+
+
+def test_a_unit_folded_in_two_lines_does_not_move_the_years():
+    """「（人民币千元，」「百分比及每股数据除外）」折成两行、居中压着两列：不归哪一列，年份照样各在各的列上。"""
+    found = (row(100, "", "2024年", "2025年") + chars("（人民币千元，", 270, 114)
+             + chars("百分比及每股数据除外）", 250, 128) + row(145, "收入", "6,330", "8,120")
+             + row(160, "毛利", "2,853", "3,640"))
+    names = table_of(found).rows[0]
+    assert "2024年" in names[1] and "2025年" in names[2] and "除外" not in names[1] + names[2]
+
+
+@pytest.mark.parametrize(("above", "x", "whole"), [
+    ("基本工资、", 170, False), ("购回", 180, False), ("主要矿山或企业", 215, True)])
+def test_a_name_over_one_column_is_told_from_a_title_over_the_table(above, x, whole):
+    """「基本工资、」和底下的「补贴及」左边对齐，「购回」居中在「股份数目」上面：是那一列名字的头一行。
+    比底下的列名宽、又居中在整张表上的，是表名。"""
+    rights = (210, 320, 430)
+    below = {"基本工资、": "补贴及", "购回": "股份数目"}.get(above, "权益")
+    found = (chars(above, x, 100) + chars("名称", 50, 114) + chars(below, 170, 114)
+             + chars("产量", 0, 114, right=320) + chars("净利润", 0, 114, right=430)
+             + row(130, "甲", "100", "200", "300", rights=rights) + row(145, "乙", "110", "220", "330", rights=rights))
+    names = table_of(found, right=430).rows[0]
+    assert (above in names[0]) is whole and (above in names[1]) is not whole
+
+
+@pytest.mark.parametrize("stray", ["无", "增2.5%"])
+def test_an_answer_or_a_change_beside_the_names_is_not_a_name(stray):
+    """上一行里居中的「无」、图上的「增2.5%」，和列名只错开半行：不进列名。"""
+    found = (chars(stray, 170, 92) + row(100, "项目", "2025年", "2024年") + row(116, "收入", "200", "100")
+             + row(131, "成本", "90", "50"))
+    assert table_of(found).rows[0] == ["项目", "2025年", "2024年"]
+
+
+def test_empty_brackets_between_two_rows_do_not_cut_the_table():
+    """两行中间印着一对空括号「( )」：不算一行，表不从这里断开。"""
+    found = (row(100, "", "2025年", "2024年") + row(116, "汇率变动的影响", "559", "(466)")
+             + chars("(", 370, 125) + chars(")", 395, 125) + row(131, "现金净增加", "16,356", "5,511"))
+    assert table_of(found).rows[1:] == [["汇率变动的影响", "559", "(466)"], ["现金净增加", "16,356", "5,511"]]
+
+
+def test_an_audit_mark_printed_twice_is_one_header_line():
+    """「（未经审核）（未经审核）」居中印在两个年份底下，字比两列数还宽。"""
+    found = (row(100, "", "2026年", "2025年") + chars("（未经审核）（未经审核）", 285, 114)
+             + row(130, "利息开支", "120", "98") + row(145, "合计", "150", "118"))
+    assert [name.split()[0] for name in table_of(found).rows[0][1:]] == ["2026年", "2025年"]
+
+
+def test_a_lone_bar_is_not_a_column():
+    """「|」是画出来的分隔线，不是数，也不是字。"""
+    line, = to_lines(row(100, "每股盈利", "0.20", "0.10") + chars("|", 340, 100))
+    assert [s.text for s in line.segs] == ["每股盈利", "0.20", "0.10"]
+
+
+def test_one_item_to_a_line_in_a_cell_is_kept_apart():
+    """一格里一行一个区间、一行一个「董事」：隔开，不连成一串。"""
+    page = _framed([["姓名", "职务", "任期"], ["王小明", "", ""]], (50, 200, 300, 400))
+    page.hlines[-1] = (150, 50, 400)
+    page.vlines[:] = [(x, 90, 150) for x in (50, 200, 300, 400)]
+    page.chars += [c for text, x, base in (("董事", 205, 125), ("董事", 205, 138), ("2.21-4.49", 305, 125),
+                                           ("1.64-24.14", 305, 138)) for c in chars(text, x, base)]
+    table, = grid_tables(page)[0]
+    assert table.rows[1] == ["王小明", "董事 董事", "2.21-4.49 1.64-24.14"]

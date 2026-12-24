@@ -42,9 +42,11 @@ def _text_of(block) -> str:
 
 
 def _cut_by_the_page(number: str, squeezed: dict[int, str], first: int, last: int) -> bool:
-    """一行被翻页切成两半的数（「16,608,85」和「6,283.14」），转的时候接上了：两半各在相邻的两页上。"""
+    """一行被翻页切成两半的数（「16,608,85」和「6,283.14」），转的时候接上了：两半各在相邻的两页上。
+    后一半只剩一个数字的，得是角分的末一位（「38,993,987.8」和「7」）。"""
+    end = len(number) - (0 if re.search(r"\.\d\d$", number) else 1)
     return any(number[:at] in squeezed.get(page, "") and number[at:] in squeezed.get(page + 1, "")
-               for page in range(first, last) for at in range(2, len(number) - 1))
+               for page in range(first, last) for at in range(2, end))
 
 
 def pages_of(source, filing) -> dict[int, str]:
