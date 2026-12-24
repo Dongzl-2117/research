@@ -456,7 +456,7 @@ def way(chunks: Sequence[Mapping], told: Told, forms: Sequence[Sequence[str]]) -
     """told 那一句、表里的那一行说它往哪边变了：多了是 1，少了是 -1，没说、没变、看不出来是 0。forms 是问的几样各有哪些
     叫法。"""
     if (cells := row(topic.around(chunks, told))) and cells.values:
-        return _way_in_row(cells, [form.casefold() for each in forms for form in each if form], spent=True)
+        return _way_in_row(cells, [form.casefold() for each in forms for form in each if form], spent=True) or 0
     return way_in_words(told.near, forms)
 
 
@@ -488,13 +488,13 @@ def way_of_whole(chunks: Sequence[Mapping], total: Told, own: Callable[[str], st
     whole = topic.around(chunks, total)
     if (cells := row(whole)) is None or not cells.values:
         said = _own(_plain(own(total.near)))
-        if by := _turned(said) * _earned(_TURN.split(said)[0]):
+        if not since_last(said) and (by := _turned(said) * _earned(_TURN.split(said)[0])):
             return by
         if (found := _moved(said, 0)) and found[1]:
             return _sign_of(found[1])
     for line in chain([whole], (line for chunk in chunks for line in readable.tidy(chunk["body"]))):
         if (cells := row(line)) and cells.values and own(line):
-            if turn := _way_in_row(cells, [_plain(cells.label).casefold()]):
+            if (turn := _way_in_row(cells, [_plain(cells.label).casefold()])) is not None:
                 # 亏了写成负数的，数大了就是好了。
                 lost = 1 if any(value.startswith(("-", "(", "（")) for value in cells.values) else _earned(cells.label)
                 return turn * lost
@@ -530,9 +530,10 @@ def _turned(said: str) -> int:
     return 0
 
 
-def _way_in_row(cells: Row, forms: Sequence[str], *, spent: bool = False) -> int:
-    """表里这一行往哪边变了。一季的、年初到现在的都有的，看公司讲原因讲的是哪一期（_by_row）。forms 在行名里，或者在列名
-    里（「毛利率比上年同期增减 -4.04%」）。spent：整行都是负数的是花出去的钱，「(4,643,910)」比「(4,541,891)」多。"""
+def _way_in_row(cells: Row, forms: Sequence[str], *, spent: bool = False) -> int | None:
+    """表里这一行往哪边变了，看不出来的是 None，两边都答得上的是 0。一季的、年初到现在的都有的，看公司讲原因讲的是哪一期
+    （_by_row）。forms 在行名里，或者在列名里（「毛利率比上年同期增减 -4.04%」）。spent：整行都是负数的是花出去的钱，
+    「(4,643,910)」比「(4,541,891)」多。"""
     here = any(form in _plain(cells.label).casefold() for form in forms)
     if spent and all(_signed(value) <= 0 for value in cells.values if _SUM.fullmatch(value)):
         cells = replace(cells, values=tuple(
@@ -543,7 +544,7 @@ def _way_in_row(cells: Row, forms: Sequence[str], *, spent: bool = False) -> int
         spans = _spans({name: _signed(value) for name, value in zip(cells.names, values, strict=True)
                         if _SUM.fullmatch(value) and not _GROWN.search(name) and not _SHARE.search(name)})
         if spans:
-            return _sign_of(_first_span(spans, _span(*cells.names))[2])
+            return _sign_of(_first_span(spans, _span(*cells.names))[2]) or None
     turns, noted = {}, set()
     for name, value in zip(cells.names, cells.values, strict=True):
         if not _GROWN.search(name) or _ON_LAST.search(name) or not (
@@ -559,7 +560,7 @@ def _way_in_row(cells: Row, forms: Sequence[str], *, spent: bool = False) -> int
         return sum(noted)
     if turns:
         return next((turn for name, turn in turns.items() if _SO_FAR in name), next(iter(turns.values())))
-    return _sign_of(_by_row(cells, 1.0)[1]) if here else 0
+    return _sign_of(_by_row(cells, 1.0)[1]) or None if here else None
 
 
 def _sign_of(by: float) -> int:
@@ -567,12 +568,15 @@ def _sign_of(by: float) -> int:
 
 
 def since_last(said: str, year: int = 0) -> bool:
-    """只和上一季比：「环比」，或者两期在同一年里（「由 2026 年第二季度的……至 2026 年第三季度的」）。year 是这一份财报的
-    那一年：「较 2026 年第二季度有所增加」。"""
+    """只和上一季比：「环比」；两期在同一年里（「由 2026 年第二季度的……至 2026 年第三季度的」）；跨年挨着的两季
+    （「由 2025 年第四季度的……至 2026 年第一季度的」）。year 是这一份财报的那一年：「较 2026 年第二季度有所增加」。"""
     if _ON_LAST.search(said) or _ON_YEAR.search(said):
         return _ON_YEAR.search(said) is None
     periods = set(_PERIOD.findall(said))
-    return (len(periods) > 1 or f"较{year}年" in said) and len({one[0] for one in periods}) == 1
+    if len({one[0] for one in periods}) == 1:
+        return len(periods) > 1 or f"较{year}年" in said
+    quarters = sorted(int(at) * 4 + "一二三四".index(quarter) for at, _same, quarter, _month in periods if quarter)
+    return len(periods) == len(quarters) == 2 and quarters[1] - quarters[0] == 1
 
 
 def _why_on_year(before: str, year: int) -> bool:

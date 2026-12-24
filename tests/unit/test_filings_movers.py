@@ -82,6 +82,7 @@ def test_how_much_an_item_added_to_the_profit(said, amount):
     "研发费用由去年同期的人民币 30 亿元增加至人民币 45 亿元。由于上述原因，我们录得亏损。",
     "研发费用为人民币 45 亿元，环比增长 50%，主要由于招了人。",  # 只和上一季比
     "研发费用由2026年第二季度的人民币 30 亿元增加至2026年第三季度的人民币 45 亿元，主要由于招了人。",
+    "研发费用由2025年第四季度的人民币 30 亿元增加至2026年第一季度的人民币 45 亿元，主要由于招了人。",
     "存货由去年末的人民币 30 亿元增加至人民币 45 亿元，主要由于备货。",  # 利润表上没有
     "经调整研发费用由去年同期的人民币 30 亿元增加至人民币 45 亿元，主要由于招了人。",
     "Cost of repair and spare parts revenue decreased $200 million, primarily due to fewer repairs.",  # 成本跟着收入变
@@ -329,12 +330,21 @@ def test_which_way_a_row_says_it_went(line, form, way):
     ("期内溢利同比增长 25.00%，扣除非经常性损益的净利润减少人民币 1.5 亿元。", 1),  # 接着报的是别的一项
     ("期内溢利由去年同期的人民币 7.2 亿元变为人民币 9 亿元。", 1),
     ("期内溢利为人民币 9 亿元，环比下降 3%。", 1),  # 和去年比的看利润表
+    ("期内溢利由2025年第四季度的人民币 9.1 亿元下降1.1%至2026年第一季度的人民币 9 亿元。", 1),
 ])
 def test_which_way_the_whole_company_went(said, way):
     chunks = filing(BOOKS, (REVIEW, said))
     names = results.names([(1.0, ["净利润"])])
     told = Told(1, said, 1.0, False)
     assert results.way(chunks, told, names) == way
+
+
+def test_a_row_that_explains_both_ways_answers_either():
+    """这一季跌、年初到现在涨，两期各有一条注：问哪一边都答得上，不再去看利润表。"""
+    said = ("归属于上市公司股东的净利润（千元）：本报告期 210,000；本报告期比上年同期增减 -48.25%（注1）；"
+            "年初至报告期末 900,000；年初至报告期末比上年同期增减 25.00%（注2）")
+    names = results.names([(1.0, ["净利润"])])
+    assert results.way(filing(("主要会计数据", said), BOOKS), Told(0, said, 1.0, False), names) == 0
 
 
 @pytest.mark.parametrize(("line", "way"), [
