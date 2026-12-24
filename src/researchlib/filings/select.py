@@ -295,9 +295,10 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
                     chapter = _Open("chapter", 0, "", default)  # 前面那一节「企业管治」到这里为止
             elif above == STICKY:
                 state = STICKY
-            elif restarted and market == "cn" and not whole and chapter.state != KEEP:
+            elif restarted and market == "cn" and not whole and chapter.state != KEEP and not _KEY_TITLE.fullmatch(
+                    title_only(title)):
                 # 编号从头再来，中间那个大标题没认出来（多半是「母公司财务报表主要项目注释」）：
-                # 分不清是合并口径还是母公司口径的数，不要。
+                # 分不清是合并口径还是母公司口径的数，不要。主要会计数据只有合并口径的。
                 state = STICKY
             elif market == "hk" and own is None and style == "plain" and before == STICKY and not _HK_IN.search(title):
                 state = STICKY
@@ -407,6 +408,10 @@ _NOTE_ITEM = re.compile(
     r"|(?:销售|管理|研发|财务)费用|其他收益|投资收益|公允价值变动(?:收益|损益|损失)|(?:信用|资产)减值损失|资产处置(?:收益|损益|损失)"
     r"|营业外(?:收入|支出)|所得税费用|(?:基本)?每股收益|现金流量表(?:补充资料|项目(?:附注|注释)?)|外币货币性项目|费用按性质分类|分部(?:信息|报告)")
 _NOTE_LEVEL = {"cn": 3, "(cn)": 4, "n": 4, "n)": 5, "(n)": 5}
+# 「公司简介和主要财务指标」一节里几张要紧的表的名字，也有没加粗的
+_KEY_TITLE = re.compile(
+    r"(?:公司)?(?:近[二三两23]年的?)?(?:主要的?会计数据(?:[和及与]财务指标)?|主要财务(?:指标|数据))"
+    r"|(?:20\d\d年)?分季度的?主要财务(?:数据|指标)|非经常性损益的?项目(?:[和及]金额)?|采用公允价值计量的项目")
 _TOP_LINES = 6
 
 # 整份、整节只在开头或者每页页眉说一次的单位：「（除特别注明外，金额单位为人民币千元）」「财务附注中报表的单位为：元」。
@@ -525,8 +530,9 @@ def notes_ready(blocks: list[Block], market: str) -> list[Block]:
             if not first:
                 continue
         if market == "cn" and block.kind == "p" and len(text) <= 40 and (
-                section or style in _NOTE_LEVEL and _NOTE_ITEM.fullmatch(name)):
-            block = replace(block, kind="h", level=_NOTE_LEVEL[style])
+                section or style in _NOTE_LEVEL and _NOTE_ITEM.fullmatch(name)
+                or _KEY_TITLE.fullmatch(name) and any(b.kind == "t" for b in blocks[index + 1:index + 4])):
+            block = replace(block, kind="h", level=_NOTE_LEVEL.get(style, 4))
         out.append(block)
     return out
 

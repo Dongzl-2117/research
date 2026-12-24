@@ -111,6 +111,33 @@ def test_numbering_that_starts_over_is_the_parent_company_part():
     assert kept(blocks) == ["合并的存货。"]
 
 
+def test_the_key_figures_are_kept_when_their_numbering_starts_over():
+    """「一、公司基本情况」「二、联系人」之后又是「一、公司主要会计数据和财务指标」：主要会计数据只有合并口径的，要。"""
+    blocks = [
+        head("第二节 公司简介和主要财务指标", 2), head("一、公司基本情况"), para("公司住所。"),
+        head("二、联系人和联系方式"), para("电话。"),
+        head("一、公司主要会计数据和财务指标"), head("(一)主要会计数据", 4), para("营业收入 82 亿元。"),
+    ]
+    assert kept(blocks) == ["营业收入 82 亿元。"]
+
+
+@pytest.mark.parametrize("title, keeps", [
+    ("近三年主要会计数据", True), ("2025年分季度主要财务数据", True), ("非经常性损益项目和金额", True),
+    ("公司股票简况", False)])
+def test_the_key_figures_are_kept_when_their_titles_are_set_as_plain_text(title, keeps):
+    """两地上市的公司里，有的小标题没加粗，和正文一样大：认名字，后面跟着表的才算。"""
+    figures = grid(["", "2025年", "2024年"], ["营业收入", "5,472,839", "1,524,521"], page=5)
+    blocks = notes_ready(
+        [head("公司简介和主要财务指标"), para("公司网址。"), para(title), para("单位：元"), figures], "cn")
+    assert (figures in choose(blocks, "cn", whole=False).blocks) is keeps
+
+
+def test_the_name_of_the_key_figures_in_a_sentence_is_not_a_title():
+    lines = ["主要会计数据", "甲。", "乙。", "丙。"]
+    blocks = notes_ready([head("第三节 管理层讨论与分析", 2), *map(para, lines)], "cn")
+    assert [b.kind for b in blocks] == ["h", "p", "p", "p", "p"]
+
+
 def test_chapter_name_printed_on_every_page_does_not_restart_the_chapter():
     blocks = [head("第三节 管理层讨论与分析", 2), head("一、经营情况"), para("甲。"),
               head("第三节 管理层讨论与分析", 2, page=3), para("乙。", 3)]

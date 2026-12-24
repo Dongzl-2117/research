@@ -137,6 +137,54 @@ def test_a_label_folded_onto_two_lines_is_one_row():
     assert ["按公允价值计入损益的金融资产及其他投资", "30", "40"] in table.rows
 
 
+_LONG_NAME = "归属于上市公司股东的扣除非经常性损益"  # 十八个字，正好写到数字跟前
+
+
+@pytest.mark.parametrize("x, step", [(70, 20), (50, 12)], ids=["缩进两格", "紧贴着上一行"])
+@pytest.mark.parametrize("pieces", [["的净利润"], ["以及优先股股息之后的净利润（按追溯调", "整后的口径）"]],
+                         ids=["折一次", "折两次"])
+@pytest.mark.parametrize("last", [False, True], ids=["中间一行", "最后一行"])
+def test_a_name_goes_on_under_its_figures(x, step, pieces, last):
+    """项目名折成两三行，数印在头一行：下半截接回去，不当成下一行的名字，也不留在表外面。"""
+    found = row(100, "", "2025年", "2024年") + row(120, "收入", "5,472,839", "1,524,521")
+    found += row(140, "成本", "3,472,839", "1,024,521") + row(160, _LONG_NAME, "820,000", "710,000")
+    base = 160
+    for piece in pieces:
+        base += step
+        found += chars(piece, x, base)
+    if not last:
+        found += row(base + 20, "经营活动现金流", "95,000", "88,000")
+    table, = spaced_tables(to_lines(found), 50, 400, [])
+    assert table.rows[3:] == [["".join([_LONG_NAME, *pieces]), "820,000", "710,000"],
+                              *([] if last else [["经营活动现金流", "95,000", "88,000"]])]
+
+
+@pytest.mark.parametrize("name, x", [("流动负债", 50), ("其中：应收账款", 70), ("现金流量：", 70)])
+def test_a_small_heading_under_a_long_name_stays_a_heading(name, x):
+    """行距一样，又没缩进的，是下一块的小标题；「其中」和带冒号的，缩进了也是。"""
+    found = row(100, "", "2025年", "2024年") + row(120, "收入", "5,472,839", "1,524,521")
+    found += row(140, _LONG_NAME, "820,000", "710,000") + chars(name, x, 160)
+    found += row(180, "短期借款", "95,000", "88,000") + row(200, "应付账款", "65,000", "58,000")
+    table, = spaced_tables(to_lines(found), 50, 400, [])
+    assert [r[0] for r in table.rows] == ["", "收入", _LONG_NAME, name, "短期借款", "应付账款"]
+
+
+def test_a_note_between_two_columns_of_figures_may_fold():
+    """两列数中间有一列写字的附注，折成两行：接在同一格里，表不从这里断开。"""
+    found = []
+    for base, label, a, note, b in ((100, "项目", "2025年", "附注", "2024年"),
+                                    (120, "资产处置收益", "1,960", "主要是处置", "206,028"),
+                                    (152, "政府补助", "109,974", "主要是补助", "300,570"),
+                                    (172, "其他", "12,872", "-", "62,549")):
+        found += chars(label, 50, base) + chars(a, 0, base, right=240) + chars(note, 252, base)
+        found += chars(b, 0, base, right=400)
+    found += chars("固定资产", 252, 132)
+    table, = spaced_tables(to_lines(found), 50, 400, [])
+    assert table.rows == [["项目", "2025年", "附注", "2024年"],
+                          ["资产处置收益", "1,960", "主要是处置固定资产", "206,028"],
+                          ["政府补助", "109,974", "主要是补助", "300,570"], ["其他", "12,872", "-", "62,549"]]
+
+
 def test_the_dates_reach_past_a_long_description_of_the_shares():
     """资产负债表翻页以后，「股东权益」下面先是一条普通股的说明，折成十几行，有句号、分号，然后才是数。"""
     found = row(100, "", "2024年", "2025年") + row(114, "", "人民幣", "人民幣") + chars("股東權益", 50, 140)
@@ -210,6 +258,18 @@ def test_two_amounts_that_touch_are_cut_where_the_thousands_end(glued, cut):
     assert [seg.text for seg in line.segs] == ["销售成本", *cut]
 
 
+def test_long_amounts_with_a_hair_between_them_are_cut_apart():
+    """列多字小，写到分的两列数之间只剩三分之一个字的缝，也是两列；项目名和头一个数之间不到一个字，也切得开。"""
+    found = chars("现金净额", 50, 100)
+    at = 97.5
+    for figure in ("172,563,003,555.40", "-57.06", "-40,836,959,699.43", "40,836,959,699.43"):
+        found += chars(figure, at, 100)
+        at = found[-1].x1 + 3
+    line, = to_lines(found)
+    assert [s.text for s in line.segs] == [
+        "现金净额", "172,563,003,555.40", "-57.06", "-40,836,959,699.43", "40,836,959,699.43"]
+
+
 def test_units_over_two_columns_that_touch_are_cut_apart():
     """「（人民币百万元）（占收入百分比）」是两列各自的单位；「(i)(iii)」是跟着前面那个字的附注号。"""
     line, = to_lines(chars("（人民幣百萬元）（佔收入百分比）", 200, 100))
@@ -273,6 +333,31 @@ def test_a_note_table_under_a_statement_takes_its_column_names():
     statement, note = tables_in(spaced_tables(to_lines(found), 50, 400, []))
     assert note.rows[0] == ["", "2026年", "2025年"] and note.header_rows == 1
     assert note.rows[1] == ["研发", "(25)", "33"]
+
+
+def test_a_year_over_one_of_a_restated_pair_covers_both():
+    """「2024年」靠右印在「调整后 | 调整前」的后一个上面，说的是两列；「调整前」挨着「增减(%)」，也切得开。"""
+    rights = (200, 260, 320, 364, 430, 490)
+    found = row(100, "", "2025年", rights=rights[:1]) + chars("2024年", 0, 100, right=320)
+    found += chars("2023年", 0, 100, right=490) + chars("项目", 50, 120)
+    for name, right in (("调整后", 260), ("调整前", 320), ("调整后", 430), ("调整前", 490)):
+        found += chars(name, 0, 120, right=right)
+    found += chars("增减(%)", 324, 120)
+    for base in (140, 160):
+        found += row(base, "收入", "70,854", "58,119", "63,789", "28.79", "55,411", "60,067", rights=rights)
+    table, = spaced_tables(to_lines(found), 50, 490, [])
+    assert table.rows[0] == ["项目", "2025年", "2024年 调整后", "2024年 调整前", "增减(%)",
+                             "2023年 调整后", "2023年 调整前"]
+
+
+def test_dates_in_brackets_wider_than_the_figures_are_still_names():
+    """「（2026年9月30日）（2025年12月31日）」居中印在两列数上面，两头都伸出去，中间没有缝。"""
+    found = chars("本报告期末", 250, 100) + chars("上年末", 370, 100) + chars("项目", 50, 107)
+    found += chars("（2026年9月30日）", 0, 114, right=310) + chars("（2025年12月31日）", 311, 114)
+    found += row(135, "总资产", "246,699", "217,739", rights=(300, 400))
+    found += row(155, "所有者权益", "76,117", "72,823", rights=(300, 400))
+    table, = spaced_tables(to_lines(found), 50, 420, [])
+    assert table.rows[0] == ["项目", "本报告期末 （2026年9月30日）", "上年末 （2025年12月31日）"]
 
 
 def test_a_table_whose_columns_sit_elsewhere_is_left_without_names():
@@ -550,6 +635,22 @@ def test_a_header_alone_at_the_foot_of_a_page_goes_with_the_rows_on_the_next():
     assert block.page == 2 and block.table.header_rows == 1
     assert block.table.rows == [["项目", "第一季度", "第二季度"], ["营业收入", "84,704", "94,181"],
                                 ["净利润", "13,962", "16,522"]]
+
+
+def test_the_posts_of_one_person_go_on_over_the_page():
+    """任职表翻页，名字那一格盖住下一页开头几行。几行都写着「董事 | 至今」：是正文，不是列名，不并到上一行去。"""
+    edges = (50, 150, 280, 350, 420, 500)
+    names, post = ["姓名", "单位", "职务", "起始", "终止"], ["王小明", "甲公司", "董事", "2015-8", "至今"]
+    first = _framed([names, post], edges[:-1])
+    first.hlines, first.vlines = _box(2, edges)
+    posts = [["", "乙公司", "董事", "2015-9", "至今"], ["", "丙公司", "董事", "2016-2", "至今"],
+             ["李四", "丁公司", "监事", "2017-6", "至今"]]
+    second = _framed(posts, edges[:-1], number=2)
+    hlines, second.vlines = _box(3, edges)
+    second.hlines = [(y, 150 if y == 110 else 50, 500) for y, _, _ in hlines]
+    joined, = join_pages([Block("t", page.number, table=table, last_page=page.number)
+                          for page in (first, second) for table in grid_tables(page)[0]])
+    assert joined.table.rows == [names, post, *posts]
 
 
 def test_a_two_row_header_cut_in_the_middle_is_put_back_together():
