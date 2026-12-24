@@ -1,0 +1,197 @@
+"""公司自述：读哪几章，照抄的原话怎么认，哪些请模型重抄。财报都是编的。
+
+库和页面见 integration/test_filing_pages。
+"""
+
+import json
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from researchlib import ask_chinese
+from researchlib.filings import in_their_words
+from researchlib.filings.books import Filing
+from researchlib.filings.in_their_words import Passage, checked, quoted, reading
+from researchlib.filings.ledger import Period
+from researchlib.llm import LLMError
+
+SETTINGS = SimpleNamespace(display_timezone="Asia/Hong_Kong")
+
+
+def filing(id_: int, title: str, end: date, span: str) -> Filing:
+    came_out = datetime(end.year, end.month, end.day, tzinfo=UTC)
+    return Filing(id_, title, 1, Period.of(title, end, span, "hk"), came_out, "")
+
+
+YEAR = filing(1, "2025年年度报告", date(2025, 12, 31), "FY")
+HALF = filing(2, "2026年中期业绩公告", date(2026, 6, 30), "H1")
+QUARTER = filing(3, "2026年第三季度业绩公告", date(2026, 9, 30), "Q")
+SOLD = "我们向加盟商收取的特许权使用费只占收入的3%，其余来自向他们销售食材、包装和设备。该模式行之有效。"
+SHUT = "报告期内，两国门店数量仍有所减少，但经营质量显著改善。前两大客户分别占本年收入的22%和17%"
+FEE = 'We do not take ownership of inventory; sellers ship directly to buyers. Our "take rate" is a fee on each order.'
+
+
+def passage(text: str, at: int = 5, one: Filing = YEAR) -> Passage:
+    return Passage(one, at, "业务回顾", text, text)
+
+
+PASSAGES = [passage(SOLD), passage(SHUT, 8), passage(FEE, 9, HALF)]
+
+
+def reply(*words: tuple[str, int, str]) -> str:
+    return json.dumps({"words": [{"name": name, "at": at, "say": say} for name, at, say in words]}, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(("heading", "told"), [
+    ("业务回顾 › 门店网络", True),
+    ("第三节 管理层讨论与分析 › 二、报告期内公司所处行业情况", True),
+    ("Item 1. Business › Competition", True),
+    ("Management's Discussion and Analysis › Cloud", True),
+    ("综合收益表", False),
+    ("财务报表附注 › 3. 收入", False),
+    ("管理层讨论及分析 › 流动资金及财务资源", False),
+    ("Item 1. Business › Available Information", False),
+    ("Notes to Consolidated Financial Statements", True),  # 附注各条的标题才拦得住：里头是一张张表，成句的才留
+    ("Item 8. Financial Statements › Note 4. Debt", False),
+    ("Item 7. MD&A › Critical Accounting Estimates", False),
+])
+def test_only_chapters_about_the_business_are_read(heading, told):
+    assert told is not any(in_their_words._NOT_TOLD.search(level) for level in heading.split(" › "))
+
+
+@pytest.mark.parametrize(("filings", "short", "expected"), [
+    ([QUARTER, HALF, YEAR], (), [1, 3]),
+    ([QUARTER, HALF, YEAR], (3,), [1, 2]),  # 三季报只有表：用半年报
+    ([QUARTER, HALF, YEAR], (2, 3), [1]),
+    ([YEAR], (), [1]),
+    ([QUARTER, HALF], (), [3]),  # 刚上市，还没出过年报
+    ([], (), []),
+])
+def test_the_year_and_the_newest_one_with_something_to_say(monkeypatch, filings, short, expected):
+    monkeypatch.setattr(in_their_words, "prose", lambda _conn, one: [
+        passage("话" * (100 if one.id in short else 2000), one=one)])
+    assert [one.filing.id for one in reading(None, filings)] == expected
+
+
+def test_a_very_long_filing_is_cut(monkeypatch):
+    monkeypatch.setattr(in_their_words, "MOST", 250)
+    monkeypatch.setattr(in_their_words, "prose", lambda _conn, one: [passage("话" * 100, at, one) for at in range(9)])
+    assert [one.at for one in reading(None, [YEAR])] == [0, 1]
+
+
+@pytest.mark.parametrize(("say", "text", "shown"), [
+    ("我们向加盟商收取的特许权使用费只占收入的3%", SOLD, "我们向加盟商收取的特许权使用费只占收入的3%……"),
+    ("我们向加盟商收取的特许权使用费只占收入的3%，其余来自向他们销售食材、包装和设备。", SOLD,
+     "我们向加盟商收取的特许权使用费只占收入的3%，其余来自向他们销售食材、包装和设备。"),
+    # 从半句抄起、抄到半句停：后面还有一个「但」，读者要看得出来。
+    ("两国门店数量仍有所减少", SHUT, "……两国门店数量仍有所减少……"),
+    ("前两大客户分别占本年收入的22%和17%", SHUT, "前两大客户分别占本年收入的22%和17%"),
+    # 中间跳过一截的，几截都要按先后找得到。
+    ("我们向加盟商收取的特许权使用费只占收入的3%……该模式行之有效。", SOLD,
+     "我们向加盟商收取的特许权使用费只占收入的3%……该模式行之有效。"),
+    ("该模式行之有效……我们向加盟商收取的特许权使用费", SOLD, None),
+    # 引号、句末的点、大小写照原文写。
+    ('our "take rate" is a fee on each order', FEE, 'Our "take rate" is a fee on each order.'),
+    ("sellers ship directly to buyers.", FEE, "sellers ship directly to buyers."),
+    ("只占收入的4%", SOLD, None),
+])
+def test_what_is_shown_is_what_the_company_wrote(say, text, shown):
+    assert quoted(say, text) == shown
+
+
+def test_quotes_are_looked_up_word_for_word():
+    kept, wrong = checked(reply(
+        ("卖给加盟商的食材", 1, SOLD[:SOLD.index("。") + 1]),
+        ("两个大客户", 1, "前两大客户分别占本年收入的22%和17%"),  # 编号写错了，原话是对的
+        ("成交才收费", 3, "sellers ship directly to buyers."),
+        ("自营", 1, "我们自己经营全部门店"),
+        ("加盟费", 1, "特许权使用费只占收入的3%"),
+        ("", 1, "该模式行之有效。"),
+    ), PASSAGES)
+    assert [(one["name"], one["article_id"], one["ord"]) for one in kept] == [
+        ("卖给加盟商的食材", 1, 5), ("两个大客户", 1, 8), ("成交才收费", 2, 9)]
+    assert kept[1]["text"] == SHUT and kept[1]["title"] == "2025年年度报告" and kept[1]["zh"] == ""
+    assert wrong == [
+        "「自营」：「我们自己经营全部门店」在财报里找不到，要一字不差地照抄", "「加盟费」和前面一处抄的是同一句",
+        "「」：「该模式行之有效。」在财报里找不到，要一字不差地照抄"]
+
+
+def test_a_long_quote_is_sent_back():
+    talk = "我们在每个城市先开一家直营店再放开加盟，" * 9
+    words = "We ship each order from the nearest warehouse and charge the seller for storage " * 7
+    kept, wrong = checked(reply(("开店", 1, talk), ("仓储", 2, words)), [passage(talk), passage(words)])
+    assert not kept and wrong == [f"「{name}」抄得太长，只留最说明问题的一两句" for name in ("开店", "仓储")]
+
+
+@pytest.mark.parametrize("said", ["", "没有合适的", "[]", '{"words": "没有"}', '{"words": [3, null]}'])
+def test_a_reply_that_is_not_a_list_of_quotes(said):
+    assert checked(said, PASSAGES)[0] == []
+
+
+def answering(monkeypatch, *replies) -> list:
+    left, asked = list(replies), []
+
+    def chat(_settings, messages, *, usage, json_object):
+        assert json_object
+        asked.append(messages)
+        usage["calls"] = usage.get("calls", 0) + 1
+        return left.pop(0), "synthetic"
+
+    monkeypatch.setattr(in_their_words, "chat", chat)
+    return asked
+
+
+GOOD = ("两个大客户", 2, "前两大客户分别占本年收入的22%和17%")
+
+
+def test_the_model_sees_which_filing_and_chapter_a_passage_is_in(monkeypatch):
+    asked = answering(monkeypatch, reply(GOOD))
+    kept, wrong = in_their_words.pick(SETTINGS, "甲公司", PASSAGES, {})
+    assert [one["name"] for one in kept] == ["两个大客户"] and not wrong and len(asked) == 1
+    system, given = (message["content"] for message in asked[0])
+    assert "110 个汉字" in system and "60 个词" in system
+    assert given.startswith("甲公司\n\n《2025年年度报告》，2025-12-31 发布\n\n## 业务回顾\n[1] 我们向加盟商")
+    assert given.count("## 业务回顾") == 2 and "《2026年中期业绩公告》" in given and "\n[3] We do not take" in given
+
+
+def test_a_wrong_quote_is_asked_for_once_more(monkeypatch):
+    made_up = ("自营", 1, "我们自己经营全部门店")
+    fee = ("成交才收费", 3, "sellers ship directly to buyers.")
+    asked = answering(monkeypatch, reply(GOOD, made_up), reply(GOOD, fee))
+    usage: dict = {}
+    kept, wrong = in_their_words.pick(SETTINGS, "甲公司", PASSAGES, usage)
+    assert [one["name"] for one in kept] == ["两个大客户", "成交才收费"] and not wrong and usage == {"calls": 2}
+    assert asked[1][-2] == {"role": "assistant", "content": reply(GOOD, made_up)}
+    assert "- 「自营」：「我们自己经营全部门店」在财报里找不到" in asked[1][-1]["content"]
+
+
+def test_a_worse_second_try_is_not_taken(monkeypatch):
+    answering(monkeypatch, reply(GOOD, ("自营", 1, "我们自己经营全部门店")), "没有")
+    kept, wrong = in_their_words.pick(SETTINGS, "甲公司", PASSAGES, {})
+    assert [one["name"] for one in kept] == ["两个大客户"] and len(wrong) == 1
+
+
+def test_nothing_usable_is_a_failure(monkeypatch):
+    answering(monkeypatch, "没有", '{"words": []}')
+    with pytest.raises(LLMError, match="一处也没挑出来"):
+        in_their_words.pick(SETTINGS, "甲公司", PASSAGES, {})
+
+
+def test_only_the_english_ones_are_translated(monkeypatch):
+    asked = []
+
+    def translated(_settings, texts, _usage, *, about):
+        asked.append((texts, about))
+        return {2: "卖家直接发货给买家。"}, {"wrong": {"3": ["原文里没有 21%"]}}
+
+    monkeypatch.setattr(ask_chinese, "translated", translated)
+    words = [{"name": "两个大客户", "said": SHUT[-20:], "zh": ""},
+             {"name": "成交才收费", "said": "sellers ship directly to buyers.", "zh": ""},
+             {"name": "收费比例", "said": 'Our "take rate" is a fee on each order.', "zh": ""}]
+    assert in_their_words.in_chinese(None, "甲公司", words, {}) == ["第 3 处的中文：原文里没有 21%"]
+    assert [one["zh"] for one in words] == ["", "卖家直接发货给买家。", ""]
+    (texts, about), = asked
+    assert list(texts) == [2, 3] and "甲公司的公司页" in about
+    assert about.endswith("第 2 处：成交才收费\n第 3 处：收费比例")
+    assert in_their_words.in_chinese(None, "甲公司", words[:1], {}) == [] and len(asked) == 1

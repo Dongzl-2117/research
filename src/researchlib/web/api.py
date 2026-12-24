@@ -35,6 +35,7 @@ from researchlib.ask import (
 )
 from researchlib.ask_model import DEPTH_FAST, parse_choice, recorded_choice
 from researchlib.company_report import store as report_store
+from researchlib.filings import in_their_words
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.llm_provider import PROVIDER_DEEPSEEK
 from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
@@ -681,6 +682,39 @@ def api_company_report(request: Request, company_id: int):
     if params.get("work") == "1":
         payload["work"] = row["work"]
     return _json(payload)
+
+
+@api.get("/api/v1/companies/{company_id}/words")
+def api_company_words(request: Request, company_id: int):
+    """公司页概览上的「公司自述」：从财报里挑好的几处原话（research-filings-words 离线挑的），只读表，不调模型。
+
+    默认是页面上的那一份；status=any 连试挑的（draft）也算，给最新的一份。还没有就 404。
+    """
+    wanted = request.query_params.get("status") or "ok"
+    if wanted not in ("ok", "any"):
+        raise HTTPException(status_code=400, detail="status 只能是 ok 或 any")
+    settings = request.app.state.settings
+    with database(request) as conn:
+        company = queries.get_company(conn, company_id)
+        row = company and in_their_words.latest(conn, company_id, drafts=wanted == "any")
+        told = row and in_their_words.present(conn, row, company["name_zh"], settings.display_timezone)
+    if not told:
+        raise HTTPException(status_code=404)
+    base = _base(request)
+    return _json({
+        "id": row["id"],
+        "company_id": company_id,
+        "status": row["status"],
+        "version": row["version"],
+        "created_at": format_iso(row["created_at"], settings.display_timezone),
+        "filings": [{"title": one["name"], "date": one["date"], "url": base + one["href"]} for one in told["filings"]],
+        "words": [
+            {"name": one["name"], "text": one["text"], "zh": one["zh"], "filing": one["filing"],
+             "url": base + one["href"]}
+            for one in told["words"]],
+        "stats": row["stats"],
+        "_trust": TRUST,
+    })
 
 
 DAY_PAGE_SIZE = 500
