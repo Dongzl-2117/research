@@ -34,11 +34,55 @@ from researchlib.filings.glossary import (
     ("Net (loss)/ income", "净利润"), ("Operating profit/ (loss)", "经营利润"),  # 盈亏都写着的
     ("Net earnings including noncontrolling interests", "净利润"),
     ("Costs of revenues (including services received from related parties of RMB6,031,719)", "营业成本"),
-    # 认不出的不配：产品名、公司自己的叫法。
-    ("Phones", ""), ("Wearables, Home and Accessories", ""), ("净利润", ""), ("", ""),
+    # 几张明细表和现金流量表里的
+    ("Raw materials", "原材料"), ("Work in process", "在制品"), ("Work-in-process", "在制品"),
+    ("Finished goods ⁽¹⁾", "产成品"), ("Construction in progress", "在建工程"),
+    ("Leasehold improvements", "租入资产改良"),
+    ("Less: accumulated depreciation and amortization", "累计折旧和摊销"),
+    ("Less accumulated depreciation", "累计折旧"),
+    ("Gross property, plant and equipment", "固定资产原值"), ("Total long-lived assets", "长期资产合计"),
+    ("Deferred income taxes", "递延所得税"), ("Deferred tax liabilities, net", "递延所得税负债净额"),
+    ("Deferred tax assets", "递延所得税资产"), ("Commitments and contingencies (Note 11)", "承诺及或有事项"),
+    ("Non-marketable equity securities", "非上市股权投资"), ("Marketable debt securities", "可流通债券"),
+    ("Accumulated other comprehensive income (loss)", "累计其他综合损益"), ("Thereafter", "以后年度"),
+    ("Common stock, $0.01 par value; 900 shares authorized; 443 shares issued", "普通股股本"),
+    ("Common stock and additional paid-in capital, $0.01 par value: 900 shares authorized", "普通股股本和资本公积"),
+    ("Net interest income", "净利息收入"), ("Provision for credit losses", "信用损失计提"),
+    ("Allowance for credit losses", "信用损失准备"), ("Interest (income) expense, net", "利息净支出"),
+    ("Other (expense) income, net", "其他收支净额"), ("Income tax (benefit) expense", "所得税"),
+    ("Loss before income taxes", "税前利润"), ("Weighted-average shares outstanding", "加权平均股数"),
+    ("Adjustments to reconcile net income to net cash provided by operating activities:",
+     "净利润调节为经营活动现金流"),
+    ("Changes in operating assets and liabilities, net of acquisitions:", "营运资产和负债的变动"),
+    ("Effect of exchange rate changes on cash, cash equivalents and restricted cash", "汇率影响"),
+    ("Purchases of marketable securities", "购买投资"), ("Purchases of equity securities", "购买股票"),
+    ("Proceeds from sales of marketable securities", "出售投资"),
+    ("Maturities of short-term investments", "投资到期收回"),
+    ("Acquisitions of businesses, net of cash acquired", "并购支付的现金"),
+    ("Other investing activities", "其他投资活动"),
+    ("Proceeds from issuance of long-term debt, net", "举债收到的现金"), ("Repayments of term debt", "偿还债务"),
+    ("Cash paid for interest, net of amounts capitalized", "支付的利息"), ("Income taxes paid", "支付的所得税"),
+    ("Premiums earned", "已赚保费"), ("Losses and LAE", "赔付和理赔费用"),
+    ("Less: Purchases of property and equipment", "资本开支"),
+    # 可赎回的少数股东也是少数股东；分给参与证券的不是归母公司的。
+    ("Less: net loss attributable to redeemable non-controlling interests", "少数股东损益"),
+    ("Less: net income attributable to participating securities", ""),
+    # 认不出的不配：产品名、公司自己的叫法。运动品牌的「Equipment」是器材。占收入几成的一行不是金额。
+    ("Phones", ""), ("Wearables, Home and Accessories", ""), ("净利润", ""), ("", ""), ("Equipment", ""),
+    ("Less: Purchases of property and equipment (as a percentage of revenue)", ""),
+    ("Gross profit as a percentage of revenue", "毛利率"), ("Deposits", ""), ("Less:", ""),
 ])
 def test_row_names(label, expected):
     assert label_zh(label) == expected
+
+
+@pytest.mark.parametrize("group, expected", [
+    ("Shareholders’ equity:", "少数股东权益"), ("", "少数股东权益"),
+    ("NET INCOME (LOSS) ATTRIBUTABLE TO:", "少数股东损益"),
+    ("TOTAL COMPREHENSIVE INCOME (LOSS) ATTRIBUTABLE TO:", "归属少数股东的综合损益"),
+])
+def test_minority_interests_are_read_with_the_line_above(group, expected):
+    assert label_zh("Non-controlling interests", group) == label_zh("Add: Noncontrolling interest", group) == expected
 
 
 @pytest.mark.parametrize("group, expected", [
