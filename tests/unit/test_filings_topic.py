@@ -701,6 +701,33 @@ def test_an_affected_figure_is_told_with_its_reason_and_a_row_by_its_own_name():
     assert pick("合同 负债", ("合并资产负债表", sheet)) == (0, "合同负债：期末余额 779；期初余额 1,520")
 
 
+OWED = "财务报表 › 资产负债表"
+
+
+@pytest.mark.parametrize(("other", "it"), [
+    # 美股的资产负债表不写「有息负债」，写短期、长期各欠多少；配上的中文不能让它前面的英文被当成是谁的。
+    (("Liquidity", "We may issue commercial paper or other debt securities depending on general corporate needs."),
+     (OWED, "Total current liabilities〔流动负债合计〕：2026年 512；2025年 498\n"
+            "Long-term debt〔长期债务〕：2026年 809；2025年 587")),
+    (("Capital Resources", "Borrowings〔借款〕 under this credit facility bear interest at a variable rate."),
+     (OWED, "Current portion of borrowings〔短期债务〕：2026年 73；2025年 67\n"
+            "Borrowings〔借款〕：2026年 371；2025年 353")),
+    # 子公司向集团借的，不是整个公司欠的。
+    (("Building products",
+      "Borrowings from affiliates were $2.4 billion at the end of 2025, an increase of $0.6 billion."),
+     (OWED, "Notes payable and other borrowings〔票据和其他借款〕：2026年 451；2025年 442")),
+    # 写了总数的先给总数。
+    ((OWED, "Short-term debt〔短期债务〕：2026年 25；2025年 —\nLong-term debt〔长期债务〕：2026年 148；2025年 151"),
+     ("Liquidity", "Total debt：2026年 $173；2025年 $151")),
+    # 港股的公告写成「短期债务」「长期债务」。
+    (("流动性", "本公司或会不时发行债务证券。"),
+     ("未经审计简明合并资产负债表", "短期债务：2026年9月30日 72；2025年12月31日 80\n应付款项：2026年9月30日 1,975")),
+])
+def test_what_is_owed_is_read_from_the_balance_sheet(other, it):
+    assert pick("有息负债", other, it)[0] == 1
+    assert pick("有息负债", it, other)[0] == 0
+
+
 def test_how_well_it_is_told():
     """附注里有这几个字的，不到 TOLD：再看看前一份讲没讲。"""
     words = named([(1.0, ["回购"])])

@@ -62,6 +62,11 @@ from researchlib.filings.glossary import (
     ("Other investing activities", "其他投资活动"),
     ("Proceeds from issuance of long-term debt, net", "举债收到的现金"), ("Repayments of term debt", "偿还债务"),
     ("Cash paid for interest, net of amounts capitalized", "支付的利息"), ("Income taxes paid", "支付的所得税"),
+    # 欠的钱：一年内要还的和一年以后还的分开写
+    ("Current portion of long-term debt, net", "短期债务"), ("Current portion of borrowings", "短期债务"),
+    ("Current portion of debt and finance leases", "短期债务"), ("Borrowings", "借款"),
+    ("Debt and finance leases, net of current portion", "长期债务"), ("Term debt", "长期债务"),
+    ("Notes payable and other borrowings", "票据和其他借款"),
     ("Premiums earned", "已赚保费"), ("Losses and LAE", "赔付和理赔费用"),
     ("Less: Purchases of property and equipment", "资本开支"),
     # 可赎回的少数股东也是少数股东；分给参与证券的不是归母公司的。

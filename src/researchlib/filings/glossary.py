@@ -92,8 +92,10 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("(?:short-term |long-term |current )?(?:deferred|unearned) (?:revenues?|income|membership fees)(?:, .*)?"
      "|contract liabilities", "递延收入（合同负债）"),
     ("commercial paper", "商业票据"),
-    ("(?:long-term|term) debt(?:,? .*)?|long-term borrowings|convertible (?:senior )?notes.*", "长期债务"),
-    ("short-term (?:debt|borrowings)|current portion of .*debt.*|current maturities of .*", "短期债务"),
+    ("(?:long-term|term) debt(?:,? .*)?|long-term borrowings|convertible (?:senior )?notes.*"
+     "|debt(?: and finance leases)?, net of current portion", "长期债务"),
+    ("short-term (?:debt|borrowings)|current portion of .*(?:debt|borrowings).*|current maturities of .*", "短期债务"),
+    ("borrowings", "借款"), ("notes payable and other borrowings", "票据和其他借款"),
     ("(?:long-term )?operating lease liabilities|lease liabilities", "租赁负债"),
     ("other current liabilities", "其他流动负债"),
     ("other (?:non-?current |long-term )?liabilities", "其他非流动负债"),
