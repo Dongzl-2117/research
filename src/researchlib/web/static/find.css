@@ -132,9 +132,9 @@
 .find .figures tbody th { min-width: 7em; padding-left: 0; text-align: left; white-space: normal; }
 .find .figures + p { margin-top: 10px; }
 .find .figures thead th { min-width: 5em; color: var(--ink-3); font-size: 12.5px; vertical-align: bottom; white-space: normal; word-break: keep-all; }
-/* 两行列名：上面一行是哪一期，底下的横线管着它那几列；期和期之间断开。 */
-.find .figures thead th[colspan] { padding-bottom: 0; border-bottom: 0; }
-.find .figures thead th[colspan] span { display: block; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
+/* 两行列名：上面一行是哪一期，底下的横线管着它那几列；期和期之间断开。这几列比屏幕宽的，名字停在露出来的这一截的右边。 */
+.find .figures thead th[colspan] { padding-bottom: 0; border-bottom: 0; background: linear-gradient(var(--line), var(--line)) 12px 100% / 100% 1px no-repeat; }
+.find .figures thead th[colspan] span { position: sticky; right: 10px; display: inline-block; padding-bottom: 6px; }
 .find .figures thead tr + tr th { padding-top: 5px; }
 .find .figures .gloss { display: inline-block; }
 /* 文章里的表格：写着字的几列靠左、折行，数不折。格子里写着整句话的，手机上一行拆成一段，列名写在每一格前面，不用左右滑着读。 */
