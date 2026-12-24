@@ -8,6 +8,8 @@
 # 偶尔一次查不到、下不来不算失败，第二天自己补；连着三次没成，或者一家都没查到，才记成失败。
 # 抓完以后，公司页概览上新摆出来的英文原因配一份中文（research-filings-chinese，调模型）：头一次五十来句两三美分，平常没有
 # 要译的。模型不通、没有凭证不算失败，页面照旧摆英文，第二天再补。
+# 再给出了新财报的公司重挑概览头一块「公司自述」（research-filings-words，调模型）：一家不到两美分，一晚最多 12 家，平常
+# 一两家。没挑成的照旧摆上一次的，也不算失败。
 # 财报不进「处理新文章」：不写摘要、不抽判断、不打分。见 docs/filings.md。
 #   scripts/crawl-filings.sh
 #   MAX_MINUTES=0 scripts/crawl-filings.sh   # 不限时，一次做完
@@ -24,8 +26,18 @@ compose() {
   docker compose --project-directory "$REPO" -f "$REPO/docker-compose.yml" "$@"
 }
 
+pick_words() {
+  local rc=0
+  compose_exec app research-filings-words || rc=$?
+  case "$rc" in
+    2 | 3) echo "公司自述这次没挑成（退出码 ${rc}：没有凭证、余额不足或者接口不通），第二天再挑" ;;
+    *) return "$rc" ;;
+  esac
+}
+
 echo "$(date '+%F %T') 开始查新财报（最多做 ${MAX_MINUTES} 分钟）"
 run_step "抓取、转换并入库" compose_exec app research-crawl-filings --redo --max-minutes "$MAX_MINUTES"
 run_step "给概览上的英文原因配中文" compose_exec app research-filings-chinese
+run_step "挑公司自述" pick_words
 
 status_ok "公司财报抓取完成"

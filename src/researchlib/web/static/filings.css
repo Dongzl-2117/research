@@ -50,7 +50,18 @@
   .fl-head, .fl-row { grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 210px 210px 104px 44px; gap: 0 18px; }
 }
 
-/* 概览头一块：最近一期财报。一块业务一行：名字、占收入几成、比上年同期，公司自己说为什么。 */
+/* 概览头一块「公司自述」：左边小标题，右边公司的原话，一处一行；窄屏小标题在上。 */
+.told { margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
+.told li + li { border-top: 1px solid var(--line-soft); }
+.told a { display: grid; gap: 3px 12px; padding: 12px 0; color: var(--ink-2); }
+.told a > * { min-width: 0; }
+.told a:hover h3, .told a:hover p { color: var(--accent); }
+.told h3 { margin: 0; color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.7; }
+.told p { margin: 0; font-size: 15px; line-height: 1.7; }
+.told .told-en { overflow: hidden; margin-top: 2px; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.told-from { margin-left: 4px; color: var(--ink-4); font-size: 12px; }
+
+/* 最近一期财报。一块业务一行：名字、占收入几成、比上年同期，公司自己说为什么。 */
 .block-note a { color: var(--accent-ink); }
 .block-note a:hover { text-decoration: underline; }
 .fb { padding: 14px 16px 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
@@ -83,7 +94,11 @@ a.fb-name:hover { color: var(--accent); }
 .fb-head span { color: var(--ink-4); font-size: 12px; font-weight: 400; }
 .fb-head .fb-why { display: none; }
 
+@media (min-width: 620px) {
+  .told a { grid-template-columns: 8em minmax(0, 1fr); }
+}
 @media (min-width: 720px) {
+  .told a { grid-template-columns: 11em minmax(0, 1fr); }
   .fb-part { grid-template-columns: 11em 56px 40px 66px minmax(0, 1fr); gap: 0 12px; }
   .fb-why { grid-column: auto; padding-left: 8px; }
   .fb-head .fb-why { display: block; }
@@ -94,6 +109,7 @@ a.fb-name:hover { color: var(--accent); }
   .fb-net .fb-part { grid-template-columns: 11em 186px minmax(0, 1fr); }
 }
 @media (min-width: 1160px) {
+  .told a { grid-template-columns: 15em minmax(0, 1fr); gap: 3px 14px; }
   .fb-part { grid-template-columns: 15em 72px 40px 66px minmax(0, 1fr); gap: 0 14px; }
   .fb-net .fb-part { grid-template-columns: 15em 206px minmax(0, 1fr); }
 }
