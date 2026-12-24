@@ -69,6 +69,8 @@ _STATEMENTS = re.compile(
     r"(?:(?:中期)?(?:简明|未经审核|未经审计)*)?(?:合并|综合)(?:及(?:母)?公司|及银行|及本行)?"
     rf"(?:资产负债表|财务状况表|利润表|损益表|收益表|全面收益表|损益及其他全面收益表|现金流量表)(?:{_CONTINUED})?$")
 
+_EQUITY = re.compile(rf"[^表，。]{{0,32}}权益变动表(?:{_CONTINUED})?")  # 这一张不要，标题也得认出来
+
 # 港股的写法多：「未经审计中期简明合并经营状况及全面（亏损）╱收益表」。附注的大标题也算。
 _HK_STATEMENTS = re.compile(
     r"^(?:中期|简明|未经审核|未经审计)*(?:(?:合并|综合)(?:资产负债表|财务状况表|现金流量表|[^表]{0,12}?(?:利润|损益|收益|亏损)[)）]?表)"
@@ -247,6 +249,8 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
         if style == "plain" and index - signed <= 6 and re.fullmatch(r"[\u4e00-\u9fff]{2,4}|[A-Za-z .]{4,24}", title):
             signed = index  # 落款里的人名、职务
             continue
+        if signed >= 0 and block.page > blocks[signed].page:
+            signed = -9  # 翻过一页又有别的标题，落款完了：再往后四个字的「业绩概要」是标题，不是人名
         if style == "chapter" or style == "plain" and block.level == 2 and _big(title) or (
                 # 工行的大标题带编号：「8.讨论与分析」。报表后面带编号的是附注：「1 公司简介」
                 chapterless and not whole and (style == "plain" or style == "n" and not booked)
@@ -293,9 +297,10 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
                     chapter = _Open("chapter", 0, "", default)  # 前面那一节「企业管治」到这里为止
             elif above == STICKY:
                 state = STICKY
-            elif restarted and market == "cn" and not whole and chapter.state != KEEP:
+            elif restarted and market == "cn" and not whole and chapter.state != KEEP and not _KEY_TITLE.fullmatch(
+                    title_only(title)):
                 # 编号从头再来，中间那个大标题没认出来（多半是「母公司财务报表主要项目注释」）：
-                # 分不清是合并口径还是母公司口径的数，不要。
+                # 分不清是合并口径还是母公司口径的数，不要。主要会计数据只有合并口径的。
                 state = STICKY
             elif market == "hk" and own is None and style == "plain" and before == STICKY and not _HK_IN.search(title):
                 state = STICKY
@@ -405,6 +410,10 @@ _NOTE_ITEM = re.compile(
     r"|(?:销售|管理|研发|财务)费用|其他收益|投资收益|公允价值变动(?:收益|损益|损失)|(?:信用|资产)减值损失|资产处置(?:收益|损益|损失)"
     r"|营业外(?:收入|支出)|所得税费用|(?:基本)?每股收益|现金流量表(?:补充资料|项目(?:附注|注释)?)|外币货币性项目|费用按性质分类|分部(?:信息|报告)")
 _NOTE_LEVEL = {"cn": 3, "(cn)": 4, "n": 4, "n)": 5, "(n)": 5}
+# 「公司简介和主要财务指标」一节里几张要紧的表的名字，也有没加粗的
+_KEY_TITLE = re.compile(
+    r"(?:公司)?(?:近[二三两23]年的?)?(?:主要的?会计数据(?:[和及与]财务指标)?|主要财务(?:指标|数据))"
+    r"|(?:20\d\d年)?分季度的?主要财务(?:数据|指标)|非经常性损益的?项目(?:[和及]金额)?|采用公允价值计量的项目")
 _TOP_LINES = 6
 
 # 整份、整节只在开头或者每页页眉说一次的单位：「（除特别注明外，金额单位为人民币千元）」「财务附注中报表的单位为：元」。
@@ -523,8 +532,9 @@ def notes_ready(blocks: list[Block], market: str) -> list[Block]:
             if not first:
                 continue
         if market == "cn" and block.kind == "p" and len(text) <= 40 and (
-                section or style in _NOTE_LEVEL and _NOTE_ITEM.fullmatch(name)):
-            block = replace(block, kind="h", level=_NOTE_LEVEL[style])
+                section or style in _NOTE_LEVEL and _NOTE_ITEM.fullmatch(name)
+                or _KEY_TITLE.fullmatch(name) and any(b.kind == "t" for b in blocks[index + 1:index + 4])):
+            block = replace(block, kind="h", level=_NOTE_LEVEL.get(style, 4))
         out.append(block)
     return out
 
@@ -581,9 +591,11 @@ def tidy(blocks: list[Block]) -> list[Block]:
             if not any(any(row) for row in block.table.rows):
                 continue
             unit = ""
-            if (out and out[-1].kind == "p" and len(out[-1].text) <= 60
-                    and (_UNIT.match(out[-1].text.strip()) or _UNIT_HEAD.match(out[-1].text.strip()))):
+            if out and _tells_unit(out[-1]):
                 unit = _short_unit(out.pop().text)
+            elif len(out) > 1 and out[-1].kind != "t" and _tells_unit(out[-2]) and _SMALL_NAME.fullmatch(out[-1].text):
+                said = _short_unit(out[-2].text)  # 「单位：元」和表中间隔着「分行业情况」，那一行留着
+                unit = "" if said in (block.table.rows[0][0] or "") else said  # 走第二遍时已经写上了
             block = Block("t", block.page, table=_captioned(block.table, unit), last_page=block.last_page)
         out.append(block)
     # 下面没有内容的标题：后面紧跟着同级或更高级的标题，或者已经到头。原件上就紧跟着小标题的大标题（leads）留着。
@@ -596,6 +608,15 @@ def tidy(blocks: list[Block]) -> list[Block]:
                 continue
         kept.append(block)
     return kept if len(kept) == len(out) else tidy(kept)
+
+
+# 印在表上面的表名
+_SMALL_NAME = re.compile(r"\s*(?:分.{1,6}情况|(?:合并)?(?:资产负债表|利润表|现金流量表)(?:项目)?)\s*")
+
+
+def _tells_unit(block: Block) -> bool:
+    return block.kind == "p" and len(block.text) <= 60 and bool(
+        _UNIT.match(block.text.strip()) or _UNIT_HEAD.match(block.text.strip()))
 
 
 def _short_unit(text: str) -> str:
@@ -719,12 +740,15 @@ _QUESTION = re.compile(r"^公司是否需?要?遵守|[□☐√☑✓✔]\s*(?:�
 def in_plain_chinese(filing: Filing) -> list[Block]:
     """每一块的字换成简体、日期换成阿拉伯数字。没编号、带逗号的长句子不当标题（封面上加粗的公司说明），问句也不当。"""
     out = []
-    for block in filing.blocks:
+    for index, block in enumerate(filing.blocks):
         if block.kind == "h" and style_of(block.text)[0] == "plain" and (
                 len(block.text) > 14 and re.search(r"[，,]", block.text) or _QUESTION.search(block.text)):
             block = replace(block, kind="p", level=0)
-        if block.kind == "p" and len(block.text) <= 40 and _STATEMENTS.match(re.sub(r"\s+", "", plain(block.text))):
-            block = replace(block, kind="h", level=3)  # 没加粗的报表名
+        if block.kind == "p" and len(block.text) <= 40:
+            name = re.sub(r"\s+", "", plain(block.text))
+            if _STATEMENTS.match(name) or _EQUITY.fullmatch(name) and any(
+                    b.kind == "t" for b in filing.blocks[index + 1:index + 4]):
+                block = replace(block, kind="h", level=3)  # 没加粗的报表名
         if block.kind == "t":
             rows = [[plain(cell) for cell in row] for row in block.table.rows]
             out.append(replace(block, table=replace(block.table, rows=rows)))

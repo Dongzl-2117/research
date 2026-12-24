@@ -111,6 +111,33 @@ def test_numbering_that_starts_over_is_the_parent_company_part():
     assert kept(blocks) == ["合并的存货。"]
 
 
+def test_the_key_figures_are_kept_when_their_numbering_starts_over():
+    """「一、公司基本情况」「二、联系人」之后又是「一、公司主要会计数据和财务指标」：主要会计数据只有合并口径的，要。"""
+    blocks = [
+        head("第二节 公司简介和主要财务指标", 2), head("一、公司基本情况"), para("公司住所。"),
+        head("二、联系人和联系方式"), para("电话。"),
+        head("一、公司主要会计数据和财务指标"), head("(一)主要会计数据", 4), para("营业收入 82 亿元。"),
+    ]
+    assert kept(blocks) == ["营业收入 82 亿元。"]
+
+
+@pytest.mark.parametrize("title, keeps", [
+    ("近三年主要会计数据", True), ("2025年分季度主要财务数据", True), ("非经常性损益项目和金额", True),
+    ("公司股票简况", False)])
+def test_the_key_figures_are_kept_when_their_titles_are_set_as_plain_text(title, keeps):
+    """两地上市的公司里，有的小标题没加粗，和正文一样大：认名字，后面跟着表的才算。"""
+    figures = grid(["", "2025年", "2024年"], ["营业收入", "5,472,839", "1,524,521"], page=5)
+    blocks = notes_ready(
+        [head("公司简介和主要财务指标"), para("公司网址。"), para(title), para("单位：元"), figures], "cn")
+    assert (figures in choose(blocks, "cn", whole=False).blocks) is keeps
+
+
+def test_the_name_of_the_key_figures_in_a_sentence_is_not_a_title():
+    lines = ["主要会计数据", "甲。", "乙。", "丙。"]
+    blocks = notes_ready([head("第三节 管理层讨论与分析", 2), *map(para, lines)], "cn")
+    assert [b.kind for b in blocks] == ["h", "p", "p", "p", "p"]
+
+
 def test_chapter_name_printed_on_every_page_does_not_restart_the_chapter():
     blocks = [head("第三节 管理层讨论与分析", 2), head("一、经营情况"), para("甲。"),
               head("第三节 管理层讨论与分析", 2, page=3), para("乙。", 3)]
@@ -301,10 +328,30 @@ def test_the_date_under_a_statement_title_is_not_a_title():
         ("h", "综合财务状况表"), ("p", "于2025年12月31日"), ("p", "（百万元）")]
 
 
+def test_a_short_title_after_the_signature_page_is_not_a_name():
+    """封面底下就是落款（阿里巴巴的季度公告）：翻过一页，大标题后面四个字的「业绩概要」是标题，不是签字的人。"""
+    blocks = [head("承董事会命", 3, 1), head("王小明", 3, 1), head("香港，2026年3月19日", 3, 1),
+              head("示例集团2025年12月份季度业绩公告", 2, 2), para("今日公布季度业绩。", 2), head("业绩概要", 3, 2),
+              para("收入同比增长2%。", 2)]
+    assert [block.text for block in choose(blocks, "hk", whole=True).blocks] == [
+        "示例集团2025年12月份季度业绩公告", "今日公布季度业绩。", "业绩概要", "收入同比增长2%。"]
+
+
 def test_where_a_figure_comes_from_is_not_a_title():
     blocks = [head("二、行业情况", 3, 5), head("资料来源：国家统计局", 3, 5), para("行业需求平稳。", 5)]
     assert [(block.kind, block.text) for block in choose(blocks, "cn", whole=True).blocks] == [
         ("h", "二、行业情况"), ("p", "资料来源：国家统计局"), ("p", "行业需求平稳。")]
+
+
+def test_a_unit_above_the_small_name_of_a_table_is_about_that_table():
+    """「单位：元 币种：人民币」和表中间隔着「分行业情况」（隆基、紫金的成本分析表）：单位照样写进表头，那一行留着。
+    中间隔着别的话的不算。"""
+    figures = grid(["分行业", "本期金额", "上年同期金额"], ["光伏行业", "5,472", "1,524"])
+    empty = [head("（三）成本", 3), head("（四）成本分析表", 3)]  # 去掉空标题以后再走一遍，单位只写一次
+    blocks = tidy([*empty, para("单位：元 币种：人民币"), para("分行业情况"), figures])
+    assert blocks[-1].table.rows[0][0] == "分行业（人民币元）" and blocks[-2].text == "分行业情况"
+    other = grid(["分行业", "本期金额", "上年同期金额"], ["光伏行业", "5,472", "1,524"])
+    assert tidy([para("单位：元 币种：人民币"), para("成本下降"), other])[-1].table.rows[0][0] == "分行业"
 
 
 def test_unit_line_moves_into_the_table():
@@ -497,6 +544,18 @@ def test_a_change_in_equity_table_is_dropped_even_when_its_title_is_in_the_colum
     equity = grid(["", "2025年度合并股东权益变动表 股本", "2025年度合并股东权益变动表 库存股"], ["年末余额", "5", "4"])
     picked = choose([head("第八节 财务报告", 2), head("2025年度合并及公司现金流量表"), cash, equity], "cn", whole=False)
     assert [block.table.rows for block in picked.blocks if block.kind == "t"] == [cash.table.rows]
+
+
+def test_a_change_in_equity_title_in_plain_type_still_drops_its_table():
+    """「2025年度合并股东权益变动表」没有加粗，是一段普通的字：后面跟着表的，照样是报表名，那张表不留。正文里提到的不算。"""
+    cash = grid(["", "2025年度", "2024年度"], ["销售商品收到的现金", "90", "80"])
+    equity = grid(["项目", "股本", "库存股"], ["年末余额", "5", "4"])
+    blocks = [head("第八节 财务报告", 2), head("2025年度合并及公司现金流量表"), cash,
+              para("2025年度合并股东权益变动表"), para("（除特别注明外，金额单位为人民币千元）"), equity]
+    picked = choose(in_plain_chinese(Filing(3, blocks, Counter())), "cn", whole=False)
+    assert [block.table.rows for block in picked.blocks if block.kind == "t"] == [cash.table.rows]
+    said, = in_plain_chinese(Filing(1, [para("详见合并股东权益变动表")], Counter()))
+    assert said.kind == "p"
 
 
 def test_a_section_after_a_heading_that_was_missed_is_read_on_its_own():

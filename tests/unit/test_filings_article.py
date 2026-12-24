@@ -44,6 +44,70 @@ def test_column_names_repeated_inside_a_table_take_over():
         "甲产品：营业收入 20；营业成本 10", "华东：2025年末 5；2024年末 4"]
 
 
+def _sentences(*rows: str) -> list[str]:
+    head, *body = rows
+    text = "\n".join([head, "|" + " --- |" * (head.count("|") - 1), *body])
+    return [line for _row, line in table_lines(parse(text)[0])]
+
+
+@pytest.mark.parametrize("gap", ["", " |"])
+def test_the_lower_half_of_a_quarterly_table_has_its_own_names(gap):
+    """三季报的主要指标：上半张四列，总资产那半张三列，少的那一列空在最后，或者空在中间（两格并成了一格）。"""
+    ends = "" if gap else " |"
+    lines = _sentences(
+        "| 项目 | 本报告期 | 本报告期比上年同期增减 | 年初至报告期末 | 年初至报告期末比上年同期增减 |",
+        "| 营业收入 | 300 | 5.00% | 900 | 6.00% |",
+        f"| | 本报告期末 | 上年度末 |{gap} 本报告期末比上年度末增减 |{ends}",
+        f"| 总资产 | 1,100 | 1,000 |{gap} 10.00% |{ends}")
+    assert lines[1:] == ["总资产：本报告期末 1,100；上年度末 1,000；本报告期末比上年度末增减 10.00%"]
+
+
+def test_names_on_two_levels_in_the_middle_of_a_table():
+    lines = _sentences(
+        "| 项目 | 2025年 | 2024年 调整后 | 2024年 调整前 | 增减(%) | 2023年 |",
+        "| 营业收入 | 300 | 280 | 270 | 7.1 | 250 |",
+        "| | 2025年末 | 2024年末 | | 增减(%) | 2023年末 |",
+        "| | 2025年末 | 调整后 | 调整前 | 增减(%) | 2023年末 |",
+        "| 总资产 | 1,100 | 1,000 | 990 | 10.0 | 900 |")
+    assert lines[1:] == [
+        "总资产：2025年末 1,100；2024年末 调整后 1,000；2024年末 调整前 990；增减(%) 10.0；2023年末 900"]
+
+
+def test_the_second_list_of_shareholders_has_its_own_names():
+    lines = _sentences(
+        "| 股东名称（全称） | 期末持股数量 | 比例(%) | 质押、标记或冻结情况 股份状态 | 质押、标记或冻结情况 数量 |",
+        "| 甲公司 | 5,000 | 50.00 | 无 | 0 |",
+        "| 前十名无限售条件股东持股情况 | | | | |",
+        "| 股东名称 | 持有无限售条件流通股的数量 | | 股份种类及数量 | |",
+        "| 股东名称 | | | 种类 | 数量 |",
+        "| 甲公司 | 4,000 | | 人民币普通股 | 4,000 |",
+        "| 乙公司 | 300 | | 人民币普通股 | 300 |")
+    assert lines[1:3] == [
+        "前十名无限售条件股东持股情况：",
+        "甲公司：持有无限售条件流通股的数量 4,000；股份种类及数量 种类 人民币普通股；股份种类及数量 数量 4,000"]
+
+
+def test_the_names_may_stand_a_line_above_a_small_heading():
+    lines = _sentences(
+        "| 经营成果 | 2026年1-6月 | 2025年1-6月 |", "| 利息净收入 | 300 | 280 |",
+        "| | 2026年6月30日 | 2025年12月31日 |", "| 资产负债 | | |", "| 资产总额 | 9,000 | 8,000 |")
+    assert lines[1:] == ["资产负债：", "资产总额：2026年6月30日 9,000；2025年12月31日 8,000"]
+
+
+def test_the_next_bond_in_a_list_of_names_and_values():
+    lines = _sentences(
+        "| 债券代码 | 244675.SH |", "| 债券简称 | 甲债01 |", "| 债券代码 | 244851.SH |", "| 债券简称 | 甲债02 |")
+    assert lines == ["债券简称：244675.SH 甲债01", "债券简称：244851.SH 甲债02"]
+
+
+@pytest.mark.parametrize("row", [
+    "| | 人民币 | 固定利率 | |", "| 其中：保证借款 | 人民币 | 固定利率 | |", "| 说明 | 本期 | | |"])
+def test_a_row_of_words_is_not_a_row_of_names(row):
+    lines = _sentences(
+        "| 项目 | 2025年 | 2024年 | 增减 |", "| 信用借款 | 30 | 20 | 10 |", row, "| 抵押借款 | 50 | 40 | 10 |")
+    assert lines[-1] == "抵押借款：2025年 50；2024年 40；增减 10"
+
+
 @pytest.mark.parametrize("cells", [
     ("$—", "$—"), ("—*", "—*"), ("7.0 years", "6.9 years"), ("87 %", "85 %"), ("28.50亿美元", "0.30%至0.50%"),
 ])
@@ -183,6 +247,30 @@ def test_a_long_table_says_what_it_is_in_every_passage():
     assert len(rows) == len(set(rows)) == 79
 
 
+def test_a_group_heading_stays_with_its_first_row():
+    """「每股净亏损：」落在一段的最后一行，「基本」「稀释」就在下一段里，光看那一段不知道是什么的。"""
+    share = ["| 每股净亏损 |  |  |", "| 乙类股份 |  |  |", "| 基本 | (0.31) | (0.16) |", "| 稀释 | (0.32) | (0.17) |"]
+    for longer in range(40):
+        lines = ["| 项目（人民币千元） | 2025年 | 2024年 |", "| --- | --- | --- |"]
+        lines += [f"| {'甲' * longer}收入 | 9,472,839 | 9,524,521 |"]
+        lines += [f"| 第{i}项费用 | {i},472,839 | {i},524,521 |" for i in range(1, 30)]
+        lines[15:15] = share
+        texts = [chunk.text for chunk in make_chunks(parse("## 利润表\n\n" + "\n".join(lines)))]
+        assert sum("每股净亏损：\n乙类股份：\n基本：2025年 (0.31)" in text for text in texts) == 1, longer
+        assert sum(text.count("项费用：") for text in texts) == 29
+
+
+def test_an_item_the_company_does_not_have_is_not_a_group_heading():
+    """A 股的报表照模板列着「拆出资金」「应收保费」，空着，写出来和「流动资产：」一个样。接上表时只写哪一组。"""
+    lines = ["| 项目 | 期末余额 | 期初余额 |", "| --- | --- | --- |", "| 流动资产： |  |  |"]
+    lines += [f"| 第{i}项资产 | {i},472,839 | {i},524,521 |" for i in range(1, 14)]
+    lines += ["| 拆出资金 |  |  |", "| 应收保费 |  |  |", "| 衍生金融资产 |  |  |"]
+    lines += [f"| 第{i}项资产 | {i},472,839 | {i},524,521 |" for i in range(14, 40)]
+    lines += ["| （一）按经营持续性分类 |  |  |", "| 1.持续经营净利润 | 1,472,839 | 1,524,521 |"]
+    _first, *rest = [chunk.text for chunk in make_chunks(parse("## 资产负债表\n\n" + "\n".join(lines)))]
+    assert len(rest) >= 2 and all("“流动资产”之下）" in text for text in rest)
+
+
 def segments(above: str, columns: str = "冰箱 | 空调 | 合计") -> list[str]:
     lines = [f"| （人民币千元） | {columns} |", "| --- | --- | --- | --- |"]
     lines += [f"| 第{i}项收入 | {i},472,839 | {i},524,521 | {i},997,360 |" for i in range(1, 40)]
@@ -209,6 +297,26 @@ def test_every_passage_of_a_segment_table_says_which_year(above, when):
 def test_a_year_that_is_not_the_tables_is_not_written_on_it(above, columns):
     """列名自己写着年份的、前一行写着两个年份的、前一行是正文的，都不写。"""
     assert all(text.startswith("（接上表：人民币千元）\n") for text in segments(above, columns)[1:])
+
+
+def test_a_table_without_row_names_keeps_the_name_of_its_first_column():
+    """「成品酒 | 半成品酒」底下只有一行数：第一个数也写明说的是什么，不当成项目名，「成品酒」也不当成整张表的说明。"""
+    part = parse("| 成品酒 | 半成品酒（含基础酒） |\n| --- | --- |\n| 45,227.49 | 312,609.81 |")[0]
+    assert part.text == ""
+    assert [line for _row, line in table_lines(part)] == ["成品酒 45,227.49；半成品酒（含基础酒） 312,609.81"]
+    # 序号、年份开头的行还是项目名
+    part = parse("| 序号 | 金额 |\n| --- | --- |\n| 1 | 45,227.49 |\n| 2025 | 312.8 |")[0]
+    assert [line for _row, line in table_lines(part)] == ["1：金额 45,227.49", "2025：金额 312.8"]
+
+
+def test_a_new_group_ends_the_one_before_it():
+    """「分行业：」几行以后是「分产品：」：从分产品起的新段落，不再说在「分行业」之下。"""
+    lines = ["| 项目 | 营业收入 | 营业成本 |", "| --- | --- | --- |", "| 分行业： |  |  |"]
+    lines += [f"| 第{i}类行业 | {i},472,839 | {i},524,521 |" for i in range(1, 30)]
+    lines += ["| 分产品： |  |  |"] + [f"| 第{i}种产品 | {i},472,839 | {i},524,521 |" for i in range(1, 60)]
+    texts = [chunk.text for chunk in make_chunks(parse("### 主营业务\n\n" + "\n".join(lines)))]
+    later = [text for text in texts if "种产品" in text and "类行业" not in text and "\n分产品：" not in text]
+    assert later and all("“分产品”之下" in text and "分行业" not in text for text in later)
 
 
 def test_quoted_passage_marks_exactly_its_rows():
