@@ -478,7 +478,7 @@ def choose(
                  for mark, one in marked.items() if mark not in keep]}
 
 
-def _noted(said: str, body: str) -> str:
+def noted_in(said: str, body: str) -> str:
     """这几句在库里的写法：科目后面配着中文，只写了数的金额配着单位。照官方的字「we spent $2,180」去译，21.8 亿美元
     就成了 2,180 美元。"""
     text, notes = glossary.apart(body)
@@ -502,7 +502,7 @@ def _noted(said: str, body: str) -> str:
 def in_chinese(settings: Settings, about: str, words: Sequence[dict], usage: dict) -> list[str]:
     """英文的几处配上中文（zh）。about 说这几处摆在哪、为什么摆。返回没译成的各是为什么；没译成的页面上只摆英文。"""
     english = {
-        at: _noted(one["said"], one["text"]) for at, one in enumerate(words, start=1) if is_english(one["said"])}
+        at: noted_in(one["said"], one["text"]) for at, one in enumerate(words, start=1) if is_english(one["said"])}
     if not english:
         return []
     items = "\n".join(f"第 {at} 处：{words[at - 1]['name']}" for at in english)

@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime
 from itertools import groupby
@@ -17,7 +18,7 @@ import arranging
 from researchlib import ask as ask_module
 from researchlib import ask_forms, ask_gather, digest, embeddings, mechanism, retrieval, views
 from researchlib.boilerplate import rewash
-from researchlib.filings import convert, crawl
+from researchlib.filings import convert, crawl, in_their_words
 from researchlib.filings.accounts import FIGURES
 from researchlib.filings.notices import Company, load_companies
 from researchlib.ingest.model import ParsedDoc
@@ -989,13 +990,13 @@ def _annual_that_tells(site, **said: str) -> None:
     site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
 
 
-def _in_its_words(conn, settings, words: str, **within) -> str:
-    """没提「财报」的搜索，第一页摆的那一段公司自己的话；不摆的是空的。"""
+def _in_its_words(conn, settings, words: str, **within) -> list[str]:
+    """没提「财报」的搜索，第一页摆的那一两段公司自己的话。"""
     sources = enabled_sources(load_sources(settings.sources_path))
     scope = replace(Scope(source_ids=[source.id for source in sources]), **within)
     query = retrieval.analyze(conn, words, sources, company_rows=load_company_rows(conn), literal=True)
     found = retrieval.in_its_words(conn, query, scope, retrieval.official_ids(sources))
-    return excerpt(found, (), filing=True).text if found else ""
+    return [excerpt(one, (), filing=True).text for one in found]
 
 
 def test_a_plain_search_puts_the_company_after_three_authors(conn, site, settings):
@@ -1024,11 +1025,11 @@ def test_a_plain_search_puts_the_company_after_three_authors(conn, site, setting
     # 点了作者的不加。
     assert not any(filed for filed, _said in page(q="泡泡玛特的竞争对手是谁", author="方伟"))
 
-    def own(words: str) -> str:
+    def own(words: str) -> list[str]:
         return _in_its_words(conn, settings, words)
 
-    assert own("泡泡玛特的竞争对手") == own("泡泡玛特 绿叶积木 竞争") == rivals
-    assert own("泡泡玛特最大的风险是什么") == risk.replace("\n\n", "\n")
+    assert own("泡泡玛特的竞争对手") == own("泡泡玛特 绿叶积木 竞争") == [rivals]
+    assert own("泡泡玛特最大的风险是什么") == [risk.replace("\n\n", "\n")]
     # 没问这些、问了两家、问的是作者怎么看、还问了它没讲到的。
     assert not any(map(own, ("泡泡玛特", "泡泡玛特的存货", "泡泡玛特和腾讯的竞争对手", "方伟说的泡泡玛特竞争对手",
                              "泡泡玛特在美国的竞争对手")))
@@ -1045,27 +1046,34 @@ def test_words_that_do_not_tell_are_left_out_of_a_plain_search(conn, site, setti
     for words, said in {"发展战略": hollow, "竞争对手": english}.items():
         top = retrieval.search_fragments(conn, f"泡泡玛特财报 {words}", scope, sources).fragments[0]
         assert top.asked and excerpt(top, (), filing=True).text == said
-        assert _in_its_words(conn, settings, f"泡泡玛特的{words}") == ""
+        assert _in_its_words(conn, settings, f"泡泡玛特的{words}") == []
 
 
-def test_where_the_money_comes_from(conn, site, settings):
-    """问收入构成，或者怎么赚钱、公司只说了做什么的：按业务分的收入那几行，加起来正好是收入。"""
+ROYALTY = "We collect a royalty from licensees on every plush toy they sell."
+
+
+def _earns_from_three_lines(conn, site, settings) -> Callable[[str], list[str]]:
+    """一份业绩公告，写着三块业务各收入多少，还有一段英文讲怎么收钱。返回的函数认出那几行是哪几块业务。"""
     def table(*rows: str) -> str:
         return "\n".join(f"| {row} |" for row in ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", *rows))
 
     lines = ("手办 | 3,000,000 | 2,400,000", "毛绒 | 1,500,000 | 1,000,000", "积木 | 500,000 | 600,000")
     books = table("收入 | 5,000,000 | 4,000,000", "营业成本 | 3,000,000 | 2,600,000", "期内溢利 | 900,000 | 720,000")
-    text = "\n\n".join(("## 业务概览", "公司主要从事潮流玩具的设计和销售。", "## 综合收益表", books,
-                        "## 收入", table(*lines, "收入总额 | 5,000,000 | 4,000,000")))
+    text = "\n\n".join((
+        "## 业务概览", "公司主要从事潮流玩具的设计和销售。", "## 授权", f"{ROYALTY} Building blocks are sold at cost.",
+        "## 综合收益表", books, "## 收入", table(*lines, "收入总额 | 5,000,000 | 4,000,000")))
     plain = site.runner
     site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
     site.rows = site.rows[:1]
     site.crawl(conn)
+    return lambda said: [name for name in re.findall(r"(?m)^(.+?)：2026年", said)]
+
+
+def test_where_the_money_comes_from(conn, site, settings):
+    """问收入构成，或者怎么赚钱、公司只说了做什么的：按业务分的收入那几行，加起来正好是收入。"""
+    names = _earns_from_three_lines(conn, site, settings)
     sources = enabled_sources(load_sources(settings.sources_path))
     scope = Scope(source_ids=[source.id for source in sources])
-
-    def names(said: str) -> list[str]:
-        return [name for name in re.findall(r"(?m)^(.+?)：2026年", said)]
 
     def ahead(words: str) -> list[str]:
         found = retrieval.search_fragments(conn, words, scope, sources).fragments
@@ -1075,9 +1083,48 @@ def test_where_the_money_comes_from(conn, site, settings):
     assert [names(said) for said in ahead("泡泡玛特财报 收入构成")] == [whole]
     does, rows = ahead("泡泡玛特财报 怎么赚钱")
     assert does == "公司主要从事潮流玩具的设计和销售。" and names(rows) == whole
-    assert names(_in_its_words(conn, settings, "泡泡玛特的收入构成")) == whole
-    assert names(_in_its_words(conn, settings, "泡泡玛特怎么赚钱")) == whole
-    assert _in_its_words(conn, settings, "泡泡玛特毛绒业务的收入构成") == ""
+    for words in ("泡泡玛特的收入构成", "泡泡玛特怎么赚钱"):
+        assert [names(said) for said in _in_its_words(conn, settings, words)] == [whole]
+    assert _in_its_words(conn, settings, "泡泡玛特毛绒业务的收入构成") == []
+
+
+def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site, settings):
+    """公司页「公司自述」挑好的几处里讲钱怎么来的那一处，比照规则找的清楚：英文的中文在上、原文在下，后面再摆收入那几行。"""
+    names = _earns_from_three_lines(conn, site, settings)
+    (article_id,) = _ids(conn).values()
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+
+    def pick(*words: tuple[str, str]) -> None:
+        in_their_words.save(conn, in_their_words.TABLE, in_their_words.KIND, {
+            "company_id": company, "version": 1, "filings": [article_id], "status": "ok", "stats": {}, "words": [
+                {"name": "", "article_id": article_id, "ord": 40, "title": "", "text": "", "said": said, "zh": zh}
+                for said, zh in words]})
+
+    def shown(words: str) -> list[str]:
+        """每段先摆的：一张表，看是哪几块业务。"""
+        return ["、".join(names(said)) or said for said in _in_its_words(conn, settings, words)]
+
+    rows = "手办、毛绒、积木、收入总额"
+    does = ("公司主要从事潮流玩具的设计和销售。", "")
+    collects = (ROYALTY, "……授权商每卖出一个毛绒玩具，我们都收取一笔特许权使用费。")
+    pick(collects, does)
+    assert shown("泡泡玛特怎么赚钱") == shown("泡泡玛特的商业模式") == [ROYALTY, rows]
+    assert shown("泡泡玛特 毛绒 怎么赚钱") == [ROYALTY]
+    assert shown("泡泡玛特 积木 怎么赚钱") == []  # 那一处没讲积木
+    assert shown("泡泡玛特的收入构成") == [rows]
+    with TestClient(create_app(settings)) as client:
+        html = client.get("/search", params={"q": "泡泡玛特怎么赚钱"}).text
+    first = re.search(r'<li class="said"[\s\S]*?</li>', html)[0]
+    assert "<p>授权商每卖出一个毛绒玩具，我们都收取一笔特许权使用费。</p>" in first and "译文，原文在下面" in first
+    assert first.index("授权商每卖出") < first.index(ROYALTY)
+
+    # 头一处只说了做什么的，照规则也找不到，才看第二处；没配中文的、原文找不到了的，不摆。
+    pick(does, collects)
+    assert shown("泡泡玛特怎么赚钱") == [ROYALTY, rows]
+    gone = ("We sell every toy to dealers.", "玩具都卖给经销商。")
+    for words in ((does, does, collects), ((ROYALTY, ""),), (gone,)):
+        pick(*words)
+        assert shown("泡泡玛特怎么赚钱") == [rows]
 
 
 def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):

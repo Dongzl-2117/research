@@ -144,6 +144,8 @@ def main() -> None:
             print(f"\n== {words}")
             for number, passage in enumerate(page, 1):
                 print(f"{number:2d}. {place(passage)} {passage['author']}《{passage['title']}》")
+                if passage.get("zh"):  # 英文的财报，网页上译文在前
+                    print("    译文：" + " ".join(passage["zh"]))
                 print("    " + told(passage["words"]))
 
 

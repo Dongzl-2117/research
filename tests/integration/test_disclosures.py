@@ -295,6 +295,9 @@ def test_they_are_found_by_what_the_company_says_and_do_not_pass_for_reports(con
         shelf = client.get("/filings").text
         search = client.get("/search", params={"q": "宁德时代 经营性现金流为什么下降"}).text
     assert "泡泡玛特招股书（2020年12月）" in page and "不赚快钱" in page
+    # 从搜索点进来的，回得到这家公司的「财报」一栏。
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    assert f'href="/companies/{company}?tab=filings"' in page and "泡泡玛特的财报" in page
     assert "招股书" not in shelf.split("<main", 1)[1]
     assert "账期缩短到六十天以内" in search
 

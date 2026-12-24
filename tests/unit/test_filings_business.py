@@ -80,6 +80,19 @@ def test_strengths_are_the_items_the_company_lists():
     assert not any("荣获" in line for line in lines)
 
 
+def test_a_list_of_labels_gives_way_to_what_is_told_elsewhere():
+    """茅台：专门的一节只列了几个名目，讲道理的几条写在行业格局底下，那个小标题还打着句号。"""
+    labels = part(STRONG["heading"], "公司坚持待客如家的价值观，拥有“品质、品牌、选址”组成的“三大核心竞争力”。")
+    told = part(f"{AHEAD} › （一）行业格局和趋势",
+                "1.行业格局与趋势。", "咖啡馆越开越多，生意往几家大的手里集中。",
+                "2.公司竞争优势。", "一是选址。公司和地铁公司签了二十年的独家约，这是别家难以复制的优势。",
+                "二是烘焙。公司自己的烘焙厂离门店不到半天车程，新鲜是公司最大的优势。")
+    assert business.told([labels], STRENGTHS) is None
+    assert shown([labels, told], STRENGTHS) == [
+        "2.公司竞争优势。", "公司和地铁公司签了二十年的独家约，这是别家难以复制的优势。",
+        "公司自己的烘焙厂离门店不到半天车程，新鲜是公司最大的优势。"]
+
+
 def test_nothing_changed_says_nothing():
     """半年报常常只有一句。挑讲得全的那一份，差不多全的挑新的。"""
     half = [part(STRONG["heading"], "报告期内，公司核心竞争力未发生重大变化。具体可参见 2025 年年度报告。")]
@@ -115,7 +128,9 @@ def test_risks_are_the_ones_only_this_company_has():
         "3、加盟店流失风险", "如果加盟店赚不到钱，可能转投别的品牌，影响公司的原料销售。",
     ]
     heading, lines = OUTLOOK[2]["heading"], OUTLOOK[2]["body"].split("\n")
-    assert shown([part(heading, *lines[:2])], RISKS) == lines[:2]
+    macro = business.told([part(heading, *lines[:2])], RISKS)
+    assert list(macro.lines) == lines[:2] and not macro.answers
+    assert business.told(OUTLOOK, RISKS).answers
 
 
 def test_only_what_mentions_the_other_thing_asked():
@@ -318,3 +333,15 @@ def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
         "海外方面，我们将先在两个城市各开十家店。"))], STRATEGY)
     assert lines and not any("更激烈" in line for line in lines)
     assert any("县城开店" in line for line in lines) and any("两个城市" in line for line in lines)
+
+
+@pytest.mark.parametrize(("said", "things", "tells"), [
+    ("我们按每次点击费用向客户收费。", (), True),
+    ("我们的收入主要来自会员按月缴纳的会员费。", (), True),
+    ("我们设计、制造积木，并提供相关服务。", (), False),  # 只说做什么
+    ("会员费同比增长，主要由于新开了门店。", (), False),  # 在说涨跌
+    ("成品业务把饮料卖给零售商。毛利率低于浓缩液业务。", [["饮料", "汽水"]], True),
+    ("成品业务把饮料卖给零售商。毛利率低于浓缩液业务。", [["浓缩液"]], False),
+])
+def test_who_pays_and_how_it_is_charged(said, things, tells):
+    assert business.charges(said, things) is tells

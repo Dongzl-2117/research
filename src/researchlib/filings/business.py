@@ -25,6 +25,8 @@ from researchlib.filings.subjects import RISKS, SUBJECTS, Says, Subject, any_of
 _STUB = any_of(
     r"(?:未|没有|无)(?:发生)?(?:重大|实质性?|明显|显著)?的?(?:不利)?(?:变化|变动|改变)|需?遵守[^。]{0,60}(?:指引|披露要求)|详见",
     r"(?:可|请)?(?:参见|参阅|参考|查阅)[^。]{0,40}(?:报告|章节?|[一二三四五六七八九十\d]节|附注|内容|部分)|^请参[见阅]",
+    # 光列几个名目的：「拥有“品质、品牌、工艺、环境、文化”组成的“五大核心竞争力”。」
+    r"(?:[一-鿿]{1,4}、){2,}[一-鿿]{1,4}[”\"]?(?:所?(?:组成|构成)的?|[一二三四五六七八九十]大)[^，。；]{0,16}(?:优势|竞争力)[”\"]?。?$",
     r"^有关[^。]{0,60}(?:请?参[见阅]|载于)|(?:以下|下列|下述)[^，。：]{0,12}(?:优势|战略|策略|因素|措施)[^，。：]{0,70}[。：]$",
     r"无任何(?:其他)?(?:重大投资|未来计划)|不构成[^。]{0,20}(?:承诺|保证)",
     r"\b(?:see|refer to|set forth in|included (?:in|under)|incorporated (?:herein )?by reference)\b[^.]{0,80}"
@@ -54,6 +56,12 @@ _COMMON = any_of(
     r"|insurance|intellectual property|patents?|infring\w+|management team|internal controls?|indebtedness"
     r"|(?:key|qualified|highly skilled|talented) (?:\w+ )?(?:personnel|employees?|people|executives|talent)"
     r"|credit ratings?|impairments?|goodwill|acquisitions?)\b")
+# 谁付钱、按什么收。公司页「公司自述」挑好的几处（filings.in_their_words）里，拿它认哪一处在讲钱怎么来。
+_CHARGES = any_of(
+    r"收取|收费(?!限额)|收佣|佣金|变现|会员费|服务费|使用费|授权费|订阅费|抽成|计价|赚取|先款后货|特许权|实现盈利",
+    r"利润的?(?:主要)?来源|收入[^，。；]{0,12}(?:来自|来源|源自)|(?:产生|取得|获得)[^，。；]{0,12}收入",
+    r"(?:销售|出售|卖|供应)给|直[销营]|经销|批发")
+_CHANGED = any_of(r"同比|环比|增[长加]|下降|减少|上升|提升至|亏损为")
 # 哪一家都能这么写的词：「持续深化核心能力建设，不断巩固行业领先地位，实现高质量发展」通篇都是它们，说不出这家怎么做。
 _HOLLOW = any_of(
     r"持续|坚持|始终|深化|夯实|筑牢|锚定|赋能|引领|打造|构[建筑]|推动|推进|提[升高]|强化|巩固|优化|完善|聚焦|深耕|致力于?",
@@ -87,6 +95,7 @@ SHOWS = 3  # 一条一条列着讲的，最多摆几条
 MOST = 1.5 * readable.SHOWN  # 一共摆多长
 _LEAST = 12  # 比这还短的一句说不出什么
 _TITLE = 40  # 正文里的小标题最长多少字
+_CLOSED = "。.：: "  # 茅台年报的小标题也打句号：「2.公司竞争优势。」
 _NEAR = 1.5  # 分数差这么多以内的，讲得差不多清楚
 # 一句话的汉字里空话（_HOLLOW）过了 _HOLLOW_FROM 的往后排，每多一成扣 _HOLLOWER 的一成；挑出来的几句过了 _TOO_HOLLOW
 # 的，等于没答。拿 62 家的战略、长处逐条读过定的：过了一半的，读完不知道这家公司要做什么；四成以下的，都说得出一两件具体
@@ -100,8 +109,8 @@ class Said(NamedTuple):
 
     at、lines：先摆哪几句，各在第几段。section：讲它的几段，最像在讲它的在前。kinds：要摆的几样讲了几样。
     answers：摆出来的几句答上了问的那一样：在专门讲它的一节里，或者一句话说全了（subjects.Says 的 whole）；问怎么赚钱，
-    只说了做什么的不算（key）；大半是空话的不算（_HOLLOW）。apart：有专门讲它的一节。amount：讲它的几章里一共讲了多少；
-    只在别处带到一句的，是 0。
+    只说了做什么的不算（key）；大半是空话的（_HOLLOW）、几条风险哪一家都有的（_COMMON）不算。apart：有专门讲它的一节。
+    amount：讲它的几章里一共讲了多少；只在别处带到一句的，是 0。
     """
 
     at: tuple[int, ...]
@@ -161,6 +170,16 @@ def besides(text: str, subjects: Iterable[Subject]) -> str:
     return text
 
 
+def charges(text: str, things: Iterable[Sequence[str]] = ()) -> bool:
+    """说的是谁付钱、按什么收（「我们按每次点击费用向客户收费」），没在说涨跌。中文的才认得出。
+
+    things 是还问了的几样东西，一样几种叫法，要在同一句里写到：「可口可乐 浓缩液 怎么赚钱」，讲成品饮料卖给谁、下一句才
+    提到浓缩液的不算。
+    """
+    return not _CHANGED.search(text) and any(
+        _CHARGES.search(one) and all(_writes(one, forms) for forms in things) for one in re.split("[。！？]", text))
+
+
 def told(
     chunks: Sequence[Mapping], subject: Subject, names: Iterable[str] = (), about: Sequence[Sequence[str]] = (),
 ) -> Said | None:
@@ -182,7 +201,8 @@ def told(
     return Said(
         tuple(at for at, _text in shown), tuple(text for _at, text in shown), tuple(order),
         sum(any(one.scores[kind] > 0 for one in every if one.place >= _CHAPTER) for kind in range(len(subject.says))),
-        _hollow("".join(text for _at, text in shown)) <= _TOO_HOLLOW and any(
+        _hollow("".join(text for _at, text in shown)) <= _TOO_HOLLOW and not (
+            subject is RISKS and all(map(_anyones, best))) and any(
             says.key and score > 0 and (one.place > _CHAPTER or _outright(says, one.text))
             for one in best for says, score in zip(subject.says, one.scores, strict=True)),
         any(one.place > _CHAPTER for one in every),
@@ -256,7 +276,7 @@ def _lines(chunks: Sequence[Mapping], subject: Subject) -> Iterator[_Line]:
         if path != before:
             before, under, late, opens = path, [], 0, True
         if _place(path, subject) is None and not under and not any(
-                subject.section.search(line[:_TITLE]) for line in chunk["body"].split("\n")):
+                subject.section.search(line[:_TITLE].rstrip(_CLOSED)) for line in chunk["body"].split("\n")):
             continue
         title = ""
         lines = [line for line in readable.tidy(chunk["body"])
@@ -295,7 +315,7 @@ def _titled(text: str, before: str, after: str) -> tuple[str, str, str] | None:
     style = _style(text)
     if plain.endswith(tuple("。.：:")) and (not number or style in (_style(before), _style(after)) or not after):
         return None
-    return style, plain[number.end() if number else 0:].rstrip("。.：: "), ""
+    return style, plain[number.end() if number else 0:].rstrip(_CLOSED), ""
 
 
 def _style(text: str) -> str:
@@ -393,7 +413,7 @@ def _several(every: list[_Sentence], *, common: bool) -> list[_Sentence]:
         for one in every:
             items.setdefault(one.line.item, []).append(one)
         heads = [max(item, key=lambda one: one.score) for item in items.values()]
-        telling = [one for one in heads if not _COMMON.search(as_filed(one.title + one.text))]
+        telling = [one for one in heads if not _anyones(one)]
         return _within((telling if len(telling) > 1 else heads)[:SHOWS])
     heads = [one for one in every if one.head and one.line.starts]
     if len(heads) < 2:  # 只有一条，写成一段话的（美团的「2026年公司前景及战略」）：头一句是背景，后面几句才说往哪走
@@ -401,6 +421,11 @@ def _several(every: list[_Sentence], *, common: bool) -> list[_Sentence]:
     apart = {as_filed(one.text): one for one in reversed(heads)}  # 顺丰的同一句话在致股东的信里又写了一遍
     best = sorted(apart.values(), key=lambda one: (-one.score, every.index(one)))[:SHOWS]
     return _within(sorted(best, key=every.index))
+
+
+def _anyones(risk: _Sentence) -> bool:
+    """哪一家都有的风险。"""
+    return _COMMON.search(as_filed(risk.title + risk.text)) is not None
 
 
 def _within(chosen: list[_Sentence]) -> list[_Sentence]:

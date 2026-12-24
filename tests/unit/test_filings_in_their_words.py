@@ -383,11 +383,11 @@ def test_amounts_are_translated_in_their_unit():
             "on\nnew warehouses. We lease 40 stores.")
     said = quoted("We spent $2,180 on capital expenditures……We lease 40 stores.", glossary.as_filed(body))
     assert said == "We spent $2,180 on capital expenditures……We lease 40 stores."
-    assert in_their_words._noted(said, body) == (
+    assert in_their_words.noted_in(said, body) == (
         "We spent $2,180〔百万美元〕 on capital expenditures〔资本开支〕……We lease 40 stores.")
-    assert in_their_words._noted("……mainly on new warehouses.", body) == "……mainly on\nnew warehouses."
-    assert in_their_words._noted(SOLD, SOLD) == SOLD
-    assert in_their_words._noted("not in there", body) == "not in there"
+    assert in_their_words.noted_in("……mainly on new warehouses.", body) == "……mainly on\nnew warehouses."
+    assert in_their_words.noted_in(SOLD, SOLD) == SOLD
+    assert in_their_words.noted_in("not in there", body) == "not in there"
 
 
 def test_several_talks_are_one_link_above_the_quotes(monkeypatch):
