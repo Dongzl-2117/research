@@ -3,3 +3,28 @@
 {% if item %}<a class="{{ cls }}" href="{{ item.href }}"><span class="fig-label">{{ item.label }}</span><b class="num">{{ item.text }}</b>{% if item.grew %}<span class="fig-grew num">{{ item.grew }}</span>{% endif %}</a>
 {% else %}<span class="{{ cls }}"></span>{% endif %}
 {% endmacro %}
+
+{# 几年的数并排（filing_brief.shelf 的 columns、rows）。公司页「财报」和「报告」后面都用这一张。 #}
+{% macro years_table(shelf, id, heading="历年数据") %}
+<section class="fy-block" aria-labelledby="{{ id }}">
+  <div class="block-head">
+    <h2 id="{{ id }}">{{ heading }}</h2>
+    <p class="block-note">单位{{ shelf.unit }}，净利润归属于公司股东，点数字看财报里那一段</p>
+  </div>
+  <div class="fy-wrap" tabindex="0" role="region" aria-labelledby="{{ id }}">
+    <table class="fy-table">
+      <thead>
+        <tr><th scope="col"><span class="sr">项目</span></th>{% for column in shelf["columns"] %}<th scope="col"><a href="{{ column.href }}">{{ column.name }}</a>{% if column.note %}<small>{{ column.note }}</small>{% endif %}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for row in shelf["rows"] %}
+        <tr{% if not row.main %} class="fy-minor"{% endif %}>
+          <th scope="row">{{ row.label }}</th>
+          {% for cell in row.cells %}<td>{% if cell and cell.href %}<a class="num" href="{{ cell.href }}"{% if cell.title %} title="{{ cell.title }}"{% endif %}>{{ cell.text }}</a>{% elif cell %}<span class="num">{{ cell.text }}</span>{% endif %}</td>{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endmacro %}

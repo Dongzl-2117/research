@@ -1,0 +1,35 @@
+/* 公司页「报告」：离线写好的一份研究报告。宽度分三档，和搜索页、财报一样：860 以下一栏，目录排在正文前面两列；
+   860 到 1159 是折叠屏横着展开，1160 起是电脑，目录在左边跟着走，正文占右边。只写 min-width。 */
+
+.report-layout { margin-top: 18px; }
+.report-toc { padding: 4px 0 10px; border-bottom: 1px solid var(--line); }
+.report-toc ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; margin: 0; padding: 0; list-style: none; }
+.report-toc a { display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line-soft); color: var(--ink-2); font-size: 14px; line-height: 1.4; }
+.report-toc a:hover { color: var(--accent-ink); }
+.report-main { min-width: 0; }
+.report-written { margin: 16px 0 0; color: var(--ink-4); font-size: 12.5px; }
+.report.prose { margin-top: 18px; padding-top: 0; border-top: 0; }
+.report.prose :is(h2, h3) { scroll-margin-top: 52px; }
+.report-main .fy-block { margin-top: 40px; scroll-margin-top: 52px; }
+.report-sources { margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13.5px; }
+.report-sources summary { display: flex; align-items: center; min-height: 44px; color: var(--ink-2); cursor: pointer; }
+.report-sources ol { margin: 6px 0 0; padding-left: 2.2em; }
+.report-sources li { padding: 5px 0; line-height: 1.5; }
+.report-sources li:target { background: var(--accent-softer); }
+.report-sources a { color: var(--ink-3); }
+.report-sources a:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (min-width: 860px) {
+  .report-layout { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 0 40px; align-items: start; }
+  /* 1024 以下顶上「‹ 公司」那一条跟着走（site.css .reader-top），目录和标题都让开它。 */
+  .report-toc { position: sticky; top: 48px; max-height: calc(100dvh - 60px); overflow: hidden auto; padding: 0; border-bottom: 0; }
+  .report-toc ol { display: block; border-top: 1px solid var(--line-strong); }
+  .report.prose { margin-top: 4px; max-width: none; }
+}
+@media (min-width: 1024px) {
+  .report-toc { top: 12px; max-height: calc(100dvh - 24px); }
+  .report.prose :is(h2, h3), .report-main .fy-block { scroll-margin-top: 12px; }
+}
+@media (min-width: 1160px) {
+  .report-layout { grid-template-columns: 232px minmax(0, 46em); gap: 0 56px; }
+}

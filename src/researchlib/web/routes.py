@@ -23,6 +23,8 @@ from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
 from researchlib.boilerplate import LIBRARY_KINDS, clean_article, clean_markdown, image_hashes
 from researchlib.chunks import moved_links
+from researchlib.company_report import render as report_render
+from researchlib.company_report import store as report_store
 from researchlib.db import connect, ensure_search_session
 from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_rows, mark_open
 from researchlib.duplicates import separate as separate_duplicate
@@ -1490,30 +1492,36 @@ def companies_page(request: Request):
     )
 
 
-def _company_tab(params, *, views: int, articles: int, filings: int) -> str:
-    """公司页开哪一页。一条判断都没有的公司只有文章和财报，深入谈它的文章也没有的先开财报。
+# 带着这些参数来的旧链接是要看判断、文章的，有报告也不开报告。
+REPORT_SKIPS = ("views", "thesis", "stance", "vpage", "mech", "depth", "page", "author")
+
+
+def _company_tab(params, *, views: int, filings: int, report: bool = False) -> str:
+    """公司页开哪一页。没有判断的公司，收了财报的有概览（最近一期财报），没收的只有文章。
 
     没写 tab 的旧链接按带的参数认：筛判断的（views、thesis、stance、vpage）去「判断」，筛文章的（depth、page）
-    去「文章」，只带作者的去「判断」看这位作者怎么说，什么都不带是概览。
+    去「文章」，只带作者的去「判断」看这位作者怎么说，什么都不带是概览；写好了报告的公司什么都不带是报告。
     """
     tab = params.get("tab") or ""
-    if tab == "filings" and filings:
+    has = {"report": report, "overview": views or filings, "views": views, "articles": True, "filings": filings}
+    if has.get(tab):
         return tab
-    if not views:
-        return "articles" if articles or tab == "articles" or not filings else "filings"
-    if tab in company_brief.TABS and tab != "filings":
-        return tab
-    if any(params.get(key) for key in ("views", "thesis", "stance", "vpage", "mech")):
+    if report and not tab and not any((params.get(key) or "").strip() for key in REPORT_SKIPS):
+        return "report"
+    if views and any(params.get(key) for key in ("views", "thesis", "stance", "vpage", "mech")):
         return "views"
-    if any(params.get(key) for key in ("depth", "page")):
+    if not has["overview"] or any(params.get(key) for key in ("depth", "page")):
         return "articles"
-    return "views" if (params.get("author") or "").strip() else "overview"
+    if (params.get("author") or "").strip():
+        return "views" if views else "articles"
+    return "overview"
 
 
 @router.get("/companies/{company_id}")
 def company_page(request: Request, company_id: int):
-    """一家公司。分四页：概览（最近一期财报、各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候
-    谈它）、财报（几年的数、每一期）。没有判断的没有前两页，没收财报的没有最后一页。
+    """一家公司。分五页：报告（离线写好的一份研究报告，写好了的公司默认开它）、概览（最近一期财报、各位作者现在怎么看、
+    主要论点）、判断（一条一行）、文章（谁在什么时候谈它）、财报（几年的数、每一期）。没有判断的，概览上只有最近一期
+    财报；没收财报的没有财报，没写报告的没有报告。
 
     每一页只取自己要的数。判断、论点、财报里的数都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
     """
@@ -1542,14 +1550,18 @@ def company_page(request: Request, company_id: int):
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
         theses = thesis_map.present(thesis_map.stored(conn, company_id), items, company["name_zh"])
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
-        tab = _company_tab(params, views=len(items), articles=who["deep_total"], filings=len(filings))
+        # 报告是 research-company-report 离线写好的，这里只读表。
+        report = report_store.latest(conn, company_id)
+        tab = _company_tab(params, views=len(items), filings=len(filings), report=report is not None)
         context = {
             "nav": "companies",
             "title": company["name_zh"],
             "company": company,
             "market": market_label(company["market"]),
             "tab": tab,
-            "tabs": company_brief.tabs(company_id, len(items), who["deep_total"], len(filings)),
+            "tabs": company_brief.tabs(
+                company_id, len(items), who["deep_total"], len(filings), mentioned=who["all_total"],
+                report=report is not None),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
             "active_author": author,
             "views_pending": pending,
@@ -1584,6 +1596,10 @@ def company_page(request: Request, company_id: int):
         elif tab == "filings":
             context["shelf"] = filing_brief.shelf(filings, company, zone)
             context["filings_total"] = len(filings)
+        elif tab == "report":
+            context["report"] = report_render.present(conn, report, zone)
+            # 报告后面附几年的数，和「财报」一页同一张表，不另算。
+            context["shelf"] = filing_brief.shelf(filings, company, zone) if filings else None
         else:
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])

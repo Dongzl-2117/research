@@ -953,7 +953,7 @@ def get_company(conn, company_id: int):
 
 def companies_by_id(conn) -> dict[int, dict]:
     """全部公司，连问库里问到才添的（asked_at）也在：财报区列的是财报，收了谁的就有谁。"""
-    rows = conn.execute("SELECT id, ticker, name_zh, name_en, market, aliases, asked_at FROM companies").fetchall()
+    rows = conn.execute("SELECT id, ticker, name_zh, name_en, market, aliases FROM companies").fetchall()
     return {row["id"]: row for row in rows}
 
 

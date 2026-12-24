@@ -10,7 +10,8 @@ from researchlib.filings import in_chinese
 from researchlib.filings.in_chinese import Said
 
 REASONS = [
-    Said("甲公司", "雨伞", "due to more rain."), Said("甲公司", "雨衣", "due to less wind."),
+    Said("甲公司", "雨伞", "due to more rain.", "2026年第三季度", "Umbrella revenue grew in {Q3}"),
+    Said("甲公司", "雨衣", "due to less wind.", "2026年第三季度", "Raincoat revenue fell"),
     Said("乙公司", "雨鞋", "due to 12% more stores."), Said("丙公司", "雨帽", "due to more tourists."),
 ]
 
@@ -42,7 +43,9 @@ def test_one_request_for_each_company(monkeypatch, saved):
     said: list[str] = []
     assert in_chinese.translate(None, None, REASONS, {}, said.append) == {"done": 4, "wrong": 0, "silent": 0}
     assert [len(texts) for texts, _about in asked] == [2, 1, 1]
-    assert "甲公司在财报里" in asked[0][1] and "第 1 处，雨伞；第 2 处，雨衣。" in asked[0][1]
+    assert "甲公司在财报里" in asked[0][1] and "比的是2026年第三季度和上年同期" in asked[0][1]
+    assert asked[0][1].endswith(
+        "第 1 处：雨伞。前面是「Umbrella revenue grew in {Q3}」\n第 2 处：雨衣。前面是「Raincoat revenue fell」")
     assert saved[0] == ("due to more rain.", "译文1", "")
     assert said[0] == "甲公司 雨伞：译文1 ← due to more rain."
 

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% if tab == "report" %}<link rel="stylesheet" href="{{ asset('report.css') }}">{% endif %}{% endblock %}
 {% block body %}
 <div class="reader-top">
   <a class="back" href="/companies">
@@ -12,7 +12,7 @@
     <div class="company-title">
       <h1>{{ company.name_zh }}</h1>
       <p class="identity">
-        {% if company.ticker %}<span class="ticker">{{ company.ticker }}</span>{% else %}<span>未上市</span>{% endif %}
+        {% if company.ticker %}<span class="ticker">{{ company.ticker.removesuffix(".US") }}</span>{% else %}<span>未上市</span>{% endif %}
         <span>{{ market }}</span>
         {% if company.name_en %}<span>{{ company.name_en }}</span>{% endif %}
       </p>
@@ -35,7 +35,9 @@
   </nav>
   {% endif %}
 </header>
-{% if tab == "overview" %}
+{% if tab == "report" %}
+{% include "_company_report.html" %}
+{% elif tab == "overview" %}
 {% include "_company_overview.html" %}
 {% elif tab == "views" %}
 {% include "_company_views.html" %}

@@ -15,9 +15,9 @@
 # 仓库不在 main、有没提交的改动或者没推送的提交，或者 6 小时取不到 main、查不到 CI。偶尔断网的那一轮什么都不记，下一轮再试。
 # 重建失败的提交最多试 3 轮；建好了却起不来的不自动重试（每试一次线上要停好几分钟）。两种都等下一个提交或 FORCE=1。
 # CI 没过的提交每轮再查，CI 重跑通过了就上线。
-# 夜间补齐、定时抓取、备份，以及容器里的 research-translate / research-ocr 正在跑时先不重启：重建会把它们打断。
-# 挡着的是 research-translate 或 research-ocr、要上线的提交 CI 又过了，就写 data/status/.deploy-waiting 请它让路：
-# 译制每译完一篇、识图每认完一张看一眼，在就停下（--loop、全库重认也停），下一轮上线，之后再开从没做完的接着做。
+# 夜间补齐、定时抓取、备份，以及容器里的 research-translate / research-ocr / research-company-report 正在跑时先不重启：重建会把它们打断。
+# 挡着的是这三样、要上线的提交 CI 又过了，就写 data/status/.deploy-waiting 请它让路：
+# 译制每译完一篇、识图每认完一张、公司报告每写完一家看一眼，在就停下（--loop、全库重认、--pending 也停），下一轮上线，之后再开从没做完的接着做。
 # 定时任务会自己跑完，不用让路。
 # 这样等着不记失败；最早一个没上线的合并等了 3 小时还被挡着，或者上一轮自动上线 2 小时还没跑完，才记成失败。
 # 读者正等着的 AI 整理也会被打断：镜像先建好，等手上的几篇写完再换容器，最多等 ANSWER_WAIT 秒（FORCE=1 不等）。
@@ -47,7 +47,7 @@ export GIT_TERMINAL_PROMPT=0
 LAST="$STATUS_DIR/.deploy-last"
 SEEN="$STATUS_DIR/.deploy-seen"
 LOCK="$STATUS_DIR/.deploy.lock"
-# 请容器里的 research-translate、research-ocr 让路（src/researchlib/health.py 的 deploy_waiting 读它，半小时没重写就不算数）。
+# 请容器里的 research-translate、research-ocr、research-company-report 让路（src/researchlib/health.py 的 deploy_waiting 读它，半小时没重写就不算数）。
 WAITING="$STATUS_DIR/.deploy-waiting"
 locked=0
 LAST_ERR=""
@@ -210,6 +210,10 @@ busy_job() {
       echo "research-ocr"
       return 0
       ;;
+    *research-company-report*)
+      echo "research-company-report"
+      return 0
+      ;;
   esac
 }
 
@@ -315,6 +319,7 @@ deploy_main() {
       case "$busy" in
         research-translate) yielding="译完手上这篇" ;;
         research-ocr) yielding="认完手上这张图" ;;
+        research-company-report) yielding="写完手上这家公司的报告" ;;
         *) yielding="" ;;
       esac
       if [ -n "$yielding" ] && [ "$(ci_state "$target")" = "success" ]; then
