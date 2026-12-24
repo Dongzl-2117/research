@@ -1114,6 +1114,22 @@ def test_a_thing_is_found_under_every_wording_and_side_by_side_counts_in_any_of_
         assert found("“安卓”") == ["手机厂的账"] and found("供给侧创新") == ["新店", "两件事"]
 
 
+def test_what_is_asked_about_is_a_name_only_when_the_dictionary_does_not_know_it(conn, settings):
+    """公司表和名单里都没有的名字，凭词典里没有这几个字来认。同一个词挨着别的字有时会切散：「OpenAI 的关系」切成「关」「系」。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(conn, settings, [("deal", "两家的账", 1, "两家公司的关系靠合同绑着，一家出钱，一家出模型，谁也离不开谁。")])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def named(text):
+        return [term.text for term in analyze(conn, text, sources, literal=True).terms if term.named]
+
+    assert named("OpenAI 的关系") == named("微软和OpenAI的关系") == ["OpenAI"]
+    assert named("柚禾为什么厉害") == ["柚禾"] and named("得物和柚禾") == ["得物", "柚禾"]
+    assert named("钱放银行安全吗") == named("服装厂为什么搬走") == named("宠物食品怎么赚钱") == []
+
+
 def test_asking_why_it_was_sold_finds_who_sold_it_however_that_is_written(conn, settings):
     """「为什么卖拼多多」以前只剩「拼多多」，第一页没有一段讲卖：单个字在索引里搜不全，扔掉了。"""
     from researchlib.retrieval import analyze

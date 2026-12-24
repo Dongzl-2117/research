@@ -738,7 +738,10 @@ def _content_tokens(
     tokens = [token for token in found if token not in STOPWORDS]
     # 同一句里长词包着的短词（「护城河」和另一处的「护城」）只留长的。
     tokens = [t for t in tokens if not any(t != other and t in other for other in tokens)]
-    return tokens, [] if filed else query_words.named(pieces, tokens, skipped)
+    names = [] if filed else query_words.named(pieces, tokens, skipped)
+    # 「OpenAI 的关系」有时切成「关」「系」：词典里有这个词，不是一个名字。
+    known = _entries(conn, names) if names else set()
+    return tokens, [name for name in names if name not in known]
 
 
 def _whitespace_pieces(text: str, name_spans=()) -> list[tuple[str, bool]]:
