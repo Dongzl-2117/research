@@ -373,7 +373,7 @@ def test_amounts_are_translated_in_their_unit():
 
 def test_several_talks_are_one_link_above_the_quotes(monkeypatch):
     """抬头把每一份问答的日期都排一遍要占两三行：合成「几份投资者问答」，点到「财报」一栏的那一段。"""
-    words = [{"name": "收费", "filing": "x"}] * 3
+    words = [{"name": "收费", "text": "按学校收费。", "zh": "", "filing": "x"}] * 3
     def quoted_from(*names):
         monkeypatch.setattr(in_their_words, "shown", lambda *_args: (
             [{"name": name, "date": "", "href": f"/articles/{at}"} for at, name in enumerate(names)], words))
@@ -384,3 +384,26 @@ def test_several_talks_are_one_link_above_the_quotes(monkeypatch):
         ("2025年年度报告", "/articles/0"), ("投资者问答（2026年7月2日）", "/articles/1")]
     assert quoted_from("投资者问答（2026年7月2日）", "2025年年度报告", "投资者问答（2026年4月8日）") == [
         ("2025年年度报告", "/articles/1"), ("2 份投资者问答", "/companies/7?tab=filings#others-h")]
+
+
+@pytest.mark.parametrize(("said", "shown"), [
+    # 注的编号，注在财报别的页上。单位和乘方里的不算。
+    ("扩充了长青游戏¹组合，会员复购率为51.6%²。", "扩充了长青游戏组合，会员复购率为51.6%。"),
+    ("not meet the demand of our customers². Given this", "not meet the demand of our customers. Given this"),
+    ("每家店约 800 m²，算力 10⁶ 倍", "每家店约 800 m²，算力 10⁶ 倍"),
+    # 为后文起的简称，后文没摘进来，或者一看就是前面那几个字。后面还要靠它认的留着。
+    ("本集团的一家附属公司（“该附属公司”）……同意收购一处工业用地", "本集团的一家附属公司……同意收购一处工业用地"),
+    ("与汽车制造商（以下简称「制造商」）签订协议，向该制造商提供服务", "与汽车制造商签订协议，向该制造商提供服务"),
+    ("residual value guarantees (“RVGs”), which are contingent", "residual value guarantees, which are contingent"),
+    ("收购甲有限公司（“目标公司”）……目标公司主营物业", "收购甲有限公司（“目标公司”）……目标公司主营物业"),
+    ("推广“越往山里去”（寻源活动）", "推广“越往山里去”（寻源活动）"),
+    # 高管的话摘了中间一截，只剩开头的引号。
+    ("“尽管成本上涨，毛利率仍有改善。", "尽管成本上涨，毛利率仍有改善。"),
+    ("“大瓶茶”切入家庭聚会", "“大瓶茶”切入家庭聚会"),
+    # 译文里的换行。
+    ("收入下降，主要原因是：\n- 手机收入减少", "收入下降，主要原因是：手机收入减少"),
+    ("Revenue decreased.\n- Handsets fell.", "Revenue decreased. Handsets fell."),
+])
+def test_a_quote_on_the_page_drops_marks_that_point_elsewhere(said, shown):
+    assert in_their_words.neat({"text": said, "zh": ""})["text"] == shown
+    assert in_their_words.neat({"text": "", "zh": said})["zh"] == shown

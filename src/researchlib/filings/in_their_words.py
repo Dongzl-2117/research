@@ -207,6 +207,12 @@ _FULL_STOP = re.compile(r"[。；;]|(?<=[a-z%)])\. ")
 FIGURES = "〔数〕"
 _OLD = re.compile(r"招股书（(20\d\d)年")
 
+# 摆上页面时去掉的（neat）。注的编号：「长青游戏¹组合」，注在财报别的页上，「m²」「10⁶」不算；为后文起的简称：
+# 「一家附属公司（“该附属公司”）」「平均售价（“ASP”）」；译文里的换行。
+_NOTE_MARK = re.compile(r"(?<![\dm])[⁰¹²³⁴-⁹⁽⁾]++")
+_CALLED = re.compile(r"\s?[（(](?:以?下?简?称)?[“\"「]([^”\"」（()）]{1,20})[”\"」][）)]")
+_BREAK = re.compile(r"[^\S\n]*+\n\s*+(?:[-•·]\s*+)?")
+
 _WORDS = re.compile(r"[A-Za-z][A-Za-z'’-]*")
 _HAN = re.compile("[一-鿿]")
 # 一句话的开头在哪里：前面是句号、换行，或者就是段落开头；中间隔着圆点、「（3）」「1、」这种编号也算。
@@ -622,14 +628,30 @@ def shown(conn, row: Mapping | None, company: str, zone: str) -> tuple[list[dict
         for at, one in enumerate(words)]
 
 
+def _tidy(said: str) -> str:
+    text = _NOTE_MARK.sub("", _BREAK.sub(" " if is_english(said) else "", said))
+
+    def called(found: re.Match) -> str:
+        """后面要靠这个简称才看得懂的留着。前面写过这几个字的，后面出现也看得懂。"""
+        return found[0] if found[1] in text[found.end():] and found[1] not in text[:found.start()] else ""
+
+    bare = _CALLED.sub(called, text)
+    return bare[1:] if bare.startswith("“") and bare.count("“") > bare.count("”") else bare
+
+
+def neat(one: Mapping) -> dict:
+    """一处原话摆在页面上的样子（text、zh）：去掉注的编号、为后文起简称的括号、落单的开引号、译文里的换行。接口给的、
+    点开看到的是原样。"""
+    return {**one, "text": _tidy(one["text"]), "zh": _tidy(one["zh"])}
+
+
 def present(conn, row: Mapping | None, company: str, zone: str) -> dict | None:
     """页面上的「公司自述」。不到 ENOUGH 处的不摆。只摘自一份的，抬头写了是哪一份，每一处就不再写；投资者问答摘了几份
     的，抬头只写几份，每一处后面写着是哪天的。"""
     filings, words = shown(conn, row, company, zone)
     if len(words) < ENOUGH:
         return None
-    if len(filings) == 1:
-        words = [{**one, "filing": ""} for one in words]
+    words = [neat(one) | ({"filing": ""} if len(filings) == 1 else {}) for one in words]
     talks = [one for one in filings if one["name"].startswith(TALKS)]
     if len(talks) > 1:
         filings = [one for one in filings if one not in talks]
