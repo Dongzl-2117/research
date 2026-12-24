@@ -826,6 +826,44 @@ def test_free_cash_flow_that_is_not_reported_is_shown_as_its_two_parts(conn, sit
     assert shown("泡泡玛特财报 现金流怎么样")[:2] == parts[:2]
 
 
+def test_a_ratio_that_is_not_reported_is_shown_as_the_two_rows_behind_it(conn, site, settings):
+    """最近一份没写资产负债率、净利率：摆资产总额、负债总额，收入、净利润。前一份写着资产负债率的，接着摆。"""
+    def table(name, *rows):
+        return "\n".join((f"| （人民币千元） | {name} |", "| --- | --- | --- |", *(f"| {row} |" for row in rows)))
+
+    books = "\n\n".join((
+        "## 合并利润表", table(
+            "2026年 | 2025年", "收入 | 5,000,000 | 4,000,000", "营业成本 | 3,000,000 | 2,500,000",
+            "毛利 | 2,000,000 | 1,500,000", "所得税费用 | 300,000 | 200,000", "净利润 | 900,000 | 700,000"),
+        "## 合并资产负债表", table(
+            "2026年9月30日 | 2025年12月31日", "存货 | 600,000 | 500,000", "资产总额 | 8,000,000 | 7,000,000",
+            "应付账款 | 900,000 | 800,000", "负债总额 | 4,400,000 | 3,700,000")))
+    own = "截至2025年12月31日，本集团的资产负债率为52.9%，较上一年末下降1.2个百分点。"
+    told = {"q3.pdf": books, "fy.pdf": "## 财务状况\n\n" + own}
+    plain = site.runner
+
+    def runner(*args, **more):
+        name = more["url"].rsplit("/", 1)[-1]
+        return replace(plain(*args, **more), body_md=told.get(name, "## 业务回顾\n\n这一期没有变化。"))
+
+    site.runner = runner
+    site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def first(words) -> list[str]:
+        listed = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+        return [excerpt(item, (), filing=True).text for item in listed if item.asked]
+
+    assert first("泡泡玛特财报 负债率") == [
+        "（人民币千元）\n资产总额：2026年9月30日 8,000,000；2025年12月31日 7,000,000\n"
+        "负债总额：2026年9月30日 4,400,000；2025年12月31日 3,700,000", own]
+    assert first("泡泡玛特年报 资产负债率") == [own]
+    assert first("泡泡玛特财报 净利率") == [
+        "（人民币千元）\n收入：2026年 5,000,000；2025年 4,000,000\n净利润：2026年 900,000；2025年 700,000"]
+
+
 def test_debt_is_shown_in_every_place_it_stands_on_the_balance_sheet(conn, site, settings):
     """问有息负债、欠了多少钱：资产负债表上流动、非流动的借款各一行，都摆，写清楚是哪一块的。"""
     rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", "货币资金 | 90,000 | 80,000", "非流动负债 |  | ",

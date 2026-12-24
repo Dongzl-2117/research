@@ -89,6 +89,9 @@ _BALANCES = tuple(tuple(names.split("/")) for names in (
     "/we have performance obligations/backlog",
     "少数股东权益/非控制性权益/非控股权益/非控股股东权益/noncontrolling interest/non-controlling interest"
     "/minority interest",
+    "固定资产/物业、厂房及设备/物业、厂房和设备/物业、机器及设备/物业、设备/物业及设备/不动产、厂房和设备/不动产、厂房及设备"
+    "/property, plant and equipment/property, plant, and equipment/property and equipment/property, equipment"
+    "/resorts and other property",
     "应收股利/应收股息/dividends receivable",
     "应付股利/应付股息/dividends payable/dividend payable",
 ))
@@ -125,7 +128,7 @@ _SHORT = {
     "扣非": "扣非净利润", "不良率": "不良贷款率", "sbc": "股权激励", "剩余履约义务": "在手订单",
     "调整后净利润": "经调整净利润", "roe": "净资产收益率", "roic": "投入资本回报率", "eps": "每股收益",
     "现金流": "经营现金流/自由现金流", "现金流量": "经营现金流/自由现金流", "capex": "资本开支", "fcf": "自由现金流",
-    "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额",
+    "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额", "负债率": "资产负债率",
 }
 # 前面还连着字的是别的：「其他应付款项」「短期借款」「流动资产净值」。
 _ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值", "税项"))
@@ -140,7 +143,8 @@ def _any(names: Iterable[str]) -> str:
     「递延所得税资产」问的不是交了多少税。"""
     return "|".join(
         rf"(?<![a-z]){name}(?![a-z])" if name.isascii()
-        else rf"(?<!短期|长期|其他|递延){name}" if name in _ALONE or name.startswith("所得税") else name
+        else rf"(?<!短期|长期|其他|递延){name}" if name in _ALONE or name.startswith("所得税")
+        else rf"{name}(?!折旧|周转|投资|减值|清理|处置|报废|原值)" if name == "固定资产" else name
         for name in sorted(names, key=len, reverse=True))
 
 
@@ -161,8 +165,9 @@ _CLAUSE = re.compile(r"[，。；：,;:•·–—－]|\.\s")
 FLOWS = re.compile("现金流量表|statements? of cash flows", re.I)
 _BOOKS = re.compile("资产负债表|财务状况表|流动资金|流动性|财务资源|balance sheet|liquidity", re.I)
 _NOT_HELD = re.compile(
-    r"[期年]初|利息|减值|准备|拨备|坏账|账龄|变动|周转|汇[兑率]|增[加减]|减[少：]|[合总][计额](?:减|及)|allowance|aging"
-    r"|beginning|exchange|\bchange|(?:in|de)crease|liabilities\b.*\band\b.*equity", re.I)
+    r"[期年]初|利息|减值|准备|拨备|坏账|账龄|变动|周转|汇[兑率]|增[加减]|减[少：]|[合总][计额](?:减|及)|折旧|处置|清理|原值"
+    r"|购[建买置]|allowance|aging|beginning|exchange|\bchange|(?:in|de)crease|investments? in\b"
+    r"|liabilities\b.*\band\b.*equity", re.I)
 # 「应收账款（扣除坏账准备）」是净的，照样算。
 _NET_OF = re.compile(r"[（(，,\s]*(?:扣除|\bnet of|\bless)\b.*|[（(]扣除.*", re.I)
 # 加总了的：「现金及投资总额为 2,766 亿元」「现金及现金等价物、定期存款及短期投资为 630 亿元」。
@@ -260,7 +265,7 @@ _PERIOD = re.compile(r"20\d\d|季度?|年度|compared|versus|\bvs\b|months|weeks
 # 表里的行名写到这里就完了（「Gross margin percentage〔毛利率〕」），后面还有别的，是其中一块的。
 _ROW_ENDS = re.compile(
     r"(?:〔[^〕]*+〕|[（(][a-z]{1,5}[)）]|\W|\d|s\b|percentage|rate|ttm\b|basic|diluted|as an?\b|of\b|net\b|sales"
-    r"|revenues?|total|expenses?|costs?|loss|(?:plant )?and equipment|[^\x00-\x7f])*+$", re.I)
+    r"|revenues?|total|expenses?|costs?|loss|(?:plant,? )?and equipment|and intangible assets|[^\x00-\x7f])*+$", re.I)
 # 「计算每股摊薄盈利时用作分母的加权平均数」「Weighted-average shares used in computation of earnings per share」。
 _USED = re.compile(r"^(?:用[以于作来])?计算|分[子母]|\bused (?:in|to) (?:the )?(?:comput|calculat)", re.I)
 

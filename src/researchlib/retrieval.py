@@ -40,6 +40,7 @@ from researchlib.filings import (
     movers,
     payout,
     plain,
+    ratios,
     regions,
     results,
     title_parts,
@@ -1601,6 +1602,9 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
         return (_owed(rows, groups, found, why) for rows in filings)
     if guidance.asked(groups):  # 再往前的，说的那一期已经报过了
         return _or_else((_guided(rows, groups) for rows in filings[:2]), bool, told)
+    if ratio := ratios.asked(groups):
+        return (one if one and _rated(ratio, one, why) else _made_of(rows, ratio, found, why)
+                for rows, one in zip(filings, told, strict=True))
     if costs := results.instead(groups):
         return _or_else(
             told, lambda one: one.score >= TOLD or results.MARGIN.search(one.near),
@@ -1692,6 +1696,18 @@ def _free_cash(rows: list[dict], found: Asked, why: bool) -> _Read | None:
     told = free_cash.instead(rows, longer=found.longer, why=why)
     return told and _Read(told.score, lambda: (
         _connected(rows, told, table=True), bool(told.more) and (told.explained or not why)))
+
+
+def _rated(ratio: str, told: _Read, why: bool) -> bool:
+    """这一段报了整个公司的净利率、负债率是多少；问为什么的，讲了原因也算。英特尔只报了产品那一块的经营利润率，不算。"""
+    return told.score >= TOLD and (
+        ratios.told(ratio, "\n".join(told.shown.quotes or (told.shown.near,))) or why and told.full)
+
+
+def _made_of(rows: list[dict], ratio: str, found: Asked, why: bool) -> _Read | None:
+    """没报净利率、负债率的，一份财报里算它用的两行（ratios.instead）。前几份里报了的，接着摆那一份。"""
+    told = ratios.instead(rows, ratio, longer=found.longer, why=why)
+    return told and _Read(told.score, lambda: (_connected(rows, told, table=True), told.explained))
 
 
 def _owed(rows: list[dict], groups: Groups, found: Asked, why: bool) -> _Read | None:
