@@ -69,11 +69,12 @@ def test_the_company_comes_before_its_industry_and_equals_keep_their_order():
 
 
 def test_a_table_is_read_by_its_rows():
-    """A 股的常常只有一张表：行名写着它的那一行。写在格子里的字不算。"""
+    """A 股的常常只有一张表：行名写着它的那一行。写在格子里的字不算，列名就是它的算。"""
     model = "产品系列：项目目的 开发直销系统，效率提升30%；项目进展 已上线"
     rows = "（人民币元）\n批发代理：营业收入 84,231；毛利率（%） 87.86\n直销：营业收入 84,543；毛利率（%） 94.58"
     assert pick("直销", ("研发投入", model), ("销售模式", rows)) == (1, "直销：营业收入 84,543；毛利率（%） 94.58")
-    assert pick("客单价", ("研发投入", "提升客单价。"), ("销售模式", rows.replace("毛利率", "客单价")))[0] == 0
+    assert pick("客单价", ("研发投入", "提升客单价。"), ("销售模式", rows.replace("毛利率", "客单价")))[0] == 1
+    assert pick("客单价", ("研发投入", "提升客单价。"), ("销售模式", rows.replace("毛利率", "客单价变动")))[0] == 0
     assert pick("毛利率", ("研发投入", "提升毛利率。"), ("销售模式", rows))[0] == 1  # 问的是指标，先给有数的
     # 折算外币的那一行写着「海外」，讲的是汇率。
     rate = "因换算海外业务而产生的汇兑差额：2025年 (7,192)；2024年 (3,237)"
@@ -956,3 +957,59 @@ def test_a_loss_is_the_profit_of_a_year_that_went_badly():
     assert pick("代工 利润", ("Segments › Foundry › Operating Loss Summary", said), later) == (0, said)
     narrower = "外卖业务的经营亏损同比收窄至人民币13亿元。"
     assert pick("外卖 利润", ("业务回顾", narrower)) == (0, narrower)
+
+
+def test_a_column_that_is_what_was_asked_for():
+    """「电池系统：产能 52」，产能写在列名上。「按产品 系列酒」也是；「产能利用率」是另一样。"""
+    talk = ("业务回顾", "预付款项增加，主要由于公司扩大产能。")
+    cells = "电池系统（GWh）：产能 52；在建产能 76；产能利用率 94.8%；产量 49"
+    assert pick("产能", talk, ("产销情况", cells)) == (1, cells)
+    used = {"heading": "产销情况", "body": "电池系统（GWh）：产能利用率 94.8%；产量 49"}
+    assert telling([used], named([(1.0, ["产能"])])).score < TOLD
+    sold = "主营业务收入：按产品 高度酒 1,129,254；按产品 系列酒 179,685"
+    assert pick("系列酒", ("经营情况", "高度酒、系列酒的产量保持稳定。"), ("销售情况", sold)) == (1, sold)
+
+
+def test_saying_what_it_is_says_nothing_about_how_it_does():
+    meant = "直销渠道指线下自营门店、线上平台等，批发渠道指经销商。"
+    row = "直销：本期销售收入 84,543；上期销售收入 74,843"
+    assert pick("直销", ("业务说明", meant), ("销售渠道", row)) == (1, row)
+    listed_only = "• Comparable store sales"
+    said = "Store revenue increased $195 million, primarily driven by a 6.2% increase in comparable store sales."
+    assert pick("comparable", ("Overview", listed_only), ("Revenues", said)) == (1, said)
+
+
+def test_how_much_it_rose_counts_wherever_it_is_in_the_sentence():
+    generic = "Our comparable store sales were strong and margin was 12%."
+    said = "Store revenue increased $195 million, primarily driven by a 6.2% increase in comparable store sales."
+    assert pick("comparable", ("Overview", generic), ("Revenues", said)) == (1, said)
+
+
+def test_the_latest_year_comes_first():
+    """同一节里今年、去年的几个大客户各写一段，写法一样。"""
+    last = "For fiscal year 2026, customers accounted for 12% of total revenue, primarily in the first segment."
+    this = "For fiscal year 2027, customers accounted for 14% of total revenue, primarily in the first segment."
+    assert pick("customers", ("Concentration", last), ("Concentration", this)) == (1, this)
+    assert pick("customers", ("Concentration", last), ("Overview", this))[0] == 0  # 另一节讲的可能是另一回事
+
+
+def test_the_companys_name_is_not_its_business():
+    """「理想汽车首席财务官」说的不是汽车。"""
+    officer = "理想汽车首席财务官补充道：“我们的毛利率依然取得环比改善，第三季度达到16.7%。”"
+    ours = "2026年第三季度的汽车毛利率为15.3%，而2025年第三季度为15.5%。"
+    assert pick("汽车 毛利率", ("寄语", officer)) is None
+    assert pick("汽车 毛利率", ("寄语", officer), ("销售成本及毛利率", ours)) == (1, ours)
+
+
+def test_amortised_cost_is_not_amortisation():
+    held = "按摊销成本计量的金融负债：2026年 10,222；2025年 9,871"
+    assert pick("摊销", ("资产负债表", held)) is None
+    assert pick("摊销", ("资产负债表", held), ("现金流量表", "无形资产摊销：2026年 12；2025年 11"))[0] == 1
+
+
+def test_a_note_named_after_it_says_how_much():
+    """谷歌的在手订单只写在附注「Revenue Backlog」里。最近一季的那句说了是多少，不用再往前找讲得更多的一份。"""
+    told = "As of September 30, 2026, we had $567.7 billion of remaining performance obligations, related to the cloud."
+    asked = named([(1.0, ["在手订单", *metric.names("在手订单")])])
+    assert telling([{"heading": "Note 2. Revenues › Revenue Backlog", "body": told}], asked).score >= TOLD
+    assert telling([{"heading": "Note 2. Revenues › Deferred Revenue", "body": told}], asked).score < TOLD

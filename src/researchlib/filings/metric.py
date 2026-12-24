@@ -100,7 +100,9 @@ _RATIOS = tuple(tuple(names.split("/")) for names in (
     "应付账款周转天数/应付账款及票据周转天数/应付帐款及票据周转天数/应付款项周转天数/应付款项及应付票据周转天数"
     "/应付款项与应付票据周转天数/应付贸易账款周转日数/应付贸易款项周转天数/应付贸易款项周转期",
     "不良贷款率/不良贷款比率/nonperforming loan ratio/npl ratio",
-    "前五名客户/前五大客户/五大客户/customers accounted for/customers represented/customer accounted for",
+    "前五名客户/前五大客户/五大客户/customers accounted for/customers represented/customer accounted for"
+    "/customer represented/customer accounts for/customers each individually"
+    "/comprised 10% or more/customer a：/licensee (",
     "前五名供应商/前五大供应商/五大供应商/suppliers accounted for/supplier accounted for",
     "股东总数/股东人数/股东户数/holders of record",
     "资产负债率/资产负债比率/资本负债比率/资本负债率/负债比率/杠杆比率/净负债率/净负债比率/gearing ratio",
@@ -129,7 +131,8 @@ _SHORT = {
 _ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值", "税项"))
 _ANOTHER = re.compile(
     "库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)|经营(?:活动|性)?现金流[入出](?!净)|少数股东权益影响"
-    "|所得税(?:资产|负债|影响|(?:费用|开支|支出)?前)|股权激励计划所涉及|五大客户品牌")
+    "|所得税(?:资产|负债|影响|(?:费用|开支|支出)?前)|股权激励计划所涉及|五大客户品牌|摊[销余]成本"
+    "|remaining performance obligations?(?:〔[^〕]*+〕)? for which")
 
 
 def _any(names: Iterable[str]) -> str:

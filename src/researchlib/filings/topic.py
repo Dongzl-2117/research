@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from itertools import accumulate
 from pathlib import Path
@@ -32,8 +32,9 @@ _SAME = (
     ("净息差", "净利息收益率"), ("门店", "零售点", "销售点", "专卖店"),
     ("包装水", "包装饮用水", "瓶装水"), ("茶饮料", "即饮茶", "茶类饮料"),
     ("用户", "活跃账户"), ("充电站", "超充站"), ("云", "云业务", "云服务", "云计算", "智能云"),
-    ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"), ("labubu", "the monsters"),
+    ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"), ("labubu", "the monsters", "拉布布"),
     ("亚玛芬", "amer sports"), ("官司", "诉讼"), ("换电站", "换电"), ("技术服务", "技术研发服务"),
+    ("原奶", "原料奶", "生鲜乳"),
 )
 # 问「卖了多少辆」找的是交付量（plain），比亚迪只写销量。问销量的，写着销量的那一句先摆，不找交付量。
 _ALSO = {"交付量": ("销量", "销售量"), "出货量": ("销量", "销售量")}
@@ -147,6 +148,13 @@ _YEAR_ALONE = re.compile(
 _SET_ASIDE = re.compile("(?:的|之)?(?:拨备|跌价|减值)")  # 问库存，「存货拨备」说的是提了多少拨备
 # 报告的格式里留的空，公司没填：「尚未履行完毕的履约义务所对应的收入金额为0.00元」。
 _LEFT_BLANK = re.compile(r"履约义务所对应的收入金额为0(?:\.0+)?元")
+# 「driven by a 6.2% increase in comparable coffeehouse sales」：写在后半句，说的正是它涨了多少。
+_BY = re.compile(r"\d[\d.]*+% (?:increase|decrease|growth|decline) in (?:the |our |its )?+$")
+# 解释它是什么的，不是讲它怎么样。
+_DEFINED = re.compile(
+    r"(?:渠道|业务|收入|产品|客户|门店)?(?:（[^）]*+）)?(?:(?:所?指|是指|指的是)(?![数标南引导])|定义为)")
+_SAID_YEAR = re.compile(r"(?<![\d,.])20\d\d(?!\d|,\d)")
+_LISTED = 40  # 单占一行、不到这么多字，没有标点也没有数的，是小标题，或者列出来的几样东西
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
 # 表格一行的名字里，括号和配的中文不是名字：「其他（主要包括……单独进行减值测试的应收账款减值准备转回等）」。
 _ASIDE = re.compile("[（(][^）)]*+[）)]|〔[^〕]*+〕|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾#*]")
@@ -300,11 +308,25 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
     best = max((line for line, _reason in found), key=lambda line: line.rank, default=None)
     if best is None:
         return None
+    best = _latest(best, [line for line, _reason in found], chunks)
     score = best.rank[0]
     reason = max((reason for _line, reason in found if reason), key=lambda line: line.rank, default=None)
     if why and reason and reason.rank[0] >= score - 0.4:  # 光有数，答不上为什么
         return Told(reason.at, reason.near, score, True, noted(chunks, reason.at, reason.near))
     return Told(best.at, best.near, score, False)
+
+
+def _latest(best: _Line, found: Iterable[_Line], chunks: Sequence[Mapping]) -> _Line:
+    """同一节里一样像在讲它的，取说的是最近那一年的：英伟达把今年、去年的几个大客户各写一段。表里的一行几年都有，不用挑。"""
+    if row(best.near.rstrip("；")):
+        return best
+
+    def year(line: _Line) -> int:
+        return max(map(int, _SAID_YEAR.findall(line.near)), default=0)
+
+    newer = [line for line in found if line.rank[0] >= best.rank[0] - 0.1 and year(line) > year(best) > 0
+             and chunks[line.at]["heading"] == chunks[best.at]["heading"]]
+    return max(newer, key=lambda line: line.rank, default=best)
 
 
 def metrics(groups: Groups) -> Groups:
@@ -441,6 +463,9 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
                 worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below, alone)
                 if only and only.per_sales and not only.rated(line, unit.start, end, below):
                     worth -= 0.25  # 没写占几成的，先往前几份找写了的
+                # 「Note 2 › Revenue Backlog」下面写着「we had $567.7 billion」，谷歌的在手订单只写在这里。
+                if aside and titled and only and only.held and only.reported(line, unit.start, end) and not row(line):
+                    worth += 0.2
             if longer and not paid and of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
@@ -558,6 +583,11 @@ def _said(text: str, words: Sequence[Sequence[str]]) -> frozenset[int]:
     return frozenset(number for number, forms in enumerate(words) if any(_find(folded, form) >= 0 for form in forms))
 
 
+def mentions(folded: str, forms: Sequence[str]) -> bool:
+    """写没写到这几种叫法里的一种。folded 是小写的正文。"""
+    return any(form and _find(folded, form.casefold()) >= 0 for form in forms)
+
+
 def _find(folded: str, form: str) -> int:
     """第一次写到的地方，没有是 -1。「非电商业务」讲的不是电商，「入境外国人」没说境外，research 里没有 search。"""
     at = folded.find(form)
@@ -576,7 +606,8 @@ def _stands(folded: str, at: int, form: str) -> bool:
     if not metric.is_it(folded, at, form):
         return False
     if not form[0].isascii():
-        return before != "非" and not folded.startswith("入境外", at - 1)
+        return before != "非" and not folded.startswith("入境外", at - 1) and not (
+            form == "汽车" and folded[max(at - 2, 0):at] in ("理想", "小鹏", "蔚来"))  # 公司的名字
     if before.isascii() and before.isalnum():
         return False
     after = folded[at + len(form):][:2]
@@ -586,6 +617,12 @@ def _stands(folded: str, at: int, form: str) -> bool:
 def up_front(before: str) -> float:
     """它前面写了多少字：打头就是它的是 1。"""
     return max(0.0, 1 - readable.measure(_WHEN.sub("", before)) / _LEAD)
+
+
+def _names_it(column: str, forms: Sequence[str]) -> bool:
+    """这一列记的就是它：去掉括号里的单位，写在最后的就是这几个字（「按产品档次 系列酒」「产能（万吨）」）。"""
+    name = _ASIDE.sub("", column).casefold().split()
+    return bool(name) and any(name[-1] == form for form in forms)
 
 
 def _worth(
@@ -614,13 +651,22 @@ def _worth(
         # 金额和原因都不是答案；一次问几样的，先看哪一段几样都有。
         told = alone and cells.reasoned and (just or len(words) > 1) and any(
             map(_AMOUNT.match, cells.names)) and not (only and only.per_sales)
+        # 写在列名上的就是它：「电池系统（GWh）：产能 525；产能利用率 94.86%」「主营业务收入：按产品档次 系列酒 179」。
+        if only is None and len(words) == 1 and not said and any(
+                _names_it(name, words[0]) and re.search(r"\d", value)
+                for name, value in zip(cells.names, cells.values, strict=True)):
+            return 0.32
         exact = 0.1 * (cell or len(said) == len(words))
         return 0.15 + named_here * (0.15 + exact + 0.07 * told) + 0.02 * best - 0.2 * off
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
         return 0.0
+    if len(line) <= _LISTED and not re.search(r"[\d，。；：,;:.]", line):  # 「• Comparable coffeehouse sales」
+        return 0.0
     at, after = _first(line[start:end].casefold(), words)
+    if _DEFINED.match(line, start + after):  # 「直销渠道指线下自营门店、i茅台平台……」
+        return 0.0
     if _SET_ASIDE.match(line, start + after) and not any(_SET_ASIDE.match(form) for forms in words for form in forms):
         return 0.0
     said = line[starts:end]
@@ -630,6 +676,8 @@ def _worth(
         lead = max(lead, up_front(clause) - (0.5 if quoted else 0.3))
     if summed := only is not None and only.sums(line, start, end):
         lead = max(lead, 0.8)
+    if only is None and _BY.search(line, starts, start + at):
+        lead = max(lead, 0.6)
     why = CAUSE.search(said) is not None
     told = 0.1 * why
     if _FIGURE.search(said):
