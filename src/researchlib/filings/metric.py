@@ -97,11 +97,15 @@ _BALANCES = tuple(tuple(names.split("/")) for names in (
 ))
 # 周转要几天、负债占几成：也是整个公司一个数，各家叫法差得远。
 _RATIOS = tuple(tuple(names.split("/")) for names in (
-    "存货周转天数/存货周转日数/存货周转期/库存周转天数/inventory turnover/days of inventory",
+    "存货周转天数/存货周转日数/存货周转期/库存周转天数/存货周转率/存货周转次数/inventory turnover/days of inventory",
     "应收账款周转天数/应收账款及票据周转天数/应收款项周转天数/应收款项及应收票据周转天数/应收贸易账款周转日数"
-    "/应收贸易款项周转天数/应收贸易款项周转期/days sales outstanding",
+    "/应收贸易款项周转天数/应收贸易款项周转期/应收账款周转率/应收账款周转次数/days sales outstanding",
     "应付账款周转天数/应付账款及票据周转天数/应付帐款及票据周转天数/应付款项周转天数/应付款项及应付票据周转天数"
-    "/应付款项与应付票据周转天数/应付贸易账款周转日数/应付贸易款项周转天数/应付贸易款项周转期",
+    "/应付款项与应付票据周转天数/应付贸易账款周转日数/应付贸易款项周转天数/应付贸易款项周转期/应付账款周转率",
+    "总资产周转率/总资产周转次数/asset turnover",
+    "流动比率/current ratio", "速动比率/quick ratio", "权益乘数/equity multiplier",
+    "营运资金/营运资本/流动资产净值/流动资产净额/净流动资产/working capital",
+    "现金转换周期/现金循环周期/现金周转周期/现金周转天数/cash conversion cycle",
     "不良贷款率/不良贷款比率/nonperforming loan ratio/npl ratio",
     "前五名客户/前五大客户/五大客户/customers accounted for/customers represented/customer accounted for"
     "/customer represented/customer accounts for/customers each individually"
@@ -109,7 +113,9 @@ _RATIOS = tuple(tuple(names.split("/")) for names in (
     "前五名供应商/前五大供应商/五大供应商/suppliers accounted for/supplier accounted for",
     "股东总数/股东人数/股东户数/holders of record",
     "资产负债率/资产负债比率/资本负债比率/资本负债率/负债比率/杠杆比率/净负债率/净负债比率/gearing ratio",
-    "净资产收益率/净资产回报率/股本回报率/权益回报率/股东权益回报率/股东回报率/return on equity",
+    "净资产收益率/净资产回报率/股本回报率/权益回报率/股东权益回报率/股东回报率/return on equity/return on common equity"
+    "/return on average equity/return on average common equity",
+    "总资产收益率/总资产回报率/总资产报酬率/return on assets/return on average assets",
     "投入资本回报率/资本回报率/return on invested capital/return on investment",
     "有效税率/实际税率/有效所得税率/实际所得税率/有效所得税税率/实际所得税税率/effective tax rate"
     "/effective income tax rate",
@@ -128,10 +134,16 @@ _SHORT = {
     "扣非": "扣非净利润", "不良率": "不良贷款率", "sbc": "股权激励", "剩余履约义务": "在手订单",
     "调整后净利润": "经调整净利润", "roe": "净资产收益率", "roic": "投入资本回报率", "eps": "每股收益",
     "现金流": "经营现金流/自由现金流", "现金流量": "经营现金流/自由现金流", "capex": "资本开支", "fcf": "自由现金流",
-    "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额", "负债率": "资产负债率",
+    "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额", "负债率": "资产负债率", "roa": "总资产收益率",
+    "存货周转": "存货周转天数", "库存周转": "存货周转天数", "库存周转率": "存货周转天数",
+    "应收账款周转": "应收账款周转天数", "应收周转": "应收账款周转天数", "应收周转天数": "应收账款周转天数",
+    "应付账款周转": "应付账款周转天数", "应付周转": "应付账款周转天数", "应付周转天数": "应付账款周转天数",
+    "资产周转率": "总资产周转率", "短期偿债能力": "流动比率", "税负": "有效税率",
+    "占用供应商": "应付账款", "占用上游": "应付账款",
+    "回款速度": "应收账款周转天数", "回款周期": "应收账款周转天数", "回款天数": "应收账款周转天数",
 }
 # 前面还连着字的是别的：「其他应付款项」「短期借款」「流动资产净值」。
-_ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值", "税项"))
+_ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值", "税项", "资产周转率"))
 _ANOTHER = re.compile(
     "库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)|经营(?:活动|性)?现金流[入出](?!净)|少数股东权益影响"
     "|所得税(?:资产|负债|影响|(?:费用|开支|支出)?前)|股权激励计划所涉及|五大客户品牌|摊[销余]成本"
@@ -143,14 +155,14 @@ def _any(names: Iterable[str]) -> str:
     「递延所得税资产」问的不是交了多少税。"""
     return "|".join(
         rf"(?<![a-z]){name}(?![a-z])" if name.isascii()
-        else rf"(?<!短期|长期|其他|递延){name}" if name in _ALONE or name.startswith("所得税")
+        else rf"(?<!短期|长期|其他|递延|固定|流动){name}" if name in _ALONE or name.startswith("所得税")
         else rf"{name}(?!折旧|周转|投资|减值|清理|处置|报废|原值)" if name == "固定资产" else name
         for name in sorted(names, key=len, reverse=True))
 
 
 _ASKED = re.compile(
     f"(?<!应[收付])(?:(?P<spent>{_any(_SPENT)}){_SHARE}"
-    f"|(?:{_any(name for names in _EVERY for name in names if not name.isascii())})(?!率)"
+    f"|(?:{_any(name for names in _EVERY for name in names if not name.isascii())})(?!率|周转)"
     f"|(?P<short>{_any(set(_SHORT) - {'现金', '现金流', '现金流量', '债务'})}"
     r"|(?<![净方地外])债务(?![重净工融投证人风])"
     r"|(?<!投资|筹资|融资|活动|所[得用])(?<!产生的|使用的)现金流量?+(?![表入出对套折贴])"
