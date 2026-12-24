@@ -41,7 +41,7 @@ DEADLINE_S = 2.0
 CACHED = 20000
 
 _BOS, _EOS, _PAD, _UNKNOWN = 2, 1, 0, 3
-_BREAKS = re.compile(r"(\n{1,31})")
+_BREAKS = re.compile(r"(\n{1,31}|\t{2,31})")
 
 Marks = Callable[[], "list[float] | None"]
 Scorer = Callable[[str, Sequence[str]], Marks]
@@ -50,7 +50,7 @@ Scorer = Callable[[str, Sequence[str]], Marks]
 class Tokens:
     """切词：相邻两截拼起来在词表里就能并，排在前面的词先并，一样前的先并左边的（SentencePiece 的 BPE）。
 
-    切出来和模型自带的 tokenizers 库一字不差（2 万多段库里的原文比过），省得为它装十来个包。
+    切出来和模型自带的 tokenizers 库一样（库里 9 万多段原文比过），省得为它装十来个包。
     """
 
     def __init__(self, words: Sequence[str]) -> None:
@@ -101,10 +101,10 @@ class Tokens:
 
     def encode(self, text: str) -> list[int]:
         out: list[int] = []
-        for part in _BREAKS.split(text):  # 换行自成一个词，前后各自从头切
+        for part in _BREAKS.split(text):  # 换行、几个连着的制表符自成一个词，前后各自从头切
             if not part:
                 continue
-            if part[0] == "\n" and part in self.rank:
+            if part[0] in "\n\t" and part in self.rank:
                 out.append(self.rank[part])
                 continue
             part = part.replace(" ", "▁")

@@ -1,13 +1,14 @@
-"""把教好的重排小模型写成网站用的两个文件：一张紧凑的 ONNX 图（权重 int8）和一份精简的词表。
+"""把重排小模型写成网站用的两个文件：一张紧凑的 ONNX 图（权重 int8）和一份精简的词表。
 
-    python tools/rerank_model/build.py 模型目录 用到的词.json 输出目录
+    python tools/rerank_model/build.py 模型目录 正文.jsonl 输出目录
+    python tools/rerank_model/build.py 模型目录 rerank_model/tokens.json 输出目录
 
-模型目录是 transformers 存的那样（config.json、model.safetensors、tokenizer.json），只认 ModernBERT 带一个分数的那种。
-官方导出的图旋转位置、注意力都是几十个小算子拼的；这里直接用 onnxruntime 自带的合并算子，同一套权重快一倍，
-浮点算出来的分和原来差不到百分之三。要装 numpy、onnx。
+模型目录是 transformers 存的那样（config.json、model.safetensors、tokenizer.json），先过一遍 smooth.py；只认 ModernBERT
+带一个分数的那种。官方导出的图旋转位置、注意力都是几十个小算子拼的；这里直接用 onnxruntime 自带的合并算子，同一套权重快
+一倍，浮点算出来的分和原来差不到百分之三。要装 numpy、onnx，数词时还要 tokenizers。
 
-用到的词是一个 {词: 多少段里有} 的表（teach.py 数出来的）：25 万个词的词表里，库里的原文只用到三万来个。
-没留下的词照样读得了，切成更短的几截。
+25 万个词的词表里，库里的原文只用到三万来个。正文是一行一个 {"text": …}，库里每一段一行，数出每个词几段里有；
+给的是上一次的 tokens.json，就照那一份留。没留下的词照样读得了，切成更短的几截。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import json
 import struct
 import sys
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -50,10 +52,24 @@ def _common(word: str) -> bool:
         return False
 
 
-def kept_words(tokenizer: dict, used: dict[str, int]) -> list[int]:
+def seen_words(path: Path, texts: Path) -> set[str]:
+    """正文里够多段用到的词；给的是词表，就是那一份里的。"""
+    if texts.suffix == ".json":
+        return set(json.loads(texts.read_text(encoding="utf-8")))
+    from tokenizers import Tokenizer
+
+    cut, used = Tokenizer.from_file(str(path)), Counter()
+    cut.no_truncation()  # 存下来的切词器带着截断的设置，只给一截字会报错
+    with texts.open(encoding="utf-8") as lines:
+        for line in lines:
+            used.update(set(cut.encode(json.loads(line)["text"], add_special_tokens=False).tokens))
+    return {word for word, many in used.items() if many >= SEEN_LEAST}
+
+
+def kept_words(tokenizer: dict, seen: set[str]) -> list[int]:
     """留下哪些词（原来的编号，从小到大）：编号就是谁先并的次序，不能打乱。"""
     vocab = tokenizer["model"]["vocab"]
-    kept = {number for word, number in vocab.items() if used.get(word, 0) >= SEEN_LEAST or _common(word)}
+    kept = {number for word, number in vocab.items() if word in seen or _common(word)}
     kept |= {number for word, number in vocab.items() if word.startswith("<0x") and word.endswith(">")}
     # 开头结尾、补空位、不认识，和一到几十个连着的换行。
     kept |= {token["id"] for token in tokenizer["added_tokens"] if token["id"] < 4 or not token["content"].strip("\n")}
@@ -169,9 +185,9 @@ def model(config: dict, weight: dict[str, np.ndarray], kept: list[int]) -> onnx.
 
 
 def main() -> None:
-    source, used, out = (Path(argument) for argument in sys.argv[1:4])
+    source, texts, out = (Path(argument) for argument in sys.argv[1:4])
     tokenizer = json.loads((source / "tokenizer.json").read_text(encoding="utf-8"))
-    kept = kept_words(tokenizer, json.loads(used.read_text(encoding="utf-8")))
+    kept = kept_words(tokenizer, seen_words(source / "tokenizer.json", texts))
     names = {number: word for word, number in tokenizer["model"]["vocab"].items()}
     names |= {token["id"]: token["content"] for token in tokenizer["added_tokens"]}
     out.mkdir(parents=True, exist_ok=True)

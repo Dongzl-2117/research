@@ -3817,12 +3817,32 @@ REREAD_AHEAD = 10
 
 
 def _as_asked(query: Query, scope: Scope, chosen: Scope) -> str:
-    """小模型读的问题。只在他名下找的，把名字拿掉：方伟自己写的段落里不会写「方伟」。排除的词也拿掉。"""
+    """小模型读的问题：它只管这几个字和一段原文对不对得上，所以只留问的是哪件事。
+
+    排除的词拿掉。只在他名下找的，名字拿掉：方伟自己写的段落里不会写「方伟」。问某人怎么看的，人名和「怎么看」都拿掉：
+    候选已经只剩他写的、写到他的，留着这几个字，写着「阿段怎么看」的就排到讲得出道理的前面。拿掉以后只剩一家公司的，
+    和只搜公司名一样，问它的商业模式。
+    """
     text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.raw))
     if scope.source_ids != chosen.source_ids:
         for name in query.authors:
             text = text.replace(name, " ")
+    persons = people.named(text)
+    if query_words.VIEWED.search(text) and (persons or query.authors or query.bare):
+        for start, end, _names in reversed(persons):
+            text = text[:start] + " " + text[end:]
+        text = query_words.VIEWED.sub(" ", text)
+        if BUSINESS not in text and query.companies and not _besides_companies(query, text):
+            text = f"{text} {BUSINESS}"
     return " ".join(text.split()) or query.raw
+
+
+def _besides_companies(query: Query, text: str) -> bool:
+    """拿掉公司名以后，还写了别的没有。"""
+    names = {form for term in query.terms if term.kind == "company" for form in term.forms}
+    for name in sorted(names, key=len, reverse=True):
+        text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
+    return any(char.isalnum() and char not in "的对吗呢啊吧嘛么了" for char in text)
 
 
 def _unread(query: Query, fragment: Fragment, business: float) -> float:

@@ -122,15 +122,15 @@ def test_only_the_front_is_read_and_one_article_is_left_alone(library, monkeypat
     assert len(reader.seen) == 1
 
 
-def test_asked_what_one_author_thinks_the_name_is_not_part_of_the_question(library):
-    """他自己写的段落里不会写自己的名字：范围收到他名下以后，小模型读的问题里不带名字。排除的词也不带。"""
+def test_asked_what_one_author_thinks_only_the_matter_is_left_of_the_question(library):
+    """他自己写的段落里不会写自己的名字：范围收到他名下以后，小模型读的问题里不带名字和「怎么看」。排除的词也不带。"""
     store, search = library
     store("answer", ANSWER)
     reader = Reader()
     rerank.use_scorer(reader)
     search("王小明怎么看仓储会员店赚钱 -茅台")
     search("仓储会员店赚钱")
-    assert [question for question, _read in reader.seen] == ["怎么看仓储会员店赚钱", "仓储会员店赚钱"]
+    assert [question for question, _read in reader.seen] == ["仓储会员店赚钱", "仓储会员店赚钱"]
 
 
 def test_the_note_about_more_passages_stays_on_the_last_one_of_the_article(library):
