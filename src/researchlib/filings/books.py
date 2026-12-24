@@ -13,12 +13,13 @@ from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
 
-from researchlib.filings import FORMAT, bridge, causes, sections, split
+from researchlib.filings import FORMAT, bridge, causes, relations, sections, split
 from researchlib.filings.bridge import Bridge, Item
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, YEAR, Ledger, Period, Reader
+from researchlib.filings.papers import RELATIONS
 from researchlib.filings.split import Part, Split
-from researchlib.sources import REPORT_KINDS
+from researchlib.sources import OFFICIAL_KINDS, REPORT_KINDS
 from researchlib.visibility import visible_sql
 
 # ledger、split、bridge、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
@@ -237,9 +238,11 @@ def rebuild_if_stale(settings) -> int:
         conn.close()
 
 
-def load(conn, *, company_id: int | None = None, article_ids: Sequence[int] | None = None) -> list[Filing]:
-    """一家公司的、或者这几份财报，报告期新的在前，同一期的晚发的在前。停用的来源、隐藏的不算。"""
-    rows = conn.execute(
+def _rows(
+    conn, kinds: Iterable[str], company_id: int | None, article_ids: Sequence[int] | None,
+) -> list[dict]:
+    """这几类来源里一家公司的、或者这几份，报告期新的在前，同一期的晚发的在前。停用的来源、隐藏的不算。"""
+    return conn.execute(
         f"""
         SELECT a.id, a.title, a.published_at, a.created_at, a.raw_meta, m.company_id, f.body
         FROM article_mentions m
@@ -250,11 +253,55 @@ def load(conn, *, company_id: int | None = None, article_ids: Sequence[int] | No
           AND (%(ids)s::bigint[] IS NULL OR a.id = ANY(%(ids)s))
         ORDER BY a.raw_meta->>'period_end' DESC, a.published_at DESC NULLS LAST, a.id DESC
         """,
-        {"kinds": sorted(REPORT_KINDS), "company": company_id,
+        {"kinds": sorted(kinds), "company": company_id,
          "ids": None if article_ids is None else list(article_ids)},
     ).fetchall()
-    found = [_filing(row) for row in rows]
+
+
+def load(conn, *, company_id: int | None = None, article_ids: Sequence[int] | None = None) -> list[Filing]:
+    """一家公司的、或者这几份财报，报告期新的在前，同一期的晚发的在前。"""
+    found = [_filing(row) for row in _rows(conn, REPORT_KINDS, company_id, article_ids)]
     return [_with_last_year(_with_quarter(one, found), found) for one in found]
+
+
+@dataclass(frozen=True)
+class Paper:
+    """财报以外的一份官方文件：没有报告期，也没有报表。kind 是 papers.KINDS 里的名字（prospectus 招股书……）。"""
+
+    id: int
+    title: str
+    company_id: int
+    kind: str
+    published_at: datetime
+    url: str
+
+
+def papers(conn, *, company_id: int | None = None, article_ids: Sequence[int] | None = None) -> list[Paper]:
+    """一家公司的、或者这几份招股书、投资者问答，新的在前。"""
+    rows = _rows(conn, OFFICIAL_KINDS - REPORT_KINDS, company_id, article_ids)
+    return [
+        Paper(row["id"], row["title"], row["company_id"], str((row["raw_meta"] or {}).get("paper") or ""),
+              row["published_at"], str((row["raw_meta"] or {}).get("url") or ""))
+        for row in rows if row["published_at"]]
+
+
+def questions(conn, papers: Iterable[Paper]) -> dict[int, list[tuple[str, int]]]:
+    """投资者问答里问了什么：{哪一份: [(问题, 答在第几段)]}。
+
+    问题是段落的小标题，答里分的小节不算。管理层先讲一段的，后面跟着的小标题是讲稿的提纲（「行业方面」「快运：深耕工
+    业」），到第一个问题为止都不算。
+    """
+    found: dict[int, list[tuple[str, int]]] = {}
+    for row in conn.execute(
+            """
+            SELECT article_id, split_part(heading, ' › ', 1) AS title, min(ord) AS at FROM article_chunks
+            WHERE article_id = ANY(%s) AND lang = '' AND heading <> '' GROUP BY 1, 2 ORDER BY 1, 3
+            """,
+            ([one.id for one in papers if one.kind == RELATIONS],)):
+        asked = found.setdefault(row["article_id"], [])
+        if not asked or asked[-1][0] != relations.INTRO or row["title"].endswith(relations.ASKS):
+            asked.append((row["title"], row["at"]))
+    return found
 
 
 def _with_last_year(filing: Filing, others: Iterable[Filing]) -> Filing:

@@ -16,6 +16,9 @@ from researchlib.filings.article import parse
 from researchlib.filings.pdf import Block, Filing, join_text
 from researchlib.filings.select import article_md
 
+# 管理层自己先讲的那一段的小标题；问题的结尾，太长截断了的也算。
+INTRO = "管理层介绍"
+ASKS = ("？", "?", "……")
 _NUMERALS = "一二三四五六七八九十"
 
 # ---------------------------------------------------------------- 哪些是谈话内容
@@ -341,7 +344,7 @@ def blocks_of(found: list[Exchange]) -> list[Block]:
     for one in found:
         if one.answer and not one.asked:
             one.answer[0].text = _OPENING.sub("", one.answer[0].text)
-        title = _headline(one.question) if one.asked else one.question or "管理层介绍"
+        title = _headline(one.question) if one.asked else one.question or INTRO
         out.append(Block("h", one.page, title, 3, bold=True, last_page=one.page))
         if one.asked and len(one.question) > HEAD:
             out.append(Block("p", one.page, f"问：{one.question}", last_page=one.page))
@@ -360,5 +363,5 @@ def convert(source, url: str = "") -> tuple[str, int]:
 def lead(body_md: str) -> str:
     """问了什么。一个问题也没有的（管理层自己讲的），是头一句话。"""
     parts = parse(body_md)
-    asked = [part.text for part in parts if part.kind == "h" and part.text.endswith(("？", "?", "……"))]
+    asked = [part.text for part in parts if part.kind == "h" and part.text.endswith(ASKS)]
     return "".join(asked) or next((part.text for part in parts if part.kind == "p"), "").partition("。")[0]
