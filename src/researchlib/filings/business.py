@@ -1,0 +1,341 @@
+"""财报里讲公司的话：怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险。
+
+一份年报在报表前面有整节整节的字讲这些：A 股的「经营模式」「核心竞争力分析」「行业格局和趋势」「公司发展战略」
+「可能面对的风险」，美股年报的业务介绍。读者问「怎么赚钱」「护城河」，公司写的是「经营模式」「核心竞争力」，按字面找不到，
+找到的多半是报表里沾边的一行：问风险，摆出来的是「一般风险准备」（12-25 拿 62 家各问五样量出来的）。所以先照标题找到
+专门讲它的那一节，再从里面挑最像在讲它的几句。怎么问、写在哪一节、哪一句在讲，见 subjects。公司的原话一个字不改。
+
+纯文字，不连库、不调模型。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from itertools import takewhile
+from typing import NamedTuple
+
+from researchlib import readable
+from researchlib.ask_quotes import sentences
+from researchlib.filings import row
+from researchlib.filings.glossary import as_filed
+from researchlib.filings.subjects import RISKS, SUBJECTS, Subject, any_of
+
+# 说了等于没说的：「核心竞争力未发生重大变化」「具体可参见 2025 年年度报告」「公司需遵守……的披露要求」。
+_STUB = any_of(
+    r"(?:未|没有|无)(?:发生)?(?:重大|实质性?|明显|显著)?的?(?:不利)?(?:变化|变动|改变)|需?遵守[^。]{0,60}(?:指引|披露要求)|详见",
+    r"(?:可|请)?(?:参见|参阅|参考|查阅)[^。]{0,40}(?:报告|章节?|[一二三四五六七八九十\d]节|附注|内容|部分)",
+    r"无任何(?:其他)?(?:重大投资|未来计划)|不构成[^。]{0,20}(?:承诺|保证)",
+    r"\b(?:see|refer to|set forth in|included (?:in|under)|incorporated (?:herein )?by reference)\b[^.]{0,80}"
+    r"(?:\b(?:item|part|note|section|report)\b|“|\")",
+    r"\bfiscal year (?:is|ends|ending)\b|\b5[23]-week\b|\breportable segments?\b|\bone operating segment\b",
+    r"\bincorporated (?:in|under)\b|\bforward-looking\b|\bused (?:herein|in this)\b|\bin this (?:annual )?report\b",
+    r"\bpurchase orders?\b")
+# 得了什么奖，说的不是凭什么。
+_PRIZE = any_of(
+    r"荣[获膺]|获评|入选|上榜|跻身|斩获|奖项|大奖|称号|荣誉|百强|500\s?强|信用评级|满意度|(?:绿色|灯塔|示范)工厂",
+    r"\bawards?\b|\brecognized (?:as|by)\b|\bnamed (?:one|a|the)\b|\branked\b")
+_FIGURES = re.compile(r"\d[\d,.]*+\s?(?:[%％]|亿|万|百万|billion|million|percent)|介乎", re.I)
+# 哪一家都有的：说了宏观经济、汇率、政策，还是不知道这家公司怕什么。
+_COMMON = any_of(
+    r"宏观|经济(?:波动|形势|环境|周期)|汇率|外汇|(?<!毛)(?<!净)利率|政策|法[律规]|合规|不可抗力|自然灾害|舆情|疫情|安全生产",
+    r"环[境保]保?护?风险|财务风险|管理风险|人才",
+    r"\b(?:macroeconomic|economic conditions|exchange rates?|laws? and regulations|natural disasters|pandemic)\b")
+# 说的是大环境，不是公司怎么做。
+_BACKGROUND = re.compile(r"(?:展望|当前|近年来|目前|随着|过去|近期|从[^，。]{2,12}看|20\d\d\s?年)[^公集本我]{0,120}$")
+_ITSELF = any_of(r"公司|集团|我们|本行", r"\bwe\b|\bour\b|\bthe (?:company|firm)\b")
+_NUMBER = r"(?:[（(][一二三四五六七八九十\d]{1,2}[)）]|[一二三四五六七八九十\d]{1,2}[、.．)）](?!\d)|[①-⑳])"
+_NUMBERED = re.compile(rf"\s*(?:{_NUMBER}[、.．]?|[A-Z]\.(?=[A-Z]\w))\s*")
+# 一条的开头：「1、品牌优势」「（一）宏观经济波动风险」「一是」「• 」。
+_POINT = re.compile(
+    rf"\s*(?:{_NUMBER}|第?[一二三四五六]是|其[一二三四五六]|[•●■◆◦▪‧·–—-]\s?|首先|其次|再次|最后)")
+# 「Competition. We compete with …」「• Facebook. Facebook helps …」：小标题和正文写在一行。
+_INLINE = re.compile(
+    r"\s*(?:[•●■◆◦▪]\s*)?(?!(?:We|Our|It|Its|This|These|They|In|As|The|There) )"
+    r"([A-Z][\w&’'/+-]*(?:〔[^〕]*〕)?(?: [\w&’'/,+-]+(?:〔[^〕]*〕)?){0,5})[.:]\s+(?=[A-Z“\"])")
+_NO_TITLE = re.compile(r"[%％▲▼↑↓]|^\W*$")
+_NOTE = re.compile(r"〔[^〕]*〕")
+# 每一格都写着字的一行表：「6：项目名称 ……；进展或阶段性成果 ……；拟达到目标 ……」。
+_WORDY_ROW = re.compile(r"[^：；。]{1,30}：[^：；。\s]{2,14} [^；]+；[^：；。\s]{2,14} ")
+SHOWS = 3  # 一条一条列着讲的，最多摆几条
+MOST = 1.5 * readable.SHOWN  # 一共摆多长
+_LEAST = 12  # 比这还短的一句说不出什么
+_TITLE = 40  # 正文里的小标题最长多少字
+_NEAR = 1.5  # 分数差这么多以内的，讲得差不多清楚
+_OWN, _ROOMY, _CHAPTER, _ELSEWHERE = 3.0, 1.5, 0.5, 0.0  # 在专门的一节里，在装着好几样的大标题底下，在那几章里
+
+
+class Said(NamedTuple):
+    """一份财报里公司自己讲这一样的话。at、lines：先摆哪几句，各在第几段。section：讲它的几段，最像在讲它的在前。
+    kinds：要摆的几样讲了几样。amount：讲它的几章里一共讲了多少；只在别处带到一句的，是 0。"""
+
+    at: tuple[int, ...]
+    lines: tuple[str, ...]
+    section: tuple[int, ...]
+    kinds: int
+    amount: int
+
+
+class _Line(NamedTuple):
+    """财报正文里的一行。path：在哪几层标题下面，正文里的小标题（茅台的「2.公司竞争优势。」）接在后面。"""
+
+    at: int  # 第几段
+    path: tuple[str, ...]
+    text: str
+    title: str  # 这一条的小标题，照它的原样；写在前面几段的，是空的
+    item: int  # 第几条：换一节、换一个小标题、「（1）」「一是」开头的一行，都是新的一条
+    starts: bool  # 一条的头一行
+    opens: bool  # 换一节、换一个小标题以后的头一行
+    late: int  # 在这一节的第几段
+    more: tuple[str, ...]  # 「主要竞争对手包括：」下面一条条列着的
+
+
+class _Sentence(NamedTuple):
+    line: _Line
+    text: str
+    head: bool  # 一行的头一句
+    place: float  # _OWN、_ROOMY、_CHAPTER
+    scores: tuple[float, ...]  # subject.says 的每一样，多像在讲它；没讲的是 0 以下
+
+    @property
+    def score(self) -> float:
+        return max(self.scores)
+
+    @property
+    def title(self) -> str:
+        return self.line.title if self.head else ""
+
+    @property
+    def more(self) -> tuple[str, ...]:
+        return self.line.more if self.line.text.endswith(self.text) else ()
+
+
+def asked(text: str) -> tuple[Subject, ...]:
+    """问的是哪几样，照问的先后。text 是公司名已经换成空格的问题。"""
+    found = [(match.start(), subject) for subject in SUBJECTS if (match := subject.asked.search(text))]
+    return tuple(subject for _at, subject in sorted(found, key=lambda one: one[0]))
+
+
+def besides(text: str, subjects: Iterable[Subject]) -> str:
+    """去掉这几样的问法，还问了什么。和 text 一样长。"""
+    for subject in subjects:
+        text = subject.asked.sub(lambda match: " " * len(match[0]), text)
+    return text
+
+
+def told(
+    chunks: Sequence[Mapping], subject: Subject, names: Iterable[str] = (), about: Sequence[Sequence[str]] = (),
+) -> Said | None:
+    """chunks 是一份财报的各段，names 是这家公司的几种叫法。about 是还问了的几样东西，每样几种叫法（「英伟达 数据中心
+    竞争对手」里的数据中心）：只要写到它们的。没讲的是 None。"""
+    called = _called(names)
+    every = [one for line in _lines(chunks, subject) for one in _sentences(line, subject, called)
+             if all(_writes(line.title + one.text, forms) for forms in about)]
+    if not every:
+        return None
+    if subject.listed and (nearest := max(one.place for one in every)) > _CHAPTER:
+        best = _several([one for one in every if one.place == nearest], common=subject is RISKS)
+    else:
+        best = _each(every, subject)
+    best.sort(key=every.index)
+    shown = list(dict.fromkeys(
+        (one.line.at, text) for one in best for text in (one.title, one.text, *one.more) if text))
+    order = sorted({one.line.at for one in every}, key=lambda at: -max(one.score for one in every if one.line.at == at))
+    return Said(
+        tuple(at for at, _text in shown), tuple(text for _at, text in shown), tuple(order),
+        sum(any(one.scores[kind] > 0 for one in every if one.place >= _CHAPTER) for kind in range(len(subject.says))),
+        sum(readable.measure(one.text) for one in every if one.place >= _CHAPTER))
+
+
+def fullest(filings: Sequence[Said | None]) -> int | None:
+    """几份财报（新的在前）里挑哪一份：讲得最全的，差不多全的挑最近的。半年报常常只有一句「没有重大变化」。"""
+    kinds = max((said.kinds for said in filings if said), default=0)
+    fits = [(at, said) for at, said in enumerate(filings) if said and said.kinds == kinds]
+    most = max((said.amount for _at, said in fits), default=0)
+    return next((at for at, said in fits if said.amount >= 0.6 * most), None)
+
+
+def _called(names: Iterable[str]) -> Callable[[str], str]:
+    """认句子的时候，公司自己的名字一律换成「公司」：「美的是一家……」就是「公司是一家……」。"""
+    known = [re.escape(name) for name in sorted({name for name in names if len(name) > 1}, key=len, reverse=True)]
+    latin, others = ("|".join(name for name in known if name.isascii() is kind) for kind in (True, False))
+    # 「TSMC Washington」「Disney Store」是它底下的一家，不是它。
+    ours = re.compile(
+        rf"\b(?:{latin or '(?!)'})(?:,? (?:Inc|Corp(?:oration)?|Co(?:mpany)?|Ltd|Limited|Holdings|N\.V|plc"
+        r"|Wholesale Corporation|& Co)\b\.?)?(?![\w-]| (?-i:[A-Z])[a-z]|, LLC)", re.I)
+    named = re.compile(others or "(?!)")
+    return lambda text: named.sub("公司", ours.sub("the company", text))
+
+
+def _place(path: Sequence[str], subject: Subject) -> float | None:
+    """标题是 path 的一段，离专门讲 subject 的那一节多近。不相干的是 None。"""
+    def deepest(pattern: re.Pattern | None) -> int | None:
+        return next((at for at in reversed(range(len(path))) if pattern and pattern.search(path[at])), None)
+
+    def apart(names: Iterable[str]) -> bool:  # 底下的小标题写明是讲别的一样的
+        return any(other.section.search(name) for name in names for other in SUBJECTS if other is not subject)
+
+    if subject.aside and subject.aside.search(path[-1]):
+        return None
+    if (at := deepest(subject.section)) is not None and not (subject.mixed and apart(path[at + 1:])):
+        return _OWN
+    if subject.within and subject.within.search(" › ".join(path)):
+        return _OWN
+    if (at := deepest(subject.roomy)) is not None and not apart(path[at:]):
+        return _ROOMY
+    if deepest(subject.chapter) is not None:
+        return _CHAPTER
+    return None if deepest(subject.elsewhere) is None else _ELSEWHERE
+
+
+def _lines(chunks: Sequence[Mapping], subject: Subject) -> Iterator[_Line]:
+    """讲它的几节里写成句子的各行，照先后。表格的行不要。"""
+    before: tuple[str, ...] | None = None
+    under: list[tuple[str, str]] = []  # 现在在正文里的哪几层小标题下面：（编号的写法，标题）
+    item = 0
+    for at, chunk in enumerate(chunks):
+        names = _NOTE.sub("", chunk["heading"] or "").split(" › ")
+        path = tuple(_NUMBERED.sub("", name.strip(), count=1) for name in names)
+        if path != before:
+            before, under, late, opens = path, [], 0, True
+        if _place(path, subject) is None and not under and not any(
+                subject.section.search(line[:_TITLE]) for line in chunk["body"].split("\n")):
+            continue
+        title = ""
+        lines = [line for line in readable.tidy(chunk["body"])
+                 if not ((cells := row(line)) and cells.values or _WORDY_ROW.match(line))]
+        pointed = opens or any(map(_POINT.match, lines))
+        for number, text in enumerate(lines):
+            after = lines[number + 1] if number + 1 < len(lines) else ""
+            if found := _titled(text, lines[number - 1] if number else "", after):
+                style, name, rest = found
+                level = next((level for level, (other, _name) in enumerate(under) if other == style), len(under))
+                under[level:] = [(style, name)]
+                title, opens, text = text[:len(text) - len(rest)].strip(), True, rest
+                if not rest:
+                    continue
+            listing = text.rstrip().endswith((":", "："))
+            more = takewhile(_POINT.match, lines[number + 1:number + 5]) if listing else ()
+            starts = opens or _POINT.match(text) is not None or not pointed
+            item += starts
+            yield _Line(
+                at, (*path, *(name for _style, name in under)), text, title, item, starts, opens, late, tuple(more))
+            opens = False
+        late += 1
+
+
+def _titled(text: str, before: str, after: str) -> tuple[str, str, str] | None:
+    """正文里的一行小标题：编号的写法、标题、写在同一行的正文。before、after 是上一行、下一行。
+
+    「3、科学合理安排资金。」这样一条条写完的短句不是标题：前后挨着的也是这样编号的。
+    """
+    if inline := _INLINE.match(text):
+        return "", inline[1], text[inline.end():]
+    plain, number = text.strip(), _NUMBERED.match(text)
+    if readable.measure(plain) >= _TITLE or plain.endswith(tuple("；;!?！？，,、")) or _NO_TITLE.search(plain) or (
+            plain[:1] in "（(" and not number):
+        return None
+    style = _style(text)
+    if plain.endswith(tuple("。.：:")) and (not number or style in (_style(before), _style(after)) or not after):
+        return None
+    return style, plain[number.end() if number else 0:].rstrip("。.：: "), ""
+
+
+def _style(text: str) -> str:
+    """「1、」「2、」是同一种编号，「（一）」是另一种。没有编号的是空的。"""
+    number = _NUMBERED.match(text)
+    return re.sub(r"\d+", "1", re.sub(r"[一二三四五六七八九十]+", "一", number[0])).strip() if number else ""
+
+
+def _sentences(line: _Line, subject: Subject, called: Callable[[str], str]) -> Iterator[_Sentence]:
+    """一行里讲它的几句。说了等于没说的不要。"""
+    place, head = _place(line.path, subject), True
+    if place is None:
+        return
+    for text in _split(line.text):
+        plain = called(as_filed(text))
+        if len(text) < _LEAST or _STUB.search(plain) or _PRIZE.search(plain) or (
+                subject.aside and subject.aside.search(plain)):
+            continue
+        scores = _scores(plain, line, subject, place, head and line.opens)
+        if max(scores) > 0:
+            yield _Sentence(line, text, head, place, scores)
+        head = False
+
+
+def _scores(text: str, line: _Line, subject: Subject, place: float, first: bool) -> tuple[float, ...]:
+    """first：一节、一条的头一句。"""
+    figures = len(_FIGURES.findall(text))
+    minus = min(1.5, 0.1 * line.late) + (readable.measure(text) > readable.SHOWN) + (figures > 1)
+    aside = _BACKGROUND.match(text) is not None
+    minus += 2 * aside
+    out = []
+    for says in subject.says:
+        strong, weak = (min(2, len({found[0].casefold() for found in pattern.finditer(text)}))
+                        for pattern in (says.plainly, says.near))
+        titled = says.titled is not None and any(map(says.titled.search, line.path[-2:]))
+        # 专门的一节里没有一句明说的：公司介绍自己的头一句，一条条列着讲的每一条的头一句，别的头一句。
+        itself = _ITSELF.search(text) is not None
+        opening = place == _OWN and (
+            titled and not figures and (itself if says.first else first)
+            or says.loose and first and (not subject.listed or line.title or itself and not line.late))
+        told = strong or not aside and (opening or weak and (titled or place > _CHAPTER and says.loose))
+        out.append(2 * strong + weak + place + 2 * titled + bool(line.more) - minus if told else -9.0)
+    return tuple(out)
+
+
+def _split(line: str) -> Iterator[str]:
+    for start, end in sentences(line):
+        for mark in readable.ENGLISH_END.finditer(line, start, end):
+            yield line[start:mark.end()].strip()
+            start = mark.end()
+        if line[start:end].strip():
+            yield line[start:end].strip()
+
+
+def _each(every: list[_Sentence], subject: Subject) -> list[_Sentence]:
+    """要摆的几样，每样挑一句。"""
+    chosen: list[_Sentence] = []
+    for kind, says in enumerate(subject.says):
+        fits = [one for one in every if one.scores[kind] > 0]
+        enough = max((one.scores[kind] for one in fits), default=0) - _NEAR
+        if any(one.scores[kind] > max(0, enough) for one in chosen):
+            continue  # 挑出来的那一句已经讲了：开市客的「仓储门店……靠低价、少品种做出高销量」
+        if says.first and fits:
+            nearest = max(one.place for one in fits)
+            fits = [one for one in fits if one.place == nearest and (one.line.late < 3 or nearest < _OWN)] or fits
+        # 一句话两样都讲了的更好。只要一样的（凭什么赢），摆两句。
+        best = sorted(fits, key=lambda one: -one.scores[kind] - sum(score > 0 for score in one.scores))
+        chosen += [one for one in best[:1 if len(subject.says) > 1 else 2] if one.score > best[0].score - _NEAR]
+    return _within(chosen)
+
+
+def _several(every: list[_Sentence], *, common: bool) -> list[_Sentence]:
+    """一条一条列着讲的，每条摆头一句，挑最像在讲它的几条。common：哪一家都有的那几条（宏观经济、汇率）不摆，除非只剩它们。"""
+    if common:  # 讲风险的，头一句常常是背景
+        items: dict[int, list[_Sentence]] = {}
+        for one in every:
+            items.setdefault(one.line.item, []).append(one)
+        heads = [max(item, key=lambda one: one.score) for item in items.values()]
+        telling = [one for one in heads if not _COMMON.search(as_filed(one.title + one.text))]
+        return _within((telling if len(telling) > 1 else heads)[:SHOWS])
+    heads = [one for one in every if one.head and one.line.starts] or every
+    apart = {as_filed(one.text): one for one in reversed(heads)}  # 顺丰的同一句话在致股东的信里又写了一遍
+    best = sorted(apart.values(), key=lambda one: (-one.score, every.index(one)))[:SHOWS]
+    return _within(sorted(best, key=every.index))
+
+
+def _within(chosen: list[_Sentence]) -> list[_Sentence]:
+    """一共摆不超过 MOST，头一句总是摆。"""
+    kept, size = [], 0
+    for one in chosen:
+        size += sum(map(readable.measure, (one.title, one.text, *one.more)))
+        if kept and size > MOST:
+            break
+        kept.append(one)
+    return kept
+
+
+def _writes(text: str, forms: Sequence[str]) -> bool:
+    folded = text.casefold()
+    return any(form and form.casefold() in folded for form in forms)

@@ -5,13 +5,14 @@
 - explain、critique：按固定的（或模型补的）几个方面各找一遍，一篇里多取几段。explain 另外单找一遍新近的。
 - compare：两家各找一遍，再找同时谈到两家的，三份合起来，谁也不会把对方挤掉。
 - explain、compare、critique：收了财报的公司，把它自己的利润表带上（ask_books）。按相关度找，财报里排在前面的是
-  各地区收入、成本明细这类段落，利润表本身进不来，一笔账只好从作者文章里的约数凑。
+  各地区收入、成本明细这类段落，利润表本身进不来，一笔账只好从作者文章里的约数凑。公司在财报里自己讲生意、对手、
+  长处、战略、风险的那几节也带上（_with_words）。
 - change：先列出这位作者写过这家公司的全部文章，再保证每篇至少有一段。只按相关度取，前几十名会漏掉转折和
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
   别的问法照样用它的数。
 - free：问的是财报这份文件的（「分析一下拼多多最近的财报」），把那一份读全，最多占一半的份量；问公司报的一个数、没提
-  财报的，公司讲它的那一段也读（_with_filings）。
+  财报的，公司讲它的那一段也读；问怎么赚钱、对手是谁的，读公司自己讲这个的那几节（_with_filings）。
 - day：这一天的几篇整篇给，再拿每一篇的要点去更早的文章里找：同一位作者从前怎么说，别的作者怎么看。
 - line、here：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
@@ -25,6 +26,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from itertools import chain, islice, zip_longest
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -34,6 +36,7 @@ from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk
 from researchlib.filings import plain, title_parts
 from researchlib.filings import row as cells_in
 from researchlib.filings.accounts import FIGURES, figures
+from researchlib.filings.subjects import EARNING, RISKS, RIVALS, STRENGTHS, SUBJECTS, Subject
 from researchlib.mentions import iter_alias_specs, load_company_rows
 from researchlib.own_words import OwnWords
 from researchlib.retrieval import (
@@ -44,6 +47,7 @@ from researchlib.retrieval import (
     CONTEXT_PURPOSES,
     CONTEXT_SHARE,
     Budget,
+    CompanyTold,
     Passage,
     Query,
     Retrieval,
@@ -60,6 +64,8 @@ from researchlib.retrieval import (
     mechanism_scores,
     official_ids,
     retrieve,
+    told_by_company,
+    told_of,
 )
 from researchlib.sources import authored_sources, timeline_sources
 from researchlib.web.queries import Scope, scope_clause
@@ -80,6 +86,8 @@ FILINGS_READ = 4
 TABLES_ONLY = 2000
 _QUARTER = re.compile(r"第[一三]季度报告$")
 _SENTENCE = re.compile(r"。|[a-z]\.(?:\s|$)")
+# 公司在财报里自己讲生意的（filings.business），一样最多读几段，一家一共最多几段。
+EACH_SUBJECT, EACH_COMPANY = 3, 10
 # 美股年报开头这一章有几十页，讲公司做什么，数和原因都在后面几章（filings.glossary）。
 BUSINESS_CHAPTER = "业务介绍"
 # 按天的那一页：这一天的几篇整篇给，最多占这么多，别的留给更早的。
@@ -254,6 +262,30 @@ def _with_books(
     return _merge([[*books, *passages]], purpose) if books else passages
 
 
+def _in_their_words(told: Iterable[CompanyTold]) -> list[Passage]:
+    """公司在财报里自己讲生意的那几节：每一样取最像在讲它的几段，照原来的先后。"""
+    out: list[Passage] = []
+    for rows, said in told:
+        nearest = chain.from_iterable(zip_longest(*(one.section[:EACH_SUBJECT] for one in said)))
+        places = dict.fromkeys(at for at in nearest if at is not None)
+        out += [_passage_from_row(rows[at]) for at in sorted(islice(places, EACH_COMPANY))]
+    return out
+
+
+def _with_words(
+    conn, passages: list[Passage], companies: list[dict], subjects: Iterable[Subject], scope: Scope, sources,
+    purpose: str,
+) -> list[Passage]:
+    """这几家公司在财报里自己怎么讲这几样的，排在最前面，一定带上。登记时先列的不多找这一遍。
+
+    按相关度找，进来的多半是报表：12-25 看「讲懂泡泡玛特」读的 238 段，财报有 17 段，全是收入、成本的明细。
+    """
+    if purpose == "display":
+        return passages
+    own = _in_their_words(told_of(conn, companies, [*subjects], scope, official_ids(sources)))
+    return _merge([[*own, *passages]], purpose) if own else passages
+
+
 def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     company, wanted = _known(conn, form["slots"]["company"]), _with_aspects(form, expansions)
     found = _recent_too(
@@ -262,6 +294,7 @@ def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
         ),
         scope, purpose, every=3,
     )
+    found.passages = _with_words(conn, found.passages, found.companies[:1], SUBJECTS, scope, sources, purpose)
     found.passages = _with_books(conn, found.passages, found.companies[:1], scope, sources, purpose)
     return found
 
@@ -279,6 +312,7 @@ def _compare(conn, form, scope, sources, purpose, expansions) -> Retrieval:
         ))
     passages = _merge([item.passages for item in found], purpose)
     both = [company for item in found[1:] for company in item.companies[:1]]
+    passages = _with_words(conn, passages, both, (EARNING, STRENGTHS, RIVALS), scope, sources, purpose)
     merged = replace(found[0], passages=_with_books(conn, passages, both, scope, sources, purpose))
     merged.companies = list({company["id"]: company for item in found for company in item.companies}.values())
     merged.terms = list(dict.fromkeys(term for item in found for term in item.terms))
@@ -299,6 +333,9 @@ def _debate(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     found = _search(conn, search_text(form), scope, sources, purpose, expansions, _budget(purpose))
+    found.passages = _with_words(
+        conn, found.passages, found.companies[:2], (RISKS, RIVALS), scope, sources, purpose,
+    )
     found.passages = _with_books(conn, found.passages, found.companies[:2], scope, sources, purpose)
     return found
 
@@ -325,7 +362,10 @@ def _with_filings(
         told = _reported(conn, found.query, within)
         return _merge([[*told, *found.passages]], purpose) if told else found.passages
     # 问里面哪一块的，搜索页最前面摆的那一段一定读到：最近那一份没讲分红的，它在前面那一份里。
-    first = [] if asked.whole else _filings_ahead(conn, found.query, *within, alone=False)[0]
+    first = _in_their_words(told_by_company(conn, found.query, *within))
+    if not first and not asked.whole:
+        ahead, _part = _filings_ahead(conn, found.query, *within, alone=False)
+        first = [passage for fragment in ahead for passage in fragment.blocks]
     reading = asked.reading(articles, FILINGS_READ)
     rows = {article["id"]: _article_rows(conn, replace(scope, article_id=article["id"])) for article in reading}
     others = [article for article in articles if article not in reading]
@@ -351,17 +391,20 @@ def _with_filings(
         own += part
         if not reading and others and sum(_length(passage) for passage in own) < enough:
             reading, others = others[:1], []
-    told = [passage for fragment in first for passage in fragment.blocks]
-    return _merge([[*own, *told, *found.passages]], purpose)
+    return _merge([[*own, *first, *found.passages]], purpose)
 
 
 def _reported(conn, query: Query, within: tuple) -> list[Passage]:
     """没说要看财报，问的是公司报的一个数、它为什么变（「特斯拉的毛利率为什么下降」）：搜「特斯拉财报 毛利率为什么下降」
     先摆的那一段也读。按相关度找，排在前面的是作者的文章；12-24 在线上试了 60 个这样的问题，14 个没读到这一段。
+    问的是它怎么赚钱、对手是谁的，读它自己讲这个的那几节。
     """
+    named = replace(query, raw=f"{query.raw} 财报")
+    if told := told_by_company(conn, named, *within):
+        return _in_their_words(told)
     if not plain.asks_a_number(query.raw):
         return []
-    ahead, _part = _filings_ahead(conn, replace(query, raw=f"{query.raw} 财报"), *within, alone=False)
+    ahead, _part = _filings_ahead(conn, named, *within, alone=False)
     return [passage for fragment in ahead for passage in fragment.blocks]
 
 
