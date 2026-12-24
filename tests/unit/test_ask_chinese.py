@@ -130,6 +130,16 @@ def test_the_ones_asked_for_in_short_may_leave_figures_out(monkeypatch):
     assert ask_chinese.wrong(MARGIN, short.replace("57.1%", "75.1%"), whole=False)
 
 
+def test_what_else_is_wrong_is_up_to_the_caller(monkeypatch):
+    """also 说不对的，和数字对不上一样重译一次，错在哪写给模型。"""
+    asked = _model(monkeypatch, {"1": RIGHT, "2": RIGHT}, {"2": f"按财年算，{RIGHT}"})
+    done, _told = ask_chinese.translated(
+        SETTINGS, {1: MARGIN, 2: MARGIN}, {},
+        also=lambda at, chinese: ["没说是财年"] if at == 2 and "财年" not in chinese else [])
+    assert done == {1: RIGHT, 2: f"按财年算，{RIGHT}"}
+    assert [list(given) for *_rest, given in asked] == [["1", "2"], ["2"]] and "没说是财年" in asked[1][1]
+
+
 def test_line_breaks_in_the_reply_are_kept():
     assert ask_chinese._object(json.dumps({"1": "第一行\n第二行"})) == {"1": "第一行\n第二行"}
     # 换行没有转义的 JSON 不合规矩，也读得出来。

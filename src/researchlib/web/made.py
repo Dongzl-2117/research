@@ -66,18 +66,16 @@ def block(conn, settings, sources, row: dict, *, whole: bool = False) -> dict:
     out |= {"lead": _lead(arranged.lead, page), "picked": len(arranged.cuts)}
     if not whole:
         return out
-    used = {cut.n for cut in arranged.cuts}
-    by_number = {
-        item["n"]: item
-        for item in cited_titles(conn, [item for item in citations if item["n"] in used], sources, zone)
-    }
+    by_number = {item["n"]: item for item in citations}
+    used = cited_titles(
+        conn, [{**by_number[cut.n], "said": cut.text} for cut in arranged.cuts], sources, zone)
     at = 0
     for group in arranged.groups:
         items = []
         for cut in group.cuts:
             at += 1
             said = f"{group.title}\n{ask_arrange.told(arranged.lead, at)}"
-            items.append({"number": at, **_picked(by_number[cut.n], cut, said)})
+            items.append({"number": at, **_picked(used[at - 1], cut, said)})
         out["groups"].append({"title": group.title, "items": items})
     out |= {
         "read": len(citations),

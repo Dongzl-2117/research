@@ -161,6 +161,21 @@ def test_the_shelf_puts_the_years_side_by_side():
         ("利润表", "/articles/5?chunk=1"), ("现金流", "/articles/5?chunk=6")]
 
 
+def test_the_shelf_splits_sales_by_the_last_filing_that_tells_them_apart():
+    """山西汾酒的年报分成汾酒和其他酒，半年报只写「酒类销售」占 99%。按地区分的一直用最近一份。"""
+    lump, home = split(("卖伞", 9.9, 7.9), ("其他", 0.1, 0.1)), regions(("国内", 9.9, 7.9), ("国外", 0.1, 0.1))
+    older = quarter(4, date(2026, 6, 30), (9, 8), (2, 1), splits=[LINES, regions(("国内", 6, 5), ("国外", 3, 3))])
+
+    def tables(*filings):
+        return [(one["period"], [row["name"] for row in one["rows"]])
+                for one in brief.shelf(filings, COMPANY, ZONE)["splits"]]
+
+    assert tables(third(splits=[lump, home]), older) == [
+        ("2026年第二季度", ["雨伞", "雨衣", "其他"]), ("2026年第三季度", ["国内", "国外"])]
+    # 哪一份都没分开讲的，摆最近一份。
+    assert tables(third(splits=[lump])) == [("2026年第三季度", ["卖伞", "其他"])]
+
+
 def test_older_filings_wait_behind_a_fold():
     filings = [quarter(n, date(2026 - n // 4, 3 * (4 - n % 4), 30), (9, 8), (2, 1)) for n in range(8)]
     found = brief.shelf(filings, COMPANY, ZONE)

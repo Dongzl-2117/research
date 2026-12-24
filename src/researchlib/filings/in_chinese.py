@@ -6,7 +6,8 @@ Zhilin 12-24 看过样子定的：财报的英文原文「中文在上，英文�
 
 只译摆出来的：17 家美股公司一共五十来句，译一遍两三美分；往期的、排不进概览的四百多句不译。每天抓完财报以后跑一次
 （scripts/crawl-filings.sh），平常没有要译的。财报重转、数字重算，英文原句没变就接着用存着的译文。译文里的数和原文对不上的
-（ask_chinese.wrong）页面上只摆英文，第二天再试，一共试 TRIES 次；模型没交回来的不算一次。
+（ask_chinese.wrong）、把别的一季说成「这一季」的（other_quarter），页面上只摆英文，第二天再试，一共试 TRIES 次；
+模型没交回来的不算一次。
 
     research-filings-chinese              # 译还没有中文的
     research-filings-chinese --dry-run    # 只列要译哪几句，不调模型
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -33,7 +35,8 @@ from researchlib.filings.glossary import as_filed
 from researchlib.llm import llm_configured
 from researchlib.web import filing_brief, queries
 
-# ABOUT 改了就加一：存着的下一次跑的时候重译，译好以前页面上照旧用旧的。
+# ABOUT 改了就加一：存着的下一次跑的时候重译，译好以前页面上照旧用旧的。只添一条防错、错的又查得出来的（「这一季」，见
+# other_quarter），不用加：查出来的那几句自己会重译。
 # 2：给上前面的原文。「股权激励分别增加1.78亿美元和5.11亿美元」，不看前面，看不出是一季的和九个月的。
 # 3：长的只写要紧的。亚马逊那一句译全了 217 个字，页面上只露出三行，要紧的在后半截。
 VERSION = 3
@@ -57,7 +60,9 @@ ABOUT = """
 - 读者扫一眼就要懂，不写「归因于」「受……推动」「……所致」。partially offset by 后面的是往回拉的，写
   「，但……，抵掉一部分」。
 - 前面的原文也给了，只用来弄懂这半句，不译出来。页面上比的是{period}和上年同期：这一期的日期写「这一季」「这一年」，
-  上年同期的写「去年同期」，不写起止日期。两个数后面跟着 respectively 的拆开写，哪个数是哪一段时间的要看得出来。
+  上年同期的写「去年同期」，不写起止日期。说的是另外哪一季的，照写是第几季度：年报里的 in the second quarter of fiscal
+  2026 是「2026财年第二季度」，写成「这一季」读者会当成最近一季。两个数后面跟着 respectively 的拆开写，哪个数是哪一段
+  时间的要看得出来。
 - 一处只摆得下三行，六十来个字，后半截看不到。标着「要短」的原文太长，不用一句不漏：只写{period}为什么比上年同期多了
   或者少了，挑最要紧的两三条，再加往回拉的那一条。累计几个月的数、会计上怎么算的、举的例子略去。写出来的数照旧一个
   不差，没标的照旧一句不漏。
@@ -81,6 +86,11 @@ preferred stock in Acme and the reclassification adjustment for the gains on the
 {items}"""
 
 
+# 原文写明的是第几季度。
+_NAMED_QUARTER = re.compile(r"\b(?:(first|second|third|fourth) (?:fiscal )?quarter|Q([1-4]))\b", re.I)
+_NTH = {"first": "一", "second": "二", "third": "三", "fourth": "四", "1": "一", "2": "二", "3": "三", "4": "四"}
+
+
 class Said(NamedTuple):
     """概览上摆着的一句英文原因。period：说的是哪一期；before：财报里它前面的原文。"""
 
@@ -95,6 +105,17 @@ def _key(text: str) -> str:
     return hashlib.md5(text.encode(), usedforsecurity=False).hexdigest()
 
 
+def other_quarter(source: str, chinese: str, period: str) -> list[str]:
+    """页面上比的是 period。高通年报里 2026 财年第二季度的一笔税收收益，译成「这一季」，读者会当成最近一季。"""
+    if "这一季" not in chinese:
+        return []
+    named = {_NTH[(word or number).lower()] for word, number in _NAMED_QUARTER.findall(source)}
+    if "季" in period and (not named or any(f"第{nth}季" in period for nth in named)):
+        return []
+    said = "、".join(f"第{nth}季度" for nth in sorted(named, key="一二三四".index)) or "别的一段时间"
+    return [f"原文说的是{said}，写成了「这一季」"]
+
+
 def pair(conn, reasons: Iterable[tuple[str, dict]]) -> None:
     """给概览上英文的那几句配上存着的中文（zh）。还没译的、数对不上的，照旧只有英文。"""
     english = [why for _item, why in reasons if why["english"]]
@@ -106,7 +127,8 @@ def pair(conn, reasons: Iterable[tuple[str, dict]]) -> None:
     ).fetchall()
     chinese = {row["source_md5"]: row["chinese"] for row in rows}
     for why in english:
-        why["zh"] = chinese.get(_key(why["text"]), "")
+        said = chinese.get(_key(why["text"]), "")
+        why["zh"] = "" if other_quarter(why["text"], said, why["period"]) else said
 
 
 def shown(conn, zone: str) -> list[Said]:
@@ -133,12 +155,17 @@ def _before(conn, article_id: int, at: int, text: str) -> str:
 def waiting(conn, reasons: Sequence[Said]) -> list[Said]:
     """还没有中文的、提示词改过以后要重译的。同一句在两处的译一次。"""
     rows = conn.execute(
-        "SELECT source_md5, version, tries, chinese <> '' AS done FROM filing_chinese WHERE source_md5 = ANY(%s)",
+        "SELECT source_md5, version, tries, chinese FROM filing_chinese WHERE source_md5 = ANY(%s)",
         ([_key(one.text) for one in reasons],),
     ).fetchall()
-    settled = {
-        row["source_md5"] for row in rows if row["version"] >= VERSION and (row["done"] or row["tries"] >= TRIES)}
-    return list({_key(one.text): one for one in reversed(reasons) if _key(one.text) not in settled}.values())[::-1]
+    kept = {row["source_md5"]: row for row in rows if row["version"] >= VERSION}
+
+    def settled(one: Said) -> bool:
+        row = kept.get(_key(one.text))
+        return row is not None and (row["tries"] >= TRIES or row["chinese"] != "" and not other_quarter(
+            one.text, row["chinese"], one.period))
+
+    return list({_key(one.text): one for one in reversed(reasons) if not settled(one)}.values())[::-1]
 
 
 def _save(conn, text: str, chinese: str, wrong: str) -> None:
@@ -172,7 +199,8 @@ def translate(
             f"第 {at} 处：{one.item}{'，要短' * (at in long)}。前面是「{one.before}」" for at, one in mine.items())
         chinese, told = ask_chinese.translated(
             settings, {at: one.text for at, one in mine.items()}, usage,
-            about=ABOUT.format(company=company, period=mine[1].period, items=items), shorter=long)
+            about=ABOUT.format(company=company, period=mine[1].period, items=items), shorter=long,
+            also=lambda at, said, mine=mine: other_quarter(mine[at].text, said, mine[at].period))
         failed = told.get("wrong", {})
         quiet += 1
         for at, one in mine.items():

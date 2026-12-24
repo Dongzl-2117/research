@@ -38,6 +38,7 @@ from researchlib.filings import (
     guidance,
     has_sentence,
     movers,
+    net_cash,
     payout,
     plain,
     ratios,
@@ -1601,6 +1602,9 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
         return _or_else(said, bool, (_free_cash(rows, found, why) for rows in filings))
     if debts.asked(groups):
         return (_owed(rows, groups, found, why) for rows in filings)
+    if net_cash.asked(groups):
+        return (one if one and one.score >= TOLD else _held_and_owed(rows, found)
+                for rows, one in zip(filings, told, strict=True))
     if guidance.asked(groups):  # 再往前的，说的那一期已经报过了
         return _or_else((_guided(rows, groups) for rows in filings[:2]), bool, told)
     if ratio := ratios.asked(groups):
@@ -1718,6 +1722,12 @@ def _owed(rows: list[dict], groups: Groups, found: Asked, why: bool) -> _Read | 
         return _Read(told.score, lambda: (_connected(rows, told, table=True), told.explained or not why))
     return said and _Read(said.score, lambda: (
         _ahead([rows[said.at]], near=said.near, score=said.score, groups=groups), said.explained or not why))
+
+
+def _held_and_owed(rows: list[dict], found: Asked) -> _Read | None:
+    """没报净现金的，一份财报里手上有多少、借了多少（net_cash）。前几份里报了的，接着摆那一份。"""
+    told = net_cash.instead(rows, longer=found.longer)
+    return told and _Read(told.score, lambda: (_connected(rows, told, table=True), told.explained))
 
 
 def _guided(rows: list[dict], groups: Groups) -> _Read | None:

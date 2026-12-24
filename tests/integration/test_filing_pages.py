@@ -276,12 +276,13 @@ ENGLISH = "primarily due to 12% more stores."
 
 
 @pytest.fixture
-def in_english(conn, settings, monkeypatch) -> list[dict]:
+def in_english(request, conn, settings, monkeypatch) -> list[dict]:
     """最近一期的原因是用英文写的。返回每次请模型译的是哪几句。"""
+    why = getattr(request, "param", ENGLISH)
     text = body(QUARTER, 2026).replace(
         "盲盒的收入同比增长45.8%，主要由于新开了两百家门店。",
-        f"盲盒 revenue increased 45.8% year-over-year, {ENGLISH}")
-    assert ENGLISH in text
+        f"盲盒 revenue increased 45.8% year-over-year, {why}")
+    assert why in text
     filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18), text)
     judged(conn, written(conn, settings, "门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG)), "门店扩张还没到头")
     monkeypatch.setattr(in_chinese, "prepare", lambda _settings: db.connect(settings))
@@ -333,6 +334,23 @@ def test_figures_that_do_not_match_leave_the_english_alone(conn, client, in_engl
         assert in_chinese.main([]) == 0
     assert len(in_english) == 2 * in_chinese.TRIES
     assert reason(conn, client).endswith(f' lang="en">{ENGLISH}</a>')
+
+
+OF_THE_SECOND = "primarily due to 12% more stores opened in the second quarter of 2026."
+
+
+@pytest.mark.parametrize("in_english", [OF_THE_SECOND], indirect=True)
+def test_another_quarter_called_this_one_is_translated_again(conn, client, in_english, monkeypatch):
+    """第二季度的事译成了「这一季」：存着的也不摆，下一次跑的时候自己重译。"""
+    wrong = "主要是这一季新开的门店多了12%。"
+    in_chinese._save(conn, OF_THE_SECOND, wrong, "")
+    conn.commit()
+    assert reason(conn, client).endswith(f' lang="en">{OF_THE_SECOND}</a>')
+    translating(monkeypatch, in_english, {"1": wrong}, {"1": "主要是2026年第二季度新开的门店多了12%。"})
+    assert in_chinese.main([]) == 0
+    assert "原文说的是第二季度，写成了「这一季」" in in_english[1][0]
+    assert "主要是2026年第二季度新开的门店多了12%。" in reason(conn, client)
+    assert in_chinese.main([]) == 0 and len(in_english) == 2
 
 
 def test_no_reply_is_not_a_try(conn, client, in_english, monkeypatch, capsys):
