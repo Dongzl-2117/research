@@ -69,7 +69,7 @@ def test_the_overview_says_where_the_money_comes_from_and_why_profit_fell():
         ("雨伞", "70%", "+40%"), ("雨衣", "25%", "−3.8%"), ("其他", "5.0%", "+25%")]
     assert found["parts"][0]["why"] == {
         "text": "主要由于新开了两百家店。", "href": "/articles/5?chunk=3", "english": False, "zh": "",
-        "place": (5, 3), "period": "2026年第三季度"}
+        "place": (5, 3), "period": "2026年第三季度", "of": ""}
     assert found["net"]["said"] == "收入 +25%，净利润 −17%"
     assert [
         (row["name"], row["text"], row["grew"], row["why"] and row["why"]["text"]) for row in found["net"]["rows"]] == [
@@ -88,6 +88,25 @@ def test_the_one_reason_for_net_profit_as_a_whole_is_listed_last():
     one = third(splits=[LINES], bridge=BRIDGE, why={"雨伞": Why(3, "新开了两百家店。")},
                 why_net=Why(4, "卖了一处仓库。"))
     assert [item for item, _why in brief.reasons(brief.overview([one], COMPANY, ZONE))] == ["雨伞", "净利润"]
+
+
+def test_nine_months_without_a_reason_take_the_one_from_the_first_six():
+    """A 股的三季报多半只有数。前三季度差的，上半年就差了一半以上的，摆半年报里公司说的，写明是上半年。"""
+    nine = Bridge(9, (30e8, 28e8), (4e8, 7e8), (Item("财务费用", -3e8, -0.5e8, 1), Item("研发费用", -2.4e8, -1.4e8, 1)))
+    half = Bridge(6, (20e8, 18e8), (3e8, 5e8), (Item("财务费用", -2e8, -0.5e8, 1), Item("研发费用", -1.5e8, -1.2e8, 1)))
+    why = {"财务费用": Why(4, "汇兑损失增加。"), "研发费用": Why(4, "多招了人。")}
+
+    def said(newest, *earlier):
+        return [row["why"] and (row["why"]["of"], row["why"]["text"], row["why"]["href"])
+                for row in brief.overview([newest, *earlier], COMPANY, ZONE)["net"]["rows"]]
+
+    first = filing(4, "2026年半年度报告", date(2026, 6, 30), "H1", bridge=half, why_item=why)
+    assert said(third(bridge=nine), first) == [("上半年", "汇兑损失增加。", "/articles/4?chunk=4"), None]
+    # 三季报自己写了的用自己的；去年的不用。
+    own = {"财务费用": Why(3, "借得多了。")}
+    assert said(third(bridge=nine, why_item=own), first)[0] == ("", "借得多了。", "/articles/5?chunk=3")
+    last = filing(3, "2025年半年度报告", date(2025, 6, 30), "H1", bridge=half, why_item=why)
+    assert said(third(bridge=nine), last) == [None, None]
 
 
 def test_profit_that_follows_revenue_needs_no_explanation():

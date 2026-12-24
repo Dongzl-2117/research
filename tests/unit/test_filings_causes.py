@@ -2,7 +2,17 @@
 
 import pytest
 
-from filing_samples import HK_INCOME, QUARTER, US_INCOME, US_QUARTER, chunks, reader, split
+from filing_samples import (
+    CN_INCOME,
+    CN_QUARTER,
+    HK_INCOME,
+    QUARTER,
+    US_INCOME,
+    US_QUARTER,
+    chunks,
+    reader,
+    split,
+)
 from researchlib.filings import bridge, causes
 from researchlib.filings.bridge import MARGIN, Item
 
@@ -312,6 +322,62 @@ def test_mainland_tables_with_the_reason_in_the_last_cell():
         "研发开支：本期数 120,000,000；上年同期数 60,000,000；变动比例（%） 100.00；变动原因 主要是增聘工程师所致",
         "销售费用：本期数 90,000,000.00；上年同期数 80,000,000.00；变动比例（%） 12.50；变动原因 不适用"))
     assert reasons(HK, "研发", body) == ["主要是增聘工程师所致"]
+
+
+def stated(*said: str, whole: bridge.Bridge | None = None, heading: str = DISCUSSION) -> dict[str, str]:
+    """差得多少都不管，公司写明了是哪一项的。"""
+    book = reader(CN_QUARTER, CN_INCOME)
+    whole = whole or bridge.read(book, book.ledger(), 9)
+    found = causes.of_items(chunks((heading, "\n".join(said))), whole, (), 2026)
+    return {name: why.text for name, why in found.items()}
+
+
+def test_the_line_the_exchange_asks_for():
+    """上交所的半年报、年报一项一行「……变动原因说明：……」，几项挤在一行里的也有。差得不多的也留着，三季报没写原因的要用。"""
+    assert stated(
+        "税金及附加变动原因说明：卖得多了。经营活动产生的现金流量净额变动原因说明：回款慢了。",
+        "(2) 销售费用变动原因说明：主要系广告费增加所致；", "财务费用变动原因说明：详见第八节。",
+        "所得税费用变动原因说明：不适用", heading="利润表及现金流量表相关科目变动分析表",
+    ) == {"税金及附加": "卖得多了。", "销售费用": "主要系广告费增加所致"}
+
+
+def test_rows_with_names_alike_are_not_the_same_item():
+    now, last = "本期数 20,000,000", "上年同期数 10,000,000"
+    assert stated(f"其他综合收益：{now}；{last}；变动原因 汇率变了") == {}
+    assert stated(f"其他综合收益：{now}；{last}；变动原因 汇率变了", f"其他收益：{now}；{last}；变动原因 补助多了") == {
+        "其他收益": "补助多了"}
+    loss = bridge.Bridge(9, (30e8, 25e8), (6e8, 7e8), (Item("资产减值损失", -5e8, -1e8, 1),))
+    assert stated(f"信用减值损失：{now}；{last}；变动原因 坏账多了", whole=loss) == {}
+    assert stated(f"资产减值：{now}；{last}；变动原因 存货跌价", whole=loss) == {"资产减值损失": "存货跌价"}
+
+
+def test_why_it_changed_comes_before_where_it_came_from():
+    """深交所的年报另有一张表写着这笔钱是怎么来的，后面跟着是不是年年都有。"""
+    came = "其他收益：金额 20,000,000；占利润总额比例 2.30%；形成原因说明 政府补助；是否具有可持续性 否"
+    assert stated(came) == {"其他收益": "政府补助"}
+    changed = "其他收益：本期数 20,000,000；上年同期数 10,000,000；变动原因 补助多了"
+    assert stated(came, changed) == {"其他收益": "补助多了"}
+
+
+def test_the_margin_told_by_the_line_on_gross_profit():
+    """中芯国际：毛利多了、毛利率也高了，讲的又是价格、产品组合，说的就是毛利率。"""
+    better, worse = (bridge.Bridge(6, (30e8, 25e8), (6e8, 4e8), (Item(MARGIN, now, 5e8, 1),)) for now in (7e8, 5.5e8))
+    said = "(3) 毛利变动原因说明：主要是由于平均单价上升及产品组合变动所致。"
+    assert stated(said, whole=better) == {MARGIN: "主要是由于平均单价上升及产品组合变动所致。"}
+    assert stated("(3) 毛利变动原因说明：卖得多了。", whole=better) == {}
+    assert stated(said, whole=worse) == {}  # 毛利多了，毛利率低了
+
+
+@pytest.mark.parametrize(("left", "why"), [
+    ("600,000,000.00", {"资产减值损失": "本期计提雨衣厂商誉减值所致。"}),
+    ("850,000,000.00", {}),  # 商誉只少了 0.5 亿，减值多了 4 亿
+])
+def test_a_loss_that_is_mostly_goodwill(left, why):
+    """伊利只在资产负债那一节写着商誉为什么少了。"""
+    loss = bridge.Bridge(6, (30e8, 25e8), (6e8, 7e8), (Item("资产减值损失", -5e8, -1e8, 1),))
+    assert stated(
+        "（人民币元）", f"商誉：本期期末数 {left}；本期期末数占总资产的比例（%） 0.40；上年期末数 900,000,000.00；"
+        "上年期末数占总资产的比例（%） 1.43", "（11）商誉减少原因：本期计提雨衣厂商誉减值所致。", whole=loss) == why
 
 
 def test_what_was_spent_and_kept_as_an_asset_is_not_the_expense():
