@@ -83,8 +83,11 @@ def numbers(text: str) -> Iterator[Number]:
     for match in _TOKEN.finditer(text):
         literal = match["number"].replace(",", "")
         scale = (match["scale"] or "").lower()
+        currency = _UNITS.get((match["currency"] or "").strip().lower(), "")
         unit = (match["unit"] or (match["currency"] or "").strip()).lower()
         unit = _UNITS.get(unit, unit)
+        if unit == "元" and currency not in ("", "CNY"):  # 「新台币9,498亿元」「港币33百万元」是前面写的那种钱
+            unit = currency
         amount = Decimal(literal) * _SCALES.get(scale, 1)
         if match["currency_sign"] == "-":
             amount = -abs(amount)

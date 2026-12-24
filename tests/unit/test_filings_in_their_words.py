@@ -10,10 +10,11 @@ from types import SimpleNamespace
 import pytest
 
 from researchlib import ask_chinese
-from researchlib.filings import in_their_words, on_theses
+from researchlib.filings import glossary, in_their_words, on_theses
 from researchlib.filings.books import Filing
 from researchlib.filings.in_their_words import Passage, checked, quoted, reading
 from researchlib.filings.ledger import Period
+from researchlib.llm import LLMError
 
 SETTINGS = SimpleNamespace(display_timezone="Asia/Hong_Kong")
 
@@ -38,8 +39,10 @@ def passage(text: str, at: int = 5, one: Filing = YEAR) -> Passage:
 PASSAGES = [passage(SOLD), passage(SHUT, 8), passage(FEE, 9, HALF)]
 
 
-def reply(*words: tuple[str, int, str]) -> str:
-    return json.dumps({"words": [{"name": name, "at": at, "say": say} for name, at, say in words]}, ensure_ascii=False)
+def reply(*words: tuple[str, int, str], point: str = "钱从哪来") -> str:
+    """模型交回来的样子：一件要紧的事，下面是替它找来的几处。"""
+    return json.dumps({"list": [{"point": point, "found": [
+        {"name": name, "at": at, "say": say} for name, at, say in words]}]}, ensure_ascii=False)
 
 
 @pytest.mark.parametrize(("heading", "told"), [
@@ -103,7 +106,7 @@ def test_what_is_shown_is_what_the_company_wrote(say, text, shown):
 
 
 def test_quotes_are_looked_up_word_for_word():
-    kept, wrong = checked(reply(
+    kept, wrong, _points = checked(reply(
         ("卖给加盟商的食材", 1, SOLD[:SOLD.index("。") + 1]),
         ("两个大客户", 1, "前两大客户分别占本年收入的22%和17%"),  # 编号写错了，原话是对的
         ("成交才收费", 3, "sellers ship directly to buyers."),
@@ -122,13 +125,25 @@ def test_quotes_are_looked_up_word_for_word():
 def test_a_long_quote_is_sent_back():
     talk = "我们在每个城市先开一家直营店再放开加盟，" * 9
     words = "We ship each order from the nearest warehouse and charge the seller for storage " * 7
-    kept, wrong = checked(reply(("开店", 1, talk), ("仓储", 2, words)), [passage(talk), passage(words)])
+    kept, wrong, _points = checked(reply(("开店", 1, talk), ("仓储", 2, words)), [passage(talk), passage(words)])
     assert not kept and wrong == [f"「{name}」抄得太长，只留最说明问题的一两句" for name in ("开店", "仓储")]
 
 
-@pytest.mark.parametrize("said", ["", "没有合适的", "[]", '{"words": "没有"}', '{"words": [3, null]}'])
+@pytest.mark.parametrize("said", [
+    "", "没有合适的", "[]", '{"list": "没有"}', '{"list": [3, null, {"point": "钱从哪来", "found": "没有"}]}',
+    '{"list": [{"point": " ", "found": [{"name": "收费", "at": 1, "say": "该模式行之有效。"}]}]}', '{"words": [3]}'])
 def test_a_reply_that_is_not_a_list_of_quotes(said):
-    assert checked(said, PASSAGES)[0] == []
+    assert checked(said, PASSAGES).words == []
+
+
+def test_each_quote_says_which_point_it_is_about():
+    """没找到原话的事照样算一件：定稿时看得到空着的是哪一件。"""
+    fee = {"name": "成交才收费", "at": 3, "say": "sellers ship directly to buyers."}
+    kept, wrong, points = checked(json.dumps({"list": [
+        {"point": "钱从商家来", "found": [fee]}, {"point": "货不归它", "found": []},
+        {"point": "离不开两个大客户", "found": [dict(zip(("name", "at", "say"), GOOD, strict=True))]}]}), PASSAGES)
+    assert [(one["name"], one["about"]) for one in kept] == [("成交才收费", 1), ("两个大客户", 3)] and not wrong
+    assert points == ["钱从商家来", "货不归它", "离不开两个大客户"]
 
 
 def answering(monkeypatch, *replies) -> list:
@@ -149,8 +164,8 @@ GOOD = ("两个大客户", 2, "前两大客户分别占本年收入的22%和17%"
 
 def test_the_model_sees_which_filing_and_chapter_a_passage_is_in(monkeypatch):
     asked = answering(monkeypatch, reply(GOOD))
-    kept, wrong = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
-    assert [one["name"] for one in kept] == ["两个大客户"] and not wrong and len(asked) == 1
+    kept, wrong, points = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
+    assert [one["name"] for one in kept] == ["两个大客户"] and not wrong and points == ["钱从哪来"] and len(asked) == 1
     system, given = (message["content"] for message in asked[0])
     assert "110 个汉字" in system and "60 个词" in system
     assert given.startswith("甲公司\n\n《2025年年度报告》，2025-12-31 发布\n\n## 业务回顾\n[1] 我们向加盟商")
@@ -160,18 +175,58 @@ def test_the_model_sees_which_filing_and_chapter_a_passage_is_in(monkeypatch):
 def test_a_wrong_quote_is_asked_for_once_more(monkeypatch):
     made_up = ("自营", 1, "我们自己经营全部门店")
     fee = ("成交才收费", 3, "sellers ship directly to buyers.")
-    asked = answering(monkeypatch, reply(GOOD, made_up), reply(GOOD, fee))
+    first = reply(GOOD, made_up)
+    asked = answering(monkeypatch, first, reply(GOOD, fee, point="钱从加盟商来"))
     usage: dict = {}
-    kept, wrong = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, usage)
+    kept, wrong, points = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, usage)
     assert [one["name"] for one in kept] == ["两个大客户", "成交才收费"] and not wrong and usage == {"calls": 2}
-    assert asked[1][-2] == {"role": "assistant", "content": reply(GOOD, made_up)}
+    assert points == ["钱从加盟商来"]
+    assert asked[1][-2] == {"role": "assistant", "content": first}
     assert "- 「自营」：「我们自己经营全部门店」在财报里找不到" in asked[1][-1]["content"]
 
 
 def test_a_worse_second_try_is_not_taken(monkeypatch):
     answering(monkeypatch, reply(GOOD, ("自营", 1, "我们自己经营全部门店")), "没有")
-    kept, wrong = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
+    kept, wrong, _points = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
     assert [one["name"] for one in kept] == ["两个大客户"] and len(wrong) == 1
+
+
+def test_nothing_usable_is_a_failure_and_nothing_found_is_not(monkeypatch):
+    made_up = reply(("自营", 1, "我们自己经营全部门店"))
+    answering(monkeypatch, made_up, made_up, reply())
+    with pytest.raises(LLMError, match="一处能用的也没交回来：「自营」"):
+        in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
+    assert in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {}) == ([], [], ["钱从哪来"])
+
+
+def test_the_final_few_are_chosen_and_ordered(monkeypatch):
+    """定稿只看摘出来的几处，挂在各自那件事下面。留哪几处、照什么顺序听它的，不认得的编号不算，一件事只留一处，没留的
+    记下为什么。"""
+    words = checked(reply(
+        ("该模式", 1, "该模式行之有效。"), GOOD, ("成交才收费", 3, "sellers ship directly to buyers.")), PASSAGES).words
+    words[2]["about"] = 3
+    asked = answering(monkeypatch, json.dumps(
+        {"learn": {"A": "", "C": "货不归它，成交了才收钱"}, "keep": ["C", "K", "B", "A", 1], "drop": {"A": "空话"}}))
+    heads = ["## 钱从哪来", "## 离了谁不行", "## 货归谁"]
+    kept, why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, words, {})
+    assert [one["name"] for one in kept] == ["成交才收费", "两个大客户"]
+    assert why == {"kept": ["货不归它，成交了才收钱", ""], "left": [
+        {"name": "该模式", "said": "该模式行之有效。", "about": 1, "learn": "", "why": "空话"}]}
+    assert asked[0][1]["content"] == (
+        "甲公司\n\n## 钱从哪来\nA. 该模式：该模式行之有效。\nB. 两个大客户：前两大客户分别占本年收入的22%和17%\n\n"
+        "## 离了谁不行\n（没找到）\n\n## 货归谁\nC. 成交才收费：sellers ship directly to buyers.")
+    assert in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, [], {}) == ([], {})
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("said", ["都留", "{}", '{"keep": "A"}'])
+def test_a_choice_that_cannot_be_read_is_asked_for_once_more(monkeypatch, said):
+    words = checked(reply(GOOD), PASSAGES).words
+    answering(monkeypatch, said, '{"keep": ["A"]}', said, said)
+    kept, _why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", ["钱从哪来"], words, {})
+    assert [one["name"] for one in kept] == ["两个大客户"]
+    with pytest.raises(LLMError, match="定稿"):
+        in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", ["钱从哪来"], words, {})
 
 
 THESES = {"theses": [
@@ -187,30 +242,41 @@ def test_the_theses_are_numbered_as_they_are_shown(monkeypatch):
     asked = answering(monkeypatch, json.dumps({"words": [
         {"thesis": 2, "at": 1, "say": fee}, {"thesis": 1, "at": 2, "say": "两国门店数量仍有所减少"},
         {"thesis": 3, "at": 2, "say": GOOD[2]}]}, ensure_ascii=False), '{"words": []}')
-    kept, wrong = in_their_words.pick(
-        SETTINGS, on_theses.PROMPT, on_theses._asked("甲公司", THESES), PASSAGES, {}, on_theses._numbered(names))
+    views = on_theses._views(THESES)
+    kept, wrong, _points = in_their_words.pick(
+        SETTINGS, on_theses.PROMPT, "\n\n".join(views), PASSAGES, {}, on_theses._numbered(names))
     # 没有第 3 条看法：请它改；改回来是空的，还用第一次对的两处。
-    assert [(one["name"], one["said"]) for one in kept] == [
-        ("加盟费是主要收入", fee), ("关店潮说明加盟商不赚钱", "……两国门店数量仍有所减少……")]
+    assert [(one["name"], one["about"], one["said"]) for one in kept] == [
+        ("加盟费是主要收入", 2, fee), ("关店潮说明加盟商不赚钱", 1, "……两国门店数量仍有所减少……")]
     assert len(wrong) == 1 and len(asked) == 2
     system, given = (message["content"] for message in asked[0])
     assert "怎么抄：" in system and "一处最多 110 个汉字" in system
-    assert "看法 1：关店潮说明加盟商不赚钱\n判断：加盟商在亏钱\n争在哪里：有人说只是换址\n" in given
-    assert "\n\n看法 2：加盟费是主要收入\n理由：收得多\n" in given  # 判断和标题一字不差的不写两遍
-    assert given.index("看法 2") < given.index("# 公司自己在财报里写的话") < given.index("[1] 我们向加盟商")
+    assert given.startswith("看法 1：关店潮说明加盟商不赚钱\n判断：加盟商在亏钱\n争在哪里：有人说只是换址\n\n")
+    assert "\n\n看法 2：加盟费是主要收入\n理由：收得多\n\n《2025年年度报告》" in given  # 判断和标题一字不差的不写两遍
+
+
+def test_a_quote_is_set_under_its_own_thesis_when_choosing(monkeypatch):
+    """看法用数字、原话用字母：都用数字的时候，模型交回来的是第几条看法，配的全错了位。"""
+    views = on_theses._views(THESES)
+    words = [{"name": "", "said": "只占收入的3%", "about": 2}, {"name": "", "said": "关了312家", "about": 1}]
+    asked = answering(monkeypatch, '{"keep": []}')
+    in_their_words.choose(SETTINGS, on_theses.CHOOSE, "甲公司", views, words, {}, lambda one: one["said"])
+    assert asked[0][1]["content"] == (
+        f"甲公司\n\n{views[0]}\nB. 关了312家\n\n{views[1]}\nA. 只占收入的3%")
 
 
 def test_only_the_english_ones_are_translated(monkeypatch):
     asked = []
 
-    def translated(_settings, texts, _usage, *, about):
+    def translated(_settings, texts, _usage, *, about, patient):
+        assert patient
         asked.append((texts, about))
         return {2: "卖家直接发货给买家。"}, {"wrong": {"3": ["原文里没有 21%"]}}
 
     monkeypatch.setattr(ask_chinese, "translated", translated)
-    words = [{"name": "两个大客户", "said": SHUT[-20:], "zh": ""},
-             {"name": "成交才收费", "said": "sellers ship directly to buyers.", "zh": ""},
-             {"name": "收费比例", "said": 'Our "take rate" is a fee on each order.', "zh": ""}]
+    words = [{"name": "两个大客户", "said": SHUT[-20:], "text": SHUT, "zh": ""},
+             {"name": "成交才收费", "said": "sellers ship directly to buyers.", "text": FEE, "zh": ""},
+             {"name": "收费比例", "said": 'Our "take rate" is a fee on each order.', "text": FEE, "zh": ""}]
     about = in_their_words.ABOUT.format("甲公司")
     assert in_their_words.in_chinese(None, about, words, {}) == ["第 3 处的中文：原文里没有 21%"]
     assert [one["zh"] for one in words] == ["", "卖家直接发货给买家。", ""]
@@ -218,3 +284,16 @@ def test_only_the_english_ones_are_translated(monkeypatch):
     assert list(texts) == [2, 3] and "甲公司的公司页" in about
     assert about.endswith("第 2 处：成交才收费\n第 3 处：收费比例")
     assert in_their_words.in_chinese(None, "", words[:1], {}) == [] and len(asked) == 1
+
+
+def test_amounts_are_translated_in_their_unit():
+    """正文里只写「$2,180」的，单位写在那一章开头，库里配在金额后面。译的时候带上，不然差一百万倍。"""
+    body = ("Net sales〔净销售收入〕 rose.\nWe spent $2,180〔百万美元〕 on capital expenditures〔资本开支〕, mainly "
+            "on\nnew warehouses. We lease 40 stores.")
+    said = quoted("We spent $2,180 on capital expenditures……We lease 40 stores.", glossary.as_filed(body))
+    assert said == "We spent $2,180 on capital expenditures……We lease 40 stores."
+    assert in_their_words._noted(said, body) == (
+        "We spent $2,180〔百万美元〕 on capital expenditures〔资本开支〕……We lease 40 stores.")
+    assert in_their_words._noted("……mainly on new warehouses.", body) == "……mainly on\nnew warehouses."
+    assert in_their_words._noted(SOLD, SOLD) == SOLD
+    assert in_their_words._noted("not in there", body) == "not in there"
