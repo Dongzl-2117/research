@@ -134,7 +134,7 @@ _BY_QUARTER = re.compile(
     r"(?<![首前])[一二三四本止的]季|三个月|\b(?:three (?:and (?:six|nine) )?months|quarter|Q[1-4])\b", re.I)
 _BY_LONGER = re.compile(
     r"[六九]个月|[首前]三季|[上下]半年|半年度|中期(?!简明|合并|财务)|全年|年度|(?<!\d)1\s?[-–—~至]\s?(?:[69]|12)月"
-    r"|\b(?:six|nine|twelve) months\b|\b(?:two|three) quarters\b|\bfiscal (?:year )?20|\bYTD\b", re.I)
+    r"|\b(?:six|nine|twelve)[- ]months?\b|\b(?:two|three) quarters\b|\bfiscal (?:year )?20|\bYTD\b", re.I)
 # 年报里、四季度和全年一起报的那一份里，「2025 年」是一整年；别的几份里不是。
 _BY_YEAR = re.compile(
     r"(?<!\d)20\d\d年(?![第前首上下同初中末底\d]|[一二三四]季)|\b(?:in|for|during) 20\d\d\b", re.I)
@@ -868,6 +868,11 @@ def _same(span: str, other: str) -> bool:
 def too_long(span: str, *texts: str) -> bool:
     """要一季的，说的是年初到现在的、一整年的。span 见 _span。"""
     return span == "季" and _span(*texts) == "年"
+
+
+def quarterly(*texts: str) -> bool:
+    """写明了是一季的。"""
+    return _span(*texts) == "季"
 
 
 def _subject(name: str) -> str:
