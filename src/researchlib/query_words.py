@@ -93,7 +93,7 @@ SENTENCE = frozenset("这那哪我你您咱谁某该此本其各每另们吗呢�
 # 问话里说能不能、怎么样、多少、给谁的字，带着的是半句话：「卖得贵」「货卖给」「能赚」「好开」「多高」「看懂」。名字里
 # 也有这些字的（得物、好特卖）列在 brands 里。
 FUNCTION = SENTENCE | frozenset(
-    "得地的能会要可想给把被让对从在往向到越还又再很太更最都就才也只不没未别难易好多少几两是有看说做卖买懂成完掉怎什么何"
+    "得地的能会要可想给把被让对从在往向到越还又再很太更最都就才也只不没未别难易好多少几两是有看说做卖买花懂成完掉怎什么何"
 )
 # 公司名常用的末尾：两个以上的单字后面跟着它的，是一家公司。「天味食品」是，「宠物食品」「智能科技」不是。
 FIRMS = frozenset((
@@ -551,9 +551,12 @@ def _where(line: Sequence[Piece], word: str) -> tuple[int, int] | None:
 
 
 def _a_name(parts: Sequence[Piece]) -> bool:
-    """看着像不像一个词典里没有的名字：两个以上的单字，没有一个是问话里常用的（FUNCTION）。「卖得贵」「能赚」「多高」是半句话。"""
+    """看着像不像一个词典里没有的名字：两个以上的单字，没有一个是问话里常用的（FUNCTION）。「卖得贵」「能赚」「多高」是半句
+    话，「车贵」「翻台快」「钱放银行」也是。"""
     if len(parts) > 2 and parts[-1].text in FIRMS:
         parts = parts[:-1]
+    if parts[-1].text in SAYS_HOW or [piece.kind for piece in parts] == ["n", "v"]:
+        return False
     return len(parts) > 1 and all(piece.single and piece.text not in FUNCTION for piece in parts)
 
 

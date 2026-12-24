@@ -20,17 +20,17 @@ LISTED = """
 挪瓦咖啡=NOWWA、皮爷=Peet's、蓝瓶=蓝瓶咖啡=Blue Bottle、肯悦=KCOFFEE、太平洋咖啡、三顿半、雀巢=Nestlé=Nestle
 蜜雪=蜜雪冰城=蜜雪集团、喜茶=HEYTEA、奈雪=奈雪的茶、霸王茶姬=茶姬=CHAGEE、古茗、茶百道、沪上阿姨、茶颜悦色
 书亦=书亦烧仙草、益禾堂、甜啦啦、爷爷不泡茶、茉莉奶白、茉酸奶、柠季、乐乐茶、贡茶、丘大叔、阿嬷手作、林里柠檬茶=LINLEE
-野人先生、八马茶业=八马、小罐茶、香飘飘
+野人先生、八马茶业=八马、小罐茶、香飘飘、永璞
 餐饮：海底捞、呷哺=呷哺呷哺、湊湊=凑凑、巴奴=巴奴火锅=巴奴毛肚火锅、怂火锅、捞王、小龙坎、蜀大侠、朱光玉、楠火锅
-小肥羊、西贝=西贝莜面村、太二=太二酸菜鱼、九毛九、绿茶餐厅=绿茶集团、外婆家、新白鹿、小菜园、费大厨、老乡鸡、乡村基
-大米先生、真功夫、永和大王、华莱士、塔斯汀、麦当劳=McDonald's=金拱门、肯德基=KFC、必胜客=Pizza Hut
+小肥羊、西贝=西贝莜面村=西北莜面村、太二=太二酸菜鱼、九毛九、绿茶餐厅=绿茶集团、外婆家、新白鹿、小菜园、费大厨、老乡鸡
+乡村基、大米先生、真功夫、永和大王、华莱士、塔斯汀、麦当劳=McDonald's=金拱门、肯德基=KFC、必胜客=Pizza Hut
 百胜=百胜中国=Yum China、汉堡王=Burger King、达美乐=达势股份=Domino's、塔可钟=塔可贝尔=Taco Bell、赛百味、德克士
 萨莉亚、味千=味千拉面、吉野家、寿司郎、和府捞面=和府、遇见小面、陈香贵、马记永、张拉拉、五爷拌面、杨国福、张亮麻辣烫
 喜家德、袁记云饺=袁记、熊大爷、吉祥馄饨、巴比食品=巴比馒头、木屋烧烤、很久以前烧烤、米村拌饭、农耕记、南城香、田老师
 兰湘子、辣可可、蛙来哒、八合里、九锅一堂、王婆大虾、文和友、俏江南、小南国、全聚德、同庆楼、广州酒家、鲍师傅、泸溪河
 墨茉=墨茉点心局、虎头局、好利来、原麦山丘、幸福西饼、面包新语=BreadTalk、85度C、巴黎贝甜、诺心、Chipotle、Shake Shack
 蜀海=蜀海供应链、特海国际、颐海国际、锅圈=锅圈食汇、正新鸡排=正新、绝味=绝味鸭脖=绝味食品、周黑鸭、煌上煌
-紫燕百味鸡=紫燕食品、曹氏鸭脖、王小卤
+紫燕百味鸡=紫燕食品、曹氏鸭脖、王小卤、新荣记、喜姐炸串
 零食、食品：良品铺子、三只松鼠、来伊份、百草味、盐津铺子、卫龙=卫龙美味、洽洽=洽洽食品、劲仔=劲仔食品、有友食品
 甘源食品=甘源、麻辣王子、好想来=万辰集团=万辰生物、鸣鸣很忙=零食很忙、赵一鸣=赵一鸣零食、桃李面包、达利食品=达利园
 盼盼=盼盼食品、旺旺、徐福记、今麦郎、康师傅、统一企业、白象=白象方便面=白象食品、莫小仙、自嗨锅、空刻、拉面说
@@ -53,38 +53,42 @@ LISTED = """
 帝亚吉欧=Diageo、保乐力加=Pernod Ricard、人头马=Rémy Martin、轩尼诗=Hennessy、锐澳=百润股份、光良、酒小二、歪马送酒
 超市、商店：山姆=山姆会员店=Sam's Club=Sam's、盒马=盒马鲜生=盒马NB=超盒算、胖东来、永辉=永辉超市、大润发=高鑫零售
 家乐福=Carrefour、物美、麦德龙、奥乐齐=ALDI=阿尔迪、Lidl=历德、乔氏超市=Trader Joe's、全食超市=Whole Foods
-克罗格=Kroger、塔吉特=Target、凯马特=Kmart、西尔斯=Sears、7-Eleven=7-11=711、罗森=Lawson、美宜佳、便利蜂
+克罗格=Kroger、塔吉特=Target、凯马特=Kmart、西尔斯=Sears、7-Eleven=7-11=711、罗森=Lawson、美宜佳=美宜家、便利蜂
 全家便利店=FamilyMart、伊藤洋华堂、永旺=AEON、唐吉诃德、钱大妈、百果园、叮咚买菜=叮咚、朴朴=朴朴超市、每日优鲜
 小象超市、七鲜=七鲜超市、快乐猴、多多买菜、淘菜菜、兴盛优选、十荟团、多点Dmall=多点数智、华润万家、步步高、大悦城
 万象城=华润万象生活、万达=万达集团=万达商管、太古里、太古汇、太古地产、银泰=银泰百货=银泰商业、王府井集团
 百联=百联集团、SKP、苏宁=苏宁易购、国美=国美电器、百思买=Best Buy、家得宝=Home Depot、劳氏=Lowe's、宜家=IKEA
 名创优品=名创=MINISO、TOP TOY=TOPTOY、无印良品=MUJI、迪卡侬=Decathlon、屈臣氏、丝芙兰=Sephora、孩子王、爱婴室、大参林
 益丰药房=益丰、老百姓大药房、一心堂、叮当快药=叮当健康、比优特、派特鲜生、Dollar General、Dollar Tree、TJX
-梅西百货=Macy's、诺德斯特龙=Nordstrom、Barnes & Noble=巴诺书店、Bed Bath & Beyond、Wayfair
+梅西百货=Macy's、诺德斯特龙=Nordstrom、Barnes & Noble=巴诺书店、Bed Bath & Beyond、Wayfair、红旗连锁
+三福=三福时尚=三福百货
 电商、本地生活：淘宝=淘天=淘天集团、天猫=Tmall、1688、闲鱼、淘特、速卖通=AliExpress、Lazada=来赞达、Shopee=虾皮
 SHEIN=希音、Shopify、eBay、Etsy、Flipkart、Coupang=酷澎、MercadoLibre=美客多=Mercado Libre、Tokopedia、敦煌网、唯品会
 得物、小红书=RedNote、蘑菇街、美丽说、当当=当当网、聚美优品、趣头条、考拉海购、京喜、群接龙、快团团、新拼姆、寺库
 一淘网、转转、爱回收=万物新生、识货App、有赞、微盟=微盟集团、饿了么=淘宝闪购、大众点评、拼好饭、抖省省、闪送
 达达=达达集团、蜂鸟配送=蜂鸟即配、货拉拉=Lalamove、快狗打车、满帮=满帮集团、58同城、安居客、链家、自如、我爱我家、德佑
 贝好家、好好住、Instacart、DoorDash、Deliveroo、iFood、Keeta、Uber Eats、Zillow、Opendoor、Craigslist、Grubhub
+乐天=Rakuten、多抓鱼、红布林、橙心优选、美菜=美菜网、贝贝网、百姓网、赛维时代
 出行、旅游：滴滴=滴滴出行=滴滴打车=DiDi、花小猪、高德=高德地图、哈啰=哈啰出行=哈罗单车、青桔、曹操出行、T3出行
 如祺出行、享道出行、嘀嗒=嘀嗒出行、神州租车、一嗨租车、Uber=优步、Lyft、Grab、Gojek、萝卜快跑、小马智行=Pony.ai
-文远知行=WeRide、Waymo、Cruise、同程=同程旅行=同程艺龙、去哪儿网、途牛、飞猪、马蜂窝、途家、Klook=客路、Airbnb=爱彼迎
-Booking.com=Booking Holdings=缤客、Expedia、OYO、华住=华住集团、汉庭、全季、亚朵=亚朵集团、首旅如家=首旅酒店=如家酒店
-如家、锦江酒店=锦江、万豪=Marriott、希尔顿=Hilton、洲际酒店=IHG、凯悦=Hyatt、雅高=Accor、香格里拉、阿那亚
-宋城演艺=宋城、中国国航、南方航空、东方航空=中国东航、海南航空=海航集团、春秋航空、吉祥航空、国泰航空
-美联航=United Airlines、西南航空=Southwest Airlines、上海机场
+文远知行=WeRide、Waymo、Cruise、同程=同程旅行=同程艺龙、去哪儿网=Qunar、途牛、飞猪、马蜂窝、途家、Klook=客路
+Airbnb=爱彼迎、Booking.com=Booking=Booking Holdings=缤客、Expedia、OYO、华住=华住集团、汉庭、全季、亚朵=亚朵集团
+首旅如家=首旅酒店=如家酒店、如家、锦江酒店=锦江、万豪=Marriott、希尔顿=Hilton、洲际酒店=IHG、凯悦=Hyatt、雅高=Accor
+香格里拉、阿那亚、宋城演艺=宋城、中国国航、南方航空、东方航空=中国东航、海南航空=海航集团、春秋航空、吉祥航空
+国泰航空、美联航=United Airlines、西南航空=Southwest Airlines、上海机场、首汽约车、神州优车、运满满、货车帮
+达美航空=Delta Air Lines、阿联酋航空、尚客优
 快递、物流：中通=中通快递、圆通=圆通速递、申通=申通快递、韵达=韵达股份、极兔=极兔速递、百世=百世快递
 德邦=德邦快递=德邦股份、菜鸟=菜鸟网络、壹米滴答、安能物流、跨越速运、UPS、FedEx=联邦快递、DHL、马士基=Maersk、中远海控
-USPS、丰巢、UU跑腿、九识=九识智能、新石器无人车
+USPS、丰巢、UU跑腿、九识=九识智能、新石器无人车、丰网
 互联网、内容：抖音=Douyin、TikTok、今日头条、西瓜视频、番茄小说、红果=红果短剧、剪映=CapCut、豆包、即梦、飞书=Lark
 火山引擎、微博=新浪微博=Weibo、知乎、豆瓣、虎扑、陌陌=挚文集团、探探、Soul、虎牙、斗鱼、爱奇艺、优酷、芒果TV=芒果超媒
 喜马拉雅、荔枝FM、小宇宙、QQ音乐、酷狗、阅文集团=阅文、七猫小说、掌阅、搜狐、新浪、奇虎360=三六零、猎豹移动、迅雷
-欢聚时代=YY、美图=美图公司、美图秀秀、美篇、糖豆、WPS=金山办公、金山云、石墨文档、印象笔记=Evernote、企查查、天眼查
-作业帮、猿辅导、好未来=学而思、新东方=新东方教育、东方甄选、与辉同行、高途=跟谁学、VIPKID、51Talk、掌门教育、中公教育
-华图=华图教育、粉笔科技=粉笔公考、量子之歌、混沌大学、樊登读书=樊登、十点读书、BOSS直聘、智联招聘、猎聘、前程无忧
-领英=LinkedIn、脉脉、乐视、米未、光线传媒、横店影视、万达电影、博纳影业、无忧传媒、谦寻、三只羊=疯狂小杨哥、遥望科技
-交个朋友、如涵控股=如涵、蓝色光标、新潮传媒、小鹅通、华与华
+欢聚时代=欢聚集团=YY、美图=美图公司、美图秀秀、美篇、糖豆、WPS=金山办公、金山云、石墨文档、印象笔记=Evernote、企查查
+天眼查、作业帮、猿辅导=猿力教育、好未来=学而思、新东方=新东方教育、东方甄选、与辉同行、高途=跟谁学、VIPKID、51Talk
+掌门教育、中公教育、华图=华图教育、粉笔科技=粉笔公考、量子之歌、混沌大学、樊登读书=樊登、十点读书、BOSS直聘、智联招聘
+猎聘、前程无忧、领英=LinkedIn、脉脉、乐视、米未、光线传媒、横店影视、万达电影、博纳影业、无忧传媒、谦寻
+三只羊=疯狂小杨哥、遥望科技、交个朋友、如涵控股=如涵、蓝色光标、新潮传媒、小鹅通、华与华、起点中文网、唱吧、影视飓风
+美腕、拉勾=拉勾网、火花思维、编程猫
 国外互联网、媒体：YouTube、Instagram、WhatsApp、Snapchat=Snap、Twitter=推特、Reddit、Pinterest、LINE、Kakao、Naver
 Telegram、Signal、Discord、Tumblr、Tinder=Match Group、Skype、Zoom、Clubhouse、Foursquare、Yelp、Substack、BuzzFeed
 Vox Media、Axios、The Athletic、纽约时报=New York Times、华盛顿邮报=Washington Post、华尔街日报=Wall Street Journal
@@ -93,15 +97,16 @@ HBO=HBO Max、ESPN、派拉蒙=Paramount、维亚康姆=Viacom、华纳=华纳�
 康卡斯特=Comcast、福克斯=21st Century Fox、皮克斯=Pixar、米高梅=MGM、Peloton、GoPro、WeWork、Quibi、Dropbox
 Automattic=WordPress、Mozilla=Firefox、DuckDuckGo、GeoCities、Napster、黑莓=BlackBerry、Theranos、Netscape=网景、AT&T
 Verizon、T-Mobile、Sprint、DirecTV、Dish Network、Charter Communications、Sling TV、Twitch、Patreon、Vimeo、Periscope
-Tubi
-AI：OpenAI=ChatGPT、Anthropic=Claude、Gemini、xAI、Midjourney、Perplexity、Mistral、Cohere、Hugging Face、Scale AI
-Cursor、Windsurf、Replit、GitHub Copilot、Character.AI、DeepSeek=深度求索、Kimi=月之暗面、智谱=智谱AI、MiniMax
-阶跃星辰=阶跃、百川智能、零一万物、千问=通义千问=Qwen、混元、文心一言=文心大模型、可灵=Kling、Sora、Seedance、Manus
-昆仑万维、商汤=商汤科技=SenseTime、旷视=旷视科技、依图、云从科技、第四范式、面壁智能、无问芯穹、硅基流动、生数科技
-爱诗科技=PixVerse、西湖心辰、猫箱、幻方=幻方量化、宇树=宇树科技=Unitree、智元=智元机器人=AgiBot、银河通用、星海图
-逐际动力、星动纪元、众擎=众擎机器人、千寻智能、自变量机器人、它石智航、优必选=UBTECH、傅利叶=傅利叶智能、云深处
-波士顿动力=Boston Dynamics、Figure AI、Anduril、Palantir、CoreWeave、Cerebras、Groq、AWS、Azure、华为云、Databricks
-Snowflake
+Tubi、德国电信=Deutsche Telekom、康泰纳仕=Condé Nast
+AI：OpenAI=ChatGPT、Anthropic=Claude、Gemini、xAI=Grok、Midjourney、Perplexity、Mistral、Cohere、Hugging Face
+Scale AI、Cursor、Windsurf、Replit、GitHub Copilot、Character.AI、DeepSeek=深度求索、Kimi=月之暗面、智谱=智谱AI
+MiniMax、阶跃星辰=阶跃、百川智能、零一万物、千问=通义千问=通义=Qwen、混元、文心一言=文心大模型、可灵=Kling、Sora
+Seedance、Manus、昆仑万维、商汤=商汤科技=SenseTime、旷视=旷视科技、依图、云从科技、第四范式、面壁智能、无问芯穹
+硅基流动、生数科技、爱诗科技=PixVerse、西湖心辰、猫箱、幻方=幻方量化、宇树=宇树科技=Unitree、智元=智元机器人=AgiBot
+银河通用、星海图、逐际动力、星动纪元、众擎=众擎机器人、千寻智能、自变量机器人、它石智航、优必选=UBTECH
+傅利叶=傅利叶智能、云深处、波士顿动力=Boston Dynamics、Figure AI、Anduril、Palantir、CoreWeave、Cerebras、Groq、AWS
+Azure、华为云、Databricks、Snowflake、Stability AI、Runway、Pika、HeyGen、ElevenLabs、Suno、Lovable、Inflection AI
+Adept AI、SambaNova、光年之外、极壳=极壳科技
 芯片、电子：华为=Huawei、海思=华为海思、昇腾、中兴=中兴通讯=ZTE、三星=三星电子=Samsung、SK海力士=海力士=SK hynix=Hynix
 美光=美光科技=Micron、铠侠=Kioxia、闪迪=SanDisk、西部数据=Western Digital、希捷=Seagate、长江存储
 长鑫=长鑫存储=长鑫科技、联发科=MediaTek、联电=联华电子、格芯=GlobalFoundries、华虹=华虹半导体、寒武纪、壁仞=壁仞科技
@@ -116,7 +121,10 @@ Cadence、Arm=ARM=安谋、德州仪器=Texas Instruments、英飞凌=Infineon�
 戴尔=Dell、联想=联想集团=Lenovo、华硕=ASUS、宏碁=Acer、佳能=Canon、尼康=Nikon、柯达=Kodak、富士胶片=Fujifilm
 索尼=Sony、松下=Panasonic、东芝=Toshiba、日立=Hitachi、夏普、飞利浦=Philips、西门子=Siemens、博世=Bosch、ABB
 施耐德=施耐德电气、霍尼韦尔=Honeywell、基恩士=Keyence、发那科=FANUC、通用电气=General Electric=GE、3M、诺基亚=Nokia
-爱立信=Ericsson、摩托罗拉=Motorola、HTC、Oculus、PICO、Magic Leap、XREAL、Rokid、雷鸟创新=雷鸟
+爱立信=Ericsson、摩托罗拉=Motorola、HTC、Oculus、PICO、Magic Leap、XREAL、Rokid、雷鸟创新=雷鸟、长电科技、通富微电
+士兰微、华润微、三安光电、汇顶科技、瑞芯微、全志科技、思瑞浦、思特威、格科微、恒玄科技、翱捷科技、龙芯中科、天数智芯
+瀚博半导体、展锐、沪硅产业、江丰电子、南大光电、安集科技、芯源微、纳芯微、惠科=HKC、维信诺、TCL华星、欧菲光、东山精密
+康宁=Corning、京瓷=Kyocera、村田=村田制作所=Murata、理光=Ricoh、库卡=KUKA、比特大陆
 手机、家电、消费电子：OPPO、vivo、荣耀=荣耀手机、一加=一加手机=OnePlus、真我=realme、魅族=Meizu、传音=传音控股、努比亚
 锤子科技=锤子手机、小天才、读书郎、大疆=大疆创新=DJI、影石=影石创新=Insta360、安克=安克创新=Anker、倍思=Baseus
 绿联=绿联科技、罗马仕、漫步者、韶音、罗技=Logitech、雷蛇=Razer、海信=海信集团=Hisense、TCL=TCL科技、创维=Skyworth
@@ -136,7 +144,8 @@ Cadence、Arm=ARM=安谋、德州仪器=Texas Instruments、英飞凌=Infineon�
 雷诺=Renault、捷豹路虎=捷豹=路虎、哈雷=Harley-Davidson、小牛电动、九号公司=九号电动车、雅迪、爱玛电动车、台铃
 福耀=福耀玻璃、德赛西威、经纬恒润、拓普集团=拓普、均胜电子=均胜、三花智控=三花、博腾、禾赛=禾赛科技=Hesai
 速腾=速腾聚创=RoboSense、图达通、Momenta、元戎启行、轻舟智航、毫末智行、图森未来=图森、卓驭、引望、Mobileye
-途虎养车=途虎、瓜子二手车、优信=优信二手车
+途虎养车=途虎、瓜子二手车=车好多、优信=优信二手车、标致=Peugeot、雪铁龙=Citroën、菲亚特=Fiat、戴姆勒=Daimler
+舍弗勒=Schaeffler、宝沃、集度=集度汽车、极石=极石汽车、佑驾创新、大搜车
 新能源、电力、材料：国轩高科、中创新航、欣旺达、蜂巢能源、孚能科技=孚能、远景能源=远景科技、海辰储能、宁德
 特来电=特锐德、星星充电、能链=能链智电、奥动新能源、通威=通威股份、天合光能、晶科能源=晶科、晶澳=晶澳科技
 协鑫=协鑫科技、大全能源、爱旭=爱旭股份、福莱特、信义光能、固德威、锦浪科技、德业股份、金风科技、明阳智能、天齐锂业
@@ -147,7 +156,8 @@ Cadence、Arm=ARM=安谋、德州仪器=Texas Instruments、英飞凌=Infineon�
 海螺水泥=海螺集团、西部水泥、埃克森美孚=ExxonMobil=Exxon、雪佛龙=Chevron、壳牌、西方石油=OXY=Occidental
 沙特阿美=Aramco、三一重工=三一集团、徐工=徐工机械、中联重科、潍柴=潍柴动力、恒立液压、汇川技术=汇川、埃斯顿、绿的谐波
 先导智能、双环传动、柯力传感、中控技术、上海电气、东方电气、卡特彼勒=Caterpillar、波音=Boeing、空客=Airbus、中国船舶
-SpaceX、星链=Starlink、蓝色起源=Blue Origin、洛克希德=Lockheed Martin、蓝箭航天、AST SpaceMobile
+SpaceX、星链=Starlink、蓝色起源=Blue Origin、洛克希德=Lockheed Martin、蓝箭航天、AST SpaceMobile、阿特斯、TCL中环
+捷佳伟创、迈为股份、容百科技、宝钢=宝钢股份=宝武=中国宝武
 医药、医疗：诺和诺德=Novo Nordisk、辉瑞=Pfizer、默沙东=Merck、强生=Johnson & Johnson、罗氏=Roche、诺华=Novartis
 拜耳=Bayer、赛诺菲=Sanofi、阿斯利康=AstraZeneca、艾伯维=AbbVie、安进=Amgen、吉利德=Gilead、再生元=Regeneron
 葛兰素史克=葛兰素=GSK、Moderna、BioNTech、直觉外科=Intuitive Surgical、美敦力=Medtronic、波士顿科学=Boston Scientific
@@ -158,12 +168,12 @@ SpaceX、星链=Starlink、蓝色起源=Blue Origin、洛克希德=Lockheed Mart
 华熙生物、巨子生物=可复美、贝泰妮=薇诺娜、敷尔佳、普瑞眼科、华厦眼科、通策医疗、美年健康、爱康国宾
 国药=国药集团=国药控股、华东医药、华润三九、云南白药、片仔癀、同仁堂、东阿阿胶、江中药业、济川药业、以岭药业、步长制药
 天士力、太极集团、白云山医药=广药集团、康泰生物、科伦药业、复星医药=复星=复星国际、三诺生物、百利天恒
-稳健医疗=全棉时代、我武生物、普利制药、新氧、更美App
+稳健医疗=全棉时代、我武生物、普利制药、新氧、更美App、平安好医生=平安健康、春雨医生、丁香园、微医
 美妆、个护：珀莱雅、花西子、完美日记=逸仙电商、毛戈平、橘朵、酵色、韩束=上美股份、自然堂、百雀羚、丸美=丸美股份
 上海家化、林清轩、润百颜、夸迪、欧莱雅=L'Oréal=L'Oreal、雅诗兰黛=Estée Lauder=Estee Lauder、兰蔻=Lancôme=Lancome
 资生堂=Shiseido、修丽可=SkinCeuticals、理肤泉、科颜氏=Kiehl's、赫莲娜、海蓝之谜=La Mer、祖玛珑、欧舒丹、观夏、闻献
 宝洁=P&G=Procter & Gamble、高露洁=Colgate、护舒宝、维达、中顺洁柔=洁柔、恒安=恒安国际=恒安集团、百亚股份、蓝月亮、立白
-纳爱斯、冷酸灵、参半、达尔肤、Babycare、贝亲、谭木匠
+纳爱斯、冷酸灵、参半、达尔肤、Babycare、贝亲、谭木匠、心相印
 服装、奢侈品：LVMH、路易威登=Louis Vuitton=LV、爱马仕=Hermès=Hermes、香奈儿=Chanel、古驰=Gucci、开云集团=开云=Kering
 迪奥=Dior、普拉达=Prada、博柏利=巴宝莉=Burberry、宝格丽=Bulgari、卡地亚=Cartier=历峰=历峰集团=Richemont
 蒂芙尼=Tiffany、劳力士=Rolex、欧米茄、斯沃琪=Swatch、Moncler=盟可睐、加拿大鹅=Canada Goose、蔻驰、优衣库=UNIQLO=迅销
@@ -173,9 +183,10 @@ ZARA=Inditex、H&M、Gap=GAP、江南布衣、太平鸟、海澜之家、七匹�
 FILA=斐乐、特步、361度、匹克、鸿星尔克、滔搏=滔博、始祖鸟=Arc'teryx、亚玛芬=亚玛芬体育=Amer Sports、萨洛蒙=Salomon
 迪桑特=Descente、可隆=Kolon、凯乐石、伯希和、探路者、Patagonia=巴塔哥尼亚、The North Face、Vans、百丽=百丽时尚
 老铺黄金=老铺、周大福、周生生、周大生、老凤祥、六福珠宝、潮宏基、曼卡龙、梦金园、迪阿股份、YKK
+梵克雅宝=Van Cleef & Arpels、杜嘉班纳=Dolce & Gabbana、绫致=绫致时装
 家居、日用：欧派家居=欧派、索菲亚家居、尚品宅配、顾家家居、敏华控股=芝华士、慕思、喜临门家居、林氏家居=林氏木业
-源氏木语、居然之家、红星美凯龙、九牧卫浴、公牛=公牛集团、晨光文具=晨光股份、得力集团=得力文具、致欧科技、乐歌
-酷家乐=群核科技、泰普尔、特百惠=Tupperware、膳魔师、双立人、铜师傅
+源氏木语、居然之家、红星美凯龙、九牧卫浴、公牛=公牛集团、晨光文具=晨光股份、得力集团=得力文具、致欧科技=致欧=致欧家居
+乐歌、酷家乐=群核科技、泰普尔、特百惠=Tupperware、膳魔师、双立人、铜师傅、卡罗特、悦刻=雾芯科技
 玩具、游戏、文娱：乐高=LEGO、万代=万代南梦宫=Bandai、孩之宝=Hasbro、美泰=Mattel、芭比=Barbie、三丽鸥=Sanrio
 宝可梦=Pokémon=Pokemon、Jellycat、52TOYS、布鲁可、卡游、奥飞娱乐=奥飞、奇梦岛、阜博集团=阜博、米哈游=miHoYo
 莉莉丝=Lilith、叠纸=叠纸游戏、鹰角=鹰角网络、点点互动=世纪华通、三七互娱、完美世界、巨人网络、恺英网络、吉比特
@@ -183,7 +194,7 @@ FILA=斐乐、特步、361度、匹克、鸿星尔克、滔搏=滔博、始祖�
 动视暴雪=Activision、暴雪=Blizzard、EA=Electronic Arts、育碧=Ubisoft、Take-Two、Roblox、Epic Games=Epic、Unity
 Steam=Valve、Xbox、PlayStation、Zynga、King Digital、Niantic、Nexon、世嘉=Sega、科乐美=Konami、王者荣耀、和平精英
 原神、黑神话=黑神话悟空、三角洲行动、梦幻西游、永劫无间、无畏契约=Valorant、洛克王国、我的世界=Minecraft
-英雄联盟=League of Legends、Riot Games、环球音乐=Universal Music、华谊兄弟=华谊
+英雄联盟=League of Legends、Riot Games、环球音乐=Universal Music、华谊兄弟=华谊、游族网络
 金融：高盛=Goldman Sachs、摩根士丹利=大摩=Morgan Stanley、花旗=花旗银行=Citigroup=Citi、美国银行=Bank of America
 富国银行=Wells Fargo、汇丰=HSBC、渣打=渣打银行=Standard Chartered、友邦=友邦保险=AIA、保诚=Prudential
 贝莱德=BlackRock、先锋领航=Vanguard、桥水=桥水基金=Bridgewater、黑石=黑石集团=Blackstone、KKR、凯雷=Carlyle
@@ -195,12 +206,14 @@ Steam=Valve、Xbox、PlayStation、Zynga、King Digital、Niantic、Nexon、世�
 杭州银行、成都银行、微众银行、网商银行、中银香港、恒生银行、中国人寿、中国太保、中国人保=人保财险、新华保险
 泰康=泰康保险=泰康人寿、众安=众安在线=众安保险、慧择、水滴公司=水滴筹、陆金所=陆控、奇富科技=360数科、乐信
 拍拍贷=信也科技、宜人贷、度小满、支付宝=Alipay、蚂蚁=蚂蚁集团=蚂蚁金服、PayPal=贝宝、Stripe、Square、Visa
-万事达=万事达卡=Mastercard、美国运通=American Express=Amex、银联、拉卡拉、Affirm、Klarna、Afterpay、Adyen、SoFi
-Nubank、LendingClub=Lending Club、Coinbase、币安=Binance、FTX、Circle、Plaid、GEICO=盖可
-前进保险=Progressive Insurance、FICO、穆迪=Moody's、标普全球=S&P Global、长期资本管理=LTCM
+万事达=万事达卡=Mastercard、美国运通=American Express=Amex、银联、拉卡拉、轻松筹、Affirm、Klarna、Afterpay、Adyen
+SoFi、Nubank、LendingClub=Lending Club、Coinbase、币安=Binance、FTX、Circle、Plaid、GEICO=盖可
+前进保险=Progressive Insurance、FICO、穆迪=Moody's、标普全球=S&P Global、长期资本管理=LTCM、瑞银=瑞银集团=UBS
+瑞士信贷=瑞信=Credit Suisse、巴克莱=Barclays
 地产：万科=万科地产、碧桂园、恒大=恒大集团、融创=融创中国、保利发展=保利地产=保利、龙湖=龙湖集团、绿城=绿城中国
 华润置地、中海地产、金地集团、招商蛇口、新城控股、旭辉=旭辉集团、世茂=世茂集团、滨江集团、顺驰、龙湖天街
 新鸿基=新鸿基地产、恒隆=恒隆地产=恒隆广场、恒基地产=恒基兆业、长实集团=长江实业、领展=领展房产基金、复星旅文、豫园股份
+蛋壳公寓
 企业服务、软件：Slack、Salesforce=赛富时、SAP、Adobe、ServiceNow、Workday、Atlassian、Notion、Figma、Canva、Asana
 Airtable、Twilio、Zendesk、HubSpot、DocuSign、Box、Cloudflare、CrowdStrike、Datadog、MongoDB、VMware、Red Hat、GitHub
 GitLab、Docker、Vercel、AppLovin、The Trade Desk、Criteo、钉钉、用友=用友网络、金蝶、深信服、奇安信、明源云、北森
@@ -238,16 +251,20 @@ MIXED = """
 山姆[·]、[其手]中金[融额属钱牌价]、[其]中粮、[其]中车、[红土]豆包、[应业全值]链家、[情]脉脉、[周]三全、八马[力]
 [南北]宋城、[精]美图[片]、新氧[化]、可灵[活]、[统唯第之周万]一加[一仑盟成上工入息价大快强热]
 [公平长西保治币]安进[行步入一]、[升]华为、红杉[树]、[中万]华住、[购外]汇丰[富厚]、[上出下入]海天[瑞空生然国一盛下]
-江淮[河地流]、[没只所还国]有赞[助同赏美扬许]、[晶椭]圆通[滑]、[便适]宜家、[比例诸]如家[电居具庭用长里中人务族]
+江淮[河地流]、[没只所还国]有赞[助同赏美扬许]、[晶椭]圆通[滑]、[便适美商]宜家[宜]、[比例诸]如家[电居具庭用长里中人务族]
 [内]蒙牛、[战]百胜、[理]财新[规]、[一万几]名创[业始作造]、[捅]马蜂窝、[命人经]脉动、倍思[维考]、糖豆[人]
-[台伟]达达[主尼到成]、[淳质纯简]朴朴[实素]、老铺[子]
+[台伟]达达[主尼到成]、[淳质纯简]朴朴[实素]、老铺[子]、洽洽[相是]、[把手]同花顺[一]、[普精]通义[务乌]、[发扩拓]展锐[减利]
+[管治处打料受]理光[刻伏学线源]、[普优实]惠科[技学]、[安健]康宁[静]、[快音欢娱]乐天[派知真堂性然]、[第前十]三福[特建州利音]
+[密稠收征采召筹云汇聚专]集度、[顺]丰网[点络]、[导引招]致欧[洲盟元美]、[精完优唯华中]美菜[品单肴式系刀色]、[精完优]美腕[表带]
+[小显轻细]微医[院疗学药保]、[农乡新渔]村田[地间野园头]、[得长很真更]标致、[歌起来们]唱吧、[仓车水]库卡[车片]
 """
 
 # 小写的是平常的词：box、target、visa（签证）。一段话里大小写一字不差才算写到。
 CASED = frozenset("""
-Affirm ARM Arm Box Cadence Canon Circle Clubhouse Cohere Coherent Converse Cruise Cursor Discord EA Epic Ford GAP
-Gap GE GM Grab HP Lark LINE Lucid MANNER Manner Micron Nest Notion Oracle Paramount Plaid Signal Slack Snap Soul
-Sprint Square Steam Stripe Switch Target Telegram Tidal Unity UPS Valve Vanguard Vans Visa Workday Zoom
+Affirm ARM Arm Booking Box Cadence Canon Circle Clubhouse Cohere Coherent Converse Cruise Cursor Discord EA Epic Fiat
+Ford GAP Gap GE GM Grab Grok HP Lark LINE Lovable Lucid MANNER Manner Micron Nest Notion Oracle Paramount Plaid Runway
+Signal Slack Snap Soul Sprint Square Steam Stripe Switch Target Telegram Tidal Unity UPS Valve Vanguard Vans Visa
+Workday Zoom
 """.split())
 
 LINES = [
