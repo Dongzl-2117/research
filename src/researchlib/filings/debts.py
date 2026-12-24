@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from researchlib.filings import Row, ledger, metric, row
 from researchlib.filings.accounts import item
@@ -44,10 +44,10 @@ def asked(groups: Groups) -> bool:
 
 def rows(chunks: Sequence[Mapping]) -> list[Line]:
     """合并资产负债表上欠的钱那几行，照表里的先后。一分钱没借的（贵州茅台、李宁），只有租赁和一年内到期的。"""
-    sheet = [(item(line.text), line) for line in ledger.on_sheet(chunks) if _much(line.cells)]
+    sheet = [(item(line.text), line) for line in ledger.on_sheet(chunks) if much(line.cells)]
     notes = [name for name, _line in sheet if _NOTES.fullmatch(name)]
     bonds = len(notes) > 1
-    bank = any(_BANK.fullmatch(name) for name, _line in sheet)
+    bank = of_a_bank(sheet)
 
     def owed(name: str, line: Line) -> bool:
         return bool(
@@ -59,7 +59,11 @@ def rows(chunks: Sequence[Mapping]) -> list[Line]:
     return [line for name, line in sheet if line in found or others.search(name) and "资产" not in name]
 
 
-def _much(cells: Row) -> bool:
+def of_a_bank(sheet: Iterable[tuple[str, Line]]) -> bool:
+    return any(_BANK.fullmatch(name) for name, _line in sheet)
+
+
+def much(cells: Row) -> bool:
     """两期都是空的（「向中央银行借款：-；-」）不算欠了。"""
     return any(re.search(r"[1-9]", value) for value in cells.values)
 
