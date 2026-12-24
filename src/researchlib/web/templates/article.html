@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ask_icons.html" import onward, up %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% if filing or filed %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endif %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% if filing or filed or spoken %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endif %}{% endblock %}
 {% set shelf = filing.shelf if filing else none %}
 {% set issuer = spoken.company if spoken else none %}
 {% block body %}
@@ -34,7 +34,7 @@
     <p class="article-note">{% if hidden_reason == "short_post" %}短帖，暂只收长文。{% endif %}这篇不出现在按天、作者列表和搜索里。</p>
     {% endif %}
     {% if spoken %}
-    <p class="article-note">公司登在自己网站上的逐字稿，程序从 {{ spoken.pages }} 页的 PDF 转成文字，一问一节；主持人的开场、话务员叫人的话没有收。{% if spoken.url %}<a href="{{ spoken.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>。{% endif %}</p>
+    <p class="article-note filing-note">公司登在自己网站上的逐字稿，程序从 {{ spoken.pages }} 页的 PDF 转成文字，一问一节；主持人的开场、话务员叫人的话没有收。{% if spoken.url %}<a href="{{ spoken.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>。{% endif %}</p>
     {% endif %}
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}

@@ -128,10 +128,12 @@ _TAKES_QUESTIONS = re.compile(
 _SAID = (r"(?!(?:From|And|Thanks?|Our|The|This|That|Next|Here|Now|With|But|So|For|It)\b)"
          r"(?:[A-Z]\.(?: ?[A-Z]\.)?|[^\W\d_a-z][\w'’-]+)")
 _SAID_NAME = rf"{_SAID}(?: (?:{_SAID}|d[eiu]|del|la|van|von|der)){{1,3}}"
-# 「… from the line of Jane Doe with Example Bank. Please go ahead.」
+# 「… from the line of Jane Doe with Example Bank. Please go ahead.」公司名到头一个小写的词为止。「The Adventures
+# of …」是片名，不是人。
+_FIRM = r"(?!(?:Please|Your|You|Go|And|Hi)\b)[A-Z][\w&'’-]*"
 _INTRODUCED = re.compile(
-    rf"(?P<name>{_SAID_NAME}),? (?:with|from|of|at) (?P<firm>(?:[A-Z]\.){{0,2}} ?[A-Z][^.?!,]{{1,50}}?)"
-    r"(?:[.,?!]| (?:[Pp]lease|[Yy]our|[Yy]ou may|[Gg]o ahead)\b|$)")
+    rf"(?<!\b[Tt]he )(?P<name>{_SAID_NAME}),? (?:with|from|of|at) "
+    rf"(?P<firm>(?:[A-Z]\.){{0,2}} ?{_FIRM}(?: (?:(?:of|&|and(?= Co)) )?{_FIRM}){{0,5}})")
 _CALLED = re.compile(
     r"\b(?:line of|comes? from|turn (?:the (?:call|conference)|it|things)? ?(?:back |over )*to|and from|hear from"
     rf"|go to) (?P<name>{_SAID_NAME})")
@@ -337,13 +339,17 @@ def _labels_joined(texts: list[tuple[bool, str]], heard: _Heard) -> list[tuple[b
 
 # 录音放到几分几秒：「[30:54] Jane Doe: …」。
 _CLOCK = re.compile(r"^\[\d{1,2}(?::\d\d){1,2}\] ")
+# 空格全丢了的一行职务：「ExecutiveVicePresident&ChiefFinancialOfficer,Example,Inc. A」。
+_GLUED = re.compile(r"\S*[a-z&](?:Officer|President|Director|Analyst)\b\S*(?: [QA])?")
+_SEAM = re.compile(r"(?<=[a-z,&.])(?=[A-Z])|(?<=[a-z])(?=&)")
 # 这一段说完了。
 _DONE = re.compile(r"[.?!:;…][\"”’')\]¹²³⁴⁵⁶⁷⁸⁹⁰]*$|--$")
 
 
 def turns(blocks: Iterable[tuple[bool, str]]) -> list[Turn | None]:
     """按谁在说话分开。None 是「问答从这里开始」那个标题。"""
-    texts = _parted([(head, _CLOCK.sub("", re.sub(r"\s+", " ", text).strip())) for head, text in blocks])
+    clean = [(head, _CLOCK.sub("", re.sub(r"\s+", " ", text).strip())) for head, text in blocks]
+    texts = _parted([(head, _SEAM.sub(" ", text) if _GLUED.fullmatch(text) else text) for head, text in clean])
     heard = _Heard([text for _head, text in texts])
     texts = _labels_joined(texts, heard)
     out: list[Turn | None] = []
@@ -543,6 +549,13 @@ _PLAIN = frozenset(
     "within without wondering would years".split())
 
 
+# 主持人替他念的，问题前面先说是谁问的：「A question from Jane Doe at Example Bank: “How …」。
+_GIVEN = re.compile(rf"(?:[^?]{{0,80}}?\b(?:from|by) )?{_INTRODUCED.pattern}"
+                    r"(?:,? (?:who |also )?(?:asks?|asked)(?: \w+)?)?[,:]*+ ?[“\"]?")
+# 主持人照着念的声明，里面也有「whether」「any」，不是问题。
+_LEGAL = re.compile(r"forward.looking statement|undertakes? no obligation|safe harbor", re.I)
+
+
 def _sentences(text: str) -> list[str]:
     out: list[str] = []
     for part in re.split(r"(?<=[.?!])\s+|(?<=[?!])(?=[A-Z])", text):
@@ -571,9 +584,12 @@ def gist(asked: Iterable[str]) -> str:
     """他问的那一句，去掉客套。问了几件事的，挑单独看得懂的那一句，差不多的取前面的。"""
     best, most = "", float("-inf")
     for at, part in enumerate(_sentences(" ".join(asked))):
+        given = _GIVEN.match(part)
+        if given and len(part) - given.end() >= 25:
+            part = part[given.end():].strip()
         bare = _LEAD.sub("", part, count=1) if _LEAD.match(part) else part
         if not (part.endswith("?") or _ASKS.match(bare) or _WONDERS.search(part)) or (
-                _TAKES_QUESTIONS.search(part) and _INTRODUCED.search(part)):
+                _TAKES_QUESTIONS.search(part) and _INTRODUCED.search(part)) or _LEGAL.search(part):
             continue
         score = _weight(bare) + 3 * part.endswith("?") - max(0, len(bare) - HEAD) / 25 - 0.15 * at
         if score > most:
@@ -598,7 +614,7 @@ def _lines(call: Call) -> Iterator[str]:
         who = f"{one.name}{f' ({one.firm})' if one.firm else ''}"
         # 头一句只打了个招呼的，用他接着问的。
         his = [one.asked, *(turn.said for turn in one.answers if turn.name == one.name)]
-        asked = next(filter(None, map(gist, his)), "")
+        asked = next((found for found in map(gist, his) if " " in found), "")  # 光一个「Ready?」不算
         yield f"### {': '.join(part for part in (who, asked) if part) or ASKED}"
         yield f"**{one.reader or one.name}:** {one.asked[0]}"
         yield from one.asked[1:]

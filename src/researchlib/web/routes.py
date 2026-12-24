@@ -1067,7 +1067,7 @@ def _article_view(request: Request, article_id: int, mode: str):
         request,
         "article.html",
         {
-            "nav": "archive",
+            "nav": "filings" if spoken else "archive",
             "title": display_title,
             "display_title": display_title,
             "article": article,
