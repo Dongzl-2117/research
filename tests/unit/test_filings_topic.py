@@ -4,7 +4,18 @@ import pytest
 
 from researchlib import readable
 from researchlib.filings import metric, payout
-from researchlib.filings.topic import TOLD, about, answered, footnote, metrics, named, telling, turned, written
+from researchlib.filings.topic import (
+    TOLD,
+    about,
+    answered,
+    footnote,
+    listed,
+    metrics,
+    named,
+    telling,
+    turned,
+    written,
+)
 from researchlib.readable import excerpt
 
 
@@ -121,10 +132,147 @@ def test_how_many_there_are_is_the_sentence_that_counts_them(words, rest, best):
     ("员工 人数", "报告期内新增员工1,200人，员工福利开支12,345.67万元。"),
     ("客户 数量", "前5名客户中存在新增客户的情形，客户销售额35,567.41万元。"),
     ("会员数", "Deferred revenue consists of membership fees billed, and was $1,776 million at the end of the year."),
+    ("飞机 数量", "（人民币千元）\n飞机：2025年 1,837,547；2024年 1,520,310\n车辆：2025年 1,377,094"),
 ])
 def test_nothing_that_counts_them_is_nothing_to_show(words, text):
-    """别的数挨着它写的不算：没有一句数着它的，不摆，搜索照常往下排。"""
+    """别的数挨着它写的不算，买它花了多少钱也不算：没有一句数着它的，不摆，搜索照常往下排。"""
     assert pick(words, ("业务回顾", text)) is None
+
+
+def test_a_table_that_counts_them_is_shown():
+    fleet = "（单位：架）\n飞机：2025年 91；2024年 87"
+    repairs = ("业务回顾", "飞机的维修费用同比增长3%。")
+    assert pick("飞机 数量", repairs, ("机队", fleet)) == (1, "飞机：2025年 91；2024年 87")
+
+
+def test_an_item_named_in_the_second_column_is_found():
+    """「家电制造：项目 人工成本；2025年 金额 …」：说的是哪一样写在第二列，前面是哪个行业。"""
+    costs = ("（单位：元）", "家电制造：项目 原材料；2025年 金额 8,534.94；同比增减 -8.58%",
+             "家电制造：项目 人工成本；2025年 金额 494.88；同比增减 1.41%")
+    talk = "总装车间实现无人化作业，大幅降低人工成本，产品竞争力提升。"
+    assert pick("人工成本", ("核心竞争力分析", talk), ("营业成本构成", "\n".join(costs))) == (1, costs[2])
+
+
+BOOKS = ("财务报表 › 合并资产负债表", "\n".join((
+    "（单位：元）", "应收账款：期末余额 564.7；期初余额 370.0", "固定资产：期末余额 9.1；期初余额 9.0")))
+CHANGED = ("主要财务数据 › 变动的情况及原因", "\n".join((
+    "（单位：元）", "应收账款：期末余额 564.7；期初余额 370.0；变动率 52.6%；变动原因 主要是海外业务增加所致",
+    "固定资产清理：期末余额 8.2；期初余额 0.1；变动率 900.0%；变动原因 主要是卖掉一座厂房所致",
+    "短期借款：期末余额 7.7；期初余额 7.6；变动率 1.3%；变动原因 无重大变化。",
+    "销售费用：本期发生额 6.1；上期发生额 5.5；变动率 10.9%；变动原因 主要是广告费增加；同时，新开了门店")))
+
+
+def test_a_row_that_says_why_comes_before_the_same_row_without():
+    """A 股的季报、年报另有一张表，每个项目最后写着变动原因。"""
+    row = CHANGED[1].split("\n")
+    for how in ({}, {"why": True}):
+        told = telling([{"heading": heading, "body": body} for heading, body in (BOOKS, CHANGED)],
+                       named([(1.0, ["应收账款"])], "应收账款"), **how)
+        assert (told.at, told.near, told.explained) == (1, row[1], bool(how)) and told.score >= TOLD
+    # 原因里有分号的，是一句话。
+    assert pick("销售费用", CHANGED, why=True) == (0, row[4])
+
+
+RESULTS = ("主要财务数据 › 主要会计数据", "\n".join((
+    "（单位：元）", "营业收入：本报告期 91.0；比上年同期增减 14.6%",
+    "归属于上市公司股东的净利润：本报告期 5.5；比上年同期增减 -8.0%",
+    "归属于上市公司股东的扣除非经常性损益的净利润：本报告期 5.1；比上年同期增减 -9.3%",
+    "经营活动产生的现金流量净额：本报告期 7.7；比上年同期增减 -31.2%")))
+RESULTS_CHANGED = ("主要财务数据 › 变动的情况及原因", "\n".join((
+    "营业总收入：本期单位：万元 91.0；上期单位：万元 79.4；同比增减 14.6%；变动原因 并入了一家工厂",
+    "经营活动产生的现金流量净额：本期单位：万元 7.7；上期单位：万元 11.2；同比增减 -31.2%；变动原因 主要是多备了货")))
+PROFITS = ("财务报表 › 合并利润表", "\n".join((
+    "四、利润总额：本期发生额 6.6；上期发生额 7.1", "五、净利润：本期发生额 5.9；上期发生额 6.3")))
+
+
+def test_revenue_and_profit_are_the_rows_the_company_reports():
+    """问「收入为什么增长」的，写着原因的那一行叫「营业总收入」；问「利润」的，利润总额不比净利润更像。"""
+    every = RESULTS, RESULTS_CHANGED, PROFITS
+    assert pick("收入", *every, why=True) == (1, RESULTS_CHANGED[1].split("\n")[0])
+    assert pick("利润", *every, why=True) == (0, RESULTS[1].split("\n")[2])
+
+
+def test_several_metrics_are_shown_from_the_table_with_all_of_them():
+    """「净利润 经营现金流」：哪一段两样都有先摆哪一段，写着其中一样为什么变的靠后。"""
+    assert pick("净利润 经营现金流", RESULTS, RESULTS_CHANGED, PROFITS)[0] == 0
+    assert pick("经营现金流", RESULTS, RESULTS_CHANGED, PROFITS)[0] == 1
+
+
+def test_accumulated_depreciation_is_not_depreciation():
+    cash = ("Statements of Cash Flows", "Depreciation and amortization of equipment：2026 120.5；2025 98.7")
+    owned = ("Equipment, Net", "Less: Accumulated depreciation：2026 (610.2)；2025 (489.7)")
+    assert pick("折旧", cash, owned) == (0, cash[1])
+
+
+@pytest.mark.parametrize(("words", "how"), [
+    ("固定资产", {}), ("固定资产", {"why": True}),  # 「固定资产清理」写着原因，说的是另一项
+    ("海外", {"why": True}),  # 只在解释应收账款时提到
+])
+def test_the_reason_of_another_item_is_not_its_reason(words, how):
+    own = ("业务回顾", "固定资产没有大的变化。海外门店新开了12家。")
+    told = telling([{"heading": heading, "body": body} for heading, body in (CHANGED, BOOKS, own)],
+                   named([(1.0, [words])], words), **how)
+    assert told.at in (1, 2) and not told.explained
+
+
+def test_no_reason_given_is_no_reason():
+    loans = ("管理层讨论与分析 › 负债", "短期借款同比增长1.3%，主要由于冬季备货。")
+    rows = [{"heading": heading, "body": body} for heading, body in (CHANGED, loans)]
+    told = telling(rows, [(1.0, ["短期借款"])], why=True)
+    assert (told.at, told.explained) == (1, True)
+    assert not telling(rows[:1], [(1.0, ["短期借款"])], why=True).explained
+
+
+def test_a_ratio_is_not_answered_by_an_amount_and_a_reason():
+    """「销售费用率」：写着占收入几成的先摆，哪怕另一行金额写着原因。"""
+    share = ("研发和销售", "（单位：元）\n销售费用占营业收入比例：2025年 5.6%；2024年 6.3%")
+    assert pick("销售费用率", CHANGED, share)[0] == 1
+
+
+def test_a_filing_without_the_ratio_leaves_the_earlier_ones_to_be_read():
+    """「研发费用率」：最近一份只写了花多少、为什么多花，前面一份写着占收入几成，给前面那一份。"""
+    def score(*chunks) -> float:
+        rows = [{"heading": heading, "body": body} for heading, body in chunks]
+        return telling(rows, named([(1.0, ["研发费用率"])], "研发费用率")).score
+
+    spent = "研发费用由去年的人民币91亿元增加2.0%至人民币92亿元，主要由于招了人。"
+    assert score(("经营费用", spent)) < TOLD <= score(("经营费用", spent[:-1] + "，占收入比例8.4%。"))
+    # 费用里头谁占几成，说的不是占收入几成；没有一份写了的，还是先给讲了原因的那一句。
+    inside = "研发费用主要为人员人工费用及直接投入费用，占研发费用总额比例超过80%。"
+    assert score(("附注 › 60.研发费用", inside)) < TOLD
+    assert pick("研发费用率", ("合并利润表", "研发费用：2026年 92；2025年 91"), ("经营费用", spent)) == (1, spent)
+
+
+def test_an_item_is_looked_up_by_the_name_in_the_statement():
+    """「其他应收款」「收回投资收到的现金」就是表里一行的名字，不切成几个词，也不当成问手上有多少现金。"""
+    rows = [{"heading": "合并报表", "body": body} for body in (
+        "（元）\n处置金融资产产生的损益和其他应收款项减值准备转回：本期 5；上期 4\n其他应收款：期末 34；期初 32",
+        "二、投资活动产生的现金流量：\n收回投资收到的现金：本期 8；上期 7",
+        "其中：短期借款：期末 6；期初 5\n存货：期末 3；期初 2",
+        "归属于母公司所有者权益（或股东权益）合计：期末 90；期初 80")]
+    assert listed(rows, "雨衣厂财报 其他应收款", "      其 应收款") == ([["其他应收款"]], " " * 11)
+    text = "雨衣厂财报 短期借款和收回投资收到的现金 为什么"
+    names, left = listed(rows, text, text)
+    assert names == [["收回投资收到的现金"], ["短期借款"]] and left.split() == ["雨衣厂财报", "和", "为什么"]
+    assert len(left) == len(text)
+    # 括号里的字不用写；指标有各家的叫法，照指标找。
+    assert listed(rows, "归属于母公司所有者权益合计", "归属于母公司所有者权益合计")[0] == [
+        ["归属于母公司所有者权益合计", "归属于母公司所有者权益（或股东权益）合计"]]
+    assert listed(rows, "存货 应收款", "存货 应收款") == ([], "存货 应收款")
+    assert pick("其他应收款", *((row["heading"], row["body"]) for row in rows)) == (0, "其他应收款：期末 34；期初 32")
+
+
+@pytest.mark.parametrize("words", [
+    "短期借款", "长期借款", "其他应收款项", "收回投资收到的现金", "支付其他与经营活动有关的现金"])
+def test_one_kind_of_loan_or_payment_is_not_the_whole(words):
+    assert metric.asked(words) == []
+    assert metric.asked("借款") and metric.asked("账上的现金") and metric.asked("应收款项")
+
+
+def test_how_much_of_a_metric_is_its_amount():
+    """「有多少存货」问的是金额，不是数着几件。"""
+    stock = ("财务报表 › 合并资产负债表", "（单位：元）\n存货：期末余额 221.5；期初余额 138.4")
+    assert pick("存货 数量", ("业务回顾", "存货管理系统上线。"), stock) == (1, "存货：期末余额 221.5；期初余额 138.4")
 
 
 @pytest.mark.parametrize(("words", "best"), [
@@ -637,6 +785,8 @@ def test_the_row_that_was_asked_for_stands_out():
     # 没有先认出是哪一行的，看项目名。「存货周转」的，只写着「存货」的那一行不算。
     assert answered(table, [asked]).key == lines[2]
     assert answered(table, [stock, (1.0, ("周转",))]).key == ""
+    # 一行太长的，找的时候只认了前半截。
+    assert answered(table, [asked], "应收账款：期末 30；").key == lines[2]
     # 只摆着那一行的、一起问的几样各在各的行的、一样也没写到的、不是表格里一行的，不标。
     alone = readable.filed(readable.show(lines, every[2], every[2]))
     assert answered(alone, [asked], lines[2]).key == ""

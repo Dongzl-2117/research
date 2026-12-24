@@ -17,8 +17,8 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.ask_quotes import squash
-from researchlib.filings import NAME_ROW, metric, payout, row
-from researchlib.filings.accounts import TOTALS, figures
+from researchlib.filings import NAME_ROW, metric, name_above, payout, row
+from researchlib.filings.accounts import TOTALS, figures, item, rows
 
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
@@ -93,6 +93,11 @@ _FOOTNOTE = re.compile(
 _CHANGED = re.compile(r"同比|较(?:上年|去年|20\d\d)|增[长加]|上升|提[升高]|下降|减少|降低")
 # 格子里写的是文字的表：「悦省电空调：项目目的 开发高效挂机；项目进展 产品已上市」。
 _CELLS = re.compile(r"[^：；。]{1,60}：[^：；。\s]{1,20} [^；]+；[^：；。\s]{1,20} ")
+# 一行的名字里，除了问的那几个字（写成 |），前后还可以有什么：序号，「归属于上市公司股东的」净利润、「基本」每股收益，
+# 「净额」「合计」，中芯国际写在后面的「_本报告期」。
+_JUST = re.compile(
+    r"(?:[一二三四五六七八九十\d]{1,3}[、.．])?(?:归属于[^|]{2,14}的|基本|稀释)?\|(?:流量)?(?:净额|合计|总额|总计|净值)?(?:_.*)?")
+_AMOUNT = re.compile(r"(?!.*(?:%|％|比[例率重]|幅度|增减))")  # 这一列是数额，不是占比、变了百分之几
 # 附注、风险、释义、商誉减值的假设里也写着这些词，讲的不是这一期怎么样；讲整个行业的、往后看的也不是。
 _BACK = re.compile(r"附注|注释|风险|释义|商誉|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
 _AROUND = re.compile(
@@ -139,6 +144,26 @@ def named(groups: Groups, asked: str = "") -> Groups:
         said = [word for form in forms for word in _ENGLISH.get(form, ())]
         every.append((weight, list(dict.fromkeys([*forms, *same, *said]))))
     return every
+
+
+def listed(chunks: Sequence[Mapping], text: str, part: str) -> tuple[list[list[str]], str]:
+    """问题 text 里照着表里的名字写的是哪几项（「其他应收款」「收回投资收到的现金」），各带上表里的写法；还有问的字 part
+    去掉它们以后剩下的（part 和 text 一样长，位置不动）。指标另有各家的叫法（metric），不在这里。
+
+    这样的名字切成几个词去找，格力「除同公司正常经营业务……持有金融资产……应收款项减值准备转回」那一行几个字也都写到了。
+    """
+    found, text = [], text.casefold()
+    names: dict[str, list[str]] = {}
+    for line in (line for chunk in chunks for line in chunk["body"].split("\n")):
+        if len(name := item(line).casefold()) >= 4 and name in text:
+            # 「归属于母公司所有者权益（或股东权益）合计」，问的人不写括号里的。
+            names.setdefault(name, [name]).append(line.partition("；")[0].rpartition("：")[0].casefold())
+    for name in sorted(names, key=len, reverse=True):
+        at = text.find(name)
+        if at >= 0 and part[at:at + len(name)].strip() and not metric.named(name) and not TOTALS.fullmatch(name):
+            found.append([name, *dict.fromkeys(label for label in names[name] if name not in label)])
+            text, part = (one[:at] + " " * len(name) + one[at + len(name):] for one in (text, part))
+    return found, part
 
 
 def _in_english(chunks: Sequence[Mapping], groups: Groups) -> Groups:
@@ -216,7 +241,7 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
         groups = _in_english(chunks, groups)
     if len(groups) > 1 and (asked := metrics(groups)):
         totals = _totals(chunks) if len(asked) < len(groups) else {}
-        return _together([_lines(chunks, [group], longer) for group in asked], why, totals)
+        return _together([_lines(chunks, [group], longer, alone=False) for group in asked], why, totals)
     found = _lines(chunks, groups, longer)
     best = max((line for line, _reason in found), key=lambda line: line.rank, default=None)
     if best is None:
@@ -244,7 +269,8 @@ def answered(shown: readable.Shown, groups: Groups, near: str = "") -> readable.
             and any(look != "rest" for _text, look in line)}
     asked = [
         at for at, label in seen.items()
-        if (squash(near) == squash(lines[at]) and len(_said(near, words)) == len(words) if near else _is(label, words))
+        if (squash(lines[at]).startswith(squash(near)) and len(_said(near, words)) == len(words) if near
+            else _is(label, words))
     ]
     marked = asked if len(asked) == 1 < len(seen) else []
     return replace(shown, lines=tuple(
@@ -318,11 +344,12 @@ def _spot(each: Sequence[Lines], explained: bool, totals: Mapping[int, _Line]) -
     return best and best[1]
 
 
-def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
-    """每一段里最像在讲它的那一句，和说了原因的里面最像的那一句。几个词没写全的段不算。"""
+def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bool = True) -> Lines:
+    """每一段里最像在讲它的那一句，和说了原因的里面最像的那一句。几个词没写全的段不算。alone：没有同时问别的指标。"""
     things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
-    counting = 0 < len(things) < len(groups)
-    groups = things if counting else groups
+    # 「有多少存货」问的是金额，照问存货的找。
+    counting = 0 < len(things) < len(groups) and not all(metric.named(forms[0]) for _weight, forms in things)
+    groups = things or groups
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
     only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
@@ -345,7 +372,8 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
             if counting:
-                worth = _counted(line, unit.start, end, words)
+                above = name_above(lines, unit.line)
+                worth = _counted(line, unit.start, end, words, money=above is not None and "元" in lines[above])
                 if not worth:
                     continue
             elif paid:
@@ -354,7 +382,9 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
                     continue
             else:
                 below = lines[unit.line + 1] if unit.line + 1 < len(lines) else ""
-                worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below)
+                worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below, alone)
+                if only and only.per_sales and not only.rated(line, unit.start, end, below):
+                    worth -= 0.25  # 没写占几成的，先往前几份找写了的
             if longer and not paid and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
@@ -364,20 +394,40 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool) -> Lines:
             if best is None or this.rank > best.rank:
                 best = this
             if worth > 0 and (reason is None or this.rank > reason.rank) and _explains(
-                    line, starts, unit.start, end, words):
+                    line, starts, unit.start, end, words, titled):
                 reason = this
         if best is not None:
             every.append((best, reason))
     return every
 
 
-def _explains(line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]]) -> bool:
-    """这几句讲的是它，又讲了原因。表里的一行不算（「分部间抵销」是科目），讲运费降了、到末尾才提到海外收入的也不算。"""
+def _explains(
+    line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]], titled: frozenset[int],
+) -> bool:
+    """这几句讲的是它，又讲了原因。讲运费降了、到末尾才提到海外收入的不算。表里的一行，「变动原因」那一格写了的算；
+    别的格里有这几个字的不算（「分部间抵销」是科目）。"""
     cells = row(line)
-    if cells and cells.values or _CAUSE.search(line, starts, end) is None:
+    if cells and cells.values:
+        said = _said(cells.label, words)
+        return bool(said) and len(titled | said) == len(words) and cells.reasoned and (
+            len(words) > 1 or _just(line, cells.label, words[0]))
+    if _CAUSE.search(line, starts, end) is None:
         return False
     at, _after = _first(line[start:end].casefold(), words)
     return _lead(line[starts:start + at]) > 0
+
+
+def _just(line: str, label: str, forms: Sequence[str]) -> bool:
+    """这一行记的就是它，没多出别的字：「固定资产清理」不是固定资产，「Accumulated depreciation」不是折旧。
+
+    问「收入」的，是「营业总收入」；问「利润」的，是「归属于上市公司股东的净利润」。
+    """
+    if TOTALS.fullmatch(forms[0]):
+        return ("收入" if "收" in forms[0] else "利润") in rows(line)
+    name = _ASIDE.sub("", re.split("[：:]", label)[-1]).casefold().strip()
+    if not name.isascii():  # 「家电制造：项目 折旧」
+        name = name.split()[-1]
+    return any(_JUST.fullmatch("|".join(name.split(form, 1))) for form in forms if form in name)
 
 
 def _of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end: int) -> bool:
@@ -400,14 +450,15 @@ def _of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end
     return False
 
 
-def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]]) -> float:
-    """问有多少的：这几句里数着它的，说的又是一共有多少的，分高。没数着的是 0，不摆。"""
+def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]], *, money: bool = False) -> float:
+    """问有多少的：这几句里数着它的，说的又是一共有多少的，分高。没数着的是 0，不摆。money：表里的数是钱（「飞机」那一行
+    是买飞机花了多少，不是有几架）。"""
     forms = [form for forms in words for form in forms]
     cells = row(line)
     if cells and cells.values:
         # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。
         label = re.sub(r"[（(〔].*", "", cells.label).casefold().strip()
-        return 0.8 * (label.endswith((*forms, *(form + "s" for form in forms)))
+        return 0.8 * (not money and label.endswith((*forms, *(form + "s" for form in forms)))
                       or re.search("数[量目]|[人家户总]数", line) is not None)
     folded = "" if footnote(line) else line[start:end].casefold()
     adding = any(_ADDED.search(form) for form in forms)  # 问的就是新开了多少家
@@ -480,7 +531,7 @@ def _lead(before: str) -> float:
 
 def _worth(
     line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]], titled: frozenset[int],
-    only: metric.Metric | None, heading: str, below: str,
+    only: metric.Metric | None, heading: str, below: str, alone: bool,
 ) -> float:
     """这几句有多像在讲它。说的是别的事、到末尾才提到它的（「行政开支增加，主要由于可灵……」），里面的数和原因打对折。"""
     cells = row(line)
@@ -490,12 +541,19 @@ def _worth(
     if cells and cells.values:
         # 「合并资产负债表」里问「合同负债」，要的是合同负债那一行，不是合同资产。
         said = _said(cells.label, words)
+        if cells.why and not said and not _said(" ".join(cells.names), words):  # 只在解释别的数的原因时提到
+            return 0.0
         named_here = len(titled | said) == len(words) and not _TRANSLATED.search(cells.label)
         off = only.row_off(cells.label, cells.names, heading, below) if only else 0.0
         # 「研发投入」这一节的表里是 53.6 亿元，费用表里的「研发费用」是 44.4 亿元：标题写着读者说的那一样的，就是它。
         section = only is not None and words[0][0] in cells.label and (only.held or words[0][0] in heading)
-        best = section or only is not None and only.summed_up(cells.label)
-        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words))) + 0.02 * best - 0.2 * off
+        just = len(words) == 1 and _just(line, cells.label, words[0])
+        best = section or (only.summed_up(cells.label) if only else just)
+        # 同一个数，写着为什么变的那张表先摆。只写变了百分之几、没写是多少的不先摆；问占收入几成的（「销售费用率」），
+        # 金额和原因都不是答案；一次问几样的，先看哪一段几样都有。
+        told = alone and cells.reasoned and (just or len(words) > 1) and any(
+            map(_AMOUNT.match, cells.names)) and not (only and only.per_sales)
+        return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words)) + 0.07 * told) + 0.02 * best - 0.2 * off
     if footnote(line):
         return -0.5
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题

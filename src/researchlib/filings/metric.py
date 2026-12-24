@@ -11,7 +11,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
-from researchlib.filings import payout
+from researchlib.filings import payout, row
 
 # 各家怎么写，照 382 份真财报数出来的。问的话里写着的当成一个词找，不拆成「经营」和「利润」：拆开找，「经营活动现金流……
 # 除所得税前利润」也算写到了。
@@ -116,15 +116,17 @@ _ANOTHER = re.compile(
 
 
 def _any(names: Iterable[str]) -> str:
-    """长的在前：「扣非净利润」不能先认成「扣非」。英文的简称前后不连着字母。"""
-    longest = sorted(names, key=len, reverse=True)
-    return "|".join(rf"(?<![a-z]){name}(?![a-z])" if name.isascii() else name for name in longest)
+    """长的在前：「扣非净利润」不能先认成「扣非」。英文的简称前后不连着字母。「短期借款」问的不是一共借了多少。"""
+    return "|".join(
+        rf"(?<![a-z]){name}(?![a-z])" if name.isascii() else rf"(?<!短期|长期|其他){name}" if name in _ALONE else name
+        for name in sorted(names, key=len, reverse=True))
 
 
 _ASKED = re.compile(
     f"(?<!应[收付])(?:(?P<spent>{_any(_SPENT)}){_SHARE}"
     f"|(?:{_any(name for names in _EVERY for name in names if not name.isascii())})(?!率)"
-    f"|(?P<short>{_any(set(_SHORT) - {'现金'})}|现金(?![流分股红奶牛回及等净结折管]))(?!率))", re.I)
+    f"|(?P<short>{_any(set(_SHORT) - {'现金'})}"
+    r"|(?<![到付关]的)现金(?![流分股红奶牛回及等净结折管]))(?!率))", re.I)
 
 # 「高毛利率收入贡献增加」「毛利率较高的产品」「销售费用中的雇员福利开支」：拿它形容别的，没在说它是多少。
 _ADJECTIVE_BEFORE = re.compile(r"(?:[高低占]|资本化的?)$")
@@ -173,7 +175,8 @@ _VALUE = re.compile(
 _EACH = re.compile(_BEFORE_VALUE + r"(\d[\d.]*\s?(?:元|美元|分|港仙|cents|[%％])|[$¥€]\s?\d)")  # 每股几元几角
 # 「销售和市场费用为 543 亿元，占收入比例 21.9%」「R&D expenses as a percentage of revenue increased from 7% to 9%」。
 _PER_SALES = re.compile(
-    r".(?<=率)|.(?:〔[^〕]*+〕)?+(?:率|[^。；;]{0,70}?(?:占[^，。；：\d]{0,10}?(?:收入|收益|营业额|营收|比[例重率]|百分比)"
+    r".(?<=率)|.(?:〔[^〕]*+〕)?+(?:率|[^。；;]{0,70}?(?:占(?![^，。；：\d]{0,10}(?:费用|开支))"
+    r"[^，。；：\d]{0,10}?(?:收入|收益|营业额|营收|比[例重率]|百分比)"
     r"|\bpercent(?:age)? of [a-z ]{0,30}))[^。；;]{0,30}?\d[\d.]*\s?(?:[%％]|个?百分点|basis points)", re.I)
 # 表里占收入几成的：行名、列名里写着，或者金额旁边一列只写「%」。「变动%」不是。
 _SHARE_OF = re.compile(
@@ -293,6 +296,12 @@ class Metric:
     def per_sales(self) -> bool:
         """问的是占收入的几成：「研发费用率」。"""
         return self.forms[0].endswith("费用率")
+
+    def rated(self, line: str, start: int, end: int, below: str) -> bool:
+        """写着占收入几成的。表里的一行看行名、列名，还有下面一行的名字（「Percentage of total net sales」）。"""
+        if (cells := row(line)) and cells.values:
+            return any(map(_SHARE_OF.search, (cells.label, *cells.names, below.partition("：")[0])))
+        return any(_PER_SALES.match(line, to - 1) for _at, to in self._said(line, start, end))
 
     def sums(self, line: str, start: int, end: int) -> bool:
         """line[start:end] 报的是加总了的现金。财务状况表里一行只是其中一样，百度的「现金及现金等价物」310 亿元，

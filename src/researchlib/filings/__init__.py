@@ -25,26 +25,56 @@ _MEASURED = re.compile(
     r"|(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})")
 
 
+# 说这一行是哪一样的一格：「项目 折旧」「单位 万台/套」。「主要业务 酒类批发」说的是那家公司，不算。
+_NAMED = re.compile(r"(?:(?:\S*(?:项目|名称|范围|内容|档次)|分\S+|单位) )?[^\d，。\s]{1,40}")
+# 公司自己写的为什么变：「变动原因 主要是海外汽车业务增加所致」「情况说明 因处置股权而减少」，写在一行的最后。
+_WHY = re.compile(r"(?:重大|主要|形成|增减)?(?:变[动化])?(?:情况)?(?:原因|说明){1,2} .")
+# 那一格没说原因：「无重大变化」「不适用」「注2」「同上」「请参阅下述说明」。
+_UNSAID = re.compile(
+    r"\S+ (?:(?:无|未发生|没有)(?:重大|明显|较大|显著)?(?:变[动化]|影响)?。?$"
+    r"|不适用|[-–—/]|注\s?\d|同上|详?见|请?参[阅见])")
+
+
 @dataclass(frozen=True)
 class Row:
-    """段落里表格的一行拆回几格。names 是各格的列名；没有数的小标题（「流动资产：」）两样都是空的。"""
+    """段落里表格的一行拆回几格。names 是各格的列名；没有数的小标题（「流动资产：」）两样都是空的。
+
+    why 是最后写着为什么变的那一格，连着列名（「变动原因 主要是海外汽车业务增加所致」），没有的是空的。
+    """
 
     label: str
     names: tuple[str, ...] = ()
     values: tuple[str, ...] = ()
+    why: str = ""
+
+    @property
+    def reasoned(self) -> bool:
+        """最后那一格真说了为什么。"""
+        return self.why != "" and _UNSAID.match(self.why) is None
 
 
 def row(line: str) -> Row | None:
-    """「存货：2025年 5,472,839；2024年 1,524,521」拆回几格（写法见 article.table_lines）。不是表格的行是 None。"""
-    first, *others = line.split("；")
-    label, _colon, first = first.rpartition("：")
-    if label and not first and not others:
+    """「存货：2025年 5,472,839；2024年 1,524,521」拆回几格（写法见 article.table_lines）。不是表格的行是 None。
+
+    「家电制造：项目 折旧；2025年 金额 1,503；……」头一格写的是字，连着行名一起是这一行的名字。
+    """
+    pieces = line.split("；")
+    label, _colon, first = pieces[0].rpartition("：")
+    if label and not first and len(pieces) == 1:
         return Row(label)
+    if label.endswith("单位"):  # 「货币资金：本报告期末单位：万元 6,811,352.14」
+        label, _colon, name = label.rpartition("：")
+        first = f"{name}：{first}"
+    end = next((at for at, piece in enumerate(pieces) if at and _WHY.match(piece)), len(pieces))
+    why, pieces = "；".join(pieces[end:]), pieces[:end]
     # 「… paid on November 13, 2026.」最后也是个数，前面没有行名，是一句话。
-    cells = [_cell(piece) for piece in (first, *others)] if label or others else []
+    cells = [_cell(piece) for piece in (first, *pieces[1:])] if label or len(pieces) > 1 else []
+    named = next((at for at, cell in enumerate(cells) if cell is not None), 0)
+    if named and all(map(_NAMED.fullmatch, (first, *pieces[1:named]))):
+        label, cells = "；".join(pieces[:named]), cells[named:]
     if not cells or None in cells:
         return None
-    return Row(label, tuple(name for name, _value in cells), tuple(value for _name, value in cells))
+    return Row(label, tuple(name for name, _value in cells), tuple(value for _name, value in cells), why)
 
 
 def _cell(piece: str) -> tuple[str, str] | None:
