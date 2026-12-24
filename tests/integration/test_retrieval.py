@@ -857,6 +857,41 @@ def test_words_the_dictionary_lacks_are_searched_the_way_the_library_writes_them
         assert "没有找到" not in client.get("/search", params={"q": "内卷"}).text
 
 
+def test_what_an_author_is_asked_about_is_cut_on_its_own(conn, settings):
+    """「方伟怎么看好生意」连着切是「看好」「生意」，「怎么看护城河」是「看护」「城河」，找来的是看好谁、病房里的看护。
+    只剩一个字的（「酒」）以前不去找，列出来的是他全部文章。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    openings = ("先说结论。", "再看一遍账。", "最后讲讲为什么。")
+    _store(conn, settings, [
+        *[(f"good{n}", f"客人自己回来 {n}", 1 + n, opening + "好生意是客人自己会回来，护城河就在这个习惯里。")
+          for n, opening in enumerate(openings)],
+        *[(f"like{n}", f"押哪一家 {n}", 4 + n, opening + "这个季度看好做饮料的那家，生意旺，货架上全是它。")
+          for n, opening in enumerate(openings)],
+        ("wine", "过年喝什么", 8, "过年走亲戚带两瓶酒，酒的价钱比平时贵三成，买的人还是排着队。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def words(text):
+        query = analyze(conn, text, sources, literal=True)
+        assert query.authors == ["方伟"]
+        return [t.text for t in query.terms]
+
+    assert words("方伟怎么看好生意") == words("方伟 好生意") == ["好生意"]
+    assert words("方伟怎么看护城河") == words("方伟如何看待护城河") == ["护城河"]
+    assert words("方伟怎么看酒") == words("方伟 酒") == ["酒"]
+    # 要的是他的文章，不是在问哪样东西的，照旧按时间列。
+    for text in ("方伟", "方伟怎么看", "方伟最近写了什么", "方伟 今天", "方伟的观点", "方伟 2026 年"):
+        assert words(text) == [], text
+    with TestClient(create_app(settings)) as client:
+        def first(text):
+            items = client.get("/api/v1/search", params={"q": text, "level": "passage"}).json()["passages"]
+            return {item["title"].split()[0] for item in items[:3]}
+
+        assert first("方伟怎么看好生意") == {"客人自己回来"} and first("方伟怎么看酒") == {"过年喝什么"}
+
+
 def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, settings):
     """「苹果税」拿掉公司名只剩一个「税」，以前就只按公司名找。库里连着这么写过三次以上的，整截去找。"""
     from researchlib.retrieval import analyze

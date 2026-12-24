@@ -38,6 +38,7 @@ from researchlib.retrieval import (
     search_articles,
     search_fragments,
     uncollected,
+    without_authors,
 )
 from researchlib.snippets import highlight_snippet, highlight_title
 from researchlib.sources import OFFICIAL_KINDS
@@ -240,7 +241,13 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
-        laid = _best_first(laid, official, lay, groups, "" if inside else found.asked)
+        # 没写到问的那样东西的（aside）自己排，一直在写到的后面。
+        laid = [
+            one for aside in (False, True)
+            for one in _best_first([one for one in laid if one[0].aside is aside], official, lay, groups,
+                                   "" if inside else found.asked)
+        ]
+    asides = ""
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
@@ -248,7 +255,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         if found.total < 2:
             switch = None
     else:
-        count = f"{found.total} 段原文，出自 {found.articles} 篇"
+        count, asides = _written(found, sum(fragment.aside for fragment, _shown in laid))
         switch = {"text": "按文章看", "href": "/search?" + _query_string(**base, view="article")}
     return {
         "to_fetch": _to_fetch(conn, sources, found.query),
@@ -259,6 +266,8 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
             for fragment, shown in laid
         ],
         "count": count,
+        "asides": asides,
+        "wider": _wider(found, base) if found.total == found.others else None,
         "switch": switch,
         "form_extra": {"sort": "score"} if inside and not by_position else {},
         "semantic_note": embeddings.status_note(conn) if found.query.content_terms else "",
@@ -268,6 +277,34 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "pages": pages,
         "page_href": "/search?" + _query_string(**base, sort="" if by_position else "score") + "&page=",
     }
+
+
+def _written(found, others: int) -> tuple[str, str]:
+    """（列表上面那一行, 没写到它的那几段上面那一行）。一段都没写到的，第一行里直说。
+
+    others 是页面上摆了几段没写到的：它们都在一页里，读者数得出来，说的是同一件事的收掉以后再数。
+    """
+    if not found.others:
+        return f"{found.total} 段原文，出自 {found.articles} 篇", ""
+    values = {
+        "who": "、".join(found.query.authors), "what": found.lacking,
+        "named": str(found.total - found.others), "others": str(others),
+    }
+    if found.others == found.total:
+        return ask_forms.fill("{who}没有一段写到{what}，下面{others}段是意思相近的", values), ""
+    return (ask_forms.fill("{named}段原文写到{what}", values),
+            ask_forms.fill("下面{others}段没写到{what}，只是意思相近", values))
+
+
+def _wider(found, base: dict) -> dict | None:
+    """这个范围里没有写到它的，换到全库再找。问题里点了作者的，拿掉他的名字和「怎么看」。"""
+    query = found.query
+    if query and query.authors:
+        words = " ".join(without_authors(query.raw, query.authors).split())
+        return {"text": "看别人怎么说", "href": "/search?" + _query_string(q=words)} if words else None
+    if any(base[key] for key in base if key != "q"):
+        return {"text": "换成全库再找", "href": "/search?" + _query_string(q=base["q"])}
+    return None
 
 
 def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=()) -> readable.Shown:
@@ -304,7 +341,7 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
     out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
-    if question:
+    if question and out:
         out = _read_again(out, official, question)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
@@ -321,6 +358,7 @@ def _read_again(laid: list, official: set[str], question: str) -> list:
 
     读的就是读者先看到的这几句，后面收着的不算。一段值多少：它的分，加这段讲没讲生意的分（TELLS），减原来名次的对数，
     排得越靠后，要好出越多才换得到前面。拿没教过它的 44 个问题比过，见 docs/retrieval.md「小模型再读一遍」。
+    摆出来只有一个名字的，字字都对得上，它给的分反而高：一句话都没说，排最后。
     财报留在原来的位置，它们谁在前看报告期和表格，文章的先后也不因为它们变。
     """
     places = [place for place, (fragment, _shown) in enumerate(laid) if fragment.source_id not in official]
@@ -335,7 +373,8 @@ def _read_again(laid: list, official: set[str], question: str) -> list:
         for number, (place, mark) in enumerate(zip(places, marks, strict=True))
     }
     out = list(laid)
-    for place, better in zip(places, sorted(places, key=lambda one: (-worth[one], one)), strict=True):
+    better_first = sorted(places, key=lambda one: (laid[one][1].bare, -worth[one], one))
+    for place, better in zip(places, better_first, strict=True):
         out[place] = laid[better]
     return out
 
@@ -382,6 +421,7 @@ def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more
         "filing": filing,
         "words": words(shown),
         "hidden": shown.hidden,
+        "aside": fragment.aside,
         "more": fragment.more if more else 0,
         "more_href": more,
     }
@@ -443,6 +483,7 @@ def _articles(conn, settings, sources, scope, base: dict, query: str, number: in
         "results": results,
         "first_partial": next((index for index, item in enumerate(results) if item.get("partial")), None),
         "count": count,
+        "wider": _wider(found, base) if not found.available else None,
         "switch": {"text": "按段落看", "href": "/search?" + _query_string(**base)} if asked else None,
         "form_extra": {"view": "article"} if asked else {},
         "semantic_note": embeddings.status_note(conn) if asked and found.query.content_terms else "",

@@ -195,7 +195,7 @@ def founds() -> list[dict]:
     for number, (title, text, writer, more) in enumerate(texts, 1):
         fragment = SimpleNamespace(
             text=text, peak=SimpleNamespace(body=text), heading="合成小节" if more else "", more=more,
-            quotes=None, near="", url=f"/articles/{number}?chunk=0",
+            quotes=None, near="", aside=False, url=f"/articles/{number}?chunk=0",
             published_at=datetime(2026, 11, number, tzinfo=UTC),
         )
         shown = excerpt(fragment, GROUPS)

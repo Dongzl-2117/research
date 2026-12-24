@@ -195,6 +195,11 @@ class Shown:
     def key(self) -> str:
         return "".join(text for line in self.lines for text, look in line if look == "key")
 
+    @property
+    def bare(self) -> bool:
+        """摆出来的只有一个名字、一行小标题：一张单子里的「10. 青岛啤酒」，图上的「好利来」。"""
+        return "\n" not in self.text and _is_heading(self.text)
+
 
 def alike(one: str, two: str) -> bool:
     """是不是同一段话：一篇发在公众号又发在星球，自己又说了一遍，同一段英文引文在两篇里各译了一遍。
