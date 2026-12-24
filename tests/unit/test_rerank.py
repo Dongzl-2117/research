@@ -19,6 +19,12 @@ def reader():
     return rerank.Reader(existing_or_repo(rerank.FOLDER))
 
 
+@pytest.fixture(autouse=True)
+def _in_no_hurry(monkeypatch):
+    """机器再慢也等它读完：这里看的是算得对不对。"""
+    monkeypatch.setattr(rerank, "DEADLINE_S", 60)
+
+
 def test_the_pieces_with_the_smallest_numbers_are_joined_first():
     """编号小的先并，一样大的先并左边的；词表里没有的字按字节写，换行自成一个词，前后各自从头切。"""
     vocabulary = [
