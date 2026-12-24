@@ -27,6 +27,7 @@ from researchlib.filings.pdf import (
     paragraphs,
     read_page,
     right_edge,
+    right_edges,
     spaced_tables,
     table_md,
     to_lines,
@@ -41,6 +42,7 @@ from researchlib.filings.pdf import _in_zones as in_zones
 from researchlib.filings.pdf import _join_pages as join_pages
 from researchlib.filings.pdf import _join_tables as join_tables
 from researchlib.filings.pdf import _one_statement as one_statement
+from researchlib.filings.pdf import _page_blocks as page_blocks
 from researchlib.filings.pdf import _zone_blocks as zone_blocks
 from researchlib.filings.tally import tally
 
@@ -950,7 +952,7 @@ def _prose(texts: list[str], *, pitch: float, x: float = 50) -> list:
 
 def _joined(lines, **kwargs) -> list[str]:
     left, right = min(line.x0 for line in lines), max(line.x1 for line in lines)
-    return [block.text for block in paragraphs(lines, left, right_edge(lines, left, right), EM, **kwargs)]
+    return [block.text for block in paragraphs(lines, left, right_edges(lines, left, right), EM, **kwargs)]
 
 
 def test_lines_of_one_sentence_are_joined_and_a_full_stop_ends_it():
@@ -976,6 +978,102 @@ def test_one_wide_line_does_not_move_the_right_edge():
     """只有一行特别靠外（页眉、旁注）：别的行照样算写满了。"""
     lines = _prose([SENTENCE[:36], SENTENCE[:28], SENTENCE[4:32], SENTENCE[2:30], SENTENCE[:9] + "。"], pitch=15)
     assert right_edge(lines, 50, 50 + 36 * EM) == pytest.approx(50 + 28 * EM)
+
+
+def test_a_table_wider_than_the_text_does_not_move_the_text_s_edges():
+    """表从版心外面起头、一直伸到版心外面（中兴的年报）：正文写到自己的右边就算写满了。"""
+    texts = [SENTENCE[:30], SENTENCE[4:36], SENTENCE[:10] + "。"]
+    table = [c for i in range(4) for c in row(
+        100 + 15 * i, f"示例科技有限公司第{i}分公司通讯产品制造销售", "1,000", "2,000", rights=(480, 560), x=20)]
+    lines = to_lines(table + chars(texts[0], 110, 200) + chars(texts[1], 90, 215) + chars(texts[2], 90, 230))
+    assert right_edge(lines, 20, 560) == pytest.approx(410)
+    assert _joined(lines[-3:]) == ["".join(texts)]
+
+
+def test_each_size_of_type_has_its_own_right_edge():
+    """正文写到 350，表下面的小字注跟着表写到 410：各算各的，正文写满的一行不会当成没写满。"""
+    body, note = [SENTENCE[:30], SENTENCE[6:36], SENTENCE[2:32], SENTENCE[:12] + "。"], (SENTENCE + SENTENCE)[:45]
+    lines = to_lines([c for i, text in enumerate(body) for c in chars(text, 50, 100 + 15 * i)]
+                     + [c for i in range(4) for c in chars(note, 50, 300 + 12 * i, em=8)])
+    edges = right_edges(lines, 50, 410)
+    assert edges[20] == pytest.approx(350) and edges[16] == pytest.approx(410)
+    assert _joined(lines)[0] == "".join(body)
+
+
+def test_lines_set_narrower_than_the_text_fill_their_own_measure():
+    """项目符号下面的几行、格子里的一段话，字和正文一样大，排得比正文窄：写到自己的右边就是写满了。
+
+    句号可以挂到边外面半个字。只有两三行一样长的（几个长短一样的小标题）不算。
+    """
+    body = [SENTENCE[:36], SENTENCE[1:37], SENTENCE[:36]]
+    items = ["• " + SENTENCE[:24], SENTENCE[3:28], SENTENCE[5:30], SENTENCE[1:26], SENTENCE[:25], SENTENCE[:6] + "。"]
+    lines = to_lines([c for i, text in enumerate(body) for c in chars(text, 50, 100 + 15 * i)]
+                     + [c for i, text in enumerate(items) for c in chars(text, 60, 200 + 15 * i)]
+                     + chars(SENTENCE[:24] + "。", 65, 290))
+    assert _joined(lines)[1:] == ["".join(items), SENTENCE[:24] + "。"]
+    titles = [SENTENCE[:14], SENTENCE[2:16], SENTENCE[4:18]]
+    lines = to_lines([c for i, text in enumerate([*body, *titles])
+                      for c in chars(text, 50, 100 + 15 * i + 30 * (i > 2))])
+    assert _joined(lines)[1:] == titles
+
+
+def test_a_line_that_stops_inside_a_bracket_goes_on():
+    """「（2026年上半年：3,000万元；」停在括号里面：话没说完，下一行接着，哪怕两行都缩进两格。"""
+    texts = ["公平值收益减少（2026年上半年：3千万元；", "2025年上半年：2亿元）已抵销部分升幅。"]
+    lines = to_lines(chars(texts[0], 70, 100) + chars(texts[1], 70, 115) + chars(SENTENCE[:20], 50, 200))
+    right = max(line.x1 for line in lines[:1])
+    assert [block.text for block in paragraphs(lines[:2], 50, {0: right}, EM)] == ["".join(texts)]
+
+
+def test_the_first_line_of_a_paragraph_is_not_glued_to_the_title_above():
+    """标题正好写到右边、没有句号；下一行空两格，再下一行回到左边：标题自成一段，第三行也不会单甩出去。"""
+    title, first, rest = SENTENCE[:30], SENTENCE[2:30], SENTENCE[:9] + "。"
+    for x in (50, 70):  # 标题顶格、标题也空两格
+        lines = to_lines(chars(title, x, 100) + chars(first, 70, 118) + chars(rest, 50, 133))
+        assert _joined(lines) == [title, first + rest]
+
+
+def test_a_unit_printed_at_the_right_stands_alone():
+    """「单位：平方米」靠右印，正好到右边；下一行从最左边起头，不是它的下半句。"""
+    lines = to_lines(chars("单位：平方米", 0, 100, right=350) + chars("风险提示：", 50, 115, bold=True)
+                     + chars(SENTENCE[:30], 50, 130) + chars(SENTENCE[:9] + "。", 50, 145))
+    assert _joined(lines) == ["单位：平方米", "风险提示：", SENTENCE[:30] + SENTENCE[:9] + "。"]
+
+
+def test_a_long_line_that_stops_at_a_comma_goes_on():
+    """后面的名字放不下，一行早早换了：停在顿号、逗号上，话没说完。下一行是另一条的不算。"""
+    texts = [SENTENCE[:36], SENTENCE[:26] + "、", "WANG Xiaoming先生" + SENTENCE[:4] + "。"]
+    assert _joined(_prose(texts, pitch=15)) == ["".join(texts)]
+    texts = [SENTENCE[:36], SENTENCE[:26] + "，", "(2) " + SENTENCE[:20] + "。"]
+    assert _joined(_prose(texts, pitch=15)) == ["".join(texts[:2]), texts[2]]
+
+
+def test_closing_marks_go_down_with_the_character_before_them():
+    """「共”，」三个字拆不开，放不下就一起换到下一行：上一行短了三个字，也是写满了。"""
+    texts = [SENTENCE[:36], SENTENCE[:33], "共”，" + SENTENCE[:6] + "。"]
+    assert _joined(_prose(texts, pitch=15)) == ["".join(texts)]
+
+
+def test_loose_lines_under_a_bullet_are_one_paragraph():
+    """行距排得松（字高的两倍多），项目符号下面的几行又比正文缩进：和上一行一样缩进的接着写。"""
+    body = [SENTENCE[:36], SENTENCE[1:37]]
+    items = ["• " + SENTENCE[:30], SENTENCE[3:33], SENTENCE[5:35], SENTENCE[:6] + "。"]
+    lines = to_lines([c for i, text in enumerate(body) for c in chars(text, 50, 100 + 24 * i)]
+                     + [c for i, text in enumerate(items) for c in chars(text, 90 if not i else 110, 160 + 24 * i)])
+    assert _joined(lines)[-1] == "".join(items)
+
+
+def test_a_note_mark_over_a_last_line_of_two_characters():
+    """一段的末一行只有「元。」，上面印着小号的「14」：两排字数一样多，小的那排是脚注编号。"""
+    lines = to_lines(chars("元", 50, 100) + chars("14", 60, 95, em=5) + chars("。", 65, 100))
+    assert [line.text for line in lines] == ["元¹⁴。"]
+
+
+def test_a_paragraph_that_opens_in_bold_is_one_paragraph():
+    """段首空两格、整行加粗，写满了没说完；下一行回到左边接着写，不加粗：是同一段，头一行不是标题。"""
+    lines = to_lines(chars(SENTENCE[:28], 70, 100, bold=True) + chars(SENTENCE[4:34], 50, 115)
+                     + chars(SENTENCE[:9] + "。", 50, 130))
+    assert _joined(lines) == [SENTENCE[:28] + SENTENCE[4:34] + SENTENCE[:9] + "。"]
 
 
 def test_headings_over_a_table_are_not_joined():
@@ -1423,6 +1521,24 @@ def test_a_bar_chart_goes_out_with_its_figures():
     assert {"601", "901", "401"} <= set(page.drawn)  # 去掉的字记着，对数的时候不算漏
 
 
+def test_a_chart_with_an_axis_and_columns_goes_out_whatever_is_written_in_it():
+    """刻度和一排柱子都在：柱子旁边写着「南向 580」，也还是图（香港交易所的收费图）。"""
+    figures, fills = _chart()
+    noted = page_of(figures + [c for i in range(3) for c in row(120 + 25 * i, "南向", "580", rights=(535,), x=352)],
+                    fills=fills)
+    drop_charts(noted)
+    assert noted.chars == [] and noted.charts == [fills[0]]
+
+
+def test_labels_of_a_chart_printed_over_an_older_one_are_counted_once_each():
+    """新图压着旧图，两层的「36.7」差三点叠在一起：照文件里的先后记，不会搅成「336.67.7」，对数的时候不算漏。"""
+    figures, fills = _chart()
+    over = [replace(c, x0=c.x0 + 3, x1=c.x1 + 3, mid=c.mid + 3, base=c.base + 0.4) for c in figures]
+    page = page_of(figures + over, fills=fills)
+    drop_charts(page)
+    assert page.chars == [] and Counter(page.drawn)["601"] == Counter(page.drawn)["901"] == 2
+
+
 def test_shaded_tables_and_text_are_not_charts():
     """垫了底色的表：一行一个项目名，有一列数正好一个比一个多出同样多也不是刻度。有整句话的那块也不是图。"""
     rows = [c for i in range(6) for c in row(110 + 20 * i, f"第{i}项", f"{i}8.2", f"{i}0.3", rights=(420, 520), x=330)]
@@ -1447,6 +1563,68 @@ def test_shaded_tables_and_text_are_not_charts():
         noted = page_of(figures + chars(sentence, 325, 105, em=5), fills=fills)
         drop_charts(noted)
         assert noted.charts == []
+
+
+# ---- 底色分格的表、正文旁边放大的数 ------------------------------------------------------------
+
+
+def _matrix(edges=(50, 100, 180, 480), rows: int = 5) -> tuple[list, list]:
+    """创新产品矩阵：一根线也没有，隔一行垫一条底色，一格一块；头一列的「肿瘤」管着后面四行。返回 (字, 底色块)。"""
+    top, tall = 100, 30
+    heads = zip(("领域", "产品名称", "简介"), edges, strict=False)
+    found = [c for text, x in heads for c in chars(text, x + 5, top + 18)]
+    fills = [(a, b, top, top + tall) for a, b in pairwise(edges)]
+    for i in range(1, rows):
+        y = top + tall * i
+        found += chars(f"{i}、示例单抗", edges[1] + 5, y + 18)
+        found += chars(SENTENCE[i:i + 28], edges[2] + 5, y + 12) + chars(SENTENCE[:4 + i] + "。", edges[2] + 5, y + 25)
+        if i % 2 == 0:
+            fills += [(a, b, y, y + tall) for a, b in pairwise(edges[1:])]
+    found += chars("肿瘤", edges[0] + 5, top + tall * 3)
+    fills.append((edges[0], edges[1], top + tall, top + tall * rows))
+    return found, fills
+
+
+def test_a_table_drawn_only_with_colour_reads_one_row_per_item():
+    """格子里是折成两行的话，按空隙分列会把药名和简介搅在一起：照底色块的边分格，没垫底色的行在两条中间。"""
+    found, fills = _matrix(rows=6)
+    tables, used = grid_tables(page_of(found, fills=fills))
+    assert len(tables) == 1 and len(used) == len(found)
+    assert tables[0].rows[0] == ["领域", "产品名称", "简介"]
+    assert tables[0].rows[1:4] == [
+        ["肿瘤", f"{i}、示例单抗", SENTENCE[i:i + 28] + SENTENCE[:4 + i] + "。"] for i in (1, 2, 3)]
+
+
+def test_shading_that_covers_part_of_a_table_or_rows_of_figures_is_left_alone():
+    """底色只垫了头两列、右边还有数的（中兴的证券投资表），格子里多半是数的，都按对齐分列读；有线的照线读。"""
+    found, fills = _matrix(rows=6)
+    beside = [c for i in range(1, 6) for c in chars("1,234.5", 0, 118 + 30 * i, right=560)]
+    assert grid_tables(page_of(found + beside, fills=fills)) == ([], set())
+    figures = [c for i in range(6)
+               for c in row(118 + 30 * i, "", f"{i}8.2", f"{i}0.3", f"{i}7.1", rights=(90, 170, 470))]
+    assert grid_tables(page_of(figures, fills=fills)) == ([], set())
+    ruled = page_of(found, fills=fills, hlines=[(130, 50, 480)])
+    assert grid_tables(ruled) == ([], set())
+
+
+def test_an_enlarged_figure_beside_the_text_does_not_cut_a_sentence():
+    """正文右边放大了印的「17,272.94亿元」和它底下的小字，跟正文排在同样高的几行上：单独拿出来，放在这一页最后。"""
+    texts = [SENTENCE[:26], SENTENCE[4:30], SENTENCE[2:28], SENTENCE[:7] + "。"]
+    body = [c for i, text in enumerate(texts) for c in chars(text, 50, 100 + 15 * i)]
+    big = chars("17,272.94亿元", 340, 108, em=20) + chars("个人贷款余额", 340, 132)
+    page = page_of(body + big)
+    lines = in_zones(page, page.chars, [], False)
+    blocks = _page_texts(page, lines)
+    assert blocks == ["".join(texts), "17,272.94亿元", "个人贷款余额"]
+    # 旁边没有正文的（一排大数），底下没有小字的，都照原来的位置读
+    for found in (big, body + big[:11]):
+        page = page_of(list(found))
+        in_zones(page, page.chars, [], False)
+        assert page.aside == 1
+
+
+def _page_texts(page: Page, lines: list) -> list[str]:
+    return [block.text for block in page_blocks(page, [], lines, EM, 2.1, False)]
 
 
 # ---- 从文件走一遍 ----------------------------------------------------------------------------
@@ -1988,7 +2166,7 @@ def test_one_line_that_fills_the_measure_and_ends_is_a_paragraph():
     lines = to_lines(chars("在建工程较期初增加主要是工程投入增加所致。", 70, 100)
                      + chars("其他资产较期初增加主要是预付的工程款和待", 70, 114)
                      + chars("抵扣税费增加所致。", 50, 128))
-    assert [block.text for block in paragraphs(lines, 50, 280, EM)] == [
+    assert [block.text for block in paragraphs(lines, 50, {0: 280}, EM)] == [
         "在建工程较期初增加主要是工程投入增加所致。", "其他资产较期初增加主要是预付的工程款和待抵扣税费增加所致。"]
 
 
