@@ -133,6 +133,10 @@ class _FakeModel:
             heading = re.search(r"你写「(.+?)」", system).group(1)
             used = sorted(set(numbers) - {0})
             return f"## {heading}\n\n这门生意的钱从商家来[{used[0]}]——商家愿意付。它的利润率是 99%[{used[0]}]。", "fake"
+        elif "你是最后通读的编辑" in system:
+            self.calls.append("review")
+            repeated = re.search(r"这门生意的钱从商家来\[\d+\]，商家愿意付。", content.split("## 八", 1)[-1])
+            reply = {"fixes": [{"old": repeated.group(0), "new": "第一节讲过钱从哪里来。", "why": "重复"}]}
         elif system.startswith("下面是一份讲懂"):
             self.calls.append("opening")
             return "开头：钱从商家来[1]。", "fake"
@@ -152,13 +156,16 @@ def test_build_runs_every_step_and_fixes_what_the_check_finds(monkeypatch):
     )
     result = report_write.build(Settings.from_env(), material, log=lambda _text: None)
     assert model.calls.count("read") == 1 and model.calls.count("outline") == 1
-    assert model.calls.count("section") == 2 and model.calls.count("opening") == 1 and model.calls.count("verify") == 3
+    assert model.calls.count("section") == 2 and model.calls.count("review") == 1
+    assert model.calls.count("opening") == 1 and model.calls.count("verify") == 3
     body = result["body"]
     assert body.startswith("开头：钱从商家来[1]。")
     assert "## 一、商业模式" in body and "## 八、管理层和企业文化" in body
+    assert body.split("## 八、管理层和企业文化", 1)[1].strip().startswith("第一节讲过钱从哪里来。")
+    assert result["work"]["review"]["applied"][0]["why"] == "重复"
     assert "99%" not in body and "——" not in body
     assert result["stats"]["sections"] == ["一、商业模式", "八、管理层和企业文化"]
-    assert [item["article_id"] for item in result["cited"]] == [101, 103]
+    assert [item["article_id"] for item in result["cited"]] == [101]
     assert result["stats"]["usage"]["section"]["completion"] == 200
     assert result["work"]["verify"][1]["applied"][0]["why"] == "资料里没有 99%"
 
@@ -174,3 +181,19 @@ def test_build_failure_keeps_what_was_done(monkeypatch):
     with pytest.raises(report_write.ReportFailed) as caught:
         report_write.build(Settings.from_env(), material, log=lambda _text: None)
     assert caught.value.work["notes"][0]["n"] == 1 and "dollars" in caught.value.stats
+
+
+def test_refs_written_after_the_full_stop_move_in_front():
+    assert report_write.tidy("钱从商家来。[3][4] 商家愿意付[5]。") == "钱从商家来[3][4]。 商家愿意付[5]。"
+
+
+def test_review_is_undone_when_sections_no_longer_split_back(monkeypatch):
+    sections = ["## 一、商业模式\n\n甲。", "## 二、定价\n\n乙。"]
+
+    def merge_headings(_step, _messages, *, json_object):
+        return json.dumps({"fixes": [{"old": "## 二、定价", "new": "", "why": "并掉"}]})
+
+    undone = report_write.review(merge_headings, "拼多多", sections)
+    assert undone["sections"] == sections and undone["log"]["undone"]
+    assert report_write.split_sections("开头\n\n## 一、甲\n\n正文\n\n## 二、乙\n\n### 小\n\n正文") == [
+        "## 一、甲\n\n正文", "## 二、乙\n\n### 小\n\n正文"]

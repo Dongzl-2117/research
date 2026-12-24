@@ -63,6 +63,9 @@ class _Model:
         if system.startswith("你和几位同事"):
             self.steps.append("section")
             return f"## 一、商业模式\n\n泡泡玛特靠会员复购赚钱[{numbers[0]}]。", "fake"
+        if "你是最后通读的编辑" in system:
+            self.steps.append("review")
+            return json.dumps({"fixes": []}), "fake"
         if system.startswith("下面是一份讲懂"):
             self.steps.append("opening")
             # 开头照抄各节里的那一句，出处编号跟着。
@@ -86,7 +89,7 @@ def test_cli_writes_a_draft_the_api_shows_after_promote(library, settings, monke
     monkeypatch.setattr(report_write, "chat", model)
     monkeypatch.setattr(cli, "ensure_llm", lambda _settings: None)
     assert cli.main(["--company", "泡泡玛特"], settings=settings) == 0
-    assert {"read", "outline", "section", "opening", "verify"} <= set(model.steps)
+    assert {"read", "outline", "section", "review", "opening", "verify"} <= set(model.steps)
     company_id = _company_id(library)
     with TestClient(create_app(settings)) as client:
         assert client.get(f"/api/v1/companies/{company_id}/report").status_code == 404
