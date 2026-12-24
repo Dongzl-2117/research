@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import NamedTuple
 
 from researchlib import readable
@@ -51,6 +51,13 @@ _ALSO = tuple((re.compile(full, re.I), re.compile(short)) for full, short in (
 # 投资赚了亏了多少，写的是「primarily related to」「is primarily from」「included $4.1 billion of net losses from」。
 _FROM = re.compile(
     r"(?:is |are |was |were )?(?:primarily|mainly|largely) (?:related to|from)|\bincluded (?:a )?\$", re.I)
+# 没讲为什么变，写着里头一笔大钱是从哪来的：「In Q3 2025, we recognized a $5.5 billion pre-tax gain in interest and
+# other, net related to the sale of 51% of Altera」。
+_CAME = re.compile(r"\b(?:from|related to|relating to|associated with)\b", re.I)
+_LED_TO = re.compile(r"\bresulting in (?:an? )?[$€¥]?$", re.I)
+_NEAR = 60  # 那笔钱前后这么多字里写着是哪一项
+_TAX = re.compile(r"所得税|税[项费]|\btax", re.I)
+_TAX_RATE = re.compile(r"(?:实际|有效)(?:所得)?税率|\beffective (?:income )?tax rate", re.I)
 _BULLET = re.compile(r"^[\s•·‧‒–—－+\-]+")
 _ITEM_END = re.compile(r"\s?[;；,，](?:\s?(?:and|以及|及))?$")
 # 「各种因素，没有一项是重大的」等于没说。
@@ -152,6 +159,72 @@ def of_items(chunks: Sequence[Mapping], bridge: Bridge, items: Iterable[Item], y
             if why := _told(every, item, bridge, year):
                 found[item.name] = why
     return found
+
+
+class Spoken(NamedTuple):
+    """一份财报拆成一句一句：every 去掉了配的中文，拿来认；printed 照原样，拿来摆。一句对一句，对不上的是空的。"""
+
+    every: Sequence[_Said]
+    printed: Sequence[_Said]
+
+    @classmethod
+    def of(cls, chunks: Sequence[Mapping]) -> Spoken:
+        every, printed = (list(_sentences(chunks, plain)) for plain in (as_filed, str))
+        return cls(every, printed) if len(every) == len(printed) else cls((), ())
+
+
+def sentences(spoken: Spoken, item: Item, sales: float, year: int, span: str) -> list[tuple[int, str]]:
+    """公司讲利润表上的一项为什么变的整句，照原样，各在第几段：报数的那一句、讲原因的那一句。话里的数和这一项的对不上
+    不要。没讲为什么的，是里头一笔大钱从哪来的（_inside），所得税是税率变了多少的那一句。
+
+    item 的两个数都是 0 的是个小标题，找它下面几行合着讲的那一句。sales：这一期的收入。span：要一季的还是更长的。"""
+    every, printed = spoken
+    if not (item.now or item.last):
+        found = [at for at, said in enumerate(every) if _of_group(said, item.name, year, span)][:1]
+    else:
+        rates = [at for at, said in enumerate(every) if _TAX.search(item.name) and _of_tax_rate(said, year, span)]
+        found = _why_sentences(every, item, sales, year, rates) or _inside(every, item, span) or rates[:1]
+    return [(printed[at].at, printed[at].text) for at in dict.fromkeys(found)]
+
+
+def _why_sentences(every: Sequence[_Said], item: Item, sales: float, year: int, rates: Sequence[int]) -> Sequence[int]:
+    """报这一项的那一句，讲它为什么变的那一句。rates：报税率的那几句，后面常常接着讲税为什么多了。"""
+    bridge, best, found = Bridge(0, (sales, sales), (0.0, 0.0), ()), 1, ()
+    for at, said in enumerate(every):
+        sure = _reports(said, item, bridge, year) or 2 * (at in rates)
+        if sure > best and (why := _explained(every, at, item)):
+            later = (number for number in range(at, len(every)) if why.text in every[number].text)
+            best, found = sure, (at, next(later, at))
+    return found
+
+
+def _of_group(said: _Said, name: str, year: int, span: str) -> bool:
+    """「其他收入/（费用）的环比及同比波动主要由于上市公司股票投资公允价值变动」：一个小标题下面的几行，合着讲一遍。"""
+    head = _head(said.text)
+    return movers.reason(said.text) and not movers.since_last(head, year) and not movers.too_long(
+        span, said.text, said.heading) and _alike(
+        name, _WHOSE.sub("", head)[:len(name) + _BEFORE]) >= _SAME_NAME
+
+
+def _of_tax_rate(said: _Said, year: int, span: str) -> bool:
+    """报了税率这一期是多少、上年同期是多少。"""
+    return _TAX_RATE.search(said.text) is not None and len(_RATE.findall(said.text)) > 1 and not movers.since_last(
+        _head(said.text), year) and not movers.too_long(span, said.text, said.heading)
+
+
+def _inside(every: Sequence[_Said], item: Item, span: str) -> list[int]:
+    """写着这一项里头一笔大钱是从哪来的，最多两句。这笔钱至少有它变了的两成。"""
+    found: dict[float, int] = {}  # 同一笔钱讲了几遍的，取头一遍
+    for at, said in enumerate(every):
+        text = _CONVERTED.sub("", said.text)
+        if _NOT_NET.search(text) or movers.too_long(span, text, said.heading):
+            continue
+        sums = [_amount(one)[0] for one in _MONEY.finditer(text) if (
+            _CAME.search(text, one.end()) or _LED_TO.search(text, 0, one.start())) and _alike(
+            item.name, text[max(one.start() - _NEAR, 0):one.end() + _NEAR]) >= _SAME_NAME]
+        if sums and max(sums) >= abs(item.now - item.last) * _ENOUGH:
+            found.setdefault(max(sums), at)
+    return sorted(found[most] for most in sorted(found, reverse=True)[:2])
 
 
 def of_net(chunks: Sequence[Mapping], bridge: Bridge, year: int) -> Why | None:
@@ -318,11 +391,11 @@ def _next(every: Sequence[_Said], at: int, later: _Said) -> str:
     return later.text if follows and _COMPARED.search(later.heading) and not _NOT_SALES.search(later.text) else ""
 
 
-def _sentences(chunks: Sequence[Mapping]) -> Iterator[_Said]:
+def _sentences(chunks: Sequence[Mapping], plain: Callable[[str], str] = as_filed) -> Iterator[_Said]:
     for at, chunk in enumerate(chunks):
         if _ELSEWHERE.search(chunk["heading"] or ""):
             continue
-        lines = readable.tidy(as_filed(chunk["body"]))
+        lines = readable.tidy(plain(chunk["body"]))
         words = [number for number, line in enumerate(lines) if row(line) is None and not NAME_ROW.fullmatch(line)]
         kept, line = "", -1
         for unit in readable.units(lines):
