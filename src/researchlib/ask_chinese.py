@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 
 from researchlib import ask_quotes
@@ -84,8 +84,11 @@ def _in_chinese(text: str) -> bool:
     return is_chinese(text) or len(_HAN.findall(text)) >= 4 and not _LEFT_OVER.search(text)
 
 
-def wrong(source: str, chinese: str) -> list[str]:
-    """译文哪里不对：原文里找不到的数，少了几个数，添了原文没写的「人」「家」，不是中文。没有不对的是空的。"""
+def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
+    """译文哪里不对：原文里找不到的数，少了几个数，添了原文没写的「人」「家」，不是中文。没有不对的是空的。
+
+    whole 是假的：说好只写要紧的，少几个数不算。
+    """
     source = glossary.as_filed(source)
     if not _in_chinese(chinese):
         return ["没有译成中文"]
@@ -94,7 +97,7 @@ def wrong(source: str, chinese: str) -> list[str]:
         number.label for number in unmatched_numbers(chinese, set())
         if not evidence.has(number, chinese, [1])
     ]
-    fewer = len(_SOURCE_NUMBER.findall(source)) - len(_CHINESE_NUMBER.findall(chinese))
+    fewer = len(_SOURCE_NUMBER.findall(source)) - len(_CHINESE_NUMBER.findall(chinese)) if whole else 0
     counted = [number for number in _BARE.findall(source) if re.search(re.escape(number) + _COUNTED, chinese)]
     return [
         *(f"原文里没有 {label}" for label in made_up), *(f"原文没写 {number} 是多少什么" for number in counted),
@@ -124,12 +127,12 @@ def _object(reply: str) -> dict:
 
 
 def translated(
-    settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "",
+    settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "", shorter: Collection[int] = (),
 ) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
     用快答那一档思考：几处短句，几秒到十几秒译完。模型那边出错就当没译（NO_REPLY），回答照样交。about 接在说明后面：
-    这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）。
+    这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处。
     """
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
@@ -146,7 +149,7 @@ def translated(
             problems |= {at: [NO_REPLY] for at in left}
             break
         for at, text in left.items():
-            if why := wrong(text, found.get(at, "")):
+            if why := wrong(text, found.get(at, ""), whole=at not in shorter):
                 problems[at] = why
             else:
                 done[at] = found[at]
