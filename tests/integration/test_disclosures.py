@@ -171,7 +171,8 @@ def _announced(conn, *lines: str) -> int:
     store(conn, "company-filings", matcher, external_id="09992:2025-12-31:FY",
           title="泡泡玛特2025年第四季度及全年业绩公告", body_md=f"{body}\n",
           published_at=datetime(2026, 3, 25, 12, tzinfo=HONG_KONG),
-          meta={"format": FORMAT, "company": "泡泡玛特", "code": "09992", "period_end": "2025-12-31", "period": "FY"})
+          meta={"format": FORMAT, "company": "泡泡玛特", "code": "09992", "market": "hk", "period_end": "2025-12-31",
+                "period": "FY"})
     conn.commit()
     return conn.execute("SELECT id FROM articles WHERE external_id = '09992:2025-12-31:FY'").fetchone()["id"]
 

@@ -10,6 +10,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
 from researchlib import readable, rerank
+from researchlib.retrieval import Fragment, FragmentResult, Passage
 from researchlib.web import passages, search_pages
 from researchlib.web.assets import asset_url
 from researchlib.web.present import is_english
@@ -520,6 +521,78 @@ def test_nothing_found_says_so_and_offers_the_whole_library():
     assert 'class="offer"' not in html and 'class="founds"' not in html
     html = _page(wider={"text": "换成全库再找", "href": "/search?q=%E8%85%BE%E8%AE%AF"})
     assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">换成全库再找</a>' in html
+
+
+OFFICIAL = frozenset({"filing"})
+
+
+def _listed(*rows: str) -> list:
+    """一页排好的几段。「作3」是作者的第 3 篇，「司7」是公司文件的第 7 篇；后面跟着「*」的是多出来的（beyond），「-」的
+    没写到问的那样东西（aside）。"""
+    laid = []
+    for row in rows:
+        source, number, kind = "filing" if row[0] == "司" else "mp", int(row[1:].rstrip("*-")), row[-1]
+        block = Passage(number, 0, "", f"第 {number} 篇里的一段话。", row, source, None)
+        fragment = Fragment(number, row, source, None, "", "zh", block, [block], 1.0, False,
+                            aside=kind == "-", beyond=kind == "*")
+        laid.append((fragment, search_pages.excerpt(fragment, ())))
+    return laid
+
+
+def _found(laid: list, more: int = 0) -> FragmentResult:
+    """列出来的这一页，后面几页还有 more 段。"""
+    fragments = [fragment for fragment, _shown in laid]
+    return FragmentResult(fragments, len(laid) + more, len({one.article_id for one in fragments}) + more, [], None, {},
+                          others=sum(one.aside for one in fragments))
+
+
+def _names(laid: list) -> list[str]:
+    return [fragment.title for fragment, _shown in laid]
+
+
+def _with_own(laid: list, own: str = "司99", more: int = 0) -> tuple[FragmentResult, list[str]]:
+    (said, _shown), = _listed(own)
+    found, laid = search_pages._with_its_words(_found(laid, more), laid, said, OFFICIAL)
+    return found, _names(search_pages._apart(laid, OFFICIAL))
+
+
+def test_what_the_company_says_comes_after_three_authors():
+    """本来分最高、摆在最前面的公司文件，让到它后面，隔开。"""
+    found, names = _with_own(_listed("司7", "作1", "作2", "作3", "作4", "作5"))
+    assert names == ["作1", "作2", "作3", "司99", "作4", "司7", "作5"]
+    assert (found.total, found.articles, found.others) == (7, 7, 0)
+
+
+def test_it_never_goes_among_the_ones_that_miss_the_company():
+    found, names = _with_own(_listed("作1", "司7*", "作2-", "作3-"))
+    assert names == ["作1", "司99", "司7*", "作2-", "作3-"]
+    assert (found.total, found.others) == (5, 2)
+    assert _with_own(_listed("作2-", "作3-"))[1] == ["司99", "作2-", "作3-"]
+
+
+def test_the_same_document_is_not_listed_twice():
+    found, names = _with_own(_listed("作1", "司99", "作2"))
+    assert names == ["作1", "作2", "司99"] and (found.total, found.articles) == (3, 3)
+
+
+def test_a_full_page_loses_its_last_passage():
+    laid = _listed(*(f"作{number}" for number in range(1, 21)))
+    found, names = _with_own(laid, more=30)
+    assert len(names) == search_pages.PAGE_SIZE and "作20" not in names and names[3] == "司99"
+    assert (found.total, found.articles) == (50, 50)  # 去掉一段、加上一段
+
+
+def test_it_counts_as_one_of_the_three_company_documents():
+    laid = _listed("司7", "司8", "司9", *(f"作{number}" for number in range(1, 13)))
+    names = _with_own(laid)[1]
+    assert [at for at, name in enumerate(names) if name.startswith("司")] == [3, 5, 10, 15]
+    assert names[-1] == "司9"  # 第四份排到最后
+
+
+def test_company_documents_stay_apart_after_the_page_is_sorted():
+    laid = _listed("司7", "司8", "作1", "作2", "作3", "作4", "作5", "司9*", "作6-")
+    names = _names(search_pages._apart(laid, OFFICIAL))
+    assert names == ["司7", "作1", "作2", "作3", "作4", "司8", "作5", "司9*", "作6-"]
 
 
 def test_the_line_above_says_how_many_passages_mention_it():

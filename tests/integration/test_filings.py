@@ -335,9 +335,16 @@ def test_filings_join_the_results_without_pushing_articles_out(conn, site, setti
         return [item.article_id for item in items if item.source_id != SOURCE], filed
 
     alone = retrieval.search_fragments(conn, text, written, sources, limit=40)
-    notes, places = split(retrieval.search_fragments(conn, text, everyone, sources, limit=40).fragments)
+    listed = retrieval.search_fragments(conn, text, everyone, sources, limit=40).fragments
+    notes, places = split(listed)
     assert notes == [item.article_id for item in alone.fragments] and len(notes) == 12
-    assert len(places) == 16 and sum(place < 10 for place in places) == 2  # 没点公司：每 10 条最多 2 条财报
+    # 三份隔开，每 5 条最多 1 条；多出来的排在作者的后面。
+    assert len(places) == 16 and [place for place in places if not listed[place].beyond] == places[:3]
+    assert places[0] < 5 <= places[1] < 10 <= places[2] and places[3:] == [*range(15, 28)]
+    # 说了要看财报的不限几份；只在公司的文件里找，照分排。
+    named = retrieval.search_fragments(conn, f"{text} 财报", everyone, sources, limit=40).fragments
+    alone_filed = retrieval.search_fragments(conn, text, Scope(source_ids=[SOURCE]), sources, limit=40).fragments
+    assert not any(item.beyond for item in [*named, *alone_filed]) and len(alone_filed) == 16
 
     alone = retrieval.search_articles(conn, text, written, sources, limit=40)
     found = retrieval.search_articles(conn, text, everyone, sources, limit=40)
@@ -637,10 +644,10 @@ def test_a_filing_is_asked_why(conn, site, settings):
     figure, why = first("泡泡玛特财报 库存为什么上升")
     assert "存货：2026年 5,472,839" in figure and why.startswith(reason)
     assert first("泡泡玛特三季报 库存为什么上升") == [figure] == first("泡泡玛特财报 库存")
-    # 没写「财报」两个字的也一样。段段讲的都是它自己，不从写着公司名的那几句摆起。
+    # 没写「财报」两个字的也一样，一份只列一段。段段讲的都是它自己，不从写着公司名的那几句摆起。
     words = "泡泡玛特存货为什么上升"
     places = [item.heading for item in filed(words)]
-    assert places.index("营运资金") < places.index("品牌")
+    assert "营运资金" in places and "品牌" not in places
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": words}).text
         by_article = client.get("/search", params={"q": words, "view": "article"}).text
@@ -963,21 +970,114 @@ ABOUT_ITSELF = {
 }
 
 
-def _annual_that_tells(site) -> None:
-    """年报写着五样，中间隔着别的章；三季报光有表，外加沾边的一行「一般风险准备」。"""
+def _annual_that_tells(site, **said: str) -> None:
+    """年报写着五样，中间隔着别的章；三季报光有表，外加沾边的一行「一般风险准备」。said：标题末尾几个字的那一章换成别的。"""
     plain = site.runner
 
     def runner(*args, **more):
         result = plain(*args, **more)
         if more["url"].endswith("fy.pdf"):
             filler = "门店的陈列按季节更换，店员每月培训一次。" * 40
+            told = {name: next((text for last, text in said.items() if name.endswith(last)), text)
+                    for name, text in ABOUT_ITSELF.items()}
             chapters = (f"## {name}\n\n{text}\n\n## 门店管理 › {at}\n\n{filler}"
-                        for at, (name, text) in enumerate(ABOUT_ITSELF.items()))
+                        for at, (name, text) in enumerate(told.items()))
             return replace(result, body_md="\n\n".join(chapters))
         return replace(result, body_md=result.body_md + "\n| 一般风险准备 | 1,472 | 1,524 |\n")
 
     site.runner = runner
     site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
+
+
+def _in_its_words(conn, settings, words: str, **within) -> str:
+    """没提「财报」的搜索，第一页摆的那一段公司自己的话；不摆的是空的。"""
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = replace(Scope(source_ids=[source.id for source in sources]), **within)
+    query = retrieval.analyze(conn, words, sources, company_rows=load_company_rows(conn), literal=True)
+    found = retrieval.in_its_words(conn, query, scope, retrieval.official_ids(sources))
+    return excerpt(found, (), filing=True).text if found else ""
+
+
+def test_a_plain_search_puts_the_company_after_three_authors(conn, site, settings):
+    """没提「财报」的，来看的是作者怎么讲；公司自己怎么讲的那一段，跟在作者的三段后面。"""
+    _annual_that_tells(site)
+    site.crawl(conn)
+    for at, seen in enumerate((
+            "泡泡玛特的竞争对手是谁，要看小孩长大以后还买不买", "真正和泡泡玛特竞争的对手是游乐园，抢的是周末",
+            "我不认为泡泡玛特有竞争对手，二手价说明了一切", "机器人商店铺开以后，泡泡玛特的对手连机场都进不去",
+            "设计师签给谁，谁就是泡泡玛特的竞争对手")):
+        rest = "".join(chr(0x4E00 + (at * 7919 + k * 104729) % 20000) for k in range(300))
+        _article(conn, settings, f"潮玩{at}", f"{rest}。{seen}。")
+    year = _ids(conn)["2025-12-31:FY"]
+    rivals, risk = [text for name, text in ABOUT_ITSELF.items() if name.endswith(("格局和趋势", "可能面对的风险"))]
+
+    def page(**params) -> list[tuple[bool, str]]:
+        """摆出来的几段：（是不是公司的那份年报, 先摆的字）。"""
+        with TestClient(create_app(settings)) as client:
+            html = client.get("/search", params=params).text
+        return [(f"/articles/{year}" in one, re.sub("<[^>]+>", "", one))
+                for one in re.findall(r'<li class="said"[\s\S]*?</li>', html)]
+
+    listed = page(q="泡泡玛特的竞争对手是谁")
+    assert [filed for filed, _said in listed[:5]] == [False, False, False, True, False] and rivals in listed[3][1]
+    assert sum(filed for filed, _said in listed) == 1
+    # 点了作者的不加。
+    assert not any(filed for filed, _said in page(q="泡泡玛特的竞争对手是谁", author="方伟"))
+
+    def own(words: str) -> str:
+        return _in_its_words(conn, settings, words)
+
+    assert own("泡泡玛特的竞争对手") == own("泡泡玛特 绿叶积木 竞争") == rivals
+    assert own("泡泡玛特最大的风险是什么") == risk.replace("\n\n", "\n")
+    # 没问这些、问了两家、问的是作者怎么看、还问了它没讲到的。
+    assert not any(map(own, ("泡泡玛特", "泡泡玛特的存货", "泡泡玛特和腾讯的竞争对手", "方伟说的泡泡玛特竞争对手",
+                             "泡泡玛特在美国的竞争对手")))
+
+
+def test_words_that_do_not_tell_are_left_out_of_a_plain_search(conn, site, settings):
+    """满篇空话的、写的是英文的，搜「某某财报」才摆；没提财报的不拿来占一条。"""
+    hollow = "公司将持续深化核心能力建设，不断巩固行业领先地位，全面推动高质量发展。"
+    english = "Our main competitors include Bluestone Toys and Greenleaf Blocks, and competition is intense."
+    _annual_that_tells(site, 公司发展战略=hollow, 行业格局和趋势=english)
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    for words, said in {"发展战略": hollow, "竞争对手": english}.items():
+        top = retrieval.search_fragments(conn, f"泡泡玛特财报 {words}", scope, sources).fragments[0]
+        assert top.asked and excerpt(top, (), filing=True).text == said
+        assert _in_its_words(conn, settings, f"泡泡玛特的{words}") == ""
+
+
+def test_where_the_money_comes_from(conn, site, settings):
+    """问收入构成，或者怎么赚钱、公司只说了做什么的：按业务分的收入那几行，加起来正好是收入。"""
+    def table(*rows: str) -> str:
+        return "\n".join(f"| {row} |" for row in ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", *rows))
+
+    lines = ("手办 | 3,000,000 | 2,400,000", "毛绒 | 1,500,000 | 1,000,000", "积木 | 500,000 | 600,000")
+    books = table("收入 | 5,000,000 | 4,000,000", "营业成本 | 3,000,000 | 2,600,000", "期内溢利 | 900,000 | 720,000")
+    text = "\n\n".join(("## 业务概览", "公司主要从事潮流玩具的设计和销售。", "## 综合收益表", books,
+                        "## 收入", table(*lines, "收入总额 | 5,000,000 | 4,000,000")))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def names(said: str) -> list[str]:
+        return [name for name in re.findall(r"(?m)^(.+?)：2026年", said)]
+
+    def ahead(words: str) -> list[str]:
+        found = retrieval.search_fragments(conn, words, scope, sources).fragments
+        return [excerpt(item, (), filing=True).text for item in found if item.asked]
+
+    whole = ["手办", "毛绒", "积木", "收入总额"]
+    assert [names(said) for said in ahead("泡泡玛特财报 收入构成")] == [whole]
+    does, rows = ahead("泡泡玛特财报 怎么赚钱")
+    assert does == "公司主要从事潮流玩具的设计和销售。" and names(rows) == whole
+    assert names(_in_its_words(conn, settings, "泡泡玛特的收入构成")) == whole
+    assert names(_in_its_words(conn, settings, "泡泡玛特怎么赚钱")) == whole
+    assert _in_its_words(conn, settings, "泡泡玛特毛绒业务的收入构成") == ""
 
 
 def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):

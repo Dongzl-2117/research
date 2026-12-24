@@ -263,3 +263,58 @@ def test_the_passages_a_reader_needs_come_with_the_sentences():
     said = business.told([part("封面", "青石咖啡 2025 年年度报告"), STRONG], STRENGTHS)
     assert said.section == (1,) and set(said.at) == {1} and len(said.at) == len(said.lines)
     assert said.kinds == 1 and said.amount > 0
+
+
+@pytest.mark.parametrize("question", [
+    "主要竞争对手有哪些", "最大的风险", "目前的发展战略", "真正的护城河", "未来的战略是什么", "最核心的竞争优势"])
+def test_the_biggest_the_main_and_the_present_ask_nothing_more(question):
+    """「最大的风险」还问着风险，没有另外问「最大」。"""
+    assert not business.besides(question, business.asked(question)).replace("是什么", "").replace("有哪些", "").strip()
+
+
+def test_words_of_the_thing_itself_stay():
+    left = business.besides("海外 最大的风险", business.asked("海外 最大的风险"))
+    assert left.split() == ["海外"]
+    customer = "最大的客户 流失 风险"
+    assert business.besides(customer, business.asked(customer)).split() == ["最大的客户", "流失"]
+
+
+@pytest.mark.parametrize(("line", "answers"), [
+    ("公司主要从事咖啡豆烘焙和连锁咖啡馆的经营，在 40 个城市有门店。", False),
+    ("公司的收入主要来自门店卖出的咖啡，另外向加盟店收取原料款。", True),
+    ("公司的收入主要源自香港及英国进行的业务。", False),  # 说的是在哪里
+])
+def test_what_it_does_is_not_how_it_earns(line, answers):
+    said = business.told([part("业务介绍", line)], EARNING)
+    assert said is None and not answers or said.answers is answers
+
+
+def test_a_mention_outside_the_section_answers_only_when_it_says_it_all():
+    """顺口带到一句的不算答上；「我们的竞争优势在于……」在哪里说都算。"""
+    passing = "公司在县城的门店有价格优势，难以复制。"
+    outright = "公司的竞争优势在于自建烘焙厂，单杯成本比同行低两成。"
+    assert business.told([part("业务介绍", passing)], STRENGTHS).answers is False
+    assert business.told([part("业务介绍", outright)], STRENGTHS).answers is True
+    assert shown([part("业务介绍", passing, "报告期内门店增加 120 家。", outright)], STRENGTHS)[0] == outright
+
+
+HOLLOW = "公司将持续深化核心能力建设，不断巩固行业领先地位，推动高质量发展，为股东创造长期价值。"
+
+
+def test_wording_any_company_could_use_comes_last_and_is_no_answer():
+    """通篇是「持续深化、高质量发展」的，读完不知道要做什么：有具体事情的先摆；只有它的，照摆，不算答上。"""
+    plans = ("公司将在两年内把烘焙厂从三座加到五座，单杯成本再降一成。", "公司将把新店开到县城，直营和加盟各占一半。",
+             "公司将停掉不赚钱的外卖套餐。")
+    mixed = business.told([part("业务展望", HOLLOW, *plans)], STRATEGY)
+    assert list(mixed.lines) == list(plans) and mixed.answers
+    empty = business.told([part("业务展望", HOLLOW)], STRATEGY)
+    assert list(empty.lines) == [HOLLOW] and not empty.answers
+
+
+def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
+    """头一句是背景，后面几句才说往哪走（美团）。"""
+    lines = shown([part("公司前景及战略", (
+        "2025年，咖啡行业的竞争更激烈。2026年，公司将继续围绕县城开店。门店方面，我们将把直营店交给加盟商经营。"
+        "海外方面，我们将先在两个城市各开十家店。"))], STRATEGY)
+    assert lines and not any("更激烈" in line for line in lines)
+    assert any("县城开店" in line for line in lines) and any("两个城市" in line for line in lines)
