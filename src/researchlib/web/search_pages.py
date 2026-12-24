@@ -257,7 +257,8 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         if found.total < 2:
             switch = None
     else:
-        count, asides = _written(found, sum(fragment.aside for fragment, _shown in laid))
+        others = sum(fragment.aside for fragment, _shown in laid)
+        count, asides = _written(found, len(laid) - others, others)
         switch = {"text": "按文章看", "href": "/search?" + _query_string(**base, view="article")}
     return {
         "to_fetch": _to_fetch(conn, sources, found.query),
@@ -281,16 +282,16 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     }
 
 
-def _written(found, others: int) -> tuple[str, str]:
+def _written(found, named: int, others: int) -> tuple[str, str]:
     """（列表上面那一行, 没写到它的那几段上面那一行）。一段都没写到的，第一行里直说。
 
-    others 是页面上摆了几段没写到的：它们都在一页里，读者数得出来，说的是同一件事的收掉以后再数。
+    named、others 是页面上摆了几段写到的、几段没写到的：分成两堆的都在一页里，读者数得出来，收掉说同一件事的以后再数。
     """
     if not found.others:
         return f"{found.total} 段原文，出自 {found.articles} 篇", ""
     values = {
         "who": "、".join(found.query.authors), "what": found.lacking,
-        "named": str(found.total - found.others), "others": str(others),
+        "named": str(named), "others": str(others),
         "parts": "或".join(f"「{word}」" for word in found.partly),
     }
     none = found.others == found.total

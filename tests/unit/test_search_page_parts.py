@@ -528,18 +528,19 @@ def test_the_line_above_says_how_many_passages_mention_it():
             total=total, articles=9, others=others, lacking=lacking, partly=partly, by_words=by_words,
             query=SimpleNamespace(authors=list(authors)))
 
-    assert search_pages._written(found(30, 0, ""), 0) == ("30 段原文，出自 9 篇", "")
-    assert search_pages._written(found(20, 18), 17) == (
-        "2 段原文写到药明生物", "下面 17 段没写到药明生物，只是意思相近")
+    assert search_pages._written(found(30, 0, ""), 20, 0) == ("30 段原文，出自 9 篇", "")
+    # 两堆各写页面上摆了几段：说的是同一件事的收掉了，不照搜出来的数写。
+    assert search_pages._written(found(20, 18), 1, 17) == (
+        "1 段原文写到药明生物", "下面 17 段没写到药明生物，只是意思相近")
     # 英文名字两边空一格。
-    assert search_pages._written(found(20, 20, "Meta", ["Ben Thompson"]), 20) == (
+    assert search_pages._written(found(20, 20, "Meta", ["Ben Thompson"]), 0, 20) == (
         "Ben Thompson 没有一段写到 Meta，下面 20 段是意思相近的", "")
-    assert search_pages._written(found(6, 6, "好利来"), 6)[0] == "没有一段写到好利来，下面 6 段是意思相近的"
+    assert search_pages._written(found(6, 6, "好利来"), 0, 6)[0] == "没有一段写到好利来，下面 6 段是意思相近的"
     # 名字拆成几个词去找的，说清楚只写着哪几个词。
     halves = ("海螺", "水泥")
-    assert search_pages._written(found(20, 18, "海螺水泥", partly=halves), 18) == (
+    assert search_pages._written(found(20, 18, "海螺水泥", partly=halves), 2, 18) == (
         "2 段原文写到海螺水泥", "下面 18 段只写到「海螺」或「水泥」，或者只是意思相近")
-    assert search_pages._written(found(9, 9, "海螺水泥", partly=halves[1:], by_words=True), 9) == (
+    assert search_pages._written(found(9, 9, "海螺水泥", partly=halves[1:], by_words=True), 0, 9) == (
         "没有一段写到海螺水泥，下面 9 段只写到「水泥」", "")
 
 
