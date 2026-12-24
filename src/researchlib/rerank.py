@@ -39,6 +39,14 @@ AT_ONCE = 2
 # 到这么多秒还没读完，这次就不重排。
 DEADLINE_S = 1.0
 CACHED = 20000
+# 装好先读这两段：前一段答得上，后一段不相干，分至少差这么多（平常差 14 分）。拉不开就是这台机器上算不对：
+# 8 位的乘法在没有 VNNI 指令的 x86 机器上会溢出（tools/rerank_model/build.py 的 WIDEST），不报错，分全乱。
+TRIAL = (
+    "仓储会员店为什么赚钱",
+    "货按接近成本的价钱卖，利润几乎全在会员费里，便宜又让人愿意续费，店越滚越大。",
+    "周末带孩子去爬山，路上堵了两个小时，山顶风很大，下山吃了一碗面。",
+)
+APART = 5.0
 
 _BOS, _EOS, _PAD, _UNKNOWN = 2, 1, 0, 3
 _BREAKS = re.compile(r"(\n{1,31}|\t{2,31})")
@@ -136,6 +144,17 @@ class Reader:
         self._pool = ThreadPoolExecutor(min(WORKERS, os.cpu_count() or 1), thread_name_prefix="rerank")
         self._known: OrderedDict[bytes, float] = OrderedDict()
         self._lock = threading.Lock()
+        asked = self._asked(TRIAL[0])
+        answers, aside = self._read([self._beside(asked, text) for text in TRIAL[1:]])
+        if answers - aside < APART:
+            raise ValueError(f"在这台机器上算不对：答得上的 {answers:.1f} 分，不相干的 {aside:.1f} 分")
+
+    def _asked(self, question: str) -> list[int]:
+        return [_BOS, *self._tokens.encode(question)[: LENGTH // 2], _EOS]
+
+    def _beside(self, asked: list[int], text: str) -> list[int]:
+        """问题后面接上这段原文。"""
+        return [*asked, *self._tokens.encode(text[:MOST_CHARS])[: LENGTH - len(asked) - 1], _EOS]
 
     def _read(self, group: list[list[int]]) -> list[float]:
         numpy = self._numpy
@@ -154,11 +173,8 @@ class Reader:
         with self._lock:
             known = {key: self._known[key] for key in keys if key in self._known}
         texts = {key: text for key, text in zip(keys, passages, strict=True) if key not in known}
-        asked = [_BOS, *self._tokens.encode(question)[: LENGTH // 2], _EOS] if texts else []
-        written = {
-            key: [*asked, *self._tokens.encode(text[:MOST_CHARS])[: LENGTH - len(asked) - 1], _EOS]
-            for key, text in texts.items()
-        }
+        asked = self._asked(question) if texts else []
+        written = {key: self._beside(asked, text) for key, text in texts.items()}
         # 长的先读，几个线程差不多同时读完；长短相近的放一起，少补空位。
         order = sorted(written, key=lambda key: -len(written[key]))
         running = {
