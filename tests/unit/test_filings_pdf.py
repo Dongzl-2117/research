@@ -13,6 +13,7 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 import pytest
 
+from researchlib.filings.pdf import _BARE_YEAR as bare_year
 from researchlib.filings.pdf import (
     Block,
     Char,
@@ -40,6 +41,7 @@ from researchlib.filings.pdf import _drop_furniture as drop_furniture
 from researchlib.filings.pdf import _drop_slivers as drop_slivers
 from researchlib.filings.pdf import _halves as halves
 from researchlib.filings.pdf import _in_zones as in_zones
+from researchlib.filings.pdf import _join_dates as join_dates
 from researchlib.filings.pdf import _join_pages as join_pages
 from researchlib.filings.pdf import _join_tables as join_tables
 from researchlib.filings.pdf import _one_statement as one_statement
@@ -105,6 +107,140 @@ def test_a_heading_over_a_rule_covers_the_columns_under_it():
     rules = [(83.0, 262.0, 400.0)]
     table = tables_in(spaced_tables(to_lines(found), 50, 400, rules))[0]
     assert table.rows[0] == ["", "截至6月30日止六个月 2026年", "截至6月30日止六个月 2025年"]
+
+
+@pytest.mark.parametrize(("years", "middle"), [
+    (("2026年", "2025年"), 300), (("2026年", "2025年"), 320),
+    (("2026年", "2025年", "2024年", "2023年", "2022年"), 405)])
+def test_a_period_without_a_year_covers_every_year_under_it(years, middle):
+    """「截至9月30日止九个月」印在几个年份上面，没画横线，偏在一边：每个年份都是九个月的。"""
+    period, rights = "截至9月30日止九个月", [300 + 60 * k for k in range(len(years))]
+    found = (chars(period, middle - width_of(period) / 2, 80) + row(100, "", *years, rights=rights)
+             + row(120, "营运收入", *["7,946"] * len(years), rights=rights)
+             + row(140, "营运支出", *["6,765"] * len(years), rights=rights))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 700, []))
+    assert table.rows[0] == ["", *(f"{period} {year}" for year in years)]
+
+
+def test_a_period_beside_the_name_of_the_change_column():
+    """「截至6月30日止六个月 | 增／（减）」压着「2026年 | 2025年 | 百分率」：期间管两个年份，另一截归它自己那一列。"""
+    found = (chars("截至6月30日止六个月", 258, 80) + chars("增／（减）", 0, 80, right=440)
+             + row(100, "百万港元", "2026年", "2025年", "百分率", rights=(300, 370, 438))
+             + row(120, "车务营运", "11,472", "11,524", "(0.5)", rights=(300, 370, 440))
+             + row(140, "物业租赁", "2,593", "2,624", "(1.2)", rights=(300, 370, 440)))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 500, []))
+    assert table.rows[0] == [
+        "百万港元", "截至6月30日止六个月 2026年", "截至6月30日止六个月 2025年", "增／（减） 百分率"]
+
+
+def test_a_long_run_of_units_does_not_stall_the_file():
+    """一列的名字里连着几十个「人民币千元」，最后不是单位：一遍就认出来，不来回试。"""
+    name = "2026年" + " 人民币千元" * 60
+    assert bare_year.fullmatch(name) and not bare_year.fullmatch(name + "项目")
+
+
+def test_two_short_names_with_a_wider_gap_between_them():
+    """「海外｜未分摊项目」中间只空小半个字，别处的字一个挨一个：是两列的名字。"""
+    names = chars("国内", 0, 100, right=300) + chars("海外", 0, 100, right=338)
+    names += chars("未分摊项目", names[-1].x1 + 0.45 * EM, 100) + chars("总计", 0, 100, right=480)
+    rights = (300, 342, 396, 480)
+    found = (names + row(120, "收入", "38,154", "1,322", "-", "39,476", rights=rights)
+             + row(140, "经营利润", "5,612", "(28)", "(1,020)", "4,564", rights=rights))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 500, []))
+    assert table.rows[0] == ["", "国内", "海外", "未分摊项目", "总计"]
+
+
+QUARTERS = ("截至2025年9月30日止三个月", "截至2025年12月31日止三个月")
+
+
+def _by_segment(*rows: list) -> list[str]:
+    """两期，每期「甲业务 | 抵销及调整 | 示例集团公司」三列，期间、单位居中印在三列上面。返回读出来的列名。"""
+    found = sum(rows, [])
+    for period, middle in zip(QUARTERS, (240, 440), strict=True):
+        found += chars(period, middle - width_of(period) / 2, 60)
+        found += chars("（人民币元）", middle - 30, 80)
+        for base, names in ((100, ("", "抵销及", "示例集团")), (120, ("甲业务", "调整", "公司"))):
+            for name, right in zip(names, (-35, 10, 60), strict=True):
+                found += chars(name, 0, base, right=middle + right)
+    table, = tables_in(spaced_tables(to_lines(found), 50, 540, []))
+    return table.rows[0]
+
+
+def test_a_column_without_a_number_gives_its_name_to_no_other():
+    """每股收益那几行只有「示例集团」一列有数：另外两列的名字不并进来。头一期的名字伸到数字左边老远，也是列名。"""
+    assert _by_segment(row(140, "每股收益", "14.26", "3.71", rights=(300, 500)),
+                       row(160, "加：增值", "0.55", "0.82", rights=(300, 500))) == [
+        "", *(f"{quarter} （人民币元） 示例集团 公司" for quarter in QUARTERS)]
+
+
+def test_a_column_without_a_number_between_two_with_numbers():
+    """中间那一列空着，折成两行的名字整个不要；正对着它的期间和单位管的是三列，留着。"""
+    rights = (205, 300, 405, 500)
+    assert _by_segment(row(140, "营业收入", "28,012", "34,124", "27,008", "32,740", rights=rights),
+                       row(160, "营业成本", "12,102", "17,900", "14,515", "18,364", rights=rights)) == [
+        "", *(f"{quarter} （人民币元） {name}" for quarter in QUARTERS for name in ("甲业务", "示例集团 公司"))]
+
+
+def test_a_name_over_something_else_than_numbers_is_kept():
+    """「年利率」底下写的是「0.61%至2.82%」，不当数看，也不是空的：名字留着（腾讯的银行借款）。"""
+    found = chars("人民币借款", 50, 120) + chars("美元借款", 50, 140)
+    for period, x in (("2026年9月30日", 200), ("2025年12月31日", 360)):
+        found += chars(period, x + 20, 80) + chars("金额", 0, 100, right=x + 40) + chars("年利率", x + 70, 100)
+        for base, amount in ((120, "280.88亿元"), (140, "9.50亿元")):
+            found += chars(amount, 0, base, right=x + 40) + chars("0.61%至2.82%", x + 55, base)
+    table, = tables_in(spaced_tables(to_lines(found), 50, 540, []))
+    assert " ".join(table.rows[0]).count("年利率") == 2
+
+
+def test_names_of_every_period_run_together_into_one():
+    """两期的名字挨得紧，连成一截，又伸到数字左边老远：几遍一样的字，是列名。"""
+    rights = (288, 403)
+    found = (chars("甲业务 乙业务 示例公司 " * 2, 180, 100) + row(120, "每股收益", "14.26", "3.71", rights=rights)
+             + row(140, "加：增值", "0.55", "0.82", rights=rights))
+    for period, right in zip(("2025年9月30日", "2025年12月31日"), rights, strict=True):
+        found += chars(period, 0, 80, right=right - 20)
+    table, = tables_in(spaced_tables(to_lines(found), 50, 540, []))
+    assert table.rows[0] == ["", "2025年9月30日 示例公司", "2025年12月31日 示例公司"]
+
+
+def test_every_column_with_a_number_keeps_its_name():
+    rights = (205, 250, 300, 405, 450, 500)
+    names = _by_segment(row(140, "营业收入", "28,012", "(588)", "34,124", "27,008", "(613)", "32,740", rights=rights),
+                        row(160, "营业成本", "12,102", "(510)", "17,900", "14,515", "(550)", "18,364", rights=rights))
+    assert names[1:] == [f"{quarter} （人民币元） {name}" for quarter in QUARTERS
+                         for name in ("甲业务", "抵销及 调整", "示例集团 公司")]
+
+
+def _mixed(text: str, base: float, *, right: float, bold_words: bool) -> list:
+    """数字和汉字用两种字体排、中间隔着小半个字的一截：bold_words 时汉字粗、数字细，否则反过来。"""
+    out, x = [], right
+    for c in reversed(text):
+        x -= width_of(c)
+        out[:0] = chars(c, x, base, bold=(c > "\u2e80") == bold_words)
+        x -= 0 if len(out) > 1 and (c > "\u2e80") == (out[1].c > "\u2e80") else 2.5
+    return out
+
+
+@pytest.mark.parametrize("bold_words", [True, False])
+def test_a_date_in_two_fonts_is_one_name(bold_words):
+    """「2026 年 6 月 30 日」居中印在几列上面，数字是粗体字、汉字不是：一截粗一截细，也是一个日期。"""
+    found = (_mixed("2026年6月30日", 80, right=355, bold_words=bold_words)
+             + _mixed("1至3个月", 100, right=300, bold_words=bold_words)
+             + _mixed("3个月至1年", 100, right=400, bold_words=bold_words)
+             + chars("合计", 0, 100, right=500)
+             + row(120, "存款", "2,000", "1,000", "3,000", rights=(300, 400, 500))
+             + row(140, "债券", "900", "500", "1,400", rights=(300, 400, 500)))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 500, []))
+    assert [name.split(" ")[-1] for name in table.rows[0][1:]] == ["1至3个月", "3个月至1年", "合计"]
+    assert "2026年6月30日" in table.rows[0][1] and "年6 2026" not in " ".join(table.rows[0])
+
+
+def test_a_date_folded_onto_two_lines_is_joined_in_the_names_only():
+    table = Table([["", "截至2026年6月30 日止六个月期间", "2025年 12月31 日", "附注8 年末", "2024 年度"],
+                   ["2023 年", "1", "2", "3", "4"]], 0, 0, 1, 1)
+    join_dates(table)
+    assert table.rows == [["", "截至2026年6月30日止六个月期间", "2025年 12月31日", "附注8 年末", "2024年度"],
+                          ["2023 年", "1", "2", "3", "4"]]
 
 
 def _folded_heads(names: list[list[str]]) -> list[str]:
@@ -1349,6 +1485,14 @@ def test_column_names_at_the_top_of_a_page_are_not_a_running_head(head):
     pages = [[(head, 300, 60), (head, 420, 60), (SENTENCE[:number + 10], 50, 400)] for number in range(1, 7)]
     pages += [[(SENTENCE[:number + 10], 50, 400)] for number in range(7, 21)]
     assert _without_furniture(pages)[:6] == [[f"{head}  {head}", SENTENCE[:number + 10]] for number in range(1, 7)]
+
+
+def test_a_row_of_periods_at_the_top_of_a_page_is_not_a_running_head():
+    """好几张分部表都从页首开始，头一行是三个「截至某月某日止三个月」，每页一样：去掉就分不出是哪一季的数。"""
+    periods = [("截至2024年12月31日止三个月", 40, 60), (QUARTERS[0], 230, 60), (QUARTERS[1], 420, 60)]
+    pages = [[*periods, (SENTENCE[:number + 10], 50, 400)] for number in range(1, 7)]
+    pages += [[(SENTENCE[:number + 10], 50, 400)] for number in range(7, 21)]
+    assert [len(lines) for lines in _without_furniture(pages)] == [2] * 6 + [1] * 14
 
 
 def test_a_year_alone_on_the_first_line_is_not_a_page_number():

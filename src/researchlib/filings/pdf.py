@@ -1081,9 +1081,11 @@ def _heads_over(heads: list[Line], columns: list[list[float]], xs: list[float], 
                 if under and all(said[c] for c in under) and a - 2 <= (word.x0 + word.x1) / 2 <= b + 2 and not any(
                         a <= (w.x0 + w.x1) / 2 <= b and (w.x1 < word.x0 or w.x0 > word.x1) for w in level):
                     where[k] = under
+        placed: Counter = Counter()  # 一列有两截的从左往右接
         for word, group in zip(words, where, strict=True):
             for c in group:
-                names[c].insert(0, word.text)
+                names[c].insert(placed[c], word.text)
+                placed[c] += 1
                 below.pop(c, None)
             if len(group) == 1:
                 c = group[0]
@@ -1643,6 +1645,10 @@ def _header_like(line: Line, left: float, numbers_from: float, numbers_to: float
     text = line.text
     if re.search(r"[。；]$", text) or len(text) > max(110, 14 * len(line.segs)) or _is_row(line, left, numbers_to):
         return False
+    # 数只印在每一期最右边那一列的，头一期的名字伸到了左边；几期的名字挨得紧，连成了一截，也是几遍一样的字
+    if _PERIODS_IN_ROW.fullmatch(text.strip()) or len(line.segs) == 1 and _SAID_AGAIN.fullmatch(
+            text.replace(" ", "")):
+        return line.x1 >= numbers_from
     slack = 3.2 * line.size
     if len(line.segs) == 1 and _WIDE_UNIT.fullmatch(text):
         slack *= 2  # 单位、「（未经审核）（未经审核）」居中印在年份底下，字比两列数还宽，往左伸得更多
@@ -2108,7 +2114,9 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
             if flag and i and numeric(seg.text):
                 bolds[_nearest(columns, seg)].append(sum(c.bold for c in seg.chars) > 0.6 * len(seg.chars))
     edge = min((line.x0 for line in lines if not numeric(line.segs[0].text)), default=left)
-    head = _place_heads(heads, columns, rules, notes, [sum(b) * 2 > len(b) for b in bolds], edge)
+    cells = [s for line in lines for i, s in enumerate(line.segs) if i or s.x0 > edge + 4 * line.em]
+    head = _place_heads(_over_nothing(heads, columns, cells, rules), columns, rules, notes,
+                        [sum(b) * 2 > len(b) for b in bolds], edge)
     ends = [(ln.segs[0].x1, id(ln)) for ln, _, r in body if r[0]]
 
     merged: list = []
@@ -2174,6 +2182,8 @@ _WIDE_UNIT = re.compile(  # 「附注人民币百万元人民币百万元」「1
     rf"|(?:[{_CN}\d]{{1,3}}月[{_CN}\d]{{1,3}}日\s*){{2,}})"
     r"|[（(](?:以?人民[币幣]|美元|港[元币幣])?[百千][万萬]?元?[^（）()]*除外[)）]")
 _AUDIT = re.compile(r"[(（]?未?[经經]?[审審][核计計阅閱][)）]?")
+_BARE_YEAR = re.compile(  # 列名除了年份只有单位：「2026年 百万元」「2025年 （未经审计） 人民币千元」
+    rf"(?:{_YEAR.pattern})年?(?:\s*+(?:{_AUDIT.pattern}|{_ONLY_UNIT.pattern}|(?:人民[币幣]|美|港)?[百千]?[万萬]?元))*+")
 _WHEN = re.compile(rf"{_YEAR.pattern}|截至|[{_CN}\d]月|[{_CN}\d]日|年度$|季度$|[个個]月")
 
 
@@ -2255,6 +2265,12 @@ def _name_ends(cs: list[Char], i: int, gap: float, columns, em: float) -> bool:
     # 「发售相关的 按公允价值计」：比字和字中间平常的缝宽出小半个字
     if gap > 0.5 * em and gap > 0.4 * em + sorted(b.x0 - a.x1 for a, b in pairwise(cs))[len(cs) // 2 - 1]:
         return True
+    # 「海外 未分摊项目」：汉字和汉字中间的缝，别处都一样，只有这里宽出小半个字
+    if last.c > "\u2e80" and cs[i].c > "\u2e80" and gap > 0.4 * em:
+        wider = sorted(b.x0 - a.x1 for a, b in pairwise(cs))
+        usual = wider[len(wider) // 2]
+        if gap - usual > 0.3 * em and sum(other - usual > 0.12 * em for other in wider) < len(columns):
+            return True
     # 「调整前 增减（%）」「最高价（港元） 最低价（港元）」：缝不宽，可前一个字正好和一列数的右边对齐。
     # 全角的后括号右半边是空的
     ends = (last.x1, last.x1 - 0.5 * em) if last.c == "）" else (last.x1,)
@@ -2275,11 +2291,13 @@ def _split_heads(line: Line, columns, rules=()) -> list[Seg]:
             segs.append(seg)
             continue
         cs, cuts, depth = seg.chars, [0], 0
+        by_weight = not _weight_by_font(cs)
         for i in range(1, len(cs)):
             depth += (cs[i - 1].c in "(（") - (cs[i - 1].c in ")）")
             gap = (cs[i].x0 - cs[i - 1].x1) / max(line.size, 1)
             if gap > 0.42 or not depth and _name_ends(cs, i, gap * line.size, columns, line.em) or (
-                    cs[i].bold != cs[i - 1].bold and gap > 0.1 and i - cuts[-1] > 1 and len(cs) - i > 1):
+                    by_weight and cs[i].bold != cs[i - 1].bold and gap > 0.1 and i - cuts[-1] > 1
+                    and len(cs) - i > 1):
                 cuts.append(i)
         cuts.append(len(cs))
         segs.extend(_seg(cs[a:b]) for a, b in pairwise(cuts))
@@ -2310,6 +2328,12 @@ def _split_heads(line: Line, columns, rules=()) -> list[Seg]:
         else:
             out.extend(_seg(seg.chars[a:b]) for a, b in pairwise(cuts))
     return out
+
+
+def _weight_by_font(cs: list[Char]) -> bool:
+    """数字和汉字用着两种字体，一种的名字里带「Bold」、一种不带：「2026 年 6 月 30 日」一截粗一截细，是一个名字。"""
+    kinds = {(c.c > "\u2e80", c.bold) for c in cs}
+    return len(kinds) == 2 and len({wide for wide, _bold in kinds}) == 2
 
 
 def _fit_cuts(seg: Seg, cols, size: float) -> list[int]:
@@ -2444,7 +2468,8 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
             inside = [abs(s.x0 + s.x1 - a - b) / 2 <= 0.25 * (b - a) + line.size or abs(s.x0 - a) < line.size
                       for s, (a, b) in zip(segs, spans, strict=True)]
             shares = groups if all(inside) else None
-        grouped = _over_groups(segs, [" ".join(t) for t in texts[1:]], cols, line.size, start)
+        names = [" ".join(t) for t in texts[1:]]
+        grouped = _over_groups(segs, names, cols, line.size, start)
         if lone and grouped:  # 一组底下的横线断成了两截：按底下重复的列名分
             ruled = {}
         level = any(other is not line and abs(other.base - line.base) < 0.9 * line.em for other in heads)
@@ -2456,7 +2481,9 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
             # 不管旁边几列。底下那道线是整个表头的
             shares, ruled = [[_nearest(cols, segs[0])]], {}
         shares = (shares or _over_all(line, heads, segs, cols, start) or grouped
-                  or _share_out(segs, cols, line.size, start, heavy, change, below, [" ".join(t) for t in texts[1:]]))
+                  or _over_years(segs, names, cols, start)
+                  or _share_out(segs, cols, line.size, start, heavy, change, below, names))
+        placed: Counter = Counter()  # 这一行往各列写了几截：一列有两截的从左往右接
         for k, s in enumerate(segs):
             where = ruled.get(k) or shares[k]
             if len(where) == 1 and _WHEN_OF_TWO.search(s.text):
@@ -2475,7 +2502,8 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
                 for c in where:
                     below.pop(c, None)
             for c in where:
-                texts[c + 1].insert(0, s.text)
+                texts[c + 1].insert(placed[c], s.text)
+                placed[c] += 1
     texts[0] += [line.text for line in whole if line not in heads]
     return [" ".join(dict.fromkeys(t)) for t in texts]
 
@@ -2507,6 +2535,67 @@ def _over_all(line: Line, heads: list[Line], segs: list[Seg], cols, start: int) 
     if abs(mid - (cols[start][0] + cols[-1][1]) / 2) > 1.3 * line.size:
         return None
     return [list(range(start, len(cols)))] * len(segs)
+
+
+def _over_nothing(heads: list[Line], cols, cells: list[Seg], rules) -> list[Line]:
+    """底下空着的那几列，名字从表头里去掉，不然会并到旁边那一列去。cells：项目名以外的格子，有字没字都在里面。
+
+    百度每一期有「百度一般性业务 | 爱奇艺 | 抵销及调整 | 百度集团」四列，每股收益那几行只有最后一列有数。
+    表头里写着几期就重复几回、哪一个底下都是空的、最近的那一列又有自己的名字，才算。折成几行的（「抵销及」「调整」）一起
+    去掉。底下写着「LIBOR加0.5%」的「年利率」不算空（腾讯的银行借款）。
+    """
+    parts = [[p for seg in _split_heads(line, cols, rules) for p in _pieces(seg, line.size)] for line in heads]
+    filled = [*cols, *((s.x0, s.x1) for s in cells)]
+    loose = {id(p) for pieces in parts for p in pieces
+             if not any(min(p.x1, b) - max(p.x0, a) > 0.5 for a, b in filled)}
+    words = [Counter(p.text for p in pieces) for pieces in parts]
+    periods = {sum(bool(_YEAR.search(p.text)) for p in pieces) for pieces in parts} - {0, 1}
+    empty = []
+    for pieces, often in zip(parts, words, strict=True):
+        over = [p for p in pieces if id(p) not in loose]
+        own, said = {_nearest(cols, p) for p in over}, {p.text for p in over}
+        empty += [(p.x0, p.x1, often[p.text]) for p in pieces if often[p.text] in periods and p.text not in said
+                  and not _WHOLE_NOTE.search(p.text) and _nearest(cols, p) in own]
+    out = []
+    for line, pieces, often in zip(heads, parts, words, strict=True):
+        # 居中印在一期上面的「（人民币元）」也可能正对着空的那一列：重复的次数不一样，或者整行都不压着数的，不动
+        gone = {id(p) for p in pieces if id(p) in loose and not _PERIOD.search(p.text) and any(
+            min(p.x1, b) - max(p.x0, a) > 0.5 * min(p.x1 - p.x0, b - a) and often[p.text] == n for a, b, n in empty)}
+        if gone and any(id(p) not in loose for p in pieces):
+            line = replace(line, segs=[p for p in pieces if id(p) not in gone])
+        out.append(line)
+    return out
+
+
+def _pieces(seg: Seg, size: float) -> list[Seg]:
+    """一截里隔着空的地方断开。"""
+    cuts = [0, *(k for k, (a, b) in enumerate(pairwise(seg.chars), start=1) if b.x0 - a.x1 > 0.42 * size),
+            len(seg.chars)]
+    return [_seg(seg.chars[a:b]) for a, b in pairwise(cuts)] if len(cuts) > 2 else [seg]
+
+
+def _over_years(segs: list[Seg], names: list[str], cols, start: int) -> list[list[int]] | None:
+    """「截至9月30日止九个月」压着「2026年 | 2025年」：自己没写是哪一年，这几个年份都归它管。
+
+    五年的表它只压着当中两三列，两边挨着的年份也算。旁边还有别的（「增／（减）」）的，正好一截一列、把剩下的列占满才算。
+    """
+    told = [k for k, s in enumerate(segs) if _PERIOD.search(s.text)]
+    if len(told) != 1 or _YEAR.search(segs[told[0]].text):
+        return None
+    whole = segs[told[0]]
+    years = [m[0] if (m := _YEAR.search(name)) and _BARE_YEAR.fullmatch(name) else "" for name in names]
+    under = [c for c in range(start, len(cols)) if min(whole.x1, cols[c][1]) - max(whole.x0, cols[c][0]) > 0.5]
+    if len(under) < 2 or not all(years[c] for c in under):
+        return None
+    while under[0] > start and years[under[0] - 1]:
+        under.insert(0, under[0] - 1)
+    while under[-1] + 1 < len(cols) and years[under[-1] + 1]:
+        under.append(under[-1] + 1)
+    shares = [under if s is whole else [_nearest(cols, s)] for s in segs]
+    if len({years[c] for c in under}) < len(under) or len(segs) > 1 and sorted(
+            c for share in shares for c in share) != list(range(start, len(cols))):
+        return None
+    return shares
 
 
 def _over_groups(segs: list[Seg], names: list[str], cols, size: float, start: int) -> list[list[int]] | None:
@@ -3391,6 +3480,8 @@ _TABLE_HEAD = re.compile(
 # 只有页码的一行，或者章节名和页码隔开排的一行（「简明综合财务报表附注  61」）。行里两截之间是两个空格。
 _FOLIO = re.compile(r"[-–—－ ]*(\d{1,4})[-–—－ ]*|(\d{1,4})  \D{2,40}|\D{2,40}  (\d{1,4})")
 _RUNNING_HEAD = re.compile(r"有限公司|[报報]告$|年[报報]$|公告$")
+_SAID_AGAIN = re.compile(r"(\D{3,12}?)\1{1,5}")  # 「业务爱奇艺有限公司业务爱奇艺有限公司」
+_PERIODS_IN_ROW = re.compile(rf"(?:截至[\d{_CN}年月日]{{4,14}}止[{_CN}\d]{{1,3}}[个個]月\s*+){{2,6}}")
 
 
 def garbled(chars: list) -> bool:
@@ -3546,9 +3637,21 @@ def convert(source, pages=None) -> Filing:
             result.drawn[page.number] = page.drawn
     result.blocks = _join_pages(blocks)
     for block in result.blocks:
-        if block.kind == "t" and block.table.ruled:
+        if block.kind != "t":
+            continue
+        if block.table.ruled:
             _drop_slivers(block.table)
+        _join_dates(block.table)
     return result
+
+
+_CUT_DATE = re.compile(r"((?<!\d)(?:19|20)\d\d|年\d{1,2}|月\d{1,2}) (?=[年月日])")
+
+
+def _join_dates(table: Table) -> None:
+    """列名里折了行的日期接回去：「截至2026年6月30 日止六个月期间」。"""
+    for row in table.rows[:table.header_rows]:
+        row[:] = [_CUT_DATE.sub(r"\1", cell) for cell in row]
 
 
 def _side_tabs(chars: list[Char], width: float) -> list[list[Char]]:
@@ -3639,6 +3742,8 @@ def _drop_furniture(loaded, result: Filing) -> None:
         # 「(i)智能手机」「业绩分析」：别的页在这个高度是各不相同的正文，它是正好排在页首的标题。报表上面的公司名不算
         begins = len(set().union(*(ordinary[key[1] + d] for d in (-1, 0, 1)))) >= max(3, 2 * near) and not (
             _UNIT_LINE.match(line.text) or line.text.strip().lower() in cover)
+        if _PERIODS_IN_ROW.fullmatch(line.text.strip()):
+            continue  # 「截至9月30日止三个月 截至12月31日止三个月」：好几页的表都这样开头，是列名，不是页眉
         if near >= need and steady and not begins or not inner and _PAGE_NO.match(line.text.replace("  ", " ").strip()):
             if _CHAPTER.match(line.text) and key[0] not in chapters:
                 chapters[key[0]] = id(line)  # 有的年报章名只印在页眉上：每章留头一次，后面靠它知道讲到哪一章
