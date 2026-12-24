@@ -70,8 +70,8 @@ from researchlib.translate.display import (
     join_split_paragraphs,
 )
 from researchlib.translate.remote_media import bilingual_sources
+from researchlib.views import after_report, format_recent_company_views, quote_repeats, same_period
 from researchlib.views import count_pending as count_view_pending
-from researchlib.views import format_recent_company_views, quote_repeats, same_period
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
@@ -883,6 +883,7 @@ def _article_view(request: Request, article_id: int, mode: str):
         ]
         revised = revision_log.label(revision_log.summary(conn, [article_id]).get(article_id))
         others = same_period(conn, article_id, None, by_id, settings) if article["duplicate_of"] is None else []
+        filed = _filings_around(conn, article, sources, settings.display_timezone)
         parent = str((article["raw_meta"] or {}).get("parent") or "")
         zh_blob = (translation or {}).get("body_html") or ""
         link_index = None
@@ -1087,12 +1088,24 @@ def _article_view(request: Request, article_id: int, mode: str):
             "elsewhere": elsewhere,
             "revised": revised,
             "same_period": others,
+            "filed": filed,
             "tree_back": f"/sources/{source.id}/tree/{article['id']}" if source.kind == "feishu" else "",
             "sources": sources,
             "sample_banner": banner,
             "asks": asks,
         },
     )
+
+
+def _filings_around(conn, article, sources, zone: str) -> dict | None:
+    """文章页底部：它主要讲的那家公司，写的时候和后来的财报各说了什么。讲好几家的、没有财报的是 None。"""
+    if article["duplicate_of"] is not None or not any(source.kind in OFFICIAL_KINDS for source in sources):
+        return None
+    company = queries.main_company(conn, article["id"])
+    if company is None:
+        return None
+    rows = filing_brief.around(books.load(conn, company_id=company["company_id"]), article["published_at"], zone)
+    return {"company": company["name"], "href": f"/companies/{company['company_id']}", "rows": rows} if rows else None
 
 
 def _filing_view(request: Request, conn, article, source, sources):
@@ -1110,11 +1123,14 @@ def _filing_view(request: Request, conn, article, source, sources):
     digest = queries.digests_for(conn, [article["id"]]).get(article["id"])
     known = bool(meta.get("time_known"))
     zone = settings.display_timezone
+    company = next(iter(queries.article_mentions(conn, article["id"])), None)
+    shelf = filing_brief.reading(
+        books.load(conn, company_id=company["id"]), article["id"], company) if company else None
     return render_page(
         request,
         "article.html",
         {
-            "nav": "archive",
+            "nav": "filings",
             "title": article["title"],
             "display_title": article["title"],
             "article": article,
@@ -1126,7 +1142,9 @@ def _filing_view(request: Request, conn, article, source, sources):
             "body_html": Markup(filing_html(parts, marked)),
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
-                       "web": meta.get("market") == "us"},
+                       "web": meta.get("market") == "us", "shelf": shelf},
+            "same_period": after_report(
+                conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],
             "quoted": quoted,
             "quoted_marked": bool(marked),
             "digest_summary": (digest or {}).get("summary") or "",

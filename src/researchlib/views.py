@@ -1007,25 +1007,57 @@ def same_period(
         """,
         params,
     ).fetchall()
-    found: list[dict] = []
-    for row in rows:
-        source = sources_by_id.get(row["source_id"])
-        author = source.author if source else row["source_id"]
-        found.append(
-            {
-                "article_id": row["article_id"],
-                "company_id": row["company_id"],
-                "company": row["name_zh"],
-                "author": author,
-                "date": format_date(row["published_at"], settings.display_timezone),
-                "judgment": row["judgment"],
-                "stance": row["stance"] or "",
-                "stance_label": STANCE_LABELS.get(row["stance"] or "", "") if row["stance"] != "neutral" else "",
-                "chunk": _verified_chunk(row),
-                "title": row["title"],
-            }
-        )
-    return found
+    return [_beside(row, sources_by_id, settings) for row in rows]
+
+
+# 讲财报的文章，标题里多半有这些字。
+_ON_RESULTS = r"财报|业绩|[季年中]报|电话会|简评|纪要|earnings|\mQ[1-4]\M|\d\dQ[1-4]"
+
+
+def after_report(
+    conn, article_id: int, sources_by_id: dict, settings: Settings, days: int = 14, limit: int = 4,
+) -> list[dict]:
+    """财报页底部：这份财报出来以后两周里，作者们对这家公司的判断。只要标题写着财报、业绩的，和三天内专门写它的，写财报的
+    在前。编号不是财报的（没有哪家公司认它），是空的。"""
+    rows = conn.execute(
+        f"""
+        SELECT v.article_id, v.company_id, '' AS name_zh, v.judgment, v.stance, v.chunk_ord,
+               v.quote, chunk.body AS chunk_body, a.title, a.published_at, a.source_id
+        FROM articles me
+        JOIN article_mentions m ON m.article_id = me.id AND m.depth <> 'passing'
+        JOIN company_views v ON v.company_id = m.company_id AND {REAL_VIEW_SQL}
+        JOIN articles a ON a.id = v.article_id
+        JOIN article_mentions about ON about.article_id = a.id AND about.company_id = v.company_id
+          AND about.depth = 'title'
+        LEFT JOIN article_chunks chunk ON chunk.article_id = v.article_id AND chunk.ord = v.chunk_ord
+          AND chunk.lang IN ('', 'ocr')
+        WHERE me.id = %(id)s AND a.duplicate_of IS NULL AND {_SHOWN} AND a.source_id = ANY(%(sources)s)
+          AND a.published_at >= me.published_at - interval '1 day'
+          AND a.published_at < me.published_at + make_interval(days => %(days)s)
+          AND (a.title ~* %(words)s OR a.published_at < me.published_at + interval '3 days')
+        ORDER BY (a.title ~* %(words)s) DESC, a.published_at, a.id
+        LIMIT %(limit)s
+        """,
+        {"id": article_id, "sources": list(sources_by_id), "days": days, "words": _ON_RESULTS, "limit": limit},
+    ).fetchall()
+    return [_beside(row, sources_by_id, settings) for row in rows]
+
+
+def _beside(row, sources_by_id: dict, settings: Settings) -> dict:
+    """文章、财报底下的一条别人的判断。"""
+    source = sources_by_id.get(row["source_id"])
+    return {
+        "article_id": row["article_id"],
+        "company_id": row["company_id"],
+        "company": row["name_zh"],
+        "author": source.author if source else row["source_id"],
+        "date": format_date(row["published_at"], settings.display_timezone),
+        "judgment": row["judgment"],
+        "stance": row["stance"] or "",
+        "stance_label": STANCE_LABELS.get(row["stance"] or "", "") if row["stance"] != "neutral" else "",
+        "chunk": _verified_chunk(row),
+        "title": row["title"],
+    }
 
 
 _ARTICLE_SQL = "SELECT id, title, body_text, content_hash, published_at, source_id FROM articles WHERE id = %s"

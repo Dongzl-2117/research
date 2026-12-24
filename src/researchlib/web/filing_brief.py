@@ -420,11 +420,32 @@ def weave(groups: Sequence[dict], found: Sequence[dict]) -> None:
             group["items"].insert(at, mark)
 
 
+# —— 财报的阅读页 ——
+
+
+def reading(filings: Sequence[Filing], article_id: int, company: Mapping) -> dict | None:
+    """打开一份财报时，顶上那一条：几节在哪，上一期、下一期，回这家公司的全部财报。filings 是这家公司的。"""
+    at = next((at for at, one in enumerate(filings) if one.id == article_id), None)
+    if at is None:
+        return None
+    here = filings[at]
+    later = next((one for one in reversed(filings[:at]) if one.end > here.end), None)
+    earlier = next((one for one in filings[at + 1:] if one.end < here.end), None)
+    return {
+        "company": company["name_zh"],
+        "href": f"/companies/{company['id']}",
+        "all": f"/companies/{company['id']}?tab=filings",
+        "places": [place for place in places(here) if place["href"]],
+        "earlier": earlier and {"name": period(earlier), "href": f"/articles/{earlier.id}"},
+        "later": later and {"name": period(later), "href": f"/articles/{later.id}"},
+    }
+
+
 # —— 文章：写的时候最近的一份、后来的一份 ——
 
 
-def around(filings: Sequence[Filing], when: datetime | None, company: Mapping, zone: str) -> list[dict]:
-    """这篇写的时候最近的一份财报，和后来的第一份。"""
+def around(filings: Sequence[Filing], when: datetime | None, zone: str) -> list[dict]:
+    """这篇写的时候最近的一份财报，和后来的第一份：当时说的，后来的数对不对得上。"""
     if when is None:
         return []
     dated = sorted((one for one in filings if one.published_at), key=lambda one: one.published_at)

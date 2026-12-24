@@ -160,3 +160,18 @@ a.fb-name:hover { color: var(--accent); }
 .jrow-filing a { color: var(--accent-ink); font-weight: 600; }
 .jrow-filing a:hover { text-decoration: underline; }
 .jrow-filing time { color: var(--ink-4); font-size: 12.5px; }
+
+/* 财报的阅读页：几节直接到，前后两期。 */
+.filing-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin: 14px 0 20px; font-size: 13.5px; }
+.filing-nav p { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; }
+@media (min-width: 600px) { .filing-nav { font-size: 14px; } .filing-nav p { column-gap: 16px; } }
+.filing-nav a { color: var(--accent-ink); white-space: nowrap; }
+.filing-nav a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* 文章底下：写的时候和后来的财报。 */
+.filed li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; }
+.filed a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--ink-2); font-size: 14.5px; line-height: 1.6; }
+.filed a:hover { color: var(--accent); }
+.filed b { color: var(--ink); font-weight: 600; }
+.filed-when { min-width: 4.2em; color: var(--ink-4); font-size: 12.5px; }
+.filed time { color: var(--ink-4); font-size: 12.5px; white-space: nowrap; }
