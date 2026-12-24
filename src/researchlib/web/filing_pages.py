@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from urllib.parse import urlencode
@@ -14,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from researchlib.filings import books, series
+from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, books, series
 from researchlib.filings.asked import asked, mentioned
 from researchlib.retrieval import cached_matcher
 from researchlib.sources import OFFICIAL_KINDS
@@ -26,6 +27,9 @@ from researchlib.web.routes import active_sources, database, render_page
 router = APIRouter()
 
 MARKETS = ("HK", "US", "A")
+# 框里打得短一点的也认：「谷歌 电话会」「星巴克 访谈」。
+_SHORT = {CALL: "电话会", TALK: "访谈"}
+_PAPER = re.compile("|".join((CALL, TALK, PROSPECTUS, RELATIONS, *_SHORT.values())))
 
 
 @router.get("/filings")
@@ -78,12 +82,13 @@ def pointed(
     today: date,
 ) -> str:
     """打的是哪家公司的哪一份，在哪儿看。「腾讯 2024年报」「腾讯2024Q3」「英伟达最新财报」是那一份；光说「腾讯财报」、
-    那一年有好几份的（「腾讯 2024」），是那家的「财报」一栏。「美团招股书」「宁德时代 投资者问答」是最近的那一份。
+    那一年有好几份的（「腾讯 2024」），是那家的「财报」一栏。
+    「美团招股书」「宁德时代 投资者问答」「谷歌 电话会」是最近的那一份。
 
     没写是哪家的、写了几家的、还说了别的（「腾讯 2024 毛利率」）、只打了别名的（「微信」，见 named），是空的。
     """
     having = {one.company_id: companies[one.company_id] for one in filings if one.company_id in companies}
-    spans = _whose(query, companies) or _begun(query, having, today)
+    spans = _whose(query, companies) or _begun(_PAPER.sub(lambda said: " " * len(said[0]), query), having, today)
     named_ids = {company_id for _start, _end, company_id in spans}
     mine = [one for one in filings if one.company_id in named_ids]
     if len(named_ids) != 1 or not mine:
@@ -98,10 +103,18 @@ def pointed(
     if said and said.bare:
         place = said.one([(one.title, one.end) for one in mine])
         return f"/companies/{mine[0].company_id}?tab=filings" if place is None else f"/articles/{mine[place].id}"
-    paper = next((
+    found = [
         one for one in papers if one.company_id in named_ids and (kind := (series(one.title) or ("", ""))[1])
-        and kind in rest), None)
-    return f"/articles/{paper.id}" if paper else ""
+        and _SHORT.get(kind, kind) in rest]
+    if found and said and (said.years or said.periods or said.month):
+        # 「宁德时代 2026年9月 投资者问答」是那个月的一份，没有的看那一栏。
+        # 标题上写的是哪一天开的，「三季度电话会」对不上是哪一场，也看那一栏。
+        found = [] if said.periods else [
+            one for one in found if (not said.years or any(f"{year}年" in one.title for year in said.years))
+            and (not said.month or f"年{said.month}月" in one.title)]
+        if not found:
+            return f"/companies/{mine[0].company_id}?tab=filings"
+    return f"/articles/{found[0].id}" if found else ""
 
 
 def _whose(query: str, companies: Mapping[int, dict]) -> list[tuple[int, int, int]]:

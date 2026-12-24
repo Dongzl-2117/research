@@ -46,6 +46,7 @@ from researchlib.present_text import plain_qa_markdown, polish_display_text
 from researchlib.render import link_local_images
 from researchlib.retrieval import cited_numbers, retrieve, search_articles, search_fragments
 from researchlib.snippets import answer_html, mention_sentence, mention_spans
+from researchlib.sources import authored_sources
 from researchlib.textutil import opening_excerpt, split_frontmatter, strip_duplicate_title
 from researchlib.views import FILTERS as VIEW_FILTERS
 from researchlib.views import filter_timeline
@@ -983,12 +984,12 @@ def llms_txt(request: Request):
     base = _base(request)
     with database(request) as conn:
         sources = active_sources(request, conn)
-        authors = list(_author_groups(sources)[1])
+        authors = list(_author_groups(authored_sources(sources))[1])
     lines = [
         "# 投资研究库",
         "",
-        "> 私人投资研究库：几位作者的公众号、知识星球、飞书文章全文。"
-        "按天、按作者、按公司组织，带中文全文检索和段落级引用。",
+        "> 私人投资研究库：几位作者的公众号、知识星球、飞书文章全文，和公司自己的文件"
+        "（财报、招股书、投资者问答、业绩电话会逐字稿）。按天、按作者、按公司组织，带中文全文检索和段落级引用。",
         "",
         _access_line(request),
         f"问答每问一次都调用一个开最深思考的模型，按全站限次数：{_ask_limits()}，"
@@ -1039,6 +1040,8 @@ def llms_txt(request: Request):
         f"- [某一天]({base}/api/v1/days/{{YYYY-MM-DD}}): total 是上海日历日的可见总篇数。"
         f"limit 默认及上限均为 {DAY_PAGE_SIZE}，把 next_offset 作为下一页的 offset，直到返回 null。",
         f"- [作者]({base}/api/v1/authors): 作者、来源、篇数、时间跨度、常谈公司。当前作者：{'、'.join(authors)}",
+        "- 公司自己的文件记在作者「公司财报」名下，不是谁写的：检索和文章列表带 source=company-filings 只看财报，"
+        "source=company-disclosures 只看招股书、港股年报、投资者问答、业绩电话会和访谈的逐字稿",
         f"- [公司]({base}/api/v1/companies): 有提及的公司（all=1 含未提及），篇数、深入篇数、最近提及",
         f"- [单家公司]({base}/api/v1/companies/{{id}}): 按时间倒序的提及文章，每篇带提及原句；depth 过滤",
         f"- [观点和论点]({base}/api/v1/companies/{{id}}/views): 被深入谈到的公司，每篇一条作者判断、机制、态度；"
