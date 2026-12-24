@@ -294,12 +294,14 @@ def shelf(filings: Sequence[Filing], company: Mapping, zone: str) -> dict:
     columns = [year for year in (books.latest(filings), *books.yearly(filings)) if year]
     own = {(one.end, one.span): one for one in reversed(filings)}
     unit = UNITS.get(columns[0].currency, "") if columns else ""
+    kept = [key for key in _SECTIONS if any(key in one.places for one in filings)]
+    issues = [_issue(one, company["name_zh"], zone, kept) for one in filings]
     return {
         "unit": f"亿{unit}",
         "columns": [_column(year, own) for year in columns],
         "rows": _table(columns),
-        "issues": [_issue(one, company["name_zh"], zone) for one in filings[:SHOWN]],
-        "earlier": [_issue(one, company["name_zh"], zone) for one in filings[SHOWN:]],
+        "issues": issues[:SHOWN],
+        "earlier": issues[SHOWN:],
         "splits": [found for by in (BUSINESS, REGION) if (found := _split_table(filings, by))],
     }
 
@@ -325,8 +327,9 @@ def _table(columns: Sequence[Year]) -> list[dict]:
             "cells": [cell and {"text": number(cell.value / 1e8, digits), "href": passage(cell.article_id, cell.at),
                                 "title": cell.title} for cell in cells]})
         if item in (REVENUE, NET):
-            rows.append({"label": "同比", "main": False,
-                         "cells": [cell and {"text": grown(cell), "href": ""} for cell in cells]})
+            rows.append({"label": "同比", "main": False, "cells": [
+                cell and {"text": _on_year(cell, year, before), "href": ""}
+                for cell, year, before in zip(cells, columns, [*cells[1:], None], strict=True)]})
         if item == REVENUE and any(year.margin is not None for year in columns):
             rows.append({
                 "label": "毛利率", "main": True,
@@ -337,17 +340,21 @@ def _table(columns: Sequence[Year]) -> list[dict]:
     return rows
 
 
-def _issue(filing: Filing, company: str, zone: str) -> dict:
+def _on_year(cell: Cell, year: Year, before: Cell | None) -> str:
+    """同比。上一年亏着、这一年的数又是从后来的年报里取的，和表上右边那一格比：「扭亏」。"""
+    return grown(cell) or (change(cell.value, before.value, None) if before and year.months == 12 else "")
+
+
+def _issue(filing: Filing, company: str, zone: str, kept: Sequence[str]) -> dict:
     """一期：叫什么、哪天发的、里面几节在哪、官方原件。"""
     return {"name": report(filing, company), "href": f"/articles/{filing.id}", "date": _day(filing, zone),
-            "url": filing.url, "places": places(filing)}
+            "url": filing.url, "places": places(filing, kept)}
 
 
-def places(filing: Filing) -> list[dict]:
+def places(filing: Filing, kept: Iterable[str] = tuple(_SECTIONS)) -> list[dict]:
     """这一份里几节在哪：主要数字、管理层讨论、三张报表。没有的留空位，几份排在一起时同一节对得齐。"""
-    return [{"name": name, "title": sections.NAMES[key],
-             "href": passage(filing.id, filing.places[key]) if key in filing.places else ""}
-            for key, name in _SECTIONS.items()]
+    return [{"name": _SECTIONS[key], "title": sections.NAMES[key],
+             "href": passage(filing.id, filing.places[key]) if key in filing.places else ""} for key in kept]
 
 
 def _split_table(filings: Sequence[Filing], by: str) -> dict | None:

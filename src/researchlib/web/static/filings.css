@@ -31,22 +31,23 @@
 .fl-count { display: none; }
 
 @media (min-width: 860px) {
-  .fl-head, .fl-row { grid-template-columns: minmax(108px, 1fr) minmax(108px, 1fr) 184px 184px 76px 38px; gap: 0 12px; align-items: center; padding: 0 16px; }
+  .fl-head, .fl-row { grid-template-columns: minmax(96px, 1fr) minmax(108px, 1fr) 184px 190px 88px 38px; gap: 0 12px; align-items: center; padding: 0 16px; }
   .fl-head { display: grid; height: 36px; border-bottom: 1px solid var(--line); background: var(--bg-sunk); color: var(--ink-4); font-size: 12px; }
   .fl-row { min-height: 46px; padding-block: 6px; }
   .fl-name { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
   .fl-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fl-name .ticker { margin: 0; }
   .fl-period, .fl-date { grid-row: auto; grid-column: auto; }
+  .fl-date, .fl-head > span:nth-child(5) { padding-left: 8px; }
   .fl-figures { display: contents; }
-  .fl-figure { display: grid; grid-template-columns: minmax(0, 1fr) 82px; gap: 8px; justify-items: end; }
+  .fl-figure { display: grid; grid-template-columns: minmax(0, 1fr) 86px; gap: 8px; justify-items: end; }
   .fl-head .fl-figure b { color: inherit; font-size: inherit; font-weight: 400; }
   .fl-figure .fig-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .fl-count { display: block; justify-self: end; color: var(--ink-4); font-size: 12.5px; white-space: nowrap; }
   .fl-head .fl-count { font-size: inherit; }
 }
 @media (min-width: 1160px) {
-  .fl-head, .fl-row { grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 210px 210px 96px 44px; gap: 0 18px; }
+  .fl-head, .fl-row { grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 210px 210px 104px 44px; gap: 0 18px; }
 }
 
 /* 概览头一块：最近一期财报。一块业务一行：名字、占收入几成、比上年同期，公司自己说为什么。 */
@@ -132,9 +133,11 @@ a.fb-name:hover { color: var(--accent); }
 .issue-more summary { color: var(--ink-3); font-size: 13.5px; cursor: pointer; }
 .issue-more .issue-list { margin-top: 8px; }
 @media (min-width: 860px) {
-  .issue { grid-template-columns: minmax(0, 1fr) 76px auto; gap: 0 14px; }
-  .issue-places { display: grid; grid-template-columns: 27px 27px 40px 27px 40px 54px 40px 40px; gap: 0 12px; grid-column: auto; font-size: 13px; }
+  .issue { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 18px; }
+  .issue-places { flex-wrap: nowrap; gap: 0 12px; grid-column: auto; font-size: 13px; }
+  .issue-places span { width: calc(var(--n) * 1em); }
   .issue-places span:empty { display: block; }
+  .issue-places span:empty::before { content: "\200b"; }
 }
 @media (min-width: 1160px) {
   .issue { gap: 0 24px; }

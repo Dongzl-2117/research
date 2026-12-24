@@ -31,7 +31,7 @@
   <li class="issue">
     <a class="issue-name" href="{{ item.href }}">{{ item.name }}</a>
     <time class="issue-date num" datetime="{{ item.date }}">{{ item.date }}</time>
-    <span class="issue-places">{% for place in item.places %}<span>{% if place.href %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endif %}</span>{% endfor %}<span>{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" title="公司发布的原件">原件 ↗</a>{% endif %}</span></span>
+    <span class="issue-places">{% for place in item.places %}<span style="--n: {{ place.name | length }}">{% if place.href %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endif %}</span>{% endfor %}<span style="--n: 3.1">{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" title="公司发布的原件">原件 ↗</a>{% endif %}</span></span>
   </li>
   {% endmacro %}
   <ol class="issue-list">{% for item in shelf.issues %}{{ issue(item) }}{% endfor %}</ol>
