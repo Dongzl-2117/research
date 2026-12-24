@@ -1554,9 +1554,12 @@ def _filings_ahead(
     periods = {title_parts(article["title"]) for article in wanted}
     earlier = [article for article in articles if article not in wanted
                and (not found.dated or title_parts(article["title"]) in periods)] if groups else []
-    chunks = _chunks_of(conn, [*wanted, *earlier][:FILINGS_FIRST])
+    every = _chunks_of(conn, [*wanted, *earlier][:FILINGS_FIRST])
     if not groups:
-        return [_opening(rows) for rows in chunks.values() if rows], False
+        return [_opening(rows) for rows in every.values() if rows], False
+    # 年报的风险因素里什么都提一句（耐克「预测错了需求，经营利润率会下降」）：别处一句都没有的，才看它。
+    risks, chunks = ({at: [row for row in rows if business.all_risks(row) is only] for at, rows in every.items()}
+                     for only in (True, False))
 
     def fewer(groups: Groups, figure: bool = True) -> list[_Read]:
         told = _lately(query, found, groups, chunks.values(), len(wanted)) if groups else []
@@ -1572,6 +1575,8 @@ def _filings_ahead(
         ahead = _lately(query, found, some, chunks.values(), len(wanted))
     narrower = plain.narrower(groups, query.raw, chunks.values())
     ahead = ahead or next(filter(None, (fewer(some, figure=False) for some in narrower)), [])
+    if not ahead and not metrics(groups) and not regions.asked(found.part):  # 「台积电年报 客户集中度」
+        ahead = _lately(query, found, groups, risks.values(), len(wanted))
     if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
         # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
         return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True

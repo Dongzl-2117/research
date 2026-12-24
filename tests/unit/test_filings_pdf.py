@@ -36,6 +36,7 @@ from researchlib.filings.pdf import (
     two_columns,
     zones,
 )
+from researchlib.filings.pdf import _address as address
 from researchlib.filings.pdf import _chart as is_chart
 from researchlib.filings.pdf import _drop_furniture as drop_furniture
 from researchlib.filings.pdf import _drop_slivers as drop_slivers
@@ -46,6 +47,7 @@ from researchlib.filings.pdf import _join_pages as join_pages
 from researchlib.filings.pdf import _join_tables as join_tables
 from researchlib.filings.pdf import _one_statement as one_statement
 from researchlib.filings.pdf import _page_blocks as page_blocks
+from researchlib.filings.pdf import _printed_twice as printed_twice
 from researchlib.filings.pdf import _zone_blocks as zone_blocks
 from researchlib.filings.tally import tally
 
@@ -276,6 +278,73 @@ def test_a_label_folded_onto_two_lines_is_one_row():
              + chars("按公允价值计入损益的金融资产及", 50, 140) + row(152, "其他投资", "30", "40"))
     table = tables_in(spaced_tables(to_lines(found), 50, 400, []))[0]
     assert ["按公允价值计入损益的金融资产及其他投资", "30", "40"] in table.rows
+
+
+_FOLDED = "除所得税支出及于联营公司利润中的权益之前"  # 二十个字，写到数字跟前
+
+
+@pytest.mark.parametrize("above, below, x, one_row", [
+    # 两截名字都粗，数一粗一细：整行算下来，有数的那一行不粗
+    ([(_FOLDED, True)], [("经营利润", True)], 50, True),
+    ([(_FOLDED, False)], [("经营利润", False)], 50, True),
+    # 粗的小标题，底下第一行不粗
+    ([(_FOLDED, True)], [("经营利润", False)], 50, False),
+    ([("2025", False), ("年度所有者权益增减变动额合计数", True)], [("综合收益总额", False)], 50, False),
+    # 一个名字里粗细换来换去的，下半截缩进去了
+    ([(_FOLDED[:14], True), (_FOLDED[14:], False)], [("经营利润", False)], 60, True),
+    # 话没说完的、给前面起简称的，粗细不一样也接上
+    ([(_FOLDED[:-2] + "以及", False)], [("经营利润", True)], 50, True),
+    ([(_FOLDED, False)], [("（「经营利润」）", True)], 50, True),
+])
+def test_a_folded_label_goes_by_the_weight_of_the_label_alone(above, below, x, one_row):
+    """港股的报表本期那一列印粗、去年的不印粗。以前拿整行比粗细，携程的税前利润断成两行，有数的那一行只剩「的利润」。"""
+    def set_in(pieces, at, base):
+        out = []
+        for text, bold in pieces:
+            out += chars(text, at, base, bold=bold)
+            at += width_of(text)
+        return out
+
+    found = (row(100, "", "2026年", "2025年") + row(120, "收入", "5,472", "1,524") + set_in(above, 50, 140)
+             + set_in(below, x, 156) + chars("820", 0, 156, right=300, bold=True) + chars("710", 0, 156, right=400))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 400, []))
+    first, second = ("".join(text for text, _bold in pieces) for pieces in (above, below))
+    assert table.rows[2:] == (
+        [[first + second, "820", "710"]] if one_row else [[first, "", ""], [second, "820", "710"]])
+
+
+@pytest.mark.parametrize("title, first, x, gap, one_row", [
+    # 小标题下面缩进列着几项：三行隔得一样远
+    ("收到其他与经营活动有关的大额现金款项合计", "利息收入", 60, 16, False),
+    ("不能重分类进损益的其他综合收益/(亏损)", "其他权益工具投资", 60, 16, False),
+    # 折成两行的名字，后面几项恰好也缩进：下半截贴着上半截
+    ("以公允价值计量且其变动计入其他综合收益的", "金融资产", 60, 12, True),
+    ("以公允价值计量且其变动计入其他全面收入内", "列账的金融资产", 60, 12, True),
+    # 话没说完的，隔得一样远也接上
+    ("以公允价值计量且其变动计入其他综合收益的", "金融资产", 60, 16, True),
+    # 自己起头的一项
+    ("归属于上市公司股东的净利润和每股收益合计", "基本", 60, 12, False),
+    ("归属于上市公司股东的净利润和每股收益合计", "1. 普通股", 60, 12, False),
+    ("归属于上市公司股东的净利润和每股收益合计", "其中：普通股", 60, 12, False),
+    ("归属于上市公司股东的各类政府补助及补贴款", "與收益相關", 60, 12, True),
+    # 讲哪一期的一行是小标题，接着「（未經審核）」「的融資負債」的不是
+    ("截至二零二六年九月三十日止六個月－未經審", "年化新保費", 50, 12, False),
+    ("截至二零二六年六月三十日止二十六個星期及六個月", "（未經審核）", 50, 12, True),
+    ("於二零二六年九月三十日", "的融資負債", 60, 12, True),
+    # 停在括号里的，下一行怎么起头都是接着的
+    ("股本（法定股份10,000,000股每股面值，", "其中已发行的339股）", 60, 16, True),
+])
+def test_a_group_title_is_not_the_first_half_of_its_first_item(title, first, x, gap, one_row):
+    """「累计摊销」下面缩进一项项「期初余额」「计提」：小标题自成一行，不接到头一项的名字前面。"""
+    def numbers(base, now, before):
+        return chars(now, 0, base, right=300) + chars(before, 0, base, right=400)
+
+    found = (row(100, "", "2026年", "2025年") + row(120, "收入", "5,472", "1,524") + chars(title, 50, 140)
+             + chars(first, x, 140 + gap) + numbers(140 + gap, "820", "710")
+             + chars("政府补助", x, 156 + gap) + numbers(156 + gap, "82", "71"))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 400, []))
+    both = [[title + first, "820", "710"]] if one_row else [[title, "", ""], [first, "820", "710"]]
+    assert table.rows[2:] == [*both, ["政府补助", "82", "71"]]
 
 
 _LONG_NAME = "归属于上市公司股东的扣除非经常性损益"  # 十八个字，正好写到数字跟前
@@ -2010,6 +2079,23 @@ def test_a_table_printed_sideways_is_turned_the_right_way(sideways):
     table, = (block.table for block in filing.blocks if block.kind == "t")
     assert table.rows == [["", "2026", "2025"], ["Industrial parks", "17,131", "262,380"],
                           ["Transit centres", "5,396", "4,158"]]
+
+
+def test_an_empty_piece_of_text_is_not_a_second_printing():
+    """同一处印两遍的是粗体。腾讯的权益变动表里到处是看不见字的文字对象，以前也当成又印了一遍，整行都粗了。"""
+    document = pdfium.PdfDocument.new()
+
+    def piece(text: str):
+        obj = raw.FPDFPageObj_NewTextObj(document.raw, b"Helvetica", 10.0)
+        encoded = (text + "\x00").encode("utf-16-le")
+        raw.FPDFText_SetText(obj, (raw.FPDF_WCHAR * (len(encoded) // 2)).from_buffer_copy(encoded))
+        raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 50, 700)
+        return obj
+
+    first = piece("Total")
+    drawn = {address(first): chars("Total", 50, 100)}
+    assert printed_twice([first, piece(" ")], drawn) == []
+    assert printed_twice([first, piece("Total")], drawn) == drawn[address(first)]
 
 
 def _fill(page, *corners: tuple[float, float], grey: int = 0) -> None:

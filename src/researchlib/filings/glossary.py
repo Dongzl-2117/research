@@ -353,7 +353,9 @@ _NOT_ITSELF = (r"(?!.*\b(?:disaggregation|reclassif\w+|reconciliation|details?|c
                r"|.*\bchanges$)")
 _CHAPTERS: tuple[tuple[re.Pattern, str], ...] = tuple((re.compile(pattern, re.I), zh) for pattern, zh in (
     (r"management[’']s discussion and analysis.*|operating and financial reviews? and prospects.*", "管理层讨论与分析"),
-    (r"(?:our )?business|information on the company|description of business", "业务介绍"),
+    (r"(?:our |description of (?:the |our )?)?business(?: descriptions?| overview| and properties)?"
+     r"|information on the company", "业务介绍"),
+    (r"(?:the |our )?risk factors", "风险因素"),
     (r"(?:unaudited |condensed |consolidated )*financial statements(?: and supplementary data)?(?: \(unaudited\))?"
      r"|financial information", "财务报表"),
     (rf"{_NOT_ITSELF}.*\b(?:balance sheets?|statements? of financial (?:position|condition))\b.*", "资产负债表"),
@@ -836,7 +838,7 @@ def chapter_zh(title: str) -> str:
     return next((zh for rule, zh in _CHAPTERS if rule.fullmatch(title)), "")
 
 
-_NOTE = re.compile(r"(?<=[!-~’”®™])〔[一-鿿、]{1,20}〕")
+_NOTE = re.compile(r"(?<=[!-~’”®™])〔[一-鿿、]{1,20}〕|^〔[^〔〕：]{1,24}〕：", re.M)
 
 
 # 「Gross margin increased 150 basis points to 57.1%」说的是毛利率，「Gross margin increased $8.9 billion or 17%」是
