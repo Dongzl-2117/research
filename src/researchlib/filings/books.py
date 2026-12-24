@@ -148,11 +148,11 @@ def measure(title: str, meta: Mapping, chunks: Sequence[Mapping]) -> dict:
             for one in splits],
         "places": sections.find(reader, splits),
         "why": why,
-        **_profit(chunks, reader, ledger),
+        **_profit(chunks, reader, ledger, splits),
     }
 
 
-def _profit(chunks: Sequence[Mapping], reader: Reader, ledger: Ledger) -> dict:
+def _profit(chunks: Sequence[Mapping], reader: Reader, ledger: Ledger, splits: Sequence[Split]) -> dict:
     """从收入到净利润的各项，差得多的那几项公司怎么说。"""
     own = _own(reader.period, tuple(sorted(ledger.figures.get(REVENUE, {}))))
     # A 股的三季报，利润表只有年初到现在的。
@@ -161,7 +161,7 @@ def _profit(chunks: Sequence[Mapping], reader: Reader, ledger: Ledger) -> dict:
     if whole is None:
         return {}
     year = reader.period.year
-    why = causes.of_items(chunks, whole, pulls, year) if (pulls := _pulls(whole)) else {}
+    why = causes.of_items(chunks, whole, pulls, year, splits) if (pulls := _pulls(whole)) else {}
     net = causes.of_net(chunks, whole, year) if pulls and not why else None
     return {
         "bridge": {"months": whole.months, "revenue": whole.revenue, "net": whole.net,

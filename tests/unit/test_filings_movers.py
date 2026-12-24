@@ -462,3 +462,10 @@ def test_only_the_filings_that_are_shown_are_read_through():
     assert shown(read("最近", -1), unread(-1), read("往前", 1), unread(1), asked=-1) == ["往前", "最近"]
     assert shown(read("最近", -1), unread(-1), unread(), asked=-1) == ["最近"]
     assert shown(read("最近", full=False), read("往前"), unread(), asked=0) == ["最近", "往前"]
+
+
+def test_which_span_a_heading_speaks_of():
+    assert movers.too_long("季", "Restructuring charges of $437 million", "Items Impacting the Nine Month Period")
+    assert not movers.too_long("年", "Restructuring charges", "Nine months ended June 27, 2026")
+    assert movers.quarterly("The quarter ended June 27, 2026 included charges of $0.8 billion")
+    assert not movers.quarterly("Charges of $1.1 billion", "Nine months ended June 27, 2026")

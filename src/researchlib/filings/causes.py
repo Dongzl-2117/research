@@ -32,7 +32,11 @@ _SALES = re.compile(r"收入|(?<!综合)收益|营业额|销售额|销售(?=较|
 _NOT_SALES = re.compile(
     r"成本|费用|开支|毛利|利润|溢利|盈利|亏损|分部业绩|现金|应[收付]|递延|经调整"
     r"|\b(?:costs?|expenses?|income|profit|margin|loss(?:es)?|earnings|adjusted|backlog|deferred)\b", re.I)
-_MARGIN = re.compile(r"毛利率|gross (?:profit )?margin", re.I)
+_MARGIN = re.compile(r"毛利率|gross (?:profit )?margin|gross profit (?:rate|as a percentage of)", re.I)
+_GROSS = re.compile(r"(?:整体|总)?毛利(?:润|总?额)?(?!率)|gross profit\b(?! (?:margin|rate|as a))", re.I)
+# 讲毛利为什么多了，这样的才也说明毛利率：「由于收入增加」说明不了。
+_OF_MARGIN = re.compile(
+    r"成本|毛利率|效率|结构|占比|折旧|[单售]价|价格|\b(?:costs?|margins?|mix|pric(?:e|es|ing))\b", re.I)
 _SALES_COST = re.compile(
     r"(?:(?:in|de)creases? in )?(?:(?:营业|销售|收入)成本|(?:total )?costs? of (?:sales|goods|revenues?))", re.I)
 # 「销售成本占收入百分比减少主要由于……」：说的就是毛利率。
@@ -119,6 +123,8 @@ _STILL = re.compile(
     r"^[\W_]*(?:(?:该|其|按年|按季|同比|及|的|有关|上述|收入|销售|整体|金额|占收入的?(?:百分比|比例|比重))*"
     r"(?:增[加长幅]|减少|下降|上升|变动)|主要"
     r"|(?:the|these|this|such) (?:\w+ ){0,4}(?:increases?|decreases?|growth|declines?|changes?)\b)", re.I)
+# 「销售成本为191亿元，环比减少3%，主要是由于……，同比增长4%，主要是由于……」：要和去年比的那一半。
+_BOTH = re.compile(r"^([^，]{2,60}，)环比[^；。]*?，(同比(?:增|减|上|下)[^，；。]{1,20}，[^；。]*。?)")
 _FILLER = re.compile(r"[\W_]|^the\b", re.I)
 _WORDY = re.compile(r"(?:分部|业务|产品|收入|销售额?|及相关服务|net|revenues?|sales|segments?|products?)+$", re.I)
 # 「其他」这种名字哪里都有，后面紧跟着写收入的才是它。
@@ -152,7 +158,7 @@ class _Said(NamedTuple):
 
 def of_parts(chunks: Sequence[Mapping], split: Split) -> dict[str, Why]:
     """{这一块叫什么: 为什么}。公司没讲的没有。"""
-    every = list(_sentences(chunks))
+    every = list(_on_year(chunks))
     keys = {part.name: _keys(part.name) for part in split.parts if part.value > 0}
     found: dict[str, tuple[int, Why]] = {}
     for at, said in enumerate(every):
@@ -174,10 +180,13 @@ def of_parts(chunks: Sequence[Mapping], split: Split) -> dict[str, Why]:
     return {name: why for name, (_, why) in found.items()}
 
 
-def of_items(chunks: Sequence[Mapping], bridge: Bridge, items: Iterable[Item], year: int) -> dict[str, Why]:
+def of_items(
+    chunks: Sequence[Mapping], bridge: Bridge, items: Iterable[Item], year: int, splits: Iterable[Split] = (),
+) -> dict[str, Why]:
     """{利润表上的哪一项: 公司说它为什么多了少了}。话里的数要和利润表上这一项的对得上：「研发开支增加 42%」有一块业务
-    的，有年初到现在的，有和上一季比的。没讲为什么的，看税率差在哪、里头一笔大钱是从哪来的。year：这份财报说的是哪一年。"""
-    every = list(_sentences(chunks))
+    的，有年初到现在的，有和上一季比的。没讲为什么的，看税率差在哪、里头一笔大钱是从哪来的；毛利率看哪一块业务拉得最多。
+    year：这份财报说的是哪一年。splits：收入分几块。"""
+    every = list(_on_year(chunks))
     rows = list(_reasoned_rows(chunks))
     span = "季" if bridge.months == 3 else "年"
     found: dict[str, Why] = {}
@@ -195,6 +204,8 @@ def of_items(chunks: Sequence[Mapping], bridge: Bridge, items: Iterable[Item], y
                 if since := _dated(every, at):  # 看不出是今年的还是去年的，摆出来会认错
                     found[item.name] = Why(every[at].at, _LINK.sub("", _ITEM_END.sub("", since)))
                     break
+            if item.name == MARGIN and (at := _of_a_part(every, item, bridge, year, splits)) is not None:
+                found[item.name] = Why(every[at].at, every[at].text)
     return found
 
 
@@ -302,7 +313,7 @@ def of_net(chunks: Sequence[Mapping], bridge: Bridge, year: int) -> Why | None:
     for at, line in _reasoned_rows(chunks):
         if _NET.search(line.label) and not _NOT_NET.search(line.label):
             return Why(at, line.why.partition(" ")[2].strip())
-    told = _told(list(_sentences(chunks)), Item(NET_PROFIT, *bridge.net, 0), bridge, year)
+    told = _told(list(_on_year(chunks)), Item(NET_PROFIT, *bridge.net, 0), bridge, year)
     return told and told[1]
 
 
@@ -326,7 +337,8 @@ def _explained(every: Sequence[_Said], at: int, item: Item, bridge: Bridge) -> W
     才用它，整句留下：只留原因，会当成今年的。
     """
     said, of_last, until, moved = every[at], None, at + _NEXT, abs(item.now - item.last)
-    by_cost = item.name == MARGIN and _MARGIN.search(_head(said.text)) is None
+    opens = _head(said.text) if item.name == MARGIN else ""
+    by_cost, by_gross = (opens and not _MARGIN.search(opens) and way.search(opens) for way in (_SALES_COST, _GROSS))
     for number in range(at, len(every)):
         later = every[number]
         if number > until or (later.at, later.heading) != (said.at, said.heading):
@@ -336,8 +348,10 @@ def _explained(every: Sequence[_Said], at: int, item: Item, bridge: Bridge) -> W
             return Why(later.at, why)
         still = later is said or _STILL.match(later.text) or _alike(item.name, head) >= _SAME_NAME or any(
             _written(head, value) for value in (item.now, item.last)) or (
-            by_cost and _SALES_COST.match(_WHOSE.sub("", head)))
+            by_cost and _SALES_COST.search(head) and (_SHARE.search(head) or _SALES_COST.match(_WHOSE.sub("", head))))
         if still and (why := _why_item(every, number, item)):
+            if by_gross and not _MARGIN.search(head) and not _OF_MARGIN.search(why):
+                continue
             if by_cost and not _SHARE.search(head) and not _MARGIN.search(head):
                 # 讲的是成本的钱数为什么多了少了，后面讲它占收入几成的更说明毛利率。
                 of_last = of_last or (Why(later.at, why) if _against(item, bridge) else None)
@@ -434,8 +448,7 @@ def _reports(said: _Said, item: Item, bridge: Bridge, year: int) -> int:
     figure = _FIGURE.search(head)
     named = head[:figure.start()] if figure else head
     if item.name == MARGIN:
-        long = movers.too_long("季" if bridge.months == 3 else "年", said.text, said.heading)
-        return _reports_margin(head, named, item, bridge, long)
+        return _reports_margin(said, head, named, item, bridge)
     if _alike(item.name, named) < _SAME_NAME or item.name == NET_PROFIT and _NOT_NET.search(named):
         return 0
     # 「Other income (expense), net included $272 million of net gains」
@@ -447,7 +460,10 @@ def _reports(said: _Said, item: Item, bridge: Bridge, year: int) -> int:
 
 
 def _shares(head: str, named: str, item: Item, bridge: Bridge) -> bool:
-    """「前三季度财务费用率为0.7%，较2025年同期增加0.8个百分点」：报的是它占收入几成，这一期的、差几个百分点的都对得上。"""
+    """「前三季度财务费用率为0.7%，较2025年同期增加0.8个百分点」：报的是它占收入几成，这一期的、差几个百分点的都对得上。
+    搜索那边认不出收入的，收入是 0。"""
+    if not all(bridge.revenue):
+        return False
     now, last = (100 * abs(one) / sold for one, sold in zip((item.now, item.last), bridge.revenue, strict=True))
     apart = now - last if item.now * item.last > 0 else now + last
     rates = [float(rate.replace(",", "")) for rate in _RATE.findall(head)]
@@ -456,18 +472,49 @@ def _shares(head: str, named: str, item: Item, bridge: Bridge) -> bool:
         abs(point - abs(apart)) <= 0.11 for point in points)
 
 
-def _reports_margin(head: str, named: str, item: Item, bridge: Bridge, long: bool) -> int:
-    """毛利率：写着今年的毛利率的，或者讲整个公司的成本的。long：说的是年初到现在的，这一项是一季的。"""
+def _reports_margin(said: _Said, head: str, named: str, item: Item, bridge: Bridge) -> int:
+    """毛利率：写着今年的毛利率的，或者讲整个公司的毛利、成本的。一个数也没写的（「The decrease in gross margin was due
+    to ……」），标题是一块业务的、说的是另一段时间的不算。"""
+    now, last = (100 * gross / sold for gross, sold in zip((item.now, item.last), bridge.revenue, strict=True))
+    quarter, part = movers.quarterly(said.text, said.heading), _ONE_PART.search(said.heading)
+    long = movers.too_long("季", said.text, said.heading)
+    bare = named == head and not part and not (long if bridge.months == 3 else quarter)
     if _MARGIN.search(named) and not _ONE_PART.search(named):
-        now, last = (100 * gross / sold for gross, sold in zip((item.now, item.last), bridge.revenue, strict=True))
-        rates = [float(rate.replace(",", "")) for rate in _RATE.findall(head)]
-        near = [any(abs(rate - margin) <= 0.11 for rate in rates) for margin in (now, last)]
-        return 3 if all(near) else 2 if near[0] else 0
-    if _SALES_COST.match(_WHOSE.sub("", named)):
-        now, last = (sold - gross for gross, sold in zip((item.now, item.last), bridge.revenue, strict=True))
-        # 「The decrease in cost of revenues was primarily due to ……」，一个数也没写。
-        return 1 if _matches(head, now, last) == 3 or named == head and not long and _turned(head, now - last) else 0
+        rates = _RATE.findall(head)
+        near = [any(abs(float(rate.replace(",", "")) - margin) <= (0.11 if "." in rate else 0.5) for rate in rates)
+                for margin in (now, last)]
+        # 只写「54%」的，两年的都要对上。
+        fine = any("." in rate and abs(float(rate.replace(",", "")) - now) <= 0.11 for rate in rates)
+        return 3 if all(near) else 2 if fine else 1 if bare and _turned(head, now - last) else 0
+    named = _WHOSE.sub("", named)
+    if _GROSS.match(named):
+        return 1 if (item.now > item.last) == (now > last) and _matches(head, item.now, item.last) == 3 else 0
+    if _SALES_COST.match(named):
+        cost, cost_last = (sold - gross for gross, sold in zip((item.now, item.last), bridge.revenue, strict=True))
+        return 1 if _matches(head, cost, cost_last) == 3 or bare and _turned(head, cost - cost_last) else 0
     return 0
+
+
+def _of_a_part(
+    every: Sequence[_Said], item: Item, bridge: Bridge, year: int, splits: Iterable[Split],
+) -> int | None:
+    """小米不讲整个公司的毛利率为什么低了，一块业务一块业务地讲：是第几句，要把毛利率拉得最多的那一块。"""
+    up = item.now * bridge.revenue[1] > item.last * bridge.revenue[0]
+    most, found = 0.0, None
+    for one in (one for one in splits if one.months == bridge.months):
+        keys = {part.name: _keys(part.name) for part in one.parts if part.value > 0}
+        for at, said in enumerate(every):
+            head = _head(said.text)
+            margin, rates = _MARGIN.search(head), [float(rate.replace(",", "")) for rate in _RATE.findall(head)]
+            if margin is None or len(rates) != 2 or not movers.reason(said.text) or movers.since_last(head, year) or (
+                    not _turned(head, 1 if up else -1)):
+                continue
+            name = _plain(_WHOSE.sub("", head[:margin.start()]))
+            for part in one.parts:
+                pulled = part.value * abs(rates[0] - rates[1])
+                if pulled > most and any(name.startswith(key) for key in keys.get(part.name, ())):
+                    most, found = pulled, at
+    return found
 
 
 def _matches(head: str, now: float, last: float) -> int:
@@ -512,6 +559,13 @@ def _next(every: Sequence[_Said], at: int, later: _Said) -> str:
     """「2026年第三季与2025年第三季的比较」这种一段讲一块的：先报数，紧接着就讲怎么来的，不一定写「由于」。"""
     follows = at + 1 < len(every) and later is every[at + 1]
     return later.text if follows and _COMPARED.search(later.heading) and not _NOT_SALES.search(later.text) else ""
+
+
+def _on_year(chunks: Sequence[Mapping]) -> Iterator[_Said]:
+    """一句一句的；环比、同比各讲一遍原因的，只留同比的。"""
+    for said in _sentences(chunks):
+        both = _BOTH.match(said.text)
+        yield said._replace(text=both[1] + both[2]) if both and movers.reason(both[2]) else said
 
 
 def _sentences(chunks: Sequence[Mapping], plain: Callable[[str], str] = as_filed) -> Iterator[_Said]:
