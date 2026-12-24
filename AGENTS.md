@@ -66,7 +66,7 @@
 ### 花模型钱的任务
 
 - 新抓进来的文章当场识图、译制、抽判断、写摘要、打分（`research-process-new`，一次最多 30 篇），不等便宜时段（Zhilin 11-19）。新来源的抓取脚本照样接 `crawl_with_receipt` 和 `process_new`（`scripts/status.sh`），测试守着。
-- 大面积的（全库重跑、回填、提示词加版本以后重做）先在 PR 里写出篇数和费用，等 Zhilin 同意再跑，带 `--off-peak`。启动和上线时不跑，夜间按每晚上限补。报数不花钱的命令：`research-ocr --redo --limit 0`、`research-views --truncated --limit 0`、`research-mechanism --limit 0`、`research-translate-inventory`、`research-llm-estimate`。别的命令里 `--limit 0` 意思不一样（`research-translate` 会照译一篇，`research-repair-zsxq` 是不限），先看帮助。
+- 大面积的（全库重跑、回填、提示词加版本以后重做）先在 PR 里写出篇数和费用，等 Zhilin 同意再跑，带 `--off-peak`。启动和上线时不跑，夜间按每晚上限补。报数不花钱的命令：`research-ocr --redo --limit 0`、`research-views --truncated --limit 0`、`research-mechanism --limit 0`、`research-translate-inventory`、`research-llm-estimate`、`research-filings-chinese --dry-run`。别的命令里 `--limit 0` 意思不一样（`research-translate` 会照译一篇，`research-repair-zsxq` 是不限），先看帮助。
 - 打开网页不触发模型调用，只有读者自己提问的问库例外。别再加这种路径，`tests/integration/test_insight.py::test_opening_pages_never_starts_paid_work` 守着。
 - 批量命令要并行就用 `researchlib/llm_batch.py`（每篇占锁，余额不足整批停，连着限流就暂停）。并发往上加先看内存：开 40 路时容器被 OOM 杀过。
 

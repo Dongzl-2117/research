@@ -223,7 +223,17 @@ def _points(moved: float) -> str:
 
 
 def _why(filing: Filing, why: Why) -> dict:
-    return {"text": why.text, "href": passage(filing.id, why.at), "english": is_english(why.text)}
+    """zh：英文的配的中文，查出来再填（filings.in_chinese.pair）。"""
+    return {"text": why.text, "href": passage(filing.id, why.at), "english": is_english(why.text), "zh": ""}
+
+
+def reasons(brief: Mapping | None) -> list[tuple[str, dict]]:
+    """概览上摆着的每一处「公司说的原因」，和它说的是哪一项，按页面上的先后。"""
+    if brief is None:
+        return []
+    net = brief["net"] or {"rows": [], "why": None}
+    rows = [*brief["parts"], *net["rows"], {"name": LABELS[NET], "why": net["why"]}]
+    return [(row["name"], row["why"]) for row in rows if row["why"]]
 
 
 def mix(filings: Sequence[Filing], most: int = PARTS) -> tuple[list[dict], Filing | None]:

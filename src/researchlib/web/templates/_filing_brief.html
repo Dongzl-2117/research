@@ -1,6 +1,10 @@
 {# 概览头一块：最近一期财报。钱从哪几块来、哪块多了少了、公司自己说为什么；别的留在「财报」一栏。 #}
 {% from "_filing_parts.html" import figure %}
-{% macro because(why) %}<a class="fb-why" href="{{ why.href }}"{% if why.english %} lang="en"{% endif %}>{{ why.text }}</a>{% endmacro %}
+{# 英文的配了中文：中文在上，英文小字在下。 #}
+{% macro because(why) %}
+{% if why.zh %}<a class="fb-why is-both" href="{{ why.href }}"><span class="fb-zh">{{ why.zh }}</span><span class="fb-en" lang="en" title="{{ why.text }}">{{ why.text }}</span></a>
+{% else %}<a class="fb-why" href="{{ why.href }}"{% if why.english %} lang="en"{% endif %}>{{ why.text }}</a>{% endif %}
+{% endmacro %}
 <section class="fb-block" aria-labelledby="fb-h">
   <div class="block-head">
     <h2 id="fb-h">最近一期财报</h2>

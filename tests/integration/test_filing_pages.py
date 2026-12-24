@@ -10,11 +10,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
-from researchlib.filings import books, convert
+from researchlib import ask_chinese, db
+from researchlib.filings import books, convert, in_chinese
 from researchlib.filings.library import Converted, save
 from researchlib.filings.notices import Company, Notice
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
+from researchlib.llm import LLMError
 from researchlib.mentions import CompanyMatcher, load_company_rows
 from researchlib.sources import load_sources
 from researchlib.web.app import create_app
@@ -249,6 +251,93 @@ def test_a_thesis_carries_the_one_figure_it_talks_about(conn, settings, client, 
     assert "管理层做事踏实值得信任" in block
     assert [plain(line).strip() for line in re.findall(r'<p class="argue-filing">(.+?)</p>', block, re.S)] == [
         "财报 盲盒占收入 70%，同比 +46% 2026年第三季度"]
+
+
+# —— 英文的原因配中文 ——
+
+ENGLISH = "primarily due to 12% more stores."
+
+
+@pytest.fixture
+def in_english(conn, settings, monkeypatch) -> list[dict]:
+    """最近一期的原因是用英文写的。返回每次请模型译的是哪几句。"""
+    text = body(QUARTER, 2026).replace(
+        "盲盒的收入同比增长45.8%，主要由于新开了两百家门店。",
+        f"盲盒 revenue increased 45.8% year-over-year, {ENGLISH}")
+    assert ENGLISH in text
+    filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18), text)
+    judged(conn, written(conn, settings, "门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG)), "门店扩张还没到头")
+    monkeypatch.setattr(in_chinese, "prepare", lambda _settings: db.connect(settings))
+    monkeypatch.setattr(in_chinese, "llm_configured", lambda _settings: True)
+    return []
+
+
+def translating(monkeypatch, asked: list, *replies) -> None:
+    left = list(replies)
+
+    def chat(_settings, messages, *, usage, json_object):
+        asked.append((messages[0]["content"], json.loads(messages[1]["content"])))
+        reply = left.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return json.dumps(reply, ensure_ascii=False), "synthetic"
+
+    monkeypatch.setattr(ask_chinese, "chat", chat)
+
+
+def reason(conn, client) -> str:
+    block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="fb-h"')
+    return next(link for link in re.findall(r'<a class="fb-why.*?</a>', block, re.S))
+
+
+def test_an_english_reason_gets_chinese_above_it(conn, client, in_english, monkeypatch, capsys):
+    assert reason(conn, client).endswith(f' lang="en">{ENGLISH}</a>')
+    translating(monkeypatch, in_english, {"1": "主要是门店多了12%。"})
+    assert in_chinese.main([]) == 0
+    (system, given), = in_english
+    assert given == {"1": ENGLISH} and f"{NAME}在财报里" in system and "第 1 处，盲盒" in system
+    assert "译成 1 句" in capsys.readouterr().out
+    shown = reason(conn, client)
+    assert plain(shown).split() == ["主要是门店多了12%。", *ENGLISH.split()]
+    assert f'lang="en" title="{ENGLISH}">{ENGLISH}<' in shown
+    # 译过的不再问。提示词改了版本的重译，译好以前照旧用旧的。
+    assert in_chinese.main([]) == 0 and len(in_english) == 1
+    monkeypatch.setattr(in_chinese, "VERSION", in_chinese.VERSION + 1)
+    translating(monkeypatch, in_english, *[{"1": "主要是门店多了13%。"}] * 2)
+    assert in_chinese.main([]) == 0 and len(in_english) == 3
+    assert "主要是门店多了12%。" in reason(conn, client)
+
+
+def test_figures_that_do_not_match_leave_the_english_alone(conn, client, in_english, monkeypatch):
+    """数对不上的隔天再试，三次以后不再问。"""
+    for _day in range(in_chinese.TRIES + 1):
+        translating(monkeypatch, in_english, *[{"1": "主要是门店多了21%。"}] * 2)
+        assert in_chinese.main([]) == 0
+    assert len(in_english) == 2 * in_chinese.TRIES
+    assert reason(conn, client).endswith(f' lang="en">{ENGLISH}</a>')
+
+
+def test_no_reply_is_not_a_try(conn, client, in_english, monkeypatch, capsys):
+    translating(monkeypatch, in_english, LLMError("合成的断网"))
+    assert in_chinese.main([]) == 0
+    assert "模型没交回来 1 句" in capsys.readouterr().out
+    assert conn.execute("SELECT count(*) AS n FROM filing_chinese").fetchone()["n"] == 0
+
+
+def test_listing_what_is_left_calls_no_model(conn, client, in_english, monkeypatch, capsys):
+    monkeypatch.setattr(ask_chinese, "chat", lambda *_args, **_kw: pytest.fail("调了模型"))
+    assert in_chinese.main(["--dry-run"]) == 0
+    said = capsys.readouterr().out
+    assert "1 句还没有中文" in said and f"{NAME} 盲盒：{ENGLISH}" in said
+    # 问库问到才现取的公司没有概览，不译。
+    conn.execute("UPDATE companies SET asked_at = now() WHERE name_zh = %s", (NAME,))
+    conn.commit()
+    try:
+        assert in_chinese.main([]) == 0
+        assert "0 句还没有中文" in capsys.readouterr().out
+    finally:
+        conn.execute("UPDATE companies SET asked_at = NULL WHERE name_zh = %s", (NAME,))
+        conn.commit()
 
 
 def test_a_company_without_filings_looks_as_before(conn, settings, client):

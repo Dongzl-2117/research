@@ -69,6 +69,9 @@ a.fb-name:hover { color: var(--accent); }
 .fb-share { justify-self: end; color: var(--ink-2); font-size: 13.5px; }
 .fb-grew { justify-self: end; color: var(--ink-2); font-size: 13.5px; white-space: nowrap; }
 .fb-why { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; color: var(--ink-3); font-size: 13.5px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.fb-why.is-both { display: block; }
+.fb-zh { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.fb-en { display: block; overflow: hidden; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 .fb-why:hover { color: var(--accent); }
 .fb-said { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 14px; margin: 0; padding: 12px 0 2px; border-top: 1px solid var(--line); color: var(--ink-4); font-size: 12px; line-height: 1.7; }
 .fb-said b { color: var(--ink-2); font-size: 13.5px; font-weight: 600; }

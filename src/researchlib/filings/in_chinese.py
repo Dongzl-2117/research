@@ -1,0 +1,184 @@
+"""公司页概览上「公司说的原因」，英文的配一份中文（research-filings-chinese）。
+
+Zhilin 12-24 看过样子定的：财报的英文原文「中文在上，英文小字在下」（AI 整理里挑出来的原文见 ask_chinese）。概览上美股
+公司每块业务为什么多了少了，摆的是财报里的半句英文。这里把各家概览上摆着的那几句译好，存进 filing_chinese（迁移 047），
+打开页面只查表，不调模型。
+
+只译摆出来的：二十来家美股公司一共五十来句，译一遍两三美分；往期的、排不进概览的四百多句不译。每天抓完财报以后跑一次
+（scripts/crawl-filings.sh），平常没有要译的。财报重转、数字重算，英文原句没变就接着用存着的译文。译文里的数和原文对不上的
+（ask_chinese.wrong）页面上只摆英文，第二天再试，一共试 TRIES 次；模型没交回来的不算一次。
+
+    research-filings-chinese              # 译还没有中文的
+    research-filings-chinese --dry-run    # 只列要译哪几句，不调模型
+
+退出码：都是 0，出了代码错误才不是。没有模型凭证、接口不通时页面照旧摆英文，第二天自己补。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import sys
+import time
+from collections.abc import Callable, Iterable, Sequence
+from itertools import groupby
+from typing import NamedTuple
+
+from researchlib import ask_chinese, llm_batch
+from researchlib.config import Settings
+from researchlib.db import prepare
+from researchlib.filings import books
+from researchlib.llm import llm_configured
+from researchlib.web import filing_brief, queries
+
+# ABOUT 改了就加一：存着的下一次跑的时候重译，译好以前页面上照旧用旧的。
+VERSION = 1
+TRIES = 3
+# 一次最多译几句。平常是零，头一次五十来句；防的是哪天认错了，把整份财报当成原因。
+LIMIT = 200
+# 连着几家一句也没交回来，就当接口不通，明天再说。
+SILENT = 2
+
+# 接在 ask_chinese.PROMPT 后面。
+ABOUT = """
+
+这几处是{company}在财报里解释一项收入、费用或者利润为什么变了的话，多半只有半句，页面上摆在那一项的右边，抬头写着
+「公司说的原因」，读者已经看到是哪一项、比去年多了还是少了。
+- 译文也只写这半句，从原因本身说起：开头的 due to、driven by、reflecting 不译，primarily、mainly 写「主要是」。
+- 读者扫一眼就要懂，不写「归因于」「受……推动」「……所致」。partially offset by 后面的是往回拉的，写
+  「，但……，抵掉一部分」。
+
+例。原文：primarily due to higher net sales from advertising and cloud services, partially offset by lower licensing
+revenue.
+译文：主要是广告和云服务卖得多了，但授权收入少了，抵掉一部分。
+
+各处说的是哪一项：{items}。"""
+
+
+class Said(NamedTuple):
+    """概览上摆着的一句英文原因。"""
+
+    company: str
+    item: str
+    text: str
+
+
+def _key(text: str) -> str:
+    return hashlib.md5(text.encode(), usedforsecurity=False).hexdigest()
+
+
+def pair(conn, reasons: Iterable[tuple[str, dict]]) -> None:
+    """给概览上英文的那几句配上存着的中文（zh）。还没译的、数对不上的，照旧只有英文。"""
+    english = [why for _item, why in reasons if why["english"]]
+    if not english:
+        return
+    rows = conn.execute(
+        "SELECT source_md5, chinese FROM filing_chinese WHERE source_md5 = ANY(%s) AND chinese <> ''",
+        ([_key(why["text"]) for why in english],),
+    ).fetchall()
+    chinese = {row["source_md5"]: row["chinese"] for row in rows}
+    for why in english:
+        why["zh"] = chinese.get(_key(why["text"]), "")
+
+
+def shown(conn, zone: str) -> list[Said]:
+    """各家概览上现在摆着的英文原因，一家一家排。停用的来源不算（books.load）；问库问到才现取的公司没有概览，也不算。"""
+    companies = {key: one for key, one in queries.companies_by_id(conn).items() if one["asked_at"] is None}
+    mine: dict[int, list[books.Filing]] = {}
+    for filing in books.load(conn):
+        mine.setdefault(filing.company_id, []).append(filing)
+    return [
+        Said(company["name_zh"], item, why["text"])
+        for company_id, filings in mine.items() if (company := companies.get(company_id))
+        for item, why in filing_brief.reasons(filing_brief.overview(filings, company, zone)) if why["english"]]
+
+
+def waiting(conn, reasons: Sequence[Said]) -> list[Said]:
+    """还没有中文的、提示词改过以后要重译的。同一句在两处的译一次。"""
+    rows = conn.execute(
+        "SELECT source_md5, version, tries, chinese <> '' AS done FROM filing_chinese WHERE source_md5 = ANY(%s)",
+        ([_key(one.text) for one in reasons],),
+    ).fetchall()
+    settled = {
+        row["source_md5"] for row in rows if row["version"] >= VERSION and (row["done"] or row["tries"] >= TRIES)}
+    return list({_key(one.text): one for one in reversed(reasons) if _key(one.text) not in settled}.values())[::-1]
+
+
+def _save(conn, text: str, chinese: str, wrong: str) -> None:
+    """记下这一句。这一次没译成的，以前译过的留着接着用。"""
+    conn.execute(
+        """
+        INSERT INTO filing_chinese AS kept (source_md5, source, chinese, version, wrong)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (source_md5) DO UPDATE SET
+          chinese = CASE WHEN EXCLUDED.chinese <> '' THEN EXCLUDED.chinese ELSE kept.chinese END,
+          tries = CASE WHEN kept.version = EXCLUDED.version THEN kept.tries + 1 ELSE 1 END,
+          version = EXCLUDED.version, wrong = EXCLUDED.wrong, updated_at = now()
+        """,
+        (_key(text), text, chinese, VERSION, wrong),
+    )
+    conn.commit()
+
+
+def translate(conn, settings: Settings, reasons: Sequence[Said], usage: dict, say: Callable[[str], None]) -> dict:
+    """一家一次请求。返回 {"done": 译成几句, "wrong": 数对不上几句, "silent": 模型没交回来几句}。"""
+    counts, quiet = {"done": 0, "wrong": 0, "silent": 0}, 0
+    for company, group in groupby(reasons, key=lambda one: one.company):
+        mine = dict(enumerate(group, start=1))
+        if quiet >= SILENT:
+            counts["silent"] += len(mine)
+            continue
+        items = "；".join(f"第 {at} 处，{one.item}" for at, one in mine.items())
+        chinese, told = ask_chinese.translated(
+            settings, {at: one.text for at, one in mine.items()}, usage,
+            about=ABOUT.format(company=company, items=items))
+        failed = told.get("wrong", {})
+        quiet += 1
+        for at, one in mine.items():
+            why = failed.get(str(at), [])
+            if ask_chinese.NO_REPLY in why:
+                counts["silent"] += 1
+                continue
+            quiet = 0
+            counts["done" if at in chinese else "wrong"] += 1
+            _save(conn, one.text, chinese.get(at, ""), "；".join(why))
+            say(f"{company} {one.item}：{chinese.get(at) or f'没译成（{'；'.join(why)}）'} ← {one.text}")
+    return counts
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="公司页概览上，美股公司说的原因配一份中文（调模型，头一次五十来句两三美分，平常是零）")
+    parser.add_argument("--limit", type=int, default=LIMIT, help=f"一次最多译几句，默认 {LIMIT}")
+    parser.add_argument("--dry-run", action="store_true", help="只列要译哪几句，不调模型")
+    args = parser.parse_args(argv)
+    settings = Settings.from_env()
+    conn = prepare(settings)
+    try:
+        reasons = shown(conn, settings.display_timezone)
+        todo = waiting(conn, reasons)
+        print(f"概览上摆着 {len(reasons)} 句英文原因，{len(todo)} 句还没有中文，"
+              f"共 {sum(len(one.text) for one in todo):,} 个字母")
+        todo = todo[:max(args.limit, 0)]
+        if args.dry_run:
+            for one in todo:
+                print(f"{one.company} {one.item}：{one.text}")
+            return 0
+        if not todo:
+            return 0
+        if not llm_configured(settings):
+            print("没有可用的模型凭证，概览上先摆英文")
+            return 0
+        conn.commit()  # 等模型的时候不占着事务
+        usage: dict = {}
+        begun = time.monotonic()
+        counts = translate(conn, settings, todo, usage, lambda line: print(line, flush=True))
+    finally:
+        conn.close()
+    print(f"译成 {counts['done']} 句，数对不上 {counts['wrong']} 句，模型没交回来 {counts['silent']} 句 · "
+          f"{llm_batch.spent(usage, time.monotonic() - begun)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -68,15 +68,25 @@ def test_the_overview_says_where_the_money_comes_from_and_why_profit_fell():
     assert [(part["name"], part["share"], part["grew"]) for part in found["parts"]] == [
         ("雨伞", "70%", "+40%"), ("雨衣", "25%", "−3.8%"), ("其他", "5.0%", "+25%")]
     assert found["parts"][0]["why"] == {
-        "text": "主要由于新开了两百家店。", "href": "/articles/5?chunk=3", "english": False}
+        "text": "主要由于新开了两百家店。", "href": "/articles/5?chunk=3", "english": False, "zh": ""}
     assert found["net"]["said"] == "收入 +25%，净利润 −17%"
     assert [
         (row["name"], row["text"], row["grew"], row["why"] and row["why"]["text"]) for row in found["net"]["rows"]] == [
         ("毛利率", "45.0% → 40.0%", "", None), ("研发开支", "0.60 → 1.20 亿元", "+100%", "主要由于增聘了工程师。")]
+    # 每一处原因和它说的是哪一项，给英文的配中文时用（filings.in_chinese）。
+    assert [(item, why["text"]) for item, why in brief.reasons(found)] == [
+        ("雨伞", "主要由于新开了两百家店。"), ("研发开支", "主要由于增聘了工程师。")]
 
 
 def test_the_overview_of_a_company_without_filings():
     assert brief.overview([], COMPANY, ZONE) is None
+    assert brief.reasons(None) == []
+
+
+def test_the_one_reason_for_net_profit_as_a_whole_is_listed_last():
+    one = third(splits=[LINES], bridge=BRIDGE, why={"雨伞": Why(3, "新开了两百家店。")},
+                why_net=Why(4, "卖了一处仓库。"))
+    assert [item for item, _why in brief.reasons(brief.overview([one], COMPANY, ZONE))] == ["雨伞", "净利润"]
 
 
 def test_profit_that_follows_revenue_needs_no_explanation():

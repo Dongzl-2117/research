@@ -28,7 +28,7 @@ from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_row
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import citation_hash
-from researchlib.filings import books, is_filing
+from researchlib.filings import books, in_chinese, is_filing
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
@@ -1588,6 +1588,7 @@ def company_page(request: Request, company_id: int):
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])
             context["filing"] = filing_brief.overview(filings, company, zone)
+            in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
