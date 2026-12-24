@@ -44,10 +44,10 @@ def run(out: str) -> None:
                 found = re.search(r"/articles/(\d+)\?chunk=(\d+)", item["url"])
                 said = [any(form.lower() in text.lower() for form in term.forms) for term in terms]
                 flag = "2" if all(said) else "1" if said and said[0] else "-" if any(said) else "0"
-                share = sum(term.idf for term, has in zip(terms, said, strict=True) if has) / (
-                    sum(term.idf for term in terms) or 1)
+                rarest = max((term.idf for term in terms), default=0)
+                named = all(has for term, has in zip(terms, said, strict=True) if term.idf >= rarest * 2 / 3)
                 listed.append([
-                    f"{found[1]}.{found[2]}" if found else item["url"], flag, bool(item.get("aside")), share >= 0.6])
+                    f"{found[1]}.{found[2]}" if found else item["url"], flag, bool(item.get("aside")), named])
             got[asked] = dict(
                 page=listed, count=page["count"] if page else "", asides=page.get("asides", "") if page else "",
                 idf=[f"{term.text}{term.idf:.1f}" for term in terms], time=took,
