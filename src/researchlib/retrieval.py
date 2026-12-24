@@ -3993,8 +3993,9 @@ ASIDE_UP_TO = 20
 # 名字拆成几个词去找的，少见程度不到最少见那个词的这么多的，写没写着都不看：「股份」「食品」到处都是，写着「洋河」
 # 「安井」就算写到；「重庆」和「啤酒」差不多常见，「海螺」多半是另一样东西，两个都得有。
 TELLING = 2 / 3
-# 一口气写了好几样的，难得有一段样样都有，不分。
-TOLD_BY = 3
+# 最多凭两个词认。要三个词都写着的，少写一个的常常一样好：搜「光伏产能过剩」，讲得最清楚的那段摆的是产能和需求两个数，
+# 没写「过剩」。三个以上的，写着一个就不分。
+TOLD_BY = 2
 
 
 def _only_asked(query: Query) -> str:
@@ -4051,13 +4052,14 @@ def _told_apart(
     name = "或".join(company["name_zh"] for company in query.companies) or _only_asked(query)
     parts = [] if query.companies else _parts(query)
     telling = [part for part in parts if part.telling]
-    if not name or len(telling) > TOLD_BY:
+    many = len(telling) > TOLD_BY
+    if not name:
         return fragments, [], ""
 
     def mentions(*blocks: Passage) -> bool:
         if query.companies:
             return any(not block.aside for block in blocks)
-        return all(any(map(part.written, blocks)) for part in telling)
+        return (any if many else all)(any(map(part.written, blocks)) for part in telling)
 
     beside = {
         (p.article_id, p.ord + step, p.heading)
@@ -4074,10 +4076,10 @@ def _told_apart(
     if not query.companies and (
         # 写到它的够一页了，不用分。一段都没认出来、全文索引却说有的，不敢说没有；拆成几个词的，索引说的是几个词都在
         # 这一篇的哪个地方，不是写着这个名字。
-        len(about) >= ASIDE_UP_TO or not about and len(parts) == 1 and any(counts.values())
+        len(about) >= ASIDE_UP_TO or about and many or not about and len(parts) == 1 and any(counts.values())
     ):
         # 一个词的先后照旧，没写着它的是按意思找来的。拆成几个词的，只写到「集团」的排在写到「公牛」的后面。
-        return ([*about, *rest] if len(parts) > 1 else fragments), [], ""
+        return ([*about, *rest] if len(parts) > 1 and not many else fragments), [], ""
     name = _told_by(name, parts) if len(parts) > 1 else name
     return about, [replace(fragment, aside=True) for fragment in rest], name
 
