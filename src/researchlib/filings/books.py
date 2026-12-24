@@ -1,7 +1,7 @@
 """各家公司的财报簿：一份份财报里认出来的数存好，再按公司合起来看。
 
 财报区、公司页的几年对照、研究报告的附表都从这里取，几处的数才对得上。数在存段落的时候算好（chunks.replace_chunks），
-存进 filing_ledger，打开网页只查表。认法改了（VERSION 加一），启动后在后台把旧的重算一遍，几百份十几秒，不调模型。
+存进 filing_ledger，打开网页只查表。认法改了（VERSION 加一），启动后在后台把旧的重算一遍，几百份一分钟，不调模型。
 """
 
 from __future__ import annotations
@@ -13,34 +13,39 @@ from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
 
-from researchlib.filings import FORMAT, sections, split
-from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, YEAR, Period, Reader
+from researchlib.filings import FORMAT, causes, sections, split
+from researchlib.filings.causes import Why
+from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, YEAR, Ledger, Period, Reader
 from researchlib.filings.split import Part, Split
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.visibility import visible_sql
 
-# ledger、split、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
+# ledger、split、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
 VERSION = 1
 ITEMS = (REVENUE, GROSS, NET, CASH, CAPEX)
+
+# 净利润比跟着收入一起涨跌该有的数，差出上年的这么多，才讲为什么。
+APART = 0.05
 
 logger = logging.getLogger("researchlib.filings.books")
 
 
 @dataclass(frozen=True)
 class Cell:
-    """一个数：value 是整元，at 是在 article_id 这份财报的第几段，title 是它的标题，grew 是同比（%）。"""
+    """一个数。value 是整元，last 是上年同期，grew 是同比（%）。article_id 是哪份财报，title 是它的标题，at 是第几段。"""
 
     value: float
     article_id: int
     at: int
     title: str
     grew: float | None = None
+    last: float | None = None
 
 
 @dataclass(frozen=True)
 class Filing:
     """一份财报。figures：{哪一样: {几个月: [这一期, 上年同期, …]}}，一格是（整元, 第几段, 公司自己写的同比），没有的是
-    None。"""
+    None。why：{哪块业务: 收入为什么多了少了}，why_net：净利润为什么没跟着收入走，都是公司的原话。"""
 
     id: int
     title: str
@@ -52,6 +57,8 @@ class Filing:
     figures: Mapping[str, Mapping[int, Sequence]] = field(default_factory=dict)
     splits: Sequence[Split] = ()
     places: Mapping[str, int] = field(default_factory=dict)
+    why: Mapping[str, Why] = field(default_factory=dict)
+    why_net: Sequence[Why] = ()
 
     @property
     def end(self) -> date:
@@ -70,7 +77,10 @@ class Filing:
         before = series[back + 1] if back + 1 < len(series) else None
         if before and before[0] > 0:
             grew = round((value / before[0] - 1) * 100, 2)
-        return Cell(value, self.id, at, self.title, grew)
+        return Cell(value, self.id, at, self.title, grew, before[0] if before else None)
+
+    def split(self, by: str) -> Split | None:
+        return next((one for one in self.splits if one.by == by), None)
 
     def margin(self, months: int, back: int = 0) -> float | None:
         """毛利率（%）。会员店拿商品销售额作分母，见 ledger.GOODS。"""
@@ -108,9 +118,11 @@ class Year:
 
 def measure(title: str, meta: Mapping, chunks: Sequence[Mapping]) -> dict:
     """一份财报里认出来的，存进库的样子。"""
-    reader = Reader(chunks, _period(title, meta))
+    period = _period(title, meta)
+    reader = Reader(chunks, period)
     ledger = reader.ledger()
     splits = split.read(reader, ledger)
+    why = {name: list(why) for one in splits for name, why in causes.of_parts(chunks, one).items()}
     return {
         "currency": ledger.currency,
         "figures": {
@@ -123,7 +135,30 @@ def measure(title: str, meta: Mapping, chunks: Sequence[Mapping]) -> dict:
              "parts": [list(vars(part).values()) for part in one.parts]}
             for one in splits],
         "places": sections.find(reader, splits),
+        "why": why,
+        "why_net": [list(one) for one in _profit(title, chunks, period, ledger)],
     }
+
+
+def _profit(title: str, chunks: Sequence[Mapping], period: Period, ledger: Ledger) -> list[Why]:
+    """净利润和收入涨跌差得多的，公司怎么说。没跟着收入走的那一截有多少钱，见 causes.of_profit。"""
+    spans = ledger.figures.get(REVENUE, {})
+    months = 12 if period.span == YEAR and 12 in spans else min(spans, default=0)
+    revenue, net = (_two(ledger.figures.get(item, {}).get(months, ())) for item in (REVENUE, NET))
+    if not revenue or not net or revenue[1] <= 0:
+        return []
+    pull = net[0] - net[1] * (revenue[0] / revenue[1] if net[1] > 0 else 1)
+    return causes.of_profit(chunks, title, pull, months=months) if abs(pull) >= abs(net[1]) * APART else []
+
+
+def _two(series: Sequence) -> tuple[float, float] | None:
+    """这一期、上年同期。A 股的季报只写同比，上年的拿同比倒推。"""
+    if not series or series[0] is None:
+        return None
+    now = series[0]
+    if len(series) > 1 and series[1]:
+        return now.value, series[1].value
+    return (now.value, now.value / (1 + now.grew / 100)) if now.grew is not None and now.grew > -100 else None
 
 
 def _period(title: str, meta: Mapping) -> Period:
@@ -204,7 +239,9 @@ def _filing(row: Mapping) -> Filing:
         for one in body.get("splits") or ()]
     return Filing(
         row["id"], row["title"], row["company_id"], _period(row["title"], meta), row["published_at"],
-        meta.get("url") or "", body.get("currency") or "", figures, splits, body.get("places") or {})
+        meta.get("url") or "", body.get("currency") or "", figures, splits, body.get("places") or {},
+        {name: Why(*why) for name, why in (body.get("why") or {}).items()},
+        [Why(*why) for why in body.get("why_net") or ()])
 
 
 def years(conn, company_id: int, most: int = 6) -> list[Year]:

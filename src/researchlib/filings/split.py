@@ -14,7 +14,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from researchlib.filings import accounts, regions
-from researchlib.filings.ledger import GOODS, QUARTER, REVENUE, Column, Ledger, Line, Reader, digits
+from researchlib.filings.ledger import GOODS, QUARTER, REVENUE, YEAR, Column, Ledger, Line, Reader, digits
 
 BUSINESS, REGION = "business", "region"
 MOST = 14  # 一张表最多认几块
@@ -88,13 +88,15 @@ class Split:
 def read(reader: Reader, ledger: Ledger) -> list[Split]:
     """最多两种：按业务分的一种，按地区分的一种。"""
     best: dict[str, tuple[tuple, Split]] = {}
-    for months, series in ledger.figures.get(REVENUE, {}).items():
+    spans = ledger.figures.get(REVENUE, {})
+    own = 12 if 12 in spans and reader.period.span == YEAR else min(spans, default=0)
+    for months, series in spans.items():
         wholes = [series[0].value] if series[0] else []
         if goods := ledger.figures.get(GOODS, {}).get(months):  # 开市客按品类分的是商品销售额，不含会员费
             wholes.append(goods[0].value)
         for whole in wholes:
             for split, industry, close in _every(reader, Column(months, 0), whole):
-                worth = _worth(reader, split, industry, close)
+                worth = _worth(split, own, industry, close)
                 if split.by not in best or worth > best[split.by][0]:
                     best[split.by] = worth, split
     return [split for _, split in best.values()]
@@ -299,13 +301,13 @@ def _is_place(name: str) -> bool:
     return bool(regions.place_of(name) or _AREA.search(name))
 
 
-def _worth(reader: Reader, split: Split, industry: bool, close: bool) -> tuple:
-    """同一种分法有好几张表的，先要哪一张：累计的，不是笼统的「产品、服务」，没有掺着别的分法，有同比，分得细，有毛利率，写在
-    前面。"""
+def _worth(split: Split, own: int, industry: bool, close: bool) -> tuple:
+    """同一种分法有好几张表的，先要哪一张：说这一期的（年报一整年，季报单独一季），不是笼统的「产品、服务」，没有掺着别的分法，
+    有同比，分得细，有毛利率，写在前面。"""
     names = [part.name for part in split.parts]
     mixed = sum(_is_place(name) != (split.by == REGION) and not _REST.search(name) for name in names)
     return (
-        split.months == reader.period.months, not all(map(_GOODS_OR_SERVICES.fullmatch, names)), not industry,
+        split.months == own, not all(map(_GOODS_OR_SERVICES.fullmatch, names)), not industry,
         min(part.value for part in split.parts) >= -OFFSET * split.whole, -mixed,
         sum(part.grew is not None for part in split.parts) >= len(names) / 2, min(len(names), 9),
         sum(part.margin is not None for part in split.parts), close, -split.parts[0].at)
