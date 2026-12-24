@@ -585,7 +585,7 @@ def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int 
         return json.dumps(data, ensure_ascii=False), "synthetic"
 
     monkeypatch.setattr(in_their_words, "chat", chat)
-    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about: (
+    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about, patient: (
         dict.fromkeys(texts, "货不归我们，卖家直接发给买家。"), {}))
 
 

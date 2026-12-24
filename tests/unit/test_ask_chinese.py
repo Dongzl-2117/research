@@ -142,6 +142,21 @@ def test_what_else_is_wrong_is_up_to_the_caller(monkeypatch):
     assert [list(given) for *_rest, given in asked] == [["1", "2"], ["2"]] and "没说是财年" in asked[1][1]
 
 
+@pytest.mark.parametrize(("again", "kept"), [
+    ("新技术推出的那年，毛利率会受影响。", "新技术推出的那年，毛利率会受影响。"),  # 译出来了
+    ("lululemon 新技术推出的那年，毛利率会受影响。", "lululemon 新技术推出的那年，毛利率会受影响。"),  # 是名字
+    ("新技术推出的那年，毛利率会降3%。", "新 technology 推出的那年，毛利率会受影响。"),  # 重译的反而不对
+])
+def test_english_words_left_inside_are_translated_once_more(monkeypatch, again, kept):
+    source = "Our gross margin will be negatively affected in the year in which a new technology is introduced."
+    first = {"1": "新 technology 推出的那年，毛利率会受影响。"}
+    asked = _model(monkeypatch, first, {"1": again})
+    done, told = ask_chinese.translated(SETTINGS, {1: source}, {}, patient=True)
+    assert done == {1: kept} and told == {"asked": 1, "done": 1} and "没译的 technology" in asked[1][1]
+    asked = _model(monkeypatch, first)  # 问库有人等着，不为这个再问一次
+    assert ask_chinese.translated(SETTINGS, {1: source}, {})[0] == {1: first["1"]} and len(asked) == 1
+
+
 def test_line_breaks_in_the_reply_are_kept():
     assert ask_chinese._object(json.dumps({"1": "第一行\n第二行"})) == {"1": "第一行\n第二行"}
     # 换行没有转义的 JSON 不合规矩，也读得出来。

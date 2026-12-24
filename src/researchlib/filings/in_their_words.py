@@ -418,7 +418,7 @@ def in_chinese(settings: Settings, about: str, words: Sequence[dict], usage: dic
         return []
     items = "\n".join(f"第 {at} 处：{words[at - 1]['name']}" for at in english)
     chinese, told_ = ask_chinese.translated(
-        settings, english, usage, about=f"{about}{IN_CHINESE}{items}")
+        settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True)
     for at, text in chinese.items():
         words[at - 1]["zh"] = text
     return [f"第 {at} 处的中文：{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
