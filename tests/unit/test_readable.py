@@ -264,6 +264,20 @@ def test_rows_from_two_tables_each_come_with_their_own_name():
     assert readable.filed(readable.quoted(bare, bare[:1]), rows=2).text == "\n".join([bare[0], bare[2]])
 
 
+@pytest.mark.parametrize(("under", "before", "row", "still"), [
+    ("经营开支", "研发开支：2026年 50", "经营亏损：2026年 (8)", False),
+    ("Changes in liabilities", "Accounts payable：2026 7", "Net cash provided by operations：2026 90", False),
+    ("经营开支", "经营利润：2026年 30", "所得税：2026年 5", False),  # 已经过了利润那一行
+    ("经营开支", "研发开支：2026年 50", "行政开支：2026年 20", True),
+    ("游戏", "收入：2026年 50", "经营利润：2026年 30", True),  # 一个分部的利润，不写是谁的就当成了整个公司的
+])
+def test_a_list_of_expenses_ends_at_the_profit(under, before, row, still):
+    """「（接上表：百万元，“经营开支”之下）」：开支列到「经营亏损」就完了，它和下面几行不在「经营开支」之下。"""
+    lines = [f"（接上表：百万元，“{under}”之下）", before, row]
+    shown = readable.filed(readable.show(lines, *[readable.units(lines)[2]] * 2))
+    assert shown.text.split("\n") == [lines[0] if still else "（接上表：百万元）", row]
+
+
 def test_items_left_empty_are_not_shown_as_headings():
     """A 股的报表照模板把没有的项目也列上（「拆出资金：」），和小标题一个样：不摆。"""
     lines = [

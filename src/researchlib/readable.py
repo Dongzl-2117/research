@@ -806,7 +806,13 @@ def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
 _ADDED = re.compile(r"\btotals?\b", re.I)
 _WORDED = re.compile(r"[A-Za-z]{4}")
 _STATEMENT = re.compile(r"\b(?:assets|liabilities|equity|deficit|investing|financing|adjustments|data)\b", re.I)
-_UNDER = re.compile("，?“[^”]*+”之下(?=）$)")
+_UNDER = re.compile("，?“([^”]*+)”之下(?=）$)")
+# 「经营开支」「Changes in operating assets and liabilities」下面是一项项开支、变动，到了利润、现金净额就列完了。
+_ITEMS = re.compile(r"开支|支出|费用|成本|变动|\b(?:expenses?|costs?|changes in)\b", re.I)
+_OUTCOME = re.compile(
+    r"(?:经营|营业|营运|税前|所得税前|净|年内|期内|本期)(?:利润|溢利|盈利|亏损)|现金[^，；：]{0,8}净额|净现金"
+    r"|\bcash (?:generated|provided|used|from|flows? from)\b|\b(?:operating|net) (?:income|loss|profit|earnings)\b"
+    r"|\b(?:income|loss|profit|earnings) (?:from operations|before)\b", re.I)
 _TEMPLATE = 3
 _HEADS = re.compile(
     r"非?流动(?:资产|负债)|所有者权益.*|.*现金流量|[一二三四五六七八九十]、.*|（[一二三四五六七八九十]）按.*|[分按](?!保).*"
@@ -847,9 +853,7 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         at = name_above(lines, first)
         if at is None or any(look == "name" for _text, look in laid[at]) or names and names[-1] == lines[at]:
             continue
-        # 「（接上表：单位：元，“分产品”之下）」：下面换了小标题的，那几行不在「分产品」之下了。
-        moved = any(cells[number] and not cells[number].values for number in range(at + 1, first + 1))
-        laid[at] = ((_UNDER.sub("", lines[at]) if moved else lines[at], "name"),)
+        laid[at] = ((_UNDER.sub("", lines[at]) if _left(lines[at], cells[at + 1:first + 1]) else lines[at], "name"),)
         names.append(lines[at])
         for number in _headed(cells, at + 1, first):
             laid[number] = ((lines[number], "name"),)
@@ -932,6 +936,14 @@ def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]
                 passed = []
                 count += 1
     return more
+
+
+def _left(name: str, passed: Sequence[Row | None]) -> bool:
+    """表名写着「（接上表：单位：元，“分产品”之下）」，摆的那一行已经不在「分产品」之下了。passed 是表名下面到它为止的
+    几行：里面换了小标题的，或者小标题列的是一项项开支、已经到了利润那一行的。"""
+    under = _UNDER.search(name)
+    listed = under is not None and _ITEMS.search(under[1]) is not None
+    return any(cell and (not cell.values or listed and _OUTCOME.search(cell.label)) for cell in passed)
 
 
 def _headed(cells: Sequence[Row | None], start: int, first: int) -> list[int]:
