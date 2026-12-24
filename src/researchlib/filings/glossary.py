@@ -942,3 +942,13 @@ def spelled_out(text: str) -> str:
 def as_filed(text: str) -> str:
     """去掉配的中文，还原成官方的原字：核对引语、摘原话用。"""
     return _NOTE.sub("", text) if "〔" in text else text
+
+
+def apart(text: str) -> tuple[str, list[tuple[int, str]]]:
+    """(官方的原字, 配的中文各跟在第几个字后面)。"""
+    plain, notes, at = "", [], 0
+    for note in _NOTE.finditer(text):
+        plain += text[at:note.start()]
+        notes.append((len(plain), note[0]))
+        at = note.end()
+    return plain + text[at:], notes

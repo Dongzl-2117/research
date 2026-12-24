@@ -149,9 +149,15 @@ a.fb-name:hover { color: var(--accent); }
 .issue-places a { color: var(--accent-ink); white-space: nowrap; }
 .issue-places a:hover { text-decoration: underline; }
 .issue-places span:empty { display: none; }
+.issue-asked { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; margin: 0; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.issue-asked a { margin-right: .8em; }
+.issue-asked a:hover { color: var(--accent); }
 .issue-more { margin-top: 10px; }
 .issue-more summary { color: var(--ink-3); font-size: 13.5px; cursor: pointer; }
 .issue-more .issue-list { margin-top: 8px; }
+@media (min-width: 620px) {
+  .issue-asked { display: block; }
+}
 @media (min-width: 860px) {
   .issue { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 18px; }
   .issue-places { flex-wrap: nowrap; gap: 0 12px; grid-column: auto; font-size: 13px; }

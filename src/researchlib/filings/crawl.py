@@ -26,11 +26,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
+from pathlib import Path
 from urllib.parse import urlencode
 
 import psycopg
 
-from researchlib.filings import convert
+from researchlib.filings import NotWanted, convert
 from researchlib.filings.library import Converted, save, stored_versions
 from researchlib.filings.notices import (
     HONG_KONG,
@@ -100,6 +101,7 @@ def http_get(url: str, form: dict | None = None, *, contact: str = "", timeout: 
 
 @dataclass
 class Report:
+    what: str = "公司财报"
     companies: int = 0
     listed: int = 0
     saved: list[str] = field(default_factory=list)
@@ -108,6 +110,7 @@ class Report:
     failed: list[str] = field(default_factory=list)
     stuck: list[str] = field(default_factory=list)  # 连着三次没成的，要有人看
     unlisted: int = 0  # 名单没查到的公司数
+    refused: list[str] = field(default_factory=list)  # 取下来一看不是要的
     given_up: int = 0
     unknown: list[str] = field(default_factory=list)
     left: int = 0
@@ -118,20 +121,21 @@ class Report:
 
     def render(self) -> str:
         lines = [
-            f"公司财报：查了 {self.companies} 家，名单里 {self.listed} 份；新入库 {len(self.saved)} 份，"
+            f"{self.what}：查了 {self.companies} 家，名单里 {self.listed} 份；新入库 {len(self.saved)} 份，"
             f"换成新版 {len(self.updated)} 份，这次没做完留到下次 {self.left} 份"
         ]
         lines += [f"  新：{line}" for line in self.saved]
         lines += [f"  换：{line}" for line in self.updated]
         lines += [f"  认不出是哪一期，没收：{line}" for line in self.unknown]
+        lines += [f"  取下来一看不是要的，没收：{line}" for line in self.refused]
         if self.given_up:
-            lines.append(f"  另有 {self.given_up} 份试过 {MAX_ATTEMPTS} 次没转成，不再试（--retry-failed 重新试）")
+            lines.append(f"  另有 {self.given_up} 份以前没转成或者不是要的，不再试（--retry-failed 重新试）")
         lines += [f"  失败：{line}" for line in self.failed]
         return "\n".join(lines)
 
 
-def _failures(conn) -> dict[str, dict]:
-    row = conn.execute("SELECT value FROM app_state WHERE key = %s", (FAILURES_KEY,)).fetchone()
+def load_failures(conn, where: str = FAILURES_KEY) -> dict[str, dict]:
+    row = conn.execute("SELECT value FROM app_state WHERE key = %s", (where,)).fetchone()
     try:
         value = json.loads(row["value"]) if row else {}
     except ValueError:
@@ -139,22 +143,97 @@ def _failures(conn) -> dict[str, dict]:
     return value if isinstance(value, dict) else {}
 
 
-def _save_failures(conn, failures: dict[str, dict]) -> None:
+def save_failures(conn, failures: dict[str, dict], where: str = FAILURES_KEY) -> None:
     conn.execute(
         """
         INSERT INTO app_state (key, value, updated_at) VALUES (%s, %s, now())
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
         """,
-        (FAILURES_KEY, json.dumps(failures, ensure_ascii=False, sort_keys=True)),
+        (where, json.dumps(failures, ensure_ascii=False, sort_keys=True)),
     )
     conn.commit()
 
 
-def _count(failures: dict[str, dict], key: str, title: str, exc: Exception) -> int:
-    """又没成一次，返回一共几次。"""
-    times = int((failures.get(key) or {}).get("times") or 0) + 1
+def count(failures: dict[str, dict], key: str, title: str, exc: Exception) -> int:
+    """又没成一次，返回一共几次。不是要的那一种文件，再试也一样，一次就记满。"""
+    times = MAX_ATTEMPTS if isinstance(exc, NotWanted) else _times(failures, key) + 1
     failures[key] = {"times": times, "title": title, "why": str(exc)[:200]}
     return times
+
+
+def _times(failures: dict[str, dict], key: str) -> int:
+    return int((failures.get(key) or {}).get("times") or 0)
+
+
+@dataclass(frozen=True)
+class Kept:
+    """存好的一份。outcome 是 ``library.store`` 说的：inserted、updated、unchanged。"""
+
+    title: str
+    outcome: str
+    pages: int
+    chars: int
+
+
+@dataclass
+class Keeper:
+    """取一份存一份，到了份数、到了时间就停；没成的记次数，记在 app_state 的 where 那一行。
+
+    each_matters：一份连着三次没成就要有人看。
+    """
+
+    conn: psycopg.Connection
+    report: Report
+    failures: dict[str, dict]
+    where: str = FAILURES_KEY
+    each_matters: bool = True
+    limit: int = 0
+    max_minutes: float = 0
+    pause: float = PAUSE_S
+    say: Callable[[str], None] = print
+    tried: int = 0
+
+    def __post_init__(self) -> None:
+        self.deadline = time.monotonic() + self.max_minutes * 60 if self.max_minutes > 0 else None
+
+    def full(self) -> bool:
+        return bool(self.limit) and self.tried >= self.limit or (
+            self.deadline is not None and time.monotonic() > self.deadline)
+
+    def spent(self, key: str) -> bool:
+        """试满次数了，或者早知道不是要的。"""
+        return _times(self.failures, key) >= MAX_ATTEMPTS
+
+    def keep(self, name: str, key: str, work: Callable[[], Kept | None]) -> None:
+        """做一份：work 取下来、转好、写进库。没有可做的（最近一季没有新业绩的公司）返回 None，不算一份。"""
+        report, conn = self.report, self.conn
+        try:
+            kept = work()
+        except (DownloadError, ListingError, NotWanted, convert.ConvertError, psycopg.Error) as exc:
+            if conn.closed or conn.broken:
+                raise  # 库断了，后面的也存不进去
+            conn.rollback()
+            line = f"{name}：{exc}"
+            times = count(self.failures, key, name, exc)
+            if isinstance(exc, NotWanted):
+                report.refused.append(line)
+            else:
+                report.failed.append(line)
+                if self.each_matters and times >= MAX_ATTEMPTS:
+                    report.stuck.append(line)
+            save_failures(conn, self.failures, self.where)
+            self.say(f"没成：{line}")
+        else:
+            if self.failures.pop(key, None) is not None:
+                save_failures(conn, self.failures, self.where)
+            conn.commit()
+            if kept is None:
+                return
+            {"inserted": report.saved, "updated": report.updated}.get(kept.outcome, []).append(kept.title)
+            report.unchanged += kept.outcome == "unchanged"
+            self.say(f"入库：{kept.title}（原件 {kept.pages} 页，留下 {kept.chars} 字）")
+        self.tried += 1
+        time.sleep(self.pause)
 
 
 def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) -> Converted:
@@ -257,11 +336,11 @@ def crawl(
     from researchlib.mentions import CompanyMatcher, load_company_rows
 
     report = Report(companies=len(companies))
-    deadline = time.monotonic() + max_minutes * 60 if max_minutes > 0 else None
+    failures = {} if retry_failed else load_failures(conn)
+    keeper = Keeper(conn, report, failures, limit=limit, max_minutes=max_minutes, pause=pause, say=say)
     notices: list[Notice] = []
     unnamed: list[Company] = []
     stored = stored_versions(conn, source_id)
-    failures = {} if retry_failed else _failures(conn)
     for company in companies:
         listing_key = f"list:{company.market}:{company.code}"
         try:
@@ -270,7 +349,7 @@ def crawl(
             line = f"{company.name} 的公告列表查不到：{exc}"
             report.failed.append(line)
             report.unlisted += 1
-            if _count(failures, listing_key, company.name, exc) >= MAX_ATTEMPTS:
+            if count(failures, listing_key, company.name, exc) >= MAX_ATTEMPTS:
                 report.stuck.append(line)
             continue
         finally:
@@ -288,60 +367,46 @@ def crawl(
             say(f"{notice.published_at:%Y-%m-%d}  {notice.title}  {notice.url}")
         report.left = len(todo)
         return report
-    _save_failures(conn, failures)
+    save_failures(conn, failures)
     matcher = CompanyMatcher(load_company_rows(conn))
     conn.commit()
-    tried = 0
 
-    def full() -> bool:
-        return bool(limit) and tried >= limit or deadline is not None and time.monotonic() > deadline
-
-    def keep(name: str, key: str, fetch: Callable[[], Converted | None]) -> bool:
-        """取一份存一份，没成的记下来。返回有没有做（最近一季没有新业绩的公司不算）。"""
-        try:
-            item = fetch()
-            outcome = save(conn, source_id, item, matcher) if item else ""
-        except (DownloadError, ListingError, convert.ConvertError, psycopg.Error) as exc:
-            if conn.closed or conn.broken:
-                raise  # 库断了，后面的也存不进去
-            conn.rollback()
-            report.failed.append(f"{name}：{exc}")
-            if _count(failures, key, name, exc) >= MAX_ATTEMPTS:
-                report.stuck.append(report.failed[-1])
-            _save_failures(conn, failures)
-            say(f"没成：{name}：{exc}")
-        else:
-            if failures.pop(key, None) is not None:
-                _save_failures(conn, failures)
-            conn.commit()
-            if item is None:
-                return False
-            title = item.notice.title
-            {"inserted": report.saved, "updated": report.updated}.get(outcome, []).append(title)
-            report.unchanged += outcome == "unchanged"
-            say(f"入库：{title}（原件 {item.pages} 页，留下 {len(item.body_md)} 字）")
-        time.sleep(pause)
-        return True
+    def kept(fetch: Callable[[], Converted | None]) -> Kept | None:
+        item = fetch()
+        if item is None:
+            return None
+        return Kept(item.notice.title, save(conn, source_id, item, matcher), item.pages, len(item.body_md))
 
     for company in unnamed:
-        if full():
+        if keeper.full():
             break
-        kept = [meta for meta in stored.values() if meta.get("code") == company.code]
-        after = max((date.fromisoformat(meta["period_end"]) for meta in kept), default=None)
+        have = [meta for meta in stored.values() if meta.get("code") == company.code]
+        after = max((date.fromisoformat(meta["period_end"]) for meta in have), default=None)
         # 上一份业绩和它以前的都打开看过了。
-        seen = [meta["published_at"].date() for meta in kept if meta.get("official_title") == RELEASE]
+        seen = [meta["published_at"].date() for meta in have if meta.get("official_title") == RELEASE]
         company = replace(company, since=max([company.since, *(day + timedelta(days=1) for day in seen)]))
-        tried += keep(f"{company.name} 最近一季的业绩", f"release:{company.code}",
-                      partial(newest_release, company, get, after=after, today=today, runner=runner))
+        keeper.keep(f"{company.name} 最近一季的业绩", f"release:{company.code}", partial(
+            kept, partial(newest_release, company, get, after=after, today=today, runner=runner)))
     for position, notice in enumerate(todo):
-        if int((failures.get(notice.url) or {}).get("times") or 0) >= MAX_ATTEMPTS:
+        if keeper.spent(notice.url):
             report.given_up += 1
             continue
-        if full():
+        if keeper.full():
             report.left = len(todo) - position
             break
-        tried += keep(notice.title, notice.url, partial(fetch_one, notice, get, runner=runner))
+        keeper.keep(notice.title, notice.url, partial(kept, partial(fetch_one, notice, get, runner=runner)))
     return report
+
+
+def companies_to_ask(conn, filings_path: Path, only: list[str]) -> list[Company]:
+    """config/filings.yaml 里的，加上问库里问到才添的。only 有名字的只留这几家。"""
+    companies = load_companies(filings_path)
+    codes = {company.code for company in companies}
+    companies += [company for company in listed_companies(conn, load_since(filings_path)) if company.code not in codes]
+    if unknown := set(only) - {company.name for company in companies}:
+        raise SystemExit(f"{filings_path} 里没有 {'、'.join(sorted(unknown))}")
+    return [company for company in companies if not only or company.name in only]
+
 
 def main(argv: list[str] | None = None) -> int:
     from researchlib.config import Settings
@@ -366,15 +431,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     conn = prepare(settings)
     try:
-        companies = load_companies(settings.filings_path)
-        codes = {company.code for company in companies}
-        added = listed_companies(conn, load_since(settings.filings_path))
-        companies += [company for company in added if company.code not in codes]
-        if args.company:
-            unknown = set(args.company) - {company.name for company in companies}
-            if unknown:
-                raise SystemExit(f"{settings.filings_path} 里没有 {'、'.join(sorted(unknown))}")
-            companies = [company for company in companies if company.name in args.company]
+        companies = companies_to_ask(conn, settings.filings_path, args.company)
         if not settings.sec_contact_email and any(company.market == "us" for company in companies):
             print("没设 SEC_CONTACT_EMAIL，美股这次不查")
             companies = [company for company in companies if company.market != "us"]

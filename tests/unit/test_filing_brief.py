@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from filing_samples import annual, filing, quarter, regions, series, split
+from researchlib.filings.books import Paper
 from researchlib.filings.bridge import MARGIN, Bridge, Item
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, GROSS, NET, REVENUE
@@ -211,6 +212,34 @@ def test_older_filings_wait_behind_a_fold():
     assert (len(found["issues"]), len(found["earlier"])) == (6, 2)
 
 
+def paper(id_: int, title: str, kind: str, day: date) -> Paper:
+    came_out = datetime(day.year, day.month, day.day, 9, tzinfo=UTC)
+    return Paper(id_, f"示例雨伞{title}", 7, kind, came_out, f"https://example.org/{id_}.pdf")
+
+
+PAPERS = [
+    paper(32, "投资者问答（2026年10月21日）", "relations", date(2026, 10, 22)),
+    paper(31, "投资者问答（2026年8月27日）", "relations", date(2026, 8, 28)),
+    paper(30, "招股书（2018年9月）", "prospectus", date(2018, 9, 7))]
+
+
+def test_the_tab_lists_what_is_not_a_report_apart():
+    """招股书、投资者问答没有报告期，不混进「各期财报」，另起一栏，说清楚是什么。"""
+    asked = {32: [("伞为什么涨价？", 0), ("明年开几家店？", 3)]}
+    found = brief.others(PAPERS, asked, "示例雨伞", ZONE)
+    assert found["title"] == "投资者问答、招股书" and "管理层答机构投资者" in found["note"]
+    assert [(one["name"], one["href"], one["date"]) for one in found["issues"]] == [
+        ("投资者问答（2026年10月21日）", "/articles/32", "2026-10-22"),
+        ("投资者问答（2026年8月27日）", "/articles/31", "2026-08-28"),
+        ("招股书（2018年9月）", "/articles/30", "2018-09-07")]
+    assert [[one["text"] for one in row["asked"]] for row in found["issues"]] == [
+        ["伞为什么涨价？", "明年开几家店？"], [], []]
+    assert found["issues"][0]["asked"][1]["href"] == "/articles/32?chunk=3"
+    many = brief.others(PAPERS[:1] * 9, asked, "示例雨伞", ZONE)
+    assert (len(many["issues"]), len(many["earlier"])) == (6, 3)
+    assert brief.others([], {}, "示例雨伞", ZONE) is None
+
+
 def test_the_board_has_one_row_for_each_company_newest_first():
     mine, older = third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1))
     other = quarter(8, date(2026, 9, 30), (3, 2), (1, 1), published=date(2026, 12, 1))
@@ -242,13 +271,15 @@ def test_the_box_goes_straight_to_a_company_only_when_its_name_is_typed():
     ("9999 三季报", "/articles/5"), ("09999 2025年报", "/articles/4"), ("999 年报", ""),
     ("示例雨 2025年报", "/articles/4"), ("sample 财报", "/companies/7?tab=filings"), ("sa 2025年报", ""),
     ("雨伞 2025年报", ""), ("示例雨 存货", ""),
+    # 财报以外的：招股书就一份，投资者问答开最近的那一份；这家没有的，去原文里搜
+    ("示例雨伞招股书", "/articles/30"), ("伞王 投资者问答", "/articles/32"), ("示例水杯招股书", ""), ("招股书", ""),
 ])
 def test_the_box_opens_the_filing_that_is_named(typed, there):
-    """「腾讯 2024年报」打开那一份；还说了别的、写了几家的、没收财报的那家，去原文里搜。"""
+    """「腾讯 2024年报」「美团招股书」打开那一份；还说了别的、写了几家的、没收财报的那家，去原文里搜。"""
     mine = [third(), replace(third(), id=4, title="示例雨伞2025年全年业绩公告")]
     mine[0] = replace(mine[0], title="示例雨伞2026年第三季度业绩公告")
     companies = {7: COMPANY, 9: COMPANY | {"id": 9, "name_zh": "示例水杯", "name_en": "", "ticker": "", "aliases": []}}
-    assert pointed(mine, companies, typed, date(2026, 12, 24)) == there
+    assert pointed(mine, PAPERS, companies, typed, date(2026, 12, 24)) == there
 
 
 # —— 判断、文章、阅读页 ——

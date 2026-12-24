@@ -961,8 +961,6 @@ def _article_view(request: Request, article_id: int, mode: str):
         ocr_texts,
         host=source.author,
     )
-    # 跟帖子一起发的文件：正文里写的是归档里的地址，换成站内的。
-    original_html = attachments.link_html(original_html, attachments.addresses(files))
 
     has_translation = bool(translation and translation.get("body_html"))
     # 原文已改、译文 hash 对不上时仍可展示旧译文，但标 incomplete
@@ -984,6 +982,12 @@ def _article_view(request: Request, article_id: int, mode: str):
             # 连着写两遍的同一张图只留一张。
             zh_html = PAGES.call("zh-copies", _fold_zh_copies, pair_original, zh_html)
         zh_html = inline_image_ocr(zh_html, ocr_texts, host=source.author)
+    # 跟帖子一起发的文件：正文里写的是归档里的地址，换成站内的。原文、中文、对照三种看法都换。
+    file_addresses = attachments.addresses(files)
+
+    def reading(html: str) -> Markup:
+        return _reading_html(request, source.kind, attachments.link_html(html, file_addresses))
+
     # 引用的那一块：在正文里找到它覆盖的段落，高亮并滚过去；找不到才用顶上的框。
     quoted_lang = (quoted or {}).get("lang") or ""
     quoted_marked = False
@@ -1012,8 +1016,8 @@ def _article_view(request: Request, article_id: int, mode: str):
             ]
         pairs = [
             {
-                "en": _reading_html(request, source.kind, p.en),
-                "zh": _reading_html(request, source.kind, p.zh) if p.zh else None,
+                "en": reading(p.en),
+                "zh": reading(p.zh) if p.zh else None,
                 "anchor": p.anchor,
                 "repeat_of": p.repeat_of,
             }
@@ -1038,9 +1042,9 @@ def _article_view(request: Request, article_id: int, mode: str):
     if body_language == "pairs":
         body_html = None
     elif body_language == "zh":
-        body_html = _reading_html(request, source.kind, zh_html) if zh_html else None
+        body_html = reading(zh_html) if zh_html else None
     else:
-        body_html = _reading_html(request, source.kind, original_html)
+        body_html = reading(original_html)
     # 高亮的段落这一页上看得见才算：只看中文时，原文里标的那段不显示。
     if quoted_marked and body_language != "pairs":
         quoted_marked = (body_language == "zh") == (quoted_lang == "zh")
@@ -1147,7 +1151,7 @@ def _filing_view(request: Request, conn, article, source, sources):
             "body_html": Markup(filing_html(parts, marked)),
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
-                       "web": meta.get("market") == "us", "shelf": shelf},
+                       "web": meta.get("market") == "us", "paper": meta.get("paper") or "", "shelf": shelf},
             "same_period": after_report(
                 conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],
             "quoted": quoted,
@@ -1599,6 +1603,9 @@ def company_page(request: Request, company_id: int):
         elif tab == "filings":
             context["shelf"] = filing_brief.shelf(filings, company, zone)
             context["filings_total"] = len(filings)
+            papers = books.papers(conn, company_id=company_id)
+            context["others"] = filing_brief.others(
+                papers, books.questions(conn, papers), company["name_zh"], zone)
         elif tab == "report":
             context["report"] = report_render.present(conn, report, zone)
             context["since"] = filing_brief.since(filings, report["created_at"], zone)

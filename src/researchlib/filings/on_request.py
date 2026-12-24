@@ -56,7 +56,7 @@ from researchlib.mentions import (
     mentions_stale,
     rebuild_articles,
 )
-from researchlib.sources import OFFICIAL_KINDS
+from researchlib.sources import REPORT_KINDS
 
 logger = logging.getLogger("researchlib.filings")
 
@@ -147,7 +147,7 @@ def _source(scope, sources):
     """公司财报那个来源。读者限定了作者、日期、目录或者一篇文章的是 None：最近的财报不在那个范围里，取来也用不上。"""
     if scope.article_id or scope.tree_id or scope.date_from or scope.date_to:
         return None
-    return next((one for one in sources if one.kind in OFFICIAL_KINDS and one.id in scope.source_ids), None)
+    return next((one for one in sources if one.kind in REPORT_KINDS and one.id in scope.source_ids), None)
 
 
 def _asks_authors(query) -> bool:

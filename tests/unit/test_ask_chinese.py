@@ -36,6 +36,8 @@ def test_only_english_sentences_are_put_into_chinese():
      "集团2025年的折旧是人民币5.97684亿元（8,546.8万美元）。"),
     ("As of December 31, 2025, our cash and cash equivalents were RMB108,900.6 million (US$15,572.6 million).",
      "截至2025年12月31日，我们的现金及现金等价物为人民币1,089.006亿元（155.726亿美元）。"),
+    ("Our capital expenditures in 2025 were NT$1,272,411 million (US$40,895 million, at NT$31.11 to US$1.00).",
+     "2025年资本开支为新台币12,724.11亿元（408.95亿美元，按新台币31.11元兑1美元折算）。"),
 ])
 def test_a_faithful_translation_passes(source, chinese):
     assert ask_chinese.wrong(source, chinese) == []
@@ -138,6 +140,21 @@ def test_what_else_is_wrong_is_up_to_the_caller(monkeypatch):
         also=lambda at, chinese: ["没说是财年"] if at == 2 and "财年" not in chinese else [])
     assert done == {1: RIGHT, 2: f"按财年算，{RIGHT}"}
     assert [list(given) for *_rest, given in asked] == [["1", "2"], ["2"]] and "没说是财年" in asked[1][1]
+
+
+@pytest.mark.parametrize(("again", "kept"), [
+    ("新技术推出的那年，毛利率会受影响。", "新技术推出的那年，毛利率会受影响。"),  # 译出来了
+    ("lululemon 新技术推出的那年，毛利率会受影响。", "lululemon 新技术推出的那年，毛利率会受影响。"),  # 是名字
+    ("新技术推出的那年，毛利率会降3%。", "新 technology 推出的那年，毛利率会受影响。"),  # 重译的反而不对
+])
+def test_english_words_left_inside_are_translated_once_more(monkeypatch, again, kept):
+    source = "Our gross margin will be negatively affected in the year in which a new technology is introduced."
+    first = {"1": "新 technology 推出的那年，毛利率会受影响。"}
+    asked = _model(monkeypatch, first, {"1": again})
+    done, told = ask_chinese.translated(SETTINGS, {1: source}, {}, patient=True)
+    assert done == {1: kept} and told == {"asked": 1, "done": 1} and "没译的 technology" in asked[1][1]
+    asked = _model(monkeypatch, first)  # 问库有人等着，不为这个再问一次
+    assert ask_chinese.translated(SETTINGS, {1: source}, {})[0] == {1: first["1"]} and len(asked) == 1
 
 
 def test_line_breaks_in_the_reply_are_kept():

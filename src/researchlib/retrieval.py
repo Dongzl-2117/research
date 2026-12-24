@@ -46,6 +46,7 @@ from researchlib.filings import (
     ratios,
     regions,
     results,
+    series,
     title_parts,
 )
 from researchlib.filings import row as filing_row
@@ -77,7 +78,7 @@ from researchlib.mentions import (
 )
 from researchlib.own_words import OwnWords, without_reports
 from researchlib.query_words import KEEP_TYPES
-from researchlib.sources import OFFICIAL_KINDS
+from researchlib.sources import OFFICIAL_KINDS, REPORT_KINDS
 from researchlib.web.queries import Scope, scope_clause
 
 # 问句里常见、对召回没有帮助的词。词性过滤之后剩下的套话在这里去掉。
@@ -2886,7 +2887,7 @@ def score_rows(
         if query.recent and age is not None:
             mult *= 0.55 + 0.9 * math.exp(-age / 400)
         if filed is not None:
-            mult *= filing_factor(query, body, row.get("published_at"), newest.get(filed[0]), tables=tables)
+            mult *= filing_factor(query, body, row.get("published_at"), newest.get(series(title)), tables=tables)
         if query.years:
             # 财报按报告期算年份：2025 年的年报是 2026 年 3 月发的。
             years = filed[1] if filed is not None else (_year_of(row.get("published_at")),)
@@ -2917,14 +2918,14 @@ def score_rows(
     return fuse_semantic(passages, multipliers, official, full=total_weight)
 
 
-def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[str, datetime]:
-    """候选里每家公司最近一份财报是哪天发的。"""
-    newest: dict[str, datetime] = {}
+def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[tuple[str, str], datetime]:
+    """候选里每家公司最近一份财报是哪天发的。招股书和招股书比、问答和问答比：招股书就一份，不因为后来出了财报往后压。"""
+    newest: dict[tuple[str, str], datetime] = {}
     for row in rows:
-        filed = title_parts(row.get("title") or "") if row["source_id"] in official else None
+        filed = series(row.get("title") or "") if row["source_id"] in official else None
         published = row.get("published_at")
         if filed is not None and published is not None:
-            newest[filed[0]] = max(published, newest.get(filed[0], published))
+            newest[filed] = max(published, newest.get(filed, published))
     return newest
 
 
@@ -3116,6 +3117,11 @@ OFFICIAL_SHARE_ASKED = 0.5
 def official_ids(sources) -> frozenset[str]:
     """哪些来源是公司财报这类官方文件。"""
     return frozenset(source.id for source in sources if getattr(source, "kind", "") in OFFICIAL_KINDS)
+
+
+def report_ids(sources) -> frozenset[str]:
+    """哪些来源是财报：一期一份。问「腾讯财报」「最近一季」的只在这里找，招股书、投资者问答不算。"""
+    return frozenset(source.id for source in sources if getattr(source, "kind", "") in REPORT_KINDS)
 
 
 def official_share(query: Query, scope: Scope | None = None) -> float:
@@ -3720,7 +3726,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     ordered = rank_articles(scored, sought, company_rows, official)
     share = official_share(query, effective)
     ahead, _within = _filings_ahead(
-        conn, query, effective, official, company_rows, alone=query.overview and within is effective)
+        conn, query, effective, report_ids(sources), company_rows, alone=query.overview and within is effective)
     top = max((hit.score for hit in ordered), default=1.0)
     first = [
         ArticleHit(filing.article_id, filing.title, filing.source_id, filing.published_at, top, True, [filing.peak])
@@ -4381,7 +4387,7 @@ def search_fragments(
         about, aside, lacking = _told_apart(query, fragments, scored, counts)
         listed = hold_back(cap_per_article(about), official, official_share(query, effective))
         ahead, part = _filings_ahead(
-            conn, query, effective, official, company_rows, alone=query.overview and within is effective)
+            conn, query, effective, report_ids(sources), company_rows, alone=query.overview and within is effective)
         shown = {filing.article_id: {block.ord for block in filing.blocks} for filing in ahead}
         listed = ahead + [
             fragment for fragment in listed if fragment.article_id not in shown

@@ -25,6 +25,11 @@ TITLES = {kind: title for kind, _label, title in ON_A_LINE}
 WHOLE = "这篇讲的是什么道理？"
 # 公司财报里没有谁的看法，问的是这一份里的数。
 IN_A_FILING = ("收入和利润为什么变化？", "哪块业务在增长、哪块在下滑？", "存货、应收款和现金流有什么变化？")
+# 财报以外的文件（raw_meta.paper）各问什么。
+IN_A_PAPER = {
+    "prospectus": ("它靠什么赚钱，成本花在哪里？", "它说自己凭什么比对手强？", "它想做成一家什么样的公司？"),
+    "relations": ("管理层怎么解释利润和现金流的变化？", "投资者最担心什么，管理层怎么答？"),
+}
 # 同一位作者认真写过这家公司的有这么多篇，才看得出看法怎么变。
 SEVERAL = 3
 # 以前整篇问过的（没有落在哪一句上），边栏里最多列几条。
@@ -57,9 +62,10 @@ def of_author(name: str, source: str, last: datetime | None, zone: str) -> dict 
 def panel(conn, article: dict, source, sources) -> dict:
     """文章页要的：「问这篇」的几句，和这一篇上问过的。"""
     official = source.kind in OFFICIAL_KINDS
+    here = IN_A_PAPER.get((article["raw_meta"] or {}).get("paper"), IN_A_FILING) if official else (WHOLE,)
     rows = [
         {"text": question, "href": "/search?" + urlencode({"article": article["id"], "q": question}), "here": True}
-        for question in (IN_A_FILING if official else (WHOLE,))
+        for question in here
     ]
     subject = None if official else queries.article_subject(conn, article["id"], [item.id for item in sources])
     if subject:

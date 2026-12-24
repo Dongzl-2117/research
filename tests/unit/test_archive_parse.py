@@ -28,10 +28,13 @@ def test_whitelist_shape():
         "stratechery",
         "heiheiwuchang",
         "company-filings",
+        "company-disclosures",
     ]
     filings = next(source for source in sources if source.id == "company-filings")
-    assert filings.kind == "filing"
-    assert filings.timeline is False
+    papers = next(source for source in sources if source.id == "company-disclosures")
+    assert (filings.kind, papers.kind) == ("filing", "disclosure")
+    assert filings.timeline is False and papers.timeline is False
+    assert filings.author == papers.author  # 都是公司自己写的，按作者筛的时候一起筛
     gudu = next(source for source in sources if source.id == "gudujinhuati")
     assert gudu.kind == "markdown"
     late = next(source for source in sources if source.id == "latepost")

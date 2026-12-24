@@ -523,5 +523,7 @@ def test_amounts_written_in_thousands_and_millions_are_read():
     assert values("成本 2,830千元") == [(2_830_000, "元")]
     assert values("回购 12百万股")[0][0] == 12_000_000
     assert values("NT$989.92 billion，约 9,899.2 亿新台币") == [(989_920_000_000, "TWD")] * 2
+    # 币种写在前面、后面又跟着「元」的，是前面那种钱。
+    assert values("新台币9,899.2亿元，港币33百万元") == [(989_920_000_000, "TWD"), (33_000_000, "HKD")]
     # 后面跟的不是钱、股、人：不是数位。
     assert values("装机 50千瓦时")[0][0] == 50 and values("一亿像素、12百万像素")[-1][0] == 12

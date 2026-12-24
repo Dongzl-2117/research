@@ -145,11 +145,11 @@ IMAGE_COVERAGE = 0.2  # 第一次到最后一次出现之间，带着这张图�
 IMAGE_BATCH = 3  # 同一批文章里一起出现的图达到这么多张，算正文插图（飞书父子文档）
 TAIL_RATIO = 0.25  # 切掉的尾巴里，正文字数不超过模板字数的这个比例
 TAIL_GOOD_MAX = 160
-TAIL_START = 0.35
+TAIL_START = 0.35  # 尾巴只能从全文这个位置之后开始
 IMAGE_WEIGHT = 400
 TAIL_STRONG = 2  # 尾巴里至少两行模板句或模板图，单独一行话题标签不算
 # 文档库（飞书）是作者自己整理的笔记，没有引流尾巴；重复的截图是父子文档共用的正文插图。只去归档头。
-LIBRARY_KINDS = frozenset({"feishu", "filing"})  # 尾巴只能从全文这个位置之后开始
+LIBRARY_KINDS = OFFICIAL_KINDS | {"feishu"}
 
 
 def normalize(text: str) -> str:
