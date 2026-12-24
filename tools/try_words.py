@@ -36,7 +36,7 @@ def texts(conn, name: str) -> list[str]:
     ))[:4000]
 
 
-def read(asked: list[str]) -> list[tuple[str, str, str, str]]:
+def read(asked: list[str]) -> list[tuple[str, str, str, str, str]]:
     settings = Settings.from_env()
     sources = enabled_sources(load_sources(settings.sources_path))
     found = []
@@ -48,8 +48,9 @@ def read(asked: list[str]) -> list[tuple[str, str, str, str]]:
         now = [{**row, "alias_rules": ALIAS_RULES.get(row["name_zh"], {})} for row in was]
         for text in asked:
             pair, left = [], ""
-            for module, rows in (query_words, now), (old_words, was):
+            for module, rows, by_line in (query_words, now, True), (query_words, now, False), (old_words, was, False):
                 retrieval.query_words = module
+                query_words.BY_LINE = by_line
                 terms = retrieval.analyze(conn, text, sources, company_rows=rows, literal=True).terms
                 conn.commit()
                 pair.append("、".join(
@@ -58,7 +59,7 @@ def read(asked: list[str]) -> list[tuple[str, str, str, str]]:
                     left = text.lower()
                     for term in sorted((term.text.lower() for term in terms), key=len, reverse=True):
                         left = left.replace(term, "·")
-            found.append((text, pair[1], pair[0], left.strip("· ")))
+            found.append((text, pair[2], pair[1], left.strip("· "), pair[0]))
     return found
 
 
@@ -72,7 +73,11 @@ if __name__ == "__main__":
             found = sorted((row for part in parts for row in part), key=lambda row: asked.index(row[0]))
             changed = [row for row in found if row[1] != row[2]]
             print(f"== {name} 一共 {len(found)} 变了 {len(changed)}，{time.time() - began:.0f} 秒", flush=True)
-            for text, was, now, _left in changed:
+            for text, was, now, _left, _line in changed:
                 print(f"{text}：{was} → {now}")
-            lost = [f"{text}[{left}]" for text, _was, _now, left in found if left]
+            print("按行：")
+            for text, _was, now, _left, line in found:
+                if line != now:
+                    print(f"{text}：{now} ⇒ {line}")
+            lost = [f"{text}[{left}]" for text, _was, _now, left, _line in found if left]
             print("改后还丢字的", len(lost), " ".join(lost[:60]), flush=True)

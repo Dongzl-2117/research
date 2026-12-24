@@ -309,6 +309,12 @@ def words(
                 found.append((start, end, word))
     if alone and _half_a_name(pieces, found, written, skipped):
         return [_text(pieces)]
+    if BY_LINE:
+        for line in lines:
+            left, right = line[0].start, line[-1].end
+            inside = [span for span in found if left <= span[0] < right]
+            if len(line) < len(pieces) and _half_a_name(line, inside, written, skipped, clause=True):
+                found = [*(span for span in found if span not in inside), (left, right, _text(line))]
     return list(dict.fromkeys(word for _start, _end, word in sorted(found)))
 
 
@@ -448,8 +454,12 @@ def _typed_alone(
     return bool(lost) and written(_text(pieces)) >= least and min(_seams(pieces, written, total)) >= SINGLES
 
 
+BY_LINE = False
+
+
 def _half_a_name(
     pieces: Sequence[Piece], found: Sequence[tuple[int, int, str]], written: Written, skipped: Callable[[str], bool],
+    clause: bool = False,
 ) -> bool:
     """整句是一个名字，只认出了半截，那半截是另一样东西：「天味食品」剩「味食品」，找来的全是绝味食品；「六个核桃」剩
     「核桃」，「王小卤」剩「王小」。照原样找，库里没写过就照实说一段也没有。
@@ -467,6 +477,8 @@ def _half_a_name(
     start, end, word = found[0]
     before = [piece for piece in pieces if piece.end <= start and not _idle(piece)]
     after = [piece for piece in pieces if piece.start >= end]
+    if any(piece.kind == "v" for piece in before) or clause and any(piece.kind in "vadp" for piece in after):
+        return False
     if (before or after) and not written(word):
         return True  # 剩下的半截库里一段也没写
     if before and before[0].kind == "m" and all(piece.kind in NUMBER_TYPES for piece in before):
