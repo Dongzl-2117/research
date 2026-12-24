@@ -323,6 +323,53 @@ def test_a_bracket_that_reaches_the_figure_on_its_left_does_not_join_it():
     assert table.rows[1:] == [["收入", "100.0", "2,358,198"], ["期内利润", "21.2", "(1,489,270)"]]
 
 
+@pytest.mark.parametrize("amount", ["(1,489,270)", "19,395,959"])
+def test_a_dash_half_a_letter_away_from_a_figure_is_an_empty_cell(amount):
+    """「– (10,222,746)」「– 19,395,959」：前一列没有数，写着短横，右边那一列的数撑到了它跟前。贴着数的才是负号。"""
+    found = row(100, "", "调整", "总计", rights=(330, 400)) + row(120, "收入", "2,924", "2,358,198", rights=(330, 400))
+    wide = chars("成本", 50, 140) + chars("–", 0, 140, right=330) + chars(amount, 336, 140)
+    found += [replace(c, size=16) for c in wide]
+    found += row(160, "利润", "–12,345", "–870,928", rights=(330, 400))
+    table = table_of(found, right=410)
+    assert table.rows[2:] == [["成本", "–", amount], ["利润", "–12,345", "–870,928"]]
+
+
+def test_one_cell_across_two_columns_does_not_make_them_one():
+    """「(0.2)个百分点」一格压着「金额」「%」两列：别的行都有两个数，还是两列，这一格归右边对齐的那一列。"""
+    rights = (220, 300, 344)
+    rows = [("总收入", "55,465", "(4,546)", "(7.6)"), ("车务", "254", "(191)", "(303.2)"),
+            ("商务", "3,660", "(113)", "(3.0)"), ("所得税", "1,196", "307", "20.4")]
+    found = row(100, "", "2025年", "金额", "%", rights=rights) + row(200, "边际比率", "14.4%", rights=rights)
+    found += [c for i, cells in enumerate(rows) for c in row(120 + 16 * i, *cells, rights=rights)]
+    found += chars("(0.2)个百分点", 0, 200, right=344)
+    table = table_of(found, right=344)
+    assert table.rows == [["", "2025年", "金额", "%"], *map(list, rows), ["边际比率", "14.4%", "", "(0.2)个百分点"]]
+
+
+def test_a_range_with_a_wide_gap_does_not_make_two_columns():
+    """「4.00% –25.00%」中间空了小半个字，上下几行都这样：是一格里的「几到几」，不拆成两列。"""
+    found = row(100, "", "2025年", "2024年") + row(152, "稳定期增长率", "2.00%", "2.00%")
+    for base, label, *pairs in ((120, "预测期增长率", ("4.00%", "–25.00%"), ("2.00%", "–15.30%")),
+                                (136, "息税前利润率", ("0.01%", "–5.40%"), ("0.03%", "–5.75%")),
+                                (168, "折现率", ("9.50%", "–13.10%"), ("10.55%", "–13.40%"))):
+        found += chars(label, 50, base)
+        for right, (low, high) in zip((300, 400), pairs, strict=True):
+            found += chars(high, 0, base, right=right) + chars(low, 0, base, right=right - width_of(high) - 3)
+    table = table_of(found)
+    assert table.rows[0] == ["", "2025年", "2024年"]
+    assert table.rows[1] == ["预测期增长率", "4.00%–25.00%", "2.00%–15.30%"]
+
+
+def test_a_range_in_one_cell_is_written_without_a_gap():
+    """「4,679-5,867」「2.24%-4.50%」：一格里的「几到几」照原样连着写。隔开一个空，后半截看着像负数。"""
+    rows = [["矿区", "发热量", "利率"], ["东山", "4,679-5,867", "2.24%-4.50%"], ["西山", "4,475-4,808", "3.00%-3.98%"]]
+    table, = grid_tables(_framed(rows, (50, 200, 300, 400)))[0]
+    assert table.rows == rows
+    found = row(100, "", "2025年", "2024年") + row(120, "商誉", "12,345,678.90", "22,345,678.90")
+    assert table_of(found + row(140, "增长率", "2.00%–15.30%", "4.00%–25.00%")).rows[2] == [
+        "增长率", "2.00%–15.30%", "4.00%–25.00%"]
+
+
 def test_a_long_amount_that_touches_its_name_is_cut_off():
     """金额写到分、顶满了一格，离项目名只有半个字：旁边还有别的数，是表里的一行，照样切开。"""
     rights = (215.5, 340)
@@ -1640,6 +1687,184 @@ def test_a_small_table_with_a_note_column_takes_its_years_from_the_statement_abo
     assert below.rows == [["", "", "2025年 人民币元", "2024年 人民币元"], ["每股盈利", "11", "1.22", "0.82"]]
 
 
+def test_a_small_table_in_cents_takes_its_years_and_hands_them_on():
+    """「港仙」「千港元」也是单位：每股盈利、收益分析两截都照利润表写明是哪一年。"""
+    found = (row(100, "", "2025年", "2024年") + row(116, "收益", "49,242", "43,432")
+             + row(131, "税项支出", "(208)", "(151)")
+             + row(160, "", "港仙", "港仙") + row(176, "每股盈利", "244.0", "200.3")
+             + row(205, "", "千港元", "千港元") + row(221, "佣金及奖励", "9,489", "7,319"))
+    _above, share, split = tables_in(spaced_tables(to_lines(found), 50, 400, []))
+    assert share.rows[0] == ["", "2025年 港仙", "2024年 港仙"]
+    assert split.rows[0] == ["", "2025年 千港元", "2024年 千港元"]
+
+
+@pytest.mark.parametrize("between, names", [
+    ("", ["", "九个月 2026年9月30日 美元", "九个月 2025年9月30日 美元"]),
+    ("– 其中：", ["", "九个月 2026年9月30日 美元", "九个月 2025年9月30日 美元"]),
+    ("以下数字已扣除一次性项目。", ["", "美元", "美元"]),
+])
+def test_the_lower_half_of_a_ruled_statement_takes_the_period_too(between, names):
+    """上半张折了行、照横线读，下半张「每股盈利」靠对齐读，只重印了单位：也要写明是哪一期。中间最多隔一行「其中：」。"""
+    above = Table([["", "九个月 2026年9月30日 百万美元", "九个月 2025年9月30日 百万美元"],
+                   ["净利息收益", "27,540", "25,598"]],
+                  100, 180, 1, 1, (44, 250, 350), True, 1, 44, 400, rights=(302, 402))
+    found = (chars(between, 50, 195) + row(212, "", "美元", "美元") + row(228, "每股盈利", "1.27", "0.93")
+             + row(244, "每股股息", "0.65", "0.56"))
+    *_, below = [b.table for b in zone_blocks(page_of(found), [above], to_lines(found), EM, 16) if b.table]
+    assert below.rows[0] == names
+
+
+def test_the_lower_half_without_any_names_takes_those_of_the_ruled_half():
+    above = Table([["", "2026年", "2025年"], ["净利息收益", "34,552", "32,362"]],
+                  100, 180, 1, 1, (44, 250, 350), True, 1, 44, 400, rights=(302, 402))
+    found = (chars("– 其中：", 50, 195) + row(212, "海外银行", "16,991", "15,966")
+             + row(228, "本地银行", "4,073", "3,780"))
+    *_, below = [b.table for b in zone_blocks(page_of(found), [above], to_lines(found), EM, 16) if b.table]
+    assert below.rows == [["", "2026年", "2025年"], ["海外银行", "16,991", "15,966"], ["本地银行", "4,073", "3,780"]]
+
+
+def test_a_last_column_in_points_still_lines_up_with_the_statement_above():
+    """利润率那几行的最后一列写着「0.3个百分点」，比上面的数伸得远：还是同一张表的那几列。"""
+    rights = (200, 260, 320, 380)
+    found = (row(100, "", "2026年", "2025年", "2024年", "变动", rights=rights)
+             + row(116, "收入", "3,412", "3,216", "9,871", "6%", rights=rights)
+             + row(131, "利润", "451", "400", "1,246", "13%", rights=rights)
+             + row(200, "经营利润率", "13.2%", "12.4%", "12.6%", "0.8个百分点", rights=(200, 260, 320, 420)))
+    _above, below = tables_in(spaced_tables(to_lines(found), 50, 420, []))
+    assert below.rows[0] == ["", "2026年", "2025年", "2024年", "变动"]
+
+
+def test_units_printed_in_one_run_do_not_cut_the_years_off():
+    """「附注人民币千元人民币千元」挨得紧，连成一截，从数字列左边很远的地方印起：还是表头，上面的年份不丢。"""
+    found = (row(100, "", "2026年", "2025年", rights=(320, 380)) + chars("附注", 240, 114)
+             + row(114, "", "人民币千元", "人民币千元", rights=(320, 380))
+             + chars("期内应占溢利归因于：", 50, 142) + row(158, "本公司拥有人", "813", "266", rights=(320, 380))
+             + row(174, "非控股权益", "96", "45", rights=(320, 380)))
+    assert table_of(found, right=380).rows[0] == ["附注", "2026年 人民币千元", "2025年 人民币千元"]
+
+
+def test_dates_printed_in_one_run_do_not_cut_the_years_off():
+    """「十二月三十一日」连着印四遍，比头一行的几个小数宽得多。"""
+    rights = (200, 274, 348, 422)
+    found = (row(100, "", "2025年", "2024年", "2025年", "2024年", rights=rights)
+             + row(114, "", *["十二月三十一日"] * 4, rights=rights)
+             + row(142, "远期合约", "27", "202", "287", "549", rights=rights)
+             + row(158, "总计", "607", "320", "264", "322", rights=rights))
+    assert table_of(found, right=422).rows[0] == [
+        "", *(f"{year}年 十二月三十一日" for year in (2025, 2024, 2025, 2024))]
+
+
+@pytest.mark.parametrize("label", [
+    ("普通股（每股面值0.01美元；", "已授权1,000百万股股份；", "已发行的339百万股、355百万股股份；",
+     "发行在外的339百万股）"),
+    ("每股面值0.01美元的普通股；", "已授权发行的1,000百万股股份；", "分别于2026年以及2025年",
+     "发行在外的339百万股股份"),
+])
+def test_the_share_capital_row_folded_over_semicolons_does_not_end_the_table(label):
+    """股本那一行的说明折成几行，中间有分号：后面的库存股份、股东权益还在同一张表里，写得明是哪一年。"""
+    *folded, last = label
+    found = (row(100, "", "2026年", "2025年") + row(116, "负债总额", "4,312", "4,415")
+             + row(131, "少数股东权益", "38", "41"))
+    for i, text in enumerate(folded):
+        found += chars(text, 50, 146 + 13 * i)
+    found += row(146 + 13 * len(folded), last, "3", "4") + row(201, "库存股份", "(14)", "(28)") + row(
+        216, "股东权益总额", "5,630", "5,728")
+    table = table_of(found)
+    assert table.rows[0] == ["", "2026年", "2025年"]
+    assert [r[1:] for r in table.rows[-3:]] == [["3", "4"], ["(14)", "(28)"], ["5,630", "5,728"]]
+
+
+def test_a_sentence_ending_in_a_semicolon_below_a_table_stays_outside():
+    found = (row(100, "", "2026年", "2025年") + row(116, "负债总额", "4,312", "4,415")
+             + row(131, "少数股东权益", "38", "41") + chars("以上各项都不含本年已经售出的几块业务；", 50, 146)
+             + chars("下文另有说明", 50, 159) + chars("见下表", 50, 172)
+             + row(190, "甲类", "13", "7", "22", rights=(180, 240, 330)))
+    table, *_ = tables_in(spaced_tables(to_lines(found), 50, 400, []))
+    assert table.rows[-1] == ["少数股东权益", "38", "41"]
+
+
+def test_names_packed_into_one_run_are_still_the_header():
+    """「库存量 生产量比上年增减（%）…」几个长列名挨得紧，连成一截；最左边两列「主要产品 | 单位」离数字又远。"""
+    rights = (230, 280, 385, 490)
+    found = (row(100, "主要产品", "产量", "销量", "产量比上年增减（%）", "销量比上年增减（%）", rights=rights)
+             + chars("单位", 110, 100)
+             + row(116, "矿山甲", "82,743", "83,161", "21.19", "22.68", rights=rights) + chars("千克", 110, 116)
+             + row(131, "矿山乙", "878,180", "884,943", "4.85", "7.35", rights=rights) + chars("吨", 110, 131))
+    assert table_of(found, right=490).rows[0][-4:] == ["产量", "销量", "产量比上年增减（%）", "销量比上年增减（%）"]
+
+
+def test_years_packed_into_one_run_beside_the_unit_are_the_header():
+    """「上市日期 | 港币分 | 2021年2022年2023年」：左边一栏别的字，几个年份连成一截。"""
+    rights = (290, 325, 360)
+    found = (chars("上市日期", 50, 100) + chars("港币分", 150, 100) + chars("2023年2024年2025年", 0, 100, right=360)
+             + chars("普通中期", 150, 122) + row(122, "", "60", "62", "82", rights=rights)
+             + chars("普通末期", 150, 138) + row(138, "", "68", "72", "115", rights=rights))
+    assert table_of(found, right=360).rows[0][1:] == ["2023年", "2024年", "2025年"]
+
+
+def test_a_slash_is_an_empty_cell_not_a_word():
+    """「冶炼产品 | 元/吨 | 126,668 | / | / | 2.65 | /」夹在中间，不把后面的「综合毛利率」切成另一张表。"""
+    rights = (200, 250, 300, 350, 400)
+    found = (row(100, "", "成本 2026年", "2025年", "环比", "毛利率", "上年", rights=rights)
+             + row(116, "矿产品", "9,692", "9,717", "0.26", "44.74", "36.75", rights=rights)
+             + row(131, "冶炼产品", "126,668", "/", "/", "2.65", "/", rights=rights)
+             + chars("综合毛利率", 50, 146) + chars("37.75", 0, 146, right=350) + chars("31.40", 0, 146, right=400))
+    assert table_of(found).rows[-2:] == [["冶炼产品", "126,668", "/", "/", "2.65", "/"],
+                                         ["综合毛利率", "", "", "", "37.75", "31.40"]]
+
+
+def test_a_label_printed_at_both_ends_folds_without_ending_the_table():
+    """对账表左右两头都印着项目名，两头一起折行：折下来的那一行不是新的表头。"""
+    def both(base, label, *values):
+        return chars(label, 50, base) + row(base, "", *values, label, rights=(260, 320, 440))
+    found = (row(100, "", "分部资料", "合并收入表", rights=(260, 320)) + both(116, "投资回报", "12,595", "12,993")
+             + both(131, "保险合约及所持再保险", "", "") + both(145, "合约的开支", "(10,437)", "(10,821)")
+             + both(160, "其他开支", "(726)", "(846)"))
+    table = table_of(found, right=440)
+    assert table.rows[0][1:3] == ["分部资料", "合并收入表"]
+    assert [r[1:3] for r in table.rows[1:]] == [
+        ["12,595", "12,993"], ["", ""], ["(10,437)", "(10,821)"], ["(726)", "(846)"]]
+
+
+def test_a_group_name_over_two_years_is_not_cut_in_two():
+    """「智能设备业务集团」压着「二零二六 | 二零二五」两列、差不多一样宽：几组列就几个名字，不从中间切开。
+
+    年份不带「年」也认。
+    """
+    rights = (200, 254, 320, 374)
+    found = (chars("智能设备业务集团", 167, 100) + chars("基础设施业务集团", 287, 100)
+             + row(114, "", "二零二六", "二零二五", "二零二六", "二零二五", rights=rights)
+             + row(130, "折旧", "423,451", "361,793", "121,397", "146,671", rights=rights)
+             + row(146, "财务费用", "199,552", "174,241", "225,419", "116,148", rights=rights))
+    assert table_of(found, right=374).rows[0] == [
+        "", "智能设备业务集团 二零二六", "智能设备业务集团 二零二五",
+        "基础设施业务集团 二零二六", "基础设施业务集团 二零二五"]
+
+
+def test_two_names_side_by_side_in_each_group_are_still_two_names():
+    """「中国业务 海外业务」挨着印成一截，中间宽出小半个字：一组两列各有各的名字。"""
+    rights = (200, 246, 312, 358)
+    found = (row(100, "", "中国业务", "海外业务", "中国业务", "海外业务", rights=rights)
+             + row(114, "", "2026年", "2026年", "2025年", "2025年", rights=rights)
+             + row(130, "收入", "423,451", "361,793", "121,397", "146,671", rights=rights)
+             + row(146, "成本", "199,552", "174,241", "225,419", "116,148", rights=rights))
+    assert table_of(found, right=358).rows[0] == [
+        "", "中国业务 2026年", "海外业务 2026年", "中国业务 2025年", "海外业务 2025年"]
+
+
+@pytest.mark.parametrize("edges", [(50, 150, 250, 350, 420), (50, 150, 250, 350)])
+def test_a_row_of_names_cut_by_the_page_break_is_put_together(edges):
+    """「分产品 | 本期金额 | 本期占总成本」印在页底，「比例(%)」到了下一页；最右边空着的一列下一页可能没读出来。"""
+    above = Table([["分行业", "本期金额", "本期占总成本比例(%)", "较上年同期变动比例(%)", "说明"],
+                   ["软件", "831,626", "100.00", "9.46", ""],
+                   ["分产品", "本期金额", "本期占总成本", "较上年同", "说明"]],
+                  500, 780, 1, 1, (50, 150, 250, 350, 420), True, 1, 50, 450)
+    names, body = ["", "", "比例(%)", "期变动比例(%)", ""], ["个人业务", "690,273", "83.00", "11.80", ""]
+    below = Table([names[:len(edges)], body[:len(edges)]], 60, 120, 2, 1, edges, True, 2, 50, 450)
+    assert join_tables(above, below)
+    assert above.rows[-2:] == [["分产品", "本期金额", "本期占总成本比例(%)", "较上年同期变动比例(%)", "说明"], body]
+
+
 @pytest.mark.parametrize("columns, named", [(6, True), (3, False)])
 def test_a_table_below_the_notes_takes_the_names_above_only_when_many_columns_line_up(columns, named):
     rights = tuple(170 + 50 * i for i in range(columns))
@@ -2333,6 +2558,28 @@ def test_names_almost_touching_are_cut_where_each_ends_over_its_figures(rights, 
     found += (row(120, "年初", "1,391", "12,345", "26,145", rights=rights)
               + row(136, "年末", "1,342", "10,117", "19,872", rights=rights))
     assert table_of(found).rows[0] == ["", *names]
+
+
+def test_note_numbers_with_a_letter_are_cut_between_columns():
+    """「（附注20）（附注18(d)）（附注21）」连成一截：括号里又有括号的也是一个附注号，一列一个。"""
+    rights = (200, 262, 330)
+    notes = [c for text, x in (("（附注20）", 150), ("（附注18(d)）", 200), ("（附注21）", 265))
+             for c in chars(text, x, 114)]
+    found = (row(100, "", "银行借款", "公司款项", "应付债券", rights=rights) + notes
+             + row(130, "年初", "1,391,220", "2,210", "26,145,300", rights=rights)
+             + row(146, "年末", "1,342,870", "1,117", "19,872,410", rights=rights))
+    assert table_of(found).rows[0] == ["", "银行借款 （附注20）", "公司款项 （附注18(d)）", "应付债券 （附注21）"]
+
+
+def test_a_date_folded_in_the_middle_of_a_name_belongs_to_that_column_only():
+    """「2024年 | 5月31日 | （完成日期）至 | 12月31日期间」一列折成四行，正好压在三列正当中：不管左右两列。"""
+    rights = (190, 280, 370)
+    found = (chars("2024年", 0, 72, right=280) + chars("5月31日", 0, 86, right=280)
+             + chars("（完成日期）至", 0, 100, right=280)
+             + row(114, "", "2025年", "12月31日期间", "2025年", rights=rights)
+             + row(130, "收入", "13,912", "22,105", "26,145", rights=rights)
+             + row(146, "成本", "13,428", "11,171", "19,872", rights=rights))
+    assert table_of(found).rows[0] == ["", "2025年", "2024年 5月31日 （完成日期）至 12月31日期间", "2025年"]
 
 
 def test_a_gap_wider_than_the_others_parts_two_names():
