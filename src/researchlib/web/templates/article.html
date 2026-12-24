@@ -2,7 +2,8 @@
 {% from "_ask_icons.html" import onward, up %}
 {% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% if filing or filed or spoken %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endif %}{% endblock %}
 {% set shelf = filing.shelf if filing else none %}
-{% set issuer = spoken.company if spoken else none %}
+{# 财报以外的官方文件（招股书、投资者问答、逐字稿）没有前后几期，照样回到这家公司的「财报」一栏。 #}
+{% set issuer = (spoken or filing).company if spoken or filing else none %}
 {% block body %}
 <div class="reading" data-article="{{ article.id }}">
 <div class="reader-grid">

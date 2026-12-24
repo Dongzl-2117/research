@@ -43,6 +43,10 @@ jobs:
               - 'requirements*.lock'
             retrieval:
               - 'src/researchlib/retrieval.py'
+              - 'src/researchlib/query_words.py'
+              - 'src/researchlib/wordings.py'
+              - 'src/researchlib/people.py'
+              - 'src/researchlib/brands.py'
               - 'src/researchlib/financial_evidence.py'
               - 'src/researchlib/chunks.py'
               - 'src/researchlib/textutil.py'

@@ -266,6 +266,10 @@ def test_llms_txt_says_no_login_and_how_to_wait(conn, settings):
     assert "Cloudflare Access" not in text and "不用登录" in text
     assert "get_answer" in text and "429" in text
     assert f"最近 24 小时最多 {ask_module.DAILY_LIMIT} 次" in text
+    # 公司自己的文件说清楚在库里、怎么单独查，不混在作者名单里。
+    authors = next(line for line in text.splitlines() if "当前作者：" in line)
+    assert "方伟" in authors and "公司财报" not in authors
+    assert "source=company-filings" in text and "source=company-disclosures" in text
 
 
 def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, settings, monkeypatch):
