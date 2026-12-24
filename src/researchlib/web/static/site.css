@@ -1810,7 +1810,9 @@ tbody tr:hover td { background: var(--accent-softer); }
 
 .company-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 24px; }
 .company-head .head-actions { margin: 0; }
-.tabs { display: flex; gap: 0 26px; margin: 16px 0 0; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+/* 合上的折叠屏（382 宽）上，「报告 概览 判断 1186 文章 1829 财报 24」要一眼看得全。 */
+.tabs { display: flex; gap: 0 18px; margin: 16px 0 0; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+@media (min-width: 600px) { .tabs { gap: 0 26px; } }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs a { position: relative; display: inline-flex; align-items: baseline; gap: 6px; padding: 10px 2px 11px; color: var(--ink-3); font-size: 15px; font-weight: 500; white-space: nowrap; }
 .tabs a .num { color: var(--ink-4); font-size: 12.5px; font-weight: 400; }
