@@ -39,8 +39,10 @@ def passage(text: str, at: int = 5, one: Filing = YEAR) -> Passage:
 PASSAGES = [passage(SOLD), passage(SHUT, 8), passage(FEE, 9, HALF)]
 
 
-def reply(*words: tuple[str, int, str]) -> str:
-    return json.dumps({"words": [{"name": name, "at": at, "say": say} for name, at, say in words]}, ensure_ascii=False)
+def reply(*words: tuple[str, int, str], point: str = "钱从哪来") -> str:
+    """模型交回来的样子：一件要紧的事，下面是替它找来的几处。"""
+    return json.dumps({"list": [{"point": point, "found": [
+        {"name": name, "at": at, "say": say} for name, at, say in words]}]}, ensure_ascii=False)
 
 
 @pytest.mark.parametrize(("heading", "told"), [
@@ -127,9 +129,21 @@ def test_a_long_quote_is_sent_back():
     assert not kept and wrong == [f"「{name}」抄得太长，只留最说明问题的一两句" for name in ("开店", "仓储")]
 
 
-@pytest.mark.parametrize("said", ["", "没有合适的", "[]", '{"words": "没有"}', '{"words": [3, null]}'])
+@pytest.mark.parametrize("said", [
+    "", "没有合适的", "[]", '{"list": "没有"}', '{"list": [3, null, {"point": "钱从哪来", "found": "没有"}]}',
+    '{"list": [{"point": " ", "found": [{"name": "收费", "at": 1, "say": "该模式行之有效。"}]}]}', '{"words": [3]}'])
 def test_a_reply_that_is_not_a_list_of_quotes(said):
     assert checked(said, PASSAGES).words == []
+
+
+def test_each_quote_says_which_point_it_is_about():
+    """没找到原话的事照样算一件：定稿时看得到空着的是哪一件。"""
+    fee = {"name": "成交才收费", "at": 3, "say": "sellers ship directly to buyers."}
+    kept, wrong, points = checked(json.dumps({"list": [
+        {"point": "钱从商家来", "found": [fee]}, {"point": "货不归它", "found": []},
+        {"point": "离不开两个大客户", "found": [dict(zip(("name", "at", "say"), GOOD, strict=True))]}]}), PASSAGES)
+    assert [(one["name"], one["about"]) for one in kept] == [("成交才收费", 1), ("两个大客户", 3)] and not wrong
+    assert points == ["钱从商家来", "货不归它", "离不开两个大客户"]
 
 
 def answering(monkeypatch, *replies) -> list:
@@ -151,7 +165,7 @@ GOOD = ("两个大客户", 2, "前两大客户分别占本年收入的22%和17%"
 def test_the_model_sees_which_filing_and_chapter_a_passage_is_in(monkeypatch):
     asked = answering(monkeypatch, reply(GOOD))
     kept, wrong, points = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
-    assert [one["name"] for one in kept] == ["两个大客户"] and not wrong and not points and len(asked) == 1
+    assert [one["name"] for one in kept] == ["两个大客户"] and not wrong and points == ["钱从哪来"] and len(asked) == 1
     system, given = (message["content"] for message in asked[0])
     assert "110 个汉字" in system and "60 个词" in system
     assert given.startswith("甲公司\n\n《2025年年度报告》，2025-12-31 发布\n\n## 业务回顾\n[1] 我们向加盟商")
@@ -161,12 +175,12 @@ def test_the_model_sees_which_filing_and_chapter_a_passage_is_in(monkeypatch):
 def test_a_wrong_quote_is_asked_for_once_more(monkeypatch):
     made_up = ("自营", 1, "我们自己经营全部门店")
     fee = ("成交才收费", 3, "sellers ship directly to buyers.")
-    first = json.dumps({"list": ["钱从加盟商来"], **json.loads(reply(GOOD, made_up))}, ensure_ascii=False)
-    asked = answering(monkeypatch, first, reply(GOOD, fee))
+    first = reply(GOOD, made_up)
+    asked = answering(monkeypatch, first, reply(GOOD, fee, point="钱从加盟商来"))
     usage: dict = {}
     kept, wrong, points = in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, usage)
     assert [one["name"] for one in kept] == ["两个大客户", "成交才收费"] and not wrong and usage == {"calls": 2}
-    assert points == ["钱从加盟商来"]  # 改的那一次没再写，用头一次写的
+    assert points == ["钱从加盟商来"]
     assert asked[1][-2] == {"role": "assistant", "content": first}
     assert "- 「自营」：「我们自己经营全部门店」在财报里找不到" in asked[1][-1]["content"]
 
@@ -179,33 +193,39 @@ def test_a_worse_second_try_is_not_taken(monkeypatch):
 
 def test_nothing_usable_is_a_failure_and_nothing_found_is_not(monkeypatch):
     made_up = reply(("自营", 1, "我们自己经营全部门店"))
-    answering(monkeypatch, made_up, made_up, '{"list": ["钱从哪来"], "words": []}')
+    answering(monkeypatch, made_up, made_up, reply())
     with pytest.raises(LLMError, match="一处能用的也没交回来：「自营」"):
         in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {})
     assert in_their_words.pick(SETTINGS, in_their_words.PROMPT, "甲公司", PASSAGES, {}) == ([], [], ["钱从哪来"])
 
 
 def test_the_final_few_are_chosen_and_ordered(monkeypatch):
-    """定稿只看摘出来的几处。留哪几处、照什么顺序听它的，不认得的编号不算，没留的记下为什么。"""
+    """定稿只看摘出来的几处，挂在各自那件事下面。留哪几处、照什么顺序听它的，不认得的编号不算，没留的记下为什么。"""
     words = checked(reply(
         ("该模式", 1, "该模式行之有效。"), GOOD, ("成交才收费", 3, "sellers ship directly to buyers.")), PASSAGES).words
+    words[2]["about"] = 3
     asked = answering(monkeypatch, json.dumps(
-        {"learn": {"1": "", "3": "货不归它，成交了才收钱"}, "keep": [3, 9, 2, 3, "1"], "drop": {"1": "空话"}}))
-    kept, why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", words, {})
+        {"learn": {"A": "", "C": "货不归它，成交了才收钱"}, "keep": ["C", "K", "B", "C", 1], "drop": {"A": "空话"}}))
+    heads = ["## 钱从哪来", "## 离了谁不行", "## 货归谁"]
+    kept, why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, words, {})
     assert [one["name"] for one in kept] == ["成交才收费", "两个大客户"]
     assert why == {"kept": ["货不归它，成交了才收钱", ""], "left": [
-        {"name": "该模式", "said": "该模式行之有效。", "learn": "", "why": "空话"}]}
+        {"name": "该模式", "said": "该模式行之有效。", "about": 1, "learn": "", "why": "空话"}]}
     assert asked[0][1]["content"] == (
-        "甲公司\n\n1. 该模式：该模式行之有效。\n2. 两个大客户：前两大客户分别占本年收入的22%和17%\n"
-        "3. 成交才收费：sellers ship directly to buyers.")
-    assert in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", [], {}) == ([], {}) and len(asked) == 1
+        "甲公司\n\n## 钱从哪来\nA. 该模式：该模式行之有效。\nB. 两个大客户：前两大客户分别占本年收入的22%和17%\n\n"
+        "## 离了谁不行\n（没找到）\n\n## 货归谁\nC. 成交才收费：sellers ship directly to buyers.")
+    assert in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, [], {}) == ([], {})
+    assert len(asked) == 1
 
 
-@pytest.mark.parametrize("said", ["都留", "{}", '{"keep": "1"}'])
-def test_a_choice_that_cannot_be_read_is_a_failure(monkeypatch, said):
-    answering(monkeypatch, said)
+@pytest.mark.parametrize("said", ["都留", "{}", '{"keep": "A"}'])
+def test_a_choice_that_cannot_be_read_is_asked_for_once_more(monkeypatch, said):
+    words = checked(reply(GOOD), PASSAGES).words
+    answering(monkeypatch, said, '{"keep": ["A"]}', said, said)
+    kept, _why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", ["钱从哪来"], words, {})
+    assert [one["name"] for one in kept] == ["两个大客户"]
     with pytest.raises(LLMError, match="定稿"):
-        in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", checked(reply(GOOD), PASSAGES).words, {})
+        in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", ["钱从哪来"], words, {})
 
 
 THESES = {"theses": [
@@ -221,16 +241,27 @@ def test_the_theses_are_numbered_as_they_are_shown(monkeypatch):
     asked = answering(monkeypatch, json.dumps({"words": [
         {"thesis": 2, "at": 1, "say": fee}, {"thesis": 1, "at": 2, "say": "两国门店数量仍有所减少"},
         {"thesis": 3, "at": 2, "say": GOOD[2]}]}, ensure_ascii=False), '{"words": []}')
+    views = on_theses._views(THESES)
     kept, wrong, _points = in_their_words.pick(
-        SETTINGS, on_theses.PROMPT, on_theses._asked("甲公司", THESES), PASSAGES, {}, on_theses._numbered(names))
+        SETTINGS, on_theses.PROMPT, "\n\n".join(views), PASSAGES, {}, on_theses._numbered(names))
     # 没有第 3 条看法：请它改；改回来是空的，还用第一次对的两处。
-    assert [(one["name"], one["said"]) for one in kept] == [
-        ("加盟费是主要收入", fee), ("关店潮说明加盟商不赚钱", "……两国门店数量仍有所减少……")]
+    assert [(one["name"], one["about"], one["said"]) for one in kept] == [
+        ("加盟费是主要收入", 2, fee), ("关店潮说明加盟商不赚钱", 1, "……两国门店数量仍有所减少……")]
     assert len(wrong) == 1 and len(asked) == 2
     system, given = (message["content"] for message in asked[0])
     assert "怎么抄：" in system and "一处最多 110 个汉字" in system
-    assert "看法 1：关店潮说明加盟商不赚钱\n判断：加盟商在亏钱\n争在哪里：有人说只是换址\n" in given
+    assert given.startswith("看法 1：关店潮说明加盟商不赚钱\n判断：加盟商在亏钱\n争在哪里：有人说只是换址\n\n")
     assert "\n\n看法 2：加盟费是主要收入\n理由：收得多\n\n《2025年年度报告》" in given  # 判断和标题一字不差的不写两遍
+
+
+def test_a_quote_is_set_under_its_own_thesis_when_choosing(monkeypatch):
+    """看法用数字、原话用字母：都用数字的时候，模型交回来的是第几条看法，配的全错了位。"""
+    views = on_theses._views(THESES)
+    words = [{"name": "", "said": "只占收入的3%", "about": 2}, {"name": "", "said": "关了312家", "about": 1}]
+    asked = answering(monkeypatch, '{"keep": []}')
+    in_their_words.choose(SETTINGS, on_theses.CHOOSE, "甲公司", views, words, {}, lambda one: one["said"])
+    assert asked[0][1]["content"] == (
+        f"甲公司\n\n{views[0]}\nB. 关了312家\n\n{views[1]}\nA. 只占收入的3%")
 
 
 def test_only_the_english_ones_are_translated(monkeypatch):

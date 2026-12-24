@@ -565,17 +565,24 @@ def told(conn, settings, monkeypatch) -> dict:
 
 
 def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int = 0) -> None:
-    """模型挑这几处；英文的都译成同一句。写的是第几条论点的（数字），是配给论点的。定稿的时候最后 left 处不留。"""
+    """模型挑这几处，一处讲一件要紧的事；英文的都译成同一句。写的是第几条论点的（数字），是配给论点的。定稿的时候最后
+    left 处不留。"""
     def chat(_settings, messages, *, usage, json_object):
-        if messages[0]["content"] in (in_their_words.CHOOSE, on_theses.CHOOSE):
-            return json.dumps({"keep": list(range(1, len(words) + 1 - left))}), "synthetic"
-        asked.append(messages[-1]["content"])
-        kind = {in_their_words.PROMPT: (str, "name"), on_theses.PROMPT: (int, "thesis")}[messages[0]["content"]]
-        at = {say: next(int(found[1]) for found in re.finditer(r"^\[(\d+)\] (.*(?:\n(?!\[|\n).*)*)", asked[-1], re.M)
+        system, given = (message["content"] for message in messages)
+        if system in (in_their_words.CHOOSE, on_theses.CHOOSE):
+            listed = re.findall(r"^([A-Z])\. ", given, re.M)
+            return json.dumps({"keep": listed[:len(listed) - left]}), "synthetic"
+        asked.append(given)
+        at = {say: next(int(found[1]) for found in re.finditer(r"^\[(\d+)\] (.*(?:\n(?!\[|\n).*)*)", given, re.M)
                         if say in found[2]) for _name, say in words}
-        return json.dumps({"words": [
-            {kind[1]: name, "at": at[say], "say": say} for name, say in words if isinstance(name, kind[0])
-        ]}, ensure_ascii=False), "synthetic"
+        if system == on_theses.PROMPT:
+            data = {"words": [
+                {"thesis": name, "at": at[say], "say": say} for name, say in words if isinstance(name, int)]}
+        else:
+            assert system == in_their_words.PROMPT
+            data = {"list": [{"point": f"要紧的事：{name}", "found": [{"name": name, "at": at[say], "say": say}]}
+                             for name, say in words if isinstance(name, str)]}
+        return json.dumps(data, ensure_ascii=False), "synthetic"
 
     monkeypatch.setattr(in_their_words, "chat", chat)
     monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about: (
