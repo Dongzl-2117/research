@@ -483,6 +483,16 @@ def test_metrics_are_figures_other_than_revenue_and_profit():
     assert left("营业收入 净利润") == left("游戏 收入 毛利率") == []
 
 
+def test_a_word_cut_across_the_name_of_a_metric_is_not_looked_for():
+    """「存货周转变慢」切词切出一个「转变」，「库存周转快不快」切出「周转快」，财报里都没有。剩下的「变慢」不是要找的词。"""
+    def left(text: str, *words: str) -> list[str]:
+        return [forms[0] for _weight, forms in about(named([(1.0, [word]) for word in words], text))]
+
+    assert left("存货周转变慢", "存货", "转变", "变慢") == ["存货周转天数"]
+    assert left("库存周转快不快", "库存", "周转快") == ["存货周转天数"]
+    assert left("存货跌价准备", "存货跌价", "准备") == ["存货", "存货跌价", "准备"]  # 整个包着指标的照样找
+
+
 def test_a_shares_have_their_own_name_for_capital_spending():
     row = "购建固定资产、无形资产和其他长期资产支付的现金：本期发生额 7,425；上期发生额 6,578"
     assert pick("资本 开支", ("合并利润表", "资产减值损失：本期发生额 12"), ("合并现金流量表", row)) == (1, row)

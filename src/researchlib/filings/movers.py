@@ -121,9 +121,10 @@ _DEFINED = re.compile(r"(?:refers? to|defined as|calculated|represents? the (?:p
 _POINTS = re.compile(r"(\d[\d.]*+)\s?(?:个?百分点|(?:percentage|(?P<basis>basis)) points?)", re.I)
 _AS_SHARE = re.compile(rf"(?:\bas an? )?(?:{_OF_SALES.pattern})", re.I)  # 「costs as a percentage of revenues」是花的
 # 读者问的是哪一边：「毛利率为什么下降」「存货为什么涨这么多」。「放缓」「变慢」「变化」看不出是哪一边。
-_ASKED_UP = re.compile(r"上[升涨]|增(?![值持发幅速])|提[升高]|回升|扩大|改善|走[高强]|变[高多大好]|涨(?![跌价])|新高")
+_ASKED_UP = re.compile(
+    r"上[升涨]|增(?![值持发幅速])|提[升高]|回升|扩大|改善|走[高强]|变[高多大好长]|[拉延]长|涨(?![跌价])|新高")
 _ASKED_DOWN = re.compile(
-    r"下[降滑跌]|减(?![值持])|降[低了]|回落|缩[小水]|恶化|走[低弱]|变[低少小差]|(?<!涨)跌(?!价)|掉了|新低")
+    r"下[降滑跌]|减(?![值持])|降[低了]|回落|缩[小水短]|恶化|走[低弱]|变[低少小差短]|(?<!涨)跌(?!价)|掉了|新低")
 _ASKED_PACE = re.compile("增[速幅]|增长率|放[缓慢]|减速")
 _OPENING = re.compile(r"\s(?:in|of)\s[a-z\s]{0,40}", re.I)  # 「The decrease in cost of revenues was primarily due to」
 _PARTS = re.compile(r"([，；;。]|,(?!\d)|\.\s)")

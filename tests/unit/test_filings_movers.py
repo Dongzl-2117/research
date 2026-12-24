@@ -358,6 +358,7 @@ def test_what_a_section_says_of_its_own_part_is_not_the_company_s():
     ("耐克毛利率为什么下降", -1), ("存货为什么涨这么多", 1), ("净利润为什么变", 0), ("收入为什么变少了", -1),
     ("涨价以后利润为什么减少", -1), ("减值为什么增加", 1), ("收入增速为什么下降", 0), ("增长为什么放缓", 0),
     ("毛利率有升有降为什么", 0), ("利润是上升还是下降", 0), ("增值税为什么变", 0), ("亏损为什么扩大", 1),
+    ("存货周转天数为什么变长", 1), ("应收账款周转天数为什么缩短", -1),
 ])
 def test_which_way_the_reader_asks_about(question, way):
     assert movers.asked_way(question) == way

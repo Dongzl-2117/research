@@ -1567,7 +1567,7 @@ def _part(query: Query, part: str) -> Groups:
     added = [[word] for word in sorted(more - known)]
     if "汽车" in left and "汽车" not in known:  # 「理想汽车财报 汽车毛利率」，它自己写「车辆毛利率」
         added.append(["汽车", "车辆"])
-    return named(about([*groups, *((most, forms) for forms in added)]), left)
+    return about(named([*groups, *((most, forms) for forms in added)], left))
 
 
 def _listed(query: Query, part: str, rows: list[dict], groups: Groups) -> Groups:
@@ -1607,8 +1607,7 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
     if guidance.asked(groups):  # 再往前的，说的那一期已经报过了
         return _or_else((_guided(rows, groups) for rows in filings[:2]), bool, told)
     if ratio := ratios.asked(groups):
-        return (one if one and _rated(ratio, one, why) else _made_of(rows, ratio, found, why)
-                for rows, one in zip(filings, told, strict=True))
+        return (_rating(rows, ratio, groups, one, found, why) for rows, one in zip(filings, told, strict=True))
     if costs := results.instead(groups):
         return _or_else(
             told, lambda one: one.score >= TOLD or results.MARGIN.search(one.near),
@@ -1708,10 +1707,18 @@ def _rated(ratio: str, told: _Read, why: bool) -> bool:
         ratios.told(ratio, "\n".join(told.shown.quotes or (told.shown.near,))) or why and told.full)
 
 
-def _made_of(rows: list[dict], ratio: str, found: Asked, why: bool) -> _Read | None:
-    """没报净利率、负债率的，一份财报里算它用的两行（ratios.instead）。前几份里报了的，接着摆那一份。"""
-    told = ratios.instead(rows, ratio, longer=found.longer, why=why)
-    return told and _Read(told.score, lambda: (_connected(rows, told, table=True), told.explained))
+def _rating(
+    rows: list[dict], ratio: str, groups: Groups, one: _Read | None, found: Asked, why: bool,
+) -> _Read | None:
+    """问净利率、负债率这些的，一份财报里公司自己报的（one）。没报的摆算它用的几行（ratios.instead），前几份里报了的，
+    接着摆那一份。报了、没说为什么变的（A 股的净资产收益率是表里的一行），接着摆其中一样为什么变。"""
+    if not one or not _rated(ratio, one, why):
+        made = ratios.instead(rows, ratio, longer=found.longer, why=why)
+        return made and _Read(made.score, lambda: (_connected(rows, made, table=True), made.explained))
+    if one.full or not (said := telling(rows, groups, longer=found.longer)) or not (
+            because := ratios.because(rows, ratio, longer=found.longer)):
+        return one
+    return _Read(one.score, lambda: (_connected(rows, said._replace(more=because), table=True), True), one.way)
 
 
 def _owed(rows: list[dict], groups: Groups, found: Asked, why: bool) -> _Read | None:
