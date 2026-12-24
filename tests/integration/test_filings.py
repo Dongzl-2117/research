@@ -1031,6 +1031,36 @@ def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):
     assert {item.article_id for item in only} == {note}
 
 
+def test_the_risk_chapter_speaks_only_when_nothing_else_does(conn, site, settings):
+    """美股年报的「风险因素」里什么都提一句：别处讲了的摆别处的，别处一句都没有的才摆它；问一个数的，不拿它顶。"""
+    plain = site.runner
+    royalty, fire = "授权费按销售额的一定比例付给作者。", "如果中转仓起火，供货可能中断几个月。"
+    many = "\n\n".join(f"如果第{at}家供应商停产，要花几个月才能换一家，新品可能推迟上市。" for at in range(1, 12))
+    risks = "\n\n".join((
+        "## 风险因素 › 和经营有关的风险", "如果授权到期，授权费可能上升，利润会减少。", many, fire, many,
+        "如果卖得慢，经营利润可能下降。\n\n海外的法规变了，海外的收入可能减少。"))
+
+    def runner(*args, **more):
+        result = plain(*args, **more)
+        said = f"{risks}\n\n## 业务介绍 › 授权\n\n{royalty}" if more["url"].endswith("fy.pdf") else result.body_md
+        return replace(result, body_md=said)
+
+    site.runner = runner
+    site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
+    site.crawl(conn)
+    year, sources = _ids(conn)["2025-12-31:FY"], enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def told(words: str) -> list[str]:
+        listed = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+        return [excerpt(item, (), filing=True).text for item in listed if item.asked and item.article_id == year]
+
+    assert told("泡泡玛特年报 授权费") == [royalty]
+    assert fire in told("泡泡玛特年报 中转仓")[0]
+    for words in ("经营利润", "海外"):
+        assert not any("可能" in said for said in told(f"泡泡玛特年报 {words}")), words
+
+
 def test_what_the_company_expects_and_words_it_does_not_use(conn, site, settings):
     """问指引，摆公司给的那几个数，连着上面的引子；问的两样没有写在一起的，看它怎么讲前一样。"""
     text = "\n\n".join((

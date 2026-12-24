@@ -148,7 +148,8 @@ def _windows(
                 if re.fullmatch(r"\W*", "".join(line.cells.values)):  # 都是横杠
                     continue
                 break
-            if not value or not line.cells.label or _TOTAL.search(bare(line.cells.label)) or _sums_up(kept, value):
+            name = bare(line.cells.label)  # 没写名字的合计行，配的「〔合计〕」去掉以后是空的
+            if not value or not name or _TOTAL.search(name) or _sums_up(kept, value):
                 if kept or not value:
                     continue
                 break
