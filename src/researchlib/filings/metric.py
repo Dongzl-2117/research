@@ -179,6 +179,8 @@ _VALUE = re.compile(
     + r"((?<![\d.,])(?<!\sa\s[$¥€])\d[\d,.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)"
     r"|(?<!\sa\s)[$¥€]\s?\d|(?<![\d.,])\d{1,3},\d{3})")
 _EACH = re.compile(_BEFORE_VALUE + r"(\d[\d.]*\s?(?:元|美元|分|港仙|cents|[%％])|[$¥€]\s?\d)")  # 每股几元几角
+# 几成的：「The effective tax rate for 2026 was favorably impacted by tax benefits of $83」没说税率是多少。
+_PERCENT = re.compile(_BEFORE_VALUE + r"((?<![\d.,])\d[\d.]*+\s?(?:[%％]|个?百分点|(?:basis|percentage) points))")
 # 「销售和市场费用为 543 亿元，占收入比例 21.9%」「R&D expenses as a percentage of revenue increased from 7% to 9%」。
 _PER_SALES = re.compile(
     r".(?<=率)|.(?:〔[^〕]*+〕)?+(?:率|[^。；;]{0,70}?(?:占(?![^，。；：\d]{0,10}(?:费用|开支))"
@@ -221,6 +223,11 @@ _FOR_A_PART = re.compile(
     r"(?:〔[^〕]*+〕|\s(?:percentage|rate))*+\s(?:for|in|of|from|at|total)\s(?!(?:the\s)?(?:(?:three|six|nine|twelve|first"
     r"|second|third|fourth|fiscal|quarter|year|same|prior|current|period|company|years|Q[1-4])\b|[\d$])"
     r"|(?:our\s)?(?:net\s)?(?:sales|revenue))")
+# 「In Logic, net sales increased by €2.9 billion」「In Europe, the Middle East and Africa, revenue grew」。
+_IN_A_PART = re.compile(
+    r"(?:^|[.;:•·]\s*)In (?:the |our )?(?!(?:Q[1-4]|H[12]|[FC]Y|Fiscal|Constant|Local|Reported|(?:US|U\.S\.) dollars?"
+    r"|RMB|January|February|March|April|May|June|July|August|September|October|November|December)\b)"
+    r"[A-Z][^,;\d]{1,40}+,(?: [^,;\d]{1,40}+,){0,2} (?:our |total )*$")
 _PART_HEADING = re.compile(
     r"分部(?!资料|信息|划分|业绩)|业务集团|事业群|\bsegments?\b"
     r"|\b(?:north america|international|emea|europe|asia|apla|apac|americas?|(?:greater )?china|latin america|japan)\b"
@@ -295,10 +302,20 @@ def under_a_part(heading: str, apart: frozenset[str]) -> bool:
     return _split(heading)[1] in apart or _PART_HEADING.search(heading) is not None
 
 
-def of_a_part(line: str, at: int, to: int) -> bool:
-    """英文的 line[at:to] 前后写着是哪一块的：「AWS sales」「Revenue from Global Private Bank」。"""
+def _clause(line: str, at: int) -> str:
+    """这个分句写到 at 为止。"""
+    return line[max((gap.end() for gap in _CLAUSE.finditer(line, 0, at)), default=0):at]
+
+
+def of_a_part(line: str, at: int, to: int, who: str = "") -> bool:
+    """line[at:to] 前后写着是哪一块的：「智能手机收入」「AWS sales」「Revenue from Global Private Bank」。
+
+    who：公司叫什么。"""
+    if not line[at:to].isascii():
+        return bool(besides(_clause(line, at).replace(who or "\0", " ")))
     last = _word_before(line[:at])
-    return _FOR_A_PART.match(line, to) is not None or bool(last) and last not in _PLAIN and not last[-1].isdigit()
+    return _FOR_A_PART.match(line, to) is not None or _IN_A_PART.search(line, 0, at) is not None or (
+        bool(last) and last not in _PLAIN and not last[-1].isdigit())
 
 
 def _word_before(text: str) -> str:
@@ -410,19 +427,14 @@ class Metric:
         at, to = self._told(line, start, end) or (-1, -1)
         if at < 0 or line[at:to].isascii() and not _STATES.match(line, to):
             return None
-        clause = self._clause(line, at)
+        clause = _clause(line, at)
         if self.sums(line, start, end):  # 前面列的是加总了哪几样
             clause = clause.rpartition("、")[2]
         return clause, line.count("“", 0, at) > line.count("”", 0, at)
 
-    @staticmethod
-    def _clause(line: str, at: int) -> str:
-        """这个分句写到 at 为止。"""
-        return line[max((gap.end() for gap in _CLAUSE.finditer(line, 0, at)), default=0):at]
-
     def _explains(self, line: str, at: int) -> bool:
         """拿它解释别的：「被资本开支付款 651 亿元抵销」。"""
-        return _REASON.search(self._clause(line, at)) is not None
+        return _REASON.search(_clause(line, at)) is not None
 
     def _glossed(self, said: str) -> bool:
         """配的中文是它：「brand marketing expense〔销售与营销费用〕」。"""
@@ -456,9 +468,10 @@ class Metric:
         said = [(at, to) for at, to in self._said(line, start, end) if not self._rate(line, to)]
         if self.per_sales and (rated := [(at, to) for at, to in said if _PER_SALES.match(line, to - 1)]):
             said = rated
+        usual = _PERCENT if self.forms[0].endswith("率") and not self.per_sales else _VALUE
         for (at, to), (after, _to) in pairwise([*said, (len(line), 0)]):
             each = re.match("每股|.*per .*share", line[at:to], re.I)
-            value = (_DAYS if "周转" in line[at:to + 6] else _EACH if each else _VALUE).match(line, to)
+            value = (_DAYS if "周转" in line[at:to + 6] else _EACH if each else usual).match(line, to)
             told = value and value.start(1) < after and not (self.held and self._moved(line, at, to, value.start(1)))
             told = told or self.held and _AHEAD.search(line, max(0, at - 120), at)
             if told and not self._explains(line, at):

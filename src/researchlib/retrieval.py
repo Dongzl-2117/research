@@ -26,14 +26,27 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import cached_property
 from itertools import chain, islice, pairwise, tee
 from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import has_sentence, payout, regions, results, title_parts
+from researchlib.filings import has_sentence, movers, payout, regions, results, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
-from researchlib.filings.topic import TOLD, Groups, Told, about, around, listed, metrics, named, telling, turned
+from researchlib.filings.topic import (
+    TOLD,
+    Groups,
+    Told,
+    about,
+    around,
+    listed,
+    metrics,
+    named,
+    telling,
+    turned,
+    written,
+)
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -1396,17 +1409,60 @@ def _filings_ahead(
     told = _tellings(query, found, groups, chunks.values())
     ahead = [one for one in islice(told, len(wanted)) if one]
     before, again = tee(one for one in told if one)  # 前几份用得着了才看，一份份往前，找到就停
-    if all(one.score < TOLD for one, _full in ahead):
-        if one := next((one for one in before if one[0].score >= TOLD), None) or next(again, None):
-            ahead = sorted([*ahead, one], key=lambda one: one[0].score < TOLD)[:1]
-    if not any(full for _one, full in ahead):
-        # A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。占几成也一样：比亚迪的半年报只列境内、
-        # 境外各多少，占比写在年报里。
-        ahead += islice((one for one in again if one[1] and one[0].score >= TOLD), 1)
+    if all(one.score < TOLD for one in ahead):
+        if one := next((one for one in before if one.score >= TOLD), None) or next(again, None):
+            ahead = sorted([*ahead, one], key=lambda one: one.score < TOLD)[:1]
+    if not any(one.full and one.way >= 0 for one in ahead):
+        ahead = _further(ahead, (one for one in again if one.score >= TOLD), _way_asked(query))
     if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
         # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
         return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
-    return [one for one, _full in ahead], True
+    return [one.shown for one in ahead], True
+
+
+@dataclass
+class _Read:
+    """一份财报里讲问的这一块的那一段。score：有多像在讲它。way：问的是涨还是跌的（_way_asked），它说的是同一边是 1，
+    另一边是 -1；没问的、看不出来的是 0。read 给出 shown（摆出来的那一段）和 full（问的都答了，问为什么的讲了原因），
+    用到了才看：问利润为什么变，要把整份财报翻一遍。"""
+
+    score: float
+    read: Callable[[], tuple[Fragment, bool]]
+    way: int = 0
+
+    @cached_property
+    def _all(self) -> tuple[Fragment, bool]:
+        return self.read()
+
+    @property
+    def shown(self) -> Fragment:
+        return self._all[0]
+
+    @property
+    def full(self) -> bool:
+        return self._all[1]
+
+
+def _way_asked(query: Query) -> int:
+    """问的是为什么涨（1）还是为什么跌（-1）。没问是哪一边的是 0。"""
+    return movers.asked_way(query.raw) if asks_why(query.raw) else 0
+
+
+def _further(ahead: list[_Read], earlier: Iterable[_Read], asked: int) -> list[_Read]:
+    """最近那一份没答全的，往前找一份答全了的接着摆。earlier 是往前几份，从近到远，用到了才看。
+
+    A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。占几成也一样：比亚迪的半年报只列境内、境外各
+    多少，占比写在年报里。问「耐克毛利率为什么下降」，最近一季其实涨了：先摆往前找到的、写了为什么降的那一份，再摆最近的。
+    """
+    first, short = None, not any(one.full for one in ahead)
+    for one in earlier:
+        if one.way > 0 and one.full:
+            return [one, *ahead] if any(other.way < 0 for other in ahead) else [*ahead, one]
+        if short and first is None and one.full:
+            first = one
+        if first and not asked:
+            break
+    return [*ahead, first] if first else ahead
 
 
 def _part(query: Query, part: str) -> Groups:
@@ -1451,33 +1507,30 @@ def _opening(rows: list[dict]) -> Fragment:
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
-def _tellings(
-    query: Query, found: Asked, groups: Groups, filings: Iterable[list[dict]],
-) -> Iterator[tuple[Fragment, bool] | None]:
+def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list[dict]]) -> Iterator[_Read | None]:
     """一份份财报（filings，从近到远，每份是它的各段）里讲问的这一块的那一段（_telling），用到哪一份才看哪一份。
 
     问派息率、毛利率，哪一份都没报的，改找派了多少、营业成本多少，不替公司算。
     """
-    filings, why = list(filings), asks_why(query.raw)
-    told = (_telling(rows, _listed(query, found.part, rows, groups), found, why) for rows in filings)
+    filings, why, asked = list(filings), asks_why(query.raw), _way_asked(query)
+    told = (_telling(rows, _listed(query, found.part, rows, groups), found, why, asked) for rows in filings)
     if paid := payout.instead(groups):
         return _or_else(told, lambda one: "%" in one.near, (_telling(rows, paid, found, why) for rows in filings))
     if costs := results.instead(groups):
         return _or_else(
             told, lambda one: one.score >= TOLD or results.MARGIN.search(one.near),
-            (_costing(rows, costs, found, why) for rows in filings))
+            (_costing(rows, costs, found, why, asked) for rows in filings))
     return told
 
 
 def _or_else(
-    told: Iterator[tuple[Fragment, bool] | None], reported: Callable[[Fragment], object],
-    other: Iterable[tuple[Fragment, bool] | None],
-) -> Iterator[tuple[Fragment, bool] | None]:
+    told: Iterator[_Read | None], reported: Callable[[Fragment], object], other: Iterable[_Read | None],
+) -> Iterator[_Read | None]:
     """told 里有一份报了问的那个数（reported），就是 told；一份都没报的是 other，other 也都没有的还是 told。"""
     read = []
     for one in told:
         read.append(one)
-        if one and reported(one[0]):
+        if one and reported(one.shown):
             return chain(read, told)
     other, passed = iter(other), []
     for one in other:
@@ -1487,7 +1540,7 @@ def _or_else(
     return iter(read)
 
 
-def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple[Fragment, bool] | None:
+def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: int = 0) -> _Read | None:
     """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起；还有：问的是不是都答了（问为什么的说了原因，问占几成的
     写着几成）。没讲的是 None。
 
@@ -1496,10 +1549,11 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple
     整节讲的就是这个地方的，低一点也行。
     """
     where, names = regions.asked(found.part), results.names(groups)
-    told = None
+    told = whole = None
     if names:  # 「各地区收入为什么下降」也是：地区不在这几个词里，在 where 里
         groups = [(groups[0][0], names)]
-        told = results.telling(rows, names, longer=found.longer, why=why)
+        whole = results.reported(rows, names, longer=found.longer, why=why)
+        told = whole and whole.total
     if not names or told is None and metrics(groups):  # 利润表认不出所得税是哪一行的
         told = telling(rows, groups, longer=found.longer, why=why)
     if where and not (told and not names and (
@@ -1507,26 +1561,36 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple
         own = [] if where.spread or where.sales else [row for row in rows if where.titled(row["heading"] or "")]
         here = telling(own, groups, longer=found.longer) if own else None
         if here and here.score >= SAID_THERE:
-            rows, told = own, here
+            rows, told, names, whole = own, here, (), None
         elif split := regions.telling(rows, where):
             shown = {"quotes": split.lines, "table": True} if split.table else {
                 "near": split.lines[0], "groups": groups}
             full = not why and (split.shares or not where.share)
-            return _ahead(rows[split.at[0] : split.at[-1] + 1], score=TOLD, **shown), full
+            return _Read(TOLD, lambda: (_ahead(rows[split.at[0] : split.at[-1] + 1], score=TOLD, **shown), full))
     if told is None:
         return None
-    full = told.explained or not why
-    if told.more:
-        return _connected(rows, told), full
-    return _ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), full
+    if not asked:
+        way = 0
+    elif names:
+        way = asked * (whole.way() if whole else results.way(rows, told, names))
+    else:
+        way = asked * movers.way(rows, told, [forms for _weight, forms in written(groups, rows[told.at]["body"])])
+
+    def read() -> tuple[Fragment, bool]:
+        every = whole.told() if whole else told
+        return _connected(rows, every) if every.more else _ahead(
+            [rows[every.at]], near=every.near, score=every.score, groups=groups), every.explained or not why
+
+    return _Read(told.score, read, way)
 
 
 def _costing(
-    rows: list[dict], costs: Sequence[Sequence[str]], found: Asked, why: bool,
-) -> tuple[Fragment, bool] | None:
+    rows: list[dict], costs: Sequence[Sequence[str]], found: Asked, why: bool, asked: int,
+) -> _Read | None:
     """没报毛利率的，一份财报里讲营业成本、毛利的那一段（results.instead）。"""
     told = results.costing(rows, costs, longer=found.longer, why=why)
-    return told and (_connected(rows, told), told.explained or not why)
+    return told and _Read(told.score, lambda: (_connected(rows, told), told.explained or not why),
+                          asked and asked * results.margin_way(told))
 
 
 def _connected(rows: list[dict], told: Told) -> Fragment:

@@ -718,6 +718,52 @@ def test_a_filing_is_asked_why_the_whole_company_made_more(conn, site, settings)
     assert 0 < page.index(total) < page.index(cost[0]) < page.index(rent)
 
 
+def test_a_filing_that_went_the_other_way_is_not_the_answer(conn, site, settings):
+    """问「毛利率为什么下降」，最近一季其实涨了：先摆往前找到的、写了为什么跌的那一份，再摆最近的。问为什么上升、为什么
+    变，只摆最近的。整个公司的利润、没报毛利率看营业成本的，一样。"""
+    def books(sales, cost, profit) -> str:
+        rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", f"收入 | {sales}", f"营业成本 | {cost}",
+                f"期内溢利 | {profit}")
+        return "\n".join(("## 合并利润表", "", *(f"| {row} |" for row in rows)))
+
+    margin = {
+        "q3.pdf": "毛利率由去年同期的 40.0% 上升至 42.0%，主要由于换了便宜的伞骨。",
+        "h1.pdf": "毛利率由去年同期的 45.0% 下降至 41.0%，主要由于旺季打折卖了旧款。"}
+    profit = {
+        "q3.pdf": "期内溢利由去年同期的人民币 7.2 亿元增加至人民币 9.1 亿元，主要由于新开了门店。",
+        "h1.pdf": "期内溢利由去年同期的人民币 6.4 亿元减少至人民币 5.2 亿元，主要由于关店赔了租金。"}
+    cost = {
+        "q3.pdf": "营业成本占收入百分比由去年同期的 60.0% 减少至 58.0%，主要由于换了便宜的伞骨。",
+        "h1.pdf": "营业成本占收入百分比由去年同期的 55.0% 增加至 59.0%，主要由于旺季打折卖了旧款。"}
+    tables = {
+        "q3.pdf": books("5,000,000 | 4,000,000", "2,900,000 | 2,400,000", "910,000 | 720,000"),
+        "h1.pdf": books("3,000,000 | 3,100,000", "1,770,000 | 1,705,000", "520,000 | 640,000")}
+    plain, told = site.runner, {}
+
+    def runner(*args, url, **more):
+        name = url.rsplit("/", 1)[-1]
+        text = "\n\n".join((tables[name], "## 管理层讨论与分析", told[name]))
+        return replace(plain(*args, url=url, **more), body_md=text)
+
+    def shown(words: str) -> list[str]:
+        found = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+        return ["".join(said for line in excerpt(one, (), filing=True).lines for said, look in line if look != "rest")
+                for one in found if one.asked]
+
+    site.runner = runner
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    for said, word, down, up in (
+        (margin, "毛利率", "下降", "上升"), (profit, "净利润", "减少", "增加"), (cost, "毛利率", "下滑", "提升")):
+        told = said
+        conn.execute("DELETE FROM articles WHERE source_id = %s", (SOURCE,))
+        conn.commit()
+        site.crawl(conn)
+        assert shown(f"泡泡玛特财报 {word}为什么{down}") == [said["h1.pdf"], said["q3.pdf"]], word
+        for way in (up, "变"):
+            assert shown(f"泡泡玛特财报 {word}为什么{way}") == [said["q3.pdf"]], (word, way)
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):

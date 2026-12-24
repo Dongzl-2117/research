@@ -64,16 +64,19 @@ _NUMBER = re.compile(
 _BY = re.compile(
     r"(?:\b(?:in|de)creased?(?: by| of)?|\b(?:up|down)|增[加长]了?|减少了?|下降了?|上升了?)"
     r"(?:\s?\d[\d.]*+\s?[%％],? or)?[^\d至到;；。]{0,12}$", re.I)
-# 一句话说到这里为止；后面写着原因的，那里的数是别的东西的：「primarily due to the growth in … of $1,057 million」。
+# 一句话说到这里为止；后面写着原因、写着其中包括什么的，那里的数是别的东西的：「primarily due to the growth in … of
+# $1,057 million」「included an after-tax gain of approximately $3.1 billion」。
 _ENDS = re.compile(
-    r"[。；;]|\.\s|主要[是因系由受]|由于|得益|归因|所致"
-    r"|\b(?:due to|driven by|because|primarily|attributable to|as a result|reflect)", re.I)
+    r"[。；;]|\.\s|主要[是因系由受]|由于|得益|归因|所致|其中|包[括含]"
+    rf"|\b(?:due to|driven by|because|primarily|{topic.ATTRIBUTED} to|as a result|reflect|includ(?:ed?|es|ing)\b)",
+    re.I)
 # 这个百分之几不是涨了几成：「净利率为 18%」「占收入百分比由 65.0% 减少至 60.0%」。
 _NOT_GROWTH = re.compile(r"(?:率|占|比[重例]|\bmargin\b|percent(?:age)? of)[^，,。；;]*$", re.I)
-# 前面写着这个的，说的是别的：「cost of revenues」「as a percentage of total net sales」「占收入」。
+# 前面写着这个的，说的是别的：「cost of revenues」「as a percentage of total net sales」「占收入」；「net cash generated
+# from operating activities was RMB121,929 million, as compared to net income of RMB112,434 million」讲的是现金。
 _OF_ELSE = re.compile(
-    r"(?:\b(?:costs?|percent(?:age)?|portion|majority|share|sources?|part|components?|timing)|[%％])\s+of\s+"
-    r"(?:our\s|total\s|consolidated\s|net\s|the\s)*+$", re.I)
+    r"(?:(?:\b(?:costs?|percent(?:age)?|portion|majority|share|sources?|part|components?|timing)|[%％])\s+of"
+    r"|\bcompared (?:to|with))\s+(?:our\s|total\s|consolidated\s|net\s|the\s|an?\s)*+$", re.I)
 # 后面跟着这个的也是：「净利润率」「收入成本」「net income per share」「net losses on derivatives」。
 _ELSE = re.compile(
     r"率|成本|确认|分成|来源|结构|构成|占比|[^，。；]{0,6}百分比"
@@ -84,8 +87,8 @@ _TO_SALES = re.compile(
     r"|(?:〔[^〕]*+〕)?\sas a percent(?:age)? of (?:our |total |net )*(?:revenues?|sales)", re.I)
 # 「经调整净利润」「Non-GAAP net income」不是利润表上的那个数。
 _ADJUSTED = re.compile(r"(?:经调整|非[^，。；]{0,14}准则|\bnon-GAAP|\badjusted)[^，。；]{0,20}$", re.I)
-# 写着去年同期是多少。
-_THEN = re.compile(r"同期|\bcompared (?:to|with)\b", re.I)
+# 写着去年同期是多少：「净亏损为人民币 0.328 亿元，而 2025 年第三季度的净亏损为人民币 34.805 亿元」。
+_THEN = re.compile(r"同期|\bcompared (?:to|with)\b|(?<!\d)(20\d\d)(?!\d)(?=.*(?<!\d)20\d\d(?!\d)(?<!\1))", re.I)
 # 写着毛利率是多少：「毛利率为 60.9%」，A 股分行业的表「酒类：……；毛利率（%） 91.23」。
 MARGIN = re.compile(
     r"毛利率(?:[（(]%[）)]\s?-?\d|[^。；\n]{0,40}?\d[\d.]*+\s?[%％个])"
@@ -107,8 +110,26 @@ def instead(groups: Groups) -> tuple[Sequence[str], ...]:
 def costing(chunks: Sequence[Mapping], every: Sequence[Sequence[str]], *, longer: bool, why: bool) -> Told | None:
     """没报毛利率的，一份财报里讲营业成本、毛利的，从哪一句看起。every 见 instead()。讲了原因的先要。"""
     books = booked(chunks)
-    told = [one for names in every if (one := _telling(chunks, Results.of(names, chunks, books), longer, why))]
-    return max(told, key=lambda one: (one.explained, one.score), default=None)
+    found = [one for names in every if (one := _reported(chunks, Results.of(names, chunks, books), longer, why))]
+    return max((one.told() for one in found), key=lambda one: (one.explained, one.score), default=None)
+
+
+def way(chunks: Sequence[Mapping], told: Told, names: Sequence[str]) -> int:
+    """整个公司的这个数往哪边变了：多了是 1，少了、亏得多了是 -1，看不出来是 0。told 是报它的那一句。"""
+    return _way(chunks, told, Results.of(names, chunks, booked(chunks)))
+
+
+def _way(chunks: Sequence[Mapping], told: Told, results: Results) -> int:
+    if results.kinds & {"收入", "利润"}:
+        return movers.way_of_whole(chunks, told, results.own)
+    return movers.way(chunks, told, [results.forms])
+
+
+def margin_way(told: Told) -> int:
+    """没报毛利率的，往哪边变看成本占收入几成：占得多了，毛利率就低了。told 见 costing()。"""
+    said = " ".join((told.near, *(line for _at, line in told.more)))
+    share = _TO_SALES.search(said)
+    return -movers.way_in_words(said[share.start():], [[share[0]]]) if share else 0
 
 
 def telling(chunks: Sequence[Mapping], names: Sequence[str], *, longer: bool, why: bool) -> Told | None:
@@ -116,27 +137,54 @@ def telling(chunks: Sequence[Mapping], names: Sequence[str], *, longer: bool, wh
 
     longer：要的是一整年、半年的。why：问的是为什么，讲了原因的先摆。没有一句话说清的，或者只说了是哪几项带动的
     （「主要由于直播业务的收入减少」），这个数后面接着摆变得最多的几项（movers）。"""
-    return _telling(chunks, Results.of(names, chunks, booked(chunks)), longer, why)
+    found = reported(chunks, names, longer=longer, why=why)
+    return found and found.told()
 
 
-def _telling(chunks: Sequence[Mapping], results: Results, longer: bool, why: bool) -> Told | None:
-    sales = "收入" in results.kinds
+def reported(chunks: Sequence[Mapping], names: Sequence[str], *, longer: bool, why: bool) -> Reported | None:
+    """同 telling()，先只找报这个数的那一句，后面接着摆哪几项用到了再找。"""
+    return _reported(chunks, Results.of(names, chunks, booked(chunks)), longer, why)
+
+
+def _reported(chunks: Sequence[Mapping], results: Results, longer: bool, why: bool) -> Reported | None:
     # 问收入，一样好的先摆原因里写着各多少钱的：开市客「increased $8,377, … comparable sales of $7,218」。
     stated = sorted(_stated(chunks, results, longer), key=lambda one: (
-        -one.told.score, sales and not movers.with_sums(one.why)))
+        -one.told.score, "收入" in results.kinds and not movers.with_sums(one.why)))
     if not stated:
         return None
     if not why:  # 「销售成本占收入百分比减少主要由于……」讲了原因，没写是多少，不先摆它
-        return next((one for one in stated if results.written(one.told.near)), stated[0]).told
+        first = next((one for one in stated if results.written(one.told.near)), stated[0])
+        return Reported(chunks, results, first.told, None)
     best = stated[0].told.score
     first = next((one for one in stated if one.why and one.told.score >= best - 0.4), stated[0])
-    total = first.told._replace(score=best)
-    if not results.kinds & {"收入", "利润"}:  # 成本、毛利、所得税下面不再分哪几项带动的
-        return total._replace(more=tuple((total.at, said) for said in _together(results, chunks[total.at], total.near)))
-    if total.more or first.why and not movers.by_items(first.why, chunks if sales else ()):
-        return total
-    more = movers.beside(chunks, total, first.why, sales=sales, itself=results.itself)
-    return total._replace(explained=bool(first.why or more), more=more)
+    return Reported(chunks, results, first.told._replace(score=best), first.why)
+
+
+class Reported(NamedTuple):
+    """一份财报里报整个公司这个数的那一句（total）。why 是讲了原因的那一句，没讲的是空的；没问为什么的是 None。"""
+
+    chunks: Sequence[Mapping]
+    results: Results
+    total: Told
+    why: str | None
+
+    def way(self) -> int:
+        """同 way()。"""
+        return _way(self.chunks, self.total, self.results)
+
+    def told(self) -> Told:
+        """total 和后面接着摆的几句。没说清原因的要把整份财报翻一遍，找是哪几项带动的。"""
+        total, sales = self.total, "收入" in self.results.kinds
+        if self.why is None:
+            return total
+        if not self.results.kinds & {"收入", "利润"}:  # 成本、毛利、所得税下面不再分哪几项带动的
+            together = _together(self.results, self.chunks[total.at], total.near)
+            return total._replace(more=tuple((total.at, said) for said in together))
+        if total.more or self.why and not movers.by_items(self.why, self.chunks if sales else ()):
+            return total
+        more = movers.beside(
+            self.chunks, total, self.why, sales=sales, itself=self.results.itself, own=self.results.own)
+        return total._replace(explained=bool(self.why or more), more=more)
 
 
 def _together(results: Results, chunk: Mapping, near: str) -> list[str]:
@@ -206,8 +254,9 @@ def _worth(
         (one for one in (part.of([line]) for part in readable.units([line]) if unit.end <= part.start < end)
          if movers.reason(one) and results.same(one)), "")
     changed = topic.CHANGE.search(said) is not None and not movers.since_last(said)
-    # 没写增减、写着去年同期是多少的，也比报表里的一行好读：「所得税费用为19亿元，去年同期为13亿元」。
-    told = 0.1 + (0.1 if changed else 0.04 * (_THEN.search(said) is not None)) + 0.1 * bool(why) + 0.1 * (why == said)
+    # 没写增减、写着去年同期是多少的，也比报表里的一行好读：「所得税费用为19亿元，去年同期为13亿元」。只写了这一期是
+    # 多少的，不如那一行。
+    told = 0.04 + (0.16 if changed else 0.1 * (_THEN.search(said) is not None)) + 0.1 * bool(why) + 0.1 * (why == said)
     return 0.3 * up_front + told * (0.5 + 0.5 * up_front), why
 
 
@@ -262,6 +311,14 @@ class Results(metric.Metric):
             return self.in_table(line, cells.values)
         return next((self._told_at(line, at, to) for at, to in self._said(line, 0, len(line))), None) is True
 
+    def own(self, line: str) -> str:
+        """一行、一句话里报整个公司这个数的那一截，没报的是空的：「第三季度，实现营业总收入 368.71 亿元，……净利润 39.96
+        亿元，同比下降」不要前面收入那几个数，前面没写数的（「2026 年第三季度净亏损为」）连着哪一期一起要。"""
+        if (cells := row(line)) and cells.values:
+            return line if self.in_table(line, cells.values) else ""
+        at = next((at for at, to in self._said(line, 0, len(line)) if self._told_at(line, at, to)), None)
+        return "" if at is None else line[max((one.end() for one in _NUMBER.finditer(line, 0, at)), default=0):]
+
     def written(self, line: str) -> bool:
         """这一句、这一行写着整个公司的这个数是多少。"""
         return self.itself(line) and (row(line) is not None or _NUMBER.search(line) is not None)
@@ -285,7 +342,7 @@ class Results(metric.Metric):
         if self._explains(line, at) or _OF_ELSE.search(line, 0, at) or _ADJUSTED.search(line, 0, at):
             return False
         if "成本" in self.kinds and _TO_SALES.match(line, to):  # 「营业成本占收入的比例由 60.7% 增加至 61.9%，主要受」
-            return not self._whose_part(line, at, to)
+            return not metric.of_a_part(line, at, to, self.who)
         if _ELSE.match(line, to):
             return False
         stop = _ENDS.search(line, to)
@@ -294,23 +351,19 @@ class Results(metric.Metric):
                 for one in numbers if not one["rate"]]
         if any(len(digits) > 2 and self._books(digits) for digits, by in sums if not by):
             return True
-        if self._whose_part(line, at, to):
+        if metric.of_a_part(line, at, to, self.who):
             return False
         rates = [one["rate"] for one in numbers if one["rate"] and not _NOT_GROWTH.search(line, to, one.start())]
         if any(self._differs(digits) for digits, by in sums if by):
-            return True
+            # 差得一样多，前面写的总数对不上的，是一块业务碰巧：「revenue was $17.3 billion, down $1.2 billion」。
+            whole, by = sums[0]
+            return by or len(whole) < 2 or self._books(whole)
         if any(self._books(digits) for digits, by in sums if not by):
             # 两位数的常常碰巧对上：摩根大通一块业务的「Net income was $8.2 billion, up 20%」，涨了几成也要对得上。
             return not rates or any(self._grown(digits, rate) for digits, _by in sums for rate in rates)
         if any(map(self._changed, rates)):
             return not any(not by and len(digits) > 1 for digits, by in sums)
         return False if numbers else None
-
-    def _whose_part(self, line: str, at: int, to: int) -> bool:
-        """写着是哪一块的：「智能手机收入」「AWS sales」「Revenue from Global Private Bank」。"""
-        if line[at:to].isascii():
-            return metric.of_a_part(line, at, to)
-        return bool(metric.besides(self._clause(line, at).replace(self.who or "\0", " ")))
 
     @cached_property
     def _written(self) -> frozenset[str]:
