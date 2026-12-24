@@ -2,15 +2,18 @@
 
 10-K 按「Item 几」分，留业务介绍、管理层讨论、三张合并报表和十来条附注；10-Q 没有业务介绍，别的一样；20-F 是
 外国公司的年报，对应 Item 4、Item 5 和后面的报表；6-K 里附的是业绩新闻稿，默认全留。
+年报的风险因素有几十页，一条风险一句话、下面一两页解释：只留那一句（_each_risk）。
 有的公司不按 Item 排（英特尔、摩根大通把管理层讨论、报表单独成章），所以认的是章名，不是编号。
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import pairwise
 
 from researchlib.filings.glossary import column_zh, label_zh, unit_zh
 from researchlib.filings.pdf import Block, Table
@@ -31,6 +34,7 @@ def _any(*words: str) -> str:
 
 # 章名 → 这一章怎么挑。先写的先认。
 _CHAPTERS: tuple[tuple[str, re.Pattern], ...] = (
+    ("risks", re.compile(r"(?:the |our )?risk factors$", re.I)),
     ("drop", re.compile(_any(
         "unresolved staff", "risk factors", "cybersecurity", "properties$", "legal proceedings", "mine safety",
         "market for (?:the )?registrant", r"\[?reserved", "quantitative and qualitative",
@@ -52,8 +56,8 @@ _CHAPTERS: tuple[tuple[str, re.Pattern], ...] = (
         r"(?:unaudited |condensed |consolidated |interim )*financial statements\b"
         r"(?!.*\b(?:schedules?|exhibits?|allocation|other financial)\b)"), re.I)),
     ("business", re.compile(_any(
-        "(?:our |description of )?business$", "our strategy$", "general development", "fundamentals of our business",
-        "information on the company"), re.I)),
+        r"(?:our |description of (?:the |our )?)?business(?: descriptions?| overview| and properties)?$",
+        "our strategy$", "general development", "fundamentals of our business", "information on the company"), re.I)),
 )
 
 _STATEMENT = re.compile(
@@ -102,6 +106,11 @@ _INSIDE_OUT = {
     "statements": re.compile(_any(
         "report of independent", "critical audit", "basis for opinion", "opinions? on", "schedule",
         "(?:share|stock)(?:holders|owners)[’'] equity statements?"), re.I),
+    # 开头那几条是后面的提要，写的一样；持有股票的风险（投票权、股价波动、不分红）、协议控制的架构，讲的不是生意。
+    "risks": re.compile(_any(
+        r"\bsummary\b", "forward-looking", r"\bownership of\b", "(?:stock|share) ownership", "corporate structure",
+        r"\bclass structure\b",
+        r"\b(?:our|the) (?:\w+ ){0,3}(?:securities|shares|stock|ADSs?|notes)$"), re.I),
     "release": re.compile(_any(
         "^about ", "safe harbor", "forward-looking", "conference call",
         "(?:investor|media|press) (?:and media )?(?:contact|relation|inquir)", "for (?:more|further)",
@@ -182,6 +191,8 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
     two = any(block.kind == "h" and (id(block) in statements or _STATEMENT.match(_title(block.text)))
               and _INCOME.search(block.text) and not _COMPREHENSIVE.search(block.text) for block in blocks)
     unnamed = not any(_chapter(text, whole) == "mda" for text in titles)
+    yearly = _yearly(blocks)
+    risks, before, level = [], 0, 0  # 讲风险的那一章，前面留下了几块，章名是第几级
     for block in blocks:
         size = sum(len(c) for row in block.table.rows for c in row) if block.kind == "t" else len(block.text)
         picked.total += size
@@ -193,7 +204,12 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
             local = False  # 只是一个小标题：它底下的不要，后面的照旧
             if found in ("drop", "business") and (by_items or notes) and not (
                     _is_numbered(block.text) or _ENDS.match(title)):
-                found, local = None, found == "drop"
+                found, local = None, found == "drop" and chapter != "risks"
+            if found == "risks" and not (yearly and (
+                    _is_numbered(block.text) or chapter == "drop" or not by_items and chapter != "risks")):
+                found = "drop" if _is_numbered(block.text) else None
+            if chapter == "risks" and not found and not by_items and block.level <= level:
+                found = "drop"  # 不按 Item 排的，下一个一样大的标题就是下一章（阿斯麦的「Information security」）
             if _NOTES.match(title):
                 found, notes, numbered = "statements", True, False
             elif _NOTE.match(title) and (notes or chapter == "statements" and _NOTE.match(title)[1] == "1"):
@@ -204,6 +220,9 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
             if found and (found != "statements" or not notes or _NOTES.match(title)):
                 stack.clear()
                 chapter = begins = found
+                if found == "risks":  # 台积电的「Risk Factors」和它下面的小标题印得一样大
+                    risks, before, level = [], len(picked.blocks), block.level
+                    block = replace(block, level=2)
                 state = DROP if found == "drop" or found == "statements" and (
                     _STATEMENT_OUT.search(title) or two and _COMPREHENSIVE.search(title)) else KEEP
                 stack.append(_Inside(0, state))
@@ -220,10 +239,81 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
             state = stack[-1].state if stack else (DROP if chapter == "drop" else KEEP)
             if picked.titles:
                 picked.titles[-1][4] += size
-        if state == KEEP:
+        if state == KEEP and chapter == "risks":
+            risks.append(block)
+        elif state == KEEP:
             picked.blocks.append(block)
             picked.kept += size
+    risks = _each_risk(risks)
+    picked.blocks[before:before] = risks
+    picked.kept += sum(len(block.text) for block in risks)
     return picked
+
+
+_FORM = re.compile(r"\bform\s+(10-[KQ]|20-F|40-F|6-K)\b", re.I)
+
+
+def _yearly(blocks: list[Block]) -> bool:
+    """封面上写的是年报（10-K、20-F）。季报里的风险因素是把年报的再印一遍，或者只说没有变化。"""
+    form = next((said[1] for block in blocks if block.kind != "t" and (said := _FORM.search(block.text))), "")
+    return form.upper() in {"10-K", "20-F", "40-F"}
+
+
+_FEW_RISKS = 5  # 一家公司少说也有十来条，认出来的比这还少，是印法不一样
+_BARE = 100  # 「We may experience supply problems.」只是个题目，怎么伤到它写在后面那一句
+_STOP = re.compile(r"(?<=[a-z)%\d][.!?])[”\"’)]?\s+(?=[“\"(]?[A-Z])")
+
+
+def _each_risk(blocks: list[Block]) -> list[Block]:
+    """一条风险一句话：多半自成一段、加粗，也有加粗了写在段首的（微软）。下面解释的不留。
+    都没有的：小标题就是那一条，留它下面头一句（亚马逊）；再没有，是自成一段的一句，后面跟着一长段（英特尔）。"""
+    blocks = [one for block in blocks for one in (_in_columns(block) if block.kind == "t" else [block])]
+    marked = _told_in(blocks, lambda at: blocks[at].bold and _is_risk(blocks[at].text) or blocks[at].lead > 0)
+    if sum(block.kind == "p" for block in marked) >= _FEW_RISKS:
+        return marked
+    under = _told_in(blocks, lambda at: at > 1 and blocks[at - 1].kind == "h")
+    alone = _told_in(blocks, lambda at: (
+        _is_risk(blocks[at].text) and not _STOP.search(blocks[at].text) and at + 1 < len(blocks)
+        and blocks[at + 1].kind == "p" and _STOP.search(blocks[at + 1].text) is not None))
+    return max(under, alone, key=lambda some: sum(block.kind == "p" for block in some))
+
+
+def _told_in(blocks: list[Block], is_risk: Callable[[int], bool]) -> list[Block]:
+    """is_risk 说第几块是一条风险。分组的小标题留下，一条风险底下解释时用的小标题不留。"""
+    risks = [block.kind == "p" and is_risk(at) for at, block in enumerate(blocks)]
+    kept: list[Block] = []
+    over, told = 0, False  # 留下的最近一个小标题是第几级，它下面说过风险没有
+    for at, block in enumerate(blocks):
+        after = blocks[at + 1] if at + 1 < len(blocks) else None
+        if block.kind == "h":
+            if told and block.level > over and after is not None and after.kind != "h" and not risks[at + 1]:
+                continue
+            kept.append(block)
+            over, told = block.level, False
+        elif risks[at]:
+            told = True
+            whole = block.bold or not _STOP.search(block.text)
+            end = len(block.text) if whole else block.lead or _STOP.search(block.text).start()
+            if end < _BARE and not whole:
+                more = _STOP.search(block.text, end + 2)
+                end = more.start() if more else len(block.text)
+            text = block.text[:end]
+            if end < _BARE and after is not None and after.kind == "p" and not risks[at + 1]:
+                stop = _STOP.search(after.text)
+                text += " " + (after.text[:stop.start()] if stop else after.text)
+            kept.append(replace(block, text=text, lead=0))
+    return kept
+
+
+def _in_columns(block: Block) -> list[Block]:
+    """排成几栏、读成一张表的（阿斯麦）：一格是题目，它下面那一格是解释。"""
+    return [one for row, below in pairwise(block.table.rows) for title, told in zip(row, below, strict=True)
+            if _is_risk(title) and len(title) < 250 < len(told)
+            for one in (Block("p", block.page, title, bold=True), Block("p", block.page, told))]
+
+
+def _is_risk(text: str) -> bool:
+    return 25 <= len(text) <= 700 and text[0] not in "•●○■▪–—-*(" and text[-1] not in ":;,"
 
 
 def _state(title: str, block: Block, chapter: str, above: str, notes: bool) -> str:
@@ -302,16 +392,34 @@ def _name_statements(blocks: list[Block], whole: bool) -> tuple[list[Block], set
 
 
 def _whole_titles(blocks: list[Block]) -> list[Block]:
-    """「Item 7.」单独一行、章名在下一行的，接成一行。"""
+    """「Item 7.」单独一行、章名在下一行的，接成一行。这一章每页头上又印一遍编号的（微软的「Item 1A」），去掉。"""
     out: list[Block] = []
+    number = ""  # 正在读的是第几章
     for block in blocks:
         prev = out[-1] if out else None
-        if (prev is not None and prev.kind == "h" and _NUMBER_ONLY.fullmatch(prev.text)
-                and block.kind in "hp" and 3 <= len(block.text) <= 160):
-            out[-1] = replace(prev, text=f"{prev.text} {block.text}")
-        else:
-            out.append(block)
+        if block.kind == "p" and _RISKS_PLAIN.fullmatch(block.text):
+            block = replace(block, kind="h", level=3)
+        if prev is not None and prev.kind == "h" and _NUMBER_ONLY.fullmatch(prev.text) and block.kind in "hp":
+            if block.kind == "h" and _number(block.text) == number:
+                out[-1] = block  # 页眉底下就是写全了的章名
+                continue
+            if 3 <= len(block.text) <= 160:
+                out[-1] = replace(prev, text=f"{prev.text} {block.text}")
+                continue
+        if block.kind == "h" and (said := _number(block.text)):
+            if said == number and _NUMBER_ONLY.fullmatch(block.text):
+                continue
+            number = said
+        out.append(block)
     return out
+
+
+_RISKS_PLAIN = re.compile(r"D\.\s*Risk Factors", re.I)  # 20-F 的 Item 3 里，有的没加粗（Sea）
+
+
+def _number(text: str) -> str:
+    said = re.match(r"\s*(?:PART\s+[IV]+[\s.,–—-]*)?ITEM\s*(\d{1,2}[A-K]?)\b(?!\s*(?:,|and\b))", text, re.I)
+    return said[1].upper() if said else ""
 
 
 # ---------------------------------------------------------------- 收拾

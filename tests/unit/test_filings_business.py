@@ -145,6 +145,55 @@ def test_an_annual_report_in_english():
         "The principal competitive factors in our market are price, location and speed of service."]
 
 
+def test_rivals_listed_by_name_come_before_what_is_said_of_them():
+    """「Our current competitors include:」下面一条条点了名的，比「竞争来自做 GPU 的公司」说得明白。"""
+    assert shown([part(
+        "业务介绍 › Competition",
+        "A significant source of competition comes from companies that sell beans, syrups, Machines, and Cups.",
+        "Our current competitors include:", "• coffee chains, such as Greenleaf Coffee and Harbor Roasters;",
+        "• tea shops, such as Sunny Cup.")], RIVALS) == [
+            "Our current competitors include:", "• coffee chains, such as Greenleaf Coffee and Harbor Roasters;",
+            "• tea shops, such as Sunny Cup."]
+
+
+def test_the_main_rival_comes_along_with_the_others():
+    """「Other significant competitors include…」：头号对手写在它前面那一句（可口可乐的百事）。"""
+    said = ("In many of the cities where we do business, Greenleaf Coffee is a primary competitor.",
+            "Other significant competitors include Harbor Roasters, Sunny Cup and Morning Bean.")
+    assert shown([part("业务介绍 › Competition", " ".join(said))], RIVALS) == list(said)
+
+
+def test_the_company_under_its_full_legal_name():
+    """「Bluestone Holdings Group Inc. (the “Company”) is…」介绍的是它自己，也当「公司」认。"""
+    said = part("业务介绍", "Bluestone Coffee & Tea Holdings Inc. (“Bluestone,” “Company” or “Registrant”) is a "
+                "holding company owning subsidiaries engaged in roasting beans and running coffee shops.")
+    assert shown([said], EARNING, "Bluestone") == [said["body"]]
+    other = part("业务介绍", "Bluestone Coffee & Tea Holdings Inc. is a holding company that was sold to a rival.")
+    assert shown([other], EARNING, "Bluestone") == []
+
+
+RISK_CHAPTER = part(
+    "风险因素 › RISKS RELATED TO OUR OPERATIONS",
+    "Unfavorable macroeconomic conditions could reduce what our customers spend and harm our results.",
+    "We buy most of our beans from two growers. If either stopped selling to us, our shops could run out of coffee.",
+    "Our strategy of opening shops in small towns may not succeed, and competition from chains there may be intense.",
+    "Failure to comply with laws and regulations could lead to fines and harm our reputation.",
+    "Our franchisees may switch to other brands if they cannot earn enough from their shops.",
+    "A breach of our information technology systems could expose the data of our members.")
+
+
+def test_every_line_of_the_risk_chapter_is_a_risk_of_its_own():
+    """美股年报的风险因素，转换时一条只留了一行：一行摆一条，不拆成句子。哪家都写的（法规、信息系统、大环境）先不摆。"""
+    _, growers, towns, _, franchisees, _ = RISK_CHAPTER["body"].split("\n")
+    assert shown([RISK_CHAPTER], RISKS) == [growers, towns, franchisees]
+
+
+@pytest.mark.parametrize("subject", [EARNING, RIVALS, STRENGTHS, STRATEGY])
+def test_the_risk_chapter_answers_no_other_question(subject):
+    """里面也写着战略、竞争，说的是怕什么。"""
+    assert shown([RISK_CHAPTER], subject) == []
+
+
 def test_a_list_goes_with_the_line_above_it():
     """「主要竞争对手包括：」下面一条条列着的，跟着它一起摆。"""
     lines = ("公司的主要竞争对手包括：", "• 绿叶咖啡，门店 5,000 家", "• 港湾咖啡，门店 3,000 家")

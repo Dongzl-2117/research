@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from functools import cache, cached_property, lru_cache
 from html.parser import HTMLParser
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -259,6 +260,7 @@ class _Para:
     page: int = 0
     last_page: int = 0
     level: int = 0         # 是标题就写第几级
+    lead: int = 0          # 段首加粗的那一整句有几个字，整段都加粗的不算
     row: bool = False      # 从没有框的表里来的一行
     tag: _Tag | None = None  # 格子里那个数的官方标签
 
@@ -272,10 +274,23 @@ _MARK = re.compile(r"[\s\d()\[\],*†‡]{1,12}|\s*\(?[a-z]{1,2}\)?\s*|\s*(?:TM|
 _INVISIBLE = str.maketrans("\u2010\u2011", "--", "\u200b\u200c\u200d\u2060\ufeff\xad")
 
 
-def _para(pieces: list[_Text]) -> _Para:
+def _said(pieces: Iterable[_Text]) -> str:
     text = "".join(p.text.translate(_RAISED) if p.style.raised and _MARK.fullmatch(p.text) else p.text for p in pieces)
     text = re.sub(r"\s+", " ", text.translate(_INVISIBLE)).strip()
-    text = _MARKED.sub(r"\1 ", text)
+    return _MARKED.sub(r"\1 ", text)
+
+
+def _lead(pieces: list[_Text], text: str) -> int:
+    """「We may not be able to… Our business…」：段首加粗的是不是一整句，是的话有几个字。"""
+    bold = _said(takewhile(lambda piece: piece.style.bold or not piece.text.strip(), pieces))
+    return len(bold) if len(bold) < len(text) and _SENTENCE.fullmatch(bold) and text.startswith(bold) else 0
+
+
+_SENTENCE = re.compile(r"[A-Z].{24,}[a-z)%][.!?][”\"’)]?")
+
+
+def _para(pieces: list[_Text]) -> _Para:
+    text = _said(pieces)
     weights: Counter = Counter()
     total = 0
     for piece in pieces:
@@ -292,7 +307,7 @@ def _para(pieces: list[_Text]) -> _Para:
         return _Para(text, tag=tag)
     sizes = {key: count for key, count in weights.items() if isinstance(key, float)}
     return _Para(text, weights["bold"] >= 0.9 * total, weights["italic"] >= 0.9 * total,
-                 weights["linked"] >= 0.9 * total, max(sizes, key=sizes.get), tag=tag)
+                 weights["linked"] >= 0.9 * total, max(sizes, key=sizes.get), lead=_lead(pieces, text), tag=tag)
 
 
 # ---------------------------------------------------------------- 官方标签
@@ -1409,7 +1424,7 @@ def read(payload: bytes | str) -> Read:
             blocks.append(Block("t", page, table=item, last_page=last))
         else:
             kind = "h" if item.level else "p"
-            blocks.append(Block(kind, page, item.text, item.level, bold=item.bold, last_page=last))
+            blocks.append(Block(kind, page, item.text, item.level, bold=item.bold, lead=item.lead, last_page=last))
     printed: dict[int, str] = {}  # 封面、目录和正文头几页的页码会撞上，接在一起
     for number, text in raw.items():
         printed[labels.get(number, number)] = printed.get(labels.get(number, number), "") + text

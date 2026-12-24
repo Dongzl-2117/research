@@ -40,9 +40,17 @@ _FIGURES = re.compile(r"\d[\d,.]*+\s?(?:[%％]|亿|万|百万|billion|million|pe
 _COMMON = any_of(
     r"宏观|经济(?:波动|形势|环境|周期)|汇率|外汇|(?<!毛)(?<!净)利率|政策|法[律规]|合规|不可抗力|自然灾害|舆情|疫情|安全生产",
     r"环[境保]保?护?风险|财务风险|管理风险|人才",
-    r"\b(?:macroeconomic|economic conditions|exchange rates?|laws? and regulations|natural disasters|pandemic)\b")
+    r"\b(?:macroeconomic|geopolitical|systemic|terroris\w+|governmental|investigations?"
+    r"|economic (?:conditions|factors)|(?:exchange|interest) rates?|currency|laws?|regulat\w+"
+    r"|compliance|natural disasters|catastroph\w+|pandemics?|epidemics?|climate|sustainability|social and governance"
+    r"|cyber\w*|(?:data|information|network) security|privacy|security (?:breach|incident|vulnerabilit)\w*"
+    r"|IT systems|information technology|litigation|lawsuits?|legal|proceedings|tax(?:es|ation)?|liabilit(?:y|ies)"
+    r"|insurance|intellectual property|patents?|infring\w+|management team|internal controls?|indebtedness"
+    r"|(?:key|qualified|highly skilled|talented) (?:\w+ )?(?:personnel|employees?|people|executives|talent)"
+    r"|credit ratings?|impairments?|goodwill|acquisitions?)\b")
 # 说的是大环境，不是公司怎么做。
 _BACKGROUND = re.compile(r"(?:展望|当前|近年来|目前|随着|过去|近期|从[^，。]{2,12}看|20\d\d\s?年)[^公集本我]{0,120}$")
+_BESIDES = re.compile(r"(?:others?|in addition|additionally|we also|此外|另外|其[他它]|除此之外)\b", re.I)
 _ITSELF = any_of(r"公司|集团|我们|本行", r"\bwe\b|\bour\b|\bthe (?:company|firm)\b")
 _NUMBER = r"(?:[（(][一二三四五六七八九十\d]{1,2}[)）]|[一二三四五六七八九十\d]{1,2}[、.．)）](?!\d)|[①-⑳])"
 _NUMBERED = re.compile(rf"\s*(?:{_NUMBER}[、.．]?|[A-Z]\.(?=[A-Z]\w))\s*")
@@ -88,6 +96,7 @@ class _Line(NamedTuple):
     opens: bool  # 换一节、换一个小标题以后的头一行
     late: int  # 在这一节的第几段
     more: tuple[str, ...]  # 「主要竞争对手包括：」下面一条条列着的
+    whole: bool  # 这一行整个就是一条，不拆成句子
 
 
 class _Sentence(NamedTuple):
@@ -147,6 +156,15 @@ def told(
         sum(readable.measure(one.text) for one in every if one.place >= _CHAPTER))
 
 
+def all_risks(chunk: Mapping) -> bool:
+    """是不是年报里单成一章的风险因素：一行一条（sec_select._each_risk）。"""
+    return _headings(chunk)[0] == "风险因素"
+
+
+def _headings(chunk: Mapping) -> list[str]:
+    return _NOTE.sub("", chunk["heading"] or "").split(" › ")
+
+
 def fullest(filings: Sequence[Said | None]) -> int | None:
     """几份财报（新的在前）里挑哪一份：讲得最全的，差不多全的挑最近的。半年报常常只有一句「没有重大变化」。"""
     kinds = max((said.kinds for said in filings if said), default=0)
@@ -159,10 +177,13 @@ def _called(names: Iterable[str]) -> Callable[[str], str]:
     """认句子的时候，公司自己的名字一律换成「公司」：「美的是一家……」就是「公司是一家……」。"""
     known = [re.escape(name) for name in sorted({name for name in names if len(name) > 1}, key=len, reverse=True)]
     latin, others = ("|".join(name for name in known if name.isascii() is kind) for kind in (True, False))
-    # 「TSMC Washington」「Disney Store」是它底下的一家，不是它。
+    # 「TSMC Washington」「Disney Store」是它底下的一家，不是它。介绍自己的头一句写全名：「Berkshire Hathaway Inc.
+    # (“Berkshire,” “Company” or “Registrant”) is a holding company」。
+    kinds = r",? (?:Inc|Corp(?:oration)?|Co(?:mpany)?|Ltd|Limited|Holdings|N\.V|plc|Wholesale Corporation|& Co)\b\.?"
+    itself = r" \([^)]*[“\"](?:the )?(?:company|registrant|we|us)\b"
     ours = re.compile(
-        rf"\b(?:{latin or '(?!)'})(?:,? (?:Inc|Corp(?:oration)?|Co(?:mpany)?|Ltd|Limited|Holdings|N\.V|plc"
-        r"|Wholesale Corporation|& Co)\b\.?)?(?![\w-]| (?-i:[A-Z])[a-z]|, LLC)", re.I)
+        rf"\b(?:{latin or '(?!)'})(?:(?: [\w&.-]+){{0,4}}{kinds}(?={itself})"
+        rf"|(?:{kinds})?(?![\w-]| (?-i:[A-Z])[a-z]|, LLC))", re.I)
     named = re.compile(others or "(?!)")
     return lambda text: named.sub("公司", ours.sub("the company", text))
 
@@ -194,8 +215,10 @@ def _lines(chunks: Sequence[Mapping], subject: Subject) -> Iterator[_Line]:
     under: list[tuple[str, str]] = []  # 现在在正文里的哪几层小标题下面：（编号的写法，标题）
     item = 0
     for at, chunk in enumerate(chunks):
-        names = _NOTE.sub("", chunk["heading"] or "").split(" › ")
-        path = tuple(_NUMBERED.sub("", name.strip(), count=1) for name in names)
+        whole = all_risks(chunk)
+        if whole and subject is not RISKS:  # 里面也提战略、竞争，说的是怕什么
+            continue
+        path = tuple(_NUMBERED.sub("", name.strip(), count=1) for name in _headings(chunk))
         if path != before:
             before, under, late, opens = path, [], 0, True
         if _place(path, subject) is None and not under and not any(
@@ -204,10 +227,10 @@ def _lines(chunks: Sequence[Mapping], subject: Subject) -> Iterator[_Line]:
         title = ""
         lines = [line for line in readable.tidy(chunk["body"])
                  if not ((cells := row(line)) and cells.values or _WORDY_ROW.match(line))]
-        pointed = opens or any(map(_POINT.match, lines))
+        pointed = not whole and (opens or any(map(_POINT.match, lines)))
         for number, text in enumerate(lines):
             after = lines[number + 1] if number + 1 < len(lines) else ""
-            if found := _titled(text, lines[number - 1] if number else "", after):
+            if not whole and (found := _titled(text, lines[number - 1] if number else "", after)):
                 style, name, rest = found
                 level = next((level for level, (other, _name) in enumerate(under) if other == style), len(under))
                 under[level:] = [(style, name)]
@@ -218,8 +241,8 @@ def _lines(chunks: Sequence[Mapping], subject: Subject) -> Iterator[_Line]:
             more = takewhile(_POINT.match, lines[number + 1:number + 5]) if listing else ()
             starts = opens or _POINT.match(text) is not None or not pointed
             item += starts
-            yield _Line(
-                at, (*path, *(name for _style, name in under)), text, title, item, starts, opens, late, tuple(more))
+            yield _Line(at, (*path, *(name for _style, name in under)), text, title, item, starts, opens or whole, late,
+                        tuple(more), whole)
             opens = False
         late += 1
 
@@ -252,7 +275,7 @@ def _sentences(line: _Line, subject: Subject, called: Callable[[str], str]) -> I
     place, head = _place(line.path, subject), True
     if place is None:
         return
-    for text in _split(line.text):
+    for text in [line.text] if line.whole else _split(line.text):
         plain = called(as_filed(text))
         if len(text) < _LEAST or _STUB.search(plain) or _PRIZE.search(plain) or (
                 subject.aside and subject.aside.search(plain)):
@@ -278,9 +301,11 @@ def _scores(text: str, line: _Line, subject: Subject, place: float, first: bool)
         itself = _ITSELF.search(text) is not None
         opening = place == _OWN and (
             titled and not figures and (itself if says.first else first)
-            or says.loose and first and (not subject.listed or line.title or itself and not line.late))
+            or says.loose and first and (
+                not subject.listed or line.whole or line.title or itself and not line.late))
         told = strong or not aside and (opening or weak and (titled or place > _CHAPTER and says.loose))
-        out.append(2 * strong + weak + place + 2 * titled + bool(line.more) - minus if told else -9.0)
+        listing = (1 + says.names) * bool(line.more)
+        out.append(2 * strong + weak + place + 2 * titled + listing - minus if told else -9.0)
     return tuple(out)
 
 
@@ -307,6 +332,11 @@ def _each(every: list[_Sentence], subject: Subject) -> list[_Sentence]:
         # 一句话两样都讲了的更好。只要一样的（凭什么赢），摆两句。
         best = sorted(fits, key=lambda one: -one.scores[kind] - sum(score > 0 for score in one.scores))
         chosen += [one for one in best[:1 if len(subject.says) > 1 else 2] if one.score > best[0].score - _NEAR]
+        # 「Other significant competitors include…」：头号对手写在它前面那一句（可口可乐的百事）。
+        before = every.index(best[0]) - 1 if best and _BESIDES.match(best[0].text) else -1
+        if before >= 0 and every[before].line.path == best[0].line.path and (
+                every[before].scores[kind] > best[0].scores[kind] - _NEAR) and every[before] not in chosen:
+            chosen.append(every[before])
     return _within(chosen)
 
 

@@ -124,6 +124,24 @@ def test_spending_written_only_in_a_sentence():
     assert figures(QUARTER, HK_INCOME, said)[CAPEX] == {3: [5000, 4000]}
 
 
+@pytest.mark.parametrize("name", ["", "〔资本开支合计〕："])
+def test_spending_in_a_digest_whose_total_has_no_name(name):
+    """香港交易所的摘要表，「资本开支：」下面两项，合计那一行没写名字。段落里 totals 给它配上〔〕，照样认得。"""
+    digest = ("主要财务数据", "\n".join((
+        "（截至9月30日止三个月，人民币百万元）", "资本开支：", "办公楼：2026年 30；2025年 10",
+        "其他：2026年 20；2025年 25", f"{name}2026年 50；2025年 35", "基本每股盈利：2026年 1.20；2025年 1.00")))
+    assert figures(QUARTER, HK_INCOME, digest)[CAPEX] == {3: [50, 35]}
+
+
+@pytest.mark.parametrize("name", ["", "〔合计〕：", "〔收入合计〕："])
+def test_revenue_whose_total_has_no_name(name):
+    """腾讯、中国移动：「收入：」下面分几项，合计那一行没写名字。"""
+    income = (HK_INCOME[0], HK_INCOME[1].replace("收入：2026年 1,000；2025年 800", "\n".join((
+        "收入：", "增值服务：2026年 700；2025年 500", "广告：2026年 300；2025年 300",
+        f"{name}2026年 1,000；2025年 800"))))
+    assert "增值服务" in income[1] and figures(QUARTER, income)[REVENUE] == {3: [1000, 800]}
+
+
 def test_a_statement_without_a_unit_is_read_against_one_that_has_it():
     bare = (HK_INCOME[0], HK_INCOME[1].replace("，人民币百万元", ""))
     digest = ("财务摘要", "（人民币百万元）\n收入：2026年第三季度 1,000；2025年第三季度 800")

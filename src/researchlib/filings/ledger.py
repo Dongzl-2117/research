@@ -101,7 +101,7 @@ _NOT_OWNED = re.compile(
     r"non-?controlling|preferred|comprehensive|per (?:ordinary |common |diluted |basic )*share|adjusted|GAAP"
     r"|equity method", re.I)
 _EARNED = re.compile(r"利润|溢利|盈利|亏损|收益|net (?:income|loss|earnings|profit)|earnings", re.I)
-_TOTAL = re.compile(r"(?:合计|总计|总额)?")
+_TOTAL = re.compile(r"(?:合计|总计|总额|〔[^〔〕]*〕)?")  # 没写名字的合计行，名字是 totals 配的：「〔资本开支合计〕」
 _SECTION = re.compile(
     r"^(?:[一二三四五六七八九十]、)?(?:主营业务)?[分按](?:不同|经营)?(?:行业|产品|业务|品种|类别|分部|地[区域理]|区域|销售模式|渠道|服务)")
 _GOODS = re.compile(r"net sales\b(?:〔[^〕]*〕)?$", re.I)
@@ -431,7 +431,7 @@ class Reader:
         if not named:  # 腾讯、中国移动：「收入：」下面分几项，合计那一行没有名字
             named = [
                 line for line in self.income
-                if not line.cells.label and re.search(r"收[入益]|revenue", line.under, re.I)]
+                if _TOTAL.fullmatch(line.cells.label) and re.search(r"收[入益]|revenue", line.under, re.I)]
         every = [cells for line in named if (cells := self.cells(line))]
         return max(every, key=lambda cells: max(figure.value for figure in cells.values()), default={})
 
