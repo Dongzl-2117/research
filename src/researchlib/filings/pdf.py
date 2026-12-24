@@ -1680,7 +1680,7 @@ _NUMBERED_HEADING = re.compile(
 
 
 _JOINED_NAMES = re.compile(
-    r"(?:[^，。；（）()]{2,16}[（(][%％][）)]){2,}|(?:(?:\d{4}|[零〇一二三四五六七八九]{4})年\s*){2,}")
+    r"(?:[^，。；（）()]{2,16}[（(][%％][）)]){2,}+|(?:(?:\d{4}|[零〇一二三四五六七八九]{4})年\s*+){2,}+")
 
 
 def _over_numbers(line: Line, numbers_from: float) -> bool:
