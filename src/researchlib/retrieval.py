@@ -31,7 +31,7 @@ from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
 
-from researchlib import embeddings, people, query_words, wordings
+from researchlib import brands, embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import (
     business,
@@ -342,6 +342,8 @@ _YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
 _LATIN_WORD = re.compile(r"^(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9.+\-]*$")
 _CJK = re.compile(r"[㐀-鿿]")
 _SPLITTER = "，"
+# 换成逗号的那个名字，用「和」连着的另一样东西。
+_BESIDE_A_NAME = re.compile(rf"{_SPLITTER}[和与跟、/]|[和与跟、/]{_SPLITTER}")
 # 文章指代必须直接处在比较句尾结构中，不能把日本文化、脚本文件里的「本文」当指代。
 _ARTICLE_COMPARISON = re.compile(
     r"(?P<reference>当前(?:这篇(?:文章)?|(?:的)?文章)|这篇(?:文章)?|本篇(?:文章)?|本文)"
@@ -733,7 +735,7 @@ def _content_tokens(
     tokens = [token for token in found if token not in STOPWORDS]
     # 同一句里长词包着的短词（「护城河」和另一处的「护城」）只留长的。
     tokens = [t for t in tokens if not any(t != other and t in other for other in tokens)]
-    return tokens, [] if filed else query_words.named(pieces, tokens, written, skipped)
+    return tokens, [] if filed else query_words.named(pieces, tokens, skipped)
 
 
 def _whitespace_pieces(text: str, name_spans=()) -> list[tuple[str, bool]]:
@@ -827,7 +829,8 @@ def analyze(
         for match in re.finditer(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text)
     ]
     name_spans.extend(
-        (start, end) for start, end, _ in [*people.named(text), *wordings.named(text)] if " " in text[start:end])
+        (start, end) for start, end, _ in [*people.named(text), *brands.named(text), *wordings.named(text)]
+        if " " in text[start:end])
     if matcher and " " in text:
         name_spans.extend((start, end) for start, end, _ in matcher.spans(text) if " " in text[start:end])
     for piece, joined in _whitespace_pieces(text, name_spans):
@@ -864,14 +867,17 @@ def analyze(
                 found.append((names[0], "person", names, None))
         for start, end, _names in reversed(persons):
             masked = masked[:start] + _SPLITTER + masked[end:]
+        # 公司表里没有的公司、牌子照名单整个去找（brands）：「得物」在词典里是两个单字，「海螺水泥」是两个词。
         # 一样东西的几种叫法一起找：搜「安卓」，写「Android」的也要（wordings）。
-        spoken, things = masked, wordings.named(masked)
-        for _start, _end, names in things:
-            bare, told = False, True
-            if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
-                found.append((names[0], "word", names, None))
-        for start, end, _names in reversed(things):
-            masked = masked[:start] + _SPLITTER + masked[end:]
+        spoken, things = masked, []
+        for kind, called in (("name", brands.named), ("word", wordings.named)):
+            for start, end, names in called(masked):
+                bare, told = False, True
+                if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
+                    found.append((names[0], kind, names, None))
+                things.append((start, end, names))
+                masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
+        masked = re.sub(f"{_SPLITTER}{{2,}}", _SPLITTER, masked)
         if not comparison_spans:
             masked, versus = query_words.compared(masked)
             if versus is not None:
@@ -883,8 +889,8 @@ def analyze(
         # 「副品牌要不要做」「菜卖得贵不贵」是问话，不是一个名字。
         named = whole and masked == piece and not query_words.ASKS.search(piece)
         tokens, names = _content_tokens(conn, rest, alone=whole, named=named, filed=mentioned(raw))
-        if (terms or found) and query_words.asks(piece):
-            names = []  # 「通达系 为什么赚钱」「估值 多少算贵」：问的是前面那一截
+        if (terms or found) and query_words.asks(piece) and not _BESIDE_A_NAME.search(masked):
+            names = []  # 「通达系 为什么赚钱」「估值 多少算贵」：问的是前面那一截。「瑞幸和某某怎么比」问的是两家
         # 整句就是一个说法的（「越跌越卖」）照原样找。
         sells = tokens != [masked.strip()] and query_words.sells(rest, masked)
         if sells:
@@ -2427,12 +2433,21 @@ def _form_counter(form: str):
 
 
 def _counters(term: Term) -> list[tuple[str, Callable[[str, str], int]]]:
-    """这个词的每种写法，和数一段话里写了它几次的函数。人名套在别人名字里的不算（people.around）。"""
+    """这个词的每种写法，和数一段话里写了它几次的函数。人名套在别人名字里的（people.around）、牌子和旁边的字凑成别的词的
+    （brands.MIXED）不算。"""
     def apart(form: str):
         count, longer = _form_counter(form), [_form_counter(name) for name in people.around(form)]
         return lambda text, lowered: count(text, lowered) - sum(other(text, lowered) for other in longer)
 
-    return [(form, apart(form) if term.person else _form_counter(form)) for form in term.forms if form]
+    def brand(form: str):
+        count = brands.counter(form)
+        return lambda text, _lowered: count(text)
+
+    forms = [form for form in term.forms if form]
+    if term.named and not term.person:
+        # 写着「瑞幸咖啡」就写着「瑞幸」，一处不数成两处。
+        return [(form, brand(form)) for form in forms if not any(o != form and o in form for o in forms)]
+    return [(form, apart(form) if term.person else _form_counter(form)) for form in forms]
 
 
 _REGEX_SPECIAL = re.compile(r"([\\^$.|?*+()\[\]{}])")
@@ -2662,6 +2677,7 @@ def score_rows(
     )
     titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
     persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
+    things_named = {id(t) for t in query.terms if t.named and not t.person}
     deep_names = context.deep_names
     counters = {
         id(term): _counters(term) for term in query.terms if term.kind != "company"
@@ -2741,7 +2757,7 @@ def score_rows(
             company_hits = {**dict.fromkeys(title_companies, 1), **company_hits}
         astray = turns if filed is not None and not any(thing in lowered for thing in things) else ()
         score = 0.0
-        met: set[int] = set()  # 问到的人里，这段或者标题写到了的
+        met: set[int] = set()  # 问到的人、牌子里，这段或者标题写到了的
         matched_groups: set[int] = set()
         title_groups: set[int] = set()  # 只在标题里出现、这段正文没写的词组，覆盖率只算一半
         matched: list[str] = []
@@ -2770,7 +2786,7 @@ def score_rows(
             effective_tf = tf + reach * params.title_tf * min(title_tf, 2)
             if effective_tf <= 0:
                 continue
-            if term.person:
+            if term.person or term.named:
                 met.add(id(term))
             elif term.kind != "company":
                 rarest = max(rarest, term.idf)
@@ -2808,7 +2824,7 @@ def score_rows(
             hits = sum(per_company.values())
             # 问题点了公司，这段没写到它、所在文章也不是专门谈它的（标题或全文深入）：按意思再像，
             # 谈的多半是别家的同类事，排在谈这家公司的段落后面。整篇谈它的文章里没再点名的段落不算。
-            if hits == 0 and scope.company_id is None and (elsewhere or not any(
+            if hits == 0 and scope.company_id is None and not met & things_named and (elsewhere or not any(
                 depths.get((row["article_id"], cid)) in ("title", "whole") for cid in focus_ids
             )):
                 anchor = UNANCHORED
@@ -2845,9 +2861,9 @@ def score_rows(
             if any(name in text for name in deep_names.get(row["article_id"], ())):
                 score *= 1.8
             coverage = 1.0
-        # 问题点了人也一样：这段和标题都没写到他的往后排，他本人在说这件事的往前。
+        # 问题点了公司表里没有的牌子（brands）、点了人，也一样：这段和标题都没写到的往后排，他本人在说这件事的往前。
         his = False
-        if persons and not met:
+        if things_named and not (covered or met) or persons and not any(person in met for person, _words in persons):
             anchor *= UNANCHORED
         elif persons:
             speech = "\n".join(words(text) for person, words in persons if person in met)
@@ -4183,17 +4199,17 @@ def _parts(query: Query) -> list[_Part]:
 def _asked_about(query: Query) -> list[_Part]:
     """一句问话里问的那样东西（Term.named），写着它才算写到了，别的词写没写着都行：「好利来为什么关店」是「好利来」。
 
-    点了公司的按公司认，没写别的话的见 _only_asked，都不在这里。
+    没写别的话的见 _only_asked，不在这里。
     """
-    if query.companies or _only_asked(query):
+    if _only_asked(query):
         return []
     return [_Part(term.text, True, _counters(term)) for term in query.terms if term.named]
 
 
 def _asked_first(query: Query, scored: list[Passage], kept: list[Passage]) -> list[Passage]:
     """写着问的那样东西的排在最前，门槛挡掉的也捡回来。拼片段只拿前面 FRAGMENT_SEEDS 块：问「外婆家为什么衰落」，库里
-    写到外婆家的 17 段，照分数排，头一段在第 107。"""
-    asked = _asked_about(query)
+    写到外婆家的 17 段，照分数排，头一段在第 107。点了公司的不用：写到它的段落是照公司去取的。"""
+    asked = [] if query.companies else _asked_about(query)
     told = {id(p) for p in scored if any(part.written(p) for part in asked)} if asked else set()
     if not told:
         return kept
@@ -4225,9 +4241,9 @@ def _told_apart(
     同一节里紧挨着写到它的那一块，接着说的还是它，算写到。
     """
     asked = _asked_about(query)
-    name = "或".join(company["name_zh"] for company in query.companies) or _only_asked(query)
-    name = name or "或".join(part.text for part in asked)
-    parts = asked or ([] if query.companies else _parts(query))
+    name = "或".join([
+        *(company["name_zh"] for company in query.companies), *(part.text for part in asked)]) or _only_asked(query)
+    parts = [] if query.companies else asked or _parts(query)
     telling = [part for part in parts if part.telling]
     many = bool(asked) or len(telling) > TOLD_BY
     if not name:
@@ -4250,7 +4266,7 @@ def _told_apart(
         told = not found or mentions(*found) or any(
             (block.article_id, block.ord, block.heading) in beside for block in found)
         (about if told else rest).append(fragment)
-    if asked:
+    if asked and not query.companies:
         if len(about) >= ASIDE_UP_TO:
             return [*about, *rest], [], ""
         if not about and any(map(mentions, scored)):  # 写到它的那几段另有缘故没摆（截图里是别人说的），不敢说没有

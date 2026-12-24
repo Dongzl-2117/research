@@ -19,8 +19,6 @@ from itertools import pairwise
 
 # 能单独拿去找的几种词性：名词、动词、形容词、成语、简称、习用语、未知词、外文和数字、状态词、区别词、词根、处所词。
 KEEP_TYPES = frozenset("nvaijlxezbgs")
-# 说得出是一样东西的：名词、简称、外文、没登记的词。
-THINGS = frozenset("njxez")
 # 连词、介词（和、与、在、对）：只把前后连起来，不修饰后面那个字。「和顶」「对酒」不成词。
 LINKING_TYPES = frozenset("cp")
 # 词典标成动词，写的多半也是「和」：「开市客跟山姆」。
@@ -44,8 +42,11 @@ NEGATIVE = frozenset("不没未无非")
 # 「是不是」「会不会」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「是」「会」「贵」「重要」。
 EITHER = re.compile(r"([\u3400-\u9fff]{1,2})[不没]\1")
 # 问句里只带着口气、说不出在问什么的几个字，切词以前先拿掉。拿它们去找，「什么样的管理层值得信任」头一条是官方通稿里的
-# 「值得信任」；留在句子里还会把旁边的字切错，「餐饮这门生意为什么难做」切成「门生」「意为」。「跌到底了」不算。
-FILLER = re.compile(r"为什么|是?什么意思|是什么|值得|需要|能够|究竟|才算|这门|一家公司|(?<![跌降杀探触走一])到底")
+# 「值得信任」；留在句子里还会把旁边的字切错，「餐饮这门生意为什么难做」切成「门生」「意为」，「塔斯汀凭什么」切成
+# 「塔斯汀凭」。「跌到底了」不算。
+FILLER = re.compile(
+    r"为什么|(?:依靠|凭借?|靠)什么|是?什么意思|是什么|值得|需要|能够|究竟|才算|这门|一家公司"
+    r"|(?<![跌降杀探触走一])到底")
 
 # 「怎么看」。「看」和后面的字是一个词的不算：问办法的（「怎么看懂」「怎么看不出」）、说样子的（「怎么看上去」）、
 # 问看多看空的。「怎么看出海」「怎么看到店」「怎么看清仓」「怎么看待遇」算。
@@ -87,10 +88,17 @@ RARE = 200
 # 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写，第一页 20 条才有得挑：「好价格」154 块、
 # 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
 PHRASED = 50
-# 词典里的名词，库里不到这么多块的，问到了先摆写着它的：「渔具」8 块、「光缆」43 块。「饭店」95 块，讲餐饮的段落一样好。
-SELDOM = 50
 # 带着这几个字的是一句话，不是名字：「这生意」「某品牌」「谢谢了」。「今世缘」的「今」词典也标成代词，是名字里的字。
 SENTENCE = frozenset("这那哪我你您咱谁某该此本其各每另们吗呢吧啊嘛了着过")
+# 问话里说能不能、怎么样、多少、给谁的字，带着的是半句话：「卖得贵」「货卖给」「能赚」「好开」「多高」「看懂」。名字里
+# 也有这些字的（得物、好特卖）列在 brands 里。
+FUNCTION = SENTENCE | frozenset(
+    "得地的能会要可想给把被让对从在往向到越还又再很太更最都就才也只不没未别难易好多少几两是有看说做卖买懂成完掉怎什么何"
+)
+# 公司名常用的末尾：两个以上的单字后面跟着它的，是一家公司。「天味食品」是，「宠物食品」「智能科技」不是。
+FIRMS = frozenset((
+    "股份", "集团", "控股", "科技", "实业", "食品", "味业", "酒业", "乳业", "药业", "医药", "生物", "电子", "电器",
+    "电气", "重工", "传媒", "影业", "置业", "地产", "证券", "银行", "航空", "网络", "软件", "国际"))
 # 末尾说它怎么样的一个字：「毛利率高」「房价跌」「行业卷」。
 SAYS_HOW = frozenset("高低大小多少好坏差贵强弱快慢深浅厚薄长短宽窄涨跌升降增减热冷难易稳乱卷旺满空轻重老新旧亏赚")
 # 末尾说它是哪一类的一个字，跟在什么词后面都行：「渔具店」「提价潮」「维修费」找的还是前面那个词。
@@ -509,41 +517,44 @@ def _whole_name_first(
 
 
 def named(
-    pieces: Sequence[Piece], found: Sequence[str], written: Written,
-    skipped: Callable[[str], bool] = lambda _text: False,
+    pieces: Sequence[Piece], found: Sequence[str], skipped: Callable[[str], bool] = lambda _text: False,
 ) -> list[str]:
-    """一句问话里，问的是哪几样东西：头一截里看着像名字的。found 是 words 给的那几个词。
+    """一句问话里，问的是哪几样东西，brands 里没列的：头一截打头的那个词，和用「和」连着它的。found 是 words 给的词。
 
-    「好利来为什么关店」是「好利来」，「袁记云饺加盟赚钱吗」是「袁记云饺」。写着它的段落先摆，「关店」「赚钱」写没写着都行。
-    后面几截里的（「怎么做起来的」「学不来」）说的是它怎么样。
+    只认几个单字并起来的：「拓竹为什么厉害」「米哈游和莉莉丝」。写着它的段落先摆，「厉害」写没写着都行。词典里有的词、带着词典里
+    的词的（「服装厂」「奶酪棒」「宠物医院」）多半是一类东西：讲它的段落不一定写着这几个字，硬把写着的摆到前面，问「服装厂
+    为什么搬去越南」头几段都是顺口提到服装厂的。
     """
     for line in _lines(pieces, skipped):
-        if made := {word: parts for word in found if (parts := _made_of(line, word))}:
-            return [word for word, parts in made.items() if _a_name(parts, written)]
+        spans = sorted(span for word in found if (span := _where(line, word)))
+        if not spans:
+            continue
+        names, end = [], 0
+        for left, right in spans:
+            if any(not _links(piece) for piece in line[end:left]) or not _a_name(line[left:right]):
+                break
+            names.append(_text(line[left:right]))
+            end = right
+            if end < len(line) and not _links(line[end]):
+                break
+        return names
     return []
 
 
-def _made_of(line: Sequence[Piece], word: str) -> Sequence[Piece]:
-    """word 是 line 里挨着的哪几截并起来的。"""
+def _where(line: Sequence[Piece], word: str) -> tuple[int, int] | None:
+    """word 是 line 里从第几截到第几截并起来的。"""
     for left in range(len(line)):
         for right in range(left + 1, len(line) + 1):
             if _text(line[left:right]) == word:
-                return line[left:right]
-    return ()
+                return left, right
+    return None
 
 
-def _a_name(parts: Sequence[Piece], written: Written) -> bool:
-    """看着像不像一样东西的名字：没登记过的公司、牌子。
-
-    几截并起来的，拿掉平常的词还剩两个字以上：「好利来」「袁记云饺」「三只松鼠」（「松鼠」单写的没几块）。「能力圈」「茶行业」
-    「银行股」剩一个字，说的是一类东西、一个道理，没写着它的段落常常一样好。带着「不」「没」、末尾是「了」「得」的是半句话。
-    """
-    if len(parts) == 1:
-        return parts[0].kind in THINGS and written(parts[0].text) < SELDOM
-    if any(piece.text in ("不", "没") for piece in parts) or parts[-1].text[-1] in "了着过得":
-        return False
-    whole = written(_text(parts))
-    return sum(len(piece.text) for piece in parts if piece.single or written(piece.text) - whole < RARE) > 1
+def _a_name(parts: Sequence[Piece]) -> bool:
+    """看着像不像一个词典里没有的名字：两个以上的单字，没有一个是问话里常用的（FUNCTION）。「卖得贵」「能赚」「多高」是半句话。"""
+    if len(parts) > 2 and parts[-1].text in FIRMS:
+        parts = parts[:-1]
+    return len(parts) > 1 and all(piece.single and piece.text not in FUNCTION for piece in parts)
 
 
 def _with_the_noun_before(
@@ -570,6 +581,8 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
         return 0.0  # 词典里的词各找各的，「向商家收费」不为了一个「向」并起来
     if _links(parts[0]) and known[1]:
         return 0.0  # 「比淘宝强」「对消费者好」：找的是后面那个词
+    if any(_links(piece) and len(_text(parts[:at])) > 1 < len(_text(parts[at + 1:])) for at, piece in enumerate(parts)):
+        return 0.0  # 「富途和老虎」是两样东西；「底和顶」两头各一个字，还是一个说法
     if all(dull or piece.kind in "dm" for piece, dull in zip(parts, idle, strict=True)):
         return 0.0  # 「太多」「不多」只说多少，没说是什么
     if last.text in PLACES and any(known):
