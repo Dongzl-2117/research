@@ -328,6 +328,15 @@ def test_the_date_under_a_statement_title_is_not_a_title():
         ("h", "综合财务状况表"), ("p", "于2025年12月31日"), ("p", "（百万元）")]
 
 
+def test_a_short_title_after_the_signature_page_is_not_a_name():
+    """封面底下就是落款（阿里巴巴的季度公告）：翻过一页，大标题后面四个字的「业绩概要」是标题，不是签字的人。"""
+    blocks = [head("承董事会命", 3, 1), head("王小明", 3, 1), head("香港，2026年3月19日", 3, 1),
+              head("示例集团2025年12月份季度业绩公告", 2, 2), para("今日公布季度业绩。", 2), head("业绩概要", 3, 2),
+              para("收入同比增长2%。", 2)]
+    assert [block.text for block in choose(blocks, "hk", whole=True).blocks] == [
+        "示例集团2025年12月份季度业绩公告", "今日公布季度业绩。", "业绩概要", "收入同比增长2%。"]
+
+
 def test_where_a_figure_comes_from_is_not_a_title():
     blocks = [head("二、行业情况", 3, 5), head("资料来源：国家统计局", 3, 5), para("行业需求平稳。", 5)]
     assert [(block.kind, block.text) for block in choose(blocks, "cn", whole=True).blocks] == [
@@ -338,7 +347,8 @@ def test_a_unit_above_the_small_name_of_a_table_is_about_that_table():
     """「单位：元 币种：人民币」和表中间隔着「分行业情况」（隆基、紫金的成本分析表）：单位照样写进表头，那一行留着。
     中间隔着别的话的不算。"""
     figures = grid(["分行业", "本期金额", "上年同期金额"], ["光伏行业", "5,472", "1,524"])
-    blocks = tidy([para("单位：元 币种：人民币"), para("分行业情况"), figures])
+    empty = [head("（三）成本", 3), head("（四）成本分析表", 3)]  # 去掉空标题以后再走一遍，单位只写一次
+    blocks = tidy([*empty, para("单位：元 币种：人民币"), para("分行业情况"), figures])
     assert blocks[-1].table.rows[0][0] == "分行业（人民币元）" and blocks[-2].text == "分行业情况"
     other = grid(["分行业", "本期金额", "上年同期金额"], ["光伏行业", "5,472", "1,524"])
     assert tidy([para("单位：元 币种：人民币"), para("成本下降"), other])[-1].table.rows[0][0] == "分行业"

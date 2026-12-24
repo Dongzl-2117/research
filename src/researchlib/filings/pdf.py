@@ -2699,7 +2699,7 @@ _MARKER = re.compile(r"[•●■◆▪➢►‧·*–—]|[(（]?[0-9０-９⁰
 _CHAPTER = re.compile(r"^第[一二三四五六七八九十百]+[节節章]|^管理层讨论[与及和]分析$")
 
 
-_FIRST_COLUMN = re.compile(r"[项項]目|日期")
+_IN_HEAD = re.compile(r"[项項]目|日期|[一二三四五六七八九十]{1,2}[个個]月")  # 落在表外面的列名
 
 
 def heading_level(text: str, line: Line, body_size: float) -> int:
@@ -2707,7 +2707,7 @@ def heading_level(text: str, line: Line, body_size: float) -> int:
     plain = text.strip()
     if (not plain or len(plain) > 60 or re.search(r"[。；;，,、：:]$", plain) or numeric(plain)
             or _UNIT_NOTE.match(plain)  # 表前面粗体的「单位：人民币百万元」「（千元）」「项目」
-            or _ONLY_UNIT.fullmatch(plain) or _FIRST_COLUMN.fullmatch(plain)):
+            or _ONLY_UNIT.fullmatch(plain) or _IN_HEAD.fullmatch(plain)):
         return 0
     if _CHAPTER.match(plain) and len(plain) <= 30:
         return 2
@@ -2840,7 +2840,7 @@ def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_siz
             item = _ITEM.match(line.text) and not (_open(prev.text) and abs(indent) < 0.5 * line.size and len(cur) > 1)
             weight = line.bold != prev.bold and len(prev.text) < 40 and len(cur) == 1 and not (
                 # 段首空两格、开头几句加粗，写满了没说完；下一行回到左边接着写，是同一段
-                prev.bold and prev.x1 >= edge(prev) - prev.em and _leads(prev, line, pitch_limit))
+                prev.bold and prev.x1 >= edge(prev) - prev.em and _leads(prev, line, 3.2))
             # 上一行正好写满、也说完了，这一行没写满又没有标点：一句话不会这样收尾，它是下一节的标题
             title = not _open(prev.text) and (line.bold and not prev.bold or _bare(line, edge(line)))
             # 上一行也写满了，没有句号；这一行加粗，又比段里的行距隔得开
@@ -3284,7 +3284,8 @@ def _unframed(page: Page, chars: list) -> list[list]:
 def _pulled_out(chars: list) -> tuple[list, list[list]]:
     """正文旁边放大了印的数（「17,272.94亿元」，底下一行小字「个人贷款余额」）单独拿出来。
 
-    它和旁边的正文印在同样高的几行上，留在原处，一句话会被它从中间切断。返回 (剩下的字, [一处的字])。
+    它和旁边的正文印在同样高的几行上，留在原处，一句话会被它从中间切断。这个数的名字也有印在上面的
+    （安踏「股东应占溢利」）。返回 (剩下的字, [一处的字])。
     """
     runs = _runs(chars)
     sizes: Counter = Counter()
@@ -3295,22 +3296,42 @@ def _pulled_out(chars: list) -> tuple[list, list[list]]:
         return chars, []
     body = sizes.most_common(1)[0][0]
     found: list[list[_Run]] = []
-    for big in runs:
+    tabled: list[_Run] = []
+    for at, big in enumerate(runs):
         if big.size > 14 or not any(c.c.isdigit() and c.em >= 1.5 * body for c in big.chars):
             continue
-        group = [big]
-        for run in runs:
-            near = 0 < run.base - group[-1].base <= (3.4 if len(group) == 1 else 2.0) * body
-            if near and run.size <= 30 and _em(run.chars) <= 1.35 * body and abs(run.x0 - big.x0) <= 1.5 * body:
-                group.append(run)
+        ahead = max((r for r in runs if r.x1 < big.x0 and abs(r.base - big.base) <= 0.6 * big.chars[0].em),
+                    key=lambda r: r.x1, default=None)
+        if ahead in tabled or ahead is not None and not ahead.prose and ahead.x1 > big.x0 - 4 * body and (
+                _em(ahead.chars) <= 1.35 * body and any(c.c.isalpha() for c in ahead.chars)):
+            tabled.append(big)  # 「自产鞋类 21.3% 11.1%」：数放得大，左边写着名字，是一张小表里的一行
+            continue
+        beneath: list[_Run] = []
+        for run in runs[at + 1:]:
+            last = beneath[-1] if beneath else big
+            if 0 < run.base - last.base <= (2.0 if beneath else 3.4) * body and _small_beside(run, big, body):
+                beneath.append(run)
+        if not any(c.c.isalpha() for run in beneath for c in run.chars):  # 底下是「2025」的，是柱状图的标注
+            continue
+        above: list[_Run] = []
+        for run in reversed(runs[:at]):
+            last, reach = (above[-1], 2.0 * body) if above else (big, big.chars[0].em + 1.4 * body)
+            if 0 < last.base - run.base <= reach and _small_beside(run, big, body) and not any(
+                    run in group for group in found) and abs(_em(run.chars) - _em(beneath[0].chars)) <= 0.08 * body:
+                above.append(run)
+        group = [*reversed(above), big, *beneath]
         x0, x1 = min(r.x0 for r in group), max(r.x1 for r in group)
         level = [r for r in runs if r.prose and r not in group
                  and big.base - big.chars[0].em <= r.base <= group[-1].base + body]
-        named = any(c.c.isalpha() for r in group[1:] for c in r.chars)  # 底下是「2025」的，是柱状图的标注
-        if named and level and all(r.x0 >= x1 + 0.8 * body or r.x1 <= x0 - 0.8 * body for r in level):
+        if level and all(r.x0 >= x1 + 0.8 * body or r.x1 <= x0 - 0.8 * body for r in level):
             found.append(group)
     gone = {id(c) for group in found for run in group for c in run.chars}
     return [c for c in chars if id(c) not in gone], [[c for run in group for c in run.chars] for group in found]
+
+
+def _small_beside(run: _Run, big: _Run, body: float) -> bool:
+    """大号数上面、底下的小字：和它左边对齐的短短一行。"""
+    return run.size <= 30 and _em(run.chars) <= 1.35 * body and abs(run.x0 - big.x0) <= 1.5 * body
 
 
 def _halves(page: Page, chars: list) -> list[list]:
@@ -3352,7 +3373,7 @@ def _in_zones(page: Page, chars: list, tables: list[Table], magazine: bool) -> l
         def far(index: int, table=table) -> float:
             x0, x1, y0, y1 = boxes[index]
             return max(y0 - table.y1, table.y0 - y1, 0) + max(x0 - table.x1, table.x0 - x1, 0)
-        table.zone = min(range(len(boxes)), key=far, default=0)
+        table.zone = min(range(len(boxes) - len(page.aside)), key=far, default=0)
     return lines
 
 
@@ -3645,10 +3666,15 @@ def _drop_furniture(loaded, result: Filing) -> None:
 def _page_blocks(page: Page, tables, lines, body_size: float, pitch: float, magazine: bool) -> list[Block]:
     zoned = {zone: _zone_blocks(page, [t for t in tables if t.zone == zone], [ln for ln in lines if ln.zone == zone],
                                 body_size, pitch)
-             for zone in sorted({ln.zone for ln in lines} | {t.zone for t in tables})}
+             for zone in sorted(({ln.zone for ln in lines} | {t.zone for t in tables}) - page.aside.keys())}
     for zone, host in reversed(page.aside.items()):
-        if zone in zoned and host in zoned:
-            _set_beside(zoned[host], zoned.pop(zone), min(ln.base for ln in lines if ln.zone == zone))
+        if side := sorted((ln for ln in lines if ln.zone == zone), key=lambda ln: ln.base):
+            # 字再大也不是标题
+            block = Block("p", page.number, _side_text(side), last_page=page.number, base=side[-1].base)
+            if host in zoned:
+                _set_beside(zoned[host], block, side[0].base)
+            else:
+                zoned[zone] = [block]
     out: list[Block] = []
     for found in zoned.values():
         if out and found and _follows(out[-1], found[0]):  # 左栏最后一段接着右栏第一段
@@ -3665,14 +3691,19 @@ def _page_blocks(page: Page, tables, lines, body_size: float, pitch: float, maga
     return kept
 
 
-def _set_beside(blocks: list[Block], aside: list[Block], top: float) -> None:
+def _side_text(lines: list[Line]) -> str:
+    """旁边的大号数和它的名字写成一行：「股东应占溢利 人民币79.4亿元 （2025年上半年：人民币70.3亿元）」。"""
+    big = max(lines, key=lambda line: line.y1 - line.y0)
+    text = lines[0].text
+    for prev, line in pairwise(lines):
+        text = f"{text} {line.text}" if big is prev or big is line else join_text(text, line.text)
+    return text
+
+
+def _set_beside(blocks: list[Block], block: Block, top: float) -> None:
     """旁边的大号数放在它挨着的那一段前面，在同一节里。那一段打头的放在后面：它可能接着上一页没说完的话。"""
-    at = next((i for i, block in enumerate(blocks) if block.kind == "p" and block.base >= top), len(blocks))
-    if at == 0 and len(blocks) > 1:
-        at = 1
-    for block in aside:  # 字再大也不是标题
-        block.kind, block.level, block.full = "t" if block.table else "p", 0, False
-    blocks[at:at] = aside
+    at = next((i for i, other in enumerate(blocks) if other.kind == "p" and other.base >= top), len(blocks))
+    blocks.insert(1 if at == 0 and len(blocks) > 1 else at, block)
 
 
 def _zone_blocks(page: Page, tables, lines, body_size: float, pitch: float) -> list[Block]:

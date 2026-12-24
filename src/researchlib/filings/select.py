@@ -249,6 +249,8 @@ def choose(blocks: list[Block], market: str, *, whole: bool) -> Picked:
         if style == "plain" and index - signed <= 6 and re.fullmatch(r"[\u4e00-\u9fff]{2,4}|[A-Za-z .]{4,24}", title):
             signed = index  # 落款里的人名、职务
             continue
+        if signed >= 0 and block.page > blocks[signed].page:
+            signed = -9  # 翻过一页又有别的标题，落款完了：再往后四个字的「业绩概要」是标题，不是人名
         if style == "chapter" or style == "plain" and block.level == 2 and _big(title) or (
                 # 工行的大标题带编号：「8.讨论与分析」。报表后面带编号的是附注：「1 公司简介」
                 chapterless and not whole and (style == "plain" or style == "n" and not booked)
@@ -592,7 +594,8 @@ def tidy(blocks: list[Block]) -> list[Block]:
             if out and _tells_unit(out[-1]):
                 unit = _short_unit(out.pop().text)
             elif len(out) > 1 and out[-1].kind != "t" and _tells_unit(out[-2]) and _SMALL_NAME.fullmatch(out[-1].text):
-                unit = _short_unit(out[-2].text)  # 「单位：元」和表中间隔着「分行业情况」，那一行留着
+                said = _short_unit(out[-2].text)  # 「单位：元」和表中间隔着「分行业情况」，那一行留着
+                unit = "" if said in (block.table.rows[0][0] or "") else said  # 走第二遍时已经写上了
             block = Block("t", block.page, table=_captioned(block.table, unit), last_page=block.last_page)
         out.append(block)
     # 下面没有内容的标题：后面紧跟着同级或更高级的标题，或者已经到头。原件上就紧跟着小标题的大标题（leads）留着。

@@ -1084,7 +1084,7 @@ def test_paragraphs_beside_a_picture_are_narrower_than_the_rest():
 
 def test_the_name_of_the_first_column_is_not_a_heading():
     """「单位：千元」靠右，「项目」粗体、比旁边的列名高半行，落在了表外面（中兴的主要会计数据）：当成标题，
-    整张表会算到「项目」那一节里去。它不留下，单位紧挨着表。「（千元）」也不是标题。"""
+    整张表会算到「项目」那一节里去。它不留下，单位紧挨着表。「（千元）」「三个月」也不是标题。"""
     found = (chars("单位：千元", 0, 100, right=410) + chars("项目", 50, 116, bold=True)
              + row(134, "经营业绩", "2026年1-6月", "2025年1-6月", rights=(300, 410))
              + row(152, "营业收入", "78,025", "71,552", rights=(300, 410))
@@ -1093,8 +1093,9 @@ def test_the_name_of_the_first_column_is_not_a_heading():
     blocks = page_blocks(page, [], in_zones(page, page.chars, [], False), EM, 2.1, False)
     assert [block.kind for block in blocks] == ["p", "t"]
     assert blocks[1].table.rows[0] == ["经营业绩", "2026年1-6月", "2025年1-6月"]
-    line, = to_lines(chars("（千元）", 50, 100, bold=True))
-    assert heading_level("（千元）", line, EM) == 0
+    for word in ("（千元）", "三個月"):
+        line, = to_lines(chars(word, 50, 100, bold=True))
+        assert heading_level(word, line, EM) == 0
 
 
 def test_loose_lines_under_a_bullet_are_one_paragraph():
@@ -1112,10 +1113,12 @@ def test_a_note_mark_over_a_last_line_of_two_characters():
     assert [line.text for line in lines] == ["元¹⁴。"]
 
 
-def test_a_paragraph_that_opens_in_bold_is_one_paragraph():
-    """段首空两格、整行加粗，写满了没说完；下一行回到左边接着写，不加粗：是同一段，头一行不是标题。"""
-    lines = to_lines(chars(SENTENCE[:28], 70, 100, bold=True) + chars(SENTENCE[4:34], 50, 115)
-                     + chars(SENTENCE[:9] + "。", 50, 130))
+@pytest.mark.parametrize("pitch", [15, 26])
+def test_a_paragraph_that_opens_in_bold_is_one_paragraph(pitch):
+    """段首空两格、整行加粗，写满了没说完；下一行回到左边接着写，不加粗：是同一段，头一行不是标题。
+    行距比全篇的松一些也一样（片仔癀半年报的经营情况）。"""
+    lines = to_lines(chars(SENTENCE[:28], 70, 100, bold=True) + chars(SENTENCE[4:34], 50, 100 + pitch)
+                     + chars(SENTENCE[:9] + "。", 50, 100 + 2 * pitch))
     assert _joined(lines) == [SENTENCE[:28] + SENTENCE[4:34] + SENTENCE[:9] + "。"]
 
 
@@ -1698,21 +1701,40 @@ def test_an_enlarged_figure_beside_the_text_does_not_cut_a_sentence():
     lines = in_zones(page, page.chars, [], False)
     blocks = page_blocks(page, [], lines, EM, 2.1, False)
     assert [block.text for block in blocks] == [
-        SENTENCE[:9] + "。", "二、零售业务", "17,272.94亿元", "个人贷款余额", "".join(texts)]
-    assert [block.kind for block in blocks] == ["p", "h", "p", "p", "p"]  # 字再大也不是标题
+        SENTENCE[:9] + "。", "二、零售业务", "17,272.94亿元 个人贷款余额", "".join(texts)]
+    assert [block.kind for block in blocks] == ["p", "h", "p", "p"]  # 字再大也不是标题
     # 那一段在一页的开头，后面还有别的：可能接着上一页没说完的话，放在它后面
     more = [c for i, text in enumerate(texts) for c in chars(text, 50, 210 + 15 * i)]
     page = page_of(body + big + more)
-    assert _page_texts(page, in_zones(page, page.chars, [], False))[1:3] == ["17,272.94亿元", "个人贷款余额"]
+    assert _page_texts(page, in_zones(page, page.chars, [], False))[1] == "17,272.94亿元 个人贷款余额"
+
+
+def test_enlarged_figures_keep_the_names_printed_over_and_under_them():
+    """安踏的「股东应占溢利」印在大号数上面，底下是去年的数；右边并排「▲12.9%」，没有一个字，底下才写「同比变化」。
+    分栏的版面里也不能把它当成图上的刻度丢掉。"""
+    texts = [SENTENCE[:26], SENTENCE[4:30], SENTENCE[2:28], SENTENCE[3:29], SENTENCE[:7] + "。"]
+    body = [c for i, text in enumerate(texts) for c in chars(text, 50, 120 + 15 * i)]
+    above = chars(SENTENCE[:9] + "。", 50, 60)
+    first = chars("股东应占溢利", 340, 122) + chars("79.4亿元", 340, 148, em=20)
+    first += chars("（2025年上半年：", 340, 162) + chars("70.3亿元）", 340, 176)
+    second = chars("12.9%", 450, 148, em=20) + chars("同比变化", 450, 162)
+    page = page_of(above + body + first + second)
+    blocks = page_blocks(page, [], in_zones(page, page.chars, [], True), EM, 2.1, True)
+    assert [block.text for block in blocks] == [
+        SENTENCE[:9] + "。", "股东应占溢利 79.4亿元 （2025年上半年：70.3亿元）", "12.9% 同比变化", "".join(texts)]
 
 
 def test_figures_that_only_look_enlarged_stay_where_they_are():
-    """旁边没有正文的（一排大数）、底下没有小字的，照原来的位置读。底下是「2025」的是柱状图的标注。
+    """旁边没有正文的（一排大数）、底下没有小字的，照原来的位置读。底下是「2025」的是柱状图的标注，
+    左边写着名字的（「自产鞋类 21.3% 11.1%」）是一张小表里的一行。
     「2026年」里只有「年」报的字号大、数字不大的，是字库的毛病（李宁、顺丰的表）。"""
     body = [c for i in range(3) for c in chars(SENTENCE[i:i + 26], 50, 130 + 15 * i)]
     number, label = chars("17,272.94亿元", 340, 138, em=20), chars("个人贷款余额", 340, 162)
     odd = chars("2026", 340, 138) + [replace(c, em=25) for c in chars("年", 360, 138)]
-    for found in (number + label, body + number, body + number + chars("2025", 340, 162), body + odd + label):
+    small = chars("自产鞋类", 340, 134) + [c for x, words in ((400, "21.3%"), (480, "11.1%")) for c in
+                                       chars(words, x, 138, em=20) + chars("（上半年）", x, 162)]  # 安踏的供应链小表
+    for found in (number + label, body + number, body + number + chars("2025", 340, 162), body + odd + label,
+                  body + small):
         page = page_of(list(found))
         in_zones(page, page.chars, [], False)
         assert page.aside == {}
