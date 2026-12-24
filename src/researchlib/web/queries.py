@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
@@ -11,6 +12,7 @@ from datetime import date
 from researchlib.author_voice import hide_from_site, not_comment_shell_sql, site_visible_sql
 from researchlib.chunks import current_chunk_sql
 from researchlib.mentions import CASE_SENSITIVE_LATIN, is_cjk_alias, latin_casefold
+from researchlib.own_words import without_reports
 from researchlib.visibility import visible_sql
 
 
@@ -1072,9 +1074,13 @@ def company_regex(company: dict) -> str:
     return "|".join(parts)
 
 
+# 每个来源多取这么多篇：去掉 AI 报告里的段落以后名次会往后掉，好有别的补上。
+READING_SPARE = 3
+
+
 def company_reading(
     conn, company_id: int, source_ids: list[str], *, min_chars: int = 1500, per_source: int = 2, limit: int = 40
-):
+) -> list[dict]:
     """「先读这几篇」的候选：深入谈到这家公司的长文，按「谈到这家公司、又讲机制的段落」有几段排。
 
     只数正文里写着这家公司（名字、代码、别名）的段落：以前按整篇讲机制的段落数排，几百上千段的汇编长文
@@ -1082,6 +1088,7 @@ def company_reading(
     段落分只认现在的提示词版本、正文没改过的（指纹对得上）；正文太短的（短帖）不要；一段都没有的不要。
     每个来源只取前 per_source 篇再截 limit：页面每位作者只列两篇，以前先截 40 篇，苹果的前 40 篇全是
     Stratechery，别的作者一篇都排不进来。
+    作者贴出来的 AI 研究报告（own_words）里的段落不数：苹果排第一的以前是 Thompson 贴的几份样例报告，82 段。
     """
     from researchlib.mechanism import PROMPT_VERSION, chunk_hash_sql
 
@@ -1091,10 +1098,10 @@ def company_reading(
     pattern = company_regex(dict(company)) if company is not None else ""
     if not pattern:
         return []
-    return conn.execute(
+    rows = conn.execute(
         f"""
         SELECT * FROM (
-        SELECT a.id, a.title, a.published_at, a.source_id, m.depth, k.mechanism_chunks,
+        SELECT a.id, a.title, a.published_at, a.source_id, m.depth, k.mechanism_chunks, k.mechanism_ords,
                left(a.body_text, 2000) AS body_text, {_CLOCK_FIELDS},
                row_number() OVER (
                  PARTITION BY a.source_id
@@ -1103,7 +1110,7 @@ def company_reading(
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id AND {visible_sql("a")} AND {site_visible_sql("a")}
         CROSS JOIN LATERAL (
-          SELECT count(*)::int AS mechanism_chunks
+          SELECT count(*)::int AS mechanism_chunks, array_agg(c.ord) AS mechanism_ords
           FROM chunk_mechanism cm
           JOIN article_chunks c ON c.article_id = cm.article_id AND c.ord = cm.ord
           WHERE cm.article_id = a.id AND cm.score = 2 AND cm.prompt_version = %s
@@ -1115,11 +1122,19 @@ def company_reading(
           AND length(a.body_text) >= %s AND k.mechanism_chunks > 0
         ) ranked
         WHERE source_rank <= %s
-        ORDER BY mechanism_chunks DESC, published_at DESC NULLS LAST, id DESC
-        LIMIT %s
+        ORDER BY published_at DESC NULLS LAST, id DESC
         """,
-        (PROMPT_VERSION, pattern, company_id, source_ids, min_chars, per_source, limit),
+        (PROMPT_VERSION, pattern, company_id, source_ids, min_chars, per_source + READING_SPARE),
     ).fetchall()
+    blocks = [{"article_id": row["id"], "ord": ord_} for row in rows for ord_ in row.pop("mechanism_ords")]
+    own = Counter(block["article_id"] for block in without_reports(conn, blocks))
+    ranks: Counter[str] = Counter()
+    picked = []
+    for row in sorted(rows, key=lambda row: -own[row["id"]]):
+        ranks[row["source_id"]] += 1
+        if own[row["id"]] and ranks[row["source_id"]] <= per_source:
+            picked.append({**row, "mechanism_chunks": own[row["id"]]})
+    return picked[:limit]
 
 
 def company_month_depths(conn, company_id: int, source_ids: list[str]):
