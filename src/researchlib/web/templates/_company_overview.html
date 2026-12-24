@@ -1,5 +1,5 @@
 {# 公司页「概览」：最近一期财报，各位作者现在怎么看（态度图 + 最近几条和讲机制的几条判断），可能错在哪、该盯什么，
-   再是主要论点。只排库里已有的，不调模型。 #}
+   再是主要论点。没有判断的只有财报那一块。只排库里已有的，不调模型。 #}
 {% if filing %}{% include "_filing_brief.html" %}{% endif %}
 {% macro brief_list(rows) %}
 <ol class="brief-latest">
@@ -13,6 +13,7 @@
   {% endfor %}
 </ol>
 {% endmacro %}
+{% if brief.total %}
 <section class="brief-block" aria-labelledby="brief-h">
   <div class="block-head">
     <h2 id="brief-h">现在怎么看</h2>
@@ -68,6 +69,7 @@
   </ul>
   {% endif %}
 </section>
+{% endif %}
 {% macro doubt_list(groups) %}
 <ul class="doubt-list">
   {% for group in groups %}

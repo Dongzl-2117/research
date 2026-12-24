@@ -185,6 +185,18 @@ def test_a_company_added_on_request_is_listed_too(conn, asked_for, client):
     assert "示例雨伞" not in client.get("/companies").text
 
 
+def test_a_company_nobody_judged_opens_on_its_latest_filing(conn, settings, asked_for, client):
+    """一条判断也没有的公司，概览只有财报那一块；没有文章提到它的，没有「文章」一栏。"""
+    filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18), body(QUARTER, 2026), asked_for)
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '示例雨伞'").fetchone()["id"]
+    page = client.get(f"/companies/{company}").text
+    assert plain(section(page, '<nav class="tabs"', "</nav>")).split("> ")[-1].split() == ["概览", "财报", "1"]
+    assert "主要由于新开了两百家门店" in section(page, 'id="fb-h"') and "现在怎么看" not in page
+    # 旧链接带着作者、提及深度的，照旧去文章那一页。
+    assert "没有文章提到这家公司" in client.get(f"/companies/{company}?tab=articles").text
+    assert "没有文章提到这家公司" in client.get(f"/companies/{company}?depth=all").text
+
+
 # —— 公司页 ——
 
 
@@ -329,12 +341,12 @@ def test_listing_what_is_left_calls_no_model(conn, client, in_english, monkeypat
     assert in_chinese.main(["--dry-run"]) == 0
     said = capsys.readouterr().out
     assert "1 句还没有中文" in said and f"{NAME} 盲盒：{ENGLISH}" in said
-    # 问库问到才现取的公司没有概览，不译。
+    # 问库问到才现取的公司也有概览，一样译。
     conn.execute("UPDATE companies SET asked_at = now() WHERE name_zh = %s", (NAME,))
     conn.commit()
     try:
-        assert in_chinese.main([]) == 0
-        assert "0 句还没有中文" in capsys.readouterr().out
+        assert in_chinese.main(["--dry-run"]) == 0
+        assert "1 句还没有中文" in capsys.readouterr().out
     finally:
         conn.execute("UPDATE companies SET asked_at = NULL WHERE name_zh = %s", (NAME,))
         conn.commit()

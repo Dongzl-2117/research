@@ -82,8 +82,8 @@ def pair(conn, reasons: Iterable[tuple[str, dict]]) -> None:
 
 
 def shown(conn, zone: str) -> list[Said]:
-    """各家概览上现在摆着的英文原因，一家一家排。停用的来源不算（books.load）；问库问到才现取的公司没有概览，也不算。"""
-    companies = {key: one for key, one in queries.companies_by_id(conn).items() if one["asked_at"] is None}
+    """各家概览上现在摆着的英文原因，一家一家排。停用的来源不算（books.load）；问库问到才现取的公司也有概览，一样算。"""
+    companies = queries.companies_by_id(conn)
     mine: dict[int, list[books.Filing]] = {}
     for filing in books.load(conn):
         mine.setdefault(filing.company_id, []).append(filing)
