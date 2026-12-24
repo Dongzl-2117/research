@@ -567,8 +567,7 @@ def _arranged(
             if recheck:
                 arranged = _looked_over(settings, recheck, arranged, by_number, pages, report, usage=usage)
             arranged = _lead_checked(settings, question, arranged, by_number, pages, authors, report, usage=usage)
-            if trial.get("chinese"):
-                arranged = _in_chinese(settings, arranged, report, usage=usage)
+            arranged = _in_chinese(settings, arranged, report, usage=usage)
         except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟排好的丢掉
             logger.exception("排好以后的几步出错，照排好的交")
             report["unchecked"] = f"{type(exc).__name__}: {exc}"[:200]
