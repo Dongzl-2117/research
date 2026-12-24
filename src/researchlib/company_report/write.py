@@ -59,7 +59,14 @@ _REFS_AFTER_END = re.compile(r"([。！？；])((?:\[\d{1,3}\])+)")
 _SECTION_START = re.compile(r"^## ", re.M)
 # 汉字和数字、字母之间的空格：几个人分头写，有的空有的不空，统一不空。
 _CJK = r"\u4e00-\u9fff，。；：、！？（）「」《》"
-_SPACE = re.compile(rf"(?<=[{_CJK}]) +(?=[0-9A-Za-z])|(?<=[0-9A-Za-z%]) +(?=[{_CJK}])")
+# 汉字和汉字、标点之间的空格也去掉（通读、核的那一步删句子时常留下「。 下一句」）。
+_SPACE = re.compile(rf"(?<=[{_CJK}]) +(?=[{_CJK}0-9A-Za-z])|(?<=[0-9A-Za-z%\]]) +(?=[{_CJK}])")
+# 几个人分头写，引号有的用「」有的用“”：统一成「」，套在「」里的用『』。
+_CURLY = re.compile(r"“([^“”\n]*)”")
+# 照搬了资料作者的自称：报告里出现就像是报告自己知道的。引号里的不算。
+_FIRST_PERSON = re.compile(r"笔者|小编|我们|据我|我(?:认为|觉得|判断|了解|看来|估计)")
+_QUOTED_SPAN = re.compile(r"「[^「」\n]*」|『[^『』\n]*』")
+FIRST_PERSON = "照搬了资料作者的自称：写明是谁说的（如「乘风破浪了解到」），别写成报告自己的话"
 # 「第七节讲过」「第二节会具体讲」这样指路的话。
 _POINTER = re.compile(
     r"(?:在|见)?第[一二三四五六七八九十]{1,2}节(?:里|中)?(?:已经|已)?"
@@ -72,6 +79,9 @@ POINTER_ONLY = "只为指路的一句：删掉，或者把要用的道理直接�
 # 开头的一句和某一节的一句，相同的两字组占到这么多，就算照抄。
 ECHO_SHARE = 0.6
 ECHO_MIN_CHARS = 16
+# 一节里的一句和前面几节（或者这一节前面）的一句，相同的两字组占到这么多，就交给核的那一步看是不是又讲了一遍。
+# 拿拼多多第二、三稿量的：又讲一遍的在 0.48 到 0.58，换了件事的在 0.44 以下。
+REPEAT_SHARE = 0.45
 
 
 class ReportFailed(Exception):
@@ -137,7 +147,13 @@ def build(
         drafts = [{**draft, "text": text} for draft, text in zip(drafts, reviewed["sections"], strict=True)]
         # 核的时候也给前后文：写的那一步看得到前后文，标的出处可能落在前后文里。
         evidence = {**everything, **{item["n"]: item for draft in drafts for item in draft["items"]}}
-        checked = _parallel(lambda draft: verify(ask, draft["text"], evidence), drafts)
+        # 各节同时核，每节对着通读以后的前面几节查又讲了一遍的句子。
+        earlier = [draft["text"] for draft in drafts]
+        checked = _parallel(
+            lambda pair: verify(ask, pair[1]["text"], evidence,
+                                more=lambda text, k=pair[0]: repeats(text, earlier[:k])),
+            list(enumerate(drafts)),
+        )
         work["verify"] = [item["log"] for item in checked]
         sections = [item["text"] for item in checked]
         opening = write_opening(ask, name, sections)
@@ -337,12 +353,24 @@ def write_opening(ask, name: str, sections: list[str]) -> str:
 
 
 def tidy(text: str) -> str:
-    """去掉模型常加的代码块围栏、多余的空行；破折号换成逗号；句号后面的出处挪到句号前面；汉字和数字之间不空格。"""
+    """去掉模型常加的代码块围栏、多余的空行；破折号换成逗号；句号后面的出处挪到句号前面；再 polish。"""
     text = re.sub(r"^```(?:markdown)?\s*|\s*```$", "", (text or "").strip())
     text = _DASH.sub("，", text)
     text = _REFS_AFTER_END.sub(r"\2\1", text)
-    text = _SPACE.sub("", text)
+    text = polish(text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def polish(text: str) -> str:
+    """汉字和数字、字母、标点之间不空格；“”换成「」。页面上显示以前写成的报告也过一遍。"""
+    text = _SPACE.sub("", text)
+
+    def quote(match: re.Match) -> str:
+        before = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+        inside = before.count("「") > before.count("」")
+        return f"『{match.group(1)}』" if inside else f"「{match.group(1)}」"
+
+    return _CURLY.sub(quote, text)
 
 
 def _with_heading(text: str, heading: str) -> str:
@@ -399,7 +427,23 @@ def problems(text: str, everything: dict[int, dict]) -> list[dict]:
         flags.append({"sentence": sentence, "refs": [], "problems": ["用了「不是……而是」句式"]})
     for sentence in pointer_only(text):
         flags.append({"sentence": sentence, "refs": [], "problems": [POINTER_ONLY]})
+    for sentence in first_person(text):
+        flags.append({"sentence": sentence, "refs": [int(n) for n in _REF.findall(sentence)],
+                      "problems": [FIRST_PERSON]})
     return flags
+
+
+def first_person(text: str) -> list[str]:
+    """引号外面写着「笔者」「我们」的句子。"""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            continue
+        for match in _SENTENCE.finditer(line):
+            sentence = match.group(0).strip()
+            if _FIRST_PERSON.search(_QUOTED_SPAN.sub("", sentence)):
+                out.append(sentence)
+    return out
 
 
 def _bare(sentence: str) -> str:
@@ -424,29 +468,51 @@ def _pairs(text: str) -> set[str]:
     return {text[i : i + 2] for i in range(len(text) - 1)}
 
 
+def _sentences(section: str) -> list[tuple[str, set[str]]]:
+    """一节里够长的句子和它的两字组。标题行不算。"""
+    out = []
+    for line in section.splitlines():
+        if line.startswith("#"):
+            continue
+        for match in _SENTENCE.finditer(line):
+            sentence = match.group(0).strip()
+            bare = _bare(sentence)
+            if len(bare) >= ECHO_MIN_CHARS:
+                out.append((sentence, _pairs(bare)))
+    return out
+
+
+def _heading(section: str) -> str:
+    return section.split("\n", 1)[0].lstrip("# ").strip()
+
+
+def _flag(sentence: str, problem: str) -> dict:
+    return {"sentence": sentence, "refs": [int(n) for n in _REF.findall(sentence)], "problems": [problem]}
+
+
 def echoes(opening: str, sections: list[str]) -> list[dict]:
     """开头里照抄某一节的句子：两字组有 ECHO_SHARE 以上和那一节的某一句相同。"""
-    others = []
-    for section in sections:
-        heading = section.split("\n", 1)[0].lstrip("# ").strip()
-        for line in section.splitlines():
-            if line.startswith("#"):
-                continue
-            for match in _SENTENCE.finditer(line):
-                bare = _bare(match.group(0))
-                if len(bare) >= ECHO_MIN_CHARS:
-                    others.append((heading, _pairs(bare)))
+    others = [(_heading(section), pairs) for section in sections for _, pairs in _sentences(section)]
     flags = []
-    for match in _SENTENCE.finditer(opening):
-        sentence = match.group(0).strip()
-        pairs = _pairs(_bare(sentence))
-        if len(pairs) + 1 < ECHO_MIN_CHARS:
-            continue
+    for sentence, pairs in _sentences(opening):
         for heading, theirs in others:
             if len(pairs & theirs) >= ECHO_SHARE * len(pairs):
-                flags.append({"sentence": sentence, "refs": [int(n) for n in _REF.findall(sentence)],
-                              "problems": [f"和「{heading}」里的一句几乎一样：换成总起来说的一句，或者删掉"]})
+                flags.append(_flag(sentence, f"和「{heading}」里的一句几乎一样：换成总起来说的一句，或者删掉"))
                 break
+    return flags
+
+
+def repeats(section: str, earlier: list[str]) -> list[dict]:
+    """这一节里又讲了一遍的句子：和前面几节或者这一节前面的一句，两字组有 REPEAT_SHARE 以上相同。"""
+    others = [(f"「{_heading(text)}」", pairs) for text in earlier for _, pairs in _sentences(text)]
+    flags = []
+    for sentence, pairs in _sentences(section):
+        for where, theirs in others:
+            if len(pairs & theirs) >= REPEAT_SHARE * len(pairs):
+                flags.append(_flag(sentence, f"{where}已经讲过差不多的一句：只是重复就删掉；"
+                                             "这里要接着它往下讲的，只留往下讲的那半句"))
+                break
+        others.append(("这一节前面", pairs))
     return flags
 
 
