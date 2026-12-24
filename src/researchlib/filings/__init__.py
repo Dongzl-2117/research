@@ -14,14 +14,17 @@ NAME_ROW = re.compile(r"（.+）|〔单位：.+〕")
 FORMAT = "filing"
 
 
-# 表格里的一个数：「$297,247」「$(1,970.4)」「(0.2)%」「增加0.7个百分点」，还有「$—」「不适用」「NM」「N/M*」「NA」。
+# 表格里的一个数：「$297,247」「$(1,970.4)」「(0.2)%」「▲34.6」「增加0.7个百分点」「-30基点」「3.84元」，还有「$—」
+# 「不适用」「NM」「N/M*」「NA」「稳定」，和只标了注的「(c)」。后面可以标着注号：「-37.68%（注1）」。
 _VALUE = re.compile(
-    r"(?:HK|US|RMB)?[$¥€£\d,.%％()（）+\-–—−*/⁽⁾⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉx倍]{1,24}(?:bps|pp)?"
-    r"|(?:增加|减少|上升|下降|提[高升]|降低)?\d[\d,.]*个百分点|不[适適]用|(?i:n[/.]?[am]\.?)\*{0,2}")
+    r"(?:[▲▼△▽↑↓]?(?:HK|US|RMB)?[$¥€£\d,.%％()（）+\-–—−*/⁽⁾⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉx倍]{1,24}(?:bps|pp)?"
+    r"|(?:增加|减少|上升|下降|提[高升]|降低|[+\-–−▲▼])?\d[\d,.]*(?:个百分点|个?基点|元)"
+    r"|不[适適]用|(?:大致)?稳定|持平|\([a-z]\)|(?i:n[/.]?[am]\.?)\*{0,2})(?:[（(]注\d{0,2}[）)])?")
 
 # 数和单位中间空一格的：「150 basis points」「(1) ppt」「30 years」，还有英文的日期「December 10, 2026」。前面是列名。
 _MEASURED = re.compile(
-    r"(?:(.*) )?(\(?\d[\d.,]*+\)? (?:basis points?|percentage points?|bps|ppts?|points|days|weeks|months|years)"
+    r"(?:(.*) )?((?i:not meaningful)"
+    r"|\(?\d[\d.,]*+\)? (?:basis points?|percentage points?|bps|ppts?|points|days|weeks|months|years)"
     r"|(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})")
 
 

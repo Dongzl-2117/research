@@ -199,6 +199,20 @@ def test_a_table_in_the_results_shows_a_few_rows_around_the_one_that_matched():
     assert rows(6, 5) == [lines[6]] and rows(7, 5) == [lines[7]]
 
 
+def test_rows_of_another_group_are_not_carried():
+    """毛利、经营溢利下面各列一遍两个品牌：摆经营溢利，不带上面毛利的那几行。"""
+    lines = [
+        "（人民币百万元）", "毛利：2026年 90；2025年 80", "雨伞：2026年 60；2025年 50", "雨衣：2026年 30；2025年 30",
+        "经营溢利：2026年 40；2025年 30", "雨伞：2026年 25；2025年 20", "雨衣：2026年 15；2025年 10",
+    ]
+    every = readable.units(lines)
+    shown = readable.filed(readable.show(lines, every[4], every[4]), rows=9)
+    assert shown.text.split("\n") == [lines[0], *lines[4:]]
+    # 接着讲的一句话上面的表，名字不重的照样带着。
+    said = [*lines[:2], "毛利增加，主要由于卖得贵了。"]
+    assert said[1] in readable.filed(readable.excerpt(said, [(1.0, ["毛利增加"])])).text
+
+
 def test_the_lines_named_beforehand_show_first():
     """「腾讯 财报」：先摆它报收入和利润的那几句、那几行，中间隔着的收起来。"""
     lines = [

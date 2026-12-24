@@ -117,6 +117,10 @@ _OWNERS = re.compile(
 # 从表里摘给读者先看的，每样最多几行。港股的利润分全部股东的和本公司股东的，美股的收入分商品的和合计。
 _TOLD = {"收入": 2, "毛利": 1, "经营利润": 1, "利润": 2}
 _OPERATING = re.compile(r"(?:经营|营业|营运)(?:业务)?(?:利润|溢利|盈利|亏损)")
+_KIND = re.compile(
+    r"收[入益]|营业总?额|成本|毛利|利润|溢利|盈利|亏损|股东|[持拥]有人|所有者|应占|归属|税|attributable", re.I)
+_THIS_PERIOD = re.compile("本报告期|年初至")  # A 股的季报头一格是这一季的，利润表上只有年初到现在的
+_BEFORE_TAX = re.compile(r"利润总额|(?:除?(?:所得)?税前|除(?:所得)?税[^：]{0,6}前)(?:利润|溢利|盈利|亏损)")
 
 
 # 问的是收入、利润：每份财报都报在最前面（figures）。
@@ -150,11 +154,16 @@ def figures(chunks: Sequence[Mapping]) -> list[Report]:
     摘要是用文字报的，利润表也算一处；没有摘要的，只有利润表。没认出利润表的，摘要照字面找。
     """
     run = statement(chunks)
+    return _figures(chunks, run, numbers(chunks, run) if run else {})
+
+
+def _figures(chunks: Sequence[Mapping], run: Sequence[Mapping], exact: Mapping[str, set[str]]) -> list[Report]:
+    """run 是合并利润表（statement），exact 是它写着的收入和利润（numbers）。"""
     start = next((at for at, chunk in enumerate(chunks) if run and chunk is run[0]), len(chunks))
     booked = [said for at, chunk in enumerate(run, start) for said in _reported(at, chunk["body"]) if said.table]
     itself = [next((said for said in booked if said.name == name), None) for name in _WORDS]
     said = (said for at, chunk in enumerate(chunks[:start]) for said in _reported(at, chunk["body"]))
-    before = _pair(said, numbers(chunks, run) if run else {})
+    before = _pair(said, exact)
     found = [before] if before else []
     if all(itself) and not (before and all(said.table for said in before)):
         found.append(itself)
@@ -172,6 +181,42 @@ def numbers(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> dict[str, set[
     # 利润表自己没写收入合计是哪一行的，别处认到的不能拿来核。
     named = set().union(*(rows(chunk["body"]) for chunk in run))
     return {name: values for name, values in found.items() if name in named}
+
+
+def kinds(line: str) -> frozenset[str]:
+    """表格的这一行记的是收入、成本、毛利、经营利润、税前利润、所得税（「税」），还是净利润（「利润」）。"""
+    if not _KIND.search(line) or not (name := item(line)):
+        return frozenset()
+    found = {kind for kind in ("收入", "成本", "毛利", "税", "利润") if _ROWS[kind].fullmatch(name)}
+    if not found and _OWNERS.search(name):
+        found.add("利润")
+    early = {"经营利润": _OPERATING, "税前利润": _BEFORE_TAX}
+    return frozenset(found | {kind for kind, pattern in early.items() if pattern.fullmatch(name)})
+
+
+def booked(chunks: Sequence[Mapping]) -> dict[str, list[tuple[str, ...]]]:
+    """收入、成本、毛利、经营利润、税前利润、所得税、净利润（kinds），合并利润表和「主要会计数据」这样的摘要里各行写着哪几个数，一行一组。
+    摘要里的和利润表对得上才收。"""
+    run = statement(chunks)
+    exact = numbers(chunks, run) if run else {}
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for chunk in chunks:
+        own = any(chunk is one for one in run) or bool(run) and _named(chunk["heading"] or "")
+        for line in chunk["body"].split("\n"):
+            for kind in kinds(line):
+                values = _values(line)
+                # 「收入：核心本地商业 78,282,468；新业务 37,273,467；合计 115,555,935」一列是一块业务，头一格对不上。
+                first = values if _THIS_PERIOD.search(line) else values[:1]
+                if own or any(_same(one, two) for one in first for two in exact.get(kind, ())):
+                    found.setdefault(kind, []).append(values)
+    # 腾讯的利润表，收入合计那一行没有名字；台积电的公告没有利润表。
+    for line in (line for report in _figures(chunks, run, exact) for line in report.lines):
+        for kind in kinds(line):
+            found.setdefault(kind, []).append(_values(line))
+        if not item(line):
+            for kind, pattern in _WORDS.items():
+                found.setdefault(kind, []).extend((match[1] or match[2],) for match in pattern.finditer(line))
+    return {kind: every for kind, every in found.items() if every}
 
 
 def _reported(at: int, body: str) -> list[_Said]:

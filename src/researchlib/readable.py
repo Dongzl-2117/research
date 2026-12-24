@@ -585,7 +585,8 @@ def _grow(parts: _Parts, core: tuple[int, int], size: int) -> tuple[int, int]:
         start = opening(first - 1)
         while start and start in asides and _CUT_OFF.search(said[start]):  # 「大概率会掉队...」只是停一停
             start = opening(start - 1)
-        if start in asides or not fits(start, last, size):
+        if start in asides or not fits(start, last, size) or _another_group(
+                row(said[start]), map(row, said[first : last + 1])):
             break
         first = start
     # 停在问句上，答的话在后面：带得下就带上；带不下，又不是挑中的那几句，就连它一起收着。
@@ -888,8 +889,14 @@ def pointed(shown: Shown, said: str) -> Shown:
     ))
 
 
+def _another_group(above: Row | None, shown: Iterable[Row | None]) -> bool:
+    """财报表格里往上再带一行，是不是另一组的：摆出来的几行（shown）里已经有这个名字。安踏的毛利、经营溢利下面各列一遍
+    「安踏」「FILA」，经营溢利上面那几行是毛利的。"""
+    return above is not None and any(one is not None and one.label == above.label for one in shown)
+
+
 def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]:
-    """表格摆出来的不到 rows 行，再摆同一张表里的哪几行：先往下，不够再往上。小标题后面没有数的不带。"""
+    """表格摆出来的不到 rows 行，再摆同一张表里的哪几行：先往下，不够再往上。小标题后面没有数的不带，另一组的也不带。"""
     seen = [at for at in sorted(open_) if cells[at] and cells[at].values]
     more: set[int] = set()
     count = len(seen)
@@ -898,7 +905,8 @@ def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]
         while count < rows and 0 <= (at := at + step) < len(cells) and cells[at]:
             passed.append(at)
             if cells[at].values:
-                if cells[at].names != cells[seen[0]].names:
+                if cells[at].names != cells[seen[0]].names or step < 0 and _another_group(
+                        cells[at], (cells[other] for other in (*seen, *more))):
                     break
                 more.update(passed)
                 passed = []

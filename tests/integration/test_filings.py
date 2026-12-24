@@ -679,6 +679,43 @@ def test_an_item_is_looked_up_by_its_name_and_says_why(conn, site, settings):
     assert re.search(r'<tr class="why"><td colspan="4"><span>变动原因</span> 主要是旺季前多备了货</td></tr>', page)
 
 
+def test_a_filing_is_asked_why_the_whole_company_made_more(conn, site, settings):
+    """净利润只报了多少、没说为什么的，接着摆让它变得最多的几项，隔着好几段也摆在一起。不报毛利率的，给营业成本占收入
+    几成、为什么变。"""
+    rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", "收入 | 5,000,000 | 4,000,000",
+            "营业成本 | 3,000,000 | 2,600,000", "所得税费用 | 200,000 | 180,000", "期内溢利 | 900,000 | 720,000")
+    books = "\n".join(f"| {row} |" for row in rows)
+    cost = ["营业成本由去年同期的人民币 26 亿元增加至人民币 30 亿元，占收入百分比由 65.0% 减少至 60.0%。",
+            "占收入百分比减少主要由于换了便宜的包装。"]
+    rent = "租金开支由去年同期的人民币 3 亿元减少至人民币 2 亿元，主要由于关了旧店。"
+    total, shops = "期内溢利为人民币 9 亿元，同比增长 25%。", "门店的陈列按季节更换，换下来的旧款打折卖。" * 60
+    text = "\n\n".join((
+        "## 合并利润表", books, "## 营业成本", "".join(cost), "## 租金", rent, "## 门店", shops, "## 期内溢利", total))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def first(words) -> tuple[retrieval.Fragment, list[str]]:
+        top = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments[0]
+        assert top.asked
+        shown = excerpt(top, (), filing=True)
+        return top, ["".join(said for said, look in line if look != "rest") for line in shown.lines]
+
+    # 先摆净利润，再摆让它变的两项；中间讲门店的那几段不在里面。点进去落在讲净利润的那一段。
+    top, shown = first("泡泡玛特财报 净利润为什么增长")
+    assert [line for line in shown if line] == [total, "".join(cost), rent]
+    assert not any("陈列" in block.body for block in top.blocks) and top.first == top.last == top.peak.ord
+    assert total in top.peak.body
+    top, shown = first("泡泡玛特财报 毛利率为什么上升")
+    assert [line for line in shown if line] == ["".join(cost)]
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": "泡泡玛特财报 净利润为什么增长"}).text
+    assert 0 < page.index(total) < page.index(cost[0]) < page.index(rent)
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):

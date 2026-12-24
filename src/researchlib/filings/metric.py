@@ -58,6 +58,9 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "/非国际财务报告准则本公司权益持有人应占盈利/非美国公认会计准则下归属于普通股股东的净利润"
     "/non-gaap net income/adjusted net income",
     "股息收入/股利收入/分红收入/dividend income",  # 别人派给它的，和它派给股东的（payout）是两件事
+    "所得税/所得税费用/所得税开支/所得税支出/税项/provision for income taxes/income tax expense/income tax provision"
+    "/income tax benefit/income tax (benefit)/provision for (benefit from) income taxes"
+    "/provision for (benefit from) taxes/income taxes",
 ))
 # 一个时点上还有多少的：应收、应付、现金、资产。现金流量表里同名的一行，记的是它这一期变了多少。
 _BALANCES = tuple(tuple(names.split("/")) for names in (
@@ -110,15 +113,18 @@ _SHORT = {
     "capex": "资本开支", "fcf": "自由现金流", "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额",
 }
 # 前面还连着字的是别的：「其他应付款项」「短期借款」「流动资产净值」。
-_ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值"))
+_ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值", "税项"))
 _ANOTHER = re.compile(
-    "库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)|经营(?:活动|性)?现金流[入出](?!净)|少数股东权益影响")
+    "库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)|经营(?:活动|性)?现金流[入出](?!净)|少数股东权益影响"
+    "|所得税(?:资产|负债|影响|(?:费用|开支|支出)?前)")
 
 
 def _any(names: Iterable[str]) -> str:
-    """长的在前：「扣非净利润」不能先认成「扣非」。英文的简称前后不连着字母。「短期借款」问的不是一共借了多少。"""
+    """长的在前：「扣非净利润」不能先认成「扣非」。英文的简称前后不连着字母。「短期借款」问的不是一共借了多少，
+    「递延所得税资产」问的不是交了多少税。"""
     return "|".join(
-        rf"(?<![a-z]){name}(?![a-z])" if name.isascii() else rf"(?<!短期|长期|其他){name}" if name in _ALONE else name
+        rf"(?<![a-z]){name}(?![a-z])" if name.isascii()
+        else rf"(?<!短期|长期|其他|递延){name}" if name in _ALONE or name.startswith("所得税") else name
         for name in sorted(names, key=len, reverse=True))
 
 
@@ -134,7 +140,7 @@ _ADJECTIVE_AFTER = re.compile(r"率?(?:较|更)?[高低][^，。；]{0,2}的|之
 _GLOSS = re.compile("〔([^〕]*+)〕")
 _CLAUSE = re.compile(r"[，。；：,;:•·–—－]|\.\s")
 # 应收、应付、现金的表里，这些行不是还有多少：现金流量表里的，坏账准备、账龄，「期初现金」「现金减少净额」。
-_FLOWS = re.compile("现金流量表|statements? of cash flows", re.I)
+FLOWS = re.compile("现金流量表|statements? of cash flows", re.I)
 _BOOKS = re.compile("资产负债表|财务状况表|流动资金|流动性|财务资源|balance sheet|liquidity", re.I)
 _NOT_HELD = re.compile(
     r"[期年]初|利息|减值|准备|拨备|坏账|账龄|变动|周转|汇[兑率]|增[加减]|减[少：]|[合总][计额](?:减|及)|allowance|aging"
@@ -184,6 +190,11 @@ _SHARE_OF = re.compile(
     r"|(?<![变动增减比])\s%$", re.I)
 _DAYS = re.compile(r"[^。；;]{0,45}?((?<!月)(?<![\d.])\d{1,3}(?:\.\d+)?\s?(?:[天日]|days))")
 _ASSUMED = re.compile(r"假设|减值测试|assum", re.I)  # 商誉减值测试里假设的毛利率
+# 「撇除此项拨备的影响，销售、一般及行政费用较第二季度减少 6.3%」「扣除股权激励费用，……」：说的是另一个数。
+_LEFT_OUT = re.compile(
+    r"(?:不考虑|不计|剔除|撇除|扣除(?=[^，,。；]{0,24}(?:激励|影响|拨备|一次性)))[^，,。；]{2,40}[，,][^。；]*$")
+# 写明了怎么算：「负债比率为18.2%，为借贷总额对资产总值的比率」「（即负债总额除以资产总额）」。
+_DEFINED = re.compile(r"除以|[对与占][^，。；]{2,14}的比[率例]|divided by", re.I)
 # 「受净利率提升至9.6%所带动，股本回报率……」「被资本开支付款651亿元抵销」说的是别的。英文的一串里也这么带一句。
 _REASON = re.compile(
     r"受(?!限)|被|由于|因(?![此而])|随着|得益"
@@ -197,8 +208,8 @@ _BROUGHT = re.compile("带来了?|带动了?|推动了?|驱动|导致|使得|促
 _OVERALL = re.compile(
     r"归属于?[^，。；的]{0,24}?(?:公司|集团)|截至|20\d\d(?:财政?)?年|\d{1,2}月(?:\d{1,2}日)?"
     r"|[前第首]?[一二三四1-4\d]{1,2}个?(?:季度?|月)|[上下]半年|\d+|加权|[本同全当年半季度财政报告期间内]{1,6}|归属于|归母|上市|股东|权益|[持拥]有人|应占|集团|母?公司|我们"
-    r"|整体|综合|合并|平均|基本|稀释|摊薄|普通股?|美国存托股份?"
-    r"|主营业务|(?:产品|商品)?销售|营业|经营|税前|毛利|利润|溢利|盈利|收入|实现|达成|录得|取得|带动|推动|导致"
+    r"|整体|综合|合并|平均|基本|稀释|摊薄|普通股?|美国存托股份?|[六九]个月|十二个月|企业(?=\W*$)"
+    r"|主营业务|(?:产品|商品)?销售|营业|经营|税前|毛利|利润|溢利|盈利|收入|实现|达成|录得|确认|取得|带动|推动|导致"
     r"|[提上]升|提高|改善|优化|影响|使得|下降|经?调整后?|非公认会计准则|扣非"
     r"|其中|因此|所以|然而|尽管|虽然|以及|同时|此外|同比|环比|按[年季月]比?|[的之止于自在而令使致及和与由总净毛较但惟故]|\W")
 _NAMED_WHOLE = re.compile("集团|公司|我们|整体|综合|合并")
@@ -208,7 +219,7 @@ _PLAIN = _WHOLE | frozenset(
     " improved increased decreased trade current short-term basic diluted".split())
 _FOR_A_PART = re.compile(
     r"(?:〔[^〕]*+〕|\s(?:percentage|rate))*+\s(?:for|in|of|from|at|total)\s(?!(?:the\s)?(?:(?:three|six|nine|twelve|first"
-    r"|second|third|fourth|fiscal|quarter|year|same|prior|current|period|company|years)\b|[\d$])"
+    r"|second|third|fourth|fiscal|quarter|year|same|prior|current|period|company|years|Q[1-4])\b|[\d$])"
     r"|(?:our\s)?(?:net\s)?(?:sales|revenue))")
 _PART_HEADING = re.compile(
     r"分部(?!资料|信息|划分|业绩)|业务集团|事业群|\bsegments?\b"
@@ -244,10 +255,17 @@ def named(text: str) -> bool:
     return _ASKED.fullmatch(text) is not None
 
 
+def names(name: str) -> tuple[str, ...]:
+    """这个指标各家怎么写。"""
+    return next(names for names in _EVERY if name in names)
+
+
 def is_it(text: str, at: int, name: str) -> bool:
     """text 从 at 写着的是 name，还是包着它的另一样东西：「库存股份」不是库存，「短期借款」只是借款里的一种，「截至 30
     日活跃门店」说的不是日活。"""
-    if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit() or text[max(at - 2, 0):at] == "少数":
+    if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit() or text[max(at - 2, 0):at] in ("少数", "递延"):
+        return False
+    if text[max(at - 7, 0):at] == "net of ":  # 「Discontinued operations, net of income taxes」
         return False
     longer = _ANOTHER.match(text, at)
     return (longer is None or longer.end() - at <= len(name)) and (
@@ -262,6 +280,37 @@ def _split(heading: str) -> tuple[str, str, bool]:
     return above, last.removeprefix(above).strip() if named_after else last, named_after
 
 
+def apart(forms: Sequence[str], headings: Iterable[str]) -> frozenset[str]:
+    """哪几个标题下面是一块业务一块业务各讲一遍的：「North America › Operating Margin」和 International 的。"""
+    under: dict[str, set[str]] = {}
+    for heading in set(headings):
+        above, last, named_after = _split(heading)
+        if above and not _PERIOD.search(above) and (named_after or any(form in last.casefold() for form in forms)):
+            under.setdefault(last, set()).add(above)
+    return frozenset(last for last, above in under.items() if len(above) > 1)
+
+
+def under_a_part(heading: str, apart: frozenset[str]) -> bool:
+    """标题写着是一块业务的。apart 见 apart()。"""
+    return _split(heading)[1] in apart or _PART_HEADING.search(heading) is not None
+
+
+def of_a_part(line: str, at: int, to: int) -> bool:
+    """英文的 line[at:to] 前后写着是哪一块的：「AWS sales」「Revenue from Global Private Bank」。"""
+    last = _word_before(line[:at])
+    return _FOR_A_PART.match(line, to) is not None or bool(last) and last not in _PLAIN and not last[-1].isdigit()
+
+
+def _word_before(text: str) -> str:
+    last = (_CLAUSE.split(text)[-1].split() or [""])[-1]
+    return last.casefold().strip("()").removesuffix("’s").removesuffix("'s")
+
+
+def besides(clause: str) -> str:
+    """说整个公司的话去掉以后还剩什么：「2026年第三季度，本集团」不剩，「智能手机」剩下。"""
+    return " ".join(_OVERALL.sub(" ", _BROUGHT.split(clause)[-1]).split())
+
+
 @dataclass(frozen=True)
 class Metric:
     """forms：各家怎么写，都是小写的。apart：哪几个标题下面是一块业务一块业务各讲一遍的。"""
@@ -274,13 +323,7 @@ class Metric:
         """只问了一个指标的才是。headings 是这一份里各段的标题。"""
         if len(words) != 1 or not named(words[0][0]):
             return None
-        under: dict[str, set[str]] = {}  # 「North America › Operating Margin」「International › Operating Margin」
-        for heading in set(headings):
-            above, last, named_after = _split(heading)
-            if above and not _PERIOD.search(above) and (
-                    named_after or any(form in last.casefold() for form in words[0])):
-                under.setdefault(last, set()).add(above)
-        return cls(words[0], frozenset(last for last, above in under.items() if len(above) > 1))
+        return cls(words[0], apart(words[0], headings))
 
     @property
     def held(self) -> bool:
@@ -309,6 +352,10 @@ class Metric:
         told = self._told(line, start, end) if self.held else None
         return told is not None and _SUMS.match(line, told[0]) is not None
 
+    def defined(self, said: str) -> bool:
+        """资产负债率这类各家算法不一样的，写明了怎么算。安踏的负债比率是借款占总资产的几成，不是全部负债。"""
+        return any(self.forms[0] in names for names in _RATIOS) and _DEFINED.search(said) is not None
+
     def summed_up(self, label: str) -> bool:
         """表里这一行是加总了的现金：「Cash, cash equivalents, and marketable debt securities」。"""
         return self.held and any(_SUMS.match(label, at) for at, _to in self._said(label, 0, len(label)))
@@ -321,7 +368,7 @@ class Metric:
         if self.held:
             # 「Total current assets〔流动资产合计〕」也写着「资产合计」。
             label = _NET_OF.sub("", re.sub("[〔〕]", " ", label))
-            if _FLOWS.search(heading) or _NOT_HELD.search(label) or self._of_a_part(label, 0, len(label), heading):
+            if FLOWS.search(heading) or _NOT_HELD.search(label) or self._of_a_part(label, 0, len(label), heading):
                 return 2.0
             return 0.0 if _BOOKS.search(heading) else 0.2
         said = list(self._said(label, 0, len(label)))
@@ -342,7 +389,9 @@ class Metric:
         if explains or self._of_a_part(line, start, end, heading):
             return 1.0
         if self._told(line, start, end):
-            return 0.5 * (self.per_sales and not any(_PER_SALES.match(line, to - 1) for _at, to in said))
+            if self.per_sales:
+                return 0.0 if any(_PER_SALES.match(line, to - 1) for _at, to in said) else 0.5
+            return 0.2 * ("调整" not in self.forms[0] and all(_LEFT_OUT.search(line, 0, at) for at, _to in said))
         if self.held and any(self._moved(line, at, to, to + 12) for at, to in said):
             return 1.0
         return 0.2 if any(self._rate(line, to) for _at, to in said) else 0.4
@@ -353,8 +402,8 @@ class Metric:
         这几句里没说是谁的（「经营溢利首次突破……」），看这一段前面说的是谁的，再看标题。
         """
         whose = self._whose(line, start, end) or start and self._whose(line, 0, start)
-        return whose == "part" or _ASSUMED.search(line, 0, end) is not None or not whose and (
-            _split(heading)[1] in self.apart or _PART_HEADING.search(heading) is not None)
+        return whose == "part" or _ASSUMED.search(line, 0, end) is not None or (
+            not whose and under_a_part(heading, self.apart))
 
     def reported(self, line: str, start: int, end: int) -> tuple[str, bool] | None:
         """line[start:end] 里报它是多少的那个分句，写到它为止；是不是引着谁的话。没报数的是 None。"""
@@ -432,10 +481,7 @@ class Metric:
             return "all"
         before = _CLAUSE.split(line[:at])
         if line[at:to].isascii():
-            last = (before[-1].split() or [""])[-1].casefold().strip("()").removesuffix("’s").removesuffix("'s")
-            if _FOR_A_PART.match(line, to) or last and last not in _PLAIN and not last[-1].isdigit():
-                return "part"
-            return "all" if last in _WHOLE else ""
+            return "part" if of_a_part(line, at, to) else "all" if _word_before(line[:at]) in _WHOLE else ""
         # 「毛利率为52%」：往前看说的是谁的收入、毛利。写了哪一期的（「……收入创新高，全年经营溢利达……」），只看这句话。
         if re.search(r"\w", before[-1]):
             before = _CLAUSE.split(line[line.rfind("。", 0, at) + 1:at])

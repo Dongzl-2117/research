@@ -23,16 +23,17 @@ import math
 import re
 import time
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from itertools import chain, islice, pairwise, tee
 from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import has_sentence, payout, regions, title_parts
+from researchlib.filings import has_sentence, payout, regions, results, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
-from researchlib.filings.topic import TOLD, Groups, about, listed, metrics, named, telling, turned
+from researchlib.filings.topic import TOLD, Groups, Told, about, listed, metrics, named, telling, turned
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -1392,19 +1393,17 @@ def _filings_ahead(
         chunks[row["article_id"]].append(row)
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
-    why = asks_why(query.raw)
-    told = [_telling(rows, _listed(query, found.part, rows, groups), found, why) for rows in chunks.values()]
-    if (paid := payout.instead(groups)) and not any(one and "%" in one[0].near for one in told):
-        # 派息率自己写出来的少，没写的给派了多少，不替公司算。
-        groups, told = paid, [_telling(rows, paid, found, why) for rows in chunks.values()]
-    ahead, before = ([one for one in part if one] for part in (told[:len(wanted)], told[len(wanted):]))
-    if before and all(one.score < TOLD for one, _full in ahead):
-        ahead = sorted([*ahead, *before], key=lambda one: one[0].score < TOLD)[:1]
+    told = _tellings(query, found, groups, chunks.values())
+    ahead = [one for one in islice(told, len(wanted)) if one]
+    before, again = tee(one for one in told if one)  # 前几份用得着了才看，一份份往前，找到就停
+    if all(one.score < TOLD for one, _full in ahead):
+        if one := next((one for one in before if one[0].score >= TOLD), None) or next(again, None):
+            ahead = sorted([*ahead, one], key=lambda one: one[0].score < TOLD)[:1]
     if not any(full for _one, full in ahead):
         # A 股的一季报、三季报只有几张表：数给最近的，原因给往前最近一份说了的。占几成也一样：比亚迪的半年报只列境内、
         # 境外各多少，占比写在年报里。
-        ahead += [one for one in before if one[1] and one[0].score >= TOLD][:1]
-    if not ahead and 0 < len(metrics(groups)) < len(groups):
+        ahead += islice((one for one in again if one[1] and one[0].score >= TOLD), 1)
+    if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
         # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
         return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
     return [one for one, _full in ahead], True
@@ -1452,6 +1451,42 @@ def _opening(rows: list[dict]) -> Fragment:
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
+def _tellings(
+    query: Query, found: Asked, groups: Groups, filings: Iterable[list[dict]],
+) -> Iterator[tuple[Fragment, bool] | None]:
+    """一份份财报（filings，从近到远，每份是它的各段）里讲问的这一块的那一段（_telling），用到哪一份才看哪一份。
+
+    问派息率、毛利率，哪一份都没报的，改找派了多少、营业成本多少，不替公司算。
+    """
+    filings, why = list(filings), asks_why(query.raw)
+    told = (_telling(rows, _listed(query, found.part, rows, groups), found, why) for rows in filings)
+    if paid := payout.instead(groups):
+        return _or_else(told, lambda one: "%" in one.near, (_telling(rows, paid, found, why) for rows in filings))
+    if costs := results.instead(groups):
+        return _or_else(
+            told, lambda one: one.score >= TOLD or results.MARGIN.search(one.near),
+            (_costing(rows, costs, found, why) for rows in filings))
+    return told
+
+
+def _or_else(
+    told: Iterator[tuple[Fragment, bool] | None], reported: Callable[[Fragment], object],
+    other: Iterable[tuple[Fragment, bool] | None],
+) -> Iterator[tuple[Fragment, bool] | None]:
+    """told 里有一份报了问的那个数（reported），就是 told；一份都没报的是 other，other 也都没有的还是 told。"""
+    read = []
+    for one in told:
+        read.append(one)
+        if one and reported(one[0]):
+            return chain(read, told)
+    other, passed = iter(other), []
+    for one in other:
+        passed.append(one)
+        if one:
+            return chain(passed, other)
+    return iter(read)
+
+
 def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple[Fragment, bool] | None:
     """一份财报里讲问的这一块的那一段，从最像在讲它的那一句看起；还有：问的是不是都答了（问为什么的说了原因，问占几成的
     写着几成）。没讲的是 None。
@@ -1460,8 +1495,16 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple
     问各个地区、占几成的给表；问海外怎么样的，没有一句好好讲它时给表。1.4 分的里面，有报美国有多少员工、多少门店的；
     整节讲的就是这个地方的，低一点也行。
     """
-    told = telling(rows, groups, longer=found.longer, why=why)
     where = regions.asked(found.part)
+    if not where and (names := results.names(groups)):
+        groups = [(groups[0][0], names)]
+        told = results.telling(rows, names, longer=found.longer, why=why)
+        if told is None and metrics(groups):  # 利润表认不出所得税是哪一行的
+            told = telling(rows, groups, longer=found.longer, why=why)
+    else:
+        told = telling(rows, groups, longer=found.longer, why=why)
+    if told and told.more:
+        return _connected(rows, told), told.explained or not why
     if where and not (told and (told.explained or told.score >= SAID and not where.spread)):
         own = [] if where.spread or where.sales else [row for row in rows if where.titled(row["heading"] or "")]
         here = telling(own, groups, longer=found.longer) if own else None
@@ -1475,6 +1518,22 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple
     if told is None:
         return None
     return _ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), told.explained or not why
+
+
+def _costing(
+    rows: list[dict], costs: Sequence[Sequence[str]], found: Asked, why: bool,
+) -> tuple[Fragment, bool] | None:
+    """没报毛利率的，一份财报里讲营业成本、毛利的那一段（results.instead）。"""
+    told = results.costing(rows, costs, longer=found.longer, why=why)
+    return told and (_connected(rows, told), told.explained or not why)
+
+
+def _connected(rows: list[dict], told: Told) -> Fragment:
+    """整个公司的那个数先摆，接着是它为什么变的几句（Told.more）。只拿写着这几句的几段，隔着的不要。"""
+    said = [(told.at, told.near), *told.more]
+    return _ahead(
+        [rows[at] for at in dict.fromkeys(at for at, _line in said)],
+        quotes=tuple(dict.fromkeys(line for _at, line in said)), score=told.score)
 
 
 def _ahead(rows: list[dict], *, score: float = 0.0, **shown) -> Fragment:
@@ -3455,7 +3514,8 @@ class Fragment:
     heading: str
     lang: str
     peak: Passage
-    blocks: list[Passage]  # 按块号顺序；中间夹着的弱块（不在候选里）也在，score 为 0
+    # 按块号顺序；中间夹着的弱块（不在候选里）也在，score 为 0。只有 _connected 拼的不挨着，也不按块号。
+    blocks: list[Passage]
     score: float
     semantic_hit: bool
     more: int = 0  # 这篇还有几处（只在它在列表里的最后一个片段上给）
@@ -3471,7 +3531,9 @@ class Fragment:
 
     @property
     def last(self) -> int:
-        return self.blocks[-1].ord
+        """从 first 起挨着的最后一块：阅读页上标出来的是 first 到 last。"""
+        return next(
+            (one.ord for one, after in pairwise(self.blocks) if after.ord != one.ord + 1), self.blocks[-1].ord)
 
     @property
     def chars(self) -> int:
@@ -3753,10 +3815,10 @@ def search_fragments(
         listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
         ahead, part = _filings_ahead(
             conn, query, effective, official, company_rows, alone=query.overview and within is effective)
-        shown = {filing.article_id: filing.first for filing in ahead}
+        shown = {filing.article_id: {block.ord for block in filing.blocks} for filing in ahead}
         listed = ahead + [
             fragment for fragment in listed if fragment.article_id not in shown
-            or part and not fragment.first <= shown[fragment.article_id] <= fragment.last
+            or part and not shown[fragment.article_id].intersection(range(fragment.first, fragment.last + 1))
         ]
         article_total = 0
     article_sources = {f.article_id: f.source_id for f in listed}
