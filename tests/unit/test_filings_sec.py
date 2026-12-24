@@ -218,7 +218,7 @@ def test_passages_say_what_and_when_in_chinese(report):
     assert income.heading == "财务报表 › 利润表"
     assert ("Total net sales〔净销售收入合计〕：2026年6月27日止三个月 5,900；2025年6月28日止三个月 5,263；"
             "2026年6月27日止九个月 18,800；2025年6月28日止九个月 16,600") in income.text
-    assert "Diluted〔摊薄每股收益〕：" in income.text and "Products：" in income.text
+    assert "Diluted〔摊薄每股收益〕：" in income.text and "Products〔产品〕：" in income.text
     margin = _chunk(report, "管理层讨论与分析")
     assert margin.heading == "管理层讨论与分析 › Gross Margin〔毛利〕"
     assert "Gross margin percentage〔毛利率〕 increased" in margin.text

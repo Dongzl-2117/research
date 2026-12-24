@@ -1045,3 +1045,46 @@ def test_capital_expenditure_with_another_comma():
                   "Purchases related to property and equipment and intangible assets"):
         assert asked.row_off(label, ["2026年"], "现金流量表", "") == 0
     assert asked.row_off("Additions to property and equipment of Azure", ["2026年"], "现金流量表", "") == 1
+
+
+def test_two_things_kept_in_two_rows_of_the_cash_flow_statement():
+    """「折旧摊销」有的公司分两行记，挨着的两行都写到了；累计折旧是这些年一共折掉的，不算。"""
+    def found(*rows: str):
+        chunks = [{"heading": "现金流量表", "body": "\n".join(rows)}]
+        return telling(chunks, named([(0.5, ["折旧"]), (0.5, ["摊销"])], "折旧摊销"))
+
+    net = "Net income〔净利润〕：2026年 900；2025年 800"
+    worn = "Depreciation〔折旧〕：2026年 66；2025年 57"
+    spread = "Amortization of intangible assets〔无形资产摊销〕：2026年 80；2025年 87"
+    both = found(net, worn, spread, "Other〔其他〕：2026年 1；2025年 2")
+    assert both.near == worn
+    assert found(worn, "The rest of the page is about leases.", spread).score < both.score  # 隔着话的不是一处
+    piled = "Less: accumulated depreciation〔折旧〕 and amortization〔摊销〕：2026年 (700)；2025年 (600)"
+    assert found(net, piled) is None or found(net, piled).score < both.score
+
+
+@pytest.mark.parametrize(("text", "name", "it"), [
+    ("Depreciation and amortization：2026年 66", "depreciation", True), ("固定资产折旧：2026年 66", "折旧", True),
+    ("Accumulated depreciation：2026年 700", "depreciation", False), ("累计折旧：2026年 700", "折旧", False),
+    ("减：累计折旧及摊销：2026年 700", "摊销", False),
+    ("Less: accumulated depreciation〔折旧〕 and amortization：2026年 700", "amortization", False),
+    ("Net of accumulated depreciation〔折旧〕 of $700", "折旧", False),
+    ("Net of accumulated depreciation and amortization〔摊销〕 of $700", "摊销", False),
+    ("Depreciation〔折旧〕 rose to $66", "折旧", True),
+])
+def test_what_has_piled_up_over_the_years_is_not_this_years(text, name, it):
+    assert metric.is_it(text.casefold(), text.casefold().index(name), name) is it
+
+
+def test_revenue_of_the_whole_company_does_not_answer_for_one_business():
+    """「广告收入」没有连着写的，拆开找「广告」「收入」：只说整个公司收入涨了多少、没提广告的那一句，不是答案。"""
+    whole = ("Net sales increased $5.0 billion or 4.5% for the three months ended April 30, 2026, "
+             "driven by growth in transactions and in the average ticket.")
+    margin = ("The gross profit rate increased 29 basis points for the three months, driven by the mix and by growth "
+              "in higher margin businesses, including advertising.")
+    ours = "Advertising revenue increased 31% to $1.2 billion in the three months, driven by more sellers on the site."
+    pages = [{"heading": "Results of Operations", "body": f"{whole}\n{margin}"}]
+    asked = named([(1.0, ["广告收入"])])
+    assert telling(pages, asked).score < TOLD
+    told = telling([*pages, {"heading": "Results of Operations", "body": ours}], asked)
+    assert told.at == 1 and told.score >= TOLD

@@ -814,3 +814,24 @@ def test_an_empty_row_of_the_template_is_not_a_part_of_the_table():
              "分保准备金：", "分产品：", "白酒：营业收入 88；毛利率 81%"]
     shown = readable.filed(readable.quoted(lines, [lines[2], lines[-1]])).text.split("\n")
     assert shown == [lines[0], lines[1], lines[2], lines[-2], lines[-1]]
+
+
+def test_a_reason_is_shown_with_the_row_that_says_how_much():
+    """挑中的是讲原因的那一句，紧挨着上面的小表写着是多少：从那一行摆起，长一点也带上。"""
+    unit, amount = "（in millions）", "Sales and marketing：2026年 $837；2025年 $786；变动 7%"
+    reason = ("The increase in sales and marketing expenses was primarily driven by more advertising of the films that "
+              "came out in the third quarter, by the opening of four offices in the cities where the number of members "
+              "grew the fastest, and by the salaries of the people who were hired to sell advertising to the companies "
+              "of those cities, partially offset by lower fees paid to the shops that sell our prepaid cards.")
+    asked = [(1.0, ["销售费用", "sales and marketing"])]
+
+    def shown(*page: str) -> list[str]:
+        return readable.filed(readable.excerpt(page, asked, near=reason)).text.split("\n")
+
+    assert shown(unit, amount, reason) == [unit, amount, reason]
+    # 上面的表说的是别的、中间隔着话的、长得摆不下的，还是从那一句看起。
+    assert shown(unit, "Technology and development：2026年 $953；2025年 $853；变动 12%", reason) == [reason]
+    assert shown(unit, amount, "Our members watched more films than they did a year ago.", reason)[-1] == reason
+    assert amount not in shown(unit, amount, "Our members watched more films than they did a year ago.", reason)
+    years = "；".join(f"20{year}年 $1{year}" for year in range(10, 60))
+    assert shown(unit, f"{amount}；{years}", reason) == [reason]
