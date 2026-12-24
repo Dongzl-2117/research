@@ -243,7 +243,7 @@ def currency(*texts: str) -> str:
     return next((code for text in texts for code, pattern in _CURRENCIES if pattern.search(text)), "")
 
 
-def _lines(chunks: Sequence[Mapping]) -> Iterator[Line]:
+def lines(chunks: Sequence[Mapping]) -> Iterator[Line]:
     """各段里表格的各行。"""
     title, name, under, section, fresh = "", "", "", "", False
     for at, chunk in enumerate(chunks):
@@ -281,7 +281,7 @@ def _on_cash(lines: Iterable[Line], chunks: Sequence[Mapping]) -> list[Line]:
 def on_sheet(chunks: Sequence[Mapping]) -> list[Line]:
     """合并资产负债表上的各行。翻了页的接着，母公司自己的那张、附注和管理层讨论里摘出来的几行不算。"""
     tables: dict[str, list[Line]] = {}
-    for line in _lines(chunks):
+    for line in lines(chunks):
         heading = (chunks[line.at]["heading"] or "").split(" › ")[-1]
         if SHEET.search(heading) and not _PARENT_STATEMENT.search(heading):
             tables.setdefault(_CONTINUED.sub("", heading), []).append(line)
@@ -290,7 +290,7 @@ def on_sheet(chunks: Sequence[Mapping]) -> list[Line]:
 
 def behind_free_cash(chunks: Sequence[Mapping]) -> tuple[Line, ...]:
     """公司没报自由现金流的，算它用的两行：现金流量表上的经营活动现金流、资本开支。缺一行的，是空的。"""
-    books = _on_cash(_lines(chunks), chunks)
+    books = _on_cash(lines(chunks), chunks)
     for roughly in (False, True):
         for at, line in enumerate(books):
             if Reader._is_cash(line, roughly):
@@ -304,7 +304,7 @@ class Reader:
 
     def __init__(self, chunks: Sequence[Mapping], period: Period) -> None:
         self.chunks, self.period = chunks, period
-        self.lines = list(_lines(chunks))
+        self.lines = list(lines(chunks))
         statement = set(self._statement())
         self.income = [line for line in self.lines if line.at in statement]
         self.cash = _on_cash((line for line in self.lines if line.at not in statement), chunks)

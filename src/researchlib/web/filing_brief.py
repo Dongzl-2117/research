@@ -32,6 +32,7 @@ LABELS = {REVENUE: "收入", NET: "净利润", CASH: "经营现金流", CAPEX: "
 # 概览上最多列几块业务，再多的并成一行「其余几块」。
 PARTS = 6
 SHOWN = 6  # 「每一期」先列几份，更早的点开
+MOST_OF_IT = 0.5  # 早几个月的原因拿来说明后来的，那几个月差的至少有这么多
 # 占不到这么多（%）的不列；有两块占到 WORTH（%）以上才值得分开讲。
 LEAST, WORTH = 0.05, 2.5
 REST = re.compile(r"^(?:其[他它余]|所有其他|未分|外采|(?:all )?others?\b|corporate)", re.I)
@@ -139,13 +140,13 @@ def overview(filings: Sequence[Filing], company: Mapping, zone: str) -> dict | N
         # 最近一份没写分业务收入的（A 股的一季报、三季报），用的是哪一期的。
         "parts_of": "" if source is None or source is newest else period(source),
         "reasoned": any(part["why"] for part in parts),
-        "net": _apart(newest),
+        "net": _apart(newest, filings[1:]),
         "total": len(filings),
         "all": f"/companies/{company['id']}?tab=filings",
     }
 
 
-def _apart(filing: Filing) -> dict | None:
+def _apart(filing: Filing, earlier: Sequence[Filing]) -> dict | None:
     """净利润没跟着收入走，差在利润表上的哪几项，公司怎么说。差得不多的是 None。"""
     pulls = filing.pulls
     if not pulls:
@@ -153,7 +154,7 @@ def _apart(filing: Filing) -> dict | None:
     whole = filing.bridge
     # A 股的三季报，利润表只有年初到现在的。
     name = "" if whole.months == filing.own else books.period_name(filing, whole.months)
-    return {"said": name + _said(whole), "rows": [_pull(filing, item) for item in pulls],
+    return {"said": name + _said(whole), "rows": [_pull(filing, item, earlier) for item in pulls],
             "why": filing.why_net and _why(filing, filing.why_net)}
 
 
@@ -172,9 +173,10 @@ def _said(whole: Bridge) -> str:
     return f"收入 {sales}，净利润 {turned}"
 
 
-def _pull(filing: Filing, item: Item) -> dict:
+def _pull(filing: Filing, item: Item, earlier: Sequence[Filing]) -> dict:
     name, why = names.item(item.name), filing.why_item.get(item.name)
-    row = {"name": name, "grew": "", "href": passage(filing.id, item.at), "why": why and _why(filing, why)}
+    row = {"name": name, "grew": "", "href": passage(filing.id, item.at),
+           "why": _why(filing, why) if why else _sooner(filing, item, earlier)}
     if item.name == MARGIN:
         now, last = (filing.margin(filing.bridge.months, back) for back in (0, 1))
         if now is None or last is None:
@@ -189,6 +191,28 @@ def _pull(filing: Filing, item: Item) -> dict:
         return row | {"text": text}
     grew = (now / last - 1) * 100 if now > 0 and last > 0 else None
     return row | {"text": _pair(last, now, filing.currency), "grew": signed(grew) if grew and grew < 1000 else ""}
+
+
+def _sooner(filing: Filing, item: Item, earlier: Iterable[Filing]) -> dict | None:
+    """A 股的三季报多半只有数。前三季度差的这一截，上半年就差了一半以上的，摆半年报里公司说的，写明是上半年。"""
+    apart = _moved(filing.bridge, item)
+    if item.name == MARGIN and apart * filing.bridge.pull <= 0:
+        return None  # 这一行写的是毛利多了多少（_pull），毛利率的原因说的是另一头
+    for one in earlier:
+        if one.period.year != filing.period.year or one.bridge is None or one.bridge.months >= filing.bridge.months:
+            continue
+        for same in one.bridge.items:
+            if names.item(same.name) == names.item(item.name) and (why := one.why_item.get(same.name)) and (
+                    _moved(one.bridge, same) / apart >= MOST_OF_IT):
+                return _why(one, why) | {"of": books.period_name(one, one.bridge.months).partition("年")[2]}
+    return None
+
+
+def _moved(whole: Bridge, item: Item) -> float:
+    """这一项比上年同期多了多少，毛利率是高了多少。"""
+    if item.name == MARGIN:
+        return item.now / whole.revenue[0] - item.last / whole.revenue[1]
+    return item.now - item.last
 
 
 def _pair(last: float, now: float, currency: str, before: str = "") -> str:
@@ -223,9 +247,10 @@ def _points(moved: float) -> str:
 
 
 def _why(filing: Filing, why: Why) -> dict:
-    """zh：英文的配的中文，查出来再填（filings.in_chinese.pair）。place、period：在哪一段、说的是哪一期，译的时候用。"""
+    """zh：英文的配的中文，查出来再填（filings.in_chinese.pair）。place、period：在哪一段、说的是哪一期，译的时候用。
+    of：说的是早几个月的，写明是哪几个月（_sooner）。"""
     return {"text": why.text, "href": passage(filing.id, why.at), "english": is_english(why.text), "zh": "",
-            "place": (filing.id, why.at), "period": period(filing)}
+            "place": (filing.id, why.at), "period": period(filing), "of": ""}
 
 
 def reasons(brief: Mapping | None) -> list[tuple[str, dict]]:

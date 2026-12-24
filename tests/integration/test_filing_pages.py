@@ -270,6 +270,28 @@ def test_a_thesis_carries_the_one_figure_it_talks_about(conn, settings, client, 
         "财报 盲盒占收入 70%，同比 +46% 2026年第三季度"]
 
 
+def mainland(months: str, more: str, **figures: tuple[float, float]) -> str:
+    """一份 A 股的定期报告：利润表只有年初到现在的，单位是元。figures：{行名: (这一期, 上年同期)}，百万元。"""
+    rows = "\n".join(f"| {name} | {now * 1e6:,.2f} | {last * 1e6:,.2f} |" for name, (now, last) in figures.items())
+    return f"## 主营业务分析\n\n{more}\n\n## 合并利润表\n\n| （人民币元） | 2026年{months} | 2025年{months} |\n" \
+           f"| --- | --- | --- |\n{rows}\n"
+
+
+def test_a_nine_month_report_says_what_the_half_year_one_did(conn, settings, client):
+    """A 股的三季报只有数：财务费用多出来的，半年报里写着为什么，概览上接过来，写明是上半年。"""
+    company = replace(COMPANY, market="cn")
+    filed(conn, "2026年半年度报告", date(2026, 6, 30), "H1", date(2026, 8, 28), mainland(
+        "半年度", "财务费用变动原因说明：汇兑损失增加。", 营业收入=(2000, 1850), 营业成本=(1200, 1110),
+        销售费用=(400, 370), 财务费用=(200, 30), 净利润=(200, 340)), company)
+    filed(conn, "2026年第三季度报告", date(2026, 9, 30), "Q", date(2026, 10, 30), mainland(
+        "前三季度（1-9月）", "", 营业收入=(3000, 2800), 营业成本=(1800, 1680), 销售费用=(600, 560),
+        财务费用=(300, 50), 净利润=(300, 510)), company)
+    judged(conn, written(conn, settings, "门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG)), "门店扩张还没到头")
+    block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="fb-h"')
+    said = next(plain(line) for line in block.split("<li")[1:] if "财务费用" in line)
+    assert "0.50 → 3.00 亿元 +500% 上半年：汇兑损失增加。" in said
+
+
 # —— 英文的原因配中文 ——
 
 ENGLISH = "primarily due to 12% more stores."
