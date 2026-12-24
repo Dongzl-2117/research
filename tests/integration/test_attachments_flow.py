@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 
 from researchlib import attachments
 from researchlib.ingest.zsxq import main as ingest
+from researchlib.translate import service
+from researchlib.translate.llm import ChatJsonResult
 from researchlib.web.app import create_app
 
 PDF = b"%PDF-1.7 " + "研报".encode() * 2000
@@ -34,12 +36,16 @@ def _post(root, topic, text, files, poster="方伟Rey", number="1825524112"):
         (root / "files" / stored).write_bytes(data)
 
 
-def test_attached_files_open_from_the_post(conn, settings, tmp_path, monkeypatch):
+def _environment(settings, monkeypatch):
     for key, value in {
         "DATABASE_URL": settings.database_url, "DATA_DIR": str(settings.data_dir),
         "SOURCES_FILE": str(settings.sources_path), "PUBLIC_BASE_URL": settings.public_base_url,
     }.items():
         monkeypatch.setenv(key, value)
+
+
+def test_attached_files_open_from_the_post(conn, settings, tmp_path, monkeypatch):
+    _environment(settings, monkeypatch)
     root = tmp_path / "archive"
     _post(root, "11111111111", "这两份资料把这门生意为什么能一直赚钱讲清楚了，值得读几遍。", [
         ("研报 (1).pdf", "101_研报 (1).pdf", PDF), ("文集.epub", "102_文集.epub", b"PK book"),
@@ -85,3 +91,32 @@ def test_attached_files_open_from_the_post(conn, settings, tmp_path, monkeypatch
     names = {row["name"] for row in conn.execute("SELECT name FROM article_files").fetchall()}
     assert names == {"研报 (1).pdf", "文集.epub", "读者.pdf"}
     assert client.get(address).status_code == 200
+
+
+def test_attached_files_open_from_a_translated_post(conn, settings, tmp_path, monkeypatch):
+    """译过的帖子有原文、只看中文、对照三种看法，附件在哪一种里都点得开（7379 只有对照页没换）。"""
+    english, chinese = "The annual report explains where the profit comes from", "年报讲清了利润从哪里来"
+
+    def translate(**kwargs):
+        user = kwargs["user"]
+        return ChatJsonResult(data={"t": [
+            {"id": identity, "source_hash": source_hash, "html": html.replace(english, chinese)}
+            for identity, source_hash, html in zip(
+                user["segment_ids"], user["source_hashes"], user["segments"], strict=True)
+        ]}, model="synthetic-model", usage=None, latency_ms=0)
+
+    _environment(settings, monkeypatch)
+    root = tmp_path / "archive"
+    _post(root, "44444444444", f"{english}, and it is worth reading twice.", [("annual.pdf", "105_annual.pdf", PDF)])
+    assert ingest(["--source", "fangwei-zsxq", "--input", str(root)]) == 0
+    article_id = conn.execute("SELECT id FROM articles").fetchone()["id"]
+    monkeypatch.setattr(service, "chat_json", translate)
+    assert service.translate_article(conn, article_id, data_dir=settings.data_dir).status == "translated"
+    conn.commit()
+    digest = conn.execute("SELECT content_hash FROM article_files").fetchone()["content_hash"]
+    address = attachments.address(digest, "annual.pdf")
+    client = TestClient(create_app(settings))
+    for mode, paired in (("", True), ("/zh", False), ("/original", False)):
+        page = client.get(f"/articles/{article_id}{mode}").text
+        assert ('class="bilingual-pair"' in page) is paired
+        assert f'href="{address}"' in page and "../../files/" not in page, mode
