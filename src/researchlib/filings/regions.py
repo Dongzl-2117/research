@@ -79,7 +79,8 @@ _WHERE = re.compile("|".join(sorted(
 _SHARE = re.compile(r"占比?|比[重例率]|份额|几成|分布|构成|组成|结构|拆分|划分")
 _SALES = re.compile("收入|营收|营业额|销售|卖")
 _BESIDES = re.compile(
-    r"(?:营业)?(?:总|净)?收入|营收|营业额|销售额?|卖[了得出的]*|业务|市场|贡献|来源|来自|情况|部分|增[长速]|同比|变化"
+    r"(?:营业)?(?:总|净)?收入|营收|营业额|销售额?|卖[了得出的]*|业务|市场|贡献|来源|来自|情况|部分|增[长速加]|同比|变化?"
+    r"|为|原因|[上下][升降涨跌滑]|减少|提[升高]|降低|放[缓慢]"
     r"|多少|怎么样|如何|哪[些个里]?|最[多大高好]|主要|大概|各个?|按|分|在|有|的|和|与|了|是|从|个|区|来")
 MOST = 8  # 最多摆几个地区
 HEADING = 24  # 小标题最多几个字，再长的是引出表格的一句话
@@ -100,6 +101,10 @@ class Where:
     def spread(self) -> bool:
         """问的就是怎么分的：要那张表，一句话答不了。"""
         return self.each or self.share
+
+    def covered(self, said: str) -> bool:
+        """问海外的，这一段话说的是整个海外。泡泡玛特亚太、美洲、欧洲各讲一遍，只说了其中一个的不算。"""
+        return not self.abroad or (_FOREIGN_TITLE.search(said) or _OUTSIDE.search(said)) is not None
 
     def titled(self, heading: str) -> bool:
         """这一节讲的就是它：苹果的「Greater China」、快手的「海外」。"""

@@ -66,23 +66,30 @@ _IN_ALL = re.compile(r"全球|共有?|合[共计]|总[数计]|worldwide|global|\
 _FIGURE = re.compile(
     r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d"
     r"|周转[^。；]{0,45}?(?<![\d.月])\d[\d.]*+\s?[天日]")
-_CHANGE = re.compile(
+CHANGE = re.compile(
     r"同比|增[长加至幅]|上[升涨]|提[升高]|下[降跌滑]|减[少至]|降[低至]|扩大|收窄|较(?:上年|去年|20\d\d)|相比"
     r"|\b(?:increas|decreas|gr[eo]w|declin|rose|fell|higher|lower|compared|up |down )", re.I)
 # 只和上一季比的：一门生意有淡季旺季，先看和去年同期比的。
 _LAST_QUARTER = re.compile(r"^(?!.*同比).*环比|sequential|(?:prior|previous|preceding) quarter", re.I)
-_CAUSE = re.compile(
+CAUSE = re.compile(
     r"由于|因为|得益|受(?:[惠益]|[^，。；]{1,40}影响)|带动|拉动|驱动|推动|归因|反映|所致|主要[是因系为受]"
     r"|因(?![此而素子地应人时势])[^，。；]{2,30}[，,]|随[^，。；]{2,20}(?:而|相应)|导致|使得|抵[消销]"
-    r"|带来了?[^，。；]{0,12}(?:[增减升降]|优化|改善)|(?<!上述)原因(?!分析)"
+    r"|带来了?[^，。；]{0,12}(?:[增减升降]|优化|改善)|(?<!上述)原因(?!分析)|影响因素|[增减加长少降升]主要来自"
     r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
+# 「主要由于海外收入占比提升，……所以我们增加了库存」讲的是库存，海外收入是原因。
+_AS_CAUSE = re.compile(
+    r"(?:由于|因(?:为|(?![此而素子地应人时势]))|得益于?|归因于|受(?![惠益])|随着|被(?=[^，。；]{1,40}抵[消销])"
+    r"|\b(?:due to|driven by|because|attributable to|as a result of|resulting from|led by|offset by)\b)[^，。；,;]*",
+    re.I)
 # 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
 _TRANSLATED = re.compile(r"[换折]算")
 # 紧跟着说的是它的收入：一块业务先看卖了多少，再看赚了多少。
 _SALES = re.compile(r"[^，。；,;]{0,20}?(?:收入|收益|营业额|销售额|销量|revenue|sales)", re.I)
-# 一句话开头说的是哪一期的，不算字数：「截至2026年9月30日止三个月，云业务收入为……」。
+# 一句话开头说的是哪一期的、谁的，不算字数：「截至2026年9月30日止三个月，云业务收入为……」「Our consolidated
+# gross profit」。
 _WHEN = re.compile(
-    r"(?:截至|[于自在])?20\d\d年(?:\d{1,2}(?:-\d{1,2})?月(?:\d{1,2}日)?|[第前]?[一二三四1-4]季度?|[上下]半年|年度|全年)?"
+    r"\b(?i:(?:our|the) (?:total|consolidated))\b"
+    r"|(?:截至|[于自在])?20\d\d年(?:\d{1,2}(?:-\d{1,2})?月(?:\d{1,2}日)?|[第前]?[一二三四1-4]季度?|[上下]半年|年度|全年)?"
     r"(?:止[^，。；]{1,6}?[月度])?[，,的]?")
 # 页脚的注：「¹ 长青游戏指……」「4 小米汽车销售门店包括……」「(1) Excludes……」。
 _FOOTNOTE = re.compile(
@@ -91,6 +98,9 @@ _FOOTNOTE = re.compile(
 # 也这么起头，讲的是为什么变了、变了多少，不是注：「注1：因市场需求偏弱，公司相关产品销量减少，本报告期收入利润同比
 # 下降」「(2) 同比下降主要归因于对即时零售的投入」，还有正文里数着写的「(1) 上半年毛利率为 26.8%，较去年同期上升……」。
 _CHANGED = re.compile(r"同比|较(?:上年|去年|20\d\d)|增[长加]|上升|提[升高]|下降|减少|降低")
+# 格子上标的注号（「-37.68%（注1）」「变动原因 注1」），和表下面的那一条（「注 2：主要系上年同期利润基数较低」）。
+_MARK = re.compile(r"[（( ]注(\d{0,2})(?=[）)；]|$)")
+_NOTE = re.compile(r"注\s?(\d{0,2})\s?[：:]")
 # 格子里写的是文字的表：「悦省电空调：项目目的 开发高效挂机；项目进展 产品已上市」。
 _CELLS = re.compile(r"[^：；。]{1,60}：[^：；。\s]{1,20} [^；]+；[^：；。\s]{1,20} ")
 # 一行的名字里，除了问的那几个字（写成 |），前后还可以有什么：序号，「归属于上市公司股东的」净利润、「基本」每股收益，
@@ -99,8 +109,8 @@ _JUST = re.compile(
     r"(?:[一二三四五六七八九十\d]{1,3}[、.．])?(?:归属于[^|]{2,14}的|基本|稀释)?\|(?:流量)?(?:净额|合计|总额|总计|净值)?(?:_.*)?")
 _AMOUNT = re.compile(r"(?!.*(?:%|％|比[例率重]|幅度|增减))")  # 这一列是数额，不是占比、变了百分之几
 # 附注、风险、释义、商誉减值的假设里也写着这些词，讲的不是这一期怎么样；讲整个行业的、往后看的也不是。
-_BACK = re.compile(r"附注|注释|风险|释义|商誉|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
-_AROUND = re.compile(
+BACK = re.compile(r"附注|注释|风险|释义|商誉|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
+AROUND = re.compile(
     r"所处的?行业|市场(?:回顾|环境)|宏观|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
     r"|outlook|guidance", re.I)
 # 港股年底的公告把第四季度和全年各讲一遍，年中的把第二季度和上半年各讲一遍，常常季度的在前面。
@@ -202,8 +212,22 @@ def footnote(line: str) -> bool:
     """页脚的注。写着搜的词，单独摆出来却不知道在注哪一句。讲为什么变了、变了多少的（_CHANGED）不算。"""
     return (
         _FOOTNOTE.match(line) is not None and not ((cells := row(line)) and cells.values)
-        and not (_CHANGED.search(line) and (_CAUSE.search(line) or _FIGURE.search(line)))
+        and not (_CHANGED.search(line) and (CAUSE.search(line) or _FIGURE.search(line)))
     )
+
+
+def noted(chunks: Sequence[Mapping], at: int, line: str) -> tuple[tuple[int, str], ...]:
+    """第 at 段里表格的这一行标了注号的，表下面讲它为什么变的那几条注，各在第几段。五粮液的原因只写在注里。"""
+    marks = tuple(dict.fromkeys(_MARK.findall(line))) if "注" in line and row(line) else ()
+    found: dict[str, tuple[int, str]] = {}
+    for after in range(at, len(chunks) if marks else 0):
+        if chunks[after]["heading"] != chunks[at]["heading"]:
+            break
+        lines = readable.tidy(chunks[after]["body"])
+        for said in lines[lines.index(line) + 1 if after == at and line in lines else 0:]:
+            if (note := _NOTE.match(said)) and note[1] in marks and CAUSE.search(said):
+                found.setdefault(note[1], (after, said))
+    return tuple(found[mark] for mark in marks if mark in found)
 
 
 class Told(NamedTuple):
@@ -211,6 +235,12 @@ class Told(NamedTuple):
     near: str  # 从哪一句看起
     score: float  # 有多像在讲它
     explained: bool  # 问的是为什么，这一句说了原因
+    more: tuple[tuple[int, str], ...] = ()  # 接着还摆哪几句，各在第几段（movers）
+
+
+def around(chunks: Sequence[Mapping], told: Told) -> str:
+    """told 那一句所在的那一段话。"""
+    return next((line for line in readable.tidy(chunks[told.at]["body"]) if told.near in line), told.near)
 
 
 class _Line(NamedTuple):
@@ -249,7 +279,7 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
     score = best.rank[0]
     reason = max((reason for _line, reason in found if reason), key=lambda line: line.rank, default=None)
     if why and reason and reason.rank[0] >= score - 0.4:  # 光有数，答不上为什么
-        return Told(reason.at, reason.near, score, True)
+        return Told(reason.at, reason.near, score, True, noted(chunks, reason.at, reason.near))
     return Told(best.at, best.near, score, False)
 
 
@@ -360,15 +390,15 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
         titled = _said(heading, words)
         if len(titled | _said(chunk["body"], words)) < len(words):
             continue
-        aside = _BACK.search(heading)  # 问的就是风险、商誉的，那一节正是要看的
+        aside = BACK.search(heading)  # 问的就是风险、商誉的，那一节正是要看的
         # 港股的季报只在「附注 › 7 股息」里讲派了多少。
         aside = None if aside and (_said(aside[0], words) or paid and titled) else aside
-        back = 0.2 * bool(aside) + 0.3 * (_AROUND.search(heading) is not None)
+        back = 0.2 * bool(aside) + 0.3 * (AROUND.search(heading) is not None)
         lines = readable.tidy(chunk["body"])
         before = _before(lines)
         best: _Line | None = None
         reason: _Line | None = None
-        for line, starts, unit, end, more in _windows(lines, words):
+        for line, starts, unit, end, more in windows(lines, words):
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
             if counting:
@@ -385,7 +415,7 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
                 worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below, alone)
                 if only and only.per_sales and not only.rated(line, unit.start, end, below):
                     worth -= 0.25  # 没写占几成的，先往前几份找写了的
-            if longer and not paid and _of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
+            if longer and not paid and of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
                 worth -= 0.35 if only else 0.2
             opens = unit.line, before[unit.line] + readable.measure(line[:unit.start])
@@ -394,7 +424,7 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
             if best is None or this.rank > best.rank:
                 best = this
             if worth > 0 and (reason is None or this.rank > reason.rank) and _explains(
-                    line, starts, unit.start, end, words, titled):
+                    line, starts, unit.start, end, words, titled, bool(noted(chunks, at, line))):
                 reason = this
         if best is not None:
             every.append((best, reason))
@@ -402,19 +432,20 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
 
 
 def _explains(
-    line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]], titled: frozenset[int],
+    line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]], titled: frozenset[int], marked: bool,
 ) -> bool:
-    """这几句讲的是它，又讲了原因。讲运费降了、到末尾才提到海外收入的不算。表里的一行，「变动原因」那一格写了的算；
-    别的格里有这几个字的不算（「分部间抵销」是科目）。"""
+    """这几句讲的是它，又讲了原因。讲运费降了、到末尾才提到海外收入的不算，海外收入只是别的事的原因也不算。表里的一行，
+    「变动原因」那一格写了的算，表下面有一条注讲了的（marked）也算；别的格里有这几个字的不算（「分部间抵销」是科目）。"""
     cells = row(line)
     if cells and cells.values:
         said = _said(cells.label, words)
-        return bool(said) and len(titled | said) == len(words) and cells.reasoned and (
+        return bool(said) and len(titled | said) == len(words) and (cells.reasoned or marked) and (
             len(words) > 1 or _just(line, cells.label, words[0]))
-    if _CAUSE.search(line, starts, end) is None:
+    if CAUSE.search(line, starts, end) is None:
         return False
-    at, _after = _first(line[start:end].casefold(), words)
-    return _lead(line[starts:start + at]) > 0
+    said = line[start:end]
+    at, _after = _first(said.casefold(), words)
+    return up_front(line[starts:start + at]) > 0 and len(titled | _said(_AS_CAUSE.sub(" ", said), words)) == len(words)
 
 
 def _just(line: str, label: str, forms: Sequence[str]) -> bool:
@@ -430,7 +461,7 @@ def _just(line: str, label: str, forms: Sequence[str]) -> bool:
     return any(_JUST.fullmatch("|".join(name.split(form, 1))) for form in forms if form in name)
 
 
-def _of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end: int) -> bool:
+def of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end: int) -> bool:
     """line[start:end] 说的只是一个季度的。自己没写哪一期的（「经营现金流为 26 亿元」），看前面最近写着的是哪一期：
     同一段前面、上面几行（表格的行看表名）、标题。"""
     cells = row(line)
@@ -477,7 +508,7 @@ def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]], *,
     return best
 
 
-def _windows(lines: Sequence[str], words: Sequence[Sequence[str]]):
+def windows(lines: Sequence[str], words: Sequence[Sequence[str]]):
     """写着问的词的每一句，连着同一段里后面几句，凑到一屏为止。太长的一句断成了几截，从写着词的那一截看起。
 
     给的是（哪一行, 这句话从哪开始, 从哪一截看起, 看到哪, 后面连了几截）。
@@ -516,15 +547,17 @@ def _first(folded: str, words: Sequence[Sequence[str]]) -> tuple[int, int]:
 
 def _stands(folded: str, at: int, form: str) -> bool:
     before = folded[at - 1] if at else " "
+    if not metric.is_it(folded, at, form):
+        return False
     if not form[0].isascii():
-        return before != "非" and not folded.startswith("入境外", at - 1) and metric.is_it(folded, at, form)
+        return before != "非" and not folded.startswith("入境外", at - 1)
     if before.isascii() and before.isalnum():
         return False
     after = folded[at + len(form):][:2]
     return len(form) > 3 or re.match(r"s?(?![a-z])", after) is not None  # AI 不是 aim，GPU 也写 GPUs
 
 
-def _lead(before: str) -> float:
+def up_front(before: str) -> float:
     """它前面写了多少字：打头就是它的是 1。"""
     return max(0.0, 1 - readable.measure(_WHEN.sub("", before)) / _LEAD)
 
@@ -562,18 +595,18 @@ def _worth(
     if _SET_ASIDE.match(line, start + after) and not any(_SET_ASIDE.match(form) for forms in words for form in forms):
         return 0.0
     said = line[starts:end]
-    lead = _lead(line[starts:start + at])
+    lead = up_front(line[starts:start + at])
     if only and (reported := only.reported(line, start, end)):  # 「……净溢利为18.16亿元，净利率为11.9%」
         clause, quoted = reported
-        lead = max(lead, _lead(clause) - (0.5 if quoted else 0.3))
+        lead = max(lead, up_front(clause) - (0.5 if quoted else 0.3))
     if summed := only is not None and only.sums(line, start, end):
         lead = max(lead, 0.8)
-    why = _CAUSE.search(said) is not None
+    why = CAUSE.search(said) is not None
     told = 0.1 * why
     if _FIGURE.search(said):
-        change = _CHANGE.search(said) is not None and not _LAST_QUARTER.search(said)
+        change = CHANGE.search(said) is not None and not _LAST_QUARTER.search(said)
         sales = only is None and _SALES.match(line, start + after) is not None
         told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * sales
     off = only.off(line, start, end, heading) if only else 0.0
-    told += 0.1 * summed
+    told += 0.1 * (summed or only is not None and only.defined(said))
     return 0.3 * lead + told * (0.5 + 0.5 * lead) - 0.45 * off

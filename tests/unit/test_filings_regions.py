@@ -33,6 +33,8 @@ def answer(part: str, *parts: tuple[str, str]) -> Answer | None:
     ("海外收入占比", True, False, True, True), ("国际市场卖了多少", True, False, True, False),
     ("地区收入", False, True, True, False), ("各地区收入分布", False, True, True, True),
     ("在中国的收入", False, False, True, False), ("大中华区", False, False, False, False),
+    ("海外收入为 变", True, False, True, False), ("各地区收入为 下降", False, True, True, False),  # 「什么」已经拿掉
+    ("海外为 下滑", True, False, False, False), ("海外收入增长原因", True, False, True, False),
 ])
 def test_asking_about_a_place(part, abroad, each, sales, share):
     where = asked(part)
@@ -137,3 +139,8 @@ def test_a_section_named_after_the_place():
     assert not asked("海外").titled("其他重要事项 › （二）公司境外全资子公司在境外发行人民币债券")
     assert not asked("美国").titled("每股美国存托股收益") and not asked("亚太").titled("Capacity Management")
     assert Where().titled("海外") is False
+
+
+def test_one_region_is_not_all_of_abroad():
+    assert asked("海外").covered("境外收入同比增长 31%") and asked("海外").covered("International revenue grew 12%")
+    assert not asked("海外").covered("美洲收入同比增长 19.5%") and asked("日本").covered("日本收入同比增长 4%")
