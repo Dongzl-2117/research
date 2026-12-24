@@ -6,6 +6,7 @@
 import io
 from collections import Counter
 from dataclasses import replace
+from itertools import pairwise
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
@@ -2205,11 +2206,15 @@ def test_a_year_centred_over_four_quarters_belongs_to_all_of_them():
     assert _quarters("2025", 255) == ["2025 一季度", "2025 二季度", "2025 三季度", "2025 四季度"]
 
 
-def test_a_group_name_folded_over_its_rule_covers_the_same_columns():
-    """「百分比或」折下来是「百分点变动」，横线盖着两列：两行盖的一样。「不计及」只在一列上面，是那一列的名字。"""
+@pytest.mark.parametrize("second", [[(320, 480)], [(320, 389), (390, 480)]])
+def test_a_group_name_folded_over_its_rule_covers_the_same_columns(second):
+    """「百分比或」折下来是「百分点变动」，横线盖着两列：两行盖的一样。「不计及」只在一列上面，是那一列的名字。
+
+    横线一格一截、中间断开一点的，断开的地方正好在「年初至9月30日」底下：两截都是它的。
+    """
     rights = (180, 220, 260, 310, 350, 390, 430, 480)
     found = chars("第三季度", 195, 60) + chars("年初至9月30日", 352, 60)
-    rules = [(63, 150, 310), (63, 320, 480), (87, 230, 310), (87, 400, 480)]
+    rules = [(63, 150, 310), *((63, *ends) for ends in second), (87, 230, 310), (87, 400, 480)]
     for shift in (0, 170):
         found += chars("百分比或", 250 + shift, 72) + chars("百分点变动", 245 + shift, 84)
         found += chars("不计及", 278 + shift, 96)
@@ -2226,6 +2231,22 @@ def test_a_short_rule_under_a_name_says_which_columns_it_covers():
     """「增减原因」没有居中，底下的横线画过「规模」「利率」两列：两列都是它的，旁边的「净增」不是。"""
     names = _quarters("增减原因", 152, names=("规模", "利率", "净增", "占比"), more=[(107, 150, 262)])
     assert names == ["增减原因 规模", "增减原因 利率", "净增", "占比"]
+
+
+def test_names_over_a_dotted_line_share_out_all_the_columns_it_runs_under():
+    """「储量」「资源量」底下一道虚线，一格一截，看不出各管几列：整排线管着的八列照居中分完，一列不剩。"""
+    columns = (50, 150, 195, 240, 285, 330, 375, 420, 465, 510)
+    kinds = ("证实", "可信", "合计", "探明", "控制", "控制以上", "推断", "合计")
+    ores = ((["铜矿"], 120), (["金矿"], 72), (["银矿", "（伴生）"], 31))
+    page = _ruled([[["", "矿种"], *[["", name] for name in kinds]],
+                   *[[ore, *[[f"{base + k}.5"] for k in range(8)]] for ore, base in ores]],
+                  columns, [32, 20, 20, 32])
+    page.chars += chars("储量", 209, 104, em=8) + chars("资源量", 385, 104, em=8)
+    dots = [(107, a + 1, b - 1) for a, b in pairwise(columns[1:])]
+    dots[1:3] = [(107, 196, 284)]  # 两格的线连着
+    page = replace(page, rules=[*page.rules, *dots], hlines=[*page.hlines, (107, 151, 509)])
+    table, = grid_tables(page)[0]
+    assert table.rows[0] == ["矿种", *(f"储量 {name}" for name in kinds[:3]), *(f"资源量 {name}" for name in kinds[3:])]
 
 
 def test_the_first_line_of_a_folded_name_is_not_spread():

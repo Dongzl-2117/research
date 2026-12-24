@@ -943,6 +943,15 @@ def _heads_over(heads: list[Line], columns: list[list[float]], xs: list[float], 
             if not line.base < y < line.base + 1.2 * line.size or b - a > 0.9 * (xs[-1] - xs[0]):
                 continue
             under = [c for c, (x0, x1) in enumerate(columns) if a <= (x0 + x1) / 2 <= b]
+            inside = [k for k, w in enumerate(words) if a - 2 <= (w.x0 + w.x1) / 2 <= b + 2]
+            if 1 < len(inside) < len(under) and all(said[c] for c in under) and any(
+                    abs(other - y) < 1.5 and a - 1 <= x0 and x1 <= b + 1
+                    and not any(x0 - 2 <= (w.x0 + w.x1) / 2 <= x1 + 2 for w in words) for other, x0, x1 in rules):
+                # 「储量」「资源量」底下的虚线一格一截，看不出各管几列：整排线管着的几列，照居中来分
+                edges = [a, *(xs[c] for c in under[1:]), b]
+                for k, share in zip(inside, _centred([words[k] for k in inside], edges, 1.5 * line.size), strict=False):
+                    where[k] = [under[c] for c in share]
+                continue
             for k, word in enumerate(words):
                 if under and all(said[c] for c in under) and a - 2 <= (word.x0 + word.x1) / 2 <= b + 2 and not any(
                         a <= (w.x0 + w.x1) / 2 <= b and (w.x1 < word.x0 or w.x0 > word.x1) for w in level):
@@ -956,6 +965,19 @@ def _heads_over(heads: list[Line], columns: list[list[float]], xs: list[float], 
                 wide[c] = [min(wide[c][0], word.x0), max(wide[c][1], word.x1)]
                 below[c] = word
     return [" ".join(dict.fromkeys(name)) for name in names]
+
+
+def _centred(words: list[Seg], edges: list[float], slack: float) -> list[range]:
+    """几个名字从左到右把几列分完，一列不剩，每个名字印在自己那几列的正当中。有一个离正中太远的，不分。"""
+    count = len(edges) - 1
+    if len(words) > 5 or count > 24:
+        return []
+    ways = [[range(i, j) for i, j in pairwise((0, *cuts, count))]
+            for cuts in combinations(range(1, count), len(words) - 1)]
+    off = [[abs(w.x0 + w.x1 - edges[g[0]] - edges[g[-1] + 1]) / 2 for w, g in zip(words, way, strict=True)]
+           for way in ways]
+    best = min(range(len(ways)), key=lambda i: sum(off[i]))
+    return ways[best] if max(off[best]) <= slack else []
 
 
 def _titles(line: Line, words: list[Seg], own: list[int], columns, wide, said: list[str], named: bool) -> bool:
@@ -2157,8 +2179,9 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
     groups = _repeats(heads, cols, start)
     lined: list[tuple[float, list[int]]] = []  # 下面那一行里照横线盖着几列的字：中线、盖哪几列
     for line in reversed(heads):
-        ruled_at = [r for r in rules if line.y1 - 0.25 * line.size <= r[0] <= line.y1 + 0.9 * line.size]
         segs = _split_heads(line, cols)
+        ruled_at = _under_words(
+            [r for r in rules if line.y1 - 0.25 * line.size <= r[0] <= line.y1 + 0.9 * line.size], segs)
         # 「项目名称 | 期末数 | 期初数」：每一列都有名字，最左边还多一个，和项目名对齐，是第一格的
         named = len(segs) == count + 1 and segs[0].x1 < first and abs(segs[0].x0 - edge) < line.em
         side = [s for s in segs if s.x1 < first - 1.5 * line.size and s.x0 < first - 4 * line.size
@@ -2227,6 +2250,19 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
 
 _RESTATED = re.compile(r"[(（]?[经經]?(?:[调調]整|重述|重列)[前后後][)）]?")
 _WHEN_OF_TWO = re.compile(rf"{_YEAR.pattern}|[上去]年|[年期]初|同期")
+
+
+def _under_words(rules: list, segs: list[Seg]) -> list[tuple[float, float, float]]:
+    """横线一格一截，中间断开一两个点：「截至9月30日止九个月」正好压在断开的地方，底下两截都是它的。"""
+    out: list[tuple[float, float, float]] = []
+    for y, a, b in sorted(rules, key=lambda r: (round(r[0]), r[1])):
+        last = out[-1] if out else None
+        if last and abs(last[0] - y) < 1.5 and 0 <= a - last[2] <= 3 and any(
+                s.x0 < last[2] - 2 and s.x1 > a + 2 for s in segs):
+            out[-1] = (last[0], last[1], b)
+        else:
+            out.append((y, a, b))
+    return out
 
 
 def _over_all(line: Line, heads: list[Line], segs: list[Seg], cols, start: int) -> list[list[int]] | None:
