@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from researchlib import ask as ask_module
-from researchlib.chunks import replace_chunks
+from researchlib import ask_forms
+from researchlib.chunks import moved_links, replace_chunks
 from researchlib.feedback import citation_hash, replay
 from researchlib.migrate import MIGRATIONS, split_sql
 from researchlib.seed import load_sample
@@ -132,3 +133,47 @@ def test_links_of_a_saved_answer_follow_the_passage_across_rechunk(conn, setting
     # 那一段从文章里拿掉了：没有可跟的，留着原来的地址。
     write("## 扩产\n\n下一份备忘记录产能。")
     assert links()[0] == [item["url"] for item in cited]
+
+
+def test_a_sentence_picked_from_the_block_beside_opens_where_it_stands(conn, settings, monkeypatch):
+    """一条资料前后各带着一两块，摆在页面上的几句常常在带的那一块里：点标题到写着这几句的地方，不停在中间那一块。"""
+    monkeypatch.setenv("ALLOW_SAMPLE_SEED", "1")
+    load_sample(conn, settings)
+    article = conn.execute("SELECT id, title FROM articles WHERE external_id='sample:battery-note'").fetchone()
+    stock = "宁德时代的库存正在下降，经销商手里的货从三个月降到一个月，接下来要看新车卖得怎么样。"
+    price = "电芯还在跌，磷酸铁锂每瓦时四毛五，比年初低了一成，三元每瓦时六毛，比年初低了两成。"
+
+    def write(text):
+        conn.execute("UPDATE articles SET body_md = %s WHERE id = %s", (text, article["id"]))
+        replace_chunks(conn, article["id"], article["title"], text)
+        conn.commit()
+
+    def opened(said):
+        cited = {"article_id": article["id"], "ord": 0, "text": stock, "lang": "", "said": said}
+        return moved_links(conn, [cited]).get(0)
+
+    write(f"## 库存\n\n{stock}\n\n## 价格\n\n{price}")
+    assert opened("经销商手里的货从三个月降到一个月") is None  # 就在中间那一块
+    assert opened("三元每瓦时六毛，比年初低了两成。") == f"/articles/{article['id']}?chunk=1"
+    assert opened(f"{stock}\n{price}") == f"/articles/{article['id']}?chunk=0&to=1"
+    assert opened("这一句哪一块里都没有写着，可能是改过几个字。") is None
+    cited = {"n": 1, "article_id": article["id"], "ord": 0, "text": stock, "before": "", "after": price, "lang": "",
+             "url": f"/articles/{article['id']}?chunk=0", "title": article["title"], "heading": "库存",
+             "source_id": "fangwei-mp", "source": "方伟公众号", "author": "方伟", "date": "2024-05-01"}
+    cuts = [{"n": 1, "text": said, "key": ""} for said in (stock, price)]
+    answer = conn.execute(
+        "INSERT INTO llm_answers (question, scope, stats, answer, citations, model, status)"
+        " VALUES ('电芯还会跌吗', %s, %s, '', %s, '', 'done') RETURNING id",
+        (Jsonb({"form": {"id": "free", "slots": {"question": "电芯还会跌吗"}}}),
+         Jsonb({"version": ask_forms.VERSION, "arranged": {"lead": "", "groups": [{"title": "价格", "cuts": cuts}]}}),
+         Jsonb([cited])),
+    ).fetchone()["id"]
+    conn.commit()
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/ask/{answer}").text
+    assert re.findall(r'<p class="from"><a href="([^"]+)"', page) == [
+        f"/articles/{article['id']}?chunk={ord_}" for ord_ in (0, 1)]
+    # 重切以后跟着这几句走。
+    write(f"## 扩产\n\n下一份备忘记录产能。\n\n## 库存\n\n{stock}\n\n## 价格\n\n{price}")
+    assert opened("经销商手里的货从三个月降到一个月") == f"/articles/{article['id']}?chunk=1"
+    assert opened("三元每瓦时六毛，比年初低了两成。") == f"/articles/{article['id']}?chunk=2"

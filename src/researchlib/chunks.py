@@ -188,6 +188,8 @@ def chunk_url(article_id: int, first: int, anchor: str = "", last: int | None = 
 _SNIPS = 16
 _SNIP = 16
 _NOT_LETTERS = re.compile(r"[\W_]+")
+# 资料前后最多各带几块（ask_gather.widen）。
+_BESIDE = 2
 # 财报的列名换了写法，表里每隔十几个字就断一截，数还是那几个：三位以上的数也比，年份不比。
 _FIGURE = re.compile(r"(?<![\d,.])(?!(?:19|20)\d\d(?![\d,.]))\d[\d,.]+\d")
 
@@ -199,7 +201,10 @@ def _written(text: str) -> tuple[str, frozenset[str]]:
 
 def moved_links(conn, cited: Sequence[Mapping]) -> dict[int, str]:
     """问答里存着引用的原话（text）和当时的块号（ord）。文章后来重切过，那个块号上就可能是别的段落：
-    财报换一版转换程序，当晚全部重切。返回 {第几条引用: 现在的地址}，没挪的、找不到的不在里面。"""
+    财报换一版转换程序，当晚全部重切。返回 {第几条引用: 现在的地址}，没挪的、找不到的不在里面。
+
+    said 是从这条里挑出来摆在页面上的几句，有它就落到写着这几句的那一块：资料前后各带着一两块，挑的不一定在中间这块。
+    """
     marks = [
         (at, item["article_id"], item["ord"], hashlib.md5(item["text"].encode()).hexdigest())
         for at, item in enumerate(cited)
@@ -215,6 +220,9 @@ def moved_links(conn, cited: Sequence[Mapping]) -> dict[int, str]:
         """,
         [list(column) for column in zip(*marks, strict=True)],
     )]
+    changed += [
+        at for at, *_mark in marks
+        if at not in changed and _written(cited[at].get("said") or "")[0] not in _written(cited[at]["text"])[0]]
     if not changed:
         return {}
     bodies: dict[tuple[int, str], dict[int, tuple[str, frozenset[str]]]] = defaultdict(dict)
@@ -228,7 +236,11 @@ def moved_links(conn, cited: Sequence[Mapping]) -> dict[int, str]:
     moved = {}
     for at in changed:
         article_id, was, lang = cited[at]["article_id"], cited[at]["ord"], cited[at].get("lang") or ""
-        place = _holding(cited[at]["text"], was, bodies[article_id, lang])
+        here = bodies[article_id, lang]
+        place = _holding(cited[at]["text"], was, here)
+        if place and (said := cited[at].get("said")):
+            near = {ord_: here[ord_] for ord_ in range(place[0] - _BESIDE, place[1] + _BESIDE + 1) if ord_ in here}
+            place = _holding(said, place[0], near) or place
         if place and place != (was, was):
             moved[at] = chunk_url(article_id, place[0], anchors[article_id, place[0]], place[1])
     return moved

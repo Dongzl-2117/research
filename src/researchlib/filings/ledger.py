@@ -65,6 +65,7 @@ SHEET = re.compile(r"资产负债表|财务状况表|balance sheets?|statements?
 _CASH_HEADING = re.compile(r"现金流|cash flow", re.I)
 _CONTINUED = re.compile(r"\s*(?:（续）|\(continued\))$", re.I)
 _ALL_OWED = re.compile(r"负债(?:总额|合计|总计|总值)|总负债|\btotal liabilities\b", re.I)
+ALL_ASSETS = re.compile(r"资产(?:总[计额值]|合计)|总资产|\btotal assets\b", re.I)
 _CASH_STATEMENT = re.compile(r"现金流量表|statements? of cash flow", re.I)
 _PARENT_STATEMENT = re.compile("母公司[^›]{0,6}表")
 _CASH = re.compile(

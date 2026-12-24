@@ -885,6 +885,28 @@ def test_debt_is_shown_in_every_place_it_stands_on_the_balance_sheet(conn, site,
             "（人民币千元）", "非流动负债：", "借款", "流动负债：", "借款"]
 
 
+def test_net_cash_that_is_not_reported_is_shown_as_what_is_held_and_owed(conn, site, settings):
+    """问净现金、现金够不够还债：公司没报的，摆资产负债表上的现金、存款几行，再摆借款几行，不替公司减。"""
+    rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", "长期投资 | 70,000 | 60,000",
+            "定期存款 | 12,000 | 9,000", "非流动资产总额 | 82,000 | 69,000", "受限制现金 | 3,000 | 2,000",
+            "现金及现金等价物 | 50,000 | 40,000", "资产总额 | 140,000 | 120,000", "应付账款 | 8,000 | 7,000",
+            "借款 | 25,000 | 18,000", "负债总额 | 46,000 | 31,000")
+    text = "\n\n".join((
+        "## 流动性", "我们保持充足的现金，应付经营需要。", "## 门店", "门店的陈列按季节更换。" * 90,
+        "## 简明综合财务状况表", "\n".join(f"| {row} |" for row in rows)))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    for words in ("泡泡玛特财报 净现金", "泡泡玛特财报 现金够不够还债"):
+        top = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments[0]
+        lines = ("".join(said for said, look in line if look != "rest") for line in excerpt(top, (), filing=True).lines)
+        assert [line.partition("：2")[0] for line in lines if line] == [
+            "（人民币千元）", "定期存款", "现金及现金等价物", "借款"]
+
+
 def test_who_the_largest_customer_is(conn, site, settings):
     """「谁」平时问的是哪位作者。财报里问最大的客户是谁，摆公司列的前五名客户。"""
     rows = ("前五名客户合计销售金额（元） | 1,456,480,950", "--- | ---",
