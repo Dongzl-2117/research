@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from researchlib import attachments
 from researchlib.ingest.archive import ImageIndex, is_archive_note, iter_files, materialize
 from researchlib.ingest.model import ParsedDoc
 from researchlib.render import image_destination, image_refs_in
@@ -545,6 +546,7 @@ def _parse_one_file(
             continue
         seen_refs.add(dest)
         refs.append((dest, images.resolve(ref, path)))
+    files = [(ref, name, attachments.resolve(ref, path, roots)) for ref, name in attachments.file_links(original)]
     full_md = normalize_newlines(original)
     if id_mode == "zsxq":
         # 评论区只留来源作者（owners，不给时按方伟）；其他人的仍在 inbox / raw，可逆。
@@ -605,6 +607,7 @@ def _parse_one_file(
         body_md=full_md,
         raw_meta=stored_meta,
         image_refs=refs,
+        file_refs=files,
     )
 
 

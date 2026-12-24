@@ -514,9 +514,13 @@ def _rejoin_split_sentences(lines: list[str], mask: list[bool]) -> bool:
     return changed
 
 
+# 没下到的附件，抓取脚本把接口报的错也写在后面：「— 未下载（download_url refused code=1030 …）」。
+_FILE_NOT_FETCHED = re.compile(r"(?m)^([ \t]*- 📎 .*\S)[ \t]*— 未下载（.*）[ \t]*$")
+
+
 def present_article_text(text: str) -> str:
     """正文进阅读页前：问答标题收成对话，旧标签统一，改错字，再接上被切开的句读。"""
-    text = present_zsxq_qa(text or "")
+    text = _FILE_NOT_FETCHED.sub(r"\1（没有下载到）", present_zsxq_qa(text or ""))
     return rejoin_broken_paragraphs(polish_display_text(normalize_dialogue_labels(text)))
 
 
