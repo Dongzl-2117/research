@@ -25,7 +25,8 @@ OFFSET = 0.15
 OWN_TOTAL = 0.05  # 摩根大通按分部报的收入有自己的口径，和利润表差 2%，也认
 
 _BY_INDUSTRY = re.compile("行业")
-_TOTAL = re.compile(r"^(?:合计|小计|总计|总额|总|集团$)|(?:合计|小计|总计|总额)$|\b(?:sub)?total\b|consolidated", re.I)
+_TOTAL = re.compile(
+    r"^(?:合计|小计|总计|总额|总(?!部)|集团$)|(?:合计|小计|总计|总额)$|\b(?:sub)?total\b|consolidated", re.I)
 # 可以是负的：分部之间互相卖的、没分到哪一块的、套期的。
 _NEGATIVE = re.compile(
     r"抵[销消]|扺销|内部|分部间|未分配|调整|套期|其[他它]"
@@ -119,7 +120,8 @@ def _every(reader: Reader, column: Column, whole: float) -> Iterator[tuple[Split
 
 
 def _groups(lines: Sequence[Line]) -> Iterator[list[Line]]:
-    """一张张表：头一列一样、挨着的几行。A 股一张表里「分行业：」「分产品：」「分地区：」各是一组。"""
+    """一张张表：头一列一样、挨着的几行。A 股一张表里「分行业：」「分产品：」「分地区：」各是一组。小米把一个分部的
+    几块写在下一节，挨着的也算一张。"""
     group: list[Line] = []
     for line in lines:
         last = group[-1] if group else line
@@ -312,7 +314,7 @@ def _made(reader: Reader, months: int, whole: float, parts: Sequence[Part]) -> S
     if places < len(names) / 2 <= places + channels:
         return None
     grown = tuple(
-        Part(part.name, part.value, part.at, part.last, round((part.value / part.last - 1) * 100, 2), part.margin)
+        Part(part.name, part.value, part.at, part.last, (part.value / part.last - 1) * 100, part.margin)
         if part.last and part.last > 0 and part.value > 0 else part for part in parts)
     return Split(REGION if places >= len(names) / 2 else BUSINESS, months, whole, grown)
 

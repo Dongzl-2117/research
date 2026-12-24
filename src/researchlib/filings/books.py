@@ -80,7 +80,7 @@ class Filing:
         value, at, grew = series[back]
         before = series[back + 1] if back + 1 < len(series) else None
         if before and before[0] > 0:
-            grew = round((value / before[0] - 1) * 100, 2)
+            grew = (value / before[0] - 1) * 100
         return Cell(value, self.id, at, self.title, grew, before[0] if before else None)
 
     def split(self, by: str) -> Split | None:
@@ -93,7 +93,7 @@ class Filing:
         sold = over.value if over else None
         if sold is None and back == 1 and (now := self.cell(REVENUE, months)):  # A 股的季报只写同比
             sold = _before(now)
-        return round(gross.value / sold * 100, 2) if gross and sold and sold > 0 else None
+        return gross.value / sold * 100 if gross and sold and sold > 0 else None
 
     @property
     def spans(self) -> tuple[int, ...]:

@@ -3,7 +3,7 @@
 收入表上只有「智能手机 456 亿元，少 0.8%」，生意怎么了写在后面的讨论里：「智能手机收入由……减少 0.8% 至……，主要是
 由于智能手机出货量减少，惟部分被智能手机 ASP 上升所抵销」。表上已经有的数不用再摆一遍，只留「主要是由于」往后的半句；
 腾讯那样先报数、下一句才讲原因的，摆下一句。话里的数和表上这一块的对不上就不要：可能说的是另一段时间、毛利，或者重名的
-另一样。净利润为什么变，拿 results 认出来的那几句。
+另一样。利润表上的一项（of_items）、净利润（of_net）为什么变，也这样找，数和利润表上的对。
 
 纯文字，不连库、不调模型。
 """
@@ -68,7 +68,7 @@ _LEADS = re.compile(
     r"(?:此乃|乃|其)?(?:主要|部分)?(?:[是系为因乃]\s?)?(?:由于|因为|得益于?|归因于|受[惠益]于?|反映了?|来自|主要[是因系为受])"
     r"|(?:primarily |mainly |largely |partially |principally )*"
     r"(?:due to|driven by|because|reflect\w*|attributable to|as a result of|resulting from|led by)"
-    r"|(?:primarily|mainly|largely) (?:related to|from)", re.I)
+    r"|(?:primarily|mainly|largely) (?:related to|(?:came )?from)", re.I)
 _CLAUSE = re.compile(r"[，；。]|(?<=[a-z\d%)]), ")
 _ON_LAST = re.compile(r"环比|按季|较上一?季|\bsequential|(?:prior|previous|preceding) quarter", re.I)
 _ON_YEAR = re.compile(r"同比|按年|去年|上年|year", re.I)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from researchlib.filings import books, names, sections
 from researchlib.filings.books import Cell, Filing, Year
@@ -56,16 +57,17 @@ def _scale(value: float) -> tuple[float, str]:
 
 
 def number(value: float, digits: int | None = None) -> str:
+    """千位隔开，四舍五入：12.5 写成 13（格式化自带的是五成双，会写成 12，和公司写的对不上）。"""
     if digits is None:
         digits = 0 if abs(value) >= 100 else 1 if abs(value) >= 10 else 2
-    text = f"{value:,.{digits}f}"
+    text = f"{Decimal(str(value)).quantize(Decimal(1).scaleb(-digits), ROUND_HALF_UP):,f}"
     return text.replace("-", "−") if re.search("[1-9]", text) else text.lstrip("-")
 
 
 def percent(value: float) -> str:
     """占比、毛利率、涨跌的幅度：一成以下留一位小数，「8.8%」「47%」。"""
     size = abs(value)
-    return f"{size:.0f}%" if round(size, 1) >= 10 else f"{size:.1f}%"
+    return f"{number(size, 0 if size >= 9.95 else 1)}%"
 
 
 def rate(value: float) -> str:
@@ -217,7 +219,7 @@ def _margin(filing: Filing, months: int) -> dict | None:
 
 
 def _points(moved: float) -> str:
-    return "持平" if abs(moved) < 0.05 else f"{'高' if moved > 0 else '低'} {abs(moved):.1f} 个百分点"
+    return "持平" if abs(moved) < 0.05 else f"{'高' if moved > 0 else '低'} {number(abs(moved), 1)} 个百分点"
 
 
 def _why(filing: Filing, why: Why) -> dict:

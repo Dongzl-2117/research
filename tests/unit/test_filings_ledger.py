@@ -1,0 +1,130 @@
+"""从三张报表里认出收入、毛利、净利润、经营现金流、资本开支：哪一期、几个月、什么单位。公司和数字都是编的。"""
+
+from datetime import date
+
+import pytest
+
+from filing_samples import ANNUAL, CN_INCOME, CN_QUARTER, HK_INCOME, QUARTER, US_INCOME, US_QUARTER, reader
+from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, Column, Period, column, unit
+
+STUB = Period(date(2026, 1, 31), "FY", "us", 2025, 4)  # 2025 财年到 2026 年 1 月
+
+
+def figures(period, *parts) -> dict:
+    """{哪一样: {几个月: [各年，百万元]}}"""
+    return {
+        item: {months: [cell and round(cell.value / 1e6, 2) for cell in cells] for months, cells in spans.items()}
+        for item, spans in reader(period, *parts).ledger().figures.items()}
+
+
+@pytest.mark.parametrize(("name", "above", "period", "where"), [
+    ("2026年9月30日止三个月", "", QUARTER, Column(3, 0)),
+    ("2025年9月30日止九个月", "", QUARTER, Column(9, 1)),
+    ("2025年", "截至9月30日止九个月", QUARTER, Column(9, 1)),
+    ("2026年前三季度（1-9月）", "", CN_QUARTER, Column(9, 0)),
+    ("2026年第三季度", "", QUARTER, Column(3, 0)),
+    ("2026年第二季度", "", QUARTER, None),  # 上一季的
+    ("2026年6月30日止三个月", "", QUARTER, None),
+    ("2025年12月31日", "", QUARTER, None),
+    ("本报告期", "", CN_QUARTER, Column(3, 0)),
+    ("年初至报告期末", "", CN_QUARTER, Column(9, 0)),
+    ("2025年", "", STUB, Column(12, 0)),  # 只写年份的，说的是财年
+    ("2026年1月31日止年度", "", STUB, Column(12, 0)),
+    ("2024年", "", ANNUAL, Column(12, 1)),
+    ("母公司 2026年", "", QUARTER, None),
+])
+def test_which_period_a_column_is(name, above, period, where):
+    assert column(name, above, period) == where
+
+
+@pytest.mark.parametrize(("texts", "size"), [
+    (("营业收入（千元）", "2026年", "人民币元"), 1e3),
+    (("收入", "人民币元", "以百万计"), 1e6),
+    (("营业收入（元）", "2026年"), 1),
+    (("Net sales", "2026", "in billions"), 1e9),
+    (("股份（百万股）", "2026年"), 0),
+    (("收入", "2026年"), 0),
+])
+def test_the_unit_is_the_nearest_one_written(texts, size):
+    assert unit(*texts) == size
+
+
+def test_a_hong_kong_quarter():
+    found = figures(QUARTER, HK_INCOME)
+    assert found == {REVENUE: {3: [1000, 800]}, GROSS: {3: [400, 360]}, NET: {3: [150, 180]}}
+
+
+def test_a_mainland_quarter_takes_revenue_not_the_one_with_interest_and_works_out_gross_profit():
+    found = figures(CN_QUARTER, CN_INCOME, ("主要财务数据 › 主要会计数据", "\n".join((
+        "（单位：元）",
+        "营业收入（元）：本报告期 1,000,000,000.00；本报告期比上年同期增减 -4.00%；"
+        "年初至报告期末 2,950,000,000.00；年初至报告期末比上年同期增减 19.92%",
+        "归属于上市公司股东的净利润（元）：本报告期 210,000,000.00；本报告期比上年同期增减 -8.00%；"
+        "年初至报告期末 690,000,000.00；年初至报告期末比上年同期增减 7.81%"))))
+    assert found[REVENUE] == {9: [2950, 2460], 3: [1000]}
+    assert found[GROSS] == {9: [1180, 1060]}
+    assert found[NET] == {9: [690, 640], 3: [210]}
+
+
+def test_the_growth_a_company_writes_beside_the_figure_is_kept():
+    table = ("主要财务数据", "（单位：元）\n营业收入（元）：本报告期 1,000,000,000.00；本报告期比上年同期增减 -4.00%；"
+                       "年初至报告期末 2,950,000,000.00；年初至报告期末比上年同期增减 19.92%")
+    cells = reader(CN_QUARTER, CN_INCOME, table).ledger().figures[REVENUE][3]
+    assert [(cell.value, cell.at, cell.grew) for cell in cells] == [(1e9, 1, -4.0)]
+
+
+def test_an_american_quarter():
+    ledger = reader(US_QUARTER, US_INCOME).ledger()
+    assert ledger.currency == "USD"
+    assert figures(US_QUARTER, US_INCOME) == {
+        REVENUE: {3: [5000, 4000]}, GROSS: {3: [3000, 2500]}, NET: {3: [1800, 1600]}}
+
+
+def test_a_later_column_is_for_as_many_months_as_the_one_before_it():
+    """中国移动的季报，后面那一列只写「2025年」。"""
+    income = (HK_INCOME[0], HK_INCOME[1].replace("（截至9月30日止三个月，", "（").replace(
+        "2026年", "截至9月30日止九个月 2026年"))
+    assert figures(QUARTER, income)[REVENUE] == {9: [1000, 800]}
+
+
+def test_losses_of_companies_it_holds_shares_in_are_not_its_own():
+    income = (HK_INCOME[0], HK_INCOME[1].replace(
+        "所得税开支", "应占股权投资的亏损，归属于本公司：2026年 (3)；2025年 (4)\n所得税开支"))
+    assert figures(QUARTER, income)[NET] == {3: [150, 180]}
+
+
+def test_membership_shops_keep_what_was_sold_apart_from_the_fees():
+    income = ("Consolidated Statements of Income〔利润表〕", "\n".join((
+        "（Three months ended September 30,; in millions〔百万美元〕）",
+        "Net sales〔销售收入〕：2026年9月30日止三个月 $980；2025年9月30日止三个月 $880",
+        "Membership fees：2026年9月30日止三个月 20；2025年9月30日止三个月 18",
+        "Total revenue〔收入合计〕：2026年9月30日止三个月 1,000；2025年9月30日止三个月 898",
+        "Merchandise costs〔销售成本〕：2026年9月30日止三个月 870；2025年9月30日止三个月 780",
+        "Net income〔净利润〕：2026年9月30日止三个月 $30；2025年9月30日止三个月 $27")))
+    found = figures(US_QUARTER, income)
+    assert found[REVENUE] == {3: [1000, 898]}
+    assert found[GOODS] == {3: [980, 880]}
+    assert found[GROSS] == {3: [110, 100]}
+
+
+def test_cash_and_spending_come_from_the_group_statement_not_the_parent_companys():
+    flows = "\n".join((
+        "（截至12月31日止年度，人民币百万元）", "经营活动所得现金流量净额：2025年 {}；2024年 {}",
+        "购买物业、厂房及设备：2025年 ({})；2024年 ({})", "出售物业、厂房及设备所得款项：2025年 5；2024年 6"))
+    income = (HK_INCOME[0], HK_INCOME[1].replace("9月30日止三个月", "12月31日止年度").replace(
+        "2025年", "2024年").replace("2026年", "2025年"))
+    found = figures(
+        ANNUAL, income, ("财务报表 › 母公司现金流量表", flows.format(1, 2, 3, 4)),
+        ("财务报表 › 合并现金流量表", flows.format(300, 250, 110, 90)))
+    assert (found[CASH], found[CAPEX]) == ({12: [300, 250]}, {12: [110, 90]})
+
+
+def test_spending_written_only_in_a_sentence():
+    said = ("业务回顾", "截至2026年9月30日止季度，资本性支出为人民币50亿元，较2025年同期的人民币40亿元，同比增加25%。")
+    assert figures(QUARTER, HK_INCOME, said)[CAPEX] == {3: [5000, 4000]}
+
+
+def test_a_statement_without_a_unit_is_read_against_one_that_has_it():
+    bare = (HK_INCOME[0], HK_INCOME[1].replace("，人民币百万元", ""))
+    digest = ("财务摘要", "（人民币百万元）\n收入：2026年第三季度 1,000；2025年第三季度 800")
+    assert figures(QUARTER, digest, bare)[NET] == {3: [150, 180]}
