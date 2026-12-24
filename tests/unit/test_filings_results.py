@@ -183,6 +183,23 @@ def test_saying_it_is_the_whole_company_s_does_not_push_the_figure_back():
     assert topic.telling(chunks, topic.named([(1.0, ["毛利"])], "毛利")).near.strip() == first
 
 
+def test_the_reason_for_a_change_from_last_quarter_is_not_one_from_last_year():
+    """携程：净利润先和去年同期比，后面一句讲的是比上一季为什么少了。和去年比的原因照收。"""
+    said = "期内溢利为人民币 9 亿元，去年同期为人民币 7.2 亿元。"
+    for why, explained in (("环比下降主要由于旺季过去了。", False), ("同比增长主要由于新开了门店。", True)):
+        told = results.telling(
+            filing(BOOKS, ("业务回顾", said + why)), results.names([(1.0, ["净利润"])]), longer=False, why=True)
+        assert (told.near.strip(), told.explained, told.more) == (said, explained, ())
+
+
+def test_only_a_question_about_profit_can_mean_either_of_two():
+    """问「利润」先看经营利润，它没往那边变的再看净利润；写明了是哪一个的不换。"""
+    def net(word: str) -> bool:
+        return "期内溢利" in results.net(results.names([(1.0, [word])]))
+
+    assert net("利润") and not any(net(word) for word in ("净利润", "经营利润", "收入", "毛利率", "所得税"))
+
+
 def test_income_tax_is_the_one_in_the_statement():
     own = "所得税费用由去年同期的人民币 1.8 亿元增加至人民币 2.0 亿元，主要由于利润增加。"
     part = "儿童雨伞的所得税费用同比增加 60%，主要由于税率提高。"

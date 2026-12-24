@@ -764,6 +764,37 @@ def test_a_filing_that_went_the_other_way_is_not_the_answer(conn, site, settings
             assert shown(f"泡泡玛特财报 {word}为什么{way}") == [said["q3.pdf"]], (word, way)
 
 
+def test_the_profit_that_fell_is_the_one_that_is_told(conn, site, settings):
+    """谷歌：经营利润涨了三成，净利润跌了四分之一，亏在手里的股票上。问「利润为什么下降」，讲的是净利润：摆经营利润、
+    净利润两行和中间那一行，接着是公司怎么解释的，不再带上利润表上挨着的几行。问为什么增长、为什么变的，讲经营利润。"""
+    rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", "收入 | 5,000,000 | 4,000,000",
+            "营业成本 | (3,000,000) | (2,600,000)", "经营溢利 | 1,200,000 | 900,000",
+            "其他收益净额 | (500,000) | 100,000", "利息开支 | (40,000) | (30,000)",
+            "所得税前溢利 | 660,000 | 970,000", "所得税费用 | (160,000) | (150,000)", "期内溢利 | 500,000 | 820,000")
+    sold = "经营溢利由去年同期的人民币 9 亿元增加至人民币 12 亿元，主要由于新开了门店。"
+    lost = "其他收益净额由去年同期的人民币 1 亿元减少人民币 6 亿元，主要由于持有的上市公司股票跌价。"
+    text = "\n\n".join((
+        "## 合并利润表", "\n".join(f"| {row} |" for row in rows), "## 经营溢利", sold,
+        "## 门店", "门店的陈列按季节更换，换下来的旧款打折卖。" * 60, "## 其他收益净额", lost))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def shown(words: str) -> list[str]:
+        top = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments[0]
+        lines = ("".join(said for said, look in line if look != "rest") for line in excerpt(top, (), filing=True).lines)
+        return [line for line in lines if line]
+
+    fell = shown("泡泡玛特财报 利润为什么下降")
+    assert [line.partition("：")[0] for line in fell[1:-1]] == ["经营溢利", "其他收益净额", "期内溢利"]
+    assert fell[0].startswith("（人民币千元") and fell[-1] == lost
+    assert shown("泡泡玛特财报 净利润为什么下降") == fell
+    assert shown("泡泡玛特财报 利润为什么增长") == shown("泡泡玛特财报 利润为什么变") == [sold]
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):

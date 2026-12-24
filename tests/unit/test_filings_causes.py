@@ -176,3 +176,71 @@ def test_why_net_profit_changed():
     assert causes.of_net(whole, HK, 2026).text == "主要由于去年同期卖出了一处仓库。"
     adjusted = chunks((DISCUSSION, "经调整净利润减少17%，主要由于去年同期卖出了一处仓库。"))
     assert causes.of_net(adjusted, HK, 2026) is None
+
+
+# —— 利润表上经营利润、净利润中间的一行，公司讲它的整句 ——
+
+QUARTERLY, SO_FAR = "Three months ended September 30, 2026", "Nine months ended September 30, 2026"
+
+
+def told_of(name: str, now: float, last: float, *said: str, heading: str = QUARTERLY, span: str = "季") -> list[str]:
+    """name 这一项，这一期、上年同期让利润多了 now、last 亿元：公司讲它的几句。这一期的收入是 50 亿元。"""
+    spoken = causes.Spoken.of(chunks((heading, "\n".join(said))))
+    return [line.strip() for _at, line in causes.sentences(
+        spoken, Item(name, now * 1e8, last * 1e8, 0), 50e8, 2026, span)]
+
+
+def test_the_sentence_with_the_figure_and_the_one_with_the_reason():
+    figure = "2026年第三季度的投资收益净额为人民币 1.05 亿元，去年同期为人民币 6.02 亿元。"
+    why = "该减少主要由于持有的上市公司股票跌价。"
+    assert told_of("投资收益净额", 1.05, 6.02, f"{figure}{why}门店增加至 900 家。") == [figure, why]
+    assert told_of("投资收益净额", 1.05, 6.02, figure) == []  # 没说为什么
+    assert told_of("投资收益净额", 1.05, 6.02, why) == []  # 不知道说的是哪一项
+    assert told_of("投资收益净额", 3, 8, f"{figure}{why}") == []  # 数对不上，说的是别的
+    # 整句照原样，配的中文也留着。
+    english = "Interest income〔利息收入〕 was $100 million, compared to $300 million a year ago, due to lower rates."
+    assert told_of("Interest income〔利息收入〕", 1, 3, english) == [english]
+
+
+def test_a_tax_told_by_its_rate():
+    """李宁、星巴克：税为什么多了，讲的是税率从多少变成多少，原因在同一句或者后面一句里。"""
+    rate = "The effective tax rate for the quarter was 40.0% compared to 22.0% for the same period of 2025."
+    why = "The increase was primarily due to a deferred tax charge on the umbrella plant held for sale."
+    assert told_of("Income tax expense", -4, -2, f"{rate} {why}") == [rate, why]
+    assert told_of("Income tax expense", -4, -2, rate) == [rate]  # 光有税率的，也说得清
+    assert told_of("Interest expense", -4, -2, rate) == []
+    chinese = "2026年第三季度有效税率为40.0%，上一季度和去年同期分别为30.0%和22.0%。"
+    assert told_of("所得税", -4, -2, chinese) == [chinese]
+    for other in ("2026年第三季度有效税率为40.0%。", "有效税率环比由30.0%上升至40.0%。"):
+        assert told_of("所得税", -4, -2, other) == []
+    longer = "有效税率为40.0%，去年同期为22.0%。"
+    assert told_of("所得税", -4, -2, longer) == [longer] and told_of("所得税", -4, -2, longer, heading=SO_FAR) == []
+
+
+def test_a_group_of_rows_told_together():
+    """网易：「其他收入/（费用）的环比及同比波动主要由于……」，讲的是这个小标题下面几行。"""
+    said = "其他收入/（费用）的环比及同比波动主要由于上市公司股票投资公允价值变动。"
+    assert told_of("其他收入/（费用）", 0, 0, said) == [said]
+    assert told_of("其他收入/（费用）", 0, 0, said, heading=SO_FAR) == []
+    for old, new in (("环比及同比", "环比"), ("主要由于", "包括"), ("其他", "雨衣业务的")):
+        assert told_of("其他收入/（费用）", 0, 0, said.replace(old, new)) == []
+
+
+def test_where_a_large_sum_inside_it_came_from():
+    """英特尔：没有一句讲「Interest and other, net」为什么少了，写着去年同期里头有一笔是卖股权赚的。"""
+    name = "Interest and other, net"
+    gain = "In Q3 2025, we recognized a $550 million gain in interest and other, net related to the sale of a mill."
+    again = "Interest and other, net in 2025 included the $550 million gain from the sale of the mill."
+    fair = "The change in value was recorded in interest and other, net, resulting in a $200 million loss."
+    small = "Interest and other, net included a $50 million gain from the sale of a truck."
+    assert told_of(name, 1, 7, gain) == [gain]
+    assert told_of(name, 1, 7, f"{gain} {again}") == [gain]  # 同一笔钱讲了两遍
+    assert told_of(name, 1, 7, f"{small} {fair} {gain}") == [fair, gain]
+    assert told_of(name, 1, 7, small) == []  # 只有它变了的一成不到
+    assert told_of(name, 1, 7, gain.replace(" in interest and other, net", "")) == []  # 没写是哪一项里的
+    assert told_of(name, 1, 7, gain.replace("gain", "Non-GAAP gain")) == []
+    longer = gain.replace("Q3 2025", "2025")
+    assert told_of(name, 1, 7, longer) == [longer] and told_of(name, 1, 7, longer, heading=SO_FAR) == []
+    # 换算成美元的括号里那个数，不是另一笔钱。
+    swapped = "投资收益包括出售一家工厂的收益人民币5.5亿元（7,700万美元）。"
+    assert told_of("投资收益", 1, 7, swapped) == []
