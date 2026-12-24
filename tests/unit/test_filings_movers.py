@@ -24,6 +24,19 @@ ENGLISH_BOOKS = ("Financial statements › Consolidated statements of income〔�
     "Income before taxes〔税前利润〕：2026 1,100；2025 900",
     "Income tax expense〔所得税费用〕：2026 330；2025 180",
     "Net income〔净利润〕：2026 $770；2025 $720")))
+# 经营溢利多了 3 亿，期内溢利少了 3.2 亿：亏在手里的股票上。
+APART = (BOOKS[0], "\n".join((
+    "（人民币千元）",
+    "收入：2026年 5,000,000；2025年 4,000,000",
+    "营业成本：2026年 (3,000,000)；2025年 (2,600,000)",
+    "经营溢利：2026年 1,200,000；2025年 900,000",
+    "其他收入/（费用）：",
+    "投资（损失）/收益，净值：2026年 (500,000)；2025年 100,000",
+    "利息开支：2026年 (40,000)；2025年 (30,000)",
+    "所得税前溢利：2026年 660,000；2025年 970,000",
+    "所得税费用：2026年 (160,000)；2025年 (150,000)",
+    "期内溢利：2026年 500,000；2025年 820,000",
+)))
 QUARTER, YEAR = "示例雨伞2026年第三季度报告", "示例雨伞2026年年度报告"
 REVIEW = "管理层讨论与分析"
 
@@ -220,6 +233,69 @@ def test_what_goes_the_other_way_does_not_explain_it():
     assert tell("净利润", books, (REVIEW, f"{rent}\n{paid}\n{total}")) == (total, [paid])
 
 
+def rows_of(books: tuple[str, str], *names: str) -> list[str]:
+    """利润表上叫这几个名字的几行。"""
+    return [line for name in names for line in books[1].split("\n") if line.startswith(f"{name}：")]
+
+
+def test_what_came_between_the_operating_and_the_net_profit():
+    """谷歌：经营利润涨了三成，净利润跌了四分之一，亏在手里的股票上。摆这两行和中间让它跌得最多的一两行，照表里的先后，
+    接着是公司怎么说这几行的；经营利润带着涨的，和它跌没有关系，不摆。"""
+    total = "期内溢利为人民币 5 亿元，同比下降 39%。"
+    lost = "投资净损失为人民币 5 亿元，去年同期为收益人民币 1 亿元，主要由于持有的上市公司股票跌价。"
+    sold = "毛利由去年同期的人民币 14 亿元增加至人民币 20 亿元，主要由于雨伞卖得贵了。"
+    between = rows_of(APART, "经营溢利", "投资（损失）/收益，净值", "期内溢利")
+    assert tell("净利润", APART, (REVIEW, f"{sold}\n{lost}\n{total}")) == (total, [*between, lost])
+    # 没有一句话报净利润的，摆的就是利润表上那一行。
+    assert tell("净利润", APART, (REVIEW, f"{sold}\n{lost}")) == (between[-1], [*between, lost])
+    # 没单独讲这一行，讲的是它上面那个小标题的，也是。
+    group = "其他收入/（费用）的同比波动主要由于上市公司股票投资公允价值变动。"
+    assert tell("净利润", APART, (REVIEW, f"{sold}\n{group}")) == (between[-1], [*between, group])
+    assert tell("净利润", APART, (REVIEW, group.replace("同比", "环比"))) == (between[-1], between)
+
+
+def test_the_operating_profit_that_carried_the_net_profit_needs_no_table():
+    """净利润是经营利润带着走的，照旧只摆让它变得最多的几项。"""
+    carried = (BOOKS[0], BOOKS[1].replace("其他收入：", "经营溢利：2026年 1,060,000；2025年 870,000\n其他收入："))
+    total = "期内溢利为人民币 9 亿元，同比增长 25%。"
+    rent = "租金开支由去年同期的人民币 3 亿元减少至人民币 2 亿元，主要由于关了旧店。"
+    assert tell("净利润", carried, (REVIEW, f"{rent}\n{total}")) == (total, [rent])
+
+
+def test_a_part_of_the_fall_that_the_operating_profit_explains():
+    """两样都占一部分的（沃尔玛：经营利润、手里的股票都让净利润少了），几项还照旧摆，合起来不超过三项。"""
+    books = (APART[0], APART[1].replace("经营溢利：2026年 1,200,000", "经营溢利：2026年 750,000").replace(
+        "所得税前溢利：2026年 660,000", "所得税前溢利：2026年 210,000").replace(
+        "所得税费用：2026年 (160,000)", "所得税费用：2026年 (60,000)").replace(
+        "期内溢利：2026年 500,000", "期内溢利：2026年 150,000"))
+    total = "期内溢利为人民币 1.5 亿元，同比下降 82%。"
+    items = ["研发费用由去年同期的人民币 1 亿元增加至人民币 4 亿元，主要由于招了人。",
+             "员工开支由去年同期的人民币 3 亿元增加至人民币 5 亿元，主要由于涨了工资。",
+             "租金开支由去年同期的人民币 1 亿元增加至人民币 2.5 亿元，主要由于新开了门店。"]
+    between = rows_of(books, "经营溢利", "投资（损失）/收益，净值", "期内溢利")
+    assert tell("净利润", books, (REVIEW, "\n".join((*items, total)))) == (total, [*between, *items[:2]])
+
+
+def test_a_subtotal_is_not_an_item_of_its_own():
+    """「融资收入」「融资开支」下面又写「融资收入－净额」，「投资前亏损」也是合计：摆的是哪一项，公司讲的是合计也算。"""
+    books = (APART[0], "\n".join((
+        "（人民币千元）",
+        "收入：2026年 5,000,000；2025年 4,000,000",
+        "经营溢利：2026年 900,000；2025年 890,000",
+        "融资收入：2026年 100,000；2025年 420,000",
+        "融资开支：2026年 (30,000)；2025年 (40,000)",
+        "融资收入－净额：2026年 70,000；2025年 380,000",
+        "分占联营公司业绩前溢利：2026年 970,000；2025年 1,270,000",
+        "所得税费用：2026年 (170,000)；2025年 (170,000)",
+        "期内溢利：2026年 800,000；2025年 1,100,000")))
+    said = "融资收入净额由去年同期的人民币 3.8 亿元减少至人民币 0.7 亿元，主要由于利率下降。"
+    between = rows_of(books, "经营溢利", "融资收入", "期内溢利")
+    assert tell("净利润", books, (REVIEW, said)) == (between[-1], [*between, said])
+    rows = movers._Rows(filing(books), "季")
+    [(held, total)] = rows.below(-3e8).between
+    assert (held.line, total.line) == (between[1], *rows_of(books, "融资收入－净额"))
+
+
 def test_the_way_is_read_from_the_row_that_is_shown():
     """网易：摆的一行在没写单位的调节表里，净利润是跌的。利润表里营业利润涨了，不能当成它涨了。"""
     apart = "期内溢利：2026年 690,000；2025年 860,000"
@@ -319,6 +395,9 @@ def test_which_way_a_sentence_says_it_went(said, form, way):
     ("营业收入：本期 444；本期比上年同期增减 -37%（注1）；年初至今 3,285；年初至今比上年同期增减 7%", "营业收入", -1),
     ("净利润：本期 95；本期比上年同期增减 -48%（注1）；年初至今 971；年初至今比上年同期增减 50%（注2）", "净利润", 0),
     ("存货：期末 900；期初 700", "存货", 1),
+    # 去年的重列过，写着「调整前」「调整后」两个数：和调整后的比。
+    ("营业成本：2026年 4,643；2025年 调整后 4,541；2025年 调整前 4,700；2024年 5,100", "营业成本", 1),
+    ("营业成本：2026年 4,643；2025年 调整前 4,541；2025年 调整后 4,700；2024年 4,100", "营业成本", -1),
 ])
 def test_which_way_a_row_says_it_went(line, form, way):
     told = Told(0, line, 1.0, False)
@@ -350,6 +429,7 @@ def test_a_row_that_explains_both_ways_answers_either():
 @pytest.mark.parametrize(("line", "way"), [
     ("净亏损：2026年 500,000；2025年 800,000", 1), ("净亏损：2026年 (900,000)；2025年 (800,000)", -1),
     ("期内（亏损）╱溢利：2026年 (900,000)；2025年 800,000", -1), ("净利润：2026年 (500,000)；2025年 (800,000)", 1),
+    ("净利润（净亏损以“－”号填列）：2026年 900,000；2025年 800,000", 1),
 ])
 def test_losing_less_is_going_up(line, way):
     chunks = filing(booked(line))

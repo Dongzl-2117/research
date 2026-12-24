@@ -18,12 +18,15 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.filings import NAME_ROW, Row, accounts, metric, row, topic
+from researchlib.filings.bridge import Item
 from researchlib.filings.topic import Told
 
 MOST = 3  # 最多几项
 _LEAST = 0.05  # 一项还不到整个公司变的二十分之一，说明不了
 _ENOUGH = 0.2  # 几项加起来还不到五分之一，当不了整个公司的原因
 _HALF = 0.5
+_ALIKE = 0.01  # 话里写「$21.0 billion」，表里是 209.8 亿
+_BETWEEN = 2  # 经营利润和净利润中间最多摆几行
 _LISTED = 3  # 原因一条一条列的，最多几条
 _UNITS = {
     "十亿": 1e9, "千万": 1e7, "百万": 1e6, "亿": 1e8, "万": 1e4, "千": 1e3, "": 1.0, "billion": 1e9, "bn": 1e9,
@@ -153,17 +156,23 @@ _CALLED = re.compile(r"^.*?[（(][“\"]([^”\"]{2,12})[”\"][)）]")  # 「Re
 _VERB = re.compile(r"\s(?:as an? percent(?:age)? of|(?:in|de)creased|declined|grew|rose|was|were)\b", re.I)
 _WHEN = re.compile(
     r"20\d\d|\d+月\d+日|截至|止|[一二三四六九]个月|第[一二三四]季度?|[上下]半年|年度?|同期|本集团|我们|报告期内|[^\w]")
+_BEFORE_ELSE = re.compile(r"前(?:利润|溢利|盈利|亏损)|\bbefore\b", re.I)  # 「投资收益前亏损」是合计
 _SUM = re.compile(r"[$€¥]?[-(（]?[$€¥]?\d[\d,]*+(?:\.\d+)?+[)）]?")  # 表里的一格是一笔钱
 _GROWN = re.compile("增减|变动|增[长幅]")
 _SHARE = re.compile("[%％]|百分|占|率")
 _DATED = re.compile(r"(20\d\d)(?:年(\d{1,2})月(?:\d{1,2}日)?)?")
-_RESTATED = re.compile(r"\s*(?:[（(](?:经?重[列述]|restated)[）)])?", re.I)
+# 「2024年（经重列）」「2024年 调整后」和没重列过的「2025年」是同样长的一期。
+_RESTATED = re.compile(r"\s*(?:[（(](?:经?重[列述]|restated)[）)]|调整后)?", re.I)
 _SO_FAR = "年初至"  # A 股的季报一季一格、年初到现在一格，说为什么变的都是年初到现在的
 _NOTED = re.compile(r"[（(]注\s?\d")  # 「-37.68%（注1）」：原因写在表下面的注里
 _BEFORE = re.compile("上期|上年|同期|去年|期初|年初(?!至)")
 _ELSEWHERE = re.compile(
     r"现金|流动[资性]|财务资源|应[收付]|存货|资本[性开]|股息(?![^›]*›)|市场回顾|市场环境|展望|风险|附注|liquidity"
     r"|cash flow|capital resources|outlook|risk|(?:^|› )notes?\b|non-gaap|critical accounting", re.I)
+
+
+# 利润表上的一项（小标题的两个数都是 0）、这一期的收入、要一季的还是更长的（_span）→ 公司讲它为什么变的几句，在第几段。
+SaidOf = Callable[[Item, float, str], Sequence[tuple[int, str]]]
 
 
 class Mover(NamedTuple):
@@ -185,15 +194,27 @@ class _Held(NamedTuple):
     by: float
 
 
+class _Below(NamedTuple):
+    """利润表上经营利润、净利润两行，中间夹着让净利润往这一边变得最多的一两行，各和把它加进去的那行合计。"""
+
+    operating: _Held
+    between: tuple[tuple[_Held, _Held | None], ...]
+    net: _Held
+
+    @property
+    def lines(self) -> tuple[tuple[int, str], ...]:
+        return tuple((one.at, one.line) for one in (self.operating, *(held for held, _sum in self.between), self.net))
+
+
 def beside(
     chunks: Sequence[Mapping], total: Told, why: str, *, sales: bool, itself: Callable[[str], bool],
-    own: Callable[[str], str],
+    own: Callable[[str], str], said_of: SaidOf,
 ) -> tuple[tuple[int, str], ...]:
     """公司报了 total 这个数以后接着摆什么，第几段的哪一句：让它变得最多的几项，公司各怎么说的，照先后排。
 
     why 是 total 那里讲原因的一句，只说了是哪几项带动的，没有是空的。itself 看一句话报的是不是还是这个数：别处讲了它
     为什么变的（安踏写在「股东应占溢利率上升 3.6 个百分点，主要归因于」），就摆那一句。own 取一句话里报它的那一截。
-    sales：问的是收入。"""
+    sales：问的是收入。said_of 见 SaidOf。"""
     title = chunks[total.at].get("title") or ""
     yearly = _YEARLY.search(title) is not None
     span = _span(total.near, chunks[total.at]["heading"] or "", title, yearly=yearly)
@@ -207,6 +228,12 @@ def beside(
     first = ((total.at, why),) if why else again[0].said[-1:] if again else ()
     if first and not by_items(first[0][1], chunks if sales else ()):
         return first
+    below = None if sales else rows.below(whole)
+    between = [] if below is None else [
+        *below.lines,
+        *(said for both in below.between for said in _said_of_row(*both, below, every, rows, said_of))]
+    if below and below.operating.by / whole < _ENOUGH:
+        return tuple(dict.fromkeys((*first, *between)))
     others = [one for one in every if one not in again]
     moved = [one for one in others if _is_sales(one.name) == sales]
     most = max((abs(one.by) for one in moved), default=0.0)
@@ -223,9 +250,26 @@ def beside(
         sold = [one for one in others if _is_sales(one.name) and one.by * whole > 0 and abs(one.by) >= abs(whole)]
         kept = _largest([*sold, *(kept if told_of >= abs(whole) * _ENOUGH else ())])
     order = {one.said: at for at, one in enumerate(every)}
-    most_moved = sorted(kept, key=lambda one: order[one.said])
-    return tuple(dict.fromkeys((*(first if most_moved or not why else ()), *(
+    most_moved = sorted(kept[:MOST - len(below.between if below else ())], key=lambda one: order[one.said])
+    return tuple(dict.fromkeys((*(first if most_moved or not why else ()), *between, *(
         said for one in most_moved for said in one.said))))
+
+
+def _said_of_row(
+    held: _Held, total: _Held | None, below: _Below, every: Sequence[Mover], rows: _Rows, said_of: SaidOf,
+) -> Sequence[tuple[int, str]]:
+    """公司讲利润表上这一行为什么变的几句。没单独讲它的，看讲把它加进去的那行合计（total）的、讲它上面那个小标题的。"""
+    for one in (held, total, rows.under(below.operating, held)):
+        if one is None:
+            continue
+        by = _to_profit(one)
+        # 说的就是这一行，或者多了少了的钱一样。
+        about = next((each for each in every if each.held == one.line or abs(each.by - by) <= abs(by) * _ALIKE), None)
+        item = Item(_plain(row(one.line).label), one.latest, one.latest - one.by, one.at)
+        if said := [said for said in about.said if row(said[1]) is None] if about else said_of(
+                item, rows.sales[0], rows.span):
+            return said
+    return ()
 
 
 def _of_before(one: Mover, title: str) -> bool:
@@ -318,6 +362,38 @@ class _Rows:
             one for one in every if _is_sales(one.name) and one.by and (
                 abs(one.by - self.sales[1]) <= abs(one.by) * _LEAST)])[:1]
 
+    def below(self, whole: float) -> _Below | None:
+        """净利润变了 whole，多半不是经营利润带动的：谷歌这一季经营利润涨了三成，净利润跌了四分之一，亏在手里的股票上。
+        别的情形是 None。"""
+        every = list(self.statement.values())
+        kinds = [accounts.kinds(one.line) for one in every]
+        first = next((at for at, kind in enumerate(kinds) if "经营利润" in kind), len(every))
+        last = next((at for at in range(first + 1, len(every)) if "利润" in kinds[at]), 0)
+        if not last or not whole:
+            return None
+        operating, net = every[first], every[last]
+        if net.by * whole <= 0 or abs(whole - operating.by) < abs(whole - net.by) or (
+                net.by - operating.by) / net.by < _HALF:
+            return None
+        own = [one for one, kind in zip(every[first + 1:last], kinds[first + 1:last], strict=True)
+               if not kind - {"税"} and not _BEFORE_ELSE.search(_plain(row(one.line).label))]
+        moved = [both for both in _apart(operating, own).items() if _to_profit(both[0]) / whole >= _ENOUGH]
+        most = sorted(moved, key=lambda both: -abs(both[0].by))[:_BETWEEN]
+        return _Below(operating, tuple(both for both in moved if both in most), net) if most else None
+
+    def under(self, operating: _Held, held: _Held) -> _Held | None:
+        """经营利润往下，held 在哪个小标题下面：「其他收入/（费用）：」，没有是 None。"""
+        above = None
+        for number in range(operating.at, held.at + 1):
+            for line in self.lines(number):
+                if number == held.at and line == held.line:
+                    return above
+                if (cells := row(line)) and not cells.values:
+                    above = _Held(number, line, 0.0, 0.0)
+                elif cells and accounts.kinds(line):  # 「经营利润」「税前利润」：小标题管到这里
+                    above = None
+        return None
+
     def heading(self, held: _Held) -> str:
         return self._chunks[held.at]["heading"] or ""
 
@@ -345,6 +421,29 @@ class _Rows:
         return held
 
 
+def _apart(operating: _Held, below: Sequence[_Held]) -> dict[_Held, _Held | None]:
+    """去掉合计：「融资收入」「融资开支」下面又写「融资收入－净额」，「Total non-operating income」。
+    {一项: 把它加进去的那行合计，没有是 None}。"""
+    kept: dict[_Held, _Held | None] = {}
+    run: list[tuple[float, tuple[_Held, ...]]] = [(operating.latest, ())]  # 还没加起来的：多少钱，是哪几项
+    for one in below:
+        for many in range(2, len(run) + 1):
+            if abs(abs(sum(latest for latest, _parts in run[-many:])) - abs(one.latest)) <= abs(one.latest) * 0.001:
+                parts = tuple(part for _latest, parts in run[-many:] for part in parts)
+                kept |= {part: kept[part] or one for part in parts}
+                run[-many:] = [(one.latest, parts)]
+                break
+        else:
+            run.append((one.latest, (one,)))
+            kept[one] = None
+    return kept
+
+
+def _to_profit(held: _Held) -> float:
+    """表里的一行让利润多了多少。花的钱写成负数的，少了就是多赚。"""
+    return held.by if held.latest < 0 else held.by * _way(_plain(row(held.line).label))
+
+
 def _beyond(spent: _Held, base: float, grown: float) -> float:
     """一项花的钱，跟着 base（收入、税前利润）一起变以外，让利润多了多少。base 这一期是多少，grown 是多了多少。"""
     now, before = abs(spent.latest), abs(spent.latest - spent.by)
@@ -353,7 +452,7 @@ def _beyond(spent: _Held, base: float, grown: float) -> float:
 
 def told(chunks: Sequence[Mapping], rows: _Rows) -> Iterator[Mover]:
     """公司写了变了多少、又写了为什么的各项，按先后。rows 是它的表里各行。"""
-    year = max((int(year) for chunk in chunks[:1] for year in _YEAR.findall(chunk.get("title") or "")), default=0)
+    year = year_of(chunks)
     for at, chunk in enumerate(chunks):
         if _ELSEWHERE.search(chunk["heading"] or "") or not topic.CAUSE.search(chunk["body"]):
             continue
@@ -372,6 +471,11 @@ def told(chunks: Sequence[Mapping], rows: _Rows) -> Iterator[Mover]:
             elif cells.reasoned and is_item(cells.label) and not _COST.search(cells.label):
                 if by := _by_row(cells, unit, rows.span)[1]:
                     yield Mover(cells.label, by * _way(cells.label, cells.values), ((at, line),))
+
+
+def year_of(chunks: Sequence[Mapping]) -> int:
+    """这份财报说的是哪一年，标题上写着的。"""
+    return max((int(year) for chunk in chunks[:1] for year in _YEAR.findall(chunk.get("title") or "")), default=0)
 
 
 def _whole_company(chunks: Sequence[Mapping], every: Iterable[Mover]) -> list[Mover]:
@@ -495,8 +599,9 @@ def way_of_whole(chunks: Sequence[Mapping], total: Told, own: Callable[[str], st
     for line in chain([whole], (line for chunk in chunks for line in readable.tidy(chunk["body"]))):
         if (cells := row(line)) and cells.values and own(line):
             if (turn := _way_in_row(cells, [_plain(cells.label).casefold()])) is not None:
-                # 亏了写成负数的，数大了就是好了。
-                lost = 1 if any(value.startswith(("-", "(", "（")) for value in cells.values) else _earned(cells.label)
+                # 亏了写成负数的，数大了就是好了。「营业利润（亏损以“-”号填列）」是赚的。
+                lost = 1 if any(value.startswith(("-", "(", "（")) for value in cells.values) else _earned(
+                    _ASIDE.sub("", cells.label))
                 return turn * lost
     return 0
 
@@ -758,6 +863,11 @@ def _span(*texts: str, yearly: bool = False) -> str:
 
 def _same(span: str, other: str) -> bool:
     return not span or not other or span == other
+
+
+def too_long(span: str, *texts: str) -> bool:
+    """要一季的，说的是年初到现在的、一整年的。span 见 _span。"""
+    return span == "季" and _span(*texts) == "年"
 
 
 def _subject(name: str) -> str:

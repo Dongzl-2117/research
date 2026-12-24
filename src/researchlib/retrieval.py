@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, movers, payout, regions, results, title_parts
+from researchlib.filings import row as filing_row
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
 from researchlib.filings.topic import (
     TOLD,
@@ -1553,6 +1554,10 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: i
     if names:  # 「各地区收入为什么下降」也是：地区不在这几个词里，在 where 里
         groups = [(groups[0][0], names)]
         whole = results.reported(rows, names, longer=found.longer, why=why)
+        if asked and whole and whole.way() * asked <= 0 and (net := results.net(names)):
+            # 问「利润为什么跌」，经营利润涨了，跌的是净利润。没说涨跌的还是讲经营利润：那里写着生意怎么了。
+            last = results.reported(rows, net, longer=found.longer, why=why)
+            whole = last if last and last.way() * asked > 0 else whole
         told = whole and whole.total
     if not names or told is None and metrics(groups):  # 利润表认不出所得税是哪一行的
         told = telling(rows, groups, longer=found.longer, why=why)
@@ -1594,11 +1599,18 @@ def _costing(
 
 
 def _connected(rows: list[dict], told: Told) -> Fragment:
-    """整个公司的那个数先摆，接着是它为什么变的几句（Told.more）。只拿写着这几句的几段，隔着的不要。"""
-    said = [(told.at, told.near), *told.more]
+    """整个公司的那个数先摆，接着是它为什么变的几句（Told.more）。只拿写着这几句的几段，隔着的不要。
+
+    接着摆的有三行以上是利润表上的（经营利润、净利润两行和中间的几行），已经是一张小表，不用再带上挨着的；里面有它自己
+    那一行的，照表里的先后。
+    """
+    itself = any(at == told.at and told.near in line for at, line in told.more)
+    said = told.more if itself else [(told.at, told.near), *told.more]
     return _ahead(
         [rows[at] for at in dict.fromkeys(at for at, _line in said)],
-        quotes=tuple(dict.fromkeys(line for _at, line in said)), score=told.score)
+        quotes=tuple(dict.fromkeys(line for _at, line in said)),
+        table=sum(cells is not None and not cells.reasoned for cells in (
+            filing_row(line) for _at, line in told.more)) > 2, score=told.score)
 
 
 def _ahead(rows: list[dict], *, score: float = 0.0, **shown) -> Fragment:

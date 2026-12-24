@@ -14,12 +14,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cache, cached_property
 from typing import NamedTuple
 
 from researchlib import readable
-from researchlib.filings import metric, movers, row, title_parts, topic
+from researchlib.filings import causes, metric, movers, row, title_parts, topic
 from researchlib.filings.accounts import booked, kinds
+from researchlib.filings.bridge import Item
 from researchlib.filings.topic import Groups, Told
 
 # 各家怎么写。
@@ -99,6 +100,11 @@ def names(groups: Groups) -> tuple[str, ...]:
     """只问了整个公司的收入、利润的（「净利润为什么下降」），各家怎么写：腾讯写「期内盈利」，泡泡玛特写「收益」。
     问的是别的，是空的。"""
     return _ASKED.get(groups[0][1][0], ()) if len(groups) == 1 else ()
+
+
+def net(names: Sequence[str]) -> Sequence[str]:
+    """问的是「利润」的，净利润各家怎么写：它和经营利润常常一个涨、一个跌。names 见 names()，问的是别的，是空的。"""
+    return _NET if names == _PROFIT else ()
 
 
 def instead(groups: Groups) -> tuple[Sequence[str], ...]:
@@ -182,8 +188,14 @@ class Reported(NamedTuple):
             return total._replace(more=tuple((total.at, said) for said in together))
         if total.more or self.why and not movers.by_items(self.why, self.chunks if sales else ()):
             return total
+        spoken = cache(lambda: causes.Spoken.of(self.chunks))  # 整份拆成一句一句的，用到了才拆，几项共用
+
+        def said_of(item: Item, sold: float, span: str) -> list[tuple[int, str]]:
+            return causes.sentences(spoken(), item, sold, movers.year_of(self.chunks), span)
+
         more = movers.beside(
-            self.chunks, total, self.why, sales=sales, itself=self.results.itself, own=self.results.own)
+            self.chunks, total, self.why, sales=sales, itself=self.results.itself, own=self.results.own,
+            said_of=said_of)
         return total._replace(explained=bool(self.why or more), more=more)
 
 
@@ -249,11 +261,12 @@ def _worth(
     if found is None:
         return 0.0, ""
     at, to = found
-    up_front = topic.up_front(line[starts:at])
+    up_front, on_last = topic.up_front(line[starts:at]), movers.since_last(said)
+    # 「相比2024年同期净利润为22亿元……。环比下降主要是由于」：说的是和去年比，后面那句的原因是和上一季比的，不算。
     why = said if movers.reason(line[to:unit.end]) else next(
         (one for one in (part.of([line]) for part in readable.units([line]) if unit.end <= part.start < end)
-         if movers.reason(one) and results.same(one)), "")
-    changed = topic.CHANGE.search(said) is not None and not movers.since_last(said)
+         if movers.reason(one) and results.same(one) and (on_last or not movers.since_last(one))), "")
+    changed = topic.CHANGE.search(said) is not None and not on_last
     # 没写增减、写着去年同期是多少的，也比报表里的一行好读：「所得税费用为19亿元，去年同期为13亿元」。只写了这一期是
     # 多少的，不如那一行。
     told = 0.04 + (0.16 if changed else 0.1 * (_THEN.search(said) is not None)) + 0.1 * bool(why) + 0.1 * (why == said)
