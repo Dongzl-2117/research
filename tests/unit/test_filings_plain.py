@@ -2,7 +2,7 @@
 
 import pytest
 
-from researchlib.filings.plain import asks_a_number, reported, sold, things
+from researchlib.filings.plain import asks_a_number, narrower, reported, sold, subject, things
 from researchlib.filings.topic import named
 
 
@@ -32,10 +32,28 @@ from researchlib.filings.topic import named
     ("AI投了多少钱", "AI 投入"),
     ("最大的客户是谁", "前五名客户"),
     ("前五大客户占多少", "前五名客户"),
+    ("最大的客户", "前五名客户"),
+    ("大客户占比", "前五名客户"),
+    ("第一大客户", "前五名客户"),
     ("有多少股东", "股东总数"),
     ("裁了多少人", "裁员"),
     ("汽车还亏吗", "汽车 利润"),
     ("理财规模", "理财余额"),
+    ("点位数量", "媒体数量"),
+    ("被欧盟罚了多少钱", "被欧盟 罚款"),
+    ("芯片法案补贴", "政府补助"),
+    ("单车毛利", "汽车毛利率"),
+    ("手机单价", "手机平均售价"),
+    ("高端机", "高端手机"),
+    ("5G用户", "5G客户"),
+    ("抽成", "佣金"),
+    ("海外建厂", "海外工厂"),
+    ("买了多少股票", "购买股票"),
+    ("卖了多少钱的股票", "出售股票"),
+    # 「四季度指引」写在三季报里，不去找四季报。
+    ("下季度指引", "展望"),
+    ("四季度交付指引", "交付展望"),
+    ("业绩展望", "展望"),
     # 亏损扩大就是利润下降，哪一边变的要跟着换。
     ("亏损为什么扩大", "利润为什么下降"),
     ("经营亏损为什么收窄", "经营利润为什么上升"),
@@ -47,6 +65,10 @@ from researchlib.filings.topic import named
     ("有息负债", "有息负债"),
     ("有息负债是多少", "有息负债是多少"),
     ("有多少负债率", "有多少负债率"),
+    ("企业管治指引", "企业管治指引"),
+    ("最大的客户群", "最大的客户群"),
+    ("高端机型", "高端机型"),
+    ("共享单车利润", "共享单车利润"),
 ])
 def test_plain_words_become_the_words_a_filing_uses(said, asked):
     assert " ".join(reported(said).split()) == asked
@@ -61,6 +83,7 @@ def test_plain_words_become_the_words_a_filing_uses(said, asked):
     ("开市客会员续费率为什么这么高", True),
     ("苹果一年回购多少", True),
     ("英特尔的债务为什么增加", True),
+    ("台积电下季度的指引是多少", True),
     # 问的是生意、看法，不是哪一期的一个数。
     ("开市客为什么这么赚钱", False),
     ("腾讯靠什么赚钱", False),
@@ -88,3 +111,28 @@ def test_a_figure_that_is_not_given_leaves_the_business():
     assert [forms[0] for _weight, forms in things(groups("先进制程", "占比"))] == ["先进制程"]
     # 只问了数的，没有别的可找；没问数的，照原样找过了。
     assert not things(groups("收入", "毛利率")) and not things(groups("外卖", "骑手"))
+
+
+def test_what_is_being_done_is_not_what_it_is_done_to():
+    """「渠道改革」「自研芯片进展」，没有一句写全的，看它怎么讲渠道、芯片。"""
+    assert [forms[0] for _weight, forms in subject(groups("渠道", "改革"))] == ["渠道"]
+    assert [forms[0] for _weight, forms in subject(groups("自研", "芯片", "进展"))] == ["芯片"]
+    assert not subject(groups("渠道", "收入")) and not subject(groups("改革"))
+
+
+@pytest.mark.parametrize(("asked", "body", "kept"), [
+    # 哪儿都没写过「社保」，看它怎么讲骑手。
+    ({"骑手": 5.8, "社保": 6.8}, "我们为骑手缴纳了养老保险。", ["骑手"]),
+    # 都写过，没有一句写全的，先看说在前面的那一样。
+    ({"外卖": 4.6, "补贴": 4.3}, "外卖的亏损收窄。\n家电以旧换新有补贴。", ["外卖"]),
+    # 剩下的到处都写，看不出在讲什么；剩下的太少。
+    ({"海外": 4.0, "工厂": 4.1}, "海外收入增长。\n工厂开工。", None),
+    ({"外卖": 4.6, "骑手": 5.8, "社保": 6.8}, "外卖的亏损收窄。", None),
+    # 问哪个数、有多少的，少一个字就是另一个数。
+    ({"骑手": 5.8, "毛利率": 4.5}, "骑手的人数增加。", None),
+    ({"骑手": 5.8, "数量": 5.8}, "骑手的保障。", None),
+])
+def test_fewer_words_when_no_line_has_them_all(asked, body, kept):
+    found = narrower(
+        named([(weight, [word]) for word, weight in asked.items()]), "".join(asked), [[{"body": body}]])
+    assert next(([forms[0] for _weight, forms in one] for one in found), None) == kept

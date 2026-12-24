@@ -864,6 +864,31 @@ def test_who_the_largest_customer_is(conn, site, settings):
     assert "18.12%" in excerpt(top, (), filing=True).text
 
 
+def test_what_the_company_expects_and_words_it_does_not_use(conn, site, settings):
+    """问指引，摆公司给的那几个数，连着上面的引子；问的两样没有写在一起的，看它怎么讲前一样。"""
+    text = "\n\n".join((
+        "## 门店", "门店的陈列按季节更换，展望未来，我们会继续开店。" * 60,
+        "## 骑手", "我们为骑手缴纳了养老保险和工伤保险，覆盖 30 个城市。",
+        "## 业务展望", "于2026年第四季度，本公司预计：",
+        "• 出货量为600至620万件，同比增长5%至8%。", "• 收入总额为人民币50亿元至人民币55亿元。"))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+
+    def first(words) -> str:
+        top = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments[0]
+        return excerpt(top, (), filing=True).text
+
+    for words in ("泡泡玛特财报 下季度指引", "泡泡玛特财报 四季度收入指引"):
+        assert first(words) == (
+            "于2026年第四季度，本公司预计：\n• 出货量为600至620万件，同比增长5%至8%。\n"
+            "• 收入总额为人民币50亿元至人民币55亿元。")
+    assert "养老保险和工伤保险" in first("泡泡玛特财报 骑手社保")
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):

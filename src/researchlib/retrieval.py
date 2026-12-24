@@ -32,7 +32,18 @@ from zoneinfo import ZoneInfo
 
 from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
-from researchlib.filings import debts, free_cash, has_sentence, movers, payout, plain, regions, results, title_parts
+from researchlib.filings import (
+    debts,
+    free_cash,
+    guidance,
+    has_sentence,
+    movers,
+    payout,
+    plain,
+    regions,
+    results,
+    title_parts,
+)
 from researchlib.filings import row as filing_row
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
 from researchlib.filings.topic import (
@@ -1451,15 +1462,20 @@ def _filings_ahead(
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
 
-    def fewer(groups: Groups) -> list[_Read]:
+    def fewer(groups: Groups, figure: bool = True) -> list[_Read]:
         told = _lately(query, found, groups, chunks.values(), len(wanted)) if groups else []
-        return [one for one in told if one.score >= TOLD and _with_number(one.shown)]
+        return [one for one in told if one.score >= TOLD and (not figure or _with_number(one.shown))]
 
     ahead = _lately(query, found, groups, chunks.values(), len(wanted))
     if all(one.score < TOLD for one in ahead):  # 「腾讯财报 游戏占多少」，腾讯没说占几成，说了收入多少
         ahead = fewer(plain.sold(groups)) or ahead
     # 「阿里巴巴财报 云毛利率」，没报这个数的，看它怎么讲这块业务。
     ahead = ahead or fewer(plain.things(groups))
+    # 「格力财报 渠道改革」，看它怎么讲渠道；「京东财报 外卖补贴」，没有一句写了补贴，看它怎么讲外卖。
+    if not ahead and (some := plain.subject(groups)):
+        ahead = _lately(query, found, some, chunks.values(), len(wanted))
+    narrower = plain.narrower(groups, query.raw, chunks.values())
+    ahead = ahead or next(filter(None, (fewer(some, figure=False) for some in narrower)), [])
     if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
         # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
         return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
@@ -1546,7 +1562,10 @@ def _part(query: Query, part: str) -> Groups:
     if re.search(r"(?:多少|几)(?![钱倍年月天点]|\W|$)", text):  # 「有多少员工」「开了多少家门店」
         more.add("数量")
     most = max((weight for weight, _forms in groups), default=1.0)
-    return named(about([*groups, *((most, [word]) for word in sorted(more - known))]), left)
+    added = [[word] for word in sorted(more - known)]
+    if "汽车" in left and "汽车" not in known:  # 「理想汽车财报 汽车毛利率」，它自己写「车辆毛利率」
+        added.append(["汽车", "车辆"])
+    return named(about([*groups, *((most, forms) for forms in added)]), left)
 
 
 def _listed(query: Query, part: str, rows: list[dict], groups: Groups) -> Groups:
@@ -1580,6 +1599,8 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
         return _or_else(said, bool, (_free_cash(rows, found, why) for rows in filings))
     if debts.asked(groups):
         return (_owed(rows, groups, found, why) for rows in filings)
+    if guidance.asked(groups):  # 再往前的，说的那一期已经报过了
+        return _or_else((_guided(rows, groups) for rows in filings[:2]), bool, told)
     if costs := results.instead(groups):
         return _or_else(
             told, lambda one: one.score >= TOLD or results.MARGIN.search(one.near),
@@ -1680,6 +1701,12 @@ def _owed(rows: list[dict], groups: Groups, found: Asked, why: bool) -> _Read | 
         return _Read(told.score, lambda: (_connected(rows, told, table=True), told.explained or not why))
     return said and _Read(said.score, lambda: (
         _ahead([rows[said.at]], near=said.near, score=said.score, groups=groups), said.explained or not why))
+
+
+def _guided(rows: list[dict], groups: Groups) -> _Read | None:
+    """问指引、展望的，一份财报里公司自己说下一期会是多少的那几行（guidance）。"""
+    told = guidance.told(rows, groups)
+    return told and _Read(told.score, lambda: (_connected(rows, told), True))
 
 
 def _connected(rows: list[dict], told: Told, *, table: bool = False) -> Fragment:

@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from researchlib.filings import metric
 from researchlib.filings.accounts import TOTALS
-from researchlib.filings.topic import Groups
+from researchlib.filings.topic import Groups, mentions
 
 _MANY = "(?:多少|几)"
 _YET = "(?:了?(?:吗|没有?|么))?"
@@ -18,6 +19,8 @@ _STILL = "(?:还在?|一直在?|仍然?在?|又)?"
 # 「信用亏损」「累计亏损」说的不是这一期亏了多少。
 _LOSS = r"(?<!信用|减值|累计|弥补|汇兑|兑换)(经营|营业|净)?亏损(?!合同|率)"
 _SAID = tuple((re.compile(said), name) for said, name in (
+    (rf"买(?:入|进)?了?{_MANY}钱?的?股票", "购买股票"),  # 伯克希尔
+    (rf"卖(?:出|掉)?了?{_MANY}钱?的?股票", "出售股票"),
     (rf"(?:一共|总共|现在|目前)?(?:开了?|有)?{_MANY}[家间个](?:门店|店铺|专卖店|直营店|仓储店|店)", "门店数量"),
     (rf"(?:账上|手[里上头])?还?有{_MANY}钱|钱[多够]不[多够]", "现金储备"),
     (rf"(?:还|一共|总共|现在)?欠(?:了|着|下)?(?:供应商|供货商|经销商|商家|上游)的?{_MANY}(?:钱|货款)",
@@ -40,17 +43,31 @@ _SAID = tuple((re.compile(said), name) for said, name in (
     (r"(?:什么时候|何时|哪一?年)?(?:开始)?扭亏(?:为盈)?的?", "利润"),
     (r"卖车", "汽车"),
     (rf"裁(?:掉|减)?了?{_MANY}(?:名|个)?(?:人|员工)", "裁员"),
-    (r"(?:前[五5]|最)大的?(?:[几一二两三五][个家])?客户"
-     rf"(?:有?是?(?:谁|哪[家些几]\w?)|占(?:比|到)?(?:{_MANY}|几成|多[大高]))", "前五名客户"),
+    (r"(?:前[五5]|第一|最|(?<!五))大的?(?:[几一二两三五][个家])?客户(?!群)"
+     rf"(?:有?是?(?:谁|哪[家些几]\w?)|占(?:比|到)?(?:{_MANY}|几成|多[大高])?)?", "前五名客户"),
     (rf"(?:有|一共|总共)*{_MANY}[个名位户]?股东|股东有?{_MANY}", "股东总数"),
     (r"理财(?:产品)?规模", "理财余额"),
+    (rf"点位(?:有{_MANY}个?|数量?|规模)", "媒体数量"),
+    (rf"罚(?:了|款)?(?:有)?{_MANY}钱?", "罚款"),
+    (r"芯片法案(?:的?(?:补[贴助]|拨款|资金))?", "政府补助"),
+    # 说下一期会怎样的那一节叫「业务展望」，港股公告里的「指引」是联交所、会计师公会的。「四季度指引」写在三季报里。
+    (r"(?:(?:下一?个?|本|第?[一二三四]|全)(?:季度?|年度?|财年)|明年)?的?(?:业绩|业务|经营|收入|营收)?"
+     r"(交付量?|毛利率|利润率?|资本开支)?的?(?:(?<!管治|监管|会计|操作|工作|合规|技术)指引|展望)", r"\1展望"),
+    (r"(?<!共享|美团)单车(?:毛利率?|利润|盈利)", "汽车毛利率"),
+    (r"手机的?(?:单价|均价|平均价格?)", "手机平均售价"),
+    (r"高端机(?!型)", "高端手机"),
+    (r"([45][gG])用户", r"\1客户"),  # 中国移动
+    (r"抽成|抽佣|佣金率", "佣金"),
+    (r"(?:海外|国外|境外)建厂", "海外工厂"),
+    (r"塑料瓶", "PET"),
+    (r"游戏流水", "游戏收入"),
     (rf"占(?:比|到)?(?:是|有)?(?:{_MANY}|几成|多[大高少])", "占比"),
     (rf"[投砸](?:入|资|进去)?了?{_MANY}钱?", "投入"),
 ))
 # 问的是公司报的一个数：指标、收入和利润，还有几家店、卖了几辆、占几成、涨得多快。
 _COUNTED = re.compile(
     "门店数|交付量|出货|销[售量]|分红|派息|股息|回购|员工|雇员|库存|预收|日活|月活|用户数|付费|不良|拨备|坏账|产能|单量|订单|占比|份额"
-    "|同店|客单价|单价|售价|成交额|gmv|保费|浮存金|息差|存款|贷款|新业务价值|会员费|续[费约]率|复购率|翻台率|渗透率|周转|增速|增长"
+    "|展望|同店|客单价|单价|售价|成交额|gmv|保费|浮存金|息差|存款|贷款|新业务价值|会员费|续[费约]率|复购率|翻台率|渗透率|周转|增速|增长"
     "|多[少大高快]", re.I)
 
 
@@ -80,6 +97,37 @@ def things(groups: Groups) -> Groups:
     """只留问的是哪一块业务。没问是哪一块的、没问它哪个数的，是空的。"""
     things, numbers, share = _things(groups)
     return things if numbers or share else []
+
+
+_TELLING = 4.5  # 词有多少见（检索的权重）：「外卖」4.6、「骑手」5.8；「工厂」「收益」「投资」不到
+# 说的是在做什么、做得怎么样，不是哪一样东西。
+_DOING = re.compile("改革|转型|变革|恢复|复苏|扩张|布局|进展|进度|规划|计划|战略|策略|升级|推进|现状|近况|前景|自研")
+
+
+def subject(groups: Groups) -> Groups:
+    """「渠道改革」「自研芯片进展」，没有一句写全的，看它怎么讲渠道、芯片。没有 _DOING 那样的词，是空的。"""
+    left = [group for group in groups if not _DOING.fullmatch(group[1][0])]
+    return left if len(left) < len(groups) else []
+
+
+def narrower(groups: Groups, text: str, filings: Iterable[Sequence[Mapping]]) -> Iterator[Groups]:
+    """问的几个词没有一句写全的，少找一个，看它怎么讲剩下的那一样。text 是问题。
+
+    先去掉这几份财报哪儿都没写过的（「骑手社保」的「社保」），再去掉最后一个（「外卖补贴」先找「外卖」）。剩下的要够要紧，
+    不是到处都写的词。问哪个数、有多少的，少一个字就是另一个数，不找。
+    """
+    things, numbers, share = _things(groups)
+    if numbers or share or any(group[1][0] == "数量" for group in groups):
+        return
+    asked = subject(things) or things
+    bodies = [chunk["body"].casefold() for filing in filings for chunk in filing]
+    wrote = [group for group in asked if any(mentions(body, group[1]) for body in bodies)]
+    last = max(wrote, key=lambda group: text.casefold().find(group[1][0].casefold()), default=None)
+    for fewer in (wrote, [group for group in wrote if group is not last]):
+        weights = [weight for weight, _forms in fewer]
+        if 0 < len(fewer) < len(asked) and max(weights) >= _TELLING and sum(weights) * 2.2 >= sum(
+                weight for weight, _forms in asked):
+            yield fewer
 
 
 def reported(text: str) -> str:
