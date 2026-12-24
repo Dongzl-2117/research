@@ -19,6 +19,8 @@ class Says(NamedTuple):
 
     plainly：明明白白讲它的。near：沾边的。titled：标题写着这个的一节，讲的就是它。first：公司介绍自己总在开头，在前几段里
     挑。loose：在专门的一节里，沾边的也算。names：要的是点了名的，「主要竞争对手包括：」下面一条条列着的最好。
+    whole：一句话说全了的：说整个公司的，好过「乳品收入大部分来自 fairlife」；说「我们的竞争优势在于……」的，好过顺口带到
+    一句。key：没有它，等于没答：问怎么赚钱，只说了做什么。
     """
 
     plainly: re.Pattern
@@ -27,6 +29,8 @@ class Says(NamedTuple):
     first: bool = False
     loose: bool = False
     names: bool = False
+    whole: re.Pattern | None = None
+    key: bool = True
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,7 @@ class Subject:
     chapter：专门的一节都没有，到这几章里找明明白白讲它的那一句，再没有到 elsewhere 里找。
     aside：沾边、其实在说别的。
     listed：公司一条一条列着讲的，摆几条，每条摆头一句。
+    lasting：上市时候说的多半还作数。只有怎么赚钱是：对手、战略、风险要看现在怎么说，招股书里的「我们的优势」多半是自夸。
     """
 
     name: str
@@ -53,6 +58,7 @@ class Subject:
     aside: re.Pattern | None = None
     mixed: bool = False
     listed: bool = False
+    lasting: bool = False
 
 
 # —— 怎么赚钱 ——
@@ -62,7 +68,8 @@ _DOES = Says(
     any_of(
         r"主要从事|(?:主要|主营)业务(?:为|是|包括|涵盖)|(?:公司|集团)是(?:一家|全球|中国|亚洲|国内|世界|以|集)",
         # 港股年报的写法：「我们是中国领先的……」「公司为中国领先的体育品牌企业之一」「我们经营线上零售……业务」。
-        r"(?:公司|集团|我们)(?:是|为)(?:(?:一家|全球|中国|亚洲|世界)|[^，。；]{0,14}领先)"
+        r"(?:公司|集团|我们)(?:是(?:一家|全球|中国|亚洲|世界)|为一家|(?:是|为)[^，。；]{0,14}领先)"
+        r"|^本?(?:公司|集团|我们)为(?!.{0,4}全球|.{0,4}中国)[^，。；]{2,40}提供"
         r"|(?:公司|集团|我们)(?:主要)?经营[^，。；]{2,30}业务|[透通]过[^，。；]{0,10}(?:附属|子)公司[^，。；]{0,20}(?:经营|从事)"
         r"|(?:^|[，。；])本?(?:公司|集团|我们)(?:主要)?(?:设计|开发|研发|生产|制造)、",
         r"\bwe (?:design|manufactur|operate (?!as|and report)|sell|purchase|provide|develop|serve|offer"
@@ -71,12 +78,16 @@ _DOES = Says(
         r"^(?:[^,]{0,40}, |(?:\w+ ){0,3})the (?:company|firm)\b.{0,160}?\s(?:designs|manufactures|operates|sells"
         r"|provides|offers|develops|owns|is (?:now |currently )?(?:a|an|the|one of)\b(?! subsidiary| party))"),
     any_of(r"专注于|致力于|提供|聚焦|研发|生产|销售", r"\bheadquarter"),
-    any_of(r"主要业务|主营业务|从事的业务"), first=True)
+    any_of(r"主要业务|主营业务|从事的业务"), first=True, key=False)
+# 「收入主要源自香港及英国进行的业务」说的是在哪里，不是怎么收钱。
+_NOT_WHERE = (
+    r"(?![^，。；]{0,6}(?:中国|内地|大陆|境内|国内|香港|海外|境外)[^，。；]{0,12}(?:业务|市场|地区|客户)(?:$|[，。；]))")
 # 怎么收钱。
 _EARNS = Says(
     any_of(
-        r"(?:经营|盈利|商业|销售)模式(?:主要)?(?:为|是|包括)|实现盈利|赚取",
-        r"收入(?:主要|基本|均|的?绝?大?(?:部分|多数))*(?:来自|来源于|源自)",
+        r"(?:经营|盈利|商业|销售)模式(?:主要)?(?:为|是|包括|由)|(?:通过|透过|依靠|[靠以])[^。；]{2,80}实现盈利",
+        r"(?:^|[，。；])本?(?:公司|集团|我们|本行)[^，。；]{0,40}赚取",
+        r"收入(?:主要|基本|均|的?绝?大?(?:部分|多数))*(?:来自|来源于|源自)" + _NOT_WHERE,
         r"(?:主要|大部分)的?收入来源|收入来源(?:，?即|为|是|包括)|从供[应货]商[^，。；]{0,16}，?(?:然后|再|并)(?:直接)?销售",
         r"\b(?:revenues?|sales|income|fees)\b[^.;]{0,40}\b(?:(?:is|are|was|were)\b[^.;]{0,30}"
         r"\b(?:derived|generated|earned)\b|comes? from\b)",
@@ -88,7 +99,16 @@ _EARNS = Says(
         r"模式|向[^，。]{2,20}收取|通过[^，。]{2,40}(?:销售|收取|获得|实现)|以[^，。]{2,20}为(?:主|核心)|大部分|多数",
         r"\b(?:enables? us to|business model|moneti[sz]|subscriptions?|commissions?|advertis|primar|principally|mainly"
         r"|substantially|majority)"),
-    any_of(r"(?:经营|盈利|商业|业务)模式"))
+    any_of(r"(?:经营|盈利|商业|业务)模式"),
+    whole=any_of(
+        # 「就存量房业务而言，我们的收入来自……」「公共云服务：我们的收入来自……」说的是其中一块。
+        r"^(?:(?!而言|：).)*?(?:公司|集团|我们|本行)(?:(?:[在于][^，。；]{2,12})?的?(?:总|营业|净)?收入"
+        r"(?:主要|基本|均|的?绝?大?(?:部分|多数))*(?:来自|来源于|源自)" + _NOT_WHERE + r"|[^，。；]{0,10}收入来源)",
+        r"(?:经营|盈利|商业)模式|实现盈利",
+        r"\b(?:our|its|the company.s) (?:(?:net|total|operating|consolidated) ){0,2}(?:revenues?|sales)\b",
+        r"\bwe (?:\w+ ){0,2}(?:generate|derive|earn)s? (?:(?:the|a) (?:\w+ )?majority of |substantially all (?:of )?"
+        r"|most of )?(?:our )?(?:(?:net|total|operating) ){0,2}revenues?\b",
+        r"\bgenerates? (?:(?:net|total|operating) )*revenues? by\b|\bprimary sources? of (?:revenue|income)\b"))
 EARNING = Subject(
     "生意",
     asked=any_of(
@@ -117,6 +137,7 @@ EARNING = Subject(
         r"\brevenues? (?:increased|decreased)\b|\bthe (?:rest|remainder) of\b",
         r"\b(?:benefits|employees?|workforce|talent|offices|currenc\w+)\b"),
     mixed=True,
+    lasting=True,
 )
 
 # —— 对手是谁 ——
@@ -148,7 +169,7 @@ _HOW_FIERCE = Says(
         r"\b(?:highly|intensely) competitive"
         r"(?=,| (?:and (?:is |are )?)?(?:characterized|based|with|because|due|consists)\b)",
         r"\bcompete[sd]? [^.;]{0,40}\b(?:on the basis|based on)"),
-    any_of(r"竞争|格局|龙头|领导者|第一|领先", r"\bcompet"), loose=True)
+    any_of(r"竞争|格局|龙头|领导者|第一|领先", r"\bcompet"), loose=True, key=False)
 RIVALS = Subject(
     "对手",
     asked=any_of(
@@ -177,7 +198,13 @@ _WINS = Says(
         r"\bwe believe (?:that )?(?:our|we|the)\b[^.;]{0,120}\b(?:advantage|strength|unique|enable|allow|better|attract"
         r"|loyal|leader)"),
     any_of(r"优势|领先|独特|唯一|最大|第一", r"\b(?:advantage|unique|we believe|leading|largest|strengths?|factors)\b"),
-    loose=True)
+    loose=True,
+    whole=any_of(
+        r"(?:公司|集团|我们)[^。；]{0,30}(?:优势|竞争力)，?(?:主要)?(?:在于|包括|来自|体现在)",
+        r"\b(?:our|its|the company.s) (?:\w+ )?competitive (?:strengths?|advantages?) (?:include|are|is)\b",
+        r"\bcompetitive advantage\b(?=[.;]| (?:over|in)\b)|\bdifferentiates? us from\b",
+        # 开市客：「enable us to operate profitably at significantly lower gross margins than most other retailers」
+        r"\benables? us to\b[^.;]{0,120}\bthan most\b"))
 STRENGTHS = Subject(
     "长处",
     asked=any_of(
@@ -205,11 +232,15 @@ _HEADS_FOR = Says(
     any_of(
         r"战略|聚焦|致力于|目标|计划|推进|将(?:继续|持续|坚持|进一步|重点)",
         r"\b(?:strateg|focus|priorit|objective|goal|we (?:will|continue|expect))"),
-    loose=True)
+    loose=True,
+    # 说的是以后，好过「新周期下，分众已实现……」。「2022年，我们将百度地图并入……」的「将」是「把」。
+    whole=any_of(
+        r"(?:未来|展望|下一步|今后|下半年|“十五五”|20\d\d\s?年)[^。；]{0,30}(?:公司|集团|我们|本行)[^。；]{0,4}"
+        r"(?:计划|将(?:继续|持续|进一步|始终|加[快大强]|围绕|聚焦|推[进动]|重点|坚[持定守]|锚定|以|通过|全面|努力|深化))"))
 STRATEGY = Subject(
     "战略",
     asked=any_of(
-        r"战略(?!投资|合作|配售|入股|[性客])|策略",
+        r"(?:(?:发展|经营|公司|集团|长期|总体|整体|未来)的?)*战略(?!投资|合作|配售|入股|[性客])|策略",
         r"(?:经营|发展|未来|下一步|接下来|业务|明年|今年|长期|公司)的?(?:计划|规划|打算|目标|重点|方向|布局)",
         r"未来(?:怎么[走办]|往哪|发展|的?增长点?)|增长点|往哪[里儿]?走|(?:下一步|接下来)(?:怎么[走办]|[做干]什么)?",
         r"(?<!\S)(?:规划|打算)(?!\S)|\bstrateg(?:y|ies)\b"),
