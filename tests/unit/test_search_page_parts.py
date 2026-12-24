@@ -133,8 +133,9 @@ class _Reader:
         return lambda: got
 
 
-def _order(laid, question="会员店为什么赚钱", official=frozenset()) -> list[int]:
-    return [piece.article_id for piece, _shown in search_pages._best_first(laid, set(official), None, (), question)]
+def _order(laid, question="会员店为什么赚钱", official=frozenset(), names=()) -> list[int]:
+    out = search_pages._best_first(laid, set(official), None, (), question, names)
+    return [piece.article_id for piece, _shown in out]
 
 
 def test_the_model_reads_what_is_shown_and_puts_the_answer_first():
@@ -178,6 +179,16 @@ def test_a_passage_that_shows_nothing_but_a_name_goes_last():
     laid = _said("10. 青岛啤酒", "青岛啤酒，南方的店还不多", "青岛啤酒没法涨价。", "青岛啤酒\n一年卖七百多万吨")
     rerank.use_scorer(_Reader(青岛啤酒=3.0))
     assert _order(laid, "青岛啤酒") == [2, 3, 4, 1]
+
+
+def test_only_the_company_was_asked_for_so_what_does_not_name_it_goes_last():
+    """名字在群友说的那句里，网页不摆：搜「京东」，读者看到的是方伟在说酒店。标题写着它的算写着。"""
+    laid = _said("酒店靠的是会员。", "京东的仓库是自己的。", "靠的是仓配一体，毛利低。", "JD 的毛利不高。")
+    laid[2] = (Piece(3, 17.0, title="京东凭什么"), laid[2][1])
+    rerank.use_scorer(_Reader(酒店=3.0))
+    assert _order(laid, "京东 商业模式 怎么赚钱", names=("京东", "jd")) == [2, 3, 4, 1]
+    # 还写了别的字的，答得上就行，不看名字。
+    assert _order(laid, "京东为什么自己建仓库") == [1, 2, 3, 4]
 
 
 def test_filings_keep_their_places_and_the_model_does_not_read_them():

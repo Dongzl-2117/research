@@ -241,11 +241,13 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
+        # 框里只写了公司名的，那几家的各种叫法。
+        names = tuple(form.lower() for _weight, forms in groups for form in forms) if found.query.bare else ()
         # 没写到问的那样东西的（aside）自己排，一直在写到的后面。
         laid = [
             one for aside in (False, True)
             for one in _best_first([one for one in laid if one[0].aside is aside], official, lay, groups,
-                                   "" if inside else found.asked)
+                                   "" if inside else found.asked, names)
         ]
     asides = ""
     if inside:
@@ -289,11 +291,13 @@ def _written(found, others: int) -> tuple[str, str]:
     values = {
         "who": "、".join(found.query.authors), "what": found.lacking,
         "named": str(found.total - found.others), "others": str(others),
+        "parts": "或".join(f"「{word}」" for word in found.partly),
     }
     if found.others == found.total:
-        return ask_forms.fill("{who}没有一段写到{what}，下面{others}段是意思相近的", values), ""
-    return (ask_forms.fill("{named}段原文写到{what}", values),
-            ask_forms.fill("下面{others}段没写到{what}，只是意思相近", values))
+        rest = "只写到{parts}，或者只是意思相近" if found.partly else "是意思相近的"
+        return ask_forms.fill("{who}没有一段写到{what}，下面{others}段" + rest, values), ""
+    rest = "只写到{parts}，或者只是意思相近" if found.partly else "没写到{what}，只是意思相近"
+    return ask_forms.fill("{named}段原文写到{what}", values), ask_forms.fill("下面{others}段" + rest, values)
 
 
 def _by_words(conn, found) -> str:
@@ -333,7 +337,7 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
     return readable.filed(shown, rows=0 if fragment.table else TABLE_ROWS)
 
 
-def _best_first(laid: list, official: set[str], lay, groups=(), question: str = "") -> list:
+def _best_first(laid: list, official: set[str], lay, groups=(), question: str = "", names=()) -> list:
     """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排；给了问题的，小模型再读一遍（_read_again）。
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
@@ -349,7 +353,7 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
 
     out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
     if question and out:
-        out = _read_again(out, official, question)
+        out = _read_again(out, official, question, names)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:
@@ -360,12 +364,13 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
     return out
 
 
-def _read_again(laid: list, official: set[str], question: str) -> list:
+def _read_again(laid: list, official: set[str], question: str, names=()) -> list:
     """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装、没读完，先后不变。
 
     读的就是读者先看到的这几句，后面收着的不算。一段值多少：它的分，加这段讲没讲生意的分（TELLS），减原来名次的对数，
     排得越靠后，要好出越多才换得到前面。拿没教过它的 44 个问题比过，见 docs/retrieval.md「小模型再读一遍」。
-    摆出来只有一个名字的，字字都对得上，它给的分反而高：一句话都没说，排最后。
+    摆出来只有一个名字的，字字都对得上，它给的分反而高：一句话都没说，排最后。只搜公司名的（names），标题和摆出来的
+    几句都没写着它的也排最后：名字在群友说的那句里，网页不摆，读者看到的是方伟在说京东。
     财报留在原来的位置，它们谁在前看报告期和表格，文章的先后也不因为它们变。
     """
     places = [place for place, (fragment, _shown) in enumerate(laid) if fragment.source_id not in official]
@@ -379,8 +384,14 @@ def _read_again(laid: list, official: set[str], question: str) -> list:
         place: mark + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + number)
         for number, (place, mark) in enumerate(zip(places, marks, strict=True))
     }
+
+    def says_nothing(place: int) -> bool:
+        fragment, shown = laid[place]
+        seen = f"{fragment.title}\n{fragment.heading or ''}\n{shown.text}".lower()
+        return shown.bare or bool(names) and not any(name in seen for name in names)
+
     out = list(laid)
-    better_first = sorted(places, key=lambda one: (laid[one][1].bare, -worth[one], one))
+    better_first = sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
     for place, better in zip(places, better_first, strict=True):
         out[place] = laid[better]
     return out

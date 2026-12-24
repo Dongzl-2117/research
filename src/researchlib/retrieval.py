@@ -2257,6 +2257,15 @@ def _form_counter(form: str):
     return lambda _text, lowered: len(pattern.findall(lowered))
 
 
+def _counters(term: Term) -> list[tuple[str, Callable[[str, str], int]]]:
+    """这个词的每种写法，和数一段话里写了它几次的函数。人名套在别人名字里的不算（people.around）。"""
+    def apart(form: str):
+        count, longer = _form_counter(form), [_form_counter(name) for name in people.around(form)]
+        return lambda text, lowered: count(text, lowered) - sum(other(text, lowered) for other in longer)
+
+    return [(form, apart(form) if term.person else _form_counter(form)) for form in term.forms if form]
+
+
 _REGEX_SPECIAL = re.compile(r"([\\^$.|?*+()\[\]{}])")
 
 
@@ -2486,8 +2495,7 @@ def score_rows(
     persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
     deep_names = context.deep_names
     counters = {
-        id(term): [(form, _form_counter(form)) for form in term.forms if form]
-        for term in query.terms if term.kind != "company"
+        id(term): _counters(term) for term in query.terms if term.kind != "company"
     }
     depths = {(item["article_id"], item["company_id"]): item["depth"] for item in context.depths}
 
@@ -3763,6 +3771,7 @@ class FragmentResult:
     listed: dict[str, int] = field(default_factory=dict)  # 列表里的片段（aside 的不算）来自各来源的几篇
     asked: str = ""  # 问的是哪件事（_meant），搜索页拿它和原文一起给小模型读
     lacking: str = ""  # 列表末尾那几段（aside）没写到的是什么，都写到了是空的
+    partly: tuple[str, ...] = ()  # 那几段里只写着它的哪几个词（_partly）
     others: int = 0  # 列表末尾有几段是这样的
     by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
 
@@ -3965,6 +3974,9 @@ def _own_first(
 
 # 没写到问的那样东西、只是意思相近的段落，连写到它的一起最多这么多段，正好一页。写到它的够一页就一段也不列。
 ASIDE_UP_TO = 20
+# 名字拆成几个词去找的，写着的那几个词按少见程度要占到这么多，才算写到它。「股份」「食品」到处都是，只写「洋河」「安井」
+# 就算；「重庆」和「啤酒」差不多常见，「海螺」多半是另一样东西，两个都得有。
+NAMED_SHARE = 0.6
 
 
 def _only_asked(query: Query) -> str:
@@ -3983,17 +3995,17 @@ def _told_apart(
     """（写到问的那样东西的, 没写到的, 那样东西是什么）。不用分的，第二样是空的。
 
     写得少的时候才有没写到的：搜「药明生物」，全库只有一段写到它，后面跟着的二十几段都在泛泛地讲商业模式；搜公司表里
-    没有的「好利来」，两段写到它，后面一百多段是别的。同一节里紧挨着写到它的那一块，接着说的还是它，算写到。
+    没有的「好利来」，两段写到它，后面一百多段是别的；「海螺水泥」拆成两个词去找，一百多段里大半只写着「水泥」。
+    同一节里紧挨着写到它的那一块，接着说的还是它，算写到。
     """
     name = "或".join(company["name_zh"] for company in query.companies) or _only_asked(query)
     if not name:
         return fragments, [], ""
-    forms = [form.lower() for term in query.terms for form in term.forms]
+    parts = _parts(query)
 
     def mentions(block: Passage) -> bool:
-        if query.companies:
-            return not block.aside
-        return bool(block.matched) or any(form in block.title.lower() for form in forms)
+        return not block.aside if query.companies else sum(
+            part.share for part in parts if part.written(block)) >= NAMED_SHARE
 
     beside = {
         (p.article_id, p.ord + step, p.heading)
@@ -4010,12 +4022,39 @@ def _told_apart(
         else:
             aside.append(replace(fragment, aside=True))
     if not query.companies and (
-        # 写到它的够一页了，先后照旧。拆成几个词找的（「恒立」「液压」），碰上一个说明不了写没写到它。
-        len(about) >= ASIDE_UP_TO or about and len({term.group for term in query.terms}) > 1
-        or not about and any(counts.values())
+        # 写到它的够一页了，先后照旧。一段都没认出来、全文索引却说有的，不敢说没有；拆成几个词的，索引说的是几个词
+        # 都在这一篇的哪个地方，不是写着这个名字。
+        len(about) >= ASIDE_UP_TO or not about and len(parts) == 1 and any(counts.values())
     ):
         return fragments, [], ""
     return about, aside, name
+
+
+@dataclass(frozen=True)
+class _Part:
+    """问的那样东西拆成几个词去找，其中一个。share 是它占多少，按少见程度，几个加起来是 1。"""
+
+    text: str
+    share: float
+    counters: list[tuple[str, Callable[[str, str], int]]]
+
+    def written(self, block: Passage) -> bool:
+        """这一块或者标题写着它。"""
+        return any(form in block.matched or count(block.title, block.title.lower()) for form, count in self.counters)
+
+
+def _parts(query: Query) -> list[_Part]:
+    terms = [term for term in query.terms if term.group >= 0 and not term.aside]
+    total = sum(term.idf for term in terms)
+    return [_Part(term.text, term.idf / total if total else 1 / len(terms), _counters(term)) for term in terms]
+
+
+def _partly(query: Query, aside: list[Fragment]) -> tuple[str, ...]:
+    """没写到「海螺水泥」的那几段里，写着「海螺」还是「水泥」。「中国飞鹤」的「中国」到处都是，不提。"""
+    parts = [] if query.companies else _parts(query)
+    return tuple(
+        part.text for part in parts
+        if 1 - NAMED_SHARE < part.share < 1 and any(part.written(block) for one in aside for block in one.blocks))
 
 
 # 公司名后面补上的几个字：讲懂一门生意（ask_gather），和检索页上只写了公司名的。
@@ -4133,6 +4172,7 @@ def search_fragments(
         listed=dict(Counter({f.article_id: f.source_id for f in listed if not f.aside}.values())),
         asked=meant.raw,
         lacking=lacking if any(fragment.aside for fragment in listed) else "",
+        partly=_partly(query, [fragment for fragment in listed if fragment.aside]),
         others=sum(fragment.aside for fragment in listed),
         by_words=semantic is None,
     )
