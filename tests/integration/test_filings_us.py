@@ -1,7 +1,6 @@
 """美股财报从公开目录到页面：目录、10-Q、6-K 的新闻稿都是编的（tests/sec_pages.py），转换和数据库是真的。"""
 
 import json
-from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -116,24 +115,25 @@ def test_a_question_in_chinese_reads_the_english_filing(ids, settings, monkeypat
     assert "Net income〔净利润〕：2026年6月27日止三个月 $1,400" in given
     assert made["status"] == "done" and made["stats"]["arranged"]["lead"] == "净利润 14 亿美元[1]。"
     assert made["stats"]["repair"]["removed"] == [] and "Net income" in page
+    assert "chinese" not in model.steps() and "chinese" not in made["stats"]  # 表格的行配着中文的科目名，不用译
 
 
-def test_a_trial_puts_the_english_words_into_chinese(ids, settings, monkeypatch):
-    """配中文的那一步先只在试跑里开（trial.chinese）：页面上译文在上、原文在下，表格的行照旧。"""
+def test_the_english_words_come_with_their_chinese(ids, settings, monkeypatch):
+    """挑出来的英文原文配一份中文：页面上译文在上、原文在下，表格的行照旧。译文的数对不上，只摆英文。"""
     model = arranging.use(monkeypatch)
     model.arrange = lambda text: arranging.page(
         ("赚得多了", [arranging.pick(text, "Gross", "Gross margin percentage"), arranging.pick(text, 1, "Net income")]),
         lead="毛利率涨了[1]。",
     )
-    asked = {"form": "free", "slots": {"question": "苹果的毛利率为什么变"}, "unlisted": True, "wait": True}
+    asked = {"question": "苹果的毛利率为什么变", "wait": True}
     said = "2026财年第三季度的毛利率比上年同期高。"
     model.chinese = json.dumps({"1": said}, ensure_ascii=False)
-    gated = replace(settings, site_owner_email="owner@example.com")
-    with TestClient(create_app(gated), headers={"X-Site-Owner": "owner@example.com"}) as client:
-        plain = client.post("/api/v1/ask", json=asked).json()
-        assert "chinese" not in model.steps() and "chinese" not in plain["stats"]
-        made = client.post("/api/v1/ask", json={**asked, "trial": {"chinese": True}}).json()
+    with TestClient(create_app(settings)) as client:
+        made = client.post("/api/v1/ask", json=asked).json()
         page = client.get(f"/ask/{made['id']}").text
+        model.chinese = json.dumps({"1": "毛利率涨到了 99.9%。"}, ensure_ascii=False)
+        wrong = client.post("/api/v1/ask", json=asked).json()
+        plain = client.get(f"/ask/{wrong['id']}").text
     first, second = made["stats"]["arranged"]["groups"][0]["cuts"]
     assert first["zh"] == said and first["text"].startswith("Gross margin percentage") and "zh" not in second
     assert list(json.loads(model.text("chinese"))) == ["1"] and made["stats"]["chinese"]["done"] == 1
@@ -141,3 +141,5 @@ def test_a_trial_puts_the_english_words_into_chinese(ids, settings, monkeypatch)
     shown, rest = page[page.index('id="p-1"'):].split('id="p-2"')
     assert shown.index(said) < shown.index('<div class="filed" lang="en">') < shown.index("different mix of products")
     assert "译文，原文在下面" in shown and "译文，原文在下面" not in rest and "Net income" in rest
+    assert wrong["id"] != made["id"] and wrong["status"] == "done" and "99.9" in str(wrong["stats"]["chinese"]["wrong"])
+    assert "译文，原文在下面" not in plain and "different mix of products" in plain
