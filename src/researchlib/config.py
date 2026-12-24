@@ -45,7 +45,7 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _existing_or_repo(rel: str) -> Path:
+def existing_or_repo(rel: str) -> Path:
     cwd_path = Path.cwd() / rel
     if cwd_path.exists():
         return cwd_path
@@ -122,7 +122,7 @@ class Settings:
             bind_host=environ.get("BIND_HOST", "127.0.0.1"),
             bind_port=int(environ.get("BIND_PORT", str(DEFAULT_BIND_PORT))),
             allow_nonlocal_bind=environ.get("ALLOW_NONLOCAL_BIND", "0") == "1",
-            sources_path=Path(sources) if sources else _existing_or_repo("config/sources.yaml"),
+            sources_path=Path(sources) if sources else existing_or_repo("config/sources.yaml"),
             display_timezone=environ.get("DISPLAY_TIMEZONE", "Asia/Shanghai"),
             page_size=int(environ.get("PAGE_SIZE", "20")),
             days_per_page=max(1, int(environ.get("DAYS_PER_PAGE", "14"))),
@@ -133,12 +133,12 @@ class Settings:
             portfolio_path=(
                 Path(environ["PORTFOLIO_FILE"])
                 if environ.get("PORTFOLIO_FILE")
-                else _existing_or_repo("config/portfolio.yaml")
+                else existing_or_repo("config/portfolio.yaml")
             ),
             filings_path=(
                 Path(environ["FILINGS_FILE"])
                 if environ.get("FILINGS_FILE")
-                else _existing_or_repo("config/filings.yaml")
+                else existing_or_repo("config/filings.yaml")
             ),
             sec_contact_email=environ.get("SEC_CONTACT_EMAIL", "").strip(),
             stale_banner_enabled=environ.get("RESEARCH_STALE_BANNER", "1").strip() != "0",

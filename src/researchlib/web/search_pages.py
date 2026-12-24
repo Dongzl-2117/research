@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable
+from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable, rerank
 from researchlib.filings import on_request
 from researchlib.filings.topic import answered, footnote, written
 from researchlib.financial_evidence import numeric_signature
@@ -66,6 +66,8 @@ PAGE_SIZE = 20
 TABLE_ROWS = 5
 # 和前面一条重了、换成别的几句的，把问的答上这么多才列。
 ANSWERS_LEAST = 0.65
+# 小模型重排时，这段讲没讲生意的分（chunk_mechanism）加多少：主体在讲的 2，没在讲的 0，讲到一些的、没打过的不加不减。
+TELLS = {2: 1.7, 0: -1.1}
 QUERY_CHARS = 500
 # 时间那一栏逐年列几年，再往前并成一项。
 YEARS = 5
@@ -238,7 +240,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
-        laid = _best_first(laid, official, lay, groups)
+        laid = _best_first(laid, official, lay, groups, "" if inside else found.asked)
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
@@ -287,8 +289,8 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
     return readable.filed(shown, rows=0 if fragment.table else TABLE_ROWS)
 
 
-def _best_first(laid: list, official: set[str], lay, groups=()) -> list:
-    """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排。
+def _best_first(laid: list, official: set[str], lay, groups=(), question: str = "") -> list:
+    """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排；给了问题的，小模型再读一遍（_read_again）。
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
     按意思找来的（一个词都没写到）没法这样比，取中间；公司财报的表格满是「利润」「成本」，也取中间。
@@ -302,6 +304,8 @@ def _best_first(laid: list, official: set[str], lay, groups=()) -> list:
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
     out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
+    if question:
+        out = _read_again(out, official, question)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:
@@ -309,6 +313,30 @@ def _best_first(laid: list, official: set[str], lay, groups=()) -> list:
     for index in range(len(out) - 1, -1, -1):
         fragment, shown = out[index]
         out[index] = (replace(fragment, more=more.pop(fragment.article_id, 0)), shown)
+    return out
+
+
+def _read_again(laid: list, official: set[str], question: str) -> list:
+    """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装、没读完，先后不变。
+
+    读的就是读者先看到的这几句，后面收着的不算。一段值多少：它的分，加这段讲没讲生意的分（TELLS），减原来名次的对数，
+    排得越靠后，要好出越多才换得到前面。拿没教过它的 44 个问题比过，见 docs/retrieval.md「小模型再读一遍」。
+    财报留在原来的位置，它们谁在前看报告期和表格，文章的先后也不因为它们变。
+    """
+    places = [place for place, (fragment, _shown) in enumerate(laid) if fragment.source_id not in official]
+    marks = rerank.begin(question, [
+        f"《{fragment.title}》{fragment.heading if fragment.heading and fragment.heading != fragment.title else ''}\n"
+        + shown.text for fragment, shown in (laid[place] for place in places)
+    ])()
+    if marks is None:
+        return laid
+    worth = {
+        place: mark + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + number)
+        for number, (place, mark) in enumerate(zip(places, marks, strict=True))
+    }
+    out = list(laid)
+    for place, better in zip(places, sorted(places, key=lambda one: (-worth[one], one)), strict=True):
+        out[place] = laid[better]
     return out
 
 

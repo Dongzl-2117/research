@@ -13,6 +13,8 @@ WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
+# 搜索重排的小模型（56 MB）单独一层：放进 src 的话，改一行代码就重存一份，构建缓存很快把盘占满。
+COPY rerank_model ./rerank_model
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY config ./config

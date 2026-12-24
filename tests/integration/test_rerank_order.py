@@ -1,0 +1,83 @@
+"""搜索页最后一步：小模型把问题和每条先摆的几句放在一起读过，在这一页里再排一遍。真实数据库、合成资料、假的小模型。"""
+
+import re
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from researchlib import rerank
+from researchlib.ingest.model import ParsedDoc
+from researchlib.ingest.store import store_documents
+from researchlib.sources import load_sources
+from researchlib.web.app import create_app
+
+ASKED = "仓储会员店为什么赚钱"
+# 几篇各有各的写法，免得被当成同一段话收掉。
+LITERAL = "仓储会员店为什么赚钱？仓储会员店赚钱的事，会员店自己不肯说，会员店门口排队的人也说不清为什么。"
+ANSWER = (
+    "仓储会员店不靠货价赚钱。货按接近成本的价钱卖，利润几乎全在会员费里：会员越多，单品的采购量越大，"
+    "进价越低，便宜又让人愿意续费，店越滚越大。"
+)
+ASIDE = "上周去了一趟仓储会员店，停车场很大，烤鸡卖得很快，赚钱的人和省钱的人都在排队，周末别去。"
+
+
+class Reader:
+    """假的小模型：读到的话里写着哪个词就给几分，没写的 0 分。asked 记下它读到的问题。"""
+
+    def __init__(self, **marks: float) -> None:
+        self.marks, self.asked = marks, []
+
+    def __call__(self, question, passages):
+        self.asked.append(question)
+        got = [next((mark for word, mark in self.marks.items() if word in text), 0.0) for text in passages]
+        return lambda: got
+
+
+@pytest.fixture()
+def library(conn, settings):
+    """返回（存一篇的函数，打开搜索页、按先后列出是哪几篇的函数）。"""
+    source = next(item for item in load_sources(settings.sources_path) if item.id == "fangwei-mp")
+
+    def store(key, body):
+        store_documents(conn, source=source, docs=[ParsedDoc(
+            key, "随手记", datetime(2026, 1, 5, tzinfo=UTC), body, {"format": "markdown"}, [],
+        )], data_dir=settings.data_dir, archive_files=1, images_in_archive=0, errors=[])
+        conn.commit()
+        return conn.execute("SELECT id FROM articles WHERE external_id=%s", (key,)).fetchone()["id"]
+
+    with TestClient(create_app(settings)) as client:
+        rerank.use_scorer(None)
+
+        def search(words=ASKED, **more):
+            page = client.get("/search", params={"q": words, **more})
+            assert page.status_code == 200
+            shown = re.findall(r'<li class="said[^"]*">.*?href="/articles/(\d+)\?', page.text, flags=re.S)
+            return list(map(int, shown))
+
+        yield store, search
+
+
+def test_the_page_follows_what_the_model_read(library):
+    store, search = library
+    literal, answer, aside = store("literal", LITERAL), store("answer", ANSWER), store("aside", ASIDE)
+    assert search() == [answer, literal, aside]
+    reader = Reader(停车场=5.0, 会员费=-2.0)
+    rerank.use_scorer(reader)
+    assert search() == [aside, literal, answer]
+    assert reader.asked == [ASKED]
+    # 只在一篇里找的，要的是每一处，不读。
+    assert search(article=str(answer)) and reader.asked == [ASKED]
+
+
+def test_asked_what_the_author_thinks_only_the_matter_is_left_of_the_question(library):
+    """他自己写的段落里不会写自己的名字：范围收到他名下以后，小模型读的问题里不带名字和「怎么看」。排除的词也不带。
+    段永平不是哪个来源的作者，名字留着：答得上的那段里会写到他。"""
+    store, search = library
+    store("answer", ANSWER)
+    store("quoted", "段永平说仓储会员店赚钱靠的是少赚：东西便宜，人就一直来，赚钱是后面的事。")
+    reader = Reader()
+    rerank.use_scorer(reader)
+    search("方伟怎么看仓储会员店赚钱 -茅台")
+    search("段永平怎么看仓储会员店赚钱")
+    assert reader.asked == ["仓储会员店赚钱", "段永平怎么看仓储会员店赚钱"]

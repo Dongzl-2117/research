@@ -1,14 +1,14 @@
 """搜索页的几块：框下面两栏、一段原文怎么排、整页的样子。文字都是编的。"""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from researchlib import readable
+from researchlib import readable, rerank
 from researchlib.web import passages, search_pages
 from researchlib.web.assets import asset_url
 from researchlib.web.present import is_english
@@ -83,6 +83,9 @@ class Piece:
     source_id: str = "mp"
     more: int = 0
     asked: bool = False
+    title: str = "随手记"
+    heading: str | None = None
+    peak: object = field(default_factory=lambda: SimpleNamespace(mechanism=None))
 
 
 def test_a_passage_that_answers_goes_before_one_that_only_mentions():
@@ -107,6 +110,86 @@ def test_a_passage_that_answers_goes_before_one_that_only_mentions():
     named = [(Piece(8, 0.0, "filing", asked=True), same), (Piece(9, 0.0, "filing", asked=True), same)]
     out = search_pages._best_first([*named, *laid], {"filing"}, None)
     assert [piece.article_id for piece, _shown in out] == [8, 9, 2, 1, 4, 2, 3]
+
+
+def _said(*texts: str) -> list:
+    """几段各摆一句话，检索分从高到低，词都没写到（answers 是 0），照原来排就是这个先后。"""
+    return [
+        (Piece(number, 20.0 - number), readable.Shown((((text, ""),),), len(text), 0))
+        for number, text in enumerate(texts, 1)
+    ]
+
+
+class _Reader:
+    """假的小模型：摆出来的话里写着哪个词就给几分。read 记下它读到的。"""
+
+    def __init__(self, **marks: float) -> None:
+        self.marks, self.read = marks, []
+
+    def __call__(self, question, passages):
+        self.read.append((question, list(passages)))
+        got = [next((mark for word, mark in self.marks.items() if word in text), 0.0) for text in passages]
+        return lambda: got
+
+
+def _order(laid, question="会员店为什么赚钱", official=frozenset()) -> list[int]:
+    return [piece.article_id for piece, _shown in search_pages._best_first(laid, set(official), None, (), question)]
+
+
+def test_the_model_reads_what_is_shown_and_puts_the_answer_first():
+    laid = _said("会员店门口又排队了。", "停车场很大。", "货按成本价卖，利润都在会员费里。")
+    laid[1] = (Piece(2, 18.0, heading="周末见闻"), laid[1][1])
+    assert _order(laid) == [1, 2, 3]
+    reader = _Reader(会员费=3.0, 停车场=-2.0)
+    rerank.use_scorer(reader)
+    assert _order(laid) == [3, 1, 2]
+    assert reader.read == [("会员店为什么赚钱", [
+        "《随手记》\n会员店门口又排队了。", "《随手记》周末见闻\n停车场很大。",
+        "《随手记》\n货按成本价卖，利润都在会员费里。"])]
+    # 没给问题的（只在一篇里找）不读。
+    assert _order(laid, "") == [1, 2, 3] and len(reader.read) == 1
+
+
+def test_a_passage_far_down_has_to_be_much_better_to_come_first():
+    laid = _said(*(f"第{number}家店的事。" for number in range(1, 21)))
+    rerank.use_scorer(_Reader(第2家=1.0))
+    assert _order(laid)[:2] == [2, 1]
+    rerank.use_scorer(_Reader(第20家=1.0))
+    assert _order(laid)[0] == 1
+    rerank.use_scorer(_Reader(第20家=5.0))
+    assert _order(laid)[0] == 20
+
+
+def test_a_passage_about_the_business_goes_before_one_that_is_not():
+    """小模型给的分一样时，讲没讲生意的分说了算：主体在讲的 2 往前，没在讲的 0 往后，没打过的和讲到一些的一样。"""
+    told = [0, None, 1, 2]
+    laid = [
+        (Piece(number, 20.0 - number, peak=SimpleNamespace(mechanism=mark)), shown)
+        for number, (mark, (_piece, shown)) in enumerate(zip(told, _said(*"甲乙丙丁"), strict=True), 1)
+    ]
+    assert _order(laid) == [1, 2, 3, 4]
+    rerank.use_scorer(_Reader())
+    assert _order(laid) == [4, 2, 3, 1]
+
+
+def test_filings_keep_their_places_and_the_model_does_not_read_them():
+    laid = _said("排队的人很多。", "营业收入 5,472。", "利润都在会员费里。")
+    laid[1] = (Piece(2, 18.0, "filing"), laid[1][1])
+    reader = _Reader(会员费=3.0, 营业收入=9.0)
+    rerank.use_scorer(reader)
+    assert _order(laid, official={"filing"}) == [3, 2, 1]
+    assert [len(texts) for _question, texts in reader.read] == [2]
+
+
+def test_a_model_that_cannot_read_changes_nothing():
+    laid = _said("会员店门口又排队了。", "停车场很大。", "利润都在会员费里。")
+
+    def broken(_question, _passages):
+        raise RuntimeError("坏了")
+
+    for scorer in (broken, lambda *_: lambda: None, lambda *_: lambda: 1 / 0, None):
+        rerank.use_scorer(scorer)
+        assert _order(laid) == [1, 2, 3]
 
 
 def test_a_paragraph_told_before_gives_way_to_what_else_that_article_says():

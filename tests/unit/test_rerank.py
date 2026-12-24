@@ -1,0 +1,95 @@
+"""重排的小模型：切词、读得快不快、读不了怎么办。用的就是仓库里那一份模型。"""
+
+import threading
+
+import pytest
+
+from researchlib import rerank
+from researchlib.config import existing_or_repo
+
+ASKED = "仓储会员店为什么赚钱"
+ANSWER = (
+    "《随手记》\n仓储会员店不靠货价赚钱。货按接近成本的价钱卖，利润几乎全在会员费里，便宜又让人愿意续费，店越滚越大。")
+REPEATS = "《随手记》\n仓储会员店为什么赚钱？这个问题问了好几个人，都说不清楚，仓储会员店门口的人倒是越来越多。"
+ASIDE = "《随手记》\n周末带孩子去爬山，路上堵了两个小时，山顶风很大，下山吃了一碗面。"
+
+
+@pytest.fixture(scope="module")
+def reader():
+    return rerank.Reader(existing_or_repo(rerank.FOLDER))
+
+
+def test_the_pieces_with_the_smallest_numbers_are_joined_first():
+    """编号小的先并，一样大的先并左边的；词表里没有的字按字节写，换行自成一个词，前后各自从头切。"""
+    vocabulary = [
+        "<pad>", "<eos>", "<bos>", "<unk>", *(f"<0x{value:02X}>" for value in range(256)),
+        "\n", "甲乙", "乙丙", "▁甲乙", "丙丁", "▁", "甲", "乙", "丙", "丁",
+    ]
+    tokens = rerank.Tokens(vocabulary)
+
+    def cut(text):
+        return [vocabulary[number] for number in tokens.encode(text)]
+
+    assert cut("甲乙丙丁") == ["▁甲乙", "丙丁"]  # 甲乙先并，乙丙就并不成了
+    assert cut("乙丙丁") == ["▁", "乙丙", "丁"]
+    assert cut("甲乙\n甲 丙丁") == ["▁甲乙", "\n", "▁", "甲", "▁", "丙丁"]
+    assert cut("戊") == ["▁", "<0xE6>", "<0x88>", "<0x8A>"]
+    assert cut("") == []
+
+
+def test_the_shipped_words_cut_text_the_way_the_model_was_taught(reader):
+    """留下来的词表里，常用字、标点、换行都在；切出来拼回去还是原文。"""
+    names = {number: word for word, number in reader._tokens.rank.items()}
+    for text in (ANSWER, REPEATS, "Costco 的会员费，2024 年 48.3 亿美元。\n\n为什么能涨价？"):
+        words = [names[number] for number in reader._tokens.encode(text)]
+        assert "".join(words).replace("▁", " ").replace("\n ", "\n").strip() == text
+    assert len(reader._tokens.encode("仓储会员店")) <= 5
+
+
+def test_an_answer_scores_above_a_passage_that_repeats_the_question(reader):
+    answer, repeats, aside = reader(ASKED, [ANSWER, REPEATS, ASIDE])()
+    assert answer > repeats > aside and answer - aside > 3
+    # 同一段和谁一起读，分都差不多：一次读两段，短的补空位。
+    alone = reader(ASKED + "？", [ANSWER])()[0]
+    together = reader(ASKED + "？ ", [ANSWER, ANSWER + ASIDE * 5])()[0]
+    assert abs(alone - together) < 0.5
+
+
+def test_a_long_passage_is_read_up_to_the_limit(reader):
+    marks = reader(ASKED, ["《随手记》\n" + "会员费。" * 5000, ""])()
+    assert len(marks) == 2 and all(isinstance(mark, float) for mark in marks)
+
+
+def test_what_was_read_before_is_not_read_again(reader, monkeypatch):
+    first = reader(ASKED, [ANSWER, ASIDE])()
+
+    def again(_group):
+        raise AssertionError("又读了一遍")
+
+    monkeypatch.setattr(reader, "_read", again)
+    assert reader(ASKED, [ASIDE, ANSWER])() == first[::-1]
+
+
+def test_too_slow_or_broken_means_no_marks(reader, monkeypatch):
+    """机器正忙、读到一半出错：都不给分，搜索照原来的先后，不报错、不久等。"""
+    released = threading.Event()
+    monkeypatch.setattr(rerank, "DEADLINE_S", 0.05)
+    monkeypatch.setattr(reader, "_read", lambda group: released.wait(5) and [0.0] * len(group))
+    rerank.use_scorer(reader)
+    assert rerank.begin("机器正忙的时候问的", [ANSWER])() is None
+    released.set()
+
+    def broken(_group):
+        raise RuntimeError("读到一半坏了")
+
+    monkeypatch.setattr(reader, "_read", broken)
+    assert rerank.begin("读到一半坏了的时候问的", [ANSWER])() is None
+    assert rerank.begin("没有段落", [])() is None
+
+
+def test_a_missing_model_is_tried_once_and_search_goes_on(monkeypatch, tmp_path):
+    tried = []
+    monkeypatch.setattr(rerank, "existing_or_repo", lambda name: tried.append(name) or tmp_path / "没有")
+    monkeypatch.setattr(rerank, "_state", rerank._State())
+    assert rerank.begin(ASKED, [ANSWER])() is None and rerank.begin(ASKED, [ANSWER])() is None
+    assert len(tried) == 1

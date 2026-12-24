@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from researchlib import embeddings
+from researchlib import embeddings, rerank
 from researchlib.ask import mark_interrupted
 from researchlib.chunks import relabel_ocr_chunks_if_needed
 from researchlib.config import Settings, assert_bind_allowed
@@ -75,7 +75,9 @@ def _embedding_upkeep(settings: Settings) -> None:
       向量（上线后的第一次搜索也不用等）。云端的向量服务不做（见 keep_warm）。
     - 检索页「向量还没算完」那句的块数隔五分钟重数一遍，好久没人搜以后第一个人看到的也是新数（见 keep_coverage_fresh）。
     - 查询向量失败、检索停着只按字面找的时候，隔几秒试算一次，算得出来就马上恢复（见 recover）。
+    重排的小模型也在这里先装好、先读一段，上线后的第一次搜索不用等。
     """
+    rerank.begin("开市客为什么赚钱", ["利润几乎全在会员费里。"])()
     while True:
         try:
             embeddings.keep_warm()

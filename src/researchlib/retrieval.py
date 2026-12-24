@@ -3636,6 +3636,7 @@ class FragmentResult:
     scope: Scope | None = None
     article_total: int = 0  # 只在一篇里找时：这篇里一共几处
     listed: dict[str, int] = field(default_factory=dict)  # 列表里的片段来自各来源的几篇
+    asked: str = ""  # 问的是哪件事（_as_asked），搜索页拿它和原文一起给小模型读
 
 
 def _lang_group(ord_: int) -> int:
@@ -3850,6 +3851,30 @@ def _about_business(query: Query, scope: Scope) -> Query:
     return replace(query, raw=f"{query.raw} {BUSINESS}" if query.bare else query.raw, overview=False)
 
 
+def _as_asked(query: Query, scope: Scope, chosen: Scope) -> str:
+    """小模型读的问题（rerank.py）：它只管这几个字和一段原文对不对得上，所以只留问的是哪件事。
+
+    排除的词拿掉。只在这位作者名下找的（chosen），名字和「怎么看」拿掉：方伟自己写的段落里不会写「方伟」，留着这几个字，
+    写着「方伟怎么看」的就排到讲得出道理的前面。拿掉以后只剩一家公司的，和只搜公司名一样，问它的商业模式。
+    """
+    text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.raw))
+    if scope.source_ids != chosen.source_ids:
+        for name in query.authors:
+            text = text.replace(name, " ")
+        text = query_words.VIEWED.sub(" ", text)
+        if BUSINESS not in text and query.companies and not _besides_companies(query, text):
+            text = f"{text} {BUSINESS}"
+    return " ".join(text.split()) or query.raw
+
+
+def _besides_companies(query: Query, text: str) -> bool:
+    """拿掉公司名以后，还写了别的没有。"""
+    names = {form for term in query.terms if term.kind == "company" for form in term.forms}
+    for name in sorted(names, key=len, reverse=True):
+        text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
+    return any(char.isalnum() and char not in "的对吗呢啊吧嘛么了" for char in text)
+
+
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
 ) -> FragmentResult:
@@ -3909,4 +3934,5 @@ def search_fragments(
         scope=effective,
         article_total=article_total,
         listed=dict(Counter(article_sources.values())),
+        asked=_as_asked(sought, scope, effective),
     )
