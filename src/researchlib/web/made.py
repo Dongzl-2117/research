@@ -103,7 +103,8 @@ def _picked(item: dict, cut: ask_arrange.Cut, said: str = "") -> dict:
         "url": item["url"], "author": item["author"], "date": item["date"],
         "iso": item["date"] if _DATE.fullmatch(item["date"]) else "",
         "title": item["title"],
-        "heading": heading(item["heading"], item["title"]),
+        "heading": heading(item["heading"], item["title"], filing=shown.filing),
+        "filing": shown.filing,
         "words": words(shown), "hidden": shown.hidden, "opener": "前后文",
         "zh": [line for line in cut.zh.split("\n") if line.strip()],
     }

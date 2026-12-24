@@ -131,7 +131,8 @@ def _shorten(say: str) -> str:
 
 
 def span(say: str, text: str) -> tuple[int, int] | None:
-    """这句话在这段文字里从哪到哪，不看空白、标点和全半角；挨着的百分号、货币符号算在里面。没有是 None。"""
+    """这句话在这段文字里从哪到哪，不看空白、标点和全半角；挨着的百分号、货币符号、压着一半的〔毛利率〕算在里面。
+    没有是 None。"""
     needle = squash(say)
     hay, at = _squash(text)
     index = hay.find(needle) if needle else -1
@@ -142,6 +143,11 @@ def span(say: str, text: str) -> tuple[int, int] | None:
         end += 1
     while start > 0 and text[start - 1] in "$￥¥€£":
         start -= 1
+    # 财报里程序配的「tariffs〔关税〕」：话到「关税」为止，画线停在后括号前面，页面上多出来一个「〕」。
+    if text.rfind("〔", 0, end) > text.rfind("〕", 0, end) and (close := text.find("〕", end)) >= 0:
+        end = close + 1
+    if (opened := text.rfind("〔", 0, start)) > text.rfind("〕", 0, start):
+        start = opened
     return start, end
 
 
