@@ -803,6 +803,9 @@ def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
     return Shown(tuple(out), chars, sum(len(text) for line in out for text, look in line if look == "rest"))
 
 
+_ADDED = re.compile(r"\btotals?\b", re.I)
+_WORDED = re.compile(r"[A-Za-z]{4}")
+_STATEMENT = re.compile(r"\b(?:assets|liabilities|equity|deficit|investing|financing|adjustments|data)\b", re.I)
 _UNDER = re.compile("，?“[^”]*+”之下(?=）$)")
 _TEMPLATE = 3
 _HEADS = re.compile(
@@ -833,6 +836,8 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         # 「（接上表：单位：元，“分产品”之下）」：下面换了小标题的，那几行不在「分产品」之下了。
         moved = any(cells[number] and not cells[number].values for number in range(at + 1, first + 1))
         laid[at] = ((_UNDER.sub("", lines[at]) if moved else lines[at], "name"),)
+        for number in _headed(cells, at + 1, first):
+            laid[number] = ((lines[number], "name"),)
     hidden = sum(len(text) for line in laid for text, look in line if look == "rest")
     return replace(shown, lines=tuple(laid), hidden=hidden, filing=True)
 
@@ -912,6 +917,33 @@ def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]
                 passed = []
                 count += 1
     return more
+
+
+def _headed(cells: Sequence[Row | None], start: int, first: int) -> list[int]:
+    """第 first 行在哪几个小标题下面，从 start 行起找。伯克希尔的资产负债表分成「Insurance and Other」和
+    「Railroad, Utilities and Energy」两截，不写出来，450 亿的借款会当成整个公司的。
+
+    小标题挨着写的是一层套一层；换了小标题、到了合计，前面的就不管了。看行名就知道的不摆：配得出中文的
+    （「Current liabilities〔流动负债〕」）、报表自己分的几块。中文的表照模板空着好些行，和小标题一个样，也不摆。"""
+    group: list[int] = []
+    nested = False
+    for number in range(start, first):
+        cell = cells[number]
+        if cell is not None and not cell.values:
+            group = [*group, number] if nested else [number]
+            nested = True
+            continue
+        nested = False
+        if cell is None or _ADDED.search(cell.label):
+            group = []
+    top = cells[first]
+    if top is not None and (_ADDED.search(top.label) if top.values else not nested):
+        return []  # 先摆的是合计，或者从一个新的小标题摆起
+    said = {at: cells[at].label for at in group}
+    return [
+        at for at, label in said.items()
+        if _WORDED.search(label) and not _CJK.search(label) and not _STATEMENT.search(label)
+    ]
 
 
 def _left_empty(cells: Sequence[Row | None]) -> set[int]:
