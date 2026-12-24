@@ -5,6 +5,7 @@ import pytest
 from researchlib import readable
 from researchlib.filings import metric, payout
 from researchlib.filings.topic import (
+    CAUSE,
     TOLD,
     about,
     answered,
@@ -343,6 +344,11 @@ def test_how_many_in_an_english_filing(words, best):
     ("销售 费用", "Sales and marketing expenses consist primarily of advertising and payments to partners.",
      "Sales and marketing：2025年12月31日止年度 $3,301；2024年12月31日止年度 $2,917"),
     ("研发 费用", "研发投入资本化金额为0.9亿元，主要系合并范围增加新业务。", "研发费用：2025年 1,054；2024年 817"),
+    # 写了钱，没写税率是多少。
+    ("税率", "The effective tax rate for 2026 was favorably impacted by tax benefits of $83 related to credits.",
+     "The effective tax rate in 2026 was 24.7%, compared to 25.1% in 2025."),
+    ("毛利率", "In Folding Umbrellas, gross margin increased 2.0 percentage points to 48.0%, due to lower costs.",
+     "In 2026, gross margin increased 1.0 percentage points to 40.0%."),
 ])
 def test_a_metric_asked_alone_is_the_whole_company_s(words, part, whole):
     assert pick(words, ("业务回顾", part), ("业绩", whole))[0] == 1
@@ -751,6 +757,19 @@ def test_the_reason_is_read_out_of_the_ways_filings_put_it():
         assert pick("存货", dull, ("业务回顾", said), why=True)[0] == 1, said
     for said in ("因地制宜地管理存货，期末为人民币23亿元。", "基于上述原因，存货为人民币23亿元。"):
         assert pick("存货", dull, ("业务回顾", said), why=True)[0] == 0, said
+
+
+@pytest.mark.parametrize(("said", "why"), [
+    ("收入增长主要源于新开的门店", True), ("利润上升，源自降本", True), ("存货上升主因旺季前备货", True),
+    ("增长有赖于新品", True),
+    ("费用下降主要来自关店", True), ("这款雨伞源于一次比赛", False), ("业绩变动的原因详见附注", False),
+    ("The increase was attributable to new stores", True), ("Sales were adversely affected by the weather", True),
+    ("The decrease came from fewer visits", True), ("Net income attributable to Umbrella Example fell 2%", False),
+    ("Net income〔净利润〕 attributable to shareholders was $8 million", False),
+])
+def test_the_words_a_reason_is_told_in(said, why):
+    """「attributable to」在净利润后面说的是归谁。"""
+    assert (CAUSE.search(said) is not None) is why
 
 
 @pytest.mark.parametrize(("word", "direction"), [

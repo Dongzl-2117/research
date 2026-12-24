@@ -1,8 +1,9 @@
-"""只问整个公司的收入、利润、毛利率为什么变：公司自己在哪一句报这个数、哪几项让它变的。公司和数字都是编的。"""
+"""只问整个公司的收入、利润、毛利率为什么变：公司自己在哪一句报这个数。哪几项让它变的见 test_filings_movers.py。公司和
+数字都是编的。"""
 
 import pytest
 
-from researchlib.filings import accounts, movers, results, row, topic
+from researchlib.filings import accounts, results, row, topic
 
 BOOKS = ("财务报表 › 合并利润表", "\n".join((
     "（人民币千元）",
@@ -59,37 +60,54 @@ def test_english_filings_name_the_part_before_or_after():
         "Income tax expense〔所得税费用〕：2026 2,000；2025 1,800",
         "Net income〔净利润〕：2026 $8,204；2025 $9,902")))
     title = "Umbrella Example 2026年第三季度报告"
-    parts = "Online revenue increased 25% due to more visits. Revenue from Europe increased 25% due to new stores. "
+    parts = ("Online revenue increased 25% due to more visits. Revenue from Europe increased 25% due to new stores. "
+             "In Repairs, revenue increased 25% due to storms. ")
     whole = "Revenue increased $10.0 billion, or 25%, due to new stores."
     assert tell("收入", books, ("MD&A", parts + whole), title=title) == (whole, [])
     # 两位数的常常碰巧对上，涨了几成也要对得上。
     part = "Net income was $8.2 billion, up 20%, reflecting lower costs."
     whole = "Net income was $8.2 billion, down 17%, reflecting higher rent."
     assert tell("净利润", books, ("Retail segment", part), ("Overview", whole), title=title)[0] == whole
+    # 差得一样多是碰巧，前面写的总数对不上。
+    part = "Revenue was $17.3 billion, up $10.0 billion, due to new stores."
+    whole = "Revenue increased $10.0 billion, or 25%, due to more visits."
+    assert tell("收入", books, ("Retail segment", part), ("Overview", whole), title=title) == (whole, [])
 
 
-def test_a_total_told_without_a_reason_is_followed_by_what_moved_it_most():
-    """只报了净利润多了多少的，接着摆让它多出来最多的三项，一项一句，照先后。让它少了的不摆；净利润没怎么变、下面各项变得多的，
-    多了的少了的都摆。"""
-    total = "期内溢利为人民币 9 亿元，同比增长 25%。"
-    items = {
-        "毛利": "毛利由去年同期的人民币 14 亿元增加至人民币 17 亿元，主要由于雨伞卖得贵了。",
-        "研发": "研发费用由去年同期的人民币 1 亿元增加至人民币 4 亿元，主要由于招了人。",
-        "补助": "政府补助收益为人民币 0.3 亿元，同比增加人民币 0.1 亿元，主要由于新厂投产。",
-        "投资": "投资收益为人民币 3 亿元，去年同期为人民币 1 亿元，主要由于卖了一家联营公司的股权。",
-        "利息": "利息费用由去年同期的人民币 2 亿元减少至人民币 1 亿元，主要由于还了借款。",
-        "存货": "存货由去年末的人民币 5 亿元增加至人民币 9 亿元，主要由于备货。",
-    }
-    review = ("管理层讨论与分析", "\n".join(items.values()))
-    near, more = tell("净利润", BOOKS, review, ("管理层讨论与分析 › 期内溢利", total))
-    assert near == total and more == [items["毛利"], items["投资"], items["利息"]]
-    much = items["毛利"].replace("17", "20")
-    assert tell("净利润", BOOKS, ("管理层讨论与分析", f"{much}\n{items['研发']}\n{total}"))[1] == [much, items["研发"]]
-    # 问收入的，摆的是卖得多了的哪几样。
-    total = "收入为人民币 50 亿元，同比增长 25%，主要由于儿童雨伞的收入增加。"
-    sold = ["儿童雨伞收入由去年同期的人民币 10 亿元增加至人民币 18 亿元，主要由于新品卖得好。",
-            "维修服务收入由去年同期的人民币 1 亿元增加至人民币 3 亿元，主要由于门店多了。"]
-    assert tell("收入", BOOKS, review, ("业务回顾", "\n".join(sold)), ("业务回顾", total)) == (total, [total, *sold])
+@pytest.mark.parametrize("said", [
+    "Net cash from operating activities was $10.1 billion, as compared to net income of $8,204 million, due to timing.",
+    "Net income in 2026 included an after-tax gain of approximately $8.2 billion, due to the sale of a stake.",
+])
+def test_figures_of_something_else_in_the_same_sentence(said):
+    """和净利润比的是现金流；净利润后面写的是其中一笔。"""
+    books = ("Financial statements › Consolidated statements of income〔利润表〕", "\n".join((
+        "（In millions）", "Total revenue〔收入合计〕：2026 $50,120；2025 $40,100",
+        "Net income〔净利润〕：2026 $8,204；2025 $9,902")))
+    chunks = filing(books, ("Overview", said), title="Umbrella Example 2026年第三季度报告")
+    names = results.names([(1.0, ["净利润"])])
+    assert not results.Results.of(names, chunks, accounts.booked(chunks)).itself(said)
+
+
+ODD = BOOKS[0], BOOKS[1].replace("5,000,000；2025年 4,000,000", "5,210,000；2025年 4,130,000").replace(
+    "900,000；2025年 720,000", "912,000；2025年 733,000")
+
+
+def test_a_bare_figure_is_no_better_than_the_statement():
+    """只写了这一期是多少的，不如利润表里的一行，两年都有；写了去年是多少的先摆。"""
+    row_of_it = "收入：2026年 5,210,000；2025年 4,130,000"
+    assert tell("收入", ODD, ("业务回顾", "收入为人民币 52.1 亿元。")) == (row_of_it, [])
+    both = "2026年第三季度的收入为人民币52.1亿元，而2025年第三季度的收入为人民币41.3亿元。"
+    assert tell("收入", ODD, ("业务回顾", both)) == (both, [])
+
+
+def test_the_part_of_a_sentence_that_reports_it():
+    """「实现营业总收入……，净利润……，同比下降」：前面收入那几个数不要，前面没写数的连着哪一期一起要。"""
+    chunks = filing(ODD)
+    own = results.Results.of(results.names([(1.0, ["净利润"])]), chunks, accounts.booked(chunks)).own
+    said = "本季实现收入人民币 52.1 亿元，净利润 9.12 亿元，同比增长 24%。"
+    assert own(said) == "元，净利润 9.12 亿元，同比增长 24%。"
+    first = "本季度净利润为人民币 9.12 亿元。"
+    assert own(first) == first and own("儿童雨伞卖了人民币 9.12 亿元。") == ""
 
 
 def test_another_place_that_explains_the_total_itself_goes_alone():
@@ -102,64 +120,11 @@ def test_another_place_that_explains_the_total_itself_goes_alone():
     assert tell("净利润", BOOKS, ("业务回顾", rent), ("业务回顾", total), ("业务回顾", own)) == (total, [own])
 
 
-def moved(said: str, heading: str = "管理层讨论与分析", above: str = "") -> list[tuple[str, float]]:
-    """这一段话里的各项让利润多了几亿元。"""
-    chunks = filing(("合并利润表", above), (heading, said)) if above else filing((heading, said))
-    return [(one.name.strip(), round(one.by / 1e8, 2)) for one in movers.told(chunks)]
-
-
-@pytest.mark.parametrize(("said", "by"), [
-    ("研发费用由去年同期的人民币 30 亿元增加至人民币 45 亿元，主要由于招了人。", -15),
-    ("研发费用为人民币 45 亿元，去年同期为人民币 30 亿元，主要由于招了人。", -15),
-    ("研发费用同比增加人民币 15 亿元，至人民币 45 亿元，主要由于招了人。", -15),
-    ("研发费用为人民币 45 亿元，同比增长 50%，主要由于招了人。", -15),
-    ("2026年第二季度和去年同期的研发费用分别为人民币 40 亿元和人民币 30 亿元。", None),  # 没说为什么
-    ("研发费用为人民币 45 亿元，环比增长 50%，主要由于招了人。", None),  # 只和上一季比
-    ("投资由去年同期的亏损人民币 2 亿元变为收益人民币 3 亿元，主要由于股价上升。", 5),
-    ("存货由去年末的人民币 30 亿元增加至人民币 45 亿元，主要由于备货。", None),  # 利润表上没有
-    ("利润总额为人民币 -5 亿元，同比减少 150%，主要由于旧款停产。", -15),
-    ("Marketing expenses increased $726 million, or 20%, primarily due to more advertising.", -7.26),
-    ("Interest income was $1.2 billion and $0.9 billion in 2026 and 2025, respectively, due to higher rates.", 3),
-    ("Selling expenses were $3.0 billion for the three and nine months ended, compared to $2.0 billion.", None),
-])
-def test_how_much_an_item_added_to_the_profit(said, by):
-    assert [amount for _name, amount in moved(said)] == ([] if by is None else [by])
-
-
-def test_the_amount_is_taken_from_the_table_above_when_the_words_give_none():
-    """苹果：「iPhone net sales increased during 2026 compared to 2025 due to …」，多了多少在上面的表里。"""
-    table = "（In millions）\nFolding umbrellas：2026 $5,000；2025 $4,000\nTotal net sales：2026 $9,000；2025 $7,500"
-    said = "Folding umbrellas net sales increased during 2026 compared to 2025 due to higher sales of the new model."
-    [(name, by)] = moved(said, above=table)
-    assert name == said.partition(" due to")[0] and by == 10
-
-
 def test_a_rate_that_is_not_growth_does_not_decide_whose_it_is():
     """「净利率为 18%」不是涨了几成。"""
     said = "期内溢利为人民币 90 亿元，净利率为 18%，主要由于新开了门店。"
     books = BOOKS[0], BOOKS[1].replace("900,000；2025年 720,000", "9,000,000；2025年 7,200,000")
     assert tell("净利润", books, ("业务回顾", said)) == (said, [])
-
-
-def test_costs_that_grow_with_sales_say_nothing_about_the_profit():
-    grew = "营业成本由去年同期的人民币 26 亿元增加至人民币 30 亿元，主要由于卖得多了。"
-    share = grew.replace("主要由于卖得多了", "占收入百分比由 65.0% 减少至 60.0%，主要由于换了便宜的伞骨")
-    assert moved(grew) == [] and [by for _name, by in moved(share)] == [-4]
-
-
-def test_what_a_section_says_of_its_own_part_is_not_the_company_s():
-    """一个地区一节、每节都讲一遍「Footwear revenues」：话里没写是哪个地区的，单拿出来会当成整个公司的。"""
-    said = "Umbrella sales increased $300 million, or 10%, due to new stores."
-    named = "Greater China umbrella sales increased $200 million, or 10%, due to new stores."
-    title = "Umbrella Example 2026年第三季度报告"
-    chunks = filing(
-        ("Results › NORTH AMERICA › Sales", said), ("Results › GREATER CHINA › Sales", said),
-        ("Results › GREATER CHINA › Sales", named), title=title)
-    kept = movers._whole_company(chunks, movers.told(chunks))
-    assert [one.said[-1][1].strip() for one in kept] == [named]
-    alone = filing(
-        ("Results › NORTH AMERICA › Sales", said), ("Results › GREATER CHINA › Sales", "No change."), title=title)
-    assert len(movers._whole_company(alone, movers.told(alone))) == 1
 
 
 def test_no_gross_margin_reported_is_answered_by_the_cost_of_sales():
@@ -251,6 +216,7 @@ def test_which_line_of_the_income_statement_a_row_is():
     "雨伞毛利率：2026年 25.1%；2025年 25.0%；变动 稳定", "每股盈利：2026年 3.84元；2025年 3.10元",
     "Other income：2026 $12；2025 $1；变动 Not meaningful",
     "营业收入：本期 444；同比 -37.68%（注1）；年初至今 3,285（注）",
+    "雨伞毛利率：2026年 25.1%；2025年 25.3%；百分比变动 同比 (0.2)个百分点",
 ])
 def test_cells_that_are_signs_words_or_units(line):
     cells = row(line)
