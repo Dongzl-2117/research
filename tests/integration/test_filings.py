@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 import arranging
 from researchlib import ask as ask_module
-from researchlib import ask_forms, ask_gather, digest, embeddings, mechanism, retrieval, views
+from researchlib import ask_forms, ask_gather, digest, embeddings, mechanism, rerank, retrieval, views
 from researchlib.boilerplate import rewash
 from researchlib.filings import convert, crawl
 from researchlib.filings.accounts import FIGURES
@@ -350,6 +350,34 @@ def test_filings_join_the_results_without_pushing_articles_out(conn, site, setti
     after = retrieval.retrieve(conn, text, everyone, sources, budget=budget).passages
     notes, places = split(after)
     assert set(notes) == {passage.article_id for passage in before} and 0 < len(places) <= 4
+
+
+def test_reading_the_front_again_moves_articles_only(conn, site, settings):
+    """小模型只读文章：文章之间的先后和没有财报时一样，每一份财报留在原来的位置。"""
+    everyone, written, sources = _notes_and_many_filings(conn, site, settings)
+    text = "存货周转天数"
+
+    def found(scope):
+        return retrieval.search_fragments(conn, text, scope, sources, limit=40).fragments
+
+    before = found(everyone)
+    read = []
+
+    def reversing(_question, passages):
+        read.append(passages)
+        return lambda: list(range(len(passages)))
+
+    rerank.use_scorer(reversing)
+    try:
+        after, alone = found(everyone), found(written)
+    finally:
+        rerank.use_scorer(None)
+    assert [len(passages) for passages in read] == [12, 12]
+    filed = {place: one.article_id for place, one in enumerate(before) if one.source_id == SOURCE}
+    assert {place: one.article_id for place, one in enumerate(after) if one.source_id == SOURCE} == filed
+    notes = [one.article_id for one in after if one.source_id != SOURCE]
+    assert notes == [one.article_id for one in before if one.source_id != SOURCE][::-1]
+    assert notes == [one.article_id for one in alone]
 
 
 def test_articles_and_filings_are_fetched_separately(conn, site, settings, monkeypatch):

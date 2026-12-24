@@ -238,7 +238,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
 
     laid = [(fragment, lay(fragment)) for fragment in fragments]
     if not (inside and by_position):
-        laid = _best_first(laid, official, lay, groups)
+        laid = _best_first(laid, official, lay, groups, reread=found.reread)
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
@@ -287,8 +287,9 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
     return readable.filed(shown, rows=0 if fragment.table else TABLE_ROWS)
 
 
-def _best_first(laid: list, official: set[str], lay, groups=()) -> list:
-    """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排。
+def _best_first(laid: list, official: set[str], lay, groups=(), *, reread: bool = False) -> list:
+    """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排。小模型读过再排的（reread）不调先后：盲读过的
+    344 段上，按摆出来的几句比，和随便排差不多。
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
     按意思找来的（一个词都没写到）没法这样比，取中间；公司财报的表格满是「利润」「成本」，也取中间。
@@ -301,7 +302,10 @@ def _best_first(laid: list, official: set[str], lay, groups=()) -> list:
         known = shown.answers and fragment.source_id not in official
         return -fragment.score * (0.5 + 0.5 * shown.answers if known else 0.75)
 
-    out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
+    if reread:
+        out = _told_once(laid, lay, groups)
+    else:
+        out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:

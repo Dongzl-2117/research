@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from itertools import chain, islice, pairwise, tee
 from zoneinfo import ZoneInfo
 
-from researchlib import embeddings, people, query_words, wordings
+from researchlib import embeddings, people, query_words, rerank, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, payout, regions, results, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
@@ -3560,6 +3560,7 @@ class FragmentResult:
     scope: Scope | None = None
     article_total: int = 0  # 只在一篇里找时：这篇里一共几处
     listed: dict[str, int] = field(default_factory=dict)  # 列表里的片段来自各来源的几篇
+    reread: bool = False  # 排在前面的是小模型读过再排的（_reread），页面不用再按摆出来的几句调先后
 
 
 def _lang_group(ord_: int) -> int:
@@ -3724,6 +3725,59 @@ def cap_per_article(fragments: list[Fragment], per_article: int = FRAGMENT_PER_A
     return listed
 
 
+# 小模型把问题和原文放在一起读过再排的（rerank.py），是排在前面的这么多段文章。
+REREAD = 40
+# 小模型只看答没答上，讲没讲这门生意怎么运转看 chunk_mechanism 的分，折成小模型的几分：讲透的加，没在讲的减。
+REREAD_MECHANISM: dict[int | None, float] = {2: 1.7, 1: 0.0, 0: -1.1, None: 0.0}
+
+
+def _as_asked(query: Query, scope: Scope, chosen: Scope) -> str:
+    """小模型读的问题。只在他名下找的，把名字拿掉：方伟自己写的段落里不会写「方伟」。排除的词也拿掉。"""
+    text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.raw))
+    if scope.source_ids != chosen.source_ids:
+        for name in query.authors:
+            text = text.replace(name, " ")
+    return " ".join(text.split()) or query.raw
+
+
+def _reread(
+    question: str, fragments: list[Fragment], official: frozenset[str],
+) -> Callable[[], tuple[list[Fragment], bool]]:
+    """排在前面的几十段文章，小模型一段一段读过再排，更后面的跟在后面。马上开始读，返回等它读完、排好的函数；
+    没读成的照原来的先后，第二个是 False。
+
+    财报不读，留在原来的位置：它们谁在前看报告期和表格，文章的先后也不因为它们变。排完以后第几位还是第几位原来的分，
+    页面和接口接着按分数做的事照旧。
+    """
+    places = [place for place, fragment in enumerate(fragments) if fragment.source_id not in official][:REREAD]
+    read = rerank.begin(question, [
+        f"《{one.title}》{one.heading if one.heading != one.title else ''}\n{one.peak.body or ''}"
+        for one in (fragments[place] for place in places)
+    ])
+
+    def ranked() -> tuple[list[Fragment], bool]:
+        marks = read()
+        if marks is None:
+            return fragments, False
+        better = sorted(range(len(places)), key=lambda number: (
+            -marks[number] - REREAD_MECHANISM.get(fragments[places[number]].peak.mechanism, 0.0), number))
+        out = list(fragments)
+        for place, number in zip(places, better, strict=True):
+            out[place] = replace(fragments[places[number]], score=fragments[place].score)
+        return _more_last(out), True
+
+    return ranked
+
+
+def _more_last(fragments: list[Fragment]) -> list[Fragment]:
+    """「这篇还有 N 处」写在这篇排在最后的一段上。"""
+    more = {fragment.article_id: fragment.more for fragment in fragments if fragment.more}
+    out: list[Fragment] = []
+    for fragment in reversed(fragments):
+        out.append(replace(fragment, more=more.pop(fragment.article_id, 0)))
+    return out[::-1]
+
+
 # 截图里作者没开口、都是别人在说的（群友、转发的帖子、豆包的回答），排序时打的折。问的就是说话的那个人时不打。
 BORROWED_SHARE = 0.6
 # 去掉别人说的以后，作者自己的话不到这么多个字的不列：聊天截图里只剩一句「对的」，没有东西可读。
@@ -3808,14 +3862,19 @@ def search_fragments(
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
     fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
+    # 小模型在别的线程里读，数篇数、认财报的几条 SQL 不用等它。
+    reread = None if effective.article_id is not None else _reread(
+        _as_asked(sought, scope, effective), cap_per_article(fragments), official)
     counts = full_match_counts(conn, query, effective)
-    if effective.article_id is not None:
+    read = False
+    if reread is None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
         article_total = len(listed)
     else:
-        listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
         ahead, part = _filings_ahead(
             conn, query, effective, official, company_rows, alone=query.overview and within is effective)
+        listed, read = reread()
+        listed = hold_back(listed, official, official_share(query, effective))
         shown = {filing.article_id: {block.ord for block in filing.blocks} for filing in ahead}
         listed = ahead + [
             fragment for fragment in listed if fragment.article_id not in shown
@@ -3833,4 +3892,5 @@ def search_fragments(
         scope=effective,
         article_total=article_total,
         listed=dict(Counter(article_sources.values())),
+        reread=read,
     )

@@ -101,6 +101,9 @@ def test_a_passage_that_answers_goes_before_one_that_only_mentions():
         (2, 11.7), (1, 12.3), (4, 11.5), (2, 9.0), (3, 11.0)]
     # 「这篇还有三处」跟在这篇的最后一条后面。
     assert [piece.more for piece, _shown in out] == [0, 0, 0, 3, 0]
+    # 小模型读过再排的不调先后，「这篇还有三处」照样跟在最后一条后面。
+    out = search_pages._best_first(laid, {"filing"}, None, reread=True)
+    assert [(piece.article_id, piece.more) for piece, _shown in out] == [(1, 0), (2, 0), (3, 0), (4, 0), (2, 3)]
     # 搜的就是财报的，那几份不比分数，字一样也都列着。
     figures = "（人民币千元）\n收入：2026年 5,472；2025年 4,111\n毛利：2026年 2,472；2025年 2,111"
     same = readable.Shown((((figures, ""),),), len(figures), 0)
