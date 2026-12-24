@@ -89,6 +89,29 @@ def test_the_unit_line_printed_on_every_page_is_not_a_running_title():
     assert "Example Holdings Inc." not in said and said.count("CONSOLIDATED BALANCE SHEETS") == 1
 
 
+@pytest.mark.parametrize(("first", "second"), [
+    ("The net gain is primarily from an upward adjustment in the price of our preferred stock in",
+     "Example Labs and the reclassification of gains."),
+    ("Revenue was $4 billion, down 4% from a year ago, driven by lower revenue in Commodities,",
+     "Rates and Credit, largely offset by higher revenue in Equities."),
+    ("Amortization was $268 million and $3,051 million for the two quarters ended May 3, 2026 and",
+     "May 4, 2025, respectively."),
+    ("Our sales are made through distributors, original equipment manufacturers, or",
+     "ODMs, and system integrators which we partner with."),
+    ("Cost of revenues rose with data center costs, depreciation and the cost of content", "acquisition for videos.")])
+def test_a_sentence_that_runs_over_a_page_is_one_paragraph(first, second):
+    assert _said(_p(LONG), _p(first), BREAK, _p(second), _p(LONG)) == [LONG, f"{first} {second}", LONG]
+
+
+@pytest.mark.parametrize(("first", "second"), [
+    ("Cost of revenues includes the cost of content, equipment, network capacity and energy; and", "Third-party fees."),
+    ("Total operating income increased for the quarter compared with the same quarter of last year",
+     "Operating expenses are as follows"),
+    ("We expect the investment to change our results in the quarters ahead, and in", "• Services and other")])
+def test_what_starts_anew_on_the_next_page_stays_apart(first, second):
+    assert _said(_p(LONG), _p(first), BREAK, _p(second), _p(LONG)) == [LONG, first, second, LONG]
+
+
 def test_running_titles_of_one_part_go_and_sub_headings_stay():
     """「附注（续）」只印在附注那一截；每个分部都有的小标题「Operating margin」碰巧也常在页头。"""
     pages = [f"{_p(f'{LONG} Part {n}.')}{BREAK}" for n in range(60)]

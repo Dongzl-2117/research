@@ -423,7 +423,10 @@ _SAID_ONCE = re.compile(
 _MONEY = re.compile(r"元|港币|美元|人民币|RMB|USD|HK\$|US\$")
 # 前面挨着数字的是一笔钱（行名里的「人民币20亿元」），没有说这张表的单位。
 _SCALE = re.compile(r"(?<!\d)(?<!\d )[百千万亿](?:元|美元|港元|计)|百万(?=[，,）)\s]|$)|单位[:：]")
-_TABLE_LINE = re.compile(r"[（(]?(?:金额)?单位[:：]|币种[:：]|[□☐√☑✓✔]")  # 这两种行跟着后面那张表，每页都有也不是页眉
+# 这两种行跟着后面那张表，每页都有也不是页眉。
+_TABLE_LINE = re.compile(r"[（(]?(?:金额|货币)?单位[:：]|币种[:：]|[□☐√☑✓✔]")
+# 单位前面的日期：「2026年6月30日 人民币千元」「2026年1-6月 人民币千元」「2025年度 人民币元」。
+_OF_PERIOD = r"(?:(?:截至)?\d{4}年(?:度|[\d年月日至止个期间一二三四五六七八九十–—-]{1,24})\s*)"
 _COUNTED = re.compile(r"[（(](?:人|股|辆|台|家|吨|件|个|名)[)）]|人数|股数|股份数|数目|数量|产量|销量|库存量")
 # 数后面自己写着「元」的（「5,000,000美元」）不用另说单位。
 _AN_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})++(?!\d|\s?(?:元|美元|港元|人民币元))")
@@ -478,7 +481,7 @@ def with_page_units(blocks: list[Block], units: dict[int, str], market: str) -> 
         if said and _has_amounts(block.table) and not (
                 _says_unit(block.table) if market == "cn" else _says_scale(block.table)):
             above = out[-1].text.strip() if out and out[-1].kind != "t" else ""
-            if not (_UNIT.match(above) or _UNIT_HEAD.match(above)):
+            if not _is_unit(above):
                 out.append(Block("p", block.page, said))
         out.append(block)
     return out
@@ -509,6 +512,8 @@ def _running_lines(blocks: list[Block]) -> set[int]:
     return out
 
 
+# 附注头一页的「财务报表附注」：下面那行「（金额单位：人民币百万元）」管着整个附注。
+_NOTES_BEGIN = re.compile(r"(?:合并)?(?:财务)?报表(?:附注|注释)")
 # 每页页首都印着的节名，头一次的留着，choose 靠它知道讲到哪一节：「重要会计政策信息」下面是「(A) 遵例声明」。
 _RUNNING_SECTION = re.compile(r"附注|注释|会计政策|^(?:董事会|企业管治|管理层)")
 
@@ -521,10 +526,11 @@ def notes_ready(blocks: list[Block], market: str) -> list[Block]:
     out: list[Block] = []
     unit = ""    # 整节只说一次的
     direct = ""  # 这个标题下面，上一张表头顶写着的
+    under = 0    # 单位下面隔着标题才是表的，那个标题的级别
     for index, block in enumerate(blocks):
         if block.kind == "t":
             above = out[-1].text.strip() if out and out[-1].kind != "t" else ""
-            if _UNIT.match(above) or _UNIT_HEAD.match(above):
+            if _is_unit(above):
                 direct = above
             elif _has_amounts(block.table) and not says(block.table):
                 at_end = _UNIT_AT_END.search(above)
@@ -536,7 +542,15 @@ def notes_ready(blocks: list[Block], market: str) -> list[Block]:
         style, _number, title = style_of(text)
         on_table = index + 1 < len(blocks) and blocks[index + 1].kind == "t"
         if block.kind == "h":
-            direct = ""
+            # 「单位：千元」写在「资产负债表」「利润表」几个小标题前面的，这几张表都归它管
+            if market == "cn" and style == "plain" and out and _is_unit(out[-1].text.strip()):
+                under = block.level
+            elif not (style == "plain" and block.level == under):
+                direct, under = "", 0
+        elif market == "cn" and not on_table and _tells_unit(block) and not _once(text):
+            direct = text  # 和表中间隔着一句「注：……」
+            if index and _NOTES_BEGIN.fullmatch(title_only(blocks[index - 1].text)):
+                unit = _short_unit(text)
         if style == "chapter":
             unit = ""
         elif market == "cn" and len(text) <= 400 and (said := _once(text)):
@@ -570,9 +584,11 @@ _TICKED_NO = re.compile(r"[√☑✓✔](?:不适用|否)")
 _QUESTION_LINE = re.compile(r"[^。]{1,90}$")
 _SEE_ELSEWHERE = re.compile(r"(?:具体|详情)?(?:内容|情况)?(?:请)?(?:详见|参见|参阅|请见)[^。；]{0,60}[。.]?$")
 _EMPTY = re.compile(r"^(?:不适用|无|/|-|—)[。.]?$")
+# 「单位：元」「2026年6月30日 人民币千元」「人民币百万元，百分比除外」
 _UNIT = re.compile(
-    r"^[（(]?\s*(?:(?!.*[。；;])\S.{1,40}?\s+(?=单位[:：]))?(?:(?:金额)?单位[:：]\s*\S.*|(?:除.{2,20}外[,，])?(?:金额)?(?:单位)?(?:均)?(?:以|为)?人民币(?:百万|千|亿|万)?元"
-    r"(?:列示)?|币种[:：].*)[)）]?$")
+    r"^[（(]?\s*(?:(?!.*[。；;])\S.{1,40}?\s+(?=单位[:：]))?(?:(?:金额|货币)?单位[:：]\s*\S.*"
+    rf"|{_OF_PERIOD}?(?:除.{{2,20}}外[,，])?(?:金额)?(?:单位)?(?:均)?(?:以|为)?人民币(?:百万|千|亿|万)?元"
+    r"(?:列示)?(?:[,，][^。,，]{2,16}除外)?|币种[:：].*)[)）]?$")
 _COVER = re.compile(
     r"对本公[告布].{0,6}内容.{0,4}概不负责|^本公[告布].{0,60}前瞻性(?:陈述|声明)|证券诉讼改革法"
     r"|^[（(]?于.{2,40}注册成立|^[（(]?股份代号|^[（(]以不同投票权控制|^承董事会命|^于本公告日期"
@@ -640,14 +656,17 @@ _SMALL_NAME = re.compile(r"\s*(?:分.{1,6}情况|(?:合并)?(?:资产负债表|�
 
 
 def _tells_unit(block: Block) -> bool:
-    return block.kind == "p" and len(block.text) <= 60 and bool(
-        _UNIT.match(block.text.strip()) or _UNIT_HEAD.match(block.text.strip()))
+    return block.kind == "p" and len(block.text) <= 60 and _is_unit(block.text.strip())
+
+
+def _is_unit(text: str) -> bool:
+    return bool(_UNIT.match(text) or _UNIT_HEAD.match(text))
 
 
 def _short_unit(text: str) -> str:
     """「单位：万元 币种：人民币」写成「人民币万元」，和港股公告的写法一样。"""
     text = re.sub(r"\s+", " ", re.sub(r"^[（(]|[)）]$", "", text.strip())).strip()
-    text = re.sub(r"^编制单位[:：].*?(?=\s单位[:：])", "", text).strip()
+    text = re.sub(rf"^编制单位[:：].*?(?=\s单位[:：])|^{_OF_PERIOD}(?=人民币)", "", text).strip()
     both = re.fullmatch(r"(?:金额)?单位[:：]\s*([^\s,，]+)[\s,，]*币种[:：]\s*(\S+?)(?:\s*审计类型[:：]\S+)?", text)
     return f"{both[2]}{both[1]}" if both else text
 

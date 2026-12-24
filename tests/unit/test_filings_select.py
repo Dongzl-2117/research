@@ -517,6 +517,37 @@ def test_a_table_split_in_two_keeps_the_unit_of_its_first_part():
     assert [b.table.rows[0][0] for b in tidy(ready) if b.kind == "t"] == ["（人民币元）", "（人民币元）", ""]
 
 
+def cn_names(blocks) -> list[str]:
+    return [block.table.rows[0][0] for block in tidy(notes_ready(blocks, "cn")) if block.kind == "t"]
+
+
+def test_a_unit_with_a_note_between_it_and_its_table():
+    amounts = grid(["资产", "期末"], ["货币资金", "5,472,839"])
+    note = para("注：标着#号的是补充披露。")
+    assert cn_names([head("合并资产负债表"), para("2026年6月30日  人民币千元"), note, amounts,
+                     head("股东情况"), grid(["", "持有"], ["甲", "5,472,839"])]) == ["资产（人民币千元）", ""]
+
+
+def test_a_unit_above_several_small_headings_covers_their_tables():
+    amounts = ["2026年1-9月"], ["货币资金", "5,472,839"]
+    tables = [grid(["项目", *amounts[0]], amounts[1]) for _ in range(4)]
+    names = cn_names([
+        head("2.3 主要财务数据大幅度变动的情况", 5), para("单位：千元"),
+        head("资产负债表", 2), tables[0], head("利润表", 2), tables[1], head("现金流量表", 2), tables[2],
+        head("2.4 其他情况", 5), tables[3]])
+    assert names == ["项目（单位：千元）"] * 3 + ["项目"]
+
+
+def test_a_unit_under_the_title_of_the_notes_covers_all_of_them():
+    amounts = ["", "2026年6月30日"], ["原材料", "5,472"]
+    title = [para("某某股份有限公司"), para("财务报表附注"), para("(金额单位：人民币百万元)")]
+    blocks = [head("第八节 财务报告", 2), *title, head("一、 公司基本情况"), para("本公司在某地成立。"),
+              head("五、 合并财务报表主要项目注释(续)"), head("7、 存货", 4), grid(*amounts),
+              head("8、 固定资产", 4), grid(*amounts)]
+    assert cn_names(blocks) == ["（金额单位：人民币百万元）"] * 2
+    assert cn_names([*blocks, head("第九节 其他", 2), grid(*amounts)])[-1] == ""
+
+
 def hk_names(blocks, units=None) -> list[str]:
     """港股一份转完以后，每张表头第一格写着什么。"""
     _body, picked = filing_article(Filing(9, blocks, Counter(), units=units or {}), "hk", whole=True)
@@ -604,6 +635,11 @@ def test_a_unit_said_once_in_the_middle_of_a_paragraph():
     ("编制单位：某某股份有限公司 2026年3月31日 单位：元", "单位：元"),
     ("单位：千元 币种：人民币 审计类型：未经审计", "人民币千元"),
     ("利润表 单位：元", "利润表 单位：元"),
+    ("2026年6月30日  人民币千元", "人民币千元"),
+    ("2026年1-6月  人民币千元", "人民币千元"),
+    ("截至2026年6月30日止六个月期间 人民币元", "人民币元"),
+    ("货币单位：人民币千元", "货币单位：人民币千元"),
+    ("人民币百万元，百分比除外", "人民币百万元，百分比除外"),
 ])
 def test_a_unit_written_after_something_else_on_the_line(line, caption):
     [table] = tidy([para(line), grid(["项目", "本期"], ["营业收入", "5,472,839"])])

@@ -1316,11 +1316,18 @@ def _rank_titles(items: list) -> None:
 # ---------------------------------------------------------------- 接段落
 
 
+# 话停在这样的词上，后面一定还有：「preferred stock in | Anthropic and …」。「…; and」后面是另起一行的下一条，不算
+_LEFT_HANGING = re.compile(
+    r"(?:,|[^;] (?:and|or)|\b(?:in|the|of|to|for|with|by|an?|our|from|on|at|as|is|are|was|were|that|which|its|their"
+    r"|we|between|including|under|over|into|than))$")
+
+
 def _goes_on(prev: _Para, para: _Para) -> bool:
-    """一句话被翻页切成两截：前一截没有句号，后一截小写开头。"""
+    """一句话被翻页切成两截：前一截没有句号，后一截小写开头；停在「in」「the」、逗号上的，后一截从一个名字起头也是。"""
     return (not prev.level and not para.level and not prev.row and not para.row and para.page > prev.last_page
             and len(prev.text) > 60 and not re.search(r"[.!?:;][”\")]?$", prev.text)
-            and re.match(r"[a-z$(\d]", para.text) is not None)
+            and (re.match(r"[a-z$(\d]", para.text) is not None
+                 or _LEFT_HANGING.search(prev.text) is not None and re.match(r"[A-Z]", para.text) is not None))
 
 
 def _join(items: list) -> list:
