@@ -279,6 +279,27 @@ def test_the_name_of_a_table_does_not_claim_rows_under_another_heading():
     assert shown.text == "\n".join(["（接上表：单位：元）", *lines[2:]])
 
 
+def test_a_row_is_shown_with_the_part_of_the_company_it_belongs_to():
+    """「Operating income」每个分部各写一行：只摆后面那一行，不写在「Online」下面，会当成整个公司的。"""
+    lines = ["（in millions〔百万美元〕）", "Stores：", "Net sales〔净销售收入〕：2026年 480",
+             "Operating income〔经营利润〕：2026年 48", "Online：", "Outside the region：",
+             "Net sales〔净销售收入〕：2026年 95", "Operating income〔经营利润〕：2026年 9",
+             "Total operating income：2026年 57", "Shares outstanding：2026年 12",
+             "Current liabilities〔流动负债〕：", "Accounts payable〔应付账款〕：2026年 31",
+             "Long-term assets：", "Goodwill〔商誉〕：2026年 70"]
+
+    def shown(row: int) -> list[str]:
+        return readable.filed(readable.quoted(lines, [lines[row]])).text.split("\n")
+
+    assert shown(3) == [lines[0], "Stores：", lines[3]]
+    assert shown(7) == [lines[0], "Online：", "Outside the region：", lines[7]]  # 挨着写的两个，一层套一层
+    assert shown(8) == [lines[0], lines[8]] and shown(9) == [lines[0], lines[9]]  # 合计、合计后面的，不在它下面
+    assert shown(11) == [lines[0], lines[11]] and shown(13) == [lines[0], lines[13]]  # 看行名就知道的不写
+    # 中文的表照模板空着的行和小标题一个样，不当小标题摆。
+    sheet = ["（单位：元）", "拆出资金：", "应收票据：期末余额 25", "应收账款：期末余额 150"]
+    assert readable.filed(readable.quoted(sheet, [sheet[3]])).text.split("\n") == [sheet[0], sheet[3]]
+
+
 @pytest.mark.parametrize("text, whole", [
     ("renewal rates were 90.0% worldwide.", True), ('He said "we never raise prices."', True), ("Why?", True),
     ("货卖得便宜。", True), ("when combined with the operating efficiencies,", False), ("货卖得便宜，", False),
