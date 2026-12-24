@@ -205,7 +205,7 @@ IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、�
 """
 # 没译成的（模型那边没答，译文里的数对不上）以后每晚再补一次，补过这么多次还不行就只摆英文。
 CHINESE_TRIES = 3
-_NO_CHINESE = "第 {} 处的中文："
+_NO_CHINESE = "处的中文："
 
 # 说哪一项多了少了多少：「增值服务业务毛利同比增长22%，受益于……」「Other revenue decreased $218 million」。定稿时标
 # 出来，一共最多留一处：概览下一块摆的就是这个，几处都是它，读完还是不知道这门生意怎么做（12-25 腾讯五处里有四处）。
@@ -523,7 +523,7 @@ def in_chinese(
         settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True)
     for at, text in chinese.items():
         words[at - 1]["zh"] = text
-    return [f"{_NO_CHINESE.format(at)}{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
+    return [f"第 {at} {_NO_CHINESE}{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
 
 
 # —— 存和取。论点下面的「公司说」（on_theses.py）也用 ——
@@ -687,7 +687,7 @@ def fill(
     conn.commit()  # 等模型的时候不占着事务
     words, stats = row["words"], row["stats"]
     wrong = in_chinese(settings, about.format(job["title"]), words, usage, stats.get("kept", ()), again=again)
-    before = [one for one in stats.get("wrong", ()) if _NO_CHINESE.split("{}")[1] not in one]
+    before = [one for one in stats.get("wrong", ()) if _NO_CHINESE not in one]
     conn.execute(
         f"UPDATE {table} SET words = %s, stats = %s WHERE id = %s",
         (Jsonb(words), Jsonb({**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + 1}), row["id"]))
