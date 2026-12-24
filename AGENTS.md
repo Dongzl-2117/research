@@ -22,6 +22,7 @@
 | 搜索页：一段原文先摆哪几句、展开、交给 AI | [docs/search-page.md](docs/search-page.md) |
 | 检索、排序、向量、段落打分 | [docs/retrieval.md](docs/retrieval.md) |
 | 问库、摘要、判断、论点、公司页、接口、模型和费用 | [docs/llm.md](docs/llm.md) |
+| 公司研究报告（照苹果改写稿给每家写一份） | [docs/company-report.md](docs/company-report.md) |
 | 译制、中英对照 | [docs/translate.md](docs/translate.md)、[docs/bilingual-mapping-2026-11-02.md](docs/bilingual-mapping-2026-11-02.md) |
 | 识图 | [docs/ocr.md](docs/ocr.md) |
 | 阅读页展示、订阅地址遮盖、OCR 引用 | [docs/article-preservation-2026-11-01.md](docs/article-preservation-2026-11-01.md) |
