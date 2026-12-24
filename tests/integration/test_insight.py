@@ -359,6 +359,8 @@ def test_opening_pages_never_starts_paid_work(conn, settings, monkeypatch):
         f"/companies/{company['id']}",
         f"/companies/{company['id']}?tab=views",
         f"/companies/{company['id']}?tab=articles",
+        f"/companies/{company['id']}?tab=filings",
+        "/filings",
         "/api/v1/articles",
         f"/api/v1/articles/{late_id}",
         f"/api/v1/companies/{company['id']}",

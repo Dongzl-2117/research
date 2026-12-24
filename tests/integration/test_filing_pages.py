@@ -1,0 +1,348 @@
+"""财报区、公司页、文章页上的财报：从存一份财报到页面上写着什么。数字都是编的，数据库是真的。"""
+
+import json
+import random
+import re
+from dataclasses import replace
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+
+from researchlib.filings import books, convert
+from researchlib.filings.library import Converted, save
+from researchlib.filings.notices import Company, Notice
+from researchlib.ingest.model import ParsedDoc
+from researchlib.ingest.store import store_documents
+from researchlib.mentions import CompanyMatcher, load_company_rows
+from researchlib.sources import load_sources
+from researchlib.web.app import create_app
+
+HONG_KONG = ZoneInfo("Asia/Hong_Kong")
+SOURCE, NAME = "company-filings", "泡泡玛特"
+COMPANY = Company(NAME, "hk", "09992", "1000068054", date(2026, 1, 1))
+QUARTER = "截至9月30日止三个月"
+YEAR = "截至12月31日止年度"
+FILLER = "春夏秋冬山水风云天地日月早晚店铺街道人群队伍货架颜色声音灯光价格数量位置方向"
+
+
+def body(period: str, year: int, *, sold=(1000, 800), net=(150, 180), more: str = "") -> str:
+    """一份港股公告：管理层讨论、利润表、现金流量表。收入、净利润是这一期和上年同期的，人民币百万元。"""
+    (now, then), (kept, before) = sold, net
+    head = f"| （{period}，人民币百万元） | {year}年 | {year - 1}年 |\n| --- | --- | --- |"
+    # 毛利四成，去年四成五；剩下的都算研发开支。
+    margin, margin_before = round(now * 0.4), round(then * 0.45)
+    return f"""## 管理层讨论及分析
+
+盲盒的收入同比增长{round((now * 0.7) / (then * 0.6) * 100 - 100, 1)}%，主要由于新开了两百家门店。{more}
+
+{head}
+| 盲盒 | {now * 0.7:.0f} | {then * 0.6:.0f} |
+| 毛绒玩具 | {now * 0.3:.0f} | {then * 0.4:.0f} |
+| 收入总额 | {now} | {then} |
+
+## 财务资料
+
+### 综合收益表
+
+{head}
+| 收入 | {now} | {then} |
+| 收入成本 | ({now - margin}) | ({then - margin_before}) |
+| 毛利 | {margin} | {margin_before} |
+| 研发开支 | ({margin - kept}) | ({margin_before - before}) |
+| 期内盈利 | {kept} | {before} |
+
+### 综合现金流量表
+
+{head}
+| 经营活动所得现金净额 | {kept + 20} | {before + 10} |
+"""
+
+
+def filed(conn, title: str, end: date, span: str, day: date, text: str, company: Company = COMPANY) -> int:
+    """存一份转好的财报，走正式的那条路。"""
+    notice = Notice(
+        company, end, span, f"{company.name}{title}", title,
+        datetime(day.year, day.month, day.day, 16, tzinfo=HONG_KONG),
+        f"https://www1.hkexnews.hk/listedco/{end:%Y%m}{span}.pdf")
+    save(conn, SOURCE, Converted(notice, text, 12, "sha", convert.VERSION), CompanyMatcher(load_company_rows(conn)))
+    conn.commit()
+    row = conn.execute(
+        "SELECT id FROM articles WHERE source_id = %s AND external_id = %s", (SOURCE, notice.external_id)).fetchone()
+    return row["id"]
+
+
+@pytest.fixture
+def reports(conn) -> dict[str, int]:
+    """一家公司的三份：2025 年年报、2026 年第二季度、第三季度。"""
+    return {
+        "year": filed(conn, "2025年年度报告", date(2025, 12, 31), "FY", date(2026, 3, 25),
+                      body(YEAR, 2025, sold=(3000, 2000), net=(600, 500))),
+        "second": filed(conn, "2026年第二季度业绩公告", date(2026, 6, 30), "Q", date(2026, 8, 20),
+                        body("截至6月30日止三个月", 2026, sold=(900, 700), net=(200, 150))),
+        "third": filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18), body(QUARTER, 2026)),
+    }
+
+
+@pytest.fixture
+def client(settings, conn):
+    conn.commit()
+    with TestClient(create_app(settings), follow_redirects=False) as opened:
+        yield opened
+
+
+def company_id(conn) -> int:
+    return conn.execute("SELECT id FROM companies WHERE name_zh = %s", (NAME,)).fetchone()["id"]
+
+
+def written(conn, settings, name: str, at: datetime, text: str = "", source_id: str = "fangwei-mp") -> int:
+    """一位作者写的一篇文章。"""
+    source = next(item for item in load_sources(settings.sources_path) if item.id == source_id)
+    # 每篇的字都不一样，不然认成同一篇的重复稿。
+    words = random.Random(name)
+    text = text or "".join(f"{NAME}{''.join(words.choices(FILLER, k=30))}。" for _ in range(8))
+    doc = ParsedDoc(external_id=name, title=name, published_at=at, raw_meta={}, image_refs=[], body_md=text)
+    report = store_documents(conn, source=source, docs=[doc], data_dir=settings.data_dir, archive_files=1,
+                             images_in_archive=0, errors=[])
+    assert not report.errors, report.errors
+    conn.commit()
+    return conn.execute("SELECT id FROM articles WHERE external_id = %s", (name,)).fetchone()["id"]
+
+
+def judged(conn, article_id: int, judgment: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO company_views (article_id, company_id, content_hash, prompt_version, judgment, stance, quote)
+        SELECT id, %s, content_hash, 2, %s, 'positive', %s FROM articles WHERE id = %s
+        """, (company_id(conn), judgment, judgment, article_id))
+    conn.commit()
+
+
+def plain(html: str) -> str:
+    """页面上的字，标签换成空格，连着的空白并成一个。"""
+    return re.sub(r"\s+", " ", re.sub("<[^>]+>", " ", html))
+
+
+def section(page: str, start: str, end: str = "</section>") -> str:
+    assert start in page, start
+    return page.split(start, 1)[1].split(end, 1)[0]
+
+
+# —— 财报区 ——
+
+
+def test_the_filings_page_has_one_line_for_each_company(conn, client, reports):
+    page = client.get("/filings").text
+    rows = page.split('<li class="fl-row"')[1:]
+    assert len(rows) == 1
+    said = plain(rows[0])
+    for words in (NAME, "2026年第三季度", "收入 10.0 亿元 +25%", "净利润 1.50 亿元 −17%", "11-18", "3 份"):
+        assert words in said, (words, said)
+    assert f'href="/companies/{company_id(conn)}?tab=filings"' in rows[0]
+    assert f'href="/articles/{reports["third"]}?chunk=' in rows[0]
+    # 哪一页的导航上都有。
+    assert client.get("/").text.count('href="/filings"') == 2
+    assert 'href="/filings" aria-current="page"' in page
+
+
+def test_one_box_finds_a_company_or_searches_the_filings(conn, client, reports):
+    shelf = f"/companies/{company_id(conn)}?tab=filings"
+    for typed in (NAME, "09992", "POP MART"):
+        found = client.get("/filings", params={"q": typed})
+        if found.status_code == 303:
+            assert found.headers["location"] == shelf
+    assert client.get("/filings", params={"q": NAME}).headers["location"] == shelf
+    text = client.get("/filings", params={"q": "存货周转"})
+    assert text.status_code == 303 and text.headers["location"].startswith("/search?author=")
+    assert len(client.get("/filings?market=HK").text.split('<li class="fl-row"')) == 2
+    assert "还没有收财报" in client.get("/filings?market=US").text
+
+
+def test_the_page_opens_without_any_filing(client):
+    page = client.get("/filings")
+    assert page.status_code == 200 and "还没有收财报" in page.text
+
+
+@pytest.fixture
+def asked_for(conn):
+    """问库问到才添的一家公司。公司表几个测试共用，用完删掉。"""
+    conn.execute("INSERT INTO companies (ticker, name_zh, market, aliases, asked_at)"
+                 " VALUES ('09998', '示例雨伞', 'HK', '{}', now())")
+    conn.commit()
+    yield Company("示例雨伞", "hk", "09998", "1", date(2026, 1, 1))
+    conn.rollback()
+    conn.execute("DELETE FROM companies WHERE name_zh = '示例雨伞'")
+    conn.commit()
+
+
+def test_a_company_added_on_request_is_listed_too(conn, asked_for, client):
+    """公司一览不列它，这里列的是财报。"""
+    filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18), body(QUARTER, 2026), asked_for)
+    assert "示例雨伞" in client.get("/filings").text
+    assert "示例雨伞" not in client.get("/companies").text
+
+
+# —— 公司页 ——
+
+
+def test_the_filings_tab_puts_the_years_side_by_side(conn, client, reports):
+    page = client.get(f"/companies/{company_id(conn)}?tab=filings").text
+    table = section(page, '<table class="fy-table">', "</table>")
+    lines = [plain(line).strip() for line in table.split("<tr")[1:]]
+    assert lines[0].endswith("2026年第三季度 2025年 2024年")
+    assert [line.split("> ", 1)[-1] for line in lines[1:4]] == [
+        "收入 10.0 30.0 20.0", "同比 +25% +50%", "毛利率 40.0% 40.0% 45.0%"]
+    assert "经营现金流 1.70 6.20 5.10" in plain(table)
+    issues = section(page, 'class="issue-list"', "</ol>")
+    assert [reports[name] for name in ("third", "second", "year")] == [
+        int(found) for found in re.findall(r'class="issue-name" href="/articles/(\d+)"', issues)]
+    assert plain(issues).count("利润表 现金流 原件 ↗") == 3
+    mix = plain(section(page, 'class="mix-table"', "</table>"))
+    assert "盲盒 7.00 亿元 70% +46%" in mix and "毛绒玩具 3.00 亿元 30% −6.3%" in mix
+
+
+def test_a_link_in_the_tab_lands_on_the_income_statement(conn, client, reports):
+    page = client.get(f"/companies/{company_id(conn)}?tab=filings").text
+    link = re.search(rf'href="(/articles/{reports["third"]}\?chunk=\d+)" title="利润表"', page)[1]
+    marked = client.get(link).text
+    assert "期内盈利" in marked and 'class="cited' in marked or "quoted" in marked
+
+
+def test_the_overview_says_what_the_latest_filing_means(conn, settings, client, reports):
+    judged(conn, written(conn, settings, "门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG)), "门店扩张还没到头")
+    page = client.get(f"/companies/{company_id(conn)}").text
+    block = plain(section(page, 'aria-labelledby="fb-h"'))
+    for words in (
+        "2026年第三季度 · 2026-11-18 发布 · 全部 3 份", "收入 10.0 亿元 +25%", "毛利率 40.0% 低 5.0 个百分点",
+        "净利润 1.50 亿元 −17%", "盲盒 70% +46% 主要由于新开了两百家门店。", "收入 +25%，净利润 −17%",
+        "毛利率 45.0% → 40.0%", "研发开支 1.80 → 2.50 亿元 +39%",
+    ):
+        assert words in block, (words, block)
+    # 精简：历年的表、三张报表留在「财报」一栏。
+    assert "历年数据" not in page and "现金流量表" not in page
+
+
+def test_the_judgments_mark_the_day_a_filing_came_out(conn, settings, client, reports):
+    judged(conn, written(conn, settings, "门店观察", datetime(2026, 11, 8, 9, tzinfo=HONG_KONG)), "门店扩张还没到头")
+    page = client.get(f"/companies/{company_id(conn)}?tab=views").text
+    assert plain(page).count("2026年第三季度财报 收入 +25%，净利润 −17%") == 1
+    assert "2026年第二季度财报" not in page  # 那个月没有判断
+
+
+def test_a_thesis_carries_the_one_figure_it_talks_about(conn, settings, client, reports):
+    """两条论点，各有两篇文章：说到盲盒的配上盲盒占几成，说管理层的不配。"""
+    theses = []
+    said = {"盲盒的热度会很快退下去": ("春天", "夏天"), "管理层做事踏实值得信任": ("秋天", "冬天")}
+    for title, names in said.items():
+        cited = [
+            written(conn, settings, name, datetime(2026, 10, 8, 9, tzinfo=HONG_KONG), source_id=source)
+            for name, source in zip(names, ("fangwei-mp", "gudujinhuati"), strict=True)]
+        for article_id, name in zip(cited, names, strict=True):
+            judged(conn, article_id, f"{title}，{name}已经看得出来")  # 判断一字不差的算转贴，只留一份
+        theses.append({"title": title, "judgment": title, "for": cited})
+    conn.execute(
+        "INSERT INTO company_theses (company_id, views_hash, prompt_version, theses) VALUES (%s, 'old', 3, %s)",
+        (company_id(conn), json.dumps(theses, ensure_ascii=False)))
+    conn.commit()
+    block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="theses"')
+    assert "管理层做事踏实值得信任" in block
+    assert [plain(line).strip() for line in re.findall(r'<p class="argue-filing">(.+?)</p>', block, re.S)] == [
+        "财报 盲盒占收入 70%，同比 +46% 2026年第三季度"]
+
+
+def test_a_company_without_filings_looks_as_before(conn, settings, client):
+    judged(conn, written(conn, settings, "门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG)), "门店扩张还没到头")
+    page = client.get(f"/companies/{company_id(conn)}").text
+    assert "最近一期财报" not in page and "tab=filings" not in page
+    # 没有财报的公司打开那一页，回到概览。
+    assert "现在怎么看" in client.get(f"/companies/{company_id(conn)}?tab=filings").text
+
+
+# —— 文章页、财报的阅读页 ——
+
+
+def test_an_article_ends_with_the_filing_then_and_the_one_after(conn, settings, client, reports):
+    article_id = written(conn, settings, f"{NAME}门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG))
+    block = section(client.get(f"/articles/{article_id}").text, 'aria-labelledby="filed-h"')
+    said = plain(block)
+    assert "写的时候 2026年第二季度 收入 +29%，净利润 +33% 2026-08-20 发布" in said
+    assert "后来 2026年第三季度 收入 +25%，净利润 −17% 2026-11-18 发布" in said
+
+
+def test_an_article_about_nobody_in_particular_has_no_filing(conn, settings, client, reports):
+    article_id = written(
+        conn, settings, "读书笔记", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG), "今天读了一本讲城市的书。" * 20)
+    assert 'id="filed-h"' not in client.get(f"/articles/{article_id}").text
+
+
+def test_reading_a_filing(conn, settings, client, reports):
+    after = written(conn, settings, f"{NAME}三季报点评", datetime(2026, 11, 20, 9, tzinfo=HONG_KONG))
+    judged(conn, after, "增长靠新店，老店没动")
+    page = client.get(f"/articles/{reports['third']}").text
+    nav = section(page, 'class="filing-nav"', "</nav>")
+    assert "利润表 现金流" in plain(nav) and "← 2026年第二季度" in plain(nav) and "→" not in plain(nav)
+    assert f"{NAME}的财报" in plain(page)
+    assert f'href="/companies/{company_id(conn)}?tab=filings"' in page
+    said = section(page, 'aria-label="财报出来以后作者怎么看"')
+    assert "增长靠新店，老店没动" in said and "方伟" in said
+    # 三个月前的那一份，这篇不是冲着它写的。
+    assert "财报出来以后作者怎么看" not in client.get(f"/articles/{reports['second']}").text
+    assert "2026年第三季度 →" in plain(client.get(f"/articles/{reports['second']}").text)
+
+
+# —— 财报簿：存的时候算好，认法改了重算 ——
+
+
+def ledger(conn) -> dict[int, dict]:
+    rows = conn.execute("SELECT article_id, version, body FROM filing_ledger").fetchall()
+    return {row["article_id"]: row for row in rows}
+
+
+def test_a_corrected_filing_is_read_again(conn, reports):
+    assert ledger(conn)[reports["third"]]["body"]["figures"]["revenue"]["3"][0][0] == 1e9
+    again = filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 25),
+                  body(QUARTER, 2026, sold=(1100, 800)))
+    assert again == reports["third"]
+    assert ledger(conn)[again]["body"]["figures"]["revenue"]["3"][0][0] == 1.1e9
+    assert len(ledger(conn)) == 3
+
+
+def test_older_readings_are_done_again_once(conn, settings, reports, monkeypatch):
+    assert books.rebuild_if_stale(settings) == 0
+    conn.execute("DELETE FROM filing_ledger WHERE article_id = %s", (reports["year"],))
+    conn.commit()
+    assert books.rebuild_if_stale(settings) == 1  # 上线前就收着的那些
+    monkeypatch.setattr(books, "VERSION", books.VERSION + 1)
+    assert books.rebuild_if_stale(settings) == 3
+    assert books.rebuild_if_stale(settings) == 0
+
+
+def test_one_filing_that_cannot_be_read_does_not_stop_the_rest(conn, settings, reports, monkeypatch):
+    real = books.measure
+
+    def measure(title, meta, chunks):
+        if "第三季度" in title:
+            raise ValueError("读不出来")
+        return real(title, meta, chunks)
+
+    monkeypatch.setattr(books, "measure", measure)
+    monkeypatch.setattr(books, "VERSION", books.VERSION + 1)
+    assert books.rebuild_if_stale(settings) == 3
+    assert [ledger(conn)[reports[name]]["body"] == {} for name in ("year", "second", "third")] == [False, False, True]
+    assert books.rebuild_if_stale(settings) == 0  # 读不出来的不用每次启动都再试
+    with TestClient(create_app(settings)) as client:
+        assert NAME in client.get("/filings").text
+        assert client.get(f"/companies/{company_id(conn)}?tab=filings").status_code == 200
+
+
+def test_a_source_that_is_switched_off_shows_nowhere(conn, settings, reports, tmp_path):
+    article_id = written(conn, settings, f"{NAME}门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG))
+    judged(conn, article_id, "门店扩张还没到头")
+    listed = settings.sources_path.read_text(encoding="utf-8")
+    off = tmp_path / "off.yaml"
+    off.write_text(re.sub(r"(id: company-filings\b.+?enabled: )true", r"\1false", listed, flags=re.S), encoding="utf-8")
+    with TestClient(create_app(replace(settings, sources_path=off))) as client:
+        assert "还没有收财报" in client.get("/filings").text
+        assert "最近一期财报" not in client.get(f"/companies/{company_id(conn)}").text
+        assert 'id="filed-h"' not in client.get(f"/articles/{article_id}").text
