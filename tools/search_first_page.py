@@ -19,6 +19,7 @@
 --companies 公司表里每家的名字各搜一遍。
 --ask 换成「让 AI 读完」会读的那些，按分数从高到低（模型补的同义词和几个方面不算在内）。
 --articles 换成「按文章看」。
+--without 来源编号：新加了一个来源，看它带进来哪几段（+）、挤掉哪几段（-）。
 存在库里的（谈得多深、讲没讲机制）用的都是线上算好的，改了那几样的规则在这里看不出来。
 """
 
@@ -88,6 +89,17 @@ def told(words) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))).strip()
 
 
+def changed(words: str, now: list[dict], before: list[dict]) -> None:
+    """加进来的写它现在排第几，挤掉的写它原来排第几。"""
+    had, has = {place(passage) for passage in before}, {place(passage) for passage in now}
+    print(f"\n== {words}（{len(before)} 段换了 {len(had - has)} 段）")
+    for sign, page, others in (("+", now, had), ("-", before, has)):
+        for number, passage in enumerate(page, 1):
+            if place(passage) not in others:
+                print(f"{sign}{number:2d}. {place(passage)} {passage['author']}《{passage['title']}》")
+                print("     " + told(passage["words"]))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("words", nargs="*", help="要搜的词，一个参数一次搜索")
@@ -96,6 +108,7 @@ def main() -> None:
     parser.add_argument("--ids", action="store_true", help="一个词一行，只写编号")
     parser.add_argument("--ask", action="store_true", help="问库会读的，不是第一页")
     parser.add_argument("--articles", action="store_true", help="按文章看的第一页")
+    parser.add_argument("--without", default="", help="去掉这个来源再搜一遍，只印它带进来的和挤掉的")
     parser.add_argument("--top", type=int, default=10, help="印前几条")
     args = parser.parse_args()
     listed = [words for part in json.loads(args.file.read_text()).values() for words in part] if args.file else []
@@ -107,13 +120,20 @@ def main() -> None:
         if args.companies:
             listed += [row["name_zh"] for row in load_company_rows(conn)]
         conn.commit()
-        for words in [*args.words, *listed]:
+
+        def run(words: str, within) -> list[dict]:
             if args.articles:
-                page = by_article(conn, sources, words)
+                page = by_article(conn, within, words)
             else:
-                page = asked(conn, sources, words) if args.ask else first_page(conn, settings, sources, words)
-            page = page[: args.top]
+                page = asked(conn, within, words) if args.ask else first_page(conn, settings, within, words)
             conn.commit()
+            return page[: args.top]
+
+        for words in [*args.words, *listed]:
+            page = run(words, sources)
+            if args.without:
+                changed(words, page, run(words, [source for source in sources if source.id != args.without]))
+                continue
             if args.ids:
                 about, aside = (
                     " ".join(place(passage) for passage in page if bool(passage.get("aside")) is apart)
