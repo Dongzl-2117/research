@@ -47,6 +47,10 @@ docker compose exec -T app research-company-report --pending --min-deep 50 --lim
 
 从云端看：`GET /api/v1/companies/{id}/report`（给页面用的那一份）；`?status=any` 是最新的一份，不论试写还是写坏；`?id=3` 指定哪一份；加 `&work=1` 连笔记、提纲、初稿、改了哪几句一起给。
 
+## 页面上
+
+有 `status = ok` 的报告的公司，公司页多一页「报告」，排在概览前面，不带 `tab` 的地址默认开它（概览要写 `?tab=overview`；带筛判断、筛文章参数的旧链接照旧去那两页）。只读表（`store.latest` 加 `render.present`），不调模型。句子后面的小数字直接链到原文那一段，标题上是作者、日期、篇名；860 像素起目录在左边跟着走。报告后面附「历年数据」，和「财报」一页同一张表（`_filing_parts.html` 的 `years_table`），财报里别的东西不往报告里放：财报一页、概览上的「最近一期财报」归财报线程。出处列表收在最后，点开才看。
+
 ## 花多少钱
 
 `--dry-run` 按一个字一个 token 估（上沿），用的是 DeepSeek 非高峰价；每一步交回多少按拼多多第二稿实测的定（`cli.GUESS_OUTPUT`）。拼多多实测：进 82 万 token、出 59 万（思考 54 万），钱八成花在交回的字上，资料多少只动读那一步，所以资料少的公司也要 0.3 美元上下。实测的用量和钱记在 `stats.usage`、`stats.dollars`（也按非高峰价算；`stats.peak` 是真的赶上高峰，要翻倍）。
@@ -62,5 +66,4 @@ docker compose exec -T app research-company-report --pending --min-deep 50 --lim
 
 ## 还没做的
 
-- 公司页的「报告」一页：放在概览前面，有报告的公司默认打开，只读表。和财报那一页分工：顶上那行「官方财报」、财报一页、多年关键数都归财报线程；报告里要多年的数，用它出的那个函数。
 - 资料少的公司怎么写：95 家里有 53 家深入谈到它的文章不到 50 篇，19 家不到 5 篇（12-24 公司列表接口的 `deep_articles`）。批量先写 50 篇以上的 42 家，少的等 Zhilin 定。

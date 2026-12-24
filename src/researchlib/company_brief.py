@@ -601,21 +601,32 @@ def reading_list(rows: list[dict], *, per_author: int = READING_PER_AUTHOR, lead
 
 
 def tabs(
-    company_id: int, views_total: int, articles_total: int, filings_total: int = 0, *, mentioned: int = 0
+    company_id: int, views_total: int, articles_total: int, filings_total: int = 0, *, mentioned: int = 0,
+    report: bool = False,
 ) -> list[dict]:
     """公司页顶上几页。articles_total 是深入谈它的文章，mentioned 连一带而过的也算。
 
     没有判断的没有「判断」，连财报也没收的没有「概览」；没收财报的没有「财报」；收了财报、没有文章提到的没有「文章」。
-    只剩一页就不分。
+    写好了报告的公司，「报告」排第一、是不带 tab 的默认页，概览要写明 ?tab=overview。只剩一页就不分。
     """
     found = [
+        ("report", "报告", None, report),
         ("overview", "概览", None, views_total or filings_total),
         ("views", "判断", views_total, views_total),
         ("articles", "文章", articles_total or None, articles_total or mentioned or not filings_total),
         ("filings", "财报", filings_total, filings_total),
     ]
     shown = [
-        {"key": key, "label": label, "count": count, "href": company_href(company_id, key)}
+        {"key": key, "label": label, "count": count, "href": _tab_href(company_id, key, report)}
         for key, label, count, wanted in found if wanted
     ]
     return shown if len(shown) > 1 else []
+
+
+def _tab_href(company_id: int, key: str, report: bool) -> str:
+    """有报告时不带 tab 的地址开报告，概览要写明。"""
+    if key == "report":
+        return company_href(company_id)
+    if key == "overview" and report:
+        return company_href(company_id) + "?tab=overview"
+    return company_href(company_id, key)

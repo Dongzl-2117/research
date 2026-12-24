@@ -162,3 +162,34 @@ def test_pending_skips_companies_with_too_little_material(library, settings, mon
     monkeypatch.setattr(cli, "ensure_llm", lambda _settings: None)
     assert cli.main(["--pending", "--min-deep", "1", "--min-passages", "3"], settings=settings) == 0
     assert "资料不到 3 段，跳过" in capsys.readouterr().out
+
+
+def _publish(conn, company_id: int, article_id: int) -> int:
+    from researchlib.company_report import store
+
+    cited = [{"n": 1, "article_id": article_id, "ord": 0, "author": "方伟", "date": "2025-03-01", "title": "盲盒的账",
+              "text": "泡泡玛特的商业模式靠会员复购", "url": f"/articles/{article_id}?chunk=0"}]
+    body = ("泡泡玛特靠会员复购赚钱[1]。\n\n## 一、商业模式\n\n会员一再回来买[1]。"
+            "\n\n## 二、估值\n\n资料里没有说到市值。")
+    return store.save(conn, company_id, cli.VERSION, status="ok", model="fake", body=body, cited=cited)
+
+
+def test_company_page_opens_on_the_report_once_one_is_published(library, settings):
+    company_id = _company_id(library)
+    article_id = library.execute("SELECT id FROM articles WHERE title = '盲盒的账'").fetchone()["id"]
+    with TestClient(create_app(settings)) as client:
+        before = client.get(f"/companies/{company_id}").text
+        assert 'class="report-layout"' not in before and ">报告<" not in before
+        report_id = _publish(library, company_id, article_id)
+        page = client.get(f"/companies/{company_id}").text
+        assert f'data-report="{report_id}"' in page and "report.css" in page
+        tabs = re.search(r'<nav class="tabs".*?</nav>', page, re.S).group(0)
+        labels = re.findall(r">(报告|概览|判断|文章|财报)<", tabs)
+        assert labels[0] == "报告" and 'aria-current="page">报告<' in tabs
+        assert f'href="/companies/{company_id}?tab=overview"' in tabs or "概览" not in labels
+        cite = rf'<a class="cite" href="/articles/{article_id}\?chunk=0" title="方伟 2025-03-01《盲盒的账》">'
+        assert re.search(cite, page)
+        assert '<h2 id="r-1">一、商业模式</h2>' in page and 'href="#r-2">二、估值<' in page
+        # 带着筛文章的参数来的旧链接照旧去文章那一页。
+        assert 'data-report=' not in client.get(f"/companies/{company_id}?tab=articles").text
+        assert 'data-report=' not in client.get(f"/companies/{company_id}?depth=whole").text
