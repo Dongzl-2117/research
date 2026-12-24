@@ -37,7 +37,7 @@ MOST_CHARS = 1600
 WORKERS = 4
 AT_ONCE = 2
 # 到这么多秒还没读完，这次就不重排。
-DEADLINE_S = 1.5
+DEADLINE_S = 1.0
 CACHED = 20000
 
 _BOS, _EOS, _PAD, _UNKNOWN = 2, 1, 0, 3
