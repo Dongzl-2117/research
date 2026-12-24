@@ -94,7 +94,7 @@ _CAPEX_BEFORE = re.compile(r"同期的?人民币([\d,.]+)\s?(亿|百万)元")
 _GREW = re.compile(r"^，同比(增[长加]|下降|减少)([\d.]+)%")
 _OWNED = re.compile(r"归属|归于|应占|股东|权益持有人|拥有人|所有者|attributable to|applicable to", re.I)
 _NOT_OWNED = re.compile(
-    r"非控|少数|优先|综合|全面|每股|扣除非经常|调整|准则|联营|合营|权益法|附属|"
+    r"非控|少数|优先|综合|全面|每股|扣除非经常|调整|准则|联营|合营|权益法|股权投资|附属|"
     r"non-?controlling|preferred|comprehensive|per (?:ordinary |common |diluted |basic )*share|adjusted|GAAP"
     r"|equity method", re.I)
 _EARNED = re.compile(r"利润|溢利|盈利|亏损|收益|net (?:income|loss|earnings|profit)|earnings", re.I)
@@ -168,14 +168,14 @@ def span_of(text: str) -> int:
     return next((months for months, pattern in _SPANS if pattern.search(text)), 0)
 
 
-def column(name: str, above: str, period: Period) -> Column | None:
+def column(name: str, above: str, period: Period, said: int = 0) -> Column | None:
     """列名写的是哪一期、几个月。不是这份财报这一期、也不是往年同期的，是 None。
 
-    above 是表名和它上面的几行：列名常常只写「2025年」，几个月写在表名里。
+    above 是表名和它上面的几行：列名常常只写「2025年」，几个月写在表名里。said：同一行前面那一列写的几个月。
     """
     if _PARENT_ONLY.search(name):
         return None
-    months = span_of(name)
+    months = span_of(name) or said
     years = _YEAR_OF.findall(name)
     if not years:
         if _THIS.search(name):
@@ -342,7 +342,9 @@ class Reader:
         local = any(name and not _DOLLARS.search(name) and currency(name) for name in names)
         found: dict[Column, Figure] = {}
         latest: Column | None = None
+        said = 0  # 「截至9月30日止九个月 2026年」后面那一列只写「2025年」的，也是九个月
         for name, value in zip(names, values, strict=True):
+            said = span_of(name) or said
             if latest and _CHANGE.search(name) and not _NOT_CHANGE.search(name):
                 now, grew = latest._replace(back=0), digits(value)
                 if grew is not None and now in found and found[now].grew is None:
@@ -350,7 +352,7 @@ class Reader:
                 continue
             if local and _DOLLARS.search(name):
                 continue
-            where = column(name, line.above, self.period)
+            where = column(name, line.above, self.period, said)
             if where is None or where in found or (worth := self.money(line, name, value)) is None:
                 continue
             self.found = self.found or currency(line.cells.label, name, line.name, line.above)

@@ -17,8 +17,9 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 
-from researchlib.filings import books, sections
+from researchlib.filings import books, names, sections
 from researchlib.filings.books import Cell, Filing, Year
+from researchlib.filings.bridge import MARGIN, Bridge, Item, spent
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, NET, REVENUE, YEAR
 from researchlib.filings.names import chinese
@@ -57,7 +58,8 @@ def _scale(value: float) -> tuple[float, str]:
 def _number(value: float, digits: int | None = None) -> str:
     if digits is None:
         digits = 0 if abs(value) >= 100 else 1 if abs(value) >= 10 else 2
-    return f"{value:,.{digits}f}".replace("-", "−")
+    text = f"{value:,.{digits}f}"
+    return text.replace("-", "−") if re.search("[1-9]", text) else text.lstrip("-")
 
 
 def percent(value: float) -> str:
@@ -121,7 +123,6 @@ def overview(filings: Sequence[Filing], company: Mapping, zone: str) -> dict | N
     months = newest.own
     figures = [_figure(newest, REVENUE, months), _margin(newest, months), _figure(newest, NET, months)]
     parts, source = mix(filings)
-    net = newest.cell(NET, months)
     return {
         "name": period(newest),
         "href": f"/articles/{newest.id}",
@@ -131,11 +132,65 @@ def overview(filings: Sequence[Filing], company: Mapping, zone: str) -> dict | N
         # 最近一份没写分业务收入的（A 股的一季报、三季报），用的是哪一期的。
         "parts_of": "" if source is None or source is newest else period(source),
         "reasoned": any(part["why"] for part in parts),
-        "net": [{"name": LABELS[NET], "grew": grown(net), "why": _why(newest, why)}
-                for why in newest.why_net if net],
+        "net": _apart(newest),
         "total": len(filings),
         "all": f"/companies/{company['id']}?tab=filings",
     }
+
+
+def _apart(filing: Filing) -> dict | None:
+    """净利润没跟着收入走，差在利润表上的哪几项，公司怎么说。差得不多的是 None。"""
+    pulls = filing.pulls
+    if not pulls:
+        return None
+    whole = filing.bridge
+    # A 股的三季报，利润表只有年初到现在的。
+    name = "" if whole.months == filing.own else books.period_name(filing, whole.months)
+    return {"said": name + _said(whole), "rows": [_pull(filing, item) for item in pulls],
+            "why": filing.why_net and _why(filing, filing.why_net)}
+
+
+def _said(whole: Bridge) -> str:
+    """「净利润 +0.8%，没跟上收入的 +7.5%」。"""
+    (sold, sold_last), (net, net_last) = whole.revenue, whole.net
+    turned, sales = change(net, net_last, None), signed((sold / sold_last - 1) * 100)
+    if net < 0 or net_last <= 0:
+        return turned if turned.startswith("亏损") else f"净利润{turned}"
+    up, more = net >= net_last, sold >= sold_last
+    if up and more:
+        said = f"比收入的 {sales} 涨得多" if whole.pull > 0 else f"没跟上收入的 {sales}"
+        return f"净利润 {turned}，{said}"
+    if not up and not more:
+        return f"净利润 {turned}，比收入的 {sales} 跌得{'少' if whole.pull > 0 else '多'}"
+    return f"收入 {sales}，净利润 {turned}"
+
+
+def _pull(filing: Filing, item: Item) -> dict:
+    name, why = names.item(item.name), filing.why_item.get(item.name)
+    row = {"name": name, "grew": "", "href": passage(filing.id, item.at), "why": why and _why(filing, why)}
+    if item.name == MARGIN:
+        now, last = (filing.margin(filing.bridge.months, back) for back in (0, 1))
+        if now is None or last is None:
+            now, last = (100 * gross / sold for gross, sold in zip(
+                (item.now, item.last), filing.bridge.revenue, strict=True))
+        if (now - last) * filing.bridge.pull > 0:
+            return row | {"text": f"{last:.1f}% → {now:.1f}%"}
+        name, row["name"] = "", "毛利"  # 去年亏着，卖得多了毛利跟着多，毛利率倒低了
+    now, last = (-item.now, -item.last) if spent(item.name) or "税" in name else (item.now, item.last)
+    if "税" in name and now * last < 0:
+        text = f"{'交' if last > 0 else '退'} {_pair(abs(last), abs(now), filing.currency, '交' if now > 0 else '退')}"
+        return row | {"text": text}
+    grew = (now / last - 1) * 100 if now > 0 and last > 0 else None
+    return row | {"text": _pair(last, now, filing.currency), "grew": signed(grew) if grew and grew < 1000 else ""}
+
+
+def _pair(last: float, now: float, currency: str, before: str = "") -> str:
+    """「343 → 441 亿元」，两个数用一样的单位、一样的小数位。"""
+    most = max(abs(last), abs(now))
+    size, word = _scale(most)
+    digits = 0 if most / size >= 100 else 1 if most / size >= 10 else 2
+    return (f"{_number(last / size, digits)} → {before}{' ' if before else ''}{_number(now / size, digits)} "
+            f"{word}{UNITS.get(currency, '')}")
 
 
 def _figure(filing: Filing, item: str, months: int) -> dict | None:

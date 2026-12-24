@@ -69,7 +69,11 @@ a.fb-name:hover { color: var(--accent); }
 .fb-grew { justify-self: end; color: var(--ink-2); font-size: 13.5px; white-space: nowrap; }
 .fb-why { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; color: var(--ink-3); font-size: 13.5px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .fb-why:hover { color: var(--accent); }
-.fb-net { border-top: 1px solid var(--line); }
+.fb-said { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 14px; margin: 0; padding: 12px 0 2px; border-top: 1px solid var(--line); color: var(--ink-4); font-size: 12px; line-height: 1.7; }
+.fb-said b { color: var(--ink-2); font-size: 13.5px; font-weight: 600; }
+.fb-net .fb-part { grid-template-columns: minmax(0, 1fr) auto; }
+.fb-moved { display: flex; justify-content: space-between; gap: 10px; color: var(--ink-2); font-size: 13.5px; white-space: nowrap; }
+.fb-whole { padding: 6px 0 8px; border-top: 1px solid var(--line-soft); }
 .fb-head { padding: 4px 0 0; }
 .fb-head + .fb-part { border-top: 0; padding-top: 4px; }
 .fb-head span { color: var(--ink-4); font-size: 12px; font-weight: 400; }
@@ -82,9 +86,12 @@ a.fb-name:hover { color: var(--accent); }
   /* 公司没写原因的：条拉长，不留半边空白。 */
   .is-plain .fb-part { grid-template-columns: 15em minmax(0, 1fr) 40px 66px; }
   .is-plain .fb-why { display: none; }
+  /* 数占的宽和上面三列一样，两处的原因对齐。 */
+  .fb-net .fb-part { grid-template-columns: 11em 186px minmax(0, 1fr); }
 }
 @media (min-width: 1160px) {
   .fb-part { grid-template-columns: 15em 72px 40px 66px minmax(0, 1fr); gap: 0 14px; }
+  .fb-net .fb-part { grid-template-columns: 15em 206px minmax(0, 1fr); }
 }
 
 /* 公司页「财报」：几年的数。窄屏横着滑，项目那一列不动。 */

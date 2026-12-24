@@ -23,14 +23,16 @@
     </ul>
     {% endif %}
     {% if filing.net %}
-    <ul class="fb-parts fb-net" aria-label="净利润为什么没跟着收入走">
-      {% for item in filing.net %}
+    <p class="fb-said"><b>{{ filing.net.said }}</b> <span>上年同期 → 这一期</span></p>
+    <ul class="fb-parts fb-net">
+      {% for item in filing.net.rows %}
       <li class="fb-part">
-        <span class="fb-name">{{ item.name }}</span><span></span><span></span>
-        <span class="fb-grew num">{{ item.grew }}</span>
+        <a class="fb-name" href="{{ item.href }}">{{ item.name }}</a>
+        <span class="fb-moved num"><span>{{ item.text }}</span>{% if item.grew %} <span>{{ item.grew }}</span>{% endif %}</span>
         {% if item.why %}{{ because(item.why) }}{% endif %}
       </li>
       {% endfor %}
+      {% if filing.net.why %}<li class="fb-whole">{{ because(filing.net.why) }}</li>{% endif %}
     </ul>
     {% endif %}
   </div>

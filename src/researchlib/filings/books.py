@@ -13,19 +13,20 @@ from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
 
-from researchlib.filings import FORMAT, causes, sections, split
+from researchlib.filings import FORMAT, bridge, causes, sections, split
+from researchlib.filings.bridge import Bridge, Item
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, YEAR, Ledger, Period, Reader
 from researchlib.filings.split import Part, Split
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.visibility import visible_sql
 
-# ledger、split、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
+# ledger、split、bridge、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
 VERSION = 1
 ITEMS = (REVENUE, GROSS, NET, CASH, CAPEX)
 
-# 净利润比跟着收入一起涨跌该有的数，差出上年的这么多，才讲为什么。
-APART = 0.05
+# 净利润比跟着收入一起涨跌该有的数，差出净利润的这么多，才讲差在哪几项；每一项至少占到差的 ENOUGH，最多讲 MOST 项。
+APART, ENOUGH, MOST = 0.05, 0.2, 2
 
 logger = logging.getLogger("researchlib.filings.books")
 
@@ -45,7 +46,8 @@ class Cell:
 @dataclass(frozen=True)
 class Filing:
     """一份财报。figures：{哪一样: {几个月: [这一期, 上年同期, …]}}，一格是（整元, 第几段, 公司自己写的同比），没有的是
-    None。why：{哪块业务: 收入为什么多了少了}，why_net：净利润为什么没跟着收入走，都是公司的原话。"""
+    None。why：{哪块业务: 收入为什么多了少了}。bridge：从收入到净利润的各项，没有利润表的是 None；why_item：{哪一项:
+    为什么多了少了}，why_net：哪一项都没讲原因的，公司直接说净利润为什么变。原因都是公司的原话。"""
 
     id: int
     title: str
@@ -58,7 +60,9 @@ class Filing:
     splits: Sequence[Split] = ()
     places: Mapping[str, int] = field(default_factory=dict)
     why: Mapping[str, Why] = field(default_factory=dict)
-    why_net: Sequence[Why] = ()
+    bridge: Bridge | None = None
+    why_item: Mapping[str, Why] = field(default_factory=dict)
+    why_net: Why | None = None
 
     @property
     def end(self) -> date:
@@ -86,7 +90,10 @@ class Filing:
         """毛利率（%）。会员店拿商品销售额作分母，见 ledger.GOODS。"""
         gross = self.cell(GROSS, months, back)
         over = self.cell(GOODS, months, back) or self.cell(REVENUE, months, back)
-        return round(gross.value / over.value * 100, 2) if gross and over and over.value > 0 else None
+        sold = over.value if over else None
+        if sold is None and back == 1 and (now := self.cell(REVENUE, months)):  # A 股的季报只写同比
+            sold = _before(now)
+        return round(gross.value / sold * 100, 2) if gross and sold and sold > 0 else None
 
     @property
     def spans(self) -> tuple[int, ...]:
@@ -96,7 +103,12 @@ class Filing:
     @property
     def own(self) -> int:
         """说这一期多少，用几个月的：年报一整年；季报、中报用最短的，单独一季。"""
-        return 12 if self.span == YEAR and 12 in self.spans else next(iter(self.spans), 0)
+        return _own(self.period, self.spans)
+
+    @property
+    def pulls(self) -> list[Item]:
+        """净利润没跟着收入走的，差在哪几项，大的在前。差得不多的是空的。"""
+        return _pulls(self.bridge) if self.bridge else []
 
     @property
     def so_far(self) -> int:
@@ -136,29 +148,36 @@ def measure(title: str, meta: Mapping, chunks: Sequence[Mapping]) -> dict:
             for one in splits],
         "places": sections.find(reader, splits),
         "why": why,
-        "why_net": [list(one) for one in _profit(title, chunks, period, ledger)],
+        **_profit(chunks, reader, ledger),
     }
 
 
-def _profit(title: str, chunks: Sequence[Mapping], period: Period, ledger: Ledger) -> list[Why]:
-    """净利润和收入涨跌差得多的，公司怎么说。没跟着收入走的那一截有多少钱，见 causes.of_profit。"""
-    spans = ledger.figures.get(REVENUE, {})
-    months = 12 if period.span == YEAR and 12 in spans else min(spans, default=0)
-    revenue, net = (_two(ledger.figures.get(item, {}).get(months, ())) for item in (REVENUE, NET))
-    if not revenue or not net or revenue[1] <= 0:
-        return []
-    pull = net[0] - net[1] * (revenue[0] / revenue[1] if net[1] > 0 else 1)
-    return causes.of_profit(chunks, title, pull, months=months) if abs(pull) >= abs(net[1]) * APART else []
+def _profit(chunks: Sequence[Mapping], reader: Reader, ledger: Ledger) -> dict:
+    """从收入到净利润的各项，差得多的那几项公司怎么说。"""
+    own = _own(reader.period, tuple(sorted(ledger.figures.get(REVENUE, {}))))
+    # A 股的三季报，利润表只有年初到现在的。
+    longer = sorted(months for months in ledger.figures.get(NET, {}) if months > own)
+    whole = next((found for months in (own, *longer) if (found := bridge.read(reader, ledger, months))), None)
+    if whole is None:
+        return {}
+    year = reader.period.year
+    why = causes.of_items(chunks, whole, pulls, year) if (pulls := _pulls(whole)) else {}
+    net = causes.of_net(chunks, whole, year) if pulls and not why else None
+    return {
+        "bridge": {"months": whole.months, "revenue": whole.revenue, "net": whole.net,
+                   "items": [list(one) for one in whole.items]},
+        "why_item": {name: list(one) for name, one in why.items()},
+        "why_net": net and list(net),
+    }
 
 
-def _two(series: Sequence) -> tuple[float, float] | None:
-    """这一期、上年同期。A 股的季报只写同比，上年的拿同比倒推。"""
-    if not series or series[0] is None:
-        return None
-    now = series[0]
-    if len(series) > 1 and series[1]:
-        return now.value, series[1].value
-    return (now.value, now.value / (1 + now.grew / 100)) if now.grew is not None and now.grew > -100 else None
+def _pulls(whole: Bridge) -> list[Item]:
+    apart = abs(whole.pull) >= APART * max(map(abs, whole.net))
+    return whole.most(MOST, ENOUGH) if apart else []
+
+
+def _own(period: Period, spans: Sequence[int]) -> int:
+    return 12 if period.span == YEAR and 12 in spans else next(iter(spans), 0)
 
 
 def _period(title: str, meta: Mapping) -> Period:
@@ -226,7 +245,68 @@ def load(conn, *, company_id: int | None = None, article_ids: Sequence[int] | No
         {"kinds": sorted(OFFICIAL_KINDS), "company": company_id,
          "ids": None if article_ids is None else list(article_ids)},
     ).fetchall()
-    return [_filing(row) for row in rows]
+    found = [_filing(row) for row in rows]
+    return [_with_last_year(_with_quarter(one, found), found) for one in found]
+
+
+def _with_last_year(filing: Filing, others: Iterable[Filing]) -> Filing:
+    """分业务的表没写上年同期的（贵州茅台的半年报），拿去年同一期财报里的。去年那份的收入和这份写的上年同期对不上的
+    （追溯调整过），不拿。"""
+    if not any(part.last is None and part.grew is None for one in filing.splits for part in one.parts):
+        return filing
+    then = next((
+        one for one in others if one.company_id == filing.company_id and one.span == filing.span
+        and 350 <= (filing.end - one.end).days <= 380), None)
+    splits = []
+    for one in filing.splits:
+        before, sold = then and then.split(one.by), filing.cell(REVENUE, one.months, 1)
+        if before and sold and before.months == one.months and abs(before.whole - sold.value) <= sold.value * 0.01:
+            one = replace(one, parts=tuple(
+                replace(part, last=_same_part(part.name, before.parts))
+                if part.last is None and part.grew is None else part for part in one.parts))
+        splits.append(one)
+    return replace(filing, splits=splits)
+
+
+def _same_part(name: str, parts: Sequence[Part]) -> float | None:
+    """同名的那一块；没有同名的，要唯一一个名字包着的：「系列酒」改叫「其他系列酒」。"""
+    same = [part for part in parts if part.name == name] or [
+        part for part in parts if part.name in name or name in part.name]
+    return same[0].value if len(same) == 1 else None
+
+
+def _with_quarter(filing: Filing, others: Iterable[Filing]) -> Filing:
+    """A 股的三季报，利润表只有年初到现在的：第三季度的毛利拿前三季度减上半年。同一套数减出来的收入要和公司写的第三季度
+    收入对得上，追溯调整过的对不上，就不算。"""
+    own, longer = filing.own, filing.so_far
+    if own != 3 or longer <= own or own in filing.figures.get(GROSS, {}):
+        return filing
+    half = next((
+        one for one in others if one.company_id == filing.company_id and one.so_far == longer - own
+        and 80 <= (filing.end - one.end).days <= 100), None)
+    if half is None:
+        return filing
+    series = []
+    for back in (0, 1):
+        (sold, sold_half), (gross, gross_half) = (
+            (filing.cell(item, longer, back), half.cell(item, longer - own, back)) for item in (REVENUE, GROSS))
+        quarter = filing.cell(REVENUE, own)
+        wrote = quarter and (quarter.value if back == 0 else _before(quarter))
+        if not (sold and sold_half and gross and gross_half and wrote) or abs(
+                sold.value - sold_half.value - wrote) > abs(wrote) * 5e-3:
+            break
+        series.append((gross.value - gross_half.value, gross.at, None))
+    if not series:
+        return filing
+    spans = {**filing.figures.get(GROSS, {}), own: series}
+    return replace(filing, figures={**filing.figures, GROSS: spans})
+
+
+def _before(cell: Cell) -> float | None:
+    """上年同期。只写了同比的，拿同比倒推。"""
+    if cell.last is not None or cell.grew is None or cell.grew <= -100:
+        return cell.last
+    return cell.value / (1 + cell.grew / 100)
 
 
 def _filing(row: Mapping) -> Filing:
@@ -237,11 +317,18 @@ def _filing(row: Mapping) -> Filing:
     splits = [
         Split(one["by"], one["months"], one["whole"], tuple(Part(*part) for part in one["parts"]))
         for one in body.get("splits") or ()]
+    whole = body.get("bridge")
     return Filing(
         row["id"], row["title"], row["company_id"], _period(row["title"], meta), row["published_at"],
         meta.get("url") or "", body.get("currency") or "", figures, splits, body.get("places") or {},
-        {name: Why(*why) for name, why in (body.get("why") or {}).items()},
-        [Why(*why) for why in body.get("why_net") or ()])
+        _whys(body.get("why")),
+        Bridge(whole["months"], tuple(whole["revenue"]), tuple(whole["net"]), tuple(
+            Item(*one) for one in whole["items"])) if whole else None,
+        _whys(body.get("why_item")), Why(*body["why_net"]) if body.get("why_net") else None)
+
+
+def _whys(stored: Mapping | None) -> dict[str, Why]:
+    return {name: Why(*why) for name, why in (stored or {}).items()}
 
 
 def years(conn, company_id: int, most: int = 6) -> list[Year]:

@@ -181,6 +181,40 @@ _REGION = {
     "bottling investments": "装瓶投资",
     "corporate": "总部",
 }
+# 利润表上的行名，英文财报里没配上中文的（配上的写着「Research and development〔研发费用〕」）。
+_ITEM = {
+    "amortization of acquisition-related intangible assets": "无形资产摊销",
+    "amortization of intangible assets": "无形资产摊销",
+    "compensation expense": "薪酬",
+    "cost of sales and services": "销售和服务成本",
+    "cost of services": "服务成本",
+    "demand creation expense": "品牌营销费用",
+    "equity method earnings": "权益法投资收益",
+    "income tax benefit": "所得税",
+    "provision for taxes": "所得税",
+    "insurance losses and loss adjustment expenses": "保险赔付",
+    "interest expense, net": "利息净支出",
+    "interest, net": "利息净支出",
+    "interest income and other, net": "利息和其他收入",
+    "interest and other income": "利息和其他收入",
+    "investment gains": "投资损益",
+    "investment and other income, net": "投资和其他收入",
+    "net gain resulting from divestiture of certain operations": "出售业务的收益",
+    "operating overhead expense": "运营管理费用",
+    "other income, net": "其他收支净额",
+    "other expense, net": "其他收支净额",
+    "other and losses": "其他损益",
+    "other operating charges": "其他经营费用",
+    "product and distribution costs": "产品和配送成本",
+    "professional and outside services": "外部服务费",
+    "provision for credit losses": "信用损失准备",
+    "research and development costs": "研发费用",
+    "restructuring and impairment charges": "重组和减值",
+    "restructuring and impairments": "重组和减值",
+    "sales, general and administrative": "销售、一般及行政费用",
+    "store operating expenses": "门店运营费用",
+    "technology, communications and equipment expense": "技术和设备费用",
+}
 _EITHER = {"other": "其他", "others": "其他", "all other": "其他"}
 _CHINESE = {**_BUSINESS, **_REGION, **_EITHER}
 _HAN = re.compile(r"[一-鿿]")
@@ -191,3 +225,22 @@ def chinese(name: str) -> str:
     """页面上怎么写这一块：英文的配中文，中文的照原文（制表符「╱」换成斜杠）。没配过的英文名也照原文。"""
     plain = _MARKS.sub("", name).replace("╱", "/").strip()
     return plain if _HAN.search(plain) else _CHINESE.get(plain.casefold(), plain)
+
+
+_GLOSS = re.compile(r"〔([^〔〕]+)〕$")
+# 「其他收益╱（亏损）净额」是「其他收益」，「其他（亏损）╱收益－净额」也是。
+_ASIDE = re.compile(r"[（(][^（）()]*[）)]|[⁽⁾¹²³⁴*]")
+_NET_OF = re.compile(r"[，,－-]?(?:净额|净值)$")
+
+
+def item(name: str) -> str:
+    """利润表上的一项，页面上怎么写：配着中文的用中文，去掉括注和「净额」。"""
+    if gloss := _GLOSS.search(name):
+        return gloss[1]
+    plain = re.sub(r"\s+", " ", _ASIDE.sub("", name)).replace("╱", "/").strip(" /")
+    if not _HAN.search(plain):
+        return _ITEM.get(plain.casefold(), plain)
+    plain = re.sub("/+", "/", _NET_OF.sub("", plain)).strip("/ ")
+    plain = re.sub(r"^由(.+?)所致的(?=利得|收益)", r"\1", plain)
+    plain = re.sub(r"^按公允价值计(?:量且其变动计)?入(?:当期)?损益[的之]", "", plain).replace("之公允价值", "公允价值")
+    return re.sub("(?:投资)?的投资收益$", "投资收益", plain)
