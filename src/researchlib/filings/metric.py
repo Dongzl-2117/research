@@ -46,6 +46,8 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "/capital expenditure/purchases of property/purchase of property/additions to property/acquisition of property"
     "/purchases related to property/investments in property/expenditures for property",
     "履约费用/履约开支/fulfillment",
+    "股权激励/股权激励费用/股份支付/股份支付费用/股份酬金/股份薪酬/股份激励/以股份为基础的薪酬/以股份为基础的付款"
+    "/share-based compensation/stock-based compensation/equity-based compensation",
     "商品交易总额/电商商品交易总额/电商gmv/成交总额/总交易额/gmv/gross merchandise volume/gross merchandise value",
     "每股收益/每股盈利/每股盈余/每股溢利/每股净收益/每股净利润/每股净亏损/每股净（亏损）╱利润/每股亏损/每股（亏损）╱盈利/每股基本盈利/每股基本收益"
     "/每股基本及摊薄/每股基本（亏损）╱盈利/每股摊薄盈利/每股摊薄收益/每股摊薄（亏损）╱盈利/每股普通股净亏损"
@@ -83,6 +85,8 @@ _BALANCES = tuple(tuple(names.split("/")) for names in (
     "总资产/资产总额/资产总计/资产合计/total assets",
     "总负债/负债总额/负债合计/负债总计/total liabilities",
     "净资产/资产净值/股东权益/所有者权益/权益总额/权益总值/total equity/total shareholders/total stockholders",
+    "在手订单/积压订单/订单积压/订单储备/履约义务所对应的收入金额/remaining performance obligation/revenue backlog"
+    "/we have performance obligations/backlog",
     "少数股东权益/非控制性权益/非控股权益/非控股股东权益/noncontrolling interest/non-controlling interest"
     "/minority interest",
     "应收股利/应收股息/dividends receivable",
@@ -95,6 +99,10 @@ _RATIOS = tuple(tuple(names.split("/")) for names in (
     "/应收贸易款项周转天数/应收贸易款项周转期/days sales outstanding",
     "应付账款周转天数/应付账款及票据周转天数/应付帐款及票据周转天数/应付款项周转天数/应付款项及应付票据周转天数"
     "/应付款项与应付票据周转天数/应付贸易账款周转日数/应付贸易款项周转天数/应付贸易款项周转期",
+    "不良贷款率/不良贷款比率/nonperforming loan ratio/npl ratio",
+    "前五名客户/前五大客户/五大客户/customers accounted for/customers represented/customer accounted for",
+    "前五名供应商/前五大供应商/五大供应商/suppliers accounted for/supplier accounted for",
+    "股东总数/股东人数/股东户数/holders of record",
     "资产负债率/资产负债比率/资本负债比率/资本负债率/负债比率/杠杆比率/净负债率/净负债比率/gearing ratio",
     "净资产收益率/净资产回报率/股本回报率/权益回报率/股东权益回报率/股东回报率/return on equity",
     "投入资本回报率/资本回报率/return on invested capital/return on investment",
@@ -112,7 +120,7 @@ _SHARE = r"(?:率|占(?:总|营业)?(?:收入|营收)?的?(?:比[例重率]?|百
 # 读者的简称。只写「现金」两个字的，问的是手上有多少；只写「债务」的，问的是欠多少。
 _SHORT = {
     "现金": "现金储备", "债务": "有息负债", "欠债": "有息负债", "税率": "有效税率", "所得税率": "有效税率",
-    "扣非": "扣非净利润",
+    "扣非": "扣非净利润", "不良率": "不良贷款率", "sbc": "股权激励", "剩余履约义务": "在手订单",
     "调整后净利润": "经调整净利润", "roe": "净资产收益率", "roic": "投入资本回报率", "eps": "每股收益",
     "现金流": "经营现金流/自由现金流", "现金流量": "经营现金流/自由现金流", "capex": "资本开支", "fcf": "自由现金流",
     "r&d": "研发费用", "sg&a": "销售费用", "gmv": "商品交易总额",
@@ -121,7 +129,7 @@ _SHORT = {
 _ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产净值", "税项"))
 _ANOTHER = re.compile(
     "库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)|经营(?:活动|性)?现金流[入出](?!净)|少数股东权益影响"
-    "|所得税(?:资产|负债|影响|(?:费用|开支|支出)?前)")
+    "|所得税(?:资产|负债|影响|(?:费用|开支|支出)?前)|股权激励计划所涉及|五大客户品牌")
 
 
 def _any(names: Iterable[str]) -> str:
@@ -171,7 +179,10 @@ _MOVED_IN = re.compile(r"\b(?:(?:in|de)crease|change)s? in (?:our |total )?$", r
 _MOVED_BY = re.compile(
     r"[^.;$€¥\d]{0,60}?\b(?:in|de)creased(?: by)? [$€¥]\s?[\d.,]++(?: [mb]illion)?+"
     r"(?!,? (?:or [\d.]+%,? )?(?:to|from)\b)", re.I)
-_SOME_OF = re.compile(r"(?:〔[^〕]*+〕)?\sof\s[^;]*?\b(?:may|can|could|is|are|was|were) (?:not|held|subject)\b", re.I)
+# 「Our revenue backlog included $16.8 billion associated with …」也只是其中一截。
+_SOME_OF = re.compile(
+    r"(?:〔[^〕]*+〕)?\s(?:of\s[^;]*?\b(?:may|can|could|is|are|was|were) (?:not|held|subject)\b"
+    r"|[^.;$€¥]{0,60}?\bincluded [$€¥])", re.I)
 # 数写在前面的：「we had $53.5 billion in cash, cash equivalents, and marketable debt securities」。付出去的不是。
 _AHEAD = re.compile(
     r"\b(?:had|have|held|ended)\b[^.;$€]{0,60}[$€]\s?\d[^;]{0,40}?\s(?:in|of)\s$", re.I)
@@ -266,6 +277,11 @@ def asked(text: str) -> list[tuple[str, list[str]]]:
         wanted = _SHORT[name.casefold()].split("/") if match["short"] else [name.casefold()]
         found[match[0]] = [form for name in wanted for form in _forms(name)]
     return list(found.items())
+
+
+def spans(text: str) -> list[slice]:
+    """text 里哪几处写着指标的名字。"""
+    return [slice(*match.span()) for match in _ASKED.finditer(text)]
 
 
 def _forms(name: str) -> list[str]:
@@ -442,9 +458,12 @@ class Metric:
     def reported(self, line: str, start: int, end: int) -> tuple[str, bool] | None:
         """line[start:end] 里报它是多少的那个分句，写到它为止；是不是引着谁的话。没报数的是 None。"""
         at, to = self._told(line, start, end) or (-1, -1)
-        if at < 0 or line[at:to].isascii() and not _STATES.match(line, to):
+        ahead = _AHEAD.search(line, max(0, at - 120), at) if self.held and at >= 0 else None
+        if at < 0 or line[at:to].isascii() and not _STATES.match(line, to) and not ahead:
             return None
         clause = _clause(line, at)
+        if ahead:  # 「As of September 30, we had $567.7 billion of remaining performance obligations」
+            clause = _clause(line, ahead.start())
         if self.sums(line, start, end):  # 前面列的是加总了哪几样
             clause = clause.rpartition("、")[2]
         return clause, line.count("“", 0, at) > line.count("”", 0, at)

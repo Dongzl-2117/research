@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 
+from researchlib.filings import metric
 from researchlib.filings.asked import apart, asked, asks_why, opening, whose
 
 TODAY = date(2026, 12, 23)
@@ -196,6 +197,14 @@ def test_every_company_named_gets_its_own_filing():
 def test_the_topic_is_kept_apart_from_the_word_inside(said, cut):
     """「财报里营销服务收入」，切词切出来的是「里营」。"""
     assert apart(said) == cut
+
+
+def test_the_name_of_a_figure_is_not_cut_up():
+    """「份」「所有」「及」「的」单独写是能省的字，「股份酬金」「所有者权益」「研究及开发费用」里的不是。"""
+    names = [name for names in metric._EVERY for name in names if not name.isascii()]
+    assert [name for name in names if asked(f" 财报 {name}", TODAY).part.strip() != name] == []
+    assert asked(" 财报里9月份的存货和现金", TODAY).part.split() == ["存货", "现金"]
+    assert asked(" 非国际财务报告准则净利润", TODAY) is None  # 说的是会计准则，不是这份文件
 
 
 @pytest.mark.parametrize("said, words, name", [

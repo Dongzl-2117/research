@@ -847,6 +847,23 @@ def test_debt_is_shown_in_every_place_it_stands_on_the_balance_sheet(conn, site,
             "（人民币千元）", "非流动负债：", "借款", "流动负债：", "借款"]
 
 
+def test_who_the_largest_customer_is(conn, site, settings):
+    """「谁」平时问的是哪位作者。财报里问最大的客户是谁，摆公司列的前五名客户。"""
+    rows = ("前五名客户合计销售金额（元） | 1,456,480,950", "--- | ---",
+            "前五名客户合计销售金额占年度销售总额比例 | 18.12%")
+    text = "\n\n".join((
+        "## 门店", "门店的陈列按季节更换，方便客户挑选。" * 90,
+        "## 主要销售客户", "\n".join(f"| {row} |" for row in rows)))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    top = retrieval.search_fragments(conn, "泡泡玛特财报 最大的客户是谁", scope, sources, limit=20).fragments[0]
+    assert "18.12%" in excerpt(top, (), filing=True).text
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):

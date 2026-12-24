@@ -1415,8 +1415,7 @@ def _filings_ahead(
     的（「茅台年报 直销」），给公司自己讲它的那几句（filings.topic）；最近那一份没讲的，往前找到讲了的，都没讲的不摆。
     """
     if (said := plain.reported(query.raw)) != query.raw:  # 「赚了多少钱」照「利润」找
-        query = replace(analyze(conn, said, (), company_rows=company_rows, literal=True),
-                        authors=query.authors, author_intent=query.author_intent)
+        query = replace(analyze(conn, said, (), company_rows=company_rows, literal=True), authors=query.authors)
     found, articles = asked_filings(conn, query, scope, official, company_rows)
     if found is None and alone:
         within = replace(scope, source_ids=sorted(official.intersection(scope.source_ids)))

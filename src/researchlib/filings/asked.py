@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
-from researchlib.filings import row, title_parts
+from researchlib.filings import metric, row, title_parts
 from researchlib.filings.accounts import TOTALS, Report, figures
 
 
@@ -22,7 +22,7 @@ def _short(letter: str, number: str) -> str:
 
 # 财报这份文件的叫法。「财报季」「今年报税」「业绩会」不是；光说「腾讯业绩」多半是问生意，前面写着哪一期的才算。
 _NOUN = re.compile(
-    r"财报(?!季)|财务报[告表]|(?<![今明去前本])年报(?![税名考])|半?年度报告|半年报|(?<!集)中报(?![道告])|中期报告"
+    r"财报(?!季)|财务报[告表](?!准则)|(?<![今明去前本])年报(?![税名考])|半?年度报告|半年报|(?<!集)中报(?![道告])|中期报告"
     r"|(?:第?[一二三四1-4])?季(?:报|度报告)|业绩(?:公告|报告|快报)|(?:(?<=[季年度期近新次])|(?<=[季年度期近新次]的))业绩(?!会|说明|交流|电话)"
     r"|(?<![a-z\d])(?:10-?[kq]|20-?f|earnings(?! call)|(?:annual|quarterly) reports?)(?![a-z\d])", re.I)
 # 财报自己的正文里不写、只有别人才这么叫的几个词。在财报里找原文时不算检索词。
@@ -174,7 +174,7 @@ def asked(text: str, today: date) -> Asked | None:
     years |= {today.year + back for word, back in _RELATIVE.items() if word in text}
     rest = _besides(text)
     bare = not re.search(r"\w", rest)
-    part = _blank(_AT_LARGE, rest)
+    part = _whole(rest, _blank(_AT_LARGE, rest))
     named = _blank(_TOTALS, part)
     whole = not re.search(r"\w", named)
     return Asked(
@@ -194,7 +194,15 @@ def _besides(text: str) -> str:
     rest = _blank(_YEAR, _blank(_NOUN, text))
     for word in _RELATIVE:
         rest = rest.replace(word, " " * len(word))
-    return _blank(_FILLER, rest)
+    return _whole(rest, _blank(_FILLER, rest))
+
+
+def _whole(text: str, left: str) -> str:
+    """left 是 text 去掉一些字以后剩下的。指标的名字还原成整个的：「股份酬金」里的「份」、「所有者权益」里的「所有」、
+    「研究及开发费用」里的「及」不是能省的字。"""
+    for name in metric.spans(text):
+        left = left[:name.start] + text[name] + left[name.stop:]
+    return left
 
 
 # 「怎么样」「怎么看」问的是情况，数也是答案，不算。
