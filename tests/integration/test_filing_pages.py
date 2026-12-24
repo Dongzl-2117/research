@@ -724,6 +724,38 @@ def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, 
     assert "公司自述：摆上页面 0 家\n" in capsys.readouterr().out
 
 
+def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):
+    """译的时候模型那边没答：先只摆英文，以后每晚补一次，挑的还是那几处。补过三次还不行的不再补。"""
+    page, spoken = f"/companies/{company_id(conn)}", "货不归我们，卖家直接发给买家。"
+    choosing(monkeypatch, told["asked"], *PICKED)
+    answers, asked = ask_chinese.translated, []
+
+    def silent(_settings, texts, _usage, *, about, patient):
+        asked.append(about)
+        return {}, {"wrong": dict.fromkeys(map(str, texts), [ask_chinese.NO_REPLY])}
+
+    monkeypatch.setattr(ask_chinese, "translated", silent)
+    assert in_their_words.main([]) == 0
+    assert "公司自述：要配中文 1 家" in capsys.readouterr().out and len(asked) == 2  # 当场就补过一次
+    assert f"{NAME}的公司页最前面" in asked[1]
+    block = section(client.get(page).text, 'id="told-h"')
+    assert FEE_WORDS in block and spoken not in block
+    monkeypatch.setattr(ask_chinese, "translated", answers)
+    assert in_their_words.main([]) == 0 and len(told["asked"]) == 1
+    assert "1 处英文有中文" in capsys.readouterr().out
+    assert spoken in section(client.get(page).text, 'id="told-h"')
+    assert in_their_words.main([]) == 0 and "要配中文" not in capsys.readouterr().out  # 都有了
+    # 译得不好的全部重译；译不出来，页面上照旧用原来那句，试过几次就不再试。
+    monkeypatch.setattr(ask_chinese, "translated", silent)
+    assert in_their_words.main(["--chinese", "--force"]) == 0 and len(asked) == 3
+    assert spoken in section(client.get(page).text, 'id="told-h"')
+    conn.execute("""UPDATE filing_words SET words = jsonb_set(words, '{2,zh}', '""')""")
+    conn.commit()
+    assert in_their_words.main([]) == 0 and len(asked) == 3
+    assert conn.execute("SELECT stats FROM filing_words").fetchone()["stats"]["wrong"] == [
+        f"第 3 处的中文：{ask_chinese.NO_REPLY}"]
+
+
 @pytest.mark.parametrize("found", [(), PICKED[:2]])
 def test_too_little_to_show_is_asked_once_and_never_empties_the_page(conn, client, told, monkeypatch, capsys, found):
     """财报里没有说得具体的，一两处讲不出一门生意：不摆这一块，也不每晚再问。摆过的重挑没挑出来，照旧用上一次的。"""

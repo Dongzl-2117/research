@@ -139,7 +139,7 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     asked = "\n\n".join([job["title"], "# 作者们的看法", *views, "# 公司自己写的话"])
     found = pick(settings, PROMPT, asked, passages, usage, _numbered(names))
     words, why = choose(settings, CHOOSE, job["title"], views, found.words, usage, itemgetter("said"))
-    wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage)
+    wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()))
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": read(passages), "theses": names,
         "status": "draft" if draft else "ok", "words": words, "stats": {"usage": usage, "wrong": wrong, **why}})

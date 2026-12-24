@@ -369,12 +369,17 @@ def test_only_the_english_ones_are_translated(monkeypatch):
              {"name": "成交才收费", "said": "sellers ship directly to buyers.", "text": FEE, "zh": ""},
              {"name": "收费比例", "said": 'Our "take rate" is a fee on each order.', "text": FEE, "zh": ""}]
     about = in_their_words.ABOUT.format("甲公司")
-    assert in_their_words.in_chinese(None, about, words, {}) == ["第 3 处的中文：原文里没有 21%"]
+    assert in_their_words.in_chinese(None, about, words, {}, ["只有两家大客户", "货不归它，成交了才抽一笔"]) == [
+        "第 3 处的中文：原文里没有 21%"]
     assert [one["zh"] for one in words] == ["", "卖家直接发货给买家。", ""]
     (texts, about), = asked
     assert list(texts) == [2, 3] and "甲公司的公司页" in about
-    assert about.endswith("第 2 处：成交才收费\n第 3 处：收费比例")
+    assert about.endswith("第 2 处：成交才收费。货不归它，成交了才抽一笔\n第 3 处：收费比例")
     assert in_their_words.in_chinese(None, "", words[:1], {}) == [] and len(asked) == 1
+    # 配好的不再译，again 是全部重译。
+    in_their_words.in_chinese(None, "", words, {})
+    in_their_words.in_chinese(None, "", words, {}, again=True)
+    assert [list(texts) for texts, _about in asked[1:]] == [[3], [2, 3]]
 
 
 def test_amounts_are_translated_in_their_unit():
