@@ -66,7 +66,7 @@
 ### 花模型钱的任务
 
 - 新抓进来的文章当场识图、译制、抽判断、写摘要、打分（`research-process-new`，一次最多 30 篇），不等便宜时段（Zhilin 11-19）。新来源的抓取脚本照样接 `crawl_with_receipt` 和 `process_new`（`scripts/status.sh`），测试守着。
-- 大面积的（全库重跑、回填、提示词加版本以后重做）先在 PR 里写出篇数和费用，等 Zhilin 同意再跑，带 `--off-peak`。启动和上线时不跑，夜间按每晚上限补。报数不花钱的命令：`research-ocr --redo --limit 0`、`research-views --truncated --limit 0`、`research-mechanism --limit 0`、`research-translate-inventory`、`research-llm-estimate`。别的命令里 `--limit 0` 意思不一样（`research-translate` 会照译一篇，`research-repair-zsxq` 是不限），先看帮助。
+- 大面积的（全库重跑、回填、提示词加版本以后重做）先在 PR 里写出篇数和费用，等 Zhilin 同意再跑，带 `--off-peak`。启动和上线时不跑，夜间按每晚上限补。报数不花钱的命令：`research-ocr --redo --limit 0`、`research-views --truncated --limit 0`、`research-mechanism --limit 0`、`research-translate-inventory`、`research-llm-estimate`、`research-filings-chinese --dry-run`。别的命令里 `--limit 0` 意思不一样（`research-translate` 会照译一篇，`research-repair-zsxq` 是不限），先看帮助。
 - 打开网页不触发模型调用，只有读者自己提问的问库例外。别再加这种路径，`tests/integration/test_insight.py::test_opening_pages_never_starts_paid_work` 守着。
 - 批量命令要并行就用 `researchlib/llm_batch.py`（每篇占锁，余额不足整批停，连着限流就暂停）。并发往上加先看内存：开 40 路时容器被 OOM 杀过。
 
@@ -74,7 +74,7 @@
 
 - 整个来源先不展示：把 `config/sources.yaml` 里那一项的 `enabled` 改成 `false`（从配置里删掉的也记成停用）。停用的来源网站、接口、问库都不出现，导入拒绝，批量任务跳过，库里的行留着。林文丰飞书 12-22 起是这样停的，集成测试的夹具另外打开它。
 - 网站不展示的分三层：来源停用；星球读者帖和标题是「图片」评论（N）的评论壳，哪里都不出现，也不写摘要、不抽判断、不识图；`raw_meta.hidden` 的短帖，列表和检索不收，按编号还能打开。新写查询三层条件都要带，写法在 `researchlib/visibility.py` 开头。
-- 公司财报（`filings/`）是官方文件，不是作者写的：一个字也不改，不清洗、不查重，不写摘要、不抽判断、不打分。新写按来源遍历的付费任务、按作者分组的页面，用 `sources.authored_sources` 把它排除在外。检索里它和文章分开过门槛、有上限（`retrieval.OFFICIAL_SHARE`），改排序时别让它影响文章之间的先后，见 [docs/filings.md](docs/filings.md)「和文章一起搜，谁排前面」。搜「腾讯 财报」这种要文件本身的，按公司和报告期直接拿（`filings/asked.py`），别靠调排序。问库问到没收录的上市公司会现取财报、在公司表里添一行（`asked_at` 有值）：列公司的页面、按公司遍历的付费任务带上 `asked_at IS NULL`。美股财报的检索段落里，〔〕中的中文是程序配的，摘原话、核引语先过 `filings.glossary.as_filed`。
+- 公司财报（`filings/`）是官方文件，不是作者写的：一个字也不改，不清洗、不查重，不写摘要、不抽判断、不打分。新写按来源遍历的付费任务、按作者分组的页面，用 `sources.authored_sources` 把它排除在外。检索里它和文章分开过门槛、有上限（`retrieval.OFFICIAL_SHARE`），改排序时别让它影响文章之间的先后，见 [docs/filings.md](docs/filings.md)「和文章一起搜，谁排前面」。搜「腾讯 财报」这种要文件本身的，按公司和报告期直接拿（`filings/asked.py`），别靠调排序。问库问到没收录的上市公司会现取财报、在公司表里添一行（`asked_at` 有值）：列公司的页面、按公司遍历的付费任务带上 `asked_at IS NULL`，只有 `/filings` 照列。财报放进别的环节要精简（Zhilin 12-24：「一定要是精简 能够帮助其环节 而不是把财报全部内容一股脑塞进去」），页面上的数从 `filing_ledger` 取，改了认法把 `filings.books.VERSION` 加一，见 [docs/filings.md](docs/filings.md)「页面上的数从哪来」。美股财报的检索段落里，〔〕中的中文是程序配的，摘原话、核引语先过 `filings.glossary.as_filed`。
 - 认星主：带发帖人 ID 的星球帖只按来源配置的 `owner_ids` 认；只有昵称的（旧帖、评论区、截图）和 `author`、`poster_names` 一字不差才算。星主用过的别的昵称加进 `poster_names`，别放宽比较。识图排出来的字里行首的「方伟：」只能是作者本人，图里别人写的要加引号（`ocr_units._quote_labels`）。
 - 新接公众号来源，抓取脚本照样带 `--monthly-look-back`。长期不更新的号带 `--idle-after`（一周查一次，见 [docs/ingest.md](docs/ingest.md)「公众号定时抓取」）。补中间漏的几天用 `--look-back`，别用 `--backfill --since`：回填过的来源记着翻到了头，不会再去查。
 - 重复出现的图按时间判是不是模板图（`boilerplate.IMAGE_COVERAGE`），不按次数：按次数删，作者反复用的示意图会从页面上消失。见 [docs/ingest.md](docs/ingest.md)「重复出现的图」。

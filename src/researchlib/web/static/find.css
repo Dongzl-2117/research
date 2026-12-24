@@ -166,6 +166,7 @@
 .find .said:not(.open) .rest, .find .open .cut { display: none; }
 .find .from { display: flex; align-items: center; gap: 16px; min-height: 44px; color: var(--ink-3); font-size: 13.5px; }
 .find .from a { flex: 1; min-width: 0; overflow: hidden; color: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.find a.whole { padding: 6px 0; white-space: normal; line-height: 1.5; }
 .find .more { flex: none; min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-variant-numeric: tabular-nums; }
 .find .others { margin-top: 0; }
 .find .others a { display: inline-flex; align-items: center; min-height: 40px; color: var(--accent-ink); font-size: 13.5px; }
@@ -183,7 +184,7 @@
   .find .said .words { grid-area: words; margin: 0; }
   .find .who { grid-area: who; padding-top: 5px; }
   .find .from { grid-area: from; display: block; min-height: 0; margin-top: 4px; line-height: 1.7; }
-  .find .from a { display: block; overflow: visible; white-space: normal; }
+  .find .from a { display: block; overflow: visible; padding: 0; white-space: normal; }
   .find .more { min-height: 36px; margin-top: 2px; }
   .find .others { grid-area: others; }
   .find .ready { bottom: 28px; }

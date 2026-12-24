@@ -60,6 +60,14 @@ def test_what_is_counted_is_not_made_up(chinese, counted):
     assert ask_chinese.wrong(staff, "我们在全球有341,000名员工，一年前是333,000。") == []
 
 
+def test_a_line_of_product_names_is_still_chinese():
+    """「主要是 AMD EPYC、AMD Instinct 卖得好」字母比汉字多。"""
+    source = "primarily driven by strong demand for our AMD EPYC, AMD Instinct and AMD Ryzen AI products."
+    assert ask_chinese.wrong(source, "主要是 AMD EPYC、AMD Instinct 和 AMD Ryzen AI 卖得好。") == []
+    for left in ("主要是因为 strong demand for our AMD EPYC products.", "主要是 AMD EPYC。"):
+        assert ask_chinese.wrong(source, left) == ["没有译成中文"]
+
+
 def _model(monkeypatch, *replies):
     asked, left = [], list(replies)
 
@@ -100,6 +108,13 @@ def test_what_cannot_be_translated_right_stays_in_english(monkeypatch, replies, 
     asked = _model(monkeypatch, *replies)
     done, told = ask_chinese.translated(SETTINGS, {1: MARGIN}, {})
     assert done == {} and told["done"] == 0 and told["wrong"]["1"] and len(asked) == tries
+
+
+def test_what_the_lines_are_about_is_told_every_time(monkeypatch):
+    """公司页概览上的（filings.in_chinese）：说明后面接上这几处摆在哪、说的是什么，重译的时候也带着。"""
+    asked = _model(monkeypatch, {"1": RIGHT.replace("6%", "9%")}, {"1": RIGHT})
+    ask_chinese.translated(SETTINGS, {1: MARGIN}, {}, about="\n\n第 1 处说的是毛利率")
+    assert [system.count("第 1 处说的是毛利率") for _effort, system, _given in asked] == [1, 1]
 
 
 def test_line_breaks_in_the_reply_are_kept():

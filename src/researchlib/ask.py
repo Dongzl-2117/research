@@ -30,7 +30,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, fields, replace
 from datetime import date, datetime
@@ -38,7 +38,17 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from researchlib import ask_arrange, ask_chinese, ask_forms, ask_gather, ask_picks, ask_quotes, ask_style, embeddings
+from researchlib import (
+    ask_arrange,
+    ask_chinese,
+    ask_filings,
+    ask_forms,
+    ask_gather,
+    ask_picks,
+    ask_quotes,
+    ask_style,
+    embeddings,
+)
 from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
@@ -73,7 +83,14 @@ FILING_PICKS = """
 「主要原因」的，连它一起取。作者讲这一行、讲同行为什么这样变的，也可以选，开头说清楚讲的是同行。
 写到公司对自己业务和前景的说法，写明是公司说的。
 同一个意思，几位作者讲过的，选作者讲的：读者读中文，英文财报只在作者都没讲到、少了它就讲不通的时候才选，一页最多一处。
+他问一个数为什么跌（为什么涨也一样），早先一份财报写着跌的原因，最近一份里它已经涨回来了的：两份各取一处，都是写着变了
+多少、为什么变的那几句，不受「一页最多一处」管。开头第一句先说最近一季已经涨了、因为什么，再说早先哪一季为什么跌。
+他没说哪个地区、哪块业务的，取讲整个公司的那一处（合并的，Consolidated）。只讲一个地区的，拿来说明原因可以，
+不能当成整个公司的数。
 「竞争激烈」「成本上涨会影响利润」「管理层会持续投入」这种哪家公司的财报里都有的话，不选。"""
+# 从头看的那一步也要写，不然它嫌最近那一处「和问的反着」，删掉。
+FILING_CHECK = """
+同一家公司的两份财报，早先一份讲那个数为什么跌，最近一份说它已经涨了（或者反过来），两处都留着。"""
 # 资料里带着公司自己的利润表时（ask_books）再接这一条：讲懂、放在一起比、挑毛病。
 BOOKS_PICKS = """
 题头写着「公司自己的利润表」的不受上面这几条管，也不算「只有数字」。它是从收入一行一行减到净利润的原表。
@@ -438,6 +455,7 @@ def compose(
     widen: Callable[[list[dict], int], None],
     nearest: Callable[[list[dict]], list[tuple[str, list[int]]]] = lambda _items: [],
     about: str = "",
+    latest: Mapping[str, str] | None = None,
     fast: bool = False,
     trial: dict | None = None,
     earlier: dict | None = None,
@@ -447,6 +465,7 @@ def compose(
 
     about 是附在题目后面的几行（今天的日期、资料里有谁、他写过的文章），见 ask_gather.about。
     widen(几条资料, 最多补多少字) 把它们的前后文补长，直接改 passages 里那几条。
+    latest 是资料里几家公司最近的一份财报叫什么（ask_filings.newest）。
     nearest(几条资料) 是要讲的几样各最可能讲到它的是哪几条（ask_gather.nearest），没有就按日期分批读。
     trial、earlier 是试写用的：换掉几步的提示词、换个模型，接着用上一次分批读的结果（earlier_work）。
     progress 报进度：{"stage": "reading", "done", "total"}、{"stage": "arranging"}、{"stage": "checking"}；
@@ -461,8 +480,8 @@ def compose(
     if ask_forms.of(form).short:
         return _beside(settings, form, passages, authors, report, about=about, tell=tell, live=progress is not None)
     return _arranged(
-        settings, form, passages, authors, report, widen=widen, nearest=nearest, about=about, fast=fast,
-        trial=trial or {}, earlier=earlier or {}, tell=tell,
+        settings, form, passages, authors, report, widen=widen, nearest=nearest, about=about, latest=latest or {},
+        fast=fast, trial=trial or {}, earlier=earlier or {}, tell=tell,
     )
 
 
@@ -505,7 +524,7 @@ def _beside(
 def _arranged(
     settings: Settings, form: dict, passages: list[dict], authors: Iterable[str], report: dict, *,
     widen: Callable[[list[dict], int], None], nearest: Callable[[list[dict]], list[tuple[str, list[int]]]],
-    about: str, fast: bool, trial: dict, earlier: dict, tell: Callable[[dict], None],
+    about: str, latest: Mapping[str, str], fast: bool, trial: dict, earlier: dict, tell: Callable[[dict], None],
 ) -> tuple[str, str]:
     """从原文里挑出讲得最透的几处，按道理的先后排好，开头两三句直接回答（ask_arrange）。
     返回 (同样的内容排成 Markdown, 模型名)，页面照 report["arranged"] 排。
@@ -562,11 +581,14 @@ def _arranged(
         recheck = "" if fast else ask_forms.recheck_prompt(form, trial.get("recheck", ask_style.RECHECK))
         if recheck and any(cut.n in books for cut in arranged.cuts):
             recheck += FIGURES_CHECK if figures else BOOKS_CHECK
+        if recheck and ask_filings.paired(by_number[cut.n] for cut in arranged.cuts):
+            recheck += FILING_CHECK
         try:
             _more_around(arranged, by_number, pages, widen)
             if recheck:
                 arranged = _looked_over(settings, recheck, arranged, by_number, pages, report, usage=usage)
             arranged = _lead_checked(settings, question, arranged, by_number, pages, authors, report, usage=usage)
+            arranged = _latest_said(arranged, by_number, latest)
             arranged = _in_chinese(settings, arranged, report, usage=usage)
         except Exception as exc:  # noqa: BLE001 - 核对的程序有错，不能把花了几分钟排好的丢掉
             logger.exception("排好以后的几步出错，照排好的交")
@@ -656,6 +678,17 @@ def _lead_checked(
     lead = ask_arrange.trusted(lead, repair["left"], arranged.cuts)
     repair["removed"] = [item for item in repair.pop("left") if item["wrong"]]
     return replace(arranged, lead=lead)
+
+
+def _latest_said(
+    arranged: ask_arrange.Arranged, by_number: Mapping[int, dict], latest: Mapping[str, str],
+) -> ask_arrange.Arranged:
+    """开头和小标题里写「最近一季」，标的却是早先一份财报的，换成那一份说的是哪一期（ask_filings）。"""
+    places = {at: by_number[cut.n] for at, cut in enumerate(arranged.cuts, start=1)}
+    groups = tuple(
+        replace(group, title=ask_filings.told(group.title, [by_number[cut.n] for cut in group.cuts], latest))
+        for group in arranged.groups)
+    return replace(arranged, lead=ask_filings.dated(arranged.lead, places, latest), groups=groups)
 
 
 def _in_chinese(
@@ -1233,7 +1266,9 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             about = earlier["about"]
         else:
             about = ask_gather.about(conn, form, scope, found, passages, _today(settings))
-            conn.commit()
+        latest = ask_filings.newest(conn, passages)
+        about = ask_filings.noted(about, latest)
+        conn.commit()
 
         def widen(items: list[dict], extra_chars: int) -> None:
             ask_gather.widen(conn, sources, items, extra_chars, inside=scope.article_id is not None)
@@ -1246,7 +1281,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
         answer, model = compose(
             settings, form, passages, {source.author for source in sources}, report, widen=widen, nearest=nearest,
-            about=about, fast=choice.fast, trial=trial, earlier=earlier, progress=progress,
+            about=about, latest=latest, fast=choice.fast, trial=trial, earlier=earlier, progress=progress,
         )
         if not (answer or "").strip():
             raise LLMError("模型返回了空回答")

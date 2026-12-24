@@ -51,6 +51,7 @@ The increase in gross margin〔毛利率〕 was primarily due to a net increase 
 毛利率上升，主要是因为产品毛利率净增2.4个百分点：
 • 运费下降，抵掉多打的折扣以后，净增1.1个百分点；
 • 收入多了，摊薄了门店的租金和物业费，贡献0.2个百分点；"""
+NO_REPLY = "模型没交回来"
 AGAIN = "\n\n这几处上一次的译文里，数字和原文对不上（{}）。重译，原文里的每个数都写出来，数值不变。"
 
 # 英文的词不到这么多，是表格里的一行、一个小标题。
@@ -61,8 +62,9 @@ _SOURCE_NUMBER = re.compile(
     r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:%|basis points|percentage points|million|billion)", re.I)
 _GLOSS = re.compile(r"〔[^〕]*+〕")
 _CHINESE_NUMBER = re.compile(r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|[万亿元美]|港)")
-
-
+_HAN = re.compile("[\u4e00-\u9fff]")
+# 漏译的英文词是整个小写的，产品名（EPYC、iPhone）不是。
+_LEFT_OVER = re.compile(r"(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])")
 # 原文只写了数、没写是多少什么的：「represented 43,500 and 39,700 of total paid members」。它说的那张表以千为单位，译文
 # 添上「人」就差了一千倍。
 _BARE = re.compile(
@@ -77,10 +79,15 @@ def english(text: str) -> str:
     return said if len(_WORD.findall(said)) >= LEAST_WORDS and not is_chinese(glossary.as_filed(said)) else ""
 
 
+def _in_chinese(text: str) -> bool:
+    """译成了中文。一句里全是产品名的，字母比汉字多，看有没有漏译的词。"""
+    return is_chinese(text) or len(_HAN.findall(text)) >= 4 and not _LEFT_OVER.search(text)
+
+
 def wrong(source: str, chinese: str) -> list[str]:
     """译文哪里不对：原文里找不到的数，少了几个数，添了原文没写的「人」「家」，不是中文。没有不对的是空的。"""
     source = glossary.as_filed(source)
-    if not is_chinese(chinese):
+    if not _in_chinese(chinese):
         return ["没有译成中文"]
     evidence = ask_quotes.Evidence([{"n": 1, "text": source}])
     made_up = [
@@ -116,10 +123,13 @@ def _object(reply: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def translated(settings: Settings, texts: Mapping[int, str], usage: dict) -> tuple[dict[int, str], dict]:
+def translated(
+    settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "",
+) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
-    用快答那一档思考：几处短句，几秒到十几秒译完。模型那边出错就当没译，回答照样交。
+    用快答那一档思考：几处短句，几秒到十几秒译完。模型那边出错就当没译（NO_REPLY），回答照样交。about 接在说明后面：
+    这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）。
     """
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
@@ -130,10 +140,10 @@ def translated(settings: Settings, texts: Mapping[int, str], usage: dict) -> tup
             break
         again = "；".join(f"第 {at} 处{'、'.join(why)}" for at, why in problems.items() if at in left)
         try:
-            found = _asked(light, left, AGAIN.format(again) if again else "", usage)
+            found = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage)
         except (LLMError, LLMUnavailable) as exc:
             logger.warning("挑出来的英文没译成：%s", exc)
-            problems |= {at: ["模型没交回来"] for at in left}
+            problems |= {at: [NO_REPLY] for at in left}
             break
         for at, text in left.items():
             if why := wrong(text, found.get(at, "")):

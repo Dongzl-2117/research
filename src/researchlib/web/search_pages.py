@@ -347,14 +347,15 @@ def _told_once(laid: list, lay, groups=()) -> list:
 
 def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more: str = "") -> dict:
     """一段原文排成页面上的样子。"""
-    stored = fragment.published_at
+    stored, filing = fragment.published_at, source.kind in OFFICIAL_KINDS
     return {
         "url": fragment.url,
         "author": source.author,
         "date": format_date(stored, zone) if stored else "",
         "iso": day_key(stored, zone) if stored else "",
         "title": title,
-        "heading": heading(fragment.heading, title),
+        "heading": heading(fragment.heading, title, filing=filing),
+        "filing": filing,
         "words": words(shown),
         "hidden": shown.hidden,
         "more": fragment.more if more else 0,

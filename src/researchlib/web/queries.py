@@ -803,11 +803,9 @@ def article_answers(conn, article_id: int, limit: int = 30) -> list[dict]:
     ).fetchall()
 
 
-def article_subject(conn, article_id: int, source_ids: list[str]) -> dict | None:
+def main_company(conn, article_id: int) -> dict | None:
     """这篇主要讲的那家公司：写在标题里，或者提到的次数是第二名的两倍以上。一篇写好几家、分不出主次的是 None。
-
-    judgment 是作者在这篇里对它的判断；by_author 是同一位作者认真写过它的篇数，authors 是一共几位作者写过。
-    """
+    judgment 是作者在这篇里对它的判断。"""
     rows = conn.execute(
         """
         SELECT m.company_id, c.name_zh AS name, m.depth, m.hit_count, coalesce(v.judgment, '') AS judgment
@@ -826,6 +824,15 @@ def article_subject(conn, article_id: int, source_ids: list[str]) -> dict | None
     if second and (first["depth"] == second["depth"] == "title" or (
         first["depth"] != "title" and first["hit_count"] < 2 * second["hit_count"]
     )):
+        return None
+    return first
+
+
+def article_subject(conn, article_id: int, source_ids: list[str]) -> dict | None:
+    """这篇主要讲的那家公司（main_company），和写过它的：by_author 是同一位作者认真写过它的篇数，authors 是一共几位
+    作者写过。"""
+    first = main_company(conn, article_id)
+    if first is None:
         return None
     counts = conn.execute(
         f"""
@@ -942,6 +949,12 @@ def get_company(conn, company_id: int):
         """,
         (company_id,),
     ).fetchone()
+
+
+def companies_by_id(conn) -> dict[int, dict]:
+    """全部公司，连问库里问到才添的（asked_at）也在：财报区列的是财报，收了谁的就有谁。"""
+    rows = conn.execute("SELECT id, ticker, name_zh, name_en, market, aliases, asked_at FROM companies").fetchall()
+    return {row["id"]: row for row in rows}
 
 
 def company_depth_counts(conn, company_id: int, source_ids: list[str]):
@@ -1120,23 +1133,6 @@ def company_source_stats(conn, company_id: int, source_ids: list[str]):
         GROUP BY a.source_id
         """,
         (company_id, source_ids),
-    ).fetchall()
-
-
-def company_filings(conn, company_id: int, source_ids: list[str], limit: int):
-    """这家公司自己的财报，报告期新的在前（更正版会晚发一年，按公告日期排就跑到前面去了）。total 是一共几份。"""
-    if not source_ids:
-        return []
-    return conn.execute(
-        f"""
-        SELECT a.id, a.title, count(*) OVER ()::int AS total
-        FROM article_mentions m
-        JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
-        WHERE m.company_id = %s AND a.source_id = ANY(%s) AND m.depth <> 'passing'
-        ORDER BY a.raw_meta->>'period_end' DESC, a.published_at DESC, a.id DESC
-        LIMIT %s
-        """,
-        (company_id, source_ids, limit),
     ).fetchall()
 
 

@@ -34,7 +34,7 @@ MAIN_AUTHORS = 4
 # 「判断」一页多少条。一条一行，比以前整张卡片摊开时的 20 条多放一倍。
 PAGE_SIZE = 40
 STANCE_FILTERS = (("positive", "看好"), ("mixed", "两面"), ("negative", "看淡"), ("neutral", "中性"))
-TABS = ("overview", "views", "articles")
+TABS = ("overview", "views", "articles", "filings")
 
 
 def month_of(item: dict) -> str:
@@ -601,12 +601,15 @@ def reading_list(rows: list[dict], *, per_author: int = READING_PER_AUTHOR, lead
     return picked
 
 
-def tabs(company_id: int, views_total: int, articles_total: int) -> list[dict]:
-    """公司页顶上三页。一条判断都没有的公司不分页，直接是文章。"""
-    if not views_total:
-        return []
-    return [
+def tabs(company_id: int, views_total: int, articles_total: int, filings_total: int = 0) -> list[dict]:
+    """公司页顶上几页。没有判断的公司没有「概览」「判断」，没收财报的没有「财报」；只剩一页就不分。"""
+    found = [
         {"key": "overview", "label": "概览", "count": None, "href": company_href(company_id)},
         {"key": "views", "label": "判断", "count": views_total, "href": company_href(company_id, "views")},
-        {"key": "articles", "label": "文章", "count": articles_total, "href": company_href(company_id, "articles")},
-    ]
+    ] if views_total else []
+    found.append(
+        {"key": "articles", "label": "文章", "count": articles_total, "href": company_href(company_id, "articles")})
+    if filings_total:
+        found.append(
+            {"key": "filings", "label": "财报", "count": filings_total, "href": company_href(company_id, "filings")})
+    return found if len(found) > 1 else []

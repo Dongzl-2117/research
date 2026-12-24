@@ -1,0 +1,66 @@
+{# 公司页「财报」：几年的数并排，各期财报和里面几节，分业务和分地区的收入。每个数点开是财报里那一段。 #}
+{% if shelf["columns"] %}
+<section class="fy-block" aria-labelledby="fy-h">
+  <div class="block-head">
+    <h2 id="fy-h">历年数据</h2>
+    <p class="block-note">单位{{ shelf.unit }}，净利润归属于公司股东，点数字看财报里那一段</p>
+  </div>
+  <div class="fy-wrap" tabindex="0" role="region" aria-labelledby="fy-h">
+    <table class="fy-table">
+      <thead>
+        <tr><th scope="col"><span class="sr">项目</span></th>{% for column in shelf["columns"] %}<th scope="col"><a href="{{ column.href }}">{{ column.name }}</a>{% if column.note %}<small>{{ column.note }}</small>{% endif %}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for row in shelf["rows"] %}
+        <tr{% if not row.main %} class="fy-minor"{% endif %}>
+          <th scope="row">{{ row.label }}</th>
+          {% for cell in row.cells %}<td>{% if cell and cell.href %}<a class="num" href="{{ cell.href }}"{% if cell.title %} title="{{ cell.title }}"{% endif %}>{{ cell.text }}</a>{% elif cell %}<span class="num">{{ cell.text }}</span>{% endif %}</td>{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+<section class="issues" aria-labelledby="issues-h">
+  <div class="block-head">
+    <h2 id="issues-h">各期财报</h2>
+    <p class="block-note">共 <span class="num">{{ filings_total }}</span> 份，点名字看全文，点后面的词到那一节</p>
+  </div>
+  {% macro issue(item) %}
+  <li class="issue">
+    <a class="issue-name" href="{{ item.href }}">{{ item.name }}</a>
+    <time class="issue-date num" datetime="{{ item.date }}">{{ item.date }}</time>
+    <span class="issue-places">{% for place in item.places %}<span style="--n: {{ place.name | length }}">{% if place.href %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endif %}</span>{% endfor %}<span style="--n: 3.1">{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" title="公司发布的原件">原件 ↗</a>{% endif %}</span></span>
+  </li>
+  {% endmacro %}
+  <ol class="issue-list">{% for item in shelf.issues %}{{ issue(item) }}{% endfor %}</ol>
+  {% if shelf.earlier %}
+  <details class="issue-more">
+    <summary>更早的 <span class="num">{{ shelf.earlier | length }}</span> 份</summary>
+    <ol class="issue-list">{% for item in shelf.earlier %}{{ issue(item) }}{% endfor %}</ol>
+  </details>
+  {% endif %}
+</section>
+{% if shelf.splits %}
+<section class="mixes" aria-labelledby="mix-h">
+  <div class="block-head">
+    <h2 id="mix-h">收入来源</h2>
+  </div>
+  <div class="mix-grid">
+    {% for split in shelf.splits %}
+    <div class="mix">
+      <h3>{{ split.title }}<span>{{ split.period }}</span></h3>
+      <table class="mix-table">
+        <thead><tr><th scope="col"><span class="sr">哪一块</span></th><th scope="col">收入</th><th scope="col">占比</th><th scope="col">同比</th>{% if split.margins %}<th scope="col">毛利率</th>{% endif %}</tr></thead>
+        <tbody>
+          {% for part in split["rows"] %}
+          <tr><th scope="row"{% if part.official %} title="{{ part.official }}"{% endif %}>{{ part.name }}</th><td><a class="num" href="{{ part.href }}">{{ part.amount }}</a></td><td class="num">{{ part.share }}</td><td class="num">{{ part.grew }}</td>{% if split.margins %}<td class="num">{{ part.margin }}</td>{% endif %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

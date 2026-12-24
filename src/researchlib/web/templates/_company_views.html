@@ -38,6 +38,9 @@
   <h3 class="month-head"{% if group.key %} id="m-{{ group.key }}"{% endif %}>{{ group.label }}</h3>
   <ol class="jrows">
     {% for item in group["items"] %}
+    {% if item.filing %}
+    <li class="jrow-filing"><time class="num">{{ item.date[5:] }}</time><a href="{{ item.href }}">{{ item.name }}财报</a><span class="num">{{ item.text }}</span></li>
+    {% else %}
     <li class="jrow">
       {% if item.detail %}
       <details>
@@ -66,6 +69,7 @@
       {% endif %}
       <a class="jrow-open" href="{{ item.href }}" aria-label="读原文：{{ item.title }}">原文</a>
     </li>
+    {% endif %}
     {% endfor %}
   </ol>
   {% endfor %}

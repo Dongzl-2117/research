@@ -69,6 +69,19 @@ def test_quotes_are_replaced_by_the_exact_words_in_the_library():
     assert text == "他没买[2「我还没搞懂为什么他们可以这么便宜，看懂了再说。」]。" and counts["close"] == 1
 
 
+@pytest.mark.parametrize(("say", "found"), [
+    ("due to higher tariffs关税", "due to higher tariffs〔关税〕"),  # 画线画到「关税」，后括号也算进去
+    ("due to higher tariffs〔关税", "due to higher tariffs〔关税〕"),
+    ("due to higher tariffs", "due to higher tariffs"),
+    ("税〕 in North America", "〔关税〕 in North America"),
+    ("tariffs关税 in North", "tariffs〔关税〕 in North"),
+])
+def test_a_line_never_stops_inside_the_chinese_put_beside_a_word(say, found):
+    text = "Margin〔毛利率〕 fell, due to higher tariffs〔关税〕 in North America."
+    start, end = quotes.span(say, text)
+    assert text[start:end] == found
+
+
 def test_invented_quotes_fall_back_to_a_plain_citation():
     draft = "便宜[2「低价是一种信仰，也是一种能力」]。没有的[9]。编的[9「没有这一条资料」]。"
     text, counts = quotes.settle(draft, PASSAGES)

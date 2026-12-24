@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endblock %}
 {% block body %}
 <div class="reader-top">
   <a class="back" href="/companies">
@@ -26,13 +27,6 @@
     {% for item in framework %}<a href="{{ item.href }}{% if active_author %}&amp;author={{ active_author | urlencode }}{% endif %}">{{ item.label }}</a>{% endfor %}
   </nav>
   {% endif %}
-  {% if filings %}
-  <nav class="frame-links" aria-label="{{ company.name_zh }}的官方财报">
-    <span class="frame-label">官方财报</span>
-    {% for item in filings["items"] %}<a href="/articles/{{ item.id }}">{{ item.label }}</a>{% endfor %}
-    {% if filings.total > filings["items"] | length %}<a href="/companies/{{ company.id }}?tab=articles&amp;author={{ filings.author | urlencode }}">全部 {{ filings.total }} 份</a>{% endif %}
-  </nav>
-  {% endif %}
   {% if tabs %}
   <nav class="tabs" aria-label="{{ company.name_zh }}的分区">
     {% for item in tabs %}
@@ -45,6 +39,8 @@
 {% include "_company_overview.html" %}
 {% elif tab == "views" %}
 {% include "_company_views.html" %}
+{% elif tab == "filings" %}
+{% include "_company_filings.html" %}
 {% else %}
 {% include "_company_articles.html" %}
 {% endif %}

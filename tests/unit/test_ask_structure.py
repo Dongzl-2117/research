@@ -121,6 +121,19 @@ def test_the_note_on_filings_reaches_the_readers_and_the_arranger(model, monkeyp
         assert ask_module.BOOKS_CHECK not in fake.rechecking[0][0]
 
 
+def test_two_filings_that_moved_both_ways_are_both_kept(model):
+    """早先一份讲为什么跌，最近一份说已经涨了：从头看的那一步嫌一处「和问的反着」，会删掉，说明里写明都留。"""
+    items = _items(3)
+    earlier = _filing(items[0], title="某公司2026财年第三季度报告（截至2026年2月）")
+    newest = _filing(items[1], title="某公司2027财年第一季度报告（截至2026年8月）")
+    for page, asked in (([earlier, newest, items[2]], 1), ([earlier, *items[1:]], 0),
+                        ([earlier, _filing(items[1], title="另一家2026年第三季度报告")], 0),
+                        ([earlier, {**newest, "books": True}], 0)):
+        fake = model(picks=[(1, 1, 1), (2, 1, 1)])
+        _compose(FORM, page)
+        assert fake.rechecking[0][0].count(ask_module.FILING_CHECK) == asked
+
+
 def test_each_batch_gathers_one_side_and_the_rest_go_by_date(model, monkeypatch):
     monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 300)
     items = _items(6)
