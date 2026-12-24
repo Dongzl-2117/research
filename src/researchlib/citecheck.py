@@ -35,7 +35,7 @@ from collections.abc import Iterable
 from decimal import Decimal
 
 from researchlib.filings import NAME_ROW, has_sentence
-from researchlib.filings.glossary import as_filed
+from researchlib.filings.glossary import as_filed, spelled_out
 from researchlib.financial_evidence import Number, numbers
 
 _CLAIM = re.compile(r"[^。！？!?；;\n]+(?:[。！？!?；;]+)?(?:\s*\[\d{1,3}\])*")
@@ -345,13 +345,13 @@ def _filing_numbers(text: str) -> set[tuple]:
     """财报段落里的数按表上写的单位换成整数金额：{(数值, 单位, "约")}，比对时允许四舍五入。
 
     表格一行是「收入：2025 人民币 247,795；2026 美元 40,498」：千元、百万元写在表名里，币种常写在列名里，
-    行名的括号里另写了单位的（「基本每股收益（元/股）」）按行名。
+    行名的括号里另写了单位的（「基本每股收益（元/股）」）按行名。正文里的「$1,412〔百万美元〕」按 $1,412 million 算。
     """
     if not _FILING_PAGE.search(text or ""):
         return set()
     found: set[tuple] = set()
     table: tuple[int | None, str | None] = (None, None)
-    for line in _NOTE_MARK.sub("", text).split("\n"):
+    for line in spelled_out(_NOTE_MARK.sub("", text)).split("\n"):
         if NAME_ROW.fullmatch(line):
             table = _filing_unit(_PER_SHARE.sub(" ", line))
             continue

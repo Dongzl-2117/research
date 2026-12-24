@@ -34,8 +34,10 @@ PROMPT = """把公司财报里的几处英文原文译成简体中文，给做�
 - 一句不漏，不解释，不评论，原文没有的话不写。原文分几行，译文就分几行，行首的「•」「–」照留。
 - 数字一个不差，写成中文的习惯：$1.3 billion 是 13亿美元，$85.5 million 是 8,550万美元，RMB108,900.6 million 是
   人民币1,089.006亿元，150 basis points 是 1.5个百分点。
-- 金额后面没写 million、billion 的，照抄「$27,335」，不换算，也不猜单位。别的数也一样：「represented 43,500 of total
-  paid members」写「占 43,500」，不添「人」「家」，它那张表多半以千为单位。
+- 金额后面跟着〔百万美元〕〔人民币千元〕的，单位就是它：$1,412〔百万美元〕是 14.12亿美元，RMB672,020〔人民币千元〕是
+  人民币6.7202亿元。
+- 金额后面没写 million、billion，也没有〔〕的，照抄「$27,335」，不换算，也不猜单位。别的数也一样：「represented 43,500
+  of total paid members」写「占 43,500」，不添「人」「家」，它那张表多半以千为单位。
 - 日期写成 2026年9月30日，fiscal 2026 是 2026财年，third quarter 是第三季度。
 - 〔〕里的中文是前面那个词的通行说法，照着用，译文里不再写〔〕。公司有通行中文名的用中文名，产品名留英文。
 - 财报的行话译成它说的那件事，不照字面：constant dollar、constant currency 是「剔除汇率影响」；occupancy cost 是
@@ -89,7 +91,7 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
 
     whole 是假的：说好只写要紧的，少几个数不算。
     """
-    source = glossary.as_filed(source)
+    source = glossary.as_filed(glossary.spelled_out(source))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
     evidence = ask_quotes.Evidence([{"n": 1, "text": source}])
