@@ -200,12 +200,13 @@ def test_nothing_usable_is_a_failure_and_nothing_found_is_not(monkeypatch):
 
 
 def test_the_final_few_are_chosen_and_ordered(monkeypatch):
-    """定稿只看摘出来的几处，挂在各自那件事下面。留哪几处、照什么顺序听它的，不认得的编号不算，没留的记下为什么。"""
+    """定稿只看摘出来的几处，挂在各自那件事下面。留哪几处、照什么顺序听它的，不认得的编号不算，一件事只留一处，没留的
+    记下为什么。"""
     words = checked(reply(
         ("该模式", 1, "该模式行之有效。"), GOOD, ("成交才收费", 3, "sellers ship directly to buyers.")), PASSAGES).words
     words[2]["about"] = 3
     asked = answering(monkeypatch, json.dumps(
-        {"learn": {"A": "", "C": "货不归它，成交了才收钱"}, "keep": ["C", "K", "B", "C", 1], "drop": {"A": "空话"}}))
+        {"learn": {"A": "", "C": "货不归它，成交了才收钱"}, "keep": ["C", "K", "B", "A", 1], "drop": {"A": "空话"}}))
     heads = ["## 钱从哪来", "## 离了谁不行", "## 货归谁"]
     kept, why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, words, {})
     assert [one["name"] for one in kept] == ["成交才收费", "两个大客户"]

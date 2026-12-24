@@ -137,8 +137,6 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     asked = "\n\n".join([job["title"], "# 作者们的看法", *views, "# 公司自己在财报里写的话"])
     found = pick(settings, PROMPT, asked, passages, usage, _numbered(names))
     words, why = choose(settings, CHOOSE, job["title"], views, found.words, usage, itemgetter("said"))
-    # 一条论点只摆一处：多留的用前面那一处。
-    words = list({one["name"]: one for one in reversed(words)}.values())[::-1]
     wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage)
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": papers(passages), "theses": names,

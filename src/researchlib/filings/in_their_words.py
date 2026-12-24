@@ -374,7 +374,10 @@ def choose(
             break
     else:
         raise LLMError('定稿交回来的不是 {"keep": […]}')
-    keep = [mark for mark in dict.fromkeys(map(str, data["keep"])) if mark in marked]
+    keep: list[str] = []
+    for mark in map(str, data["keep"]):  # 一件事、一条看法只留一处，多留的用前面那一处
+        if mark in marked and marked[mark]["about"] not in {marked[one]["about"] for one in keep}:
+            keep.append(mark)
     learn, drop = (data[key] if isinstance(data.get(key), Mapping) else {} for key in ("learn", "drop"))
     return [marked[mark] for mark in keep], {
         "kept": [str(learn.get(mark) or "") for mark in keep],
