@@ -240,6 +240,25 @@ def test_one_long_row_stands_up():
     assert '<th scope="row">变动</th><td>1</td></tr><tr><th scope="row">变动</th><td>12.5%</td>' in same
 
 
+def test_why_it_changed_goes_under_its_figures():
+    """「变动原因」是最后一列，照原样摆要往右滑才看得到：在它那几个数下面另起一行。列名还写在每个数上，手机上一行拆成一段。"""
+    lines = ["应收账款：期末 56；期初 37；变动率 52.6%；变动原因 主要是<海外>业务增加；同时，备货多了",
+             "存货：期末 22；变动率 60.1%", "预付款项：期末 7；期初 5；变动率 55.6%；变动原因 主要是材料的预付款增加"]
+    why = '<tr class="why{}"><td colspan="4"><span>变动原因</span> {}</td></tr>'
+    html = _filing(lines, 0, 1)
+    assert html.startswith('<div class="figures told"><table><thead>')
+    assert (
+        '<tr><th scope="row">应收账款</th><td data-name="期末">56</td><td data-name="期初">37</td>'
+        '<td data-name="变动率">52.6%</td></tr>' + why.format("", "主要是&lt;海外&gt;业务增加；同时，备货多了")
+        + '<tr><th scope="row">存货</th><td data-name="期末">22</td><td></td><td data-name="变动率">60.1%</td></tr>'
+    ) in html
+    assert html.count(why.format(" rest", "主要是材料的预付款增加")) == 1
+    # 列多、只有一行的竖过来摆，原因在最后。
+    stood = _filing(["销售费用：2026年 6；2025年 5；增减 1；变动率 20.0%；情况说明 广告费增加"], 0, 0)
+    assert stood.endswith(
+        '<tr class="why"><td colspan="2"><span>情况说明</span> 广告费增加</td></tr></tbody></table></div>')
+
+
 def test_what_columns_share_is_written_once():
     """「截至9月30日止三个月」底下「2026年」「2025年」：每列都写全，手机上光列名就占五六行。"""
     lines = ["收入：截至9月30日止三个月 2026年 9；截至9月30日止三个月 2025年 7；变动 28.6%",

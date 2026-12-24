@@ -47,9 +47,10 @@ _LONGER = re.compile(
     r"年度|财年|全年|半年|一年|(?:六|九|十二|6|9|12)\s?个月|[两三四]个季度|(?<!\d)(?:2[4-8]|3[69]|40|5[23])\s?周")
 
 
-def _label(line: str) -> str:
+def item(line: str) -> str:
     """表格的一行去掉序号、括注以后的主名。没有数的行、写的是占比的行（「收入：2026年 100%」）是空的。"""
-    label, sep, value = line.split("；", 1)[0].rpartition("：")
+    # 列名里自己带着冒号的：「营业总收入：年初至报告期末单位：万元 28,000」。
+    label, sep, value = line.split("；", 1)[0].replace("单位：", "单位").rpartition("：")
     if not sep or not re.search(r"\d[^%％]*$", value):
         return ""
     if added := _ADDED.search(label):
@@ -62,7 +63,7 @@ def _label(line: str) -> str:
 
 def rows(text: str) -> set[str]:
     """这一段里有利润表的哪几行。一行写成「行名：2026年 43,507；2025年 38,544」，没有数的行不算。"""
-    names = [name for line in (text or "").split("\n") if (name := _label(line))]
+    names = [name for line in (text or "").split("\n") if (name := item(line))]
     return {row for row, pattern in _ROWS.items() if any(pattern.fullmatch(name) for name in names)}
 
 
@@ -166,7 +167,7 @@ def numbers(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> dict[str, set[
     for chunk in chunks:
         if any(chunk is one for one in run) or _named(chunk["heading"] or ""):
             for line in chunk["body"].split("\n"):
-                for name in rows(line) & _WORDS.keys() | ({"利润"} if _OWNERS.search(_label(line)) else set()):
+                for name in rows(line) & _WORDS.keys() | ({"利润"} if _OWNERS.search(item(line)) else set()):
                     found[name].update(_values(line))
     # 利润表自己没写收入合计是哪一行的，别处认到的不能拿来核。
     named = set().union(*(rows(chunk["body"]) for chunk in run))
@@ -239,7 +240,7 @@ def _report(chunks: Sequence[Mapping], pair: Sequence[_Said]) -> Report:
     lines: dict[str, list[str]] = {name: [] for name in _TOLD}
     for number in at:
         for line in chunks[number]["body"].split("\n"):
-            for name in rows(line) | ({"经营利润"} if _OPERATING.fullmatch(_label(line)) else set()):
+            for name in rows(line) | ({"经营利润"} if _OPERATING.fullmatch(item(line)) else set()):
                 kept = lines.get(name)
                 if kept is None or len(kept) == _TOLD[name] or line in kept or _period(line) != _period(pair[0].text):
                     continue

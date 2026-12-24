@@ -80,10 +80,11 @@ class Page:
         return "\n".join(piece for piece in pieces if piece)
 
     def size(self, first: int, last: int) -> int:
-        """读起来有多长，按汉字算。"""
+        """读起来有多长，按汉字算。表格的一行算 ROW_CHARS，写着为什么变的，那句话另算。"""
         lines = self.text(first, last).split("\n")
-        told = [line for line in lines if not ((cells := row(line)) and any(cells.names))]
-        return readable.measure("\n".join(told)) + ROW_CHARS * (len(lines) - len(told))
+        rows = [cells if (cells := row(line)) and any(cells.names) else None for line in lines]
+        told = [cells.why if cells else line for line, cells in zip(lines, rows, strict=True)]
+        return readable.measure("\n".join(filter(None, told))) + ROW_CHARS * sum(map(bool, rows))
 
     def find(self, text: str) -> tuple[int, int] | None:
         """这几句话是第几句到第几句，不看空白和标点。找不到是 None。"""

@@ -55,6 +55,7 @@ def test_the_rows_of_an_income_statement_are_known_by_their_different_names():
     ("年内溢利及全面收益总额：2025年 10", {"利润"}), ("归属于上市公司股东的净利润（元）：2025年 10", {"利润"}),
     ("NET EARNINGS ATTRIBUTABLE TO SAMPLE INC.〔归属母公司的净利润〕：2025年 $10", {"利润"}),
     ("毛亏：2025年 (10)", {"毛利"}), ("归属于上市公司股东的净资产：2025年 10", set()),
+    ("营业总收入：年初至报告期末单位：万元 10；同比增减 2.1%", {"收入"}),
 ])
 def test_other_ways_to_write_the_last_line(line, found):
     assert accounts.rows(line) == found

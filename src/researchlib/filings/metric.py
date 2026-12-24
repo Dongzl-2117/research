@@ -116,15 +116,17 @@ _ANOTHER = re.compile(
 
 
 def _any(names: Iterable[str]) -> str:
-    """长的在前：「扣非净利润」不能先认成「扣非」。英文的简称前后不连着字母。"""
-    longest = sorted(names, key=len, reverse=True)
-    return "|".join(rf"(?<![a-z]){name}(?![a-z])" if name.isascii() else name for name in longest)
+    """长的在前：「扣非净利润」不能先认成「扣非」。英文的简称前后不连着字母。「短期借款」问的不是一共借了多少。"""
+    return "|".join(
+        rf"(?<![a-z]){name}(?![a-z])" if name.isascii() else rf"(?<!短期|长期|其他){name}" if name in _ALONE else name
+        for name in sorted(names, key=len, reverse=True))
 
 
 _ASKED = re.compile(
     f"(?<!应[收付])(?:(?P<spent>{_any(_SPENT)}){_SHARE}"
     f"|(?:{_any(name for names in _EVERY for name in names if not name.isascii())})(?!率)"
-    f"|(?P<short>{_any(set(_SHORT) - {'现金'})}|现金(?![流分股红奶牛回及等净结折管]))(?!率))", re.I)
+    f"|(?P<short>{_any(set(_SHORT) - {'现金'})}"
+    r"|(?<![到付关]的)现金(?![流分股红奶牛回及等净结折管]))(?!率))", re.I)
 
 # 「高毛利率收入贡献增加」「毛利率较高的产品」「销售费用中的雇员福利开支」：拿它形容别的，没在说它是多少。
 _ADJECTIVE_BEFORE = re.compile(r"(?:[高低占]|资本化的?)$")

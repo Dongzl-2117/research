@@ -32,7 +32,7 @@ from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, payout, regions, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
-from researchlib.filings.topic import TOLD, Groups, about, metrics, named, telling, turned
+from researchlib.filings.topic import TOLD, Groups, about, listed, metrics, named, telling, turned
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -1393,7 +1393,7 @@ def _filings_ahead(
     if not groups:
         return [_opening(rows) for rows in chunks.values() if rows], False
     why = asks_why(query.raw)
-    told = [_telling(rows, groups, found, why) for rows in chunks.values()]
+    told = [_telling(rows, _listed(query, found.part, rows, groups), found, why) for rows in chunks.values()]
     if (paid := payout.instead(groups)) and not any(one and "%" in one[0].near for one in told):
         # 派息率自己写出来的少，没写的给派了多少，不替公司算。
         groups, told = paid, [_telling(rows, paid, found, why) for rows in chunks.values()]
@@ -1433,6 +1433,17 @@ def _part(query: Query, part: str) -> Groups:
         more.add("数量")
     most = max((weight for weight, _forms in groups), default=1.0)
     return named(about([*groups, *((most, [word]) for word in sorted(more - known))]), left)
+
+
+def _listed(query: Query, part: str, rows: list[dict], groups: Groups) -> Groups:
+    """读者照着这份财报的表写了一项的名字（「其他应收款」），照这个名字找，不切成几个词。rows 是它的各段。"""
+    names, left = listed(rows, query.raw, part)
+    if not names:
+        return groups
+    most = max((weight for weight, _forms in groups), default=1.0)
+    # 没有再问别的，就只找这个名字：「外汇换算差异」里的「差异」还带出了「区别」「不同」。「有多少短期借款」不是数个数。
+    others = [group for group in _part(query, left) if group[1][0] != "数量"] if left.strip() else []
+    return about([*((most, forms) for forms in names), *others])
 
 
 def _opening(rows: list[dict]) -> Fragment:

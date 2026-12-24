@@ -137,6 +137,10 @@
 .find .figures .wrap { min-width: 6.5em; white-space: normal; }
 .find .figures .text { text-align: left; }
 .find .figures.told .text.wrap { min-width: 14em; }
+/* 公司写的为什么变，跟在它那几个数下面，中间不画线。 */
+.find .figures tr:has(+ .why) :is(th, td) { padding-bottom: 2px; border-bottom: 0; }
+.find .figures .why td { padding: 0 0 9px; text-align: left; white-space: normal; }
+.find .figures .why span { margin-right: 6px; color: var(--ink-3); font-size: 12.5px; }
 @media (max-width: 640px) {
   .find .figures.told thead { display: none; }
   .find .figures.told :is(table, tbody, tr, th, td) { display: block; padding: 0; border: 0; text-align: left; }
@@ -144,6 +148,8 @@
   .find .figures.told tbody th { font-weight: 600; }
   .find .figures.told tbody td { min-width: 0; }
   .find .figures.told td:not(.text) { display: inline-block; margin-right: 18px; }
+  .find .figures.told tbody tr:has(+ .why) { padding-bottom: 0; border-bottom: 0; }
+  .find .figures.told tbody .why { padding-top: 0; }
   .find .figures.told td[data-name]::before { content: attr(data-name) "\00a0\00a0"; color: var(--ink-3); font-size: 13px; }
 }
 .find .words mark { padding: 0; background: none; color: inherit; text-decoration: underline 2px color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 6px; text-decoration-skip-ink: none; }

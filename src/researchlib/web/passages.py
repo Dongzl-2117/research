@@ -108,6 +108,7 @@ def _upright(rows: list[tuple[tuple, filings.Row]], look: str = "") -> Markup:
     for name, numbers in lines:
         body += Markup('<tr><th scope="row">{}</th>{}</tr>').format(
             _glossed(escape(name)), Markup("").join(Markup("<td>{}</td>").format(number) for number in numbers))
+    body += Markup("").join(_because(row.why, len(lines[0][1]) + 1) for _line, row in rows if row.why)
     return Markup('<div class="figures{}"><table>{}<tbody>{}</tbody></table></div>').format(look, head, body)
 
 
@@ -140,21 +141,33 @@ def _head(names: Sequence[str]) -> Markup:
     return Markup('<thead><tr><td rowspan="2"></td>{}</tr><tr>{}</tr></thead>').format(above, below)
 
 
+def _because(why: str, columns: int, look: str = "") -> Markup:
+    """公司写的为什么变，在它那几个数下面另起一行：放在最后一列，要往右滑才看得到。"""
+    name, _space, text = why.partition(" ")
+    return Markup('<tr class="why{}"><td colspan="{}"><span>{}</span> {}</td></tr>').format(look, columns, name, text)
+
+
 def _level(rows: list[tuple[tuple, filings.Row]]) -> Markup:
+    """一行一个项目。写着为什么变的（told），手机上一行拆成一段，列名写在每个数前面，和原因一起不用左右滑着读。"""
     names = max((row.names for _line, row in rows if row.values), key=len)
+    told = any(row.why for _line, row in rows)
     head, body = _head(names) if any(names) else Markup(""), Markup("")
     hidden = [all(look == "rest" for _text, look in line) for line, _row in rows]
     for (line, row), rest in zip(rows, hidden, strict=True):
         there = dict(zip(filings.places(row.names, names) or (), row.values, strict=True)) if row.values else {}
-        values = (there.get(at, "") for at in range(len(names) if there else 0))
-        cells = Markup("").join(Markup("<td>{}</td>").format(value) for value in values)
+        cells = Markup("").join(
+            Markup("<td{}>{}</td>").format(
+                Markup(' data-name="{}"').format(name) if told and name and at in there else "", there.get(at, ""))
+            for at, name in enumerate(names if there else ()))
+        look = " rest" if rest and not all(hidden) else ""
         body += Markup('<tr{}><th scope="row"{}>{}</th>{}</tr>').format(
-            Markup(' class="rest"') if rest and not all(hidden) else "",
+            Markup(' class="rest"') if look else "",
             "" if row.values else Markup(' colspan="{}"').format(len(names) + 1), _label(line, row), cells,
         )
+        body += _because(row.why, len(names) + 1, look) if row.why else ""
     wide = Markup(' tabindex="0" role="region" aria-label="数据表，可左右滑动"') if len(names) > _COLUMNS else ""
-    return Markup('<div class="figures{}"{}><table>{}<tbody>{}</tbody></table></div>').format(
-        " rest" if all(hidden) else "", wide, head, body
+    return Markup('<div class="figures{}{}"{}><table>{}<tbody>{}</tbody></table></div>').format(
+        " told" if told else "", " rest" if all(hidden) else "", wide, head, body
     )
 
 

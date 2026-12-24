@@ -365,9 +365,27 @@ def sentence_of(*paragraphs: str) -> str:
     ("June 14, 2026：Payment Date June 26, 2026；Dividend Per Share $0.50", "June 14, 2026",
      ("Payment Date", "Dividend Per Share"), ("June 26, 2026", "$0.50")),
     ("流动资产：", "流动资产", (), ()),
+    # 说的是哪一样写在后面一两列的。
+    ("家电制造：项目 折旧；2025年 金额 1,503；同比增减 -14.54%", "家电制造：项目 折旧", ("2025年 金额", "同比增减"),
+     ("1,503", "-14.54%")),
+    ("酒类：项目 销售量；单位 吨；2025年 112,960；2024年 161,984", "酒类：项目 销售量；单位 吨", ("2025年", "2024年"),
+     ("112,960", "161,984")),
+    ("境内主业：公共服务业务；本期 58.33；上期 55.73", "境内主业：公共服务业务", ("本期", "上期"), ("58.33", "55.73")),
 ])
 def test_a_line_of_a_table_goes_back_into_its_cells(line, label, names, values):
     assert filings.row(line) == filings.Row(label, names, values)
+
+
+def test_a_row_keeps_why_it_changed_apart_from_its_figures():
+    line = "应收账款：2026年 56,472；2025年 37,004；变动率 52.61%；变动原因 主要是海外业务增加；另外，备货多了"
+    assert filings.row(line) == filings.Row(
+        "应收账款", ("2026年", "2025年", "变动率"), ("56,472", "37,004", "52.61%"),
+        "变动原因 主要是海外业务增加；另外，备货多了")
+    # 前面没有数的，不是写着数的一行。
+    assert filings.row("原材料：确定可变现净值的依据 市场价；本期转销的原因 对外销售") is None
+    # 头一列的列名里自己带着冒号的。
+    assert filings.row("货币资金：本报告期末单位：万元 6,811.14；同比增减 11.37%") == filings.Row(
+        "货币资金", ("本报告期末单位：万元", "同比增减"), ("6,811.14", "11.37%"))
 
 
 @pytest.mark.parametrize("names, wide, expected", [
@@ -387,6 +405,8 @@ def test_which_columns_a_row_with_empty_cells_fills(names, wide, expected):
     "A quarterly cash dividend was declared on October 14, 2026, and paid on November 13, 2026.",
     "调整项目：(i)以股份为基础的薪酬开支；(ii)收购产生的无形资产摊销。", "",
     "• Gross margin increased 150 basis points", "• increase of 360 basis points; and",
+    # 「酒类批发」说的是这家公司，不是这一行的名字。
+    "示例酒业销售有限公司：公司类型 子公司；主要业务 酒类批发；注册资本 1,000.00；净利润 5,678.01",
 ])
 def test_words_are_not_taken_for_a_table(line):
     assert filings.row(line) is None

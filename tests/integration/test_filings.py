@@ -645,6 +645,40 @@ def test_a_filing_is_asked_why(conn, site, settings):
     assert f"{reason}新店" in shown and f"{crowd}\n" not in shown
 
 
+def test_an_item_is_looked_up_by_its_name_and_says_why(conn, site, settings):
+    """「短期借款」「外汇换算差异」是表里一行的名字，照整个名字找。写着为什么变的那张表先摆，原因摆在那几个数下面。"""
+    def table(*rows) -> str:
+        head, *rest = (f"| {row} |" for row in rows)
+        return "\n".join((head, "|" + " --- |" * (head.count("|") - 1), *rest))
+
+    text = "\n\n".join((
+        "## 主要财务数据 › 变动的情况及原因", table(
+            "（单位：元） | 期末余额 | 期初余额 | 变动率 | 变动原因",
+            "合同负债 | 5,000,000 | 9,000,000 | -44.4% | 主要是交付了雨伞",
+            "短期借款 | 7,700,000 | 3,100,000 | 148.4% | 主要是旺季前多备了货"),
+        "## 合并资产负债表", table(
+            "（单位：元） | 期末余额 | 期初余额", "货币资金 | 8,000,000 | 6,000,000",
+            "短期借款 | 7,700,000 | 3,100,000", "长期借款 | 1,200,000 | 1,300,000",
+            "外汇换算差异 | -20,000 | 10,000")))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    changed = "短期借款：期末余额 7,700,000；期初余额 3,100,000；变动率 148.4%；变动原因 主要是旺季前多备了货"
+    for words, row in (
+        ("短期借款", changed), ("短期借款为什么上升", changed), ("有多少短期借款", changed),
+        ("长期借款", "长期借款：期末余额 1,200,000；期初余额 1,300,000"),
+        ("外汇换算差异", "外汇换算差异：期末余额 -20,000；期初余额 10,000"),
+    ):
+        first = retrieval.search_fragments(conn, f"泡泡玛特财报 {words}", scope, sources, limit=20).fragments[0]
+        assert first.asked and first.near == row, words
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": "泡泡玛特财报 短期借款为什么上升"}).text
+    assert re.search(r'<tr class="why"><td colspan="4"><span>变动原因</span> 主要是旺季前多备了货</td></tr>', page)
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):

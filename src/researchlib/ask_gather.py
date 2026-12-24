@@ -353,9 +353,9 @@ def _with_filings(
 
 
 def _told(rows: list[dict]) -> int:
-    """写成句子的有多少字，表格的行不算。"""
+    """写成句子的有多少字，表格的行不算，行末写着的为什么变算。"""
     lines = (line for row in rows for line in row["body"].split("\n") if _SENTENCE.search(line))
-    return sum(len(line) for line in lines if not ((cells := cells_in(line)) and cells.values))
+    return sum(len(cells.why if (cells := cells_in(line)) and cells.values else line) for line in lines)
 
 
 def _fuller(article: dict, articles: list[dict]) -> list[dict]:
