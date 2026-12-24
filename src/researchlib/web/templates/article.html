@@ -2,14 +2,15 @@
 {% from "_ask_icons.html" import onward, up %}
 {% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% if filing or filed %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endif %}{% endblock %}
 {% set shelf = filing.shelf if filing else none %}
+{% set issuer = spoken.company if spoken else none %}
 {% block body %}
 <div class="reading" data-article="{{ article.id }}">
 <div class="reader-grid">
   <article class="reader">
     <div class="reader-top">
-      <a class="back" href="{% if tree_back %}{{ tree_back }}{% elif shelf %}{{ shelf.all }}{% elif source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">
+      <a class="back" href="{% if tree_back %}{{ tree_back }}{% elif shelf %}{{ shelf.all }}{% elif issuer %}/companies/{{ issuer.id }}?tab=filings{% elif source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5 8.5 12l6 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        {% if tree_back %}返回目录{% elif shelf %}{{ shelf.company }}的财报{% else %}返回{% endif %}
+        {% if tree_back %}返回目录{% elif shelf %}{{ shelf.company }}的财报{% elif issuer %}{{ issuer.name_zh }}的财报{% else %}返回{% endif %}
       </a>
     </div>
     <h1{% if (display_title or article.title) is english %} lang="en"{% endif %}>{{ display_title or article.title }}</h1>
@@ -18,6 +19,7 @@
     {% endif %}
     <p class="byline">
       {% if shelf %}<a href="{{ shelf.href }}">{{ shelf.company }}</a>
+      {% elif issuer %}<a href="/companies/{{ issuer.id }}">{{ issuer.name_zh }}</a>
       {% else %}<a href="{% if source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">{{ source.name }}</a>{% endif %}
       {# 来源名就是作者名时（乘风破浪、孤独进化体、黑黑无常）只写一次，和列表卡片一样。 #}
       {% if guest %}<span aria-hidden="true">·</span><span>发帖人 {{ poster_name }}</span><span class="quiet">不是{{ source.author }}的原创</span>
@@ -30,6 +32,9 @@
     </p>
     {% if hidden %}
     <p class="article-note">{% if hidden_reason == "short_post" %}短帖，暂只收长文。{% endif %}这篇不出现在按天、作者列表和搜索里。</p>
+    {% endif %}
+    {% if spoken %}
+    <p class="article-note">公司登在自己网站上的逐字稿，程序从 {{ spoken.pages }} 页的 PDF 转成文字，一问一节；主持人的开场、话务员叫人的话没有收。{% if spoken.url %}<a href="{{ spoken.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>。{% endif %}</p>
     {% endif %}
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}

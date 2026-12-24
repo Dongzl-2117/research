@@ -47,7 +47,7 @@ RECENT = 5
 def meta_of(kind: papers.Kind, paper: papers.Paper, text: papers.Text, digest: str) -> dict:
     """没有 period_end：不是一期一份，也没有报表。"""
     return {
-        "format": FORMAT,
+        "format": kind.format,
         "paper": kind.name,
         "company": paper.company.name,
         "code": paper.company.code,
@@ -57,7 +57,7 @@ def meta_of(kind: papers.Kind, paper: papers.Paper, text: papers.Text, digest: s
         "pages": text.pages,
         "sha256": digest,
         "converter": kind.version,
-        "time_known": paper.company.market != "cn",
+        "time_known": paper.company.market != "cn" and kind.held is None,
         "lead": text.lead,
     }
 
@@ -160,7 +160,8 @@ def crawl(
         text = only_new(conn, kind, paper, runner(kind, payload, paper.url))
         outcome = store(
             conn, source_id, matcher, external_id=paper.external_id, title=paper.title,
-            published_at=paper.published_at, body_md=text.body_md,
+            published_at=papers.on_the_day(text.held) if text.held and not paper.dated else paper.published_at,
+            body_md=text.body_md,
             meta=meta_of(kind, paper, text, hashlib.sha256(payload).hexdigest()))
         return Kept(paper.title, outcome, text.pages, len(text.body_md))
 
