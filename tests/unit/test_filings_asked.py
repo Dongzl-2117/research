@@ -76,6 +76,18 @@ def test_searching_for_the_document_itself_lists_them_all(text):
     assert found.every and found.whole
 
 
+@pytest.mark.parametrize(("text", "titles", "place"), [
+    (" 2025年报", CN, 3), (" 三季报", CN, 0), (" 2026Q1 财报", HK, 2), (" 最新财报", HK, 0), (" 2024 财报", CN, 4),
+    (" 年报", CN, 3),  # 没说哪一年，是最近的那一份
+    (" 财报", HK, None), (" 2026 财报", HK, None), (" 历年年报", CN, None), (" 2024年和2025年年报", CN, None),
+    (" 2019年年报", CN, None),
+])
+def test_which_one_filing_to_open(text, titles, place):
+    """财报那一页的框里打的：指着某一份的打开那一份，别的去那家公司的「财报」一栏。"""
+    found = asked(text, TODAY)
+    assert found.bare and found.one(titles) == place
+
+
 @pytest.mark.parametrize("text", [
     " 最新财报", " 最近的财报", " 财报解读", "分析一下 最近的财报", " 最新财报讲了什么", "总结一下 三季报的要点",
     "对比 和 最近的财报", "帮我看看 的年报有没有值得注意的地方", " 上个季度的业绩怎么样", " 今年的业绩怎么样",

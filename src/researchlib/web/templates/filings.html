@@ -9,7 +9,7 @@
   <form class="search-track filter-track company-filter" action="/filings" method="get" role="search">
     <label class="sr" for="filing-find">公司、代码，或者财报里的话</label>
     <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-    <input id="filing-find" name="q" type="search" value="{{ query }}" placeholder="公司、代码，或财报里的话" autocomplete="off">
+    <input id="filing-find" name="q" type="search" value="{{ query }}" placeholder="腾讯 2024年报，或财报里的话" autocomplete="off">
   </form>
 </header>
 <section class="filing-board" aria-label="各家公司的财报">
@@ -47,9 +47,13 @@
     var line = document.getElementById("find-text");
     if (!box) return;
     function narrow() {
-      var typed = box.value.trim();
+      var typed = box.value.trim(), lower = typed.toLowerCase();
       document.querySelectorAll(".fl-row").forEach(function (row) {
-        row.hidden = Boolean(typed) && row.dataset.name.toLowerCase().indexOf(typed.toLowerCase()) === -1;
+        // 打的是名字的一截，或者名字后面还写了哪一期（「腾讯 2024年报」）。
+        var names = row.dataset.name.toLowerCase();
+        row.hidden = Boolean(typed) && names.indexOf(lower) === -1 && !names.split("|").some(function (name) {
+          return name.length > 1 && lower.indexOf(name) !== -1;
+        });
       });
       if (!line) return;
       var link = line.querySelector("a");

@@ -82,13 +82,15 @@ _A_KIND = re.compile(
 
 @dataclass(frozen=True)
 class Asked:
-    """every：搜的就是财报，没说要最近的，对得上的几份都列。whole：问的是整份讲了什么，没问里面具体哪一块。
+    """bare：除了哪一期和财报的叫法，没说别的，要的就是这份文件。every：这样搜、又没说要最近的，对得上的几份都列。
+    whole：问的是整份讲了什么，没问里面具体哪一块。
     totals：先要看这一期收了多少、赚了多少。整份讲了什么、收入和利润为什么变，还有「财报讲了什么，毛利率为什么变」这样一句里
     有一半问整份的，都是。several：要的是好几年、好几期。around：说的是出财报前后的事。
     part：问的是里面哪一块，和问题一样长，别的字换成空格。longer：要的是一整年、半年的，不是其中一个季度的。"""
 
     periods: tuple[re.Pattern, ...] = ()
     years: frozenset[int] = field(default_factory=frozenset)
+    bare: bool = False
     every: bool = False
     whole: bool = False
     totals: bool = False
@@ -107,6 +109,14 @@ class Asked:
         if parts is None or (self.years and not self.years.intersection(parts[1])):
             return False
         return not self.periods or any(pattern.search(title) for pattern in self.periods)
+
+    def one(self, titles: Sequence[str]) -> int | None:
+        """打开哪一份：这家公司的几份（新的在前）里第几份。没说哪一期的（「腾讯财报」）、要好几期的、那一年有好几份又没说
+        哪一份的（「腾讯 2024」），是 None。说了第几季度、年报，没说哪一年的，是最近的那一份。"""
+        fits = [place for place, title in enumerate(titles) if self.fits(title)]
+        if self.several or not fits or self.every and not self.dated:
+            return None
+        return fits[0] if self.periods or not self.every or len(fits) == 1 else None
 
     def reading(self, articles: Iterable[dict], most: int) -> list[dict]:
         """对得上的这几份（新的在前）里，请 AI 读哪几份：最近那一份；写了年份、要好几期的多读几份。
@@ -147,11 +157,12 @@ def asked(text: str, today: date) -> Asked | None:
     years = {2000 + int(next(filter(None, match.groups()))) for match in _YEAR.finditer(text)}
     years |= {today.year + back for word, back in _RELATIVE.items() if word in text}
     rest = _besides(text)
+    bare = not re.search(r"\w", rest)
     part = _blank(_AT_LARGE, rest)
     named = _blank(_TOTALS, part)
     whole = not re.search(r"\w", named)
     return Asked(
-        periods, frozenset(years), every=not re.search(r"\w", rest) and not _LATEST.search(text), whole=whole,
+        periods, frozenset(years), bare=bare, every=bare and not _LATEST.search(text), whole=whole,
         totals=whole or not re.search(r"\w", _blank(_MOVED, named)) or any(
             not re.search(r"\w", _blank(_TOTALS, _blank(_AT_LARGE, _besides(clause))))
             for clause in _CLAUSES.split(text) if _NOUN.search(clause)),

@@ -1,16 +1,23 @@
 """财报区（/filings）：收了财报的公司一家一行，最近一期的收入和净利润，刚发的在前。
 
-一个框两用：打公司名、代码是筛这张表，打别的是到财报原文里搜。没有脚本也能用，回车以后在这里分（named）。
+一个框：打公司名、代码进那家的「财报」一栏，打「腾讯 2024年报」打开那一份，打别的到财报原文里搜。没有脚本也能用，
+回车以后在这里分（named、pointed）。
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from researchlib.filings import books
+from researchlib.filings.asked import asked, mentioned
+from researchlib.retrieval import cached_matcher
 from researchlib.sources import OFFICIAL_KINDS
 from researchlib.web import queries
 from researchlib.web.filing_brief import board
@@ -20,6 +27,8 @@ from researchlib.web.routes import active_sources, database, render_page
 router = APIRouter()
 
 MARKETS = ("HK", "US", "A")
+# 港股、A 股的代码：00700、600519。
+_CODE = re.compile(r"(?<![\dA-Za-z])\d{5,6}(?![\dA-Za-z])")
 
 
 @router.get("/filings")
@@ -30,12 +39,15 @@ def filings_page(request: Request):
     with database(request) as conn:
         sources = active_sources(request, conn)
         official = [source for source in sources if source.kind in OFFICIAL_KINDS]
-        rows = board(books.load(conn), queries.companies_by_id(conn), zone) if official else []
+        filings, companies = (books.load(conn), queries.companies_by_id(conn)) if official else ([], {})
+        rows = board(filings, companies, zone)
         banner = queries.sample_state(conn, [source.id for source in sources])
     author = official[0].author if official else ""
     if query:
         if company := named(rows, query):
             return RedirectResponse(company["href"], status_code=303)
+        if there := pointed(filings, companies, query, datetime.now(ZoneInfo(zone)).date()):
+            return RedirectResponse(there, status_code=303)
         rows = [row for row in rows if query.casefold() in row["filter"].casefold()]
         if not rows and author:
             return RedirectResponse(in_text(author, query), status_code=303)
@@ -61,6 +73,40 @@ def named(rows: list[dict], query: str) -> dict | None:
     exact = [row for row in rows if wanted in {name.casefold() for name in row["names"]}]
     found = exact or [row for row in rows if any(wanted in name.casefold() for name in row["names"])]
     return found[0] if len(found) == 1 else None
+
+
+def pointed(filings: Sequence[books.Filing], companies: Mapping[int, dict], query: str, today: date) -> str:
+    """打的是哪家公司的哪一份，在哪儿看。「腾讯 2024年报」「小米2025Q3」「英伟达最新财报」是那一份；光说「腾讯财报」、
+    那一年有好几份的（「腾讯 2024」），是那家的「财报」一栏。
+
+    没写是哪家的、写了几家的、还说了别的（「腾讯 2024 毛利率」），是空的。
+    """
+    spans = _whose(query, companies)
+    named_ids = {company_id for _start, _end, company_id in spans}
+    mine = [one for one in filings if one.company_id in named_ids]
+    if len(named_ids) != 1 or not mine:
+        return ""
+    rest = query
+    for start, end, _company_id in spans:
+        rest = rest[:start] + " " * (end - start) + rest[end:]
+    # 在这一页上，「小米 2025年第三季度」说的就是财报，不用再写「财报」两个字。
+    said = asked(rest if mentioned(rest) else f"{rest} 财报", today)
+    if said is None or not said.bare:
+        return ""
+    place = said.one([one.title for one in mine])
+    return f"/companies/{mine[0].company_id}?tab=filings" if place is None else f"/articles/{mine[place].id}"
+
+
+def _whose(query: str, companies: Mapping[int, dict]) -> list[tuple[int, int, int]]:
+    """写着哪几家公司，从第几个字到第几个字：(起, 止, 公司 id)。"""
+    if not companies:
+        return []
+    matcher = cached_matcher("aho", list(companies.values()))
+    # 文章里小写的 meta 多半不是公司，框里打的是：没认出来的，换成大写、首字母大写再认。
+    spans = next(filter(None, map(matcher.spans, (query, query.upper(), query.title()))), [])
+    codes = {(company["ticker"] or "").partition(".")[0]: company_id for company_id, company in companies.items()}
+    return spans or [
+        (code.start(), code.end(), codes[code[0]]) for code in _CODE.finditer(query) if code[0] in codes]
 
 
 def in_text(author: str, query: str) -> str:

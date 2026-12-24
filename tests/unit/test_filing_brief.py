@@ -11,7 +11,7 @@ from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, GROSS, NET, REVENUE
 from researchlib.filings.split import Part, Split
 from researchlib.web import filing_brief as brief
-from researchlib.web.filing_pages import named
+from researchlib.web.filing_pages import named, pointed
 
 ZONE = "Asia/Hong_Kong"
 COMPANY = {
@@ -186,6 +186,21 @@ def test_the_box_goes_straight_to_a_company_only_when_its_name_is_typed():
     assert named(rows, "sample umbrella")["id"] == 7
     assert named(rows, "伞王") is None  # 只对上别名的，可能是想在原文里搜
     assert named([*rows, *rows], "雨") is None  # 对上两家
+
+
+@pytest.mark.parametrize(("typed", "there"), [
+    ("示例雨伞 2026年三季报", "/articles/5"), ("示例雨伞2026Q3", "/articles/5"), ("伞王最新财报", "/articles/5"),
+    ("sample umbrella 2025年报", "/articles/4"), ("09999 年报", "/articles/4"),
+    ("示例雨伞财报", "/companies/7?tab=filings"), ("示例雨伞 2019年报", "/companies/7?tab=filings"),
+    ("示例雨伞 2025年报 存货", ""), ("示例雨伞 存货", ""), ("示例雨伞 示例水杯 2025年报", ""), ("雨具行业年报", ""),
+    ("示例水杯 2025年报", ""), ("2025年报", ""),
+])
+def test_the_box_opens_the_filing_that_is_named(typed, there):
+    """「腾讯 2024年报」打开那一份；还说了别的、写了几家的、没收财报的那家，去原文里搜。"""
+    mine = [third(), replace(third(), id=4, title="示例雨伞2025年全年业绩公告")]
+    mine[0] = replace(mine[0], title="示例雨伞2026年第三季度业绩公告")
+    companies = {7: COMPANY, 9: COMPANY | {"id": 9, "name_zh": "示例水杯", "name_en": "", "ticker": "", "aliases": []}}
+    assert pointed(mine, companies, typed, date(2026, 12, 24)) == there
 
 
 # —— 判断、文章、阅读页 ——
