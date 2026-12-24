@@ -21,6 +21,7 @@ from researchlib.filings.in_their_words import (
     due,
     in_chinese,
     latest,
+    neat,
     of_company,
     pick,
     read,
@@ -146,6 +147,6 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
 def match(conn, theses: Sequence[dict], row: Mapping | None, company: str, zone: str) -> None:
     """给页面上的论点配上「公司说」（thesis["told"]）。标题对不上的不配。"""
     _filings, words = shown(conn, row, company, zone)
-    said = {one["name"]: one for one in words}
+    said = {one["name"]: neat(one) for one in words}
     for thesis in theses:
         thesis["told"] = said.get((thesis.get("title") or "").strip())
