@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -751,3 +752,91 @@ def test_ask_and_search_fragments_keep_opposite_financial_facts():
     rows = [_passage(i, 0, 3 / i, 2025, body=body) for i, body in enumerate([*bodies, bodies[0]], start=1)]
     assert [p.article_id for p in select(rows, _query(), Budget(10, 50000, 3))] == [1, 2]
     assert [f.article_id for f in _distinct_fragments(build_fragments(rows))] == [1, 2]
+
+
+def test_a_passage_that_never_says_the_company_is_marked_unless_it_says_something_rarer():
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import ScoreContext, Term, score_rows
+    from researchlib.web.queries import Scope
+
+    depths = [{"article_id": 4, "company_id": 1, "depth": "whole"}]
+    context = ScoreContext(200, [TENCENT], depths, {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    terms = [
+        Term("腾讯", "company", 0, forms=["腾讯"], weight=1.5, company_id=1, idf=3.0),
+        Term("护城河", "word", 1, forms=["护城河"], idf=1.0), Term("小程序", "word", 2, forms=["小程序"], idf=5.0),
+    ]
+    base = dict(title="随手记", heading="", source_id="synthetic", published_at=None, lang="", ord=3)
+    rest = "提价以后销量没有掉，毛利率连着几年往上走，说明顾客不在乎这点差价。" * 6
+    bodies = {1: "腾讯的护城河。", 2: "这门生意的护城河。", 3: "小程序里开店。", 4: "这门生意的护城河。"}
+    rows = [dict(base, article_id=key, body=body + rest) for key, body in bodies.items()]
+    found = {p.article_id: p.aside for p in score_rows(
+        None, _query(terms=terms, companies=[TENCENT]), rows, scope=Scope(source_ids=["synthetic"]),
+        company_rows=[TENCENT], context=context, semantic={(key, 3): 0.5 for key in bodies})}
+    # 3 写到了比公司名还少见的「小程序」，4 整篇都在讲腾讯，说的都还是它。
+    assert found == {1: False, 2: True, 3: False, 4: False}
+
+
+def _fragment(*blocks: Passage):
+    from researchlib.retrieval import Fragment
+
+    peak = max(blocks, key=lambda block: block.score)
+    return Fragment(
+        peak.article_id, peak.title, peak.source_id, peak.published_at, peak.heading or "", peak.lang, peak,
+        list(blocks), peak.score, False)
+
+
+def test_what_never_says_the_company_goes_apart_but_not_what_follows_on():
+    from researchlib.retrieval import _told_apart
+
+    def block(article_id, ord_, score=1.0, *, named=False, heading="一"):
+        return replace(
+            _passage(article_id, ord_, score, 2025), heading=heading, companies=[1] if named else [], aside=not named)
+
+    named, after, elsewhere = block(1, 3, named=True), block(1, 4), block(1, 5, heading="二")
+    other, filler = block(2, 1), replace(block(2, 2, 0.0), aside=False)
+    fragments = [_fragment(named), _fragment(after), _fragment(elsewhere), _fragment(other, filler)]
+    query = _query(raw="腾讯 护城河", companies=[TENCENT])
+    about, aside, name = _told_apart(query, fragments, [named, after, elsewhere, other], {})
+    # 同一节里紧跟着点名那块的，接着说的还是它；换了一节的不算。没算过分、夹在中间补上的块不看。
+    assert [one.first for one in about] == [3, 4] and name == "腾讯"
+    assert [(one.article_id, one.first, one.aside) for one in aside] == [(1, 5, True), (2, 1, True)]
+    assert _told_apart(_query(raw="腾讯或网易", companies=[TENCENT, APPLE]), fragments, [named], {})[2] == "腾讯或苹果"
+
+
+def test_one_rare_word_is_told_apart_and_a_common_one_is_left_as_it_was():
+    from researchlib.retrieval import ASIDE_UP_TO, Term, _only_asked, _told_apart
+
+    def pieces(said, others):
+        return [replace(_passage(n, 0, 9.0 - n / 100, 2025), matched=["好利来"] if n < said else [])
+                for n in range(said + others)]
+
+    def told(query, blocks, counts=None):
+        fragments = [_fragment(block) for block in blocks]
+        about, aside, name = _told_apart(query, fragments, blocks, counts or {})
+        return len(about), len(aside), name
+
+    word = Term("好利来", "word", 0, forms=["好利来"])
+    query = _query(raw="方伟怎么看好利来", authors=["方伟"], terms=[word])
+    assert _only_asked(query) == "好利来" and told(query, pieces(2, 5)) == (2, 5, "好利来")
+    # 写到它的够一页，先后照旧。一段都没认出来、全文索引却说有的，不敢说没有。
+    assert told(query, pieces(ASIDE_UP_TO, 5)) == (ASIDE_UP_TO + 5, 0, "")
+    assert told(query, pieces(0, 5)) == (0, 5, "好利来") and told(query, pieces(0, 5), {"mp": 1}) == (5, 0, "")
+    # 标题写着它的，每一段都算。
+    titled = [replace(block, title="好利来的半熟芝士") for block in pieces(0, 3)]
+    assert told(query, [*titled, *pieces(0, 5)[3:]]) == (3, 2, "好利来")
+    # 拆成两个词找的，碰上一个说明不了写没写到它；一个都没碰上，就是没写到。
+    halves = [Term(half, "word", group, forms=[half]) for group, half in enumerate(("恒立", "液压"))]
+    two = _query(raw="恒立液压", terms=halves)
+    assert told(two, pieces(2, 5)) == (7, 0, "") and told(two, pieces(0, 5)) == (0, 5, "恒立液压")
+    for raw in ("方伟对好利来的看法", "方伟关于好利来的观点", "「好利来」"):
+        assert _only_asked(_query(raw=raw, authors=["方伟"], terms=[word])) == "好利来", raw
+    # 问的是一句话，不分。「方伟对比」说的是比较。
+    assert _only_asked(_query(raw="好利来为什么关店", terms=[word])) == ""
+    for raw in ("什么是好公司", "为什么贵", "小公司怎么活", "方伟怎么看空"):
+        whole = Term(raw.removeprefix("方伟"), "word", 0, forms=[raw.removeprefix("方伟")])
+        assert _only_asked(_query(raw=raw, authors=["方伟"], terms=[whole])) == "", raw
+    for name in ("哪吒", "吗丁啉"):
+        assert _only_asked(_query(raw=name, terms=[Term(name, "word", 0, forms=[name])])) == name
+    assert _only_asked(_query(raw="方伟对比好利来", authors=["方伟"], terms=[word])) == ""
+    assert told(_query(raw="好利来为什么关店", terms=[word]), pieces(2, 5)) == (7, 0, "")

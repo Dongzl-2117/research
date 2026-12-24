@@ -368,7 +368,8 @@ def _spaced(left: str, right: str) -> str:
     return left + right
 
 
-def _fill(pattern: str, values: dict[str, str]) -> str:
+def fill(pattern: str, values: dict[str, str]) -> str:
+    """把 {名字} 换成 values 里的字。"""
     out = ""
     for piece in re.split(r"(\{\w+\})", pattern):
         out = _spaced(out, values.get(piece[1:-1], "") if piece.startswith("{") else piece)
@@ -477,14 +478,14 @@ def _shape(form_id: str) -> re.Pattern:
 
 
 def title(data: dict) -> str:
-    return _fill(of(data).pattern, data["slots"])
+    return fill(of(data).pattern, data["slots"])
 
 
 def sentence(form_id: str) -> str:
     """「讲懂〔公司〕这门生意」：要填的地方写着填什么。和读完能得到什么一起，写给调接口的 AI 看（/llms.txt、MCP）。"""
     form = FORMS[form_id]
     labels = {slot.name: f"〔{slot.label}〕" for slot in form.slots}
-    return f"「{_fill(form.pattern, labels)}」，{form.gives}"
+    return f"「{fill(form.pattern, labels)}」，{form.gives}"
 
 
 def parts(data: dict) -> list[tuple[str, str]]:
@@ -507,7 +508,7 @@ def parts(data: dict) -> list[tuple[str, str]]:
 def aspects(data: dict, name: str = "") -> list[str]:
     """固定要找的几个方面。compare 每家各找一遍，name 是那一家。"""
     values = {**data["slots"], "name": name}
-    return [_fill(text, values) for text in of(data).aspects]
+    return [fill(text, values) for text in of(data).aspects]
 
 
 def arranged(scope: dict | None, stats: dict | None) -> bool:
@@ -523,7 +524,7 @@ def write_prompt(data: dict) -> str:
 
 def steps(data: dict) -> list[str]:
     """要讲清楚的几样（Form.steps），填好了名字。"""
-    return [_fill(step, data["slots"]) for step in of(data).steps]
+    return [fill(step, data["slots"]) for step in of(data).steps]
 
 
 def step_sentences(data: dict) -> list[tuple[str, tuple[str, str]]]:
@@ -564,6 +565,6 @@ def expand_note(data: dict) -> str:
     form = of(data)
     if not form.own:
         return ""
-    known = [_fill(text, {**data["slots"], "name": "两家"}) for text in form.aspects]
+    known = [fill(text, {**data["slots"], "name": "两家"}) for text in form.aspects]
     listed = "下面这些已经在找，不用再写：" + "；".join(known) + "。" if known else ""
     return EXPAND_NOTE.format(title=title(data), own=form.own, known=listed)

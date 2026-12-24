@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
@@ -170,6 +171,13 @@ def test_a_passage_about_the_business_goes_before_one_that_is_not():
     assert _order(laid) == [1, 2, 3, 4]
     rerank.use_scorer(_Reader())
     assert _order(laid) == [4, 2, 3, 1]
+
+
+def test_a_passage_that_shows_nothing_but_a_name_goes_last():
+    """「10. 青岛啤酒」是一张单子里的一行：搜的字全对上了，一句话都没说。"""
+    laid = _said("10. 青岛啤酒", "青岛啤酒，南方的店还不多", "青岛啤酒没法涨价。", "青岛啤酒\n一年卖七百多万吨")
+    rerank.use_scorer(_Reader(青岛啤酒=3.0))
+    assert _order(laid, "青岛啤酒") == [2, 3, 4, 1]
 
 
 def test_filings_keep_their_places_and_the_model_does_not_read_them():
@@ -499,8 +507,47 @@ def test_nothing_found_says_so_and_offers_the_whole_library():
     html = _page()
     assert "没有找到「腾讯」。" in html and "换成全库再找" not in html
     assert 'class="offer"' not in html and 'class="founds"' not in html
-    html = _page(dates=INFO | {"author": "方伟"})
+    html = _page(wider={"text": "换成全库再找", "href": "/search?q=%E8%85%BE%E8%AE%AF"})
     assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">换成全库再找</a>' in html
+
+
+def test_the_line_above_says_how_many_passages_mention_it():
+    def found(total, others, lacking="药明生物", authors=()):
+        return SimpleNamespace(
+            total=total, articles=9, others=others, lacking=lacking, query=SimpleNamespace(authors=list(authors)))
+
+    assert search_pages._written(found(30, 0, ""), 0) == ("30 段原文，出自 9 篇", "")
+    assert search_pages._written(found(20, 18), 17) == (
+        "2 段原文写到药明生物", "下面 17 段没写到药明生物，只是意思相近")
+    # 英文名字两边空一格。
+    assert search_pages._written(found(20, 20, "Meta", ["Ben Thompson"]), 20) == (
+        "Ben Thompson 没有一段写到 Meta，下面 20 段是意思相近的", "")
+    assert search_pages._written(found(6, 6, "好利来"), 6)[0] == "没有一段写到好利来，下面 6 段是意思相近的"
+
+
+def test_the_ones_that_never_mention_it_are_listed_apart():
+    aside = {**ITEM, "aside": True, "title": "别家的生意"}
+    line = "下面 2 段没写到药明生物，只是意思相近"
+    html = _page(passages=[{**ITEM, "aside": False}, aside, aside], asides=line)
+    named, rest = html.split('<ol class="founds">')[1:]
+    assert named.count('<li class="said">') == 1 and rest.count('<li class="said">') == 2
+    assert f'<p class="count"><span>{line}</span></p>' in named and "别家的生意" not in named
+    # 一段都没写到它的，第一行已经说了，中间不再说一遍。
+    assert _page(passages=[aside, aside], asides=line).count('<p class="count">') == 1
+
+
+def test_nothing_about_it_here_leads_to_the_whole_library():
+    def leads(raw="药明生物", authors=(), **base):
+        query = SimpleNamespace(raw=raw, authors=list(authors))
+        kept = {"q": raw, "author": "", "source": "", "company": "", "from": "", "to": "", **base}
+        wider = search_pages._wider(SimpleNamespace(query=query), kept)
+        return wider and (wider["text"], parse_qs(urlsplit(wider["href"]).query))
+
+    assert leads() is None
+    assert leads(author="李四") == ("换成全库再找", {"q": ["药明生物"]})
+    # 问题里点了作者的，拿掉他的名字和「怎么看」；只写了他的名字，就没有别的可找。
+    assert leads("李四怎么看药明生物的护城河", ["李四"]) == ("看别人怎么说", {"q": ["药明生物的护城河"]})
+    assert leads("李四怎么看", ["李四"]) is None
 
 
 def test_a_section_name_that_only_repeats_the_title_is_left_out():

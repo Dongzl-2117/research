@@ -15,7 +15,8 @@
         PYTHONPATH=/tmp/try/src python search_first_page.py --ids --file $f > /tmp/now
         diff /tmp/was /tmp/now; rm -rf /tmp/try /tmp/was /tmp/now'
 
---ids 一个词一行，只写「文章.起始块号」；不带就把每条先摆出来的几句也印出来。
+--ids 一个词一行，只写「文章.起始块号」，竖线后面是没写到问的那样东西的；不带就把每条先摆出来的几句也印出来。
+--companies 公司表里每家的名字各搜一遍。
 --ask 换成「让 AI 读完」会读的那些，按分数从高到低（模型补的同义词和几个方面不算在内）。
 --articles 换成「按文章看」。
 存在库里的（谈得多深、讲没讲机制）用的都是线上算好的，改了那几样的规则在这里看不出来。
@@ -32,6 +33,7 @@ from pathlib import Path
 from researchlib import db
 from researchlib.ask_gather import gather
 from researchlib.config import Settings
+from researchlib.mentions import load_company_rows
 from researchlib.retrieval import search_articles
 from researchlib.sources import enabled_sources, load_sources
 from researchlib.web import search_pages
@@ -90,6 +92,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("words", nargs="*", help="要搜的词，一个参数一次搜索")
     parser.add_argument("--file", type=Path, help="问题清单（tools/quality_eval/queries.json 的样子）")
+    parser.add_argument("--companies", action="store_true", help="公司表里每家的名字各搜一遍")
     parser.add_argument("--ids", action="store_true", help="一个词一行，只写编号")
     parser.add_argument("--ask", action="store_true", help="问库会读的，不是第一页")
     parser.add_argument("--articles", action="store_true", help="按文章看的第一页")
@@ -101,6 +104,8 @@ def main() -> None:
     with db.connect(settings) as conn:
         db.ensure_search_session(conn)
         conn.execute("SET default_transaction_read_only = on")
+        if args.companies:
+            listed += [row["name_zh"] for row in load_company_rows(conn)]
         conn.commit()
         for words in [*args.words, *listed]:
             if args.articles:
@@ -110,7 +115,11 @@ def main() -> None:
             page = page[: args.top]
             conn.commit()
             if args.ids:
-                print(f"{words}：" + " ".join(place(passage) for passage in page))
+                about, aside = (
+                    " ".join(place(passage) for passage in page if bool(passage.get("aside")) is apart)
+                    for apart in (False, True)
+                )
+                print(f"{words}：{about}" + (f" | {aside}" if aside else ""))
                 continue
             print(f"\n== {words}")
             for number, passage in enumerate(page, 1):

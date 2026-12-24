@@ -80,4 +80,5 @@ def test_asked_what_the_author_thinks_only_the_matter_is_left_of_the_question(li
     rerank.use_scorer(reader)
     search("方伟怎么看仓储会员店赚钱 -茅台")
     search("段永平怎么看仓储会员店赚钱")
-    assert reader.asked == ["仓储会员店赚钱", "段永平怎么看仓储会员店赚钱"]
+    search("方伟对仓储会员店赚钱的看法")
+    assert reader.asked == ["仓储会员店赚钱", "段永平怎么看仓储会员店赚钱", "仓储会员店赚钱"]

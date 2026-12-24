@@ -525,7 +525,7 @@ JSON 和 MCP 的观点接口里都带 `theses`。
 
 - `GET /api/v1/search?q=…`：文章级检索，和检索页同一套排序（全部词都命中的在前），带范围参数、`limit`（≤50）、`offset`，每条带最相关的一段和公司标签。`total` 是全部词都命中的篇数（标题、正文、译文、图片里的字都算；引号里的词要在某一段里原样出现，和结果列表同一条），`listed` 是其中按相关度翻得到的篇数，`semantic` 是词没写全、按意思排进前面的篇数，不算进 `total`。
 - `GET /api/v1/search?q=…&level=chunk`：段落级召回，和问库同一套，按 `limit` 选取最多 50 个可直接引用的段落，带 `score`、命中的词（`matched`）和这次用到的检索词（`terms`）。要逐页读片段，用下面的 `level=passage`。
-- `GET /api/v1/search?q=…&level=passage` 把同一篇内相邻的相关段落拼成片段。把返回的 `next_offset` 作为下次请求的 `offset`，直到它为 `null`。MCP 的 `search_library` 同样支持这三种检索。
+- `GET /api/v1/search?q=…&level=passage` 把同一篇内相邻的相关段落拼成片段。排在最后、`aside` 是真的几条没写到问的那家公司或名字，只是意思相近，没写到的是什么在 `lacking` 里。把返回的 `next_offset` 作为下次请求的 `offset`，直到它为 `null`。MCP 的 `search_library` 同样支持这三种检索。
 - `GET /api/v1/articles`、`/api/v1/articles/{id}`、`/api/v1/articles/{id}.md`：原文里本地存了的图换成站内 `/media/…` 的完整地址（JSON 的 `body_markdown`、MCP 的 `get_article` 也一样），还没下载的外链图照原样留着；`.md` 最后附「图片里的字」一节，就是检索用的那份图片文字块。正文仍是归档原文，归档头照旧在，只有 Stratechery 网页导出归档头里的 `- rss_link:` 不给：那是导出脚本拉取用的个人订阅地址，文章页和检索文字从 #157 起就不要。
 - `GET /api/v1/authors`、`/api/v1/companies`、`/api/v1/companies/{id}`
 - `GET /api/v1/days/{YYYY-MM-DD}` 和 MCP `get_day` 按上海日历日返回可见文章。

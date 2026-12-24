@@ -8,6 +8,7 @@ import pytest
 
 from researchlib.query_words import (
     KEEP_TYPES,
+    LOOKS,
     VERSUS,
     Piece,
     asked,
@@ -223,6 +224,20 @@ def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, fou
 ])
 def test_asking_whether_is_not_what_to_look_for(typed, left):
     assert asked(typed) == left
+
+
+@pytest.mark.parametrize("typed, left", [
+    # 「看」和后面那个字常常正好是一个词（看护、看涨、看重、看出），连着切就把要找的切坏了。
+    ("方伟怎么看护城河", "方伟 护城河"), ("如何看待涨价这件事", " 涨价这件事"), ("怎么看待遇", " 待遇"),
+    ("晚点怎么看出海", "晚点 出海"), ("怎么看到店业务", " 到店业务"), ("怎么看多元化", " 多元化"),
+    # 后面没有要找的东西。
+    ("怎么看", ""), ("小米怎么看？", ""), ("如何看待", ""), ("小米怎么看呢", ""),
+    # 问的是办法，在说样子，问看多还是看空。
+    ("怎么看懂财报", ""), ("怎么看出管理层好不好", ""), ("怎么看不出来", ""), ("怎么看得清", ""), ("怎么看到底部", ""),
+    ("怎么看上去便宜的更贵", ""), ("怎么看起来便宜", ""), ("段永平怎么看空", ""), ("怎么看好？", ""),
+])
+def test_what_follows_how_do_you_see_is_cut_on_its_own(typed, left):
+    assert LOOKS.sub(" ", typed) == (left or typed)
 
 
 def test_a_question_that_is_nothing_but_the_way_of_asking_keeps_its_words():

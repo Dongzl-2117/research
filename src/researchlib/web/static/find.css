@@ -98,8 +98,9 @@
 .find :is(.offer, .made) + .count { margin-top: 8px; }
 .find .count > span { padding: 12px 0; font-variant-numeric: tabular-nums; }
 .find .count a { display: inline-flex; flex: none; align-items: center; min-height: 44px; color: var(--accent-ink); }
-.find .none { margin-top: 40px; color: var(--ink-3); }
-.find .none a { margin-left: .5em; color: var(--accent-ink); }
+.find .count > span > a { margin: -12px 0 -12px .5em; }
+.find .none { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5em; margin-top: 40px; color: var(--ink-3); }
+.find .none a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); }
 
 /* 一段原文 */
 .find .founds { margin: 0; padding: 0; list-style: none; }

@@ -255,6 +255,8 @@ class Passage:
     mechanism: int | None = None
     # 公司自己报的账，一定交给模型。写着是哪一种（filings.accounts 的 STATEMENT、FIGURES），别的段落是空的。
     books: str = ""
+    # 问题点了公司，这段没写到它，所在的文章也不是专门讲它的（score_rows）。
+    aside: bool = False
 
     @property
     def url(self) -> str:
@@ -760,6 +762,8 @@ def analyze(
         if match.group(1) and match.group(1) not in excludes:
             excludes.append(match.group(1))
     text = exclude_pattern.sub(" ", text)
+    # 「方伟怎么看好公司」当「方伟 好公司」切。
+    text = query_words.LOOKS.sub(" ", text)
     # 问两样东西有什么不一样的，读者写的是哪个词；None 是没问。
     differs: list[str] | None = None
     if query_words.VERSUS.search(text):
@@ -891,10 +895,12 @@ def analyze(
     timeline = any(word in raw for word in TIMELINE_WORDS)
     if topical and told and not (recent or timeline or years):
         literal = True
-    if literal and not terms and not authors:
+    # 「方伟怎么看酒」在他写的里面找「酒」。「方伟最近在聊什么」「方伟 今天」要的是他的文章，按时间列。
+    if literal and not terms and (not authors or told and not (recent or timeline or years)):
         terms = [
             Term(piece, "word", group, forms=[piece])
-            for group, (piece, _joined) in enumerate(_whitespace_pieces(text))
+            for group, (piece, _joined) in enumerate(
+                _whitespace_pieces(without_authors(text, authors) if authors else text))
         ]
     if expansions:
         next_group = max([t.group for t in terms] + [-1]) + 1
@@ -2441,6 +2447,7 @@ def score_rows(
     focus_rows = [row for row in context.company_rows if int(row["id"]) in focus_ids]
     matcher = cached_matcher("focus", focus_rows) if focus_ids else None
     guarded = {int(row["id"]) for row in focus_rows if company_rules(row).get("needs")}
+    commonest = min((t.idf for t in query.terms if t.kind == "company" and t.company_id in focus_ids), default=0.0)
     # 数这段里写到的所有公司，看问到的那家是不是主角（focus_share_factor）。
     others_matcher = (
         cached_matcher("focus", context.company_rows)
@@ -2532,6 +2539,7 @@ def score_rows(
         matched_groups: set[int] = set()
         title_groups: set[int] = set()  # 只在标题里出现、这段正文没写的词组，覆盖率只算一半
         matched: list[str] = []
+        rarest = 0.0  # 写到的词里（公司名、人名不算）最少见的那个
         for term in query.terms if filed is None else filed_terms:
             if term.group in astray:
                 continue
@@ -2558,6 +2566,8 @@ def score_rows(
                 continue
             if term.person:
                 met.add(id(term))
+            elif term.kind != "company":
+                rarest = max(rarest, term.idf)
             score += term.weight * term.idf * effective_tf * (params.k1 + 1) / (effective_tf + norm)
             if title_tf:
                 score += reach * params.title_bonus * term.idf * term.weight
@@ -2579,6 +2589,7 @@ def score_rows(
 
         # 公司：段落里确实谈到了这家公司才算；整篇深入谈的文章再加一点。
         anchor = 1.0
+        aside = False
         covered: list[int] = []
         if focus_ids:
             # 文章开头那块正文没再点名、标题点了的，也算写到了这家。
@@ -2595,6 +2606,8 @@ def score_rows(
                 depths.get((row["article_id"], cid)) in ("title", "whole") for cid in focus_ids
             )):
                 anchor = UNANCHORED
+                # 写到了问的别的词、比这家公司还少见的（「英伟达 CUDA」只写了 CUDA），说的还是这件事。
+                aside = rarest < commonest
             if query.overview:
                 if hits == 0:
                     continue
@@ -2676,6 +2689,7 @@ def score_rows(
                 measured=measured,
                 companies=covered,
                 mechanism=mechanism,
+                aside=aside,
             )
         )
     return fuse_semantic(passages, multipliers, official, full=total_weight)
@@ -3146,6 +3160,7 @@ def retrieve(
     sought = _about_business(query, scope) if not preset and len(query.companies) == 1 else query
     semantic_ok = semantic_ok or sought is not query
     effective = _scope_for_question(scope, query, sources) if narrow else scope
+    meant = _meant(sought, scope, effective)
     sources_by_id = {source.id: source for source in sources}
     if scope.article_id is not None:
         return _retrieve_article(
@@ -3159,7 +3174,7 @@ def retrieve(
     per_channel = min(CANDIDATES, max(400, budget.passages * 8))
     if semantic_ok and not sought.overview and embeddings.ready(conn):
         # 问题（和要点）的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
-        for text in [sought.raw, *aspects[:aspect_limit]]:
+        for text in [meant.raw, *aspects[:aspect_limit]]:
             embeddings.prefetch_query_vector(text)
     effective, rows = _viewed(
         conn, query, effective, official, limit=per_channel, enough=budget.passages * 6)
@@ -3174,7 +3189,7 @@ def retrieve(
     semantic: dict[tuple[int, int], float] = {}
     if semantic_ok and not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, sought, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
+            conn, meant, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
             aspect_limit=aspect_limit, drop=drop, official=official,
         )
     rows = without_reports(conn, rows)
@@ -3463,16 +3478,17 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
             return _author_listing(conn, query, effective, limit, offset)
         return SearchResult(0, 0, [], [], query, {})
     sought = _about_business(query, effective)
+    meant = _meant(sought, scope, effective)
     if not sought.overview and embeddings.ready(conn):
         # 问题的向量在后台先算，和下面关键词召回的几条 SQL 同时进行。
-        embeddings.prefetch_query_vector(sought.raw)
+        embeddings.prefetch_query_vector(meant.raw)
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, sought, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
     if effective.article_id is None:
         rows = without_reports(conn, rows)
@@ -3679,6 +3695,7 @@ class Fragment:
     table: bool = False  # quotes 就是一整张小表，不用再带上挨着的几行
     near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
     groups: Groups = ()
+    aside: bool = False  # 没写到问的那样东西（FragmentResult.lacking），只是意思相近
 
     @property
     def first(self) -> int:
@@ -3713,8 +3730,10 @@ class FragmentResult:
     counts: dict[str, int]  # 按来源分的全部命中篇数（来源分面照旧按文章数）
     scope: Scope | None = None
     article_total: int = 0  # 只在一篇里找时：这篇里一共几处
-    listed: dict[str, int] = field(default_factory=dict)  # 列表里的片段来自各来源的几篇
-    asked: str = ""  # 问的是哪件事（_as_asked），搜索页拿它和原文一起给小模型读
+    listed: dict[str, int] = field(default_factory=dict)  # 列表里的片段（aside 的不算）来自各来源的几篇
+    asked: str = ""  # 问的是哪件事（_meant），搜索页拿它和原文一起给小模型读
+    lacking: str = ""  # 列表末尾那几段（aside）没写到的是什么，都写到了是空的
+    others: int = 0  # 列表末尾有几段是这样的
 
 
 def _lang_group(ord_: int) -> int:
@@ -3913,6 +3932,61 @@ def _own_first(
     return sorted(kept, key=lambda fragment: -fragment.score)
 
 
+# 没写到问的那样东西、只是意思相近的段落，连写到它的一起最多这么多段，正好一页。写到它的够一页就一段也不列。
+ASIDE_UP_TO = 20
+
+
+def _only_asked(query: Query) -> str:
+    """问的就是一样东西（公司表里没有的名字、一个词），没写别的话：是什么。「好利来」「方伟怎么看好利来」都是「好利来」。"""
+    name = " ".join(without_authors(query.raw, query.authors).split()).strip("「」『』“”\"")
+    rest = name
+    for form in sorted({form for term in query.terms for form in term.forms}, key=len, reverse=True):
+        rest = rest.replace(form, "")
+    # 一个词都切不出来的问话（「什么是好公司」）整句照字面找，找的也是它自己，看不出还写了别的。
+    return "" if rest.strip() or query_words.ASKS.search(name) else name
+
+
+def _told_apart(
+    query: Query, fragments: list[Fragment], scored: list[Passage], counts: dict[str, int],
+) -> tuple[list[Fragment], list[Fragment], str]:
+    """（写到问的那样东西的, 没写到的, 那样东西是什么）。不用分的，第二样是空的。
+
+    写得少的时候才有没写到的：搜「药明生物」，全库只有一段写到它，后面跟着的二十几段都在泛泛地讲商业模式；搜公司表里
+    没有的「好利来」，两段写到它，后面一百多段是别的。同一节里紧挨着写到它的那一块，接着说的还是它，算写到。
+    """
+    name = "或".join(company["name_zh"] for company in query.companies) or _only_asked(query)
+    if not name:
+        return fragments, [], ""
+    forms = [form.lower() for term in query.terms for form in term.forms]
+
+    def mentions(block: Passage) -> bool:
+        if query.companies:
+            return not block.aside
+        return bool(block.matched) or any(form in block.title.lower() for form in forms)
+
+    beside = {
+        (p.article_id, p.ord + step, p.heading)
+        for p in scored if (p.companies or p.matched) and mentions(p) for step in (-1, 1)
+    }
+    about: list[Fragment] = []
+    aside: list[Fragment] = []
+    for fragment in fragments:
+        # 夹在中间补上的块没算过分，不看它。
+        found = [block for block in fragment.blocks if block.score > 0]
+        if not found or any(
+                mentions(block) or (block.article_id, block.ord, block.heading) in beside for block in found):
+            about.append(fragment)
+        else:
+            aside.append(replace(fragment, aside=True))
+    if not query.companies and (
+        # 写到它的够一页了，先后照旧。拆成几个词找的（「恒立」「液压」），碰上一个说明不了写没写到它。
+        len(about) >= ASIDE_UP_TO or about and len({term.group for term in query.terms}) > 1
+        or not about and any(counts.values())
+    ):
+        return fragments, [], ""
+    return about, aside, name
+
+
 # 公司名后面补上的几个字：讲懂一门生意（ask_gather），和检索页上只写了公司名的。
 BUSINESS = "商业模式 怎么赚钱"
 
@@ -3929,20 +4003,26 @@ def _about_business(query: Query, scope: Scope) -> Query:
     return replace(query, raw=f"{query.raw} {BUSINESS}" if query.bare else query.raw, overview=False)
 
 
-def _as_asked(query: Query, scope: Scope, chosen: Scope) -> str:
-    """小模型读的问题（rerank.py）：它只管这几个字和一段原文对不对得上，所以只留问的是哪件事。
+def _meant(query: Query, scope: Scope, chosen: Scope) -> Query:
+    """拿去算向量、给小模型读（rerank.py）的问题：它们只管这句话和一段原文对不对得上，raw 里只留问的是哪件事。
 
     排除的词拿掉。只在这位作者名下找的（chosen），名字和「怎么看」拿掉：方伟自己写的段落里不会写「方伟」，留着这几个字，
-    写着「方伟怎么看」的就排到讲得出道理的前面。拿掉以后只剩一家公司的，和只搜公司名一样，问它的商业模式。
+    写着「方伟怎么看」的就排到讲得出道理的前面；「晚点怎么看好利来」按意思找来的是晚点的招聘启事。拿掉以后只剩一家
+    公司的，和只搜公司名一样，问它的商业模式。
     """
     text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.raw))
-    if scope.source_ids != chosen.source_ids:
-        for name in query.authors:
-            text = text.replace(name, " ")
-        text = query_words.VIEWED.sub(" ", text)
+    if chosen is not scope:  # 问题里点了作者（_scope_for_question）
+        text = without_authors(text, query.authors)
         if BUSINESS not in text and query.companies and not _besides_companies(query, text):
             text = f"{text} {BUSINESS}"
-    return " ".join(text.split()) or query.raw
+    return replace(query, raw=" ".join(text.split()) or query.raw)
+
+
+def without_authors(text: str, authors: list[str]) -> str:
+    """拿掉作者的名字和「怎么看」：「方伟怎么看小米」「方伟对小米的看法」都剩「小米」。"""
+    for name in authors:
+        text = re.sub(re.escape(name) + r"(?:对于?(?![比冲标照])|关于)?", " ", text)
+    return query_words.VIEWED.sub(" ", text)
 
 
 def _besides_companies(query: Query, text: str) -> bool:
@@ -3963,15 +4043,16 @@ def search_fragments(
     if not query.terms:
         return FragmentResult([], 0, 0, [], query, {}, effective)
     sought = _about_business(query, effective)
+    meant = _meant(sought, scope, effective)
     if not sought.overview and embeddings.ready(conn):
-        embeddings.prefetch_query_vector(sought.raw)
+        embeddings.prefetch_query_vector(meant.raw)
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
     semantic: dict[tuple[int, int], float] = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, sought, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
     scored = score_rows(
         conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
@@ -3988,11 +4069,13 @@ def search_fragments(
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
     fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
     counts = full_match_counts(conn, query, effective)
+    lacking = ""
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
         article_total = len(listed)
     else:
-        listed = hold_back(cap_per_article(fragments), official, official_share(query, effective))
+        about, aside, lacking = _told_apart(query, fragments, scored, counts)
+        listed = hold_back(cap_per_article(about), official, official_share(query, effective))
         ahead, part = _filings_ahead(
             conn, query, effective, official, company_rows, alone=query.overview and within is effective)
         shown = {filing.article_id: {block.ord for block in filing.blocks} for filing in ahead}
@@ -4000,6 +4083,11 @@ def search_fragments(
             fragment for fragment in listed if fragment.article_id not in shown
             or part and not shown[fragment.article_id].intersection(range(fragment.first, fragment.last + 1))
         ]
+        # 只写了公司名的，没写到它的一段也不要：剩下的意思就是「商业模式」这几个字，找来的谁家都能用。
+        if sought is query:
+            already = {fragment.article_id for fragment in listed}
+            aside = [fragment for fragment in cap_per_article(aside) if fragment.article_id not in already]
+            listed += aside[:max(0, ASIDE_UP_TO - len(listed))]
         article_total = 0
     article_sources = {f.article_id: f.source_id for f in listed}
     return FragmentResult(
@@ -4011,6 +4099,8 @@ def search_fragments(
         counts=counts,
         scope=effective,
         article_total=article_total,
-        listed=dict(Counter(article_sources.values())),
-        asked=_as_asked(sought, scope, effective),
+        listed=dict(Counter({f.article_id: f.source_id for f in listed if not f.aside}.values())),
+        asked=meant.raw,
+        lacking=lacking if any(fragment.aside for fragment in listed) else "",
+        others=sum(fragment.aside for fragment in listed),
     )
