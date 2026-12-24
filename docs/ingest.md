@@ -333,6 +333,14 @@ docker compose exec app research-repair-zsxq --source fangwei-zsxq --titles-only
 docker compose exec app research-repair-zsxq --source fangwei-zsxq --titles-only --ai-titles
 ```
 
+### 帖子的附件
+
+方伟在帖子后面附过 PDF、电子书、Word 和表格（任正非文集、散户乙合集、王慧文清华产品课、研报）。抓取脚本把文件下到 `data/inbox/fangwei-zsxq/files/`，正文里写成 `- 📎 [名字](../../files/<编号>_<名字>) (5.2 MB)`。12-25 以前网站照抄这个相对地址，35 篇帖子的附件点开全是 404。
+
+现在和图片一个做法（`researchlib/attachments.py`）：导入时按内容哈希存进 `data/files/`，表 `article_files`（迁移 050）记哪篇的哪个链接对着哪个文件；阅读页和接口把链接换成 `/files/<哈希前 16 位>/<名字>`。同一份文件发过几次只存一份。PDF 在浏览器里直接看，别的下载。至少有一篇打得开的文章带着它才给，读者帖里的附件不给。归档里缺了文件的不抹掉已经存下的，正文里不再提的那一行去掉。
+
+星球每次抓取都把整个存档重导一遍，以前的帖子也就补上了，不用另外跑命令。乘风破浪有 4 篇的附件当时没有权限下载，页面上写「没有下载到」。
+
 Stratechery 全量抓取若把抓取日写进 frontmatter（例如 `published: 2026-10-21`），入库后 `published_at` 会变成上海时区当天 0 点对应的 UTC（`2026-10-20 16:00:00+00`），作者页堆在同一天。可复跑：
 
 ```bash

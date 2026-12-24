@@ -1,5 +1,5 @@
 #!/bin/bash
-# 每晚备份投资研究库：数据库导出一份，图片增量同步。数据库导出保留 KEEP_DAYS 天（默认 7）。
+# 每晚备份投资研究库：数据库导出一份，图片和附件增量同步。数据库导出保留 KEEP_DAYS 天（默认 7）。
 #
 #   BACKUP_DIR=/Volumes/备份盘/research scripts/backup.sh
 #
@@ -64,6 +64,10 @@ elif [ "$(cat "$staging/has-images")" = t ]; then
   echo "导出中有图片引用，但找不到原图目录 $REPO/data/images。" >&2
   status_fail "导出中有图片引用，找不到用于同步的原图目录"
   exit 1
+fi
+if [ -d "$REPO/data/files" ]; then
+  # 跟帖子一起发的文件（PDF、电子书、Word），和图片一样按内容哈希存。
+  run_step "同步附件" rsync -a "$REPO/data/files/" "$BACKUP_DIR/files/"
 fi
 
 # 恢复只会选中 .dump。图片同步及篇数记录就绪后才公布导出，正在运行或失败的备份不会盖过上一份。

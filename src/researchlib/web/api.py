@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from researchlib import ask_forms, ask_gather, ask_quotes, health
+from researchlib import ask_forms, ask_gather, ask_quotes, attachments, health
 from researchlib import theses as thesis_map
 from researchlib.ask import (
     DAILY_LIMIT,
@@ -351,6 +351,10 @@ def article_payload(conn, request: Request, sources, article_id: int) -> dict | 
         body_md = link_local_images(
             body_md, {image["original_ref"]: f"{base}/media/{image['storage_path']}" for image in images}
         )
+    # 跟帖子一起发的文件也是相对路径，同样换成站内的完整地址。
+    if "files/" in body_md:
+        files = attachments.addresses(queries.article_files(conn, article_id))
+        body_md = attachments.link_markdown(body_md, files, _base(request))
     # 指向库里别篇的相对 .md 链接（飞书目录、Stratechery 的交叉引用）：换成站内完整地址，和文章页连到同一篇。
     if ".md" in body_md.lower():
         parent = str((row["raw_meta"] or {}).get("parent") or "")

@@ -18,6 +18,7 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 
 from researchlib import embeddings, rerank
 from researchlib.ask import mark_interrupted
+from researchlib.attachments import TYPES as FILE_TYPES
 from researchlib.chunks import relabel_ocr_chunks_if_needed
 from researchlib.config import Settings, assert_bind_allowed
 from researchlib.db import connect, prepare
@@ -161,7 +162,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
         GZipMiddleware,
         minimum_size=1000,
         compresslevel=6,
-        exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream"),
+        exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream", *FILE_TYPES.values()),
     )
 
     # 地址里的 %00 解出来是 NUL 字符：Postgres 的文字和文件路径都不收，查下去只会 500（/search?q=%00、/media/%00）。
@@ -197,6 +198,9 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
             # 图片按内容哈希存，同一个地址内容不变：读者自己的浏览器缓存一年，不进 Cloudflare 的共享缓存，
             # 可见性每次没缓存的请求照旧在源站核（Zhilin 11-14 同意，审核 O1）。
             elif path.startswith("/media/") and hashed_media(path[len("/media/"):]):
+                response.headers["Cache-Control"] = MEDIA_CACHE
+            # 附件的地址也带内容哈希，几十 MB 的 PDF 别每次重下。
+            elif path.startswith("/files/"):
                 response.headers["Cache-Control"] = MEDIA_CACHE
             elif path in FAVICON_PATHS:
                 response.headers["Cache-Control"] = FAVICON_CACHE
