@@ -69,6 +69,7 @@ def test_which_filings_a_question_means(text, titles, places):
 
 @pytest.mark.parametrize("text", [
     " 财报", " 年报", " 2025年的财报", " 2026年第三季度业绩", " 历年年报", " 的财报 pdf", " FY2025 财报",
+    " 2026年第三季度报告", " 2026年半年度报告",
     "帮我找 的年报原文",
 ])
 def test_searching_for_the_document_itself_lists_them_all(text):
@@ -80,12 +81,31 @@ def test_searching_for_the_document_itself_lists_them_all(text):
     (" 2025年报", CN, 3), (" 三季报", CN, 0), (" 2026Q1 财报", HK, 2), (" 最新财报", HK, 0), (" 2024 财报", CN, 4),
     (" 年报", CN, 3),  # 没说哪一年，是最近的那一份
     (" 财报", HK, None), (" 2026 财报", HK, None), (" 历年年报", CN, None), (" 2024年和2025年年报", CN, None),
-    (" 2019年年报", CN, None),
+    (" 2019年年报", CN, None), (" 2026", US, None),  # 2027 财年第一季度也在 2026 年里
 ])
 def test_which_one_filing_to_open(text, titles, place):
     """财报那一页的框里打的：指着某一份的打开那一份，别的去那家公司的「财报」一栏。"""
-    found = asked(text, TODAY)
-    assert found.bare and found.one(titles) == place
+    found = asked(f"{text} 财报", TODAY)
+    ends = [date(2026 - place, 1, 1) for place in range(len(titles))]
+    assert found.bare and found.one(list(zip(titles, ends, strict=True))) == place
+
+
+@pytest.mark.parametrize(("text", "title"), [
+    (" 2025年报", "示例2025年年度报告"), (" 2025Q4", "示例2025年第四季度及全年业绩公告"),
+    (" 2025年第四季度及全年业绩公告", "示例2025年第四季度及全年业绩公告"),
+    (" 2025财年第一季度报告", "示例2025财年第一季度报告（截至2024年12月）"),
+    (" 2026财年第一季度", "示例2026财年第一季度报告（截至2025年12月）"),
+    (" 2025年12月季报", "示例2026财年第一季度报告（截至2025年12月）"),
+])
+def test_the_right_one_of_two_that_both_fit(text, title):
+    """同一期有业绩公告和年报两份；财年第一季度写着两个年份；说了截至哪个月。"""
+    filings = [
+        ("示例2026财年第一季度报告（截至2025年12月）", date(2025, 12, 31)),
+        ("示例2025年年度报告", date(2025, 12, 30)), ("示例2025年第四季度及全年业绩公告", date(2025, 12, 30)),
+        ("示例2025财年第一季度报告（截至2024年12月）", date(2024, 12, 31))]
+    assert filings[asked(f"{text} 财报", TODAY).one(filings)][0] == title
+    # 「2026Q1」可以是自然年的，也可以是财年的，都不是标题上打头的那一年：让他自己挑。
+    assert asked(" 2024Q1 财报", TODAY).one(filings) is None
 
 
 @pytest.mark.parametrize("text", [

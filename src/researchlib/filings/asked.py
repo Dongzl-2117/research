@@ -22,8 +22,8 @@ def _short(letter: str, number: str) -> str:
 
 # 财报这份文件的叫法。「财报季」「今年报税」「业绩会」不是；光说「腾讯业绩」多半是问生意，前面写着哪一期的才算。
 _NOUN = re.compile(
-    r"财报(?!季)|财务报[告表]|(?<![今明去前本])年报(?![税名考])|年度报告|半年报|(?<!集)中报(?![道告])|中期报告"
-    r"|[一二三四1-4]?季报|季度报告|业绩(?:公告|报告|快报)|(?:(?<=[季年度期近新次])|(?<=[季年度期近新次]的))业绩(?!会|说明|交流|电话)"
+    r"财报(?!季)|财务报[告表]|(?<![今明去前本])年报(?![税名考])|半?年度报告|半年报|(?<!集)中报(?![道告])|中期报告"
+    r"|(?:第?[一二三四1-4])?季(?:报|度报告)|业绩(?:公告|报告|快报)|(?:(?<=[季年度期近新次])|(?<=[季年度期近新次]的))业绩(?!会|说明|交流|电话)"
     r"|(?<![a-z\d])(?:10-?[kq]|20-?f|earnings(?! call)|(?:annual|quarterly) reports?)(?![a-z\d])", re.I)
 # 财报自己的正文里不写、只有别人才这么叫的几个词。在财报里找原文时不算检索词。
 OUTSIDE_WORDS = frozenset(("财报", "年报", "半年报", "中报", "季报"))
@@ -44,6 +44,7 @@ _ANNUAL_TITLE = re.compile(_ANNUAL)
 _YEAR = re.compile(
     r"(?<![\d近去这前])(?:20)?(\d\d)\s*(?:财年|年|(?=[qh][1-4]))|(?<!\d)20(\d\d)(?!\d)|(?<=[1-4][qh])(\d\d)(?!\d)"
     r"|(?<=fy)(\d\d)(?!\d)", re.I)
+_MONTH = re.compile(r"(?<!\d)(1[0-2]|[1-9])\s?月")
 _RELATIVE = {"今年": 0, "去年": -1, "前年": -2}
 _LATEST = re.compile(r"最新|最近|近期|latest", re.I)
 _SEVERAL = re.compile(r"历年|历次|每年|逐年|[这近去](?:[几两三四五]|\d{1,2})\s?个?[年份期季]|所有|全部|以来")
@@ -86,7 +87,8 @@ class Asked:
     whole：问的是整份讲了什么，没问里面具体哪一块。
     totals：先要看这一期收了多少、赚了多少。整份讲了什么、收入和利润为什么变，还有「财报讲了什么，毛利率为什么变」这样一句里
     有一半问整份的，都是。several：要的是好几年、好几期。around：说的是出财报前后的事。
-    part：问的是里面哪一块，和问题一样长，别的字换成空格。longer：要的是一整年、半年的，不是其中一个季度的。"""
+    part：问的是里面哪一块，和问题一样长，别的字换成空格。longer：要的是一整年、半年的，不是其中一个季度的。
+    month：说了截至哪个月的（「截至2026年6月底的季度」「2026年9月季报」），没说的是 0。"""
 
     periods: tuple[re.Pattern, ...] = ()
     years: frozenset[int] = field(default_factory=frozenset)
@@ -98,6 +100,7 @@ class Asked:
     around: bool = False
     part: str = ""
     longer: bool = False
+    month: int = 0
 
     @property
     def dated(self) -> bool:
@@ -110,13 +113,26 @@ class Asked:
             return False
         return not self.periods or any(pattern.search(title) for pattern in self.periods)
 
-    def one(self, titles: Sequence[str]) -> int | None:
-        """打开哪一份：这家公司的几份（新的在前）里第几份。没说哪一期的（「腾讯财报」）、要好几期的、那一年有好几份又没说
-        哪一份的（「腾讯 2024」），是 None。说了第几季度、年报，没说哪一年的，是最近的那一份。"""
-        fits = [place for place, title in enumerate(titles) if self.fits(title)]
-        if self.several or not fits or self.every and not self.dated:
+    def one(self, filings: Sequence[tuple[str, date]]) -> int | None:
+        """打开哪一份：filings 是这家公司的几份（标题, 报告期最后一天），新的在前；交回第几份。
+
+        没说哪一期的（「腾讯财报」）、要好几期的、那一年有好几份又没说哪一份的（「腾讯 2024」），是 None。说了第几季度、
+        年报，没说哪一年的，是最近的那一份。
+        """
+        fits = [place for place, (_title, end) in enumerate(filings)
+                if end.month == self.month and (not self.years or end.year in self.years)]
+        if not fits:
+            fits = [place for place, (title, _end) in enumerate(filings) if self.fits(title)]
+            if self.periods and self.years:
+                # 标题上有两个年份的，打头的要对得上：苹果截至 2025 年底的那一季是「2026财年第一季度」。
+                fits = [place for place in fits if self.years.intersection(title_parts(filings[place][0])[1][:1])]
+            elif self.every and not self.periods and (not self.years or len(fits) > 1):
+                return None
+        if self.several or not fits:
             return None
-        return fits[0] if self.periods or not self.every or len(fits) == 1 else None
+        # 同一期发过两份的（第四季度业绩公告和年报）：说的是哪个季度，打开写着季度的；说的是年报、中报，打开另一份。
+        same = [place for place in fits if filings[place][1] == filings[fits[0]][1]]
+        return next((place for place in same if ("季度" in filings[place][0]) != self.longer), same[0])
 
     def reading(self, articles: Iterable[dict], most: int) -> list[dict]:
         """对得上的这几份（新的在前）里，请 AI 读哪几份：最近那一份；写了年份、要好几期的多读几份。
@@ -169,7 +185,8 @@ def asked(text: str, today: date) -> Asked | None:
         several=len(years) > 1 or _SEVERAL.search(text) is not None,
         around=_AROUND_IT.search(text) is not None, part=part,
         longer="季" not in text and not any(said.search(text) for said, _title in _PERIODS[1:-1])
-        and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))))
+        and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))),
+        month=int(found[1]) if (found := _MONTH.search(text)) else 0)
 
 
 def _besides(text: str) -> str:

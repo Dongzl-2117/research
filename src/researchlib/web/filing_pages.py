@@ -76,7 +76,7 @@ def named(rows: list[dict], query: str) -> dict | None:
 
 
 def pointed(filings: Sequence[books.Filing], companies: Mapping[int, dict], query: str, today: date) -> str:
-    """打的是哪家公司的哪一份，在哪儿看。「腾讯 2024年报」「小米2025Q3」「英伟达最新财报」是那一份；光说「腾讯财报」、
+    """打的是哪家公司的哪一份，在哪儿看。「腾讯 2024年报」「腾讯2024Q3」「英伟达最新财报」是那一份；光说「腾讯财报」、
     那一年有好几份的（「腾讯 2024」），是那家的「财报」一栏。
 
     没写是哪家的、写了几家的、还说了别的（「腾讯 2024 毛利率」），是空的。
@@ -89,11 +89,11 @@ def pointed(filings: Sequence[books.Filing], companies: Mapping[int, dict], quer
     rest = query
     for start, end, _company_id in spans:
         rest = rest[:start] + " " * (end - start) + rest[end:]
-    # 在这一页上，「小米 2025年第三季度」说的就是财报，不用再写「财报」两个字。
+    # 在这一页上，「腾讯 2024年第三季度」说的就是财报，不用再写「财报」两个字。
     said = asked(rest if mentioned(rest) else f"{rest} 财报", today)
     if said is None or not said.bare:
         return ""
-    place = said.one([one.title for one in mine])
+    place = said.one([(one.title, one.end) for one in mine])
     return f"/companies/{mine[0].company_id}?tab=filings" if place is None else f"/articles/{mine[place].id}"
 
 
