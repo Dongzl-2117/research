@@ -18,6 +18,11 @@ from researchlib.filings.topic import named
     ("手里有多少钱", "现金储备"),
     ("欠了多少钱", "有息负债"),
     ("负债高不高", "有息负债"),
+    ("还欠多少债", "有息负债"),
+    ("欠了银行多少钱", "有息负债"),
+    ("债务压力大不大", "有息负债"),
+    ("欠供应商多少货款", "应付账款"),
+    ("有多少负债", "总负债"),
     ("汽车卖了多少辆", "汽车 交付量"),
     ("手机卖了多少台", "手机 出货量"),
     ("茶饮料卖得怎么样", "茶饮料 收入"),
@@ -34,6 +39,8 @@ from researchlib.filings.topic import named
     ("累计亏损", "累计亏损"),
     ("毛利率为什么下降", "毛利率为什么下降"),
     ("有息负债", "有息负债"),
+    ("有息负债是多少", "有息负债是多少"),
+    ("有多少负债率", "有多少负债率"),
 ])
 def test_plain_words_become_the_words_a_filing_uses(said, asked):
     assert " ".join(reported(said).split()) == asked
@@ -47,6 +54,7 @@ def test_plain_words_become_the_words_a_filing_uses(said, asked):
     ("招商银行的净息差怎么样", True),
     ("开市客会员续费率为什么这么高", True),
     ("苹果一年回购多少", True),
+    ("英特尔的债务为什么增加", True),
     # 问的是生意、看法，不是哪一期的一个数。
     ("开市客为什么这么赚钱", False),
     ("腾讯靠什么赚钱", False),

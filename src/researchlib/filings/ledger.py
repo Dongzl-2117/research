@@ -61,7 +61,10 @@ _CURRENCIES = (
     ("USD", re.compile(r"美元|US\s?\$|USD|\$|dollars?", re.I)),
 )
 
+SHEET = re.compile(r"资产负债表|财务状况表|balance sheets?|statements? of financial (?:position|condition)", re.I)
 _CASH_HEADING = re.compile(r"现金流|cash flow", re.I)
+_CONTINUED = re.compile(r"\s*(?:（续）|\(continued\))$", re.I)
+_ALL_OWED = re.compile(r"负债(?:总额|合计|总计|总值)|总负债|\btotal liabilities\b", re.I)
 _CASH_STATEMENT = re.compile(r"现金流量表|statements? of cash flow", re.I)
 _PARENT_STATEMENT = re.compile("母公司[^›]{0,6}表")
 _CASH = re.compile(
@@ -272,6 +275,16 @@ def _on_cash(lines: Iterable[Line], chunks: Sequence[Mapping]) -> list[Line]:
     return sorted(
         (line for line in lines if _CASH_HEADING.search(heading(line)) and not _PARENT_STATEMENT.search(heading(line))),
         key=lambda line: not _CASH_STATEMENT.search(heading(line)))
+
+
+def on_sheet(chunks: Sequence[Mapping]) -> list[Line]:
+    """合并资产负债表上的各行。翻了页的接着，母公司自己的那张、附注和管理层讨论里摘出来的几行不算。"""
+    tables: dict[str, list[Line]] = {}
+    for line in _lines(chunks):
+        heading = (chunks[line.at]["heading"] or "").split(" › ")[-1]
+        if SHEET.search(heading) and not _PARENT_STATEMENT.search(heading):
+            tables.setdefault(_CONTINUED.sub("", heading), []).append(line)
+    return next((table for table in tables.values() if any(_ALL_OWED.search(line.cells.label) for line in table)), [])
 
 
 def behind_free_cash(chunks: Sequence[Mapping]) -> tuple[Line, ...]:

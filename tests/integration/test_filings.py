@@ -826,6 +826,27 @@ def test_free_cash_flow_that_is_not_reported_is_shown_as_its_two_parts(conn, sit
     assert shown("泡泡玛特财报 现金流怎么样")[:2] == parts[:2]
 
 
+def test_debt_is_shown_in_every_place_it_stands_on_the_balance_sheet(conn, site, settings):
+    """问有息负债、欠了多少钱：资产负债表上流动、非流动的借款各一行，都摆，写清楚是哪一块的。"""
+    rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", "货币资金 | 90,000 | 80,000", "非流动负债 |  | ",
+            "借款 | 25,000 | 18,000", "租赁负债 | 5,000 | 3,000", "流动负债 |  | ", "应付票据 | 7,000 | 6,000",
+            "借款 | 9,000 | 4,000", "负债总额 | 46,000 | 31,000")
+    text = "\n\n".join((
+        "## 融资成本", "借款利息较去年同期增加，主要由于借款增加。", "## 门店", "门店的陈列按季节更换。" * 90,
+        "## 简明综合财务状况表", "\n".join(f"| {row} |" for row in rows)))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    for words in ("泡泡玛特财报 有息负债", "泡泡玛特财报 欠了多少钱"):
+        top = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments[0]
+        lines = ("".join(said for said, look in line if look != "rest") for line in excerpt(top, (), filing=True).lines)
+        assert [line.partition("：2")[0] for line in lines if line] == [
+            "（人民币千元）", "非流动负债：", "借款", "流动负债：", "借款"]
+
+
 def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     """正文里不写「海外」，只有一张按地区分收入的表。最近一份只列各地多少，占几成写在年报里：两份都摆。"""
     def table(name, *rows):
