@@ -252,6 +252,7 @@ class Passage:
     companies: list[int] = field(default_factory=list)
     # 这段讲没讲生意本身（research-mechanism 打的 0、1、2）；没打过是 None。
     mechanism: int | None = None
+    voiced: bool = False  # 问题点了人，这段里他本人在说问到的这件事
     # 公司自己报的账，一定交给模型。写着是哪一种（filings.accounts 的 STATEMENT、FIGURES），别的段落是空的。
     books: str = ""
 
@@ -2168,12 +2169,16 @@ def _year_of(published) -> int | None:
     return None
 
 
+def _focus_ids(query: Query, scope: Scope) -> list[int]:
+    """问到的是哪几家公司：问题里写着的，和在范围里选了的那家。"""
+    found = [term.company_id for term in query.terms if term.kind == "company" and term.company_id is not None]
+    return found if scope.company_id is None or scope.company_id in found else [*found, scope.company_id]
+
+
 def score_context(conn, query: Query, rows: list[dict], scope: Scope, company_rows=None) -> ScoreContext:
     """只装载评分上下文；不迁移、写库、配置向量服务或调用模型。"""
     _total, avgdl = _corpus_stats(conn)
-    focus_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
-    if scope.company_id is not None and scope.company_id not in focus_ids:
-        focus_ids.append(scope.company_id)
+    focus_ids = _focus_ids(query, scope)
     companies = company_rows if company_rows is not None else (load_company_rows(conn) if focus_ids else [])
     deep_names: dict[int, list[str]] = {}
     if query.overview and not focus_ids and rows:
@@ -2345,9 +2350,7 @@ def score_rows(
     context = context or score_context(conn, query, rows, scope, company_rows)
     params = parameters or ScoreParameters()
     avgdl = context.avgdl
-    focus_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
-    if scope.company_id is not None and scope.company_id not in focus_ids:
-        focus_ids.append(scope.company_id)
+    focus_ids = _focus_ids(query, scope)
     focus_rows = [row for row in context.company_rows if int(row["id"]) in focus_ids]
     matcher = cached_matcher("focus", focus_rows) if focus_ids else None
     guarded = {int(row["id"]) for row in focus_rows if company_rules(row).get("needs")}
@@ -2381,11 +2384,8 @@ def score_rows(
             for _form, counter in counters[id(term)]
         )
 
-    # 点了公司，问的就是它的生意；没点的，看意思最近的段落在讲什么。
-    factors = (
-        MECHANISM_FACTOR if focus_ids or not semantic
-        else mechanism_factors(rows, semantic, context.mechanism, official)
-    )
+    factors = mechanism_factors(
+        1.0 if focus_ids else business_share(rows, semantic or {}, context.mechanism, official))
     acts = _acts_on(query)
     beside = _beside(query)
     newest = _newest_filings(rows, official) if official else {}
@@ -2557,16 +2557,10 @@ def score_rows(
         if not query.overview:
             # 名人语录在打分时多半算没讲生意。问的就是他怎么说，他说这件事的话不打那个对折。
             mult *= factors.get(None if his and mechanism == 0 else mechanism, 1.0)
-        age = _age_days(row.get("published_at"), now=context.as_of)
-        if query.recent and age is not None:
-            mult *= 0.55 + 0.9 * math.exp(-age / 400)
         if filed is not None:
             mult *= filing_factor(query, body, row.get("published_at"), newest.get(filed[0]), tables=tables)
-        if query.years:
-            # 财报按报告期算年份：2025 年的年报是 2026 年 3 月发的。
-            years = filed[1] if filed is not None else (_year_of(row.get("published_at")),)
-            if years != (None,):
-                mult *= 1.6 if any(year in query.years for year in years) else 0.6
+        # 财报按报告期算年份：2025 年的年报是 2026 年 3 月发的。
+        mult *= _timely(query, row.get("published_at"), filed[1] if filed is not None else None, now=context.as_of)
         multipliers.append(mult)
         passages.append(
             Passage(
@@ -2586,9 +2580,23 @@ def score_rows(
                 measured=measured,
                 companies=covered,
                 mechanism=mechanism,
+                voiced=his,
             )
         )
     return fuse_semantic(passages, multipliers, official, full=total_weight)
+
+
+def _timely(query: Query, published, years: Sequence[int] | None = None, *, now: datetime | None = None) -> float:
+    """问的是眼下（「最近」「现在」）、或者点了哪一年的，按这段是什么时候写的乘的系数。years 是财报的报告期。"""
+    factor = 1.0
+    age = _age_days(published, now=now)
+    if query.recent and age is not None:
+        factor *= 0.55 + 0.9 * math.exp(-age / 400)
+    if years is None and (year := _year_of(published)) is not None:
+        years = (year,)
+    if query.years and years is not None:
+        factor *= 1.6 if any(year in query.years for year in years) else 0.6
+    return factor
 
 
 def _newest_filings(rows: list[dict], official: frozenset[str]) -> dict[str, datetime]:
@@ -2647,21 +2655,28 @@ NEAREST = 30
 EASE_FROM, EASE_FULL = 0.3, 0.65
 
 
-def mechanism_factors(
+def business_share(
     rows: list[dict], semantic: dict[tuple[int, int], float], mechanism: dict[tuple[int, int], int],
     official: frozenset[str] = frozenset(),
-) -> dict[int | None, float]:
-    """MECHANISM_FACTOR，「没在讲生意」那道对折看问的是什么。
+) -> float:
+    """问的有几成是生意，0 到 1：看意思最近的三十段里有几段没在讲生意。没有语义分时当它全是。
 
-    问怎么投资、怎么做人的（「什么时候该卖」「本分」「能力圈」），答得最好的本来就没在讲哪门生意：意思最近的三十段里
-    六成以上打的是 0 分。照样对折，段永平、芒格讲什么时候卖的几段，就排在碰巧写着「卖」字的收房、退货条款后面。
-    问生意的（「加盟为什么赚钱」「网络效应」），三十段里 0 分的只有几段，和以前一样。
+    问怎么投资、怎么做人的（「什么时候该卖」「本分」「能力圈」），答得最好的本来就没在讲哪门生意，三十段里六成以上打的
+    是 0 分；问生意的（「加盟为什么赚钱」「网络效应」），0 分的只有几段。
     """
     written = ((row["article_id"], row["ord"]) for row in rows if row["source_id"] not in official)
     near = sorted((key for key in written if key in semantic), key=lambda key: (-semantic[key], key))[:NEAREST]
     share = sum(mechanism.get(key) == 0 for key in near) / len(near) if near else 0.0
-    ease = min(max((share - EASE_FROM) / (EASE_FULL - EASE_FROM), 0.0), 1.0)
-    return {**MECHANISM_FACTOR, 0: MECHANISM_FACTOR[0] + ease * (MECHANISM_FACTOR[1] - MECHANISM_FACTOR[0])}
+    return 1.0 - min(max((share - EASE_FROM) / (EASE_FULL - EASE_FROM), 0.0), 1.0)
+
+
+def mechanism_factors(business: float) -> dict[int | None, float]:
+    """MECHANISM_FACTOR，「没在讲生意」那道对折看问的有几成是生意（business_share）；点了公司的，问的就是它的生意。
+
+    问的不是生意时照样对折，段永平、芒格讲什么时候卖的几段，就排在碰巧写着「卖」字的收房、退货条款后面。
+    """
+    halved, usual = MECHANISM_FACTOR[0], MECHANISM_FACTOR[1]
+    return {**MECHANISM_FACTOR, 0: halved + (1 - business) * (usual - halved)}
 
 
 # 关键词分和语义分的融合权重。同一批样本里，按融合分重排的 NDCG@15：只看关键词 0.85，权重 0.4～0.65 都在
@@ -3589,6 +3604,7 @@ class Fragment:
     table: bool = False  # quotes 就是一整张小表，不用再带上挨着的几行
     near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
     groups: Groups = ()
+    borrowed: bool = False  # 峰值那一块里主要是别人在说（_own_first），已经打过折
 
     @property
     def first(self) -> int:
@@ -3789,10 +3805,15 @@ def cap_per_article(fragments: list[Fragment], per_article: int = FRAGMENT_PER_A
     return listed
 
 
-# 小模型把问题和原文放在一起读过再排的（rerank.py），是排在前面的这么多段文章。
-REREAD = 40
+# 小模型把问题和原文放在一起读（rerank.py）的，是排在前面的 REREAD_FROM 段文章里的 REREAD 段。
+REREAD, REREAD_FROM = 24, 60
 # 小模型只看答没答上，讲没讲这门生意怎么运转看 chunk_mechanism 的分，折成小模型的几分：讲透的加，没在讲的减。
 REREAD_MECHANISM: dict[int | None, float] = {2: 1.7, 1: 0.0, 0: -1.1, None: 0.0}
+# 乘在段落分上的别的系数（写在什么时候、是不是别人在说），取对数乘这个数折成小模型的几分：没讲机制的对折，
+# 量出来就抵一分出头。
+REREAD_FACTOR = 2.0
+# 挑哪几段读：折来的一分抵原来的这么多位。没在讲生意的，读了也难排到前面，省下来读后面讲透的。
+REREAD_AHEAD = 10
 
 
 def _as_asked(query: Query, scope: Scope, chosen: Scope) -> str:
@@ -3804,30 +3825,41 @@ def _as_asked(query: Query, scope: Scope, chosen: Scope) -> str:
     return " ".join(text.split()) or query.raw
 
 
+def _unread(query: Query, fragment: Fragment, business: float) -> float:
+    """小模型从问题和这段原文里读不出来的，折成它的几分。business 是问的有几成是生意（business_share）。"""
+    peak = fragment.peak
+    told = None if peak.voiced and peak.mechanism == 0 else peak.mechanism
+    others = _timely(query, fragment.published_at) * (BORROWED_SHARE if fragment.borrowed else 1.0)
+    return business * REREAD_MECHANISM.get(told, 0.0) + REREAD_FACTOR * math.log(others)
+
+
 def _reread(
-    question: str, fragments: list[Fragment], official: frozenset[str],
+    question: str, query: Query, fragments: list[Fragment], official: frozenset[str], business: float,
 ) -> Callable[[], tuple[list[Fragment], bool]]:
-    """排在前面的几十段文章，小模型一段一段读过再排，更后面的跟在后面。马上开始读，返回等它读完、排好的函数；
-    没读成的照原来的先后，第二个是 False。
+    """排在前面的几十段文章，挑出一批给小模型一段一段读过再排，没读的跟在后面。马上开始读，返回等它读完、排好的
+    函数；没读成的照原来的先后，第二个是 False。
 
     财报不读，留在原来的位置：它们谁在前看报告期和表格，文章的先后也不因为它们变。排完以后第几位还是第几位原来的分，
     页面和接口接着按分数做的事照旧。
     """
-    places = [place for place, fragment in enumerate(fragments) if fragment.source_id not in official][:REREAD]
+    places = [place for place, one in enumerate(fragments) if one.source_id not in official][:REREAD_FROM]
+    front = [fragments[place] for place in places]
+    extra = [_unread(query, one, business) for one in front]
+    chosen = sorted(range(len(front)), key=lambda number: (number - REREAD_AHEAD * extra[number], number))[:REREAD]
     read = rerank.begin(question, [
         f"《{one.title}》{one.heading if one.heading != one.title else ''}\n{one.peak.body or ''}"
-        for one in (fragments[place] for place in places)
+        for one in (front[number] for number in chosen)
     ])
 
     def ranked() -> tuple[list[Fragment], bool]:
         marks = read()
         if marks is None:
             return fragments, False
-        better = sorted(range(len(places)), key=lambda number: (
-            -marks[number] - REREAD_MECHANISM.get(fragments[places[number]].peak.mechanism, 0.0), number))
+        total = {number: mark + extra[number] for number, mark in zip(chosen, marks, strict=True)}
+        better = sorted(range(len(front)), key=lambda number: (number not in total, -total.get(number, 0.0), number))
         out = list(fragments)
         for place, number in zip(places, better, strict=True):
-            out[place] = replace(fragments[places[number]], score=fragments[place].score)
+            out[place] = replace(front[number], score=fragments[place].score)
         return _more_last(out), True
 
     return ranked
@@ -3870,9 +3902,11 @@ def _own_first(
             if _units(mine.text) < OWN_LEAST:
                 continue
             share = _substance(mine.text) / _substance(fragment.text)
-        if (names := own.borrowed(peak, peak.body or "")) and not any(name in query.raw for name in names):
+        names = own.borrowed(peak, peak.body or "")
+        borrowed = bool(names) and not any(name in query.raw for name in names)
+        if borrowed:
             share *= BORROWED_SHARE
-        kept.append(replace(mine, score=fragment.score * share))
+        kept.append(replace(mine, score=fragment.score * share, borrowed=borrowed))
     return sorted(kept, key=lambda fragment: -fragment.score)
 
 
@@ -3912,8 +3946,10 @@ def search_fragments(
         rows, semantic = semantic_candidates(
             conn, sought, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
+    context = score_context(conn, sought, rows, effective, company_rows)
     scored = score_rows(
-        conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
+        conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, context=context,
+        official=official,
     )
     kept = _one_language(filter_passages(scored, sought, official))
     seeds = kept[:FRAGMENT_SEEDS] if effective.article_id is None else kept
@@ -3928,7 +3964,8 @@ def search_fragments(
     fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
     # 小模型在别的线程里读，数篇数、认财报的几条 SQL 不用等它。
     reread = None if effective.article_id is not None else _reread(
-        _as_asked(sought, scope, effective), cap_per_article(fragments), official)
+        _as_asked(sought, scope, effective), sought, cap_per_article(fragments), official,
+        1.0 if _focus_ids(sought, effective) else business_share(rows, semantic, context.mechanism, official))
     counts = full_match_counts(conn, query, effective)
     read = False
     if reread is None:

@@ -22,7 +22,7 @@ import onnx
 from onnx import TensorProto, helper, numpy_helper
 
 MS = "com.microsoft"  # onnxruntime 自带的合并算子在这个名下
-LONGEST = 512
+LONGEST = 256  # 和 rerank.LENGTH 一样长，更长的读不了
 FAR = np.float32(-1e9)
 # 少于这么多段用到的词不留。
 SEEN_LEAST = 3

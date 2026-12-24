@@ -4,9 +4,9 @@
 「只剩」「几家」的别的事也排得进前几条。检索先按老办法取一批、排好，再把排在前面的几十段交给这里一段一段读过
 （``retrieval._reread``）。
 
-模型跟着代码走（``rerank_model/``：一张 int8 的 ONNX 图和一份词表），在网站进程里用 CPU 算，不联网、不花钱。
-它从哪来、怎么教的、怎么换，见 docs/retrieval.md「重排」。没装 onnxruntime、模型读不出来、机器正忙算不完，
-都返回 None，检索照原来的先后排，不报错。
+模型跟着代码走（仓库最外面的 ``rerank_model/``：一张 int8 的 ONNX 图和一份词表），在网站进程里用 CPU 算，不联网、
+不花钱。它从哪来、怎么换，见 docs/retrieval.md「小模型读过再排」。没装 onnxruntime、模型读不出来、机器正忙算不完，都返回
+None，检索照原来的先后排，不报错。
 """
 
 from __future__ import annotations
@@ -24,9 +24,11 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
+from researchlib.config import existing_or_repo
+
 logger = logging.getLogger(__name__)
 
-FOLDER = Path(__file__).with_name("rerank_model")
+FOLDER = "rerank_model"
 # 问题加一段原文最多读这么多个词元（中文约一个半字一个）。读到 512 个分数不更准，慢一倍。
 LENGTH = 256
 # 一段最多拿这么多个字去切词：一张大表几千字，后面的反正读不到。
@@ -205,7 +207,7 @@ def load() -> Scorer | None:
         if not _state.tried:
             _state.tried = True
             try:
-                _state.scorer = Reader(FOLDER)
+                _state.scorer = Reader(existing_or_repo(FOLDER))
             except Exception as exc:  # 重排是锦上添花：缺包、文件坏了，搜索都要照常出结果
                 logger.warning("重排的模型装不上，检索照原来的先后排：%s", exc)
         return _state.scorer

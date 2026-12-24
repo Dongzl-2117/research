@@ -53,6 +53,15 @@ def _never_fetch_filings(monkeypatch):
     monkeypatch.setattr(on_request, "_FAILED", {})
 
 
+@pytest.fixture(autouse=True)
+def _never_reread():
+    """搜索最后一步是小模型读过再排（researchlib.rerank）。测试一律不装它，量的是前面几步排出来的先后；要测重排的
+    用例自己用 rerank.use_scorer 换一个。"""
+    from researchlib import rerank
+
+    rerank.use_scorer(None)
+
+
 @pytest.fixture(scope="session")
 def database_url() -> str:
     url = os.environ.get(

@@ -40,9 +40,9 @@ def library(conn, settings):
     sync_sources(conn, sources)
     conn.commit()
 
-    def store(key, body, title="随手记", source=sources[0]):
+    def store(key, body, title="随手记", source=sources[0], year=2026):
         store_documents(conn, source=source, docs=[ParsedDoc(
-            key, title, datetime(2026, 1, 5, tzinfo=UTC), body, {"format": "markdown"}, [],
+            key, title, datetime(year, 1, 5, tzinfo=UTC), body, {"format": "markdown"}, [],
         )], data_dir=settings.data_dir, archive_files=1, images_in_archive=0, errors=[])
         conn.commit()
         return conn.execute("SELECT id FROM articles WHERE external_id=%s", (key,)).fetchone()["id"]
@@ -51,8 +51,7 @@ def library(conn, settings):
         scope = Scope(source_ids=[source.id for source in sources], article_id=more.pop("article", None))
         return retrieval.search_fragments(conn, words, scope, sources, **more).fragments
 
-    yield store, search
-    rerank.use_scorer(None)
+    return store, search
 
 
 def _ids(fragments) -> list[int]:

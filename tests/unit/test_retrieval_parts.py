@@ -680,7 +680,7 @@ def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him
 def test_questions_about_how_to_invest_do_not_halve_passages_that_discuss_no_business():
     from datetime import UTC, datetime
 
-    from researchlib.retrieval import MECHANISM_FACTOR, ScoreContext, Term, mechanism_factors, score_rows
+    from researchlib.retrieval import MECHANISM_FACTOR, ScoreContext, Term, business_share, score_rows
     from researchlib.web.queries import Scope
 
     sell = Term("该卖", "word", 0, forms=["该卖"], idf=3.0)
@@ -712,8 +712,8 @@ def test_questions_about_how_to_invest_do_not_halve_passages_that_discuss_no_bus
     # 公司财报不打分，不参加数；一段有向量的都没有，照原来的。
     filed = [dict(base, article_id=n, source_id="filings") for n in range(100, 130)]
     closer = near | {(n, 0): 0.9 for n in range(100, 130)}
-    assert mechanism_factors([*filed, *rows], closer, scores(25), frozenset({"filings"}))[0] == MECHANISM_FACTOR[1]
-    assert mechanism_factors(rows, {}, scores(25)) == MECHANISM_FACTOR
+    assert business_share([*filed, *rows], closer, scores(25), frozenset({"filings"})) == 0
+    assert business_share(rows, {}, scores(25)) == 1
 
 
 def test_a_title_listing_several_companies_says_nothing_about_a_passage_on_another_of_them():
