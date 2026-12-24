@@ -18,8 +18,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from researchlib.filings import books, names, sections
-from researchlib.filings.books import Cell, Filing, Year
+from researchlib.filings import books, names, sections, series
+from researchlib.filings.books import Cell, Filing, Paper, Year
 from researchlib.filings.bridge import MARGIN, Bridge, Item, spent
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, NET, REVENUE, YEAR
@@ -32,6 +32,8 @@ LABELS = {REVENUE: "收入", NET: "净利润", CASH: "经营现金流", CAPEX: "
 # 概览上最多列几块业务，再多的并成一行「其余几块」。
 PARTS = 6
 SHOWN = 6  # 「每一期」先列几份，更早的点开
+# 财报以外的官方文件是什么，写在那一栏的抬头旁边。
+ABOUT = {"招股书": "招股书是上市那年写的，讲生意怎么做讲得最细", "投资者问答": "投资者问答是管理层答机构投资者的记录"}
 MOST_OF_IT = 0.5  # 早几个月的原因拿来说明后来的，那几个月差的至少有这么多
 # 占不到这么多（%）的不列；有两块占到 WORTH（%）以上才值得分开讲。
 LEAST, WORTH = 0.05, 2.5
@@ -106,8 +108,8 @@ def passage(article_id: int, at: int) -> str:
     return f"/articles/{article_id}?chunk={at}"
 
 
-def report(filing: Filing, company: str) -> str:
-    """「2026年第三季度业绩公告」：标题去掉公司名。"""
+def report(filing: Filing | Paper, company: str) -> str:
+    """「2026年第三季度业绩公告」「招股书（2018年9月）」：标题去掉公司名。"""
     return filing.title.split(company, 1)[-1].strip() or filing.title
 
 
@@ -344,6 +346,22 @@ def shelf(filings: Sequence[Filing], company: Mapping, zone: str) -> dict:
         "earlier": issues[SHOWN:],
         "splits": [found for by in (BUSINESS, REGION) if (found := _split_table(filings, by))],
     }
+
+
+def others(
+    papers: Sequence[Paper], asked: Mapping[int, Sequence[tuple[str, int]]], company: str, zone: str,
+) -> dict | None:
+    """公司页「财报」：财报以外的官方文件，新的在前。title 是有哪几样，note 说这一样是什么；投资者问答列出问了什么
+    （asked 见 books.questions），点到答的那一段。"""
+    if not papers:
+        return None
+    kinds = list(dict.fromkeys(found[1] for one in papers if (found := series(one.title)) and found[1]))
+    rows = [{"name": report(one, company), "href": f"/articles/{one.id}", "date": day_key(one.published_at, zone),
+             "url": one.url, "places": [],
+             "asked": [{"text": text, "href": passage(one.id, at)} for text, at in asked.get(one.id, ())]}
+            for one in papers]
+    note = "；".join(ABOUT[kind] for kind in kinds if kind in ABOUT)
+    return {"title": "、".join(kinds) or "其他官方文件", "note": note, "issues": rows[:SHOWN], "earlier": rows[SHOWN:]}
 
 
 def _column(year: Year, own: Mapping) -> dict:

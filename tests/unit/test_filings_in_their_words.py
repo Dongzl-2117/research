@@ -4,6 +4,7 @@
 """
 
 import json
+import re
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import pytest
 
 from researchlib import ask_chinese
 from researchlib.filings import glossary, in_their_words, on_theses
-from researchlib.filings.books import Filing
+from researchlib.filings.books import Filing, Paper
 from researchlib.filings.in_their_words import Passage, checked, quoted, reading
 from researchlib.filings.ledger import Period
 from researchlib.llm import LLMError
@@ -74,6 +75,33 @@ def test_the_year_and_the_newest_one_with_something_to_say(monkeypatch, filings,
     monkeypatch.setattr(in_their_words, "prose", lambda _conn, one: [
         passage("话" * (100 if one.id in short else 2000), one=one)])
     assert [one.filing.id for one in reading(None, filings)] == expected
+
+
+def paper(id_: int, title: str, kind: str, day: date) -> Paper:
+    return Paper(id_, title, 1, kind, datetime(day.year, day.month, day.day, tzinfo=UTC), "")
+
+
+BOOK = paper(20, "甲公司招股书（2018年9月）", "prospectus", date(2018, 9, 7))
+TALKS = [paper(id_, f"甲公司投资者问答（{day.year}年{day.month}月{day.day}日）", "relations", day) for id_, day in (
+    (13, date(2026, 10, 21)), (12, date(2026, 2, 3)), (11, date(2025, 12, 1)))]
+
+
+def test_the_prospectus_and_the_latest_talks_are_read_after_the_reports(monkeypatch):
+    """招股书就一份，多早都读；投资者问答只读最近十个月的。"""
+    monkeypatch.setattr(in_their_words, "prose", lambda _conn, one: [passage("话" * 2000, one=one)])
+    assert [one.filing.id for one in reading(None, [HALF, YEAR], [*TALKS, BOOK])] == [1, 2, 13, 12, 20]
+    assert [one.filing.id for one in reading(None, [], [BOOK])] == [20]
+
+
+@pytest.mark.parametrize(("before", "now", "done"), [
+    ([1, 2], [YEAR, HALF], True), ([1, 2], [YEAR, QUARTER], False), ([1, 2, 3], [YEAR, QUARTER], True),
+    ([1, 2], [YEAR, HALF, BOOK], False), ([1, 2, 20], [YEAR, HALF, BOOK], True),
+    # 投资者问答隔几天就有新的，不为它重挑；上次一份也没读过的重挑。
+    ([1, 2, 12], [YEAR, HALF, *TALKS[:2]], True), ([1, 2], [YEAR, HALF, *TALKS[:2]], False),
+    ([1, 2, 11], [YEAR, HALF, TALKS[0]], False),
+])
+def test_what_has_been_read_before_is_not_paid_for_again(before, now, done):
+    assert in_their_words.same(before, [passage("话", one=one) for one in now]) is done
 
 
 def test_a_very_long_filing_is_cut(monkeypatch):
@@ -257,6 +285,19 @@ def test_a_choice_that_cannot_be_read_is_asked_for_once_more(monkeypatch, said):
     assert [one["name"] for one in kept] == ["两个大客户"]
     with pytest.raises(LLMError, match="定稿"):
         in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", ["钱从哪来"], words, {})
+
+
+def test_what_was_written_when_it_listed_says_so(monkeypatch):
+    """招股书是上市那年写的，定稿的时候要看得出来是不是老黄历。"""
+    words = checked(reply(GOOD, ("成交才收费", 4, "sellers ship directly to buyers.")), [
+        *PASSAGES, passage(FEE, 30, BOOK)]).words
+    words[1] |= {"title": BOOK.title}
+    for prompt, line in ((in_their_words.CHOOSE, in_their_words._titled), (on_theses.CHOOSE, lambda one: one["said"])):
+        asked = answering(monkeypatch, '{"keep": []}')
+        in_their_words.choose(SETTINGS, prompt, "甲公司", ["钱从哪来"], words, {}, line)
+        system, given = (message["content"] for message in asked[0])
+        assert "〔2018年招股书〕" in system and re.search("^B. 〔2018年招股书〕", given, re.M)
+        assert "A. 〔" not in given
 
 
 THESES = {"theses": [

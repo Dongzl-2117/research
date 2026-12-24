@@ -1603,6 +1603,9 @@ def company_page(request: Request, company_id: int):
         elif tab == "filings":
             context["shelf"] = filing_brief.shelf(filings, company, zone)
             context["filings_total"] = len(filings)
+            papers = books.papers(conn, company_id=company_id)
+            context["others"] = filing_brief.others(
+                papers, books.questions(conn, papers), company["name_zh"], zone)
         elif tab == "report":
             context["report"] = report_render.present(conn, report, zone)
             context["since"] = filing_brief.since(filings, report["created_at"], zone)

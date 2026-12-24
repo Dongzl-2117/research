@@ -1,26 +1,39 @@
 {# 公司页「财报」：几年的数并排，各期财报和里面几节，分业务和分地区的收入。每个数点开是财报里那一段。 #}
 {% from "_filing_parts.html" import years_table %}
 {% if shelf["columns"] %}{{ years_table(shelf, "fy-h") }}{% endif %}
+{% macro issue(item) %}
+<li class="issue">
+  <a class="issue-name" href="{{ item.href }}">{{ item.name }}</a>
+  <time class="issue-date num" datetime="{{ item.date }}">{{ item.date }}</time>
+  <span class="issue-places">{% for place in item.places %}<span style="--n: {{ place.name | length }}">{% if place.href %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endif %}</span>{% endfor %}<span style="--n: 3.1">{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" title="公司发布的原件">原件 ↗</a>{% endif %}</span></span>
+  {% if item.asked %}<p class="issue-asked">{% for one in item.asked %}<a href="{{ one.href }}">{{ one.text }}</a> {% endfor %}</p>{% endif %}
+</li>
+{% endmacro %}
+{% macro listed(found) %}
+<ol class="issue-list">{% for item in found.issues %}{{ issue(item) }}{% endfor %}</ol>
+{% if found.earlier %}
+<details class="issue-more">
+  <summary>更早的 <span class="num">{{ found.earlier | length }}</span> 份</summary>
+  <ol class="issue-list">{% for item in found.earlier %}{{ issue(item) }}{% endfor %}</ol>
+</details>
+{% endif %}
+{% endmacro %}
 <section class="issues" aria-labelledby="issues-h">
   <div class="block-head">
     <h2 id="issues-h">各期财报</h2>
     <p class="block-note">共 <span class="num">{{ filings_total }}</span> 份，点名字看全文，点后面的词到那一节</p>
   </div>
-  {% macro issue(item) %}
-  <li class="issue">
-    <a class="issue-name" href="{{ item.href }}">{{ item.name }}</a>
-    <time class="issue-date num" datetime="{{ item.date }}">{{ item.date }}</time>
-    <span class="issue-places">{% for place in item.places %}<span style="--n: {{ place.name | length }}">{% if place.href %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endif %}</span>{% endfor %}<span style="--n: 3.1">{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" title="公司发布的原件">原件 ↗</a>{% endif %}</span></span>
-  </li>
-  {% endmacro %}
-  <ol class="issue-list">{% for item in shelf.issues %}{{ issue(item) }}{% endfor %}</ol>
-  {% if shelf.earlier %}
-  <details class="issue-more">
-    <summary>更早的 <span class="num">{{ shelf.earlier | length }}</span> 份</summary>
-    <ol class="issue-list">{% for item in shelf.earlier %}{{ issue(item) }}{% endfor %}</ol>
-  </details>
-  {% endif %}
+  {{ listed(shelf) }}
 </section>
+{% if others %}
+<section class="issues" aria-labelledby="others-h">
+  <div class="block-head">
+    <h2 id="others-h">{{ others.title }}</h2>
+    {% if others.note %}<p class="block-note">{{ others.note }}</p>{% endif %}
+  </div>
+  {{ listed(others) }}
+</section>
+{% endif %}
 {% if shelf.splits %}
 <section class="mixes" aria-labelledby="mix-h">
   <div class="block-head">
