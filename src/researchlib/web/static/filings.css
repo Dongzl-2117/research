@@ -68,7 +68,7 @@ a.fb-name:hover { color: var(--accent); }
 .fb-bar i { display: block; height: 100%; min-width: 2px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 72%, transparent); }
 .fb-share { justify-self: end; color: var(--ink-2); font-size: 13.5px; }
 .fb-grew { justify-self: end; color: var(--ink-2); font-size: 13.5px; white-space: nowrap; }
-.fb-why { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; color: var(--ink-3); font-size: 13.5px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.fb-why { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; color: var(--ink-3); font-size: 13.5px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .fb-why.is-both { display: block; }
 .fb-zh { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .fb-en { display: block; overflow: hidden; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
