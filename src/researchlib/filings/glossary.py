@@ -627,6 +627,58 @@ def annotated(text: str) -> str:
     return text
 
 
+# 一章开头写着「(amounts in millions, except per share …)」，后面正文里的金额就只写数：「revenue increased 6% to
+# $1,412」。单看这一句差一百万倍。写「tabular amounts」「amounts in tables」的只管表。
+_DECLARED = re.compile(
+    r"\((?![^()]{0,60}\btab(?:ular|les?)\b)[^()]{0,60}\b(?:amounts?|dollars?|figures|RMB)\b[^()]{0,30}?\bin\s+"
+    r"(thousand|million|billion)s\b", re.I)
+_SIGN = r"(?:US|HK|NT|[CAS])?\$|RMB|[€£]"
+# 自己写着 million 的、每股的价钱、带两位小数的不算。
+_ONLY_A_NUMBER = re.compile(
+    rf"({_SIGN})\s?(\d{{1,3}}(?:,\d{{3}})*+(?:\.\d)?)(?![\d,.]*\d)"
+    r"(?!\s?(?:〔|%|/|thousand|million|billion|trillion|[KMB]\b))"
+    rf"(?!(?:\s(?:to|and|or)\s(?:{_SIGN})\s?[\d.,]*\d)?\s(?:per\b|a\s(?:share|unit|month|year)\b|an\shour\b|each\b))",
+    re.I)
+# 整几十万往上的（「$250,000」「US$1,000,000,000」）多半是照全数写的，看不出，不配。
+_WHOLE = re.compile(r"\d{3}(?:,000)+|\d{1,3}(?:,\d{3})*(?:,000){2,}")
+# 年费、单价也不是：「annual fees … from $60 to $65」「an average price of $85」。
+_A_PRICE = re.compile(
+    r"\b(?:price|wage)s?\b(?: per \w+)? (?:of|from|to|at|was|were|is|by) (?:approximately |about )?$"
+    r"|\b(?:annual|monthly|membership)\b[^.;]{0,40}\bfees?\b(?! revenue)[^.;]{0,80}$", re.I)
+# 整数的门槛、面值也说不准：「customers with more than $10,000 in ARR」「a stated value of $1,000」「for each $1,000」。
+_A_LINE = re.compile(
+    r"\b(?:(?:more|greater|less|fewer) than|at least|up to|per|each|dividing"
+    r"|(?:in excess|(?:stated|par|face) value|preference|denominations|an average) of) $", re.I)
+
+
+def declared(text: str) -> str:
+    """这一行说后面的金额都以多少计：thousand、million、billion。没说的是空的。"""
+    found = _DECLARED.search(text)
+    return found[1].lower() if found else ""
+
+
+def scaled(text: str, scale: str) -> str:
+    """正文里只写了数的金额，后面跟上单位：「increased 6% to $1,412〔百万美元〕」。"""
+    def with_unit(found: re.Match) -> str:
+        sign, number = found.groups()
+        before = text[max(0, found.start() - 130):found.start()]
+        if (number == "0" or _WHOLE.fullmatch(number) or number.endswith("000") and _A_LINE.search(before)
+                or "," not in number and _A_PRICE.search(before)):
+            return found[0]
+        return f"{found[0]}〔{unit_zh(f'in {scale}s', sign)}〕"
+
+    return _ONLY_A_NUMBER.sub(with_unit, text)
+
+
+_UNIT_NOTE = re.compile(r"(?<=\d)〔(?:人民币)?(千|百万|十亿)[^〔〕]{1,8}〕")
+_IN_ENGLISH = {zh: word for word, zh in _SCALES.items()}
+
+
+def spelled_out(text: str) -> str:
+    """「$1,412〔百万美元〕」写成「$1,412 million」，核数用。"""
+    return _UNIT_NOTE.sub(lambda found: f" {_IN_ENGLISH[found[1]]}", text)
+
+
 def as_filed(text: str) -> str:
     """去掉配的中文，还原成官方的原字：核对引语、摘原话用。"""
     return _NOTE.sub("", text) if "〔" in text else text

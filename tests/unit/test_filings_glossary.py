@@ -10,8 +10,11 @@ from researchlib.filings.glossary import (
     as_filed,
     chapter_zh,
     column_zh,
+    declared,
     label_zh,
     rate_zh,
+    scaled,
+    spelled_out,
     unit_zh,
 )
 
@@ -170,6 +173,47 @@ def test_a_long_passage_is_not_buried_in_chinese():
 def test_page_marks_and_official_brackets_are_not_taken_off():
     assert as_filed("〔第 9 页〕\nNet sales〔净销售收入〕 rose") == "〔第 9 页〕\nNet sales rose"
     assert as_filed("收入〔注一〕上升") == "收入〔注一〕上升"
+
+
+@pytest.mark.parametrize("line, scale", [
+    ("(amounts in millions, except per share, share, percentages and warehouse count data)", "million"),
+    ("(Amounts in thousands of RMB and US$, except for number of shares and per share data)", "thousand"),
+    ("Item 7—Management's Discussion and Analysis (dollars in millions, except per share)", "million"),
+    ("(Tabular dollars in millions, except per share data)", ""), ("(unaudited)", ""), ("(in the first quarter)", ""),
+    ("(Amounts in tables are in thousands except per share data, or as otherwise noted)", ""),
+    ("(Tables present dollars in millions, except per-share data)", ""),
+])
+def test_a_line_that_says_what_the_amounts_are_counted_in(line, scale):
+    assert declared(line) == scale
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Membership fee revenue increased 6% to $1,412, driven by new members.", "to $1,412〔百万美元〕, driven"),
+    ("tax benefits of $72.5 and $100 related to stock", "of $72.5〔百万美元〕 and $100〔百万美元〕 related"),
+    ("Net income was $2,514, $5.66 per diluted share.", "was $2,514〔百万美元〕, $5.66 per diluted share."),
+    ("expenses of RMB672,020 (US$94,652), respectively", "RMB672,020〔人民币百万元〕 (US$94,652〔百万美元〕)"),
+])
+def test_an_amount_that_is_only_a_number_gets_its_unit(text, expected):
+    shown = scaled(text, "million")
+    assert expected in shown and as_filed(shown) == text
+
+
+@pytest.mark.parametrize("text", [
+    "Total revenue was $219,823 million and $40.5 billion.", "A dividend of $30 per share was declared.",
+    "It raised the dividend from $30 to $35 per share.", "at an average price per share of $944.27 and $932.02",
+    "We increased annual membership fees by $5, from $60 to $65.", "issued US$1,000,000,000 of notes and paid $250,000",
+    "The average price was $85 when oil fell.", "27 new warehouses and 12% growth", "The charge was $0 in 2025.",
+    "customers with more than $10,000 in yearly spending", "Each share has a stated value of $1,000 today.",
+    "the number of shares, determined by dividing $1,000 by the market value", "0.4 shares per $1,000 of principal",
+])
+def test_prices_and_amounts_written_in_full_are_left_alone(text):
+    assert scaled(text, "million") == text
+
+
+def test_the_unit_is_read_as_the_word_when_numbers_are_checked():
+    shown = scaled("Fees rose to $1,412; it paid RMB672,020 and £250.", "thousand")
+    assert spelled_out(shown) == "Fees rose to $1,412 thousand; it paid RMB672,020 thousand and £250 thousand."
+    assert spelled_out("Gross margin〔毛利率〕 was 57%.") == "Gross margin〔毛利率〕 was 57%."
 
 
 @pytest.mark.parametrize("zh, group, cells, expected", [

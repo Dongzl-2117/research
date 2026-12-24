@@ -20,7 +20,7 @@ from html import escape
 from itertools import pairwise
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
-from researchlib.filings.glossary import annotated, chapter_zh, column_zh, label_zh, rate_zh
+from researchlib.filings.glossary import annotated, chapter_zh, column_zh, declared, label_zh, rate_zh, scaled
 from researchlib.filings.select import BIG_TITLE, RANK, STATEMENT, leads, style_of, title_only
 
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
@@ -288,6 +288,9 @@ def _rows_zh(part: Part) -> list[str]:
     return found
 
 
+_CHAPTER_LEVEL = 2  # 「## Item 2」：正文里最大的一级标题
+
+
 def _bilingual(parts: list[Part]) -> list[Part]:
     """英文财报切段用的那一份：几大章写成中文，小标题、行名后面配上中文，列名里的日期换成中文。"""
     out = []
@@ -300,6 +303,31 @@ def _bilingual(parts: list[Part]) -> list[Part]:
             rows = tuple((f"{row[0].rstrip(':')}〔{zh}〕", *row[1:]) if zh else row
                          for row, zh in zip(part.rows, _rows_zh(part), strict=True))
             part = replace(part, columns=tuple(column_zh(name, part.text) for name in part.columns), rows=rows)
+        out.append(part)
+    return out
+
+
+def _in_units(parts: list[Part]) -> list[Part]:
+    """一章的标题上、标题底下写着「(amounts in millions, except …)」的，这一章正文里只写了数的金额都配上「百万美元」。
+
+    底下先是一张表的，那一行说的是表，不管正文。附注的总标题和各条附注一样大，管到下一大章为止。
+    """
+    out: list[Part] = []
+    scale, until = "", 0
+    for index, part in enumerate(parts):
+        if part.kind == "h":
+            if part.level <= until:
+                scale = ""
+            if part.level <= _CHAPTER_LEVEL and (told := declared(part.text)):
+                scale, until = told, part.level
+        elif part.kind == "p" and part.text.startswith("(") and (told := declared(part.text)):
+            near = [other for other in parts[index + 1:index + 6] if other.kind != "page"]
+            following = next((other.kind for other in near if other.kind != "p" or len(other.text) > 60), "")
+            over = next((other for other in reversed(out) if other.kind != "page"), None)
+            if following != "t" and over is not None and over.kind == "h":
+                scale, until = told, min(over.level, _CHAPTER_LEVEL)
+        elif part.kind == "p" and scale:
+            part = replace(part, text=scaled(part.text, scale))
         out.append(part)
     return out
 
@@ -564,7 +592,8 @@ def make_chunks(parts: list[Part]) -> list[Chunk]:
     if not is_english(parts):
         return _make_chunks(parts, _Packer(), _split_long)
     packer = _Packer(*_ENGLISH_SIZE)
-    chunks = _make_chunks(_bilingual(parts), packer, lambda text: _sentences(text, packer.most), chapter=True)
+    parts = _bilingual(_in_units(parts))
+    chunks = _make_chunks(parts, packer, lambda text: _sentences(text, packer.most), chapter=True)
     return [replace(chunk, text=annotated(chunk.text)) for chunk in chunks]
 
 

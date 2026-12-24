@@ -30,6 +30,10 @@ def test_only_english_sentences_are_put_into_chinese():
      "截至2026年9月30日，我们有178.5亿美元现金、275.9亿美元短期投资。"),
     ("Net sales increased $27,335 or 10% during 2026, on higher sales at new warehouses opened in 2025 and 2026.",
      "2026财年净销售额增加$27,335，增幅10%，来自2025年和2026年新开的门店。"),
+    ("Membership fee〔会员费收入〕 revenue increased 6% to $1,412〔百万美元〕, primarily driven by new members.",
+     "会员费收入增长6%，达到14.12亿美元，主要是新会员加入。"),
+    ("The Group recorded depreciation〔折旧〕 expenses of RMB597,684〔人民币千元〕 (US$85,468〔千美元〕) in 2025.",
+     "集团2025年的折旧是人民币5.97684亿元（8,546.8万美元）。"),
     ("As of December 31, 2025, our cash and cash equivalents were RMB108,900.6 million (US$15,572.6 million).",
      "截至2025年12月31日，我们的现金及现金等价物为人民币1,089.006亿元（155.726亿美元）。"),
 ])
