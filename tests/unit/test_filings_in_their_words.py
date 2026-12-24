@@ -369,3 +369,18 @@ def test_amounts_are_translated_in_their_unit():
     assert in_their_words._noted("……mainly on new warehouses.", body) == "……mainly on\nnew warehouses."
     assert in_their_words._noted(SOLD, SOLD) == SOLD
     assert in_their_words._noted("not in there", body) == "not in there"
+
+
+def test_several_talks_are_one_link_above_the_quotes(monkeypatch):
+    """抬头把每一份问答的日期都排一遍要占两三行：合成「几份投资者问答」，点到「财报」一栏的那一段。"""
+    words = [{"name": "收费", "filing": "x"}] * 3
+    def quoted_from(*names):
+        monkeypatch.setattr(in_their_words, "shown", lambda *_args: (
+            [{"name": name, "date": "", "href": f"/articles/{at}"} for at, name in enumerate(names)], words))
+        found = in_their_words.present(None, {"company_id": 7}, "甲公司", "Asia/Hong_Kong")["filings"]
+        return [(one["name"], one["href"]) for one in found]
+
+    assert quoted_from("2025年年度报告", "投资者问答（2026年7月2日）") == [
+        ("2025年年度报告", "/articles/0"), ("投资者问答（2026年7月2日）", "/articles/1")]
+    assert quoted_from("投资者问答（2026年7月2日）", "2025年年度报告", "投资者问答（2026年4月8日）") == [
+        ("2025年年度报告", "/articles/1"), ("2 份投资者问答", "/companies/7?tab=filings#others-h")]
