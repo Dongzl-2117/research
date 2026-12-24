@@ -154,6 +154,7 @@ _BY = re.compile(r"\d[\d.]*+% (?:increase|decrease|growth|decline) in (?:the |ou
 _DEFINED = re.compile(
     r"(?:渠道|业务|收入|产品|客户|门店)?(?:（[^）]*+）)?(?:(?:所?指|是指|指的是)(?![数标南引导])|定义为)")
 _SAID_YEAR = re.compile(r"(?<![\d,.])20\d\d(?!\d|,\d)")
+_UNIT_ROW = re.compile("[（(][^（）()]*+[）)]：")
 _LISTED = 40  # 单占一行、不到这么多字，没有标点也没有数的，是小标题，或者列出来的几样东西
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
 # 表格一行的名字里，括号和配的中文不是名字：「其他（主要包括……单独进行减值测试的应收账款减值准备转回等）」。
@@ -459,12 +460,12 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
                 if worth is None:
                     continue
             else:
-                below = lines[unit.line + 1] if unit.line + 1 < len(lines) else ""
+                below = _under(lines, unit.line)
                 worth = _worth(line, starts, unit.start, end, words, titled, only, heading, below, alone)
                 if only and only.per_sales and not only.rated(line, unit.start, end, below):
                     worth -= 0.25  # 没写占几成的，先往前几份找写了的
-                # 「Note 2 › Revenue Backlog」下面写着「we had $567.7 billion」，谷歌的在手订单只写在这里。
-                if aside and titled and only and only.held and only.reported(line, unit.start, end) and not row(line):
+                # 附注里说了是多少的，和报表上那一行一样好：谷歌的在手订单、Meta 的递延收入最近一季只写在附注里。
+                if aside and only and only.held and only.reported(line, unit.start, end) and not row(line):
                     worth += 0.2
             if longer and not paid and of_a_quarter(heading, lines[:unit.line], line, unit.start, end):
                 # 问指标的，先给一年的数，哪怕只有表里的一行；问一块业务的，讲了为什么的那一季比光一个数好懂。
@@ -480,6 +481,11 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
         if best is not None:
             every.append((best, reason))
     return every
+
+
+def _under(lines: Sequence[str], at: int) -> str:
+    """表里这一行下面的一行。「每股盈利：」和「基本」中间夹着的「（以每股人民币元列示）：」不算。"""
+    return next((line for line in lines[at + 1:at + 3] if not _UNIT_ROW.fullmatch(line)), "")
 
 
 def _explains(
