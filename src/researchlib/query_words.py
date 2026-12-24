@@ -19,6 +19,8 @@ from itertools import pairwise
 
 # 能单独拿去找的几种词性：名词、动词、形容词、成语、简称、习用语、未知词、外文和数字、状态词、区别词、词根、处所词。
 KEEP_TYPES = frozenset("nvaijlxezbgs")
+# 说得出是一样东西的：名词、简称、外文、没登记的词。
+THINGS = frozenset("njxez")
 # 连词、介词（和、与、在、对）：只把前后连起来，不修饰后面那个字。「和顶」「对酒」不成词。
 LINKING_TYPES = frozenset("cp")
 # 词典标成动词，写的多半也是「和」：「开市客跟山姆」。
@@ -85,8 +87,10 @@ RARE = 200
 # 整句当一个说法找，里面又有别的词能找的，库里至少要有这么多块这么写，第一页 20 条才有得挑：「好价格」154 块、
 # 「值得买」73 块，「现金流好的公司」只有 4 块，照「现金流」找。
 PHRASED = 50
+# 词典里的名词，库里不到这么多块的，问到了先摆写着它的：「渔具」8 块、「光缆」43 块。「饭店」95 块，讲餐饮的段落一样好。
+SELDOM = 50
 # 带着这几个字的是一句话，不是名字：「这生意」「某品牌」「谢谢了」。「今世缘」的「今」词典也标成代词，是名字里的字。
-SENTENCE = frozenset("这那哪我你您咱谁某该此本其各每另吗呢吧啊嘛了着过")
+SENTENCE = frozenset("这那哪我你您咱谁某该此本其各每另们吗呢吧啊嘛了着过")
 # 末尾说它怎么样的一个字：「毛利率高」「房价跌」「行业卷」。
 SAYS_HOW = frozenset("高低大小多少好坏差贵强弱快慢深浅厚薄长短宽窄涨跌升降增减热冷难易稳乱卷旺满空轻重老新旧亏赚")
 # 末尾说它是哪一类的一个字，跟在什么词后面都行：「渔具店」「提价潮」「维修费」找的还是前面那个词。
@@ -144,6 +148,11 @@ class Piece:
     def broad(self) -> bool:
         """不是单字，平常也修饰别的：「长期」「核心」「百亿」。「95 后」的 95、「A 股」的 A 不算。"""
         return len(self.text) > 1 and (is_cjk(self.text) or self.kind == "m")
+
+
+def asks(text: str) -> bool:
+    """是一句问话：「为什么赚钱」「多少算贵」。"""
+    return bool(ASKS.search(text) or FILLER.search(text))
 
 
 def is_cjk(text: str) -> bool:
@@ -310,6 +319,8 @@ def words(
     if not filed:
         if alone and named and _half_a_name(pieces, found, written, skipped):
             return [_text(pieces)]
+        if alone and len(lines[:1]) and len(lines[0]) < len(pieces):
+            found = _whole_name_first(lines[0], found, written, skipped)
         found = [_with_the_noun_before(pieces, lines, *span) for span in found]
     return list(dict.fromkeys(word for _start, _end, word in sorted(found)))
 
@@ -479,6 +490,60 @@ def _half_a_name(
         return not written(word) or any(piece.single and piece.kind not in "ad" for piece in before)
     return len(after) == 1 and after[0].single and (
         not written(word) or after[0].kind != ADVERB_TYPE and after[0].text not in SAYS_HOW | SORTS | PLACES)
+
+
+def _whole_name_first(
+    head: Sequence[Piece], found: Sequence[tuple[int, int, str]], written: Written, skipped: Callable[[str], bool],
+) -> list[tuple[int, int, str]]:
+    """一句问话打头的那一截是个名字，只认出了半个的，也照整个找：「王小卤怎么做起来的」「不二家的糖果好在哪」。
+
+    「手机壳」「咖啡豆」认出来的那半截到处都写，整个的也得库里这么写过；打头的是个数的（「百亿投入」）不算。
+    """
+    inside = [span for span in found if head[0].start <= span[0] < head[-1].end]
+    if not _half_a_name(head, inside, written, skipped):
+        return list(found)
+    text = _text(head)
+    if written(inside[0][2]) >= RARE and (head[0].kind == "m" or written(text) < LEAST):
+        return list(found)
+    return [(head[0].start, head[-1].end, text), *(span for span in found if span not in inside)]
+
+
+def named(
+    pieces: Sequence[Piece], found: Sequence[str], written: Written,
+    skipped: Callable[[str], bool] = lambda _text: False,
+) -> list[str]:
+    """一句问话里，问的是哪几样东西：头一截里看着像名字的。found 是 words 给的那几个词。
+
+    「好利来为什么关店」是「好利来」，「袁记云饺加盟赚钱吗」是「袁记云饺」。写着它的段落先摆，「关店」「赚钱」写没写着都行。
+    后面几截里的（「怎么做起来的」「学不来」）说的是它怎么样。
+    """
+    for line in _lines(pieces, skipped):
+        if made := {word: parts for word in found if (parts := _made_of(line, word))}:
+            return [word for word, parts in made.items() if _a_name(parts, written)]
+    return []
+
+
+def _made_of(line: Sequence[Piece], word: str) -> Sequence[Piece]:
+    """word 是 line 里挨着的哪几截并起来的。"""
+    for left in range(len(line)):
+        for right in range(left + 1, len(line) + 1):
+            if _text(line[left:right]) == word:
+                return line[left:right]
+    return ()
+
+
+def _a_name(parts: Sequence[Piece], written: Written) -> bool:
+    """看着像不像一样东西的名字：没登记过的公司、牌子。
+
+    几截并起来的，拿掉平常的词还剩两个字以上：「好利来」「袁记云饺」「三只松鼠」（「松鼠」单写的没几块）。「能力圈」「茶行业」
+    「银行股」剩一个字，说的是一类东西、一个道理，没写着它的段落常常一样好。带着「不」「没」、末尾是「了」「得」的是半句话。
+    """
+    if len(parts) == 1:
+        return parts[0].kind in THINGS and written(parts[0].text) < SELDOM
+    if any(piece.text in ("不", "没") for piece in parts) or parts[-1].text[-1] in "了着过得":
+        return False
+    whole = written(_text(parts))
+    return sum(len(piece.text) for piece in parts if piece.single or written(piece.text) - whole < RARE) > 1
 
 
 def _with_the_noun_before(

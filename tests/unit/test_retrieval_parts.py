@@ -532,7 +532,7 @@ def test_content_tokens_join_only_characters_written_next_to_each_other(monkeypa
 
     def tokens(text, parsed):
         monkeypatch.setattr(retrieval, "_segment", lambda _conn, _text: parsed)
-        return retrieval._content_tokens(None, retrieval._pieces(None, text), alone=True)
+        return retrieval._content_tokens(None, retrieval._pieces(None, text), alone=True)[0]
 
     singles = [("底", "n"), ("和", "c"), ("顶", "v")]
     assert tokens("底和顶", singles) == ["底和顶"]
