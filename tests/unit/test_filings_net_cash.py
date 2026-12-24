@@ -42,6 +42,7 @@ def test_long_term_assets_may_come_first():
     "拆出资金", "买入返售金融资产", "现金及现金等价物", "现金及银行结余", "现金、现金等价物及受限制现金", "短期投资",
     "短期理财投资", "初步为期三个月以上及一年以内的定期存款", "Cash and cash equivalents〔现金及现金等价物〕",
     "Short-term investments in U.S. Treasury Bills", "Marketable debt securities〔可流通债券〕",
+    "Marketable securities〔短期投资〕", "Marketable securities〔长期有价证券〕",
 ])
 def test_the_names_companies_give_what_they_hold(name):
     assert shown(sheet("货币资金", name, "资产总计", "短期借款")) == ["货币资金", name, "短期借款"]

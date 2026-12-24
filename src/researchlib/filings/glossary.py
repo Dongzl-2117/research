@@ -17,7 +17,8 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("sales", "销售收入"),
     ("revenues?|operating revenues?", "收入"),
     ("net revenues?", "净收入"),
-    ("membership (?:fees|and other income)|subscription (?:revenues?|fees)", "会员费收入"),
+    ("membership fees|subscription (?:revenues?|fees)", "会员费收入"),
+    ("membership and other income", "会员费及其他收入"),
     ("costs? of (?:sales|goods sold|products sold)|merchandise costs", "销售成本"),
     ("costs? of (?:net )?revenues?|cost of services", "营业成本"),
     ("gross (?:margins?|profit)", "毛利"),
@@ -27,24 +28,36 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("(?:operating )?costs and expenses", "成本和费用"),
     ("research(?:,| and) development(?: and engineering)?(?: expenses?)?|product development(?: expenses?)?",
      "研发费用"),
-    ("technology and (?:infrastructure|content|development)", "技术与基础设施费用"),
+    ("technology and infrastructure", "技术与基础设施费用"),
+    ("technology and content", "技术与内容费用"),
+    ("technology and development", "技术与开发费用"),
     ("selling, (?:informational|general)(?:,)? and administrative(?: expenses?)?|sg&a(?: expenses?)?",
      "销售、一般及行政费用"),
     ("(?:sales|selling)(?: and|, and|,) marketing(?: expenses?)?|marketing(?: and sales)?(?: expenses?)?"
      "|selling expenses?", "销售与营销费用"),
     ("general and administrative(?: expenses?)?", "一般及行政费用"),
     ("fulfillment", "履约费用"),
-    ("depreciation(?:,)? (?:depletion )?and amortization(?: expenses?)?|depreciation", "折旧与摊销"),
-    ("amortization(?: of .{3,40})?", "摊销"),
+    ("depreciation(?:,)? (?:depletion )?and amortization(?: expenses?)?(?: of .*)?", "折旧与摊销"),
+    ("depreciation, amortization,? and other", "折旧、摊销及其他"),
+    ("depreciation, amortization,? and impairment", "折旧、摊销及减值"),
+    ("depreciation(?: expenses?)?(?: of property.*)?", "折旧"),
+    ("amortization of (?:streaming )?content(?: assets)?", "内容资产摊销"),
+    ("amortization of (?:operating lease )?right-of-use assets", "使用权资产摊销"),
+    ("amortization of (?:acquisition-related |acquired |purchased |other )?intangible(?:s| assets)", "无形资产摊销"),
+    ("amortization(?: expenses?)?(?: of .{3,40})?", "摊销"),
     ("restructuring(?: and other)?(?: charges| costs)?", "重组费用"),
     (r"(?:operating (?:income|profit|earnings)|(?:income|profit|earnings) from operations)(?: \(loss\))?|operating loss"
      r"|(?:loss|income \(loss\)) from operations", "经营利润"),
     ("operating margin", "经营利润率"),
-    (r"interest and other(?: income)?|other (?:operating )?(?:income|expenses?)(?:[/ ]{0,2}\((?:expenses?|loss)\))?",
-     "其他收支"),
+    ("other operating expenses?", "其他经营费用"),
+    (r"other (?:operating )?(?:income|expenses?)(?:[/ ]{0,2}\((?:expenses?|loss)\))?", "其他收支"),
+    ("interest and other(?: income)?", "利息和其他收支"),
     ("interest expenses?(?: on .*)?", "利息支出"),
-    ("interest (?:and dividend |and investment )?income", "利息收入"),
-    (r"(?:income|earnings|profit)(?: \(loss\))? before (?:provision for |provision \(benefit\) for |benefit from )?"
+    ("interest income", "利息收入"),
+    ("interest and dividends? income|interest, dividend and other investment income", "利息和股息收入"),
+    ("interest and investment income", "利息和投资收入"),
+    (r"(?:income|earnings|profit)(?: \(loss\))?(?: from continuing operations)? before "
+     r"(?:provision for |provision \(benefit\) for |benefit from )?"
      r"(?:income )?tax(?:es)?.*", "税前利润"),
     (r"(?:provision (?:for|\(benefit\) for)|benefit from \(provision for\)|\(?provision for\)? ?(?:\(benefit from\))?) "
      r"income taxes|income tax(?:es| expenses?| provision)(?: \(benefit\))?", "所得税"),
@@ -68,10 +81,14 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("assets", "资产"),
     ("current assets", "流动资产"),
     ("non-?current assets", "非流动资产"),
+    (r"cash\b.{0,60}\bbeginning of (?:the )?(?:period|year|quarter)", "期初现金"),
+    (r"cash\b.{0,60}\bend of (?:the )?(?:period|year|quarter)", "期末现金"),
     ("cash and cash equivalents(?:, .*)?", "现金及现金等价物"),
     ("cash, cash equivalents,? and (?:marketable securities|short-term investments)", "现金及短期投资"),
     ("cash, cash equivalents,? and restricted cash.*", "现金及受限资金"),
-    ("(?:short-term |current )?(?:marketable securities|investments)|short-term investments?", "短期投资"),
+    ("(?:short-term |current )(?:marketable securities|investments?)", "短期投资"),
+    ("marketable securities", "有价证券"),
+    ("investments", "投资"),
     ("(?:long-term|non-?current) (?:marketable securities|investments)|equity (?:and other )?investments", "长期投资"),
     ("(?:accounts|trade) receivables?|receivables|accounts and notes receivable", "应收账款"),
     ("vendor non-trade receivables", "供应商非贸易应收款"),
@@ -83,31 +100,41 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("goodwill", "商誉"),
     ("(?:identifiable |acquired |acquisition-related |other )?intangible assets", "无形资产"),
     ("deferred (?:income )?tax assets", "递延所得税资产"),
-    ("other (?:non-?current |long-term )?assets", "其他非流动资产"),
+    ("other (?:non-?current |long-term )assets", "其他非流动资产"),
+    ("other assets", "其他资产"),
     ("liabilities", "负债"),
     ("current liabilities", "流动负债"),
     ("non-?current liabilities|long-term liabilities", "非流动负债"),
-    ("accounts payable(?: and .*)?|trade payables?", "应付账款"),
-    ("accrued (?:expenses|liabilities|salaries|compensation)(?: and .*)?", "应计费用"),
+    ("accounts payable|trade payables?", "应付账款"),
+    ("accounts payable and (?:other )?accrued (?:expenses|liabilities).*", "应付账款及应计费用"),
+    ("accounts payable and other (?:current )?liabilities.*", "应付账款及其他负债"),
+    ("accounts payable, (?:accruals|accrued)(?: expenses| liabilities)? and other(?: current)? liabilities.*",
+     "应付账款、应计费用及其他负债"),
+    ("accrued (?:expenses|liabilities)(?: and .*)?", "应计费用"),
+    ("accrued (?:salaries|wages|compensation|payroll)(?: and .*)?", "应付职工薪酬"),
     ("(?:short-term |long-term |current )?(?:deferred|unearned) (?:revenues?|income|membership fees)(?:, .*)?"
      "|contract liabilities", "递延收入（合同负债）"),
     ("commercial paper", "商业票据"),
-    ("(?:long-term|term) debt(?:,? .*)?|long-term borrowings|convertible (?:senior )?notes.*"
+    ("short-term (?:debt|borrowings)|current portion of .*(?:debt|borrowings).*|current maturities of .*"
+     "|long-term debt,? (?:due within one year|current (?:portion|maturities))"
+     "|(?:convertible |senior )*notes(?: payable)?, current(?: portion)?", "短期债务"),
+    ("(?:long-term|term) debt(?:,? .*)?|long-term (?:borrowings|notes payable)|convertible (?:senior )?notes.*"
      "|debt(?: and finance leases)?, net of current portion", "长期债务"),
-    ("short-term (?:debt|borrowings)|current portion of .*(?:debt|borrowings).*|current maturities of .*", "短期债务"),
     ("borrowings", "借款"), ("notes payable and other borrowings", "票据和其他借款"),
     ("(?:long-term )?operating lease liabilities|lease liabilities", "租赁负债"),
     ("other current liabilities", "其他流动负债"),
-    ("other (?:non-?current |long-term )?liabilities", "其他非流动负债"),
-    ("retained earnings(?: \\(accumulated deficit\\))?|accumulated deficit", "留存收益"),
+    ("other (?:non-?current |long-term )liabilities", "其他非流动负债"),
+    ("other liabilities", "其他负债"),
+    ("retained earnings(?: \\(accumulated deficit\\))?", "留存收益"),
+    ("accumulated deficit", "累计亏损"),
     ("treasury stock.*", "库存股"),
     ("additional paid-in capital|capital in excess of par value", "资本公积"),
     ("(?:share|stock)(?:holders|owners)[’'] equity|equity", "股东权益"),
     ("liabilities and (?:(?:share|stock)(?:holders|owners)[’'] )?equity", "负债和股东权益"),
     # 现金流量表
-    (r"(?:(?:net )?cash .{0,60})?operating activities", "经营活动现金流"),
-    (r"(?:(?:net )?cash .{0,60})?investing activities", "投资活动现金流"),
-    (r"(?:(?:net )?cash .{0,60})?financing activities", "筹资活动现金流"),
+    (r"(?:(?:net )?(?:change in )?cash .{0,60})?operating activities", "经营活动现金流"),
+    (r"(?:(?:net )?(?:change in )?cash .{0,60})?investing activities", "投资活动现金流"),
+    (r"(?:(?:net )?(?:change in )?cash .{0,60})?financing activities", "筹资活动现金流"),
     ("free cash flows?", "自由现金流"),
     ("(?:payments for acquisition of|purchases? of|additions to|expenditures for) property.*|capital expenditures?",
      "资本开支"),
@@ -131,9 +158,14 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("competition", "竞争"),
     ("seasonality|business seasonality.*", "季节性"),
     ("human capital(?: .*)?|employees|our people", "员工"),
-    ("supply (?:chain|of components)|manufacturing(?:,.*)?", "供应链和制造"),
+    ("supply chain", "供应链"), ("supply of components", "零部件供应"), ("manufacturing", "制造"),
+    ("manufacturing, service and retailing", "制造、服务和零售"), ("service and retailing", "服务和零售"),
     ("customers?", "客户"),
     ("advertising(?: revenues?)?", "广告"),
+    ("(?:net )?foreign (?:currency )?exchange (?:.{0,20}?)(?:gains?|loss(?:es)?)\\b.*"
+     "|(?:net )?foreign currency (?:transaction |remeasurement )?\\(?(?:gains?|loss(?:es)?)\\b.*", "汇兑损益"),
+    ("(?:net )?foreign currency translation.*", "外币折算差额"),
+    ("foreign (?:exchange|currency)(?: \\w+)? (?:contracts|derivatives).*", "外汇合约"),
     ("foreign (?:exchange|currency).*|effects? of foreign.*", "汇率影响"),
     ("tariffs?(?: and .*)?", "关税"),
     ("outlook|guidance|business outlook", "展望"),
@@ -248,6 +280,61 @@ _LABELS: tuple[tuple[str, str], ...] = (
     ("supplemental (?:cash flow (?:information|data|disclosures?)|disclosures?(?: of cash flow information)?)",
      "现金流量补充资料"),
     ("non-?cash investing and financing activities", "不涉及现金的投资和筹资"),
+    (r"(?:net )?(?:(?:in|de)crease|change)s?(?:[ /]{0,2}\((?:in|de)crease\))? in cash\b"
+     r"(?!.*\b(?:classified|held for sale)\b).*", "现金净变动"),
+    ("interest received", "收到的利息"),
+    ("(?:proceeds from )?(?:sales?|disposals?) of property.*", "处置固定资产收到的现金"),
+    # 各家利润表、分部表上每一期都写的
+    ("(?:as an? )?(?:percentage|percent|%) of (?:total )?(?:net )?(?:revenues?|sales)", "占收入的比例"),
+    ("percentage change from comparable period", "同比变动"),
+    ("products?", "产品"), ("services?", "服务"),
+    ("services? and other", "服务及其他"), ("subscriptions and services", "订阅和服务"),
+    (r"segment operating (?:income|profit)(?: \(loss\))?", "分部经营利润"),
+    (r"(?:earnings|income)(?: \(loss\))? before interest and taxes", "息税前利润"),
+    ("income from continuing operations", "持续经营净利润"),
+    ("(?:income|loss) from discontinued operations.*", "终止经营损益"),
+    ("other costs and expenses", "其他成本和费用"),
+    ("impairment charges", "减值"), ("restructuring and impairments?(?: charges)?", "重组和减值费用"),
+    ("acquisition-related(?: and other)? costs", "并购相关费用"),
+    ("(?:income|earnings) from equity (?:method )?investees|equity in the income of investees"
+     "|share of results of equity investees|equity method earnings", "联营公司损益"),
+    ("selling, general, administrative and other", "销售、管理及其他费用"),
+    ("selling and administrative expenses?", "销售及管理费用"),
+    ("operating, selling, general and administrative expenses", "运营、销售及管理费用"),
+    ("demand creation expenses?", "营销费用"), ("operating overhead expenses?", "运营管理费用"),
+    ("store operating expenses", "门店运营费用"), ("product and distribution costs", "产品和分销成本"),
+    ("company-operated stores", "自营门店"), ("licensed stores", "授权门店"),
+    ("sales to wholesale customers", "批发收入"), ("sales through (?:nike direct|direct to consumer)", "直营收入"),
+    ("footwear", "鞋"), ("apparel", "服装"),
+    ("wearables, home and accessories", "可穿戴设备、家居和配件"),
+    ("subscription and affiliate fees", "订阅费和渠道费"), ("theme park admissions", "主题乐园门票"),
+    ("programming and production costs", "节目制作成本"), ("content sales", "内容销售"),
+    ("merchandise licensing", "商品授权"), ("resorts and vacations", "度假村和度假产品"),
+    ("retail and wholesale sales of merchandise, food and beverage", "商品和餐饮销售"),
+    ("corporate and unallocated shared expenses", "总部及未分摊费用"),
+    ("online marketing services and others", "在线营销服务及其他"), ("transaction services", "交易服务"),
+    ("payables? to merchants", "应付商家款项"), ("merchant deposits", "商家保证金"),
+    ("customer advances and deferred revenues?", "客户预付款及递延收入"),
+    ("receivables from online payment platforms", "应收在线支付平台款项"),
+    ("prepayments and other current assets", "预付及其他流动资产"),
+    ("convertible bonds", "可转换债券"), ("convertible bonds, current portion", "可转换债券（一年内到期）"),
+    ("statutory reserves", "法定公积金"),
+    ("automotive sales", "汽车销售"), ("automotive leasing", "汽车租赁"),
+    ("energy generation and storage", "发电和储能"),
+    ("semiconductor solutions", "半导体解决方案"), ("infrastructure software", "基础设施软件"),
+    ("family of apps", "旗下各个应用"), ("employee compensation(?: and benefits)?", "员工薪酬"),
+    ("other operating charges", "其他经营支出"),
+    ("concentrate operations", "浓缩液业务"), ("finished product operations", "成品饮料业务"),
+    ("dividends? payable", "应付股息"), ("accrued income taxes", "应交所得税"),
+    ("long-term income taxes", "长期应交所得税"), ("long-term taxes payable", "长期应交税费"),
+    # 银行
+    ("non-?interest expenses?", "非利息支出"), ("compensation expense", "薪酬支出"),
+    ("pre-provision profit", "拨备前利润"), ("overhead ratio", "成本收入比"),
+    ("principal transactions", "自营交易"), ("asset management fees", "资产管理费"),
+    ("investment banking fees", "投资银行手续费"), ("card income", "银行卡收入"),
+    ("lending- and deposit-related fees", "存贷款手续费"), ("commissions and other fees", "佣金及其他手续费"),
+    ("mortgage fees and related income", "房贷手续费及相关收入"), ("gross charge-offs", "核销总额"),
+    ("retained loans|loans retained", "自留贷款"),
     # 保险
     ("premiums written", "承保保费"),
     ("premiums earned", "已赚保费"),
@@ -288,11 +375,16 @@ _EITHER = "毛利、毛利率"  # gross margin 两样都叫，看后面写的是
 _TERMS: tuple[tuple[str, str], ...] = (
     # 写得一样、意思不同的，占住位置不配
     (r"(?:accounting|authoritative|interpretive|FASB|SEC|new|this|the) guidance|App Stores?|Play Store", ""),
-    (r"(?:customer|security|guarantee|supplier|certificates? of) deposits?|board members?", ""),
+    (r"board members?|membership interests?|policy acquisition", ""),
+    (r"merchant deposits?", "商家保证金"),
+    (r"(?:customer|user|member|subscriber) acquisition", "获客"),
+    (r"content acquisition", "内容采购"),
+    (r"card sales volumes?", "刷卡消费额"),
     # 利润表
     (r"(?:net )?(?:income|earnings|loss)(?: \(loss\))? per (?:diluted |basic |common )*(?:share|ADS)|(?-i:EPS)",
      "每股收益"),
     (r"costs? of (?:net )?(?:revenues?|sales|goods sold|products sold)|merchandise costs", "营业成本"),
+    (r"deferred (?:income )?tax(?:es)?", "递延所得税"),
     (r"(?:deferred|unearned) (?:revenues?|income)", "递延收入"),
     (r"subscription (?:revenues?|fees)|membership fees?", "会员费收入"),
     (r"(?:online )?(?:advertising|marketing services) revenues?|online marketing services(?: and others)?", "广告收入"),
@@ -315,7 +407,8 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"research and development|R&D", "研发"),
     (r"operating expenses|costs and expenses", "经营费用"),
     (r"(?:share|stock|equity)-based compensation", "股权激励"),
-    (r"depreciation(?: and amorti[sz]ation)?", "折旧"),
+    (r"depreciation(?: expenses?)?,? (?:depletion )?and amorti[sz]ation", "折旧与摊销"),
+    (r"depreciation", "折旧"),
     (r"amorti[sz]ation", "摊销"),
     (r"impairments?|write-?downs?", "减值"),
     (r"restructuring", "重组"),
@@ -354,11 +447,17 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"China|Chinese", "中国"),
     (r"(?:same|comparable)[- ](?:store|warehouse|club) sales|comparable (?:store )?sales", "同店销售"),
     (r"(?:net )?new (?:stores|warehouses|clubs|restaurants)|(?:store|warehouse|club) openings?", "新开门店"),
-    (r"(?:retail |company-operated |licensed |our |existing )?stores", "门店"),
-    (r"warehouses?", "仓储门店"),
+    (r"(?:retail |company-operated |licensed |our |existing )?stores(?! online)", "门店"),
+    # 开市客把店叫「warehouse」。拼多多的「regional warehouses」、谷歌的「data warehouses」、摩根大通的
+    # 「warehouse loans」都不是店。
+    (r"membership(?:-only)? warehouses?(?: clubs?)?", "会员制仓储门店"),
+    (r"(?:our|new|existing|comparable|remodeled|relocated|additional|closed|\d+) warehouses"
+     r"|warehouses(?= (?:worldwide|opened|in operation|operated)\b)"
+     r"|warehouse (?:clubs?|operati(?:ng|ons?)|openings?|counts?|sales|ancillary|locations?|formats?)", "仓储门店"),
     (r"membership (?:renewal|retention) rates?|renewal rates?", "续费率"),
     (r"(?:paid|Prime|paying) (?:members|memberships?)|average paying memberships?", "付费会员"),
-    (r"memberships?|cardholders", "会员"),
+    (r"memberships?", "会员"),
+    (r"cardholders?", "持卡人"),
     (r"subscribers?|subscriptions?", "订阅"),
     (r"average revenue per (?:user|person|membership|member)|(?-i:ARPU|ARPP)", "单用户收入"),
     (r"(?:daily |monthly )?active (?:users?|people)|(?-i:MAUs?|DAUs?|DAP)", "活跃用户"),
@@ -369,7 +468,7 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"advertising|advertisers?|(?-i:ads)", "广告"),
     (r"traffic acquisition costs?|(?-i:TAC)", "流量获取成本"),
     (r"(?:customer|store|comparable|warehouse|shopping) traffic|shopping frequency"
-     r"|(?:comparable|customer) transactions", "客流"),
+     r"|(?<!observable )comparable transactions", "客流"),
     (r"average ticket", "客单价"),
     (r"private[- ]labels?|private brands?|Kirkland Signature", "自有品牌"),
     (r"e-?commerce|digitally-enabled|online (?:sales|stores)", "电商"),
@@ -385,17 +484,21 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"chips?", "芯片"),
     (r"wafers?", "晶圆"),
     (r"foundry", "晶圆代工"),
-    (r"(?:capacity )?utili[sz]ation(?: rates?)?", "产能利用率"),
+    (r"(?:capacity|fab|factory) utili[sz]ation(?: rates?)?|utili[sz]ation rates?"
+     r"|utili[sz]ation(?= of (?:our |the )?(?:manufacturing|factor)| of our fabs?\b)", "产能利用率"),
     (r"(?:production|manufacturing|wafer|additional) capacity|capacity expansions?", "产能"),
     (r"export (?:controls?|restrictions?|licen[cs]es?)", "出口管制"),
     (r"smartphones?", "智能手机"),
-    (r"vehicle deliveries|deliveries", "交付量"),
+    (r"(?:vehicle|airplane|aircraft|total|cash|financing|customer|increased|higher|lower|fewer|our) deliveries"
+     r"|(?:increase|decrease|growth|decline) in deliveries|production and deliveries", "交付量"),
     (r"vehicles?|automotive", "汽车"),
     (r"energy (?:generation and )?storage", "储能"),
     (r"autonomous driving|self-driving|robotaxis?", "自动驾驶"),
     (r"(?:video )?games?|gaming", "游戏"),
     (r"streaming", "流媒体"),
-    (r"content (?:assets|costs|amortization|spend(?:ing)?|obligations)", "内容成本"),
+    (r"content assets", "内容资产"),
+    (r"content obligations", "内容采购承诺"),
+    (r"content (?:costs|amortization|spend(?:ing)?)", "内容成本"),
     (r"theme parks?|parks and resorts", "主题乐园"),
     (r"licensing", "授权"),
     (r"royalt(?:y|ies)", "特许权使用费"),
@@ -415,7 +518,10 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"insurance", "保险"),
     (r"allowance for credit losses|(?:provision for )?credit losses", "信用损失"),
     (r"charge-offs?", "坏账核销"),
-    (r"deposits", "存款"),
+    # 预付给供应商的、收客户的、交给法院的也叫「deposits」，前后写着这些的才是存款。
+    (r"(?:time|demand|bank|client|consumer|retail|wholesale|structured|average|higher|lower|total|interest-bearing"
+     r"|loans and) deposits|deposits(?= (?:(?:in|de)creased|held|in non-U\.S\.|at central banks"
+     r"|with (?:[a-z-]+ )?(?:banks|institutions|financial))\b)", "存款"),
     (r"loans?", "贷款"),
     (r"investment banking", "投资银行"),
     (r"assets under management|(?-i:AUM)", "管理资产规模"),
@@ -444,8 +550,28 @@ _TERM_RULES = tuple(
 MOST = 8  # 一段最多配这么多个词，多了反而难读
 
 
-def label_zh(label: str, group: str = "") -> str:
-    """表的行名、小标题的中文，认不出是空的。group 是它上面没有数的那一行：「Basic」是每股收益还是股数，看它。"""
+# 同一个行名，在资产负债表的流动、非流动两半里是两样东西：苹果两半都有「Marketable securities」「Term debt」。
+_BY_HALF = {
+    "有价证券": ("短期投资", "长期有价证券"), "投资": ("短期投资", "长期投资"), "长期债务": ("短期债务", "长期债务"),
+    "其他资产": ("其他流动资产", "其他非流动资产"), "其他负债": ("其他流动负债", "其他非流动负债"),
+}
+_HALF = re.compile(r"\W*(total )?(?:(non-?)?current|(long-term)) (?:assets|liabilities)\b", re.I)
+_NEITHER_HALF = re.compile(
+    r"\W*(?:total )?(?:(?:assets|liabilities)\b(?! held)|(?:(?:share|stock)holders[’'] )?equity\b)", re.I)
+
+
+def half_below(label: str, half: int | None, *, titled: bool) -> int | None:
+    """看过这一行，往下的行在资产负债表的哪一半：0 是流动，1 是非流动，None 是看不出、不在这张表里。美股的表多半不写
+    「Non-current assets」，过了「Total current assets」就是。titled 是这一行没有数，是个小标题。"""
+    if found := _HALF.match(label):
+        later = bool(found[2] or found[3])
+        return int(later) if titled and not found[1] else None if later else 1
+    return None if _NEITHER_HALF.match(label) else half
+
+
+def label_zh(label: str, group: str = "", half: int | None = None) -> str:
+    """表的行名、小标题的中文，认不出是空的。group 是它上面没有数的那一行：「Basic」是每股收益还是股数，看它。
+    half 是它在资产负债表的哪一半（half_below）。"""
     text = " ".join(_MARKS.sub(" ", label).split()).strip(" :：.-–—•·")
     if not text or re.search(r"[一-鿿]", text):
         return ""
@@ -460,11 +586,12 @@ def label_zh(label: str, group: str = "") -> str:
         if found == "少数股东权益" and (whose := re.search(r"comprehensive|income|loss|profit", group, re.I)):
             # 台积电的利润表最底下：「Net income (loss) attributable to:」底下一行「Non-controlling interests」。
             return "归属少数股东的综合损益" if whose[0].lower() == "comprehensive" else "少数股东损益"
-        return found
+        return _BY_HALF[found][half] if half is not None and found in _BY_HALF else found
     total = re.fullmatch(r"total,? (.+)", text, re.I)
     if total and (found := _label(total[1])):
         return found + "合计"
-    net = re.fullmatch(r"(.+?)(?:,| [-–—]) net", text, re.I)
+    # 「Total property and equipment, net」「Property and equipment, net of accumulated depreciation of $127,208」。
+    net = re.fullmatch(r"(?:total )?(.+?)(?:,| [-–—]) net(?: of (?:accumulated|allowances?)\b.*)?", text, re.I)
     if net and (found := _label(net[1])):
         return found + "净额"
     return ""
@@ -499,7 +626,7 @@ _SHARE_OF = re.compile(r"\bas an? (?:percentage|percent|%) of\b", re.I)
 def _label(text: str) -> str:
     text = " ".join(_OR_LOSS.sub(" ", _INCLUDING.sub("", text.replace("'", "’"))).split())
     found = next((zh for rule, zh in _LABEL_RULES if rule.fullmatch(text)), "")
-    return found if found.endswith("率") or not _SHARE_OF.search(text) else ""
+    return found if found.endswith(("率", "比例")) or not _SHARE_OF.search(text) else ""
 
 
 _MONTHS = {name[:3]: number for number, name in enumerate(

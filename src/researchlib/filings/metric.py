@@ -306,12 +306,21 @@ def names(name: str) -> tuple[str, ...]:
     return next(names for names in _EVERY if name in names)
 
 
+# 「累计折旧」「Accumulated depreciation and amortization」是这些年一共折掉的，不是这一期的折旧。
+_WORN = re.compile("折旧|摊销|depreciation|amorti[sz]")
+_PILED_UP = re.compile(
+    r"(?:累计(?:折旧[及和与、])?"
+    r"|accumulated (?:depreciation(?:〔[^〕]*+〕)?(?:,| and|, and) )?(?:(?:depreciation|amorti[sz]ation)〔)?)$")
+
+
 def is_it(text: str, at: int, name: str) -> bool:
     """text 从 at 写着的是 name，还是包着它的另一样东西：「库存股份」不是库存，「短期借款」只是借款里的一种，「截至 30
     日活跃门店」说的不是日活。"""
     if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit() or text[max(at - 2, 0):at] in ("少数", "递延"):
         return False
     if text[max(at - 7, 0):at] == "net of ":  # 「Discontinued operations, net of income taxes」
+        return False
+    if _WORN.match(name) and _PILED_UP.search(text, max(at - 60, 0), at):
         return False
     longer = _ANOTHER.match(text, at)
     return (longer is None or longer.end() - at <= len(name)) and (

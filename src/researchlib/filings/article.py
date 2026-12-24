@@ -20,7 +20,16 @@ from html import escape
 from itertools import pairwise
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
-from researchlib.filings.glossary import annotated, chapter_zh, column_zh, declared, label_zh, rate_zh, scaled
+from researchlib.filings.glossary import (
+    annotated,
+    chapter_zh,
+    column_zh,
+    declared,
+    half_below,
+    label_zh,
+    rate_zh,
+    scaled,
+)
 from researchlib.filings.select import BIG_TITLE, RANK, STATEMENT, leads, style_of, title_only
 
 _PAGE = re.compile(r"\[〔第 (\d+) 页〕\]\((\S*)\)|〔第 (\d+) 页〕")
@@ -279,12 +288,14 @@ def _title_zh(title: str) -> tuple[str, str]:
 
 def _rows_zh(part: Part) -> list[str]:
     """表里每一行行名的中文，认不出是空的。"""
-    found, group = [], ""
+    found, group, half = [], "", None
     for row in part.rows:
-        if not any(row[1:]):
+        titled = not any(row[1:])
+        if titled:
             group = row[0]
         cells = zip(part.columns[1:], row[1:], strict=False)
-        found.append(rate_zh(label_zh(row[0], group), f"{part.text} {group}", cells))
+        found.append(rate_zh(label_zh(row[0], group, half), f"{part.text} {group}", cells))
+        half = half_below(row[0], half, titled=titled)
     return found
 
 

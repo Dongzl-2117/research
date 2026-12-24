@@ -282,6 +282,7 @@ def _report(chunks: Sequence[Mapping], pair: Sequence[_Said]) -> Report:
     at = sorted({said.at for said in pair})
     if not all(said.table for said in pair):
         return Report(tuple(at), tuple(said.text for said in sorted(pair, key=lambda said: said.at)))
+    at = range(at[0], at[-1] + 1)  # 收入、净利润隔着一段的（超威半导体），经营利润在中间那一段
     lines: dict[str, list[str]] = {name: [] for name in _TOLD}
     for number in at:
         for line in chunks[number]["body"].split("\n"):

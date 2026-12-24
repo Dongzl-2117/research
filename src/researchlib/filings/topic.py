@@ -429,6 +429,10 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
     groups = things or groups
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
+    # 「广告收入」连着的没有，拆开找「广告」「收入」：只写着收入、没提广告的一句，讲的是整个公司的收入。
+    whose = frozenset(
+        number for number, forms in enumerate(words) if not (TOTALS.fullmatch(forms[0]) or metric.named(forms[0])))
+    whose = whose if len(whose) < len(words) else frozenset()
     only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
     paid = only is not None and only.paid
     every = []
@@ -449,7 +453,11 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
             if _LEFT_BLANK.search(line, unit.start, end):
                 continue
             told = titled | _said(line[unit.start:end], words)
+            if only is None and len(told) < len(words):
+                told |= _in_rows(lines, unit.line, words)
             score = sum(weights[number] for number in told) / sum(weights) - back
+            if whose and not told & whose:
+                score -= 0.3
             if counting:
                 above = name_above(lines, unit.line)
                 worth = _counted(line, unit.start, end, words, money=above is not None and "元" in lines[above])
@@ -481,6 +489,19 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
         if best is not None:
             every.append((best, reason))
     return every
+
+
+def _in_rows(lines: Sequence[str], at: int, words: Sequence[Sequence[str]]) -> frozenset[int]:
+    """「折旧摊销」有的公司分两行记（「Depreciation」「Amortization of intangible assets」）：这一行记的是其中一样，
+    挨着的几行里记着别的几样的，也算写到了。"""
+    said: frozenset[int] = frozenset()
+    for near in (lines[at:at + 4], lines[max(at - 3, 0):at + 1][::-1]):
+        for line in near:
+            cells = row(line)
+            if cells is None or not cells.values:
+                break
+            said |= _said(cells.label, words)
+    return said
 
 
 def _under(lines: Sequence[str], at: int) -> str:
