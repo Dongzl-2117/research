@@ -68,7 +68,8 @@ def test_the_overview_says_where_the_money_comes_from_and_why_profit_fell():
     assert [(part["name"], part["share"], part["grew"]) for part in found["parts"]] == [
         ("雨伞", "70%", "+40%"), ("雨衣", "25%", "−3.8%"), ("其他", "5.0%", "+25%")]
     assert found["parts"][0]["why"] == {
-        "text": "主要由于新开了两百家店。", "href": "/articles/5?chunk=3", "english": False, "zh": ""}
+        "text": "主要由于新开了两百家店。", "href": "/articles/5?chunk=3", "english": False, "zh": "",
+        "place": (5, 3), "period": "2026年第三季度"}
     assert found["net"]["said"] == "收入 +25%，净利润 −17%"
     assert [
         (row["name"], row["text"], row["grew"], row["why"] and row["why"]["text"]) for row in found["net"]["rows"]] == [
@@ -174,6 +175,8 @@ def test_the_board_has_one_row_for_each_company_newest_first():
     assert [(row["name"], row["period"], row["count"], row["date"]) for row in rows] == [
         ("示例水杯", "2026年第三季度", 1, "2026-12-01"), ("示例雨伞", "2026年第三季度", 2, "2026-11-20")]
     assert "伞王" in rows[1]["filter"]
+    # 问到才现取的美股，公司表里的代码带着「.US」。
+    assert brief.board([mine], {7: COMPANY | {"ticker": "UMBR.US"}}, ZONE)[0]["ticker"] == "UMBR"
 
 
 def test_the_box_goes_straight_to_a_company_only_when_its_name_is_typed():

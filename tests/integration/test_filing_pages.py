@@ -307,7 +307,8 @@ def test_an_english_reason_gets_chinese_above_it(conn, client, in_english, monke
     translating(monkeypatch, in_english, {"1": "主要是门店多了12%。"})
     assert in_chinese.main([]) == 0
     (system, given), = in_english
-    assert given == {"1": ENGLISH} and f"{NAME}在财报里" in system and "第 1 处，盲盒" in system
+    assert given == {"1": ENGLISH} and f"{NAME}在财报里" in system and "比的是2026年第三季度和上年同期" in system
+    assert re.search("第 1 处：盲盒。前面是「[^」]*盲盒[^」]*」$", system)
     assert "译成 1 句" in capsys.readouterr().out
     shown = reason(conn, client)
     assert plain(shown).split() == ["主要是门店多了12%。", *ENGLISH.split()]

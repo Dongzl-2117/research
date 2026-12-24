@@ -12,7 +12,7 @@
     <div class="company-title">
       <h1>{{ company.name_zh }}</h1>
       <p class="identity">
-        {% if company.ticker %}<span class="ticker">{{ company.ticker }}</span>{% else %}<span>未上市</span>{% endif %}
+        {% if company.ticker %}<span class="ticker">{{ company.ticker.removesuffix(".US") }}</span>{% else %}<span>未上市</span>{% endif %}
         <span>{{ market }}</span>
         {% if company.name_en %}<span>{{ company.name_en }}</span>{% endif %}
       </p>

@@ -60,6 +60,16 @@ def test_english_reports():
     ) == {"Umbrellas": "driven by a longer rainy season."}
 
 
+def test_a_line_inside_a_part_is_not_the_part():
+    """迪士尼：「Parks & Experiences merchandise, food and beverage revenue」是园内卖的商品和餐饮，别当成整个乐园。"""
+    parts = split(("Umbrellas", 7, 5), ("Raincoats", 3, 3.2))
+    why = "driven by a longer rainy season."
+    assert part_reasons(f"Umbrellas repair and spare parts revenue grew, {why}", parts=parts) == {}
+    for said in ("Umbrellas and Raincoats revenue both grew", "Umbrellas segment net revenue grew",
+                 "Umbrellas recorded the largest absolute sales growth"):
+        assert part_reasons(f"{said}, {why}", parts=parts) == {"Umbrellas": why}
+
+
 def test_a_part_with_its_reasons_listed_below():
     parts = split(("Umbrellas", 7, 5), ("Raincoats", 3, 3.2))
     assert part_reasons(
@@ -126,6 +136,17 @@ def test_a_reason_split_into_smaller_ones_takes_the_first_of_those():
     assert reasons(US, "Research", *lines) == [
         "an increase in lab costs of $200 million primarily due to a new wind tunnel"]
     assert reasons(US, "Research", *lines[:2]) == []  # 下面没有了
+
+
+def test_a_reason_for_last_years_number_is_kept_whole():
+    """亚马逊：先讲去年那笔从哪来，再讲今年的。取讲今年的；只讲了去年的，整句留下，看得出说的是哪一年。"""
+    lines = (
+        "Provision for income taxes was $400 million and $300 million during Q3 2025 and Q3 2026.",
+        "The charge of $400 million in Q3 2025 is primarily from a one-time levy on raincoats.",
+        "The charge of $950 million for the nine months ended September 30, 2025 is primarily from the same levy.",
+        "The charge of $300 million in Q3 2026 is primarily from taxes paid abroad.")
+    assert reasons(US, "Provision", *lines) == ["primarily from taxes paid abroad."]
+    assert reasons(US, "Provision", *lines[:3]) == [lines[1]]
 
 
 def test_various_factors_say_nothing():
