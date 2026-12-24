@@ -677,6 +677,7 @@ def _signs_joined(segs: list[Seg]) -> list[Seg]:
 
 _NEGATIVE = re.compile(r"[(（]\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]")
 _TWO_PLACES = re.compile(r"[-−–—]?\d{1,3}(?:,\d{3})*\.\d\d")  # 写到小数点后两位的数，再往后是另一个
+_TO_THE_CENT = re.compile(r"[-−–—]?\d{1,3}(?:,\d{3}){2,}\.\d\d")
 _NEXT_AMOUNT = re.compile(r"[-−–—(（]?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d{1,3}\.\d\d(?!\d))")
 _WORDS = re.compile(r"(?![元千百万萬亿億股美港人])[\u4e00-\u9fff]")  # 数后面跟着这些字的，是另一格的说明，不是单位
 
@@ -690,15 +691,19 @@ def _only_amounts(text: str) -> bool:
 def _tidy(line: Line) -> Line:
     """挨得近、连成一截的两个数切开（附注编号和后面的金额）；行首的编号、圆点并进后面的字。"""
     segs = []
+    beside = sum(numeric(s.text) for s in line.segs) > 0  # 旁边还有单占一格的数：是表里的一行
     for seg in line.segs:
         cs = seg.chars
         cut = [0]
         for i in range(1, len(cs)):
             gap = cs[i].x0 - cs[i - 1].x1
-            if (0.25 * line.em < gap <= 0.42 * line.size and cs[i - 1].c in _FIGURE and _NEXT_AMOUNT.match(
-                    join_chars(cs[i:])) and _TWO_PLACES.fullmatch(join_chars(cs[cut[-1]:i]))):
-                cut.append(i)  # 「172,563,003,555.40 -57.06 -40,836,959,699.43」：列多字小，两列数之间只剩一条细缝
-                continue
+            if 0.25 * line.em < gap <= 0.42 * line.size and cs[i - 1].c in _FIGURE:
+                a, b = join_chars(cs[cut[-1]:i]), join_chars(cs[i:])
+                # 「172,563,003,555.40 -57.06 -40,836,959,699.43」：列多字小，两列数之间只剩一条细缝。
+                # 「21.2 (1,489,270)」：右边那一列的括号往左撑出去
+                if _TWO_PLACES.fullmatch(a) and _NEXT_AMOUNT.match(b) or numeric(a) and _NEGATIVE.match(b):
+                    cut.append(i)
+                    continue
             if gap <= 0.42 * line.size:
                 # 「(24,104)平安寿险、平安养老险向公司分红」：括号往右撑出去，碰着了右边那一格的说明。
                 # 「33.61 经纪业务手续费增加」：字号比行高小得多，空了大半个字也不到行高的四成
@@ -719,7 +724,7 @@ def _tidy(line: Line) -> Line:
                     numeric(first) or _all_amounts(first)):
                 cut.append(i)
             elif len(a) > 1 and (gap > 0.7 * line.size and numeric(first) and not YEAR.match(first)
-                                 or gap > 0.7 * line.em and _only_amounts(b)):
+                                 or gap > 0.5 * line.em and (_only_amounts(b) or beside and _TO_THE_CENT.fullmatch(b))):
                 cut.append(i)
             elif numeric(a) and gap > 0.5 * line.em and _WORDS.match(b) and (
                     any(numeric(s.text) for s in segs) or segs and "," in a):
@@ -755,6 +760,8 @@ class Table:
     x1: float = 0.0
     zone: int = 0
     heads_only: tuple = ()     # 整张只有表头（页底只剩表头、数排在下一页）：压成一行的列名
+    rights: tuple = ()         # 照横线分行的：每一列数的右边在哪里
+    full: tuple = ()           # 框线表最后一行：哪几格的字写到了格子的右边（没写完的才会接到下一页）
 
 
 def grid_tables(page: Page) -> tuple[list[Table], set[int]]:
@@ -862,7 +869,8 @@ def _row_ruled(page: Page, used: set[int], framed: list[Table]) -> list[tuple[Ta
     """每一行底下一道横线、列和列之间没有竖线，格子里的字又折成几行的表（矿山储量、在建项目、关键指标）。
 
     按行读，一格里的几行字散成几排，和旁边列的数错开。两道横线之间就是一行，列按每一行都空着的缝分。
-    每一格都只有一行字的不走这里：按空隙分列那条路读得好好的。framed 是已经读出来的框线表，它们的线不算。
+    每一格都只有一行、除了项目名都是数的不走这里：按空隙分列那条路读得好好的；它分不开挨着的两列字（机构、主要业务）。
+    framed 是已经读出来的框线表，它们的线不算。
     """
     found = []
     free = [ln for ln in page.hlines if not any(
@@ -1093,16 +1101,18 @@ def _from_bands(page: Page, used: set[int], bands: list[_Band]) -> tuple[Table, 
     if _names_outside(page, used, rows, columns[0][1]):
         return None
     wrapped = 0
+    worded = [0] * len(columns)  # 每一列有几行写的是字
     for band in rows:
-        for a, b in columns:
+        for c, (a, b) in enumerate(columns):
             told = [w.text for w in band.words if a <= (w.x0 + w.x1) / 2 <= b]
             figures = [t for t in told if numeric(t) and not YEAR.match(t)]
             wrapped += len(told) > 1
+            worded[c] += any(re.search(r"[\u4e00-\u9fff]{2}", t) and not re.search(r"\d", t) for t in told)
             if len(figures) > 1 and not any(_RANGE.fullmatch(t) for t in figures):
                 if sum(x0 <= a and x1 >= b for _, x0, x1 in _part_rules(page, band)) < len(figures) - 1:
                     return None  # 几行数在两道横线中间：横线不是一行一道
-    if not wrapped:
-        return None
+    if not wrapped and not any(n > 0.6 * len(rows) for n in worded[1:]):
+        return None  # 除了项目名都是数，一格一行：照空隙分列读得一样好
     lo, hi = min(columns[0][0], bands[0].spans[0][0]) - 1, max(columns[-1][1], max(b.spans[-1][1] for b in bands)) + 1
     xs = [lo, *((a[1] + b[0]) / 2 for a, b in pairwise(columns)), hi]
     hs = [(y, lo, hi) for y in (bands[0].top, *(band.bottom for band in bands))]
@@ -1127,6 +1137,7 @@ def _from_bands(page: Page, used: set[int], bands: list[_Band]) -> tuple[Table, 
         table.header_rows = 1
         taken = taken | {index[id(ch)] for line in heads for s in line.segs for ch in s.chars if id(ch) in index}
     table.y0 = top
+    table.rights = tuple(round(b) for _, b in columns[1:])
     return table, taken
 
 
@@ -1274,8 +1285,10 @@ def _fill_grid(page: Page, xs, ys, hs, vs, used, bare: bool = False):
     for r in keep_r[header:]:
         out.append([grid[r][c][0] if grid[r][c][1] or _covers(*grid[r][c]) else "" for c in keep_c])
     edges = tuple(round(xs[c]) for c in keep_c)
+    full = tuple(_fills(cells.get(k, []), xs[max(m[1] for m in span[k]) + 1])
+                 for k in (find((keep_r[-1], c)) for c in keep_c))
     return Table(out, ys[0], ys[-1], page.number, 1 if header else 0, edges, True, page.number, xs[0], xs[-1],
-                 heads_only=tuple(heads) if heads_only else ()), taken
+                 heads_only=tuple(heads) if heads_only else (), full=full), taken
 
 
 def _covers(value: str, _first: bool, wide: int, tall: int) -> bool:
@@ -1332,6 +1345,9 @@ _SENTENCE = re.compile(r"[。●；]|www\.|https?:")  # 整句话、网址，不
 _ANSWER = re.compile(r"[√☑□\s]*+(?:是|否|不?[适適]用|无|無)(?:[√☑□\s]++(?:是|否|不?[适適]用))*+|[-–—/]")
 
 
+_DASHES = re.compile(r"[-—–－]{1,3}")
+
+
 def _header_depth(grid, keep_r, keep_c) -> int:
     depth = 0
     for at, r in enumerate(keep_r[:5]):
@@ -1343,22 +1359,37 @@ def _header_depth(grid, keep_r, keep_c) -> int:
             break
         if len(row) == 2 and _ANSWER.fullmatch(row[1]) or any(_SENTENCE.search(v) for v in row[1:]):
             break
+        # 除了第一格都空着、画着短横：「一、账面原值：」「其中：」「一、持续的公允价值计量 | -- | --」是正文的头一行
+        dashes = any(row[1:]) and all(not v or _DASHES.fullmatch(v) for v in row[1:])
+        if dashes or (at and row[0] and grid[r][keep_c[0]][1] and not any(row[1:]) and not _WHEN.search(row[0])
+                      and not _UNIT_LINE.match(row[0]) and not _ONLY_UNIT.fullmatch(row[0])):
+            break
         if any(NUMBER.match(v) and not YEAR.match(v) or _CUT_FIGURE.fullmatch(v) for v in row[1:]):
             break
         depth += 1
         if not any(grid[r][c][2] > 1 or grid[r][c][3] > 1 for c in keep_c):
             break
+    # 列名底下通栏的一行（「一、合营企业」「二、联营企业」）也是小标题。印在列名上面的才是表名
+    while depth > 1 and len({grid[keep_r[depth - 1]][c][0] for c in keep_c}) == 1:
+        depth -= 1
     # 翻到下一页，从小标题起的：「流动负债：」通栏一行，没有哪一格是列名，不是表头。
     named = any(grid[r][c][0] not in ("", grid[r][keep_c[0]][0]) for r in keep_r[:depth] for c in keep_c[1:])
     return depth if named else 0
+
+
+def _fills(chars: list, right: float) -> bool:
+    """一格里最后一行字写到了格子的右边，再放一个字就要换行。"""
+    lines = to_lines(chars) if any(ch.c != " " for ch in chars) else []
+    return bool(lines) and right - lines[-1].x1 < 1.1 * lines[-1].em + 6.5  # 格子里左右各留五六点的空
 
 
 def _cell_text(chars: list) -> str:
     out, before = "", ""
     for line in to_lines(chars):
         part = line.text.replace("  ", " ")
-        # 一格里一行一个：「2.21-4.49」「1.64-24.14」，「董事」「董事」
-        apart = (re.search(r"[A-Za-z,;]$", out) and re.match(r"[A-Za-z(]", part) or part == before
+        # 一格里一行一个：「2.21-4.49」「1.64-24.14」，「董事」「董事」。「1,00」「0,00」「0,00」「0.00」是一个数折了行
+        piece = re.fullmatch(r"[\d,.]+", part) and (re.match(r"0\d", part) or not _WHOLE_NUMBER.fullmatch(part))
+        apart = (re.search(r"[A-Za-z,;]$", out) and re.match(r"[A-Za-z(]", part) or part == before and not piece
                  or _RANGE.fullmatch(before) and _RANGE.fullmatch(part))
         out, before = out + (" " if apart else "") + part, part
     return out.strip()
@@ -1402,9 +1433,10 @@ def _reason_goes_on(line: Line, reason: Seg | None, numbers_from: float) -> bool
 def _cells_go_on(lines: list[Line], flags: list[bool], at: int, numbers_from: float) -> bool:
     """两列数中间写字的那一格折了行：「主要为固定资产」底下的「处置收益」，紧贴着上一行，左边对齐。"""
     line, above = lines[at], lines[at - 1]
-    return (line.segs[-1].x1 > numbers_from and _sticks_up(lines, flags, at) and all(
-        not numeric(s.text) and any(abs(s.x0 - w.x0) < 0.6 * line.em and not numeric(w.text) for w in above.segs)
-        for s in line.segs))
+    notes = [s for s in line.segs if s.x0 > numbers_from]
+    return (bool(notes) and all(s in notes or s.x1 <= numbers_from for s in line.segs)
+            and _sticks_up(lines, flags, at) and all(not numeric(s.text) and any(
+                abs(s.x0 - w.x0) < 0.6 * line.em and not numeric(w.text) for w in above.segs) for s in notes))
 
 
 def _label_only(line: Line, left: float, numbers_from: float) -> bool:
@@ -1780,8 +1812,9 @@ def _full(line: Line, first: float, others: list[float]) -> bool:
 def _sticks_up(lines: list[Line], flags: list[bool], at: int) -> bool:
     """这一行没有数，离上一行比两行数之间近得多：是上一行的项目名折下来的。都折了行的，看它和下一行数中间空得大不大。"""
     up = lines[at].base - lines[at - 1].base
-    rows = [b.base - a.base for (a, b), both in zip(pairwise(lines), pairwise(flags), strict=False)
-            if all(both) and a.page == b.page]
+    steps = [(b.base - a.base, both) for (a, b), both in zip(pairwise(lines), pairwise(flags), strict=False)
+             if a.page == b.page]
+    rows = [step for step, both in steps if all(both)]
     if rows:
         return up < 0.8 * min(rows)
     for a, b, flag in zip(lines[at:], lines[at + 1:], flags[at + 1:], strict=False):
@@ -1789,17 +1822,20 @@ def _sticks_up(lines: list[Line], flags: list[bool], at: int) -> bool:
             return True
         if flag:
             break
-    return False
+    # 最后一行也折了，底下没有了：看前面几行是不是都这样隔开
+    apart = [step for step, both in steps if both == (False, True)]
+    return at == len(lines) - 1 and len(apart) > 1 and min(apart) > 1.25 * up
 
 
 def _hangs_from(above: Line, last: Line, line: Line, first: float, others: list[float], near: bool) -> bool:
     """数在头一行、项目名折到下一行的：「扣除非经常性损 | 592,885」底下写着「益的净利润」。last 是上一截。
 
-    下半截要么缩进两格，要么紧贴着上一行（near）。
+    下半截要么缩进两格，要么紧贴着上一行（near）。上半截写满了一行，或者整张表数它最长（中兴的年报就这一个项目名折了行）。
     """
-    indent = line.segs[0].x0 - above.segs[0].x0
+    indent, end = line.segs[0].x0 - above.segs[0].x0, last.segs[0].x1
+    longest = bool(others) and end > max(others) and end - last.x0 > 0.6 * (first - last.x0)
     return (len(line.segs) == 1 and (0.5 * line.size if not near else -0.5 * line.size) < indent < 3 * line.size
-            and _full(last, first, others)
+            and (longest or _full(last, first, others))
             and above.page == line.page and line.base - last.base < 2.4 * line.size and above.bold == line.bold
             and not re.search(r"[：:]$", above.segs[0].text)
             and not re.search(r"^(?:[–—－\-•‧·]|[(（][0-9a-z]{1,3}[)）]|其中|[注註])|[：:]$", line.text))
@@ -1963,13 +1999,14 @@ def _split_heads(line: Line, columns) -> list[Seg]:
         if sum(min(seg.x1, b) - max(seg.x0, a) > 0.5 for a, b in columns) < 2:
             segs.append(seg)
             continue
-        cs, cuts = seg.chars, [0]
+        cs, cuts, depth = seg.chars, [0], 0
         for i in range(1, len(cs)):
+            depth += (cs[i - 1].c in "(（") - (cs[i - 1].c in ")）")
             gap = (cs[i].x0 - cs[i - 1].x1) / max(line.size, 1)
             # 「变动比例（%）主要变动原因」：一列的名字到「（%）」为止
             ended = cs[i].c not in "(（" and "".join(c.c for c in cs[max(0, i - 3):i]) in ("(%)", "（%）", "（％）")
-            # 「调整前 增减（%）」：缝不宽，可前一个字正好和一列数的右边对齐
-            ended = ended or gap * line.size > 0.3 * line.em and any(
+            # 「调整前 增减（%）」：缝不宽，可前一个字正好和一列数的右边对齐。括号和它前面的字不切开，里面的也不切
+            ended = ended or gap * line.size > 0.3 * line.em and not depth and cs[i].c not in "(（" and any(
                 abs(cs[i - 1].x1 - b) < 0.2 * line.em for _, b in columns[:-1])
             if ended or gap > 0.42 or (
                     cs[i].bold != cs[i - 1].bold and gap > 0.1 and i - cuts[-1] > 1 and len(cs) - i > 1):
@@ -2004,17 +2041,23 @@ def _split_heads(line: Line, columns) -> list[Seg]:
 
 
 def _fit_cuts(seg: Seg, cols, size: float) -> list[int]:
-    """把一截字切成 len(cols) 份，每份的中线离那一列的中线最近。对不齐就不切。"""
+    """把一截字切成 len(cols) 份，每份的中线离那一列的中线最近。对不齐就不切。
+
+    不从括号中间切（「资产（百|万美元）」），括号也不和它前面的字切开。
+    """
     cs, n = seg.chars, len(seg.chars)
     if n < 2 * len(cols) or n > 60:
         return [0]
+    depths = accumulate((c.c in "(（") - (c.c in ")）") for c in cs)
+    inside = {i for i, depth in enumerate(depths, 1) if depth > 0}
+    inside |= {i for i in range(1, n) if cs[i].c in "(（" and cs[i - 1].c not in ")）"}
     mids = [(a + b) / 2 for a, b in cols]
     best = {0: (0.0, [0])}
     for k, mid in enumerate(mids):
         step: dict = {}
         for i, (cost, cuts) in best.items():
             for j in ([n] if k == len(mids) - 1 else range(i + 2, n - 1)):
-                if j - i < 2:
+                if j - i < 2 or j in inside:
                     continue
                 off = abs((cs[i].x0 + cs[j - 1].x1) / 2 - mid)
                 if off <= 0.9 * size and cost + off < step.get(j, (1e9,))[0]:
@@ -2338,7 +2381,8 @@ _CHAPTER = re.compile(r"^第[一二三四五六七八九十百]+[节節章]|^管
 def heading_level(text: str, line: Line, body_size: float) -> int:
     """标题的层级，0 表示不是标题。"""
     plain = text.strip()
-    if not plain or len(plain) > 60 or re.search(r"[。；;，,、：:]$", plain) or numeric(plain):
+    if (not plain or len(plain) > 60 or re.search(r"[。；;，,、：:]$", plain) or numeric(plain)
+            or _UNIT_NOTE.match(plain)):  # 表前面粗体的「单位：人民币百万元」
         return 0
     if _CHAPTER.match(plain) and len(plain) <= 30:
         return 2
@@ -3294,8 +3338,16 @@ def _figures(rows: list[list[str]]) -> bool:
 
 
 def _join_tables(a: Table, b: Table) -> bool:
-    if not a.rows or not b.rows or a.ruled != b.ruled:
+    if not a.rows or not b.rows:
         return False
+    if a.ruled != b.ruled:  # 一页照空隙读，一页有折了行的格子、照横线读：每列数的右边对得齐，是同一张
+        at, to = a.rights or not a.ruled and a.edges, b.rights or not b.ruled and b.edges
+        if b.header_rows or not at or not to or len(at) != len(to) or len(a.rows[0]) != len(b.rows[0]) or max(
+                abs(x - y) for x, y in zip(at, to, strict=True)) > 6:
+            return False
+        a.rows.extend(b.rows)
+        a.last_page = b.page
+        return True
     rows = b.rows
     fits = len(a.rows[0]) == len(rows[0]) and max(
         (abs(x - y) for x, y in zip(a.edges, b.edges, strict=True)), default=99) <= (6 if a.ruled else 9)
@@ -3306,6 +3358,8 @@ def _join_tables(a: Table, b: Table) -> bool:
             rows = rows[1:]
         elif not a.ruled or not fits and sum(map(bool, rows[0])) > 1:
             return False
+        elif fits and a.header_rows and (rest := _under_the_names(a.rows[0], rows[0])):
+            rows = [rest, *rows[1:]]
     if not fits:
         rows = _refit(a, b, rows)
         if rows is None:
@@ -3317,13 +3371,38 @@ def _join_tables(a: Table, b: Table) -> bool:
         # 一格的字被分页切成两半。上下都写着「董事」的是两行：同一个人的几个职务，名字只写在头一行
         a.rows[-1] = [x + y for x, y in zip(a.rows[-1], rows[0], strict=False)]
         rows = rows[1:]
-    elif (rows and a.ruled and rows[0][0] and not any(rows[0][1:]) and any(a.rows[-1][1:]) and len(a.rows[-1][0]) >= 16
-          and _open(a.rows[-1][0]) and not _ITEM.match(rows[0][0]) and not re.search(r"[：:]$", rows[0][0])):
-        a.rows[-1][0] += rows[0][0]
+    elif rows and a.ruled and _row_goes_on(a, rows[0]):
+        a.rows[-1] = [join_text(x, y) for x, y in zip(a.rows[-1], rows[0], strict=True)]
         rows = rows[1:]
+    if rows:
+        a.full = b.full if fits else ()
     a.rows.extend(rows)
     a.last_page = b.page
     return True
+
+
+def _under_the_names(names: list[str], again: list[str]) -> list[str] | None:
+    """每页重印列名的表，一行被分页切断，剩下那半行没有数，读成了列名的一层：「项目 股东的扣除非经常性损益的净利润」。
+
+    去掉上一页的列名，剩下的就是那半行。多出来的是单位、日期的，是真的列名。
+    """
+    rest = []
+    for name, cell in zip(names, again, strict=True):
+        if not cell.startswith(name) or name and cell != name and cell[len(name)] != " ":
+            return None
+        rest.append(cell[len(name):].strip())
+    told = [v for v in rest if v]
+    return rest if told and sum(map(bool, names)) > 1 and not any(
+        _ONLY_UNIT.fullmatch(v) or _WHEN.search(v) for v in told) else None
+
+
+def _row_goes_on(a: Table, row: list[str]) -> bool:
+    """下一页的头一行是上一页最后一行折下来的：没有数，有字的那几格上面都写到了格子的右边。"""
+    last, told = a.rows[-1], [c for c, v in enumerate(row) if v]
+    if (not row[0] or not any(last[1:]) or any(NUMBER.match(v) for v in row) or not _open(last[0])
+            or _ITEM.match(row[0]) or re.search(r"[：:]$", row[0])):
+        return False
+    return all(last[c] and a.full[c] for c in told) if a.full else told == [0] and len(last[0]) >= 16
 
 
 _CUT_FIGURE = re.compile(r"[-−－(（]?\d{1,3}(?:,\d{3})*(?:,\d{0,2}|,\d{3}\.)")
