@@ -1,8 +1,8 @@
 # 持仓和观察名单的格式示例，名字都是虚构的。真名单不进仓库（仓库是公开的）。
-# 真名单放在仓库外的私有目录（默认 ~/research-private/portfolio.yaml），由 docker-compose.yml 只读挂进容器，
+# 真名单是 Mac mini 上的 config/portfolio.yaml（已写进 .gitignore、.dockerignore），config 目录照旧只读挂进容器，
 # 应用按 PORTFOLIO_FILE 读；文件不在时当没有持仓。见 docs/deploy.md「持仓名单」。
 # 公司按中文名写，要和公司表（src/researchlib/company_seed.py）里的中文名一致。
-# 网页、公开的 JSON 和 MCP 都不显示这份名单；只有带站长口令的请求，公司接口里才多一个 portfolio 字段。
+# 网页不显示这份名单；公司接口和 MCP 的 portfolio 字段读它，由站长邮箱门禁（SITE_OWNER_EMAIL）挡着。
 
 holdings:
   - 示例公司甲
