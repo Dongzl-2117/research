@@ -33,6 +33,7 @@ _SAME = (
     ("包装水", "包装饮用水", "瓶装水"), ("茶饮料", "即饮茶", "茶类饮料"),
     ("用户", "活跃账户"), ("充电站", "超充站"), ("云", "云业务", "云服务", "云计算", "智能云"),
     ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"), ("labubu", "the monsters"),
+    ("亚玛芬", "amer sports"), ("官司", "诉讼"), ("换电站", "换电"), ("技术服务", "技术研发服务"),
 )
 # 问「卖了多少辆」找的是交付量（plain），比亚迪只写销量。问销量的，写着销量的那一句先摆，不找交付量。
 _ALSO = {"交付量": ("销量", "销售量"), "出货量": ("销量", "销售量")}
@@ -144,6 +145,8 @@ _TURNED = re.compile(
 _YEAR_ALONE = re.compile(
     r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
 _SET_ASIDE = re.compile("(?:的|之)?(?:拨备|跌价|减值)")  # 问库存，「存货拨备」说的是提了多少拨备
+# 报告的格式里留的空，公司没填：「尚未履行完毕的履约义务所对应的收入金额为0.00元」。
+_LEFT_BLANK = re.compile(r"履约义务所对应的收入金额为0(?:\.0+)?元")
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
 # 表格一行的名字里，括号和配的中文不是名字：「其他（主要包括……单独进行减值测试的应收账款减值准备转回等）」。
 _ASIDE = re.compile("[（(][^）)]*+[）)]|〔[^〕]*+〕|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾#*]")
@@ -420,6 +423,8 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
         best: _Line | None = None
         reason: _Line | None = None
         for line, starts, unit, end, more in windows(lines, words):
+            if _LEFT_BLANK.search(line, unit.start, end):
+                continue
             told = titled | _said(line[unit.start:end], words)
             score = sum(weights[number] for number in told) / sum(weights) - back
             if counting:
