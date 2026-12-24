@@ -272,29 +272,6 @@ def test_judgments_can_show_only_those_that_explain_the_business():
     assert cb.judgments(items, [], 7, stance="positive", author="李四")["mechanism"]["count"] == 0
 
 
-def test_doubts_merge_falsifiers_risks_and_metrics_across_judgments():
-    items = [
-        _view(5, "2026-11-06", "negative", href="/articles/5?chunk=3", falsifiers=["月活跌破 8 亿"],
-              risks=["监管趋严"], metrics=["抽佣率", "Q3 营收 1083 亿元"]),
-        _view(4, "2026-11-01", "positive", falsifiers=["月活跌破8亿。"], risks=["监管趋严", "竞争加剧"],
-              metrics=["抽佣率"], author="李四"),
-        _view(3, "2026-10-01", "mixed", risks=["竞争加剧"], metrics=["广告收入增速"]),
-        _view(2, "2026-09-01", "positive", risks=["监管趋严"]),
-    ]
-    found = cb.doubts(items, 7)
-    # 只差空格和标点的推翻条件合成一条，记最新那条的出处和说过的人。
-    assert [(g["text"], g["count"], g["authors"], g["href"]) for g in found["falsifiers"]] == [
-        ("月活跌破 8 亿", 2, ["方伟", "李四"], "/articles/5?chunk=3")
-    ]
-    assert [(g["text"], g["count"]) for g in found["risks"]] == [("监管趋严", 3), ("竞争加剧", 2)]
-    assert [item["article_id"] for item in found["bearish"]] == [5, 3] and found["bearish_total"] == 2
-    # 带数字的是作者引用的数，和指标名分开。
-    assert [(g["text"], g["count"]) for g in found["metrics"]] == [("抽佣率", 2), ("广告收入增速", 1)]
-    assert [g["text"] for g in found["datapoints"]] == ["Q3 营收 1083 亿元"]
-    assert found["negative_href"] == "/companies/7?tab=views&stance=negative" and found["empty"] is False
-    assert cb.doubts([_view(1, "2026-11-01", "positive")], 7)["empty"] is True
-
-
 def test_framework_links_and_reading_list():
     links = cb.framework_links(7, "拼多多")
     from urllib.parse import parse_qs, urlsplit

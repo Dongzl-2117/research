@@ -30,7 +30,7 @@ from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_row
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import citation_hash
-from researchlib.filings import books, in_chinese, is_filing
+from researchlib.filings import books, in_chinese, in_their_words, is_filing, on_theses
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
@@ -1519,9 +1519,9 @@ def _company_tab(params, *, views: int, filings: int, report: bool = False) -> s
 
 @router.get("/companies/{company_id}")
 def company_page(request: Request, company_id: int):
-    """一家公司。分五页：报告（离线写好的一份研究报告，写好了的公司默认开它）、概览（最近一期财报、各位作者现在怎么看、
-    主要论点）、判断（一条一行）、文章（谁在什么时候谈它）、财报（几年的数、每一期）。没有判断的，概览上只有最近一期
-    财报；没收财报的没有财报，没写报告的没有报告。
+    """一家公司。分五页：报告（离线写好的一份研究报告，写好了的公司默认开它）、概览（公司在财报里怎么讲自己、最近一期
+    财报、各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候谈它）、财报（几年的数、每一期）。没有
+    判断的，概览上只有前两块；没收财报的没有财报，没写报告的没有报告。
 
     每一页只取自己要的数。判断、论点、财报里的数都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
     """
@@ -1604,6 +1604,10 @@ def company_page(request: Request, company_id: int):
         else:
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])
+            on_theses.match(
+                conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone)
+            context["told"] = in_their_words.present(
+                conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
             context["filing"] = filing_brief.overview(filings, company, zone)
             in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))

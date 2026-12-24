@@ -1850,6 +1850,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 .brief-latest a:hover .brief-text { color: var(--accent); }
 .brief-more { margin: 0; font-size: 13px; }
 .brief-more a { color: var(--accent-ink); }
+.brief-more a + a { margin-left: 14px; }
 .brief-more a:hover { text-decoration: underline; }
 .brief-minor { margin: 10px 0 0; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-tile); list-style: none; }
 .brief-minor li + li { border-top: 1px solid var(--line-soft); }
@@ -1859,23 +1860,12 @@ tbody tr:hover td { background: var(--accent-softer); }
 .brief-minor-tally { color: var(--ink-4); font-size: 12.5px; }
 .brief-minor-text { overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
 
-/* 公司页：按框架搜、卡片上讲机制的几条、可能错在哪、先读这几篇 */
+/* 公司页：按框架搜、卡片上讲机制的几条、先读这几篇 */
 .frame-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 12px 0 0; font-size: 13.5px; }
 .frame-label { color: var(--ink-4); font-size: 12.5px; }
 .frame-links a { color: var(--accent-ink); }
 .frame-links a:hover { text-decoration: underline; }
 .brief-sub { margin: 0 0 -6px; color: var(--ink-4); font-size: 12px; }
-.doubt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 12px; }
-.doubt-part { min-width: 0; padding: 14px 16px 10px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
-.doubt-part h3 { margin: 0 0 6px; color: var(--ink); font-size: 15px; font-weight: 600; }
-.doubt-list { margin: 0; padding: 0; list-style: none; }
-.doubt-list li + li { border-top: 1px solid var(--line-soft); }
-.doubt-list a { display: grid; gap: 2px; padding: 8px 0; }
-.doubt-text { color: var(--ink); font-size: 14.5px; line-height: 1.6; }
-.doubt-list a:hover .doubt-text { color: var(--accent); }
-.doubt-who { color: var(--ink-4); font-size: 12px; }
-.doubt-data { margin-top: 6px; }
-.doubt-data summary { color: var(--ink-3); font-size: 13px; cursor: pointer; }
 .reading { margin-bottom: 8px; }
 .reading-list { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); list-style: none; }
 .reading-list li + li { border-top: 1px solid var(--line-soft); }

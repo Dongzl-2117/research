@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import ask_chinese, db
-from researchlib.filings import books, convert, in_chinese
+from researchlib.filings import books, convert, in_chinese, in_their_words, on_theses
 from researchlib.filings.library import Converted, save
 from researchlib.filings.notices import Company, Notice
 from researchlib.ingest.model import ParsedDoc
@@ -249,8 +249,8 @@ def test_the_judgments_mark_the_day_a_filing_came_out(conn, settings, client, re
     assert "2026年第二季度财报" not in page  # 那个月没有判断
 
 
-def test_a_thesis_carries_the_one_figure_it_talks_about(conn, settings, client, reports):
-    """两条论点，各有两篇文章：说到盲盒的配上盲盒占几成，说管理层的不配。"""
+def argued(conn, settings) -> None:
+    """两条论点，各有两篇文章：一条说盲盒，一条说管理层。"""
     theses = []
     said = {"盲盒的热度会很快退下去": ("春天", "夏天"), "管理层做事踏实值得信任": ("秋天", "冬天")}
     for title, names in said.items():
@@ -264,10 +264,19 @@ def test_a_thesis_carries_the_one_figure_it_talks_about(conn, settings, client, 
         "INSERT INTO company_theses (company_id, views_hash, prompt_version, theses) VALUES (%s, 'old', 3, %s)",
         (company_id(conn), json.dumps(theses, ensure_ascii=False)))
     conn.commit()
+
+
+def beside_theses(conn, client) -> list[str]:
+    """论点下面摆着的几行。"""
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="theses"')
     assert "管理层做事踏实值得信任" in block
-    assert [plain(line).strip() for line in re.findall(r'<p class="argue-filing">(.+?)</p>', block, re.S)] == [
-        "财报 盲盒占收入 70%，同比 +46% 2026年第三季度"]
+    return [plain(line).strip() for line in re.findall(r'<p class="argue-filing">(.+?)</p>', block, re.S)]
+
+
+def test_a_thesis_carries_the_one_figure_it_talks_about(conn, settings, client, reports):
+    """说到盲盒的配上盲盒占几成，说管理层的不配。"""
+    argued(conn, settings)
+    assert beside_theses(conn, client) == ["财报 盲盒占收入 70%，同比 +46% 2026年第三季度"]
 
 
 def mainland(months: str, more: str, **figures: tuple[float, float]) -> str:
@@ -521,3 +530,166 @@ def test_the_report_says_when_a_newer_filing_has_come_out(conn, client, reports)
     assert "写完以后又出了 2026年第三季度的财报" in plain(said) and "收入" in plain(said)
     assert f'href="/articles/{reports["third"]}"' in said
     assert f'href="/companies/{company_id(conn)}?tab=overview"' in said
+
+
+# —— 公司自述 ——
+
+
+ANNUAL_WORDS = "我们向经销商收取的使用费只占收入的3%，其余来自向他们销售盲盒。"
+LATER_WORDS = "两国的门店数量仍有所减少，关闭的都是商场外的小店。"
+FEE_WORDS = "We do not take ownership of inventory; sellers ship directly to buyers."
+
+
+def talk(name: str, count: int = 60) -> str:
+    """几十句成句的话，每份财报的都不一样。"""
+    words = random.Random(name)
+    return "\n\n" + "\n\n".join(f"本集团{''.join(words.choices(FILLER, k=30))}。" for _ in range(count))
+
+
+@pytest.fixture
+def told(conn, settings, monkeypatch) -> dict:
+    """年报、中期业绩公告各有一段讲生意的话。返回两份的编号，和每次问模型的消息（asked）。"""
+    monkeypatch.setattr(in_their_words, "prepare", lambda _settings: db.connect(settings))
+    monkeypatch.setattr(in_their_words, "ensure_llm", lambda _settings: None)
+    return {
+        "asked": [],
+        "year": filed(conn, "2025年年度报告", date(2025, 12, 31), "FY", date(2026, 3, 25),
+                      body(YEAR, 2025, sold=(3000, 2000), net=(600, 500), more=f"\n\n{ANNUAL_WORDS}{talk('年报')}")),
+        "half": filed(conn, "2026年中期业绩公告", date(2026, 6, 30), "H1", date(2026, 8, 20),
+                      body("截至6月30日止六个月", 2026, more=f"\n\n{LATER_WORDS}\n\n{FEE_WORDS}{talk('中报')}")),
+        "quarter": filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
+                         body(QUARTER, 2026)),
+    }
+
+
+def choosing(monkeypatch, asked: list, *words: tuple[str | int, str]) -> None:
+    """模型挑这几处；英文的都译成同一句。写的是第几条论点的（数字），是配给论点的。"""
+    def chat(_settings, messages, *, usage, json_object):
+        asked.append(messages[-1]["content"])
+        kind = {in_their_words.PROMPT: (str, "name"), on_theses.PROMPT: (int, "thesis")}[messages[0]["content"]]
+        at = {say: next(int(found[1]) for found in re.finditer(r"^\[(\d+)\] (.*(?:\n(?!\[|\n).*)*)", asked[-1], re.M)
+                        if say in found[2]) for _name, say in words}
+        return json.dumps({"words": [
+            {kind[1]: name, "at": at[say], "say": say} for name, say in words if isinstance(name, kind[0])
+        ]}, ensure_ascii=False), "synthetic"
+
+    monkeypatch.setattr(in_their_words, "chat", chat)
+    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about: (
+        dict.fromkeys(texts, "货不归我们，卖家直接发给买家。"), {}))
+
+
+PICKED = (("使用费占比", ANNUAL_WORDS), ("关掉的门店", LATER_WORDS), ("不压货", FEE_WORDS))
+
+
+def test_the_overview_opens_with_what_the_company_says_of_itself(conn, client, told, monkeypatch, capsys):
+    page = f"/companies/{company_id(conn)}"
+    assert "公司自述" not in client.get(page).text
+    choosing(monkeypatch, told["asked"], *PICKED)
+    assert in_their_words.main(["--dry-run"]) == 0 and not told["asked"]
+    said = capsys.readouterr().out
+    assert "要挑 1 家" in said and f"字，{NAME}2025年年度报告、{NAME}2026年中期业绩公告" in said
+    assert in_their_words.main([]) == 0
+    given, = told["asked"]
+    assert ANNUAL_WORDS in given and LATER_WORDS in given and "2026年第三季度业绩公告" not in given  # 三季报只有表
+    assert "期内盈利" not in given and "人民币百万元" not in given  # 报表和表头不给模型
+    html = client.get(page).text
+    assert html.index("公司自述") < html.index("最近一期财报")
+    block = section(html, 'id="told-h"')
+    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED]
+    assert f'<a href="/articles/{told["year"]}">2025年年度报告</a>、<a href="/articles/{told["half"]}">' in block
+    assert f"{ANNUAL_WORDS} <span" in block and f"{LATER_WORDS} <span" in block
+    assert "货不归我们，卖家直接发给买家。" in block and f'lang="en" title="{FEE_WORDS}">{FEE_WORDS}</p>' in block
+    # 点开就是写着这一句的那一段。
+    link = re.search(r'href="(/articles/\d+\?chunk=(\d+)[^"]*)">\s*<h3>关掉的门店', block)
+    there = conn.execute(
+        "SELECT body FROM article_chunks WHERE article_id = %s AND ord = %s", (told["half"], link[2])).fetchone()
+    assert LATER_WORDS in there["body"]
+    assert client.get(link[1].replace("&amp;", "&")).status_code == 200
+
+
+def test_quotes_are_picked_again_when_a_filing_or_the_prompt_changes(conn, client, told, monkeypatch, capsys):
+    asked = told["asked"]
+    choosing(monkeypatch, asked, *PICKED)
+    assert in_their_words.main([]) == 0 and in_their_words.main([]) == 0
+    assert len(asked) == 1 and "要挑 0 家" in capsys.readouterr().out
+    later = "我们把盲盒的出货从商场搬到自己的门店，商场里只留展示的样品。"
+    filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
+          body(QUARTER, 2026, more=f"\n\n{later}{talk('三季报')}"))
+    choosing(monkeypatch, asked, ("出货的地方", later))
+    assert in_their_words.main([]) == 0
+    assert len(asked) == 2 and "2026年中期业绩公告" not in asked[1]
+    block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
+    assert "出货的地方" in block and "关掉的门店" not in block
+    monkeypatch.setattr(in_their_words, "VERSION", in_their_words.VERSION + 1)
+    assert in_their_words.main(["--limit", "0"]) == 0
+    assert len(asked) == 2 and "要挑 1 家" in capsys.readouterr().out
+    assert in_their_words.main([]) == 0 and len(asked) == 3
+
+
+def test_a_trial_is_only_seen_through_the_api(conn, client, told, monkeypatch):
+    company = company_id(conn)
+    choosing(monkeypatch, told["asked"], *PICKED)
+    assert in_their_words.main(["--company", NAME, "--draft"]) == 0
+    assert "公司自述" not in client.get(f"/companies/{company}").text
+    api = f"/api/v1/companies/{company}/words"
+    assert client.get(api).status_code == 404 and client.get(f"{api}?status=draft").status_code == 400
+    assert client.get("/api/v1/companies/999999/words").status_code == 404
+    tried = client.get(f"{api}?status=any").json()["words"]
+    assert tried["status"] == "draft" and [one["name"] for one in tried["items"]] == [name for name, _say in PICKED]
+    assert tried["items"][0]["text"] == ANNUAL_WORDS and tried["items"][0]["filing"] == "2025年年度报告"
+    assert tried["items"][2]["zh"] and f"/articles/{told['half']}?chunk=" in tried["items"][2]["url"]
+    # 试过的照样算没挑：正式的那一次还会挑它。
+    assert in_their_words.main([]) == 0
+    assert client.get(api).json()["words"]["status"] == "ok" and len(told["asked"]) == 2
+
+
+def test_a_reply_without_quotes_leaves_the_page_alone(conn, client, told, monkeypatch, capsys):
+    choosing(monkeypatch, told["asked"], *PICKED)
+    assert in_their_words.main([]) == 0
+    monkeypatch.setattr(in_their_words, "chat", lambda *_args, **_kw: ('{"words": []}', "synthetic"))
+    assert in_their_words.main(["--force"]) == 0
+    assert "没挑成 1 家" in capsys.readouterr().out
+    assert "关掉的门店" in client.get(f"/companies/{company_id(conn)}").text
+
+
+def test_companies_added_on_request_are_left_out(conn, told, monkeypatch, capsys):
+    """读者问到才现取财报的公司，页面照样能看，不花钱挑。"""
+    conn.execute("UPDATE companies SET asked_at = now() WHERE name_zh = %s", (NAME,))
+    conn.commit()
+    try:
+        assert in_their_words.main([]) == 0
+        assert "要挑 0 家" in capsys.readouterr().out
+        with pytest.raises(SystemExit, match="不在公司表里"):
+            in_their_words.main(["--company", NAME])
+    finally:
+        conn.execute("UPDATE companies SET asked_at = NULL WHERE name_zh = %s", (NAME,))
+        conn.commit()
+
+
+def test_the_company_speaks_for_itself_under_a_thesis(conn, settings, client, told, monkeypatch, capsys):
+    """作者说盲盒要凉，下面摆公司写的关店；说管理层的那条公司没讲到，空着。论点重算过、标题变了的重配。"""
+    argued(conn, settings)
+    asked = told["asked"]
+    choosing(monkeypatch, asked, ("关掉的门店", LATER_WORDS), (1, LATER_WORDS))
+    assert in_their_words.main([]) == 0
+    assert "2 条论点配上 1 条" in capsys.readouterr().out and len(asked) == 2
+    assert "看法 1：盲盒的热度会很快退下去\n" in asked[1] and "看法 2：管理层做事踏实值得信任\n" in asked[1]
+    figure = "财报 盲盒占收入 70%，同比 +46% 2026年第三季度"
+    assert beside_theses(conn, client) == [f"公司说 {LATER_WORDS} 2026年中期业绩公告", figure]
+    api = client.get(f"/api/v1/companies/{company_id(conn)}/words").json()["theses"]
+    assert [(one["name"], one["text"]) for one in api["items"]] == [("盲盒的热度会很快退下去", LATER_WORDS)]
+    assert in_their_words.main([]) == 0 and len(asked) == 2
+    conn.execute("UPDATE company_theses SET theses = jsonb_set(theses, '{0,title}', '\"盲盒的热度退得没有那么快\"')")
+    conn.commit()
+    assert beside_theses(conn, client) == [figure]
+    choosing(monkeypatch, asked, (1, FEE_WORDS))
+    assert in_their_words.main(["--only", "theses"]) == 0 and len(asked) == 3
+    assert beside_theses(conn, client)[0].startswith("公司说 货不归我们，卖家直接发给买家。 2026年中期业绩公告 We do")
+
+
+def test_theses_the_company_never_mentions_are_asked_once(conn, settings, client, told, monkeypatch, capsys):
+    argued(conn, settings)
+    choosing(monkeypatch, told["asked"], *PICKED)
+    assert in_their_words.main([]) == 0 and in_their_words.main([]) == 0
+    assert "2 条论点配上 0 条" in capsys.readouterr().out and len(told["asked"]) == 2
+    assert all(not line.startswith("公司说") for line in beside_theses(conn, client))

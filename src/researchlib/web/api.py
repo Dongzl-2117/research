@@ -35,6 +35,7 @@ from researchlib.ask import (
 )
 from researchlib.ask_model import DEPTH_FAST, parse_choice, recorded_choice
 from researchlib.company_report import store as report_store
+from researchlib.filings import in_their_words, on_theses
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.llm_provider import PROVIDER_DEEPSEEK
 from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
@@ -681,6 +682,40 @@ def api_company_report(request: Request, company_id: int):
     if params.get("work") == "1":
         payload["work"] = row["work"]
     return _json(payload)
+
+
+@api.get("/api/v1/companies/{company_id}/words")
+def api_company_words(request: Request, company_id: int):
+    """公司在财报里自己说的话（research-filings-words 离线挑的），只读表，不调模型：words 是概览头一块「公司自述」，
+    theses 是「主要论点」下面的「公司说」（name 是哪一条论点）。
+
+    默认是页面上的；status=any 连试挑的（draft）也算，给最新的一份。两样都还没有就 404。
+    """
+    wanted = request.query_params.get("status") or "ok"
+    if wanted not in ("ok", "any"):
+        raise HTTPException(status_code=400, detail="status 只能是 ok 或 any")
+    zone, base, found = request.app.state.settings.display_timezone, _base(request), {}
+    with database(request) as conn:
+        company = queries.get_company(conn, company_id)
+        for part, table in (("words", "filing_words"), ("theses", on_theses.TABLE)):
+            row = company and in_their_words.latest(conn, company_id, drafts=wanted == "any", table=table)
+            if not row:
+                continue
+            filings, words = in_their_words.shown(conn, row, company["name_zh"], zone)
+            found[part] = {
+                "id": row["id"],
+                "status": row["status"],
+                "version": row["version"],
+                "created_at": format_iso(row["created_at"], zone),
+                "filings": [{"title": one["name"], "date": one["date"], "url": base + one["href"]} for one in filings],
+                "items": [
+                    {**{key: one[key] for key in ("name", "text", "zh", "filing")}, "url": base + one["href"]}
+                    for one in words],
+                "stats": row["stats"],
+            }
+    if not found:
+        raise HTTPException(status_code=404)
+    return _json({"company_id": company_id, "words": None, "theses": None, **found, "_trust": TRUST})
 
 
 DAY_PAGE_SIZE = 500
