@@ -523,9 +523,10 @@ def test_nothing_found_says_so_and_offers_the_whole_library():
 
 
 def test_the_line_above_says_how_many_passages_mention_it():
-    def found(total, others, lacking="药明生物", authors=()):
+    def found(total, others, lacking="药明生物", authors=(), partly=(), by_words=False):
         return SimpleNamespace(
-            total=total, articles=9, others=others, lacking=lacking, query=SimpleNamespace(authors=list(authors)))
+            total=total, articles=9, others=others, lacking=lacking, partly=partly, by_words=by_words,
+            query=SimpleNamespace(authors=list(authors)))
 
     assert search_pages._written(found(30, 0, ""), 0) == ("30 段原文，出自 9 篇", "")
     assert search_pages._written(found(20, 18), 17) == (
@@ -534,6 +535,12 @@ def test_the_line_above_says_how_many_passages_mention_it():
     assert search_pages._written(found(20, 20, "Meta", ["Ben Thompson"]), 20) == (
         "Ben Thompson 没有一段写到 Meta，下面 20 段是意思相近的", "")
     assert search_pages._written(found(6, 6, "好利来"), 6)[0] == "没有一段写到好利来，下面 6 段是意思相近的"
+    # 名字拆成几个词去找的，说清楚只写着哪几个词。
+    halves = ("海螺", "水泥")
+    assert search_pages._written(found(20, 18, "海螺水泥", partly=halves), 18) == (
+        "2 段原文写到海螺水泥", "下面 18 段只写到「海螺」或「水泥」，或者只是意思相近")
+    assert search_pages._written(found(9, 9, "海螺水泥", partly=halves[1:], by_words=True), 9) == (
+        "没有一段写到海螺水泥，下面 9 段只写到「水泥」", "")
 
 
 def test_the_ones_that_never_mention_it_are_listed_apart():

@@ -293,10 +293,12 @@ def _written(found, others: int) -> tuple[str, str]:
         "named": str(found.total - found.others), "others": str(others),
         "parts": "或".join(f"「{word}」" for word in found.partly),
     }
-    if found.others == found.total:
-        rest = "只写到{parts}，或者只是意思相近" if found.partly else "是意思相近的"
+    none = found.others == found.total
+    rest = "是意思相近的" if none else "没写到{what}，只是意思相近"
+    if found.partly:
+        rest = "只写到{parts}" + ("" if found.by_words else "，或者只是意思相近")
+    if none:
         return ask_forms.fill("{who}没有一段写到{what}，下面{others}段" + rest, values), ""
-    rest = "只写到{parts}，或者只是意思相近" if found.partly else "没写到{what}，只是意思相近"
     return ask_forms.fill("{named}段原文写到{what}", values), ask_forms.fill("下面{others}段" + rest, values)
 
 

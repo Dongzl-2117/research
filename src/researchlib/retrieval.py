@@ -4017,33 +4017,40 @@ def _told_apart(
     name = "或".join(company["name_zh"] for company in query.companies) or _only_asked(query)
     if not name:
         return fragments, [], ""
-    parts = _parts(query)
+    parts = [] if query.companies else _parts(query)
+    halved = len(parts) > 1
 
-    def mentions(block: Passage) -> bool:
-        return not block.aside if query.companies else sum(
-            part.share for part in parts if part.written(block)) >= NAMED_SHARE
+    def mentions(*blocks: Passage) -> bool:
+        if query.companies:
+            return any(not block.aside for block in blocks)
+        return sum(part.share for part in parts if any(map(part.written, blocks))) >= NAMED_SHARE
 
     beside = {
         (p.article_id, p.ord + step, p.heading)
         for p in scored if (p.companies or p.matched) and mentions(p) for step in (-1, 1)
     }
     about: list[Fragment] = []
-    aside: list[Fragment] = []
+    rest: list[Fragment] = []
     for fragment in fragments:
         # 夹在中间补上的块没算过分，不看它。
         found = [block for block in fragment.blocks if block.score > 0]
-        if not found or any(
-                mentions(block) or (block.article_id, block.ord, block.heading) in beside for block in found):
-            about.append(fragment)
-        else:
-            aside.append(replace(fragment, aside=True))
+        told = not found or mentions(*found) or any(
+            (block.article_id, block.ord, block.heading) in beside for block in found)
+        (about if told else rest).append(fragment)
+    if halved:
+        # 「洋河股份」看的是「洋河」，写明的也是它。隔着空格写的两样东西，都得有。
+        name = next((part.text for part in parts if part.share >= NAMED_SHARE), "") or _APART.sub("和", name)
     if not query.companies and (
-        # 写到它的够一页了，先后照旧。一段都没认出来、全文索引却说有的，不敢说没有；拆成几个词的，索引说的是几个词
-        # 都在这一篇的哪个地方，不是写着这个名字。
-        len(about) >= ASIDE_UP_TO or not about and len(parts) == 1 and any(counts.values())
+        # 写到它的够一页了，不用分。一段都没认出来、全文索引却说有的，不敢说没有；拆成几个词的，索引说的是几个词都在
+        # 这一篇的哪个地方，不是写着这个名字。
+        len(about) >= ASIDE_UP_TO or not about and not halved and any(counts.values())
     ):
-        return fragments, [], ""
-    return about, aside, name
+        # 一个词的先后照旧，没写着它的是按意思找来的。拆成几个词的，只写到「集团」的排在写到「公牛」的后面。
+        return ([*about, *rest] if halved else fragments), [], ""
+    return about, [replace(fragment, aside=True) for fragment in rest], name
+
+
+_APART = re.compile(r"(?<=[\u3400-\u9fff]) (?=[\u3400-\u9fff])")
 
 
 @dataclass(frozen=True)
@@ -4065,12 +4072,13 @@ def _parts(query: Query) -> list[_Part]:
     return [_Part(term.text, term.idf / total if total else 1 / len(terms), _counters(term)) for term in terms]
 
 
-def _partly(query: Query, aside: list[Fragment]) -> tuple[str, ...]:
-    """没写到「海螺水泥」的那几段里，写着「海螺」还是「水泥」。「中国飞鹤」的「中国」到处都是，不提。"""
-    parts = [] if query.companies else _parts(query)
+def _partly(query: Query, aside: list[Fragment], by_words: bool = False) -> tuple[str, ...]:
+    """没写到「海螺水泥」的那几段里，写着「海螺」还是「水泥」。「中国飞鹤」的「中国」到处都是，不提；只按字面找的
+    那一次（by_words），那几段就是凭它找来的，也提。"""
+    parts, least = [] if query.companies else _parts(query), 0 if by_words else 1 - NAMED_SHARE
     return tuple(
         part.text for part in parts
-        if 1 - NAMED_SHARE < part.share < 1 and any(part.written(block) for one in aside for block in one.blocks))
+        if least < part.share < 1 and any(part.written(block) for one in aside for block in one.blocks))
 
 
 # 公司名后面补上的几个字：讲懂一门生意（ask_gather），和检索页上只写了公司名的。
@@ -4188,7 +4196,7 @@ def search_fragments(
         listed=dict(Counter({f.article_id: f.source_id for f in listed if not f.aside}.values())),
         asked=meant.raw,
         lacking=lacking if any(fragment.aside for fragment in listed) else "",
-        partly=_partly(query, [fragment for fragment in listed if fragment.aside]),
+        partly=_partly(query, [fragment for fragment in listed if fragment.aside], semantic is None),
         others=sum(fragment.aside for fragment in listed),
         by_words=semantic is None,
     )

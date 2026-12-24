@@ -155,3 +155,29 @@ def test_a_name_the_company_table_does_not_know_is_told_the_same_way(search, mon
     # 问的是一句话，不是一个名字：先后、写法照旧。
     page = search("加盟的店主赚不赚钱")
     assert len(_lists(page)) == 1 and "段原文，出自" in page
+
+
+def test_a_name_cut_in_two_puts_what_has_both_halves_first(search, conn, settings, monkeypatch):
+    """「青石洗衣」切成「青石」「洗衣」两个词去找：只写着「洗衣」的说的是别家，以前混在一起、还报「几段原文」。"""
+    monkeypatch.setitem(_topics.__globals__, "ALSO", ("青石", "洗衣"))
+    store_documents(conn, source=SOURCES[1], docs=[
+        ParsedDoc(f"half-{n}", f"街边记第 {n} 篇", datetime(2026, 2, 1 + n, tzinfo=UTC), text,
+                  {"format": "markdown"}, []) for n, text in enumerate((
+                      "洗衣这门生意的护城河在位置，洗衣机谁都买得到，洗衣店赚钱靠的是走路五分钟以内的老客人。",
+                      "街口的青石洗衣把取送做成了包月，客人不用再跑一趟，这家店赚钱靠的是续费，换一家反而麻烦。",
+                      "青石铺的路冬天滑，摆摊的生意就少一半，来赶集的人宁可绕到下一个路口去买菜，路面干了才回来。",
+                  ))
+    ], data_dir=settings.data_dir, archive_files=3, images_in_archive=0, errors=[])
+    conn.commit()
+    embeddings.backfill(conn)
+    reset_stats_cache()
+    named, rest = _lists(page := search("青石洗衣"))
+    assert len(named) == 1 and "街口的青石洗衣" in named[0] and "1 段原文写到青石洗衣</span>" in page
+    assert f"下面 {len(rest)} 段只写到「青石」或「洗衣」，或者只是意思相近" in page
+    assert any("洗衣这门生意" in text for text in rest)
+    found = search.api("青石洗衣")
+    assert found["lacking"] == "青石洗衣" and [item["aside"] for item in found["passages"]].count(False) == 1
+    # 按意思找没用上的那一次，剩下的都是凭其中一个词找来的。
+    embeddings.use_embedder(None)
+    named, rest = _lists(page := search("青石洗衣"))
+    assert len(named) == len(rest) == 1 and "下面 1 段只写到「洗衣」</span>" in page
