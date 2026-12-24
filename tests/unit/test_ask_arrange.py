@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from researchlib import ask_arrange as arrange
-from researchlib import readable
+from researchlib import ask_gather, readable
 
 SHOP = (
     "周末降温了，大家注意保暖。\n"
@@ -456,6 +456,15 @@ def test_an_income_statement_is_shown_from_revenue_down_to_what_is_left():
     # 从头看的那一步把它改短了，照样摆到利润。
     fixed, _log = arrange.corrected(page, json.dumps({"cuts": {"1": {"from": 4, "to": 4}}}), pages, books={8})
     assert fixed.cuts[0].text.split("\n") == whole
+
+
+def test_why_a_figure_changed_counts_as_words_to_read():
+    """表格的一行算一样长，行末写着为什么变的，那句话要读，另算。三季报里写成句子的有多少，也算上它。"""
+    plain, why = "存货：2026年 221；2025年 138", "变动原因 海外卖得多，备货跟着多了，新仓库也开始用了。"
+    [page] = _pages(_item(1, f"{plain}\n{plain}；{why}")).values()
+    assert page.size(0, 0) == arrange.ROW_CHARS
+    assert page.size(1, len(page.units) - 1) == arrange.ROW_CHARS + readable.measure(why)
+    assert ask_gather._told([{"body": f"{plain}\n{plain}；{why}\n新仓库开始用了。"}]) == len(why) + 8
 
 
 @pytest.mark.parametrize(("text", "first", "row", "name"), [
