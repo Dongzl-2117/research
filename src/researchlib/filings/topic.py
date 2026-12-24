@@ -140,9 +140,10 @@ _LONGER = re.compile(
 # 往哪边变、为什么变、有多大。问的是变的那件事：读者写「下滑」，财报写「减少」「下降」，写没写到这几个字不挑；「有多大」
 # 「花了多少」「手里还有多少」财报里都不这么写。
 _TURNED = re.compile(
-    r"(?:上升|上涨|下降|下滑|下跌|增长|增加|增多|减少|提高|提升|降低|回落|回升|扩大|收窄|缩小|改善|恶化|变[化动高低多少大小好差]"
+    r"(?:上升|上涨|下降|下滑|下跌|增长|增加|增多|减少|提高|提升|降低|回落|回升|扩大|收窄|缩[小短]|[拉延]长|改善|恶化"
+    r"|变[化动高低多少大小好差长短快慢]"
     r"|放缓|放慢|加[速快]|减速|走[高低强弱]|承压|大[增减涨跌]|原因|[涨跌]|有?多[大高低少快慢强]|[高低大小多少快慢]不[高低大小多少快慢]"
-    r"|[花涨跌降升增掉]了|缩水|手[里上头]|怎么样|如何|影响)+")
+    r"|[花涨跌降升增掉高低多少大小快慢长短好差]了|缩水|手[里上头]|怎么样|如何|影响)+")
 _YEAR_ALONE = re.compile(
     r"(?<![\d,.])(?<!\d, )20\d\d(?:年(?!第?[一二三四]季|\d{1,2}月|[底末初同])|(?![\d年,.]))")
 _SET_ASIDE = re.compile("(?:的|之)?(?:拨备|跌价|减值)")  # 问库存，「存货拨备」说的是提了多少拨备
@@ -169,13 +170,14 @@ Groups = Sequence[tuple[float, Sequence[str]]]
 def named(groups: Groups, asked: str = "") -> Groups:
     """问的几个词，加上财报里的叫法。asked 是问的那几个字：「经营利润」切成了两个词的，并回一个。
 
-    「门店数」「（多少）家门店」拆成门店和数量。
+    「存货周转变慢」切成了「存货」「周」「转变」的，跨着的那个词不要。「门店数」「（多少）家门店」拆成门店和数量。
     """
-    every = []
+    every, spans = [], metric.spans(asked)
     for said, names in metric.asked(asked):
         said = said.casefold()
         every.append((max((weight for weight, forms in groups if forms[0].casefold() in said), default=1.0), names))
         groups = [(weight, forms) for weight, forms in groups if forms[0].casefold() not in said]
+    groups = [group for group in groups if not _astride(asked.casefold(), group[1][0].casefold(), spans)]
     for weight, forms in groups:
         thing = _HOW_MANY.sub("", forms[0]).lstrip("家个名间")
         if thing in _ENGLISH and thing != forms[0]:
@@ -185,6 +187,13 @@ def named(groups: Groups, asked: str = "") -> Groups:
         said = [word for form in forms for word in (*_ALSO.get(form, ()), *_ENGLISH.get(form, ()))]
         every.append((weight, list(dict.fromkeys([*forms, *same, *said]))))
     return every
+
+
+def _astride(text: str, word: str, spans: Sequence[slice]) -> bool:
+    """word 在 text 里只写了一处，一半在指标的名字里，一半在外面。"""
+    start, end = text.find(word), text.find(word) + len(word)
+    return start >= 0 and text.count(word) == 1 and any(
+        start < span.start < end < span.stop or span.start < start < span.stop < end for span in spans)
 
 
 def listed(chunks: Sequence[Mapping], text: str, part: str) -> tuple[list[list[str]], str]:
@@ -429,6 +438,10 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
     groups = things or groups
     words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
     weights = [max(weight, 0.01) for weight, _forms in groups]
+    # 「广告收入」连着的没有，拆开找「广告」「收入」：只写着收入、没提广告的一句，讲的是整个公司的收入。
+    whose = frozenset(
+        number for number, forms in enumerate(words) if not (TOTALS.fullmatch(forms[0]) or metric.named(forms[0])))
+    whose = whose if len(whose) < len(words) else frozenset()
     only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
     paid = only is not None and only.paid
     every = []
@@ -449,7 +462,11 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
             if _LEFT_BLANK.search(line, unit.start, end):
                 continue
             told = titled | _said(line[unit.start:end], words)
+            if only is None and len(told) < len(words):
+                told |= _in_rows(lines, unit.line, words)
             score = sum(weights[number] for number in told) / sum(weights) - back
+            if whose and not told & whose:
+                score -= 0.3
             if counting:
                 above = name_above(lines, unit.line)
                 worth = _counted(line, unit.start, end, words, money=above is not None and "元" in lines[above])
@@ -481,6 +498,19 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
         if best is not None:
             every.append((best, reason))
     return every
+
+
+def _in_rows(lines: Sequence[str], at: int, words: Sequence[Sequence[str]]) -> frozenset[int]:
+    """「折旧摊销」有的公司分两行记（「Depreciation」「Amortization of intangible assets」）：这一行记的是其中一样，
+    挨着的几行里记着别的几样的，也算写到了。"""
+    said: frozenset[int] = frozenset()
+    for near in (lines[at:at + 4], lines[max(at - 3, 0):at + 1][::-1]):
+        for line in near:
+            cells = row(line)
+            if cells is None or not cells.values:
+                break
+            said |= _said(cells.label, words)
+    return said
 
 
 def _under(lines: Sequence[str], at: int) -> str:

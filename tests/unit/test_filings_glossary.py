@@ -11,6 +11,7 @@ from researchlib.filings.glossary import (
     chapter_zh,
     column_zh,
     declared,
+    half_below,
     label_zh,
     rate_zh,
     scaled,
@@ -72,13 +73,58 @@ from researchlib.filings.glossary import (
     # 可赎回的少数股东也是少数股东；分给参与证券的不是归母公司的。
     ("Less: net loss attributable to redeemable non-controlling interests", "少数股东损益"),
     ("Less: net income attributable to participating securities", ""),
+    # 名字里带着别的、说的是另一样东西的，按那一样配
+    ("Membership and other income", "会员费及其他收入"), ("Interest and investment income", "利息和投资收入"),
+    ("Technology and content", "技术与内容费用"), ("Depreciation expense", "折旧"),
+    ("Depreciation and amortization", "折旧与摊销"), ("Depreciation, amortization and other", "折旧、摊销及其他"),
+    ("Amortization of acquisition-related intangible assets", "无形资产摊销"),
+    ("Amortization of content assets", "内容资产摊销"), ("Accrued salaries and benefits", "应付职工薪酬"),
+    ("Accounts payable and accrued liabilities", "应付账款及应计费用"),
+    ("Accounts payable and other current liabilities", "应付账款及其他负债"),
+    ("Convertible senior notes, current portion", "短期债务"), ("Long-term notes payable", "长期债务"),
+    ("Accumulated deficit", "累计亏损"), ("Supply chain", "供应链"), ("Manufacturing", "制造"),
+    ("Foreign currency exchange (gains) losses, net", "汇兑损益"), ("Foreign exchange contracts", "外汇合约"),
+    ("Change in cash from operating activities", "经营活动现金流"),
+    ("Net increase (decrease) in cash and cash equivalents", "现金净变动"),
+    ("Increase in cash classified as held for sale", ""),
+    ("Cash, cash equivalents and restricted cash, end of period", "期末现金"),
+    # 合计的净额，和写着减掉多少的净额
+    ("Total property and equipment, net", "固定资产净额"),
+    ("Property and equipment, net of accumulated depreciation of $127", "固定资产净额"),
+    # 各家利润表上每一期都写的
+    ("Products", "产品"), ("Services", "服务"), ("Percentage of net sales", "占收入的比例"),
+    ("Percentage change from comparable period", "同比变动"), ("Segment operating income (loss)", "分部经营利润"),
+    ("Equity in the income of investees", "联营公司损益"), ("Store operating expenses", "门店运营费用"),
+    ("Merchant deposits", "商家保证金"), ("Net interest income", "净利息收入"),
     # 认不出的不配：产品名、公司自己的叫法。运动品牌的「Equipment」是器材。占收入几成的一行不是金额。
-    ("Phones", ""), ("Wearables, Home and Accessories", ""), ("净利润", ""), ("", ""), ("Equipment", ""),
+    ("Phones", ""), ("Tablets and Watches", ""), ("净利润", ""), ("", ""), ("Equipment", ""),
     ("Less: Purchases of property and equipment (as a percentage of revenue)", ""),
     ("Gross profit as a percentage of revenue", "毛利率"), ("Deposits", ""), ("Less:", ""),
 ])
 def test_row_names(label, expected):
     assert label_zh(label) == expected
+
+
+def test_one_name_in_two_halves_of_the_balance_sheet():
+    """流动、非流动两半都写着「Marketable securities」「Term debt」。过了流动的合计，往下就是非流动的。"""
+    rows = [  # 行名、有没有数、中文
+        ("ASSETS:", False, "资产"), ("Current assets:", False, "流动资产"),
+        ("Marketable securities", True, "短期投资"), ("Other assets", True, "其他流动资产"),
+        ("Total current assets", True, "流动资产合计"),
+        ("Marketable securities", True, "长期有价证券"), ("Investments", True, "长期投资"),
+        ("Other assets", True, "其他非流动资产"), ("Total assets", True, "资产合计"),
+        ("Marketable securities", True, "有价证券"),  # 总计以后的，看不出是哪一半
+        ("Current liabilities:", False, "流动负债"), ("Term debt", True, "短期债务"),
+        ("Total current liabilities", True, "流动负债合计"), ("Term debt", True, "长期债务"),
+        ("Total liabilities", True, "负债合计"), ("Term debt", True, "长期债务"),
+        ("Non-current assets:", False, "非流动资产"), ("Investments", True, "长期投资"),
+        ("Total non-current assets", True, "非流动资产合计"), ("Investments", True, "投资"),
+        ("Current liabilities", True, "流动负债"), ("Other liabilities", True, "其他非流动负债"),  # 自己有数，是合计
+    ]
+    half = None
+    for label, figures, expected in rows:
+        assert label_zh(label, "", half) == expected, label
+        half = half_below(label, half, titled=not figures)
 
 
 @pytest.mark.parametrize("group, expected", [
@@ -206,6 +252,31 @@ def test_the_longest_term_wins_and_lookalikes_are_left_alone():
     assert "sales〔" not in annotated("Higher cost of sales reduced the margin.").replace("cost of sales〔", "")
     text = "The App Store and accounting guidance changed."
     assert annotated(text) == text
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("We opened new warehouses this year.", "new warehouses〔新开门店〕"),
+    ("We sell in 914 warehouses worldwide.", "914 warehouses〔仓储门店〕 worldwide"),
+    ("Members shop at our membership warehouses.", "membership warehouses〔会员制仓储门店〕"),
+    ("Goods are stored in regional warehouses.", ""), ("Customers store files in data warehouses.", ""),
+    ("Merchant deposits are paid by sellers.", "Merchant deposits〔商家保证金〕"),
+    ("Average deposits rose 3%.", "Average deposits〔存款〕"), ("We paid deposits to two lessors.", ""),
+    ("They hold deposits with large financial institutions.", "deposits〔存款〕 with large"),
+    ("Content acquisition and marketing rose.", "Content acquisition〔内容采购〕"),
+    ("Customer acquisition slowed down.", "Customer acquisition〔获客〕"),
+    ("The company completed two acquisitions.", "acquisitions〔收购〕"),
+    ("Cardholders spent more.", "Cardholders〔持卡人〕"), ("Vehicle deliveries fell.", "Vehicle deliveries〔交付量〕"),
+    ("We ship deliveries from stores.", "stores〔门店〕"),
+    ("Capacity utilization improved.", "Capacity utilization〔产能利用率〕"), ("Credit utilization rose.", ""),
+    ("Better utilization of our factories helped.", "utilization〔产能利用率〕 of our factories"),
+    ("The agreement covers the operation and utilization of the fab.", ""),
+    ("Depreciation and amortization rose.", "Depreciation and amortization〔折旧与摊销〕"),
+    ("Deferred taxes were lower.", "Deferred taxes〔递延所得税〕"),
+])
+def test_a_word_in_another_trade_is_another_thing(text, expected):
+    """开市客的「warehouse」是店，拼多多的是仓库；摩根大通的「deposits」是存款，付给供应商的是押金。"""
+    shown = annotated(text)
+    assert expected in shown and shown.count("〔") == bool(expected)
 
 
 def test_words_already_in_the_table_are_not_marked_again():

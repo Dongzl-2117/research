@@ -862,6 +862,31 @@ def test_a_ratio_that_is_not_reported_is_shown_as_the_two_rows_behind_it(conn, s
     assert first("泡泡玛特年报 资产负债率") == [own]
     assert first("泡泡玛特财报 净利率") == [
         "（人民币千元）\n收入：2026年 5,000,000；2025年 4,000,000\n净利润：2026年 900,000；2025年 700,000"]
+    turned = ["（人民币千元）\n营业成本：2026年 3,000,000；2025年 2,500,000\n"
+              "存货：2026年9月30日 600,000；2025年12月31日 500,000"]
+    assert first("泡泡玛特财报 存货周转天数") == first("泡泡玛特财报 存货周转为什么变慢") == turned
+
+
+def test_a_reported_ratio_is_followed_by_why_the_profit_changed(conn, site, settings):
+    """A 股的净资产收益率是表里的一行，不说为什么变：问为什么的，接着摆净利润为什么变。"""
+    reason = "2026年第三季度净利润为600,000千元，同比下降25%，主要由于新开门店的租金增加。"
+    text = "\n\n".join((
+        "## 主要会计数据", "| （人民币千元） | 2026年第三季度 | 2025年第三季度 |\n| --- | --- | --- |\n"
+        "| 收入 | 5,000,000 | 4,000,000 |\n| 净利润 | 600,000 | 800,000 |\n| 加权平均净资产收益率（%） | 2.1 | 3.4 |",
+        "## 经营回顾", reason))
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def first(words) -> str:
+        listed = retrieval.search_fragments(conn, words, Scope(source_ids=[one.id for one in sources]), sources)
+        return next(excerpt(item, (), filing=True).text for item in listed.fragments if item.asked)
+
+    row = "加权平均净资产收益率（%）：2026年第三季度 2.1；2025年第三季度 3.4"
+    assert row in first("泡泡玛特财报 ROE") and reason not in first("泡泡玛特财报 ROE")
+    said = first("泡泡玛特财报 ROE为什么下降")
+    assert row in said and reason in said
 
 
 def test_debt_is_shown_in_every_place_it_stands_on_the_balance_sheet(conn, site, settings):

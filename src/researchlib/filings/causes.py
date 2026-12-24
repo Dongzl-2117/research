@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import NamedTuple
 
 from researchlib import readable
-from researchlib.filings import NAME_ROW, Row, movers, row, topic
+from researchlib.filings import NAME_ROW, Row, ledger, movers, row, topic
 from researchlib.filings.bridge import MARGIN, Bridge, Item
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.split import Part, Split, bare
@@ -36,7 +36,7 @@ _MARGIN = re.compile(r"毛利率|gross (?:profit )?margin|gross profit (?:rate|a
 _GROSS = re.compile(r"(?:整体|总)?毛利(?:润|总?额)?(?!率)|gross profit\b(?! (?:margin|rate|as a))", re.I)
 # 讲毛利为什么多了，这样的才也说明毛利率：「由于收入增加」说明不了。
 _OF_MARGIN = re.compile(
-    r"成本|毛利率|效率|结构|占比|折旧|[单售]价|价格|\b(?:costs?|margins?|mix|pric(?:e|es|ing))\b", re.I)
+    r"成本|毛利率|效率|利用率|结构|组合|占比|折旧|[单售]价|价格|\b(?:costs?|margins?|mix|pric(?:e|es|ing))\b", re.I)
 _SALES_COST = re.compile(
     r"(?:(?:in|de)creases? in )?(?:(?:营业|销售|收入)成本|(?:total )?costs? of (?:sales|goods|revenues?))", re.I)
 # 「销售成本占收入百分比减少主要由于……」：说的就是毛利率。
@@ -88,6 +88,10 @@ _ITEM_END = re.compile(r"\s?[;；,，](?:\s?(?:and|以及|及))?$")
 # 汇率波动，2026年上半年汇兑损失7.2亿元，而2025年上半年汇兑收益1.2亿元；及(2)……」。只留头一条，它最大。
 _MADE_OF = re.compile(r"变动主要(?:包括|为)[:：]?\s?")
 _OF_THEM = re.compile(r"^其中[，,:：]?\s?")
+# 上交所半年报、年报的格式，表下面一项一行：「财务费用变动原因说明：汇率变动导致汇兑损失增加。」几项挤在一行里的也有。
+_STATED = re.compile(
+    r"(?:^|(?<=[。；;]))\s*(?:[（(]?\d{1,2}[)）.、]\s*)?([^。；;：:]{2,40}?)(?:变动|增加|减少)?(?:主要)?原因(?:说明)?[:：]"
+    r"\s*([^。]+。?)")
 _FIRST = re.compile(r"^[（(]?1[)）、]\s?")
 _REST = re.compile(r"\s?[;；](?:\s?[及和以]*\s?[（(]?2[)）、].*)?$")
 _APART = re.compile(r"(\d[\d.]*+)个百分点")
@@ -187,26 +191,69 @@ def of_items(
     的，有年初到现在的，有和上一季比的。没讲为什么的，看税率差在哪、里头一笔大钱是从哪来的；毛利率看哪一块业务拉得最多。
     year：这份财报说的是哪一年。splits：收入分几块。"""
     every = list(_on_year(chunks))
-    rows = list(_reasoned_rows(chunks))
+    rows = [(at, line) for at, line in _reasoned_rows(chunks) if not _RATIO.search(line.label)]
     span = "季" if bridge.months == 3 else "年"
-    found: dict[str, Why] = {}
+    found = {
+        item.name: why for item in bridge.items
+        if (why := _stated(rows, item, bridge) or _goodwill(chunks, rows, item))}
     for item in items:
-        for at, line in rows:
-            if _alike(item.name, line.label) >= _SAME_NAME and not _RATIO.search(line.label):
-                found[item.name] = Why(at, line.why.partition(" ")[2].strip())
+        if item.name in found:
+            continue
+        rates = _tax_rates(every, item, year, span)
+        if told := _told(every, item, bridge, year, rates):
+            found[item.name] = told[1]
+            continue
+        for at in (*_of_points(every, rates), *_inside(every, item, year, span)):
+            if since := _dated(every, at):  # 看不出是今年的还是去年的，摆出来会认错
+                found[item.name] = Why(every[at].at, _LINK.sub("", _ITEM_END.sub("", since)))
                 break
-        else:
-            rates = _tax_rates(every, item, year, span)
-            if told := _told(every, item, bridge, year, rates):
-                found[item.name] = told[1]
-                continue
-            for at in (*_of_points(every, rates), *_inside(every, item, year, span)):
-                if since := _dated(every, at):  # 看不出是今年的还是去年的，摆出来会认错
-                    found[item.name] = Why(every[at].at, _LINK.sub("", _ITEM_END.sub("", since)))
-                    break
-            if item.name == MARGIN and (at := _of_a_part(every, item, bridge, year, splits)) is not None:
-                found[item.name] = Why(every[at].at, every[at].text)
+        if item.name == MARGIN and (at := _of_a_part(every, item, bridge, year, splits)) is not None:
+            found[item.name] = Why(every[at].at, every[at].text)
     return found
+
+
+def _stated(rows: Sequence[tuple[int, Row]], item: Item, bridge: Bridge) -> Why | None:
+    """写明了是哪一项的那几行里，名字和这一项最像的。只写这笔钱是怎么来的（「形成原因说明」），排在写为什么变的后面。
+    毛利率看毛利那一行：两样一起高、一起低，又讲到价格、成本、结构的。"""
+    name = item.name
+    if name == MARGIN:
+        sold, sold_last = bridge.revenue
+        if (item.now > item.last) != (item.now * sold_last > item.last * sold):
+            return None
+        name, rows = "毛利", [(at, line) for at, line in rows if _OF_MARGIN.search(line.why)]
+    alike, _changed, number = max(
+        ((_same_row(name, line.label), not line.why.startswith("形成"), -number)
+         for number, (_at, line) in enumerate(rows)), default=(0.0, False, 0))
+    return Why(rows[-number][0], _spoken(rows[-number][1])) if alike > _SAME_NAME else None
+
+
+def _same_row(name: str, label: str) -> float:
+    """表里的行名和利润表上的像几成。「资产减值」就是「资产减值损失」；「信用减值损失」和它、「其他综合收益」和「其他收益」，
+    是两样。"""
+    short = _NAME_NOISE.sub("", label).strip()
+    mine, its = _pieces(name), _pieces(label)
+    return 1.0 if len(short) > 2 and name.startswith(short) else len(mine & its) / max(len(mine), len(its), 1)
+
+
+def _goodwill(chunks: Sequence[Mapping], rows: Sequence[tuple[int, Row]], item: Item) -> Why | None:
+    """资产减值损失没讲原因的，看商誉。伊利只在资产负债那一节写着「商誉减少原因：本期计提澳优乳业商誉减值所致」：少的
+    那一截够这一项变了的一半，减的就是它。"""
+    told = next(((at, line) for at, line in rows if line.label == "商誉" and "减值" in line.why), None)
+    if told is None or not item.name.startswith("资产减值"):
+        return None
+    for line in ledger.lines(chunks):
+        sums = [
+            amount * ledger.unit(line.cells.label, name, line.name, line.above)
+            for name, value in zip(line.cells.names, line.cells.values, strict=True)
+            if "比例" not in name and (amount := ledger.number(value))] if line.cells.label == "商誉" else []
+        if len(sums) == 2 and abs(sums[0] - sums[1]) >= abs(item.now - item.last) * _HALF:
+            return Why(told[0], _spoken(told[1]))
+    return None
+
+
+def _spoken(line: Row) -> str:
+    """写着原因的那一格，去掉列名和它后面的一格（「是否具有可持续性 否」）。"""
+    return _ITEM_END.sub("", line.why.partition(" ")[2].partition("；是否")[0].strip())
 
 
 class Spoken(NamedTuple):
@@ -312,7 +359,7 @@ def of_net(chunks: Sequence[Mapping], bridge: Bridge, year: int) -> Why | None:
     """哪一项都没单独讲原因的，看公司直接说净利润为什么变的那一句：携程把去年同期卖投资赚的钱写在净利润那一句里。"""
     for at, line in _reasoned_rows(chunks):
         if _NET.search(line.label) and not _NOT_NET.search(line.label):
-            return Why(at, line.why.partition(" ")[2].strip())
+            return Why(at, _spoken(line))
     told = _told(list(_on_year(chunks)), Item(NET_PROFIT, *bridge.net, 0), bridge, year)
     return told and told[1]
 
@@ -430,13 +477,16 @@ def _listed(every: Sequence[_Said], number: int, why: str) -> str:
 
 
 def _reasoned_rows(chunks: Sequence[Mapping]) -> Iterator[tuple[int, Row]]:
-    """A 股季报里一行一项、最后一格写着变动原因的表。"""
+    """A 股写明了是哪一项为什么变的：一行一项、最后一格写着变动原因的表，「财务费用变动原因说明：……」这样的一行。"""
     for at, chunk in enumerate(chunks):
-        if _ELSEWHERE.search(chunk["heading"] or "") or "原因" not in chunk["body"] and "说明" not in chunk["body"]:
+        body, elsewhere = chunk["body"], _ELSEWHERE.search(chunk["heading"] or "")
+        if "原因说明" not in body and (elsewhere or "原因" not in body and "说明" not in body):
             continue
-        for line in readable.tidy(chunk["body"]):
-            if (cells := row(line)) and cells.reasoned:
-                yield at, cells
+        for line in readable.tidy(body):
+            stated = [Row(label, why=f"说明 {why}") for label, why in _STATED.findall(line)]
+            for one in stated or (() if elsewhere else (row(line),)):
+                if one and one.reasoned:
+                    yield at, one
 
 
 def _reports(said: _Said, item: Item, bridge: Bridge, year: int) -> int:

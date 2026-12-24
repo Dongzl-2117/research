@@ -22,7 +22,7 @@ from researchlib.sources import OFFICIAL_KINDS
 from researchlib.visibility import visible_sql
 
 # ledger、split、bridge、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
-VERSION = 4
+VERSION = 5
 ITEMS = (REVENUE, GROSS, NET, CASH, CAPEX)
 
 # 净利润比跟着收入一起涨跌该有的数，差出净利润的这么多，才讲差在哪几项；每一项至少占到差的 ENOUGH，最多讲 MOST 项。
@@ -162,8 +162,9 @@ def _profit(chunks: Sequence[Mapping], reader: Reader, ledger: Ledger, splits: S
     if whole is None:
         return {}
     year = reader.period.year
-    why = causes.of_items(chunks, whole, pulls, year, splits) if (pulls := _pulls(whole)) else {}
-    net = causes.of_net(chunks, whole, year) if pulls and not why else None
+    pulls = _pulls(whole)
+    why = causes.of_items(chunks, whole, pulls, year, splits)
+    net = causes.of_net(chunks, whole, year) if pulls and why.keys().isdisjoint(one.name for one in pulls) else None
     return {
         "bridge": {"months": whole.months, "revenue": whole.revenue, "net": whole.net,
                    "items": [list(one) for one in whole.items]},

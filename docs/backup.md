@@ -15,7 +15,7 @@
 | `scripts/crawl-gudujinhuati.sh` | 孤独进化体公众号抓取：容器里的 `research-crawl-wechat` 向极致了查最新文章（每次约 0.14 元，仓库根 `.env` 的 `DAJIALA_KEY`），正文从公众号原文页取，写进 `data/inbox/gudujinhuati` 并导入（`--origin crawl`）；再下载外链图片，新文章当场处理（`research-process-new`）。见 [ingest.md](ingest.md)「公众号定时抓取」「新抓进来的当场处理」 |
 | `scripts/crawl-stratechery.sh` | Stratechery 白天那次抓取（11-20 起，Zhilin：「白天再加一次」）：读 `.env` 的 `STRATECHERY_RSS_URL`（不花钱，没设就跳过、记成功），导入、下图，新文章当场译制、整理判断、写摘要、打分（`research-process-new`）。夜间任务开头照旧再抓一次 |
 | `scripts/crawl-latepost.sh` | 晚点LatePost 抓取：同一条路，每天两次，平时只查最新一页（`MAX_NEW` 默认 10；停过几天自己往前翻、每月多往前核几页，见 [ingest.md](ingest.md)「公众号定时抓取」），写进 `data/inbox/latepost` 并导入；再下载外链图片，这次新进来的当场处理（`research-process-new`，`PROCESS_NEW=0` 就跳过）。历史回填不在这个脚本里，见 [ingest.md](ingest.md)「晚点LatePost」 |
-| `scripts/crawl-filings.sh` | 公司财报：到港交所披露易、巨潮资讯网、美国证监会查 `config/filings.yaml` 里的公司有没有新财报，下载、转成文字入库（美股要先设 `SEC_CONTACT_EMAIL`），抓取不调模型；抓完给公司页概览上新摆出来的英文原因配中文（`research-filings-chinese`，头一次两三美分，平常是零）。一次最多 90 分钟（`MAX_MINUTES`），没做完的第二天接着做。见 [filings.md](filings.md) |
+| `scripts/crawl-filings.sh` | 公司财报：到港交所披露易、巨潮资讯网、美国证监会查 `config/filings.yaml` 里的公司有没有新财报，下载、转成文字入库（美股要先设 `SEC_CONTACT_EMAIL`），抓取不调模型；抓完给公司页概览上新摆出来的英文原因配中文（`research-filings-chinese`，头一次两三美分，平常是零），给出了新财报的公司重挑「公司自述」（`research-filings-words`，一家不到两美分，一晚最多 12 家）。一次最多 90 分钟（`MAX_MINUTES`），没做完的第二天接着做。见 [filings.md](filings.md) |
 | `scripts/nightly.sh` | 夜间补齐，见下面 |
 
 都通过 `docker compose exec` 在容器里跑，不需要在宿主机装 Postgres 客户端。

@@ -106,7 +106,7 @@ class _Row:
 def read(reader: Reader, ledger: Ledger, months: int) -> Bridge | None:
     """这几个月的。利润表上没有这几个月的、加不到净利润的是 None。"""
     sold, owned = (_two(ledger, item, months) for item in (REVENUE, NET))
-    if sold is None or owned is None or sold[1] <= 0:
+    if sold is None or owned is None or min(sold) <= 0:
         return None
     rows = [row for line in reader.income if (row := _row(reader, line, months))]
     within = abs(sold[0]) * CLOSE

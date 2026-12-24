@@ -431,6 +431,7 @@ def excerpt(
     if best is None:
         core = _start(parts, inside, found, size)
     first, last = _grow(parts, core, size)
+    first = _from_its_row(lines, parts, groups, core, first, last, size)
     told_here = [every[at] for at in range(core[0], core[1] + 1) if at not in parts.opens | back]
     key = _key(lines, told_here, groups, worth, asked)
     most = _weigh(range(len(groups)), groups) + worth
@@ -1050,6 +1051,26 @@ def counted(text: str) -> bool:
 def announces(text: str) -> bool:
     """停在冒号上的一句：「他们是这样做的：」，要说的在后面。"""
     return text.rstrip(" \t*_").endswith(("：", ":"))
+
+
+def _from_its_row(
+    lines: Sequence[str], parts: _Parts, groups: Groups, core: tuple[int, int], first: int, last: int, size: int,
+) -> int:
+    """挑中的是一句话（「The increase in sales and marketing expenses was primarily driven by …」），紧挨着上面的小表里
+    写着问的那一样是多少（「Sales and marketing：$837,051」）：从那一行摆起，多超一点也带上。光有原因，不知道说的是
+    多少钱。"""
+    at = parts.units[core[0]].line
+    asked = _hits(" ".join(parts.said[core[0] : core[1] + 1]), groups)
+    if row(lines[at]) or not asked:
+        return first
+    for number in range(at - 1, max(at - 4, -1), -1):
+        cells = row(lines[number])
+        if cells is None or not cells.values:
+            break
+        start = next((index for index, unit in enumerate(parts.units) if unit.line == number), first)
+        if _hits(cells.label, groups) >= asked and start < first and start not in parts.again:
+            return start if parts.chars(start, last) <= size * 1.5 else first
+    return first
 
 
 def measure(text: str) -> int:

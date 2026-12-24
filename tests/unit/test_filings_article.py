@@ -475,3 +475,16 @@ def test_the_unit_a_chapter_opens_with_goes_onto_its_amounts(blocks, with_unit):
     said = [line for chunk in chunks for line in chunk.text.split("\n") if "1,412" in line]
     assert ["$1,412〔百万美元〕, primarily" in line for line in said] == with_unit
     assert all(as_filed(line) == FEES for line in said)
+
+
+def test_the_same_name_in_the_lower_half_of_the_balance_sheet():
+    """「Marketable securities」在流动资产里是短期投资，过了「Total current assets」就是长期的。"""
+    rows = [("ASSETS:", ""), ("Current assets:", ""), ("Marketable securities", "24"), ("Total current assets", "90"),
+            ("Marketable securities", "77"), ("Total assets", "360"), ("Current liabilities:", ""), ("Term debt", "12"),
+            ("Total current liabilities", "160"), ("Term debt", "80")]
+    table = ["| | June 27, 2026 |", "| --- | --- |", *(f"| {name} | {value} |" for name, value in rows)]
+    words = "The company holds the cash it needs for the next twelve months, and invests the rest of it.\n\n" * 3
+    text = "\n".join(chunk.text for chunk in make_chunks(parse(f"## 资产负债表\n\n{words}" + "\n".join(table))))
+    said = [line.partition("〕")[0] for line in text.split("\n") if line.startswith(("Marketable", "Term"))]
+    assert said == ["Marketable securities〔短期投资", "Marketable securities〔长期有价证券", "Term debt〔短期债务",
+                    "Term debt〔长期债务"]
