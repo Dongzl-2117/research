@@ -18,7 +18,7 @@ class Says(NamedTuple):
     """要摆的一样（做的是什么、怎么收钱），怎么认出讲它的那一句。
 
     plainly：明明白白讲它的。near：沾边的。titled：标题写着这个的一节，讲的就是它。first：公司介绍自己总在开头，在前几段里
-    挑。loose：在专门的一节里，沾边的也算。
+    挑。loose：在专门的一节里，沾边的也算。names：要的是点了名的，「主要竞争对手包括：」下面一条条列着的最好。
     """
 
     plainly: re.Pattern
@@ -26,6 +26,7 @@ class Says(NamedTuple):
     titled: re.Pattern | None = None
     first: bool = False
     loose: bool = False
+    names: bool = False
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,8 @@ _NAMES_RIVALS = Says(
         r"\bcompete[sd]? (?:\w+ ){0,3}(?:with|against)\b(?! us\b)",
         r"\bcompetition\b[^.;]{0,60}\b(?:from|includes|comes)\b"),
     # 后一个是点了名的：「…, including adidas, Anta, ASICS」。
-    any_of(r"竞争对手|同行|头部", r"\b(?:such as|includ(?:e|ing))\b", r"(?:,(?: and| or)? (?-i:[A-Z])[^,.;]{1,40}){2}"))
+    any_of(r"竞争对手|同行|头部", r"\b(?:such as|includ(?:e|ing))\b", r"(?:,(?: and| or)? (?-i:[A-Z])[^,.;]{1,40}){2}"),
+    names=True)
 _HOW_FIERCE = Says(
     any_of(
         r"竞争(?:激烈|加剧|日[趋益]|格局|态势|十分|充分|压力)|充分竞争|激烈的?(?:市场)?竞争|集中度|市占率|马太|寡头",

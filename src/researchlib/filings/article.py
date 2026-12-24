@@ -20,6 +20,7 @@ from html import escape
 from itertools import pairwise
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
+from researchlib.filings import totals
 from researchlib.filings.glossary import (
     annotated,
     chapter_zh,
@@ -82,14 +83,28 @@ def _cells(line: str) -> tuple[str, ...]:
 
 
 def _caption(first: str) -> str:
-    """表头第一格是「项目（截至6月30日止六个月，人民币千元）」：取括号里的。没有括号就是它自己。"""
-    if first.endswith("）") and "（" in first:
-        depth = 0
-        for index in range(len(first) - 1, -1, -1):
-            depth += (first[index] == "）") - (first[index] == "（")
-            if depth == 0:
-                return first[index + 1:-1]
+    """表头第一格是「项目（截至6月30日止六个月，人民币千元）」：取括号里的。没有括号就是它自己。
+
+    整格都是括号的，几个都要：「（人民币百万元）（未经审核，截至以下日期止三个月）」。
+    """
+    asides: list[str] = []
+    rest = first
+    while rest.endswith("）") and (start := _opened(rest)) >= 0:
+        asides.insert(0, rest[start + 1:-1])
+        rest = rest[:start].rstrip()
+    if asides:
+        return asides[-1] if rest else "，".join(asides)
     return "" if _PLAIN_NAME.fullmatch(first) else first
+
+
+def _opened(text: str) -> int:
+    """最后那个后括号是从哪里括起的，没有是 -1。"""
+    depth = 0
+    for index in range(len(text) - 1, -1, -1):
+        depth += (text[index] == "）") - (text[index] == "（")
+        if depth == 0:
+            return index
+    return -1
 
 
 def parse(body_md: str) -> list[Part]:
@@ -601,6 +616,8 @@ def _over_number(path: list[_Over], title: str, level: float) -> list[_Over]:
 
 def make_chunks(parts: list[Part]) -> list[Chunk]:
     if not is_english(parts):
+        parts = [
+            replace(part, rows=totals.named(part.columns, part.rows)) if part.kind == "t" else part for part in parts]
         return _make_chunks(parts, _Packer(), _split_long)
     packer = _Packer(*_ENGLISH_SIZE)
     parts = _bilingual(_in_units(parts))

@@ -53,6 +53,14 @@ def test_the_rows_behind_a_ratio(ratio, shown):
     assert [at for at, _line in said.more] == sorted(at for at, _line in said.more)
 
 
+def test_the_two_ways_to_name_a_subtotal():
+    """有的写「流动资产合计」，有的写「总流动资产」；没写名字、入库时补上的写在括号里。"""
+    for assets, owed in (("总流动资产", "总流动负债"), ("〔流动资产合计〕", "〔流动负债合计〕")):
+        sheet = SHEET[1].replace("Total current assets〔流动资产合计〕", assets)
+        sheet = sheet.replace("Total current liabilities〔流动负债合计〕", owed)
+        assert lines(told("流动比率", (SHEET[0], sheet))) == [assets, owed], assets
+
+
 def test_a_company_without_inventories_still_has_a_quick_ratio():
     """没有存货的，速动比率就是流动比率；存货周转天数没有就是没有。"""
     bare = (SHEET[0], "\n".join(line for line in SHEET[1].split("\n") if "存货" not in line))

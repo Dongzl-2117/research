@@ -328,12 +328,14 @@ def _printed_twice(texts: list, drawn: dict) -> list[Char]:
     spots: dict = defaultdict(list)
     spare = []
     m = raw.FS_MATRIX()
+    left, bottom, right, top = (ctypes.c_float() for _ in range(4))
     for obj in texts:
         if not raw.FPDFPageObj_GetMatrix(obj, m):
             continue
         if _address(obj) in drawn:
             spots[round(m.e), round(m.f)].append((m.e, m.f, _address(obj)))
-        else:
+        # 一个字都没有的文字对象（腾讯的权益变动表里到处都是）没有宽度，不是又印了一遍。
+        elif raw.FPDFPageObj_GetBounds(obj, left, bottom, right, top) and right.value - left.value > 0.5:
             spare.append((m.e, m.f))
     found: set = set()
     for x, y in spare:
@@ -2039,6 +2041,39 @@ def _longest(line: Line, first: float, others: list[float]) -> bool:
     return bool(others) and end > max(others) and end - line.x0 > 0.6 * (first - line.x0)
 
 
+def _weight(seg: Seg) -> float:
+    """几成的字是粗的。有汉字的只看汉字：夹着的数字、英文常常是另一种字体。"""
+    chars = [c for c in seg.chars if c.c > "\u2e80"] or seg.chars
+    return sum(c.bold for c in chars) / len(chars)
+
+
+def _same_weight(above: Line, line: Line) -> bool:
+    """上下两截项目名印得一样粗。后面的数不看：港股的报表本期那一列印粗、去年的不印粗，有数的那一行整行算下来就不粗了。
+
+    一个名字里粗细换来换去的（招商银行），看下半截是不是缩进去了。
+    """
+    return abs(_weight(above.segs[0]) - _weight(line.segs[0])) < 0.4 or (
+        above.bold == line.bold and line.x0 - above.x0 > 0.5 * line.size)
+
+
+def _heads_a_group(above: Line, line: Line, after: Line | None) -> bool:
+    """上一行是小标题（「收到其他与经营活动有关的现金」「累计摊销」「截至……止年度」），这一行是它下面的头一项。
+
+    折成两行的名字，下半截缩进了，再下面一项多半回到最左边；这一行和再下面一项（after）缩进得一样多的，是一组。名字恰好
+    也这样折的：上半截话没说完（「……且其变动计入」），或者下半截贴着它，比两项之间近。
+    """
+    title = above.segs[0].text
+    if _A_PERIOD.match(title):
+        return not _GOES_ON.match(line.text)
+    if after is None or after.page != line.page or line.x0 - above.x0 < 0.5 * line.size or (
+            abs(after.x0 - line.x0) > 0.3 * line.size):
+        return False
+    if _PAIRED.match(line.segs[0].text) or _GOES_ON.match(line.text) and after.text[:1] == line.text[:1]:
+        return True  # 「與收益相關」「與資產相關」
+    return (_WHOLE_NAME.search(title) is not None and not _GOES_ON.match(line.text)
+            and line.base - above.base > 0.9 * (after.base - line.base))
+
+
 def _sticks_up(lines: list[Line], flags: list[bool], at: int) -> bool:
     """这一行没有数，离上一行比两行数之间近得多：是上一行的项目名折下来的。都折了行的，看它和下一行数中间空得大不大。"""
     up = lines[at].base - lines[at - 1].base
@@ -2065,7 +2100,7 @@ def _hangs_from(above: Line, last: Line, line: Line, first: float, others: list[
     indent = line.segs[0].x0 - above.segs[0].x0
     return (len(line.segs) == 1 and (0.5 * line.size if not near else -0.5 * line.size) < indent < 3 * line.size
             and (_longest(last, first, others) or _full(last, first, others))
-            and above.page == line.page and line.base - last.base < 2.4 * line.size and above.bold == line.bold
+            and above.page == line.page and line.base - last.base < 2.4 * line.size and _same_weight(above, line)
             and not re.search(r"[：:]$", above.segs[0].text)
             and not re.search(
                 rf"^(?:[–—－\-•‧·]|[(（](?:[0-9a-z]{{1,3}}|[{_CN}]{{1,3}})[)）]|其中|[注註])|[：:]$", line.text))
@@ -2145,10 +2180,14 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
                      or bool(re.match(r"[及和與与的之）、，]", row[0]))
                      # 「…损益的其他全面」「（亏损）╱收益：」
                      or row[0][:1] in ("（", "(") and _longest(above, first, others))
-            wraps = wraps and not re.search(r"[：:]$", before[0]) and above.bold == line.bold
+            # 话没说完的、「的」字开头的、「（「以公允价值计量…」）」这种给前面那几个字起简称的，粗细不一样也是接着的
+            short = row[0][:2] in ("（「", "（“")
+            wraps = (wraps or short) and not re.search(r"[：:]$", before[0]) and (
+                _same_weight(above, line) or bool(_UNFINISHED.search(before[0])) or row[0][:1] in ("的", "之") or short)
+            inside = re.search(r"[（(][^）)]*$", before[0]) is not None  # 「（每股面值……，」停在括号里
             if (row[0] and before[0] and not was and not any(before[1:]) and wraps and above.page == line.page
-                    and line.base - above.base < 2.4 * line.size
-                    and not re.match(rf"[–—－\-•‧·]|[(（](?:[0-9a-z]{{1,3}}|[{_CN}]{{1,3}})[)）]", row[0])):
+                    and line.base - above.base < 2.4 * line.size and (inside or not _AN_ITEM.match(row[0]) and
+                        not _heads_a_group(above, line, body[at + 1][0] if flag and at + 1 < len(body) else None))):
                 row[0] = join_text(before[0], row[0])
                 merged.pop()
         merged.append((line, flag, row))
@@ -2168,6 +2207,17 @@ _UNFINISHED = re.compile(r"[、，及和與与或的之於于為为由以按－]
 
 
 _CN = "零〇一二三四五六七八九十"
+# 自己起头的一项，不是上一行的名字折下来的。
+_AN_ITEM = re.compile(
+    rf"[–—－\-•‧·]|[(（](?:[0-9a-z]{{1,3}}|[{_CN}]{{1,3}})[)）]|其中|[减減加][:：]|\d{{1,2}}[.．、](?!\d)")
+_PAIRED = re.compile(r"(?:基本|[攤摊]薄|稀[释釋]|[期年][初末])(?:$|[（(余餘數数])")  # 每股收益、账面价值下面成对的两项
+_GOES_ON = re.compile(r"[（(，、及和與与的之]|可行使")
+_A_PERIOD = re.compile(
+    r"(?:截至.{4,20}止(?:年度|.{1,4}[个個]月|.{0,3}季度)|[於于]?.{4}年.{1,3}月.{1,3}日)(?:\s?[－–-].*)?$")
+# 说完整了的名字。折断的上半截多半停在半句话上：「……且其变动计入」「归属于母公司股东的其他综合」。
+_WHOLE_NAME = re.compile(
+    r"(?:[现現]金|流量|[资資][本产產]|[负負][债債]|[摊攤][销銷]|[准準][备備]|[价價]值|[计計]量|收益|盈利|溢利|利[润潤]|[亏虧][损損]"
+    r"|分[类類]|工具|合[计計][数數]?|票[据據]|[权權损損]益|投[资資]|款[项項]|[业業][务務]|[补補][贴貼助])(?:/?[（(][^）)]*[）)])?$")
 # 讲期间、单位的表头：常常一句管几列。
 _PERIOD = re.compile(
     r"\d{4}年?|[零〇一二三四五六七八九]{4}年|^二[零〇][零〇一二三四五六七八九]{2}$|止|[日月]$|人民[币幣]|[百千][万萬]?元|[审審][核计計]")
@@ -2755,6 +2805,7 @@ class Block:
     full: bool = False         # 最后一行写到了右边，下一页可能接着
     small: bool = False        # 字比正文小一截，是脚注
     leads: str = ""            # 大标题后面没有字，紧跟着小标题：那个小标题（select.choose 标的）
+    lead: int = 0              # 网页上段首加粗的那一整句有几个字：年报的风险一条一段，头一句就是这一条说什么
     base: float = field(default=0.0, compare=False)  # 段落末一行的基线，排这一页的先后用
 
 
