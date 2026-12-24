@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from researchlib.filings import NotWanted
-from researchlib.filings.calls import convert, gist, held, lead, markdown, split, turns
+from researchlib.filings.calls import convert, gist, held, lead, markdown, speakers, split, turns
 
 GREETING = "Good day, and welcome to the Example Toys third quarter call. All lines have been placed on mute."
 FIRST = "Our first question comes from Mary Major with Example Bank. Please go ahead."
@@ -113,6 +113,16 @@ def test_an_interview_has_one_section_per_question():
         "## Questions and answers", "### What brought shoppers back to your stores this year?", f"### {WHY}",
         f"### {STORES}"]
     assert "**Alex Host:** How so?" in body and "**Jane Doe:** The machines are cheap to run." in body
+
+
+def test_who_asks_and_who_answers():
+    """挑公司自己的话的时候，来提问的人说的不要，他追问的几句也不要。"""
+    body = scene(
+        "Jane Doe", CEO, OPENING, "Operator", FIRST, "Mary Major", "Example Bank - Analyst", WHY, "Jane Doe", CEO,
+        FREIGHT, "Mary Major", "Example Bank - Analyst", "Will that freight bill come back next year?", "Jane Doe",
+        CEO, "No.", "Operator", SECOND, "Paul Minor", "Sample Securities - Analyst", STORES, "Jane Doe", CEO, FORTY)
+    assert speakers(body) == {"Mary Major": True, "Jane Doe": False, "Paul Minor": True}
+    assert speakers(said(*TALK)) == {"Alex Host": True, "Jane Doe": False}
 
 
 def test_a_title_is_a_question_that_can_be_read_alone():

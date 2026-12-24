@@ -27,6 +27,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
@@ -41,7 +42,8 @@ from researchlib.config import Settings
 from researchlib.db import prepare
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.filings import RELATIONS as TALKS
-from researchlib.filings import books, glossary, told
+from researchlib.filings import TALK as INTERVIEWS
+from researchlib.filings import books, calls, glossary, told
 from researchlib.filings.books import Filing, Paper
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.ledger import YEAR
@@ -59,8 +61,13 @@ STATUSES = ("ok", "draft")
 LIMIT = 12
 # 年报以后出的那一份，成句的话不到这么多字就不读：A 股的三季报只有表。
 LATER_LEAST = 1500
-# 投资者问答一年十来份，读最近一份财报以前这么久的：很久没登的，说的事多半过去了。
+# 管理层当场说的：投资者问答、业绩电话会、访谈。读最近一份财报以前这么久的：很久没登的，说的事多半过去了。
+SPOKEN = (RELATIONS, CALL, TALK)
 RECENT = timedelta(days=300)
+# 一种最多读几份，没写的一份。投资者问答一年十来份，一份几千字，都读；访谈一份四五万字，一场多半只谈一块业务。
+UP_TO = {RELATIONS: 100, TALK: 2}
+# 隔几天、一两个月就有新的一份，不为它重挑。电话会不在里面：一季一场，讲的就是刚出的那份财报。
+OFTEN = {RELATIONS: TALKS, TALK: INTERVIEWS}
 # 一段不到这么多字的不给：「股东应注意」「下表载列」。
 LEAST = 30
 # 一家最多给模型这么多字。只有摩根大通一家超过，后面都是风险敞口的明细。
@@ -87,7 +94,8 @@ COPYING = """怎么抄：
 - say 从编号 at 那一段里照抄，一个字、一个标点都不改，英文的也不译。一处最多 LONGEST 个汉字，英文最多 WORDS 个词，说明白
   了就停。
 - 中间有没用的，跳过去，用「……」接上，一处最多跳一次，跳过以后意思不能变。
-- 单独拿出来要读得懂：「该模式」「上述」不知道指什么的，从说清楚的地方抄起。"""
+- 单独拿出来要读得懂：「该模式」「上述」不知道指什么的，从说清楚的地方抄起。电话会上是口头说的，寒暄、垫话不抄，从说
+  到事情的那一句抄起。"""
 COPYING = COPYING.replace("LONGEST", str(LONGEST)).replace("WORDS", str(LONGEST_WORDS))
 
 # 例子里的公司是编的，两步用同一家。
@@ -116,9 +124,9 @@ _LEARN = {
 # 先海选、再定稿，各问一次。一遍挑完试过几版：通读几万字的时候顾不上几处之间比，台积电漏掉「客户先付钱留产能」，
 # 茅台混进「前五名供应商占 38%」。先写下懂行的人觉得最要紧的几件事，原话一件一件挂在下面：不挂的时候定稿常把最要紧
 # 的那处丢了，留下一堆数。
-PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户给你的是这家公司自己写的话，一段一个编号：最近的财报，有的还有招
-股书、管理层回答投资者的记录。收入、利润这些数，各块业务各占多少，读者在页面别处看得到；这里要从公司自己的话里弄懂这门
-生意。
+PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户给你的是这家公司自己的话，一段一个编号：最近的财报，有的还有招股
+书、管理层回答投资者的记录、业绩电话会和访谈上说的（小标题写着分析师问的是什么）。收入、利润这些数，各块业务各占多少，读
+者在页面别处看得到；这里要从公司自己的话里弄懂这门生意。
 
 分两步做：
 1. 先不看材料。一个懂这家公司、懂这一行的人，要把它讲给外行的朋友听，最要紧的是哪五六件事？一件写一句 point，写这家公
@@ -127,8 +135,9 @@ PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户给�
    眼下的麻烦在最后。
 2. 再通读材料，一件一件替它找公司自己的话，写进这件事的 found。一件找一到三处，哪一处说得最明白，后面会再挑。注、脚
    注、表格下面的说明里常有最实在的话。材料没有具体说到的，found 空着，不拿口号和光秃秃的数去填。材料里讲到一件要紧的
-   事，前面没想到的，补一件进去。生意怎么转，看年报和招股书；哪里变差了、在改什么，看最近的财报和投资者问答。招股书是上
-   市那年写的：一直没变的做法、规则照抄，那时候的数、计划和后来变了的做法不抄。
+   事，前面没想到的，补一件进去。生意怎么转，看年报和招股书；哪里变差了、为什么、在改什么，看最近的财报、投资者问答和电
+   话会：分析师追着问的，多半就是眼下最让人担心的。招股书是上市那年写的：一直没变的做法、规则照抄，那时候的数、计划和后
+   来变了的做法不抄。
 
 只交回一个 JSON 对象，别的话不写。比如一家虚构的连锁快餐公司：
 EXAMPLE
@@ -232,11 +241,38 @@ class Passage(NamedTuple):
     body: str
 
 
+def _answers(conn, paper: Paper, rows: Iterable[Mapping]) -> list[Passage]:
+    """逐字稿里管理层说的，名字不带上。分析师问的那几句拿掉：抄进「公司自述」，就成了公司自己说的。他问的是什么，小标题
+    里写着。"""
+    asks = calls.speakers(
+        conn.execute("SELECT body_md FROM articles WHERE id = %s", (paper.id,)).fetchone()["body_md"])
+    found: list[Passage] = []
+    heading, asking = None, False
+    for row in rows:
+        if row["heading"] != heading:
+            heading, asking = row["heading"], False
+        said = []
+        for line in row["body"].split("\n"):
+            name, _colon, rest = line.partition(": ")
+            if name in asks:
+                asking, line = asks[name], rest
+            if not asking and told(line):
+                said.append(line)
+        text = "\n".join(said)
+        if len(text) >= LEAST:
+            found.append(Passage(paper, row["ord"], heading or "", text, row["body"]))
+    return found
+
+
 def prose(conn, filing: Filing | Paper) -> list[Passage]:
     """一份里讲生意的话，按原文的顺序。"""
+    rows = conn.execute(
+        "SELECT ord, heading, body FROM article_chunks WHERE article_id = %s AND lang = '' ORDER BY ord",
+        (filing.id,)).fetchall()
+    if getattr(filing, "kind", "") in (CALL, TALK):
+        return _answers(conn, filing, rows)
     found = []
-    for row in conn.execute(
-        "SELECT ord, heading, body FROM article_chunks WHERE article_id = %s AND lang = '' ORDER BY ord", (filing.id,)):
+    for row in rows:
         heading = as_filed(row["heading"] or "")
         if any(_NOT_TOLD.search(level) for level in heading.split(" › ")):
             continue
@@ -247,14 +283,11 @@ def prose(conn, filing: Filing | Paper) -> list[Passage]:
 
 
 def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> list[Passage]:
-    """读哪几段：最近一份年报，和它以后出的最新一份有话说的；再读最近的投资者问答，别的（招股书）每种一份。filings、
-    papers 是一家公司的，新的在前（books.load、books.papers）。
+    """读哪几段：最近一份年报，和它以后出的最新一份有话说的；再读别的几种（UP_TO）：招股书、港股年报的几章、最近的投资
+    者问答、最近一场业绩电话会和两场访谈。filings、papers 是一家公司的，新的在前（books.load、books.papers）。
 
     同一年又有年报又有业绩公告的（拼多多、台积电），年报晚发，排在前面，用的是它。没有年报的读最新一份。
-
-    逐字稿不读：一份四五万字，放进来能不能挑得更好还没试过，登着逐字稿的十二家却都要跟着重挑一遍。
     """
-    papers = [one for one in papers if one.kind not in (CALL, TALK)]
     year = next((one for one in filings if one.span == YEAR), None)
     chosen = prose(conn, year) if year else []
     for one in filings:
@@ -265,11 +298,13 @@ def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> li
             chosen += later
             break
     last = max((one.published_at for one in (*filings, *papers) if one.published_at), default=None)
-    kinds = set()
+    count: Counter[str] = Counter()
     for one in papers:
-        if last - one.published_at <= RECENT if one.kind == RELATIONS else one.kind not in kinds:
+        if one.kind in SPOKEN and last - one.published_at > RECENT:
+            continue
+        count[one.kind] += 1
+        if count[one.kind] <= UP_TO.get(one.kind, 1):
             chosen += prose(conn, one)
-        kinds.add(one.kind)
     size = 0
     for at, passage in enumerate(chosen):
         size += len(passage.text)
@@ -523,18 +558,22 @@ def read(passages: Iterable[Passage]) -> list[int]:
     return list(dict.fromkeys(one.filing.id for one in passages))
 
 
-def _split(passages: Iterable[Passage]) -> tuple[dict[int, str], dict[int, str]]:
-    """读的是哪几份：({财报和招股书的编号: 标题}, {投资者问答的编号: 标题})。"""
-    rest, talks = {}, {}
+def _split(passages: Iterable[Passage]) -> tuple[dict[int, str], dict[str, dict[int, str]]]:
+    """读的是哪几份：({编号: 标题}, 隔不久就有新的那几种（OFTEN）{哪一种: {编号: 标题}})。"""
+    rest: dict[int, str] = {}
+    often: dict[str, dict[int, str]] = {}
     for one in passages:
-        (talks if getattr(one.filing, "kind", "") == RELATIONS else rest)[one.filing.id] = one.filing.title
-    return rest, talks
+        kind = getattr(one.filing, "kind", "")
+        (often.setdefault(kind, {}) if kind in OFTEN else rest)[one.filing.id] = one.filing.title
+    return rest, often
 
 
 def same(before: Iterable[int], passages: Sequence[Passage]) -> bool:
-    """上次读过这几份了，不用重挑。投资者问答隔几天就有新的一份，不为它重挑；上次一份问答也没读过的才算少读了。"""
-    rest, talks = _split(passages)
-    return rest.keys() <= set(before) and (not talks or bool(talks.keys() & set(before)))
+    """上次读过这几份了，不用重挑。投资者问答、访谈隔不久就有新的一份，不为它重挑；上次这一种一份也没读过的才算少读
+    了。"""
+    known = set(before)
+    rest, often = _split(passages)
+    return rest.keys() <= known and all(ids.keys() & known for ids in often.values())
 
 
 def _by_company(rows: Iterable[Filing | Paper]) -> dict[int, list]:
@@ -572,10 +611,10 @@ def due(
     for row in companies:
         passages = reading(conn, filings.get(row["id"], ()), papers.get(row["id"], ()))
         if passages and not done(row["id"], passages):
-            rest, talks = _split(passages)
+            rest, often = _split(passages)
             jobs.append({
                 "id": row["id"], "title": row["name_zh"], "chars": sum(len(one.text) for one in passages),
-                "papers": [*rest.values(), *([f"投资者问答 {len(talks)} 份"] if talks else [])]})
+                "papers": [*rest.values(), *(f"{OFTEN[kind]} {len(ids)} 份" for kind, ids in often.items())]})
     return jobs
 
 
