@@ -15,6 +15,8 @@ class ParsedDoc:
     body_md: str
     raw_meta: dict
     image_refs: list[tuple[str, Path | None]]
+    # 跟帖子一起发的文件（researchlib.attachments）：(正文里的地址, 文件名, 归档里的文件)。
+    file_refs: list[tuple[str, str, Path | None]] = field(default_factory=list)
 
 
 @dataclass
@@ -31,6 +33,9 @@ class IngestReport:
     images_stored: int = 0
     images_linked: int = 0
     images_missing: int = 0
+    # 跟帖子一起发的文件（PDF、电子书、Word）：正文里提到几个，其中归档里没有的几个。
+    files_linked: int = 0
+    files_missing: int = 0
     # 写入后认出是库里已有的同一篇（另一条路径导入过，或同一作者在别的来源发过）。
     duplicates: int = 0
     # 新正文像删除提示、或比库里短一半以上：没有替换，只把这一版记进 article_revisions。
@@ -53,6 +58,8 @@ class IngestReport:
             f"挂上文章的图片: {self.images_linked}",
             f"缺失图片引用: {self.images_missing}",
         ]
+        if self.files_linked or self.files_missing:
+            lines.append(f"挂上文章的附件: {self.files_linked}（归档里缺 {self.files_missing} 个）")
         if self.removed_notes:
             lines.append(f"删掉说明文件: {self.removed_notes}（归档的 README、INDEX 不是文章）")
         if self.errors:

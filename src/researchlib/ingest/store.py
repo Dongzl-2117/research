@@ -7,6 +7,7 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
+from researchlib.attachments import sync_article_files
 from researchlib.author_voice import POSTER_FIELDS, archive_poster_fields, is_guest
 from researchlib.boilerplate import EMPTY, Profile, clean_markdown, image_hashes, profile_for, search_text
 from researchlib.chunks import replace_chunks, replace_ocr_chunks
@@ -75,6 +76,12 @@ def store_documents(
             status, article_id, stored, linked, missing, duplicate = _store_one(
                 conn, source, doc, data_dir, matcher
             )
+            if status != "held":
+                lacking = sync_article_files(
+                    conn, article_id=article_id, source_id=source.id, data_dir=data_dir, refs=doc.file_refs
+                )
+                report.files_linked += len(doc.file_refs) - lacking
+                report.files_missing += lacking
             conn.commit()
         except Exception as exc:
             report.errors.append(f"{doc.external_id}: {exc}")

@@ -2,20 +2,20 @@
 
 这个库的第一件事是保存全文。知识星球和公众号的原文随时可能被作者删掉，库里这份就是唯一的一份，所以要有备份，而且要定期确认备份真的恢复得出来。
 
-全文、段落块、公司提及、摘要、观点、问库记录都在 Postgres 的 `pgdata` 卷里；图片在 `./data/images`。`config/` 下的配置在 git 里。`.env` 里有口令，不进备份，自己另存一份。
+全文、段落块、公司提及、摘要、观点、问库记录都在 Postgres 的 `pgdata` 卷里；图片在 `./data/images`，跟帖子一起发的文件（PDF、电子书）在 `./data/files`。`config/` 下的配置在 git 里。`.env` 里有口令，不进备份，自己另存一份。
 
 ## 定时脚本
 
 | 脚本 | 做什么 |
 | --- | --- |
-| `scripts/backup.sh` | `pg_dump` 导出一份（custom 格式），用 `pg_restore --list` 读一遍确认完整，再增量同步图片。导出保留 7 天（`KEEP_DAYS`；11-20 以前留 30 天，单份导出涨到 1.5 GB 以后 40 份占了 44 GB，把 Mac mini 的盘占到只剩 970 MB）。导出与篇数共享一个 PostgreSQL 快照，图片同步成功后公布带 v2 标记的导出与篇数文件。自动上线遇到带新迁移的提交，上线前也跑一次（见 [deploy.md](deploy.md)「更新」） |
+| `scripts/backup.sh` | `pg_dump` 导出一份（custom 格式），用 `pg_restore --list` 读一遍确认完整，再增量同步图片和附件。导出保留 7 天（`KEEP_DAYS`；11-20 以前留 30 天，单份导出涨到 1.5 GB 以后 40 份占了 44 GB，把 Mac mini 的盘占到只剩 970 MB）。导出与篇数共享一个 PostgreSQL 快照，图片同步成功后公布带 v2 标记的导出与篇数文件。自动上线遇到带新迁移的提交，上线前也跑一次（见 [deploy.md](deploy.md)「更新」） |
 | `scripts/restore-check.sh` | 把最新一份导出恢复到本次专用临时库，v2 导出的恢复篇数必须与快照完全相等；旧档沿用原先的篇数下限。完成后清理临时库。不碰正式库 |
 | `scripts/crawl-fangwei-mp.sh` | 方伟公众号抓取：和孤独进化体同一条路，容器里的 `research-crawl-wechat` 查最新文章，正文从公众号原文页取，写进 `data/inbox/fangwei-mp` 并导入（`--origin crawl`）；再把以前入库的老文章按原文页摆图一批（`research-place-wechat-images`，`PLACE_LIMIT` 默认 50 篇，不花钱），下载外链图片，新文章当场识图、整理判断、写摘要、给段落打分（`research-process-new`，见 [ingest.md](ingest.md)「新抓进来的当场处理」）。11 月 7 日以前用仓库外的 `dl.py`（极致了按段估图位置的正文），它写下的归档照旧每次重新导入 |
 | `scripts/crawl-fangwei-zsxq.sh` | 方伟知识星球增量抓取（仓库里的 `scripts/zsxq/dl.py`，11-14 以前放在 `data/inbox/fangwei-zsxq/dl.py`、不在仓库里；数据写进 `data/inbox/fangwei-zsxq`；令牌 `ZSXQ_ACCESS_TOKEN` 和星球 ID `ZSXQ_GROUP_ID` 在 `~/zsxq/zsxq.env`），导入（`--origin crawl`），新帖当场识图、整理判断、写摘要、给段落打分（`research-process-new`），再补标题 |
 | `scripts/crawl-gudujinhuati.sh` | 孤独进化体公众号抓取：容器里的 `research-crawl-wechat` 向极致了查最新文章（每次约 0.14 元，仓库根 `.env` 的 `DAJIALA_KEY`），正文从公众号原文页取，写进 `data/inbox/gudujinhuati` 并导入（`--origin crawl`）；再下载外链图片，新文章当场处理（`research-process-new`）。见 [ingest.md](ingest.md)「公众号定时抓取」「新抓进来的当场处理」 |
 | `scripts/crawl-stratechery.sh` | Stratechery 白天那次抓取（11-20 起，Zhilin：「白天再加一次」）：读 `.env` 的 `STRATECHERY_RSS_URL`（不花钱，没设就跳过、记成功），导入、下图，新文章当场译制、整理判断、写摘要、打分（`research-process-new`）。夜间任务开头照旧再抓一次 |
 | `scripts/crawl-latepost.sh` | 晚点LatePost 抓取：同一条路，每天两次，平时只查最新一页（`MAX_NEW` 默认 10；停过几天自己往前翻、每月多往前核几页，见 [ingest.md](ingest.md)「公众号定时抓取」），写进 `data/inbox/latepost` 并导入；再下载外链图片，这次新进来的当场处理（`research-process-new`，`PROCESS_NEW=0` 就跳过）。历史回填不在这个脚本里，见 [ingest.md](ingest.md)「晚点LatePost」 |
-| `scripts/crawl-filings.sh` | 公司财报：到港交所披露易、巨潮资讯网、美国证监会查 `config/filings.yaml` 里的公司有没有新财报，下载、转成文字入库（美股要先设 `SEC_CONTACT_EMAIL`），抓取不调模型；抓完给公司页概览上新摆出来的英文原因配中文（`research-filings-chinese`，头一次两三美分，平常是零），给出了新财报的公司重挑「公司自述」（`research-filings-words`，一家不到两美分，一晚最多 12 家）。一次最多 90 分钟（`MAX_MINUTES`），没做完的第二天接着做。见 [filings.md](filings.md) |
+| `scripts/crawl-filings.sh` | 公司财报：到港交所披露易、巨潮资讯网、美国证监会查 `config/filings.yaml` 里的公司有没有新财报，下载、转成文字入库（美股要先设 `SEC_CONTACT_EMAIL`），抓取不调模型；抓完给公司页概览上新摆出来的英文原因配中文（`research-filings-chinese`，头一次两三美分，平常是零），给出了新财报的公司重挑「公司自述」和论点下面的「公司说」（`research-filings-words`，一家三四美分，一晚最多 12 家）。一次最多 90 分钟（`MAX_MINUTES`），没做完的第二天接着做。见 [filings.md](filings.md) |
 | `scripts/nightly.sh` | 夜间补齐，见下面 |
 
 都通过 `docker compose exec` 在容器里跑，不需要在宿主机装 Postgres 客户端。
@@ -32,11 +32,12 @@ BACKUP_DIR/
   db/research-20261020-031700.dump
   db/research-20261020-031700.dump.articles
   images/<来源>/<内容哈希>
+  files/<来源>/<内容哈希>
   backup.log
   restore-check.log
 ```
 
-图片按内容哈希存，同名就是同一张，同步只增不删，库里误删了的图在备份里还在。
+图片和附件按内容哈希存，同名就是同一份，同步只增不删，库里误删了的在备份里还在。
 
 ## 夜间补齐
 
@@ -137,6 +138,7 @@ for s in punctuation_ignore seg_with_duality multi_short; do
 done
 docker compose exec -T db pg_restore -U research -d research --no-owner < /Volumes/备份盘/research/db/research-20261020-031700.dump
 rsync -a /Volumes/备份盘/research/images/ ./data/images/
+rsync -a /Volumes/备份盘/research/files/ ./data/files/
 docker compose up -d
 ```
 

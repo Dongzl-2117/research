@@ -59,7 +59,7 @@
 .told h3 { margin: 0; color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.7; }
 .told p { margin: 0; font-size: 15px; line-height: 1.7; }
 .told .told-en { overflow: hidden; margin-top: 2px; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-.told-from { margin-left: 4px; color: var(--ink-4); font-size: 12px; }
+.told-from { color: var(--ink-4); font-size: 12px; white-space: nowrap; }
 
 /* 最近一期财报。一块业务一行：名字、占收入几成、比上年同期，公司自己说为什么。 */
 .block-note a { color: var(--accent-ink); }
@@ -114,12 +114,13 @@ a.fb-name:hover { color: var(--accent); }
   .fb-net .fb-part { grid-template-columns: 15em 206px minmax(0, 1fr); }
 }
 
-/* 论点下面，财报里对得上的那个数。 */
+/* 论点下面：公司自己怎么说，财报里对得上的那个数。左边一格标签，右边是话和数。 */
 .argue-filing { margin: -6px 0 0; padding: 0 16px 14px; }
-.argue-filing a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; color: var(--ink-2); font-size: 13.5px; line-height: 1.7; }
+.argue-filing a { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 0 9px; color: var(--ink-2); font-size: 13.5px; line-height: 1.7; }
 .argue-filing a:hover { color: var(--accent); }
-.argue-filing b { padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; font-weight: 600; line-height: 1.6; }
-.argue-filing small { color: var(--ink-4); font-size: 12px; }
+.argue-filing b { justify-self: start; align-self: start; margin-top: 2px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; font-weight: 600; line-height: 1.6; }
+.argue-filing small { color: var(--ink-4); font-size: 12px; white-space: nowrap; }
+.argue-en { overflow: hidden; grid-column: 2; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 公司页「财报」：几年的数。窄屏横着滑，项目那一列不动。 */
 .fy-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }

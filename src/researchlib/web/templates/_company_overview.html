@@ -1,5 +1,5 @@
 {# 公司页「概览」：公司在财报里怎么讲自己，最近一期财报，各位作者现在怎么看（态度图 + 最近几条和讲机制的几条判断），
-   可能错在哪、该盯什么，再是主要论点。没有判断的只有前两块。只排库里已有的，不调模型。 #}
+   再是主要论点。没有判断的只有前两块。只排库里已有的，不调模型。 #}
 {% if told %}{% include "_company_told.html" %}{% endif %}
 {% if filing %}{% include "_filing_brief.html" %}{% endif %}
 {% macro brief_list(rows) %}
@@ -52,7 +52,7 @@
       <p class="brief-sub">讲机制的</p>
       {{ brief_list(author.mechanism) }}
       {% endif %}
-      {% if author.count > author.latest | length %}<p class="brief-more"><a href="{{ author.href }}">看全部 {{ author.count }} 条</a></p>{% endif %}
+      {% if author.count > author.latest | length %}<p class="brief-more"><a href="{{ author.href }}">看全部 {{ author.count }} 条</a>{% if author.counts.negative %}<a href="{{ author.against }}">看淡的 {{ author.counts.negative }} 条</a>{% endif %}</p>{% endif %}
     </article>
     {% endfor %}
   </div>
@@ -69,58 +69,6 @@
     {% endfor %}
   </ul>
   {% endif %}
-</section>
-{% endif %}
-{% macro doubt_list(groups) %}
-<ul class="doubt-list">
-  {% for group in groups %}
-  <li><a href="{{ group.href }}"><span class="doubt-text">{{ group.text }}</span><span class="doubt-who">{{ group.authors | join("、") }}{% if group.date[:1].isdigit() %} · <time class="num">{{ group.date }}</time>{% endif %}{% if group.count > 1 %} · 提到 <span class="num">{{ group.count }}</span> 次{% endif %}</span></a></li>
-  {% endfor %}
-</ul>
-{% endmacro %}
-{% if doubts and not doubts.empty %}
-<section class="doubt-block" id="doubts" aria-labelledby="doubt-h">
-  <div class="block-head">
-    <h2 id="doubt-h">可能错在哪、该盯什么</h2>
-    <p class="block-note">从各条判断里摘出来合并的，模型摘、没核对；点一条到原句</p>
-  </div>
-  <div class="doubt-grid">
-    {% if doubts.falsifiers %}
-    <div class="doubt-part">
-      <h3>推翻条件</h3>
-      {{ doubt_list(doubts.falsifiers) }}
-    </div>
-    {% endif %}
-    {% if doubts.risks %}
-    <div class="doubt-part">
-      <h3>反复提到的风险</h3>
-      {{ doubt_list(doubts.risks) }}
-    </div>
-    {% endif %}
-    {% if doubts.bearish %}
-    <div class="doubt-part">
-      <h3>看淡和两面的判断</h3>
-      <ul class="doubt-list">
-        {% for item in doubts.bearish %}
-        <li><a href="{{ item.href }}"><span class="doubt-text">{{ item.judgment }}</span><span class="doubt-who">{{ item.author }}{% if item.date[:1].isdigit() %} · <time class="num">{{ item.date }}</time>{% endif %}{% if item.stance_label %} · {{ item.stance_label }}{% endif %}</span></a></li>
-        {% endfor %}
-      </ul>
-      {% if doubts.bearish_total > doubts.bearish | length %}<p class="brief-more"><a href="{{ doubts.negative_href }}">看全部看淡的判断</a>（看淡和两面共 <span class="num">{{ doubts.bearish_total }}</span> 条）</p>{% endif %}
-    </div>
-    {% endif %}
-    {% if doubts.metrics or doubts.datapoints %}
-    <div class="doubt-part">
-      <h3>该盯的指标</h3>
-      {% if doubts.metrics %}{{ doubt_list(doubts.metrics) }}{% endif %}
-      {% if doubts.datapoints %}
-      <details class="doubt-data">
-        <summary>作者文中引用的数字 <span class="num">{{ doubts.datapoints | length }}</span> 条（没核对财报）</summary>
-        {{ doubt_list(doubts.datapoints) }}
-      </details>
-      {% endif %}
-    </div>
-    {% endif %}
-  </div>
 </section>
 {% endif %}
 {% if theses %}
@@ -165,7 +113,8 @@
           <p class="argue-go"><a href="{{ thesis.href }}">只看这条论点下的 {{ thesis.articles | length }} 条判断</a></p>
         </div>
       </details>
-      {% if thesis.filing %}<p class="argue-filing"><a href="{{ thesis.filing.href }}"><b>财报</b><span class="num">{{ thesis.filing.text }}</span>{% if thesis.filing.when %}<small>{{ thesis.filing.when }}</small>{% endif %}</a></p>{% endif %}
+      {% if thesis.told %}<p class="argue-filing"><a href="{{ thesis.told.href }}"><b>公司说</b><span{% if thesis.told.english and not thesis.told.zh %} lang="en"{% endif %}>{{ thesis.told.zh or thesis.told.text }} <small>{{ thesis.told.filing }}</small></span>{% if thesis.told.zh %}<span class="argue-en" lang="en" title="{{ thesis.told.text }}">{{ thesis.told.text }}</span>{% endif %}</a></p>{% endif %}
+      {% if thesis.filing %}<p class="argue-filing"><a href="{{ thesis.filing.href }}"><b>财报</b><span class="num">{{ thesis.filing.text }}{% if thesis.filing.when %} <small>{{ thesis.filing.when }}</small>{% endif %}</span></a></p>{% endif %}
     </li>
     {% endfor %}
   </ol>

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, company_brief
+from researchlib import ask_forms, ask_layout, attachments, company_brief
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import active_ids
@@ -30,7 +30,7 @@ from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_row
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
 from researchlib.feedback import citation_hash
-from researchlib.filings import books, in_chinese, in_their_words, is_filing
+from researchlib.filings import books, in_chinese, in_their_words, is_filing, on_theses
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
 from researchlib.filings.article import to_html as filing_html
@@ -845,6 +845,7 @@ def _article_view(request: Request, article_id: int, mode: str):
         if is_filing(article["raw_meta"]):
             return _filing_view(request, conn, article, source, sources)
         images = queries.article_images(conn, article_id)
+        files = queries.article_files(conn, article_id) if "files/" in (article["body_md"] or "") else []
         if article["duplicate_of"] is None:
             # 这一篇的图片文字若还是原始识别行，先整理（不调模型）。不扫别的文章。
             new_hash = refresh_article_ocr(conn, article_id)
@@ -960,6 +961,8 @@ def _article_view(request: Request, article_id: int, mode: str):
         ocr_texts,
         host=source.author,
     )
+    # 跟帖子一起发的文件：正文里写的是归档里的地址，换成站内的。
+    original_html = attachments.link_html(original_html, attachments.addresses(files))
 
     has_translation = bool(translation and translation.get("body_html"))
     # 原文已改、译文 hash 对不上时仍可展示旧译文，但标 incomplete
@@ -1604,6 +1607,8 @@ def company_page(request: Request, company_id: int):
         else:
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])
+            on_theses.match(
+                conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone)
             context["told"] = in_their_words.present(
                 conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
             context["filing"] = filing_brief.overview(filings, company, zone)
@@ -1846,6 +1851,26 @@ def media(request: Request, storage_path: str):
             "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
             "Referrer-Policy": "no-referrer",
         },
+    )
+
+
+@router.get("/files/{digest}/{name:path}")
+def attached_file(request: Request, digest: str, name: str):
+    """作者跟帖子一起发的文件。PDF 在浏览器里直接看，别的下载；name 只给人看，认的是哈希。"""
+    row = None
+    if len(digest) == attachments.HASH_CHARS and digest.isalnum():
+        with database(request) as conn:
+            row = queries.visible_file(conn, digest, [source.id for source in active_sources(request, conn)])
+    if row is None:
+        raise HTTPException(status_code=404)
+    root = (request.app.state.settings.data_dir / "files").resolve()
+    target = (root / row["storage_path"]).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        raise HTTPException(status_code=404)
+    kind = attachments.TYPES.get(target.suffix, "application/octet-stream")
+    return FileResponse(
+        target, media_type=kind, filename=row["name"],
+        content_disposition_type="inline" if kind == "application/pdf" else "attachment",
     )
 
 

@@ -287,6 +287,28 @@ def media_visible(conn, storage_path: str, source_ids: list[str]) -> bool:
     return any(not hide_from_site(row["raw_meta"], row["title"]) for row in rows)
 
 
+def article_files(conn, article_id: int):
+    """跟这篇一起发的文件（researchlib.attachments）。"""
+    return conn.execute(
+        "SELECT original_ref, name, content_hash FROM article_files WHERE article_id = %s ORDER BY id", (article_id,)
+    ).fetchall()
+
+
+def visible_file(conn, digest: str, source_ids: list[str]):
+    """地址里那几位哈希对着的文件。和图片一样，至少有一篇打得开的文章带着它才给。"""
+    rows = conn.execute(
+        """
+        SELECT f.name, f.storage_path, a.title, a.raw_meta FROM article_files f
+        JOIN articles a ON a.id = f.article_id
+        JOIN sources s ON s.id = a.source_id
+        WHERE left(f.content_hash, %s) = %s AND a.source_id = ANY(%s) AND s.enabled
+        ORDER BY f.id
+        """,
+        (len(digest), digest, source_ids),
+    ).fetchall()
+    return next((row for row in rows if not hide_from_site(row["raw_meta"], row["title"])), None)
+
+
 def image_ocr_texts(conn, article_id: int) -> dict[str, str]:
     """这篇本地图已经识别出的字。按内容哈希，阅读页现查，新识别的刷新就能看见。"""
     rows = conn.execute(

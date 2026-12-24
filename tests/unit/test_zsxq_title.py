@@ -883,18 +883,22 @@ def test_leading_reader_mention_stays_out_of_titles():
 
 
 def test_comment_section_heading_is_not_glued_into_a_title():
-    """只有图的帖：「## 评论里的回复」和下一行「读者问：」不粘成「评论里的回复 读者问」（23860），
-    「读者问：」「作者答：」一行一句。已经写进库的这种标题要重取，切不出一句时打 flash。"""
+    """只有图的帖：「## 评论里的回复」和下一行「读者问：」不粘成「评论里的回复 读者问」（23860）。
+    读者的话不是作者的，作者的回复离开问题也看不懂，都不当标题：线上有三十来篇把读者的评论挂成了方伟的标题。"""
     asked = "分众传媒可以当做一种能对抗通胀同时有5%收益的债券"
     body = f"「图片」\n\n评论里的回复\n\n读者问：{asked}\n\n作者答：应该会被绝大多数公司好\n"
     markdown = "# 「图片」\n\n![](../../images/a.jpg)\n\n## " + body.split("\n\n", 1)[1]
+    digest = "方伟认为分众有线下的局部垄断，但广告预算跟着景气走，不能当债券看。"
     for text in (body, markdown):
-        assert zsxq_display_title("「图片」", body=text) == asked
+        assert zsxq_display_title("「图片」", body=text, when="2026-10-28") == "2026-10-28 短帖"
+        assert zsxq_display_title("「图片」", body=text, summary=digest) == (
+            "分众有线下的局部垄断，但广告预算跟着景气走，不能当债券看"
+        )
     glued = "评论里的回复 读者问"
     assert title_needs_repair(glued)
     assert title_needs_ai(glued)
-    assert zsxq_display_title(glued, body=body) == asked
-    assert stored_zsxq_title(glued, body) == asked
+    assert zsxq_display_title(glued, body=body, summary=digest).startswith("分众有线下的局部垄断")
+    assert stored_zsxq_title(glued, body) is None
     # 前面还有一句可用的话：只切掉小标题，不打 flash。
     assert zsxq_display_title("茅台的护城河在品牌 评论里的回复 读者问", body=body) == "茅台的护城河在品牌"
     assert title_needs_ai("茅台的护城河在品牌 评论里的回复 读者问") is False
@@ -914,9 +918,14 @@ def test_first_paragraph_used_as_title_is_cut_to_its_first_sentence():
     # 第一句就短于 40 字的整句用上。
     short_first = "周转率是单品思维，毛利额是品类结构思维。对货架电商来说，以爆款为核心会让平台越来越像大卖场。"
     assert shorten_long_title(short_first, short_first) == "周转率是单品思维，毛利额是品类结构思维"
-    # 40 个字里没有能收的逗号时收在第一个逗号，不硬切在半个词上。
-    no_comma = "正如你所知道的，沃伦·巴菲特（Warren Buffett）在过去六十年里通过伯克希尔哈撒韦公司创造了惊人的复合回报。"
-    assert shorten_long_title(no_comma, no_comma) == "正如你所知道的"
+    # 40 个字里没有能收的逗号时，往后多看几个字收在整句上。以前收在第一个逗号，标题只剩「正如你所知道的」。
+    no_comma = (
+        "正如你所知道的，沃伦·巴菲特（Warren Buffett）在过去六十年里通过伯克希尔哈撒韦公司创造了惊人的复合回报。"
+        "他的办法人人都能学。"
+    )
+    assert shorten_long_title(no_comma, no_comma) == (
+        "正如你所知道的，沃伦·巴菲特（Warren Buffett）在过去六十年里通过伯克希尔哈撒韦公司创造了惊人的复合回报"
+    )
     # 正文不是从标题开始的长标题（飞书文档名）、英文标题、不到 40 字的标题都不动。
     doc = "硬折扣零售基于用户需求的货品筛选与匹配，实现高的性价比（低价无需以牺牲质量为代价）、周转、ROE 和用户信任"
     assert shorten_long_title(doc, "这份文档先讲选品。") == doc
@@ -1009,7 +1018,8 @@ def test_mini_program_share_link_is_not_a_title():
     assert title_needs_ai(stored)
     # 评论头「方伟Rey（2026-10-31 09:26）」也不当标题：去掉地址以后下一行就是它，以前会截成「方伟Rey2026-10-31 09」。
     assert zsxq_display_title(stored, body=body, when="2026-10-31") == "某某公司：生意够硬"
-    assert stored_zsxq_title(stored, body, when="2026-10-31") == "某某公司：生意够硬"
+    # 评论里的话只在页面上顶着用，不写进库：等摘要和图片里的字有了再起题。
+    assert stored_zsxq_title(stored, body, when="2026-10-31") is None
     # 只有地址和图、也没有摘要：日期兜底，不再把地址当标题。
     assert zsxq_display_title(stored, body=stored + "\n", when="2026-10-31") == "2026-10-31 短帖"
     # 夹在句子里的地址，抽句子时拿掉；标题里带着地址的也重取。
@@ -1121,3 +1131,155 @@ def test_stored_comment_title_and_emoji_need_repair():
     for wordless in ("😃", "？？？", "👍👍"):
         assert title_needs_repair(wordless) and title_needs_ai(wordless), wordless
     assert zsxq_display_title("😃", body="😃\n", when="2026-02-07") == "2026-02-07 短帖"
+
+
+# 线上 27157：转发的头条链接，接口标题是网址的开头。
+LINK = "https://m.example.com/article/7718204524376211983/"
+LINK_BODY = (
+    "# https://m.examp...\n\n"
+    f"[{LINK}...]({LINK}?app=news_article&category_new=__all__&module_name=iOS_tt_others)\n\n"
+    "如果某某公司拿不出来，他融资还是蛮有压力了，三家你追我赶，持续两三年了，每次觉得某个会掉队，三个月后就会回来\n"
+)
+
+
+def test_link_is_never_a_title():
+    """抽句子时断在网址的「?」上，标题成了「app=newsarticle&categorynew=all&modulena」，一长串不折行，把首页撑宽。"""
+    said = "如果某某公司拿不出来，他融资还是蛮有压力了，三家你追我赶，持续两三年了"
+    for title in (
+        "https://m.examp...",
+        "https://m.example.com/article/77182045",
+        f"[{LINK}]htt",
+        f"[{LINK}]",
+        "app=newsarticle&categorynew=all&modulena",
+        "from=fromcopylink",
+        "https",
+    ):
+        assert title_needs_repair(title), title
+        assert title_needs_ai(title), title
+        assert zsxq_display_title(title, body=LINK_BODY) == said, title
+        assert stored_zsxq_title(title, LINK_BODY) == said, title
+    # 只转了一条链接、一个字没写：用摘要，没有就用日期。「正文只有一条链接」这种说明不当标题。
+    bare = f"# https://m.examp...\n\n[{LINK}]({LINK})\n"
+    digest = "买股票就是买公司的一部分，和创业是一回事。"
+    assert zsxq_display_title("https://m.examp...", body=bare, summary=digest) == digest.rstrip("。")
+    for note in ("原文正文只有一条短链接，没有任何文字论述。", "提供的正文仅有标题链接、作者和日期，未附文章。"):
+        assert zsxq_display_title("https://m.examp...", body=bare, summary=note, when="2024-12-13") == "2024-12-13 短帖"
+    assert stored_zsxq_title("https://m.examp...", bare) is None
+
+
+def test_words_beside_a_link_are_kept():
+    """自己写了字的，留下字、去掉网址。句子里只是提到一个域名的不动。"""
+    video = "https://v.example.com/iP784eF8/"
+    # 网址前面的话（冒号是引出网址的，一起去掉）。
+    letter = "某某公司创始人股东信"
+    body = f"# {letter}：https...\n\n{letter}：[{LINK}...]({LINK}?from=from_copylink)\n"
+    assert zsxq_display_title(f"{letter}：https...", body=body) == letter
+    assert zsxq_display_title("from=fromcopylink", body=body) == letter
+    # 以前存进库的，末尾带着半截网址。
+    letter = "绿光派对深度拆解"
+    for scrap in (f"{letter} {video}", f"{letter} https", f"{letter}https", f"{letter}  htt"):
+        assert title_needs_repair(scrap), scrap
+        assert zsxq_display_title(scrap, body=f"{letter}\n\n[{video}]({video})\n") == letter, scrap
+    # 链接的字就是那篇文章的标题，自成一句，不和下一行粘在一起。
+    shared = "上限400亿，某某公司抛出史上最大单笔回购方案"
+    body = f"# {LINK[:15]}...\n\n[{shared}]({LINK})\n\n标普500强也包括了人家回购分红的股东回报强，风格是统一的\n"
+    assert zsxq_display_title(LINK[:15] + "...", body=body) == shared
+    # 链接的字里再套一层方括号。
+    guide = "如何从0做到年收入500万美元的盈利（分步指南）[译] | 某某的分享"
+    nested = f"# {guide[:16]}...\n\n[{guide}]({LINK})\n"
+    assert zsxq_display_title(f"{guide[:16]}...", body=nested) == guide
+    # 网址后面自动带出来的页面标题，不和前面自己写的粘在一起。
+    story = "某某外卖地推实录：商户抢驻，订单冷清"
+    body = f"{story}[{LINK}...]({LINK}) 某某外卖地推实录:商户抢驻,订单冷清 - 今日头条\n"
+    assert zsxq_display_title("某某外卖地推实录：商户抢驻，订...", body=body) == story
+    for title in ("真正牛的不是某某模型，ai.com，前者已经很火了", "Amazon.com 的飞轮", "E = mc2 这个式子"):
+        assert title_needs_repair(title) is False, title
+        assert zsxq_display_title(title, body=title + "。后面还有一段话。") == title
+
+
+def test_title_said_twice_is_said_once():
+    """导出的标题行和正文第一行是同一句，下面全是图：以前粘成「关于携程的护城河：关于携程的护城河」（23284）。"""
+    for topic in ("关于携程的护城河", "如何实现十年四倍", "对谷歌还想不明白", "王宁做了很多年线下", "拼多多的增量"):
+        body = f"# {topic}：\n\n{topic}：\n\n![](../../images/a.jpg)\n![](../../images/b.jpg)\n"
+        digest = "方伟认为护城河在供应链和履约，不在补贴。"
+        assert stored_zsxq_title(f"{topic}：", body) == topic
+        for stored in (f"{topic}：{topic}", f"{topic}： {topic}：", f"{topic}："):
+            assert title_needs_repair(stored, body), stored
+            assert zsxq_display_title(stored, body=body, summary=digest) == topic, stored
+        assert title_needs_repair(topic, body) is False
+        # 下面还有作者自己的评论，也用他起的题。
+        commented = body + "\n## 评论（1）\n\n- **方伟Rey**（2026-08-04 10:41）\n  另一件事，说的是某某公司的库存。\n"
+        assert zsxq_display_title(f"{topic}：", body=commented) == topic
+    # 光是一个名字、没说完的半句，照旧用摘要补。
+    for shell in ("泡泡玛特", "华润万象生活", "美团的BD强在"):
+        body = f"# {shell}：\n\n{shell}：\n\n![](../../images/a.jpg)\n"
+        assert stored_zsxq_title(f"{shell}：", body) is None, shell
+        shown = zsxq_display_title(f"{shell}：{shell}", body=body, summary="方伟认为下跌是自身的问题，不是行业竞争。")
+        assert shown == "下跌是自身的问题，不是行业竞争", shell
+    # 后一遍接着往下说的不算写了两遍。
+    assert title_needs_repair("泡泡玛特：泡泡玛特的海外门店") is False
+
+
+def test_topic_tag_alone_is_not_a_title():
+    """乘风破浪的帖子常常只有一个话题标签和一张图：标签只是个名字，有摘要就用摘要。"""
+    body = "# #某某公司\n\n#某某公司#\n\n![](../../images/a.jpg)\n"
+    digest = "用户满意度高是护城河的来源"
+    for stored in ("#某某公司 #某某公司#", "#某某公司#", "#某某公司"):
+        assert title_needs_repair(stored), stored
+        assert zsxq_display_title(stored, body=body, summary=f"{digest}。") == digest
+        assert zsxq_display_title(stored, body=body, when="2025-09-15") == "2025-09-15 某某公司", stored
+    assert title_needs_repair("#某某公司# 三季报出来了，收入比预期好") is False
+
+
+def test_long_sentence_is_not_cut_to_its_opening_words():
+    """第一句超过 40 个字、只有开头一个逗号的，以前收在那个逗号上，标题只剩「根据2018年年报」「当没有人接盘的时候」。"""
+    report = "根据2018年年报，某某公司的应收账款从期初的10.57亿元增长到期末的24.07亿元"
+    assert zsxq_display_title("", body=f"{report}，其中一半是关联方。") == report
+    buyer = "当没有人接盘的时候，现在很多房产的价格都只是一个挂在中介橱窗里谁也不会按它成交的数字而已"
+    assert zsxq_display_title("", body=f"{buyer}，有价无市。") == buyer
+    # 往后也找不到停顿时照旧切在 40 个字，不切开数字和英文词。
+    ratio = "某某标注净利润率预期30.71%和Family of Apps经营利润率预期43.06%以及" + "后面一直没有停顿" * 6
+    title = zsxq_display_title("", body=ratio)
+    assert title == "某某标注净利润率预期30.71%和Family of Apps经营利润率预期"
+
+
+def test_attachment_name_can_be_a_title():
+    """只发了一个附件的帖子用文件名，不把「附件： 📎 […」和文件地址当标题（7287）。"""
+    name = "某某公司IPO招股书2025年10月28日"
+    body = f"# 「文件」\n\n**附件：**\n- 📎 [{name}.pdf](../../files/58_%E9%B8%A3.pdf) (6.4 MB)\n"
+    text = f"「文件」\n\n附件：\n📎 {name}.pdf (6.4 MB)"
+    for stored in ("「文件」", "附件： 📎 [某某公司IPO招股书2025年10月28日.pdf]../."):
+        assert title_needs_repair(stored), stored
+        assert zsxq_display_title(stored, body=body) == name
+        assert zsxq_display_title(stored, body=text) == name
+    said = "蛮不错的估值分析"
+    assert title_needs_repair(said, f"# {said}\n\n{said}\n" + body.split("\n", 1)[1]) is False
+
+
+def test_title_cut_inside_a_book_title_is_completed():
+    """标题截在书名号里，落单的那个符号去掉以后对不上正文，就一直是半句（27155、4076）。"""
+    pairs = (
+        ("巴菲特去世，阿贝尔撰文悼念全", "巴菲特去世，阿贝尔撰文悼念（全文）"),
+        ("读书笔记之巴菲特和查理·芒格", "读书笔记之《巴菲特和查理·芒格内部讲话》"),
+    )
+    for stored, full in pairs:
+        body = f"{full}\n\n后面是正文。\n"
+        assert title_needs_repair(stored, body), stored
+        assert zsxq_display_title(stored, body=body) == full
+        assert title_needs_repair(full, body) is False
+    # 只是没写书名号、后面没有字的不动。
+    assert title_needs_repair("可以先看正路这一本书", "可以先看《正路》这一本书\n") is False
+
+
+def test_title_from_a_comment_header_needs_repair():
+    """拿评论起的题：开头是点赞数、只剩钟点的评论头，或者名字后面写着回复谁。"""
+    for title in (
+        "👍1 我是前某某公司的，整体能力是更好的",
+        "（2026-07-11 19:13） 大模型和鞋业是不同的",
+        "会员的门槛有多高 - KS.小明 回复 李四2025-10-",
+    ):
+        assert title_needs_repair(title), title
+    digest = "作者的核心判断是：鞋业和大模型不能简单类比。"
+    assert zsxq_display_title("👍1 我是前某某公司的，整体能力是更好的", body="「图片」\n", summary=digest) == (
+        "鞋业和大模型不能简单类比"
+    )
