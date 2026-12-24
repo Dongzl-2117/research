@@ -115,12 +115,11 @@ def _numbered(names: Sequence[str]) -> Callable[[Mapping], str]:
     return name
 
 
-def waiting(conn, names: Sequence[str] = (), *, again: bool = False, drafts: bool = False) -> list[dict]:
-    """要配的公司：有论点、没配过的；论点重算过、财报换了一期、提示词改过的。again 是配过也重配，drafts 是试配过的
-    也算配过。"""
+def waiting(conn, names: Sequence[str] = (), *, again: bool = False) -> list[dict]:
+    """要配的公司：有论点、没配过的；论点重算过、财报换了一期、提示词改过的。again 是配过也重配。试配过的也算配过。"""
     def done(company_id: int, passages: Sequence[Passage]) -> bool:
         now = titles(thesis_map.stored(conn, company_id))
-        kept = None if again else latest(conn, company_id, drafts=drafts, table=TABLE)
+        kept = None if again else latest(conn, company_id, drafts=True, table=TABLE)
         return not now or (bool(kept) and kept["version"] >= VERSION and same(kept["filings"], passages)
                            and kept["theses"] == now)
 

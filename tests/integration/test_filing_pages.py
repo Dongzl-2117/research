@@ -698,8 +698,10 @@ def test_a_trial_is_only_seen_through_the_api(conn, client, told, monkeypatch):
     assert tried["status"] == "draft" and [one["name"] for one in tried["items"]] == [name for name, _say in PICKED]
     assert tried["items"][0]["text"] == ANNUAL_WORDS and tried["items"][0]["filing"] == "2025年年度报告"
     assert tried["items"][2]["zh"] and f"/articles/{told['half']}?chunk=" in tried["items"][2]["url"]
-    # 试过的照样算没挑：正式的那一次还会挑它。
+    # 试过、没摆上去的，晚上那一次不会自己又挑一遍摆出来；要重挑写 --force。
     assert in_their_words.main([]) == 0
+    assert client.get(api).status_code == 404 and len(told["asked"]) == 1
+    assert in_their_words.main(["--force"]) == 0
     assert client.get(api).json()["words"]["status"] == "ok" and len(told["asked"]) == 2
 
 

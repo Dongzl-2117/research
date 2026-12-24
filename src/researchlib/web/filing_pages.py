@@ -93,16 +93,15 @@ def pointed(
         rest = rest[:start] + " " * (end - start) + rest[end:]
     if not rest.strip():
         return ""
-    if paper := next((
-        one for one in papers if one.company_id in named_ids and (kind := (series(one.title) or ("", ""))[1])
-        and kind in rest), None):
-        return f"/articles/{paper.id}"
     # 在这一页上，「腾讯 2024年第三季度」说的就是财报，不用再写「财报」两个字。
     said = asked(rest if mentioned(rest) else f"{rest} 财报", today)
-    if said is None or not said.bare:
-        return ""
-    place = said.one([(one.title, one.end) for one in mine])
-    return f"/companies/{mine[0].company_id}?tab=filings" if place is None else f"/articles/{mine[place].id}"
+    if said and said.bare:
+        place = said.one([(one.title, one.end) for one in mine])
+        return f"/companies/{mine[0].company_id}?tab=filings" if place is None else f"/articles/{mine[place].id}"
+    paper = next((
+        one for one in papers if one.company_id in named_ids and (kind := (series(one.title) or ("", ""))[1])
+        and kind in rest), None)
+    return f"/articles/{paper.id}" if paper else ""
 
 
 def _whose(query: str, companies: Mapping[int, dict]) -> list[tuple[int, int, int]]:
