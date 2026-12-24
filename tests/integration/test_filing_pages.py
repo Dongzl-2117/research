@@ -626,7 +626,7 @@ def test_quotes_are_picked_again_when_a_filing_or_the_prompt_changes(conn, clien
     later = "我们把盲盒的出货从商场搬到自己的门店，商场里只留展示的样品。"
     filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
           body(QUARTER, 2026, more=f"\n\n{later}{talk('三季报')}"))
-    choosing(monkeypatch, asked, ("出货的地方", later))
+    choosing(monkeypatch, asked, PICKED[0], ("出货的地方", later), ("以顾客为中心", SLOGAN))
     assert in_their_words.main([]) == 0
     assert len(asked) == 2 and "2026年中期业绩公告" not in asked[1]
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
@@ -673,16 +673,17 @@ def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, 
     assert "公司自述：摆上页面 0 家\n" in capsys.readouterr().out
 
 
-def test_nothing_worth_showing_is_asked_once_and_never_empties_the_page(conn, client, told, monkeypatch, capsys):
-    """财报里没有说得具体的：不摆这一块，也不每晚再问。摆过的重挑没挑出来，照旧用上一次的。"""
+@pytest.mark.parametrize("found", [(), PICKED[:2]])
+def test_too_little_to_show_is_asked_once_and_never_empties_the_page(conn, client, told, monkeypatch, capsys, found):
+    """财报里没有说得具体的，一两处讲不出一门生意：不摆这一块，也不每晚再问。摆过的重挑没挑出来，照旧用上一次的。"""
     page = f"/companies/{company_id(conn)}"
-    choosing(monkeypatch, told["asked"])
+    choosing(monkeypatch, told["asked"], *found)
     assert in_their_words.main([]) == 0 and in_their_words.main([]) == 0
-    assert "0 处" in capsys.readouterr().out and len(told["asked"]) == 1
+    assert f"{len(found)} 处" in capsys.readouterr().out and len(told["asked"]) == 1
     assert "公司自述" not in client.get(page).text
     choosing(monkeypatch, told["asked"], *PICKED)
     assert in_their_words.main(["--force"]) == 0
-    choosing(monkeypatch, told["asked"], *PICKED, left=len(PICKED))
+    choosing(monkeypatch, told["asked"], *PICKED, left=len(PICKED) - len(found))
     assert in_their_words.main(["--force"]) == 0
     assert "没挑成 1 家" in capsys.readouterr().out
     assert "关掉的门店" in client.get(page).text

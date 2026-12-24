@@ -2,7 +2,7 @@
 
 Zhilin 12-25：「财报是提供了解公司信息的 而不是只提供数据 数据是结果 财报对于了解公司也很有意义啊」；12-24：「一定要是
 精简 能够帮助其环节 而不是把财报全部内容一股脑塞进去」。年报里讲业务、客户、成本、对手、在改什么的有几万字，一半以上是
-口号和表格。模型把成句的话读一遍，挑出四到六处最能让人看懂这家公司的原话，排成一路读下来的顺序。
+口号和表格。模型把成句的话读一遍，挑出三到五处最能让人看懂这家公司的原话，排成一路读下来的顺序。
 
 挑的是原话，AI 自己写的只有两到八个字的小标题。程序逐字在财报里找，找不到的请它重抄一次，还找不到就不要；英文的配一份
 中文（ask_chinese，译文里的数要和原文对得上）。存进 filing_words（迁移 048），打开页面只查表，不调模型。
@@ -63,6 +63,8 @@ MOST = 240_000
 LONGEST, LONGEST_WORDS, SLACK = 110, 60, 1.3
 # 一家的思考加回答大约多少 token，报费用用（--dry-run）。12-25 十四家平均四万二。
 OUTPUT = 45_000
+# 页面上少于这么多处不摆：一两处讲不出一门生意。只有业绩公告的几家（携程）才会这样，年报进来就重挑。
+ENOUGH = 3
 
 # 讲生意的话不在这些章里：三张报表和附注、审计、分红和股权的手续、会计口径的换算、免责的话。
 _NOT_TOLD = re.compile(
@@ -173,7 +175,8 @@ NONE = "（没找到）"
 
 ABOUT = "\n\n这几处摆在{}的公司页最前面，抬头写着「公司自述」，读者靠它们弄懂这家公司是怎么做生意的。"
 IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、为什么，一句话太长就拆成几句。we、the Company 译成「我们」。
-「……」照留。各处讲的是：
+名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。各处讲
+的是：
 """
 
 _WORDS = re.compile(r"[A-Za-z][A-Za-z'’-]*")
@@ -512,8 +515,8 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     found = pick(settings, PROMPT, job["title"], passages, usage)
     words, why = choose(
         settings, CHOOSE, job["title"], [f"## {point}" for point in found.points], found.words, usage)
-    if not words and (latest(conn, job["id"]) or {}).get("words"):
-        raise LLMError("这次一处也没挑出来，页面上照旧用上一次的")
+    if len(words) < ENOUGH <= len((latest(conn, job["id"]) or {"words": ()})["words"]):
+        raise LLMError(f"这次只挑出 {len(words)} 处，页面上照旧用上一次的")
     wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage)
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": papers(passages), "status": "draft" if draft else "ok",
@@ -543,9 +546,9 @@ def shown(conn, row: Mapping | None, company: str, zone: str) -> tuple[list[dict
 
 
 def present(conn, row: Mapping | None, company: str, zone: str) -> dict | None:
-    """页面上的「公司自述」。只摘自一份的，抬头写了是哪一份，每一处就不再写。"""
+    """页面上的「公司自述」。不到 ENOUGH 处的不摆。只摘自一份的，抬头写了是哪一份，每一处就不再写。"""
     filings, words = shown(conn, row, company, zone)
-    if not words:
+    if len(words) < ENOUGH:
         return None
     if len(filings) == 1:
         words = [{**one, "filing": ""} for one in words]

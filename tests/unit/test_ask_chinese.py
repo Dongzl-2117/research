@@ -36,6 +36,8 @@ def test_only_english_sentences_are_put_into_chinese():
      "集团2025年的折旧是人民币5.97684亿元（8,546.8万美元）。"),
     ("As of December 31, 2025, our cash and cash equivalents were RMB108,900.6 million (US$15,572.6 million).",
      "截至2025年12月31日，我们的现金及现金等价物为人民币1,089.006亿元（155.726亿美元）。"),
+    ("Our capital expenditures in 2025 were NT$1,272,411 million (US$40,895 million, at NT$31.11 to US$1.00).",
+     "2025年资本开支为新台币12,724.11亿元（408.95亿美元，按新台币31.11元兑1美元折算）。"),
 ])
 def test_a_faithful_translation_passes(source, chinese):
     assert ask_chinese.wrong(source, chinese) == []
