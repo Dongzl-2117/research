@@ -204,7 +204,7 @@ IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、�
 上是口头说的，说到一半改口的（it actually – you see a surge）、重复的，译成说顺了的一句，不写破折号。
 下面是各处的小标题和大意，读过整份的人记的，用来弄清谁对谁做什么、对谁有利；译的是原文，大意里多出来的不写：
 """
-# 没译成的（模型那边没答，译文里的数对不上）以后每晚再补一次，补过这么多次还不行就只摆英文。
+# 没译成的以后每晚再补：译文里的数对不上的，补过这么多次还不行就只摆英文；模型那边没答的（余额用完、断网）不算次数。
 CHINESE_TRIES = 3
 _NO_CHINESE = "处的中文："
 
@@ -689,9 +689,9 @@ def fill(
     words, stats = row["words"], row["stats"]
     wrong = in_chinese(settings, about.format(job["title"]), words, usage, stats.get("kept", ()), again=again)
     before = [one for one in stats.get("wrong", ()) if _NO_CHINESE not in one]
-    conn.execute(
-        f"UPDATE {table} SET words = %s, stats = %s WHERE id = %s",
-        (Jsonb(words), Jsonb({**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + 1}), row["id"]))
+    answered = not any(ask_chinese.NO_REPLY in one for one in wrong)
+    now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered}
+    conn.execute(f"UPDATE {table} SET words = %s, stats = %s WHERE id = %s", (Jsonb(words), Jsonb(now), row["id"]))
     conn.commit()
     return "；".join([f"{sum(is_english(one['said']) and bool(one['zh']) for one in words)} 处英文有中文", *wrong])
 

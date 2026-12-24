@@ -725,35 +725,53 @@ def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, 
 
 
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):
-    """译的时候模型那边没答：先只摆英文，以后每晚补一次，挑的还是那几处。补过三次还不行的不再补。"""
+    """余额用完，挑好了、中文没译成：先只摆英文，以后每晚接着补，挑的还是那几处。"""
     page, spoken = f"/companies/{company_id(conn)}", "货不归我们，卖家直接发给买家。"
     choosing(monkeypatch, told["asked"], *PICKED)
-    answers, asked = ask_chinese.translated, []
+    translates, asked = ask_chinese.translated, []
 
-    def silent(_settings, texts, _usage, *, about, patient):
-        asked.append(about)
-        return {}, {"wrong": dict.fromkeys(map(str, texts), [ask_chinese.NO_REPLY])}
+    def fails(why: str) -> None:
+        def translated(_settings, texts, _usage, *, about, patient):
+            asked.append(about)
+            return {}, {"wrong": dict.fromkeys(map(str, texts), [why])}
 
-    monkeypatch.setattr(ask_chinese, "translated", silent)
-    assert in_their_words.main([]) == 0
-    assert "公司自述：要配中文 1 家" in capsys.readouterr().out and len(asked) == 2  # 当场就补过一次
-    assert f"{NAME}的公司页最前面" in asked[1]
-    block = section(client.get(page).text, 'id="told-h"')
-    assert FEE_WORDS in block and spoken not in block
-    monkeypatch.setattr(ask_chinese, "translated", answers)
-    assert in_their_words.main([]) == 0 and len(told["asked"]) == 1
-    assert "1 处英文有中文" in capsys.readouterr().out
-    assert spoken in section(client.get(page).text, 'id="told-h"')
+        monkeypatch.setattr(ask_chinese, "translated", translated)
+
+    def block() -> str:
+        return section(client.get(page).text, 'id="told-h"')
+
+    fails(ask_chinese.NO_REPLY)
+    for _night in range(in_their_words.CHINESE_TRIES + 1):
+        assert in_their_words.main([]) == 0
+    assert "公司自述：要配中文 1 家" in capsys.readouterr().out and f"{NAME}的公司页最前面" in asked[1]
+    assert len(asked) == in_their_words.CHINESE_TRIES + 2  # 挑的时候一次，每晚一次
+    assert FEE_WORDS in block() and spoken not in block()
+    monkeypatch.setattr(ask_chinese, "translated", translates)
+    assert in_their_words.main([]) == 0 and "1 处英文有中文" in capsys.readouterr().out
+    assert spoken in block() and len(told["asked"]) == 1
     assert in_their_words.main([]) == 0 and "要配中文" not in capsys.readouterr().out  # 都有了
-    # 译得不好的全部重译；译不出来，页面上照旧用原来那句，试过几次就不再试。
-    monkeypatch.setattr(ask_chinese, "translated", silent)
-    assert in_their_words.main(["--chinese", "--force"]) == 0 and len(asked) == 3
-    assert spoken in section(client.get(page).text, 'id="told-h"')
-    conn.execute("""UPDATE filing_words SET words = jsonb_set(words, '{2,zh}', '""')""")
-    conn.commit()
-    assert in_their_words.main([]) == 0 and len(asked) == 3
-    assert conn.execute("SELECT stats FROM filing_words").fetchone()["stats"]["wrong"] == [
-        f"第 3 处的中文：{ask_chinese.NO_REPLY}"]
+    # 译得不好的全部重译；重译的数对不上，页面上照旧是原来那句。
+    asked.clear()
+    fails("原文里没有 21%")
+    assert in_their_words.main(["--chinese", "--force"]) == 0 and len(asked) == 1 and spoken in block()
+
+
+def test_chinese_that_never_comes_out_right_is_given_up(conn, client, told, monkeypatch):
+    """译文里的数老是对不上的：补过几次就只摆英文，不每晚再问。"""
+    choosing(monkeypatch, told["asked"], *PICKED)
+    asked = []
+
+    def translated(_settings, texts, _usage, *, about, patient):
+        asked.append(texts)
+        return {}, {"wrong": {"3": ["原文里没有 21%"]}}
+
+    monkeypatch.setattr(ask_chinese, "translated", translated)
+    for _night in range(in_their_words.CHINESE_TRIES + 2):
+        assert in_their_words.main([]) == 0
+    assert len(asked) == in_their_words.CHINESE_TRIES + 1
+    kept = conn.execute("SELECT stats FROM filing_words").fetchone()["stats"]
+    assert kept["wrong"] == ["第 3 处的中文：原文里没有 21%"]
+    assert FEE_WORDS in client.get(f"/companies/{company_id(conn)}").text
 
 
 @pytest.mark.parametrize("found", [(), PICKED[:2]])
