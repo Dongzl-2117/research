@@ -193,7 +193,11 @@ def test_the_box_goes_straight_to_a_company_only_when_its_name_is_typed():
     ("sample umbrella 2025年报", "/articles/4"), ("09999 年报", "/articles/4"),
     ("示例雨伞财报", "/companies/7?tab=filings"), ("示例雨伞 2019年报", "/companies/7?tab=filings"),
     ("示例雨伞 2025年报 存货", ""), ("示例雨伞 存货", ""), ("示例雨伞 示例水杯 2025年报", ""), ("雨具行业年报", ""),
-    ("示例水杯 2025年报", ""), ("2025年报", ""),
+    ("示例水杯 2025年报", ""), ("2025年报", ""), ("伞王", ""),
+    # 只打了代码、名字的开头；名字的后半截（「银行 年报」）不算，多半是泛指
+    ("9999 三季报", "/articles/5"), ("09999 2025年报", "/articles/4"), ("999 年报", ""),
+    ("示例雨 2025年报", "/articles/4"), ("sample 财报", "/companies/7?tab=filings"), ("sa 2025年报", ""),
+    ("雨伞 2025年报", ""), ("示例雨 存货", ""),
 ])
 def test_the_box_opens_the_filing_that_is_named(typed, there):
     """「腾讯 2024年报」打开那一份；还说了别的、写了几家的、没收财报的那家，去原文里搜。"""

@@ -47,11 +47,11 @@
     var line = document.getElementById("find-text");
     if (!box) return;
     function narrow() {
-      var typed = box.value.trim(), lower = typed.toLowerCase();
+      var typed = box.value.trim(), lower = typed.toLowerCase(), first = lower.split(/\s+/)[0];
       document.querySelectorAll(".fl-row").forEach(function (row) {
-        // 打的是名字的一截，或者名字后面还写了哪一期（「腾讯 2024年报」）。
+        // 打的是名字、代码的一截，后面可以还写着哪一期（「腾讯2024年报」「9988 三季报」）。
         var names = row.dataset.name.toLowerCase();
-        row.hidden = Boolean(typed) && names.indexOf(lower) === -1 && !names.split("|").some(function (name) {
+        row.hidden = names.indexOf(first.length > 1 ? first : lower) === -1 && !names.split("|").some(function (name) {
           return name.length > 1 && lower.indexOf(name) !== -1;
         });
       });

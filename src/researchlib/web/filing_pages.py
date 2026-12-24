@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from urllib.parse import urlencode
@@ -27,8 +26,6 @@ from researchlib.web.routes import active_sources, database, render_page
 router = APIRouter()
 
 MARKETS = ("HK", "US", "A")
-# 港股、A 股的代码：00700、600519。
-_CODE = re.compile(r"(?<![\dA-Za-z])\d{5,6}(?![\dA-Za-z])")
 
 
 @router.get("/filings")
@@ -79,9 +76,10 @@ def pointed(filings: Sequence[books.Filing], companies: Mapping[int, dict], quer
     """打的是哪家公司的哪一份，在哪儿看。「腾讯 2024年报」「腾讯2024Q3」「英伟达最新财报」是那一份；光说「腾讯财报」、
     那一年有好几份的（「腾讯 2024」），是那家的「财报」一栏。
 
-    没写是哪家的、写了几家的、还说了别的（「腾讯 2024 毛利率」），是空的。
+    没写是哪家的、写了几家的、还说了别的（「腾讯 2024 毛利率」）、只打了别名的（「微信」，见 named），是空的。
     """
-    spans = _whose(query, companies)
+    having = {one.company_id: companies[one.company_id] for one in filings if one.company_id in companies}
+    spans = _whose(query, companies) or _begun(query, having, today)
     named_ids = {company_id for _start, _end, company_id in spans}
     mine = [one for one in filings if one.company_id in named_ids]
     if len(named_ids) != 1 or not mine:
@@ -89,6 +87,8 @@ def pointed(filings: Sequence[books.Filing], companies: Mapping[int, dict], quer
     rest = query
     for start, end, _company_id in spans:
         rest = rest[:start] + " " * (end - start) + rest[end:]
+    if not rest.strip():
+        return ""
     # 在这一页上，「腾讯 2024年第三季度」说的就是财报，不用再写「财报」两个字。
     said = asked(rest if mentioned(rest) else f"{rest} 财报", today)
     if said is None or not said.bare:
@@ -103,10 +103,24 @@ def _whose(query: str, companies: Mapping[int, dict]) -> list[tuple[int, int, in
         return []
     matcher = cached_matcher("aho", list(companies.values()))
     # 文章里小写的 meta 多半不是公司，框里打的是：没认出来的，换成大写、首字母大写再认。
-    spans = next(filter(None, map(matcher.spans, (query, query.upper(), query.title()))), [])
-    codes = {(company["ticker"] or "").partition(".")[0]: company_id for company_id, company in companies.items()}
-    return spans or [
-        (code.start(), code.end(), codes[code[0]]) for code in _CODE.finditer(query) if code[0] in codes]
+    return next(filter(None, map(matcher.spans, (query, query.upper(), query.title()))), [])
+
+
+def _begun(query: str, companies: Mapping[int, dict], today: date) -> list[tuple[int, int, int]]:
+    """打的是代码（「9988 财报」「LULU 10-Q」）、名字的开头（「蜜雪 年报」）：去掉说哪一份的字，剩下的正好是一家的。"""
+    part = asked(f"{query} 财报", today).part
+    typed = part.strip()
+    found = [company_id for company_id, company in companies.items() if _goes_by(company, typed.casefold())]
+    start = len(part) - len(part.lstrip())
+    return [(start, start + len(typed), found[0])] if len(found) == 1 else []
+
+
+def _goes_by(company: dict, typed: str) -> bool:
+    """typed 是不是这家的代码（前面的 0 可以不打），或者名字的开头。"""
+    code = (company["ticker"] or "").partition(".")[0].casefold().lstrip("0")
+    names = [name.casefold() for name in (company["name_zh"], company["name_en"]) if name]
+    return bool(code) and typed.lstrip("0") == code or (
+        len(typed) >= (3 if typed.isascii() else 2) and any(name.startswith(typed) for name in names))
 
 
 def in_text(author: str, query: str) -> str:
