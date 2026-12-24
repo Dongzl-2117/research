@@ -47,7 +47,7 @@ class Cell:
 class Filing:
     """一份财报。figures：{哪一样: {几个月: [这一期, 上年同期, …]}}，一格是（整元, 第几段, 公司自己写的同比），没有的是
     None。why：{哪块业务: 收入为什么多了少了}。bridge：从收入到净利润的各项，没有利润表的是 None；why_item：{哪一项:
-    为什么多了少了}，why_net：哪一项都没讲原因的，公司直接说净利润为什么变。原因都是公司的原话。"""
+    为什么多了少了}，why_net：哪一项都没讲原因的，公司直接说净利润为什么变。原因都是公司的原话。stored_at：哪天进的库。"""
 
     id: int
     title: str
@@ -63,6 +63,7 @@ class Filing:
     bridge: Bridge | None = None
     why_item: Mapping[str, Why] = field(default_factory=dict)
     why_net: Why | None = None
+    stored_at: datetime | None = None
 
     @property
     def end(self) -> date:
@@ -233,7 +234,7 @@ def load(conn, *, company_id: int | None = None, article_ids: Sequence[int] | No
     """一家公司的、或者这几份财报，报告期新的在前，同一期的晚发的在前。停用的来源、隐藏的不算。"""
     rows = conn.execute(
         f"""
-        SELECT a.id, a.title, a.published_at, a.raw_meta, m.company_id, f.body
+        SELECT a.id, a.title, a.published_at, a.created_at, a.raw_meta, m.company_id, f.body
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
         JOIN sources s ON s.id = a.source_id AND s.enabled AND s.kind = ANY(%(kinds)s)
@@ -324,7 +325,7 @@ def _filing(row: Mapping) -> Filing:
         _whys(body.get("why")),
         Bridge(whole["months"], tuple(whole["revenue"]), tuple(whole["net"]), tuple(
             Item(*one) for one in whole["items"])) if whole else None,
-        _whys(body.get("why_item")), Why(*body["why_net"]) if body.get("why_net") else None)
+        _whys(body.get("why_item")), Why(*body["why_net"]) if body.get("why_net") else None, row["created_at"])
 
 
 def _whys(stored: Mapping | None) -> dict[str, Why]:

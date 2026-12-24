@@ -237,6 +237,26 @@ def test_an_article_gets_the_filing_before_it_and_the_one_after():
     assert brief.around([after, before], None, ZONE) == []
 
 
+def test_a_report_says_when_a_newer_period_has_come_out_since():
+    written = datetime(2026, 10, 30, 15, tzinfo=UTC)
+    before = replace(
+        quarter(4, date(2026, 6, 30), (9, 8), (2, 1), published=date(2026, 8, 20)), stored_at=datetime(
+            2026, 8, 20, 14, tzinfo=UTC))
+    after = replace(third(), stored_at=datetime(2026, 11, 20, 14, tzinfo=UTC))
+    assert brief.since([after, before], written, ZONE) == {
+        "name": "2026年第三季度", "href": "/articles/5", "date": "2026-11-20", "text": "收入 +25%，净利润 −17%"}
+    assert brief.since([before], written, ZONE) is None
+    assert brief.since([], written, ZONE) is None
+    # 写的时候有这一期的业绩公告，后来又发了这一期的年报：数写报告时都有了。
+    again = replace(third(), id=6, published_at=datetime(2026, 12, 9, tzinfo=UTC), stored_at=datetime(
+        2026, 12, 9, 14, tzinfo=UTC))
+    assert brief.since([again, after, before], datetime(2026, 11, 25, tzinfo=UTC), ZONE) is None
+    assert brief.since([again, after, before], written, ZONE)["href"] == "/articles/5"
+    # 报告写完以后才开始收这家的财报，发得比报告早的不算又出的。
+    assert brief.since([replace(after, stored_at=datetime(2026, 12, 24, tzinfo=UTC))], datetime(
+        2026, 12, 20, tzinfo=UTC), ZONE) is None
+
+
 def test_reading_a_filing_leads_to_the_ones_before_and_after():
     filings = [third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1), places={"income": 2}),
                quarter(3, date(2026, 3, 31), (9, 8), (2, 1))]

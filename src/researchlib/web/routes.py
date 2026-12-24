@@ -1598,6 +1598,7 @@ def company_page(request: Request, company_id: int):
             context["filings_total"] = len(filings)
         elif tab == "report":
             context["report"] = report_render.present(conn, report, zone)
+            context["since"] = filing_brief.since(filings, report["created_at"], zone)
             # 报告后面附几年的数，和「财报」一页同一张表，不另算。
             context["shelf"] = filing_brief.shelf(filings, company, zone) if filings else None
         else:

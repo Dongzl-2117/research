@@ -4,7 +4,7 @@ import json
 import random
 import re
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -465,3 +465,19 @@ def test_the_report_ends_with_the_same_years_as_the_filings_tab(conn, client, re
     assert plain(section(page, '<table class="fy-table">', "</table>")) == plain(section(
         client.get(f"/companies/{company_id(conn)}?tab=filings").text, '<table class="fy-table">', "</table>"))
     assert 'href="#r-years">附：历年数据<' in page
+
+
+def test_the_report_says_when_a_newer_filing_has_come_out(conn, client, reports):
+    from researchlib.company_report import VERSION, store
+
+    written = store.save(
+        conn, company_id(conn), VERSION, status="ok", model="fake", body="## 一、商业模式\n\n靠盲盒赚钱。")
+    assert "report-since" not in client.get(f"/companies/{company_id(conn)}").text
+    conn.execute(
+        "UPDATE company_reports SET created_at = (SELECT published_at FROM articles WHERE id = %s) - %s WHERE id = %s",
+        (reports["third"], timedelta(days=30), written))
+    conn.commit()
+    said = section(client.get(f"/companies/{company_id(conn)}").text, 'class="report-since"', "</p>")
+    assert "写完以后又出了 2026年第三季度的财报" in plain(said) and "收入" in plain(said)
+    assert f'href="/articles/{reports["third"]}"' in said
+    assert f'href="/companies/{company_id(conn)}?tab=overview"' in said
