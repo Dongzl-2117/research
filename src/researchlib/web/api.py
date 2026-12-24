@@ -34,6 +34,7 @@ from researchlib.ask import (
     start,
 )
 from researchlib.ask_model import DEPTH_FAST, parse_choice, recorded_choice
+from researchlib.company_report import store as report_store
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.llm_provider import PROVIDER_DEEPSEEK
 from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
@@ -634,6 +635,49 @@ def api_company_views(request: Request, company_id: int):
         payload = views_payload(conn, request, sources, company_id, kind, author, limit, offset)
     if payload is None:
         raise HTTPException(status_code=404)
+    return _json(payload)
+
+
+@api.get("/api/v1/companies/{company_id}/report")
+def api_company_report(request: Request, company_id: int):
+    """这家公司的研究报告（research-company-report 离线写好的），只读表，不调模型。
+
+    默认是给页面用的那一份；status=any 是不论试写、写坏，最新的一份；id=12 是第 12 份。work=1 连每一步交回来的
+    东西一起给（笔记、提纲、初稿、改了哪几句），维护的人看用。还没有就 404。
+    """
+    params = request.query_params
+    wanted = params.get("status") or "ok"
+    if wanted not in ("ok", "any"):
+        raise HTTPException(status_code=400, detail="status 只能是 ok 或 any")
+    report_id = parse_int(params.get("id"))
+    with database(request) as conn:
+        if queries.get_company(conn, company_id) is None:
+            raise HTTPException(status_code=404)
+        if report_id:
+            row = report_store.get(conn, report_id)
+            row = row if row is not None and row["company_id"] == company_id else None
+        else:
+            row = report_store.latest(conn, company_id, status=None if wanted == "any" else "ok")
+        if row is None:
+            raise HTTPException(status_code=404)
+        cited = report_store.links(conn, row)
+    base = _base(request)
+    payload = {
+        "id": row["id"],
+        "company_id": company_id,
+        "status": row["status"],
+        "version": row["version"],
+        "model": row["model"],
+        "created_at": format_iso(row["created_at"], request.app.state.settings.display_timezone),
+        "error": row["error"] or None,
+        "body": row["body"],
+        "cited": [{**item, "url": f"{base}{item['url']}" if item["url"].startswith("/") else item["url"]}
+                  for item in cited],
+        "stats": row["stats"],
+        "_trust": TRUST,
+    }
+    if params.get("work") == "1":
+        payload["work"] = row["work"]
     return _json(payload)
 
 
