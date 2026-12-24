@@ -224,6 +224,8 @@ def test_the_final_few_are_chosen_and_ordered(monkeypatch):
     ("整车毛利率为12.8%，相较而言，去年则为8.3%。按年增长主要由于不断降低成本。", True),
     ("手机毛利率由去年的11.1%下降至9.2%，主要是由于零部件涨价，惟部分被产品结构改善所抵销。", True),
     ("Other revenue decreased $218 million, to $1,066 million from $1,284 million.", True),
+    ("移动游戏营业额为14.1亿元，同比减少主要由于去年基数较高。", True),
+    ("广告收入靠新增的库存。用户平均年龄26岁，比去年大半岁；会员有2.5亿人。", False),  # 三样不在一句里
     ("特许权使用费只占收入的3%，其余来自向他们销售食材、包装和设备。", False),
     ("增值服务收入由我们和开发者对半分，广告收入全归我们，去年一共分出去 40 亿元。", False),
     ("Membership fees made up 70% of our operating income.", False),

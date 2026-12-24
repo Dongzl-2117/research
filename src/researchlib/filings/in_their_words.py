@@ -161,7 +161,7 @@ CHOOSE = """你帮一位做长期投资的读者看懂一家公司。用户给�
 - learn 写得出来的里面，留讲出怎么做、为什么的那一处；只说有多少、有什么的，排在它后面。
 - 一处也写不出来的，这件事就空着。
 - 开头标着〔数〕的，说的是哪一项收入、利润多了少了多少、为什么，页面下面紧接着就有一块专门摆这个。同一件事下面有没标的、
-  learn 也写得出来的，留没标的。标着的一共最多留一处，留最能说明眼下的麻烦的。
+  learn 也写得出来的，留没标的；只有眼下的麻烦那件事，标着的说得更明白就留标着的。标着的一共最多留一处。
 - 两件事留下的是同一个意思，去掉说得不清楚的那处。
 一共三到五处，照原来的先后排。多出来的，去掉最不要紧的那件事；好的只有一两处，就留一两处；一处也没有，keep 交空的。
 
@@ -184,12 +184,14 @@ IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、�
 
 # 说哪一项多了少了多少：「增值服务业务毛利同比增长22%，受益于……」「Other revenue decreased $218 million」。定稿时标
 # 出来，一共最多留一处：概览下一块摆的就是这个，几处都是它，读完还是不知道这门生意怎么做（12-25 腾讯五处里有四处）。
-_MOVED = re.compile(
-    r"(?:收入|营收|收益|毛利|利润|溢利|盈利|净额|成本|开支|费用|销售额|交易额|销量|余额|现金流|单价|票均"
-    r"|\b(?:revenues?|sales|margins?|income|expenses?|profits?|cash)\b)[^。；;]{0,60}?"
-    r"(?:同比|环比|按年|按季|相[比较]|增[加长至]|减[少至]|上[升涨]|下[降跌滑]|提[升高]|[升降]至"
-    r"|\b(?:increas|decreas|declin)ed\b|\b(?:rose|grew|fell)\b)"
-    r"[^。；;]{0,40}?\d[\d,.]*+\s?(?:[%％亿万]|百万|个百分点|million|billion|percent)", re.I)
+# 科目、升降、数三样写在同一句里才算。
+_MOVED = tuple(re.compile(one, re.I) for one in (
+    r"收入|营收|收益|营业额|流水|毛利|利润|溢利|盈利|净额|成本|开支|费用|销售额|交易额|销量|出货量|交付量|余额|现金流|单价"
+    r"|票均|\b(?:revenues?|sales|margins?|income|expenses?|profits?|cash)\b",
+    r"同比|环比|按年|按季|相[比较]|增[加长至]|减[少至]|上[升涨]|下[降跌滑]|提[升高]|[升降]至"
+    r"|\b(?:increas|decreas|declin)ed\b|\b(?:rose|grew|fell)\b",
+    r"\d[\d,.]*+\s?(?:[%％亿万]|百万|个百分点|million|billion|percent)"))
+_FULL_STOP = re.compile(r"[。；;]|(?<=[a-z%)])\. ")
 FIGURES = "〔数〕"
 
 _WORDS = re.compile(r"[A-Za-z][A-Za-z'’-]*")
@@ -289,7 +291,8 @@ def _named(item: Mapping) -> str:
 
 
 def _titled(one: Mapping) -> str:
-    return f"{FIGURES if _MOVED.search(one['said']) else ''}{one['name']}：{one['said']}"
+    moved = any(all(part.search(line) for part in _MOVED) for line in _FULL_STOP.split(one["said"]))
+    return f"{FIGURES if moved else ''}{one['name']}：{one['said']}"
 
 
 class Picked(NamedTuple):
