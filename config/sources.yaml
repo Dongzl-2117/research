@@ -65,6 +65,9 @@ sources:
     # 定时任务和部署都不带，不会自动翻页。
     ghid: gh_44e9b2141610
     wechat_nickname: 晚点LatePost
+    # 读者平时怎么叫他。搜索、提问时写这几个字等于写了 author，只在他的文章里找。两个字的（「晚点」）也是平常的词，
+    # 单独写着、或者后面接着问看法、问写了什么的才算。
+    called: [晚点 LatePost, LatePost, 晚点]
     description: 微信公众号「晚点LatePost」。每天两次增量抓取（research-crawl-wechat，只查最新一页）；历史文章用同一条命令的 --backfill 翻页，不随部署、不随定时任务跑。
 
   - id: linwenfeng-mp
@@ -92,6 +95,7 @@ sources:
     # 正文（不含 YAML 头、去掉空白）不到 5500 字符的标 hidden=short_post：游客看到的半截 Daily、
     # 每周的「This Week in Stratechery」汇总（几百词，标题借的是当周主打文章）。
     min_chars: 5500
+    called: [Thompson, Stratechery, 本·汤普森, 本汤普森, 汤普森]
     description: Ben Thompson / Stratechery 全文归档。Passport 全文、Daily≥5500 字门槛；游客半截和每周汇总标 hidden=short_post，不进列表、不译。入库后在 Mac mini 上跑 research-translate --source stratechery 译制（docs/translate.md）。
 
   - id: heiheiwuchang

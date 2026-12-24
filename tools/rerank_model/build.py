@@ -26,6 +26,9 @@ from onnx import TensorProto, helper, numpy_helper
 MS = "com.microsoft"  # onnxruntime 自带的合并算子在这个名下
 LONGEST = 256  # 和 rerank.LENGTH 一样长，更长的读不了
 FAR = np.float32(-1e9)
+# 权重只用到 ±64。没有 VNNI 指令的 x86 机器把两个乘积先加在 16 位里（255 × 127 × 2 装不下，255 × 64 × 2 装得下），
+# 用满 ±127 会溢出：同一段在那种机器上算出 13.6 分，别的机器上是 5.1 分。
+WIDEST = 64
 # 少于这么多段用到的词不留。
 SEEN_LEAST = 3
 DTYPES = {"F32": np.float32, "F16": np.float16}
@@ -94,8 +97,8 @@ class Graph:
     def linear(self, value: str, weight: np.ndarray) -> str:
         """weight 是 [出, 入]。每个输出一个比例存成 int8，输入在算的时候按这一批的大小量化。"""
         columns = weight.T
-        scale = np.maximum(np.abs(columns).max(0), 1e-9) / 127
-        rounded = np.clip(np.round(columns / scale), -127, 127).astype(np.int8)
+        scale = np.maximum(np.abs(columns).max(0), 1e-9) / WIDEST
+        rounded = np.round(columns / scale).astype(np.int8)
         zero = np.zeros(columns.shape[1], np.int8)
         return self.add("DynamicQuantizeMatMul", [
             value, self.constant(rounded), self.constant(scale.astype(np.float32)), self.constant(zero)], domain=MS)

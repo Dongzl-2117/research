@@ -457,6 +457,16 @@ def test_standalone_article_reference_still_allows_metadata_comparison(conn, set
     assert query.overview and not query.content_terms and query.authors == ["李四"]
 
 
+def test_an_author_called_by_a_short_name_is_the_same_author(conn, settings):
+    """「Thompson 怎么看」以前把「Thompson」当成一个要找的词，排在最前的是别人提到他的那几篇。"""
+    with TestClient(create_app(settings)) as client:
+        owned = article(conn, "stratechery", title="本周的订阅业务")
+        article(conn, "fangwei-mp", title="别人谈 Thompson 的订阅业务")
+        for asked in ("Thompson", "汤普森", "stratechery"):
+            result = client.get("/api/v1/search", params={"q": asked}).json()
+            assert [row["id"] for row in result["items"]] == [owned], asked
+
+
 def test_search_treats_registered_multiword_names_as_entities(conn, settings):
     from researchlib.sources import load_sources
 

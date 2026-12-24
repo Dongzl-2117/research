@@ -27,6 +27,6 @@ Changes made in this repository (Apache License 2.0, section 4b):
 这里的 model.onnx 和 tokens.json 由 https://huggingface.co/Horizon-Labs/multilingual-reranker-small
 （提交 71cee4be46041e0d204350b57189e5903fe735e1）改出来，用 tools/rerank_model/ 里的脚本：
 - 拿 72 个问题、1,390 段人工判过的分接着教了两遍，两遍的权重取平均（teach.py）；
-- 权重压成 int8，压之前先把每一层里特别大的几路摊平（算出来的分不变，压完误差小一半以上）；
+- 权重压成 int8（只用到 ±64），压之前先把每一层里特别大的几路摊平（算出来的分不变，压完误差小一半以上）；
 - 计算图重写成 onnxruntime 的合并算子，最长 256 个词元；
 - 词表从 25 万个词减到库里用得到的 3 万多个，别的词切成更短的几截读。

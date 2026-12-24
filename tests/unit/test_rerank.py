@@ -19,6 +19,12 @@ def reader():
     return rerank.Reader(existing_or_repo(rerank.FOLDER))
 
 
+@pytest.fixture(autouse=True)
+def _in_no_hurry(monkeypatch):
+    """机器再慢也等它读完：这里看的是算得对不对。"""
+    monkeypatch.setattr(rerank, "DEADLINE_S", 60)
+
+
 def test_the_pieces_with_the_smallest_numbers_are_joined_first():
     """编号小的先并，一样大的先并左边的；词表里没有的字按字节写，换行自成一个词，前后各自从头切。"""
     vocabulary = [
@@ -49,6 +55,8 @@ def test_the_shipped_words_cut_text_the_way_the_model_was_taught(reader):
 def test_an_answer_scores_above_a_passage_that_repeats_the_question(reader):
     answer, repeats, aside = reader(ASKED, [ANSWER, REPEATS, ASIDE])()
     assert answer > repeats > aside and answer - aside > 3
+    # 哪种处理器上都算出这几个分。换一份教过的模型，这一行跟着换。
+    assert [answer, repeats, aside] == pytest.approx([4.9, 2.6, -9.2], abs=0.2)
     # 同一段和谁一起读，分都差不多：一次读两段，短的补空位。
     alone = reader(ASKED + "？", [ANSWER])()[0]
     together = reader(ASKED + "？ ", [ANSWER, ANSWER + ASIDE * 5])()[0]
@@ -93,3 +101,11 @@ def test_a_missing_model_is_tried_once_and_search_goes_on(monkeypatch, tmp_path)
     monkeypatch.setattr(rerank, "_state", rerank._State())
     assert rerank.begin(ASKED, [ANSWER])() is None and rerank.begin(ASKED, [ANSWER])() is None
     assert len(tried) == 1
+
+
+def test_a_machine_that_gets_the_marks_wrong_goes_without(monkeypatch, caplog):
+    """12-24 合进去的那份，在没有 VNNI 指令的 x86 机器上给答得上的 13.6 分、不相干的 11.7 分。"""
+    monkeypatch.setattr(rerank.Reader, "_read", lambda self, group: [13.6, 11.7])
+    monkeypatch.setattr(rerank, "_state", rerank._State())
+    assert rerank.begin(ASKED, [ANSWER])() is None
+    assert "算不对" in caplog.text
