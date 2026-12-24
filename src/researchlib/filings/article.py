@@ -17,6 +17,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from html import escape
+from itertools import pairwise
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
 from researchlib.filings.glossary import annotated, chapter_zh, column_zh, label_zh, rate_zh
@@ -108,17 +109,65 @@ def parse(body_md: str) -> list[Part]:
 # 列名里的数只有哪一年、几月；还写着别的数的、只有一道横杠的，是格子里的内容：「$—」「—*」「7.0 years」「87 %」。
 _PERIODS = re.compile(r"(?:19|20)\d\d年?|\d{1,2}(?:[-–至]\d{1,2})?[月日]")
 _VALUE = re.compile(r"\d|^[$¥€£\s]*[-—–－]+[\s*]*$")
+# 第一格空着、别的格都是字的一行：写的是期间、比什么、数的是什么，才算列名；「人民币 | 固定利率」不算。
+_NAMING = re.compile(
+    r"报告期|[上本][年期]|同期|期[末初]|年[末初]|(?:19|20)\d\d年|增减|变动|变化|数量|金额|比例|占比|余额|种类|[调重][整述列]")
 
 
-def _new_names(names: tuple[str, ...], row: tuple[str, ...], below: tuple[str, ...]) -> bool:
-    """这一行是表格中间又写了一遍的列名：「分产品 | 营业收入 | 营业成本」，或者换成「2025年末 | 2024年末」。"""
+def _could_name(row: tuple[str, ...]) -> bool:
+    """除了第一格有字，又没有一格是数、是横杠。"""
+    return any(row[1:]) and not any(
+        _NUMBER.fullmatch(cell) or _VALUE.search(_PERIODS.sub("", cell)) for cell in row[1:] if cell)
+
+
+def _names_again(names: tuple[str, ...], rows: tuple[tuple[str, ...], ...], at: int) -> tuple[tuple[str, ...], int]:
+    """表格中间又写了一遍的列名，占了几行：「分产品 | 营业收入 | 营业成本」，或者换成「2025年末 | 2024年末」。
+
+    三季报的主要指标，上半张是「本报告期 | 比上年同期增减 | 年初至报告期末 | 比上年同期增减」，总资产那半张只有
+    「本报告期末 | 上年度末 | 比上年度末增减」。少了一列，靠下面的数认：哪几列有名字，数就在哪几列。
+    两层的（「上年度末」底下分「调整前 | 调整后」）合成一层。
+    """
+    row = rows[at]
+    if not names or not row:
+        return (), 0
+    # 「股东名称（全称）」下半张写成「股东名称」
+    same = bool(row[0]) and re.search(rf"(?:^|\s){re.escape(row[0])}(?:[（〔]|$)", names[0]) is not None
+    if len(row) == 2:  # 「债券代码 | 244675.SH」，一只写完又是「债券代码 | 244851.SH」
+        return (row, 1) if same and row[1] and not _AMOUNT_CELL.fullmatch(row[1]) else ((), 0)
+    if not _could_name(row):
+        return (), 0
     values = [cell for cell in row[1:] if cell]
-    if len(values) < 2 or any(_NUMBER.fullmatch(cell) or _VALUE.search(_PERIODS.sub("", cell)) for cell in values):
-        return False
-    if all(cell == names[index] for index, cell in enumerate(row[1:], 1) if cell and index < len(names)):
-        return True
-    return len(values) == sum(1 for name in names[1:] if name) and all(len(cell) <= 24 for cell in values) and (
-        sum(1 for cell in below[1:] if _NUMBER.fullmatch(cell)) >= 2)
+    if len(values) >= 2 and all(cell == name for cell, name in zip(row[1:], names[1:], strict=False) if cell):
+        return row, 1
+    depth = 1
+    for line in rows[at + 1:at + 3]:
+        if line[0] not in ("", row[0]) or not _could_name(line):
+            break
+        depth += 1
+    below = next((line for line in rows[at + depth:at + depth + 3] if any(line[1:])), ())
+    filled = [index for index, cell in enumerate(below) if index and cell]
+    if sum(1 for index in filled if _NUMBER.fullmatch(below[index])) < 2:
+        return (), 0
+    new = _one_level(rows[at:at + depth])
+    if depth == 1 and len(values) == sum(1 for name in names[1:] if name) and all(len(cell) <= 24 for cell in values):
+        return row, 1
+    told = [new[index] for index in filled if new[index]]
+    naming = sum(1 for name in told if _NAMING.search(name))
+    if len(told) < len(filled) or not same and (row[0] or 2 * naming < len(told)):
+        return (), 0
+    return new, depth
+
+
+def _one_level(rows: tuple[tuple[str, ...], ...]) -> tuple[str, ...]:
+    """几层列名合成一层：上一层的「上年度末」盖住几列，只写在头一列。"""
+    levels = [list(row) for row in rows]
+    for upper, lower in pairwise(levels):
+        over = ""
+        for index in range(1, len(upper)):
+            over = upper[index] or over
+            if lower[index]:
+                upper[index] = over
+    return tuple(" ".join(dict.fromkeys(cell for cell in column if cell)) for column in zip(*levels, strict=True))
 
 
 def table_lines(part: Part) -> list[tuple[int, str]]:
@@ -128,10 +177,14 @@ def table_lines(part: Part) -> list[tuple[int, str]]:
     """
     names = part.columns
     lines: list[tuple[int, str]] = []
+    skip = 0
     for number, row in enumerate(part.rows):
-        below = part.rows[number + 1] if number + 1 < len(part.rows) else ()
-        if _new_names(names, row, below):
-            names = row
+        if skip:
+            skip -= 1
+            continue
+        again, depth = _names_again(names, part.rows, number)
+        if depth:
+            names, skip = again, depth - 1
             continue
         label = row[0].rstrip("：:").strip() if row else ""
         values = []

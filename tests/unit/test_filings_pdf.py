@@ -31,8 +31,10 @@ from researchlib.filings.pdf import (
     two_columns,
     zones,
 )
+from researchlib.filings.pdf import _chart as is_chart
 from researchlib.filings.pdf import _drop_furniture as drop_furniture
 from researchlib.filings.pdf import _drop_slivers as drop_slivers
+from researchlib.filings.pdf import _halves as halves
 from researchlib.filings.pdf import _in_zones as in_zones
 from researchlib.filings.pdf import _join_pages as join_pages
 from researchlib.filings.pdf import _join_tables as join_tables
@@ -513,6 +515,17 @@ def test_a_statement_with_only_upright_lines_is_left_to_alignment():
         for text, x in (("项目名", 55), (f"{i + 1},234", 205), (f"{i + 1},567", 305)):
             found += chars(text, x, 105 + 20 * i)
     assert grid_tables(page_of(found, hlines=hlines, vlines=vlines)) == ([], set())
+
+
+def test_a_column_line_left_out_of_a_frame_is_put_back():
+    """隔两列才画一道竖线，「367,812」和「-31.6%」左右排在一格里：每一行都从同一处分开，照分开的读。"""
+    rows = [["项目", "年初至报告期末", "增减", "本报告期"], ["营业收入", "367,812", "-31.6%", "66,495"],
+            ["利润总额", "94,433", "-53.9%", "68,616"], ["净利润", "89,430", "-46.7%", "45,059"]]
+    hlines, vlines = _box(4, (50, 200, 400, 500))
+    found = [c for i, cells in enumerate(rows) for text, x in zip(cells, (55, 205, 330, 405), strict=True)
+             for c in chars(text, x, 105 + 20 * i)]
+    table, = grid_tables(page_of(found, hlines=hlines, vlines=vlines))[0]
+    assert table.rows == rows
 
 
 def _framed(rows: list[list[str]], columns: tuple[float, ...], *, number: int = 1) -> Page:
@@ -1209,6 +1222,13 @@ def test_a_figure_cut_in_two_by_a_page_break_is_found_on_both_pages():
     assert tally(source, Filing(3, [Block("p", 1, whole.replace("14", "15"), last_page=2)])).wrong == 1
 
 
+def test_the_last_cent_alone_on_the_next_page_is_not_a_wrong_figure():
+    """窄格子里「38,993,987.8」和「7」分在两页上：接起来是角分的末一位。整数后面多出来的一位不放过。"""
+    source = _pdf([[("38,993,987.8", 300, 60), ("1,234", 100, 60)], [("7", 300, 700)]])
+    assert tally(source, Filing(2, [Block("p", 1, "38,993,987.87 1,234", last_page=2)])).wrong == 0
+    assert tally(source, Filing(2, [Block("p", 1, "38,993,987.8 1,2347", last_page=2)])).wrong == 1
+
+
 def test_a_figure_with_a_footnote_mark_is_found_in_the_original():
     """「263.5⁴」在原件的字里是「263.54」。"""
     source = _pdf([[("Daily turnover", 50, 100), ("263.54", 300, 100)]])
@@ -1718,19 +1738,30 @@ def test_a_group_name_cut_from_its_table_by_the_page_break_goes_back_in():
         ["中高档酒", "16,542", "(32.0%)"], ["普通酒", "2,234", "(43.2%)"]]
 
 
-def test_a_frame_that_rules_only_some_columns_is_read_by_its_gaps():
-    """竖线隔几列才画一道，「367,812」和「-31.6%」左右排在一格里：留给按空隙分列的那条路。「3% -5%」是一个范围。"""
+def test_a_frame_that_rules_only_some_columns_gets_the_missing_line():
+    """竖线隔几列才画一道，「367,812」和「-31.6%」左右排在一格里：从中间分开，横跨两列的列名两列都写。
+
+    「3% -5%」是一个范围，不分。
+    """
     def framed(first: str, second: str, apart: float) -> Page:
-        page = _cells([[["项目"], ["本期数"]], *[[[name], []] for name in ("收入", "成本", "利润", "现金")]],
-                      (50, 200, 420), [20] * 5)
+        page = _cells([[["项目"], []], *[[[name], []] for name in ("收入", "成本", "利润", "现金")]],
+                      (50, 200, 320), [20] * 5)
+        page.chars += chars("截至九月底止", 212, 104, em=8)
         for i in range(4):
             page.chars += chars(first, 205, 90 + 20 * (i + 1) + 14, em=8)
             page.chars += chars(second, 205 + width_of(first, 8) + apart, 90 + 20 * (i + 1) + 14, em=8)
         return page
 
-    assert grid_tables(framed("367,812", "-31.6%", 60))[0] == []
+    apart, = grid_tables(framed("367,812", "-31.6%", 20))[0]
+    assert apart.rows[:2] == [["项目", "截至九月底止", "截至九月底止"], ["收入", "367,812", "-31.6%"]]
     ranged, = grid_tables(framed("3.00%", "-5.00%", 3))[0]
     assert ranged.rows[1][0] == "收入" and "5.00%" in ranged.rows[1][1]
+    # 每一行分开的地方都不一样，补不出一道竖线：留给按空隙分列的那条路
+    page = framed("1", "2", 60)
+    page.chars = [c for c in page.chars if c.c not in "12"]
+    for i in range(4):
+        page.chars += [c for at in (0, 44) for c in chars("367,812", 205 + 12 * i + at, 90 + 20 * (i + 1) + 14, em=8)]
+    assert grid_tables(page)[0] == []
 
 
 def test_look_alike_radicals_are_turned_back_into_the_characters_people_type():
@@ -1953,3 +1984,37 @@ def test_one_item_to_a_line_in_a_cell_is_kept_apart():
                                            ("1.64-24.14", 305, 138)) for c in chars(text, x, base)]
     table, = grid_tables(page)[0]
     assert table.rows[1] == ["王小明", "董事 董事", "2.21-4.49 1.64-24.14"]
+
+
+# ---- 图和分成两半的版面 ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("rows", "kept"), [
+    # 折线图上一排数，左边没有名字：「实际税率 %」是图的名字
+    ([["", "27.5", "26.7", "27.2", "28.6"]], False), ([["", "21", "20"], ["", "21", "21"]], False),
+    ([["存货周转日数", "21", "20", "21"]], True)])
+def test_a_row_of_figures_without_a_name_is_a_chart(rows, kept):
+    table = Table(rows, 0, 0, 1, 0, (1, 2, 3, 4, 5), False, 1)
+    assert is_chart(table) is not kept
+
+
+def test_bars_labelled_with_their_years_are_read_as_one_column():
+    """横着的柱子，长短不一，数跟着柱子走：前面写着年份的，一年一行，数都在一列里。"""
+    found = [c for i, (year, figure, right) in enumerate((("2025", "10,131", 380), ("2024", "8,660", 340),
+                                                          ("2023", "7,031", 300), ("2022", "4,748", 250)))
+             for c in chars(year, 50, 100 + 20 * i) + chars(figure, 0, 100 + 20 * i, right=right)]
+    table, = tables_in(spaced_tables(to_lines(found), 50, 400, []))
+    assert table.rows[table.header_rows:] == [
+        ["2025", "10,131"], ["2024", "8,660"], ["2023", "7,031"], ["2022", "4,748"]] and not is_chart(table)
+
+
+def test_a_line_down_the_page_parts_it_in_two():
+    """「财务表现」一页当中一条竖线，左右各说各的：先左后右。压着字、有横线穿过去的是表格里的线，不分。"""
+    left = [chars(f"左边第{k}行说收入的事", 50, 100 + 60 * k) for k in range(8)]
+    right = [chars(f"右边第{k}行说利润的事", 320, 100 + 60 * k) for k in range(8)]
+    found = [c for pair in zip(left, right, strict=True) for part in pair for c in part]
+    line = [(300, 80, 560)]
+    assert [len(part) for part in halves(page_of(found, vlines=line), found)] == [80, 80]
+    assert halves(page_of(found, vlines=line, hlines=[(200, 50, 550)]), found) == [found]
+    across = found + chars("这一行从左边一直写到右边去了", 234, 130)
+    assert halves(page_of(across, vlines=line), across) == [across]

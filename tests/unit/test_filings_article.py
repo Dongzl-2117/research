@@ -44,6 +44,70 @@ def test_column_names_repeated_inside_a_table_take_over():
         "甲产品：营业收入 20；营业成本 10", "华东：2025年末 5；2024年末 4"]
 
 
+def _sentences(*rows: str) -> list[str]:
+    head, *body = rows
+    text = "\n".join([head, "|" + " --- |" * (head.count("|") - 1), *body])
+    return [line for _row, line in table_lines(parse(text)[0])]
+
+
+@pytest.mark.parametrize("gap", ["", " |"])
+def test_the_lower_half_of_a_quarterly_table_has_its_own_names(gap):
+    """三季报的主要指标：上半张四列，总资产那半张三列，少的那一列空在最后，或者空在中间（两格并成了一格）。"""
+    ends = "" if gap else " |"
+    lines = _sentences(
+        "| 项目 | 本报告期 | 本报告期比上年同期增减 | 年初至报告期末 | 年初至报告期末比上年同期增减 |",
+        "| 营业收入 | 300 | 5.00% | 900 | 6.00% |",
+        f"| | 本报告期末 | 上年度末 |{gap} 本报告期末比上年度末增减 |{ends}",
+        f"| 总资产 | 1,100 | 1,000 |{gap} 10.00% |{ends}")
+    assert lines[1:] == ["总资产：本报告期末 1,100；上年度末 1,000；本报告期末比上年度末增减 10.00%"]
+
+
+def test_names_on_two_levels_in_the_middle_of_a_table():
+    lines = _sentences(
+        "| 项目 | 2025年 | 2024年 调整后 | 2024年 调整前 | 增减(%) | 2023年 |",
+        "| 营业收入 | 300 | 280 | 270 | 7.1 | 250 |",
+        "| | 2025年末 | 2024年末 | | 增减(%) | 2023年末 |",
+        "| | 2025年末 | 调整后 | 调整前 | 增减(%) | 2023年末 |",
+        "| 总资产 | 1,100 | 1,000 | 990 | 10.0 | 900 |")
+    assert lines[1:] == [
+        "总资产：2025年末 1,100；2024年末 调整后 1,000；2024年末 调整前 990；增减(%) 10.0；2023年末 900"]
+
+
+def test_the_second_list_of_shareholders_has_its_own_names():
+    lines = _sentences(
+        "| 股东名称（全称） | 期末持股数量 | 比例(%) | 质押、标记或冻结情况 股份状态 | 质押、标记或冻结情况 数量 |",
+        "| 甲公司 | 5,000 | 50.00 | 无 | 0 |",
+        "| 前十名无限售条件股东持股情况 | | | | |",
+        "| 股东名称 | 持有无限售条件流通股的数量 | | 股份种类及数量 | |",
+        "| 股东名称 | | | 种类 | 数量 |",
+        "| 甲公司 | 4,000 | | 人民币普通股 | 4,000 |",
+        "| 乙公司 | 300 | | 人民币普通股 | 300 |")
+    assert lines[1:3] == [
+        "前十名无限售条件股东持股情况：",
+        "甲公司：持有无限售条件流通股的数量 4,000；股份种类及数量 种类 人民币普通股；股份种类及数量 数量 4,000"]
+
+
+def test_the_names_may_stand_a_line_above_a_small_heading():
+    lines = _sentences(
+        "| 经营成果 | 2026年1-6月 | 2025年1-6月 |", "| 利息净收入 | 300 | 280 |",
+        "| | 2026年6月30日 | 2025年12月31日 |", "| 资产负债 | | |", "| 资产总额 | 9,000 | 8,000 |")
+    assert lines[1:] == ["资产负债：", "资产总额：2026年6月30日 9,000；2025年12月31日 8,000"]
+
+
+def test_the_next_bond_in_a_list_of_names_and_values():
+    lines = _sentences(
+        "| 债券代码 | 244675.SH |", "| 债券简称 | 甲债01 |", "| 债券代码 | 244851.SH |", "| 债券简称 | 甲债02 |")
+    assert lines == ["债券简称：244675.SH 甲债01", "债券简称：244851.SH 甲债02"]
+
+
+@pytest.mark.parametrize("row", [
+    "| | 人民币 | 固定利率 | |", "| 其中：保证借款 | 人民币 | 固定利率 | |", "| 说明 | 本期 | | |"])
+def test_a_row_of_words_is_not_a_row_of_names(row):
+    lines = _sentences(
+        "| 项目 | 2025年 | 2024年 | 增减 |", "| 信用借款 | 30 | 20 | 10 |", row, "| 抵押借款 | 50 | 40 | 10 |")
+    assert lines[-1] == "抵押借款：2025年 50；2024年 40；增减 10"
+
+
 @pytest.mark.parametrize("cells", [
     ("$—", "$—"), ("—*", "—*"), ("7.0 years", "6.9 years"), ("87 %", "85 %"), ("28.50亿美元", "0.30%至0.50%"),
 ])

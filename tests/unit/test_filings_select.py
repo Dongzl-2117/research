@@ -499,6 +499,18 @@ def test_a_change_in_equity_table_is_dropped_even_when_its_title_is_in_the_colum
     assert [block.table.rows for block in picked.blocks if block.kind == "t"] == [cash.table.rows]
 
 
+def test_a_change_in_equity_title_in_plain_type_still_drops_its_table():
+    """「2025年度合并股东权益变动表」没有加粗，是一段普通的字：后面跟着表的，照样是报表名，那张表不留。正文里提到的不算。"""
+    cash = grid(["", "2025年度", "2024年度"], ["销售商品收到的现金", "90", "80"])
+    equity = grid(["项目", "股本", "库存股"], ["年末余额", "5", "4"])
+    blocks = [head("第八节 财务报告", 2), head("2025年度合并及公司现金流量表"), cash,
+              para("2025年度合并股东权益变动表"), para("（除特别注明外，金额单位为人民币千元）"), equity]
+    picked = choose(in_plain_chinese(Filing(3, blocks, Counter())), "cn", whole=False)
+    assert [block.table.rows for block in picked.blocks if block.kind == "t"] == [cash.table.rows]
+    said, = in_plain_chinese(Filing(1, [para("详见合并股东权益变动表")], Counter()))
+    assert said.kind == "p"
+
+
 def test_a_section_after_a_heading_that_was_missed_is_read_on_its_own():
     """「七、（续）」每页重印，中间夹着没编号的小标题：后面的「十八、」不能算在「2、或有事项」底下。"""
     assert kept([

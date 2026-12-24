@@ -768,6 +768,7 @@ def grid_tables(page: Page) -> tuple[list[Table], set[int]]:
         groups[find(len(H) + vi)][1].append(v)
     tables: list[Table] = []
     used: set[int] = set()
+    left = []  # 框是框，照框线读不成的
     for hs, vs in groups.values():
         if not hs or not vs or len(hs) == 1 and not _last_row(page, hs[0][0], vs):
             continue
@@ -785,10 +786,63 @@ def grid_tables(page: Page) -> tuple[list[Table], set[int]]:
         if table is not None and not _glued(table):
             tables.append(table)
             used |= taken
+        elif table is None:
+            left.append((xs, ys, hs, vs))
     for table, taken in _row_ruled(page, used, tables):
         tables.append(table)
         used |= taken
+    for xs, ys, hs, vs in left:
+        if any(t.y0 < ys[-1] and t.y1 > ys[0] and t.x0 < xs[-1] and t.x1 > xs[0] for t in tables):
+            continue
+        if more := _missing_rules(page, xs, ys, hs, used):
+            table, taken = _fill_grid(page, sorted({*xs, *(x for x, _, _ in more)}), ys, hs, vs + more, used)
+            if table is not None and not _glued(table):
+                tables.append(table)
+                used |= taken
     return tables, used
+
+
+def _missing_rules(
+    page: Page, xs: list[float], ys: list[float], hs: list[tuple[float, float, float]], used: set[int],
+) -> list[tuple[float, float, float]]:
+    """隔两列才画一道竖线的框线表，「367,812 | -31.6%」在一格里：有数的每一行都从同一处分成左右两截的，那里补一道竖线。
+
+    横跨那一处的列名（「本期数」管着两列）那一行不补，照样是一格。补完还有两个数在一格里的、列名有一半写在框外面的、
+    几个项目名之间没有横线的，一道也不补，留给按空隙分列的那条路。
+    """
+    def band(top: float, bottom: float, left: float, right: float) -> _Band:
+        inside = [ch for i, ch in enumerate(page.chars) if i not in used and left <= ch.mid <= right
+                  and top <= (ch.y0 + ch.y1) / 2 <= bottom]
+        return _band(top, bottom, to_lines(inside, page.number) if any(ch.c != " " for ch in inside) else [])
+
+    names = (xs[0] + xs[1]) / 2
+    ruled = {y for y in ys if any(abs(y - at) <= 2 and x0 <= names <= x1 for at, x0, x1 in hs)}
+    if len(band(ys[0] - 14, ys[0], xs[0], xs[-1]).words) > 1:
+        return []
+    more = []
+    for left, right in pairwise(xs):
+        rows = [band(top, bottom, left, right) for top, bottom in pairwise(ys)]
+        if left == xs[0] and any(a.words and b.words and a.bottom not in ruled for a, b in pairwise(rows)):
+            return []
+        told = [[w for w in row.words if numeric(w.text) and not YEAR.match(w.text)] for row in rows]
+        figures = [row for row, numbers in zip(rows, told, strict=True) if numbers]
+        parts = _shared_columns(figures)
+        if any(sum(a <= (w.x0 + w.x1) / 2 <= b for w in numbers) > 1 for numbers in told for a, b in parts):
+            return []
+        if len(parts) > 1 and sum(len(row.spans) >= len(parts) for row in figures) < max(3, 0.8 * len(figures)):
+            return []
+        for (_, lo), (hi, _) in pairwise(parts):
+            split = [row for row in rows if len(row.words) != 1 or not (
+                row.spans[0][0] <= lo and row.spans[0][1] >= hi or lo < sum(row.spans[0]) / 2 < hi)]
+            edge, clear = lo, []
+            for a, b in sorted(span for row in split for span in row.spans if span[1] > lo and span[0] < hi):
+                clear.append((a - edge, (a + edge) / 2))
+                edge = max(edge, b)
+            width, at = max([*clear, (hi - edge, (hi + edge) / 2)])
+            if width < 1:
+                return []
+            more += [(at, row.top, row.bottom) for row in split]
+    return more
 
 
 def _row_ruled(page: Page, used: set[int], framed: list[Table]) -> list[tuple[Table, set[int]]]:
