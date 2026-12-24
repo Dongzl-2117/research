@@ -196,6 +196,8 @@ def _pull(filing: Filing, item: Item, earlier: Sequence[Filing]) -> dict:
 def _sooner(filing: Filing, item: Item, earlier: Iterable[Filing]) -> dict | None:
     """A 股的三季报多半只有数。前三季度差的这一截，上半年就差了一半以上的，摆半年报里公司说的，写明是上半年。"""
     apart = _moved(filing.bridge, item)
+    if item.name == MARGIN and apart * filing.bridge.pull <= 0:
+        return None  # 这一行写的是毛利多了多少（_pull），毛利率的原因说的是另一头
     for one in earlier:
         if one.period.year != filing.period.year or one.bridge is None or one.bridge.months >= filing.bridge.months:
             continue

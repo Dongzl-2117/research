@@ -109,6 +109,16 @@ def test_nine_months_without_a_reason_take_the_one_from_the_first_six():
     assert said(third(bridge=nine), last) == [None, None]
 
 
+@pytest.mark.parametrize("gross", [7e8, 8e8])
+def test_a_row_about_gross_profit_does_not_borrow_a_reason_about_the_margin(gross):
+    """去年亏着，卖得多了毛利跟着多，毛利率倒低了、没变：写的是毛利，半年报讲毛利率为什么低了的那句说的是另一头。"""
+    nine = Bridge(9, (20e8, 10e8), (1e8, -1e8), (Item(MARGIN, gross, 4e8, 1),))
+    half = Bridge(6, (12e8, 6e8), (0.5e8, -1e8), (Item(MARGIN, 4e8, 2.4e8, 1),))
+    first = filing(4, "2026年半年度报告", date(2026, 6, 30), "H1", bridge=half, why_item={MARGIN: Why(4, "低价的多。")})
+    [row] = brief.overview([third(bridge=nine), first], COMPANY, ZONE)["net"]["rows"]
+    assert (row["name"], row["why"]) == ("毛利", None)
+
+
 def test_profit_that_follows_revenue_needs_no_explanation():
     whole = Bridge(3, (10e8, 8e8), (2.25e8, 1.8e8), (Item(MARGIN, 4.5e8, 3.6e8, 1),))
     assert brief.overview([third(bridge=whole)], COMPANY, ZONE)["net"] is None
