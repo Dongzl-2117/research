@@ -15,6 +15,7 @@ from researchlib.query_words import (
     compared,
     crossings,
     means_something,
+    named,
     recut,
     rejoined,
     run_token,
@@ -224,6 +225,36 @@ def test_only_what_is_typed_alone_can_be_a_name():
     assert cut("税", "合理", "吗", alone=False, named=False) == ["合理"]
     assert cut("渔具", "店", "价格", alone=False, named=False) == ["渔具", "价格"]
     assert cut("各地", "区", "价格", named=False) == ["价格"]
+
+
+# 名单（brands）里没有、词典里也没有的名字：一句话切成的几截和各自的词性，照正式库的分词写；word 是 words 并出来的词。
+UNLISTED = [
+    ("拓v 竹n 为什么r 厉害a", ["拓竹", "厉害"], ["拓竹"]),
+    ("米n 哈x 游v 和c 莉n 莉n 丝n", ["米哈游", "莉莉丝"], ["米哈游", "莉莉丝"]),
+    # 「天味食品」末尾是公司名常用的，「宠物食品」前面是词典里的词。
+    ("天n 味n 食品n 怎么r 赚钱v", ["天味食品", "赚钱"], ["天味食品"]),
+    ("宠物n 食品n 怎么r 赚钱v", ["宠物食品", "赚钱"], []),
+    ("服装n 厂n 为什么r 搬v", ["服装厂"], []),
+    # 名字后面隔着别的词，第二样东西不算。
+    ("拓v 竹n 的u 激光n 和c 莉n 莉n 丝n", ["拓竹", "激光", "莉莉丝"], ["拓竹"]),
+    # 半句话：里面有问话里常用的字，末尾说它怎么样，一样东西加一个动作。
+    ("能v 赚v 多m 少a", ["能赚"], []),
+    ("卖v 得u 贵a", ["卖得贵"], []),
+    ("车n 贵a 为什么r", ["车贵"], []),
+    ("翻v 台q 快a 赚钱v", ["翻台快", "赚钱"], []),
+    ("钱n 放v 银行n 安全a", ["钱放", "银行", "安全"], []),
+    ("店n 开v 在p 哪里r", ["店开"], []),
+    ("钱n 花v 在p 哪r", ["钱花"], []),
+]
+
+
+@pytest.mark.parametrize(("text", "found", "asked_about"), UNLISTED)
+def test_a_name_neither_the_list_nor_the_dictionary_knows(text, found, asked_about):
+    pieces, at = [], 0
+    for word, kind in ((part[:-1], part[-1]) for part in text.split()):
+        pieces.append(Piece(word, kind, at, at + len(word)))
+        at += len(word)
+    assert named(pieces, found) == asked_about
 
 
 def test_a_line_in_a_filing_is_looked_for_word_by_word():

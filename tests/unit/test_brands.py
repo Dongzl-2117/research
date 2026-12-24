@@ -78,6 +78,20 @@ def test_counting_skips_the_same_letters_in_other_words():
     assert said("王者荣耀为什么赚钱") == ["王者荣耀"]
 
 
+@pytest.mark.parametrize(("name", "text", "count"), [
+    ("洽洽", "原因洽洽相反，难点洽洽是人。洽洽瓜子涨价了", 1),  # 「恰恰」打成了「洽洽」
+    ("同花顺", "手里一把同花顺，同花顺的年报", 1),
+    ("宜家", "便宜家电、美宜家便利店，宜家的餐厅", 1),
+    ("致欧", "导致欧洲涨价，致欧科技", 1),
+    ("集度", "人口密集度，集度汽车", 1),
+    ("惠科", "普惠科技，惠科做面板", 1),
+    ("乐天", "快乐天性，乐天玛特", 1),
+    ("美菜", "精美菜品，美菜给饭店送菜", 1),
+])
+def test_what_the_library_writes_with_the_same_letters(name, text, count):
+    assert times(name, text) == count
+
+
 def test_reading_a_question_costs_almost_nothing():
     text = "瑞幸为什么能把价格做得比别家低那么多还能赚钱，和蜜雪冰城的路子有什么不一样，便利店也卖咖啡会怎样"
     brands.named(text)
