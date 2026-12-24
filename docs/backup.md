@@ -45,6 +45,7 @@ BACKUP_DIR/
 
 | 步骤 | 命令 | 上限 |
 | --- | --- | --- |
+| 模型余额 | `research-llm-balance`：问一次 DeepSeek 账户还剩多少（不调模型、不花钱），和前几晚的读数比出还够几天（见下面「模型余额」） | 每晚一次 |
 | Stratechery 抓取 | `research-crawl-stratechery`：读 `.env` 的 `STRATECHERY_RSS_URL`，没设就跳过（见 [ingest.md](ingest.md)「Stratechery 每晚抓取」） | 每次最多 50 篇 |
 | Stratechery 新文章 | `research-process-new --source stratechery`：这次新抓的当场译制、整理判断、写摘要、给段落打分，不占后面几步的上限 | 30 篇 |
 | Stratechery 译制 | `research-translate --source stratechery`：以前没译完、冷却到期的 | `STRATECHERY_TRANSLATE_LIMIT`，默认 50 篇 |
@@ -60,6 +61,15 @@ BACKUP_DIR/
 
 观点、摘要、图片文字各自最多跑 `MINUTES` 分钟（默认 150）。某一步失败不影响后面的步骤。白天、部署和应用启动时都不跑这些。
 
+### 模型余额
+
+DeepSeek 从余额里扣，扣完的那一刻 AI 整理、译制、摘要、识图一起停。12-25 早上 07:36 就用完过一次：几条线程前一晚同时在正式库上试跑，加上夜里识的图，没有谁知道快到底了，07:50 在网站上问了一句才看到 `402 Insufficient Balance`。所以夜间一开头先问一次余额（`researchlib/llm_balance.py`），读数记在 `status/llm-balance.json` 的 `seen` 里，最多比 8 天。
+
+- 不到 5 美元（人民币账户 35 元），或者照最近几天的用法不够 5 天，就算快用完了：`research-status` 说还有多少、够几天、去哪充，`/api/v1/status` 的 `llm-balance` 是 `failed`，每天早上的巡检读得到。
+- 快用完了的那几晚不识积压的图（一晚 400 张约 2 美元，是夜里最大的一笔），剩下的留给提问和新文章。别的步骤照跑。充了值，下一晚自己接着识。
+- 两次读数之间变多了的是充过值，那一段不拿来算一天花多少。没问到（断网、接口换了样子）不算用完，也不盖掉上一次的读数，连着三晚没问到才报。
+- 随时可以手动看：`docker compose exec app research-llm-balance`，退出码 4 是快用完了。
+
 ## 出问题才提示
 
 每个定时脚本跑完把结果写进 `data/status/<任务>.json`（成功也写）。首页不再挂运维红条；出了问题由值班助手看：
@@ -68,7 +78,7 @@ BACKUP_DIR/
 docker compose exec app research-status   # 没问题打「没有要处理的」、退出码 0；有问题逐条打出来、退出码 1
 ```
 
-从外面看同一份状态：`GET /api/v1/status`（11-27）。每个任务一条：`state` 是 `ok`、`failed`（最近一次失败）、`stale`（成功过，但超过了该有的间隔 `expected_within_hours`）、`unreadable`（状态文件读不出来）、`unknown`（这台机器上没跑过，不算问题），`at` 是最近一次的时间，`last_ok_at` 是最近一次成功；`llm` 一条是模型调用（连续失败几次、从什么时候起）；`problems` 是 `research-status` 会打出来的条数，`commit` 是线上在跑的提交。云端的 AI 连不上 Mac mini，巡检和开工前读它。只给任务名、状态、时间，不带报错原文：`message` 是脚本错误输出的最后一行、模型接口的报错，里面可能有地址、路径、订阅凭证，网站又是公开的；原话仍在 Mac mini 上看。网站整个连不上（隧道断了）时这个接口也读不到，那种情况看 `/health` 是不是 530。
+从外面看同一份状态：`GET /api/v1/status`（11-27）。每个任务一条：`state` 是 `ok`、`failed`（最近一次失败）、`stale`（成功过，但超过了该有的间隔 `expected_within_hours`）、`unreadable`（状态文件读不出来）、`unknown`（这台机器上没跑过，不算问题），`at` 是最近一次的时间，`last_ok_at` 是最近一次成功；`llm` 一条是模型调用（连续失败几次、从什么时候起，`reason` 是哪一种：余额用完、密钥不认、接口太忙、连不上、没有凭证、别的）；`llm-balance` 一条带 `days_left`，照最近几天的用法余额还够几天；`problems` 是 `research-status` 会打出来的条数，`commit` 是线上在跑的提交。云端的 AI 连不上 Mac mini，巡检和开工前读它。只给任务名、状态、时间，不带报错原文：`message` 是脚本错误输出的最后一行、模型接口的报错，里面可能有地址、路径、订阅凭证，网站又是公开的；原话仍在 Mac mini 上看。网站整个连不上（隧道断了）时这个接口也读不到，那种情况看 `/health` 是不是 530。
 
 什么时候算有问题：
 
@@ -84,6 +94,7 @@ docker compose exec app research-status   # 没问题打「没有要处理的」
 | 后台重算 | 应用启动后认重复、重算提及失败 |
 | 外链图片下载 | 最近一次 `research-fetch-images`（定时抓取和夜间补齐都跑）第一次下的地址里，下不来的超过一半或够 20 个；提示里带原因类别和最多的域名，见 [ingest.md](ingest.md)「外链图片」 |
 | LLM | 凭证不可用（DeepSeek key 缺失，或 Grok 登录失效），或连续失败 3 次 |
+| DeepSeek 余额 | 剩得不到 5 美元（人民币账户 35 元），或照最近几天的用法不够 5 天；80 小时没问到也算 |
 
 宿主机在开始导出前读取备份目的盘的可用空间，按最近一份已公布的压缩导出大小估算。空间不足会提前退出，保留已有备份。首次备份没有历史估值；已确认库明显缩小时，可为单次备份设置正整数 `BACKUP_EXPECTED_MIB` 指定预计导出大小。图片增量及同时运行的任务可能额外占用空间。完成同步、公布和到期清理后会再检查一次；值班命令显示的是这次宿主机读数，时间见提示。
 

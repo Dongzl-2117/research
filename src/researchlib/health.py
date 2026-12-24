@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -46,9 +47,24 @@ TASKS: dict[str, tuple[str, timedelta | None]] = {
     "deploy": ("自动上线", None),
     # 夜间补齐里不调模型重签对照回执（research-translate-resign）。有要调模型才补得上的篇时记成失败，只看最近一次。
     "translate-resign": ("中英对照重签", None),
+    # 每晚问一次还够用几天（researchlib.llm_balance）。快用完了记成失败；连着三晚没问到算太久没成功。
+    "llm-balance": ("DeepSeek 余额", timedelta(hours=80)),
 }
 # LLM 连续失败这么多次才提示；凭证不可用（拿不到 key 或登录失效）马上提示。
 LLM_FAILURES_TO_WARN = 3
+
+
+def llm_reason(error: str) -> str:
+    """模型接口为什么没答，只有这几个词。报错的原文里可能有地址、密钥的一截，不往外放。"""
+    code = re.search(r"接口返回 (\d{3})", error)
+    status = int(code[1]) if code else 0
+    if status == 402:
+        return "余额用完"
+    if status in (401, 403):
+        return "密钥不认"
+    if status == 429 or status >= 500:
+        return "接口太忙"
+    return "连不上" if error.startswith("连不上") else "别的"
 
 
 def status_path(data_dir: Path, task: str) -> Path:
@@ -143,7 +159,7 @@ def notices(data_dir: Path, zone_name: str, now: datetime | None = None) -> list
         at = parse_time(data.get("at"))
         message = str(data.get("message") or "").strip()
         if not data.get("ok"):
-            text = f"{label}失败（{_when(at, zone_name)}）"
+            text = f"{label}{'' if task == 'llm-balance' else '失败'}（{_when(at, zone_name)}）"
             found.append(text + (f"：{message}" if message else ""))
         elif max_age is not None and at is not None and moment - at > max_age:
             found.append(f"{label}已经 {_span(moment - at)}没成功了（最近一次 {_when(at, zone_name)}）")
@@ -213,6 +229,9 @@ def summary(data_dir: Path, zone_name: str, now: datetime | None = None) -> dict
         if task == "backup" and data.get("ok") and data.get("warning"):
             # 备份成了，但完成时有要看的（目的盘快满了这类）；原话在 research-status 里。
             entry["warning"] = True
+        if isinstance(data.get("days_left"), int):
+            # 模型余额照最近的用法还够几天；还剩多少钱在 research-status 里。
+            entry["days_left"] = data["days_left"]
         tasks.append(entry)
     llm = read_status(data_dir, "llm")
     if llm is not None:
@@ -229,6 +248,7 @@ def summary(data_dir: Path, zone_name: str, now: datetime | None = None) -> dict
         if not llm.get("ok"):
             entry["since"] = _iso(parse_time(llm.get("since")) or parse_time(llm.get("at")))
             entry["unavailable"] = unavailable
+            entry["reason"] = "没有凭证" if unavailable else llm_reason(str(llm.get("message") or ""))
         tasks.append(entry)
     return {
         "checked_at": _now_iso(moment),
