@@ -128,3 +128,37 @@ def test_failed_run_is_kept_with_its_work(library, settings, monkeypatch):
     assert cli.main(["--company", "泡泡玛特"], settings=settings) == 1
     row = library.execute("SELECT status, error, work FROM company_reports").fetchone()
     assert row["status"] == "failed" and "提纲" in row["error"] and row["work"]["notes"][0]["n"] == 1
+
+
+def test_pending_writes_each_company_once_and_stops_when_deploy_is_waiting(library, settings, monkeypatch, capsys):
+    from researchlib.health import DEPLOY_WAITING, STATUS_DIR
+
+    monkeypatch.setattr(report_write, "chat", _Model())
+    monkeypatch.setattr(cli, "ensure_llm", lambda _settings: None)
+    waiting = settings.data_dir / STATUS_DIR / DEPLOY_WAITING
+    waiting.parent.mkdir(parents=True, exist_ok=True)
+    waiting.write_text("abc1234def\n", encoding="utf-8")
+    assert cli.main(["--pending", "--min-deep", "1"], settings=settings) == 0
+    assert "自动上线在等 abc1234" in capsys.readouterr().out
+    assert library.execute("SELECT count(*) AS n FROM company_reports").fetchone()["n"] == 0
+
+    waiting.unlink()
+    assert cli.main(["--pending", "--min-deep", "1", "--publish"], settings=settings) == 0
+    rows = library.execute("SELECT company_id, status, version FROM company_reports").fetchall()
+    assert [(row["company_id"], row["status"], row["version"]) for row in rows] == [
+        (_company_id(library), "ok", cli.VERSION)
+    ]
+    capsys.readouterr()
+    assert cli.main(["--pending", "--min-deep", "1"], settings=settings) == 0
+    assert "还没有第" in capsys.readouterr().out
+    assert library.execute("SELECT count(*) AS n FROM company_reports").fetchone()["n"] == 1
+
+
+def test_pending_skips_companies_with_too_little_material(library, settings, monkeypatch, capsys):
+    def no_model(*_args, **_options):
+        raise AssertionError("资料不够的不许调模型")
+
+    monkeypatch.setattr(report_write, "chat", no_model)
+    monkeypatch.setattr(cli, "ensure_llm", lambda _settings: None)
+    assert cli.main(["--pending", "--min-deep", "1", "--min-passages", "3"], settings=settings) == 0
+    assert "资料不到 3 段，跳过" in capsys.readouterr().out

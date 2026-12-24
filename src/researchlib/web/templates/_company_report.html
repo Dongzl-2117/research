@@ -1,0 +1,22 @@
+{# 公司页「报告」：research-company-report 离线写好存在 company_reports 里的那一份。只读表，不调模型。
+   句子后面的小数字直接链到原文那一段（company_report.render）。 #}
+<div class="report-layout">
+  {% if report.toc %}
+  <nav class="report-toc" aria-label="报告目录">
+    <ol>
+      {% for item in report.toc %}<li><a href="#{{ item.id }}">{{ item.label }}</a></li>{% endfor %}
+    </ol>
+  </nav>
+  {% endif %}
+  <article class="prose report" data-report="{{ report.id }}" data-written="{{ report.written }}">
+    {{ report.html }}
+    {% if report.sources %}
+    <h2 id="r-sources">出处</h2>
+    <ol class="report-sources">
+      {% for item in report.sources %}
+      <li id="c-{{ item.n }}"><a href="{{ item.url }}">{{ item.author }} · {{ item.date }} · {{ item.title }}</a></li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+  </article>
+</div>

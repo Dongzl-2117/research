@@ -57,6 +57,21 @@ _HEADING = re.compile(r"^(#{2,3})\s*(.+?)\s*$", re.M)
 # 出处写在句号后面的（「……。[3][4]」）挪到句号前面：程序核对按句号切句，写在后面会算到下一句头上。
 _REFS_AFTER_END = re.compile(r"([。！？；])((?:\[\d{1,3}\])+)")
 _SECTION_START = re.compile(r"^## ", re.M)
+# 汉字和数字、字母之间的空格：几个人分头写，有的空有的不空，统一不空。
+_CJK = r"\u4e00-\u9fff，。；：、！？（）「」《》"
+_SPACE = re.compile(rf"(?<=[{_CJK}]) +(?=[0-9A-Za-z])|(?<=[0-9A-Za-z%]) +(?=[{_CJK}])")
+# 「第七节讲过」「第二节会具体讲」这样指路的话。
+_POINTER = re.compile(
+    r"(?:在|见)?第[一二三四五六七八九十]{1,2}节(?:里|中)?(?:已经|已)?"
+    r"(?:讲过|讲到过|提过|会具体讲|会讲到|会讲|再讲|细讲|展开)"
+)
+_SENTENCE = re.compile(r"[^。！？\n]+[。！？]?")
+# 一句去掉指路的话、出处和标点以后不到这么多字，就是只为指路的一句。
+POINTER_ONLY_CHARS = 14
+POINTER_ONLY = "只为指路的一句：删掉，或者把要用的道理直接写进来"
+# 开头的一句和某一节的一句，相同的两字组占到这么多，就算照抄。
+ECHO_SHARE = 0.6
+ECHO_MIN_CHARS = 16
 
 
 class ReportFailed(Exception):
@@ -126,7 +141,7 @@ def build(
         work["verify"] = [item["log"] for item in checked]
         sections = [item["text"] for item in checked]
         opening = write_opening(ask, name, sections)
-        opening = verify(ask, opening, evidence)
+        opening = verify(ask, opening, evidence, more=lambda text: echoes(text, sections))
         work["verify"].insert(0, opening["log"])
         body = "\n\n".join([opening["text"], *sections])
         body, cited = renumber(body, everything)
@@ -322,10 +337,11 @@ def write_opening(ask, name: str, sections: list[str]) -> str:
 
 
 def tidy(text: str) -> str:
-    """去掉模型常加的代码块围栏、多余的空行；破折号换成逗号；句号后面的出处挪到句号前面。"""
+    """去掉模型常加的代码块围栏、多余的空行；破折号换成逗号；句号后面的出处挪到句号前面；汉字和数字之间不空格。"""
     text = re.sub(r"^```(?:markdown)?\s*|\s*```$", "", (text or "").strip())
     text = _DASH.sub("，", text)
     text = _REFS_AFTER_END.sub(r"\2\1", text)
+    text = _SPACE.sub("", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
@@ -381,6 +397,56 @@ def problems(text: str, everything: dict[int, dict]) -> list[dict]:
     for match in _NOT_BUT.finditer(text):
         sentence = _sentence_at(text, match.start())
         flags.append({"sentence": sentence, "refs": [], "problems": ["用了「不是……而是」句式"]})
+    for sentence in pointer_only(text):
+        flags.append({"sentence": sentence, "refs": [], "problems": [POINTER_ONLY]})
+    return flags
+
+
+def _bare(sentence: str) -> str:
+    """只留汉字、字母和数字，比两句像不像、数一句有几个字用。"""
+    return re.sub(r"[^\u4e00-\u9fff0-9A-Za-z]", "", _REF.sub("", sentence))
+
+
+def pointer_only(text: str) -> list[str]:
+    """去掉「第七节讲过」以后几乎什么也没说的句子。标题行不算。"""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            continue
+        for match in _SENTENCE.finditer(line):
+            sentence = match.group(0).strip()
+            if _POINTER.search(sentence) and len(_bare(_POINTER.sub("", sentence))) < POINTER_ONLY_CHARS:
+                out.append(sentence)
+    return out
+
+
+def _pairs(text: str) -> set[str]:
+    return {text[i : i + 2] for i in range(len(text) - 1)}
+
+
+def echoes(opening: str, sections: list[str]) -> list[dict]:
+    """开头里照抄某一节的句子：两字组有 ECHO_SHARE 以上和那一节的某一句相同。"""
+    others = []
+    for section in sections:
+        heading = section.split("\n", 1)[0].lstrip("# ").strip()
+        for line in section.splitlines():
+            if line.startswith("#"):
+                continue
+            for match in _SENTENCE.finditer(line):
+                bare = _bare(match.group(0))
+                if len(bare) >= ECHO_MIN_CHARS:
+                    others.append((heading, _pairs(bare)))
+    flags = []
+    for match in _SENTENCE.finditer(opening):
+        sentence = match.group(0).strip()
+        pairs = _pairs(_bare(sentence))
+        if len(pairs) + 1 < ECHO_MIN_CHARS:
+            continue
+        for heading, theirs in others:
+            if len(pairs & theirs) >= ECHO_SHARE * len(pairs):
+                flags.append({"sentence": sentence, "refs": [int(n) for n in _REF.findall(sentence)],
+                              "problems": [f"和「{heading}」里的一句几乎一样：换成总起来说的一句，或者删掉"]})
+                break
     return flags
 
 
@@ -390,9 +456,15 @@ def _sentence_at(text: str, at: int) -> str:
     return text[start : (min(ends) + 1 if ends else len(text))].strip()
 
 
-def verify(ask, text: str, everything: dict[int, dict]) -> dict:
-    """核一节。返回 {"text", "left", "log"}：改好的、改完还剩的毛病、这一步做了什么。"""
-    before = problems(text, everything)
+def verify(ask, text: str, everything: dict[int, dict], more: Callable[[str], list[dict]] | None = None) -> dict:
+    """核一节。返回 {"text", "left", "log"}：改好的、改完还剩的毛病、这一步做了什么。
+
+    more 是这一节另外要查的（开头查有没有照抄各节），和 problems 查出来的一起交给模型。
+    """
+    def found(current: str) -> list[dict]:
+        return problems(current, everything) + (more(current) if more else [])
+
+    before = found(text)
     numbers = sorted({int(n) for n in _REF.findall(text)} & set(everything))
     material = "\n\n".join(block(everything[n]) for n in numbers) or "（这一节没有引资料）"
     flagged = "\n".join(
@@ -406,7 +478,7 @@ def verify(ask, text: str, everything: dict[int, dict]) -> dict:
     )
     fixed, applied, missed = apply_fixes(text, parse_fixes(reply))
     fixed = tidy(fixed)
-    left = problems(fixed, everything)
+    left = found(fixed)
     return {
         "text": fixed,
         "left": left,
