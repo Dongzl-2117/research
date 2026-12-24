@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.ask_quotes import squash
-from researchlib.filings import NAME_ROW, Row, metric, name_above, payout, row
+from researchlib.filings import NAME_ROW, metric, name_above, payout, row
 from researchlib.filings.accounts import TOTALS, figures, item, rows
 
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
@@ -93,10 +93,6 @@ _FOOTNOTE = re.compile(
 _CHANGED = re.compile(r"同比|较(?:上年|去年|20\d\d)|增[长加]|上升|提[升高]|下降|减少|降低")
 # 格子里写的是文字的表：「悦省电空调：项目目的 开发高效挂机；项目进展 产品已上市」。
 _CELLS = re.compile(r"[^：；。]{1,60}：[^：；。\s]{1,20} [^；]+；[^：；。\s]{1,20} ")
-# 「变动原因」那一格没说原因：「无重大变化」「不适用」「注2」「同上」「请参阅下述说明」。
-_UNSAID = re.compile(
-    r"\S+ (?:(?:无|未发生|没有)(?:重大|明显|较大|显著)?(?:变[动化]|影响)?。?$"
-    r"|不适用|[-–—/]|注\s?\d|同上|详?见|请?参[阅见])")
 # 一行的名字里，除了问的那几个字（写成 |），前后还可以有什么：序号，「归属于上市公司股东的」净利润、「基本」每股收益，
 # 「净额」「合计」，中芯国际写在后面的「_本报告期」。
 _JUST = re.compile(
@@ -411,16 +407,12 @@ def _explains(
     cells = row(line)
     if cells and cells.values:
         said = _said(cells.label, words)
-        return bool(said) and len(titled | said) == len(words) and _reasoned(cells) and (
+        return bool(said) and len(titled | said) == len(words) and cells.reasoned and (
             len(words) > 1 or _just(line, cells.label, words[0]))
     if _CAUSE.search(line, starts, end) is None:
         return False
     at, _after = _first(line[start:end].casefold(), words)
     return _lead(line[starts:start + at]) > 0
-
-
-def _reasoned(cells: Row) -> bool:
-    return cells.why != "" and _UNSAID.match(cells.why) is None
 
 
 def _just(line: str, label: str, forms: Sequence[str]) -> bool:
@@ -557,7 +549,7 @@ def _worth(
         best = section or (only.summed_up(cells.label) if only else just)
         # 同一个数，写着为什么变的那张表先摆。只写变了百分之几、没写是多少的不先摆；问占收入几成的（「销售费用率」），
         # 金额和原因都不是答案；一次问几样的，先看哪一段几样都有。
-        told = alone and _reasoned(cells) and (just or len(words) > 1) and any(
+        told = alone and cells.reasoned and (just or len(words) > 1) and any(
             map(_AMOUNT.match, cells.names)) and not (only and only.per_sales)
         return 0.15 + named_here * (0.15 + 0.1 * (len(said) == len(words)) + 0.07 * told) + 0.02 * best - 0.2 * off
     if footnote(line):

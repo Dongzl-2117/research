@@ -148,13 +148,20 @@ def _because(why: str, columns: int, look: str = "") -> Markup:
 
 
 def _level(rows: list[tuple[tuple, filings.Row]]) -> Markup:
-    """一行一个项目。写着为什么变的（told），手机上一行拆成一段，列名写在每个数前面，和原因一起不用左右滑着读。"""
+    """一行一个项目。写着为什么变的（told），手机上一行拆成一段，列名写在每个数前面，和原因一起不用左右滑着读。
+
+    那一格没说什么的（「无重大变化」「不适用」），照原来的样子是最后一列，不另起一行。
+    """
     names = max((row.names for _line, row in rows if row.values), key=len)
-    told = any(row.why for _line, row in rows)
+    told = any(row.reasoned for _line, row in rows)
+    unsaid = next((row.why.partition(" ")[0] for _line, row in rows if row.why and not row.reasoned), None)
+    names += (unsaid,) if unsaid else ()
     head, body = _head(names) if any(names) else Markup(""), Markup("")
     hidden = [all(look == "rest" for _text, look in line) for line, _row in rows]
     for (line, row), rest in zip(rows, hidden, strict=True):
         there = dict(zip(filings.places(row.names, names) or (), row.values, strict=True)) if row.values else {}
+        if row.why and not row.reasoned:
+            there[len(names) - 1] = row.why.partition(" ")[2]
         cells = Markup("").join(
             Markup("<td{}>{}</td>").format(
                 Markup(' data-name="{}"').format(name) if told and name and at in there else "", there.get(at, ""))
@@ -164,7 +171,7 @@ def _level(rows: list[tuple[tuple, filings.Row]]) -> Markup:
             Markup(' class="rest"') if look else "",
             "" if row.values else Markup(' colspan="{}"').format(len(names) + 1), _label(line, row), cells,
         )
-        body += _because(row.why, len(names) + 1, look) if row.why else ""
+        body += _because(row.why, len(names) + 1, look) if row.reasoned else ""
     wide = Markup(' tabindex="0" role="region" aria-label="数据表，可左右滑动"') if len(names) > _COLUMNS else ""
     return Markup('<div class="figures{}{}"{}><table>{}<tbody>{}</tbody></table></div>').format(
         " told" if told else "", " rest" if all(hidden) else "", wide, head, body

@@ -259,6 +259,20 @@ def test_why_it_changed_goes_under_its_figures():
         '<tr class="why"><td colspan="2"><span>情况说明</span> 广告费增加</td></tr></tbody></table></div>')
 
 
+def test_a_reason_that_says_nothing_stays_in_its_column():
+    """「无重大变化」「--」另起一行，行行底下都是一句空话。照原来的样子是最后一列；同一张表里说了的，照样另起一行。"""
+    idle = ["销售费用：2026年 6；2025年 5；变动说明 无重大变化", "管理费用：2026年 4；2025年 4；变动说明 --"]
+    html = _filing(idle, 0, 1)
+    assert html.startswith('<div class="figures"><table><thead>') and "why" not in html
+    assert '<th scope="col">变动说明</th></tr></thead>' in html
+    assert '<tr><th scope="row">销售费用</th><td>6</td><td>5</td><td>无重大变化</td></tr>' in html
+    mixed = _filing([*idle, "研发费用：2026年 9；2025年 5；变动说明 新开了实验室"], 0, 2)
+    assert mixed.startswith('<div class="figures told"') and '<td data-name="变动说明">--</td></tr>' in mixed
+    assert mixed.endswith(
+        '<td data-name="2025年">5</td><td></td></tr>'
+        '<tr class="why"><td colspan="4"><span>变动说明</span> 新开了实验室</td></tr></tbody></table></div>')
+
+
 def test_what_columns_share_is_written_once():
     """「截至9月30日止三个月」底下「2026年」「2025年」：每列都写全，手机上光列名就占五六行。"""
     lines = ["收入：截至9月30日止三个月 2026年 9；截至9月30日止三个月 2025年 7；变动 28.6%",

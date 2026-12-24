@@ -29,6 +29,10 @@ _MEASURED = re.compile(
 _NAMED = re.compile(r"(?:(?:\S*(?:项目|名称|范围|内容|档次)|分\S+|单位) )?[^\d，。\s]{1,40}")
 # 公司自己写的为什么变：「变动原因 主要是海外汽车业务增加所致」「情况说明 因处置股权而减少」，写在一行的最后。
 _WHY = re.compile(r"(?:重大|主要|形成|增减)?(?:变[动化])?(?:情况)?(?:原因|说明){1,2} .")
+# 那一格没说原因：「无重大变化」「不适用」「注2」「同上」「请参阅下述说明」。
+_UNSAID = re.compile(
+    r"\S+ (?:(?:无|未发生|没有)(?:重大|明显|较大|显著)?(?:变[动化]|影响)?。?$"
+    r"|不适用|[-–—/]|注\s?\d|同上|详?见|请?参[阅见])")
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,11 @@ class Row:
     names: tuple[str, ...] = ()
     values: tuple[str, ...] = ()
     why: str = ""
+
+    @property
+    def reasoned(self) -> bool:
+        """最后那一格真说了为什么。"""
+        return self.why != "" and _UNSAID.match(self.why) is None
 
 
 def row(line: str) -> Row | None:
