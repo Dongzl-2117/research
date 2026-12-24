@@ -1,8 +1,8 @@
 """重排：小模型把问题和一段原文放在一起读，给「这段答没答上」打分。
 
 字面分看写没写这几个字，向量分看意思近不近，都没有把问题和原文放在一起读：问「为什么电商最后只剩几家」，写着
-「只剩」「几家」的别的事也排得进前几条。检索先按老办法取一批、排好，再把排在前面的几十段交给这里一段一段读过
-（``retrieval._reread``）。
+「只剩」「几家」的别的事也排得进前几条。检索先按老办法取一批、排好，再从排在前面的里头挑十来段，交给这里一段一段
+读过（``retrieval._reread``）。
 
 模型跟着代码走（仓库最外面的 ``rerank_model/``：一张 int8 的 ONNX 图和一份词表），在网站进程里用 CPU 算，不联网、
 不花钱。它从哪来、怎么换，见 docs/retrieval.md「小模型读过再排」。没装 onnxruntime、模型读不出来、机器正忙算不完，都返回
@@ -37,7 +37,7 @@ MOST_CHARS = 1600
 WORKERS = 4
 AT_ONCE = 2
 # 到这么多秒还没读完，这次就不重排。
-DEADLINE_S = 2.0
+DEADLINE_S = 1.5
 CACHED = 20000
 
 _BOS, _EOS, _PAD, _UNKNOWN = 2, 1, 0, 3
@@ -207,7 +207,7 @@ def load() -> Scorer | None:
         if not _state.tried:
             _state.tried = True
             try:
-                _state.scorer = Reader(existing_or_repo(FOLDER))
+                _state.scorer = Reader(existing_or_repo(f"{FOLDER}/model.onnx").parent)
             except Exception as exc:  # 重排是锦上添花：缺包、文件坏了，搜索都要照常出结果
                 logger.warning("重排的模型装不上，检索照原来的先后排：%s", exc)
         return _state.scorer

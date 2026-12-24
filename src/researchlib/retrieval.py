@@ -3805,8 +3805,9 @@ def cap_per_article(fragments: list[Fragment], per_article: int = FRAGMENT_PER_A
     return listed
 
 
-# 小模型把问题和原文放在一起读（rerank.py）的，是排在前面的 REREAD_FROM 段文章里的 REREAD 段。
-REREAD, REREAD_FROM = 24, 60
+# 小模型把问题和原文放在一起读（rerank.py）的，是排在前面的 REREAD_FROM 段文章里的 REREAD 段。48 个问题上，读 12 段和
+# 读 60 段，前 5 段一样好；一段约 40 毫秒。头 REREAD_TOP 段一定读：问一个数、一件事的，写着答案的那段多半没在讲生意。
+REREAD, REREAD_FROM, REREAD_TOP = 12, 60, 3
 # 小模型只看答没答上，讲没讲这门生意怎么运转看 chunk_mechanism 的分，折成小模型的几分：讲透的加，没在讲的减。
 REREAD_MECHANISM: dict[int | None, float] = {2: 1.7, 1: 0.0, 0: -1.1, None: 0.0}
 # 乘在段落分上的别的系数（写在什么时候、是不是别人在说），取对数乘这个数折成小模型的几分：没讲机制的对折，
@@ -3865,7 +3866,8 @@ def _reread(
     places = [place for place, one in enumerate(fragments) if one.source_id not in official][:REREAD_FROM]
     front = [fragments[place] for place in places]
     extra = [_unread(query, one, business) for one in front]
-    chosen = sorted(range(len(front)), key=lambda number: (number - REREAD_AHEAD * extra[number], number))[:REREAD]
+    chosen = sorted(range(len(front)), key=lambda number: (
+        number >= REREAD_TOP, number - REREAD_AHEAD * extra[number], number))[:REREAD]
     read = rerank.begin(question, [
         f"《{one.title}》{one.heading if one.heading != one.title else ''}\n{one.peak.body or ''}"
         for one in (front[number] for number in chosen)

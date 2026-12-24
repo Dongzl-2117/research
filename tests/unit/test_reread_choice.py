@@ -51,9 +51,20 @@ def order(fragments, query=None, business=1.0):
 def test_time_is_spent_on_passages_that_explain_the_business(reader, monkeypatch):
     """只读得完两段：排第五、讲透了生意的先读，排第一、没在讲生意的不读。"""
     monkeypatch.setattr(retrieval, "REREAD", 2)
+    monkeypatch.setattr(retrieval, "REREAD_TOP", 0)
     listed = [one(1, told=0), one(2, told=0), one(3), one(4, told=0), one(5, told=2)]
     assert order(listed) == [5, 3, 1, 2, 4]
     assert sorted(reader.read) == [3, 5]
+
+
+def test_the_first_few_are_always_read(reader, monkeypatch):
+    """问一个数的，写着答案的那段排第一、没在讲生意：照样读，读到答案就还在最前面。"""
+    monkeypatch.setattr(retrieval, "REREAD", 3)
+    monkeypatch.setattr(retrieval, "REREAD_TOP", 1)
+    reader.marks = {1: 5.0}
+    listed = [one(1, told=0), *(one(number, told=2) for number in range(2, 7))]
+    assert order(listed)[0] == 1
+    assert len(reader.read) == 3 and 1 in reader.read
 
 
 def test_filings_are_not_read_and_keep_their_place(reader):
