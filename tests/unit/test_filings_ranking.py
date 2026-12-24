@@ -15,9 +15,11 @@ from researchlib.retrieval import (
     Query,
     ScoreContext,
     Term,
+    _annual_too,
     _apart,
     _past_threshold,
     _scores_apart,
+    _sections,
     _views_only,
     filing_factor,
     fuse_semantic,
@@ -214,3 +216,30 @@ def test_one_sentence_with_the_figure_is_not_marked_down_for_being_short():
 
     assert scores("本公司收入从2025年上半年的人民币138.8百万元增长到人民币171.7百万元，同比增长23.7%。") > 1.5
     assert scores("本公司收入于客户取得商品控制权时确认，不包含代第三方收取的款项。") == pytest.approx(1.0)
+
+
+def test_the_latest_annual_report_is_always_read():
+    """公司怎么赚钱、有什么风险，写得全的是年报。它前面隔着四份季报、半年报也算上，一共还是四份。"""
+    titles = ["青石咖啡2026年第三季度报告", "青石咖啡2026年半年度报告", "青石咖啡2026年第一季度报告",
+              "青石咖啡2025年第三季度报告", "青石咖啡2025年年度报告", "青石咖啡2024年年度报告"]
+    articles = [{"id": at, "title": title} for at, title in enumerate(titles)]
+    assert [article["id"] for article in _annual_too(articles)] == [0, 1, 2, 4]
+    assert [article["id"] for article in _annual_too(articles[2:])] == [2, 3, 4, 5]
+    assert [article["id"] for article in _annual_too(articles[:3])] == [0, 1, 2]
+    # 两家的，一家两份，各有各的年报。
+    other = [{"id": 10 + at, "title": title.replace("青石", "绿叶")} for at, title in enumerate(titles[:5])]
+    assert [article["id"] for article in _annual_too([*articles, *other])] == [0, 4, 10, 14]
+    assert _annual_too([]) == []
+
+
+def test_passages_from_different_sections_say_which():
+    """「若违反相关规定，可能会产生不利影响」，不写在哪一条底下就不知道是哪一种风险。"""
+    risks = "经营讨论 › 四、可能面对的风险"
+    paths = [[*risks.split(" › "), name] for name in ("1、价格风险", "1、价格风险", "2、合规风险")]
+    assert _sections(paths) == (risks, ["1、价格风险", "", "2、合规风险"])
+    assert _sections(paths[:2]) == (f"{risks} › 1、价格风险", ["", ""])
+    # 最后一级都叫一样的名字，写分得开的那一级；最后一级重了名、上一级不同的，两级都写。
+    apart = [name.split(" › ") for name in ("业务介绍 › 门店 › Competition", "业务介绍 › 外卖 › Competition")]
+    assert _sections(apart) == ("业务介绍", ["门店", "外卖"])
+    twice = [["业务介绍", *names] for names in (("门店", "对手"), ("外卖", "对手"), ("外卖", "风险"))]
+    assert _sections(twice) == ("业务介绍", ["门店 › 对手", "外卖 › 对手", "外卖 › 风险"])

@@ -949,6 +949,88 @@ def test_who_the_largest_customer_is(conn, site, settings):
     assert "18.12%" in excerpt(top, (), filing=True).text
 
 
+ABOUT_ITSELF = {
+    "第三节 管理层讨论与分析 › 一、报告期内公司从事的业务情况":
+        "公司主要从事潮流玩具的设计和销售，收入主要来自自营门店和线上商店。",
+    "第三节 管理层讨论与分析 › 三、报告期内核心竞争力分析":
+        "1、形象优势\n\n公司签下的形象由自己的设计师长期打磨，别家难以复制。",
+    "第三节 管理层讨论与分析 › 六、公司关于公司未来发展的讨论与分析 › （一）行业格局和趋势":
+        "公司的主要竞争对手包括青石玩具、绿叶积木，行业竞争加剧。",
+    "第三节 管理层讨论与分析 › 六、公司关于公司未来发展的讨论与分析 › （二）公司发展战略":
+        "公司将坚持少而精，把新店开到海外的大城市。",
+    "第三节 管理层讨论与分析 › 六、公司关于公司未来发展的讨论与分析 › （四）可能面对的风险":
+        "1、形象过气的风险\n\n如果一个形象不再受欢迎，存货可能卖不掉，影响公司的利润。",
+}
+
+
+def _annual_that_tells(site) -> None:
+    """年报写着五样，中间隔着别的章；三季报光有表，外加沾边的一行「一般风险准备」。"""
+    plain = site.runner
+
+    def runner(*args, **more):
+        result = plain(*args, **more)
+        if more["url"].endswith("fy.pdf"):
+            filler = "门店的陈列按季节更换，店员每月培训一次。" * 40
+            chapters = (f"## {name}\n\n{text}\n\n## 门店管理 › {at}\n\n{filler}"
+                        for at, (name, text) in enumerate(ABOUT_ITSELF.items()))
+            return replace(result, body_md="\n\n".join(chapters))
+        return replace(result, body_md=result.body_md + "\n| 一般风险准备 | 1,472 | 1,524 |\n")
+
+    site.runner = runner
+    site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
+
+
+def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):
+    """Zhilin 12-25：「财报是提供了解公司信息的 而不是只提供数据 数据是结果」。以前搜怎么赚钱，摆的是收入利润那几行。"""
+    _annual_that_tells(site)
+    site.crawl(conn)
+    note = _article(conn, settings, "潮玩", "泡泡玛特怎么赚钱、竞争对手是谁，要看形象的寿命。" * 4)
+    ids, sources = _ids(conn), enabled_sources(load_sources(settings.sources_path))
+    newest, year = ids["2026-09-30:Q"], ids["2025-12-31:FY"]
+    scope = Scope(source_ids=[source.id for source in sources])
+    model, strong, rivals, strategy, risk = ABOUT_ITSELF.values()
+
+    def first(words: str) -> str:
+        top = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments[0]
+        assert top.asked and top.article_id == year
+        assert retrieval.search_articles(conn, words, scope, sources).hits[0].article_id == year
+        return excerpt(top, (), filing=True).text.replace("\n", "\n\n")
+
+    for words, said in {
+        "泡泡玛特财报 怎么赚钱": model, "泡泡玛特年报 护城河": strong, "泡泡玛特财报 竞争对手是谁": rivals,
+        "泡泡玛特财报 发展战略": strategy, "泡泡玛特年报 有什么风险": risk, "泡泡玛特财报 形象 风险": risk,
+    }.items():
+        assert first(words) == said, words
+    # 问了两样，在一份里讲的，摆在一起。
+    both = first("泡泡玛特财报 怎么赚钱 竞争对手是谁")
+    assert model in both and rivals in both and both.index(model) < both.index(rivals)
+    # 说了哪一期的只看那一期：三季报没讲。问的是一个数的，还是给那个数。
+    listed = retrieval.search_fragments(conn, "泡泡玛特三季报 护城河", scope, sources, limit=20).fragments
+    assert not any(item.asked and item.article_id == year for item in listed)
+    stock = retrieval.search_fragments(conn, "泡泡玛特财报 存货", scope, sources, limit=20).fragments[0]
+    assert stock.article_id == newest and "存货" in excerpt(stock, (), filing=True).text
+
+    def chapters(passages) -> list[str]:
+        return [name for item in passages if item.article_id == year and (name := item.heading) in ABOUT_ITSELF]
+
+    names = list(ABOUT_ITSELF)
+    # 没说要看财报的，它自己讲这一样的那一节先读，作者的文章照旧跟着。
+    read = _read(conn, settings, "泡泡玛特的竞争对手是谁")
+    assert read[0].heading == names[2] and note in {item.article_id for item in read}
+    assert _read(conn, settings, "泡泡玛特靠什么赚钱", "fast")[0].heading == names[0]
+    assert names[4] in chapters(_read(conn, settings, "泡泡玛特年报 有什么风险"))
+    # 讲懂一家公司，五样都读；放在一起比、挑毛病，读用得上的几样。只看作者的，一段财报都不读。
+    def gathered(form: str, slots: dict, **within) -> list:
+        asked = ask_forms.clean(form, slots)
+        return ask_gather.gather(conn, asked, replace(scope, **within), sources, purpose="deep").passages
+
+    assert chapters(gathered("explain", {"company": "泡泡玛特"})[:5]) == names
+    assert {names[0], names[1], names[2]} <= set(chapters(gathered("compare", {"a": "泡泡玛特", "b": "腾讯"})))
+    assert {names[2], names[4]} <= set(chapters(gathered("critique", {"claim": "泡泡玛特的形象不会过气"})[:4]))
+    only = gathered("explain", {"company": "泡泡玛特"}, source_ids=["fangwei-mp"])
+    assert {item.article_id for item in only} == {note}
+
+
 def test_what_the_company_expects_and_words_it_does_not_use(conn, site, settings):
     """问指引，摆公司给的那几个数，连着上面的引子；问的两样没有写在一起的，看它怎么讲前一样。"""
     text = "\n\n".join((

@@ -151,7 +151,7 @@ class Asked:
         if self.periods:
             return articles
         # 年报写了全年，它前面那几期不用再读。比年报新的，要好几年的只读最近一期，写了今年的都读。
-        annual = [place for place, article in enumerate(articles) if _ANNUAL_TITLE.search(article["title"])]
+        annual = [place for place, article in enumerate(articles) if yearly(article["title"])]
         newer = articles[:annual[0]] if annual else articles
         return (newer[:1] if self.several and annual else newer) + [articles[place] for place in annual]
 
@@ -213,6 +213,11 @@ _WHY = re.compile(
 def asks_why(text: str) -> bool:
     """问的是为什么、怎么做到的，光给几行数不算答上。"""
     return _WHY.search(text) is not None
+
+
+def yearly(title: str) -> bool:
+    """标题说的是一整年的那一份：年报、全年业绩公告。"""
+    return _ANNUAL_TITLE.search(title) is not None
 
 
 def mentioned(text: str) -> bool:
