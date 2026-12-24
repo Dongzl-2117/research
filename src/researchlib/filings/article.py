@@ -340,6 +340,11 @@ class _Packer:
     def fits(self, text: str) -> bool:
         return not self.lines or self.size + len(text) <= self.most
 
+    def fits_with(self, texts: list[str]) -> bool:
+        """这几行放不放得进同一段：加到最后一行以前就装满了的，放不进。"""
+        before = self.size + sum(map(len, texts[:-1]))
+        return not self.lines or before < self.target and before + len(texts[-1]) <= self.most
+
     def add(self, text: str, spot: tuple[int, int] | None, *, repeated: bool = False) -> None:
         if self.page != self._shown and self.page:
             self.lines.append(f"〔第 {self.page} 页〕")
@@ -396,16 +401,38 @@ def _period_above(parts: list[Part], index: int) -> str:
     return _AUDITED.sub("", match[1]) if len(set(re.findall(r"(?:19|20)\d\d", match[1]))) == 1 else ""
 
 
+# A 股报表的模板里，一般公司没有的那几行。
+_NOT_OURS = re.compile(
+    "拆[入出]资金|结算备付金|应收分?保|退保金|中央银行借款|已赚保费|原保险合同|数据资源|^(?:永续债|其中：优先股)$"
+    "|终止经营净利润|终止确认收益|受益计划变动额")
+_MARKED = re.compile(r"[：:]\s*$|^\s*[（(]?[一二三四五六七八九十]+[）)、]")
+
+
+def _headings(part: Part, lines: list[tuple[int, str]]) -> list[bool]:
+    """哪几行是小标题（「分产品：」）。A 股的报表照模板把「拆出资金」「应收保费」都列上，没有数，写出来和小标题一个样：
+    这种表里，原来就带冒号、带「一、」「（一）」的才是。"""
+    rows = [(part.rows[number], line) for number, line in lines]
+    bare = [row[0] if line.endswith("：") and not any(row[1:]) else "" for row, line in rows]
+    marked = [_MARKED.search(name) is not None for name in bare]
+    return marked if any(marked) and any(map(_NOT_OURS.search, bare)) else [bool(name) for name in bare]
+
+
 def _pack_table(packer: _Packer, index: int, part: Part, period: str = "") -> None:
     """一行一句。装满了从下一行另起一段，开头写明接的是哪张表、哪一年的、在哪个小标题下面。"""
     group: list[str] = []
     after_label = False
     named = again = False
-    for number, line in table_lines(part):
+    lines = list(table_lines(part))
+    heading = _headings(part, lines)
+    for at, (number, line) in enumerate(lines):
         row = part.rows[number]
-        heads = line.endswith("：") and not any(row[1:])  # 小标题：「分产品：」
+        heads = heading[at]
         if heads and not after_label:
             group = []  # 上一个小标题管到这里
+            below = next((n for n in range(at, len(lines)) if not heading[n]), None)
+            if below is not None and not packer.fits_with([text for _number, text in lines[at:below + 1]]):
+                packer.flush()  # 小标题不留在一段的末尾，和它底下的第一行放在一起
+                named = False
         for piece in _split_long(line):
             if not packer.fits(piece):
                 packer.flush()

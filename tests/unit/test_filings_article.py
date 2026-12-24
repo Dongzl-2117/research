@@ -247,6 +247,30 @@ def test_a_long_table_says_what_it_is_in_every_passage():
     assert len(rows) == len(set(rows)) == 79
 
 
+def test_a_group_heading_stays_with_its_first_row():
+    """「每股净亏损：」落在一段的最后一行，「基本」「稀释」就在下一段里，光看那一段不知道是什么的。"""
+    share = ["| 每股净亏损 |  |  |", "| 乙类股份 |  |  |", "| 基本 | (0.31) | (0.16) |", "| 稀释 | (0.32) | (0.17) |"]
+    for longer in range(40):
+        lines = ["| 项目（人民币千元） | 2025年 | 2024年 |", "| --- | --- | --- |"]
+        lines += [f"| {'甲' * longer}收入 | 9,472,839 | 9,524,521 |"]
+        lines += [f"| 第{i}项费用 | {i},472,839 | {i},524,521 |" for i in range(1, 30)]
+        lines[15:15] = share
+        texts = [chunk.text for chunk in make_chunks(parse("## 利润表\n\n" + "\n".join(lines)))]
+        assert sum("每股净亏损：\n乙类股份：\n基本：2025年 (0.31)" in text for text in texts) == 1, longer
+        assert sum(text.count("项费用：") for text in texts) == 29
+
+
+def test_an_item_the_company_does_not_have_is_not_a_group_heading():
+    """A 股的报表照模板列着「拆出资金」「应收保费」，空着，写出来和「流动资产：」一个样。接上表时只写哪一组。"""
+    lines = ["| 项目 | 期末余额 | 期初余额 |", "| --- | --- | --- |", "| 流动资产： |  |  |"]
+    lines += [f"| 第{i}项资产 | {i},472,839 | {i},524,521 |" for i in range(1, 14)]
+    lines += ["| 拆出资金 |  |  |", "| 应收保费 |  |  |", "| 衍生金融资产 |  |  |"]
+    lines += [f"| 第{i}项资产 | {i},472,839 | {i},524,521 |" for i in range(14, 40)]
+    lines += ["| （一）按经营持续性分类 |  |  |", "| 1.持续经营净利润 | 1,472,839 | 1,524,521 |"]
+    _first, *rest = [chunk.text for chunk in make_chunks(parse("## 资产负债表\n\n" + "\n".join(lines)))]
+    assert len(rest) >= 2 and all("“流动资产”之下）" in text for text in rest)
+
+
 def segments(above: str, columns: str = "冰箱 | 空调 | 合计") -> list[str]:
     lines = [f"| （人民币千元） | {columns} |", "| --- | --- | --- | --- |"]
     lines += [f"| 第{i}项收入 | {i},472,839 | {i},524,521 | {i},997,360 |" for i in range(1, 40)]
