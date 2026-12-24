@@ -34,6 +34,8 @@ from zoneinfo import ZoneInfo
 from researchlib import brands, embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import (
+    ANNUAL,
+    PROSPECTUS,
     business,
     debts,
     free_cash,
@@ -1402,9 +1404,11 @@ SAID, SAID_THERE = 1.5, 1.35
 
 
 def asked_filings(
-    conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict],
+    conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict], *,
+    papers: Collection[str] = (),
 ) -> tuple[Asked | None, list[dict]]:
-    """问的是哪几份财报：（怎么问的, 这几篇，新的在前）。没点公司、没提到财报、问作者怎么看的，是 (None, [])。"""
+    """问的是哪几份财报：（怎么问的, 这几篇，新的在前）。没点公司、没提到财报、问作者怎么看的，是 (None, [])。
+    papers：财报以外的哪几样文件（filings.series 的后一项）也要。"""
     ids = [int(company["id"]) for company in query.companies] or ([scope.company_id] if scope.company_id else [])
     within = sorted(official.intersection(scope.source_ids))
     if not ids or not within or query.author_intent or query.authors or scope.article_id or scope.tree_id:
@@ -1415,7 +1419,7 @@ def asked_filings(
     found = asked(said, datetime.now(ZoneInfo("Asia/Shanghai")).date())
     if found is None:
         return None, []
-    return found, [article for article in _filings_of(conn, ids, replace(scope, source_ids=within))
+    return found, [article for article in _filings_of(conn, ids, replace(scope, source_ids=within), papers=papers)
                    if found.fits(article["title"])]
 
 
@@ -1441,9 +1445,10 @@ def _product(said: str, company: dict) -> bool:
     return not written.isupper() and not any(name and (said in name or name in said) for name in names)
 
 
-def _filings_of(conn, company_ids: list[int], scope: Scope) -> list[dict]:
+def _filings_of(conn, company_ids: list[int], scope: Scope, *, papers: Collection[str] = ()) -> list[dict]:
+    """这几家公司的财报，新的在前。papers 见 asked_filings。"""
     where, params = scope_clause(scope)
-    return conn.execute(
+    rows = conn.execute(
         f"""
         SELECT a.id, a.title FROM articles a
         WHERE {where} AND EXISTS (
@@ -1452,7 +1457,8 @@ def _filings_of(conn, company_ids: list[int], scope: Scope) -> list[dict]:
         ORDER BY a.published_at DESC, a.id DESC
         """,
         {**params, "filed_by": company_ids},
-    ).fetchall()
+    )
+    return [row for row in rows if (series(row["title"]) or ("", ""))[1] in {"", *papers}]
 
 
 def _chunks_of(conn, articles: Iterable[dict]) -> dict[int, list[dict]]:
@@ -1474,13 +1480,15 @@ def _chunks_of(conn, articles: Iterable[dict]) -> dict[int, list[dict]]:
 
 # 一份财报里公司自己讲的：（它的各段, 问的几样各讲在哪）。
 CompanyTold = tuple[list[dict], list[business.Said]]
+# 财报以外，公司还在哪里讲它的生意。投资者问答是一问一答，挑不出哪一句是在讲生意，不算。
+TOLD_IN = (ANNUAL, PROSPECTUS)
 
 
 def told_by_company(
     conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict],
 ) -> list[CompanyTold]:
-    """问的是怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险（filings.business）：公司在财报里自己讲的，一份一项。
-    没问这些的、哪一份都没讲的是空的。
+    """问的是怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险（filings.business）：公司在财报、年报、招股书里自己讲的，
+    一份一项。没问这些的、哪一份都没讲的是空的。
 
     照字面找，找到的是报表里沾边的一行。
     """
@@ -1488,44 +1496,61 @@ def told_by_company(
     subjects = business.asked(said)
     if not subjects or plain.asks_a_number(business.besides(said, subjects)):
         return []
-    found, articles = asked_filings(conn, query, scope, official, company_rows)
+    found, articles = asked_filings(conn, query, scope, official, company_rows, papers=TOLD_IN)
     if found is None or found.around:
         return []
     things = [forms for _weight, forms in _part(query, business.besides(found.part, subjects))]
     companies = query.companies or [row for row in company_rows if int(row["id"]) == scope.company_id]
-    reading = found.reading(articles, FILINGS_FIRST) if found.dated or found.several else _annual_too(articles)
-    return _tell(conn, reading, companies, subjects, things, several=found.several)
+    if found.dated or found.several:
+        reports = found.reading([article for article in articles if not series(article["title"])[1]], FILINGS_FIRST)
+    else:
+        reports = _annual_too(articles)
+    return _tell(conn, articles, reports, companies, subjects, things, several=found.several)
 
 
 def told_of(
     conn, companies: Sequence[dict], subjects: Sequence[Subject], scope: Scope, official: frozenset[str],
 ) -> list[CompanyTold]:
-    """这几家公司在财报里自己讲这几样的，一份一项。"""
+    """这几家公司在财报、年报、招股书里自己讲这几样的，一份一项。"""
     within = sorted(official.intersection(scope.source_ids))
     if not companies or not within or scope.article_id or scope.tree_id:
         return []
-    articles = _filings_of(conn, [int(company["id"]) for company in companies], replace(scope, source_ids=within))
-    return _tell(conn, _annual_too(articles), companies, subjects)
+    ids = [int(company["id"]) for company in companies]
+    articles = _filings_of(conn, ids, replace(scope, source_ids=within), papers=TOLD_IN)
+    return _tell(conn, articles, _annual_too(articles), companies, subjects)
 
 
 def _tell(
-    conn, articles: Sequence[dict], companies: Sequence[dict], subjects: Sequence[Subject],
+    conn, articles: Sequence[dict], reports: Sequence[dict], companies: Sequence[dict], subjects: Sequence[Subject],
     things: Sequence[Sequence[str]] = (), *, several: bool = False,
 ) -> list[CompanyTold]:
-    """articles 是几家公司的几份财报，新的在前。一家挑讲得最全的一份，多半是年报；要好几年的（several），讲了的都要。
-    things：还问了的几样东西，一样几种叫法。"""
-    chunks, out = _chunks_of(conn, articles), {}
-    for name in dict.fromkeys(title_parts(article["title"])[0] for article in articles):
-        filings = [rows for article in articles if title_parts(article["title"])[0] == name
-                   and (rows := chunks[article["id"]])]
+    """articles 是几家公司的财报、年报、招股书，新的在前；财报只看 reports 这几份。一家挑讲得最全的一份，多半是年报；
+    要好几年的（several），讲了的都要。招股书讲的是上市那时候，别的都没讲才看它。things：还问了的几样东西，一样几种叫法。"""
+    seen: set[tuple[str, str]] = set()
+    recent, founding = [], []
+    for article in articles:
+        which = series(article["title"])
+        if not which[1] and article in reports or which[1] == ANNUAL and which not in seen:
+            recent.append(article)
+        elif which[1] == PROSPECTUS:
+            founding.append(article)
+        seen.add(which)
+    chunks, out = _chunks_of(conn, [*recent, *founding]), {}
+    for name in dict.fromkeys(title_parts(article["title"])[0] for article in [*recent, *founding]):
         company = next((row for row in companies if name in (row["name_zh"], row["name_en"])), None)
         names = [name] if company is None else [
             name, company["name_en"] or "",
             *(alias for alias in company["aliases"] or [] if not _product(alias, company))]
+        its = [[rows for article in some if title_parts(article["title"])[0] == name
+                and (rows := chunks[article["id"]])] for some in (recent, founding)]
+        # 「英伟达 数据中心 竞争对手」，没有一句提到数据中心的，看它怎么讲对手。
+        tries = [(filings, mentioning) for mentioning in ((things, ()) if things else ((),)) for filings in its]
         for subject in subjects:
-            told = [business.told(rows, subject, names, things) for rows in filings]
-            if things and not any(told):  # 「英伟达 数据中心 竞争对手」，没有一句提到数据中心的，看它怎么讲对手
-                told = [business.told(rows, subject, names) for rows in filings]
+            for filings, mentioning in tries:
+                if any(told := [business.told(rows, subject, names, mentioning) for rows in filings]):
+                    break
+            else:
+                continue
             best = business.fullest(told)
             for at, one in enumerate(told):
                 if one and (at == best or several):
@@ -1534,7 +1559,8 @@ def _tell(
 
 
 def _annual_too(articles: list[dict]) -> list[dict]:
-    """每家最近的几份（articles 新的在前），一定有最近的那份年报。一共不超过 FILINGS_FIRST 份。"""
+    """每家最近的几份财报（articles 新的在前），一定有最近的那份年报。一共不超过 FILINGS_FIRST 份。"""
+    articles = [article for article in articles if not series(article["title"])[1]]
     names = dict.fromkeys(title_parts(article["title"])[0] for article in articles)
     each = max(1, FILINGS_FIRST // max(1, len(names)))
     out = []
@@ -3116,7 +3142,7 @@ def official_ids(sources) -> frozenset[str]:
 
 
 def report_ids(sources) -> frozenset[str]:
-    """哪些来源是财报：一期一份。问「腾讯财报」「最近一季」的只在这里找，招股书、投资者问答不算。"""
+    """哪些来源是财报：一期一份，招股书、投资者问答不算。"""
     return frozenset(source.id for source in sources if getattr(source, "kind", "") in REPORT_KINDS)
 
 
@@ -3722,7 +3748,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     ordered = rank_articles(scored, sought, company_rows, official)
     share = official_share(query, effective)
     ahead, _within = _filings_ahead(
-        conn, query, effective, report_ids(sources), company_rows, alone=query.overview and within is effective)
+        conn, query, effective, official, company_rows, alone=query.overview and within is effective)
     top = max((hit.score for hit in ordered), default=1.0)
     first = [
         ArticleHit(filing.article_id, filing.title, filing.source_id, filing.published_at, top, True, [filing.peak])
@@ -4393,7 +4419,7 @@ def search_fragments(
         about, aside, lacking = _told_apart(query, fragments, scored, counts)
         listed = hold_back(cap_per_article(about), official, official_share(query, effective))
         ahead, part = _filings_ahead(
-            conn, query, effective, report_ids(sources), company_rows, alone=query.overview and within is effective)
+            conn, query, effective, official, company_rows, alone=query.overview and within is effective)
         shown = {filing.article_id: {block.ord for block in filing.blocks} for filing in ahead}
         listed = ahead + [
             fragment for fragment in listed if fragment.article_id not in shown

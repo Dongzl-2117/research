@@ -68,6 +68,15 @@ def test_which_filings_a_question_means(text, titles, places):
     assert fitting(text, titles) == places
 
 
+@pytest.mark.parametrize(("text", "fits"), [
+    (" 年报 怎么赚钱", True), (" 2025年报 竞争对手", True), (" 财报 竞争对手", True), (" 2024年报 竞争对手", False),
+    (" 中报 竞争对手", False), (" 三季报 竞争对手", False),
+])
+def test_the_chapters_of_the_annual_report_answer_to_its_name(text, fits):
+    """港股年报里讲生意的几章，标题是「某某年报（2025年）」（papers.find_annual）。"""
+    assert asked(text, TODAY).fits("示例年报（2025年）") is fits
+
+
 @pytest.mark.parametrize("text", [
     " 财报", " 年报", " 2025年的财报", " 2026年第三季度业绩", " 历年年报", " 的财报 pdf", " FY2025 财报",
     " 2026年第三季度报告", " 2026年半年度报告",

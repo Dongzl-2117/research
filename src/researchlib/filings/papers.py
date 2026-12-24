@@ -1,9 +1,11 @@
-"""定期报告以外、公司自己登的官方文件：港股招股书、深市公司的投资者关系活动记录表。去哪里查，叫什么名字，用哪个程序转。
+"""定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、深市公司的投资者关系活动记录表。去哪里查，
+叫什么名字，用哪个程序转。
 
     python -m researchlib.filings.papers 原件.pdf 结果.json --paper prospectus --url https://…
 
-两样都写公司怎么做生意，财报里没有或者写得少：招股书讲生意怎么赚钱、行业和对手（``prospectus``）；记录表是管理层回答
-投资者的追问，存货为什么涨、现金流为什么降（``relations``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
+三样都写公司怎么做生意，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来发的年报里
+（``annual``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；记录表是管理层回答投资者的追问，存货为什么涨、现金流
+为什么降（``relations``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
 
 再收一种，写好怎么查、怎么转，在 ``KINDS`` 里加一条：查新的、下载、入库、程序改了重转，``disclosures`` 都照这张表做。
 """
@@ -11,29 +13,32 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import html
 import json
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlencode, urljoin
 from zoneinfo import ZoneInfo
 
-from researchlib.filings import NotWanted, convert, prospectus, relations
+from researchlib.filings import NotWanted, annual, convert, prospectus, relations
 from researchlib.filings.notices import CNINFO, CNINFO_FILES, HKEX, HONG_KONG, Company, ListingError, _rows
 
 Get = Callable[..., bytes]
 
-PROSPECTUS, RELATIONS = "prospectus", "relations"
+ANNUAL, PROSPECTUS, RELATIONS = "annual", "prospectus", "relations"
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True)
 class Paper:
-    """官方网站上登着的一份。title 是我们起的，里面有公司名和日期；official_title 是原来的。"""
+    """官方网站上登着的一份。title 是我们起的，里面有公司名和日期；official_title 是原来的。
+    end 是那一期的最后一天，不跟着哪一期走的是 None。"""
 
     company: Company
     external_id: str
@@ -41,10 +46,56 @@ class Paper:
     official_title: str
     published_at: datetime
     url: str
+    end: date | None = None
 
 
 def _clean(text: object) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(text or "")))).strip()
+
+
+class _Listed(NamedTuple):
+    """披露易上登着的一份。category 是它写的类别：「財務報表/環境、社會及管治資料 - [年報]」。"""
+
+    at: datetime
+    title: str
+    category: str
+    link: str
+
+
+def _on_hkex(company: Company, get: Get, since: date, today: date, kind: int) -> Iterator[_Listed]:
+    """披露易上这家公司这一类（kind）的 PDF。"""
+    query = {
+        "sortDir": 0, "sortByOptions": "DateTime", "category": 0, "market": "SEHK", "stockId": company.org,
+        "documentType": -1, "fromDate": since.strftime("%Y%m%d"), "toDate": today.strftime("%Y%m%d"),
+        "title": "", "searchType": 1, "rowRange": 500, "lang": "ZH", "t1code": kind, "t2Gcode": -2, "t2code": -2,
+    }
+    for row in _rows(get(f"{HKEX}/search/titleSearchServlet.do?{urlencode(query)}", None), "result"):
+        link = str(row.get("FILE_LINK") or "")
+        if not link.lower().endswith(".pdf"):
+            continue
+        try:
+            at = datetime.strptime(str(row.get("DATE_TIME")), "%d/%m/%Y %H:%M").replace(tzinfo=HONG_KONG)
+        except ValueError:
+            raise ListingError("公告时间的写法变了") from None
+        yield _Listed(at, _clean(row.get("TITLE")), _clean(row.get("LONG_TEXT")), urljoin(HKEX, link))
+
+
+# ---- 港股年报 ----------------------------------------------------------------------------------
+
+
+def find_annual(company: Company, get: Get, today: date) -> list[Paper]:
+    """最近一份年报。以前的不收：生意怎么做，看最近一份就够。"""
+    since = today - timedelta(days=500)
+    found = [one for one in _on_hkex(company, get, since, today, 40000) if "[年報" in one.category]
+    if not found:
+        return []
+    newest = max(found)
+    # 登出来以前最近的那个财年最后一天在哪一年。
+    year = newest.at.year - (newest.at.month <= company.year_end)
+    named = f"{year}年" if company.year_end == 12 else f"{year}财年"
+    last = date(year, company.year_end, calendar.monthrange(year, company.year_end)[1])
+    return [Paper(company, f"{company.code}:{ANNUAL}:{year}", f"{company.name}年报（{named}）", newest.title,
+                  newest.at, newest.link, last)]
 
 
 # ---- 港股招股书 --------------------------------------------------------------------------------
@@ -58,25 +109,12 @@ _NOT_THE_BOOK = re.compile(r"申請表|補充|供股|公開發售")
 
 def find_prospectus(company: Company, get: Get, today: date) -> list[Paper]:
     """上市那天的招股书，就一份。上市太早的没有。"""
-    query = {
-        "sortDir": 0, "sortByOptions": "DateTime", "category": 0, "market": "SEHK", "stockId": company.org,
-        "documentType": -1, "fromDate": EARLIEST.strftime("%Y%m%d"), "toDate": today.strftime("%Y%m%d"),
-        "title": "", "searchType": 1, "rowRange": 500, "lang": "ZH", "t1code": 30000, "t2Gcode": -2, "t2code": -2,
-    }
-    found: list[Paper] = []
-    for row in _rows(get(f"{HKEX}/search/titleSearchServlet.do?{urlencode(query)}", None), "result"):
-        title, category, link = _clean(row.get("TITLE")), _clean(row.get("LONG_TEXT")), str(row.get("FILE_LINK") or "")
-        if not re.search("發售以供認購|介紹", category) or not link.lower().endswith(".pdf"):
-            continue
-        if not _LISTED.search(title) or _NOT_THE_BOOK.search(title):
-            continue
-        try:
-            at = datetime.strptime(str(row.get("DATE_TIME")), "%d/%m/%Y %H:%M").replace(tzinfo=HONG_KONG)
-        except ValueError:
-            raise ListingError("公告时间的写法变了") from None
-        found.append(Paper(
-            company, f"{company.code}:{PROSPECTUS}", f"{company.name}招股书（{at.year}年{at.month}月）",
-            title, at, urljoin(HKEX, link)))
+    found = [
+        Paper(company, f"{company.code}:{PROSPECTUS}", f"{company.name}招股书（{one.at.year}年{one.at.month}月）",
+              one.title, one.at, one.link)
+        for one in _on_hkex(company, get, EARLIEST, today, 30000)
+        if re.search("發售以供認購|介紹", one.category) and _LISTED.search(one.title)
+        and not _NOT_THE_BOOK.search(one.title)]
     return sorted(found, key=lambda paper: paper.published_at)[:1]
 
 
@@ -147,10 +185,14 @@ class Kind:
     convert: Callable[[str, str], tuple[str, int]]  # 原件、它的网址 → 正文、原件几页。不是这一种的抛 NotWanted
     lead: Callable[[str], str]  # 正文 → 文章列表里摆的那一句
     once: bool = False  # 一家只有一份，收过就不再查
+    fresh: Callable[[str, str], str] | None = None  # 正文、同一期财报的正文 → 财报里没写过的
 
 
 KINDS = {kind.name: kind for kind in (
-    Kind(PROSPECTUS, 1, lambda company: company.market == "hk", find_prospectus,
+    # A 股、美股的财报收的就是年报。
+    Kind(ANNUAL, 1, lambda company: company.market == "hk", find_annual, annual.convert, annual.lead,
+         fresh=annual.fresh),
+    Kind(PROSPECTUS, 2, lambda company: company.market == "hk", find_prospectus,
          prospectus.convert, prospectus.lead, once=True),
     # 沪市的不登在巨潮这一栏。
     Kind(RELATIONS, 1, lambda company: company.market == "cn" and company.code.startswith(("0", "3")), find_relations,
@@ -176,7 +218,7 @@ def run(kind: Kind, payload: bytes, url: str) -> Text:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="一份招股书、投资者关系记录表转成文章的 Markdown")
+    parser = argparse.ArgumentParser(description="一份港股年报、招股书、投资者关系记录表转成文章的 Markdown")
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--paper", choices=sorted(KINDS), required=True)

@@ -139,7 +139,10 @@ def replace_chunks(conn, article_id: int, title: str, body_md: str) -> int:
         from researchlib.filings.article import make_chunks as filing_chunks
         from researchlib.filings.article import parse
 
-        chunks = [(chunk.heading, chunk.text) for chunk in filing_chunks(parse(body_md))]
+        parts = parse(body_md)
+        # 财报以外照章挑出来的（年报、招股书），每段写上是哪一章。投资者问答一问一答，不分章。
+        chapters = "paper" in row["raw_meta"] and any(part.kind == "h" and part.level == 2 for part in parts)
+        chunks = [(chunk.heading, chunk.text) for chunk in filing_chunks(parts, chapters=chapters)]
     else:
         if row is not None:
             body_md = clean_article(conn, article_id, row["source_id"], body_md)

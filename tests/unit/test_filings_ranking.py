@@ -230,6 +230,10 @@ def test_the_latest_annual_report_is_always_read():
     other = [{"id": 10 + at, "title": title.replace("青石", "绿叶")} for at, title in enumerate(titles[:5])]
     assert [article["id"] for article in _annual_too([*articles, *other])] == [0, 4, 10, 14]
     assert _annual_too([]) == []
+    # 年报里挑出来的那几章、招股书不算一份财报（retrieval.TOLD_IN 另外读）。
+    papers = [{"id": 20 + at, "title": title} for at, title in enumerate((
+        "青石咖啡年报（2025年）", "青石咖啡招股书（2020年12月）", "青石咖啡投资者问答（2026年10月20日）"))]
+    assert [article["id"] for article in _annual_too([*papers, *articles])] == [0, 1, 2, 4]
 
 
 def test_passages_from_different_sections_say_which():

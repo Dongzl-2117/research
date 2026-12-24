@@ -24,13 +24,16 @@ from researchlib.filings.subjects import RISKS, SUBJECTS, Subject, any_of
 # 说了等于没说的：「核心竞争力未发生重大变化」「具体可参见 2025 年年度报告」「公司需遵守……的披露要求」。
 _STUB = any_of(
     r"(?:未|没有|无)(?:发生)?(?:重大|实质性?|明显|显著)?的?(?:不利)?(?:变化|变动|改变)|需?遵守[^。]{0,60}(?:指引|披露要求)|详见",
-    r"(?:可|请)?(?:参见|参阅|参考|查阅)[^。]{0,40}(?:报告|章节?|[一二三四五六七八九十\d]节|附注|内容|部分)",
+    r"(?:可|请)?(?:参见|参阅|参考|查阅)[^。]{0,40}(?:报告|章节?|[一二三四五六七八九十\d]节|附注|内容|部分)|^请参[见阅]",
+    r"^有关[^。]{0,60}(?:请?参[见阅]|载于)|(?:以下|下列|下述)[^，。：]{0,12}(?:优势|战略|策略|因素|措施)[^，。：]{0,70}[。：]$",
     r"无任何(?:其他)?(?:重大投资|未来计划)|不构成[^。]{0,20}(?:承诺|保证)",
     r"\b(?:see|refer to|set forth in|included (?:in|under)|incorporated (?:herein )?by reference)\b[^.]{0,80}"
     r"(?:\b(?:item|part|note|section|report)\b|“|\")",
     r"\bfiscal year (?:is|ends|ending)\b|\b5[23]-week\b|\breportable segments?\b|\bone operating segment\b",
     r"\bincorporated (?:in|under)\b|\bforward-looking\b|\bused (?:herein|in this)\b|\bin this (?:annual )?report\b",
     r"\bpurchase orders?\b")
+# 「我们的收入模式主要包括以下元素：」后面没有列着的，等于没说。
+_LEADS_TO_NOTHING = re.compile(r"(?:以下|下列|下述|如下)[^，。：:]{0,20}[：:]$")
 # 得了什么奖，说的不是凭什么。
 _PRIZE = any_of(
     r"荣[获膺]|获评|入选|上榜|跻身|斩获|奖项|大奖|称号|荣誉|百强|500\s?强|信用评级|满意度|(?:绿色|灯塔|示范)工厂",
@@ -51,6 +54,8 @@ _COMMON = any_of(
 # 说的是大环境，不是公司怎么做。
 _BACKGROUND = re.compile(r"(?:展望|当前|近年来|目前|随着|过去|近期|从[^，。]{2,12}看|20\d\d\s?年)[^公集本我]{0,120}$")
 _BESIDES = re.compile(r"(?:others?|in addition|additionally|we also|此外|另外|其[他它]|除此之外)\b", re.I)
+# 「京东健康」「网易云音乐」「百度智能云」是它底下的一家，不是它。
+_ANOTHER = r"(?!健康|物流|科技|产发|工业|零售|金融|云|智能云|音乐|文学|影业|电子|生物|地产|银行|证券|寿险|产险|人寿)"
 _ITSELF = any_of(r"公司|集团|我们|本行", r"\bwe\b|\bour\b|\bthe (?:company|firm)\b")
 _NUMBER = r"(?:[（(][一二三四五六七八九十\d]{1,2}[)）]|[一二三四五六七八九十\d]{1,2}[、.．)）](?!\d)|[①-⑳])"
 _NUMBERED = re.compile(rf"\s*(?:{_NUMBER}[、.．]?|[A-Z]\.(?=[A-Z]\w))\s*")
@@ -75,12 +80,13 @@ _OWN, _ROOMY, _CHAPTER, _ELSEWHERE = 3.0, 1.5, 0.5, 0.0  # 在专门的一节里
 
 class Said(NamedTuple):
     """一份财报里公司自己讲这一样的话。at、lines：先摆哪几句，各在第几段。section：讲它的几段，最像在讲它的在前。
-    kinds：要摆的几样讲了几样。amount：讲它的几章里一共讲了多少；只在别处带到一句的，是 0。"""
+    kinds：要摆的几样讲了几样。apart：有专门讲它的一节。amount：讲它的几章里一共讲了多少；只在别处带到一句的，是 0。"""
 
     at: tuple[int, ...]
     lines: tuple[str, ...]
     section: tuple[int, ...]
     kinds: int
+    apart: bool
     amount: int
 
 
@@ -153,6 +159,7 @@ def told(
     return Said(
         tuple(at for at, _text in shown), tuple(text for _at, text in shown), tuple(order),
         sum(any(one.scores[kind] > 0 for one in every if one.place >= _CHAPTER) for kind in range(len(subject.says))),
+        any(one.place > _CHAPTER for one in every),
         sum(readable.measure(one.text) for one in every if one.place >= _CHAPTER))
 
 
@@ -166,9 +173,10 @@ def _headings(chunk: Mapping) -> list[str]:
 
 
 def fullest(filings: Sequence[Said | None]) -> int | None:
-    """几份财报（新的在前）里挑哪一份：讲得最全的，差不多全的挑最近的。半年报常常只有一句「没有重大变化」。"""
-    kinds = max((said.kinds for said in filings if said), default=0)
-    fits = [(at, said) for at, said in enumerate(filings) if said and said.kinds == kinds]
+    """几份财报（新的在前）里挑哪一份：讲得最全的，差不多全的挑最近的。半年报常常只有一句「没有重大变化」。
+    整章业务介绍里零零散散提到的，说得再多也不如专门讲它的一节：贝壳的战略写在业绩公告的「业务展望」里。"""
+    best = max(((said.kinds, said.apart) for said in filings if said), default=None)
+    fits = [(at, said) for at, said in enumerate(filings) if said and (said.kinds, said.apart) == best]
     most = max((said.amount for _at, said in fits), default=0)
     return next((at for at, said in fits if said.amount >= 0.6 * most), None)
 
@@ -184,7 +192,7 @@ def _called(names: Iterable[str]) -> Callable[[str], str]:
     ours = re.compile(
         rf"\b(?:{latin or '(?!)'})(?:(?: [\w&.-]+){{0,4}}{kinds}(?={itself})"
         rf"|(?:{kinds})?(?![\w-]| (?-i:[A-Z])[a-z]|, LLC))", re.I)
-    named = re.compile(others or "(?!)")
+    named = re.compile(rf"(?:{others or '(?!)'}){_ANOTHER}")
     return lambda text: named.sub("公司", ours.sub("the company", text))
 
 
@@ -278,7 +286,8 @@ def _sentences(line: _Line, subject: Subject, called: Callable[[str], str]) -> I
     for text in [line.text] if line.whole else _split(line.text):
         plain = called(as_filed(text))
         if len(text) < _LEAST or _STUB.search(plain) or _PRIZE.search(plain) or (
-                subject.aside and subject.aside.search(plain)):
+                subject.aside and subject.aside.search(plain)) or (
+                not line.more and _LEADS_TO_NOTHING.search(plain)):
             continue
         scores = _scores(plain, line, subject, place, head and line.opens)
         if max(scores) > 0:
