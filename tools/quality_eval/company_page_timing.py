@@ -52,8 +52,3 @@ for name in ("苹果", "拼多多", "贵州茅台", "泡泡玛特"):
     picks = company_brief.reading_list([{**dict(r), "author": by_id[r["source_id"]].author} for r in reading])
     for r in picks:
         print("  read", r["id"], r["author"], r["mechanism_chunks"], (r["title"] or "")[:40])
-    d = ov["doubts"]
-    print("  falsifiers", [(g["text"][:30], g["count"]) for g in d["falsifiers"]])
-    print("  risks", [(g["text"][:30], g["count"]) for g in d["risks"]])
-    print("  metrics", [(g["text"][:20], g["count"]) for g in d["metrics"]])
-    print("  datapoints", len(d["datapoints"]), "bearish_total", d["bearish_total"])
