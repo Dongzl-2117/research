@@ -12,6 +12,10 @@ def said(text: str) -> list[str]:
     return [names[0] for _start, _end, names in brands.named(text)]
 
 
+def times(name: str, text: str) -> int:
+    return brands.counter(name)(text, text.lower())
+
+
 def test_the_list_names_each_company_once():
     names = [name for line in brands.LINES for name in line]
     assert all(name == name.strip() and len(name) > 1 for name in names)
@@ -46,7 +50,7 @@ def test_spaces_quotes_and_case_are_forgiven():
     assert said("BOSS 直聘的护城河") == said("boss直聘的护城河") == ["BOSS直聘"]
     assert said("芒果 TV 怎么赚钱") == ["芒果TV"]
     assert said("Sam’s Club 的会员费") == said("sam's club 的会员费") == ["Sam's Club"]
-    assert brands.counter("BOSS直聘")("BOSS 直聘和 Boss直聘是一家") == 2
+    assert times("BOSS直聘", "BOSS 直聘和 Boss直聘是一家") == 2
 
 
 def test_a_common_word_is_a_company_only_when_written_the_same_way():
@@ -54,9 +58,9 @@ def test_a_common_word_is_a_company_only_when_written_the_same_way():
     assert said("slack 为什么卖给别人") == ["Slack"] and said("Box怎么赚钱") == ["Box"]
     assert not said("how to close the gap") and not said("product line 怎么定") and not said("a box of chocolates")
     # 段落里一字不差才算。
-    assert brands.counter("Box")("Box sells storage in a box, and the box office") == 1
-    assert brands.counter("UNIQLO")("uniqlo 和 Uniqlo") == 2
-    assert brands.counter("Arm")("alarm, Armani, Arm") == 1
+    assert times("Box", "Box sells storage in a box, and the box office") == 1
+    assert times("UNIQLO", "uniqlo 和 Uniqlo") == 2
+    assert times("Arm", "alarm, Armani, Arm") == 1
 
 
 @pytest.mark.parametrize("text", [
@@ -68,10 +72,9 @@ def test_a_name_that_is_half_of_two_other_words_is_not_a_company(text):
 
 
 def test_counting_skips_the_same_letters_in_other_words():
-    count = brands.counter("得物")
-    assert count("我觉得物流这门生意值得物业公司学") == 0
-    assert count("在得物上买鞋，得物先验货") == 2
-    assert brands.counter("荣耀")("王者荣耀是游戏，荣耀是手机") == 1
+    assert times("得物", "我觉得物流这门生意值得物业公司学") == 0
+    assert times("得物", "在得物上买鞋，得物先验货") == 2
+    assert times("荣耀", "王者荣耀是游戏，荣耀是手机") == 1
     assert said("王者荣耀为什么赚钱") == ["王者荣耀"]
 
 

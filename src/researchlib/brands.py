@@ -240,14 +240,14 @@ MIXED = """
 [公平长西保治币]安进[行步入一]、[升]华为、红杉[树]、[中万]华住、[购外]汇丰[富厚]、[上出下入]海天[瑞空生然国一盛下]
 江淮[河地流]、[没只所还国]有赞[助同赏美扬许]、[晶椭]圆通[滑]、[便适]宜家、[比例诸]如家[电居具庭用长里中人务族]
 [内]蒙牛、[战]百胜、[理]财新[规]、[一万几]名创[业始作造]、[捅]马蜂窝、[命人经]脉动、倍思[维考]、糖豆[人]
-[台伟]达达[主尼到成]、[淳质纯简]朴朴[实素]
+[台伟]达达[主尼到成]、[淳质纯简]朴朴[实素]、老铺[子]
 """
 
 # 小写的是平常的词：box、target、visa（签证）。一段话里大小写一字不差才算写到。
 CASED = frozenset("""
-Affirm Arm ARM Box Cadence Canon Circle Clubhouse Coherent Cohere Converse Cruise Cursor Discord EA Epic Ford Gap GAP
-GE GM Grab HP LINE Lucid Manner MANNER Nest Notion Oracle Signal Slack Snap Soul Sprint Square Steam Stripe Switch
-Target Telegram Tidal Unity UPS Valve Vanguard Vans Visa Zoom
+Affirm ARM Arm Box Cadence Canon Circle Clubhouse Cohere Coherent Converse Cruise Cursor Discord EA Epic Ford GAP
+Gap GE GM Grab HP Lark LINE Lucid MANNER Manner Micron Nest Notion Oracle Paramount Plaid Signal Slack Snap Soul
+Sprint Square Steam Stripe Switch Target Telegram Tidal Unity UPS Valve Vanguard Vans Visa Workday Zoom
 """.split())
 
 LINES = [
@@ -304,7 +304,9 @@ def _whole(text: str, at: int, name: str) -> int:
     return end if loose and not left.search(text[:at]) and not right.match(text[end:]) else 0
 
 
-def counter(name: str) -> Callable[[str], int]:
-    """数一段话里写了 name 几次。"""
+def counter(name: str) -> Callable[[str, str], int]:
+    """数一段话里写了 name 几次，给它原文和转成小写的原文。"""
     pattern = _pattern(name)
-    return lambda text: len(pattern.findall(text))
+    # 一次搜索要数几千段，十段里九段没有：先看头几个字在不在，快二十倍。
+    head = re.split("['’]", _EDGE.split(name)[0])[0].lower()
+    return lambda text, lowered: len(pattern.findall(text)) if head in lowered else 0

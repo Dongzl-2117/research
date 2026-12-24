@@ -41,7 +41,7 @@ def scan(conn, names: list[str]) -> tuple[Counter, Counter, Counter, dict[str, C
                     places = [found.start() for found in re.finditer(re.escape(name.lower()), low)]
                     if not places:
                         continue
-                    count = counters[name](body)
+                    count = counters[name](body, low)
                     blocks[name] += count > 0
                     told[name] += count
                     spelled[name] += len(places)

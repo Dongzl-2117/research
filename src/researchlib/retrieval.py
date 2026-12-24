@@ -2440,14 +2440,10 @@ def _counters(term: Term) -> list[tuple[str, Callable[[str, str], int]]]:
         count, longer = _form_counter(form), [_form_counter(name) for name in people.around(form)]
         return lambda text, lowered: count(text, lowered) - sum(other(text, lowered) for other in longer)
 
-    def brand(form: str):
-        count = brands.counter(form)
-        return lambda text, _lowered: count(text)
-
     forms = [form for form in term.forms if form]
     if term.named and not term.person:
         # 写着「瑞幸咖啡」就写着「瑞幸」，一处不数成两处。
-        return [(form, brand(form)) for form in forms if not any(o != form and o in form for o in forms)]
+        return [(form, brands.counter(form)) for form in forms if not any(o != form and o in form for o in forms)]
     return [(form, apart(form) if term.person else _form_counter(form)) for form in forms]
 
 
