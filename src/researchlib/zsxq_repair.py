@@ -53,6 +53,15 @@ _HOST_CHROME = re.compile(
 )
 
 
+_HEADING_LINE = re.compile(r"\s*#[ \t]+(.+?)[ \t]*(?:\n|$)")
+
+
+def exported_title(body_md: str) -> str:
+    """归档第一行导出的标题（「# 银行股的分红：」）。库里的标题换过几次，它一直是接口给的那一句。"""
+    match = _HEADING_LINE.match(body_md or "")
+    return match.group(1).strip() if match else ""
+
+
 def _day(value) -> str:
     if value is None:
         return ""
@@ -191,6 +200,7 @@ def repair_zsxq(
     article_ids: list[int] | None = None,
     owners: tuple[str, ...] = (),
     spot_owners: dict[str, tuple[str, ...]] | None = None,
+    retitle: bool = False,
 ) -> dict:
     """回写星球的标题、评论；方伟星球再重洗星球和公众号的 OCR 旁路。不提交事务。
 
@@ -200,6 +210,8 @@ def repair_zsxq(
     article_ids：只处理这些篇（识图刚入队的）。不传则全表，入队的排在前面。
     owners：评论区只留这些名字（source_owners）。不给时按方伟。
     spot_owners：抽检时按文章的来源认作者，{来源: owners}。不给时按方伟。
+    retitle：点名的这些篇（article_ids）不看库里现在的标题，从导出的标题行重新起。以前读者的评论会被拿来起题
+    （14845「银行股的分红：」存成了一位读者的话），写进库以后就是一句通顺的话，规则认不出来，只能点名重起。
     """
     if source_id == FANGWEI_MP:
         changed = rewash_source_ocr(conn, FANGWEI_MP)
@@ -283,7 +295,8 @@ def repair_zsxq(
             stats["ocr_rewash"] += 1
 
         new_title = title
-        if title_needs_repair(title, row["body_text"] or ""):
+        start = exported_title(body_md) if retitle else title
+        if retitle or title_needs_repair(title, row["body_text"] or ""):
             summary = summaries.get(article_id, "")
             ocr_shown = new_ocr
             when = _day(row["published_at"])
@@ -291,27 +304,33 @@ def repair_zsxq(
             body_for_title = drop_guest_comments_text(row["body_text"] or body_md, owners)
             replacement = None
             used_ai = False
+            if retitle:
+                # 作者自己写了题的（「银行股的分红：」）先用他的。
+                own = stored_zsxq_title(start, body_for_title, owners=owners)
+                replacement = own or (start if start and not title_needs_repair(start, body_for_title) else None)
             # 空壳导读（「没有可读文字」）也走 flash。半句截断仍不在 title_needs_ai 里。
-            if ai_titles and settings is not None and title_needs_ai(title):
+            if not replacement and ai_titles and settings is not None and title_needs_ai(start):
                 replacement = generate_ai_title(
                     settings,
                     body=body_for_title,
                     ocr=ocr_shown,
                     digest=summary,
                     when=when,
-                    old_title=title,
+                    old_title=start,
                 )
                 used_ai = bool(replacement)
             if not replacement:
                 replacement = stored_zsxq_title(
-                    title,
+                    start,
                     body_for_title,
                     summary=summary,
                     ocr=ocr_shown,
                     when=when,
                     owners=owners,
                 )
-            if replacement:
+            if replacement and polish_title_typos(replacement) == title:
+                pass
+            elif replacement:
                 new_title = polish_title_typos(replacement)
                 stats["titles"] += 1
                 if used_ai:
@@ -504,11 +523,18 @@ def main(argv: list[str] | None = None) -> int:
         help="只回写这些文章 id，可重复（识图入队后用）",
     )
     parser.add_argument(
+        "--retitle",
+        action="store_true",
+        help="和 --article 一起用：不看库里现在的标题，从导出的标题行重新起（以前拿读者评论起的题）",
+    )
+    parser.add_argument(
         "--spot",
         default="",
         help="改完以后抽检这些文章，id 逗号分隔（不给就不抽检）",
     )
     args = parser.parse_args(argv)
+    if args.retitle and not args.article:
+        parser.error("--retitle 要用 --article 点名是哪几篇")
     spot_ids = [int(part) for part in re.split(r"[\s,]+", args.spot) if part.strip().isdigit()]
     from researchlib.config import Settings
     from researchlib.db import prepare
@@ -532,6 +558,7 @@ def main(argv: list[str] | None = None) -> int:
             article_ids=args.article or None,
             owners=owners.get(args.source, ()),
             spot_owners=owners,
+            retitle=args.retitle,
         )
         print(format_report(stats))
         if args.dry_run:

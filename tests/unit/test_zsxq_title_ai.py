@@ -1,5 +1,8 @@
 """站内 flash 起题：校验输出，不打真接口。"""
 
+import pytest
+
+from researchlib import zsxq_title_ai
 from researchlib.zsxq_title_ai import accept_ai_title
 
 
@@ -32,3 +35,25 @@ def test_accept_ai_title_drops_the_narrator_lead():
     assert accept_ai_title("方伟判断西部矿业安全边际远逊2002年中石油") == "西部矿业安全边际远逊2002年中石油"
     assert accept_ai_title("作者认为，泡泡玛特下跌是自身问题") == "泡泡玛特下跌是自身问题"
     assert accept_ai_title("作者认为的好公司要有护城河") == "作者认为的好公司要有护城河"
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["", "「图片」", "# 「图片」\n\n![](a.jpg)", "！！！", "🐮", "#某某公司#", "泡泡玛特：", "[https://a.b/c](https://a.b/c)"],
+)
+def test_nothing_to_title_from_does_not_ask_the_model(monkeypatch, body):
+    """只有一张没字的图、一个表情、一条链接的帖子：问模型会编出「2025年2月6日分享的一张图片」（12817）。"""
+    asked = []
+
+    def chat(_settings, messages, **_kwargs):
+        asked.append(messages[-1]["content"])
+        return "2025年2月6日分享的一张图片", "模型"
+
+    monkeypatch.setattr(zsxq_title_ai, "llm_configured", lambda _settings: True)
+    monkeypatch.setattr(zsxq_title_ai, "chat", chat)
+    assert zsxq_title_ai.generate_ai_title(None, body=body, when="2025-02-06", old_title="「图片」") is None
+    assert asked == []
+    # 图里有字、有导读的照问。
+    assert zsxq_title_ai.generate_ai_title(None, body=body, ocr="方伟：茅台批价这一周没动。") is not None
+    assert zsxq_title_ai.generate_ai_title(None, body=body, digest="渠道还在观望。") is not None
+    assert len(asked) == 2

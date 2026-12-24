@@ -98,6 +98,24 @@ def test_score_chunks_keeps_earlier_batches_and_retries_a_bad_one(monkeypatch):
     assert scores == [2, 2, 2] and saved == [2, 1]
 
 
+def test_score_chunks_says_which_numbers_to_use_when_asking_again(monkeypatch):
+    """正文里自己编了号（「423.」「424.」）的合集，模型照着正文的编号打分。原样再问还是一样，要把编号的事说清楚。"""
+    asked = []
+
+    def chat(_settings, messages, **_kwargs):
+        asked.append(messages[-1]["content"])
+        ids = (423, 424) if len(asked) == 1 else (1, 2)
+        return json.dumps({"scores": [{"id": number, "score": 1} for number in ids]}), "模型"
+
+    monkeypatch.setattr(mechanism, "chat", chat)
+    chunks = [_chunk(1, "423. 渠道库存还高。"), _chunk(2, "424. 提价要看需求。")]
+    scores, _ = mechanism.score_chunks(None, "合集", chunks, {})
+    assert scores == [1, 1]
+    assert asked[1].startswith(asked[0])
+    note = asked[1][len(asked[0]) :]
+    assert "打分缺了第 1, 2 段" in note and "一共 2 段" in note and "正文自己带的编号不算" in note
+
+
 def test_calibration_sample_is_well_formed():
     sample = mechanism.load_sample("tools/quality_eval/mechanism.json")
     assert len(sample) >= 300
