@@ -1,4 +1,5 @@
-{# 「AI 整理」那一块（web/made.py）。搜索页最上面放短的，/ask/{id} 放全的；正在读的时候 search.js 隔几秒取一次换上（/ask/{id}/part）。 #}
+{# 「AI 整理」那一块（web/made.py）。搜索页最上面放短的，/ask/{id} 放全的；正在读的时候 search.js 隔几秒取一次换上（/ask/{id}/part）。
+   目录（steps）只在折叠屏展开、横着的平板上露出来，和开头几句一起留在左边，原文（picks）在右边滚。 #}
 {% from "_find.html" import arrow, said %}
 {% macro again(label, how) %}
 <form action="/ask" method="post">{% for name, value in dict(made.resend, **how).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="again" value="1"><input type="hidden" name="nonce" value="{{ made.nonce }}"><button type="submit">{{ label }}</button></form>
@@ -15,11 +16,15 @@
   {% elif made.picked %}
   {% if made.lead %}<p class="lead">{{ made.lead }}</p>{% endif %}
   {% if not made.whole %}<p class="picked"><a href="/ask/{{ made.id }}">看挑出来的 {{ made.picked }} 段原文{{ arrow() }}</a></p>{% endif %}
+  {% if made.groups | selectattr("title") | list | length > 1 %}
+  <nav class="steps" aria-label="目录">{% for group in made.groups %}{% if group.title %}<a href="#g-{{ loop.index }}">{{ group.title }}</a>{% endif %}{% endfor %}</nav>
+  {% endif %}
   {% elif made.nothing %}<p class="lead">{{ made.nothing }}</p>{% endif %}
 </section>
 {% if made.groups %}
+<div class="picks">
 {% for group in made.groups %}
-{% if group.title %}<h2>{{ group.title }}</h2>{% endif %}
+{% if group.title %}<h2 id="g-{{ loop.index }}">{{ group.title }}</h2>{% endif %}
 <ol class="founds">{% for item in group["items"] %}{{ said(item, item.number) }}{% endfor %}</ol>
 {% endfor %}
 <footer class="made-foot">
@@ -28,4 +33,5 @@
   {% if made.found_href %}<p class="picked"><a href="{{ made.found_href }}">看搜到的全部原文{{ arrow() }}</a></p>{% endif %}
   <div><p><a href="/ask/{{ made.id }}/passages">读了 {{ made.read }} 段，出自 {{ made.articles }} 篇</a>{% if made.model %} · {{ made.model }}{% endif %}</p>{% if not made.missed and not made.partial %}{{ again("再整理一遍", made.same) }}{% endif %}</div>
 </footer>
+</div>
 {% endif %}

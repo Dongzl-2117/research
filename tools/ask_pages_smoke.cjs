@@ -14,6 +14,8 @@ const KINDS = ['explain', 'compare', 'change', 'debate', 'critique'];
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+// iPhone Duo 展开横放，工具栏露着的时候。
+const DUO = { viewport: { width: 951, height: 585 }, hasTouch: true, isMobile: true };
 
 (async () => {
   const directory = process.env.ASK_EVIDENCE_DIR || await fs.mkdtemp(path.join(os.tmpdir(), 'ask-pages-'));
@@ -116,7 +118,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       await check(`各种宽度、深色都不横向溢出：${file}`, DESKTOP, file, async (page) => {
         for (const colorScheme of ['light', 'dark']) {
           await page.emulateMedia({ colorScheme });
-          for (const width of [320, 390, 768, 1024, 1180, 1440, 1920]) {
+          for (const width of [320, 390, 669, 768, 860, 951, 1024, 1159, 1180, 1440, 1920]) {
             await page.setViewportSize({ width, height: 900 });
             const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
             assert(wide <= 1, `${colorScheme} ${width} 宽时多出 ${wide}px`);
@@ -225,7 +227,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 
     // —— AI 整理 ——
     const now = (page) => page.locator('.made .now').innerText();
-    for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE]]) {
+    for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE], ['折叠屏展开', DUO]]) {
       await check(`AI 整理：按下去不离开搜索页，按钮换成进度，断线接着等，读完换成挑好的那一页（${where}）`, options, '/search?q=1', async (page) => {
         await page.locator('.ask').click();
         await page.locator('.made .now').waitFor();
@@ -267,6 +269,12 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       });
       await check(`AI 整理：小数字跳到那一段，前后文在原处展开，表格上面写着单位（${where}）`, options, '/made.html', async (page) => {
         assert.deepEqual(await page.locator('.lead .ref').allInnerTexts(), ['1', '3', '2', '4']);
+        // 挨着的两个数字，点哪个是哪个。
+        const hit = await page.locator('.lead .ref').evaluateAll((refs) => refs.map((ref) => {
+          const box = ref.getBoundingClientRect();
+          return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === ref;
+        }));
+        assert.deepEqual(hit, [true, true, true, true]);
         await page.locator('.lead .ref', { hasText: '3' }).click();
         const third = page.locator('#p-3');
         const box = await third.boundingBox();
@@ -288,6 +296,27 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
         assert.equal(await first.locator('.more').innerText(), '收起');
       });
     }
+    await check('AI 整理：折叠屏展开时开头和目录留在左边，点数字、点目录，右边换到那一处', DUO, '/made.html', async (page) => {
+      const at = (selector) => page.locator(selector).evaluate((node) => { const box = node.getBoundingClientRect(); return [box.top, box.bottom, box.left, box.right].map(Math.round); });
+      const steps = page.locator('.steps a');
+      assert.deepEqual(await steps.allInnerTexts(), ['利润在会员费里', '货少，进价才压得下来']);
+      assert.equal(await page.locator('.steps [aria-current]').innerText(), '利润在会员费里');
+      const [, , left, right] = await at('.find-sheet');
+      const [made, picks] = [await at('.made'), await at('.picks')];
+      assert(made[2] === left && made[3] < picks[2] && picks[3] === right, `左边 ${made}，右边 ${picks}`);
+      for (const [press, target] of [[page.locator('.lead .ref', { hasText: '2' }), '#p-2'], [steps.nth(0), '#g-1'], [steps.nth(1), '#g-2']]) {
+        await press.tap(); await settle(page);
+        const [top, bottom] = await at('.made');
+        assert(top >= 0 && bottom <= DUO.viewport.height, `左边那一块滚走了：${top} 到 ${bottom}`);
+        const [spot] = await at(target);
+        assert(spot >= 0 && spot < DUO.viewport.height, `${target} 停在 ${spot}`);
+      }
+      assert.equal(await page.locator('.steps [aria-current]').innerText(), '货少，进价才压得下来');
+      for (const other of [DESKTOP, PHONE]) {
+        await page.setViewportSize(other.viewport);
+        assert.equal(await page.locator('.steps').isVisible(), false);
+      }
+    });
     await check('AI 整理：今天问满了写原因，按钮留着；没有回音就照老办法交，编号一样', DESKTOP, '/search?q=1', async (page) => {
       state.limited = true;
       await page.locator('.ask').click();
@@ -332,7 +361,19 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
       await page.locator('.dates button').click(); await page.waitForURL(/from=/);
       assert.deepEqual(state.searched.at(-1), { q: '合成公司怎么赚钱', when: 'pick', from: '2026-01-02' });
     });
-    for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE]]) {
+    await check('搜索：折叠屏展开时框和按钮各占一行，原文一行两段，左右都用满', DUO, '/search?q=1', async (page) => {
+      const box = (selector, at = 0) => page.locator(selector).nth(at).boundingBox();
+      const [sheet, head, offer, first, second] = [await box('.find-sheet'), await box('.find-head'), await box('.offer'), await box('.said'), await box('.said', 1)];
+      assert(head.height < 60 && offer.height < 60, `框高 ${head.height}，按钮高 ${offer.height}`);
+      assert(first.y < 260 && Math.abs(first.y - second.y) < 1, `两段从 ${first.y}、${second.y} 开始`);
+      assert(Math.abs(first.width - second.width) < 1 && Math.abs(first.x - sheet.x) < 1);
+      assert(Math.abs(second.x + second.width - sheet.x - sheet.width) < 1);
+      // 打开「读多少」，两个下拉框摆得下。
+      await page.locator('.how summary').tap();
+      assert(await page.locator('select[name="llm"]').isVisible());
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    });
+    for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE], ['折叠屏展开', DUO]]) {
       await check(`搜索：长的在原处展开，正读着的那句不动，收起回到这一段（${where}）`, options, '/search?q=1', async (page) => {
         const item = page.locator('.said').nth(1);
         const key = item.locator('mark');
