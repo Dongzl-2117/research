@@ -270,7 +270,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "wider": _wider(found, base) if found.total == found.others else None,
         "switch": switch,
         "form_extra": {"sort": "score"} if inside and not by_position else {},
-        "semantic_note": embeddings.status_note(conn) if found.query.content_terms else "",
+        "semantic_note": _by_words(conn, found),
         "places": _places(conn, sources, found.query, query, scope) if number == 1 and not inside else [],
         "counts": _counts(conn, found, scope, sources),
         "page": current,
@@ -294,6 +294,13 @@ def _written(found, others: int) -> tuple[str, str]:
         return ask_forms.fill("{who}没有一段写到{what}，下面{others}段是意思相近的", values), ""
     return (ask_forms.fill("{named}段原文写到{what}", values),
             ask_forms.fill("下面{others}段没写到{what}，只是意思相近", values))
+
+
+def _by_words(conn, found) -> str:
+    """这一页为什么只是按字面找的，一句话；照常按意思找了的是空的。只搜公司名的，配好了却没用上才说。"""
+    if found.query.content_terms or found.by_words and embeddings.enabled():
+        return embeddings.status_note(conn, missed=found.by_words)
+    return ""
 
 
 def _wider(found, base: dict) -> dict | None:
@@ -486,7 +493,7 @@ def _articles(conn, settings, sources, scope, base: dict, query: str, number: in
         "wider": _wider(found, base) if not found.available else None,
         "switch": {"text": "按段落看", "href": "/search?" + _query_string(**base)} if asked else None,
         "form_extra": {"view": "article"} if asked else {},
-        "semantic_note": embeddings.status_note(conn) if asked and found.query.content_terms else "",
+        "semantic_note": _by_words(conn, found) if asked else "",
         "places": _places(conn, sources, found.query, query, scope) if number == 1 else [],
         "counts": _counts(conn, found, scope, sources),
         "page": current,

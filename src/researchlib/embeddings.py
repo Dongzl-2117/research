@@ -861,8 +861,10 @@ def keep_coverage_fresh(open_conn: Callable[[], psycopg.Connection]) -> bool:
     return True
 
 
-def status_note(conn) -> str:
+def status_note(conn, *, missed: bool = False) -> str:
     """检索页上的一句话：语义检索为什么没用上，或者向量还没算完。一切正常时是空字符串。
+
+    missed 是这一次搜的时候没用上。没答上来的服务常常几秒就接上了（recover），排好这一页的时候看着是好的。
 
     语义检索出了问题以前只在日志里，页面上看不出来，搜「costco 商业模式」找不到按意思相关的文章时，
     分不清是没配、没算向量、服务连不上，还是真的没有。
@@ -874,7 +876,7 @@ def status_note(conn) -> str:
     if column_type(conn) is None:
         logger.warning("检索没用上语义：数据库没装 pgvector")
         return "这次只按字面找，按意思找的结果没加进来。"
-    if paused():
+    if missed or paused():
         return "按意思找暂时连不上，这次只按字面找，过一会儿再搜。"
     have, total = _cached_coverage(conn)
     if total and have == 0:

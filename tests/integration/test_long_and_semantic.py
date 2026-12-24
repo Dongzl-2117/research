@@ -466,7 +466,7 @@ def test_backfill_skips_a_chunk_the_service_rejects_and_keeps_going(conn, settin
         embeddings.use_embedder(None)
 
 
-def test_search_page_says_when_meaning_search_is_not_in_use(conn, settings):
+def test_search_page_says_when_meaning_search_is_not_in_use(conn, settings, monkeypatch):
     _store(
         conn,
         settings,
@@ -498,5 +498,11 @@ def test_search_page_says_when_meaning_search_is_not_in_use(conn, settings):
             assert "semantic-note" not in page()
             embeddings._state.down_until = time.monotonic() + 60
             assert "按意思找暂时连不上" in page()
+            # 没答上来，排好这一页之前又接上了：这一页还是只按字面找的，照样说一声。
+            embeddings._state.down_until = 0.0
+            assert "semantic-note" not in page()
+            monkeypatch.setattr(embeddings, "query_vector", lambda _text: None)
+            for asked in ({"q": "costco 商业模式"}, {"q": "costco 商业模式", "view": "article"}, {"q": "costco"}):
+                assert "按意思找暂时连不上" in client.get("/search", params=asked).text, asked
     finally:
         embeddings.use_embedder(None)

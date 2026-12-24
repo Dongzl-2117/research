@@ -317,6 +317,7 @@ class SearchResult:
     semantic: int = 0  # 词没写全、按意思排进前面那一档的篇数（标「语义相关」），不算进 total
     scope: Scope | None = None  # counts 是在这个范围里数的（问题里点了作者时比页面选的窄）
     listed: dict[str, int] = field(default_factory=dict)  # 各来源排在前面那一档的篇数：全部命中加语义相关
+    by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
 
 
 _QUOTE = re.compile(r'"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』')
@@ -1876,24 +1877,25 @@ def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
     aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
     drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(),
-) -> tuple[list[dict], dict[tuple[int, int], float]]:
+) -> tuple[list[dict], dict[tuple[int, int], float] | None]:
     """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
 
     aspects：问库时模型补的「要点」（一个好回答该覆盖的几个方面，各写成一句话）。每条要点自己算一次向量、
     取一批近邻，语义分按要点各自折算后打 ASPECT_WEIGHT 折，和问题本身的取大。问题很短（「costco 商业模式」）
     时，讲会员费、讲低毛利的段落离问题本身都不算最近，按要点找才进得来。
 
-    没配向量服务、库里没有向量表、服务连不上时原样返回，语义分为空。
+    没配向量服务、库里没有向量表、服务连不上时原样返回，语义分是 None：这一次只按字面找了，页面上说一声
+    （embeddings.status_note 的 missed）。
     """
     kind = embeddings.ready(conn)
     if kind is None:
-        return rows, {}
+        return rows, None
     model = embeddings.model_name()
     vector = embeddings.query_vector(query.raw)
     if vector is None:
-        return rows, {}
+        return rows, None
     if embeddings.model_name() != model:
-        return rows, {}
+        return rows, None
     company_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
     aspect_texts = [text for text in dict.fromkeys((aspects or [])[:aspect_limit]) if text and text != query.raw]
     extra = [(text, embeddings.query_vector(text)) for text in aspect_texts]
@@ -1908,9 +1910,9 @@ def semantic_candidates(
             ]
     except Exception as exc:  # 向量这一路出错不能拖垮检索：退回只用关键词。
         embeddings.logger.warning("语义召回失败，只用关键词：%s", exc)
-        return rows, {}
+        return rows, None
     if embeddings.model_name() != model:
-        return rows, {}
+        return rows, None
     have = {(row["article_id"], row["ord"]): row for row in rows}
     found_keys = list(dict.fromkeys([*sims, *(key for found in aspect_sims for key in found)]))
     fetched = {(row["article_id"], row["ord"]): dict(row)
@@ -3213,7 +3215,7 @@ def retrieve(
         )]
     if drop is not None:
         rows = [row for row in rows if not drop(row)]
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if semantic_ok and not sought.overview:
         rows, semantic = semantic_candidates(
             conn, meant, effective, rows, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
@@ -3301,7 +3303,7 @@ def _retrieve_article(
             picked = in_order(whole_chars, count)
         return result(picked, len(picked) == len(rows))
     candidates = _candidates(conn, query, scope, limit=2000, enough=2000)
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if semantic_ok:
         candidates, semantic = semantic_candidates(
             conn, query, scope, candidates, pool=max(VECTOR_POOL, budget.passages), aspects=aspects,
@@ -3512,7 +3514,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
             conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
@@ -3559,6 +3561,7 @@ def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, 
         semantic=by_meaning,
         scope=effective,
         listed=dict(Counter(counts) + Counter(hit.source_id for hit in full_hits if hit.semantic)),
+        by_words=semantic is None,
     )
 
 
@@ -3761,6 +3764,7 @@ class FragmentResult:
     asked: str = ""  # 问的是哪件事（_meant），搜索页拿它和原文一起给小模型读
     lacking: str = ""  # 列表末尾那几段（aside）没写到的是什么，都写到了是空的
     others: int = 0  # 列表末尾有几段是这样的
+    by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
 
 
 def _lang_group(ord_: int) -> int:
@@ -4076,7 +4080,7 @@ def search_fragments(
     official = official_ids(sources)
     # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
     within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
-    semantic: dict[tuple[int, int], float] = {}
+    semantic: dict[tuple[int, int], float] | None = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
             conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
@@ -4130,4 +4134,5 @@ def search_fragments(
         asked=meant.raw,
         lacking=lacking if any(fragment.aside for fragment in listed) else "",
         others=sum(fragment.aside for fragment in listed),
+        by_words=semantic is None,
     )
