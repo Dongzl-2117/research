@@ -135,7 +135,8 @@ EXAMPLE
 - 家家年报都照格式填的：前五名客户和供应商占多少、研发投入多少、多少员工、设了哪家子公司、计划叫什么名字、产品有哪几
   种。
 - 一串东西的清单；行业和宏观的背景、政策；换谁都会写的风险（竞争激烈、汇率波动、人才流失）。
-- 只说收入、利润、费用多了少了多少的，页面别处有。
+- 说哪一项收入、利润、毛利率、费用多了少了多少的，带着「得益于」「主要由于」的也算：页面下面有一块专门摆这个。一件事只
+  找得到这样的，才抄一处。
 - 会计处理、前瞻声明、程序上的话。
 
 COPYING
@@ -159,6 +160,8 @@ CHOOSE = """你帮一位做长期投资的读者看懂一家公司。用户给�
 再一件一件挑：
 - learn 写得出来的里面，留讲出怎么做、为什么的那一处；只说有多少、有什么的，排在它后面。
 - 一处也写不出来的，这件事就空着。
+- 开头标着〔数〕的，说的是哪一项收入、利润多了少了多少、为什么，页面下面紧接着就有一块专门摆这个。同一件事下面有没标的、
+  learn 也写得出来的，留没标的。标着的一共最多留一处，留最能说明眼下的麻烦的。
 - 两件事留下的是同一个意思，去掉说得不清楚的那处。
 一共三到五处，照原来的先后排。多出来的，去掉最不要紧的那件事；好的只有一两处，就留一两处；一处也没有，keep 交空的。
 
@@ -178,6 +181,16 @@ IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、�
 名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。各处讲
 的是：
 """
+
+# 说哪一项多了少了多少：「增值服务业务毛利同比增长22%，受益于……」「Other revenue decreased $218 million」。定稿时标
+# 出来，一共最多留一处：概览下一块摆的就是这个，几处都是它，读完还是不知道这门生意怎么做（12-25 腾讯五处里有四处）。
+_MOVED = re.compile(
+    r"(?:收入|营收|收益|毛利|利润|溢利|盈利|净额|成本|开支|费用|销售额|交易额|销量|余额|现金流|单价|票均"
+    r"|\b(?:revenues?|sales|margins?|income|expenses?|profits?|cash)\b)[^。；;]{0,60}?"
+    r"(?:同比|环比|按年|按季|相[比较]|增[加长至]|减[少至]|上[升涨]|下[降跌滑]|提[升高]|[升降]至"
+    r"|\b(?:increas|decreas|declin)ed\b|\b(?:rose|grew|fell)\b)"
+    r"[^。；;]{0,40}?\d[\d,.]*+\s?(?:[%％亿万]|百万|个百分点|million|billion|percent)", re.I)
+FIGURES = "〔数〕"
 
 _WORDS = re.compile(r"[A-Za-z][A-Za-z'’-]*")
 _HAN = re.compile("[一-鿿]")
@@ -276,7 +289,7 @@ def _named(item: Mapping) -> str:
 
 
 def _titled(one: Mapping) -> str:
-    return f"{one['name']}：{one['said']}"
+    return f"{FIGURES if _MOVED.search(one['said']) else ''}{one['name']}：{one['said']}"
 
 
 class Picked(NamedTuple):
@@ -381,6 +394,8 @@ def choose(
     for mark in map(str, data["keep"]):  # 一件事、一条看法只留一处，多留的用前面那一处
         if mark in marked and marked[mark]["about"] not in {marked[one]["about"] for one in keep}:
             keep.append(mark)
+    figures = [mark for mark in keep if line(marked[mark]).startswith(FIGURES)]
+    keep = [mark for mark in keep if mark not in figures[:-1]]  # 后面那处讲的是眼下的事
     learn, drop = (data[key] if isinstance(data.get(key), Mapping) else {} for key in ("learn", "drop"))
     return [marked[mark] for mark in keep], {
         "kept": [str(learn.get(mark) or "") for mark in keep],

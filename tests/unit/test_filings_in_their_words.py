@@ -219,6 +219,34 @@ def test_the_final_few_are_chosen_and_ordered(monkeypatch):
     assert len(asked) == 1
 
 
+@pytest.mark.parametrize(("said", "moved"), [
+    ("增值服务业务毛利同比增长22%至人民币23亿元，受益于自研游戏的收入贡献增加。", True),
+    ("整车毛利率为12.8%，相较而言，去年则为8.3%。按年增长主要由于不断降低成本。", True),
+    ("手机毛利率由去年的11.1%下降至9.2%，主要是由于零部件涨价，惟部分被产品结构改善所抵销。", True),
+    ("Other revenue decreased $218 million, to $1,066 million from $1,284 million.", True),
+    ("特许权使用费只占收入的3%，其余来自向他们销售食材、包装和设备。", False),
+    ("增值服务收入由我们和开发者对半分，广告收入全归我们，去年一共分出去 40 亿元。", False),
+    ("Membership fees made up 70% of our operating income.", False),
+])
+def test_what_counts_as_only_a_figure_moving(said, moved):
+    assert in_their_words._titled({"name": "毛利", "said": said}) == f"{'〔数〕' if moved else ''}毛利：{said}"
+
+
+def test_only_one_figure_is_kept(monkeypatch):
+    """「毛利同比增长22%，受益于……」概览下一块就有，最多留一处：后面那处。论点下面的「公司说」不管这个，争的常常就是数。"""
+    figures = [f"{what}毛利同比增长22%，受益于规模扩大。" for what in ("游戏", "广告", "云")]
+    words = [{"name": "", "said": said, "about": at} for at, said in enumerate((*figures, SOLD), start=1)]
+    heads = [f"## {at}" for at in range(1, 5)]
+    asked = answering(monkeypatch, *['{"keep": ["A", "B", "C", "D"]}'] * 2)
+    kept, why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, words, {})
+    assert [one["about"] for one in kept] == [3, 4] and len(why["kept"]) == 2
+    assert [one["about"] for one in why["left"]] == [1, 2]
+    assert "A. 〔数〕：游戏毛利同比增长22%" in asked[0][1]["content"]
+    kept, _why = in_their_words.choose(
+        SETTINGS, on_theses.CHOOSE, "甲公司", heads, words, {}, lambda one: one["said"])
+    assert len(kept) == 4 and "〔数〕" not in asked[1][1]["content"]
+
+
 @pytest.mark.parametrize("said", ["都留", "{}", '{"keep": "A"}'])
 def test_a_choice_that_cannot_be_read_is_asked_for_once_more(monkeypatch, said):
     words = checked(reply(GOOD), PASSAGES).words
