@@ -1,6 +1,7 @@
 """临时：摘要里的标签全列出来；清单里的名字在库里写了多少段、和前后的字凑成别的词的有多少处。只读，不调模型。"""
 import re
 import sys
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -8,9 +9,11 @@ from researchlib import db
 from researchlib.config import Settings
 
 OTHER = re.compile(r"[^\u4e00-\u9fff]")
+WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9&-]*[A-Za-z0-9])?")
 
 
 def main(paths):
+    began = time.time()
     names = sorted({line.strip() for path in paths for line in Path(path).read_text(encoding="utf-8").split("\n")
                     if line.strip()}, key=len, reverse=True)
     with db.connect(Settings.from_env()) as conn:
@@ -24,27 +27,31 @@ def main(paths):
             print(row["n"], row["tag"].replace("\n", " "))
         if not names:
             return
-        pattern = re.compile("|".join(
-            rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])" if name.isascii() else re.escape(name)
-            for name in names), re.I)
-        low = {name.lower(): name for name in names}
+        plain = {name.lower(): name for name in names if name.isascii()}
+        heads = defaultdict(list)
+        for name in names:
+            if not name.isascii():
+                heads[name[0], name[1]].append(name)
         blocks, seen, where = Counter(), Counter(), {}
         with conn.cursor(name="scan") as cursor:
             cursor.itersize = 2000
             cursor.execute("SELECT article_id, body FROM article_chunks")
             for row in cursor:
                 body = row["body"] or ""
-                here = set()
-                for found in pattern.finditer(body):
-                    name = low[found[0].lower()]
-                    here.add(name)
-                    if name.isascii():
-                        continue
-                    left = OTHER.split(body[max(0, found.start() - 3):found.start()])[-1]
-                    right = OTHER.split(body[found.end():found.end() + 3])[0]
-                    seen[left, name, right] += 1
-                    where.setdefault((left, name, right), row["article_id"])
+                here = {plain[word] for word in {w.lower() for w in WORD.findall(body)} if word in plain}
+                for head in heads.keys() & set(zip(body, body[1:], strict=False)):
+                    for name in heads[head]:
+                        at = body.find(name)
+                        while at >= 0:
+                            here.add(name)
+                            if len(name) < 4:
+                                left = OTHER.split(body[max(0, at - 2):at])[-1]
+                                right = OTHER.split(body[at + len(name):at + len(name) + 2])[0]
+                                seen[left, name, right] += 1
+                                where.setdefault((left, name, right), row["article_id"])
+                            at = body.find(name, at + 1)
                 blocks.update(here)
+        print("扫完", round(time.time() - began), "秒", len(seen), "种前后文", flush=True)
         cuts = {
             key: [([left[-size:] + name[:at] for size in range(len(left), 0, -1)],
                    [name[at:] + right[:size] for size in range(len(right), 0, -1)]) for at in range(1, len(name))]
@@ -68,8 +75,9 @@ def main(paths):
     split, example, total = defaultdict(Counter), {}, Counter()
     for (left, name, right), count in seen.items():
         total[name] += count
-        for size in range(1, 4):
-            for word in {left[-size:] + name if len(left) >= size else "", name + right[:size] if len(right) >= size else ""}:
+        for size in range(1, 3):
+            longer_words = {left[-size:] + name if len(left) >= size else "", name + right[:size]}
+            for word in longer_words - {name}:
                 if word in inside:
                     split[name][word] += count
                     example.setdefault((name, word), where[left, name, right])
