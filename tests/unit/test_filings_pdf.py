@@ -1717,11 +1717,22 @@ def test_enlarged_figures_keep_the_names_printed_over_and_under_them():
     above = chars(SENTENCE[:9] + "。", 50, 60)
     first = chars("股东应占溢利", 340, 122) + chars("79.4亿元", 340, 148, em=20)
     first += chars("（2025年上半年：", 340, 162) + chars("70.3亿元）", 340, 176)
-    second = chars("12.9%", 450, 148, em=20) + chars("同比变化", 450, 162)
+    second = chars("12.9", 450, 148, em=20) + chars("个百分点", 492, 148) + chars("同比变化", 450, 162)
     page = page_of(above + body + first + second)
     blocks = page_blocks(page, [], in_zones(page, page.chars, [], True), EM, 2.1, True)
     assert [block.text for block in blocks] == [
-        SENTENCE[:9] + "。", "股东应占溢利 79.4亿元 （2025年上半年：70.3亿元）", "12.9% 同比变化", "".join(texts)]
+        SENTENCE[:9] + "。", "股东应占溢利 79.4亿元 （2025年上半年：70.3亿元）", "12.9个百分点 同比变化",
+        "".join(texts)]
+
+
+def test_small_print_a_line_above_an_enlarged_figure_is_not_its_name():
+    """顺丰的奖项：「6th」左上方印着「连续6年上榜」，矮了一行，说的是另一项；和它在一行的才算名字。"""
+    body = [c for i in range(4) for c in chars(SENTENCE[i:i + 26], 50, 120 + 15 * i)]
+    ranks = chars("377", 340, 148, em=20) + chars("品牌五百强", 340, 162) + chars("6", 460, 148, em=20)
+    ranks += chars("物流品牌", 460, 162) + chars("连续上榜", 402, 137)
+    page = page_of(body + ranks)
+    in_zones(page, page.chars, [], False)
+    assert len(page.aside) == 2
 
 
 def test_figures_that_only_look_enlarged_stay_where_they_are():

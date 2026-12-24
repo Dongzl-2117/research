@@ -3300,10 +3300,11 @@ def _pulled_out(chars: list) -> tuple[list, list[list]]:
     for at, big in enumerate(runs):
         if big.size > 14 or not any(c.c.isdigit() and c.em >= 1.5 * body for c in big.chars):
             continue
-        ahead = max((r for r in runs if r.x1 < big.x0 and abs(r.base - big.base) <= 0.6 * big.chars[0].em),
-                    key=lambda r: r.x1, default=None)
-        if ahead in tabled or ahead is not None and not ahead.prose and ahead.x1 > big.x0 - 4 * body and (
-                _em(ahead.chars) <= 1.35 * body and any(c.c.isalpha() for c in ahead.chars)):
+        ahead = max((r for r in runs if r.x1 < big.x0 and abs(r.base - big.base) <= body), key=lambda r: r.x1,
+                    default=None)
+        named = ahead is not None and not ahead.prose and any(c.c.isalpha() for c in ahead.chars) and not any(
+            c.c.isdigit() and c.em >= 1.5 * body for c in ahead.chars)
+        if ahead in tabled or named and ahead.x1 > big.x0 - 4 * body:
             tabled.append(big)  # 「自产鞋类 21.3% 11.1%」：数放得大，左边写着名字，是一张小表里的一行
             continue
         beneath: list[_Run] = []
