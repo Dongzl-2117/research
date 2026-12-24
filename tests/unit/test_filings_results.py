@@ -174,6 +174,17 @@ def test_no_gross_margin_reported_is_answered_by_the_cost_of_sales():
     assert not results.MARGIN.search("我们会继续提高毛利率。")
 
 
+def test_a_plain_question_starts_from_the_figure():
+    """没问为什么的，先摆写着多少的那一句，讲原因、没写数的那一句分再高也在后面。"""
+    figure = "营业成本由去年同期的人民币 26 亿元增加至人民币 30 亿元，占收入百分比由 65.0% 减少至 60.0%。"
+    why = "营业成本占收入百分比减少主要由于换了便宜的包装。"
+    chunks = filing(BOOKS, ("成本及开支", figure + why))
+    costs = results.instead([(1.0, ["毛利率"])])
+    assert results.costing(chunks, costs, longer=False, why=False).near == figure
+    told = results.costing(chunks, costs, longer=False, why=True)
+    assert [line for _at, line in told.more] == [figure, why]
+
+
 def test_the_reason_written_in_a_note_under_the_table_is_found():
     """「-37.68%（注1）」「变动原因 注1」：原因写在表下面的「注1：……」里，常常在下一段。"""
     changes = "一、主要财务数据 › （三）变动的情况及原因"

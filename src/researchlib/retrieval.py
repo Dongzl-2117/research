@@ -33,7 +33,7 @@ from researchlib import embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import has_sentence, payout, regions, results, title_parts
 from researchlib.filings.asked import OUTSIDE_WORDS, Asked, apart, asked, asks_why, mentioned, opening, whose
-from researchlib.filings.topic import TOLD, Groups, Told, about, listed, metrics, named, telling, turned
+from researchlib.filings.topic import TOLD, Groups, Told, about, around, listed, metrics, named, telling, turned
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
@@ -1495,17 +1495,15 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple
     问各个地区、占几成的给表；问海外怎么样的，没有一句好好讲它时给表。1.4 分的里面，有报美国有多少员工、多少门店的；
     整节讲的就是这个地方的，低一点也行。
     """
-    where = regions.asked(found.part)
-    if not where and (names := results.names(groups)):
+    where, names = regions.asked(found.part), results.names(groups)
+    told = None
+    if names:  # 「各地区收入为什么下降」也是：地区不在这几个词里，在 where 里
         groups = [(groups[0][0], names)]
         told = results.telling(rows, names, longer=found.longer, why=why)
-        if told is None and metrics(groups):  # 利润表认不出所得税是哪一行的
-            told = telling(rows, groups, longer=found.longer, why=why)
-    else:
+    if not names or told is None and metrics(groups):  # 利润表认不出所得税是哪一行的
         told = telling(rows, groups, longer=found.longer, why=why)
-    if told and told.more:
-        return _connected(rows, told), told.explained or not why
-    if where and not (told and (told.explained or told.score >= SAID and not where.spread)):
+    if where and not (told and not names and (
+            told.explained or told.score >= SAID and not where.spread) and where.covered(around(rows, told))):
         own = [] if where.spread or where.sales else [row for row in rows if where.titled(row["heading"] or "")]
         here = telling(own, groups, longer=found.longer) if own else None
         if here and here.score >= SAID_THERE:
@@ -1517,7 +1515,10 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool) -> tuple
             return _ahead(rows[split.at[0] : split.at[-1] + 1], score=TOLD, **shown), full
     if told is None:
         return None
-    return _ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), told.explained or not why
+    full = told.explained or not why
+    if told.more:
+        return _connected(rows, told), full
+    return _ahead([rows[told.at]], near=told.near, score=told.score, groups=groups), full
 
 
 def _costing(

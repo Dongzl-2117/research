@@ -709,6 +709,8 @@ def test_a_filing_is_asked_why_the_whole_company_made_more(conn, site, settings)
     assert [line for line in shown if line] == [total, "".join(cost), rent]
     assert not any("陈列" in block.body for block in top.blocks) and top.first == top.last == top.peak.ord
     assert total in top.peak.body
+    # 没有按地区分的表，也还是整个公司的。
+    assert first("泡泡玛特财报 各地区利润为什么增长")[1] == shown
     top, shown = first("泡泡玛特财报 毛利率为什么上升")
     assert [line for line in shown if line] == ["".join(cost)]
     with TestClient(create_app(settings)) as client:
@@ -727,7 +729,9 @@ def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
         "毛利 | 2,000,000 | 1,500,000", "所得税费用 | 300,000 | 200,000", "净利润 | 900,000 | 700,000")
     goods = table("2026年", "分产品 | ", "雨伞 | 3,000,000", "其他 | 2,000,000")
     told = {
-        "q3.pdf": "## 分部资料\n\n" + goods + "\n" + "\n".join(
+        # 只讲了美洲一处的那一句不顶整个海外。
+        "q3.pdf": "## 美洲\n\n美洲收入同比增长 19.5%，达到人民币 10 亿元，主要由于新开了门店。\n\n## 分部资料\n\n"
+        + goods + "\n" + "\n".join(
             f"| {row} |" for row in ("分地区 | ", "境内 | 3,500,000", "境外 | 1,500,000")) + books,
         "fy.pdf": "## 营业收入构成\n\n" + table(
             "金额 | 占收入比重", "分地区 | | ", "境内 | 3,600,000 | 72%", "境外 | 1,400,000 | 28%") + books,
@@ -751,6 +755,7 @@ def test_a_filing_is_asked_how_much_comes_from_abroad(conn, site, settings):
     amounts = "（人民币千元）\n分地区：\n境内：2026年 3,500,000\n境外：2026年 1,500,000"
     shares = "（人民币千元）\n分地区：\n境内：金额 3,600,000；占收入比重 72%\n境外：金额 1,400,000；占收入比重 28%"
     assert first("泡泡玛特财报 海外收入") == first("泡泡玛特财报 地区收入") == [amounts]
+    assert first("泡泡玛特财报 海外收入为什么变") == first("泡泡玛特财报 各地区收入为什么下降") == [amounts]
     assert first("泡泡玛特财报 海外收入占比") == [amounts, shares]
     assert first("泡泡玛特年报 海外") == [shares] and first("泡泡玛特财报 日本") == []
 

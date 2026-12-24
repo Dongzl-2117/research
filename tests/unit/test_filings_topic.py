@@ -735,6 +735,12 @@ def test_why_is_answered_by_the_reason_and_not_by_a_figure():
     # 全公司的那一句没说为什么，就从最像在讲它的、讲了原因的那一块业务看起。
     whole = ("毛利率", "毛利率由去年第三季度的22.9%下降至今年第三季度的20.2%。下表载列各分部的毛利率。")
     phones = ("毛利率", "手机毛利率由去年第三季度的11.1%下降至今年第三季度的9.2%，主要是由于零部件涨价。")
+    # 海外收入只是存货多了的原因：讲的是存货，海外收入为什么变没有答上。
+    stock = "存货由去年底的人民币 15 亿元增加至人民币 23 亿元。主要由于海外收入占比提升，且运输时间长，我们多备了货。"
+    told = telling([{"heading": "存货", "body": stock}], [(1.0, ["海外"]), (1.0, ["收入"])], why=True)
+    assert not told.explained and telling([{"heading": "存货", "body": stock}], [(1.0, ["存货"])], why=True).explained
+    grew = "受海外市场拓展带动，海外收入同比增长 31%。"
+    assert telling([{"heading": "", "body": grew}], [(1.0, ["海外"]), (1.0, ["收入"])], why=True).explained
     assert pick("毛利率", whole, phones, why=True)[0] == 1 and pick("毛利率", whole, phones)[0] == 0
 
 

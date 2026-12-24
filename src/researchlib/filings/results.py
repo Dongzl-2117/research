@@ -124,12 +124,14 @@ def _telling(chunks: Sequence[Mapping], results: Results, longer: bool, why: boo
     # 问收入，一样好的先摆原因里写着各多少钱的：开市客「increased $8,377, … comparable sales of $7,218」。
     stated = sorted(_stated(chunks, results, longer), key=lambda one: (
         -one.told.score, sales and not movers.with_sums(one.why)))
-    if not stated or not why:
-        return stated[0].told if stated else None
+    if not stated:
+        return None
+    if not why:  # 「销售成本占收入百分比减少主要由于……」讲了原因，没写是多少，不先摆它
+        return next((one for one in stated if results.written(one.told.near)), stated[0]).told
     best = stated[0].told.score
     first = next((one for one in stated if one.why and one.told.score >= best - 0.4), stated[0])
     total = first.told._replace(score=best)
-    if not results.kinds & {"收入", "利润"}:  # 成本、毛利下面不再分哪几项带动的
+    if not results.kinds & {"收入", "利润"}:  # 成本、毛利、所得税下面不再分哪几项带动的
         return total._replace(more=tuple((total.at, said) for said in _together(results, chunks[total.at], total.near)))
     if total.more or first.why and not movers.by_items(first.why, chunks if sales else ()):
         return total
@@ -259,6 +261,10 @@ class Results(metric.Metric):
         if (cells := row(line)) and cells.values:
             return self.in_table(line, cells.values)
         return next((self._told_at(line, at, to) for at, to in self._said(line, 0, len(line))), None) is True
+
+    def written(self, line: str) -> bool:
+        """这一句、这一行写着整个公司的这个数是多少。"""
+        return self.itself(line) and (row(line) is not None or _NUMBER.search(line) is not None)
 
     def same(self, line: str) -> bool:
         """接着上一句讲原因的，还是在说它：「减少主要由于」「占收入百分比减少主要由于」。「分部经营溢利大幅改善，主要受……

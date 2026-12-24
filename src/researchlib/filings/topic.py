@@ -76,6 +76,11 @@ CAUSE = re.compile(
     r"|因(?![此而素子地应人时势])[^，。；]{2,30}[，,]|随[^，。；]{2,20}(?:而|相应)|导致|使得|抵[消销]"
     r"|带来了?[^，。；]{0,12}(?:[增减升降]|优化|改善)|(?<!上述)原因(?!分析)|影响因素|[增减加长少降升]主要来自"
     r"|\b(?:due to|driven by|because|reflect|primarily|attributable|as a result|offset by|resulting from|led by)", re.I)
+# 「主要由于海外收入占比提升，……所以我们增加了库存」讲的是库存，海外收入是原因。
+_AS_CAUSE = re.compile(
+    r"(?:由于|因(?:为|(?![此而素子地应人时势]))|得益于?|归因于|受(?![惠益])|随着|被(?=[^，。；]{1,40}抵[消销])"
+    r"|\b(?:due to|driven by|because|attributable to|as a result of|resulting from|led by|offset by)\b)[^，。；,;]*",
+    re.I)
 # 「因换算海外业务而产生的汇兑差额」记的是汇率，没在讲海外那一块。
 _TRANSLATED = re.compile(r"[换折]算")
 # 紧跟着说的是它的收入：一块业务先看卖了多少，再看赚了多少。
@@ -231,6 +236,11 @@ class Told(NamedTuple):
     score: float  # 有多像在讲它
     explained: bool  # 问的是为什么，这一句说了原因
     more: tuple[tuple[int, str], ...] = ()  # 接着还摆哪几句，各在第几段（movers）
+
+
+def around(chunks: Sequence[Mapping], told: Told) -> str:
+    """told 那一句所在的那一段话。"""
+    return next((line for line in readable.tidy(chunks[told.at]["body"]) if told.near in line), told.near)
 
 
 class _Line(NamedTuple):
@@ -424,8 +434,8 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
 def _explains(
     line: str, starts: int, start: int, end: int, words: Sequence[Sequence[str]], titled: frozenset[int], marked: bool,
 ) -> bool:
-    """这几句讲的是它，又讲了原因。讲运费降了、到末尾才提到海外收入的不算。表里的一行，「变动原因」那一格写了的算，
-    表下面有一条注讲了的（marked）也算；别的格里有这几个字的不算（「分部间抵销」是科目）。"""
+    """这几句讲的是它，又讲了原因。讲运费降了、到末尾才提到海外收入的不算，海外收入只是别的事的原因也不算。表里的一行，
+    「变动原因」那一格写了的算，表下面有一条注讲了的（marked）也算；别的格里有这几个字的不算（「分部间抵销」是科目）。"""
     cells = row(line)
     if cells and cells.values:
         said = _said(cells.label, words)
@@ -433,8 +443,9 @@ def _explains(
             len(words) > 1 or _just(line, cells.label, words[0]))
     if CAUSE.search(line, starts, end) is None:
         return False
-    at, _after = _first(line[start:end].casefold(), words)
-    return up_front(line[starts:start + at]) > 0
+    said = line[start:end]
+    at, _after = _first(said.casefold(), words)
+    return up_front(line[starts:start + at]) > 0 and len(titled | _said(_AS_CAUSE.sub(" ", said), words)) == len(words)
 
 
 def _just(line: str, label: str, forms: Sequence[str]) -> bool:
