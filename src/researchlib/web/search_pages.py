@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
@@ -252,10 +253,8 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
                                    "" if inside else found.asked, names)
         ]
     if not inside and not filings_wanted(found.query, found.scope, official):
-        own = None
         if number == 1 and not any(base[key] for key in base if key != "q"):
             own = in_its_words(conn, found.query, found.scope, official)
-        if own is not None:
             found, laid = _with_its_words(found, laid, own, official)
         laid = _apart(laid, official)
     titles = display_titles(
@@ -302,16 +301,19 @@ def _kind(fragment) -> tuple[bool, bool]:
     return fragment.aside, fragment.beyond
 
 
-def _with_its_words(found, laid: list, own, official: frozenset[str]) -> tuple:
-    """公司自己讲生意的那一段（retrieval.in_its_words）放进第一页：（数字跟着改过的 found, 排好的）。
+def _with_its_words(found, laid: list, own: Sequence, official: frozenset[str]) -> tuple:
+    """公司自己讲生意的那一两段（retrieval.in_its_words）放进第一页：（数字跟着改过的 found, 排好的）。
 
     读者来看的是作者怎么讲，公司怎么说自己当一处对照：固定在作者的三段后面，不和别的比分数；作者写到这家公司的不到三段，
-    紧跟在它们后面，不混进「没写到它」的那一堆。它也算公司的文件，一页一共还是那么几段（OFFICIAL_ON_A_PAGE）。一页还是
-    这么多段：同一份文件已经摆着的，换成这一段；没有的，满一页就去掉最后一段。
+    紧跟在它们后面，不混进「没写到它」的那一堆。有两段的，第二段隔开摆（_apart）。它们也算公司的文件，一页一共还是那么几段
+    （OFFICIAL_ON_A_PAGE）。一页还是这么多段：同一份文件已经摆着的，换成这一段；没有的，满一页就去掉最后一段。
     """
-    others = [one for one in laid if one[0].article_id != own.article_id]
+    if not own:
+        return found, laid
+    said = {fragment.article_id for fragment in own}
+    others = [one for one in laid if one[0].article_id not in said]
     ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:AFTER]
-    room = OFFICIAL_ON_A_PAGE - 1
+    room = OFFICIAL_ON_A_PAGE - len(own)
     after = []
     for fragment, shown in others:
         if any(fragment is one for one, _shown in ahead):
@@ -320,14 +322,15 @@ def _with_its_words(found, laid: list, own, official: frozenset[str]) -> tuple:
             fragment, room = (fragment, room - 1) if room else (replace(fragment, beyond=True), 0)
         after.append((fragment, shown))
     after.sort(key=lambda one: _kind(one[0]))
-    kept = [*ahead, *after][:PAGE_SIZE - 1]
+    kept = [*ahead, *after][:PAGE_SIZE - len(own)]
     articles = {fragment.article_id for fragment, _shown in laid}
-    left = {fragment.article_id for fragment, _shown in kept} | {own.article_id}
+    left = {fragment.article_id for fragment, _shown in kept} | said
     found = replace(
-        found, total=found.total + 1 + len(kept) - len(laid),
+        found, total=found.total + len(own) + len(kept) - len(laid),
         others=found.others + sum(one.aside for one, _shown in kept) - sum(one.aside for one, _shown in laid),
         articles=found.articles + len(left - articles) - len(articles - left))
-    return found, [*kept[:len(ahead)], (own, excerpt(own, (), filing=True)), *kept[len(ahead):]]
+    shown = [(fragment, excerpt(fragment, (), filing=True)) for fragment in own]
+    return found, [*kept[:len(ahead)], *shown, *kept[len(ahead):]]
 
 
 def _apart(laid: list, official: frozenset[str]) -> list:
@@ -497,6 +500,7 @@ def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more
         "heading": heading(fragment.heading, title, filing=filing),
         "filing": filing,
         "words": words(shown),
+        "zh": fragment.zh,
         "hidden": shown.hidden,
         "aside": fragment.aside,
         "more": fragment.more if more else 0,
