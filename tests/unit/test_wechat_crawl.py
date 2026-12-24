@@ -790,6 +790,31 @@ def test_same_title_same_day_with_a_different_sn_is_still_fetched(tmp_path):
     assert report.known == 0 and len(report.written) == 1
 
 
+def test_an_article_that_another_one_links_to_is_still_fetched(tmp_path):
+    """库里后一篇的开头链接到漏抓的前一篇：地址里的 sn 是前一篇的，不能当成库里已经有了。"""
+    when = datetime(2026, 11, 27, 1, 0, tzinfo=UTC)
+    link = f"https://mp.weixin.qq.com/s?__biz=MzX&mid=1&idx=1&sn={SN_NEW}"
+    later = _known(sn=SN_OLD, title="后一篇", when=when + timedelta(days=3))
+    later["head"] += f"\n写完《[漏掉的一篇]({link})》以后，有朋友来问。\n"
+    client = FakeClient([_post(SN_OLD, "后一篇", when + timedelta(days=3)), _post(SN_NEW, "漏掉的一篇", when)])
+    report = crawl(FakeConn([later]), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: PAGE)
+    assert report.known == 1 and len(report.written) == 1 and "漏掉的一篇" in report.written[0]
+
+
+def test_own_sn_is_read_from_either_archive_header():
+    """老归档的 sn 在 front matter 的原链接里，新归档写在「- sn：」一行；头里没有 sn 的按标题和日期认。"""
+    when = datetime(2026, 11, 27, 1, 0, tzinfo=UTC)
+    other = f"[别的一篇](https://mp.weixin.qq.com/s?__biz=MzX&mid=9&idx=1&sn={SN_SAME_TITLE})"
+    old = {"title": "老归档", "published_at": when, "meta": "{}",
+           "head": f'---\nid: 1\nurl: "http://mp.weixin.qq.com/s?__biz=MzX&mid=1&idx=1&sn={SN_OLD}"\n---\n{other}'}
+    linked = {"title": "只有原链接", "published_at": when, "meta": "{}",
+              "head": f"# 只有原链接\n\n- 作者：方伟\n- 原链接：https://mp.weixin.qq.com/s?mid=2&sn={SN_NEW}\n\n{other}"}
+    bare = {"title": "没有 sn", "published_at": when, "meta": "{}", "head": f"# 没有 sn\n\n{other}"}
+    sns, titles = wechat_crawl.known_articles(FakeConn([old, linked, bare]), "gudujinhuati")
+    assert sns == {SN_OLD, SN_NEW}
+    assert titles == {("没有sn", "2026-11-27")}
+
+
 def test_empty_or_unusable_list_is_a_failure_not_no_news(tmp_path):
     for data in ([], [{"url": "", "title": ""}], [{"foo": 1}]):
         client = FakeClient(data)

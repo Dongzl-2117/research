@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from researchlib import ask_forms
-from researchlib.sources import OFFICIAL_KINDS
+from researchlib.sources import OFFICIAL_KINDS, authored_sources
 from researchlib.web import queries
 
 # 选中一句时的三个按钮：问法、按钮上的字、回答上面的小标题。
@@ -70,7 +70,9 @@ def panel(conn, article: dict, source, sources) -> dict:
         {"text": question, "href": "/search?" + urlencode({"article": article["id"], "q": question}), "here": True}
         for question in here
     ]
-    subject = None if official else queries.article_subject(conn, article["id"], [item.id for item in sources])
+    # 几位作者写过，只数作者：公司自己的财报也算一位的话，只有一个人写过的公司会提示「几位作者在争什么」。
+    written = [item.id for item in authored_sources(sources)]
+    subject = None if official else queries.article_subject(conn, article["id"], written)
     if subject:
         if source.author and subject["by_author"] >= SEVERAL:
             form = {"id": "change", "slots": {"author": source.author, "company": subject["name"]}}
