@@ -90,8 +90,18 @@ _ASIDE = re.compile(
 # 行业概览开头那一段：资料从哪里摘来，没有理由认为有虚假，保荐人没有核实过。
 _DISCLAIMER = re.compile(
     r"理由(?:相信|认为).{0,60}(?:虚假|误导|不实|失实)|(?:保荐人|经办人|管理人).{0,200}(?:核实|核证|声明)")
+# 一段话的最后一句引出下面的图表，图表不收，这一句也不留。
+_LEADS_TO_A_CHART = re.compile(r"(?<=。)(?:以)?下(?:表|图)[^。]{0,90}[：:]$")
 _SENTENCE = re.compile(r"[。！？；：:!?;”」]$|.{25,}[）)]$")
 _SCRAPS = re.compile(r"[（(][^）)]{1,6}[）)]|\d{4}年|[\s\-–—至]")
+
+
+# 「我们的优势」「我们的战略」底下一条一个标题，印得和它们一样大，到下一个「我们的……」「业务」「产品」为止。
+_ITEMS_UNDER = re.compile(r"(?:我们的?)?(?:(?:核心)?竞争|核心)?优势|(?:我们的?)?(?:核心|增长|发展|业务)?[战策]略")
+_NOT_AN_ITEM = re.compile(
+    r"我们的?[^，、]{1,8}|[^，、]{0,6}(?:业务|管理)模式"
+    r"|(?:主要)?(?:概[览况述]|业务|产品|服务|技术|平台|品牌)(?:[及和与].{1,6})?")
+_MOST_ITEMS = 12
 
 
 def _is_title(text: str) -> bool:
@@ -108,19 +118,26 @@ def _reads(text: str) -> bool:
 
 
 def prune(blocks: list[Block]) -> list[Block]:
-    """只留讲生意的小节里成句的话。"""
+    """只留讲生意的小节里成句的话。小节的标题是第三级，优势、战略底下一条条的是第四级。"""
     out: list[Block] = []
     dropping = False
+    items = 0  # 优势、战略底下还可能有几条
     for block in blocks:
         text = _BULLET.sub("", block.text).strip()
         if block.kind == "h":
             if _is_title(text):
+                if _ITEMS_UNDER.fullmatch(text):
+                    items = _MOST_ITEMS + 1
+                elif _NOT_AN_ITEM.fullmatch(text):
+                    items = 0
+                under = 0 < items <= _MOST_ITEMS
+                items = max(0, items - 1)
                 dropping = bool(_NOT_BUSINESS.search(text))
                 if not dropping:
-                    out.append(replace(block, text=text, level=3))
+                    out.append(replace(block, text=text, level=3 + under))
             continue
         if not dropping and block.kind == "p" and _reads(text):
-            out.append(block)
+            out.append(replace(block, text=_LEADS_TO_A_CHART.sub("", block.text)))
     return out
 
 

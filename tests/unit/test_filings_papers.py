@@ -1,7 +1,8 @@
-"""去披露易、巨潮查招股书和投资者关系记录表。公司是编的。"""
+"""去披露易、巨潮查年报、招股书和投资者关系记录表。公司是编的。"""
 
 import io
 import json
+from dataclasses import replace
 from datetime import date
 
 import pypdfium2 as pdfium
@@ -10,7 +11,16 @@ import pytest
 from researchlib.filings import NotWanted, series
 from researchlib.filings.convert import ConvertError
 from researchlib.filings.notices import Company, ListingError
-from researchlib.filings.papers import KINDS, PROSPECTUS, RELATIONS, find_prospectus, find_relations, run
+from researchlib.filings.papers import (
+    ANNUAL,
+    KINDS,
+    PROSPECTUS,
+    RELATIONS,
+    find_annual,
+    find_prospectus,
+    find_relations,
+    run,
+)
 
 TODAY = date(2026, 12, 24)
 HONG_KONG = Company("样本科技", "hk", "9999", "12345", date(2024, 1, 1))
@@ -31,7 +41,33 @@ def _hk(*rows):
     return lambda url, form=None: json.dumps({"result": json.dumps(listed)}).encode()
 
 
+YEARLY = "財務報表/環境、社會及管治資料 - [年報]"
 OFFER = "上市文件 - [發售以供認購]"
+
+
+def test_only_the_latest_annual_report_is_taken():
+    listing = _hk(
+        ("2024年報", YEARLY, "24/04/2025 17:01", "/a/2024_c.pdf"),
+        ("2025可持續發展報告", YEARLY.replace("年報", "環境、社會及管治資料/報告"), "25/04/2026 17:30", "/a/e.pdf"),
+        ("2025年報", YEARLY, "23/04/2026 17:01", "/a/2025_c.pdf"),
+        ("2026中期報告", YEARLY.replace("年報", "中期/半年度報告"), "17/09/2026 17:01", "/a/half.pdf"))
+    paper, = find_annual(HONG_KONG, listing, TODAY)
+    assert (paper.title, paper.external_id) == ("样本科技年报（2025年）", "9999:annual:2025")
+    assert paper.end == date(2025, 12, 31) and paper.url == "https://www1.hkexnews.hk/a/2025_c.pdf"
+    assert series(paper.title) == ("样本科技", "年报")
+
+
+@pytest.mark.parametrize("month, at, title, end", [
+    (3, "25/06/2026 17:01", "样本科技年报（2026财年）", date(2026, 3, 31)),
+    (9, "15/01/2026 17:01", "样本科技年报（2025财年）", date(2025, 9, 30)),
+    (9, "20/12/2025 17:01", "样本科技年报（2025财年）", date(2025, 9, 30))])
+def test_the_year_is_the_last_one_that_ended_before_it_came_out(month, at, title, end):
+    paper, = find_annual(replace(HONG_KONG, year_end=month), _hk(("年報", YEARLY, at, "/a/r.pdf")), TODAY)
+    assert (paper.title, paper.end) == (title, end)
+
+
+def test_no_annual_report_yet_is_not_an_error():
+    assert find_annual(HONG_KONG, _hk(("全球發售", OFFER, "03/08/2026 06:20", "/a/book.pdf")), TODAY) == []
 
 
 def test_the_prospectus_is_picked_out_of_the_listing_documents():
@@ -89,7 +125,7 @@ def test_slides_are_left_out():
 
 
 @pytest.mark.parametrize("company, kinds", [
-    (HONG_KONG, [PROSPECTUS]), (SHENZHEN, [RELATIONS]),
+    (HONG_KONG, [ANNUAL, PROSPECTUS]), (SHENZHEN, [RELATIONS]),
     (Company("样本酒业", "cn", "600999", "9900002", date(2024, 1, 1)), []),  # 沪市的不登在巨潮这一栏
     (Company("Sample Inc", "us", "SMPL", "1", date(2024, 1, 1)), [])])
 def test_each_company_is_asked_only_for_what_it_files(company, kinds):

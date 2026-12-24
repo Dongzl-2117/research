@@ -614,11 +614,12 @@ def _over_number(path: list[_Over], title: str, level: float) -> list[_Over]:
     return out
 
 
-def make_chunks(parts: list[Part]) -> list[Chunk]:
+def make_chunks(parts: list[Part], *, chapters: bool = False) -> list[Chunk]:
+    """chapters：正文是照章挑出来的（年报、招股书，见 papers），第二级标题一定是章名，每一段都写上它在哪一章。"""
     if not is_english(parts):
         parts = [
             replace(part, rows=totals.named(part.columns, part.rows)) if part.kind == "t" else part for part in parts]
-        return _make_chunks(parts, _Packer(), _split_long)
+        return _make_chunks(parts, _Packer(), _split_long, chapter=chapters)
     packer = _Packer(*_ENGLISH_SIZE)
     parts = _bilingual(_in_units(parts))
     chunks = _make_chunks(parts, packer, lambda text: _sentences(text, packer.most), chapter=True)

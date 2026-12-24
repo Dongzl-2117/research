@@ -1,4 +1,4 @@
-"""research-crawl-disclosures：到官方披露网站查财报以外的文件（招股书、投资者问答），下载、转成文字、入库。
+"""research-crawl-disclosures：到官方披露网站查财报以外的文件（港股年报、招股书、投资者问答），下载、转成文字、入库。
 
     research-crawl-disclosures                            # 查 config/filings.yaml 里的公司，库里没有的都补上
     research-crawl-disclosures --list-only                # 只看会收哪些，不下载
@@ -6,7 +6,8 @@
     research-crawl-disclosures --redo                     # 哪一种的转换程序改过，就把那一种重转一遍
 
 收哪几种、去哪里查、怎么转写在 ``papers.KINDS``。和 research-crawl-filings 一样：不调模型，不花钱；一份出错记下来接着
-做下一份，下次再试，试满三次不再试；原件不存。取下来一看不是要的（演示稿、申请表格）记下来，不再取。
+做下一份，下次再试，试满三次不再试；原件不存。取下来一看不是要的（演示稿、申请表格）记下来，不再取。年报和同一年的
+业绩公告大半一样，公告里写过的不再存一遍（``papers.Kind.fresh``）。
 
 几百份里总有一两份是坏的，一份没成不报；某一种最近登的几份一份也没收进来（``blocked``），多半是网站换了样子，以 1 退出。
 """
@@ -21,7 +22,7 @@ from collections.abc import Callable, Container
 from datetime import date, datetime
 from functools import partial
 
-from researchlib.filings import FORMAT, papers
+from researchlib.filings import FORMAT, NotWanted, papers
 from researchlib.filings.crawl import (
     MAX_ATTEMPTS,
     PAUSE_S,
@@ -59,6 +60,20 @@ def meta_of(kind: papers.Kind, paper: papers.Paper, text: papers.Text, digest: s
         "time_known": paper.company.market != "cn",
         "lead": text.lead,
     }
+
+
+def only_new(conn, kind: papers.Kind, paper: papers.Paper, text: papers.Text) -> papers.Text:
+    """去掉库里同一期财报里已经写着的。什么都不剩的抛 ``NotWanted``。"""
+    if kind.fresh is None or paper.end is None:
+        return text
+    rows = conn.execute(
+        "SELECT body_md FROM articles WHERE raw_meta ->> 'format' = %s AND starts_with(external_id, %s)",
+        (FORMAT, f"{paper.company.code}:{paper.end.isoformat()}:"),
+    ).fetchall()
+    body = kind.fresh(text.body_md, "\n\n".join(row["body_md"] for row in rows))
+    if not body:
+        raise NotWanted("同一年的业绩公告里都写着了")
+    return papers.Text(body, text.pages, kind.lead(body))
 
 
 def wanted(kind: papers.Kind, found: list[papers.Paper], stored: dict[str, dict], *, redo: bool) -> list[papers.Paper]:
@@ -142,7 +157,7 @@ def crawl(
         payload = get(paper.url, None)
         if not payload.startswith(b"%PDF"):
             raise DownloadError("下来的不是 PDF")
-        text = runner(kind, payload, paper.url)
+        text = only_new(conn, kind, paper, runner(kind, payload, paper.url))
         outcome = store(
             conn, source_id, matcher, external_id=paper.external_id, title=paper.title,
             published_at=paper.published_at, body_md=text.body_md,
@@ -169,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.sources import enabled_sources, load_sources
 
     parser = argparse.ArgumentParser(
-        description="到港交所、巨潮查招股书、投资者关系记录表这些财报以外的文件，下载、转成文字、入库。不调模型")
+        description="到港交所、巨潮查港股年报、招股书、投资者关系记录表这些财报以外的文件，下载、转成文字、入库。不调模型")
     parser.add_argument("--company", action="append", default=[], help="只查这一家（filings.yaml 里的 name），可重复")
     parser.add_argument("--paper", action="append", default=[], choices=sorted(papers.KINDS), help="只查这一种，可重复")
     parser.add_argument("--limit", type=int, default=0, help="这次最多处理几份，0 是不限")

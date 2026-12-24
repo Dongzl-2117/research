@@ -61,6 +61,10 @@ class Subject:
 _DOES = Says(
     any_of(
         r"主要从事|(?:主要|主营)业务(?:为|是|包括|涵盖)|(?:公司|集团)是(?:一家|全球|中国|亚洲|国内|世界|以|集)",
+        # 港股年报的写法：「我们是中国领先的……」「公司为中国领先的体育品牌企业之一」「我们经营线上零售……业务」。
+        r"(?:公司|集团|我们)(?:是|为)(?:(?:一家|全球|中国|亚洲|世界)|[^，。；]{0,14}领先)"
+        r"|(?:公司|集团|我们)(?:主要)?经营[^，。；]{2,30}业务|[透通]过[^，。；]{0,10}(?:附属|子)公司[^，。；]{0,20}(?:经营|从事)"
+        r"|(?:^|[，。；])本?(?:公司|集团|我们)(?:主要)?(?:设计|开发|研发|生产|制造)、",
         r"\bwe (?:design|manufactur|operate (?!as|and report)|sell|purchase|provide|develop|serve|offer"
         r"|(?:seek|aim) to be)\b",
         r"\bwe are (?:focused on|(?:a|an|the|one of)\b(?! party| reporting))|\bprincipal business\b",
@@ -71,7 +75,9 @@ _DOES = Says(
 # 怎么收钱。
 _EARNS = Says(
     any_of(
-        r"(?:经营|盈利|商业|销售)模式(?:主要)?(?:为|是|包括)|收入(?:主要|基本|大部分|均)*(?:来自|来源于|源自)|实现盈利|赚取",
+        r"(?:经营|盈利|商业|销售)模式(?:主要)?(?:为|是|包括)|实现盈利|赚取",
+        r"收入(?:主要|基本|均|的?绝?大?(?:部分|多数))*(?:来自|来源于|源自)",
+        r"(?:主要|大部分)的?收入来源|收入来源(?:，?即|为|是|包括)|从供[应货]商[^，。；]{0,16}，?(?:然后|再|并)(?:直接)?销售",
         r"\b(?:revenues?|sales|income|fees)\b[^.;]{0,40}\b(?:(?:is|are|was|were)\b[^.;]{0,30}"
         r"\b(?:derived|generated|earned)\b|comes? from\b)",
         r"\b(?:we|our [\w ]{1,40}|the company|[A-Z][\w]+(?: [A-Z]\w+){0,2})(?: \w+){0,2} (?:generate|derive|earn)s?\b"
@@ -79,7 +85,7 @@ _EARNS = Says(
         r"\bbased on the concept\b|\bmak(?:e|ing) money|\bprimary sources? of (?:revenue|income)\b",
         r"\brevenues?\b.{0,30}\bby (?:selling|offering|providing|delivering)"),
     any_of(
-        r"模式|向[^，。]{2,20}收取|通过[^，。]{2,40}(?:销售|收取|获得|实现)|以[^，。]{2,20}为(?:主|核心)",
+        r"模式|向[^，。]{2,20}收取|通过[^，。]{2,40}(?:销售|收取|获得|实现)|以[^，。]{2,20}为(?:主|核心)|大部分|多数",
         r"\b(?:enables? us to|business model|moneti[sz]|subscriptions?|commissions?|advertis|primar|principally|mainly"
         r"|substantially|majority)"),
     any_of(r"(?:经营|盈利|商业|业务)模式"))
@@ -98,13 +104,15 @@ EARNING = Subject(
         r"主要业务|主营业务(?!分析|收入|成本|构成|分[行产地]|无关)",
         r"\bbusiness model|how we (?:make|generate|earn)"),
     says=(_DOES, _EARNS),
-    chapter=any_of(r"^业务介绍$|^业务(?:回顾|综述)|公司简介|一般(?:资料|信息)|基本信息|^经营$"),
+    chapter=any_of(r"^业务(?:介绍)?$|^业务(?:回顾|综述)|(?:公司|企业)简介|一般(?:资料|信息)|基本信息|^经营$"),
     elsewhere=any_of(r"行业回顾|管理层讨论"),
     within=any_of(
-        r"^业务介绍(?: › (?:general|(?:company |business )?overview|company background|about us|(?:our )?business"
-        r"|our (?:company|businesses|platforms?)|the company|introduction))?$"),
+        r"^业务(?:介绍)?(?: › (?:general|(?:company |business )?overview|company background|about us|(?:our )?business"
+        r"|our (?:company|businesses|platforms?)|the company|introduction"
+        r"|概[览述况]|(?:公司|业务)(?:概[览述况]|简介|介绍)|我们的(?:公司|业务|平台|服务)))?$"),
     aside=any_of(
         r"(?:采购|生产|研发|管理|组织)模式(?!.{0,6}盈利)",
+        r"业务(?:为|是)投资控股。?$|是一家(?:投资)?控股公司[^，；]{0,24}$|其[他它]业务的?收入",  # 等于没说
         r"\blimited number of\b|\b10% or more\b|\b(?:the|this) (?:discussion|section|process)\b",
         r"\brevenues? (?:increased|decreased)\b|\bthe (?:rest|remainder) of\b",
         r"\b(?:benefits|employees?|workforce|talent|offices|currenc\w+)\b"),
@@ -115,15 +123,21 @@ EARNING = Subject(
 
 _NAMES_RIVALS = Says(
     any_of(
-        r"竞争对手(?:主要|包括|有|为|如)|(?:主要|头部|龙头)的?(?:企业|对手|竞争者|厂商|品牌)(?:有|是|为|包括|如)",
-        r"包括[^，。]{2,60}等(?:企业|公司|品牌|平台)",
+        r"竞争(?:对手|者)(?:主要|包括|有|为|是|如)|(?:主要|头部|龙头)的?(?:企业|对手|竞争者|厂商|品牌)(?:有|是|为|包括|如)",
+        r"包括[^，。]{2,60}等(?:企业|公司|品牌|平台)|竞争(?:主要)?来自|来自[^。；]{2,60}的(?:激烈)?竞争",
+        # 「我们与阿里云、火山引擎、华为及金山云就云产品展开竞争」
+        r"(?:^|[，。；：])本?(?:公司|集团|我们)[^，。；]{0,12}与(?!该等|这些|上述|彼等|[^，。；（]{0,10}对手)"
+        r"[^。；]{2,90}竞争(?!力|优势|对手|者)",
+        # 「中国的互联网公司（例如阿里巴巴、腾讯、字节跳动及小米）」
+        r"(?:公司|企业|平台|厂商|品牌|供应商|运营商|零售商|车企)[（，](?:例如|譬如|如|包括)",
         r"\bcompetitors?\b[^.;]{0,60}\b(?:include|range|such as)\b|\bprimary competitors?\b",
         r"\bare among our\b[^.;]{0,60}\bcompetitors",
         # 「better able to compete with us」说的是别人。
         r"\bcompete[sd]? (?:\w+ ){0,3}(?:with|against)\b(?! us\b)",
         r"\bcompetition\b[^.;]{0,60}\b(?:from|includes|comes)\b"),
     # 后一个是点了名的：「…, including adidas, Anta, ASICS」。
-    any_of(r"竞争对手|同行|头部", r"\b(?:such as|includ(?:e|ing))\b", r"(?:,(?: and| or)? (?-i:[A-Z])[^,.;]{1,40}){2}"),
+    any_of(r"竞争对手|同行|头部", r"(?:例如|如|包括|与)[^，。；、]{2,22}(?:、[^，。；、]{2,16}){1,6}",
+           r"\b(?:such as|includ(?:e|ing))\b", r"(?:,(?: and| or)? (?-i:[A-Z])[^,.;]{1,40}){2}"),
     names=True)
 _HOW_FIERCE = Says(
     any_of(
@@ -145,7 +159,7 @@ RIVALS = Subject(
         r"(?<!核心)竞争(?!力|优势)[^，。]{0,12}$|行业格局|(?:行业|市场)地位(?:$|[与和及])",
         r"\bcompet(?!itive (?:strength|advantage))"),
     says=(_NAMES_RIVALS, _HOW_FIERCE),
-    chapter=any_of(r"^业务介绍$|行业(?:发展)?情况"),
+    chapter=any_of(r"^业务(?:介绍)?$|行业(?:发展)?情况"),
     aside=any_of(r"应对措施：|^公司(?:将|持续|加速|积极|不断)"),
 )
 
@@ -175,7 +189,7 @@ STRENGTHS = Subject(
         r"核心竞争力(?:$|分析|概述)|竞争优势[^，。]{0,8}$|护城河|^.{0,8}优势$",
         r"\bcompetitive (?:strength|advantage)|\bstrengths$"),
     says=(_WINS,),
-    chapter=any_of(r"^业务介绍$"),
+    chapter=any_of(r"^业务(?:介绍)?$"),
     aside=any_of(r"\b(?:compensation|careers?|workforce|inclusive)\b"),
     listed=True,
 )
@@ -205,7 +219,7 @@ STRATEGY = Subject(
         r"\bstrateg(?!ic (?:investment|partner|transaction))|\bpriorities\b"),
     says=(_HEADS_FOR,),
     roomy=any_of(r"未来(?:展望|发展)|业务展望|前景|展望|战略$", r"\boutlook\b"),
-    chapter=any_of(r"^业务介绍$"),
+    chapter=any_of(r"^业务(?:介绍)?$"),
     aside=any_of(
         r"回购|派[息发]|股息|分红|碳(?:中和|排放|达峰)|公益|社会责任",
         r"预计[^。]{0,60}(?:增长|下降|减少|提升)[^。]{0,12}\d",
@@ -237,7 +251,7 @@ RISKS = Subject(
     # 公司怎么应对，说的不是怕什么。
     aside=any_of(
         r"(?:识别|规避|防范|降低|化解|抵御)[^。；]{0,40}风险",
-        r"(?:强化|加强|完善|健全|提升)[^。；]{0,12}风险[^。；]{0,4}(?:控|管理|意识|预警)"),
+        r"(?:强化|加强|完善|健全|提升)[^。；]{0,12}风险[^。；]{0,4}(?:控|管理|意识|预警)|风险(?:甚|极|较|很)?低"),
     listed=True,
 )
 
