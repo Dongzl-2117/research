@@ -774,9 +774,10 @@ def _names_over_a_page(last: list[str], *first: str) -> list[str]:
 
 @pytest.mark.parametrize(("last", "name"), [
     ("净利润", "按产品分类"), ("归属于上市公司", "二、负债"), ("归属于上市公司", "其中："),
-    ("归属于上市公司", "归属于少数股东")])
+    ("归属于上市公司", "归属于少数股东"), ("在某一时段确认", "按合同期限分类"), ("在某一时段确认", "合同类型")])
 def test_a_small_heading_at_the_top_of_the_next_page_is_a_row_of_its_own(last, name):
-    """上一页最后一个项目名没有写到格子的右边，就是写完了；带编号、冒号的，和上一个项目开头一样的，另起一行。"""
+    """上一页最后一个项目名没有写到格子的右边，就是写完了；带编号、冒号的，和上一个项目开头一样的，
+    收入分解表里「按什么分类」的，另起一行。"""
     assert _names_over_a_page([last, "2,042", "1,696", "1,697"], name) == ["项目", last, name, "总资产"]
 
 
@@ -1558,7 +1559,8 @@ def test_a_white_rule_is_only_seen_on_a_shaded_ground():
 
     def draw(page):
         bar(page, 100, 200, 100, 100.5, 255)
-        bar(page, 200, 300, 100, 100.5, 0)
+        bar(page, 200, 300, 100, 100.5, 255)
+        bar(page, 200, 300, 100, 100.5, 0)  # 先画白的，再在原处画黑的
         bar(page, 100, 300, 200, 240, 210)
         bar(page, 100, 300, 220, 220.5, 255)
 
@@ -1696,11 +1698,16 @@ def test_a_name_set_over_several_rows_is_written_on_each():
     assert table.rows[1:] == [["白酒", "销售量", "86,089", "99%"], ["白酒", "生产量", "98,994", ""]]
 
 
-def test_a_figure_folded_into_the_same_digits_twice_is_one_figure():
-    """「1,000,000,000.00」折成四行，中间两行都是「0,00」：和一行一个的「董事」「董事」不同，连成一个数。"""
-    page = _cells([[["项目"], ["预算数"]], [["陶坛库"], ["1,00", "0,00", "0,00", "0.00"]]], (50, 200, 260), [20, 56])
+@pytest.mark.parametrize("folded", [
+    ["1,00", "0,00", "0,00", "0.00"], ["1", "0", "5", ",", "9", "9", "5,", "3", "3", "0.", "7"]])
+def test_a_figure_folded_into_the_same_digits_twice_is_one_figure(folded):
+    """「1,000,000,000.00」折成四行，中间两行都是「0,00」；格子再窄，一行只有一个数字：连成一个数。
+
+    和一行一个的「董事」「董事」不同，不分开写。
+    """
+    page = _cells([[["项目"], ["预算数"]], [["陶坛库"], folded]], (50, 200, 260), [20, 8 + 12 * len(folded)])
     table, = grid_tables(page)[0]
-    assert table.rows[1] == ["陶坛库", "1,000,000,000.00"]
+    assert table.rows[1] == ["陶坛库", "".join(folded)]
 
 
 @pytest.mark.parametrize("first", [["是否分配或转增", "是"], ["治疗药物甲", "● 单药用于既往治疗失败的患者。"]])
@@ -2233,8 +2240,9 @@ def test_a_short_rule_under_a_name_says_which_columns_it_covers():
     assert names == ["增减原因 规模", "增减原因 利率", "净增", "占比"]
 
 
-def test_names_over_a_dotted_line_share_out_all_the_columns_it_runs_under():
-    """「储量」「资源量」底下一道虚线，一格一截，看不出各管几列：整排线管着的八列照居中分完，一列不剩。"""
+@pytest.mark.parametrize("broken", [True, False])
+def test_names_over_one_line_share_out_all_the_columns_it_runs_under(broken):
+    """「储量」「资源量」底下一整道线，或者一格一截，看不出各管几列：线管着的八列照居中分完，一列不剩。"""
     columns = (50, 150, 195, 240, 285, 330, 375, 420, 465, 510)
     kinds = ("证实", "可信", "合计", "探明", "控制", "控制以上", "推断", "合计")
     ores = ((["铜矿"], 120), (["金矿"], 72), (["银矿", "（伴生）"], 31))
@@ -2244,7 +2252,8 @@ def test_names_over_a_dotted_line_share_out_all_the_columns_it_runs_under():
     page.chars += chars("储量", 209, 104, em=8) + chars("资源量", 385, 104, em=8)
     dots = [(107, a + 1, b - 1) for a, b in pairwise(columns[1:])]
     dots[1:3] = [(107, 196, 284)]  # 两格的线连着
-    page = replace(page, rules=[*page.rules, *dots], hlines=[*page.hlines, (107, 151, 509)])
+    whole = [(107, 151, 509)]
+    page = replace(page, rules=[*page.rules, *(dots if broken else whole)], hlines=[*page.hlines, *whole])
     table, = grid_tables(page)[0]
     assert table.rows[0] == ["矿种", *(f"储量 {name}" for name in kinds[:3]), *(f"资源量 {name}" for name in kinds[3:])]
 
@@ -2284,6 +2293,88 @@ def test_a_unit_folded_in_two_lines_does_not_move_the_years():
              + row(160, "毛利", "2,853", "3,640"))
     names = table_of(found).rows[0]
     assert "2024年" in names[1] and "2025年" in names[2] and "除外" not in names[1] + names[2]
+
+
+def _buy_backs(*heads: list, rights=(180, 260, 340, 420), rules=()) -> list[str]:
+    """回购表的列名：最下面一行是四列各自的名字，heads 是上面几行。"""
+    found = [c for line in heads for c in line]
+    found += row(114, "月份", "股份数目", "最高价", "最低价", "总代价", rights=rights)
+    found += row(130, "七月", "1,382,400", "173.2", "169.8", "238,155", rights=rights)
+    found += row(146, "八月", "2,050,600", "171.0", "160.1", "338,007", rights=rights)
+    return table_of(found, right=rights[-1], rules=rules).rows[0]
+
+
+def test_a_price_per_share_is_over_the_highest_and_the_lowest_only():
+    """「每股支付」印在四列的正当中，也是中间两列的正当中：每股的价钱，管不到「股份数目」和「总代价」。"""
+    assert _buy_backs(chars("每股支付", 262, 100)) == [
+        "月份", "股份数目", "每股支付 最高价", "每股支付 最低价", "总代价"]
+
+
+def test_a_group_name_that_starts_over_one_column_and_reaches_the_next_covers_both():
+    """「已付每股价格」没有居中，从「最高价」的左边写起，一直伸到「最低价」跟前：两列都是它的。"""
+    heads = chars("所购回", 0, 100, right=180) + chars("已付每股价格", 238, 100) + chars("合计", 0, 100, right=420)
+    assert _buy_backs(heads) == ["月份", "所购回 股份数目", "已付每股价格 最高价", "已付每股价格 最低价", "合计 总代价"]
+
+
+def test_a_name_with_its_own_rule_under_it_is_not_cut():
+    """「于交易所就每股股份支付的价格」压着两列，底下画着一截比它长的横线：是一个名字，不照两列的位置切开。"""
+    name = "于交易所就每股股份支付的价格"
+    heads = chars("回购", 0, 100, right=180) + chars(name, 215, 100)
+    assert _buy_backs(heads, rules=[(103, 205, 365)]) == [
+        "月份", "回购 股份数目", f"{name} 最高价", f"{name} 最低价", "总代价"]
+
+
+@pytest.mark.parametrize(("rights", "names", "edges"), [
+    ((200, 300, 382), ("普通股数目", "库存股数目", "（计入其他储备）"), (200, 300, 382)),  # 括号里的是下一列的
+    ((200, 300, 374), ("股份数目", "最高价（港元）", "最低价（港元）"), (200, 305, 379))])  # 后括号的右半边是空的
+def test_names_almost_touching_are_cut_where_each_ends_over_its_figures(rights, names, edges):
+    """两列的名字挨着，中间的缝只比字距宽一点：前后两截的右边各和一列数对齐，就从那里切开。"""
+    found = [c for name, edge in zip(names, edges, strict=True) for c in chars(name, 0, 100, right=edge)]
+    found += (row(120, "年初", "1,391", "12,345", "26,145", rights=rights)
+              + row(136, "年末", "1,342", "10,117", "19,872", rights=rights))
+    assert table_of(found).rows[0] == ["", *names]
+
+
+def test_a_gap_wider_than_the_others_parts_two_names():
+    """「发售相关的 按公允价值计」：字框很高，缝不到字框的一半，可比别的字距宽出大半个字，是两列的名字。"""
+    rights = (200, 290, 370)
+    heads = chars("调整", 0, 100, right=200) + chars("发售相关的", 0, 100, right=290) + chars("按公允价值计", 296, 100)
+    found = [replace(c, size=17) for c in heads + row(116, "", *["（附注）"] * 3, rights=(204, 294, 374))]
+    found += row(136, "发行成本", "1,391", "–", "26,145", rights=rights)
+    found += row(152, "收入", "1,342", "–", "19,872", rights=rights)
+    assert table_of(found).rows[0] == ["", *(f"{name} （附注）" for name in ("调整", "发售相关的", "按公允价值计"))]
+
+
+@pytest.mark.parametrize(("second", "joined"), [("（亏损）╱收益：", True), ("（二）不能重分类的：", False)])
+def test_a_heading_longer_than_every_name_goes_on_in_brackets(second, joined):
+    """「…重新分类至损益的其他全面」「（亏损）╱收益：」：比别的项目名都长的一行，下一行从括号写起，是同一个小标题。"""
+    first = "可于后续期间重新分类至损益的其他全面"
+    found = (row(100, "", "2025年", "2024年") + row(120, "年内溢利", "12,079", "8,495") + chars(first, 50, 140)
+             + chars(second, 56, 156) + row(172, "汇兑差额", "(340)", "1,835"))
+    whole = [first + second] if joined else [first, second]
+    assert [r[0] for r in table_of(found).rows] == ["", "年内溢利", *whole, "汇兑差额"]
+
+
+def test_letters_side_by_side_on_one_baseline_stay_on_one_line():
+    """「每股A股价格」比旁边的「回购月份」低两点，里面的 A 又小一号：整个名字在一行里，不从 A 那里断成两行。"""
+    found = chars("回购月份", 50, 97.7)
+    for text, em in (("每股", 10), ("A", 9), ("股价格", 10)):
+        found += chars(text, found[-1].x1 if found[-1].base == 100 else 200, 100, em=em)
+    line, = to_lines(found)
+    assert [s.text for s in line.segs] == ["回购月份", "每股A股价格"]
+
+
+@pytest.mark.parametrize("bold", [True, False])
+def test_bold_names_right_above_a_table_of_words_head_its_columns(bold):
+    """全是字的表，第一道横线上面一列一截的粗体字是列名；不是粗体的认不出来，留在表外面。"""
+    bands = [[["1"], ["有控制权的银行", "（保险公司除外）"], ["纳入并表范围。"]],
+             [["2"], ["有控制权的保险公司"], ["不纳入并表范围，从", "资本中扣除。"]],
+             [["3"], ["工商企业"], ["不纳入并表范围，但", "计算加权资产。"]]]
+    columns, names = (50, 90, 250, 420), ["序号", "机构类别", "处理方法"]
+    page = _ruled(bands, columns, [32, 32, 32])
+    heads = [c for text, x in zip(names, columns, strict=False) for c in chars(text, x + 5, 84, em=8, bold=bold)]
+    table, = grid_tables(replace(page, chars=heads + page.chars))[0]
+    assert (table.rows[0] == names) is bold and len(table.rows) == 3 + bold
 
 
 @pytest.mark.parametrize(("above", "x", "whole"), [
