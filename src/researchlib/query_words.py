@@ -276,14 +276,15 @@ def _crossed(left: str, right: str, written: Written, entries: Collection[str]) 
 
 def words(
     pieces: Sequence[Piece], written: Written, total: int, *, searchable: Callable[[Piece], bool],
-    skipped: Callable[[str], bool] = lambda _text: False, alone: bool = True, named: bool = True,
+    skipped: Callable[[str], bool] = lambda _text: False, alone: bool = True, named: bool = True, filed: bool = False,
 ) -> list[str]:
     """要拿去找的几个词，按句子里的先后。
 
     written 是库里多少块连着写了这几个字，total 是一共多少块；searchable 说一截能不能单独拿去找，
     不能的（「核心」「长期」、单个字）和旁边的总连着写才一起找；skipped 的（「最近」、年份）怎么写都不要。
     alone 是这几截就是读者打的一整截；拿掉公司名剩下的几个字（「段永平买茅台」的「段永平买」）不是。named 是这一整截
-    可能是一个名字；问话（「副品牌要不要做」）不是。
+    可能是一个名字；问话（「副品牌要不要做」）不是。filed 是问财报里哪一块的：「谷歌财报 云收入」，它写「云业务收入」，
+    两个词分开找。
     """
     pieces = [
         piece for index, piece in enumerate(pieces)
@@ -306,9 +307,10 @@ def words(
         if not any(left < end and start < right for left, right, _word in found):
             if word := run_token([(piece.text, piece.kind) for piece in run]):
                 found.append((start, end, word))
-    if alone and named and _half_a_name(pieces, found, written, skipped):
-        return [_text(pieces)]
-    found = [_with_the_noun_before(lines, *span) for span in found]
+    if not filed:
+        if alone and named and _half_a_name(pieces, found, written, skipped):
+            return [_text(pieces)]
+        found = [_with_the_noun_before(pieces, lines, *span) for span in found]
     return list(dict.fromkeys(word for _start, _end, word in sorted(found)))
 
 
@@ -479,14 +481,17 @@ def _half_a_name(
         not written(word) or after[0].kind != ADVERB_TYPE and after[0].text not in SAYS_HOW | SORTS | PLACES)
 
 
-def _with_the_noun_before(lines: Sequence[Sequence[Piece]], start: int, end: int, word: str) -> tuple[int, int, str]:
+def _with_the_noun_before(
+    pieces: Sequence[Piece], lines: Sequence[Sequence[Piece]], start: int, end: int, word: str,
+) -> tuple[int, int, str]:
     """「茶行业怎么赚钱」「油价格为什么跌」：一个字的名词打头，后面紧跟着一个名词，要问的是前面那个字。单个字找不了，丢了就
-    只剩「行业」，连着后面的一起找。"""
+    只剩「行业」，连着后面的一起找。「各地区利润」切成「各地」「区」「利润」，「区」是前面那个词里的。"""
     for line in lines:
         first = next((piece for piece in line if not _links(piece)), line[0])
         if (
             first.end == start and first.single and first.kind == "n"
             and any(piece.end == end and piece.kind == "n" for piece in line)
+            and not any(piece.end == first.start and piece.kind == "r" and not piece.single for piece in pieces)
         ):
             return first.start, end, first.text + word
     return start, end, word

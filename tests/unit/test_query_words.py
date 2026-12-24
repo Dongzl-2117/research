@@ -97,11 +97,12 @@ KINDS = {
     "增效": "v", "复": "b", "购": "v", "高": "a", "渔具": "n", "提价": "v", "潮": "n", "三": "m", "种": "q",
     "护城河": "n", "单身": "n", "粮": "n", "茶": "n", "油": "n", "价格": "n", "副": "b", "品牌": "n", "谢谢": "v",
     "小包": "n", "裹": "v", "税": "n", "生意": "n", "这": "r", "合理": "a", "抢": "v", "市场": "n",
+    "各地": "r", "区": "n",
 }
 PLATITUDES = {"核心", "公司"}
 
 
-def cut(*texts: str, alone: bool = True, named: bool = True) -> list[str]:
+def cut(*texts: str, alone: bool = True, named: bool = True, filed: bool = False) -> list[str]:
     """一句话切成的几截，空串是隔着的标点或空白。"""
     pieces, at = [], 0
     for text in texts:
@@ -111,7 +112,7 @@ def cut(*texts: str, alone: bool = True, named: bool = True) -> list[str]:
     return words(
         pieces, lambda text: WRITTEN.get(text, 0), TOTAL,
         searchable=lambda piece: piece.kind in KEEP_TYPES and len(piece.text) > 1 and piece.text not in PLATITUDES,
-        skipped=lambda text: text == "最近", alone=alone, named=named,
+        skipped=lambda text: text == "最近", alone=alone, named=named, filed=filed,
     )
 
 
@@ -219,9 +220,16 @@ def test_only_what_is_typed_alone_can_be_a_name():
     assert cut("天", "味", "食品", "怎么", "赚钱", alone=False, named=False) == ["天味食品", "赚钱"]
     assert cut("茶", "行业", "怎么", "赚钱", alone=False, named=False) == ["茶行业", "赚钱"]
     assert cut("油", "价格", "怎么", "跌", alone=False, named=False) == ["油价格"]
-    # 后面不是名词，或者名词不在开头的，照旧。
+    # 后面不是名词，或者名词不在开头的，照旧。「各地区利润」的「区」是前面那个词里的。
     assert cut("税", "合理", "吗", alone=False, named=False) == ["合理"]
     assert cut("渔具", "店", "价格", alone=False, named=False) == ["渔具", "价格"]
+    assert cut("各地", "区", "价格", named=False) == ["价格"]
+
+
+def test_a_line_in_a_filing_is_looked_for_word_by_word():
+    """「茅台年报 茶价格」：财报里写「茶叶价格」，连着找就一句也找不到。"""
+    assert cut("茶", "价格") == ["茶价格"] and cut("茶", "价格", filed=True) == ["价格"]
+    assert cut("天", "味", "食品", filed=True) == ["味食品"]
 
 
 def test_what_is_left_beside_a_company_name_is_not_a_phrase_typed_on_its_own():

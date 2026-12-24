@@ -708,7 +708,9 @@ def _pieces(conn, text: str) -> list[query_words.Piece]:
     )
 
 
-def _content_tokens(conn, pieces: list[query_words.Piece], *, alone: bool, named: bool = False) -> list[str]:
+def _content_tokens(
+    conn, pieces: list[query_words.Piece], *, alone: bool, named: bool = False, filed: bool = False,
+) -> list[str]:
     if not pieces:
         return []
     total, _avgdl = _corpus_stats(conn)
@@ -721,7 +723,7 @@ def _content_tokens(conn, pieces: list[query_words.Piece], *, alone: bool, named
         return counts[part]
 
     found = query_words.words(
-        pieces, written, max(total, 1), searchable=_searchable, alone=alone, named=named,
+        pieces, written, max(total, 1), searchable=_searchable, alone=alone, named=named, filed=filed,
         skipped=lambda part: part in RECENT_WORDS or bool(_YEAR.fullmatch(part)),
     )
     tokens = [token for token in found if token not in STOPWORDS]
@@ -875,7 +877,7 @@ def analyze(
         rest = _pieces(conn, masked)
         # 「副品牌要不要做」「菜卖得贵不贵」是问话，不是一个名字。
         named = whole and masked == piece and not query_words.ASKS.search(piece)
-        tokens = _content_tokens(conn, rest, alone=whole, named=named)
+        tokens = _content_tokens(conn, rest, alone=whole, named=named, filed=mentioned(raw))
         # 整句就是一个说法的（「越跌越卖」）照原样找。
         sells = tokens != [masked.strip()] and query_words.sells(rest, masked)
         if sells:
