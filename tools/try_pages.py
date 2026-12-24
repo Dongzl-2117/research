@@ -79,8 +79,12 @@ def cmp(was: str, now: str) -> None:
         out = "".join(("|" if aside else "") + flag for _place, flag, aside in page)
         return re.sub(r"(?<!^)\|", "", out.replace("|", "<", 1)) if "|" in out else out
 
-    def short(count):
-        return count.replace(" 段原文，出自 ", "/").replace(" 篇", "")
+    def short(count, asides):
+        others = re.search(r"下面 (\d+) 段", count + asides)
+        if not others:
+            return count.replace(" 段原文，出自 ", "/").replace(" 篇", "")
+        named = re.match(r"\d+", count)
+        return f"{named[0] if named else 0}+{others[1]} {'/'.join(re.findall('「(.+?)」', count + asides))}"
 
     for asked in new:
         a, b = old[asked], new[asked]
@@ -88,11 +92,11 @@ def cmp(was: str, now: str) -> None:
                 a["count"] == b["count"]):
             same += 1
             continue
-        print(f"{asked} {' '.join(b['idf'])}：{short(a['count'])} → {short(b['count'])}；{b['asides']}")
+        print(f"{asked} {' '.join(b['idf'])}：{short(a['count'], a['asides'])} → {short(b['count'], b['asides'])}")
         print(f" {flags(a['page'])} {flags(b['page'])}")
-        first, second = [x[0] for x in a["page"]][:8], [x[0] for x in b["page"]][:8]
-        if first != second:
-            print(" 旧 " + " ".join(first) + "\n 新 " + " ".join(second))
+        second = [x[0] for x in b["page"]][:8]
+        if [x[0] for x in a["page"]][:8] != second:
+            print(" " + " ".join(second))
     print("没变的", same, "/", len(new), "；连不上", sum(bool(x["note"]) for x in [*old.values(), *new.values()]))
     for name, got in (("旧", old), ("新", new)):
         times = sorted(x["time"] for x in got.values())
