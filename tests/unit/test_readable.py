@@ -53,6 +53,13 @@ def test_a_heading_line_is_shown_but_never_underlined():
     assert shown.text.startswith("开市客的赚钱方式") and shown.key == ""
 
 
+def test_a_short_english_sentence_is_not_a_heading():
+    """逐字稿里满是短句子：「It was amazing.」不是小标题，前后的话接着摆。"""
+    said = ("Thanks for asking about the baseball. It was amazing. In fact, it was the most watched program we have "
+            "ever had in Japan.")
+    assert readable.excerpt([said], (), near="Thanks for asking about the baseball.").text == said
+
+
 def test_an_excerpt_stays_inside_its_own_heading():
     """一段里挨着两件事：讲开市客的几句，和下一个小标题「某某也没法用奢侈品的利润率卖车」底下的，不摆在一起。"""
     shop = ["开市客只赚会员费，商品按成本卖。", "百年零售史里总有企业能找到平衡。"]

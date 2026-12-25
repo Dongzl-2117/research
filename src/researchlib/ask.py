@@ -53,7 +53,7 @@ from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
 from researchlib.config import Settings
-from researchlib.filings import on_request, title_parts
+from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, on_request, series, title_parts
 from researchlib.filings.accounts import FIGURES
 from researchlib.llm import EmptyReply, LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers
@@ -77,6 +77,16 @@ FILING_ENGLISH = (
     "\n- 英文财报里〔〕中的中文是程序配的对照词，只帮你读，不是公司写的，摘原话时去掉。跟在金额后面的是它的单位："
     "「$1,412〔百万美元〕」是 14.12 亿美元。")
 _ENGLISH = re.compile(r"[A-Za-z]〔[一-鿿、]+〕")
+# 财报以外的几种文件，资料里有哪一种就接哪一条（filings.series）。
+_SPOKEN = (
+    "\n- 《……业绩电话会》《……管理层访谈》是逐字稿。节名写的是谁来提问、问了什么，下面的话是公司管理层当面答的，"
+    "写明是管理层说的，别写成提问的那位分析师说的。")
+PAPER_RULES = {
+    CALL: _SPOKEN,
+    TALK: _SPOKEN,
+    RELATIONS: "\n- 《……投资者问答》是公司答投资者的话，节名是问的那一句。",
+    PROSPECTUS: "\n- 《……招股书》是上市那时候写的，里面的数、份额、对手都是那几年的，用到时写明是哪一年。",
+}
 FILING_PICKS = """
 
 资料里作者写作「公司财报」的，是公司在交易所发布的财报原文，由程序转成文字。公司自己讲清楚钱怎么赚来、为什么变了的
@@ -243,7 +253,19 @@ def _filing_rules(passages: list[dict]) -> str:
     filings = [item for item in passages if item.get("official")]
     if not filings:
         return ""
-    return FILING_RULES + (FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else "")
+    english = FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else ""
+    return FILING_RULES + english + _paper_rules(filings)
+
+
+def _filing_picks(passages: list[dict]) -> str:
+    """同上，挑原文、排原文的两步用。"""
+    filings = [item for item in passages if item.get("official")]
+    return FILING_PICKS + _paper_rules(filings) if filings else ""
+
+
+def _paper_rules(filings: list[dict]) -> str:
+    kinds = {(series(item.get("title") or "") or ("", ""))[1] for item in filings}
+    return "".join(dict.fromkeys(rule for kind, rule in PAPER_RULES.items() if kind in kinds))
 
 
 def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = True) -> list[dict]:
@@ -542,7 +564,7 @@ def _arranged(
     books = {item["n"]: (title_parts(item.get("title") or "") or [""])[0] for item in passages if item.get("books")}
     # 问的就是财报的，它报的主要数字；别的是利润表，一家只摆一处。
     figures = any(item.get("books") == FIGURES for item in passages)
-    filings = FILING_PICKS if any(item.get("official") for item in passages) else ""
+    filings = _filing_picks(passages)
     notes = earlier.get("notes")
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
         reading = [item for item in passages if item["n"] not in books]

@@ -2,6 +2,7 @@
 
 - 星球帖评论区里别人写的、问答帖里读者问的那一节，整块不要。
 - 「评论里的回复」和聊天截图，作者正和别人说话的，只留作者那几条。
+- 公司的业绩电话会、管理层访谈，分析师、主持人问的那几句不要：摆出来成了公司自己说的。问的是什么，小标题里写着。
 - 作者整段贴出来的 AI 研究报告（_reports），在全库里找时不要，只在这一篇里找的照列。12-23 搜「苹果 服务收入」，前两条
   是 Thompson 贴的 Deep Research 样例，挂在 Thompson 名下。
 - 访谈、转发的帖子、群友之间的聊天里没有作者在说话，照原样，另外认得出是谁在说（borrowed），排在作者自己的话后面。
@@ -14,6 +15,7 @@ from collections.abc import Iterable, Sequence
 
 from researchlib import ocr_units
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE
+from researchlib.filings import CALL, TALK, calls
 from researchlib.wechat_dialogue import GUEST, HOST
 from researchlib.zsxq_comments import comment_guests, guest_comment_chunk, source_owners
 
@@ -34,7 +36,7 @@ class OwnWords:
     """一次查好这几块里别人叫什么，own(块, 字) 留下作者自己的几句，整块都是别人说的是空的。
 
     块要有 article_id、source_id、ord、lang、heading（retrieval.Passage 就是）；字是这一块的正文或者它的前后文。
-    来源停用了的，一个字都不留。inside 是只在一篇里找：读者就在那一篇里，贴出来的 AI 报告照留。
+    来源停用了的，一个字都不留。inside 是只在一篇里找：读者就在那一篇里，贴出来的 AI 报告、分析师问的话照留。
     """
 
     def __init__(self, conn, sources, blocks: Iterable, *, inside: bool = False):
@@ -49,6 +51,8 @@ class OwnWords:
         pictured = {block.article_id: owners[block.article_id] for block in known if block.ord >= OCR_ORD_BASE}
         self._chats, self._strangers = _speakers(conn, pictured)
         self._reports = {} if inside else _reports(conn, ((block.article_id, block.ord) for block in known))
+        self._asked = {} if inside else _asked(
+            conn, {block.article_id for block in known if self._sources[block.source_id].kind == "disclosure"})
 
     def __call__(self, block, text: str) -> str:
         if block.source_id not in self._sources:
@@ -59,6 +63,8 @@ class OwnWords:
             return _turns(text, others, (author,)) if others else text
         if self.reported(block):
             return ""
+        if asked := self._asked.get(block.article_id):
+            return "\n".join(line for line in text.split("\n") if line not in asked)
         if block.article_id not in self._posts:
             return text
         chunk = {"lang": block.lang, "heading": block.heading, "body": text}
@@ -102,6 +108,24 @@ def _reports(conn, keys: Iterable[tuple[int, int]]) -> dict[int, list[tuple[int,
     return {
         article_id: [(part[0], part[-1]) for part in parts if len(part) >= REPORT_LEAST]
         for article_id, parts in marked.items()
+    }
+
+
+def _asked(conn, article_ids: set[int]) -> dict[int, set[str]]:
+    """这几篇里的逐字稿，来提问的人说了哪几行。"""
+    spoken = {row["id"]: calls.speakers(row["body_md"]) for row in conn.execute(
+        "SELECT id, body_md FROM articles WHERE id = ANY(%s) AND title ~ %s", (sorted(article_ids), f"{CALL}|{TALK}"),
+    )} if article_ids else {}
+    chunks: dict[int, list[dict]] = defaultdict(list)
+    for row in conn.execute(
+        "SELECT article_id, lang, heading, body FROM article_chunks WHERE article_id = ANY(%s) ORDER BY ord",
+        (sorted(spoken),),
+    ) if spoken else ():
+        chunks[row["article_id"]].append(row)
+    return {
+        article_id: {line for row in rows for line in row["body"].split("\n")}.difference(
+            *(said for _row, said in calls.by_company(rows, spoken[article_id], named=True)))
+        for article_id, rows in chunks.items()
     }
 
 

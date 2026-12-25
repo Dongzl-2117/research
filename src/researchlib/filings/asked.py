@@ -10,8 +10,9 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from typing import NamedTuple
 
-from researchlib.filings import metric, row, title_parts
+from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, metric, row, title_parts
 from researchlib.filings.accounts import TOTALS, Report, figures
 
 
@@ -25,6 +26,18 @@ _NOUN = re.compile(
     r"财报(?!季)|财务报[告表](?!准则)|(?<![今明去前本])年报(?![税名考])|半?年度报告|半年报|(?<!集)中报(?![道告])|中期报告"
     r"|(?:第?[一二三四1-4])?季(?:报|度报告)|业绩(?:公告|报告|快报)|(?:(?<=[季年度期近新次])|(?<=[季年度期近新次]的))业绩(?!会|说明|交流|电话)"
     r"|(?<![a-z\d])(?:10-?[kq]|20-?f|earnings(?! call)|(?:annual|quarterly) reports?)(?![a-z\d])", re.I)
+# 财报以外的几种文件（filings.series 的后一项），读者怎么叫。后三种都是管理层当面答的：美股的登电话会的逐字稿，深市公司
+# 登「投资者关系活动记录表」。「业绩会超预期吗」不是要看业绩会。
+_PAPERS = {kind: re.compile(
+    rf"(?:{names})(?:\s?(?:纪要|记录|实录|逐字稿|文字稿|问答(?:环节)?))?(?:里[面头]?|当中|[中上](?![心国概市涨海升调]))?",
+    re.I) for kind, names in (
+    (PROSPECTUS, r"招股(?:说明)?书|招股(?:文件|章程)|(?<![a-z])prospectus(?![a-z])"),
+    (CALL, r"(?:业绩|财报|分析师)?电话会议?|分析师会议?|(?:业绩|财报)(?:会议|发布会)"
+           r"|业绩会(?=\W|$|[里上中说讲提问的纪记实逐文])|(?<![a-z])(?:earnings|conference) calls?(?![a-z])"),
+    (RELATIONS, r"投资者(?:问答|交流会?|沟通会?|关系(?:活动)?(?:记录表?)?)|业绩(?:说明|交流)会"
+                r"|(?:机构)?调研(?=\s?(?:纪要|记录|问答))"),
+    (TALK, r"管理层访谈"),
+)}
 # 财报自己的正文里不写、只有别人才这么叫的几个词。在财报里找原文时不算检索词。
 OUTSIDE_WORDS = frozenset(("财报", "年报", "半年报", "中报", "季报"))
 _INSIDE = re.compile(r"((?:财|年|中|季)报)(?:里[面头]?|当中|中(?![心国概])|上(?![市涨海升调]))")
@@ -47,7 +60,7 @@ _YEAR = re.compile(
 _MONTH = re.compile(r"(?<!\d)(1[0-2]|[1-9])\s?月")
 _RELATIVE = {"今年": 0, "去年": -1, "前年": -2}
 _LATEST = re.compile(r"最新|最近|近期|latest", re.I)
-_SEVERAL = re.compile(r"历年|历次|每年|逐年|[这近去](?:[几两三四五]|\d{1,2})\s?个?[年份期季]|所有|全部|以来")
+_SEVERAL = re.compile(r"历年|历次|每年|逐年|[这近去](?:[几两三四五]|\d{1,2})\s?个?[年份期季场次]|所有|全部|以来")
 # 除了公司名、期间和上面那些叫法，只剩这些的，要的就是文件本身。
 _FILLER = re.compile(
     r"第?[一二三四1-4]季度?|[上这那近首前每][一二两几三四五1-5]?个?[年份期季篇次]度?|[近去]?[几两三四五\d]{1,2}个?[年季]度?"
@@ -187,6 +200,22 @@ def asked(text: str, today: date) -> Asked | None:
         longer="季" not in text and not any(said.search(text) for said, _title in _PERIODS[1:-1])
         and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))),
         month=int(found[1]) if (found := _MONTH.search(text)) else 0)
+
+
+class Paper(NamedTuple):
+    """点名要看的是财报以外的哪一种文件（「美团招股书」「英伟达电话会 毛利率」）。"""
+
+    kind: str  # PROSPECTUS 这些
+    name: str  # 问题里怎么叫它的
+    asked: Asked  # 要哪一年的、问里面哪一块，和问财报的一样认
+
+
+def paper(text: str, today: date) -> Paper | None:
+    """text 是公司名已经换成空格的问题。没点名要哪一种的是 None。"""
+    for kind, names in _PAPERS.items():
+        if name := names.search(text):
+            return Paper(kind, name[0], asked(names.sub(lambda said: "财报".ljust(len(said[0])), text), today))
+    return None
 
 
 def _besides(text: str) -> str:

@@ -55,6 +55,15 @@ def test_only_a_filing_that_is_not_the_newest_is_renamed():
     assert ask_filings.told(said, [older, ARTICLE, _filed(OLD)], LATEST) == "截至2026年2月那一季毛利率升了"
 
 
+def test_a_document_without_a_period_is_not_the_latest_quarter():
+    """业绩电话会讲的是那一季；招股书、投资者问答、访谈不是一期一份，不拿它们改「最近一季」。"""
+    said = "最近一季毛利率降了"
+    call, talk = (_filed(f"青石洗衣{name}") for name in (
+        "业绩电话会（2026财年第三季度，截至2026年2月）", "投资者问答（2026年2月20日）"))
+    assert ask_filings.told(said, [call], LATEST) == "截至2026年2月那一季毛利率降了"
+    assert ask_filings.told(said, [talk], LATEST) == said
+
+
 def test_each_sentence_of_the_opening_goes_by_what_it_cites():
     places = {1: _filed(NEW, "2026-10-03"), 2: _filed(OLD), 3: ARTICLE}
     lead = "最近一季毛利率升了[1]。最近一个季度降了，因为关税。这笔钱是客人出的[2]。最近一季他也买了[3]。"

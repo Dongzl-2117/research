@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from itertools import pairwise
@@ -788,6 +788,43 @@ def speakers(body_md: str) -> dict[str, bool]:
             found[one["name"]] = first or found.get(one["name"], False)
         first = bool(one["head"])
     return found
+
+
+# 「Mary Major: Can you …」。前面没介绍过的，头一次开口连着职务：「Jane Doe, Chief Financial Officer: …」。小节太短、
+# 和别的并成一段的，前面多一行「Mary Major (Example Bank): 她问的那一句」。译文里冒号是全角的，后面照样空一格。
+_SPEAKS = re.compile(
+    r"(?P<name>(?P<bare>[^:：\n。，,?？!！]{2,40}?)(?P<role>[，,] ?[^:：\n。?？!！]{2,120}?)?)"
+    r"(?: ?[(（][^)）\n]+[)）])?[:：] ")
+_HOLDS_OFFICE = re.compile(
+    r"官|总裁|总经理|总监|主席|董事|主管|负责人|(?i:\b(?:chief|president|officer|director|head|chair\w*)\b)")
+
+
+def by_company(
+    rows: Iterable[Mapping], asks: Mapping[str, bool], *, named: bool = False,
+) -> Iterator[tuple[Mapping, list[str]]]:
+    """逐字稿的各段（rows，按先后）里公司的人说的那几行：（这一段, 那几行）。一段全是别人说的就没有了。名字不带上，
+    named 才留着。
+
+    分析师、主持人问的拿掉：抄出来摆着，成了公司自己说的。他问的是什么，小标题里写着。asks 见 speakers，译文里名字译了
+    的（「克里斯蒂亚诺·阿蒙」）对不上，看这一节的小标题是不是他起的头。
+    """
+    heading, asking = None, False
+    for row in rows:
+        if row["heading"] != heading:
+            heading, asking = row["heading"], False
+        said = []
+        for line in row["body"].split("\n"):
+            if found := _SPEAKS.match(line):
+                whole = line[:found.end()].rstrip()[:-1]  # 职务里自己带括号的，整个才是名字
+                name = next((one for one in (whole, found["name"], found["bare"]) if one in asks), "")
+                if name:
+                    asking, line = asks[name], line if named else line[found.end():]
+                elif row.get("lang") == "zh" and (not found["role"] or _HOLDS_OFFICE.search(found["role"])):
+                    asking = (heading or "").startswith(found["bare"])
+            if not asking:
+                said.append(line)
+        if any(said):
+            yield row, said
 
 
 def held(source) -> date | None:
