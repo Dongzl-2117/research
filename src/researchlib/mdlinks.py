@@ -10,6 +10,9 @@ external_id 是归档里的相对路径（飞书是 `docs/<文件名>.md`）。�
 Stratechery 的 external_id 是 frontmatter 里的 `2015/aggregation-theory`，不带 `.md`；正文里指向
 别篇的链接是相对这一篇所在目录（`raw_meta.parent`，比如 `2016`）写的 `../2015/aggregation-theory.md`。
 按目录接上、去掉 `../` 和 `.md` 再找，库里有的就连到那一篇。以前一律标「未收录」。
+
+写着完整网址的也认（`MdIndex.page`）：Stratechery 的归档只把导出时收着的几篇写成相对链接，公众号文章互相引的全是
+微信的地址。库里有那一篇的，点开就在站内看，有译文、摘要和旁边的问法；没有的照旧去原来的网站。
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from markupsafe import escape
 from researchlib.article_layout import mark_unavailable_tables, readable_headings
 from researchlib.render import canonical_body_html
 from researchlib.translate.pair import stamp_paragraph_ids
+from researchlib.wechat_crawl import SN, own_sn
 
 _FENCE = re.compile(r"```.*?```", re.S)
 _MD_LINK = re.compile(r"(?<!!)\[(?:[^\[\]]*)\]\(\s*<?([^)\s>]+)>?")
@@ -34,6 +38,11 @@ _HREF_ATTR = re.compile(r"""\bhref\s*=\s*(["'])(.*?)\1""", re.I | re.S)
 _TOKEN = re.compile(r"__([A-Za-z0-9]{4,})$")
 _MD_SUFFIX = re.compile(r"\.(?:md|markdown)$", re.I)
 _TAG = re.compile(r"<[^>]+>")
+# 完整网址里认得出是哪一篇的两种：Stratechery 的「年/名字」就是 external_id；公众号文章认 sn，写在归档头里。
+_OWN_PAGE = re.compile(r"https?://(?:www\.)?stratechery\.com/(\d{4}/[\w-]+)/?(?:[?#].*)?", re.I | re.S)
+_WECHAT_PAGE = re.compile(r"https?://mp\.weixin\.qq\.com/s\?[^\s\"'<>)]*?\bsn=([0-9a-f]{32})", re.I)
+# 归档头里的 sn 在正文开头这么多个字里（12-25 数过，3,810 篇都在前 200 个字）。多取一倍，查一次晚点就慢一倍。
+_HEAD_CHARS = 500
 
 
 def filename_token(name: str) -> str | None:
@@ -90,9 +99,10 @@ def _unique(ids: list[int]) -> int | None:
 
 
 class MdIndex:
-    """同一来源的 external_id → 文章 id。"""
+    """同一来源的 external_id → 文章 id。by_sn：公众号文章的 sn → 文章 id。"""
 
-    def __init__(self, rows) -> None:
+    def __init__(self, rows, by_sn: dict[str, int] | None = None) -> None:
+        self.by_sn = by_sn or {}
         self.by_external: dict[str, int] = {}
         self.by_name: dict[str, list[int]] = {}
         self.by_token: dict[str, list[int]] = {}
@@ -113,6 +123,15 @@ class MdIndex:
             if token:
                 self.by_token.setdefault(token, []).append(article_id)
                 self.by_token_fold.setdefault(token.casefold(), []).append(article_id)
+
+    def page(self, href: str) -> int | None:
+        """完整网址写的是库里的哪一篇。"""
+        href = html_lib.unescape((href or "").strip())
+        if match := _OWN_PAGE.fullmatch(href):
+            return self.by_external.get(match[1].lower())
+        if match := _WECHAT_PAGE.match(href):
+            return self.by_sn.get(match[1].lower())
+        return None
 
     def resolve(self, href: str, parent: str = "") -> int | None:
         target = relative_md_path(href)
@@ -172,8 +191,26 @@ def load_md_index(conn, source_id: str) -> MdIndex:
     return MdIndex(rows)
 
 
+def index_for(conn, source_id: str, *texts: str) -> MdIndex | None:
+    """改这几段正文里的链接要用的索引。没有指向别篇的链接就不查库，交回 None。"""
+    text = "\n".join(texts).lower()
+    index = load_md_index(conn, source_id) if ".md" in text or "stratechery.com/" in text else None
+    # 归档头里写着这一篇自己的地址，不算。
+    named = {*_WECHAT_PAGE.findall(text)} - {own_sn(one[:_HEAD_CHARS]) for one in texts}
+    if not named:
+        return index
+    rows = conn.execute(
+        "SELECT id, left(body_md, %s) AS head FROM articles WHERE source_id = %s AND duplicate_of IS NULL"
+        " AND substring(left(body_md, %s) FROM %s) = ANY(%s)",
+        (_HEAD_CHARS, source_id, _HEAD_CHARS, SN.pattern, sorted(named)),
+    ).fetchall()
+    index = index or MdIndex([])
+    index.by_sn = {sn: row["id"] for row in rows if (sn := own_sn(row["head"])) in named}
+    return index
+
+
 def rewrite_relative_md_links(html: str, index: MdIndex, parent: str = "") -> str:
-    """把相对 .md 的 `<a href>` 改成文章页。对不上就留下文字，标「未收录」。"""
+    """把指向库里别篇的 `<a href>` 改成文章页。对不上的，相对 .md 留下文字、标「未收录」，完整网址不动。"""
 
     def replace(match: re.Match[str]) -> str:
         attrs, inner = match.group(1), match.group(2)
@@ -181,9 +218,10 @@ def rewrite_relative_md_links(html: str, index: MdIndex, parent: str = "") -> st
         if href_match is None:
             return match.group(0)
         href = href_match.group(2)
-        if relative_md_path(href) is None:
+        relative = relative_md_path(href) is not None
+        article_id = index.resolve(href, parent) if relative else index.page(href)
+        if article_id is None and not relative:
             return match.group(0)
-        article_id = index.resolve(href, parent)
         if article_id is None:
             label = _TAG.sub("", inner).strip()
             if not label:
@@ -246,18 +284,17 @@ def mark_feishu_pdf_html(document: str) -> str:
 
 
 def link_markdown_articles(md: str, index: MdIndex, parent: str, base: str) -> str:
-    """接口给的 markdown：相对 .md 链接换成站内文章的完整地址，库里没有的去掉链接、留下文字。
+    """接口给的 markdown：指向库里别篇的链接换成站内文章的完整地址。相对 .md 的，库里没有就去掉链接、留下文字。
 
     和文章页同一套找法（``MdIndex.resolve``），读接口的拿到的链接点得开。代码块里的不动。
     """
 
     def replace(match: re.Match[str]) -> str:
         text, href = match.group(1), match.group(2) or match.group(3)
-        if relative_md_path(href) is None:
-            return match.group(0)
-        article_id = index.resolve(href, parent)
+        relative = relative_md_path(href) is not None
+        article_id = index.resolve(href, parent) if relative else index.page(href)
         if article_id is None:
-            return text
+            return text if relative else match.group(0)
         return f"[{text}]({base}/articles/{article_id})"
 
     pieces = _MD_FENCED.split(md or "")
@@ -265,8 +302,8 @@ def link_markdown_articles(md: str, index: MdIndex, parent: str, base: str) -> s
 
 
 def finish_html(html: str, index: MdIndex | None, parent: str = "") -> str:
-    """渲染之后、段落编号之前：先改相对 .md 链接，再盖 p-id。"""
-    if html and ".md" in html.lower():
+    """渲染之后、段落编号之前：先改指向库里别篇的链接，再盖 p-id。"""
+    if html and (index or ".md" in html.lower()):
         html = rewrite_relative_md_links(html, index or MdIndex([]), parent)
     return stamp_paragraph_ids(mark_unavailable_tables(readable_headings(html)))
 

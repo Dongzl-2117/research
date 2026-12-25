@@ -102,3 +102,14 @@ def test_a_busy_machine_is_asked_twice(monkeypatch):
     monkeypatch.setattr(cq.rerank, "begin", lambda _claim, _part: lambda: turns.pop(0))
     assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) == [1.0, 2.0]
     assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) is None and not turns
+
+
+def test_a_sentence_already_shown_is_recognised_in_another_article():
+    shown = ["王小明说过：好公司的生意要简单，看得懂，赚得到真钱。",
+             "The best business is one that needs very little capital to grow."]
+    assert cq._again("好公司的生意要简单，看得懂，赚得到真钱，这样才拿得住。", shown)
+    assert cq._again("生意要简单", shown)
+    assert not cq._again("好公司的生意不一定好懂，要多看几年。", shown)
+    assert cq._again("He added: “The best business is one that needs very little capital to grow.”", shown)
+    # 英文里几个词碰巧一样不算。
+    assert not cq._again("The best business is one with a brand people love.", shown)
