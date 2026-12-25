@@ -112,6 +112,7 @@ _PARTS = {"half": 0.5, "quarter": 0.25}
 _BOTH_ENDS = re.compile(
     r"([$€£¥]\s?\d[\d,.]*+)(?=\s?(?:[-\u2010-\u2014]|\bto\b|\band\b)\s?[$€£¥]\s?\d[\d,.]*+\s?([mbtr]+illion)\b)", re.I)
 _IN_TWD = re.compile(r"\bNT(?=\$)")
+_PER_DOLLAR = re.compile(r"\bper (?:U\.?S\.? )?dollar\b", re.I)
 _POINTS = re.compile(r"(\ban?)?(?<!basis)[- ](?:full )?(?:percentage )?points?\b", re.I)
 
 
@@ -156,7 +157,8 @@ def _in_figures(source: str) -> str:
         whole = (found[1] or "0").lower()
         return f"{int(_UP_TO_TEN.index(whole) + 1 if whole in _UP_TO_TEN else whole) + _PARTS[found[2].lower()]} "
 
-    said = _HALF.sub(with_part, _COUPLE.sub("two ", _BOTH_ENDS.sub(r"\1 \2", source)))
+    said = _PER_DOLLAR.sub("per $1", _BOTH_ENDS.sub(r"\1 \2", source))  # 「1美元兑32.13元新台币」
+    said = _HALF.sub(with_part, _COUPLE.sub("two ", said))
     said = _POINTS.sub(lambda found: f"{'one' if found[1] else ''} percentage points", said)
     rough: list[int] = []
     for first, last, tens, teens in _ROUGH.findall(source):

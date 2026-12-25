@@ -43,6 +43,8 @@ def test_only_english_sentences_are_put_into_chinese():
      "新台币的平均汇率从2024年的32.13元升至2025年的31.11元。"),
     ("The NT dollar's average exchange rate appreciated from NT$32.13 in 2024 to NT$31.11 in 2025.",
      "平均汇率从2024年的32.13新台币升至2025年的31.11新台币。"),
+    ("Average exchange rates of the NT dollar per U.S. dollar appreciated from NT$32.13 in 2024 to NT$31.11 in 2025.",
+     "平均汇率从2024年的1美元兑32.13元新台币升至2025年的1美元兑31.11元新台币。"),
     # 一段范围，前一个数后面没写「十亿」；电话会的稿子用的是不断行的连字符。
     ("Our capital spending range of $195\u2011$205 billion for 2026 remains unchanged.",
      "我们2026年1,950亿至2,050亿美元的资本开支区间保持不变。"),
