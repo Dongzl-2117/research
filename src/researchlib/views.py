@@ -37,7 +37,7 @@ from collections.abc import Callable
 
 from psycopg.types.json import Jsonb
 
-from researchlib import amounts, llm_batch, speakers, statements
+from researchlib import amounts, llm_batch, pictured, speakers, statements
 from researchlib.author_voice import hide_from_site, raw_meta_of, site_visible_sql
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.claims import looks_like_list, plain_cite, quote_ok, source_quote
@@ -622,6 +622,8 @@ def extract_article(
     header = f"指定的公司：{'、'.join(names)}\n标题：{row['title']}\n作者：{author}\n日期：{when}"
     body, chunks, ocr_text, ocr_digest = _reading_text(conn, row, author)
     said = speakers.heard(conn, settings, row)
+    # 采访里受访的人说的、星球帖里贴来的整段文章，每一段前面写明是谁的话。
+    told = [*said, *pictured.posted(conn, row["id"])]
     # 按现在的排版重写图片文字（article_ocr 可能改 articles 这一行、重挂提及）先提交，再去等模型：
     # 不然这一行的锁要占到模型答完，几分钟里打开这篇的网页都卡着（审核 V10）。
     conn.commit()
@@ -633,7 +635,7 @@ def extract_article(
             + (note if note else "")
             + "）"
         )
-    header += speakers.note(said, author)
+    header += speakers.note(said, author) + pictured.note(told[len(said):], author)
     model = ""
     known = _company_names(conn, list(names.values()))
     # 回的公司名对不上时这一篇先记失败再问一次（parse_views 的 strict）；已经失败过的照常记，免得反复付钱。
@@ -655,7 +657,7 @@ def extract_article(
                     settings,
                     [
                         {"role": "system", "content": PROMPT},
-                        {"role": "user", "content": note + remind + "\n\n正文：\n" + speakers.marked(window, said)},
+                        {"role": "user", "content": note + remind + "\n\n正文：\n" + speakers.marked(window, told)},
                     ],
                     temperature=0.1,
                     usage=usage,
@@ -670,16 +672,16 @@ def extract_article(
         found = {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
     written, fix = 0, amounts.fixer(body)
     for company_id, view in found.items():
-        view = _reworded(coerce_view_for_store(view), lambda text: fix(speakers.unmarked(text, said)))
+        view = _reworded(coerce_view_for_store(view), lambda text: fix(speakers.unmarked(text, told)))
         about = bool(view["about"])
         judgment = view["judgment"]
         # 原句要在正文或图片文字里找得到。
-        quote = speakers.unmarked(view.get("quote") or "", said, keep=False)
+        quote = speakers.unmarked(view.get("quote") or "", told, keep=False)
         quote, chunk = locate_quote(conn, row["id"], body, quote)
         if not quote_ok(quote):
             quote, chunk = "", None
         for angle in view.get("angles") or []:
-            angle["quote"] = source_quote(body, speakers.unmarked(angle.get("quote") or "", said, keep=False))
+            angle["quote"] = source_quote(body, speakers.unmarked(angle.get("quote") or "", told, keep=False))
         speaker = speakers.speaker_of(quote, said)
         conn.execute(
             """

@@ -1,4 +1,6 @@
-from researchlib.claims import reversed_trend_title, source_quote
+import pytest
+
+from researchlib.claims import is_hedge, reversed_trend_title, source_quote
 from researchlib.company_candidates import candidates
 from researchlib.company_seed import SEEDS
 from researchlib.mentions import CompanyMatcher, mentions_for_document
@@ -151,3 +153,17 @@ def test_contrasting_scope_and_conditional_risk_are_kept_in_the_thesis_detail():
     assert not reversed_trend_title("上半年毛利率上升", "下半年毛利率下降")
     assert not reversed_trend_title("毛利率上升", "如果材料涨价，毛利率下降")
     assert not reversed_trend_title("毛利率上升", "海外毛利率下降")
+
+
+@pytest.mark.parametrize(("judgment", "undecided"), [
+    ("作者不确定这家店能不能开到第二座城市", True),
+    ("第二条产品线能否做成尚不确定", True),
+    ("作者最不确定的是对手会不会跟着降价", True),
+    ("先观察两个季度再说", True),
+    ("缺少第二曲线、接班人存疑，使它长期不确定", False),
+    ("扩产要花大钱而且回报不确定，生意质量差", False),
+    ("用今天确定的现金流去养不确定的新技术", False),
+    ("换了管理层以后不确定性已经降到最低", False),
+])
+def test_an_uncertain_business_is_still_a_judgment(judgment, undecided):
+    assert is_hedge(judgment) is undecided
