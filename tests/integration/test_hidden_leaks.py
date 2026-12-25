@@ -228,7 +228,7 @@ def test_unrepaired_comment_chunks_are_not_served(conn, settings):
 def test_thesis_input_leaves_out_short_posts(conn, settings):
     _guest_id, owner_id = _two_posts(conn, settings)
     company = conn.execute(
-        "INSERT INTO companies (name_zh) VALUES ('测试泡泡')"
+        "INSERT INTO companies (name_zh) VALUES ('测试灯笼厂')"
         " ON CONFLICT (name_zh) DO UPDATE SET name_zh = EXCLUDED.name_zh RETURNING id"
     ).fetchone()["id"]
     conn.execute(

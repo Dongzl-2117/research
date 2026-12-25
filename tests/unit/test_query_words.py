@@ -229,12 +229,35 @@ SPOKEN = {
 }
 
 
+# 正式库里的块数：藏起来的网友帖也在里面，口语比副本多。
+HEARD_TOTAL = 340_000
+HEARD = {
+    "才能": 7996, "拿": 5187, "得": 20398, "住": 2651, "好": 23626, "公司": 80052, "才能拿": 26, "才能拿得": 8,
+    "才能拿得住": 7, "拿得": 52, "拿得住": 32, "得住": 313, "住好": 11, "住好公司": 7, "好公司": 856,
+    "跌": 2288, "了": 117994, "一半": 3710, "还要": 4784, "着": 15537, "跌了": 543, "跌了一半": 9, "了一半": 315,
+    "一半还要": 1, "还要拿": 4, "拿着": 802,
+    "理发店": 42, "总": 9403, "让": 40393, "人": 40393, "办": 803, "卡": 2286, "总让": 33, "总让人": 16, "让人": 3895,
+    "人办": 4, "人办卡": 4, "办卡": 5,
+    "没": 19230, "追": 1221, "上": 73474, "没人": 2301, "没人追": 3, "人追": 14, "追得": 24, "追得上": 6, "得上": 566,
+    "孔夫子": 9, "旧书": 10, "网": 2963, "孔夫子旧书": 7, "孔夫子旧书网": 7, "旧书网": 7,
+}
+
+
 def _spoken(text: str) -> list[Piece]:
     pieces, at = [], 0
     for word, kind in ((part[:-1], part[-1]) for part in text.split()):
         pieces.append(Piece(word, kind, at, at + len(word)))
         at += len(word)
     return pieces
+
+
+def _asked_for(text: str, counts: dict[str, int], total: int) -> list[str]:
+    found = words(
+        _spoken(text), lambda part: counts.get(part, 0), total, alone=False, named=False,
+        searchable=lambda piece: piece.kind in KEEP_TYPES and len(piece.text) > 1 and piece.text not in (
+            "公司", "下去", "起来", "一门", "还要", "才能"),
+    )
+    return [word for word in found if len(word) > 1]
 
 
 @pytest.mark.parametrize(("text", "found"), [
@@ -274,12 +297,21 @@ def _spoken(text: str) -> list[Piece]:
     ("奶茶n 这么r 多m 店n", ["奶茶"]),
 ])
 def test_half_a_sentence_is_not_a_word(text, found):
-    got = words(
-        _spoken(text), lambda part: SPOKEN.get(part, 0), SPOKEN_TOTAL, alone=False, named=False,
-        searchable=lambda piece: piece.kind in KEEP_TYPES and len(piece.text) > 1 and piece.text not in (
-            "公司", "人", "下去", "起来", "一门", "这么"),
-    )
-    assert [word for word in got if len(word) > 1] == [word for word in found if len(word) > 1]
+    assert _asked_for(text, SPOKEN, SPOKEN_TOTAL) == found
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("怎么r 才能v 拿v 得v 住v 好a 公司n", ["拿得住", "好公司"]),
+    # 说了跌多少的不是半句话，再少见也留着。
+    ("跌v 了v 一半m 还要v 拿v 着v", ["跌了一半", "拿着"]),
+    # 「让人」「没人」的「人」是谁都行，不和后面的字并。
+    ("理发店n 为什么r 总b 让v 人n 办v 卡n", ["理发店", "办卡"]),
+    ("为什么r 没v 人n 追v 得v 上v", ["没人", "追得上"]),
+    # 里面的词库里几乎只在这个名字里写，照整个名字找。
+    ("孔夫子n 旧书n 网n 怎么样r", ["孔夫子旧书网"]),
+])
+def test_what_goes_with_the_word_and_what_does_not(text, found):
+    assert _asked_for(text, HEARD, HEARD_TOTAL) == found
 
 
 @pytest.mark.parametrize(("text", "word", "half"), [

@@ -89,6 +89,9 @@ TIGHT = 1.0
 LEAST = 3
 # 两边本来就各是一个词的，少的那边八成以上都这么连着写才并：分开找也找得到，挨着写的本来就加分（「山姆」「会员店」）。
 SHARE = 0.8
+# 里面有两个本来就能各自找的词，少的那个一半以上都这么连着写才并：「中国公司出海」10 块，「出海」1,446 块，分开找；
+# 「孔夫子旧书网」7 块，「孔夫子」9 块，并。
+APART = 0.5
 # 一个字的动词带一个词：「换电站」44 倍，「割韭菜」1,000 倍，是一样东西；「建数据中心」「做电商」「买股票」不到 4 倍，
 # 是在说做什么，找后面那个词。
 ACTS = 4.0
@@ -443,8 +446,8 @@ def _meaning(parts: Sequence[Piece]) -> list[Piece]:
 
 def half_said(parts: Sequence[Piece]) -> str | None:
     """几个虚字带一个实字（「又关」「还能火」「太高了」），是哪个实字；一个实字也没有（「都去」）是空的。
-    不是这种半句话的是 None。"""
-    if len(parts) < 2 or not any(map(_empty, parts)):
+    不是这种半句话的是 None：做成没做成（「追得上」「开不了」）是一个意思。"""
+    if len(parts) < 2 or not any(map(_empty, parts)) or any(piece.text in "得不" for piece in parts[1:-1]):
         return None
     meaning = _meaning(parts)
     if not meaning:
@@ -495,11 +498,11 @@ def _leads(line: Sequence[Piece], index: int) -> bool:
 
 
 def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:
-    """挨着写的单字，一串一串。「直播间里卖什么」的「里」跟着前面的词，不算。"""
+    """挨着写的单字，一串一串。「直播间里卖什么」的「里」跟着前面的词，「没人追得上」的「人」是谁都行，不算。"""
     runs: list[list[Piece]] = []
     end = -1
     for index, piece in enumerate(pieces):
-        if not piece.single:
+        if not piece.single or _someone(pieces, index):
             continue
         if piece.start == end:
             runs[-1].append(piece)
@@ -752,9 +755,10 @@ def _read(
         least = [
             count(begin, end) for begin in range(left, first + 1) for end in range(last, right + 1)
             if (begin, end) != (left, right) and found_apart(begin, end)]
+        most = SHARE * max(least, default=0)
         if sum(known[left:right]) > 1 and not any(piece.text in NEGATIVE for piece in line[left + 1:right]):
-            least.append(min(count(at, at + 1) for at in range(left, right) if known[at]))
-        return SHARE * max(least, default=0)
+            most = max(most, APART * min(count(at, at + 1) for at in range(left, right) if known[at]))
+        return most
 
     def acts(left: int, right: int) -> bool:
         """一个字的动词带一个词，是在说做什么。"""
