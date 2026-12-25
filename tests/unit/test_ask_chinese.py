@@ -103,6 +103,11 @@ def test_a_line_of_product_names_is_still_chinese():
     assert ask_chinese.wrong(source, "主要是 AMD EPYC、AMD Instinct 和 AMD Ryzen AI 卖得好。") == []
     for left in ("主要是因为 strong demand for our AMD EPYC products.", "主要是 AMD EPYC。"):
         assert ask_chinese.wrong(source, left) == ["没有译成中文"]
+    # 名字当中的 for 不算漏译。
+    named = "Our Suite includes Mail, Docs, Calendar, Drive, and Meet, with features like Pilot for Our Suite."
+    listed = "Our Suite 包括 Mail、Docs、Calendar、Drive 和 Meet"
+    assert ask_chinese.wrong(named, f"{listed}，带着 Pilot for Our Suite 这类功能。") == []
+    assert ask_chinese.wrong(named, f"{listed}，for Our Suite 带着 Pilot 这类功能。") == ["没有译成中文"]
 
 
 def _model(monkeypatch, *replies):
