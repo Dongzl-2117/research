@@ -248,7 +248,7 @@ def render_estimate(estimate: Estimate, *, provider_text: str) -> str:
     lines.append("译制: 0 篇算进这次。只译英文（Stratechery）。中文公众号不进待译队列。")
     lines.append(
         f"论点: 按公司，不按篇，导入不会跑。夜间每晚最多更新 {NIGHTLY_THESES_LIMIT} 家"
-        "（THESES_LIMIT=0 不更新），一家约 2 美分。"
+        "（THESES_LIMIT=0 不更新），一个月最多花 1 美元（theses_spend）。"
     )
     lines.append(
         f"段落机制分: 夜间默认每晚最多 {NIGHTLY_MECHANISM_LIMIT} 篇（MECHANISM_LIMIT=0 跳过），"

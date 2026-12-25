@@ -996,16 +996,18 @@ def needs_build(conn, company_id: int, sources_by_id: dict, settings: Settings) 
     return is_stale(stored(conn, company_id), views_hash(used))
 
 
-def needs_update(conn, company_id: int, sources_by_id: dict, settings: Settings) -> bool:
-    """夜里该不该更新这一家：没归过的；上次归完满四周、又多了几条新观点的。
+def news(conn, company_id: int, sources_by_id: dict, settings: Settings) -> int:
+    """夜里该更新的，交回这一家有几条新观点；还不用更新的交回 0。
 
-    提示词加了版本的不算：那是全部重做，要先报价。
+    该更新的：没归过的（全部观点都算新的）；上次归完满四周、又多了几条新观点的。提示词加了版本的不算，那是全部重做，
+    要先报价。
     """
     row = stored(conn, company_id)
     if cooling(conn, company_id) or (row and datetime.now(UTC) - row["created_at"] < REFRESH_EVERY):
-        return False
+        return 0
     views = [view for view in views_for(conn, company_id, sources_by_id, settings) if is_real_view(view)]
-    return len(views) >= MIN_VIEWS and (row is None or len(fresh(row, views)) >= FRESH_LEAST)
+    count = len(fresh(row, views)) if row else len(views)
+    return count if len(views) >= MIN_VIEWS and count >= FRESH_LEAST else 0
 
 
 def companies_with_views(conn, source_ids: list[str], minimum: int = MIN_VIEWS) -> list[dict]:
@@ -1061,7 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     sources_by_id = {source.id: source for source in authored_sources(load_sources(settings.sources_path))}
     conn = prepare(settings)
-    wanted, make = (needs_update, nightly) if args.refresh else (needs_build, build)
+    make = nightly if args.refresh else build
     built = skipped = failed = held = 0
     try:
         if args.company:
@@ -1085,10 +1087,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"company": company["name_zh"], **one}, ensure_ascii=False), flush=True)
             print(f"换了 {count} 句{'（没存）' if args.show else ''}")
             return 0
+        if args.refresh and not args.force:
+            # 新观点多的先做。这个月的钱不够都做一遍时，剩下的接着攒，下次就排到前面。
+            counts = {company["id"]: news(conn, int(company["id"]), sources_by_id, settings) for company in chosen}
+            skipped = sum(not count for count in counts.values())
+            chosen = sorted((one for one in chosen if counts[one["id"]]), key=lambda one: -counts[one["id"]])
         for company in chosen:
             if args.limit is not None and built + failed >= args.limit:
                 break
-            if not args.force and not wanted(conn, int(company["id"]), sources_by_id, settings):
+            if not (args.force or args.refresh or needs_build(conn, int(company["id"]), sources_by_id, settings)):
                 skipped += 1
                 continue
             if args.refresh and not theses_spend.room(settings):

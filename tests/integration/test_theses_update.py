@@ -91,21 +91,21 @@ def mapped(conn, settings, monkeypatch):
 def test_only_companies_with_news_after_four_weeks_are_updated(conn, settings, mapped):
     _ids, by_id = mapped
     company = _company(conn)["id"]
-    wanted = lambda: theses.needs_update(conn, company, by_id, settings)  # noqa: E731
-    assert not wanted()  # 满四周了，没有新判断
+    news = lambda: theses.news(conn, company, by_id, settings)  # noqa: E731
+    assert news() == 0  # 满四周了，没有新判断
     fewer = {name: NEW[name] for name in ("n1", "n2")}
     _add(conn, settings, fewer)
-    assert not wanted()  # 新判断不够三条
+    assert news() == 0  # 新判断不够三条
     _add(conn, settings, {"n3": NEW["n3"]})
-    assert wanted()
+    assert news() == 3
     # 旧文章的判断重抽过一遍，不算新的。
     written = "UPDATE company_views SET created_at = now() - make_interval(days => %s) WHERE judgment = %s"
     conn.execute(written, (31, NEW["n1"][3]))
     conn.execute(written, (0, OLD["o1"][3]))
-    assert not wanted()
+    assert news() == 0
     conn.rollback()
     conn.execute("UPDATE company_theses SET created_at = now() - interval '20 days'")
-    assert not wanted()  # 归完还没满四周
+    assert news() == 0  # 归完还没满四周
 
 
 def test_news_goes_into_the_theses_and_the_rest_stays_word_for_word(conn, settings, mapped, monkeypatch):
@@ -203,7 +203,7 @@ def test_nothing_new_to_say_changes_nothing(conn, settings, mapped, monkeypatch)
     assert theses.update(conn, settings, _company(conn), by_id) == 2
     assert theses.stored(conn, _company(conn)["id"])["theses"] == before
     # 看过一遍了，四周以内不再问。
-    assert not theses.needs_update(conn, _company(conn)["id"], by_id, settings)
+    assert theses.news(conn, _company(conn)["id"], by_id, settings) == 0
 
 
 @pytest.fixture
@@ -231,18 +231,22 @@ def night(conn, settings, mapped, monkeypatch):
     return made
 
 
-def test_the_nightly_run_stops_at_its_limit(night, monkeypatch, capsys):
+def test_the_nightly_run_stops_at_its_limit(night, conn, monkeypatch, capsys):
     assert theses.main(["--refresh", "--limit", "3"]) == 0
     assert night == [COMPANY]  # 另外两家没有够数的判断
     assert "重算 1 家" in capsys.readouterr().out
-    monkeypatch.setattr(theses, "needs_update", lambda *_args: True)
+    # 新判断多的先做，做不完的下次再说。
+    counts = {COMPANY: 3, "腾讯": 9, "美团": 5}
+    ids = {row["id"]: counts[row["name_zh"]] for row in conn.execute("SELECT id, name_zh FROM companies").fetchall()
+           if row["name_zh"] in counts}
+    monkeypatch.setattr(theses, "news", lambda _conn, company, *_rest: ids[company])
     night.clear()
-    assert theses.main(["--refresh", "--limit", "2"]) == 0 and len(night) == 2
+    assert theses.main(["--refresh", "--limit", "2"]) == 0 and night == ["腾讯", "美团"]
     assert theses.main(["--back", COMPANY]) == 0 and "没有上一版" in capsys.readouterr().out
 
 
 def test_the_nightly_run_stops_when_the_months_money_is_gone(night, settings, monkeypatch, capsys):
-    monkeypatch.setattr(theses, "needs_update", lambda *_args: True)
+    monkeypatch.setattr(theses, "news", lambda *_args: 3)
     monkeypatch.setattr(theses_spend, "deepseek_peak_until", lambda _moment: None)
     night.cost = 800_000  # 0.48 美元：做完两家，剩下的不够第三家
     assert theses.main(["--refresh"]) == 0 and len(night) == 2
