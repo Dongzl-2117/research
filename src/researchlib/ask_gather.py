@@ -57,6 +57,7 @@ from researchlib.retrieval import (
     _filings_ahead,
     _form_tsquery_sql,
     _ord_range,
+    _own_trades,
     _papers_wanted,
     _passage_from_row,
     _usable_forms,
@@ -389,6 +390,11 @@ def _free(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions)
     if purpose != "display":
         found.passages = _with_filings(conn, text, found, scope, sources, purpose, expansions)
+        # 「方伟最近买了什么」：搜索页最前面摆的那几段，他自己说买卖的，一定读到。
+        trades = _own_trades(conn, sources, found.query, found.scope, load_company_rows(conn))
+        if trades:
+            told = [passage for fragment in trades for passage in fragment.blocks]
+            found.passages = _merge([[*told, *found.passages]], purpose)
     return found
 
 
