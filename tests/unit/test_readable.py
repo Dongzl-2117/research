@@ -17,7 +17,7 @@ def _joined(shown):
 
 
 def test_the_original_is_never_changed_only_folded():
-    lines = [INTRO, WHY, REST * 4]
+    lines = [INTRO, WHY, REST * 8]
     shown = readable.excerpt(lines, SHOP)
     assert _joined(shown) == lines
     assert shown.chars == sum(map(len, lines))
@@ -868,3 +868,58 @@ def test_words_in_every_sentence_do_not_say_which_one():
     weights = {forms[0]: weight for weight, forms in readable.told_in(lines, "洗衣店的机器要用八年")}
     assert weights["洗衣"] == weights["衣店"] < weights["机器"] == weights["八年"]
     assert abs(sum(weights.values()) - 1) < 1e-9
+
+
+def test_a_paragraph_with_little_left_is_read_to_its_end():
+    """前几句报今天的价，最后一句才说往后还涨不涨：断在它前面，读者看不到答案。"""
+    gold = [(1.0, ("金价",)), (0.5, ("涨",))]
+    today = (
+        "各家金店今天又上调了金价，每克都过了八百元，比昨天涨了十七元。国际上现货黄金也在涨，盘中碰到了历史最高的价位。"
+        "上一次一天里涨这么多还是三年前。买的人没有少，柜台前排着队，有人一次买了几十克，说是给孩子结婚用的，"
+        "也有人是来把旧首饰卖掉的，两拨人站在一起，店员说从早上开门到现在还没有坐下来过。"
+    )
+    then = "银行的人预计，往后一年还会接着涨，因为各国的央行都在买。"
+    shown = readable.excerpt([today + then, "下面说说别的。" * 30], gold)
+    assert shown.text == today + then and len(today) < readable.SHOWN < len(shown.text)
+    # 剩下的还长，就先收着。
+    assert "预计" not in readable.excerpt([today + "中间还有很多话。" * 20 + then], gold).text
+
+
+PARTS = [
+    "开市客的货架很高，灯没有几盏，纸箱拆开就卖。周末停车要排队，很多人推着两辆车结账。",
+    "附近的超市这两年关了几家，剩下的也在改。有的学它卖大包装，有的学它收会员费，学得都不太像。",
+    "开市客为什么赚钱？它卖货几乎不加价，利润主要靠会员费，因为价格低，会员才愿意每年续费。",
+    "店里的烤鸡十几年没有涨过价，很多人就是为它来的。",
+]
+
+
+def test_the_places_most_like_an_answer_are_guessed_first():
+    """给小模型挑的几处：每一句起各一处，写到的词多、和问话用一样的字、话说得长的猜得高。"""
+    lines = ["".join(PARTS) * 2, PARTS[3] * 12, "".join(PARTS)]
+    places = readable.Places(lines, SHOP, question="开市客为什么赚钱")
+    assert len(places.texts) == len(places.likely) > 10
+    ranked = [places.texts[at] for at in sorted(places.likely, key=places.likely.get, reverse=True)]
+    assert "开市客为什么赚钱" in ranked[0] and "开市客" not in ranked[-1]
+    # 问话里的字一个都没给，写没写到搜的词还是看得出来；搜的词一处都没写到，看的是问话里的字。
+    plain = readable.Places(lines, SHOP)
+    assert "开市客" in plain.texts[max(plain.likely, key=plain.likely.get)]
+    other = readable.Places(lines, [(1.0, ("茅台",))], question="会员为什么愿意续费")
+    assert "会员才愿意每年续费" in other.texts[max(other.likely, key=other.likely.get)]
+    best = max(places.likely, key=places.likely.get)
+    shown = places.shown(best)
+    assert shown.text == places.texts[best] and "开市客为什么赚钱" in shown.key and _joined(shown) == lines
+    assert readable.Places([]).likely == {}
+
+
+def test_places_that_overlap_what_was_read_wait_for_the_ones_apart():
+    """挨着的两处说的差不多：读过一处，和它重着的往后让，隔开的先读。已经摆着的那几句也算读过，自己不再列。"""
+    lines = ["".join(PARTS) * 2, PARTS[3] * 12, "".join(PARTS)]
+    places = readable.Places(lines, SHOP, question="开市客为什么赚钱")
+    first, second = (at for _likely, at in places.hopes("", 2))
+    assert first == max(places.likely, key=places.likely.get)
+    assert second[0] > first[1] or second[1] < first[0]
+    every = list(places.hopes(places.texts[first], 99))
+    assert len(every) == len(places.likely) - 1 and first not in [at for _likely, at in every]
+    assert [likely for likely, _at in every] == sorted((likely for likely, _at in every), reverse=True)
+    assert every[0][1] == second and all(likely <= places.likely[at] for likely, at in every)
+    assert list(readable.Places([]).hopes("", 9)) == []

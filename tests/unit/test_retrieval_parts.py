@@ -842,11 +842,12 @@ def test_what_never_says_the_company_goes_apart_but_not_what_follows_on():
     other, filler = block(2, 1), replace(block(2, 2, 0.0), aside=False)
     fragments = [_fragment(named), _fragment(after), _fragment(elsewhere), _fragment(other, filler)]
     query = _query(raw="腾讯 护城河", companies=[TENCENT])
-    about, aside, name = _told_apart(query, fragments, [named, after, elsewhere, other], {})
+    about, aside, name = _told_apart(query, fragments, [named, after, elsewhere, other], dict)
     # 同一节里紧跟着点名那块的，接着说的还是它；换了一节的不算。没算过分、夹在中间补上的块不看。
     assert [one.first for one in about] == [3, 4] and name == "腾讯"
     assert [(one.article_id, one.first, one.aside) for one in aside] == [(1, 5, True), (2, 1, True)]
-    assert _told_apart(_query(raw="腾讯或网易", companies=[TENCENT, APPLE]), fragments, [named], {})[2] == "腾讯或苹果"
+    both = _query(raw="腾讯或网易", companies=[TENCENT, APPLE])
+    assert _told_apart(both, fragments, [named], dict)[2] == "腾讯或苹果"
 
 
 def test_one_rare_word_is_told_apart_and_a_common_one_is_left_as_it_was():
@@ -858,7 +859,7 @@ def test_one_rare_word_is_told_apart_and_a_common_one_is_left_as_it_was():
 
     def told(query, blocks, counts=None):
         fragments = [_fragment(block) for block in blocks]
-        about, aside, name = _told_apart(query, fragments, blocks, counts or {})
+        about, aside, name = _told_apart(query, fragments, blocks, lambda: counts or {})
         return len(about), len(aside), name
 
     word = Term("好利来", "word", 0, forms=["好利来"])
@@ -895,17 +896,17 @@ def test_passages_that_name_what_is_asked_about_come_first():
     scored = [*about_others, lower, low]
     ordered = _asked_first(query, scored, about_others)
     assert [p.article_id for p in ordered] == [7, 8, 0, 1, 2]
-    about, aside, name = _told_apart(query, [_fragment(p) for p in ordered], scored, {})
+    about, aside, name = _told_apart(query, [_fragment(p) for p in ordered], scored, dict)
     assert [one.article_id for one in about] == [7, 8] and [one.article_id for one in aside] == [0, 1, 2]
     assert name == "外婆家"
     # 库里一段都没写到的，照实说；没点名的问话照旧。
     assert _asked_first(query, about_others, about_others) == about_others
-    assert _told_apart(query, [_fragment(p) for p in about_others], about_others, {})[2] == "外婆家"
+    assert _told_apart(query, [_fragment(p) for p in about_others], about_others, dict)[2] == "外婆家"
     assert _asked_first(_query(raw="为什么衰落", terms=[fading]), scored, about_others) == about_others
     # 和公司表里的公司一起问，两家都要：捡回来的照分数排，写到哪一家的都算写到。
     both = replace(query, raw="外婆家和腾讯为什么衰落", companies=[TENCENT])
     assert [p.article_id for p in _asked_first(both, scored, about_others)] == [0, 1, 2, 7, 8]
-    assert _told_apart(both, [_fragment(replace(low, aside=True))], [low], {})[2] == "腾讯或外婆家"
+    assert _told_apart(both, [_fragment(replace(low, aside=True))], [low], dict)[2] == "腾讯或外婆家"
     # 人名和公司一起问，要的是写到这家公司的。
     person = Term("王小明", "word", 0, forms=["王小明"], person=True, named=True)
     alone = _query(raw="王小明为什么喜欢开店", terms=[person, fading])

@@ -2,6 +2,8 @@
 
 import re
 from datetime import UTC, datetime
+from html import unescape
+from itertools import groupby
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,7 +30,7 @@ class Reader:
     def __init__(self, **marks: float) -> None:
         self.marks, self.asked = marks, []
 
-    def __call__(self, question, passages):
+    def __call__(self, question, passages, _within=None):
         self.asked.append(question)
         got = [next((mark for word, mark in self.marks.items() if word in text), 0.0) for text in passages]
         return lambda: got
@@ -53,6 +55,7 @@ def library(conn, settings):
             page = client.get("/search", params={"q": words, **more})
             assert page.status_code == 200
             shown = re.findall(r'<li class="said[^"]*">.*?href="/articles/(\d+)\?', page.text, flags=re.S)
+            search.page = unescape(page.text)
             return list(map(int, shown))
 
         yield store, search
@@ -65,9 +68,34 @@ def test_the_page_follows_what_the_model_read(library):
     reader = Reader(停车场=5.0, 会员费=-2.0)
     rerank.use_scorer(reader)
     assert search() == [aside, literal, answer]
-    assert reader.asked == [ASKED]
+    assert set(reader.asked) == {ASKED}
     # 只在一篇里找的，要的是每一处，不读。
-    assert search(article=str(answer)) and reader.asked == [ASKED]
+    reader.asked.clear()
+    assert search(article=str(answer)) and not reader.asked
+
+
+def test_the_place_the_model_likes_best_in_the_passage_is_the_one_shown(library):
+    """先摆哪几句按写到的词和讲没讲道理挑。小模型把整段读过，说开头排队那几句更答得上，就先摆那几句，原来的收着，
+    一个字不少。"""
+    store, search = library
+    queue = (
+        "有人说仓储会员店赚钱，是因为门口排队的人多。周末要等一个小时才进得去，停车场绕了三圈，推车的人比买菜的人多，"
+        "烤鸡十分钟就卖空一炉，抱着纸箱出来的都说下个月还来，保安说从早上九点就是这样。"
+    )
+    walk = "进门右手边是电视，左手边是轮胎，往里走才是吃的，试吃的摊子前面站着三排人，孩子在冰柜边上跑。" * 4
+    article = store("long", f"{queue}\n\n{walk}\n\n{ANSWER}")
+
+    def seen() -> str:
+        """先摆出来的字。收着的也在页面上，一段不少。"""
+        assert search() == [article]
+        whole, shown = (re.sub(r"<[^>]+>", "", page) for page in (
+            search.page, re.sub(r'<(p|span) class="rest">.*?</\1>', "", search.page, flags=re.S)))
+        assert all(text[:20] in whole for text in (queue, walk, ANSWER))
+        return shown
+
+    assert "单品的采购量越大" in seen() and "停车场" not in seen()
+    rerank.use_scorer(Reader(停车场=3.0))
+    assert "单品的采购量越大" not in seen() and "停车场绕了三圈" in seen()
 
 
 def test_asked_what_the_author_thinks_only_the_matter_is_left_of_the_question(library):
@@ -81,4 +109,5 @@ def test_asked_what_the_author_thinks_only_the_matter_is_left_of_the_question(li
     search("方伟怎么看仓储会员店赚钱 -茅台")
     search("段永平怎么看仓储会员店赚钱")
     search("方伟对仓储会员店赚钱的看法")
-    assert reader.asked == ["仓储会员店赚钱", "段永平怎么看仓储会员店赚钱", "仓储会员店赚钱"]
+    assert [asked for asked, _ in groupby(reader.asked)] == [
+        "仓储会员店赚钱", "段永平怎么看仓储会员店赚钱", "仓储会员店赚钱"]

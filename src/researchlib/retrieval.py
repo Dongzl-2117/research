@@ -26,7 +26,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from functools import cached_property, partial
+from functools import cache, cached_property, partial
 from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
@@ -5031,9 +5031,9 @@ def _told_by(name: str, parts: list[_Part]) -> str:
 
 
 def _told_apart(
-    query: Query, fragments: list[Fragment], scored: list[Passage], counts: dict[str, int],
+    query: Query, fragments: list[Fragment], scored: list[Passage], counts: Callable[[], dict[str, int]],
 ) -> tuple[list[Fragment], list[Fragment], str]:
-    """（写到问的那样东西的, 没写到的, 那样东西是什么）。不用分的，第二样是空的。
+    """（写到问的那样东西的, 没写到的, 那样东西是什么）。不用分的，第二样是空的。counts 是各来源有几篇写全了，用到才数。
 
     写得少的时候才有没写到的：搜「药明生物」，全库只有一段写到它，后面跟着的二十几段都在泛泛地讲商业模式；搜公司表里
     没有的「好利来」，两段写到它，后面一百多段是别的；「海螺水泥」拆成两个词去找，第一页 20 段里只有 2 段两个都写着。
@@ -5074,7 +5074,7 @@ def _told_apart(
     elif not query.companies and (
         # 写到它的够一页了，不用分。一段都没认出来、全文索引却说有的，不敢说没有；拆成几个词的，索引说的是几个词都在
         # 这一篇的哪个地方，不是写着这个名字。
-        len(about) >= ASIDE_UP_TO or about and many or not about and len(parts) == 1 and any(counts.values())
+        len(about) >= ASIDE_UP_TO or about and many or not about and len(parts) == 1 and any(counts().values())
     ):
         # 一个词的先后照旧，没写着它的是按意思找来的。拆成几个词的，只写到「集团」的排在写到「公牛」的后面。
         return ([*about, *rest] if len(parts) > 1 and not many else fragments), [], ""
@@ -5230,11 +5230,12 @@ def _told_elsewhere(conn, sources, query: Query, meant: str, scope: Scope, page:
 
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
-    told: bool = False,
+    told: bool = False, early: Callable[[Query, str, list[Fragment]], None] | None = None,
 ) -> FragmentResult:
     """检索页默认：按片段列。只在一篇里找（scope.article_id）时不封顶，by_position 按原文顺序排。
 
-    told：第一页最后多摆几段靠短句找来的（_told_elsewhere）。"""
+    told：第一页最后多摆几段靠短句找来的（_told_elsewhere）。
+    early：第一页定下来就叫一声（切好的词, 交给小模型的问题, 这几段），剩下的接着查，不用等全查完才开始读。"""
     company_rows = load_company_rows(conn)
     query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
@@ -5267,7 +5268,7 @@ def search_fragments(
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
     fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
-    counts = full_match_counts(conn, query, effective)
+    counts = cache(lambda: full_match_counts(conn, query, effective))
     lacking, extra = "", []
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
@@ -5292,6 +5293,8 @@ def search_fragments(
                 aside = authored if listed else authored or aside
             listed += aside[:max(0, ASIDE_UP_TO - len(listed))]
         article_total = 0
+        if early and not offset:
+            early(query, meant.raw, listed[:limit])
         # 第一页摆到了没写到它的，写到它的就都摆出来了；问哪一年、最近的，要看什么时候说的，短句不管时间。
         short = any(fragment.aside for fragment in listed[:limit])
         dated = query.years or query.recent
@@ -5309,7 +5312,7 @@ def search_fragments(
         articles=len(article_sources),
         terms=query.highlight_terms(),
         query=query,
-        counts=counts,
+        counts=counts(),
         scope=effective,
         article_total=article_total,
         listed=dict(Counter({f.article_id: f.source_id for f in listed if not f.aside}.values())),

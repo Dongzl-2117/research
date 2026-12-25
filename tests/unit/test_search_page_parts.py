@@ -88,6 +88,8 @@ class Piece:
     title: str = "随手记"
     heading: str | None = None
     peak: object = field(default_factory=lambda: SimpleNamespace(mechanism=None))
+    text: str = ""
+    aside: bool = False
 
 
 def test_a_passage_that_answers_goes_before_one_that_only_mentions():
@@ -128,7 +130,7 @@ class _Reader:
     def __init__(self, **marks: float) -> None:
         self.marks, self.read = marks, []
 
-    def __call__(self, question, passages):
+    def __call__(self, question, passages, _within=None):
         self.read.append((question, list(passages)))
         got = [next((mark for word, mark in self.marks.items() if word in text), 0.0) for text in passages]
         return lambda: got
@@ -175,6 +177,95 @@ def test_a_passage_about_the_business_goes_before_one_that_is_not():
     assert _order(laid) == [4, 2, 3, 1]
 
 
+def _hiding(*texts: str) -> list:
+    """几段各摆第一行，后面几行收着。"""
+    out = []
+    for number, text in enumerate(texts, 1):
+        lines = readable.tidy(text)
+        first = readable.units(lines)[0]
+        out.append((Piece(number, 20.0 - number, text=text), readable.show(lines, first, first)))
+    return out
+
+
+QUEUE = "会员店门口又排队了，周末要等一个小时才进得去，停车场绕了三圈。" * 4
+WHY = "会员店卖货几乎不加价，利润都在会员费里，便宜又让人愿意每年续费。" * 4
+
+
+def _shown(laid, **options) -> list[str]:
+    """排好以后各段摆的是什么，只看头一句。"""
+    out = search_pages._best_first(
+        laid, options.get("official", set()), None, ((1.0, ("会员店",)),), "会员店为什么赚钱", options.get("names", ()))
+    return [shown.text.partition("，")[0] for _piece, shown in out]
+
+
+def test_the_answer_further_down_the_same_passage_is_shown_instead():
+    """摆的是写着「会员店」的头一句，隔一段才讲为什么赚钱：小模型读完这一段，换成那几句，这一段也跟着往前排。"""
+    laid = _hiding("会员店门口又排队了。", f"{QUEUE}\n{WHY}")
+    assert _shown(laid) == ["会员店门口又排队了。", "会员店门口又排队了"]
+    reader = _Reader(利润都在会员费里=3.0)
+    rerank.use_scorer(reader)
+    assert _shown(laid) == ["会员店卖货几乎不加价", "会员店门口又排队了。"]
+    # 高出不多的不换：换了有好有坏。
+    rerank.use_scorer(_Reader(利润都在会员费里=search_pages.BETTER - 0.1))
+    assert _shown(laid) == ["会员店门口又排队了。", "会员店门口又排队了"]
+
+
+def test_what_the_model_finished_in_time_still_counts():
+    """机器忙，到时候只读完了第二条的几处：读完的照换，没读完的照原来摆。"""
+    few = "会员店靠少卖几样货赚钱，每样都卖得多，进价跟着低，省下的都让给买的人。" * 4
+    shelves = "会员店的货架高得要搬梯子，冷柜从这头排到那头，灯倒是没几盏。" * 4
+    laid = _hiding(f"{QUEUE}\n{WHY}", f"{shelves}\n{few}")
+
+    def busy(_question, texts, within):
+        late = within is not None and any("排队" in text for text in texts)
+        return lambda: None if late else [3.0 if "少卖几样" in text else 0.0 for text in texts]
+
+    rerank.use_scorer(busy)
+    assert _shown(laid) == ["会员店靠少卖几样货赚钱", "会员店门口又排队了"]
+    rerank.use_scorer(lambda _question, texts, within: lambda: None if within is not None else [0.0] * len(texts))
+    assert _shown(laid) == ["会员店门口又排队了", "会员店的货架高得要搬梯子"]
+
+
+def test_rows_of_a_table_shown_instead_come_with_the_names_of_their_columns():
+    """换成从表格中间摆起的，列名也得摆：不然不知道 45 是什么。"""
+    rows = [f"{year} | {fee} 亿美元 | 会员多了，续费的人也多了，这一年又开了几十家会员店。"
+            for year, fee in ((2019, 33), (2021, 38), (2023, 45), (2025, 52))]
+    laid = _hiding("\n".join([QUEUE, "年份 | 会员费 | 说明", *rows]))
+    rerank.use_scorer(_Reader(**{"45 亿美元": 3.0}))
+    (_piece, shown), = search_pages._best_first(laid, set(), None, ((1.0, ("会员店",)),), "会员店一年收多少会员费")
+    seen = shown.text.split("\n")
+    assert rows[2] in seen and QUEUE not in seen and seen[0] == "年份 | 会员费 | 说明"
+
+
+def test_only_the_first_few_passages_are_read_through():
+    laid = _hiding(*[f"第{number}家{QUEUE}\n{number}号{WHY}" for number in range(1, search_pages.LOOK + 3)])
+    reader = _Reader(利润都在会员费里=3.0)
+    rerank.use_scorer(reader)
+    changed = [text for text in _shown(laid) if "卖货" in text]
+    assert len(changed) == 1  # 几段都这么说，只换一段：别的条说过的不换
+    read = [text for _question, texts in reader.read[1:] for text in texts]
+    assert not any(f"{search_pages.LOOK + more}号" in text for more in (1, 2) for text in read)
+    # 每条都有好几处，一共只读这么多，最像答上了的先读；一处一处地交，到时候没读完几处，就少算几处。
+    assert len(read) == search_pages.READS and "利润都在会员费里" in read[0]
+    assert {len(texts) for _question, texts in reader.read[1:]} == {1}
+    # 前几条的先读完，才轮到后面的。
+    whose = [int(re.search(r"第(\d+)家|(\d+)号", text).group().strip("第家号")) for text in read]
+    assert set(whose[:search_pages.FIRST]) == set(range(1, search_pages.FIRST + 1))
+
+
+def test_nothing_is_read_through_when_there_is_no_question_to_answer():
+    """只搜公司名的，没有要答的事；没写到问的那样东西的，摆在最下面，不为它多花时间；财报一直不读。"""
+    text = f"{QUEUE}\n{WHY}"
+    for laid, options in (
+        (_hiding(text), {"names": ("会员店",)}),
+        ([(Piece(1, 19.0, text=text, aside=True), _hiding(text)[0][1])], {}),
+        ([(Piece(1, 19.0, "filing", text=text), _hiding(text)[0][1])], {"official": {"filing"}}),
+    ):
+        reader = _Reader(利润都在会员费里=3.0)
+        rerank.use_scorer(reader)
+        assert _shown(laid, **options) == ["会员店门口又排队了"] and len(reader.read) <= 1
+
+
 def test_a_passage_that_shows_nothing_but_a_name_goes_last():
     """「10. 青岛啤酒」是一张单子里的一行：搜的字全对上了，一句话都没说。"""
     laid = _said("10. 青岛啤酒", "青岛啤酒，南方的店还不多", "青岛啤酒没法涨价。", "青岛啤酒\n一年卖七百多万吨")
@@ -204,7 +295,7 @@ def test_filings_keep_their_places_and_the_model_does_not_read_them():
 def test_a_model_that_cannot_read_changes_nothing():
     laid = _said("会员店门口又排队了。", "停车场很大。", "利润都在会员费里。")
 
-    def broken(_question, _passages):
+    def broken(*_):
         raise RuntimeError("坏了")
 
     for scorer in (broken, lambda *_: lambda: None, lambda *_: lambda: 1 / 0, None):

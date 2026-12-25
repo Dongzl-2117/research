@@ -10,6 +10,7 @@ Zhilin 12-23：「我只是觉得搜索结果 和搜索页面都不好」。
 from __future__ import annotations
 
 import difflib
+import math
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -39,6 +40,11 @@ LATIN = 2.5
 REPEATED = 20
 # 两段字这么像，算同一段话。
 ALIKE = 0.75
+# 哪一处像是答上了（Places.likely）：写到的词够不够多，问话里挨着的两个字写到几成，字数的对数，各乘多少。拿小模型给
+# 2,600 段原文里 38,000 处打的分配出来的。
+LIKELY = 2.0, 4.0, 0.6
+# 和读过的一处整个重着的，减这么多再排先后（Places.hopes）。
+LAPPED = 0.6
 # 一句话里这么多成的字，三个三个连着出现在另一段里，算那一段已经说过这一句。去掉搜的词剩不到 SAID_LEAST 个的看不出来。
 SAID = 0.55
 SAID_LEAST = 8
@@ -468,6 +474,66 @@ def excerpt(
     return replace(show(lines, every[first], every[last], key), answers=answers)
 
 
+class Places:
+    """一段原文里先摆哪几句都行的各处，交给小模型挑最答得上的（web.search_pages._better_told）。
+
+    从每一句起各凑一处（_grow），一样的只留一处。长的一段有二三十处，全读一遍太慢，likely 先猜哪几处像是答上了：只数字，
+    猜得不准，拿来排谁先读（hopes）够用。
+    """
+
+    def __init__(
+        self, lines: Sequence[str], groups: Groups = (), *, question: str = "", size: int = SHOWN,
+        asked: Collection[int] = (),
+    ):
+        every = units(lines)
+        every = [unit for unit in every if not _NOISE.fullmatch(lines[unit.line])] or every
+        latin = _latin("".join(lines))
+        size = int(size * LATIN) if latin else size
+        parts = _parts(lines, every, lambda _unit: False)
+        self._lines, self._parts, self._groups, self._asked = lines, parts, groups, asked
+        never = parts.asides | parts.again | parts.heads
+        self.texts = {
+            (first, last): show(lines, parts.units[first], parts.units[last]).text
+            for first, last in sorted({_grow(parts, (at, at), size) for at in range(len(every)) if at not in never})
+        }
+        written = {
+            place: _weigh(_hits(text, groups), groups, asked, _reasons(text, groups))
+            for place, text in self.texts.items()
+        }
+        most, pairs = max(written.values(), default=0.0), set(_pairs(question))
+        words, wording, length = LIKELY
+        self.likely = {
+            place: words * (written[place] / most if most else 1.0)
+            + wording * sum(pair in text.casefold() for pair in pairs) / max(len(pairs), 1)
+            + length * math.log(max(len(text), 1) / (LATIN if latin else 1))
+            for place, text in self.texts.items()
+        }
+
+    def hopes(self, seen: str, most: int) -> Iterator[tuple[float, tuple[int, int]]]:
+        """先读哪几处，至多 most 处，带着猜的分。和读过的（seen 是已经摆着的那几句，也算）重着的往后让：挨着的两处说的
+        差不多，读了一处，另一处也就知道了八九分，不如去读隔开的。"""
+        left = dict(self.likely)
+        read = next((place for place, text in self.texts.items() if text == seen), None)
+        if read:
+            del left[read]
+        for _turn in range(min(most, len(left))):
+            if read:
+                for place in left:
+                    shared = min(place[1], read[1]) - max(place[0], read[0]) + 1
+                    if shared > 0:
+                        left[place] -= LAPPED * shared / (min(place[1] - place[0], read[1] - read[0]) + 1)
+            read = max(left, key=left.get)
+            yield left.pop(read), read
+
+    def shown(self, place: tuple[int, int]) -> Shown:
+        """摆出来，带画线的半句。"""
+        every, opens = self._parts.units, self._parts.opens
+        worth = min((weight for weight, _forms in self._groups), default=0)
+        inside = [every[at] for at in range(place[0], place[1] + 1) if at not in opens]
+        key = _key(self._lines, inside, self._groups, worth, self._asked)
+        return show(self._lines, every[place[0]], every[place[1]], key)
+
+
 @dataclass(frozen=True)
 class _Parts:
     """一段原文断成的句子，各是什么。几个集合装的都是第几句。"""
@@ -616,6 +682,14 @@ def _grow(parts: _Parts, core: tuple[int, int], size: int) -> tuple[int, int]:
                 break
             stop = last + 1
         last = stop
+    # 这一段剩下不多的，读完它：前几句说今天金价多少钱一克，最后一句才说往后还涨不涨。
+    end = last
+    while end + 1 < len(every) and every[end + 1].line == every[last].line:
+        end += 1
+    while end in asides:
+        end -= 1
+    if last < end and fits(first, end, size * 1.5):
+        last = end
     while first and first not in opens and not counted(said[first]) and long(first, last) < size * 0.6:
         start = opening(first - 1)
         while start and start in asides and _CUT_OFF.search(said[start]):  # 「大概率会掉队...」只是停一停
