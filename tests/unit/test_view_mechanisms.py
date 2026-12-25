@@ -1,14 +1,17 @@
 """OCR 旁路、引用规范化、补抽缺口的纯逻辑、星球发帖人、论点的边和重叠。"""
 
+import json
 import random
 from pathlib import Path
+
+import pytest
 
 from researchlib import theses as theses_mod
 from researchlib.author_voice import assign_poster_role, is_guest
 from researchlib.claims import looks_like_list, plain_cite, quote_ok, same_repost
 from researchlib.excerpt import view_windows
 from researchlib.ocr import append_ocr, compose_ocr_text
-from researchlib.theses import parse_theses
+from researchlib.theses import is_real_view, parse_theses
 from researchlib.views import coerce_view_for_store, locate_quote, parse_views
 from researchlib.zsxq_comments import is_host_comment_author, picture_owners, source_owners
 
@@ -120,8 +123,6 @@ def test_owner_ids_in_the_config_are_strings():
     assert _owner_ids({"owner_ids": [1825524112]}, "x") == ("1825524112",)
     assert _owner_ids({"owner_ids": "1825524112"}, "x") == ("1825524112",)
     assert _owner_ids({}, "x") == ()
-    import pytest
-
     with pytest.raises(ValueError):
         _owner_ids({"owner_ids": {"id": 1}}, "x")
 
@@ -134,6 +135,20 @@ def test_list_mention_is_not_about_the_company():
     found = parse_views(text, {"泡泡玛特": 1})
     assert found[1]["about"] is False
     assert looks_like_list("例如茅台、五粮液都涨了", "茅台")
+
+
+@pytest.mark.parametrize("judgment", [
+    "茅台的定价权是中国最强的之一。",
+    "茅台是最好的生意之一：不用研发、不怕存货、提价没人拦。",
+    "茅台卖的是面子，比如宴请、送礼、收藏，别家替不了。",
+    "茅台赚走了五粮液、泸州老窖等公司加起来都赚不到的利润。",
+])
+def test_a_judgment_that_says_one_of_or_for_example_is_kept(judgment):
+    # 「之一」「比如」「等公司」是平常说话的词。以前带着它们的判断整条扔掉，记成没有下判断，归论点时也不看。
+    text = json.dumps({"茅台": {"about": True, "judgment": judgment, "stance": "正面", "quote": "茅台不用研发"}},
+                      ensure_ascii=False)
+    assert parse_views(text, {"茅台": 1})[1]["judgment"] == judgment
+    assert is_real_view({"about": True, "judgment": judgment, "stance": "positive"})
 
 
 def test_price_hike_opposition_is_against_even_if_the_author_is_bullish():
@@ -341,8 +356,6 @@ def test_coerce_view_keeps_real_judgment():
 
 
 def test_views_command_rejects_worker_counts_out_of_range():
-    import pytest
-
     from researchlib.llm_batch import MAX_WORKERS
     from researchlib.views import main
 
@@ -370,8 +383,6 @@ def test_company_keys_with_brackets_english_names_and_spaces_are_matched():
 
 def test_unmatched_company_key_with_a_judgment_fails_instead_of_recording_not_about():
     """有判断的键对不上任何一家、又有指定的公司没回到：这一篇记失败、过几天再问，别永久记成「论证不在这家公司」。"""
-    import pytest
-
     from researchlib.llm import LLMError
 
     stray = '{"字节跳动": {"judgment": "抖音电商还在涨", "stance": "正面"}}'
