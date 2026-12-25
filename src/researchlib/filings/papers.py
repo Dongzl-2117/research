@@ -245,7 +245,7 @@ KINDS = {kind.name: kind for kind in (
     # A 股、美股的财报收的就是年报。
     Kind(ANNUAL, 1, lambda company: company.market == "hk", find_annual, annual.convert, annual.lead,
          fresh=annual.fresh),
-    Kind(PROSPECTUS, 2, lambda company: company.market == "hk", find_prospectus,
+    Kind(PROSPECTUS, 3, lambda company: company.market == "hk", find_prospectus,
          prospectus.convert, prospectus.lead, once=True),
     # 沪市的不登在巨潮这一栏。
     Kind(RELATIONS, 1, lambda company: company.market == "cn" and company.code.startswith(("0", "3")), find_relations,
