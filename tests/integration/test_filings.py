@@ -1224,6 +1224,21 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     # 同一份文件里还有一处讲它的，一起摆。
     both = ("授权", ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。"), ("引流", at_cost, "积木按成本价卖。")
     assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
+    # 替积木挑的先看到，写在哪一节都一样，中文也照这个先后。只是写到积木的照原文的先后，讲别的一块业务的、讲对手的在后。
+    first, second = (at_cost, "积木按成本价卖。"), (does[1], "积木和玩具，公司都做。")
+    for names, ahead in ((("业务：积木", "生意"), first), (("生意", "业务：积木"), second), (("长处", "生意"), second),
+                         (("长处", "对手"), first), (("业务：毛绒", "生意"), second), (("对手", "业务：毛绒"), second),
+                         (("业务：积木玩具", "业务：大号积木"), first)):
+        picked = [(name, *one) for name, one in zip(names, (first, second), strict=True)]
+        text, = shown("泡泡玛特 积木", *picked, table=on_subjects)
+        after = second if ahead == first else first
+        assert text.index(ahead[0]) < text.index(after[0])
+        assert _asked_for(conn, settings, "泡泡玛特财报 积木")[0][2] == (ahead[1], after[1])
+    # 写在同一段里的，中文也照这个先后。
+    collects = (ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。")
+    for name, told in (("业务：积木", [first[1], collects[1]]), ("长处", [collects[1], first[1]])):
+        shown("泡泡玛特 积木", (name, *first), ("生意", *collects), table=on_subjects)
+        assert [*_asked_for(conn, settings, "泡泡玛特财报 积木")[0][2]] == told
     # 点名要看财报的，它也在数的前面，公司页上搜的一样；问收入多少的，只给数。
     assert shown("泡泡玛特 积木", both[1]) == [at_cost]
     assert at_cost in _read(conn, settings, "泡泡玛特的积木怎么样")[0].body

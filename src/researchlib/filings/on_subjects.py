@@ -14,6 +14,7 @@ subject_words（迁移 052），name 写着是哪一样。没挑过的公司照�
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from researchlib.config import Settings
@@ -196,6 +197,23 @@ def tells(name: str, things: Iterable[Sequence[str]]) -> bool:
         business.mentions(part, [forms]) or any(business.mentions(form, [calls]) for form in forms) for forms in things)
 
 
+def nearness(name: str, things: Sequence[Sequence[str]]) -> int:
+    """替一块业务挑的那一处，名字和问的这几样隔多远：0 就叫它，1 是它的一种，2 只是写着它，3 没在讲它。
+
+    问保险，「业务：保险、GEICO 车险」是 0，「业务：再保险」是 1。问 AI，「业务：企业 AI、API」是 1，「业务：AI 眼镜」
+    讲的是眼镜，是 2。括号里的是别名、里面有什么，不算叫它。
+    """
+    if not tells(name, things):
+        return 3
+    calls = [call.strip().casefold() for call in re.sub("（[^）]*+）?", "", name.partition("：")[2]).split("、")]
+
+    def far(forms: Sequence[str]) -> int:
+        return min((0 if call == form else 1 if call.endswith(form) else 2
+                    for form in map(str.casefold, forms) for call in calls if form), default=2)
+
+    return max(map(far, things), default=3)
+
+
 def _name(item: Mapping) -> str:
     """交回来的一处答的是哪一样，不在六样里的、没写是哪一块业务的是空的。"""
     kind, _, part = " ".join(str(item.get("name") or "").split()).replace(":", "：").partition("：")
@@ -242,7 +260,8 @@ def of(conn, company_id: int, names: Collection[str]) -> list[dict] | None:
     return None if row is None else [one for one in row["words"] if subject(one["name"]) in names]
 
 
-def of_part(conn, company_id: int, things: Iterable[Sequence[str]]) -> list[dict]:
-    """替问的这一块业务挑的那一处（「业务：云」）。没挑过的、这一块没有的是空的。"""
-    row = latest(conn, company_id, table=TABLE)
-    return [one for one in row["words"] if tells(one["name"], things)] if row else []
+def of_part(conn, company_id: int, things: Sequence[Sequence[str]]) -> list[dict]:
+    """替问的这一块业务挑的那一处（「业务：云」），就叫它的在前。没挑过的、这一块没有的是空的。"""
+    row = latest(conn, company_id, table=TABLE) or {"words": ()}
+    return sorted((one for one in row["words"] if tells(one["name"], things)),
+                  key=lambda one: nearness(one["name"], things))
