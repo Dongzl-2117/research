@@ -810,6 +810,8 @@ def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
             put("words", 关掉的门店=[told["half"], FEE_WORDS], **wrong)
     assert conn.execute("SELECT count(*) AS n FROM filing_words").fetchone()["n"] == 1
     capsys.readouterr()
+    conn.execute("UPDATE filing_words SET stats = stats || '{\"tries\": 9}'")  # 以前那几处译不成的，不耽误新的这句
+    conn.commit()
     assert put("words", **{second: fresh}) == 0
     assert f"公司自述：{NAME}换了 1 处，现在是：使用费占比、关掉的门店、使用费占比\n" in capsys.readouterr().out
     assert put("words", **{second: [*fresh, "不压货"]}) == 0
@@ -822,6 +824,12 @@ def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
     # 论点下面空着的那条也能摆，小标题就是论点。
     assert put("theses", 管理层做事踏实值得信任=[told["year"], SLOGAN]) == 0
     assert f"公司说 {SLOGAN} 2025年年度报告" in beside_theses(conn, client)
+    # 自动挑不看「利润表分析」这种章，手挑的有人读过，哪一章的都行。
+    rent = "商场店的租金跟着客流往下走，街边店续约的时候不再涨租，两样加起来每家店少付一成。"
+    third = filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
+                  body(QUARTER, 2026, more=f"\n\n## 利润表分析\n\n{rent}"))
+    assert put("words", 关掉的门店=[third, rent, "店租"]) == 0
+    assert f"{rent} <span" in section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
     assert in_their_words.main([]) == 0 and len(asked) == 2
 
 
@@ -857,6 +865,9 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     assert in_their_words.main([]) == 0 and "1 处英文有中文" in capsys.readouterr().out
     assert spoken in block() and len(told["asked"]) == 1
     assert in_their_words.main([]) == 0 and "要配中文" not in capsys.readouterr().out  # 都有了
+    for _again in range(in_their_words.CHINESE_TRIES):  # 译成了的不算白试
+        assert in_their_words.main(["--chinese", "--force"]) == 0
+    assert conn.execute("SELECT stats FROM filing_words").fetchone()["stats"]["tries"] == 0
     # 译得不好的全部重译；重译的数对不上，页面上照旧是原来那句。
     asked.clear()
     fails("原文里没有 21%")
