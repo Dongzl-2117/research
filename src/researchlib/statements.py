@@ -16,12 +16,10 @@ from dataclasses import dataclass
 from researchlib import embeddings
 from researchlib.chunks import current_chunk_sql
 
-# 取最近的多少句。
+# 取最近的多少句，和问题的相似度至少多少。再远的多半是库里没写到问的那件事，最近的一句也不相干：读过一百多段换进来的，
+# 0.63 以上大多说的就是那件事，0.6 以下大多不是。
 NEAREST = 40
-# 按短句算的语义分打几折，和问题直接比原文算的取大：短句是模型的话，不如原文本身可靠。
-WEIGHT = 0.85
-# 试：落到离短句最近的一段（said），还是离短句和问题加起来最近的一段（both）。
-LAND = "both"
+NEAR = 0.62
 
 # 库里现有的短句：哪一篇、哪一种（point 是第 n 条要点，view 是对第 n 号公司的判断）、写的什么。
 SOURCE = """
@@ -37,9 +35,8 @@ SOURCE = """
 
 @dataclass(frozen=True)
 class Told:
-    """哪一句短句落到了这一段，和问题的相似度。"""
+    """哪一句短句落到了这一段。"""
 
-    sim: float
     said: str
     kind: str
     n: int
@@ -49,23 +46,26 @@ def ready(conn) -> bool:
     return conn.execute("SELECT to_regclass('statement_embeddings') IS NOT NULL AS there").fetchone()["there"]
 
 
-def nearest(
-    conn, kind: str, vector: str, where: str, params: dict, model: str, limit: int,
-) -> dict[tuple[int, int], Told]:
-    """离问题最近的几句落到哪几段原文：（文章, 块号）→ Told。同一段有好几句的取最近的。
+def nearest(conn, kind: str, vector: str, where: str, params: dict, model: str) -> dict[tuple[int, int], Told]:
+    """离问题最近的几句落到哪几段原文：（文章, 块号）→ Told，近的在前。同一段有好几句的取最近的。
 
     where、params 是范围（queries.scope_clause，文章表叫 a）。短句几万条，范围内逐条算距离只要几十毫秒，不走近似索引。
+    落到那一篇里离短句和问题加起来最近的一段，比只看离短句近，落得准；有译文的不落到英文原文上。
     """
-    towards = "k.embedding" if LAND == "said" else f"(k.embedding + %(qv)s::{kind})"
     rows = conn.execute(
         f"""
         SELECT k.article_id, k.kind, k.n, k.said, 1 - k.dist AS sim, l.ord
         FROM (
-            SELECT s.article_id, s.kind, s.n, s.said, s.embedding, s.embedding <=> %(qv)s::{kind} AS dist
-            FROM statement_embeddings s JOIN articles a ON a.id = s.article_id
-            WHERE s.model = %(embedding_model)s AND {where}
-            ORDER BY dist
-            LIMIT %(nearest)s
+            SELECT near.*, EXISTS (
+                SELECT 1 FROM article_chunks t WHERE t.article_id = near.article_id AND t.lang = 'zh') AS translated
+            FROM (
+                SELECT s.article_id, s.kind, s.n, s.said, s.embedding, s.embedding <=> %(qv)s::{kind} AS dist
+                FROM statement_embeddings s JOIN articles a ON a.id = s.article_id
+                WHERE s.model = %(embedding_model)s AND {where}
+                ORDER BY dist
+                LIMIT {NEAREST}
+            ) near
+            WHERE near.dist <= {1 - NEAR}
         ) k
         CROSS JOIN LATERAL (
             SELECT e.ord, {embeddings.fresh_embedding_sql()} AS fresh
@@ -73,17 +73,18 @@ def nearest(
             JOIN article_chunks c ON c.article_id = e.article_id AND c.ord = e.ord
             JOIN articles a ON a.id = e.article_id
             WHERE e.article_id = k.article_id AND e.model = %(embedding_model)s AND {current_chunk_sql()}
-            ORDER BY e.embedding <=> {towards}
+                AND (c.lang <> '' OR NOT k.translated)
+            ORDER BY e.embedding <=> (k.embedding + %(qv)s::{kind})
             LIMIT 1
         ) l
         WHERE l.fresh
         ORDER BY k.dist
         """,
-        {**params, "qv": vector, "embedding_model": model, "nearest": limit},
+        {**params, "qv": vector, "embedding_model": model},
     ).fetchall()
     found: dict[tuple[int, int], Told] = {}
     for row in rows:
-        found.setdefault((row["article_id"], row["ord"]), Told(float(row["sim"]), row["said"], row["kind"], row["n"]))
+        found.setdefault((row["article_id"], row["ord"]), Told(row["said"], row["kind"], row["n"]))
     return found
 
 

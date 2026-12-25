@@ -334,8 +334,6 @@ class Passage:
     books: str = ""
     # 问题点了公司，这段没写到它，所在的文章也不是专门讲它的（score_rows）。
     aside: bool = False
-    # 靠哪一句短句找来的（statements），空的是直接找到的。
-    said: str = ""
 
     @property
     def url(self) -> str:
@@ -2714,7 +2712,7 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
 def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
     aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
-    drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(), told: bool = False,
+    drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(),
 ) -> tuple[list[dict], dict[tuple[int, int], float] | None]:
     """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
 
@@ -2746,14 +2744,13 @@ def semantic_candidates(
                                model=model, official=official)
                 for _text, other in extra if other is not None
             ]
-            by_said = _by_said(conn, kind, embeddings.literal(vector), scope, company_ids, model) if told else {}
     except Exception as exc:  # 向量这一路出错不能拖垮检索：退回只用关键词。
         embeddings.logger.warning("语义召回失败，只用关键词：%s", exc)
         return rows, None
     if embeddings.model_name() != model:
         return rows, None
     have = {(row["article_id"], row["ord"]): row for row in rows}
-    found_keys = list(dict.fromkeys([*sims, *(key for found in aspect_sims for key in found), *by_said]))
+    found_keys = list(dict.fromkeys([*sims, *(key for found in aspect_sims for key in found)]))
     fetched = {(row["article_id"], row["ord"]): dict(row)
                for row in _rows_for_keys(conn, [key for key in found_keys if key not in have])}
     # 正文几乎没字的块（只有链接、图片文件名），向量就是文章标题和章节标题的向量：标题和问题沾边，它就排在最前，
@@ -2768,19 +2765,8 @@ def semantic_candidates(
     for found in aspect_sims:
         for key, value in _scores_apart(found, filed).items():
             scores[key] = max(scores.get(key, 0.0), ASPECT_WEIGHT * value)
-    for key, value in semantic_scores({key: one.sim for key, one in by_said.items() if key in known}).items():
-        if statements.WEIGHT * value > scores.get(key, 0.0):
-            scores[key] = statements.WEIGHT * value
-            known[key]["said"] = by_said[key].said
     rows = list(rows) + [row for key, row in fetched.items() if scores.get(key, 0.0) > 0]
     return _prefer_translation(rows, _phrases(query)), scores
-
-
-def _by_said(conn, kind: str, vector: str, scope: Scope, company_ids: list[int], model: str) -> dict:
-    if not statements.WEIGHT or not statements.ready(conn):
-        return {}
-    where, params = _vector_filter(scope, company_ids or None)
-    return statements.nearest(conn, kind, vector, where, params, model, statements.NEAREST)
 
 
 # 算「正文有没有字」时不算的：链接、图片和附件的文件名，截图的默认名（飞书导出的「截屏2025-06-08 19.36.10.png」、
@@ -3584,7 +3570,6 @@ def score_rows(
                 companies=covered,
                 mechanism=mechanism,
                 aside=aside,
-                said=row.get("said") or "",
             )
         )
     return fuse_semantic(passages, multipliers, official, full=total_weight)
@@ -4606,6 +4591,7 @@ class Fragment:
     zh: tuple[str, ...] = ()  # quotes 是英文的，配的中文，一条一行
     aside: bool = False  # 没写到问的那样东西（FragmentResult.lacking），只是意思相近
     beyond: bool = False  # 公司自己的文件摆够了几段以后多出来的（_few_official），排在写到它的那几段最后
+    said: str = ""  # 靠哪一句短句找来的（_told_elsewhere），空的是直接找到的
 
     @property
     def first(self) -> int:
@@ -4646,6 +4632,7 @@ class FragmentResult:
     partly: tuple[str, ...] = ()  # 那几段里只写着它的哪几个词（_partly）
     others: int = 0  # 列表末尾有几段是这样的
     by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
+    told: int = 0  # 第一页最后多摆了几段（_told_elsewhere），total 里算着
 
 
 def _lang_group(ord_: int) -> int:
@@ -5066,10 +5053,72 @@ def _besides_companies(query: Query, text: str) -> bool:
     return any(char.isalnum() and char not in "的对吗呢啊吧嘛么了" for char in text)
 
 
+# 第一页最多多摆几段靠短句找来的。小模型多读一段要多花百分之一秒多；12 段比 8 段，395 个问法里只多换了一题的前五段。
+TOLD_ELSEWHERE = 8
+
+
+def _told_elsewhere(conn, sources, query: Query, meant: str, scope: Scope, page: list[Fragment]) -> list[Fragment]:
+    """第一页（page）没摆，AI 读文章时写下的短句却说中了问题的几段原文（statements），近的在前。
+
+    作者换了一种说法讲的，按词、按意思都排不上来，它的分没法和别的比：接在第一页最后，先后等小模型读过再定。问的是哪家公司、
+    哪样东西，原文或者短句得写着它。
+    """
+    kind = embeddings.ready(conn)
+    vector = embeddings.query_vector(meant) if kind else None
+    if vector is None or not statements.ready(conn):
+        return []
+    asked = [term for term in query.terms
+             if term.kind == "company" or term.named and not (term.person and query.companies)]
+    counts = [count for term in asked for _form, count in _counters(term)]
+    companies = {term.company_id for term in asked if term.company_id is not None}
+    where, params = _vector_filter(scope, sorted(companies))
+    try:
+        with conn.transaction():
+            found = statements.nearest(conn, kind, embeddings.literal(vector), where, params, embeddings.model_name())
+    except Exception as exc:  # 这几段没找成，第一页照原来的摆。
+        embeddings.logger.warning("靠短句没找成：%s", exc)
+        return []
+
+    def about(row: dict, told: statements.Told) -> bool:
+        text = "\n".join((row["title"] or "", row["heading"] or "", row["body"], told.said))
+        return not asked or told.kind == "view" and told.n in companies or any(
+            count(text, text.lower()) for count in counts)
+
+    beside: dict[int, list[Fragment]] = defaultdict(list)
+    for fragment in page:
+        beside[fragment.article_id].append(fragment)
+
+    def fits(article_id: int, ord_: int) -> bool:
+        """这一块还没摆，这一篇也没摆够；一篇只用一种语言，图片文字不算。"""
+        return len(beside[article_id]) < FRAGMENT_PER_ARTICLE and not any(
+            one.first <= ord_ <= one.last or len({_lang_group(one.first), _lang_group(ord_)} - {OCR_ORD_BASE}) > 1
+            for one in beside[article_id])
+
+    rows = {(row["article_id"], row["ord"]): row
+            for row in _rows_for_keys(conn, [key for key in found if fits(*key)]) if not thin_text(row)}
+    marks = mechanism_scores(conn, list(rows.values()))
+    more = []
+    for key, told in found.items():
+        if key in rows and about(rows[key], told):
+            one = replace(_passage_from_row(rows[key]), mechanism=marks.get(key))
+            more.append(Fragment(
+                one.article_id, one.title, one.source_id, one.published_at, one.heading or "", one.lang, one, [one],
+                score=0.0, semantic_hit=True, said=told.said))
+    out: list[Fragment] = []
+    for fragment in _distinct_fragments([*page, *_own_first(conn, sources, query, more)]):
+        if fragment.said and fits(fragment.article_id, fragment.first):
+            beside[fragment.article_id].append(fragment)
+            out.append(fragment)
+    return out[:TOLD_ELSEWHERE]
+
+
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
+    told: bool = False,
 ) -> FragmentResult:
-    """检索页默认：按片段列。只在一篇里找（scope.article_id）时不封顶，by_position 按原文顺序排。"""
+    """检索页默认：按片段列。只在一篇里找（scope.article_id）时不封顶，by_position 按原文顺序排。
+
+    told：第一页最后多摆几段靠短句找来的（_told_elsewhere）。"""
     company_rows = load_company_rows(conn)
     query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
@@ -5086,7 +5135,7 @@ def search_fragments(
     semantic: dict[tuple[int, int], float] | None = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official, told=True,
+            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
         )
     scored = score_rows(
         conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
@@ -5103,7 +5152,7 @@ def search_fragments(
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
     fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
     counts = full_match_counts(conn, query, effective)
-    lacking = ""
+    lacking, extra = "", []
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
         article_total = len(listed)
@@ -5127,9 +5176,18 @@ def search_fragments(
                 aside = authored if listed else authored or aside
             listed += aside[:max(0, ASIDE_UP_TO - len(listed))]
         article_total = 0
+        # 库里写到它的本来就没几段（lacking）的，都摆出来了；问哪一年、最近的，要看什么时候说的，短句不管时间。
+        dated = query.years or query.recent or query.timeline
+        if told and semantic and not (lacking or dated or filings_wanted(query, effective, official)):
+            extra = _told_elsewhere(conn, sources, query, meant.raw, within, listed[:limit])
+            taken = {(one.article_id, one.first) for one in extra}
+            listed[limit:] = extra + [
+                one for one in listed[limit:]
+                if taken.isdisjoint((block.article_id, block.ord) for block in one.blocks)]
     article_sources = {f.article_id: f.source_id for f in listed}
+    start = offset and offset + len(extra)
     return FragmentResult(
-        fragments=listed[offset : offset + limit],
+        fragments=listed[start : offset + len(extra) + limit],
         total=len(listed),
         articles=len(article_sources),
         terms=query.highlight_terms(),
@@ -5143,4 +5201,5 @@ def search_fragments(
         partly=_partly(query, [fragment for fragment in listed if fragment.aside], semantic is None),
         others=sum(fragment.aside for fragment in listed),
         by_words=semantic is None,
+        told=len(extra),
     )

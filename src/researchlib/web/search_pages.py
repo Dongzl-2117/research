@@ -224,13 +224,14 @@ def around(request: Request, conn, sources, params: dict, query: str) -> dict:
 def _passages(conn, settings, sources, scope, base: dict, query: str, number: int, by_position: bool) -> dict | None:
     by_id = _source_map(sources)
     found = search_fragments(
-        conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE, by_position=by_position
+        conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE, by_position=by_position,
+        told=True,
     )
     if not (found.query and found.query.terms):
         return None
     zone = settings.display_timezone
     fragments = found.fragments
-    current, pages, _offset = page_window(found.total, number, PAGE_SIZE)
+    current, pages, _offset = page_window(found.total - found.told, number, PAGE_SIZE)
     inside = scope.article_id is not None
     official = official_ids(sources)
     groups, filed = found.query.snippet_groups(), found.query.snippet_groups(filing=True)
@@ -326,7 +327,7 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
             fragment, room = (fragment, room - 1) if room else (replace(fragment, beyond=True), 0)
         after.append((fragment, shown))
     after.sort(key=lambda one: _kind(one[0]))
-    kept = [*ahead, *after][:PAGE_SIZE - len(own)]
+    kept = [*ahead, *after][:PAGE_SIZE + found.told - len(own)]
     articles = {fragment.article_id for fragment, _shown in laid}
     left = {fragment.article_id for fragment, _shown in kept} | said
     found = replace(
@@ -395,11 +396,10 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
         shown = readable.quoted(lines, fragment.quotes)
     elif fragment.near:
         shown = readable.excerpt(lines, fragment.groups, near=fragment.near, skip=footnote)
-    elif fragment.peak.said:
-        # 靠短句找来的，从原文讲那句话的地方摆起；问的词写没写全不算数。
-        shown = replace(readable.excerpt(
-            lines, readable.told_in(lines, fragment.peak.said, groups), near=fragment.peak.body or "", told=told,
-        ), answers=0.0)
+    elif fragment.said:
+        # 靠短句找来的，从原文讲那件事的地方摆起。它是换了一种说法写的，问的词写没写全不算。
+        shown = replace(
+            readable.excerpt(lines, readable.told_in(lines, fragment.said, groups), told=told), answers=0.0)
     else:
         shown = readable.excerpt(
             lines, groups, near=fragment.peak.body or "", told=told, asked=asked, skip=footnote if filing else None)

@@ -33,7 +33,7 @@ STORY = f"""## 门口的小店
 """
 # 写着「熟客」、意思也沾边的，够摆满一页。
 FILLERS = [
-    f"第 {n} 家铺子的熟客一个月来两回，买的东西和去年差不多，天冷的时候少一些，过年前后多一些。" for n in range(30)
+    f"第 {n} 家好利来的熟客一个月来两回，买的东西和去年差不多，天冷的时候少一些，过年前后多一些。" for n in range(30)
 ]
 
 
@@ -42,13 +42,13 @@ def _vectors(texts):
     out = []
     for text in texts:
         head = [0.0, 0.0, 0.0, 0.1]
-        if text == QUESTION:
+        if text.endswith(QUESTION):
             head = [1.0, 0.0, 0.0, 0.0]
-        elif text == POINT:
+        elif text.endswith(POINT):
             head = [0.95, 0.31, 0.0, 0.0]
         elif KEPT in text:
             head = [0.1, 0.99, 0.0, 0.0]
-        elif "铺子的熟客" in text:
+        elif "好利来的熟客一个月" in text:
             head = [0.6, 0.0, 0.8, 0.0]
         out.append(head + [0.0] * (embeddings.DIM - 4))
     return out
@@ -56,7 +56,7 @@ def _vectors(texts):
 
 @pytest.fixture()
 def shop(conn, settings, tmp_path, monkeypatch):
-    """王小明写了一篇小店的故事，李四写了三十段泛泛的。返回（打开搜索页的函数, 给那篇写摘要的函数）。"""
+    """王小明写了一篇小店的故事，李四写了三十段泛泛的。返回（打开搜索页的函数, 写摘要的函数，不说哪篇就是小店那篇）。"""
     if embeddings.column_type(conn) is None:
         pytest.skip("测试库没有 pgvector")
     path = tmp_path / "said-sources.yaml"
@@ -70,12 +70,13 @@ def shop(conn, settings, tmp_path, monkeypatch):
         ], data_dir=settings.data_dir, archive_files=len(texts), images_in_archive=0, errors=[])
     conn.commit()
     reset_stats_cache()
-    story = conn.execute("SELECT * FROM articles WHERE source_id = 'said-a'").fetchone()
 
-    def write(*points):
+    def write(*points, title="随手记第 0 篇", source="said-a"):
+        article = conn.execute(
+            "SELECT * FROM articles WHERE source_id = %s AND title = %s", (source, title)).fetchone()
         told = json.dumps({"summary": "一家小店", "points": points, "tags": []}, ensure_ascii=False)
         monkeypatch.setattr(digest, "chat", lambda *_args, **_more: (told, "test"))
-        digest.digest_article(conn, settings, story, "王小明")
+        digest.digest_article(conn, settings, article, "王小明")
 
     with TestClient(create_app(replace(settings, sources_path=path))) as client:
         rerank.use_scorer(None)
@@ -97,18 +98,55 @@ def _kept(conn):
 
 
 def test_what_the_text_tells_in_other_words_is_found_through_the_digest(shop, conn):
-    """那一段没写「熟客」「舍不得」，向量也离得远，按词、按意思都进不了第一页。摘要一写好就找得到，
+    """那一段没写「熟客」「舍不得」，向量也离得远，按词、按意思都找不到。摘要一写好，第一页最后就多摆着它，
     从讲那件事的地方摆起；摘要的话不摆出来。"""
     look, write = shop
-    before = look()
-    assert len(before) == 20 and not any("消费记录" in one for one in before)
+    before, rest = look(), look(page=2)
+    assert (len(before), len(rest)) == (20, 10) and not any("消费记录" in one for one in before + rest)
     write(OTHER_POINT, POINT)
-    found = [one for one in look() if "消费记录" in one]
-    assert len(found) == 1 and "换一家得从头积起" in found[0] and "熟客舍不得走" not in found[0]
+    *others, found = look()
+    assert others == before and look(page=2) == rest
+    assert "换一家得从头积起" in found and "熟客舍不得走" not in found
     # 只在别人名下找的，不把他的带进来；整篇不展示的也一样。
     assert not any("消费记录" in one for one in look(source="said-b"))
     conn.execute("UPDATE articles SET raw_meta = raw_meta || '{\"hidden\": true}' WHERE source_id = 'said-a'")
     conn.commit()
+    assert not any("消费记录" in one for one in look())
+
+
+def test_one_from_a_later_page_is_not_shown_twice(shop):
+    look, write = shop
+    first, later = look(), look(page=2)
+    write(POINT, title=re.search(r"随手记第 \d+ 篇", later[3])[0], source="said-b")
+    assert look() == [*first, later[3]] and look(page=2) == [*later[:3], *later[4:]]
+
+
+def test_the_small_model_says_where_it_goes(shop):
+    """它的分没法和别的比，先接在最后：小模型读过说答得上，才往前挪。"""
+    look, write = shop
+    write(POINT)
+    read = []
+
+    def scorer(question, passages):
+        read.append((question, len(passages)))
+        return lambda: [9.0 if "消费记录" in one else 0.0 for one in passages]
+
+    rerank.use_scorer(scorer)
+    assert "消费记录" in look()[0] and read == [(QUESTION, 21)]
+    rerank.use_scorer(lambda _question, passages: lambda: [0.0] * len(passages))
+    assert "消费记录" in look()[-1]
+
+
+def test_a_note_about_something_else_is_not_used(shop, conn):
+    """问的是哪样东西的，原文或者短句得写着它；离得远的不要；问哪一年的不要，短句不管时间。"""
+    look, write = shop
+    write(POINT)
+    assert any("消费记录" in one for one in look())
+    for words in (f"2025年{QUESTION}", f"好利来的{QUESTION}"):
+        assert not any("消费记录" in one for one in look(words)), words
+    write(POINT.replace("熟客", "好利来的熟客"))
+    assert any("消费记录" in one for one in look(f"好利来的{QUESTION}"))
+    write(OTHER_POINT)
     assert not any("消费记录" in one for one in look())
 
 
