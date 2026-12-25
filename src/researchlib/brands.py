@@ -266,11 +266,11 @@ MIXED = """
 
 # 小写的是平常的词：box、target、visa（签证）。一段话里大小写一字不差才算写到。
 CASED = frozenset("""
-Affirm ARM Arm Booking Box Cadence Canon Circle Clubhouse Cohere Coherent Converse Cruise Cursor Discord EA Epic Fiat
-Ford GAP Gap GE GM Grab Grok HP Lark LINE Lovable Lucid MANNER Manner Micron Nest Notion Oracle Paramount Plaid Runway
-Signal Slack Snap Soul Sprint Square Steam Stripe Switch Target Telegram Tidal Unity UPS Valve Vanguard Vans Visa
-Workday Zoom
-""".split())
+Affirm ARM Arm ASICS Booking Box Cadence Canon Circle Clubhouse Cohere Coherent Converse Cruise Cursor Discord EA
+Epic Fiat Ford GAP Gap GE GM Grab Grok HP Lark LINE Lovable Lucid MANNER Manner Micron Nest Notion Oracle Paramount
+Plaid Runway Signal Slack Snap Soul Sprint Square Steam Stripe Switch Target Telegram Tidal Unity UPS Valve Vanguard
+Vans Visa Workday Zoom
+""".split()) | {"On Running", "Scale AI"}
 
 LINES = [
     item.split("=") for line in LISTED.strip().split("\n") for item in re.sub(r"^[^：]+：", "", line).split("、")]

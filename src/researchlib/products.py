@@ -95,7 +95,15 @@ _KNOWN = _read(OWNED)
 _ANY = re.compile("|".join(
     (r"(?<![a-z0-9])" if name[0].isascii() else "") + re.escape(name) + (r"(?![a-z0-9])" if name[-1].isascii() else "")
     for name in sorted(_KNOWN, key=len, reverse=True)))
-_BRANDS = frozenset(name for name in _KNOWN if [one[:2] for one in brands.named(name)] == [(0, len(name))])
+
+
+def outside(name: str) -> list[str]:
+    """整个就是牌子名单里的一家公司、一个牌子（「华为」「OpenAI」），给出名单里的几种写法。"""
+    found = brands.named(name)
+    return found[0][2] if [one[:2] for one in found] == [(0, len(name))] else []
+
+
+_BRANDS = frozenset(name for name in _KNOWN if outside(name))
 
 
 def known(name: str) -> bool:
