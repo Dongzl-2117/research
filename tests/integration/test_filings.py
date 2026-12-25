@@ -1069,8 +1069,88 @@ def test_a_plain_search_puts_the_company_after_three_authors(conn, site, setting
     for words in ("泡泡玛特面临哪些竞争对手", "讲讲泡泡玛特的竞争对手，强不强", "泡泡玛特的竞争对手厉害吗"):
         assert own(words) == [rivals], words
     # 没问这些、几家不是拿来比的、问的是作者怎么看、还问了它没讲到的。
-    assert not any(map(own, ("泡泡玛特", "泡泡玛特的存货", "腾讯投资泡泡玛特的竞争对手", "方伟说的泡泡玛特竞争对手",
+    assert not any(map(own, ("泡泡玛特", "腾讯投资泡泡玛特的竞争对手", "方伟说的泡泡玛特竞争对手",
                              "泡泡玛特在美国的竞争对手")))
+
+
+def test_a_plain_search_for_a_number_shows_where_the_latest_report_gives_it(conn, site, settings):
+    """没提「财报」，只写一个数的（「泡泡玛特 毛利率」）：作者写到的多半是前两年的，摆最近的财报里报它的那一处。
+
+    别处找得到公司自己的话的，不拿数来顶。问为什么变的，写着原因才摆；没报这一样的、没配中文的英文句子，不摆。
+    """
+    def books(sales: str, cost: str, stock: str) -> str:
+        rows = ("（人民币千元） | 2026年 | 2025年", "--- | --- | ---", f"收入 | {sales}", f"营业成本 | {cost}",
+                f"存货 | {stock}", "会员费收入 | 90,000 | 70,000", "期内溢利 | 910,000 | 720,000")
+        return "\n".join(f"| {row} |" for row in rows)
+
+    better, worse = (
+        f"毛利率由去年同期的 {before}% {way}至 {after}%，主要由于{why}。" for before, way, after, why in (
+            ("40.0", "上升", "42.0", "换了便宜的伞骨"), ("45.0", "下降", "41.0", "旺季打折卖了旧款")))
+    english = "The gross margin was 42.0% in the quarter, up from the 40.0% of the year before."
+    staff = "于2026年9月30日，本集团有 8,204 名雇员。"
+    told = {
+        "q3.pdf": [books("5,000,000 | 4,000,000", "2,900,000 | 2,400,000", "812,000 | 610,000"), better, staff],
+        "h1.pdf": [books("3,000,000 | 3,100,000", "1,770,000 | 1,705,000", "777,000 | 590,000"), worse]}
+    plain = site.runner
+
+    def runner(*args, url, **more):
+        filler = "门店的陈列按季节更换，店员每月培训一次。" * 40
+        chapters = (f"## 第{at}节\n\n{part}\n\n## 门店管理 › {at}\n\n{filler}"
+                    for at, part in enumerate(told[url.rsplit("/", 1)[-1]], 1))
+        return replace(plain(*args, url=url, **more), body_md="\n\n".join(chapters))
+
+    def crawled(*companies) -> None:
+        conn.execute("DELETE FROM articles WHERE source_id = %s", (SOURCE,))
+        conn.commit()
+        site.crawl(conn, companies=(COMPANY, *companies))
+
+    def own(words: str) -> list[str]:
+        return _in_its_words(conn, settings, words)
+
+    site.runner = runner
+    crawled()
+    assert own("泡泡玛特 毛利率") == own("泡泡玛特的毛利率是多少") == own("泡泡玛特 毛利率为什么上升") == [better]
+    assert own("泡泡玛特 员工人数") == [staff]
+    stock, = own("泡泡玛特 存货")
+    assert "存货：2026年 812,000；2025年 610,000" in stock
+    sales, = own("泡泡玛特 收入")
+    assert "收入：2026年 5,000,000；2025年 4,000,000" in sales and "期内溢利：2026年 910,000" in sales
+    for words in ("泡泡玛特 存货为什么增加", "泡泡玛特 收入为什么增长", "泡泡玛特 研发费用", "泡泡玛特 门店",
+                  "方伟 泡泡玛特 毛利率"):
+        assert own(words) == [], words
+    asked = "泡泡玛特的会员费贵吗"
+    assert ["会员费收入：2026年 90,000" in said for said in own(asked)] == [True]
+    # 有公司自己讲它的话的，先摆：小标题就叫它的，写成一句话问、去掉虚词才找到的，都不拿一行数来顶。
+    newest, company = _filed(conn)["泡泡玛特", "2026-09-30:Q"]
+    in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
+        "company_id": company, "version": 1, "filings": [newest], "status": "ok", "stats": {}, "words": [
+            {"name": name, "article_id": newest, "ord": 40, "title": "", "text": "", "said": staff, "zh": ""}
+            for name in ("业务：毛利率", "业务：会员")]})
+    assert own("泡泡玛特 毛利率") == own(asked) == [staff]
+    conn.execute(f"DELETE FROM {on_subjects.TABLE}")
+
+    # 两家一起问的，一家摆一段，不会两段都是头一家的。
+    crawled(Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1)))
+    both = _filed(conn)
+    sources, rows = enabled_sources(load_sources(settings.sources_path)), load_company_rows(conn)
+    query = retrieval.analyze(conn, "泡泡玛特和腾讯谁更赚钱", sources, company_rows=rows)
+    found = retrieval.in_its_words(
+        conn, query, Scope(source_ids=[source.id for source in sources]), retrieval.official_ids(sources))
+    assert [one.article_id for one in found] == [both[name, "2026-09-30:Q"][0] for name in ("泡泡玛特", "腾讯")]
+
+    # 几份都只报营业成本，没报毛利率：点名要看财报的摆营业成本；没点名的不摆，拿它顶毛利率，读者还得自己算。
+    cost = "营业成本占收入百分比由去年同期的 60.0% 减少至 58.0%，主要由于换了便宜的伞骨。"
+    told = dict.fromkeys(told, [cost])
+    crawled()
+    assert own("泡泡玛特 毛利率") == [] and _asked_for(conn, settings, "泡泡玛特财报 毛利率")[0][1] == cost
+    # 英文的句子没配中文，不摆；表格的行名配着中文，摆。
+    told = dict.fromkeys(told, [english])
+    crawled()
+    assert own("泡泡玛特 毛利率") == [] and _asked_for(conn, settings, "泡泡玛特财报 毛利率")[0][1] == english
+    table = ("（in millions〔百万美元〕） | 2026 | 2025", "--- | --- | ---", "Gross margin〔毛利率〕 | 42.0% | 40.0%")
+    told = dict.fromkeys(told, ["\n".join(f"| {row} |" for row in table)])
+    crawled()
+    assert "Gross margin〔毛利率〕：2026 42.0%；2025 40.0%" in own("泡泡玛特 毛利率")[0]
 
 
 def test_words_that_do_not_tell_are_left_out_of_a_plain_search(conn, site, settings):
@@ -1219,12 +1299,15 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
         asked = _asked_for(conn, settings, "泡泡玛特财报 积木怎么赚钱")
         assert [said for _id, said, _zh in asked if at_cost in said] == found
     # 问的是财报里报的一个数，小标题就叫它的才摆；切成两个词的（「积木」「收入」），小标题里得连着写。问它增长的不摆。
+    # 小标题对不上、报表里报着它的，摆报表里那几行。
+    row = "积木：2026年 500,000；2025年 600,000"
     for asked, part, found in (
-            ("员工", "业务：员工、伙伴", [at_cost]), ("员工", "业务：员工培训", []), ("员工", "长处", []),
-            ("员工 增长", "业务：员工", []), ("积木 增长", "业务：积木", []),
-            ("积木收入", "业务：积木收入", [at_cost]), ("积木收入", "业务：积木、收入", []),
-            ("积木收入", "业务：积木", [])):
-        assert shown(f"泡泡玛特 {asked}", (part, at_cost, "员工买积木，按成本价算。"), table=on_subjects) == found
+            ("员工", "业务：员工、伙伴", at_cost), ("员工", "业务：员工培训", ""), ("员工", "长处", ""),
+            ("员工 增长", "业务：员工", ""), ("积木 增长", "业务：积木", row),
+            ("积木收入", "业务：积木收入", at_cost), ("积木收入", "业务：积木、收入", row),
+            ("积木收入", "业务：积木", row)):
+        said = shown(f"泡泡玛特 {asked}", (part, at_cost, "员工买积木，按成本价算。"), table=on_subjects)
+        assert len(said) == bool(found) and all(found in one for one in said), (asked, part)
     # 没问风险，讲风险的不摆；没配中文的英文不摆。
     assert shown("泡泡玛特 积木", ("风险", at_cost, "积木卖不动。"), table=on_subjects) == []
     assert shown("泡泡玛特 building blocks", ("引流", at_cost, "")) == []
@@ -1258,9 +1341,9 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
         *ahead, (_id, figures, _zh) = _asked_for(conn, settings, words, **within)
         assert [said for _id, said, _zh in ahead] == first and "积木：2026年 500,000" in figures
     # 问报表上一项的也只给数。
-    assert shown("泡泡玛特 存货", ("备货", at_cost, "存货里最多的是积木。")) == []
     (_id, stock, _zh), = _asked_for(conn, settings, "泡泡玛特财报 存货")
     assert "存货：2026年 700,000" in stock
+    assert shown("泡泡玛特 存货", ("备货", at_cost, "存货里最多的是积木。")) == [stock]
     # 讲收入、利润多了少了多少的，那里不摆：跟着的就是数。
     assert shown("泡泡玛特 积木", both[1]) == [at_cost]
     monkeypatch.setattr(in_their_words, "moved", lambda said: said == at_cost)

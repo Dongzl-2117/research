@@ -94,6 +94,7 @@ from researchlib.filings.glossary import as_filed
 from researchlib.filings.split import BUSINESS as BY_BUSINESS
 from researchlib.filings.subjects import EARNING, RISKS, RIVALS, Subject
 from researchlib.filings.topic import (
+    CAUSE,
     TOLD,
     Groups,
     Told,
@@ -1936,7 +1937,7 @@ def in_its_words(
     读不下去。不进排序，摆在哪由搜索页定。
 
     写成一句话问一块业务的（「迪士尼为什么要造这么多邮轮」），照原话找不到、找到的只是顺带写到它（passing），就照「迪士尼
-    邮轮」再找一遍（again）。
+    邮轮」再找一遍（again）。还是没有、问的是一个数的（「小米 毛利率」），给最近的财报里报它的那一处（_the_number）。
     """
     if query.authors or query.author_intent or not (query.companies or products.named(query.raw)):
         return []
@@ -1974,6 +1975,8 @@ def in_its_words(
             if found and not found[0].passing:
                 return found
             own = own or found
+    if again and own == [] and plain.asks_a_number(said):
+        own = _the_number(conn, query, said, scope, official, company_rows)
     return own
 
 
@@ -2234,6 +2237,35 @@ def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list
                 as_filed(body := rows[told.at]["body"])) and not business.empty(body, told.near):
             return [_ahead([rows[told.at]], near=told.near, score=TOLD, answer=True)]
     return []
+
+
+def _the_number(
+    conn, query: Query, said: str, scope: Scope, official: frozenset[str], company_rows: list[dict],
+) -> list[Fragment]:
+    """问的是公司报的一个数（「小米 毛利率」）：最近的财报里报它的那一处，就是搜「小米财报 毛利率」的头一段。
+
+    作者写到的数多半是前两年的。先摆出来的几句里得写着问的这个数：百度、网易只报营业成本，拿它顶毛利率，读者还得自己算。
+    问为什么变的，得写着原因。没配中文的英文句子不摆，表格的行名配着中文，摆。
+    """
+    this = query.companies[0]["id"]
+    others = {number for _start, _end, number in cached_matcher("aho", company_rows).spans(query.raw)} - {this}
+    named = replace(query, raw=f"{_unnamed(query.raw, company_rows, others)} 财报")
+    ahead, within = _filings_ahead(conn, named, scope, official, company_rows, alone=False)
+    own = next(iter(ahead), None)
+    if own is None:
+        return []
+    lines = own.quotes or (own.near,)
+    if not is_chinese(as_filed(own.peak.body)) and not all(map(filing_row, lines)):
+        return []
+    if asks_why(query.raw):
+        return [own] if any(CAUSE.search(line) for line in lines) else []
+    if not within:  # 只问收入、利润的，摆的是主要数字
+        return [own]
+    told = [line.casefold() for line in lines if any(map(str.isdigit, line))]
+    asked = [forms for _weight, forms in metrics(_part(query, said))]
+    if not told or not asked and own.score < TOLD:
+        return []
+    return [own] if all(any(form.casefold() in line for form in forms for line in told) for forms in asked) else []
 
 
 def _under_its_name(conn, query: Query, thing: str, said: str, papers: Iterable[dict]) -> list[Fragment]:
