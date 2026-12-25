@@ -345,7 +345,8 @@ def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
     """论点文字里的「v460」换成读得懂的出处：作者和日期，连到那篇文章。
 
     前面紧挨着这位作者的名字（「方伟v533承认」「方伟在v709称」）或者在括号里（「（v112、v314）」）时只写日期，
-    免得名字说两遍。时间线上找不到的编号（那条观点后来没了）写成「另一篇」，不给链接。其余文字照样转义。
+    后面紧跟着名字的（「v533 方伟认为」）那个名字不再写，免得说两遍。时间线上找不到的编号（那条观点后来没了）
+    写成「另一篇」，不给链接。其余文字照样转义。
     """
     text = str(text or "")
     out: list[str] = []
@@ -361,10 +362,16 @@ def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
         else:
             head = text[: match.start()]
             last = head[-1:] if head else ""
-            named = head.rstrip(REF_FILLERS).endswith(view.get("author") or "\0")
+            author = view.get("author") or "\0"
+            named = head.rstrip(REF_FILLERS).endswith(author)
             bare = named or (last != "" and last in "（(") or (was_bare and before == "、")
             out.append(_ref_link(view, bare=bare))
             was_bare = bare
+            # 「v460 方伟认为」：名字链接里已经有了，后面那个不再写。
+            rest = text[match.end() :].lstrip()
+            if not bare and rest.startswith(author):
+                cursor = len(text) - len(rest) + len(author)
+                continue
         cursor = match.end()
     out.append(escape(text[cursor:]))
     return Markup("".join(out))

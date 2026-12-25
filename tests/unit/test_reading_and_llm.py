@@ -426,6 +426,82 @@ def test_one_view_is_not_attached_to_every_thesis():
     assert len(parsed) <= 2
 
 
+def test_a_view_named_in_the_disagreement_stays_under_that_argument():
+    """这一篇主要在讲别的，照匹配分会归到那一条去；可是分歧里点了它的名，拿走就只剩一边。"""
+    outsourced = "只卖糖浆，瓶子和装瓶都交给外包，自己几乎不占资本"
+    views = [
+        _view(1, "作者甲", "positive", 1, judgment="往后的增长要靠提价", quote="增长要靠提价"),
+        _view(2, "作者乙", "positive", 2, judgment="提价会是增长的主要来源", quote="提价会是增长的主要来源"),
+        _view(3, "作者丙", "positive", 3, judgment=outsourced + "，增长也靠喝的人变多", quote="瓶子和装瓶都交给外包"),
+        _view(4, "作者甲", "positive", 4, judgment="糖浆利润高，瓶子交给外包", quote="瓶子交给外包"),
+    ]
+    price = {"title": "增长要靠提价", "judgment": "提价是增长的主要来源",
+             "sources": _sources(support=[1, 2], oppose=[3])}
+    asset = {"title": "几乎不占资本", "judgment": outsourced, "sources": _sources(support=[3, 4])}
+    named, other = _parsed(
+        views, {**price, "disagreement": "v1 认为增长要靠提价；v3 认为增长靠喝的人变多"}, asset)
+    assert named["against"] == [3] and named["disagreement"] and sorted(other["for"]) == [3, 4]
+    # 没点名的照旧归到更像的那一条，写着的分歧也就没有人站在另一边。
+    plain, other = _parsed(views, {**price, "disagreement": "有人认为增长不靠提价"}, asset)
+    assert plain["against"] == [] and plain["disagreement"] == "" and sorted(other["for"]) == [3, 4]
+
+
+def test_arguments_do_not_take_each_others_last_articles():
+    """一家公司只有五篇、一位作者写的，两条论点各引三篇。都讲到的那一篇更像后一条，拿走了前一条就只剩两篇，摆不出来。"""
+    both = "铁路和港口都是自己的，成本低；股价这两年涨到位了，现在买不便宜"
+    views = [
+        _view(1, "作者甲", "positive", 1, judgment="挖煤运煤连成一条线，成本全行业最低", quote="成本全行业最低"),
+        _view(2, "作者甲", "positive", 2, judgment="煤价低的时候别家亏，它成本最低还赚钱", quote="它成本最低还赚钱"),
+        _view(3, "作者甲", "mixed", 3, judgment=both, quote="股价这两年涨到位了"),
+        _view(4, "作者甲", "mixed", 4, judgment="股价涨到位了，等便宜了再买", quote="等便宜了再买"),
+        _view(5, "作者甲", "mixed", 5, judgment="现在买不便宜，股息也就四个点", quote="现在买不便宜"),
+    ]
+    cheap = {"title": "成本全行业最低", "judgment": "铁路港口是自己的，成本最低",
+             "sources": _sources(support=[1, 2, 3])}
+    price = {"title": "股价已经涨到位", "judgment": "股价这两年涨到位，现在买不便宜",
+             "sources": _sources(support=[3, 4, 5])}
+    assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 3], [3, 4, 5]]
+    # 前一条另有第四篇撑着，都讲到的那一篇就归更像的那一条。
+    views.append(_view(6, "作者甲", "positive", 6, judgment="自己有铁路，运煤的成本低一截", quote="运煤的成本低一截"))
+    cheap["sources"] = _sources(support=[1, 2, 3, 6])
+    assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 6], [3, 4, 5]]
+
+
+def test_an_argument_with_too_few_left_gives_its_articles_back():
+    """一篇最多挂两条论点。三条都靠它撑着，摆不下最后一条；前两条的引用一篇不少。"""
+    shared = "会员费撑着利润，自有品牌卖得便宜，开店又很慢"
+    views = [
+        _view(1, "作者甲", "positive", 1, judgment=shared, quote="会员费撑着利润"),
+        _view(2, "作者乙", "positive", 2, judgment="利润几乎都是会员费", quote="利润几乎都是会员费"),
+        _view(3, "作者乙", "positive", 3, judgment="自有品牌比大牌便宜两成", quote="比大牌便宜两成"),
+        _view(4, "作者乙", "positive", 4, judgment="开店很慢，一年二十几家", quote="一年二十几家"),
+    ]
+    found = _parsed(
+        views,
+        {"title": "会员费撑着利润", "sources": _sources(support=[1, 2])},
+        {"title": "自有品牌卖得便宜", "sources": _sources(support=[1, 3])},
+        {"title": "开店很慢", "sources": _sources(support=[1, 4])},
+    )
+    assert [(one["title"], one["for"]) for one in found] == [("会员费撑着利润", [1, 2]), ("自有品牌卖得便宜", [1, 3])]
+
+
+def test_a_repeat_is_left_out_and_the_first_keeps_its_own_words():
+    """引用一样的两条只留前一条。后一条的判断、分歧不搬过来：标题讲护城河，下面写的不能是估值。"""
+    views = [
+        _view(1, "作者甲", "positive", 1, judgment="真房源撑起护城河，可是四十倍市盈率太贵", quote="真房源撑起护城河"),
+        _view(2, "作者甲", "mixed", 2, judgment="经纪人网络是护城河，市盈率太贵先不买", quote="经纪人网络是护城河"),
+        _view(3, "作者甲", "mixed", 3, judgment="护城河在真房源，市盈率降下来再看", quote="护城河在真房源"),
+        _view(4, "作者乙", "positive", 4, judgment="市盈率不贵，现在就是低估", quote="现在就是低估"),
+    ]
+    moat = {"title": "真房源是护城河", "judgment": "护城河是真房源和经纪人网络", "sources": _sources(support=[1, 2, 3])}
+    price = {"title": "市盈率太贵", "judgment": "护城河虽然深，四十倍市盈率还是太贵，要等便宜了再买",
+             "disagreement": "v1 认为市盈率太贵；v4 认为现在就是低估",
+             "sources": _sources(support=[1, 2, 3], oppose=[4])}
+    only, = _parsed(views, moat, price)
+    assert (only["judgment"], only["disagreement"]) == ("护城河是真房源和经纪人网络", "")
+    assert (only["for"], only["against"]) == ([1, 2, 3], [])
+
+
 def test_theses_refresh_at_most_daily_when_views_change():
     now = datetime(2026, 10, 20, tzinfo=UTC)
     row = {"views_hash": "old", "prompt_version": theses.PROMPT_VERSION, "created_at": now - timedelta(hours=3)}
