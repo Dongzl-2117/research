@@ -609,7 +609,7 @@ def choosing(
         system, given = (message["content"] for message in messages)
         if system == on_subjects.PROMPT:
             return json.dumps({"list": []}), "synthetic"
-        if system == in_their_words.RENEW:
+        if system.startswith(in_their_words.RENEW.partition("ONCE")[0]):
             was, now = later or ("", "")
             marks = [line[0] for line in given.split("# 摆着的几处")[1].split("\n")[1:] if later and was in line]
             return json.dumps({"look": dict.fromkeys(marks, "后来变了"), "words": [

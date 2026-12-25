@@ -164,6 +164,22 @@ def test_two_places_do_not_share_a_sentence(monkeypatch):
     assert words == shown and wrong == ["「牛肉涨价」抄的和「门店利润」那处有一句是重的"]
 
 
+def test_one_sentence_may_answer_two_questions_in_search(monkeypatch):
+    """搜索里一回只摆答一样的：「风险」和「业务：牛肉」都能是牛肉落价那句，别处已经摆着的也照换。"""
+    words = [quote("风险", BEEF, 5), quote("业务：牛肉", BEEF, 6), quote("战略", CHEAPER, 4, HALF)]
+    both = {"words": [{"mark": mark, "at": 2, "say": CHEAPER} for mark in "AB"]}
+    asked = answering(monkeypatch, both)
+    now, _why, wrong = renew(words, twice=True)
+    assert [(one["name"], one["said"]) for one in now] == [
+        ("风险", CHEAPER), ("业务：牛肉", CHEAPER), ("战略", CHEAPER)] and not wrong
+    assert "两处不抄同一句" not in asked[0][0]
+    # 公司页上几处一起摆的，只换一处。
+    asked = answering(monkeypatch, both, both)
+    now, _why, wrong = renew(words[:2])
+    assert [one["said"] for one in now] == [CHEAPER, BEEF] and "两处不抄同一句" in asked[0][0]
+    assert wrong == ["「业务：牛肉」和前面一处抄的是同一句"]
+
+
 @pytest.mark.parametrize("said", ["都没变", "[]", '{"look": {}}', '{"words": 3, "gone": "A"}'])
 def test_an_answer_that_cannot_be_read_changes_nothing(monkeypatch, said):
     asked = answering(monkeypatch, said, said)

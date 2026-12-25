@@ -226,8 +226,7 @@ RENEW = """网站上给每家公司摆着几处它自己写的原话，读者靠
 - 比原来空的不换：原来讲了为什么、怎么做、要做到多少，它只有一个数，或者只剩「稳步推进」「加速拓展」这样的场面话，读者换
   完反而少知道了。只有一种例外：事情已经反过来了，说亏的赚了，说要做的不做了，再摆原来那句就错了，那就换；没有一处接得
   上的写进 gone，拿掉。
-- 一句话只接替一处，两处不抄同一句。
-后来的几份没提到的，照旧；只有半句过时、别的还算数，又找不到一句更好的，也照旧，不拿掉。
+ONCE后来的几份没提到的，照旧；只有半句过时、别的还算数，又找不到一句更好的，也照旧，不拿掉。
 
 只交回一个 JSON 对象，别的话不写：look 是每一处对过以后的结论，一处一句，写明是哪一种、后来最近一回怎么说的；words 是换
 上的几处，mark 是换掉哪一处；没有的写空的。比如一家虚构的连锁快餐公司，后来的一份是 2026 年 8 月的中期报告，摆着的六处都
@@ -258,6 +257,8 @@ COPYING
 KEEP = "\n改不好的那一处就不换，从 words 里去掉。"
 # 它对过以后的结论前面写着是哪一种，存下来、译的时候给的大意里不要。
 _SORT = re.compile(r"^(?:一直这样|某个时候)的[：:，]\s*")
+# 一页上几处一起摆的才写这一条。搜索里一回只摆答一样的，同一句能答两样（美团的「风险」和「业务：价格战」）。
+ONCE = "- 一句话只接替一处，两处不抄同一句。\n"
 # 摆着的几处冒号前面是什么（renewed 的 called）。
 CALLED = "冒号前面是小标题；接替以后小标题不合适的，name 写新的，两到八个字的名词，点出这一处讲的那样东西"
 
@@ -467,8 +468,10 @@ def _spread(data: Mapping, about: str) -> tuple[list[str], list[Mapping]] | None
 
 def checked(
     reply: str, passages: Sequence[Passage], named: Callable[[Mapping], str] = _named, *, about: str = "thesis",
+    twice: bool = False,
 ) -> Picked:
-    """交回来的几处，一处一处在财报里找。编号写错、原话对的，换成写着它的那一段。about 见 _spread。"""
+    """交回来的几处，一处一处在财报里找。编号写错、原话对的，换成写着它的那一段。about 见 _spread；twice 是同一句能抄在
+    两处。"""
     spread = _spread(ask_quotes.reply_object(reply) or {}, about)
     if spread is None:
         return Picked([], ["交回来的不是说好的那个 JSON 对象"], [])
@@ -487,7 +490,8 @@ def checked(
             wrong.append(f"「{name}」抄得太长，只留最说明问题的一两句")
         elif _ROW.search(place[1]):
             wrong.append(f"「{name}」抄的是表格里的一行，单摆出来读不懂，要抄成句的话")
-        elif any(place[1].strip("…") in one["said"] or one["said"].strip("…") in place[1] for one in kept):
+        elif not twice and any(
+                place[1].strip("…") in one["said"] or one["said"].strip("…") in place[1] for one in kept):
             wrong.append(f"「{name}」和前面一处抄的是同一句")
         else:
             one, said = place
@@ -567,12 +571,12 @@ def choose(
 
 def renewed(
     settings: Settings, company: str, words: Sequence[dict], why: Mapping, after: Sequence[Passage], usage: dict, *,
-    called: str, retitle: bool = False, least: int = 0,
+    called: str, retitle: bool = False, least: int = 0, twice: bool = False,
 ) -> tuple[list[dict], dict, list[str]]:
     """定稿留下的几处，对着后来出的几份（since_the_year）再看一遍：过时了的换成后来那句，没有接得上的拿掉。
 
     返回（现在的几处, 每一处为什么留、为什么换掉, 用不了的几处各是什么毛病）。交回来的用不了，照旧摆原来那句。called 说
-    摆着的几处冒号前面是什么；retitle 是小标题也能跟着换；least 是至少要剩几处，再少就不拿了。
+    摆着的几处冒号前面是什么；retitle 是小标题也能跟着换；least 是至少要剩几处，再少就不拿了；twice 是同一句能摆在两处。
     """
     dates = {one.filing.id: day_key(one.filing.published_at, settings.display_timezone) for one in after}
     marked = {mark: one for mark, one in zip(_marks(len(words)), words, strict=True)
@@ -585,23 +589,24 @@ def renewed(
         return (_named(item) if retitle and was else "") or was
 
     listed = "\n".join(f"{mark}. {_dated(one)}{one['name']}：{one['said']}" for mark, one in marked.items())
-    messages = [{"role": "system", "content": RENEW}, {"role": "user", "content": (
+    prompt = RENEW.replace("ONCE", "" if twice else ONCE)
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": (
         f"{company}\n\n{_paper(after, settings.display_timezone)}\n\n# 摆着的几处（{called}）\n{listed}")}]
     data, fresh, marks = {}, {}, _marks(len(words))
     for _try in range(2):
         reply, _model = chat(settings, messages, usage=usage, json_object=True)
-        found = checked(reply, after, named, about="mark")
+        found = checked(reply, after, named, about="mark", twice=twice)
         data, wrong = {**data, **(ask_quotes.reply_object(reply) or {})}, [*found.wrong]
         for one in found.words:
             was, date = marked[one["about"]], dates[one["article_id"]]
             # 整句都在没换的那一处里的，等下面拿掉（gone）。
-            shown = {**dict(zip(marks, words, strict=True)), **fresh}
-            twice = [each["name"] for mark, each in shown.items() if mark != one["about"] and _shares(one, each)
-                     and (mark in fresh or one["said"].strip("…") not in each["said"])]
+            shown = {} if twice else {**dict(zip(marks, words, strict=True)), **fresh}
+            same_in = [each["name"] for mark, each in shown.items() if mark != one["about"] and _shares(one, each)
+                       and (mark in fresh or one["said"].strip("…") not in each["said"])]
             if date <= was["date"]:
                 wrong.append(f"「{one['name']}」抄的这句没有原来那句晚")
-            elif twice:
-                wrong.append(f"「{one['name']}」抄的和「{twice[0]}」那处有一句是重的")
+            elif same_in:
+                wrong.append(f"「{one['name']}」抄的和「{same_in[0]}」那处有一句是重的")
             else:
                 same_place = {key: was[key] for key in ("about", "by_hand") if key in was}
                 fresh[one["about"]] = {**one, **same_place, "date": date}
@@ -612,7 +617,7 @@ def renewed(
     look = data["look"] if isinstance(data.get("look"), Mapping) else {}
     learn = [*why.get("kept", ()), *[""] * len(words)]
     # 接替的那句别处已经摆着，不摆两遍，这一处也算拿掉。
-    others = [one["said"].strip("…") for mark, one in zip(marks, words, strict=True) if mark not in fresh]
+    others = [] if twice else [one["said"] for mark, one in zip(marks, words, strict=True) if mark not in fresh]
     gone = {mark for mark, one in fresh.items() if any(one["said"].strip("…") in said for said in others)}
     if isinstance(data.get("gone"), list):
         gone |= {mark for mark in map(str, data["gone"]) if mark in marked and mark not in fresh}

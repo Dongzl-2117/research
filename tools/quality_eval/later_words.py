@@ -55,7 +55,8 @@ def main() -> None:
     def again(one: tuple[str, list[dict], list[Passage]]) -> tuple[list[dict], dict, list[str], dict]:
         usage: dict = {}
         return *in_their_words.renewed(
-            settings, one[0], one[1], {}, one[2], usage, called=part.CALLED, retitle=part is in_their_words), usage
+            settings, one[0], one[1], {}, one[2], usage, called=part.CALLED, retitle=part is in_their_words,
+            twice=part is on_subjects), usage
 
     with ThreadPoolExecutor(8) as pool:
         answers = [(words, {}, [], {}) for _name, words, _after in asked] if args.dry_run else pool.map(again, asked)

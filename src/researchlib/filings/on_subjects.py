@@ -296,7 +296,8 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     # 大意（kept）跟着它那一处走，译的时候一处一句对着看。
     pairs = _with_hand([*zip(words, why.get("kept", ()), strict=True)], hand)
     chosen, why["kept"] = [one for one, _learn in pairs], [learn for _one, learn in pairs]
-    words, why, wrong = renewed(settings, job["title"], chosen, why, after, usage, called=CALLED)
+    # 一回只摆答一样的，同一句能答两样：美团的「风险」和「业务：价格战」都是「外卖行业迎来拐点」那句。
+    words, why, wrong = renewed(settings, job["title"], chosen, why, after, usage, called=CALLED, twice=True)
     filings = including(read(passages), words)
     names = short_names.own(conn, filings, [one["said"] for one in words])
     wrong = found.wrong + wrong + in_chinese(
