@@ -119,11 +119,16 @@ UPDATE = """
 
 这家公司上次已经归成了几条论点，列在观点后面，每条一个编号。行首写着「新」的观点是上次以后才有的。这次只看新的观点让哪几条
 变了，只交回变了的和要新加的，没变的不要交：
-- 新观点在讲上次的某一条：交 {"no": 那一条的编号, "sources": [只写新观点的编号和 side]}。上次写的 judgment、mechanism、
-  changes、disagreement 还对就不用交；说法变了、或者有了真正相反的结论，才连着那几样一起交，写法照上面的规则。
+- 新观点在讲上次的某一条，没有多说出什么：只交 {"no": 那一条的编号, "sources": [新观点的编号和 side]}，别的一样也不写。
+  多半是这样：换个说法、多举一个例子、数大一点小一点，都算没多说出什么。
+- 新观点让那一条写的不对了，或者多说出了要紧的（有了结果，给出了时间、条件），或者结论正好相反：再把要改的那几样
+  （judgment、mechanism、changes、disagreement）照上面的规则重写，不用改的不写。judgment 写现在的情况，原来怎样写进
+  changes；changes 接着上次写的往下写，不超过两百字，写不下就把早年的几句并成一句。judgment 改了，上次引过的几篇里站的边
+  跟着变了的，也写进 sources。标题说的事已经不是那样了，才交新的 title，标题还说得通就不写。
+- 上次那句分歧争的事已经有了结果的：加上 "settled": true，结果写进 changes。
 - 新观点讲出了一件上次没有的要紧事，照规则 5 够单独成一条的：交一条新的，字段写全，不写 no，旧观点里讲这件事的编号也放
-  进 sources。换个说法重讲上次某一条的，算在那一条里，不另加。
-- 都没有，交 {"theses": []}。"""
+  进 sources。换个说法重讲上次某一条的，算在那一条里，不另加。连上次的一共最多 MAX 条，满了就不加。
+- 都没有，交 {"theses": []}。""".replace("MAX", str(MAX_THESES))
 _JSON = re.compile(r"\{.*\}", re.S)
 _REF = re.compile(r"^v?(\d+)$")
 _NAMED = re.compile(r"v(\d+)")
@@ -456,6 +461,15 @@ def _thin(item: dict, by_id: dict[int, dict]) -> bool:
     return len(authors) < 2 and len(cites) < ONE_AUTHOR_LEAST
 
 
+def _fit(text: object, limit: int = 300) -> str:
+    """太长的截到最后一句写完的地方。「怎么变的」每更新一次就长一点，照字数硬截会断在半句上。"""
+    text = str(text or "").strip()
+    if len(text) <= limit:
+        return text
+    end = max(text.rfind(mark, 0, limit) for mark in "。；")
+    return f"{text[:end]}。" if end > 0 else text[:limit]
+
+
 def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dict]:
     """模型归类之后的校验。
 
@@ -469,8 +483,8 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
         if not isinstance(item, dict):
             continue
         title = str(item.get("title") or "").strip()[:60]
-        mechanism = str(item.get("mechanism") or "").strip()[:300]
-        judgment = str(item.get("judgment") or "").strip()[:300] or title
+        mechanism = _fit(item.get("mechanism"))
+        judgment = _fit(item.get("judgment")) or title
         if not title:
             continue
         # 旧地图可能把反向论点的判断拼到这个标题下面。只在同一指标明确反向时撤下该句。
@@ -495,7 +509,7 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
             "judgment": judgment,
             "mechanism": mechanism,
             "evidence": [],
-            "changes": str(item.get("changes") or "").strip()[:300],
+            "changes": _fit(item.get("changes")),
             "disagreement": str(item.get("disagreement") or "").strip()[:300],
             "said": item.get("said") or {},
             **buckets,
@@ -559,23 +573,30 @@ def parse_theses(text: str, views: list[dict], company: str = "") -> list[dict]:
     return validate_theses(_items(text), views, company)
 
 
-def merged(old: Sequence[dict], changed: Sequence[dict]) -> list[dict]:
-    """上次的几条叠上这次交回来的（UPDATE）。写着编号的叠到那一条上：写了的字段换掉，新的来源放在前面，别的留着；
-    标题不换。没有编号的是新加的，放在最后。没提到的一个字不动。"""
+def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int]) -> list[dict]:
+    """上次的几条叠上这次交回来的（UPDATE）。new 是新观点的编号：没引着新观点的不算，那只是把上次的换了个说法。
+
+    写着编号的叠到那一条上：写了的字段换掉，新的来源放在前面，别的留着。上次引过的几篇站哪边，判断改了才跟着改。
+    没有编号的是新加的，放在最后。没提到的一个字不动。
+    """
     found, more = [dict(one) for one in old], []
     for item in changed:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or not (sides := _model_sides(item)).keys() & set(new):
             continue
         number = item.get("no")
         if number is None:
             more.append(item)
         elif type(number) is int and 0 < number <= len(found):
             one = found[number - 1]
-            for key in ("judgment", "mechanism", "changes", "disagreement"):
-                if value := str(item.get(key) or "").strip():
-                    one[key] = value
-            sides = _model_sides(item)
-            sides |= {ref: side for ref, side in _model_sides(one).items() if ref not in sides}
+            told = {key: value for key in ("title", "judgment", "mechanism", "changes", "disagreement")
+                    if (value := str(item.get(key) or "").strip()) and value != one.get(key)}
+            if item.get("settled") is True and "disagreement" not in told:
+                told["disagreement"] = ""
+            before = _model_sides(one)
+            if not told.keys() & {"title", "judgment"}:
+                sides = {ref: side for ref, side in sides.items() if ref not in before}
+            sides |= {ref: side for ref, side in before.items() if ref not in sides}
+            one.update(told)
             one.update({side: [ref for ref, on in sides.items() if on == side] for side in ("for", "against", "mixed")})
     return found + more
 
@@ -683,16 +704,20 @@ def _told(number: int, one: dict) -> str:
     for label, key in (("判断", "judgment"), ("理由", "mechanism"), ("怎么变的", "changes"), ("分歧", "disagreement")):
         if one.get(key):
             lines.append(f"   {label}：{one[key]}")
-    lines.append("   引过：" + "、".join(f"v{ref}" for ref in _model_sides(one)))
+    lines += [f"   {label}：" + "、".join(f"v{ref}" for ref in one[side])
+              for label, side in (("support", "for"), ("oppose", "against"), ("mixed", "mixed")) if one.get(side)]
     return "\n".join(lines)
 
 
-def update(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
-    """把上次以后的新观点并进现有的几条论点。没归过的、上次一条也没归出来的，从头归。返回论点条数。"""
+def update(conn, settings: Settings, company: dict, sources_by_id: dict, usage: dict | None = None) -> int:
+    """把上次以后的新观点并进现有的几条论点。没归过的、上次一条也没归出来的，从头归。返回论点条数。
+
+    usage 传进来一个 dict，用掉的 token 加在里面（``llm.chat``），没成的也算。
+    """
     company_id, name = int(company["id"]), str(company.get("name_zh") or "")
     row = stored(conn, company_id)
     if not row or not row["theses"]:
-        return build(conn, settings, company, sources_by_id)
+        return build(conn, settings, company, sources_by_id, usage)
     views = [view for view in views_for(conn, company_id, sources_by_id, settings) if is_real_view(view)]
     new = fresh(row, views)
     text, used = build_input(views, new=new)
@@ -703,16 +728,17 @@ def update(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
         settings,
         [{"role": "system", "content": PROMPT + UPDATE}, {"role": "user", "content": asked}],
         temperature=0.1,
+        usage=usage,
         json_object=True,
     )
     # 照全部观点校验，不照交给模型的那些：上次引过的旧文章这次可能放不下，不能因此丢掉。
-    theses = validate_theses(merged(row["theses"], _items(reply)), views, name)
+    theses = validate_theses(merged(row["theses"], _items(reply), new), views, name)
     theses, _changed = _with_quotes(conn, settings, theses, views, name, row["theses"])
     _keep(conn, company_id, theses, views_hash(used), model, len(used))
     return len(theses)
 
 
-def build(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
+def build(conn, settings: Settings, company: dict, sources_by_id: dict, usage: dict | None = None) -> int:
     """归纳一家公司的论点并写库。返回论点条数；观点太少时不调用模型，返回 0。"""
     views = [view for view in views_for(conn, int(company["id"]), sources_by_id, settings) if is_real_view(view)]
     if len(views) < MIN_VIEWS:
@@ -726,6 +752,7 @@ def build(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
             {"role": "user", "content": f"公司：{company['name_zh']}\n共 {len(used)} 条观点：\n{text}"},
         ],
         temperature=0.1,
+        usage=usage,
         json_object=True,
     )
     theses = parse_theses(reply, used, company=str(company.get("name_zh") or ""))
