@@ -57,8 +57,9 @@ MIN_MATCH_SCORE = 2
 # 英文原话照中文译文对论点时，去掉公司名以后至少要这么多分。译文是整句，字多，2 分常是碰巧（12-25 拿 66 家的论点试，
 # 2 分补进来 100 句，「这就是亚马逊的核心优势」这种也在里面；6 分补 49 句，读过的都在讲那条论点）。
 TRANSLATED_MATCH_SCORE = 6
-# 一条论点底下最多摆几句原话。
+# 一条论点底下最多摆几句原话；写了分歧的，其中几句留给另一边。
 MAX_EVIDENCE = 6
+OTHER_SIDE = 2
 # 只有一位作者谈到的论点，至少讲过这么多篇才收。
 ONE_AUTHOR_LEAST = 3
 INPUT_LIMIT = 60000
@@ -383,25 +384,33 @@ def _matching_angle(view: dict, thesis_text: str, company: str) -> dict | None:
     return max(valid, key=lambda item: match_score(thesis_text, item.get("judgment") or "", company), default=None)
 
 
-def _evidence(thesis_text: str, by_id: dict[int, dict], cited: list[int], company: str) -> list[tuple[str, str]]:
-    """原话只从已核对过的作者引文取，模型提供的 evidence 不用作原话。交回（v编号：原话, 英文原话的中文）。
+def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[str, str]]:
+    """一条论点底下摆哪几句原话，交回（v编号：原话, 英文原话的中文）。模型写的 evidence 不用，只从已核对过的作者引文取。
 
     英文原话和中文的论点没有共同的字，多半对不上：摆不满时照它的中文（``quote_chinese.pair``）补，像得多的在前。
+    写了分歧的，给另一边留 ``OTHER_SIDE`` 个位置：照先后取，认同的一多就占满了，点开看不到不同意的那位怎么说。分歧里点了
+    名的两边都排在前面，不用再对字。
     """
-    lines: list[tuple[str, str]] = []
-    more: list[tuple[int, tuple[str, str]]] = []
-    for ref in cited:
+    thesis_text = f"{item['title']} {item['judgment']} {item['mechanism']}"
+    apart = {*item["against"], *item["mixed"]} if item["disagreement"] else set()
+    named = {int(ref) for ref in _NAMED.findall(item["disagreement"])} if apart else set()
+    lines: list[tuple[int, tuple[str, str]]] = []
+    more: list[tuple[int, int, tuple[str, str]]] = []
+    for ref in [*item["for"], *item["against"], *item["mixed"]]:
         angle = _matching_angle(by_id[ref], thesis_text, company) or {}
         quote, chinese = str(angle.get("quote") or "").strip(), str(angle.get("quote_zh") or "")
         if not quote_ok(quote):
             continue
         line = (f"v{ref}：{quote}", chinese)
-        if match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
-            lines.append(line)
+        if ref in named or match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
+            lines.append((ref, line))
         elif (score := match_score(thesis_text, chinese, company)) >= TRANSLATED_MATCH_SCORE:
-            more.append((score, line))
-    more.sort(key=lambda one: -one[0])
-    return [*lines, *(line for _, line in more)][:MAX_EVIDENCE]
+            more.append((-score, ref, line))
+    lines += [(ref, line) for _, ref, line in sorted(more)]
+    lines.sort(key=lambda one: one[0] not in named)
+    own = [line for ref, line in lines if ref not in apart]
+    others = [line for ref, line in lines if ref in apart][: max(OTHER_SIDE, MAX_EVIDENCE - len(own))]
+    return [*own[: MAX_EVIDENCE - len(others)], *others]
 
 
 def _thin(item: dict, by_id: dict[int, dict]) -> bool:
@@ -465,7 +474,7 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
             continue
         seen.add(key)
         cited = [*item["for"], *item["against"], *item["mixed"]]
-        evidence = _evidence(f"{item['title']} {item['judgment']} {item['mechanism']}", by_id, cited, company)
+        evidence = _evidence(item, by_id, company)
         found.append(
             {
                 "title": item["title"],
