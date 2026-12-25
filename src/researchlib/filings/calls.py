@@ -775,28 +775,33 @@ def _lines(call: Call) -> Iterator[str]:
             yield from turn.said[1:]
 
 
-_OPENS = re.compile(r"^(?:(?P<head>#{2,3}) |\*\*(?P<name>[^*\n]+):\*\* )", re.M)
+# 主持人替分析师念问题的（奈飞、迪士尼），问的人只在小标题里有名字。
+_OPENS = re.compile(
+    r"^(?:(?P<head>#{2,3}) (?:(?P<asker>[^(:\n]{2,60}?) \([^)\n]+\): )?|\*\*(?P<name>[^*\n]+):\*\* )", re.M)
 
 
 def speakers(body_md: str) -> dict[str, bool]:
-    """转好的这一份里，问答时谁开过口：{名字: 是不是来提问的}。提问的是每一节头一个开口的。名字照正文里印的，头一次开口
-    连着职务的（_lines），是另一个键。"""
+    """转好的这一份里，问答时谁开过口：{名字: 是不是来提问的}。提问的是每一节头一个开口的，和小标题里写着名字、哪一家
+    的。名字照正文里印的，头一次开口连着职务的（_lines），是另一个键。"""
     found: dict[str, bool] = {}
     first = False
     for one in _OPENS.finditer(body_md):
         if one["name"]:
             found[one["name"]] = first or found.get(one["name"], False)
+        elif one["asker"]:
+            found[one["asker"]] = True
         first = bool(one["head"])
     return found
 
 
 # 「Mary Major: Can you …」。前面没介绍过的，头一次开口连着职务：「Jane Doe, Chief Financial Officer: …」。小节太短、
-# 和别的并成一段的，前面多一行「Mary Major (Example Bank): 她问的那一句」。译文里冒号是全角的，后面照样空一格。
+# 和别的并成一段的，前面多一行「Mary Major (Example Bank): 她问的那一句」。译文里冒号是全角的，后面多半不空格。
 _SPEAKS = re.compile(
     r"(?P<name>(?P<bare>[^:：\n。，,?？!！]{2,40}?)(?P<role>[，,] ?[^:：\n。?？!！]{2,120}?)?)"
-    r"(?: ?[(（][^)）\n]+[)）])?[:：] ")
+    r"(?: ?[(（][^)）\n]+[)）])?(?:: |： ?)")
 _HOLDS_OFFICE = re.compile(
     r"官|总裁|总经理|总监|主席|董事|主管|负责人|(?i:\b(?:chief|president|officer|director|head|chair\w*)\b)")
+_TALKING = re.compile("[我你他她们说讲谈问]")
 
 
 def by_company(
@@ -806,9 +811,10 @@ def by_company(
     named 才留着。
 
     分析师、主持人问的拿掉：抄出来摆着，成了公司自己说的。他问的是什么，小标题里写着。asks 见 speakers，译文里名字译了
-    的（「克里斯蒂亚诺·阿蒙」）对不上，看这一节的小标题是不是他起的头。
+    的对不上，见 _translated。
     """
     heading, asking = None, False
+    officers: set[str] = set()
     for row in rows:
         if row["heading"] != heading:
             heading, asking = row["heading"], False
@@ -819,12 +825,32 @@ def by_company(
                 name = next((one for one in (whole, found["name"], found["bare"]) if one in asks), "")
                 if name:
                     asking, line = asks[name], line if named else line[found.end():]
-                elif row.get("lang") == "zh" and (not found["role"] or _HOLDS_OFFICE.search(found["role"])):
-                    asking = (heading or "").startswith(found["bare"])
+                elif row.get("lang") == "zh":
+                    told = _translated(found, heading or "", asks, officers)
+                    asking = asking if told is None else told
             if not asking:
                 said.append(line)
         if any(said):
             yield row, said
+
+
+def _translated(found: re.Match, heading: str, asks: Mapping[str, bool], officers: set[str]) -> bool | None:
+    """译文里名字也译了的（「简·多伊：」），开口的是不是来提问的。没报名字的一行（「我们是这样想的：」）是 None。
+
+    起了这一节的头的（小标题开头就是他）是来问的；报了职务的（「多伊，某某公司首席执行官：」）是公司的人，记在
+    officers 里，后面只写「多伊：」。
+    """
+    bare, role = found["bare"], found["role"] or ""
+    if _HOLDS_OFFICE.search(role) and not _TALKING.search(role):
+        officers.add(bare)
+        return False
+    if heading.startswith(bare):
+        return True
+    if role:
+        return None
+    if bare in officers or "·" in bare:
+        return False
+    return next((asking for name, asking in asks.items() if bare in name.split()), None)  # 「Doe：」
 
 
 def held(source) -> date | None:

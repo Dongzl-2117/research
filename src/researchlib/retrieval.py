@@ -2198,6 +2198,8 @@ def _its_section(
     if own and series(own[0].title)[1] != PROSPECTUS:
         return own
     every = _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
+    # 「高通的汽车业务」问的就是汽车：挑好存着的小标题写「业务：汽车」，原话里、分析师问的那句里不一定再写一遍「业务」。
+    groups = [one for one in groups if "业务" not in one[1]] or groups
     if own:
         # 招股书是上市那年写的：替这一块业务专门挑过的（「业务：酒旅、到店」），用挑的那一处。
         return _under_its_name(conn, query, said, said, every) or own
