@@ -595,6 +595,40 @@ def shown_on_site(conn, row) -> bool:
     return not hide_from_site(meta, row["title"]) and not is_hidden(meta)
 
 
+# 头一遍没写出判断的公司，够这几条就再问一遍：正文不是短帖，全篇提到它五次以上；标题写着它的，两次就算。
+AGAIN_CHARS, AGAIN_HITS, AGAIN_TITLED = 1000, 5, 2
+
+
+def _passed_over(conn, article, names: dict[str, int], found: dict[int, dict | None]) -> dict[str, int]:
+    """头一遍没写出判断、这篇却反复说到的公司：{公司名: 提到几次}。短帖顺口提几句，头一遍读得准，不算。"""
+    if len(article["body_text"] or "") < AGAIN_CHARS:
+        return {}
+    often = {
+        row["company_id"]: row["hit_count"]
+        for row in conn.execute(
+            "SELECT company_id, depth, hit_count FROM article_mentions WHERE article_id = %s", (article["id"],)
+        ).fetchall()
+        if row["hit_count"] >= (AGAIN_TITLED if row["depth"] == "title" else AGAIN_HITS)
+    }
+    return {
+        name: often[company_id]
+        for name, company_id in names.items()
+        if company_id in often and not (found[company_id] or {}).get("about")
+    }
+
+
+def _look_again(passed: dict[str, int]) -> str:
+    said, names = "、".join(f"{name} {hits} 次" for name, hits in passed.items()), "、".join(passed)
+    return (
+        f"\n（再看一遍。上一遍把{names}记成了没有下判断，可是这篇里提到{said}。请找作者自己对{names}说了什么："
+        "这门生意怎么赚钱，强在哪里、弱在哪里，和同行比谁更好，以后会怎样，贵不贵，买不买。"
+        "说了其中任何一样、而且给了理由，就算下了判断，哪怕文章主要在讲别家，也照规则写出来，about 写 true。"
+        "说的是过去某一年的情况，判断里写明是哪一年。"
+        "只在链接、书名、名单里出现，或者只拿它当例子、当客户、交代来历，或者只是列了数字、转述别人的话、提了问题，"
+        "没有说这门生意好在哪里、弱在哪里、以后会怎样的，写 null。）"
+    )
+
+
 def _reworded(view: dict, fix: Callable[[str], str]) -> dict:
     """模型自己写的几处都过一遍 fix。原句是逐字抄的，不碰。"""
     for part in (view, *(view.get("angles") or [])):
@@ -619,7 +653,7 @@ def extract_article(
         return 0
     names = {company["name_zh"]: int(company["id"]) for company in companies}
     when = format_date(row["published_at"], settings.display_timezone)
-    header = f"指定的公司：{'、'.join(names)}\n标题：{row['title']}\n作者：{author}\n日期：{when}"
+    header = f"\n标题：{row['title']}\n作者：{author}\n日期：{when}"
     body, chunks, ocr_text, ocr_digest = _reading_text(conn, row, author)
     said = speakers.heard(conn, settings, row)
     # 采访里受访的人说的、星球帖里贴来的整段文章，每一段前面写明是谁的话。
@@ -637,19 +671,18 @@ def extract_article(
         )
     header += speakers.note(said, author) + pictured.note(told[len(said):], author)
     model = ""
-    known = _company_names(conn, list(names.values()))
     # 回的公司名对不上时这一篇先记失败再问一次（parse_views 的 strict）；已经失败过的照常记，免得反复付钱。
     retried = conn.execute(
         "SELECT 1 FROM llm_failures WHERE kind = 'views' AND item_id = %s", (int(row["id"]),)
     ).fetchone()
-    aliases = [name for names_of in known.values() for name in names_of]
-    windows = view_windows(body, chunks, aliases, VIEW_WINDOW)
-    if not windows:
-        found = {company_id: None for company_id in names.values()}
-    else:
-        parsed: dict[int, list] = {company_id: [] for company_id in names.values()}
+
+    def ask(wanted: dict[str, int], more: str = "", *, strict: bool = False) -> dict[int, dict | None]:
+        nonlocal model
+        known = _company_names(conn, list(wanted.values()))
+        windows = view_windows(body, chunks, [name for names_of in known.values() for name in names_of], VIEW_WINDOW)
+        parsed: dict[int, list] = {company_id: [] for company_id in wanted.values()}
         for index, window in enumerate(windows):
-            note = header
+            note = f"指定的公司：{'、'.join(wanted)}{header}"
             if len(windows) > 1:
                 note += f"\n（长文已切成 {len(windows)} 块，这是第 {index + 1} 块。只根据这一块写。）"
             for remind in ("", IN_CHINESE):
@@ -657,19 +690,32 @@ def extract_article(
                     settings,
                     [
                         {"role": "system", "content": PROMPT},
-                        {"role": "user", "content": note + remind + "\n\n正文：\n" + speakers.marked(window, told)},
+                        {
+                            "role": "user",
+                            "content": note + remind + more + "\n\n正文：\n" + speakers.marked(window, told),
+                        },
                     ],
                     temperature=0.1,
                     usage=usage,
                     json_object=True,
                 )
-                views = parse_views(text, names, known, strict=retried is None)
+                views = parse_views(text, wanted, known, strict=strict)
                 # 英文文章偶尔整篇答成英文（一万一千条里 83 条）：当场再问一次，还是英文就照存。
                 if not any(_left_in_english(view) for view in views.values()):
                     break
             for company_id, view in views.items():
                 parsed[company_id].append(view)
-        found = {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
+        return {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
+
+    found = ask(names, strict=retried is None)
+    if passed := _passed_over(conn, row, names, found):
+        # 第二遍没问成（答得不成样子、接口出错）就留着第一遍的：那一遍的钱已经付了。
+        try:
+            again = ask({name: names[name] for name in passed}, _look_again(passed))
+        except (LLMError, LLMUnavailable) as exc:
+            logger.warning("文章 %s 再看一遍没问成：%s", row["id"], exc)
+            again = {}
+        found |= {company_id: view for company_id, view in again.items() if view and view.get("about")}
     written, fix = 0, amounts.fixer(body)
     for company_id, view in found.items():
         view = _reworded(coerce_view_for_store(view), lambda text: fix(speakers.unmarked(text, told)))
