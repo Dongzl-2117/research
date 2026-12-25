@@ -5,12 +5,12 @@
 配更糟。
 
 读哪几份、怎么逐字核对、英文怎么配中文，和「公司自述」一样（in_their_words.py）；存进 thesis_words（迁移 049），打开页面
-只查表。认论点认标题：论点重算过、标题变了的不摆，下一次跑的时候重配。
+只查表。认论点认标题：论点重算过、标题变了的不摆，下一次跑的时候只配新标题的几条，标题没变的照旧。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from operator import itemgetter
 
 from researchlib import theses as thesis_map
@@ -106,18 +106,22 @@ ABOUT = """
 这几处摆在{}的公司页上，每一处上面是作者们的一条看法，这里是公司自己怎么说。"""
 
 
+def _title(thesis: Mapping) -> str:
+    return (thesis.get("title") or "").strip()
+
+
 def titles(row: Mapping | None) -> list[str]:
     """这家公司现在的几条论点的标题。"""
-    return [title for one in (row or {}).get("theses") or [] if (title := (one.get("title") or "").strip())]
+    return [title for one in (row or {}).get("theses") or [] if (title := _title(one))]
 
 
 def _views(row: Mapping) -> list[str]:
     """给模型看的几条看法，一条一块：标题、判断、争在哪里、理由。编号照 titles 的顺序。"""
     told = (("判断", "judgment"), ("争在哪里", "disagreement"), ("理由", "mechanism"))
-    return ["\n".join([f"看法 {number}：{one['title'].strip()}", *(
+    return ["\n".join([f"看法 {number}：{_title(one)}", *(
         f"{label}：{text}" for label, key in told
-        if (text := (one.get(key) or "").strip()) and text != one["title"].strip())])
-        for number, one in enumerate((one for one in row["theses"] if (one.get("title") or "").strip()), start=1)]
+        if (text := (one.get(key) or "").strip()) and text != _title(one))])
+        for number, one in enumerate(filter(_title, row["theses"]), start=1)]
 
 
 def _numbered(names: Sequence[str]) -> Callable[[Mapping], str]:
@@ -130,33 +134,68 @@ def _numbered(names: Sequence[str]) -> Callable[[Mapping], str]:
 
 
 def waiting(conn, names: Sequence[str] = (), *, again: bool = False) -> list[dict]:
-    """要配的公司：有论点、没配过的；论点重算过、财报换了一期、提示词改过的。again 是配过也重配。试配过的也算配过。"""
+    """要配的公司：有论点、没配过的；论点重算过、财报换了一期、提示词改过的。again 是整家重配。试配过的也算配过。"""
     def done(company_id: int, passages: Sequence[Passage]) -> bool:
         now = titles(thesis_map.stored(conn, company_id))
         kept = None if again else latest(conn, company_id, drafts=True, table=TABLE)
         return not now or (bool(kept) and kept["version"] >= VERSION and same(kept["filings"], passages)
                            and kept["theses"] == now)
 
-    return due(conn, KIND, names, done)
+    return [{**job, "again": again} for job in due(conn, KIND, names, done)]
 
 
 def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) -> str:
-    """配一家，存好，返回印在结果那一行里的话。一条也没配上也存一行，免得每晚再问。"""
+    """配一家，存好，返回印在结果那一行里的话。一条也没配上也存一行，免得每晚再问。
+
+    财报没换、只是论点变了的，只问新标题的几条：配过的读过、有的是手挑的，整家重配就全换掉了。
+    """
     row = thesis_map.stored(conn, job["id"])
     passages = of_company(conn, job["id"])
+    before = None if job["again"] else latest(conn, job["id"], table=TABLE)
     conn.commit()  # 等模型的时候不占着事务
+    if before and not (before["version"] >= VERSION and same(before["filings"], passages)):
+        before = None
     names = titles(row)
-    views = _views(row)
-    asked = "\n\n".join([job["title"], "# 作者们的看法", *views, "# 公司自己写的话"])
-    found = pick(settings, PROMPT, asked, passages, usage, _numbered(names))
-    words, why = choose(settings, CHOOSE, job["title"], views, found.words, usage, itemgetter("said"))
-    own = short_names.own(conn, read(passages), [one["said"] for one in words])
-    wrong = found.wrong + in_chinese(
+    new = {"theses": [one for one in row["theses"] if not before or _title(one) not in before["theses"]]}
+    words, why, wrong = [], {}, []
+    if fresh := titles(new):
+        views = _views(new)
+        asked = "\n\n".join([job["title"], "# 作者们的看法", *views, "# 公司自己写的话"])
+        found = pick(settings, PROMPT, asked, passages, usage, _numbered(fresh))
+        words, why = choose(settings, CHOOSE, job["title"], views, found.words, usage, itemgetter("said"))
+        wrong = found.wrong
+    if before:
+        words, why = _beside(before, names, words, why)
+    filings = list(dict.fromkeys([*read(passages), *(one["article_id"] for one in words)]))
+    own = short_names.own(conn, filings, [one["said"] for one in words])
+    wrong = wrong + in_chinese(
         settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()), names=own)
     save(conn, TABLE, KIND, {
-        "company_id": job["id"], "version": VERSION, "filings": read(passages), "theses": names,
+        "company_id": job["id"], "version": VERSION, "filings": filings, "theses": names,
         "status": "draft" if draft else "ok", "words": words, "stats": {"usage": usage, "wrong": wrong, **why}})
-    return f"{len(names)} 条论点配上 {len(words)} 条{'；'.join(['', *wrong])}"
+    only = f"（只问了新的 {len(fresh)} 条）" if len(fresh) < len(names) else ""
+    return f"{len(names)} 条论点配上 {len(words)} 条{only}{'；'.join(['', *wrong])}"
+
+
+def _beside(before: Mapping, names: Sequence[str], words: Sequence[dict], why: Mapping) -> tuple[list[dict], dict]:
+    """新配的几条和上一份里标题没变的合在一起，照论点的顺序排好。新配的抄了留着的那一句，不要新的。"""
+    def placed(rows: Iterable[Mapping]) -> list[dict]:
+        return sorted(
+            ({**one, "about": names.index(one["name"]) + 1} for one in rows if one["name"] in names),
+            key=itemgetter("about"))
+
+    def told(rows: Sequence[Mapping], stats: Mapping) -> list[dict]:
+        gist = [*stats.get("kept", ()), *[""] * len(rows)]
+        return [{**one, "learn": gist[at]} for at, one in enumerate(rows)]
+
+    stay = [one for one in told(before["words"], before["stats"]) if one["name"] in names]
+    said = [one["said"].strip("…") for one in stay]
+    added = [one for one in told(words, why)
+             if not any(one["said"].strip("…") in each or each in one["said"] for each in said)]
+    both = placed([*stay, *added])
+    return [{key: value for key, value in one.items() if key != "learn"} for one in both], {
+        "kept": [one["learn"] for one in both],
+        "left": placed([*before["stats"].get("left", ()), *why.get("left", ())])}
 
 
 def _above(said: str, words: Sequence[Mapping]) -> dict | None:
@@ -177,4 +216,4 @@ def match(
     for one in said.values():
         one["above"] = _above(one["text"], told["words"] if told else ())
     for thesis in theses:
-        thesis["told"] = said.get((thesis.get("title") or "").strip())
+        thesis["told"] = said.get(_title(thesis))
