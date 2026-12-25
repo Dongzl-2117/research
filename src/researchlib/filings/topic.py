@@ -168,6 +168,8 @@ _POLITE = re.compile(
     r"您好|你好|谢谢|感谢|\bThis is [A-Z]"
     r"|(?i:\b(?:thank(?:s| you)|good (?:morning|afternoon|evening)|questions?)\b)")
 _WHO_ASKS = re.compile(r"^[^()（）]{2,40}[(（][^()（）]{2,60}[)）][:：] ")  # 「Jane Doe (Example Bank): …」
+_FIRST_ASKED = re.compile(r"[^？?。]*+[？?。]?")
+_PUT_OFF = "公告为准"
 _CUT = 200  # 小标题最多存这么长（chunks.py）
 _SOON = 12
 TOLD = 1.25  # 到这个分，是在讲它；不到的，只是附注的表里有这几个字，或者说别的事时带了一句。
@@ -351,10 +353,13 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
     return Told(best.at, best.near, score, False)
 
 
-def answering(chunks: Sequence[Mapping], groups: Groups) -> Told | None:
+def answering(chunks: Sequence[Mapping], groups: Groups, *, surely: bool = False) -> Told | None:
     """一问一答的（投资者问答、业绩电话会），问的就是这一块的那一节：小标题是那一问，几个词都写着。从答的头一句正话看起。
 
     当面答的常常不再说一遍那几个字：问「毛利率为什么降了」，答「运费，还有新开的线」，照 telling 找不到。
+
+    surely：没点名要看问答的，要更有把握。问的头一句就是它，答的头一屏也提到它：问「建立了高度垂直整合的产业生态，在全球化方面
+    如何考量」，答的是闪充。推说看公告的不算答了。
     """
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
@@ -362,14 +367,20 @@ def answering(chunks: Sequence[Mapping], groups: Groups) -> Told | None:
     before = None
     for at, chunk in enumerate(chunks):
         before, heading = chunk["heading"], chunk["heading"] if chunk["heading"] != before else None
-        if not heading or not _asks_about(heading, words):
+        if not heading or not _asks_about(_FIRST_ASKED.match(heading)[0] if surely else heading, words):
             continue
         lines = readable.tidy(chunk["body"])
         said = [text for unit in readable.units(lines) if readable.measure(text := unit.of(lines)) >= _SAYS
                 and not (_POLITE.search(text) and readable.measure(text) < _LISTED)]
-        if sum(map(readable.measure, said)) >= _ANSWERS:
+        if sum(map(readable.measure, said)) >= _ANSWERS and not (surely and _sidesteps(said, words)):
             return Told(at, said[0], TOLD, False)
     return None
+
+
+def _sidesteps(said: Sequence[str], words: Sequence[Sequence[str]]) -> bool:
+    """答的头一屏没提到问的几样，或者推说看公告。"""
+    screen = "".join(said)[:readable.SHOWN].casefold()
+    return _PUT_OFF in screen or len(_said(screen, words)) < len(words)
 
 
 def _asks_about(heading: str, words: Sequence[Sequence[str]]) -> bool:

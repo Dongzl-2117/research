@@ -1127,6 +1127,22 @@ def test_the_answer_to_a_question_about_it(words, question, answer, near):
     assert (told and (told.at, told.near, told.score)) == (near and (1, near, TOLD))
 
 
+PLANTS = "我们在三个国家建了海外工厂，头一家去年开始赚钱，另外两家明年春天投产。"
+
+
+@pytest.mark.parametrize(("question", "answer", "sure"), [
+    ("海外工厂进展如何？", PLANTS, True),
+    # 后一问才是它；答的头一屏没提到它；推说看公告。
+    ("明年还降价吗？海外工厂进展如何？", PLANTS, False),
+    ("海外工厂进展如何？", "明年会有几款新车，电池换成第二代，充电五分钟能跑四百公里，价格和今年一样。", False),
+    ("海外工厂进展如何？", f"审批还在走，海外工厂的进度以公司公告为准。{PLANTS}", False),
+])
+def test_an_answer_nobody_asked_to_see_must_be_about_it(question, answer, sure):
+    """没点名要看投资者问答的，问的头一句就要是它，答的头一屏也要提到它，才摆出来。"""
+    rows, groups = [{"heading": question, "body": answer}], named([(1.0, ["海外"]), (1.0, ["工厂"])])
+    assert answering(rows, groups) and bool(answering(rows, groups, surely=True)) == sure
+
+
 def test_a_sentence_that_was_cut_off_is_not_where_to_start():
     """当面说到一半被人接过去的：「Games and all the other things we are building on...」。"""
     cut_off = "Games and live events and all the other things that we are building on..."

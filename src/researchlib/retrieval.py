@@ -25,7 +25,7 @@ import time
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property, partial
 from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
@@ -1625,6 +1625,7 @@ def _today() -> date:
 
 # 管理层当面答的几种。点名要的那一种这家公司没有，看另外两种。
 ANSWERED = (CALL, RELATIONS, TALK)
+_PROGRESS = timedelta(days=550)  # 没点名要看问答的，只摆这么久以内答的
 
 
 def _papers_wanted(
@@ -1684,7 +1685,7 @@ def _filings_of(conn, company_ids: list[int], scope: Scope, *, papers: Collectio
     where, params = scope_clause(scope)
     rows = conn.execute(
         f"""
-        SELECT a.id, a.title FROM articles a
+        SELECT a.id, a.title, a.published_at FROM articles a
         WHERE {where} AND EXISTS (
           SELECT 1 FROM article_mentions m WHERE m.article_id = a.id AND m.company_id = ANY(%(filed_by)s)
         )
@@ -1866,7 +1867,7 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
         if (own := _how_it_earns(conn, query, words, scope, official, things, clear=True)[:1]) or not things:
             return own
     if not subjects:
-        return _its_section(conn, query, said, scope, official)
+        return _its_section(conn, query, said, scope, official, general=general)
     groups = _part(query, rest)
     things = [forms for _weight, forms in groups]
     words = _picked(conn, query.companies[0], subjects, things)
@@ -1946,7 +1947,9 @@ def _side_by_side(text: str, subjects: Sequence[Subject], company_rows: list[dic
     return all(_JOINED.fullmatch(text, end, start) for (_start, end), (start, _end) in pairwise(spans))
 
 
-def _its_section(conn, query: Query, said: str, scope: Scope, official: frozenset[str]) -> list[Fragment]:
+def _its_section(
+    conn, query: Query, said: str, scope: Scope, official: frozenset[str], *, general: bool = False,
+) -> list[Fragment]:
     """「京东 物流」「美团的配送网络」：公司自己专讲它的那一节，从头摆起（_about_it）。
 
     先看港股年报讲业务的几章，再看最近一份财报、最近一份年报，都没有的看招股书；一年一个样的（_FADES）不看招股书。没什么
@@ -1961,9 +1964,28 @@ def _its_section(conn, query: Query, said: str, scope: Scope, official: frozense
     latest = [*reports[:1], *(article for article in reports[1:] if yearly(article["title"]))][:2]
     papers = [*annual[:1], *latest, *(() if _FADES.search(said) else founding)]
     own = _about_it(filter(None, _chunks_of(conn, papers).values()), groups, said)
-    return [one for one in own if is_chinese(as_filed(one.peak.body)) and not business.empty(
-        one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)] or _kept_about(
-        conn, query.companies[0], groups, said, _papers_of(conn, query.companies, scope, official, QUOTED_FROM))
+    if own := [one for one in own if is_chinese(as_filed(one.peak.body)) and not business.empty(
+            one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)]:
+        return own
+    every = _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
+    return _kept_about(conn, query.companies[0], groups, said, every) or (
+        [] if general else _when_asked(conn, groups, said, every))
+
+
+def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list[Fragment]:
+    """投资者、分析师问的就是它（「宁德时代 固态电池」）：公司最近一次是怎么答的，一段。
+
+    只看 _PROGRESS 以内的：答的多半是眼下的进展，2024 年说的「匈牙利工厂预计明年投产」早就变了。空话、英文的不要。
+    """
+    since = _today() - _PROGRESS
+    filings = _said_in(conn, [one for one in papers if series(one["title"])[1] in ANSWERED
+                              and one["published_at"].date() >= since][:PAPERS_READ])
+    groups = as_one(groups, said, filings)
+    for rows in filings:
+        if (told := answering(rows, groups, surely=True)) and is_chinese(
+                as_filed(body := rows[told.at]["body"])) and not business.empty(body, told.near):
+            return [_ahead([rows[told.at]], near=told.near, score=TOLD)]
+    return []
 
 
 def _kept_about(
