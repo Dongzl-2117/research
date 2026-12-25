@@ -1341,6 +1341,11 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     assert shown("泡泡玛特的积木怎么赚钱", war, paid, table=on_subjects) == [at_cost]
     for asked in ("泡泡玛特的积木怎么赚钱", "泡泡玛特 积木"):
         assert shown(asked, war, table=on_subjects) == [ROYALTY]
+    # 数整家公司各项收入时写到它的，不跟在替它挑的那一处后面；没替它挑过，才摆。
+    made = ("业务：积木", at_cost, "积木由外面的工厂做。")
+    total = ("生意", ROYALTY, "总收入为12亿元，主要是门店多了、积木卖得多了。")
+    assert shown("泡泡玛特的积木怎么赚钱", made, total, table=on_subjects) == [at_cost]
+    assert shown("泡泡玛特的积木怎么赚钱", total, table=on_subjects) == [ROYALTY]
     # 点名要看财报的，它也在数的前面，公司页上搜的一样；问收入多少的，只给数。
     assert shown("泡泡玛特 积木", both[1]) == [at_cost]
     assert at_cost in _read(conn, settings, "泡泡玛特的积木怎么样")[0].body
@@ -1635,14 +1640,26 @@ def test_a_product_named_only_in_passing_gets_that_passage(conn, site, settings)
 def test_a_line_of_business_is_asked_about_with_the_word_business(conn, site, settings):
     """「泡泡玛特的积木业务」问的就是积木：小标题写「业务：积木」，挑的那一句里没有「业务」两个字，照样先摆它。"""
     does, plan = "积木由外面的工厂代工，公司只管设计。", "积木业务的新工厂明年开工，到时候再添两条线。"
-    fresh = "新业务还在试，公司没有定下来做哪一样。"
-    _annual_that_tells(site, 业务情况="\n\n".join((does, plan, fresh)))
+    fresh, grew = "新业务还在试，公司没有定下来做哪一样。", "收入12亿元，主要是去年新开的门店多，积木业务也卖得多。"
+    tea, garden = "公司在店里也卖茶叶，茶收入主要来自向茶馆供货的货款。", "茶园明年再添两座，采下来的先给店里用。"
+    _annual_that_tells(site, 业务情况="\n\n".join((does, plan, fresh, grew, garden)), 竞争力分析=tea)
     site.crawl(conn)
+    _article(conn, settings, "春天", "山里人自己种的茶，比城里买来的香。" * 8)  # 库里有「的茶」，才会带着「的」去找
     year = "2025-12-31:FY"
-    _pick(conn, "泡泡玛特", ("战略", year, plan), ("业务：积木", year, does), ("战略", year, fresh))
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    _pick(conn, "泡泡玛特", ("战略", year, plan), ("业务：积木", year, does), ("战略", year, fresh),
+          ("生意", year, grew))
     for words in ("泡泡玛特 积木", "泡泡玛特的积木业务", "泡泡玛特的积木业务做得怎么样"):
-        assert _in_its_words(conn, settings, words)[0].startswith(does), words
-    assert _in_its_words(conn, settings, "泡泡玛特的新业务") == [fresh]
+        assert own(words)[0].startswith(does), words
+    assert own("泡泡玛特的新业务") == [fresh]
+    # 问它怎么赚钱，数整家公司收入时提到它的那一句不跟着。
+    assert own("泡泡玛特的积木业务怎么赚钱") == [does]
+    # 「的茶」问的就是茶：哪一章里写了它的钱从哪来都答得上，替「战略」挑的那句讲茶园的答不上。
+    _pick(conn, "泡泡玛特", ("战略", year, garden))
+    assert own("泡泡玛特的茶怎么赚钱") == [tea] and own("泡泡玛特的茶") == own("泡泡玛特 茶") == [garden]
 
 
 def test_a_price_asked_in_everyday_words(conn, site, settings):
