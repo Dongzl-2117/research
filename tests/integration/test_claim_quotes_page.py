@@ -214,6 +214,23 @@ def test_new_arguments_get_their_sentences_right_away(told, conn, settings, smal
     assert claim_quotes.claims(raw[0]["disagreement"])[abroad] == "涨不动"
 
 
+def test_an_update_leaves_the_sentences_already_picked(told, conn, settings, small_model, monkeypatch):
+    """夜里更新一条论点：要替它说的话没变的几篇，早先挑的留着（有的是人挑的）；分歧里说法改了的那一篇重挑。"""
+    company, chat, ours, abroad = told
+    before = theses_mod.stored(conn, company["id"])["theses"][0]
+    by_hand = {str(ref): ["照原文手挑的一句。", ""] for ref in (chat, ours, abroad)}
+    conn.execute("UPDATE company_theses SET theses = %s WHERE company_id = %s",
+                 (json.dumps([{**before, "said": by_hand}]), company["id"]))
+    conn.commit()
+    changed = {"no": 1, "disagreement": before["disagreement"].replace(
+        f"、v{abroad}认为涨不动", f"认为涨不动；v{abroad} 认为位置卖满了，腾讯的广告涨价涨不动")}
+    monkeypatch.setattr(theses_mod, "chat", lambda *_args, **_kwargs: (json.dumps({"theses": [changed]}), "grok-test"))
+    sources = {source.id: source for source in load_sources(settings.sources_path)}
+    assert theses_mod.update(conn, settings, company, sources) == 1
+    said = theses_mod.stored(conn, company["id"])["theses"][0]["said"]
+    assert said == {**by_hand, str(abroad): [ENGLISH[1], CHINESE[1]]}
+
+
 def test_what_others_wrote_in_a_posted_picture_is_not_picked(conn, settings, small_model):
     """他贴的图里别人的文章、网友说的，说得再像也不挑；他自己在图里说的可以挑。"""
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '腾讯'").fetchone()["id"]

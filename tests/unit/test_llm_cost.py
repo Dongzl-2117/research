@@ -108,7 +108,7 @@ def test_short_text_is_not_digested_and_schedule_caps_match_the_scripts():
     text = render_estimate(estimate, provider_text="DeepSeek")
     assert f"段落机制分: 夜间默认每晚最多 {llm_cost.NIGHTLY_MECHANISM_LIMIT} 篇" in text
     assert "--limit 0" in text
-    assert 'THESES_ENABLED="${THESES_ENABLED:-0}"' in nightly
+    assert f"THESES_LIMIT:-{llm_cost.NIGHTLY_THESES_LIMIT}" in nightly
     assert 'NIGHTLY_OCR="${NIGHTLY_OCR:-0}"' in nightly
     # 晚点的定时抓取只当场处理这次抓进来的（按本次导入回执），不按来源补积压。
     assert "crawl_with_receipt research-crawl-wechat" in late and 'process_new "$SOURCE"' in late

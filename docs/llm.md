@@ -534,11 +534,14 @@ nohup bash -c 'until docker compose exec -T -e RESEARCH_LLM_CONCURRENCY=16 app r
 - 判断或态度为空白、以及网友帖的观点不进这次输入。
 - 谁支持、谁反对、各几篇、最近一次是谁哪天说的，都按引用的观点从库里数。点开一条论点有「只看这条论点下的判断」，到判断页只看这几篇（`?tab=views&thesis=t1`）。
 - 页面上一条论点一行：标题、一句结论、分歧，点开看理由、变化、原话和出处。分歧里点名的两边都是同一位作者的（12-25 试写的 68 条里有 35 条，比如方伟 2025-04 说比亚迪会登顶，2025-09 说成长性没有吸引力），那是他改了看法，写成「前后说法不一」，不写「分歧」。只有有人不认同或两面时才分「认同 / 不认同 / 两面」，否则只写谁说过几篇。模型常把喂给它的文章编号（「v460 认为……」）原样写进分歧、变化和原话，显示时换成作者和日期并连到那篇（`company_brief.name_refs`），库里的字不动。
-- 观点不到 4 条的公司不做。一家公司一次调用；观点有变化才重算，一天最多一次（按观点集合的指纹和提示词版本缓存）。提示词版本变了，已存的地图也会过期。全部重算一遍（12-25 是 61 家）非高峰约 1.2 美元；标题跟着变，「公司说」按标题认论点，要接着跑 `research-filings-words --only theses`，再加约 1.2 美元。
-- 打开公司页不补论点（`RESEARCH_THESES_AUTO` 11-14 删了）。夜间默认也不跑（`THESES_ENABLED` 默认 0），打开之后范围是观点够数的公司，不写死持仓；平时手动跑 `research-theses`。启动和部署不跑。
+- 观点不到 4 条的公司不做。从头归一遍是一家公司一次调用；观点有变化才重算，一天最多一次（按观点集合的指纹和提示词版本缓存）。提示词版本变了，已存的地图也会过期。全部重算一遍（12-25 是 61 家）非高峰约 1.2 美元；标题跟着变，「公司说」按标题认论点，要接着跑 `research-filings-words --only theses`，再加约 1.2 美元。
+- **夜里自己更新**（`research-theses --refresh --limit N`，`nightly.sh` 的 `THESES_LIMIT`，默认一晚 3 家，设 0 不更新）：上次归完满四周、又多了三条以上新判断的公司才做，一家约 2 美分，一个月二十来家。把全部判断（新的标着「新」）和现有的几条一起交给模型，它只交回变了的：新判断在讲哪一条，就把编号加进那一条，说法真变了才改那几句；够单独成一条的新事另加一条，最多还是 6 条。没提到的一个字不动，标题不换，底下的「公司说」就还在；多了新标题的，当天 22:10 查财报时顺带只给新标题配。底下摆的作者原话，早先挑好的留着，只替新引进来的几篇、改了说法的分歧重挑。不从头归：从头归一遍，标题大半会变，读过、改过的字也没了。换下来的那一版存进 `company_theses_past`（迁移 059），读着不对用 `research-theses --back 公司` 退回，不调模型。提示词加了版本不会让它全部重做，那要先报价再手动跑。
+- 打开公司页不补论点（`RESEARCH_THESES_AUTO` 11-14 删了）。启动和部署不跑。
 
 ```bash
-docker compose exec app research-theses                        # 观点够数的公司，过期的才算
+docker compose exec app research-theses                        # 观点够数的公司，过期的从头归
+docker compose exec app research-theses --refresh --limit 3    # 夜里跑的：把新判断并进现有的论点
+docker compose exec app research-theses --back 贵州茅台          # 退回上一版
 docker compose exec app research-views --company 贵州茅台 --company 泡泡玛特 --refresh-blank --limit 300
 docker compose exec app research-theses --company 贵州茅台 --company 泡泡玛特 --force
 docker compose exec app research-theses --quotes --show        # 不调大模型：讲的是别的事的原话重挑一句，只看不存

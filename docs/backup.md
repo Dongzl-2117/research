@@ -57,7 +57,7 @@ BACKUP_DIR/
 | 语义向量 | `research-embed`（没配 `EMBEDDING_BASE_URL` 时什么都不做）：改段落、写摘要和判断时向量当场算，这一步只补服务连不上时漏下的 | `EMBED_LIMIT`，默认 50000 块 |
 | 观点 | `research-views` | `VIEWS_LIMIT`，默认 60 篇 |
 | 摘要 | `research-digest` | `DIGEST_LIMIT`，默认 80 篇 |
-| 论点 | `research-theses`（`THESES_ENABLED=1` 才跑，默认关） | 观点够数的公司，不限持仓 |
+| 论点 | `research-theses --refresh`：公司页「主要论点」，上次归完满四周、又多了三条以上新判断的公司，把新判断并进去，没变的不动（见 [llm.md](llm.md)「论点地图」） | `THESES_LIMIT`，默认 3 家，设 0 不更新 |
 | 原话配中文、注明出处 | `research-quote-chinese`：公司页上作者的英文原话，从站内译文里配上那一句中文；引来的、在图片里的注明是谁说的，不调模型（见 [llm.md](llm.md)「观点时间线」） | 没有上限，只做没认过的和译文换过的 |
 | 引来的话 | `research-quote-blocks`：Stratechery 文章里整段引来的话是谁的，搜索页、AI 整理照着写「文中引自 Bloomberg」，不调模型（见 [search-page.md](search-page.md)） | 没有上限，只做没认过的和译文换过的 |
 

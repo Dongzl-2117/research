@@ -7,7 +7,7 @@
 #   scripts/nightly.sh
 #   VIEWS_LIMIT=200 DIGEST_LIMIT=200 MINUTES=300 scripts/nightly.sh
 #   NIGHTLY_OCR=1 scripts/nightly.sh        # 在 app 容器里走站内 LLM 识图（默认 Grok）
-#   THESES_ENABLED=1 scripts/nightly.sh     # 夜间也补论点（默认关）
+#   THESES_LIMIT=0 scripts/nightly.sh       # 不更新公司页的主要论点
 set -Euo pipefail
 
 REPO="${REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -20,8 +20,9 @@ NIGHTLY_OCR="${NIGHTLY_OCR:-0}"
 EMBED_LIMIT="${EMBED_LIMIT:-50000}"
 # 旧文章照现在的清洗规则重切：每晚最多这么多篇，不调模型。设 0 不切。
 CLEAN_LIMIT="${CLEAN_LIMIT:-300}"
-# 论点默认关。打开后补的是库里观点够数的公司，不限持仓。需要夜间跑时设 THESES_ENABLED=1。
-THESES_ENABLED="${THESES_ENABLED:-0}"
+# 公司页「主要论点」：上次归完满四周、又多了三条以上新判断的公司，把新判断并进去，没变的不动。每晚最多这么多家，
+# 一家约 2 美分，一个月二十来家。设 0 不更新。
+THESES_LIMIT="${THESES_LIMIT:-3}"
 # 段落讲没讲生意的分（检索排序用）：每晚最多打这么多篇。新文章一晚几十篇、几分钱；全库 11-18 打过一遍，
 # 失败冷却到期的长文也由这一步补，一篇几千块的飞书长文约 0.6 美元。设 0 不打。
 MECHANISM_LIMIT="${MECHANISM_LIMIT:-200}"
@@ -114,8 +115,8 @@ step "摘要" compose_exec app research-digest --limit "$DIGEST_LIMIT" --max-min
 if [ "$MECHANISM_LIMIT" -gt 0 ] 2>/dev/null; then
   step "段落打分" compose_exec app research-mechanism --limit "$MECHANISM_LIMIT" --workers 4 --effort low --max-minutes "$MINUTES" --fail-empty
 fi
-if [ "$THESES_ENABLED" = "1" ]; then
-  step "论点" compose_exec app research-theses
+if [ "$THESES_LIMIT" -gt 0 ] 2>/dev/null; then
+  step "论点" compose_exec app research-theses --refresh --limit "$THESES_LIMIT"
 fi
 # 新译好的 Stratechery 文章，判断底下的英文原话从译文里配上那一句中文。不调模型，几秒钟。
 step "原话配中文" compose_exec app research-quote-chinese
@@ -132,6 +133,6 @@ parts="${parts}、中英对照重签"
 [ "$CLEAN_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、旧文章重切"
 parts="${parts}、语义向量、观点、摘要"
 [ "$MECHANISM_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、段落打分"
-[ "$THESES_ENABLED" = "1" ] && parts="${parts}、论点"
+[ "$THESES_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、论点"
 parts="${parts}、原话配中文、引来的话"
 status_ok "${parts}${summaries}"
