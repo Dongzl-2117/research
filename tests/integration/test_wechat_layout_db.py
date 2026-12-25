@@ -1,4 +1,6 @@
-"""方伟公众号老文章按原文页摆图：写回库里、哈希跟过来、整目录重新导入时不退回估的位置。不连网。"""
+"""公众号文章按原文页摆图、补图：写回库里、哈希跟过来、整目录重新导入时不退回去。不连网。"""
+
+import re
 
 from fastapi.testclient import TestClient
 
@@ -16,7 +18,7 @@ PARAS = [
     "下面这张图是i茅台上线以后每个季度的直销收入。",
     "可以看到直销收入的增速明显快于整体收入增速。",
 ]
-URL = f"https://mp.weixin.qq.com/s?__biz=MzI1&mid=2&idx=1&sn={SN}"
+URL = f"https://mp.weixin.qq.com/s?__biz=MzI1&mid=2&idx=1&sn={SN}&chksm=fd8b"
 
 
 def _img(number: int) -> str:
@@ -135,6 +137,41 @@ def test_old_article_takes_image_positions_from_the_page_and_keeps_them(conn, se
     assert [page.index(mark) for mark in marks] == sorted(page.index(mark) for mark in marks)
 
 
+def test_pictures_the_archive_never_had_are_added_and_kept(conn, settings, tmp_path):
+    """晚点的「小数据」：极致了只给了字。补上图以后不算改稿，下次整目录重新导入也不会又没了。"""
+    words = re.sub(r"!\[\]\([^)]*\)\n\n", "", ESTIMATED)
+    assert _import(conn, settings, tmp_path, words).inserted == 1
+    before = _row(conn)
+    conn.execute(
+        """
+        INSERT INTO article_digests (article_id, content_hash, model, summary, points, tags, prompt_version)
+        VALUES (%s, %s, 'test', '导读：直销占比提升推高毛利率。', '[]', '[]', 2)
+        """,
+        (before["id"], before["content_hash"]),
+    )
+    conn.commit()
+    report = _relayout(conn, settings, Pages(PAGE))
+    assert report.images_added == 2 and "补了 2 张" in report.render()
+    after = _row(conn)
+    lines = [line for line in after["body_md"].split("\n") if line.strip()]
+    assert lines.index(f"![]({_img(1)}&from=appmsg)") == lines.index(PARAS[2]) + 1
+    assert lines[-1] == f"![]({_img(2)}&from=appmsg)"
+    digest = conn.execute("SELECT content_hash FROM article_digests WHERE article_id = %s", (after["id"],)).fetchone()
+    assert digest["content_hash"] == after["content_hash"] != before["content_hash"]
+    assert conn.execute("SELECT count(*) AS n FROM article_revisions").fetchone()["n"] == 0
+    # 归档里还是没有图：再导一遍，库里的留着；也不用再取原文页。
+    assert _import(conn, settings, tmp_path, words).updated == 0
+    assert _row(conn)["body_md"] == after["body_md"]
+    assert _relayout(conn, settings, Pages()).waiting == 0
+
+
+def test_a_picture_added_by_the_author_is_still_an_edit(conn, settings, tmp_path):
+    """没按原文页摆过的两版之间多出来的图，是作者后来加的：旧版照样留一份。"""
+    _import(conn, settings, tmp_path, ESTIMATED.replace("![](images/2.png)\n\n", ""))
+    assert _import(conn, settings, tmp_path).updated == 1
+    assert conn.execute("SELECT kind FROM article_revisions").fetchone()["kind"] == "previous"
+
+
 def test_author_edits_still_replace_a_placed_article(conn, settings, tmp_path):
     _import(conn, settings, tmp_path)
     _relayout(conn, settings, Pages(PAGE))
@@ -157,6 +194,14 @@ def test_verification_page_stops_the_run_and_marks_nothing(conn, settings, tmp_p
     assert report.stopped.startswith("微信要求验证") and report.looked == 0
     assert "images_checked" not in _row(conn)["raw_meta"]
     assert _relayout(conn, settings, Pages(PAGE)).placed
+
+
+def test_a_link_that_always_asks_for_verification_does_not_stop_the_others(conn, settings, tmp_path):
+    """链接里没有 chksm 的，微信每次都要验证：记下来往后看，不能每次都停在它这里。"""
+    _import(conn, settings, tmp_path, ESTIMATED.replace("&amp;chksm=fd8b", ""))
+    report = _relayout(conn, settings, Pages(VERIFY))
+    assert not report.stopped and "没有 chksm" in report.unplaced[0]
+    assert _relayout(conn, settings, Pages()).waiting == 0
 
 
 def test_unplaceable_article_is_remembered_and_not_fetched_again(conn, settings, tmp_path):

@@ -116,6 +116,17 @@ def test_fangwei_mp_crawl_takes_bodies_from_the_original_page():
     assert 'research-place-wechat-images --source "$SOURCE" --limit "$PLACE_LIMIT"' in text
 
 
+def test_latepost_crawl_also_places_pictures_like_the_original_page():
+    """极致了给的正文图位置是估的，图片消息（小数据）干脆没有图：导入之后按原文页摆好补齐，再下图。"""
+    text = (ROOT / "scripts" / "crawl-latepost.sh").read_text(encoding="utf-8")
+    steps = ("crawl_with_receipt research-crawl-wechat",
+             'research-place-wechat-images --source "$SOURCE" --limit "$PLACE_LIMIT"',
+             "compose_exec app research-fetch-images")
+    order = [text.index(step) for step in steps]
+    order.append(text.index('process_new "$SOURCE"'))
+    assert order == sorted(order)
+
+
 def test_nightly_reads_images_before_views_and_digests():
     """识图紧跟外链图片，排在向量、观点、摘要前面：当天的截图帖第一遍就带着图里的字抽。"""
     nightly = (ROOT / "scripts" / "nightly.sh").read_text(encoding="utf-8")

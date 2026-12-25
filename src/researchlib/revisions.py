@@ -150,6 +150,14 @@ def images_moved_only(old_md: str, new_md: str) -> bool:
     return bool(old_images) and old_words == new_words and old_images == new_images
 
 
+def images_added_only(old_md: str, new_md: str) -> bool:
+    """新的一版只是多了单独成行的图：字一样，旧的那几张都在、先后也一样。"""
+    old_words, old_images = _words_and_images(old_md)
+    new_words, new_images = _words_and_images(new_md)
+    rest = iter(new_images)
+    return old_words == new_words and len(new_images) > len(old_images) and all(image in rest for image in old_images)
+
+
 def _real_edits(previous: list[dict], current_md: str) -> list[dict]:
     """previous 从旧到新。和替换它的那一版正文一样的旧版不算：以前点赞、阅读数变了也记了一版。"""
     texts = [article_text(row["body_md"]) for row in previous] + [article_text(current_md)]

@@ -122,6 +122,59 @@ def test_page_without_content_says_why():
     assert unavailable_reason("<html></html>") == "原文页没有正文"
 
 
+def _picture(name: str) -> str:
+    """原文页脚本里列的一张图：自己的地址在最外面，里面还有带水印的一份和分享封面。"""
+    own = f"https://mmbiz.qpic.cn/mmbiz_png/{name}/0?wx_fmt=png"
+    return (
+        f"{{ cdn_url: '{own}\\x26amp;from=appmsg', width: '2288' * 1, poi_info: [ ], is_qr_code: '0' * 1,\n"
+        f"  watermark_info: {{ cdn_url: 'http://mmbiz.qpic.cn/mmbiz_png/{name}mark/0', is_uploader: true, }},\n"
+        f"  share_cover: {{ cdn_url: 'https://mmbiz.qpic.cn/mmbiz_jpg/{name}cover/0',"
+        f" crop_info: '{{\\x22ori_url\\x22:\\x22{own}\\x22}}', }}, }},"
+    )
+
+
+def _script_page(text: str, *names: str, body: str = "") -> str:
+    return (
+        f"<html><body>{body}<script>window.cgiDataNew = {{ title: '小数据', content_noencode: '{text}',\n"
+        f"  picture_page_info_list: [ {' '.join(map(_picture, names))} ],\n"
+        "  hotspotinfolist: [ { cdn_url: 'https://mmbiz.qpic.cn/mmbiz_png/other/0' } ], };</script></body></html>"
+    )
+
+
+def test_picture_post_takes_its_text_and_every_picture():
+    """晚点的「小数据」：页面上没有 #js_content，一段话和几张图表都写在脚本里。以前只收到话，图一张都没有。"""
+    text = (
+        "这家店开了 3000 家。\\x0a\\x0a它\\x27省\\x27在哪？见"
+        "\\x3ca href=\\x22https://mp.weixin.qq.com/s?a=1\\x26amp;b=2\\x22\\x3e《上一期》\\x3c/a\\x3e"
+    )
+    markdown, images = page_markdown(_script_page(text, "one", "two", "one"))
+    shown = [f"https://mmbiz.qpic.cn/mmbiz_png/{name}/0?wx_fmt=png&from=appmsg" for name in ("one", "two")]
+    assert images == shown
+    assert markdown.split("\n\n") == [
+        "这家店开了 3000 家。",
+        "它'省'在哪？见[《上一期》](https://mp.weixin.qq.com/s?a=1&b=2)",
+        *(f"![]({url})" for url in shown),
+    ]
+
+
+def test_a_page_with_only_a_description_is_not_an_article():
+    """纯视频的页面也有一段话：没有图，不当成文章。"""
+    assert page_markdown(_script_page("这一期聊聊咖啡。")) == ("", [])
+
+
+def test_shared_article_is_read_from_the_script():
+    """分享别的号一篇文章的页面，#js_content 是空的，整篇写在脚本里：图已经在字中间，不再按那一列接一遍。"""
+    text = (
+        "\\x3csection\\x3e\\x3cp\\x3e前一段。\\x3c/p\\x3e\\n\\x3cp\\x3e\\x3cimg data-src=\\x22"
+        "https://mmbiz.qpic.cn/mmbiz_png/one/640\\x22\\x3e\\x3c/p\\x3e\\x3cp\\x3e后一段。\\x3c/p\\x3e\\x3c/section\\x3e"
+    )
+    page = _script_page(text, "one", body='<div id="js_content" aria-hidden="true"></div>')
+    assert page_markdown(page) == (
+        "前一段。\n\n![](https://mmbiz.qpic.cn/mmbiz_png/one/640)\n\n后一段。",
+        ["https://mmbiz.qpic.cn/mmbiz_png/one/640"],
+    )
+
+
 def test_dajiala_body_turns_literal_backslash_n_into_breaks():
     markdown, images = dajiala_markdown('<p>段一\\n\\n段二</p><p><img src="https://mmbiz.qpic.cn/y/0?wx_fmt=jpeg"></p>')
     assert markdown == "段一\n\n段二\n\n![](https://mmbiz.qpic.cn/y/0?wx_fmt=jpeg)"
@@ -226,6 +279,15 @@ def test_crawl_writes_only_new_articles(tmp_path):
     # 再跑一次：归档里已经有了，不再取原文页。
     again = crawl(conn, SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=fetch)
     assert again.known == 3 and again.written == [] and len(fetched) == 1
+
+
+def test_crawl_keeps_the_charts_of_a_picture_post(tmp_path):
+    client = FakeClient([_post(SN_NEW, "十年小史丨小数据", datetime(2026, 10, 12, 1, 0, tzinfo=UTC))])
+    page = _script_page("开店越来越慢。", "one", "two")
+    report = crawl(FakeConn([]), SOURCE, ghid="gh_test", inbox=tmp_path, client=client, fetch=lambda url: page)
+    assert client.article_calls == [] and "原文页，2 张图" in report.written[0]
+    text = (tmp_path / "md" / "2026" / f"2026-10-12-{SN_NEW}.md").read_text(encoding="utf-8")
+    assert "图片位置：原文页" in text and text.count("![](https://mmbiz.qpic.cn/") == 2
 
 
 def test_crawl_falls_back_to_dajiala_when_the_page_has_no_body(tmp_path):

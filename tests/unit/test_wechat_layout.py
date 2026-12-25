@@ -1,8 +1,8 @@
 """老公众号文章的图按原文页的位置摆：字一个不改，只挪单独成行的图。不连网。"""
 
-from researchlib.revisions import images_moved_only
+from researchlib.revisions import images_added_only, images_moved_only
 from researchlib.wechat_html import page_markdown
-from researchlib.wechat_layout import image_key, original_link, place_like_page
+from researchlib.wechat_layout import Placement, image_key, original_link, place_like_page
 
 SN = "a" * 32
 HEADER = (
@@ -84,6 +84,30 @@ def test_local_images_stay_when_the_page_has_a_different_number_of_images():
     placed = place_like_page(local, page)
     assert placed.reason == "图的张数对不上（归档 3 张，原文页 4 张）"
     assert placed.body_md == local
+
+
+def test_pictures_missing_from_the_archive_are_added_where_the_page_has_them():
+    words = HEADER + "\n\n".join(PARAS) + "\n"
+    placed = place_like_page(words, PAGE)
+    assert placed.reason == "" and (placed.added, placed.moved) == (3, 0)
+    assert _order(placed.body_md) == ["p0", "p1", "p2", "img1", "p3", "p4", "img2", "p5", "img3"]
+    assert images_added_only(words, placed.body_md) and placed.body_md.startswith(HEADER)
+    # 图消息里图都列在那段话后面：一张张接在最后。
+    charts = place_like_page(words, _page(*PARAS, "1", "2"))
+    assert _order(charts.body_md) == [f"p{n}" for n in range(6)] + ["img1", "img2"]
+    # 原文页也没有图：没有要补的。字对不上：不补。
+    assert place_like_page(words, _page(*PARAS)) == Placement(words)
+    other = place_like_page(words, _page("这是另一篇文章，讲的是腾讯的广告业务，今年视频号涨得很快。" * 8, "1"))
+    assert other.reason.endswith("对得上原文页") and other.body_md == words
+
+
+def test_added_only_means_same_words_and_the_old_images_all_still_there():
+    old = "甲\n\n![](1)\n\n乙\n\n![](2)\n"
+    assert images_added_only(old, "甲\n\n![](1)\n\n乙\n\n![](3)\n\n![](2)\n")
+    assert not images_added_only(old, old)
+    assert not images_added_only(old, "甲\n\n![](2)\n\n乙\n\n![](1)\n\n![](3)\n")
+    assert not images_added_only(old, "甲\n\n![](1)\n\n乙丙\n\n![](2)\n\n![](3)\n")
+    assert not images_added_only(old, "甲\n\n![](1)\n\n![](3)\n\n![](4)\n\n乙\n")
 
 
 def test_image_ids_pair_even_when_the_page_has_extra_images():
