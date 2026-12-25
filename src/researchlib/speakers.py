@@ -28,7 +28,9 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 
 from researchlib.config import Settings
+from researchlib.nested_copies import fold_nested_copies
 from researchlib.sources import Source, load_sources
+from researchlib.web_export import is_web_export, join_web_export_lines
 
 logger = logging.getLogger(__name__)
 
@@ -244,11 +246,17 @@ def interviews(settings: Settings) -> dict[str, Source]:
     return {source.id: source for source in load_sources(settings.sources_path) if source.interviews}
 
 
+def _as_read(body_md: str) -> str:
+    """和单看原文一样分段：导出时写了两遍的引文收成一份；2026 年的网页导出一个文本节点一行，拼回段落。"""
+    text = fold_nested_copies(body_md)
+    return join_web_export_lines(text) if is_web_export(body_md) else text
+
+
 def said_in(conn, article_id: int, sources: dict[str, Source]) -> list[tuple[str, str]]:
     """这篇文章一段一段是谁说的。来源不登采访、这篇不是采访的，空的。"""
     row = conn.execute("SELECT source_id, title, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
     source = sources.get(row["source_id"]) if row else None
-    return turns(row["title"], row["body_md"], _own_names(source)) if source else []
+    return turns(row["title"], _as_read(row["body_md"] or ""), _own_names(source)) if source else []
 
 
 def name_angles(angles: list[dict], said: Sequence[tuple[str, str]], speaker: str) -> list[dict]:

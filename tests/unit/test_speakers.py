@@ -171,6 +171,19 @@ def test_without_bold_questions_an_unmarked_paragraph_is_left_alone():
     assert _said(found, "That is also why") == _said(found, "Then why does") == ""
 
 
+def test_a_web_export_is_split_the_way_the_article_page_shows_it():
+    """2026 年的网页导出一个文本节点一行、整篇不空行：名字单独一行，后面才是他说的话。"""
+    title = "An Interview with Mary Nelson"
+    lines = [f"# {title}", "", "- source: member-rss", "", title, "Mary Nelson, welcome back to the show."]
+    for n in range(1, 5):
+        lines += ["MN:", f"Fewer items mean larger orders, reason {n}.", f"What would the rival say to reason {n}?"]
+    body = "\n".join(lines)
+    assert speakers.turns(title, body, THOMPSON) == []
+    found = _who(title, speakers._as_read(body))
+    assert _said(found, "larger orders, reason 3") == "Mary Nelson"
+    assert _said(found, "say to reason 3") == _said(found, "welcome back") == ""
+
+
 def test_the_name_is_written_the_way_the_title_writes_it():
     def name(title: str, first: str, short: str) -> set[str]:
         body = f"**{first}:** Hello there.\n\n" + "\n\n".join(
