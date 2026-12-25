@@ -168,3 +168,32 @@ def test_new_arguments_get_their_sentences_right_away(told, conn, settings, smal
     assert theses_mod.build(conn, settings, company, sources) == 1
     assert set(theses_mod.stored(conn, company["id"])["theses"][0]["said"]) == {str(chat), str(ours), str(abroad)}
     assert claim_quotes.claims(raw[0]["disagreement"])[abroad] == "涨不动"
+
+
+def test_what_others_wrote_in_a_posted_picture_is_not_picked(conn, settings, small_model):
+    """他贴的图里别人的文章、网友说的，说得再像也不挑；他自己在图里说的可以挑。"""
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '腾讯'").fetchone()["id"]
+    owner = conn.execute("SELECT author FROM sources WHERE id = 'fangwei-zsxq'").fetchone()["author"]
+    body = "腾讯今年的广告团队很忙。"
+    page, reader = "腾讯的广告涨价，加载率还有一倍空间。", "腾讯的广告涨价，视频号最有空间。"
+    his = "腾讯的广告涨价要等明年。"
+    post = conn.execute(
+        "INSERT INTO articles (source_id, external_id, content_hash, title, published_at, body_md, body_text)"
+        " VALUES ('fangwei-zsxq', 'posted', 'posted', '随手记', '2026-05-05 12:00+08', %s, %s) RETURNING id",
+        (body, body),
+    ).fetchone()["id"]
+    blocks = [{"type": "text", "text": page}, {"type": "message", "speaker": "王小明", "text": reader},
+              {"type": "message", "speaker": owner, "text": his}]
+    conn.execute("INSERT INTO article_images (article_id, source_id, original_ref, storage_path, content_hash)"
+                 " VALUES (%s, 'fangwei-zsxq', 'a.png', 'a.png', 'posted-1')", (post,))
+    conn.execute("INSERT INTO image_texts (content_hash, engine, text, units) VALUES ('posted-1', 'test', '', %s)",
+                 (json.dumps({"kind": "chat", "blocks": blocks}),))
+    conn.execute(
+        "INSERT INTO article_chunks (article_id, ord, body, lang) VALUES (%s, 0, %s, ''), (%s, 20000, %s, 'ocr')",
+        (post, body, post, f"{page}\n王小明：{reader}\n{owner}：{his}"))
+    _view(conn, post, company, "腾讯的广告涨价要等明年", body)
+    thesis = {"title": "腾讯的广告还能涨价", "disagreement": f"v{post} 认为腾讯的广告涨价要等明年",
+              "evidence": [f"v{post}：{body}"]}
+    views = [{"article_id": post, "speaker": "", "author": owner}]
+    changed = claim_quotes.find(conn, settings, [thesis], views)
+    assert [one["quote"] for one in changed] == [his] and thesis["said"] == {str(post): [his, ""]}

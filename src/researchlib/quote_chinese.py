@@ -284,22 +284,26 @@ def paragraphs(conn, article_id: int) -> list[tuple[str, str]]:
     return [(str(one.get("source") or ""), str(one.get("target") or "")) for one in segments]
 
 
-def _article(conn, article_id: int) -> dict:
+def reading(conn, article_id: int) -> dict:
     """认这篇的原话要看的：译文回执、正文、图片里认出来的结构、作者的几个名字。"""
     row = conn.execute("SELECT id, source_id, body_md, body_text FROM articles WHERE id = %s", (article_id,)).fetchone()
-    return {**row, "segments": paragraphs(conn, article_id), "owners": article_owners(conn, article_id),
+    return {**row, "letters": _letters(row["body_text"]),
+            "segments": paragraphs(conn, article_id), "owners": article_owners(conn, article_id),
             "pictures": [ocr_units.structure_of(image) for image in article_image_texts(conn, article_id)]}
 
 
+def in_picture(quote: str, article: dict) -> str:
+    """这句原话在他贴的图里、是别人说的：写明是谁。正文里有的不看图：他常把写过的话再截一张图。"""
+    if not article["pictures"] or _letters(quote) in article["letters"]:
+        return ""
+    return pictured.label(quote, article["pictures"], article["owners"])
+
+
 def _found(conn, quote: str, article: dict) -> tuple[str, str]:
-    """这句原话：（译文里的那一句, 出自哪里）。正文里有的不看图：他常把写过的话再截一张图。"""
+    """这句原话：（译文里的那一句, 出自哪里）。"""
     if not _english(quote):
-        chinese, shown = "", ""
-    else:
-        chinese, shown = chinese_of(quote, article["segments"]), cited.label(conn, quote, article)
-    if not shown and _letters(quote) not in _letters(article["body_text"]):
-        shown = pictured.label(quote, article["pictures"], article["owners"])
-    return chinese, shown
+        return "", in_picture(quote, article)
+    return chinese_of(quote, article["segments"]), cited.label(conn, quote, article) or in_picture(quote, article)
 
 
 def refresh(conn, *, pause: float = 0.0) -> tuple[int, int]:
@@ -308,7 +312,7 @@ def refresh(conn, *, pause: float = 0.0) -> tuple[int, int]:
     conn.commit()
     tried = matched = 0
     for number, (article_id, texts) in enumerate(waiting.items(), 1):
-        article = _article(conn, article_id)
+        article = reading(conn, article_id)
         for text in texts:
             chinese, shown = _found(conn, text, article)
             conn.execute(
@@ -363,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     conn = prepare(Settings.from_env())
     try:
         if args.show:
-            article = _article(conn, args.show)
+            article = reading(conn, args.show)
             for quote in sorted(_quotes(conn).get(args.show, set()) | _in_pictures(conn).get(args.show, set())):
                 chinese, shown = _found(conn, quote, article)
                 print(f"{quote}\n  {chinese or ('（没配上中文，页面上只摆英文）' if _english(quote) else '')}  {shown}")
