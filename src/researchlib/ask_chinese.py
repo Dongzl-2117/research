@@ -20,7 +20,7 @@ from researchlib import ask_quotes
 from researchlib.ask_model import FAST_EFFORT
 from researchlib.citecheck import unmatched_numbers
 from researchlib.config import Settings
-from researchlib.filings import glossary, told
+from researchlib.filings import glossary, short_names, told
 from researchlib.llm import LLMError, LLMUnavailable, chat
 from researchlib.translate.language import is_chinese
 
@@ -131,14 +131,18 @@ def _object(reply: str) -> dict:
 def translated(
     settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "", shorter: Collection[int] = (),
     also: Callable[[int, str], list[str]] = lambda _at, _chinese: [], patient: bool = False,
+    names: Mapping[str, str] | None = None,
 ) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
     用快答那一档思考：几处短句，几秒到十几秒译完。模型那边出错就当没译（NO_REPLY），回答照样交。about 接在说明后面：
     这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处；also 看
     第几处的译文还有什么不对，和 wrong 一起算。patient 是没人等着的：模型那边出错再问一次；译文里夹着小写英文词的（「在
-    新 technology 推出的那年」）也重译一次，还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。
+    新 technology 推出的那年」）也重译一次，还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。names 是公司
+    自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。
     """
+    names = names or {}
+    about += short_names.note(names)
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
     usable: dict[int, str] = {}
@@ -160,7 +164,8 @@ def translated(
         for at, text in left.items():
             if why := wrong(text, found.get(at, ""), whole=at not in shorter) or also(at, found[at]):
                 problems[at] = why
-            elif patient and not tried and (words := _LEFT_OVER.findall(found[at])):
+            elif patient and not tried and (words := [
+                    *_LEFT_OVER.findall(found[at]), *short_names.bare(names, text, found[at])]):
                 problems[at], usable[at] = [f"夹着没译的 {'、'.join(words)}"], found[at]
             else:
                 done[at] = found[at]

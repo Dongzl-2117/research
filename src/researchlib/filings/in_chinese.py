@@ -200,11 +200,11 @@ def translate(
         long = {at for at, one in mine.items() if len(one.text) > LONG}
         items = "\n".join(
             f"第 {at} 处：{one.item}{'，要短' * (at in long)}。前面是「{one.before}」" for at, one in mine.items())
-        names = short_names.note(conn, {one.article for one in mine.values()}, [one.text for one in mine.values()])
+        names = short_names.own(conn, {one.article for one in mine.values()}, [one.text for one in mine.values()])
         chinese, told = ask_chinese.translated(
             settings, {at: one.text for at, one in mine.items()}, usage,
-            about=ABOUT.format(company=company, period=mine[1].period, items=items) + names, shorter=long,
-            also=lambda at, said, mine=mine: other_quarter(mine[at].text, said, mine[at].period))
+            about=ABOUT.format(company=company, period=mine[1].period, items=items), shorter=long, names=names,
+            also=lambda at, said, mine=mine: other_quarter(mine[at].text, said, mine[at].period), patient=True)
         failed = told.get("wrong", {})
         quiet += 1
         for at, one in mine.items():

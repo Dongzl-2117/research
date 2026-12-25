@@ -491,12 +491,13 @@ def noted_in(said: str, body: str) -> str:
 
 def in_chinese(
     settings: Settings, about: str, words: Sequence[dict], usage: dict, learn: Sequence[str] = (), *,
-    again: bool = False,
+    names: Mapping[str, str] | None = None, again: bool = False,
 ) -> list[str]:
     """英文的几处配上中文（zh），配好的不动；again 是配好的也重译。返回没译成的各是为什么；没译成的页面上只摆英文。
 
     about 说这几处摆在哪、为什么摆；learn 是定稿时读过整份写下的大意，一处一句。只给译的人看那一句原文，说得省的会译
     反：「sell to third-party customers at more advantageous rates」是卖得更贵，译成了「更优惠的价格」（12-25 英伟达）。
+    names 是公司自己起的简称和全称（short_names.own）。
     """
     english = {
         at: noted_in(one["said"], one["text"]) for at, one in enumerate(words, start=1)
@@ -506,7 +507,7 @@ def in_chinese(
     gist = dict(enumerate(learn, start=1))
     items = "\n".join("。".join(filter(None, [f"第 {at} 处：{words[at - 1]['name']}", gist.get(at)])) for at in english)
     chinese, told_ = ask_chinese.translated(
-        settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True)
+        settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True, names=names)
     for at, text in chinese.items():
         words[at - 1]["zh"] = text
     return [f"第 {at} {_NO_CHINESE}{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
@@ -638,8 +639,9 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
         settings, CHOOSE, job["title"], [f"## {point}" for point in found.points], found.words, usage)
     if len(words) < ENOUGH <= len((latest(conn, job["id"]) or {"words": ()})["words"]):
         raise LLMError(f"这次只挑出 {len(words)} 处，页面上照旧用上一次的")
-    about = ABOUT.format(job["title"]) + short_names.note(conn, read(passages), [one["said"] for one in words])
-    wrong = found.wrong + in_chinese(settings, about, words, usage, why.get("kept", ()))
+    names = short_names.own(conn, read(passages), [one["said"] for one in words])
+    wrong = found.wrong + in_chinese(
+        settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()), names=names)
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": read(passages), "status": "draft" if draft else "ok",
         "words": words, "stats": {"usage": usage, "wrong": wrong, "points": found.points, **why}})
@@ -675,10 +677,10 @@ def fill(
     """
     row = latest(conn, job["id"], drafts=drafts, table=part.table)
     words, stats = row["words"], row["stats"]
-    about = part.about.format(job["title"]) + short_names.note(
-        conn, row["filings"], [one["said"] for one in words])
+    names = short_names.own(conn, row["filings"], [one["said"] for one in words])
     conn.commit()  # 等模型的时候不占着事务
-    wrong = in_chinese(settings, about, words, usage, stats.get("kept", ()), again=again)
+    wrong = in_chinese(
+        settings, part.about.format(job["title"]), words, usage, stats.get("kept", ()), names=names, again=again)
     before = [one for one in stats.get("wrong", ()) if _NO_CHINESE not in one]
     answered = not any(ask_chinese.NO_REPLY in one for one in wrong)
     now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered}

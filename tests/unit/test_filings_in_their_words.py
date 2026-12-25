@@ -359,7 +359,7 @@ def test_a_quote_is_set_under_its_own_thesis_when_choosing(monkeypatch):
 def test_only_the_english_ones_are_translated(monkeypatch):
     asked = []
 
-    def translated(_settings, texts, _usage, *, about, patient):
+    def translated(_settings, texts, _usage, *, about, patient, names):
         assert patient
         asked.append((texts, about))
         return {2: "卖家直接发货给买家。"}, {"wrong": {"3": ["原文里没有 21%"]}}
