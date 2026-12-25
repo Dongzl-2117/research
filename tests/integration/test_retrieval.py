@@ -1067,11 +1067,11 @@ def test_half_a_sentence_does_not_outweigh_what_was_asked_about(conn, settings):
 
     openings = ("先算一笔账。", "再问了一家。", "回头又看了一遍。")
     _store(conn, settings, [
-        *[(f"reno{n}", f"奶茶店的账 {n}", 1 + n, opening + "奶茶店开起来要三十万，按一天卖四百杯算，十四个月回本，店多了要更久。")
+        *[(f"reno{n}", f"奶茶店的账 {n}", 1 + n, opening + "奶茶店开起来要三十万，一天卖四百杯，十四个月回本。")
           for n, opening in enumerate((*openings, "最后算到年底。", "有人不信。"))],
         *[(f"boast{n}", f"酒桌上的话 {n}", 6 + n, opening + "他拍着桌子说这瓶酒喝完就能回本，谁也没有当真。")
           for n, opening in enumerate(openings)],
-        *[(f"fee{n}", f"外卖平台 {n}", 9 + n, opening + "平台的抽成从两成降到一成半，商家手里多出来的钱拿去做了活动，顾客没有变多。")
+        *[(f"fee{n}", f"外卖平台 {n}", 9 + n, opening + "平台的抽成降到一成半，商家多出来的钱拿去做了活动。")
           for n, opening in enumerate(openings)],
         ("floor", "搬家", 12, "平台上叫来的师傅说楼层太高，要加两百块钱，电梯又坏了，三个人搬了一个下午。"),
         *[(f"high{n}", f"量身高 {n}", 1 + n, opening + "这孩子长得高，比他爸还高，门框都要重新做一个高的。")
