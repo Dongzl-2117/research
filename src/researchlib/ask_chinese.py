@@ -80,6 +80,9 @@ _ROUGH = re.compile(
     r"\b(low|mid|high|upper)(?:er)?+[- ](?:to[- ](low|mid|high|upper)(?:er)?+[- ])?+"
     r"(?:(\d)0'?s|(teens|double[- ]digits?)|single[- ]digits?)\b", re.I)
 _WITHIN = {"low": (0, 3), "mid": (4, 6), "high": (7, 10), "upper": (7, 10)}
+# 口头说的「four points」是 4 个百分点，「half a billion」是 5 亿。别的（two billion）核数的认得。
+_HALF = re.compile(r"\bhalf an? (?=(?:percentage )?(?:point|million|billion|trillion)s?\b)", re.I)
+_POINTS = re.compile(r"\b(\d[\d.]*+|a|one|two|three|four|five|six|seven|eight|nine|ten)[- ](?:full )?points?\b", re.I)
 
 
 def english(text: str) -> str:
@@ -101,7 +104,7 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
     source = glossary.as_filed(glossary.spelled_out(source))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
-    evidence = ask_quotes.Evidence([{"n": 1, "text": source + _in_figures(source)}])
+    evidence = ask_quotes.Evidence([{"n": 1, "text": _in_figures(source)}])
     made_up = [
         number.label for number in unmatched_numbers(chinese, set())
         if not evidence.has(number, chinese, [1])
@@ -114,12 +117,15 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
 
 
 def _in_figures(source: str) -> str:
-    """「mid-70s」译成「75%左右」「70%多」都对，原文没写出来的这几个数替它写上。"""
-    out: list[int] = []
+    """电话会上口头说的数替它写成数字，译成「75%左右」「4个百分点」「5亿」的才对得上：原文说的是「mid-70s」、
+    「four points」、「half a billion」。"""
+    said = _POINTS.sub(lambda found: f"{'one' if found[1].lower() == 'a' else found[1]} percentage points",
+                       _HALF.sub("0.5 ", source))
+    rough: list[int] = []
     for first, last, tens, teens in _ROUGH.findall(source):
         base = 10 * int(tens or bool(teens))
-        out += [base, *range(base + _WITHIN[first.lower()][0], base + _WITHIN[(last or first).lower()][1] + 1)]
-    return "".join(f" {number}%" for number in out if number)
+        rough += [base, *range(base + _WITHIN[first.lower()][0], base + _WITHIN[(last or first).lower()][1] + 1)]
+    return " ".join([said, *(f"{number}%" for number in rough if number)])
 
 
 def _asked(settings: Settings, texts: Mapping[int, str], note: str, usage: dict) -> dict[int, str]:

@@ -73,9 +73,17 @@ def test_what_is_counted_is_not_made_up(chinese, counted):
     ("We expect revenue to grow in the high teens.", "预计收入增长{}。", {"接近20%": True, "18%": True, "12%": False}),
     ("Same-store sales grew low to mid-single digits.", "同店销售增长{}。", {"1%到6%": True, "8%": False}),
     ("Traffic grew at a low double-digit rate.", "客流增长{}。", {"10%出头": True, "20%": False}),
+    ("Growth included four points of price/mix across our markets.", "增长里有{}来自涨价和产品组合。",
+     {"4个百分点": True, "5个百分点": False}),
+    ("We gained half a point of value share in the quarter.", "这个季度市场份额升了{}。",
+     {"0.5个百分点": True, "1个百分点": False}),
+    ("We are spending half a billion dollars on staffing this year.", "今年在人手上花{}美元。",
+     {"5亿": True, "10亿": False}),
+    ("Organic growth slowed by about a point from last quarter.", "内生增长比上一季慢了{}左右。",
+     {"1个百分点": True, "2个百分点": False}),
 ])
-def test_a_rough_figure_is_put_the_chinese_way(english, chinese, ok):
-    """电话会上给指引常说「mid-70s」：译成「75%左右」，原文里没有这个数，也算对。"""
+def test_a_figure_said_out_loud_is_put_the_chinese_way(english, chinese, ok):
+    """电话会上给指引常说「mid-70s」「four points」：译成「75%左右」「4个百分点」，原文里没有这几个字，也算对。"""
     assert {said: not ask_chinese.wrong(english, chinese.format(said)) for said in ok} == ok
 
 
