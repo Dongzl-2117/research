@@ -84,8 +84,10 @@ _SOURCE_NUMBER = re.compile(
 _GLOSS = re.compile(r"〔[^〕]*+〕")
 _CHINESE_NUMBER = re.compile(r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|[万亿元美]|港)")
 _HAN = re.compile("[\u4e00-\u9fff]")
-# 漏译的英文词是整个小写的，产品名（EPYC、iPhone）、网址（NIKE.com）、app 和 token 不是。
-_LEFT_OVER = re.compile(r"(?<![A-Za-z.])(?!(?:app|token)s?\b)[a-z]{3,}(?![A-Za-z]|\.[a-z])", re.A)
+# 漏译的英文词是整个小写的，产品名（EPYC、iPhone）、网址（NIKE.com）、app 和 token 不是，名字当中的 for 也不是
+# （Gemini for Google Workspace）。
+_LEFT_OVER = re.compile(
+    r"(?<![A-Za-z.])(?!(?:app|token)s?\b|(?<=[A-Za-z] )(?:for|the) [A-Z])[a-z]{3,}(?![A-Za-z]|\.[a-z])", re.A)
 # 原文只写了数、没写是多少什么的：「represented 43,500 and 39,700 of total paid members」。它说的那张表以千为单位，译文
 # 添上「人」就差了一千倍。口头说的约数（over 2,000）是多少就是多少。
 _BARE = re.compile(
