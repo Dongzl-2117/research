@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
@@ -219,8 +219,10 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
         if isinstance(exc, StarletteHTTPException):
             if exc.status_code == 404:
                 return render_page(request, "404.html", {"title": "没有这一页"}, status_code=404)
-            detail = exc.detail if isinstance(exc.detail, str) else ""
-            return PlainTextResponse(detail, status_code=exc.status_code)
+            # 日期写错这类（400）：原因放在正常的页面上，左边的目录都在，不丢给读者一行没有样式的字。
+            # 没另写原因的（405）detail 是框架给的英文短语，换成中文。
+            detail = exc.detail if isinstance(exc.detail, str) and not exc.detail.isascii() else "这里打不开"
+            return render_page(request, "404.html", {"title": "打不开", "message": detail}, status_code=exc.status_code)
         logger.exception("页面处理失败")
         return TEMPLATES.TemplateResponse(
             request,

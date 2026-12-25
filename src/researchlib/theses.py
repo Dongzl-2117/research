@@ -39,6 +39,7 @@ from researchlib.claims import (
 from researchlib.config import Settings
 from researchlib.failures import clear_failure, note_failure
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
+from researchlib.llm_batch import connection_lost, fatal
 from researchlib.web.present import format_date
 
 PROMPT_VERSION = 3
@@ -724,7 +725,7 @@ def companies_with_views(conn, source_ids: list[str], minimum: int = MIN_VIEWS) 
 
 
 def main(argv: list[str] | None = None) -> int:
-    """退出码：0 跑完了（个别公司失败也算），2 没有可用的 LLM 凭证。"""
+    """退出码：0 跑完了（个别公司失败也算），2 没有可用的 LLM 凭证或余额不足。"""
     parser = argparse.ArgumentParser(description="把观点够数的公司归成论点（不限持仓和观察名单）")
     parser.add_argument("--company", action="append", default=[], help="只整理这家公司（中文名），可重复")
     parser.add_argument("--force", action="store_true", help="没过期也重算")
@@ -769,6 +770,16 @@ def main(argv: list[str] | None = None) -> int:
                 note_failure(conn, "theses", int(company["id"]), exc)
                 failed += 1
                 print(f"{company['name_zh']}: {exc}", file=sys.stderr)
+                if fatal(exc):
+                    return 2
+                continue
+            except Exception as exc:  # noqa: BLE001 - 一家的坏结果不能让后面几十家都不做
+                if connection_lost(conn, exc):
+                    raise
+                conn.rollback()
+                note_failure(conn, "theses", int(company["id"]), f"{type(exc).__name__}: {exc}")
+                failed += 1
+                print(f"{company['name_zh']}: 处理出错 {type(exc).__name__}: {exc}", file=sys.stderr)
                 continue
             built += 1
             print(f"{company['name_zh']}：{count} 条论点")
