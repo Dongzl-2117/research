@@ -59,6 +59,39 @@ def test_parse_views_keeps_only_named_companies_and_optional_fields():
         views_mod.parse_views("没有 JSON", {"腾讯": 1})
 
 
+def test_a_judgment_written_in_english_is_asked_again_at_once(conn, settings, monkeypatch):
+    """英文文章偶尔整篇答成英文，公司页上就摆着一条英文判断。当场再问一次；原句本来就照抄英文，不算。"""
+    _sample(conn, settings)
+    company, article = _tencent(conn), _article(conn, "sample:tencent-ads")
+    english = "Tencent has room to raise ad prices, and Channels is the new inventory."
+    asked = []
+
+    def judged(*replies):
+        asked.clear()
+        left = list(replies)
+
+        def chat(_settings, messages, **_kwargs):
+            asked.append(messages[1]["content"])
+            return left.pop(0), "grok-test"
+
+        monkeypatch.setattr(views_mod, "chat", chat)
+        views_mod.extract_article(conn, settings, article, "方伟", [company])
+        return conn.execute("SELECT * FROM company_views WHERE company_id = %s", (company["id"],)).fetchone()
+
+    row = judged(_reply("正面", judgment=english), _reply("正面"))
+    assert row["judgment"] == "腾讯的广告还有提价空间，视频号是新的库存。" and len(asked) == 2
+    assert views_mod.IN_CHINESE not in asked[0] and views_mod.IN_CHINESE in asked[1]
+    # 理由、风险、角度里有一整句英文的也再问；再问还是英文，照存，不一直问下去。
+    angle = [{"judgment": english, "stance": "正面", "quote": ""}]
+    for extra in ({"mechanism": english}, {"risks": [english]}, {"angles": angle}):
+        assert judged(_reply("正面", **extra), _reply("正面"))["mechanism"].startswith("视频号") and len(asked) == 2
+    assert judged(_reply("正面", judgment=english), _reply("正面", judgment=english))["judgment"] == english
+    assert len(asked) == 2
+    # 几个词的指标、照抄的英文原句不用再问。
+    judged(_reply("正面", metrics=["DAU", "Azure revenue"], quote=english))
+    assert len(asked) == 1
+
+
 def test_timeline_on_company_page(conn, settings, monkeypatch):
     _sample(conn, settings)
     company = _tencent(conn)
