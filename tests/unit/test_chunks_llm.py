@@ -45,6 +45,16 @@ def test_long_translated_lines_split_at_line_breaks_stay_separate_words():
     assert [line for _heading, text, _anchor in chunks for line in text.split("\n")] == lines
 
 
+def test_a_link_or_a_bold_word_leaves_no_spaces_behind():
+    """夹在一句话里的链接、加粗，去掉标签以后两边不多出空格。格子、脚注号照旧隔开，引用里的两段各占一行。"""
+    chunks = make_chunks_from_html(
+        '<h3>软件<em>免费</em>的道理</h3><p>软件是<a href="https://example.com">免费</a>的，来自<strong>某报</strong>：</p>'
+        "<blockquote><p>一台卖<b>1500</b>美元。</p><p>毛利率高了10%<sup>2</sup>。</p></blockquote>"
+        "<table><tr><td>收入</td><td>12</td></tr><tr><td>利润</td><td>3</td></tr></table>")
+    assert [(heading, text.split("\n")) for heading, text, _anchor in chunks] == [("软件免费的道理", [
+        "软件是免费的，来自某报：", "一台卖1500美元。", "毛利率高了10% 2 。", "收入 12", "利润 3"])]
+
+
 def test_long_english_is_cut_after_a_sentence_and_never_inside_a_word():
     """英文没有「。」。以前过了一块就在第 800 个字上切，「launch at scale in t」「he second quarter」分在两段。"""
     said = ("We opened 120 stores in the U.S. Midwest this quarter. Dr. Doe asked why margins fell 2.5% in the "
