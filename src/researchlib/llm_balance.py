@@ -33,9 +33,9 @@ KEEP = {"USD": 5.0, "CNY": 35.0}
 NAMES = {"USD": "美元", "CNY": "元"}
 # 快用完了。和别的命令的 1（出错）、2（整批停）、3（暂停）分开。
 EXIT_LOW = 4
-# 比一天花多少时最多看这么久以前的读数，至少隔这么久才算得准。
+# 比一天花多少时最多看这么久以前的读数；几段加起来至少这么长才算，一天半总跨着两晚。
 LOOK_BACK = timedelta(days=8)
-ENOUGH = timedelta(hours=12)
+ENOUGH = timedelta(hours=36)
 TIMEOUT_S = 30.0
 
 Reading = tuple[datetime, float]
@@ -80,13 +80,24 @@ def earlier(status: dict | None, currency: str, now: datetime) -> list[Reading]:
 
 
 def per_day(seen: list[Reading]) -> float | None:
-    """一天花多少。两次读数之间变多了的是充过值，那一段看不出花了多少，不算；隔得太短也不算。"""
-    spent, span = 0.0, timedelta()
-    for (before, had), (after, left) in pairwise(seen):
-        if left <= had:
-            spent += had - left
-            span += after - before
-    return spent / (span / timedelta(days=1)) if span >= ENOUGH else None
+    """平常一天花多少：每两次读数算一段，按长短取中间那一段的，不取平均。
+
+    几条线程同时试跑的那一天，花的抵得上平常十来天，平均下来往后好几晚都像快用完了。12-26 就是这样：前一天中午刚充过，
+    只比出半天，算成只够 1 天，积压的图也停下没识。真的天天这么花，中间那一段就是它，照样报。
+    两次读数之间变多了的是充过值，那一段看不出花了多少，不算。
+    """
+    parts = sorted(
+        ((had - left) / ((after - before) / timedelta(days=1)), after - before)
+        for (before, had), (after, left) in pairwise(seen)
+        if left <= had and after > before
+    )
+    span = sum((length for _rate, length in parts), timedelta())
+    passed = timedelta()
+    for rate, length in parts if span >= ENOUGH else []:
+        passed += length
+        if passed * 2 >= span:
+            return rate
+    return None
 
 
 def judge(total: float, currency: str, usable: bool, rate: float | None) -> tuple[bool, int | None, str]:
@@ -95,7 +106,7 @@ def judge(total: float, currency: str, usable: bool, rate: float | None) -> tupl
     if not usable or total <= 0:
         return False, 0, f"用完了，AI 整理、译制、摘要、识图都停着。去 {TOP_UP} 充值"
     days = int(total / rate) if rate else None
-    left = f"还有 {total:.2f} {unit}" + (f"，照最近几天的用法够用 {days} 天" if days is not None else "")
+    left = f"还有 {total:.2f} {unit}" + (f"，照平常的用法够用 {days} 天" if days is not None else "")
     if total < KEEP.get(currency, 0.0) or (days is not None and days < WARN_DAYS):
         return False, days, f"{left}。去 {TOP_UP} 充值；充之前夜里不识积压的图"
     return True, days, left
