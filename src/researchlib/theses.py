@@ -596,6 +596,10 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
             times = support_times.get(author, set())
             if days - {view["date"]} or (view.get("time_known") and times - {view["published_at"]}):
                 shifted.append(author)
+        # 分歧里点到的两边都是同一位作者：那是他前后说法不一，不是几个人看法不同。
+        named = {int(ref) for ref in _NAMED.findall(thesis.get("disagreement") or "")} & by_article.keys()
+        speakers = {by_article[ref]["author"] for ref in named}
+        both_sides = bool(named & set(thesis["for"])) and bool(named - set(thesis["for"]))
         sources = [
             {
                 "article_id": ref,
@@ -621,6 +625,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
                 "articles": cited,
                 "sources": sources,
                 "shifted": shifted,
+                "changed_mind": speakers.pop() if both_sides and len(speakers) == 1 else "",
                 "quiet_quotes": quiet,
             }
         )
