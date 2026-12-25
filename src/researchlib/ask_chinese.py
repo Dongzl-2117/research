@@ -56,23 +56,22 @@ The increase in gross margin〔毛利率〕 was primarily due to a net increase 
 毛利率上升，主要是因为产品毛利率净增2.4个百分点：
 • 运费下降，抵掉多打的折扣以后，净增1.1个百分点；
 • 收入多了，摊薄了门店的租金和物业费，贡献0.2个百分点；"""
-# 只摘一两句的，指代在上文里（translated 的 beside）。说明里写一句「上文说明白了的写出来」不管用，照旧译成「这个数就是底
+# 只摘一两句的，指代在上文里（translated 的 before）。说明里写一句「上文说明白了的写出来」不管用，照旧译成「这个数就是底
 # 部」；让它先写下指什么、再译，低档思考也认得出说的是毛利率（12-25 十二家公司三种译法各译一遍对着读的）。写下了、译文里
 # 没用上的，程序看得出来（_left_out）。
 REFERS = """
 
-这一回每一处是 {"上文": "……", "原文": "……"}，有的还带着「译稿」。上文是原文前面挨着的话，方括号里是那一节的标题，电话
-会上就是分析师问的那句。译稿是译全文的人译的那几段，他读过前后文：原文里的 it、that number 指什么、名字怎么写，照译稿。
-只译「原文」，上文和译稿里多出来的话、多出来的数不写进译文；读者只看得到译文。
+这一回每一处是 {"上文": "……", "原文": "……"}。上文是原文前面挨着的话，方括号里是那一节的标题，电话会上就是分析师问的那
+句。只译「原文」，上文不译，上文里的数也不写进译文；读者看不到上文，只看得到译文。
 
-每一处交回 {"指": {"原文里的词": "它说的那样东西"}, "译文": "……"}。先写「指」：原文里的 it、its、they、that business、
-this number、the quarter、here 说的是哪样东西，没写明的主语、地方、哪一季是什么，对着上文和译稿一个一个写出来，后面只写
-那样东西的名字；原文自己说明白了的不写，上文也没说的不猜，都明白就写 {}。再写「译文」：「指」里写出来的换进译文，不留
-「其」「这个数」「这项业务」「这个季度」，别的照旧。例：
-{"上文": "[Pat Doe (Acme Securities): Is ad load in Europe near a ceiling?] We watch ad load closely.", "原文":
-"What we have today is our peak, and its users tell us so."}
-{"指": {"What we have today": "欧洲现在的广告加载量", "its users": "欧洲的用户"},
-"译文": "我们在欧洲现在的广告加载量就是最高点，那里的用户也是这么说的。"}"""
+每一处交回 {"指": {"原文里的词": "它说的那样东西"}, "译文": "……"}。先写「指」：只写原文这几句里没说清、要看上文才
+知道的，对着上文写出它的名字：it、they、that business、here 是哪样东西，the quarter 是哪一季，没写明的主语、地方是哪个；
+说的是一个数的，写明是什么的数，写「第四季度的毛利率」，不写「第四季度的指引」「这个数字」。上文也没说的不猜，都明白就
+写 {}。再写「译文」：「指」里写出来的换进译文；这几句里前面刚说过的，照常用「它」「这些」，不一遍遍重复。例：
+{"上文": "[Pat Doe (Acme Securities): Is ad load in Europe near a ceiling?] We watch it closely.", "原文": "What we have
+today is our peak. We tried a higher one in May, and it cost us users."}
+{"指": {"What we have today": "欧洲现在的广告加载量"},
+"译文": "我们在欧洲现在的广告加载量就是最高点。五月试过再往上加，结果丢了用户。"}"""
 NO_REPLY = "模型没交回来"
 AGAIN = "\n\n这几处上一次的译文有错（{}）。重译，原文里的每个数都写出来，数值不变。"
 
@@ -171,11 +170,11 @@ def _left_out(refers: Mapping, chinese: str) -> list[str]:
 
 
 def _asked(
-    settings: Settings, texts: Mapping[int, str], note: str, usage: dict,
-    beside: Mapping[int, Mapping[str, str]] | None,
+    settings: Settings, texts: Mapping[int, str], note: str, usage: dict, before: Mapping[int, str] | None,
 ) -> tuple[dict[int, str], dict[int, Mapping]]:
     """各处的译文，和各处的「指」（给了上文的才有）。"""
-    given = {str(at): text if beside is None else {**beside.get(at, {}), "原文": text} for at, text in texts.items()}
+    given = {str(at): text if before is None else {"上文": before.get(at, ""), "原文": text}
+             for at, text in texts.items()}
     reply, _model = chat(
         settings,
         [
@@ -211,7 +210,7 @@ def _to_mend(source: str, chinese: str, names: Mapping[str, str], refers: Mappin
 def translated(
     settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "", shorter: Collection[int] = (),
     also: Callable[[int, str], list[str]] = lambda _at, _chinese: [], patient: bool = False,
-    names: Mapping[str, str] | None = None, beside: Mapping[int, Mapping[str, str]] | None = None,
+    names: Mapping[str, str] | None = None, before: Mapping[int, str] | None = None,
 ) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
@@ -219,11 +218,11 @@ def translated(
     这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处；also 看
     第几处的译文还有什么不对，和 wrong 一起算。patient 是没人等着的：模型那边出错再问一次；译文里夹着小写英文词的（「在
     新 technology 推出的那年」）也重译一次，还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。names 是公司
-    自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。beside 是第几处的上文、译稿，原文里的「it」
-    「that number」指什么在那里（REFERS），认出来了、没写进译文的，也重译一次。
+    自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。before 是第几处的上文，原文里的「it」「that
+    number」指什么在那里（REFERS），认出来了、没写进译文的，也重译一次。
     """
     names = names or {}
-    about += (REFERS if beside is not None else "") + short_names.note(names)
+    about += (REFERS if before is not None else "") + short_names.note(names)
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
     usable: dict[int, str] = {}
@@ -235,7 +234,7 @@ def translated(
         again = "；".join(
             f"第 {at} 处{'、'.join(why)}" for at, why in problems.items() if at in left and why != [NO_REPLY])
         try:
-            found, refers = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage, beside)
+            found, refers = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage, before)
         except (LLMError, LLMUnavailable) as exc:
             logger.warning("挑出来的英文没译成：%s", exc)
             problems |= {at: [NO_REPLY] for at in left}

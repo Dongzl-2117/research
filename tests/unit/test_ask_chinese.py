@@ -183,10 +183,10 @@ def test_what_comes_before_is_given_along(monkeypatch):
         monkeypatch,
         {"1": {"指": {"That number": "明年的资本开支"}, "译文": right.replace("13亿", "130亿")}, "2": RIGHT},
         {"1": {"指": {"That number": "明年的资本开支"}, "译文": right}})
-    done, told = ask_chinese.translated(SETTINGS, {1: source, 2: MARGIN}, {}, beside={1: {"上文": before}})
+    done, told = ask_chinese.translated(SETTINGS, {1: source, 2: MARGIN}, {}, before={1: before})
     assert done == {1: right, 2: RIGHT} and told == {"asked": 2, "done": 2}
     assert [given for *_rest, given in asked] == [
-        {"1": {"上文": before, "原文": source}, "2": {"原文": MARGIN}},
+        {"1": {"上文": before, "原文": source}, "2": {"上文": "", "原文": MARGIN}},
         {"1": {"上文": before, "原文": source}}]
     assert all(ask_chinese.REFERS in system for _effort, system, _given in asked)
     asked = _model(monkeypatch, {"1": RIGHT})
@@ -205,7 +205,7 @@ def test_what_it_refers_to_has_to_be_in_the_chinese(monkeypatch, again, kept):
     asked = _model(
         monkeypatch, {"1": {"指": refers, "译文": "这里给的就是最高点。"}}, {"1": {"指": refers, "译文": again}})
     done, _told = ask_chinese.translated(
-        SETTINGS, {1: "What we gave here is our peak."}, {}, patient=True, beside={1: {"上文": "[Next year?]"}})
+        SETTINGS, {1: "What we gave here is our peak."}, {}, patient=True, before={1: "[Next year?]"})
     assert done == {1: kept}
     assert len(asked) == 2 and "没写出说的是「明年的资本开支」" in asked[1][1]
 
@@ -216,7 +216,7 @@ def test_a_reference_put_in_other_words_is_there(monkeypatch, chinese):
     refers = {"What": "欧洲现在的广告加载量", "its users": "欧洲的用户"}
     asked = _model(monkeypatch, {"1": {"指": refers, "译文": chinese}})
     done, _told = ask_chinese.translated(
-        SETTINGS, {1: "What we have today is our peak, and its users tell us so."}, {}, patient=True, beside={})
+        SETTINGS, {1: "What we have today is our peak, and its users tell us so."}, {}, patient=True, before={1: ""})
     assert done == {1: chinese} and len(asked) == 1
 
 

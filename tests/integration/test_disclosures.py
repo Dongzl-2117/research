@@ -16,7 +16,6 @@ from researchlib.filings import (
     convert,
     crawl,
     disclosures,
-    in_full,
     in_their_words,
     papers,
 )
@@ -498,27 +497,6 @@ def test_transcripts_are_kept_as_english_articles_and_the_new_ones_translated(co
     assert "程序从 12 页的 PDF 转成文字" in page and f'href="{call["raw_meta"]["url"]}"' in page
     assert "<strong>Jane Doe:</strong> Freight." in page
     assert "分析师最担心什么，管理层怎么答？" in page
-
-
-def test_a_quote_from_a_call_is_translated_beside_the_full_chinese(conn, site, spoken, settings):
-    """全文译过的，摘出来的几句照着译稿里的那一段译；原文后来改过、还没重译的，不照。"""
-    site.crawl(conn, kinds=[KINDS[papers.CALL]], today=datetime.now(UTC).date())
-    call = conn.execute("SELECT id, content_hash FROM articles ORDER BY published_at DESC LIMIT 1").fetchone()
-    freight = "是运费。船晚了，节日玩具是空运来的，毛利率少了2个百分点。迪士尼每年冬天也这样，腾讯也问过我们。"
-    conn.execute(
-        "INSERT INTO article_translations (article_id, content_hash, title_zh, body_html, body_text, complete)"
-        " VALUES (%s, %s, '电话会', %s, '', true)",
-        (call["id"], call["content_hash"],
-         "<h2>准备好的发言</h2><h3>Jane Doe，首席执行官</h3><p>大阪和巴黎的顾客回到了店里，自动售货机也回了本。</p>"
-         "<h2>问答</h2><h3>Mary Major（示例银行）：自动售货机业务的毛利率为什么下降？</h3>"
-         "<p><strong>Mary Major:</strong> 谢谢。自动售货机业务的毛利率为什么下降？</p>"
-         f"<p><strong>Jane Doe:</strong> {freight}</p>"))
-    said = "We flew in the holiday toys because the ships were late, and that cost us two points of margin."
-    words = [{"article_id": call["id"], "said": "Freight."}, {"article_id": call["id"], "said": said},
-             {"article_id": call["id"] + 1000, "said": said}]
-    assert in_full.near(conn, settings, words) == {2: f"Jane Doe: {freight}"}
-    conn.execute("UPDATE articles SET content_hash = 'edited' WHERE id = %s", (call["id"],))
-    assert in_full.near(conn, settings, words) == {}
 
 
 def test_what_was_asked_on_a_call_is_not_what_the_company_said(conn, site, spoken, settings):
