@@ -282,6 +282,17 @@ _BESIDE = {
     name: (before, after)
     for before, name, after in re.findall(r"(?:\[([^\]]+)\])?([^\[\]、\n]+)(?:\[([^\]]+)\])?", MIXED)
 }
+# 外号、叫短了的和另一种译法：写文章的多半不这么写（「网飞」全库五段），问到的先换成平常的叫法。「比亚迪王朝」
+# 「互联网飞速」「绿泡泡」「农夫果园」里的不是。
+NICKNAMES = (
+    ("鹅厂", "腾讯"), ("狗东(?!西)", "京东"), ("(?<![养杀办])猪厂", "网易"), ("菊厂", "华为"), ("度娘", "百度"),
+    ("拼夕夕", "拼多多"), ("宁王(?!朝)", "宁德时代"), ("(?<![亚奥])迪王(?!朝)", "比亚迪"), ("小破站", "哔哩哔哩"),
+    ("茅子", "茅台"), ("雪王", "蜜雪冰城"), ("小蓝杯", "瑞幸"), ("星爸爸", "星巴克"),
+    ("(?<![绿吹])泡泡(?![玛瑪网糖浴袖纸茶])", "泡泡玛特"), ("农夫(?![山果市])", "农夫山泉"),
+    ("(?<!联)网飞(?![速快跃])", "奈飞"), ("迪斯尼", "迪士尼"), ("耐吉", "耐克"), ("因特尔", "英特尔"),
+    ("艾司摩尔", "阿斯麦"), ("台积(?!电)", "台积电"),
+)
+_NICKNAME = re.compile("|".join(f"({said})" for said, _name in NICKNAMES))
 _EDGE = re.compile(r"(?<=[\u3400-\u9fff])(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])(?=[\u3400-\u9fff])")
 # 落款不算写到它：「资料来源：QuestMobile」「题图来源：大疆」。
 _NOT_A_CREDIT = "".join(f"(?<!来源{colon}{space})" for colon in "：:" for space in ("", " "))
@@ -321,6 +332,11 @@ def named(text: str) -> list[tuple[int, int, list[str]]]:
         else:
             at += 1
     return found
+
+
+def unnicked(text: str) -> str:
+    """「鹅厂怎么赚钱」照「腾讯怎么赚钱」找。"""
+    return _NICKNAME.sub(lambda found: NICKNAMES[found.lastindex - 1][1], text)
 
 
 def _whole(text: str, at: int, name: str) -> int:

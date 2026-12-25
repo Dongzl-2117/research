@@ -955,7 +955,7 @@ def analyze(
     matcher = cached_matcher("aho", rows) if rows else None
     typed, sentence = raw, ""
     if matcher and not any(aside.search(raw) for aside in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE)):
-        raw = coded.listed(raw, rows)
+        raw = brands.unnicked(coded.listed(raw, rows))
         raw = typed = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
                                   [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
         raw = typed = query_words.but(

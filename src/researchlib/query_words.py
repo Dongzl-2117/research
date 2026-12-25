@@ -116,6 +116,8 @@ _BUT = re.compile(
     r"(?:(?:以外|之外)的?[，,\s]*|[，,\s]+(?=[^\W_])|(?=还|谁|哪|没|别的|其[他它余]|也|都|什么|怎么|为什么|靠什么))")
 _OTHER_THAN = re.compile(
     r"^(?!意|预|计划|情理|想象|[中美国海]|大陆|本土)(?P<thing>[^，,。；;？?！!\s]{1,10}?)(?:以外|之外)的(?=[^\W_])")
+_ONLY_ASKING = re.compile(
+    r"(?:什么|哪[些家个里]?|谁|怎么样?|如何|可以|别的|其[他它余]|[还有能会要没吗呢的了是靠做卖买人在]|[\W_])*+")
 # 「小米的钱都是从哪赚的」「宁德时代的钱从哪来」问的是怎么赚钱。「百亿补贴的钱从哪来」不是。
 _MONEY_FROM = re.compile(
     r"的?钱(?:都|主要|到底|是)*+(?:从哪[里儿]?[来赚挣]来?|怎么[来赚挣][来到]?|靠什么[来赚挣])的?(?![^\W_])")
@@ -350,18 +352,24 @@ def unwrapped(text: str) -> str:
 
 
 def but(text: str, names: Collection[tuple[int, int]]) -> str:
-    """「除了苹果谁还有定价权」要的是别家：不要的那一样拿掉，只找「谁还有定价权」。拿掉了什么也不剩的，照打的字来。
+    """「除了苹果谁还有定价权」要的是别家：不要的那一样拿掉，只找「谁还有定价权」。
 
-    names 是 text 里几个公司名、人名从哪到哪：「除了游戏腾讯还靠什么赚钱」中间没有停顿，问的还是腾讯。
+    names 是 text 里几个公司名、人名从哪到哪：「除了游戏腾讯还靠什么赚钱」中间没有停顿，问的还是腾讯。拿掉以后问不出什么
+    的照打的字来：「除了腾讯还有谁」。「小米除了手机还做什么」也是：要的几段多半写着「手机、家电、汽车」，手机一起找。
     """
     found = _BUT.search(text) or _OTHER_THAN.search(text)
     if not found:
         return text
     left, right = found.span("thing")
-    kept = next((text[start:end] for start, end in names
-                 if left < start and end == right and text[start - 1] not in "和跟与及或、,， "), "")
-    rest = f"{text[:found.start()]}{kept}{text[found.end():]}"
-    return rest if sum(map(str.isalnum, rest)) > 1 else text
+    kept = "" if found.end() > right or text.startswith("谁", right) else next(
+        (text[start:end] for start, end in names
+         if left < start and end == right and text[start - 1] not in "和跟与及或、, "), "")
+    not_a_name = kept or not any(left <= start and end <= right for start, end in names)
+    others = [range(start, end) for start, end in names if not left <= start < right]
+    asked = "".join(
+        char for at, char in enumerate(text)
+        if not found.start() <= at < found.end() and not (not_a_name and any(at in name for name in others)))
+    return text if _ONLY_ASKING.fullmatch(asked) else f"{text[:found.start()]}{kept}{text[found.end():]}"
 
 
 def earning(text: str, names: Collection[int]) -> str:

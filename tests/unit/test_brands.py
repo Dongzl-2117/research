@@ -6,6 +6,7 @@ import time
 import pytest
 
 from researchlib import brands, people, wordings
+from researchlib.company_seed import SEEDS
 
 
 def said(text: str) -> list[str]:
@@ -122,3 +123,22 @@ def test_the_neighbours_that_make_another_word_are_written_as_characters():
     for name, (before, after) in brands._BESIDE.items():
         assert before or after, name
         assert not re.search(r"[\^\\\-]", before + after), name
+
+
+def test_a_nickname_is_read_as_the_name_everyone_writes():
+    for typed, read in {
+        "鹅厂怎么赚钱": "腾讯怎么赚钱", "网飞和迪斯尼谁的护城河深": "奈飞和迪士尼谁的护城河深",
+        "泡泡为什么火": "泡泡玛特为什么火", "台积的客户是谁": "台积电的客户是谁", "狗东和拼夕夕": "京东和拼多多",
+    }.items():
+        assert brands.unnicked(typed) == read
+    # 换成的名字公司表里有，或者就在这份名单里。
+    known = {name for seed in SEEDS for name in (seed.name_zh, *seed.aliases)}
+    assert {name for _said, name in brands.NICKNAMES} <= known.union(*brands.LINES)
+
+
+@pytest.mark.parametrize("text", [
+    "狗东西", "比亚迪王朝系列", "互联网飞速发展", "绿泡泡怎么赚钱", "吹泡泡", "泡泡玛特", "农夫果园", "农夫山泉",
+    "台积电", "养猪厂",
+])
+def test_a_nickname_inside_another_word_is_left_alone(text):
+    assert brands.unnicked(text) == text
