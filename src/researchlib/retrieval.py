@@ -1833,7 +1833,8 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     （茅台的「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
 
     两三家拿来比的（_side_by_side），一家给一段，照问的先后；只有几家都没有像样的才是 None。写的是一家公司的产品（「山姆
-    为什么赚钱」），给它讲这样东西的那一段（_whose_part）。
+    为什么赚钱」），给它讲这样东西的那一段（_whose_part）。光写着公司名、产品名的，问两家有什么区别的（_in_general），给它讲
+    怎么赚钱的那一处：读者头一样想知道的是它做什么生意。产品没有这样一处的，给专讲它的那一节。
 
     没问这些、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
     读不下去。不进排序，摆在哪由搜索页定。
@@ -1841,10 +1842,11 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     if query.authors or query.author_intent or not (query.companies or products.named(query.raw)):
         return []
     company_rows = load_company_rows(conn)
-    asks = _whose_part(query, company_rows)
+    asks, general = _whose_part(query, company_rows), _in_general(query.raw, company_rows)
     if len(asks) != 1:
         subjects = business.asked(_unnamed(query.raw, company_rows))
-        if not subjects or len(asks) > OFFICIAL_ON_A_PAGE or not _side_by_side(query.raw, subjects, company_rows):
+        if not (subjects or general) or len(asks) > OFFICIAL_ON_A_PAGE or not _side_by_side(
+                query.raw, subjects, company_rows):
             return []
         each = [in_its_words(conn, one, scope, official) for one in asks]
         return None if all(own is None for own in each) else [own[0] for own in each if own]
@@ -1855,6 +1857,12 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if plain.asks_a_number(rest := _besides(said, subjects)):
         return []
+    if general:
+        things = [[query.raw[start:end], *forms] for start, end, _owner, forms in products.named(query.raw)]
+        words = [one for one in _picked(conn, query.companies[0], (EARNING,), things) or ()
+                 if not in_their_words.moved(one["said"])]
+        if (own := _how_it_earns(conn, query, words, scope, official, things, clear=True)[:1]) or not things:
+            return own
     if not subjects:
         return _its_section(conn, query, said, scope, official)
     groups = _part(query, rest)
@@ -1865,7 +1873,11 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     else:
         out = _quoted(conn, words, _papers_of(conn, query.companies, scope, official, QUOTED_FROM)) if words else []
         if not out and words != []:
-            out = _told_in_chinese(conn, query, subjects, scope, official, things)
+            # 还没挑过的公司，「为什么赚钱」问了两样，钱怎么来的照样先看「公司自述」：开市客的年报是英文的，照规则一句都
+            # 找不到。
+            out = _how_it_earns(conn, query, (), scope, official, things) if EARNING in subjects else []
+            others = [subject for subject in subjects if subject != EARNING]
+            out += _told_in_chinese(conn, query, others, scope, official, things)
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if things and not out and subjects == (EARNING,):
@@ -1903,6 +1915,14 @@ def _whose_part(query: Query, company_rows: list[dict]) -> list[Query]:
                          replace(one, text=raw[start:end], forms=[raw[start:end], *forms])]
         asks.append(replace(query, raw=raw, terms=terms, companies=[company]))
     return asks
+
+
+def _in_general(text: str, company_rows: list[dict]) -> bool:
+    """只写了公司名、产品名，或者拿它们来比，没指明问哪一样（business.in_general）。"""
+    rest = text
+    for start, end, *_owner in products.named(text):
+        rest = rest[:start] + " " * (end - start) + rest[end:]
+    return business.in_general(_in_both(rest, _unnamed(text, company_rows)))
 
 
 # 两个公司名中间的字，说的是拿它们来比。\0 是问的那一样（_side_by_side）。
@@ -1988,9 +2008,9 @@ def _told_in_chinese(
 
 def _how_it_earns(
     conn, query: Query, picked: Sequence[Mapping], scope: Scope, official: frozenset[str],
-    things: Sequence[Sequence[str]],
+    things: Sequence[Sequence[str]], *, clear: bool = False,
 ) -> list[Fragment]:
-    """它自己讲钱怎么来的，讲得最明白的一处。
+    """它自己讲钱怎么来的，讲得最明白的一处。clear：只要说了谁付钱、按什么收的，都没说就没有。
 
     先看替这一问挑好的几处（picked）：说了谁付钱、按什么收的，就用它们。没说的，看公司页「公司自述」挑好的几处
     （filings.in_their_words）：几处照「钱怎么来在最前」排，头一处说了的，比照规则找的清楚，英文的还配着中文。都没说的，用
@@ -2006,9 +2026,9 @@ def _how_it_earns(
     articles = _papers_of(conn, query.companies, scope, official, QUOTED_FROM) if any(words) or picked else []
     return (any(map(charged, picked)) and _quoted(conn, picked, articles)
             or _chosen(conn, filter(None, best), articles)
-            or _quoted(conn, picked, articles)
-            or _told_in_chinese(conn, query, (EARNING,), scope, official, things)
-            or _chosen(conn, filter(None, second), articles))
+            or not clear and (_quoted(conn, picked, articles)
+                              or _told_in_chinese(conn, query, (EARNING,), scope, official, things)
+                              or _chosen(conn, filter(None, second), articles)) or [])
 
 
 def _chosen(conn, words: Iterable[Mapping], articles: Sequence[dict]) -> list[Fragment]:

@@ -164,6 +164,13 @@
         event.preventDefault();
         field.focus();
       });
+      // 窄屏上一排筛选、分页放不下，选中的那一项可能在右边露不出来：打开页面先滚到它。
+      document.querySelectorAll(".pills, .tabs").forEach(function (row) {
+        var current = row.querySelector('[aria-current="page"]');
+        if (!current || row.scrollWidth <= row.clientWidth) return;
+        var box = current.getBoundingClientRect(), frame = row.getBoundingClientRect();
+        row.scrollLeft += box.left + box.width / 2 - frame.left - frame.width / 2;
+      });
       var recent = document.querySelector("details.holdings-now");
       if (recent) {
         // 窄屏的时间线在观点下方，首次收起；宽屏有独立侧栏，两种布局分别记住读者的选择。
