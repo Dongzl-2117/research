@@ -49,6 +49,8 @@ OPENING = 30
 GUESTS = "受访的人"
 # 一次提交这么多篇，被上线打断了，重启以后接着做剩下的。
 BATCH = 50
+# 告诉模型受访的是谁时，最多点这么多位的名，说得多的在前。
+NAMED = 4
 
 _WORD = r"[A-Z][\w.’'\-]*"
 _NAME = rf"(?:{_WORD}(?:\s+{_WORD}){{0,3}}|[一-鿿]{{2,8}}(?:\s?[A-Za-z]+)?)"
@@ -270,6 +272,53 @@ def told_by(
     return [_heard(pieces, said.get(article_id, ())) for article_id, pieces in shown]
 
 
+def note(said: Sequence[tuple[str, str]], host: str) -> str:
+    """写摘要、抽判断时加在标题下面的一句：这是采访，开口的有谁。不是采访的是空串。
+
+    不说的话，受访的人讲的都写成「作者认为」：一家公司的创始人夸自己的公司，读起来像登采访的人替它下的判断。
+    不写谁问谁答：Ben Thompson 有几篇是别人问他。
+    """
+    spoken = Counter(who for who, _text in said if who)
+    if not spoken:
+        return ""
+    names = "、".join(who for who, _times in spoken.most_common(NAMED))
+    return (
+        f"\n（这是一篇采访，开口的有{names}和{host}。段首〔〕里是这一段谁在说，没写的多半是{host}，〔〕不要抄进原句。"
+        f"要写的是开口的人各自的判断，谁说的就写谁的名字，不要写「作者」；{host}在提问、在转述别人的，不算他的判断。"
+        "讲自己的公司、产品的，写明是他自己这么说。）"
+    )
+
+
+def marked(text: str, said: Sequence[tuple[str, str]]) -> str:
+    """交给模型的正文：受访的人说的每一段，段首写上〔他的名字〕。不是采访的原样交回。
+
+    存下来的正文没有加粗，提问的一段和接着往下答的一段长得一样。只告诉模型开口的有谁，它会猜错：受访的老板骂对手的话，
+    12-25 试写时被算成了登采访的人说的。
+    """
+    told = [(who, letters(part)) for who, part in said]
+    if not any(who for who, _part in told):
+        return text
+    lines, last = [], -1
+    for line in text.split("\n"):
+        core = letters(line)
+        found = [at for at, (_who, part) in enumerate(told) if core in part] if len(core) >= SHORTEST else []
+        if found:
+            at = next((at for at in found if at >= last), found[0])
+            who = told[at][0]
+            # 一段拆成了几行的（正文里的链接），只在头一行写。
+            if who and at != last and len({told[one][0] for one in found}) == 1 and not line.lstrip().startswith(who):
+                line = f"〔{who}〕{line}"
+            last = at
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def unmarked(text: str, said: Sequence[tuple[str, str]], *, keep: bool = True) -> str:
+    """模型写回来的话里带着〔名字〕的：留下名字、去掉括号；原句里的连名字一起去掉（keep=False）。"""
+    names = "|".join(re.escape(who) for who in {who for who, _part in said if who})
+    return re.sub(f"〔({names})〕", r"\1" if keep else "", text) if names and text else text
+
+
 def in_name(text: str, name: str) -> str:
     """判断里写的「作者」换成说话的人：抽的时候不知道是采访，受访的人也写成了「作者认为」。"""
     def put(match: re.Match) -> str:
@@ -332,6 +381,12 @@ def said_in(conn, article_id: int, sources: dict[str, Source]) -> list[tuple[str
     row = conn.execute("SELECT source_id, title, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
     source = sources.get(row["source_id"]) if row else None
     return turns(row["title"], _as_read(row["body_md"] or ""), _own_names(source)) if source else []
+
+
+def heard(conn, settings: Settings, row) -> list[tuple[str, str]]:
+    """写摘要、抽判断的时候用：手上这篇一段一段是谁说的。来源不登采访的不用查库。"""
+    sources = interviews(settings)
+    return said_in(conn, row["id"], sources) if row["source_id"] in sources else []
 
 
 def name_angles(angles: list[dict], said: Sequence[tuple[str, str]], speaker: str) -> list[dict]:

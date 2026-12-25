@@ -31,7 +31,7 @@ from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_quotes, brands, coded, embeddings, people, query_words, statements, wordings
+from researchlib import ask_quotes, brands, coded, embeddings, people, products, query_words, statements, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import (
     ANNUAL,
@@ -1832,29 +1832,33 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     模型通读过它的财报、挑好存着的先用（filings.on_subjects），这几样都没有像样的就不摆，是 None：照规则找到的多半是口号
     （茅台的「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
 
-    两三家拿来比的（_side_by_side），一家给一段，照问的先后；只有几家都没有像样的才是 None。
+    两三家拿来比的（_side_by_side），一家给一段，照问的先后；只有几家都没有像样的才是 None。写的是一家公司的产品（「山姆
+    为什么赚钱」），给它讲这样东西的那一段（_whose_part）。
 
     没问这些、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
     读不下去。不进排序，摆在哪由搜索页定。
     """
-    if not query.companies or query.authors or query.author_intent:
+    if query.authors or query.author_intent or not (query.companies or products.named(query.raw)):
         return []
     company_rows = load_company_rows(conn)
+    asks = _whose_part(query, company_rows)
+    if len(asks) != 1:
+        subjects = business.asked(_unnamed(query.raw, company_rows))
+        if not subjects or len(asks) > OFFICIAL_ON_A_PAGE or not _side_by_side(query.raw, subjects, company_rows):
+            return []
+        each = [in_its_words(conn, one, scope, official) for one in asks]
+        return None if all(own is None for own in each) else [own[0] for own in each if own]
+    query = asks[0]
     said = _unnamed(query.raw, company_rows)
     subjects = business.asked(said)
-    if len(query.companies) > 1:
-        if not subjects or len(query.companies) > OFFICIAL_ON_A_PAGE or not _side_by_side(
-                query.raw, subjects, company_rows):
-            return []
-        each = [in_its_words(conn, replace(query, companies=[company]), scope, official) for company in query.companies]
-        return None if all(own is None for own in each) else [own[0] for own in each if own]
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if plain.asks_a_number(rest := _besides(said, subjects)):
         return []
     if not subjects:
         return _its_section(conn, query, said, scope, official)
-    things = [forms for _weight, forms in _part(query, rest)]
+    groups = _part(query, rest)
+    things = [forms for _weight, forms in groups]
     words = _picked(conn, query.companies[0], subjects, things)
     if subjects == (EARNING,):
         out = _how_it_earns(conn, query, words or (), scope, official, things)
@@ -1864,7 +1868,41 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
             out = _told_in_chinese(conn, query, subjects, scope, official, things)
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
+    if things and not out and subjects == (EARNING,):
+        # 「阿里云怎么赚钱」没有一处说按什么收的，「公司自述」里讲阿里云的那一处说的是客户为什么没法拿它比价。替别的几样
+        # 挑的不拿来顶：爱奇艺写到的只有「对手」那一处。
+        papers = _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
+        out = _kept_about(conn, query.companies[0], groups, said, papers, tables=(in_their_words.TABLE,))
     return None if words == [] and not out else out
+
+
+def _whose_part(query: Query, company_rows: list[dict]) -> list[Query]:
+    """问的是哪几家公司的，一家一个问题，照问的先后，别家的名字和产品拿掉。写了产品的（products）：没写公司名的，问的就是
+    那家公司；切成几个词的并成一样，照文件里的几种写法找。"""
+    rows = {row["name_zh"]: row for row in company_rows}
+    owned = [(start, end, rows[company], forms) for start, end, company, forms in products.named(query.raw)
+             if company in rows]
+    if not owned:
+        return [replace(query, companies=[company]) for company in query.companies]
+    named = {int(company["id"]): company for company in query.companies}
+    spans = [(start, end, named[number]) for start, end, number in cached_matcher("aho", company_rows).spans(query.raw)
+             if number in named and not any(at <= start and end <= to for at, to, *_rest in owned)]
+    spans += [(start, end, company) for start, end, company, _forms in owned]
+    asks, spans = [], sorted(spans, key=lambda one: one[:2])
+    for company in {int(company["id"]): company for _start, _end, company in spans}.values():
+        raw, terms = query.raw, query.terms
+        for start, end, other in spans:
+            if other["id"] != company["id"]:
+                terms = [term for term in terms if not start <= query.raw.casefold().find(term.text.casefold()) < end]
+                raw = raw[:start] + " " * (end - start) + raw[end:]
+        for start, end, owner, forms in owned:
+            if owner["id"] == company["id"]:
+                inside = [term for term in terms if start <= raw.casefold().find(term.text.casefold()) < end]
+                one = next((term for term in inside if term.kind != "company"), None) or Term("", "word", len(terms))
+                terms = [*(term for term in terms if term not in inside or term.kind == "company"),
+                         replace(one, text=raw[start:end], forms=[raw[start:end], *forms])]
+        asks.append(replace(query, raw=raw, terms=terms, companies=[company]))
+    return asks
 
 
 # 两个公司名中间的字，说的是拿它们来比。\0 是问的那一样（_side_by_side）。
@@ -1879,7 +1917,10 @@ def _side_by_side(text: str, subjects: Sequence[Subject], company_rows: list[dic
     """
     for subject in subjects:
         text = subject.asked.sub(lambda match: "\0" * len(match[0]), text)
-    spans = sorted((start, end) for start, end, _company in cached_matcher("aho", company_rows).spans(text))
+    spans = [(start, end) for start, end, *_company in products.named(text)]
+    spans += [(start, end) for start, end, _company in cached_matcher("aho", company_rows).spans(text)
+              if not any(at <= start and end <= to for at, to in spans)]
+    spans.sort()
     return all(_JOINED.fullmatch(text, end, start) for (_start, end), (start, _end) in pairwise(spans))
 
 
@@ -1905,6 +1946,7 @@ def _its_section(conn, query: Query, said: str, scope: Scope, official: frozense
 
 def _kept_about(
     conn, company: Mapping, groups: Groups, said: str, papers: Iterable[dict], *, moves: bool = True,
+    tables: Sequence[str] = (in_their_words.TABLE, on_subjects.TABLE, on_theses.TABLE),
 ) -> list[Fragment]:
     """这家公司挑好存着的原话里，讲问的那样东西的，一段，最多两处。papers 是可以摘自哪几份文件，said 是问的那几个字。
     讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。
@@ -1916,7 +1958,7 @@ def _kept_about(
     articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
     kept: list[tuple[bool, bool, int, dict]] = []
-    for table in (in_their_words.TABLE, on_subjects.TABLE, on_theses.TABLE):
+    for table in tables:
         row = in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()}
         for one in row["words"]:
             text = one["zh"] or one["said"]
