@@ -38,6 +38,18 @@ def test_only_english_sentences_are_put_into_chinese():
      "截至2025年12月31日，我们的现金及现金等价物为人民币1,089.006亿元（155.726亿美元）。"),
     ("Our capital expenditures in 2025 were NT$1,272,411 million (US$40,895 million, at NT$31.11 to US$1.00).",
      "2025年资本开支为新台币12,724.11亿元（408.95亿美元，按新台币31.11元兑1美元折算）。"),
+    # 前面写明了是新台币的，后面只写「元」；直接写「新台币」的也数得到。
+    ("The NT dollar's average exchange rate appreciated from NT$32.13 in 2024 to NT$31.11 in 2025.",
+     "新台币的平均汇率从2024年的32.13元升至2025年的31.11元。"),
+    ("The NT dollar's average exchange rate appreciated from NT$32.13 in 2024 to NT$31.11 in 2025.",
+     "平均汇率从2024年的32.13新台币升至2025年的31.11新台币。"),
+    ("Average exchange rates of the NT dollar per U.S. dollar appreciated from NT$32.13 in 2024 to NT$31.11 in 2025.",
+     "平均汇率从2024年的1美元兑32.13元新台币升至2025年的1美元兑31.11元新台币。"),
+    # 一段范围，前一个数后面没写「十亿」；电话会的稿子用的是不断行的连字符。
+    ("Our capital spending range of $195\u2011$205 billion for 2026 remains unchanged.",
+     "我们2026年1,950亿至2,050亿美元的资本开支区间保持不变。"),
+    ("We expect capital spending of between $19.5 and $20.5 billion in 2026.",
+     "我们预计2026年的资本开支在195亿美元到205亿美元之间。"),
 ])
 def test_a_faithful_translation_passes(source, chinese):
     assert ask_chinese.wrong(source, chinese) == []
@@ -52,6 +64,12 @@ def test_a_faithful_translation_passes(source, chinese):
 ])
 def test_a_number_that_is_not_in_the_filing_is_caught(chinese, why):
     assert why in "；".join(ask_chinese.wrong(MARGIN, chinese))
+
+
+def test_a_plain_dollar_amount_is_not_taken_for_billions_or_yuan():
+    source = "The dividend rose from $1.50 to $1.80 per share, and NT$32.13 bought one dollar on average in 2025."
+    assert ask_chinese.wrong(source, "每股股息从15亿美元增加到1.80美元，2025年平均32.13新台币兑一美元。")
+    assert ask_chinese.wrong(source, "每股股息从1.50美元增加到1.80美元，2025年平均32.13元兑一美元。")
 
 
 @pytest.mark.parametrize(("chinese", "counted"), [

@@ -255,6 +255,13 @@ def nearness(name: str, things: Sequence[Sequence[str]]) -> int:
     return max(map(far, asked), default=3)
 
 
+def nth(name: str, things: Sequence[Sequence[str]]) -> int:
+    """名字里写了几样的，问的这样排在第几：「业务：按用量收费、AWS」，AWS 是 1。"""
+    calls = name.partition("：")[2].casefold().split("、")
+    forms = [form.casefold() for each in things for form in each if form]
+    return next((at for at, call in enumerate(calls) if any(form in call for form in forms)), len(calls))
+
+
 def _name(item: Mapping) -> str:
     """交回来的一处答的是哪一样，不在六样里的、没写是哪一块业务的是空的。"""
     kind, _, part = " ".join(str(item.get("name") or "").split()).replace(":", "：").partition("：")

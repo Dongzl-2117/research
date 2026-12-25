@@ -344,6 +344,12 @@ def test_how_near_the_name_is_to_what_was_asked(name, things, far):
     assert on_subjects.nearness(name, things) == far
 
 
+def test_where_in_the_name_a_thing_stands():
+    assert on_subjects.nth("业务：AWS、亚马逊云科技", [["aws", "云"]]) == 0
+    assert on_subjects.nth("业务：按用量收费、AWS", [["aws", "云"]]) == 1
+    assert on_subjects.nth("业务：仓库", [["aws", ""]]) == 1  # 没写到的排最后
+
+
 def test_two_passages_that_copied_the_same_sentence():
     """一处多抄了半句的也算；只有几个字一样的不算。"""
     sold = "We sell plush toys in 40 stores."

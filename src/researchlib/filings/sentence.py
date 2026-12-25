@@ -51,6 +51,9 @@ _BY_WHAT = re.compile("凭什么|能[^，。？?！!]{0,4}卖")
 _FELL = re.compile("跌价|掉价|(?:价格|批价)[^，。？?！!]{0,6}?[跌降低]")
 _ROSE = re.compile("(?:价格|批价)[^，。？?！!]{0,6}?[涨升高]")
 # 「山姆为什么能涨价」靠的是山姆有什么，先看公司怎么讲山姆；「Model Y 为什么降价」先看它怎么讲降价。
+# 「奈飞多少钱一个月」「Model Y 卖多少钱」：写了价钱的先用，没写的看公司怎么定价。
+_HOW_MUCH = re.compile(
+    r"多少钱一(?!共)|一(?:个?[年月]|[个张辆台部杯瓶斤次份单晚])[^，。？?！!赚挣亏花烧投]{0,2}多少钱|[卖收]多少钱")
 _UP = re.compile("[涨提升]价|贵|定价权|(?:价格|批价)[^，。？?！!]{0,6}?[涨升高]")
 _MOAT = "护城河"
 
@@ -59,13 +62,14 @@ Span = tuple[int, int]  # 从第几个字到第几个字
 
 def things(
     said: str, pieces: Sequence[tuple[str, str]], names: Sequence[str] = (), ours: Iterable[Span] = (),
-    subject: Iterable[Span] = (),
+    subject: Iterable[Span] = (), *, product: bool = False,
 ) -> list[str]:
     """said（去掉公司名的一句话）里问的几样东西，写成几种关键词，照这个先后去找：先是都写上的，再是认得的一样一样来。
 
     「星巴克在中国为什么要找合作伙伴」：「中国 合作伙伴」，再是「中国」。不是一句话的、没有问哪一样的，是空的。pieces 是
     切出来的（字, 词性），照先后；names 是替这家公司挑好的几块业务的名字；ours 是另外认出来的产品名在哪；subject 是问
-    对手、护城河、战略、风险的那几个字在哪，「理想和蔚来的护城河」先找「理想 护城河」，再找「护城河」。
+    对手、护城河、战略、风险的那几个字在哪，「理想和蔚来的护城河」先找「理想 护城河」，再找「护城河」。product：公司名
+    写的是它的一样产品（「iPhone 卖多少钱」），公司怎么给别的东西定价答不上。
     """
     if not asks(said, pieces):
         return []
@@ -95,7 +99,11 @@ def things(
         first = [*(said[start:end] for start, end in products), *first]
     if re.search("[涨提降]价", said):  # 没讲过涨价的，看它平常怎么定价
         first.append("定价")
-    return list(dict.fromkeys(one for one in (every, *first, *each[:_TRIES]) if one))
+    tries = [every, *first, *each[:_TRIES]]
+    if _HOW_MUCH.search(said) and not (product or products) and all(
+            any(at <= start and end <= to for at, to in ours) for start, end in nouns):
+        tries += ["价格", "定价"]  # 「学习机卖多少钱」问的也是一样东西，不找
+    return list(dict.fromkeys(filter(None, tries)))
 
 
 def _dear(said: str) -> list[str]:
@@ -114,7 +122,7 @@ def _moved(said: str) -> list[str]:
 
 def asks_price(said: str) -> bool:
     """问的是卖多少钱：「迪士尼乐园为什么越来越贵」「英伟达会不会涨价」「茅台批价为什么跌」。"""
-    return bool(_PRICES.search(said) or _dear(said) or _moved(said))
+    return bool(_PRICES.search(said) or _HOW_MUCH.search(said) or _dear(said) or _moved(said))
 
 
 def on_price(things: str) -> bool:
