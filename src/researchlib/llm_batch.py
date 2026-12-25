@@ -85,7 +85,7 @@ def transient(exc: Exception) -> bool:
     return text.startswith("连不上 ") or any(f"接口返回 {code}" in text for code in _TRANSIENT_STATUS)
 
 
-def _connection_lost(conn, exc: BaseException) -> bool:
+def connection_lost(conn, exc: BaseException) -> bool:
     """数据库连接断了：这条连接上做不了别的，整批停，别把剩下的一篇篇记成失败。"""
     if getattr(conn, "closed", False) or getattr(conn, "broken", False):
         return True
@@ -316,7 +316,7 @@ def run(
                 fail(conn, item_id, exc)
                 return
             except Exception as exc:  # noqa: BLE001 - 一篇的坏数据不能让整批退出（审核 V9）
-                if _connection_lost(conn, exc):
+                if connection_lost(conn, exc):
                     raise
                 conn.rollback()
                 # 模型答了、写库或读回答时出的错（字段类型不对、NUL 字符写不进库）：这一篇记失败、隔几天再试，

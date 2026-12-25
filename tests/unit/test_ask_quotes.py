@@ -97,6 +97,12 @@ def test_skipped_words_stay_marked_and_long_quotes_stop_at_a_sentence():
     assert len(say) <= quotes.SAY_MAX and say.endswith("。")
 
 
+def test_lines_joined_into_one_keep_the_space_between_english_sentences():
+    text = "Sales grew on demand for umbrellas.\nThe segment lost less.\n雨伞卖得多了。\n主要因为雨多\n毛利率 5%"
+    assert quotes.find_say("umbrellas. The segment lost less", text) == "umbrellas. The segment lost less"
+    assert quotes.find_say("雨伞卖得多了主要因为雨多毛利率5%", text) == "雨伞卖得多了。主要因为雨多 毛利率 5%"
+
+
 def test_labels_bold_dashes_and_empty_openers_are_cleaned_but_quotes_are_left_alone():
     text = "【事实】毛利率 **11%**——比同行低[1「毛利率——只有 11%」]。值得注意的是，费用率 9%[1]。"
     assert quotes.tidy(text) == "毛利率 11%，比同行低[1「毛利率——只有 11%」]。费用率 9%[1]。"

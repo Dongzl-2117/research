@@ -168,6 +168,17 @@ def test_english_words_left_inside_are_translated_once_more(monkeypatch, again, 
     assert ask_chinese.translated(SETTINGS, {1: source}, {})[0] == {1: first["1"]} and len(asked) == 1
 
 
+@pytest.mark.parametrize("again", ["雨具分部（UoS）每寄出一把伞抽一笔。", "我们的UoS分部每寄出一把伞抽一笔。"])
+def test_a_short_name_copied_as_it_is_is_translated_once_more(monkeypatch, again):
+    """公司自己起的简称，全称给了还照抄的，再说一次；还照抄就照用，总比只摆英文强。"""
+    source = "Our UoS segment earns a fee on each umbrella that a seller ships."
+    asked = _model(monkeypatch, {"1": "UoS分部每寄出一把伞抽一笔。"}, {"1": again})
+    done, told = ask_chinese.translated(
+        SETTINGS, {1: source}, {}, patient=True, names={"UoS": "Umbrellas of Sorts"})
+    assert done == {1: again} and told == {"asked": 1, "done": 1}
+    assert "UoS 是 Umbrellas of Sorts。" in asked[0][1] and "没译的 UoS" in asked[1][1]
+
+
 def test_line_breaks_in_the_reply_are_kept():
     assert ask_chinese._object(json.dumps({"1": "第一行\n第二行"})) == {"1": "第一行\n第二行"}
     # 换行没有转义的 JSON 不合规矩，也读得出来。

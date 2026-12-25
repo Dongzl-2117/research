@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import ask_chinese, db
-from researchlib.filings import FORMAT, books, convert, in_chinese, in_their_words, on_theses
+from researchlib.filings import FORMAT, books, convert, in_chinese, in_their_words, on_theses, short_names
 from researchlib.filings.library import Converted, save, store
 from researchlib.filings.notices import Company, Notice
 from researchlib.ingest.model import ParsedDoc
@@ -394,8 +394,24 @@ def test_another_quarter_called_this_one_is_translated_again(conn, client, in_en
     assert in_chinese.main([]) == 0 and len(in_english) == 2
 
 
+OF_A_SEGMENT = "primarily due to 12% more stores that our UoS segment opened in the quarter."
+
+
+@pytest.mark.parametrize("in_english", [OF_A_SEGMENT], indirect=True)
+def test_a_short_name_copied_into_the_chinese_is_translated_again(conn, client, in_english, monkeypatch):
+    """公司自己起的简称照抄在存着的译文里：下一次跑的时候连全称一起给，重译。页面上照旧先用旧的。"""
+    in_chinese._save(conn, OF_A_SEGMENT, "主要是UoS新开的门店多了12%。", "")
+    conn.commit()
+    monkeypatch.setattr(short_names, "own", lambda _conn, _articles, _texts: {"UoS": "Umbrellas of Sorts"})
+    assert "主要是UoS新开的门店多了12%。" in reason(conn, client)
+    translating(monkeypatch, in_english, {"1": "主要是雨具分部（UoS）新开的门店多了12%。"})
+    assert in_chinese.main([]) == 0 and "UoS 是 Umbrellas of Sorts。" in in_english[0][0]
+    assert "主要是雨具分部（UoS）新开的门店多了12%。" in reason(conn, client)
+    assert in_chinese.main([]) == 0 and len(in_english) == 1
+
+
 def test_no_reply_is_not_a_try(conn, client, in_english, monkeypatch, capsys):
-    translating(monkeypatch, in_english, LLMError("合成的断网"))
+    translating(monkeypatch, in_english, *[LLMError("合成的断网")] * 2)
     assert in_chinese.main([]) == 0
     assert "模型没交回来 1 句" in capsys.readouterr().out
     assert conn.execute("SELECT count(*) AS n FROM filing_chinese").fetchone()["n"] == 0
@@ -595,7 +611,7 @@ def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int 
         return json.dumps(data, ensure_ascii=False), "synthetic"
 
     monkeypatch.setattr(in_their_words, "chat", chat)
-    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about, patient: (
+    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about, patient, names: (
         dict.fromkeys(texts, "货不归我们，卖家直接发给买家。"), {}))
 
 
@@ -731,7 +747,7 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     translates, asked = ask_chinese.translated, []
 
     def fails(why: str) -> None:
-        def translated(_settings, texts, _usage, *, about, patient):
+        def translated(_settings, texts, _usage, *, about, patient, names):
             asked.append(about)
             return {}, {"wrong": dict.fromkeys(map(str, texts), [why])}
 
@@ -756,12 +772,37 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     assert in_their_words.main(["--chinese", "--force"]) == 0 and len(asked) == 1 and spoken in block()
 
 
+def test_a_short_name_is_translated_with_its_full_name(conn, client, told, monkeypatch):
+    """公司自己起的简称，全称写在另一份里：译的时候一起给；好几家都写的是行话，不给。改了译法全部重译的，先存成试译，读过
+    再摆。"""
+    page, unclear = f"/companies/{company_id(conn)}", "Our UoS segment earns a fee on each umbrella a seller ships."
+    named = "We report two segments: Umbrellas of Sorts〔雨具〕 (“UoS”) and RCT (Rain Cape Trade)."
+    disclosed(conn, "招股书（2020年12月）", "prospectus", date(2020, 12, 1), f"## 业务\n\n{named}{talk('招股书')}")
+    filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
+          body(QUARTER, 2026, more=f"\n\n{unclear}{talk('三季报')}"))
+    choosing(monkeypatch, told["asked"], PICKED[0], ("抽成", unclear), ("以顾客为中心", SLOGAN))
+    asked = []
+
+    def translated(_settings, texts, _usage, *, about, patient, names):
+        asked.append(names)
+        return dict.fromkeys(texts, f"雨具分部第{len(asked)}次的译文。"), {}
+
+    monkeypatch.setattr(ask_chinese, "translated", translated)
+    assert in_their_words.main([]) == 0
+    assert in_their_words.main(["--chinese", "--force", "--draft"]) == 0
+    assert asked == [{"UoS": "Umbrellas of Sorts"}] * 2 and "第1次的译文" in client.get(page).text
+    assert in_their_words.main(["--promote"]) == 0
+    assert "第2次的译文" in client.get(page).text and len(told["asked"]) == 1
+    monkeypatch.setattr(short_names, "FIRMS", 0)
+    assert in_their_words.main(["--chinese", "--force"]) == 0 and asked[2] == {}
+
+
 def test_chinese_that_never_comes_out_right_is_given_up(conn, client, told, monkeypatch):
     """译文里的数老是对不上的：补过几次就只摆英文，不每晚再问。"""
     choosing(monkeypatch, told["asked"], *PICKED)
     asked = []
 
-    def translated(_settings, texts, _usage, *, about, patient):
+    def translated(_settings, texts, _usage, *, about, patient, names):
         asked.append(texts)
         return {}, {"wrong": {"3": ["原文里没有 21%"]}}
 

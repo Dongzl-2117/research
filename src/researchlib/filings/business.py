@@ -70,7 +70,8 @@ _HOLLOW = any_of(
     r"高质量|(?:核心)?竞争力|体系|能力|生态|协同|创新|价值|格局|动能|韧性|优势|水平|发展|布局|战略|效[率能]|[质品]质",
     r"质量|一流|卓越|领[先军]|愿景|使命|理念|目标|方向|壁垒|地位|基础|模式|机制|成果|融合|可持续|健康|稳健|长期|未来",
     r"全球|世界|国际|行业|市场|业务|产业|企业|领域|技术|科技|研发|产品|服务|客户|用户|股东|员工|人才|团队|组织|管理",
-    r"[运经]营|数[字智]化|智能化|绿色|文化|品牌|影响力|增长|机遇|挑战|先进|强大|优质|高效|核心|关键|重要|独特|显著")
+    r"[运经]营|数[字智]化|智能化|绿色|文化|品牌|影响力|增长|机遇|挑战|先进|强大|优质|高效|核心|关键|重要|独特|显著",
+    r"追逐|排名|长久|福祉|持份者")
 _HAN = re.compile(r"[\u4e00-\u9fff]")
 # 说的是大环境，不是公司怎么做。
 _BACKGROUND = re.compile(r"(?:展望|当前|近年来|目前|随着|过去|近期|从[^，。]{2,12}看|20\d\d\s?年)[^公集本我]{0,120}$")
@@ -100,7 +101,10 @@ _NEAR = 1.5  # 分数差这么多以内的，讲得差不多清楚
 # 一句话的汉字里空话（_HOLLOW）过了 _HOLLOW_FROM 的往后排，每多一成扣 _HOLLOWER 的一成；挑出来的几句过了 _TOO_HOLLOW
 # 的，等于没答。拿 62 家的战略、长处逐条读过定的：过了一半的，读完不知道这家公司要做什么；四成以下的，都说得出一两件具体
 # 的事。
-_HOLLOW_FROM, _HOLLOWER, _TOO_HOLLOW = 0.45, 4.0, 0.5
+_HOLLOW_FROM, _HOLLOWER, _TOO_HOLLOW, _EMPTY = 0.45, 4.0, 0.5, 0.3
+_LINE = 60  # 比这还短的一节，只有一句话
+_REPORTS = re.compile("^截至|分别[达为]")
+_THOSE_YEARS = re.compile(r"20\d\d\s?年.*(?:收[入益]|销售额|销量|[五5][大名]|活跃用户)")
 _OWN, _ROOMY, _CHAPTER, _ELSEWHERE = 3.0, 1.5, 0.5, 0.0  # 在专门的一节里，在装着好几样的大标题底下，在那几章里
 
 
@@ -363,6 +367,24 @@ def _scores(text: str, line: _Line, subject: Subject, place: float, first: bool)
         whole = 1.5 * (strong > 0 and _outright(says, text))
         out.append(2 * strong + weak + place + 2 * titled + listing + whole - minus if told else -9.0)
     return tuple(out)
+
+
+def empty(body: str, near: str, *, founding: bool = False) -> bool:
+    """从 near 那一句看起的一屏，是不是没什么可看。拿 187 节逐条读过定的：
+
+    - 三成以上是漂亮话的（「技术是我们未来成功的关键」），读完不知道它怎么做；头一句就写着具体的数的除外（「核心饮品食材
+      100% 自主生产」）。
+    - 只有一句话的；一上来报数的（「截至报告期末，信用卡流通卡 9,745 万张，流通户 7,010 万户」）。
+    - founding：招股书里报着那几年占几成的（快手 2021 年「直播收入占总收入 62.2%」），早就变了。
+    """
+    text = " ".join(readable.tidy(body))
+    text = text[max(0, text.find(near)):]
+    screen, figure = text[:readable.SHOWN], _FIGURES.search(near)
+    dated = founding and any(_FIGURES.search(said) and _THOSE_YEARS.search(said)
+                             for said in (screen[start:end] for start, end in sentences(screen)))
+    if dated or readable.measure(text) < _LINE or figure and _REPORTS.search(near):
+        return True
+    return _hollow(screen) > _EMPTY and not (figure and _hollow(near) <= _EMPTY)
 
 
 def _hollow(text: str) -> float:

@@ -345,3 +345,38 @@ def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
 ])
 def test_who_pays_and_how_it_is_charged(said, things, tells):
     assert business.charges(said, things) is tells
+
+
+DELIVERY = (
+    "一辆车一天跑三趟，早上送菜，中午送饭，晚上送药，回程不空车。司机自己带车，公司按单付钱，没有单的日子不用养人，"
+    "一单的成本只有同行的一半。")
+BIG_WORDS = (
+    "我们持续打造行业领先的技术创新能力，不断提升用户体验，推动业务高质量发展，进一步巩固核心竞争优势，为客户创造长期"
+    "价值。")
+
+
+@pytest.mark.parametrize(("body", "near", "nothing"), [
+    (DELIVERY, "一辆车一天跑三趟", False),
+    (f"技术是我们未来成功的关键。{BIG_WORDS}", "技术是我们未来成功的关键。", True),
+    # 从写着它的那一句看起，前面是漂亮话不要紧。
+    (f"{BIG_WORDS * 3}\n{DELIVERY}", "一辆车一天跑三趟", False),
+    # 头一句就说得出具体的数，后面客套几句也留着；头一句写着数、照样是漂亮话的不留。
+    (f"生鲜100%从自己的冷库发出，当天的菜不过夜。{BIG_WORDS}", "生鲜100%从自己的冷库发出，当天的菜不过夜。", False),
+    (f"我们持续提升客户体验，满意度达到98%。{BIG_WORDS}", "我们持续提升客户体验，满意度达到98%。", True),
+    ("我们在自己的门店里和顾客打交道。", "我们在自己的门店里和顾客打交道。", True),  # 只有一句
+    # 一上来报数的，点名要财报才看。
+    (f"截至报告期末，配送车9.7万辆。{DELIVERY}", "截至报告期末，配送车9.7万辆。", True),
+    (f"日均单量和月均单量分别达到了120万和3,600万。{DELIVERY}", "日均单量和月均单量分别达到了120万和3,600万。", True),
+    (f"截至报告期末，车都是租来的。{DELIVERY}", "截至报告期末，车都是租来的。", False),
+])
+def test_a_section_that_opens_with_big_words_has_nothing_to_read(body, near, nothing):
+    assert business.empty(body, near) is nothing
+
+
+def test_the_share_of_a_business_years_ago_is_not_shown_from_a_prospectus():
+    """上市那年的占比早变了；讲怎么做的照样能看，写着别的数也不要紧。"""
+    dated = f"送货是我们最早的生意。2018年和2019年，送货收入占总收入的95.3%和80.4%。{DELIVERY}"
+    assert business.empty(dated, "送货是我们最早的生意。", founding=True)
+    assert not business.empty(dated, "送货是我们最早的生意。")
+    for fine in ("2019年底，我们有2.3万个配送员。", "2018年起，送货收入超过了卖货的收入。"):
+        assert not business.empty(fine + DELIVERY, fine, founding=True)

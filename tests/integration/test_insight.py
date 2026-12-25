@@ -181,6 +181,37 @@ def test_missing_thesis_does_not_silently_return_other_judgments(conn, settings,
         assert JUDGMENTS["mp/t1"] in clear and "这个论点当前不可用" not in clear
 
 
+def test_one_bad_company_does_not_stop_the_theses_batch(conn, settings, monkeypatch):
+    """一家的结果写不进库（NUL 字符），记下这一家，后面的照做；余额用完就整批停，不一家家问下去。"""
+    names = ["苹果", "腾讯", "美团"]
+    found = conn.execute("SELECT id, name_zh FROM companies WHERE name_zh = ANY(%s)", (names,)).fetchall()
+    chosen = sorted(found, key=lambda row: names.index(row["name_zh"]))
+    asked = []
+
+    def build(base, _settings, company, _sources):
+        asked.append(company["name_zh"])
+        if company["name_zh"] == "苹果":
+            base.execute("SELECT %s::text::jsonb", ('"\\u0000"',))
+        return 3
+
+    monkeypatch.setattr(theses_mod.Settings, "from_env", classmethod(lambda _cls: settings))
+    monkeypatch.setattr(theses_mod, "ensure_oauth", lambda _settings: None)
+    monkeypatch.setattr(theses_mod, "companies_with_views", lambda _conn, _ids: chosen)
+    monkeypatch.setattr(theses_mod, "build", build)
+    assert theses_mod.main(["--force"]) == 0
+    assert asked == names
+    noted = conn.execute("SELECT item_id, failures FROM llm_failures WHERE kind = 'theses'").fetchall()
+    assert [(row["item_id"], row["failures"]) for row in noted] == [(chosen[0]["id"], 1)]
+
+    def broke(_conn, _settings, company, _sources):
+        asked.append(company["name_zh"])
+        raise llm_mod.LLMError("deepseek 接口返回 402：Insufficient Balance")
+
+    asked.clear()
+    monkeypatch.setattr(theses_mod, "build", broke)
+    assert theses_mod.main(["--force"]) == 2 and asked == names[:1]
+
+
 def test_blank_views_skip_theses_and_refresh_blank_requeues(conn, settings):
     """判断或态度为空白的观点不进论点；删掉之后才会重新排队。"""
     _store_all(conn, settings)

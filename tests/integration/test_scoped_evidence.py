@@ -103,6 +103,13 @@ def test_invalid_filters_stop_search_and_ask_at_each_entrypoint(conn, settings, 
         }).json()
         assert (result["scope"]["from"], result["scope"]["to"], result["total"]) == ("2026-11-04", "2026-11-05", 1)
         assert client.get("/api/v1/articles", params={"article": 999999}).json()["total"] == 0
+        # 网页上是一张正常的页面：写明哪里不对，左边的目录都在。接口照旧是 JSON。
+        page = client.get("/search", params={"q": "scopedneedle", "from": "2026-13-40"})
+        assert page.headers["content-type"].startswith("text/html") and 'href="/companies"' in page.text
+        assert "from 需要有效的日期" in page.text
+        # 框架自己报的（用错了请求方式）不把英文短语摆给读者。
+        wrong = client.post("/companies")
+        assert wrong.status_code == 405 and "这里打不开" in wrong.text and "Method Not Allowed" not in wrong.text
 
 
 def test_tree_scope_survives_search_navigation_and_mcp(conn, settings, monkeypatch):
