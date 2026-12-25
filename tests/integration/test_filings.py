@@ -1491,13 +1491,14 @@ def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):
     assert {names[2], names[4]} <= set(chapters(gathered("critique", {"claim": "泡泡玛特的形象不会过气"})[:4]))
     only = gathered("explain", {"company": "泡泡玛特"}, source_ids=["fangwei-mp"])
     assert {item.article_id for item in only} == {note}
-    # 模型通读过、只有「长处」有像样的：先读的只有它，不拿照规则找到的风险去凑。
+    # 模型通读过、只有「长处」有像样的：先读的只有它，不拿照规则找到的风险去凑。替几块业务各挑的一处，讲懂它的时候也读。
     in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
         "company_id": conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"],
         "version": 1, "filings": [year], "status": "ok", "stats": {}, "words": [{
-            "name": "长处", "article_id": year, "ord": 40, "title": "", "text": "", "said": strong.split("\n")[-1],
-            "zh": ""}]})
-    assert chapters(gathered("explain", {"company": "泡泡玛特"})) == [names[1]]
+            "name": name, "article_id": year, "ord": 40, "title": "", "text": "", "said": said.split("\n")[-1],
+            "zh": ""} for name, said in (("长处", strong), ("业务：毛绒", strategy))]})
+    assert chapters(gathered("explain", {"company": "泡泡玛特"})) == [names[1], names[3]]
+    assert chapters(gathered("compare", {"a": "泡泡玛特", "b": "腾讯"}))[:1] == [names[1]]
 
 
 def test_the_risk_chapter_speaks_only_when_nothing_else_does(conn, site, settings):

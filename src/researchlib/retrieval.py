@@ -1800,13 +1800,15 @@ def told_of(
 
 
 def picked_of(
-    conn, company: dict, subjects: Sequence[Subject], scope: Scope, official: frozenset[str],
+    conn, company: dict, subjects: Sequence[Subject], scope: Scope, official: frozenset[str], *, parts: bool = False,
 ) -> tuple[list[Fragment], Sequence[Subject]]:
     """同 told_of，给的是模型挑好存着的原话（filings.on_subjects），一份文件一段；再给还值得照规则找的几样。
+    parts：几块大的业务各是门什么生意的，也要。
 
     没挑过的公司，几样都照规则找。通读过、没有像样的那几样不用再找：找到的多半是口号，「风险」是哪家都会写的几条。
     """
-    words = on_subjects.of(conn, int(company["id"]), {subject.name for subject in subjects})
+    names = {subject.name for subject in subjects} | ({on_subjects.PARTS} if parts else set())
+    words = on_subjects.of(conn, int(company["id"]), names)
     if words is None:
         return [], subjects
     answered = {one["name"] for one in words}

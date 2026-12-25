@@ -231,9 +231,9 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
 
 
 def of(conn, company_id: int, names: Collection[str]) -> list[dict] | None:
-    """这家公司答五样里这几样的原话，照挑的时候排的先后。没挑过的是 None；通读过、这几样都没有像样的，是空的。"""
+    """这家公司答这几样（NAMES 里的）的原话，照挑的时候排的先后。没挑过的是 None；通读过、都没有像样的，是空的。"""
     row = latest(conn, company_id, table=TABLE)
-    return None if row is None else [one for one in row["words"] if one["name"] in names]
+    return None if row is None else [one for one in row["words"] if subject(one["name"]) in names]
 
 
 def of_part(conn, company_id: int, things: Iterable[Sequence[str]]) -> list[dict]:
