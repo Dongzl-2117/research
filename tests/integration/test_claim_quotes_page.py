@@ -141,15 +141,47 @@ def test_the_sentence_about_the_claim_is_shown_under_it(told, conn, settings, sm
     assert f'<small class="said-en" lang="en">{ENGLISH[1]}</small>' in shown
     assert "换了负责人" not in shown and "搬了一层楼" not in shown
 
-    # 再跑一遍还是这几句；分歧那句话没了，挑的也跟着不摆。
+    # 再跑一遍还是这几句。
     capsys.readouterr()
     assert theses_mod.main(command) == 0
     conn.commit()
     assert theses_mod.stored(conn, company["id"])["theses"][0]["said"] == said
+
+    # 分歧那句话没了，不认同的两位照那句话挑的不摆，也不再替他们挑；认同的李四照论点挑，还是这一句。
     conn.execute("UPDATE company_theses SET theses = jsonb_set(theses, '{0,disagreement}', '\"\"')")
     conn.commit()
-    assert CHINESE[1] not in _evidence(settings, company["id"]) and theses_mod.main(command) == 0
-    assert "换了 0 句" in capsys.readouterr().out
+    shown = _evidence(settings, company["id"])
+    assert "视频号还有很多空位。" in shown and CHINESE[1] not in shown and "加载率接近上限。" not in shown
+    capsys.readouterr()
+    assert theses_mod.main(command) == 0
+    conn.commit()
+    assert theses_mod.stored(conn, company["id"])["theses"][0]["said"] == {str(chat): said[str(chat)]}
+    assert "换了 1 句" in capsys.readouterr().out
+
+
+def test_a_quote_about_something_else_gives_way_without_a_disagreement(told, conn, settings, small_model):
+    """没写分歧的论点，摆着的原话讲的是别的事，也换；已经在说这件事的不动，没有够像的不硬摆。"""
+    company, chat, ours, abroad = told
+    conn.execute(
+        "UPDATE company_theses SET theses = jsonb_set(jsonb_set(jsonb_set(theses, '{0,disagreement}', '\"\"'),"
+        " '{0,for}', %s), '{0,against}', '[]')", (json.dumps([chat, ours, abroad]),))
+    conn.commit()
+    before = _evidence(settings, company["id"])
+    assert "腾讯的广告团队换了负责人" in before and "加载率接近上限。" not in before
+    sources = {source.id: source for source in load_sources(settings.sources_path)}
+    changed = {one["ref"]: one for one in theses_mod.find_quotes(conn, settings, company, sources)}
+    assert changed[ours]["now"] == "腾讯的广告团队换了负责人。" and changed[ours]["claim"] == "腾讯的广告涨价还有空间"
+    assert set(changed) == {chat, ours, abroad}
+    after = _evidence(settings, company["id"])
+    assert all(line in after for line in ("加载率接近上限。", "视频号还有很多空位。", CHINESE[1]))
+    assert "换了负责人" not in after
+
+    # 摆着的那句已经在说这件事：不换。挑不出够像的：照旧。
+    conn.execute("UPDATE company_views SET quote = %s WHERE article_id = %s", (changed[ours]["quote"], ours))
+    conn.commit()
+    assert ours not in {one["ref"] for one in theses_mod.find_quotes(conn, settings, company, sources)}
+    rerank.use_scorer(lambda _question, passages, _within: lambda: [4.0 if "涨价" in one else -3.0 for one in passages])
+    assert theses_mod.find_quotes(conn, settings, company, sources) == []
 
 
 def test_quotes_stay_as_they_are_without_the_small_model(told, conn, settings):

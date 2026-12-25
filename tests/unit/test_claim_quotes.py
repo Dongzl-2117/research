@@ -69,6 +69,33 @@ def test_one_paragraph_of_a_translation_pairs_up_sentence_by_sentence():
     assert qc.sentence_pairs(source, source) == []
 
 
+def test_articles_no_one_argues_with_are_read_against_the_argument_itself():
+    thesis = {"title": "雨伞会涨价", "judgment": "布料贵了，雨伞会涨价",
+              "disagreement": "v12（王小明）认为雨伞会涨价，因为布料贵；v18 认为不会",
+              "for": [12, 15, 16], "against": [18, 19], "mixed": [20]}
+    # 点了名的各照各的话比；没点名的只挑认同的。底下已经摆够了的，只看摆着的那几篇。
+    named = [(12, "雨伞会涨价，因为布料贵", True), (18, "不会", True)]
+    judged = [(15, "布料贵了，雨伞会涨价", False), (16, "布料贵了，雨伞会涨价", False)]
+    assert cq._asked(thesis, {12, 15}) == named + judged
+    assert cq._asked(thesis, {12, 15, 18, 19}) == named + judged[:1]
+    assert cq._asked({"title": "雨伞会涨价", "for": [15]}, set()) == [(15, "雨伞会涨价", False)]
+
+
+def test_numbers_and_dots_of_a_list_are_left_off():
+    for mark in ("3、", "• ", "，", "（1）", "2. ", "（"):
+        assert cq._bare(mark + "布料贵了，雨伞会涨价") == "布料贵了，雨伞会涨价"
+    assert cq._bare("雨伞会涨价，是布料贵了（布料不是雨伞，是原料") == "雨伞会涨价，是布料贵了"
+    # 数字本身不动，有头有尾的括号也不动。
+    for text in ("3.5 米的布", "2026 年布料贵了", "12 米的布", "（王小明）布料贵了", "布料贵了（约两成）"):
+        assert cq._bare(text) == text
+
+
+def test_a_stricter_mark_can_be_asked_for():
+    found = [("布料贵了，雨伞要涨价。", "")]
+    assert cq.closer("雨伞会涨价", "", found, _marks(布料=4.0)) == found[0]
+    assert cq.closer("雨伞会涨价", "", found, _marks(布料=4.0), least=cq.SAYS) is None
+
+
 def test_a_busy_machine_is_asked_twice(monkeypatch):
     """有一句没读完就再读一次，还不行这一条先不换，等下一晚。"""
     turns = [[1.0, None], [1.0, 2.0], [3.0, None], None]
