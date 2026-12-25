@@ -17,6 +17,8 @@ from urllib.parse import urlencode
 
 from markupsafe import Markup
 
+from researchlib import speakers
+
 STANCE_KEYS = ("positive", "mixed", "negative", "neutral")
 STANCE_WORDS = {"positive": "看好", "mixed": "两面", "negative": "看淡", "neutral": "中性"}
 # 图上最少画一年，最多两年：再早的判断照样算进条数，只是不画。
@@ -198,11 +200,12 @@ def author_briefs(
     图上这段时间里说得多的排前面。判断不到 major 条的作者只占一行；一位都不到时，每位都给一张卡。
     带日期的判断在图上这段时间里不到 major 条的不画图：一两根柱子读不出走向，条数写在字里就够了。
     返回 {"main": [...], "minor": [...], "total": 条数, "ticks": 横轴刻度, "charted": 有没有画图}；
-    main 里的图共用一个高度。
+    main 里的图共用一个高度。采访里别人说的不算在作者名下，合成一行「受访的人」，前面写上名字；
+    不画图，几个人的看法连不成走向。
     """
     by_author: dict[str, list[dict]] = {}
     for item in items:
-        by_author.setdefault(item.get("author") or "", []).append(item)
+        by_author.setdefault(speakers.group(item), []).append(item)
     window = set(axis)
     rows = []
     for name, own in by_author.items():
@@ -223,7 +226,8 @@ def author_briefs(
             }
         )
     rows.sort(key=lambda row: (-row["recent"], -row["count"], row["name"]))
-    main = ([row for row in rows if row["count"] >= major] or rows)[:cap]
+    authors = [row for row in rows if row["name"] != speakers.GUESTS] or rows
+    main = ([row for row in authors if row["count"] >= major] or authors)[:cap]
     if len(main) == 1:
         # 只有一位作者够一张卡：卡片横着铺满，右边多列两条。
         main[0]["latest"] = by_author[main[0]["name"]][:SOLO_LEAD]
@@ -241,7 +245,7 @@ def author_briefs(
             row["latest"], row["mechanism"] = latest, picked
     chosen = {row["name"] for row in main}
     minor = [row for row in rows if row["name"] not in chosen]
-    drawn = [row for row in main if row["recent"] >= major]
+    drawn = [row for row in main if row["recent"] >= major and row["name"] != speakers.GUESTS]
     peaks = chart_peaks([row["series"] for row in drawn])
     for row in main:
         row["chart"] = ""
@@ -382,7 +386,7 @@ def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
 def evidence_lines(lines: list[str], by_article: dict[int, dict], chinese: Sequence[str] = ()) -> list[dict]:
     """论点的原话：开头的「v460：」拆出来当出处，页面上写在原话后面。
 
-    chinese：英文原话在译文里的那一句，和 lines 一条对一条（``quote_chinese.pair_evidence``），没有的是空串。
+    chinese：英文原话在译文里的那一句，和 lines 一条对一条（``theses.present``），没有的是空串。
     """
     shaped = []
     for line, zh in zip_longest(lines or [], chinese or [], fillvalue=""):
@@ -460,13 +464,13 @@ def judgments(
         1
         for item in scoped
         if item.get("mechanism_score") == 2
-        and (not author or item.get("author") == author)
+        and (not author or speakers.group(item) == author)
         and (not stance or item.get("stance") == stance)
     )
     if mechanism:
         scoped = [item for item in scoped if item.get("mechanism_score") == 2]
     by_stance = [item for item in scoped if not stance or item.get("stance") == stance]
-    by_author = [item for item in scoped if not author or item.get("author") == author]
+    by_author = [item for item in scoped if not author or speakers.group(item) == author]
     chosen = [item for item in by_author if not stance or item.get("stance") == stance]
     keep = {"thesis": thesis["key"] if thesis else "", "mech": "1" if mechanism else ""}
 
@@ -475,7 +479,7 @@ def judgments(
 
     names: dict[str, int] = {}
     for item in by_stance:
-        names[item.get("author") or ""] = names.get(item.get("author") or "", 0) + 1
+        names[speakers.group(item)] = names.get(speakers.group(item), 0) + 1
     if author and author not in names:
         names[author] = 0
     authors = [{"label": "全部作者", "count": len(by_stance), "href": href(stance=stance), "current": not author}]

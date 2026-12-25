@@ -44,7 +44,7 @@
         <span class="holdings-recent num">近 30 天深入提及 {{ item.recent }} 篇</span>
       </div>
       <p class="recent-item-summary"><a href="/articles/{{ item.article_id }}{% if item.chunk is not none %}?chunk={{ item.chunk }}{% endif %}">{{ item.judgment }}</a></p>
-      <p class="holdings-when quiet num">{{ item.author }} · {{ item.date }}</p>
+      <p class="holdings-when quiet num">{{ item.author }}{% if item.via %}（{{ item.via }} 访谈）{% endif %} · {{ item.date }}</p>
     </li>
     {% endfor %}
   </ul>

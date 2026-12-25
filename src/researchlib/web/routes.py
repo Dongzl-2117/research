@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, attachments, company_brief, quote_chinese
+from researchlib import ask_forms, ask_layout, attachments, company_brief, quote_chinese, speakers
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import active_ids
@@ -1459,7 +1459,7 @@ def companies_page(request: Request):
                 "views": mark["count"] if mark else 0,
                 "chart": mark["chart"] if mark else "",
                 "tally": mark["tally"] if mark else [],
-                "latest": {"author": source.author if source else "", "judgment": top["judgment"]} if top else None,
+                "latest": speakers.credit(top, source) if top else None,
                 "judged_at": top["published_at"] if top else None,
                 "last": format_date(when, zone) if when else "",
                 "last_iso": format_iso(when, zone) if when else "",
@@ -1552,16 +1552,17 @@ def company_page(request: Request, company_id: int):
         if company is None:
             raise HTTPException(status_code=404)
         _order, grouped = _author_groups(sources)
-        if author and author not in grouped:
+        # 采访里别人说的合在一起，只有「判断」能按它筛（speakers.GUESTS）；文章、搜索没有这一项，当没选作者。
+        guests = author == speakers.GUESTS
+        if author and author not in grouped and not guests:
             raise HTTPException(status_code=404)
         banner = queries.sample_state(conn, all_ids)
         who = _company_authors(queries.company_source_stats(conn, company_id, all_ids), by_id, settings)
         items = retitle_views(conn, view_timeline(conn, company_id, by_id, settings), by_id, zone)
         # 「还有几篇没整理」：判断和文章两页按当前筛的作者算，概览按全部。只数，不排队：夜间任务每晚补一批。
         pending_all = count_view_pending(conn, company_id, all_ids)
-        pending = (
-            count_view_pending(conn, company_id, [item.id for item in grouped[author]]) if author else pending_all
-        )
+        mine = [item.id for item in grouped.get(author, [])]
+        pending = count_view_pending(conn, company_id, mine) if author else pending_all
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
         theses = thesis_map.shown(conn, company_id, items, company["name_zh"])
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
@@ -1578,14 +1579,14 @@ def company_page(request: Request, company_id: int):
                 company_id, len(items), who["deep_total"], len(filings), mentioned=who["all_total"],
                 report=report is not None),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
-            "active_author": author,
+            "active_author": "" if guests else author,
             "views_pending": pending,
             "sources": sources,
             "sample_banner": banner,
         }
         if tab == "articles":
             context.update(who)
-            context.update(_company_articles(request, conn, company, by_id, grouped, author))
+            context.update(_company_articles(request, conn, company, by_id, grouped, "" if guests else author))
         elif tab == "views":
             key = params.get("thesis") or ""
             legacy = params.get("views") or ""

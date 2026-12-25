@@ -36,7 +36,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from researchlib import llm_batch
+from researchlib import llm_batch, speakers
 from researchlib.author_voice import hide_from_site, raw_meta_of, site_visible_sql
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.claims import looks_like_list, plain_cite, quote_ok, source_quote
@@ -655,6 +655,7 @@ def extract_article(
                 parsed[company_id].append(view)
         found = {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
     written = 0
+    said = speakers.said_in(conn, row["id"], speakers.interviews(settings))
     for company_id, view in found.items():
         view = coerce_view_for_store(view)
         about = bool(view["about"])
@@ -665,13 +666,15 @@ def extract_article(
             quote, chunk = "", None
         for angle in view.get("angles") or []:
             angle["quote"] = source_quote(body, angle.get("quote") or "")
+        speaker = speakers.speaker_of(quote, said)
         conn.execute(
             """
             INSERT INTO company_views (
               article_id, company_id, content_hash, prompt_version, model, judgment, mechanism, stance,
-              risks, falsifiers, metrics, quote, chunk_ord, head_only, about, ocr_hash, angles, reader
+              risks, falsifiers, metrics, quote, chunk_ord, head_only, about, ocr_hash, angles, reader,
+              speaker, speaker_version
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (article_id, company_id) DO UPDATE SET
               content_hash = EXCLUDED.content_hash,
               prompt_version = EXCLUDED.prompt_version,
@@ -689,6 +692,8 @@ def extract_article(
               ocr_hash = EXCLUDED.ocr_hash,
               angles = EXCLUDED.angles,
               reader = EXCLUDED.reader,
+              speaker = EXCLUDED.speaker,
+              speaker_version = EXCLUDED.speaker_version,
               created_at = now()
             """,
             (
@@ -707,8 +712,10 @@ def extract_article(
                 chunk,
                 about,
                 ocr_digest,
-                Jsonb(view.get("angles") or []),
+                Jsonb(speakers.name_angles(view.get("angles") or [], said, speaker)),
                 READER,
+                speaker,
+                speakers.VERSION,
             ),
         )
         written += 1 if judgment and about else 0
@@ -854,7 +861,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
     rows = conn.execute(
         f"""
         SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.risks, v.falsifiers, v.metrics,
-               v.quote, v.angles, v.chunk_ord, c.anchor AS chunk_anchor, c.body AS chunk_body,
+               v.quote, v.angles, v.speaker, v.chunk_ord, c.anchor AS chunk_anchor, c.body AS chunk_body,
                coalesce(own.score, tr.score) AS mechanism_score,
                a.title, a.published_at, a.source_id, a.raw_meta->>'create_time' AS clock_hint,
                a.raw_meta->>'date_source' AS date_source, a.raw_meta->>'time_known' AS time_known,
@@ -872,7 +879,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
     items: list[dict] = []
     for row in rows:
         source = sources_by_id.get(row["source_id"])
-        author = source.author if source else row["source_id"]
+        said_by = speakers.credit(row, source)
         stance = row["stance"] or ""
         moment, time_known = resolve_feed_instant(
             row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
@@ -892,12 +899,11 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
             {
                 "article_id": row["article_id"],
                 "title": title,
-                "author": author,
+                **said_by,
                 "date": shown_date,
                 "published_at": moment,
                 "time_known": time_known,
-                "judgment": row["judgment"],
-                "mechanism": row["mechanism"],
+                "mechanism": speakers.in_name(row["mechanism"], row["speaker"]) if row["speaker"] else row["mechanism"],
                 "stance": stance,
                 "stance_label": STANCE_LABELS.get(stance, "") if stance != "neutral" else "",
                 "changed": False,
@@ -906,7 +912,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
                 "falsifiers": falsifiers,
                 "metrics": list(row["metrics"] or []),
                 "quote": row["quote"],
-                "angles": row.get("angles") or [],
+                "angles": speakers.credit_angles(row.get("angles") or [], said_by),
                 "chunk": row["verified_chunk"],
                 "anchor": (row["chunk_anchor"] or "") if row["verified_chunk"] is not None else "",
                 "risky": bool(risks or falsifiers or stance in ("negative", "mixed")),
@@ -927,8 +933,8 @@ def format_recent_company_views(rows: list[dict], sources_by_id: dict, settings:
     return [
         {
             "id": row["company_id"], "name": row["name_zh"], "recent": row["recent"],
-            "judgment": row["judgment"], "stance": row["stance"], "stance_label": STANCE_LABELS[row["stance"]],
-            "author": sources_by_id[row["source_id"]].author,
+            **speakers.credit(row, sources_by_id[row["source_id"]]),
+            "stance": row["stance"], "stance_label": STANCE_LABELS[row["stance"]],
             "date": format_date(row["published_at"], settings.display_timezone),
             "article_id": row["article_id"], "chunk": _verified_chunk(row),
         }
@@ -946,10 +952,10 @@ def list_marks(conn, source_ids: list[str]) -> list[dict]:
         return []
     return conn.execute(
         f"""
-        SELECT company_id, stance, published_at, source_id, article_id, newest,
+        SELECT company_id, stance, published_at, source_id, article_id, newest, speaker,
                CASE WHEN newest THEN judgment ELSE '' END AS judgment
         FROM (
-          SELECT v.company_id, v.stance, v.judgment, a.published_at, a.source_id, a.id AS article_id,
+          SELECT v.company_id, v.stance, v.judgment, v.speaker, a.published_at, a.source_id, a.id AS article_id,
                  row_number() OVER (
                    PARTITION BY v.company_id ORDER BY a.published_at DESC NULLS LAST, a.id DESC
                  ) = 1 AS newest
@@ -970,9 +976,12 @@ FILTERS = {"risk": "风险与反方", "change": "态度变化"}
 
 
 def filter_timeline(items: list[dict], kind: str, author: str = "", articles: list[int] | None = None) -> list[dict]:
-    """kind：risk、change，或者论点（只看这条论点引用的那几条观点，articles 给出文章 id）。"""
+    """kind：risk、change，或者论点（只看这条论点引用的那几条观点，articles 给出文章 id）。
+
+    author：一位作者自己说的，或者一位受访的人说的；「受访的人」是所有采访里别人说的。
+    """
     if author:
-        items = [item for item in items if item["author"] == author]
+        items = [item for item in items if author in (item["author"], speakers.group(item))]
     if articles is not None:
         wanted = set(articles)
         return [item for item in items if item["article_id"] in wanted]
@@ -1008,7 +1017,7 @@ def same_period(
         params["tracked"] = tracked_ids
     rows = conn.execute(
         f"""
-        SELECT v.article_id, v.company_id, c.name_zh, v.judgment, v.stance, v.chunk_ord,
+        SELECT v.article_id, v.company_id, c.name_zh, v.judgment, v.stance, v.speaker, v.chunk_ord,
                v.quote, chunk.body AS chunk_body,
                a.title, a.published_at, a.source_id
         FROM articles me
@@ -1041,7 +1050,7 @@ def after_report(
     在前。编号不是财报的（没有哪家公司认它），是空的。"""
     rows = conn.execute(
         f"""
-        SELECT v.article_id, v.company_id, '' AS name_zh, v.judgment, v.stance, v.chunk_ord,
+        SELECT v.article_id, v.company_id, '' AS name_zh, v.judgment, v.stance, v.speaker, v.chunk_ord,
                v.quote, chunk.body AS chunk_body, a.title, a.published_at, a.source_id
         FROM articles me
         JOIN article_mentions m ON m.article_id = me.id AND m.depth <> 'passing'
@@ -1070,9 +1079,8 @@ def _beside(row, sources_by_id: dict, settings: Settings) -> dict:
         "article_id": row["article_id"],
         "company_id": row["company_id"],
         "company": row["name_zh"],
-        "author": source.author if source else row["source_id"],
+        **speakers.credit(row, source),
         "date": format_date(row["published_at"], settings.display_timezone),
-        "judgment": row["judgment"],
         "stance": row["stance"] or "",
         "stance_label": STANCE_LABELS.get(row["stance"] or "", "") if row["stance"] != "neutral" else "",
         "chunk": _verified_chunk(row),
