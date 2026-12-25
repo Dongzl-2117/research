@@ -46,6 +46,8 @@ OPENING = 30
 GUESTS = "受访的人"
 # 一次提交这么多篇，被上线打断了，重启以后接着做剩下的。
 BATCH = 50
+# 告诉模型受访的是谁时，最多点这么多位的名，说得多的在前。
+NAMED = 4
 
 _WORD = r"[A-Z][\w.’'\-]*"
 _NAME = rf"(?:{_WORD}(?:\s+{_WORD}){{0,3}}|[一-鿿]{{2,8}}(?:\s?[A-Za-z]+)?)"
@@ -200,6 +202,22 @@ def speaker_of(quote: str, said: Sequence[tuple[str, str]]) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
+def note(said: Sequence[tuple[str, str]], host: str) -> str:
+    """写摘要、抽判断时加在标题下面的一句：这是采访，开口的有谁。不是采访的是空串。
+
+    不说的话，受访的人讲的都写成「作者认为」：一家公司的创始人夸自己的公司，读起来像登采访的人替它下的判断。
+    不写谁问谁答：Ben Thompson 有几篇是别人问他。
+    """
+    spoken = Counter(who for who, _text in said if who)
+    if not spoken:
+        return ""
+    names = "、".join(who for who, _times in spoken.most_common(NAMED))
+    return (
+        f"\n（这是一篇采访，开口的有{names}和{host}。谁说的就写谁的名字，不要写「作者」。"
+        "讲自己的公司、产品的，写明是他自己这么说。）"
+    )
+
+
 def in_name(text: str, name: str) -> str:
     """判断里写的「作者」换成说话的人：抽的时候不知道是采访，受访的人也写成了「作者认为」。"""
     def put(match: re.Match) -> str:
@@ -257,6 +275,12 @@ def said_in(conn, article_id: int, sources: dict[str, Source]) -> list[tuple[str
     row = conn.execute("SELECT source_id, title, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
     source = sources.get(row["source_id"]) if row else None
     return turns(row["title"], _as_read(row["body_md"] or ""), _own_names(source)) if source else []
+
+
+def heard(conn, settings: Settings, row) -> list[tuple[str, str]]:
+    """写摘要、抽判断的时候用：手上这篇一段一段是谁说的。来源不登采访的不用查库。"""
+    sources = interviews(settings)
+    return said_in(conn, row["id"], sources) if row["source_id"] in sources else []
 
 
 def name_angles(angles: list[dict], said: Sequence[tuple[str, str]], speaker: str) -> list[dict]:

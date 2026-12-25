@@ -1,5 +1,6 @@
 """星球读者帖的摘要读全文和图片文字。"""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 from researchlib import digest as digest_mod
@@ -51,7 +52,10 @@ def test_guest_digest_keeps_body_and_ocr(monkeypatch):
     monkeypatch.setattr(digest_mod, "ocr_speaker_note", lambda _conn, _article_id, text, host: "")
     monkeypatch.setattr(digest_mod, "chat", chat)
     conn = _Conn()
-    data = digest_mod.digest_article(conn, SimpleNamespace(display_timezone="Asia/Shanghai"), _row(), "方伟")
+    settings = SimpleNamespace(
+        display_timezone="Asia/Shanghai", sources_path=Path(__file__).parents[2] / "config" / "sources.yaml"
+    )
+    data = digest_mod.digest_article(conn, settings, _row(), "方伟")
     assert seen, "读者帖应该交给模型"
     prompt = seen[0]
     assert data["summary"] == "读者认为短期不宜提价"
