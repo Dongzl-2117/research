@@ -144,3 +144,16 @@ def test_the_examples_are_in_the_form_they_ask_for():
 ])
 def test_which_part_of_the_business_a_name_is_about(name, things, told):
     assert on_subjects.tells(name, things) is told
+
+
+@pytest.mark.parametrize(("name", "things", "far"), [
+    ("业务：保险、GEICO 车险", [["保险"]], 0), ("业务：再保险", [["保险"]], 1),
+    ("业务：云、Azure", [["云计算", "云"]], 0),
+    ("业务：企业 AI、API", [["AI", "人工智能"]], 1), ("业务：Google Cloud", [["云", "cloud"]], 1),
+    ("业务：AI 眼镜", [["AI", "人工智能"]], 2),  # 讲的是眼镜
+    ("业务：订阅（YouTube、Google One）", [["youtube"]], 2), ("业务：汽车（Automotive）", [["汽车", "automotive"]], 0),
+    ("业务：云、Azure", [["云"], ["毛利率"]], 3), ("业务：毛绒", [["积木"]], 3), ("生意", [["生意"]], 3),
+])
+def test_how_near_the_name_is_to_what_was_asked(name, things, far):
+    """几块业务的名字里都写着问的那个词，先用就叫它的那一块。"""
+    assert on_subjects.nearness(name, things) == far
