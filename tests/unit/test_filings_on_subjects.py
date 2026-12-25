@@ -148,6 +148,27 @@ def test_a_business_added_by_hand_stays_while_its_source_is_current(picking, mon
     assert len(row["stats"]["kept"]) == 4 and row["words"][-1]["by_hand"]
 
 
+def test_how_it_earns_picked_by_hand_is_not_replaced_by_the_model(picking, monkeypatch):
+    """「生意」手挑过的，重挑的时候接着摆，模型这次挑的让位；出处不再读了的，换成模型挑的。"""
+    pick, _asked, saved = picking
+    monkeypatch.setattr(REPORT, "published_at", datetime(2026, 3, 25, tzinfo=UTC))
+    monkeypatch.setattr(books, "papers", lambda _conn, *, article_ids: [])
+    told = reply(("战略", SAID["战略"][0]), ("生意", SAID["生意"][0]), ("生意", SAID["生意"][1]))
+
+    def earns(article: int) -> list[tuple[str, str]]:
+        monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: {"words": [
+            {"name": "生意", "article_id": article, "ord": 1, "title": "", "text": "", "said": said, "zh": "",
+             "about": 1, "by_hand": True} for said in ("店租是最大的一笔开支。", "加盟商交的钱一年一结。")]})
+        pick(told)
+        _table, _kind, row = saved[-1]
+        assert len(row["stats"]["kept"]) == len(row["words"]) == 3
+        return [(one["name"], one["said"]) for one in row["words"]]
+
+    strategy = "战略", SAID["战略"][0]
+    assert earns(7) == [("生意", "店租是最大的一笔开支。"), ("生意", "加盟商交的钱一年一结。"), strategy]
+    assert earns(5) == [("生意", SAID["生意"][0]), ("生意", SAID["生意"][1]), strategy]
+
+
 def test_the_examples_are_in_the_form_they_ask_for():
     """例子就是模型照着写的样子：六样一样一组，定稿的例子里每一处要么留、要么说了为什么不留。"""
     example = json.loads(re.search(r"^\{.*\}$", on_subjects.PROMPT, re.M)[0])

@@ -855,6 +855,10 @@ def test_a_business_the_model_passed_over_is_added_by_hand(conn, settings, told,
     assert f"{NAME}手挑的 2 处摆上了，现在是：战略、业务：代销\n" in capsys.readouterr().out
     assert put({"长处": [told["year"], ANNUAL_WORDS], "业务：代销": [*fee, "业务：代销、不压货"]}) == [
         "长处", "战略", "业务：代销、不压货"]
+    # 同一样再添一处，写「长处.2」；没有第二处，写不出第三处。
+    with pytest.raises(SystemExit, match="没有长处.3，摆着的是：长处、战略、业务：代销、不压货"):
+        put({"长处.3": fee})
+    assert put({"长处.2": fee}) == ["长处", "长处", "战略", "业务：代销、不压货"]
 
 
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):

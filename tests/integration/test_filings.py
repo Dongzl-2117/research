@@ -1339,13 +1339,13 @@ def _filed(conn) -> dict[tuple[str, str], tuple[int, int]]:
             " WHERE a.source_id = %s AND m.depth = 'title'", (SOURCE,))}
 
 
-def _pick(conn, company: str, *words: tuple[str, str, str], table=on_subjects) -> None:
+def _pick(conn, company: str, *words: tuple[str, str, str], table=on_subjects, by_hand: bool = False) -> None:
     """替这家挑好存着的几处：（哪一样, 哪一期, 原话）。"""
     filed = _filed(conn)
     in_their_words.save(conn, table.TABLE, table.KIND, {
         "company_id": filed[company, "2025-12-31:FY"][1], "version": 1, "filings": [], "status": "ok", "stats": {},
         "words": [{"name": name, "article_id": filed[company, period][0], "ord": 40, "title": "", "text": "",
-                   "said": said, "zh": ""} for name, period, said in words]})
+                   "said": said, "zh": "", **({"by_hand": True} if by_hand else {})} for name, period, said in words]})
 
 
 def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
@@ -1506,6 +1506,12 @@ def test_a_name_alone_shows_who_pays_the_company(conn, site, settings):
     # 还说了别的、点了作者的，不是在问这家公司做什么。
     for words in ("泡泡玛特股价怎么样", "方伟怎么看泡泡玛特", "泡泡玛特投资腾讯", "泡泡玛特和腾讯 门店"):
         assert own(words) == [], words
+
+    # 手挑的，读过才摆上去的：没写「收取」「使用费」这类词，也算说清楚了。只挑了一句别的业务的不算。
+    _pick(conn, "泡泡玛特", ("生意", year, does), by_hand=True)
+    assert own("泡泡玛特") == [does] and own("泡泡玛特和腾讯有什么区别") == [does, f"{paid}\n{cloud}"]
+    _pick(conn, "泡泡玛特", ("业务：玩具", year, does), by_hand=True)
+    assert own("泡泡玛特") == []
 
     # 问为什么赚钱，钱怎么来、凭什么是它在赚，两样都摆。
     _pick(conn, "泡泡玛特", ("生意", year, paid), ("长处", year, "别家难以复制"))
