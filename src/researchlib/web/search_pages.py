@@ -596,9 +596,7 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
 
     def better_first() -> list[int]:
         worth = {
-            place: marks[place] + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + turn[place])
-            - (_out_of_date(laid[place][0].published_at) if today else 0.0)
-            for place in places
+            place: _worth(marks[place], laid[place][0].peak, turn[place], today) for place in places
         }
         return sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
 
@@ -611,6 +609,12 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
     for place, better in zip(places, better_first(), strict=True):
         out[place] = laid[better]
     return out
+
+
+def _worth(mark: float, passage, turn: int, today: bool) -> float:
+    """一段值多少：小模型给的分，加这段讲没讲生意的分，减原来名次的对数；问眼下的事的，旧的再减。"""
+    return (mark + TELLS.get(passage.mechanism, 0.0) - math.log(1 + turn)
+            - (_out_of_date(passage.published_at) if today else 0.0))
 
 
 def _out_of_date(published) -> float:
@@ -734,23 +738,31 @@ def _articles(
     """everything：没有要找的词，这个范围里的都列，新的在前。"""
     by_id = _source_map(sources)
     zone = settings.display_timezone
+    official = official_ids(sources)
+
+    def early(cut, question: str, hits) -> None:
+        """这一页定下来，小模型先读起来，不用等各来源的篇数数完。"""
+        for text in _cards_read(hits, official, cut, query).values():
+            rerank.begin(question, [text])
+
     found = search_articles(
-        conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE, everything=everything)
+        conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE, everything=everything,
+        early=early)
     terms = found.terms
     # 摘录窗口放在问的词最集中、最少见的地方（公司名比「商业」重），不停在第一处碰到常见词的地方。
     groups = found.query.snippet_groups() if found.query else None
-    official = official_ids(sources)
+    hits = _better_cards(found, official, query)
     # 检索结果不带正文，星球标题是正文开头截下的半句（没有省略号）时认不出来。先按卡片、文章页那一套
     # 把标题补成整句，再标出命中的词。
     titles = display_titles(
         conn,
         [{"id": hit.article_id, "source_id": hit.source_id, "title": hit.title, "published_at": hit.published_at}
-         for hit in found.hits],
+         for hit in hits],
         by_id, zone,
     )
     results = []
     shown: set[tuple] = set()
-    for hit in found.hits:
+    for hit in hits:
         filed = found.query.snippet_groups(filing=True) if found.query and hit.source_id in official else None
         snippets, best = _card_snippets(hit, query, terms, groups, shown, filed)
         results.append(_card(
@@ -799,6 +811,37 @@ def _articles(
         "pages": pages,
         "page_href": "/search?" + _query_string(**base, view="article") + "&page=",
     }
+
+
+def _cards_read(hits, official: set[str], cut, query: str) -> dict[int, str]:
+    """小模型读每篇的哪几句：标题，和最像的那一段里按段落看时先摆的那几句。公司财报不读。"""
+    groups = cut.snippet_groups()
+    asked = readable.asks(query, groups)
+    return {
+        place: _beside_title(
+            hit.passages[0], readable.excerpt(readable.tidy(hit.passages[0].body), groups, asked=asked).text)
+        for place, hit in enumerate(hits) if hit.passages and hit.source_id not in official
+    }
+
+
+def _better_cards(found, official: set[str], query: str) -> list:
+    """这一页的卡片，最像的那一段答得上、讲出为什么的往前排，算法和按段落看的一样（_read_again）。
+
+    写全了的还在只写到一部分的前面，公司财报留在原来的位置。
+    """
+    hits = list(found.hits)
+    texts = _cards_read(hits, official, found.query, query) if found.asked else {}
+    read = rerank.begin(found.asked, list(texts.values()))()
+    if read is None:
+        return hits
+    marks = {place: mark for place, mark in zip(texts, read, strict=True) if mark is not None}
+    out = list(hits)
+    for full in (True, False):
+        places = [place for place in marks if hits[place].full is full]
+        worth = {place: _worth(marks[place], hits[place].passages[0], place, found.query.today) for place in places}
+        for place, better in zip(places, sorted(places, key=lambda one: (-worth[one], one)), strict=True):
+            out[place] = hits[better]
+    return out
 
 
 _SNIPPET_TEXT = re.compile(r"[0-9A-Za-z一-鿿]+")

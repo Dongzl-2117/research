@@ -38,7 +38,7 @@ class Reader:
 
 @pytest.fixture()
 def library(conn, settings):
-    """返回（存一篇的函数，打开搜索页、按先后列出是哪几篇的函数）。"""
+    """返回（存一篇的函数，打开搜索页、按先后列出是哪几篇的函数，按段落、按文章看的都行）。"""
     source = next(item for item in load_sources(settings.sources_path) if item.id == "fangwei-mp")
 
     def store(key, body, day=datetime(2026, 1, 5, tzinfo=UTC)):
@@ -56,7 +56,7 @@ def library(conn, settings):
             assert page.status_code == 200
             shown = re.findall(r'<li class="said[^"]*">.*?href="/articles/(\d+)\?', page.text, flags=re.S)
             search.page = unescape(page.text)
-            return list(map(int, shown))
+            return list(map(int, shown or re.findall(r'<h3 class="item-title"><a href="/articles/(\d+)', page.text)))
 
         yield store, search
 
@@ -78,6 +78,27 @@ def test_the_page_follows_what_the_model_read(library):
     assert search(article=str(answer)) and not reader.asked
 
 
+def test_the_article_cards_follow_it_too(library):
+    """按文章看：每篇最像的那一段答得上的往前排。写全了的一直在只写到一部分的前面。"""
+    store, search = library
+    literal, answer, aside = store("literal", LITERAL), store("answer", ANSWER), store("aside", ASIDE)
+    partly = store("partly", "仓储会员店的停车场总是满的，去之前先看看时间。")
+    first = search(view="article")
+    assert first[-1] == partly and sorted(first) == sorted([literal, answer, aside, partly])
+    reader = Reader(停车场=5.0, 会员费=-2.0)
+    rerank.use_scorer(reader)
+    assert search(view="article") == [aside, literal, answer, partly]
+    assert set(reader.asked) == {ASKED}
+    # 机器忙、没读完的那一篇留在原来的位置。
+    rerank.use_scorer(Reader(停车场=None, 会员费=-9.0))
+    left = search(view="article")
+    assert left.index(aside) == first.index(aside) and left[-1] == partly
+    # 没有要找的词，一天里的文章照时间列，不读。
+    reader.asked.clear()
+    rerank.use_scorer(reader)
+    assert len(search("1月5日讲了什么")) == 4 and not reader.asked
+
+
 def test_asked_about_today_an_old_answer_has_to_be_much_better(library):
     store, search = library
     today = datetime.now(UTC)
@@ -87,6 +108,8 @@ def test_asked_about_today_an_old_answer_has_to_be_much_better(library):
     rerank.use_scorer(Reader(老店=2.0, 续费=1.0))
     assert search("仓储会员店为什么赚钱") == [old, new]
     assert search("仓储会员店还能不能赚钱") == [new, old]
+    assert search("仓储会员店为什么赚钱", view="article") == [old, new]
+    assert search("仓储会员店还能不能赚钱", view="article") == [new, old]
     # 答得好得多的，旧的也在前面。
     rerank.use_scorer(Reader(老店=5.0, 续费=1.0))
     assert search("仓储会员店还能不能赚钱") == [old, new]

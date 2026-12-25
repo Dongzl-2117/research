@@ -395,6 +395,7 @@ class SearchResult:
     scope: Scope | None = None  # counts 是在这个范围里数的（问题里点了作者时比页面选的窄）
     listed: dict[str, int] = field(default_factory=dict)  # 各来源排在前面那一档的篇数：全部命中加语义相关
     by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
+    asked: str = ""  # 问的是哪件事（_meant），搜索页拿它和原文一起给小模型读
 
 
 _QUOTE = re.compile(r'"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』')
@@ -4606,10 +4607,12 @@ def _fresh_first(hits: list[ArticleHit], shown_keys: set[tuple]) -> list[Article
 
 def search_articles(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, everything: bool = False,
+    early: Callable[[Query, str, list[ArticleHit]], None] | None = None,
 ) -> SearchResult:
     """关键词检索：全部词都命中的文章排前面，其后是只命中一部分的。每篇带最相关的两段原文。
 
-    everything：没有要找的词，这个范围里的都列，新的在前（「昨天讲了什么」）。"""
+    everything：没有要找的词，这个范围里的都列，新的在前（「昨天讲了什么」）。
+    early：这一页定下来就叫一声（切好的词, 交给小模型的问题, 这几篇），各来源的篇数接着数。"""
     company_rows = load_company_rows(conn)
     query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
@@ -4649,6 +4652,9 @@ def search_articles(
     ordered = [hit for hit in ordered if hit.article_id not in shown]
     full_hits = first + hold_back([h for h in ordered if h.full], official, share)
     partial_hits = hold_back([h for h in ordered if not h.full], official, share)
+    ordered = full_hits + partial_hits
+    if early:
+        early(query, meant.raw, ordered[offset : offset + limit])
     counts = full_match_counts(conn, query, effective)
     # 文章级索引要全部词落在同一处（原文、译文或同一张图）：词分在正文和截图里的那篇数不到，
     # 列表里却算全部命中。按来源取两边大的，总数就是来源计数之和，上下两个数对得上。
@@ -4661,7 +4667,6 @@ def search_articles(
     for source_id, number in listed.items():
         counts[source_id] = max(counts.get(source_id, 0), number)
     total = sum(counts.values())
-    ordered = full_hits + partial_hits
     return SearchResult(
         total=total,
         partial=len(partial_hits),
@@ -4674,6 +4679,7 @@ def search_articles(
         scope=effective,
         listed=dict(Counter(counts) + Counter(hit.source_id for hit in full_hits if hit.semantic)),
         by_words=semantic is None,
+        asked=meant.raw,
     )
 
 
