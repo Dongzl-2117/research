@@ -33,6 +33,13 @@ def test_a_nickname_leads_to_the_plain_way_of_saying_it_but_not_back():
     assert wordings.named("30%的抽成合理吗") == wordings.named("苹果抽成") == []
 
 
+def test_what_is_said_aloud_leads_to_what_is_written_but_not_back():
+    """嘴上说「挣钱」「亏钱」「补仓」，写文章的多半写「赚钱」「亏损」「加仓」。反过来不找：「赚钱」已经到处都是。"""
+    assert [_said(f"美团怎么{word}")[0][1] for word in ("挣钱", "亏钱", "补仓")] == [
+        ["挣钱", "赚钱"], ["亏钱", "亏损"], ["补仓", "加仓"]]
+    assert wordings.named("美团怎么赚钱") == wordings.named("美团的亏损") == wordings.named("什么时候加仓") == []
+
+
 def test_the_sums_of_one_order_or_one_shop_are_looked_for_as_they_are_written():
     """写数的段落多半写「单均利润」「单店年销」「单车毛利」。反过来不换：「一家店」到处都是。"""
     assert _said("外卖一单赚多少") == [("一单", ["一单", "每单", "单均", "单票"])]

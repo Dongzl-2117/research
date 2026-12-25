@@ -1149,6 +1149,43 @@ def test_half_a_sentence_does_not_outweigh_what_was_asked_about(conn, settings):
         assert found("买股票")[0] == "想清楚再动手"
 
 
+def test_talk_around_the_question_is_not_looked_for(conn, settings):
+    """「告诉我拼多多怎么赚钱」以前头一条写着「前高管告诉我」，「解释一下网络效应」头一条是主持人说「解释一下」。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(conn, settings, [
+        ("told", "酒桌上听来的", 1, "拼多多的两个前高管告诉我，他们走的那天谁也没说什么，我又给他们倒了一杯茶。"),
+        ("ads", "靠什么活着", 2, "拼多多靠广告赚钱，商家在上面买流量，它自己不进货，库存是零，橙子烂了也不归它。"),
+        ("host", "节目开场", 3, "主持人说，麻烦先解释一下这个词，有的听众是头一回听，别一上来就讲细节，讲讲来历。"),
+        ("net", "越用越好用", 4, "网络效应说的是多一个人用，原来的人就多得一点好处，后来的人也就更愿意来。"),
+        ("way", "早睡早起", 5, "他把生活过得很简单，早上跑步，晚上看书，周末去一趟菜市场，回来做两个菜。"),
+        *[(f"local{n}", f"到店这门生意 {n}", 6 + n, opening + "本地生活靠的是地推，店是一家一家谈下来的，流量不够。")
+          for n, opening in enumerate(("先说结论。", "再看一遍账。", "最后补一句。"))],
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def terms(text):
+        return [term.text for term in analyze(conn, text, sources, literal=True).terms]
+
+    earns = terms("拼多多怎么赚钱")
+    assert earns == ["拼多多", "赚钱"]
+    for asked in ("告诉我拼多多怎么赚钱", "我想知道拼多多怎么赚钱", "拼多多怎么赚钱，帮我讲讲",
+                  "拼多多的钱都是从哪赚的"):
+        assert terms(asked) == earns, asked
+    assert terms("能不能解释一下网络效应") == terms("啥是网络效应") == terms("网络效应")
+    # 「本地」词典里标成代词，以前断在这里，只找「生活」。
+    assert terms("为什么都去做本地生活") == ["本地生活"]
+    # 英文里招呼人的字也不找；大写的「IT」是一个词。
+    assert terms("tell me about Android") == ["Android"] and "IT" in terms("IT 行业")
+    with TestClient(create_app(settings)) as client:
+        def first(text):
+            return client.get("/api/v1/search", params={"q": text}).json()["items"][0]["title"]
+
+        assert first("告诉我拼多多怎么赚钱") == "靠什么活着" and first("解释一下网络效应") == "越用越好用"
+        assert first("讲讲本地生活").startswith("到店这门生意")
+
+
 def test_a_linking_character_is_not_part_of_the_word_after_it(conn, settings):
     """「对大模型的看法」切成「对大」「模型」，写大模型的一段都对不上字；「便利店跟超市」以前把「跟超市」当一个词，
     只写「超市」的不算写到了。"""

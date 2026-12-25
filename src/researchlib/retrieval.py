@@ -135,8 +135,8 @@ STOPWORDS = frozenset(
         "这个", "那个", "这些", "那些", "他们",
         "我们", "你们", "一下", "一些", "以及", "还是", "可以", "应该", "关于", "对于", "有关", "相关", "文章",
         "作者", "库里", "资料", "内容", "出处", "梳理", "汇总", "总结", "整合", "介绍", "分析", "问题", "情况",
-        "怎样", "多少", "意味着", "还有", "各位", "分别", "主要", "核心", "每条", "条带", "一般", "大家", "公司",
-        "这家公司", "一家", "请问", "不见得",
+        "怎样", "多少", "意味着", "还有", "各位", "分别", "主要", "核心", "本地", "每条", "条带", "一般", "大家",
+        "公司", "这家公司", "一家", "请问", "不见得",
         "今天", "昨天", "一天", "当天", "这周", "本周", "这几天", "这段时间", "这一天",
         "说了", "讲了", "写了", "的事",
         # 词典里有这几个词，问句里是「能不能」加一个动词：「麦当劳为什么能开这么多店」搜「能开」，出来的头一条讲海底捞。
@@ -144,6 +144,12 @@ STOPWORDS = frozenset(
         # 问话里的虚词。
         "怎么办", "怎么回事", "这句话", "老是", "总是", "才能", "还要", "还好", "做得",
         "是在", "也就是", "就是", "只是", "正是", "而是",
+        # 招呼人的话：「方伟讲讲美团」「有没有人聊过海底捞」「拼多多财报解读」「讲开市客的段落」。
+        "讲讲", "说说", "聊聊", "谈谈", "看看", "想想", "问问", "听听", "试试", "聊过", "聊到", "解读", "简介", "概述",
+        "概况", "科普", "点评", "综述", "段落", "回事",
+        # 「理想还有戏吗」「小鹏还行吗」「茅台和五粮液谁强」「为什么都去做本地生活了」「影响有多大」「定投有没有用」。
+        "有戏", "没戏", "还行", "谁强", "的钱", "是从", "没什么", "干什么", "都去", "去做", "来做", "只能",
+        "不在", "又是", "多大", "有多大", "有用",
         *query_words.AFTER,
     }
 )
@@ -152,6 +158,11 @@ _HALF_WIDTH = {code: code - 0xFEE0 for low, high in ("０９", "ＡＺ", "ａｚ
 EN_STOPWORDS = frozenset(
     {"the", "and", "for", "with", "what", "how", "why", "about", "does", "did", "are", "was", "is", "of", "to", "in"}
 )
+# 大写的不算：「IT 行业」「On 昂跑」。
+EN_SAID = frozenset(
+    ("tell", "me", "explain", "so", "do", "can", "could", "would", "will", "should", "you", "your", "it", "its", "an",
+     "on", "by", "or", "be", "been", "this", "that", "there", "from", "at", "as", "has", "have", "had", "their", "they",
+     "which", "who", "when", "where", "my", "we", "our", "if", "than"))
 RECENT_WORDS = ("最近", "近期", "最新", "目前", "现在", "这周", "本周", "今年", "如今", "这段时间")
 TIMELINE_WORDS = (
     "梳理", "变化", "演变", "历史", "时间线", "按时间", "历年", "这些年", "一直", "前后", "脉络", "怎么变",
@@ -761,7 +772,7 @@ def _searchable(piece: query_words.Piece) -> bool:
     if len(piece.text) < 2:
         return False
     if _LATIN_WORD.match(piece.text):  # 不看词性：「理想L9」的 L9、「M5芯片」的 M5，词典标成助词
-        return piece.text.lower() not in EN_STOPWORDS
+        return piece.text.lower() not in EN_STOPWORDS and piece.text not in EN_SAID
     if piece.kind not in KEEP_TYPES:
         return False
     if _is_cjk(piece.text):
@@ -818,7 +829,7 @@ def _cut(conn, text: str) -> list[query_words.Piece]:
             if start < 0:
                 continue
             end = start + len(token)
-            pieces.append(query_words.Piece(token, kind, start, end))
+            pieces.append(query_words.Piece(token, query_words.KINDS.get(token, kind), start, end))
         if whole:
             pieces.append(query_words.Piece(whole[0], "m" if whole[0][0].isdigit() else "n", *whole.span()))
             end = whole.end()
@@ -944,6 +955,7 @@ def analyze(
         raw = coded.listed(raw, rows)
         raw = typed = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
                                   [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+        raw = typed = query_words.earning(raw, {span[1] for span in [*matcher.spans(raw), *brands.named(raw)]})
         # 问的是一家公司、一单、一家店赚多少。「段永平在网易上赚了多少」照打的找。
         if (matcher.spans(raw) or brands.named(raw) or wordings.named(raw)) and not people.named(raw):
             raw, sentence = query_words.in_figures(raw)
