@@ -1,6 +1,6 @@
-"""观点和论点共用的文本判断：引用规范化、论证是否落在这家公司、和论点同向还是反向。
+"""观点和论点共用的文本判断：引用规范化、论证是否落在这家公司、是不是转贴。
 
-不按作者对公司的总态度（看好 / 看淡）分边。总态度是看好的人，也可以反对「现在就该提价」。
+一条观点同不同意一条论点不在这里判：那要读懂整句话，听模型的（theses.py）。
 """
 
 from __future__ import annotations
@@ -10,42 +10,8 @@ import unicodedata
 
 _KEEP = re.compile(r"[0-9A-Za-z一-鿿]+")
 _SPACE = re.compile(r"[\s\u200b\u200c\u200d\ufeff\u00ad]+")
-# 论点里被肯定的说法，和被否定的说法。一对同时出现时，否定优先。
-_AFFIRM = re.compile(
-    r"提价|涨价|吃掉|被吃|承压|被压|受损|好卖|动销好|动销强|动销很?好|还能抬|没到顶|还有空间"
-)
-_DENY = re.compile(
-    r"不宜提价|不应提价|不能提价|暂不提价|先不提价|提不了价|现阶段不宜|"
-    r"没被吃掉|未被吃掉|没有被吃掉|还能守住|守得住|影响有限|影响不大|转嫁出去|"
-    r"不好卖|并不好卖|动销放缓|动销偏弱|见顶|抬不上去|加载率抬不"
-)
 _HEDGE = re.compile(r"先观察|先不说|再看看|不确定|不好说")
-_FAIL = re.compile(r"失败|放缓|并不|不是|不稳|不宜|不能|没有|见顶|抬不上去")
 _LIST = re.compile(r"例如|比如|譬如|顺带|顺便|提一句|其中包括|等公司|等标的|四小龙|之一")
-_PRE_NEG = (
-    "不应该",
-    "不宜",
-    "不应",
-    "不能",
-    "不可",
-    "没有",
-    "并未",
-    "并不",
-    "不是",
-    "难以",
-    "暂不",
-    "还不",
-    "不会",
-    "不该",
-    "不必",
-    "没法",
-    "没能",
-    "没被",
-    "未被",
-    "不",
-    "没",
-    "未",
-)
 
 
 def plain_cite(text: str) -> str:
@@ -131,64 +97,25 @@ def looks_like_list(text: str, company: str = "") -> bool:
     return False
 
 
-def _ends_with_neg(window: str) -> bool:
-    tail = window[-8:]
-    for prefix in _PRE_NEG:
-        if tail.endswith(prefix):
-            return True
-    return False
-
-
-def _negated_bigrams(text: str) -> set[str]:
-    raw = text or ""
-    chars: list[str] = []
-    positions: list[int] = []
-    for index, char in enumerate(raw):
-        if "\u4e00" <= char <= "\u9fff":
-            chars.append(char)
-            positions.append(index)
-    found: set[str] = set()
-    for index in range(len(chars) - 1):
-        gram = chars[index] + chars[index + 1]
-        window = raw[max(0, positions[index] - 8) : positions[index]]
-        if _ends_with_neg(window):
-            found.add(gram)
-    return found
-
-
-def _bigrams(text: str) -> set[str]:
-    chars = [char for char in text or "" if "\u4e00" <= char <= "\u9fff"]
-    return {chars[index] + chars[index + 1] for index in range(len(chars) - 1)}
-
-
 def is_hedge(text: str) -> bool:
     """先观察、先不说：没有明确反对时，不要把它算进支持或反对。"""
     return _HEDGE.search(text or "") is not None
 
 
-# 仅对指标、比较基准和期间可对齐的单一断言判方向，复合判断交给来源的分边。
+# 一个指标往哪边走：「毛利率将上升」「销量同比下滑」。
 _TREND = re.compile(
-    r"(?P<metric>毛利率|净利率|利润率|营业收入|营收|净利润|销售额|销量|出货量|订单量|渠道库存|库存|"
+    r"(?:毛利率|净利率|利润率|营业收入|营收|净利润|销售额|销量|出货量|订单量|渠道库存|库存|"
     r"毛利|费用率|现金流|资本开支|广告加载率|客单价)"
-    r"(?P<basis>同比|环比)?(?:将会|预计|有望|已经|继续|持续|出现|逐步|保持|将|会|已|在)*"
+    r"(?:同比|环比)?(?:将会|预计|有望|已经|继续|持续|出现|逐步|保持|将|会|已|在)*"
     r"(?P<trend>增长|增加|升高|上升|上涨|提升|攀升|改善|下降|下滑|降低|减少|恶化|持平|不变|稳定)"
 )
 _UP = {"增长", "增加", "升高", "上升", "上涨", "提升", "攀升", "改善"}
 _FLAT = {"持平", "不变", "稳定"}
-_SEGMENT = re.compile(r"国内|海外|国际|中国区|北美|欧洲|线上|线下|零售|批发|直营|加盟")
-_PERIOD = re.compile(r"去年|今年|明年|上年|本年|下年|上季度?|本季度?|下季度?|[12]\d{3}年?|Q[1-4]|[一二三四]季度")
 
 
-def _trend_facts(text: str) -> set[tuple]:
-    facts = set()
-    for clause in re.split(r"[，。；;！!?？]", text):
-        periods = tuple(sorted(set(_PERIOD.findall(clause))))
-        for match in _TREND.finditer(clause):
-            trend = match["trend"]
-            direction = 1 if trend in _UP else 0 if trend in _FLAT else -1
-            segments = tuple(sorted(set(_SEGMENT.findall(clause))))
-            facts.add((match["metric"], match["basis"] or "", periods, segments, direction))
-    return facts
+def _direction(match: re.Match) -> int:
+    trend = match["trend"]
+    return 1 if trend in _UP else 0 if trend in _FLAT else -1
 
 
 def reversed_trend_title(title: str, judgment: str) -> bool:
@@ -201,55 +128,7 @@ def reversed_trend_title(title: str, judgment: str) -> bool:
     if not left or not right or left.end() != len(headline) or right.end() != len(conclusion):
         return False
     return (headline[:left.start("trend")] == conclusion[:right.start("trend")]
-            and claim_side(headline, conclusion) == "oppose")
-
-
-def claim_side(thesis_text: str, view_text: str) -> str:
-    """这条观点相对论点的判断：support、oppose 或 unclear。
-
-    不看作者对整家公司是看好还是看淡。说不清的不猜，调用方不要退回总态度。
-    """
-    thesis = thesis_text or ""
-    view = view_text or ""
-    if not view.strip():
-        return "unclear"
-    left, right = _trend_facts(thesis), _trend_facts(view)
-    if left and right:
-        if len(left) == len(right) == 1:
-            a, b = next(iter(left)), next(iter(right))
-            if a[:-1] == b[:-1]:
-                return "support" if a[-1] == b[-1] else "oppose"
-        return "unclear"
-    thesis_yes = bool(_AFFIRM.search(thesis)) and not bool(_DENY.search(thesis))
-    thesis_no = bool(_DENY.search(thesis)) and not bool(_AFFIRM.search(thesis))
-    view_yes = bool(_AFFIRM.search(view))
-    view_no = bool(_DENY.search(view))
-    if thesis_yes and view_no:
-        return "oppose"
-    if thesis_no and view_yes and not view_no:
-        return "oppose"
-    if thesis_yes and view_yes and not view_no and not _FAIL.search(view):
-        return "support"
-    if thesis_no and view_no and not view_yes:
-        return "support"
-    if _FAIL.search(view) and not _FAIL.search(thesis) and (view_no or thesis_yes or thesis_no):
-        return "oppose"
-    if _HEDGE.search(view) and not view_no and not view_yes:
-        return "unclear"
-    thesis_neg = _negated_bigrams(thesis)
-    view_neg = _negated_bigrams(view)
-    shared_pos = (_bigrams(thesis) - thesis_neg) & (_bigrams(view) - view_neg)
-    if len(view_neg & (_bigrams(thesis) - thesis_neg)) >= 1:
-        return "oppose"
-    if len(shared_pos & thesis_neg) >= 1 and not (view_neg & thesis_neg):
-        return "oppose"
-    if _HEDGE.search(view):
-        return "unclear"
-    clauses = re.split(r"[，。；;！？!?\s]+", thesis)
-    matched_clause = any(len(phrase) >= 5 and phrase in view for phrase in clauses)
-    if matched_clause or view.strip() in thesis or len(view_neg & thesis_neg) >= 1:
-        return "support"
-    return "unclear"
+            and _direction(left) != _direction(right))
 
 
 # 转贴比的两段字各要多少字才算数：判断 12 字、原句 8 字。再短的常常只是碰巧一样。
