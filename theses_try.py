@@ -3,12 +3,36 @@ import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+from researchlib import ask_chinese
 from researchlib import theses as thesis_map
 from researchlib.config import Settings
 from researchlib.db import connect
 from researchlib.filings import on_theses
 
 settings = Settings.from_env()
+plain = ask_chinese._asked
+
+
+def watched(_settings, texts, *rest):
+    found = plain(_settings, texts, *rest)
+    if lost := [texts[at][:200] for at in texts if at not in found]:
+        print("译文没交回来", lost, flush=True)
+    return found
+
+
+ask_chinese._asked = watched
+chat = ask_chinese.chat
+
+
+def heard(*given, **named):
+    reply, model = chat(*given, **named)
+    if "译文" in given[1][0]["content"]:
+        replies.append(reply)
+    return reply, model
+
+
+replies = []
+ask_chinese.chat = heard
 given = json.load(open(sys.argv[1], encoding="utf-8"))["companies"]
 tried = {int(one["id"]): json.loads(one["reply"])["theses"] for one in given}
 saved = {}
@@ -44,3 +68,8 @@ for company, said, usage in results:
             print("   →", " ".join((words["zh"] or words["said"]).split())[:420], "|", words["title"], "|", why)
     for left in row["stats"].get("left", ()):
         print("   没留", json.dumps(left, ensure_ascii=False)[:260])
+
+print("\n译的原样交回：")
+for reply in replies:
+    if "NT$" in reply or "新台币" in reply:
+        print(reply[:3000])
