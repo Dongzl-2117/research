@@ -33,9 +33,9 @@ FOLDER = "rerank_model"
 LENGTH = 256
 # 一段最多拿这么多个字去切词：一张大表几千字，后面的反正读不到。
 MOST_CHARS = 1600
-# 几个线程各读各的，一次读两段：比一个会话开几个线程快一半（Mac mini 的虚拟机上量的）。
+# 几个线程各读各的，一次一段：比一个会话开几个线程快一半，比两段两段地读快一成半（Mac mini 的虚拟机上量的）。
+# 两段一起读，分还会跟着旁边那一段变：8 位的图按这一批里最大最小的数定刻度。
 WORKERS = 4
-AT_ONCE = 2
 # 到这么多秒还没读完，这次就不重排。
 DEADLINE_S = 1.0
 CACHED = 20000
@@ -48,7 +48,7 @@ TRIAL = (
 )
 APART = 5.0
 
-_BOS, _EOS, _PAD, _UNKNOWN = 2, 1, 0, 3
+_BOS, _EOS, _UNKNOWN = 2, 1, 3
 _BREAKS = re.compile(r"(\n{1,31}|\t{2,31})")
 
 Marks = Callable[[], "list[float] | None"]
@@ -145,7 +145,7 @@ class Reader:
         self._known: OrderedDict[bytes, float] = OrderedDict()
         self._lock = threading.Lock()
         asked = self._asked(TRIAL[0])
-        answers, aside = self._read([self._beside(asked, text) for text in TRIAL[1:]])
+        answers, aside = (self._read(self._beside(asked, text)) for text in TRIAL[1:])
         if answers - aside < APART:
             raise ValueError(f"在这台机器上算不对：答得上的 {answers:.1f} 分，不相干的 {aside:.1f} 分")
 
@@ -156,15 +156,11 @@ class Reader:
         """问题后面接上这段原文。"""
         return [*asked, *self._tokens.encode(text[:MOST_CHARS])[: LENGTH - len(asked) - 1], _EOS]
 
-    def _read(self, group: list[list[int]]) -> list[float]:
+    def _read(self, ids: list[int]) -> float:
         numpy = self._numpy
-        longest = max(len(ids) for ids in group)
-        ids = numpy.full((len(group), longest), _PAD, dtype=numpy.int64)
-        mask = numpy.zeros((len(group), longest), dtype=numpy.int64)
-        for row, one in enumerate(group):
-            ids[row, : len(one)] = one
-            mask[row, : len(one)] = 1
-        return self._session.run(None, {"input_ids": ids, "attention_mask": mask})[0][:, 0].tolist()
+        fed = {"input_ids": numpy.array([ids], dtype=numpy.int64),
+               "attention_mask": numpy.ones((1, len(ids)), dtype=numpy.int64)}
+        return float(self._session.run(None, fed)[0][0, 0])
 
     def __call__(self, question: str, passages: Sequence[str]) -> Marks:
         """马上开始读，返回等它读完的函数：读的时候调用的人可以先去做别的。"""
@@ -175,20 +171,15 @@ class Reader:
         texts = {key: text for key, text in zip(keys, passages, strict=True) if key not in known}
         asked = self._asked(question) if texts else []
         written = {key: self._beside(asked, text) for key, text in texts.items()}
-        # 长的先读，几个线程差不多同时读完；长短相近的放一起，少补空位。
+        # 长的先读，几个线程差不多同时读完。
         order = sorted(written, key=lambda key: -len(written[key]))
-        running = {
-            self._pool.submit(self._read, [written[key] for key in group]): group
-            for group in (order[start : start + AT_ONCE] for start in range(0, len(order), AT_ONCE))
-        }
+        running = {self._pool.submit(self._read, written[key]): key for key in order}
 
         def read() -> list[float] | None:
             done, late = wait(running, timeout=max(0.0, started + DEADLINE_S - time.monotonic()))
             for future in late:
                 future.cancel()
-            fresh = {
-                key: mark for future in done for key, mark in zip(running[future], future.result(), strict=True)
-            }
+            fresh = {running[future]: future.result() for future in done}
             with self._lock:
                 self._known.update(fresh)
                 while len(self._known) > CACHED:
