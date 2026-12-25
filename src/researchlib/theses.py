@@ -75,7 +75,7 @@ PROMPT = """你在帮一位价值投资者整理研究库里对一家公司的�
 把讨论同一个判断的观点归成论点。只输出一个 JSON 对象，不要输出别的文字：
 {"theses": [{
   "title": "这个判断，写成一句完整的话，二十字以内；不写「某某与某某」这样的词组",
-  "judgment": "这条论点本身的判断，一句，沿用观点里的说法",
+  "judgment": "这条论点本身的判断，一句话讲明白，写现在的情况：后来变了的按最近的写，原来怎样放进 changes",
   "mechanism": "观点里写到的理由，一两句",
   "evidence": ["证据链，每条沿用所引观点的原话，一句"],
   "changes": "这些观点在时间上怎么变；没有变化就写空字符串",
@@ -88,10 +88,12 @@ PROMPT = """你在帮一位价值投资者整理研究库里对一家公司的�
    讲的是另一件事的，都不算反对：同意这条判断的写 support，不在讲这条判断的不要放。
 2. sources 只放判断内容确实在讲这条 judgment 的编号。列举、顺带提到、在讲别的机制的，不要放。
 3. 同一篇转贴不要放两次。一条观点可以出现在多条论点里，但只有这篇确实分开讲了几个判断时才可以。
-4. title、judgment、mechanism、evidence 必须沿用所引观点里的说法，不要换一套词，不要替作者补。
+4. title、judgment、mechanism、evidence 必须沿用所引观点里的说法，不要换一套词，不要替作者补；
+   作者说「我」的口气话，在 title、judgment 里改成平实的陈述。
 5. 宁可少，通常 2 到 5 条。先收最能让人明白这家公司的：它靠什么赚钱，凭什么赢，往后会怎样。
    至少两位作者谈到，或者同一位作者在三篇以上里讲过，才单独成一条。大家看法一致的照样收；
    不为了凑出正反两面去找反对的，也不把提醒、担心说成分歧，多数论点的 disagreement 是空的。
+   某一季的订单、某个项目取消、市值过了多少这种一次性的消息不单独成条。
 6. disagreement 写成让人直接看懂的两句：「v12 认为……，因为……；v18 认为……，因为……」。一边点一两个编号就够，
    不写「本条」「反方」「看空一方」。
 7. 被越多作者、越近期谈到的论点排越前。
@@ -215,85 +217,74 @@ def match_score(thesis_text: str, view_text: str, company: str = "") -> int:
     return score
 
 
-def _worth(item: dict) -> bool:
-    """至少两篇。只有一篇的留在「全部」里就够了。"""
-    return len(item["for"]) + len(item["against"]) + len(item["mixed"]) >= 2
-
-
 def _cite_ids(item: dict) -> set[int]:
     return set(item["for"]) | set(item["against"]) | set(item["mixed"])
 
 
-def _drop_ref(item: dict, ref: int) -> None:
-    for side in ("for", "against", "mixed"):
-        item[side] = [found for found in item[side] if found != ref]
-    item["_scores"].pop(ref, None)
+def _without(item: dict, refs: set[int]) -> dict:
+    return {**item, **{side: [ref for ref in item[side] if ref not in refs] for side in ("for", "against", "mixed")}}
 
 
-def _prefer_best(items: list[dict], limit: int, margin: int = 2) -> None:
-    """一条观点挂到多条论点上时，匹配分明显更高的那条留下；分不出高下才允许多挂，最多 limit 条。
+def _share_refs(items: list[dict], by_id: dict[int, dict]) -> list[dict]:
+    """一篇挂到几条论点上时怎么分。
 
-    分歧里点了名的不参加比，留在这条论点下。可口可乐「提价是未来最重要增长引擎」下写着「v11769 认为增长不是靠涨价」，
+    最多挂 MAX_PER_VIEW 条，留在最贴的那几条下。只挂了两条、其中一条明显更贴的，另一条让出来；让出来就太薄的不让。
+    分歧里点了名的不参加分：可口可乐「提价是未来最重要增长引擎」下写着「v11769 认为增长不是靠涨价」，
     那一篇主要在讲只卖糖浆，照匹配分归到那一条去，这里就剩一边。
+
+    分完还是太薄的，拿掉排在最后的一条，它占着的几篇还给别的论点，再分一遍。原来照匹配分拿走就算：
+    神华七篇文章归成四条论点，互相拿来拿去，每条剩一两篇，一条也没摆出来；12-25 读过的 66 家里这样丢了
+    33 条，海油、礼来一条不剩。
     """
+    items = list(items)
+    while True:
+        shared = _shared_once(items, by_id)
+        thin = [index for index, item in enumerate(shared) if _thin(item, by_id)]
+        if not thin:
+            return shared
+        items.pop(thin[-1])
+
+
+def _shared_once(items: list[dict], by_id: dict[int, dict], margin: int = 2) -> list[dict]:
     owners: dict[int, list[tuple[int, int]]] = {}
     for index, item in enumerate(items):
-        named = {int(ref) for ref in _NAMED.findall(item.get("disagreement") or "")}
-        for ref, score in item["_scores"].items():
-            if ref not in named:
-                owners.setdefault(ref, []).append((score, index))
+        named = {int(ref) for ref in _NAMED.findall(item["disagreement"])}
+        for ref in _cite_ids(item) - named:
+            owners.setdefault(ref, []).append((-item["_scores"][ref], index))
+    over: dict[int, set[int]] = {}
+    losing: list[tuple[int, int, int]] = []
     for ref, pairs in owners.items():
-        if len(pairs) <= 1:
-            continue
-        pairs.sort(key=lambda pair: (pair[0], -pair[1]), reverse=True)
-        best = pairs[0][0]
-        if best >= pairs[1][0] + margin:
-            drop_at = pairs[1:]
-        else:
-            drop_at = pairs[limit:]
-        for _score, index in drop_at:
-            _drop_ref(items[index], ref)
+        pairs.sort()
+        for _score, index in pairs[MAX_PER_VIEW:]:
+            over.setdefault(index, set()).add(ref)
+        losing += [(score - pairs[0][0], ref, index) for score, index in pairs[1:MAX_PER_VIEW]]
+    shared = [_without(item, over.get(index, set())) for index, item in enumerate(items)]
+    # 差得最多的先让，留到最后的是和这条论点最贴的几篇。
+    for gap, ref, index in sorted(losing, reverse=True):
+        rest = _without(shared[index], {ref})
+        if gap >= margin and not _thin(rest, by_id):
+            shared[index] = rest
+    return shared
 
 
-def _merge_overlapping(items: list[dict]) -> list[dict]:
-    """引用集合高度重叠的论点并成一条，避免同一件事拆成两条。"""
-    merged: list[dict] = []
+def _leave_out_repeats(items: list[dict]) -> list[dict]:
+    """引用大半相同、各在哪一边也相同的两条，讲的多半是一件事，只留前一条，留它自己写的那几句。
+
+    原来把后一条的判断、分歧和引用并进前一条：贝壳「凭真房源和经纪人网络建立深护城河」下面写的成了
+    「40 倍 PE 太贵」，分歧也在争估值。同样的文章可能拿来讨论两个反向的命题，那时各在哪一边不一样，两条都留。
+    """
+    kept: list[dict] = []
     for item in items:
         cites = _cite_ids(item)
-        placed = False
-        for prev in merged:
-            prev_cites = _cite_ids(prev)
-            if not cites or not prev_cites:
-                continue
-            shared = cites & prev_cites
-            if len(shared) / min(len(cites), len(prev_cites)) < 0.75:
-                continue
-            # 同样的文章可能拿来讨论两个反向命题。换了边的证据不能沿用另一标题下的分类。
-            if any(
-                shared.intersection(item[side]) != shared.intersection(prev[side])
-                for side in ("for", "against", "mixed")
-            ):
-                continue
-            for side in ("for", "against", "mixed"):
-                for ref in item[side]:
-                    if ref not in _cite_ids(prev):
-                        prev[side].append(ref)
-            for ref, score in item["_scores"].items():
-                prev["_scores"][ref] = max(prev["_scores"].get(ref, 0), score)
-            if len(item.get("judgment") or "") > len(prev.get("judgment") or ""):
-                prev["judgment"] = item["judgment"]
-            if item.get("disagreement") and not prev.get("disagreement"):
-                prev["disagreement"] = item["disagreement"]
-            if item.get("changes") and not prev.get("changes"):
-                prev["changes"] = item["changes"]
-            for line in item.get("evidence") or []:
-                if line not in prev["evidence"]:
-                    prev["evidence"].append(line)
-            placed = True
-            break
-        if not placed:
-            merged.append(item)
-    return merged
+        for prev in kept:
+            both = cites & _cite_ids(prev)
+            same_sides = all(both.intersection(item[side]) == both.intersection(prev[side])
+                             for side in ("for", "against", "mixed"))
+            if same_sides and len(both) / min(len(cites), len(_cite_ids(prev))) >= 0.75:
+                break
+        else:
+            kept.append(item)
+    return kept
 
 
 def _collapse_reposts(views: list[dict]) -> list[dict]:
@@ -408,7 +399,8 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
     """模型归类之后的校验。
 
     在哪一边听模型的，没标的不猜，也不看作者对整家公司的总态度。没有原句、列举顺带、和论点对不上的不要。
-    转贴只留一份。重叠的论点合并，匹配分差得开的只留高的那条。没有人站在另一边的，分歧那句不要。
+    转贴只留一份。引用大半相同的论点只留前一条，一篇挂到几条论点上的照 ``_share_refs`` 分。
+    没有人站在另一边的，分歧那句不要。
     """
     by_id = {int(view["article_id"]): view for view in _collapse_reposts(views) if is_real_view(view)}
     prepared: list[dict] = []
@@ -447,17 +439,13 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
             **buckets,
             "_scores": scores,
         }
-        if _worth(entry) and not _thin(entry, by_id):
+        if not _thin(entry, by_id):
             prepared.append(entry)
-    prepared = _merge_overlapping(prepared)
-    _prefer_best(prepared, MAX_PER_VIEW)
     found: list[dict] = []
     seen: set[tuple[int, ...]] = set()
-    for item in prepared:
-        if not _worth(item) or _thin(item, by_id):
-            continue
+    for item in _share_refs(_leave_out_repeats(prepared), by_id):
         key = tuple(sorted(_cite_ids(item)))
-        if not key or key in seen:
+        if key in seen:
             continue
         seen.add(key)
         cited = [*item["for"], *item["against"], *item["mixed"]]
@@ -467,8 +455,8 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
                 "judgment": item["judgment"],
                 "mechanism": item["mechanism"],
                 "evidence": _evidence(f"{item['title']} {item['judgment']} {item['mechanism']}", by_id, cited, company),
-                "changes": item.get("changes") or "",
-                "disagreement": (item.get("disagreement") or "") if item["against"] or item["mixed"] else "",
+                "changes": item["changes"],
+                "disagreement": item["disagreement"] if item["against"] or item["mixed"] else "",
                 "for": item["for"],
                 "against": item["against"],
                 "mixed": item["mixed"],
