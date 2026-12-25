@@ -14,6 +14,7 @@ from researchlib.query_words import (
     a_number,
     as_said,
     asked,
+    but,
     compared,
     crossings,
     earning,
@@ -92,6 +93,7 @@ WRITTEN = {
     "复购率高": 16, "渔具": 8, "提价": 1792, "种": 9000, "三种护城河": 1, "单身": 101, "茶": 1436, "茶行业": 5,
     "油": 760, "油价": 441, "价格": 23760, "油价格": 1, "副": 994, "副品": 2, "品牌": 26574, "副品牌": 9,
     "小包": 338, "小包裹": 66, "裹税": 1, "税": 1273,
+    "柔": 86, "宇": 429, "错": 1829, "在": 77201, "柔宇": 31, "错在": 174,
     "化成": 120, "功": 220, "成功": 10500, "单利": 13, "润": 800, "利润": 16500, "新机": 470, "机会": 10900,
 }
 KINDS = {
@@ -114,7 +116,7 @@ KINDS = {
     "护城河": "n", "单身": "n", "粮": "n", "茶": "n", "油": "n", "价格": "n", "副": "b", "品牌": "n", "谢谢": "v",
     "小包": "n", "裹": "v", "税": "n", "生意": "n", "这": "r", "合理": "a", "抢": "v", "市场": "n",
     "各地": "r", "区": "n", "没有": "v", "垄断": "v", "就": "d", "定价权": "n", "才": "d", "硬": "a", "道理": "n",
-    "一": "m",
+    "一": "m", "柔": "v", "宇": "n", "错": "n", "在": "p", "哪": "r",
 }
 PLATITUDES = {"核心", "公司"}
 
@@ -340,6 +342,8 @@ def test_half_a_sentence_weighs_as_much_as_the_one_character_that_means_somethin
     ("买v 贵a 了v", "买贵", "买贵了"), ("店n 开v 在p 哪里r", "店开", "店开在"),
     ("没v 赚v 到v 钱n", "赚到钱", "没赚到钱"),
     ("去v 越南n 开店v", "越南", "去越南"), ("去v 讨好v 网民n", "讨好", ""),
+    # 「为什么不上市」找的是「上市」，写着「不上市」的才答得上。
+    ("为什么r 不d 上市v", "上市", "不上市"), ("没v 上市v 的u 公司n", "上市", "没上市"),
     # 虚字不算，两个字的动词、隔着空格的也不算；「创新了」的「了」只是语气。
     ("能v 提价v", "提价", ""), ("喜欢v 股票n", "股票", ""), ("创新v 了v", "创新", ""), ("股票n", "股票", ""),
     ("买v 股票n", "基金", ""),
@@ -381,6 +385,9 @@ def test_half_a_name_is_something_else(texts, found):
 
 
 def test_only_what_is_typed_alone_can_be_a_name():
+    # 「柔宇错在哪」：打头的名字词典里没有，「错在」不是名字里的字。「类似 Costco 的公司」空格后面那一截也不是。
+    assert cut("柔", "宇", "错", "在", "哪", alone=False, named=False) == ["柔宇"]
+    assert cut("的", "公司") == [] and cut("好", "公司") == ["好公司"]
     # 「副品牌要不要做」是问话；「天味食品怎么样」「茶行业怎么赚钱」里打头的那个名词才是要问的。
     assert cut("副", "品牌", "做", named=False) == ["品牌"] and cut("副", "品牌") == ["副品牌"]
     assert cut("天", "味", "食品", "怎么", "赚钱", alone=False, named=False) == ["天味食品", "赚钱"]
@@ -712,6 +719,37 @@ def test_what_only_looks_like_talk_stays_as_typed(typed):
 def test_nothing_but_talk_is_looked_for_as_typed():
     for text in ("帮我总结一下", "讲讲", "说说", "了解一下"):
         assert unwrapped(text) == text
+
+
+@pytest.mark.parametrize(("typed", "read"), [
+    ("除了苹果谁还有定价权", "谁还有定价权"),
+    ("除了茅台还有哪些白酒值得看", "还有哪些白酒值得看"),
+    ("除了卖咖啡，瑞幸还靠什么赚钱", "瑞幸还靠什么赚钱"),
+    ("除了 Costco 还有哪家会员店做得好", "还有哪家会员店做得好"),
+    ("除了腾讯以外的游戏公司", "游戏公司"),
+    ("小米除了手机还做什么", "小米还做什么"),
+    ("除开特斯拉，谁在做自动驾驶", "谁在做自动驾驶"),
+    ("茅台以外的白酒怎么样", "白酒怎么样"),
+])
+def test_what_the_reader_does_not_want_is_not_looked_for(typed, read):
+    assert but(typed, ()) == read
+
+
+def test_a_name_right_after_what_is_not_wanted_is_still_asked_about():
+    # 数是名字从哪到哪。「除了苹果和茅台」两家都不要。
+    assert but("除了游戏腾讯还靠什么赚钱", [(4, 6)]) == "腾讯还靠什么赚钱"
+    assert but("除了苹果和茅台谁还有定价权", [(2, 4), (5, 7)]) == "谁还有定价权"
+
+
+@pytest.mark.parametrize("typed", [
+    "除息日是什么", "扣除了利息还剩多少", "把蔚来排除在外谁能赢", "除去通胀实际回报有多高",
+    # 「中国以外」说的是海外，「意料之外」不是在挑。
+    "中国以外的市场哪里好做", "意料之外的增长从哪来",
+    # 拿掉了什么也不剩。
+    "除了苹果", "除了苹果，还",
+])
+def test_what_only_looks_like_leaving_something_out_stays_as_typed(typed):
+    assert but(typed, ()) == typed
 
 
 def test_where_the_money_of_a_company_comes_from_is_how_it_earns():

@@ -27,8 +27,9 @@ WITH = frozenset("跟")
 HEADS = frozenset("和与跟同比对向从把被给在")
 # 词典里是一个词（前两个是地名），问句里是两个字：「信息流里加广告」「广告云和 AI」「店开得多」。
 PARTED = frozenset(("里加", "云和", "开得"))
-# 词典标错了词性的：标成代词的「本地」，前后的字到它就断开，「本地生活」只剩「生活」。它是修饰后面那个词的。
-KINDS = {"本地": "b"}
+# 词典标错了词性的：标成代词的「本地」，前后的字到它就断开，「本地生活」只剩「生活」。它是修饰后面那个词的。「要是茅台
+# 降价会怎样」的「要是」和「如果」一样，标成了名词。
+KINDS = {"本地": "b", "要是": "c"}
 # 副词（不、更、最、还）：修饰紧跟着的那个字。
 ADVERB_TYPE = "d"
 # 的、了、吗、啊、他、什么：前后的字到这里断开。
@@ -108,6 +109,13 @@ _SPOKEN = (
     (re.compile("咋(?![呼舌])(?:么(?!样))?"), "怎么"),
     (re.compile("靠不靠谱"), "靠谱吗"),
 )
+# 「除了苹果谁还有定价权」「除了卖咖啡，瑞幸还靠什么赚钱」「茅台以外的白酒」：说的是哪一样不要。照打的字找，前六段都在讲
+# 苹果的定价权。不要的那一样到标点、「以外」或者说别的（「还」「谁」）为止；认不出到哪儿为止的不动。
+_BUT = re.compile(
+    r"(?<![扣排清消解拆剔删免铲破废根驱])除[了去开](?P<thing>[^，,。；;？?！!]{1,14}?)"
+    r"(?:(?:以外|之外)的?[，,\s]*|[，,\s]+(?=[^\W_])|(?=还|谁|哪|没|别的|其[他它余]|也|都|什么|怎么|为什么|靠什么))")
+_OTHER_THAN = re.compile(
+    r"^(?!意|预|计划|情理|想象|[中美国海]|大陆|本土)(?P<thing>[^，,。；;？?！!\s]{1,10}?)(?:以外|之外)的(?=[^\W_])")
 # 「小米的钱都是从哪赚的」「宁德时代的钱从哪来」问的是怎么赚钱。「百亿补贴的钱从哪来」不是。
 _MONEY_FROM = re.compile(
     r"的?钱(?:都|主要|到底|是)*+(?:从哪[里儿]?[来赚挣]来?|怎么[来赚挣][来到]?|靠什么[来赚挣])的?(?![^\W_])")
@@ -241,8 +249,9 @@ _DID = re.compile(r"为什么|为啥|为何|怎么|怎样|如何|凭什么|什�
 _THOUGHT = re.compile(
     r"喜欢|讨厌|看[好空重中淡]|看不[上起懂好]|认为|觉得|相信|反对|担心|推荐|欣赏|佩服|强调|说|讲|谈|聊|想")
 
-# 「什么是好公司」「为什么贵」「小公司怎么活」是一句问话，不是哪样东西的名字。「哪吒」「吗丁啉」是名字。
-ASKS = re.compile(r"什么|怎么|怎样|如何|为何|哪(?!吒)|谁|多少|[吗呢](?![^\W_])|([是能会要该])[不没]\1")
+# 「什么是好公司」「为什么贵」「如果只能买一家公司」是一句问话，不是哪样东西的名字。「哪吒」「吗丁啉」是名字。
+ASKS = re.compile(
+    r"什么|怎么|怎样|如何|为何|哪(?!吒)|谁|多少|[吗呢](?![^\W_])|([是能会要该])[不没]\1|^(?:如果|假如|要是|万一|倘若)")
 # 问的是眼下还成不成：「还卖得动吗」「还能不能提价」「还有没有机会」「怎么样了」「见底了吗」。「还是」「还有哪些」
 # 「还款」不是。
 _STILL = re.compile(
@@ -337,6 +346,21 @@ def unwrapped(text: str) -> str:
         rest = rest[_called(rest):]
     for wrapping in (_HEARD, _ALL_OF, _CALLED_AFTER):
         rest = wrapping.sub("", rest)
+    return rest if sum(map(str.isalnum, rest)) > 1 else text
+
+
+def but(text: str, names: Collection[tuple[int, int]]) -> str:
+    """「除了苹果谁还有定价权」要的是别家：不要的那一样拿掉，只找「谁还有定价权」。拿掉了什么也不剩的，照打的字来。
+
+    names 是 text 里几个公司名、人名从哪到哪：「除了游戏腾讯还靠什么赚钱」中间没有停顿，问的还是腾讯。
+    """
+    found = _BUT.search(text) or _OTHER_THAN.search(text)
+    if not found:
+        return text
+    left, right = found.span("thing")
+    kept = next((text[start:end] for start, end in names
+                 if left < start and end == right and text[start - 1] not in "和跟与及或、,， "), "")
+    rest = f"{text[:found.start()]}{kept}{text[found.end():]}"
     return rest if sum(map(str.isalnum, rest)) > 1 else text
 
 
@@ -663,8 +687,8 @@ def half_of(pieces: Sequence[Piece], word: str) -> str:
 
 
 def as_said(pieces: Sequence[Piece], word: str) -> str:
-    """读者写的是「买股票」「去越南」「一门生意」「买贵了」，拿去找的是「股票」「越南」「生意」「买贵」：连着旁边那截原来
-    怎么写的。旁边没有这种字的是空的。"""
+    """读者写的是「买股票」「去越南」「不上市」「一门生意」「买贵了」，拿去找的是「股票」「越南」「上市」「生意」「买贵」：
+    连着旁边那截原来怎么写的。旁边没有这种字的是空的。"""
     at = _where(pieces, word)
     if at is None:
         return ""
@@ -672,7 +696,7 @@ def as_said(pieces: Sequence[Piece], word: str) -> str:
     before, after = pieces[left - 1] if left else None, pieces[right] if right < len(pieces) else None
     if before is not None and before.end == pieces[left].start and (
         before.single and before.kind == "v" and before.text not in EMPTY or _counts(pieces, left - 1)
-        or before.text == "去" and pieces[left].kind == "n"
+        or before.text == "去" and pieces[left].kind == "n" or before.text in NEGATIVE
     ):
         left -= 1
     last = pieces[right - 1]
@@ -797,7 +821,9 @@ def _typed_alone(
     """整句就是一个说法（「好公司」「做对的事情」），切开会丢字：只打这几个字的人，要找的就是这几个字。"""
     if not 1 < len(pieces) <= LONGEST or any(left.end != right.start for left, right in pairwise(pieces)):
         return False
-    if any(skipped(piece.text) or (piece.kind in "yewr" and is_cjk(piece.text)) for piece in pieces):
+    if pieces[0].text == "的" or any(  # 「类似 Costco 的公司」空格后面剩下的那一截
+        skipped(piece.text) or (piece.kind in "yewr" and is_cjk(piece.text)) for piece in pieces
+    ):
         return False
     lost = [
         piece for piece in pieces
@@ -827,6 +853,8 @@ def _half_a_name(
     start, end, word = found[0]
     before = [piece for piece in pieces if piece.end <= start and not _idle(piece)]
     after = [piece for piece in pieces if piece.start >= end and not _idle(piece)]
+    if after and pieces[-1].text == "在":
+        return False  # 「柔宇错在哪」：说的是错在哪儿
     if any(piece.kind == "v" for piece in before):
         return False
     common = written(word) >= PHRASED

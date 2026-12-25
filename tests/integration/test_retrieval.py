@@ -1176,6 +1176,10 @@ def test_talk_around_the_question_is_not_looked_for(conn, settings):
     assert terms("能不能解释一下网络效应") == terms("啥是网络效应") == terms("网络效应")
     # 「本地」词典里标成代词，以前断在这里，只找「生活」。
     assert terms("为什么都去做本地生活") == ["本地生活"]
+    # 说了不要哪一样的，不拿它去找；「要是」和「如果」一样，词典里标成名词。
+    assert terms("除了拼多多谁还有网络效应") == terms("网络效应")
+    assert terms("除了广告拼多多还靠什么赚钱") == earns
+    assert terms("要是网络效应没了") == terms("如果网络效应没了") == terms("网络效应")
     # 英文里招呼人的字也不找；大写的「IT」是一个词。
     assert terms("tell me about Android") == ["Android"] and "IT" in terms("IT 行业")
     with TestClient(create_app(settings)) as client:

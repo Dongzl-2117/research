@@ -958,6 +958,8 @@ def analyze(
         raw = coded.listed(raw, rows)
         raw = typed = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
                                   [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+        raw = typed = query_words.but(
+            raw, [span[:2] for span in [*matcher.spans(raw), *brands.named(raw), *people.named(raw)]])
         raw = typed = query_words.earning(raw, {span[1] for span in [*matcher.spans(raw), *brands.named(raw)]})
         # 问的是一家公司、一单、一家店赚多少。「段永平在网易上赚了多少」照打的找。
         if (matcher.spans(raw) or brands.named(raw) or wordings.named(raw)) and not people.named(raw):
