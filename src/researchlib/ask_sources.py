@@ -93,6 +93,14 @@ def _cells(item: dict) -> list[dict]:
     return out
 
 
+def byline(item: dict) -> str:
+    """谁说的。采访里全是受访的人在说的写他，后面注明是哪位作者的访谈；两个人的话都有的，两个都写（speakers.told_by）。"""
+    author, guest = item.get("author") or "", item.get("guest") or ""
+    if not guest:
+        return author
+    return f"{guest}（{author} 访谈）" if item.get("alone") else f"{author} 访谈 {guest}"
+
+
 def origin(item: dict, *, unit: str = "", titled: bool = False) -> str:
     """出自哪里：「作者 · 日期」。titled 时前面写上标题。财报总写标题和第几页，表里摘的几格再写单位。"""
     if item.get("official"):
@@ -100,5 +108,5 @@ def origin(item: dict, *, unit: str = "", titled: bool = False) -> str:
         parts = [f"《{item.get('title') or ''}》" + (f"第 {page[1]} 页" if page else ""), unit]
     else:
         title = f"《{item['title']}》" if titled and item.get("title") else ""
-        parts = [title, item.get("author") or "", item.get("date") or ""]
+        parts = [title, byline(item), item.get("date") or ""]
     return " · ".join(part for part in parts if part)

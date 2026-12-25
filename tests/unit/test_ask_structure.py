@@ -101,9 +101,9 @@ def test_the_note_on_english_filings_comes_only_with_one():
     """英文财报里〔〕中的中文是程序配的，要告诉写的人别当原话摘；只有港股、A 股财报时不说。"""
     chinese = {**_items(1)[0], "official": True, "text": "〔第 9 页〕\n（人民币千元）\n存货：2026年 5,472,839"}
     english = {**chinese, "n": 2, "text": "〔第 1 页〕\nTotal net sales〔净销售收入合计〕：2026年 5,900"}
-    assert ask_module.FILING_ENGLISH not in ask_module._filing_rules([chinese])
-    assert ask_module.FILING_ENGLISH in ask_module._filing_rules([chinese, english])
-    assert ask_module._filing_rules([{**english, "official": False}]) == ""
+    assert ask_module.FILING_ENGLISH not in ask_module._source_rules([chinese])
+    assert ask_module.FILING_ENGLISH in ask_module._source_rules([chinese, english])
+    assert ask_module._source_rules([{**english, "official": False}]) == ""
 
 
 def test_each_kind_of_document_is_explained_only_when_it_is_there():
@@ -112,7 +112,7 @@ def test_each_kind_of_document_is_explained_only_when_it_is_there():
     call, talk, book = ({**filing, "title": f"青石洗衣{name}"} for name in (
         "业绩电话会（2026年第三季度）", "管理层访谈（2026年10月）", "招股书（2019年6月）"))
     for rules, plain in (
-        (ask_module._filing_rules, ask_module.FILING_RULES), (ask_module._filing_picks, ask_module.FILING_PICKS),
+        (ask_module._source_rules, ask_module.FILING_RULES), (ask_module._source_picks, ask_module.FILING_PICKS),
     ):
         assert rules([filing]) == plain
         assert rules([filing, call, talk]).count("分析师") == 1 + plain.count("分析师")
@@ -132,6 +132,31 @@ def test_the_note_on_filings_reaches_the_readers_and_the_arranger(model, monkeyp
         assert {system.count(ask_module.FILING_PICKS) for system in steps} == {int(has_filing)}
         assert not any(rule in system for system in steps for rule in (ask_module.FILING_RULES, ask_module.BOOKS_PICKS))
         assert ask_module.BOOKS_CHECK not in fake.rechecking[0][0]
+
+
+def test_a_guest_is_named_in_every_step(model, monkeypatch):
+    """采访里受访的人说的，题头写他的名字；挑、排、看三步的说明各接一条，没有采访的一个字不多。"""
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 300)
+    monkeypatch.setattr(ask_module, "BATCH_CHARS", 250)
+    plain = _items(4)
+    guest = [{**item, "guest": "王小明", "alone": alone} for item, alone in zip(plain[:2], (True, False), strict=True)]
+    guest += plain[2:]
+    for items, times in ((plain, 0), (guest, 1)):
+        fake = model(picks=[(1, 1, 1), (2, 1, 1)])
+        _compose(FORM, items)
+        steps = [*fake.reading, *fake.arranging]
+        assert len(fake.reading) >= 2 and len(fake.arranging) == 1
+        assert {system.count(ask_module.GUEST_PICKS) for system, _text in steps} == {times}
+        assert fake.rechecking[0][0].count(ask_module.GUEST_CHECK) == times
+        for told in ("\n".join(text for _system, text in step) for step in (
+            fake.reading, fake.arranging, fake.rechecking)):
+            assert ("王小明（方伟 访谈）" in told) == ("方伟 访谈 王小明" in told) == bool(times)
+    # 选中的几处里没有受访的人说的，从头看的那一步不用交代。
+    fake = model(picks=[(3, 1, 1)])
+    _compose(FORM, guest)
+    assert ask_module.GUEST_CHECK not in fake.rechecking[0][0]
+    # 写在句子旁边的几种一次写完，只交代怎么称呼。
+    assert ask_module._source_rules(guest) == ask_module.GUEST_RULES and ask_module._source_rules(plain) == ""
 
 
 def test_two_filings_that_moved_both_ways_are_both_kept(model):

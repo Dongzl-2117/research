@@ -85,8 +85,8 @@ def test_stream_freezes_actual_numbered_citations_before_first_answer_text(conn,
     original = ask_module._passages
     old_first = {}
 
-    def different_order(found, sources, settings, **kwargs):
-        items = original(found, sources, settings, **kwargs)
+    def different_order(conn, found, sources, settings, **kwargs):
+        items = original(conn, found, sources, settings, **kwargs)
         if kwargs.get("chronological") is False:
             old_first.update(items[0])
             return items

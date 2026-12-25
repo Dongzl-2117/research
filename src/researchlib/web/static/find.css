@@ -106,8 +106,9 @@
 .find .founds { margin: 0; padding: 0; list-style: none; }
 .find .said { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 656px; padding: 20px 0 10px; border-bottom: 1px solid var(--line); }
 .find .said :where(p, .words) { margin: 0; }
-.find .who { display: flex; align-items: baseline; gap: 8px; color: var(--ink-3); font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.find .who a { color: var(--ink); font-weight: 600; }
+.find .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; color: var(--ink-3); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.find .who :is(a, strong) { color: var(--ink); font-weight: 600; }
+.find .who strong + a { color: inherit; font-weight: 400; }
 .find .who a:hover { color: var(--accent-ink); }
 .find .said .words { margin-top: 6px; color: var(--prose-ink); font-size: 17px; line-height: 1.85; overflow-wrap: anywhere; text-wrap: pretty; }
 .find .words p + p { margin-top: 8px; }

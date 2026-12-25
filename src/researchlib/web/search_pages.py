@@ -26,7 +26,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable, rerank
+from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable, rerank, speakers
 from researchlib.filings import on_request
 from researchlib.filings.topic import answered, footnote, written
 from researchlib.financial_evidence import numeric_signature
@@ -258,6 +258,11 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
             own = in_its_words(conn, found.query, found.scope, official)
             found, laid = _with_its_words(found, laid, own, official)
         laid = _apart(laid, official)
+    heard = list(zip(laid, speakers.told_by(
+        conn, [(fragment.article_id, shown.pieces) for fragment, shown in laid], sources), strict=True))
+    if len(found.scope.source_ids) < len(scope.source_ids):
+        # 点名问哪位作者怎么看的，采访里别人说的排在他自己说的后面。
+        heard.sort(key=lambda one: (_kind(one[0][0]), one[1][1]))
     titles = display_titles(
         conn,
         [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
@@ -279,9 +284,9 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "to_fetch": _to_fetch(conn, sources, found.query),
         "view": "passage",
         "passages": [
-            said(fragment, shown, titles[fragment.article_id], by_id[fragment.source_id], zone,
+            said(fragment, shown, titles[fragment.article_id], by_id[fragment.source_id], zone, voice,
                  more="" if inside else "/search?" + _query_string(**{**base, "article": fragment.article_id}))
-            for fragment, shown in laid
+            for (fragment, shown), voice in heard
         ],
         "count": count,
         "asides": asides,
@@ -497,12 +502,17 @@ def _told_once(laid: list, lay, groups=()) -> list:
     return kept
 
 
-def said(fragment, shown: readable.Shown, title: str, source, zone: str, *, more: str = "") -> dict:
-    """一段原文排成页面上的样子。"""
+def said(
+    fragment, shown: readable.Shown, title: str, source, zone: str, voice: tuple[str, bool] = ("", False), *,
+    more: str = "",
+) -> dict:
+    """一段原文排成页面上的样子。voice 是采访里谁说的（speakers.told_by）。"""
     stored, filing = fragment.published_at, source.kind in OFFICIAL_KINDS
     return {
         "url": fragment.url,
         "author": source.author,
+        "guest": voice[0],
+        "alone": voice[1],
         "date": format_date(stored, zone) if stored else "",
         "iso": day_key(stored, zone) if stored else "",
         "title": title,

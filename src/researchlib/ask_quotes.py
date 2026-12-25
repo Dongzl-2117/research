@@ -561,6 +561,8 @@ _ABOUT_SOURCES = re.compile(
     r"|(?:数字|数据)(?:都|均)?(?:来自|出自|取自|见)\s?\[\d"
 )
 # 「作者估计这种投入是数百亿元」：库里有好几位作者，读者不知道是哪一位。「三位作者」「签约的作者」「原作者」不算。
+# 「李四采访王小明的时候」「李四问他」：写着作者的名，说的是他在问。
+_ASKED = re.compile(r"采访|访谈|对谈|问(?!题)")
 _THE_AUTHOR = re.compile(r"(?<![位名个的原])作者(?:写文|认为|觉得|估计|估算|判断|说|称|把|算|拿|指出|提到|形容)")
 
 
@@ -724,11 +726,31 @@ def _check_sentence(
                 item.get("author") != name for item in homes
             ):
                 problems.append(f"标的出处不是{name}写的")
+        if misheard := _said_by_the_guest(text, homes, names):
+            problems.append(misheard)
         dates = {item.get("date") or "" for item in homes}
         for match in _DATE_IN_TEXT.finditer(text):
             if _iso(match) not in dates | said:
                 problems.append(f"日期 {match.group()}和标的出处对不上")
     return sentence, problems
+
+
+def _said_by_the_guest(text: str, homes: list[dict], names: Iterable[str]) -> str:
+    """标的几处全是采访里受访的人在说，句子却写成是登采访的作者说的。题目里点了这位作者的名也要核。
+
+    「李四采访王小明」「李四问他」交代的是谁在问，句子里写着受访的人名字的，也不算写错。
+    """
+    if not homes or not all(item.get("alone") for item in homes) or _ASKED.search(text):
+        return ""
+    guests = list(dict.fromkeys(item["guest"] for item in homes))
+    if any(name in text for guest in guests for name in guest.split("、")):
+        return ""
+    for name in names:
+        # 「Ben Thompson」常只写姓。
+        short = name.split()[-1] if name.isascii() else name
+        if short in text and any(item.get("author") == name for item in homes):
+            return f"标的出处是采访里{'、'.join(guests)}说的，不是{name}说的"
+    return ""
 
 
 def _iso(match: re.Match) -> str:

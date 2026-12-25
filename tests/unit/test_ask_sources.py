@@ -51,6 +51,13 @@ def test_columns_with_their_own_currency_and_rows_that_name_their_own_unit():
         3: {"rows": ["每股收益（元/股）：2025年 5.66"], "unit": ""}}
 
 
+def test_an_interview_names_whoever_is_speaking():
+    item = {"title": "对话王小明", "author": "晚点LatePost", "date": "2026-05-03"}
+    assert ask_sources.origin(item) == "晚点LatePost · 2026-05-03"
+    assert ask_sources.origin({**item, "guest": "王小明", "alone": True}) == "王小明（晚点LatePost 访谈） · 2026-05-03"
+    assert ask_sources.origin({**item, "guest": "王小明", "alone": False}) == "晚点LatePost 访谈 王小明 · 2026-05-03"
+
+
 def test_an_english_table_names_its_unit_in_chinese():
     english = {**FIRST, "text": "〔第 1 页〕\n（In millions, except per-share amounts〔百万美元〕）\n"
                                 "Net sales〔净销售收入〕：2026年6月27日止三个月 5,900；2025年6月28日止三个月 5,263"}
