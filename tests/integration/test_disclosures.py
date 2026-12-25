@@ -285,6 +285,12 @@ def test_a_report_named_with_one_business_opens_with_how_it_works(conn, site, se
         found = _searched(conn, settings, words).fragments
         return [(item.article_id, excerpt(item, (), filing=True).text) for item in found if item.asked]
 
+    # 有专讲它的一节，挑好存着的那几处里讲到它的就不再摆。
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    in_their_words.save(conn, in_their_words.TABLE, in_their_words.KIND, {
+        "company_id": company, "version": 1, "filings": [annual], "status": "ok", "stats": {}, "words": [{
+            "name": name, "article_id": annual, "ord": 40, "title": "", "text": "", "zh": "",
+            "said": "收入大部分来自自己的门店和机器人商店，其余来自批发给经销商。"} for name in ("会员", "门店")]})
     for words in ("泡泡玛特财报 会员", "泡泡玛特年报 会员"):
         assert ahead(words) == [(annual, how), (filing, numbers)], words
     assert ahead("泡泡玛特年报 会员体系")[0] == (annual, how)

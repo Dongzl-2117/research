@@ -490,8 +490,8 @@ def _writes(text: str, forms: Sequence[str]) -> bool:
 @lru_cache(maxsize=512)
 def _written(forms: tuple[str, ...]) -> re.Pattern[str]:
     """写着这几种叫法里的哪一种。英文的从词头认起（advertis 认得 advertising），三个字母以内的要整个词：aim 不算写到
-    AI。"""
+    AI。「非国际财务报告准则」里的国际不算。"""
     return re.compile("|".join(
-        re.escape(form) if not form.isascii() else
+        re.escape(form) + ("(?!财务报告|会计)" if form == "国际" else "") if not form.isascii() else
         f"(?<![a-z]){re.escape(form)}" + ("(?![a-z])" if len(form) < 4 else "")
         for form in sorted(filter(None, forms), key=len, reverse=True)), re.I)
