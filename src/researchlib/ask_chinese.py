@@ -39,6 +39,8 @@ PROMPT = """把公司财报里的几处英文原文译成简体中文，给做�
 - 金额后面没写 million、billion，也没有〔〕的，照抄「$27,335」，不换算，也不猜单位。别的数也一样：「represented 43,500
   of total paid members」写「占 43,500」，不添「人」「家」，它那张表多半以千为单位。
 - 日期写成 2026年9月30日，fiscal 2026 是 2026财年，third quarter 是第三季度。
+- 大概的数写成平常的说法：mid-70s 是「75%左右」，low 30s 是「30%出头」，high teens 是「接近20%」，mid-single digits
+  是「5%左右」，low double digits 是「10%出头」。
 - 〔〕里的中文是前面那个词的通行说法，照着用，译文里不再写〔〕。公司有通行中文名的用中文名，产品名留英文。
 - 财报的行话译成它说的那件事，不照字面：constant dollar、constant currency 是「剔除汇率影响」；occupancy cost 是
   「门店的租金和物业费」；markdown 是「打折」；deleverage 是「收入跑不赢固定费用，费用率上去了」，leverage 反过来，是
@@ -73,6 +75,11 @@ _BARE = re.compile(
     r"(?<![$€£¥\d.,])(\d{1,3}(?:,\d{3})++)"
     r"(?=(?: (?:and|or) \d{1,3}(?:,\d{3})++)?(?: (?:of|in|for|as|at)\b|\s*(?:[.,;)](?!\d)|$)))", re.M)
 _COUNTED = r"\s?[多余]?[人名家个间套辆台部位]"
+# 电话会上给指引常这么说：「mid-70s」「low to mid-teens」「high single digits」。低、中、高各是那十个数里的哪几个。
+_ROUGH = re.compile(
+    r"\b(low|mid|high|upper)(?:er)?+[- ](?:to[- ](low|mid|high|upper)(?:er)?+[- ])?+"
+    r"(?:(\d)0'?s|(teens|double[- ]digits?)|single[- ]digits?)\b", re.I)
+_WITHIN = {"low": (0, 3), "mid": (4, 6), "high": (7, 10), "upper": (7, 10)}
 
 
 def english(text: str) -> str:
@@ -94,7 +101,7 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
     source = glossary.as_filed(glossary.spelled_out(source))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
-    evidence = ask_quotes.Evidence([{"n": 1, "text": source}])
+    evidence = ask_quotes.Evidence([{"n": 1, "text": source + _in_figures(source)}])
     made_up = [
         number.label for number in unmatched_numbers(chinese, set())
         if not evidence.has(number, chinese, [1])
@@ -104,6 +111,15 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
     return [
         *(f"原文里没有 {label}" for label in made_up), *(f"原文没写 {number} 是多少什么" for number in counted),
         *([f"少写了 {fewer} 个数"] if fewer > 0 else [])]
+
+
+def _in_figures(source: str) -> str:
+    """「mid-70s」译成「75%左右」「70%多」都对，原文没写出来的这几个数替它写上。"""
+    out: list[int] = []
+    for first, last, tens, teens in _ROUGH.findall(source):
+        base = 10 * int(tens or bool(teens))
+        out += [base, *range(base + _WITHIN[first.lower()][0], base + _WITHIN[(last or first).lower()][1] + 1)]
+    return "".join(f" {number}%" for number in out if number)
 
 
 def _asked(settings: Settings, texts: Mapping[int, str], note: str, usage: dict) -> dict[int, str]:

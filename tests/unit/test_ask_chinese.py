@@ -66,6 +66,19 @@ def test_what_is_counted_is_not_made_up(chinese, counted):
     assert ask_chinese.wrong(staff, "我们在全球有341,000名员工，一年前是333,000。") == []
 
 
+@pytest.mark.parametrize(("english", "chinese", "ok"), [
+    ("We are working towards gross margins in the mid-70s range late this year.", "今年晚些时候毛利率做到{}。",
+     {"75%左右": True, "70%中段": True, "79%": False, "80%": False}),
+    ("Margins should be in the low 30s next quarter.", "下个季度利润率在{}。", {"30%出头": True, "35%": False}),
+    ("We expect revenue to grow in the high teens.", "预计收入增长{}。", {"接近20%": True, "18%": True, "12%": False}),
+    ("Same-store sales grew low to mid-single digits.", "同店销售增长{}。", {"1%到6%": True, "8%": False}),
+    ("Traffic grew at a low double-digit rate.", "客流增长{}。", {"10%出头": True, "20%": False}),
+])
+def test_a_rough_figure_is_put_the_chinese_way(english, chinese, ok):
+    """电话会上给指引常说「mid-70s」：译成「75%左右」，原文里没有这个数，也算对。"""
+    assert {said: not ask_chinese.wrong(english, chinese.format(said)) for said in ok} == ok
+
+
 def test_a_line_of_product_names_is_still_chinese():
     """「主要是 AMD EPYC、AMD Instinct 卖得好」字母比汉字多。"""
     source = "primarily driven by strong demand for our AMD EPYC, AMD Instinct and AMD Ryzen AI products."
