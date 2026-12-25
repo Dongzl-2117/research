@@ -1563,7 +1563,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 .view-quote { margin: 8px 0 0; padding: 6px 10px; border-left: 2px solid var(--line-strong); border-radius: 0 var(--radius-control) var(--radius-control) 0; background: var(--bg-sunk); font-size: 14px; line-height: 1.7; }
 .view-quote a { color: var(--ink-2); }
 .view-quote a:hover { color: var(--accent); }
-.said-en { display: block; margin-top: 2px; color: var(--ink-4); font-size: 12px; line-height: 1.5; }
+.said-en, .said-from { display: block; margin-top: 2px; color: var(--ink-4); font-size: 12px; line-height: 1.5; }
 
 /* 文章页：引用的那一段、图片文字跳到的那一块 */
 .is-quoted { border-radius: 4px; background: var(--amber-soft); box-shadow: -10px 0 0 var(--amber-soft), 10px 0 0 var(--amber-soft); scroll-margin-top: 96px; }

@@ -383,13 +383,16 @@ def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
     return Markup("".join(out))
 
 
-def evidence_lines(lines: list[str], by_article: dict[int, dict], chinese: Sequence[str] = ()) -> list[dict]:
+def evidence_lines(
+    lines: list[str], by_article: dict[int, dict], chinese: Sequence[str] = (), quoted: Sequence[str] = ()
+) -> list[dict]:
     """论点的原话：开头的「v460：」拆出来当出处，页面上写在原话后面。
 
-    chinese：英文原话在译文里的那一句，和 lines 一条对一条（``theses.present``），没有的是空串。
+    chinese：英文原话在译文里的那一句；quoted：作者引别人的，引自哪里。都和 lines 一条对一条（``theses.present``），
+    没有的是空串。
     """
     shaped = []
-    for line, zh in zip_longest(lines or [], chinese or [], fillvalue=""):
+    for line, zh, cited in zip_longest(lines or [], chinese or [], quoted or [], fillvalue=""):
         line = str(line or "")
         match = EVIDENCE_REF.match(line)
         view = by_article.get(int(match.group(1))) if match else None
@@ -400,6 +403,7 @@ def evidence_lines(lines: list[str], by_article: dict[int, dict], chinese: Seque
             {
                 "text": body,
                 "zh": zh,
+                "quoted": cited,
                 "source": Markup(_ref_link(view, bare=False)) if view else None,
             }
         )
@@ -428,7 +432,9 @@ def overview(items: list[dict], theses: list[dict], company_id: int, last: str) 
                 "mechanism": name_refs(thesis.get("mechanism") or "", by_article),
                 "changes": name_refs(thesis.get("changes") or "", by_article),
                 "disagreement": name_refs(thesis.get("disagreement") or "", by_article),
-                "evidence": evidence_lines(thesis.get("evidence") or [], by_article, thesis.get("evidence_zh") or ()),
+                "evidence": evidence_lines(
+                    thesis.get("evidence") or [], by_article, thesis.get("evidence_zh") or (),
+                    thesis.get("evidence_from") or ()),
                 "latest": max(dates) if dates else "",
                 "href": company_href(company_id, "views", thesis=thesis["key"]),
             }
