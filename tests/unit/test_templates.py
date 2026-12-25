@@ -392,13 +392,13 @@ def test_article_page_offers_questions_only_when_the_page_has_them():
     asked = {"id": 7, "kind": "line", "title": "这句说的是什么", "line": '他说"贵"', "beside": "",
              "text": "这句说的是什么：他说"}
     asks = {"rows": [{"text": "这篇讲的是什么道理？", "href": "/ask?article=1", "here": True},
-                     {"text": "挑这篇的毛病", "href": "/ask?form=critique#f-critique"}],
+                     {"text": "几位作者在争什么", "href": "/search?form=debate"}],
             "asked": [asked], "buttons": ON_A_LINE}
     article = _env().get_template("article.html")
     page = article.render(asks=asks, **context)
     assert 'data-article="1"' in page and "article-ask.js" in page and "ask.css" in page
     assert '<a href="/ask?article=1" data-ask="这篇讲的是什么道理？">' in page
-    assert '<a href="/ask?form=critique#f-critique"><span>挑这篇的毛病</span>' in page
+    assert '<a href="/search?form=debate"><span>几位作者在争什么</span>' in page
     assert 'data-line="他说&#34;贵&#34;"' in page and '<a href="/ask/7">' in page
     tools = page.split('<div class="tools askp"', 1)[1].split("</div>", 1)[0]
     assert tools.split(">", 1)[0].endswith("hidden")

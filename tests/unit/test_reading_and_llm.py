@@ -256,12 +256,13 @@ def test_theses_mark_shift_only_when_opposing_statements_can_be_ordered():
     views = [
         _view(1, "作者甲", "positive", 0, judgment=yes, quote=yes + "，海外成本回落。"),
         _view(2, "作者甲", "negative", 0, judgment=no, quote=no + "，原料价格还在涨。"),
+        _view(3, "作者乙", "positive", 40, judgment="新品多了，" + yes, quote="新品多了，" + yes),
     ]
-    row = {"theses": [{"title": yes, "for": ["v1"], "against": ["v2"]}]}
+    row = {"theses": [{"title": yes, "for": ["v1", "v3"], "against": ["v2"]}]}
 
     def shifted():
         result, = theses.present(row, views)
-        assert result["for"]["count"] == result["against"]["count"] == 1
+        assert (result["for"]["count"], result["against"]["count"]) == (2, 1)
         return result["shifted"]
 
     views[0]["published_at"] = None
@@ -277,7 +278,7 @@ def test_theses_mark_shift_only_when_opposing_statements_can_be_ordered():
     assert shifted() == []
 
 
-def test_theses_bucket_by_stance_and_drop_unrelated_or_neutral():
+def test_theses_keep_the_models_sides_and_drop_what_is_about_something_else():
     # views_for 给的是新的在前。空白判断不进输入。
     views = [
         _view(14, "孤独进化体", "positive", 5, judgment="视频号广告库存还在涨", quote="视频号广告库存还在涨"),
@@ -286,30 +287,83 @@ def test_theses_bucket_by_stance_and_drop_unrelated_or_neutral():
         _view(11, "方伟", "positive", 300, judgment="关税影响有限，Temu 毛利还能守住", quote="Temu 毛利还能守住"),
         _view(10, "方伟", "neutral", 1, judgment="关税和毛利先观察，Temu 先不说", quote="关税和毛利先观察"),
         _view(9, "方伟", "", 2, judgment="   "),
+        _view(8, "晚点LatePost", "neutral", 120, judgment="半托管把关税转给商家，毛利变薄", quote="把关税转给商家"),
     ]
     real = [view for view in views if theses.is_real_view(view)]
     text, used = theses.build_input(real)
-    assert text.index("[v11]") < text.index("[v14]") and len(used) == 5
+    assert text.index("[v11]") < text.index("[v14]") and len(used) == 6
     assert all(view["article_id"] != 9 for view in used)
     reply = (
         '{"theses": [{"title": "Temu 的关税风险", "mechanism": "半托管毛利被关税吃掉",'
-        ' "for": ["v12", "v13", "v14", "v10", "v9", "v99"], "against": ["v11"]},'
-        ' {"title": "只有一篇的论点", "views": ["v11"]}]}'
+        ' "for": ["v12", "v13", "v14", "v10", "v9", "v99", "v8"], "against": ["v11"]},'
+        ' {"title": "只有一篇的论点", "for": ["v11"]}]}'
     )
     parsed = theses.parse_theses(reply, views, company="拼多多")
-    # 边按判断和论点是否同向，不按对公司的总态度。毛利被吃掉的进支持，说还能守住的进反对。
+    # 讲别的事的、先观察的、空白的、编号不存在的不要。对公司的总态度是中性的照收：它同意的是这条论点。
     assert len(parsed) == 1
     assert parsed[0]["title"] == "Temu 的关税风险"
-    assert set(parsed[0]["for"]) == {12, 13}
+    assert set(parsed[0]["for"]) == {8, 12, 13}
     assert parsed[0]["against"] == [11]
     assert parsed[0]["judgment"] and parsed[0]["sources"]
     shown = theses.present({"theses": parsed}, views, "拼多多")
-    assert shown[0]["key"] == "t1" and shown[0]["for"]["count"] == 2 and shown[0]["against"]["count"] == 1
+    assert shown[0]["key"] == "t1" and shown[0]["for"]["count"] == 3 and shown[0]["against"]["count"] == 1
     assert shown[0]["against"]["latest"]["article_id"] == 11 and shown[0]["shifted"] == ["方伟"]
-    assert sorted(shown[0]["articles"]) == [11, 12, 13] and shown[0]["quiet_quotes"] == []
+    assert sorted(shown[0]["articles"]) == [8, 11, 12, 13] and shown[0]["quiet_quotes"] == []
     assert shown[0]["sources"] and shown[0]["sources"][0]["article_id"] in {11, 12, 13}
     with pytest.raises(LLMError):
         theses.parse_theses("没有 JSON", views)
+
+
+def _sources(**sides):
+    """support=[1, 2], oppose=[3] 写成模型交回的 sources。"""
+    return [{"id": f"v{ref}", "side": side} for side, refs in sides.items() for ref in refs]
+
+
+def _parsed(views, *given, company=""):
+    return theses.parse_theses(json.dumps({"theses": given}), views, company=company)
+
+
+def test_the_side_is_the_models_not_what_the_words_suggest():
+    """12-25 以前程序见到「不」「没有」后面跟着论点里的词就改成反对，见到一样的词就改成同意。"""
+    views = [
+        _view(1, "作者甲", "positive", 1, judgment="新品牌再多也不影响复购，信任还在", quote="新品牌再多也不影响复购"),
+        _view(2, "作者乙", "positive", 2, judgment="复购靠信任，没有哪家渠道抢得走", quote="没有哪家渠道抢得走"),
+        _view(3, "作者丙", "positive", 3, judgment="复购靠促销，会员的信任在变薄", quote="会员的信任在变薄"),
+    ]
+    thesis = {"title": "复购靠的是信任", "judgment": "会员的信任撑着复购", "disagreement": "作者丙认为复购靠促销"}
+    result, = _parsed(views, {**thesis, "sources": _sources(support=[1, 2], oppose=[3])})
+    assert (result["for"], result["against"]) == ([1, 2], [3]) and result["disagreement"] == "作者丙认为复购靠促销"
+    # 没有人站在另一边，分歧那句不要：反对的那篇编号写错了，或者讲的是别的事。
+    result, = _parsed(views, {**thesis, "sources": _sources(support=[1, 2], oppose=[9])})
+    assert result["against"] == [] and result["disagreement"] == ""
+    # 没标在哪一边的不猜。
+    assert _parsed(views, {**thesis, "sources": ["v1", "v2", "v3"]}) == []
+
+
+def test_theses_need_enough_people_not_an_opponent():
+    """看法一致的照样收：两位作者谈到，或者一位作者讲过三篇。12-25 以前一位作者讲的要有人反对才收。"""
+    views = [
+        _view(1, "作者甲", "positive", 1, judgment="利润几乎都是会员费", quote="利润几乎都是会员费给的"),
+        _view(2, "作者甲", "positive", 2, judgment="商品不赚钱，会员费撑着利润", quote="商品上它不打算赚钱"),
+        _view(3, "作者甲", "positive", 3, judgment="会员多了，利润跟着会员费往上长", quote="会员数一年比一年多"),
+        _view(4, "作者乙", "negative", 4, judgment="会员费占了七成利润", quote="七成利润来自会员费"),
+    ]
+
+    def kept(**sides):
+        found = _parsed(views, {"title": "会员费撑着利润", "sources": _sources(**sides)})
+        return [(one["for"], one["against"]) for one in found]
+
+    assert kept(support=[1, 2]) == kept(support=[1], oppose=[2]) == []
+    assert kept(support=[1, 2, 3]) == [([1, 2, 3], [])]
+    assert kept(support=[1, 4]) == [([1, 4], [])]
+
+
+def test_theses_input_leaves_out_risks_and_falsifiers():
+    """顺带一句的提醒带上了，模型会拿它当分歧。作者当正题讲的，判断里已经写着。"""
+    view = _view(1, "作者甲", "positive", 1, judgment="会员费撑着利润", quote="会员费撑着利润")
+    view |= {"risks": ["海外开店不顺"], "falsifiers": ["续费率连着两年往下掉"]}
+    text, _used = theses.build_input([view])
+    assert "会员费撑着利润" in text and "海外开店不顺" not in text and "续费率" not in text
 
 
 def test_thesis_validator_rejects_mismatched_judgment_and_single_view():
@@ -321,15 +375,16 @@ def test_thesis_validator_rejects_mismatched_judgment_and_single_view():
         _view(2, "丙", "negative", 3, judgment="普通飞天并不好卖，动销在放缓", quote="普通飞天并不好卖"),
         _view(
             487, "丁", "positive", 4,
-            judgment="AI 资本开支不影响茅台，飞天需求仍然稳",
+            judgment="AI 资本开支不影响茅台，分红照旧",
             quote="AI 资本开支不影响茅台",
         ),
     ]
-    reply = (
-        '{"theses": [{"title": "普通飞天好卖", "mechanism": "终端动销强", "views": ["v654", "v1", "v2", "v487"]},'
-        ' {"title": "逆周期定价权", "mechanism": "淡季也能守住批价", "views": ["v654"]}]}'
+    parsed = _parsed(
+        views,
+        {"title": "普通飞天好卖", "mechanism": "终端动销强", "sources": _sources(support=[654, 1, 487], oppose=[2])},
+        {"title": "逆周期定价权", "mechanism": "淡季也能守住批价", "sources": _sources(support=[654])},
+        company="贵州茅台",
     )
-    parsed = theses.parse_theses(reply, views, company="贵州茅台")
     assert len(parsed) == 1
     assert parsed[0]["for"] == [1] and parsed[0]["against"] == [2]
     assert parsed[0]["judgment"] and 654 not in parsed[0]["sources"]
@@ -342,7 +397,7 @@ def test_thesis_hides_quote_that_does_not_support_the_title():
               quote="逆周期的定价权让淡季批价也稳"),
         _view(2, "丙", "negative", 3, judgment="普通飞天并不好卖，动销在放缓", quote="普通飞天并不好卖"),
     ]
-    reply = '{"theses": [{"title": "普通飞天好卖", "mechanism": "终端动销强", "views": ["v1", "v2"]}]}'
+    reply = '{"theses": [{"title": "普通飞天好卖", "mechanism": "终端动销强", "for": ["v1"], "against": ["v2"]}]}'
     parsed = theses.parse_theses(reply, views, company="贵州茅台")
     shown = theses.present({"theses": parsed}, views, "贵州茅台")
     assert shown[0]["quiet_quotes"] == [1]
@@ -361,9 +416,9 @@ def test_one_view_is_not_attached_to_every_thesis():
     ]
     reply = (
         '{"theses": ['
-        '{"title": "逆周期定价权", "mechanism": "淡季也能守住批价", "views": ["v654", "v2"]},'
-        '{"title": "旺季提价", "mechanism": "旺季也能提价", "views": ["v654", "v3"]},'
-        '{"title": "普通飞天动销", "mechanism": "终端动销", "views": ["v654", "v4"]}]}'
+        '{"title": "逆周期定价权", "mechanism": "淡季也能守住批价", "for": ["v654"], "against": ["v2"]},'
+        '{"title": "旺季提价", "mechanism": "旺季也能提价", "for": ["v654"], "against": ["v3"]},'
+        '{"title": "普通飞天动销", "mechanism": "终端动销", "for": ["v654"], "against": ["v4"]}]}'
     )
     parsed = theses.parse_theses(reply, views, company="贵州茅台")
     cited = [ref for thesis in parsed for ref in (*thesis["for"], *thesis["against"], *thesis["mixed"])]

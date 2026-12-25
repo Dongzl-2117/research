@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from researchlib import digest as digest_mod
+from researchlib.migrate import MIGRATIONS, split_sql
 from researchlib.seed import load_sample
 from researchlib.web.app import create_app
 
@@ -48,7 +49,27 @@ def test_old_digests_still_show_and_get_rewritten(conn, settings, monkeypatch):
     assert digest_mod.rows_needing_digest(conn, [row["id"]]) == []
 
 
-def test_prompt_keeps_mechanism_first_and_optional_risks():
+def test_prompt_keeps_mechanism_first_and_saves_no_seat_for_risks():
     assert "先写判断" in digest_mod.PROMPT and "机制" in digest_mod.PROMPT
     assert "关键数字" not in digest_mod.PROMPT
-    assert "没谈到就不写" in digest_mod.PROMPT
+    assert "风险和别的内容一样对待" in digest_mod.PROMPT and "各写成一条" not in digest_mod.PROMPT
+
+
+def test_tags_that_spilled_into_stored_points_are_cut(conn, settings):
+    """053：模型交回的 JSON 串了行的旧摘要，从标签那一项起切掉；写得好好的不动。"""
+    os.environ["ALLOW_SAMPLE_SEED"] = "1"
+    load_sample(conn, settings)
+    ids = [row["id"] for row in conn.execute("SELECT id FROM articles ORDER BY id LIMIT 3").fetchall()]
+    stored = [["一", '加息。".], "tags": ["白酒', "消费"], ["一", 'tags":["白酒', "消费"], ["给 tags 起名", "二"]]
+    for article_id, points in zip(ids, stored, strict=True):
+        conn.execute(
+            "INSERT INTO article_digests (article_id, content_hash, model, summary, points, tags)"
+            " VALUES (%s, '', 'm', '导读', %s, '[]')",
+            (article_id, Jsonb(points)),
+        )
+    for _again in range(2):
+        for statement in split_sql((MIGRATIONS / "053_digest_points.sql").read_text(encoding="utf-8")):
+            conn.execute(statement)
+        rows = conn.execute("SELECT points FROM article_digests ORDER BY article_id").fetchall()
+        assert [row["points"] for row in rows] == [["一", "加息。"], ["一"], ["给 tags 起名", "二"]]
+        assert [row["points"] for row in rows] == [digest_mod._points(points) for points in stored]

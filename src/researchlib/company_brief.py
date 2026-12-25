@@ -394,7 +394,6 @@ def overview(items: list[dict], theses: list[dict], company_id: int, last: str) 
     brief = author_briefs(items, month_axis(items, last))
     for row in brief["main"] + brief["minor"]:
         row["href"] = company_href(company_id, "views", author=row["name"])
-        row["against"] = company_href(company_id, "views", author=row["name"], stance="negative")
     by_article = {item["article_id"]: item for item in items}
     shaped = []
     for thesis in theses:
@@ -509,7 +508,8 @@ def judgments(
 
 
 # 公司页顶上按框架检索的几个词：点了就是检索页「公司名 + 这个词」，范围限在提到它的文章里。
-FRAMEWORK = ("商业模式", "护城河", "成本结构", "管理层", "风险", "估值")
+# 不放「风险」：没人认真讲过它有什么问题的公司，点进去全是顺带提到这个词的段落。想查的自己搜。
+FRAMEWORK = ("商业模式", "护城河", "成本结构", "管理层", "企业文化", "估值")
 
 
 def framework_links(company_id: int, name: str) -> list[dict]:
