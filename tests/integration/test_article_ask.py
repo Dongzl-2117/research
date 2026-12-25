@@ -142,10 +142,30 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
             (4, "latepost", "车企想自己造电芯，宁德时代的老客户走了一家。"),
         ):
             _store(conn, settings, source, day, title=f"宁德时代第 {day} 篇", body=body * 9)
+        # 几位作者都写过，不等于在争：公司页的论点里真有两个人看法不同的，才问他们在争什么。
+        change = ["这篇讲的是什么道理？", "方伟对宁德时代的看法怎么变的"]
+        assert [text for _link, _here, text in rows(alone)] == change
+        company = conn.execute("SELECT id FROM companies WHERE name_zh = '宁德时代'").fetchone()["id"]
+        first, second, other = (
+            conn.execute("SELECT id FROM articles WHERE title = %s", (f"宁德时代第 {day} 篇",)).fetchone()["id"]
+            for day in (2, 3, 4)
+        )
+        for article in (first, second, other):
+            conn.execute(
+                "INSERT INTO company_views (article_id, company_id, content_hash, prompt_version, judgment)"
+                " SELECT id, %s, content_hash, 1, '电池' FROM articles WHERE id = %s", (company, article))
+        conn.execute(
+            "INSERT INTO company_theses (company_id, views_hash, prompt_version) VALUES (%s, '', 1)", (company,))
+
+        def argue(disagreement):
+            conn.execute("UPDATE company_theses SET theses = %s", (Jsonb([{"disagreement": disagreement}]),))
+            conn.commit()
+            return [text for _link, _here, text in rows(alone)]
+
+        assert argue("") == change
+        assert argue(f"v{first}认为海外能赚钱；v{second}认为不能") == change
+        assert argue(f"v{first}认为客户走不了；v{other}认为走得了") == [*change, "关于宁德时代，几位作者在争什么"]
         more = rows(alone)
-    assert [text for _link, _here, text in more] == [
-        "这篇讲的是什么道理？", "方伟对宁德时代的看法怎么变的", "关于宁德时代，几位作者在争什么",
-    ]
     # 点过去搜索页上那一句已经填好，看过再交；这一页自己不开写。
     assert all(link.startswith("/search?form=") and not here for link, here, _text in more[1:])
 

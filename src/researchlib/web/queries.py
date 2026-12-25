@@ -870,7 +870,7 @@ def article_subject(conn, article_id: int, source_ids: list[str]) -> dict | None
         """,
         (article_id, first["company_id"], list(source_ids)),
     ).fetchone()
-    return {"name": first["name"], **counts}
+    return {"id": first["company_id"], "name": first["name"], **counts}
 
 
 def recent_answers(conn, limit: int, offset: int = 0, without: Iterable[str] = ()):
