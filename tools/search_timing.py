@@ -57,7 +57,8 @@ def main() -> None:
             for turn in (1, 2):
                 timed = Timed(conn)
                 began = time.perf_counter()
-                found = search_fragments(timed, words, Scope(source_ids=[source.id for source in sources]), sources)
+                found = search_fragments(
+                    timed, words, Scope(source_ids=[source.id for source in sources]), sources, told=True)
                 total = (time.perf_counter() - began) * 1000
                 in_sql = sum(call[0] for call in timed.calls)
                 print(f"\n== {words}（第 {turn} 遍）{total:.0f} 毫秒，SQL {in_sql:.0f}，其余 {total - in_sql:.0f}；"
