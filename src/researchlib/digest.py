@@ -31,7 +31,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from researchlib import amounts, llm_batch, speakers
+from researchlib import amounts, llm_batch, speakers, statements
 from researchlib.author_voice import display_author, raw_meta_of, site_visible_sql
 from researchlib.config import Settings
 from researchlib.excerpt import DIGEST_LIMIT, digest_input, original_chunks
@@ -248,6 +248,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
             ocr_digest,
         ),
     )
+    statements.sync(conn, int(row["id"]))
     clear_failure(conn, "digest", row["id"])
     clear_followup(conn, int(row["id"]), KIND_DIGEST)
     conn.commit()

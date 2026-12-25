@@ -1,6 +1,8 @@
+import importlib.util
 import re
 from pathlib import Path
 
+import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
@@ -459,3 +461,13 @@ def test_reader_pages_do_not_tell_readers_to_check_logs_or_run_commands():
             assert phrase not in text, (name, phrase)
     app = (ROOT / "src/researchlib/web/app.py").read_text(encoding="utf-8")
     assert "请看服务日志" not in app
+
+
+@pytest.mark.parametrize(("name", "page"), [("ask_pages_fixture", "found"), ("article_layout_fixture", "anchored")])
+def test_the_pages_for_the_browser_checks_can_still_be_made(tmp_path, name, page):
+    """浏览器验收不在 CI 里跑，造页面那一步在这里跑一遍：段落上添了一栏、这里没跟着添，它就一直报错，没人知道。"""
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.generate(tmp_path)
+    assert "合成" in (tmp_path / f"{page}.html").read_text(encoding="utf-8")

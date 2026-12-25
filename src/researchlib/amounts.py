@@ -5,7 +5,8 @@
 核对，一处没有）。
 
 只改拿得准的：同样的数字在原文里配着英文单位、写的是钱，而现在写的这个大小原文里哪儿都没有：没有别的写法
-（「half a billion」「5 亿」），也没有省了单位的（「10, 15, $20 billion」里的 10）。拿不准的不动。
+（「half a billion」「5 亿」），也没有省了单位的（「10, 15, $20 billion」里的 10）。拿不准的不动。中文文章不核：
+数是照抄的，写法又多（「2100w」「二十来个亿」），碰上一处英文金额反而会改错。
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from decimal import Decimal
+
+from researchlib.translate.language import article_is_chinese
 
 _ENGLISH = {
     "trillion": 10**12, "tn": 10**12, "t": 10**12, "billion": 10**9, "bn": 10**9, "b": 10**9,
@@ -43,6 +46,8 @@ _SPELLED = re.compile(
     rf"(?:[ -](?P<times>hundred|dozen))?(?P<half> and a half)?[ -](?P<unit>{_BIG})s?\b(?P<tail> and a half)?", re.I,
 )
 _BARE = re.compile(rf"(?<![\w.,]){_NUMBER}(?![\d,]*\d)")
+# 网址里的日期、编号不是在说大小。
+_URL = re.compile(r"(?:https?://|www\.)\S+")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # 一个大数前面这么多个字以内、中间没断句的数，可能省了同一个单位。
 _NEARBY = 40
@@ -105,7 +110,7 @@ def _shown(number: Decimal) -> str:
 
 def fixer(source: str) -> Callable[[str], str]:
     """照这篇原文改的：交给它一段中文，差了十倍、百倍的金额改好交回来，别的一字不动。原文只数一遍。"""
-    sizes, written = _read(source or "")
+    sizes, written = _read(_URL.sub(" ", source)) if source and not article_is_chinese(source) else (set(), {})
 
     def meant(number: Decimal) -> dict[Decimal, bool]:
         """原文里这个数该是多大、是不是钱。没有一模一样的数字，就找小数点挪了位置的（只有一位的太容易碰巧，不认）。"""

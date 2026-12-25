@@ -449,23 +449,39 @@ def ensure_schema(conn) -> bool:
         )
         """
     )
-    _keep_vectors_inline(conn)
     conn.execute(
         f"CREATE INDEX IF NOT EXISTS chunk_embeddings_hnsw_idx ON chunk_embeddings"
         f" USING hnsw (embedding {kind}_cosine_ops)"
     )
-    conn.commit()
     _state.schema.clear()
+    # 短句的向量（statements）：和段落的向量比距离，列的类型跟它一样。
+    conn.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS statement_embeddings (
+          article_id bigint NOT NULL REFERENCES articles (id) ON DELETE CASCADE,
+          kind text NOT NULL,
+          n bigint NOT NULL,
+          said text NOT NULL,
+          model text NOT NULL,
+          embedding {column_type(conn)}({DIM}) NOT NULL,
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (article_id, kind, n)
+        )
+        """
+    )
+    for table in ("chunk_embeddings", "statement_embeddings"):
+        _keep_vectors_inline(conn, table)
+    conn.commit()
     return True
 
 
-def _keep_vectors_inline(conn) -> None:
+def _keep_vectors_inline(conn, table: str) -> None:
     """一个半精度向量 2,056 字节，刚过 Postgres 把大字段挪到表外的线（2,040），逐块算距离时每块要多翻四五页。
     把线放宽到一页两行，以后写进来的向量留在行里：1.6 万块算一遍，从 90 毫秒到 35 毫秒。以前写的不动。"""
     option = "toast_tuple_target=4080"
-    row = conn.execute("SELECT reloptions FROM pg_class WHERE oid = 'chunk_embeddings'::regclass").fetchone()
+    row = conn.execute("SELECT reloptions FROM pg_class WHERE oid = %s::regclass", (table,)).fetchone()
     if option not in (row["reloptions"] or []):
-        conn.execute(f"ALTER TABLE chunk_embeddings SET ({option})")
+        conn.execute(f"ALTER TABLE {table} SET ({option})")
 
 
 def column_type(conn) -> str | None:
@@ -627,35 +643,41 @@ def fresh_embedding_sql(embedding: str = 'e', chunk: str = 'c', article: str = '
 
 
 def _embed_rows(rows: list[dict], bad: list[tuple[int, int]]) -> list[tuple[dict, list[float]]]:
-    """一批块的向量。按 BULK_BATCH 块一份送去算，每份排一次队（_bulk_turn），两份之间检索的问题向量插得进来。"""
+    """一批块的向量，算不出来的记进 bad。"""
+    def skip(row: dict, exc: EmbeddingError) -> None:
+        logger.warning("第 %s 篇第 %s 块算不出向量，跳过：%s", row["article_id"], row["ord"], exc)
+        bad.append((row["article_id"], row["ord"]))
+
+    return embed_each(rows, _source_text, skip)
+
+
+def embed_each(
+    rows: list[dict], text: Callable[[dict], str], skip: Callable[[dict, EmbeddingError], None],
+) -> list[tuple[dict, list[float]]]:
+    """一批里每一行的向量。按 BULK_BATCH 行一份送去算，每份排一次队（_bulk_turn），两份之间检索的问题向量插得进来。
+
+    整份报错时先试一下服务本身：服务正常，就是某几行的字让它报错，逐行算、坏的交给 skip；服务也不正常
+    （停了、连不上）才往外报错。以前整批报错就退出，下一轮还是从同一批开始（按时间排在最前），一块坏数据能让后面的
+    块永远算不到。
+    """
     pairs: list[tuple[dict, list[float]]] = []
     for start in range(0, len(rows), BULK_BATCH):
-        pairs.extend(_embed_part(rows[start : start + BULK_BATCH], bad))
-    return pairs
-
-
-def _embed_part(rows: list[dict], bad: list[tuple[int, int]]) -> list[tuple[dict, list[float]]]:
-    """一份块的向量。整份报错时先试一下服务本身：服务正常，就是某几块的字让它报错，逐块算、坏的记进 bad
-    跳过；服务也不正常（停了、连不上）才往外报错。
-
-    以前整批报错就退出，下一轮还是从同一批开始（按时间排在最前），一块坏数据能让后面的块永远算不到。
-    """
-    texts = [_source_text(row) for row in rows]
-    try:
-        return list(zip(rows, _bulk_embed(texts), strict=True))
-    except EmbeddingError as exc:
-        error = exc
-    try:
-        _bulk_embed(["向量服务检查"])
-    except EmbeddingError:
-        raise error from None
-    pairs: list[tuple[dict, list[float]]] = []
-    for row, text in zip(rows, texts, strict=True):
+        part = rows[start : start + BULK_BATCH]
+        texts = [text(row) for row in part]
         try:
-            pairs.append((row, _bulk_embed([text])[0]))
+            pairs.extend(zip(part, _bulk_embed(texts), strict=True))
+            continue
         except EmbeddingError as exc:
-            logger.warning("第 %s 篇第 %s 块算不出向量，跳过：%s", row["article_id"], row["ord"], exc)
-            bad.append((row["article_id"], row["ord"]))
+            error = exc
+        try:
+            _bulk_embed(["向量服务检查"])
+        except EmbeddingError:
+            raise error from None
+        for row, one in zip(part, texts, strict=True):
+            try:
+                pairs.append((row, _bulk_embed([one])[0]))
+            except EmbeddingError as exc:
+                skip(row, exc)
     return pairs
 
 
@@ -770,7 +792,7 @@ def sync_article(conn, article_id: int, ords: tuple[int, int] | None = None) -> 
     if not rows:
         return 0
     strict = _ALL_OR_NOTHING.get()
-    if not strict and time.monotonic() < _state.sync_down_until:
+    if not strict and sync_paused():
         return 0
     done = 0
     bad: list[tuple[int, int]] = []
@@ -782,9 +804,18 @@ def sync_article(conn, article_id: int, ords: tuple[int, int] | None = None) -> 
     except EmbeddingError as exc:
         if strict:
             raise
-        _state.sync_down_until = time.monotonic() + SYNC_RETRY_AFTER_S
+        pause_sync()
         logger.warning("第 %s 篇还有 %s 块没算上向量，留给 research-embed：%s", article_id, len(rows) - done, exc)
     return done
+
+
+def sync_paused() -> bool:
+    """改段落、写短句时当场算向量的，刚失败过，这一阵子不再试。"""
+    return time.monotonic() < _state.sync_down_until
+
+
+def pause_sync() -> None:
+    _state.sync_down_until = time.monotonic() + SYNC_RETRY_AFTER_S
 
 
 def coverage(conn) -> tuple[int, int]:
@@ -888,6 +919,7 @@ def status_note(conn, *, missed: bool = False) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from researchlib import statements
     from researchlib.config import Settings
     from researchlib.db import prepare
 
@@ -917,12 +949,13 @@ def main(argv: list[str] | None = None) -> int:
         skipped: list[tuple[int, int]] = []
         count = backfill(conn, limit=args.limit, batch=max(1, args.batch), progress=report, skipped=skipped)
         have, total = coverage(conn)
+        said = statements.backfill(conn)
     except EmbeddingError as exc:
         print(f"向量回填失败：{exc}", file=sys.stderr)
         return 1
     finally:
         conn.close()
-    print(f"这次算了 {count} 块，库里 {have}/{total} 块有向量，用时 {time.monotonic() - started:.0f} 秒")
+    print(f"这次算了 {count} 块、{said} 句短句，库里 {have}/{total} 块有向量，用时 {time.monotonic() - started:.0f} 秒")
     if skipped:
         shown = "、".join(f"{article_id}#{ord_}" for article_id, ord_ in skipped[:10])
         more = f" 等 {len(skipped)} 块" if len(skipped) > 10 else ""

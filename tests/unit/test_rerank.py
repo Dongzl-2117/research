@@ -57,10 +57,13 @@ def test_an_answer_scores_above_a_passage_that_repeats_the_question(reader):
     assert answer > repeats > aside and answer - aside > 3
     # 哪种处理器上都算出这几个分。换一份教过的模型，这一行跟着换。
     assert [answer, repeats, aside] == pytest.approx([4.9, 2.6, -9.2], abs=0.2)
-    # 同一段和谁一起读，分都差不多：一次读两段，短的补空位。
-    alone = reader(ASKED + "？", [ANSWER])()[0]
-    together = reader(ASKED + "？ ", [ANSWER, ANSWER + ASIDE * 5])()[0]
-    assert abs(alone - together) < 0.5
+
+
+def test_a_mark_does_not_depend_on_what_else_is_on_the_page(reader):
+    """同一段和谁一起交过来，分一点不差：以前两段两段地读，换个邻居分就变，分差不多的几段先后跟着换。"""
+    alone = reader(ASKED, [ANSWER])()
+    reader._known.clear()
+    assert reader(ASKED, [ANSWER + ASIDE * 5, REPEATS, ANSWER])()[2:] == alone
 
 
 def test_a_long_passage_is_read_up_to_the_limit(reader):
@@ -71,7 +74,7 @@ def test_a_long_passage_is_read_up_to_the_limit(reader):
 def test_what_was_read_before_is_not_read_again(reader, monkeypatch):
     first = reader(ASKED, [ANSWER, ASIDE])()
 
-    def again(_group):
+    def again(_ids):
         raise AssertionError("又读了一遍")
 
     monkeypatch.setattr(reader, "_read", again)
@@ -82,12 +85,12 @@ def test_too_slow_or_broken_means_no_marks(reader, monkeypatch):
     """机器正忙、读到一半出错：都不给分，搜索照原来的先后，不报错、不久等。"""
     released = threading.Event()
     monkeypatch.setattr(rerank, "DEADLINE_S", 0.05)
-    monkeypatch.setattr(reader, "_read", lambda group: released.wait(5) and [0.0] * len(group))
+    monkeypatch.setattr(reader, "_read", lambda ids: released.wait(5) and 0.0)
     rerank.use_scorer(reader)
     assert rerank.begin("机器正忙的时候问的", [ANSWER])() is None
     released.set()
 
-    def broken(_group):
+    def broken(_ids):
         raise RuntimeError("读到一半坏了")
 
     monkeypatch.setattr(reader, "_read", broken)
@@ -105,7 +108,8 @@ def test_a_missing_model_is_tried_once_and_search_goes_on(monkeypatch, tmp_path)
 
 def test_a_machine_that_gets_the_marks_wrong_goes_without(monkeypatch, caplog):
     """12-24 合进去的那份，在没有 VNNI 指令的 x86 机器上给答得上的 13.6 分、不相干的 11.7 分。"""
-    monkeypatch.setattr(rerank.Reader, "_read", lambda self, group: [13.6, 11.7])
+    marks = iter([13.6, 11.7])
+    monkeypatch.setattr(rerank.Reader, "_read", lambda self, ids: next(marks))
     monkeypatch.setattr(rerank, "_state", rerank._State())
     assert rerank.begin(ASKED, [ANSWER])() is None
     assert "算不对" in caplog.text

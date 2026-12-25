@@ -323,6 +323,30 @@ def _reasons(text: str, groups: Groups) -> set[str]:
     return {word for word in said if not any(word in form for form in own)}
 
 
+def told_in(lines: Sequence[str], said: str, groups: Groups = ()) -> Groups:
+    """靠一句短句找来的一段（statements），挑哪几句看两样：问的词，和短句说的那件事。两样各占一半。
+
+    短句是模型用自己的话写的，按挨着的两个字对，不按词：「换机留存率高」对得上「换了手机还留下来」里的一半。
+    每句都有的两个字不管用，越少见的越重。
+    """
+    texts = [unit.of(lines).casefold() for unit in units(lines)]
+    pairs = dict.fromkeys(_pairs(said))
+    often = {pair: sum(pair in text for text in texts) for pair in pairs}
+    told = [(1 / count, [pair]) for pair, count in often.items() if count]
+    if not told:
+        return groups
+    mine, its = sum(weight for weight, _forms in groups) or 1.0, sum(weight for weight, _forms in told)
+    return [*((weight / mine, forms) for weight, forms in groups), *((weight / its, forms) for weight, forms in told)]
+
+
+def _pairs(text: str) -> Iterator[str]:
+    for run in re.findall(r"[\u3400-\u9fff]+|[a-z][a-z\d.]*|\d[\d,.]*\d", text.casefold()):
+        if _CJK.match(run):
+            yield from (run[at : at + 2] for at in range(len(run) - 1))
+        elif len(run) > 1:
+            yield run
+
+
 def _asked(text: str) -> bool:
     return text.rstrip(_CLOSERS)[-1:] in ("？", "?")
 

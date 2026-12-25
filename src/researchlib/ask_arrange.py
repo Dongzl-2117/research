@@ -551,6 +551,7 @@ def _retitled(arranged: Arranged, told: dict, log: dict) -> dict[int, dict]:
 
     有一个说的是别的一组的事，这几个就是一起写错了位，都不照改。「讲懂贵州茅台」#160 把第 2 到第 5 组的各写成了
     前一组的，「高端白酒不打价格战」摆到了讲茅台替人表达尊重的那几段上面，原来的四个倒都是对的。
+    和自己原来那一个最像的，是把它改准了：看法怎么变（#163）前后几组讲的都是「IP 会过气」，字面上和哪组都沾。
     """
     texts = ["".join(cut.text for cut in group.cuts) for group in arranged.groups]
     out = {}
@@ -562,7 +563,9 @@ def _retitled(arranged: Arranged, told: dict, log: dict) -> dict[int, dict]:
             out[index] = {"now": title, "why": why}
     for index, change in out.items():
         shared = [_shared(change["now"], text) for text in texts]
-        if max(shared) >= shared[index - 1] + ASTRAY:
+        like = [_shared(change["now"], group.title) for group in arranged.groups]
+        mended = like[index - 1] > max((n for at, n in enumerate(like, start=1) if at != index), default=0)
+        if max(shared) >= shared[index - 1] + ASTRAY and not mended:
             log["astray"] = [change["now"] for change in out.values()]
             return {}
     return out
