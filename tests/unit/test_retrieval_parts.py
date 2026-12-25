@@ -621,6 +621,26 @@ def test_a_brand_typed_on_its_own_asks_about_its_business_when_enough_is_written
     assert asked("定价权", 400, named=False) is None and asked("得物为什么赚钱", 400, bare=False) is None
 
 
+def test_a_trade_typed_on_its_own_asks_how_it_makes_money():
+    """「咖啡」（industries）：字面上找的还是它，按意思排的那句话问这门生意怎么赚钱。"""
+    from researchlib.retrieval import ASIDE_UP_TO, Term, _about_business, _meant
+    from researchlib.web.queries import Scope
+
+    everywhere, his = Scope(source_ids=["synthetic", "other"]), Scope(source_ids=["synthetic"])
+
+    def meant(raw, df=ASIDE_UP_TO, *, scope=everywhere, chosen=None, **more):
+        query = _query(raw=raw, terms=[Term("咖啡", "word", 0, forms=["咖啡"], df=df)], **more)
+        return _meant(_about_business(query, chosen or scope), scope, chosen or scope).raw
+
+    assert meant("咖啡") == "咖啡这门生意怎么赚钱"
+    # 写到它的不够摆一页的，照名字找意思相近的；还问了别的、问一段时间的、只在一篇里找的，照写的问。
+    assert meant("咖啡", ASIDE_UP_TO - 1) == "咖啡" and meant("咖啡为什么涨价") == "咖啡为什么涨价"
+    assert meant("咖啡", recent=True) == "咖啡" and meant("咖啡", years=[2024]) == "咖啡"
+    assert meant("咖啡", scope=replace(everywhere, article_id=3)) == "咖啡"
+    # 「方伟怎么看咖啡」问的是他的看法，只拿掉名字：换不换在正式库上比过 8 个，没有更好。
+    assert meant("方伟怎么看咖啡", chosen=his, authors=["方伟"]) == "咖啡"
+
+
 def test_title_counts_less_for_every_passage_of_a_long_compilation():
     """标题写到的词算进每一段：短文照旧；几十块的汇编标题只是个文件名，按 12 / 块数打折（设计 3.7 规则 2）。"""
     from datetime import UTC, datetime

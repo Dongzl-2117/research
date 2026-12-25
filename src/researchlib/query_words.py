@@ -48,6 +48,9 @@ THEN = frozenset("就才")
 # 说能不能、要不要、什么程度、做没做完的字，自己没有要找的意思。连着旁边的字是半句话：「多久能回本」「要去讨好网民」
 # 「开了又关」「太高了」。库里写「能回本」的 39 块，写「回本」的 220 块，带着它漏掉大半，又因为少见显得最要紧。
 EMPTY = frozenset("是有能会要想敢肯来去还都也又很最更太越挺把被让给在就才了着过的得")
+# 「去库存」「去杠杆」「去中心化」说的是把它减掉，是一个词；「去越南」「去山姆」「去医院」是到那儿去，找后面那个词：库里
+# 写「去越南」的 8 块，写「越南」的 431 块。
+LESS = frozenset(("库存", "产能", "杠杆", "中介", "中间商", "风险", "泡沫", "广告", "水印"))
 # 「是门好生意」「一家好公司」的量词，不和后面的字并。
 MEASURES = frozenset("门家个种位款类场笔份")
 # 说得含糊的多少。「跌了一半」的「一半」不算。
@@ -528,7 +531,7 @@ def words(
     两个词分开找。
     """
     pieces = [piece for index, piece in enumerate(pieces) if not _counts(pieces, index)]
-    lines = _lines(pieces, skipped)
+    lines = [_taken_away(line, written) for line in _lines(pieces, skipped)]
     read = [_read(line, written, total, searchable) for line in lines]
     found = [span for tight, _moved in read for span in tight]
     # 「什么是好公司」「小公司怎么活」只剩这一个词：照字面找来的大半是顺口提到它的，不如按整句的意思找。
@@ -598,6 +601,18 @@ def _lines(pieces: Sequence[Piece], skipped: Callable[[str], bool]) -> list[list
         else:
             lines[-1].append(piece)
     return [line for line in lines if line]
+
+
+def _taken_away(line: Sequence[Piece], written: Written) -> list[Piece]:
+    """「去工业化」「去全球化」「去产能」是一个词：丢了「去」，找来的是说工业化的，意思反了。库里这么写过才算。"""
+    for at in [at for at, piece in enumerate(line) if piece.text == "去"]:
+        for parts in (line[at:at + 3], line[at:at + 2]):
+            what = _text(parts[1:])
+            turned = what.endswith("化") and len(what) > 2 and (len(parts) == 2 or parts[2].text == "化")
+            if (turned or what in LESS) and written(_text(parts)) >= LEAST:
+                whole = Piece(_text(parts), "v", parts[0].start, parts[-1].end)
+                return [*line[:at], whole, *line[at + len(parts):]]
+    return list(line)
 
 
 def _placed(pieces: Sequence[Piece], index: int) -> bool:
@@ -692,7 +707,9 @@ def _leads(line: Sequence[Piece], index: int) -> bool:
     after = line[index + 1]
     if line[index].text == "越":
         return all(piece.text != "越" for piece in line[index + 1:index + 4])
-    return line[index].text != "去" or after.kind == "v" and not after.text.endswith("化")
+    if line[index].text != "去":
+        return True
+    return after.kind in "vn" and not after.text.endswith("化") and after.text not in LESS
 
 
 def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:

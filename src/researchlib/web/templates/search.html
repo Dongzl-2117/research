@@ -11,18 +11,18 @@
 {% for item in titled or [] %}<p class="titled"><a href="{{ item.href }}"{% if item.title is english %} lang="en"{% endif %}>{% if "《" in item.title %}{{ item.title }}{% else %}《{{ item.title }}》{% endif %}</a><span>{{ item.author }} <time>{{ item.date }}</time></span></p>{% endfor %}
 {% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
 {% if made %}{% include "_made.html" %}{% endif %}
-{% macro ask_ai(what, about) %}{% if offer and offer.ready %}
+{% macro ask_ai(what, about, brief="") %}{% if offer and offer.ready %}
 <form class="offer" action="/ask" method="post">
   {% for name, value in offer.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="nonce" value="{{ offer.nonce }}">
-  <button class="ask" type="submit"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %}><span><b>{{ what }}</b><small>{{ about }}</small></span>{{ arrow() }}</button>
-  <details class="how"><summary>读多少、用哪个模型</summary><div>
+  <button class="ask" type="submit"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %}><span><b>{{ what }}</b><small>{{ about }}</small></span>{% if brief %}<b class="tight">{{ brief }}</b>{% endif %}{{ arrow() }}</button>
+  <details class="how"><summary><span>读多少、用哪个模型</span>{% if brief %}<b class="tight">{{ offer.minutes }} 分钟左右</b>{% endif %}</summary><div>
     <select name="depth" aria-label="读多少"><option value="full">全部读完，{{ offer.minutes }} 分钟左右</option><option value="fast">只读最相关的，一两分钟</option></select>
     <select name="llm" aria-label="用哪个模型">{% for item in offer.models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
   </div></details>
   {% if not site_gated %}<p class="aside" id="ask-visibility">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
 </form>
 {% endif %}{% endmacro %}
-{% macro read_it() %}{% if offer and offer.fetches %}{{ ask_ai(offer.fetches, "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% elif offer %}{{ ask_ai("让 AI 读完，挑出讲得最透的几段", offer.minutes ~ " 分钟左右，先写两三句，每句连着原文") }}{% endif %}{% endmacro %}
+{% macro read_it() %}{% if offer and offer.fetches %}{{ ask_ai(offer.fetches, "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% elif offer %}{{ ask_ai("让 AI 读完，挑出讲得最透的几段", offer.minutes ~ " 分钟左右，先写两三句，每句连着原文", "让 AI 挑最透的几段") }}{% endif %}{% endmacro %}
 {% macro look_wider() %}{% if wider %}<a href="{{ wider.href }}">{{ wider.text }}</a>{% endif %}{% endmacro %}
 {% if not query %}{% include "_find_home.html" %}
 {% elif passages or results %}

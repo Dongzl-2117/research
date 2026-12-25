@@ -16,6 +16,7 @@ const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 // iPhone Duo 展开横放，工具栏露着的时候。
 const DUO = { viewport: { width: 951, height: 585 }, hasTouch: true, isMobile: true };
+const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile: true };
 
 (async () => {
   const directory = process.env.ASK_EVIDENCE_DIR || await fs.mkdtemp(path.join(os.tmpdir(), 'ask-pages-'));
@@ -375,6 +376,23 @@ const DUO = { viewport: { width: 951, height: 585 }, hasTouch: true, isMobile: t
       // 打开「读多少」，两个下拉框摆得下。
       await page.locator('.how summary').tap();
       assert(await page.locator('select[name="llm"]').isVisible());
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    });
+    await check('搜索：折叠屏合上时按钮和要读多久摆一行，点开是那两栏选项，选了快的写「一两分钟」', FOLDED, '/search?q=1', async (page) => {
+      const box = (selector) => page.locator(selector).first().boundingBox();
+      const how = page.locator('.how summary');
+      const [ask, told, first] = [await box('.ask'), await how.boundingBox(), await box('.said .words')];
+      assert(ask.height < 50 && Math.abs(ask.y - told.y) < 1 && told.x >= ask.x + ask.width, `按钮 ${JSON.stringify(ask)}，选项 ${JSON.stringify(told)}`);
+      assert(first.y < 390, `第一段从 ${first.y} 开始`);
+      assert.deepEqual([await page.locator('.ask').innerText(), await page.locator('.how .tight').innerText()], ['让 AI 挑最透的几段', '5 分钟左右']);
+      await how.tap();
+      assert(await page.locator('select[name="llm"]').isVisible() && await page.locator('.how .tight').isHidden());
+      await page.locator('select[name="depth"]').selectOption('fast');
+      await how.tap();
+      assert.equal(await page.locator('.how .tight').innerText(), '一两分钟');
+      // 和默认不一样的，下次打开就露着。
+      await page.reload();
+      assert(await page.locator('select[name="depth"]').isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
     });
     for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE], ['折叠屏展开', DUO]]) {

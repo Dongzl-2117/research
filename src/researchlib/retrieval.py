@@ -5588,8 +5588,6 @@ def _meant(query: Query, scope: Scope, chosen: Scope) -> Query:
         text = without_authors(text, query.authors)
         if BUSINESS not in text and query.companies and not _besides_companies(query, text):
             text = f"{text} {BUSINESS}"
-        elif trade := industries.only(text):
-            text = f"{trade}{THIS_TRADE}"
     return replace(query, raw=" ".join(text.split()) or query.raw)
 
 
