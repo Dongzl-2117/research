@@ -330,7 +330,10 @@ def decorate_views(items: list[dict], repeats) -> list[dict]:
 
 
 # 归拢论点时观点按「[v文章编号]」喂给模型，模型常把这个编号原样写进分歧、变化和原话里（「v460认为……」）。
-VIEW_REF = re.compile(r"(?<![A-Za-z0-9])[vV](\d{1,9})(?![A-Za-z0-9])")
+# 编号一律是小写的 v 加整数；「DeepSeek V3」「FSD V12/V14」「v12.5」是产品的版本，照原样写。
+VIEW_REF = re.compile(r"(?<![A-Za-z0-9])v(\d{1,9})(?![A-Za-z0-9]|\.\d)")
+# 「FSD v12」：编号前面紧挨着英文名字。
+AFTER_LATIN = re.compile(r"[A-Za-z0-9] ?$")
 EVIDENCE_REF = re.compile(r"^\s*[\[［【(（]?[vV](\d{1,9})[\]］】)）]?\s*[：:，,]?\s*")
 REF_FILLERS = " 在于和与、的"
 
@@ -352,7 +355,7 @@ def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
 
     前面紧挨着这位作者的名字（「方伟v533承认」「方伟在v709称」）或者在括号里（「（v112、v314）」）时只写日期，
     后面紧跟着名字的（「v533 方伟认为」）那个名字不再写，免得说两遍。时间线上找不到的编号（那条观点后来没了）
-    写成「另一篇」，不给链接。其余文字照样转义。
+    写成「另一篇」，不给链接；找不到、前面又紧挨着英文名字的是产品的版本（「FSD v12」），不动。其余文字照样转义。
     """
     text = str(text or "")
     out: list[str] = []
@@ -363,7 +366,7 @@ def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
         out.append(escape(before))
         view = by_article.get(int(match.group(1)))
         if view is None:
-            out.append("另一篇")
+            out.append(match.group(0) if AFTER_LATIN.search(text[: match.start()]) else "另一篇")
             was_bare = False
         else:
             head = text[: match.start()]

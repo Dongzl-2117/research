@@ -114,6 +114,11 @@ def test_name_refs_turns_internal_ids_into_author_and_date():
     # 时间线上找不到的编号不给链接；别的字照样转义；像 v2 这样夹在英文里的不动。
     html = str(cb.name_refs("随后又说稳定（v999）<b>，iPhone v12x 和 Rev3 不算", by_article))
     assert "（另一篇）&lt;b&gt;" in html and "v12x" in html and "Rev3" in html
+    # 产品的版本照原样写；英文名字的作者后面跟着的编号，时间线上有的照样换。
+    kept = "FSD V12/V14 出来以后，DeepSeek V3、FSD v12 和 v12.5 都变了"
+    assert str(cb.name_refs(kept, by_article)) == kept
+    html = str(cb.name_refs("DeepSeek v88 认为还早", by_article))
+    assert "DeepSeek <a" in html and ">王小明</a> 认为还早" in html
     # 原话开头的编号拆出来当出处。
     lines = cb.evidence_lines(["v473：AI 的利润相对开支是杯水车薪。", "没有编号的一句。", "v460："], by_article)
     assert [str(line["text"]) for line in lines] == ["AI 的利润相对开支是杯水车薪。", "没有编号的一句。"]
