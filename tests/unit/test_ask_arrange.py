@@ -328,6 +328,10 @@ def test_titles_written_one_group_off_are_all_left_alone():
     # 说的是自己这一组的照改；两组都沾一点边的，不当成写错了位。
     left, log = titles({"2": {"why": "没说为什么", "now": "把省下的工资退给了客人"}})
     assert left == [first, "把省下的工资退给了客人"] and log["titles"][0]["was"] == second and len(was) == 3
+    # #163：把自己原来那一个改准，顺带提到了别的一组的事，字面上和那一组更近，照改。
+    mended = "退了钱，客人就多，房租、水电和机器还是 18 万"
+    left, log = titles({"2": {"why": "没说钱从哪来", "now": mended}})
+    assert left == [first, mended] and "astray" not in log
 
 
 def test_the_last_look_changes_only_the_sentences_it_says_are_wrong():
