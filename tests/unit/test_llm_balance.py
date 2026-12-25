@@ -50,17 +50,40 @@ def test_the_first_night_only_knows_how_much_is_left(nights):
 def test_it_warns_days_before_the_money_runs_out(nights):
     assert [nights(day, total)[0] for day, total in enumerate((20.0, 17.5, 15.0))] == [0, 0, 0]
     code, status = nights(3, 12.4)
-    # 一天约 2.53 美元，12.4 还够 4 天。
+    # 平常一天 2.5 美元，12.4 还够 4 天。
     assert code == llm_balance.EXIT_LOW and status["ok"] is False and status["days_left"] == 4
-    assert "还有 12.40 美元，照最近几天的用法够用 4 天" in status["message"] and llm_balance.TOP_UP in status["message"]
+    assert "还有 12.40 美元，照平常的用法够用 4 天" in status["message"] and llm_balance.TOP_UP in status["message"]
 
 
 def test_a_small_rest_is_low_however_slowly_it_goes(nights):
-    nights(0, 4.6)
-    code, status = nights(1, 4.5)
+    for day, total in enumerate((4.7, 4.6)):
+        nights(day, total)
+    code, status = nights(2, 4.5)
     assert code == llm_balance.EXIT_LOW and status["days_left"] == 45
     # 按人民币记的账户另有一条线：40 元不算少，30 元算。
-    assert nights(2, 40, currency="CNY")[0] == 0 and nights(3, 30, currency="CNY")[0] == llm_balance.EXIT_LOW
+    assert nights(3, 40, currency="CNY")[0] == 0 and nights(4, 30, currency="CNY")[0] == llm_balance.EXIT_LOW
+
+
+def test_one_heavy_day_is_not_taken_for_the_usual_pace(nights):
+    """中午充的值，几条线程当天花掉一百多元：只看得出半天，先不说够几天；往后几晚也不拿那半天去平均。"""
+    nights(-0.56, 500, currency="CNY")
+    code, status = nights(0, 350, currency="CNY")
+    assert code == 0 and status["message"] == "还有 350.00 元" and "days_left" not in status
+    assert [nights(day, 350 - 20 * day, currency="CNY")[1]["days_left"] for day in (1, 2, 3)] == [16, 15, 14]
+
+
+def test_spending_that_much_every_day_is_still_told(nights):
+    for day, total in enumerate((500, 400)):
+        assert nights(day, total, currency="CNY")[0] == 0
+    code, status = nights(2, 300, currency="CNY")
+    assert code == llm_balance.EXIT_LOW and status["days_left"] == 3
+
+
+def test_two_readings_in_the_same_second_do_not_stop_it(nights):
+    # 状态文件里的时间只记到秒，手动连着跑两次会撞上。
+    for day, total in ((0, 100), (2, 80), (2 + 0.4 / 86400, 80), (2 + 0.8 / 86400, 80)):
+        code, status = nights(day, total)
+    assert code == 0 and status["days_left"] == 8
 
 
 def test_a_top_up_ends_the_warning_and_is_not_counted_as_spending(nights):
