@@ -842,3 +842,29 @@ def test_a_reason_is_shown_with_the_row_that_says_how_much():
     assert amount not in shown(unit, amount, "Our members watched more films than they did a year ago.", reason)
     years = "；".join(f"20{year}年 $1{year}" for year in range(10, 60))
     assert shown(unit, f"{amount}；{years}", reason) == [reason]
+
+
+def test_found_by_what_a_note_says_it_opens_where_that_is_told():
+    """靠一句短句找来的：问的词写在别处，也从原文讲那件事的地方摆起，画线画在那半句上。"""
+    lines = [
+        "熟客是一门生意里最常被说起的，走在街上，谁都能说出几家自己常去的铺子。",
+        *(f"门口第 {n} 家小店去年涨了两次价，每次五块，隔壁的只涨了一次，涨完以后来的人反而少了。" for n in range(9)),
+        "三年的消费记录都存在会员卡里，换一家得从头积起。孩子的尺码、家里的地址，也要再说一遍。",
+    ]
+    asked = [(5.0, ["熟客"]), (4.0, ["舍不得"])]
+    by_words = readable.excerpt(lines, asked)
+    assert "会员卡" not in by_words.text
+    told = readable.told_in(lines, "熟客舍不得走，因为消费记录留在会员卡里，换一家要从头积起。", asked)
+    shown = readable.excerpt(lines, told)
+    assert "三年的消费记录" in shown.text and "熟客" not in shown.text and "会员卡" in shown.key
+    # 一处都对不上的（英文原文没有译文），照旧按问的词挑。
+    assert readable.told_in(["Members stay because the records stay."], "熟客舍不得走", asked) == asked
+
+
+def test_words_in_every_sentence_do_not_say_which_one():
+    """短句里的「洗衣店」每句都写着，认不出讲的是哪一句；只有一句写着的才认得出。"""
+    lines = [f"洗衣店的第{one}件事是{what}。" for one, what in (
+        ("一", "房租"), ("二", "人手"), ("三", "机器折旧，买一台要用八年"), ("四", "水电"))]
+    weights = {forms[0]: weight for weight, forms in readable.told_in(lines, "洗衣店的机器要用八年")}
+    assert weights["洗衣"] == weights["衣店"] < weights["机器"] == weights["八年"]
+    assert abs(sum(weights.values()) - 1) < 1e-9

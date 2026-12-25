@@ -36,7 +36,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from researchlib import llm_batch
+from researchlib import llm_batch, statements
 from researchlib.author_voice import hide_from_site, raw_meta_of, site_visible_sql
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.claims import looks_like_list, plain_cite, quote_ok, source_quote
@@ -692,6 +692,7 @@ def extract_article(
             ),
         )
         written += 1 if judgment and about else 0
+    statements.sync(conn, int(row["id"]))
     clear_failure(conn, "views", row["id"])
     conn.commit()
     return written

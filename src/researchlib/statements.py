@@ -5,13 +5,15 @@
 上一段说，离问题远。问「苹果用户为什么不愿意换安卓」，讲 iMessage、Apple Pay 把美国人留住的那一段没写「不愿意」，也没写
 「换」，按词、按意思都排不上来。先拿问题找最近的短句，再落到那一篇里离这句最近的一段原文。
 
-短句只用来找，页面上照旧只摆原文。不调大模型：短句是早就写好的，向量由本机的 bge-m3 算。
+短句只用来找，页面上照旧只摆原文。不调大模型：短句是早就写好的，向量由本机的 bge-m3 算，跟着短句一起存（sync），
+research-embed 补漏下的。表在 embeddings.ensure_schema 里建，没装 pgvector、没配向量服务的照旧，不出错。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from researchlib import embeddings
 from researchlib.chunks import current_chunk_sql
 
 # 取最近的多少句。
@@ -21,15 +23,15 @@ WEIGHT = 0.85
 # 试：落到离短句最近的一段（said），还是离短句和问题加起来最近的一段（both）。
 LAND = "both"
 
-TABLE = "statement_embeddings"
 # 库里现有的短句：哪一篇、哪一种（point 是第 n 条要点，view 是对第 n 号公司的判断）、写的什么。
 SOURCE = """
     SELECT d.article_id, 'point' AS kind, p.n, btrim(p.said) AS said
     FROM article_digests d
     CROSS JOIN LATERAL jsonb_array_elements_text(d.points) WITH ORDINALITY AS p(said, n)
-    WHERE jsonb_typeof(d.points) = 'array' AND btrim(p.said) <> ''
+    WHERE btrim(p.said) <> ''
     UNION ALL
-    SELECT v.article_id, 'view', v.company_id, btrim(v.judgment) FROM company_views v WHERE btrim(v.judgment) <> ''
+    SELECT v.article_id, 'view', v.company_id, btrim(v.judgment)
+    FROM company_views v WHERE v.about AND btrim(v.judgment) <> ''
 """
 
 
@@ -43,15 +45,8 @@ class Told:
     n: int
 
 
-def columns(kind: str, dim: int) -> str:
-    return (
-        "article_id bigint NOT NULL, kind text NOT NULL, n bigint NOT NULL, said text NOT NULL, model text NOT NULL,"
-        f" embedding {kind}({dim}) NOT NULL, PRIMARY KEY (article_id, kind, n)"
-    )
-
-
 def ready(conn) -> bool:
-    return conn.execute(f"SELECT to_regclass('{TABLE}') IS NOT NULL AS there").fetchone()["there"]
+    return conn.execute("SELECT to_regclass('statement_embeddings') IS NOT NULL AS there").fetchone()["there"]
 
 
 def nearest(
@@ -67,13 +62,13 @@ def nearest(
         SELECT k.article_id, k.kind, k.n, k.said, 1 - k.dist AS sim, l.ord
         FROM (
             SELECT s.article_id, s.kind, s.n, s.said, s.embedding, s.embedding <=> %(qv)s::{kind} AS dist
-            FROM {TABLE} s JOIN articles a ON a.id = s.article_id
+            FROM statement_embeddings s JOIN articles a ON a.id = s.article_id
             WHERE s.model = %(embedding_model)s AND {where}
             ORDER BY dist
             LIMIT %(nearest)s
         ) k
         CROSS JOIN LATERAL (
-            SELECT e.ord
+            SELECT e.ord, {embeddings.fresh_embedding_sql()} AS fresh
             FROM chunk_embeddings e
             JOIN article_chunks c ON c.article_id = e.article_id AND c.ord = e.ord
             JOIN articles a ON a.id = e.article_id
@@ -81,6 +76,7 @@ def nearest(
             ORDER BY e.embedding <=> {towards}
             LIMIT 1
         ) l
+        WHERE l.fresh
         ORDER BY k.dist
         """,
         {**params, "qv": vector, "embedding_model": model, "nearest": limit},
@@ -89,3 +85,70 @@ def nearest(
     for row in rows:
         found.setdefault((row["article_id"], row["ord"]), Told(float(row["sim"]), row["said"], row["kind"], row["n"]))
     return found
+
+
+# —— 向量跟着短句走 ——
+
+
+def sync(conn, article_id: int) -> int:
+    """这篇的摘要、判断刚写好，在提交之前调：短句和它的向量一起提交。返回算了几句。
+
+    向量服务连不上时照常提交短句，缺的留给 research-embed：写摘要花过模型钱，不因为这个退回。
+    """
+    if not embeddings.enabled() or embeddings.sync_paused() or not ready(conn):
+        return 0
+    try:
+        return _fill(conn, "AND s.article_id = %(article)s", {"article": article_id})
+    except embeddings.EmbeddingError as exc:
+        embeddings.pause_sync()
+        embeddings.logger.warning("第 %s 篇的短句没算上向量，留给 research-embed：%s", article_id, exc)
+        return 0
+
+
+def backfill(conn) -> int:
+    """全库的短句都配齐向量：缺的、字变了的、换了模型的重算，没有了的删掉。算一批提交一批。返回算了几句。"""
+    if not ready(conn):
+        return 0
+    return _fill(conn, "", {}, commit=True)
+
+
+def _fill(conn, one: str, params: dict, *, commit: bool = False) -> int:
+    model, kind = embeddings.model_name(), embeddings.column_type(conn)
+    conn.execute(
+        f"""
+        DELETE FROM statement_embeddings s
+        WHERE NOT EXISTS (
+            SELECT 1 FROM ({SOURCE}) now WHERE now.article_id = s.article_id AND now.kind = s.kind AND now.n = s.n
+        ) {one}
+        """, params)
+    rows = conn.execute(
+        f"""
+        SELECT s.article_id, s.kind, s.n, s.said
+        FROM ({SOURCE}) s
+        LEFT JOIN statement_embeddings e ON e.article_id = s.article_id AND e.kind = s.kind AND e.n = s.n
+        WHERE (e.article_id IS NULL OR e.said <> s.said OR e.model <> %(model)s) {one}
+        ORDER BY s.article_id DESC, s.kind, s.n
+        """, {**params, "model": model}).fetchall()
+    if commit:
+        conn.commit()
+    done = 0
+    for start in range(0, len(rows), embeddings.BATCH):
+        pairs = embeddings.embed_each(rows[start : start + embeddings.BATCH], lambda row: row["said"], _skip)
+        with conn.cursor() as cur:
+            cur.executemany(
+                f"""
+                INSERT INTO statement_embeddings (article_id, kind, n, said, model, embedding)
+                VALUES (%s, %s, %s, %s, %s, %s::{kind})
+                ON CONFLICT (article_id, kind, n) DO UPDATE
+                SET said = EXCLUDED.said, model = EXCLUDED.model, embedding = EXCLUDED.embedding, updated_at = now()
+                """,
+                [(row["article_id"], row["kind"], row["n"], row["said"], model, embeddings.literal(vector))
+                 for row, vector in pairs])
+        done += len(pairs)
+        if commit:
+            conn.commit()
+    return done
+
+
+def _skip(row: dict, exc: embeddings.EmbeddingError) -> None:
+    embeddings.logger.warning("第 %s 篇的一句短句算不出向量，跳过：%s", row["article_id"], exc)
