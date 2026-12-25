@@ -397,7 +397,8 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
 
     英文原话和中文的论点没有共同的字，多半对不上：摆不满时照它的中文（``quote_chinese.pair``）补，像得多的在前。
     写了分歧的，给另一边留 ``OTHER_SIDE`` 个位置：照先后取，认同的一多就占满了，点开看不到不同意的那位怎么说。分歧里点了
-    名的两边都排在前面，不用再对字；另外挑过正好在说那件事的一句的（said，见 ``claim_quotes``），摆那一句。
+    名的两边都排在前面，不用再对字。另外挑过正好在说这件事的一句的（said，见 ``claim_quotes``），摆那一句；不认同的几篇
+    是照分歧那句话挑的，分歧没了就不摆挑的。
     """
     thesis_text = f"{item['title']} {item['judgment']} {item['mechanism']}"
     apart = {*item["against"], *item["mixed"]} if item["disagreement"] else set()
@@ -405,7 +406,7 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
     lines: list[tuple[int, tuple[str, str, str]]] = []
     more: list[tuple[int, int, tuple[str, str, str]]] = []
     for ref in [*item["for"], *item["against"], *item["mixed"]]:
-        if ref in named and (picked := item["said"].get(str(ref))):
+        if (ref in named or ref in item["for"]) and (picked := item["said"].get(str(ref))):
             lines.append((ref, (f"v{ref}：{picked[0]}", picked[1], "")))
             continue
         angle = _matching_angle(by_id[ref], thesis_text, company) or {}
@@ -501,7 +502,7 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
                 "evidence_from": [quoted for _, _, quoted in evidence],
                 "changes": item["changes"],
                 "disagreement": item["disagreement"] if apart else "",
-                **({"said": item["said"]} if apart and item["said"] else {}),
+                **({"said": item["said"]} if item["said"] else {}),
                 "for": item["for"],
                 "against": item["against"],
                 "mixed": item["mixed"],
@@ -576,7 +577,7 @@ def build(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
         json_object=True,
     )
     theses = parse_theses(reply, used, company=str(company.get("name_zh") or ""))
-    claim_quotes.find(conn, settings, theses, used)
+    theses, _changed = _with_quotes(conn, settings, theses, used, str(company.get("name_zh") or ""))
     conn.execute(
         """
         INSERT INTO company_theses (company_id, views_hash, prompt_version, model, theses, views_used)
@@ -705,18 +706,29 @@ def mask_unrelated_quotes(items: list[dict], thesis: dict | None) -> list[dict]:
     return masked
 
 
+def _with_quotes(
+    conn, settings: Settings, theses: list[dict], views: list[dict], company: str
+) -> tuple[list[dict], list[dict]]:
+    """底下摆的原话讲的是另一件事的，挑一句正好在说这条论点的（``claim_quotes``）。交回（论点, 换了的每一处）。
+
+    现在摆的是哪几句，照页面上的算；挑过的先去掉，从头比。
+    """
+    bare = [{key: value for key, value in one.items() if key != "said"} for one in theses]
+    refs = {ref for one in bare for ref in _model_sides(one)}
+    quote_chinese.pair(conn, [view for view in views if view["article_id"] in refs])
+    now = {one["title"]: one["evidence"] for one in validate_theses(bare, views, company)}
+    fresh = [{**one, "evidence": now.get(one["title"], [])} for one in bare]
+    return fresh, claim_quotes.find(conn, settings, fresh, views)
+
+
 def find_quotes(conn, settings: Settings, company: dict, sources_by_id: dict, *, show: bool = False) -> list[dict]:
-    """存着的论点，分歧里点到的每一篇重挑一句正好在说那件事的原话（``claim_quotes``），不调大模型。show 只看不存。"""
+    """存着的论点，底下讲的是另一件事的原话重挑一句（``_with_quotes``），不调大模型。show 只看不存。"""
     company_id = int(company["id"])
     row = stored(conn, company_id)
-    if not row or not any(one.get("disagreement") for one in row["theses"]):
+    if not row:
         return []
     items = [view for view in views_for(conn, company_id, sources_by_id, settings) if is_real_view(view)]
-    # 现在摆的是哪一句，照页面上的算；挑过的先去掉，从头比。
-    bare = [{key: value for key, value in one.items() if key != "said"} for one in row["theses"]]
-    now = {one["title"]: one["evidence"] for one in validate_theses(bare, items, str(company.get("name_zh") or ""))}
-    fresh = [{**one, "evidence": now.get(one["title"], [])} for one in bare]
-    changed = claim_quotes.find(conn, settings, fresh, items)
+    fresh, changed = _with_quotes(conn, settings, row["theses"], items, str(company.get("name_zh") or ""))
     if not show:
         conn.execute(
             "UPDATE company_theses SET theses = %s WHERE company_id = %s AND theses = %s",
@@ -771,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--company", action="append", default=[], help="只整理这家公司（中文名），可重复")
     parser.add_argument("--force", action="store_true", help="没过期也重算")
     parser.add_argument("--quotes", action="store_true",
-                        help="不调大模型：存着的论点，分歧里点到的每一篇重挑一句正好在说那件事的原话")
+                        help="不调大模型：存着的论点，底下讲的是另一件事的原话，重挑一句正好在说这条论点的")
     parser.add_argument("--show", action="store_true", help="和 --quotes 一起用：只印出来，不存")
     args = parser.parse_args(argv)
     from researchlib.db import prepare
