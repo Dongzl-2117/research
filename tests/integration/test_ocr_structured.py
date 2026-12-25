@@ -126,6 +126,31 @@ def test_structured_chat_reaches_text_chunks_and_prompts_as_the_model_labelled_i
     assert "方伟：先看现金流，负债率也要看\n股海老船长2号：注意：明天出财报，等数据再说" in quoted
 
 
+def test_a_page_posted_as_a_picture_is_not_taken_for_his_own_words(conn, settings, tmp_path, monkeypatch):
+    """星球帖里贴的整段文章，交给模型时每一段前面写明是图里的文章。公众号的图多半是作者自己的旧文，不写。"""
+    written = "当股价创下新高时，我做出了一个深思熟虑的决定：把腾讯的股票全部卖掉。"
+    units = _units({"type": "text", "text": f"卖掉腾讯\n{written}"})
+    asked, wrote = {}, {}
+
+    def answer(_settings, messages, **_more):
+        asked[source] = messages[1]["content"]
+        who = "〔图里的文章〕" if "〔图里的文章〕" in asked[source] else "作者"
+        return f'{{"summary": "{who}认为该卖掉腾讯", "points": ["要点"], "tags": []}}', "模型"
+
+    monkeypatch.setattr(digest_mod, "chat", answer)
+    for index, source in enumerate(("fangwei-zsxq", "fangwei-mp")):
+        image = tmp_path / f"page{index}.png"
+        _png(image, bytes([0x60 + index]) * 24)
+        article = _store(conn, settings, source, f"page-{index}", f"看看这一段。\n\n![](page{index}.png)\n", [image])
+        _remember(conn, article["id"], f"page{index}.png", units)
+        row = conn.execute("SELECT * FROM articles WHERE id = %s", (article["id"],)).fetchone()
+        wrote[source] = digest_mod.digest_article(conn, settings, row, "方伟")["summary"]
+    assert f"\n卖掉腾讯\n〔图里的文章〕{written}" in asked["fangwei-zsxq"]
+    assert "里面的「我」不是方伟" in asked["fangwei-zsxq"]
+    assert "图里的文章" not in asked["fangwei-mp"]
+    assert wrote == {"fangwei-zsxq": "图里的文章认为该卖掉腾讯", "fangwei-mp": "作者认为该卖掉腾讯"}
+
+
 def test_other_sources_name_their_author_in_chunks_and_digest(conn, settings, tmp_path, monkeypatch):
     image = tmp_path / "chat.png"
     _png(image, b"\x52" * 24)
