@@ -281,11 +281,11 @@ def _in_their_words(told: Iterable[CompanyTold]) -> list[Passage]:
 
 def _with_words(
     conn, passages: list[Passage], companies: list[dict], subjects: Sequence[Subject], scope: Scope, sources,
-    purpose: str,
+    purpose: str, *, parts: bool = False,
 ) -> list[Passage]:
     """这几家公司在财报里自己怎么讲这几样的，排在最前面，一定带上：模型挑好存着的原话写在的那几段（picked_of）先读，照规则
-    找的（told_of）补到一家 EACH_COMPANY 段；通读过、没有像样的那几样不补，不为了讲全去凑一条风险。登记时先列的不多找这
-    一遍。
+    找的（told_of）补到一家 EACH_COMPANY 段；通读过、没有像样的那几样不补，不为了讲全去凑一条风险。parts：几块大的业务各
+    是门什么生意的，也读。登记时先列的不多找这一遍。
 
     按相关度找，进来的多半是报表：12-25 看「讲懂泡泡玛特」读的 238 段，财报有 17 段，全是收入、成本的明细。
     """
@@ -294,7 +294,7 @@ def _with_words(
     own: list[Passage] = []
     for company in companies:
         within = (scope, official_ids(sources))
-        fragments, rest = picked_of(conn, company, subjects, *within)
+        fragments, rest = picked_of(conn, company, subjects, *within, parts=parts)
         picked = [passage for fragment in fragments for passage in fragment.blocks]
         told = _in_their_words(told_of(conn, [company], rest, *within))
         own += [*picked, *told[:max(0, EACH_COMPANY - len(picked))]]
@@ -319,7 +319,8 @@ def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
         ),
         scope, purpose, every=3,
     )
-    found.passages = _with_words(conn, found.passages, found.companies[:1], EXPLAINED, scope, sources, purpose)
+    found.passages = _with_words(
+        conn, found.passages, found.companies[:1], EXPLAINED, scope, sources, purpose, parts=True)
     found.passages = _with_books(conn, found.passages, found.companies[:1], scope, sources, purpose)
     return found
 
