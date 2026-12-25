@@ -36,7 +36,7 @@
    - 全篇没有一行实质文字的帖，号召后面不是二维码的图留下（那张截图就是正文）。
 5. 星球长文的导出脚手架：「> 以下为话题摘要，全文见下方「长文」。」、后面的话题摘要
    （长文开头的截断，和长文重复）、「## 长文：标题」下一行的「原文链接 · 原始 HTML：raw/articles/…」。
-   只留长文正文；摘要的加粗标题和长文标题不一样时留下标题。
+   只留长文正文；摘要的加粗标题和长文标题不一样时留下标题。长文没抓到的，摘要就是仅有的正文，留着。
 """
 
 from __future__ import annotations
@@ -649,6 +649,8 @@ _LONGFORM_NOTE = re.compile(r"^\s*>\s*以下为话题摘要[，,]\s*全文见下
 _LONGFORM_HEADING = re.compile(r"^\s*##\s*长文\s*[:：]\s*(?P<title>\S.*?)\s*$")
 # 「原文链接：https://articles.zsxq.com/… · 原始 HTML：[raw/articles/….html](../../raw/articles/….html)」
 _LONGFORM_SOURCE = re.compile(r"^\s*(?:原文链接\s*[:：]\s*\S+\s*·\s*)?原始\s*HTML\s*[:：]", re.I)
+# 长文没抓到时，导出的那一节只有这么一行（scripts/zsxq/dl.py）。
+_LONGFORM_MISSING = re.compile(r"^\s*（长文(?:未下载|正文为空或解析失败，见原始\s*HTML)）\s*$")
 _BOLD_LINE = re.compile(r"^\s*\*\*(?P<title>[^*]+)\*\*\s*$")
 
 
@@ -671,6 +673,12 @@ def drop_longform_scaffold(body: str) -> str:
     first = next((i for i, line in enumerate(rest) if line.strip()), None)
     if first is not None and _LONGFORM_SOURCE.match(rest[first]):
         rest = rest[first + 1 :]
+        first = next((i for i, line in enumerate(rest) if line.strip()), None)
+    if first is not None and _LONGFORM_MISSING.match(rest[first]):
+        # 长文没抓到：摘要就是仅有的正文，留下，去掉说没抓到的那一行。
+        rest = rest[first + 1 :]
+        if note is not None:
+            head = [*head, *lines[note + 1 : heading]]
     if keep_heading:
         head = [*head, "", lines[heading]]
     return re.sub(r"\n{3,}", "\n\n", "\n".join([*head, "", *rest]))
@@ -988,16 +996,19 @@ _PAGE = 200
 def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False, limit: int | None = None) -> dict:
     """按当前规则重算 body_text 和原文段落块，只动字变了的那几篇。body_md 不动。返回各来源改动篇数。
 
-    limit 是最多改几篇，剩下的下一次接着改。
+    body_text 和段落都要比。只比 body_text，别处换了 body_text、没换段落的那几篇永远轮不到，
+    搜出来一直是旧的样子。字一样、只是切的位置不一样的不动：读者看不出差别，向量和分却要重来一遍。
+    limit 是最多改几篇，新写的先改，剩下的下一次接着改。
     """
-    from researchlib.chunks import COMMIT_EVERY, replace_chunks
+    from researchlib.chunks import COMMIT_EVERY, make_chunks, replace_chunks
 
     where = "WHERE duplicate_of IS NULL AND source_id NOT IN (SELECT id FROM sources WHERE kind = ANY(%s))"
     params: list = [sorted(OFFICIAL_KINDS)]
     if source_ids:
         where += " AND source_id = ANY(%s)"
         params.append(source_ids)
-    ids = [row["id"] for row in conn.execute(f"SELECT id FROM articles {where} ORDER BY id", params).fetchall()]
+    ids = [row["id"] for row in conn.execute(
+        f"SELECT id FROM articles {where} ORDER BY published_at DESC NULLS LAST, id DESC", params).fetchall()]
     changed: Counter[str] = Counter()
     seen: Counter[str] = Counter()
     for row in _pages(conn, ids):
@@ -1006,7 +1017,7 @@ def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False, lim
         seen[row["source_id"]] += 1
         cleaned = clean_article(conn, row["id"], row["source_id"], row["body_md"])
         text = search_text(cleaned, row["title"])
-        if text == (row["body_text"] or ""):
+        if text == (row["body_text"] or "") and _words(make_chunks(row["title"], cleaned)) == _words(row["passages"]):
             continue
         changed[row["source_id"]] += 1
         if dry_run:
@@ -1023,11 +1034,33 @@ def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False, lim
 
 
 def _pages(conn, ids: list[int]):
+    """一批一批地读，每篇带着存着的原文段落 passages：[(小标题, 字)]。"""
+    from researchlib.chunks import TRANSLATION_ORD_BASE
+
     for start in range(0, len(ids), _PAGE):
-        yield from conn.execute(
-            "SELECT id, source_id, title, body_md, body_text FROM articles WHERE id = ANY(%s) ORDER BY id",
-            (ids[start : start + _PAGE],),
-        ).fetchall()
+        batch = ids[start : start + _PAGE]
+        passages: dict[int, list[tuple[str, str]]] = {number: [] for number in batch}
+        for row in conn.execute(
+            "SELECT article_id, heading, body FROM article_chunks"
+            " WHERE article_id = ANY(%s) AND lang = '' AND ord < %s ORDER BY article_id, ord",
+            (batch, TRANSLATION_ORD_BASE),
+        ).fetchall():
+            passages[row["article_id"]].append((row["heading"], row["body"]))
+        for row in conn.execute(
+            "SELECT id, source_id, title, body_md, body_text FROM articles WHERE id = ANY(%s) ORDER BY id", (batch,)
+        ).fetchall():
+            yield {**row, "passages": passages[row["id"]]}
+
+
+def _words(passages: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """每个小标题下面的字连起来：切在哪里、怎么空格换行都不算，只看字。"""
+    under: list[tuple[str, str]] = []
+    for heading, body in passages:
+        said = "".join(body.split())
+        if under and under[-1][0] == heading:
+            said = under.pop()[1] + said
+        under.append((heading, said))
+    return under
 
 
 def main(argv: list[str] | None = None) -> int:

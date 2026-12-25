@@ -373,8 +373,10 @@ def repair_zsxq(
             _realign(conn, article_id, {row["content_hash"] or ""}, digest)
             if body_text != (row["body_text"] or ""):
                 store_fingerprint(conn, article_id, digest, fingerprint(body_text))
-        if new_title != title or new_md != body_md:
+        if new_title != title or new_md != body_md or body_text != (row["body_text"] or ""):
+            # 标题和正文没动、只是清洗规则改过，字也会变：段落跟着换，不然检索读到的还是旧的那份。
             _rewrite_chunks(conn, article_id, new_title, new_md, profile, hashes)
+        if new_title != title or new_md != body_md:
             replace_mentions(conn, article_id, mentions_for_document(matcher, new_title, new_md))
         if limit and titles_only and stats["titles"] >= limit:
             break

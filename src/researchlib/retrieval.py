@@ -3644,6 +3644,11 @@ def _acts_on(query: Query) -> re.Pattern | None:
     return re.compile(rf"(?:{'|'.join(acts)})[了过]?\s*(?:{whom})", re.I) if acts else None
 
 
+def _newest_first(row: dict) -> tuple:
+    when = row.get("published_at")
+    return when is None, -when.timestamp() if when else 0.0, -int(row["article_id"]), int(row["ord"])
+
+
 def score_rows(
     conn,
     query: Query,
@@ -3660,6 +3665,8 @@ def score_rows(
 
     official 是公司财报这类来源，它们另乘 filing_factor。
     """
+    # 分一样的，新写的在前。数据库交回来的先后随执行计划变，照着它摆，同一个问题翻到第二页，第一页摆过的又出来一遍。
+    rows = sorted(rows, key=_newest_first)
     context = context or score_context(conn, query, rows, scope, company_rows)
     params = parameters or ScoreParameters()
     avgdl = context.avgdl

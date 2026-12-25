@@ -124,6 +124,20 @@ def test_one_from_a_later_page_is_not_shown_twice(shop):
     assert look() == [*first, later[3]] and look(page=2) == [*later[:3], *later[4:]]
 
 
+def test_equal_passages_keep_their_places_however_the_database_hands_them_over(shop, monkeypatch):
+    """三十段泛泛的分都一样。先后不看数据库按什么次序交回来（执行计划一换就变），不然翻到第二页又看见第一页的。"""
+    look, _write = shop
+    first, later = look(), look(page=2)
+    found = retrieval.semantic_candidates
+
+    def backwards(*args, **more):
+        rows, semantic = found(*args, **more)
+        return rows[::-1], semantic
+
+    monkeypatch.setattr(retrieval, "semantic_candidates", backwards)
+    assert (look(), look(page=2)) == (first, later) and not set(first) & set(later)
+
+
 def test_the_small_model_says_where_it_goes(shop):
     """它的分没法和别的比，先接在最后：小模型读过说答得上，才往前挪。"""
     look, write = shop

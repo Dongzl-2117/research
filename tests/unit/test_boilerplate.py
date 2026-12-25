@@ -142,6 +142,16 @@ def test_zsxq_longform_heading_kept_when_titles_differ():
     assert "以下为话题摘要" not in out and "周末随手记" not in out and "raw/articles" not in out
 
 
+def test_zsxq_longform_never_fetched_keeps_its_summary():
+    start, end = LONGFORM.index("上个周末", LONGFORM.index("原始 HTML")), LONGFORM.index("## 评论")
+    for missing in ("（长文未下载）", "（长文正文为空或解析失败，见原始 HTML）"):
+        out = clean_body(LONGFORM[:start] + missing + "\n\n" + LONGFORM[end:])
+        # 长文没抓到，摘要就是仅有的正文。
+        assert "上个周末，腾讯旗下的微信搜索接入了新模型，这是一个影响深远的事情..." in out
+        assert missing not in out and "以下为话题摘要" not in out and "raw/articles" not in out
+        assert "写得好" in out
+
+
 def test_zsxq_longform_source_line_dropped_without_summary_note():
     source = "原文链接：https://articles.zsxq.com/id_abc.html · 原始 HTML：[raw/articles/abc.html](x)"
     out = clean_body(f"# t\n\n## 长文：标题\n\n{source}\n\n正文。\n")

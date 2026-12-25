@@ -93,6 +93,10 @@ def test_repair_rewrites_title_comments_and_ocr_without_restamping_views(conn, s
         "UPDATE articles SET ocr_text = %s, ocr_hash = 'old' WHERE id = %s",
         (SHOT, ocr_row["id"]),
     )
+    # 清洗规则改过：这篇的检索文字和段落还是旧规则洗的，标题和正文没有要修的。
+    left_over = "旧规则留下的归档说明"
+    conn.execute("UPDATE articles SET body_text = body_text || %s WHERE id = %s", (left_over, ocr_row["id"]))
+    conn.execute("UPDATE article_chunks SET body = body || %s WHERE article_id = %s", (left_over, ocr_row["id"]))
     company = conn.execute("SELECT id FROM companies ORDER BY id LIMIT 1").fetchone()
     conn.execute(
         """
@@ -129,6 +133,13 @@ def test_repair_rewrites_title_comments_and_ocr_without_restamping_views(conn, s
     assert "方伟Rey" in cleaned["body_md"] and "切换成本还在" in cleaned["body_md"]
     ocr = conn.execute("SELECT ocr_text FROM articles WHERE id = %s", (ocr_row["id"],)).fetchone()
     assert ocr["ocr_text"] == "方伟：茅台批价这一周没动，渠道仍在观望。\n\n李四：渠道库存还是偏高。"
+    # 检索文字按现在的规则重写了，段落要跟着换。
+    said = conn.execute(
+        "SELECT a.body_text, string_agg(c.body, ' ') AS passages FROM articles a"
+        " JOIN article_chunks c ON c.article_id = a.id AND c.ord < 10000 WHERE a.id = %s GROUP BY a.id",
+        (ocr_row["id"],),
+    ).fetchone()
+    assert left_over not in said["body_text"] and said["passages"] == "（见图）"
     spots = {item["id"]: item for item in stats["spots"]}
     assert spots[cut["id"]]["title_truncated"] is False
     assert spots[comments["id"]]["comment"] == "评论只剩作者"
