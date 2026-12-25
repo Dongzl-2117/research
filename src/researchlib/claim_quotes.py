@@ -193,8 +193,11 @@ def _read(claim: str, texts: Sequence[str]) -> list[float] | None:
     marks: list[float] = []
     for at in range(0, len(texts), BATCH):
         part = texts[at : at + BATCH]
-        fresh = rerank.begin(claim, part)() or rerank.begin(claim, part)()
-        if fresh is None:
+        for _turn in range(2):
+            fresh = rerank.begin(claim, part)()
+            if fresh and None not in fresh:
+                break
+        else:
             return None
         marks += fresh
     return marks

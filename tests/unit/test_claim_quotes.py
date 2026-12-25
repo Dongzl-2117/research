@@ -94,3 +94,11 @@ def test_a_stricter_mark_can_be_asked_for():
     found = [("布料贵了，雨伞要涨价。", "")]
     assert cq.closer("雨伞会涨价", "", found, _marks(布料=4.0)) == found[0]
     assert cq.closer("雨伞会涨价", "", found, _marks(布料=4.0), least=cq.SAYS) is None
+
+
+def test_a_busy_machine_is_asked_twice(monkeypatch):
+    """有一句没读完就再读一次，还不行这一条先不换，等下一晚。"""
+    turns = [[1.0, None], [1.0, 2.0], [3.0, None], None]
+    monkeypatch.setattr(cq.rerank, "begin", lambda _claim, _part: lambda: turns.pop(0))
+    assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) == [1.0, 2.0]
+    assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) is None and not turns

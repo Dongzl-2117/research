@@ -1,6 +1,7 @@
 """重排的小模型：切词、读得快不快、读不了怎么办。用的就是仓库里那一份模型。"""
 
 import threading
+import time
 
 import pytest
 
@@ -82,7 +83,8 @@ def test_what_was_read_before_is_not_read_again(reader, monkeypatch):
 
 
 def test_what_is_being_read_is_waited_for(reader, monkeypatch):
-    """检索页还没查完就先叫它读，用的时候再来要一遍：等正在读的那一份，不另读。排着队被别人放弃了的，这次不给分，下次重读。"""
+    """检索页还没查完就先叫它读，用的时候再来要一遍：等正在读的那一份，不另读。排着队被别人放弃了的那几段，这次没有分，
+    读完的照样给，下次重读。"""
     released, read = threading.Event(), []
     monkeypatch.setattr(reader, "_read", lambda ids: read.append(ids) or released.wait(5) and float(len(ids)))
     texts = [f"第 {n} 段" for n in range(rerank.WORKERS + 1)]
@@ -93,9 +95,13 @@ def test_what_is_being_read_is_waited_for(reader, monkeypatch):
 
     released.clear()
     first, second = reader("换一个问题", texts, 0), reader("换一个问题", texts)
+    at_once = reader._pool._max_workers
+    while len(read) < len(texts) + at_once:
+        time.sleep(0.01)
     assert first() is None
     released.set()
-    assert second() is None and len(reader("换一个问题", texts)()) == len(texts)
+    assert second().count(None) == len(texts) - at_once
+    assert None not in reader("换一个问题", texts)()
 
 
 def test_too_slow_or_broken_means_no_marks(reader, monkeypatch):
