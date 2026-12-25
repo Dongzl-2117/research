@@ -8,7 +8,7 @@
   <li>
     <a href="{{ item.href }}">
       <span class="brief-when"><time class="num">{{ item.date }}</time>{% if item.stance_label %}<span class="stance stance-{{ item.stance }}">{{ item.stance_label }}</span>{% endif %}</span>
-      <span class="brief-text">{{ item.judgment }}</span>
+      <span class="brief-text">{% if item.via %}{{ item.author }}：{% endif %}{{ item.judgment }}</span>
     </a>
   </li>
   {% endfor %}
@@ -63,7 +63,7 @@
       <a href="{{ author.href }}">
         <span class="brief-minor-name">{{ author.name }}</span>
         <span class="brief-minor-tally"><span class="num">{{ author.count }}</span> 条{% for part in author.tally %} · {{ part.label }} <span class="num">{{ part.count }}</span>{% endfor %}</span>
-        <span class="brief-minor-text">{{ author.latest[0].judgment }}</span>
+        <span class="brief-minor-text">{% if author.latest[0].via %}{{ author.latest[0].author }}：{% endif %}{{ author.latest[0].judgment }}</span>
       </a>
     </li>
     {% endfor %}

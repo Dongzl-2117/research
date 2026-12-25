@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from researchlib import quote_chinese
+from researchlib import quote_chinese, speakers
 from researchlib.author_voice import site_visible_sql
 from researchlib.claims import (
     REPOST_LEAST,
@@ -113,9 +113,12 @@ _NAMED = re.compile(r"v(\d+)")
 def _line(view: dict) -> str:
     stance = {"positive": "看好", "negative": "看淡", "mixed": "两面", "neutral": "中性"}.get(view["stance"] or "", "")
     who = f"{view['author']} {stance}" if stance else view["author"]
-    text = f"[v{view['article_id']}] {view['date']} {who}：{view['judgment']}"
-    if view.get("mechanism"):
-        text += f"（机制：{view['mechanism']}）"
+    judgment, mechanism = view["judgment"], view.get("mechanism")
+    if view.get("via"):
+        judgment, mechanism = (speakers.in_name(text, view["author"]) for text in (judgment, mechanism))
+    text = f"[v{view['article_id']}] {view['date']} {who}：{judgment}"
+    if mechanism:
+        text += f"（机制：{mechanism}）"
     # 风险和推翻条件不带：作者拿它当正题的，判断里已经写着；顺带一句的带上，模型会拿它当分歧。
     quote = str(view.get("quote") or "").strip()
     if quote:
@@ -133,7 +136,7 @@ def views_for(conn, company_id: int, sources_by_id: dict, settings: Settings) ->
     # 不然输入里有、展示时引用被滤掉，论点的引用变少甚至整条丢掉（审核 V11）。
     rows = conn.execute(
         f"""
-        SELECT v.article_id, v.judgment, v.mechanism, v.stance,
+        SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.speaker,
                v.angles, v.quote, v.content_hash, v.chunk_ord, c.body AS chunk_body,
                a.published_at, a.source_id
         FROM company_views v
@@ -148,11 +151,13 @@ def views_for(conn, company_id: int, sources_by_id: dict, settings: Settings) ->
     verify_stored_quotes(conn, rows)
     found = []
     for row in rows:
-        source = sources_by_id.get(row["source_id"])
+        said_by = speakers.credit(row, sources_by_id.get(row["source_id"]))
         found.append(
             {
+                # 判断照库里存的，不换成受访的人的名字：views_hash 按它算。
                 **row,
-                "author": source.author if source else row["source_id"],
+                "author": said_by["author"],
+                "via": said_by["via"],
                 "date": format_date(row["published_at"], settings.display_timezone),
             }
         )
@@ -398,6 +403,9 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
     more: list[tuple[int, int, tuple[str, str]]] = []
     for ref in [*item["for"], *item["against"], *item["mixed"]]:
         angle = _matching_angle(by_id[ref], thesis_text, company) or {}
+        if angle is not by_id[ref] and "speaker" in angle:
+            # 同一篇采访里另一个人说的（speakers.name_angles）：出处写的是头一条判断的那位，不摆。
+            continue
         quote, chinese = str(angle.get("quote") or "").strip(), str(angle.get("quote_zh") or "")
         if not quote_ok(quote):
             continue

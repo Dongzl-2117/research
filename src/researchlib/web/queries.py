@@ -1244,7 +1244,7 @@ def recent_viewed_companies(conn, source_ids: list[str], limit: int = 8) -> list
           SELECT * FROM newest ORDER BY published_at DESC NULLS LAST, company_id DESC LIMIT %(limit)s
         )
         SELECT n.*, n.company_id AS id, c.name_zh, c.name_en, c.aliases,
-               v.stance, v.judgment, v.quote, v.chunk_ord, b.body AS chunk_body,
+               v.stance, v.judgment, v.speaker, v.quote, v.chunk_ord, b.body AS chunk_body,
                (SELECT count(*) FROM article_mentions m JOIN articles a ON a.id = m.article_id
                 WHERE m.company_id = n.company_id AND m.depth <> 'passing'
                   AND a.published_at BETWEEN now() - interval '30 days' AND now()

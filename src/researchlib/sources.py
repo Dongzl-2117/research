@@ -44,6 +44,8 @@ class Source:
     wechat_nickname: str = ""
     # 读者平时怎么叫这位作者（「Thompson」「晚点」）。搜索、提问时写它等于写了 author（retrieval._in_full）。
     called: tuple[str, ...] = ()
+    # True：登采访，正文里标着谁在开口。公司判断写是谁说的，受访的人的话不记在作者名下（speakers.py）。
+    interviews: bool = False
 
 
 def load_sources(path: Path) -> list[Source]:
@@ -84,6 +86,7 @@ def load_sources(path: Path) -> list[Source]:
                 ghid=str(item.get("ghid") or "").strip(),
                 wechat_nickname=str(item.get("wechat_nickname") or "").strip(),
                 called=_names(item, "called", source_id),
+                interviews=item.get("interviews") is True,
             )
         )
     return sources
