@@ -1859,7 +1859,12 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if plain.asks_a_number(rest := _besides(said, subjects)):
-        return []
+        # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。
+        # 「净利息收入」切成了两个词，小标题里得连着写。
+        groups = _part(query, rest)
+        groups = groups if len(groups) < 2 else [(1.0, ["".join(rest.split())])]
+        return _kept_about(conn, query.companies[0], groups, said, _papers_of(
+            conn, query.companies, scope, official, QUOTED_FROM), tables=(on_subjects.TABLE,), called=True)
     if general:
         things = [[query.raw[start:end], *forms] for start, end, _owner, forms in products.named(query.raw)]
         words = [one for one in _picked(conn, query.companies[0], (EARNING,), things) or ()
@@ -1991,9 +1996,11 @@ def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list
 def _kept_about(
     conn, company: Mapping, groups: Groups, said: str, papers: Iterable[dict], *, moves: bool = True,
     tables: Sequence[str] = (on_subjects.TABLE, in_their_words.TABLE, on_theses.TABLE),
+    called: bool = False,
 ) -> list[Fragment]:
     """这家公司挑好存着的原话里，讲问的那样东西的，一段，最多两处。papers 是可以摘自哪几份文件，said 是问的那几个字。
-    讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。
+    讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。called 是只要小标题就叫它
+    的（「业务：员工」）。
 
     有三处存着：替怎么赚钱这五样和几块大的业务挑的、公司页的「公司自述」、论点下面的「公司说」。都是模型通读财报挑出来、逐字
     核过的，英文的配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
@@ -2011,7 +2018,7 @@ def _kept_about(
             titled = table == in_their_words.TABLE and business.mentions(one["name"], things)
             at, moved = business.opens_with(one["zh"] or one["said"], things), in_their_words.moved(one["said"])
             if one["article_id"] in articles and one["name"] != RISKS.name and (
-                    near < 3 or titled or at is not None) and (moves or not moved):
+                    near == 0 if called else near < 3 or titled or at is not None) and (moves or not moved):
                 if near == 2 and at is not None:
                     near = 1  # 「业务：EUV光刻机」，原话一上来就在讲 EUV
                 level = near if near < 3 or titled else after.get(on_subjects.subject(one["name"]), 4)

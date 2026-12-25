@@ -16,12 +16,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import timedelta
 
 from researchlib.config import Settings
-from researchlib.filings import business, short_names
+from researchlib.filings import books, business, short_names
 from researchlib.filings.in_their_words import (
     COPYING,
     NEWER,
+    SPOKEN,
     Passage,
     choose,
     due,
@@ -46,6 +48,8 @@ PARTS = "业务"
 # 一样最多留几处：前两处一处答上来、一处补没说的；风险说的是几件不同的事，留三处；业务一块一处。
 MOST = {"风险": 3, PARTS: 8}
 EACH = 2
+# 手工添的一块业务，出处是电话会、访谈的，过了这么久重挑的时候就不再留。
+LASTS = timedelta(days=550)
 
 NAMES = (*(subject.name for subject in SUBJECTS), PARTS)
 ASKED = {
@@ -189,11 +193,15 @@ def subject(name: str) -> str:
     return name.partition("：")[0]
 
 
+def called(name: str) -> list[str]:
+    """「业务：云、Azure」的几种叫法。"""
+    return name.partition("：")[2].split("、")
+
+
 def tells(name: str, things: Iterable[Sequence[str]]) -> bool:
     """「业务：云、Azure」讲的是不是问的这几样（一样几种叫法）。谁的叫法长都行：问「云计算」「云」都算。"""
-    kind, _, part = name.partition("：")
-    calls = part.split("、")
-    return kind == PARTS and all(
+    part, calls = name.partition("：")[2], called(name)
+    return subject(name) == PARTS and all(
         business.mentions(part, [forms]) or any(business.mentions(form, [calls]) for form in forms) for forms in things)
 
 
@@ -222,6 +230,28 @@ def _name(item: Mapping) -> str:
     return kind if kind in NAMES and not part else ""
 
 
+def under(_row: Mapping, name: str) -> int:
+    """手挑的一处答的是第几样，不在六样里的是 0。"""
+    return NAMES.index(subject(name)) + 1 if _name({"name": name}) == name else 0
+
+
+def by_hand(conn, company_id: int, passages: Sequence[Passage]) -> list[dict]:
+    """摆着的那份里，手工添上去的几块业务（in_their_words.put），出处还没过时的。重挑的时候接着留。
+
+    「英伟达 CUDA」「开市客 选品」，模型通读一遍、最多挑八块，不一定挑得到。财报看还在不在要读的几份里：出了新年报，旧年
+    报里的那一句让位。电话会只读最近一场，讲得最好的常在前几场，一年半以内的都算。
+    """
+    row = latest(conn, company_id, table=TABLE) or {"words": ()}
+    hand = [one for one in row["words"] if one.get("by_hand") and subject(one["name"]) == PARTS]
+    if not hand:
+        return []
+    last = max(one.filing.published_at for one in passages)
+    fresh = {*read(passages), *(
+        one.id for one in books.papers(conn, article_ids=[one["article_id"] for one in hand])
+        if one.kind in SPOKEN and last - one.published_at < LASTS)}
+    return [one for one in hand if one["article_id"] in fresh]
+
+
 def waiting(conn, names: Sequence[str] = (), *, again: bool = False) -> list[dict]:
     """要挑的公司：没挑过的，财报换了一期、提示词改过的。again 是挑过也重挑。试挑过的也算挑过。"""
     def done(company_id: int, passages: Sequence[Passage]) -> bool:
@@ -234,6 +264,7 @@ def waiting(conn, names: Sequence[str] = (), *, again: bool = False) -> list[dic
 def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) -> str:
     """挑一家，存好，返回印在结果那一行里的话。一处也没挑出来的也存一行，免得每晚再问。"""
     passages = of_company(conn, job["id"])
+    hand = by_hand(conn, job["id"], passages)
     conn.commit()  # 等模型的时候不占着事务
     found = pick(settings, PROMPT, job["title"], passages, usage, _name)
     for one in found.words:
@@ -242,8 +273,11 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     words, why = choose(
         settings, CHOOSE, job["title"], [f"## {name}：{ASKED[name]}" for name in NAMES], found.words, usage,
         most=lambda about: MOST.get(NAMES[about - 1], EACH))
+    # 手工添的，这次挑的里面有专讲这一块的就让位。
+    hand = [one for one in hand if all(nearness(new["name"], [called(one["name"])]) > 1 for new in words)]
     # 大意（kept）跟着它那一处走，译的时候一处一句对着看。
-    pairs = sorted(zip(words, why.get("kept", ()), strict=True), key=lambda pair: pair[0]["about"])
+    pairs = sorted([*zip(words, why.get("kept", ()), strict=True), *((one, "") for one in hand)],
+                   key=lambda pair: pair[0]["about"])
     words, why["kept"] = [one for one, _learn in pairs], [learn for _one, learn in pairs]
     names = short_names.own(conn, read(passages), [one["said"] for one in words])
     wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage, why["kept"], names=names)
