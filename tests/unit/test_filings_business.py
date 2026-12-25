@@ -377,6 +377,11 @@ def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
     ("本集团搭建分销管理模型，帮助经销商管好门店。", (), False),  # 在说怎么帮经销商
     ("成品业务把饮料卖给零售商。毛利率低于浓缩液业务。", [["饮料", "汽水"]], True),
     ("成品业务把饮料卖给零售商。毛利率低于浓缩液业务。", [["浓缩液"]], False),
+    # 只看说这件事的那一句在不在说涨跌。
+    ("会员每年交一次会员费。会员增长多少，要看续费的人有多少。", [], True), ("会员费收入同比增长一成。", [], False),
+    ("云服务按用量计费。", [], True), ("公司直接向车主销售汽车。", [], True), ("公司向客户提供销售支持。", [], False),
+    ("我们的客户包括公有云厂商和初创公司。", [], True), ("公司坚持以客户为中心。", [], False),
+    ("客户为设计和开发向我们支付一次性工程费。", [], True), ("拿去投资的资金大半来自投保的人先交的保费。", [], True),
 ])
 def test_who_pays_and_how_it_is_charged(said, things, tells):
     assert business.charges(said, things) is tells
@@ -401,6 +406,9 @@ BIG_WORDS = (
     ("Our advertising grew.", [["advertis"]], 4),
     ("国际业务由当地团队管。", [["海外", "国际"]], 0), ("非国际财务报告准则利润算法不同。", [["海外", "国际"]], None),
     ("淘宝闪购送得更快了。", [["淘宝"]], None), ("淘宝闪购送得更快了。", [["饿了么", "淘宝闪购"]], 0),
+    ("Robotaxi 上路了。", [["机器人", "robot"]], None), ("Robots 装配电池。", [["机器人", "robot"]], 0),
+    # 一条一条列着的，一条算一处。
+    ("这个部门靠电影和剧集赚钱，由下面几块业务做出来： • 电视网，靠频道费 • 流媒体，靠订阅费和广告", [["流媒体"]], 0),
 ])
 def test_what_a_passage_opens_with_is_what_it_tells(text, things, at):
     assert business.opens_with(text, things) == at

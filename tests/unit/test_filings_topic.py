@@ -1133,6 +1133,7 @@ PLANTS = "我们在三个国家建了海外工厂，头一家去年开始赚钱�
 @pytest.mark.parametrize(("question", "answer", "sure"), [
     ("海外工厂进展如何？", PLANTS, True),
     ("海外工厂的进度、花费、人手怎么安排？", PLANTS, True),
+    ("海外工厂、充电网络进展如何？", PLANTS, True),
     # 几样里的一样；后一问才是它；答的头一屏没提到它；推说看公告。
     ("门店、海外工厂、充电网络进展如何？", PLANTS, False),
     ("明年还降价吗？海外工厂进展如何？", PLANTS, False),

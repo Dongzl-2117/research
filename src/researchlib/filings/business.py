@@ -71,9 +71,11 @@ _COMMON = any_of(
     r"|credit ratings?|impairments?|goodwill|acquisitions?)\b")
 # 谁付钱、按什么收。公司页「公司自述」挑好的几处（filings.in_their_words）里，拿它认哪一处在讲钱怎么来。
 _CHARGES = any_of(
-    r"收取|收费(?!限额)|收佣|佣金|变现|会员费|服务费|使用费|授权费|订阅费|抽成|计价|赚取|先款后货|特许权|实现盈利",
+    r"收取|收费(?!限额)|收佣|佣金|变现|会员费|服务费|使用费|授权费|订阅费|抽成|计[价费]|赚取|先款后货|特许权|实现盈利",
     r"利润的?(?:主要)?来源|收入[^，。；]{0,12}(?:来自|来源|源自)|(?:产生|取得|获得)[^，。；]{0,12}收入",
-    r"(?:销售|出售|卖|供应)给|直[销营]|(?:通过|以|采[用取]|向|由)[^。；]{0,16}(?:经销|批发)|(?:经销|批发)(?:为主|模式|渠道|业务)")
+    r"(?:销售|出售|卖|供应)给|直[销营]|(?:通过|以|采[用取]|向|由)[^。；]{0,16}(?:经销|批发)|(?:经销|批发)(?:为主|模式|渠道|业务)",
+    r"向(?:(?!提供)[^，。；]){1,24}(?:销售|出售)|向(?:我们|本集团|本?公司)支付",
+    r"(?<!以)客户(?:主要)?(?:包括|[为是])(?!中心|核心|导向|本|先)|(?:资金|资产)[^，。；]{0,8}来自")
 _CHANGED = any_of(r"同比|环比|增[长加]|下降|减少|上升|提升至|亏损为")
 # 哪一家都能这么写的词：「持续深化核心能力建设，不断巩固行业领先地位，实现高质量发展」通篇都是它们，说不出这家怎么做。
 _HOLLOW = any_of(
@@ -202,25 +204,30 @@ def opens_with(text: str, things: Iterable[Sequence[str]]) -> int | None:
     """一处原话是不是在讲这几样东西：是的给最后一样写在第几个字，不是的给 None。
 
     头 _AT_ONCE 个字里就写到的算；_SOON 个字里才写到的，要写了不止一次。只是顺带数到的不算：苹果「设计、制造和销售
-    智能手机、个人电脑、平板电脑、可穿戴设备和配件」，没有在讲可穿戴。
+    智能手机、个人电脑、平板电脑、可穿戴设备和配件」，没有在讲可穿戴。一条一条列着的，一条算一处：「• 流媒体服务，主要
+    收入来自订阅费和广告」在讲流媒体。
     """
-    text, last = text.lstrip("…"), 0
-    for forms in things:
-        places = [match.start() for match in _written(tuple(forms)).finditer(text)] if any(forms) else []
-        if not places or places[0] > (_SOON if len(places) > 1 else _AT_ONCE):
-            return None
-        last = max(last, places[0])
-    return last
+    def told(line: str) -> int | None:
+        last = 0
+        for forms in things:
+            places = [match.start() for match in _written(tuple(forms)).finditer(line)] if any(forms) else []
+            if not places or places[0] > (_SOON if len(places) > 1 else _AT_ONCE):
+                return None
+            last = max(last, places[0])
+        return last
+
+    lines = [told(line.lstrip("… ")) for line in text.split("•")]
+    return min((at for at in lines if at is not None), default=None)
 
 
 def charges(text: str, things: Collection[Sequence[str]] = ()) -> bool:
-    """说的是谁付钱、按什么收（「我们按每次点击费用向客户收费」），没在说涨跌。中文的才认得出。
+    """说的是谁付钱、按什么收（「我们按每次点击费用向客户收费」），那一句没在说涨跌。中文的才认得出。
 
     things 是还问了的几样东西，一样几种叫法，要在同一句里写到：「可口可乐 浓缩液 怎么赚钱」，讲成品饮料卖给谁、下一句才
     提到浓缩液的不算。
     """
-    return not _CHANGED.search(text) and any(
-        _CHARGES.search(one) and mentions(one, things) for one in re.split("[。！？]", text))
+    return any(_CHARGES.search(one) and not _CHANGED.search(one) and mentions(one, things)
+               for one in re.split("[。！？]", text))
 
 
 def told(
@@ -504,8 +511,8 @@ def _writes(text: str, forms: Sequence[str]) -> bool:
     return any(forms) and _written(tuple(forms)).search(text) is not None
 
 
-# 后面跟着这几个字的，写的是别样东西：「非国际财务报告准则」「淘宝闪购」。
-_ELSE = {"国际": "(?!财务报告|会计)", "淘宝": "(?!闪购)"}
+# 后面跟着这几个字的，写的是别样东西：「非国际财务报告准则」「淘宝闪购」，特斯拉的 Robotaxi 是车，不是机器人。
+_ELSE = {"国际": "(?!财务报告|会计)", "淘宝": "(?!闪购)", "robot": "(?!axi)"}
 
 
 @lru_cache(maxsize=512)
@@ -513,6 +520,6 @@ def _written(forms: tuple[str, ...]) -> re.Pattern[str]:
     """写着这几种叫法里的哪一种。英文的从词头认起（advertis 认得 advertising），三个字母以内的要整个词：aim 不算写到
     AI。"""
     return re.compile("|".join(
-        re.escape(form) + _ELSE.get(form, "") if not form.isascii() else
-        f"(?<![a-z]){re.escape(form)}" + ("(?![a-z])" if len(form) < 4 else "")
+        ("(?<![a-z])" if form.isascii() else "") + re.escape(form) + _ELSE.get(form, "")
+        + ("(?![a-z])" if form.isascii() and len(form) < 4 else "")
         for form in sorted(filter(None, forms), key=len, reverse=True)), re.I)
