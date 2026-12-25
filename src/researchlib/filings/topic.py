@@ -164,9 +164,9 @@ _GLOSS = re.compile("〔([^〕]*+)〕")
 _OF_LABEL = 0.2  # 问的词至少占这个名字的几成
 # 答的一句至少这么长（「Yes.」不算），除了客气话连起来至少这么长：「谢谢关心！我们会积极面对挑战。」没答什么。
 _SAYS, _ANSWERS = 8, 30
-_ASKED_AGAIN = re.compile(r"问[：:]")  # 答之前把问题再抄一遍的那一行
 _POLITE = re.compile(
-    r"您好|你好|谢谢|感谢|(?i:\bthank(?:s| you)\b|\bgood (?:morning|afternoon|evening|question)\b)|\bThis is [A-Z]")
+    r"您好|你好|谢谢|感谢|\bThis is [A-Z]"
+    r"|(?i:\b(?:thank(?:s| you)|good (?:morning|afternoon|evening)|questions?)\b)")
 _WHO_ASKS = re.compile(r"^[^()（）]{2,40}[(（][^()（）]{2,60}[)）][:：] ")  # 「Jane Doe (Example Bank): …」
 _CUT = 200  # 小标题最多存这么长（chunks.py）
 _SOON = 12
@@ -347,7 +347,7 @@ def answering(chunks: Sequence[Mapping], groups: Groups) -> Told | None:
         before, heading = chunk["heading"], chunk["heading"] if chunk["heading"] != before else None
         if not heading or not _asks_about(heading, words):
             continue
-        lines = [line for line in readable.tidy(chunk["body"]) if not _ASKED_AGAIN.match(line)]
+        lines = readable.tidy(chunk["body"])
         said = [text for unit in readable.units(lines) if readable.measure(text := unit.of(lines)) >= _SAYS
                 and not (_POLITE.search(text) and readable.measure(text) < _LISTED)]
         if sum(map(readable.measure, said)) >= _ANSWERS:
@@ -739,6 +739,8 @@ def _worth(
     if _CELLS.match(line) or cells and not re.search("[，,。]", line):  # 表格里的小标题
         return 0.0
     if len(line) <= _LISTED and not re.search(r"[\d，。；：,;:.]", line):  # 「• Comparable coffeehouse sales」
+        return 0.0
+    if line[start:end].rstrip().endswith(("...", "…")):  # 当面说的，被人接过去了，这一句没说完
         return 0.0
     at, after = _first(line[start:end].casefold(), words)
     if _DEFINED.match(line, start + after):  # 「直销渠道指线下自营门店、i茅台平台……」
