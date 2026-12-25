@@ -39,10 +39,13 @@ PROMPT = """把公司财报里的几处英文原文译成简体中文，给做�
 - 金额后面没写 million、billion，也没有〔〕的，照抄「$27,335」，不换算，也不猜单位。别的数也一样：「represented 43,500
   of total paid members」写「占 43,500」，不添「人」「家」，它那张表多半以千为单位。
 - 日期写成 2026年9月30日，fiscal 2026 是 2026财年，third quarter 是第三季度。
+- 大概的数写成平常的说法：mid-70s 是「75%左右」，low 30s 是「30%出头」，high teens 是「接近20%」，mid-single digits
+  是「5%左右」，low double digits 是「10%出头」。
 - 〔〕里的中文是前面那个词的通行说法，照着用，译文里不再写〔〕。公司有通行中文名的用中文名，产品名留英文。
 - 财报的行话译成它说的那件事，不照字面：constant dollar、constant currency 是「剔除汇率影响」；occupancy cost 是
   「门店的租金和物业费」；markdown 是「打折」；deleverage 是「收入跑不赢固定费用，费用率上去了」，leverage 反过来，是
-  「收入摊薄了固定费用」；comparable sales 是「同店销售」；headwind、tailwind 是「拖累」「帮助」。
+  「收入摊薄了固定费用」；comparable sales 是「同店销售」；headwind、tailwind 是「拖累」「帮助」；SG&A 是「销售和管理
+  费用」；refranchise 是「把自营的卖给加盟的那一方」；incidence-based pricing 是「价格跟着对方的售价走」。
 - 列成几条的，行尾的「; and」只写「；」，不译成「以及」。
 
 例。原文：
@@ -53,6 +56,22 @@ The increase in gross margin〔毛利率〕 was primarily due to a net increase 
 毛利率上升，主要是因为产品毛利率净增2.4个百分点：
 • 运费下降，抵掉多打的折扣以后，净增1.1个百分点；
 • 收入多了，摊薄了门店的租金和物业费，贡献0.2个百分点；"""
+# 只摘一两句的，指代在上文里（translated 的 before）。说明里写一句「上文说明白了的写出来」不管用，照旧译成「这个数就是底
+# 部」；让它先写下指什么、再译，低档思考也认得出说的是毛利率（12-25 十二家公司几种译法各译几遍对着读的）。「指」不留：没
+# 用进译文的请它重译一遍也试过，八处里四处反而差了，把认错的也硬写进去，或者一遍遍重复。
+REFERS = """
+
+这一回每一处是 {"上文": "……", "原文": "……"}。上文是原文前面挨着的话，方括号里是那一节的标题，电话会上就是分析师问的那
+句。只译「原文」，上文不译，上文里的数也不写进译文；读者看不到上文，只看得到译文。
+
+每一处交回 {"指": {"原文里的词": "它说的那样东西"}, "译文": "……"}。先写「指」：只写原文这几句里没说清、要看上文才
+知道的，对着上文写出它的名字：it、they、that business、here 是哪样东西，the quarter 是哪一季，没写明的主语、地方是哪个；
+说的是一个数的，写明是什么的数，写「第四季度的毛利率」，不写「第四季度的指引」「这个数字」。上文也没说的不猜，都明白就
+写 {}。再写「译文」：「指」里写出来的换进译文；这几句里前面刚说过的，照常用「它」「这些」，不一遍遍重复。例：
+{"上文": "[Pat Doe (Acme Securities): Is ad load in Europe near a ceiling?] We watch it closely.", "原文": "What we have
+today is our peak. We tried a higher one in May, and it cost us users."}
+{"指": {"What we have today": "欧洲现在的广告加载量"},
+"译文": "我们在欧洲现在的广告加载量就是最高点。五月试过再往上加，结果丢了用户。"}"""
 NO_REPLY = "模型没交回来"
 AGAIN = "\n\n这几处上一次的译文有错（{}）。重译，原文里的每个数都写出来，数值不变。"
 
@@ -65,14 +84,28 @@ _SOURCE_NUMBER = re.compile(
 _GLOSS = re.compile(r"〔[^〕]*+〕")
 _CHINESE_NUMBER = re.compile(r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|[万亿元美]|港)")
 _HAN = re.compile("[\u4e00-\u9fff]")
-# 漏译的英文词是整个小写的，产品名（EPYC、iPhone）不是。
-_LEFT_OVER = re.compile(r"(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])")
+# 漏译的英文词是整个小写的，产品名（EPYC、iPhone）、网址（NIKE.com）、app 和 token 不是。
+_LEFT_OVER = re.compile(r"(?<![A-Za-z.])(?!(?:app|token)s?\b)[a-z]{3,}(?![A-Za-z]|\.[a-z])", re.A)
 # 原文只写了数、没写是多少什么的：「represented 43,500 and 39,700 of total paid members」。它说的那张表以千为单位，译文
-# 添上「人」就差了一千倍。
+# 添上「人」就差了一千倍。口头说的约数（over 2,000）是多少就是多少。
 _BARE = re.compile(
-    r"(?<![$€£¥\d.,])(\d{1,3}(?:,\d{3})++)"
+    r"(?<![$€£¥\d.,])(?<!\bover )(?<!\bthan )(?<!\bnearly )(?<!\balmost )(\d{1,3}(?:,\d{3})++)"
     r"(?=(?: (?:and|or) \d{1,3}(?:,\d{3})++)?(?: (?:of|in|for|as|at)\b|\s*(?:[.,;)](?!\d)|$)))", re.M)
 _COUNTED = r"\s?[多余]?[人名家个间套辆台部位]"
+_UP_TO_TEN = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+# 电话会上给指引常这么说：「mid-70s」「low to mid-teens」「high single digits」。低、中、高各是那十个数里的哪几个。
+_ROUGH = re.compile(
+    r"\b(low|mid|high|upper)(?:er)?+[- ](?:to[- ](low|mid|high|upper)(?:er)?+[- ])?+"
+    r"(?:(\d)0'?s|(teens|double[- ]digits?)|single[- ]digits?)\b", re.I)
+_WITHIN = {"low": (0, 3), "mid": (4, 6), "high": (7, 10), "upper": (7, 10)}
+# 口头说的「four points」是 4 个百分点，「half a billion」是 5 亿，「two and a half billion」是 25 亿，「a couple of
+# points」是 2 个百分点。别的（two billion）核数的认得。
+_COUNT = r"(?=(?:(?:percentage|basis) )?(?:point|hundred|thousand|million|billion|trillion)s?\b)"
+_COUPLE = re.compile(rf"\b(?:a )?couple (?:of )?{_COUNT}", re.I)
+_HALF = re.compile(
+    rf"\b(?:(\d+|{'|'.join(_UP_TO_TEN)}) and )?(?:a )?(half|quarter)[- ](?:of )?(?:an? )?{_COUNT}", re.I)
+_PARTS = {"half": 0.5, "quarter": 0.25}
+_POINTS = re.compile(r"(\ban?)?(?<!basis)[- ](?:full )?(?:percentage )?points?\b", re.I)
 
 
 def english(text: str) -> str:
@@ -94,7 +127,7 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
     source = glossary.as_filed(glossary.spelled_out(source))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
-    evidence = ask_quotes.Evidence([{"n": 1, "text": source}])
+    evidence = ask_quotes.Evidence([{"n": 1, "text": _in_figures(source)}])
     made_up = [
         number.label for number in unmatched_numbers(chinese, set())
         if not evidence.has(number, chinese, [1])
@@ -106,17 +139,38 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
         *([f"少写了 {fewer} 个数"] if fewer > 0 else [])]
 
 
-def _asked(settings: Settings, texts: Mapping[int, str], note: str, usage: dict) -> dict[int, str]:
+def _in_figures(source: str) -> str:
+    """电话会上口头说的数替它写成数字，译成「75%左右」「4个百分点」「5亿」的才对得上：原文说的是「mid-70s」、
+    「four points」、「half a billion」。"""
+    def with_part(found: re.Match) -> str:
+        whole = (found[1] or "0").lower()
+        return f"{int(_UP_TO_TEN.index(whole) + 1 if whole in _UP_TO_TEN else whole) + _PARTS[found[2].lower()]} "
+
+    said = _HALF.sub(with_part, _COUPLE.sub("two ", source))
+    said = _POINTS.sub(lambda found: f"{'one' if found[1] else ''} percentage points", said)
+    rough: list[int] = []
+    for first, last, tens, teens in _ROUGH.findall(source):
+        base = 10 * int(tens or bool(teens))
+        rough += [base, *range(base + _WITHIN[first.lower()][0], base + _WITHIN[(last or first).lower()][1] + 1)]
+    return " ".join([said, *(f"{number}%" for number in rough if number)])
+
+
+def _asked(
+    settings: Settings, texts: Mapping[int, str], note: str, usage: dict, before: Mapping[int, str] | None,
+) -> dict[int, str]:
+    given = {str(at): text if before is None else {"上文": before.get(at, ""), "原文": text}
+             for at, text in texts.items()}
     reply, _model = chat(
         settings,
         [
             {"role": "system", "content": PROMPT + note},
-            {"role": "user", "content": json.dumps({str(at): text for at, text in texts.items()}, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps(given, ensure_ascii=False)},
         ],
         usage=usage, json_object=True,
     )
     data = _object(reply)
-    return {at: _GLOSS.sub("", value).strip() for at in texts if isinstance(value := data.get(str(at)), str)}
+    told = {at: value.get("译文") if isinstance(value := data.get(str(at)), dict) else value for at in texts}
+    return {at: _GLOSS.sub("", value).strip() for at, value in told.items() if isinstance(value, str)}
 
 
 def _object(reply: str) -> dict:
@@ -131,7 +185,7 @@ def _object(reply: str) -> dict:
 def translated(
     settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "", shorter: Collection[int] = (),
     also: Callable[[int, str], list[str]] = lambda _at, _chinese: [], patient: bool = False,
-    names: Mapping[str, str] | None = None,
+    names: Mapping[str, str] | None = None, before: Mapping[int, str] | None = None,
 ) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
@@ -139,10 +193,11 @@ def translated(
     这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处；also 看
     第几处的译文还有什么不对，和 wrong 一起算。patient 是没人等着的：模型那边出错再问一次；译文里夹着小写英文词的（「在
     新 technology 推出的那年」）也重译一次，还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。names 是公司
-    自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。
+    自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。before 是第几处的上文，原文里的「it」「that
+    number」指什么在那里（REFERS）。
     """
     names = names or {}
-    about += short_names.note(names)
+    about += (REFERS if before is not None else "") + short_names.note(names)
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
     usable: dict[int, str] = {}
@@ -154,7 +209,7 @@ def translated(
         again = "；".join(
             f"第 {at} 处{'、'.join(why)}" for at, why in problems.items() if at in left and why != [NO_REPLY])
         try:
-            found = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage)
+            found = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage, before)
         except (LLMError, LLMUnavailable) as exc:
             logger.warning("挑出来的英文没译成：%s", exc)
             problems |= {at: [NO_REPLY] for at in left}
