@@ -19,7 +19,7 @@ import secrets
 import time
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -77,6 +77,8 @@ TABLE_ROWS = 5
 ANSWERS_LEAST = 0.65
 # 小模型重排时，这段讲没讲生意的分（chunk_mechanism）加多少：主体在讲的 2，没在讲的 0，讲到一些的、没打过的不加不减。
 TELLS = {2: 1.7, 0: -1.1}
+# 问眼下的事（Query.today）时，登了一年以上的每多一年扣多少分，最多扣多少（_out_of_date）。
+A_YEAR, OLDEST = 0.2, 1.5
 # 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，一共读几处，高出多少才换，分到多少的
 # 不用看，最多读几秒；换完排先后，多出来的分只算这么多成。
 LOOK = 10
@@ -275,7 +277,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         laid = [
             one for kind in sorted({_kind(fragment) for fragment in fragments})
             for one in _best_first([one for one in laid if _kind(one[0]) == kind], official, lay, groups,
-                                   "" if inside else found.asked, names)
+                                   "" if inside else found.asked, names, found.query.today)
         ]
     if not inside and not filings_wanted(found.query, found.scope, official):
         if number == 1 and not any(base[key] for key in base if key != "q"):
@@ -451,7 +453,9 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
     return readable.filed(shown, rows=0 if fragment.table else TABLE_ROWS)
 
 
-def _best_first(laid: list, official: set[str], lay, groups=(), question: str = "", names=()) -> list:
+def _best_first(
+    laid: list, official: set[str], lay, groups=(), question: str = "", names=(), today: bool = False,
+) -> list:
     """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排；给了问题的，小模型再读一遍（_read_again）。
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
@@ -467,7 +471,7 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
 
     out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
     if question and out:
-        out = _read_again(out, official, question, names, groups)
+        out = _read_again(out, official, question, names, groups, today)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:
@@ -478,7 +482,7 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
     return out
 
 
-def _read_again(laid: list, official: set[str], question: str, names=(), groups=()) -> list:
+def _read_again(laid: list, official: set[str], question: str, names=(), groups=(), today: bool = False) -> list:
     """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装的先后不变。
 
     读的就是读者先看到的这几句，后面收着的不算。一段值多少：它的分，加这段讲没讲生意的分（TELLS），减原来名次的对数，
@@ -505,6 +509,7 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
     def better_first() -> list[int]:
         worth = {
             place: marks[place] + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + turn[place])
+            - (_out_of_date(laid[place][0].published_at) if today else 0.0)
             for place in places
         }
         return sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
@@ -518,6 +523,12 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
     for place, better in zip(places, better_first(), strict=True):
         out[place] = laid[better]
     return out
+
+
+def _out_of_date(published) -> float:
+    """问眼下的事时，登了一年以上的扣多少分：一年一年往上加，到顶为止。"""
+    years = (datetime.now(UTC) - published).days / 365 if published else 0.0
+    return min(max(0.0, years - 1) * A_YEAR, OLDEST)
 
 
 def _beside_title(fragment, text: str) -> str:

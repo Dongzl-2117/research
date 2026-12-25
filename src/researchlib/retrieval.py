@@ -262,6 +262,7 @@ class Query:
     whole: bool = False  # 一个能找的词都没有，整句照意思找：「什么是好公司」「怎么判断一家公司」
     papers: Papers | None = None  # 点名要看的那几份，检索页和问库先认好（_papers_wanted）
     within: frozenset[int] = frozenset()  # 只在别的名字里写到的公司：「阿里云」的阿里巴巴
+    today: bool = False  # 问的是眼下、往后的事（query_words.on_today），写了「最近」的也是
 
     @property
     def content_terms(self) -> list[Term]:
@@ -1157,6 +1158,7 @@ def analyze(
         bare=bare,
         whole=whole,
         within=frozenset(int(company["id"]) for company in companies) - alone,
+        today=recent or query_words.on_today(raw, named=bool(companies) or any(term.named for term in terms)),
     )
 
 
@@ -3675,8 +3677,10 @@ def score_rows(
             # 名人语录在打分时多半算没讲生意。问的就是他怎么说，他说这件事的话不打那个对折。
             mult *= factors.get(None if his and mechanism == 0 else mechanism, 1.0)
         age = _age_days(row.get("published_at"), now=context.as_of)
-        if query.recent and age is not None:
-            mult *= 0.55 + 0.9 * math.exp(-age / 400)
+        lately = RECENT if query.recent else TODAY if query.today else None
+        if lately and age is not None:
+            oldest, newer, days = lately
+            mult *= oldest + newer * math.exp(-age / days)
         if filed is not None:
             mult *= filing_factor(query, body, row.get("published_at"), newest.get(series(title)), tables=tables)
         if query.years:
@@ -3794,6 +3798,10 @@ UNANCHORED = 0.5
 SPEAKING = 1.2
 # 问的是对谁做什么、这段里这个词也挨着他的名字写的（_acts_on），整段的分乘这个数。
 ACTING = 1.2
+# 问「最近」的，和问「还卖得动吗」这种眼下的事的（Query.today），旧文章往后排：很久以前登的打几折，今天登的多多少，
+# 过多少天多出来的只剩三成七。
+RECENT = (0.55, 0.9, 400)
+TODAY = (0.8, 0.35, 900)
 # 问两样东西有什么不一样的，「区别、不同、差别、不一样」这一组词的分量。把两家放在一起讲的，常常一个字不提「不同」，
 # 别处顺口写着「不同」的倒很多：算足（1）时「开市客和山姆」第一页丢掉讲毛利、会员费差在哪里的三段；不到 0.1，
 # 「茅台和五粮液」当面问当面答的那段掉到第八。10 组对比的问法、五种分量在正式库上逐段读过，这个数最好。

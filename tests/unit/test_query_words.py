@@ -18,6 +18,7 @@ from researchlib.query_words import (
     half_of,
     means_something,
     named,
+    on_today,
     one_more,
     recut,
     rejoined,
@@ -683,3 +684,18 @@ def test_a_run_of_single_characters_is_searched_as_it_is_written():
     assert run_token([("买", "v"), ("吗", "y")]) == ""
     assert run_token([("底", "n")]) == ""
     assert run_token([("的", "u"), ("了", "u")]) == ""
+
+
+@pytest.mark.parametrize(("text", "named", "today"), [
+    ("苹果在中国还卖得动吗", False, True), ("茅台还能不能提价", False, True), ("滴滴还有没有机会", False, True),
+    ("直播带货还能火多久", False, True), ("这家店为什么还活着", False, True), ("京东外卖怎么样了", False, True),
+    ("白酒见底了吗", False, True),
+    # 往后会怎样，点了是哪一家才算；没点的问的是道理。
+    ("京东做外卖能赚到钱吗", True, True), ("台积电会不会被三星追上", True, True), ("奈飞和迪士尼谁会赢", True, True),
+    ("怎么判断一门生意能不能长久", False, False),
+    # 字一样，问的是别的。
+    ("腾讯还是阿里", True, False), ("还有哪些公司做外卖", True, False), ("还款压力大吗", True, False),
+    ("公司归还了多少借款", True, False), ("公司员工会怎么样", True, False), ("茅台为什么能一直提价", True, False),
+])
+def test_what_is_asked_about_today_is_told_from_what_is_always_so(text, named, today):
+    assert on_today(text, named=named) is today
