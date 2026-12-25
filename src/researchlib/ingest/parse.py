@@ -177,7 +177,7 @@ def _topic_time(node: dict):
 
 _ZSXQ_TAG = re.compile(r"<e\b([^>]*)/?>", re.I)
 _ZSXQ_ATTR = re.compile(r"""(\w+)\s*=\s*["']([^"']*)["']""")
-_ANY_TAG = re.compile(r"<[^>]+>")
+_ANY_TAG = re.compile(r"</?[A-Za-z!][^>]*>")  # 「PE<15」里的是小于号，见 textutil._TAG
 _KEEP_CHARS = re.compile(r"[0-9A-Za-z一-鿿]+")
 # 知识星球导入时接在正文后面的一节。重新导入时只有这一节变了（多了回复）不算改稿，见 revisions.split_comments。
 COMMENTS_MARKER = "\n\n## 评论里的回复\n\n"

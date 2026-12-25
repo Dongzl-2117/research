@@ -981,8 +981,15 @@ def search_text(cleaned: str, title: str) -> str:
 # —— 全库重洗 ——
 
 
-def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False) -> dict:
-    """按当前规则重算 body_text 和原文段落块。body_md 不动。返回各来源改动篇数。"""
+# 一次读这么多篇的全文来比，免得一万多篇一起进内存。
+_PAGE = 200
+
+
+def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False, limit: int | None = None) -> dict:
+    """按当前规则重算 body_text 和原文段落块，只动字变了的那几篇。body_md 不动。返回各来源改动篇数。
+
+    limit 是最多改几篇，剩下的下一次接着改。
+    """
     from researchlib.chunks import COMMIT_EVERY, replace_chunks
 
     where = "WHERE duplicate_of IS NULL AND source_id NOT IN (SELECT id FROM sources WHERE kind = ANY(%s))"
@@ -990,12 +997,12 @@ def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False) -> 
     if source_ids:
         where += " AND source_id = ANY(%s)"
         params.append(source_ids)
-    rows = conn.execute(
-        f"SELECT id, source_id, title, body_md, body_text FROM articles {where} ORDER BY id", params
-    ).fetchall()
+    ids = [row["id"] for row in conn.execute(f"SELECT id FROM articles {where} ORDER BY id", params).fetchall()]
     changed: Counter[str] = Counter()
     seen: Counter[str] = Counter()
-    for row in rows:
+    for row in _pages(conn, ids):
+        if limit is not None and sum(changed.values()) >= limit:
+            break
         seen[row["source_id"]] += 1
         cleaned = clean_article(conn, row["id"], row["source_id"], row["body_md"])
         text = search_text(cleaned, row["title"])
@@ -1015,6 +1022,14 @@ def rewash(conn, source_ids: list[str] | None = None, dry_run: bool = False) -> 
     return {"articles": dict(seen), "changed": dict(changed)}
 
 
+def _pages(conn, ids: list[int]):
+    for start in range(0, len(ids), _PAGE):
+        yield from conn.execute(
+            "SELECT id, source_id, title, body_md, body_text FROM articles WHERE id = ANY(%s) ORDER BY id",
+            (ids[start : start + _PAGE],),
+        ).fetchall()
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import json
@@ -1027,12 +1042,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="按清洗规则重算全库文章的检索文字和段落块（body_md 不动）")
     parser.add_argument("--source", action="append", help="只洗这个来源，可重复")
     parser.add_argument("--dry-run", action="store_true", help="只数会改多少篇，不写库")
+    parser.add_argument("--limit", type=int, help="最多改这么多篇，剩下的下一次接着改（默认不限）")
     args = parser.parse_args(argv)
     conn = prepare(Settings.from_env())
     try:
         # 改了字的段落当场算向量，和新字一起提交；算不出来就停下，不留下只能按字面找到的段落。
         with all_or_nothing():
-            report = rewash(conn, args.source, args.dry_run)
+            report = rewash(conn, args.source, args.dry_run, args.limit)
     except EmbeddingError as exc:
         conn.rollback()
         print(
@@ -1044,6 +1060,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
     print(json.dumps(report, ensure_ascii=False))
+    if report["changed"] and not args.dry_run:
+        print(f"夜间统计 重切 {sum(report['changed'].values())} 篇", file=sys.stderr)
     return 0
 
 

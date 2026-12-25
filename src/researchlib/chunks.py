@@ -137,12 +137,8 @@ def make_chunks(title: str, body_md: str) -> list[tuple[str, str]]:
 
 
 def replace_chunks(conn, article_id: int, title: str, body_md: str) -> int:
-    """原文的块。译文的块（lang = 'zh'）不动，译文重写时另行重切。切之前先去掉归档头和引流尾巴。
-
-    新块的向量在同一个事务里配齐（embeddings.sync_article），和新块一起提交。
-    """
+    """原文的块。译文的块（lang = 'zh'）不动，译文重写时另行重切。切之前先去掉归档头和引流尾巴。"""
     from researchlib.boilerplate import clean_article
-    from researchlib.embeddings import sync_article
     from researchlib.filings import is_filing
 
     row = conn.execute("SELECT source_id, raw_meta FROM articles WHERE id = %s", (article_id,)).fetchone()
@@ -160,6 +156,20 @@ def replace_chunks(conn, article_id: int, title: str, body_md: str) -> int:
         if row is not None:
             body_md = clean_article(conn, article_id, row["source_id"], body_md)
         chunks = make_chunks(title, body_md)
+    swap_chunks(conn, article_id, chunks)
+    if filing:
+        # 财报区、公司页要的数写着在第几段，段落换了就跟着重认。
+        from researchlib.filings.books import record
+
+        cut = [{"heading": heading, "body": text} for heading, text in chunks]
+        record(conn, article_id, title, row["raw_meta"], cut)
+    return len(chunks)
+
+
+def swap_chunks(conn, article_id: int, chunks: list[tuple[str, str]]) -> None:
+    """这篇原文的块换成 chunks（小标题, 字），和指着它们的东西一起换，由调用方提交。"""
+    ords = (0, TRANSLATION_ORD_BASE)
+    cited = _cited(conn, article_id, ords)
     conn.execute("DELETE FROM article_chunks WHERE article_id = %s AND lang = ''", (article_id,))
     if chunks:
         with conn.cursor() as cur:
@@ -167,14 +177,42 @@ def replace_chunks(conn, article_id: int, title: str, body_md: str) -> int:
                 "INSERT INTO article_chunks (article_id, ord, heading, body) VALUES (%s, %s, %s, %s)",
                 [(article_id, index, heading, text) for index, (heading, text) in enumerate(chunks)],
             )
-    if filing:
-        # 财报区、公司页要的数写着在第几段，段落换了就跟着重认。
-        from researchlib.filings.books import record
+    _cite_again(conn, article_id, cited, [(index, "", text) for index, (_heading, text) in enumerate(chunks)])
+    carry_along(conn, article_id, ords)
 
-        cut = [{"heading": heading, "body": text} for heading, text in chunks]
-        record(conn, article_id, title, row["raw_meta"], cut)
-    sync_article(conn, article_id, (0, TRANSLATION_ORD_BASE))
-    return len(chunks)
+
+def carry_along(conn, article_id: int, ords: tuple[int, int]) -> None:
+    """这一段块号里的块换好了，提交之前调：字没变的块带着自己的分和向量走，变了的当场算向量，分留给夜里打。"""
+    from researchlib.embeddings import sync_article
+    from researchlib.mechanism import keep_scores
+
+    keep_scores(conn, article_id, ords)
+    sync_article(conn, article_id, ords)
+
+
+def _cited(conn, article_id: int, ords: tuple[int, int]) -> list[dict]:
+    """这一段块号里，哪几条公司判断的原句指着哪一块。重切之前记下。"""
+    return conn.execute(
+        "SELECT v.company_id, v.quote, c.anchor FROM company_views v"
+        " LEFT JOIN article_chunks c ON c.article_id = v.article_id AND c.ord = v.chunk_ord"
+        " WHERE v.article_id = %s AND v.chunk_ord >= %s AND v.chunk_ord < %s",
+        (article_id, *ords),
+    ).fetchall()
+
+
+def _cite_again(conn, article_id: int, cited: list[dict], chunks: Sequence[tuple[int, str, str]]) -> None:
+    """块号会被复用：按原句在新切的块里重新找，不能让旧号悄悄指向邻块。chunks 是（块号, 锚点, 字）。"""
+    from researchlib.claims import source_quote
+
+    for reference in cited:
+        wanted = reference["quote"] or ""
+        matches = [(ord_, anchor) for ord_, anchor, text in chunks if source_quote(text, wanted)]
+        # 同一句仍在原图时优先原图；重叠句去重到前图后，只链到确实含原句的那一块。
+        matches.sort(key=lambda item: item[1] != (reference["anchor"] or ""))
+        conn.execute(
+            "UPDATE company_views SET chunk_ord = %s WHERE article_id = %s AND company_id = %s",
+            (matches[0][0] if matches else None, article_id, reference["company_id"]),
+        )
 
 
 # 译文的块和原文的块放在同一张表里，块号从这里起，和原文的块号（最多 MAX_CHUNKS）不会撞。
@@ -341,9 +379,7 @@ def make_chunks_from_html(body_html: str) -> list[tuple[str, str, str]]:
 
 
 def replace_translation_chunks(conn, article_id: int) -> int:
-    """按这篇的中文译文重切译文块。没有译文就只删旧的。新块的向量在同一个事务里配齐。"""
-    from researchlib.embeddings import sync_article
-
+    """按这篇的中文译文重切译文块。没有译文就只删旧的。"""
     conn.execute("DELETE FROM article_chunks WHERE article_id = %s AND lang = 'zh'", (article_id,))
     row = conn.execute(
         "SELECT body_html FROM article_translations WHERE article_id = %s AND lang = 'zh'", (article_id,)
@@ -360,7 +396,7 @@ def replace_translation_chunks(conn, article_id: int) -> int:
                     for index, (heading, text, anchor) in enumerate(chunks)
                 ],
             )
-    sync_article(conn, article_id, (TRANSLATION_ORD_BASE, OCR_ORD_BASE))
+    carry_along(conn, article_id, (TRANSLATION_ORD_BASE, OCR_ORD_BASE))
     return len(chunks)
 
 
@@ -455,15 +491,8 @@ def _article_ocr_chunks(conn, article_id: int, host: str = "") -> list[tuple[str
 
 def replace_ocr_chunks(conn, article_id: int) -> int:
     """按这篇挂着的图片和已经识别出的字重切图片文字块。重复的那一份不切。"""
-    from researchlib.claims import source_quote
-
-    # 块号会被复用。先记下观点的原图，再按原句匹配新块，不能让旧号悄悄指向邻图。
-    references = conn.execute(
-        "SELECT v.company_id, v.quote, c.anchor FROM company_views v"
-        " LEFT JOIN article_chunks c ON c.article_id = v.article_id AND c.ord = v.chunk_ord"
-        " WHERE v.article_id = %s AND v.chunk_ord >= %s AND v.chunk_ord < %s",
-        (article_id, OCR_ORD_BASE, OCR_ORD_BASE + MAX_CHUNKS),
-    ).fetchall()
+    ords = (OCR_ORD_BASE, OCR_ORD_BASE + MAX_CHUNKS)
+    cited = _cited(conn, article_id, ords)
     conn.execute("DELETE FROM article_chunks WHERE article_id = %s AND lang = 'ocr'", (article_id,))
     article = conn.execute(
         "SELECT a.duplicate_of, s.author FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = %s",
@@ -484,23 +513,8 @@ def replace_ocr_chunks(conn, article_id: int) -> int:
                     for index, (anchor, text) in enumerate(chunks)
                 ],
             )
-    for reference in references:
-        wanted = reference["quote"] or ""
-        matches = [
-            (index, anchor) for index, (anchor, text) in enumerate(chunks)
-            if source_quote(text, wanted)
-        ]
-        # 同一句仍在原图时优先原图；重叠句去重到前图后，只链到确实含原句的那一块。
-        matches.sort(key=lambda item: item[1] != reference["anchor"])
-        ordinal = OCR_ORD_BASE + matches[0][0] if matches else None
-        conn.execute(
-            "UPDATE company_views SET chunk_ord = %s WHERE article_id = %s AND company_id = %s",
-            (ordinal, article_id, reference["company_id"]),
-        )
-    # 新块的向量在同一个事务里配齐，和新块一起提交。
-    from researchlib.embeddings import sync_article
-
-    sync_article(conn, article_id, (OCR_ORD_BASE, OCR_ORD_BASE + MAX_CHUNKS))
+    _cite_again(conn, article_id, cited, [(OCR_ORD_BASE + index, *chunk) for index, chunk in enumerate(chunks)])
+    carry_along(conn, article_id, ords)
     return len(chunks)
 
 

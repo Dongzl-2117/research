@@ -79,6 +79,41 @@ _STALE_CHUNK = (
 )
 
 
+def keep_scores(conn, article_id: int, ords: tuple[int, int]) -> None:
+    """这一段块号（含头不含尾）里的块刚重切过，提交之前调：字没变的块带着自己的分走，块号挪了也认。
+
+    分按块号存、按指纹认。前面少切一块，后面每一块的号都挪一位，以前整篇都算没打过，要花钱重打一遍。
+    和 embeddings.sync_article 一个做法。
+    """
+    span = {"article": article_id, "lo": ords[0], "hi": ords[1]}
+    scored = {row["ord"]: row for row in conn.execute(
+        "SELECT ord, chunk_hash, score, prompt_version, model, scored_at FROM chunk_mechanism"
+        " WHERE article_id = %(article)s AND ord >= %(lo)s AND ord < %(hi)s", span).fetchall()}
+    if not scored:
+        return
+    known = {row["chunk_hash"]: row for row in sorted(
+        scored.values(), key=lambda row: (row["prompt_version"], row["scored_at"]))}
+    chunks = conn.execute(
+        f"SELECT c.ord, {chunk_hash_sql('c')} AS chunk_hash FROM article_chunks c"
+        " WHERE c.article_id = %(article)s AND c.ord >= %(lo)s AND c.ord < %(hi)s", span).fetchall()
+    moved = [
+        {**known[chunk["chunk_hash"]], "article": article_id, "ord": chunk["ord"]} for chunk in chunks
+        if chunk["chunk_hash"] in known and scored.get(chunk["ord"], {}).get("chunk_hash") != chunk["chunk_hash"]
+    ]
+    if moved:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO chunk_mechanism (article_id, ord, chunk_hash, score, prompt_version, model, scored_at)
+                VALUES (%(article)s, %(ord)s, %(chunk_hash)s, %(score)s, %(prompt_version)s, %(model)s, %(scored_at)s)
+                ON CONFLICT (article_id, ord) DO UPDATE SET
+                  chunk_hash = EXCLUDED.chunk_hash, score = EXCLUDED.score,
+                  prompt_version = EXCLUDED.prompt_version, model = EXCLUDED.model, scored_at = EXCLUDED.scored_at
+                """,
+                moved,
+            )
+
+
 def pending_articles(
     conn, source_ids: list[str], limit: int | None, *, cooling: bool = False, article_ids: list[int] | None = None
 ):

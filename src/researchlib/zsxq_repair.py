@@ -20,7 +20,7 @@ import re
 import sys
 
 from researchlib.boilerplate import clean_markdown, image_hashes, profile_for
-from researchlib.chunks import make_chunks
+from researchlib.chunks import make_chunks, swap_chunks
 from researchlib.digest import enough_text_sql
 from researchlib.duplicates import fingerprint, store_fingerprint
 from researchlib.followups import KIND_TITLE, clear_followup, queued_ids
@@ -79,15 +79,7 @@ def _chrome_under_host(text: str) -> bool:
 def _rewrite_chunks(conn, article_id: int, title: str, body_md: str, profile, hashes) -> None:
     from researchlib.embeddings import sync_article
 
-    cleaned = clean_markdown(body_md, profile, hashes)
-    chunks = make_chunks(title, cleaned)
-    conn.execute("DELETE FROM article_chunks WHERE article_id = %s AND lang = ''", (article_id,))
-    if chunks:
-        with conn.cursor() as cur:
-            cur.executemany(
-                "INSERT INTO article_chunks (article_id, ord, heading, body) VALUES (%s, %s, %s, %s)",
-                [(article_id, index, heading, text) for index, (heading, text) in enumerate(chunks)],
-            )
+    swap_chunks(conn, article_id, make_chunks(title, clean_markdown(body_md, profile, hashes)))
     # 标题改了，译文块和图片文字块的向量也对不上了（向量的输入带标题）：整篇一起配齐，和新块一起提交。
     sync_article(conn, article_id)
 

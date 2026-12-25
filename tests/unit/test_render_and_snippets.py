@@ -3,6 +3,7 @@ from html.parser import HTMLParser
 
 import pytest
 
+from researchlib.ingest.parse import zsxq_text
 from researchlib.ocr import append_ocr, compose_ocr_text
 from researchlib.ocr_units import ImageText, normalize_units
 from researchlib.render import (
@@ -131,6 +132,20 @@ def test_image_file_names_and_empty_links_are_not_text():
     assert markdown_to_text("![腾讯收入结构.png](https://example.com/x.png)") == "腾讯收入结构.png"
     assert markdown_to_text("![Revenue mix 2026.svg](https://example.com/x.svg)") == "Revenue mix 2026.svg"
     assert markdown_to_text("![" + "a" * 64 + ".png](https://example.com/x.png)") == ""
+
+
+def test_a_less_than_sign_is_not_a_tag():
+    """「<1%」以前当成标签，一直丢到后面的下一个「>」，那常常是引文行首的一个，中间整段都搜不到。"""
+    md = (
+        "> 这门生意的毛利率 <1%，靠周转活着。\n>\n> 净利率 <= 0.5% 的也有。\n\n1+1<2 的合作不做，回报要 > 10%。\n\n"
+        "《<青石的力量>》<b>值得</b>读<br/>三遍<!-- 归档 -->。"
+    )
+    assert markdown_to_text(md) == (
+        "这门生意的毛利率 <1%，靠周转活着。\n净利率 <= 0.5% 的也有。\n\n1+1<2 的合作不做，回报要 > 10%。\n\n"
+        "《<青石的力量>》 值得 读 三遍 。"
+    )
+    assert zsxq_text('毛利率<15%的不看<e type="hashtag" title="%23%E7%94%9F%E6%84%8F%23" />，ROE>20%的多看') == (
+        "毛利率<15%的不看#生意#，ROE>20%的多看")
 
 
 def test_times_sign_in_formulas_is_not_italics():
