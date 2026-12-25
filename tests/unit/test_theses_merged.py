@@ -58,8 +58,12 @@ def test_the_one_named_in_the_disagreement_stays():
             "sources": _cited(support=[1, 2], oppose=[3])}
     [found] = theses.validate_theses([item], views)
     assert (found["for"], found["against"]) == ([1, 2], [3]) and found["disagreement"] == item["disagreement"]
-    # 那篇主要在讲别的，原话对不上就不摆；另外挑过一句正好在说这件事的，摆挑的。
+    # 那篇主要在讲别的，原话对不上就不摆，只写着公司名的也不算对上；另外挑过一句正好在说这件事的，摆挑的。
     assert [line[:2] for line in found["evidence"]] == ["v1", "v2"]
+    item["title"] = "Wangfu 的酱油靠老客户就能涨价"
+    views[2]["quote"] = "Wangfu 隔壁新开的铺子便宜两成"
+    [found] = theses.validate_theses([item], views, "Wangfu")
+    assert [line[:2] for line in found["evidence"]] == ["v1", "v2"] and found["against"] == [3]
     [found] = theses.validate_theses([item | {"said": {"3": ["涨价的铺子留不住街坊", ""]}}], views)
     assert "v3：涨价的铺子留不住街坊" in found["evidence"]
     [found] = theses.validate_theses([item | {"disagreement": ""}], views)

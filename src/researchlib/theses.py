@@ -133,10 +133,11 @@ UPDATE = """
   多半是这样：换个说法、多举一个例子、数大一点小一点，都算没多说出什么。
 - 新观点让那一条写的不对了，或者多说出了要紧的（有了结果，给出了时间、条件），或者结论正好相反：再把要改的那几样
   （judgment、mechanism、changes、disagreement）照上面的规则重写，不用改的不写，夹着的英文译成中文。judgment 写现在的
-  情况，原来怎样写进 changes；changes 接着上次写的往下写，不超过两百字，写不下就把早年的几句并成一句。judgment 改了，
-  上次引过的几篇里站的边跟着变了的，也写进 sources。标题说的事已经不是那样了，才交新的 title，标题还说得通就不写。
+  情况，原来怎样写进 changes；changes 接着上次写的往下写，照日子先后，不超过两百字，写不下就把早年的几句并成一句。
+  judgment 改了，上次引过的几篇里站的边跟着变了的，也写进 sources。标题说的事已经不是那样了，才交新的 title，标题还
+  说得通就不写。
 - 上次那句分歧争的事已经有了结果的（人回来了、价降了、项目停了）：加上 "settled": true，结果写进 changes。结果出来
-  以前说的话，不管是谁的，都不再写成分歧。
+  以前说的话，不管是谁的，都不再写成分歧，写进 changes 也放在结果前面。
 - 至少两篇新观点讲出了同一件上次没有的要紧事，照规则 5 够单独成一条的：交一条新的，字段写全，不写 no，旧观点里讲这件
   事的编号也放进 sources。换个说法重讲上次某一条的，和上次某一条正好相反的，都算在那一条里（相反的写进它的
   disagreement），不另加。连上次的一共最多 MAX 条，满了就不加。
@@ -435,8 +436,9 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
 
     英文原话和中文的论点没有共同的字，多半对不上：摆不满时照它的中文（``quote_chinese.pair``）补，像得多的在前。
     写了分歧的，给另一边留 ``OTHER_SIDE`` 个位置：照先后取，认同的一多就占满了，点开看不到不同意的那位怎么说。分歧里点了
-    名的两边都排在前面，判断对得上的，原话不用再对字；判断也对不上的（那篇主要在讲别的），留着出处，不摆原话。另外挑过
-    正好在说这件事的一句的（said，见 ``claim_quotes``），摆那一句；不认同的几篇是照分歧那句话挑的，分歧没了就不摆挑的。
+    名的两边都排在前面，判断对得上的，原话不用再对字；判断也对不上的（那篇主要在讲别的），原话去掉公司名还对得上才摆，
+    不然只留出处。另外挑过正好在说这件事的一句的（said，见 ``claim_quotes``），摆那一句；不认同的几篇是照分歧那句话
+    挑的，分歧没了就不摆挑的。
     """
     thesis_text = f"{item['title']} {item['judgment']} {item['mechanism']}"
     apart = {*item["against"], *item["mixed"]} if item["disagreement"] else set()
@@ -455,8 +457,8 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
         if not quote_ok(quote):
             continue
         line = (f"v{ref}：{quote}", chinese, str(angle.get("quote_from") or ""))
-        told = ref in named and match_score(thesis_text, angle.get("judgment") or "", company) >= MIN_MATCH_SCORE
-        if told or match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
+        close = match_score(thesis_text, angle.get("judgment") or "", company) >= MIN_MATCH_SCORE
+        if (ref in named and close) or match_score(thesis_text, quote, "" if close else company) >= MIN_MATCH_SCORE:
             lines.append((ref, line))
         elif (score := match_score(thesis_text, chinese, company)) >= TRANSLATED_MATCH_SCORE:
             more.append((-score, ref, line))
