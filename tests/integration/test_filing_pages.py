@@ -611,7 +611,7 @@ def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int 
         return json.dumps(data, ensure_ascii=False), "synthetic"
 
     monkeypatch.setattr(in_their_words, "chat", chat)
-    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about, patient, names, before: (
+    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about, patient, names, beside: (
         dict.fromkeys(texts, "货不归我们，卖家直接发给买家。"), {}))
 
 
@@ -768,8 +768,8 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     translates, asked = ask_chinese.translated, []
 
     def fails(why: str) -> None:
-        def translated(_settings, texts, _usage, *, about, patient, names, before):
-            asked.append((about, before))
+        def translated(_settings, texts, _usage, *, about, patient, names, beside):
+            asked.append((about, beside))
             return {}, {"wrong": dict.fromkeys(map(str, texts), [why])}
 
         monkeypatch.setattr(ask_chinese, "translated", translated)
@@ -786,7 +786,7 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     for _night in range(in_their_words.CHINESE_TRIES):
         assert in_their_words.main([]) == 0
     assert "公司自述：要配中文 1 家" in capsys.readouterr().out and f"{NAME}的公司页最前面" in asked[1][0]
-    assert asked[0] == asked[1] and [front[:1] for front in asked[1][1].values()] == ["["]
+    assert asked[0] == asked[1] and [front["上文"][:1] for front in asked[1][1].values()] == ["["]
     assert len(asked) == in_their_words.CHINESE_TRIES + 2  # 挑的时候一次，每晚一次
     assert FEE_WORDS in block() and spoken not in block()
     monkeypatch.setattr(ask_chinese, "translated", translates)
@@ -810,7 +810,7 @@ def test_a_short_name_is_translated_with_its_full_name(conn, client, told, monke
     choosing(monkeypatch, told["asked"], PICKED[0], ("抽成", unclear), ("以顾客为中心", SLOGAN))
     asked = []
 
-    def translated(_settings, texts, _usage, *, about, patient, names, before):
+    def translated(_settings, texts, _usage, *, about, patient, names, beside):
         asked.append(names)
         return dict.fromkeys(texts, f"雨具分部第{len(asked)}次的译文。"), {}
 
@@ -829,7 +829,7 @@ def test_chinese_that_never_comes_out_right_is_given_up(conn, client, told, monk
     choosing(monkeypatch, told["asked"], *PICKED)
     asked = []
 
-    def translated(_settings, texts, _usage, *, about, patient, names, before):
+    def translated(_settings, texts, _usage, *, about, patient, names, beside):
         asked.append(texts)
         return {}, {"wrong": {"3": ["原文里没有 21%"]}}
 

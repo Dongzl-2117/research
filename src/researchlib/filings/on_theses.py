@@ -14,12 +14,12 @@ from operator import itemgetter
 
 from researchlib import theses as thesis_map
 from researchlib.config import Settings
-from researchlib.filings import short_names
 from researchlib.filings.in_their_words import (
     COPYING,
     Passage,
     choose,
     due,
+    for_chinese,
     in_chinese,
     latest,
     neat,
@@ -140,9 +140,9 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     asked = "\n\n".join([job["title"], "# 作者们的看法", *views, "# 公司自己写的话"])
     found = pick(settings, PROMPT, asked, passages, usage, _numbered(names))
     words, why = choose(settings, CHOOSE, job["title"], views, found.words, usage, itemgetter("said"))
-    own = short_names.own(conn, read(passages), [one["said"] for one in words])
     wrong = found.wrong + in_chinese(
-        settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()), names=own)
+        settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()),
+        **for_chinese(conn, settings, read(passages), words))
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": read(passages), "theses": names,
         "status": "draft" if draft else "ok", "words": words, "stats": {"usage": usage, "wrong": wrong, **why}})

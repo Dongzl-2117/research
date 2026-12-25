@@ -28,7 +28,7 @@ import json
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
 from string import ascii_uppercase
@@ -43,7 +43,7 @@ from researchlib.db import prepare
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.filings import RELATIONS as TALKS
 from researchlib.filings import TALK as INTERVIEWS
-from researchlib.filings import books, calls, glossary, short_names, told
+from researchlib.filings import books, calls, glossary, in_full, short_names, told
 from researchlib.filings.books import Filing, Paper
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.ledger import YEAR
@@ -506,17 +506,27 @@ def ahead(one: Mapping) -> str:
     return f"{f'[{heading}] ' if heading else ''}{front}".strip()
 
 
+def for_chinese(conn, settings: Settings, filings: Collection[int], words: Sequence[Mapping]) -> dict:
+    """译的时候一起给、要到库里取的两样（in_chinese 的 names、whole）。"""
+    given = {
+        "names": short_names.own(conn, filings, [one["said"] for one in words]),
+        "whole": in_full.near(conn, settings, words)}
+    conn.commit()  # 等模型的时候不占着事务
+    return given
+
+
 def in_chinese(
     settings: Settings, about: str, words: Sequence[dict], usage: dict, learn: Sequence[str] = (), *,
-    names: Mapping[str, str] | None = None, again: bool = False,
+    names: Mapping[str, str] | None = None, whole: Mapping[int, str] | None = None, again: bool = False,
 ) -> list[str]:
     """英文的几处配上中文（zh），配好的不动；again 是配好的也重译。返回没译成的各是为什么；没译成的页面上只摆英文。
 
     about 说这几处摆在哪、为什么摆；learn 是定稿时读过整份写下的大意，一处一句。只给译的人看那一句原文，说得省的会译
     反：「sell to third-party customers at more advantageous rates」是卖得更贵，译成了「更优惠的价格」（12-25 英伟达）；
     电话会上的「What we provided here in Q4 is our bottom」不知道是哪个数，上文问的是毛利率，一起给（ahead）。names 是
-    公司自己起的简称和全称（short_names.own）。
+    公司自己起的简称和全称（short_names.own），whole 是全文译过的那几段译稿（in_full.near）。
     """
+    whole = whole or {}
     english = {
         at: noted_in(one["said"], one["text"]) for at, one in enumerate(words, start=1)
         if is_english(one["said"]) and (again or not one["zh"])}
@@ -526,7 +536,7 @@ def in_chinese(
     items = "\n".join("。".join(filter(None, [f"第 {at} 处：{words[at - 1]['name']}", gist.get(at)])) for at in english)
     chinese, told_ = ask_chinese.translated(
         settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True, names=names,
-        before={at: ahead(words[at - 1]) for at in english})
+        beside={at: {"上文": ahead(words[at - 1]), **({"译稿": whole[at]} if at in whole else {})} for at in english})
     for at, text in chinese.items():
         words[at - 1]["zh"] = text
     return [f"第 {at} {_NO_CHINESE}{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
@@ -684,9 +694,9 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
         settings, CHOOSE, job["title"], [f"## {point}" for point in found.points], found.words, usage)
     if len(words) < ENOUGH <= len((latest(conn, job["id"]) or {"words": ()})["words"]):
         raise LLMError(f"这次只挑出 {len(words)} 处，页面上照旧用上一次的")
-    names = short_names.own(conn, read(passages), [one["said"] for one in words])
     wrong = found.wrong + in_chinese(
-        settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()), names=names)
+        settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()),
+        **for_chinese(conn, settings, read(passages), words))
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": read(passages), "status": "draft" if draft else "ok",
         "words": words, "stats": {"usage": usage, "wrong": wrong, "points": found.points, **why}})
@@ -728,10 +738,9 @@ def fill(
                 "SELECT heading FROM article_chunks WHERE article_id = %s AND ord = %s AND lang = '' AND body = %s",
                 (one["article_id"], one["ord"], one["text"])).fetchone()
             one["heading"] = as_filed(place["heading"] or "") if place else ""
-    names = short_names.own(conn, row["filings"], [one["said"] for one in words])
-    conn.commit()  # 等模型的时候不占着事务
     wrong = in_chinese(
-        settings, part.about.format(job["title"]), words, usage, stats.get("kept", ()), names=names, again=again)
+        settings, part.about.format(job["title"]), words, usage, stats.get("kept", ()),
+        **for_chinese(conn, settings, row["filings"], words), again=again)
     before = [one for one in stats.get("wrong", ()) if _NO_CHINESE not in one]
     answered = not any(ask_chinese.NO_REPLY in one for one in wrong)
     now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered}

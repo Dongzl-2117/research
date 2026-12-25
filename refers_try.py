@@ -7,7 +7,7 @@ from researchlib import ask_chinese as zh
 from researchlib.config import Settings
 from researchlib.db import connect
 from researchlib.filings import in_their_words as w
-from researchlib.filings import on_theses, short_names
+from researchlib.filings import on_theses
 from researchlib.filings.glossary import as_filed
 
 TIMES = int(sys.argv[1])
@@ -26,7 +26,8 @@ zh._asked = watched
 
 
 def one(job):
-    name, part, about, words, learn, names, _time = job
+    name, part, about, words, learn, given, _time = job
+    names, whole = given["names"], given["whole"]
     english = {at: w.noted_in(x["said"], x["text"]) for at, x in enumerate(words, 1) if w.is_english(x["said"])}
     gist = dict(enumerate(learn, 1))
     items = "\n".join("。".join(filter(None, [
@@ -34,7 +35,7 @@ def one(job):
     seen.rounds, usage = [], {}
     done, told = zh.translated(
         settings, english, usage, about=f"{about}{w.IN_CHINESE}{items}", patient=True, names=names,
-        before={at: w.ahead(words[at - 1]) for at in english})
+        beside={at: {"上文": w.ahead(words[at - 1]), **({"译稿": whole[at]} if at in whole else {})} for at in english})
     return name, part, done, told, seen.rounds, usage
 
 
@@ -51,9 +52,10 @@ with connect(settings) as conn:
                     "SELECT heading FROM article_chunks WHERE article_id = %s AND ord = %s AND lang = '' AND body = %s",
                     (x["article_id"], x["ord"], x["text"])).fetchone()
                 x["heading"] = as_filed(place["heading"] or "") if place else ""
-            names = short_names.own(conn, row["filings"], [x["said"] for x in row["words"]])
+            given = w.for_chinese(conn, settings, row["filings"], row["words"])
             rows[name, part] = row["words"]
-            jobs += [(name, part, about.format(name), row["words"], row["stats"].get("kept", ()), names, time)
+            print(name, part, "有译稿的：", {at: text[:200] for at, text in given["whole"].items()})
+            jobs += [(name, part, about.format(name), row["words"], row["stats"].get("kept", ()), given, time)
                      for time in range(TIMES)]
 with ThreadPoolExecutor(14) as pool:
     results = list(pool.map(one, jobs))
