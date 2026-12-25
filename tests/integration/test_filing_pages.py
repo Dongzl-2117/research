@@ -394,6 +394,22 @@ def test_another_quarter_called_this_one_is_translated_again(conn, client, in_en
     assert in_chinese.main([]) == 0 and len(in_english) == 2
 
 
+OF_A_SEGMENT = "primarily due to 12% more stores that our UoS segment opened in the quarter."
+
+
+@pytest.mark.parametrize("in_english", [OF_A_SEGMENT], indirect=True)
+def test_a_short_name_copied_into_the_chinese_is_translated_again(conn, client, in_english, monkeypatch):
+    """公司自己起的简称照抄在存着的译文里：下一次跑的时候连全称一起给，重译。页面上照旧先用旧的。"""
+    in_chinese._save(conn, OF_A_SEGMENT, "主要是UoS新开的门店多了12%。", "")
+    conn.commit()
+    monkeypatch.setattr(short_names, "own", lambda _conn, _articles, _texts: {"UoS": "Umbrellas of Sorts"})
+    assert "主要是UoS新开的门店多了12%。" in reason(conn, client)
+    translating(monkeypatch, in_english, {"1": "主要是雨具分部（UoS）新开的门店多了12%。"})
+    assert in_chinese.main([]) == 0 and "UoS 是 Umbrellas of Sorts。" in in_english[0][0]
+    assert "主要是雨具分部（UoS）新开的门店多了12%。" in reason(conn, client)
+    assert in_chinese.main([]) == 0 and len(in_english) == 1
+
+
 def test_no_reply_is_not_a_try(conn, client, in_english, monkeypatch, capsys):
     translating(monkeypatch, in_english, *[LLMError("合成的断网")] * 2)
     assert in_chinese.main([]) == 0
