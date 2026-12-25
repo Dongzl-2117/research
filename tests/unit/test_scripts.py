@@ -234,12 +234,11 @@ def test_filings_are_crawled_once_a_day():
     assert (ROOT / "scripts" / "install-launchd.sh").read_text(encoding="utf-8").count("crawl-filings") >= 4
 
 
-def test_nightly_theses_disabled_by_default():
-    """论点夜间步骤默认关：没设 THESES_ENABLED=1 时不跑 research-theses。"""
+def test_nightly_theses_are_only_updated_a_few_at_a_time():
+    """夜里只把新判断并进现有的论点（--refresh），每晚有家数上限，设 0 不跑；从来不在夜里从头重算全部。"""
     source = (ROOT / "scripts" / "nightly.sh").read_text(encoding="utf-8")
-    assert 'THESES_ENABLED="${THESES_ENABLED:-0}"' in source
-    assert 'if [ "$THESES_ENABLED" = "1" ]; then' in source
-    assert "research-theses" in source
+    assert 'if [ "$THESES_LIMIT" -gt 0 ] 2>/dev/null; then' in source
+    assert re.findall(r"research-theses.*", source) == ['research-theses --refresh --limit "$THESES_LIMIT"']
     # 默认关时 status_ok 不硬编码带「论点」。
     assert 'status_ok "外链图片、观点、摘要、论点' not in source
 

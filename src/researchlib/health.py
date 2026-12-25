@@ -49,6 +49,8 @@ TASKS: dict[str, tuple[str, timedelta | None]] = {
     "translate-resign": ("中英对照重签", None),
     # 每晚问一次还够用几天（researchlib.llm_balance）。快用完了记成失败；连着三晚没问到算太久没成功。
     "llm-balance": ("DeepSeek 余额", timedelta(hours=80)),
+    # 夜里更新「主要论点」这个月花了多少、到没到上限（researchlib.theses_spend）。到了上限不算出问题。
+    "theses": ("主要论点更新", None),
 }
 # LLM 连续失败这么多次才提示；凭证不可用（拿不到 key 或登录失效）马上提示。
 LLM_FAILURES_TO_WARN = 3
@@ -232,6 +234,9 @@ def summary(data_dir: Path, zone_name: str, now: datetime | None = None) -> dict
         if isinstance(data.get("days_left"), int):
             # 模型余额照最近的用法还够几天；还剩多少钱在 research-status 里。
             entry["days_left"] = data["days_left"]
+        if task == "theses":
+            # 这个月花了多少美元、上限多少、到了上限还有几家等下个月、最近一晚几家没答好（旧的照旧摆着）。
+            entry.update({name: data[name] for name in ("spent_usd", "limit_usd", "waiting", "failed") if name in data})
         tasks.append(entry)
     llm = read_status(data_dir, "llm")
     if llm is not None:

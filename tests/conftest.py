@@ -107,8 +107,9 @@ def conn(settings):
     # 不挂在 articles 上的几张表也清掉：文章 id 会从 1 重新编号，上一轮留下的失败记录、论点、
     # 下载和识别结果会串到这一轮。
     connection.execute(
-        "TRUNCATE articles, llm_answers, llm_failures, company_theses, company_reports, filing_chinese, filing_words,"
-        " thesis_words, subject_words, image_fetches, image_texts, link_targets RESTART IDENTITY CASCADE"
+        "TRUNCATE articles, llm_answers, llm_failures, company_theses, company_theses_past, company_reports,"
+        " filing_chinese, filing_words, thesis_words, subject_words, image_fetches, image_texts, link_targets"
+        " RESTART IDENTITY CASCADE"
     )
     connection.commit()
     # 检索的词频和块数缓存十分钟，是进程级的；每个测试换了一批文章，上一个测试的统计不能沿用。
