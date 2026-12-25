@@ -42,6 +42,8 @@ def run(mode, names):
         conn.commit()
         rows = retrieval.load_company_rows(conn)
         for text in dict.fromkeys(text for name in names for text in texts(conn, name)):
+            if mode == "why":
+                retrieval.reset_stats_cache()
             begun = time.monotonic()
             query = retrieval.analyze(conn, text, sources, company_rows=rows, literal=True)
             spent = time.monotonic() - begun
@@ -50,6 +52,10 @@ def run(mode, names):
                 ("*" if getattr(term, "named", False) and not term.person else "") + "=".join(term.forms)
                 for term in query.terms if not term.aside
             ]
+            if mode == "why":
+                counted = {key.partition(":")[2]: found for key, (found, _at) in retrieval._df_cache.items()}
+                print("数", json.dumps([text, counted], ensure_ascii=False), flush=True)
+                continue
             if mode == "read":
                 print(json.dumps([text, read, round(spent * 1000)], ensure_ascii=False), flush=True)
                 continue

@@ -12,3 +12,4 @@ PYTHONPATH=$old python $py page /tmp/changed > /tmp/p1 &
 PYTHONPATH=$new python $py page /tmp/changed > /tmp/p2
 wait
 python $py join /tmp/p1 /tmp/p2
+PYTHONPATH=$new python $py why /tmp/changed

@@ -40,6 +40,8 @@ THEN = frozenset("就才")
 EMPTY = frozenset("是有能会要想敢肯来去还都也又很最更太越挺把被让给在就才了着过的得")
 # 「是门好生意」「一家好公司」的量词，不和后面的字并。
 MEASURES = frozenset("门家个种位款类场笔份")
+# 说得含糊的多少。「跌了一半」的「一半」不算。
+VAGUE = frozenset(("一下", "一些", "一点", "很多", "许多", "不少"))
 # 跟在动词后面说做成没做成、往哪边去：「做起来」「打下来」连着前面那个字找，光一个「起来」什么也没说。
 AFTER = frozenset((
     "起来", "下来", "下去", "上来", "上去", "出来", "出去", "进来", "进去", "回来", "回去", "过来", "过去", "不了"))
@@ -418,10 +420,15 @@ def _counts(pieces: Sequence[Piece], index: int) -> bool:
     return before.text in ("是", "一") and piece.text in MEASURES
 
 
+def _empty(piece: Piece) -> bool:
+    """自己没有要找的意思：「能」「了」「还要」「才能」。"""
+    return piece.text not in AFTER and EMPTY.issuperset(piece.text)
+
+
 def _someone(pieces: Sequence[Piece], index: int) -> bool:
     """「让人失望」「没人看」「被人骂」的「人」：说的是谁都行。"""
     return index > 0 and pieces[index].text == "人" and (
-        pieces[index - 1].text in EMPTY or pieces[index - 1].text in NEGATIVE)
+        _empty(pieces[index - 1]) or pieces[index - 1].text in NEGATIVE)
 
 
 def _meaning(parts: Sequence[Piece]) -> list[Piece]:
@@ -429,15 +436,15 @@ def _meaning(parts: Sequence[Piece]) -> list[Piece]:
     return [
         piece for index, piece in enumerate(parts)
         if not (
-            piece.text in EMPTY or piece.single and piece.text in PLACES
-            or is_cjk(piece.text) and not piece.single and piece.kind in "uyrcpmd" or _someone(parts, index))
+            _empty(piece) or piece.single and piece.text in PLACES or piece.text in VAGUE
+            or is_cjk(piece.text) and not piece.single and piece.kind in "uyrcpd" or _someone(parts, index))
     ]
 
 
 def half_said(parts: Sequence[Piece]) -> str | None:
     """几个虚字带一个实字（「又关」「还能火」「太高了」），是哪个实字；一个实字也没有（「都去」）是空的。
     不是这种半句话的是 None。"""
-    if len(parts) < 2 or not any(piece.text in EMPTY for piece in parts):
+    if len(parts) < 2 or not any(map(_empty, parts)):
         return None
     meaning = _meaning(parts)
     if not meaning:
@@ -479,7 +486,7 @@ def _rarely(parts: Sequence[Piece], written: Written) -> bool:
 
 def _leads(line: Sequence[Piece], index: int) -> bool:
     """这个虚字后面跟着它帮着说的那个词。「去中心化」「去库存」「越卖越亏」不是。"""
-    if index + 1 >= len(line) or line[index].text not in EMPTY:
+    if index + 1 >= len(line) or not _empty(line[index]):
         return False
     after = line[index + 1]
     if line[index].text == "越":
@@ -740,7 +747,7 @@ def _read(
         first, last = left, right
         while first < right - 1 and (_leads(line, first) or _someone(line, first)):
             first += 1
-        while last > first + 1 and (line[last - 1].text in EMPTY or line[last - 1].text == "到"):
+        while last > first + 1 and (_empty(line[last - 1]) or line[last - 1].text == "到"):
             last -= 1
         least = [
             count(begin, end) for begin in range(left, first + 1) for end in range(last, right + 1)
@@ -765,7 +772,9 @@ def _read(
             # 短的一截没人写，长的也不会有。
             if not least or (length > 2 and not (count(left, right - 1) and count(left + 1, right))):
                 continue
-            if any(placed[left + 1:right - 1]) or line[left].text in "不得" and line[left + 1].text in AFTER:
+            if any(placed[left + 1:right - 1]) or _someone(line, left):
+                continue
+            if line[left].text in "不得" and line[left + 1].text in AFTER:
                 continue
             whole = count(left, right)
             if whole < (1 if singles(left, right) and least < TIGHT else LEAST):
