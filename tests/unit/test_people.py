@@ -14,7 +14,8 @@ def test_every_name_leads_to_the_same_person_and_the_one_typed_comes_first():
     assert [names[0] for _start, _end, names in people.named("老巴和芒格")] == ["老巴", "芒格"]
     assert people.named("王兴兴的机器人")[0][2] == ["王兴兴"] and people.named("王兴的外卖")[0][2] == ["王兴", "兴哥"]
     # 连名带姓写的，前面那几个字也算人名，不当成另一个要找的词。
-    for text in ("沃伦·巴菲特", "Jeff Bezos", "比尔盖茨", "沃伦 巴菲特", "Elon Musk", "里德·哈斯廷斯"):
+    for text in ("沃伦·巴菲特", "Jeff Bezos", "比尔盖茨", "沃伦 巴菲特", "Elon Musk", "里德·哈斯廷斯", "彼得林奇",
+                 "霍华德·马克斯", "山姆·沃尔顿", "彼得·德鲁克"):
         assert people.named(text)[0][:2] == (0, len(text)), text
 
 
@@ -30,6 +31,8 @@ def test_a_foreign_name_is_also_looked_for_as_it_is_spelled_in_english():
     ("泡泡玛特创始人兼CEO怎么看 IP", "王宁怎么看 IP"), ("段永平怎么评价拼多多创始人", "段永平怎么评价黄峥"),
     # 创始人和现在管事的不是一个人。
     ("微软 CEO 怎么看手机", "纳德拉 怎么看手机"), ("微软的创始人怎么看手机", "盖茨怎么看手机"),
+    # 兄弟两个，一个创办，一个管事。
+    ("蜜雪冰城创始人怎么看加盟", "张红超怎么看加盟"), ("蜜雪冰城 CEO 怎么看加盟", "张红甫 怎么看加盟"),
     # 名字已经写了的，只留名字。
     ("泡泡玛特创始人王宁怎么看 IP", "王宁怎么看 IP"), ("苹果 CEO 库克怎么看隐私", " 库克怎么看隐私"),
 ])
@@ -39,7 +42,7 @@ def test_the_one_who_runs_a_company_is_looked_for_by_name(typed, looked_for):
 
 @pytest.mark.parametrize("text", [
     "美团的老板是谁", "谁是美团的创始人",  # 问的就是名字
-    "拼多多 CEO 怎么看价格战", "苹果CEO怎么看AI",  # 两个人一起当的，刚换了人的
+    "拼多多 CEO 怎么看价格战", "苹果CEO怎么看AI", "瑞幸的老板怎么看加盟",  # 两个人一起当的，刚换了人的，说不准是谁的
     "小米创始人王小明", "美团创始人团队", "特斯拉 CEO 换人",  # 是别人，或者是换人这件事
     "微软前CEO怎么错过手机", "美团联合创始人", "美团老板娘", "老板电器怎么样", "阿里云 CEO", "李四的老板怎么看",
     "理想的老板是什么样的", "完美的 CEO 应该怎么做", "何小鹏 CEO",  # 「理想」「美的」「小鹏」在这儿不是公司
@@ -56,10 +59,11 @@ def test_everyone_who_runs_a_company_is_known_by_name():
 
 
 def test_words_that_only_contain_a_name_are_left_alone():
-    # 奥特曼是阿尔特曼的一种写法，单写时多半是动画。
-    for text in ("大道至简", "老黄历", "Altmann 的论文", "段落", "渠道库存", "奥特曼卡牌", "赵一鸣零食"):
+    # 奥特曼是阿尔特曼的一种写法，单写时多半是动画；林奇也是，写到的一半是别人。
+    for text in ("大道至简", "老黄历", "Altmann 的论文", "段落", "渠道库存", "奥特曼卡牌", "赵一鸣零食", "林奇的公司",
+                 "大陆奇瑞", "园林园艺"):
         assert people.named(text) == [], text
-    assert "奥特曼" in people.named("阿尔特曼")[0][2]
+    assert "奥特曼" in people.named("阿尔特曼")[0][2] and "林奇" in people.named("彼得·林奇")[0][2]
 
 
 def test_no_name_belongs_to_two_people():

@@ -5532,6 +5532,8 @@ def _partly(query: Query, aside: list[Fragment], by_words: bool = False) -> tupl
 
 # 公司名后面补上的几个字：讲懂一门生意（ask_gather），和检索页上只写了公司名的。
 BUSINESS = "商业模式 怎么赚钱"
+# 只写了一个人名字的，后面补上的几个字。
+HIS_WAY = "怎么做生意、怎么投资"
 
 
 def _about_business(query: Query, scope: Scope) -> Query:
@@ -5541,12 +5543,27 @@ def _about_business(query: Query, scope: Scope) -> Query:
     段落（Zhilin 11-17：「关注生意本身」）。字面上仍只看公司名，「商业模式」写没写不算。「茅台贵吗」的「贵」单独
     找不了，意思还在。写了「最近」「历年」、哪一年的，问的是那段时间的事；只在一篇里找的，要的是每一处：都照旧。
     公司表里没有的（brands），写到它的够摆一页才这样；不够的照它的名字找意思相近的，摆在后面。
+
+    只写了一个人名字的（「段永平」「芒格怎么看」），按「这个人 + 怎么做生意、怎么投资」，字面上仍只看名字。
     """
-    known = query.overview and query.companies or query.bare and any(
+    person = _only_a_person(query)
+    known = person or query.overview and query.companies or query.bare and any(
         term.named and term.df >= ASIDE_UP_TO for term in query.terms)
     if not known or query.recent or query.timeline or query.years or scope.article_id:
         return query
+    if person:
+        return replace(query, raw=f"{person}{HIS_WAY}")
     return replace(query, raw=f"{query.raw} {BUSINESS}" if query.bare else query.raw, overview=False)
+
+
+def _only_a_person(query: Query) -> str:
+    """只写了一个人的名字，或者只问他怎么看的，是谁；别的是空的。「张小龙是谁」问的是他的来历。"""
+    if len(query.terms) != 1 or not query.terms[0].person:
+        return ""
+    rest = query.raw
+    for start, end, _names in reversed(people.named(rest)):
+        rest = f"{rest[:start]} {rest[end:]}"
+    return "" if _says_more(query_words.VIEWED.sub(" ", rest)) else query.terms[0].text
 
 
 def _meant(query: Query, scope: Scope, chosen: Scope) -> Query:
@@ -5576,6 +5593,11 @@ def _besides_companies(query: Query, text: str) -> bool:
     names = {form for term in query.terms if term.kind == "company" for form in term.forms}
     for name in sorted(names, key=len, reverse=True):
         text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
+    return _says_more(text)
+
+
+def _says_more(text: str) -> bool:
+    """拿掉名字以后，除了虚字还写了别的没有。"""
     return any(char.isalnum() and char not in "的对吗呢啊吧嘛么了" for char in text)
 
 

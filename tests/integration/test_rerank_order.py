@@ -135,6 +135,23 @@ def test_how_much_a_company_earns_is_read_as_a_sentence_and_the_figures_can_lead
     assert search("美团") and set(reader.asked) == {"美团 商业模式 怎么赚钱"}
 
 
+def test_only_a_persons_name_asks_how_they_do_business(library):
+    """只写了一个人名字的，字面上找的还是名字，给小模型读的是他怎么做生意、怎么投资。以前读的就是那三个字，排在前面的
+    常常是句句带着名字的新闻。"""
+    store, search = library
+    news = store("news", "段永平出席了昨天的活动，段永平和主持人握手，段永平没有接受采访，十点钟散了场。")
+    way = store("way", "段永平说买股票就是买公司，看不懂就不买，便宜也不买，拿得住是因为想清楚了十年以后。")
+    reader = Reader(看不懂=3.0)
+    rerank.use_scorer(reader)
+    for text in ("段永平", "段永平怎么看", "步步高的老板"):
+        reader.asked.clear()
+        assert search(text) == [way, news] and set(reader.asked) == {"段永平怎么做生意、怎么投资"}, text
+    # 还问了别的，照写的问。
+    for text in ("段永平是谁", "段永平最近"):
+        reader.asked.clear()
+        assert search(text) and set(reader.asked) == {text}
+
+
 def test_asked_what_someone_thinks_of_a_company_their_own_words_come_first(library):
     """「段永平怎么看……」：别人说的，小模型给的分再高也排在写到段永平的后面。没问他的照分数。"""
     store, search = library
