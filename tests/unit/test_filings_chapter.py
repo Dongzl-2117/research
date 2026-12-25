@@ -124,6 +124,10 @@ def test_a_section_that_only_uses_the_name_in_brackets():
     network = ("业务 › 合作网络（HZN网络）", "HZN网络把一单买卖拆成十个角色，每个角色按规矩分佣金。")
     rules = ("业务 › 合作及运作规则", "合作的时候，先录房源的人排在前面，后来的人只分带看的那一份。")
     assert opens("合作网络", network, rules) == (0, network[1])
+    # 读者只写括号里的简称，也是在问它；年报的文字版里后一半括号常印反。括号里的中文多半是附带说一句的。
+    assert opens("HZN", rules, network) == (1, network[1])
+    assert opens("HZN网络", rules, ("业务 › 合作网络（HZN网络(", network[1])) == (1, network[1])
+    assert opens("自营", ("业务 › 配送（不含自营）", "自营的店自己送，别的店找我们送，按单付钱。")) is None
 
 
 def test_only_one_thing_and_not_a_number_in_the_statements():
