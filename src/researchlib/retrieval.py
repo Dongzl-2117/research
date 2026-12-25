@@ -4501,13 +4501,17 @@ def _fresh_first(hits: list[ArticleHit], shown_keys: set[tuple]) -> list[Article
     return fresh_hits + repeats
 
 
-def search_articles(conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0) -> SearchResult:
-    """关键词检索：全部词都命中的文章排前面，其后是只命中一部分的。每篇带最相关的两段原文。"""
+def search_articles(
+    conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, everything: bool = False,
+) -> SearchResult:
+    """关键词检索：全部词都命中的文章排前面，其后是只命中一部分的。每篇带最相关的两段原文。
+
+    everything：没有要找的词，这个范围里的都列，新的在前（「昨天讲了什么」）。"""
     company_rows = load_company_rows(conn)
     query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
-        if query.authors:
+        if query.authors or everything:
             return _author_listing(conn, query, effective, limit, offset)
         return SearchResult(0, 0, [], [], query, {})
     official = official_ids(sources)

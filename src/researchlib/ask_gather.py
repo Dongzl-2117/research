@@ -31,7 +31,7 @@ from itertools import chain, islice, zip_longest
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_books, ask_forms, embeddings, products
+from researchlib import ask_books, ask_forms, asked_when, embeddings, products
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import RELATIONS, plain, series, title_parts
@@ -72,7 +72,7 @@ from researchlib.retrieval import (
     told_by_company,
     told_of,
 )
-from researchlib.sources import authored_sources, timeline_sources
+from researchlib.sources import authored_sources, called, timeline_sources
 from researchlib.web.queries import Scope, scope_clause
 
 # 固定的方面加上模型补的几条，一共最多按意思找这么多遍。
@@ -126,6 +126,8 @@ def recognise(conn, question: str, scope: Scope, sources) -> dict:
     form = ask_forms.match(question)
     if form is None and _is_company(conn, question):
         form = ask_forms.clean("explain", {"company": question})
+    if form is None and _on_one_day(question, scope, sources):
+        form = ask_forms.clean("day", {"day": scope.date_from.isoformat()})
     if form is not None:
         try:
             check(form, scope, sources)
@@ -133,6 +135,22 @@ def recognise(conn, question: str, scope: Scope, sources) -> dict:
         except ValueError:
             pass  # 只是写得像，范围或作者对不上：照普通问题答。
     return ask_forms.clean("free", {"question": question})
+
+
+def _on_one_day(question: str, scope: Scope, sources) -> bool:
+    """「昨天讲了什么」，没点是谁的。是哪一天看范围：搜索页照这句话填好了。"""
+    if scope.date_from is None or scope.date_from != scope.date_to:
+        return False
+    when = asked_when.read(question, scope.date_to, called(sources))
+    return when is not None and when.everything and not when.authors
+
+
+def _besides_days(text: str, scope: Scope, sources) -> str:
+    """范围就是问题里写的那几天了，日子这几个字不拿去找。"""
+    if scope.date_from is None and scope.date_to is None:
+        return text
+    when = asked_when.read(text, scope.date_to or date.today(), called(sources))
+    return text if when is None else " ".join(when.authors) if when.everything else when.rest
 
 
 def _is_company(conn, text: str) -> bool:
@@ -367,7 +385,7 @@ def _critique(conn, form, scope, sources, purpose, expansions) -> Retrieval:
 
 
 def _free(conn, form, scope, sources, purpose, expansions) -> Retrieval:
-    text = search_text(form)
+    text = _besides_days(search_text(form), scope, sources)
     found = retrieve(conn, text, scope, sources, purpose=purpose, expansions=expansions)
     if purpose != "display":
         found.passages = _with_filings(conn, text, found, scope, sources, purpose, expansions)
