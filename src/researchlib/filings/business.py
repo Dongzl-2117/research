@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from itertools import takewhile
 from typing import NamedTuple
 
@@ -60,7 +60,7 @@ _COMMON = any_of(
 _CHARGES = any_of(
     r"收取|收费(?!限额)|收佣|佣金|变现|会员费|服务费|使用费|授权费|订阅费|抽成|计价|赚取|先款后货|特许权|实现盈利",
     r"利润的?(?:主要)?来源|收入[^，。；]{0,12}(?:来自|来源|源自)|(?:产生|取得|获得)[^，。；]{0,12}收入",
-    r"(?:销售|出售|卖|供应)给|直[销营]|经销|批发")
+    r"(?:销售|出售|卖|供应)给|直[销营]|(?:通过|以|采[用取]|向|由)[^。；]{0,16}(?:经销|批发)|(?:经销|批发)(?:为主|模式|渠道|业务)")
 _CHANGED = any_of(r"同比|环比|增[长加]|下降|减少|上升|提升至|亏损为")
 # 哪一家都能这么写的词：「持续深化核心能力建设，不断巩固行业领先地位，实现高质量发展」通篇都是它们，说不出这家怎么做。
 _HOLLOW = any_of(
@@ -174,14 +174,19 @@ def besides(text: str, subjects: Iterable[Subject]) -> str:
     return text
 
 
-def charges(text: str, things: Iterable[Sequence[str]] = ()) -> bool:
+def mentions(text: str, things: Iterable[Sequence[str]]) -> bool:
+    """还问了的几样东西（一样几种叫法）都写到了。没问别的也算。"""
+    return all(_writes(text, forms) for forms in things)
+
+
+def charges(text: str, things: Collection[Sequence[str]] = ()) -> bool:
     """说的是谁付钱、按什么收（「我们按每次点击费用向客户收费」），没在说涨跌。中文的才认得出。
 
     things 是还问了的几样东西，一样几种叫法，要在同一句里写到：「可口可乐 浓缩液 怎么赚钱」，讲成品饮料卖给谁、下一句才
     提到浓缩液的不算。
     """
     return not _CHANGED.search(text) and any(
-        _CHARGES.search(one) and all(_writes(one, forms) for forms in things) for one in re.split("[。！？]", text))
+        _CHARGES.search(one) and mentions(one, things) for one in re.split("[。！？]", text))
 
 
 def told(
@@ -191,7 +196,7 @@ def told(
     竞争对手」里的数据中心）：只要写到它们的。没讲的是 None。"""
     called = _called(names)
     every = [one for line in _lines(chunks, subject) for one in _sentences(line, subject, called)
-             if all(_writes(line.title + one.text, forms) for forms in about)]
+             if mentions(line.title + one.text, about)]
     if not every:
         return None
     if subject.listed and (nearest := max(one.place for one in every)) > _CHAPTER:

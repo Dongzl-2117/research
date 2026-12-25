@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from itertools import chain, islice, zip_longest
@@ -65,6 +65,8 @@ from researchlib.retrieval import (
     cached_matcher,
     mechanism_scores,
     official_ids,
+    picked_by_company,
+    picked_of,
     retrieve,
     told_by_company,
     told_of,
@@ -277,17 +279,31 @@ def _in_their_words(told: Iterable[CompanyTold]) -> list[Passage]:
 
 
 def _with_words(
-    conn, passages: list[Passage], companies: list[dict], subjects: Iterable[Subject], scope: Scope, sources,
+    conn, passages: list[Passage], companies: list[dict], subjects: Sequence[Subject], scope: Scope, sources,
     purpose: str,
 ) -> list[Passage]:
-    """这几家公司在财报里自己怎么讲这几样的，排在最前面，一定带上。登记时先列的不多找这一遍。
+    """这几家公司在财报里自己怎么讲这几样的，排在最前面，一定带上：模型挑好存着的原话写在的那几段（picked_of）先读，照规则
+    找的（told_of）补到一家 EACH_COMPANY 段；通读过、没有像样的那几样不补，不为了讲全去凑一条风险。登记时先列的不多找这
+    一遍。
 
     按相关度找，进来的多半是报表：12-25 看「讲懂泡泡玛特」读的 238 段，财报有 17 段，全是收入、成本的明细。
     """
     if purpose == "display":
         return passages
-    own = _in_their_words(told_of(conn, companies, [*subjects], scope, official_ids(sources)))
+    own: list[Passage] = []
+    for company in companies:
+        within = (scope, official_ids(sources))
+        fragments, rest = picked_of(conn, company, subjects, *within)
+        picked = [passage for fragment in fragments for passage in fragment.blocks]
+        told = _in_their_words(told_of(conn, [company], rest, *within))
+        own += [*picked, *told[:max(0, EACH_COMPANY - len(picked))]]
     return _merge([[*own, *passages]], purpose) if own else passages
+
+
+def _own_words(conn, query: Query, within: tuple) -> list[Passage]:
+    """读者自己打的问题问到生意的，公司自己讲它的那几段：挑好存着的原话写在的先读，照规则找的跟着。没问这些的是空的。"""
+    picked = [passage for fragment in picked_by_company(conn, query, *within) for passage in fragment.blocks]
+    return [*picked, *_in_their_words(told_by_company(conn, query, *within))]
 
 
 # 讲懂一门生意，读公司自己讲的这几样。年报里的风险什么都提一句，没有哪一条说得出生意真伤在哪里，不占位置。
@@ -371,7 +387,7 @@ def _with_filings(
         told = _reported(conn, query, within)
         return _merge([[*told, *found.passages]], purpose) if told else found.passages
     # 问里面哪一块的，搜索页最前面摆的那一段一定读到：最近那一份没讲分红的，它在前面那一份里。
-    first = _in_their_words(told_by_company(conn, query, *within))
+    first = _own_words(conn, query, within)
     if not first and not asked.whole:
         ahead, _part = _filings_ahead(conn, query, *within, alone=False, papers=PAPERS_TOLD)
         first = [passage for fragment in ahead for passage in fragment.blocks]
@@ -414,8 +430,8 @@ def _reported(conn, query: Query, within: tuple) -> list[Passage]:
     问的是它怎么赚钱、对手是谁的，读它自己讲这个的那几节。
     """
     named = replace(query, raw=f"{query.raw} 财报")
-    if told := told_by_company(conn, named, *within):
-        return _in_their_words(told)
+    if told := _own_words(conn, named, within):
+        return told
     if not plain.asks_a_number(query.raw):
         return []
     ahead, _part = _filings_ahead(conn, named, *within, alone=False)
