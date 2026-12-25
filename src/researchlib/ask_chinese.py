@@ -136,8 +136,8 @@ def translated(
 
     用快答那一档思考：几处短句，几秒到十几秒译完。模型那边出错就当没译（NO_REPLY），回答照样交。about 接在说明后面：
     这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处；also 看
-    第几处的译文还有什么不对，和 wrong 一起算。patient 是没人等着的：译文里夹着小写英文词的（「在新 technology 推出的
-    那年」）也重译一次；还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。
+    第几处的译文还有什么不对，和 wrong 一起算。patient 是没人等着的：模型那边出错再问一次；译文里夹着小写英文词的（「在
+    新 technology 推出的那年」）也重译一次，还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。
     """
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
@@ -147,13 +147,16 @@ def translated(
         left = {at: text for at, text in texts.items() if at not in done}
         if not left:
             break
-        again = "；".join(f"第 {at} 处{'、'.join(why)}" for at, why in problems.items() if at in left)
+        again = "；".join(
+            f"第 {at} 处{'、'.join(why)}" for at, why in problems.items() if at in left and why != [NO_REPLY])
         try:
             found = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage)
         except (LLMError, LLMUnavailable) as exc:
             logger.warning("挑出来的英文没译成：%s", exc)
             problems |= {at: [NO_REPLY] for at in left}
-            break
+            if not patient:
+                break
+            continue
         for at, text in left.items():
             if why := wrong(text, found.get(at, ""), whole=at not in shorter) or also(at, found[at]):
                 problems[at] = why

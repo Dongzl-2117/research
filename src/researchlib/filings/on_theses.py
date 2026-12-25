@@ -38,7 +38,8 @@ TABLE = "thesis_words"
 OUTPUT = 30_000
 
 PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户先给你几位作者对这家公司的几条看法，每条一个编号，写着判断、争
-在哪里、理由；再给你这家公司自己写的话，一段一个编号：最近的财报，有的还有招股书、管理层回答投资者的记录。
+在哪里、理由；再给你这家公司自己的话，一段一个编号：最近的财报，有的还有招股书、管理层回答投资者的记录、业绩电话会和访
+谈上说的（小标题写着分析师问的是什么）。
 
 给每条看法找公司自己讲同一件事的原话，摆在那条看法下面，读者两边对着看。先想清楚这条看法争的到底是哪件事，再去找公司在
 哪里讲到它：作者怀疑投出去的钱收不回来，找公司说钱投在哪、换回了什么；作者说它靠会员费赚钱，找公司怎么讲会员费；作者担
@@ -58,7 +59,8 @@ PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户先�
 - 自夸和口号：领先、第一、赋能、致力于、高质量发展。一句里只有半句有用的，只抄那半句。
 - 光说收入、利润多了少了多少的，页面别处有；数能说明争的那件事的可以。
 - 行业背景、会计处理、程序上的话，换谁都会写的风险。
-争的是现在的事，先用最近的财报和投资者问答。招股书是上市那年写的，只用来说一直没变的做法，那时候的数和计划不抄。
+争的是现在的事，先用最近的电话会、投资者问答和财报：分析师问的常常就是作者们争的，管理层当场答了。招股书是上市那年写
+的，只用来说一直没变的做法，那时候的数和计划不抄。
 
 COPYING
 
@@ -137,7 +139,7 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     asked = "\n\n".join([job["title"], "# 作者们的看法", *views, "# 公司自己写的话"])
     found = pick(settings, PROMPT, asked, passages, usage, _numbered(names))
     words, why = choose(settings, CHOOSE, job["title"], views, found.words, usage, itemgetter("said"))
-    wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage)
+    wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()))
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": read(passages), "theses": names,
         "status": "draft" if draft else "ok", "words": words, "stats": {"usage": usage, "wrong": wrong, **why}})
