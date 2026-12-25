@@ -504,29 +504,32 @@ def _better_told(laid: list, marks: dict[int, float], look: Sequence[int], quest
     until = time.monotonic() + SPARE_S
     choices = {
         place: readable.Places(readable.tidy(laid[place][0].text), groups, asked=readable.asks(question, groups))
-        for place in look if marks[place] < ENOUGH
+        for place in look if marks[place] < ENOUGH and laid[place][1].hidden
     }
     found: dict[int, dict[tuple[int, int], float]] = {place: {} for place in choices}
 
-    def read(some: list[tuple[int, tuple[int, int]]]) -> None:
-        texts = [_beside_title(laid[place][0], choices[place].text(at)) for place, at in some]
-        got = rerank.begin(question, texts, until - time.monotonic())()
-        for (place, at), mark in zip(some, got, strict=True) if got else ():
-            found[place][at] = mark
+    def read(wanted: dict[int, list[tuple[int, int]]]) -> None:
+        """一条一条地读，排在前面的先读完：到时候还没读完的那几条不换，读完的照样算。"""
+        reading = {
+            place: rerank.begin(question, [_beside_title(laid[place][0], choices[place].text(at)) for at in its],
+                                until - time.monotonic())
+            for place, its in wanted.items() if its
+        }
+        for place, read_out in reading.items():
+            found[place].update(zip(wanted[place], read_out() or (), strict=False))
 
-    read([(place, at) for place, one in choices.items() for at in one.apart()])
+    read({place: one.apart() for place, one in choices.items()})
     best = {place: max(its, key=its.__getitem__) for place, its in found.items() if its}
-    read([
-        (place, at) for place, one in best.items() if found[place][one] >= marks[place]
-        for at in choices[place].beside(one, BESIDE)
-    ])
+    read({
+        place: choices[place].beside(one, BESIDE) for place, one in best.items() if found[place][one] >= marks[place]
+    })
     out: dict[int, tuple[readable.Shown, float]] = {}
     for place, its in found.items():
         others = [out[other][0] if other in out else laid[other][1] for other in range(len(laid)) if other != place]
         for at in sorted(its, key=its.__getitem__, reverse=True):
             if its[at] < marks[place] + BETTER:
                 break
-            shown = choices[place].shown(at)
+            shown = readable.gridded(choices[place].shown(at))
             if not any(_said_before(shown, other, groups) for other in others):
                 out[place] = shown, its[at]
                 break

@@ -164,7 +164,7 @@ class Reader:
 
     def __call__(self, question: str, passages: Sequence[str], within: float | None = None) -> Marks:
         """马上开始读，返回等它读完的函数：读的时候调用的人可以先去做别的。within 秒没读完就不等了。"""
-        within = DEADLINE_S if within is None else within
+        limit = DEADLINE_S if within is None else within
         started = time.monotonic()
         keys = [hashlib.md5(f"{question}\0{text}".encode("utf-8", "replace")).digest() for text in passages]
         with self._lock:
@@ -177,7 +177,7 @@ class Reader:
         running = {self._pool.submit(self._read, written[key]): key for key in order}
 
         def read() -> list[float] | None:
-            done, late = wait(running, timeout=max(0.0, started + within - time.monotonic()))
+            done, late = wait(running, timeout=max(0.0, started + limit - time.monotonic()))
             for future in late:
                 future.cancel()
             fresh = {running[future]: future.result() for future in done}
@@ -186,7 +186,9 @@ class Reader:
                 while len(self._known) > CACHED:
                     self._known.popitem(last=False)
             if late:
-                logger.warning("重排：%.1f 秒没读完 %s 段，这次照原来的先后", within, len(written))
+                # 给了时限的是顺带多读的几处，机器忙时读不完很平常。
+                level = logging.WARNING if within is None else logging.INFO
+                logger.log(level, "重排：%.1f 秒没读完 %s 段，这次照原来的", limit, len(written))
                 return None
             return [known[key] if key in known else fresh[key] for key in keys]
 

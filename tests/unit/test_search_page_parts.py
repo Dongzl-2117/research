@@ -208,9 +208,33 @@ def test_the_answer_further_down_the_same_passage_is_shown_instead():
     # 高出不多的不换：换了有好有坏。
     rerank.use_scorer(_Reader(利润都在会员费里=search_pages.BETTER - 0.1))
     assert _shown(laid) == ["会员店门口又排队了。", "会员店门口又排队了"]
-    # 读不完、读坏了的，照原来摆。
-    rerank.use_scorer(lambda _question, texts, within: (lambda: None if within else [0.0] * len(texts)))
-    assert _shown(laid) == ["会员店门口又排队了。", "会员店门口又排队了"]
+
+
+def test_what_the_model_finished_in_time_still_counts():
+    """机器忙，到时候只读完了第二条的几处：读完的照换，没读完的照原来摆。"""
+    few = "会员店靠少卖几样货赚钱，每样都卖得多，进价跟着低，省下的都让给买的人。" * 4
+    shelves = "会员店的货架高得要搬梯子，冷柜从这头排到那头，灯倒是没几盏。" * 4
+    laid = _hiding(f"{QUEUE}\n{WHY}", f"{shelves}\n{few}")
+
+    def busy(_question, texts, within):
+        late = within is not None and any("排队" in text for text in texts)
+        return lambda: None if late else [3.0 if "少卖几样" in text else 0.0 for text in texts]
+
+    rerank.use_scorer(busy)
+    assert _shown(laid) == ["会员店靠少卖几样货赚钱", "会员店门口又排队了"]
+    rerank.use_scorer(lambda _question, texts, within: lambda: None if within is not None else [0.0] * len(texts))
+    assert _shown(laid) == ["会员店门口又排队了", "会员店的货架高得要搬梯子"]
+
+
+def test_rows_of_a_table_shown_instead_come_with_the_names_of_their_columns():
+    """换成从表格中间摆起的，列名也得摆：不然不知道 45 是什么。"""
+    rows = [f"{year} | {fee} 亿美元 | 会员多了，续费的人也多了，这一年又开了几十家会员店。"
+            for year, fee in ((2019, 33), (2021, 38), (2023, 45), (2025, 52))]
+    laid = _hiding("\n".join([QUEUE, "年份 | 会员费 | 说明", *rows]))
+    rerank.use_scorer(_Reader(**{"45 亿美元": 3.0}))
+    (_piece, shown), = search_pages._best_first(laid, set(), None, ((1.0, ("会员店",)),), "会员店一年收多少会员费")
+    seen = shown.text.split("\n")
+    assert rows[2] in seen and QUEUE not in seen and seen[0] == "年份 | 会员费 | 说明"
 
 
 def test_only_the_first_few_passages_are_read_through():
