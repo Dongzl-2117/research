@@ -53,7 +53,7 @@ BACKUP_DIR/
 | 外链图片 | `research-fetch-images --exit-code`：第一次下的地址大半下不来时退出码 3，这一步记失败（见 [ingest.md](ingest.md)「外链图片」） | `IMAGES_LIMIT`，默认 300 个地址 |
 | 图片文字 | `research-ocr --engine vision`（`NIGHTLY_OCR=1` 时在 app 容器里走站内识图，见 [ocr.md](ocr.md)） | `OCR_LIMIT`，默认 400 张 |
 | 旧文章重切 | `research-clean`：照现在的清洗、切段规则看一遍，字不一样的重切，不调模型（见 [retrieval.md](retrieval.md)「规则改了，旧文章夜里自己跟上」） | `CLEAN_LIMIT`，默认 300 篇 |
-| 语义向量 | `research-embed`（没配 `EMBEDDING_BASE_URL` 时什么都不做）：改段落时向量当场算，这一步只补服务连不上时漏下的 | `EMBED_LIMIT`，默认 50000 块 |
+| 语义向量 | `research-embed`（没配 `EMBEDDING_BASE_URL` 时什么都不做）：改段落、写摘要和判断时向量当场算，这一步只补服务连不上时漏下的 | `EMBED_LIMIT`，默认 50000 块 |
 | 观点 | `research-views` | `VIEWS_LIMIT`，默认 60 篇 |
 | 摘要 | `research-digest` | `DIGEST_LIMIT`，默认 80 篇 |
 | 论点 | `research-theses`（`THESES_ENABLED=1` 才跑，默认关） | 观点够数的公司，不限持仓 |
