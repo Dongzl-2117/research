@@ -391,6 +391,11 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
         shown = readable.quoted(lines, fragment.quotes)
     elif fragment.near:
         shown = readable.excerpt(lines, fragment.groups, near=fragment.near, skip=footnote)
+    elif fragment.peak.said:
+        # 靠短句找来的，从原文讲那句话的地方摆起；问的词写没写全不算数。
+        shown = replace(readable.excerpt(
+            lines, readable.told_in(lines, fragment.peak.said, groups), near=fragment.peak.body or "", told=told,
+        ), answers=0.0)
     else:
         shown = readable.excerpt(
             lines, groups, near=fragment.peak.body or "", told=told, asked=asked, skip=footnote if filing else None)

@@ -31,7 +31,7 @@ from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_quotes, brands, coded, embeddings, people, query_words, wordings
+from researchlib import ask_quotes, brands, coded, embeddings, people, query_words, statements, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import (
     ANNUAL,
@@ -332,6 +332,8 @@ class Passage:
     books: str = ""
     # 问题点了公司，这段没写到它，所在的文章也不是专门讲它的（score_rows）。
     aside: bool = False
+    # 靠哪一句短句找来的（statements），空的是直接找到的。
+    said: str = ""
 
     @property
     def url(self) -> str:
@@ -2574,7 +2576,7 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
 def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
     aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
-    drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(),
+    drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(), told: bool = False,
 ) -> tuple[list[dict], dict[tuple[int, int], float] | None]:
     """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
 
@@ -2606,13 +2608,14 @@ def semantic_candidates(
                                model=model, official=official)
                 for _text, other in extra if other is not None
             ]
+            by_said = _by_said(conn, kind, embeddings.literal(vector), scope, company_ids, model) if told else {}
     except Exception as exc:  # 向量这一路出错不能拖垮检索：退回只用关键词。
         embeddings.logger.warning("语义召回失败，只用关键词：%s", exc)
         return rows, None
     if embeddings.model_name() != model:
         return rows, None
     have = {(row["article_id"], row["ord"]): row for row in rows}
-    found_keys = list(dict.fromkeys([*sims, *(key for found in aspect_sims for key in found)]))
+    found_keys = list(dict.fromkeys([*sims, *(key for found in aspect_sims for key in found), *by_said]))
     fetched = {(row["article_id"], row["ord"]): dict(row)
                for row in _rows_for_keys(conn, [key for key in found_keys if key not in have])}
     # 正文几乎没字的块（只有链接、图片文件名），向量就是文章标题和章节标题的向量：标题和问题沾边，它就排在最前，
@@ -2627,8 +2630,19 @@ def semantic_candidates(
     for found in aspect_sims:
         for key, value in _scores_apart(found, filed).items():
             scores[key] = max(scores.get(key, 0.0), ASPECT_WEIGHT * value)
+    for key, value in semantic_scores({key: one.sim for key, one in by_said.items() if key in known}).items():
+        if statements.WEIGHT * value > scores.get(key, 0.0):
+            scores[key] = statements.WEIGHT * value
+            known[key]["said"] = by_said[key].said
     rows = list(rows) + [row for key, row in fetched.items() if scores.get(key, 0.0) > 0]
     return _prefer_translation(rows, _phrases(query)), scores
+
+
+def _by_said(conn, kind: str, vector: str, scope: Scope, company_ids: list[int], model: str) -> dict:
+    if not statements.WEIGHT or not statements.ready(conn):
+        return {}
+    where, params = _vector_filter(scope, company_ids or None)
+    return statements.nearest(conn, kind, vector, where, params, model, statements.NEAREST)
 
 
 # 算「正文有没有字」时不算的：链接、图片和附件的文件名，截图的默认名（飞书导出的「截屏2025-06-08 19.36.10.png」、
@@ -3432,6 +3446,7 @@ def score_rows(
                 companies=covered,
                 mechanism=mechanism,
                 aside=aside,
+                said=row.get("said") or "",
             )
         )
     return fuse_semantic(passages, multipliers, official, full=total_weight)
@@ -4933,7 +4948,7 @@ def search_fragments(
     semantic: dict[tuple[int, int], float] | None = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official, told=True,
         )
     scored = score_rows(
         conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
