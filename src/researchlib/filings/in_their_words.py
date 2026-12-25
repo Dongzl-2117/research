@@ -267,6 +267,8 @@ AGAIN = """有几处用不了：
 照原来的要求改好，重新交回整个 JSON 对象，没有毛病的几处照旧写上。"""
 
 NONE = "（没找到）"
+# 人读过以后拿掉、换掉的几处（drop、put），why 从这几个字写起。
+READ = "读过以后"
 
 ABOUT = "\n\n这几处摆在{}的公司页最前面，抬头写着「公司自述」，读者靠它们弄懂这家公司是怎么做生意的。"
 IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、为什么，一句话太长就拆成几句。we、the Company 译成「我们」。
@@ -444,7 +446,7 @@ def moved(said: str) -> bool:
     return any(all(part.search(line) for part in _MOVED) for line in _FULL_STOP.split(said))
 
 
-def _titled(one: Mapping) -> str:
+def titled(one: Mapping) -> str:
     return f"{FIGURES if moved(one['said']) else ''}{one['name']}：{one['said']}"
 
 
@@ -535,7 +537,7 @@ def _marks(many: int) -> list[str]:
 
 def choose(
     settings: Settings, prompt: str, company: str, heads: Sequence[str], words: Sequence[dict], usage: dict,
-    line: Callable[[Mapping], str] = _titled, *, most: Callable[[int], int] = lambda _about: 1,
+    line: Callable[[Mapping], str] = titled, *, most: Callable[[int], int] = lambda _about: 1,
 ) -> tuple[list[dict], dict]:
     """定稿：从海选的几处里留哪几处，照读的顺序排好。返回（留下的, 每一处为什么留、为什么不留，核对的人看）。
 
@@ -803,7 +805,7 @@ def drop(conn, part: Part, unwanted: Mapping[str, Collection[str]], *, drafts: b
     for row, stays in left.values():
         words = row["words"]
         learn = [*row["stats"].get("kept", ()), *[""] * len(words)]
-        gone = [{**{name: one[name] for name in ("name", "said", "about")}, "learn": learn[at], "why": "读过以后拿掉的"}
+        gone = [{**{name: one[name] for name in ("name", "said", "about")}, "learn": learn[at], "why": f"{READ}拿掉的"}
                 for at, one in enumerate(words) if at not in stays]
         _copied(conn, part, row, words=[words[at] for at in stays], stats={
             **row["stats"], "kept": [learn[at] for at in stays], "left": [*row["stats"].get("left", ()), *gone]})
@@ -857,7 +859,7 @@ def put(
                 continue
             old = words[at]
             gone.append({"name": old["name"], "said": old["said"], "about": old["about"], "learn": learn[at],
-                         "why": "读过以后换掉的"})
+                         "why": f"{READ}换掉的"})
             words[at], learn[at] = one, ""
         ready[company] = row, words, {  # 换上去的是新的一句，译成中文从头试起
             **row["stats"], "kept": learn, "left": [*row["stats"].get("left", ()), *gone], "tries": 0}

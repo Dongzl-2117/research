@@ -892,14 +892,16 @@ def test_a_business_the_model_passed_over_is_added_by_hand(conn, settings, told,
     with pytest.raises(SystemExit, match="没有长处.3，摆着的是：长处、战略、业务：代销、不压货"):
         put({"长处.3": fee})
     assert put({"长处.2": fee}) == ["长处", "长处", "战略", "业务：代销、不压货"]
-    # 重挑的时候接着留的几块业务，也对着年报以后的每一份看：过时了的换成后来那句，还算手工添的。
+    # 手工添的重挑的时候都接着留，也对着年报以后的每一份看：过时了的换成后来那句，还算手工添的。
     put({"业务：使用费": [told["year"], ANNUAL_WORDS]})
     choosing(monkeypatch, told["asked"], later=(ANNUAL_WORDS, LATER_WORDS))
     assert in_their_words.main(["--only", "subjects", "--force"]) == 0
     row = conn.execute("SELECT * FROM subject_words ORDER BY id DESC LIMIT 1").fetchone()
-    assert [(one["name"], one["said"], one["by_hand"], one["article_id"]) for one in row["words"]] == [
-        ("业务：代销、不压货", FEE_WORDS, True, told["half"]), ("业务：使用费", LATER_WORDS, True, told["half"])]
-    assert "后来变了，换掉 1 处" in capsys.readouterr().out and told["half"] in row["filings"]
+    assert [(one["name"], one["said"]) for one in row["words"]] == [
+        ("长处", LATER_WORDS), ("长处", FEE_WORDS), ("战略", LATER_WORDS), ("业务：代销、不压货", FEE_WORDS),
+        ("业务：使用费", LATER_WORDS)]
+    assert all(one["by_hand"] and one["article_id"] == told["half"] for one in row["words"])
+    assert "后来变了，换掉 2 处" in capsys.readouterr().out and told["half"] in row["filings"]
 
 
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):
