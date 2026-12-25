@@ -334,7 +334,22 @@ def test_which_part_of_the_business_a_name_is_about(name, things, told):
     ("业务：AI 眼镜", [["AI", "人工智能"]], 2),  # 讲的是眼镜
     ("业务：订阅（YouTube、Google One）", [["youtube"]], 2), ("业务：汽车（Automotive）", [["汽车", "automotive"]], 0),
     ("业务：云、Azure", [["云"], ["毛利率"]], 3), ("业务：毛绒", [["积木"]], 3), ("生意", [["生意"]], 3),
+    # 一样东西切成了两个词：拼起来就是它的名字，或者名字末了写的就是它。
+    ("业务：出口管制", [["出口"], ["管制"]], 0), ("业务：餐饮加盟商", [["加盟"], ["商"]], 1),
+    ("业务：外卖大战", [["外卖"], ["大战"]], 0), ("业务：外卖大战", [["外卖"]], 2),
+    ("业务：海外市场", [["海外"]], 0), ("业务：市场营销", [["营销"]], 1),
 ])
 def test_how_near_the_name_is_to_what_was_asked(name, things, far):
     """几块业务的名字里都写着问的那个词，先用就叫它的那一块。"""
     assert on_subjects.nearness(name, things) == far
+
+
+def test_two_passages_that_copied_the_same_sentence():
+    """一处多抄了半句的也算；只有几个字一样的不算。"""
+    sold = "We sell plush toys in 40 stores."
+    for said, other, again in (
+            (sold, f"{sold} We also sell books.", True), (f"We make toys……{sold}", f"{sold}……We ship them.", True),
+            (f"We make toys. {sold}", f"{sold} We ship them.", True), ("We sell plush toys", sold, True),
+            ("We grew.", "We grew. We hired.", False),
+            (sold, "We sell books in 40 stores.", False), ("门店多了。积木不好卖。", "积木不好卖。乐园开了。", False)):
+        assert on_subjects.repeats(said, other) is on_subjects.repeats(other, said) is again, said

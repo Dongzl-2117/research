@@ -17,6 +17,7 @@ import json
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import timedelta
+from itertools import chain
 
 from researchlib.ask_quotes import squash
 from researchlib.config import Settings
@@ -229,21 +230,29 @@ def tells(name: str, things: Iterable[Sequence[str]]) -> bool:
         business.mentions(part, [forms]) or any(business.mentions(form, [calls]) for form in forms) for forms in things)
 
 
+# 后面跟着这几个字的，叫的还是它：「海外市场」就是海外。
+_KIND = r"(?:业务|市场|板块|分部|部门|收入|[\s与和及的、/·-])*+"
+
+
 def nearness(name: str, things: Sequence[Sequence[str]]) -> int:
     """替一块业务挑的那一处，名字和问的这几样隔多远：0 就叫它，1 是它的一种，2 只是写着它，3 没在讲它。
 
     问保险，「业务：保险、GEICO 车险」是 0，「业务：再保险」是 1。问 AI，「业务：企业 AI、API」是 1，「业务：AI 眼镜」
-    讲的是眼镜，是 2。括号里的是别名、里面有什么，不算叫它。
+    讲的是眼镜，是 2；问外卖，「业务：外卖大战」也是 2。括号里的是别名、里面有什么，不算叫它。
+
+    一样东西切成了几样的，拼起来看：「中芯国际 出口管制」切成出口、管制，「业务：出口管制」是 0。
     """
     if not tells(name, things):
         return 3
     calls = [call.strip().casefold() for call in re.sub("（[^）]*+）?", "", name.partition("：")[2]).split("、")]
+    asked = [[form.casefold() for form in forms if form] for forms in things]
+    every = "|".join(map(re.escape, sorted(chain(*asked), key=len, reverse=True))) or "(?!)"
+    ends = [re.search(f"(?:(?:{every}){_KIND})+$", call) for call in calls]  # 名字最后写的是问的那几样
 
     def far(forms: Sequence[str]) -> int:
-        return min((0 if call == form else 1 if call.endswith(form) else 2
-                    for form in map(str.casefold, forms) for call in calls if form), default=2)
+        return min((int(end.start() > 0) for end in ends for form in forms if end and form in end[0]), default=2)
 
-    return max(map(far, things), default=3)
+    return max(map(far, asked), default=3)
 
 
 def _name(item: Mapping) -> str:
@@ -334,9 +343,18 @@ def candidates(
     return stay, sorted([*shown, *filter(new, found)], key=lambda one: one["about"])
 
 
+_APART = re.compile(r"……|[。；;！？]|\.(?=\s|$)")
+
+
 def _nothing_more(said: str, other: str) -> bool:
     """这几句话那一处都抄了。"""
-    return all(piece in other for piece in re.split(r"……|[。；;]", said))
+    return all(piece.strip() in other for piece in _APART.split(said))
+
+
+def repeats(said: str, other: str) -> bool:
+    """两处抄了同一句，一处多抄了半句的也算；几个字的不算。"""
+    return any(len(piece.strip()) >= 10 and piece.strip() in there
+               for here, there in ((said, other), (other, said)) for piece in _APART.split(here))
 
 
 def settle(

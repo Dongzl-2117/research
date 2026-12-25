@@ -1332,6 +1332,15 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     for name, told in (("业务：积木", [first[1], collects[1]]), ("长处", [collects[1], first[1]])):
         shown("泡泡玛特 积木", (name, *first), ("生意", *collects), table=on_subjects)
         assert [*_asked_for(conn, settings, "泡泡玛特财报 积木")[0][2]] == told
+    # 英文的两处抄了同一句，译文各写各的：只摆头一处。
+    again = ("战略", f"{ROYALTY} {at_cost}", "积木照成本卖，毛绒每卖出一个收一笔费。")
+    shown("泡泡玛特 积木", ("业务：积木", *first), again, table=on_subjects)
+    assert [*_asked_for(conn, settings, "泡泡玛特财报 积木")[0][2]] == [first[1]]
+    # 替别的事挑的（「积木大战」），答不上积木怎么赚钱：有答得上的不摆它。问积木本身的，照样摆。
+    war, paid = ("业务：积木大战", ROYALTY, "积木大战打完了，补贴退了。"), ("生意", at_cost, "积木按成本价卖给经销商。")
+    assert shown("泡泡玛特的积木怎么赚钱", war, paid, table=on_subjects) == [at_cost]
+    for asked in ("泡泡玛特的积木怎么赚钱", "泡泡玛特 积木"):
+        assert shown(asked, war, table=on_subjects) == [ROYALTY]
     # 点名要看财报的，它也在数的前面，公司页上搜的一样；问收入多少的，只给数。
     assert shown("泡泡玛特 积木", both[1]) == [at_cost]
     assert at_cost in _read(conn, settings, "泡泡玛特的积木怎么样")[0].body

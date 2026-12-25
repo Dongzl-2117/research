@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.ask_quotes import sentences
-from researchlib.filings import row, sentence
+from researchlib.filings import metric, row, sentence
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.subjects import EARNING, RISKS, STRENGTHS, SUBJECTS, Says, Subject, any_of
 
@@ -551,15 +551,11 @@ def _writes(text: str, forms: Sequence[str]) -> bool:
     return any(forms) and _written(tuple(forms)).search(text) is not None
 
 
-# 后面跟着这几个字的，写的是别样东西：「非国际财务报告准则」「淘宝闪购」，特斯拉的 Robotaxi 是车，不是机器人。
-_ELSE = {"国际": "(?!财务报告|会计)", "淘宝": "(?!闪购)", "robot": "(?!axi)"}
-
-
 @lru_cache(maxsize=512)
 def _written(forms: tuple[str, ...]) -> re.Pattern[str]:
     """写着这几种叫法里的哪一种。英文的从词头认起（advertis 认得 advertising），三个字母以内的要整个词：aim 不算写到
     AI。"""
     return re.compile("|".join(
-        ("(?<![a-z])" if form.isascii() else "") + re.escape(form) + _ELSE.get(form, "")
+        ("(?<![a-z])" if form.isascii() else "") + metric.itself(form)
         + ("(?![a-z])" if form.isascii() and len(form) < 4 else "")
         for form in sorted(filter(None, forms), key=len, reverse=True)), re.I)
