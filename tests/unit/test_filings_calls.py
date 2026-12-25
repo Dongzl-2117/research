@@ -3,10 +3,12 @@
 import io
 from datetime import date
 
+import pypdfium2 as pdfium
 import pytest
 
 from researchlib.filings import NotWanted
-from researchlib.filings.calls import convert, gist, held, lead, markdown, speakers, split, turns
+from researchlib.filings.calls import _Printed, convert, gist, held, lead, markdown, speakers, split, turns
+from researchlib.filings.pdf import Block
 
 GREETING = "Good day, and welcome to the Example Toys third quarter call. All lines have been placed on mute."
 FIRST = "Our first question comes from Mary Major with Example Bank. Please go ahead."
@@ -75,7 +77,7 @@ def test_a_mark_at_the_end_of_the_line_tells_who_asks():
         "And that freight bill will not come back next year.", "Operator", SECOND, "Paul Minor",
         "Analyst, Sample Securities Q", STORES, "Jane Doe", f"{CEO} A", FORTY)
     assert titles(body) == ASKED
-    assert "**Sam Roe:** And that freight bill" in body
+    assert "**Sam Roe, Executive Vice President & Chief Financial Officer, Example Toys, Inc.:** And that" in body
 
 
 def test_the_next_speaker_on_the_same_line():
@@ -115,6 +117,102 @@ def test_an_interview_has_one_section_per_question():
     assert "**Alex Host:** How so?" in body and "**Jane Doe:** The machines are cheap to run." in body
 
 
+VENDING = "Example Toys, Inc. - Group GM for Vending (Machines), and Stores"
+BROUGHT = "What brought shoppers back to your stores this year?"
+
+
+def test_the_label_fills_the_line_and_the_answer_follows():
+    """LSEG 记的：名字、公司、职务占满一行，说的话接在同一段里。头一页的名单上，名字和公司中间没有横线。"""
+    body = said(
+        "CORPORATE PARTICIPANTS", f"Jane Doe {VENDING}", "CONFERENCE CALL PARTICIPANTS",
+        "Alex Host Example Bank Inc. - Analyst", "PRESENTATION", f"Alex Host - Example Bank Inc. - Analyst {BROUGHT}",
+        f"Jane Doe - {VENDING} {OPENING}", "Alex Host - Example Bank Inc. - Analyst", WHY,
+        f"Jane Doe - {VENDING} {FREIGHT}", "Alex Host - Example Bank Inc. - Analyst", STORES,
+        f"Jane Doe - {VENDING} {FORTY}")
+    assert titles(body) == ["## Questions and answers", f"### {BROUGHT}", f"### {WHY}", f"### {STORES}"]
+    # 头一次开口写上职务，后面只写名字。
+    assert f"**Jane Doe, {VENDING}:** {OPENING}" in body and f"**Jane Doe:** {FREIGHT}" in body
+
+
+def test_first_names_in_capitals_without_a_colon():
+    """左边一栏只印名，没有冒号，全名在头一页的名单上。别的大写词开头的（「AI Agents …」）不是人。"""
+    body = said(
+        "Jane Doe Example Toys – Chief Executive Officer", "Alex Host Example Bank – Analyst", "PRESENTATION",
+        "ALEX Good morning. I cover toys here.", "JANE Thank you for having me.", f"ALEX {BROUGHT}", f"JANE {OPENING}",
+        "AI Agents run the tills now.", f"ALEX {WHY}", f"JANE {FREIGHT}",
+        f"ALEX {STORES}", f"JANE {FORTY}", "ALEX When do the new machines arrive from Osaka?", "JANE In the spring.")
+    assert titles(body)[:3] == ["## Questions and answers", f"### {BROUGHT}", f"### {WHY}"]  # 打招呼不单立一章
+    assert f"**Alex Host:** {WHY}" in body and f"**Jane Doe:** {FREIGHT}" in body
+    assert "\n\nAI Agents run the tills now.\n" in body
+
+
+CFO = "Chief Financial Officer, Example Toys"
+MACHINES = "Will the vending machines be sold to other shops, and what would you charge for one?"
+OSAKA = "When do the new machines arrive from Osaka?"
+
+
+def test_the_reader_of_written_questions_answers_some_himself():
+    """财务长替分析师念写来的问题，有的自己答，答完接着念下一位：一位一节，他答的算他说的，不算提问的。"""
+    own = (f"I'll take that one. {FORTY} We only sign where the landlord pays for the fitting out, and we close a "
+           "store that has not paid back within eighteen months.")
+    adds = "I would add one thing. How do we know that freight will not come back? The ships for next year are booked."
+    body = scene(
+        "Sam Roe", CFO, "Thank you, Pat. Before we jump into the questions, Jane, would you like to open with any "
+        "remarks?", "Jane Doe", CEO, OPENING,
+        "Sam Roe", CFO, "Our first question comes from Mary Major at Example Bank, who asked, why did gross margin "
+        "fall in the vending business this quarter?", "Jane Doe", CEO, FREIGHT, "Sam Roe", CFO, adds, "Jane Doe", CEO,
+        "Right.", "Sam Roe", CFO, "The next question comes from Paul Minor at Sample & Co., who asks, how many stores "
+        "do you plan to open in Europe next year?", f"{own} Our next question is from Ann Poe at J.P.",
+        f"Morgan. {MACHINES}",
+        "Jane Doe", CEO, "We have no plan to sell them.",
+        "Sam Roe", CFO, f"Our final question comes from Mary Major at Example Bank. {OSAKA}", "Jane Doe", CEO,
+        "In the spring.")
+    assert titles(body) == [
+        *ASKED[:3], f"### Mary Major (Example Bank): {WHY}", f"### Paul Minor (Sample & Co): {STORES}",
+        f"### Ann Poe (J.P. Morgan): {MACHINES}", f"### Mary Major (Example Bank): {OSAKA}"]
+    assert f"**Mary Major:** {WHY}" in body and f"**Paul Minor:** {STORES}" in body
+    assert f"**Sam Roe:** {own}\n" in body and f"**Sam Roe:** {adds}\n" in body
+    assert speakers(body) == {
+        "Mary Major": True, "Jane Doe": False, "Paul Minor": True, "Sam Roe": False, "Ann Poe": True}
+
+
+def test_every_question_read_out_has_its_own_section():
+    """主持人只念不答。没带问号的那一句也是一位分析师问的；散场的话不是问题。"""
+    reads = ("Pat Poe", "Vice President, Investor Relations")
+    europe = "As you look at Europe over the next five years, should investors expect stores in Portugal."
+    body = scene(
+        "Jane Doe", CEO, OPENING, *reads, f"Our first question comes from Mary Major of Example Bank. {WHY}",
+        "Jane Doe", CEO, FREIGHT, *reads, f"Our next question comes from Paul Minor of Sample Securities. {europe}",
+        "Jane Doe", CEO, FORTY, *reads, f"We have another question from Ann Poe of Sample Trust. {STORES}",
+        "Jane Doe", CEO, FORTY, *reads, f"The next one is a question from Ann Poe of Sample Trust. {MACHINES}",
+        "Jane Doe", CEO, "We have no plan to sell them.", *reads,
+        f"The last question comes from Mary Major of Example Bank. {OSAKA}", "Jane Doe", CEO, "In the spring.", *reads,
+        "I want to thank everybody for joining us, and we will see you next quarter.")
+    assert titles(body) == [
+        *ASKED[:3], f"### Mary Major (Example Bank): {WHY}", f"### Paul Minor (Sample Securities): {europe}",
+        f"### Ann Poe (Sample Trust): {STORES}", f"### Ann Poe (Sample Trust): {MACHINES}",
+        f"### Mary Major (Example Bank): {OSAKA}"]
+    assert "**Pat Poe:** Our first question comes from Mary Major" in body  # 他一句没答，念的照旧写他念的
+    assert "thank everybody" not in body
+
+
+def test_the_clock_can_stand_in_the_middle_of_a_paragraph():
+    body = said(
+        f"[0:10] Alex Host: {BROUGHT}", f"[0:30] Jane Doe: {OPENING}",
+        f"[2:10] Alex Host: {WHY} [2:20] Jane Doe: {FREIGHT} [3:10] Alex Host: {STORES} [3:20] Jane Doe: {FORTY}",
+        f"[1:02:10] Alex Host: {OSAKA}", "[1:02:20] Jane Doe: In the spring.")
+    assert titles(body)[1:] == [f"### {BROUGHT}", f"### {WHY}", f"### {STORES}", f"### {OSAKA}"]
+    assert f"**Jane Doe:** {FREIGHT}" in body and "[" not in body
+
+
+def test_a_short_sentence_is_not_a_name():
+    """「Go Red Sox.」下面一行正好是下一位的名字和职务：不是一个叫 Go Red Sox. 的人。"""
+    body = said(
+        *TALK[:-1], f"{FORTY} That is all for", "Alex Host – Example Bank", "Go Blue Whales.",
+        "Jane Doe – Example Toys, CEO", "I would say go Red Foxes.")
+    assert "Go Blue Whales.:**" not in body and "I would say go Red Foxes." in body
+
+
 def test_who_asks_and_who_answers():
     """挑公司自己的话的时候，来提问的人说的不要，他追问的几句也不要。"""
     body = scene(
@@ -122,7 +220,7 @@ def test_who_asks_and_who_answers():
         FREIGHT, "Mary Major", "Example Bank - Analyst", "Will that freight bill come back next year?", "Jane Doe",
         CEO, "No.", "Operator", SECOND, "Paul Minor", "Sample Securities - Analyst", STORES, "Jane Doe", CEO, FORTY)
     assert speakers(body) == {"Mary Major": True, "Jane Doe": False, "Paul Minor": True}
-    assert speakers(said(*TALK)) == {"Alex Host": True, "Jane Doe": False}
+    assert speakers(said(*TALK)) == {"Alex Host": True, "Jane Doe, Example Toys, CEO": False, "Jane Doe": False}
 
 
 def test_a_title_is_a_question_that_can_be_read_alone():
@@ -131,14 +229,22 @@ def test_a_title_is_a_question_that_can_be_read_alone():
         "How should we think about inventory turning slower at the Osaka warehouse?")
     # 念的免责声明里也有「any」，不是问题。
     assert gist(["Any forward-looking statements made today are based on assumptions as of today."]) == ""
+    # 只说有个问题的，排在问句后面。
+    assert gist(["We have another question from Mary Major of Example Bank.", "What do you charge?"]) == (
+        "What do you charge?")
+    # 整句在引号里、写着是谁问的。
+    assert gist([f"Mary asks, “{WHY}”"]) == gist([f"“{WHY}” Mary asks."]) == WHY
     long = gist(["How do you weigh " + "opening stores in Europe against " * 9 + "buying back shares?"])
     assert len(long) <= 175 and long.endswith(" …")
 
 
 def test_reading_out_the_disclaimer_is_not_a_title():
-    body = said("Alex Host – Example Bank", "Okay, ready? Any forward-looking statements are based on assumptions as "
-                "of today, and the company undertakes no obligations to update them.", *TALK[3:])
-    assert titles(body)[:2] == ["## Questions and answers", "### Questions and answers"]
+    body = said("Alex Host – Example Bank", "Okay, ready? Some comments Ms. Doe may make today could be considered "
+                "forward looking. These statements involve risks and uncertainties. Any forward-looking statements are "
+                "based on assumptions as of today, and the company undertakes no obligations to update them.",
+                *TALK[3:])
+    assert titles(body)[:2] == ["## Questions and answers", f"### {WHY}"]
+    assert "Okay, ready?" in body
 
 
 def test_a_speech_without_questions_is_refused():
@@ -166,6 +272,14 @@ def pdf(*lines: str, made: str = "20261103090000Z") -> bytes:
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", f"<< /CreationDate (D:{made}) >>")
     body = "".join(f"{number} 0 obj\n{one}\nendobj\n" for number, one in enumerate(objects, 1))
     return f"%PDF-1.4\n{body}trailer << /Root 1 0 R /Info 6 0 R /Size 7 >>\n%%EOF".encode()
+
+
+def test_the_spaces_come_from_the_line_that_matches_furthest():
+    """每次开口都印一遍名字和职务，开头一样的有好几处：照接着说的话也对得上的那一处补空格。"""
+    document = pdfium.PdfDocument(pdf("Jane Doe - Example Toys, Inc. - CEO Thank you.",
+                                      "Jane Doe - Example Toys, Inc. - CEO No, freight will fall."))
+    glued = Block("p", 1, "JaneDoe-ExampleToys,Inc.-CEO No,freightwillfall.", last_page=1)
+    assert _Printed(document).spaced(glued) == "Jane Doe - Example Toys, Inc. - CEO No, freight will fall."
 
 
 @pytest.mark.parametrize("line, day", [

@@ -250,7 +250,7 @@ KINDS = {kind.name: kind for kind in (
     # 沪市的不登在巨潮这一栏。
     Kind(RELATIONS, 1, lambda company: company.market == "cn" and company.code.startswith(("0", "3")), find_relations,
          relations.convert, relations.lead),
-    *(Kind(name, 1, lambda company: company.code in call_sites.SITES, find, calls.convert, calls.lead,
+    *(Kind(name, 2, lambda company: company.code in call_sites.SITES, find, calls.convert, calls.lead,
            held=calls.held, format="markdown") for name, find in ((CALL, find_calls), (TALK, find_talks))),
 )}
 
