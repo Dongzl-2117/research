@@ -428,15 +428,17 @@ def _with_filings(
 def _reported(conn, query: Query, within: tuple) -> list[Passage]:
     """没说要看财报，问的是公司报的一个数、它为什么变（「特斯拉的毛利率为什么下降」）：搜「特斯拉财报 毛利率为什么下降」
     先摆的那一段也读。按相关度找，排在前面的是作者的文章；12-24 在线上试了 60 个这样的问题，14 个没读到这一段。
-    问的是它怎么赚钱、对手是谁的，读它自己讲这个的那几节。写的是一样产品的（「山姆为什么赚钱」），读搜索页摆的那一段。
+    问的是它怎么赚钱、对手是谁的，读它自己讲这个的那几节。写的是一样产品的（「山姆为什么赚钱」）、问它的一块业务的（「京东的
+    物流怎么样」）、问两家有什么区别的，读搜索页摆的那一两段。
     """
-    if products.named(query.raw) and (own := in_its_words(conn, query, *within[:2])):
-        return [passage for fragment in own for passage in fragment.blocks]
+    shown = [passage for fragment in in_its_words(conn, query, *within[:2]) or () for passage in fragment.blocks]
+    if shown and products.named(query.raw):
+        return shown
     named = replace(query, raw=f"{query.raw} 财报")
     if told := _own_words(conn, named, within):
         return told
     if not plain.asks_a_number(query.raw):
-        return []
+        return shown
     ahead, _part = _filings_ahead(conn, named, *within, alone=False)
     return [passage for fragment in ahead for passage in fragment.blocks]
 
