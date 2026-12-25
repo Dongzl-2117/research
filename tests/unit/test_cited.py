@@ -18,6 +18,14 @@ I wrote in [Umbrellas and Rain](https://rainletter.com/2025/umbrellas-and-rain/)
 
 > An umbrella is a service, not a product.
 
+In last week’s [Daily Drizzle’s](https://drizzle.example/1) report:
+
+> Umbrellas get lost, not worn out.
+
+On his weblog, [On his weblog](https://weblog.wellies.net/2) that is:
+
+> Boots outsell umbrellas.
+
 From [an interview with Mary Nelson](https://rainletter.com/2025/an-interview-with-mary-nelson/):
 
 > We never raised the price of an umbrella.
@@ -37,8 +45,10 @@ I still think umbrellas are cheap.
 @pytest.mark.parametrize(("quote", "label"), [
     ("Umbrella makers sold half as many units", "文中引自 Morning Umbrella"),
     ("Shares fell by a tenth.", "文中引自 Morning Umbrella"),
+    ("Umbrellas get lost", "文中引自 Daily Drizzle"),
     # 链接上的字不是名字的，写网站。
     ("People simply stay at home", "文中引自 blog.dryfeet.net"),
+    ("Boots outsell umbrellas", "文中引自 weblog.wellies.net"),
     # 引自己以前写的，还是他的话；引他登过的采访，是受访的人说的。
     ("An umbrella is a service", ""),
     ("We never raised the price", "文中引用"),

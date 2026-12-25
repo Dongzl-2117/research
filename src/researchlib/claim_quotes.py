@@ -134,17 +134,17 @@ def _without_name(quote: str, chinese: str, names: set[str]) -> tuple[str, str]:
 def candidates(conn, settings: Settings, view: dict, article: dict) -> list[tuple[str, str]]:
     """view 那一篇（article）里能当原话的句子。出处写的是受访的人（speaker）的，只要他说的，别人的、作者的都不要。"""
     heard = speakers.heard(conn, settings, article)
-    said = [(who, speakers.letters(part)) for who, part in heard]
+    said = [(who, cited.letters(part)) for who, part in heard]
     marks = Counter(mark[1] for _, part in heard if (mark := speakers.MARK.match(part)))
     names = {name for name, times in marks.items() if times > 1} | {str(view.get("author") or "")}
-    borrowed = speakers.letters("\n".join(text for text, _before in cited.blocks(article["body_md"])))
+    borrowed = cited.letters("\n".join(text for text, _before in cited.blocks(article["body_md"])))
     found: dict[str, tuple[str, str]] = {}
     for paragraph in _paragraphs(conn, article, load_sources(settings.sources_path)):
         if paragraph:
             paragraph[0] = _without_name(*paragraph[0], names)
         for quote, chinese in _windows(paragraph):
             quote = quote.lstrip(_LOOSE).rstrip("，、；,;（( \n")
-            key = speakers.letters(quote)
+            key = cited.letters(quote)
             if len(key) < SHORTEST or not quote_ok(quote) or key in borrowed:
                 continue
             if _HEADER.match(quote) or _LEADS_ON.search(quote) or quote[0] in "》」』”）)" or _others(chinese or quote):

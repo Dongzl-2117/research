@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import re
 
-from researchlib.speakers import letters
-
 UNNAMED = "文中引用"
 SHORTEST = 6
 
+_LINK_TO = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)")
+_NOT_LETTERS = re.compile(r"[\W_]+")
 _LINK = re.compile(r"\[([^\]]+)\]\((https?://([^/)\s]+)[^)\s]*)")
 _SENTENCE = re.compile(r"(?<=[.!?])[\"”’)]*\s+(?=[A-Z\[*“\"])")
 _WROTE = re.compile(
@@ -23,8 +23,14 @@ _WROTE = re.compile(
     r"|put|observed|concluded|asked|predicted|posited|declared)\b|\bmy (?:own |previous |original |earlier )?"
     r"(?:Daily |Weekly )?(?:Update|Article|conclusions?|piece|post)\b", re.I
 )
-_WORD = r"[A-Z0-9][\w’'.&-]*"
-_NAME = re.compile(rf"(?:the\s+)?({_WORD}(?:\s+(?:of|the|and|&|{_WORD})){{0,4}})", re.I)
+# 链接上的字是报纸、网站的名字：几个大写开头的词。「On his blog」「February 2021 Update」不是，写网址。
+_WORD = r"[A-Z][\w’'.&-]*"
+_NAME = re.compile(rf"(?:the\s+)?({_WORD}(?:\s+(?:of|the|and|&|{_WORD})){{0,4}})")
+
+
+def letters(text: str) -> str:
+    """只剩字母、汉字和数字，不分大小写。链接的地址去掉，显示的字留着。"""
+    return _NOT_LETTERS.sub("", _LINK_TO.sub("]", str(text or ""))).lower()
 
 
 def blocks(body_md: str) -> list[tuple[str, str]]:
@@ -56,8 +62,8 @@ def credit(quote: str, body_md: str, source_id: str) -> str | None:
     link = (_LINK.findall(last) or _LINK.findall(before) or [None])[-1]
     own_site = link and source_id in link[2].lower()
     if link and not own_site:
-        name, site = link[0].strip("*_ "), re.sub(r"^www\.", "", link[2].lower())
-        named = _NAME.fullmatch(name) if name[:1].isupper() or name.lower().startswith("the ") else None
+        name, site = re.sub(r"[’']s$", "", link[0].strip("*_ ")), re.sub(r"^www\.", "", link[2].lower())
+        named = _NAME.fullmatch(name)
         return f"文中引自 {named[1] if named and len(name) <= 40 else site}"
     if own_site or _WROTE.search(before):
         # 他登过的采访：引来的多半是受访的人说的。
