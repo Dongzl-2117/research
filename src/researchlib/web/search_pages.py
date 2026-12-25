@@ -701,6 +701,7 @@ def _said_before(shown: readable.Shown, other: readable.Shown, groups) -> bool:
     """这几句，前面摆的那几句里已经说过了。"""
     return (
         len(shown.text) < 1.3 * len(other.text) and readable.alike(shown.text, other.text)
+        or readable.retold(shown.text, other.text)
         or readable.repeats(shown.key, other.text, groups)
     )
 
@@ -708,9 +709,9 @@ def _said_before(shown: readable.Shown, other: readable.Shown, groups) -> bool:
 def _told_once(laid: list, lay, groups=()) -> list:
     """前面一条说过的话不再摆一遍：换成这一段里别的几句（lay），换出来没答上问的，这条不列。
 
-    两种算说过：先摆的几句整个是同一段话；画线的那半句，前面一条里已经说了。Stratechery 常引自己写过的，几篇各译了
-    一遍，检索按字面比（_EvidenceCopies）认不出来；引完接着往下说的几句，才是这一篇要讲的。后面那条整段一样、又多说了
-    不少的照列，点名要的财报每一份都列。
+    几种算说过：先摆的几句整个是同一段话；六成以上前面一条说过，又没写着新的数；画线的那半句，前面一条里已经说了。
+    Stratechery 常引自己写过的，几篇各译了一遍，检索按字面比（_EvidenceCopies）认不出来；引完接着往下说的几句，才是
+    这一篇要讲的。后面那条整段一样、又多说了不少的照列，点名要的财报每一份都列。
     """
     kept: list = []
 

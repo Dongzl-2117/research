@@ -86,6 +86,14 @@ _SPLIT = re.compile(
     r"([分降提加融])(?:[了过](?:多少|好?几|[一两二三四五六七八九十]|\d{1,2}(?!\d))?|多少|几)[次回轮元块]?"
     r"([红价仓资])(?![值金本产库])")
 
+# 「推荐几篇讲护城河的文章」要的是讲它的文章。拿「推荐」去找，头一条是「现在做推荐的是 AI」。「讲推荐算法的文章」
+# 「方伟推荐过哪些书」里的是要找的。
+_ARTICLES = re.compile(r"文章|帖子|[几一两三五十\d]\s?篇")
+_SUGGEST = re.compile(
+    r"^(?:(?:请|麻烦|帮忙|帮我|给我|求|想要?|能不能|能|可以|可否|有没有|有什么|有啥)\s?)*+推荐"
+    r"(?!算法|系统|机制|引擎|位|过|信|人|官|股|语)(?:一下|给我|给|的|些|一些|点|[几一两三五十\d]+\s?篇|\s)*+"
+    r"|(?<=文章|帖子)\s?推荐$")
+
 # 紧到多少才并成一个词。几个单字：不并就全扔了，最松。
 SINGLES = 0.05
 # 一个词带一个单字：不并还剩那个词。「能力圈」2 倍，「大模型」0.8 倍，「手机卖」不到 0.1 倍。
@@ -234,6 +242,11 @@ def asked(text: str, *, alone: bool = False) -> str:
     if alone and sum(char.isalnum() and char not in "吗呢啊吧嘛么了" for char in bare) < 2:
         return plain
     return bare
+
+
+def unwrapped(text: str) -> str:
+    """让人推荐文章的，只留要找的那样东西：「推荐几篇讲护城河的文章」是「讲护城河的文章」。"""
+    return _SUGGEST.sub("", text) if _ARTICLES.search(text) else text
 
 
 def rejoined(text: str) -> str:

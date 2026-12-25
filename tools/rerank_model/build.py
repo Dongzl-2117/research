@@ -17,6 +17,7 @@ import json
 import struct
 import sys
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -94,14 +95,26 @@ class Graph:
         self.nodes.append(helper.make_node(kind, inputs, names, domain=domain, **attributes))
         return names[0] if outputs == 1 else names
 
-    def linear(self, value: str, weight: np.ndarray) -> str:
-        """weight 是 [出, 入]。每个输出一个比例存成 int8，输入在算的时候按这一批的大小量化。"""
-        columns = weight.T
+    def linear(self, value: str, weight: np.ndarray, loud: Sequence[int] = ()) -> str:
+        """weight 是 [出, 入]。每个输出一个比例存成 int8，输入在算的时候按这一段的大小量化。
+
+        loud 是输入里特别大的几路（smooth.py 的 loud.json）：一段只有一个比例，它们在里头，别的路就挤在几格里。
+        这几路另外照浮点算，再加回来。
+        """
+        columns, apart = weight.T, ""
+        if len(loud):
+            apart = self.add("MatMul", [
+                self.add("Gather", [value, self.constant(np.asarray(loud, np.int64))], axis=2),
+                self.constant(columns[loud])])
+            quiet = np.ones(len(columns), np.float32)
+            quiet[loud] = 0
+            value, columns = self.add("Mul", [value, self.constant(quiet)]), columns * quiet[:, None]
         scale = np.maximum(np.abs(columns).max(0), 1e-9) / WIDEST
         rounded = np.round(columns / scale).astype(np.int8)
         zero = np.zeros(columns.shape[1], np.int8)
-        return self.add("DynamicQuantizeMatMul", [
+        told = self.add("DynamicQuantizeMatMul", [
             value, self.constant(rounded), self.constant(scale.astype(np.float32)), self.constant(zero)], domain=MS)
+        return self.add("Add", [told, apart]) if apart else told
 
     def norm(self, value: str, weight: np.ndarray, epsilon: float) -> str:
         return self.add("LayerNormalization", [value, self.constant(weight)], axis=-1, epsilon=epsilon)
@@ -123,7 +136,7 @@ def _masks(graph: Graph, mask: str, side: str, near: int) -> tuple[str, str]:
     return graph.add("Add", [cut(np.zeros_like(window)), far]), graph.add("Add", [cut(window), far])
 
 
-def model(config: dict, weight: dict[str, np.ndarray], kept: list[int]) -> onnx.ModelProto:
+def model(config: dict, weight: dict[str, np.ndarray], kept: list[int], loud: list[list[int]]) -> onnx.ModelProto:
     graph = Graph()
     hidden, heads, inner = config["hidden_size"], config["num_attention_heads"], config["intermediate_size"]
     epsilon = config["norm_eps"]
@@ -165,7 +178,7 @@ def model(config: dict, weight: dict[str, np.ndarray], kept: list[int]) -> onnx.
         lifted, gate = graph.add(
             "Split", [graph.linear(read, weight[name + "mlp.Wi.weight"]), halves], outputs=2, axis=-1)
         lifted = graph.add("Mul", [graph.add("Gelu", [lifted], domain=MS), gate])
-        value = graph.add("Add", [value, graph.linear(lifted, weight[name + "mlp.Wo.weight"])])
+        value = graph.add("Add", [value, graph.linear(lifted, weight[name + "mlp.Wo.weight"], loud[layer])])
     value = graph.norm(value, weight["model.final_norm.weight"], epsilon)
 
     along = graph.constant([1])
@@ -194,9 +207,8 @@ def main() -> None:
     names = {number: word for word, number in tokenizer["model"]["vocab"].items()}
     names |= {token["id"]: token["content"] for token in tokenizer["added_tokens"]}
     out.mkdir(parents=True, exist_ok=True)
-    onnx.save(
-        model(json.loads((source / "config.json").read_text()), weights(source / "model.safetensors"), kept),
-        out / "model.onnx")
+    config, loud = (json.loads((source / name).read_text(encoding="utf-8")) for name in ("config.json", "loud.json"))
+    onnx.save(model(config, weights(source / "model.safetensors"), kept, loud), out / "model.onnx")
     words = json.dumps([names[number] for number in kept], ensure_ascii=False)
     (out / "tokens.json").write_text(words, encoding="utf-8")
     print(f"{len(kept)} 个词，{(out / 'model.onnx').stat().st_size / 1e6:.1f} MB")

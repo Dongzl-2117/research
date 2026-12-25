@@ -12,8 +12,10 @@ from __future__ import annotations
 import difflib
 import math
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from itertools import accumulate, groupby, pairwise
 
 from researchlib import grids
@@ -48,6 +50,10 @@ LAPPED = 0.6
 # 一句话里这么多成的字，三个三个连着出现在另一段里，算那一段已经说过这一句。去掉搜的词剩不到 SAID_LEAST 个的看不出来。
 SAID = 0.55
 SAID_LEAST = 8
+# 两个字两个字地比，后面那几句有这么多成前面写过，就是又说了一遍。452 个问题的第一页里够这个数的十来对，条条都是；
+# 只有一半的，另一半是新的，照列。
+RETOLD = 0.6
+RETOLD_LEAST = 30
 # 用汉字写的数（三百亿、五十）。numeric_signature 只认阿拉伯数字。
 _SPELLED = re.compile("[一二两三四五六七八九十百千][十百千万亿][零一二三四五六七八九十百千万亿]*")
 
@@ -241,9 +247,29 @@ def repeats(said: str, before: str, groups: Groups = ()) -> bool:
         return False
     known = {tuple(then[at : at + 3]) for at in range(len(then) - 2)}
     same = {at + step for at in range(len(now) - 2) if tuple(now[at : at + 3]) in known for step in range(3)}
-    return len(same) >= SAID * len(now) and all(
-        set(new) <= set(old) for new, old in zip(_figures(said), _figures(before), strict=True)
+    return len(same) >= SAID * len(now) and _no_new_figures(said, before)
+
+
+def retold(said: str, before: str) -> bool:
+    """这几句，前面那一段差不多都说过了：同一段英文在两篇里各译了一遍，公众号写的在星球里又说了一遍。
+
+    比 alike 松：只看后面这几句有多少是说过的，前面那段多带了几句不管。写着前面没有的数的不算。英文按字母比，哪两段
+    都像，不看。
+    """
+    now, then = _twos(said), _twos(before)
+    return (
+        not _latin(said) and now.total() >= RETOLD_LEAST and (now & then).total() >= RETOLD * now.total()
+        and _no_new_figures(said, before)
     )
+
+
+def _no_new_figures(said: str, before: str) -> bool:
+    return all(set(new) <= set(old) for new, old in zip(_figures(said), _figures(before), strict=True))
+
+
+@lru_cache(maxsize=2048)
+def _twos(text: str) -> Counter[tuple[str, str]]:
+    return Counter(pairwise(squash(text)))
 
 
 def _words(text: str, groups: Groups) -> list[str]:

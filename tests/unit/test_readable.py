@@ -563,6 +563,27 @@ def test_a_sentence_that_only_points_back_is_not_the_answer():
         assert readable.excerpt([text], groups).answers > 0
 
 
+def test_a_paragraph_retold_with_other_sentences_around_it_says_nothing_new():
+    before = (
+        "常有人问：“青石洗衣什么时候自己开店？”答案是永远不会。为什么要开呢？每一单它都有抽成，不用付一分钱房租；它既能"
+        "维持中立的名声，又能从别家的店里赚钱，实际上靠的正是它声称不做的生意。取送网难在开头，头两年车比单子多，"
+        "熬过去的只有这一家。"
+    )
+    again = (
+        "人们总在问，“青石洗衣什么时候自己开门店？”答案是永远不会。为什么要做？每一单它都能抽成，房租一分钱都不用付；"
+        "它还能维持自己中立的名声，一边从别家的店里赚钱，一边实际上靠它声称不做的生意。"
+    )
+    assert readable.retold(again, before) and not readable.alike(again, before)
+    # 后面接着讲了更多别的，就不是又说一遍。
+    more = "真正的麻烦在骑手：下雨天送不过来，客人等上三天，下一次就去楼下那家了。车和人要先养着，冬天尤其费钱。"
+    assert not readable.retold(again + more * 2, before)
+    # 写着前面没有的数、太短的、英文的，都不算。
+    assert not readable.retold(again + "一年开了 40 家。", before)
+    assert not readable.retold("青石洗衣什么时候自己开店？", before) and not readable.retold("", before)
+    night = "The laundry keeps its machines running at night because the power is cheaper."
+    assert not readable.retold(night, "Because the power is cheaper at night, the laundry keeps its machines running.")
+
+
 def test_one_sentence_translated_twice_is_the_same_sentence():
     groups = [(3.0, ["青石洗衣"]), (2.0, ["护城河"])]
     before = (

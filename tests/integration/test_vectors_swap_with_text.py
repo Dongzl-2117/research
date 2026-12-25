@@ -294,16 +294,54 @@ def test_an_old_article_is_recut_by_todays_rules_and_keeps_what_was_paid_for(con
     assert rewash(conn, [FEISHU])["changed"] == {}
 
 
+def test_passages_left_behind_are_recut_though_the_text_is_already_todays(conn, settings, service):
+    """别处换过 body_text、没换段落的：光比 body_text 看不出来，搜出来一直带着归档时的说明和截断的小标题。"""
+    article_id = _store(conn, settings, "\n\n".join(_paragraph(i) for i in range(3)))
+    today = _bodies(conn, article_id)
+    first = "UPDATE article_chunks SET {} WHERE article_id = %s AND ord = 0"
+    for stale in ("body = '原文链接：https://example.com/1 · 原始 HTML：raw/articles/1.html ' || body",
+                  "heading = '讲零售的第一个问...'"):
+        conn.execute(first.format(stale), (article_id,))
+        conn.commit()
+        assert rewash(conn, [FEISHU], dry_run=True)["changed"] == {FEISHU: 1}
+        assert rewash(conn, [FEISHU])["changed"] == {FEISHU: 1}
+        assert _bodies(conn, article_id) == today
+        assert rewash(conn, [FEISHU])["changed"] == {}
+    row = conn.execute("SELECT heading FROM article_chunks WHERE article_id = %s AND ord = 0", (article_id,)).fetchone()
+    assert row["heading"] == ""
+
+
+def test_the_same_words_cut_elsewhere_are_left_alone(conn, settings, service):
+    """只是切的位置不一样：读者看不出差别，重切却要重算向量、重打分，不动。"""
+    article_id = _store(conn, settings, "\n\n".join(_paragraph(i) for i in range(3)))
+    whole = _bodies(conn, article_id)[0]
+    conn.execute("UPDATE article_chunks SET ord = ord + 100 WHERE article_id = %s", (article_id,))
+    conn.execute("UPDATE article_chunks SET ord = ord - 98 WHERE article_id = %s AND ord > 100", (article_id,))
+    conn.execute("DELETE FROM article_chunks WHERE article_id = %s AND ord = 100", (article_id,))
+    for ord_, body in enumerate((whole[:20] + "\n", whole[20:])):
+        conn.execute(
+            "INSERT INTO article_chunks (article_id, ord, heading, body) VALUES (%s, %s, '', %s)",
+            (article_id, ord_, body))
+    conn.commit()
+    cut = _bodies(conn, article_id)
+    assert len(cut) == 4
+    assert rewash(conn, [FEISHU])["changed"] == {}
+    assert _bodies(conn, article_id) == cut
+
+
 def test_a_night_recuts_only_so_many_and_goes_on_the_next(conn, settings, service):
     first = _store(conn, settings, _paragraph(0))
     conn.execute(
-        "INSERT INTO articles (source_id, external_id, title, body_md, body_text, content_hash)"
-        " SELECT source_id, 'docs/2.md', title, body_md || '第二篇。', '旧的', 'h2' FROM articles WHERE id = %s",
+        "INSERT INTO articles (source_id, external_id, title, body_md, body_text, content_hash, published_at)"
+        " SELECT source_id, 'docs/2.md', title, body_md || '第二篇。', '旧的', 'h2', published_at - interval '1 day'"
+        " FROM articles WHERE id = %s",
         (first,))
     conn.execute("UPDATE articles SET body_text = '旧的'")
     conn.commit()
+    # 新写的先切。
     assert rewash(conn, [FEISHU], limit=1)["changed"] == {FEISHU: 1}
-    assert conn.execute("SELECT count(*) AS n FROM articles WHERE body_text = '旧的'").fetchone()["n"] == 1
+    left = conn.execute("SELECT external_id FROM articles WHERE body_text = '旧的'").fetchall()
+    assert [row["external_id"] for row in left] == ["docs/2.md"]
     assert rewash(conn, [FEISHU], limit=1)["changed"] == {FEISHU: 1}
     assert rewash(conn, [FEISHU], limit=1)["changed"] == {}
 

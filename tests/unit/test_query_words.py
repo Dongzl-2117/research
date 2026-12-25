@@ -25,6 +25,7 @@ from researchlib.query_words import (
     run_token,
     sells,
     spelled,
+    unwrapped,
     words,
 )
 
@@ -637,6 +638,17 @@ def test_can_and_cannot_are_looked_for_together(word, ways):
 ])
 def test_a_word_asked_in_two_halves_is_put_back_together(typed, read):
     assert rejoined(typed) == read
+
+
+@pytest.mark.parametrize(("typed", "read"), [
+    ("推荐几篇讲护城河的文章", "讲护城河的文章"), ("能推荐一些关于洗衣店的文章吗", "关于洗衣店的文章吗"),
+    ("请帮我推荐一篇讲茅台的", "讲茅台的"), ("护城河的文章推荐", "护城河的文章"),
+    # 要找的就是「推荐」，或者要的不是文章。
+    ("讲推荐算法的文章", "讲推荐算法的文章"), ("推荐系统的文章", "推荐系统的文章"),
+    ("方伟推荐过哪些书", "方伟推荐过哪些书"), ("推荐几本书", "推荐几本书"),
+])
+def test_asking_to_be_recommended_articles_is_asking_for_what_they_are_about(typed, read):
+    assert unwrapped(typed) == read
 
 
 def test_how_much_is_not_read_as_part_of_the_next_word():
