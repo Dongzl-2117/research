@@ -186,7 +186,8 @@ def _arranged(request: Request, conn, sources, row: dict):
     if not (block["groups"] or about_day or block["error"] and not block["can_retry"]):
         return search_pages.page(request, conn, sources, fields, block["title"], answer=row)
     # 问某一天讲了什么的，不是从搜索页来的：不放框，连回那一天。
-    context = search_pages.around(request, conn, sources, fields, "" if about_day else block["title"])
+    context = search_pages.around(
+        request, conn, sources, fields, "" if about_day else block["title"], row["created_at"])
     if about_day:
         kept = {key: fields[key] for key in ("author", "source", "company") if fields.get(key)}
         context["day_href"] = f"/days/{ask_forms.day(form)}" + (f"?{urlencode(kept)}" if kept else "")

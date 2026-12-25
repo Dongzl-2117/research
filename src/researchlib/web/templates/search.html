@@ -26,6 +26,7 @@
 {% if not query %}{% include "_find_home.html" %}
 {% elif passages or results %}
 {{ read_it() }}
+{% if missed %}<p class="aside">{{ missed }}</p>{% endif %}
 <p class="count"><span>{{ count }}{{ look_wider() }}</span>{% if switch %}<a href="{{ switch.href }}">{{ switch.text }}</a>{% endif %}</p>
 {% if semantic_note %}<p class="aside semantic-note">{{ semantic_note }}</p>{% endif %}
 {% if view == "passage" %}
