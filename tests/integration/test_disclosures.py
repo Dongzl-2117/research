@@ -346,7 +346,9 @@ def test_a_plain_search_for_one_business_shows_the_section_about_it(conn, site, 
             {"name": "业务：机器人商店", "article_id": filed["id"], "ord": 40, "title": "", "text": "",
              "said": how.partition("。")[2], "zh": ""}]})
     assert own("泡泡玛特 机器人商店") == [how.partition("。")[2]] and own("泡泡玛特招股书 机器人商店") == [shop]
-    for words in ("泡泡玛特 会员有多少", "泡泡玛特 会员为什么减少", "泡泡玛特 宁德时代 会员", "方伟 泡泡玛特 会员",
+    # 拿两家比同一块业务的，讲过的那家摆，没讲过的空着。
+    assert own("泡泡玛特 宁德时代 会员") == own("泡泡玛特的会员和宁德时代的会员") == [how]
+    for words in ("泡泡玛特 会员有多少", "泡泡玛特 会员为什么减少", "方伟 泡泡玛特 会员", "宁德时代投资泡泡玛特 会员",
                   "泡泡玛特 技术", "泡泡玛特 海外", "泡泡玛特 数据中心", "泡泡玛特 换电站", "泡泡玛特"):
         assert own(words) == [], words
 
