@@ -2,7 +2,7 @@
 
 import pytest
 
-from researchlib import people
+from researchlib import people, query_words
 
 
 def test_every_name_leads_to_the_same_person_and_the_one_typed_comes_first():
@@ -58,8 +58,25 @@ def test_everyone_who_runs_a_company_is_known_by_name():
             assert people.named(name)[0][:2] == (0, len(name)), (firms, name)
 
 
+def test_the_company_he_runs_is_known_from_any_of_his_names():
+    assert people.runs(people.named("Jeff Bezos")[0][2]) == ("亚马逊",) and people.runs(["李书福"]) == ("吉利",)
+    # 「理想」「美的」平常是别的词，写全了的才是那家公司。
+    assert people.runs(["李想"]) == ("理想汽车",) and people.runs(["方洪波"]) == ("美的集团",)
+    assert people.runs(["王小明"]) == ()
+
+
+@pytest.mark.parametrize(("typed", "did"), [
+    ("雷军为什么造车", True), ("李书福怎么把沃尔沃救活的", True), ("程维凭什么打败优步", True),
+    ("李想为什么做增程", True),  # 「想」是名字里的
+    ("雷军怎么看造车", False), ("雷军为什么觉得要造车", False), ("李想是怎么想到做增程的", False),
+    ("巴菲特为什么看不上比特币", False), ("雷军的钱", False), ("为什么都说雷军会营销", False),
+])
+def test_what_he_did_is_told_from_what_he_thinks(typed, did):
+    assert query_words.what_he_did(people.without(typed)) is did
+
+
 def test_words_that_only_contain_a_name_are_left_alone():
-    # 奥特曼是阿尔特曼的一种写法，单写时多半是动画；只写「林奇」的一半是别人，哪里都不算彼得·林奇。
+    # 奥特曼是阿尔特曼的一种写法，单写时多半是动画；单写「林奇」的多半是别人，哪里都不算彼得·林奇。
     for text in ("大道至简", "老黄历", "Altmann 的论文", "段落", "渠道库存", "奥特曼卡牌", "赵一鸣零食", "林奇的公司",
                  "大陆奇瑞", "园林园艺"):
         assert people.named(text) == [], text

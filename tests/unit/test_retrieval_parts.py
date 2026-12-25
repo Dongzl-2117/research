@@ -743,6 +743,36 @@ def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him
     assert alone[1] == pytest.approx(alone[2], rel=0.02) and alone[5] < alone[1]
 
 
+def test_asking_what_he_did_a_passage_naming_only_his_company_is_about_him():
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import UNANCHORED, ScoreContext, Term, _asked_about, score_rows
+    from researchlib.web.queries import Scope
+
+    context = ScoreContext(200, [], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    rest = "这笔收购用了八年回本，靠的是把平台和零件合在一起用，每辆车便宜了一成。" * 6
+    base = dict(heading="", title="笔记", source_id="synthetic", published_at=None, lang="", ord=3)
+    rows = [
+        dict(base, article_id=1, body="吉利收购沃尔沃的时候没人看好。\n" + rest),
+        dict(base, article_id=2, body="别人收购沃尔沃的时候没人看好。\n" + rest),
+    ]
+
+    def found(**firms):
+        """（各段的分, 写着他或者他那家公司的是哪几段）。"""
+        boss = Term("李书福", "word", 0, forms=["李书福"], idf=3.0, person=True, named=True, **firms)
+        query = _query(terms=[boss, Term("沃尔沃", "word", 1, forms=["沃尔沃"], idf=3.0)])
+        near = {(row["article_id"], 3): 0.5 for row in rows}
+        passages = score_rows(None, query, rows, scope=Scope(source_ids=["synthetic"]), context=context, semantic=near)
+        [part] = _asked_about(query)
+        return {p.article_id: p.score for p in passages}, [p.article_id for p in passages if part.written(p)]
+
+    # 问的是他做了什么（firms 有值）：写着「吉利」的不打五折，也算写到了，摆在没写到的前面（_told_apart）。
+    did, about = found(firms=("吉利",))
+    assert did[1] == pytest.approx(did[2] / UNANCHORED, rel=0.02) and about == [1]
+    thinks, about = found()
+    assert thinks[1] == pytest.approx(thinks[2], rel=0.02) and thinks[2] == pytest.approx(did[2]) and about == []
+
+
 def test_questions_about_how_to_invest_do_not_halve_passages_that_discuss_no_business():
     from datetime import UTC, datetime
 

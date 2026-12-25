@@ -675,8 +675,8 @@ def half_of(pieces: Sequence[Piece], word: str) -> str:
 
 
 def as_said(pieces: Sequence[Piece], word: str) -> str:
-    """读者写的是「买股票」「一门生意」「买贵了」，拿去找的是「股票」「生意」「买贵」：连着旁边那截原来怎么写的。
-    旁边没有这种字的是空的。"""
+    """读者写的是「买股票」「去越南」「一门生意」「买贵了」，拿去找的是「股票」「越南」「生意」「买贵」：连着旁边那截原来
+    怎么写的。旁边没有这种字的是空的。"""
     at = _where(pieces, word)
     if at is None:
         return ""
@@ -684,6 +684,7 @@ def as_said(pieces: Sequence[Piece], word: str) -> str:
     before, after = pieces[left - 1] if left else None, pieces[right] if right < len(pieces) else None
     if before is not None and before.end == pieces[left].start and (
         before.single and before.kind == "v" and before.text not in EMPTY or _counts(pieces, left - 1)
+        or before.text == "去" and pieces[left].kind == "n"
     ):
         left -= 1
     last = pieces[right - 1]
