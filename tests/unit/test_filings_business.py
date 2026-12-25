@@ -427,9 +427,27 @@ def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
     ("公司把咖啡豆卖给加盟商。", [], True), ("公司正在把自营业务卖给加盟商。", [], False),  # 卖的是这门生意
     ("云服务的成本归在一项里，机房也用来支持面向企业客户的外部销售。", [], False),
     ("客户为设计和开发向我们支付一次性工程费。", [], True), ("拿去投资的资金大半来自投保的人先交的保费。", [], True),
+    # 写着一年、一次多少钱的，就是按什么收。
+    ("会员分两档，年费分别是50元和110元。", [], True), ("三项会员单买，一年加起来要近400美元。", [["会员"]], True),
+    ("公司一年赚了100亿元。", [], False), ("本年费用主要是工资，全年费率为一成。", [], False),
 ])
 def test_who_pays_and_how_it_is_charged(said, things, tells):
     assert business.charges(said, things) is tells
+
+
+@pytest.mark.parametrize(("said", "fee"), [
+    ("  的佣金", "佣金"), ("  怎么收特许权使用费", "特许权使用费"), ("   乐园的门票", "门票"), ("  怎么收年费", "年费"),
+    ("  的会员", ""), ("  的广告费用", ""), ("  的佣金率", ""), ("  的研发费用", ""), ("  的云", ""),
+])
+def test_which_charge_is_asked_about(said, fee):
+    """「美团的佣金」「迪士尼的门票」问的是一笔收的钱；「费用」是公司自己花的。"""
+    assert business.fee(said) == fee
+
+
+def test_a_passage_that_only_tells_what_went_up_or_down():
+    assert business.on_change("手表的收入较上年增长，原因是贵的那几款卖得更好。")
+    assert not business.on_change("手表的收入同比增长。钱主要来自经销商的货款。")
+    assert not business.on_change("我们向商家收取技术服务费，推动毛利增幅超过收入增幅。")
 
 
 @pytest.mark.parametrize(("text", "sums"), [

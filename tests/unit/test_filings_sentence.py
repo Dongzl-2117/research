@@ -88,6 +88,28 @@ def test_a_price_is_looked_up_the_way_the_company_writes_about_it(said, cut, thi
     assert sentence.asks_price(said) is ("股价" not in said)
 
 
+@pytest.mark.parametrize(("said", "cut", "things"), [
+    ("  多少钱一个月", "多少/r 钱/n 一个/m 月/n", ["价格", "定价"]),
+    ("   会员一年多少钱", "会员/n 一/m 年/q 多少/r 钱/n", ["会员", "价格", "定价"]),
+    ("    一个多少钱", "一个/m 多少/r 钱/n", ["价格", "定价"]),
+    # 公司怎么给别的东西定价，答不上学习机卖多少钱。
+    ("   学习机卖多少钱", "学习机/n 卖/v 多少/r 钱/n", ["学习机"]),
+])
+def test_how_much_it_costs_is_looked_up_under_the_thing_first(said, cut, things):
+    assert sentence.things(said, pieces(cut), ["会员费、会员"]) == things
+    assert sentence.asks_price(said)
+
+
+def test_how_much_a_product_costs_is_not_answered_with_how_others_are_priced():
+    cut = pieces("积木城/n 卖/v 多少/r 钱/n")
+    assert sentence.things("积木城卖多少钱", cut, ours=[(0, 3)]) == ["积木城"]
+
+
+@pytest.mark.parametrize("said", ["一年赚多少钱", "一个月能赚多少钱", "花了多少钱", "一共多少钱", "一年烧多少钱"])
+def test_how_much_it_makes_or_spends_is_not_a_price(said):
+    assert not sentence.asks_price(said)
+
+
 def test_a_dearer_product_is_looked_up_before_the_price():
     """「积木城为什么能涨价」靠的是积木城有什么，「积木城为什么降价」先看公司怎么讲降价。"""
     cut = pieces("积木/n 城/n 为什么/r 能/v 涨价/v")
