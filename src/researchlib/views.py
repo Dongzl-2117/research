@@ -33,10 +33,11 @@ import logging
 import re
 import sys
 import time
+from collections.abc import Callable
 
 from psycopg.types.json import Jsonb
 
-from researchlib import llm_batch, speakers
+from researchlib import amounts, llm_batch, speakers
 from researchlib.author_voice import hide_from_site, raw_meta_of, site_visible_sql
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.claims import looks_like_list, plain_cite, quote_ok, source_quote
@@ -594,6 +595,17 @@ def shown_on_site(conn, row) -> bool:
     return not hide_from_site(meta, row["title"]) and not is_hidden(meta)
 
 
+def _amounts_right(view: dict, fix: Callable[[str], str]) -> dict:
+    """英文的金额换算差了十倍的照原文改对（amounts.py）。原句是逐字抄的，不碰。"""
+    for part in (view, *(view.get("angles") or [])):
+        for name in ("judgment", "mechanism"):
+            if part.get(name):
+                part[name] = fix(part[name])
+    for name in ("risks", "falsifiers", "metrics"):
+        view[name] = [fix(text) for text in view.get(name) or []]
+    return view
+
+
 def extract_article(
     conn, settings: Settings, row, author: str, companies: list[dict], *, usage: dict | None = None
 ) -> int:
@@ -656,9 +668,9 @@ def extract_article(
             for company_id, view in views.items():
                 parsed[company_id].append(view)
         found = {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
-    written = 0
+    written, fix = 0, amounts.fixer(body)
     for company_id, view in found.items():
-        view = coerce_view_for_store(view)
+        view = _amounts_right(coerce_view_for_store(view), fix)
         about = bool(view["about"])
         judgment = view["judgment"]
         # 原句要在正文或图片文字里找得到。

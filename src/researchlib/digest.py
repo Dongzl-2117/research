@@ -31,7 +31,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from researchlib import llm_batch, speakers
+from researchlib import amounts, llm_batch, speakers
 from researchlib.author_voice import display_author, raw_meta_of, site_visible_sql
 from researchlib.config import Settings
 from researchlib.excerpt import DIGEST_LIMIT, digest_input, original_chunks
@@ -202,6 +202,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
             + "）"
         )
     header += interview
+    fix = amounts.fixer(body)
     reduced = False
     if len(body) > BODY_LIMIT:
         body, reduced = digest_input(body, chunks, BODY_LIMIT)
@@ -218,6 +219,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
         json_object=True,
     )
     data = parse_digest(text)
+    data |= {"summary": fix(data["summary"]), "points": [fix(point) for point in data["points"]]}
     conn.execute(
         """
         INSERT INTO article_digests (
