@@ -6,7 +6,7 @@
 - compare：两家各找一遍，再找同时谈到两家的，三份合起来，谁也不会把对方挤掉。
 - explain、compare、critique：收了财报的公司，把它自己的利润表带上（ask_books）。按相关度找，财报里排在前面的是
   各地区收入、成本明细这类段落，利润表本身进不来，一笔账只好从作者文章里的约数凑。公司在财报里自己讲生意、对手、
-  长处、战略、风险的那几节也带上（_with_words）。
+  长处、战略的那几节也带上，讲风险的只有挑毛病才带（_with_words）。
 - change：先列出这位作者写过这家公司的全部文章，再保证每篇至少有一段。只按相关度取，前几十名会漏掉转折和
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
@@ -290,6 +290,10 @@ def _with_words(
     return _merge([[*own, *passages]], purpose) if own else passages
 
 
+# 讲懂一门生意，读公司自己讲的这几样。年报里的风险什么都提一句，没有哪一条说得出生意真伤在哪里，不占位置。
+EXPLAINED = tuple(subject for subject in SUBJECTS if subject is not RISKS)
+
+
 def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
     company, wanted = _known(conn, form["slots"]["company"]), _with_aspects(form, expansions)
     found = _recent_too(
@@ -298,7 +302,7 @@ def _explain(conn, form, scope, sources, purpose, expansions) -> Retrieval:
         ),
         scope, purpose, every=3,
     )
-    found.passages = _with_words(conn, found.passages, found.companies[:1], SUBJECTS, scope, sources, purpose)
+    found.passages = _with_words(conn, found.passages, found.companies[:1], EXPLAINED, scope, sources, purpose)
     found.passages = _with_books(conn, found.passages, found.companies[:1], scope, sources, purpose)
     return found
 

@@ -25,14 +25,22 @@ LINKING_TYPES = frozenset("cp")
 WITH = frozenset("跟")
 # 这几个字常和后面那个词的头一个字切成一截：「对大模型」切成「对大」「模型」，「商家和平台」切成「和平」「台」。
 HEADS = frozenset("和与跟同比对向从把被给在")
+# 词典里是一个词（前两个是地名），问句里是两个字：「信息流里加广告」「广告云和 AI」「店开得多」。
+PARTED = frozenset(("里加", "云和", "开得"))
 # 副词（不、更、最、还）：修饰紧跟着的那个字。
 ADVERB_TYPE = "d"
 # 的、了、吗、啊、他、什么：前后的字到这里断开。
 BREAKING_TYPES = frozenset("uyewr")
 # 数词、量词。
 NUMBER_TYPES = frozenset("mq")
+# 名字后面跟着的一个字是哪几种词性，才和名字合成一样东西：名词、量词（「微信群」的「群」）。
+TAIL_TYPES = frozenset("nq")
+# 名字后面是这几个字的，说的还是它：茅台卖的就是酒，讲腾讯投了谁、讲谷歌那桩官司的，不一定写「腾讯系」「谷歌案」。
+OWN = frozenset("酒水系案")
 # 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
+# 说一样东西会怎样的字，常和它的末一个字切成一截：「无人机会」切成「无人」「机会」，「确定性能」切成「确定」「性能」。
+MODALS = frozenset("会能都在有对")
 # 前后是两截话：「没有垄断就没有定价权」「便宜才是硬道理」。不跟哪一边并成一个词。
 THEN = frozenset("就才")
 # 说能不能、要不要、什么程度、做没做完的字，自己没有要找的意思。连着旁边的字是半句话：「多久能回本」「要去讨好网民」
@@ -257,7 +265,8 @@ def recut(
     """
     found: list[Piece] = []
     for piece in pieces:
-        found.extend(_apart(piece.text, piece.start, 1, cut) if _swallowed(piece.text, written, total) else [piece])
+        parted = piece.text in PARTED or _swallowed(piece.text, written, total)
+        found.extend(_apart(piece.text, piece.start, 1, cut) if parted else [piece])
     at = 0
     while at + 1 < len(found):
         left, right = found[at], found[at + 1]
@@ -265,7 +274,7 @@ def recut(
             found[at:at + 2] = _apart(left.text + right.text, left.start, len(left.text) + 1, cut)
         elif _headed(left, right, written):
             found[at:at + 2] = _apart(left.text + right.text, left.start, 1, cut)
-        elif _tailed(left, right, written):
+        elif _tailed(left, right, written) or _would(left, right, written, total):
             found[at:at + 2] = _apart(left.text + right.text, left.start, len(left.text + right.text) - 1, cut)
         at += 1
     return found
@@ -297,6 +306,18 @@ def _tailed(left: Piece, right: Piece, written: Written) -> bool:
     whole = left.text + right.text[0]
     alone = written(whole) - written(left.text + right.text)
     return alone >= LEAST and alone * written(right.text[1]) > HEADED * written(right.text) * max(written(left.text), 1)
+
+
+def _would(left: Piece, right: Piece, written: Written, total: int) -> bool:
+    """「无人机会不会取代快递员」切成「无人」「机会」，其实是「无人机」「会」：「无人机」是一个词，后面却很少跟着「会」。
+    「投资机会」不是，写「投资机」的地方后面多半就是「会」。"""
+    if left.end != right.start or len(left.text) < 2 or len(right.text) != 2 or right.text[1] not in MODALS:
+        return False
+    head = Piece(right.text[0], "n", right.start, right.start + 1)
+    whole = left.text + head.text
+    return (
+        is_cjk(whole) and written(whole) >= LEAST and written(left.text + right.text) < SINGLES * written(whole)
+        and _seams([left, head], written, total)[0] >= LOOSE)
 
 
 def _swallowed(text: str, written: Written, total: int) -> bool:
@@ -353,7 +374,7 @@ def words(
             return [_text(pieces)]
         if alone and len(lines[:1]) and len(lines[0]) < len(pieces):
             found = _whole_name_first(lines[0], found, written, skipped)
-        found = [_with_the_noun_before(pieces, lines, *span) for span in found]
+        found = [_with_the_noun_before(pieces, lines, *span, written) for span in found]
     return list(dict.fromkeys(word for _start, _end, word in sorted(found)))
 
 
@@ -564,6 +585,28 @@ def _seams(parts: Sequence[Piece], written: Written, total: int) -> list[float]:
     ]
 
 
+def one_more(
+    name: Piece, after: Sequence[Piece], written: Written, cut: Callable[[str], Sequence[Piece]], total: int,
+) -> bool:
+    """名字后面那个字跟着名字走：「阿里云」「微信群」是另一样东西，「茅台酒」「腾讯系」还是它（OWN）。after 是紧跟着名字
+    的几截。
+
+    另一样东西的那个字，单个没法拿去找，丢了就只剩「阿里」；要有人这么写过，「苹果花了多少钱」的「花」、「腾讯总办」的
+    「总」不是。还是它的，写没写过都不留给后面的字，不然「苹果系产品」找的是「系产品」。
+    """
+    if len(after[0].text) == 2 and after[0].text[1] in HEADS:
+        after = _apart(after[0].text, after[0].start, 1, cut)  # 「谷歌云和微软云」切出「云和」，词典里是个地名
+    tail, behind = after[0], after[1:2]
+    if tail.text in OWN:
+        return True
+    if not tail.single or tail.kind not in TAIL_TYPES or tail.text in FUNCTION | MEASURES:
+        return False
+    if written(name.text + tail.text) < LEAST or behind and behind[0].text[0] in "了着过":
+        return False
+    tight = _seams([name, tail], written, total)[0]
+    return tight >= LOOSE and (not behind or tight > _seams([tail, *behind], written, total)[0])
+
+
 def _typed_alone(
     pieces: Sequence[Piece], found: Sequence[tuple[int, int, str]], written: Written, total: int,
     skipped: Callable[[str], bool],
@@ -674,16 +717,18 @@ def _a_name(parts: Sequence[Piece]) -> bool:
 
 
 def _with_the_noun_before(
-    pieces: Sequence[Piece], lines: Sequence[Sequence[Piece]], start: int, end: int, word: str,
+    pieces: Sequence[Piece], lines: Sequence[Sequence[Piece]], start: int, end: int, word: str, written: Written,
 ) -> tuple[int, int, str]:
     """「茶行业怎么赚钱」「油价格为什么跌」：一个字的名词打头，后面紧跟着一个名词，要问的是前面那个字。单个字找不了，丢了就
-    只剩「行业」，连着后面的一起找。「各地区利润」切成「各地」「区」「利润」，「区」是前面那个词里的。"""
+    只剩「行业」，连着后面的一起找。「各地区利润」切成「各地」「区」「利润」，「区」是前面那个词里的。「店坪效」要问的是
+    「坪效」：它是一个词，自己就少见，前面带着「店」的没人写。"""
     for line in lines:
         first = next((piece for piece in line if not _links(piece)), line[0])
         if (
             first.end == start and first.single and first.kind == "n"
             and any(piece.end == end and piece.kind == "n" for piece in line)
             and not any(piece.end == first.start and piece.kind == "r" and not piece.single for piece in pieces)
+            and (not PHRASED <= written(word) < RARE or written(first.text + word) >= LEAST)
         ):
             return first.start, end, first.text + word
     return start, end, word

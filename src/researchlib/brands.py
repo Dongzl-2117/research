@@ -104,8 +104,10 @@ MiniMax、阶跃星辰=阶跃、百川智能、零一万物、千问=通义千�
 Seedance、Manus、昆仑万维、商汤=商汤科技=SenseTime、旷视=旷视科技、依图、云从科技、第四范式、面壁智能、无问芯穹
 硅基流动、生数科技、爱诗科技=爱诗=PixVerse、西湖心辰、猫箱、幻方=幻方量化、宇树=宇树科技=Unitree、智元=智元机器人=AgiBot
 银河通用、星海图、逐际动力、星动纪元、众擎=众擎机器人、千寻智能、自变量机器人、它石智航、优必选=UBTECH
-傅利叶=傅利叶智能、云深处、波士顿动力=Boston Dynamics、Figure AI、Anduril、Palantir、CoreWeave、Cerebras、Groq、AWS
-Azure、华为云、Databricks、Snowflake、Stability AI、Runway、Pika、HeyGen、ElevenLabs、Suno、Lovable、Inflection AI
+傅利叶=傅利叶智能、云深处、波士顿动力=Boston Dynamics、Figure AI、Anduril、Palantir、CoreWeave、Cerebras、Groq
+亚马逊云=亚马逊云科技=AWS=Amazon Web Services、微软云=Azure、谷歌云=Google Cloud=GCP、阿里云=Alibaba Cloud
+腾讯云=Tencent Cloud、华为云=Huawei Cloud、百度智能云=百度云、Databricks、Snowflake、Stability AI、Runway、Pika
+HeyGen、ElevenLabs、Suno、Lovable、Inflection AI
 Adept AI、SambaNova、光年之外、极壳=极壳科技
 芯片、电子：华为=Huawei、海思=华为海思、昇腾、中兴=中兴通讯=ZTE、三星=三星电子=Samsung、SK海力士=海力士=SK hynix=Hynix
 美光=美光科技=Micron、铠侠=Kioxia、闪迪=SanDisk、西部数据=Western Digital、希捷=Seagate、长江存储

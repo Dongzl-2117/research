@@ -1194,12 +1194,12 @@ def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):
     assert read[0].heading == names[2] and note in {item.article_id for item in read}
     assert _read(conn, settings, "泡泡玛特靠什么赚钱", "fast")[0].heading == names[0]
     assert names[4] in chapters(_read(conn, settings, "泡泡玛特年报 有什么风险"))
-    # 讲懂一家公司，五样都读；放在一起比、挑毛病，读用得上的几样。只看作者的，一段财报都不读。
+    # 讲懂一家公司，风险以外的四样都读；放在一起比、挑毛病，读用得上的几样。只看作者的，一段财报都不读。
     def gathered(form: str, slots: dict, **within) -> list:
         asked = ask_forms.clean(form, slots)
         return ask_gather.gather(conn, asked, replace(scope, **within), sources, purpose="deep").passages
 
-    assert chapters(gathered("explain", {"company": "泡泡玛特"})[:5]) == names
+    assert chapters(gathered("explain", {"company": "泡泡玛特"})[:5]) == names[:4]
     assert {names[0], names[1], names[2]} <= set(chapters(gathered("compare", {"a": "泡泡玛特", "b": "腾讯"})))
     assert {names[2], names[4]} <= set(chapters(gathered("critique", {"claim": "泡泡玛特的形象不会过气"})[:4]))
     only = gathered("explain", {"company": "泡泡玛特"}, source_ids=["fangwei-mp"])
