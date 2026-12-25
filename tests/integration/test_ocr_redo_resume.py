@@ -7,8 +7,16 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
+from researchlib.chunks import replace_ocr_chunks
 from researchlib.migrate import split_sql
-from researchlib.ocr import VISION_PROMPT_VERSION, Recognition, pending_images, redo_remaining, run_ocr
+from researchlib.ocr import (
+    VISION_PROMPT_VERSION,
+    Recognition,
+    pending_images,
+    read_vision_reply,
+    redo_remaining,
+    run_ocr,
+)
 from researchlib.ocr_units import plain_units
 
 BODY = "茅台三季度利润还在涨，飞天批价跌了但渠道库存不高，系列酒拖累了收入。"
@@ -126,6 +134,70 @@ def test_failed_redo_keeps_the_old_text_and_stays_pending(conn, settings):
     assert row["engine"] == "deepseek-flash-vision" and row["text"] == "王小明：毛利率：35%"
     assert row["prompt_version"] is None
     assert [found["content_hash"] for found in pending_images(conn, 10, redo=True)] == [old_chat]
+
+
+def _picture_passages(conn) -> list[str]:
+    found = conn.execute("SELECT body FROM article_chunks WHERE lang = 'ocr' ORDER BY article_id, ord").fetchall()
+    return [row["body"] for row in found]
+
+
+def test_words_no_longer_read_leave_the_search(conn, settings):
+    """以前认出过字、重认说没有字的图：旧的字不能还留在检索里。没重认到的图的字照旧。"""
+    ids = _articles(conn)
+    data_dir = Path(settings.data_dir)
+    photo, chat = _image(conn, "old", "a", data_dir), _image(conn, "new", "b", data_dir)
+    _text(conn, photo, "deepseek-flash-vision", "一张厂房的照片，墙上写着质量第一，工人在流水线旁边装箱", None)
+    said = {**CHAT, "blocks": [{**MESSAGE, "text": "这家公司的毛利率是百分之三十五，比同行高出十个点"}]}
+    _text(conn, chat, "deepseek-flash-vision", "（排好的字，切块时按结构重排）", VISION_PROMPT_VERSION, said)
+    for article_id in ids.values():
+        replace_ocr_chunks(conn, article_id)
+    conn.commit()
+    before = _picture_passages(conn)
+    assert len(before) == 2 and any("流水线" in body for body in before)
+
+    def recognize(_path: Path) -> Recognition:
+        return Recognition("", {"v": 1, "kind": "photo", "blocks": []})
+
+    report = run_ocr(conn, data_dir, 5, recognize, engine="deepseek-flash-vision", redo=True)
+    assert report["images"] == 1
+    assert _picture_passages(conn) == [body for body in before if "流水线" not in body]
+    assert conn.execute("SELECT ocr_text FROM articles WHERE id = %s", (ids["old"],)).fetchone()["ocr_text"] == ""
+
+
+def test_half_an_emoji_does_not_stop_the_batch(conn, settings):
+    """模型在 JSON 里只写了半个表情（\\ud83d）：编不成 UTF-8，以前写库时整批中断，第二天又从这一张开始。"""
+    _articles(conn)
+    data_dir = Path(settings.data_dir)
+    first, second = _image(conn, "new", "a", data_dir), _image(conn, "old", "b", data_dir)
+    conn.commit()
+    reply = '{"v": 1, "kind": "chat", "blocks": [{"type": "message", "speaker": "王小明", "text": "毛利率高\\ud83d"}]}'
+
+    def recognize(path: Path) -> Recognition:
+        return Recognition(*read_vision_reply(reply if path.name == "a.png" else reply.replace("\\ud83d", "")))
+
+    report = run_ocr(conn, data_dir, 5, recognize, engine="deepseek-flash-vision")
+    assert (report["images"], report["recognized"], report["invalid"]) == (2, 2, 0)
+    texts = {row["content_hash"]: row["text"] for row in conn.execute("SELECT content_hash, text FROM image_texts")}
+    assert texts[first] == texts[second] == "王小明：毛利率高"
+
+
+def test_unstorable_result_keeps_the_old_text_on_redo(conn, settings):
+    """重认的结果写不进库：记一笔，接着认下一张；以前认出来的字留着。"""
+    _articles(conn)
+    data_dir = Path(settings.data_dir)
+    old, fresh = _image(conn, "new", "a", data_dir), _image(conn, "old", "b", data_dir)
+    _text(conn, old, "deepseek-flash-vision", "王小明：毛利率：35%", None)
+    conn.commit()
+
+    def recognize(path: Path) -> Recognition:
+        return Recognition("王小明：毛利率：35%", {**CHAT, "note": "\ud83d"} if path.name == "a.png" else CHAT)
+
+    report = run_ocr(conn, data_dir, 5, recognize, engine="deepseek-flash-vision", redo=True)
+    assert (report["images"], report["recognized"], report["invalid"], report["kept"]) == (2, 1, 1, 1)
+    found = conn.execute("SELECT content_hash, text, prompt_version FROM image_texts").fetchall()
+    rows = {row["content_hash"]: row for row in found}
+    assert rows[old]["text"] == "王小明：毛利率：35%" and rows[old]["prompt_version"] is None
+    assert rows[fresh]["prompt_version"] == VISION_PROMPT_VERSION
 
 
 def test_migration_marks_rows_written_since_structured_reading(conn):
