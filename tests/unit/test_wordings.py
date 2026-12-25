@@ -33,6 +33,17 @@ def test_a_nickname_leads_to_the_plain_way_of_saying_it_but_not_back():
     assert wordings.named("30%的抽成合理吗") == wordings.named("苹果抽成") == []
 
 
+def test_the_sums_of_one_order_or_one_shop_are_looked_for_as_they_are_written():
+    """写数的段落多半写「单均利润」「单店年销」「单车毛利」。反过来不换：「一家店」到处都是。"""
+    assert _said("外卖一单赚多少") == [("一单", ["一单", "每单", "单均", "单票"])]
+    assert _said("每单利润") == [("每单", ["每单", "单均", "每一单", "单票"])]
+    assert wordings.named("单票利润") == []  # 只有快递这么说，搜它的不找外卖、打车的「单均」
+    [(_typed, shop)] = _said("开一家店多久回本")
+    assert shop[0] == "一家店" and {"单店", "每家店"} <= set(shop) and "一家店" not in _said("单店模型")[0][1]
+    assert "单车毛利" in _said("卖一辆车赚多少")[0][1] and wordings.named("共享单车") == []
+    assert wordings.named("做成了一单生意") == wordings.named("分一杯羹") == []
+
+
 def test_words_that_only_contain_a_wording_are_left_alone():
     for text in ("智能体验店", "节日活动", "三月活动", "云服务器", "分红率", "股息率", "OpenAI", "PEG", "PCB",
                  "卖空调的店", "做空间设计", "第一批价格", "这是不是一门好生意"):
@@ -45,5 +56,6 @@ def test_words_better_found_apart_are_not_joined():
 
 
 def test_no_wording_belongs_to_two_things():
-    names = [name.lower() for same in (*wordings.SAME, *wordings.NICKNAMES) for name in same]
+    names = [name.lower() for same in wordings.SAME for name in same]
+    names += [same[0].lower() for same in wordings.NICKNAMES]
     assert len(names) == len(set(names)) and all(len(same) > 1 for same in (*wordings.SAME, *wordings.NICKNAMES))

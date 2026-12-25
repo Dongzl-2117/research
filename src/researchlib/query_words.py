@@ -145,8 +145,20 @@ SORTS = frozenset("店厂商业潮费价率税力股圈线端类型版族党派�
 # 买、涨、跌、贵不换：12-23 在正式库上比过，「要不要买腾讯」「苹果还能涨吗」「茅台贵吗」「跌了怎么办」按整句的意思找得
 # 更准，换成「买入」「上涨」「估值」去找，顺口写到这几个词的挤到了前面。
 SOLD = ("卖出", "卖掉", "卖了", "卖光", "清仓", "减仓", "减持", "抛售", "撤离")
-# 后面跟着公司名、人名（analyze 换成了逗号），或者话到这里说完了，才是在问股票：「山姆卖什么」「把货卖到海外」不是。
-_SOLD_WHAT = re.compile(r"(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
+# 后面跟着公司名、人名（analyze 换成了逗号），或者话到这里说完了，才是在问股票：「山姆卖什么」「把货卖到海外」
+# 「一家店一年卖多少」不是。
+_SOLD_WHAT = re.compile(r"(?!多少)(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
+# 「一年赚多少钱」「一单亏多少」「一年卖多少」：写数的段落说的是利润、亏损、收入，写「赚」「卖」的多半在讲别的。
+# 「赚多少才算够」「一天卖多少杯」不是在问这个。
+_A_YEAR = "[一每](?:年|天|个?季度?|个?月)"
+_CAN = "(?:大概|大约|究竟|到底)?(?:还|又|一直|现在|目前)?(?:能|可以|会|要|在)?"
+_EARNS = re.compile(
+    rf"(?:(?P<span>{_A_YEAR})?{_CAN}(?:(?P<earns>[赚挣])|(?P<loses>亏)(?!损))|(?P<sells>{_A_YEAR}){_CAN}卖)"
+    r"(?:了|到|掉)?多少(?:钱|个?亿|万)?(?![才就算]|(?<![钱亿万])[\u4e00-\u9fff])")
+# 问的是一单、一家店、一辆车的账。
+_EACH = re.compile("[一每] ?[单票件家间杯瓶盒辆台]|单[均票店车件杯]")
+# 问的是一个数：「瑞幸有多少家店」「特斯拉毛利率多少」。「赚多少才算够」「好几家」不是。
+_A_NUMBER = re.compile(r"多少(?!钱?[才就算])|(?<![哪这那好])几(?=[家个万亿倍成千百块])")
 # 「这么多店」「那么大市场」：这个字说的是到什么程度，跟着前面，不和后面的并成「多店」「大市场」。
 DEGREE = frozenset(("这么", "那么", "多么"))
 
@@ -247,6 +259,25 @@ def asked(text: str, *, alone: bool = False) -> str:
 def unwrapped(text: str) -> str:
     """让人推荐文章的，只留要找的那样东西：「推荐几篇讲护城河的文章」是「讲护城河的文章」。"""
     return _SUGGEST.sub("", text) if _ARTICLES.search(text) else text
+
+
+def in_figures(text: str) -> tuple[str, str]:
+    """问赚多少、亏多少、一年卖多少的，换成写文章的说法。前一句拿去照词找，后一句按意思找、给小模型读。
+
+    「泡泡玛特一年赚多少钱」是「泡泡玛特 利润」和「泡泡玛特一年的净利润是多少」：只给前一句，讲利润怎么来的几段和写着
+    去年赚了多少的一样近。一单、一家店赚多少说的不是净利润，两句一样。
+    """
+    words = _EARNS.sub(lambda found: " 利润" if found["earns"] else " 亏损" if found["loses"] else " 收入", text)
+    if words == text or _EACH.search(text):
+        return words, words
+    return words, _EARNS.sub(
+        lambda found: f"{found['span'] or found['sells'] or ''}的"
+        f"{'净利润' if found['earns'] else '亏损' if found['loses'] else '收入'}是多少", text)
+
+
+def a_number(text: str) -> bool:
+    """问的是一个数：「瑞幸有多少家店」「一单赚多少」。"""
+    return bool(_A_NUMBER.search(text))
 
 
 def rejoined(text: str) -> str:

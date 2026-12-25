@@ -63,6 +63,7 @@ def test_repair_rewrites_title_comments_and_ocr_without_restamping_views(conn, s
             ParsedDoc("cut-title", TRUNCATED, when, BODY, {"format": "markdown"}, []),
             ParsedDoc("guest-comments", "渠道库存还在", when, COMMENTS, {"format": "markdown"}, []),
             ParsedDoc("ocr-footer", "图片", when, "（见图）\n", {"format": "markdown"}, []),
+            ParsedDoc("good-title", "茅台批价没动", when, "渠道还在观望。\n", {"format": "markdown"}, []),
         ],
         data_dir=settings.data_dir,
         archive_files=3,
@@ -75,6 +76,7 @@ def test_repair_rewrites_title_comments_and_ocr_without_restamping_views(conn, s
         "SELECT id, body_md, content_hash FROM articles WHERE external_id = 'guest-comments'"
     ).fetchone()
     ocr_row = conn.execute("SELECT id, content_hash FROM articles WHERE external_id = 'ocr-footer'").fetchone()
+    kept = conn.execute("SELECT id, title FROM articles WHERE external_id = 'good-title'").fetchone()
     assert cut["title"] == TRUNCATED
     assert "陈小东" in comments["body_md"]
     image_hash = "ab" * 32
@@ -82,21 +84,19 @@ def test_repair_rewrites_title_comments_and_ocr_without_restamping_views(conn, s
         "INSERT INTO image_texts (content_hash, engine, text, units) VALUES (%s, 'test', %s, %s)",
         (image_hash, format_units(SHOT_UNITS), Jsonb(SHOT_UNITS)),
     )
-    conn.execute(
-        """
-        INSERT INTO article_images (article_id, source_id, original_ref, storage_path, content_hash)
-        VALUES (%s, 'fangwei-zsxq', 'shot.png', 'fangwei-zsxq/ab/shot.png', %s)
-        """,
-        (ocr_row["id"], image_hash),
-    )
-    conn.execute(
-        "UPDATE articles SET ocr_text = %s, ocr_hash = 'old' WHERE id = %s",
-        (SHOT, ocr_row["id"]),
-    )
-    # 清洗规则改过：这篇的检索文字和段落还是旧规则洗的，标题和正文没有要修的。
+    for shown in (ocr_row, kept):
+        conn.execute(
+            """
+            INSERT INTO article_images (article_id, source_id, original_ref, storage_path, content_hash)
+            VALUES (%s, 'fangwei-zsxq', 'shot.png', 'fangwei-zsxq/ab/shot.png', %s)
+            """,
+            (shown["id"], image_hash),
+        )
+        conn.execute("UPDATE articles SET ocr_text = %s, ocr_hash = 'old' WHERE id = %s", (SHOT, shown["id"]))
+    # 清洗规则改过：这篇的检索文字和段落还是旧规则洗的，标题和正文没有要修的，只有图片文字要重排。
     left_over = "旧规则留下的归档说明"
-    conn.execute("UPDATE articles SET body_text = body_text || %s WHERE id = %s", (left_over, ocr_row["id"]))
-    conn.execute("UPDATE article_chunks SET body = body || %s WHERE article_id = %s", (left_over, ocr_row["id"]))
+    conn.execute("UPDATE articles SET body_text = body_text || %s WHERE id = %s", (left_over, kept["id"]))
+    conn.execute("UPDATE article_chunks SET body = body || %s WHERE article_id = %s", (left_over, kept["id"]))
     company = conn.execute("SELECT id FROM companies ORDER BY id LIMIT 1").fetchone()
     conn.execute(
         """
@@ -113,7 +113,7 @@ def test_repair_rewrites_title_comments_and_ocr_without_restamping_views(conn, s
     assert stats["titles"] >= 1
     assert stats["comments_dirty"] == 1
     assert stats["comments_cleaned"] == 1
-    assert stats["ocr_rewash"] == 1
+    assert stats["ocr_rewash"] == 2
     retitled = conn.execute(
         "SELECT title, content_hash, body_md, published_at FROM articles WHERE id = %s",
         (cut["id"],),
@@ -133,13 +133,14 @@ def test_repair_rewrites_title_comments_and_ocr_without_restamping_views(conn, s
     assert "方伟Rey" in cleaned["body_md"] and "切换成本还在" in cleaned["body_md"]
     ocr = conn.execute("SELECT ocr_text FROM articles WHERE id = %s", (ocr_row["id"],)).fetchone()
     assert ocr["ocr_text"] == "方伟：茅台批价这一周没动，渠道仍在观望。\n\n李四：渠道库存还是偏高。"
-    # 检索文字按现在的规则重写了，段落要跟着换。
+    # 检索文字按现在的规则重写了，段落要跟着换，标题没变也一样。
     said = conn.execute(
-        "SELECT a.body_text, string_agg(c.body, ' ') AS passages FROM articles a"
+        "SELECT a.title, a.body_text, string_agg(c.body, ' ') AS passages FROM articles a"
         " JOIN article_chunks c ON c.article_id = a.id AND c.ord < 10000 WHERE a.id = %s GROUP BY a.id",
-        (ocr_row["id"],),
+        (kept["id"],),
     ).fetchone()
-    assert left_over not in said["body_text"] and said["passages"] == "（见图）"
+    assert said["title"] == kept["title"] and left_over not in said["body_text"]
+    assert said["passages"] == "渠道还在观望。"
     spots = {item["id"]: item for item in stats["spots"]}
     assert spots[cut["id"]]["title_truncated"] is False
     assert spots[comments["id"]]["comment"] == "评论只剩作者"

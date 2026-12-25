@@ -278,6 +278,8 @@ class Query:
     papers: Papers | None = None  # 点名要看的那几份，检索页和问库先认好（_papers_wanted）
     within: frozenset[int] = frozenset()  # 只在别的名字里写到的公司：「阿里云」的阿里巴巴
     today: bool = False  # 问的是眼下、往后的事（query_words.on_today），写了「最近」的也是
+    number: bool = False  # 问的是一个数（query_words.a_number）
+    sentence: str = ""  # 按意思找、给小模型读的是另一句（query_words.in_figures），空的照 raw
     trades: deeds.Asked | None = None  # 问一个人自己买了、卖了、拿着什么，或者为什么没有（deeds）
 
     @property
@@ -933,14 +935,18 @@ def analyze(
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").translate(_HALF_WIDTH).strip()[:500]
     if not _QUOTE.search(raw):
-        raw = query_words.rejoined(query_words.unwrapped(coded.tidied(raw)))
+        raw = people.in_charge(query_words.rejoined(query_words.unwrapped(coded.tidied(raw))))
     raw = _in_full(raw, sources)
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
+    typed, sentence = raw, ""
     if matcher and not any(aside.search(raw) for aside in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE)):
         raw = coded.listed(raw, rows)
-        raw = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
-                          [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+        raw = typed = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
+                                  [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+        # 问的是一家公司、一单、一家店赚多少。「段永平在网易上赚了多少」照打的找。
+        if (matcher.spans(raw) or brands.named(raw) or wordings.named(raw)) and not people.named(raw):
+            raw, sentence = query_words.in_figures(raw)
     text = raw
     excludes: list[str] = []
     for match in _QUOTED_EXCLUDE.finditer(text):
@@ -1086,7 +1092,10 @@ def analyze(
         if (terms or found) and query_words.asks(piece) and not _BESIDE_A_NAME.search(masked):
             names = []  # 「通达系 为什么赚钱」「估值 多少算贵」：问的是前面那一截。「瑞幸和某某怎么比」问的是两家
         # 整句就是一个说法的（「越跌越卖」）照原样找。
-        sells = tokens != [masked.strip()] and query_words.sells(rest, masked)
+        # 「卖一辆车」「卖 AI」卖的是货，不是股票。
+        goods = [piece[start:end] for start, end, _name in things if (start, end) not in names_at]
+        sells = (tokens != [masked.strip()] and query_words.sells(rest, masked)
+                 and not any(re.search(rf"卖\s?{re.escape(thing)}", piece) for thing in goods))
         if sells:
             tokens, names = _content_tokens(conn, [part for part in rest if part.text != "卖"], alone=False)
         told = told or any(query_words.says_what(part) and part.text not in STOPWORDS for part in rest)
@@ -1189,8 +1198,10 @@ def analyze(
         bare=bare,
         whole=whole,
         within=frozenset(int(company["id"]) for company in companies) - alone,
-        today=recent or query_words.on_today(raw, named=bool(companies) or any(term.named for term in terms)),
+        today=recent or query_words.on_today(typed, named=bool(companies) or any(term.named for term in terms)),
         trades=trades,
+        number=query_words.a_number(typed),
+        sentence="" if sentence == raw else sentence,
     )
 
 
@@ -5102,18 +5113,27 @@ def filter_passages(scored: list[Passage], query: Query, official: frozenset[str
     return ranked if query.overview else _past_threshold(ranked, 0.12, 10, official)
 
 
+# 译文最高的一块有原文最高那块的几成分，就用译文。
+TRANSLATED_ENOUGH = 0.5
+
+
 def _one_language(passages: list[Passage]) -> list[Passage]:
-    """一篇只用一种语言的片段：英文文章原文块和译文块都召回时，取这篇得分最高那一块的语言。图片文字块另算。"""
-    best: dict[int, int] = {}
-    for passage in sorted(passages, key=lambda p: p.score, reverse=True):
-        group = _lang_group(passage.ord)
-        if group == OCR_ORD_BASE:
-            continue
-        best.setdefault(passage.article_id, group)
-    return [
-        p for p in passages
-        if _lang_group(p.ord) == OCR_ORD_BASE or best.get(p.article_id, _lang_group(p.ord)) == _lang_group(p.ord)
-    ]
+    """一篇只用一种语言的片段：英文文章原文块和译文块都召回时用译文，图片文字块另算。
+
+    以前哪种分高用哪种。人名的英文写法也找（people.CALLED）以后，写着「Musk」的原文和写着「马斯克」的译文分差不多，
+    碰巧原文高一点，摆出来的就是一页英文。译文没写到问的那几个字的（搜「Aggregation Theory」，译文里是「聚合理论」）
+    照旧用原文。
+    """
+    best: dict[tuple[int, int], float] = defaultdict(float)
+    for passage in passages:
+        key = passage.article_id, _lang_group(passage.ord)
+        best[key] = max(best[key], passage.score)
+
+    def used(article_id: int) -> int:
+        translated = best.get((article_id, TRANSLATION_ORD_BASE), 0.0)
+        return TRANSLATION_ORD_BASE if translated > best.get((article_id, 0), 0.0) * TRANSLATED_ENOUGH else 0
+
+    return [p for p in passages if _lang_group(p.ord) in (OCR_ORD_BASE, used(p.article_id))]
 
 
 def build_fragments(passages: list[Passage], gap_rows: dict[tuple[int, int], dict] | None = None) -> list[Fragment]:
@@ -5343,6 +5363,23 @@ def _asked_about(query: Query) -> list[_Part]:
     ]
 
 
+def names_him(query: Query) -> Callable[[Fragment], bool] | None:
+    """问一个人怎么看的（「董明珠怎么看小米」）：标题、小标题和这几块写没写到他。问的不是这个，是 None。
+
+    只问眼光：「雷军为什么造车」，没写到他的那几段照样讲得出小米为什么造车。
+    """
+    if not query_words.VIEWED.search(query.raw):
+        return None
+    ways = [count for term in query.terms if term.person for _form, count in _counters(term)]
+
+    def named(fragment: Fragment) -> bool:
+        seen = "\n".join((fragment.title, fragment.heading or "", fragment.text))
+        lowered = seen.lower()
+        return any(count(seen, lowered) for count in ways)
+
+    return named if ways else None
+
+
 def _asked_first(query: Query, scored: list[Passage], kept: list[Passage]) -> list[Passage]:
     """写着问的那样东西的排在最前，门槛挡掉的也捡回来。拼片段只拿前面 FRAGMENT_SEEDS 块：问「外婆家为什么衰落」，库里
     写到外婆家的 17 段，照分数排，头一段在第 107。一起问到了公司的（「山姆和开市客」），捡回来以后照分数排：写到公司的
@@ -5487,7 +5524,7 @@ def _meant(query: Query, scope: Scope, chosen: Scope) -> Query:
     写着「方伟怎么看」的就排到讲得出道理的前面；「晚点怎么看好利来」按意思找来的是晚点的招聘启事。拿掉以后只剩一家
     公司的，和只搜公司名一样，问它的商业模式。
     """
-    text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.raw))
+    text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.sentence or query.raw))
     if chosen is not scope:  # 问题里点了作者（_scope_for_question）
         text = without_authors(text, query.authors)
         if BUSINESS not in text and query.companies and not _besides_companies(query, text):

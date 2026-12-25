@@ -46,6 +46,14 @@ def test_one_language_per_article():
     assert kept == {(1, 10003), (1, 20000), (2, 4)}
 
 
+def test_the_translation_is_shown_when_it_answers_too():
+    """「Musk」写在原文里，「马斯克」写在译文里，分差不多：摆译文。译文差得远的（没写着问的那几个字）才用原文。"""
+    close = [_p(1, 3, 0.9), _p(1, 10003, 0.7), _p(1, 10009, 0.2)]
+    assert {p.ord for p in _one_language(close)} == {10003, 10009}
+    far = [_p(1, 3, 0.9), _p(1, 10003, 0.3)]
+    assert {p.ord for p in _one_language(far)} == {3}
+
+
 def test_cap_per_article_counts_the_rest():
     passages = [_p(1, ord_ * 10, 1.0 - ord_ / 10) for ord_ in range(5)] + [_p(2, 0, 0.75)]
     listed = cap_per_article(build_fragments(passages))

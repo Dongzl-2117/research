@@ -8,7 +8,7 @@ from itertools import groupby
 import pytest
 from fastapi.testclient import TestClient
 
-from researchlib import rerank
+from researchlib import mechanism, rerank
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.sources import load_sources
@@ -113,6 +113,36 @@ def test_asked_about_today_an_old_answer_has_to_be_much_better(library):
     # 答得好得多的，旧的也在前面。
     rerank.use_scorer(Reader(老店=5.0, 续费=1.0))
     assert search("仓储会员店还能不能赚钱") == [old, new]
+
+
+def test_how_much_a_company_earns_is_read_as_a_sentence_and_the_figures_can_lead(library, conn):
+    """「美团一年赚多少钱」照「美团 利润」两个词找，给小模型读的是一句话。光报数的那一段，不被讲道理的压在后面。"""
+    store, search = library
+    why = store("why", "美团的利润是从密里来的：同一片街区单子越多，骑手一趟带的越多，每一单摊下来的路费就越少。")
+    figures = store("figures", "美团去年净利润 138 亿元，前年亏了 67 亿元，今年前三个季度又亏了回去。")
+    for article, mark in ((why, 2), (figures, 0)):
+        conn.execute(
+            "INSERT INTO chunk_mechanism (article_id, ord, chunk_hash, score, prompt_version)"
+            f" SELECT c.article_id, c.ord, {mechanism.chunk_hash_sql('c')}, %s, %s FROM article_chunks c"
+            " WHERE c.article_id = %s", (mark, mechanism.PROMPT_VERSION, article))
+    conn.commit()
+    reader = Reader(净利润=3.0)
+    rerank.use_scorer(reader)
+    assert search("美团一年赚多少钱") == [figures, why] and set(reader.asked) == {"美团一年的净利润是多少"}
+    assert search("美团的利润为什么涨") == [why, figures]
+    # 只写了公司名的，读的还是补上「怎么赚钱」的那一句。
+    reader.asked.clear()
+    assert search("美团") and set(reader.asked) == {"美团 商业模式 怎么赚钱"}
+
+
+def test_asked_what_someone_thinks_of_a_company_their_own_words_come_first(library):
+    """「段永平怎么看……」：别人说的，小模型给的分再高也排在写到段永平的后面。没问他的照分数。"""
+    store, search = library
+    others = store("others", "小米手机的毛利一直不高，靠的是走量，店开到县城里去了，配件和家电再补一点。")
+    his = store("his", "段永平说小米手机赢在周转快，毛利薄一点没关系，东西便宜，人就一直来。")
+    rerank.use_scorer(Reader(走量=9.0))
+    assert search("段永平怎么看小米手机的毛利和走量") == [his, others]
+    assert search("小米手机的毛利和走量") == [others, his]
 
 
 def test_the_place_the_model_likes_best_in_the_passage_is_the_one_shown(library):

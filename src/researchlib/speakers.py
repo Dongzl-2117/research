@@ -243,28 +243,47 @@ def named(author: str, guest: str, alone: bool) -> dict:
     return {"author": guest if alone else f"{author}、{guest}", "via": author}
 
 
+class Voices:
+    """搜索结果、AI 整理摆出来的几段各是谁说的。一篇采访只拆一次：小模型读之前要写上是谁在说，排好了页面上再写一遍。
+
+    英文文章摆的是译文，照译文回执找回原文那一段。每次打开现认，一篇几毫秒。写了两遍的引文不折：_as_read 折一篇要几十
+    毫秒，一页八九篇采访就多等 0.1 秒，两份又是同一个人说的，折不折认出来都一样。
+    """
+
+    def __init__(self, conn, sources: Iterable[Source]) -> None:
+        self._conn = conn
+        self._sources = {source.id: source for source in sources if source.interviews}
+        self._said: dict[int, list[tuple[str, str]]] = {}
+
+    def load(self, article_ids: Iterable[int]) -> None:
+        """几篇一次查完，查过的不再查。不是采访的记成没有人说。"""
+        wanted = sorted({one for one in article_ids if one} - self._said.keys())
+        if not wanted:
+            return
+        self._said |= {article_id: [] for article_id in wanted}
+        rows = self._conn.execute(
+            "SELECT id, source_id, title, body_md FROM articles WHERE id = ANY(%s) AND source_id = ANY(%s)",
+            (wanted, list(self._sources)),
+        ).fetchall()
+        for row in rows:
+            title, own = row["title"], _own_names(self._sources[row["source_id"]])
+            spoken = [(who, letters(text)) for who, text in turns(title, _joined(row["body_md"] or ""), own)]
+            if spoken and not _HAN.search(title):
+                spoken += _in_chinese(quote_chinese.paragraphs(self._conn, row["id"]), spoken)
+            self._said[row["id"]] = spoken
+
+    def of(self, shown: Sequence[tuple[int, Sequence[str]]]) -> list[tuple[str, bool]]:
+        """一段一个：(受访的人, 作者没在里面说话)。shown 一段是（文章编号, 先摆出来的几截字）。不是采访的、作者自己
+        说的、认不出的是 ("", False)。"""
+        self.load(article_id for article_id, _pieces in shown)
+        return [_heard(pieces, self._said.get(article_id, ())) for article_id, pieces in shown]
+
+
 def told_by(
     conn, shown: Sequence[tuple[int, Sequence[str]]], sources: Iterable[Source]
 ) -> list[tuple[str, bool]]:
-    """搜索结果、AI 整理摆出来的几段各是谁说的，一段一个：(受访的人, 作者没在里面说话)。
-
-    shown 一段是（文章编号, 先摆出来的几截字）。不是采访的、作者自己说的、认不出的是 ("", False)。英文文章摆的是译文，
-    照译文回执找回原文那一段。每次打开现认，一篇几毫秒。写了两遍的引文不折：_as_read 折一篇要几十毫秒，一页八九篇采访
-    就多等 0.1 秒，两份又是同一个人说的，折不折认出来都一样。
-    """
-    sources = {source.id: source for source in sources if source.interviews}
-    rows = conn.execute(
-        "SELECT id, source_id, title, body_md FROM articles WHERE id = ANY(%s) AND source_id = ANY(%s)",
-        (sorted({article_id for article_id, _pieces in shown if article_id}), list(sources)),
-    ).fetchall()
-    said: dict[int, list[tuple[str, str]]] = {}
-    for row in rows:
-        title, body = row["title"], _joined(row["body_md"] or "")
-        spoken = [(who, letters(text)) for who, text in turns(title, body, _own_names(sources[row["source_id"]]))]
-        if spoken and not _HAN.search(title):
-            spoken += _in_chinese(quote_chinese.paragraphs(conn, row["id"]), spoken)
-        said[row["id"]] = spoken
-    return [_heard(pieces, said.get(article_id, ())) for article_id, pieces in shown]
+    """这几段各是谁说的，一段一个（Voices.of）。"""
+    return Voices(conn, sources).of(shown)
 
 
 def note(said: Sequence[tuple[str, str]], host: str) -> str:

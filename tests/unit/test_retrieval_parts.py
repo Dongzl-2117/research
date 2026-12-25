@@ -987,6 +987,24 @@ def test_a_name_cut_in_two_needs_both_halves_unless_one_of_them_is_everywhere():
     assert told("青石洗衣", {"青石": 0.0, "洗衣": 0.0}, ["青石", "青石 洗衣"]) == ([1], "青石洗衣", ("青石",))
 
 
+def test_asked_what_someone_thinks_a_passage_has_to_name_them():
+    """「王兴怎么看小米」：标题、小标题、这几块写到他都算。问的是一件事的，没写到他的照样答得上。"""
+    from researchlib.retrieval import Term, names_him
+
+    query = _query(raw="王兴怎么看小米", terms=[
+        Term("王兴", "word", 0, forms=["王兴", "Wang Xing"], person=True), Term("小米", "word", 1, forms=["小米"])])
+    named = names_him(query)
+
+    def piece(*bodies, **more):
+        return _fragment(*(replace(_passage(1, n, 9.0, 2025, body=body), **more) for n, body in enumerate(bodies)))
+
+    assert named(piece("王兴说小米赢在周转快。")) and named(piece("小米赢在周转快。", "这是 wang xing 说的。"))
+    assert named(piece("小米赢在周转快。", title="王兴的十年")) and named(piece("小米赢在周转快。", heading="王兴"))
+    assert not named(piece("小米赢在周转快。")) and not named(piece("王兴兴说小米也做机器人。"))
+    assert names_him(replace(query, raw="王兴为什么投小米")) is None
+    assert names_him(replace(query, raw="怎么看小米", terms=query.terms[1:])) is None
+
+
 def test_a_name_inside_another_persons_name_is_not_that_person():
     """搜「王兴」，第一条是宇树的「王兴兴」。"""
     from researchlib.retrieval import Term, _counters
