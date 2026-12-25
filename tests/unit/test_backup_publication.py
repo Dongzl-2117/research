@@ -1,10 +1,15 @@
 """备份公开时机、二进制输出和新旧恢复篇数。快照本身另用 PostgreSQL 核验。"""
 
+import errno
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
+
+import pytest
 
 from researchlib import health
 
@@ -102,3 +107,78 @@ def test_backup_checks_destination_capacity_before_starting_dump(tmp_path):
 
     retry = subprocess.run(["bash", SCRIPTS / "backup.sh"], env=env | {"BACKUP_EXPECTED_MIB": "1"}, capture_output=True)
     assert retry.returncode != 0 and (repo / "started-dump").exists()
+
+
+def _script(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("ages, kept", [((0, 1, 6, 9, 30), (0, 1, 6)), ((10, 11, 12, 13, 14), (10, 11, 12))])
+def test_expired_dumps_go_first_even_when_the_disk_is_full(tmp_path, ages, kept):
+    """盘满了导不出来，过期的也照样先清掉。停站很久、全都过期时，最近三份留着。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "scripts").symlink_to(SCRIPTS, target_is_directory=True)
+    dumps = tmp_path / "备份 空间/db"
+    dumps.mkdir(parents=True)
+    now, names = time.time(), {}
+    for age in ages:
+        names[age] = f"research-{time.strftime('%Y%m%d-%H%M%S', time.localtime(now - age * 86400))}.dump"
+        for path in (dumps / names[age], dumps / f"{names[age]}.articles"):
+            path.write_bytes(DUMP)
+            os.utime(path, (now - age * 86400 - 60,) * 2)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    (commands / "docker").write_text("#!/bin/sh\nexit 99\n")
+    (commands / "docker").chmod(0o755)
+    (tmp_path / "sitecustomize.py").write_text(
+        "import shutil\nfrom types import SimpleNamespace\nshutil.disk_usage = lambda path: SimpleNamespace(free=1)\n"
+    )
+    env = os.environ | {"REPO": str(repo), "BACKUP_DIR": str(dumps.parent), "PYTHONPATH": str(tmp_path),
+                        "PATH": f"{commands}:{os.environ['PATH']}"}
+    run = subprocess.run(["bash", SCRIPTS / "backup.sh"], env=env, capture_output=True)
+    assert run.returncode != 0
+    assert "可用空间" in json.loads((repo / "data/status/backup.json").read_text())["message"]
+    left = {names[age] for age in kept}
+    assert {path.name for path in dumps.iterdir()} == left | {f"{name}.articles" for name in left}
+
+
+def test_low_disk_is_reported_before_the_last_copy_fits(tmp_path, monkeypatch):
+    """开始前看一份够不够；备份完看五份，别等到只够一份才说。"""
+    space = _script("backup_space")
+    (tmp_path / "research-20261226-010203.dump").write_bytes(b"x" * 100)
+    monkeypatch.setattr(space.shutil, "disk_usage", lambda path: type("Usage", (), {"free": 499})())
+    assert space.capacity_warning(tmp_path, "") == ""
+    assert space.capacity_warning(tmp_path, "", 4) == ""
+    assert "不够再写 5 份" in space.capacity_warning(tmp_path, "", 5)
+
+
+def test_new_media_is_cloned_once_and_never_overwrites(tmp_path):
+    media = _script("clone_media")
+    source, target = tmp_path / "原图", tmp_path / "备份"
+    for name, body in (("甲/00/a.png", b"a"), ("甲/00/b.png", b"b"), ("乙/c.png", b"c")):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_bytes(body)
+    (target / "甲/00").mkdir(parents=True)
+    (target / "甲/00/a.png").write_bytes(b"old")
+    (target / "只在备份里.png").write_bytes(b"kept")
+
+    def refuse(code):
+        def clone(origin, copy):
+            raise OSError(code, os.strerror(code))
+
+        return clone
+
+    # 备份目录在别的盘上：一个也不动，交给 rsync。
+    assert media.clone_missing(source, target, clone=refuse(errno.EXDEV)) is None
+    assert not list(target.rglob("*.png-*")) and not (target / "甲/00/b.png").exists()
+    # 盘满、没权限这些是真出错，要让备份停下来报出来。
+    with pytest.raises(OSError):
+        media.clone_missing(source, target, clone=refuse(errno.ENOSPC))
+    assert media.clone_missing(source, target, clone=shutil.copyfile) == 2
+    assert {path.relative_to(target).as_posix(): path.read_bytes() for path in target.rglob("*.png")} == {
+        "甲/00/a.png": b"old", "甲/00/b.png": b"b", "乙/c.png": b"c", "只在备份里.png": b"kept"}
+    assert media.clone_missing(source, target, clone=shutil.copyfile) == 0
