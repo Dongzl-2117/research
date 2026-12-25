@@ -71,17 +71,6 @@ def test_a_name_that_is_half_of_two_other_words_is_not_a_company(text):
     assert said(text) == []
 
 
-def test_a_companys_cloud_is_often_said_in_two_parts():
-    """写全「腾讯云」的有 176 段，前面写腾讯、后面说「云服务」「金融与云」的有 277 段，说的是同一门生意。"""
-    said = brands.cloud(["腾讯云", "Tencent Cloud"])
-    assert said("腾讯今年的财报", "金融与云涨了一成，云服务的毛利率也上来了") == ["金融与云", "云服务"]
-    assert said("", "Tencent said Cloud Services grew faster") == ["cloud services"]
-    # 没写到腾讯的、说的是别家的，不算。
-    assert not said("", "这家公司的云服务卖得很便宜") and not said("腾讯和阿里", "阿里云业务又降了一次价")
-    assert brands.cloud(["AWS"])("", "亚马逊的云计算先赚到钱") == ["云计算"]
-    assert set(brands.CLOUD_OF) <= set(brands._CALLED) and brands.cloud(["瑞幸"]) is None
-
-
 def test_counting_skips_the_same_letters_in_other_words():
     assert times("得物", "我觉得物流这门生意值得物业公司学") == 0
     assert times("得物", "在得物上买鞋，得物先验货") == 2

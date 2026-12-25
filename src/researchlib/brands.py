@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from functools import lru_cache
 
 LISTED = """
@@ -272,21 +272,6 @@ Signal Slack Snap Soul Sprint Square Steam Stripe Switch Target Telegram Tidal U
 Workday Zoom
 """.split())
 
-# 一家公司的云，作者和公司自己多半拆成两截说：前面写着腾讯，后面说「云服务」「金融与云」。写全「腾讯云」的有
-# 176 段，这么说的有 277 段。
-CLOUD_OF = {
-    "阿里云": "阿里|Alibaba", "腾讯云": "腾讯|Tencent", "华为云": "华为|Huawei", "百度云": "百度|Baidu",
-    "微软云": "微软|Microsoft", "谷歌云": "谷歌|Google|Alphabet", "亚马逊云": "亚马逊|Amazon",
-}
-CLOUD = (
-    "云业务", "云服务", "云计算", "云智能", "云厂商", "云巨头", "云基础设施", "云收入", "云营收", "云部门",
-    "公有云", "公共云", "金融与云", "金融和云",
-    "cloud business", "cloud computing", "cloud services", "cloud revenue", "public cloud",
-)
-# 「阿里云业务」说的是阿里的，不算说到腾讯的。
-_NOT_NAMED = "".join(f"(?<!{name}(?=云))" for name in "阿里 腾讯 华为 百度 微软 谷歌 马逊".split())
-_CLOUD = re.compile(f"{_NOT_NAMED}(?:{'|'.join(CLOUD)})", re.I)
-
 LINES = [
     item.split("=") for line in LISTED.strip().split("\n") for item in re.sub(r"^[^：]+：", "", line).split("、")]
 _CALLED = {name: names for names in LINES for name in names}
@@ -348,23 +333,6 @@ def _whole(text: str, at: int, name: str) -> int:
     loose = text[at:end].lower() == name.lower() and not re.match("[A-Za-z0-9]", text[end:])
     left, right = _IN_ENGLISH
     return end if loose and not left.search(text[:at]) and not right.match(text[end:]) else 0
-
-
-def cloud(names: Collection[str]) -> Callable[[str, str], list[str]] | None:
-    """names 是一家公司的云的，给一个函数：标题或者这一段写着这家公司，这一段又说到云，给出是怎么说的。
-
-    不是云的是 None。
-    """
-    owner = next((CLOUD_OF[one] for name in names for one in _CALLED.get(name, ()) if one in CLOUD_OF), None)
-    if owner is None:
-        return None
-    whose = re.compile(owner, re.I)
-
-    def said(title: str, text: str) -> list[str]:
-        found = list(dict.fromkeys(match.lower() for match in _CLOUD.findall(text)))
-        return found if found and (whose.search(title) or whose.search(text)) else []
-
-    return said
 
 
 def counter(name: str) -> Callable[[str, str], int]:
