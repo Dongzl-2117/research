@@ -1792,7 +1792,7 @@ def _chunks_of(conn, articles: Iterable[dict]) -> dict[int, list[dict]]:
 # 一份财报里公司自己讲的：（它的各段, 问的几样各讲在哪）。
 CompanyTold = tuple[list[dict], list[business.Said]]
 # 一年一个样的，上市那年怎么说的不摆：小鹏2021年「几乎所有产品均在中国销售」，美团2018年的新业务是打车和单车。
-_FADES = re.compile("自动驾驶|智驾|智能驾驶|海外|国际|出海|新业务|(?<![a-z])ai(?![a-z])|人工智能|大模型", re.I)
+_FADES = re.compile("价格|自动驾驶|智驾|智能驾驶|海外|国际|出海|新业务|(?<![a-z])ai(?![a-z])|人工智能|大模型", re.I)
 # 财报以外，公司还在哪里讲它的生意。投资者问答是一问一答，照规则挑不出哪一句是在讲生意，不算。
 TOLD_IN = (ANNUAL, PROSPECTUS)
 # 模型挑好存着的原话（filings.in_their_words、on_subjects）还摘自哪几种。
@@ -1913,35 +1913,46 @@ def in_its_words(
     模型通读过它的财报、挑好存着的先用（filings.on_subjects），这几样都没有像样的就不摆，是 None：照规则找到的多半是口号
     （茅台的「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
 
-    两三家拿来比的（_side_by_side），一家给一段，照问的先后；只有几家都没有像样的才是 None。写的是一家公司的产品（「山姆
-    为什么赚钱」），给它讲这样东西的那一段（_whose_part）。光写着公司名、产品名的，问两家有什么区别的（_in_general），给它讲
-    怎么赚钱的那一处：读者头一样想知道的是它做什么生意。产品没有这样一处的，给专讲它的那一节。
+    两三家拿来比的（_side_by_side），问一家能不能追上另一家的（_race），一家给一段，照问的先后；只有几家都没有像样的才是
+    None。写的是一家公司的产品（「山姆为什么赚钱」），给它讲这样东西的那一段（_whose_part）。光写着公司名、产品名的，问两家
+    有什么区别的（_in_general），给它讲怎么赚钱的那一处：读者头一样想知道的是它做什么生意。产品没有这样一处的，给专讲它的
+    那一节。
 
     没问这些、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
     读不下去。不进排序，摆在哪由搜索页定。
 
-    写成一句话问一块业务的（「迪士尼为什么要造这么多邮轮」），照原话找不到，就照「迪士尼 邮轮」再找一遍（again）。
+    写成一句话问一块业务的（「迪士尼为什么要造这么多邮轮」），照原话找不到、找到的只是顺带写到它（passing），就照「迪士尼
+    邮轮」再找一遍（again）。
     """
     if query.authors or query.author_intent or not (query.companies or products.named(query.raw)):
         return []
     company_rows = load_company_rows(conn)
     asks, general = _whose_part(query, company_rows), _in_general(query.raw, company_rows)
+    if raced := _race(query.raw, company_rows) if len(asks) == 2 else []:
+        each = [(in_its_words(conn, analyze(conn, ask, (), company_rows=company_rows), scope, official, again=False)
+                 for ask in tries) for tries in raced]
+        return [own[0] for tries in each if (own := next(filter(None, tries), None))]
     if len(asks) != 1:
         subjects = business.asked(_unnamed(query.raw, company_rows))
-        if not (subjects or general) or len(asks) > OFFICIAL_ON_A_PAGE or not _side_by_side(
-                query.raw, subjects, company_rows):
+        if len(asks) > OFFICIAL_ON_A_PAGE or not _side_by_side(query.raw, subjects, company_rows):
             return []
+        if not (subjects or general):  # 「英伟达 台积电 CoWoS」去掉台积电的，英伟达那边什么也没问
+            asks = [one for one in asks if not _in_general(one.raw, company_rows)]
         each = [in_its_words(conn, one, scope, official) for one in asks]
+        if not (subjects or general):
+            return [own[0] for own in each if own]
         return None if all(own is None for own in each) else [own[0] for own in each if own]
     query = asks[0]
     said = _unnamed(query.raw, company_rows)
     own = _one_answers(conn, query, said, scope, official, general=general)
-    if own == [] and again:
+    if again and (own == [] or own and own[0].passing):
         for things in _things_in(conn, query, said, company_rows):
             shortly = analyze(conn, f"{query.companies[0]['name_zh']} {things}", (), company_rows=company_rows)
-            if own := [one for one in in_its_words(conn, shortly, scope, official, again=False) or ()
-                       if business.answers(said, things, _first_shown(one))]:
-                break
+            found = [one for one in in_its_words(conn, shortly, scope, official, again=False) or ()
+                     if business.answers(said, things, _first_shown(one))]
+            if found and not found[0].passing:
+                return found
+            own = own or found
     return own
 
 
@@ -1959,17 +1970,24 @@ def _things_in(conn, query: Query, said: str, company_rows: list[dict]) -> list[
     里，没有别的可找时就找它。
     """
     if (query.papers or any(word in query.raw for word in OUTSIDE_WORDS)
-            or asks_why(said) and movers.asked_way(said) < 0):
+            or asks_why(said) and movers.asked_way(said) < 0 and not sentence.asks_price(said)):
         return []
-    company, matcher = query.companies[0], cached_matcher("aho", company_rows)
-    ours = [(start, end) for start, end, *_whose in [*products.named(said), *matcher.spans(said)]
-            if said[end:end + 1] not in query_words.SORTS]  # 「淘宝店怎么起步」问的是店
+    company, matcher, cut = query.companies[0], cached_matcher("aho", company_rows), ""
+    for start, end, *_whose in products.named(query.raw):  # 「腾讯视频怎么样」去掉公司名剩「视频」，会找到视频号
+        cut = said if said[start:end].strip() not in ("", query.raw[start:end]) else cut
+        said = said[:start] + query.raw[start:end] + said[end:]
+    owned = [(start, end) for start, end, *_whose in products.named(said)]
+    ours = [(start, end) for start, end in [*owned, *(
+        (start, end) for start, end, _company in matcher.spans(said)
+        if not any(at <= start and end <= to for at, to in owned))]
+            if said[end:end + 1] not in query_words.SORTS or said[end:end + 2] == "业务"]  # 「淘宝店怎么起步」问的是店
     subject = [found.span() for one in business.asked(said) if one != EARNING for found in one.asked.finditer(said)]
     names = [one["name"].partition("：")[2]
              for one in on_subjects.of(conn, int(company["id"]), {on_subjects.PARTS}) or ()]
     pieces = _segment(conn, said)
     if found := sentence.things(said, pieces, names, ours, subject):
-        return found
+        # 「阿里云的竞争对手」：公司讲对手的那一处写的是「云计算」。
+        return found + (sentence.things(cut, _segment(conn, cut), names, (), subject)[:1] if cut and subject else [])
     called = [query.raw[start:end] for start, end, number in matcher.spans(query.raw)
               if number == company["id"] and _product(query.raw[start:end], company)]
     return called[:1] if sentence.asks(said, pieces) else []
@@ -2009,7 +2027,7 @@ def _one_answers(
             out += _told_in_chinese(conn, query, others, scope, official, things)
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
-    if things and not out and subjects == (EARNING,):
+    if things and not out and subjects == (EARNING,) and not business.asks_a_fee(said):
         # 「阿里云怎么赚钱」没有一处说按什么收的，「公司自述」里讲阿里云的那一处说的是客户为什么没法拿它比价。替别的几样
         # 挑的不拿来顶：爱奇艺写到的只有「对手」那一处。
         papers = _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
@@ -2061,8 +2079,8 @@ _JOINED = re.compile(
 
 
 def _side_by_side(text: str, subjects: Sequence[Subject], company_rows: list[dict]) -> bool:
-    """几家公司是拿来比的：「京东和拼多多的护城河」「茅台 五粮液 战略」「茅台的护城河比五粮液深吗」。「腾讯投资京东的
-    战略」「拼多多为什么能赢京东」不是。
+    """几家公司是拿来比的：「京东和拼多多的护城河」「茅台 五粮液 战略」「茅台的护城河比五粮液深吗」「微软的云和谷歌的
+    云」。「腾讯投资京东的战略」不是；「拼多多为什么能赢京东」归 _race。
     """
     for subject in subjects:
         text = subject.asked.sub(lambda match: "\0" * len(match[0]), text)
@@ -2070,7 +2088,45 @@ def _side_by_side(text: str, subjects: Sequence[Subject], company_rows: list[dic
     spans += [(start, end) for start, end, _company in cached_matcher("aho", company_rows).spans(text)
               if not any(at <= start and end <= to for at, to in spans)]
     spans.sort()
-    return all(_JOINED.fullmatch(text, end, start) for (_start, end), (start, _end) in pairwise(spans))
+    rest = text[spans[-1][1]:] if spans else ""
+
+    def joined(between: str) -> bool:
+        # 「微软的云和谷歌的云谁更强」，问的那一样每个名字后面都写了一遍。
+        again = len(commonprefix([between, rest]))
+        return _JOINED.fullmatch(between[again:] if between[:again].strip(" 的") else between) is not None
+
+    return all(joined(text[end:start]) for (_start, end), (start, _end) in pairwise(spans))
+
+
+# 「AMD 能追上英伟达吗」「携程会被美团取代吗」「李宁比得过安踏吗」：两个名字中间的字，后一个名字后面的字。
+_BEATS = "(?:追上|赶上|追平|赶超|超过|超越|打败|打赢|打过|赢过?|干掉|抢走|取代|替代|颠覆|撼动)"
+_MAY = "(?:为什么|为何|凭什么|到底|究竟|未来|以后|还|真的?|什么时候|有(?:没有)?(?:机会|可能)|可[以能]|不?[能会])"
+_MAY_BEAT = re.compile(
+    rf"(?:{_MAY}++(?:(?P<beats>{_BEATS})[掉了]?|被)|{_MAY}*+(?P<can>[追赶打赢比拼]得[过上赢了]))\s*+$")
+_BEATEN = re.compile(rf"\s*+(?P<beats>{_BEATS})?[掉了]?[\s吗么呢吧嘛啊？?]*+")
+
+
+def _race(text: str, company_rows: list[dict]) -> list[list[str]]:
+    """问一家能不能追上、会不会被另一家取代的，两家各照什么去找（先找到的算）：它凭什么赢，没有就看它怎么讲这一块。
+
+    「小米汽车能追上特斯拉吗」比的是汽车，写在前一家后面：后一家先看凭什么。问的是一个数的（「特斯拉的销量会超过比亚迪吗」）
+    不是。
+    """
+    owned = [(start, end) for start, end, *_company in products.named(text)]
+    spans = sorted([*owned, *((start, end) for start, end, _company in cached_matcher("aho", company_rows).spans(text)
+                              if not any(at <= start and end <= to for at, to in owned))])
+    if len(spans) != 2 or text[:spans[0][0]].strip():
+        return []
+    (start, end), (other, to) = spans
+    may, after = _MAY_BEAT.search(text[end:other]), _BEATEN.fullmatch(text, to)
+    if not may or not after or bool(may["beats"] or may["can"]) == bool(after["beats"]):
+        return []
+    one, two, thing = text[start:end], text[other:to], text[end:end + may.start()].strip(" 的")
+    if len(thing) > 6 or plain.asks_a_number(thing):
+        return []
+    wins = "的护城河"
+    return [[f"{one} {thing}{wins}", f"{one} {thing}", f"{one}{wins}"] if thing else [f"{one}{wins}", one],
+            [f"{two}{wins}", *([f"{two} {thing}"] if thing else []), two]]
 
 
 def _its_section(
@@ -2098,8 +2154,10 @@ def _its_section(
     if own:
         # 招股书是上市那年写的：替这一块业务专门挑过的（「业务：酒旅、到店」），用挑的那一处。
         return _under_its_name(conn, query, said, said, every) or own
-    return _kept_about(conn, query.companies[0], groups, said, every) or (
-        [] if general else _when_asked(conn, groups, said, every))
+    kept = _kept_about(conn, query.companies[0], groups, said, every)
+    if general or kept and not kept[0].passing:
+        return kept
+    return _when_asked(conn, groups, said, every) or kept
 
 
 def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list[Fragment]:
@@ -2137,31 +2195,48 @@ def _kept_about(
 
     有三处存着：替怎么赚钱这五样和几块大的业务挑的、公司页的「公司自述」、论点下面的「公司说」。都是模型通读财报挑出来、逐字
     核过的，英文的配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
+
+    问的是一样产品（products）、没有一处在讲它的，给公司讲别的业务时写到它的那一处，标着 passing：有别的就不用。
     """
     things = [forms for _weight, forms in groups]
+    product = any(products.known(forms[0]) for forms in things if forms)
     articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
     after = {on_subjects.PARTS: 5, RIVALS.name: 6}  # 替别的一块业务挑的、讲对手的，也写到了它：放后面
+    # 只是顺带写到的，问的是产品名才算（「和平精英」，替「游戏」挑的那一处写着它）：再往后，替一块业务挑的在前。
+    in_passing = {on_subjects.PARTS: 7, EARNING.name: 9, RIVALS.name: 10}
     kept: list[tuple[tuple[int, bool, int], dict]] = []
     for table in tables:
         row = in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()}
         for one in row["words"]:
             # 先用替这一块业务挑的（「业务：云」），再用「公司自述」里小标题写着它的；论点的标题是作者的看法，不看。
-            near = on_subjects.nearness(one["name"], things)
+            near, text = on_subjects.nearness(one["name"], things), f"{one['zh'] or ''} {one['said']}"
             titled = table == in_their_words.TABLE and business.mentions(one["name"], things)
             at, moved = business.opens_with(one["zh"] or one["said"], things), in_their_words.moved(one["said"])
+            # 「阿里云 涨价」：替「涨价」挑的那一处，写着阿里云。没有一处一上来就在讲它的，才用。
+            rest = [forms for forms in things if on_subjects.nearness(one["name"], [forms]) == 3]
+            partly = 0 < len(rest) < len(things) and business.mentions(text, rest) and all(
+                products.known(forms[0]) if forms in rest else sentence.on_price(forms[0]) for forms in things if forms)
+            about = near < 3 or titled or partly or at is not None
+            written = product and not about and business.mentions(text, things)
             if one["article_id"] in articles and one["name"] != RISKS.name and (
-                    near == 0 if called else near < 3 or titled or at is not None) and (moves or not moved):
+                    near == 0 if called else about or written) and (moves or not moved):
                 if near == 2 and at is not None:
                     near = 1  # 「业务：EUV光刻机」，原话一上来就在讲 EUV
-                level = near if near < 3 or titled else after.get(on_subjects.subject(one["name"]), 4)
+                part = on_subjects.subject(one["name"])
+                level = (in_passing.get(part, 8) if written else near if near < 3 or titled
+                         else after.get(part, 4) if at is not None else 6)
                 kept.append(((level, moved, at or 0), one))
-    best = [one for _order, one in sorted(kept, key=lambda one: one[0])]
+    kept.sort(key=lambda one: one[0])
+    best = [one for (level, *_rest), one in kept if level < min(in_passing.values())]
+    passing = not best
+    best = best or [one for _order, one in kept[:1]]
     also = [one for one in best[1:] if one["article_id"] == best[0]["article_id"] and one["said"] != best[0]["said"]]
     shown = [*best[:1], *also[:1]]
     # 两处都只是写到了它的，照原文的先后。
     ranked = any(on_subjects.subject(one["name"]) in after for one in shown)
-    return _quoted(conn, shown, list(articles.values()), as_written=not ranked)[:1]
+    return [replace(one, passing=passing)
+            for one in _quoted(conn, shown, list(articles.values()), as_written=not ranked)[:1]]
 
 
 def _told_in_chinese(
@@ -4884,6 +4959,7 @@ class Fragment:
     beyond: bool = False  # 公司自己的文件摆够了几段以后多出来的（_few_official），排在写到它的那几段最后
     said: str = ""  # 靠哪一句短句找来的（_told_elsewhere），空的是直接找到的
     answer: bool = False  # 投资者正好问的就是它，公司答的（_when_asked）
+    passing: bool = False  # 公司讲别的业务时写到了问的那样产品（_kept_about），有别的就不用
 
     @property
     def first(self) -> int:
