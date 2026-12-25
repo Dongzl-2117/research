@@ -116,3 +116,21 @@ def test_a_number_inside_a_longer_one_does_not_count():
     assert times("定价权", "有定价权的公司，定价权在谁手里") == 2
     # 「Q3」前面能连着年份，别的不行。
     assert times("Q3", "拼多多25Q3，2026Q3，Q3 简评，AQ3，125Q3") == 3 and times("25Q3", "25Q3，2025Q3") == 1
+
+
+def test_a_stock_code_is_the_company():
+    companies = [
+        {"name_zh": "甲公司", "ticker": "00700.HK", "aliases": ["0700.HK", "700.HK", "甲"]},
+        {"name_zh": "乙公司", "ticker": "600519.SH", "aliases": None},
+        {"name_zh": "丙公司", "ticker": "02015.HK", "aliases": ["2015.HK"]},
+        {"name_zh": "丁公司", "ticker": None, "aliases": ["09992.HK", "9992.HK"]},
+    ]
+    for typed, said in {
+        "00700": "甲公司", "0700 护城河": "甲公司 护城河", "600519怎么样": "乙公司怎么样", "sh600519": "乙公司",
+        "HK 09992": "丁公司", "600519 股价": "乙公司 股价", "9992 和 600519 哪个好": "丁公司 和 乙公司 哪个好",
+        "02015 毛利率": "丙公司 毛利率",
+        # 哪一年、多少钱、多少家，没有这个代码的，和写全了的，照旧
+        "2015 毛利率": "2015 毛利率", "9992 元": "9992 元", "0700 家店": "0700 家店", "000001": "000001",
+        "9992.HK": "9992.HK", "Model 9992": "Model 9992", "净利润9992": "净利润9992",
+    }.items():
+        assert coded.listed(typed, companies) == said, typed

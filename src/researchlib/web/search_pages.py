@@ -34,6 +34,7 @@ from researchlib import (
     ask_gather,
     ask_wait,
     asked_when,
+    by_title,
     embeddings,
     quote_blocks,
     readable,
@@ -404,6 +405,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "form_extra": {"sort": "score"} if inside and not by_position else {},
         "semantic_note": _by_words(conn, found),
         "places": _places(conn, sources, found.query, query, scope) if number == 1 and not inside else [],
+        "titled": _titled(conn, settings, sources, found.query, scope, base["q"]) if number == 1 and not inside else [],
         "counts": _counts(conn, found, scope, sources),
         "page": current,
         "pages": pages,
@@ -791,6 +793,7 @@ def _articles(
             *_that_day(scope, base, found.query if everything else None, sources),
             *_places(conn, sources, found.query, query, scope),
         ] if number == 1 else [],
+        "titled": _titled(conn, settings, sources, found.query, scope, base["q"]) if number == 1 else [],
         "counts": _counts(conn, found, scope, sources),
         "page": current,
         "pages": pages,
@@ -943,3 +946,17 @@ def _places(conn, sources, query, text: str, scope) -> list[dict]:
         *({"text": f"{name}的文章", "href": f"/authors/{quote(name)}"} for name in authors),
     ]
     return [] if scope.company_id is not None else places[:2]
+
+
+def _titled(conn, settings, sources, query, scope, typed: str) -> list[dict]:
+    """照着标题来找的，是哪一篇（by_title）。typed 是读者打的原样。"""
+    by_id = _source_map(sources)
+    return [
+        {
+            "title": row["title"],
+            "href": f"/articles/{row['id']}",
+            "author": by_id[row["source_id"]].author,
+            "date": format_date(row["published_at"], settings.display_timezone),
+        }
+        for row in (by_title.find(conn, query, typed, scope, sources) if query else [])
+    ]

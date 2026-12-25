@@ -8,6 +8,7 @@
 <h1{% if query %} class="sr"{% endif %}>{% if query %}搜索「{{ query }}」{% else %}想弄懂什么？{% endif %}</h1>
 {% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
 {{ head(query, who, when, dates, kept, form_extra or {}, places or [], one_article) }}
+{% for item in titled or [] %}<p class="titled"><a href="{{ item.href }}"{% if item.title is english %} lang="en"{% endif %}>{% if "《" in item.title %}{{ item.title }}{% else %}《{{ item.title }}》{% endif %}</a><span>{{ item.author }} <time>{{ item.date }}</time></span></p>{% endfor %}
 {% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
 {% if made %}{% include "_made.html" %}{% endif %}
 {% macro ask_ai(what, about) %}{% if offer and offer.ready %}
