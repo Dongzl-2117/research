@@ -51,6 +51,30 @@ def test_naming_a_company_asks_nothing_in_particular(text, general):
     assert business.in_general(text) is general
 
 
+def test_becoming_a_growth_engine_is_not_asking_where_the_company_goes():
+    assert business.asked("视频号能不能成为  的新增长点") == ()
+    assert business.asked("  的新增长点在哪") == (STRATEGY,)
+
+
+@pytest.mark.parametrize(("said", "things", "text", "answered"), [
+    # 照产品名找来的，只说了它是什么：问对手、问怎么赚钱、问赚不赚钱的，答不上。
+    ("星星人的竞争对手", "星星人", "星星人由签约的艺术家设计。", False),
+    ("星星人的竞争对手", "星星人", "星星人的对手是游乐园。", True),
+    ("星星人怎么赚钱", "星星人", "星星人由签约的艺术家设计。", False),
+    ("星星人怎么赚钱", "星星人", "星星人的授权商按销售额向我们支付使用费。", True),
+    ("星星人能不能赚到钱", "星星人", "星星人由签约的艺术家设计。", False),
+    ("星星人能不能赚到钱", "星星人", "星星人全年收入 8 亿元。", True),
+    ("星星人怎么赚钱", "星星人", "星星人全年收入 8 亿元，同比增长两倍。", False),
+    # 问的那一样写在关键词里的，挑的时候已经照它挑过。
+    ("星星人的竞争对手", "星星人 竞争对手", "隔壁的店也在卖。", True),
+    ("为什么要做星星人", "星星人", "星星人由签约的艺术家设计。", True),
+    ("星星人为什么毛利高", "星星人", "星星人由签约的艺术家设计。", True),
+    ("星星人的毛利率", "星星人", "星星人由签约的艺术家设计。", False),
+])
+def test_what_was_found_has_to_speak_to_the_question(said, things, text, answered):
+    assert business.answers(said, things, text) is answered
+
+
 def test_what_else_is_asked_keeps_its_place():
     said = "  2025年年报 直销 战略"
     left = business.besides(said, business.asked(said))

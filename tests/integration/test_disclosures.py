@@ -17,6 +17,7 @@ from researchlib.filings import (
     crawl,
     disclosures,
     in_their_words,
+    on_subjects,
     papers,
 )
 from researchlib.filings.library import store
@@ -329,13 +330,22 @@ def test_a_plain_search_for_one_business_shows_the_section_about_it(conn, site, 
     rows = load_company_rows(conn)
 
     def own(words: str) -> list[str]:
-        found = retrieval.in_its_words(
-            conn, retrieval.analyze(conn, words, sources, company_rows=rows), scope, retrieval.official_ids(sources))
-        return [excerpt(one, (), filing=True).text for one in found]
+        within = scope, retrieval.official_ids(sources)
+        query = retrieval.analyze(conn, words, sources, company_rows=rows)
+        query = replace(query, papers=retrieval._papers_wanted(conn, query, *within, rows))
+        return [excerpt(one, (), filing=True).text for one in retrieval.in_its_words(conn, query, *within)]
 
     for words in ("泡泡玛特 会员", "泡泡玛特的会员体系"):
         assert own(words) == [how], words
     assert own("泡泡玛特 机器人商店") == [shop]
+    # 招股书是上市那年写的：替这一块业务挑过一处年报里的，摆挑的；点名要看招股书的还是招股书。
+    filed = conn.execute("SELECT id FROM articles WHERE title LIKE '泡泡玛特年报%%'").fetchone()
+    in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
+        "company_id": next(row["id"] for row in rows if row["name_zh"] == "泡泡玛特"), "version": 1,
+        "filings": [filed["id"]], "status": "ok", "stats": {}, "words": [
+            {"name": "业务：机器人商店", "article_id": filed["id"], "ord": 40, "title": "", "text": "",
+             "said": how.partition("。")[2], "zh": ""}]})
+    assert own("泡泡玛特 机器人商店") == [how.partition("。")[2]] and own("泡泡玛特招股书 机器人商店") == [shop]
     for words in ("泡泡玛特 会员有多少", "泡泡玛特 会员为什么减少", "泡泡玛特 宁德时代 会员", "方伟 泡泡玛特 会员",
                   "泡泡玛特 技术", "泡泡玛特 海外", "泡泡玛特 数据中心", "泡泡玛特 换电站", "泡泡玛特"):
         assert own(words) == [], words

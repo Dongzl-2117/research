@@ -31,7 +31,18 @@ from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_quotes, brands, coded, embeddings, people, products, query_words, statements, wordings
+from researchlib import (
+    ask_quotes,
+    brands,
+    coded,
+    embeddings,
+    people,
+    products,
+    query_words,
+    readable,
+    statements,
+    wordings,
+)
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import (
     ANNUAL,
@@ -58,6 +69,7 @@ from researchlib.filings import (
     ratios,
     regions,
     results,
+    sentence,
     series,
     title_parts,
 )
@@ -1864,7 +1876,9 @@ def _papers_of(
     return _filings_of(conn, ids, replace(scope, source_ids=within), papers=papers)
 
 
-def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment] | None:
+def in_its_words(
+    conn, query: Query, scope: Scope, official: frozenset[str], *, again: bool = True,
+) -> list[Fragment] | None:
     """没提「财报」，问一家公司怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险的（「茅台的护城河」）：它自己讲这个的那几句，
     一份文件拼成一段。问怎么赚钱的，后面再给一段它按业务分的收入那几行；问收入构成的，只给那几行。
 
@@ -1877,6 +1891,8 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
 
     没问这些、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
     读不下去。不进排序，摆在哪由搜索页定。
+
+    写成一句话问一块业务的（「迪士尼为什么要造这么多邮轮」），照原话找不到，就照「迪士尼 邮轮」再找一遍（again）。
     """
     if query.authors or query.author_intent or not (query.companies or products.named(query.raw)):
         return []
@@ -1891,16 +1907,57 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
         return None if all(own is None for own in each) else [own[0] for own in each if own]
     query = asks[0]
     said = _unnamed(query.raw, company_rows)
+    own = _one_answers(conn, query, said, scope, official, general=general)
+    if own == [] and again:
+        for things in _things_in(conn, query, said, company_rows):
+            shortly = analyze(conn, f"{query.companies[0]['name_zh']} {things}", (), company_rows=company_rows)
+            if own := [one for one in in_its_words(conn, shortly, scope, official, again=False) or ()
+                       if business.answers(said, things, _first_shown(one))]:
+                break
+    return own
+
+
+def _first_shown(fragment: Fragment) -> str:
+    """搜索页先摆出来的那几句，中文的。"""
+    text = "".join(fragment.zh or fragment.quotes or ())
+    return text or fragment.text[max(fragment.text.find(fragment.near), 0):][:readable.SHOWN]
+
+
+def _things_in(conn, query: Query, said: str, company_rows: list[dict]) -> list[str]:
+    """said 这句话里问的是这家公司的哪几样东西，写成关键词（sentence.things）。
+
+    点名要看哪种文件的（「美团招股书里怎么讲支付」）不用：先摆的是那份文件。问一样东西为什么变少的（「会员为什么减少」）
+    也不用：它是怎么回事说得再清楚，也没说为什么。只写了产品名的（「Temu 还能走多远」），那个名字算公司的叫法，不在 said
+    里，没有别的可找时就找它。
+    """
+    if (query.papers or any(word in query.raw for word in OUTSIDE_WORDS)
+            or asks_why(said) and movers.asked_way(said) < 0):
+        return []
+    company, matcher = query.companies[0], cached_matcher("aho", company_rows)
+    ours = [(start, end) for start, end, *_whose in [*products.named(said), *matcher.spans(said)]
+            if said[end:end + 1] not in query_words.SORTS]  # 「淘宝店怎么起步」问的是店
+    subject = [found.span() for one in business.asked(said) if one != EARNING for found in one.asked.finditer(said)]
+    names = [one["name"].partition("：")[2]
+             for one in on_subjects.of(conn, int(company["id"]), {on_subjects.PARTS}) or ()]
+    pieces = _segment(conn, said)
+    if found := sentence.things(said, pieces, names, ours, subject):
+        return found
+    called = [query.raw[start:end] for start, end, number in matcher.spans(query.raw)
+              if number == company["id"] and _product(query.raw[start:end], company)]
+    return called[:1] if sentence.asks(said, pieces) else []
+
+
+def _one_answers(
+    conn, query: Query, said: str, scope: Scope, official: frozenset[str], *, general: bool,
+) -> list[Fragment] | None:
+    """只问一家公司的（in_its_words）。said 是去掉公司名以后问的那几个字，和问题一样长。"""
     subjects = business.asked(said)
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if plain.asks_a_number(rest := _besides(said, subjects)):
-        # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。小标题要
-        # 和问的一字不差：「净利息收入」切成了两个词；「Azure 增长」问的是增长，讲 Azure 按什么收钱的答不上。
-        asked = "".join(rest.split())
-        groups = [one for one in _part(query, rest) if asked.casefold() in map(str.casefold, one[1])]
-        return _kept_about(conn, query.companies[0], groups or [(1.0, [asked])], said, _papers_of(
-            conn, query.companies, scope, official, QUOTED_FROM), tables=(on_subjects.TABLE,), called=True)
+        # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。
+        # 「Azure 增长」问的是增长，讲 Azure 按什么收钱的答不上。
+        return _under_its_name(conn, query, rest, said, _papers_of(conn, query.companies, scope, official, QUOTED_FROM))
     if general:
         things = [[query.raw[start:end], *forms] for start, end, _owner, forms in products.named(query.raw)]
         words = [one for one in _picked(conn, query.companies[0], (EARNING,), things) or ()
@@ -1994,7 +2051,7 @@ def _its_section(
     """「京东 物流」「美团的配送网络」：公司自己专讲它的那一节，从头摆起（_about_it）。
 
     先看港股年报讲业务的几章，再看最近一份财报、最近一份年报，都没有的看招股书；一年一个样的（_FADES）不看招股书。没什么
-    可看的（business.empty）、英文的不要。
+    可看的（business.empty）、英文的不要。都没有的，看挑好存着的（_kept_about）、投资者问到时怎么答的（_when_asked）。
     """
     groups = _part(query, said)
     if not groups or asks_why(said):
@@ -2005,10 +2062,14 @@ def _its_section(
     latest = [*reports[:1], *(article for article in reports[1:] if yearly(article["title"]))][:2]
     papers = [*annual[:1], *latest, *(() if _FADES.search(said) else founding)]
     own = _about_it(filter(None, _chunks_of(conn, papers).values()), groups, said)
-    if own := [one for one in own if is_chinese(as_filed(one.peak.body)) and not business.empty(
-            one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)]:
+    own = [one for one in own if is_chinese(as_filed(one.peak.body)) and not business.empty(
+        one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)]
+    if own and series(own[0].title)[1] != PROSPECTUS:
         return own
     every = _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
+    if own:
+        # 招股书是上市那年写的：替这一块业务专门挑过的（「业务：酒旅、到店」），用挑的那一处。
+        return _under_its_name(conn, query, said, said, every) or own
     return _kept_about(conn, query.companies[0], groups, said, every) or (
         [] if general else _when_asked(conn, groups, said, every))
 
@@ -2027,6 +2088,14 @@ def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list
                 as_filed(body := rows[told.at]["body"])) and not business.empty(body, told.near):
             return [_ahead([rows[told.at]], near=told.near, score=TOLD, answer=True)]
     return []
+
+
+def _under_its_name(conn, query: Query, thing: str, said: str, papers: Iterable[dict]) -> list[Fragment]:
+    """挑好存着的几块业务里，小标题和问的那样东西（thing）一字不差的，一段。「净利息收入」切成了两个词，还是一样东西。"""
+    name = "".join(thing.split())
+    groups = [one for one in _part(query, thing) if name.casefold() in map(str.casefold, one[1])]
+    return _kept_about(conn, query.companies[0], groups or [(1.0, [name])], said, papers,
+                       tables=(on_subjects.TABLE,), called=True)
 
 
 def _kept_about(
