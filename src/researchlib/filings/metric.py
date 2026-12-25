@@ -326,10 +326,26 @@ _PILED_UP = re.compile(
     r"|accumulated (?:depreciation(?:〔[^〕]*+〕)?(?:,| and|, and) )?(?:(?:depreciation|amorti[sz]ation)〔)?)$")
 
 
+# 前后挨着别的字，写的是另一样东西：「非国际财务报告准则」「淘宝闪购」，特斯拉的 Robotaxi 是车，不是机器人；问利率、
+# 客户、投资、内存、新业务、动销，不是毛利率、客户端、「尊敬的投资者」、「公司内存在」、创新业务、带动销售。
+_INSIDE = {
+    "国际": "国际(?!财务报告|会计)", "淘宝": "淘宝(?!闪购)", "robot": "robot(?!axi)", "利率": "(?<![毛净纯溢])利率",
+    "客户": "客户(?!端)", "投资": "投资(?!者)", "内存": "(?<![国境省市店年期行业司围域])内存",
+    "新业务": "(?<!创)新业务", "动销": "动销(?![售量])",
+}
+
+
+def itself(name: str) -> str:
+    """认这个词的正则，只是另一样东西里的一截的不认。"""
+    return _INSIDE.get(name.casefold()) or re.escape(name)
+
+
 def is_it(text: str, at: int, name: str) -> bool:
     """text 从 at 写着的是 name，还是包着它的另一样东西：「库存股份」不是库存，「短期借款」只是借款里的一种，「截至 30
     日活跃门店」说的不是日活。"""
     if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit() or text[max(at - 2, 0):at] in ("少数", "递延"):
+        return False
+    if name in _INSIDE and not re.compile(_INSIDE[name]).match(text, at):
         return False
     if name == "回购" and text[at - 1:at] == "逆":  # 银行借出去的钱，不是买回自己的股份
         return False

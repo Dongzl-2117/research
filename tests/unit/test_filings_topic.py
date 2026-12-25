@@ -1115,6 +1115,15 @@ def test_what_has_piled_up_over_the_years_is_not_this_years(text, name, it):
     assert metric.is_it(text.casefold(), text.casefold().index(name), name) is it
 
 
+@pytest.mark.parametrize(("text", "name", "it"), [
+    ("毛利率降了。", "利率", False), ("存款利率降了。", "利率", True), ("客户端改版了。", "客户", False),
+    ("大客户多了两家。", "客户", True),
+])
+def test_a_piece_of_another_word_is_not_the_word(text, name, it):
+    """搜「苹果 利率」，摆出来的不能是讲毛利率的那一处。"""
+    assert metric.is_it(text, text.index(name), name) is it
+
+
 def test_revenue_of_the_whole_company_does_not_answer_for_one_business():
     """「广告收入」没有连着写的，拆开找「广告」「收入」：只说整个公司收入涨了多少、没提广告的那一句，不是答案。"""
     whole = ("Net sales increased $5.0 billion or 4.5% for the three months ended April 30, 2026, "

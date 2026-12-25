@@ -81,7 +81,7 @@ def normalize(text: str) -> str:
 # —— 在资料里找原话 ——
 
 
-def _squash(text: str) -> tuple[str, list[int]]:
+def squashed(text: str) -> tuple[str, list[int]]:
     """只留汉字、字母、数字（全角转半角、小写），并记下每个字在原文的位置。"""
     out: list[str] = []
     at: list[int] = []
@@ -95,7 +95,7 @@ def _squash(text: str) -> tuple[str, list[int]]:
 
 def squash(text: str) -> str:
     """只留汉字、字母、数字，拿来比两段话是不是同一句。"""
-    return _squash(text)[0]
+    return squashed(text)[0]
 
 
 _CLOSERS = "。！？!?”’」』）)》"
@@ -135,7 +135,7 @@ def span(say: str, text: str) -> tuple[int, int] | None:
     """这句话在这段文字里从哪到哪，不看空白、标点和全半角；挨着的百分号、货币符号、压着一半的〔毛利率〕算在里面。
     没有是 None。"""
     needle = squash(say)
-    hay, at = _squash(text)
+    hay, at = squashed(text)
     index = hay.find(needle) if needle else -1
     if index < 0:
         return None
@@ -156,7 +156,7 @@ def find_say(say: str, text: str, *, refigured: bool = False) -> str | None:
     """原话在这段文字里的原样。中间用省略号跳过一截的，几截都按先后找到才算。找不到是 None。
 
     refigured 是只有数、年份换了的也算：同一句话今年的年报里又写了一遍。"""
-    hay, at = _squash(text)
+    hay, at = squashed(text)
     pieces = [piece for piece in re.split(r"…+|\.{3,}|。{3,}", say or "") if squash(piece)]
     if not pieces:
         return None
