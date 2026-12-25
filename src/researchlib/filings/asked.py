@@ -93,6 +93,8 @@ _A_KIND = re.compile(
     r"|美国|全球|外资|优秀|优质|传统|老牌|大型|其他|别的|七姐妹|[好坏差大小老新]"
     r"|提[高升]|上升|下[降滑]|增[长加]|减少|改善|恶化", re.I)
 
+_NOT_A_NAME = re.compile(r"[不很更最较够太还挺]\s*$")  # 「不理想的财报」
+
 
 @dataclass(frozen=True)
 class Asked:
@@ -273,6 +275,37 @@ def whose(text: str, words: Sequence[str]) -> str:
         end, start = end if run else at + len(word), at
         run.append(re.sub(r"(?<=.)(?:公司|集团)$", "", word))
     return "" if all(_A_KIND.fullmatch(word) for word in run) else text[start:end].removesuffix("公司")
+
+
+def spelled_out(
+    text: str, known: Iterable[tuple[int, int]], companies: Iterable[Sequence[str]], others: Iterable[Sequence[str]],
+) -> str:
+    """紧挨在「财报」前面的简称，换成公司的全名：「理想最近的财报」「宁德招股书」。没有的照旧。
+
+    平时不认这样的简称，「理想」多半说的不是车（docs/mentions.md）。跟着「财报」的，又只有一家公司的名字这样开头，
+    说的就是它。known 是已经认出来的公司写在哪（起、止）；companies 是公司表里每家的几个名字，全名在最前；others 是
+    表外的公司，也是一家几个名字：「中信」还有中信银行、中信建投，说不准是谁。
+    """
+    masked = text
+    for start, end in known:
+        masked = masked[:start] + " " * (end - start) + masked[end:]
+    nouns = [found.start() for names in (_NOUN, *_PAPERS.values()) if (found := names.search(masked))]
+    head = masked[:min(nouns, default=0)]
+    for word in _RELATIVE:
+        head = head.replace(word, " " * len(word))
+    head = _blank(_FILLER, _blank(_YEAR, head)).rstrip()
+    companies = list(companies)
+    for size in range(4, 1, -1):
+        at, short = len(head) - size, head[-size:]
+        if at < 0 or not re.fullmatch(r"[\u4e00-\u9fff]+", short) or _NOT_A_NAME.search(head[:at]):
+            continue
+        mine = [names for names in companies if any(short in name for name in names)]
+        if len(mine) != 1 or not mine[0][0].startswith(short) or _A_KIND.fullmatch(short):
+            continue
+        full = mine[0][0]
+        if not any(short in name for names in others if not {short, full}.intersection(names) for name in names):
+            return text[:at] + full + text[len(head):]
+    return text
 
 
 def _blank(pattern: re.Pattern, text: str) -> str:
