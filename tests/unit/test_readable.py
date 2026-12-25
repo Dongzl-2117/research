@@ -410,6 +410,10 @@ def test_who_replied_and_when_is_never_all_that_is_shown():
     assert readable.excerpt(lines, [(1.0, ["不存在的词"])]).text == lines[3]
     shown = readable.excerpt(lines, [(1.0, ["接手"])])
     assert shown.text == lines[5] and _joined(shown) == lines
+    # 整篇是一个帖子的，打头那行带着编号，占掉两行。
+    post = ["王小明（2026-01-02 10:30，topic_id 48488118521）", "一家店的房租、工资都是固定的，多卖一杯就多赚一杯。"]
+    shown = readable.excerpt(post, [(1.0, ["房租"])])
+    assert shown.text == post[1] and _joined(shown) == post
 
 
 def test_lines_of_a_chat_without_full_stops_are_not_headings():
