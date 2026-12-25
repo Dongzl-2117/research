@@ -64,6 +64,37 @@ def test_what_is_counted_is_not_made_up(chinese, counted):
     assert ask_chinese.wrong(source, chinese) == [f"原文没写 {number} 是多少什么" for number in counted]
     staff = "We had 341,000 employees worldwide, compared with 333,000 a year ago."
     assert ask_chinese.wrong(staff, "我们在全球有341,000名员工，一年前是333,000。") == []
+    # 电话会上口头说的约数，下一句说了是什么。
+    points = "We had a very broad-based distribution, over 2,000. I would call them undifferentiated."
+    assert ask_chinese.wrong(points, "我们的分销铺得很广，有2,000多个点。这些点没什么差别。") == []
+
+
+@pytest.mark.parametrize(("english", "chinese", "ok"), [
+    ("We are working towards gross margins in the mid-70s range late this year.", "今年晚些时候毛利率做到{}。",
+     {"75%左右": True, "70%中段": True, "79%": False, "80%": False}),
+    ("Margins should be in the low 30s next quarter.", "下个季度利润率在{}。", {"30%出头": True, "35%": False}),
+    ("We expect revenue to grow in the high teens.", "预计收入增长{}。", {"接近20%": True, "18%": True, "12%": False}),
+    ("Same-store sales grew low to mid-single digits.", "同店销售增长{}。", {"1%到6%": True, "8%": False}),
+    ("Traffic grew at a low double-digit rate.", "客流增长{}。", {"10%出头": True, "20%": False}),
+    ("Growth included four points of price/mix across our markets.", "增长里有{}来自涨价和产品组合。",
+     {"4个百分点": True, "5个百分点": False}),
+    ("We gained half a point of value share in the quarter.", "这个季度市场份额升了{}。",
+     {"0.5个百分点": True, "1个百分点": False}),
+    ("We are spending half a billion dollars on staffing this year.", "今年在人手上花{}美元。",
+     {"5亿": True, "10亿": False}),
+    ("Organic growth slowed by about a point from last quarter.", "内生增长比上一季慢了{}左右。",
+     {"1个百分点": True, "2个百分点": False}),
+    ("Lower prices reduced revenues by approximately 1 percentage point.", "降价让收入少了约{}。",
+     {"1个百分点": True, "2个百分点": False}),
+    ("All five of our half-billion-user products now carry it.", "五款用户达到{}的产品都用上了。",
+     {"5亿": True, "15亿": False}),
+    ("We expect to spend two and a half billion dollars on plants.", "建厂要花{}美元。", {"25亿": True, "20亿": False}),
+    ("Freight added a couple hundred basis points of margin.", "运费让毛利率高了{}。",
+     {"2个百分点": True, "3个百分点": False}),
+])
+def test_a_figure_said_out_loud_is_put_the_chinese_way(english, chinese, ok):
+    """电话会上给指引常说「mid-70s」「four points」：译成「75%左右」「4个百分点」，原文里没有这几个字，也算对。"""
+    assert {said: not ask_chinese.wrong(english, chinese.format(said)) for said in ok} == ok
 
 
 def test_a_line_of_product_names_is_still_chinese():
@@ -143,6 +174,26 @@ def test_the_ones_asked_for_in_short_may_leave_figures_out(monkeypatch):
     assert ask_chinese.wrong(MARGIN, short.replace("57.1%", "75.1%"), whole=False)
 
 
+def test_what_comes_before_is_given_along(monkeypatch):
+    """摘出来的一两句，「that number」指什么在上文里：一起给，让它先写下指什么、再译。重译的时候也给。"""
+    source = "That number is our peak, and it includes the $1.3 billion umbrella plant."
+    right = "明年的资本开支就是最高点，里面有13亿美元是盖雨伞厂。"
+    before = "[Pat Doe (Acme Securities): What about capital spending next year?] Sure."
+    asked = _model(
+        monkeypatch,
+        {"1": {"指": {"That number": "明年的资本开支"}, "译文": right.replace("13亿", "130亿")}, "2": RIGHT},
+        {"1": {"指": {"That number": "明年的资本开支"}, "译文": right}})
+    done, told = ask_chinese.translated(SETTINGS, {1: source, 2: MARGIN}, {}, before={1: before})
+    assert done == {1: right, 2: RIGHT} and told == {"asked": 2, "done": 2}
+    assert [given for *_rest, given in asked] == [
+        {"1": {"上文": before, "原文": source}, "2": {"上文": "", "原文": MARGIN}},
+        {"1": {"上文": before, "原文": source}}]
+    assert all(ask_chinese.REFERS in system for _effort, system, _given in asked)
+    asked = _model(monkeypatch, {"1": RIGHT})
+    ask_chinese.translated(SETTINGS, {1: MARGIN}, {})
+    assert ask_chinese.REFERS not in asked[0][1] and asked[0][2] == {"1": MARGIN}
+
+
 def test_what_else_is_wrong_is_up_to_the_caller(monkeypatch):
     """also 说不对的，和数字对不上一样重译一次，错在哪写给模型。"""
     asked = _model(monkeypatch, {"1": RIGHT, "2": RIGHT}, {"2": f"按财年算，{RIGHT}"})
@@ -166,6 +217,13 @@ def test_english_words_left_inside_are_translated_once_more(monkeypatch, again, 
     assert done == {1: kept} and told == {"asked": 1, "done": 1} and "没译的 technology" in asked[1][1]
     asked = _model(monkeypatch, first)  # 问库有人等着，不为这个再问一次
     assert ask_chinese.translated(SETTINGS, {1: source}, {})[0] == {1: first["1"]} and len(asked) == 1
+
+
+def test_a_site_an_app_or_a_token_is_not_left_untranslated(monkeypatch):
+    said = {"1": "我们在 example.com 和自己的 app 上卖伞，apps 里的价钱一样，也按 token 收费。"}
+    asked = _model(monkeypatch, said)
+    source = "We sell umbrellas on example.com and in our app, at the same price in all apps, and charge per token."
+    assert ask_chinese.translated(SETTINGS, {1: source}, {}, patient=True)[0] == {1: said["1"]} and len(asked) == 1
 
 
 @pytest.mark.parametrize("again", ["雨具分部（UoS）每寄出一把伞抽一笔。", "我们的UoS分部每寄出一把伞抽一笔。"])

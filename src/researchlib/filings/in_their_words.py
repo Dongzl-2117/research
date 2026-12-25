@@ -109,15 +109,16 @@ _LIST = [
     ("开新店的风险，它替加盟商担一部分", [
         ("替加盟商担的风险", 31, "新店开业前三个月，我们承担一半的租金；满一年仍亏损的，由我们收回转为直营。")]),
     ("牛肉只从一家买", []),
-    ("老店的生意在被自己的新店分走，它只好放慢开店", [
-        ("老店被新店分流", 77, "开业满两年的门店日均订单有所减少，主要由于部分新店与其距离较近，我们已放慢在这些城市的"
-                               "开店节奏。")]),
+    ("添了早餐，店面和人手照旧，一家店多做一轮生意", [
+        ("早餐时段", 77, "自去年起，我们在七成门店增加早餐时段，沿用原有店面和人手，这些门店的日均订单较只做午晚餐的"
+                         "门店多出约四分之一。")]),
 ]
 _LEARN = {
     "learn": {
         "A": "它不靠抽成，靠把食材、包装卖给加盟商赚钱", "B": "加盟商只能跟它的中央厨房买食材",
         "C": "菜单只留二十样，出餐快、扔掉的少", "D": "头三个月它替加盟商付一半租金，一年还亏就收回来自己开",
-        "E": "", "F": "新店开得太近，抢了老店的生意，它在放慢开店", "G": "它用优化选址、加强培训、提升服务来稳住老店"},
+        "E": "", "F": "添了早餐，店面和人手照旧，一家店多做四分之一的生意",
+        "G": "它用优化菜单、加强培训、提升服务来做早餐"},
     "keep": ["A", "C", "D", "F"], "drop": {
         "B": "和 A 是一件事，A 说出了钱从哪来", "E": "只有开了几家店", "G": "哪家快餐都能这么说，F 说出了它做的那件事"}}
 
@@ -131,13 +132,13 @@ PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户给�
 分两步做：
 1. 先不看材料。一个懂这家公司、懂这一行的人，要把它讲给外行的朋友听，最要紧的是哪五六件事？一件写一句 point，写这家公
    司自己的事，换一家就不成立：谁在付钱，为什么非付给它不可；钱从哪一步来，哪一步其实不赚钱；和同行不一样在哪，为此放
-   弃了什么；离了谁不行，先收钱还是先垫钱；眼下最让人担心的是什么，它在怎么办。照讲给朋友听的先后排，钱怎么来在最前，
-   眼下的麻烦在最后。
+   弃了什么；离了谁不行，先收钱还是先垫钱；眼下这门生意在变的是什么，为什么变。照讲给朋友听的先后排，钱怎么来在最前，眼
+   下在变的在最后。变好变差都照实写，真碰上大麻烦的就写那件麻烦、它在怎么办；没有要紧变化的，这一件不写。好好的公司，不
+   替它找一处难处来凑。
 2. 再通读材料，一件一件替它找公司自己的话，写进这件事的 found。一件找一到三处，哪一处说得最明白，后面会再挑。注、脚
    注、表格下面的说明里常有最实在的话。材料没有具体说到的，found 空着，不拿口号和光秃秃的数去填。材料里讲到一件要紧的
-   事，前面没想到的，补一件进去。生意怎么转，看年报和招股书；哪里变差了、为什么、在改什么，看最近的财报、投资者问答和电
-   话会：分析师追着问的，多半就是眼下最让人担心的。招股书是上市那年写的：一直没变的做法、规则照抄，那时候的数、计划和后
-   来变了的做法不抄。
+   事，前面没想到的，补一件进去。生意怎么转，看年报和招股书；眼下在变什么、为什么，看最近的财报、投资者问答和电话会：分
+   析师追着问的，多半就是它。招股书是上市那年写的：一直没变的做法、规则照抄，那时候的数、计划和后来变了的做法不抄。
 
 只交回一个 JSON 对象，别的话不写。比如一家虚构的连锁快餐公司：
 EXAMPLE
@@ -153,6 +154,7 @@ EXAMPLE
 - 家家年报都照格式填的：前五名客户和供应商占多少、研发投入多少、多少员工、设了哪家子公司、计划叫什么名字、产品有哪几
   种。
 - 一串东西的清单；行业和宏观的背景、政策；换谁都会写的风险（竞争激烈、汇率波动、人才流失）。
+- 跟这门生意怎么做没关系的难处：一次性的罚款和官司、零碎的税费、房产减值。读完不会更懂这家公司。
 - 说哪一项收入、利润、毛利率、费用多了少了多少的，带着「得益于」「主要由于」的也算：页面下面有一块专门摆这个。一件事只
   找得到这样的，才抄一处。
 - 会计处理、前瞻声明、程序上的话。
@@ -171,10 +173,11 @@ CHOOSE = """你帮一位做长期投资的读者看懂一家公司。用户给�
 替每一件事留公司自己讲得最明白的一处，读者从头读到尾就懂这门生意。
 
 先给每一处写一句 learn：读完这几句原话，读者能跟朋友讲明白这件事的什么：谁做什么，因为什么，结果怎样。只照原话里写到的
-写，不替它补。这四种写空的：
+写，不替它补。这几种写空的：
 - 原话是空话：重视、致力于、业务扩大、在推进改革。
 - 遮住数字就讲不出一件事的。
 - 讲的不是这件事，只是沾到同一个词、同一块业务。
+- 跟这门生意怎么做没关系的难处：一次性的罚款和官司、零碎的税费、房产减值。没有要紧的难处就不留，不为了周全凑一处。
 - 单看这几句，不知道说的是哪样东西：「该项目」「the share count」是什么的，前面没交代。页面上只摆这几句，没有上下文。
 再一件一件挑：
 - learn 写得出来的里面，留讲出怎么做、为什么的那一处；只说有多少、有什么的，排在它后面。
@@ -182,7 +185,7 @@ CHOOSE = """你帮一位做长期投资的读者看懂一家公司。用户给�
   一件事、承认的一处难处。
 - 一处也写不出来的，这件事就空着。
 - 开头标着〔数〕的，说的是哪一项收入、利润多了少了多少、为什么，页面下面紧接着就有一块专门摆这个。同一件事下面有没标的、
-  learn 也写得出来的，留没标的；只有眼下的麻烦那件事，标着的说得更明白就留标着的。标着的一共最多留一处。
+  learn 也写得出来的，留没标的；只有眼下在变的那件事，标着的说得更明白就留标着的。标着的一共最多留一处。
 - 开头标着〔2018年招股书〕这种的，是上市那年写的：讲的是一直没变的做法、规则，照样留；和没标的讲同一件事，留没标的。
 - 两件事留下的是同一个意思，去掉说得不清楚的那处。
 一共三到五处，照原来的先后排。多出来的，去掉最不要紧的那件事；好的只有一两处，就留一两处；一处也没有，keep 交空的。
@@ -201,9 +204,12 @@ NONE = "（没找到）"
 ABOUT = "\n\n这几处摆在{}的公司页最前面，抬头写着「公司自述」，读者靠它们弄懂这家公司是怎么做生意的。"
 IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、为什么，一句话太长就拆成几句。we、the Company 译成「我们」。
 名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。电话会
-上是口头说的，说到一半改口的（it actually – you see a surge）、重复的，译成说顺了的一句，不写破折号。
-下面是各处的小标题和大意，读过整份的人记的，用来弄清谁对谁做什么、对谁有利；译的是原文，大意里多出来的不写：
+上是口头说的，说到一半改口的（it actually – you see a surge）、重复的，译成说顺了的一句，不写破折号；听写的人听错了名字
+的写对的：和天猫、京东并排的 Doyen 是抖音。
+下面是各处的小标题和大意，读过整份的人记的，用来弄清谁对谁做什么、对谁有利；译的是原文，大意里多出来的不写。
 """
+# 上文给多少个字母：前面两三句。
+AHEAD = 400
 # 没译成的以后每晚再补：译文里的数对不上的，补过这么多次还不行就只摆英文；模型那边没答的（余额用完、断网）不算次数。
 CHINESE_TRIES = 3
 _NO_CHINESE = "处的中文："
@@ -402,8 +408,8 @@ def checked(reply: str, passages: Sequence[Passage], named: Callable[[Mapping], 
         else:
             one, said = place
             kept.append({
-                "name": name, "article_id": one.filing.id, "ord": one.at, "title": one.filing.title, "text": one.body,
-                "said": said, "zh": "", "about": item["about"]})
+                "name": name, "article_id": one.filing.id, "ord": one.at, "title": one.filing.title,
+                "heading": one.heading, "text": one.body, "said": said, "zh": "", "about": item["about"]})
     return Picked(kept, wrong, points)
 
 
@@ -489,6 +495,17 @@ def noted_in(said: str, body: str) -> str:
     return "……".join(noted(piece) for piece in said.split("……")) if notes else said
 
 
+def ahead(one: Mapping) -> str:
+    """这几句的上文：在哪一节（电话会上是分析师问的那句），前面挨着的两三句。没有是空的。"""
+    text = " ".join(as_filed(one["text"]).split())
+    where = ask_quotes.span(next(filter(None, one["said"].split("……")), ""), text)
+    front = text[:where[0]].strip() if where else ""
+    if len(front) > AHEAD:
+        front = front[-AHEAD:].partition(" ")[2]
+    heading = one.get("heading") or ""
+    return f"{f'[{heading}] ' if heading else ''}{front}".strip()
+
+
 def in_chinese(
     settings: Settings, about: str, words: Sequence[dict], usage: dict, learn: Sequence[str] = (), *,
     names: Mapping[str, str] | None = None, again: bool = False,
@@ -496,8 +513,9 @@ def in_chinese(
     """英文的几处配上中文（zh），配好的不动；again 是配好的也重译。返回没译成的各是为什么；没译成的页面上只摆英文。
 
     about 说这几处摆在哪、为什么摆；learn 是定稿时读过整份写下的大意，一处一句。只给译的人看那一句原文，说得省的会译
-    反：「sell to third-party customers at more advantageous rates」是卖得更贵，译成了「更优惠的价格」（12-25 英伟达）。
-    names 是公司自己起的简称和全称（short_names.own）。
+    反：「sell to third-party customers at more advantageous rates」是卖得更贵，译成了「更优惠的价格」（12-25 英伟达）；
+    电话会上的「What we provided here in Q4 is our bottom」不知道是哪个数，上文问的是毛利率，一起给（ahead）。names 是
+    公司自己起的简称和全称（short_names.own）。
     """
     english = {
         at: noted_in(one["said"], one["text"]) for at, one in enumerate(words, start=1)
@@ -507,7 +525,8 @@ def in_chinese(
     gist = dict(enumerate(learn, start=1))
     items = "\n".join("。".join(filter(None, [f"第 {at} 处：{words[at - 1]['name']}", gist.get(at)])) for at in english)
     chinese, told_ = ask_chinese.translated(
-        settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True, names=names)
+        settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True, names=names,
+        before={at: ahead(words[at - 1]) for at in english})
     for at, text in chinese.items():
         words[at - 1]["zh"] = text
     return [f"第 {at} {_NO_CHINESE}{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
@@ -551,6 +570,32 @@ def promote(conn, table: str, version: int, names: Sequence[str]) -> list[str]:
     ).fetchall()
     conn.commit()
     return [row["name_zh"] for row in rows]
+
+
+def _copied(conn, part: Part, row: Mapping, **changed) -> None:
+    """照这一份另存一份，改掉几样；原来那份留着。"""
+    save(conn, part.table, part.kind, {
+        **{name: value for name, value in row.items() if name not in ("id", "created_at")}, **changed})
+
+
+def drop(conn, part: Part, company: str, names: Sequence[str]) -> list[str]:
+    """一家摆着的那份里拿掉几处（小标题），别的几处照旧，不调模型。返回还剩哪几处。
+
+    读过觉得一处是凑数的，重挑一遍别的几处也跟着变，好的多半就没了（12-25 网易、贵州茅台）。
+    """
+    found = conn.execute("SELECT id FROM companies WHERE name_zh = %s", (company,)).fetchone()
+    row = latest(conn, found["id"], table=part.table) if found else None
+    words = row["words"] if row else []
+    if unknown := [name for name in names if name not in {one["name"] for one in words}]:
+        raise SystemExit(f"{company}的{part.title}里没有{'、'.join(unknown)}，"
+                         f"摆着的是：{'、'.join(one['name'] for one in words) or '（空的）'}")
+    learn = [*row["stats"].get("kept", ()), *[""] * len(words)]
+    gone = [{"name": one["name"], "said": one["said"], "about": one["about"], "learn": why, "why": "摆出来以后拿掉的"}
+            for one, why in zip(words, learn, strict=False) if one["name"] in names]
+    stays = [at for at, one in enumerate(words) if one["name"] not in names]
+    _copied(conn, part, row, words=[words[at] for at in stays], stats={
+        **row["stats"], "kept": [learn[at] for at in stays], "left": [*row["stats"].get("left", ()), *gone]})
+    return [words[at]["name"] for at in stays]
 
 
 def read(passages: Iterable[Passage]) -> list[int]:
@@ -677,6 +722,12 @@ def fill(
     """
     row = latest(conn, job["id"], drafts=drafts, table=part.table)
     words, stats = row["words"], row["stats"]
+    for one in words:
+        if "heading" not in one:  # 12-25 以前挑的没记在哪一节
+            place = conn.execute(
+                "SELECT heading FROM article_chunks WHERE article_id = %s AND ord = %s AND lang = '' AND body = %s",
+                (one["article_id"], one["ord"], one["text"])).fetchone()
+            one["heading"] = as_filed(place["heading"] or "") if place else ""
     names = short_names.own(conn, row["filings"], [one["said"] for one in words])
     conn.commit()  # 等模型的时候不占着事务
     wrong = in_chinese(
@@ -685,8 +736,7 @@ def fill(
     answered = not any(ask_chinese.NO_REPLY in one for one in wrong)
     now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered}
     if drafts and row["status"] == "ok":
-        rest = {name: value for name, value in row.items() if name not in ("id", "created_at")}
-        save(conn, part.table, part.kind, {**rest, "status": "draft", "words": words, "stats": now})
+        _copied(conn, part, row, status="draft", words=words, stats=now)
     else:
         conn.execute(
             f"UPDATE {part.table} SET words = %s, stats = %s WHERE id = %s", (Jsonb(words), Jsonb(now), row["id"]))
@@ -723,11 +773,13 @@ def _tidy(said: str) -> str:
         return found[0] if found[1] in text[found.end():] and found[1] not in text[:found.start()] else ""
 
     bare = _CALLED.sub(called, text)
-    return bare[1:] if bare.startswith("“") and bare.count("“") > bare.count("”") else bare
+    if bare.startswith("“") and bare.count("“") > bare.count("”"):
+        bare = bare[1:]
+    return bare[:-1] if bare.endswith("”") and bare.count("”") > bare.count("“") else bare
 
 
 def neat(one: Mapping) -> dict:
-    """一处原话摆在页面上的样子（text、zh）：去掉注的编号、为后文起简称的括号、落单的开引号、译文里的换行。接口给的、
+    """一处原话摆在页面上的样子（text、zh）：去掉注的编号、为后文起简称的括号、两头落单的引号、译文里的换行。接口给的、
     点开看到的是原样。"""
     return {**one, "text": _tidy(one["text"]), "zh": _tidy(one["zh"])}
 
@@ -781,11 +833,25 @@ def main(argv: list[str] | None = None) -> int:
         "--chinese", action="store_true",
         help="不挑，只给英文的配中文（平常挑完自己会补）；加 --force 是全部重译，再加 --draft 是另存一份试译")
     parser.add_argument("--force", action="store_true", help="挑过的也重挑")
+    parser.add_argument(
+        "--drop", nargs="+", default=[], metavar="公司:小标题",
+        help="不挑，把摆着的这几处拿掉，别的几处照旧，不调模型；写明是哪一样（--only）")
     llm_batch.add_arguments(parser, "挑")
     args = parser.parse_args(argv)
     llm_batch.check_arguments(args)
     settings = Settings.from_env()
     wanted = [parts[args.only]] if args.only else list(parts.values())
+    if args.drop:
+        if not args.only:
+            parser.error("--drop 写明是哪一样（--only）")
+        gone: dict[str, list[str]] = {}
+        for company, _, name in (one.partition(":") for one in args.drop):
+            gone.setdefault(company, []).append(name)
+        with prepare(settings) as conn:
+            for company, names in gone.items():
+                stays = drop(conn, wanted[0], company, names)
+                print(f"{wanted[0].title}：{company}拿掉{'、'.join(names)}，还剩 {len(stays)} 处：{'、'.join(stays)}")
+        return 0
     if args.promote:
         with prepare(settings) as conn:
             for part in wanted:
