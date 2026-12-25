@@ -810,6 +810,8 @@ def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
             put("words", 关掉的门店=[told["half"], FEE_WORDS], **wrong)
     assert conn.execute("SELECT count(*) AS n FROM filing_words").fetchone()["n"] == 1
     capsys.readouterr()
+    conn.execute("UPDATE filing_words SET stats = stats || '{\"tries\": 9}'")  # 以前那几处译不成的，不耽误新的这句
+    conn.commit()
     assert put("words", **{second: fresh}) == 0
     assert f"公司自述：{NAME}换了 1 处，现在是：使用费占比、关掉的门店、使用费占比\n" in capsys.readouterr().out
     assert put("words", **{second: [*fresh, "不压货"]}) == 0
@@ -863,6 +865,9 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     assert in_their_words.main([]) == 0 and "1 处英文有中文" in capsys.readouterr().out
     assert spoken in block() and len(told["asked"]) == 1
     assert in_their_words.main([]) == 0 and "要配中文" not in capsys.readouterr().out  # 都有了
+    for _again in range(in_their_words.CHINESE_TRIES):  # 译成了的不算白试
+        assert in_their_words.main(["--chinese", "--force"]) == 0
+    assert conn.execute("SELECT stats FROM filing_words").fetchone()["stats"]["tries"] == 0
     # 译得不好的全部重译；重译的数对不上，页面上照旧是原来那句。
     asked.clear()
     fails("原文里没有 21%")

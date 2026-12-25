@@ -682,8 +682,8 @@ def put(
                 gone.append({"name": old["name"], "said": old["said"], "about": old["about"], "learn": learn[at],
                              "why": "读过以后换掉的"})
                 words[at], learn[at] = {**found.words[0], "about": old["about"]}, ""
-        ready[company] = row, words, {
-            **row["stats"], "kept": learn, "left": [*row["stats"].get("left", ()), *gone]}
+        ready[company] = row, words, {  # 换上去的是新的一句，译成中文从头试起
+            **row["stats"], "kept": learn, "left": [*row["stats"].get("left", ()), *gone], "tries": 0}
     if wrong:
         raise SystemExit("\n".join(wrong))
     for row, words, stats in ready.values():
@@ -832,7 +832,7 @@ def fill(
         settings, part.about.format(job["title"]), words, usage, stats.get("kept", ()), names=names, again=again)
     before = [one for one in stats.get("wrong", ()) if _NO_CHINESE not in one]
     answered = not any(ask_chinese.NO_REPLY in one for one in wrong)
-    now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered}
+    now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered if wrong else 0}
     if drafts and row["status"] == "ok":
         _copied(conn, part, row, status="draft", words=words, stats=now)
     else:
