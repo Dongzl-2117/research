@@ -4,6 +4,9 @@
 图片是懒加载的 ``<img data-src=…>``。这里按出现顺序取文字和图片：段落、标题、列表项、引用、表格行各成一段，
 ``<br>`` 也断成两段；加粗留成 ``**…**``，链接留成 ``[文字](地址)``；脚本、样式、音视频卡片不要。
 图片留公众号图床的地址，入库后由 ``research-fetch-images`` 下载到本地。
+
+有的页面没有这一块，或者它是空的，正文写在脚本里，见 ``_from_script``：图片消息（几张图配一段话，晚点的
+「小数据」就是），和分享别的号一篇文章的那种。
 """
 
 from __future__ import annotations
@@ -58,6 +61,12 @@ _BOLD = re.compile(r"\*\*(\s*)(.+?)(\s*)\*\*")
 # 源码里标签之间的换行缩进会在两个汉字中间留下空格，去掉。
 _CJK = r"[　-〿一-鿿＀-￯]"
 _CJK_GAP = re.compile(rf"(?<={_CJK}) (?={_CJK})")
+# 正文写在脚本里的页面：字在 content_noencode 里，图片消息的图列在 picture_page_info_list 里，都是 JS 的写法。
+_PICTURE_LIST = "picture_page_info_list: ["
+_SCRIPT_TEXT = re.compile(r"\bcontent_noencode\s*+:\s*+('(?:[^'\\]|\\.)*+')", re.S)
+_JS_TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*+'|"(?:[^"\\]|\\.)*+"|[\[\]{}]|\b\w++(?=\s*+:)""", re.S)
+_JS_ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(.))", re.S)
+_JS_LETTERS = {"n": "\n", "r": "\r", "t": "\t"}
 # <br> 记成这个字符，和源码里的换行（当空格）分开。
 _BREAK = "\x00"
 _FRAGMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*")
@@ -208,14 +217,8 @@ class _Converter(HTMLParser):
     # 内容 ------------------------------------------------------------------
 
     def _image(self, values: dict[str, str]) -> None:
-        url = (values.get("data-src") or values.get("src") or "").strip()
-        if not url or url.startswith("data:"):
-            return
-        if url.startswith("//"):
-            url = "https:" + url
-        elif url.startswith("http://mmbiz."):
-            url = "https://" + url[len("http://") :]
-        if not url.startswith(("http://", "https://")):
+        url = _image_url(values.get("data-src") or values.get("src") or "")
+        if not url:
             return
         self._flush()
         self.images.append(url)
@@ -272,6 +275,16 @@ class _Converter(HTMLParser):
         return "\n\n".join(blocks).strip(), self.images
 
 
+def _image_url(url: str) -> str:
+    """图片地址补全成 https；内嵌的（data:）、认不出的返回空串。"""
+    url = url.strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    elif url.startswith("http://mmbiz."):
+        url = "https://" + url[len("http://") :]
+    return url if url.startswith(("http://", "https://")) else ""
+
+
 def _clean_line(text: str) -> str:
     text = _INVISIBLE.sub("", text)
     text = _SPACES.sub(" ", text).strip()
@@ -314,9 +327,61 @@ def html_to_markdown(
     return rejoin_broken_paragraphs(markdown), images
 
 
+def _js_text(literal: str) -> str:
+    """JS 源码里带引号的一段字：去掉引号，还原 \\x26、\\u4e2d、\\n 这些写法。"""
+
+    def plain(match: re.Match) -> str:
+        code = match.group(1) or match.group(2)
+        return chr(int(code, 16)) if code else _JS_LETTERS.get(match.group(3), match.group(3))
+
+    return _JS_ESCAPE.sub(plain, literal[1:-1])
+
+
+def _picture_urls(page_html: str) -> list[str]:
+    """图片消息的图，按先后。每张图自己的 cdn_url 在第二层；再往里的几个是带水印的那份和分享封面，不要。"""
+    start = page_html.find(_PICTURE_LIST)
+    if start < 0:
+        return []
+    urls: list[str] = []
+    depth, key = 0, ""
+    for token in _JS_TOKEN.finditer(page_html, start + len(_PICTURE_LIST) - 1):
+        text = token.group()
+        if text in "[{":
+            depth += 1
+        elif text in "]}":
+            depth -= 1
+            if not depth:
+                break
+        elif text[0] not in "'\"":
+            key = text
+        elif depth == 2 and key == "cdn_url":
+            url = _image_url(unescape(_js_text(text)))
+            if url and url not in urls:
+                urls.append(url)
+    return urls
+
+
+def _from_script(page_html: str) -> tuple[str, list[str]]:
+    """页面上没有正文那一块时，从脚本里取。
+
+    整篇的 HTML 照常转。图片消息只有一段话和一列图：微信里图在上面横着翻，这里一张张往下排，先放字，才不用划过
+    几屏图去找字。没有图的不算：纯视频的页面也有这么一段话。
+    """
+    found = _SCRIPT_TEXT.search(page_html)
+    text = _js_text(found.group(1)) if found else ""
+    if re.search(r"<(?:p|section|div)\b", text, re.I):
+        return html_to_markdown(text)
+    images = _picture_urls(page_html)
+    if not images:
+        return "", []
+    body, _inline = html_to_markdown(text.replace("\r\n", "\n").replace("\n", "<br>"))
+    return "\n\n".join([*([body] if body else []), *(f"![]({url})" for url in images)]), images
+
+
 def page_markdown(page_html: str) -> tuple[str, list[str]]:
-    """原文页的正文（#js_content）。没有正文时返回空串。"""
-    return html_to_markdown(page_html, root_id="js_content")
+    """原文页的正文（#js_content）；这一块没有或者是空的，从脚本里取。都没有时返回空串。"""
+    body, images = html_to_markdown(page_html, root_id="js_content")
+    return (body, images) if body else _from_script(page_html or "")
 
 
 def dajiala_markdown(content: str) -> tuple[str, list[str]]:

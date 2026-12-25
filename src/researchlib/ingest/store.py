@@ -25,6 +25,7 @@ from researchlib.mentions import (
 from researchlib.revisions import (
     article_text,
     held_before,
+    images_added_only,
     images_moved_only,
     judge_replacement,
     save_revision,
@@ -264,20 +265,25 @@ def _store_one(conn, source: Source, doc: ParsedDoc, data_dir: Path, matcher: Co
         old_article, old_comments = split_comments(existing["body_md"])
         new_article, new_comments = split_comments(doc.body_md)
         moved_only = images_moved_only(old_article, new_article)
+        # 图的位置，库里这份、要存的这份各是不是照公众号原文页的。
+        stored_page, doc_page = _images_from_page(existing["raw_meta"]), _images_from_page(doc.raw_meta)
+        # 照原文页补上了归档里没有的图；倒过来，库里补过、归档里还是没有。别的情形多一张少一张图是作者改的。
+        gained = doc_page and not stored_page and images_added_only(old_article, new_article)
+        lacking = stored_page and not doc_page and images_added_only(new_article, old_article)
         if (
             (old_article == new_article and existing["title"] == doc.title)
             or article_text(existing["body_md"]) == article_text(doc.body_md)
             or moved_only
+            or gained
+            or lacking
         ):
             # 作者写的正文没变：只是接在后面的「评论里的回复」变了，或者归档头里的点赞、阅读数变了、
-            # 标题换了补法，或者只是图挪了位置。不算改稿。回复少了（这次导出没带评论，或者回复被删了）
+            # 标题换了补法，或者只是图挪了位置、补上了。不算改稿。回复少了（这次导出没带评论，或者回复被删了）
             # 时库里那份更全，不动。
             article_changed = False
-            keep = len(new_comments) < len(old_comments) or (
-                # 库里的图已经按公众号原文页摆过（researchlib.wechat_layout），归档里还是极致了估的位置：
-                # 留库里的。归档整目录每次都重新导入，不留的话每抓一次就退回估的位置。
-                moved_only and _images_from_page(existing["raw_meta"]) and not _images_from_page(doc.raw_meta)
-            )
+            # 库里的图已经按原文页摆过、补过（researchlib.wechat_layout），归档里还是极致了的：留库里的。
+            # 归档整目录每次都重新导入，不留的话每抓一次就退回去。
+            keep = len(new_comments) < len(old_comments) or lacking or (moved_only and stored_page and not doc_page)
             same_words = new_comments == old_comments
         else:
             held = _hold_if_suspicious(
