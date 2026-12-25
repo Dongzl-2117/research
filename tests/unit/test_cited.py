@@ -81,7 +81,8 @@ I still think umbrellas are cheap.
     ("An umbrella is a service", ""),
     ("We never raised the price", "文中引用"),
     ("Rain is a distribution channel", ""),
-    ("A wet country pays more", ""),
+    # 只有链接指回他自己的文章：看不出是他写的还是别人说的，要在那一篇里找得到才算他的（written_before）。
+    ("A wet country pays more", "文中引用"),
     # 看不出是谁的，不编名字：整段前面那个链接说的是别的事。
     ("Nobody buys a second umbrella", "文中引用"),
     # 链接上是那篇文章的名字。
@@ -99,6 +100,73 @@ I still think umbrellas are cheap.
 ])
 def test_a_quoted_passage_says_where_it_comes_from(quote, label):
     assert cited.credit(quote, BODY, "rainletter") == label
+
+
+@pytest.mark.parametrize(("before", "label"), [
+    # 公司自己说的、交的，写是哪一种，不写登在哪个网站；没有链接的也认得出。
+    ("CFO Paul Nelson said on [the earnings call](https://seekingalpha.com/article/1):", "文中引自业绩电话会"),
+    ("Nelson put it [this way](https://seekingalpha.com/article/1):", "文中引自业绩电话会"),
+    ("From the [Q3 shareholder letter](https://s1.q4cdn.com/2/letter.pdf):", "文中引自致股东的信"),
+    ("On the earnings call, Nelson was blunt:", "文中引自业绩电话会"),
+    ("Umbrellas are seasonal. The company opens its S-1 like this:", "文中引自招股书"),
+    # 新闻稿登在公司自己的网站上，写网址看得出是哪家；登在放文件的地方，写新闻稿；别的文件不写放在哪。
+    ("From [the press release](https://news.wellies.example/1):", "文中引自 news.wellies.example"),
+    ("From [the press release](https://d1.cloudfront.net/1.pdf):", "文中引自新闻稿"),
+    ("From [the ruling](https://www.courtlistener.com/1.pdf):", "文中引用"),
+    # 常引的报纸写平常的叫法，不管链接上写的是人名、文章名还是带不带 The。
+    ("[Mary Nelson](https://www.wired.com/rain) has a theory:", "文中引自 Wired"),
+    ("From [The Wall Street Journal](https://archive.org/1):", "文中引自 Wall Street Journal"),
+    # 图片不是出处。
+    ("![A chart](https://charts.example/1.png) shows it all:", "文中引用"),
+    # 看不出指到哪里的链接，照上面的字认，不写中转的那个网站。
+    ("From [the New York Times](https://rainletter.passport.online/c/1):", "文中引自 New York Times"),
+    ("From [Puddle Weekly](https://rainletter.passport.online/c/2):", "文中引自 Puddle Weekly"),
+    ("[This piece](https://rainletter.passport.online/c/3) explains it:", "文中引用"),
+    # 「I wrote」是他自己的；在说话的换成了别人的不是。
+    ("Go back to what I wrote [in 2025](https://rainletter.com/2025/rain/) about umbrellas:", ""),
+    ("I’ve already explained this in a post that argued against umbrellas, and concluded:", ""),
+    ("As I noted, prices are rising; Mary Nelson explained:", "文中引用"),
+    ("As I noted last week, Mary Nelson said:", "文中引用"),
+    ("I asked Mary Nelson about this:", "文中引用"),
+    ("The piece I linked above noted:", "文中引用"),
+    # 他写过这件事，这一段是不是他写的看不出。
+    ("I wrote about umbrellas last year.", "文中引用"),
+])
+def test_the_line_before_a_quote_says_whose_it_is(before, label):
+    assert cited.source_of(before, "rainletter") == label
+
+
+def test_his_own_words_leave_out_what_only_looks_like_his():
+    body = """Rain is good for shops.
+
+The paper reports on [umbrellas](https://www.morning-umbrella.com/1):
+
+> Umbrella makers sold half as many units, and nobody knows why.
+
+[Umbrella makers](https://www.morning-umbrella.com/2) sold half as many units, and *nobody* knows why.
+
+I know why. Mary Nelson said “people simply stay at home whenever it rains” and left.
+
+Her partner was blunt:
+
+We gave up on umbrellas.
+
+There are two reasons:
+
+- People stay at home.
+- Umbrellas get lost.
+
+**The lesson:** close shops when it rains."""
+    assert cited.own_words(body).split("\n") == [
+        "Rain is good for shops.",
+        "The paper reports on [umbrellas](https://www.morning-umbrella.com/1):",
+        "I know why. Mary Nelson said  and left.",
+        "Her partner was blunt:",
+        "There are two reasons:",
+        "- People stay at home.",
+        "- Umbrellas get lost.",
+        "**The lesson:** close shops when it rains.",
+    ]
 
 
 def test_quoted_blocks_come_with_the_paragraph_before_them():

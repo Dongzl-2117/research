@@ -4,7 +4,7 @@ Stratechery 的正文有两成多是整段引来的（12-25 数过 12,081 处）
 Thompson 自己以前写的。检索用的段落里看不出哪几行是引的，搜「英伟达 CUDA 护城河」，黄仁勋的话写成 Ben Thompson 说的。
 
 照译文回执认：那里一段对一段存着原文和译文，哪几段在 ``<blockquote>`` 里看原文快照（``_paragraphs``）。引自谁照
-``cited`` 认，他引自己的不算；前面那一句（「CFO 在财报电话会上说：」）一起记下，读者靠它知道是谁说的。
+``cited`` 认，他引自己以前写的不算（``_his``）；前面那一句（「CFO 在财报电话会上说：」）一起记下，读者靠它知道是谁说的。
 
 认好的存进 quote_blocks（迁移 057），一篇一行，打开页面只查表。网站启动时、译完新文章、每晚各补一次（``refresh``），只做
 没认过的和译文后来又换过的。不调模型，不花钱。
@@ -23,6 +23,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from itertools import groupby
 
 from psycopg.types.json import Jsonb
@@ -38,8 +39,10 @@ logger = logging.getLogger(__name__)
 
 # 认法改了就加一，存着的全部重认一遍。
 VERSION = 1
-# 一句话去掉标点和空格以后少于这么多个字母的，不拿来认是不是他自己写过的。
+# 一句话去掉标点、空格和数字以后少于这么多个字母的，不拿来认是不是他自己写过的；够的只比末尾这么多个字母，
+# 他引自己以前写的，常把「Still, …」这种开头去掉。
 TELLING = 20
+LAST = 40
 # 接口里、交给 AI 的资料里，哪一行是引来的，照行首这么多个字认（marks）。
 STARTS = 40
 # 一次读这么多篇正文、提交这么多篇。被上线打断了，重启以后接着做剩下的。
@@ -49,8 +52,9 @@ _LINK = re.compile(r"<a\b[^>]*?\bhref=\"([^\"]*)\"[^>]*>(.*?)</a>", re.S | re.I)
 _TAG = re.compile(r"<[^>]+>")
 _BLOCK = re.compile(r"\s*<blockquote\b", re.I)
 _COLON = re.compile(r"[:：]\W*$")
-# 正文里夹着引号的一句：多半是别人说的，不算他自己写的。
-_INLINE = re.compile(r"“[^”]{20,}”")
+# 粘在句号后面的脚注号。
+_FOOTNOTE = re.compile(r"(?<=[.!?”\"])\d{1,2}(?=\s|$)")
+_DIGITS = re.compile(r"\d+")
 _SENTENCE = re.compile(r"[。！？!?；\n]|\.\s")
 _HAN = re.compile(r"[一-鿿]")
 
@@ -107,7 +111,7 @@ def blocks(
 def _block(quoted, before: tuple[str, str], source_id: str, wrote) -> Block | None:
     label = cited.source_of(_markdown(before[0]), source_id)
     english = "\n".join(plain(source) for source, _target in quoted)
-    if not label or label == cited.UNNAMED and wrote(english):
+    if not label or wrote(english):
         return None
     said = [letters(plain(text)) for side in zip(*quoted, strict=True) for text in side]
     return Block(label, _lead(plain(before[1])), _lead(plain(before[0])), " ".join(filter(None, said)))
@@ -139,41 +143,55 @@ def _paragraphs(conn, article_id: int) -> list[tuple[str, str, bool]]:
     return found
 
 
-def _written(conn, source_id: str) -> dict[int, int]:
-    """这位作者自己写在正文里的句子：{句子的散列: 哪一篇}，不止一篇写过的记 0。引来的几段、夹着引号的一句不算。"""
-    own: dict[int, int] = {}
-    ids = [row["id"] for row in conn.execute("SELECT id FROM articles WHERE source_id = %s", (source_id,)).fetchall()]
+def _written(conn, source_id: str, pause: float) -> dict[int, tuple[datetime, int]]:
+    """这位作者自己写在正文里的句子，采访不算：{句子的散列: 最早写在哪一篇（什么时候登的, 编号）}。"""
+    own: dict[int, tuple[datetime, int]] = {}
+    ids = [row["id"] for row in conn.execute(
+        f"SELECT a.id FROM articles a WHERE a.source_id = %s AND a.published_at IS NOT NULL AND {cited.NOT_INTERVIEW}",
+        (source_id,)).fetchall()]
     for at in range(0, len(ids), BATCH):
-        for row in conn.execute("SELECT id, body_md FROM articles WHERE id = ANY(%s)", (ids[at : at + BATCH],)):
-            body = "\n".join(line for line in (row["body_md"] or "").split("\n") if not line.lstrip().startswith(">"))
-            for key in _keys(_INLINE.sub("", body)):
-                own[key] = row["id"] if own.get(key, row["id"]) == row["id"] else 0
+        for row in conn.execute(
+            "SELECT id, published_at, body_md FROM articles WHERE id = ANY(%s)", (ids[at : at + BATCH],)
+        ).fetchall():
+            here = (row["published_at"], row["id"])
+            for key in _keys(cited.own_words(row["body_md"] or "")):
+                own[key] = min(own.get(key, here), here)
+            time.sleep(pause)
     return own
 
 
 def _keys(english: str) -> list[int]:
-    return [hash(key) for one in sentences(english) if len(key := letters(one)) >= TELLING]
+    said = (_DIGITS.sub("", letters(one)) for one in sentences(_FOOTNOTE.sub("", cited.INLINE.sub("", english))))
+    return [hash(one[-LAST:]) for one in said if len(one) >= TELLING]
 
 
-def _his(english: str, article_id: int, own: dict[int, int]) -> bool:
-    """这一处里一半以上的句子，他在别的文章里自己写过。"""
+def _his(english: str, article: Mapping, own: Mapping[int, tuple[datetime, int]]) -> bool:
+    """这一处里三分之一以上的句子，他在别的文章里自己写过，登得不比这一篇晚：是他引自己以前写的。
+
+    登得晚的不算：后来那篇里引用的格式丢了，别人的话看着像他写的（12-25 数过 17 处，都是）。
+    """
     keys = _keys(english)
-    return bool(keys) and 2 * sum(own.get(key, article_id) != article_id for key in keys) >= len(keys)
+    if not keys or article["published_at"] is None:
+        return False
+    until = article["published_at"] + timedelta(days=1)
+    found = sum(1 for key in keys if (home := own.get(key)) and home[1] != article["article_id"] and home[0] < until)
+    return 3 * found > len(keys)
 
 
 def refresh(conn, *, pause: float = 0.0) -> tuple[int, int]:
     """没认过的文章认一遍，交回（几篇, 里面别人说的几处）。pause：每篇之间歇几秒，在后台跑时不挡搜索。"""
     waiting = conn.execute(
-        "SELECT t.article_id, a.source_id FROM article_translations t JOIN articles a ON a.id = t.article_id"
+        "SELECT t.article_id, a.source_id, a.published_at"
+        " FROM article_translations t JOIN articles a ON a.id = t.article_id"
         " LEFT JOIN quote_blocks q ON q.article_id = t.article_id AND q.version = %s AND q.made_at >= t.updated_at"
         " WHERE t.lang = 'zh' AND t.provenance ? 'segments' AND q.article_id IS NULL ORDER BY t.article_id",
         (VERSION,),
     ).fetchall()
     conn.commit()
-    own: dict[str, dict[int, int]] = {}
+    own: dict[str, Mapping] = {}
     total = 0
     for number, row in enumerate(waiting, 1):
-        found = _of(conn, row["article_id"], row["source_id"], own)
+        found = _of(conn, row, own, pause)
         conn.execute(
             "INSERT INTO quote_blocks (article_id, blocks, version) VALUES (%s, %s, %s) ON CONFLICT (article_id)"
             " DO UPDATE SET blocks = EXCLUDED.blocks, version = EXCLUDED.version, made_at = now()",
@@ -182,17 +200,17 @@ def refresh(conn, *, pause: float = 0.0) -> tuple[int, int]:
         total += len(found)
         if number % BATCH == 0:
             conn.commit()
-        if pause:
-            time.sleep(pause)
+        time.sleep(pause)
     conn.commit()
     return len(waiting), total
 
 
-def _of(conn, article_id: int, source_id: str, own: dict[str, dict[int, int]]) -> list[Block]:
-    """own 是各位作者自己写过的句子，用到谁的时候才数。"""
+def _of(conn, article: Mapping, own: dict[str, Mapping], pause: float = 0.0) -> list[Block]:
+    """article 要有 article_id、source_id、published_at。own 是各位作者自己写过的句子，用到谁的时候才数。"""
+    source_id = article["source_id"]
     if source_id not in own:
-        own[source_id] = _written(conn, source_id)
-    return blocks(_paragraphs(conn, article_id), source_id, lambda text: _his(text, article_id, own[source_id]))
+        own[source_id] = _written(conn, source_id, pause)
+    return blocks(_paragraphs(conn, article["article_id"]), source_id, lambda text: _his(text, article, own[source_id]))
 
 
 def refresh_in_background(settings: Settings) -> None:
@@ -277,8 +295,10 @@ def main(argv: list[str] | None = None) -> int:
     conn = prepare(Settings.from_env())
     try:
         if args.show:
-            row = conn.execute("SELECT source_id FROM articles WHERE id = %s", (args.show,)).fetchone()
-            found = _of(conn, args.show, row["source_id"], {}) if row else []
+            row = conn.execute(
+                "SELECT id AS article_id, source_id, published_at FROM articles WHERE id = %s", (args.show,)
+            ).fetchone()
+            found = _of(conn, row, {}) if row else []
             for one in found:
                 print(f"{one.label}｜{one.lead or one.lead_en or '（前面没有引子）'}｜{len(one.said)} 个字母和汉字")
             print(f"{len(found)} 处是别人说的")

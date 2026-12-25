@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from researchlib import ask, ask_forms, quote_blocks
+from researchlib import ask, ask_forms, cited, quote_blocks
 from researchlib.translate.provenance import receipt, source_manifest
 from researchlib.web.app import create_app
 
@@ -77,7 +77,7 @@ def test_a_quoted_passage_says_who_it_is_from(settings, article):
 
 def test_the_line_that_leads_in_is_opened_where_it_is(settings, article):
     item = _one(settings, "便利店里的伞 多卖", SAID)
-    assert "<span>文中引用</span>" in item
+    assert "<span>文中引自业绩电话会</span>" in item
     words = item.split('<div class="words">', 1)[1]
     assert words.index(CALL) < words.index("<blockquote>") < words.index("我们把车站的铺面")
     assert item.count(CALL) == 1
@@ -117,9 +117,9 @@ def test_the_ai_reads_who_said_it(conn, article):
     assert item["quoted"] == [] and ask._with_marks(item, "text") == OWN
     item["before"] = f"{QUOTE}\n事情没这么简单。{CALL}\n{SAID}"
     ask._mark_quoted(conn, [item])
-    assert [one["from"] for one in item["quoted"]] == ["文中引自 Morning Umbrella", "文中引用"]
+    assert [one["from"] for one in item["quoted"]] == ["文中引自 Morning Umbrella", "文中引自业绩电话会"]
     told = ask._with_marks(item, "before").split("\n")
-    assert told == [f"〔文中引自 Morning Umbrella〕{QUOTE}", f"事情没这么简单。{CALL}", f"〔文中引用〕{SAID}"]
+    assert told == [f"〔文中引自 Morning Umbrella〕{QUOTE}", f"事情没这么简单。{CALL}", f"〔文中引自业绩电话会〕{SAID}"]
     assert ask._with_marks(item, "text") == OWN
 
 
@@ -128,6 +128,41 @@ def test_the_api_says_which_lines_are_quoted(settings, article):
         for level in ("chunk", "passage"):
             found = client.get("/api/v1/search", params={"q": "便利店里的伞 多卖", "level": level}).json()["passages"]
             said = next(one for one in found if SAID in one["text"])
-            assert {"from": "文中引用", "starts": SAID[:quote_blocks.STARTS]} in said["quoted"], level
+            assert {"from": "文中引自业绩电话会", "starts": SAID[:quote_blocks.STARTS]} in said["quoted"], level
             assert not any(one["starts"] in CALL for one in said["quoted"]) and said["author"] == "Ben Thompson"
             assert all(one["quoted"] == [] for one in found if one["text"] == OWN)
+
+
+HIS = "Umbrella makers make all of their money in the week before a storm."
+
+
+@pytest.mark.parametrize(("title", "day", "body", "his"), [
+    ("Umbrella Week", "2026-01-05", f"So it goes. {HIS}2 Nobody looks at the price.", True),
+    # 归档导出时一条引文写两遍，后一遍没有「>」：不是他写的。
+    ("Umbrella Week", "2026-01-05", f"From the paper.\n\n> {HIS}\n\n{HIS}\n\nSo it goes.", False),
+    # 引用的格式丢了，只剩停在冒号上的那一句。
+    ("Umbrella Week", "2026-01-05", f"From the paper:\n\n{HIS}\n\nSo it goes.", False),
+    # 采访里受访的人说的；登得比这篇晚的。
+    ("An Interview with Mary Nelson About Umbrellas", "2026-01-05", HIS, False),
+    ("Umbrella Week", "2026-04-05", HIS, False),
+])
+def test_it_is_his_when_he_wrote_it_himself_before(conn, article, title, day, body, his):
+    """同一句他更早在正文里写过，链接指到哪里都是他引自己的话：搜索页和公司页上的「原话」同一个认法。"""
+    lead = "From the [Morning Umbrella](https://www.morning-umbrella.com/2):"
+    ids = [
+        conn.execute(
+            "INSERT INTO articles (source_id, external_id, content_hash, title, published_at, body_md, body_text)"
+            " VALUES ('stratechery', %s, %s, %s, %s, %s, %s) RETURNING id",
+            (name, name, name, when, text, text)).fetchone()["id"]
+        for name, when, text in ((title, day, body), ("Rain", "2026-03-02", f"{lead}\n\n> {HIS}"))
+    ]
+    page = (f'<p>From the <a href="https://www.morning-umbrella.com/2">Morning Umbrella</a>:</p>'
+            f"<blockquote><p>{HIS}</p></blockquote>")
+    conn.execute(
+        "INSERT INTO article_translations (article_id, content_hash, body_html, body_text, complete, provenance)"
+        " VALUES (%s, 'Rain', '', '', true, %s)", (ids[1], Jsonb(receipt(source_manifest(page), page))))
+    assert quote_blocks.refresh(conn) == (1, 0 if his else 1)
+    [credit] = quote_blocks.marks(conn, [(ids[1], HIS)])
+    label = "" if his else "文中引自 Morning Umbrella"
+    assert [one["from"] for one in credit] == [label] * (not his)
+    assert cited.label(conn, HIS, {"id": ids[1], "source_id": "stratechery", "body_md": f"{lead}\n\n> {HIS}"}) == label

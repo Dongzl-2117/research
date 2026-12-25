@@ -37,7 +37,7 @@ def test_each_quote_keeps_who_it_is_from_and_the_line_that_leads_into_it():
     found = _found()
     assert [(one.label, one.lead) for one in found] == [
         ("文中引自 Morning Umbrella", "来自《晨伞报》："),
-        ("文中引用", "首席执行官在电话会上说："),
+        ("文中引自业绩电话会", "首席执行官在电话会上说："),
         ("文中引用", "还有一段也相关："),
     ]
     assert found[0].lead_en == "From the Morning Umbrella:"
@@ -48,6 +48,19 @@ def test_each_quote_keeps_who_it_is_from_and_the_line_that_leads_into_it():
 def test_what_he_wrote_himself_before_is_not_someone_elses():
     assert [one.lead for one in _found(lambda text: "second umbrella" in text)] == [
         "来自《晨伞报》：", "首席执行官在电话会上说："]
+    # 在他自己的文章里找得到，那一句的链接指到哪里都一样。
+    assert [one.lead for one in _found(lambda text: "half as many units" in text)] == [
+        "首席执行官在电话会上说：", "还有一段也相关："]
+
+
+def test_the_same_sentence_is_known_again():
+    said = "Umbrella makers make their money in the week before a storm."
+    linked = said.replace("Umbrella makers", "[Umbrella makers](../1.md)")
+    # 他引自己以前写的，常去掉开头的几个字；脚注号、数字、链接不算。
+    [key] = qb._keys(f"So, in 2026, {said}3 Yes.")
+    assert qb._keys(said) == [key] == qb._keys(linked)
+    # 太短的、夹在引号里的不拿来认。
+    assert qb._keys("Nobody knows why. She said “umbrella makers make their money before a storm” again.") == []
 
 
 def _credit(*lines: tuple[str, bool]) -> qb.Credit:
@@ -57,7 +70,7 @@ def _credit(*lines: tuple[str, bool]) -> qb.Credit:
 
 def test_a_passage_that_starts_inside_a_quote_says_who_is_talking():
     credit = _credit(("一下雨，大家干脆待在家里。", True), ("所以在车站卖最便宜那把伞的店赢了。", False))
-    assert credit == qb.Credit("文中引用", True, frozenset({0}), "首席执行官在电话会上说：")
+    assert credit == qb.Credit("文中引自业绩电话会", True, frozenset({0}), "首席执行官在电话会上说：")
     # 引的话和他自己的话都摆出来了：只有前一行是引的。
     credit = _credit(("制伞商的销量只有预期的一半。股价周一跌了一成。", True), ("事情没这么简单。", True))
     assert (credit.label, credit.whole, credit.lines) == ("文中引自 Morning Umbrella", False, frozenset({0}))
@@ -65,7 +78,7 @@ def test_a_passage_that_starts_inside_a_quote_says_who_is_talking():
 
 def test_the_line_that_leads_in_is_not_said_twice():
     credit = _credit(("事情没这么简单。首席执行官在电话会上说：", True), ("一下雨，大家干脆待在家里。", True))
-    assert credit == qb.Credit("文中引用", False, frozenset({1}), "")
+    assert credit == qb.Credit("文中引自业绩电话会", False, frozenset({1}), "")
 
 
 def test_his_own_words_and_a_hidden_quote_need_no_credit():
@@ -80,5 +93,5 @@ def test_an_original_passage_gets_the_original_line():
 
 
 def test_two_quotes_in_one_passage_name_the_one_that_has_a_name():
-    credit = _credit(("一下雨，大家干脆待在家里。", True), ("制伞商的销量只有预期的一半。", True))
+    credit = _credit(("第一把伞没丢，谁也不会买第二把。", True), ("制伞商的销量只有预期的一半。", True))
     assert credit.label == "文中引自 Morning Umbrella" and credit.whole
