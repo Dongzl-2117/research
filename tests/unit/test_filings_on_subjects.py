@@ -1,4 +1,4 @@
-"""公司答五样（怎么赚钱、对手、长处、战略、风险）的原话怎么挑（filings.on_subjects）。"""
+"""公司答五样（怎么赚钱、对手、长处、战略、风险）和讲几块大的业务的原话怎么挑（filings.on_subjects）。"""
 
 import json
 import re
@@ -18,6 +18,9 @@ SAID = {
     "战略": ("新开门店的八成将位于县级城市。",),
     "风险": (
         "牛肉全部采购自一家供应商。", "老店的订单被新店分走。", "两个大城市的租约明年到期。", "部分加盟商拖欠货款。"),
+    "业务：早餐": ("早餐只卖六样，头一天晚上备好。",),
+    "业务：外卖、送餐": ("外卖平台抽走的那一成八由加盟商付。",),
+    "业务：下午茶": ("下午茶只在写字楼的店里卖。",),
 }
 LINES = [line for lines in SAID.values() for line in lines]
 PASSAGES = [Passage(REPORT, at, "业务回顾", line, line) for at, line in enumerate(LINES, start=1)]
@@ -57,18 +60,21 @@ def reply(*found: tuple[str, str]) -> str:
 
 def test_each_question_keeps_its_best_few(picking):
     pick, asked, saved = picking
-    # 交回来的先后是乱的，存的照五样的先后；一样留两处，风险三处。
-    told = pick(reply(*((name, say) for name in ("风险", "对手", "生意", "长处") for say in SAID[name])))
-    assert told == "生意 2、对手 2、长处 1、战略 0、风险 3"
+    # 交回来的先后是乱的，冒号有写成英文的；存的照六样的先后，一样留两处，风险三处，业务一块一处。
+    parts = "业务：早餐", "业务：外卖、送餐", "业务：下午茶"
+    told = pick(reply(*((name, say) for name in ("风险", *parts, "对手", "生意", "长处") for say in SAID[name]))
+                .replace("业务：早餐", "业务: 早餐"))
+    assert told == "生意 2、对手 2、长处 1、战略 0、风险 3、业务 3"
     (table, kind, row), = saved
     assert (table, kind, row["status"], row["filings"]) == ("subject_words", "subject_words", "draft", [7])
     kept = [(one["name"], one["said"]) for one in row["words"]]
-    assert kept == [(name, say) for name, most in (("生意", 2), ("对手", 2), ("长处", 1), ("风险", 3))
-                    for say in SAID[name][:most]]
-    # 定稿时五样都列着，没找到的写明没找到。
+    most = {"生意": 2, "对手": 2, "长处": 1, "风险": 3} | dict.fromkeys(parts, 1)
+    assert kept == [(name, say) for name, many in most.items() for say in SAID[name][:many]]
+    # 定稿时六样都列着，没找到的写明没找到。
     system, given = asked[1]
     assert system == on_subjects.CHOOSE and "## 战略：它接下来往哪走\n（没找到）" in given
-    assert given.index("## 生意") < given.index("## 对手") < given.index("## 风险")
+    assert given.index("## 生意") < given.index("## 对手") < given.index("## 风险") < given.index("## 业务")
+    assert "业务：外卖、送餐：外卖平台抽走" in given
 
 
 def test_what_each_place_says_stays_with_it(picking, monkeypatch):
@@ -100,26 +106,40 @@ def test_the_last_of_many_places_is_still_read(monkeypatch):
     assert len(why["left"]) == 27 and why["left"][0]["why"] == "和 A 是一件事"
 
 
-def test_an_answer_to_something_else_is_asked_for_again(picking):
+@pytest.mark.parametrize("other", ["愿景", "业务", "业务：", "生意：早餐"])  # 讲业务的要写是哪一块
+def test_an_answer_to_something_else_is_asked_for_again(picking, other):
     pick, asked, saved = picking
-    slogan = ("愿景", SAID["长处"][0])
-    pick(reply(("战略", SAID["战略"][0]), slogan), reply(("战略", SAID["战略"][0]), ("长处", SAID["长处"][0])))
+    pick(reply(("战略", SAID["战略"][0]), (other, SAID["长处"][0])),
+         reply(("战略", SAID["战略"][0]), ("长处", SAID["长处"][0])))
     assert len(asked) == 3 and "「」：「菜单只留二十样" in asked[1][-1]
     assert [one["name"] for one in saved[0][2]["words"]] == ["长处", "战略"]
 
 
 def test_a_company_that_answers_nothing_is_not_asked_every_night(picking):
     pick, asked, saved = picking
-    assert pick(json.dumps({"list": []})) == "生意 0、对手 0、长处 0、战略 0、风险 0"
+    assert pick(json.dumps({"list": []})) == "生意 0、对手 0、长处 0、战略 0、风险 0、业务 0"
     assert len(asked) == 1 and saved[0][2]["words"] == []
 
 
 def test_the_examples_are_in_the_form_they_ask_for():
-    """例子就是模型照着写的样子：五样一样一组，定稿的例子里每一处要么留、要么说了为什么不留。"""
+    """例子就是模型照着写的样子：六样一样一组，定稿的例子里每一处要么留、要么说了为什么不留。"""
     example = json.loads(re.search(r"^\{.*\}$", on_subjects.PROMPT, re.M)[0])
-    assert [group["found"][0]["name"] for group in example["list"]] == list(on_subjects.NAMES) == list(
-        on_subjects.ASKED)
+    assert [on_subjects.subject(group["found"][0]["name"]) for group in example["list"]] == list(
+        on_subjects.NAMES) == list(on_subjects.ASKED)
     chosen = json.loads(re.search(r"^\{.*\}$", on_subjects.CHOOSE, re.M)[0])
     assert sorted([*chosen["keep"], *chosen["drop"]]) == sorted(chosen["learn"])
     assert all(chosen["learn"][mark] for mark in chosen["keep"])
     assert not any(chosen["learn"][mark] for mark in chosen["drop"])
+
+
+@pytest.mark.parametrize(("name", "things", "told"), [
+    ("业务：云、Azure", [["云"]], True),
+    ("业务：云、Azure", [["azure"]], True),
+    ("业务：云、Azure", [["云计算", "云服务"]], True),  # 读者写得长一点，也是它
+    ("业务：智能手机", [["手机"]], True),
+    ("业务：AI", [["retail"]], False),
+    ("业务：云、Azure", [["云"], ["毛利率"]], False),  # 还问了毛利率，光讲云的不算
+    ("生意", [["生意"]], False),
+])
+def test_which_part_of_the_business_a_name_is_about(name, things, told):
+    assert on_subjects.tells(name, things) is told

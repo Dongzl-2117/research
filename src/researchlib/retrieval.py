@@ -1966,28 +1966,29 @@ def _its_section(conn, query: Query, said: str, scope: Scope, official: frozense
 
 def _kept_about(
     conn, company: Mapping, groups: Groups, said: str, papers: Iterable[dict], *, moves: bool = True,
-    tables: Sequence[str] = (in_their_words.TABLE, on_subjects.TABLE, on_theses.TABLE),
+    tables: Sequence[str] = (on_subjects.TABLE, in_their_words.TABLE, on_theses.TABLE),
 ) -> list[Fragment]:
     """这家公司挑好存着的原话里，讲问的那样东西的，一段，最多两处。papers 是可以摘自哪几份文件，said 是问的那几个字。
     讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。
 
-    有三处存着：公司页的「公司自述」、替怎么赚钱这五样挑的、论点下面的「公司说」。都是模型通读财报挑出来、逐字核过的，英文的
-    配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
+    有三处存着：替怎么赚钱这五样和几块大的业务挑的、公司页的「公司自述」、论点下面的「公司说」。都是模型通读财报挑出来、逐字
+    核过的，英文的配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
     """
     things = [forms for _weight, forms in groups]
     articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
-    kept: list[tuple[bool, bool, int, dict]] = []
+    kept: list[tuple[int, bool, int, dict]] = []
     for table in tables:
         row = in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()}
         for one in row["words"]:
             text = one["zh"] or one["said"]
-            # 「公司自述」每处有个小标题，写着它就是在讲它；另外两样的标题是问题、是作者的看法。
-            named = table == in_their_words.TABLE and business.mentions(one["name"], things)
+            # 先用替这一块业务挑的（「业务：云」），再用「公司自述」里小标题写着它的；论点的标题是作者的看法，不看。
+            named = [on_subjects.tells(one["name"], things),
+                     table == in_their_words.TABLE and business.mentions(one["name"], things), True].index(True)
             at, moved = business.opens_with(text, things), in_their_words.moved(one["said"])
-            if one["article_id"] in articles and one["name"] != RISKS.name and (at is not None or named) and (
+            if one["article_id"] in articles and one["name"] != RISKS.name and (at is not None or named < 2) and (
                     moves or not moved):
-                kept.append((not named, moved, at or 0, one))
+                kept.append((named, moved, at or 0, one))
     best = [one for *_order, one in sorted(kept, key=lambda one: one[:3])]
     also = [one for one in best[1:] if one["article_id"] == best[0]["article_id"] and one["said"] != best[0]["said"]]
     return _quoted(conn, [*best[:1], *also[:1]], list(articles.values()))[:1]
@@ -2041,12 +2042,16 @@ def _picked(
 ) -> list[dict] | None:
     """模型通读这家公司的财报、替这几样挑好存着的几处（filings.on_subjects）；通读过、这几样都没有像样的，是空的。
 
-    没挑过的公司是 None。还问了哪一块业务的（things），只要讲到它的，都没讲到也是 None。
+    没挑过的公司是 None。还问了哪一块业务的（things），只要讲到它的，都没讲到也是 None；问这一块怎么赚钱
+    （「微软的云怎么赚钱」），替它挑的那一处（「业务：云」）答的就是这个，排在最前。
     """
-    words = on_subjects.of(conn, int(company["id"]), {subject.name for subject in subjects})
+    company_id, names = int(company["id"]), {subject.name for subject in subjects}
+    words = on_subjects.of(conn, company_id, names)
     if words is None or not things:
         return words
-    return [one for one in words if business.mentions(f"{one['said']}{one['zh']}", things)] or None
+    part = on_subjects.of_part(conn, company_id, things) if EARNING.name in names else ()
+    return [*({**one, "name": EARNING.name} for one in part),
+            *(one for one in words if business.mentions(f"{one['said']}{one['zh']}", things))] or None
 
 
 def _quoted(conn, words: Sequence[Mapping], articles: Sequence[dict]) -> list[Fragment]:

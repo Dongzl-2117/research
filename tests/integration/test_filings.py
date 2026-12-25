@@ -1210,6 +1210,14 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     assert shown("泡泡玛特 积木", ("做什么", at_cost, listed)) == []
     assert shown("泡泡玛特 积木", ("积木", at_cost, listed)) == [at_cost]
     assert shown("泡泡玛特 积木", ("积木不赚钱", at_cost, listed), table=on_theses) == []
+    # 替这一块业务挑的，不管写在第几个字都算；标着别的业务的不算。
+    for part, found in (("业务：拼搭玩具、积木", [at_cost]), ("业务：毛绒", [])):
+        assert shown("泡泡玛特 积木", (part, at_cost, listed), table=on_subjects) == found
+        # 问这一块怎么赚钱，答的也是它；问它的对手，答的不是。
+        assert shown("泡泡玛特的积木怎么赚钱", (part, at_cost, listed), table=on_subjects) == found
+        assert shown("泡泡玛特的积木的竞争对手", (part, at_cost, listed), table=on_subjects) == []
+        asked = _asked_for(conn, settings, "泡泡玛特财报 积木怎么赚钱")
+        assert [said for _id, said, _zh in asked if at_cost in said] == found
     # 没问风险，讲风险的不摆；没配中文的英文不摆。
     assert shown("泡泡玛特 积木", ("风险", at_cost, "积木卖不动。"), table=on_subjects) == []
     assert shown("泡泡玛特 building blocks", ("引流", at_cost, "")) == []
