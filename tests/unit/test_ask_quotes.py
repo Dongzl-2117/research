@@ -370,6 +370,26 @@ def test_an_explanation_in_brackets_is_given_once():
     assert quotes.tidy(row) == row
 
 
+def test_a_guests_words_are_not_the_authors():
+    """采访里受访的人说的，写成作者的看法算对不上，题目点了这位作者的名也要核；写清楚是谁在问、谁在答的不算。"""
+    guest = {**PASSAGES[0], "author": "Ben Thompson", "guest": "Mary Nelson", "alone": True}
+
+    def wrong(text: str, *items: dict) -> list[str]:
+        _text, issues = quotes.review(text, list(items), ["Ben Thompson", "方伟"], given="Thompson 怎么看会员店")
+        return [problem for issue in issues for problem in issue["wrong"]]
+
+    said = "标的出处是采访里Mary Nelson说的，不是Ben Thompson说的"
+    assert wrong("Thompson 说会员费几乎全是利润[1]。", guest) == [said]
+    assert wrong("Ben Thompson 看好它：会员费几乎全是利润[1]。", guest) == [said]
+    for right in ("Mary Nelson 告诉 Thompson，会员费几乎全是利润[1]。", "Thompson 采访时听到，会员费几乎全是利润[1]。",
+                  "会员费几乎全是利润[1]。"):
+        assert wrong(right, guest) == []
+    # 两个人的话都有的一段、另外还标着他自己写的一处，算他说的。
+    assert wrong("Thompson 说会员费几乎全是利润[1]。", {**guest, "alone": False}) == []
+    own = {**PASSAGES[0], "n": 2, "author": "Ben Thompson"}
+    assert wrong("Thompson 说会员费几乎全是利润[1][2]。", guest, own) == []
+
+
 def test_authors_dates_style_and_headings():
     assert _problems("段永平说会员费几乎全是利润[1]。") == ["标的出处不是段永平写的"]
     assert _problems("2025 年 3 月 5 日他算过这笔账[1]。") == ["日期 2025 年 3 月 5 日和标的出处对不上"]

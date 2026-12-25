@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from markupsafe import Markup, escape
 
-from researchlib import ask_arrange, ask_forms, ask_quotes, ask_wait
+from researchlib import ask_arrange, ask_forms, ask_quotes, ask_wait, speakers
 from researchlib.ask import scope_json, written
 from researchlib.ask_model import DEPTH_FAST, DEPTH_FULL, FAST_EFFORT, default_choice, recorded_choice
 from researchlib.web import ask_home, queries
@@ -77,6 +77,10 @@ def block(conn, settings, sources, row: dict, *, whole: bool = False) -> dict:
             said = f"{group.title}\n{ask_arrange.told(arranged.lead, at)}"
             items.append({"number": at, **_picked(used[at - 1], cut, said)})
         out["groups"].append({"title": group.title, "items": items})
+    picked = [item for group in out["groups"] for item in group["items"]]
+    voices = speakers.told_by(conn, [(item["article_id"], item["pieces"]) for item in picked], sources)
+    for item, (guest, alone) in zip(picked, voices, strict=True):
+        item |= {"guest": guest, "alone": alone}
     out |= {
         "read": len(citations),
         "articles": len({item["article_id"] for item in citations if item.get("article_id")}),
@@ -98,11 +102,12 @@ def _picked(item: dict, cut: ask_arrange.Cut, said: str = "") -> dict:
     """挑出来的一段，排成 _find.html 里 said 要的样子。said 是开头和小标题里说到它的话。"""
     shown = ask_arrange.laid(item, cut, said)
     return {
-        "url": item["url"], "author": item["author"], "date": item["date"],
+        "article_id": item.get("article_id"), "url": item["url"], "author": item["author"], "date": item["date"],
         "iso": item["date"] if _DATE.fullmatch(item["date"]) else "",
         "title": item["title"],
         "heading": heading(item["heading"], item["title"], filing=shown.filing),
         "filing": shown.filing,
+        "pieces": shown.pieces,
         "words": words(shown), "hidden": shown.hidden, "opener": "前后文",
         "zh": [line for line in cut.zh.split("\n") if line.strip()],
     }

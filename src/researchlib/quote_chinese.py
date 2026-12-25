@@ -59,7 +59,7 @@ _SHORT_FORM = re.compile(
 _STEPS = ((1, 1, 0.0), (1, 2, 0.5), (2, 1, 0.5), (2, 2, 0.9), (1, 3, 1.1), (3, 1, 1.1), (1, 0, 3.0), (0, 1, 3.0))
 
 
-def _plain(html: str) -> str:
+def plain(html: str) -> str:
     """看得见的字：去标签和脚注号，压空白。"""
     text = re.sub(r"<[^>]+>", "", _BLOCK_TAG.sub(" ", _FOOTNOTE.sub("", html or "")))
     return " ".join(html_lib.unescape(text).split())
@@ -149,10 +149,10 @@ def chinese_of(quote: str, segments: Iterable[tuple[str, str]]) -> str:
     if len(wanted) < SHORTEST:
         return ""
     for source, target in segments:
-        english = _plain(source)
+        english = plain(source)
         if wanted not in _letters(english):
             continue
-        english, chinese = _without_notes(english, _plain(target))
+        english, chinese = _without_notes(english, plain(target))
         if not _HAN.search(chinese) or wanted not in _letters(english):
             continue
         found = _matching(wanted, _sentences(english), _sentences(chinese))
@@ -237,7 +237,8 @@ def _waiting(conn) -> dict[int, list[str]]:
     return waiting
 
 
-def _segments(conn, article_id: int) -> list[tuple[str, str]]:
+def paragraphs(conn, article_id: int) -> list[tuple[str, str]]:
+    """译文回执里一段一段的（原文, 译文）HTML。"""
     row = conn.execute(
         "SELECT provenance -> 'segments' AS segments FROM article_translations WHERE article_id = %s AND lang = 'zh'",
         (article_id,),
@@ -252,7 +253,7 @@ def refresh(conn, *, pause: float = 0.0) -> tuple[int, int]:
     conn.commit()
     tried = matched = 0
     for number, (article_id, texts) in enumerate(waiting.items(), 1):
-        segments = _segments(conn, article_id)
+        segments = paragraphs(conn, article_id)
         for text in texts:
             chinese = chinese_of(text, segments)
             conn.execute(
@@ -306,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     conn = prepare(Settings.from_env())
     try:
         if args.show:
-            segments = _segments(conn, args.show)
+            segments = paragraphs(conn, args.show)
             for quote in sorted(_quotes(conn).get(args.show, ())):
                 print(f"{quote}\n  {chinese_of(quote, segments) or '（没找到，页面上只摆英文）'}")
             return 0

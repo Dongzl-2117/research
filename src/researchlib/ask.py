@@ -46,8 +46,10 @@ from researchlib import (
     ask_gather,
     ask_picks,
     ask_quotes,
+    ask_sources,
     ask_style,
     embeddings,
+    speakers,
 )
 from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_choice
 from researchlib.ask_model import apply as apply_model
@@ -138,6 +140,18 @@ FIGURES_PICKS = """
 FIGURES_CHECK = """
 题头写着「这一期的主要数字」的，是他点名要看的那份财报报的收入和利润，留着，不算只有数字的。"""
 
+# 资料里有采访时接在说明后面（题头的写法见 ask_sources.byline）。挑原文、排原文的两步多一条选谁的。
+GUEST_RULES = """
+
+资料里有采访。题头写「王小明（李四 访谈）」的，是李四去采访，说话的是受访的王小明；写「李四 访谈 王小明」的，
+两个人的话都有，问话是李四的，回答是王小明的。交代是谁的看法，写说这句话的人：王小明讲自己公司凭什么赢，写「王小明说」，
+不能写成李四的看法。"""
+GUEST_PICKS = GUEST_RULES + """
+题目点了李四的名，问李四怎么看的，选李四自己写的、自己说的，不选王小明说的。
+没有点名的，受访的人把生意讲得透，照样选。"""
+GUEST_CHECK = """
+题头写「王小明（李四 访谈）」的，说话的是受访的王小明。开头、小标题把它写成李四的看法的，改成王小明说的。"""
+
 EXPAND_PROMPT = """你在帮一个投资研究库做检索。把用户问题里的检索词扩成库里文章可能用的别的说法，
 再列出回答要在资料里找的要点。
 只输出一个 JSON 对象，不要输出别的文字：
@@ -223,7 +237,8 @@ TRIAL_DAILY_LIMIT = _env_count("ASK_TRIAL_DAILY_LIMIT", 40)
 WAIT_SECONDS = 80
 
 
-def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
+def _passage_dict(index: int, passage, sources_by_id: dict, zone: str, voice: tuple[str, bool] = ("", False)) -> dict:
+    """voice 是采访里谁说的（speakers.told_by）。"""
     source = sources_by_id.get(passage.source_id)
     return {
         "n": index,
@@ -235,6 +250,9 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
         "source_id": passage.source_id,
         "source": source.name if source else passage.source_id,
         "author": source.author if source else "",
+        # 受访的人说的写他是谁；alone 是这一段里作者没说话。
+        "guest": voice[0],
+        "alone": voice[1],
         "official": source is not None and source.kind in OFFICIAL_KINDS,
         "date": format_date(passage.published_at, zone),
         "url": passage.url,
@@ -248,19 +266,21 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str) -> dict:
     }
 
 
-def _filing_rules(passages: list[dict]) -> str:
-    """资料里有公司财报时接在说明后面的几条，没有是空的。写在句子旁边的几种用。"""
+def _source_rules(passages: list[dict]) -> str:
+    """资料里有公司财报、有采访时接在说明后面的几条，没有是空的。写在句子旁边的几种用。"""
+    guests = GUEST_RULES if any(item.get("guest") for item in passages) else ""
     filings = [item for item in passages if item.get("official")]
     if not filings:
-        return ""
+        return guests
     english = FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else ""
-    return FILING_RULES + english + _paper_rules(filings)
+    return guests + FILING_RULES + english + _paper_rules(filings)
 
 
-def _filing_picks(passages: list[dict]) -> str:
+def _source_picks(passages: list[dict]) -> str:
     """同上，挑原文、排原文的两步用。"""
+    guests = GUEST_PICKS if any(item.get("guest") for item in passages) else ""
     filings = [item for item in passages if item.get("official")]
-    return FILING_PICKS + _paper_rules(filings) if filings else ""
+    return guests + (FILING_PICKS + _paper_rules(filings) if filings else "")
 
 
 def _paper_rules(filings: list[dict]) -> str:
@@ -268,22 +288,23 @@ def _paper_rules(filings: list[dict]) -> str:
     return "".join(dict.fromkeys(rule for kind, rule in PAPER_RULES.items() if kind in kinds))
 
 
-def _passages(found: Retrieval, sources, settings: Settings, *, chronological: bool = True) -> list[dict]:
+def _passages(conn, found: Retrieval, sources, settings: Settings, *, chronological: bool = True) -> list[dict]:
     """编上号的资料，按时间排：前后变化、最近的数看得出来。登记时先列给读者看的按相关度排。"""
     sources_by_id = {source.id: source for source in sources}
     items = list(found.passages)
     if chronological:
         items.sort(key=lambda p: (p.published_at is None, p.published_at, p.article_id, p.ord))
+    voices = speakers.told_by(conn, [(passage.article_id, [passage.body]) for passage in items], sources)
     return [
-        _passage_dict(index, passage, sources_by_id, settings.display_timezone)
-        for index, passage in enumerate(items, start=1)
+        _passage_dict(index, passage, sources_by_id, settings.display_timezone, voice)
+        for index, (passage, voice) in enumerate(zip(items, voices, strict=True), start=1)
     ]
 
 
 def _material(passages: list[dict]) -> str:
     blocks = []
     for item in passages:
-        head = f"[{item['n']}] 《{item['title']}》 {item['author']} · {item['source']} · {item['date']}"
+        head = f"[{item['n']}] 《{item['title']}》 {ask_sources.byline(item)} · {item['source']} · {item['date']}"
         if item["heading"]:
             head += f" · 章节：{item['heading']}"
         body = item["text"]
@@ -524,7 +545,7 @@ def _beside(
     messages = [
         {
             "role": "system",
-            "content": ask_forms.write_prompt(form) + _filing_rules(passages),
+            "content": ask_forms.write_prompt(form) + _source_rules(passages),
         },
         {"role": "user", "content": f"题目：{question}{about}\n\n资料：\n{_material(passages)}"},
     ]
@@ -564,14 +585,14 @@ def _arranged(
     books = {item["n"]: (title_parts(item.get("title") or "") or [""])[0] for item in passages if item.get("books")}
     # 问的就是财报的，它报的主要数字；别的是利润表，一家只摆一处。
     figures = any(item.get("books") == FIGURES for item in passages)
-    filings = _filing_picks(passages)
+    added = _source_picks(passages)
     notes = earlier.get("notes")
     if notes is None and sum(_size(item) for item in passages) > SINGLE_CALL_CHARS:
         reading = [item for item in passages if item["n"] not in books]
         batches = _by_step(reading, BATCH_CHARS, nearest(reading))
         notes = _read_batches(
             settings, [batch for _step, batch in batches],
-            [ask_forms.pick_prompt(form, trial.get("pick") or ask_style.SIFT, first=step) + filings
+            [ask_forms.pick_prompt(form, trial.get("pick") or ask_style.SIFT, first=step) + added
              for step, _batch in batches],
             f"题目：{question}", accept=ask_picks.checked, usage=report["usage"], report=report, tell=tell,
         )
@@ -593,7 +614,7 @@ def _arranged(
             ask_forms.arrange_prompt(form))
         messages = [
             {"role": "system",
-             "content": prompt + filings + (FIGURES_PICKS if figures else BOOKS_PICKS if books else "")},
+             "content": prompt + added + (FIGURES_PICKS if figures else BOOKS_PICKS if books else "")},
             {
                 "role": "user",
                 "content": f"题目：{question}{about}\n\n资料：\n{ask_arrange.material(items, pages, reasons)}",
@@ -609,6 +630,8 @@ def _arranged(
             recheck += FIGURES_CHECK if figures else BOOKS_CHECK
         if recheck and ask_filings.paired(by_number[cut.n] for cut in arranged.cuts):
             recheck += FILING_CHECK
+        if recheck and any(by_number[cut.n].get("guest") for cut in arranged.cuts):
+            recheck += GUEST_CHECK
         try:
             _more_around(arranged, by_number, pages, widen)
             if recheck:
@@ -1044,7 +1067,7 @@ def start(
     if reuse and (earlier := written(conn, question, stored_scope, choice)) is not None:
         conn.commit()
         return {"id": earlier, "reused": True}
-    passages = _passages(found, sources, settings, chronological=False)
+    passages = _passages(conn, found, sources, settings, chronological=False)
     result = {
         "id": None,
         "question": question,
@@ -1108,7 +1131,7 @@ def preview(conn, settings: Settings, question: str, form: dict | None, scope: S
     """只看会交给模型哪些原文：不登记、不调模型（模型补的同义词和要点也就没有）。调检索时用。"""
     form = form or ask_gather.recognise(conn, question, scope, sources)
     found = _gathered(conn, form, scope, sources, fast=fast)
-    passages = _passages(found, sources, settings)
+    passages = _passages(conn, found, sources, settings)
     about = ask_gather.about(conn, form, scope, found, passages, _today(settings))
     return {
         "id": None, "question": ask_forms.title(form), "status": "preview", "answer": "", "error": "",
@@ -1262,7 +1285,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         else:
             found = embeddings.patiently(
                 lambda: _gathered(conn, form, scope, sources, fast=choice.fast, expansions=expansions))
-            passages = _passages(found, sources, settings)
+            passages = _passages(conn, found, sources, settings)
             terms = found.terms
         retrieved = time.monotonic()
         if not passages:

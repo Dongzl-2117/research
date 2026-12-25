@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from researchlib import speakers
 from researchlib.ask import start
 from researchlib.ask_forms import SPOKEN, sentence
 from researchlib.ask_quotes import MARKS
@@ -60,6 +61,7 @@ TOOLS = [
         "description": (
             "检索库里的文章。level=chunk 返回可直接引用的段落，适合自然语言问题。"
             "level=passage 按片段翻页，level=article 按文章翻页。"
+            "段落和片段里，采访中受访的人说的，author 是他，via 是登采访的作者。"
         ),
         "inputSchema": {
             "type": "object",
@@ -283,7 +285,7 @@ def _answer_for_tool(payload: dict, base: str) -> dict:
                 "chunk": item.get("ord"),
                 "title": item.get("title"),
                 "heading": item.get("heading") or None,
-                "author": item.get("author"),
+                **speakers.named(item.get("author"), item.get("guest") or "", bool(item.get("alone"))),
                 "source": item.get("source"),
                 "date": item.get("date"),
                 "text": item.get("text"),

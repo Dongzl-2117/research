@@ -21,7 +21,7 @@ import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from researchlib import ask_picks, ask_quotes, readable
+from researchlib import ask_picks, ask_quotes, ask_sources, readable
 from researchlib.filings import PAGE_ROW, name_above, row
 from researchlib.filings.accounts import STATEMENT
 
@@ -181,9 +181,9 @@ def candidates(
 
 
 def credit(item: dict) -> str:
-    """谁写的、哪一天、哪一篇。"""
+    """谁说的、哪一天、哪一篇。"""
     title = item.get("title") or ""
-    parts = [item.get("author") or "", item.get("date") or "", title if "《" in title else f"《{title}》"]
+    parts = [ask_sources.byline(item), item.get("date") or "", title if "《" in title else f"《{title}》"]
     # 12-23 以前存下来的回答，利润表那几条写的是 true。
     books = STATEMENT if item.get("books") is True else item.get("books")
     return " · ".join(part for part in [*parts, books] if part)

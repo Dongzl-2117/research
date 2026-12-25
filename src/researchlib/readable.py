@@ -186,6 +186,11 @@ class Shown:
     filing: bool = False
 
     @property
+    def pieces(self) -> list[str]:
+        """先摆出来的那几句，中间收着字的分开给。"""
+        return [text for line in self.lines for text, look in line if look != "rest"]
+
+    @property
     def text(self) -> str:
         """先摆出来的那几句，不带收着的。"""
         kept = ("".join(text for text, look in line if look != "rest").strip() for line in self.lines)

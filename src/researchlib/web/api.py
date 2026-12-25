@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from researchlib import ask_forms, ask_gather, ask_quotes, attachments, health, quote_chinese
+from researchlib import ask_forms, ask_gather, ask_quotes, attachments, health, quote_chinese, speakers
 from researchlib import theses as thesis_map
 from researchlib.ask import (
     DAILY_LIMIT,
@@ -179,6 +179,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
             by_id,
             settings.display_timezone,
         )
+        voices = speakers.told_by(conn, [(p.article_id, [p.body]) for p in picked], sources)
         passages = [
             {
                 "article_id": p.article_id,
@@ -192,12 +193,12 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
                 "matched": p.matched,
                 # 讲没讲生意本身：0 没讲、1 讲到一些、2 在讲；没打过分是 null。
                 "mechanism": p.mechanism,
-                "author": by_id[p.source_id].author,
+                **speakers.named(by_id[p.source_id].author, *voice),
                 "source": {"id": p.source_id, "name": by_id[p.source_id].name},
                 "published_at": format_iso(p.published_at, settings.display_timezone) or None,
                 "links": _article_links(_base(request), p.article_id, p.ord, p.anchor),
             }
-            for p in picked
+            for p, voice in zip(picked, voices, strict=True)
         ]
         return {
             "query": query,
@@ -221,6 +222,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
             by_id,
             settings.display_timezone,
         )
+        voices = speakers.told_by(conn, [(f.article_id, [f.text]) for f in found.fragments], sources)
         fragments = [
             {
                 "article_id": f.article_id,
@@ -236,12 +238,12 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
                 "mechanism": f.peak.mechanism,
                 "more": f.more,
                 "aside": f.aside,
-                "author": by_id[f.source_id].author,
+                **speakers.named(by_id[f.source_id].author, *voice),
                 "source": {"id": f.source_id, "name": by_id[f.source_id].name},
                 "published_at": format_iso(f.published_at, settings.display_timezone) or None,
                 "url": _base(request) + f.url,
             }
-            for f in found.fragments
+            for f, voice in zip(found.fragments, voices, strict=True)
         ]
         next_offset = offset + limit if offset + limit < found.total else None
         return {
@@ -1011,6 +1013,7 @@ def llms_txt(request: Request):
         "范围参数 author、source、company（公司 id）、from、to（YYYY-MM-DD，上海日历）；limit≤50、offset 翻页",
         f"- [检索段落]({base}/api/v1/search?q=腾讯游戏怎么看&level=chunk): 自然语言问题也能用。"
         "会从问题里认出公司和作者，返回可直接引用的段落（article_id + chunk），带 score、matched 和 terms。"
+        "采访里受访的人说的，author 是他，via 是登采访的作者（片段也一样）。"
         "limit 最多 50，要翻页请用 level=passage",
         f"- [检索片段]({base}/api/v1/search?q=腾讯游戏怎么看&level=passage): 搜索页的结果，一篇里相邻相关的段落"
         "拼成一段，带起止块号（from、to）和直达链接 url；排在最后、aside 为 true 的没写到问的公司或名字（lacking），"

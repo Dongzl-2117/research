@@ -27,6 +27,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 
+from researchlib import quote_chinese
 from researchlib.config import Settings
 from researchlib.nested_copies import fold_nested_copies
 from researchlib.sources import Source, load_sources
@@ -40,6 +41,8 @@ VERSION = 1
 LEAST = 3
 # 原话去掉标点和空格以后少于这么多个字的不认：「很好」哪个人都说过。
 SHORTEST = 6
+# 译文回执里的原文和正文差几个脚注号的，开头对上这么多个字就算同一段。
+ENOUGH = 60
 # 全名在开头这么多段里找：「Mary Nelson, welcome to Stratechery.」。
 OPENING = 30
 # 公司页上受访的人不一位一位列，合在一起叫这个。
@@ -58,6 +61,7 @@ _ALL_BOLD = re.compile(r"^\*\*(?:(?!\*\*).)+\*\*$", re.S)
 _SKIPPED = re.compile(r"^(?:#|!\[|\||-{3,}|```)")
 _LINK_TO = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)")
 _NOT_LETTERS = re.compile(r"[\W_]+")
+_SENTENCE = re.compile(r"[。！？!?；\n]|\.\s")
 _HAN = re.compile(r"[一-鿿]")
 _SHORT = re.compile(r"[A-Z]{2,4}")
 # 像是人名：两到四个汉字，几个大写开头的词，几个大写字母。「他的逻辑很直接」「结论是」长一些，或者以「是」「说」收尾。
@@ -202,6 +206,72 @@ def speaker_of(quote: str, said: Sequence[tuple[str, str]]) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
+def _heard(pieces: Iterable[str], said: Sequence[tuple[str, str]]) -> tuple[str, bool]:
+    """这几句是谁说的：(受访的人, 作者没在里面说话)。said 里的字已经收成 letters。没有受访的人说的是 ("", False)。"""
+    guests: dict[str, None] = {}
+    alone = True
+    for piece in pieces:
+        for sentence in _SENTENCE.split(piece):
+            if len(wanted := letters(sentence)) < SHORTEST:
+                continue
+            who = {name for name, text in said if wanted in text}
+            if len(who) != 1:
+                continue  # 图片里的字、小标题，或者两个人都这么说过
+            if name := who.pop():
+                guests[name] = None
+            else:
+                alone = False
+    return "、".join(guests), bool(guests) and alone
+
+
+def _in_chinese(pairs: Iterable[tuple[str, str]], said: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    """译文一段一段是谁说的：回执里原文那一段是谁说的，译文那一段就是谁说的。"""
+    known = {text: who for who, text in said}
+    found = []
+    for source, target in pairs:
+        wanted = letters(quote_chinese.plain(source))
+        if len(wanted) < SHORTEST:
+            continue
+        who = known.get(wanted)
+        if who is None:  # 去掉了脚注号、链接，不是一字不差：开头这么多个字只有一个人说过也算
+            near = {name for name, text in said if wanted[:ENOUGH] in text}
+            who = near.pop() if len(near) == 1 else None
+        if who is not None:
+            found.append((who, letters(quote_chinese.plain(target))))
+    return found
+
+
+def named(author: str, guest: str, alone: bool) -> dict:
+    """接口里一段原文写谁说的，和公司的判断同一个写法（credit）：author 是说话的人，via 是登采访的作者。"""
+    if not guest:
+        return {"author": author, "via": ""}
+    return {"author": guest if alone else f"{author}、{guest}", "via": author}
+
+
+def told_by(
+    conn, shown: Sequence[tuple[int, Sequence[str]]], sources: Iterable[Source]
+) -> list[tuple[str, bool]]:
+    """搜索结果、AI 整理摆出来的几段各是谁说的，一段一个：(受访的人, 作者没在里面说话)。
+
+    shown 一段是（文章编号, 先摆出来的几截字）。不是采访的、作者自己说的、认不出的是 ("", False)。英文文章摆的是译文，
+    照译文回执找回原文那一段。每次打开现认，一篇几毫秒。写了两遍的引文不折：_as_read 折一篇要几十毫秒，一页八九篇采访
+    就多等 0.1 秒，两份又是同一个人说的，折不折认出来都一样。
+    """
+    sources = {source.id: source for source in sources if source.interviews}
+    rows = conn.execute(
+        "SELECT id, source_id, title, body_md FROM articles WHERE id = ANY(%s) AND source_id = ANY(%s)",
+        (sorted({article_id for article_id, _pieces in shown if article_id}), list(sources)),
+    ).fetchall()
+    said: dict[int, list[tuple[str, str]]] = {}
+    for row in rows:
+        title, body = row["title"], _joined(row["body_md"] or "")
+        spoken = [(who, letters(text)) for who, text in turns(title, body, _own_names(sources[row["source_id"]]))]
+        if spoken and not _HAN.search(title):
+            spoken += _in_chinese(quote_chinese.paragraphs(conn, row["id"]), spoken)
+        said[row["id"]] = spoken
+    return [_heard(pieces, said.get(article_id, ())) for article_id, pieces in shown]
+
+
 def note(said: Sequence[tuple[str, str]], host: str) -> str:
     """写摘要、抽判断时加在标题下面的一句：这是采访，开口的有谁。不是采访的是空串。
 
@@ -295,8 +365,13 @@ def interviews(settings: Settings) -> dict[str, Source]:
     return {source.id: source for source in load_sources(settings.sources_path) if source.interviews}
 
 
+def _joined(body_md: str) -> str:
+    """2026 年的网页导出一个文本节点一行，拼回段落。别的照存着的样子。"""
+    return join_web_export_lines(body_md) if is_web_export(body_md) else body_md
+
+
 def _as_read(body_md: str) -> str:
-    """和单看原文一样分段：导出时写了两遍的引文收成一份；2026 年的网页导出一个文本节点一行，拼回段落。"""
+    """和单看原文一样分段：导出时写了两遍的引文收成一份，再拼回段落。"""
     text = fold_nested_copies(body_md)
     return join_web_export_lines(text) if is_web_export(body_md) else text
 

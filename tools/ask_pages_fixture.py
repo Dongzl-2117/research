@@ -183,6 +183,10 @@ WRITERS = [
 ]
 
 
+# 采访：第 3 段是受访的人说的，第 5 段连作者的提问也摆出来了。
+VOICES = {3: ("Mary Nelson、Li Si", True), 5: ("王小明", False)}
+
+
 def founds() -> list[dict]:
     around = ["".join(FILLER.format(f"{k}{n}") for n in range(8)) for k in (1, 2)]
     english = "The parking lot is large and the lines are long on weekends. " * 9
@@ -199,7 +203,8 @@ def founds() -> list[dict]:
             published_at=datetime(2026, 11, number, tzinfo=UTC),
         )
         shown = excerpt(fragment, GROUPS)
-        out.append(said(fragment, shown, title, WRITERS[writer], "Asia/Shanghai", more="/search?article=2"))
+        voice = VOICES.get(number, ("", False))
+        out.append(said(fragment, shown, title, WRITERS[writer], "Asia/Shanghai", voice, more="/search?article=2"))
     return out
 
 

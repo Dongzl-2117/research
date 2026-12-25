@@ -31,12 +31,18 @@
 </form>
 {% endmacro %}
 
+{# 谁说的。采访里受访的人说的，先写他，后面写是谁的访谈；作者的提问也摆出来了的，写成「某某 访谈 某某」。 #}
+{% macro by(item) %}
+{%- set author %}<a href="/authors/{{ item.author | urlencode }}">{{ item.author }}{% if item.guest and item.alone %} 访谈{% endif %}</a>{% endset -%}
+{%- if item.guest and item.alone %}<strong>{{ item.guest }}</strong>{{ author }}{% elif item.guest %}{{ author }}<span>访谈</span><strong>{{ item.guest }}</strong>{% else %}{{ author }}{% endif -%}
+{% endmacro %}
+
 {# 一段原文。收着的几句带 rest，点「展开」在原处打开；标题连到文章里那一段。AI 挑出来的带编号，按钮写「前后文」；
    原文是英文的（美股公司的财报），先摆译文，原文小一号跟在下面。
    财报的出处写全，折成两行也写：哪一季、讲哪个地区的都在后半截，截掉了，同一份里的两段看着像自相矛盾。 #}
 {% macro said(item, number="") %}
 <li class="said"{% if number %} id="p-{{ number }}"{% endif %}>
-  <p class="who">{% if number %}<span class="no">{{ number }}</span>{% endif %}<a href="/authors/{{ item.author | urlencode }}">{{ item.author }}</a>{% if item.iso %}<time datetime="{{ item.iso }}">{{ item.date }}</time>{% else %}<span>日期不详</span>{% endif %}{% if item.zh %}<span>译文，原文在下面</span>{% endif %}</p>
+  <p class="who">{% if number %}<span class="no">{{ number }}</span>{% endif %}{{ by(item) }}{% if item.iso %}<time datetime="{{ item.iso }}">{{ item.date }}</time>{% else %}<span>日期不详</span>{% endif %}{% if item.zh %}<span>译文，原文在下面</span>{% endif %}</p>
   {% if item.zh %}<div class="words both">{% for line in item.zh %}<p>{{ line }}</p>{% endfor %}<div class="filed" lang="en">{{ item.words }}</div></div>
   {% else %}<div class="words"{% if item.title is english and item.words is english %} lang="en"{% endif %}>{{ item.words }}</div>{% endif %}
   <p class="from"><a href="{{ item.url }}"{% if item.filing %} class="whole"{% endif %}{% if item.title is english %} lang="en"{% endif %}>{% if "《" in item.title %}{{ item.title }}{% else %}《{{ item.title }}》{% endif %}{% if item.heading %}<span> · {{ item.heading }}</span>{% endif %}</a>{% if item.hidden %}{% set closed = item.opener or "展开 " ~ item.hidden ~ " 字" %}<button class="more" type="button" aria-expanded="false" data-closed="{{ closed }}">{{ closed }}</button>{% endif %}</p>

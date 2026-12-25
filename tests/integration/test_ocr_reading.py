@@ -165,7 +165,7 @@ def test_model_labelled_speakers_reach_chunks_and_prompts_as_labelled(conn, sett
     assert chunk == {"heading": OCR_HEADING, "body": f"方伟：我的判断是先观察，暂时不下结论。\n{other}"}
     sources = enabled_sources(load_sources(settings.sources_path))
     found = retrieve(conn, "概括这篇", Scope(source_ids=["fangwei-zsxq"], article_id=article["id"]), sources)
-    assert other in ask_mod._material(ask_mod._passages(found, sources, settings))
+    assert other in ask_mod._material(ask_mod._passages(conn, found, sources, settings))
     # 摘要真实入口使用替身，只检查实际送出的资料与说话人说明，不请求任何模型。
     seen = []
 
