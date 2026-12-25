@@ -17,6 +17,23 @@ sources:
     wechat_nickname: 方伟看十年
     # 方伟在星球的昵称。公众号里贴的星球截图，显示名是它的算方伟（识图排版只认一字不差的名字）。
     poster_names: [方伟Rey]
+    # 他在自己贴的截图里还用过这些名字：微信、微信读书、即刻的昵称，各个群里的群昵称。只用来认图里哪几句是他说的，
+    # 一字不差才算；帖子、评论是谁发的不看这份，读者也能取这些名字。添一个名字，上线后图片文字自己改过来，不花钱。
+    picture_names: &fangwei_in_pictures
+      - Rey
+      - Rey ♡
+      - Rey_
+      - Rey_L
+      - 方伟 Rey
+      - 方伟看十年
+      - 方伟看10年
+      - 方伟在学习
+      - 方伟爱学习
+      - 方伟-北京
+      - 方伟-深圳
+      - 方伟-广州-互联网
+      - 方伟-最近在广州
+      - 方伟-最近在杭州
     description: 方伟微信公众号历史归档（Markdown + 图片）。11 月 7 日起和孤独进化体一样定时抓取，正文从公众号原文页取（research-crawl-wechat）。
 
   - id: fangwei-zsxq
@@ -24,6 +41,8 @@ sources:
     author: 方伟
     # 星球里星主的昵称。没有发帖人 ID 的旧帖、评论区和截图里只看得到昵称，和这里（加上 author）完全相同才算方伟。
     poster_names: [方伟Rey]
+    # 截图里再加这几个，和公众号同一份。
+    picture_names: *fangwei_in_pictures
     # 星主「方伟Rey」的账户 user_id（星球「方伟看十年」group.json 的 owner）。带 ID 的帖子只按它认，
     # 读者把昵称改成「方伟（某某）」或「方伟Rey」也不算原创。
     owner_ids: ["1825524112"]

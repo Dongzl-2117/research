@@ -63,6 +63,12 @@ def test_only_the_authors_part_of_a_chat_is_listed_and_a_bare_yes_is_not(conn, s
     assert found[answered].text == f"方伟：{EXPLAINED}"
 
 
+def test_what_he_said_under_a_name_he_uses_elsewhere_is_his(conn, settings, pictured):
+    """他在微信读书、各个群里的网名（来源配置的 picture_names）：帖子截图里没有绿气泡，也只摆他说的那几句。"""
+    article = pictured("nickname", ("王小明", ASKED), ("Rey", EXPLAINED), kind="post")
+    assert _found(conn, settings, "冷链仓库 运费")[article].text == f"方伟：{EXPLAINED}"
+
+
 def test_a_long_chat_with_a_short_answer_ranks_by_the_answer(conn, settings, pictured, monkeypatch):
     """分数按留下来的字算：别人说了三百字、作者回一句的，不和作者自己写了三百字的一样高。"""
     article = pictured("short", ("王小明", ASKED * 12), ("我", EXPLAINED))

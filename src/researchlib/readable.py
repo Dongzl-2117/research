@@ -19,7 +19,7 @@ from functools import lru_cache
 from itertools import accumulate, groupby, pairwise
 
 from researchlib import grids
-from researchlib.ask_quotes import sentences, squash
+from researchlib.ask_quotes import sentences, squash, squashed
 from researchlib.filings import NAME_ROW, PAGE_ROW, Row, name_above, row
 from researchlib.financial_evidence import numeric_signature
 from researchlib.output_safety import redact_subscription_links
@@ -909,22 +909,43 @@ def show(lines: Sequence[str], first: Unit, last: Unit, key: tuple[int, int, int
     return Shown(tuple(out), chars, chars - shown)
 
 
+# 英文的句号不在这里认：一截里没有两句英文（_split），「the U.S. Government Agreement」那个点后面不是新的一句。
+_STOP = re.compile(r"(?:[。；！？][”’」』）)]*+|;(?=\s))\s*+")
+
+
+def _around(line: str, unit: Unit, first: int, last: int) -> tuple[int, int]:
+    """line 从 first 到 last 是一句原话落在这一截里的那几个字，摆的时候从哪到哪：抄了半句的摆整句，前后别的句子不带上。
+
+    一句话太长的切成几截，引号里的几句也不断开（units）：京东的业绩公告整段引着总裁的话，挑的是中间一句，头尾各多出半句。
+    """
+    before = [stop.end() for stop in _STOP.finditer(line, unit.start, first)]
+    after = _STOP.search(line, last, unit.end)
+    return before[-1] if before else unit.start, after.end() if after else unit.end
+
+
 def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
     """先摆写着这几句原话的那几句、那几行，别的收着。一句都对不上的，从头摆起。
 
     一样的一行写了两遍的（格力的「其他业务」，分产品、分地区各写一遍），取上一句后面的那一遍。
     """
     every = units(lines)
-    text = [squash(unit.of(lines)) for unit in every]
-    joined, starts = "".join(text), [0, *accumulate(map(len, text))]
-    open_: set[int] = set()
+    told = [squashed(unit.of(lines)) for unit in every]
+    joined, starts = "".join(text for text, _at in told), [0, *accumulate(len(text) for text, _at in told)]
+    open_: dict[int, tuple[int, int]] = {}  # 哪一截: 从哪摆到哪
     end = 0
     for quote in quotes:
         target = squash(quote)
         at = joined.find(target, end) if target in joined[end:] else joined.find(target)
-        if target and at >= 0:
-            end = at + len(target)
-            open_ |= {index for index in range(len(every)) if starts[index] < end and starts[index + 1] > at}
+        if not target or at < 0:
+            continue
+        end = at + len(target)
+        for index, unit in enumerate(every):
+            if starts[index] < end and starts[index + 1] > at:
+                places = [unit.start + place for place in told[index][1]] or [unit.start]
+                first, last = _around(lines[unit.line], unit, places[max(at - starts[index], 0)],
+                                      places[min(end - starts[index], len(places)) - 1] + 1)
+                had = open_.get(index, (first, last))
+                open_[index] = min(first, had[0]), max(last, had[1])
     if not open_:
         return excerpt(lines)
     out = []
@@ -933,9 +954,10 @@ def quoted(lines: Sequence[str], quotes: Iterable[str]) -> Shown:
         end = 0
         for index in sorted(open_):
             if every[index].line == number:
-                start = end if not line[end : every[index].start].strip() else every[index].start
-                cuts += [(line[end:start], "rest"), (line[start : every[index].end], "")]
-                end = every[index].end
+                first, last = open_[index]
+                start = end if not line[end:first].strip() else first
+                cuts += [(line[end:start], "rest"), (line[start:last], "")]
+                end = last
         out.append(tuple((text, look) for text, look in (*cuts, (line[end:], "rest")) if text.strip()))
     chars = sum(len(line) for line in lines)
     return Shown(tuple(out), chars, sum(len(text) for line in out for text, look in line if look == "rest"))

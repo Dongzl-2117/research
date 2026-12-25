@@ -65,6 +65,7 @@ from researchlib.ocr_units import (
     stitch,
     strip_control,
     structure_of,
+    unsigned,
 )
 from researchlib.wechat_dialogue import HOST
 
@@ -817,14 +818,46 @@ def article_image_texts(conn, article_id: int) -> list[ImageText]:
 
 
 def article_owners(conn, article_id: int) -> tuple[str, ...]:
-    """这篇来源的作者本人在各平台的名字：sources.author 加 poster_names（启动时从来源配置同步）。"""
+    """这篇来源的作者本人在截图里的名字：sources 的 author、poster_names、picture_names（启动时从来源配置同步）。
+
+    和 ``zsxq_comments.picture_owners`` 是同一份。
+    """
     row = conn.execute(
-        "SELECT s.author, s.poster_names FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = %s",
+        "SELECT s.author, s.poster_names, s.picture_names"
+        " FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = %s",
         (article_id,),
     ).fetchone()
     if row is None:
         return ()
-    return tuple(name for name in (row["author"], *(row["poster_names"] or ())) if name)
+    return tuple(name for name in (row["author"], *row["poster_names"], *row["picture_names"]) if name)
+
+
+def rename_speakers(conn, source_ids: list[str]) -> int:
+    """来源作者在截图里的名字改了（来源配置），把 articles.ocr_text 里「Rey：」这样的改写成「方伟：」。返回改了几篇。
+
+    图里的字没变，照旧图写的摘要、判断不算过期：它们记着的 ocr_hash 一起换，夜里不为一个网名花钱重写。
+    把作者的话当成别人写的那几篇，点名重写。连字也变了的（排版的规则改过）不在这里动，打开那一篇时再排。
+    """
+    changed = 0
+    for row in conn.execute(
+        "SELECT a.id, a.ocr_text, a.ocr_hash FROM articles a WHERE a.source_id = ANY(%s) AND a.duplicate_of IS NULL"
+        " AND a.ocr_hash <> '' ORDER BY a.id",
+        (source_ids,),
+    ).fetchall():
+        images = article_image_texts(conn, row["id"])
+        pictures = [image.units for image in images]
+        text = compose_ocr_text(images, article_owners(conn, row["id"]))
+        if text == row["ocr_text"] or unsigned(text, pictures) != unsigned(row["ocr_text"], pictures):
+            continue
+        digest = hash_ocr(text)
+        conn.execute("UPDATE articles SET ocr_text = %s, ocr_hash = %s WHERE id = %s", (text, digest, row["id"]))
+        for table in ("article_digests", "company_views"):
+            conn.execute(
+                f"UPDATE {table} SET ocr_hash = %s WHERE article_id = %s AND ocr_hash = %s",
+                (digest, row["id"], row["ocr_hash"]),
+            )
+        changed += 1
+    return changed
 
 
 def refresh_article_ocr(conn, article_id: int, *, images: list[ImageText] | None = None) -> str:

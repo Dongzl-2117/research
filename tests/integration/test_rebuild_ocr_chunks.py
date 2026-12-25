@@ -4,11 +4,21 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
 from psycopg.types.json import Jsonb
 
-from researchlib.chunks import OCR_HEADING, OCR_ORD_BASE, rebuild_ocr_chunks
+from researchlib import digest
+from researchlib.chunks import (
+    OCR_HEADING,
+    OCR_LABEL_KEY,
+    OCR_ORD_BASE,
+    rebuild_ocr_chunks,
+    relabel_ocr_chunks_if_needed,
+    replace_ocr_chunks,
+)
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
+from researchlib.ocr import refresh_article_ocr, rename_speakers
 from researchlib.ocr_units import format_units, normalize_units
 from researchlib.render import image_anchor
 from researchlib.sources import load_sources
@@ -120,9 +130,97 @@ def test_rebuild_applies_the_current_layout_to_old_ocr_chunks(conn, settings, tm
     assert _ocr_bodies(conn, article_id) == bodies
 
 
+@pytest.fixture
+def chat_post(conn, settings, tmp_path):
+    """存一篇贴着截图的帖子，王小明问、Rey 答，照当时的名单排好字、切好块。返回文章编号。"""
+
+    def store(source_id: str) -> int:
+        image = tmp_path / f"{source_id}.png"
+        _png(image, source_id.encode())
+        source = next(item for item in load_sources(settings.sources_path) if item.id == source_id)
+        store_documents(conn, source=source, docs=[ParsedDoc(
+            f"chat-{source_id}", "群里聊到开店", datetime(2026, 5, 6, tzinfo=SHANGHAI),
+            f"见图。\n\n![]({image.name})\n", {}, [(image.name, image)],
+        )], data_dir=settings.data_dir, archive_files=1, images_in_archive=1, errors=[])
+        article_id = conn.execute(
+            "SELECT id FROM articles WHERE external_id = %s", (f"chat-{source_id}",)).fetchone()["id"]
+        units = normalize_units({"kind": "post", "blocks": [
+            {"type": "message", "speaker": "王小明", "text": "开店密一点还是疏一点好，差别到底在哪里"},
+            {"type": "message", "speaker": "Rey", "text": "密一点好，一车货能送的店多，运费就摊薄了"},
+        ]})
+        conn.execute(
+            "INSERT INTO image_texts (content_hash, engine, text, units)"
+            " SELECT content_hash, 'test', %s, %s FROM article_images WHERE article_id = %s",
+            (format_units(units), Jsonb(units), article_id),
+        )
+        refresh_article_ocr(conn, article_id)
+        replace_ocr_chunks(conn, article_id)
+        return article_id
+
+    return store
+
+
+def test_a_name_added_for_the_author_relabels_his_pictures_and_keeps_the_summaries(conn, settings, chat_post):
+    """来源配置里添了作者在截图里的网名：检索的块和旁路都改写成他，照旧图写的摘要、判断不排去重写，别的来源不动。"""
+    name_him = "UPDATE sources SET picture_names = %s WHERE id = 'fangwei-zsxq'"
+    conn.execute(name_him, ([],))
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (%s, '1') ON CONFLICT (key) DO UPDATE SET value = '1'",
+        (OCR_LABEL_KEY,),
+    )
+    his, other = chat_post("fangwei-zsxq"), chat_post("chengfengpolang")
+    asked, answered = "王小明：开店密一点还是疏一点好，差别到底在哪里", "密一点好，一车货能送的店多，运费就摊薄了"
+    assert _ocr_bodies(conn, his) == _ocr_bodies(conn, other) == [f"{asked}\n网友「Rey」：{answered}"]
+    company = conn.execute("SELECT id FROM companies ORDER BY id LIMIT 1").fetchone()["id"]
+    for article_id in (his, other):
+        conn.execute(
+            "INSERT INTO article_digests (article_id, content_hash, model, summary, prompt_version, ocr_hash)"
+            " SELECT id, content_hash, 'test', '讲开店密度。', %s, ocr_hash FROM articles WHERE id = %s",
+            (digest.PROMPT_VERSION, article_id),
+        )
+        conn.execute(
+            "INSERT INTO company_views (article_id, company_id, content_hash, prompt_version, judgment, stance, quote,"
+            " chunk_ord, ocr_hash) SELECT id, %s, content_hash, 1, '开店密，运费就摊薄了', 'positive', %s, %s, ocr_hash"
+            " FROM articles WHERE id = %s",
+            (company, answered, OCR_ORD_BASE, article_id),
+        )
+    conn.commit()
+    assert relabel_ocr_chunks_if_needed(settings) == 0
+
+    conn.execute(name_him, (["Rey"],))
+    conn.commit()
+    before = conn.execute("SELECT ocr_text, ocr_hash FROM articles WHERE id = %s", (other,)).fetchone()
+    assert relabel_ocr_chunks_if_needed(settings) == 1
+
+    assert _ocr_bodies(conn, his) == [f"{asked}\n方伟：{answered}"]
+    now = conn.execute(
+        "SELECT a.ocr_text, a.ocr_hash, d.ocr_hash AS digest, v.ocr_hash AS view, v.chunk_ord FROM articles a"
+        " JOIN article_digests d ON d.article_id = a.id JOIN company_views v ON v.article_id = a.id WHERE a.id = %s",
+        (his,),
+    ).fetchone()
+    assert now["ocr_text"] == f"{asked}\n\n方伟：{answered}"
+    assert now["digest"] == now["view"] == now["ocr_hash"] == refresh_article_ocr(conn, his)
+    assert now["chunk_ord"] == OCR_ORD_BASE
+    assert digest.pending_articles(conn, ["fangwei-zsxq"], 10) == []
+    # 别的来源的名单没改，一个字不动。
+    assert _ocr_bodies(conn, other) == [f"{asked}\n网友「Rey」：{answered}"]
+    assert conn.execute("SELECT ocr_text, ocr_hash FROM articles WHERE id = %s", (other,)).fetchone() == before
+    conn.commit()
+    assert relabel_ocr_chunks_if_needed(settings) == 0
+
+
+def test_a_picture_read_again_with_other_words_is_not_passed_off_as_a_new_name(conn, settings, chat_post):
+    """图重认过、字也变了的：旧摘要照旧算过期，不能跟着名字一起放过去。"""
+    article_id = chat_post("fangwei-zsxq")
+    conn.execute(
+        "UPDATE articles SET ocr_text = replace(ocr_text, '运费', '房租'), ocr_hash = 'old' WHERE id = %s",
+        (article_id,),
+    )
+    assert rename_speakers(conn, ["fangwei-zsxq"]) == 0
+    assert conn.execute("SELECT ocr_hash FROM articles WHERE id = %s", (article_id,)).fetchone()["ocr_hash"] == "old"
+
+
 def test_ocr_prose_and_chunks_follow_document_order_after_image_reordering(conn, settings, tmp_path):
-    from researchlib.chunks import replace_ocr_chunks
-    from researchlib.ocr import refresh_article_ocr
     from researchlib.render import image_refs_in
 
     first, second = tmp_path / "first.png", tmp_path / "second.png"

@@ -2365,7 +2365,8 @@ def _how_it_earns(
     先看替这一问挑好的几处（picked）：说了谁付钱、按什么收的，就用它们。没说的，看公司页「公司自述」挑好的几处
     （filings.in_their_words）：几处照「钱怎么来在最前」排，头一处说了的，比照规则找的清楚，英文的还配着中文。都没说的，用
     picked，再照规则找；「公司自述」的第二处常常只讲其中一块业务，都没有了才用。还问了哪一块业务的（things），看讲到它的那
-    一处。问整家公司的，手挑的（by_hand）算说清楚了：读过才挑的，分众讲的是电梯里天天遇得到的人，里面没有「收取」这类词。
+    一处；问的就是怎么赚钱，替别的事挑的（beside）放在照规则找的后面：「美团外卖怎么赚钱」，外卖大战打得怎么样答不上来。
+    问整家公司的，手挑的（by_hand）算说清楚了：读过才挑的，分众讲的是电梯里天天遇得到的人，里面没有「收取」这类词。
     """
     def charged(one: Mapping) -> bool:
         return business.charges(one["zh"] or one["said"], things)
@@ -2374,11 +2375,13 @@ def _how_it_earns(
     words = [one if charged(one) else None for one in row["words"]]
     best, second = (words, []) if things else (words[:1], words[1:2])
     articles = _papers_of(conn, query.companies, scope, official, QUOTED_FROM) if any(words) or picked else []
-    clearly = any(charged(one) or not things and one.get("by_hand") for one in picked)
-    return (clearly and _quoted(conn, picked, articles)
+    straight = [one for one in picked if clear or charged(one) or not one.get("beside")]
+    clearly = any(charged(one) or not things and one.get("by_hand") for one in straight)
+    return (clearly and _quoted(conn, straight, articles)
             or _chosen(conn, filter(None, best), articles)
-            or not clear and (_quoted(conn, picked, articles)
+            or not clear and (_quoted(conn, straight, articles)
                               or _told_in_chinese(conn, query, (EARNING,), scope, official, things)
+                              or _quoted(conn, picked, articles)
                               or _chosen(conn, filter(None, second), articles)) or [])
 
 
@@ -2393,14 +2396,14 @@ def _picked(
     """模型通读这家公司的财报、替这几样挑好存着的几处（filings.on_subjects）；通读过、这几样都没有像样的，是空的。
 
     没挑过的公司是 None。还问了哪一块业务的（things），只要讲到它的，都没讲到也是 None；问这一块怎么赚钱
-    （「微软的云怎么赚钱」），替它挑的那一处（「业务：云」）答的就是这个，排在最前。
+    （「微软的云怎么赚钱」），替它挑的那一处（「业务：云」）答的就是这个，排在最前；小标题不就叫它的标着 beside。
     """
     company_id, names = int(company["id"]), {subject.name for subject in subjects}
     words = on_subjects.of(conn, company_id, names)
     if words is None or not things:
         return words
     part = on_subjects.of_part(conn, company_id, things) if EARNING.name in names else ()
-    return [*({**one, "name": EARNING.name} for one in part),
+    return [*({**one, "name": EARNING.name, "beside": on_subjects.nearness(one["name"], things) > 0} for one in part),
             *(one for one in words if business.mentions(f"{one['said']}{one['zh']}", things))] or None
 
 
@@ -2409,8 +2412,14 @@ def _quoted(
 ) -> list[Fragment]:
     """挑好存着的几处原话，照它们现在写在哪一段拼起来，一份文件一段，排在头一处的那份在前，一段里也是排在前面的先摆：讲得
     最明白的一处，先看到的、点开落到的都是它；as_written 是照原文的先后。没配中文的英文不要；文件不在 articles 里的、
-    文件里找不到了的也不要。"""
-    words = [one for one in words if one["zh"] or is_chinese(one["said"])]  # 译文里英文牌子多的也是中文
+    文件里找不到了的也不要。英文的两处抄了同一句的，只摆头一处：各有各的译文，摆两处就是同一句说两遍。"""
+    own: list[Mapping] = []
+    for one in words:
+        again = one["zh"] and any(each["article_id"] == one["article_id"]
+                                  and on_subjects.repeats(one["said"], each["said"]) for each in own)
+        if not again and (one["zh"] or is_chinese(one["said"])):  # 译文里英文牌子多的也是中文
+            own.append(one)
+    words = own
     ids = {one["article_id"] for one in words}
     chunks = _chunks_of(conn, [article for article in articles if article["id"] in ids])
     found: dict[int, dict[int, list[tuple[int, list[str], str]]]] = defaultdict(lambda: defaultdict(list))
@@ -2427,8 +2436,8 @@ def _quoted(
     out = []
     for id_, places in found.items():
         if as_written:
-            places = {at: sorted(own) for at, own in sorted(places.items())}
-        told = [(at, said, zh) for at, own in places.items() for _where, said, zh in own]
+            places = {at: sorted(here) for at, here in sorted(places.items())}
+        told = [(at, said, zh) for at, here in places.items() for _where, said, zh in here]
         fragment = _from_sections(chunks[id_], [(at, line) for at, said, _zh in told for line in said])
         out.append(replace(fragment, zh=tuple(zh for _at, _said, zh in told if zh)))
     return out

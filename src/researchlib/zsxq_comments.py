@@ -83,6 +83,14 @@ def source_owners(source) -> tuple[str, ...]:
     return tuple(name for name in (source.author, *source.poster_names) if name)
 
 
+def picture_owners(source) -> tuple[str, ...]:
+    """来源作者在他贴的截图里用的名字：source_owners 加 picture_names（微信、微信读书、群昵称）。
+
+    图是作者自己挑来贴的，碰上同名读者的机会很小；评论区谁都能来，不认后面这几个。
+    """
+    return (*source_owners(source), *source.picture_names)
+
+
 # owners 不给时按方伟认：作者名加星球昵称，和 config/sources.yaml 里 fangwei-zsxq 的写法一样。
 DEFAULT_OWNERS = ("方伟", "方伟Rey")
 # 导出在帖子作者的评论后面加的身份徽章「乘风破浪（作者）」。只去掉这一个词，别的括注不去。

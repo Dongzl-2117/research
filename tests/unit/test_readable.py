@@ -245,6 +245,26 @@ def test_the_lines_named_beforehand_show_first():
     assert readable.quoted(twice, [twice[4], twice[1]]).text == "雨伞：60\n境内：60"
 
 
+def test_a_quote_is_shown_without_its_neighbours():
+    """整段引着董事长的话，一截里有好几句：只摆抄了的那一句，抄了半句的摆整句，两句中间的一起摆。"""
+    opening, stores = "“三件事都在往前走。", "第一，门店开到了四十家，比去年多了一倍，客人也多了三成。"
+    chips = "第二，芯片的分拆正在推进；分完以后各管各的。"
+    plan = "最后，我们宣布了新的回购计划，明年开始买，一共花三亿元。”"
+    line = f"{opening}{stores}{chips}{plan}董事长说。"
+    assert [unit.of([line]) for unit in readable.units([line])] == [line.removesuffix("董事长说。"), "董事长说。"]
+    for quotes, shown in (
+            ([chips], chips), (["第二，芯片的分拆正在推进"], "第二，芯片的分拆正在推进；"),
+            (["客人也多了三成"], stores), (["三件事都在往前走。"], opening), (["一共花三亿元。"], plan),
+            ([stores, plan], f"{stores}{chips}{plan}"), ([f"{opening}{stores}"], f"{opening}{stores}")):
+        told = readable.quoted([line], quotes)
+        assert told.text == shown and _joined(told) == [line], quotes
+    said = "He said: “We sell toys. We also sell books. We lease 40 stores in the U.S., all of them small.”"
+    assert readable.quoted([said], ["We also sell books."]).text.strip() == "We also sell books."
+    # 缩写后面的点不是一句的结尾，分号是。
+    deal, stock = "Under the U.S. Government Agreement, the agency paid us $5 million;", " We issued stock."
+    assert readable.quoted([deal + stock.lower()], ["the agency paid us $5 million"]).text.strip() == deal
+
+
 def test_a_table_cut_in_two_reads_as_one():
     """一张表断在两段里，两段连起来摆：后一段开头的「（接上表：……）」不用再写。"""
     lines = ["（人民币千元）", "境内：2026年 700", "（接上表：人民币千元）", "境外：2026年 300", "上面各数未经审计。"]
