@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from functools import lru_cache
 from itertools import takewhile
 from typing import NamedTuple
 
@@ -103,6 +104,7 @@ _NEAR = 1.5  # 分数差这么多以内的，讲得差不多清楚
 # 的事。
 _HOLLOW_FROM, _HOLLOWER, _TOO_HOLLOW, _EMPTY = 0.45, 4.0, 0.5, 0.3
 _LINE = 60  # 比这还短的一节，只有一句话
+_AT_ONCE, _SOON = 12, 30  # 一处原话是不是在讲它（opens_with）：第几个字以内写到
 _REPORTS = re.compile("^截至|分别[达为]")
 _THOSE_YEARS = re.compile(r"20\d\d\s?年.*(?:收[入益]|销售额|销量|[五5][大名]|活跃用户)")
 _OWN, _ROOMY, _CHAPTER, _ELSEWHERE = 3.0, 1.5, 0.5, 0.0  # 在专门的一节里，在装着好几样的大标题底下，在那几章里
@@ -177,6 +179,21 @@ def besides(text: str, subjects: Iterable[Subject]) -> str:
 def mentions(text: str, things: Iterable[Sequence[str]]) -> bool:
     """还问了的几样东西（一样几种叫法）都写到了。没问别的也算。"""
     return all(_writes(text, forms) for forms in things)
+
+
+def opens_with(text: str, things: Iterable[Sequence[str]]) -> int | None:
+    """一处原话是不是在讲这几样东西：是的给最后一样写在第几个字，不是的给 None。
+
+    头 _AT_ONCE 个字里就写到的算；_SOON 个字里才写到的，要写了不止一次。只是顺带数到的不算：苹果「设计、制造和销售
+    智能手机、个人电脑、平板电脑、可穿戴设备和配件」，没有在讲可穿戴。
+    """
+    text, last = text.lstrip("…"), 0
+    for forms in things:
+        places = [match.start() for match in _written(tuple(forms)).finditer(text)] if any(forms) else []
+        if not places or places[0] > (_SOON if len(places) > 1 else _AT_ONCE):
+            return None
+        last = max(last, places[0])
+    return last
 
 
 def charges(text: str, things: Collection[Sequence[str]] = ()) -> bool:
@@ -467,5 +484,14 @@ def _within(chosen: list[_Sentence]) -> list[_Sentence]:
 
 
 def _writes(text: str, forms: Sequence[str]) -> bool:
-    folded = text.casefold()
-    return any(form and form.casefold() in folded for form in forms)
+    return any(forms) and _written(tuple(forms)).search(text) is not None
+
+
+@lru_cache(maxsize=512)
+def _written(forms: tuple[str, ...]) -> re.Pattern[str]:
+    """写着这几种叫法里的哪一种。英文的从词头认起（advertis 认得 advertising），三个字母以内的要整个词：aim 不算写到
+    AI。"""
+    return re.compile("|".join(
+        re.escape(form) if not form.isascii() else
+        f"(?<![a-z]){re.escape(form)}" + ("(?![a-z])" if len(form) < 4 else "")
+        for form in sorted(filter(None, forms), key=len, reverse=True)), re.I)

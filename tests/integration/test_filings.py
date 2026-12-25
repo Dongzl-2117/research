@@ -18,7 +18,7 @@ import arranging
 from researchlib import ask as ask_module
 from researchlib import ask_forms, ask_gather, digest, embeddings, mechanism, retrieval, views
 from researchlib.boilerplate import rewash
-from researchlib.filings import convert, crawl, in_their_words, on_subjects
+from researchlib.filings import convert, crawl, in_their_words, on_subjects, on_theses
 from researchlib.filings.accounts import FIGURES
 from researchlib.filings.notices import Company, load_companies
 from researchlib.ingest.model import ParsedDoc
@@ -1162,6 +1162,40 @@ def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site,
     assert shown("泡泡玛特怎么赚钱") == [ROYALTY, rows]
     pick((at_cost, "积木按成本价卖给经销商。"), of=on_subjects, name="生意")
     assert shown("泡泡玛特怎么赚钱") == [at_cost, rows]
+
+
+def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings):
+    """问一块业务，公司没有专讲它的一节、或者那一节是英文的：挑好存着、配好中文的几处里有讲它的，摆那一处。"""
+    _earns_from_three_lines(conn, site, settings)
+    (article_id,) = _ids(conn).values()
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    at_cost = "Building blocks are sold at cost."
+
+    def shown(words: str, *picked: tuple, table=in_their_words) -> list[str]:
+        """只存着 picked 这几处的时候，搜 words 摆什么。一处是（小标题, 原话, 中文）。"""
+        for module in (in_their_words, on_subjects, on_theses):
+            conn.execute(f"DELETE FROM {module.TABLE}")
+        in_their_words.save(conn, table.TABLE, table.KIND, {
+            "company_id": company, "version": 1, "filings": [article_id], "status": "ok", "stats": {}, "words": [
+                {"name": name, "article_id": article_id, "ord": 40, "title": "", "text": "", "said": said, "zh": zh}
+                for name, said, zh in picked]} | ({"theses": []} if table is on_theses else {}))
+        return _in_its_words(conn, settings, words)
+
+    assert shown("泡泡玛特 积木") == []
+    does = ("做什么", "公司主要从事潮流玩具的设计和销售。", "")
+    for table in (in_their_words, on_subjects, on_theses):
+        assert shown("泡泡玛特 积木", does, ("引流", at_cost, "……积木按成本价卖。"), table=table) == [at_cost]
+    # 顺带数到的不算；「公司自述」的小标题写着它的算，「公司说」的标题是作者的看法，不算。
+    listed = "公司设计、生产、销售手办和毛绒玩具，也有积木。"
+    assert shown("泡泡玛特 积木", ("做什么", at_cost, listed)) == []
+    assert shown("泡泡玛特 积木", ("积木", at_cost, listed)) == [at_cost]
+    assert shown("泡泡玛特 积木", ("积木不赚钱", at_cost, listed), table=on_theses) == []
+    # 没问风险，讲风险的不摆；没配中文的英文不摆。
+    assert shown("泡泡玛特 积木", ("风险", at_cost, "积木卖不动。"), table=on_subjects) == []
+    assert shown("泡泡玛特 building blocks", ("引流", at_cost, "")) == []
+    # 同一份文件里还有一处讲它的，一起摆。
+    both = ("授权", ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。"), ("引流", at_cost, "积木按成本价卖。")
+    assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
 
 
 def test_the_answers_picked_ahead_come_first(conn, site, settings):
