@@ -1895,12 +1895,14 @@ def _how_it_earns(
     picked，再照规则找；「公司自述」的第二处常常只讲其中一块业务，都没有了才用。还问了哪一块业务的（things），看讲到它的那
     一处。
     """
+    def charged(one: Mapping) -> bool:
+        return business.charges(one["zh"] or one["said"], things)
+
     row = in_their_words.latest(conn, int(query.companies[0]["id"])) or {"words": ()}
-    said = [one if business.charges(one["zh"] or one["said"], things) else None for one in picked]
-    words = [one if business.charges(one["zh"] or one["said"], things) else None for one in row["words"]]
+    words = [one if charged(one) else None for one in row["words"]]
     best, second = (words, []) if things else (words[:1], words[1:2])
     articles = _papers_of(conn, query.companies, scope, official, QUOTED_FROM) if any(words) or picked else []
-    return (any(said) and _quoted(conn, picked, articles)
+    return (any(map(charged, picked)) and _quoted(conn, picked, articles)
             or _chosen(conn, filter(None, best), articles)
             or _quoted(conn, picked, articles)
             or _told_in_chinese(conn, query, (EARNING,), scope, official, things)
