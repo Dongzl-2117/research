@@ -822,6 +822,12 @@ def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
     # 论点下面空着的那条也能摆，小标题就是论点。
     assert put("theses", 管理层做事踏实值得信任=[told["year"], SLOGAN]) == 0
     assert f"公司说 {SLOGAN} 2025年年度报告" in beside_theses(conn, client)
+    # 自动挑不看「利润表分析」这种章，手挑的有人读过，哪一章的都行。
+    rent = "商场店的租金跟着客流往下走，街边店续约的时候不再涨租，两样加起来每家店少付一成。"
+    third = filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
+                  body(QUARTER, 2026, more=f"\n\n## 利润表分析\n\n{rent}"))
+    assert put("words", 关掉的门店=[third, rent, "店租"]) == 0
+    assert f"{rent} <span" in section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
     assert in_their_words.main([]) == 0 and len(asked) == 2
 
 

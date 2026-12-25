@@ -270,8 +270,8 @@ def _answers(conn, paper: Paper, rows: Iterable[Mapping]) -> list[Passage]:
             for row, said in calls.by_company(rows, asks) if len(text := "\n".join(filter(told, said))) >= LEAST]
 
 
-def prose(conn, filing: Filing | Paper) -> list[Passage]:
-    """一份里讲生意的话，按原文的顺序。"""
+def prose(conn, filing: Filing | Paper, *, every: bool = False) -> list[Passage]:
+    """一份里讲生意的话，按原文的顺序。every 是哪一章、哪一行的都给：手挑的有人读过，不用程序替它筛。"""
     rows = conn.execute(
         "SELECT ord, heading, body FROM article_chunks WHERE article_id = %s AND lang = '' ORDER BY ord",
         (filing.id,)).fetchall()
@@ -280,9 +280,9 @@ def prose(conn, filing: Filing | Paper) -> list[Passage]:
     found = []
     for row in rows:
         heading = as_filed(row["heading"] or "")
-        if any(_NOT_TOLD.search(level) for level in heading.split(" › ")):
+        if not every and any(_NOT_TOLD.search(level) for level in heading.split(" › ")):
             continue
-        text = "\n".join(line for line in as_filed(row["body"]).split("\n") if told(line))
+        text = "\n".join(line for line in as_filed(row["body"]).split("\n") if every or told(line))
         if len(text) >= LEAST:
             found.append(Passage(filing, row["ord"], heading, text, row["body"]))
     return found
@@ -671,7 +671,7 @@ def put(
             called_now = title[0] if title else name if at is None else words[at]["name"]
             found = checked(
                 json.dumps({"words": [{"name": called_now, "say": say}]}, ensure_ascii=False),
-                prose(conn, papers[article]) if article in papers else [])
+                prose(conn, papers[article], every=True) if article in papers else [])
             if not found.words:
                 wrong.append(f"{company}第 {article} 篇：{'；'.join(found.wrong)}")
             elif at is None:
