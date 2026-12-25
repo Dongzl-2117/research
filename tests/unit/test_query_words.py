@@ -722,37 +722,40 @@ def test_nothing_but_talk_is_looked_for_as_typed():
 
 
 def _names(text, written):
-    """text 里写到的几个公司名、人名从哪到哪。"""
+    """text 里写到的几个名字从哪到哪。"""
     return [(text.index(name), text.index(name) + len(name)) for name in written.split()]
 
 
-@pytest.mark.parametrize(("typed", "names", "read"), [
-    ("除了苹果谁还有定价权", "苹果", "谁还有定价权"),
-    ("除了 Costco 还有哪家会员店做得好", "Costco", "还有哪家会员店做得好"),
-    ("除了腾讯以外的游戏公司", "腾讯", "游戏公司"),
-    ("除开特斯拉，谁在做自动驾驶", "特斯拉", "谁在做自动驾驶"),
-    ("茅台以外的白酒怎么样", "茅台", "白酒怎么样"),
-    ("除了苹果，段永平还买了什么", "苹果 段永平", "段永平还买了什么"),
-    ("除了卖咖啡，瑞幸还靠什么赚钱", "瑞幸", "瑞幸还靠什么赚钱"),
+@pytest.mark.parametrize(("typed", "firms", "persons", "read"), [
+    ("除了苹果谁还有定价权", "苹果", "", "谁还有定价权"),
+    ("除了 Costco 还有哪家会员店做得好", "Costco", "", "还有哪家会员店做得好"),
+    ("除了腾讯以外的游戏公司", "腾讯", "", "游戏公司"),
+    ("除开特斯拉，谁在做自动驾驶", "特斯拉", "", "谁在做自动驾驶"),
+    ("茅台以外的白酒怎么样", "茅台", "", "白酒怎么样"),
+    ("除了苹果，段永平还买了什么", "苹果", "段永平", "段永平还买了什么"),
+    ("除了段永平，谁看好苹果", "苹果", "段永平", "谁看好苹果"),
+    ("除了卖咖啡，瑞幸还靠什么赚钱", "瑞幸", "", "瑞幸还靠什么赚钱"),
     # 中间没有停顿的，后面那个名字是问的那一家；问的是「谁」，两家就都不要。
-    ("除了游戏腾讯还靠什么赚钱", "腾讯", "腾讯还靠什么赚钱"),
-    ("除了苹果和茅台还有什么好生意", "苹果 茅台", "还有什么好生意"),
-    ("除了腾讯阿里谁还有机会", "腾讯 阿里", "谁还有机会"),
+    ("除了游戏腾讯还靠什么赚钱", "腾讯", "", "腾讯还靠什么赚钱"),
+    ("除了苹果和茅台还有什么好生意", "苹果 茅台", "", "还有什么好生意"),
+    ("除了腾讯阿里谁还有机会", "腾讯 阿里", "", "谁还有机会"),
 ])
-def test_what_the_reader_does_not_want_is_not_looked_for(typed, names, read):
-    assert but(typed, _names(typed, names)) == read
+def test_what_the_reader_does_not_want_is_not_looked_for(typed, firms, persons, read):
+    assert but(typed, _names(typed, firms), _names(typed, persons)) == read
 
 
-@pytest.mark.parametrize(("typed", "names"), [
+@pytest.mark.parametrize(("typed", "firms", "persons"), [
     # 拿掉以后问不出什么。「小米除了手机还做什么」要的几段多半连手机一起写着。
-    ("除了腾讯还有谁", "腾讯"), ("除了茅台还能买什么", "茅台"), ("除了苹果", "苹果"), ("除了苹果，还", "苹果"),
-    ("小米除了手机还做什么", "小米"), ("除了白酒，茅台还卖什么", "茅台"),
-    ("除息日是什么", ""), ("扣除了利息还剩多少", ""), ("把蔚来排除在外谁能赢", "蔚来"), ("除去通胀实际回报有多高", ""),
+    ("除了腾讯还有谁", "腾讯", ""), ("除了茅台还能买什么", "茅台", ""), ("除了苹果", "苹果", ""),
+    ("除了苹果，还", "苹果", ""), ("小米除了手机还做什么", "小米", ""), ("除了白酒，茅台还卖什么", "茅台", ""),
+    ("除了巴菲特，还有谁值得学", "", "巴菲特"), ("除了段永平，谁买了苹果", "苹果", "段永平"),
+    ("除息日是什么", "", ""), ("扣除了利息还剩多少", "", ""), ("把蔚来排除在外谁能赢", "蔚来", ""),
+    ("除去通胀实际回报有多高", "", ""),
     # 「中国以外」说的是海外，「意料之外」不是在挑。
-    ("中国以外的市场哪里好做", ""), ("意料之外的增长从哪来", ""),
+    ("中国以外的市场哪里好做", "", ""), ("意料之外的增长从哪来", "", ""),
 ])
-def test_what_leaves_nothing_to_ask_stays_as_typed(typed, names):
-    assert but(typed, _names(typed, names)) == typed
+def test_what_leaves_nothing_to_ask_stays_as_typed(typed, firms, persons):
+    assert but(typed, _names(typed, firms), _names(typed, persons)) == typed
 
 
 def test_where_the_money_of_a_company_comes_from_is_how_it_earns():
