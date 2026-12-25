@@ -2001,7 +2001,8 @@ def _kept_about(
     things = [forms for _weight, forms in groups]
     articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
-    kept: list[tuple[tuple[int, bool, bool, int], dict]] = []
+    after = {on_subjects.PARTS: 5, RIVALS.name: 6}  # 替别的一块业务挑的、讲对手的，也写到了它：放后面
+    kept: list[tuple[tuple[int, bool, int], dict]] = []
     for table in tables:
         row = in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()}
         for one in row["words"]:
@@ -2011,12 +2012,13 @@ def _kept_about(
             at, moved = business.opens_with(one["zh"] or one["said"], things), in_their_words.moved(one["said"])
             if one["article_id"] in articles and one["name"] != RISKS.name and (
                     near < 3 or titled or at is not None) and (moves or not moved):
-                kept.append(((near if near < 3 or titled else 4, moved, one["name"] == RIVALS.name, at or 0), one))
+                level = near if near < 3 or titled else after.get(on_subjects.subject(one["name"]), 4)
+                kept.append(((level, moved, at or 0), one))
     best = [one for _order, one in sorted(kept, key=lambda one: one[0])]
     also = [one for one in best[1:] if one["article_id"] == best[0]["article_id"] and one["said"] != best[0]["said"]]
     shown = [*best[:1], *also[:1]]
-    # 都不是替它挑的，只是写到了它：照原文的先后。讲对手的总在后面。
-    ranked = any(on_subjects.subject(one["name"]) in (on_subjects.PARTS, RIVALS.name) for one in shown)
+    # 两处都只是写到了它的，照原文的先后。
+    ranked = any(on_subjects.subject(one["name"]) in after for one in shown)
     return _quoted(conn, shown, list(articles.values()), as_written=not ranked)[:1]
 
 

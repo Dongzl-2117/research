@@ -1224,10 +1224,10 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     # 同一份文件里还有一处讲它的，一起摆。
     both = ("授权", ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。"), ("引流", at_cost, "积木按成本价卖。")
     assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
-    # 替积木挑的先看到，写在哪一节都一样，中文也照这个先后。只是写到积木的照原文的先后，讲对手的放后面。
+    # 替积木挑的先看到，写在哪一节都一样，中文也照这个先后。只是写到积木的照原文的先后，讲别的一块业务的、讲对手的在后。
     first, second = (at_cost, "积木按成本价卖。"), (does[1], "积木和玩具，公司都做。")
     for names, ahead in ((("业务：积木", "生意"), first), (("生意", "业务：积木"), second), (("长处", "生意"), second),
-                         (("长处", "对手"), first)):
+                         (("长处", "对手"), first), (("业务：毛绒", "生意"), second), (("对手", "业务：毛绒"), second)):
         picked = [(name, *one) for name, one in zip(names, (first, second), strict=True)]
         text, = shown("泡泡玛特 积木", *picked, table=on_subjects)
         after = second if ahead == first else first
