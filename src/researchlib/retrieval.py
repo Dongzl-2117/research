@@ -3677,8 +3677,9 @@ def score_rows(
             # 名人语录在打分时多半算没讲生意。问的就是他怎么说，他说这件事的话不打那个对折。
             mult *= factors.get(None if his and mechanism == 0 else mechanism, 1.0)
         age = _age_days(row.get("published_at"), now=context.as_of)
-        if query.today and age is not None:
-            oldest, newer, days = RECENT if query.recent else TODAY
+        lately = RECENT if query.recent else TODAY if query.today else None
+        if lately and age is not None:
+            oldest, newer, days = lately
             mult *= oldest + newer * math.exp(-age / days)
         if filed is not None:
             mult *= filing_factor(query, body, row.get("published_at"), newest.get(series(title)), tables=tables)
@@ -3800,7 +3801,7 @@ ACTING = 1.2
 # 问「最近」的，和问「还卖得动吗」这种眼下的事的（Query.today），旧文章往后排：很久以前登的打几折，今天登的多多少，
 # 过多少天多出来的只剩三成七。
 RECENT = (0.55, 0.9, 400)
-TODAY = (0.75, 0.45, 800)
+TODAY = (0.8, 0.35, 900)
 # 问两样东西有什么不一样的，「区别、不同、差别、不一样」这一组词的分量。把两家放在一起讲的，常常一个字不提「不同」，
 # 别处顺口写着「不同」的倒很多：算足（1）时「开市客和山姆」第一页丢掉讲毛利、会员费差在哪里的三段；不到 0.1，
 # 「茅台和五粮液」当面问当面答的那段掉到第八。10 组对比的问法、五种分量在正式库上逐段读过，这个数最好。

@@ -380,6 +380,33 @@ def test_one_line_post_ranks_below_a_paragraph_that_says_something(monkeypatch):
     assert max(unweighted, key=lambda p: p.score).article_id == 1
 
 
+def test_a_question_about_today_puts_what_was_written_lately_first(monkeypatch):
+    from researchlib import retrieval
+    from researchlib.retrieval import ScoreContext, Term, score_rows
+    from researchlib.web.queries import Scope
+
+    monkeypatch.setattr(retrieval, "_corpus_stats", lambda _conn: (1000, 300))
+    base = dict(heading="", title="笔记", source_id="synthetic", lang="", ord=0)
+    said = "开市客的会员费又涨了，会员没有走，货价还是贴着成本卖，"
+    rows = [
+        dict(base, article_id=1, published_at=datetime(2016, 6, 1, tzinfo=SHANGHAI),
+             body=said * 2 + "店里人不少，停车场也满。" * 2),
+        # 新的这一段写得淡一点，不看时候的话排在后面。
+        dict(base, article_id=2, published_at=datetime(2026, 6, 1, tzinfo=SHANGHAI),
+             body=said + "店里人不少，停车场也满。" * 4),
+    ]
+    terms = [Term("会员费", "word", 0, forms=["会员费"], idf=3.0)]
+
+    def first(**asked):
+        found = score_rows(
+            None, _query(raw="会员费", terms=terms, **asked), rows, scope=Scope(source_ids=["synthetic"]),
+            context=ScoreContext(300, [], [], {}, as_of=datetime(2026, 7, 1, tzinfo=SHANGHAI)))
+        return max(found, key=lambda one: one.score).article_id
+
+    assert first() == 1
+    assert first(today=True) == 2
+
+
 def test_small_corpus_does_not_trust_sampled_lexeme_frequency():
     # 5 万块以下块数按实数计，词频也必须实数。导入中途的 ANALYZE 不能参与 IDF。
     assert EXACT_STATS_BELOW == 50_000

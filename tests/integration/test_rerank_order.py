@@ -1,7 +1,7 @@
 """搜索页最后一步：小模型把问题和每条先摆的几句放在一起读过，在这一页里再排一遍。真实数据库、合成资料、假的小模型。"""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import unescape
 from itertools import groupby
 
@@ -41,9 +41,9 @@ def library(conn, settings):
     """返回（存一篇的函数，打开搜索页、按先后列出是哪几篇的函数）。"""
     source = next(item for item in load_sources(settings.sources_path) if item.id == "fangwei-mp")
 
-    def store(key, body):
+    def store(key, body, day=datetime(2026, 1, 5, tzinfo=UTC)):
         store_documents(conn, source=source, docs=[ParsedDoc(
-            key, "随手记", datetime(2026, 1, 5, tzinfo=UTC), body, {"format": "markdown"}, [],
+            key, "随手记", day, body, {"format": "markdown"}, [],
         )], data_dir=settings.data_dir, archive_files=1, images_in_archive=0, errors=[])
         conn.commit()
         return conn.execute("SELECT id FROM articles WHERE external_id=%s", (key,)).fetchone()["id"]
@@ -76,6 +76,20 @@ def test_the_page_follows_what_the_model_read(library):
     # 只在一篇里找的，要的是每一处，不读。
     reader.asked.clear()
     assert search(article=str(answer)) and not reader.asked
+
+
+def test_asked_about_today_an_old_answer_has_to_be_much_better(library):
+    store, search = library
+    today = datetime.now(UTC)
+    old = store("old", "仓储会员店这一年开得慢了，老店的客人倒是没少，会员费照收，赚钱不成问题。",
+                today - timedelta(days=3000))
+    new = store("new", "今年仓储会员店又开了二十家，续费的人比去年多，赚钱比去年容易。", today - timedelta(days=30))
+    rerank.use_scorer(Reader(老店=2.0, 续费=1.0))
+    assert search("仓储会员店为什么赚钱") == [old, new]
+    assert search("仓储会员店还能不能赚钱") == [new, old]
+    # 答得好得多的，旧的也在前面。
+    rerank.use_scorer(Reader(老店=5.0, 续费=1.0))
+    assert search("仓储会员店还能不能赚钱") == [old, new]
 
 
 def test_the_place_the_model_likes_best_in_the_passage_is_the_one_shown(library):
