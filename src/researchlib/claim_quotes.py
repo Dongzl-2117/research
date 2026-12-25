@@ -1,9 +1,9 @@
-"""公司页「主要论点」的分歧写着「某某认为……」，底下摆他正好在说这件事的那一句原话。
+"""公司页「主要论点」底下摆的原话，讲的是另一件事的，换成那一篇里正好在说这条论点的一句。
 
 判断抽出来的时候，一篇文章对一家公司只留一句原话（``company_views.quote``），讲的常是那篇里的另一件事：Meta 的一条分歧
 写着 Ben Thompson 认为 TikTok 抢走了一大块，底下摆的却是他夸 Meta 广告的一句，正文里明明有「他们太执着于自己社交网络的
-身份，结果让 TikTok 拿走了那么大一块」。这里拿「认为」后面那句话，让随代码走的小模型（``rerank``，不联网、不花钱）到那一
-篇里一句一句比，挑最像在说它的。
+身份，结果让 TikTok 拿走了那么大一块」。这里拿要说的那句话，让随代码走的小模型（``rerank``，不联网、不花钱）到那一篇里
+一句一句比，挑最像在说它的。分歧里点了名的，照「某某认为」后面那句话比；别的认同这条论点的，照论点的判断比，要求严一些。
 
 - 原话照正文逐字取，一句太长的取挨着的几个分句。英文的从译文回执里成对取，页面上中文在上、英文小字在下。
 - 别人的话不要：采访里只挑出处写的那个人说的；整段引用的文章、他贴的图里别人写的、帖子里读者问的、一句里大半在引号里的，
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from types import SimpleNamespace
 
 from researchlib import cited, quote_chinese, rerank, speakers
@@ -34,6 +34,15 @@ LEAST = 2.0
 CLOSER = 1.5
 # 原来那句是他引别人的（``cited``）、图里别人写的，按低这么多分算：他自己有一句差不多的，摆他自己的。
 QUOTED = 3.0
+# 分歧里没点名的，照论点的判断比。小模型分不清那句站哪一边、讲的是不是别家，存之前又没有人逐句读，所以严一些：原来
+# 那句不到 OFF 才换，换的要到 SAYS。12-25 照这两条在 64 家上试出 138 句，读下来 130 句换得对；放到 3 分，十句里要错
+# 一两句。
+OFF = 1.5
+# 底下摆得出来的不到这么多句，没摆出来的那几篇也挑一句。
+ENOUGH = 4
+# 同一个作者常把一句话写进好几篇。和底下已经摆着的有这么多个字连着一样，就不再挑它；英文的按字母数。
+REPEATED = 12
+REPEATED_ENGLISH = 40
 # 最像的是挨着的两句，其中一句自己就差不到这么多：只摆那一句。另外一句短的不算，它说的常是别的事。
 NEAR = 0.8
 # 两句挨着、合起来不超过这么多个字的，也当一句比：前一句是「我不这么看」，后一句才是理由。中文一句超过这么多个字的，
@@ -51,6 +60,9 @@ _HEADER = re.compile(r"[\s#>*-]*(?:title|author|date|url|source|标题|作者|�
 _CLAUSE = re.compile(r"(?<=[，；,;])")
 # 切出来的句子头上带着的逗号、尾上带着的半个括号。
 _LOOSE = "，。、；：,;: \n"
+# 一条一条列着写的，头上的「3、」「•」；括号里的话切成了几句，头上、尾上的半个括号。
+_COUNTED = re.compile(r"(?:[•·●▪]|[（(]?\d{1,2}(?:[、）)]|[.．](?!\d))|[（(](?!.*[）)]))\s*", re.S)
+_CUT_OFF = re.compile(r"[（(][^（(）)]*\Z")
 _LEADS_ON = re.compile(r"[?？:：][”’」』）)\]]*$")
 
 Reading = Callable[[str, Sequence[str]], "list[float] | None"]
@@ -65,9 +77,29 @@ def claims(disagreement: str | None) -> dict[int, str]:
     return found
 
 
+def _asked(thesis: dict, shown: Collection[int]) -> list[tuple[int, str, bool]]:
+    """这条论点要替哪几篇挑：（编号, 照哪句话比, 是不是分歧里点了名的）。shown 是现在底下摆着原话的几篇。
+
+    没点名的只挑认同的：说法两样的那几篇里，和这条论点最像的一句多半是在转述对方。
+    """
+    disagreement, judgment = thesis.get("disagreement") or "", str(thesis.get("judgment") or thesis["title"])
+    named = {int(ref) for ref in _REF.findall(disagreement)}
+    asked = [(ref, claim, True) for ref, claim in claims(disagreement).items()]
+    for ref in thesis.get("for") or []:
+        if ref not in named and (ref in shown or len(shown) < ENOUGH):
+            asked.append((ref, judgment, False))
+    return asked
+
+
 def _others(text: str) -> bool:
     """大半在引号里：转述别人的话，不能当成他说的。"""
     return 2 * sum(map(len, _QUOTED.findall(text))) > len(text)
+
+
+def _bare(text: str) -> str:
+    text = text.lstrip(_LOOSE)
+    counted = _COUNTED.match(text)
+    return _CUT_OFF.sub("", text[counted.end():] if counted else text).rstrip("，、；,; \n")
 
 
 def _clauses(sentence: str) -> list[str]:
@@ -145,7 +177,7 @@ def candidates(conn, settings: Settings, view: dict, article: dict) -> list[tupl
         if paragraph:
             paragraph[0] = _without_name(*paragraph[0], names)
         for quote, chinese in _windows(paragraph):
-            quote = quote.lstrip(_LOOSE).rstrip("，、；,;（( \n")
+            quote, chinese = _bare(quote), _bare(chinese)
             key = cited.letters(quote)
             if len(key) < SHORTEST or not quote_ok(quote) or key in borrowed:
                 continue
@@ -159,27 +191,42 @@ def candidates(conn, settings: Settings, view: dict, article: dict) -> list[tupl
     return list(found.values())
 
 
+def _again(quote: str, others: Iterable[str]) -> bool:
+    """这句话已经摆着了：和 others 里的一句有一长串字一模一样，或者整句都在里面。"""
+    own = cited.letters(quote)
+    run = REPEATED_ENGLISH if own.isascii() else REPEATED
+    parts = [own[at : at + run] for at in range(max(1, len(own) - run + 1))]
+    return any(part in other for other in map(cited.letters, others) for part in parts)
+
+
 def _read(claim: str, texts: Sequence[str]) -> list[float] | None:
     """小模型给每一句打分。机器忙，一秒没读完的再读一次，还不行就算了。"""
     marks: list[float] = []
     for at in range(0, len(texts), BATCH):
         part = texts[at : at + BATCH]
-        fresh = rerank.begin(claim, part)() or rerank.begin(claim, part)()
-        if fresh is None:
+        for _turn in range(2):
+            fresh = rerank.begin(claim, part)()
+            if fresh and None not in fresh:
+                break
+        else:
             return None
         marks += fresh
     return marks
 
 
 def closer(
-    claim: str, now: str, found: Sequence[tuple[str, str]], read: Reading = _read, *, quoted: bool = False
+    claim: str, now: str, found: Sequence[tuple[str, str]], read: Reading = _read, *, quoted: bool = False,
+    least: float = LEAST,
 ) -> tuple[str, str] | None:
-    """比现在摆的这句（now，中文）明显更像在说 claim 的一句。没有就交回 None。quoted：现在这句是他引别人的。"""
+    """比现在摆的这句（now，中文）明显更像在说 claim 的一句，至少要到 least 分。没有就交回 None。
+
+    quoted：现在这句是他引别人的。
+    """
     marks = read(claim, [now or "无", *(chinese or quote for quote, chinese in found)]) if found else None
     if not marks:
         return None
     mark, top = marks[0] - QUOTED * quoted, max(marks[1:])
-    if top < LEAST or (now and (mark >= SAYS or top < mark + CLOSER)):
+    if top < least or (now and (mark >= SAYS or top < mark + CLOSER)):
         return None
     best = found[marks[1:].index(top)][0]
     near = [one for one, mark in zip(found, marks[1:], strict=True) if mark >= top - NEAR and one[0] in best]
@@ -187,26 +234,35 @@ def closer(
 
 
 def find(conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict]) -> list[dict]:
-    """给写了分歧的论点填上 said，原来的先去掉。交回换了的每一处，好拿来读。views 是 ``theses.views_for`` 的结果。"""
+    """给论点填上 said，原来的先去掉。交回换了的、补上的每一处，好拿来读。
+
+    theses 的 evidence 是页面上现在摆的几句，views 是 ``theses.views_for`` 的结果。
+    """
     by_id = {view["article_id"]: view for view in views}
-    read: dict[int, tuple[dict, list[tuple[str, str]]]] = {}
+    articles: dict[int, dict] = {}
+    sentences: dict[int, list[tuple[str, str]]] = {}
     changed = []
     for thesis in theses:
         thesis.pop("said", None)
-        shown = dict(line.split("：", 1) for line in thesis.get("evidence") or [] if "：" in line)
-        for ref, claim in claims(thesis.get("disagreement")).items():
+        lines = (line.split("：", 1) for line in thesis.get("evidence") or [] if "：" in line)
+        shown = {int(ref.removeprefix("v")): quote for ref, quote in lines}
+        for ref, claim, named in _asked(thesis, shown):
             view = by_id.get(ref)
             if view is None:
                 continue
-            if ref not in read:
-                article = quote_chinese.reading(conn, ref)
-                read[ref] = article, candidates(conn, settings, view, article)
-            article, texts = read[ref]
-            now = shown.get(f"v{ref}", "")
+            article = articles[ref] = articles.get(ref) or quote_chinese.reading(conn, ref)
+            now = shown.get(ref, "")
             chinese = quote_chinese.chinese_of(now, article["segments"]) if now else ""
-            others = now and (cited.label(conn, now, article) or quote_chinese.in_picture(now, article))
-            picked = closer(claim, chinese or now, texts, quoted=bool(others))
+            if not named and now and not ((mark := _read(claim, [chinese or now])) and mark[0] < OFF):
+                continue
+            if ref not in sentences:
+                sentences[ref] = candidates(conn, settings, view, article)
+            others = named and now and (cited.label(conn, now, article) or quote_chinese.in_picture(now, article))
+            beside = [quote for other, quote in shown.items() if other != ref]
+            found = [one for one in sentences[ref] if named or not _again(one[0], beside)]
+            picked = closer(claim, chinese or now, found, quoted=bool(others), least=LEAST if named else SAYS)
             if picked:
+                shown[ref] = picked[0]
                 thesis.setdefault("said", {})[str(ref)] = list(picked)
                 changed.append({"title": thesis["title"], "ref": ref, "claim": claim, "now": chinese or now,
                                 "quote": picked[0], "chinese": picked[1]})

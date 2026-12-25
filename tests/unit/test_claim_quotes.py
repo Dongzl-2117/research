@@ -67,3 +67,49 @@ def test_one_paragraph_of_a_translation_pairs_up_sentence_by_sentence():
         ("Rain does not matter.", "下不下雨不要紧。")]
     # 没译出来、还放着英文的那一段不要。
     assert qc.sentence_pairs(source, source) == []
+
+
+def test_articles_no_one_argues_with_are_read_against_the_argument_itself():
+    thesis = {"title": "雨伞会涨价", "judgment": "布料贵了，雨伞会涨价",
+              "disagreement": "v12（王小明）认为雨伞会涨价，因为布料贵；v18 认为不会",
+              "for": [12, 15, 16], "against": [18, 19], "mixed": [20]}
+    # 点了名的各照各的话比；没点名的只挑认同的。底下已经摆够了的，只看摆着的那几篇。
+    named = [(12, "雨伞会涨价，因为布料贵", True), (18, "不会", True)]
+    judged = [(15, "布料贵了，雨伞会涨价", False), (16, "布料贵了，雨伞会涨价", False)]
+    assert cq._asked(thesis, {12, 15}) == named + judged
+    assert cq._asked(thesis, {12, 15, 18, 19}) == named + judged[:1]
+    assert cq._asked({"title": "雨伞会涨价", "for": [15]}, set()) == [(15, "雨伞会涨价", False)]
+
+
+def test_numbers_and_dots_of_a_list_are_left_off():
+    for mark in ("3、", "• ", "，", "（1）", "2. ", "（"):
+        assert cq._bare(mark + "布料贵了，雨伞会涨价") == "布料贵了，雨伞会涨价"
+    assert cq._bare("雨伞会涨价，是布料贵了（布料不是雨伞，是原料") == "雨伞会涨价，是布料贵了"
+    # 数字本身不动，有头有尾的括号也不动。
+    for text in ("3.5 米的布", "2026 年布料贵了", "12 米的布", "（王小明）布料贵了", "布料贵了（约两成）"):
+        assert cq._bare(text) == text
+
+
+def test_a_stricter_mark_can_be_asked_for():
+    found = [("布料贵了，雨伞要涨价。", "")]
+    assert cq.closer("雨伞会涨价", "", found, _marks(布料=4.0)) == found[0]
+    assert cq.closer("雨伞会涨价", "", found, _marks(布料=4.0), least=cq.SAYS) is None
+
+
+def test_a_busy_machine_is_asked_twice(monkeypatch):
+    """有一句没读完就再读一次，还不行这一条先不换，等下一晚。"""
+    turns = [[1.0, None], [1.0, 2.0], [3.0, None], None]
+    monkeypatch.setattr(cq.rerank, "begin", lambda _claim, _part: lambda: turns.pop(0))
+    assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) == [1.0, 2.0]
+    assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) is None and not turns
+
+
+def test_a_sentence_already_shown_is_recognised_in_another_article():
+    shown = ["王小明说过：好公司的生意要简单，看得懂，赚得到真钱。",
+             "The best business is one that needs very little capital to grow."]
+    assert cq._again("好公司的生意要简单，看得懂，赚得到真钱，这样才拿得住。", shown)
+    assert cq._again("生意要简单", shown)
+    assert not cq._again("好公司的生意不一定好懂，要多看几年。", shown)
+    assert cq._again("He added: “The best business is one that needs very little capital to grow.”", shown)
+    # 英文里几个词碰巧一样不算。
+    assert not cq._again("The best business is one with a brand people love.", shown)

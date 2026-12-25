@@ -105,3 +105,40 @@ def test_api_markdown_links_point_at_site_articles():
         "![chart](../2015/chart.png) and [spaced](https://investment.zldong.com/articles/23050).\n\n"
         "```\n[in code](../2015/aggregation-theory.md)\n```"
     )
+
+
+def test_full_addresses_of_articles_in_the_library_open_here():
+    """归档时没收着的几篇、订阅来的，写的是官网的完整网址；公众号文章互相引的是微信的地址。库里有的点开就在站内。"""
+    from researchlib.mdlinks import link_markdown_articles
+
+    here, gone = "a1" * 16, "b2" * 16
+    index = MdIndex([{"id": 28611, "external_id": "2022/ai-homework"}], {here: 26109})
+    wechat = "https://mp.weixin.qq.com/s?__biz=MzU=&mid=22&idx=1&sn={}&chksm=fd97#rd"
+    body = (
+        "See [AI Homework](https://stratechery.com/2022/ai-homework/), "
+        "[a part of it](http://www.stratechery.com/2022/AI-Homework?utm=mail#part), "
+        "[not archived](https://stratechery.com/2022/not-here/), [members](https://stratechery.com/membership/), "
+        "[elsewhere](https://example.com/2022/ai-homework/).\n\n"
+        f"[小数据]({wechat.format(here)})、[没收的那篇]({wechat.format(gone)})"
+    )
+    html = prepare_body_html(body, "Later", {}, None, index, "2023")
+    assert html.count('href="/articles/28611"') == 2 and html.count('href="/articles/26109"') == 1
+    for kept in ("https://stratechery.com/2022/not-here/", "https://stratechery.com/membership/",
+                 "https://example.com/2022/ai-homework/", gone):
+        assert kept in html
+    assert "未收录" not in html and here not in html
+
+    linked = link_markdown_articles(body, index, "2023", "https://investment.zldong.com")
+    assert "[AI Homework](https://investment.zldong.com/articles/28611)" in linked
+    assert "[小数据](https://investment.zldong.com/articles/26109)" in linked
+    assert "[not archived](https://stratechery.com/2022/not-here/)" in linked and gone in linked
+
+
+def test_an_articles_own_address_is_not_looked_up():
+    """归档头里写着这一篇自己的地址，每篇都有：没有别的链接就不查库。"""
+    from researchlib.mdlinks import index_for
+
+    own = "c3" * 16
+    body = (f"# 标题\n\n- 作者：某报\n- sn：`{own}`\n"
+            f"- 原链接：https://mp.weixin.qq.com/s?__biz=MzU=&mid=2&idx=1&sn={own}&chksm=1\n\n正文。")
+    assert index_for(None, "latepost", body, "") is None

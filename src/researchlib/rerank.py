@@ -6,7 +6,7 @@
 
 模型是现成的小模型拿人工判过的分接着教的，跟着代码走（仓库最外面的 ``rerank_model/``：一张 int8 的 ONNX 图和一份词表），
 在网站进程里用 CPU 算，不联网、不花钱。它从哪来、怎么教、怎么换，见 docs/retrieval.md「小模型再读一遍」。没装
-onnxruntime、模型读不出来、机器正忙算不完，都返回 None，页面照原来的先后排，不报错。
+onnxruntime、模型读不出来，页面照原来的先后排，不报错；机器正忙没读完的那几段留在原来的位置。
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ MOST_CHARS = 1600
 # 几个线程各读各的，一次一段：比一个会话开几个线程快一半，比两段两段地读快一成半（Mac mini 的虚拟机上量的）。
 # 两段一起读，分还会跟着旁边那一段变：8 位的图按这一批里最大最小的数定刻度。
 WORKERS = 4
-# 到这么多秒还没读完，这次就不重排。
+# 等这么多秒。还没读完的那几段，这次留在原来的位置。
 DEADLINE_S = 1.0
 CACHED = 20000
 # 装好先读这两段：前一段答得上，后一段不相干，分至少差这么多（平常差 14 分）。拉不开就是这台机器上算不对：
@@ -52,7 +52,8 @@ APART = 5.0
 _BOS, _EOS, _UNKNOWN = 2, 1, 3
 _BREAKS = re.compile(r"(\n{1,31}|\t{2,31})")
 
-Marks = Callable[[], "list[float] | None"]
+# 每段的分。到时候还没读完的那一段是 None；一段都没读完、读不了，整个是 None。
+Marks = Callable[[], "list[float | None] | None"]
 Scorer = Callable[[str, Sequence[str], "float | None"], Marks]
 
 
@@ -198,16 +199,18 @@ class Reader:
         for key in sorted(written, key=lambda key: -len(written[key])):
             reading[key] = self._start(key, written[key])
 
-        def read() -> list[float] | None:
+        def read() -> list[float | None] | None:
             _done, late = wait(reading.values(), timeout=max(0.0, started + limit - time.monotonic()))
             for future in late:
                 future.cancel()
-            if late or any(future.cancelled() for future in reading.values()):
+            # 正在读的那一份也可能是别的请求叫它读的，被那边取消了。
+            missed = {key for key, future in reading.items() if future in late or future.cancelled()}
+            if missed:
                 # 给了时限的是顺带多读的几处，机器忙时读不完很平常。
                 level = logging.WARNING if within is None else logging.INFO
-                logger.log(level, "重排：%.1f 秒没读完 %s 段，这次照原来的", limit, len(reading))
-                return None
-            return [known[key] if key in known else reading[key].result() for key in keys]
+                logger.log(level, "重排：%.1f 秒里 %s 段有 %s 段没读完", limit, len(keys), len(missed))
+            marks = [None if key in missed else known[key] if key in known else reading[key].result() for key in keys]
+            return None if missed.issuperset(keys) else marks
 
         return read
 
@@ -241,8 +244,8 @@ def load() -> Scorer | None:
 
 
 def begin(question: str, passages: Sequence[str], within: float | None = None) -> Marks:
-    """开始读，返回等它读完的函数：每段答没答上，越大越答得上，同一个问题里才能比；读不了、within 秒（不给的照
-    DEADLINE_S）没读完是 None。"""
+    """开始读，返回等它读完的函数：每段答没答上，越大越答得上，同一个问题里才能比。within 秒（不给的照 DEADLINE_S）
+    里没读完的那段是 None，读不了、一段都没读完整个是 None。"""
     scorer = load() if passages else None
     if scorer is None:
         return lambda: None

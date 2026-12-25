@@ -33,7 +33,7 @@ from typing import Any
 
 from researchlib.boilerplate import clean_article
 from researchlib.config import Settings
-from researchlib.mdlinks import canonical_body_html, finish_html, load_md_index
+from researchlib.mdlinks import canonical_body_html, finish_html, index_for
 from researchlib.present_text import polish_display_text
 from researchlib.render import images_placed_by_estimate, sanitize_html
 from researchlib.sources import load_sources
@@ -392,9 +392,7 @@ def load_article_texts(conn, settings: Settings, article_id: int) -> ArticleText
     if translation is None or not translation["body_html"]:
         return None
     zh_blob = translation["body_html"] or ""
-    link_index = None
-    if ".md" in (article["body_md"] or "").lower() or ".md" in zh_blob.lower():
-        link_index = load_md_index(conn, article["source_id"])
+    link_index = index_for(conn, article["source_id"], article["body_md"] or "", zh_blob)
     source = next(
         (item for item in load_sources(settings.sources_path) if item.id == article["source_id"]),
         None,

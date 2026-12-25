@@ -578,7 +578,8 @@ def renewed(
         for one in found.words:
             was, date = marked[one["about"]], dates[one["article_id"]]
             if date > was["date"]:
-                fresh[one["about"]] = {**one, "about": was["about"], "date": date}
+                same_place = {key: was[key] for key in ("about", "by_hand") if key in was}
+                fresh[one["about"]] = {**one, **same_place, "date": date}
             else:
                 wrong.append(f"「{one['name']}」抄的这句没有原来那句晚")
         if not wrong:
@@ -610,6 +611,14 @@ def renewed(
     looked = [{"name": one["name"], "said": one["said"], "look": str(look.get(mark) or "")}
               for mark, one in marked.items()]
     return now, {**why, "kept": gist, "left": left, "looked": looked}, wrong
+
+
+def with_dates(conn, words: Sequence[Mapping], zone: str) -> list[dict]:
+    """每一处写上出自的那一份是哪天出的（date，renewed 要看）：手挑的（put）没有记。那一份已经不在了的不要。"""
+    ids = [one["article_id"] for one in words]
+    dates = {one.id: day_key(one.published_at, zone)
+             for load in (books.load, books.papers) for one in load(conn, article_ids=ids)} if ids else {}
+    return [{**one, "date": dates[one["article_id"]]} for one in words if one["article_id"] in dates]
 
 
 def swapped(before: Sequence[Mapping], now: Sequence[Mapping]) -> list[str]:
@@ -770,7 +779,8 @@ def put(
     """几家摆着的那份里，有几处换成手挑的原话，别的几处照旧，不调模型。返回各家换好以后是哪几处。
 
     picks 是 {公司: {原来的小标题: [文章编号, 照抄的原话, 新的小标题]}}，小标题不变的不写后面那个，同名的第二处写「长处
-    .2」；「公司说」的小标题是论点的标题，公司没讲到、空着的那条也能摆。原话在那一篇里逐字找，有一处找不到，一家也不动。
+    .2」。原来没有的也能添（part.under）：「公司说」公司没讲到、空着的那条，小标题就是论点的标题；搜索里答的几样，空着的
+    那一样、没挑过的一块业务（「业务：CUDA」）。原话在那一篇里逐字找，有一处找不到，一家也不动。
     年报里的一句后来不算数了（1 月说「可能停」，10 月说「定下来做完」），照新的那份换掉它；整家重挑，别的几处也跟着变。
     """
     ready, wrong = {}, []
@@ -786,7 +796,8 @@ def put(
         gone = []
         for name, (article, say, *title) in chosen.items():
             at = next((at for at, each in enumerate(called) if name in each), None)
-            if at is None and name not in row.get("theses", ()):
+            about = part.under(row, name) if at is None else words[at]["about"]
+            if at is None and not about:
                 wrong.append(_unknown(part, company, [name], row, drafts))
                 continue
             called_now = title[0] if title else name if at is None else words[at]["name"]
@@ -795,14 +806,18 @@ def put(
                 prose(conn, papers[article], every=True) if article in papers else [])
             if not found.words:
                 wrong.append(f"{company}第 {article} 篇：{'；'.join(found.wrong)}")
-            elif at is None:
-                words.append({**found.words[0], "about": row["theses"].index(name) + 1})
-                learn.append("")
-            else:
-                old = words[at]
-                gone.append({"name": old["name"], "said": old["said"], "about": old["about"], "learn": learn[at],
-                             "why": "读过以后换掉的"})
-                words[at], learn[at] = {**found.words[0], "about": old["about"]}, ""
+                continue
+            one = {**found.words[0], "about": about, "by_hand": True}
+            if at is None:
+                last = sum(each["about"] <= about for each in words)  # 添在它那一样的末尾
+                words.insert(last, one)
+                learn.insert(last, "")
+                called.insert(last, set())
+                continue
+            old = words[at]
+            gone.append({"name": old["name"], "said": old["said"], "about": old["about"], "learn": learn[at],
+                         "why": "读过以后换掉的"})
+            words[at], learn[at] = one, ""
         ready[company] = row, words, {  # 换上去的是新的一句，译成中文从头试起
             **row["stats"], "kept": learn, "left": [*row["stats"].get("left", ()), *gone], "tries": 0}
     if wrong:
@@ -1038,7 +1053,7 @@ def present(conn, row: Mapping | None, company: str, zone: str) -> dict | None:
 
 class Part(NamedTuple):
     """这条命令挑的一样东西：失败记在哪一类、存在哪张表、说明是第几版、叫什么、摆在哪（译的人看）、一家大约交回多少
-    token、要挑哪几家、怎么挑一家。"""
+    token、要挑哪几家、怎么挑一家；手工添一处的，这个小标题算在第几件要紧的事下面，0 是不能添。"""
 
     kind: str
     table: str
@@ -1048,6 +1063,7 @@ class Part(NamedTuple):
     output: int
     waiting: Callable[..., list[dict]]
     handle: Callable[..., str]
+    under: Callable[[Mapping, str], int] = lambda _row, _name: 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1057,10 +1073,10 @@ def main(argv: list[str] | None = None) -> int:
         "words": Part(KIND, TABLE, VERSION, "公司自述", ABOUT, OUTPUT, waiting, handle),
         "theses": Part(
             on_theses.KIND, on_theses.TABLE, on_theses.VERSION, "论点下面的「公司说」", on_theses.ABOUT,
-            on_theses.OUTPUT, on_theses.waiting, on_theses.handle),
+            on_theses.OUTPUT, on_theses.waiting, on_theses.handle, on_theses.under),
         "subjects": Part(
             on_subjects.KIND, on_subjects.TABLE, on_subjects.VERSION, "搜索里公司答的五样", on_subjects.ABOUT,
-            on_subjects.OUTPUT, on_subjects.waiting, on_subjects.handle)}
+            on_subjects.OUTPUT, on_subjects.waiting, on_subjects.handle, on_subjects.under)}
     parser = argparse.ArgumentParser(
         description="从财报里挑公司自己的话（调模型）：公司页「公司自述」，论点下面的「公司说」，搜索里答五样的原话")
     parser.add_argument("--company", action="append", default=[], help="只挑这家（中文名），可重复")
@@ -1081,8 +1097,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--put", metavar="文件",
         help="不挑，把摆着的几处换成手挑的原话，别的几处照旧；写明是哪一样（--only）。文件是 JSON：{公司: {小标题: "
-             "[文章编号, 照抄的原话, 新的小标题]}}，小标题不变的不写后面那个，写「-」从标准输入读。英文的接着配中文"
-             "（调模型）；加 --draft 是换刚试挑的里面的")
+             "[文章编号, 照抄的原话, 新的小标题]}}，小标题不变的不写后面那个，写「-」从标准输入读。没挑过的一块业务"
+             "写「业务：CUDA」，是添上去。英文的接着配中文（调模型）；加 --draft 是换刚试挑的里面的")
     llm_batch.add_arguments(parser, "挑")
     args = parser.parse_args(argv)
     llm_batch.check_arguments(args)
@@ -1105,7 +1121,7 @@ def main(argv: list[str] | None = None) -> int:
         picks = json.loads(sys.stdin.read() if args.put == "-" else Path(args.put).read_text(encoding="utf-8"))
         with prepare(settings) as conn:
             for company, now in put(conn, wanted[0], picks, drafts=args.draft).items():
-                print(f"{wanted[0].title}：{company}换了 {len(picks[company])} 处，现在是：{'、'.join(now)}")
+                print(f"{wanted[0].title}：{company}手挑的 {len(picks[company])} 处摆上了，现在是：{'、'.join(now)}")
         args.company = list(picks)
         return _fill(settings, args, wanted[0])
     if args.promote:

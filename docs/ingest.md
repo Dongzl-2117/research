@@ -442,6 +442,8 @@ docker compose exec app research-doc-tree --source linwenfeng-feishu
 
 页面是 `/sources/linwenfeng-feishu/tree`。飞书不进首页按天（`timeline: false`）。文章里的相对 `.md` 链接渲染时改成 `/articles/<id>`；库里没有的去掉链接，标「未收录」。`__token` 对得上时，文件名改了也能连上。
 
+写着完整网址的也认（`mdlinks.MdIndex.page`）：Stratechery 的归档只把导出时收着的几篇写成相对链接，订阅来的、当时缺的写的是官网的地址，照里面的「年/名字」找；公众号文章互相引的全是微信的地址，照 `sn` 找。库里有那一篇的在站内打开，没有的照旧去原来的网站。12-25 数过：晚点有 554 篇、1,424 处这样的链接，Stratechery 云端副本的 1,467 篇里有 1,735 处。微信的短地址（`/s/一串字`）和订阅来的 Stratechery 文章里经跟踪网站跳转的链接看不出指到哪一篇，还是原样。
+
 内嵌的电子表格导出来只有占位文字，要从飞书重新导出才能补。
 
 feishu2md 把飞书的高亮块导成 GitHub 提示框：引用块第一行是 `> [!NOTE]`（还有 TIP、IMPORTANT、WARNING、CAUTION）。标记不算正文：转纯文本、切段落块时去掉，文章页显示成普通引用块。迁移 `022_alert_markers.sql` 清掉已入库正文纯文本里的标记；已有的段落块不重切，块里留着标记不影响检索。

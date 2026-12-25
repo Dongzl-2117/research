@@ -125,6 +125,11 @@ def titles(row: Mapping | None) -> list[str]:
     return [title for one in (row or {}).get("theses") or [] if (title := _title(one))]
 
 
+def under(row: Mapping, name: str) -> int:
+    """手挑的一处配给第几条论点，没有这条的是 0。"""
+    return row["theses"].index(name) + 1 if name in row["theses"] else 0
+
+
 def _views(row: Mapping) -> list[str]:
     """给模型看的几条看法，一条一块：标题、判断、争在哪里、理由。编号照 titles 的顺序。"""
     told = (("判断", "judgment"), ("争在哪里", "disagreement"), ("理由", "mechanism"))

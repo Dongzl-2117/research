@@ -78,7 +78,7 @@ from researchlib.filings.asked import (
 from researchlib.filings.chapter import LOOSELY, described, introducing
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.split import BUSINESS as BY_BUSINESS
-from researchlib.filings.subjects import EARNING, RISKS, Subject
+from researchlib.filings.subjects import EARNING, RISKS, RIVALS, Subject
 from researchlib.filings.topic import (
     TOLD,
     Groups,
@@ -1859,7 +1859,12 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if plain.asks_a_number(rest := _besides(said, subjects)):
-        return []
+        # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。小标题要
+        # 和问的一字不差：「净利息收入」切成了两个词；「Azure 增长」问的是增长，讲 Azure 按什么收钱的答不上。
+        asked = "".join(rest.split())
+        groups = [one for one in _part(query, rest) if asked.casefold() in map(str.casefold, one[1])]
+        return _kept_about(conn, query.companies[0], groups or [(1.0, [asked])], said, _papers_of(
+            conn, query.companies, scope, official, QUOTED_FROM), tables=(on_subjects.TABLE,), called=True)
     if general:
         things = [[query.raw[start:end], *forms] for start, end, _owner, forms in products.named(query.raw)]
         words = [one for one in _picked(conn, query.companies[0], (EARNING,), things) or ()
@@ -1991,9 +1996,11 @@ def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list
 def _kept_about(
     conn, company: Mapping, groups: Groups, said: str, papers: Iterable[dict], *, moves: bool = True,
     tables: Sequence[str] = (on_subjects.TABLE, in_their_words.TABLE, on_theses.TABLE),
+    called: bool = False,
 ) -> list[Fragment]:
     """这家公司挑好存着的原话里，讲问的那样东西的，一段，最多两处。papers 是可以摘自哪几份文件，said 是问的那几个字。
-    讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。
+    讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。called 是只要小标题就叫它
+    的（「业务：员工」）。
 
     有三处存着：替怎么赚钱这五样和几块大的业务挑的、公司页的「公司自述」、论点下面的「公司说」。都是模型通读财报挑出来、逐字
     核过的，英文的配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
@@ -2001,21 +2008,27 @@ def _kept_about(
     things = [forms for _weight, forms in groups]
     articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
-    kept: list[tuple[int, bool, int, dict]] = []
+    after = {on_subjects.PARTS: 5, RIVALS.name: 6}  # 替别的一块业务挑的、讲对手的，也写到了它：放后面
+    kept: list[tuple[tuple[int, bool, int], dict]] = []
     for table in tables:
         row = in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()}
         for one in row["words"]:
-            text = one["zh"] or one["said"]
             # 先用替这一块业务挑的（「业务：云」），再用「公司自述」里小标题写着它的；论点的标题是作者的看法，不看。
-            named = [on_subjects.tells(one["name"], things),
-                     table == in_their_words.TABLE and business.mentions(one["name"], things), True].index(True)
-            at, moved = business.opens_with(text, things), in_their_words.moved(one["said"])
-            if one["article_id"] in articles and one["name"] != RISKS.name and (at is not None or named < 2) and (
-                    moves or not moved):
-                kept.append((named, moved, at or 0, one))
-    best = [one for *_order, one in sorted(kept, key=lambda one: one[:3])]
+            near = on_subjects.nearness(one["name"], things)
+            titled = table == in_their_words.TABLE and business.mentions(one["name"], things)
+            at, moved = business.opens_with(one["zh"] or one["said"], things), in_their_words.moved(one["said"])
+            if one["article_id"] in articles and one["name"] != RISKS.name and (
+                    near == 0 if called else near < 3 or titled or at is not None) and (moves or not moved):
+                if near == 2 and at is not None:
+                    near = 1  # 「业务：EUV光刻机」，原话一上来就在讲 EUV
+                level = near if near < 3 or titled else after.get(on_subjects.subject(one["name"]), 4)
+                kept.append(((level, moved, at or 0), one))
+    best = [one for _order, one in sorted(kept, key=lambda one: one[0])]
     also = [one for one in best[1:] if one["article_id"] == best[0]["article_id"] and one["said"] != best[0]["said"]]
-    return _quoted(conn, [*best[:1], *also[:1]], list(articles.values()))[:1]
+    shown = [*best[:1], *also[:1]]
+    # 两处都只是写到了它的，照原文的先后。
+    ranked = any(on_subjects.subject(one["name"]) in after for one in shown)
+    return _quoted(conn, shown, list(articles.values()), as_written=not ranked)[:1]
 
 
 def _told_in_chinese(
@@ -2078,28 +2091,33 @@ def _picked(
             *(one for one in words if business.mentions(f"{one['said']}{one['zh']}", things))] or None
 
 
-def _quoted(conn, words: Sequence[Mapping], articles: Sequence[dict]) -> list[Fragment]:
-    """挑好存着的几处原话，照它们现在写在哪一段拼起来，一份文件一段，排在头一处的那份在前。没配中文的英文不要；文件不在
-    articles 里的、文件里找不到了的也不要。"""
+def _quoted(
+    conn, words: Sequence[Mapping], articles: Sequence[dict], *, as_written: bool = False,
+) -> list[Fragment]:
+    """挑好存着的几处原话，照它们现在写在哪一段拼起来，一份文件一段，排在头一处的那份在前，一段里也是排在前面的先摆：讲得
+    最明白的一处，先看到的、点开落到的都是它；as_written 是照原文的先后。没配中文的英文不要；文件不在 articles 里的、
+    文件里找不到了的也不要。"""
     words = [one for one in words if is_chinese(one["zh"] or one["said"])]
     ids = {one["article_id"] for one in words}
     chunks = _chunks_of(conn, [article for article in articles if article["id"] in ids])
-    found: dict[int, list[tuple[int, list[str], str]]] = defaultdict(list)
+    found: dict[int, dict[int, list[tuple[int, list[str], str]]]] = defaultdict(lambda: defaultdict(list))
     for one in words:
         rows = chunks.get(one["article_id"], ())
         # 财报重转过的，这几句可能挪到了别的段。
         order = sorted(range(len(rows)), key=lambda at: rows[at]["ord"] != one["ord"])
         for at in order:
             if ask_quotes.find_say(one["said"], as_filed(rows[at]["body"])):
-                said = in_their_words.noted_in(one["said"], rows[at]["body"]).split("……")
+                said = [line for line in in_their_words.noted_in(one["said"], rows[at]["body"]).split("……") if line]
                 chinese = in_their_words.neat({"text": one["said"], "zh": one["zh"]})["zh"].strip("…")
-                found[one["article_id"]].append((at, [line for line in said if line], chinese))
+                found[one["article_id"]][at].append((rows[at]["body"].find(said[0]), said, chinese))
                 break
     out = []
     for id_, places in found.items():
-        places.sort(key=lambda place: place[0])
-        fragment = _from_sections(chunks[id_], [(at, line) for at, said, _zh in places for line in said])
-        out.append(replace(fragment, zh=tuple(zh for _at, _said, zh in places if zh)))
+        if as_written:
+            places = {at: sorted(own) for at, own in sorted(places.items())}
+        told = [(at, said, zh) for at, own in places.items() for _where, said, zh in own]
+        fragment = _from_sections(chunks[id_], [(at, line) for at, said, _zh in told for line in said])
+        out.append(replace(fragment, zh=tuple(zh for _at, _said, zh in told if zh)))
     return out
 
 
@@ -2647,14 +2665,15 @@ def _connected(rows: list[dict], told: Told, *, table: bool = False) -> Fragment
 
 def _in_its_words(rows: list[dict], said: Sequence[business.Said]) -> Fragment:
     """公司自己讲生意的那几句。rows 是这份财报的各段。"""
-    return _from_sections(rows, [pair for one in said for pair in zip(one.at, one.lines, strict=True)])
+    return _from_sections(rows, sorted(
+        (pair for one in said for pair in zip(one.at, one.lines, strict=True)), key=lambda pair: pair[0]))
 
 
 def _from_sections(rows: list[dict], told: Iterable[tuple[int, str]], **shown) -> Fragment:
-    """一份财报里隔开的几句、几行，拼成一段。told 是（第几段, 那一句）。在不同的小节里的，每段前面写上是哪一节：「若违反
-    相关规定，可能会产生不利影响」，不知道是讲哪一种风险的，读不懂。"""
+    """一份财报里隔开的几句、几行，拼成一段。told 是（第几段, 那一句），先摆的在前。在不同的小节里的，每段前面写上是哪一
+    节：「若违反相关规定，可能会产生不利影响」，不知道是讲哪一种风险的，读不懂。"""
     lines: dict[int, list[str]] = defaultdict(list)
-    for at, line in sorted(told, key=lambda pair: pair[0]):
+    for at, line in told:
         lines[at].append(line)
     within, names = _sections([(rows[at]["heading"] or "").split(" › ") for at in lines])
     blocks = [{**rows[at], "body": f"{name}\n{rows[at]['body']}"} if name else rows[at]

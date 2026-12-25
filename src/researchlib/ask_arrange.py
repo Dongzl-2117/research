@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from researchlib import ask_picks, ask_quotes, ask_sources, readable
 from researchlib.filings import PAGE_ROW, name_above, row
 from researchlib.filings.accounts import STATEMENT
+from researchlib.quote_blocks import noted
 
 # 一处原文多少字。太短看不出在说什么，太长手机上要翻两三屏，后面的就没人读了。
 CUT_LEAST = 40
@@ -189,6 +190,11 @@ def credit(item: dict) -> str:
     return " · ".join(part for part in [*parts, books] if part)
 
 
+def _quoted(item: dict, page: Page, index: int) -> str:
+    """第 index 句是作者引来的，写明引自哪里，不然是空串。"""
+    return noted(page.lines[page.units[index].line], item.get("quoted") or ())
+
+
 def name_row(item: dict, page: Page, cut: Cut) -> str:
     """摘的是公司财报里表格的几行时，它们的表名（哪一期、什么单位），照原样。别的是空的。"""
     found = page.find(cut.text) if item.get("official") else None
@@ -203,7 +209,7 @@ def material(items: Iterable[dict], pages: Mapping[int, Page], reasons: Mapping[
         head = f"[{number}] {credit(item)}" + (f" · 章节：{item['heading']}" if item.get("heading") else "")
         page = pages[number]
         why = [f"（挑它是因为：{reasons[number][:REASON_CHARS]}）"] if reasons.get(number) else []
-        rows = [f"{index}｜{page.sentence(index - 1)}" for index in range(1, len(page.units) + 1)]
+        rows = [f"{index + 1}｜{_quoted(item, page, index)}{page.sentence(index)}" for index in range(len(page.units))]
         blocks.append("\n".join([head, *why, *rows]))
     return "\n\n".join(blocks)
 
@@ -491,7 +497,8 @@ def proof(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, Pag
             page = pages[cut.n]
             first, last = page.find(cut.text) or (0, len(page.units) - 1)
             rows = [
-                f"{'●' if first <= number <= last else '　'}{number + 1}｜{page.sentence(number)}"
+                f"{'●' if first <= number <= last else '　'}{number + 1}｜"
+                f"{_quoted(items[cut.n], page, number)}{page.sentence(number)}"
                 for number in range(max(0, first - AROUND), min(len(page.units), last + AROUND + 1))
             ]
             named = name_row(items[cut.n], page, cut)
@@ -645,8 +652,16 @@ def evidence(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, 
         item = items[cut.n]
         marked = PAGE_ROW.search(item["text"]) if item.get("official") else None
         rows = [marked[0] if marked else "", name_row(item, pages[cut.n], cut), cut.text]
-        out.append({**item, "n": at, "text": "\n".join(row for row in rows if row), "before": "", "after": ""})
+        out.append({**item, "n": at, "text": "\n".join(row for row in rows if row), "before": "", "after": "",
+                    "borrowed": _borrowed(item, pages[cut.n], cut)})
     return out
+
+
+def _borrowed(item: dict, page: Page, cut: Cut) -> str:
+    """这一处全是作者引来的话，引自哪里。开头把它写成作者说的，核对时算写错（ask_quotes._said_by_others）。"""
+    found = page.find(cut.text) if item.get("quoted") else None
+    said = [_quoted(item, page, at) for at in range(found[0], found[1] + 1)] if found else [""]
+    return said[0].strip("〔〕") if all(said) else ""
 
 
 def trusted(lead: str, left: Iterable[dict], cuts: Sequence[Cut]) -> str:

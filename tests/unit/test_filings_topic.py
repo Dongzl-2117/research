@@ -87,7 +87,8 @@ def test_a_table_is_read_by_its_rows():
     ("库存", "存货周转天数增加到123天。"), ("分红", "董事会建议派发末期股息每股5.30港元。"),
     ("海外", "境外市场收入为人民币32亿元。"), ("海外", "国际市场游戏收入同比下降9%。"),
     ("回购", "本公司购回15,867,600股股份。"), ("净息差", "净利息收益率1.82%，同比下降6个基点。"),
-    ("云业务", "智能云收入为人民币8.2亿元，同比增长94%。"),
+    ("云业务", "智能云收入为人民币8.2亿元，同比增长94%。"), ("资管", "资产管理业务照管的钱收管理费。"),
+    ("投行", "投资银行业务收的是承销费。"), ("加油站", "汽油卖得便宜，会员就多来几趟。"),
 ])
 def test_filings_have_their_own_words_for_it(asked, said):
     assert pick(asked, ("业务回顾", "这一段讲别的。"), ("业务回顾", said)) == (1, said)
@@ -98,16 +99,18 @@ INSURANCE = ("Insurance", "The combined ratio of the insurance group was 91.2% i
 FLOAT = ("Insurance", "Float was $41 million at the end of the year. The cost of float in the insurance arm was low.")
 ADS = ("Results", "Average price per ad in the year increased 9%, driven by the growth of the advertising market.")
 RESEARCH = ("Results", "The research and training team is part of the group. The aim of the plan is said to be growth.")
+BANK = ("Results", "Investment banking fees rose in the year. The asset management arm is paid on what it looks after.")
+FUEL = ("Results", "Gasoline is sold at a low price in the year. The gas stations bring the members to the warehouses.")
 
 
 @pytest.mark.parametrize(("asked", "at"), [
     ("保险 浮存金", 1), ("浮存金", 1), ("保险", 0),
     ("广告价格", 2), ("广告 价格 增长", 2), ("广告 市场", 2),  # 连着问的拆开找；「市场」跟着「广告」问，写没写都行
     ("搜索", None), ("AI", None),  # research 里没有 search，aim、said 里没有 AI
-    ("外卖", None),
+    ("外卖", None), ("投行", 4), ("资管", 4), ("加油站", 5),
 ])
 def test_an_english_filing_is_read_by_its_english_words(asked, at):
-    told = pick(asked, INSURANCE, FLOAT, ADS, RESEARCH)
+    told = pick(asked, INSURANCE, FLOAT, ADS, RESEARCH, BANK, FUEL)
     assert (told and told[0]) == at
 
 
@@ -1133,6 +1136,7 @@ PLANTS = "我们在三个国家建了海外工厂，头一家去年开始赚钱�
 @pytest.mark.parametrize(("question", "answer", "sure"), [
     ("海外工厂进展如何？", PLANTS, True),
     ("海外工厂的进度、花费、人手怎么安排？", PLANTS, True),
+    ("海外工厂、充电网络进展如何？", PLANTS, True),
     # 几样里的一样；后一问才是它；答的头一屏没提到它；推说看公告。
     ("门店、海外工厂、充电网络进展如何？", PLANTS, False),
     ("明年还降价吗？海外工厂进展如何？", PLANTS, False),

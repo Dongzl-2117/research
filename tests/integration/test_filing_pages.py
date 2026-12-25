@@ -821,7 +821,7 @@ def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
     conn.execute("UPDATE filing_words SET stats = stats || '{\"tries\": 9}'")  # 以前那几处译不成的，不耽误新的这句
     conn.commit()
     assert put("words", **{second: fresh}) == 0
-    assert f"公司自述：{NAME}换了 1 处，现在是：使用费占比、关掉的门店、使用费占比\n" in capsys.readouterr().out
+    assert f"公司自述：{NAME}手挑的 1 处摆上了，现在是：使用费占比、关掉的门店、使用费占比\n" in capsys.readouterr().out
     assert put("words", **{second: [*fresh, "不压货"]}) == 0
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
     assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED] and SLOGAN not in block
@@ -864,6 +864,38 @@ def test_a_quote_gives_way_to_what_the_company_said_later(conn, client, told, mo
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
     assert f"{LATER_WORDS} <span" in block and "2026年中期业绩公告" in block and ANNUAL_WORDS not in block
     assert in_their_words.main(["--only", "words"]) == 0 and len(told["asked"]) == 1
+
+
+def test_a_business_the_model_passed_over_is_added_by_hand(conn, settings, told, monkeypatch, capsys, tmp_path):
+    """搜索里答的几样，模型没挑的一块业务、空着的一样，手工添得上，排在它那一样里；不在六样里的添不上。"""
+    picks = tmp_path / "picks.json"
+    choosing(monkeypatch, told["asked"], *PICKED)
+    assert in_their_words.main(["--only", "subjects"]) == 0
+
+    def put(chosen: dict[str, list]) -> list[str]:
+        picks.write_text(json.dumps({NAME: chosen}, ensure_ascii=False), encoding="utf-8")
+        assert in_their_words.main(["--only", "subjects", "--put", str(picks)]) == 0
+        row = conn.execute("SELECT * FROM subject_words ORDER BY id DESC LIMIT 1").fetchone()
+        assert all(one["by_hand"] for one in row["words"]) and len(row["stats"]["kept"]) == len(row["words"])
+        return [one["name"] for one in row["words"]]
+
+    for name in ("口碑", "长处.2", "业务"):
+        with pytest.raises(SystemExit, match=f"没有{name}，摆着的是：（空的）"):
+            put({name: [told["year"], ANNUAL_WORDS]})
+    capsys.readouterr()
+    fee, later = [told["half"], FEE_WORDS], [told["half"], LATER_WORDS]
+    assert put({"业务：代销": fee, "战略": later}) == ["战略", "业务：代销"]
+    assert f"{NAME}手挑的 2 处摆上了，现在是：战略、业务：代销\n" in capsys.readouterr().out
+    assert put({"长处": [told["year"], ANNUAL_WORDS], "业务：代销": [*fee, "业务：代销、不压货"]}) == [
+        "长处", "战略", "业务：代销、不压货"]
+    # 重挑的时候接着留的几块业务，也对着年报以后的每一份看：过时了的换成后来那句，还算手工添的。
+    put({"业务：使用费": [told["year"], ANNUAL_WORDS]})
+    choosing(monkeypatch, told["asked"], later=(ANNUAL_WORDS, LATER_WORDS))
+    assert in_their_words.main(["--only", "subjects", "--force"]) == 0
+    row = conn.execute("SELECT * FROM subject_words ORDER BY id DESC LIMIT 1").fetchone()
+    assert [(one["name"], one["said"], one["by_hand"], one["article_id"]) for one in row["words"]] == [
+        ("业务：代销、不压货", FEE_WORDS, True, told["half"]), ("业务：使用费", LATER_WORDS, True, told["half"])]
+    assert "后来变了，换掉 1 处" in capsys.readouterr().out and told["half"] in row["filings"]
 
 
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):

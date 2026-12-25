@@ -19,7 +19,16 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from researchlib import ask_forms, ask_gather, ask_quotes, attachments, health, quote_chinese, speakers
+from researchlib import (
+    ask_forms,
+    ask_gather,
+    ask_quotes,
+    attachments,
+    health,
+    quote_blocks,
+    quote_chinese,
+    speakers,
+)
 from researchlib import theses as thesis_map
 from researchlib.ask import (
     DAILY_LIMIT,
@@ -38,7 +47,7 @@ from researchlib.company_report import store as report_store
 from researchlib.filings import in_their_words, on_subjects, on_theses
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.llm_provider import PROVIDER_DEEPSEEK
-from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
+from researchlib.mdlinks import index_for, link_markdown_articles, mark_feishu_pdf_markdown
 from researchlib.mentions import DEPTH_LABELS, CompanyMatcher
 from researchlib.nested_copies import fold_nested_copies
 from researchlib.output_safety import redact_output, redact_subscription_links
@@ -180,6 +189,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
             settings.display_timezone,
         )
         voices = speakers.told_by(conn, [(p.article_id, [p.body]) for p in picked], sources)
+        quoted = quote_blocks.marks(conn, [(p.article_id, p.body) for p in picked])
         passages = [
             {
                 "article_id": p.article_id,
@@ -194,11 +204,12 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
                 # 讲没讲生意本身：0 没讲、1 讲到一些、2 在讲；没打过分是 null。
                 "mechanism": p.mechanism,
                 **speakers.named(by_id[p.source_id].author, *voice),
+                "quoted": lines,
                 "source": {"id": p.source_id, "name": by_id[p.source_id].name},
                 "published_at": format_iso(p.published_at, settings.display_timezone) or None,
                 "links": _article_links(_base(request), p.article_id, p.ord, p.anchor),
             }
-            for p, voice in zip(picked, voices, strict=True)
+            for p, voice, lines in zip(picked, voices, quoted, strict=True)
         ]
         return {
             "query": query,
@@ -223,6 +234,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
             settings.display_timezone,
         )
         voices = speakers.told_by(conn, [(f.article_id, [f.text]) for f in found.fragments], sources)
+        quoted = quote_blocks.marks(conn, [(f.article_id, f.text) for f in found.fragments])
         fragments = [
             {
                 "article_id": f.article_id,
@@ -239,11 +251,12 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
                 "more": f.more,
                 "aside": f.aside,
                 **speakers.named(by_id[f.source_id].author, *voice),
+                "quoted": lines,
                 "source": {"id": f.source_id, "name": by_id[f.source_id].name},
                 "published_at": format_iso(f.published_at, settings.display_timezone) or None,
                 "url": _base(request) + f.url,
             }
-            for f, voice in zip(found.fragments, voices, strict=True)
+            for f, voice, lines in zip(found.fragments, voices, quoted, strict=True)
         ]
         next_offset = offset + limit if offset + limit < found.total else None
         return {
@@ -358,10 +371,10 @@ def article_payload(conn, request: Request, sources, article_id: int) -> dict | 
     if "files/" in body_md:
         files = attachments.addresses(queries.article_files(conn, article_id))
         body_md = attachments.link_markdown(body_md, files, _base(request))
-    # 指向库里别篇的相对 .md 链接（飞书目录、Stratechery 的交叉引用）：换成站内完整地址，和文章页连到同一篇。
-    if ".md" in body_md.lower():
+    # 指向库里别篇的链接（飞书目录、Stratechery 和公众号文章的交叉引用）：换成站内完整地址，和文章页连到同一篇。
+    if index := index_for(conn, row["source_id"], body_md):
         parent = str((row["raw_meta"] or {}).get("parent") or "")
-        body_md = link_markdown_articles(body_md, load_md_index(conn, row["source_id"]), parent, _base(request))
+        body_md = link_markdown_articles(body_md, index, parent, _base(request))
     # 和文章页同一套：省略号半句补成正文里的完整句，只有图的帖用图片里的字。库内 title 不改。
     title = display_titles(conn, [row], by_id, settings.display_timezone)[row["id"]]
     if title != polish_display_text(row["title"] or ""):
@@ -1014,7 +1027,8 @@ def llms_txt(request: Request):
         "范围参数 author、source、company（公司 id）、from、to（YYYY-MM-DD，上海日历）；limit≤50、offset 翻页",
         f"- [检索段落]({base}/api/v1/search?q=腾讯游戏怎么看&level=chunk): 自然语言问题也能用。"
         "会从问题里认出公司和作者，返回可直接引用的段落（article_id + chunk），带 score、matched 和 terms。"
-        "采访里受访的人说的，author 是他，via 是登采访的作者（片段也一样）。"
+        "采访里受访的人说的，author 是他，via 是登采访的作者；quoted 列出哪几行是作者在文章里引来的别人的话，"
+        "starts 是那一行的开头，from 是引自哪里（片段也一样）。"
         "limit 最多 50，要翻页请用 level=passage",
         f"- [检索片段]({base}/api/v1/search?q=腾讯游戏怎么看&level=passage): 搜索页的结果，一篇里相邻相关的段落"
         "拼成一段，带起止块号（from、to）和直达链接 url；排在最后、aside 为 true 的没写到问的公司或名字（lacking），"

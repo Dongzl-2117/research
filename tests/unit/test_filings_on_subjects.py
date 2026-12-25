@@ -2,12 +2,14 @@
 
 import json
 import re
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 
-from researchlib.filings import in_their_words, on_subjects, short_names
+from researchlib.filings import books, in_their_words, on_subjects, short_names
 from researchlib.filings.in_their_words import Passage
+from researchlib.filings.papers import CALL
 
 REPORT = SimpleNamespace(id=7, title="2025年年度报告", published_at=None)
 SAID = {
@@ -34,6 +36,7 @@ def picking(monkeypatch):
     monkeypatch.setattr(in_their_words, "day_key", lambda *_args: "2026-03-25")
     monkeypatch.setattr(on_subjects, "of_company", lambda _conn, _id: PASSAGES)
     monkeypatch.setattr(on_subjects, "since_the_year", lambda _conn, _id: [])
+    monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: None)
     monkeypatch.setattr(on_subjects, "save", lambda _conn, table, kind, row: saved.append((table, kind, row)))
 
     def pick(*replies: str) -> str:
@@ -123,6 +126,30 @@ def test_a_company_that_answers_nothing_is_not_asked_every_night(picking):
     assert len(asked) == 1 and saved[0][2]["words"] == []
 
 
+def test_a_business_added_by_hand_stays_while_its_source_is_current(picking, monkeypatch):
+    """模型没挑到、手工添上去的一块业务，出了新财报重挑的时候接着留；这次挑到了的、出处过时了的让位。"""
+    pick, _asked, saved = picking
+    monkeypatch.setattr(REPORT, "published_at", datetime(2026, 3, 25, tzinfo=UTC))
+    calls = {8: datetime(2025, 11, 5, tzinfo=UTC), 9: datetime(2024, 8, 5, tzinfo=UTC)}
+    monkeypatch.setattr(books, "papers", lambda _conn, *, article_ids: [
+        SimpleNamespace(id=id_, kind=CALL, published_at=day) for id_, day in calls.items() if id_ in article_ids])
+    monkeypatch.setattr(books, "load", lambda _conn, *, article_ids: [REPORT] if REPORT.id in article_ids else [])
+
+    def one(name: str, article: int, **more) -> dict:
+        return {"name": name, "article_id": article, "ord": 1, "title": "", "text": "", "said": f"{name}的原话。",
+                "zh": "", "about": 6, **more}
+
+    monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: {"words": [
+        one("业务：选品", 7, by_hand=True), one("业务：小程序", 8, by_hand=True),
+        one("业务：早餐、早点", 7, by_hand=True),  # 这次挑到了
+        one("业务：会员", 5, by_hand=True), one("业务：加盟", 9, by_hand=True),  # 去年的年报、两年前的电话会
+        one("业务：下午茶", 7), one("长处", 7, by_hand=True, about=3)]})
+    pick(reply(("战略", SAID["战略"][0]), ("业务：早餐", SAID["业务：早餐"][0])))
+    (_table, _kind, row), = saved
+    assert [each["name"] for each in row["words"]] == ["战略", "业务：早餐", "业务：选品", "业务：小程序"]
+    assert len(row["stats"]["kept"]) == 4 and row["words"][-1]["by_hand"]
+
+
 def test_the_examples_are_in_the_form_they_ask_for():
     """例子就是模型照着写的样子：六样一样一组，定稿的例子里每一处要么留、要么说了为什么不留。"""
     example = json.loads(re.search(r"^\{.*\}$", on_subjects.PROMPT, re.M)[0])
@@ -145,3 +172,16 @@ def test_the_examples_are_in_the_form_they_ask_for():
 ])
 def test_which_part_of_the_business_a_name_is_about(name, things, told):
     assert on_subjects.tells(name, things) is told
+
+
+@pytest.mark.parametrize(("name", "things", "far"), [
+    ("业务：保险、GEICO 车险", [["保险"]], 0), ("业务：再保险", [["保险"]], 1),
+    ("业务：云、Azure", [["云计算", "云"]], 0),
+    ("业务：企业 AI、API", [["AI", "人工智能"]], 1), ("业务：Google Cloud", [["云", "cloud"]], 1),
+    ("业务：AI 眼镜", [["AI", "人工智能"]], 2),  # 讲的是眼镜
+    ("业务：订阅（YouTube、Google One）", [["youtube"]], 2), ("业务：汽车（Automotive）", [["汽车", "automotive"]], 0),
+    ("业务：云、Azure", [["云"], ["毛利率"]], 3), ("业务：毛绒", [["积木"]], 3), ("生意", [["生意"]], 3),
+])
+def test_how_near_the_name_is_to_what_was_asked(name, things, far):
+    """几块业务的名字里都写着问的那个词，先用就叫它的那一块。"""
+    assert on_subjects.nearness(name, things) == far

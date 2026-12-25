@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from researchlib.config import Settings
 from researchlib.db import connect
-from researchlib.filings import books, in_their_words, on_subjects, on_theses
+from researchlib.filings import in_their_words, on_subjects, on_theses
 from researchlib.filings.in_their_words import Passage
 from researchlib.web.present import day_key
 
@@ -28,15 +28,11 @@ PARTS = {"words": in_their_words, "theses": on_theses, "subjects": on_subjects}
 
 
 def shown_then(conn, table: str, company_id: int, before: datetime | None, zone: str) -> list[dict]:
-    """那个时候摆着的几处。#606 以前存的没记哪天出的，补上。"""
+    """那个时候摆着的几处。"""
     row = conn.execute(
         f"SELECT words FROM {table} WHERE company_id = %s AND status = 'ok' AND created_at < coalesce(%s, now())"
         " ORDER BY created_at DESC, id DESC LIMIT 1", (company_id, before)).fetchone()
-    words = row["words"] if row else []
-    ids = [one["article_id"] for one in words]
-    dates = {one.id: day_key(one.published_at, zone)
-             for load in (books.load, books.papers) for one in load(conn, article_ids=ids)}
-    return [{**one, "date": dates[one["article_id"]]} for one in words if one["article_id"] in dates]
+    return in_their_words.with_dates(conn, row["words"] if row else [], zone)
 
 
 def main() -> None:

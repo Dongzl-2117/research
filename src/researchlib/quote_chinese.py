@@ -37,7 +37,7 @@ from researchlib.ocr import article_image_texts, article_owners
 logger = logging.getLogger(__name__)
 
 # 对句子的办法改了就加一，存着的全部重对一遍（几分钟，不花钱）。
-VERSION = 3
+VERSION = 4
 # 原话去掉标点和空格以后少于这么多个字母的不找：「AI」这种在哪一段都有。
 SHORTEST = 8
 # 一次提交这么多篇，被上线打断了，重启以后接着做剩下的。

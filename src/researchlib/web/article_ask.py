@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_forms
+from researchlib import ask_forms, theses
 from researchlib.sources import OFFICIAL_KINDS, authored_sources
 from researchlib.web import queries
 
@@ -77,7 +77,8 @@ def panel(conn, article: dict, source, sources) -> dict:
         if source.author and subject["by_author"] >= SEVERAL:
             form = {"id": "change", "slots": {"author": source.author, "company": subject["name"]}}
             rows.append({"text": ask_forms.title(form), "href": href(form)})
-        if subject["authors"] >= 2:
+        # 公司页的论点里真有两个人看法不同的才问；几位作者都写过不等于在争（Zhilin 12-25：「不要为了看空而看空」）。
+        if subject["authors"] >= 2 and theses.disputed(conn, subject["id"]):
             form = {"id": "debate", "slots": {"topic": subject["name"]}}
             rows.append({"text": ask_forms.title(form), "href": href(form)})
     return {"rows": rows, "asked": _asked(conn, article["id"]), "buttons": ON_A_LINE}

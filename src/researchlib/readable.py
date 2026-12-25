@@ -115,9 +115,11 @@ _ASIDE = re.compile(r"\s*[（(]\s*(?:参考|参见|详见|见)[：:]")
 _STAMP = re.compile(r"[^（）]{1,40}（\d{4}-\d\d-\d\d \d\d:\d\d）")
 # 截图里的帖子，上面单独一行写着几号几点发的。
 _POSTED = re.compile(r"\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?\s*\d{1,2}:\d\d(?::\d\d)?")
-# 识图给小字加的一行注（ocr_units.SMALL_NOTE），文章开头的「文丨某某」「编辑丨某某」：先不摆，展开了看得到。
+# 识图给小字加的一行注（ocr_units.SMALL_NOTE），文章开头的「文丨某某」「编辑丨某某」「收听本文音频：」：先不摆，展开了
+# 看得到。
 _NOISE = re.compile(
-    r"\s*(?:（小字，可能认错）|(?:文|编辑|采访|撰文|作者|记者|整理|制图|题图|设计|运营|监制)\s*[丨|｜][^。！？!?|]{0,40})\s*")
+    r"\s*(?:（小字，可能认错）|(?:文|编辑|采访|撰文|作者|记者|整理|制图|题图|设计|运营|监制)\s*[丨|｜][^。！？!?|]{0,40}"
+    r"|收听(?:本文|这篇文章)[^，。：:]{0,8}[：:]|Listen to this (?:post|update|article)[^.:]{0,20}:)\s*", re.I)
 # 「——段永平」：上面那段话是谁说的，跟着上面走；下面是另一段话。
 _SIGNED = re.compile(r"\s*(?:—{1,2}|–|--)\s*[^，。；：！？!?]{1,24}")
 # 「王小明：……」「晚点 Auto：……」：这一行是谁说的。
@@ -660,9 +662,10 @@ def _grow(parts: _Parts, core: tuple[int, int], size: int) -> tuple[int, int]:
         return _asked(said[index - 1]) and (same or index - 1 in parts.spoken)
 
     # 一段话从头开始最好读；接着上一句说的、答上一句问的、从半句上起的，多超一点也把前面的带上：
-    # 「涨了 25%」前面是「你知道美国的物价五年涨了多少吗？」。「3、……」就是开头，前面是另一条。
+    # 「涨了 25%」前面是「你知道美国的物价五年涨了多少吗？」。前一句停在冒号上的（「他在电话会上说：」）也带，不然不知道
+    # 是谁说的。「3、……」就是开头，前面是另一条。
     while first and first not in opens and not counted(said[first]):
-        needs = half(first - 1) or leans(said[first]) or questioned(first)
+        needs = half(first - 1) or leans(said[first]) or questioned(first) or first - 1 in parts.colons
         start = opening(first - 1)
         if not (needs or every[first].line == every[first - 1].line) or start in asides or not fits(
             start, last, size * (1.3 if needs else 1)
