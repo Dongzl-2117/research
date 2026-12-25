@@ -9,7 +9,7 @@ from researchlib import health, theses, theses_spend
 from researchlib.filings import on_theses
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
-from researchlib.llm import LLMError
+from researchlib.llm import EMPTY_CONTENT_MAX_TOKENS, EmptyReply, LLMError
 from researchlib.sources import load_sources
 from researchlib.views import PROMPT_VERSION
 
@@ -204,6 +204,44 @@ def test_nothing_new_to_say_changes_nothing(conn, settings, mapped, monkeypatch)
     assert theses.stored(conn, _company(conn)["id"])["theses"] == before
     # 看过一遍了，四周以内不再问。
     assert theses.news(conn, _company(conn)["id"], by_id, settings) == 0
+
+
+def _spoiled(what: str, ids: dict[str, int]):
+    """一次花了钱、却用不上的回答。"""
+    def chat(_settings, _messages, *, usage, exact_max_tokens, **_options):
+        assert exact_max_tokens == EMPTY_CONTENT_MAX_TOKENS  # 有上限，到了也不加长了再问一次
+        usage.update(prompt=1000, completion=exact_max_tokens)
+        if what == "空的":
+            raise EmptyReply("接口返回的正文为空")
+        if what == "没写完":
+            return '{"theses": [{"no": 1, "judgment": "批价跌破出厂', "test-model"
+        # 第一条换了个和谁都对不上的说法，引着的几篇都对不上字，这一条就没了。
+        gone = {"no": 1, "title": "甲乙丙丁", "judgment": "戊己庚辛", "mechanism": "壬癸子丑",
+                "sources": _sources(ids, support=["n1"])}
+        return json.dumps({"theses": [gone]}, ensure_ascii=False), "test-model"
+    return chat
+
+
+@pytest.mark.parametrize("what", ["空的", "没写完", "少了一条"])
+def test_a_spoiled_answer_leaves_the_old_theses_and_waits_a_week(conn, settings, mapped, monkeypatch, capsys, what):
+    ids, by_id = mapped
+    company = _company(conn)
+    before = theses.stored(conn, company["id"])
+    ids |= _add(conn, settings, NEW)
+    monkeypatch.setattr(theses, "chat", _spoiled(what, ids))
+    monkeypatch.setattr(theses.Settings, "from_env", classmethod(lambda _cls: settings))
+    monkeypatch.setattr(theses, "ensure_oauth", lambda _settings: None)
+    monkeypatch.setattr(theses_spend, "deepseek_peak_until", lambda _moment: None)
+    assert theses.main(["--refresh", "--limit", "3"]) == 0
+    assert "1 家没答好，旧的留着，下周再试" in capsys.readouterr().out
+    assert theses.stored(conn, company["id"]) == before
+    entry = next(one for one in health.summary(settings.data_dir, "Asia/Hong_Kong")["tasks"] if one["task"] == "theses")
+    assert entry["failed"] == 1 and entry["spent_usd"] == theses_spend.spent(settings) == 0.0788
+    # 六天以内不再问，满一周才再试。
+    conn.execute("UPDATE llm_failures SET last_at = now() - interval '6 days'")
+    assert theses.news(conn, company["id"], by_id, settings) == 0
+    conn.execute("UPDATE llm_failures SET last_at = now() - interval '8 days'")
+    assert theses.news(conn, company["id"], by_id, settings) == 3
 
 
 @pytest.fixture

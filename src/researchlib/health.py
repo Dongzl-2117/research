@@ -235,8 +235,8 @@ def summary(data_dir: Path, zone_name: str, now: datetime | None = None) -> dict
             # 模型余额照最近的用法还够几天；还剩多少钱在 research-status 里。
             entry["days_left"] = data["days_left"]
         if task == "theses":
-            # 这个月花了多少美元、上限多少、到了上限还有几家等下个月。
-            entry.update({name: data[name] for name in ("spent_usd", "limit_usd", "waiting") if name in data})
+            # 这个月花了多少美元、上限多少、到了上限还有几家等下个月、最近一晚几家没答好（旧的照旧摆着）。
+            entry.update({name: data[name] for name in ("spent_usd", "limit_usd", "waiting", "failed") if name in data})
         tasks.append(entry)
     llm = read_status(data_dir, "llm")
     if llm is not None:

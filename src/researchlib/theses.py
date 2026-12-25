@@ -49,8 +49,15 @@ from researchlib.claims import (
     same_key,
 )
 from researchlib.config import Settings
-from researchlib.failures import clear_failure, note_failure
-from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
+from researchlib.failures import MAX_DAYS, clear_failure, note_failure
+from researchlib.llm import (
+    EMPTY_CONTENT_MAX_TOKENS,
+    LLMError,
+    LLMUnavailable,
+    chat,
+    ensure_oauth,
+    first_json_object,
+)
 from researchlib.web.present import format_date
 
 PROMPT_VERSION = 4
@@ -428,8 +435,8 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
 
     英文原话和中文的论点没有共同的字，多半对不上：摆不满时照它的中文（``quote_chinese.pair``）补，像得多的在前。
     写了分歧的，给另一边留 ``OTHER_SIDE`` 个位置：照先后取，认同的一多就占满了，点开看不到不同意的那位怎么说。分歧里点了
-    名的两边都排在前面，不用再对字。另外挑过正好在说这件事的一句的（said，见 ``claim_quotes``），摆那一句；不认同的几篇
-    是照分歧那句话挑的，分歧没了就不摆挑的。
+    名的两边都排在前面，判断对得上的，原话不用再对字；判断也对不上的（那篇主要在讲别的），留着出处，不摆原话。另外挑过
+    正好在说这件事的一句的（said，见 ``claim_quotes``），摆那一句；不认同的几篇是照分歧那句话挑的，分歧没了就不摆挑的。
     """
     thesis_text = f"{item['title']} {item['judgment']} {item['mechanism']}"
     apart = {*item["against"], *item["mixed"]} if item["disagreement"] else set()
@@ -448,7 +455,8 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
         if not quote_ok(quote):
             continue
         line = (f"v{ref}：{quote}", chinese, str(angle.get("quote_from") or ""))
-        if ref in named or match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
+        told = ref in named and match_score(thesis_text, angle.get("judgment") or "", company) >= MIN_MATCH_SCORE
+        if told or match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
             lines.append((ref, line))
         elif (score := match_score(thesis_text, chinese, company)) >= TRANSLATED_MATCH_SCORE:
             more.append((-score, ref, line))
@@ -768,6 +776,9 @@ def update(conn, settings: Settings, company: dict, sources_by_id: dict, usage: 
     """把上次以后的新观点并进现有的几条论点。没归过的、上次一条也没归出来的，从头归。返回论点条数。
 
     usage 传进来一个 dict，用掉的 token 加在里面（``llm.chat``），没成的也算。
+
+    交回来是空的、没写完的、读不成 JSON 的，或者并完少了原来的哪一条，都报错，库里的旧论点不动。回答最长
+    ``EMPTY_CONTENT_MAX_TOKENS``：平常三五万 token，想个没完的到这里就断，``chat`` 也不加长了再问一次（那是花两遍钱）。
     """
     company_id, name = int(company["id"]), str(company.get("name_zh") or "")
     row = stored(conn, company_id)
@@ -785,22 +796,28 @@ def update(conn, settings: Settings, company: dict, sources_by_id: dict, usage: 
         temperature=0.1,
         usage=usage,
         json_object=True,
+        exact_max_tokens=EMPTY_CONTENT_MAX_TOKENS,
     )
     # 照全部观点校验，不照交给模型的那些：上次引过的旧文章这次可能放不下，不能因此丢掉。
-    theses = validate_theses(merged(row["theses"], _items(reply), new), views, name)
+    items = merged(row["theses"], _items(reply), new)
+    theses = validate_theses(items, views, name)
+    shown = {one["title"] for one in validate_theses(row["theses"], views, name)}
+    stays = {one["title"] for one in theses}
+    if lost := [one["title"] for one, now in zip(row["theses"], items, strict=False)
+                if one["title"] in shown and now["title"][:60] not in stays]:
+        raise LLMError(f"并进新观点以后少了原来的论点：{'、'.join(lost)}")
     theses, _changed = _with_quotes(conn, settings, theses, views, name, row["theses"])
     _keep(conn, company_id, theses, views_hash(used), model, len(used))
     return len(theses)
 
 
-def nightly(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
+def nightly(conn, settings: Settings, company: dict, sources_by_id: dict, usage: dict) -> int:
     """夜里更新一家：先是论点（``update``），再给说法变了的、新加的几条配「公司说」，别的几条不动。
 
     「公司说」没配成的空着，22:10 查财报时补。花的钱记进这个月的账（``theses_spend``），没做成的也记。
     """
     from researchlib.filings import on_theses
 
-    usage: dict = {}
     try:
         count = update(conn, settings, company, sources_by_id, usage)
         if jobs := on_theses.waiting(conn, [company["name_zh"]]):
@@ -831,6 +848,7 @@ def build(conn, settings: Settings, company: dict, sources_by_id: dict, usage: d
         temperature=0.1,
         usage=usage,
         json_object=True,
+        exact_max_tokens=EMPTY_CONTENT_MAX_TOKENS,
     )
     theses = parse_theses(reply, used, company=str(company.get("name_zh") or ""))
     theses, _changed = _with_quotes(conn, settings, theses, used, str(company.get("name_zh") or ""))
@@ -1064,6 +1082,11 @@ def main(argv: list[str] | None = None) -> int:
     sources_by_id = {source.id: source for source in authored_sources(load_sources(settings.sources_path))}
     conn = prepare(settings)
     make = nightly if args.refresh else build
+
+    def again_after(usage: dict) -> int:
+        """没做成的隔几天再试。夜里花了钱没答好的，旧的几条照旧摆着，隔一周，不每晚花一次；接口不通、没花钱的第二天就试。"""
+        return MAX_DAYS if args.refresh and usage else 1
+
     built = skipped = failed = held = 0
     try:
         if args.company:
@@ -1101,14 +1124,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.refresh and not theses_spend.room(settings):
                 held += 1
                 continue
+            usage: dict = {}
             try:
-                count = make(conn, settings, company, sources_by_id)
+                count = make(conn, settings, company, sources_by_id, usage)
             except LLMUnavailable as exc:
                 print(exc, file=sys.stderr)
                 return 2
             except LLMError as exc:
                 conn.rollback()
-                note_failure(conn, "theses", int(company["id"]), exc)
+                note_failure(conn, "theses", int(company["id"]), exc, days=again_after(usage))
                 failed += 1
                 print(f"{company['name_zh']}: {exc}", file=sys.stderr)
                 if llm_batch.fatal(exc):
@@ -1118,7 +1142,8 @@ def main(argv: list[str] | None = None) -> int:
                 if llm_batch.connection_lost(conn, exc):
                     raise
                 conn.rollback()
-                note_failure(conn, "theses", int(company["id"]), f"{type(exc).__name__}: {exc}")
+                note_failure(
+                    conn, "theses", int(company["id"]), f"{type(exc).__name__}: {exc}", days=again_after(usage))
                 failed += 1
                 print(f"{company['name_zh']}: 处理出错 {type(exc).__name__}: {exc}", file=sys.stderr)
                 continue
@@ -1128,7 +1153,7 @@ def main(argv: list[str] | None = None) -> int:
         conn.close()
     print(f"重算 {built} 家，不用重算 {skipped} 家，失败 {failed} 家")
     if args.refresh:
-        print(theses_spend.note(settings, {}, waiting=held))
+        print(theses_spend.note(settings, {}, waiting=held, failed=failed))
     return 0
 
 

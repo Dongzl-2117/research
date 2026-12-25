@@ -11,20 +11,20 @@ KINDS = ("digest", "views", "theses", "mechanism", "words", "thesis_words", "sub
 MAX_DAYS = 7
 
 
-def note_failure(conn, kind: str, item_id: int, error: object) -> None:
-    """记一次失败并提交。调用方先回滚掉失败的那次写入。"""
+def note_failure(conn, kind: str, item_id: int, error: object, *, days: int = 1) -> None:
+    """记一次失败并提交。调用方先回滚掉失败的那次写入。days：至少隔这么多天再试，给花了钱才失败的用。"""
     if kind not in KINDS:
         raise ValueError(kind)
     conn.execute(
         """
         INSERT INTO llm_failures (kind, item_id, failures, last_error, last_at)
-        VALUES (%s, %s, 1, %s, now())
+        VALUES (%s, %s, %s, %s, now())
         ON CONFLICT (kind, item_id) DO UPDATE SET
-          failures = llm_failures.failures + 1,
+          failures = greatest(llm_failures.failures + 1, EXCLUDED.failures),
           last_error = EXCLUDED.last_error,
           last_at = now()
         """,
-        (kind, int(item_id), str(error)[:300]),
+        (kind, int(item_id), days, str(error)[:300]),
     )
     conn.commit()
 

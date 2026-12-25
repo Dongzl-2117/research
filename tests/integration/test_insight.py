@@ -190,7 +190,7 @@ def test_one_bad_company_does_not_stop_the_theses_batch(conn, settings, monkeypa
     chosen = sorted(found, key=lambda row: names.index(row["name_zh"]))
     asked = []
 
-    def build(base, _settings, company, _sources):
+    def build(base, _settings, company, _sources, _usage):
         asked.append(company["name_zh"])
         if company["name_zh"] == "苹果":
             base.execute("SELECT %s::text::jsonb", ('"\\u0000"',))
@@ -205,7 +205,7 @@ def test_one_bad_company_does_not_stop_the_theses_batch(conn, settings, monkeypa
     noted = conn.execute("SELECT item_id, failures FROM llm_failures WHERE kind = 'theses'").fetchall()
     assert [(row["item_id"], row["failures"]) for row in noted] == [(chosen[0]["id"], 1)]
 
-    def broke(_conn, _settings, company, _sources):
+    def broke(_conn, _settings, company, _sources, _usage):
         asked.append(company["name_zh"])
         raise llm_mod.LLMError("deepseek 接口返回 402：Insufficient Balance")
 
