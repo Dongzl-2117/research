@@ -1984,7 +1984,7 @@ def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list
     for rows in filings:
         if (told := answering(rows, groups, surely=True)) and is_chinese(
                 as_filed(body := rows[told.at]["body"])) and not business.empty(body, told.near):
-            return [_ahead([rows[told.at]], near=told.near, score=TOLD)]
+            return [_ahead([rows[told.at]], near=told.near, score=TOLD, answer=True)]
     return []
 
 
@@ -4707,6 +4707,7 @@ class Fragment:
     aside: bool = False  # 没写到问的那样东西（FragmentResult.lacking），只是意思相近
     beyond: bool = False  # 公司自己的文件摆够了几段以后多出来的（_few_official），排在写到它的那几段最后
     said: str = ""  # 靠哪一句短句找来的（_told_elsewhere），空的是直接找到的
+    answer: bool = False  # 投资者正好问的就是它，公司答的（_when_asked）
 
     @property
     def first(self) -> int:

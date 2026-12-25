@@ -19,6 +19,7 @@ import secrets
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from itertools import takewhile
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -314,6 +315,9 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
     紧跟在它们后面，不混进「没写到它」的那一堆。有两段的，第二段隔开摆（_apart）。它们也算公司的文件，一页一共还是那么几段
     （OFFICIAL_ON_A_PAGE）。一页还是这么多段：同一份文件已经摆着的，换成这一段；没有的，满一页就去掉最后一段。
 
+    投资者正好问的就是它的（answer），摆在公司头一份文件本来的位置，最多让作者三段：「立讯精密 关税」头一段本来就是公司
+    的回答，作者的头三段讲的都不是关税。
+
     own 是 None：通读过它的财报，问的这样没有一处像样的。它的文件里碰上几个词的那几段（问对手，摆的是「中央结算对手」、
     参股公司的表）都往后放。
     """
@@ -322,7 +326,10 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
     own = own or []
     said = {fragment.article_id for fragment in own}
     others = [one for one in laid if one[0].article_id not in said]
-    ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:AFTER]
+    before = others
+    if any(fragment.answer for fragment in own):
+        before = takewhile(lambda one: one[0].source_id not in official, laid)
+    ahead = [one for one in before if not any(_kind(one[0])) and one[0].source_id not in official][:AFTER]
     room = OFFICIAL_ON_A_PAGE - len(own) if own else 0
     after = []
     for fragment, shown in others:
