@@ -357,6 +357,20 @@ BIG_WORDS = (
     "价值。")
 
 
+@pytest.mark.parametrize(("text", "things", "at"), [
+    ("……云业务受益于三种规模效应：单位成本低于小的数据中心。", [["云"]], 0),
+    ("我们向商家提供在线营销服务并收取服务费。", [["商家"]], 3),
+    ("设计、制造和销售手机、电脑、手表和平板，也卖配件。", [["配件"]], None),  # 顺带数到的
+    ("在各个品类里，用低价卖有限的几样自有品牌，自有品牌卖得多，周转就快。", [["自有品牌"]], 16),  # 写了两次
+    ("向经销商供货，经销商先付款，按季度结算。", [["经销商"], ["付款", "结算"]], 11),
+    ("向经销商供货，经销商先付款，按季度结算。", [["经销商"], ["广告"]], None),
+    ("We aim to maintain our lead.", [["AI"]], None), ("AI drives our advertising.", [["advertis"]], None),
+    ("Our advertising grew.", [["advertis"]], 4),
+])
+def test_what_a_passage_opens_with_is_what_it_tells(text, things, at):
+    assert business.opens_with(text, things) == at
+
+
 @pytest.mark.parametrize(("body", "near", "nothing"), [
     (DELIVERY, "一辆车一天跑三趟", False),
     (f"技术是我们未来成功的关键。{BIG_WORDS}", "技术是我们未来成功的关键。", True),

@@ -52,6 +52,7 @@ from researchlib.filings import (
     movers,
     net_cash,
     on_subjects,
+    on_theses,
     payout,
     plain,
     ratios,
@@ -77,7 +78,7 @@ from researchlib.filings.asked import (
 from researchlib.filings.chapter import LOOSELY, described, introducing
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.split import BUSINESS as BY_BUSINESS
-from researchlib.filings.subjects import EARNING, Subject
+from researchlib.filings.subjects import EARNING, RISKS, Subject
 from researchlib.filings.topic import (
     TOLD,
     Groups,
@@ -1868,7 +1869,34 @@ def _its_section(conn, query: Query, said: str, scope: Scope, official: frozense
     papers = [*annual[:1], *latest, *(() if _FADES.search(said) else founding)]
     own = _about_it(filter(None, _chunks_of(conn, papers).values()), groups, said)
     return [one for one in own if is_chinese(as_filed(one.peak.body)) and not business.empty(
-        one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)]
+        one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)] or _kept_about(
+        conn, query, [forms for _weight, forms in groups], said, scope, official)
+
+
+def _kept_about(
+    conn, query: Query, things: Sequence[Sequence[str]], said: str, scope: Scope, official: frozenset[str],
+) -> list[Fragment]:
+    """挑好存着的原话里，讲问的那样东西的（things，一样几种叫法），一段，最多两处。
+
+    有三处存着：公司页的「公司自述」、替怎么赚钱这五样挑的、论点下面的「公司说」。都是模型通读财报挑出来、逐字核过的，英文的
+    配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
+    """
+    company = int(query.companies[0]["id"])
+    articles = {article["id"]: article for article in _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
+                if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
+    kept: list[tuple[bool, int, dict]] = []
+    for table in (in_their_words.TABLE, on_subjects.TABLE, on_theses.TABLE):
+        row = in_their_words.latest(conn, company, table=table) or {"words": ()}
+        for one in row["words"]:
+            text = one["zh"] or one["said"]
+            # 「公司自述」每处有个小标题，写着它就是在讲它；另外两样的标题是问题、是作者的看法。
+            named = table == in_their_words.TABLE and business.mentions(one["name"], things)
+            at = business.opens_with(text, things)
+            if one["article_id"] in articles and one["name"] != RISKS.name and (at is not None or named):
+                kept.append((not named, at or 0, one))
+    best = [one for _unnamed_one, _at, one in sorted(kept, key=lambda one: one[:2])]
+    also = [one for one in best[1:] if one["article_id"] == best[0]["article_id"] and one["said"] != best[0]["said"]]
+    return _quoted(conn, [*best[:1], *also[:1]], list(articles.values()))[:1]
 
 
 def _told_in_chinese(
