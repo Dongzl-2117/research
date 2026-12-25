@@ -27,6 +27,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
@@ -41,7 +42,8 @@ from researchlib.config import Settings
 from researchlib.db import prepare
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.filings import RELATIONS as TALKS
-from researchlib.filings import books, glossary, told
+from researchlib.filings import TALK as INTERVIEWS
+from researchlib.filings import books, calls, glossary, told
 from researchlib.filings.books import Filing, Paper
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.ledger import YEAR
@@ -59,8 +61,13 @@ STATUSES = ("ok", "draft")
 LIMIT = 12
 # 年报以后出的那一份，成句的话不到这么多字就不读：A 股的三季报只有表。
 LATER_LEAST = 1500
-# 投资者问答一年十来份，读最近一份财报以前这么久的：很久没登的，说的事多半过去了。
+# 管理层当场说的：投资者问答、业绩电话会、访谈。读最近一份财报以前这么久的：很久没登的，说的事多半过去了。
+SPOKEN = (RELATIONS, CALL, TALK)
 RECENT = timedelta(days=300)
+# 一种最多读几份，没写的一份。投资者问答一年十来份，一份几千字，都读；访谈一份四五万字，一场多半只谈一块业务。
+UP_TO = {RELATIONS: 100, TALK: 2}
+# 隔几天、一两个月就有新的一份，不为它重挑。电话会不在里面：一季一场，讲的就是刚出的那份财报。
+OFTEN = {RELATIONS: TALKS, TALK: INTERVIEWS}
 # 一段不到这么多字的不给：「股东应注意」「下表载列」。
 LEAST = 30
 # 一家最多给模型这么多字。只有摩根大通一家超过，后面都是风险敞口的明细。
@@ -87,7 +94,8 @@ COPYING = """怎么抄：
 - say 从编号 at 那一段里照抄，一个字、一个标点都不改，英文的也不译。一处最多 LONGEST 个汉字，英文最多 WORDS 个词，说明白
   了就停。
 - 中间有没用的，跳过去，用「……」接上，一处最多跳一次，跳过以后意思不能变。
-- 单独拿出来要读得懂：「该模式」「上述」不知道指什么的，从说清楚的地方抄起。"""
+- 单独拿出来要读得懂：「该模式」「上述」不知道指什么的，从说清楚的地方抄起。电话会上是口头说的，寒暄、垫话不抄，从说
+  到事情的那一句抄起。"""
 COPYING = COPYING.replace("LONGEST", str(LONGEST)).replace("WORDS", str(LONGEST_WORDS))
 
 # 例子里的公司是编的，两步用同一家。
@@ -116,9 +124,9 @@ _LEARN = {
 # 先海选、再定稿，各问一次。一遍挑完试过几版：通读几万字的时候顾不上几处之间比，台积电漏掉「客户先付钱留产能」，
 # 茅台混进「前五名供应商占 38%」。先写下懂行的人觉得最要紧的几件事，原话一件一件挂在下面：不挂的时候定稿常把最要紧
 # 的那处丢了，留下一堆数。
-PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户给你的是这家公司自己写的话，一段一个编号：最近的财报，有的还有招
-股书、管理层回答投资者的记录。收入、利润这些数，各块业务各占多少，读者在页面别处看得到；这里要从公司自己的话里弄懂这门
-生意。
+PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户给你的是这家公司自己的话，一段一个编号：最近的财报，有的还有招股
+书、管理层回答投资者的记录、业绩电话会和访谈上说的（小标题写着分析师问的是什么）。收入、利润这些数，各块业务各占多少，读
+者在页面别处看得到；这里要从公司自己的话里弄懂这门生意。
 
 分两步做：
 1. 先不看材料。一个懂这家公司、懂这一行的人，要把它讲给外行的朋友听，最要紧的是哪五六件事？一件写一句 point，写这家公
@@ -127,8 +135,9 @@ PROMPT = """你帮一位做长期投资的读者看懂一家公司。用户给�
    眼下的麻烦在最后。
 2. 再通读材料，一件一件替它找公司自己的话，写进这件事的 found。一件找一到三处，哪一处说得最明白，后面会再挑。注、脚
    注、表格下面的说明里常有最实在的话。材料没有具体说到的，found 空着，不拿口号和光秃秃的数去填。材料里讲到一件要紧的
-   事，前面没想到的，补一件进去。生意怎么转，看年报和招股书；哪里变差了、在改什么，看最近的财报和投资者问答。招股书是上
-   市那年写的：一直没变的做法、规则照抄，那时候的数、计划和后来变了的做法不抄。
+   事，前面没想到的，补一件进去。生意怎么转，看年报和招股书；哪里变差了、为什么、在改什么，看最近的财报、投资者问答和电
+   话会：分析师追着问的，多半就是眼下最让人担心的。招股书是上市那年写的：一直没变的做法、规则照抄，那时候的数、计划和后
+   来变了的做法不抄。
 
 只交回一个 JSON 对象，别的话不写。比如一家虚构的连锁快餐公司：
 EXAMPLE
@@ -162,10 +171,11 @@ CHOOSE = """你帮一位做长期投资的读者看懂一家公司。用户给�
 替每一件事留公司自己讲得最明白的一处，读者从头读到尾就懂这门生意。
 
 先给每一处写一句 learn：读完这几句原话，读者能跟朋友讲明白这件事的什么：谁做什么，因为什么，结果怎样。只照原话里写到的
-写，不替它补。这三种写空的：
+写，不替它补。这四种写空的：
 - 原话是空话：重视、致力于、业务扩大、在推进改革。
 - 遮住数字就讲不出一件事的。
 - 讲的不是这件事，只是沾到同一个词、同一块业务。
+- 单看这几句，不知道说的是哪样东西：「该项目」「the share count」是什么的，前面没交代。页面上只摆这几句，没有上下文。
 再一件一件挑：
 - learn 写得出来的里面，留讲出怎么做、为什么的那一处；只说有多少、有什么的，排在它后面。
 - 同行照着说也成立的一串措施（签长单保供应、优化布局、本地化服务），排在只有它才说得出的后面：它立的一条规矩、真做了的
@@ -190,9 +200,13 @@ NONE = "（没找到）"
 
 ABOUT = "\n\n这几处摆在{}的公司页最前面，抬头写着「公司自述」，读者靠它们弄懂这家公司是怎么做生意的。"
 IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、为什么，一句话太长就拆成几句。we、the Company 译成「我们」。
-名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。各处讲
-的是：
+名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。电话会
+上是口头说的，说到一半改口的（it actually – you see a surge）、重复的，译成说顺了的一句，不写破折号。
+下面是各处的小标题和大意，读过整份的人记的，用来弄清谁对谁做什么、对谁有利；译的是原文，大意里多出来的不写：
 """
+# 没译成的以后每晚再补：译文里的数对不上的，补过这么多次还不行就只摆英文；模型那边没答的（余额用完、断网）不算次数。
+CHINESE_TRIES = 3
+_NO_CHINESE = "处的中文："
 
 # 说哪一项多了少了多少：「增值服务业务毛利同比增长22%，受益于……」「Other revenue decreased $218 million」。定稿时标
 # 出来，一共最多留一处：概览下一块摆的就是这个，几处都是它，读完还是不知道这门生意怎么做（12-25 腾讯五处里有四处）。
@@ -232,11 +246,38 @@ class Passage(NamedTuple):
     body: str
 
 
+def _answers(conn, paper: Paper, rows: Iterable[Mapping]) -> list[Passage]:
+    """逐字稿里管理层说的，名字不带上。分析师问的那几句拿掉：抄进「公司自述」，就成了公司自己说的。他问的是什么，小标题
+    里写着。"""
+    asks = calls.speakers(
+        conn.execute("SELECT body_md FROM articles WHERE id = %s", (paper.id,)).fetchone()["body_md"])
+    found: list[Passage] = []
+    heading, asking = None, False
+    for row in rows:
+        if row["heading"] != heading:
+            heading, asking = row["heading"], False
+        said = []
+        for line in row["body"].split("\n"):
+            name, _colon, rest = line.partition(": ")
+            if name in asks:
+                asking, line = asks[name], rest
+            if not asking and told(line):
+                said.append(line)
+        text = "\n".join(said)
+        if len(text) >= LEAST:
+            found.append(Passage(paper, row["ord"], heading or "", text, row["body"]))
+    return found
+
+
 def prose(conn, filing: Filing | Paper) -> list[Passage]:
     """一份里讲生意的话，按原文的顺序。"""
+    rows = conn.execute(
+        "SELECT ord, heading, body FROM article_chunks WHERE article_id = %s AND lang = '' ORDER BY ord",
+        (filing.id,)).fetchall()
+    if getattr(filing, "kind", "") in (CALL, TALK):
+        return _answers(conn, filing, rows)
     found = []
-    for row in conn.execute(
-        "SELECT ord, heading, body FROM article_chunks WHERE article_id = %s AND lang = '' ORDER BY ord", (filing.id,)):
+    for row in rows:
         heading = as_filed(row["heading"] or "")
         if any(_NOT_TOLD.search(level) for level in heading.split(" › ")):
             continue
@@ -247,14 +288,11 @@ def prose(conn, filing: Filing | Paper) -> list[Passage]:
 
 
 def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> list[Passage]:
-    """读哪几段：最近一份年报，和它以后出的最新一份有话说的；再读最近的投资者问答，别的（招股书）每种一份。filings、
-    papers 是一家公司的，新的在前（books.load、books.papers）。
+    """读哪几段：最近一份年报，和它以后出的最新一份有话说的；再读别的几种（UP_TO）：招股书、港股年报的几章、最近的投资
+    者问答、最近一场业绩电话会和两场访谈。filings、papers 是一家公司的，新的在前（books.load、books.papers）。
 
     同一年又有年报又有业绩公告的（拼多多、台积电），年报晚发，排在前面，用的是它。没有年报的读最新一份。
-
-    逐字稿不读：一份四五万字，放进来能不能挑得更好还没试过，登着逐字稿的十二家却都要跟着重挑一遍。
     """
-    papers = [one for one in papers if one.kind not in (CALL, TALK)]
     year = next((one for one in filings if one.span == YEAR), None)
     chosen = prose(conn, year) if year else []
     for one in filings:
@@ -265,11 +303,13 @@ def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> li
             chosen += later
             break
     last = max((one.published_at for one in (*filings, *papers) if one.published_at), default=None)
-    kinds = set()
+    count: Counter[str] = Counter()
     for one in papers:
-        if last - one.published_at <= RECENT if one.kind == RELATIONS else one.kind not in kinds:
+        if one.kind in SPOKEN and last - one.published_at > RECENT:
+            continue
+        count[one.kind] += 1
+        if count[one.kind] <= UP_TO.get(one.kind, 1):
             chosen += prose(conn, one)
-        kinds.add(one.kind)
     size = 0
     for at, passage in enumerate(chosen):
         size += len(passage.text)
@@ -464,18 +504,27 @@ def noted_in(said: str, body: str) -> str:
     return "……".join(noted(piece) for piece in said.split("……")) if notes else said
 
 
-def in_chinese(settings: Settings, about: str, words: Sequence[dict], usage: dict) -> list[str]:
-    """英文的几处配上中文（zh）。about 说这几处摆在哪、为什么摆。返回没译成的各是为什么；没译成的页面上只摆英文。"""
+def in_chinese(
+    settings: Settings, about: str, words: Sequence[dict], usage: dict, learn: Sequence[str] = (), *,
+    again: bool = False,
+) -> list[str]:
+    """英文的几处配上中文（zh），配好的不动；again 是配好的也重译。返回没译成的各是为什么；没译成的页面上只摆英文。
+
+    about 说这几处摆在哪、为什么摆；learn 是定稿时读过整份写下的大意，一处一句。只给译的人看那一句原文，说得省的会译
+    反：「sell to third-party customers at more advantageous rates」是卖得更贵，译成了「更优惠的价格」（12-25 英伟达）。
+    """
     english = {
-        at: noted_in(one["said"], one["text"]) for at, one in enumerate(words, start=1) if is_english(one["said"])}
+        at: noted_in(one["said"], one["text"]) for at, one in enumerate(words, start=1)
+        if is_english(one["said"]) and (again or not one["zh"])}
     if not english:
         return []
-    items = "\n".join(f"第 {at} 处：{words[at - 1]['name']}" for at in english)
+    gist = dict(enumerate(learn, start=1))
+    items = "\n".join("。".join(filter(None, [f"第 {at} 处：{words[at - 1]['name']}", gist.get(at)])) for at in english)
     chinese, told_ = ask_chinese.translated(
         settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True)
     for at, text in chinese.items():
         words[at - 1]["zh"] = text
-    return [f"第 {at} 处的中文：{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
+    return [f"第 {at} {_NO_CHINESE}{'、'.join(why)}" for at, why in told_.get("wrong", {}).items()]
 
 
 # —— 存和取。论点下面的「公司说」（on_theses.py）也用 ——
@@ -523,18 +572,22 @@ def read(passages: Iterable[Passage]) -> list[int]:
     return list(dict.fromkeys(one.filing.id for one in passages))
 
 
-def _split(passages: Iterable[Passage]) -> tuple[dict[int, str], dict[int, str]]:
-    """读的是哪几份：({财报和招股书的编号: 标题}, {投资者问答的编号: 标题})。"""
-    rest, talks = {}, {}
+def _split(passages: Iterable[Passage]) -> tuple[dict[int, str], dict[str, dict[int, str]]]:
+    """读的是哪几份：({编号: 标题}, 隔不久就有新的那几种（OFTEN）{哪一种: {编号: 标题}})。"""
+    rest: dict[int, str] = {}
+    often: dict[str, dict[int, str]] = {}
     for one in passages:
-        (talks if getattr(one.filing, "kind", "") == RELATIONS else rest)[one.filing.id] = one.filing.title
-    return rest, talks
+        kind = getattr(one.filing, "kind", "")
+        (often.setdefault(kind, {}) if kind in OFTEN else rest)[one.filing.id] = one.filing.title
+    return rest, often
 
 
 def same(before: Iterable[int], passages: Sequence[Passage]) -> bool:
-    """上次读过这几份了，不用重挑。投资者问答隔几天就有新的一份，不为它重挑；上次一份问答也没读过的才算少读了。"""
-    rest, talks = _split(passages)
-    return rest.keys() <= set(before) and (not talks or bool(talks.keys() & set(before)))
+    """上次读过这几份了，不用重挑。投资者问答、访谈隔不久就有新的一份，不为它重挑；上次这一种一份也没读过的才算少读
+    了。"""
+    known = set(before)
+    rest, often = _split(passages)
+    return rest.keys() <= known and all(ids.keys() & known for ids in often.values())
 
 
 def _by_company(rows: Iterable[Filing | Paper]) -> dict[int, list]:
@@ -572,10 +625,10 @@ def due(
     for row in companies:
         passages = reading(conn, filings.get(row["id"], ()), papers.get(row["id"], ()))
         if passages and not done(row["id"], passages):
-            rest, talks = _split(passages)
+            rest, often = _split(passages)
             jobs.append({
                 "id": row["id"], "title": row["name_zh"], "chars": sum(len(one.text) for one in passages),
-                "papers": [*rest.values(), *([f"投资者问答 {len(talks)} 份"] if talks else [])]})
+                "papers": [*rest.values(), *(f"{OFTEN[kind]} {len(ids)} 份" for kind, ids in often.items())]})
     return jobs
 
 
@@ -600,11 +653,47 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
         settings, CHOOSE, job["title"], [f"## {point}" for point in found.points], found.words, usage)
     if len(words) < ENOUGH <= len((latest(conn, job["id"]) or {"words": ()})["words"]):
         raise LLMError(f"这次只挑出 {len(words)} 处，页面上照旧用上一次的")
-    wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage)
+    wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()))
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": read(passages), "status": "draft" if draft else "ok",
         "words": words, "stats": {"usage": usage, "wrong": wrong, "points": found.points, **why}})
     return f"{len(words)} 处（{'、'.join(one['name'] for one in words)}）{'；'.join(['', *wrong])}"
+
+
+def without_chinese(
+    conn, table: str, names: Sequence[str] = (), *, drafts: bool = False, again: bool = False,
+) -> list[dict]:
+    """各家最近一份里，英文的还没配上中文的。drafts 是连试挑的也看；again 是配好的也算，全部重译。"""
+    rows = conn.execute(
+        f"""
+        SELECT DISTINCT ON (told.company_id) told.company_id, told.words, told.stats, c.name_zh
+        FROM {table} told JOIN companies c ON c.id = told.company_id
+        WHERE (told.status = 'ok' OR %(drafts)s)
+              AND (cardinality(%(names)s::text[]) = 0 OR c.name_zh = ANY(%(names)s))
+        ORDER BY told.company_id, told.created_at DESC, told.id DESC
+        """,
+        {"drafts": drafts, "names": list(names)},
+    ).fetchall()
+    return [
+        {"id": row["company_id"], "title": row["name_zh"]} for row in rows
+        if (again or row["stats"].get("tries", 0) < CHINESE_TRIES)
+        and any(is_english(one["said"]) and (again or not one["zh"]) for one in row["words"])]
+
+
+def fill(
+    conn, job: Mapping, usage: dict, *, settings: Settings, table: str, about: str, drafts: bool, again: bool,
+) -> str:
+    """给一家最近一份里英文的配上中文，改在原来那一行里：挑的还是那几处，读过的不用再读。"""
+    row = latest(conn, job["id"], drafts=drafts, table=table)
+    conn.commit()  # 等模型的时候不占着事务
+    words, stats = row["words"], row["stats"]
+    wrong = in_chinese(settings, about.format(job["title"]), words, usage, stats.get("kept", ()), again=again)
+    before = [one for one in stats.get("wrong", ()) if _NO_CHINESE not in one]
+    answered = not any(ask_chinese.NO_REPLY in one for one in wrong)
+    now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered}
+    conn.execute(f"UPDATE {table} SET words = %s, stats = %s WHERE id = %s", (Jsonb(words), Jsonb(now), row["id"]))
+    conn.commit()
+    return "；".join([f"{sum(is_english(one['said']) and bool(one['zh']) for one in words)} 处英文有中文", *wrong])
 
 
 def shown(conn, row: Mapping | None, company: str, zone: str) -> tuple[list[dict], list[dict]]:
@@ -661,13 +750,14 @@ def present(conn, row: Mapping | None, company: str, zone: str) -> dict | None:
 
 
 class Part(NamedTuple):
-    """这条命令挑的一样东西：失败记在哪一类、存在哪张表、说明是第几版、叫什么、一家大约交回多少 token、要挑哪几家、怎么
-    挑一家。"""
+    """这条命令挑的一样东西：失败记在哪一类、存在哪张表、说明是第几版、叫什么、摆在哪（译的人看）、一家大约交回多少
+    token、要挑哪几家、怎么挑一家。"""
 
     kind: str
     table: str
     version: int
     title: str
+    about: str
     output: int
     waiting: Callable[..., list[dict]]
     handle: Callable[..., str]
@@ -677,10 +767,10 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.filings import on_theses
 
     parts = {
-        "words": Part(KIND, TABLE, VERSION, "公司自述", OUTPUT, waiting, handle),
+        "words": Part(KIND, TABLE, VERSION, "公司自述", ABOUT, OUTPUT, waiting, handle),
         "theses": Part(
-            on_theses.KIND, on_theses.TABLE, on_theses.VERSION, "论点下面的「公司说」", on_theses.OUTPUT,
-            on_theses.waiting, on_theses.handle)}
+            on_theses.KIND, on_theses.TABLE, on_theses.VERSION, "论点下面的「公司说」", on_theses.ABOUT,
+            on_theses.OUTPUT, on_theses.waiting, on_theses.handle)}
     parser = argparse.ArgumentParser(
         description="从财报里挑公司自己的话（调模型）：公司页「公司自述」，和论点下面的「公司说」")
     parser.add_argument("--company", action="append", default=[], help="只挑这家（中文名），可重复")
@@ -689,6 +779,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="只列要读哪几份、多少字、大约多少钱，不调模型")
     parser.add_argument("--draft", action="store_true", help="试挑：存成 draft，页面不显示，以后也不再自动挑它")
     parser.add_argument("--promote", action="store_true", help="不挑，把读过的试挑结果摆上页面，不调模型")
+    parser.add_argument(
+        "--chinese", action="store_true", help="不挑，只给英文的配中文（平常挑完自己会补）；加 --force 是全部重译")
     parser.add_argument("--force", action="store_true", help="挑过的也重挑")
     llm_batch.add_arguments(parser, "挑")
     args = parser.parse_args(argv)
@@ -701,27 +793,44 @@ def main(argv: list[str] | None = None) -> int:
                 shown_now = promote(conn, part.table, part.version, args.company)
                 print(f"{part.title}：摆上页面 {len(shown_now)} 家{'：' if shown_now else ''}{'、'.join(shown_now)}")
         return 0
-    for part in wanted:
-        if code := _run(settings, args, part):  # 没有凭证、接口不通，后面一样也不用试
+    for part in wanted:  # 没有凭证、接口不通，后面一样也不用试
+        if code := (0 if args.chinese else _pick(settings, args, part)) or _fill(settings, args, part):
             return code
     return 0
 
 
-def _run(settings: Settings, args: argparse.Namespace, part: Part) -> int:
-    conn = prepare(settings)
-    try:
+def _pick(settings: Settings, args: argparse.Namespace, part: Part) -> int:
+    with prepare(settings) as conn:
         jobs = part.waiting(conn, args.company, again=args.force)
-    finally:
-        conn.close()
     # 英文四个字母大约一个 token，汉字一个半字一个：照一个字一个 token 估，是上沿。
     cost = sum(llm_cost.dollars(job["chars"], part.output) for job in jobs)
     print(f"{part.title}：要挑 {len(jobs)} 家，读 {sum(job['chars'] for job in jobs):,} 字，"
           f"全部挑完不到 {cost:.2f} 美元")
-    jobs = jobs[:max(args.limit, 0)]
     if args.dry_run:
-        for job in jobs:
+        for job in jobs[:max(args.limit, 0)]:
             print(f"{job['title']}：{job['chars']:,} 字，{'、'.join(job['papers'])}")
         return 0
+    return _batch(settings, args, part, jobs, partial(part.handle, settings=settings, draft=args.draft), "挑")
+
+
+def _fill(settings: Settings, args: argparse.Namespace, part: Part) -> int:
+    """挑完补中文：译的时候模型那边没答的、译文里的数对不上的，不补就一直只摆英文。"""
+    again = args.chinese and args.force
+    with prepare(settings) as conn:
+        jobs = without_chinese(conn, part.table, args.company, drafts=args.draft, again=again)
+    if jobs or args.chinese:
+        print(f"{part.title}：要配中文 {len(jobs)} 家{'：' if jobs else ''}{'、'.join(job['title'] for job in jobs)}")
+    if args.dry_run:
+        return 0
+    handle = partial(
+        fill, settings=settings, table=part.table, about=part.about, drafts=args.draft, again=again)
+    return _batch(settings, args, part, jobs, handle, "译")
+
+
+def _batch(
+    settings: Settings, args: argparse.Namespace, part: Part, jobs: list[dict], handle: Callable, verb: str,
+) -> int:
+    jobs = jobs[:max(args.limit, 0)]
     if not jobs:
         return 0
     try:
@@ -729,12 +838,12 @@ def _run(settings: Settings, args: argparse.Namespace, part: Part) -> int:
     except LLMUnavailable as exc:
         print(exc, file=sys.stderr)
         return 2
-    workers, off_peak = llm_batch.resolve(settings, args, "挑")
+    workers, off_peak = llm_batch.resolve(settings, args, verb)
     report = llm_batch.run(
-        settings, jobs, partial(part.handle, settings=settings, draft=args.draft), kind=part.kind,
-        lock_name=f"filing_{part.kind}", verb="挑", workers=workers, off_peak=off_peak)
-    print(f"{part.title}：挑好 {report['done']} 家，没挑成 {report['failed']} 家{llm_batch.tail(report, '挑')}")
-    return llm_batch.exit_code(report, "挑", fail_empty=args.fail_empty)
+        settings, jobs, handle, kind=part.kind, lock_name=f"filing_{part.kind}", record_failures=verb == "挑",
+        verb=verb, workers=workers, off_peak=off_peak)
+    print(f"{part.title}：{verb}好 {report['done']} 家，没{verb}成 {report['failed']} 家{llm_batch.tail(report, verb)}")
+    return llm_batch.exit_code(report, verb, fail_empty=args.fail_empty)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import re
 
 from researchlib.ask_forms import ARRANGED, NOTE_FORMS
 from researchlib.ask_model import DEPTH_FAST
+from researchlib.health import llm_reason
 
 # 排好的不够这么多条时用的默认秒数：找原文，分批读，挑和排，从头再看一遍。「讲懂开市客」#95 是 24、47、425。
 TYPICAL = {
@@ -81,6 +82,16 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     }
 
 
+# health.llm_reason 的几种，说成读者该做什么。
+TROUBLE = {
+    "余额用完": "{name} 的余额用完了。充了值再来一遍。",
+    "密钥不认": "{name} 不认现在用的密钥，要在 Mac mini 上换一个。",
+    "接口太忙": "{name} 这会儿太忙，没做成。过几分钟再来一遍。",
+    "连不上": "连不上 {name}，没做成。过几分钟再来一遍。",
+    "别的": "{name} 交回来的东西读不出来，没做成。可以再来一遍。",
+}
+
+
 def trouble(error: str) -> str:
     """没做成的原因，说成读者看得懂、知道该做什么的一句。
 
@@ -89,18 +100,7 @@ def trouble(error: str) -> str:
     named = re.match(r"(?:连不上 )?(\S+) 接口", error)
     if named is None:
         return error
-    name = named[1]
-    code = re.search(r"接口返回 (\d{3})", error)
-    status = int(code[1]) if code else 0
-    if status == 402:
-        return f"{name} 的余额用完了。充了值再来一遍。"
-    if status in (401, 403):
-        return f"{name} 不认现在用的密钥，要在 Mac mini 上换一个。"
-    if status == 429 or status >= 500:
-        return f"{name} 这会儿太忙，没做成。过几分钟再来一遍。"
-    if error.startswith("连不上"):
-        return f"连不上 {name}，没做成。过几分钟再来一遍。"
-    return f"{name} 交回来的东西读不出来，没做成。可以再来一遍。"
+    return TROUBLE[llm_reason(error)].format(name=named[1])
 
 
 def brief(row: dict) -> str:

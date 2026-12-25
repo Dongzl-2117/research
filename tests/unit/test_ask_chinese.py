@@ -116,6 +116,17 @@ def test_what_cannot_be_translated_right_stays_in_english(monkeypatch, replies, 
     assert done == {} and told["done"] == 0 and told["wrong"]["1"] and len(asked) == tries
 
 
+def test_when_nobody_is_waiting_a_failed_call_is_tried_again(monkeypatch):
+    """12-25 试挑，三家同一分钟没译成，摆出来只有英文。没人等着的再问一次，不说「上一次的译文有错」。"""
+    asked = _model(monkeypatch, LLMError("合成模型故障"), {"1": RIGHT})
+    done, told = ask_chinese.translated(SETTINGS, {1: MARGIN}, {}, patient=True)
+    assert done == {1: RIGHT} and told == {"asked": 1, "done": 1}
+    assert len(asked) == 2 and asked[0][1] == asked[1][1]
+    asked = _model(monkeypatch, *[LLMError("合成模型故障")] * 2)
+    done, told = ask_chinese.translated(SETTINGS, {1: MARGIN}, {}, patient=True)
+    assert done == {} and told["wrong"] == {"1": [ask_chinese.NO_REPLY]} and len(asked) == 2
+
+
 def test_what_the_lines_are_about_is_told_every_time(monkeypatch):
     """公司页概览上的（filings.in_chinese）：说明后面接上这几处摆在哪、说的是什么，重译的时候也带着。"""
     asked = _model(monkeypatch, {"1": RIGHT.replace("6%", "9%")}, {"1": RIGHT})

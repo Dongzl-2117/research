@@ -94,12 +94,31 @@ def test_the_prospectus_and_the_latest_talks_are_read_after_the_reports(monkeypa
     assert [one.filing.id for one in reading(None, [QUARTER, YEAR], [TALKS[-1], BOOK])] == [1, 3, 20]
 
 
+CALLS = [paper(id_, f"甲公司业绩电话会（2026年第{number}季度）", "call", day) for id_, number, day in (
+    (33, "三", date(2026, 10, 29)), (32, "二", date(2026, 7, 30)))]
+INTERVIEWS = [paper(id_, f"甲公司管理层访谈（{day.year}年{day.month}月{day.day}日）", "talk", day) for id_, day in (
+    (43, date(2026, 11, 12)), (42, date(2026, 9, 8)), (41, date(2026, 5, 14)))]
+
+
+def test_the_newest_call_and_two_interviews_are_read(monkeypatch):
+    """电话会讲的就是最近那份财报，读一场；访谈一场只谈一块业务，读两场。开了很久的不读。"""
+    monkeypatch.setattr(in_their_words, "prose", lambda _conn, one: [passage("话" * 2000, one=one)])
+    newest_first = sorted([*CALLS, *INTERVIEWS], key=lambda one: one.published_at, reverse=True)
+    assert [one.filing.id for one in reading(None, [QUARTER, YEAR], newest_first)] == [1, 3, 43, 33, 42]
+    old = [paper(31, "甲公司业绩电话会（2025年第三季度）", "call", date(2025, 10, 30))]
+    assert [one.filing.id for one in reading(None, [QUARTER, YEAR], old)] == [1, 3]
+
+
 @pytest.mark.parametrize(("before", "now", "done"), [
     ([1, 2], [YEAR, HALF], True), ([1, 2], [YEAR, QUARTER], False), ([1, 2, 3], [YEAR, QUARTER], True),
     ([1, 2], [YEAR, HALF, BOOK], False), ([1, 2, 20], [YEAR, HALF, BOOK], True),
     # 投资者问答隔几天就有新的，不为它重挑；上次一份也没读过的重挑。
     ([1, 2, 12], [YEAR, HALF, *TALKS[:2]], True), ([1, 2], [YEAR, HALF, *TALKS[:2]], False),
     ([1, 2, 11], [YEAR, HALF, TALKS[0]], False),
+    # 新开了一场业绩电话会的重挑；访谈和投资者问答一样，不为新的一场重挑。
+    ([1, 3, 32], [YEAR, QUARTER, CALLS[0]], False), ([1, 3, 33], [YEAR, QUARTER, CALLS[0]], True),
+    ([1, 3, 33, 42], [YEAR, QUARTER, CALLS[0], *INTERVIEWS[:2]], True),
+    ([1, 3, 33, 12], [YEAR, QUARTER, CALLS[0], TALKS[1], INTERVIEWS[0]], False),
 ])
 def test_what_has_been_read_before_is_not_paid_for_again(before, now, done):
     assert in_their_words.same(before, [passage("话", one=one) for one in now]) is done
@@ -350,12 +369,17 @@ def test_only_the_english_ones_are_translated(monkeypatch):
              {"name": "成交才收费", "said": "sellers ship directly to buyers.", "text": FEE, "zh": ""},
              {"name": "收费比例", "said": 'Our "take rate" is a fee on each order.', "text": FEE, "zh": ""}]
     about = in_their_words.ABOUT.format("甲公司")
-    assert in_their_words.in_chinese(None, about, words, {}) == ["第 3 处的中文：原文里没有 21%"]
+    assert in_their_words.in_chinese(None, about, words, {}, ["只有两家大客户", "货不归它，成交了才抽一笔"]) == [
+        "第 3 处的中文：原文里没有 21%"]
     assert [one["zh"] for one in words] == ["", "卖家直接发货给买家。", ""]
     (texts, about), = asked
     assert list(texts) == [2, 3] and "甲公司的公司页" in about
-    assert about.endswith("第 2 处：成交才收费\n第 3 处：收费比例")
+    assert about.endswith("第 2 处：成交才收费。货不归它，成交了才抽一笔\n第 3 处：收费比例")
     assert in_their_words.in_chinese(None, "", words[:1], {}) == [] and len(asked) == 1
+    # 配好的不再译，again 是全部重译。
+    in_their_words.in_chinese(None, "", words, {})
+    in_their_words.in_chinese(None, "", words, {}, again=True)
+    assert [list(texts) for texts, _about in asked[1:]] == [[3], [2, 3]]
 
 
 def test_amounts_are_translated_in_their_unit():

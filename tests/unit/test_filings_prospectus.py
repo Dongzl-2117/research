@@ -1,5 +1,7 @@
 """招股书只留讲生意的几章。公司和数字都是编的。"""
 
+from dataclasses import replace
+
 import pytest
 
 from researchlib.filings import NotWanted, prospectus
@@ -48,6 +50,23 @@ def test_tables_and_words_printed_on_pictures_are_left_out():
         para("下表载列所示期间按渠道划分的收入明细："), para("资料来源：某某咨询报告"),
         para("12 根据某某数据，按交易额计算。"),
         para("门店多开在一二线城市的商场里。")) == ["我们的门店", SAID, "门店多开在一二线城市的商场里。"]
+
+
+def test_small_print_that_is_not_a_footnote_is_left_out():
+    """印得比正文小的短句是图注，或者表里一格的末一行，上半截跟着表走了。讲为什么的脚注留着。"""
+    row = "样本公司  25.5%  一家总部位于样本市的雨伞制造商，在全国经营八百家门店，自有三个品牌。" * 2
+    why = ("(3) 同店销售下降，主要因为2020年上半年雨水少，临街的门店客流少了四成；开在商场和地铁站里的门店没有受影响，"
+           "全年仍有增长。按月计算的同店销售只计入开业满十二个月的门店，暂停营业超过三十天的月份不计。"
+           "加盟店由加盟商自行定价，销售额按我们向加盟商供货的金额计入，和直营店的口径不同，两者不宜直接相比。")
+    small = [replace(para(text), small=True) for text in ("频游戏IP。", "拆封前无人知晓盒中款式。", row, why)]
+    assert kept(head("我们的门店"), para(SAID), *small, para("频游戏IP。")) == ["我们的门店", SAID, why, "频游戏IP。"]
+
+
+@pytest.mark.parametrize("end", ["；及", "；以及", "；和", "，和╱或", "；或"])
+def test_the_last_but_one_item_of_a_list_stays(end):
+    """一串条目里倒数第二条以「；及」收尾，和别的几条一样是一句话。"""
+    items = ["门店越密，补货越省；", f"会员每月来四次{end}", "下雨天由门店送到家。"]
+    assert kept(head("我们的门店"), *map(para, items)) == ["我们的门店", *items]
 
 
 def test_the_line_that_leads_to_a_chart_goes_with_the_chart():

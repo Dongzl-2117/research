@@ -349,11 +349,17 @@ def test_transcripts_are_kept_as_english_articles_and_the_new_ones_translated(co
     scope = Scope(source_ids=[one.id for one in sources])
     found = search_fragments(conn, "泡泡玛特 vending margin freight", scope, sources)
     assert call["id"] in {fragment.article_id for fragment in found.fragments}
-    # 公司页「财报」列着；挑「公司自述」时先不读它。
+    # 公司页「财报」列着；挑「公司自述」时只读公司的人说的，分析师问的那几句不读。
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
     shelf = books.papers(conn, company_id=company)
     assert {one.kind for one in shelf} == {papers.CALL, papers.TALK}
-    assert in_their_words.reading(conn, [], shelf) == []
+    told = in_their_words.reading(conn, [], [one for one in shelf if one.id == call["id"]])
+    assert [(one.heading, one.text) for one in told] == [
+        ("Jane Doe, CEO", "Revenue grew because shoppers in Osaka and Paris came back to our stores, and the vending "
+                          "machines paid for themselves."),
+        ("Mary Major (Example Bank): Why did gross margin fall in the vending business?",
+         "Freight. We flew in the holiday toys because the ships were late, and that cost us two points of margin.\n"
+         "Disney does the same every winter, and Tencent asked us about it too.")]
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/articles/{call['id']}").text
     assert f'href="/companies/{company}?tab=filings"' in page and "泡泡玛特的财报" in page

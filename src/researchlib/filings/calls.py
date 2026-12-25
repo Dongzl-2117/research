@@ -623,6 +623,20 @@ def _lines(call: Call) -> Iterator[str]:
             yield from turn.said[1:]
 
 
+_OPENS = re.compile(r"^(?:(?P<head>#{2,3}) |\*\*(?P<name>[^*\n]+):\*\* )", re.M)
+
+
+def speakers(body_md: str) -> dict[str, bool]:
+    """转好的这一份里，问答时谁开过口：{名字: 是不是来提问的}。提问的是每一节头一个开口的（_lines）。"""
+    found: dict[str, bool] = {}
+    first = False
+    for one in _OPENS.finditer(body_md):
+        if one["name"]:
+            found[one["name"]] = first or found.get(one["name"], False)
+        first = bool(one["head"])
+    return found
+
+
 def held(source) -> date | None:
     """哪天开的：头两页上写的；没写的用做成 PDF 那天，差一两天到一两周。"""
     document = pdfium.PdfDocument(source)

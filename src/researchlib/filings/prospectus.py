@@ -92,7 +92,7 @@ _DISCLAIMER = re.compile(
     r"理由(?:相信|认为).{0,60}(?:虚假|误导|不实|失实)|(?:保荐人|经办人|管理人).{0,200}(?:核实|核证|声明)")
 # 一段话的最后一句引出下面的图表，图表不收，这一句也不留。
 _LEADS_TO_A_CHART = re.compile(r"(?<=。)(?:以)?下(?:表|图)[^。]{0,90}[：:]$")
-_SENTENCE = re.compile(r"[。！？；：:!?;”」]$|.{25,}[）)]$")
+_SENTENCE = re.compile(r"[。！？；：:!?;”」]$|[；，](?:以?及|[和或]|和╱或)$|.{25,}[）)]$")
 _SCRAPS = re.compile(r"[（(][^）)]{1,6}[）)]|\d{4}年|[\s\-–—至]")
 
 
@@ -110,9 +110,15 @@ def _is_title(text: str) -> bool:
     return len(re.findall("[一-鿿]", text)) >= 2 or re.fullmatch(r"[A-Z][A-Za-z&'’. ]{4,30}", text) is not None
 
 
-def _reads(text: str) -> bool:
-    """是一段话，不是图上、表上的字，也不是免责声明。"""
+def _reads(text: str, small: bool = False) -> bool:
+    """是一段话，不是图上、表上的字，也不是免责声明。
+
+    small：印得比正文小。短的是图注，或者表里一格的末一行（上半截跟着表走了：「频游戏IP。」）；
+    中间隔着空的是并排的几格。长的脚注留着，里面有为什么。
+    """
     if _ASIDE.match(text) and len(text) <= 120 or len(_SCRAPS.sub("", text)) < 6 or _DISCLAIMER.search(text):
+        return False
+    if small and (len(text) <= 60 or "  " in text):
         return False
     return len(text) > 60 or bool(_SENTENCE.search(text)) and "。 " not in text
 
@@ -136,7 +142,7 @@ def prune(blocks: list[Block]) -> list[Block]:
                 if not dropping:
                     out.append(replace(block, text=text, level=3 + under))
             continue
-        if not dropping and block.kind == "p" and _reads(text):
+        if not dropping and block.kind == "p" and _reads(text, block.small):
             out.append(replace(block, text=_LEADS_TO_A_CHART.sub("", block.text)))
     return out
 

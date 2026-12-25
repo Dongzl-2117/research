@@ -59,6 +59,11 @@ step() {
   failed="${failed}${failed:+；}${name}（退出码 ${rc}${last:+：}${last}）"
 }
 
+# 模型账户的余额还够用几天（research-llm-balance，不花钱），写进 status/llm-balance.json，快用完了提前几天报。
+# 退出码 4 是快用完了：今晚不识积压的图，剩下的留给提问和新文章，充了值的那一晚接着识。
+balance_rc=0
+compose_exec app research-llm-balance || balance_rc=$?
+
 # Stratechery 读订阅的个人 RSS（.env 的 STRATECHERY_RSS_URL），库里没有的写归档、导入。放在最前面：
 # 新文章当晚就有图、向量、观点和摘要。Thompson 北京时间傍晚发文，这一步凌晨跑，当天的都赶得上。
 # 没设地址时这一步跳过、不算失败（未配置）；设了却读不到（地址失效、订阅过期）记成失败，research-status 会报。
@@ -81,6 +86,11 @@ step "Stratechery 发布时刻" compose_exec app research-stratechery-times
 # 新地址大半下不来（代理、图床出了问题）时 --exit-code 让它退出码 3，这一步记成失败，原因那句进 nightly.json。
 # 以前它总是退出码 0：11-09 夜里 300 个新地址一张没下下来，夜间补齐照样报成功。
 step "外链图片" compose_exec app research-fetch-images --limit "$IMAGES_LIMIT" --exit-code
+if [ "$NIGHTLY_OCR" = "1" ] && [ "$balance_rc" -eq 4 ]; then
+  NIGHTLY_OCR=0
+  summaries="${summaries}；图片文字：余额快用完了，今晚没识"
+  echo "$(date '+%F %T') 跳过：图片文字（模型余额快用完了）"
+fi
 # 以前识图排在最后：当天的截图帖先拿一行正文抽观点（白花一次），第二晚识了字才重抽；图片文字块也要等一晚才有向量。
 if [ "$NIGHTLY_OCR" = "1" ]; then
   step "图片文字" compose_exec app research-ocr --engine vision --limit "$OCR_LIMIT" --max-minutes "$MINUTES" --fail-empty
