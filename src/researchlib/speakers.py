@@ -252,7 +252,8 @@ def told_by(
     """搜索结果、AI 整理摆出来的几段各是谁说的，一段一个：(受访的人, 作者没在里面说话)。
 
     shown 一段是（文章编号, 先摆出来的几截字）。不是采访的、作者自己说的、认不出的是 ("", False)。英文文章摆的是译文，
-    照译文回执找回原文那一段。每次打开现认，一篇几毫秒：不是采访的占大多数，照存着的样子先认一遍就知道，不用分段。
+    照译文回执找回原文那一段。每次打开现认，一篇几毫秒。写了两遍的引文不折：_as_read 折一篇要几十毫秒，一页八九篇采访
+    就多等 0.1 秒，两份又是同一个人说的，折不折认出来都一样。
     """
     sources = {source.id: source for source in sources if source.interviews}
     rows = conn.execute(
@@ -261,10 +262,8 @@ def told_by(
     ).fetchall()
     said: dict[int, list[tuple[str, str]]] = {}
     for row in rows:
-        title, body, own = row["title"], row["body_md"] or "", _own_names(sources[row["source_id"]])
-        if not (is_web_export(body) or turns(title, body, own)):
-            continue
-        spoken = [(who, letters(text)) for who, text in turns(title, _as_read(body), own)]
+        title, body = row["title"], _joined(row["body_md"] or "")
+        spoken = [(who, letters(text)) for who, text in turns(title, body, _own_names(sources[row["source_id"]]))]
         if spoken and not _HAN.search(title):
             spoken += _in_chinese(quote_chinese.paragraphs(conn, row["id"]), spoken)
         said[row["id"]] = spoken
@@ -317,8 +316,13 @@ def interviews(settings: Settings) -> dict[str, Source]:
     return {source.id: source for source in load_sources(settings.sources_path) if source.interviews}
 
 
+def _joined(body_md: str) -> str:
+    """2026 年的网页导出一个文本节点一行，拼回段落。别的照存着的样子。"""
+    return join_web_export_lines(body_md) if is_web_export(body_md) else body_md
+
+
 def _as_read(body_md: str) -> str:
-    """和单看原文一样分段：导出时写了两遍的引文收成一份；2026 年的网页导出一个文本节点一行，拼回段落。"""
+    """和单看原文一样分段：导出时写了两遍的引文收成一份，再拼回段落。"""
     text = fold_nested_copies(body_md)
     return join_web_export_lines(text) if is_web_export(body_md) else text
 
