@@ -650,7 +650,8 @@ def put(
 
     picks 是 {公司: {原来的小标题: [文章编号, 照抄的原话, 新的小标题]}}，小标题不变的不写后面那个，同名的第二处写「长处
     .2」。原来没有的也能添（part.under）：「公司说」公司没讲到、空着的那条，小标题就是论点的标题；搜索里答的几样，空着的
-    那一样、没挑过的一块业务（「业务：CUDA」）。原话在那一篇里逐字找，有一处找不到，一家也不动。
+    那一样、没挑过的一块业务（「业务：CUDA」），摆着一处「生意」、再添一处写「生意.2」。原话在那一篇里逐字找，有一处找不到，
+    一家也不动。
     年报里的一句后来不算数了（1 月说「可能停」，10 月说「定下来做完」），照新的那份换掉它；整家重挑，别的几处也跟着变。
     """
     ready, wrong = {}, []
@@ -666,6 +667,9 @@ def put(
         gone = []
         for name, (article, say, *title) in chosen.items():
             at = next((at for at, each in enumerate(called) if name in each), None)
+            first, _, nth = name.rpartition(".")
+            if at is None and nth == str(1 + sum(each["name"] == first for each in words)) != "1":
+                name = first  # 同一样再添一处
             about = part.under(row, name) if at is None else words[at]["about"]
             if at is None and not about:
                 wrong.append(_unknown(part, company, [name], row, drafts))

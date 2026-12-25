@@ -35,7 +35,7 @@ from researchlib.filings.in_their_words import (
     same,
     save,
 )
-from researchlib.filings.subjects import SUBJECTS
+from researchlib.filings.subjects import EARNING, SUBJECTS
 
 # 提示词改了就加一：下一次跑的时候各家重挑，挑好以前页面上照旧用旧的。
 VERSION = 1
@@ -236,13 +236,14 @@ def under(_row: Mapping, name: str) -> int:
 
 
 def by_hand(conn, company_id: int, passages: Sequence[Passage]) -> list[dict]:
-    """摆着的那份里，手工添上去的几块业务（in_their_words.put），出处还没过时的。重挑的时候接着留。
+    """摆着的那份里，手工添上去的「生意」和几块业务（in_their_words.put），出处还没过时的。重挑的时候接着留。
 
-    「英伟达 CUDA」「开市客 选品」，模型通读一遍、最多挑八块，不一定挑得到。财报看还在不在要读的几份里：出了新年报，旧年
-    报里的那一句让位。电话会只读最近一场，讲得最好的常在前几场，一年半以内的都算。
+    「英伟达 CUDA」「开市客 选品」，模型通读一遍、最多挑八块，不一定挑得到；怎么赚钱一年里不大变，嫌模型挑的没说清楚才手
+    挑的，再挑一遍还是那样。另外四样说的是眼下的事，照新的挑。财报看还在不在要读的几份里：出了新年报，旧年报里的那一句
+    让位。电话会只读最近一场，讲得最好的常在前几场，一年半以内的都算。
     """
     row = latest(conn, company_id, table=TABLE) or {"words": ()}
-    hand = [one for one in row["words"] if one.get("by_hand") and subject(one["name"]) == PARTS]
+    hand = [one for one in row["words"] if one.get("by_hand") and subject(one["name"]) in (EARNING.name, PARTS)]
     if not hand:
         return []
     last = max(one.filing.published_at for one in passages)
@@ -250,6 +251,17 @@ def by_hand(conn, company_id: int, passages: Sequence[Passage]) -> list[dict]:
         one.id for one in books.papers(conn, article_ids=[one["article_id"] for one in hand])
         if one.kind in SPOKEN and last - one.published_at < LASTS)}
     return [one for one in hand if one["article_id"] in fresh]
+
+
+def _with_hand(pairs: Sequence[tuple[dict, str]], hand: Sequence[dict]) -> list[tuple[dict, str]]:
+    """这次挑的（一处, 它的大意）里添上手工挑的，排回六样的先后。一块业务，这次挑的里面有专讲它的，手工的让位；「生意」
+    反过来，手挑过的，这次挑的让位。"""
+    earns = [one for one in hand if subject(one["name"]) == EARNING.name]
+    new = [one for one, _learn in pairs]
+    parts = [one for one in hand if one not in earns
+             and all(nearness(each["name"], [called(one["name"])]) > 1 for each in new)]
+    left = [pair for pair in pairs if not (earns and subject(pair[0]["name"]) == EARNING.name)]
+    return sorted([*left, *((one, "") for one in [*earns, *parts])], key=lambda pair: pair[0]["about"])
 
 
 def waiting(conn, names: Sequence[str] = (), *, again: bool = False) -> list[dict]:
@@ -273,11 +285,8 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     words, why = choose(
         settings, CHOOSE, job["title"], [f"## {name}：{ASKED[name]}" for name in NAMES], found.words, usage,
         most=lambda about: MOST.get(NAMES[about - 1], EACH))
-    # 手工添的，这次挑的里面有专讲这一块的就让位。
-    hand = [one for one in hand if all(nearness(new["name"], [called(one["name"])]) > 1 for new in words)]
     # 大意（kept）跟着它那一处走，译的时候一处一句对着看。
-    pairs = sorted([*zip(words, why.get("kept", ()), strict=True), *((one, "") for one in hand)],
-                   key=lambda pair: pair[0]["about"])
+    pairs = _with_hand([*zip(words, why.get("kept", ()), strict=True)], hand)
     words, why["kept"] = [one for one, _learn in pairs], [learn for _one, learn in pairs]
     names = short_names.own(conn, read(passages), [one["said"] for one in words])
     wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage, why["kept"], names=names)
