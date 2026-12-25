@@ -8,8 +8,8 @@
 <span class="jrow-text">{{ item.judgment }}</span>
 <span class="jrow-src">{% if item.via %}{{ item.via }} 访谈 · {% endif %}{{ item.title }}</span>
 {% endmacro %}
-{# 作者的英文原话：站内译文里的那一句在上，原文小字在下（quote_chinese）。没配上的只有原话。 #}
-{% macro said(item) %}{% if item.quote_zh %}{{ item.quote_zh }}<small class="said-en" lang="en">{{ item.quote }}</small>{% else %}{{ item.quote }}{% endif %}{% endmacro %}
+{# 作者的英文原话：站内译文里的那一句在上，原文小字在下（quote_chinese）。没配上的只有原话。他引别人的，写上引自哪里。 #}
+{% macro said(item) %}{% if item.quote_zh %}{{ item.quote_zh }}<small class="said-en" lang="en">{{ item.quote }}</small>{% else %}{{ item.quote }}{% endif %}{% if item.quote_from %}<small class="said-from">{{ item.quote_from }}</small>{% endif %}{% endmacro %}
 <section class="judge" id="views" aria-label="判断">
   <div class="judge-tools">
     {% if views.authors | length > 2 %}

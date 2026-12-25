@@ -28,6 +28,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 
 from researchlib import quote_chinese
+from researchlib.cited import letters
 from researchlib.config import Settings
 from researchlib.nested_copies import fold_nested_copies
 from researchlib.sources import Source, load_sources
@@ -54,13 +55,11 @@ NAMED = 4
 
 _WORD = r"[A-Z][\w.’'\-]*"
 _NAME = rf"(?:{_WORD}(?:\s+{_WORD}){{0,3}}|[一-鿿]{{2,8}}(?:\s?[A-Za-z]+)?)"
-_MARK = re.compile(rf"^\**\s*({_NAME})\s*\**\s*[:：]")
+MARK = re.compile(rf"^\**\s*({_NAME})\s*\**\s*[:：]")
 _RUN = re.compile(rf"{_WORD}(?:\s+{_WORD})+")
 _ALL_BOLD = re.compile(r"^\*\*(?:(?!\*\*).)+\*\*$", re.S)
 # 标题、图、表、分隔线，不是谁说的话。
 _SKIPPED = re.compile(r"^(?:#|!\[|\||-{3,}|```)")
-_LINK_TO = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)")
-_NOT_LETTERS = re.compile(r"[\W_]+")
 _SENTENCE = re.compile(r"[。！？!?；\n]|\.\s")
 _HAN = re.compile(r"[一-鿿]")
 _SHORT = re.compile(r"[A-Z]{2,4}")
@@ -78,11 +77,6 @@ _IN_CHINESE = {
     "Jensen Huang": "黄仁勋", "Mark Zuckerberg": "扎克伯格", "Satya Nadella": "纳德拉", "Sam Altman": "阿尔特曼",
     "Sundar Pichai": "皮查伊", "Lisa Su": "苏姿丰", "Pat Gelsinger": "基辛格",
 }
-
-
-def letters(text: str) -> str:
-    """只剩字母、汉字和数字，不分大小写。链接的地址去掉，显示的字留着。"""
-    return _NOT_LETTERS.sub("", _LINK_TO.sub("]", str(text or ""))).lower()
 
 
 def _without_middle(words: Sequence[str]) -> list[str]:
@@ -164,7 +158,7 @@ def turns(title: str, body: str, own: Iterable[str]) -> list[tuple[str, str]]:
     own：来源的作者自己有哪几种写法。
     """
     paragraphs = [part for raw in re.split(r"\n\s*\n", body or "") if (part := raw.strip())]
-    marks = [None if _SKIPPED.match(part) else _MARK.match(part) for part in paragraphs]
+    marks = [None if _SKIPPED.match(part) else MARK.match(part) for part in paragraphs]
     bold = [bool(_ALL_BOLD.match(part)) for part in paragraphs]
     counted = Counter(mark.group(1) for mark in marks if mark)
     people = _people(title, paragraphs, counted, tuple(name for name in own if name), sum(bold))
