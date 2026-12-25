@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from researchlib import ask_filings, ask_forms, ask_gather
+from researchlib import ask_filings, ask_forms, ask_gather, retrieval
 from researchlib.filings import (
     FORMAT,
     NotWanted,
@@ -272,8 +272,11 @@ def test_a_report_named_with_one_business_opens_with_how_it_works(conn, site, se
     numbers = "会员收入为人民币 9 亿元，同比增长 31%，主要由于注册会员人数增加。"
     filing = _announced(conn, numbers)
     how = "会员买一次攒一次积分，积分换限定款，一年买六次以上的占了一半销售额。"
+    dream = "未来三十年，我们的目标是成为世界级的企业，持续创造长期价值，为全体股东带来长久福祉，引领行业发展。" * 2
     monkeypatch.setattr(site, "runner", lambda kind, _payload, _url: papers.Text(
-        f"{YEARLY}\n### 会员\n\n[〔第 40 页〕](https://example.org/2025.pdf#page=40)\n\n{how}\n", 600, "我们卖玩具。"))
+        f"{YEARLY}\n### 会员\n\n[〔第 40 页〕](https://example.org/2025.pdf#page=40)\n\n{how}\n\n"
+        f"### 海外\n\n{dream}\n",
+        600, "我们卖玩具。"))
     site.yearly = [("23/04/2026", "2025.pdf")]
     site.crawl(conn, kinds=[KINDS[ANNUAL]])
     annual = _stored(conn)["09992:annual:2025"]["id"]
@@ -285,8 +288,51 @@ def test_a_report_named_with_one_business_opens_with_how_it_works(conn, site, se
     for words in ("泡泡玛特财报 会员", "泡泡玛特年报 会员"):
         assert ahead(words) == [(annual, how), (filing, numbers)], words
     assert ahead("泡泡玛特年报 会员体系")[0] == (annual, how)
+    assert ahead("泡泡玛特年报 海外") == []  # 只有小标题是它，底下是漂亮话，没提它
     for words in ("泡泡玛特财报 会员收入多少", "泡泡玛特财报 会员收入为什么增长", "泡泡玛特三季报 会员"):
         assert annual not in {article for article, _said in ahead(words)}, words
+
+
+def test_a_plain_search_for_one_business_shows_the_section_about_it(conn, site, settings, monkeypatch):
+    """「泡泡玛特 会员」没提财报，公司专讲它的那一节也摆一段：年报讲了的不看招股书。
+
+    问数的、问为什么的、问两家的、点了作者的不摆；一上来是漂亮话的、一年一个样又只有招股书讲过的、英文的也不摆。
+    """
+    how = (
+        "会员买一次攒一次积分，积分换限定款，换到的人里有一半会再买整盒。积分一年清零，所以十二月的门店总在排队，"
+        "一个月卖掉全年的五分之一。")
+    shop = (
+        "机器人商店放在商场中庭和地铁站，一台占两平方米，补货的人一周来两次。租金只有柜台的十分之一，不用店员，"
+        "一台八个月回本，搬走也只要半天。")
+    abroad = (
+        "海外的货先发给当地的经销商，卖得好的城市再自己开店。店员从总部派去三个月，教会了当地人再回来，换下一座城，"
+        "一年能开二十家。")
+    vision = (
+        "技术是我们未来成功的关键。我们持续打造领先的技术创新能力，不断提升用户体验，推动业务高质量发展，"
+        "巩固竞争优势，创造长期价值。")
+    english = "Our plush toys are filled by hand, because a machine cannot keep the ears of the figure soft. " * 3
+    sections = {
+        ANNUAL: f"### 会员\n\n{how}\n\n### 我们的技术\n\n{vision}\n\n### Data Center\n\n{english}\n",
+        PROSPECTUS: f"### 会员计划\n\n{shop}\n\n### 机器人商店\n\n{shop}\n\n### 海外业务\n\n{abroad}\n"}
+    monkeypatch.setattr(site, "runner", lambda kind, _payload, _url: papers.Text(
+        f"## 业务介绍\n\n{sections.get(kind.name, TALK)}", 600, "我们卖玩具。"))
+    site.yearly = [("23/04/2026", "2025.pdf")]
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = Scope(source_ids=[source.id for source in sources])
+    rows = load_company_rows(conn)
+
+    def own(words: str) -> list[str]:
+        found = retrieval.in_its_words(
+            conn, retrieval.analyze(conn, words, sources, company_rows=rows), scope, retrieval.official_ids(sources))
+        return [excerpt(one, (), filing=True).text for one in found]
+
+    for words in ("泡泡玛特 会员", "泡泡玛特的会员体系"):
+        assert own(words) == [how], words
+    assert own("泡泡玛特 机器人商店") == [shop]
+    for words in ("泡泡玛特 会员有多少", "泡泡玛特 会员为什么减少", "泡泡玛特 宁德时代 会员", "方伟 泡泡玛特 会员",
+                  "泡泡玛特 技术", "泡泡玛特 海外", "泡泡玛特 数据中心", "泡泡玛特 换电站", "泡泡玛特"):
+        assert own(words) == [], words
 
 
 def test_slides_are_put_aside_and_failures_are_tried_three_times(conn, site):
