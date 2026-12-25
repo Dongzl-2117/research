@@ -81,6 +81,13 @@ def test_what_is_counted_is_not_made_up(chinese, counted):
      {"5亿": True, "10亿": False}),
     ("Organic growth slowed by about a point from last quarter.", "内生增长比上一季慢了{}左右。",
      {"1个百分点": True, "2个百分点": False}),
+    ("Lower prices reduced revenues by approximately 1 percentage point.", "降价让收入少了约{}。",
+     {"1个百分点": True, "2个百分点": False}),
+    ("All five of our half-billion-user products now carry it.", "五款用户达到{}的产品都用上了。",
+     {"5亿": True, "15亿": False}),
+    ("We expect to spend two and a half billion dollars on plants.", "建厂要花{}美元。", {"25亿": True, "20亿": False}),
+    ("Freight added a couple hundred basis points of margin.", "运费让毛利率高了{}。",
+     {"2个百分点": True, "3个百分点": False}),
 ])
 def test_a_figure_said_out_loud_is_put_the_chinese_way(english, chinese, ok):
     """电话会上给指引常说「mid-70s」「four points」：译成「75%左右」「4个百分点」，原文里没有这几个字，也算对。"""

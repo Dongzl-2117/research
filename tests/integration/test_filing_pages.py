@@ -757,9 +757,15 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
         return section(client.get(page).text, 'id="told-h"')
 
     fails(ask_chinese.NO_REPLY)
-    for _night in range(in_their_words.CHINESE_TRIES + 1):
+    assert in_their_words.main([]) == 0
+    # 早先挑的没记这几句在哪一节，补的时候去库里查，给译的人看的还是一样。
+    conn.execute("UPDATE filing_words SET words = "
+                 "(SELECT jsonb_agg(one - 'heading') FROM jsonb_array_elements(words) one)")
+    conn.commit()
+    for _night in range(in_their_words.CHINESE_TRIES):
         assert in_their_words.main([]) == 0
     assert "公司自述：要配中文 1 家" in capsys.readouterr().out and f"{NAME}的公司页最前面" in asked[1]
+    assert asked[0] == asked[1] and "。上文：[" in asked[1]
     assert len(asked) == in_their_words.CHINESE_TRIES + 2  # 挑的时候一次，每晚一次
     assert FEE_WORDS in block() and spoken not in block()
     monkeypatch.setattr(ask_chinese, "translated", translates)

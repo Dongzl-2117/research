@@ -374,12 +374,29 @@ def test_only_the_english_ones_are_translated(monkeypatch):
     assert [one["zh"] for one in words] == ["", "卖家直接发货给买家。", ""]
     (texts, about), = asked
     assert list(texts) == [2, 3] and "甲公司的公司页" in about
-    assert about.endswith("第 2 处：成交才收费。货不归它，成交了才抽一笔\n第 3 处：收费比例")
+    before = "We do not take ownership of inventory;"
+    assert about.endswith(
+        f"第 2 处：成交才收费。货不归它，成交了才抽一笔。上文：{before}\n第 3 处：收费比例。上文：{before} "
+        "sellers ship directly to buyers.")
     assert in_their_words.in_chinese(None, "", words[:1], {}) == [] and len(asked) == 1
     # 配好的不再译，again 是全部重译。
     in_their_words.in_chinese(None, "", words, {})
     in_their_words.in_chinese(None, "", words, {}, again=True)
     assert [list(texts) for texts, _about in asked[1:]] == [[3], [2, 3]]
+
+
+def test_the_translator_sees_what_comes_before():
+    """电话会上接着分析师的话说「that number」，单看一句不知道是什么数：把问的那句、前面挨着的两三句一起给译的人。"""
+    asked = "Pat Doe (Acme Securities): Can you talk about capital spending next year?"
+    body = "Sure. We are building two more umbrella plants.\nThat number is our peak. After that it comes down."
+    told = {"heading": asked, "text": body, "said": "That number is our peak."}
+    assert in_their_words.ahead(told) == (
+        f"上文：[{asked}] Sure. We are building two more umbrella plants.")
+    assert in_their_words.ahead({**told, "said": "……After that it comes down."}).endswith("That number is our peak.")
+    assert in_their_words.ahead({**told, "said": "Sure."}) == f"上文：[{asked}]"
+    assert in_their_words.ahead({"text": body, "said": "Sure."}) == ""
+    long = in_their_words.ahead({"text": f"{'Umbrellas sold well. ' * 90}{body}", "said": told["said"]})
+    assert long.endswith("umbrella plants.") and len(long) <= in_their_words.AHEAD + len("上文：")
 
 
 def test_amounts_are_translated_in_their_unit():

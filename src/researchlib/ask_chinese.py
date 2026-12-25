@@ -75,14 +75,20 @@ _BARE = re.compile(
     r"(?<![$€£¥\d.,])(\d{1,3}(?:,\d{3})++)"
     r"(?=(?: (?:and|or) \d{1,3}(?:,\d{3})++)?(?: (?:of|in|for|as|at)\b|\s*(?:[.,;)](?!\d)|$)))", re.M)
 _COUNTED = r"\s?[多余]?[人名家个间套辆台部位]"
+_UP_TO_TEN = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 # 电话会上给指引常这么说：「mid-70s」「low to mid-teens」「high single digits」。低、中、高各是那十个数里的哪几个。
 _ROUGH = re.compile(
     r"\b(low|mid|high|upper)(?:er)?+[- ](?:to[- ](low|mid|high|upper)(?:er)?+[- ])?+"
     r"(?:(\d)0'?s|(teens|double[- ]digits?)|single[- ]digits?)\b", re.I)
 _WITHIN = {"low": (0, 3), "mid": (4, 6), "high": (7, 10), "upper": (7, 10)}
-# 口头说的「four points」是 4 个百分点，「half a billion」是 5 亿。别的（two billion）核数的认得。
-_HALF = re.compile(r"\bhalf an? (?=(?:percentage )?(?:point|million|billion|trillion)s?\b)", re.I)
-_POINTS = re.compile(r"\b(\d[\d.]*+|a|one|two|three|four|five|six|seven|eight|nine|ten)[- ](?:full )?points?\b", re.I)
+# 口头说的「four points」是 4 个百分点，「half a billion」是 5 亿，「two and a half billion」是 25 亿，「a couple of
+# points」是 2 个百分点。别的（two billion）核数的认得。
+_COUNT = r"(?=(?:(?:percentage|basis) )?(?:point|hundred|thousand|million|billion|trillion)s?\b)"
+_COUPLE = re.compile(rf"\b(?:a )?couple (?:of )?{_COUNT}", re.I)
+_HALF = re.compile(
+    rf"\b(?:(\d+|{'|'.join(_UP_TO_TEN)}) and )?(?:a )?(half|quarter)[- ](?:of )?(?:an? )?{_COUNT}", re.I)
+_PARTS = {"half": 0.5, "quarter": 0.25}
+_POINTS = re.compile(r"(\ban?)?(?<!basis)[- ](?:full )?(?:percentage )?points?\b", re.I)
 
 
 def english(text: str) -> str:
@@ -119,8 +125,12 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
 def _in_figures(source: str) -> str:
     """电话会上口头说的数替它写成数字，译成「75%左右」「4个百分点」「5亿」的才对得上：原文说的是「mid-70s」、
     「four points」、「half a billion」。"""
-    said = _POINTS.sub(lambda found: f"{'one' if found[1].lower() == 'a' else found[1]} percentage points",
-                       _HALF.sub("0.5 ", source))
+    def with_part(found: re.Match) -> str:
+        whole = (found[1] or "0").lower()
+        return f"{int(_UP_TO_TEN.index(whole) + 1 if whole in _UP_TO_TEN else whole) + _PARTS[found[2].lower()]} "
+
+    said = _HALF.sub(with_part, _COUPLE.sub("two ", source))
+    said = _POINTS.sub(lambda found: f"{'one' if found[1] else ''} percentage points", said)
     rough: list[int] = []
     for first, last, tens, teens in _ROUGH.findall(source):
         base = 10 * int(tens or bool(teens))

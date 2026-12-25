@@ -202,8 +202,13 @@ ABOUT = "\n\n这几处摆在{}的公司页最前面，抬头写着「公司自�
 IN_CHINESE = """译得像懂行的人在给朋友讲：说清楚谁做什么、为什么，一句话太长就拆成几句。we、the Company 译成「我们」。
 名字后面交代简称的（Amazon.com, Inc., or Amazon；residual value guarantees (“RVG”)）只写一遍名字。「……」照留。电话会
 上是口头说的，说到一半改口的（it actually – you see a surge）、重复的，译成说顺了的一句，不写破折号。
-下面是各处的小标题和大意，读过整份的人记的，用来弄清谁对谁做什么、对谁有利；译的是原文，大意里多出来的不写：
+下面是各处的小标题和大意，读过整份的人记的，用来弄清谁对谁做什么、对谁有利；译的是原文，大意里多出来的不写。「上文」是
+原文里挨在前面的话，方括号里是那一节的标题，电话会上就是分析师问的那句，也不译。读者看不到上文，所以原文里的 it、that
+business、this number 指什么，上文说明白了的，译文里写出那样东西：上文在问 capital spending，原文「What we gave you is
+our peak.」译成「我们给的这个资本开支就是最高点。」
 """
+# 上文给多少个字母：前面两三句。
+AHEAD = 400
 # 没译成的以后每晚再补：译文里的数对不上的，补过这么多次还不行就只摆英文；模型那边没答的（余额用完、断网）不算次数。
 CHINESE_TRIES = 3
 _NO_CHINESE = "处的中文："
@@ -402,8 +407,8 @@ def checked(reply: str, passages: Sequence[Passage], named: Callable[[Mapping], 
         else:
             one, said = place
             kept.append({
-                "name": name, "article_id": one.filing.id, "ord": one.at, "title": one.filing.title, "text": one.body,
-                "said": said, "zh": "", "about": item["about"]})
+                "name": name, "article_id": one.filing.id, "ord": one.at, "title": one.filing.title,
+                "heading": one.heading, "text": one.body, "said": said, "zh": "", "about": item["about"]})
     return Picked(kept, wrong, points)
 
 
@@ -489,6 +494,17 @@ def noted_in(said: str, body: str) -> str:
     return "……".join(noted(piece) for piece in said.split("……")) if notes else said
 
 
+def ahead(one: Mapping) -> str:
+    """这几句的上文：在哪一节（电话会上是分析师问的那句），前面挨着的两三句。没有是空的。"""
+    text = " ".join(as_filed(one["text"]).split())
+    where = ask_quotes.span(next(filter(None, one["said"].split("……")), ""), text)
+    front = text[:where[0]].strip() if where else ""
+    if len(front) > AHEAD:
+        front = front[-AHEAD:].partition(" ")[2]
+    heading = one.get("heading") or ""
+    return f"上文：{f'[{heading}] ' if heading else ''}{front}".strip() if heading or front else ""
+
+
 def in_chinese(
     settings: Settings, about: str, words: Sequence[dict], usage: dict, learn: Sequence[str] = (), *,
     names: Mapping[str, str] | None = None, again: bool = False,
@@ -496,8 +512,9 @@ def in_chinese(
     """英文的几处配上中文（zh），配好的不动；again 是配好的也重译。返回没译成的各是为什么；没译成的页面上只摆英文。
 
     about 说这几处摆在哪、为什么摆；learn 是定稿时读过整份写下的大意，一处一句。只给译的人看那一句原文，说得省的会译
-    反：「sell to third-party customers at more advantageous rates」是卖得更贵，译成了「更优惠的价格」（12-25 英伟达）。
-    names 是公司自己起的简称和全称（short_names.own）。
+    反：「sell to third-party customers at more advantageous rates」是卖得更贵，译成了「更优惠的价格」（12-25 英伟达）；
+    电话会上的「What we provided here in Q4 is our bottom」不知道是哪个数，上文问的是毛利率（ahead）。names 是公司自己
+    起的简称和全称（short_names.own）。
     """
     english = {
         at: noted_in(one["said"], one["text"]) for at, one in enumerate(words, start=1)
@@ -505,7 +522,8 @@ def in_chinese(
     if not english:
         return []
     gist = dict(enumerate(learn, start=1))
-    items = "\n".join("。".join(filter(None, [f"第 {at} 处：{words[at - 1]['name']}", gist.get(at)])) for at in english)
+    items = "\n".join("。".join(filter(None, [
+        f"第 {at} 处：{words[at - 1]['name']}", gist.get(at), ahead(words[at - 1])])) for at in english)
     chinese, told_ = ask_chinese.translated(
         settings, english, usage, about=f"{about}{IN_CHINESE}{items}", patient=True, names=names)
     for at, text in chinese.items():
@@ -677,6 +695,12 @@ def fill(
     """
     row = latest(conn, job["id"], drafts=drafts, table=part.table)
     words, stats = row["words"], row["stats"]
+    for one in words:
+        if "heading" not in one:  # 12-25 以前挑的没记在哪一节
+            place = conn.execute(
+                "SELECT heading FROM article_chunks WHERE article_id = %s AND ord = %s AND lang = '' AND body = %s",
+                (one["article_id"], one["ord"], one["text"])).fetchone()
+            one["heading"] = as_filed(place["heading"] or "") if place else ""
     names = short_names.own(conn, row["filings"], [one["said"] for one in words])
     conn.commit()  # 等模型的时候不占着事务
     wrong = in_chinese(
