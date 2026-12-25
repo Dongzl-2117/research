@@ -35,6 +35,7 @@ def picking(monkeypatch):
     settings = SimpleNamespace(display_timezone="Asia/Hong_Kong")
     monkeypatch.setattr(in_their_words, "day_key", lambda *_args: "2026-03-25")
     monkeypatch.setattr(on_subjects, "of_company", lambda _conn, _id: PASSAGES)
+    monkeypatch.setattr(on_subjects, "since_the_year", lambda _conn, _id: [])
     monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: None)
     monkeypatch.setattr(on_subjects, "save", lambda _conn, table, kind, row: saved.append((table, kind, row)))
 
@@ -132,6 +133,7 @@ def test_a_business_added_by_hand_stays_while_its_source_is_current(picking, mon
     calls = {8: datetime(2025, 11, 5, tzinfo=UTC), 9: datetime(2024, 8, 5, tzinfo=UTC)}
     monkeypatch.setattr(books, "papers", lambda _conn, *, article_ids: [
         SimpleNamespace(id=id_, kind=CALL, published_at=day) for id_, day in calls.items() if id_ in article_ids])
+    monkeypatch.setattr(books, "load", lambda _conn, *, article_ids: [REPORT] if REPORT.id in article_ids else [])
 
     def one(name: str, article: int, **more) -> dict:
         return {"name": name, "article_id": article, "ord": 1, "title": "", "text": "", "said": f"{name}的原话。",
@@ -153,6 +155,7 @@ def test_how_it_earns_picked_by_hand_is_not_replaced_by_the_model(picking, monke
     pick, _asked, saved = picking
     monkeypatch.setattr(REPORT, "published_at", datetime(2026, 3, 25, tzinfo=UTC))
     monkeypatch.setattr(books, "papers", lambda _conn, *, article_ids: [])
+    monkeypatch.setattr(books, "load", lambda _conn, *, article_ids: [REPORT])
     told = reply(("战略", SAID["战略"][0]), ("生意", SAID["生意"][0]), ("生意", SAID["生意"][1]))
 
     def earns(article: int) -> list[tuple[str, str]]:

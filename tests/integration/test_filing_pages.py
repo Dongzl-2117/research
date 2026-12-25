@@ -599,13 +599,21 @@ def told(conn, settings, monkeypatch) -> dict:
     }
 
 
-def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int = 0) -> None:
+def choosing(
+    monkeypatch, asked: list, *words: tuple[str | int, str], left: int = 0, later: tuple[str, str] | None = None,
+) -> None:
     """模型挑这几处，一处讲一件要紧的事；英文的都译成同一句。写的是第几条论点的（数字），是配给论点的。定稿的时候最后
-    left 处不留。公司答的五样（on_subjects）公司页上不摆，这里不挑，也不记进 asked。"""
+    left 处不留。later 是（原来那句, 后来那句）：对后来几份的时候换掉它，没写的都算没变，这一问不记进 asked。公司答的五
+    样（on_subjects）公司页上不摆，这里不挑，也不记。"""
     def chat(_settings, messages, *, usage, json_object):
         system, given = (message["content"] for message in messages)
         if system == on_subjects.PROMPT:
             return json.dumps({"list": []}), "synthetic"
+        if system.startswith(in_their_words.RENEW.partition("ONCE")[0]):
+            was, now = later or ("", "")
+            marks = [line[0] for line in given.split("# 摆着的几处")[1].split("\n")[1:] if later and was in line]
+            return json.dumps({"look": dict.fromkeys(marks, "后来变了"), "words": [
+                {"mark": mark, "at": 1, "say": now} for mark in marks], "gone": []}, ensure_ascii=False), "synthetic"
         if system in (in_their_words.CHOOSE, on_theses.CHOOSE):
             listed = re.findall(r"^([A-Z])\. ", given, re.M)
             return json.dumps({"keep": listed[:len(listed) - left]}), "synthetic"
@@ -833,6 +841,31 @@ def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
     assert in_their_words.main([]) == 0 and len(asked) == 2
 
 
+def test_a_quote_gives_way_to_what_the_company_said_later(conn, client, told, monkeypatch, capsys):
+    """挑完拿年报以后出的每一份再对一遍，只在中报里提过一句的也找得到：挑的时候读的是年报和三季报。"""
+    third = filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
+                  body(QUARTER, 2026, more=talk("三季报")))
+    book = disclosed(conn, "招股书（2020年12月）", "prospectus", date(2020, 12, 1), f"## 业务\n\n{talk('招股书')}")
+    chapters = disclosed(conn, "年报（2025年）", "annual", date(2026, 4, 20), f"## 业务回顾\n\n{talk('年报的几章')}")
+    asked = disclosed(conn, "投资者问答（2026年10月21日）", "relations", date(2026, 10, 22),
+                      f"### 存货为什么涨了\n\n{talk('问答')}")
+    after = in_their_words.since_the_year(conn, company_id(conn))
+    assert list(dict.fromkeys(one.filing.id for one in after)) == [third, asked, told["half"]]
+    both = in_their_words.read(in_their_words.of_company(conn, company_id(conn)))
+    assert set(both) == {told["year"], third, book, chapters, asked}
+    filler = talk("年报").split("\n\n")[1]
+    choosing(monkeypatch, told["asked"], PICKED[0], ("以顾客为中心", SLOGAN), ("凑一处", filler),
+             later=(ANNUAL_WORDS, LATER_WORDS))
+    assert in_their_words.main(["--only", "words"]) == 0 and "后来变了，换掉 1 处" in capsys.readouterr().out
+    row = conn.execute("SELECT * FROM filing_words").fetchone()
+    assert [one["said"] for one in row["words"]] == [LATER_WORDS, SLOGAN, filler]
+    assert row["stats"]["left"][-1]["said"] == ANNUAL_WORDS and row["stats"]["looked"][0]["look"] == "后来变了"
+    # 中报不在挑的时候读的几份里，换上去的那句照样摆得出来；晚上不为它重挑。
+    block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
+    assert f"{LATER_WORDS} <span" in block and "2026年中期业绩公告" in block and ANNUAL_WORDS not in block
+    assert in_their_words.main(["--only", "words"]) == 0 and len(told["asked"]) == 1
+
+
 def test_a_business_the_model_passed_over_is_added_by_hand(conn, settings, told, monkeypatch, capsys, tmp_path):
     """搜索里答的几样，模型没挑的一块业务、空着的一样，手工添得上，排在它那一样里；不在六样里的添不上。"""
     picks = tmp_path / "picks.json"
@@ -859,6 +892,14 @@ def test_a_business_the_model_passed_over_is_added_by_hand(conn, settings, told,
     with pytest.raises(SystemExit, match="没有长处.3，摆着的是：长处、战略、业务：代销、不压货"):
         put({"长处.3": fee})
     assert put({"长处.2": fee}) == ["长处", "长处", "战略", "业务：代销、不压货"]
+    # 重挑的时候接着留的几块业务，也对着年报以后的每一份看：过时了的换成后来那句，还算手工添的。
+    put({"业务：使用费": [told["year"], ANNUAL_WORDS]})
+    choosing(monkeypatch, told["asked"], later=(ANNUAL_WORDS, LATER_WORDS))
+    assert in_their_words.main(["--only", "subjects", "--force"]) == 0
+    row = conn.execute("SELECT * FROM subject_words ORDER BY id DESC LIMIT 1").fetchone()
+    assert [(one["name"], one["said"], one["by_hand"], one["article_id"]) for one in row["words"]] == [
+        ("业务：代销、不压货", FEE_WORDS, True, told["half"]), ("业务：使用费", LATER_WORDS, True, told["half"])]
+    assert "后来变了，换掉 1 处" in capsys.readouterr().out and told["half"] in row["filings"]
 
 
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):
