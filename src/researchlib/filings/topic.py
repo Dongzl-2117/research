@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.ask_quotes import squash
-from researchlib.filings import NAME_ROW, metric, name_above, payout, row
+from researchlib.filings import NAME_ROW, PROSPECTUS, metric, name_above, payout, row, series
 from researchlib.filings.accounts import TOTALS, figures, item, rows
 
 # 农夫山泉、泡泡玛特的利润表上，收入叫「收益」。同一份里「其他收益」「全面收益」说的还是别的，只认这几种写法。
@@ -130,7 +130,7 @@ _AMOUNT = re.compile(r"(?!.*(?:%|％|比[例率重]|幅度|增减))")  # 这一�
 # 附注、风险、释义、商誉减值的假设里也写着这些词，讲的不是这一期怎么样；讲整个行业的、往后看的也不是。
 BACK = re.compile(r"附注|注释|风险|释义|商誉|(?:^|› )notes?\b|risk factors|forward-looking|critical accounting", re.I)
 AROUND = re.compile(
-    r"所处的?行业|市场(?:回顾|环境)|宏观|行业(?:发展|情况|状况|概况|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
+    r"所处的?行业|市场(?:回顾|环境)|宏观|行业(?:发展|情况|状况|概[况览]|格局|竞争|环境|政策|地位|持续|分析)|(?<!回顾[及与和])展望|前景|趋势"
     r"|outlook|guidance", re.I)
 # 港股年底的公告把第四季度和全年各讲一遍，年中的把第二季度和上半年各讲一遍，常常季度的在前面。
 _QUARTER = re.compile(r"(?<!前)[一二三四]季|[本该]季|[三3]个月|止季度|\bthree months\b|\bquarter\b", re.I)
@@ -244,6 +244,23 @@ def turned(word: str) -> bool:
 def about(groups: Groups) -> Groups:
     """问的是哪件事，不带往哪边变、为什么（_TURNED）。只有这样的词的，照原样。"""
     return [group for group in groups if not turned(group[1][0])] or groups
+
+
+def as_one(groups: Groups, said: str, papers: Iterable[Sequence[Mapping]]) -> Groups:
+    """「智能硬件」「机器人商店」切成了两个词，问的是一样东西：招股书里常常连着写的，照连着的找。said 是问的那几个字。
+
+    分开找，小米的「智能硬件」挑中的是「智能手机……其他硬件产品的保修」。只有一段碰巧连着写了、小标题里也没有的，还分开找：
+    快手的「用户社区」只在讲对手的时候带过一次。当面说的话松，问答和逐字稿不这样找：问宁德时代「海外建厂」，答的是匈牙利
+    工厂。papers 是这几份文件的各段。
+    """
+    whole = "".join(forms[0] for _weight, forms in groups).casefold()
+    if len(groups) < 2 or whole not in said.casefold():
+        return groups
+    chunks = [chunk for paper in papers for chunk in paper if series(chunk["title"])[1] == PROSPECTUS]
+    if (sum(whole in chunk["body"].casefold() for chunk in chunks) < 2
+            and not any(whole in (chunk["heading"] or "").casefold() for chunk in chunks)):
+        return groups
+    return [(max(weight for weight, _forms in groups), [whole])]
 
 
 def written(groups: Groups, text: str) -> Groups:

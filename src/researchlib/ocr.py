@@ -908,12 +908,13 @@ def ocr_speaker_note(conn, article_id: int, text: str, host: str) -> str:
     return speaker_note(host)
 
 
-def _touch_articles(conn, content_hash: str, text: str, touched: set[int], report: dict) -> None:
+def _touch_articles(conn, content_hash: str, recut: bool, touched: set[int], report: dict) -> None:
+    """引用这张图的文章记进 touched。recut：图里的字变了（认出了字，或者以前有字、这次没有），图片文字块重切。"""
     for article in conn.execute(
         "SELECT DISTINCT article_id FROM article_images WHERE content_hash = %s", (content_hash,)
     ).fetchall():
         touched.add(article["article_id"])
-        if text.strip() and replace_ocr_chunks(conn, article["article_id"]):
+        if recut and replace_ocr_chunks(conn, article["article_id"]):
             report["articles"] += 1
 
 
@@ -1075,7 +1076,8 @@ def run_ocr(
         report["images"] += 1
         # 模型交回的字里偶尔有 NUL，写不进 text 列（审核 C4）。units 在 ocr_units 里已经去过。
         text = strip_control(result.text or "")
-        if redo and used.endswith((":error", ":invalid")) and _has_text(conn, row["content_hash"]):
+        had_text = redo and _has_text(conn, row["content_hash"])
+        if had_text and used.endswith((":error", ":invalid")):
             report["kept"] += 1
             return
         failures, failed = 0, False
@@ -1083,17 +1085,21 @@ def run_ocr(
             used, failures, failed = _error_outcome(conn, engine, row["content_hash"], future.result()[1], report)
         try:
             _store(row, used, text, result, failures, failed)
-        except psycopg.DataError as exc:
+        except (psycopg.DataError, UnicodeError) as exc:
             # 还有写不进库的字：这一张记成读不出来，接着认下一张，别让整批中断、手上认完的几张白花钱。
             conn.rollback()
             logger.warning("图片识别结果写不进库 %s：%s", path, exc)
             report["invalid"] += 1
             report["last_error"] = f"写不进库：{exc}"[:300]
+            if had_text:
+                report["kept"] += 1
+                return
             used, text, result = f"{engine}:invalid", "", Recognition("", None, result.usage)
             _store(row, used, text, result)
         if text.strip():
             report["with_text"] += 1
-        _touch_articles(conn, row["content_hash"], text, touched, report)
+        # 以前认出过字、这次没认出的也重切：旧的图片文字不能还留在检索里。
+        _touch_articles(conn, row["content_hash"], bool(text.strip()) or had_text, touched, report)
         conn.commit()
         if not used.endswith((":error", ":invalid", ":skipped")):
             report["recognized"] += 1  # 正常识别的无字图片也算成功。

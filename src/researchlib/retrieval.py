@@ -69,9 +69,11 @@ from researchlib.filings.asked import (
     mentioned,
     opening,
     paper,
+    spelled_out,
     whose,
     yearly,
 )
+from researchlib.filings.chapter import introducing
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.split import BUSINESS as BY_BUSINESS
 from researchlib.filings.subjects import EARNING, Subject
@@ -82,6 +84,7 @@ from researchlib.filings.topic import (
     about,
     answering,
     around,
+    as_one,
     listed,
     metrics,
     named,
@@ -884,7 +887,13 @@ def analyze(
     """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").strip()[:500]
-    text = raw = _in_full(raw if _QUOTE.search(raw) else query_words.rejoined(coded.tidied(raw)), sources)
+    raw = _in_full(raw if _QUOTE.search(raw) else query_words.rejoined(coded.tidied(raw)), sources)
+    rows = company_rows if company_rows is not None else load_company_rows(conn)
+    matcher = cached_matcher("aho", rows) if rows else None
+    if matcher and not any(aside.search(raw) for aside in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE)):
+        raw = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
+                          [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+    text = raw
     excludes: list[str] = []
     for match in _QUOTED_EXCLUDE.finditer(text):
         phrase = next(group for group in match.groups() if group).strip()
@@ -910,8 +919,6 @@ def analyze(
         text, differs = query_words.VERSUS.sub(" ", text), []
     years = sorted({int(year) for year in _YEAR.findall(text)} | coded.reported_in(text))
 
-    rows = company_rows if company_rows is not None else load_company_rows(conn)
-    matcher = cached_matcher("aho", rows) if rows else None
     by_id = {int(row["id"]): row for row in rows}
     # 「上市公司财报造假」里的「公司财报」不是在点那个来源。
     author_names = sorted({
@@ -1931,9 +1938,13 @@ def _papers_ahead(
         return [_ahead([next((row for row in rows if len(row["body"]) >= GREETING), rows[0])], quotes=())
                 for rows in _said_in(conn, wanted)]
     filings = _said_in(conn, articles[:PAPERS_READ])
+    groups = as_one(groups, found.part, filings)
     told, weak = [], []
     for rows, one in zip(filings, _tellings(query, found, groups, filings), strict=False):  # 问指引的只看最近两份
-        if one and one.score >= TOLD:
+        company, kind = series(rows[0]["title"])
+        if kind == PROSPECTUS and (own := introducing(rows, groups, company)):
+            told.append(_ahead([rows[own.at]], near=own.near, score=own.score))
+        elif one and one.score >= TOLD:
             told.append(one.shown)
         elif shown := _answered(rows, groups, one):
             told.append(shown)

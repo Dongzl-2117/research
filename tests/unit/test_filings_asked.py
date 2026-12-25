@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, metric
-from researchlib.filings.asked import apart, asked, asks_why, opening, paper, whose
+from researchlib.filings.asked import apart, asked, asks_why, opening, paper, spelled_out, whose
 
 TODAY = date(2026, 12, 23)
 # 库里会有的几种标题（notices 按报告期统一写的），新的在前。
@@ -293,3 +293,23 @@ def test_what_a_filing_shows_first():
 ])
 def test_whether_it_asks_why(said, why):
     assert asks_why(said) is why
+
+
+TABLE = [["理想汽车", "LI"], ["小鹏汽车", "小鹏"], ["宁德时代"], ["中国平安", "平安保险"], ["平安银行"], ["中信证券"],
+         ["农业银行", "农行"]]
+ELSEWHERE = [["中信银行"], ["中信建投"], ["宁德"], ["新农业股份"]]
+
+
+@pytest.mark.parametrize(("typed", "full"), [
+    ("理想财报", "理想汽车财报"), ("理想 2025年三季报 毛利率", "理想汽车 2025年三季报 毛利率"),
+    ("分析一下理想最近的财报", "分析一下理想汽车最近的财报"), ("理想去年的年报", "理想汽车去年的年报"),
+    ("理想招股书里怎么讲研发", "理想汽车招股书里怎么讲研发"), ("宁德 投资者问答", "宁德时代 投资者问答"),
+    ("小鹏和理想的财报", "小鹏和理想汽车的财报"), ("理想和小鹏的财报", "理想汽车和小鹏的财报"),
+    # 说的不是它；两家都这么叫，表外还有别家；说的是一类公司；没说要看财报。
+    *((same, same) for same in (
+        "不理想的财报", "财报不理想怎么办", "平安财报", "中信财报", "农业财报", "汽车财报", "理想汽车财报",
+        "理想状态下的毛利率", "理想的生意是什么"))])
+def test_a_short_name_in_front_of_a_filing_is_the_company(typed, full):
+    """「理想」平时多半不是在说车；跟着「财报」的，又只有一家这样开头，说的就是它。"""
+    known = [(at, at + len(name)) for name in ("理想汽车", "小鹏") if (at := typed.find(name)) >= 0]
+    assert spelled_out(typed, known, TABLE, ELSEWHERE) == full

@@ -10,6 +10,7 @@ from researchlib.filings.topic import (
     about,
     answered,
     answering,
+    as_one,
     footnote,
     listed,
     metrics,
@@ -1133,3 +1134,22 @@ def test_a_sentence_that_was_cut_off_is_not_where_to_start():
     body = "It took the team two years. " + told
     assert telling([{"heading": "Q&A", "body": cut_off}, {"heading": "Q&A", "body": body}],
                    named([(1.0, ["游戏"])])).near == told
+
+
+BOOK, TALK = "小鹿招股书（2024年6月）", "小鹿投资者问答（2026年8月20日）"
+
+
+@pytest.mark.parametrize(("title", "said", "bodies", "heading", "found"), [
+    (BOOK, "智能硬件", ["我们做智能硬件。", "智能硬件连着手机。"], "", ["智能硬件"]),
+    (BOOK, "机器人商店", ["一台占两平方米。"], "业务 › 机器人商店", ["机器人商店"]),
+    # 只碰巧连着写过一次的；隔开写的，读者说的是两样；当面说的话。
+    (BOOK, "用户社区", ["对手也有不少用户社区。", "用户在社区里聊天。"], "", ["用户", "社区"]),
+    (BOOK, "智能 硬件", ["我们做智能硬件。", "智能硬件连着手机。"], "", ["智能", "硬件"]),
+    (TALK, "海外建厂", ["海外建厂比国内贵。", "海外建厂要先有订单。"], "海外建厂花了多少钱？", ["海外", "建厂"]),
+    (BOOK, "配送", ["配送。", "配送。"], "", ["配送"]),
+])
+def test_two_words_that_are_one_thing(title, said, bodies, heading, found):
+    words = {"智能硬件": "智能 硬件", "机器人商店": "机器人 商店", "用户社区": "用户 社区", "海外建厂": "海外 建厂"}
+    paper = [{"title": title, "heading": heading, "body": body} for body in bodies]
+    groups = as_one([(1.0, [word]) for word in words.get(said, said).split()], said, [paper])
+    assert [forms[0] for _weight, forms in groups] == found

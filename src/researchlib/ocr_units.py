@@ -84,11 +84,12 @@ _NOT_WORD = re.compile(r"[\W_]+")
 _BLANKS = re.compile(r"\n{3,}")
 # 控制字符（换行、制表符以外）和双向控制符。模型偶尔交回 NUL，写库时 psycopg 报
 # 「text fields cannot contain NUL」，识图整批中断（审核 C4）；别的控制字符在页面上也只是乱码。
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+# 最后那一段是只剩半个的表情（模型在 JSON 里只写了 \ud83d）：编不成 UTF-8，写库时报错。
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 def strip_control(text: str) -> str:
-    """去掉控制字符和双向控制符，换行、回车、制表符留着。"""
+    """去掉控制字符、双向控制符和半个表情，换行、回车、制表符留着。"""
     return _CONTROL.sub("", text)
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n+")
 _TRUE = frozenset({"true", "1", "yes", "是"})
