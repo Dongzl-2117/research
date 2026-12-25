@@ -294,7 +294,7 @@ def test_the_final_few_are_chosen_and_ordered(monkeypatch):
     ("Membership fees made up 70% of our operating income.", False),
 ])
 def test_what_counts_as_only_a_figure_moving(said, moved):
-    assert in_their_words._titled({"name": "毛利", "said": said}) == f"{'〔数〕' if moved else ''}毛利：{said}"
+    assert in_their_words.titled({"name": "毛利", "said": said}) == f"{'〔数〕' if moved else ''}毛利：{said}"
 
 
 def test_only_one_figure_is_kept(monkeypatch):

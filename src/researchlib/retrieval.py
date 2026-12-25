@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cache, cached_property, partial
 from itertools import chain, islice, pairwise, tee
+from operator import itemgetter
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
 
@@ -1935,8 +1936,15 @@ def in_its_words(
                  for ask in tries) for tries in raced]
         return [own[0] for tries in each if (own := next(filter(None, tries), None))]
     if len(asks) != 1:
-        subjects = business.asked(_unnamed(query.raw, company_rows))
-        if len(asks) > OFFICIAL_ON_A_PAGE or not _side_by_side(query.raw, subjects, company_rows):
+        rest = _unnamed(query.raw, company_rows)
+        subjects = business.asked(rest)
+        compared = len(asks) <= OFFICIAL_ON_A_PAGE and _side_by_side(query.raw, subjects, company_rows)
+        if len(asks) == 2 and not subjects and not _COMPARES.search(rest) and (
+                general or not compared or _BETWEEN.search(rest)):
+            both = [one.companies[0] for one in asks]
+            if told := _of_each_other(conn, both, company_rows, scope, official, bare=general):
+                return told
+        if not compared:
             return []
         if not (subjects or general):  # 「英伟达 台积电 CoWoS」去掉台积电的，英伟达那边什么也没问
             asks = [one for one in asks if not _in_general(one.raw, company_rows)]
@@ -2100,8 +2108,45 @@ def _side_by_side(text: str, subjects: Sequence[Subject], company_rows: list[dic
     return all(joined(text[end:start]) for (_start, end), (start, _end) in pairwise(spans))
 
 
-# 「AMD 能追上英伟达吗」「携程会被美团取代吗」「李宁比得过安踏吗」：两个名字中间的字，后一个名字后面的字。
+# 拿两家来比的：「京东和拼多多有什么区别」「谁更便宜」「英伟达为什么能打败英特尔」。
 _BEATS = "(?:追上|赶上|追平|赶超|超过|超越|打败|打赢|打过|赢过?|干掉|抢走|取代|替代|颠覆|撼动)"
+_COMPARES = re.compile(f"区别|差[别距]|差异|不同|不一样|对比|比|谁|哪[个家]|更|vs|pk|{_BEATS}", re.I)
+# 两个名字并着写，问的是它们之间的来往：「京东和腾讯什么关系」。「英特尔和台积电的代工」「两家的供应链」是拿来比的。
+_BETWEEN = re.compile("关系|合作|来往|往来|依赖|绑定|离[得不]?开|[入持]股")
+# 拿别家打比方，没在讲它：「门店按类似苹果店的标准装修」。
+_LIKE = re.compile(r"(?:类似|像|如同|堪比|对标)[\s“]*+$")
+
+
+def _of_each_other(
+    conn, companies: Sequence[dict], company_rows: list[dict], scope: Scope, official: frozenset[str], *, bare: bool,
+) -> list[Fragment]:
+    """两家之间的事（「立讯精密 苹果」「高通离开苹果还行吗」）：挑好存着的原话里，一家讲到另一家的那一处，一家最多一处。
+
+    小标题就写着另一家的先用，再是头一句就讲到它的，再是点到别家最少的：一串客户里数到它的，不如专门讲它的。替「对手」挑的
+    不拿，它只说了是对手。bare：只写了两家的名字，可能是拿来比的，后面才顺带提到另一家的不算。
+    """
+    matcher, out = cached_matcher("aho", company_rows), []
+
+    def named(text: str) -> set[int]:
+        return {number for start, _end, number in matcher.spans(text) if not _LIKE.search(text, 0, start)}
+
+    for company, other in (companies, reversed(companies)):
+        told = []
+        for table in (on_subjects.TABLE, in_their_words.TABLE):
+            for one in (in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()})["words"]:
+                text = one["zh"] or one["said"]
+                first = re.split("[。！？]|……", text.lstrip("…"), maxsplit=1)[0]
+                every = named(f"{one['name']}。{text}")
+                late = 0 if other["id"] in named(one["name"]) else 1 if other["id"] in named(first) else 2
+                if one["name"] != RIVALS.name and other["id"] in every and not (bare and late == 2):
+                    told.append((late, len(every), one))
+        if told:
+            best = min(told, key=itemgetter(0, 1))[2]
+            out += _quoted(conn, [best], _papers_of(conn, [company], scope, official, QUOTED_FROM))
+    return out
+
+
+# 「AMD 能追上英伟达吗」「携程会被美团取代吗」「李宁比得过安踏吗」：两个名字中间的字，后一个名字后面的字。
 _MAY = "(?:为什么|为何|凭什么|到底|究竟|未来|以后|还|真的?|什么时候|有(?:没有)?(?:机会|可能)|可[以能]|不?[能会])"
 _MAY_BEAT = re.compile(
     rf"(?:{_MAY}++(?:(?P<beats>{_BEATS})[掉了]?|被)|{_MAY}*+(?P<can>[追赶打赢比拼]得[过上赢了]))\s*+$")

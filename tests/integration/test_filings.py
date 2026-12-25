@@ -1386,6 +1386,62 @@ def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
     assert own("泡泡玛特和腾讯的护城河") == [whole] and own("泡泡玛特和腾讯的竞争对手") is None
 
 
+def test_two_companies_together_show_what_one_says_about_the_other(conn, site, settings):
+    """「泡泡玛特 腾讯」「泡泡玛特离开腾讯还行吗」：一家讲到另一家的那一处。拿来比的，照旧一家一段。"""
+    sells, meters = "公司的收入来自门店向顾客出售的玩具。", "云业务按客户的用量收费。"
+    mini = "公司的小程序开在腾讯的微信里，会员一半从那里来。"
+    list_, late = "平台上的大商家有苹果、美团和泡泡玛特。", "平台按成交额抽成。泡泡玛特一年交的抽成最多。"
+    pays, rival = "泡泡玛特按月付云服务的钱。", "公司和腾讯抢的是年轻人的时间。"
+    like = "公司的门店照着类似腾讯展厅的样子装修。"
+    _annual_that_tells(site, 业务情况="\n\n".join((sells, meters, mini, list_, late, pays, rival, like)))
+    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
+    year = "2025-12-31:FY"
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    def toys(*words: tuple[str, str], **more) -> None:
+        _pick(conn, "泡泡玛特", *((name, year, said) for name, said in words), **more)
+
+    def cloud(*words: tuple[str, str]) -> None:
+        _pick(conn, "腾讯", *((name, year, said) for name, said in words))
+
+    # 替「对手」挑的、拿它打比方的，都没在讲两家的事：照旧一家摆一段怎么赚钱。
+    plain, asked = ("泡泡玛特 腾讯", "泡泡玛特和腾讯"), ("泡泡玛特和腾讯什么关系", "泡泡玛特离开腾讯还行吗")
+    toys(("生意", sells), ("对手", rival), ("业务：门店", like))
+    cloud(("生意", meters))
+    for words in plain:
+        assert own(words) == [sells, meters], words
+    for words in asked:
+        assert own(words) == [], words
+
+    toys(("生意", sells), ("对手", rival), ("业务：门店", like), ("业务：小程序", mini))
+    for words in (*plain, *asked, "腾讯 泡泡玛特", "腾讯对泡泡玛特有多重要"):
+        assert own(words) == [mini], words
+    # 拿来比的：问区别的、问谁更强的、写了比哪一样的、三家一起的。问能不能打败的、中间写着别的，也不拿它顶。
+    for words in ("泡泡玛特和腾讯有什么区别", "泡泡玛特和腾讯哪个更好", "泡泡玛特和腾讯怎么赚钱",
+                  "泡泡玛特、腾讯、苹果"):
+        assert own(words) == [sells, meters], words
+    for words in ("为什么泡泡玛特能打败腾讯", "腾讯投资泡泡玛特的护城河", "泡泡玛特和腾讯的供应链"):
+        assert own(words) == [], words
+
+    # 说到后面才顺带提了一句的，问两家什么关系才拿来用。
+    cloud(("生意", meters), ("业务：抽成", late))
+    assert [own(words) for words in (plain[0], asked[0])] == [[mini], [mini, late]]
+    # 头一句就讲到它的先用，专讲它的先于数到一串的；小标题写着它的更先。
+    cloud(("生意", meters), ("业务：抽成", late), ("业务：商家", list_))
+    assert own(plain[0]) == own(asked[0]) == [mini, list_]
+    cloud(("生意", meters), ("业务：商家", list_), ("业务：云", pays))
+    assert own(plain[0]) == [mini, pays]
+    cloud(("生意", meters), ("业务：抽成、泡泡玛特", late), ("业务：商家", list_))
+    assert own(plain[0]) == [mini, late]
+    # 「公司自述」里的也算。
+    toys(("生意", sells))
+    assert own(plain[0]) == [late]
+    toys(("会员从哪来", mini), table=in_their_words)
+    assert own(plain[0]) == [mini, late]
+
+
 def test_a_product_is_asked_about_without_its_company(conn, site, settings):
     """「山姆为什么赚钱」没写公司名：讲它的在那家公司的财报里，照文件里的写法找，没讲到它的几处不拿来顶。"""
     owned, metered = "星星人由签约的艺术家独家授权，别家拿不到。", "云业务按客户的用量收费。"
