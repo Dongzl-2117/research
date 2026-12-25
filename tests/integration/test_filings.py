@@ -1148,6 +1148,7 @@ def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site,
     collects = (ROYALTY, "……授权商每卖出一个毛绒玩具，我们都收取一笔特许权使用费。")
     pick(collects, does)
     assert shown("泡泡玛特怎么赚钱") == shown("泡泡玛特的商业模式") == [ROYALTY, rows]
+    assert shown("泡泡玛特为什么赚钱") == [ROYALTY, rows]  # 问的是两样，凭什么是它在赚没讲，钱怎么来的照样摆
     assert shown("泡泡玛特 毛绒 怎么赚钱") == [ROYALTY]
     assert shown("泡泡玛特 积木 怎么赚钱") == []  # 那一处没讲积木
     assert shown("泡泡玛特的收入构成") == [rows]

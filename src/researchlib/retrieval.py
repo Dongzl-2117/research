@@ -1873,7 +1873,11 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     else:
         out = _quoted(conn, words, _papers_of(conn, query.companies, scope, official, QUOTED_FROM)) if words else []
         if not out and words != []:
-            out = _told_in_chinese(conn, query, subjects, scope, official, things)
+            # 还没挑过的公司，「为什么赚钱」问了两样，钱怎么来的照样先看「公司自述」：开市客的年报是英文的，照规则一句都
+            # 找不到。
+            out = _how_it_earns(conn, query, (), scope, official, things) if EARNING in subjects else []
+            others = [subject for subject in subjects if subject != EARNING]
+            out += _told_in_chinese(conn, query, others, scope, official, things)
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if things and not out and subjects == (EARNING,):
