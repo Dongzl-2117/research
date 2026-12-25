@@ -89,6 +89,11 @@ _WORDS = {
     "sell": ["减仓", "清仓", "减持", "抛售", "抛掉", "卖飞", "卖出", "卖掉", "卖光", "卖了", "卖过"],
     "hold": ["持仓", "仓位", "重仓", "满仓", "底仓", "锁仓", "持股", "持有"],
 }
+# 固定在前面的几段后面，照常找的那些用这几个词。二十几个词一起找，光给它们排先后就要大半秒。
+OFTEN = {
+    "buy": ["加仓", "建仓", "买入", "买了"], "sell": ["减仓", "清仓", "卖出", "卖了"],
+    "hold": ["持仓", "仓位", "重仓", "持有"],
+}
 # 说没买、不卖的，词典切不出整个词，在提到那家公司的段落里照这个样子找（Postgres 的写法）。
 UNDONE = r"(没|未|不|怎么|哪)[^，。！？]{0,6}(买|投|卖|持有|入手|碰|加仓|建仓|重仓|减仓|清仓|减持|抛)"
 # 「我」和这件事隔着多远还算他自己的：「我从去年 115 首次建仓拼多多」。
@@ -235,7 +240,8 @@ class Trades:
                 continue
             if self._meant(kind, one, at):
                 rank = max(rank, self._answers(kind, one, kind in straight))
-            elif (named := self._before(text, found, title)) and (not self.companies or named & self.companies):
+            elif (named := self._before(text, found, title)) and (
+                    not self.companies or not self.names and named & self.companies):
                 rank = max(rank, 0)
         return rank
 
@@ -310,7 +316,9 @@ class Trades:
         return not self.companies.isdisjoint(here or before[-1:])
 
     def _before(self, text: str, found: re.Match, title: str) -> set[int]:
-        """这一句没写是哪家的：往前一句一句看，这一行、上一行，再是标题，哪个先写到就是它写的那几家。"""
+        """这一句没写是哪家的：往前一句一句看，这一行、上一行，再是标题，哪个先写到就是它写的那几家。
+
+        点了公司、问的是别人的，不这样猜：上一句拿茅台打比方，接着说「老巴在这期间重仓的那一次」，说的是苹果。"""
         if self._companies(found[0]) or _ALWAYS.search(found[0]):
             return set()
         above, _line, before = text[: found.start()].rstrip("\n").rpartition("\n")

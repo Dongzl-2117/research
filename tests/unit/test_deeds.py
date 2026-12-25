@@ -141,6 +141,10 @@ def test_a_company_asked_about_is_the_one_traded():
     before = "老张买茅台图的是稳。我看腾讯跟拼多多更便宜。\n我又加仓了一点。"
     assert _told(before, about=["腾讯"])[0] == _told(before, about=["拼多多"])[0] == 0
     assert _told(before, about=["茅台"]) == NOTHING
+    # 说别人的，常常是上一句拿一家打比方，接着讲的是另一家：那一句要写着是哪家。
+    his = {"names": ("阿段",), "title": "他是怎么加仓的"}
+    assert _told("你算算茅台提价多赚了多少。\n阿段那一次重仓也开花结果了。", about=["茅台"], **his) == NOTHING
+    assert _told("你算算茅台提价多赚了多少。\n阿段那一次重仓茅台也开花结果了。", about=["茅台"], **his)[0] == 0
 
 
 @pytest.mark.parametrize("text, about", [

@@ -1130,7 +1130,7 @@ def analyze(
     trades = None if phrases or excludes else _trades(raw, authors, matcher, his=his)
     if trades and trades.wants != "not":  # 整句问的就是这件事，写着「加仓」「建仓」的都算。问为什么没有的，照常找道理
         kept = [term for term in terms if term.kind == "company" or term.person or term.named]
-        ways = deeds.words(trades.kind)
+        ways = deeds.OFTEN[trades.kind]
         word = next((term.text for term in terms if term not in kept), ways[0])
         terms = [*kept, Term(word, "word", next_group, forms=[word, *ways])]
         pairs, bare, told = [], False, True
@@ -5425,33 +5425,41 @@ def _own_trades(conn, sources, query: Query, scope: Scope, company_rows: list[di
     trades = deeds.Trades(
         asked, cached_matcher("aho", company_rows).spans, tuple(names),
         frozenset(term.company_id for term in companies if term.company_id is not None))
-    params: dict = {}
+    where, params = scope_clause(
+        replace(scope, source_ids=[one for one in scope.source_ids if one not in official_ids(sources)]))
     ways = deeds.words(asked.kind, about_one=bool(companies))
-    said = [f"c.search_tsv @@ {_form_tsquery_sql(ways, params, 'deed')}"]
+    said = f"c.search_tsv @@ {_form_tsquery_sql(ways, params, 'deed')}"
+    near = [f"c.search_tsv @@ {_form_tsquery_sql(names, params, 'who')}"] if names else []
     if companies:
-        said.append("c.body ~ %(undone)s")
+        said = f"({said} OR c.body ~ %(undone)s)"
         params["undone"] = deeds.UNDONE
-    wanted = [f"({' OR '.join(said)})"]
-    if names:
-        wanted.append(f"c.search_tsv @@ {_form_tsquery_sql(names, params, 'who')}")
-    if companies:
         forms = [form for term in companies for form in term.forms]
         params["about"] = [f"%{form}%" for form in forms]
-        wanted.append(
+        near.append(
             f"(c.search_tsv @@ {_form_tsquery_sql(forms, params, 'firm')} OR c.article_id = ANY(ARRAY("
-            "SELECT t.id FROM articles t WHERE t.title ILIKE ANY(%(about)s))))")
-    where, scope_params = scope_clause(
-        replace(scope, source_ids=[one for one in scope.source_ids if one not in official_ids(sources)]))
+            f"SELECT a.id FROM articles a WHERE {where} AND a.title ILIKE ANY(%(about)s))))")
+    # 先挑出范围内提到这个人、这家公司的块，再取出来看说没说买卖：一起写，全库提到谷歌的两万多块都要读出来看一遍。
     rows = conn.execute(
         f"""
-        SELECT {_SELECT_COLUMNS}
-        FROM article_chunks c
-        JOIN articles a ON a.id = c.article_id
-        WHERE {where} AND {current_chunk_sql()} AND {" AND ".join(wanted)}
-        ORDER BY a.published_at DESC NULLS LAST, c.article_id DESC, c.ord
+        WITH near AS MATERIALIZED (
+            SELECT c.article_id, c.ord
+            FROM article_chunks c
+            JOIN articles a ON a.id = c.article_id
+            WHERE {where} AND {current_chunk_sql()} AND {" AND ".join(near or [said])}
+        )
+        SELECT one.*
+        FROM near
+        CROSS JOIN LATERAL (
+            SELECT {_SELECT_COLUMNS}
+            FROM article_chunks c
+            JOIN articles a ON a.id = c.article_id
+            WHERE c.article_id = near.article_id AND c.ord = near.ord AND {said if near else "TRUE"}
+            OFFSET 0
+        ) one
+        ORDER BY one.published_at DESC NULLS LAST, one.article_id DESC, one.ord
         LIMIT %(most)s
         """,
-        {**params, **scope_params, "most": TRADES_READ},
+        {**params, "most": TRADES_READ},
     ).fetchall()
     authors = {source.id: source.author for source in sources}
 
