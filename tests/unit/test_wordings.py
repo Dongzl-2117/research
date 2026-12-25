@@ -39,6 +39,11 @@ def test_words_that_only_contain_a_wording_are_left_alone():
         assert wordings.named(text) == [], text
 
 
+def test_words_better_found_apart_are_not_joined():
+    for text in ("美团的商业模式", "推荐算法", "房产中介的护城河", "现金流折现怎么算", "反托拉斯", "智能眼镜"):
+        assert wordings.named(text) == [], text
+
+
 def test_no_wording_belongs_to_two_things():
     names = [name.lower() for same in (*wordings.SAME, *wordings.NICKNAMES) for name in same]
     assert len(names) == len(set(names)) and all(len(same) > 1 for same in (*wordings.SAME, *wordings.NICKNAMES))
