@@ -150,6 +150,14 @@ def authored_sources(sources: list[Source]) -> list[Source]:
     return [source for source in enabled_sources(sources) if source.kind not in OFFICIAL_KINDS]
 
 
+def called(sources: list[Source]) -> dict[str, str]:
+    """各位作者的叫法 → 全名：「晚点」是「晚点LatePost」。公司财报不是谁写的，没有。"""
+    return {
+        name: source.author
+        for source in sources if source.kind not in OFFICIAL_KINDS for name in (source.author, *source.called) if name
+    }
+
+
 def timeline_sources(sources: list[Source]) -> list[Source]:
     """有发布时间、能进首页按天和日汇总的来源。"""
     return [source for source in sources if source.timeline]

@@ -1,0 +1,135 @@
+"""一句话里问的是公司的哪几样东西：「迪士尼为什么要造这么多邮轮」问邮轮，「游戏对腾讯有多重要」问游戏。
+
+搜「迪士尼 邮轮」，公司自己专讲它的那一处找得到（retrieval.in_its_words）。写成一句话，「造」「重要」「做大」也拿去找，
+哪一处都写不全，就一句都没有：12-25 拿 487 样业务各写成「某某为什么要做某一块」「某一块对某某有多重要」去搜，全是空的。
+这里只留下问的那几样东西，照关键词的写法再找。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+from itertools import pairwise
+
+from researchlib.filings import metric
+
+# 切词的词性里，能当「哪一样东西」的：名词、简称、外文、处所词、区别词。动词、形容词是在问它什么。
+_KINDS = frozenset("njesb")
+# 是一句话，不是几个关键词（「格力 空调 竞争」少一个都不行）：切出来有代词、助词、副词、介词、连词、语气词，有单独一个
+# 字的「会」「能」「要」（「储能」「会员」里的不算），或者写着「怎么」「能不能」。
+_WORDS_OF_A_SENTENCE = frozenset("rudpcy")
+_VERBS_OF_A_SENTENCE = frozenset("会能要该是有让把被给没")
+_A_SENTENCE = re.compile(r"([\u4e00-\u9fff])不\1|怎么|什么|如何")
+# 照字写着就是在问这一块业务的：切词标成动词、形容词的（游戏、储能），词典里没有、切碎了的（盲盒、换电）。
+_BUSINESSES = re.compile("|".join(sorted((
+    "游戏 自营 直播 储能 闪购 搜索 外卖 健康 换电 服务 零售 教育 度假 到店 增程 纯电 配送 支付 研发 投资 贷款 保险"
+    " 营销 运输 快递 加盟 授权 制造 包装 装瓶 维修 租赁 理财 财富管理 资管 充电 超充 订阅 批发 直销 直营 采购 扩产 建厂"
+    " 出海 国际化 本土化 年轻化 高端化 回购 分红 并购 收购 定价 提价 代工 封装 光刻 通信 回收 严选 盲盒 智驾 智能驾驶"
+    " 自动驾驶 无人驾驶 房地产 无糖 选品 商业化 跑步 上市 免税 广告 电商 物流 会员 芯片 大模型 机器人"
+).split(), key=len, reverse=True)))
+_PLACES = re.compile("海外|国外|国际|中国|美国|北美|欧洲|日本|印度|东南亚|中东|拉美|香港")
+# 一个字的，单独切成一个词才算：「阿里为什么要做云」。
+_SINGLE = frozenset("云茶水酒车")
+# 名词，说的却是这件事怎么样、为什么；公司讲这一块的那一处里不会写。
+_ABOUT_IT = re.compile("|".join((
+    "新?增长点|第二曲线|天花板|基本盘|前景|前途|空间|机会|短板|原因|逻辑|理由|关键|本质|意义|作用|价值|地位|关系|能力"
+    "|水平|表现|成绩|效果|结果|后果|现状|未来|业务|板块|部门|生意|行业|经济|重要性|必要性|可能性|道理|秘密|秘诀|想法"
+    "|态度|决心|底气|信心|时机|方向|阶段|程度|样子|部分|方面|企业|集团|老板|今后|以后|将来|明年|今年|去年|后面|背后"
+    "|力气|功夫|好处|坏处|越来越|怎么办|死路|活路|出路|时候|时间"
+).split("|")))
+# 「有多少员工」「开了几家店」「多久能回本」问的是一个数，讲员工、讲开店的那一处答不上；「还能扩多少」不是。
+_COUNTS = re.compile(r"有多少|(?:多少|几)(?![钱倍年月天点]|\W|$)|多久")
+_TRIES = 3
+
+Span = tuple[int, int]  # 从第几个字到第几个字
+
+
+def things(
+    said: str, pieces: Sequence[tuple[str, str]], names: Sequence[str] = (), ours: Iterable[Span] = (),
+    subject: Iterable[Span] = (),
+) -> list[str]:
+    """said（去掉公司名的一句话）里问的几样东西，写成几种关键词，照这个先后去找：先是都写上的，再是认得的一样一样来。
+
+    「星巴克在中国为什么要找合作伙伴」：「中国 合作伙伴」，再是「中国」。不是一句话的、没有问哪一样的，是空的。pieces 是
+    切出来的（字, 词性），照先后；names 是替这家公司挑好的几块业务的名字；ours 是另外认出来的产品名在哪；subject 是问
+    对手、护城河、战略、风险的那几个字在哪，「理想和蔚来的护城河」先找「理想 护城河」，再找「护城河」。
+    """
+    if not asks(said, pieces):
+        return []
+    words, subject = _placed(said, pieces), list(subject)
+    # 一样一样来的时候，这家公司自己的在前：「美的收购库卡值不值」先找库卡。
+    ours = _whole(said, [*ours, *_named_in(said.casefold(), words, [name.casefold() for name in names])])
+    known = _whole(said, [found.span() for rule in (_PLACES, _BUSINESSES) for found in rule.finditer(said)])
+    # 「资本开支」只拿「资本」去找，找来的是客户买系统的「资本性采购」。
+    known += [(one.start, one.stop) for one in metric.spans(said)]
+    nouns = _whole(said, [(start, end) for start, end, word, kind in words
+                          if word in _SINGLE or len(word) > 1 and kind in _KINDS and not _ABOUT_IT.fullmatch(word)])
+    # 「钠电池」切成「钠」「电池」：挨着的一个字的名词是一起的。
+    nouns += [(one[0], two[1]) for one, two in pairwise(words)
+              if one[1] == two[0] and one[3] == "n" == two[3] and min(len(one[2]), len(two[2])) == 1
+              and ((one[0], one[1]) in nouns or (two[0], two[1]) in nouns)]
+    known += [(start, end) for start, end, word, _kind in words if word in _SINGLE]
+    every = _written(said, [*subject, *ours, *known, *nouns])
+    each = [said[start:end].strip() for spans in (ours, known) for start, end in _joined(spans)]
+    if subject:
+        each = [_written(said, [*subject, *ours, *known]), *each]
+    return list(dict.fromkeys(one for one in (every, *each) if one))[:1 + _TRIES]
+
+
+def asks(said: str, pieces: Sequence[tuple[str, str]]) -> bool:
+    """是一句话，问的又不是一个数。"""
+    inside = [found.span() for found in _BUSINESSES.finditer(said)]  # 「自动驾驶」切出来的「自动」是副词
+    return not _COUNTS.search(said) and bool(_A_SENTENCE.search(said) or any(
+        (kind in _WORDS_OF_A_SENTENCE or word in _VERBS_OF_A_SENTENCE)
+        and not any(at <= start and end <= to for at, to in inside)
+        for start, end, word, kind in _placed(said, pieces)))
+
+
+def _placed(said: str, pieces: Sequence[tuple[str, str]]) -> list[tuple[int, int, str, str]]:
+    """切出来的每个词在 said 的哪里。"""
+    text, at, placed = said.casefold(), 0, []
+    for word, kind in pieces:
+        if (start := text.find(word.casefold(), at)) >= 0:
+            at = start + len(word)
+            placed.append((start, at, word, kind))
+    return placed
+
+
+def _whole(said: str, spans: Iterable[Span]) -> list[Span]:
+    """占着地名一半的不算：「在海外卖得怎么样」没有说外卖，「推出海外版」没有说出海。"""
+    places = [found.span() for found in _PLACES.finditer(said)]
+    return [(start, end) for start, end in spans
+            if not any(one < start < stop < end or start < one < end < stop for one, stop in places)]
+
+
+def _named_in(text: str, words: Sequence[tuple], names: Iterable[str]) -> list[Span]:
+    """挑好的几块业务，名字照字写着的。只写着名字里一截的（「光刻机」，挑的那一处叫「EUV光刻机」），两个词以上、或者是名词
+    才算。"""
+    calls = {call.strip() for name in names for call in re.split("[、（）/]", name) if len(call.strip()) > 1}
+    found = [one.span() for call in calls for one in re.finditer(re.escape(call), text)]
+    for size in (1, 2, 3):
+        for first in range(len(words) - size + 1):
+            start, end = words[first][0], words[first + size - 1][1]
+            said = text[start:end]
+            if len(said) > 1 and (size > 1 or words[first][3] in _KINDS) and not _ABOUT_IT.fullmatch(said) and any(
+                    said in call for call in calls):
+                found.append((start, end))
+    return found
+
+
+def _joined(spans: Iterable[Span]) -> list[Span]:
+    """叠在一起的并成一处，照先后。"""
+    out: list[Span] = []
+    for start, end in sorted(spans):
+        if out and start < out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        else:
+            out.append((start, end))
+    return out
+
+
+def _written(said: str, spans: Iterable[Span]) -> str:
+    """留下这几处，隔着别的字的用空格隔开。"""
+    kept = _joined(spans)
+    return " ".join("".join(
+        char if any(start <= here < end for start, end in kept) else " " for here, char in enumerate(said)).split())

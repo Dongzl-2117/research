@@ -83,8 +83,9 @@ def parse_digest(text: str) -> dict:
     return {"summary": summary[:400], "points": _points(data.get("points")), "tags": _texts(data.get("tags"), 8)}
 
 
-# 模型偶尔把 JSON 的下一项写进要点：「……加息。".], "tags": ["技术泡沫」。从那里起是标签，不是要点。
-_SPILL = re.compile(r'"?[\s.,\]\[]*"?tags"\s*:.*', re.S)
+# 模型偶尔把 JSON 的下一项写进要点：「……加息。".], "tags": ["技术泡沫」，从那里起是标签，不是要点。
+# 也有只带出收尾的：「……云厂商。"]'」。
+_SPILL = re.compile(r'''"?[\s.,\]\[]*"?tags"\s*:.*|"\s*\][\s"'\]}]*\Z''', re.S)
 
 
 def _points(value) -> list[str]:

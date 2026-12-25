@@ -5,12 +5,13 @@
 配更糟。
 
 读哪几份、怎么逐字核对、英文怎么配中文，和「公司自述」一样（in_their_words.py）；存进 thesis_words（迁移 049），打开页面
-只查表。认论点认标题：论点重算过、标题变了的不摆，下一次跑的时候只配新标题的几条，标题没变的照旧。
+只查表。认论点认标题：论点重算过、标题变了的不摆，下一次跑的时候只配新标题的几条，标题没变的照旧。标题没变、说法变了的，
+存论点的时候就把配着的那一处拿掉（forget），下一次只重配它们。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from operator import itemgetter
 
 from researchlib import theses as thesis_map
@@ -191,6 +192,24 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
         "status": "draft" if draft else "ok", "words": words, "stats": {"usage": usage, "wrong": wrong, **why}})
     only = f"（只问了新的 {len(fresh)} 条）" if len(fresh) < len(names) else ""
     return "；".join([f"{len(names)} 条论点配上 {len(words)} 条{only}", *changed, *wrong])
+
+
+def forget(conn, company_id: int, changed: Collection[str]) -> list[str]:
+    """这几条论点（标题）的说法变了：配着的「公司说」先拿掉，等着重配，别的几条照旧。交回拿掉的是哪几条。
+
+    照最新一份另存一份，theses 里也去掉这几条，waiting、handle 就把它们当成还没配过的；原来那份留着。
+    """
+    row = latest(conn, company_id, table=TABLE)
+    gone = [name for name in (row or {"theses": ()})["theses"] if name in changed]
+    if gone:
+        words = row["words"]
+        learn = [*row["stats"].get("kept", ()), *[""] * len(words)]
+        stays = [at for at, one in enumerate(words) if one["name"] not in gone]
+        save(conn, TABLE, KIND, {
+            **{name: value for name, value in row.items() if name not in ("id", "created_at")},
+            "theses": [name for name in row["theses"] if name not in gone],
+            "words": [words[at] for at in stays], "stats": {**row["stats"], "kept": [learn[at] for at in stays]}})
+    return gone
 
 
 def _beside(before: Mapping, names: Sequence[str], words: Sequence[dict], why: Mapping) -> tuple[list[dict], dict]:

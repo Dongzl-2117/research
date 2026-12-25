@@ -1,0 +1,69 @@
+"""一句话里问的是哪几样东西。切词照正式库切出来的写，公司名已经换成空格。"""
+
+import pytest
+
+from researchlib.filings import sentence
+
+
+def pieces(text: str) -> list[tuple[str, str]]:
+    return [tuple(one.split("/")) for one in text.split()]
+
+
+@pytest.mark.parametrize(("said", "cut", "things"), [
+    ("   为什么要造这么多邮轮", "为什么/r 要/v 造/v 这么/r 多/a 邮轮/n", ["邮轮"]),
+    # 切词标成动词的业务；「有多重要」不找。
+    ("游戏对  有多重要", "游戏/v 对/p 有/v 多/a 重要/a", ["游戏"]),
+    ("的储能还能做大吗", "的/u 储能/v 还/d 能/v 做/v 大/a 吗/y", ["储能"]),
+    ("的产能还能扩多少", "的/u 产能/n 还/d 能/v 扩/v 多少/r", ["产能"]),
+    # 先是都写上的，再是认得的一样一样来。
+    ("   在中国为什么要找伙伴", "在/p 中国/n 为什么/r 要/v 找/v 伙伴/n", ["中国 伙伴", "中国"]),
+    # 一个字的：单独成词的「云」；切碎了的「钠电池」拼回去。
+    ("为什么要做云", "为什么/r 要/v 做/v 云/n", ["云"]),
+    ("    的钠电池什么时候能用上", "的/u 钠/n 电池/n 什么/r 时候/n 能/v 用/v 上/v", ["钠电池"]),
+    # 「资本开支」是一个词，只拿「资本」去找会找到别的。
+    ("的资本开支为什么这么高", "的/u 资本/n 开支/n 为什么/r 这么/r 高/a", ["资本开支"]),
+    # 「在海外卖得怎么样」没有说外卖，切词把它切成了「海」「外卖」；「推出海外版」没有说出海。
+    ("的游戏在海外卖得怎么样", "的/u 游戏/v 在/p 海/n 外卖/v 得/v 怎么样/r", ["游戏 海外", "游戏", "海外"]),
+    ("外卖为什么要推出海外版", "外卖/v 为什么/r 要/v 推出/v 海外版/n", ["外卖 海外版", "外卖", "海外"]),
+    # 说的是这件事怎么样，不是哪一样东西。
+    ("的零售业务前景怎么样", "的/u 零售/v 业务/n 前景/n 怎么样/r", ["零售"]),
+])
+def test_a_sentence_is_cut_down_to_what_it_asks_about(said, cut, things):
+    assert sentence.things(said, pieces(cut)) == things
+
+
+@pytest.mark.parametrize(("said", "cut"), [
+    # 几个关键词，少一个都不行。「储能」里的「能」、「会员」里的「会」、「自动驾驶」切出来的副词，不说明是一句话。
+    ("   空调 竞争", "空调/n 竞争/v"), ("   储能 价格", "储能/v 价格/n"), ("   会员 价格", "会员/n 价格/n"),
+    ("   自动驾驶 芯片", "自动/d 驾驶/v 芯片/n"),
+    # 问的是一个数。
+    ("有多少员工", "有/v 多少/r 员工/n"), ("的会员有多少", "的/u 会员/n 有/v 多少/r"),
+    ("开了几家店", "开/v 了/u 几/m 家/q 店/n"),
+    ("的门店多久能回本", "的/u 门店/n 多久/r 能/v 回本/v"),
+    # 没说哪一样。
+    ("   以后怎么办", "以后/n 怎么办/r"),
+])
+def test_keywords_and_counts_are_left_alone(said, cut):
+    assert sentence.things(said, pieces(cut)) == []
+
+
+def test_what_the_company_calls_its_businesses_is_known():
+    """挑好的几块业务叫什么（on_subjects），照着认：切碎了的，只写了名字里一截的。"""
+    cut = pieces("的/u 光刻/v 机/n 为什么/r 没/d 人/n 能/v 做/v")
+    assert sentence.things("的光刻机为什么没人能做", cut) == ["光刻"]
+    assert sentence.things("的光刻机为什么没人能做", cut, ["EUV光刻机、光刻系统"])[0] == "光刻机"
+    # 单独一个动词的不算：「找」不是「寻找伙伴」那一块业务。
+    found = sentence.things("为什么要找伙伴", pieces("为什么/r 要/v 找/v 伙伴/n"), ["找伙伴、找加盟商"])
+    assert found[0] == "找伙伴"
+    assert sentence.things("为什么要找", pieces("为什么/r 要/v 找/v"), ["找伙伴"]) == []
+
+
+def test_its_own_products_are_tried_first():
+    said, cut = "  收购库卡值不值", pieces("收购/v 库/n 卡/n 值/v 不/d 值/v")
+    assert sentence.things(said, cut, ours=[(4, 6)])[1:] == ["库卡", "收购"]
+
+
+def test_asking_about_its_rivals_or_its_moat_is_kept():
+    """「理想和蔚来的护城河」里的理想不是认得的公司：先一起找，再只找护城河。"""
+    said, cut = "理想和  的护城河", pieces("理想/n 和/c 的/u 护城河/n")
+    assert sentence.things(said, cut, subject=[(6, 9)])[:2] == ["理想 护城河", "护城河"]

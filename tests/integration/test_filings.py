@@ -1228,6 +1228,9 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     # 没问风险，讲风险的不摆；没配中文的英文不摆。
     assert shown("泡泡玛特 积木", ("风险", at_cost, "积木卖不动。"), table=on_subjects) == []
     assert shown("泡泡玛特 building blocks", ("引流", at_cost, "")) == []
+    # 译文里英文牌子比汉字多的，还是中文（「谷歌 订阅」列着 YouTube Music、YouTube Premium、Google One）。
+    brands = "积木有 Mega Space Molly、Skullpanda City、Crybaby Power、Dimoo Building Blocks 几个系列。"
+    assert shown("泡泡玛特 积木", ("业务：积木", at_cost, brands), table=on_subjects) == [at_cost]
     # 同一份文件里还有一处讲它的，一起摆。
     both = ("授权", ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。"), ("引流", at_cost, "积木按成本价卖。")
     assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
@@ -1420,6 +1423,56 @@ def test_a_product_is_asked_about_without_its_company(conn, site, settings):
     scope = Scope(source_ids=[source.id for source in sources])
     told = ask_gather._reported(conn, asked, (scope, retrieval.official_ids(sources), company_rows))
     assert {one.article_id for one in told} == {ours, theirs}
+
+
+def test_a_sentence_finds_what_its_keywords_find(conn, site, settings):
+    """「泡泡玛特为什么要做积木」和「泡泡玛特 积木」摆的是一处：「要做」「有多重要」不拿去找。12-25 拿 487 样业务写成
+    一句话去搜，一处都没有。"""
+    blocks = "积木让买玩具的大人有了和孩子一起玩的理由。"
+    star, sells = "星星人由签约的艺术家设计，头上顶着一颗星。", "星星人全年收入 8 亿元。"
+    elf = "LABUBU 是一只长着九颗牙的森林精灵。"
+    _annual_that_tells(site, 业务情况="\n\n".join(("公司主要从事潮流玩具的设计和销售。", blocks, star, sells, elf)))
+    site.crawl(conn)
+    note = _article(conn, settings, "潮玩", "泡泡玛特为什么要做积木，要看大人陪孩子玩多久。" * 4)
+    year = "2025-12-31:FY"
+    _pick(conn, "泡泡玛特", ("业务：积木、拼搭玩具", year, blocks), ("业务：星星人", year, star),
+          ("业务：LABUBU", year, elf))
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    for words in ("泡泡玛特 积木", "泡泡玛特为什么要做积木", "积木对泡泡玛特有多重要", "泡泡玛特的积木还能做大吗",
+                  "泡泡玛特在国外为什么要卖积木", "泡泡玛特的积木能不能成为新增长点"):
+        assert own(words) == [blocks], words
+    assert own("泡泡玛特为什么要做星星人") == own("星星人为什么这么可爱") == [star]
+    assert own("LABUBU 过气了怎么办") == own("LABUBU 过气了泡泡玛特怎么办") == [elf]  # 登记成公司别名的产品
+    # 只说了它是什么：问对手、问赚不赚钱的，答不上。问为什么变少、问一个数、点了作者的，照旧空着。
+    for words in ("星星人的竞争对手是谁", "星星人能不能赚到钱", "泡泡玛特的积木为什么减少", "泡泡玛特有多少积木",
+                  "方伟怎么看泡泡玛特的积木"):
+        assert own(words) == [], words
+    _pick(conn, "泡泡玛特", ("业务：积木、拼搭玩具", year, blocks), ("业务：星星人", year, sells))
+    assert own("星星人能不能赚到钱") == [sells]
+
+    # 问库先读这一处，后面才是作者的。
+    first, *others = _read(conn, settings, "泡泡玛特为什么要做积木")
+    assert first.article_id == _filed(conn)["泡泡玛特", year][0] and blocks in first.body
+    assert note in {one.article_id for one in others}
+
+
+def test_a_figure_is_read_along_with_what_the_company_says_about_it(conn, site, settings):
+    """「泡泡玛特的积木收入怎么样」：报的数在前，它自己怎么讲积木的跟着。"""
+    _earns_from_three_lines(conn, site, settings)
+    (article_id,) = _ids(conn).values()
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
+        "company_id": company, "version": 1, "filings": [article_id], "status": "ok", "stats": {}, "words": [
+            {"name": "业务：积木", "article_id": article_id, "ord": 40, "title": "", "text": "",
+             "said": "Building blocks are sold at cost.", "zh": "积木按成本价卖。"}]})
+    sources, company_rows = enabled_sources(load_sources(settings.sources_path)), load_company_rows(conn)
+    within = Scope(source_ids=[source.id for source in sources]), retrieval.official_ids(sources), company_rows
+    asked = retrieval.analyze(conn, "泡泡玛特的积木收入怎么样", sources, company_rows=company_rows)
+    figures, *words = [one.body for one in ask_gather._reported(conn, asked, within)]
+    assert "积木：2026年 500,000" in figures and "Building blocks are sold at cost." in words[-1]
 
 
 def test_a_name_alone_shows_who_pays_the_company(conn, site, settings):

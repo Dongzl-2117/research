@@ -181,10 +181,10 @@ def candidates(
     return sorted([*chosen, *books], key=lambda item: item["n"]), reasons
 
 
-def credit(item: dict) -> str:
-    """谁说的、哪一天、哪一篇。"""
+def credit(item: dict, borrowed: str = "") -> str:
+    """谁说的、哪一天、哪一篇。borrowed：摘的几句全是他引来的，引自哪里。"""
     title = item.get("title") or ""
-    parts = [ask_sources.byline(item), item.get("date") or "", title if "《" in title else f"《{title}》"]
+    parts = [ask_sources.byline(item), borrowed, item.get("date") or "", title if "《" in title else f"《{title}》"]
     # 12-23 以前存下来的回答，利润表那几条写的是 true。
     books = STATEMENT if item.get("books") is True else item.get("books")
     return " · ".join(part for part in [*parts, books] if part)
@@ -728,7 +728,8 @@ def markdown(arranged: Arranged, items: Mapping[int, dict], pages: Mapping[int, 
             told = [f"译文：{cut.zh}"] if cut.zh else []
             quoted = "\n>\n".join(
                 f"> {line}" for text in [named, cut.text, *told] for line in text.split("\n") if line)
-            out.append(f"{quoted}\n>\n> {credit(items[cut.n])} [{cut.n}]")
+            borrowed = _borrowed(items[cut.n], pages[cut.n], cut)
+            out.append(f"{quoted}\n>\n> {credit(items[cut.n], borrowed)} [{cut.n}]")
     return "\n\n".join(out)
 
 

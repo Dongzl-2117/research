@@ -326,15 +326,20 @@ def _holding(
 
 
 _HTML_HEADING = re.compile(r"^\s*<h[1-6]\b", re.I)
+_LINE_END = re.compile(r"<br\s*/?>|</(?:p|li|div|blockquote|h[1-6]|tr)>", re.I)
+# 夹在一句话里的标签（链接、加粗），去掉时不留空格：两边的字本来就挨着。以前每个标签都留一个，读者看到的是
+# 「CUDA是 免费 的」「来自 彭博 ：」。别的（表格的格子、脚注号）留一个，不然两个数粘成一个。
+_INLINE_TAG = re.compile(
+    r"</?(?:a|abbr|b|cite|code|del|em|font|i|ins|mark|q|s|small|span|strong|u)\b[^>]*>", re.I)
 _TAG = re.compile(r"<[^>]+>")
-_SPACE = re.compile(r"[ \t ]+")
+_SPACE = re.compile(r"[ \t\xa0]+")
 
 
-def _html_text(block: str) -> str:
+def html_text(block: str) -> str:
+    """译文的一块 HTML 里看得见的字，一段一行。改了写法，把 translate.respace.VERSION 加一。"""
     import html as html_lib
 
-    text = _TAG.sub(" ", block.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n"))
-    text = html_lib.unescape(text)
+    text = html_lib.unescape(_TAG.sub(" ", _INLINE_TAG.sub("", _LINE_END.sub("\n", block))))
     return "\n".join(_SPACE.sub(" ", line).strip() for line in text.splitlines() if line.strip())
 
 
@@ -364,7 +369,7 @@ def make_chunks_from_html(body_html: str) -> list[tuple[str, str, str]]:
             continue
         number += 1
         anchor = f"p-{number}"
-        text = _html_text(block)
+        text = html_text(block)
         if not text:
             continue
         if _HTML_HEADING.match(block):

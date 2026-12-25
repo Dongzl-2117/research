@@ -13,6 +13,7 @@ Stratechery 的 external_id 是 frontmatter 里的 `2015/aggregation-theory`，�
 
 写着完整网址的也认（`MdIndex.page`）：Stratechery 的归档只把导出时收着的几篇写成相对链接，公众号文章互相引的全是
 微信的地址。库里有那一篇的，点开就在站内看，有译文、摘要和旁边的问法；没有的照旧去原来的网站。
+Stratechery 会员源里写的是它自己的跳转地址，先换成问到的去向（`link_targets.py`），再照上面的认。
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from collections.abc import Sequence
 
 from markupsafe import escape
 
+from researchlib import link_targets
 from researchlib.article_layout import mark_unavailable_tables, readable_headings
 from researchlib.render import canonical_body_html
 from researchlib.translate.pair import stamp_paragraph_ids
@@ -99,10 +101,11 @@ def _unique(ids: list[int]) -> int | None:
 
 
 class MdIndex:
-    """同一来源的 external_id → 文章 id。by_sn：公众号文章的 sn → 文章 id。"""
+    """同一来源的 external_id → 文章 id。by_sn：公众号文章的 sn → 文章 id。targets：会员源的跳转地址 → 它去的网址。"""
 
-    def __init__(self, rows, by_sn: dict[str, int] | None = None) -> None:
+    def __init__(self, rows, by_sn: dict[str, int] | None = None, targets: dict[str, str] | None = None) -> None:
         self.by_sn = by_sn or {}
+        self.targets = targets or {}
         self.by_external: dict[str, int] = {}
         self.by_name: dict[str, list[int]] = {}
         self.by_token: dict[str, list[int]] = {}
@@ -123,6 +126,10 @@ class MdIndex:
             if token:
                 self.by_token.setdefault(token, []).append(article_id)
                 self.by_token_fold.setdefault(token.casefold(), []).append(article_id)
+
+    def landing(self, href: str) -> str:
+        """跳转地址换成它去的网址，别的原样交回。"""
+        return self.targets.get(href.strip(), href)
 
     def page(self, href: str) -> int | None:
         """完整网址写的是库里的哪一篇。"""
@@ -193,8 +200,12 @@ def load_md_index(conn, source_id: str) -> MdIndex:
 
 def index_for(conn, source_id: str, *texts: str) -> MdIndex | None:
     """改这几段正文里的链接要用的索引。没有指向别篇的链接就不查库，交回 None。"""
-    text = "\n".join(texts).lower()
+    targets = link_targets.known(conn, link_targets.links_in(*texts))
+    text = "\n".join([*texts, *targets.values()]).lower()
     index = load_md_index(conn, source_id) if ".md" in text or "stratechery.com/" in text else None
+    if targets:
+        index = index or MdIndex([])
+        index.targets = targets
     # 归档头里写着这一篇自己的地址，不算。
     named = {*_WECHAT_PAGE.findall(text)} - {own_sn(one[:_HEAD_CHARS]) for one in texts}
     if not named:
@@ -217,11 +228,14 @@ def rewrite_relative_md_links(html: str, index: MdIndex, parent: str = "") -> st
         href_match = _HREF_ATTR.search(attrs)
         if href_match is None:
             return match.group(0)
-        href = href_match.group(2)
+        href = index.landing(href_match.group(2))
         relative = relative_md_path(href) is not None
         article_id = index.resolve(href, parent) if relative else index.page(href)
         if article_id is None and not relative:
-            return match.group(0)
+            if href == href_match.group(2):
+                return match.group(0)
+            direct = _HREF_ATTR.sub(lambda _: f'href="{escape(href)}"', attrs, count=1)
+            return f"<a{direct}>{inner}</a>"
         if article_id is None:
             label = _TAG.sub("", inner).strip()
             if not label:
@@ -290,11 +304,12 @@ def link_markdown_articles(md: str, index: MdIndex, parent: str, base: str) -> s
     """
 
     def replace(match: re.Match[str]) -> str:
-        text, href = match.group(1), match.group(2) or match.group(3)
+        text, written = match.group(1), match.group(2) or match.group(3)
+        href = index.landing(written)
         relative = relative_md_path(href) is not None
         article_id = index.resolve(href, parent) if relative else index.page(href)
         if article_id is None:
-            return text if relative else match.group(0)
+            return text if relative else match.group(0).replace(written, href)
         return f"[{text}]({base}/articles/{article_id})"
 
     pieces = _MD_FENCED.split(md or "")

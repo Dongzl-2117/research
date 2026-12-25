@@ -26,6 +26,7 @@ from researchlib.duplicates import dedupe_if_needed
 from researchlib.filings import books
 from researchlib.health import read_status, write_status
 from researchlib.mentions import rebuild_if_stale
+from researchlib.translate.respace import respace_if_needed
 from researchlib.web.api import api
 from researchlib.web.ask_pages import router as ask_router
 from researchlib.web.assets import (
@@ -114,6 +115,11 @@ def _background_upkeep(settings: Settings) -> None:
     except Exception as exc:
         logger.exception("后台重切图片文字块失败，可以手动跑 research-rebuild-chunks --ocr")
         failed.append(f"重切图片文字块（{exc}），可以手动跑 research-rebuild-chunks --ocr")
+    try:
+        respace_if_needed(settings)
+    except Exception as exc:
+        logger.exception("后台去掉译文段落里多出来的空格失败，重启一次会接着做")
+        failed.append(f"去掉译文段落里多出来的空格（{exc}），重启一次会接着做")
     try:
         books.rebuild_if_stale(settings)
     except Exception as exc:
