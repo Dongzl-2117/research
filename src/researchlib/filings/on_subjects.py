@@ -24,7 +24,6 @@ from researchlib.filings import books, business, short_names
 from researchlib.filings.in_their_words import (
     COPYING,
     NEWER,
-    SPOKEN,
     Passage,
     choose,
     due,
@@ -58,7 +57,7 @@ PARTS = "业务"
 # 一样最多留几处：前两处一处答上来、一处补没说的；风险说的是几件不同的事，留三处；业务一块一处。
 MOST = {"风险": 3, PARTS: 8}
 EACH = 2
-# 上回挑的一块业务（carried），出处是电话会、访谈的，或者新年报里说法改了的，过了这么久就不再留。
+# 上回挑的一块业务（carried），出处不在要读的几份里了、新的几份里又没有同一句的，过了这么久就不再留。
 LASTS = timedelta(days=550)
 
 NAMES = (*(subject.name for subject in SUBJECTS), PARTS)
@@ -271,20 +270,21 @@ def carried(conn, row: Mapping | None, passages: Sequence[Passage], zone: str) -
     到的就没了；手挑的三百处是读过的，也不能让没人读过的换掉。所以都留着，只请模型找还没有的（HAVE）。怎么赚钱一年里不
     大变，手挑过的也留。另外四样说的是眼下的事，照新的挑；说明改过的（VERSION），模型挑的不留。
 
-    passages 是要读的几份和年报以后出的每一份。出处不在里面了，是出了新年报：新的几份里又写了一遍的，换成新的那句；说
-    法改了找不到的，一年半以内的先留着，等 renewed 对着新年报看它过时了没有。电话会、访谈里说的不会再写一遍，也留一年
-    半。
+    passages 是要读的几份和年报以后出的每一份。出处不在里面了，是出了新年报，或者说在前几场电话会里：新的几份里又写了一
+    遍的，换成新的那句；找不到的，一年半以内的先留着，等 renewed 对着新的几份看它过时了没有。
     """
     def stays(one: Mapping) -> bool:
         kind, hand = subject(one["name"]), one.get("by_hand")
         return kind == PARTS and (hand or row["version"] >= VERSION) or kind == EARNING.name and hand
 
-    learn = [*row["stats"].get("kept", ()), *[""] * len(row["words"])] if row else []
-    old = [pair for pair in zip(row["words"], learn, strict=False) if stays(pair[0])] if row else []
+    if row is None:
+        return []
+    gists = [*row["stats"].get("kept", ()), *[""] * len(row["words"])]
+    old = [pair for pair in zip(row["words"], gists, strict=False) if stays(pair[0])]
     if not old:
         return []
     papers = {one.id: one for load in (books.load, books.papers)
-              for one in load(conn, article_ids=[one["article_id"] for one, _learn in old])}
+              for one in load(conn, article_ids=[one["article_id"] for one, _gist in old])}
     reads = {one.filing.id: one.filing for one in passages}
     last = max(one.published_at for one in reads.values())
     every: list[Passage] = []
@@ -293,12 +293,13 @@ def carried(conn, row: Mapping | None, passages: Sequence[Passage], zone: str) -
         source = papers.get(one["article_id"])
         if source is None:
             continue
-        if source.id not in reads and getattr(source, "kind", "") not in SPOKEN:
-            every = every or [new for each in reads.values() for new in prose(conn, each, every=True)]
-            if new := _restated(one, every):
-                found.append((new, gist))
-                continue
-        if source.id in reads or last - source.published_at < LASTS:
+        if source.id in reads:
+            found.append((one, gist))
+            continue
+        every = every or [new for each in reads.values() for new in prose(conn, each, every=True)]
+        if new := _restated(one, every):
+            found.append((new, gist))
+        elif last - source.published_at < LASTS:
             found.append((one, gist))
     words = with_dates(conn, [one for one, _gist in found], zone)
     return [*zip(words, (gist for _one, gist in found), strict=True)]

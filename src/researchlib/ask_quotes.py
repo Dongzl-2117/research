@@ -163,7 +163,7 @@ def find_say(say: str, text: str, *, refigured: bool = False) -> str | None:
     found: list[str] = []
     cursor = 0
     for piece in pieces:
-        needle = re.escape(squash(piece))
+        needle = squash(piece)  # 只有字母、数字，拿来当正则不用转义
         here = re.compile(re.sub(r"\d+", r"\\d+", needle) if refigured else needle).search(hay, cursor)
         if here is None:
             return None
