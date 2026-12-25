@@ -38,16 +38,17 @@ def _marks(**given):
 
 
 def test_a_closer_sentence_replaces_the_quote_shown_now():
-    found = [("天气不好。", ""), ("布料贵了，雨伞只能跟着涨价，这一点没有悬念。", ""), ("布料贵了，雨伞要涨价。", "")]
-    read = _marks(悬念=5.6, 布料=5.0, 广告=1.0)
-    # 差不多像的几句里取最短的。
+    texts = ("天气不好。", "我不这么看。布料贵了，雨伞要涨价。", "布料贵了，雨伞要涨价。", "雨伞好卖。")
+    found = [(text, "") for text in texts]
+    read = _marks(不这么看=5.6, 布料=5.0, 好卖=5.2, 广告=1.0)
+    # 最像的是挨着的两句，其中一句自己就够了：只摆那一句。另外一句短的，说的是别的事。
     assert cq.closer("雨伞会涨价", "广告做得好", found, read) == ("布料贵了，雨伞要涨价。", "")
     # 现在没有原话可摆的，也能挑。
     assert cq.closer("雨伞会涨价", "", found, read) == ("布料贵了，雨伞要涨价。", "")
     # 原来那句已经在说这件事，或者挑出来的没有明显更像，不换。
-    assert cq.closer("雨伞会涨价", "广告说雨伞涨价", found, _marks(悬念=9.0, 广告=4.6)) is None
-    assert cq.closer("雨伞会涨价", "广告做得好", found, _marks(悬念=3.0, 广告=1.8)) is None
-    assert cq.closer("雨伞会涨价", "广告做得好", found, _marks(悬念=1.9, 广告=-3.0)) is None
+    assert cq.closer("雨伞会涨价", "广告说雨伞涨价", found, _marks(布料=9.0, 广告=4.6)) is None
+    assert cq.closer("雨伞会涨价", "广告做得好", found, _marks(布料=3.0, 广告=1.8)) is None
+    assert cq.closer("雨伞会涨价", "广告做得好", found, _marks(布料=1.9, 广告=-3.0)) is None
     # 小模型读不了、没有句子可挑的，照旧。
     assert cq.closer("雨伞会涨价", "广告做得好", found, lambda _claim, _texts: None) is None
     assert cq.closer("雨伞会涨价", "广告做得好", [], read) is None

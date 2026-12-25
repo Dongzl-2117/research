@@ -27,14 +27,14 @@ from researchlib.config import Settings
 from researchlib.own_words import OwnWords
 from researchlib.sources import load_sources
 
-# 小模型的分：到 SAYS 就是在说这件事；换掉原来那句，至少要到 LEAST、比它高 CLOSER。12-25 拿 62 条分歧点到的 143 篇
-# 试过，换了的逐条读：2 分到 3 分的四句里两句讲的是别的。
+# 小模型的分：到 SAYS 就是在说这件事；换掉原来那句，至少要到 LEAST、比它高 CLOSER。12-25 拿 62 条分歧点到的 143 处
+# 试过三回，换了的逐条读。
 SAYS = 4.5
-LEAST = 3.0
+LEAST = 2.0
 CLOSER = 1.5
 # 原来那句是他在文章里引别人的（``cited``），按低这么多分算：他自己有一句差不多的，摆他自己的。
 QUOTED = 3.0
-# 和最像的那句差不到这么多的，取最短的一句。
+# 最像的是挨着的两句，其中一句自己就差不到这么多：只摆那一句。另外一句短的不算，它说的常是别的事。
 NEAR = 0.8
 # 两句挨着、合起来不超过这么多个字的，也当一句比：前一句是「我不这么看」，后一句才是理由。中文一句超过这么多个字的，
 # 从每个分句起往后取这么多个字比。
@@ -177,7 +177,8 @@ def closer(
     mark, top = marks[0] - QUOTED * quoted, max(marks[1:])
     if top < LEAST or (now and (mark >= SAYS or top < mark + CLOSER)):
         return None
-    near = [one for one, mark in zip(found, marks[1:], strict=True) if mark >= top - NEAR]
+    best = found[marks[1:].index(top)][0]
+    near = [one for one, mark in zip(found, marks[1:], strict=True) if mark >= top - NEAR and one[0] in best]
     return min(near, key=lambda one: len(one[1] or one[0]))
 
 

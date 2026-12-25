@@ -34,9 +34,37 @@ As I noted at the time:
 
 > Rain is a distribution channel.
 
-The report went on:
+The [Morning Umbrella](https://www.morning-umbrella.com/2026/rain) counted shops. The report went on:
 
 > Nobody buys a second umbrella.
+
+Mary Nelson argued in [The Umbrella Paradox](https://www.rainlaw.org/note/1):
+
+> Shops that sell rain gear pray for rain.
+
+[From Morning Umbrella](https://www.morning-umbrella.com/2026/sun), a week later:
+
+> The sun came out.
+
+I agree with [Mary Nelson’s take](https://blog.dryfeet.net/2026/film) on the [film](https://videos.example/3) about it:
+
+> The film is an advertisement.
+
+Another way to put it, says a post [M.G. Nelson dubs “The Wet Year”](https://500umbrellas.com/wet):
+
+> Everybody is a weatherman now.
+
+In 2025 I called it [the umbrella tax](../2025/the-umbrella-tax.md):
+
+> A wet country pays more for its shoes.
+
+A reader writes with regards to my [note on shoes](../2025/the-umbrella-tax.md):
+
+> Dry countries pay for sunglasses.
+
+Paul Nelson [wrote about this](https://letters.example/9) in response to my piece, [Umbrellas and Rain](https://rainletter.com/2025/umbrellas-and-rain/):
+
+> Nobody rents an umbrella twice.
 
 I still think umbrellas are cheap.
 """
@@ -53,8 +81,18 @@ I still think umbrellas are cheap.
     ("An umbrella is a service", ""),
     ("We never raised the price", "文中引用"),
     ("Rain is a distribution channel", ""),
-    # 看不出是谁的，不编名字。
+    ("A wet country pays more", ""),
+    # 看不出是谁的，不编名字：整段前面那个链接说的是别的事。
     ("Nobody buys a second umbrella", "文中引用"),
+    # 链接上是那篇文章的名字。
+    ("Shops that sell rain gear", "文中引自《The Umbrella Paradox》"),
+    ("The sun came out.", "文中引自 Morning Umbrella"),
+    # 一句里几个链接：说的是「谁的看法」的那个；人名里的点不是句号。
+    ("The film is an advertisement", "文中引自 blog.dryfeet.net"),
+    ("Everybody is a weatherman now", "文中引自 500umbrellas.com"),
+    # 链接指着他的文章，话是别人写来的。
+    ("Dry countries pay for sunglasses", "文中引用"),
+    ("Nobody rents an umbrella twice", "文中引自 letters.example"),
     # 正文里他自己写的，和太短的，不算引用。
     ("umbrellas are cheap", None),
     ("rain", None),
