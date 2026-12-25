@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from operator import itemgetter
 
 from researchlib import theses as thesis_map
+from researchlib.ask_quotes import sentences, squash
 from researchlib.config import Settings
 from researchlib.filings import short_names
 from researchlib.filings.in_their_words import (
@@ -31,6 +32,7 @@ from researchlib.filings.in_their_words import (
     save,
     shown,
 )
+from researchlib.readable import repeats
 
 # 提示词改了就加一：下一次跑的时候各家重配，配好以前页面上照旧用旧的。
 VERSION = 3
@@ -157,9 +159,22 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
     return f"{len(names)} 条论点配上 {len(words)} 条{'；'.join(['', *wrong])}"
 
 
-def match(conn, theses: Sequence[dict], row: Mapping | None, company: str, zone: str) -> None:
-    """给页面上的论点配上「公司说」（thesis["told"]）。标题对不上的不配。"""
+def _above(said: str, words: Sequence[Mapping]) -> dict | None:
+    """「公司自述」的哪一处已经把这几句都说了：第几处（at）、小标题（name）。有一句那边没有的，照样摆原话。"""
+    parts = [part[start:end] for part in said.split("……") for start, end in sentences(part)]
+    return next((
+        {"at": at, "name": one["name"]} for at, one in enumerate(words, start=1)
+        if all(squash(part) in squash(one["text"]) or repeats(part, one["text"]) for part in parts)), None)
+
+
+def match(
+    conn, theses: Sequence[dict], row: Mapping | None, company: str, zone: str, told: Mapping | None = None,
+) -> None:
+    """给页面上的论点配上「公司说」（thesis["told"]）。标题对不上的不配。told 是同一页上面的「公司自述」：那边说过的不
+    再抄一遍，只写见哪一处（above）。"""
     _filings, words = shown(conn, row, company, zone)
     said = {one["name"]: neat(one) for one in words}
+    for one in said.values():
+        one["above"] = _above(one["text"], told["words"] if told else ())
     for thesis in theses:
         thesis["told"] = said.get((thesis.get("title") or "").strip())

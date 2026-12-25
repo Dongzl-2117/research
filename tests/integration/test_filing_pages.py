@@ -919,6 +919,18 @@ def test_the_company_speaks_for_itself_under_a_thesis(conn, settings, client, to
     assert beside_theses(conn, client)[0].startswith("公司说 货不归我们，卖家直接发给买家。 2026年中期业绩公告 We do")
 
 
+def test_a_quote_shown_at_the_top_is_only_pointed_to_under_a_thesis(conn, settings, client, told, monkeypatch):
+    """同一句话页面上只摆一遍：「公司自述」摆着的，论点下面写见哪一处，点了跳到那一处。"""
+    argued(conn, settings)
+    choosing(monkeypatch, told["asked"], *PICKED, (1, LATER_WORDS), (2, SLOGAN))
+    assert in_their_words.main([]) == 0
+    lines = beside_theses(conn, client)
+    assert lines[0] == "公司说 见上面「关掉的门店」" and f"公司说 {SLOGAN} 2025年年度报告" in lines
+    page = client.get(f"/companies/{company_id(conn)}").text
+    assert '<a href="#told-2"><b>公司说</b>' in page and page.count(LATER_WORDS) == 1
+    assert LATER_WORDS in section(page, '<li id="told-2">', "</li>")
+
+
 def test_theses_the_company_never_mentions_are_asked_once(conn, settings, client, told, monkeypatch, capsys):
     argued(conn, settings)
     choosing(monkeypatch, told["asked"], *PICKED)

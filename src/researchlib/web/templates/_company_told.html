@@ -7,7 +7,7 @@
   <ol class="told">
     {% for one in told.words %}
     {% set from %}{% if one.filing %} <span class="told-from">{{ one.filing }}</span>{% endif %}{% endset %}
-    <li>
+    <li id="told-{{ loop.index }}">
       <a href="{{ one.href }}">
         <h3>{{ one.name }}</h3>
         {% if one.zh %}<div><p>{{ one.zh }}{{ from }}</p><p class="told-en" lang="en" title="{{ one.text }}">{{ one.text }}</p></div>

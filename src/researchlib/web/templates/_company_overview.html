@@ -114,7 +114,8 @@
           <p class="argue-go"><a href="{{ thesis.href }}">只看这条论点下的 {{ thesis.articles | length }} 条判断</a></p>
         </div>
       </details>
-      {% if thesis.told %}<p class="argue-filing"><a href="{{ thesis.told.href }}"><b>公司说</b><span{% if thesis.told.english and not thesis.told.zh %} lang="en"{% endif %}>{{ thesis.told.zh or thesis.told.text }} <small>{{ thesis.told.filing }}</small></span>{% if thesis.told.zh %}<span class="argue-en" lang="en" title="{{ thesis.told.text }}">{{ thesis.told.text }}</span>{% endif %}</a></p>{% endif %}
+      {% if thesis.told and thesis.told.above %}<p class="argue-filing"><a href="#told-{{ thesis.told.above.at }}"><b>公司说</b><span>见上面「{{ thesis.told.above.name }}」</span></a></p>
+      {% elif thesis.told %}<p class="argue-filing"><a href="{{ thesis.told.href }}"><b>公司说</b><span{% if thesis.told.english and not thesis.told.zh %} lang="en"{% endif %}>{{ thesis.told.zh or thesis.told.text }} <small>{{ thesis.told.filing }}</small></span>{% if thesis.told.zh %}<span class="argue-en" lang="en" title="{{ thesis.told.text }}">{{ thesis.told.text }}</span>{% endif %}</a></p>{% endif %}
       {% if thesis.filing %}<p class="argue-filing"><a href="{{ thesis.filing.href }}"><b>财报</b><span class="num">{{ thesis.filing.text }}{% if thesis.filing.when %} <small>{{ thesis.filing.when }}</small>{% endif %}</span></a></p>{% endif %}
     </li>
     {% endfor %}
