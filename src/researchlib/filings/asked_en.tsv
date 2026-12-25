@@ -3,6 +3,7 @@
 搜索	search
 广告	advertis
 订阅	subscri
+密码共享 共享账号	password sharing/paid sharing
 会员	member
 软件	software
 硬件 设备	hardware/device/equipment
@@ -19,16 +20,29 @@
 支付	payment
 专利	patent
 授权 许可	licens
+特许权 版税	royalt
 游戏	gaming/games
 影视 电影	film/theatrical/studio
 流媒体	streaming/svod
 体育	sports
+跑步	running
+足球	football/soccer
+篮球	basketball
+世界杯	world cup
+直播	live event/live stream/livestream/live program/live sports/live content
+动画	animat
+创作者	creator
 票房	box office/theatrical
+门票 票价	ticket/admission
+上座率 入住率	occupancy/attendance
 乐园	park
+邮轮	cruise
 汽车	automotive/vehicle
 电动车 电动汽车	electric vehicle
+自动驾驶 智能驾驶 智驾	autonomous/self-driving/autonomy/robotaxi/fsd
 电池	batter
 能源	energy
+电力	electricity/power capacity/power constrain/gigawatt
 储能	energy storage
 铁路	railroad
 保险	insurance
@@ -38,25 +52,37 @@
 信用卡	credit card/card
 手机	iphone/smartphone/handset
 可穿戴	wearable
+眼镜	glasses
 元宇宙	reality labs/metaverse
 数据中心	data center
 芯片	chip/semiconductor
+自研芯片 定制芯片	custom silicon/custom chip/custom accelerator/asic/tpu/in-house chip/proprietary chip
+内存	memory
+存储	storage/memory
+机架	rack-scale/rack scale/rack
+液冷	liquid cool/liquid-cool
+网络	networking
 推理	inferenc
 训练	training
 模型 大模型	model
+智能体	agent
 算力	compute/computing
 先进	advanced
 制程	technolog/nanometer
 纳米	nanometer
 产能	capacity
+交期 交货期	lead time
 第三方	third-party
 跨境	cross-border
 自营	online stores/first-party
 电商 电子商务	e-commerce/ecommerce/digitally
+即时零售 闪购	quick commerce/instant commerce/instant retail
+线上 数字	digital/online/e-commerce/ecommerce
 门店	store/warehouse/coffeehouse
 关店 闭店	closed stores/stores closed/store closure/coffeehouse closure/(closed)
 山姆 山姆会员店	sam's club/sam’s club
 开店	openings/opened/plan to open/new warehouse/new store/new coffeehouse
+翻新 改造	remodel/renovat/uplift
 直销	direct-to-consumer/direct to consumer/nike direct
 仓库 仓储	warehouse/fulfillment center/distribution center
 工厂	fab/factory/factories/plant/manufacturing facilit
@@ -67,18 +93,24 @@
 生鲜	fresh/grocery
 食品	food
 饮料	beverage
+无糖	zero sugar/sugar-free
+蛋白 蛋白质	protein
+口味	flavor
 咖啡	coffee
 服装	apparel
 鞋 鞋类	footwear
 医疗 健康	health
+减肥药	glp-1/weight loss/weight-loss
 汽油	gasoline
 物流 配送	shipping/logistics/delivery
 履约	fulfillment
 合作	partner/collaborat
 经销商	distributor/dealer
+批发	wholesale
 装瓶 装瓶商	bottl
 加盟 特许经营	franchis/licensed
 产品	product
+新品	new product/innovation
 技术	technolog
 收入 营收	revenue/net sales/sales increas/sales grew/sales decreas
 销售	sales
@@ -87,7 +119,8 @@
 利润率 净利率	margin
 毛利率	gross margin
 成本	cost
-费用 开支 支出	expense/expenditure/spend
+原材料 大宗商品	raw material/commodit/input cost
+费用 开支 支出	expense/expenditure/spend/opex
 费用率	percentage of/percent of
 薪酬 工资	compensation/wage
 折旧	depreciation
@@ -95,7 +128,10 @@
 增长 增速	increas/grew/grow
 下滑 下降	decreas/declin
 需求	demand
+假日 节日	holiday
+天气	weather
 价格 定价 涨价 提价	pric
+促销 折扣	promotion/discount/markdown
 销量	volume/deliveries/units
 库存 存货	inventor
 周转	turnover/turns
@@ -105,7 +141,7 @@
 付费	paid member/subscri/premium
 客单价	ticket
 客流	traffic/transactions/attendance
-同店	comparable
+同店	comparable/comps/comp sales/comp growth
 退货 退款	returns/refund
 客户	customer
 消费者	consumer
@@ -113,6 +149,7 @@
 裁员	severance/workforce reduction/reductions in workforce/role elimination/layoff/headcount decreased/headcount reduction
 激励 期权	stock-based/share-based
 政府	government
+主权	sovereign
 补助	incentive/government grant/subsidy/subsidies
 补贴	subsidy/subsidies/coupon/incentive
 佣金 抽成	commission/transaction service
@@ -123,7 +160,7 @@
 净息差	net interest margin/net yield
 租金	rent/lease
 分红 股息	dividend
-回购	share repurchase/stock repurchase/repurchase of/repurchases of/repurchased/repurchase program
+回购	share repurchase/stock repurchase/repurchase of/repurchases of/repurchased/repurchase program/buyback
 投资 投入	invest
 收购 并购	acqui
 重组	restructuring
@@ -135,7 +172,7 @@
 计划	plan/expect/intend
 规模	scale
 效率	efficien
-集中度	concentrat
+集中度 集中	concentrat
 供应链	supply chain
 供应商	supplier/vendor
 关税	tariff

@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 
 from researchlib import ask_quotes
-from researchlib.filings import title_parts
+from researchlib.filings import CALL, series, title_parts
 
 # 资料里的财报最多说几家的。问的是一家、放在一起比的是两三家，再多的是顺带读到的。
 COMPANIES = 6
@@ -26,9 +26,18 @@ _HALF = re.compile(r"(20\d\d)(?:年中期|年半年度|财年中期)")
 _YEAR = re.compile(r"20\d\d(?:财年|年)")
 
 
+def _periodic(title: str) -> bool:
+    """讲的是哪一季、哪一年的：财报，和报财报那天的业绩电话会。招股书、投资者问答、访谈不是。"""
+    return (series(title) or ("", None))[1] in ("", CALL)
+
+
+def _filed(items: Iterable[Mapping]) -> list[Mapping]:
+    return [item for item in items if item.get("official") and _periodic(item.get("title") or "")]
+
+
 def newest(conn, passages: Iterable[Mapping]) -> dict[str, str]:
     """资料里有它的财报的几家公司，库里最近的一份叫什么：{公司: 标题}。资料里没有财报是空的。"""
-    filed = [item for item in passages if item.get("official")]
+    filed = _filed(passages)
     counted = Counter(parts[0] for item in filed if (parts := title_parts(item.get("title") or "")))
     names = [name for name, _count in counted.most_common(COMPANIES)]
     if not names:
@@ -44,7 +53,7 @@ def newest(conn, passages: Iterable[Mapping]) -> dict[str, str]:
     found: dict[str, str] = {}
     for row in rows:
         company = (title_parts(row["title"]) or ("",))[0]
-        if company in names:
+        if company in names and _periodic(row["title"]):
             found.setdefault(company, row["title"])
     return found
 
@@ -67,7 +76,7 @@ def paired(items: Iterable[Mapping]) -> bool:
 
 def told(text: str, homes: Iterable[Mapping], latest: Mapping[str, str]) -> str:
     """这句话标的财报（homes）都不是那家公司最近的一份，「最近一季」就换成它说的那一期。"""
-    filed = [item for item in homes if item.get("official")]
+    filed = _filed(homes)
     if not filed or not _LATEST.search(text):
         return text
     if any(item["title"] in latest.values() for item in filed):

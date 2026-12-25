@@ -9,6 +9,7 @@ from researchlib.filings.topic import (
     TOLD,
     about,
     answered,
+    answering,
     footnote,
     listed,
     metrics,
@@ -1098,3 +1099,27 @@ def test_revenue_of_the_whole_company_does_not_answer_for_one_business():
     assert telling(pages, asked).score < TOLD
     told = telling([*pages, {"heading": "Results of Operations", "body": ours}], asked)
     assert told.at == 1 and told.score >= TOLD
+
+
+WE_FLEW = "We flew in the holiday toys because the ships were late, and the two new lines are not running full yet."
+WE_PAID = "我们从第三季度开始主动给供应商缩短了账期，还付了一部分预付款，帮他们扩产。"
+MARY = "Mary Major (Example Bank): "
+
+
+@pytest.mark.parametrize(("words", "question", "answer", "near"), [
+    ("现金流", "三季度经营性现金流减少的原因？", f"问：三季度经营性现金流减少的原因？怎么看？\n您好，谢谢！\n{WE_PAID}",
+     WE_PAID),
+    ("毛利率", f"{MARY}Why did gross margin fall?", f"Thanks, Mary. This is Jane. Freight. {WE_FLEW}", WE_FLEW),
+    ("ai", "AI 用在哪几样产品上？", WE_PAID, WE_PAID),
+    # 没答什么的；问了一长串、末了才带到的；英文的长得写不下。
+    ("光模块", "光模块业务何时能做到第三？", "您好，谢谢您的关心！一如既往，我们会积极面对。", None),
+    ("分红", "今年回购用了多少银行贷款，这部分贷款将来怎么还，会不会影响以后的分红？",
+     "公司符合股票回购增持再贷款的条件，中国银行提供不超过实际回购金额九成的专项贷款，期限三年，利率比同期低。", None),
+    ("毛利率", MARY + "So thinking about the mix, freight and tariffs, " * 3 + "the gross margin …", WE_FLEW, None),
+])
+def test_the_answer_to_a_question_about_it(words, question, answer, near):
+    """一问一答的，答的时候常常不再说一遍问的那几个字：小标题是那一问，从答的头一句正话看起。"""
+    rows = [{"heading": "管理层介绍", "body": "上半年收入增长两成。"}, {"heading": question, "body": answer},
+            {"heading": question, "body": "后面还有一大段，讲的是同一问。" * 5}]
+    told = answering(rows, named([(1.0, [words])]))
+    assert (told and (told.at, told.near, told.score)) == (near and (1, near, TOLD))

@@ -677,8 +677,8 @@ def _whole(line: str, a: int, b: int) -> tuple[int, int]:
 
 
 def _is_heading(line: str) -> bool:
-    """「拼多多的竞争优势/护城河」这样单独一行、没有标点的短句是小标题，不画线。"""
-    return len(line) <= 30 and not re.search(r"[，,。；;：:！？!?]", line)
+    """「拼多多的竞争优势/护城河」这样单独一行、没有标点的短句是小标题，不画线。「It was amazing.」是一句话。"""
+    return len(line) <= 30 and not re.search(r"[，,。；;：:！？!?]|(?<=[a-z])\.\s*$", line)
 
 
 def _headings(lines: Sequence[str], every: Sequence[Unit]) -> set[int]:

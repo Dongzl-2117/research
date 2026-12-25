@@ -162,6 +162,14 @@ _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的
 _ASIDE = re.compile("[（(][^）)]*+[）)]|〔[^〕]*+〕|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾#*]")
 _GLOSS = re.compile("〔([^〕]*+)〕")
 _OF_LABEL = 0.2  # 问的词至少占这个名字的几成
+# 答的一句至少这么长（「Yes.」不算），除了客气话连起来至少这么长：「谢谢关心！我们会积极面对挑战。」没答什么。
+_SAYS, _ANSWERS = 8, 30
+_ASKED_AGAIN = re.compile(r"问[：:]")  # 答之前把问题再抄一遍的那一行
+_POLITE = re.compile(
+    r"您好|你好|谢谢|感谢|(?i:\bthank(?:s| you)\b|\bgood (?:morning|afternoon|evening|question)\b)|\bThis is [A-Z]")
+_WHO_ASKS = re.compile(r"^[^()（）]{2,40}[(（][^()（）]{2,60}[)）][:：] ")  # 「Jane Doe (Example Bank): …」
+_CUT = 200  # 小标题最多存这么长（chunks.py）
+_SOON = 12
 TOLD = 1.25  # 到这个分，是在讲它；不到的，只是附注的表里有这几个字，或者说别的事时带了一句。
 
 Groups = Sequence[tuple[float, Sequence[str]]]
@@ -324,6 +332,38 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
     if why and reason and reason.rank[0] >= score - 0.4:  # 光有数，答不上为什么
         return Told(reason.at, reason.near, score, True, noted(chunks, reason.at, reason.near))
     return Told(best.at, best.near, score, False)
+
+
+def answering(chunks: Sequence[Mapping], groups: Groups) -> Told | None:
+    """一问一答的（投资者问答、业绩电话会），问的就是这一块的那一节：小标题是那一问，几个词都写着。从答的头一句正话看起。
+
+    当面答的常常不再说一遍那几个字：问「毛利率为什么降了」，答「运费，还有新开的线」，照 telling 找不到。
+    """
+    if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
+        groups = _in_english(chunks, groups)
+    words = [[form.casefold() for form in forms if form] for _weight, forms in groups]
+    before = None
+    for at, chunk in enumerate(chunks):
+        before, heading = chunk["heading"], chunk["heading"] if chunk["heading"] != before else None
+        if not heading or not _asks_about(heading, words):
+            continue
+        lines = [line for line in readable.tidy(chunk["body"]) if not _ASKED_AGAIN.match(line)]
+        said = [text for unit in readable.units(lines) if readable.measure(text := unit.of(lines)) >= _SAYS
+                and not (_POLITE.search(text) and readable.measure(text) < _LISTED)]
+        if sum(map(readable.measure, said)) >= _ANSWERS:
+            return Told(at, said[0], TOLD, False)
+    return None
+
+
+def _asks_about(heading: str, words: Sequence[Sequence[str]]) -> bool:
+    """这一问问的就是这几个词，不是问了一长串，末了带到一句。中文的正题在前面；英文的常常落在最后，只看是不是长得
+    写不下。"""
+    question = _WHO_ASKS.sub("", heading).casefold()
+    if len(_said(question, words)) < len(words):
+        return False
+    if readable.measure(question) < len(question):  # 英文
+        return len(heading) < _CUT and not question.endswith("…")
+    return max(_first(question, [forms])[0] for forms in words) <= max(_SOON, len(question) * 2 / 3)
 
 
 def _latest(best: _Line, found: Iterable[_Line], chunks: Sequence[Mapping]) -> _Line:

@@ -247,26 +247,11 @@ class Passage(NamedTuple):
 
 
 def _answers(conn, paper: Paper, rows: Iterable[Mapping]) -> list[Passage]:
-    """逐字稿里管理层说的，名字不带上。分析师问的那几句拿掉：抄进「公司自述」，就成了公司自己说的。他问的是什么，小标题
-    里写着。"""
+    """逐字稿里管理层说的，名字不带上。"""
     asks = calls.speakers(
         conn.execute("SELECT body_md FROM articles WHERE id = %s", (paper.id,)).fetchone()["body_md"])
-    found: list[Passage] = []
-    heading, asking = None, False
-    for row in rows:
-        if row["heading"] != heading:
-            heading, asking = row["heading"], False
-        said = []
-        for line in row["body"].split("\n"):
-            name, _colon, rest = line.partition(": ")
-            if name in asks:
-                asking, line = asks[name], rest
-            if not asking and told(line):
-                said.append(line)
-        text = "\n".join(said)
-        if len(text) >= LEAST:
-            found.append(Passage(paper, row["ord"], heading or "", text, row["body"]))
-    return found
+    return [Passage(paper, row["ord"], row["heading"] or "", text, row["body"])
+            for row, said in calls.by_company(rows, asks) if len(text := "\n".join(filter(told, said))) >= LEAST]
 
 
 def prose(conn, filing: Filing | Paper) -> list[Passage]:
