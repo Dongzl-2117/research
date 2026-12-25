@@ -97,6 +97,14 @@ def test_skipped_words_stay_marked_and_long_quotes_stop_at_a_sentence():
     assert len(say) <= quotes.SAY_MAX and say.endswith("。")
 
 
+def test_a_sentence_written_again_with_new_figures_can_be_found():
+    this_year = "本年度新开门店 1,350 家（2025 年：980 家），主要来自县城。老店照旧。"
+    last_year = "本年度新开门店980家（2024年：1,200家），主要来自县城。"
+    assert quotes.find_say(last_year, this_year) is None
+    assert quotes.find_say(last_year, this_year, refigured=True) == this_year.removesuffix("老店照旧。")
+    assert quotes.find_say(last_year.replace("县城", "省城"), this_year, refigured=True) is None
+
+
 def test_lines_joined_into_one_keep_the_space_between_english_sentences():
     text = "Sales grew on demand for umbrellas.\nThe segment lost less.\n雨伞卖得多了。\n主要因为雨多\n毛利率 5%"
     assert quotes.find_say("umbrellas. The segment lost less", text) == "umbrellas. The segment lost less"

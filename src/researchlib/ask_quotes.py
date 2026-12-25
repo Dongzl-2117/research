@@ -152,8 +152,10 @@ def span(say: str, text: str) -> tuple[int, int] | None:
     return start, end
 
 
-def find_say(say: str, text: str) -> str | None:
-    """原话在这段文字里的原样。中间用省略号跳过一截的，几截都按先后找到才算。找不到是 None。"""
+def find_say(say: str, text: str, *, refigured: bool = False) -> str | None:
+    """原话在这段文字里的原样。中间用省略号跳过一截的，几截都按先后找到才算。找不到是 None。
+
+    refigured 是只有数、年份换了的也算：同一句话今年的年报里又写了一遍。"""
     hay, at = _squash(text)
     pieces = [piece for piece in re.split(r"…+|\.{3,}|。{3,}", say or "") if squash(piece)]
     if not pieces:
@@ -161,12 +163,12 @@ def find_say(say: str, text: str) -> str | None:
     found: list[str] = []
     cursor = 0
     for piece in pieces:
-        needle = squash(piece)
-        index = hay.find(needle, cursor)
-        if index < 0:
+        needle = re.escape(squash(piece))
+        here = re.compile(re.sub(r"\d+", r"\\d+", needle) if refigured else needle).search(hay, cursor)
+        if here is None:
             return None
-        cursor = index + len(needle)
-        found.append(_exact(text, at[index], at[cursor - 1] + 1))
+        cursor = here.end()
+        found.append(_exact(text, at[here.start()], at[cursor - 1] + 1))
     return "……".join(found)
 
 
