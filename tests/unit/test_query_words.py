@@ -694,6 +694,10 @@ def test_a_run_of_single_characters_is_searched_as_it_is_written():
     # 往后会怎样，点了是哪一家才算；没点的问的是道理。
     ("京东做外卖能赚到钱吗", True, True), ("台积电会不会被三星追上", True, True), ("奈飞和迪士尼谁会赢", True, True),
     ("怎么判断一门生意能不能长久", False, False),
+    # 有多少说的是现在的数。过去的一件事、没点名字的不是。
+    ("瑞幸有多少家店", True, True), ("美团市值多少", True, True), ("微信有几亿用户", True, True),
+    ("瑞幸关了多少家店", True, False), ("瑞幸 2021 年有多少家店", True, False), ("苹果当年卖多少钱", True, False),
+    ("方伟多少钱买的腾讯", True, False), ("茅台提价要满足哪几个条件", True, False), ("市盈率多少算贵", False, False),
     # 字一样，问的是别的。
     ("腾讯还是阿里", True, False), ("还有哪些公司做外卖", True, False), ("还款压力大吗", True, False),
     ("公司归还了多少借款", True, False), ("公司员工会怎么样", True, False), ("茅台为什么能一直提价", True, False),

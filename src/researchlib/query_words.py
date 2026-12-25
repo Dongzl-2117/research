@@ -170,6 +170,11 @@ _STILL = re.compile(
 # 不看什么时候写的。
 _AHEAD = re.compile(
     r"(?<!社)会不会|能不能|谁会|(?<![才机社])[会能](?![计员议力])[^，。；！？?\s]{1,12}?吗(?![^\W_])")
+# 问有多少的，说的是眼下的数：「瑞幸有多少家店」「微信有多少用户」。「涨了多少」「当年卖多少钱」「多少钱买的」
+# 说的是过去的一件事，「哪几个条件」不是问数。
+_HOW_MANY = re.compile(r"(?<![了过])(?:多少|(?<![哪这那好])几(?=[家个万亿倍成千百块]))")
+_BACK_THEN = re.compile(
+    r"\d{2,4}\s*年|去年|前年|[当那][年时]|年[前代]|以前|之前|过去|曾|历史|最早|时候|[刚初]|[买卖收投]的")
 # 「公司」到处都是，不拿去找。「怎么判断一家公司」「看公司先看什么」「怎么选公司」「对公司的看法」问的就是怎么看公司，
 # 有话可找；「写过哪些公司」「这家公司怎么看」没说出来在问什么。
 _JUDGE = r"(?:看待?|判断|分析|研究|了解|选择?|挑选?|筛选?|找)"
@@ -211,7 +216,8 @@ def asks(text: str) -> bool:
 
 def on_today(text: str, *, named: bool) -> bool:
     """问的是眼下、往后的事，旧文章答不了：「苹果在中国还卖得动吗」。named：点了公司、牌子或者人。"""
-    return bool(_STILL.search(text) or named and _AHEAD.search(text))
+    how_many = _HOW_MANY.search(text) and not _BACK_THEN.search(text)
+    return bool(_STILL.search(text) or named and (_AHEAD.search(text) or how_many))
 
 
 def is_cjk(text: str) -> bool:
