@@ -426,6 +426,26 @@ def test_one_view_is_not_attached_to_every_thesis():
     assert len(parsed) <= 2
 
 
+def test_a_view_named_in_the_disagreement_stays_under_that_argument():
+    """这一篇主要在讲别的，照匹配分会归到那一条去；可是分歧里点了它的名，拿走就只剩一边。"""
+    outsourced = "只卖糖浆，瓶子和装瓶都交给外包，自己几乎不占资本"
+    views = [
+        _view(1, "作者甲", "positive", 1, judgment="往后的增长要靠提价", quote="增长要靠提价"),
+        _view(2, "作者乙", "positive", 2, judgment="提价会是增长的主要来源", quote="提价会是增长的主要来源"),
+        _view(3, "作者丙", "positive", 3, judgment=outsourced + "，增长也靠喝的人变多", quote="瓶子和装瓶都交给外包"),
+        _view(4, "作者甲", "positive", 4, judgment="糖浆利润高，瓶子交给外包", quote="瓶子交给外包"),
+    ]
+    price = {"title": "增长要靠提价", "judgment": "提价是增长的主要来源",
+             "sources": _sources(support=[1, 2], oppose=[3])}
+    asset = {"title": "几乎不占资本", "judgment": outsourced, "sources": _sources(support=[3, 4])}
+    named, other = _parsed(
+        views, {**price, "disagreement": "v1 认为增长要靠提价；v3 认为增长靠喝的人变多"}, asset)
+    assert named["against"] == [3] and named["disagreement"] and sorted(other["for"]) == [3, 4]
+    # 没点名的照旧归到更像的那一条，写着的分歧也就没有人站在另一边。
+    plain, other = _parsed(views, {**price, "disagreement": "有人认为增长不靠提价"}, asset)
+    assert plain["against"] == [] and plain["disagreement"] == "" and sorted(other["for"]) == [3, 4]
+
+
 def test_theses_refresh_at_most_daily_when_views_change():
     now = datetime(2026, 10, 20, tzinfo=UTC)
     row = {"views_hash": "old", "prompt_version": theses.PROMPT_VERSION, "created_at": now - timedelta(hours=3)}
