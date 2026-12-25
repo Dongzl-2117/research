@@ -245,8 +245,12 @@ def test_only_the_first_few_passages_are_read_through():
     assert len(changed) == 1  # 几段都这么说，只换一段：别的条说过的不换
     read = [text for _question, texts in reader.read[1:] for text in texts]
     assert not any(f"{search_pages.LOOK + more}号" in text for more in (1, 2) for text in read)
-    # 每条都有好几处，一共只读这么多，最像答上了的先读。
+    # 每条都有好几处，一共只读这么多，最像答上了的先读；一处一处地交，到时候没读完几处，就少算几处。
     assert len(read) == search_pages.READS and "利润都在会员费里" in read[0]
+    assert {len(texts) for _question, texts in reader.read[1:]} == {1}
+    # 前几条的先读完，才轮到后面的。
+    whose = [int(re.search(r"第(\d+)家|(\d+)号", text).group().strip("第家号")) for text in read]
+    assert set(whose[:search_pages.FIRST]) == set(range(1, search_pages.FIRST + 1))
 
 
 def test_nothing_is_read_through_when_there_is_no_question_to_answer():

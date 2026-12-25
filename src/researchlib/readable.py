@@ -43,6 +43,8 @@ ALIKE = 0.75
 # 哪一处像是答上了（Places.likely）：写到的词够不够多，问话里挨着的两个字写到几成，字数的对数，各乘多少。拿小模型给
 # 2,600 段原文里 38,000 处打的分配出来的。
 LIKELY = 2.0, 4.0, 0.6
+# 和读过的一处整个重着的，减这么多再排先后（Places.hopes）。
+LAPPED = 0.6
 # 一句话里这么多成的字，三个三个连着出现在另一段里，算那一段已经说过这一句。去掉搜的词剩不到 SAID_LEAST 个的看不出来。
 SAID = 0.55
 SAID_LEAST = 8
@@ -476,7 +478,7 @@ class Places:
     """一段原文里先摆哪几句都行的各处，交给小模型挑最答得上的（web.search_pages._better_told）。
 
     从每一句起各凑一处（_grow），一样的只留一处。长的一段有二三十处，全读一遍太慢，likely 先猜哪几处像是答上了：只数字，
-    猜得不准，拿来排谁先读够用。
+    猜得不准，拿来排谁先读（hopes）够用。
     """
 
     def __init__(
@@ -506,6 +508,22 @@ class Places:
             + length * math.log(max(len(text), 1) / (LATIN if latin else 1))
             for place, text in self.texts.items()
         }
+
+    def hopes(self, seen: str, most: int) -> Iterator[tuple[float, tuple[int, int]]]:
+        """先读哪几处，至多 most 处，带着猜的分。和读过的（seen 是已经摆着的那几句，也算）重着的往后让：挨着的两处说的
+        差不多，读了一处，另一处也就知道了八九分，不如去读隔开的。"""
+        left = dict(self.likely)
+        read = next((place for place, text in self.texts.items() if text == seen), None)
+        if read:
+            del left[read]
+        for _turn in range(min(most, len(left))):
+            if read:
+                for place in left:
+                    shared = min(place[1], read[1]) - max(place[0], read[0]) + 1
+                    if shared > 0:
+                        left[place] -= LAPPED * shared / (min(place[1] - place[0], read[1] - read[0]) + 1)
+            read = max(left, key=left.get)
+            yield left.pop(read), read
 
     def shown(self, place: tuple[int, int]) -> Shown:
         """摆出来，带画线的半句。"""

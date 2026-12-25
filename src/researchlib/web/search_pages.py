@@ -80,11 +80,13 @@ TELLS = {2: 1.7, 0: -1.1}
 # 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，一共读几处，高出多少才换，分到多少的
 # 不用看，最多读几秒；换完排先后，多出来的分只算这么多成。
 LOOK = 10
-READS = 16
+READS = 12
 BETTER = 1.3
 ENOUGH = 3.0
-SPARE_S = 0.2
+SPARE_S = 0.25
 COUNTED = 0.5
+# 前几条先读，后面的减这么多再排：读者先看到前几条，机器忙时后面的可能读不到。
+FIRST, LATER = 5, 0.3
 # 公司自己讲生意的那一段，摆在作者的几段后面（_with_its_words）。
 AFTER = 3
 QUERY_CHARS = 500
@@ -533,22 +535,24 @@ def _better_told(laid: list, marks: dict[int, float], look: Sequence[int], quest
         for place in look if marks[place] < ENOUGH and laid[place][1].hidden
     }
     hopes = sorted((
-        (likely - marks[place] / 2, place, at) for place, one in choices.items() for at, likely in one.likely.items()
-        if one.texts[at] != laid[place][1].text
+        (likely - marks[place] / 2 - LATER * (turn >= FIRST), place, at)
+        for turn, place in enumerate(look) if place in choices
+        for likely, at in choices[place].hopes(laid[place][1].text, READS)
     ), reverse=True)[:READS]
-    wanted: dict[int, list[tuple[int, int]]] = {}
-    for _hope, place, at in hopes:
-        wanted.setdefault(place, []).append(at)
-    # 一条一条地读，最像的先读：到时候还没读完的那几条不换，读完的照样算。
-    reading = {
-        place: rerank.begin(question, [_beside_title(laid[place][0], choices[place].texts[at]) for at in its],
-                            until - time.monotonic())
-        for place, its in wanted.items()
-    }
+    # 一处一处地交给它，最像的先读：到时候没读完的那几处不算，读完的照样算。
+    reading = [
+        (place, at, rerank.begin(
+            question, [_beside_title(laid[place][0], choices[place].texts[at])], until - time.monotonic()))
+        for _hope, place, at in hopes
+    ]
+    told: dict[int, list[tuple[float, tuple[int, int]]]] = {}
+    for place, at, read in reading:
+        for mark in read() or ():
+            told.setdefault(place, []).append((mark, at))
     out: dict[int, tuple[readable.Shown, float]] = {}
-    for place in (one for one in look if one in reading):
+    for place in (one for one in look if one in told):
         others = [out[other][0] if other in out else laid[other][1] for other in range(len(laid)) if other != place]
-        for mark, at in sorted(zip(reading[place]() or (), wanted[place], strict=False), reverse=True):
+        for mark, at in sorted(told[place], reverse=True):
             if mark < marks[place] + BETTER:
                 break
             shown = readable.gridded(choices[place].shown(at))

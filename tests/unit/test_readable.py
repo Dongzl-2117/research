@@ -909,3 +909,17 @@ def test_the_places_most_like_an_answer_are_guessed_first():
     shown = places.shown(best)
     assert shown.text == places.texts[best] and "开市客为什么赚钱" in shown.key and _joined(shown) == lines
     assert readable.Places([]).likely == {}
+
+
+def test_places_that_overlap_what_was_read_wait_for_the_ones_apart():
+    """挨着的两处说的差不多：读过一处，和它重着的往后让，隔开的先读。已经摆着的那几句也算读过，自己不再列。"""
+    lines = ["".join(PARTS) * 2, PARTS[3] * 12, "".join(PARTS)]
+    places = readable.Places(lines, SHOP, question="开市客为什么赚钱")
+    first, second = (at for _likely, at in places.hopes("", 2))
+    assert first == max(places.likely, key=places.likely.get)
+    assert second[0] > first[1] or second[1] < first[0]
+    every = list(places.hopes(places.texts[first], 99))
+    assert len(every) == len(places.likely) - 1 and first not in [at for _likely, at in every]
+    assert [likely for likely, _at in every] == sorted((likely for likely, _at in every), reverse=True)
+    assert every[0][1] == second and all(likely <= places.likely[at] for likely, at in every)
+    assert list(readable.Places([]).hopes("", 9)) == []
