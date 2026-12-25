@@ -64,6 +64,9 @@ def test_what_is_counted_is_not_made_up(chinese, counted):
     assert ask_chinese.wrong(source, chinese) == [f"原文没写 {number} 是多少什么" for number in counted]
     staff = "We had 341,000 employees worldwide, compared with 333,000 a year ago."
     assert ask_chinese.wrong(staff, "我们在全球有341,000名员工，一年前是333,000。") == []
+    # 电话会上口头说的约数，下一句说了是什么。
+    points = "We had a very broad-based distribution, over 2,000. I would call them undifferentiated."
+    assert ask_chinese.wrong(points, "我们的分销铺得很广，有2,000多个点。这些点没什么差别。") == []
 
 
 @pytest.mark.parametrize(("english", "chinese", "ok"), [
@@ -169,6 +172,26 @@ def test_the_ones_asked_for_in_short_may_leave_figures_out(monkeypatch):
     done, _told = ask_chinese.translated(SETTINGS, {1: MARGIN, 2: MARGIN}, {}, shorter={1})
     assert done == {1: short, 2: RIGHT} and [list(given) for *_rest, given in asked] == [["1", "2"], ["2"]]
     assert ask_chinese.wrong(MARGIN, short.replace("57.1%", "75.1%"), whole=False)
+
+
+def test_what_comes_before_is_given_along(monkeypatch):
+    """摘出来的一两句，「that number」指什么在上文里：一起给，让它先写下指什么、再译。重译的时候也给。"""
+    source = "That number is our peak, and it includes the $1.3 billion umbrella plant."
+    right = "明年的资本开支就是最高点，里面有13亿美元是盖雨伞厂。"
+    before = "[Pat Doe (Acme Securities): What about capital spending next year?] Sure."
+    asked = _model(
+        monkeypatch,
+        {"1": {"指": "That number 是明年的资本开支", "译文": right.replace("13亿", "130亿")}, "2": RIGHT},
+        {"1": {"指": "That number 是明年的资本开支", "译文": right}})
+    done, told = ask_chinese.translated(SETTINGS, {1: source, 2: MARGIN}, {}, before={1: before})
+    assert done == {1: right, 2: RIGHT} and told == {"asked": 2, "done": 2}
+    assert [given for *_rest, given in asked] == [
+        {"1": {"上文": before, "原文": source}, "2": {"上文": "", "原文": MARGIN}},
+        {"1": {"上文": before, "原文": source}}]
+    assert all(ask_chinese.REFERS in system for _effort, system, _given in asked)
+    asked = _model(monkeypatch, {"1": RIGHT})
+    ask_chinese.translated(SETTINGS, {1: MARGIN}, {})
+    assert ask_chinese.REFERS not in asked[0][1] and asked[0][2] == {"1": MARGIN}
 
 
 def test_what_else_is_wrong_is_up_to_the_caller(monkeypatch):

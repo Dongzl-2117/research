@@ -611,7 +611,7 @@ def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int 
         return json.dumps(data, ensure_ascii=False), "synthetic"
 
     monkeypatch.setattr(in_their_words, "chat", chat)
-    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about, patient, names: (
+    monkeypatch.setattr(ask_chinese, "translated", lambda _settings, texts, _usage, *, about, patient, names, before: (
         dict.fromkeys(texts, "货不归我们，卖家直接发给买家。"), {}))
 
 
@@ -740,6 +740,27 @@ def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, 
     assert "公司自述：摆上页面 0 家\n" in capsys.readouterr().out
 
 
+def test_one_quote_can_be_taken_off_the_page(conn, client, told, monkeypatch, capsys):
+    """读过觉得一处是凑数的：只拿掉它，别的几处照旧，不问模型，以后也不重挑。"""
+    page = f"/companies/{company_id(conn)}"
+    choosing(monkeypatch, told["asked"], *PICKED, ("以顾客为中心", SLOGAN))
+    assert in_their_words.main([]) == 0 and SLOGAN in client.get(page).text
+    take = ["--company", NAME, "--drop", "以顾客为中心"]
+    with pytest.raises(SystemExit):
+        in_their_words.main(take)  # 没写是「公司自述」还是「公司说」
+    with pytest.raises(SystemExit, match="没有以客为尊，摆着的是：使用费占比、关掉的门店、不压货、以顾客为中心"):
+        in_their_words.main(["--only", "words", "--company", NAME, "--drop", "以客为尊"])
+    capsys.readouterr()
+    assert in_their_words.main(["--only", "words", *take]) == 0
+    assert capsys.readouterr().out == f"公司自述：{NAME}拿掉以顾客为中心，还剩 3 处：使用费占比、关掉的门店、不压货\n"
+    block = section(client.get(page).text, 'id="told-h"')
+    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED]
+    before, now = conn.execute("SELECT words, stats, filings FROM filing_words ORDER BY id").fetchall()
+    assert before["words"][:3] == now["words"] and before["filings"] == now["filings"]
+    assert len(now["stats"]["kept"]) == 3 and now["stats"]["left"][-1]["said"] == SLOGAN
+    assert in_their_words.main([]) == 0 and len(told["asked"]) == 1
+
+
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):
     """余额用完，挑好了、中文没译成：先只摆英文，以后每晚接着补，挑的还是那几处。"""
     page, spoken = f"/companies/{company_id(conn)}", "货不归我们，卖家直接发给买家。"
@@ -747,8 +768,8 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     translates, asked = ask_chinese.translated, []
 
     def fails(why: str) -> None:
-        def translated(_settings, texts, _usage, *, about, patient, names):
-            asked.append(about)
+        def translated(_settings, texts, _usage, *, about, patient, names, before):
+            asked.append((about, before))
             return {}, {"wrong": dict.fromkeys(map(str, texts), [why])}
 
         monkeypatch.setattr(ask_chinese, "translated", translated)
@@ -764,8 +785,8 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     conn.commit()
     for _night in range(in_their_words.CHINESE_TRIES):
         assert in_their_words.main([]) == 0
-    assert "公司自述：要配中文 1 家" in capsys.readouterr().out and f"{NAME}的公司页最前面" in asked[1]
-    assert asked[0] == asked[1] and "。上文：[" in asked[1]
+    assert "公司自述：要配中文 1 家" in capsys.readouterr().out and f"{NAME}的公司页最前面" in asked[1][0]
+    assert asked[0] == asked[1] and [front[:1] for front in asked[1][1].values()] == ["["]
     assert len(asked) == in_their_words.CHINESE_TRIES + 2  # 挑的时候一次，每晚一次
     assert FEE_WORDS in block() and spoken not in block()
     monkeypatch.setattr(ask_chinese, "translated", translates)
@@ -789,7 +810,7 @@ def test_a_short_name_is_translated_with_its_full_name(conn, client, told, monke
     choosing(monkeypatch, told["asked"], PICKED[0], ("抽成", unclear), ("以顾客为中心", SLOGAN))
     asked = []
 
-    def translated(_settings, texts, _usage, *, about, patient, names):
+    def translated(_settings, texts, _usage, *, about, patient, names, before):
         asked.append(names)
         return dict.fromkeys(texts, f"雨具分部第{len(asked)}次的译文。"), {}
 
@@ -808,7 +829,7 @@ def test_chinese_that_never_comes_out_right_is_given_up(conn, client, told, monk
     choosing(monkeypatch, told["asked"], *PICKED)
     asked = []
 
-    def translated(_settings, texts, _usage, *, about, patient, names):
+    def translated(_settings, texts, _usage, *, about, patient, names, before):
         asked.append(texts)
         return {}, {"wrong": {"3": ["原文里没有 21%"]}}
 

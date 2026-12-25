@@ -44,7 +44,8 @@ PROMPT = """把公司财报里的几处英文原文译成简体中文，给做�
 - 〔〕里的中文是前面那个词的通行说法，照着用，译文里不再写〔〕。公司有通行中文名的用中文名，产品名留英文。
 - 财报的行话译成它说的那件事，不照字面：constant dollar、constant currency 是「剔除汇率影响」；occupancy cost 是
   「门店的租金和物业费」；markdown 是「打折」；deleverage 是「收入跑不赢固定费用，费用率上去了」，leverage 反过来，是
-  「收入摊薄了固定费用」；comparable sales 是「同店销售」；headwind、tailwind 是「拖累」「帮助」。
+  「收入摊薄了固定费用」；comparable sales 是「同店销售」；headwind、tailwind 是「拖累」「帮助」；SG&A 是「销售和管理
+  费用」；refranchise 是「把自营的卖给加盟的那一方」；incidence-based pricing 是「价格跟着对方的售价走」。
 - 列成几条的，行尾的「; and」只写「；」，不译成「以及」。
 
 例。原文：
@@ -55,6 +56,20 @@ The increase in gross margin〔毛利率〕 was primarily due to a net increase 
 毛利率上升，主要是因为产品毛利率净增2.4个百分点：
 • 运费下降，抵掉多打的折扣以后，净增1.1个百分点；
 • 收入多了，摊薄了门店的租金和物业费，贡献0.2个百分点；"""
+# 只摘一两句的，指代在上文里（translated 的 before）。说明里写一句「上文说明白了的写出来」不管用，照旧译成「这个数就是底
+# 部」；让它先写下指什么、再译，低档思考也认得出说的是毛利率（12-25 十二家公司三种译法各译一遍对着读的）。
+REFERS = """
+
+这一回每一处是 {"上文": "……", "原文": "……"}。上文是原文前面挨着的话，方括号里是那一节的标题，电话会上就是分析师问的那
+句。只译「原文」，上文不译，上文里的数也不写进译文；读者看不到上文，只看得到译文。
+
+每一处交回 {"指": "……", "译文": "……"}。先写「指」：原文里的 it、its、they、that business、this number、the quarter、
+here 说的是哪样东西，没写明的主语、地方、哪一季是什么，对着上文一个一个写出来；原文自己说明白了的不写，上文也没说的不
+猜，都明白就写空的。再写「译文」：「指」里写出来的换进译文，不留「其」「这个数」「这项业务」「这个季度」，别的照旧。例：
+{"上文": "[Pat Doe (Acme Securities): Is ad load in Europe near a ceiling?] We watch ad load closely.", "原文":
+"What we have today is our peak, and its users tell us so."}
+{"指": "What we have today 是欧洲现在的广告加载量；its users 是欧洲的用户",
+"译文": "我们在欧洲现在的广告加载量就是最高点，那里的用户也是这么说的。"}"""
 NO_REPLY = "模型没交回来"
 AGAIN = "\n\n这几处上一次的译文有错（{}）。重译，原文里的每个数都写出来，数值不变。"
 
@@ -70,9 +85,9 @@ _HAN = re.compile("[\u4e00-\u9fff]")
 # 漏译的英文词是整个小写的，产品名（EPYC、iPhone）不是。
 _LEFT_OVER = re.compile(r"(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])")
 # 原文只写了数、没写是多少什么的：「represented 43,500 and 39,700 of total paid members」。它说的那张表以千为单位，译文
-# 添上「人」就差了一千倍。
+# 添上「人」就差了一千倍。口头说的约数（over 2,000）是多少就是多少。
 _BARE = re.compile(
-    r"(?<![$€£¥\d.,])(\d{1,3}(?:,\d{3})++)"
+    r"(?<![$€£¥\d.,])(?<!\bover )(?<!\bthan )(?<!\bnearly )(?<!\balmost )(\d{1,3}(?:,\d{3})++)"
     r"(?=(?: (?:and|or) \d{1,3}(?:,\d{3})++)?(?: (?:of|in|for|as|at)\b|\s*(?:[.,;)](?!\d)|$)))", re.M)
 _COUNTED = r"\s?[多余]?[人名家个间套辆台部位]"
 _UP_TO_TEN = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
@@ -138,17 +153,22 @@ def _in_figures(source: str) -> str:
     return " ".join([said, *(f"{number}%" for number in rough if number)])
 
 
-def _asked(settings: Settings, texts: Mapping[int, str], note: str, usage: dict) -> dict[int, str]:
+def _asked(
+    settings: Settings, texts: Mapping[int, str], note: str, usage: dict, before: Mapping[int, str] | None,
+) -> dict[int, str]:
+    given = {str(at): text if before is None else {"上文": before.get(at, ""), "原文": text}
+             for at, text in texts.items()}
     reply, _model = chat(
         settings,
         [
             {"role": "system", "content": PROMPT + note},
-            {"role": "user", "content": json.dumps({str(at): text for at, text in texts.items()}, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps(given, ensure_ascii=False)},
         ],
         usage=usage, json_object=True,
     )
     data = _object(reply)
-    return {at: _GLOSS.sub("", value).strip() for at in texts if isinstance(value := data.get(str(at)), str)}
+    told = {at: value.get("译文") if isinstance(value := data.get(str(at)), dict) else value for at in texts}
+    return {at: _GLOSS.sub("", value).strip() for at, value in told.items() if isinstance(value, str)}
 
 
 def _object(reply: str) -> dict:
@@ -163,7 +183,7 @@ def _object(reply: str) -> dict:
 def translated(
     settings: Settings, texts: Mapping[int, str], usage: dict, *, about: str = "", shorter: Collection[int] = (),
     also: Callable[[int, str], list[str]] = lambda _at, _chinese: [], patient: bool = False,
-    names: Mapping[str, str] | None = None,
+    names: Mapping[str, str] | None = None, before: Mapping[int, str] | None = None,
 ) -> tuple[dict[int, str], dict]:
     """texts 是 {页面上第几处: 要译的几行}。返回 (对得上的译文, 记进 stats 的：要译几处、译成几处、没成的为什么)。
 
@@ -171,10 +191,11 @@ def translated(
     这几处摆在哪、说的是什么（公司页概览上的见 filings.in_chinese）；shorter 是 about 里说好只写要紧的那几处；also 看
     第几处的译文还有什么不对，和 wrong 一起算。patient 是没人等着的：模型那边出错再问一次；译文里夹着小写英文词的（「在
     新 technology 推出的那年」）也重译一次，还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。names 是公司
-    自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。
+    自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。before 是第几处的上文，原文里的「it」「that
+    number」指什么在那里（REFERS）。
     """
     names = names or {}
-    about += short_names.note(names)
+    about += (REFERS if before is not None else "") + short_names.note(names)
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     done: dict[int, str] = {}
     usable: dict[int, str] = {}
@@ -186,7 +207,7 @@ def translated(
         again = "；".join(
             f"第 {at} 处{'、'.join(why)}" for at, why in problems.items() if at in left and why != [NO_REPLY])
         try:
-            found = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage)
+            found = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage, before)
         except (LLMError, LLMUnavailable) as exc:
             logger.warning("挑出来的英文没译成：%s", exc)
             problems |= {at: [NO_REPLY] for at in left}

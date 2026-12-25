@@ -359,9 +359,9 @@ def test_a_quote_is_set_under_its_own_thesis_when_choosing(monkeypatch):
 def test_only_the_english_ones_are_translated(monkeypatch):
     asked = []
 
-    def translated(_settings, texts, _usage, *, about, patient, names):
+    def translated(_settings, texts, _usage, *, about, patient, names, before):
         assert patient
-        asked.append((texts, about))
+        asked.append((texts, about, before))
         return {2: "卖家直接发货给买家。"}, {"wrong": {"3": ["原文里没有 21%"]}}
 
     monkeypatch.setattr(ask_chinese, "translated", translated)
@@ -372,17 +372,16 @@ def test_only_the_english_ones_are_translated(monkeypatch):
     assert in_their_words.in_chinese(None, about, words, {}, ["只有两家大客户", "货不归它，成交了才抽一笔"]) == [
         "第 3 处的中文：原文里没有 21%"]
     assert [one["zh"] for one in words] == ["", "卖家直接发货给买家。", ""]
-    (texts, about), = asked
+    (texts, about, before), = asked
     assert list(texts) == [2, 3] and "甲公司的公司页" in about
-    before = "We do not take ownership of inventory;"
-    assert about.endswith(
-        f"第 2 处：成交才收费。货不归它，成交了才抽一笔。上文：{before}\n第 3 处：收费比例。上文：{before} "
-        "sellers ship directly to buyers.")
+    assert about.endswith("第 2 处：成交才收费。货不归它，成交了才抽一笔\n第 3 处：收费比例")
+    front = "We do not take ownership of inventory;"
+    assert before == {2: front, 3: f"{front} sellers ship directly to buyers."}
     assert in_their_words.in_chinese(None, "", words[:1], {}) == [] and len(asked) == 1
     # 配好的不再译，again 是全部重译。
     in_their_words.in_chinese(None, "", words, {})
     in_their_words.in_chinese(None, "", words, {}, again=True)
-    assert [list(texts) for texts, _about in asked[1:]] == [[3], [2, 3]]
+    assert [list(texts) for texts, *_rest in asked[1:]] == [[3], [2, 3]]
 
 
 def test_the_translator_sees_what_comes_before():
@@ -390,13 +389,12 @@ def test_the_translator_sees_what_comes_before():
     asked = "Pat Doe (Acme Securities): Can you talk about capital spending next year?"
     body = "Sure. We are building two more umbrella plants.\nThat number is our peak. After that it comes down."
     told = {"heading": asked, "text": body, "said": "That number is our peak."}
-    assert in_their_words.ahead(told) == (
-        f"上文：[{asked}] Sure. We are building two more umbrella plants.")
+    assert in_their_words.ahead(told) == f"[{asked}] Sure. We are building two more umbrella plants."
     assert in_their_words.ahead({**told, "said": "……After that it comes down."}).endswith("That number is our peak.")
-    assert in_their_words.ahead({**told, "said": "Sure."}) == f"上文：[{asked}]"
+    assert in_their_words.ahead({**told, "said": "Sure."}) == f"[{asked}]"
     assert in_their_words.ahead({"text": body, "said": "Sure."}) == ""
     long = in_their_words.ahead({"text": f"{'Umbrellas sold well. ' * 90}{body}", "said": told["said"]})
-    assert long.endswith("umbrella plants.") and len(long) <= in_their_words.AHEAD + len("上文：")
+    assert long.endswith("umbrella plants.") and len(long) <= in_their_words.AHEAD
 
 
 def test_amounts_are_translated_in_their_unit():
@@ -438,9 +436,11 @@ def test_several_talks_are_one_link_above_the_quotes(monkeypatch):
     ("residual value guarantees (“RVGs”), which are contingent", "residual value guarantees, which are contingent"),
     ("收购甲有限公司（“目标公司”）……目标公司主营物业", "收购甲有限公司（“目标公司”）……目标公司主营物业"),
     ("推广“越往山里去”（寻源活动）", "推广“越往山里去”（寻源活动）"),
-    # 高管的话摘了中间一截，只剩开头的引号。
+    # 高管的话摘了中间一截，只剩开头或者结尾的引号。
     ("“尽管成本上涨，毛利率仍有改善。", "尽管成本上涨，毛利率仍有改善。"),
     ("“大瓶茶”切入家庭聚会", "“大瓶茶”切入家庭聚会"),
+    ("本季度继续产生正向现金流，以支持门店扩张。”", "本季度继续产生正向现金流，以支持门店扩张。"),
+    ("主力产品是“大瓶茶”", "主力产品是“大瓶茶”"),
     # 译文里的换行。
     ("收入下降，主要原因是：\n- 手机收入减少", "收入下降，主要原因是：手机收入减少"),
     ("Revenue decreased.\n- Handsets fell.", "Revenue decreased. Handsets fell."),
