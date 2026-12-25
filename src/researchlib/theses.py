@@ -34,7 +34,6 @@ import sys
 from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from heapq import nlargest
 
 from psycopg.types.json import Jsonb
 
@@ -69,9 +68,6 @@ MIN_VIEWS = 4
 MAX_THESES = 6
 # 同一条观点最多挂到几条论点上。多主题文章可以多于一条，但不能每条论点都捎上它。
 MAX_PER_VIEW = 2
-# 一篇挂到两条论点上，另一条更贴的时候该让出来；和这条论点最贴的头两篇不让。
-# 12-26 数过 260 条，24 条最贴的两篇里有让走的：哔哩哔哩「商业化看不到特别大的变量」，写着这句话的那篇列在别的论点底下。
-CLOSEST = 2
 # 论点标题/机制和观点判断至少共用一个连贯的二字词，才算在讲同一件事。原来要两个：12-25 读过 14 家公司因此丢掉的 34 条，
 # 23 条讲的就是这件事（「3 纳米代工涨价 25%，客户照样加单」没算进台积电的提价权），5 条不是。
 MIN_MATCH_SCORE = 2
@@ -154,6 +150,8 @@ UPDATE = """
 _JSON = re.compile(r"\{.*\}", re.S)
 _REF = re.compile(r"^v?(\d+)$")
 _NAMED = re.compile(r"v(\d+)")
+# 连着写的几个编号：「v12、v18」。
+_NAMED_TOGETHER = re.compile(r"v\d+(?:\s*[、，,/和与及]\s*v\d+)+")
 
 
 def _line(view: dict, new: Collection[int] = ()) -> str:
@@ -287,10 +285,10 @@ def _without(item: dict, refs: set[int]) -> dict:
 
 
 def _share_refs(items: list[dict], by_id: dict[int, dict]) -> list[dict]:
-    """一篇挂到几条论点上时怎么分。
+    """一篇最多挂 MAX_PER_VIEW 条论点，再多的留在最贴的那几条下。
 
-    最多挂 MAX_PER_VIEW 条，留在最贴的那几条下。只挂了两条、其中一条明显更贴的，另一条让出来；让出来就太薄的不让，
-    和这条论点最贴的头 CLOSEST 篇不让：底下少了它，读者点不到这条论点是照哪篇写的。
+    挂了两条的照模型说的，不再按字面看哪条更贴、让另一条拿掉：12-26 数过，那样从 88 条论点底下拿走了 127 篇，读了
+    22 篇，18 篇讲的确实是那条论点。茅台「最强的东西是提价权」底下少了「两次提价让利润不衰退，再次测试定价权成功」。
     分歧里点了名的不参加分：可口可乐「提价是未来最重要增长引擎」下写着「v11769 认为增长不是靠涨价」，
     那一篇主要在讲只卖糖浆，照匹配分归到那一条去，这里就剩一边。
 
@@ -300,34 +298,24 @@ def _share_refs(items: list[dict], by_id: dict[int, dict]) -> list[dict]:
     """
     items = list(items)
     while True:
-        shared = _shared_once(items, by_id)
+        shared = _shared_once(items)
         thin = [index for index, item in enumerate(shared) if _thin(item, by_id)]
         if not thin:
             return shared
         items.pop(thin[-1])
 
 
-def _shared_once(items: list[dict], by_id: dict[int, dict], margin: int = 2) -> list[dict]:
+def _shared_once(items: list[dict]) -> list[dict]:
     owners: dict[int, list[tuple[int, int]]] = {}
     for index, item in enumerate(items):
         named = {int(ref) for ref in _NAMED.findall(item["disagreement"])}
         for ref in _cite_ids(item) - named:
             owners.setdefault(ref, []).append((-item["_scores"][ref], index))
     over: dict[int, set[int]] = {}
-    losing: list[tuple[int, int, int]] = []
     for ref, pairs in owners.items():
-        pairs.sort()
-        for _score, index in pairs[MAX_PER_VIEW:]:
+        for _score, index in sorted(pairs)[MAX_PER_VIEW:]:
             over.setdefault(index, set()).add(ref)
-        losing += [(score - pairs[0][0], ref, index) for score, index in pairs[1:MAX_PER_VIEW]]
-    shared = [_without(item, over.get(index, set())) for index, item in enumerate(items)]
-    closest = [nlargest(CLOSEST, item["_scores"], key=item["_scores"].get) for item in items]
-    # 差得最多的先让，留到最后的是和这条论点最贴的几篇。
-    for gap, ref, index in sorted(losing, reverse=True):
-        rest = _without(shared[index], {ref})
-        if gap >= margin and ref not in closest[index] and not _thin(rest, by_id):
-            shared[index] = rest
-    return shared
+    return [_without(item, over.get(index, set())) for index, item in enumerate(items)]
 
 
 def _leave_out_repeats(items: list[dict]) -> list[dict]:
@@ -409,10 +397,14 @@ def _kept_copies(item: dict, copies: dict[int, int]) -> dict:
     """引的是收起来的那份转贴，换成留着的那份（``_collapse_reposts``）：在哪一边、文字里写的 v123、挑过的原话都换。
 
     两份都引了的，照留着的那份。原来把收起来的当成不存在的编号丢掉：同一篇文章公众号和星球各收一份，模型引哪份说不准，
-    英特尔「预计到 2030 年降至 24%」引的是星球那份，写着这个数的文章就不在出处里了。
+    英特尔「预计到 2030 年降至 24%」引的是收起来的那份，写着这个数的文章就不在出处里了。
     """
     def kept(ref) -> int:
         return copies.get(int(ref), int(ref))
+
+    def once(run: re.Match) -> str:  # 「v12、v18 认为」换成同一篇以后只写一次
+        refs = _NAMED.findall(run[0])
+        return run[0] if len(set(refs)) == len(refs) else "、".join(f"v{ref}" for ref in dict.fromkeys(refs))
 
     sides, said = _model_sides(item), item.get("said") or {}
     told = {key: str(item.get(key) or "") for key in ("changes", "disagreement")}
@@ -424,7 +416,8 @@ def _kept_copies(item: dict, copies: dict[int, int]) -> dict:
         "sources": [{"id": ref, "side": side} for ref, side in sides.items()],
         "for": [], "against": [], "mixed": [],
         "said": {str(kept(ref)): said.get(str(kept(ref)), picked) for ref, picked in said.items()},
-        **{key: _NAMED.sub(lambda ref: f"v{kept(ref[1])}", text) for key, text in told.items()},
+        **{key: _NAMED_TOGETHER.sub(once, _NAMED.sub(lambda ref: f"v{kept(ref[1])}", text))
+           for key, text in told.items()},
     }
 
 

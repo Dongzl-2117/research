@@ -447,27 +447,31 @@ def test_one_view_is_not_attached_to_every_thesis():
 
 
 def test_a_view_named_in_the_disagreement_stays_under_that_argument():
-    """这一篇主要在讲别的，照匹配分会归到那一条去；可是分歧里点了它的名，拿走就只剩一边。"""
+    """一篇挂了三条论点，要从最不贴的那条拿掉；可是那条的分歧里点了它的名，拿走就只剩一边。"""
     outsourced = "只卖糖浆，瓶子和装瓶都交给外包，自己几乎不占资本"
     views = [
         _view(1, "作者甲", "positive", 1, judgment="往后的增长要靠提价", quote="增长要靠提价"),
         _view(2, "作者乙", "positive", 2, judgment="提价会是增长的主要来源", quote="提价会是增长的主要来源"),
         _view(3, "作者丙", "positive", 3, judgment=outsourced + "，增长也靠喝的人变多", quote="瓶子和装瓶都交给外包"),
         _view(4, "作者甲", "positive", 4, judgment="糖浆利润高，瓶子交给外包", quote="瓶子交给外包"),
+        _view(5, "作者乙", "positive", 5, judgment="喝的人变多，卖得就多", quote="喝的人变多，卖得就多"),
     ]
     price = {"title": "增长要靠提价", "judgment": "提价是增长的主要来源",
              "sources": _sources(support=[1, 2], oppose=[3])}
     asset = {"title": "几乎不占资本", "judgment": outsourced, "sources": _sources(support=[3, 4])}
-    named, other = _parsed(
-        views, {**price, "disagreement": "v1 认为增长要靠提价；v3 认为增长靠喝的人变多"}, asset)
-    assert named["against"] == [3] and named["disagreement"] and sorted(other["for"]) == [3, 4]
-    # 没点名的照旧归到更像的那一条，写着的分歧也就没有人站在另一边。
-    plain, other = _parsed(views, {**price, "disagreement": "有人认为增长不靠提价"}, asset)
-    assert plain["against"] == [] and plain["disagreement"] == "" and sorted(other["for"]) == [3, 4]
+    more = {"title": "喝的人变多", "judgment": "喝的人变多，卖得就多", "sources": _sources(support=[3, 5])}
+    named, *others = _parsed(
+        views, {**price, "disagreement": "v1 认为增长要靠提价；v3 认为增长靠喝的人变多"}, asset, more)
+    assert named["against"] == [3] and named["disagreement"]
+    assert [one["for"] for one in others] == [[3, 4], [3, 5]]
+    # 没点名的留在更贴的那两条，写着的分歧也就没有人站在另一边。
+    plain, *others = _parsed(views, {**price, "disagreement": "有人认为增长不靠提价"}, asset, more)
+    assert plain["against"] == [] and plain["disagreement"] == ""
+    assert [one["for"] for one in others] == [[3, 4], [3, 5]]
 
 
-def test_arguments_do_not_take_each_others_last_articles():
-    """一家公司只有五篇、一位作者写的，两条论点各引三篇。都讲到的那一篇更像后一条，拿走了前一条就只剩两篇，摆不出来。"""
+def test_an_article_about_two_things_stays_under_both_arguments():
+    """一篇讲到两件事，模型两条都引了，两条底下都列：不照字面看更像哪一条、让另一条拿掉。"""
     both = "铁路和港口都是自己的，成本低；股价这两年涨到位了，现在买不便宜"
     views = [
         _view(1, "作者甲", "positive", 1, judgment="挖煤运煤连成一条线，成本全行业最低", quote="成本全行业最低"),
@@ -481,13 +485,10 @@ def test_arguments_do_not_take_each_others_last_articles():
     price = {"title": "股价已经涨到位", "judgment": "股价这两年涨到位，现在买不便宜",
              "sources": _sources(support=[3, 4, 5])}
     assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 3], [3, 4, 5]]
-    # 前一条另有两篇更贴的撑着，都讲到的那一篇就归更像的那一条。
-    views += [
-        _view(6, "作者甲", "positive", 6, judgment="铁路港口是自己的，成本全行业最低", quote="铁路港口是自己的"),
-        _view(7, "作者甲", "positive", 7, judgment="自己有铁路港口，成本全行业最低", quote="自己有铁路港口"),
-    ]
-    cheap["sources"] = _sources(support=[1, 2, 3, 6, 7])
-    assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 6, 7], [3, 4, 5]]
+    # 前一条另有第四篇撑着，也一样。
+    views.append(_view(6, "作者甲", "positive", 6, judgment="自己有铁路，运煤的成本低一截", quote="运煤的成本低一截"))
+    cheap["sources"] = _sources(support=[1, 2, 3, 6])
+    assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 3, 6], [3, 4, 5]]
 
 
 def test_an_argument_with_too_few_left_gives_its_articles_back():

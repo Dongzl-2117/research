@@ -23,12 +23,12 @@ def test_a_cited_copy_counts_as_the_copy_that_is_kept():
     ]
     item = {"title": "王府酱油的份额被超市自己做的酱油抢走", "judgment": "王府酱油的份额掉到五成五",
             "changes": "王小明 2026 年说掉到五成五（v42）",
-            "disagreement": "v42 认为守不住；v44 认为掉不了多少，因为老街坊认它",
+            "disagreement": "v43、v42 和 v41 认为守不住；v44 认为掉不了多少，因为老街坊认它",
             "sources": _cited(support=[43, 42], oppose=[44]), "said": {"42": ["从六成四掉到五成五", ""]}}
     [found] = theses.validate_theses([item], views)
     assert (found["for"], found["against"]) == ([43, 41], [44])
     assert "v41：从六成四掉到五成五" in found["evidence"]
-    assert found["changes"].endswith("（v41）") and found["disagreement"].startswith("v41 认为")
+    assert found["changes"].endswith("（v41）") and found["disagreement"].startswith("v43、v41 认为")
     # 两份都引了的只算一篇，站哪边、摆哪句照留着的那份。
     twice = {"sources": _cited(oppose=[42, 44], support=[43, 41]),
              "said": {"41": ["三家超市自己做酱油抢走的", ""], "42": ["从六成四掉到五成五", ""]}}
@@ -40,27 +40,6 @@ def test_a_cited_copy_counts_as_the_copy_that_is_kept():
     assert again == found
     stored = found | {"for": [43, 42], "said": {"42": found["said"]["41"]}, "changes": item["changes"]}
     assert theses.validate_theses([stored], views) == [found]
-
-
-def test_a_claim_keeps_the_articles_closest_to_it():
-    """一篇讲到两件事：对另一条更贴，对这一条也是最贴的，两条底下都列。不是最贴的才让给另一条。"""
-    views = [
-        _view(1, "王小明", "王府酱油涨了价；同一条街开三家店，送货一趟全送到，运费省一半"),
-        _view(2, "李四", "王府酱油涨价，走的人不多"),
-        _view(3, "赵六", "王府酱油又涨价了，店里照样排队，涨价没人走"),
-        _view(4, "孙七", "王府酱油涨价没人走，隔壁跟着涨价"),
-        _view(5, "周八", "同一条街开三家店，送货省事"),
-        _view(6, "吴九", "三家店开在同一条街，运费省"),
-    ]
-    price = {"title": "王府酱油涨价没人走", "sources": _cited(support=[1, 2, 3, 4])}
-    shops = {"title": "同一条街开三家店，送货一趟全送到", "judgment": "三家店挨着，运费省一半",
-             "sources": _cited(support=[1, 5, 6])}
-    found = {one["title"]: one["for"] for one in theses.validate_theses([price, shops], views)}
-    assert found[shops["title"]] == [1, 5, 6] and found[price["title"]] == [2, 3, 4]
-    # 3、4 不在，1 就是最贴的两篇之一：留着。
-    price["sources"] = _cited(support=[1, 2])
-    found = {one["title"]: one["for"] for one in theses.validate_theses([price, shops], views)}
-    assert found[price["title"]] == [1, 2] and found[shops["title"]] == [1, 5, 6]
 
 
 def test_quoting_oneself_years_later_is_another_article():
