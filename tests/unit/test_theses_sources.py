@@ -3,8 +3,8 @@
 from researchlib import theses
 
 
-def _view(ref: int, author: str, judgment: str, quote: str = "") -> dict:
-    return {"article_id": ref, "date": "2026-12-01", "author": author, "stance": "positive", "judgment": judgment,
+def _view(ref: int, author: str, judgment: str, quote: str = "", date: str = "2026-12-01") -> dict:
+    return {"article_id": ref, "date": date, "author": author, "stance": "positive", "judgment": judgment,
             "mechanism": "", "quote": quote or judgment, "angles": [], "title": f"随手记 {ref}"}
 
 
@@ -61,3 +61,23 @@ def test_a_claim_keeps_the_articles_closest_to_it():
     price["sources"] = _cited(support=[1, 2])
     found = {one["title"]: one["for"] for one in theses.validate_theses([price, shops], views)}
     assert found[price["title"]] == [1, 2] and found[shops["title"]] == [1, 5, 6]
+
+
+def test_quoting_oneself_years_later_is_another_article():
+    """隔了几年又写一篇、引了自己以前的一句，是两篇，都列；那句话底下只摆一次。前后几天发的才是同一篇收了两份。"""
+    line = "酱油卖的是老街坊的口味，换个牌子一家人都吃不惯"
+    views = [
+        _view(61, "王小明", "王府酱油涨价没人走，老街坊认口味", line, "2016-05-06"),
+        _view(62, "王小明", "十年过去，王府酱油涨价还是没人走，老街坊认口味", line, "2026-02-10"),
+        _view(63, "王小明", "王府酱油涨价还是没人走，老街坊的孩子也认口味", line, "2026-02-12"),
+        _view(64, "李四", "王府酱油涨价没人走", date="2026-03-01"),
+    ]
+    item = {"title": "王府酱油涨价没人走", "judgment": "老街坊认口味，涨价没人走",
+            "sources": _cited(support=[61, 62, 63, 64])}
+    [found] = theses.validate_theses([item], views)
+    assert found["for"] == [61, 62, 64]
+    assert found["evidence"] == [f"v61：{line}", "v64：王府酱油涨价没人走"]
+    # 判断和原话都一字不差的，隔多久都是同一篇：登过一次，又收进合集。
+    again = [*views[:1], views[0] | {"article_id": 65, "date": "2018-01-09"}, views[3]]
+    [found] = theses.validate_theses([item | {"sources": _cited(support=[65, 64])}], again)
+    assert found["for"] == [61, 64]

@@ -481,10 +481,13 @@ def test_arguments_do_not_take_each_others_last_articles():
     price = {"title": "股价已经涨到位", "judgment": "股价这两年涨到位，现在买不便宜",
              "sources": _sources(support=[3, 4, 5])}
     assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 3], [3, 4, 5]]
-    # 前一条另有第四篇撑着，都讲到的那一篇就归更像的那一条。
-    views.append(_view(6, "作者甲", "positive", 6, judgment="自己有铁路，运煤的成本低一截", quote="运煤的成本低一截"))
-    cheap["sources"] = _sources(support=[1, 2, 3, 6])
-    assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 6], [3, 4, 5]]
+    # 前一条另有两篇更贴的撑着，都讲到的那一篇就归更像的那一条。
+    views += [
+        _view(6, "作者甲", "positive", 6, judgment="铁路港口是自己的，成本全行业最低", quote="铁路港口是自己的"),
+        _view(7, "作者甲", "positive", 7, judgment="自己有铁路港口，成本全行业最低", quote="自己有铁路港口"),
+    ]
+    cheap["sources"] = _sources(support=[1, 2, 3, 6, 7])
+    assert [one["for"] for one in _parsed(views, cheap, price)] == [[1, 2, 6, 7], [3, 4, 5]]
 
 
 def test_an_argument_with_too_few_left_gives_its_articles_back():

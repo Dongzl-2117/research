@@ -42,8 +42,10 @@ from researchlib import claim_quotes, llm_batch, quote_chinese, speakers, theses
 from researchlib.author_voice import site_visible_sql
 from researchlib.claims import (
     REPOST_LEAST,
+    RepostKey,
     is_hedge,
     looks_like_list,
+    plain_cite,
     quote_ok,
     repost_key,
     reversed_trend_title,
@@ -359,7 +361,7 @@ def _collapse_reposts(views: list[dict]) -> tuple[list[dict], dict[int, int]]:
     「谁里面有我的开头」「我里面有谁的开头」，查到的再按 same_key 核一遍。花的时间随总字数涨。
     """
     kept: list[dict] = []
-    keys: list[tuple[str, str]] = []
+    keys: list[RepostKey] = []
     place: dict[int, int] = {}  # 每一篇并到了留下的第几条
     # 判断、原句各一张；值是留下的第几条。
     inside: tuple[dict[str, list[int]], dict[str, list[int]]] = ({}, {})
@@ -368,17 +370,17 @@ def _collapse_reposts(views: list[dict]) -> tuple[list[dict], dict[int, int]]:
     def rank(item: dict) -> tuple[int, int]:
         return (1 if quote_ok(str(item.get("quote") or "")) else 0, -int(item["article_id"]))
 
-    def remember(index: int, key: tuple[str, str]) -> None:
-        for text, least, grams, starts in zip(key, REPOST_LEAST, inside, heads, strict=True):
+    def remember(index: int, key: RepostKey) -> None:
+        for text, least, grams, starts in zip(key[:2], REPOST_LEAST, inside, heads, strict=True):
             if len(text) < least:
                 continue
             starts.setdefault(text[:least], []).append(index)
             for at in range(len(text) - least + 1):
                 grams.setdefault(text[at : at + least], []).append(index)
 
-    def first_twin(key: tuple[str, str]) -> int | None:
+    def first_twin(key: RepostKey) -> int | None:
         found: set[int] = set()
-        for text, least, grams, starts in zip(key, REPOST_LEAST, inside, heads, strict=True):
+        for text, least, grams, starts in zip(key[:2], REPOST_LEAST, inside, heads, strict=True):
             if len(text) < least:
                 continue
             found.update(grams.get(text[:least], ()))
@@ -464,6 +466,18 @@ def _matching_angle(view: dict, thesis_text: str, company: str) -> dict | None:
     return max(valid, key=lambda item: match_score(thesis_text, item.get("judgment") or "", company), default=None)
 
 
+def _said_once(lines: list[tuple[int, tuple[str, str, str]]]) -> list[tuple[int, tuple[str, str, str]]]:
+    """作者隔几年又写一篇、引自己以前的同一句：两篇都列在出处里，这句话只摆排在前面的那一处。"""
+    kept: list[tuple[int, tuple[str, str, str]]] = []
+    seen: list[str] = []
+    for ref, line in lines:
+        said = plain_cite(line[0].split("：", 1)[1])
+        if not any(said in other or other in said for other in seen):
+            kept.append((ref, line))
+            seen.append(said)
+    return kept
+
+
 def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[str, str, str]]:
     """一条论点底下摆哪几句原话，交回（v编号：原话, 英文原话的中文, 是引来的写引自哪里）。
 
@@ -498,7 +512,7 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
         elif (score := match_score(thesis_text, chinese, company)) >= TRANSLATED_MATCH_SCORE:
             more.append((-score, ref, line))
     lines += [(ref, line) for _, ref, line in sorted(more)]
-    lines.sort(key=lambda one: (one[0] not in named, bool(one[1][2])))
+    lines = _said_once(sorted(lines, key=lambda one: (one[0] not in named, bool(one[1][2]))))
     own = [line for ref, line in lines if ref not in apart]
     others = [line for ref, line in lines if ref in apart][: max(OTHER_SIDE, MAX_EVIDENCE - len(own))]
     return [*own[: MAX_EVIDENCE - len(others)], *others]
