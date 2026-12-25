@@ -537,6 +537,7 @@ def test_a_noun_of_one_character_stays_with_the_next_only_when_someone_writes_it
     # 只带着口气的几个字换成空格，旁边的字不跟着切错。
     ("餐饮这门生意为什么难做", "餐饮 生意 难做"), ("洗衣到底值不值得做", "洗衣  做"), ("本分是什么意思", "本分 "),
     ("茅台跌到底了吗", "茅台跌到底了吗"),
+    ("涨上去的话怎么办", "涨上去 怎么办"), ("巴菲特说过的话", "巴菲特说过 "), ("有争议的话题", "有争议的话题"),
 ])
 def test_asking_whether_is_not_what_to_look_for(typed, left):
     assert asked(typed) == left

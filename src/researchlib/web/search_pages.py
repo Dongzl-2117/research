@@ -596,7 +596,8 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
 
     def better_first() -> list[int]:
         worth = {
-            place: _worth(marks[place], laid[place][0].peak, turn[place], today) for place in places
+            place: _worth(marks[place], turn[place], laid[place][0].peak, today)
+            + TELLS.get(laid[place][0].peak.mechanism, 0.0) for place in places
         }
         return sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
 
@@ -611,10 +612,9 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
     return out
 
 
-def _worth(mark: float, passage, turn: int, today: bool) -> float:
-    """一段值多少：小模型给的分，加这段讲没讲生意的分，减原来名次的对数；问眼下的事的，旧的再减。"""
-    return (mark + TELLS.get(passage.mechanism, 0.0) - math.log(1 + turn)
-            - (_out_of_date(passage.published_at) if today else 0.0))
+def _worth(mark: float, turn: int, passage, today: bool) -> float:
+    """一段值多少：小模型给的分，减原来名次的对数；问眼下的事的，旧的再减。"""
+    return mark - math.log(1 + turn) - (_out_of_date(passage.published_at) if today else 0.0)
 
 
 def _out_of_date(published) -> float:
@@ -825,8 +825,9 @@ def _cards_read(hits, official: set[str], cut, query: str) -> dict[int, str]:
 
 
 def _better_cards(found, official: set[str], query: str) -> list:
-    """这一页的卡片，最像的那一段答得上、讲出为什么的往前排，算法和按段落看的一样（_read_again）。
+    """这一页的卡片，最像的那一段答得上的往前排，算法照按段落看的（_read_again），少加一样讲没讲生意的分：
 
+    每篇拿哪一段，挑的时候已经算过一遍，再加反而差，见 docs/retrieval.md「小模型再读一遍」。
     写全了的还在只写到一部分的前面，公司财报留在原来的位置。
     """
     hits = list(found.hits)
@@ -838,7 +839,7 @@ def _better_cards(found, official: set[str], query: str) -> list:
     out = list(hits)
     for full in (True, False):
         places = [place for place in marks if hits[place].full is full]
-        worth = {place: _worth(marks[place], hits[place].passages[0], place, found.query.today) for place in places}
+        worth = {place: _worth(marks[place], place, hits[place].passages[0], found.query.today) for place in places}
         for place, better in zip(places, sorted(places, key=lambda one: (-worth[one], one)), strict=True):
             out[place] = hits[better]
     return out
