@@ -10,6 +10,7 @@ Zhilin 12-23：「我只是觉得搜索结果 和搜索页面都不好」。
 from __future__ import annotations
 
 import difflib
+import math
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -39,8 +40,9 @@ LATIN = 2.5
 REPEATED = 20
 # 两段字这么像，算同一段话。
 ALIKE = 0.75
-# 交给小模型挑的几处，写到的词至少有最多那处的这么多成（Places）。
-WRITES = 0.6
+# 哪一处像是答上了（Places.likely）：写到的词够不够多，问话里挨着的两个字写到几成，字数的对数，各乘多少。拿小模型给
+# 2,600 段原文里 38,000 处打的分配出来的。
+LIKELY = 2.0, 4.0, 0.6
 # 一句话里这么多成的字，三个三个连着出现在另一段里，算那一段已经说过这一句。去掉搜的词剩不到 SAID_LEAST 个的看不出来。
 SAID = 0.55
 SAID_LEAST = 8
@@ -473,38 +475,37 @@ def excerpt(
 class Places:
     """一段原文里先摆哪几句都行的各处，交给小模型挑最答得上的（web.search_pages._better_told）。
 
-    从每一句起各凑一处（_grow），一样的只留一处；写到的词不到最多那处的 WRITES 的不要。长的一段还剩二三十处，前后大半
-    重着，全读一遍太慢：先读一处接一处、互不重叠的（apart），再读最好那处旁边的（beside），八成挑得到一样好的。
+    从每一句起各凑一处（_grow），一样的只留一处。长的一段有二三十处，全读一遍太慢，likely 先猜哪几处像是答上了：只数字，
+    猜得不准，拿来排谁先读够用。
     """
 
-    def __init__(self, lines: Sequence[str], groups: Groups = (), *, size: int = SHOWN, asked: Collection[int] = ()):
+    def __init__(
+        self, lines: Sequence[str], groups: Groups = (), *, question: str = "", size: int = SHOWN,
+        asked: Collection[int] = (),
+    ):
         every = units(lines)
         every = [unit for unit in every if not _NOISE.fullmatch(lines[unit.line])] or every
-        size = int(size * LATIN) if _latin("".join(lines)) else size
+        latin = _latin("".join(lines))
+        size = int(size * LATIN) if latin else size
         parts = _parts(lines, every, lambda _unit: False)
         self._lines, self._parts, self._groups, self._asked = lines, parts, groups, asked
-        able = (at for at in range(len(every)) if at not in parts.asides | parts.again | parts.heads)
-        written = {}
-        for place in sorted({_grow(parts, (at, at), size) for at in able}):
-            text = self.text(place)
-            written[place] = _weigh(_hits(text, groups), groups, asked, _reasons(text, groups))
-        least = max(written.values(), default=0.0) * WRITES
-        self.all = [place for place, weight in written.items() if weight >= least]
-
-    def apart(self) -> list[tuple[int, int]]:
-        out: list[tuple[int, int]] = []
-        for place in self.all:
-            if not out or place[0] > out[-1][1]:
-                out.append(place)
-        return out
-
-    def beside(self, best: tuple[int, int], most: int) -> list[tuple[int, int]]:
-        """和这一处前后重着的几处，起头离它近的先来。"""
-        near = [place for place in self.all if place != best and place[0] <= best[1] and best[0] <= place[1]]
-        return sorted(near, key=lambda place: abs(place[0] - best[0]))[:most]
-
-    def text(self, place: tuple[int, int]) -> str:
-        return show(self._lines, self._parts.units[place[0]], self._parts.units[place[1]]).text
+        never = parts.asides | parts.again | parts.heads
+        self.texts = {
+            (first, last): show(lines, parts.units[first], parts.units[last]).text
+            for first, last in sorted({_grow(parts, (at, at), size) for at in range(len(every)) if at not in never})
+        }
+        written = {
+            place: _weigh(_hits(text, groups), groups, asked, _reasons(text, groups))
+            for place, text in self.texts.items()
+        }
+        most, pairs = max(written.values(), default=0.0), set(_pairs(question))
+        words, wording, length = LIKELY
+        self.likely = {
+            place: words * (written[place] / most if most else 1.0)
+            + wording * sum(pair in text.casefold() for pair in pairs) / max(len(pairs), 1)
+            + length * math.log(max(len(text), 1) / (LATIN if latin else 1))
+            for place, text in self.texts.items()
+        }
 
     def shown(self, place: tuple[int, int]) -> Shown:
         """摆出来，带画线的半句。"""

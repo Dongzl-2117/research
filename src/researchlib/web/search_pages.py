@@ -77,12 +77,12 @@ TABLE_ROWS = 5
 ANSWERS_LEAST = 0.65
 # 小模型重排时，这段讲没讲生意的分（chunk_mechanism）加多少：主体在讲的 2，没在讲的 0，讲到一些的、没打过的不加不减。
 TELLS = {2: 1.7, 0: -1.1}
-# 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，高出多少才换，分到多少的不用看，
-# 最好的那处旁边再读几处，一共最多读几秒；换完排先后，多出来的分只算这么多成。
+# 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，一共读几处，高出多少才换，分到多少的
+# 不用看，最多读几秒；换完排先后，多出来的分只算这么多成。
 LOOK = 10
+READS = 16
 BETTER = 1.3
 ENOUGH = 3.0
-BESIDE = 3
 SPARE_S = 0.5
 COUNTED = 0.5
 # 公司自己讲生意的那一段，摆在作者的几段后面（_with_its_words）。
@@ -498,40 +498,37 @@ def _better_told(laid: list, marks: dict[int, float], look: Sequence[int], quest
     """排在最前的几条（look），同一段里有没有别的几句更答得上：第几条 → (换成哪几句, 小模型给它的分)。
 
     先摆哪几句是按写到的词挑的，答案常在同一段的别处：问「抖音为什么要自己做外卖」，摆的是先从哪几样吃的做起，隔两段才说
-    「想让用户做什么都打开它」。小模型把这一段从头到尾读一遍，比摆着的高出 BETTER 才换：差得少的，换了有好有坏。
-    别的条已经说过的不换。机器忙、读不完的不换，页面不等它。
+    「想让用户做什么都打开它」。几条里一共一百多处，全读一遍要一两秒，只读最像答上了的 READS 处（readable.Places），
+    摆着的分低的先读。高出 BETTER 才换：差得少的，换了有好有坏。别的条说过的不换。机器忙、读不完的不换，页面不等它。
     """
     until = time.monotonic() + SPARE_S
     choices = {
-        place: readable.Places(readable.tidy(laid[place][0].text), groups, asked=readable.asks(question, groups))
+        place: readable.Places(
+            readable.tidy(laid[place][0].text), groups, question=question, asked=readable.asks(question, groups))
         for place in look if marks[place] < ENOUGH and laid[place][1].hidden
     }
-    found: dict[int, dict[tuple[int, int], float]] = {place: {} for place in choices}
-
-    def read(wanted: dict[int, list[tuple[int, int]]]) -> None:
-        """一条一条地读，排在前面的先读完：到时候还没读完的那几条不换，读完的照样算。"""
-        reading = {
-            place: rerank.begin(question, [_beside_title(laid[place][0], choices[place].text(at)) for at in its],
-                                until - time.monotonic())
-            for place, its in wanted.items() if its
-        }
-        for place, read_out in reading.items():
-            found[place].update(zip(wanted[place], read_out() or (), strict=False))
-
-    read({place: one.apart() for place, one in choices.items()})
-    best = {place: max(its, key=its.__getitem__) for place, its in found.items() if its}
-    read({
-        place: choices[place].beside(one, BESIDE) for place, one in best.items() if found[place][one] >= marks[place]
-    })
+    hopes = sorted((
+        (likely - marks[place] / 2, place, at) for place, one in choices.items() for at, likely in one.likely.items()
+        if one.texts[at] != laid[place][1].text
+    ), reverse=True)[:READS]
+    wanted: dict[int, list[tuple[int, int]]] = {}
+    for _hope, place, at in hopes:
+        wanted.setdefault(place, []).append(at)
+    # 一条一条地读，最像的先读：到时候还没读完的那几条不换，读完的照样算。
+    reading = {
+        place: rerank.begin(question, [_beside_title(laid[place][0], choices[place].texts[at]) for at in its],
+                            until - time.monotonic())
+        for place, its in wanted.items()
+    }
     out: dict[int, tuple[readable.Shown, float]] = {}
-    for place, its in found.items():
+    for place in (one for one in look if one in reading):
         others = [out[other][0] if other in out else laid[other][1] for other in range(len(laid)) if other != place]
-        for at in sorted(its, key=its.__getitem__, reverse=True):
-            if its[at] < marks[place] + BETTER:
+        for mark, at in sorted(zip(reading[place]() or (), wanted[place], strict=False), reverse=True):
+            if mark < marks[place] + BETTER:
                 break
             shown = readable.gridded(choices[place].shown(at))
             if not any(_said_before(shown, other, groups) for other in others):
-                out[place] = shown, its[at]
+                out[place] = shown, mark
                 break
     return out
 

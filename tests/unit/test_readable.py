@@ -893,19 +893,19 @@ PARTS = [
 ]
 
 
-def test_places_go_through_the_passage_without_overlapping():
-    """给小模型挑的几处：从头到尾一处接一处，写到的词太少的不要；最好那处旁边的，是和它重着的几处。"""
+def test_the_places_most_like_an_answer_are_guessed_first():
+    """给小模型挑的几处：每一句起各一处，写到的词多、和问话用一样的字、话说得长的猜得高。"""
     lines = ["".join(PARTS) * 2, PARTS[3] * 12, "".join(PARTS)]
-    places = readable.Places(lines, SHOP)
-    apart = places.apart()
-    assert len(apart) >= 3 and all(one[1] < two[0] for one, two in zip(apart, apart[1:], strict=False))
-    assert len(set(places.all)) == len(places.all) and all("开市客" in places.text(place) for place in places.all)
-    # 问的词一个都没写到的，每一处都要。
-    assert len(readable.Places(lines, [(1.0, ("茅台",))]).all) > len(places.all)
-    best = next(place for place in places.all if "会员费，因为" in places.text(place))
-    beside = places.beside(best, 2)
-    assert len(beside) == 2 and best not in beside
-    assert all(place[0] <= best[1] and best[0] <= place[1] for place in beside)
+    places = readable.Places(lines, SHOP, question="开市客为什么赚钱")
+    assert len(places.texts) == len(places.likely) > 10
+    ranked = [places.texts[at] for at in sorted(places.likely, key=places.likely.get, reverse=True)]
+    assert "开市客为什么赚钱" in ranked[0] and "开市客" not in ranked[-1]
+    # 问话里的字一个都没给，写没写到搜的词还是看得出来；搜的词一处都没写到，看的是问话里的字。
+    plain = readable.Places(lines, SHOP)
+    assert "开市客" in plain.texts[max(plain.likely, key=plain.likely.get)]
+    other = readable.Places(lines, [(1.0, ("茅台",))], question="会员为什么愿意续费")
+    assert "会员才愿意每年续费" in other.texts[max(other.likely, key=other.likely.get)]
+    best = max(places.likely, key=places.likely.get)
     shown = places.shown(best)
-    assert shown.text == places.text(best) and "开市客为什么赚钱" in shown.key and _joined(shown) == lines
-    assert readable.Places([]).apart() == []
+    assert shown.text == places.texts[best] and "开市客为什么赚钱" in shown.key and _joined(shown) == lines
+    assert readable.Places([]).likely == {}
