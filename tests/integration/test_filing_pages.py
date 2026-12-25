@@ -919,6 +919,53 @@ def test_the_company_speaks_for_itself_under_a_thesis(conn, settings, client, to
     assert beside_theses(conn, client)[0].startswith("公司说 货不归我们，卖家直接发给买家。 2026年中期业绩公告 We do")
 
 
+def test_a_quote_shown_at_the_top_is_only_pointed_to_under_a_thesis(conn, settings, client, told, monkeypatch):
+    """同一句话页面上只摆一遍：「公司自述」摆着的，论点下面写见哪一处，点了跳到那一处。"""
+    argued(conn, settings)
+    choosing(monkeypatch, told["asked"], *PICKED, (1, LATER_WORDS), (2, SLOGAN))
+    assert in_their_words.main([]) == 0
+    lines = beside_theses(conn, client)
+    assert lines[0] == "公司说 见上面「关掉的门店」" and f"公司说 {SLOGAN} 2025年年度报告" in lines
+    page = client.get(f"/companies/{company_id(conn)}").text
+    assert '<a href="#told-2"><b>公司说</b>' in page and page.count(LATER_WORDS) == 1
+    assert LATER_WORDS in section(page, '<li id="told-2">', "</li>")
+
+
+def test_only_the_theses_with_a_new_title_are_paired_again(conn, settings, client, told, monkeypatch, capsys):
+    """论点添了一条、改了一条的：标题没变的照旧摆原来那句（读过的，有的是手挑的），只问新的。少了一条的不问。"""
+    def now(*titles: str) -> None:
+        """论点变成这几条，都引着原来那几篇。"""
+        theses, = conn.execute("SELECT theses FROM company_theses").fetchone().values()
+        conn.execute("UPDATE company_theses SET theses = %s", (json.dumps(
+            [{**theses[at % 2], "title": title} for at, title in enumerate(titles)], ensure_ascii=False),))
+        conn.commit()
+
+    def pair(*words: tuple[int, str], more: tuple[str, ...] = ()) -> list[tuple[str, str, int]]:
+        choosing(monkeypatch, asked, *words)
+        assert in_their_words.main(["--only", "theses", *more]) == 0
+        row = conn.execute("SELECT * FROM thesis_words ORDER BY id DESC LIMIT 1").fetchone()
+        assert len(row["stats"]["kept"]) == len(row["words"])
+        return [(one["name"], one["said"], one["about"]) for one in row["words"]]
+
+    argued(conn, settings)
+    asked = told["asked"]
+    old, kept = "盲盒的热度会很快退下去", "管理层做事踏实值得信任"
+    assert pair((1, LATER_WORDS), (2, FEE_WORDS)) == [(old, LATER_WORDS, 1), (kept, FEE_WORDS, 2)]
+    now("关店说明卖不动了", kept, "盲盒靠使用费赚钱")
+    capsys.readouterr()
+    assert pair((1, LATER_WORDS), (2, ANNUAL_WORDS)) == [
+        ("关店说明卖不动了", LATER_WORDS, 1), (kept, FEE_WORDS, 2), ("盲盒靠使用费赚钱", ANNUAL_WORDS, 3)]
+    assert "3 条论点配上 3 条（只问了新的 2 条）" in capsys.readouterr().out
+    assert len(asked) == 2 and "看法 2：盲盒靠使用费赚钱\n" in asked[1] and kept not in asked[1]
+    assert any("货不归我们" in line for line in beside_theses(conn, client))
+    # 别的论点下面已经摆着的那一句，不再摆一遍。
+    now("关店说明卖不动了", kept, "它自己不压货")
+    assert pair((1, FEE_WORDS)) == [("关店说明卖不动了", LATER_WORDS, 1), (kept, FEE_WORDS, 2)]
+    now(kept)
+    assert pair((1, SLOGAN)) == [(kept, FEE_WORDS, 1)] and len(asked) == 3
+    assert pair((1, SLOGAN), more=("--force",)) == [(kept, SLOGAN, 1)] and len(asked) == 4
+
+
 def test_theses_the_company_never_mentions_are_asked_once(conn, settings, client, told, monkeypatch, capsys):
     argued(conn, settings)
     choosing(monkeypatch, told["asked"], *PICKED)
