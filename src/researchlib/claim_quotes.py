@@ -233,11 +233,23 @@ def closer(
     return min(near, key=lambda one: len(one[1] or one[0]))
 
 
-def find(conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict]) -> list[dict]:
+def _held(thesis: dict, before: dict) -> set[int]:
+    """更新以前（before）就引着、要替它说的话也没变的几篇：早先挑的留着，有的是人对着原文挑的。"""
+    now, then = claims(thesis.get("disagreement")), claims(before.get("disagreement"))
+    refs, earlier = ({ref for side in ("for", "against", "mixed") for ref in one.get(side) or []}
+                     for one in (thesis, before))
+    return {ref for ref in refs & earlier if now.get(ref) == then.get(ref)}
+
+
+def find(
+    conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict], before: Sequence[dict] = ()
+) -> list[dict]:
     """给论点填上 said，原来的先去掉。交回换了的、补上的每一处，好拿来读。
 
-    theses 的 evidence 是页面上现在摆的几句，views 是 ``theses.views_for`` 的结果。
+    theses 的 evidence 是页面上现在摆的几句，views 是 ``theses.views_for`` 的结果。before 是更新以前的几条（标题一样的
+    是同一条）：没变的几篇不重挑（``_held``）。
     """
+    earlier = {one["title"]: one for one in before}
     by_id = {view["article_id"]: view for view in views}
     articles: dict[int, dict] = {}
     sentences: dict[int, list[tuple[str, str]]] = {}
@@ -246,9 +258,14 @@ def find(conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict]
         thesis.pop("said", None)
         lines = (line.split("：", 1) for line in thesis.get("evidence") or [] if "：" in line)
         shown = {int(ref.removeprefix("v")): quote for ref, quote in lines}
+        old = earlier.get(thesis["title"]) or {}
+        held = _held(thesis, old)
+        if kept := {ref: pick for ref, pick in (old.get("said") or {}).items() if int(ref) in held}:
+            thesis["said"] = kept
+            shown |= {int(ref): pick[0] for ref, pick in kept.items()}
         for ref, claim, named in _asked(thesis, shown):
             view = by_id.get(ref)
-            if view is None:
+            if view is None or ref in held:
                 continue
             article = articles[ref] = articles.get(ref) or quote_chinese.reading(conn, ref)
             now = shown.get(ref, "")

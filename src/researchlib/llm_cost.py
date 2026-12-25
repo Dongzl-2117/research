@@ -38,6 +38,7 @@ MIN_DIGEST_CHARS = 20
 NIGHTLY_DIGEST_LIMIT = 80
 NIGHTLY_VIEWS_LIMIT = 60
 NIGHTLY_MECHANISM_LIMIT = 200
+NIGHTLY_THESES_LIMIT = 3
 # docs/ocr.md：一张图输出大约 10,764 token。图片本身的输入 token 这里不算。
 OCR_OUTPUT_TOKENS = 10_764
 
@@ -245,7 +246,10 @@ def render_estimate(estimate: Estimate, *, provider_text: str) -> str:
             "图片本身的输入 token 另算，不在上面的金额里。"
         )
     lines.append("译制: 0 篇算进这次。只译英文（Stratechery）。中文公众号不进待译队列。")
-    lines.append("论点: 按公司，不按篇。夜间默认关（THESES_ENABLED=0），导入不会跑 research-theses。")
+    lines.append(
+        f"论点: 按公司，不按篇，导入不会跑。夜间每晚最多更新 {NIGHTLY_THESES_LIMIT} 家"
+        "（THESES_LIMIT=0 不更新），一个月最多花 1 美元（theses_spend）。"
+    )
     lines.append(
         f"段落机制分: 夜间默认每晚最多 {NIGHTLY_MECHANISM_LIMIT} 篇（MECHANISM_LIMIT=0 跳过），"
         "只打新增或已过期的段落，费用另计。导入后可用 research-mechanism --source 来源ID --limit 0"

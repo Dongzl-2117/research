@@ -81,6 +81,13 @@ def test_articles_no_one_argues_with_are_read_against_the_argument_itself():
     assert cq._asked({"title": "雨伞会涨价", "for": [15]}, set()) == [(15, "雨伞会涨价", False)]
 
 
+def test_sentences_picked_before_an_update_stay_unless_the_claim_changed():
+    before = {"for": [12, 15], "against": [18], "disagreement": "v12 认为会涨价；v18 认为不会"}
+    after = {"for": [12, 15, 16], "against": [18], "disagreement": "v12 认为会涨价；v18 认为明年才会"}
+    assert cq._held(after, before) == {12, 15}  # 16 是新引进来的，18 的说法变了
+    assert cq._held(after, {}) == set()
+
+
 def test_numbers_and_dots_of_a_list_are_left_off():
     for mark in ("3、", "• ", "，", "（1）", "2. ", "（"):
         assert cq._bare(mark + "布料贵了，雨伞会涨价") == "布料贵了，雨伞会涨价"
