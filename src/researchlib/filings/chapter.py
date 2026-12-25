@@ -27,6 +27,7 @@ _KIND = re.compile(  # 客户服务不是客户，技术服务不是技术，数
     r"(?:(?:相关)?(?:(?<!新)业务|(?<!客户|用户|技术)服务|(?<!关[联连])交易|产品|平台|网络|模式|体系|系统|能力|管理|概览|"
     r"概况|策略|政策|计划|解决方案|(?<!数据)中心))++$")
 _ASIDE = re.compile("[（(][^）)]*+[）)]")
+_SHORT = re.compile("[（(][“\"]?([A-Za-z][^（）()”\"]*+)")  # 括号里的简称也是它的名字：「经纪人合作网络（ACN网络）」
 _INLINE = re.compile("[•‧·● ]*+([^。，；：•‧·●（）()]{2,16})。(?=.)")
 _BESIDE = re.compile("[及和与、－—/]")
 _DASH = re.compile("[－—]")
@@ -69,7 +70,8 @@ def introducing(chunks: Sequence[Mapping], groups: Groups, company: str) -> Told
             continue
         title = heading.split(" › ")[-1]
         name = _named(title, company)
-        written, other = _alike(name, typed), _alike(name, forms[len(typed):])
+        written = max(_alike(one.casefold(), typed) for one in (name, *_SHORT.findall(title)))
+        other = _alike(name, forms[len(typed):])
         # 照别的叫法找到的，整个标题就是它才算：「招银欧洲」是一家子公司，不是在讲海外。
         if not (alike := written or (other if other >= ITS_KIND else _alike(name, _KNOWN_AS.get(typed[-1], ())))):
             continue

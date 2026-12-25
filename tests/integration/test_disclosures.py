@@ -90,7 +90,7 @@ TALK = """### 经营性现金流为什么下降？
 
 问：我们看到同行都在路边建换电站，请问公司的换电站今年建了多少座，什么时候能收回本钱，建得这么快会不会拖累毛利率？
 
-一座一座地算账，开满一年的都收得回租金和电费。换电站放在货车每天要走的路上，一天换五十块电池就不亏。
+一座一座地算账，开满一年的都收得回租金和电费。换电站放在货车每天要走的路上，一天换五十块电池就不亏。今年建成的八百座里，六百座在高速公路边上。
 """
 SPOKEN = """## Prepared remarks
 
@@ -437,6 +437,24 @@ def test_a_document_is_found_by_its_name(conn, site, settings):
     assert list(dict.fromkeys(one.title for one in read))[:2] == [newer, older]
     assert _read(conn, settings, "分析一下泡泡玛特招股书")[0].title == book
     assert ask_filings.newest(conn, [{"official": True, "title": newer, "source_id": SOURCE}]) == {}
+
+
+def test_what_investors_asked_stands_in_when_no_section_tells(conn, site, settings, monkeypatch):
+    """「宁德时代 换电站」：财报没有专讲它的一节，投资者正好问过，摆公司最近一次是怎么答的。"""
+    site.crawl(conn)
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope, official = Scope(source_ids=[one.id for one in sources]), retrieval.official_ids(sources)
+
+    def own(words: str, today: date = TODAY) -> list[tuple[str, str]]:
+        monkeypatch.setattr(retrieval, "_today", lambda: today)
+        query = retrieval.analyze(conn, words, sources, company_rows=load_company_rows(conn), literal=True)
+        return [(one.title, excerpt(one, (), filing=True).text)
+                for one in retrieval.in_its_words(conn, query, scope, official)]
+
+    (title, text), = own("宁德时代 换电站")
+    assert title == "宁德时代投资者问答（2026年10月20日）" and text.startswith("一座一座地算账")
+    # 没人问过的；答的时候带到一句的；两年前答的。
+    assert own("宁德时代 海外工厂") == own("宁德时代 电费") == own("宁德时代 换电站", date(2028, 12, 23)) == []
 
 
 @pytest.fixture

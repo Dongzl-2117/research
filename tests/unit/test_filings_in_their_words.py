@@ -356,6 +356,23 @@ def test_a_quote_is_set_under_its_own_thesis_when_choosing(monkeypatch):
         f"甲公司\n\n{views[0]}\nB. 关了312家\n\n{views[1]}\nA. 只占收入的3%")
 
 
+@pytest.mark.parametrize(("said", "expected"), [
+    (SOLD, {"at": 1, "name": "加盟费占比"}),
+    ("前两大客户分别占本年收入的22%和17%", {"at": 2, "name": "两个大客户"}),
+    ("两国门店数量……但经营质量显著改善。……前两大客户分别占本年收入的22%和17%", {"at": 2, "name": "两个大客户"}),
+    # 中间多一个括号，说的还是那一句。
+    ("我们向加盟商收取的特许权使用费（按月结算）只占收入的3%，其余来自向他们销售食材、包装和设备。",
+     {"at": 1, "name": "加盟费占比"}),
+    (f"{SOLD}……加盟商可以向我们申请开业贷款，分三年还清。", None),
+    ("前两大客户分别占本年收入的25%和19%", None),
+])
+def test_what_the_page_already_says_above_is_not_written_twice(said, expected):
+    """「公司自述」摆过的，论点下面只写见哪一处。多说了一句的，数不一样的，照样摆原话。"""
+    above = [{"name": "加盟费占比", "text": SOLD}, {"name": "两个大客户", "text": SHUT}]
+    assert on_theses._above(said, above) == expected
+    assert on_theses._above(said, []) is None
+
+
 def test_only_the_english_ones_are_translated(monkeypatch):
     asked = []
 

@@ -51,8 +51,10 @@
 }
 
 /* 概览头一块「公司自述」：左边小标题，右边公司的原话，一处一行；窄屏小标题在上。 */
-.told { margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
+.told { overflow: clip; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
+.told li { scroll-margin-top: 64px; }
 .told li + li { border-top: 1px solid var(--line-soft); }
+.told li:target { margin: 0 -16px; padding: 0 16px; background: var(--accent-softer); }
 .told a { display: grid; gap: 3px 12px; padding: 12px 0; color: var(--ink-2); }
 .told a > * { min-width: 0; }
 .told a:hover h3, .told a:hover p { color: var(--accent); }

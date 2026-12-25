@@ -28,7 +28,7 @@ from fastapi.responses import RedirectResponse
 from markupsafe import Markup
 
 from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable, rerank, speakers
-from researchlib.filings import on_request
+from researchlib.filings import on_request, series
 from researchlib.filings.topic import answered, footnote, written
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
@@ -336,10 +336,13 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
     紧跟在它们后面，不混进「没写到它」的那一堆。有两段的，第二段隔开摆（_apart）。它们也算公司的文件，一页一共还是那么几段
     （OFFICIAL_ON_A_PAGE）。一页还是这么多段：同一份文件已经摆着的，换成这一段；没有的，满一页就去掉最后一段。
 
+    投资者正好问的就是它的（answer），前四段里已经有这家公司的文件，就不动：「立讯精密 关税」头一段本来就是公司的回答，
+    作者的头三段讲的都不是关税；「顺丰同城」本来就有半年报讲同城的那一段。
+
     own 是 None：通读过它的财报，问的这样没有一处像样的。它的文件里碰上几个词的那几段（问对手，摆的是「中央结算对手」、
     参股公司的表）都往后放。
     """
-    if own == []:
+    if own == [] or own and own[0].answer and _has_a_say(laid, own[0], official):
         return found, laid
     own = own or []
     said = {fragment.article_id for fragment in own}
@@ -363,6 +366,15 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
         articles=found.articles + len(left - articles) - len(articles - left))
     shown = [(fragment, excerpt(fragment, (), filing=True)) for fragment in own]
     return found, [*kept[:len(ahead)], *shown, *kept[len(ahead):]]
+
+
+def _has_a_say(laid: list, answer, official: frozenset[str]) -> bool:
+    """前四段里已经有这家公司自己的文件了。"""
+    def whose(filing) -> str:
+        return (series(filing.title) or ("",))[0]
+
+    return any(one.source_id in official and not any(_kind(one)) and whose(one) == whose(answer)
+               for one, _shown in laid[:AFTER + 1])
 
 
 def _apart(laid: list, official: frozenset[str]) -> list:
