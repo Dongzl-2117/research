@@ -475,17 +475,28 @@ def _apart(laid: list, official: frozenset[str]) -> list:
     return [items[id(fragment)] for fragment in about] + laid[len(about):]
 
 
-# 问一个人自己的买卖，最前面几段说的是什么（retrieval._own_trades）。
+# 问一个人自己的买卖，最前面几段说的是什么（retrieval._own_trades）；点了哪家公司的，没买、没卖的也在里面。
 TRADED = {"buy": "买入、持有", "sell": "卖出", "hold": "持有、买入"}
+WHETHER = {"buy": "买没买", "sell": "卖没卖", "hold": "有没有拿"}
+FACTS_FIRST = {"price": "写着价的在前", "cost": "写着成本的在前", "date": "写着日子的在前"}
 
 
 def _ahead(found, unit: str = "段") -> str:
-    """问一个人自己的买卖，先摆的是哪几段：「，先列方伟买入、持有的 33 段，新的在前」。"""
+    """问一个人自己的买卖，先摆的是哪几段：「，先列方伟买入、持有的 33 段，新的在前」。
+
+    点了公司的，没买、没卖的也在里面：「，先列说到方伟买没买小米的 8 段，新的在前」。"""
     if not found.trades:
         return ""
-    who = next((term.text for term in found.query.terms if term.person), "、".join(found.query.authors))
-    return ask_forms.fill("，先列{who}{done}的{count}" + unit + "，新的在前", {
-        "who": who, "done": TRADED[found.query.trades], "count": str(found.trades)})
+    asked, terms = found.query.trades, found.query.terms
+    who = next((term.text for term in terms if term.person), "、".join(found.query.authors))
+    what = "、".join(term.text for term in terms if term.kind == "company")
+    done = TRADED[asked.kind]
+    if what:
+        done = {"buy": "不买", "sell": "不卖"}[asked.kind] if asked.wants == "not" else WHETHER[asked.kind]
+    return ask_forms.fill(
+        "，先列" + ("说到" if what else "") + "{who}{done}{what}的{count}" + unit + "，" + FACTS_FIRST.get(
+            asked.wants, "新的在前"),
+        {"who": who, "done": done, "what": what, "count": str(found.trades)})
 
 
 def _written(found, named: int, others: int) -> tuple[str, str]:

@@ -21,6 +21,8 @@ ARTICLES = [
     ("fangwei-mp", "held", 15, "睡得着", "腾讯是我的第一大仓位，跌了也睡得着。"),
     ("fangwei-mp", "about", 18, "听来的", "朋友买了泡泡玛特，问我最近买了什么，我说年轻人喜欢买什么我不懂。"),
     ("fangwei-mp", "duan", 10, "他在做什么", "前几天看到阿段加仓了贵州茅台，还把神华卖了。"),
+    ("fangwei-mp", "speaker", 19, "买了个音箱", "我买了小米的音箱，小米的音箱比我想的好，小米的手机我也买过两台。"),
+    ("fangwei-mp", "refused", 6, "看得懂和买得下", "我虽然看得懂小米，但我并不持有小米，它还没好到让我愿意付这个价。"),
     ("latepost", "other", 22, "饮料", "段永平最近买了两箱可乐，说喝着开心，问他买了什么牌子，他笑笑。"),
 ]
 
@@ -56,9 +58,21 @@ def test_what_he_bought_is_listed_from_his_own_words(search):
     assert "先列方伟买入、持有的 3 段，新的在前" in search.page
     assert search("方伟的持仓")[:3] == ["held", "pdd", "moutai"]
     assert "先列方伟持有、买入的 3 段，新的在前" in search.page
-    assert search("方伟什么时候买的茅台")[0] == "moutai" and "的 1 段，新的在前" in search.page
+    assert search("方伟什么时候买的茅台")[0] == "moutai"
+    assert "先列说到方伟买没买贵州茅台的 1 段，写着日子的在前" in search.page
     # 选了作者，不写是谁的，问的就是他。
     assert search("最近买了什么", author="方伟")[:3] == ["pdd", "moutai", "held"]
+
+
+def test_saying_he_did_not_buy_that_company_is_the_answer(search):
+    # 以前头一条是他买音箱。
+    assert search("方伟有没有买小米")[0] == "refused"
+    assert "先列说到方伟买没买小米的 1 段，新的在前" in search.page
+    assert search("方伟为什么不买小米")[0] == "refused" and "先列说到方伟不买小米的 1 段" in search.page
+    assert search("方伟为什么不买小米", view="article")[0] == "refused" and "不买小米的 1 篇" in search.page
+    # 没有这样的话，照旧。
+    search("方伟为什么不买拼多多")
+    assert "先列" not in search.page
 
 
 def test_a_person_written_about_is_found_by_any_of_his_names(search):
