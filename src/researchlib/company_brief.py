@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from html import escape
+from itertools import zip_longest
 from urllib.parse import urlencode
 
 from markupsafe import Markup
@@ -377,10 +379,13 @@ def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
     return Markup("".join(out))
 
 
-def evidence_lines(lines: list[str], by_article: dict[int, dict]) -> list[dict]:
-    """论点的原话：开头的「v460：」拆出来当出处，页面上写在原话后面。"""
+def evidence_lines(lines: list[str], by_article: dict[int, dict], chinese: Sequence[str] = ()) -> list[dict]:
+    """论点的原话：开头的「v460：」拆出来当出处，页面上写在原话后面。
+
+    chinese：英文原话在译文里的那一句，和 lines 一条对一条（``quote_chinese.pair_evidence``），没有的是空串。
+    """
     shaped = []
-    for line in lines or []:
+    for line, zh in zip_longest(lines or [], chinese or [], fillvalue=""):
         line = str(line or "")
         match = EVIDENCE_REF.match(line)
         view = by_article.get(int(match.group(1))) if match else None
@@ -390,6 +395,7 @@ def evidence_lines(lines: list[str], by_article: dict[int, dict]) -> list[dict]:
         shaped.append(
             {
                 "text": body,
+                "zh": zh,
                 "source": Markup(_ref_link(view, bare=False)) if view else None,
             }
         )
@@ -418,7 +424,7 @@ def overview(items: list[dict], theses: list[dict], company_id: int, last: str) 
                 "mechanism": name_refs(thesis.get("mechanism") or "", by_article),
                 "changes": name_refs(thesis.get("changes") or "", by_article),
                 "disagreement": name_refs(thesis.get("disagreement") or "", by_article),
-                "evidence": evidence_lines(thesis.get("evidence") or [], by_article),
+                "evidence": evidence_lines(thesis.get("evidence") or [], by_article, thesis.get("evidence_zh") or ()),
                 "latest": max(dates) if dates else "",
                 "href": company_href(company_id, "views", thesis=thesis["key"]),
             }

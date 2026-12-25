@@ -8,6 +8,8 @@
 <span class="jrow-text">{{ item.judgment }}</span>
 <span class="jrow-src">{{ item.title }}</span>
 {% endmacro %}
+{# 作者的英文原话：站内译文里的那一句在上，原文小字在下（quote_chinese）。没配上的只有原话。 #}
+{% macro said(item) %}{% if item.quote_zh %}{{ item.quote_zh }}<small class="said-en" lang="en">{{ item.quote }}</small>{% else %}{{ item.quote }}{% endif %}{% endmacro %}
 <section class="judge" id="views" aria-label="判断">
   <div class="judge-tools">
     {% if views.authors | length > 2 %}
@@ -57,11 +59,11 @@
           {% if item.angles %}
           <dl class="jrow-extra"><dt>同篇其他判断</dt><dd><ul>
             {% for angle in item.angles %}<li>{{ angle.judgment }}{% if angle.mechanism %} · {{ angle.mechanism }}{% endif %}
-              {% if angle.quote %}<blockquote>{{ angle.quote }}</blockquote>{% endif %}
+              {% if angle.quote %}<blockquote>{{ said(angle) }}</blockquote>{% endif %}
             </li>{% endfor %}
           </ul></dd></dl>
           {% endif %}
-          {% if item.quote and not item.quote_repeats %}<blockquote class="view-quote"><a href="{{ item.href }}">{{ item.quote }}</a></blockquote>{% endif %}
+          {% if item.quote and not item.quote_repeats %}<blockquote class="view-quote"><a href="{{ item.href }}">{{ said(item) }}</a></blockquote>{% endif %}
         </div>
       </details>
       {% else %}

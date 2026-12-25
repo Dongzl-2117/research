@@ -46,6 +46,53 @@ def test_opposed_views_and_fabricated_evidence_do_not_change_into_consensus():
     assert "99%" not in str(saved["evidence"])
 
 
+def test_english_quotes_fill_the_empty_places_through_their_chinese():
+    """英文原话和中文的论点没有共同的字：照它的中文对，只补摆不满的地方，不挤掉本来就对得上的。"""
+    title = "会员费让仓储店能按进价卖货"
+    english = "Membership fees pay the overhead."
+    chinese = "会员费付掉了日常开支，仓储店因此能按进价卖货。"
+
+    def view(number, **more):
+        base = dict(article_id=number, author=f"作者{number}", judgment=f"仓储店靠会员费赚钱，按进价卖货 {number}",
+                    quote=f"会员费是仓储店的利润，货按进价卖 {number}", stance="positive")
+        return {**base, **more}
+
+    def lines(views):
+        raw = [{"title": title, "sources": [{"id": f"v{one['article_id']}", "side": "support"} for one in views]}]
+        saved = validate_theses(raw, views, "虚构仓储店")[0]
+        return list(zip(saved["evidence"], saved["evidence_zh"], strict=True))
+
+    mixed = [view(1, quote=english, quote_zh=chinese), view(2), view(3, quote="It is a store."),
+             view(4, quote="This is the core.", quote_zh="这就是仓储店的核心优势。")]
+    # 对得上的在前；没有中文的、中文里只碰巧有一个词的，不摆。
+    assert lines(mixed) == [("v2：会员费是仓储店的利润，货按进价卖 2", ""), (f"v1：{english}", chinese)]
+    full = [view(1, quote=english, quote_zh=chinese), *(view(number) for number in range(2, 9))]
+    assert [line[:3] for line, _ in lines(full)] == ["v2：", "v3：", "v4：", "v5：", "v6：", "v7："]
+
+
+def test_a_disagreement_shows_the_words_of_both_sides():
+    """认同的一多，六个位置就占满了，点开看不到不同意的那位怎么说：写了分歧的给另一边留位置，点了名的在前。"""
+    title = "会员费让仓储店能按进价卖货"
+
+    def view(number, quote=""):
+        shop = "甲乙丙丁戊己庚辛壬癸子丑"[number]
+        return dict(article_id=number, author=f"作者{number}", judgment=f"{shop}店靠会员费赚钱，按进价卖货",
+                    quote=quote or f"{shop}店的利润是会员费，货按进价卖", stance="positive")
+
+    def shown(against, disagreement):
+        views = [*(view(number) for number in range(1, 9)), *against]
+        raw = [{"title": title, "for": list(range(1, 9)), "against": [one["article_id"] for one in against],
+                "disagreement": disagreement}]
+        return [line.split("：")[0] for line in validate_theses(raw, views, "虚构仓储店")[0]["evidence"]]
+
+    others = [view(9), view(10, "他们迟早要涨价，这一点谁都躲不开。"), view(11)]
+    # 10 的原话和论点一个词都对不上，分歧里点了它的名，照摆，排在这一边的头一个；认同的一边点了名的 7 也提前。
+    assert shown(others, "v7认为进价够低，v10认为迟早要涨价") == ["v7", "v1", "v2", "v3", "v10", "v9"]
+    assert shown(others[1:2], "v1认为进价够低，v10认为迟早要涨价") == ["v1", "v2", "v3", "v4", "v5", "v10"]
+    # 没写分歧的照旧：认同的在前，摆满为止。
+    assert shown(others, "") == ["v1", "v2", "v3", "v4", "v5", "v6"]
+
+
 def test_company_symbol_aliases_and_unreviewed_candidates_remain_separate():
     companies = [dict(seed._asdict(), id=i) for i, seed in enumerate(SEEDS)]
     matcher = CompanyMatcher(companies)

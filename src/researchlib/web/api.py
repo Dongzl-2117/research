@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from researchlib import ask_forms, ask_gather, ask_quotes, attachments, health
+from researchlib import ask_forms, ask_gather, ask_quotes, attachments, health, quote_chinese
 from researchlib import theses as thesis_map
 from researchlib.ask import (
     DAILY_LIMIT,
@@ -580,7 +580,7 @@ def views_payload(
         return None
     by_id = {source.id: source for source in sources}
     items = retitle_views(conn, view_timeline(conn, company_id, by_id, settings), by_id, settings.display_timezone)
-    theses = thesis_map.present(thesis_map.stored(conn, company_id), items, company["name_zh"])
+    theses = thesis_map.shown(conn, company_id, items, company["name_zh"])
     thesis = next((item for item in theses if item["key"] == kind), None)
     if kind.startswith("t") and thesis is None:
         raise HTTPException(status_code=400, detail="这个论点当前不可用，请去掉 views 查询这家公司的论点列表")
@@ -588,6 +588,8 @@ def views_payload(
         filter_timeline(items, kind if thesis is None else "", author, thesis["articles"] if thesis else None),
         thesis,
     )
+    page = chosen[offset : offset + limit]
+    quote_chinese.pair(conn, page)
     base = _base(request)
     return {
         "id": company["id"],
@@ -599,6 +601,7 @@ def views_payload(
                 "judgment": item.get("judgment") or "",
                 "mechanism": item["mechanism"],
                 "evidence": item.get("evidence") or [],
+                "evidence_zh": item.get("evidence_zh") or [],
                 "changes": item.get("changes") or "",
                 "disagreement": item.get("disagreement") or "",
                 "sources": [
@@ -623,7 +626,7 @@ def views_payload(
                 **{key: value for key, value in item.items() if key != "published_at"},
                 "links": _article_links(base, item["article_id"], item["chunk"]),
             }
-            for item in chosen[offset : offset + limit]
+            for item in page
         ],
         "_trust": TRUST,
     }
