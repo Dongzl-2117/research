@@ -35,8 +35,8 @@ BREAKING_TYPES = frozenset("uyewr")
 NUMBER_TYPES = frozenset("mq")
 # 名字后面跟着的一个字是哪几种词性，才和名字合成一样东西：名词、量词（「微信群」的「群」）。
 TAIL_TYPES = frozenset("nq")
-# 「腾讯系」「阿里系」：这家公司和它投的那些。讲这家公司的段落没写这个字，也是在讲它。
-KIN = "系"
+# 名字后面是这几个字的，说的还是它：茅台卖的就是酒，讲腾讯投了谁、讲谷歌那桩官司的，不一定写「腾讯系」「谷歌案」。
+OWN = frozenset("酒水系案")
 # 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
 # 说一样东西会怎样的字，常和它的末一个字切成一截：「无人机会」切成「无人」「机会」，「确定性能」切成「确定」「性能」。
@@ -588,15 +588,16 @@ def _seams(parts: Sequence[Piece], written: Written, total: int) -> list[float]:
 def one_more(
     name: Piece, after: Sequence[Piece], written: Written, cut: Callable[[str], Sequence[Piece]], total: int,
 ) -> bool:
-    """公司名、牌子带上后面那一个字，说的是另一样东西：「阿里云」「苹果税」「微信群」。after 是紧跟着名字的几截。
+    """名字后面那个字跟着名字走：「阿里云」「微信群」是另一样东西，「茅台酒」「腾讯系」还是它（OWN）。after 是紧跟着名字
+    的几截。
 
-    单个字没法拿去找，丢了就只剩「阿里」。「苹果花了多少钱」的「花」、「腾讯总办」的「总」不是。「腾讯系」没人写过也算，不然
-    「苹果系产品」找的是「系产品」。
+    另一样东西的那个字，单个没法拿去找，丢了就只剩「阿里」；要有人这么写过，「苹果花了多少钱」的「花」、「腾讯总办」的
+    「总」不是。还是它的，写没写过都不留给后面的字，不然「苹果系产品」找的是「系产品」。
     """
     if len(after[0].text) == 2 and after[0].text[1] in HEADS:
         after = _apart(after[0].text, after[0].start, 1, cut)  # 「谷歌云和微软云」切出「云和」，词典里是个地名
     tail, behind = after[0], after[1:2]
-    if tail.text == KIN:
+    if tail.text in OWN:
         return True
     if not tail.single or tail.kind not in TAIL_TYPES or tail.text in FUNCTION | MEASURES:
         return False

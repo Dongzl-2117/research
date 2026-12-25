@@ -261,6 +261,7 @@ class Query:
     bare: bool = False  # 除了公司名、牌子、作者名，别的有意思的字一个没写；「苹果税」「茅台贵吗」不是
     whole: bool = False  # 一个能找的词都没有，整句照意思找：「什么是好公司」「怎么判断一家公司」
     papers: Papers | None = None  # 点名要看的那几份，检索页和问库先认好（_papers_wanted）
+    within: frozenset[int] = frozenset()  # 只在别的名字里写到的公司：「阿里云」的阿里巴巴
 
     @property
     def content_terms(self) -> list[Term]:
@@ -803,7 +804,7 @@ def _cut(conn, text: str) -> list[query_words.Piece]:
 
 
 def _one_more(conn, text: str, masked: str, names: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """text 里哪几个名字要带上后面那个字一起找，各从哪到哪（query_words.one_more）。masked 是名字都换成逗号的。"""
+    """text 里哪几个名字后面那个字跟着名字走，连它从哪到哪（query_words.one_more）。masked 是名字都换成逗号的。"""
     if not any(_is_cjk(masked[end:end + 1]) for _start, end in names):
         return []
     total, _avgdl = _corpus_stats(conn)
@@ -952,6 +953,7 @@ def analyze(
     companies: list[dict] = []
     authors: list[str] = []
     pairs: list[tuple[str, str]] = []
+    alone: set[int] = set()  # 单独写到名字的公司
     for index, phrase in enumerate(phrases):
         terms.append(Term(phrase, "phrase", index, forms=[phrase], weight=1.3))
     # 每个词自成一组（组与组之间是「且」）；用 or 连起来的片段并成一组（组内是「或」）。
@@ -992,7 +994,8 @@ def analyze(
                 span for span in matcher.spans(piece)
                 if not any(span[0] in model and span[1] - span[0] < len(model) for model in models)
             ), key=lambda span: span[0])
-            wider = [range(start, end) for start, end, _names in brands.named(piece)]
+            wider = [
+                range(start, end) for start, end, _names in [*brands.named(piece), *wordings.named(piece)]]
             for start, end, company_id in spans:
                 row = by_id[company_id]
                 if all(int(c["id"]) != company_id for c in companies):
@@ -1000,7 +1003,8 @@ def analyze(
                 if all(t.company_id != company_id for t in terms) and all(f[3] != company_id for f in found):
                     found.append((row["name_zh"], "company", [a for a, _fold in iter_alias_specs(row)], company_id))
                 if any(start in name and end - start < len(name) for name in wider):
-                    continue  # 「阿里云」「Google Cloud」整个是一样东西，下面照整个找
+                    continue  # 「阿里云」「苹果税」整个是一样东西，下面照整个找
+                alone.add(company_id)
                 things.append((start, end, row["name_zh"]))
                 names_at.append((start, end))
                 masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
@@ -1030,14 +1034,18 @@ def analyze(
                 things.append((start, end, names[0]))
                 names_at.extend([(start, end)] if kind == "name" else [])
                 masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
-        # 名字带着一个字的（「苹果税」「微信群」）也是另一样东西。
+        # 名字带着一个字的（「微信群」「比亚迪秦」）也是另一样东西；「茅台酒」「腾讯系」说的还是它，那个字不拿去找。
+        own = False
         for start, end in _one_more(conn, piece, masked, names_at):
             thing = piece[start:end]
             bare, told = False, True
+            masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
+            if thing[-1] in query_words.OWN:
+                own = True
+                continue
             if all(thing not in t.forms for t in terms):
                 found.append((thing, "word", [thing], None))
             things.append((start, end, thing))
-            masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
         masked = re.sub(f"{_SPLITTER}{{2,}}", _SPLITTER, masked)
         if not comparison_spans:
             masked, versus = query_words.compared(masked)
@@ -1057,9 +1065,9 @@ def analyze(
         if sells:
             tokens, names = _content_tokens(conn, [part for part in rest if part.text != "卖"], alone=False)
         told = told or any(query_words.says_what(part) and part.text not in STOPWORDS for part in rest)
-        if any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
+        if own or any(query_words.means_something(part) and part.text not in STOPWORDS for part in rest):
             bare = False
-            # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
+            # 「茅台酒」「阿里系公司」：没剩下能单独找的词。库里这么写过的，整截去找。
             if not tokens and not whole and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
                 tokens = [piece]
         spelled = [
@@ -1080,14 +1088,11 @@ def analyze(
             else:
                 group = next_group
                 next_group += 1
-            # 「腾讯系的投资逻辑」：讲腾讯怎么投资的都算，写着「腾讯系」的往前排。
-            kin = text_.endswith(query_words.KIN) and any(text_ == name for _start, _end, name in things)
-            weight = DIFFERS_WEIGHT if kin else 1.5 if kind == "company" else 1.0
+            weight = 1.5 if kind == "company" else 1.0
             person = kind == "person"
             mine = text_ in tokens
             terms.append(Term(text_, "word" if person or kind == "name" else kind, group, forms=forms, weight=weight,
                               company_id=company_id, person=person, named=person or kind == "name",
-                              aside=kin,
                               half=query_words.half_of(rest, text_) if mine else "",
                               said=query_words.as_said(rest, text_) if mine else ""))
         if found:
@@ -1151,6 +1156,7 @@ def analyze(
         author_intent=author_intent,
         bare=bare,
         whole=whole,
+        within=frozenset(int(company["id"]) for company in companies) - alone,
     )
 
 
@@ -3373,8 +3379,11 @@ def score_rows(
                 score *= 1.8
             coverage = 1.0
         # 问题点了公司表里没有的牌子（brands）、点了人，也一样：这段和标题都没写到的往后排，他本人在说这件事的往前。
+        # 问「阿里云」的，只写到阿里巴巴不算写到。
         his = False
-        if things_named and not (covered or met) or persons and not any(person in met for person, _words in persons):
+        if things_named and not met and query.within.issuperset(covered) or persons and not any(
+            person in met for person, _words in persons
+        ):
             anchor *= UNANCHORED
         elif persons:
             speech = "\n".join(words(text) for person, words in persons if person in met)
