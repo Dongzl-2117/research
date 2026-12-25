@@ -40,7 +40,7 @@ def picking(monkeypatch):
     monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: None)
     monkeypatch.setattr(on_subjects, "save", lambda _conn, table, kind, row: saved.append((table, kind, row)))
 
-    def pick(*replies: str) -> str:
+    def pick(*replies: str, again: bool = False) -> str:
         left = list(replies)
 
         def chat(_settings, messages, *, usage, json_object):
@@ -50,7 +50,8 @@ def picking(monkeypatch):
 
         monkeypatch.setattr(in_their_words, "chat", chat)
         return on_subjects.handle(
-            SimpleNamespace(commit=lambda: None), {"id": 3, "title": "甲公司"}, {}, settings=settings, draft=True)
+            SimpleNamespace(commit=lambda: None), {"id": 3, "title": "甲公司", "again": again}, {},
+            settings=settings, draft=True)
 
     return pick, asked, saved
 
@@ -129,9 +130,10 @@ def test_a_company_that_answers_nothing_is_not_asked_every_night(picking):
 
 def kept_before(
     monkeypatch, words: list[dict], papers: dict[int, tuple[datetime, str]], *,
-    version: int = 1, filings: Sequence[int] = (5,),
+    version: int = 1, filings: Sequence[int] = (5,), left: Sequence[dict] = (),
 ) -> None:
-    """网站上摆着上回读 filings 挑的 words；库里有 REPORT 和 papers {编号: (哪天出的, 哪一种)}，财报的种类是空的。"""
+    """网站上摆着上回读 filings 挑的 words，没留下的是 left；库里有 REPORT 和 papers {编号: (哪天出的, 哪一种)}，财报
+    的种类是空的。"""
     monkeypatch.setattr(REPORT, "published_at", datetime(2026, 3, 25, tzinfo=UTC))
     every = [REPORT, *(SimpleNamespace(id=id_, title=f"第{id_}份", published_at=day, **({"kind": kind} if kind else {}))
                        for id_, (day, kind) in papers.items())]
@@ -140,7 +142,7 @@ def kept_before(
             one for one in every if one.id in article_ids and hasattr(one, "kind") == spoken])
     monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: {
         "version": version, "filings": [*filings], "words": words,
-        "stats": {"kept": [f"{one['name']}的大意" for one in words]}})
+        "stats": {"kept": [f"{one['name']}的大意" for one in words], "left": [*left]}})
 
 
 def before(name: str, article: int, said: str = "", **more) -> dict:
@@ -149,12 +151,11 @@ def before(name: str, article: int, said: str = "", **more) -> dict:
 
 
 def test_every_business_found_before_stays_and_only_new_ones_are_asked_for(picking, monkeypatch):
-    """上回挑的几块业务，手挑的、模型挑的，重挑的时候都接着留：叫法一样的，新挑的让位。另外几样照新的。"""
+    """上回挑的几块业务，手挑的、模型挑的，重挑的时候都接着留：叫法一样的，新挑的不要。"""
     pick, asked, saved = picking
     kept_before(monkeypatch, [
         before("业务：选品", 7, by_hand=True), before("业务：小程序", 8, by_hand=True),
-        before("业务：早点、早餐（豆浆、油条）", 7), before("业务：会员", 6), before("业务：加盟", 9, by_hand=True),
-        before("长处", 7, by_hand=True), before("生意", 7)],
+        before("业务：早点、早餐（豆浆、油条）", 7), before("业务：会员", 6), before("业务：加盟", 9, by_hand=True)],
         {6: (datetime(2024, 3, 25, tzinfo=UTC), ""), 8: (datetime(2025, 11, 5, tzinfo=UTC), CALL),
          9: (datetime(2024, 8, 5, tzinfo=UTC), CALL)})
     monkeypatch.setattr(on_subjects, "prose", lambda _conn, _filing, *, every: PASSAGES)
@@ -165,14 +166,93 @@ def test_every_business_found_before_stays_and_only_new_ones_are_asked_for(picki
         ("战略", ""), ("业务：选品", "业务：选品的大意"), ("业务：小程序", "业务：小程序的大意"),
         ("业务：早点、早餐（豆浆、油条）", "业务：早点、早餐（豆浆、油条）的大意"), ("业务：下午茶", "")]
     assert "「业务」已经有了这几块：选品；小程序；早点、早餐（豆浆、油条）。" in asked[0][1]
+    assert "下午茶" in asked[1][1] and "早餐" not in asked[1][1]  # 定稿的时候也不给它看
+
+
+def test_what_is_shown_is_compared_with_what_is_found(picking, monkeypatch):
+    """对手、战略这几样，摆着的和这次找来的一起交给定稿比，摆着的标出来；手挑过的那一样不用再找。找来的顶了它才拿掉，光说它不好、
+    没有换上别的（战略），照旧摆着。"""
+    pick, asked, saved = picking
+    found = [("对手", SAID["对手"][0]), ("对手", SAID["对手"][1]), ("长处", SAID["长处"][0]), ("风险", SAID["风险"][0])]
+    kept_before(monkeypatch, [
+        # 找来的头一句它已经抄了，还多一句。
+        before("对手", 7, f"{SAID['对手'][0]}……它们开门更早。", zh="译好的"),
+        before("长处", 7, by_hand=True), before("长处", 7, "店长都是从店员做起的。"), before("战略", 8),
+        before("战略", 7, "先把老店翻新。")], {8: (datetime(2025, 11, 5, tzinfo=UTC), CALL)})
+    monkeypatch.setattr(on_subjects, "prose", lambda _conn, _filing, *, every: PASSAGES)
+
+    def chosen(keep: list[str], drop: dict[str, str]) -> tuple[list[tuple], list[tuple]]:
+        asked.clear()
+        pick(reply(*found), json.dumps({
+            "keep": keep, "learn": {"A": "便利店抢早餐", "B": "城东快餐开在对面"}, "drop": drop}, ensure_ascii=False))
+        _table, _kind, row = saved[-1]
+        return ([(one["name"], one["zh"], gist) for one, gist in zip(row["words"], row["stats"]["kept"], strict=True)],
+                [(one["name"], one["why"]) for one in row["stats"]["left"]])
+
+    across, shop = ("对手", "", "城东快餐开在对面"), ("对手", "译好的", "便利店抢早餐")
+    rest = [*[("长处", "", "长处的大意")] * 2, *[("战略", "", "战略的大意")] * 2, ("风险", "", "")]
+    assert chosen(["B", "A", "C", "E"], {"D": "哪家都能说"}) == ([across, shop, *rest], [])
+    assert chosen(["B", "E"], {"A": "B 更明白", "C": "太笼统", "D": "哪家都能说"}) == (
+        [across, *rest], [("对手", "B 更明白")])
+
+    # 摆着的一处也没有的，是读过以后特意空的；业务随时可以添。
+    heads = [line for line in asked[1][1].splitlines() if line.startswith("## ")]
+    assert [head[3:5] for head in heads if head.endswith("（空着）")] == ["生意", "风险"] and len(heads) == 6
+    given = [line.partition("〕") for line in asked[1][1].splitlines() if "〕" in line]
+    assert [(mark[0], said) for mark, _, said in given] == [
+        ("A", f"对手（摆着）：{SAID['对手'][0]}……它们开门更早。"), ("B", f"对手：{SAID['对手'][1]}"),
+        ("C", "战略（摆着）：战略的原话。"), ("D", "战略（摆着）：先把老店翻新。"), ("E", f"风险：{SAID['风险'][0]}")]
+
+
+def test_only_papers_not_read_last_time_are_compared(picking, monkeypatch):
+    """上回读过的几份里讲对手、风险的，上回已经比过了，只有新出的几份里的才拿来比；业务随时可以添，点名重挑的都比。"""
+    pick, asked, saved = picking
+    found = reply(("对手", SAID["对手"][0]), ("风险", SAID["风险"][0]), ("业务：早餐", SAID["业务：早餐"][0]),
+                  ("业务：下午茶", SAID["业务：下午茶"][0]))
+    shown = [before("对手", 7), before("业务：早餐", 7)]
+    kept_before(monkeypatch, shown, {}, filings=[7])
+    pick(found)
+    assert SAID["业务：下午茶"][0] in asked[1][1]
+    assert not any(line in asked[1][1] for line in (SAID["对手"][0], SAID["风险"][0], SAID["业务：早餐"][0]))
+    assert [one["name"] for one in saved[0][2]["words"]] == ["对手", "业务：早餐", "业务：下午茶"]
+
+    asked.clear()
+    pick(found, again=True)
+    assert SAID["对手"][0] in asked[1][1] and SAID["风险"][0] in asked[1][1]
+
+    # 一处新的也没有，不用再问一遍留哪几处。
+    asked.clear()
+    pick(reply(("对手", SAID["对手"][0]), ("业务：早餐", SAID["业务：早餐"][0])))
+    assert len(asked) == 1
+    assert [(one["name"], one["said"]) for one in saved[-1][2]["words"]] == [
+        ("对手", "对手的原话。"), ("业务：早餐", "业务：早餐的原话。")]
+    assert saved[-1][2]["stats"]["kept"] == ["对手的大意", "业务：早餐的大意"]
+
+
+def test_what_was_taken_off_after_reading_does_not_come_back(picking, monkeypatch):
+    """读过以后拿掉的，重挑的时候又找来了也不要，下一回还记得；它只是找来的那处里的一句、答的是另一样，不算。"""
+    pick, asked, saved = picking
+    debts, leases = SAID["风险"][3], SAID["风险"][2]
+    off = {"name": "风险", "about": on_subjects.under({}, "风险"), "learn": ""}
+    refused = [{**off, "said": f"……{debts}", "why": f"{in_their_words.READ}拿掉的"},
+               {**off, "said": "两个大城市", "why": f"{in_their_words.READ}换掉的"},
+               {**off, "said": SAID["长处"][0], "why": f"{in_their_words.READ}拿掉的"}]
+    kept_before(monkeypatch, [], {}, left=[*refused, {**off, "said": SAID["风险"][0], "why": "哪家都能说"}])
+    pick(reply(*(("风险", say) for say in (debts, leases, SAID["风险"][0])), ("长处", SAID["长处"][0])))
+    assert debts not in asked[1][1]
+    assert [one["said"] for one in saved[0][2]["words"]] == [SAID["长处"][0], leases, SAID["风险"][0]]
+    assert saved[0][2]["stats"]["left"] == refused
 
 
 def test_a_new_prompt_keeps_only_what_was_picked_by_hand(picking, monkeypatch):
-    pick, _asked, saved = picking
-    kept_before(monkeypatch, [before("业务：选品", 7, by_hand=True), before("业务：早餐、早点", 7)], {},
-                version=on_subjects.VERSION - 1)
-    pick(reply(("业务：早餐", SAID["业务：早餐"][0])))
-    assert [one["name"] for one in saved[0][2]["words"]] == ["业务：选品", "业务：早餐"]
+    """说明改过以后从头挑：照旧说明挑的不留，读过的几份重新比，也没有哪一样是特意空的。"""
+    pick, asked, saved = picking
+    kept_before(monkeypatch, [
+        before("对手", 7), before("业务：选品", 7, by_hand=True), before("业务：早餐、早点", 7)], {},
+        filings=[7], version=on_subjects.VERSION - 1)
+    pick(reply(("战略", SAID["战略"][0]), ("业务：早餐", SAID["业务：早餐"][0])))
+    assert [one["name"] for one in saved[0][2]["words"]] == ["战略", "业务：选品", "业务：早餐"]
+    assert on_subjects.BLANK not in asked[1][1]
 
 
 def test_how_it_earns_picked_by_hand_is_not_replaced_by_the_model(picking, monkeypatch):
@@ -218,9 +298,9 @@ def test_a_new_annual_report_takes_over_what_it_says_again(picking, monkeypatch)
     # 数换了，中文重译。
     assert now["业务：咖啡"] == (7, 90, "We sell 960 kinds of coffee in 41 cities.", "", "业务：咖啡的大意")
     assert now["业务：会员"][0] == 5
-    # 今年的年报上回读过了的，不再为它看一遍。
-    names = ["战略", "业务：菜单", "业务：咖啡", "业务：会员"]
-    assert checked == [(names, PASSAGES), (names, [])] and row["filings"] == [7, 5]
+    # 今年的年报上回读过了的，不再为它看一遍，也不再从里面找战略。
+    names = ["业务：菜单", "业务：咖啡", "业务：会员"]
+    assert checked == [(["战略", *names], PASSAGES), (names, [])] and row["filings"] == [7, 5]
 
 
 def test_the_examples_are_in_the_form_they_ask_for():
