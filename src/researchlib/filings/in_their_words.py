@@ -357,9 +357,13 @@ def _named(item: Mapping) -> str:
     return " ".join(str(item.get("name") or "").split())
 
 
+def moved(said: str) -> bool:
+    """说的是哪一项收入、利润多了少了多少。"""
+    return any(all(part.search(line) for part in _MOVED) for line in _FULL_STOP.split(said))
+
+
 def _titled(one: Mapping) -> str:
-    moved = any(all(part.search(line) for part in _MOVED) for line in _FULL_STOP.split(one["said"]))
-    return f"{FIGURES if moved else ''}{one['name']}：{one['said']}"
+    return f"{FIGURES if moved(one['said']) else ''}{one['name']}：{one['said']}"
 
 
 class Picked(NamedTuple):

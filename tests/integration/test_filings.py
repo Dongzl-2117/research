@@ -1089,7 +1089,8 @@ def _earns_from_three_lines(conn, site, settings) -> Callable[[str], list[str]]:
     books = table("收入 | 5,000,000 | 4,000,000", "营业成本 | 3,000,000 | 2,600,000", "期内溢利 | 900,000 | 720,000")
     text = "\n\n".join((
         "## 业务概览", "公司主要从事潮流玩具的设计和销售。", "## 授权", f"{ROYALTY} Building blocks are sold at cost.",
-        "## 综合收益表", books, "## 收入", table(*lines, "收入总额 | 5,000,000 | 4,000,000")))
+        "## 综合收益表", books, "## 收入", table(*lines, "收入总额 | 5,000,000 | 4,000,000"),
+        "## 综合财务状况表", table("存货 | 700,000 | 500,000", "资产总额 | 9,000,000 | 8,000,000")))
     plain = site.runner
     site.runner = lambda *args, **more: replace(plain(*args, **more), body_md=text)
     site.rows = site.rows[:1]
@@ -1164,7 +1165,15 @@ def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site,
     assert shown("泡泡玛特怎么赚钱") == [at_cost, rows]
 
 
-def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings):
+def _asked_for(conn, settings, words: str, **within) -> list[tuple[int, str, tuple[str, ...]]]:
+    """点名要看财报的，最前面摆的几段：（哪一份, 摆出来的几句, 配的中文）。"""
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope = replace(Scope(source_ids=[source.id for source in sources]), **within)
+    found = retrieval.search_fragments(conn, words, scope, sources, limit=20).fragments
+    return [(one.article_id, excerpt(one, (), filing=True).text, one.zh) for one in found if one.asked]
+
+
+def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monkeypatch):
     """问一块业务，公司没有专讲它的一节、或者那一节是英文的：挑好存着、配好中文的几处里有讲它的，摆那一处。"""
     _earns_from_three_lines(conn, site, settings)
     (article_id,) = _ids(conn).values()
@@ -1196,6 +1205,22 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings):
     # 同一份文件里还有一处讲它的，一起摆。
     both = ("授权", ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。"), ("引流", at_cost, "积木按成本价卖。")
     assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
+    # 点名要看财报的，它也在数的前面，公司页上搜的一样；问收入多少的，只给数。
+    assert shown("泡泡玛特 积木", both[1]) == [at_cost]
+    for words, first in (("泡泡玛特财报 积木", [at_cost]), ("泡泡玛特2026年财报 积木", [at_cost]),
+                         ("财报 积木", [at_cost]), ("泡泡玛特财报 积木收入", [])):
+        within = {} if "泡泡玛特" in words else {"company_id": company}
+        *ahead, (_id, figures, _zh) = _asked_for(conn, settings, words, **within)
+        assert [said for _id, said, _zh in ahead] == first and "积木：2026年 500,000" in figures
+    # 问报表上一项的也只给数。
+    assert shown("泡泡玛特 存货", ("备货", at_cost, "存货里最多的是积木。")) == []
+    (_id, stock, _zh), = _asked_for(conn, settings, "泡泡玛特财报 存货")
+    assert "存货：2026年 700,000" in stock
+    # 讲收入、利润多了少了多少的，那里不摆：跟着的就是数。
+    assert shown("泡泡玛特 积木", both[1]) == [at_cost]
+    monkeypatch.setattr(in_their_words, "moved", lambda said: said == at_cost)
+    assert [said for _id, said, _zh in _asked_for(conn, settings, "泡泡玛特财报 积木")] == [figures]
+    assert shown("泡泡玛特 积木", both[1]) == [at_cost]
 
 
 def test_the_answers_picked_ahead_come_first(conn, site, settings):
@@ -1238,15 +1263,15 @@ def test_the_answers_picked_ahead_come_first(conn, site, settings):
     assert own(" 形象 风险") == [risk.replace("\n\n", "\n")]
 
     def named(words: str) -> list[tuple[int, str, tuple[str, ...]]]:
-        sources = enabled_sources(load_sources(settings.sources_path))
-        scope = Scope(source_ids=[source.id for source in sources])
-        found = retrieval.search_fragments(conn, f"泡泡玛特{words}", scope, sources, limit=20).fragments
-        return [(one.article_id, excerpt(one, (), filing=True).text, one.zh) for one in found if one.asked]
+        return _asked_for(conn, settings, f"泡泡玛特{words}")
 
-    # 提了「财报」的一样先用它们；说了哪一期、问了几样又没挑全的，照规则找。
+    # 提了「财报」的一样先用它们，只说年报的用年报里的；要好几年的、问了几样又没挑全的，照规则找。
     assert named("财报 竞争对手") == [(third, fairs, ()), (year, rivals, ())]
+    assert named("年报 竞争对手") == [(year, rivals, ())]
+    assert named("年报 发展战略") == [(year, copies, ("青石几周就仿一个，卖半价。",))]
     assert named("财报 发展战略") == [(year, copies, ("青石几周就仿一个，卖半价。",))]
-    assert named("2025年报 竞争对手") == named("财报 竞争对手 怎么赚钱")[:0] + [(year, rivals, ())]
+    assert named("2025年报 竞争对手") == [(year, rivals, ())] and named("2025年报 发展战略") == named("年报 发展战略")
+    assert named("近两年财报 竞争对手") == [(year, rivals, ())] and named("三季报 竞争对手 发展战略") == []
     (id_, said, _zh), *_ = named("财报 竞争对手 怎么赚钱")
     assert id_ == year and model in said and rivals in said and fairs not in said
     # 问库最先读的，是写着它们的那几段。
