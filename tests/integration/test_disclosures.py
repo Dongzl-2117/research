@@ -49,6 +49,10 @@ BOOK = """## 业务
 ### 我们的优势
 
 设计师愿意把新形象先给我们，靠的是独家授权和全国的机器人商店，这样的优势别人很难复制。
+
+### 机器人商店
+
+放在商场中庭和地铁站，一台占两平方米，补货的人一周来两次。
 """
 # 年报里挑出来的几章。主席报告那一段，三月的业绩公告里已经写过了。
 SAID_BEFORE = "二零二五年我们新开了一百二十家门店，把机器人商店放进机场和高铁站，单店收入比前一年多了一成。"
@@ -338,6 +342,9 @@ def test_a_document_is_found_by_its_name(conn, site, settings):
     assert title == book and "靠盲盒复购赚钱" in text
     title, text = _shown(conn, settings, "泡泡玛特招股书 价值观")[0]
     assert title == book and "不赚快钱" in text
+    # 问里面的一块，从专讲它的那一节摆起，别处带到它的往后；「泡泡招股书」说的也是这一本。
+    title, text = _shown(conn, settings, "泡泡招股书 机器人商店")[0]
+    assert title == book and "放在商场中庭和地铁站" in text and "独家授权" not in text
     assert [title for title, _text in _shown(conn, settings, "宁德时代 投资者问答")[:2]] == [newer, older]
     told = _shown(conn, settings, "宁德时代投资者问答 现金流为什么下降")[:2]
     assert [title for title, _text in told] == [newer, older]
