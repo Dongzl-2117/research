@@ -31,7 +31,7 @@ from itertools import chain, islice, zip_longest
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_books, ask_forms, embeddings
+from researchlib import ask_books, ask_forms, embeddings, products
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
 from researchlib.filings import RELATIONS, plain, series, title_parts
@@ -63,6 +63,7 @@ from researchlib.retrieval import (
     asked_filings,
     attach_context,
     cached_matcher,
+    in_its_words,
     mechanism_scores,
     official_ids,
     picked_by_company,
@@ -427,8 +428,10 @@ def _with_filings(
 def _reported(conn, query: Query, within: tuple) -> list[Passage]:
     """没说要看财报，问的是公司报的一个数、它为什么变（「特斯拉的毛利率为什么下降」）：搜「特斯拉财报 毛利率为什么下降」
     先摆的那一段也读。按相关度找，排在前面的是作者的文章；12-24 在线上试了 60 个这样的问题，14 个没读到这一段。
-    问的是它怎么赚钱、对手是谁的，读它自己讲这个的那几节。
+    问的是它怎么赚钱、对手是谁的，读它自己讲这个的那几节。写的是一样产品的（「山姆为什么赚钱」），读搜索页摆的那一段。
     """
+    if products.named(query.raw) and (own := in_its_words(conn, query, *within[:2])):
+        return [passage for fragment in own for passage in fragment.blocks]
     named = replace(query, raw=f"{query.raw} 财报")
     if told := _own_words(conn, named, within):
         return told

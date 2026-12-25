@@ -1295,23 +1295,30 @@ def test_the_answers_picked_ahead_come_first(conn, site, settings):
     assert named("财报 竞争对手") == [(year, rivals, ())]
 
 
-def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
-    """「泡泡玛特和腾讯的护城河」：一家摆一段，照问的先后，挑好存着的先用，没挑过的那家照规则找。"""
-    _annual_that_tells(site)
-    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
-    strong = next(text for name, text in ABOUT_ITSELF.items() if name.endswith("竞争力分析")).replace("\n\n", "\n")
-    filed = {
+def _filed(conn) -> dict[tuple[str, str], tuple[int, int]]:
+    """（哪家, 哪一期） → （文章号, 公司号）。"""
+    return {
         (row["name_zh"], row["external_id"].split(":", 1)[1]): (row["id"], row["company"]) for row in conn.execute(
             "SELECT a.id, a.external_id, c.id AS company, c.name_zh FROM articles a"
             " JOIN article_mentions m ON m.article_id = a.id JOIN companies c ON c.id = m.company_id"
             " WHERE a.source_id = %s AND m.depth = 'title'", (SOURCE,))}
 
-    def pick(name: str, *words: tuple[str, str, str]) -> None:
-        """替这家挑好存着的几处：（哪一样, 哪一期, 原话）。"""
-        in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
-            "company_id": filed[name, "2025-12-31:FY"][1], "version": 1, "filings": [], "status": "ok", "stats": {},
-            "words": [{"name": subject, "article_id": filed[name, period][0], "ord": 40, "title": "", "text": "",
-                       "said": said, "zh": ""} for subject, period, said in words]})
+
+def _pick(conn, company: str, *words: tuple[str, str, str], table=on_subjects) -> None:
+    """替这家挑好存着的几处：（哪一样, 哪一期, 原话）。"""
+    filed = _filed(conn)
+    in_their_words.save(conn, table.TABLE, table.KIND, {
+        "company_id": filed[company, "2025-12-31:FY"][1], "version": 1, "filings": [], "status": "ok", "stats": {},
+        "words": [{"name": name, "article_id": filed[company, period][0], "ord": 40, "title": "", "text": "",
+                   "said": said, "zh": ""} for name, period, said in words]})
+
+
+def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
+    """「泡泡玛特和腾讯的护城河」：一家摆一段，照问的先后，挑好存着的先用，没挑过的那家照规则找。"""
+    _annual_that_tells(site)
+    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
+    strong = next(text for name, text in ABOUT_ITSELF.items() if name.endswith("竞争力分析")).replace("\n\n", "\n")
+    filed = _filed(conn)
 
     def own(words: str) -> list[str] | None:
         return _in_its_words(conn, settings, words)
@@ -1321,7 +1328,7 @@ def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
 
     ours, theirs = "由自己的设计师长期打磨", "别家难以复制"
     sold = "增加。毛利率 45%"
-    pick("泡泡玛特", ("长处", "2025-12-31:FY", ours), ("长处", "2026-09-30:Q", sold))
+    _pick(conn, "泡泡玛特", ("长处", "2025-12-31:FY", ours), ("长处", "2026-09-30:Q", sold))
     assert len(own("泡泡玛特的护城河")) == 2
     whole = f"公司签下的形象{ours}，{theirs}。"
     for words in ("泡泡玛特和腾讯的护城河", "泡泡玛特、腾讯 护城河", "泡泡玛特的护城河比腾讯深吗",
@@ -1337,12 +1344,46 @@ def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
     year, other = filed["泡泡玛特", "2025-12-31:FY"][0], filed["腾讯", "2025-12-31:FY"][0]
     both = "泡泡玛特和腾讯财报 护城河"
     assert {(year, whole), (other, strong)} <= set(named(both)) and (year, strong) not in named(both)
-    pick("腾讯", ("长处", "2025-12-31:FY", theirs))
+    _pick(conn, "腾讯", ("长处", "2025-12-31:FY", theirs))
     assert {(year, whole), (other, whole)} <= set(named(both)) and (other, strong) not in named(both)
 
     # 通读过、没有像样的那家空着；两家都没有的，照规则找到的也不拿来顶。
-    pick("腾讯")
+    _pick(conn, "腾讯")
     assert own("泡泡玛特和腾讯的护城河") == [whole] and own("泡泡玛特和腾讯的竞争对手") is None
+
+
+def test_a_product_is_asked_about_without_its_company(conn, site, settings):
+    """「山姆为什么赚钱」没写公司名：讲它的在那家公司的财报里，照文件里的写法找，没讲到它的几处不拿来顶。"""
+    owned, metered = "星星人由签约的艺术家独家授权，别家拿不到。", "云业务按客户的用量收费。"
+    stuck, long = "云业务的客户要改写程序才能搬走。", "公司签下的形象由自己的设计师长期打磨，别家难以复制。"
+    _annual_that_tells(site, 业务情况=f"公司主要从事潮流玩具的设计和销售。\n\n{metered}",
+                       竞争力分析=f"{long}\n\n{owned}\n\n{stuck}")
+    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
+    note = _article(conn, settings, "潮玩", "星星人的护城河，要看这个形象能红多久。" * 4)
+    year = "2025-12-31:FY"
+    _pick(conn, "泡泡玛特", ("长处", year, long), ("长处", year, owned), ("对手", year, "青石玩具、绿叶积木"))
+    _pick(conn, "腾讯", ("长处", year, long), ("长处", year, stuck), ("生意", year, metered))
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    for words, said in {
+        "星星人的护城河": [owned], "泡泡玛特 星星人 护城河": [owned], "腾讯云的护城河": [stuck],
+        "腾讯云怎么赚钱": [metered], "星星人和腾讯云的护城河": [owned, stuck],
+        "腾讯云比星星人的护城河深吗": [stuck, owned],
+        # 没说过它的对手是谁；点了作者的是问作者；名单上的字嵌在别的词里的不算；两样中间写着别的，不是拿来比。
+        "星星人的竞争对手": [], "方伟怎么看腾讯云的护城河": [], "供应链家具的护城河": [], "星星人为什么能赢腾讯云": [],
+    }.items():
+        assert own(words) == said, words
+    assert own("泡泡玛特和腾讯云的护城河") == [f"{long}\n{owned}", stuck]
+    # 问怎么赚钱、凭什么赢，替这几样挑的几处都没讲到它，「公司自述」里有讲它的，摆那一处。问对手的不拿来顶。
+    assert own("星星人怎么赚钱") == []
+    _pick(conn, "泡泡玛特", ("独家", year, owned), table=in_their_words)
+    assert own("星星人怎么赚钱") == own("星星人") == [owned] and own("星星人的竞争对手") == []
+    # 问库最先读的是一样的那一段，后面才是作者的。
+    first, *others = _read(conn, settings, "星星人的护城河")
+    assert first.article_id == _filed(conn)["泡泡玛特", year][0] and owned in first.body
+    assert note in {one.article_id for one in others}
 
 
 def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):
