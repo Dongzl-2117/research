@@ -49,6 +49,7 @@ from researchlib import (
     ask_sources,
     ask_style,
     embeddings,
+    quote_blocks,
     speakers,
 )
 from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_choice
@@ -151,6 +152,19 @@ GUEST_PICKS = GUEST_RULES + """
 没有点名的，受访的人把生意讲得透，照样选。"""
 GUEST_CHECK = """
 题头写「王小明（李四 访谈）」的，说话的是受访的王小明。开头、小标题把它写成李四的看法的，改成王小明说的。"""
+
+# 资料里有作者整段引来的话时接在说明后面（行首的写法见 quote_blocks.noted）。
+QUOTED_RULES = """
+
+有的句子前面标着〔文中引自 Bloomberg〕〔文中引用〕：那是题头那位作者在文章里引来的别人的话，像媒体的报道、公司高管在
+电话会上说的。是谁说的，多半写在它前面一句（「CFO 在电话会上说：」）。交代是谁的看法，写说这句话的人，
+不能写成作者的看法。"""
+QUOTED_PICKS = QUOTED_RULES + """
+题目问作者怎么看的，选他自己写的那几句，不选他引来的。别的题目，引来的把生意讲得透，照样选，
+前面写着是谁说的那一句一起选上。"""
+QUOTED_CHECK = """
+标着〔文中引自 Bloomberg〕〔文中引用〕的句子，是作者引来的别人的话。开头、小标题把它写成作者的看法的，
+改成说这句话的人说的。"""
 
 EXPAND_PROMPT = """你在帮一个投资研究库做检索。把用户问题里的检索词扩成库里文章可能用的别的说法，
 再列出回答要在资料里找的要点。
@@ -266,21 +280,27 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str, voice: tu
     }
 
 
+def _said_by(passages: list[dict], guests: str, quoted: str) -> str:
+    """资料里有采访的、有作者整段引来的话的，各接上一条：谁说的写谁。"""
+    return "".join(
+        rule for name, rule in (("guest", guests), ("quoted", quoted)) if any(item.get(name) for item in passages))
+
+
 def _source_rules(passages: list[dict]) -> str:
-    """资料里有公司财报、有采访时接在说明后面的几条，没有是空的。写在句子旁边的几种用。"""
-    guests = GUEST_RULES if any(item.get("guest") for item in passages) else ""
+    """资料里有公司财报、有采访、有引来的话时接在说明后面的几条，没有是空的。写在句子旁边的几种用。"""
+    others = _said_by(passages, GUEST_RULES, QUOTED_RULES)
     filings = [item for item in passages if item.get("official")]
     if not filings:
-        return guests
+        return others
     english = FILING_ENGLISH if any(_ENGLISH.search(item["text"]) for item in filings) else ""
-    return guests + FILING_RULES + english + _paper_rules(filings)
+    return others + FILING_RULES + english + _paper_rules(filings)
 
 
 def _source_picks(passages: list[dict]) -> str:
     """同上，挑原文、排原文的两步用。"""
-    guests = GUEST_PICKS if any(item.get("guest") for item in passages) else ""
+    others = _said_by(passages, GUEST_PICKS, QUOTED_PICKS)
     filings = [item for item in passages if item.get("official")]
-    return guests + (FILING_PICKS + _paper_rules(filings) if filings else "")
+    return others + (FILING_PICKS + _paper_rules(filings) if filings else "")
 
 
 def _paper_rules(filings: list[dict]) -> str:
@@ -295,10 +315,20 @@ def _passages(conn, found: Retrieval, sources, settings: Settings, *, chronologi
     if chronological:
         items.sort(key=lambda p: (p.published_at is None, p.published_at, p.article_id, p.ord))
     voices = speakers.told_by(conn, [(passage.article_id, [passage.body]) for passage in items], sources)
-    return [
+    out = [
         _passage_dict(index, passage, sources_by_id, settings.display_timezone, voice)
         for index, (passage, voice) in enumerate(zip(items, voices, strict=True), start=1)
     ]
+    _mark_quoted(conn, out)
+    return out
+
+
+def _mark_quoted(conn, items: list[dict]) -> None:
+    """哪几行是作者引来的（quote_blocks.marks），连前后文一起认。补过前后文的再认一遍。"""
+    whole = ["\n".join(item[part] for part in ("before", "text", "after") if item.get(part)) for item in items]
+    found = quote_blocks.marks(conn, [(item["article_id"], text) for item, text in zip(items, whole, strict=True)])
+    for item, quoted in zip(items, found, strict=True):
+        item["quoted"] = quoted
 
 
 def _material(passages: list[dict]) -> str:
@@ -307,13 +337,21 @@ def _material(passages: list[dict]) -> str:
         head = f"[{item['n']}] 《{item['title']}》 {ask_sources.byline(item)} · {item['source']} · {item['date']}"
         if item["heading"]:
             head += f" · 章节：{item['heading']}"
-        body = item["text"]
-        if item.get("before"):
-            body = f"（上文）{item['before']}\n（命中段）{body}"
-        if item.get("after"):
-            body = f"{body}\n（下文）{item['after']}"
+        before, body, after = (_with_marks(item, part) for part in ("before", "text", "after"))
+        if before:
+            body = f"（上文）{before}\n（命中段）{body}"
+        if after:
+            body = f"{body}\n（下文）{after}"
         blocks.append(head + "\n" + body)
     return "\n\n".join(blocks) if blocks else "（没有召回到资料）"
+
+
+def _with_marks(item: dict, part: str) -> str:
+    """这一条的正文或者前后文，作者引来的几行行首写明引自哪里。"""
+    text = item.get(part) or ""
+    if not (found := item.get("quoted")):
+        return text
+    return "\n".join(quote_blocks.noted(line, found) + line for line in text.split("\n"))
 
 
 def _size(item: dict) -> int:
@@ -630,8 +668,8 @@ def _arranged(
             recheck += FIGURES_CHECK if figures else BOOKS_CHECK
         if recheck and ask_filings.paired(by_number[cut.n] for cut in arranged.cuts):
             recheck += FILING_CHECK
-        if recheck and any(by_number[cut.n].get("guest") for cut in arranged.cuts):
-            recheck += GUEST_CHECK
+        if recheck:
+            recheck += _said_by([by_number[cut.n] for cut in arranged.cuts], GUEST_CHECK, QUOTED_CHECK)
         try:
             _more_around(arranged, by_number, pages, widen)
             if recheck:
@@ -1321,6 +1359,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
 
         def widen(items: list[dict], extra_chars: int) -> None:
             ask_gather.widen(conn, sources, items, extra_chars, inside=scope.article_id is not None)
+            _mark_quoted(conn, items)
             conn.commit()
 
         def nearest(items: list[dict]) -> list[tuple[str, list[int]]]:

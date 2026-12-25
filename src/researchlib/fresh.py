@@ -8,7 +8,7 @@
 抓取脚本把本次导入的文章编号写进独立回执（``--receipt``），导入以后对这一来源新进来的几篇按顺序做：
 
 1. 识图（``--ocr``，跟着夜间任务的 NIGHTLY_OCR 开关）：只认这几篇里没认过的图，摘要和判断第一遍就读得到图里的字。
-2. 译制：其中的英文文章点名译（不避开高峰价）。
+2. 译制：其中的英文文章点名译（不避开高峰价），译完认一遍里面整段引来的话是谁的（``quote_blocks``，不调模型）。
 3. 判断：深入谈到公司的抽观点。
 4. 摘要。
 5. 段落打分：还没译完的英文文章先不打（译完以后只打中文块，免得英文块白打一遍），留给夜间。
@@ -84,6 +84,7 @@ def step_ocr(ids: list[int]) -> int:
 
 
 def step_translate(settings: Settings, ids: list[int], workers: int) -> int:
+    from researchlib import quote_blocks
     from researchlib.db import prepare
     from researchlib.translate import cli
     from researchlib.translate.service import list_pending_english
@@ -102,7 +103,13 @@ def step_translate(settings: Settings, ids: list[int], workers: int) -> int:
     for article_id in english:
         argv += ["--article-id", str(article_id)]
     print(f"译制：{len(english)} 篇英文文章")
-    return cli.main(argv)
+    code = cli.main(argv)
+    conn = prepare(settings)
+    try:
+        quote_blocks.refresh(conn)
+    finally:
+        conn.close()
+    return code
 
 
 def step_views(settings: Settings, ids: list[int], authors: dict[str, str], workers: int) -> int:
