@@ -23,7 +23,7 @@ OWNED = """
 京东：京喜、七鲜=七鲜超市、达达、Joybuy
 百度：萝卜快跑（Apollo Go）、文心一言=文心大模型（文心）、爱奇艺、昆仑芯、百度智能云（智能云）
 网易：网易云音乐（云音乐）、网易有道（有道）、网易严选（严选）、梦幻西游、大话西游、蛋仔派对、逆水寒、燕云十六声
-网易：第五人格、漫威争锋=Marvel Rivals
+网易：第五人格、漫威争锋=Marvel Rivals、网易新闻、网易邮箱、有道词典笔（词典笔）
 小米：米家、SU7、YU7、红米=Redmi、玄戒、MiMo
 快手：可灵=Kling
 哔哩哔哩：三国：谋定天下=谋定天下=三谋（三国）
@@ -34,7 +34,7 @@ OWNED = """
 安踏体育：FILA=斐乐、迪桑特=Descente、可隆=Kolon、亚玛芬=Amer Sports、狼爪=Jack Wolfskin
 安踏体育：始祖鸟=Arc'teryx（Amer Sports、亚玛芬）、萨洛蒙=Salomon（Amer Sports、亚玛芬）
 海尔智家：卡萨帝=Casarte、GE Appliances=GEA
-美的集团：库卡=KUKA、COLMO、小天鹅、华凌
+美的集团：库卡=KUKA、COLMO、小天鹅、华凌、安得智联、威灵、科陆电子、万东医疗
 格力电器：晶弘
 携程：去哪儿、天巡=Skyscanner、Trip.Biz
 贝壳：链家、德佑、圣都、省心租、贝好家
@@ -55,6 +55,7 @@ OWNED = """
 微软：动视暴雪=动视=Activision Blizzard、Bing=必应
 谷歌：YouTube=油管、谷歌云=Google Cloud=GCP、Waymo、Gemini、TPU、Google Play
 谷歌：AI Mode=AI 模式、AI Overviews=AI 概览、Google One、Google Maps=谷歌地图、Chrome
+谷歌：AdMob、AdSense、Wiz、Universal Cart
 Meta：Instagram、WhatsApp、Reels、Threads、Reality Labs、Messenger、Llama、Muse、Quest=Meta Quest、Ray-Ban=雷朋
 亚马逊：AWS=亚马逊云=Amazon Web Services、Prime会员=Amazon Prime（Prime）、FBA（亚马逊物流）
 英伟达：CUDA、NVLink、GeForce、Vera Rubin=Rubin、Blackwell、InfiniBand、Spectrum-X、Mellanox
@@ -74,6 +75,7 @@ Meta：Instagram、WhatsApp、Reels、Threads、Reality Labs、Messenger、Llama
 奈飞：怪奇物语=Stranger Things、猎魔女团=KPop Demon Hunters、鱿鱼游戏=Squid Game
 伯克希尔：GEICO=盖可、BNSF、PacifiCorp、Clayton Homes=克莱顿房屋、喜诗糖果=喜诗=See's Candies
 伯克希尔：路博润=Lubrizol、精密铸件=Precision Castparts、NetJets、金霸王=Duracell、OxyChem、冰雪皇后=Dairy Queen
+伯克希尔：本杰明摩尔=Benjamin Moore、伊斯卡=Iscar（IMC）、鲜果布衣=Fruit of the Loom、Forest River、HomeServices
 """
 
 
