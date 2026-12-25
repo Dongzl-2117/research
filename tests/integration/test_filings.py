@@ -431,6 +431,32 @@ def test_questions_about_what_people_think_leave_filings_out(conn, site, setting
     assert SOURCE in {item.source_id for item in on_page.fragments}
 
 
+def test_a_question_without_a_word_to_look_up_reads_no_filings(conn, site, settings):
+    """「怎么判断一家公司」里没有能找的词，整句照意思找，问的是道理：财报里「本公司」怎么怎么的，意思再近也不读。"""
+    everyone, _, sources = _notes_and_many_filings(conn, site, settings)
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+
+    def embed(texts):
+        return [[1.0, 0.5 if "仓库里的存货" in text else 0.0] + [0.0] * (embeddings.DIM - 2) for text in texts]
+
+    embeddings.use_embedder(embed)
+    try:
+        embeddings.backfill(conn)
+        conn.commit()
+
+        def read(text, scope=everyone):
+            return {item.source_id for item in retrieval.retrieve(conn, text, scope, sources).passages}
+
+        for text in ("怎么判断一家公司", "什么是好公司"):
+            assert read(text) and SOURCE not in read(text), text
+        # 写了能找的词的，两边都读；公司页上问的是这一家，也读它的财报；只在财报里找的照旧。
+        assert SOURCE in read("存货怎么判断")
+        assert SOURCE in read("怎么判断一家公司", replace(everyone, company_id=company))
+        assert read("怎么判断一家公司", Scope(source_ids=[SOURCE])) == {SOURCE}
+    finally:
+        embeddings.use_embedder(None)
+
+
 def test_the_newest_filing_comes_first_and_years_mean_the_reporting_year(conn, site, settings):
     site.rows = [
         site.row("截至二零二四年十二月三十一日止年度業績公告", "末期業績", "26/03/2025 12:01", "a.pdf"),

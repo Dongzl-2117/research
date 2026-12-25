@@ -147,6 +147,10 @@ def test_questions_about_views_do_not_look_in_filings():
     assert _views_only(scope, replace(ASKED, overview=True), OFFICIAL).source_ids == ["notes"]
     assert _views_only(scope, replace(ASKED, author_intent=True), OFFICIAL).source_ids == ["notes"]
     assert _views_only(scope, ASKED, OFFICIAL) is scope
+    # 「怎么判断一家公司」整句照意思找，问的是道理。公司页上这么问，问的是这一家，它的财报照找。
+    whole, on_page = replace(ASKED, whole=True), replace(scope, company_id=3)
+    assert _views_only(scope, whole, OFFICIAL).source_ids == ["notes"]
+    assert _views_only(on_page, whole, OFFICIAL) is on_page
     # 读者只选了财报，或者打开了一份财报在里面找。
     for chosen in (Scope(source_ids=["filings"]), replace(scope, article_id=7)):
         assert _views_only(chosen, replace(ASKED, overview=True), OFFICIAL) is chosen
