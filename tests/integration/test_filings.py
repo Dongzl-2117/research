@@ -1218,9 +1218,10 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
         assert shown("泡泡玛特的积木的竞争对手", (part, at_cost, listed), table=on_subjects) == []
         asked = _asked_for(conn, settings, "泡泡玛特财报 积木怎么赚钱")
         assert [said for _id, said, _zh in asked if at_cost in said] == found
-    # 问的是财报里报的一个数，小标题就叫它的才摆；切成两个词的（「积木」「收入」），小标题里得连着写。
+    # 问的是财报里报的一个数，小标题就叫它的才摆；切成两个词的（「积木」「收入」），小标题里得连着写。问它增长的不摆。
     for asked, part, found in (
             ("员工", "业务：员工、伙伴", [at_cost]), ("员工", "业务：员工培训", []), ("员工", "长处", []),
+            ("员工 增长", "业务：员工", []), ("积木 增长", "业务：积木", []),
             ("积木收入", "业务：积木收入", [at_cost]), ("积木收入", "业务：积木、收入", []),
             ("积木收入", "业务：积木", [])):
         assert shown(f"泡泡玛特 {asked}", (part, at_cost, "员工买积木，按成本价算。"), table=on_subjects) == found

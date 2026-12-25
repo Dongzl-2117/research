@@ -1859,11 +1859,11 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     if plain.asks_a_number(rest := _besides(said, subjects)):
-        # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。
-        # 「净利息收入」切成了两个词，小标题里得连着写。
-        groups = _part(query, rest)
-        groups = groups if len(groups) < 2 else [(1.0, ["".join(rest.split())])]
-        return _kept_about(conn, query.companies[0], groups, said, _papers_of(
+        # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。小标题要
+        # 和问的一字不差：「净利息收入」切成了两个词；「Azure 增长」问的是增长，讲 Azure 按什么收钱的答不上。
+        asked = "".join(rest.split())
+        groups = [one for one in _part(query, rest) if asked.casefold() in map(str.casefold, one[1])]
+        return _kept_about(conn, query.companies[0], groups or [(1.0, [asked])], said, _papers_of(
             conn, query.companies, scope, official, QUOTED_FROM), tables=(on_subjects.TABLE,), called=True)
     if general:
         things = [[query.raw[start:end], *forms] for start, end, _owner, forms in products.named(query.raw)]
