@@ -83,3 +83,14 @@ def test_every_paragraph_of_a_pasted_page_is_marked_for_the_model():
     signed = {"kind": "text", "blocks": [*page["blocks"], {"type": "text", "text": "方伟看十年"}]}
     assert pictured.pages([signed], OWNERS) == []
     assert pictured.note([], "方伟") == ""
+
+
+def test_a_nickname_in_letters_speaks_for_him_but_does_not_sign_a_page():
+    """他在微信读书里叫「Rey」（来源配置的 picture_names）：帖子里 Rey 说的是他说的；书摘卡片上印着 Rey，字是书里的。"""
+    owners = (*OWNERS, "Rey", "Rey ♡")
+    said = {"kind": "post", "blocks": [_message("Rey ♡", "货架上的东西越少，进价就越低")]}
+    card = {"kind": "text", "blocks": [{"type": "text", "text": text} for text in (
+        "Rey", "摘录于 2025/4/7", "便宜的时候没有人敢买，敢买的人已经没有钱了。")]}
+    assert pictured.label("货架上的东西越少，进价就越低", [said], owners) == ""
+    assert pictured.label("货架上的东西越少，进价就越低", [said], OWNERS) == "图片里「Rey ♡」说的"
+    assert pictured.label("便宜的时候没有人敢买", [card], owners) == "图片里的字"

@@ -18,6 +18,7 @@ from researchlib.ocr_units import (
     paragraphs,
     parse_reply,
     stitch,
+    unsigned,
 )
 from researchlib.wechat_dialogue import relabel_host
 
@@ -162,6 +163,35 @@ def test_author_accounts_are_the_author_only_when_the_source_is_known():
     # 别的来源按它自己的名字认，之后由 relabel_host 换成作者名。
     other = _units(_msg("先看现金流", "老船长"), _msg("同意", "王小明"))
     assert format_blocks(other["blocks"], owners=("乘风破浪", "老船长")) == "方伟：先看现金流\n\n王小明：同意"
+
+
+def test_a_book_card_is_the_books_words_not_a_message_from_whoever_saved_it():
+    """书摘卡片印着摘抄的人的网名，字是书里的。模型认成他发的一条消息时改回一段字，不然书里的话成了作者说的。"""
+    saved = {"type": "text", "text": "摘录于 2025/4/7"}
+    book = {"type": "text", "text": "/ 慢生意 · 06 方向"}
+    table = {"type": "table", "rows": [["快", "慢"], ["三年", "十年"]]}
+    card = _units(saved, _msg("好生意不怕慢，怕的是方向反了。", "Rey"), table, book)
+    assert format_blocks(card["blocks"], owners=("方伟", "Rey")) == (
+        "摘录于 2025/4/7\n\n好生意不怕慢，怕的是方向反了。\n\n快 | 慢\n三年 | 十年\n\n/ 慢生意 · 06 方向"
+    )
+    # 几个人在说话的是聊天；先说几句、再附上卡片的是帖子：谁说的照旧。
+    chat = _units(saved, _msg("这本书值得读", "王小明"), _msg("读到第六章了", me=True))
+    assert format_units(chat) == "摘录于 2025/4/7\n\n王小明：这本书值得读\n\n方伟：读到第六章了"
+    words = {"type": "text", "text": "好生意不怕慢，怕的是方向反了。"}
+    post = _units(_msg("这一章我读了三遍", "Rey"), saved, words, book)
+    assert format_blocks(post["blocks"], owners=("方伟", "Rey")) == (
+        "方伟：这一章我读了三遍\n\n摘录于 2025/4/7\n\n好生意不怕慢，怕的是方向反了。\n\n/ 慢生意 · 06 方向"
+    )
+
+
+def test_only_the_names_changed_when_the_text_without_them_is_the_same():
+    units = _units(_msg("先看现金流", me=True), _msg("再看负债：越少越好", "Rey"), _msg("同意", "王小明"))
+    before = format_blocks(units["blocks"], owners=("方伟",))
+    after = format_blocks(units["blocks"], owners=("方伟", "Rey"))
+    assert before == "方伟：先看现金流\n\n网友「Rey」：再看负债：越少越好\n\n王小明：同意"
+    assert after == "方伟：先看现金流\n再看负债：越少越好\n\n王小明：同意"
+    assert unsigned(before, [units]) == unsigned(after, [units])
+    assert unsigned(before.replace("负债", "毛利"), [units]) != unsigned(after, [units])
 
 
 def test_quote_comes_before_the_reply_and_is_written_once():

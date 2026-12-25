@@ -35,6 +35,8 @@ class Source:
     min_chars: int = 0
     # 星主在平台上的其他显示名（星球昵称）。发帖人是 author 或这些名字的算原创，不当网友帖。
     poster_names: tuple[str, ...] = ()
+    # 作者在他贴的截图里还用过的名字（微信、微信读书、群昵称）。只用来认图里哪几句是他说的，不用来认帖子和评论是谁发的。
+    picture_names: tuple[str, ...] = ()
     # 星主在平台上的账户 ID（知识星球的 user_id）。写了以后，带发帖人 ID 的帖子只按 ID 认星主，
     # 昵称再像也不算；没有 ID 的旧帖才按昵称（author、poster_names 完全相等）认。
     owner_ids: tuple[str, ...] = ()
@@ -82,6 +84,7 @@ def load_sources(path: Path) -> list[Source]:
                 timeline=_timeline_flag(item, kind, source_id),
                 min_chars=int(item.get("min_chars") or 0),
                 poster_names=_names(item, "poster_names", source_id),
+                picture_names=_names(item, "picture_names", source_id),
                 owner_ids=_owner_ids(item, source_id),
                 ghid=str(item.get("ghid") or "").strip(),
                 wechat_nickname=str(item.get("wechat_nickname") or "").strip(),
@@ -168,15 +171,17 @@ def sync_sources(conn, sources: list[Source]) -> None:
     for source in sources:
         conn.execute(
             """
-            INSERT INTO sources (id, name, author, kind, enabled, description, poster_names)
-            VALUES (%(id)s, %(name)s, %(author)s, %(kind)s, %(enabled)s, %(description)s, %(poster_names)s)
+            INSERT INTO sources (id, name, author, kind, enabled, description, poster_names, picture_names)
+            VALUES (%(id)s, %(name)s, %(author)s, %(kind)s, %(enabled)s, %(description)s, %(poster_names)s,
+                    %(picture_names)s)
             ON CONFLICT (id) DO UPDATE SET
               name = EXCLUDED.name,
               author = EXCLUDED.author,
               kind = EXCLUDED.kind,
               enabled = EXCLUDED.enabled,
               description = EXCLUDED.description,
-              poster_names = EXCLUDED.poster_names
+              poster_names = EXCLUDED.poster_names,
+              picture_names = EXCLUDED.picture_names
             """,
             {
                 "id": source.id,
@@ -186,6 +191,7 @@ def sync_sources(conn, sources: list[Source]) -> None:
                 "enabled": source.enabled,
                 "description": source.description,
                 "poster_names": list(source.poster_names),
+                "picture_names": list(source.picture_names),
             },
         )
     conn.execute(
