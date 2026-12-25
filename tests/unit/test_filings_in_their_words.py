@@ -176,6 +176,15 @@ def test_a_long_quote_is_sent_back():
     assert not kept and wrong == [f"「{name}」抄得太长，只留最说明问题的一两句" for name in ("开店", "仓储")]
 
 
+def test_a_row_of_a_table_is_sent_back():
+    """讲为什么的那一列写成了句子，这一行就混在成句的话里：单摆出来读不懂。只抄原因那半句的可以。"""
+    why = "主要系牛肉涨价，加上新开的店还没回本。"
+    row = f"利润总额_本报告期：变动比例（%） -56.65；主要原因 1、{why}"
+    kept, wrong, _points = checked(reply(("利润", 1, row), ("牛肉涨价", 1, why)), [passage(row)])
+    assert [one["said"] for one in kept] == [f"……{why}"]
+    assert wrong == ["「利润」抄的是表格里的一行，单摆出来读不懂，要抄成句的话"]
+
+
 @pytest.mark.parametrize("said", [
     "", "没有合适的", "[]", '{"list": "没有"}', '{"list": [3, null, {"point": "钱从哪来", "found": "没有"}]}',
     '{"list": [{"point": " ", "found": [{"name": "收费", "at": 1, "say": "该模式行之有效。"}]}]}', '{"words": [3]}'])
