@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.ask_quotes import squash
-from researchlib.filings import NAME_ROW, PROSPECTUS, metric, name_above, payout, row, series
+from researchlib.filings import CALL, NAME_ROW, RELATIONS, TALK, metric, name_above, payout, row, series
 from researchlib.filings.accounts import TOTALS, figures, item, rows
 
 # 农夫山泉、泡泡玛特的利润表上，收入叫「收益」。同一份里「其他收益」「全面收益」说的还是别的，只认这几种写法。
@@ -71,7 +71,7 @@ _COUNT_IS = re.compile(
 _ADDED = re.compile(r"增|减|新|开(?!支)|(?<!相)关|new\b|net\b|open|clos|add|transfer|convert")
 _HOLDS = re.compile(r"截至|拥有|超过|设有|\b(?:had|have|operate|employ|more than|over|as of|at the end)\b", re.I)
 _IN_ALL = re.compile(r"全球|共有?|合[共计]|总[数计]|worldwide|global|\btotal|\bcountries", re.I)
-_FIGURE = re.compile(
+FIGURE = re.compile(
     r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d"
     r"|周转[^。；]{0,45}?(?<![\d.月])\d[\d.]*+\s?[天日]")
 CHANGE = re.compile(
@@ -247,7 +247,7 @@ def about(groups: Groups) -> Groups:
 
 
 def as_one(groups: Groups, said: str, papers: Iterable[Sequence[Mapping]]) -> Groups:
-    """「智能硬件」「机器人商店」切成了两个词，问的是一样东西：招股书里常常连着写的，照连着的找。said 是问的那几个字。
+    """「智能硬件」「机器人商店」切成了两个词，问的是一样东西：文件里常常连着写的，照连着的找。said 是问的那几个字。
 
     分开找，小米的「智能硬件」挑中的是「智能手机……其他硬件产品的保修」。只有一段碰巧连着写了、小标题里也没有的，还分开找：
     快手的「用户社区」只在讲对手的时候带过一次。当面说的话松，问答和逐字稿不这样找：问宁德时代「海外建厂」，答的是匈牙利
@@ -256,7 +256,7 @@ def as_one(groups: Groups, said: str, papers: Iterable[Sequence[Mapping]]) -> Gr
     whole = "".join(forms[0] for _weight, forms in groups).casefold()
     if len(groups) < 2 or whole not in said.casefold():
         return groups
-    chunks = [chunk for paper in papers for chunk in paper if series(chunk["title"])[1] == PROSPECTUS]
+    chunks = [chunk for paper in papers for chunk in paper if series(chunk["title"])[1] not in (RELATIONS, CALL, TALK)]
     if (sum(whole in chunk["body"].casefold() for chunk in chunks) < 2
             and not any(whole in (chunk["heading"] or "").casefold() for chunk in chunks)):
         return groups
@@ -277,7 +277,7 @@ def footnote(line: str) -> bool:
     """页脚的注。写着搜的词，单独摆出来却不知道在注哪一句。讲为什么变了、变了多少的（_CHANGED）不算。"""
     return (
         _FOOTNOTE.match(line) is not None and not ((cells := row(line)) and cells.values)
-        and not (_CHANGED.search(line) and (CAUSE.search(line) or _FIGURE.search(line)))
+        and not (_CHANGED.search(line) and (CAUSE.search(line) or FIGURE.search(line)))
     )
 
 
@@ -775,7 +775,7 @@ def _worth(
         lead = max(lead, 0.6)
     why = CAUSE.search(said) is not None
     told = 0.1 * why
-    if _FIGURE.search(said):
+    if FIGURE.search(said):
         change = CHANGE.search(said) is not None and not _LAST_QUARTER.search(said)
         sales = only is None and _SALES.match(line, start + after) is not None
         told += 0.1 + 0.1 * change + 0.1 * why + 0.1 * sales

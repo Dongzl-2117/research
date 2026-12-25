@@ -267,6 +267,28 @@ def test_the_annual_report_tells_first_and_the_prospectus_what_is_left(conn, sit
     assert {article for article, _said in ahead("泡泡玛特 财报")} == {filing}
 
 
+def test_a_report_named_with_one_business_opens_with_how_it_works(conn, site, settings, monkeypatch):
+    """「泡泡玛特财报 会员」：业绩公告里只有数，讲怎么做的那一节在年报里。先摆那一节，再摆数；问的就是数的，照旧。"""
+    numbers = "会员收入为人民币 9 亿元，同比增长 31%，主要由于注册会员人数增加。"
+    filing = _announced(conn, numbers)
+    how = "会员买一次攒一次积分，积分换限定款，一年买六次以上的占了一半销售额。"
+    monkeypatch.setattr(site, "runner", lambda kind, _payload, _url: papers.Text(
+        f"{YEARLY}\n### 会员\n\n[〔第 40 页〕](https://example.org/2025.pdf#page=40)\n\n{how}\n", 600, "我们卖玩具。"))
+    site.yearly = [("23/04/2026", "2025.pdf")]
+    site.crawl(conn, kinds=[KINDS[ANNUAL]])
+    annual = _stored(conn)["09992:annual:2025"]["id"]
+
+    def ahead(words: str) -> list[tuple[int, str]]:
+        found = _searched(conn, settings, words).fragments
+        return [(item.article_id, excerpt(item, (), filing=True).text) for item in found if item.asked]
+
+    for words in ("泡泡玛特财报 会员", "泡泡玛特年报 会员"):
+        assert ahead(words) == [(annual, how), (filing, numbers)], words
+    assert ahead("泡泡玛特年报 会员体系")[0] == (annual, how)
+    for words in ("泡泡玛特财报 会员收入多少", "泡泡玛特财报 会员收入为什么增长", "泡泡玛特三季报 会员"):
+        assert annual not in {article for article, _said in ahead(words)}, words
+
+
 def test_slides_are_put_aside_and_failures_are_tried_three_times(conn, site):
     site.slides, site.broken = {"1225000001.PDF"}, {"book.pdf"}
     first = site.crawl(conn)
