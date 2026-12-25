@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from researchlib import embeddings, quote_chinese, rerank, speakers
+from researchlib import embeddings, quote_blocks, quote_chinese, rerank, speakers
 from researchlib.ask import mark_interrupted
 from researchlib.attachments import TYPES as FILE_TYPES
 from researchlib.chunks import relabel_ocr_chunks_if_needed
@@ -124,6 +124,11 @@ def _background_upkeep(settings: Settings) -> None:
     except Exception as exc:
         logger.exception("后台给作者的英文原话配中文失败，可以手动跑 research-quote-chinese")
         failed.append(f"给作者的英文原话配中文（{exc}），可以手动跑 research-quote-chinese")
+    try:
+        quote_blocks.refresh_in_background(settings)
+    except Exception as exc:
+        logger.exception("后台认文章里整段引来的话失败，可以手动跑 research-quote-blocks")
+        failed.append(f"认文章里整段引来的话（{exc}），可以手动跑 research-quote-blocks")
     try:
         speakers.refresh_in_background(settings)
     except Exception as exc:

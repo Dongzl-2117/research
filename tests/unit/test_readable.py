@@ -885,6 +885,18 @@ def test_a_paragraph_with_little_left_is_read_to_its_end():
     assert "预计" not in readable.excerpt([today + "中间还有很多话。" * 20 + then], gold).text
 
 
+def test_the_line_that_says_who_is_talking_comes_along():
+    """「店长在开业那天说：」单独一行，后面才是他说的话：只摆后面的，读者不知道是谁说的。"""
+    umbrella = [(1.0, ("伞",)), (1.0, ("车站",))]
+    said = "我们把车站的铺面退掉了一大半，租金省下来，伞就能卖得便宜，因为来买伞的人只看哪家离出站口最近。" * 3
+    lines = ["去年雨下得少，这家店的生意不好做。" * 6, "租约到期那天，店长王小明这样解释：", said,
+             "后来他又开了两家。" * 20]
+    assert readable.excerpt(lines, umbrella).text == f"{lines[1]}\n{said}"
+    # 前一行说完了的，照旧不带。
+    lines[1] = "租约到期那天，店里还有很多伞。"
+    assert readable.excerpt(lines, [(1.0, ("车站",))]).text == said
+
+
 PARTS = [
     "开市客的货架很高，灯没有几盏，纸箱拆开就卖。周末停车要排队，很多人推着两辆车结账。",
     "附近的超市这两年关了几家，剩下的也在改。有的学它卖大包装，有的学它收会员费，学得都不太像。",

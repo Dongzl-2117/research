@@ -660,9 +660,10 @@ def _grow(parts: _Parts, core: tuple[int, int], size: int) -> tuple[int, int]:
         return _asked(said[index - 1]) and (same or index - 1 in parts.spoken)
 
     # 一段话从头开始最好读；接着上一句说的、答上一句问的、从半句上起的，多超一点也把前面的带上：
-    # 「涨了 25%」前面是「你知道美国的物价五年涨了多少吗？」。「3、……」就是开头，前面是另一条。
+    # 「涨了 25%」前面是「你知道美国的物价五年涨了多少吗？」。前一句停在冒号上的（「他在电话会上说：」）也带，不然不知道
+    # 是谁说的。「3、……」就是开头，前面是另一条。
     while first and first not in opens and not counted(said[first]):
-        needs = half(first - 1) or leans(said[first]) or questioned(first)
+        needs = half(first - 1) or leans(said[first]) or questioned(first) or first - 1 in parts.colons
         start = opening(first - 1)
         if not (needs or every[first].line == every[first - 1].line) or start in asides or not fits(
             start, last, size * (1.3 if needs else 1)

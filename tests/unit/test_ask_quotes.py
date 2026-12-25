@@ -390,6 +390,23 @@ def test_a_guests_words_are_not_the_authors():
     assert wrong("Thompson 说会员费几乎全是利润[1][2]。", guest, own) == []
 
 
+def test_what_the_author_quotes_is_not_his_own_view():
+    """作者整段引来的报道，写成他的看法算对不上；写清楚是谁的报道、是他引的不算。"""
+    item = {**PASSAGES[0], "author": "Ben Thompson", "borrowed": "文中引自 Bloomberg"}
+
+    def wrong(text: str, *items: dict) -> list[str]:
+        _text, issues = quotes.review(text, list(items), ["Ben Thompson", "方伟"], given="Thompson 怎么看会员店")
+        return [problem for issue in issues for problem in issue["wrong"]]
+
+    said = "标的出处是Ben Thompson在文章里引来的别人的话（文中引自 Bloomberg），不是Ben Thompson自己说的"
+    assert wrong("Thompson 认为会员费几乎全是利润[1]。", item) == [said]
+    for right in ("彭博报道说，会员费几乎全是利润[1]。", "Thompson 引彭博的报道说，会员费几乎全是利润[1]。",
+                  "Thompson 引用了彭博：会员费几乎全是利润[1]。", "会员费几乎全是利润[1]。"):
+        assert wrong(right, item) == [], right
+    own = {**PASSAGES[0], "n": 2, "author": "Ben Thompson"}
+    assert wrong("Thompson 认为会员费几乎全是利润[1][2]。", item, own) == []
+
+
 def test_authors_dates_style_and_headings():
     assert _problems("段永平说会员费几乎全是利润[1]。") == ["标的出处不是段永平写的"]
     assert _problems("2025 年 3 月 5 日他算过这笔账[1]。") == ["日期 2025 年 3 月 5 日和标的出处对不上"]

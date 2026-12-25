@@ -420,6 +420,17 @@ def test_the_lead_is_checked_against_what_the_reader_sees_only():
     assert seen["n"] == 1 and seen["text"] == page.cuts[0].text and seen["before"] == seen["after"] == ""
 
 
+def test_a_piece_that_is_all_quoted_is_told_apart_from_his_own_words():
+    """整处都在作者引来的那一行里，从中间摘起的也算；带着他自己写的一句的不算。"""
+    item = _item(3, SHOP, quoted=[{"from": "文中引自 晨伞报", "starts": "我家楼下的青石洗衣开了两年"}])
+    pages = _pages(item)
+    for picked, borrowed in ((_pick(3, 3, 4), "文中引自 晨伞报"), (_pick(3, 4, 5), "")):
+        [seen] = arrange.evidence(arrange.settle(_reply(("工资", [picked])), pages), {3: item}, pages)
+        assert seen["borrowed"] == borrowed
+    rows = arrange.material([item], pages, {}).split("\n")
+    assert [at for at, row in enumerate(rows) if "｜〔文中引自 晨伞报〕" in row] == [2, 3, 4]
+
+
 def test_sentences_that_do_not_hold_are_dropped_and_missing_marks_are_filled_in():
     page, _pages_, _items = _two()
     lead = "一家店一年剩下 9 万[1]。开店的老板多半只有三五家店，请不起修理工。他们很有理想。"

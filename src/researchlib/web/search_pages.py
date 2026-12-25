@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_gather, ask_wait, embeddings, readable, rerank, speakers
+from researchlib import ask_forms, ask_gather, ask_wait, embeddings, quote_blocks, readable, rerank, speakers
 from researchlib.filings import on_request, series
 from researchlib.filings.topic import answered, footnote, written
 from researchlib.financial_evidence import numeric_signature
@@ -282,11 +282,13 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
             own = in_its_words(conn, found.query, found.scope, official)
             found, laid = _with_its_words(found, laid, own, official)
         laid = _apart(laid, official)
-    heard = list(zip(laid, speakers.told_by(
-        conn, [(fragment.article_id, shown.pieces) for fragment, shown in laid], sources), strict=True))
+    heard = list(zip(
+        laid,
+        speakers.told_by(conn, [(fragment.article_id, shown.pieces) for fragment, shown in laid], sources),
+        quote_blocks.credits(conn, [(fragment.article_id, shown.lines) for fragment, shown in laid]), strict=True))
     if len(found.scope.source_ids) < len(scope.source_ids):
-        # 点名问哪位作者怎么看的，采访里别人说的排在他自己说的后面。
-        heard.sort(key=lambda one: (_kind(one[0][0]), one[1][1]))
+        # 点名问哪位作者怎么看的，采访里别人说的、整段引别人的，排在他自己说的后面。
+        heard.sort(key=lambda one: (_kind(one[0][0]), one[1][1] or one[2].whole))
     titles = display_titles(
         conn,
         [{"id": f.article_id, "source_id": f.source_id, "title": f.title, "published_at": f.published_at}
@@ -308,9 +310,9 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "to_fetch": _to_fetch(conn, sources, found.query),
         "view": "passage",
         "passages": [
-            said(fragment, shown, titles[fragment.article_id], by_id[fragment.source_id], zone, voice,
+            said(fragment, shown, titles[fragment.article_id], by_id[fragment.source_id], zone, voice, credit,
                  more="" if inside else "/search?" + _query_string(**{**base, "article": fragment.article_id}))
-            for (fragment, shown), voice in heard
+            for (fragment, shown), voice, credit in heard
         ],
         "count": count,
         "asides": asides,
@@ -596,10 +598,10 @@ def _told_once(laid: list, lay, groups=()) -> list:
 
 
 def said(
-    fragment, shown: readable.Shown, title: str, source, zone: str, voice: tuple[str, bool] = ("", False), *,
-    more: str = "",
+    fragment, shown: readable.Shown, title: str, source, zone: str, voice: tuple[str, bool] = ("", False),
+    credit: quote_blocks.Credit = quote_blocks.OWN, *, more: str = "",
 ) -> dict:
-    """一段原文排成页面上的样子。voice 是采访里谁说的（speakers.told_by）。"""
+    """一段原文排成页面上的样子。voice 是采访里谁说的（speakers.told_by），credit 是哪几行是引来的（quote_blocks）。"""
     stored, filing = fragment.published_at, source.kind in OFFICIAL_KINDS
     return {
         "url": fragment.url,
@@ -611,7 +613,8 @@ def said(
         "title": title,
         "heading": heading(fragment.heading, title, filing=filing),
         "filing": filing,
-        "words": words(shown),
+        "quoted": credit.label,
+        "words": words(shown, credit),
         "zh": fragment.zh,
         "hidden": shown.hidden,
         "aside": fragment.aside,

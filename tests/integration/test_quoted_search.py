@@ -1,0 +1,131 @@
+"""搜索结果、AI 整理里，作者整段引来的话写明引自哪里，引出它的那一句也摆出来。报纸、句子都是编的。"""
+
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
+
+from researchlib import ask, ask_forms, quote_blocks
+from researchlib.web.app import create_app
+
+LEAD = "来自《晨伞报》："
+QUOTE = "制伞商的销量只有预期的一半，因为大家一下雨就待在家里，车站里的伞也卖不动。" * 4
+CALL = "首席执行官在电话会上说："
+SAID = "我们把车站的铺面退掉了一大半，租金省下来，便利店里的伞反而多卖了三成。" * 4
+OWN = "所以卖伞这门生意靠的是铺面离雨近，谁的伞离出站口最近，谁就赚得到钱。" * 4
+ENGLISH = f"""From the [Morning Umbrella](https://www.morning-umbrella.com/1):
+
+> {"Umbrella makers sold half as many units as expected, since people stay at home when it rains. " * 4}
+
+That is not the whole story. The chief executive said on the call:
+
+> {"We gave up more than half of the shops in stations, and sold a third more in convenience stores. " * 4}
+
+{"So this business is about being close to the rain, and whoever is nearest to the exit makes the money. " * 4}"""
+
+
+def _segments() -> list[dict]:
+    first, quote, call, said, own = (part.lstrip("> ") for part in ENGLISH.split("\n\n"))
+    link = '<a href="https://www.morning-umbrella.com/1">{}</a>'
+    return [
+        {"source": f"<p>From the {link.format('Morning Umbrella')}:</p>",
+         "target": f"<p>来自{link.format('《晨伞报》')}：</p>"},
+        {"source": f"<blockquote><p>{quote}</p></blockquote>", "target": f"<blockquote><p>{QUOTE}</p></blockquote>"},
+        {"source": f"<p>{call}</p>", "target": f"<p>事情没这么简单。{CALL}</p>"},
+        {"source": f"<blockquote><p>{said}</p></blockquote>", "target": f"<blockquote><p>{SAID}</p></blockquote>"},
+        {"source": f"<p>{own}</p>", "target": f"<p>{OWN}</p>"},
+    ]
+
+
+@pytest.fixture
+def article(conn) -> int:
+    """一篇英文文章，译文切成三段：引晨伞报的（前面那一句切在上一段里）、引首席执行官的、他自己说的。"""
+    number = conn.execute(
+        "INSERT INTO articles (source_id, external_id, content_hash, title, published_at, body_md, body_text)"
+        " VALUES ('stratechery', 'umbrella', 'umbrella', 'Umbrella Earnings', '2026-03-01 12:00+08', %s, %s)"
+        " RETURNING id", (ENGLISH, ENGLISH)).fetchone()["id"]
+    conn.execute(
+        "INSERT INTO article_translations (article_id, content_hash, body_html, body_text, complete, provenance)"
+        " VALUES (%s, 'umbrella', '', '', true, %s)", (number, Jsonb({"segments": _segments()})))
+    for ord_, body in enumerate((QUOTE, f"事情没这么简单。{CALL}\n{SAID}", OWN)):
+        conn.execute("INSERT INTO article_chunks (article_id, ord, body, lang) VALUES (%s, %s, %s, 'zh')",
+                     (number, 10000 + ord_, body))
+    conn.commit()
+    assert quote_blocks.refresh(conn) == (1, 2)
+    assert quote_blocks.refresh(conn) == (0, 0)
+    return number
+
+
+def _items(page: str) -> list[str]:
+    return page.split('<li class="said"')[1:]
+
+
+def _one(settings, query: str, text: str) -> str:
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/search", params={"q": query}).text
+    return next(item for item in _items(page) if text[:12] in item)
+
+
+def test_a_quoted_passage_says_who_it_is_from(settings, article):
+    item = _one(settings, "制伞商 销量 预期", QUOTE)
+    assert ">Ben Thompson</a><span>文中引自 Morning Umbrella</span>" in item
+    # 前面那一句切在上一段里：添在引用的前面。
+    words = item.split('<div class="words">', 1)[1]
+    assert words.startswith(f"<p>{LEAD}</p><blockquote><p>")
+
+
+def test_the_line_that_leads_in_is_opened_where_it_is(settings, article):
+    item = _one(settings, "便利店里的伞 多卖", SAID)
+    assert "<span>文中引用</span>" in item
+    words = item.split('<div class="words">', 1)[1]
+    assert words.index(CALL) < words.index("<blockquote>") < words.index("我们把车站的铺面")
+    assert item.count(CALL) == 1
+
+
+def test_his_own_words_are_left_alone(settings, article):
+    item = _one(settings, "卖伞这门生意 铺面离雨近", OWN)
+    assert "文中" not in item and "<blockquote>" not in item
+
+
+def test_an_answer_says_it_too(conn, settings, article):
+    citation = {
+        "n": 1, "article_id": article, "ord": 10000, "source_id": "stratechery", "title": "Umbrella Earnings",
+        "author": "Ben Thompson", "date": "2026-03-01", "heading": "", "text": QUOTE, "cited": True,
+        "url": f"/articles/{article}?chunk=10000"}
+    cut = QUOTE[: len(QUOTE) // 4]
+    arranged = {"lead": "下雨大家就待在家里，伞卖不动[1]。",
+                "groups": [{"title": "伞为什么卖不动", "cuts": [{"n": 1, "text": cut, "key": cut[:12], "zh": ""}]}]}
+    scope = {"form": ask_forms.clean("free", {"question": "伞为什么卖不动"}), "source_ids": ["stratechery"]}
+    made = conn.execute(
+        "INSERT INTO llm_answers (question, scope, answer, citations, model, status, stats)"
+        " VALUES ('伞为什么卖不动', %s, '编的', %s, 'synthetic', 'done', %s) RETURNING id",
+        (Jsonb(scope), Jsonb([citation]), Jsonb({
+            "version": ask_forms.VERSION, "arranged": arranged,
+            "llm": {"provider": settings.llm_provider, "effort": "high"}})),
+    ).fetchone()["id"]
+    conn.commit()
+    with TestClient(create_app(settings)) as client:
+        [item] = _items(client.get(f"/ask/{made}").text)
+    assert "<span>文中引自 Morning Umbrella</span>" in item and f"<p>{LEAD}</p><blockquote>" in item
+
+
+def test_the_ai_reads_who_said_it(conn, article):
+    """交给 AI 的资料里，引来的几行行首写明引自哪里；补上前后文，前后文里引来的也认得出。"""
+    item = {"article_id": article, "before": "", "text": OWN, "after": ""}
+    ask._mark_quoted(conn, [item])
+    assert item["quoted"] == [] and ask._with_marks(item, "text") == OWN
+    item["before"] = f"{QUOTE}\n事情没这么简单。{CALL}\n{SAID}"
+    ask._mark_quoted(conn, [item])
+    assert [one["from"] for one in item["quoted"]] == ["文中引自 Morning Umbrella", "文中引用"]
+    told = ask._with_marks(item, "before").split("\n")
+    assert told == [f"〔文中引自 Morning Umbrella〕{QUOTE}", f"事情没这么简单。{CALL}", f"〔文中引用〕{SAID}"]
+    assert ask._with_marks(item, "text") == OWN
+
+
+def test_the_api_says_which_lines_are_quoted(settings, article):
+    with TestClient(create_app(settings)) as client:
+        for level in ("chunk", "passage"):
+            found = client.get("/api/v1/search", params={"q": "便利店里的伞 多卖", "level": level}).json()["passages"]
+            said = next(one for one in found if SAID in one["text"])
+            assert {"from": "文中引用", "starts": SAID[:quote_blocks.STARTS]} in said["quoted"], level
+            assert not any(one["starts"] in CALL for one in said["quoted"]) and said["author"] == "Ben Thompson"
+            assert all(one["quoted"] == [] for one in found if one["text"] == OWN)

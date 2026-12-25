@@ -112,6 +112,9 @@
 .find .who a:hover { color: var(--accent-ink); }
 .find .said .words { margin-top: 6px; color: var(--prose-ink); font-size: 17px; line-height: 1.85; overflow-wrap: anywhere; text-wrap: pretty; }
 .find .words p + p { margin-top: 8px; }
+/* 作者整段引来的话，和文章页一样排成引用。 */
+.find .words blockquote { margin: 0; padding-left: 1em; border-left: 3px solid var(--line-strong); }
+.find .words :is(p + blockquote, blockquote + :is(p, blockquote)) { margin-top: 10px; }
 .find .words .unit { color: var(--ink-3); font-size: 14px; line-height: 1.6; }
 .find .words .gloss { color: var(--ink-3); font-size: .86em; }
 /* 英文原文配了译文的：先读译文，原文小一号跟在下面。表格照旧是平常的大小。 */

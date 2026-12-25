@@ -159,6 +159,27 @@ def test_a_guest_is_named_in_every_step(model, monkeypatch):
     assert ask_module._source_rules(guest) == ask_module.GUEST_RULES and ask_module._source_rules(plain) == ""
 
 
+def test_what_the_author_quotes_is_marked_in_every_step(model, monkeypatch):
+    """作者整段引来的话，行首写着引自哪里，他自己写的不写；挑、排、看三步的说明各接一条，没有引来的一个字不多。"""
+    monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 300)
+    monkeypatch.setattr(ask_module, "BATCH_CHARS", 250)
+    plain = _items(4)
+    said, mark = "首席财务官说，涨价以后买的人没有少", "〔文中引自 Bloomberg〕"
+    quoted = [{**plain[0], "text": f"来自彭博：\n{said}。\n{plain[0]['text']}",
+               "quoted": [{"from": "文中引自 Bloomberg", "starts": said}]}, *plain[1:]]
+    for items, times in ((plain, 0), (quoted, 1)):
+        fake = model(picks=[(1, 1, 1)])
+        _compose(FORM, items)
+        steps = [*fake.reading, *fake.arranging]
+        assert len(fake.reading) >= 2 and len(fake.arranging) == 1
+        assert {system.count(ask_module.QUOTED_PICKS) for system, _text in steps} == {times}
+        assert fake.rechecking[0][0].count(ask_module.QUOTED_CHECK) == times
+        for told in ("\n".join(text for _system, text in step) for step in (
+            fake.reading, fake.arranging, fake.rechecking)):
+            assert told.count(mark) == told.count(mark + said) == times
+    assert ask_module._source_rules(quoted) == ask_module.QUOTED_RULES
+
+
 def test_two_filings_that_moved_both_ways_are_both_kept(model):
     """早先一份讲为什么跌，最近一份说已经涨了：从头看的那一步嫌一处「和问的反着」，会删掉，说明里写明都留。"""
     items = _items(3)

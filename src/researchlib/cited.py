@@ -32,6 +32,23 @@ _WORD = r"[A-Z][\w’'.&-]*"
 _NAME = re.compile(rf"(?:(?:From|According to|the)\s+)*({_WORD}(?:\s+(?:of|the|and|&|{_WORD})){{0,4}})")
 # 一句里有几个链接时，字上写着「谁的文章」「谁写的」的那个是出处。
 _PIECE = re.compile(r"\b(?:take|post|piece|article|column|essay|report|wrote|writes)\b", re.I)
+# 链接上的字不是名字的，照网站写它平常叫什么，同一家报纸不一会儿叫 Bloomberg 一会儿叫 bloomberg.com。只收引得多的；
+# 光是放文件的地方（财报新闻稿、判决书的原件）说不出是谁的，写空的。
+_SITES = {
+    "bloomberg.com": "Bloomberg", "nytimes.com": "New York Times", "wsj.com": "Wall Street Journal",
+    "theverge.com": "The Verge", "ft.com": "Financial Times", "reuters.com": "Reuters", "techcrunch.com": "TechCrunch",
+    "theinformation.com": "The Information", "recode.net": "Recode", "washingtonpost.com": "Washington Post",
+    "vox.com": "Vox", "cnbc.com": "CNBC", "newyorker.com": "The New Yorker", "fortune.com": "Fortune",
+    "wired.com": "Wired", "zdnet.com": "ZDNet", "buzzfeed.com": "BuzzFeed", "businessinsider.com": "Business Insider",
+    "businessweek.com": "Businessweek", "theatlantic.com": "The Atlantic", "theguardian.com": "The Guardian",
+    "variety.com": "Variety", "cnet.com": "CNET", "arstechnica.com": "Ars Technica", "forbes.com": "Forbes",
+    "seekingalpha.com": "Seeking Alpha", "daringfireball.net": "Daring Fireball", "sixcolors.com": "Six Colors",
+    "wikipedia.org": "Wikipedia", "twitter.com": "Twitter", "x.com": "X", "facebook.com": "Facebook",
+    "youtube.com": "YouTube", "youtu.be": "YouTube", "linkedin.com": "LinkedIn", "medium.com": "Medium",
+    **dict.fromkeys((
+        "q4cdn.com", "cloudfront.net", "shareholder.com", "courtlistener.com", "officeapps.live.com", "archive.org",
+        "scribd.com", "documentcloud.org", "amazonaws.com", "dropbox.com"), ""),
+}
 # 别人写来的，说的是他的文章：「A reader writes with regards to my …」「… in response to my piece」。
 _TO_HIM = re.compile(r"\b(?:regards?|respon(?:se|ds?|ded)|reply|replied)\s+to\s+my\b", re.I)
 
@@ -64,14 +81,17 @@ def credit(quote: str, body_md: str, source_id: str) -> str | None:
     if len(wanted) < SHORTEST:
         return None
     before = next((before for text, before in blocks(body_md) if wanted in letters(text)), None)
-    if before is None:
-        return None
+    return None if before is None else source_of(before, source_id)
+
+
+def source_of(before: str, source_id: str) -> str:
+    """整段引用的一处引自哪里，照它前面那一段看。作者引自己的是空串。"""
     last = _SENTENCE.split(before)[-1]
     links = _LINK.findall(last)
     others = [link for link in links if link[1] and source_id not in link[1].lower()]
     his = _WROTE.search(last) and not _TO_HIM.search(last)
     if others and not (his and len(links) > len(others)):
-        return "文中引自" + _source(*([link for link in others if _PIECE.search(link[0])] or others)[-1])
+        return _source(*([link for link in others if _PIECE.search(link[0])] or others)[-1])
     if (links or _WROTE.search(before)) and not _TO_HIM.search(last):
         # 他登过的采访：引来的多半是受访的人说的。
         return UNNAMED if re.search(r"\binterview", before, re.I) else ""
@@ -83,11 +103,12 @@ def _source(shown: str, site: str) -> str:
     name, site = re.sub(r"[’']s$", "", shown.strip("*_ ")), re.sub(r"^www\.", "", site.lower())
     named = _NAME.fullmatch(name)
     if not named or len(name) > 40:
-        return f" {site}"
+        usual = next((usual for host, usual in _SITES.items() if f".{site}".endswith(f".{host}")), site)
+        return f"文中引自 {usual}" if usual else UNNAMED
     short = re.sub(r"^The ", "", named[1])
     initials, host = "".join(word[0] for word in short.split()).lower(), max(site.split("."), key=len)
     its_own = letters(short) in letters(site) or host in letters(short) or (len(initials) > 1 and initials in site)
-    return f" {named[1]}" if its_own else f"《{named[1]}》"
+    return f"文中引自 {named[1]}" if its_own else f"文中引自《{named[1]}》"
 
 
 def written_before(conn, quote: str, source_id: str, article_id: int) -> bool:
