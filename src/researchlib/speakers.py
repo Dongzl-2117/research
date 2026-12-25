@@ -46,6 +46,8 @@ OPENING = 30
 GUESTS = "受访的人"
 # 一次提交这么多篇，被上线打断了，重启以后接着做剩下的。
 BATCH = 50
+# 告诉模型受访的是谁时，最多点这么多位的名，说得多的在前。
+NAMED = 4
 
 _WORD = r"[A-Z][\w.’'\-]*"
 _NAME = rf"(?:{_WORD}(?:\s+{_WORD}){{0,3}}|[一-鿿]{{2,8}}(?:\s?[A-Za-z]+)?)"
@@ -198,6 +200,21 @@ def speaker_of(quote: str, said: Sequence[tuple[str, str]]) -> str:
     pieces = [piece for line in str(quote or "").split("\n") if len(piece := letters(line)) >= SHORTEST]
     found = {who for piece in pieces for who, text in said if piece in letters(text)}
     return found.pop() if len(found) == 1 else ""
+
+
+def note(said: Sequence[tuple[str, str]], host: str) -> str:
+    """写摘要、抽判断时加在标题下面的一句：这是采访，受访的是谁。不是采访的是空串。
+
+    不说的话，受访的人讲的都写成「作者认为」：一家公司的创始人夸自己的公司，读起来像登采访的人替它下的判断。
+    """
+    spoken = Counter(who for who, _text in said if who)
+    if not spoken:
+        return ""
+    names = "、".join(who for who, _times in spoken.most_common(NAMED))
+    return (
+        f"\n（这是一篇采访，受访的是{names}，提问的是{host}。谁说的就写谁的名字，不要写「作者」。"
+        "受访的人讲自己的公司、产品，写明是他自己这么说。）"
+    )
 
 
 def in_name(text: str, name: str) -> str:

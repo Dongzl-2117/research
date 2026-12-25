@@ -609,6 +609,7 @@ def extract_article(
     when = format_date(row["published_at"], settings.display_timezone)
     header = f"指定的公司：{'、'.join(names)}\n标题：{row['title']}\n作者：{author}\n日期：{when}"
     body, chunks, ocr_text, ocr_digest = _reading_text(conn, row, author)
+    said = speakers.said_in(conn, row["id"], speakers.interviews(settings))
     # 按现在的排版重写图片文字（article_ocr 可能改 articles 这一行、重挂提及）先提交，再去等模型：
     # 不然这一行的锁要占到模型答完，几分钟里打开这篇的网页都卡着（审核 V10）。
     conn.commit()
@@ -620,6 +621,7 @@ def extract_article(
             + (note if note else "")
             + "）"
         )
+    header += speakers.note(said, author)
     model = ""
     known = _company_names(conn, list(names.values()))
     # 回的公司名对不上时这一篇先记失败再问一次（parse_views 的 strict）；已经失败过的照常记，免得反复付钱。
@@ -655,7 +657,6 @@ def extract_article(
                 parsed[company_id].append(view)
         found = {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
     written = 0
-    said = speakers.said_in(conn, row["id"], speakers.interviews(settings))
     for company_id, view in found.items():
         view = coerce_view_for_store(view)
         about = bool(view["about"])

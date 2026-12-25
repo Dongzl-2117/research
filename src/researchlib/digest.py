@@ -31,7 +31,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from researchlib import llm_batch
+from researchlib import llm_batch, speakers
 from researchlib.author_voice import display_author, raw_meta_of, site_visible_sql
 from researchlib.config import Settings
 from researchlib.excerpt import DIGEST_LIMIT, digest_input, original_chunks
@@ -186,6 +186,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
     header = f"标题：{row['title']}\n作者：{shown_author}\n日期：{when}"
     chunks = original_chunks(conn, row["id"])
     ocr_text, ocr_digest = article_ocr(conn, row["id"])
+    interview = speakers.note(speakers.said_in(conn, row["id"], speakers.interviews(settings)), shown_author)
     # 按现在的排版重写图片文字（article_ocr 可能改 articles 这一行、重挂提及）先提交，再去等模型：
     # 不然这一行的锁要占到模型答完，几分钟里打开这篇的网页都卡着（审核 V10）。
     conn.commit()
@@ -200,6 +201,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
             + (note if note else "")
             + "）"
         )
+    header += interview
     reduced = False
     if len(body) > BODY_LIMIT:
         body, reduced = digest_input(body, chunks, BODY_LIMIT)

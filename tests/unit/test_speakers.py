@@ -215,6 +215,16 @@ def test_a_quote_belongs_to_whoever_said_all_of_it():
         assert speakers.speaker_of(quote, said) == ""
 
 
+def test_the_model_is_told_who_is_being_interviewed():
+    said = [("", "为什么？"), ("李四", "因为。"), ("王小明", "一。"), ("王小明", "二。"), ("", "谢谢。")]
+    told = speakers.note(said, "晚点LatePost")
+    assert "受访的是王小明、李四，提问的是晚点LatePost" in told and told.startswith("\n（")
+    many = speakers.note([(f"王小明{n}", "话") for n in range(9)], "晚点LatePost")
+    assert many.count("王小明") == speakers.NAMED
+    # 不是采访的什么都不加，提示词和以前一字不差。
+    assert speakers.note([], "晚点LatePost") == speakers.note([("", "我的看法")], "晚点LatePost") == ""
+
+
 def test_the_name_replaces_the_word_author():
     twice = speakers.in_name("作者认为品种少才能压价，作者还说会员费是利润。", "王小明")
     assert twice == "王小明认为品种少才能压价，王小明还说会员费是利润。"
