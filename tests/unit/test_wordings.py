@@ -34,10 +34,9 @@ def test_a_nickname_leads_to_the_plain_way_of_saying_it_but_not_back():
 
 
 def test_what_is_said_aloud_leads_to_what_is_written_but_not_back():
-    """嘴上说「挣钱」「亏钱」「补仓」，写文章的多半写「赚钱」「亏损」「加仓」。反过来不找：「赚钱」已经到处都是。"""
-    assert [_said(f"美团怎么{word}")[0][1] for word in ("挣钱", "亏钱", "补仓")] == [
-        ["挣钱", "赚钱"], ["亏钱", "亏损"], ["补仓", "加仓"]]
-    assert wordings.named("美团怎么赚钱") == wordings.named("美团的亏损") == wordings.named("什么时候加仓") == []
+    """嘴上说「亏钱」，写文章的多半写「亏损」。反过来不找：写「亏损」的已经够多。"""
+    assert _said("美团为什么亏钱")[0][1] == ["亏钱", "亏损"]
+    assert wordings.named("美团的亏损") == wordings.named("美团怎么挣钱") == []
 
 
 def test_the_sums_of_one_order_or_one_shop_are_looked_for_as_they_are_written():
