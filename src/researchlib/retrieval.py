@@ -73,7 +73,7 @@ from researchlib.filings.asked import (
     whose,
     yearly,
 )
-from researchlib.filings.chapter import introducing
+from researchlib.filings.chapter import LOOSELY, described, introducing
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.split import BUSINESS as BY_BUSINESS
 from researchlib.filings.subjects import EARNING, Subject
@@ -1852,8 +1852,8 @@ def _filings_ahead(
 
     搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），先给看它报收入和利润的那几行。问到里面哪一块
     的（「茅台年报 直销」），给公司自己讲它的那几句（filings.topic）；最近那一份没讲的，往前找到讲了的，都没讲的不摆。
-    问怎么赚钱、对手是谁这些的，摆它自己讲生意的那几句（told_by_company）。点名要看招股书、投资者问答这些的，摆那几份
-    （_papers_ahead），最多 papers 份。
+    有一节专讲那门生意的（「京东财报 物流」），先摆那一节（_about_it）。问怎么赚钱、对手是谁这些的，摆它自己讲生意的
+    那几句（told_by_company）。点名要看招股书、投资者问答这些的，摆那几份（_papers_ahead），最多 papers 份。
     """
     if told := told_by_company(conn, query, scope, official, company_rows):
         money = _where_from(conn, query, scope, official, company_rows)
@@ -1904,7 +1904,30 @@ def _filings_ahead(
     if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
         # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
         return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
-    return [one.shown for one in ahead], True
+    shown = [one.shown for one in ahead]
+    if groups and not asks_why(query.raw) and not plain.asks_a_number(_unnamed(query.raw, company_rows)):
+        # 「京东财报 物流」，先看它怎么讲这门生意，再看这一期的数。港股讲业务的几章在年报里，业绩公告里没有。
+        _found, articles = asked_filings(conn, query, scope, official, company_rows, papers=(ANNUAL,))
+        annual = _chunks_of(conn, [article for article in articles if series(article["title"])[1]][:FILINGS_FIRST])
+        if own := _about_it(filter(None, [*annual.values(), *every.values()]), groups, found.part):
+            seen = {(one.article_id, one.peak.ord) for one in own}
+            shown = [*own, *(one.shown for one in ahead
+                             if one.score >= TOLD and (one.shown.article_id, one.shown.peak.ord) not in seen)]
+    return shown, True
+
+
+def _about_it(papers: Iterable[list[dict]], groups: Groups, said: str) -> list[Fragment]:
+    """专讲问的那样东西的一节，从头摆起（filings.chapter），一家一段。papers 是年报、财报、招股书，一份一项各段，先看的
+    在前：有一份一上来就讲到它的就用，没有的取小标题是它的。said 是问的那几个字。"""
+    out: dict[str, tuple[bool, Fragment]] = {}
+    for rows in papers:
+        company = series(rows[0]["title"])[0]
+        if company in out and out[company][0]:
+            continue
+        told = described(rows, as_one(groups, said, [rows]), company)
+        if told and (told.score > LOOSELY or company not in out):
+            out[company] = told.score > LOOSELY, _ahead([rows[told.at]], near=told.near, score=TOLD)
+    return [own for _surely, own in out.values()]
 
 
 def _papers_ahead(
@@ -1927,7 +1950,7 @@ def _papers_ahead(
     for rows, one in zip(filings, _tellings(query, found, groups, filings), strict=False):  # 问指引的只看最近两份
         company, kind = series(rows[0]["title"])
         if kind == PROSPECTUS and (own := introducing(rows, groups, company)):
-            told.append(_ahead([rows[own.at]], near=own.near, score=own.score))
+            told.append(_ahead([rows[own.at]], near=own.near, score=TOLD))
         elif one and one.score >= TOLD:
             told.append(one.shown)
         elif shown := _answered(rows, groups, one):

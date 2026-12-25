@@ -14,8 +14,8 @@ from collections.abc import Mapping, Sequence
 from itertools import groupby
 
 from researchlib import readable
-from researchlib.filings import metric
-from researchlib.filings.topic import AROUND, TOLD, Groups, Told, mentions, telling
+from researchlib.filings import metric, row
+from researchlib.filings.topic import AROUND, BACK, CHANGE, FIGURE, TOLD, Groups, Told, mentions, telling
 
 # 小标题有多像就是问的那样东西：整个就是它（「我们的供应商」），后面多几个字（「配送网络」「会员计划」），和别的并列
 # （「客户及供应商」），是其中一种（「移动游戏」「市场营销」）。INLINE 是写在一行开头的（「百度搜索。用户可以……」）；
@@ -23,31 +23,37 @@ from researchlib.filings.topic import AROUND, TOLD, Groups, Told, mentions, tell
 ITSELF, ITS_KIND, AMONG, ONE_SORT, INLINE, LOOSELY = 6, 5, 4, 3, 2, 1
 
 _OURS = re.compile(r"^(?:(?:我们|本集团|本公司|公司)的?)?(?:主要的?|核心|领先的)?")
-_KIND = re.compile(  # 客户服务不是客户，数据中心不是数据，关联交易不是关联
-    r"(?:(?:相关)?(?:业务|(?<![客用]户)服务|(?<!关[联连])交易|产品|平台|网络|体系|系统|能力|管理|概览|概况|策略|"
-    r"政策|计划|解决方案|(?<!数据)中心))++$")
+_KIND = re.compile(  # 客户服务不是客户，技术服务不是技术，数据中心不是数据，关联交易不是关联，创新业务不是创新
+    r"(?:(?:相关)?(?:(?<!新)业务|(?<!客户|用户|技术)服务|(?<!关[联连])交易|产品|平台|网络|模式|体系|系统|能力|管理|概览|"
+    r"概况|策略|政策|计划|解决方案|(?<!数据)中心))++$")
 _ASIDE = re.compile("[（(][^）)]*+[）)]")
 _INLINE = re.compile("[•‧·● ]*+([^。，；：•‧·●（）()]{2,16})。(?=.)")
 _BESIDE = re.compile("[及和与、－—/]")
-_REST = re.compile("其[他它]|[非新]")  # 「其他产品」讲的是剩下的
+_DASH = re.compile("[－—]")
+_REST = re.compile("其[他它]|[非新]|股[利息]")  # 「其他产品」讲的是剩下的；「股利支付」不是支付
 _TITLE = 14  # 并列的小标题再长，就是一句话了：「短视频和直播的开创者和全球领导者」
 _SORT = 2  # 「移动游戏」比游戏多两个字，再长就说不准是不是讲它了
 _SAYS = 8  # 「配送人员。」这样的一截不从那里摆起
 # 前一页断下来的半句：「的代金券、优惠券……支付的佣金」「(iii)广告服务的广告客户及(iv)……」。
 _MIDWAY = re.compile(r"[的及和、，；：）)]|[（(](?:i[iv]|vi*|[2-9二三四五六七八九])[）)]")
-_TOP_FIVE = re.compile("[五5]大")
+_TOP_FIVE = re.compile("[五5][大名]")
+# 年报里这几节不算讲它的：附注和风险，报前五大客户的表，照上市规则写的「与雇员、客户及供货商的关系」。
+_NOT_IT = re.compile(f"{BACK.pattern}|主要销售客户|现有产能|(?:[雇人]员|员工|客户|供[应货]商)的?关系", re.I)
+_SENTENCE = re.compile(r"[，。；：]|[.,;:](?:\s|$)")
+_SOLD = re.compile("收入|营业额|销售额|销量|[五5][大名]")
+_ELSEWHERE = re.compile("参[阅见]|详见|履约(?:责任|义务)")
 # 讲它的那一节常叫别的名字。
 _KNOWN_AS = {"供应商": ("供应链", "采购")}
 
 
 def introducing(chunks: Sequence[Mapping], groups: Groups, company: str) -> Told | None:
-    """各段按先后，company 是谁的招股书。只问了一样、问的不是报表上的数，才找，讲行业的那一章不算。没有专讲它的一节，
-    是 None。
+    """各段按先后，company 是谁的招股书、年报。只问了一样、问的不是报表上的数，才找，讲行业的那一章不算。没有专讲它的
+    一节，是 None。score 是小标题有多像就是它（ITSELF 到 LOOSELY）。
 
     读者写的那个词排在它的别的叫法前面：海尔的「海外」一节先于「欧洲」。几节一样像的，取讲得最实的：快手的「直播」先讲
     功能，后面又有一节讲怎么收钱、占收入几成。
     """
-    one = [group for group in groups if not _KIND.fullmatch(group[1][0])] or groups
+    one = [group for at, group in enumerate(groups) if not _only_kind(groups, at)] or groups
     if len(one) != 1 or metric.named(one[0][1][0]):
         return None
     weight, forms = one[0][0], [form.casefold() for form in one[0][1] if form]
@@ -63,18 +69,40 @@ def introducing(chunks: Sequence[Mapping], groups: Groups, company: str) -> Told
             continue
         title = heading.split(" › ")[-1]
         name = _named(title, company)
-        written = _alike(name, typed)
-        if not (alike := written or _alike(name, [*forms[len(typed):], *_KNOWN_AS.get(typed[-1], ())])):
+        written, other = _alike(name, typed), _alike(name, forms[len(typed):])
+        # 照别的叫法找到的，整个标题就是它才算：「招银欧洲」是一家子公司，不是在讲海外。
+        if not (alike := written or (other if other >= ITS_KIND else _alike(name, _KNOWN_AS.get(typed[-1], ())))):
             continue
         held = telling(own, groups)
         called = [*forms, *(aside.strip("（()）").casefold() for aside in _ASIDE.findall(title))]  # 「（ACN网络）」
-        alike, opens = _opening(own, called, alike, held, beside=bool(_BESIDE.search(name)))
+        alike, opens = _opening(own, called, alike, held, beside=alike == ONE_SORT or bool(_BESIDE.search(name)))
         rank = bool(written) and alike > LOOSELY, alike, held.score if held else 0.0
         if opens and (best is None or rank > best[0]):
-            best = rank, Told(at + opens[0], opens[1], TOLD, False)
+            best = rank, Told(at + opens[0], opens[1], alike, False)
     if best is None or best[0][1] < INLINE:
         return _inline(chunks, groups, typed, company) or (best and best[1])
     return best[1]
+
+
+def described(chunks: Sequence[Mapping], groups: Groups, company: str) -> Told | None:
+    """年报里专讲它的那一节（introducing），从头看是在讲这门生意的。没有的、一上来就报数的，是 None。"""
+    own = [number for number, chunk in enumerate(chunks) if not _NOT_IT.search(chunk["heading"] or "")]
+    told = introducing([chunks[number] for number in own], groups, company)
+    return told._replace(at=own[told.at]) if told and _explains(told.near) else None
+
+
+def _explains(said: str) -> bool:
+    """这一句是在讲这门生意，不是报数的（「直播业务收入为人民币97亿元」「前五大客户占总收入的 6.5%」），不是表里的一行、
+    一个表名，也不是讲怎么记账、叫人去别处看的。"""
+    if row(said) or not _SENTENCE.search(said) or _ELSEWHERE.search(said):
+        return False
+    return not (FIGURE.search(said) and (CHANGE.search(said) or _SOLD.search(said)))
+
+
+def _only_kind(groups: Groups, at: int) -> bool:
+    """「物流 业务」里的「业务」不算另一样东西；「创新 业务」「客户 服务」去掉后一半，意思就变了。"""
+    kind = _KIND.search("".join(group[1][0] for group in groups[:at + 1]))
+    return bool(kind) and len(kind[0]) >= len(groups[at][1][0])
 
 
 def _named(title: str, company: str) -> str:
@@ -96,7 +124,7 @@ def _inline(chunks: Sequence[Mapping], groups: Groups, typed: Sequence[str], com
             held = telling([{**chunk, "body": line}], groups)
             score = held.score if held else 0.0
             if said and (best is None or score > best[0]):
-                best = score, Told(at, said, TOLD, False)
+                best = score, Told(at, said, INLINE, False)
     return best[1] if best else None
 
 
@@ -109,13 +137,13 @@ def _alike(name: str, words: Sequence[str]) -> int:
     if len(parts) > 1:
         if len(name) > _TITLE:
             return 0
-        # 「有道服务及产品」说的是有道的产品，不是产品。
-        beside = [part for part in parts[1:] if len(parts[0]) <= len(part) + 1]
+        # 「有道服务及产品」说的是有道的产品，不是产品；「一般性业务—智能云」说的就是智能云。
+        beside = [part for part in parts[1:] if len(parts[0]) <= len(part) + 1 or _DASH.search(name)]
         if any(word in words for word in (parts[0], bare[0], *beside)):
             return AMONG
     return ONE_SORT if any(
         0 < len(one) - len(word) <= _SORT and one.endswith(word) and mentions(one, [word]) and not _REST.match(one)
-        for one in bare for word in words) else 0
+        for one in bare for word in words if len(word) > 1 or word == "云") else 0  # 「酬金」不是金
 
 
 def _opening(
