@@ -83,7 +83,7 @@ _WORD = re.compile(r"[A-Za-z]{2,}")
 _SOURCE_NUMBER = re.compile(
     r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:%|basis points|percentage points|million|billion)", re.I)
 _GLOSS = re.compile(r"〔[^〕]*+〕")
-_CHINESE_NUMBER = re.compile(r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|[万亿元美]|港)")
+_CHINESE_NUMBER = re.compile(r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|[万亿元美]|[港新])")
 _HAN = re.compile("[\u4e00-\u9fff]")
 # 漏译的英文词是整个小写的，产品名（EPYC、iPhone）、网址（NIKE.com）、app 和 token 不是，名字当中的 for 也不是
 # （Gemini for Google Workspace）。
@@ -108,6 +108,11 @@ _COUPLE = re.compile(rf"\b(?:a )?couple (?:of )?{_COUNT}", re.I)
 _HALF = re.compile(
     rf"\b(?:(\d+|{'|'.join(_UP_TO_TEN)}) and )?(?:a )?(half|quarter)[- ](?:of )?(?:an? )?{_COUNT}", re.I)
 _PARTS = {"half": 0.5, "quarter": 0.25}
+# 「$195-$205 billion」「between $195 and $205 billion」，前一个数说的也是十亿。
+_BOTH_ENDS = re.compile(
+    r"([$€£¥]\s?\d[\d,.]*+)(?=\s?(?:[-\u2010-\u2014]|\bto\b|\band\b)\s?[$€£¥]\s?\d[\d,.]*+\s?([mbtr]+illion)\b)", re.I)
+_IN_TWD = re.compile(r"\bNT(?=\$)")
+_PER_DOLLAR = re.compile(r"\bper (?:U\.?S\.? )?dollar\b", re.I)
 _POINTS = re.compile(r"(\ban?)?(?<!basis)[- ](?:full )?(?:percentage )?points?\b", re.I)
 
 
@@ -130,7 +135,10 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
     source = glossary.as_filed(glossary.spelled_out(source))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
-    evidence = ask_quotes.Evidence([{"n": 1, "text": _in_figures(source)}])
+    figures = _in_figures(source)
+    if "新台币" in chinese:  # 「新台币兑美元从 32.13 元升至 31.11 元」：写明了是新台币的，后面的元就是它
+        figures += _IN_TWD.sub(" RMB", figures).replace("RMB$", "RMB")
+    evidence = ask_quotes.Evidence([{"n": 1, "text": figures}])
     made_up = [
         number.label for number in unmatched_numbers(chinese, set())
         if not evidence.has(number, chinese, [1])
@@ -149,7 +157,8 @@ def _in_figures(source: str) -> str:
         whole = (found[1] or "0").lower()
         return f"{int(_UP_TO_TEN.index(whole) + 1 if whole in _UP_TO_TEN else whole) + _PARTS[found[2].lower()]} "
 
-    said = _HALF.sub(with_part, _COUPLE.sub("two ", source))
+    said = _PER_DOLLAR.sub("per $1", _BOTH_ENDS.sub(r"\1 \2", source))  # 「1美元兑32.13元新台币」
+    said = _HALF.sub(with_part, _COUPLE.sub("two ", said))
     said = _POINTS.sub(lambda found: f"{'one' if found[1] else ''} percentage points", said)
     rough: list[int] = []
     for first, last, tens, teens in _ROUGH.findall(source):

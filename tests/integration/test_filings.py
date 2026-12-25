@@ -1637,6 +1637,38 @@ def test_a_product_named_only_in_passing_gets_that_passage(conn, site, settings)
     assert own("星星人") == own("星星人为什么这么可爱") == [star]
 
 
+def test_a_charge_or_a_product_gets_the_passage_that_tells_of_it(conn, site, settings):
+    """「泡泡玛特的特许权使用费」只问一笔钱，摆公司讲怎么赚钱时写到它的那一处；「LABUBU 怎么赚钱」，产品登记成了公司的
+    别名，摆讲它的那一处，不摆整家公司的；「多少钱一个」先看公司怎么写价钱，没写的空着，不拿利润表顶。"""
+    does = "公司主要从事潮流玩具的设计，在自营门店和网上卖盲盒、手办，也向印上形象的别家商品收取特许权使用费。"
+    park = "线下的主题乐园开在城市里最热闹的地方，一家人可以逛一整天，收入主要来自门票，里面有积木和小火车。"
+    elf = "LABUBU由签约的艺术家设计，做成毛绒挂件卖给年轻人。"
+    grew = "LABUBU的收入较上年增长，原因是贵的那几款卖得更好。"
+    slow, price = "天气不好的时候客人少，公司打算多盖几间屋子。", "同一系列的盲盒定价都一样，隐藏款也不加钱。"
+    _annual_that_tells(site, 业务情况="\n\n".join((does, park, elf, grew, slow, price)))
+    site.crawl(conn)
+    year = "2025-12-31:FY"
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    _pick(conn, "泡泡玛特", ("生意", year, does), ("业务：乐园", year, park), ("业务：LABUBU", year, elf))
+    assert own("泡泡玛特的特许权使用费") == own("泡泡玛特怎么收特许权使用费") == [does]
+    assert own("泡泡玛特 门票") == own("泡泡玛特的门票") == [park]
+    assert own("泡泡玛特怎么收门票") == own("泡泡玛特的门票多少钱") == [park]  # 「收门」「多少」都不是要找的词
+    assert not own("泡泡玛特 小火车")
+    assert own("LABUBU") == own("LABUBU怎么赚钱") == [elf] and own("泡泡玛特怎么赚钱")[0] == does
+    assert not own("泡泡玛特多少钱一个")
+    # 只说了它多卖了多少，怎么赚钱照整家公司的答；小标题都叫它的，一上来就讲它的在前。
+    _pick(conn, "泡泡玛特", ("生意", year, does), ("业务：LABUBU", year, grew), ("业务：扩建、乐园", year, slow),
+          ("业务：乐园", year, park))
+    assert own("LABUBU怎么赚钱")[0] == does
+    both = own("泡泡玛特 乐园")[0]
+    assert both.index(park) < both.index(slow)
+    _pick(conn, "泡泡玛特", ("业务：LABUBU", year, elf), ("业务：定价", year, price))
+    assert own("泡泡玛特多少钱一个") == [price] and not own("LABUBU多少钱一个")  # 别的东西怎么定价，答不上
+
+
 def test_a_line_of_business_is_asked_about_with_the_word_business(conn, site, settings):
     """「泡泡玛特的积木业务」问的就是积木：小标题写「业务：积木」，挑的那一句里没有「业务」两个字，照样先摆它。"""
     does, plan = "积木由外面的工厂代工，公司只管设计。", "积木业务的新工厂明年开工，到时候再添两条线。"

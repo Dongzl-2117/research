@@ -1985,7 +1985,7 @@ def in_its_words(
         return None if all(own is None for own in each) else [own[0] for own in each if own]
     query = asks[0]
     said = _unnamed(query.raw, company_rows)
-    own = _one_answers(conn, query, said, scope, official, general=general)
+    own = _one_answers(conn, query, said, scope, official, general=general, product=_by_product(query, company_rows))
     if again and (own == [] or own and own[0].passing):
         for things in _things_in(conn, query, said, company_rows):
             shortly = analyze(conn, f"{query.companies[0]['name_zh']} {things}", (), company_rows=company_rows)
@@ -1994,8 +1994,11 @@ def in_its_words(
             if found and not found[0].passing:
                 return found
             own = own or found
-    if again and own == [] and plain.asks_a_number(said):
+    if again and own == [] and plain.asks_a_number(said) and not sentence.asks_price(said):
         own = _the_number(conn, query, said, scope, official, company_rows)
+    if again and own == [] and (fee := business.fee(said)):  # 「美团抽成多少」没报这个数，说了是谁付、按什么付
+        own = _kept_about(conn, query.companies[0], named([(1.0, [fee])], fee), said,
+                          _papers_of(conn, query.companies, scope, official, QUOTED_FROM))
     return own
 
 
@@ -2027,19 +2030,26 @@ def _things_in(conn, query: Query, said: str, company_rows: list[dict]) -> list[
     subject = [found.span() for one in business.asked(said) if one != EARNING for found in one.asked.finditer(said)]
     names = [one["name"].partition("：")[2]
              for one in on_subjects.of(conn, int(company["id"]), {on_subjects.PARTS}) or ()]
-    pieces = _segment(conn, said)
-    if found := sentence.things(said, pieces, names, ours, subject):
+    pieces, called = _segment(conn, said), _by_product(query, company_rows)
+    if found := sentence.things(said, pieces, names, ours, subject, product=bool(called)):
         # 「阿里云的竞争对手」：公司讲对手的那一处写的是「云计算」。
         return found + (sentence.things(cut, _segment(conn, cut), names, (), subject)[:1] if cut and subject else [])
-    called = [query.raw[start:end] for start, end, number in matcher.spans(query.raw)
-              if number == company["id"] and _product(query.raw[start:end], company)]
     return called[:1] if sentence.asks(said, pieces) else []
+
+
+def _by_product(query: Query, company_rows: list[dict]) -> list[str]:
+    """问的这家公司写成了它的哪样产品（「视频号怎么赚钱」）：公司表里，产品名登记成了公司的别名。"""
+    company = query.companies[0]
+    return [query.raw[start:end] for start, end, number in cached_matcher("aho", company_rows).spans(query.raw)
+            if number == company["id"] and _product(query.raw[start:end], company)]
 
 
 def _one_answers(
     conn, query: Query, said: str, scope: Scope, official: frozenset[str], *, general: bool,
+    product: Sequence[str] = (),
 ) -> list[Fragment] | None:
-    """只问一家公司的（in_its_words）。said 是去掉公司名以后问的那几个字，和问题一样长。"""
+    """只问一家公司的（in_its_words）。said 是去掉公司名以后问的那几个字，和问题一样长；product 是这家公司写成了它的
+    哪样产品（_by_product）。"""
     subjects = business.asked(said)
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
@@ -2047,6 +2057,13 @@ def _one_answers(
         # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。
         # 「Azure 增长」问的是增长，讲 Azure 按什么收钱的答不上。
         return _under_its_name(conn, query, rest, said, _papers_of(conn, query.companies, scope, official, QUOTED_FROM))
+    if product and (general or subjects == (EARNING,) and not rest.strip()):
+        # 「视频号怎么赚钱」：替它单挑过一处的（「业务：视频号、搜一搜」）用那一处，没有的照整家公司答。
+        things = [forms for _weight, forms in _part(query, product[0])]
+        part = [one for one in on_subjects.of_part(conn, int(query.companies[0]["id"]), things)
+                if on_subjects.nearness(one["name"], things) == 0 and not business.on_change(one["zh"] or one["said"])]
+        if own := _quoted(conn, part, _papers_of(conn, query.companies, scope, official, QUOTED_FROM))[:1]:
+            return own
     if general:
         things = [[query.raw[start:end], *forms] for start, end, _owner, forms in products.named(query.raw)]
         words = [one for one in _picked(conn, query.companies[0], (EARNING,), things) or ()
@@ -2311,16 +2328,20 @@ def _kept_about(
     有三处存着：替怎么赚钱这五样和几块大的业务挑的、公司页的「公司自述」、论点下面的「公司说」。都是模型通读财报挑出来、逐字
     核过的，英文的配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
 
-    问的是一样产品（products）、没有一处在讲它的，给公司讲别的业务时写到它的那一处，标着 passing：有别的就不用。
+    问的是一样产品（products）、一笔收的钱（「美团的佣金」），没有一处在讲它的，给公司讲怎么赚钱、讲别的业务时写到它的那一处，
+    标着 passing：有别的就不用。
     """
     things = [forms for _weight, forms in groups]
-    product = any(products.known(forms[0]) for forms in things if forms)
+    if fee := business.fee(said):  # 「特许权使用费」切成了「特许权」「使用费」
+        things = [next((forms for forms in things if forms[:1] == [fee]), [fee]),
+                  *(forms for forms in things if forms and forms[0] not in fee)]
+    product = bool(fee) or any(products.known(forms[0]) for forms in things if forms)
     articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
     after = {on_subjects.PARTS: 5, RIVALS.name: 6}  # 替别的一块业务挑的、讲对手的，也写到了它：放后面
     # 只是顺带写到的，问的是产品名才算（「和平精英」，替「游戏」挑的那一处写着它）：再往后，替一块业务挑的在前。
     in_passing = {on_subjects.PARTS: 7, EARNING.name: 9, RIVALS.name: 10}
-    kept: list[tuple[tuple[int, bool, int], dict]] = []
+    kept: list[tuple[tuple[int, ...], dict]] = []
     for table in tables:
         row = in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()}
         for one in row["words"]:
@@ -2341,7 +2362,9 @@ def _kept_about(
                 part = on_subjects.subject(one["name"])
                 level = (in_passing.get(part, 8) if written else near if near < 3 or titled
                          else after.get(part, 4) if at is not None else 6)
-                kept.append(((level, moved, at or 0), one))
+                # 几处都就叫它的，名字头一个写的是它、原话一上来就在讲它的在前。
+                first = (on_subjects.nth(one["name"], things), at is None) if near == 0 else ()
+                kept.append(((level, moved, *first, at or 0), one))
     kept.sort(key=lambda one: one[0])
     best = [one for (level, *_rest), one in kept if level < min(in_passing.values())]
     passing = not best
