@@ -93,7 +93,8 @@ def test_what_each_place_says_stays_with_it(picking, monkeypatch):
 
 def test_the_last_of_many_places_is_still_read(monkeypatch):
     """五样各找四到六处，加起来不止二十六处：以前编号只编到 Z，排在最后的「风险」没给模型看就丢了。"""
-    words = [{"name": "风险", "about": 1, "title": "", "said": f"第{at}家供应商停了产。"} for at in range(30)]
+    words = [{"name": "风险", "about": 1, "title": "年报", "date": "", "said": f"第{at}家供应商停了产。"}
+             for at in range(30)]
     given = []
 
     def chat(_settings, messages, *, usage, json_object):
