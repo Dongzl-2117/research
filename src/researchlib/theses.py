@@ -16,6 +16,7 @@
 
     research-theses                    # 观点够数的公司，过期的才算
     research-theses --company 贵州茅台 --company 泡泡玛特 --force
+    research-theses --quotes --show    # 不调大模型：分歧里点到的每一篇，重挑一句正好在说那件事的原话；去掉 --show 就存
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from datetime import UTC, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from researchlib import quote_chinese, speakers
+from researchlib import claim_quotes, quote_chinese, speakers
 from researchlib.author_voice import site_visible_sql
 from researchlib.claims import (
     REPOST_LEAST,
@@ -394,7 +395,7 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
 
     英文原话和中文的论点没有共同的字，多半对不上：摆不满时照它的中文（``quote_chinese.pair``）补，像得多的在前。
     写了分歧的，给另一边留 ``OTHER_SIDE`` 个位置：照先后取，认同的一多就占满了，点开看不到不同意的那位怎么说。分歧里点了
-    名的两边都排在前面，不用再对字。
+    名的两边都排在前面，不用再对字；另外挑过正好在说那件事的一句的（said，见 ``claim_quotes``），摆那一句。
     """
     thesis_text = f"{item['title']} {item['judgment']} {item['mechanism']}"
     apart = {*item["against"], *item["mixed"]} if item["disagreement"] else set()
@@ -402,6 +403,9 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
     lines: list[tuple[int, tuple[str, str]]] = []
     more: list[tuple[int, int, tuple[str, str]]] = []
     for ref in [*item["for"], *item["against"], *item["mixed"]]:
+        if ref in named and (picked := item["said"].get(str(ref))):
+            lines.append((ref, (f"v{ref}：{picked[0]}", picked[1])))
+            continue
         angle = _matching_angle(by_id[ref], thesis_text, company) or {}
         if angle is not by_id[ref] and "speaker" in angle:
             # 同一篇采访里另一个人说的（speakers.name_angles）：出处写的是头一条判断的那位，不摆。
@@ -469,6 +473,7 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
             "evidence": [],
             "changes": str(item.get("changes") or "").strip()[:300],
             "disagreement": str(item.get("disagreement") or "").strip()[:300],
+            "said": item.get("said") or {},
             **buckets,
             "_scores": scores,
         }
@@ -482,6 +487,7 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
             continue
         seen.add(key)
         cited = [*item["for"], *item["against"], *item["mixed"]]
+        apart = bool(item["against"] or item["mixed"])
         evidence = _evidence(item, by_id, company)
         found.append(
             {
@@ -491,7 +497,8 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
                 "evidence": [line for line, _ in evidence],
                 "evidence_zh": [chinese for _, chinese in evidence],
                 "changes": item["changes"],
-                "disagreement": item["disagreement"] if item["against"] or item["mixed"] else "",
+                "disagreement": item["disagreement"] if apart else "",
+                **({"said": item["said"]} if apart and item["said"] else {}),
                 "for": item["for"],
                 "against": item["against"],
                 "mixed": item["mixed"],
@@ -566,6 +573,7 @@ def build(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
         json_object=True,
     )
     theses = parse_theses(reply, used, company=str(company.get("name_zh") or ""))
+    claim_quotes.find(conn, settings, theses, used)
     conn.execute(
         """
         INSERT INTO company_theses (company_id, views_hash, prompt_version, model, theses, views_used)
@@ -693,6 +701,27 @@ def mask_unrelated_quotes(items: list[dict], thesis: dict | None) -> list[dict]:
     return masked
 
 
+def find_quotes(conn, settings: Settings, company: dict, sources_by_id: dict, *, show: bool = False) -> list[dict]:
+    """存着的论点，分歧里点到的每一篇重挑一句正好在说那件事的原话（``claim_quotes``），不调大模型。show 只看不存。"""
+    company_id = int(company["id"])
+    row = stored(conn, company_id)
+    if not row or not any(one.get("disagreement") for one in row["theses"]):
+        return []
+    items = [view for view in views_for(conn, company_id, sources_by_id, settings) if is_real_view(view)]
+    # 现在摆的是哪一句，照页面上的算；挑过的先去掉，从头比。
+    bare = [{key: value for key, value in one.items() if key != "said"} for one in row["theses"]]
+    now = {one["title"]: one["evidence"] for one in validate_theses(bare, items, str(company.get("name_zh") or ""))}
+    fresh = [{**one, "evidence": now.get(one["title"], [])} for one in bare]
+    changed = claim_quotes.find(conn, settings, fresh, items)
+    if not show:
+        conn.execute(
+            "UPDATE company_theses SET theses = %s WHERE company_id = %s AND theses = %s",
+            (Jsonb(fresh), company_id, Jsonb(row["theses"])),
+        )
+        conn.commit()
+    return changed
+
+
 def cooling(conn, company_id: int) -> bool:
     row = conn.execute(
         "SELECT 1 FROM llm_failures WHERE kind = 'theses' AND item_id = %s"
@@ -737,16 +766,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="把观点够数的公司归成论点（不限持仓和观察名单）")
     parser.add_argument("--company", action="append", default=[], help="只整理这家公司（中文名），可重复")
     parser.add_argument("--force", action="store_true", help="没过期也重算")
+    parser.add_argument("--quotes", action="store_true",
+                        help="不调大模型：存着的论点，分歧里点到的每一篇重挑一句正好在说那件事的原话")
+    parser.add_argument("--show", action="store_true", help="和 --quotes 一起用：只印出来，不存")
     args = parser.parse_args(argv)
     from researchlib.db import prepare
     from researchlib.sources import authored_sources, load_sources
 
     settings = Settings.from_env()
-    try:
-        ensure_oauth(settings)
-    except LLMUnavailable as exc:
-        print(exc, file=sys.stderr)
-        return 2
+    if not args.quotes:
+        try:
+            ensure_oauth(settings)
+        except LLMUnavailable as exc:
+            print(exc, file=sys.stderr)
+            return 2
     sources_by_id = {source.id: source for source in authored_sources(load_sources(settings.sources_path))}
     conn = prepare(settings)
     built = skipped = failed = 0
@@ -764,6 +797,14 @@ def main(argv: list[str] | None = None) -> int:
             chosen = [known[name] for name in args.company]
         else:
             chosen = companies_with_views(conn, list(sources_by_id))
+        if args.quotes:
+            count = 0
+            for company in chosen:
+                for one in find_quotes(conn, settings, company, sources_by_id, show=args.show):
+                    count += 1
+                    print(json.dumps({"company": company["name_zh"], **one}, ensure_ascii=False), flush=True)
+            print(f"换了 {count} 句{'（没存）' if args.show else ''}")
+            return 0
         for company in chosen:
             if not args.force and not needs_build(conn, int(company["id"]), sources_by_id, settings):
                 skipped += 1

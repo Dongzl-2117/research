@@ -79,7 +79,7 @@ def _letters(text: str) -> str:
     return _NOT_LETTERS.sub("", text).casefold()
 
 
-def _sentences(text: str) -> list[str]:
+def sentences(text: str) -> list[str]:
     cuts = []
     for match in _END.finditer(text):
         at = match.start() + 1
@@ -126,6 +126,18 @@ def _beads(english: Sequence[str], chinese: Sequence[str]) -> list[tuple[range, 
     return beads[::-1]
 
 
+def sentence_pairs(source: str, target: str) -> list[tuple[str, str]]:
+    """译文回执里的一段，一句英文对一句中文：[(英文, 中文)]。没译出来的，和有一边对空了的，不要。"""
+    english, chinese = _without_notes(plain(source), plain(target))
+    if not _HAN.search(chinese):
+        return []
+    ours, theirs = sentences(english), sentences(chinese)
+    return [
+        (" ".join(ours[k] for k in left), "".join(theirs[k] for k in right))
+        for left, right in _beads(ours, theirs) if left and right
+    ]
+
+
 def _within(chinese: Sequence[str], where: range, begin: float, end: float) -> list[int]:
     """英文一长句译成中文几句的，只要原话落在的那几句。begin、end 是原话在英文那句里从几成到几成。"""
     if len(where) <= 1:
@@ -155,7 +167,7 @@ def chinese_of(quote: str, segments: Iterable[tuple[str, str]]) -> str:
         english, chinese = _without_notes(english, plain(target))
         if not _HAN.search(chinese) or wanted not in _letters(english):
             continue
-        found = _matching(wanted, _sentences(english), _sentences(chinese))
+        found = _matching(wanted, sentences(english), sentences(chinese))
         # 原话里的数，这一段的译文里有、挑的那一句里没有：挑错了句子。
         astray = _numbers(quote) & _numbers(chinese) - _numbers(found)
         if _HAN.search(found) and not astray:

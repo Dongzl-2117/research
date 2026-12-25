@@ -54,7 +54,7 @@ NAMED = 4
 
 _WORD = r"[A-Z][\w.’'\-]*"
 _NAME = rf"(?:{_WORD}(?:\s+{_WORD}){{0,3}}|[一-鿿]{{2,8}}(?:\s?[A-Za-z]+)?)"
-_MARK = re.compile(rf"^\**\s*({_NAME})\s*\**\s*[:：]")
+MARK = re.compile(rf"^\**\s*({_NAME})\s*\**\s*[:：]")
 _RUN = re.compile(rf"{_WORD}(?:\s+{_WORD})+")
 _ALL_BOLD = re.compile(r"^\*\*(?:(?!\*\*).)+\*\*$", re.S)
 # 标题、图、表、分隔线，不是谁说的话。
@@ -164,7 +164,7 @@ def turns(title: str, body: str, own: Iterable[str]) -> list[tuple[str, str]]:
     own：来源的作者自己有哪几种写法。
     """
     paragraphs = [part for raw in re.split(r"\n\s*\n", body or "") if (part := raw.strip())]
-    marks = [None if _SKIPPED.match(part) else _MARK.match(part) for part in paragraphs]
+    marks = [None if _SKIPPED.match(part) else MARK.match(part) for part in paragraphs]
     bold = [bool(_ALL_BOLD.match(part)) for part in paragraphs]
     counted = Counter(mark.group(1) for mark in marks if mark)
     people = _people(title, paragraphs, counted, tuple(name for name in own if name), sum(bold))

@@ -38,17 +38,17 @@ def test_a_long_sentence_split_by_the_translator_gives_only_the_part_that_was_qu
 
 def test_sentences_end_where_a_reader_would_say_they_end():
     # 「terms.」「cost.」不是缩写（译制切长段的那个函数会当成 Ms.、St.）；「Inc.」「vs.」「Tim D.」后面不算另一句。
-    assert qc._sentences("They agreed on terms. Its rival cut the cost. Then it left.") == [
+    assert qc.sentences("They agreed on terms. Its rival cut the cost. Then it left.") == [
         "They agreed on terms.", "Its rival cut the cost.", "Then it left.",
     ]
-    assert qc._sentences("Mr. Li of Big Co. Ltd. sold 3.5 million. Tim D. Li did not.") == [
+    assert qc.sentences("Mr. Li of Big Co. Ltd. sold 3.5 million. Tim D. Li did not.") == [
         "Mr. Li of Big Co. Ltd. sold 3.5 million.", "Tim D. Li did not.",
     ]
     # 括号里的叹号后面还有逗号，这一句没完。
-    assert qc._sentences("收入涨了（好耶！），但是没用。“真的吗？”对。") == [
+    assert qc.sentences("收入涨了（好耶！），但是没用。“真的吗？”对。") == [
         "收入涨了（好耶！），但是没用。", "“真的吗？”", "对。",
     ]
-    assert qc._sentences("没有句末") == ["没有句末"]
+    assert qc.sentences("没有句末") == ["没有句末"]
 
 
 def test_footnote_numbers_stuck_to_a_full_stop_do_not_shift_the_sentences():
