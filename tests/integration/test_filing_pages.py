@@ -11,7 +11,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import ask_chinese, db
-from researchlib.filings import FORMAT, books, convert, in_chinese, in_their_words, on_theses, short_names
+from researchlib.filings import (
+    FORMAT,
+    books,
+    convert,
+    in_chinese,
+    in_their_words,
+    on_subjects,
+    on_theses,
+    short_names,
+)
 from researchlib.filings.library import Converted, save, store
 from researchlib.filings.notices import Company, Notice
 from researchlib.ingest.model import ParsedDoc
@@ -592,9 +601,11 @@ def told(conn, settings, monkeypatch) -> dict:
 
 def choosing(monkeypatch, asked: list, *words: tuple[str | int, str], left: int = 0) -> None:
     """模型挑这几处，一处讲一件要紧的事；英文的都译成同一句。写的是第几条论点的（数字），是配给论点的。定稿的时候最后
-    left 处不留。"""
+    left 处不留。公司答的五样（on_subjects）公司页上不摆，这里不挑，也不记进 asked。"""
     def chat(_settings, messages, *, usage, json_object):
         system, given = (message["content"] for message in messages)
+        if system == on_subjects.PROMPT:
+            return json.dumps({"list": []}), "synthetic"
         if system in (in_their_words.CHOOSE, on_theses.CHOOSE):
             listed = re.findall(r"^([A-Z])\. ", given, re.M)
             return json.dumps({"keep": listed[:len(listed) - left]}), "synthetic"
@@ -732,7 +743,9 @@ def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, 
     assert "公司自述" not in client.get(page).text
     capsys.readouterr()
     assert in_their_words.main(["--promote"]) == 0
-    assert capsys.readouterr().out == f"公司自述：摆上页面 1 家：{NAME}\n论点下面的「公司说」：摆上页面 1 家：{NAME}\n"
+    assert capsys.readouterr().out == (
+        f"公司自述：摆上页面 1 家：{NAME}\n论点下面的「公司说」：摆上页面 1 家：{NAME}\n"
+        f"搜索里公司答的五样：摆上页面 1 家：{NAME}\n")
     assert "关掉的门店" in client.get(page).text and beside_theses(conn, client)[0].startswith("公司说 ")
     assert in_their_words.main([]) == 0 and len(told["asked"]) == 2  # 摆上去的就是挑好的，不再挑
     monkeypatch.setattr(in_their_words, "VERSION", in_their_words.VERSION + 1)
@@ -759,6 +772,19 @@ def test_one_quote_can_be_taken_off_the_page(conn, client, told, monkeypatch, ca
     assert before["words"][:3] == now["words"] and before["filings"] == now["filings"]
     assert len(now["stats"]["kept"]) == 3 and now["stats"]["left"][-1]["said"] == SLOGAN
     assert in_their_words.main([]) == 0 and len(told["asked"]) == 1
+
+
+def test_drafts_lose_what_was_not_wanted_before_they_are_shown(conn, client, told, monkeypatch, capsys):
+    """试挑的读过了，先拿掉几处再摆。一次拿几家的，公司写在前面；同名的只拿第二处，写「.2」；写错一处，一家也不动。"""
+    choosing(monkeypatch, told["asked"], *PICKED, (PICKED[0][0], SLOGAN))
+    assert in_their_words.main(["--draft", "--only", "words"]) == 0
+    take = ["--only", "words", "--draft", "--drop", f"{NAME}:{PICKED[0][0]}.2"]
+    with pytest.raises(SystemExit, match="没有这家的公司自述里没有风险，挑出来的是：（空的）"):
+        in_their_words.main([*take, "没有这家:风险"])
+    assert len(conn.execute("SELECT id FROM filing_words").fetchall()) == 1
+    assert in_their_words.main(take) == 0 and in_their_words.main(["--promote", "--only", "words"]) == 0
+    block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
+    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED] and SLOGAN not in block
 
 
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):

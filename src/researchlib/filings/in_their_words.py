@@ -11,7 +11,7 @@ Zhilin 12-25：「财报是提供了解公司信息的 而不是只提供数据 
 公司还有最近的投资者问答（reading）。出了新财报、改了提示词（VERSION）才重挑，每天抓完财报以后跑一次
 （scripts/crawl-filings.sh）。
 
-论点下面的「公司说」也由这条命令挑（on_theses.py），读的是同样几份。
+论点下面的「公司说」（on_theses.py）、搜索里公司答五样的原话（on_subjects.py）也由这条命令挑，读的是同样几份。
 
     research-filings-words                      # 挑还没有的、财报换了一期的
     research-filings-words --dry-run            # 只列要读哪几份、多少字、大约多少钱，不调模型
@@ -28,9 +28,10 @@ import json
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
+from itertools import product
 from string import ascii_uppercase
 from typing import NamedTuple
 
@@ -436,18 +437,23 @@ def pick(
     return picked
 
 
+def _marks(many: int) -> list[str]:
+    """A 到 Z，再 AA、AB……。一家五样海选得出三十几处，只编到 Z 的时候，排在最后的「风险」没给模型看就丢了。"""
+    return [*ascii_uppercase, *map("".join, product(ascii_uppercase, repeat=2))][:many]
+
+
 def choose(
     settings: Settings, prompt: str, company: str, heads: Sequence[str], words: Sequence[dict], usage: dict,
-    line: Callable[[Mapping], str] = _titled,
+    line: Callable[[Mapping], str] = _titled, *, most: Callable[[int], int] = lambda _about: 1,
 ) -> tuple[list[dict], dict]:
     """定稿：从海选的几处里留哪几处，照读的顺序排好。返回（留下的, 每一处为什么留、为什么不留，核对的人看）。
 
     heads 是几件要紧的事、几条看法，替它找来的原话列在下面。每一处的编号用字母：看法已经用了数字，都用数字，模型交回来
-    的是第几条看法（12-25 耐克四条论点全配错了位）。
+    的是第几条看法（12-25 耐克四条论点全配错了位）。most(第几件事) 是它下面最多留几处，多留的用前面的。
     """
     if not words:
         return [], {}
-    marked = dict(zip(ascii_uppercase, words, strict=False))
+    marked = dict(zip(_marks(len(words)), words, strict=True))
     listed = "\n\n".join(
         "\n".join([head, *([f"{mark}. {_dated(one)}{line(one)}" for mark, one in marked.items() if one["about"] == at]
                           or [NONE])])
@@ -461,8 +467,9 @@ def choose(
     else:
         raise LLMError('定稿交回来的不是 {"keep": […]}')
     keep: list[str] = []
-    for mark in map(str, data["keep"]):  # 一件事、一条看法只留一处，多留的用前面那一处
-        if mark in marked and marked[mark]["about"] not in {marked[one]["about"] for one in keep}:
+    for mark in dict.fromkeys(map(str, data["keep"])):
+        about = marked[mark]["about"] if mark in marked else 0
+        if about and sum(marked[one]["about"] == about for one in keep) < most(about):
             keep.append(mark)
     figures = [mark for mark in keep if line(marked[mark]).startswith(FIGURES)]
     keep = [mark for mark in keep if mark not in figures[:-1]]  # 后面那处讲的是眼下的事
@@ -578,24 +585,34 @@ def _copied(conn, part: Part, row: Mapping, **changed) -> None:
         **{name: value for name, value in row.items() if name not in ("id", "created_at")}, **changed})
 
 
-def drop(conn, part: Part, company: str, names: Sequence[str]) -> list[str]:
-    """一家摆着的那份里拿掉几处（小标题），别的几处照旧，不调模型。返回还剩哪几处。
+def drop(conn, part: Part, unwanted: Mapping[str, Collection[str]], *, drafts: bool = False) -> dict[str, list[str]]:
+    """几家摆着的那份里各拿掉几处，别的几处照旧，不调模型。返回各家还剩哪几处。drafts 是从最近试挑的那份里拿。
 
-    读过觉得一处是凑数的，重挑一遍别的几处也跟着变，好的多半就没了（12-25 网易、贵州茅台）。
+    unwanted 是 {公司: 哪几处的小标题}，同名的有两处、只拿第二处的写「长处.2」；写错了一处，一家也不动。读过觉得一处是凑
+    数的，重挑一遍别的几处也跟着变，好的多半就没了（12-25 网易、贵州茅台）。
     """
-    found = conn.execute("SELECT id FROM companies WHERE name_zh = %s", (company,)).fetchone()
-    row = latest(conn, found["id"], table=part.table) if found else None
-    words = row["words"] if row else []
-    if unknown := [name for name in names if name not in {one["name"] for one in words}]:
-        raise SystemExit(f"{company}的{part.title}里没有{'、'.join(unknown)}，"
-                         f"摆着的是：{'、'.join(one['name'] for one in words) or '（空的）'}")
-    learn = [*row["stats"].get("kept", ()), *[""] * len(words)]
-    gone = [{"name": one["name"], "said": one["said"], "about": one["about"], "learn": why, "why": "摆出来以后拿掉的"}
-            for one, why in zip(words, learn, strict=False) if one["name"] in names]
-    stays = [at for at, one in enumerate(words) if one["name"] not in names]
-    _copied(conn, part, row, words=[words[at] for at in stays], stats={
-        **row["stats"], "kept": [learn[at] for at in stays], "left": [*row["stats"].get("left", ()), *gone]})
-    return [words[at]["name"] for at in stays]
+    left, unknown = {}, []
+    for company, names in unwanted.items():
+        found = conn.execute("SELECT id FROM companies WHERE name_zh = %s", (company,)).fetchone()
+        row = latest(conn, found["id"], drafts=drafts, table=part.table) if found else None
+        alike, called = Counter(), []
+        for one in row["words"] if row else ():
+            alike[one["name"]] += 1
+            called.append({one["name"], f"{one['name']}.{alike[one['name']]}"})
+        if wrong := [name for name in names if not any(name in each for each in called)]:
+            unknown.append(f"{company}的{part.title}里没有{'、'.join(wrong)}，"
+                           f"{'挑出来' if drafts else '摆着'}的是：{'、'.join(alike) or '（空的）'}")
+        left[company] = row, [at for at, each in enumerate(called) if not each.intersection(names)]
+    if unknown:
+        raise SystemExit("\n".join(unknown))
+    for row, stays in left.values():
+        words = row["words"]
+        learn = [*row["stats"].get("kept", ()), *[""] * len(words)]
+        gone = [{**{name: one[name] for name in ("name", "said", "about")}, "learn": learn[at], "why": "读过以后拿掉的"}
+                for at, one in enumerate(words) if at not in stays]
+        _copied(conn, part, row, words=[words[at] for at in stays], stats={
+            **row["stats"], "kept": [learn[at] for at in stays], "left": [*row["stats"].get("left", ()), *gone]})
+    return {company: [row["words"][at]["name"] for at in stays] for company, (row, stays) in left.items()}
 
 
 def read(passages: Iterable[Passage]) -> list[int]:
@@ -814,17 +831,21 @@ class Part(NamedTuple):
 
 
 def main(argv: list[str] | None = None) -> int:
-    from researchlib.filings import on_theses
+    from researchlib.filings import on_subjects, on_theses
 
     parts = {
         "words": Part(KIND, TABLE, VERSION, "公司自述", ABOUT, OUTPUT, waiting, handle),
         "theses": Part(
             on_theses.KIND, on_theses.TABLE, on_theses.VERSION, "论点下面的「公司说」", on_theses.ABOUT,
-            on_theses.OUTPUT, on_theses.waiting, on_theses.handle)}
+            on_theses.OUTPUT, on_theses.waiting, on_theses.handle),
+        "subjects": Part(
+            on_subjects.KIND, on_subjects.TABLE, on_subjects.VERSION, "搜索里公司答的五样", on_subjects.ABOUT,
+            on_subjects.OUTPUT, on_subjects.waiting, on_subjects.handle)}
     parser = argparse.ArgumentParser(
-        description="从财报里挑公司自己的话（调模型）：公司页「公司自述」，和论点下面的「公司说」")
+        description="从财报里挑公司自己的话（调模型）：公司页「公司自述」，论点下面的「公司说」，搜索里答五样的原话")
     parser.add_argument("--company", action="append", default=[], help="只挑这家（中文名），可重复")
-    parser.add_argument("--only", choices=list(parts), help="只挑公司自述（words），或者只配论点（theses）")
+    parser.add_argument(
+        "--only", choices=list(parts), help="只挑一样：公司自述（words）、配论点（theses）、答五样（subjects）")
     parser.add_argument("--limit", type=int, default=LIMIT, help=f"每样一次最多挑几家，默认 {LIMIT}")
     parser.add_argument("--dry-run", action="store_true", help="只列要读哪几份、多少字、大约多少钱，不调模型")
     parser.add_argument("--draft", action="store_true", help="试挑：存成 draft，页面不显示，以后也不再自动挑它")
@@ -835,7 +856,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="挑过的也重挑")
     parser.add_argument(
         "--drop", nargs="+", default=[], metavar="公司:小标题",
-        help="不挑，把摆着的这几处拿掉，别的几处照旧，不调模型；写明是哪一样（--only）")
+        help="不挑，把摆着的这几处拿掉，别的几处照旧，不调模型；写明是哪一样（--only）。同名的有两处、只拿第二处的写「百度:长处"
+             ".2」；加 --draft 是从刚试挑的里面拿")
     llm_batch.add_arguments(parser, "挑")
     args = parser.parse_args(argv)
     llm_batch.check_arguments(args)
@@ -848,9 +870,9 @@ def main(argv: list[str] | None = None) -> int:
         for company, _, name in (one.partition(":") for one in args.drop):
             gone.setdefault(company, []).append(name)
         with prepare(settings) as conn:
-            for company, names in gone.items():
-                stays = drop(conn, wanted[0], company, names)
-                print(f"{wanted[0].title}：{company}拿掉{'、'.join(names)}，还剩 {len(stays)} 处：{'、'.join(stays)}")
+            for company, stays in drop(conn, wanted[0], gone, drafts=args.draft).items():
+                print(f"{wanted[0].title}：{company}拿掉{'、'.join(gone[company])}，还剩 {len(stays)} 处："
+                      f"{'、'.join(stays)}")
         return 0
     if args.promote:
         with prepare(settings) as conn:
