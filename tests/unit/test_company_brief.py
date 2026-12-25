@@ -108,6 +108,18 @@ def test_name_refs_turns_internal_ids_into_author_and_date():
     assert "方伟在<a" in html and ">2026-08-30</a>称回报存疑" in html
     assert "（<a" in html and ">2026-09-16</a>、<a" in html
     assert '<a class="ref" href="/articles/88" title="第 88 篇">原文</a>' in html
+    # 括号里的、几个连着写的：这一句刚提过这位作者的只写日期，没提过、换成「有观点」了的写上名字。
+    def shown(text):
+        return re.sub(r"<[^>]+>", "", str(cb.name_refs(text, by_article)))
+
+    assert shown("仍有观点认为值（v460、v473、v88）") == "仍有观点认为值（方伟 2026-08-30、2026-09-16、王小明）"
+    assert shown("方伟认为贵（v473）。后来变了（v460）") == "方伟认为贵（2026-09-16）。后来变了（方伟 2026-08-30）"
+    assert shown("方伟认为贵（v473），也说过稳（v460）") == "方伟认为贵（2026-09-16），也说过稳（2026-08-30）"
+    assert shown("方伟认为贵，也有观点说值（v460）") == "方伟认为贵，也有观点说值（方伟 2026-08-30）"
+    assert shown("方伟说贵，王小明说值（v460）") == "方伟说贵，王小明说值（方伟 2026-08-30）"
+    assert shown("v460、v473 认为贵，v88和v460 认为值") == (
+        "方伟 2026-08-30、2026-09-16 认为贵，王小明和方伟 2026-08-30 认为值"
+    )
     # 编号后面又写了名字的，名字也只留链接里那一个；写的是别人就照留。
     html = str(cb.name_refs("v460 方伟认为投入是在赌；v473 王小明转述说回报存疑", by_article))
     assert ">方伟 2026-08-30</a>认为投入是在赌" in html and ">方伟 2026-09-16</a> 王小明转述说" in html
