@@ -116,6 +116,8 @@ def test_parse_digest_drops_tags_that_spilled_into_the_points():
     assert parse_digest(spilled)["points"] == ["一", "加息。"]
     whole = r'{"summary": "看好", "points": ["一", "tags\":[\"白酒", "消费"], "tags": []}'
     assert parse_digest(whole)["points"] == ["一"]
+    closing = r'''{"summary": "看好", "points": ["他说“加息”", "加息。\"]'"], "tags": []}'''
+    assert parse_digest(closing)["points"] == ["他说“加息”", "加息。"]
     assert parse_digest('{"summary": "看好", "points": ["给 tags 起名", "二"]}')["points"] == ["给 tags 起名", "二"]
 
 

@@ -382,6 +382,16 @@ docker compose exec app research-crawl-stratechery
 
 RSS 回 401、403、404 或给的是登录页时退出码 1，夜间记成失败，`research-status` 会报：到账户页重新复制地址换进 `.env`，再 `docker compose up -d`。白天 21:15 另有一次定时抓取（`scripts/crawl-stratechery.sh`，11-20 起，Zhilin：「白天再加一次」）：Thompson 北京时间傍晚发文，以前要等 00:37 才进库，现在当晚就有中英对照、判断和摘要；夜间开头那次补这之后发的。两次都一样：新文章抓进来紧接着由「Stratechery 新文章」一步当场译制、整理判断、写摘要、给段落打分（`research-process-new`，见「新抓进来的当场处理」）；以前没译完、冷却到期的由后面「Stratechery 译制」一步按待译队列补 `STRATECHERY_TRANSLATE_LIMIT` 篇（Zhilin 11-18 定了抓进来的都译，`scripts/nightly.sh` 里默认 50 只防意外；0 是不译）。夜间译制传 `--fail-partial`，在部分段落只存下进度时记录本步骤失败，下一晚仍可续译。另一个进程正在译的篇不会占用本次篇数名额。
 
+### 会员源里的跳转链接
+
+个人 RSS 给的正文，每个链接写的都是它自己的跳转地址（`stratechery.passport.online/c/…`），看不出去的是哪一篇，点开要先过它的网站。12-25 数过，53 篇里有 1,012 个；试问的 42 个里 14 个去的是 Stratechery 别的文章，库里都有。
+
+`research-link-targets` 逐个问一遍往哪儿转（只看答复里的 `Location`，不跟过去），记进表 `link_targets`（迁移 058）：夜间和 21:15 那次抓完都跑，一次最多 300 个，一个不到一秒，不花钱。文章页、译文页和接口上换成那个网址，库里有的点开就在站内（`mdlinks.index_for`）。
+
+- 正文不改。正文一变，译文、摘要、判断都得跟着重做。
+- 跳转地址里带着订阅者自己的标记：不打印、不写进报错，表里只存它的 sha256。去的是它自己的网站时，参数整串去掉；别的网站只去掉 `utm_` 开头的。
+- 答了但没有去向的（404、410）记成空的，不再问。限流、出错、连不上的下次再问；连着 5 个没答上来就停。一个都没问到时退出码 1，记成失败。
+
 ## Stratechery 的发布时刻
 
 归档只记了美国当地的日历日（`published: 2025-09-22`），入库是上海当天零点，`time_known` 是 false，卡片和文章页的钟点只能写「—」（2026-11-07 线上 2409 篇全是这样）。Stratechery 官网的 WordPress 接口 `stratechery.com/wp-json/wp/v2/posts` 公开每篇的发布时刻 `date_gmt`，`research-stratechery-times` 按它补：

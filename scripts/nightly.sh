@@ -85,6 +85,8 @@ if [ "$STRATECHERY_TRANSLATE_LIMIT" -gt 0 ] 2>/dev/null; then
 fi
 # 归档只记了日期的 Stratechery 按官网接口补上钟点（不调模型；都有了就不连官网），新导入的第二天就有。
 step "Stratechery 发布时刻" compose_exec app research-stratechery-times
+# 会员源里的链接写的是它自己的跳转地址：逐个问一遍去哪里，页面上换成那个网址，库里有的点开就在站内（不调模型）。
+step "Stratechery 链接去向" compose_exec app research-link-targets
 # 新地址大半下不来（代理、图床出了问题）时 --exit-code 让它退出码 3，这一步记成失败，原因那句进 nightly.json。
 # 以前它总是退出码 0：11-09 夜里 300 个新地址一张没下下来，夜间补齐照样报成功。
 step "外链图片" compose_exec app research-fetch-images --limit "$IMAGES_LIMIT" --exit-code

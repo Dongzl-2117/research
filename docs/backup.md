@@ -50,6 +50,7 @@ BACKUP_DIR/
 | Stratechery 新文章 | `research-process-new --source stratechery`：这次新抓的当场译制、整理判断、写摘要、给段落打分，不占后面几步的上限 | 30 篇 |
 | Stratechery 译制 | `research-translate --source stratechery`：以前没译完、冷却到期的 | `STRATECHERY_TRANSLATE_LIMIT`，默认 50 篇 |
 | Stratechery 发布时刻 | `research-stratechery-times`：归档只记了日期的篇按官网接口补上钟点，不调模型；都有了就不连官网（见 [ingest.md](ingest.md)「Stratechery 的发布时刻」） | 没有上限，只看还没钟点的 |
+| Stratechery 链接去向 | `research-link-targets`：会员源里的跳转链接逐个问一遍去哪里，页面上换成那个网址，不调模型（见 [ingest.md](ingest.md)「会员源里的跳转链接」） | 300 个，只问没问过的 |
 | 外链图片 | `research-fetch-images --exit-code`：第一次下的地址大半下不来时退出码 3，这一步记失败（见 [ingest.md](ingest.md)「外链图片」） | `IMAGES_LIMIT`，默认 300 个地址 |
 | 图片文字 | `research-ocr --engine vision`（`NIGHTLY_OCR=1` 时在 app 容器里走站内识图，见 [ocr.md](ocr.md)） | `OCR_LIMIT`，默认 400 张 |
 | 旧文章重切 | `research-clean`：照现在的清洗、切段规则看一遍，字不一样的重切，不调模型（见 [retrieval.md](retrieval.md)「规则改了，旧文章夜里自己跟上」） | `CLEAN_LIMIT`，默认 300 篇 |

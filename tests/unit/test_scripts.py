@@ -202,6 +202,9 @@ def test_stratechery_is_also_crawled_in_the_evening():
     assert "<integer>21</integer>" in plist and "<integer>15</integer>" in plist
     assert "crawl-stratechery.sh" in plist and "crawl-stratechery.log" in plist
     assert "crawl-stratechery" in (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
+    # 会员源里的跳转链接抓完就问，夜里再补一次。
+    nightly = (ROOT / "scripts" / "nightly.sh").read_text(encoding="utf-8")
+    assert "app research-link-targets" in text and "app research-link-targets" in nightly
     install = (ROOT / "scripts" / "install-launchd.sh").read_text(encoding="utf-8")
     assert install.count("crawl-stratechery") >= 4
 
