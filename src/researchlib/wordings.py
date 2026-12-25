@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import re
 
+from researchlib import coded
+
 SAME: tuple[tuple[str, ...], ...] = (
     ("安卓", "Android"),
     ("人工智能", "AI"),
@@ -52,8 +54,16 @@ SAME: tuple[tuple[str, ...], ...] = (
     ("生命周期价值", "LTV"),
     ("直播带货", "直播电商"),
     ("骑手", "外卖员", "外卖小哥"),
+    ("双十一", "双11"),
+    ("双十二", "双12"),
+    ("一季度", "Q1", "1季度"),
+    ("二季度", "Q2", "2季度"),
+    ("三季度", "Q3", "3季度"),
+    ("四季度", "Q4", "4季度"),
 )
-_NAMES = {name.lower(): names for names in SAME for name in names}
+# 「双11」「双 11」空不空格都算。
+_LINES = [[way for name in names for way in coded.ways(name)] for names in SAME]
+_NAMES = {name.lower(): names for names in _LINES for name in names}
 # 后面跟着这些字的是别的词：「智能体验」「节日活动」「云服务器」。
 _CUT = {"智能体": "验系育", "日活": "动跃", "月活": "动跃", "云服务": "器"}
 

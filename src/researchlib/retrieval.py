@@ -26,12 +26,12 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from functools import cached_property
+from functools import cached_property, partial
 from itertools import chain, islice, pairwise, tee
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
 
-from researchlib import ask_quotes, brands, embeddings, people, query_words, wordings
+from researchlib import ask_quotes, brands, coded, embeddings, people, query_words, wordings
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, chunk_url, current_chunk_sql
 from researchlib.filings import (
     ANNUAL,
@@ -128,6 +128,8 @@ CANDIDATES = 1500
 DF_TTL_S = 600.0
 # 认一句话里的词，最多去库里数这么多截（一截 1 到 15 毫秒）。
 WRITTEN_LOOKUPS = 40
+# 一字不差的不到这么多块，才按开头的字找（_usable_forms）：多找一二成，「A股」一次搜索要多花 0.4 秒。
+ENOUGH_WRITTEN = 200
 
 
 @dataclass(frozen=True)
@@ -542,11 +544,14 @@ def single_lexeme(tsquery_text: str) -> str | None:
 
 
 def _form_tsquery_sql(forms: list[str], params: dict, prefix: str) -> str:
-    parts = []
+    parts, asked = [], set()
     for index, form in enumerate(forms):
         key = f"{prefix}_{index}"
         reduced = _tsq_cache.get(form)
+        if reduced in asked:
+            continue  # 「600块」和「600 块」切出来一样，找一次就行
         if reduced:
+            asked.add(reduced)
             params[key] = reduced
             parts.append(f"%({key})s::tsquery")
         else:
@@ -629,11 +634,22 @@ def _usable_forms(conn, forms: list[str]) -> list[str]:
             "SELECT numnode(q) AS n, q::text AS t FROM phraseto_tsquery('chinese', %s) AS q", (form,)
         ).fetchone()
         if int(row["n"] or 0) > 0:
-            _cache_put(_tsq_cache, form, reduce_phrase(row["t"]))
+            reduced = reduce_phrase(row["t"])
+            if coded.ONE_AFTER.search(form) and _written_less_than(conn, reduced, ENOUGH_WRITTEN):
+                reduced += ":*"  # 「600 块」要找到「600 块的时候」：索引里跟在 600 后面的是「块的」，按开头的字对
+            _cache_put(_tsq_cache, form, reduced)
             usable.append(form)
         else:
             _cache_put(_tsq_cache, form, "")
     return usable
+
+
+def _written_less_than(conn, tsquery: str, least: int) -> bool:
+    row = conn.execute(
+        "SELECT count(*) AS n FROM (SELECT 1 FROM article_chunks WHERE search_tsv @@ %s::tsquery LIMIT %s) AS found",
+        (tsquery, least),
+    ).fetchone()
+    return int(row["n"]) < least
 
 
 def _selective_limit(total: int) -> int:
@@ -673,33 +689,72 @@ def _segment(conn, text: str) -> list[tuple[str, str]]:
 
 def _searchable(piece: query_words.Piece) -> bool:
     """切出来的一截能不能单独拿去找。"""
-    if re.match(r"\d{3}", piece.text) and piece.kind == "m":
-        return True  # 「100 亿」；「3 个」「20 倍」要和旁边的连着写才要
-    if piece.kind not in KEEP_TYPES or len(piece.text) < 2:
+    if coded.WHOLE.fullmatch(piece.text) or re.match(r"\d{3}", piece.text) and piece.kind == "m":
+        return True  # 「100 亿」「20 倍」「A 股」；「3 个」要和旁边的连着写才要
+    if len(piece.text) < 2:
+        return False
+    if _LATIN_WORD.match(piece.text):  # 不看词性：「理想L9」的 L9、「M5芯片」的 M5，词典标成助词
+        return piece.text.lower() not in EN_STOPWORDS
+    if piece.kind not in KEEP_TYPES:
         return False
     if _is_cjk(piece.text):
         return piece.text not in STOPWORDS
-    if piece.text.isdigit():
-        return len(piece.text) > 2 and not _YEAR.fullmatch(piece.text)
-    return bool(_LATIN_WORD.match(piece.text)) and piece.text.lower() not in EN_STOPWORDS
+    return piece.text.isdigit() and len(piece.text) > 2 and not _YEAR.fullmatch(piece.text)
 
 
 def _written(conn, text: str, total: int) -> int:
-    """库里多少块连着写了这几个字。"""
-    forms = _usable_forms(conn, [text])
+    """库里多少块连着写了这几个字。写「十倍股」的也算写了「10倍股」。"""
+    forms = _usable_forms(conn, coded.ways(text))
     return _document_frequency(conn, Term(text, "word", 0, forms=forms), total) if forms else 0
+
+
+def _models(conn, text: str, matcher) -> list[tuple[int, int, list[str]]]:
+    """text 里写到的型号（coded.named），库里也当型号写过的才算。matcher 认公司名：「小米 17」。"""
+    names = [span[:2] for span in [*brands.named(text), *(matcher.spans(text) if matcher else [])]]
+    return [span for span in coded.named(text, names) if _is_a_model(conn, span[2])]
+
+
+def _is_a_model(conn, ways: list[str]) -> bool:
+    key = "model:" + ways[0].lower()
+    now = time.monotonic()
+    cached = _df_cache.get(key)
+    if cached is None or now - cached[1] >= DF_TTL_S:
+        params = {"told": coded.evidence(ways)}
+        tsq = _form_tsquery_sql(_usable_forms(conn, ways), params, "model")
+        params["least"] = query_words.LEAST
+        row = conn.execute(
+            "SELECT count(*) AS n FROM (SELECT 1 FROM article_chunks"
+            f" WHERE search_tsv @@ {tsq} AND body ~ %(told)s LIMIT %(least)s) AS found", params,
+        ).fetchone()
+        cached = (int(row["n"]), now)
+        _cache_put(_df_cache, key, cached)
+    return cached[0] >= query_words.LEAST
+
+
+def _called(conn, matcher, text: str) -> list[tuple[int, int, list[str]]]:
+    """text 里写到的牌子（brands）和型号，叠在一处的留长的：「Claude 4」里有「Claude」。"""
+    found: list[tuple[int, int, list[str]]] = []
+    for span in sorted([*brands.named(text), *_models(conn, text, matcher)], key=lambda span: (span[0], -span[1])):
+        if not found or span[0] >= found[-1][1]:
+            found.append(span)
+    return found
 
 
 def _cut(conn, text: str) -> list[query_words.Piece]:
     pieces: list[query_words.Piece] = []
     end = 0  # 上一截在 text 里结束的位置
-    for token, kind in _segment(conn, text):
-        token = token.strip()
-        start = text.find(token, end) if token else -1
-        if start < 0:
-            continue
-        end = start + len(token)
-        pieces.append(query_words.Piece(token, kind, start, end))
+    for whole in [*coded.WHOLE.finditer(text), None]:
+        stop = whole.start() if whole else len(text)
+        for token, kind in _segment(conn, text[end:stop]):
+            token = token.strip()
+            start = text.find(token, end, stop) if token else -1
+            if start < 0:
+                continue
+            end = start + len(token)
+            pieces.append(query_words.Piece(token, kind, start, end))
+        if whole:
+            pieces.append(query_words.Piece(whole[0], "m" if whole[0][0].isdigit() else "n", *whole.span()))
+            end = whole.end()
     return pieces
 
 
@@ -790,7 +845,7 @@ def analyze(
     """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").strip()[:500]
-    text = raw = _in_full(raw if _QUOTE.search(raw) else query_words.rejoined(raw), sources)
+    text = raw = _in_full(raw if _QUOTE.search(raw) else query_words.rejoined(coded.tidied(raw)), sources)
     excludes: list[str] = []
     for match in _QUOTED_EXCLUDE.finditer(text):
         phrase = next(group for group in match.groups() if group).strip()
@@ -843,7 +898,7 @@ def analyze(
         for match in re.finditer(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text)
     ]
     name_spans.extend(
-        (start, end) for start, end, _ in [*people.named(text), *brands.named(text), *wordings.named(text)]
+        (start, end) for start, end, _ in [*people.named(text), *_called(conn, matcher, text), *wordings.named(text)]
         if " " in text[start:end])
     if matcher and " " in text:
         name_spans.extend((start, end) for start, end, _ in matcher.spans(text) if " " in text[start:end])
@@ -859,7 +914,12 @@ def analyze(
                 masked = masked[:low] + " " * (high - low) + masked[high:]
         found: list[tuple[str, str, list[str], int | None]] = []  # (文字, 类型, 写法, 公司 id)
         if matcher is not None:
-            spans = sorted(matcher.spans(piece), key=lambda span: span[0])
+            # 「iPhone 17」「小米 17」问的是这一款，不是出它的那家公司。
+            models = [range(start, end) for start, end, _names in _models(conn, piece, matcher)]
+            spans = sorted((
+                span for span in matcher.spans(piece)
+                if not any(span[0] in model and span[1] - span[0] < len(model) for model in models)
+            ), key=lambda span: span[0])
             for _start, _end, company_id in spans:
                 row = by_id[company_id]
                 if all(int(c["id"]) != company_id for c in companies):
@@ -881,10 +941,11 @@ def analyze(
                 found.append((names[0], "person", names, None))
         for start, end, _names in reversed(persons):
             masked = masked[:start] + _SPLITTER + masked[end:]
-        # 公司表里没有的公司、牌子照名单整个去找（brands）：「得物」在词典里是两个单字，「海螺水泥」是两个词。
+        # 公司表里没有的公司、牌子照名单整个去找（brands）：「得物」在词典里是两个单字，「海螺水泥」是两个词。型号也是
+        # （coded）：「iPhone 17」「Model Y」拆开就只剩「iPhone」「Model」。
         # 一样东西的几种叫法一起找：搜「安卓」，写「Android」的也要（wordings）。
         spoken, things = masked, []
-        for kind, called in (("name", brands.named), ("word", wordings.named)):
+        for kind, called in (("name", partial(_called, conn, matcher)), ("word", wordings.named)):
             for start, end, names in called(masked):
                 bare, told = bare and kind == "name", True
                 if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
@@ -915,7 +976,8 @@ def analyze(
             # 「苹果税」「茅台镇」：拿掉公司名剩一个字，没法单独找。库里这么写过的，整截去找。
             if not tokens and not whole and _written(conn, piece, _corpus_stats(conn)[0]) >= query_words.LEAST:
                 tokens = [piece]
-        spelled = [(token, query_words.spelled(token)) for token in tokens]
+        spelled = [
+            (token, [way for form in query_words.spelled(token) for way in coded.ways(form, text)]) for token in tokens]
         for token, forms in [*([("卖", query_words.SOLD)] if sells else []), *spelled]:
             if not any(t.text == token and t.kind == "word" for t in terms):
                 found.append((token, "name" if token in names else "word", list(forms), None))
@@ -974,7 +1036,8 @@ def analyze(
                     next_group += 1
 
     terms = _fill_stats(conn, terms)
-    whole = whole and not any(term.df for term in terms)  # 「逐字稿」照字面找得到
+    # 「逐字稿」照字面找得到，是一样东西；「什么是好公司」有人原样写过，也还是一句问话。
+    whole = whole and (query_words.asks(raw) or not any(term.df for term in terms))
     # 问题很长时只留信息量最大的十几个词，避免把整句话都拿去召回。
     originals = [t for t in terms if t.kind != "expansion"]
     if len(originals) > 12:
@@ -2599,12 +2662,16 @@ def cached_matcher(kind: str, rows: list[dict]):
     return found
 
 
+_LATIN = re.compile(r"[A-Za-z0-9]")
+
+
 def _form_counter(form: str):
-    """返回一个计数函数。中文按字面数，英文按词边界、不分大小写。"""
-    if _is_cjk(form):
+    """返回一个计数函数。中文按字面数，写着字母、数字的不分大小写，那一头要到词边界（coded.bounded）。"""
+    lower = form.lower()
+    if not _LATIN.search(form):
         return lambda text, _lowered: text.count(form)
-    pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(form.lower()) + r"(?![A-Za-z0-9])")
-    return lambda _text, lowered: len(pattern.findall(lowered))
+    pattern = re.compile(coded.bounded(lower, re.escape(lower)))
+    return lambda _text, lowered: len(pattern.findall(lowered)) if lower in lowered else 0
 
 
 def _counters(term: Term) -> list[tuple[str, Callable[[str, str], int]]]:
@@ -2615,31 +2682,27 @@ def _counters(term: Term) -> list[tuple[str, Callable[[str, str], int]]]:
         return lambda text, lowered: count(text, lowered) - sum(other(text, lowered) for other in longer)
 
     forms = [form for form in term.forms if form]
-    if term.named and not term.person:
-        # 写着「瑞幸咖啡」就写着「瑞幸」，一处不数成两处。
-        return [(form, brands.counter(form)) for form in forms if not any(o != form and o in form for o in forms)]
-    return [(form, apart(form) if term.person else _form_counter(form)) for form in forms]
+    if term.person:
+        return [(form, apart(form)) for form in forms]
+    # 写着「瑞幸咖啡」就写着「瑞幸」，写着「DeepSeek-R1」就写着「R1」，一处不数成两处。
+    forms = [form for form in forms if not any(o != form and o in form for o in forms)]
+    return [(form, (brands.counter if term.named else _form_counter)(form)) for form in forms]
 
 
 _REGEX_SPECIAL = re.compile(r"([\\^$.|?*+()\[\]{}])")
 
 
 def _literal_sql(form: str, column: str, params: dict, key: str) -> str:
-    """SQL 里「这段文字原样含有 form」，和 _form_counter 同一个口径：中文按字面，英文按词边界、不分大小写。"""
-    if _is_cjk(form):
+    """SQL 里「这段文字原样含有 form」，和 _form_counter 同一个口径。"""
+    if not _LATIN.search(form):
         params[key] = form
         return f"strpos({column}, %({key})s) > 0"
-    params[key] = r"(?<![A-Za-z0-9])" + _REGEX_SPECIAL.sub(r"\\\1", form) + r"(?![A-Za-z0-9])"
+    params[key] = coded.bounded(form, _REGEX_SPECIAL.sub(r"\\\1", form))
     return f"({column}) ~* %({key})s"
 
 
 def _count(text: str, lowered: str, form: str) -> int:
-    if not form:
-        return 0
-    if _is_cjk(form):
-        return text.count(form)
-    pattern = r"(?<![A-Za-z0-9])" + re.escape(form.lower()) + r"(?![A-Za-z0-9])"
-    return len(re.findall(pattern, lowered))
+    return _form_counter(form)(text, lowered) if form else 0
 
 
 def _age_days(published, *, now: datetime | None = None) -> float | None:
@@ -2777,11 +2840,8 @@ def focus_share_factor(
 
 
 def _any_of(forms: Collection[str]) -> str:
-    """正则里「写成其中哪一种都算」，和 _form_counter 同一个口径：英文按词边界。"""
-    return "|".join(
-        re.escape(form) if _is_cjk(form) else rf"(?<![A-Za-z0-9]){re.escape(form)}(?![A-Za-z0-9])"
-        for form in sorted(forms, key=len, reverse=True)
-    )
+    """正则里「写成其中哪一种都算」，和 _form_counter 同一个口径。"""
+    return "|".join(coded.bounded(form, re.escape(form)) for form in sorted(forms, key=len, reverse=True))
 
 
 def _beside(query: Query) -> list[tuple[re.Pattern, float]]:

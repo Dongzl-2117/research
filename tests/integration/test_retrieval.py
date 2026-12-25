@@ -883,6 +883,82 @@ def test_half_a_name_is_not_what_was_asked_for(conn, settings):
         assert not any("绝味食品" in str(passage) for passage in found["passages"]) or found["lacking"] == "天味食品"
 
 
+def test_a_model_or_a_unit_is_found_however_the_space_was_typed(conn, settings):
+    """文章里写「iPhone 17」「00 后」「600 块」，读者连着打：以前照打的那几个字去对，一段也对不上，页面上说没写到。
+    隔开打「iPhone 17」的，数字当零碎扔了，列出来的是所有写到 iPhone 的。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    openings = ("先说结论。", "再看一遍账。", "最后讲讲为什么。")
+    _store(conn, settings, [
+        *[(f"new{n}", f"今年这一款 {n}", 1 + n, opening + "iPhone 17 加了内存没涨价，苹果少赚一点，换机的人多了。")
+          for n, opening in enumerate(openings)],
+        *[(f"old{n}", f"以前那几款 {n}", 4 + n, opening + "iPhone 卖了 17 年，苹果靠它赚走了这个行业大半的钱。")
+          for n, opening in enumerate(openings)],
+        *[(f"young{n}", f"谁在花钱 {n}", 7 + n, opening + "00 后的钱花在自己喜欢的东西上，4S 店的生意就难做了。")
+          for n, opening in enumerate(openings)],
+        ("cheap", "什么价钱买", 6, "腾讯 600 块的时候没有人想卖，涨到 700 块才有人说贵。"),
+        ("dear", "贵的那一家", 7, "茅台1600块一股，买一手要十几万，1600块贵不贵看它能赚多少。"),
+        *[(f"mi{n}", f"小米那一款 {n}", 1 + n, opening + "小米 17 连着两周卖得比谁都多，靠的是便宜两千块。")
+          for n, opening in enumerate(openings)],
+        ("month", "小米的一年", 9, "小米 8 月发了半年报，卖车亏的钱靠手机补。"),
+        ("once", "小米的老款", 9, "小米 12 当年卖得一般。"),
+        ("model", "便宜的模型", 10, "DeepSeek-R1 开源以后，别家的模型不好收钱了。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def read(text):
+        query = analyze(conn, text, sources, literal=True)
+        return [term.text for term in query.terms], [company["name_zh"] for company in query.companies]
+
+    for text in ("iPhone17", "iPhone 17", "iphone 17", "iPhone-17"):
+        assert read(text) == ([text], []), text
+    assert read("iPhone 17和苹果") == (["苹果", "iPhone 17"], ["苹果"])
+    # 库里没这么写过的，照旧找出它的那家公司。
+    assert read("iPhone 20")[1] == ["苹果"]
+    assert read("00后怎么花钱")[0] == read("00 后怎么花钱")[0] == ["00后", "花钱"]
+    assert read("4S店")[0] == ["4S店"] and read("理想L9")[0] == ["理想", "L9"]
+    assert read("小米17") == (["小米17"], []) and read("苹果17") == (["苹果17"], [])
+    # 只写过一次的不算，问的还是这家公司；后面跟着「月」「年」的写的是别的。
+    assert read("小米12")[1] == read("小米8")[1] == read("小米 17 年赚了多少")[1] == ["小米"]
+    with TestClient(create_app(settings)) as client:
+        def found(text):
+            told = client.get("/api/v1/search", params={"q": text, "level": "passage"}).json()["passages"]
+            return {passage["title"].split()[0] for passage in told if not passage["aside"]}
+
+        assert found("iPhone17") == found("iPhone 17") == {"今年这一款"}
+        assert found("00后") == found("4S店") == {"谁在花钱"}
+        assert found("600块") == found("600 块") == {"什么价钱买"}
+        assert found("小米17") == {"小米那一款"} and found("苹果17") == {"今年这一款"}
+        assert found("DeepSeek R1") == found("DeepSeekR1") == {"便宜的模型"}
+
+
+def test_a_number_and_its_unit_stay_together_whatever_follows(conn, settings):
+    """「1000亿利润」连着切是「1000」「亿利」「润」，「B端的生意」是「端的」「生意」，「GB200」是「GB」「200」：找来的都不是它。
+    「10倍股」和「十倍股」、「双11」和「双十一」、「Q3」和「三季度」是一回事。"""
+    _store(conn, settings, [
+        ("profit", "赚多少", 1, "拼多多一年赚了 1000 亿，利润一半来自广告。"),
+        ("loss", "亏多少", 2, "这家公司一年亏 1000 万，没有利润，亿利的股价倒涨了。"),
+        ("sides", "两种客户", 3, "C 端看价格，B 端看账期，两边的生意区别在谁付钱。"),
+        ("rack", "一柜多少钱", 4, "英伟达 GB200 一柜卖三百万美元，光芯片就占了大半。"),
+        ("hold", "拿得住", 5, "十倍股都是拿出来的，中间腰斩过两三回。"),
+        ("sale", "谁在大促", 6, "今年的双十一静悄悄，平台都不报成交额了。"),
+        ("quarter", "腾讯的一季", 7, "腾讯三季度的广告涨了两成。"),
+        ("other", "腾讯的别的事", 8, "腾讯的广告靠视频号，加载率还低。"),
+    ])
+    with TestClient(create_app(settings)) as client:
+        def found(text):
+            told = client.get("/api/v1/search", params={"q": text, "level": "passage"}).json()["passages"]
+            return [passage["title"] for passage in told if not passage["aside"]]
+
+        assert found("1000亿利润")[0] == "赚多少" and "亏多少" not in found("1000亿利润")
+        assert found("C端和B端的区别") == found("B端的生意") == ["两种客户"]
+        assert found("GB200多少钱") == ["一柜多少钱"]
+        assert found("10倍股") == found("十倍股") == ["拿得住"]
+        assert found("双11") == found("双 11") == ["谁在大促"]
+        assert found("腾讯Q3")[0] == found("腾讯三季度")[0] == "腾讯的一季"
+
+
 def test_what_an_author_is_asked_about_is_cut_on_its_own(conn, settings):
     """「方伟怎么看好生意」连着切是「看好」「生意」，「怎么看护城河」是「看护」「城河」，找来的是看好谁、病房里的看护。
     只剩一个字的（「酒」）以前不去找，列出来的是他全部文章。"""
