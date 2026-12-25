@@ -137,8 +137,8 @@ class _Reader:
         return lambda: got
 
 
-def _order(laid, question="会员店为什么赚钱", official=frozenset(), names=()) -> list[int]:
-    out = search_pages._best_first(laid, set(official), None, (), question, names)
+def _order(laid, question="会员店为什么赚钱", official=frozenset(), names=(), **asked) -> list[int]:
+    out = search_pages._best_first(laid, set(official), None, (), question, names, **asked)
     return [piece.article_id for piece, _shown in out]
 
 
@@ -176,6 +176,51 @@ def test_a_passage_about_the_business_goes_before_one_that_is_not():
     assert _order(laid) == [1, 2, 3, 4]
     rerank.use_scorer(_Reader())
     assert _order(laid) == [4, 2, 3, 1]
+
+
+def test_asked_for_a_number_explaining_the_business_counts_half():
+    """「一年赚多少」：光报数的那一段答得上，不被讲道理的压在后面。"""
+    laid = [
+        (replace(piece, peak=SimpleNamespace(mechanism=mark)), shown)
+        for mark, (piece, shown) in zip((2, 0), _said("货卖得快，毛利薄也赚钱。", "去年净利润 62 亿。"), strict=True)
+    ]
+    rerank.use_scorer(_Reader(净利润=3.0))
+    assert _order(laid) == [1, 2] and _order(laid, number=True) == [2, 1]
+
+
+def test_asked_what_someone_thinks_what_never_names_them_goes_last():
+    """「李四怎么看小米」：别人说小米的几段，小模型给的分再高，也答不了他怎么看。"""
+    laid = _said("小米的手机卖得便宜。", "小米又开了几家店。", "李四说小米赢在周转快。", "李四早上去了小米。")
+    rerank.use_scorer(_Reader(便宜=5.0, 周转=1.0))
+    assert _order(laid)[0] == 1
+    assert _order(laid, him=lambda fragment: fragment.article_id > 2) == [3, 4, 1, 2]
+
+
+def test_the_model_is_told_who_is_speaking():
+    """问到了人的，采访里的几句前面写上是谁说的：先摆的几句写，同一段里再读的别的几处也写。"""
+    class Voices:
+        """假的 speakers.Voices：第 1 篇是李四的访谈，别的不是采访。"""
+
+        def load(self, article_ids):
+            self.loaded = list(article_ids)
+
+        def of(self, shown):
+            return [("李四", True) if article_id == 1 else ("", False) for article_id, _pieces in shown]
+
+    laid = _hiding(f"{QUEUE}\n{WHY}", "会员店多不多。")
+    voices, asked = Voices(), SimpleNamespace(terms=[SimpleNamespace(person=False), SimpleNamespace(person=True)])
+    read_as = search_pages._with_voices(voices, asked, [piece for piece, _shown in laid])
+    assert voices.loaded == [1, 2]
+    reader = _Reader()
+    rerank.use_scorer(reader)
+    search_pages._best_first(laid, set(), None, ((1.0, ("会员店",)),), "李四怎么看会员店", (), read_as=read_as)
+    his = [text for _question, texts in reader.read for text in texts if "李四" in text]
+    assert len(his) > 1 and all(text.startswith("《随手记》\n李四：会员店") for text in his)
+    assert "《随手记》\n会员店多不多。" in reader.read[0][1]
+    # 写着他名字的不再写一遍；没问到人的照旧。
+    assert read_as(laid[0][0], "李四：先开店。") == "《随手记》\n李四：先开店。"
+    nobody = SimpleNamespace(terms=asked.terms[:1])
+    assert search_pages._with_voices(voices, nobody, [])(laid[0][0], "先开店。") == "《随手记》\n先开店。"
 
 
 def _hiding(*texts: str) -> list:

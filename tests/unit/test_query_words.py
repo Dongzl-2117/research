@@ -11,6 +11,7 @@ from researchlib.query_words import (
     LOOKS,
     VERSUS,
     Piece,
+    a_number,
     as_said,
     asked,
     compared,
@@ -662,7 +663,27 @@ def test_asking_to_be_recommended_articles_is_asking_for_what_they_are_about(typ
     ("拉布布一个卖多少钱", "拉布布一个卖多少钱"), ("亏损多少", "亏损多少"), ("靠什么赚钱", "靠什么赚钱"),
 ])
 def test_how_much_is_earned_is_looked_for_as_it_is_written(typed, read):
-    assert in_figures(typed) == read
+    assert in_figures(typed)[0] == read
+
+
+@pytest.mark.parametrize(("typed", "sentence"), [
+    ("泡泡玛特一年赚多少钱", "泡泡玛特一年的净利润是多少"), ("小红书赚多少钱？", "小红书的净利润是多少？"),
+    ("美团今年亏多少", "美团今年的亏损是多少"), ("OpenAI 一年能亏多少亿", "OpenAI 一年的亏损是多少"),
+    ("泡泡玛特一年卖多少钱", "泡泡玛特一年的收入是多少"),
+    # 一单、一家店、一辆车的账，不说净利润。
+    ("外卖一单亏多少", "外卖一单 亏损"), ("瑞幸一家店一年赚多少", "瑞幸一家店 利润"),
+    ("特斯拉单车赚多少", "特斯拉单车 利润"), ("赚多少钱才算够", "赚多少钱才算够"), ("美团", "美团"),
+])
+def test_the_model_reads_how_much_is_earned_as_a_whole_sentence(typed, sentence):
+    """去找的是「泡泡玛特 利润」几个词；按意思找、给小模型读的要是一句话。"""
+    assert in_figures(typed)[1] == sentence
+
+
+def test_asking_for_a_number():
+    for text in ("瑞幸有多少家店", "特斯拉毛利率多少", "外卖一单赚多少", "海底捞去年关了多少店", "拼多多有几千员工"):
+        assert a_number(text), text
+    for text in ("赚多少钱才算够", "市盈率多少算贵", "哪几家公司靠会员费赚钱", "开了好几家店", "瑞幸怎么赚钱"):
+        assert not a_number(text), text
 
 
 def test_how_much_is_not_read_as_part_of_the_next_word():

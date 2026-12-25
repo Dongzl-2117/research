@@ -277,6 +277,8 @@ class Query:
     papers: Papers | None = None  # 点名要看的那几份，检索页和问库先认好（_papers_wanted）
     within: frozenset[int] = frozenset()  # 只在别的名字里写到的公司：「阿里云」的阿里巴巴
     today: bool = False  # 问的是眼下、往后的事（query_words.on_today），写了「最近」的也是
+    number: bool = False  # 问的是一个数（query_words.a_number）
+    sentence: str = ""  # 按意思找、给小模型读的是另一句（query_words.in_figures），空的照 raw
     trades: deeds.Asked | None = None  # 问一个人自己买了、卖了、拿着什么，或者为什么没有（deeds）
 
     @property
@@ -936,14 +938,14 @@ def analyze(
     raw = _in_full(raw, sources)
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
-    typed = raw
+    typed, sentence = raw, ""
     if matcher and not any(aside.search(raw) for aside in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE)):
         raw = coded.listed(raw, rows)
         raw = typed = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
                                   [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
         # 问的是一家公司、一单、一家店赚多少。「段永平在网易上赚了多少」照打的找。
         if (matcher.spans(raw) or brands.named(raw) or wordings.named(raw)) and not people.named(raw):
-            raw = query_words.in_figures(raw)
+            raw, sentence = query_words.in_figures(raw)
     text = raw
     excludes: list[str] = []
     for match in _QUOTED_EXCLUDE.finditer(text):
@@ -1197,6 +1199,8 @@ def analyze(
         within=frozenset(int(company["id"]) for company in companies) - alone,
         today=recent or query_words.on_today(typed, named=bool(companies) or any(term.named for term in terms)),
         trades=trades,
+        number=query_words.a_number(typed),
+        sentence="" if sentence == raw else sentence,
     )
 
 
@@ -5327,6 +5331,23 @@ def _asked_about(query: Query) -> list[_Part]:
     ]
 
 
+def names_him(query: Query) -> Callable[[Fragment], bool] | None:
+    """问一个人怎么看的（「董明珠怎么看小米」）：标题、小标题和这几块写没写到他。问的不是这个，是 None。
+
+    只问眼光：「雷军为什么造车」，没写到他的那几段照样讲得出小米为什么造车。
+    """
+    if not query_words.VIEWED.search(query.raw):
+        return None
+    ways = [count for term in query.terms if term.person for _form, count in _counters(term)]
+
+    def named(fragment: Fragment) -> bool:
+        seen = "\n".join((fragment.title, fragment.heading or "", fragment.text))
+        lowered = seen.lower()
+        return any(count(seen, lowered) for count in ways)
+
+    return named if ways else None
+
+
 def _asked_first(query: Query, scored: list[Passage], kept: list[Passage]) -> list[Passage]:
     """写着问的那样东西的排在最前，门槛挡掉的也捡回来。拼片段只拿前面 FRAGMENT_SEEDS 块：问「外婆家为什么衰落」，库里
     写到外婆家的 17 段，照分数排，头一段在第 107。一起问到了公司的（「山姆和开市客」），捡回来以后照分数排：写到公司的
@@ -5471,7 +5492,7 @@ def _meant(query: Query, scope: Scope, chosen: Scope) -> Query:
     写着「方伟怎么看」的就排到讲得出道理的前面；「晚点怎么看好利来」按意思找来的是晚点的招聘启事。拿掉以后只剩一家
     公司的，和只搜公司名一样，问它的商业模式。
     """
-    text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.raw))
+    text = _EXCLUDE.sub(" ", _QUOTED_EXCLUDE.sub(" ", query.sentence or query.raw))
     if chosen is not scope:  # 问题里点了作者（_scope_for_question）
         text = without_authors(text, query.authors)
         if BUSINESS not in text and query.companies and not _besides_companies(query, text):

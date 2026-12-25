@@ -19,7 +19,7 @@ import math
 import re
 import secrets
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote
@@ -54,6 +54,7 @@ from researchlib.retrieval import (
     full_match_counts,
     hold_back,
     in_its_words,
+    names_him,
     official_ids,
     report_ids,
     search_articles,
@@ -90,6 +91,8 @@ TABLE_ROWS = 5
 ANSWERS_LEAST = 0.65
 # 小模型重排时，这段讲没讲生意的分（chunk_mechanism）加多少：主体在讲的 2，没在讲的 0，讲到一些的、没打过的不加不减。
 TELLS = {2: 1.7, 0: -1.1}
+# 问的是一个数的（Query.number），上面这样加减只算这么多：答案常是光报数的一段，全算就被讲道理的压在后面。
+NUMBER_TELLS = 0.5
 # 问眼下的事（Query.today）时，登了一年以上的每多一年扣多少分，最多扣多少（_out_of_date）。
 A_YEAR, OLDEST = 0.2, 1.5
 # 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，一共读几处，高出多少才换，分到多少的
@@ -318,16 +321,18 @@ def around(request: Request, conn, sources, params: dict, query: str, asked: dat
 def _passages(conn, settings, sources, scope, base: dict, query: str, number: int, by_position: bool) -> dict | None:
     by_id = _source_map(sources)
     official = official_ids(sources)
+    voices = speakers.Voices(conn, sources)
     begun: dict[tuple[int, int], readable.Shown] = {}
 
     def early(cut, question: str, fragments) -> None:
         """第一页一定下来，作者写的几段先交给小模型读，检索接着查剩下的，不用等它查完才开始。"""
         groups = cut.snippet_groups()
+        read_as = _with_voices(voices, cut, fragments)
         for fragment in fragments:
             if fragment.source_id not in official and not fragment.asked:
                 shown = excerpt(fragment, groups, asked=readable.asks(query, groups))
                 begun[fragment.article_id, fragment.first] = shown
-                rerank.begin(question, [_beside_title(fragment, shown.text)])
+                rerank.begin(question, [read_as(fragment, shown.text)])
 
     found = search_fragments(
         conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE, by_position=by_position,
@@ -355,11 +360,13 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     if not (inside and by_position):
         # 框里只写了公司名的，那几家的各种叫法。
         names = tuple(form.lower() for _weight, forms in groups for form in forms) if found.query.bare else ()
+        read_as = _with_voices(voices, found.query, fragments)
         # 公司自己的文件多出来的（beyond）、没写到问的那样东西的（aside）各自排，一直在后面。
         laid = [
             one for kind in sorted({_kind(fragment) for fragment in fragments})
-            for one in _best_first([one for one in laid if _kind(one[0]) == kind], official, lay, groups,
-                                   "" if inside else found.asked, names, found.query.today)
+            for one in _best_first(
+                [one for one in laid if _kind(one[0]) == kind], official, lay, groups, "" if inside else found.asked,
+                names, found.query.today, number=found.query.number, him=names_him(found.query), read_as=read_as)
         ]
     if not inside and not filings_wanted(found.query, found.scope, official):
         if number == 1 and not _narrower(base):
@@ -368,7 +375,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         laid = _apart(laid, official)
     heard = list(zip(
         laid,
-        speakers.told_by(conn, [(fragment.article_id, shown.pieces) for fragment, shown in laid], sources),
+        voices.of([(fragment.article_id, shown.pieces) for fragment, shown in laid]),
         quote_blocks.credits(conn, [(fragment.article_id, shown.lines) for fragment, shown in laid]), strict=True))
     if len(found.scope.source_ids) < len(scope.source_ids):
         # 点名问哪位作者怎么看的，采访里别人说的、整段引别人的，排在他自己说的后面。
@@ -568,9 +575,9 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
 
 
 def _best_first(
-    laid: list, official: set[str], lay, groups=(), question: str = "", names=(), today: bool = False,
+    laid: list, official: set[str], lay, groups=(), question: str = "", names=(), today: bool = False, **asked,
 ) -> list:
-    """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排；给了问题的，小模型再读一遍（_read_again）。
+    """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排；给了问题的，小模型再读一遍（_read_again，asked 给它）。
 
     检索按整块打分：一块里提了一次开市客、后面大半在说保时捷的，也能排第一。只在这一页里挪，不动别的页。
     按意思找来的（一个词都没写到）没法这样比，取中间；公司财报的表格满是「利润」「成本」，也取中间。
@@ -585,7 +592,7 @@ def _best_first(
 
     out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
     if question and out:
-        out = _read_again(out, official, question, names, groups, today)
+        out = _read_again(out, official, question, names, groups, today, **asked)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:
@@ -596,19 +603,24 @@ def _best_first(
     return out
 
 
-def _read_again(laid: list, official: set[str], question: str, names=(), groups=(), today: bool = False) -> list:
+def _read_again(
+    laid: list, official: set[str], question: str, names=(), groups=(), today: bool = False, *,
+    number: bool = False, him: Callable | None = None, read_as: Callable | None = None,
+) -> list:
     """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装的先后不变。
 
     读的就是读者先看到的这几句，后面收着的不算。一段值多少：它的分，加这段讲没讲生意的分（TELLS），减原来名次的对数，
     排得越靠后，要好出越多才换得到前面。拿没教过它的 44 个问题比过，见 docs/retrieval.md「小模型再读一遍」。
     排在最前的几条，同一段里有更答得上的几句就换成那几句（_better_told），换完再排一次。
     摆出来只有一个名字的，字字都对得上，它给的分反而高：一句话都没说，排最后。只搜公司名的（names），标题和摆出来的
-    几句都没写着它的也排最后：名字在群友说的那句里，网页不摆，读者看到的是方伟在说京东。
+    几句都没写着它的也排最后：名字在群友说的那句里，网页不摆，读者看到的是方伟在说京东。问一个人怎么看的，没写到他的
+    （him，names_him）也一样：「董明珠怎么看小米」，别人说小米的几段答不了。
     财报留在原来的位置，它们谁在前看报告期和表格，文章的先后也不因为它们变。
     """
+    read_as = read_as or _beside_title
     places = [place for place, (fragment, _shown) in enumerate(laid)
               if fragment.source_id not in official and not fragment.asked]
-    read = rerank.begin(question, [_beside_title(laid[place][0], laid[place][1].text) for place in places])()
+    read = rerank.begin(question, [read_as(laid[place][0], laid[place][1].text) for place in places])()
     if read is None:
         return laid
     # 机器忙、到时候没读完的几段留在原来的位置，读完的几段在它们中间排。
@@ -619,18 +631,20 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
     def says_nothing(place: int) -> bool:
         fragment, shown = laid[place]
         seen = f"{fragment.title}\n{fragment.heading or ''}\n{shown.text}".lower()
-        return shown.bare or bool(names) and not any(name in seen for name in names)
+        unnamed = bool(names) and not any(name in seen for name in names)
+        return shown.bare or unnamed or him is not None and not him(fragment)
 
     def better_first() -> list[int]:
+        tells = NUMBER_TELLS if number else 1.0
         worth = {
             place: _worth(marks[place], turn[place], laid[place][0].peak, today)
-            + TELLS.get(laid[place][0].peak.mechanism, 0.0) for place in places
+            + tells * TELLS.get(laid[place][0].peak.mechanism, 0.0) for place in places
         }
         return sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
 
     # 只搜公司名的，没有要答的事；没写到问的那样东西的，摆在最下面。
     look = [] if names else [place for place in better_first()[:LOOK] if not laid[place][0].aside]
-    for place, (shown, mark) in _better_told(laid, marks, look, question, groups).items():
+    for place, (shown, mark) in _better_told(laid, marks, look, question, groups, read_as).items():
         laid[place] = laid[place][0], shown
         marks[place] += (mark - marks[place]) * COUNTED  # 几处里挑出来的最高分，有一半是碰巧
     out = list(laid)
@@ -656,7 +670,26 @@ def _beside_title(fragment, text: str) -> str:
     return f"《{fragment.title}》{under}\n{text}"
 
 
-def _better_told(laid: list, marks: dict[int, float], look: Sequence[int], question: str, groups) -> dict:
+def _with_voices(voices: speakers.Voices, cut, passages: Sequence) -> Callable:
+    """问到了人的，小模型读之前在采访里的几句前面写上是谁说的；没问到人的就是 _beside_title。
+
+    采访的译文里只标着「SA：」，接着往下答的几段连这个也没有：「OpenAI 的 CEO 怎么看广告」，他本人答的「但愿不会如此」
+    小模型认不出是他说的，排在别人猜他怎么想的后面。
+    """
+    if not any(term.person for term in cut.terms):
+        return _beside_title
+    voices.load(passage.article_id for passage in passages)
+
+    def read_as(passage, text: str) -> str:
+        (who, _alone), = voices.of([(passage.article_id, (text,))])
+        return _beside_title(passage, f"{who}：{text}" if who and who not in text else text)
+
+    return read_as
+
+
+def _better_told(
+    laid: list, marks: dict[int, float], look: Sequence[int], question: str, groups, read_as: Callable,
+) -> dict:
     """排在最前的几条（look），同一段里有没有别的几句更答得上：第几条 → (换成哪几句, 小模型给它的分)。
 
     先摆哪几句是按写到的词挑的，答案常在同一段的别处：问「抖音为什么要自己做外卖」，摆的是先从哪几样吃的做起，隔两段才说
@@ -677,7 +710,7 @@ def _better_told(laid: list, marks: dict[int, float], look: Sequence[int], quest
     # 一处一处地交给它，最像的先读：到时候没读完的那几处不算，读完的照样算。
     reading = [
         (place, at, rerank.begin(
-            question, [_beside_title(laid[place][0], choices[place].texts[at])], until - time.monotonic()))
+            question, [read_as(laid[place][0], choices[place].texts[at])], until - time.monotonic()))
         for _hope, place, at in hopes
     ]
     told: dict[int, list[tuple[float, tuple[int, int]]]] = {}
@@ -767,10 +800,11 @@ def _articles(
     by_id = _source_map(sources)
     zone = settings.display_timezone
     official = official_ids(sources)
+    voices = speakers.Voices(conn, sources)
 
     def early(cut, question: str, hits) -> None:
         """这一页定下来，小模型先读起来，不用等各来源的篇数数完。"""
-        for text in _cards_read(hits, official, cut, query).values():
+        for text in _cards_read(hits, official, cut, query, voices).values():
             rerank.begin(question, [text])
 
     found = search_articles(
@@ -779,7 +813,7 @@ def _articles(
     terms = found.terms
     # 摘录窗口放在问的词最集中、最少见的地方（公司名比「商业」重），不停在第一处碰到常见词的地方。
     groups = found.query.snippet_groups() if found.query else None
-    hits = _better_cards(found, official, query)
+    hits = _better_cards(found, official, query, voices)
     # 检索结果不带正文，星球标题是正文开头截下的半句（没有省略号）时认不出来。先按卡片、文章页那一套
     # 把标题补成整句，再标出命中的词。
     titles = display_titles(
@@ -842,25 +876,26 @@ def _articles(
     }
 
 
-def _cards_read(hits, official: set[str], cut, query: str) -> dict[int, str]:
+def _cards_read(hits, official: set[str], cut, query: str, voices: speakers.Voices) -> dict[int, str]:
     """小模型读每篇的哪几句：标题，和最像的那一段里按段落看时先摆的那几句。公司财报不读。"""
     groups = cut.snippet_groups()
     asked = readable.asks(query, groups)
+    read_as = _with_voices(voices, cut, hits)
     return {
-        place: _beside_title(
+        place: read_as(
             hit.passages[0], readable.excerpt(readable.tidy(hit.passages[0].body), groups, asked=asked).text)
         for place, hit in enumerate(hits) if hit.passages and hit.source_id not in official and not hit.asked
     }
 
 
-def _better_cards(found, official: set[str], query: str) -> list:
+def _better_cards(found, official: set[str], query: str, voices: speakers.Voices) -> list:
     """这一页的卡片，最像的那一段答得上的往前排，算法照按段落看的（_read_again），少加一样讲没讲生意的分：
 
     每篇拿哪一段，挑的时候已经算过一遍，再加反而差，见 docs/retrieval.md「小模型再读一遍」。
     写全了的还在只写到一部分的前面，公司财报留在原来的位置。
     """
     hits = list(found.hits)
-    texts = _cards_read(hits, official, found.query, query) if found.asked else {}
+    texts = _cards_read(hits, official, found.query, query, voices) if found.asked else {}
     read = rerank.begin(found.asked, list(texts.values()))()
     if read is None:
         return hits

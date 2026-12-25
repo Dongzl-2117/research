@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from researchlib import ask as ask_module
-from researchlib import ask_forms, readable, speakers
+from researchlib import ask_forms, readable, rerank, speakers
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.retrieval import retrieve
@@ -116,6 +116,46 @@ def test_asked_what_the_author_thinks_the_guests_come_after(conn, settings, inte
     assert order("续卡 省下来的钱 会员的信任")[0] == ours
     named = order("晚点怎么看续卡、省下来的钱、会员的信任")
     assert named.index(written) < named.index(ours)
+
+
+def test_the_model_reads_who_is_speaking_when_someone_is_asked_about(conn, settings, interviews):
+    """译文里只标着「MN：」，接着往下答的几段什么都没标：问到了人的，小模型读到的写着他的名字，按文章看也写。"""
+    read: list[str] = []
+
+    def scorer(_question, passages, _within=None):
+        read.extend(passages)
+        return lambda: [0.0] * len(passages)
+
+    rerank.use_scorer(scorer)
+    with TestClient(create_app(settings)) as client:
+        for view in ("", "article"):
+            read.clear()
+            client.get("/search", params={"q": "段永平怎么看续卡和省下来的钱", "view": view})
+            assert any(f"\nMary Nelson：{CHINESE[2][:20]}" in text for text in read), view
+            assert any("\n王小明：" in text for text in read), view
+        read.clear()
+        client.get("/search", params={"q": "续卡 省下来的钱"})
+        assert read and not any("Mary Nelson：" in text for text in read)
+
+
+def test_an_interview_is_taken_apart_only_once(conn, settings, interviews):
+    """小模型读之前要写是谁在说，排好了页面上再写一遍：先一起查好的，后面不再查。"""
+    class Counted:
+        asked = 0
+
+        def execute(self, *args):
+            self.asked += 1
+            return conn.execute(*args)
+
+    ours, theirs = interviews
+    counted = Counted()
+    voices = speakers.Voices(counted, load_sources(settings.sources_path))
+    voices.load([ours, theirs, 0, None])
+    before = counted.asked
+    assert voices.of([(ours, [KEEP]), (theirs, [CHINESE[2]]), (0, [KEEP])]) == [
+        ("王小明", True), ("Mary Nelson", True), ("", False)]
+    voices.load([theirs, ours])
+    assert counted.asked == before
 
 
 def test_an_answer_names_them_too(conn, settings, interviews):
