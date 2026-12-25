@@ -425,8 +425,11 @@ def test_a_piece_that_is_all_quoted_is_told_apart_from_his_own_words():
     item = _item(3, SHOP, quoted=[{"from": "文中引自 晨伞报", "starts": "我家楼下的青石洗衣开了两年"}])
     pages = _pages(item)
     for picked, borrowed in ((_pick(3, 3, 4), "文中引自 晨伞报"), (_pick(3, 4, 5), "")):
-        [seen] = arrange.evidence(arrange.settle(_reply(("工资", [picked])), pages), {3: item}, pages)
+        page = arrange.settle(_reply(("工资", [picked])), pages)
+        [seen] = arrange.evidence(page, {3: item}, pages)
         assert seen["borrowed"] == borrowed
+        # 接口给出去的字里，署名后面也写着引自哪里。
+        assert ("> 王小明 · 文中引自 晨伞报 · " in arrange.markdown(page, {3: item}, pages, "")) == bool(borrowed)
     rows = arrange.material([item], pages, {}).split("\n")
     assert [at for at, row in enumerate(rows) if "｜〔文中引自 晨伞报〕" in row] == [2, 3, 4]
 

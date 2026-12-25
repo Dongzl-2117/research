@@ -17,9 +17,11 @@ from psycopg.rows import dict_row
 from researchlib import embeddings, mechanism
 from researchlib.boilerplate import EMPTY, rewash
 from researchlib.chunks import TRANSLATION_ORD_BASE, replace_chunks, replace_translation_chunks
+from researchlib.feedback import labelled_questions
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.sources import load_sources
+from researchlib.translate.respace import respace
 
 FEISHU = "linwenfeng-feishu"
 
@@ -164,6 +166,65 @@ def test_new_translation_is_searchable_by_meaning_right_away(conn, settings, ser
     assert {o: v for o, v in _vectors(conn, article_id).items() if o < TRANSLATION_ORD_BASE} == original
     have, total = embeddings.coverage(conn)
     assert have == total == 3
+
+
+def test_old_translated_passages_lose_the_extra_spaces_and_keep_what_was_paid_for(conn, settings, service):
+    """以前切好的译文段落，链接两边多出来的空格去掉。块号、向量、讲没讲生意的分、读者标的「没用」都跟着，不重算。"""
+    article_id = _store(conn, settings, "原文。")
+    linked = [_paragraph(i).replace("会员费", '<a href="https://example.com">会员费</a>') for i in range(2)]
+    zh = f"<h2>零售<em>研究</em></h2><p>{linked[0]}</p><p>{linked[1]}</p><p>没有链接的一段。</p>"
+    conn.execute(
+        "INSERT INTO article_translations"
+        " (article_id, content_hash, title_zh, body_html, body_text, complete, segments)"
+        " SELECT id, content_hash, '零售研究', %s, '', true, 4 FROM articles WHERE id = %s", (zh, article_id))
+    replace_translation_chunks(conn, article_id)
+    zh_chunks = (article_id, TRANSLATION_ORD_BASE, TRANSLATION_ORD_BASE * 2)
+    wanted = _bodies(conn, *zh_chunks)
+    assert len(wanted) > 1 and all(" " not in body for body in wanted)
+    # 12-25 以前切的就是这样。
+    conn.execute(
+        "UPDATE article_chunks SET heading = '零售 研究', body = replace(body, '会员费', ' 会员费 ')"
+        " WHERE article_id = %s AND lang = 'zh'", (article_id,))
+    conn.commit()
+    embeddings.backfill(conn)
+    chunks = mechanism.chunks_by_ord(conn, article_id, [TRANSLATION_ORD_BASE, TRANSLATION_ORD_BASE + 1])
+    mechanism.save_scores(conn, article_id, chunks, [2, 0], "synthetic")
+    conn.execute(
+        "INSERT INTO answer_feedback (question, article_id, chunk_ord, label, passage_hash)"
+        " SELECT '零售', article_id, ord, 'irrelevant', md5(concat_ws(E'\\n', lang, heading, body))"
+        " FROM article_chunks WHERE article_id = %s AND ord = %s", (article_id, TRANSLATION_ORD_BASE))
+    conn.commit()
+    vectors, coverage = _vectors(conn, article_id), embeddings.coverage(conn)
+    service.texts.clear()
+
+    assert respace(conn, article_id) == len(wanted)
+    conn.commit()
+    assert _bodies(conn, *zh_chunks) == wanted
+    headings = conn.execute(
+        "SELECT DISTINCT heading FROM article_chunks WHERE article_id = %s AND lang = 'zh'", (article_id,)).fetchall()
+    assert [row["heading"] for row in headings] == ["零售研究"]
+    assert service.texts == [] and _vectors(conn, article_id) == vectors and embeddings.coverage(conn) == coverage
+    scored = {chunk["ord"] for chunk in chunks}
+    assert not scored & {chunk["ord"] for chunk in mechanism.stale_chunks(conn, article_id)}
+    assert labelled_questions(conn)[0]["irrelevant"]
+    # 已经是现在的写法，再跑一遍不动。
+    assert respace(conn, article_id) == 0
+
+
+def test_a_passage_that_no_longer_matches_its_translation_is_left_alone(conn, settings, service):
+    article_id = _store(conn, settings, "原文。")
+    conn.execute(
+        "INSERT INTO article_translations"
+        " (article_id, content_hash, title_zh, body_html, body_text, complete, segments)"
+        " SELECT id, content_hash, '零售研究', '<p>会员费<em>决定</em>回报。</p>', '', true, 1"
+        " FROM articles WHERE id = %s", (article_id,))
+    conn.execute(
+        "INSERT INTO article_chunks (article_id, ord, heading, body, lang) VALUES"
+        " (%s, %s, '', '另一版译文 留下的 段落。', 'zh'), (%s, %s, '', '会员费 决定 回报。', 'zh')",
+        (article_id, TRANSLATION_ORD_BASE, article_id, TRANSLATION_ORD_BASE + 1))
+    assert respace(conn, article_id) == 1
+    assert _bodies(conn, article_id, TRANSLATION_ORD_BASE, TRANSLATION_ORD_BASE * 2) == [
+        "另一版译文 留下的 段落。", "会员费决定回报。"]
 
 
 def test_clean_command_stops_without_touching_anything_when_the_service_is_down(conn, settings, service):
