@@ -1217,6 +1217,7 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
     # 点名要看财报的，它也在数的前面，公司页上搜的一样；问收入多少的，只给数。
     assert shown("泡泡玛特 积木", both[1]) == [at_cost]
+    assert at_cost in _read(conn, settings, "泡泡玛特的积木怎么样")[0].body
     for words, first in (("泡泡玛特财报 积木", [at_cost]), ("泡泡玛特2026年财报 积木", [at_cost]),
                          ("财报 积木", [at_cost]), ("泡泡玛特财报 积木收入", [])):
         within = {} if "泡泡玛特" in words else {"company_id": company}
@@ -1335,9 +1336,8 @@ def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
                   "泡泡玛特和腾讯谁的护城河更深", "对比泡泡玛特和腾讯的护城河", "泡泡玛特跟腾讯的护城河有什么区别"):
         assert own(words) == [whole, strong], words
     assert own("腾讯和泡泡玛特的护城河") == [strong, whole]
-    # 名字中间写着别的的，不是拿来比。没说问哪一样的、一口气问四家的，也不摆。
-    for words in ("腾讯投资泡泡玛特的护城河", "泡泡玛特为什么能赢腾讯", "泡泡玛特和腾讯", "泡泡玛特和腾讯有什么区别",
-                  "泡泡玛特、腾讯、苹果、美团的护城河"):
+    # 名字中间写着别的的，不是拿来比。一口气问四家的，也不摆。
+    for words in ("腾讯投资泡泡玛特的护城河", "泡泡玛特为什么能赢腾讯", "泡泡玛特、腾讯、苹果、美团的护城河"):
         assert own(words) == [], words
 
     # 点名要财报的，一家有挑好的就用它的，没有的那家照规则找。
@@ -1380,9 +1380,56 @@ def test_a_product_is_asked_about_without_its_company(conn, site, settings):
     assert own("星星人怎么赚钱") == []
     _pick(conn, "泡泡玛特", ("独家", year, owned), table=in_their_words)
     assert own("星星人怎么赚钱") == own("星星人") == [owned] and own("星星人的竞争对手") == []
-    # 问库最先读的是一样的那一段，后面才是作者的。
+    # 问库最先读的是一样的那一段，后面才是作者的。拿产品和另一家公司比的，两家的都读。
     first, *others = _read(conn, settings, "星星人的护城河")
-    assert first.article_id == _filed(conn)["泡泡玛特", year][0] and owned in first.body
+    ours, theirs = (_filed(conn)[name, year][0] for name in ("泡泡玛特", "腾讯"))
+    assert first.article_id == ours and owned in first.body and note in {one.article_id for one in others}
+    sources, company_rows = enabled_sources(load_sources(settings.sources_path)), load_company_rows(conn)
+    asked = retrieval.analyze(conn, "星星人和腾讯的护城河", sources, company_rows=company_rows)
+    scope = Scope(source_ids=[source.id for source in sources])
+    told = ask_gather._reported(conn, asked, (scope, retrieval.official_ids(sources), company_rows))
+    assert {one.article_id for one in told} == {ours, theirs}
+
+
+def test_a_name_alone_shows_who_pays_the_company(conn, site, settings):
+    """光写着公司名、问两家有什么区别的：摆它讲谁付钱、按什么收的那一处。没说清的空着，收入涨了多少不拿来顶。"""
+    does, paid = "公司主要从事潮流玩具的设计和销售。", "加盟店每卖出一件，向公司付一成的使用费。"
+    grew, cloud = "使用费收入同比增长 12%，主要由于加盟店增加。", "云业务按客户的用量收费。"
+    _annual_that_tells(site, 业务情况=f"{does}\n\n{paid}\n\n{grew}\n\n{cloud}")
+    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
+    note = _article(conn, settings, "潮玩", "泡泡玛特和腾讯有什么区别，要看谁离得开谁。" * 4)
+    year = "2025-12-31:FY"
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    # 没替这家挑过原话的、只说了自己卖什么的，空着。
+    assert own("泡泡玛特") == []
+    _pick(conn, "泡泡玛特", ("生意", year, does), ("生意", year, grew))
+    assert own("泡泡玛特") == [] and own("泡泡玛特怎么赚钱")
+    _pick(conn, "泡泡玛特", ("生意", year, does), ("生意", year, grew), ("生意", year, paid),
+          ("生意", "2026-09-30:Q", "毛利率 45%"))
+    ours = f"{does}\n{paid}"  # 只摆一段，另一份文件里的不跟着
+    for words in ("泡泡玛特", "泡泡玛特怎么样", "介绍一下泡泡玛特", "泡泡玛特是一家什么样的公司"):
+        assert own(words) == [ours], words
+
+    # 拿两家来比的，一家一段，照问的先后；有一家没挑过的，只摆另一家。产品也这样比，各找讲它的那一处。
+    assert own("泡泡玛特和腾讯有什么区别") == [ours]
+    _pick(conn, "腾讯", ("生意", year, paid), ("生意", year, cloud))
+    for words in ("泡泡玛特和腾讯有什么区别", "泡泡玛特和腾讯", "泡泡玛特跟腾讯哪个好", "泡泡玛特和腾讯的差距"):
+        assert own(words) == [ours, f"{paid}\n{cloud}"], words
+    assert own("腾讯云和泡泡玛特差在哪") == own("腾讯云和泡泡玛特的差距") == [cloud, ours] and own("腾讯云") == [cloud]
+    # 还说了别的、点了作者的，不是在问这家公司做什么。
+    for words in ("泡泡玛特股价怎么样", "方伟怎么看泡泡玛特", "泡泡玛特投资腾讯", "泡泡玛特和腾讯 门店"):
+        assert own(words) == [], words
+
+    # 问为什么赚钱，钱怎么来、凭什么是它在赚，两样都摆。
+    _pick(conn, "泡泡玛特", ("生意", year, paid), ("长处", year, "别家难以复制"))
+    assert [paid in one and "别家难以复制" in one for one in own("泡泡玛特为什么这么赚钱")[:1]] == [True]
+
+    # 问库先读搜索页摆的这几段，后面才是作者的。（两家的年报在这里一字不差，后一份按重复的收掉了。）
+    first, *others = _read(conn, settings, "泡泡玛特和腾讯有什么区别")
+    assert first.article_id == _filed(conn)["泡泡玛特", year][0] and paid in first.body
     assert note in {one.article_id for one in others}
 
 

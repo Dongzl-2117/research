@@ -51,6 +51,11 @@ _JUDGED = any_of(
     r"(?<=\s)(?![是在靠来有和跟比])[\u4e00-\u9fff]{1,4}吗",
     r"[稳坚牢]固|牢靠|持[续久]|长久|区别|差[别距]|差异(?!化)|不同|不一样|[相共]同点|异同|对比|比较|排个?序",
     r"(?:讲讲|说说|聊聊|谈谈|看看|比比)|[讲说聊谈看比]一下|面[临对](?!面)|遇到|碰到|存在")
+# 没指明问哪一样，只写了名字，或者拿两样来比：「京东和拼多多有什么区别」「山姆和盒马哪个好」。
+_IN_GENERAL = re.compile(
+    r"(?:区别|差[别距]|差异(?!化)|不同|不一样|对比|比较|比一比|差在哪[里儿]?|(?:谁|哪[个家])?更?(?:好|强|厉害)|有(?:什么|啥|何)"
+    r"|(?:是一?家)?什么样?的?(?=公司)|怎么样|如何|公司|集团|介绍|简介|了解|一下|到底|之间|vs\.?|pk"
+    r"|[和与跟比的是在吗呢]|[\s、，,/？?])*+", re.I)
 _FIGURES = re.compile(r"\d[\d,.]*+\s?(?:[%％]|亿|万|百万|billion|million|percent)|介乎", re.I)
 # 哪一家都有的：说了宏观经济、汇率、政策，还是不知道这家公司怕什么。
 _COMMON = any_of(
@@ -174,6 +179,11 @@ def asked(text: str) -> tuple[Subject, ...]:
     """问的是哪几样，照问的先后。text 是公司名已经换成空格的问题。"""
     found = [(match.start(), subject) for subject in SUBJECTS if (match := subject.asked.search(text))]
     return tuple(subject for _at, subject in sorted(found, key=lambda one: one[0]))
+
+
+def in_general(text: str) -> bool:
+    """没指明问哪一样：只写了名字的，拿几家来比、问有什么区别的。text 是公司名、产品名已经换成空格的问题。"""
+    return _IN_GENERAL.fullmatch(text) is not None
 
 
 def besides(text: str, subjects: Collection[Subject]) -> str:

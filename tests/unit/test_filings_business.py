@@ -24,6 +24,11 @@ def shown(chunks: list[dict], subject, *names: str, about=()) -> list[str]:
     ("商业模式", ["生意"]), ("主要业务有哪些", ["生意"]), ("how does it make money", ["生意"]),
     ("竞争对手是谁", ["对手"]), ("行业地位", ["对手"]), ("竞争激烈吗", ["对手"]), ("和同行比", ["对手"]),
     ("护城河", ["长处"]), ("核心竞争力", ["长处"]), ("竞争优势", ["长处"]), ("凭什么领先", ["长处"]),
+    ("为什么能成功", ["长处"]), ("为什么这么火", ["长处"]), ("为什么不怕竞争", ["长处"]),
+    ("为什么没人追得上", ["长处"]), ("为什么难以替代", ["长处"]), ("为什么很难被换掉", ["长处"]),
+    ("为什么能一直赚钱", ["长处"]), ("为什么这么赚钱", ["生意", "长处"]), ("为什么不赚钱", []),
+    ("为什么赚钱这么难", ["生意"]),
+    ("为什么火箭发射推迟了", []), ("为什么竞争这么激烈", ["对手"]),
     ("发展战略", ["战略"]), ("下一步怎么走", ["战略"]), ("明年的计划", ["战略"]),
     ("有什么风险", ["风险"]), ("最怕什么", ["风险"]), ("risk factors", ["风险"]),
     ("护城河 竞争对手", ["长处", "对手"]), ("有什么风险 怎么赚钱", ["风险", "生意"]),
@@ -33,6 +38,17 @@ def shown(chunks: list[dict], subject, *names: str, about=()) -> list[str]:
 ])
 def test_which_subjects_a_question_asks(question, names):
     assert [subject.name for subject in business.asked(question)] == names
+
+
+@pytest.mark.parametrize(("text", "general"), [
+    # 公司名、产品名已经换成空格。
+    ("    ", True), ("  和   有什么区别", True), ("  跟  比哪个好", True), ("  和  差在哪里", True), ("   vs   ", True),
+    ("介绍一下    ", True), ("   到底是一家什么样的公司", True), ("   怎么样？", True), ("  与  的不同之处", False),
+    ("  和   的护城河", False), ("   股价怎么样", False), ("   差异化", False), ("   的会员", False),
+    ("   最近怎么样", False), ("  收购   ", False), ("   好在哪", False), ("   值得买吗", False),
+])
+def test_naming_a_company_asks_nothing_in_particular(text, general):
+    assert business.in_general(text) is general
 
 
 def test_what_else_is_asked_keeps_its_place():
