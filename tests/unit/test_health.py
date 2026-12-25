@@ -61,7 +61,7 @@ def test_summary_gives_states_and_times_without_messages(tmp_path):
     assert by_task["crawl-latepost"] == {"task": "crawl-latepost", "label": "晚点LatePost抓取", "state": "unknown"}
     assert by_task["llm"] == {
         "task": "llm", "label": "DeepSeek 调用", "state": "failed", "at": "2026-10-20T04:00:00Z",
-        "failures": 5, "since": "2026-10-20T03:00:00Z", "unavailable": False,
+        "failures": 5, "since": "2026-10-20T03:00:00Z", "unavailable": False, "reason": "接口太忙",
     }
     assert found["checked_at"] == "2026-10-20T12:00:00Z" and found["deploy_waiting"] is False
     # 条数和 research-status 一样：备份的提醒、Stratechery 失败、夜间太久没成、后台重算读不出来、模型连续失败。
