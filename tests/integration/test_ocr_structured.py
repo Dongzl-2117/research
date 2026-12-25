@@ -126,6 +126,22 @@ def test_structured_chat_reaches_text_chunks_and_prompts_as_the_model_labelled_i
     assert "方伟：先看现金流，负债率也要看\n股海老船长2号：注意：明天出财报，等数据再说" in quoted
 
 
+def test_a_page_posted_as_a_picture_is_not_taken_for_his_own_words(conn, settings, tmp_path):
+    """星球帖里贴的整段文章，告诉模型多半是别人写的。公众号的图多半是作者自己的旧文，不说；图里只有短短一行的也不说。"""
+    written = "当股价创下新高时，我做出了一个深思熟虑的决定：把这家公司的股票全部卖掉。" * 2
+    page = _units({"type": "text", "text": written})
+    short = _units({"type": "text", "text": "今日收盘价"})
+    notes = {}
+    for index, (source, units) in enumerate((("fangwei-zsxq", page), ("fangwei-mp", page), ("fangwei-zsxq", short))):
+        image = tmp_path / f"page{index}.png"
+        _png(image, bytes([0x60 + index]) * 24)
+        article = _store(conn, settings, source, f"page-{index}", f"看看这一段。\n\n![](page{index}.png)\n", [image])
+        _remember(conn, article["id"], f"page{index}.png", units)
+        notes[index] = ocr_speaker_note(conn, article["id"], format_units(units), "方伟")
+    assert "不写「作者认为」" in notes[0] and "「方伟看十年」" in notes[0]
+    assert notes[1] == notes[2] == ""
+
+
 def test_other_sources_name_their_author_in_chunks_and_digest(conn, settings, tmp_path, monkeypatch):
     image = tmp_path / "chat.png"
     _png(image, b"\x52" * 24)

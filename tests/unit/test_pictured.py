@@ -47,3 +47,19 @@ def test_who_said_the_words_in_the_picture(quote, shown):
 def test_words_he_also_said_himself_are_his():
     again = {"kind": "chat", "blocks": [_message("王小明", "渠道费率低是什么原因")]}
     assert pictured.label("渠道费率低是什么原因", [again, CHAT], OWNERS) == ""
+
+
+@pytest.mark.parametrize(("line", "shown"), [
+    ("方伟看十年", ""),
+    ("方伟 Rey 的主题", ""),
+    ("回复方伟", "图片里的字"),
+    ("方伟：这篇文章把进价低的道理讲得很清楚", "图片里的字"),
+])
+def test_a_page_signed_with_his_own_account_is_his(line, shown):
+    page = {"kind": "text", "blocks": [
+        {"type": "text", "text": "这家店的护城河铁板一块，跌下来我也会买。"},
+        {"type": "text", "text": line, "small": True},
+        _message("王小明", "这家店的货架太长了，我不会买"),
+    ]}
+    assert pictured.label("跌下来我也会买", [page], OWNERS) == shown
+    assert pictured.label("这家店的货架太长了", [page], OWNERS) == "图片里「王小明」说的"

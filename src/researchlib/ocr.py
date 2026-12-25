@@ -883,9 +883,9 @@ _QUOTED_NOTE = (
 # 图里整段的字：文章、书页、帖子、表格。短的是界面字、标题，不用提。
 _PAGE_CHARS = 60
 _PAGES_NOTE = (
-    "没写「说话人：」的整段文章、书页、帖子、表格，多半是{name}贴来的别人写的东西，落款、标题下写着{name}的才是他自己的。"
-    "写里面的判断时写明是图里谁说的（有名字写名字，没有写「图里的文章」），不写「作者认为」「作者决定」；"
-    "{name}自己说了同不同意它的，以他说的为准。"
+    "没写「说话人：」的整段文章、书页、帖子、表格，多半是{name}贴来的别人写的东西；落款、标题下写着{name}，或者名字里带着{name}的号"
+    "（比如「{name}看十年」），才是他自己写的，照旧写「作者」。别人写的，判断里写明是图里谁说的（有名字写名字，没有写「图里的文章」），"
+    "不写「作者认为」「作者决定」；{name}自己说了同不同意它的，先写他说的，以他说的为准。"
 )
 
 
@@ -906,15 +906,19 @@ def speaker_note(host: str = HOST) -> str:
 def ocr_speaker_note(conn, article_id: int, text: str, host: str) -> str:
     """摘要和观点提示里那句说话人说明（``speaker_note``）。text 是已经换成作者名的图片文字。
 
-    谁说的话是识图标好的：有一张图里有消息就加这句，没有就不加。有整段的文章、书页的再加一句：方伟贴一篇别人的「清仓腾讯，
-    重仓阿里」，说的是这多半亏钱，两家的公司页上却都写成了「作者决定清仓腾讯」。没有结构的字（旧识图）两句都不加，不猜。
+    谁说的话是识图标好的：有一张图里有消息就加这句，没有就不加。星球帖里有整段的文章、书页的再加一句：方伟贴一篇别人的
+    「清仓腾讯，重仓阿里」，说的是这多半亏钱，两家的公司页上却都写成了「作者决定清仓腾讯」。公众号、晚点的图多半是他们自己的
+    （旧文的截图、自己做的图表），不加。没有结构的字（旧识图）两句都不加，不猜。
     """
     if not (text or "").strip():
         return ""
     pictures = [image.units for image in article_image_texts(conn, article_id) if image.units]
     note = speaker_note(host) if any(has_dialogue(units) for units in pictures) else ""
     pages = (block for units in pictures for block in units.get("blocks") or [] if block.get("type") != "message")
-    if any(len(block.get("text") or "") >= _PAGE_CHARS for block in pages):
+    if any(len(block.get("text") or "") >= _PAGE_CHARS for block in pages) and conn.execute(
+        "SELECT 1 FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = %s AND s.kind = 'zsxq'",
+        (article_id,),
+    ).fetchone():
         note += _PAGES_NOTE.format(name=(host or "").strip() or HOST)
     return note
 

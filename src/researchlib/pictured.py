@@ -5,7 +5,7 @@
 上都写着「作者决定清仓腾讯，全部转入阿里」，其实是图里另一个人说的，他贴出来说的是「应该还是亏钱的路子」。
 
 照识图标好的结构认（``image_texts.units``），不调模型：聊天、帖子里一条一条写着谁说的；书页、文章、表格看不出是谁写的，
-只写「图片里的字」。
+只写「图片里的字」，图上有他的号落款的（「方伟看十年」「方伟 Rey 的主题」）是他自己以前写的。
 """
 
 from __future__ import annotations
@@ -17,17 +17,28 @@ from researchlib.cited import SHORTEST, letters
 from researchlib.wechat_dialogue import GUEST, HOST
 
 UNNAMED = "图片里的字"
+# 落款那一行最多几个字：「方伟 Rey 的主题」8 个。
+SIGNATURE = 10
+
+
+def _signed(block: dict, owners: Sequence[str]) -> bool:
+    """有一行只写着他的号：是他自己文章、帖子的截图。"""
+    lines = [letters(line) for line in (block.get("text") or "").splitlines()]
+    return any(len(line) <= SIGNATURE and line.startswith(letters(own)) for line in lines for own in owners)
 
 
 def spoken(units: dict, owners: Sequence[str]) -> list[tuple[str | None, str]]:
     """图里一段一段是谁说的：（名字, 字）。文章、表格这些没有人在说话的，名字是 None。同一个人接着说的几条连在一起。"""
+    blocks = units.get("blocks") or []
+    pages = [block for block in blocks if block.get("type") != "message"]
+    writer = HOST if any(_signed(block, owners) for block in pages) else None
     found: list[tuple[str | None, str]] = []
-    for block in units.get("blocks") or []:
+    for block in blocks:
         talking = block.get("type") == "message"
         rows = "\n".join(" ".join(row) for row in block.get("rows") or [])
         parts = [(block["quote"], block["quote"].get("text"))] if block.get("quote") else []
         for said, text in (*parts, (block, f"{block.get('text') or ''}\n{rows}")):
-            who = ocr_units.speaker_label(said, tuple(owners)) if talking else None
+            who = ocr_units.speaker_label(said, tuple(owners)) if talking else writer
             if found and found[-1][0] == who:
                 found[-1] = (who, found[-1][1] + letters(text))
             else:
