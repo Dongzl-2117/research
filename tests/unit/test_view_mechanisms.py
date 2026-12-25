@@ -215,7 +215,7 @@ def _collapse_one_by_one(views: list[dict]) -> tuple[list[dict], int]:
 
 
 def _repost_cases(rng: random.Random, count: int) -> list[dict]:
-    """互相包含、只差标点和全角、太短不算数、没有原句的都有；字表小，碰巧包含的也多。"""
+    """互相包含、只差标点和全角、太短不算数、没有原句的都有；字表小，碰巧包含的也多。日子有近有远，有的不知道。"""
     letters = "腾讯广告加载率视频号电商增长利润回购拼多多补贴"
     seen: list[str] = []
 
@@ -243,17 +243,18 @@ def _repost_cases(rng: random.Random, count: int) -> list[dict]:
         seen.extend([judgment, quote])
         if rng.random() < 0.05:
             quote = None
-        views.append({"article_id": rng.randint(1, count * 2), "judgment": judgment, "quote": quote})
+        day = rng.choice(["2026-01-01", "2026-01-03", "2026-01-05", "2024-06-30", "日期不详"])
+        views.append({"article_id": rng.randint(1, count * 2), "judgment": judgment, "quote": quote, "date": day})
     return views
 
 
 def test_collapse_reposts_gives_the_same_result_as_comparing_one_by_one():
     rng = random.Random(20261114)
     merged = replaced = 0
-    for _ in range(300):
+    for _ in range(400):
         views = _repost_cases(rng, rng.randint(0, 30))
         want, swapped = _collapse_one_by_one(views)
-        got = theses_mod._collapse_reposts(views)
+        got = theses_mod._collapse_reposts(views)[0]
         assert [id(view) for view in got] == [id(view) for view in want]
         merged += len(views) - len(want)
         replaced += swapped
@@ -274,7 +275,7 @@ def test_collapse_reposts_compares_against_the_view_that_is_kept_now():
     assert same_repost(first, repost) and same_repost(first, like_first)
     assert not same_repost(repost, like_first) and same_repost(repost, like_repost)
     views = [first, repost, like_first, like_repost]
-    assert theses_mod._collapse_reposts(views) == [repost, like_first]
+    assert theses_mod._collapse_reposts(views) == ([repost, like_first], {10: 5, 5: 5, 20: 20, 30: 5})
     assert _collapse_one_by_one(views) == ([repost, like_first], 1)
 
 
@@ -294,8 +295,9 @@ def test_collapse_reposts_does_not_compare_every_pair(monkeypatch):
     compared = []
     real = theses_mod.same_key
     monkeypatch.setattr(theses_mod, "same_key", lambda left, right: compared.append(1) or real(left, right))
-    kept = theses_mod._collapse_reposts(views)
+    kept, copies = theses_mod._collapse_reposts(views)
     assert len(kept) == 1500 and views[40] in kept and views[700] in kept
+    assert (copies[9001], copies[9002]) == (41, 701)
     assert 2 <= len(compared) < 20
 
 

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date
+from typing import NamedTuple
 
 _KEEP = re.compile(r"[0-9A-Za-z一-鿿]+")
 _SPACE = re.compile(r"[\s\u200b\u200c\u200d\ufeff\u00ad]+")
@@ -135,23 +137,41 @@ def reversed_trend_title(title: str, judgment: str) -> bool:
 
 # 转贴比的两段字各要多少字才算数：判断 12 字、原句 8 字。再短的常常只是碰巧一样。
 REPOST_LEAST = (12, 8)
+# 只有一段一样的，要是前后这么多天以内发的才算同一篇：公众号和星球各发一次，最多差三天。隔得更久的是作者又写了一篇，
+# 引了自己以前的一句。12-26 以前不看日子，154 对里 87 对隔着四天以上：Ben Thompson 2024 年讲谷歌的一篇引了自己
+# 2014 年的一句，就当成 2014 年那篇，论点的出处里没有它了。
+REPOST_DAYS = 3
 
 
-def repost_key(view: dict) -> tuple[str, str]:
-    """一条观点拿去认转贴的两段字：规范化之后的判断和原句。一条只算一次，和很多条比时不用重算。"""
-    judgment = _quote_key(str(view.get("judgment") or ""))[0]
-    quote = _quote_key(str(view.get("quote") or ""))[0]
-    return judgment, quote
+class RepostKey(NamedTuple):
+    judgment: str
+    quote: str
+    day: date | None
 
 
-def same_key(left: tuple[str, str], right: tuple[str, str]) -> bool:
-    """两条观点的 repost_key 是不是同一篇转贴：判断或原句，两边都够长、一边包含另一边。"""
-    for mine, theirs, least in zip(left, right, REPOST_LEAST, strict=True):
-        if len(mine) >= least and len(theirs) >= least and (mine in theirs or theirs in mine):
-            return True
-    return False
+def repost_key(view: dict) -> RepostKey:
+    """一条观点拿去认转贴的两段字（规范化之后的判断和原句）和日子。一条只算一次，和很多条比时不用重算。"""
+    try:
+        day = date.fromisoformat(str(view.get("date") or ""))
+    except ValueError:
+        day = None
+    judgment, quote = (_quote_key(str(view.get(name) or ""))[0] for name in ("judgment", "quote"))
+    return RepostKey(judgment, quote, day)
+
+
+def same_key(left: RepostKey, right: RepostKey) -> bool:
+    """两条观点的 repost_key 是不是同一篇转贴：判断和原句，两边都够长、一边包含另一边。
+
+    两段都一样的就是，隔了多久都算（采访登过一次，又收进合集）；只有一段一样的看日子（REPOST_DAYS），不知道日子的也算。
+    """
+    same = [
+        len(mine) >= least and len(theirs) >= least and (mine in theirs or theirs in mine)
+        for mine, theirs, least in zip(left[:2], right[:2], REPOST_LEAST, strict=True)
+    ]
+    far = left.day and right.day and abs((left.day - right.day).days) > REPOST_DAYS
+    return all(same) or (any(same) and not far)
 
 
 def same_repost(left: dict, right: dict) -> bool:
-    """公众号和星球转贴：判断或原句规范化之后互相包含，就当作同一篇，不要两边都计。"""
+    """公众号和星球转贴：几天之内发的，判断或原句规范化之后互相包含，就当作同一篇，不要两边都计。"""
     return same_key(repost_key(left), repost_key(right))
