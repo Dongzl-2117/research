@@ -135,6 +135,56 @@ def test_how_much_a_company_earns_is_read_as_a_sentence_and_the_figures_can_lead
     assert search("美团") and set(reader.asked) == {"美团 商业模式 怎么赚钱"}
 
 
+def test_only_a_persons_name_asks_how_they_do_business(library):
+    """只写了一个人名字的，字面上找的还是名字，给小模型读的是他怎么做生意、怎么投资。以前读的就是那三个字，排在前面的
+    常常是句句带着名字的新闻。"""
+    store, search = library
+    news = store("news", "段永平出席了昨天的活动，段永平和主持人握手，段永平没有接受采访，十点钟散了场。")
+    way = store("way", "段永平说买股票就是买公司，看不懂就不买，便宜也不买，拿得住是因为想清楚了十年以后。")
+    reader = Reader(看不懂=3.0)
+    rerank.use_scorer(reader)
+    for text in ("段永平", "段永平怎么看", "步步高的老板"):
+        reader.asked.clear()
+        assert search(text) == [way, news] and set(reader.asked) == {"段永平怎么做生意、怎么投资"}, text
+    # 还问了别的，照写的问。
+    for text in ("段永平是谁", "段永平最近"):
+        reader.asked.clear()
+        assert search(text) and set(reader.asked) == {text}
+
+
+def test_only_a_trades_name_asks_how_it_makes_money(library):
+    """只写了一个行业的：字面上只找这个行业，「行业」两个字不拿去找；给小模型读的是这门生意怎么赚钱。"""
+    store, search = library
+    store("news", "奶茶店昨天上了两款新口味，奶茶杯子换了颜色，奶茶店门口有人排队拍照。")
+    way = store("way", "奶茶一杯卖十五块，原料三块，房租和人工占去一半，开得密了才摊得薄，所以都靠加盟的人出钱开店。")
+    other = store("other", "这个行业的人都说今年难，行业里能活下来的没几家，行业大会上谁也不说话。")
+    reader = Reader(原料=3.0)
+    rerank.use_scorer(reader)
+    things = (
+        "杯盖", "吸管", "冰块", "茶叶", "牛奶", "珍珠", "糖浆", "纸袋", "招牌", "吧台", "水池", "冰箱", "收银机",
+        "围裙", "菜单", "贴纸", "椅子", "灯箱", "风扇", "地垫")
+    for n, thing in enumerate(things):
+        store(f"more{n}", f"奶茶店里的{thing}坏了，老板打电话叫人来修，等了{n + 1}天。")
+    for text in ("奶茶行业", "奶茶", "奶茶这门生意怎么样"):
+        reader.asked.clear()
+        found = search(text)
+        assert found[0] == way and other not in found and set(reader.asked) == {"奶茶这门生意怎么赚钱"}, text
+    # 还问了别的，写到它的太少的，照写的问。
+    store("pot", "火锅店的底料是工厂送来的，后厨只剩洗菜和切肉。")
+    for text, asked in (("奶茶店为什么排队", "奶茶店为什么排队"), ("火锅行业", "火锅")):
+        reader.asked.clear()
+        assert search(text) and set(reader.asked) == {asked}
+
+
+def test_asked_what_a_boss_did_his_company_counts_as_him(library):
+    """「李书福为什么收购沃尔沃」：讲这笔收购的多半只写「吉利」。问他怎么看的，还是要写着他。"""
+    store, search = library
+    nobody = store("nobody", "收购沃尔沃那几年，都说收购沃尔沃是蛇吞象，花了多少钱说法不一。")
+    firm = store("firm", "吉利收购沃尔沃，是因为平台和零件能合在一起用，每辆车便宜了一成，八年回了本。")
+    assert search("李书福为什么收购沃尔沃") == [firm, nobody]
+    assert search("李书福怎么看收购沃尔沃") == [nobody, firm]
+
+
 def test_asked_what_someone_thinks_of_a_company_their_own_words_come_first(library):
     """「段永平怎么看……」：别人说的，小模型给的分再高也排在写到段永平的后面。没问他的照分数。"""
     store, search = library

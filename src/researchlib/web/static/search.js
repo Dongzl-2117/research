@@ -216,8 +216,16 @@
         var all = local(CHOICE) || {};
         all[select.name] = select.value;
         try { localStorage.setItem(CHOICE, JSON.stringify(all)); } catch (e) { /* 记不住就算了 */ }
+        howLong();
       });
     });
+    howLong();
+  }
+  // 手机上选项收着的时候，按钮右边写着要读多久：照选中的那一项写（「只读最相关的，一两分钟」）。
+  function howLong() {
+    var told = offer.querySelector('.how .tight');
+    var depth = offer.querySelector('select[name="depth"]');
+    if (told && depth) told.textContent = depth.options[depth.selectedIndex].text.split('，').pop();
   }
   function local(key) {
     try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; }

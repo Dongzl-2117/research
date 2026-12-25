@@ -58,6 +58,7 @@
 .find .how summary::-webkit-details-marker { display: none; }
 .find .how summary:hover { color: var(--ink); }
 .find .how > div { display: flex; flex-wrap: wrap; gap: 0 22px; }
+.find :is(.ask, .how) .tight { display: none; }
 .find .aside { max-width: 656px; margin: 6px 2px 0; color: var(--ink-4); font-size: 13px; line-height: 1.7; }
 
 /* AI 整理：读到哪一步，读完是两三句回答和挑出来的几段原文。小数字对着那一段的编号 */
@@ -203,6 +204,22 @@
   .find-sheet > h1:not(.sr) { margin: 12px 0 16px; font-size: 30px; }
   .find-sheet > .find-head { margin-top: 10px; }
   .find .picks > h2 { margin-top: 30px; font-size: 21px; }
+}
+/* 手机、合上的折叠屏。框、按钮和选项排下来，第一段原文从 417 才开始，合上的 Duo 只露得出四行：
+   按钮换成短的一句，要读多久写在右边，点开还是那两栏选项。取财报的那句短不了，照原样两行。 */
+@media (max-width: 640px) {
+  .find .offer:has(.tight) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+  .find .offer:has(.how[open]) { grid-template-columns: minmax(0, 1fr); }
+  .find .offer > .aside { grid-column: 1 / -1; }
+  .find .ask:has(.tight) { min-height: 46px; gap: 10px; padding: 9px 14px 9px 16px; }
+  .find .ask:has(.tight) > span { display: none; }
+  .find .ask > .tight { display: block; flex: 1; min-width: 0; }
+  .find .how:not([open]) .tight { display: block; font-weight: 400; }
+  .find .how:not([open]) summary:has(.tight) { min-height: 46px; padding-right: 17px; background: var(--find-more) 100% 50% / 12px 12px no-repeat; }
+  .find .how:not([open]) summary:has(.tight) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .find .titled { padding: 4px 2px 6px; }
+  .find :is(.offer, .made) + .count { margin-top: 2px; }
+  .find .founds > .said:first-child { padding-top: 16px; }
 }
 /* 折叠屏展开、横着的平板。只有一栏的时候右边空着两百来像素，框、按钮和筹码又占掉半屏高：
    框和两栏筛选并成一行，按钮收成一行，下面排两栏。 */

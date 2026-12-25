@@ -621,6 +621,26 @@ def test_a_brand_typed_on_its_own_asks_about_its_business_when_enough_is_written
     assert asked("定价权", 400, named=False) is None and asked("得物为什么赚钱", 400, bare=False) is None
 
 
+def test_a_trade_typed_on_its_own_asks_how_it_makes_money():
+    """「咖啡」（industries）：字面上找的还是它，按意思排的那句话问这门生意怎么赚钱。"""
+    from researchlib.retrieval import ASIDE_UP_TO, Term, _about_business, _meant
+    from researchlib.web.queries import Scope
+
+    everywhere, his = Scope(source_ids=["synthetic", "other"]), Scope(source_ids=["synthetic"])
+
+    def meant(raw, df=ASIDE_UP_TO, *, scope=everywhere, chosen=None, **more):
+        query = _query(raw=raw, terms=[Term("咖啡", "word", 0, forms=["咖啡"], df=df)], **more)
+        return _meant(_about_business(query, chosen or scope), scope, chosen or scope).raw
+
+    assert meant("咖啡") == "咖啡这门生意怎么赚钱"
+    # 写到它的不够摆一页的，照名字找意思相近的；还问了别的、问一段时间的、只在一篇里找的，照写的问。
+    assert meant("咖啡", ASIDE_UP_TO - 1) == "咖啡" and meant("咖啡为什么涨价") == "咖啡为什么涨价"
+    assert meant("咖啡", recent=True) == "咖啡" and meant("咖啡", years=[2024]) == "咖啡"
+    assert meant("咖啡", scope=replace(everywhere, article_id=3)) == "咖啡"
+    # 「方伟怎么看咖啡」问的是他的看法，只拿掉名字：换不换在正式库上比过 8 个，没有更好。
+    assert meant("方伟怎么看咖啡", chosen=his, authors=["方伟"]) == "咖啡"
+
+
 def test_title_counts_less_for_every_passage_of_a_long_compilation():
     """标题写到的词算进每一段：短文照旧；几十块的汇编标题只是个文件名，按 12 / 块数打折（设计 3.7 规则 2）。"""
     from datetime import UTC, datetime
@@ -721,6 +741,36 @@ def test_asking_about_a_person_puts_his_own_words_first_and_passages_without_him
     # 只问了人名：他随口说的什么都不往前放。
     alone = score(terms[:1])
     assert alone[1] == pytest.approx(alone[2], rel=0.02) and alone[5] < alone[1]
+
+
+def test_asking_what_he_did_a_passage_naming_only_his_company_is_about_him():
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import UNANCHORED, ScoreContext, Term, _asked_about, score_rows
+    from researchlib.web.queries import Scope
+
+    context = ScoreContext(200, [], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    rest = "这笔收购用了八年回本，靠的是把平台和零件合在一起用，每辆车便宜了一成。" * 6
+    base = dict(heading="", title="笔记", source_id="synthetic", published_at=None, lang="", ord=3)
+    rows = [
+        dict(base, article_id=1, body="吉利收购沃尔沃的时候没人看好。\n" + rest),
+        dict(base, article_id=2, body="别人收购沃尔沃的时候没人看好。\n" + rest),
+    ]
+
+    def found(**firms):
+        """（各段的分, 写着他或者他那家公司的是哪几段）。"""
+        boss = Term("李书福", "word", 0, forms=["李书福"], idf=3.0, person=True, named=True, **firms)
+        query = _query(terms=[boss, Term("沃尔沃", "word", 1, forms=["沃尔沃"], idf=3.0)])
+        near = {(row["article_id"], 3): 0.5 for row in rows}
+        passages = score_rows(None, query, rows, scope=Scope(source_ids=["synthetic"]), context=context, semantic=near)
+        [part] = _asked_about(query)
+        return {p.article_id: p.score for p in passages}, [p.article_id for p in passages if part.written(p)]
+
+    # 问的是他做了什么（firms 有值）：写着「吉利」的不打五折，也算写到了，摆在没写到的前面（_told_apart）。
+    did, about = found(firms=("吉利",))
+    assert did[1] == pytest.approx(did[2] / UNANCHORED, rel=0.02) and about == [1]
+    thinks, about = found()
+    assert thinks[1] == pytest.approx(thinks[2], rel=0.02) and thinks[2] == pytest.approx(did[2]) and about == []
 
 
 def test_questions_about_how_to_invest_do_not_halve_passages_that_discuss_no_business():

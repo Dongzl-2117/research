@@ -48,6 +48,9 @@ THEN = frozenset("就才")
 # 说能不能、要不要、什么程度、做没做完的字，自己没有要找的意思。连着旁边的字是半句话：「多久能回本」「要去讨好网民」
 # 「开了又关」「太高了」。库里写「能回本」的 39 块，写「回本」的 220 块，带着它漏掉大半，又因为少见显得最要紧。
 EMPTY = frozenset("是有能会要想敢肯来去还都也又很最更太越挺把被让给在就才了着过的得")
+# 「去库存」「去杠杆」「去中心化」说的是把它减掉，是一个词；「去越南」「去山姆」「去医院」是到那儿去，找后面那个词：库里
+# 写「去越南」的 8 块，写「越南」的 431 块。
+LESS = frozenset(("库存", "产能", "杠杆", "中介", "中间商", "风险", "泡沫", "广告", "水印"))
 # 「是门好生意」「一家好公司」的量词，不和后面的字并。
 MEASURES = frozenset("门家个种位款类场笔份")
 # 说得含糊的多少。「跌了一半」的「一半」不算。
@@ -232,6 +235,12 @@ VERSUS = re.compile(r"(?<=\S)\s*(?<![A-Za-z0-9])vs\.?(?![A-Za-z0-9]|\s*code\b)\s
 VIEWED = re.compile(
     rf"是?(?:{_LOOK}|(?:怎么|怎样|如何|咋)(?:评价|理解|想(?![出清到见])))的?|的?(?:看法|观点|评价)(?:是(?:什么|啥))?")
 
+# 「雷军为什么造车」「李想怎么定产品」：问的是这个人做了什么，那是他那家公司的事。「芒格为什么看不上比特币」问的是
+# 他怎么想。
+_DID = re.compile(r"为什么|为啥|为何|怎么|怎样|如何|凭什么|什么时候")
+_THOUGHT = re.compile(
+    r"喜欢|讨厌|看[好空重中淡]|看不[上起懂好]|认为|觉得|相信|反对|担心|推荐|欣赏|佩服|强调|说|讲|谈|聊|想")
+
 # 「什么是好公司」「为什么贵」「小公司怎么活」是一句问话，不是哪样东西的名字。「哪吒」「吗丁啉」是名字。
 ASKS = re.compile(r"什么|怎么|怎样|如何|为何|哪(?!吒)|谁|多少|[吗呢](?![^\W_])|([是能会要该])[不没]\1")
 # 问的是眼下还成不成：「还卖得动吗」「还能不能提价」「还有没有机会」「怎么样了」「见底了吗」。「还是」「还有哪些」
@@ -293,6 +302,11 @@ def on_today(text: str, *, named: bool) -> bool:
     """问的是眼下、往后的事，旧文章答不了：「苹果在中国还卖得动吗」。named：点了公司、牌子或者人。"""
     how_many = _HOW_MANY.search(text) and not _BACK_THEN.search(text)
     return bool(_STILL.search(text) or named and (_AHEAD.search(text) or how_many))
+
+
+def what_he_did(text: str) -> bool:
+    """点了一个人的问题，拿掉名字的这一截（people.without），问的是不是他做了什么。"""
+    return bool(_DID.search(text)) and not VIEWED.search(text) and not _THOUGHT.search(text)
 
 
 def is_cjk(text: str) -> bool:
@@ -649,8 +663,8 @@ def half_of(pieces: Sequence[Piece], word: str) -> str:
 
 
 def as_said(pieces: Sequence[Piece], word: str) -> str:
-    """读者写的是「买股票」「一门生意」「买贵了」，拿去找的是「股票」「生意」「买贵」：连着旁边那截原来怎么写的。
-    旁边没有这种字的是空的。"""
+    """读者写的是「买股票」「去越南」「一门生意」「买贵了」，拿去找的是「股票」「越南」「生意」「买贵」：连着旁边那截原来
+    怎么写的。旁边没有这种字的是空的。"""
     at = _where(pieces, word)
     if at is None:
         return ""
@@ -658,6 +672,7 @@ def as_said(pieces: Sequence[Piece], word: str) -> str:
     before, after = pieces[left - 1] if left else None, pieces[right] if right < len(pieces) else None
     if before is not None and before.end == pieces[left].start and (
         before.single and before.kind == "v" and before.text not in EMPTY or _counts(pieces, left - 1)
+        or before.text == "去" and pieces[left].kind == "n"
     ):
         left -= 1
     last = pieces[right - 1]
@@ -681,7 +696,9 @@ def _leads(line: Sequence[Piece], index: int) -> bool:
     after = line[index + 1]
     if line[index].text == "越":
         return all(piece.text != "越" for piece in line[index + 1:index + 4])
-    return line[index].text != "去" or after.kind == "v" and not after.text.endswith("化")
+    if line[index].text != "去":
+        return True
+    return after.kind in "vn" and not after.text.endswith("化") and after.text not in LESS
 
 
 def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:
