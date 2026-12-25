@@ -1,5 +1,5 @@
 #!/bin/bash
-# 每晚备份投资研究库：数据库导出一份，图片和附件增量同步。数据库导出保留 KEEP_DAYS 天（默认 7）。
+# 每晚备份投资研究库：数据库导出一份，图片和附件增量同步。数据库导出保留 KEEP_DAYS 天（默认 7），最近 3 份不管多旧都留着。
 #
 #   BACKUP_DIR=/Volumes/备份盘/research scripts/backup.sh
 #
@@ -32,8 +32,22 @@ compose() {
   docker compose --project-directory "$REPO" -f "$REPO/docker-compose.yml" "$@"
 }
 
+prune_expired() {
+  # 停站几天以后全都过期了，最近 3 份也留着：这次要是导不出来，手上还有能恢复的。
+  local latest old
+  latest="$(ls -1 "$BACKUP_DIR"/db/research-*.dump 2>/dev/null | sort | tail -n 3 || true)"
+  find "$BACKUP_DIR/db" -name 'research-*.dump*' -type f -mtime +"$KEEP_DAYS" | while IFS= read -r old; do
+    case "$latest" in
+      *"${old%.articles}"*) ;;
+      *) rm -f "$old" ;;
+    esac
+  done
+}
+
 stamp="$(date +%Y%m%d-%H%M%S)"
 run_step "建备份目录" mkdir -p "$BACKUP_DIR/db" "$BACKUP_DIR/images"
+# 过期的先删，再看地方够不够。以前删在最后一步：盘一满，看地方那步就停下，过期的永远删不掉。
+run_step "清理过期导出" prune_expired
 run_step "核对备份盘可用空间" python3 "$REPO/scripts/backup_space.py" "$BACKUP_DIR/db" "${BACKUP_EXPECTED_MIB:-}"
 staging="$(mktemp -d "$BACKUP_DIR/db/.research-${stamp}-v2-XXXXXX")"
 name="$(basename "$staging")"
@@ -59,6 +73,8 @@ run_step "核对导出目录" compose exec -T db pg_restore --list < "$staging/a
 
 if [ -d "$REPO/data/images" ]; then
   # 图片按内容哈希存，同名就是同一张。只增不删，误删了也还在备份里。
+  # 备份目录和原图在同一块盘上时先克隆新图，不用一张图占两份地方；克隆不了的由 rsync 复制。
+  run_step "克隆新图片" python3 "$REPO/scripts/clone_media.py" "$REPO/data/images" "$BACKUP_DIR/images"
   run_step "同步图片" rsync -a "$REPO/data/images/" "$BACKUP_DIR/images/"
 elif [ "$(cat "$staging/has-images")" = t ]; then
   echo "导出中有图片引用，但找不到原图目录 $REPO/data/images。" >&2
@@ -67,18 +83,18 @@ elif [ "$(cat "$staging/has-images")" = t ]; then
 fi
 if [ -d "$REPO/data/files" ]; then
   # 跟帖子一起发的文件（PDF、电子书、Word），和图片一样按内容哈希存。
+  run_step "克隆新附件" python3 "$REPO/scripts/clone_media.py" "$REPO/data/files" "$BACKUP_DIR/files"
   run_step "同步附件" rsync -a "$REPO/data/files/" "$BACKUP_DIR/files/"
 fi
 
 # 恢复只会选中 .dump。图片同步及篇数记录就绪后才公布导出，正在运行或失败的备份不会盖过上一份。
 mv "$staging/articles" "${final}.articles"
 mv "$staging/archive" "$final"
-find "$BACKUP_DIR/db" -name 'research-*.dump*' -type f -mtime +"$KEEP_DAYS" -delete
 size="$(du -h "$final" | cut -f1)"
 echo "$(date '+%F %T') 备份完成：${final}，${size}，${articles} 篇" | tee -a "$BACKUP_DIR/backup.log"
-# 清理过期文件后再看目的盘。已成功的快照照常公布，余量不足以再写一份时另报提醒。
+# 已成功的快照照常公布。余量不够再写 5 份就提醒：正式库在同一块盘上，等到只够一份时库也快写不进去了。
 warning=""
-if ! warning="$(python3 "$REPO/scripts/backup_space.py" "$BACKUP_DIR/db" 2>&1)"; then
+if ! warning="$(python3 "$REPO/scripts/backup_space.py" "$BACKUP_DIR/db" "" 5 2>&1)"; then
   echo "备份完成时：${warning}" >&2
 fi
 status_ok "${size}，${articles} 篇" "$warning"

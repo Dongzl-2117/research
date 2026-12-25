@@ -37,8 +37,8 @@
 - Mac mini 上的 `~/research` 只给自动上线用，不在里面切分支、改文件、提交；要干活另外 clone 一份或者用 `git worktree`，本机才要忽略的文件写进 `.git/info/exclude`。它不在 main、有本机改动或者有没推送的提交，自动上线都会停下，原因写在 `data/status/deploy.json`，处理办法见 [docs/deploy.md](docs/deploy.md)「更新」。
 - 上线会换容器，打断里面正在跑的命令。自动上线只等定时任务（夜间、抓取、备份）、`research-translate`、`research-ocr`、`research-company-report`（写完手上这家就让路）和网站上正在写的 AI 整理（最多 15 分钟）；手动补的 `research-views`、`research-digest`、`research-mechanism` 不等。合并前看一眼有没有别的线程在 Mac mini 上跑长任务。
 - **停站**：两次（11-22 到 11-25、11-27 到 12-08）都是 Mac mini 上域名解析全部失败。代理开着 fake-ip、接管了整台机器的 DNS，代理一出问题，隧道、抓取、夜间补齐、自动上线、模型调用一起断。从云端看是 `/health` 530（Cloudflare 1033）加飞书助理不回话：这时告诉 Zhilin 去看代理，别连发飞书。网络恢复后隧道自己连回来。见 [docs/deploy.md](docs/deploy.md)「停站」「隧道常驻」。
-- 改底座 digest、`docker/postgres/Dockerfile` 或 `requirements.lock` 的 PR，上线时 Mac mini 要重新拉、重新装，可能要几个小时（11-13 重建数据库镜像花了 3 小时 20 分）：PR 里写明，挑没有长任务的时候合，见 [docs/deploy.md](docs/deploy.md)「基础镜像」。
-- Mac mini 的盘 228 GB，11-20 写到只剩 970 MB。往上放大文件、跑会写几个 GB 的任务之前，先请那边看一眼 `df -h`。备份只留 7 天，和正式库在同一块盘上。
+- 改底座 digest、`docker/postgres/Dockerfile` 或 `requirements.lock` 的 PR，上线时 Mac mini 要重新拉、重新装，可能要几个小时（11-13 花了 3 小时 20 分）：PR 里写明，挑没有长任务的时候合，见 [docs/deploy.md](docs/deploy.md)「基础镜像」。
+- Mac mini 的盘 228 GB，11-20、12-26 都写到只剩 1 GB。往上放大文件、跑写几个 GB 的任务之前，先看一眼 `df -h`。备份和正式库在同一块盘上，留 7 天；带迁移的提交上线一次就多备一份 2 GB，迁移凑着合。
 - 密钥在 Mac mini 的 `.env`。站内 LLM 代码默认 Grok，正式环境 11-10 起设了 `RESEARCH_LLM_PROVIDER=deepseek`，识图、译制、摘要、判断、打分、问库都走 DeepSeek、按量付费；换回 Grok 要 Zhilin 发话。问库全读默认用最高的思考档、快答默认低档，都是他定的，别为提速调低。见 [docs/llm.md](docs/llm.md)「LLM 凭证」。
 - 代理的 fake-ip 让容器里的 Stratechery、WordPress 图片 CDN、微信图床都解析成 `198.18.x.x`。外链图片「只连公网」的检查只给 `remote_images.PROXY_IMAGE_HOSTS` 里几个固定图床放行这一段，别整段放开；新图床下不来时见 [docs/ingest.md](docs/ingest.md)「外链图片」。
 
@@ -69,7 +69,7 @@
 - 新抓进来的文章当场识图、译制、抽判断、写摘要、打分（`research-process-new`，一次最多 30 篇），不等便宜时段（Zhilin 11-19）。新来源的抓取脚本照样接 `crawl_with_receipt` 和 `process_new`（`scripts/status.sh`），测试守着。
 - 大面积的（全库重跑、回填、提示词加版本以后重做）先在 PR 里写出篇数和费用，等 Zhilin 同意再跑，带 `--off-peak`。启动和上线时不跑，夜间按每晚上限补。报数不花钱的命令：`research-ocr --redo --limit 0`、`research-views --truncated --limit 0`、`research-mechanism --limit 0`、`research-translate-inventory`、`research-llm-estimate`、`research-filings-chinese --dry-run`、`research-filings-words --dry-run`。别的命令里 `--limit 0` 意思不一样（`research-translate` 会照译一篇，`research-repair-zsxq` 是不限），先看帮助。
 - 打开网页不触发模型调用，只有读者自己提问的问库例外。别再加这种路径，`tests/integration/test_insight.py::test_opening_pages_never_starts_paid_work` 守着。
-- DeepSeek 的余额是网站和所有线程共用的，12-25 早上几条线程同时试跑把它用完，网站上的 AI 整理跟着停。跑要花一两美元以上的活之前，看 `GET /api/v1/status` 里 `llm-balance` 的 `days_left`（[docs/backup.md](docs/backup.md)「模型余额」）。
+- DeepSeek 的余额是网站和所有线程共用的，12-25 几条线程同时试跑用完过。跑要花一两美元以上的活之前，看 `GET /api/v1/status` 里 `llm-balance` 的 `days_left`（[docs/backup.md](docs/backup.md)「模型余额」）。
 - 批量命令要并行就用 `researchlib/llm_batch.py`（每篇占锁，余额不足整批停，连着限流就暂停）。并发往上加先看内存：开 40 路时容器被 OOM 杀过。
 
 ### 来源和抓取
