@@ -915,6 +915,7 @@ def analyze(
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
     if matcher and not any(aside.search(raw) for aside in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE)):
+        raw = coded.listed(raw, rows)
         raw = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
                           [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
     text = raw
@@ -1324,6 +1325,39 @@ def _title_keys(conn, query: Query, scope: Scope, limit: int) -> list[tuple[int,
     ).fetchall()
     # 有中文译文的英文文章取译文的第一块。
     return [(row["id"], row["first_ord"]) for row in rows]
+
+
+def titled(conn, query: Query, scope: Scope, limit: int = 50) -> list[dict]:
+    """标题里写齐了问的这几个词的文章，新的在前。英文文章的中文标题也算。"""
+    params: dict = {"titled_limit": limit}
+    words = replace(query, terms=[term for term in _wanted(query).terms if term.kind != "company"])
+    tsq = _group_tsquery(words, params, only_selective=False, operator="&&", prefix="titled")
+    where, scope_params = scope_clause(scope)
+    params.update(scope_params)
+    conditions = [where]
+    for index, company_id in enumerate(dict.fromkeys(int(company["id"]) for company in query.companies)):
+        params[f"titled_company_{index}"] = company_id
+        conditions.append(
+            "a.id IN (SELECT tm.article_id FROM article_mentions tm"
+            f" WHERE tm.company_id = %(titled_company_{index})s AND tm.depth = 'title')")
+    if tsq:
+        conditions.append(
+            f"a.id IN (SELECT tw.id FROM articles tw WHERE tw.title_tsv @@ {tsq}"
+            f" UNION ALL SELECT tt.article_id FROM article_translations tt WHERE tt.title_tsv @@ {tsq})")
+    if len(conditions) == 1:
+        return []
+    return conn.execute(
+        f"""
+        SELECT a.id, a.source_id, a.title, a.published_at, pg_column_size(a.body_text) AS size,
+               coalesce(zh.title_zh, '') AS title_zh
+        FROM articles a
+        LEFT JOIN article_translations zh ON zh.article_id = a.id AND zh.content_hash = a.content_hash
+        WHERE {' AND '.join(conditions)}
+        ORDER BY a.published_at DESC NULLS LAST, a.id DESC
+        LIMIT %(titled_limit)s
+        """,
+        params,
+    ).fetchall()
 
 
 def _rows_for_keys(conn, keys: list[tuple[int, int]]) -> list[dict]:

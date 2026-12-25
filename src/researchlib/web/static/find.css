@@ -31,6 +31,11 @@
 .find .place { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); }
 .find .narrow :not(.place) + .place { margin-left: auto; }
 .find .place:hover, .find .from a:hover, .find .count a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* 照着标题来找的那一篇 */
+.find .titled { max-width: 656px; padding: 8px 2px 12px; font-size: 15px; line-height: 1.6; }
+.find .titled a { margin-right: 8px; padding: 10px 0; color: var(--accent-ink); }
+.find .titled a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.find .titled span { color: var(--ink-4); font-size: 13px; white-space: nowrap; }
 .find .dates { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 2px 2px 8px; color: var(--ink-3); font-size: 14px; }
 .find .dates input { min-height: 40px; margin-left: 4px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
 .find .dates button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: none; color: var(--accent-ink); font: inherit; }
@@ -202,7 +207,7 @@
 /* 折叠屏展开、横着的平板。只有一栏的时候右边空着两百来像素，框、按钮和筹码又占掉半屏高：
    框和两栏筛选并成一行，按钮收成一行，下面排两栏。 */
 @media (min-width: 860px) and (max-width: 1159px) {
-  .find :is(.find-head, .only, .offer, .aside, .made, .count, .find-cards, .said, .made-foot), .find .picks > h2, .find-sheet > .alert { max-width: none; }
+  .find :is(.find-head, .titled, .only, .offer, .aside, .made, .count, .find-cards, .said, .made-foot), .find .picks > h2, .find-sheet > .alert { max-width: none; }
   .find-head:has(.narrow) { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); gap: 0 22px; }
   .find .narrow { align-content: center; min-height: 56px; }
   .find .dates { grid-column: 1 / -1; }

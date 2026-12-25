@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable, Mapping
 
 # 汉字和字母、数字交界的地方。
 EDGE = re.compile(r"(?<=[\u3400-\u9fff])(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])(?=[\u3400-\u9fff])")
@@ -63,6 +63,12 @@ _OF_A_YEAR = re.compile(
     r"(?<![A-Za-z0-9.])(?:(?:20)?([12]\d) ?年 ?|20([12]\d) ?|([12]\d)(?=[Qq]))"
     r"(?:[Qq]([1-4])(?![A-Za-z0-9])|第?([一二三四1-4])季度)")
 
+# 股票代码：「600519」「00700」「SH600519」。写着 .HK、.SH 的，公司的几个名字里就有（company_seed）。
+_STOCK = re.compile(
+    rf"(?<!\S)(?<![A-Za-z] )(?:(?:SH|SZ|HK) ?)?(\d{{4,6}})(?![A-Za-z0-9]|[.,:-]\w)(?! ?(?!股[价票息东权份]){_UNIT})",
+    re.IGNORECASE)
+_LISTED = re.compile(r"(\d{4,6})\.(?:HK|SH|SZ)")
+
 # 「十倍股」也写「10 倍股」。
 _TIMES = {
     "2": "两", "3": "三", "4": "四", "5": "五", "6": "六", "7": "七", "8": "八", "9": "九", "10": "十", "20": "二十",
@@ -75,6 +81,21 @@ _HOW_MANY_TIMES = re.compile(r"(\d+|[二两三四五六七八九]?[十百千]|[�
 def tidied(text: str) -> str:
     """读者打的一句话，几个名字连着的隔开，数和单位隔开的合上。"""
     return _PARTED.sub(lambda found: found[1] or found[2], _JOINED.sub(" ", text))
+
+
+def listed(text: str, companies: Iterable[Mapping]) -> str:
+    """光写着股票代码的，换成公司的名字，不然找到的是写着这串数的行情截图。
+
+    「2015」多半是哪一年，写成「02015」的才是理想汽车。
+    """
+    if not _STOCK.search(text):
+        return text
+    codes = {
+        found[1]: company["name_zh"]
+        for company in companies for name in (company["ticker"], *(company["aliases"] or []))
+        if name and (found := _LISTED.fullmatch(name)) and not _YEAR.fullmatch(found[1])
+    }
+    return _STOCK.sub(lambda found: codes.get(found[1], found[0]), text)
 
 
 def named(text: str, names: Collection[tuple[int, int]] = ()) -> list[tuple[int, int, list[str]]]:
