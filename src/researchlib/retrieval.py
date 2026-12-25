@@ -234,6 +234,7 @@ class Term:
     said: str = ""  # 读者连着旁边的字是怎么写的（「买股票」「一门生意」），段落里也这么写的加分（query_words.as_said）
     said_idf: float = 0.0
     aside: bool = False  # 只用来排先后，写没写到都算写全了（_wanted）
+    also: tuple[str, ...] = ()  # 「腾讯云」拆成两截说的后一截：「云服务」。前面写着腾讯才算（brands.cloud）
 
 
 @dataclass(frozen=True)
@@ -270,7 +271,7 @@ class Query:
     def highlight_terms(self) -> list[str]:
         found: list[str] = []
         for term in self.terms:
-            for form in term.forms or [term.text]:
+            for form in [*(term.forms or [term.text]), *term.also]:
                 if form and form not in found:
                     found.append(form)
         return found
@@ -284,7 +285,7 @@ class Query:
         others = filing and any(term.kind != "company" for term in self.terms)
         groups: dict[int, tuple[float, list[str]]] = {}
         for term in self.terms:
-            names = term.forms or [term.text]
+            names = [*(term.forms or [term.text]), *term.also]
             if others and term.kind == "company":
                 names = [name for name in names if name and self._product(name, term.company_id)]
             if term.group < 0 or not names:
@@ -1094,7 +1095,8 @@ def analyze(
             terms.append(Term(text_, "word" if person or kind == "name" else kind, group, forms=forms, weight=weight,
                               company_id=company_id, person=person, named=person or kind == "name",
                               half=query_words.half_of(rest, text_) if mine else "",
-                              said=query_words.as_said(rest, text_) if mine else ""))
+                              said=query_words.as_said(rest, text_) if mine else "",
+                              also=brands.CLOUD if kind == "name" and brands.cloud(forms) else ()))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
     if differs is not None:
@@ -3195,6 +3197,7 @@ def score_rows(
     titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
     persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
     things_named = {id(t) for t in query.terms if t.named and not t.person}
+    clouds = {id(t): brands.cloud(t.forms) for t in query.terms if t.also}
     deep_names = context.deep_names
     counters = {
         id(term): _counters(term) for term in query.terms if term.kind != "company"
@@ -3296,6 +3299,9 @@ def score_rows(
                         tf += n
                         found_forms.append(form)
                     title_tf += counter(title, title_lowered) if title else 0
+                if not tf and not title_tf and (cloud := clouds.get(id(term))):
+                    found_forms = cloud(title, text)
+                    tf = min(len(found_forms), 1)
             # 人名写到就是写到，不数几次：他自己说的话里，名字多半只在开头或者落款出现一次。
             if term.person:
                 tf, title_tf = min(tf, 1), min(title_tf, 1)
@@ -4741,7 +4747,7 @@ def _asked_about(query: Query) -> list[_Part]:
     if _only_asked(query):
         return []
     return [
-        _Part(term.text, True, _counters(term))
+        _Part(term.text, True, [*_counters(term), *((form, lambda *_: 0) for form in term.also)])
         for term in query.terms if term.named and not (term.person and query.companies)
     ]
 

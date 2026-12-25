@@ -114,8 +114,23 @@ def test_the_example_follows_the_rules_it_teaches():
     # 排之前一步一条过的单子：写着用哪一条的，页上都摆了。
     steps = ask_arrange.ticked(data)
     assert [number for step in steps for number in ask_quotes.cited(step)] == [cut.n for cut in arranged.cuts]
+    # 大学城关了三家店，伤不到它整门生意：单子上写「没有」，页上不摆，开头不提。
+    assert "没有" in steps[-1] and "大学城" in steps[-1]
+    assert all(cut.n != 17 for cut in arranged.cuts) and "大学城" not in arranged.lead
     # 没选的那几条，说明里都讲了为什么。
     assert set(pages) == {3, 5, 8, 9, 11, 14, 17, 20} and all(f"[{number}]" in told for number in pages)
+
+
+def test_nothing_bad_has_to_be_found_unless_the_reader_asks_for_it():
+    """Zhilin 12-25：「很多公司就没什么问题 不要为了看空而看空」。读者没问短处的几种问法，要讲清楚的几样里不单列
+    输在哪里、风险、担心什么；伤到了整门生意的那一样，没有就写没有。自己要挑毛病的照旧两边都找。"""
+    for name in ("explain", "compare", "change"):
+        form = ask_forms.FORMS[name]
+        assert not re.search("输给|动摇|风险|担心|短处|难受", " ".join(form.steps)), name
+    assert "写「没有」" in ask_forms.FORMS["explain"].order
+    assert any("推翻" in step for step in ask_forms.FORMS["critique"].steps)
+    # 几位作者没有争的，照实说没有争。
+    assert "没有争" in ask_forms.FORMS["debate"].order
 
 
 def test_the_example_adds_up():
@@ -200,7 +215,7 @@ def test_a_batch_gathered_for_one_side_is_picked_for_that_side_first():
 
 def test_each_side_is_looked_for_with_and_without_the_company_name():
     explain = ask_forms.step_sentences(ask_forms.clean("explain", {"company": "青石洗衣"}))
-    assert ("什么会动摇它", ("什么会动摇它", "青石洗衣，什么会动摇它")) in explain
+    assert ("对手照着做卡在哪里", ("对手照着做卡在哪里", "青石洗衣，对手照着做卡在哪里")) in explain
     compare = dict(ask_forms.step_sentences(ask_forms.clean("compare", {"a": "青石洗衣", "b": "Bluewash"})))
     assert compare["客人在两家之间怎么选"][1] == "青石洗衣和Bluewash，客人在两家之间怎么选"
 

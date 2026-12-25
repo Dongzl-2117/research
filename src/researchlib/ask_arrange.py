@@ -53,6 +53,11 @@ BODY_SHARE = 0.6
 REASON_CHARS = 90
 # 请模型从头看一遍的时候，每一处前后各附几句。
 AROUND = 4
+# 从头看的那一步改开头，有时把编号照着各处原文前面的样子写成（10）（「讲懂贵州茅台」#162）。认不出来就是没标出处，
+# 核对那一步会把这几句全去掉，开头只剩一句。
+_ROUND = re.compile(r"[（(]\s?(\d{1,2})\s?[)）]")
+# 从头看的那一步改的小标题，和别的一组共有的字（两个两个数）比和自己这一组多这么多个，就是写错了位（_retitled）。
+ASTRAY = 3
 
 _ORDER = re.compile(r"^(?:第?[一二三四五六七八九十\d]{1,3}[组步]?)\s*[、.．)）:：]\s*")
 # 利润表上减出来的那一行。
@@ -512,6 +517,7 @@ def corrected(
     dropped = {number: str(why)[:200] for key, why in told["drop"].items() if (number := _number(key))}
     if len(dropped) >= len(arranged.cuts):
         dropped = {}
+    titles = _retitled(arranged, told["titles"], log)
     groups: list[tuple[str, list[Cut]]] = []
     numbers: list[int] = []
     kept: list[Cut] = []
@@ -529,18 +535,37 @@ def corrected(
             cuts.append(cut)
             numbers.append(at)
             kept.append(cut)
-        said = told["titles"].get(str(index))
-        said, reason = (said.get("now"), str(said.get("why") or "")[:200]) if isinstance(said, dict) else (said, "")
-        title = _title(said) or group.title
-        if title != group.title:
-            log.setdefault("titles", []).append({"was": group.title, "now": title, "why": reason})
+        if index in titles:
+            log.setdefault("titles", []).append({"was": group.title, **titles[index]})
         if cuts:
-            groups.append((title, cuts))
+            groups.append((titles[index]["now"] if index in titles else group.title, cuts))
     laid, places = _laid(groups, pages)
-    lead, why = _lead_changed(arranged.lead, data.get("lead"))
+    lead, why = _lead_changed(arranged.lead, data.get("lead"), len(arranged.cuts))
     if lead != arranged.lead:
         log["lead"] = {"was": arranged.lead, "now": lead, "why": why}
     return Arranged(_moved(lead, {numbers[at - 1]: shown for at, shown in places.items()}), laid), log
+
+
+def _retitled(arranged: Arranged, told: dict, log: dict) -> dict[int, dict]:
+    """改了的小标题：第几组 → {"now": 新的, "why": 为什么}。
+
+    有一个说的是别的一组的事，这几个就是一起写错了位，都不照改。「讲懂贵州茅台」#160 把第 2 到第 5 组的各写成了
+    前一组的，「高端白酒不打价格战」摆到了讲茅台替人表达尊重的那几段上面，原来的四个倒都是对的。
+    """
+    texts = ["".join(cut.text for cut in group.cuts) for group in arranged.groups]
+    out = {}
+    for index, group in enumerate(arranged.groups, start=1):
+        said = told.get(str(index))
+        said, why = (said.get("now"), str(said.get("why") or "")[:200]) if isinstance(said, dict) else (said, "")
+        title = _title(said)
+        if title and title != group.title:
+            out[index] = {"now": title, "why": why}
+    for index, change in out.items():
+        shared = [_shared(change["now"], text) for text in texts]
+        if max(shared) >= shared[index - 1] + ASTRAY:
+            log["astray"] = [change["now"] for change in out.values()]
+            return {}
+    return out
 
 
 def _recut(
@@ -570,16 +595,20 @@ def _sentences(lead: str) -> dict[int, str]:
     return {at: lead[start:end] for at, (start, end) in enumerate(ask_quotes.sentences(lead), start=1)}
 
 
-def _lead_changed(lead: str, told: object) -> tuple[str, list[str]]:
+def _lead_changed(lead: str, told: object, cuts: int) -> tuple[str, list[str]]:
     """开头照着改，返回 (改好的, 每一句为什么改)。told 是 {第几句: {"why": 哪里不对, "now": 改好的}}：没写到的照旧，
-    now 空着的去掉，比原来多的接在后面，改得一句不剩的不照做。没照格式、整段重写一遍的也认。"""
+    now 空着的去掉，比原来多的接在后面，改得一句不剩的不照做。没照格式、整段重写一遍的也认。cuts 是页面上一共几处。"""
+    def tidy(text: str) -> str:
+        text = _ROUND.sub(lambda mark: f"[{int(mark[1])}]" if 0 < int(mark[1]) <= cuts else mark[0], text)
+        return " ".join(ask_quotes.normalize(text).split())
+
     if isinstance(told, str):
-        return " ".join(ask_quotes.normalize(told).split()) or lead, []
+        return tidy(told) or lead, []
     parts, reasons = _sentences(lead), []
     for key, value in told.items() if isinstance(told, dict) else ():
         number, now = _number(key), value.get("now") if isinstance(value, dict) else value
         if number and isinstance(now, str):
-            parts[number] = " ".join(ask_quotes.normalize(now).split())
+            parts[number] = tidy(now)
             reasons.append(str(value.get("why") or "")[:200] if isinstance(value, dict) else "")
     return ("".join(parts[at] for at in sorted(parts)) or lead, reasons) if reasons else (lead, [])
 

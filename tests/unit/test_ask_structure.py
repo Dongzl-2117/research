@@ -151,7 +151,7 @@ def test_each_batch_gathers_one_side_and_the_rest_go_by_date(model, monkeypatch)
     monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 300)
     items = _items(6)
     monkeypatch.setattr(ask_module, "BATCH_CHARS", 2 * max(map(ask_module._size, items)))
-    staff, rivals = "管理层和员工怎么做事，文化健不健康", "对手照着做卡在哪里，它又在哪里输给了对手"
+    staff, rivals = "管理层和员工怎么做事，文化健不健康", "对手照着做卡在哪里"
     asked: list = []
 
     def nearest(given):
