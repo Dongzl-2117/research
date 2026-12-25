@@ -45,7 +45,8 @@ PROMPT = """把公司财报里的几处英文原文译成简体中文，给做�
 - 财报的行话译成它说的那件事，不照字面：constant dollar、constant currency 是「剔除汇率影响」；occupancy cost 是
   「门店的租金和物业费」；markdown 是「打折」；deleverage 是「收入跑不赢固定费用，费用率上去了」，leverage 反过来，是
   「收入摊薄了固定费用」；comparable sales 是「同店销售」；headwind、tailwind 是「拖累」「帮助」；SG&A 是「销售和管理
-  费用」；refranchise 是「把自营的卖给加盟的那一方」；incidence-based pricing 是「价格跟着对方的售价走」。
+  费用」；refranchise 是「把自营的卖给加盟的那一方」；incidence-based pricing 是「价格跟着对方的售价走」；Diet 汽水是
+  「健怡」，和 Zero 一样不含糖，不是「低糖」。
 - 列成几条的，行尾的「; and」只写「；」，不译成「以及」。
 
 例。原文：

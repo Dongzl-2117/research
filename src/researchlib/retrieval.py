@@ -2099,7 +2099,7 @@ def _quoted(
     """挑好存着的几处原话，照它们现在写在哪一段拼起来，一份文件一段，排在头一处的那份在前，一段里也是排在前面的先摆：讲得
     最明白的一处，先看到的、点开落到的都是它；as_written 是照原文的先后。没配中文的英文不要；文件不在 articles 里的、
     文件里找不到了的也不要。"""
-    words = [one for one in words if is_chinese(one["zh"] or one["said"])]
+    words = [one for one in words if one["zh"] or is_chinese(one["said"])]  # 译文里英文牌子多的也是中文
     ids = {one["article_id"] for one in words}
     chunks = _chunks_of(conn, [article for article in articles if article["id"] in ids])
     found: dict[int, dict[int, list[tuple[int, list[str], str]]]] = defaultdict(lambda: defaultdict(list))
