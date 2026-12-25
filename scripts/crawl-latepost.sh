@@ -3,6 +3,8 @@
 # （每次约 0.14 元），新文章的正文从公众号原文页取（取不到才用极致了的正文，每篇约 0.03 元），写进
 # data/inbox/latepost 并导入（--origin crawl）；再下载外链图片，这次新进来的文章当场识图、整理判断、写摘要、
 # 给段落打分（research-process-new，不等夜间、不避开高峰价）。
+# 正文是极致了的那些（图的位置是估的，图片消息一张图都没有），每次再按原文页摆图、补图几十篇
+# （research-place-wechat-images，只下网页，不花钱；都看过以后一篇也不取）。
 # 平时只查最新一页，不翻历史；停过几天、最新一页全是没抓过的，才接着往前翻到接上库里的为止（每页约 0.14 元，最多 10 页）。
 # 每个月另外多往前核 LOOK_BACK_PAGES 页一次（每页约 0.14 元），补中间漏掉的；这个月核完就不再核。
 # 全量回填是 research-crawl-wechat --source latepost --list-only / --backfill，
@@ -18,6 +20,7 @@ REPO="${REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
 SOURCE=latepost
 MAX_NEW="${MAX_NEW:-10}"
 LOOK_BACK_PAGES="${LOOK_BACK_PAGES:-4}"
+PLACE_LIMIT="${PLACE_LIMIT:-60}"
 TASK=crawl-latepost
 . "$REPO/scripts/status.sh"
 trap 'STATUS_FAILED_LINE=$LINENO; STATUS_FAILED_CMD=$BASH_COMMAND' ERR
@@ -30,6 +33,9 @@ compose() {
 echo "$(date '+%F %T') 开始晚点LatePost抓取（这次最多 ${MAX_NEW} 篇新文章）"
 run_step "抓取并导入" crawl_with_receipt research-crawl-wechat --source "$SOURCE" --max-new "$MAX_NEW" \
   --monthly-look-back "$LOOK_BACK_PAGES"
+
+echo "$(date '+%F %T') 正文取自极致了的，按原文页摆图、补图（这次最多 ${PLACE_LIMIT} 篇）"
+run_step "按原文页摆图" compose_exec app research-place-wechat-images --source "$SOURCE" --limit "$PLACE_LIMIT"
 
 echo "$(date '+%F %T') 下载外链图片"
 run_step "下载外链图片" compose_exec app research-fetch-images --limit 200
