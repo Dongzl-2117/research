@@ -181,8 +181,8 @@ def test_what_comes_before_is_given_along(monkeypatch):
     before = "[Pat Doe (Acme Securities): What about capital spending next year?] Sure."
     asked = _model(
         monkeypatch,
-        {"1": {"指": "That number 是明年的资本开支", "译文": right.replace("13亿", "130亿")}, "2": RIGHT},
-        {"1": {"指": "That number 是明年的资本开支", "译文": right}})
+        {"1": {"指": {"That number": "明年的资本开支"}, "译文": right.replace("13亿", "130亿")}, "2": RIGHT},
+        {"1": {"指": {"That number": "明年的资本开支"}, "译文": right}})
     done, told = ask_chinese.translated(SETTINGS, {1: source, 2: MARGIN}, {}, before={1: before})
     assert done == {1: right, 2: RIGHT} and told == {"asked": 2, "done": 2}
     assert [given for *_rest, given in asked] == [
@@ -192,6 +192,32 @@ def test_what_comes_before_is_given_along(monkeypatch):
     asked = _model(monkeypatch, {"1": RIGHT})
     ask_chinese.translated(SETTINGS, {1: MARGIN}, {})
     assert ask_chinese.REFERS not in asked[0][1] and asked[0][2] == {"1": MARGIN}
+
+
+@pytest.mark.parametrize(("again", "kept"), [
+    ("明年的资本开支就是最高点。", "明年的资本开支就是最高点。"),
+    ("这个数就是最高点。", "这个数就是最高点。"),  # 只重译一次，还没写出来的照用
+    ("明年的资本开支就是130亿美元。", "这里给的就是最高点。"),  # 重译的反而不对，用第一次的
+])
+def test_what_it_refers_to_has_to_be_in_the_chinese(monkeypatch, again, kept):
+    """「指」里认出来了，译文里照旧写「这里给的」：把漏了什么告诉它，重译一次。「我们」是谁不用写。"""
+    refers = {"What we gave here": "明年的资本开支", "we": "王小明的公司", "it": 7}
+    asked = _model(
+        monkeypatch, {"1": {"指": refers, "译文": "这里给的就是最高点。"}}, {"1": {"指": refers, "译文": again}})
+    done, _told = ask_chinese.translated(
+        SETTINGS, {1: "What we gave here is our peak."}, {}, patient=True, before={1: "[Next year?]"})
+    assert done == {1: kept}
+    assert len(asked) == 2 and "没写出说的是「明年的资本开支」" in asked[1][1]
+
+
+@pytest.mark.parametrize("chinese", [
+    "我们在欧洲现在的广告加载量就是最高点，那里的用户也是这么说的。", "欧洲 现在的广告加载量，用户说到顶了。"])
+def test_a_reference_put_in_other_words_is_there(monkeypatch, chinese):
+    refers = {"What": "欧洲现在的广告加载量", "its users": "欧洲的用户"}
+    asked = _model(monkeypatch, {"1": {"指": refers, "译文": chinese}})
+    done, _told = ask_chinese.translated(
+        SETTINGS, {1: "What we have today is our peak, and its users tell us so."}, {}, patient=True, before={1: ""})
+    assert done == {1: chinese} and len(asked) == 1
 
 
 def test_what_else_is_wrong_is_up_to_the_caller(monkeypatch):

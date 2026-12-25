@@ -57,18 +57,20 @@ The increase in gross margin〔毛利率〕 was primarily due to a net increase 
 • 运费下降，抵掉多打的折扣以后，净增1.1个百分点；
 • 收入多了，摊薄了门店的租金和物业费，贡献0.2个百分点；"""
 # 只摘一两句的，指代在上文里（translated 的 before）。说明里写一句「上文说明白了的写出来」不管用，照旧译成「这个数就是底
-# 部」；让它先写下指什么、再译，低档思考也认得出说的是毛利率（12-25 十二家公司三种译法各译一遍对着读的）。
+# 部」；让它先写下指什么、再译，低档思考也认得出说的是毛利率（12-25 十二家公司三种译法各译一遍对着读的）。写下了、译文里
+# 没用上的，程序看得出来（_left_out）。
 REFERS = """
 
 这一回每一处是 {"上文": "……", "原文": "……"}。上文是原文前面挨着的话，方括号里是那一节的标题，电话会上就是分析师问的那
 句。只译「原文」，上文不译，上文里的数也不写进译文；读者看不到上文，只看得到译文。
 
-每一处交回 {"指": "……", "译文": "……"}。先写「指」：原文里的 it、its、they、that business、this number、the quarter、
-here 说的是哪样东西，没写明的主语、地方、哪一季是什么，对着上文一个一个写出来；原文自己说明白了的不写，上文也没说的不
-猜，都明白就写空的。再写「译文」：「指」里写出来的换进译文，不留「其」「这个数」「这项业务」「这个季度」，别的照旧。例：
+每一处交回 {"指": {"原文里的词": "它说的那样东西"}, "译文": "……"}。先写「指」：原文里的 it、its、they、that business、
+this number、the quarter、here 说的是哪样东西，没写明的主语、地方、哪一季是什么，对着上文一个一个写出来，后面只写那样东
+西的名字；原文自己说明白了的不写，上文也没说的不猜，都明白就写 {}。再写「译文」：「指」里写出来的换进译文，不留「其」
+「这个数」「这项业务」「这个季度」，别的照旧。例：
 {"上文": "[Pat Doe (Acme Securities): Is ad load in Europe near a ceiling?] We watch ad load closely.", "原文":
 "What we have today is our peak, and its users tell us so."}
-{"指": "What we have today 是欧洲现在的广告加载量；its users 是欧洲的用户",
+{"指": {"What we have today": "欧洲现在的广告加载量", "its users": "欧洲的用户"},
 "译文": "我们在欧洲现在的广告加载量就是最高点，那里的用户也是这么说的。"}"""
 NO_REPLY = "模型没交回来"
 AGAIN = "\n\n这几处上一次的译文有错（{}）。重译，原文里的每个数都写出来，数值不变。"
@@ -103,6 +105,8 @@ _COUPLE = re.compile(rf"\b(?:a )?couple (?:of )?{_COUNT}", re.I)
 _HALF = re.compile(
     rf"\b(?:(\d+|{'|'.join(_UP_TO_TEN)}) and )?(?:a )?(half|quarter)[- ](?:of )?(?:an? )?{_COUNT}", re.I)
 _PARTS = {"half": 0.5, "quarter": 0.25}
+# 译文里照旧写「我们」「你」的，不用写成是谁。
+_SPEAKERS = frozenset(("we", "our", "us", "ours", "i", "my", "me", "you", "your"))
 _POINTS = re.compile(r"(\ban?)?(?<!basis)[- ](?:full )?(?:percentage )?points?\b", re.I)
 
 
@@ -153,9 +157,22 @@ def _in_figures(source: str) -> str:
     return " ".join([said, *(f"{number}%" for number in rough if number)])
 
 
+def _left_out(refers: Mapping, chinese: str) -> list[str]:
+    """「指」里写明白了、译文里没写出来的那几样：两个字两个字地看，一半以上不在译文里就算没写。"""
+    said = "".join(chinese.split()).lower()
+
+    def told(thing: str) -> bool:
+        pairs = {thing[at:at + 2] for at in range(max(1, len(thing) - 1))}
+        return 2 * sum(pair in said for pair in pairs) >= len(pairs)
+
+    return [thing for word, thing in refers.items()
+            if isinstance(thing, str) and word.lower() not in _SPEAKERS and not told("".join(thing.split()).lower())]
+
+
 def _asked(
     settings: Settings, texts: Mapping[int, str], note: str, usage: dict, before: Mapping[int, str] | None,
-) -> dict[int, str]:
+) -> tuple[dict[int, str], dict[int, Mapping]]:
+    """各处的译文，和各处的「指」（给了上文的才有）。"""
     given = {str(at): text if before is None else {"上文": before.get(at, ""), "原文": text}
              for at, text in texts.items()}
     reply, _model = chat(
@@ -167,8 +184,10 @@ def _asked(
         usage=usage, json_object=True,
     )
     data = _object(reply)
-    told = {at: value.get("译文") if isinstance(value := data.get(str(at)), dict) else value for at in texts}
-    return {at: _GLOSS.sub("", value).strip() for at, value in told.items() if isinstance(value, str)}
+    told = {at: value if isinstance(value := data.get(str(at)), dict) else {"译文": value} for at in texts}
+    return (
+        {at: _GLOSS.sub("", value["译文"]).strip() for at, value in told.items() if isinstance(value.get("译文"), str)},
+        {at: value["指"] for at, value in told.items() if isinstance(value.get("指"), dict)})
 
 
 def _object(reply: str) -> dict:
@@ -178,6 +197,14 @@ def _object(reply: str) -> dict:
     except ValueError:
         data = ask_quotes.reply_object(reply)
     return data if isinstance(data, dict) else {}
+
+
+def _to_mend(source: str, chinese: str, names: Mapping[str, str], refers: Mapping) -> list[str]:
+    """数都对得上、照样能用，再译一次多半更好的：夹着没译的词，「指」里写了的没写进译文。"""
+    words = [*_LEFT_OVER.findall(chinese), *short_names.bare(names, source, chinese)]
+    things = _left_out(refers, chinese)
+    return [*([f"夹着没译的 {'、'.join(words)}"] if words else []),
+            *([f"没写出说的是「{'」「'.join(things)}」"] if things else [])]
 
 
 def translated(
@@ -192,7 +219,7 @@ def translated(
     第几处的译文还有什么不对，和 wrong 一起算。patient 是没人等着的：模型那边出错再问一次；译文里夹着小写英文词的（「在
     新 technology 推出的那年」）也重译一次，还夹着的是名字（lululemon），照用；重译的反而不对，用第一次的。names 是公司
     自己起的简称和全称（short_names.own），照抄了没写是什么的，一样重译一次。before 是第几处的上文，原文里的「it」「that
-    number」指什么在那里（REFERS）。
+    number」指什么在那里（REFERS），认出来了、没写进译文的，也重译一次。
     """
     names = names or {}
     about += (REFERS if before is not None else "") + short_names.note(names)
@@ -207,7 +234,7 @@ def translated(
         again = "；".join(
             f"第 {at} 处{'、'.join(why)}" for at, why in problems.items() if at in left and why != [NO_REPLY])
         try:
-            found = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage, before)
+            found, refers = _asked(light, left, about + (AGAIN.format(again) if again else ""), usage, before)
         except (LLMError, LLMUnavailable) as exc:
             logger.warning("挑出来的英文没译成：%s", exc)
             problems |= {at: [NO_REPLY] for at in left}
@@ -217,9 +244,8 @@ def translated(
         for at, text in left.items():
             if why := wrong(text, found.get(at, ""), whole=at not in shorter) or also(at, found[at]):
                 problems[at] = why
-            elif patient and not tried and (words := [
-                    *_LEFT_OVER.findall(found[at]), *short_names.bare(names, text, found[at])]):
-                problems[at], usable[at] = [f"夹着没译的 {'、'.join(words)}"], found[at]
+            elif patient and not tried and (why := _to_mend(text, found[at], names, refers.get(at, {}))):
+                problems[at], usable[at] = why, found[at]
             else:
                 done[at] = found[at]
     done = usable | done
