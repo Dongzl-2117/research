@@ -1,7 +1,7 @@
 """搜索页的几块：框下面两栏、一段原文怎么排、整页的样子。文字都是编的。"""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -575,17 +575,24 @@ def test_the_same_document_is_not_listed_twice():
     assert names == ["作1", "作2", "司99"] and (found.total, found.articles) == (3, 3)
 
 
-def test_an_answer_takes_the_place_the_company_already_had():
-    """投资者正好问的就是它的那一段，摆在公司头一份文件本来的位置；本来靠后的、没列出来的，在作者三段后面。"""
+def test_an_answer_comes_in_only_where_the_company_has_no_say_yet():
+    """投资者正好问的就是它的那一段：前四段里已经有这家公司的文件，不动；没有的，在作者三段后面。"""
     def names(*rows: str) -> list[str]:
         return _with_own(_listed(*rows), "司99?")[1]
 
-    assert names("司99", "作1", "作2", "作3", "作4") == ["司99?", "作1", "作2", "作3", "作4"]
-    assert names("作1", "司99", "作2", "作3", "作4") == ["作1", "司99?", "作2", "作3", "作4"]
+    assert names("司99", "作1", "作2", "作3", "作4") == ["司99", "作1", "作2", "作3", "作4"]
+    assert names("作1", "作2", "司7", "作3", "作4") == ["作1", "作2", "司7", "作3", "作4"]
     assert names("作1", "作2", "作3", "作4", "司99") == ["作1", "作2", "作3", "司99?", "作4"]
     assert names("作1", "作2", "作3", "作4") == ["作1", "作2", "作3", "司99?", "作4"]
-    # 本来摆着的是另一份的，让到回答后面，隔开。
-    assert names("司7", "作1", "作2", "作3", "作4", "作5") == ["司99?", "作1", "作2", "作3", "作4", "司7", "作5"]
+    assert names("作1", "司7*", "作2-") == ["作1", "司99?", "司7*", "作2-"]
+
+
+def test_another_company_does_not_speak_for_it():
+    laid = _listed("司7", "作1", "作2", "作3", "作4")
+    laid[0] = (replace(laid[0][0], title="小鹿投资者问答（2026年8月20日）"), laid[0][1])
+    own = replace(_listed("司99?")[0][0], title="小象投资者问答（2026年8月21日）")
+    moved = search_pages._with_its_words(_found(laid), laid, [own], OFFICIAL)[1]
+    assert [name[:2] for name in _names(moved)] == ["作1", "作2", "作3", "小象", "小鹿", "作4"]
 
 
 def test_a_full_page_loses_its_last_passage():

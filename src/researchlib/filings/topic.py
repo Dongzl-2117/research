@@ -359,7 +359,7 @@ def answering(chunks: Sequence[Mapping], groups: Groups, *, surely: bool = False
     当面答的常常不再说一遍那几个字：问「毛利率为什么降了」，答「运费，还有新开的线」，照 telling 找不到。
 
     surely：没点名要看问答的，要更有把握。问的头一句就是它，答的头一屏也提到它：问「建立了高度垂直整合的产业生态，在全球化方面
-    如何考量」，答的是闪充。推说看公告的不算答了。
+    如何考量」，答的是闪充。一口气问了几样、它只是其中一样的，推说看公告的，都不算。
     """
     if sum(chunk["body"].count(" the ") for chunk in chunks) > len(chunks):
         groups = _in_english(chunks, groups)
@@ -367,7 +367,8 @@ def answering(chunks: Sequence[Mapping], groups: Groups, *, surely: bool = False
     before = None
     for at, chunk in enumerate(chunks):
         before, heading = chunk["heading"], chunk["heading"] if chunk["heading"] != before else None
-        if not heading or not _asks_about(_FIRST_ASKED.match(heading)[0] if surely else heading, words):
+        asked = heading and (_FIRST_ASKED.match(heading)[0] if surely else heading)
+        if not asked or not _asks_about(asked, words) or surely and _one_of_many(asked, words):
             continue
         lines = readable.tidy(chunk["body"])
         said = [text for unit in readable.units(lines) if readable.measure(text := unit.of(lines)) >= _SAYS
@@ -375,6 +376,13 @@ def answering(chunks: Sequence[Mapping], groups: Groups, *, surely: bool = False
         if sum(map(readable.measure, said)) >= _ANSWERS and not (surely and _sidesteps(said, words)):
             return Told(at, said[0], TOLD, False)
     return None
+
+
+def _one_of_many(asked: str, words: Sequence[Sequence[str]]) -> bool:
+    """「快运、同城、供应链及国际等市场……如何看待未来竞争格局」：同城只是其中一样，先答的是别的。"""
+    asked = asked.casefold()
+    return asked.count("、") > 1 and any(
+        f"、{form}" in asked or f"{form}、" in asked for forms in words for form in forms)
 
 
 def _sidesteps(said: Sequence[str], words: Sequence[Sequence[str]]) -> bool:
