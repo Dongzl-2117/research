@@ -31,7 +31,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from researchlib import amounts, llm_batch, speakers, statements
+from researchlib import amounts, llm_batch, pictured, speakers, statements
 from researchlib.author_voice import display_author, raw_meta_of, site_visible_sql
 from researchlib.config import Settings
 from researchlib.excerpt import DIGEST_LIMIT, digest_input, original_chunks
@@ -187,6 +187,8 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
     chunks = original_chunks(conn, row["id"])
     ocr_text, ocr_digest = article_ocr(conn, row["id"])
     said = speakers.heard(conn, settings, row)
+    # 采访里受访的人说的、星球帖里贴来的整段文章，每一段前面写明是谁的话。
+    told = [*said, *pictured.posted(conn, row["id"])]
     # 按现在的排版重写图片文字（article_ocr 可能改 articles 这一行、重挂提及）先提交，再去等模型：
     # 不然这一行的锁要占到模型答完，几分钟里打开这篇的网页都卡着（审核 V10）。
     conn.commit()
@@ -201,7 +203,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
             + (note if note else "")
             + "）"
         )
-    header += speakers.note(said, shown_author)
+    header += speakers.note(said, shown_author) + pictured.note(told[len(said):], shown_author)
     fix = amounts.fixer(body)
     reduced = False
     if len(body) > BODY_LIMIT:
@@ -212,13 +214,13 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
         settings,
         [
             {"role": "system", "content": PROMPT},
-            {"role": "user", "content": header + "\n\n正文：\n" + speakers.marked(body, said)},
+            {"role": "user", "content": header + "\n\n正文：\n" + speakers.marked(body, told)},
         ],
         temperature=0.1,
         usage=usage,
         json_object=True,
     )
-    data = parse_digest(speakers.unmarked(text, said))
+    data = parse_digest(speakers.unmarked(text, told))
     data |= {"summary": fix(data["summary"]), "points": [fix(point) for point in data["points"]]}
     conn.execute(
         """

@@ -2,7 +2,7 @@
 
 import pytest
 
-from researchlib import pictured
+from researchlib import pictured, speakers
 
 OWNERS = ("方伟", "方伟Rey")
 
@@ -63,3 +63,23 @@ def test_a_page_signed_with_his_own_account_is_his(line, shown):
     ]}
     assert pictured.label("跌下来我也会买", [page], OWNERS) == shown
     assert pictured.label("这家店的货架太长了", [page], OWNERS) == "图片里「王小明」说的"
+
+
+def test_every_paragraph_of_a_pasted_page_is_marked_for_the_model():
+    first = "这家店把最新的高科技产品卖成了白菜价，属于自损八百。"
+    second = "所以我一开盘就把它的股票全部清仓了，等它想明白再说。"
+    page = {"kind": "text", "blocks": [
+        {"type": "text", "text": f"清仓一家店\n{first}\n{second}"},
+        _message("王小明", "这家店的货架太长了，我不会买，太长了，我不会买"),
+    ]}
+    found = pictured.pages([page], OWNERS)
+    assert found == [("图里的文章", first), ("图里的文章", second)]
+    body = f"这跟这家店没有关系，是货架的本质决定的。\n\n清仓一家店\n{first}\n{second}"
+    shown = speakers.marked(body, found)
+    assert shown.split("\n")[-2:] == [f"〔图里的文章〕{first}", f"〔图里的文章〕{second}"]
+    assert shown.startswith("这跟这家店没有关系")
+    assert speakers.unmarked("〔图里的文章〕认为该清仓", found) == "图里的文章认为该清仓"
+    assert "里面的「我」不是方伟" in pictured.note(found, "方伟")
+    signed = {"kind": "text", "blocks": [*page["blocks"], {"type": "text", "text": "方伟看十年"}]}
+    assert pictured.pages([signed], OWNERS) == []
+    assert pictured.note([], "方伟") == ""

@@ -6,6 +6,8 @@
 
 照识图标好的结构认（``image_texts.units``），不调模型：聊天、帖子里一条一条写着谁说的；书页、文章、表格看不出是谁写的，
 只写「图片里的字」，图上有他的号落款的（「方伟看十年」「方伟 Rey 的主题」）是他自己以前写的。
+
+写判断、摘要的时候也用（``posted``）：贴来的文章里写着「我决定清仓」，模型就写成「作者决定」，所以每一段前面写上〔图里的文章〕。
 """
 
 from __future__ import annotations
@@ -14,11 +16,15 @@ from collections.abc import Iterable, Sequence
 
 from researchlib import ocr_units
 from researchlib.cited import SHORTEST, letters
+from researchlib.ocr import article_image_texts, article_owners
 from researchlib.wechat_dialogue import GUEST, HOST
 
 UNNAMED = "图片里的字"
 # 落款那一行最多几个字：「方伟 Rey 的主题」8 个。
 SIGNATURE = 10
+# 交给模型的正文里，贴来的文章每一段前面写上它（``speakers.marked``）。不到这么多字的是标题、界面上的字，不写。
+PAGE = "图里的文章"
+PARAGRAPH = 20
 
 
 def _signed(block: dict, owners: Sequence[str]) -> bool:
@@ -63,3 +69,36 @@ def label(quote: str, pictures: Iterable[dict], owners: Sequence[str]) -> str:
     if named:
         return f"图片里「{named[0]}」说的"
     return "图片里网友说的" if GUEST in who else UNNAMED
+
+
+def pages(pictures: Iterable[dict], owners: Sequence[str]) -> list[tuple[str, str]]:
+    """贴来的整段文章、书页，一段一个：（「图里的文章」, 字）。图上有他的号落款的是他自己写的，不算。"""
+    found: list[tuple[str, str]] = []
+    for units in pictures:
+        blocks = [block for block in units.get("blocks") or [] if block.get("type") != "message"]
+        if not any(_signed(block, owners) for block in blocks):
+            lines = (line for block in blocks for line in (block.get("text") or "").splitlines())
+            found += [(PAGE, line) for line in lines if len(letters(line)) >= PARAGRAPH]
+    return found
+
+
+def posted(conn, article_id: int) -> list[tuple[str, str]]:
+    """这篇星球帖里贴来的整段文章（``pages``）。公众号、晚点的图多半是他们自己的旧文和图表，交回空的。"""
+    if conn.execute(
+        "SELECT 1 FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = %s AND s.kind = 'zsxq'",
+        (article_id,),
+    ).fetchone() is None:
+        return []
+    pictures = [image.units for image in article_image_texts(conn, article_id) if image.units]
+    return pages(pictures, article_owners(conn, article_id)) if pictures else []
+
+
+def note(found: Sequence[tuple[str, str]], host: str) -> str:
+    """有贴来的文章时，摘要和观点的提示里补的一句。"""
+    if not found:
+        return ""
+    return (
+        f"\n（段首写着〔{PAGE}〕的，是{host}贴的图里整段的字，多半是别人写的，里面的「我」不是{host}：判断里写「{PAGE}认为」，"
+        f"看得出是谁写的写他的名字，不写「作者认为」「作者决定」。{host}自己在别处说了同不同意的，先写他说的，以他说的为准。"
+        "引用原句时不带这个标记。）"
+    )
