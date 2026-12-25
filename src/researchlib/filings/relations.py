@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from researchlib.filings import NotWanted, pdf
+from researchlib.filings import QUESTION, NotWanted, pdf
 from researchlib.filings.article import parse
 from researchlib.filings.pdf import Block, Filing, join_text
 from researchlib.filings.select import article_md
@@ -347,7 +347,7 @@ def blocks_of(found: list[Exchange]) -> list[Block]:
         title = _headline(one.question) if one.asked else one.question or INTRO
         out.append(Block("h", one.page, title, 3, bold=True, last_page=one.page))
         if one.asked and len(one.question) > HEAD:
-            out.append(Block("p", one.page, f"问：{one.question}", last_page=one.page))
+            out.append(Block("p", one.page, f"{QUESTION}{one.question}", last_page=one.page))
         for piece in one.answer:
             out.append(Block("h" if piece.bold else "p", piece.page, piece.text, 4 if piece.bold else 0,
                              bold=piece.bold, last_page=piece.page))

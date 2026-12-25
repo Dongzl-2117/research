@@ -1107,10 +1107,11 @@ MARY = "Mary Major (Example Bank): "
 
 
 @pytest.mark.parametrize(("words", "question", "answer", "near"), [
-    ("现金流", "三季度经营性现金流减少的原因？", f"问：三季度经营性现金流减少的原因？怎么看？\n您好，谢谢！\n{WE_PAID}",
+    ("现金流", "三季度经营性现金流减少的原因？", f"您好，谢谢！\n{WE_PAID}",
      WE_PAID),
     ("毛利率", f"{MARY}Why did gross margin fall?", f"Thanks, Mary. This is Jane. Freight. {WE_FLEW}", WE_FLEW),
     ("ai", "AI 用在哪几样产品上？", WE_PAID, WE_PAID),
+    ("毛利率", f"{MARY}Will gross margin recover?", f"Your question is an important one. {WE_FLEW}", WE_FLEW),
     # 没答什么的；问了一长串、末了才带到的；英文的长得写不下。
     ("光模块", "光模块业务何时能做到第三？", "您好，谢谢您的关心！一如既往，我们会积极面对。", None),
     ("分红", "今年回购用了多少银行贷款，这部分贷款将来怎么还，会不会影响以后的分红？",
@@ -1123,3 +1124,12 @@ def test_the_answer_to_a_question_about_it(words, question, answer, near):
             {"heading": question, "body": "后面还有一大段，讲的是同一问。" * 5}]
     told = answering(rows, named([(1.0, [words])]))
     assert (told and (told.at, told.near, told.score)) == (near and (1, near, TOLD))
+
+
+def test_a_sentence_that_was_cut_off_is_not_where_to_start():
+    """当面说到一半被人接过去的：「Games and all the other things we are building on...」。"""
+    cut_off = "Games and live events and all the other things that we are building on..."
+    told = "The toys that come with games bring people back twice as often as the toys in the shops do."
+    body = "It took the team two years. " + told
+    assert telling([{"heading": "Q&A", "body": cut_off}, {"heading": "Q&A", "body": body}],
+                   named([(1.0, ["游戏"])])).near == told
