@@ -44,6 +44,13 @@ _PRIZE = any_of(
 # 「最大的风险」「主要竞争对手」去掉问的那一样，剩下的「最大的」「主要」没有问别的。
 _HOW = re.compile(
     r"(?:最(?:大|主要|重要|强|直接|核心|关键)|主要|重要|核心|关键|真正|直接|潜在|目前|现在|当前|未来|今后|到底|究竟)的?(?=\s|$)")
+# 问它好不好、拿来比、请人讲讲的，也没有问别的：「护城河有多深」「是不是变浅了」「战略清晰吗」「有什么区别」「讲讲……」。
+# 前面空着的是问的那一样；「护城河是物流吗」还问着物流。
+_JUDGED = any_of(
+    r"(?:有多|多么?|更加?|够不够|不?够|越来越|变得?更?|还|很|太)[深浅宽窄厚薄强弱高低大小好坏稳牢久长]了?(?=[吗呢吧么？?，。\s]|$)",
+    r"(?<=\s)(?![是在靠来有和跟比])[\u4e00-\u9fff]{1,4}吗",
+    r"[稳坚牢]固|牢靠|持[续久]|长久|区别|差[别距]|差异(?!化)|不同|不一样|[相共]同点|异同|对比|比较|排个?序",
+    r"(?:讲讲|说说|聊聊|谈谈|看看|比比)|[讲说聊谈看比]一下|面[临对](?!面)|遇到|碰到|存在")
 _FIGURES = re.compile(r"\d[\d,.]*+\s?(?:[%％]|亿|万|百万|billion|million|percent)|介乎", re.I)
 # 哪一家都有的：说了宏观经济、汇率、政策，还是不知道这家公司怕什么。
 _COMMON = any_of(
@@ -169,9 +176,9 @@ def asked(text: str) -> tuple[Subject, ...]:
     return tuple(subject for _at, subject in sorted(found, key=lambda one: one[0]))
 
 
-def besides(text: str, subjects: Iterable[Subject]) -> str:
+def besides(text: str, subjects: Collection[Subject]) -> str:
     """去掉这几样的问法，还问了什么。和 text 一样长。"""
-    for one in (*(subject.asked for subject in subjects), _HOW):
+    for one in (*(subject.asked for subject in subjects), _HOW, *([_JUDGED] if subjects else [])):
         text = one.sub(lambda match: " " * len(match[0]), text)
     return text
 
