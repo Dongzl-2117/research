@@ -33,6 +33,7 @@ def picking(monkeypatch):
     settings = SimpleNamespace(display_timezone="Asia/Hong_Kong")
     monkeypatch.setattr(in_their_words, "day_key", lambda *_args: "2026-03-25")
     monkeypatch.setattr(on_subjects, "of_company", lambda _conn, _id: PASSAGES)
+    monkeypatch.setattr(on_subjects, "since_the_year", lambda _conn, _id: [])
     monkeypatch.setattr(on_subjects, "save", lambda _conn, table, kind, row: saved.append((table, kind, row)))
 
     def pick(*replies: str) -> str:
