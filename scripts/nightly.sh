@@ -115,6 +115,8 @@ fi
 if [ "$THESES_ENABLED" = "1" ]; then
   step "论点" compose_exec app research-theses
 fi
+# 新译好的 Stratechery 文章，判断底下的英文原话从译文里配上那一句中文。不调模型，几秒钟。
+step "原话配中文" compose_exec app research-quote-chinese
 
 if [ -n "$failed" ]; then
   status_fail "失败的步骤：${failed}${summaries}"
@@ -127,4 +129,5 @@ parts="${parts}、中英对照重签"
 parts="${parts}、语义向量、观点、摘要"
 [ "$MECHANISM_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、段落打分"
 [ "$THESES_ENABLED" = "1" ] && parts="${parts}、论点"
+parts="${parts}、原话配中文"
 status_ok "${parts}${summaries}"

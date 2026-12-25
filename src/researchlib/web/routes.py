@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, attachments, company_brief
+from researchlib import ask_forms, ask_layout, attachments, company_brief, quote_chinese
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import active_ids
@@ -1563,7 +1563,7 @@ def company_page(request: Request, company_id: int):
             count_view_pending(conn, company_id, [item.id for item in grouped[author]]) if author else pending_all
         )
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
-        theses = thesis_map.present(thesis_map.stored(conn, company_id), items, company["name_zh"])
+        theses = thesis_map.shown(conn, company_id, items, company["name_zh"])
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
         # 报告是 research-company-report 离线写好的，这里只读表。
         report = report_store.latest(conn, company_id)
@@ -1605,6 +1605,7 @@ def company_page(request: Request, company_id: int):
                 page=_page_number(raw_page),
             )
             company_brief.decorate_views(block["items"], quote_repeats)
+            quote_chinese.pair(conn, block["items"])
             block.update(pending=pending, pending_author=author)
             filing_brief.weave(block["groups"], filing_brief.marks(filings, zone))
             context["views"] = block

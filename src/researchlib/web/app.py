@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from researchlib import embeddings, rerank
+from researchlib import embeddings, quote_chinese, rerank
 from researchlib.ask import mark_interrupted
 from researchlib.attachments import TYPES as FILE_TYPES
 from researchlib.chunks import relabel_ocr_chunks_if_needed
@@ -119,6 +119,11 @@ def _background_upkeep(settings: Settings) -> None:
     except Exception as exc:
         logger.exception("后台重算财报里的数失败，重启一次会接着算")
         failed.append(f"重算财报里的数（{exc}），重启一次会接着算")
+    try:
+        quote_chinese.refresh_in_background(settings)
+    except Exception as exc:
+        logger.exception("后台给作者的英文原话配中文失败，可以手动跑 research-quote-chinese")
+        failed.append(f"给作者的英文原话配中文（{exc}），可以手动跑 research-quote-chinese")
     previous = read_status(settings.data_dir, "upkeep")
     if failed:
         write_status(settings.data_dir, "upkeep", False, "；".join(failed))

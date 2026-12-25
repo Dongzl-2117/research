@@ -46,6 +46,30 @@ def test_opposed_views_and_fabricated_evidence_do_not_change_into_consensus():
     assert "99%" not in str(saved["evidence"])
 
 
+def test_english_quotes_fill_the_empty_places_through_their_chinese():
+    """英文原话和中文的论点没有共同的字：照它的中文对，只补摆不满的地方，不挤掉本来就对得上的。"""
+    title = "会员费让仓储店能按进价卖货"
+    english = "Membership fees pay the overhead."
+    chinese = "会员费付掉了日常开支，仓储店因此能按进价卖货。"
+
+    def view(number, **more):
+        base = dict(article_id=number, author=f"作者{number}", judgment=f"仓储店靠会员费赚钱，按进价卖货 {number}",
+                    quote=f"会员费是仓储店的利润，货按进价卖 {number}", stance="positive")
+        return {**base, **more}
+
+    def lines(views):
+        raw = [{"title": title, "sources": [{"id": f"v{one['article_id']}", "side": "support"} for one in views]}]
+        saved = validate_theses(raw, views, "虚构仓储店")[0]
+        return list(zip(saved["evidence"], saved["evidence_zh"], strict=True))
+
+    mixed = [view(1, quote=english, quote_zh=chinese), view(2), view(3, quote="It is a store."),
+             view(4, quote="This is the core.", quote_zh="这就是仓储店的核心优势。")]
+    # 对得上的在前；没有中文的、中文里只碰巧有一个词的，不摆。
+    assert lines(mixed) == [("v2：会员费是仓储店的利润，货按进价卖 2", ""), (f"v1：{english}", chinese)]
+    full = [view(1, quote=english, quote_zh=chinese), *(view(number) for number in range(2, 9))]
+    assert [line[:3] for line, _ in lines(full)] == ["v2：", "v3：", "v4：", "v5：", "v6：", "v7："]
+
+
 def test_company_symbol_aliases_and_unreviewed_candidates_remain_separate():
     companies = [dict(seed._asdict(), id=i) for i, seed in enumerate(SEEDS)]
     matcher = CompanyMatcher(companies)

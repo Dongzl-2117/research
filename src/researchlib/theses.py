@@ -29,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
+from researchlib import quote_chinese
 from researchlib.author_voice import site_visible_sql
 from researchlib.claims import (
     REPOST_LEAST,
@@ -53,6 +54,11 @@ MAX_PER_VIEW = 2
 # 论点标题/机制和观点判断至少共用一个连贯的二字词，才算在讲同一件事。原来要两个：12-25 读过 14 家公司因此丢掉的 34 条，
 # 23 条讲的就是这件事（「3 纳米代工涨价 25%，客户照样加单」没算进台积电的提价权），5 条不是。
 MIN_MATCH_SCORE = 2
+# 英文原话照中文译文对论点时，去掉公司名以后至少要这么多分。译文是整句，字多，2 分常是碰巧（12-25 拿 66 家的论点试，
+# 2 分补进来 100 句，「这就是亚马逊的核心优势」这种也在里面；6 分补 49 句，读过的都在讲那条论点）。
+TRANSLATED_MATCH_SCORE = 6
+# 一条论点底下最多摆几句原话。
+MAX_EVIDENCE = 6
 # 只有一位作者谈到的论点，至少讲过这么多篇才收。
 ONE_AUTHOR_LEAST = 3
 INPUT_LIMIT = 60000
@@ -377,15 +383,25 @@ def _matching_angle(view: dict, thesis_text: str, company: str) -> dict | None:
     return max(valid, key=lambda item: match_score(thesis_text, item.get("judgment") or "", company), default=None)
 
 
-def _evidence(thesis_text: str, by_id: dict[int, dict], cited: list[int], company: str) -> list[str]:
-    """原话只从已核对过的作者引文取，模型提供的 evidence 不用作原话。"""
-    lines = []
+def _evidence(thesis_text: str, by_id: dict[int, dict], cited: list[int], company: str) -> list[tuple[str, str]]:
+    """原话只从已核对过的作者引文取，模型提供的 evidence 不用作原话。交回（v编号：原话, 英文原话的中文）。
+
+    英文原话和中文的论点没有共同的字，多半对不上：摆不满时照它的中文（``quote_chinese.pair``）补，像得多的在前。
+    """
+    lines: list[tuple[str, str]] = []
+    more: list[tuple[int, tuple[str, str]]] = []
     for ref in cited:
         angle = _matching_angle(by_id[ref], thesis_text, company) or {}
-        quote = str(angle.get("quote") or "").strip()
-        if quote_ok(quote) and match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
-            lines.append(f"v{ref}：{quote}")
-    return lines[:6]
+        quote, chinese = str(angle.get("quote") or "").strip(), str(angle.get("quote_zh") or "")
+        if not quote_ok(quote):
+            continue
+        line = (f"v{ref}：{quote}", chinese)
+        if match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
+            lines.append(line)
+        elif (score := match_score(thesis_text, chinese, company)) >= TRANSLATED_MATCH_SCORE:
+            more.append((score, line))
+    more.sort(key=lambda one: -one[0])
+    return [*lines, *(line for _, line in more)][:MAX_EVIDENCE]
 
 
 def _thin(item: dict, by_id: dict[int, dict]) -> bool:
@@ -449,12 +465,14 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
             continue
         seen.add(key)
         cited = [*item["for"], *item["against"], *item["mixed"]]
+        evidence = _evidence(f"{item['title']} {item['judgment']} {item['mechanism']}", by_id, cited, company)
         found.append(
             {
                 "title": item["title"],
                 "judgment": item["judgment"],
                 "mechanism": item["mechanism"],
-                "evidence": _evidence(f"{item['title']} {item['judgment']} {item['mechanism']}", by_id, cited, company),
+                "evidence": [line for line, _ in evidence],
+                "evidence_zh": [chinese for _, chinese in evidence],
                 "changes": item["changes"],
                 "disagreement": item["disagreement"] if item["against"] or item["mixed"] else "",
                 "for": item["for"],
@@ -493,6 +511,14 @@ def stored(conn, company_id: int) -> dict | None:
         " WHERE company_id = %s",
         (company_id,),
     ).fetchone()
+
+
+def shown(conn, company_id: int, items: list[dict], company: str) -> list[dict]:
+    """公司页和接口上的论点：库里存着的，引到的英文原话先配上中文，再 ``present``。"""
+    row = stored(conn, company_id)
+    cited = {ref for thesis in (row or {}).get("theses") or [] for ref in _model_sides(thesis)}
+    quote_chinese.pair(conn, [item for item in items if item["article_id"] in cited])
+    return present(row, items, company)
 
 
 def is_stale(row: dict | None, current_hash: str, now: datetime | None = None) -> bool:
@@ -576,6 +602,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
             for ref in cited
             if str(by_article[ref].get("quote") or "").strip()
             and match_score(thesis_text, str(by_article[ref].get("quote") or ""), company) < MIN_MATCH_SCORE
+            and match_score(thesis_text, str(by_article[ref].get("quote_zh") or ""), company) < TRANSLATED_MATCH_SCORE
         ]
         # 支持和反对都计入各边；只有日期或钟点能排出先后才说作者前后说法不一。
         shifted = []
@@ -616,7 +643,8 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
                 "title": thesis.get("title") or "",
                 "judgment": thesis.get("judgment") or thesis.get("title") or "",
                 "mechanism": thesis.get("mechanism") or "",
-                "evidence": list(thesis.get("evidence") or []),
+                "evidence": thesis["evidence"],
+                "evidence_zh": thesis["evidence_zh"],
                 "changes": thesis.get("changes") or "",
                 "disagreement": thesis.get("disagreement") or "",
                 "for": sides["for"],
