@@ -147,6 +147,7 @@ _ALONE = frozenset(("应收款项", "应付款项", "借款", "借贷", "资产�
 _ANOTHER = re.compile(
     "库存(?:股|现金)|净现金流|净资产(?:收益|负债|回报)|经营(?:活动|性)?现金流[入出](?!净)|少数股东权益影响"
     "|所得税(?:资产|负债|影响|(?:费用|开支|支出)?前)|股权激励计划所涉及|五大客户品牌|摊[销余]成本"
+    "|回购(?:金融资产|少数股东|业务|协议|交易|利率)|research and development (?:tax )?credits?"
     "|remaining performance obligations?(?:〔[^〕]*+〕)? for which")
 
 
@@ -329,6 +330,8 @@ def is_it(text: str, at: int, name: str) -> bool:
     """text 从 at 写着的是 name，还是包着它的另一样东西：「库存股份」不是库存，「短期借款」只是借款里的一种，「截至 30
     日活跃门店」说的不是日活。"""
     if name[:2] in ("日活", "月活") and text[at - 1:at].isdigit() or text[max(at - 2, 0):at] in ("少数", "递延"):
+        return False
+    if name == "回购" and text[at - 1:at] == "逆":  # 银行借出去的钱，不是买回自己的股份
         return False
     if text[max(at - 7, 0):at] == "net of ":  # 「Discontinued operations, net of income taxes」
         return False
