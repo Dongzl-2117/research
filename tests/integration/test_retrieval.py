@@ -1059,6 +1059,47 @@ def test_a_word_cut_one_character_short_is_put_back_together(conn, settings):
         assert {item["title"].split()[0] for item in items} == {"为什么少拿一点"}
 
 
+def test_half_a_sentence_does_not_outweigh_what_was_asked_about(conn, settings):
+    """「多久能回本」以前按「能回本」找，写「回本」的一段也找不到；「抽成太高」的「太高」比「抽成」少见，讲楼层太高的
+    排在讲抽成的前面。读者写的是「买股票」，段落里也这么写的先摆。"""
+    from researchlib.retrieval import _beside, analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    openings = ("先算一笔账。", "再问了一家。", "回头又看了一遍。")
+    _store(conn, settings, [
+        *[(f"reno{n}", f"奶茶店的账 {n}", 1 + n, opening + "奶茶店开起来要三十万，按一天卖四百杯算，十四个月回本，店多了要更久。")
+          for n, opening in enumerate((*openings, "最后算到年底。", "有人不信。"))],
+        *[(f"boast{n}", f"酒桌上的话 {n}", 6 + n, opening + "他拍着桌子说这瓶酒喝完就能回本，谁也没有当真。")
+          for n, opening in enumerate(openings)],
+        *[(f"fee{n}", f"外卖平台 {n}", 9 + n, opening + "平台的抽成从两成降到一成半，商家手里多出来的钱拿去做了活动，顾客没有变多。")
+          for n, opening in enumerate(openings)],
+        ("floor", "搬家", 12, "平台上叫来的师傅说楼层太高，要加两百块钱，电梯又坏了，三个人搬了一个下午。"),
+        *[(f"high{n}", f"量身高 {n}", 1 + n, opening + "这孩子长得高，比他爸还高，门框都要重新做一个高的。")
+          for n, opening in enumerate((*openings, "隔壁也量了。", "下个月再量。"))],
+        ("code", "一页表", 6, "股票代码写在第一页，股票名称写在第二页，数量和日期写在第三页，填完交给前台。"),
+        ("buy", "想清楚再动手", 7, "买股票就是买公司，看不懂它怎么赚钱的，价格跌一半也不知道该不该加。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def terms(text):
+        return [term for term in analyze(conn, text, sources).terms if term.kind == "word"]
+
+    assert "回本" in [term.text for term in terms("奶茶店多久能回本")]
+    assert [(term.text, term.half) for term in terms("平台抽成太高")] == [("平台", ""), ("抽成", ""), ("太高", "高")]
+    [stock] = terms("买股票")
+    assert (stock.text, stock.said) == ("股票", "买股票")
+    [(said, worth)] = _beside(analyze(conn, "买股票", sources))
+    assert said.search("他买股票") and not said.search("股票") and worth > stock.idf
+    with TestClient(create_app(settings)) as client:
+        def found(text):
+            passages = client.get("/api/v1/search", params={"q": text, "level": "passage"}).json()["passages"]
+            return [passage["title"].split()[0] for passage in passages]
+
+        assert found("奶茶店多久能回本")[:5] == ["奶茶店的账"] * 5
+        assert found("平台抽成太高")[0] == "外卖平台"
+        assert found("买股票")[0] == "想清楚再动手"
+
+
 def test_a_linking_character_is_not_part_of_the_word_after_it(conn, settings):
     """「对大模型的看法」切成「对大」「模型」，写大模型的一段都对不上字；「便利店跟超市」以前把「跟超市」当一个词，
     只写「超市」的不算写到了。"""

@@ -35,6 +35,14 @@ NUMBER_TYPES = frozenset("mq")
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
 # 前后是两截话：「没有垄断就没有定价权」「便宜才是硬道理」。不跟哪一边并成一个词。
 THEN = frozenset("就才")
+# 说能不能、要不要、什么程度、做没做完的字，自己没有要找的意思。连着旁边的字是半句话：「多久能回本」「要去讨好网民」
+# 「开了又关」「太高了」。库里写「能回本」的 39 块，写「回本」的 220 块，带着它漏掉大半，又因为少见显得最要紧。
+EMPTY = frozenset("是有能会要想敢肯来去还都也又很最更太越挺把被让给在就才了着过的得")
+# 「是门好生意」「一家好公司」的量词，不和后面的字并。
+MEASURES = frozenset("门家个种位款类场笔份")
+# 跟在动词后面说做成没做成、往哪边去：「做起来」「打下来」连着前面那个字找，光一个「起来」什么也没说。
+AFTER = frozenset((
+    "起来", "下来", "下去", "上来", "上去", "出来", "出去", "进来", "进去", "回来", "回去", "过来", "过去", "不了"))
 # 跟在一个词后面只说在哪儿：「朋友圈里」「能力圈外」找的还是前面那个词。
 PLACES = frozenset("里中上下内外")
 # 只说什么时候、是不是新的。
@@ -79,6 +87,12 @@ TIGHT = 1.0
 LEAST = 3
 # 两边本来就各是一个词的，少的那边八成以上都这么连着写才并：分开找也找得到，挨着写的本来就加分（「山姆」「会员店」）。
 SHARE = 0.8
+# 一个字的动词带一个词：「换电站」44 倍，「割韭菜」1,000 倍，是一样东西；「建数据中心」「做电商」「买股票」不到 4 倍，
+# 是在说做什么，找后面那个词。
+ACTS = 4.0
+# 几个虚字带一个实字的（「能赚」「又关」「还能火」），库里写到这个实字的地方，一百处里有两处这么写才要：「能赚」二十
+# 几处，「又关」不到一处。
+HALF = 0.02
 # 最多几截并成一个词。
 LONGEST = 5
 # 切点往后挪一个字：这个字跟着前面那截的机会，要是跟着后半截的这么多倍。
@@ -310,10 +324,7 @@ def words(
     可能是一个名字；问话（「副品牌要不要做」）不是。filed 是问财报里哪一块的：「谷歌财报 云收入」，它写「云业务收入」，
     两个词分开找。
     """
-    pieces = [
-        piece for index, piece in enumerate(pieces)
-        if not (index and piece.single and pieces[index - 1].text in DEGREE and pieces[index - 1].end == piece.start)
-    ]
+    pieces = [piece for index, piece in enumerate(pieces) if not _counts(pieces, index)]
     lines = _lines(pieces, skipped)
     read = [_read(line, written, total, searchable) for line in lines]
     found = [span for tight, _moved in read for span in tight]
@@ -329,7 +340,8 @@ def words(
     for run in _runs(pieces):
         start, end = run[0].start, run[-1].end
         if not any(left < end and start < right for left, right, _word in found):
-            if word := run_token([(piece.text, piece.kind) for piece in run]):
+            word = run_token([(piece.text, piece.kind) for piece in run])
+            if word and not (found and _rarely(run[slice(*_where(run, word) or (0, 0))], written)):
                 found.append((start, end, word))
     if not filed:
         if alone and named and _half_a_name(pieces, found, written, skipped):
@@ -393,6 +405,88 @@ def _placed(pieces: Sequence[Piece], index: int) -> bool:
     return before.end == piece.start and before.kind == "n" and piece.end == after.start and after.kind in "vdp"
 
 
+def _counts(pieces: Sequence[Piece], index: int) -> bool:
+    """「这么多店」的「多」、「是门好生意」的「门」、「一家」：说的是多少、到什么程度，不和后面的字并。"""
+    piece, before = pieces[index], pieces[index - 1] if index else None
+    if len(piece.text) == 2 and piece.text[0] == "一":
+        return piece.text[1] in MEASURES
+    if before is None or not piece.single or before.end != piece.start:
+        return False
+    if before.text in DEGREE:  # 「这么好卖」「这么难做」是一个词
+        after = pieces[index + 1:index + 2]
+        return not (piece.text in "好难" and after and after[0].single and after[0].kind == "v")
+    return before.text in ("是", "一") and piece.text in MEASURES
+
+
+def _someone(pieces: Sequence[Piece], index: int) -> bool:
+    """「让人失望」「没人看」「被人骂」的「人」：说的是谁都行。"""
+    return index > 0 and pieces[index].text == "人" and (
+        pieces[index - 1].text in EMPTY or pieces[index - 1].text in NEGATIVE)
+
+
+def _meaning(parts: Sequence[Piece]) -> list[Piece]:
+    """这几截里有自己意思的。"""
+    return [
+        piece for index, piece in enumerate(parts)
+        if not (
+            piece.text in EMPTY or piece.single and piece.text in PLACES
+            or is_cjk(piece.text) and not piece.single and piece.kind in "uyrcpmd" or _someone(parts, index))
+    ]
+
+
+def half_said(parts: Sequence[Piece]) -> str | None:
+    """几个虚字带一个实字（「又关」「还能火」「太高了」），是哪个实字；一个实字也没有（「都去」）是空的。
+    不是这种半句话的是 None。"""
+    if len(parts) < 2 or not any(piece.text in EMPTY for piece in parts):
+        return None
+    meaning = _meaning(parts)
+    if not meaning:
+        return ""
+    return meaning[0].text if len(meaning) == 1 and meaning[0].single else None
+
+
+def half_of(pieces: Sequence[Piece], word: str) -> str:
+    """word 是这句话里的半句话的，是哪个实字。它有多要紧看这个字，不看这半句话有多少见。"""
+    at = _where(pieces, word)
+    return at and half_said(pieces[slice(*at)]) or ""
+
+
+def as_said(pieces: Sequence[Piece], word: str) -> str:
+    """读者写的是「买股票」「一门生意」「买贵了」，拿去找的是「股票」「生意」「买贵」：连着旁边那截原来怎么写的。
+    旁边没有这种字的是空的。"""
+    at = _where(pieces, word)
+    if at is None:
+        return ""
+    left, right = at
+    before, after = pieces[left - 1] if left else None, pieces[right] if right < len(pieces) else None
+    if before is not None and before.end == pieces[left].start and (
+        before.single and before.kind == "v" and before.text not in EMPTY or _counts(pieces, left - 1)
+    ):
+        left -= 1
+    last = pieces[right - 1]
+    if after is not None and after.start == last.end and last.single and (
+        after.text == "了" or after.text in ("在", "到") and last.kind == "v"
+    ):
+        right += 1
+    return _text(pieces[left:right]) if (left, right) != at else ""
+
+
+def _rarely(parts: Sequence[Piece], written: Written) -> bool:
+    """这几截是半句话，库里写到那个实字的地方很少这么写（HALF）。"""
+    half = half_said(parts)
+    return half is not None and (not half or written(_text(parts)) < HALF * written(half))
+
+
+def _leads(line: Sequence[Piece], index: int) -> bool:
+    """这个虚字后面跟着它帮着说的那个词。「去中心化」「去库存」「越卖越亏」不是。"""
+    if index + 1 >= len(line) or line[index].text not in EMPTY:
+        return False
+    after = line[index + 1]
+    if line[index].text == "越":
+        return all(piece.text != "越" for piece in line[index + 1:index + 4])
+    return line[index].text != "去" or after.kind == "v" and not after.text.endswith("化")
+
+
 def _runs(pieces: Sequence[Piece]) -> list[list[Piece]]:
     """挨着写的单字，一串一串。「直播间里卖什么」的「里」跟着前面的词，不算。"""
     runs: list[list[Piece]] = []
@@ -438,8 +532,10 @@ def says_what(piece: Piece) -> bool:
 
 
 def sells(pieces: Sequence[Piece], text: str) -> bool:
-    """问的是不是卖股票，只写了一个「卖」字的（SOLD）。text 是切词以前的那句话。"""
-    return any(piece.text == "卖" and _SOLD_WHAT.match(text, piece.end) for piece in pieces)
+    """问的是不是卖股票，只写了一个「卖」字的（SOLD）。text 是切词以前的那句话。「好不好卖」「不愁卖」说的是货。"""
+    return any(
+        piece.text == "卖" and _SOLD_WHAT.match(text, piece.end) and text[:piece.start][-1:] not in tuple("好难愁热")
+        for piece in pieces)
 
 
 def _everyday(parts: Sequence[Piece], known: Sequence[bool]) -> bool:
@@ -603,7 +699,7 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
         return TIGHT
     if _everyday(parts, known):
         return SINGLES
-    if any(piece.broad and not sure for piece, sure in zip(parts, known, strict=True)):
+    if any(piece.broad and not sure and piece.text not in AFTER for piece, sure in zip(parts, known, strict=True)):
         return TIGHT
     if parts[0].single and parts[0].kind == ADVERB_TYPE and parts[0].text not in NEGATIVE and any(known):
         return TIGHT  # 「越便宜」「太多人」找后面那个词就行，「再保险」总连着写才是一个词
@@ -635,6 +731,31 @@ def _read(
             return True
         return min(merged.get((left, right), [0.0])) >= (TIGHT if singles(left, right) else LOOSE)
 
+    def found_apart(left: int, right: int) -> bool:
+        """这一段里有词能单独拿去找。"""
+        return any(known[left:right]) or stands(left, right)
+
+    def enough(left: int, right: int) -> float:
+        """库里至少要有多少块这么写，才不是把虚字、别的词连带了进来。"""
+        first, last = left, right
+        while first < right - 1 and (_leads(line, first) or _someone(line, first)):
+            first += 1
+        while last > first + 1 and (line[last - 1].text in EMPTY or line[last - 1].text == "到"):
+            last -= 1
+        least = [
+            count(begin, end) for begin in range(left, first + 1) for end in range(last, right + 1)
+            if (begin, end) != (left, right) and found_apart(begin, end)]
+        if sum(known[left:right]) > 1 and not any(piece.text in NEGATIVE for piece in line[left + 1:right]):
+            least.append(min(count(at, at + 1) for at in range(left, right) if known[at]))
+        return SHARE * max(least, default=0)
+
+    def acts(left: int, right: int) -> bool:
+        """一个字的动词带一个词，是在说做什么。"""
+        first, after = line[left], line[left + 1]
+        return (
+            first.single and first.kind == "v" and first.text not in EMPTY and after.text[0] not in "不得"
+            and found_apart(left + 1, right))
+
     for length in range(2, min(size, LONGEST) + 1):
         for left in range(size - length + 1):
             right = left + length
@@ -644,7 +765,7 @@ def _read(
             # 短的一截没人写，长的也不会有。
             if not least or (length > 2 and not (count(left, right - 1) and count(left + 1, right))):
                 continue
-            if any(placed[left + 1:right - 1]):
+            if any(placed[left + 1:right - 1]) or line[left].text in "不得" and line[left + 1].text in AFTER:
                 continue
             whole = count(left, right)
             if whole < (1 if singles(left, right) and least < TIGHT else LEAST):
@@ -655,8 +776,10 @@ def _read(
                 for middle in range(left + 1, right)
             ):
                 continue
+            if whole < enough(left, right) or _rarely(line[left:right], written):
+                continue
             seams = _seams(line[left:right], written, total)
-            if min(seams) >= least:
+            if min(seams) >= (max(least, ACTS) if acts(left, right) else least):
                 merged[left, right] = seams
     best: list[tuple[float, list[tuple[int, int]]]] = [(0.0, [])]
     for right in range(1, size + 1):
