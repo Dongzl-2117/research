@@ -138,3 +138,45 @@ def test_what_the_author_quotes_from_others_says_where_it_comes_from(conn, setti
         assert argued["evidence_from"] == ["", "文中引自 Morning Shelf"] and RIVAL in argued["evidence"][1]
         overview = client.get(f"/companies/{company}").text
         assert "</a> · 文中引自 Morning Shelf</span>" in overview
+
+
+def test_words_in_a_picture_say_who_said_them(conn, settings: Settings):
+    """帖子里贴的图：别人说的写明是谁，书页、文章写「图片里的字」；他自己在聊天里说的，还是他的话。"""
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '腾讯'").fetchone()["id"]
+    source, owner = conn.execute(
+        "SELECT id, author FROM sources WHERE id = 'fangwei-zsxq'").fetchone().values()
+    theirs, page, his = "我决定把腾讯全部卖掉，换成对面那家", "腾讯的进价比同行低一成", "腾讯的品种少，订单就大"
+    body = "这个人多半还是亏钱的路子"
+    article = conn.execute(
+        "INSERT INTO articles (source_id, external_id, content_hash, title, published_at, body_md, body_text)"
+        " VALUES (%s, 'pictured', 'pictured', '随手记', '2026-03-04 12:00+08', %s, %s) RETURNING id",
+        (source, body, body),
+    ).fetchone()["id"]
+    blocks = [{"type": "message", "speaker": "王小明", "text": theirs},
+              {"type": "message", "speaker": owner, "text": his}, {"type": "text", "text": page}]
+    conn.execute(
+        "INSERT INTO article_images (article_id, source_id, original_ref, storage_path, content_hash)"
+        " VALUES (%s, %s, 'a.png', 'a.png', 'picture-1')", (article, source))
+    conn.execute(
+        "INSERT INTO image_texts (content_hash, engine, text, units) VALUES ('picture-1', 'test', '', %s)",
+        (json.dumps({"kind": "chat", "blocks": blocks}),))
+    conn.execute(
+        "INSERT INTO article_chunks (article_id, ord, body, lang) VALUES (%s, 0, %s, ''), (%s, 20000, %s, 'ocr')",
+        (article, body, article, f"王小明：{theirs}\n方伟：{his}\n{page}"))
+    _view(conn, article, company, "图里的王小明说他卖掉了腾讯", theirs,
+          [{"judgment": "腾讯进价低", "quote": page, "stance": "positive"},
+           {"judgment": "腾讯靠品种少拿到大订单", "quote": his, "stance": "positive"},
+           {"judgment": "这种做法多半亏钱", "quote": body, "stance": "negative"}])
+    conn.execute("UPDATE company_views SET chunk_ord = 20000 WHERE article_id = %s", (article,))
+    conn.commit()
+
+    assert qc.refresh(conn) == (3, 0)
+    assert qc.refresh(conn) == (0, 0)
+    with TestClient(create_app(settings)) as client:
+        page_text = client.get(f"/companies/{company}", params={"tab": "views"}).text
+        assert f'{theirs}<small class="said-from">图片里「王小明」说的</small>' in page_text
+        assert f'{page}<small class="said-from">图片里的字</small>' in page_text
+        assert page_text.count("said-from") == 2
+        view = client.get(f"/api/v1/companies/{company}/views").json()["views"][0]
+        assert view["quote_from"] == "图片里「王小明」说的"
+        assert [angle.get("quote_from", "") for angle in view["angles"]] == ["图片里的字", "", ""]
