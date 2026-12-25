@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from html import escape
 from itertools import zip_longest
 from urllib.parse import urlencode
@@ -330,55 +330,78 @@ def decorate_views(items: list[dict], repeats) -> list[dict]:
 
 
 # 归拢论点时观点按「[v文章编号]」喂给模型，模型常把这个编号原样写进分歧、变化和原话里（「v460认为……」）。
-VIEW_REF = re.compile(r"(?<![A-Za-z0-9])[vV](\d{1,9})(?![A-Za-z0-9])")
+# 编号一律是小写的 v 加整数；「DeepSeek V3」「FSD V12/V14」「v12.5」是产品的版本，照原样写。
+VIEW_REF = re.compile(r"(?<![A-Za-z0-9])v(\d{1,9})(?![A-Za-z0-9]|\.\d)")
+# 「FSD v12」：编号前面紧挨着英文名字。
+AFTER_LATIN = re.compile(r"[A-Za-z0-9] ?$")
 EVIDENCE_REF = re.compile(r"^\s*[\[［【(（]?[vV](\d{1,9})[\]］】)）]?\s*[：:，,]?\s*")
 REF_FILLERS = " 在于和与、的"
+REF_JOINER = re.compile(r"\s*(?:[、，,/]|和|与|及)\s*")
+SENTENCE_BREAK = re.compile(r"[。；;！？\n]")
+SOMEONE = re.compile("观点|有人|多篇|多人")
 
 
-def _ref_link(view: dict, *, bare: bool) -> str:
-    """一处「v460」换成的字：作者加日期，连到那篇文章。bare 是前面刚提过作者或在括号里，只写日期。"""
+def _ref_label(view: dict, *, bare: bool) -> str:
+    """一处「v460」换成的字：作者加日期；bare 是名字刚写过，只写日期。"""
     dated = bool(month_of(view))
     author = view.get("author") or ""
     if bare or not author:
-        label = view["date"] if dated else "原文"
-    else:
-        label = f"{author} {view['date']}" if dated else author
+        return view["date"] if dated else "原文"
+    return f"{author} {view['date']}" if dated else author
+
+
+def _ref_link(view: dict, *, bare: bool) -> str:
     title = escape(view.get("title") or "", quote=True)
-    return f'<a class="ref" href="/articles/{int(view["article_id"])}" title="{title}">{escape(label)}</a>'
+    label = escape(_ref_label(view, bare=bare))
+    return f'<a class="ref" href="/articles/{int(view["article_id"])}" title="{title}">{label}</a>'
+
+
+def _just_named(seen: str, author: str, authors: Collection[str]) -> bool:
+    """正在写的这一句里，最近提到的作者是不是这一位，后面又没有换成「也有观点」「有人」。"""
+    sentence = SENTENCE_BREAK.split(seen)[-1]
+    at, _length, name = max(
+        ((sentence.rfind(name), len(name), name) for name in authors if name in sentence), default=(0, 0, "")
+    )
+    return name == author and not SOMEONE.search(sentence, at)
 
 
 def name_refs(text: str, by_article: dict[int, dict]) -> Markup:
     """论点文字里的「v460」换成读得懂的出处：作者和日期，连到那篇文章。
 
-    前面紧挨着这位作者的名字（「方伟v533承认」「方伟在v709称」）或者在括号里（「（v112、v314）」）时只写日期，
+    前面紧挨着这位作者的名字（「方伟v533承认」「方伟在v709称」）时只写日期。括号里的（「（v112、v314）」）和几个连着
+    写的，这一句里刚提过这位作者的也只写日期，没提过就写上名字：「仍有观点认为……（v26289）」要看得出是谁说的。
     后面紧跟着名字的（「v533 方伟认为」）那个名字不再写，免得说两遍。时间线上找不到的编号（那条观点后来没了）
-    写成「另一篇」，不给链接。其余文字照样转义。
+    写成「另一篇」，不给链接；找不到、前面又紧挨着英文名字的是产品的版本（「FSD v12」），不动。其余文字照样转义。
     """
     text = str(text or "")
+    authors = {str(view["author"]) for view in by_article.values() if view.get("author")}
     out: list[str] = []
+    seen = ""  # 读者看到的字，写到这里为止
     cursor = 0
-    was_bare = False
+    after_ref = False
     for match in VIEW_REF.finditer(text):
         before = text[cursor : match.start()]
         out.append(escape(before))
+        seen += before
+        cursor = match.end()
         view = by_article.get(int(match.group(1)))
         if view is None:
-            out.append("另一篇")
-            was_bare = False
-        else:
-            head = text[: match.start()]
-            last = head[-1:] if head else ""
-            author = view.get("author") or "\0"
-            named = head.rstrip(REF_FILLERS).endswith(author)
-            bare = named or (last != "" and last in "（(") or (was_bare and before == "、")
-            out.append(_ref_link(view, bare=bare))
-            was_bare = bare
-            # 「v460 方伟认为」：名字链接里已经有了，后面那个不再写。
-            rest = text[match.end() :].lstrip()
-            if not bare and rest.startswith(author):
-                cursor = len(text) - len(rest) + len(author)
-                continue
-        cursor = match.end()
+            plain = match.group(0) if AFTER_LATIN.search(text[: match.start()]) else "另一篇"
+            out.append(plain)
+            seen += plain
+            after_ref = False
+            continue
+        author = view.get("author") or "\0"
+        named = text[: match.start()].rstrip(REF_FILLERS).endswith(author)
+        grouped = before.endswith(("（", "(")) or (after_ref and REF_JOINER.fullmatch(before) is not None)
+        bare = named or (grouped and _just_named(seen, author, authors))
+        out.append(_ref_link(view, bare=bare))
+        seen += _ref_label(view, bare=bare)
+        after_ref = True
+        # 「v460 方伟认为」：名字链接里已经有了，后面那个不再写。
+        rest = text[match.end() :].lstrip()
+        if not named and rest.startswith(author):
+            cursor = len(text) - len(rest) + len(author)
     out.append(escape(text[cursor:]))
     return Markup("".join(out))
 

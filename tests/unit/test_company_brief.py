@@ -108,12 +108,29 @@ def test_name_refs_turns_internal_ids_into_author_and_date():
     assert "方伟在<a" in html and ">2026-08-30</a>称回报存疑" in html
     assert "（<a" in html and ">2026-09-16</a>、<a" in html
     assert '<a class="ref" href="/articles/88" title="第 88 篇">原文</a>' in html
+    # 括号里的、几个连着写的：这一句刚提过这位作者的只写日期，没提过、换成「有观点」了的写上名字。
+    def shown(text):
+        return re.sub(r"<[^>]+>", "", str(cb.name_refs(text, by_article)))
+
+    assert shown("仍有观点认为值（v460、v473、v88）") == "仍有观点认为值（方伟 2026-08-30、2026-09-16、王小明）"
+    assert shown("方伟认为贵（v473）。后来变了（v460）") == "方伟认为贵（2026-09-16）。后来变了（方伟 2026-08-30）"
+    assert shown("方伟认为贵（v473），也说过稳（v460）") == "方伟认为贵（2026-09-16），也说过稳（2026-08-30）"
+    assert shown("方伟认为贵，也有观点说值（v460）") == "方伟认为贵，也有观点说值（方伟 2026-08-30）"
+    assert shown("方伟说贵，王小明说值（v460）") == "方伟说贵，王小明说值（方伟 2026-08-30）"
+    assert shown("v460、v473 认为贵，v88和v460 认为值") == (
+        "方伟 2026-08-30、2026-09-16 认为贵，王小明和方伟 2026-08-30 认为值"
+    )
     # 编号后面又写了名字的，名字也只留链接里那一个；写的是别人就照留。
     html = str(cb.name_refs("v460 方伟认为投入是在赌；v473 王小明转述说回报存疑", by_article))
     assert ">方伟 2026-08-30</a>认为投入是在赌" in html and ">方伟 2026-09-16</a> 王小明转述说" in html
     # 时间线上找不到的编号不给链接；别的字照样转义；像 v2 这样夹在英文里的不动。
     html = str(cb.name_refs("随后又说稳定（v999）<b>，iPhone v12x 和 Rev3 不算", by_article))
     assert "（另一篇）&lt;b&gt;" in html and "v12x" in html and "Rev3" in html
+    # 产品的版本照原样写；英文名字的作者后面跟着的编号，时间线上有的照样换。
+    kept = "FSD V12/V14 出来以后，DeepSeek V3、FSD v12 和 v12.5 都变了"
+    assert str(cb.name_refs(kept, by_article)) == kept
+    html = str(cb.name_refs("DeepSeek v88 认为还早", by_article))
+    assert "DeepSeek <a" in html and ">王小明</a> 认为还早" in html
     # 原话开头的编号拆出来当出处。
     lines = cb.evidence_lines(["v473：AI 的利润相对开支是杯水车薪。", "没有编号的一句。", "v460："], by_article)
     assert [str(line["text"]) for line in lines] == ["AI 的利润相对开支是杯水车薪。", "没有编号的一句。"]
