@@ -35,6 +35,7 @@ from researchlib import (
     ask_quotes,
     brands,
     coded,
+    deeds,
     embeddings,
     people,
     products,
@@ -275,6 +276,7 @@ class Query:
     papers: Papers | None = None  # 点名要看的那几份，检索页和问库先认好（_papers_wanted）
     within: frozenset[int] = frozenset()  # 只在别的名字里写到的公司：「阿里云」的阿里巴巴
     today: bool = False  # 问的是眼下、往后的事（query_words.on_today），写了「最近」的也是
+    trades: deeds.Asked | None = None  # 问一个人自己买了、卖了、拿着什么，或者为什么没有（deeds）
 
     @property
     def content_terms(self) -> list[Term]:
@@ -380,6 +382,7 @@ class ArticleHit:
     semantic: bool = False
     # 这篇没摘的备选段落（前面的卡片没摘过的），按分数排。页面上摘录一字不差时换用，见 _fresh_first。
     spare: list[Passage] = field(default_factory=list)
+    asked: bool = False  # 一个人自己说买卖的（_own_trades）：固定在最前面，不和别的比
 
 
 @dataclass
@@ -396,6 +399,7 @@ class SearchResult:
     listed: dict[str, int] = field(default_factory=dict)  # 各来源排在前面那一档的篇数：全部命中加语义相关
     by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
     asked: str = ""  # 问的是哪件事（_meant），搜索页拿它和原文一起给小模型读
+    trades: int = 0  # 最前面几篇是他自己说买卖的（_own_trades）
 
 
 _QUOTE = re.compile(r'"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』')
@@ -915,9 +919,11 @@ def analyze(
     expansions: dict[str, list[str]] | None = None,
     literal: bool = False,
     topical: bool = False,
+    his: bool = False,
 ) -> Query:
     """把问题拆成公司、作者、短语、排除词和检索词。expansions 是模型给的同义词：{原词: [同义词]}。
 
+    his：只在一位作者写的里面找，「最近买了什么」问的就是他。
     literal：一个能找的词都没有时（「酒」「公司」「怎么看」）照字面整截去找，搜索页用。
     topical：说得出在问什么的（「酒」「什么是好公司」）才这样，问库用。「总结一下最近的观点」「帮我总结」「2025 年写了
     什么」说不出，要的是范围里各篇的开头。
@@ -1121,6 +1127,13 @@ def analyze(
             Term(word, "word", next_group, forms=[word], weight=weight, aside=aside) for word in dict.fromkeys(differs))
     recent = any(word in raw for word in RECENT_WORDS)
     timeline = any(word in raw for word in TIMELINE_WORDS)
+    trades = None if phrases or excludes else _trades(raw, authors, matcher, his=his)
+    if trades and trades.wants != "not":  # 整句问的就是这件事，写着「加仓」「建仓」的都算。问为什么没有的，照常找道理
+        kept = [term for term in terms if term.kind == "company" or term.person or term.named]
+        ways = deeds.OFTEN[trades.kind]
+        word = next((term.text for term in terms if term not in kept), ways[0])
+        terms = [*kept, Term(word, "word", next_group, forms=[word, *ways])]
+        pairs, bare, told = [], False, True
     if topical and told and not (recent or timeline or years):
         literal = True
     # 「方伟怎么看酒」在他写的里面找「酒」。「方伟最近在聊什么」「方伟 今天」要的是他的文章，按时间列。
@@ -1173,7 +1186,21 @@ def analyze(
         whole=whole,
         within=frozenset(int(company["id"]) for company in companies) - alone,
         today=recent or query_words.on_today(raw, named=bool(companies) or any(term.named for term in terms)),
+        trades=trades,
     )
+
+
+def _trades(raw: str, authors: Sequence[str], matcher, *, his: bool) -> deeds.Asked | None:
+    """这句话是不是在问一个人自己买了、卖了、拿着什么（deeds.asked）。his：没写是谁的，问的是这位作者。"""
+    marks = [(start, end, deeds.WHO) for start, end, _names in people.named(raw)]
+    marks += [(*found.span(), deeds.WHO) for name in authors for found in re.finditer(re.escape(name), raw)]
+    marks += [(start, end, deeds.THING) for start, end, _company in (matcher.spans(raw) if matcher else ())]
+    text, at = "", 0
+    for start, end, mark in sorted(marks, key=lambda one: (one[0], -one[1])):
+        if start >= at:
+            text, at = text + raw[at:start] + mark, end
+    text += raw[at:]
+    return deeds.asked(deeds.WHO + text if his and deeds.WHO not in text else text)
 
 
 def preset_query(query: Query) -> Query:
@@ -4615,7 +4642,7 @@ def search_articles(
     everything：没有要找的词，这个范围里的都列，新的在前（「昨天讲了什么」）。
     early：这一页定下来就叫一声（切好的词, 交给小模型的问题, 这几篇），各来源的篇数接着数。"""
     company_rows = load_company_rows(conn)
-    query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
+    query = analyze(conn, text, sources, company_rows=company_rows, literal=True, his=_one_author(scope, sources))
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         if query.authors or everything:
@@ -4645,7 +4672,13 @@ def search_articles(
     ahead, _within = _filings_ahead(
         conn, query, effective, official, company_rows, alone=query.overview and within is effective)
     top = max((hit.score for hit in ordered), default=1.0)
+    own = _own_trades(conn, sources, query, effective, company_rows)
     first = [
+        # 卡片上只摘得下一小段，从他说买卖的那一句摘起。
+        ArticleHit(one.article_id, one.title, one.source_id, one.published_at, top, True, [
+            replace(one.peak, body=one.near + one.peak.body.partition(one.near)[2])], asked=True)
+        for one in own
+    ] + [
         ArticleHit(filing.article_id, filing.title, filing.source_id, filing.published_at, top, True, [filing.peak])
         for filing in ahead
     ]
@@ -4681,6 +4714,7 @@ def search_articles(
         listed=dict(Counter(counts) + Counter(hit.source_id for hit in full_hits if hit.semantic)),
         by_words=semantic is None,
         asked=meant.raw,
+        trades=len(own),
     )
 
 
@@ -4839,7 +4873,8 @@ class Fragment:
     score: float
     semantic_hit: bool
     more: int = 0  # 这篇还有几处（只在它在列表里的最后一个片段上给）
-    asked: bool = False  # 点名要的那份财报（_filings_ahead），固定在最前面，不和别的比分数
+    # 点名要的那份财报（_filings_ahead）、一个人自己说买卖的话（_own_trades）：固定在最前面，不和别的比分数。
+    asked: bool = False
     quotes: tuple[str, ...] | None = None  # 先摆这几行原话，空的从头摆；None 是按搜的词挑
     table: bool = False  # quotes 就是一整张小表，不用再带上挨着的几行
     near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
@@ -4890,6 +4925,7 @@ class FragmentResult:
     others: int = 0  # 列表末尾有几段是这样的
     by_words: bool = False  # 该按意思找的，这一次没找成（向量服务没答上来）
     told: int = 0  # 第一页最后多摆了几段（_told_elsewhere），total 里算着
+    trades: int = 0  # 最前面几段是他自己说买卖的（_own_trades），total 里算着
 
 
 def _lang_group(ord_: int) -> int:
@@ -5369,6 +5405,89 @@ def _told_elsewhere(conn, sources, query: Query, meant: str, scope: Scope, page:
     return out[:TOLD_ELSEWHERE]
 
 
+# 问一个人自己买卖、拿着什么的，写到这些词的最多看新近这么多块，最前面最多摆这么多段。
+TRADES_READ, TRADES_FIRST = 1500, 40
+
+
+def _one_author(scope: Scope, sources) -> bool:
+    """只在一位作者写的里面找。"""
+    return len({source.author for source in sources if source.id in scope.source_ids}) == 1
+
+
+def _own_trades(conn, sources, query: Query, scope: Scope, company_rows: list[dict]) -> list[Fragment]:
+    """「方伟最近买了什么」：他自己说买卖的那几段（deeds），一篇一段，新的在前，先摆说到的那一句。
+
+    问到一家公司的（「方伟有没有买小米」），说没买、卖了的也算。"""
+    asked, companies = query.trades, [term for term in query.terms if term.kind == "company"]
+    if not asked or scope.article_id is not None or asked.wants == "not" and not companies:
+        return []
+    names = next((term.forms for term in query.terms if term.person), [])
+    trades = deeds.Trades(
+        asked, cached_matcher("aho", company_rows).spans, tuple(names),
+        frozenset(term.company_id for term in companies if term.company_id is not None))
+    where, params = scope_clause(
+        replace(scope, source_ids=[one for one in scope.source_ids if one not in official_ids(sources)]))
+    ways = deeds.words(asked.kind, about_one=bool(companies))
+    said = f"c.search_tsv @@ {_form_tsquery_sql(ways, params, 'deed')}"
+    near = [f"c.search_tsv @@ {_form_tsquery_sql(names, params, 'who')}"] if names else []
+    if companies:
+        said = f"({said} OR c.body ~ %(undone)s)"
+        params["undone"] = deeds.UNDONE
+        forms = [form for term in companies for form in term.forms]
+        params["about"] = [f"%{form}%" for form in forms]
+        near.append(
+            f"(c.search_tsv @@ {_form_tsquery_sql(forms, params, 'firm')} OR c.article_id = ANY(ARRAY("
+            f"SELECT a.id FROM articles a WHERE {where} AND a.title ILIKE ANY(%(about)s))))")
+    # 先挑出范围内提到这个人、这家公司的块，再取出来看说没说买卖：一起写，全库提到谷歌的两万多块都要读出来看一遍。
+    rows = conn.execute(
+        f"""
+        WITH near AS MATERIALIZED (
+            SELECT c.article_id, c.ord
+            FROM article_chunks c
+            JOIN articles a ON a.id = c.article_id
+            WHERE {where} AND {current_chunk_sql()} AND {" AND ".join(near or [said])}
+        )
+        SELECT one.*
+        FROM near
+        CROSS JOIN LATERAL (
+            SELECT {_SELECT_COLUMNS}
+            FROM article_chunks c
+            JOIN articles a ON a.id = c.article_id
+            WHERE c.article_id = near.article_id AND c.ord = near.ord AND {said if near else "TRUE"}
+            OFFSET 0
+        ) one
+        ORDER BY one.published_at DESC NULLS LAST, one.article_id DESC, one.ord
+        LIMIT %(most)s
+        """,
+        {**params, "most": TRADES_READ},
+    ).fetchall()
+    authors = {source.id: source.author for source in sources}
+
+    def told(block: Passage, text: str) -> tuple[int, str]:
+        if block.ord >= OCR_ORD_BASE:
+            # 图片里的「我」是截图里的人，写明是作者在说的才算他；「方伟：[deleted]：我……」是他贴的别人的话。
+            text = deeds.without_strangers(text if names else people.spoken((authors[block.source_id],))(text))
+        return trades.told(text, block.title or "")
+
+    found = [block for block in map(_passage_from_row, rows) if told(block, block.body or "")[1]]
+    own = OwnWords(conn, sources, found)
+    listed = [(rank, one, replace(block, body=text)) for block in found
+              if (text := own(block, block.body or "")) for rank, one in [told(block, text)] if one]
+    listed.sort(key=lambda one: (
+        -one[0], -deeds.when(one[1], one[2].published_at).toordinal(), -one[2].article_id, one[2].ord))
+    groups = [(1.0, ways), *((1.0, term.forms) for term in companies)]
+    out: dict[int, Fragment] = {}
+    before: set[str] = set()
+    for _rank, one, block in listed:
+        key = re.sub(r"\W", "", one)[:24]  # 他常把写过的一句再引一遍
+        if block.article_id not in out and key not in before:
+            before.add(key)
+            out[block.article_id] = Fragment(
+                block.article_id, block.title, block.source_id, block.published_at, block.heading or "", block.lang,
+                block, [block], score=0.0, semantic_hit=False, asked=True, near=one, groups=groups)
+    return list(out.values())[:TRADES_FIRST]
+
+
 def search_fragments(
     conn, text: str, scope: Scope, sources, *, limit: int = 20, offset: int = 0, by_position: bool = False,
     told: bool = False, early: Callable[[Query, str, list[Fragment]], None] | None = None,
@@ -5378,7 +5497,7 @@ def search_fragments(
     told：第一页最后多摆几段靠短句找来的（_told_elsewhere）。
     early：第一页定下来就叫一声（切好的词, 交给小模型的问题, 这几段），剩下的接着查，不用等全查完才开始读。"""
     company_rows = load_company_rows(conn)
-    query = analyze(conn, text, sources, company_rows=company_rows, literal=True)
+    query = analyze(conn, text, sources, company_rows=company_rows, literal=True, his=_one_author(scope, sources))
     effective = _scope_for_question(scope, query, sources)
     if not query.terms:
         return FragmentResult([], 0, 0, [], query, {}, effective)
@@ -5410,7 +5529,7 @@ def search_fragments(
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
     fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
     counts = cache(lambda: full_match_counts(conn, query, effective))
-    lacking, extra = "", []
+    lacking, extra, own = "", [], []
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
         article_total = len(listed)
@@ -5433,6 +5552,10 @@ def search_fragments(
                 authored = [fragment for fragment in aside if fragment.source_id not in official]
                 aside = authored if listed else authored or aside
             listed += aside[:max(0, ASIDE_UP_TO - len(listed))]
+        own = _own_trades(conn, sources, query, effective, company_rows)
+        already = {(fragment.article_id, fragment.first) for fragment in own}
+        listed = own + [fragment for fragment in listed if already.isdisjoint(
+            (block.article_id, block.ord) for block in fragment.blocks)]
         article_total = 0
         if early and not offset:
             early(query, meant.raw, listed[:limit])
@@ -5463,4 +5586,5 @@ def search_fragments(
         others=sum(fragment.aside for fragment in listed),
         by_words=semantic is None,
         told=len(extra),
+        trades=len(own),
     )

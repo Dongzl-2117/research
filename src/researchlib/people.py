@@ -65,11 +65,21 @@ SPOKEN = 400
 _NEXT = re.compile(r"\n(?![（(\d])[^\n：:，。]{1,12}[：:]")
 
 
+def either(names: Iterable[str]) -> str:
+    """这个人的几种叫法，写成正则里的一组。"""
+    return "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+
+
+def signed(names: Iterable[str], text: str) -> list[str]:
+    """落款是他的引语：「……”——沃伦·巴菲特」前面引号里的。"""
+    below = re.finditer(rf"[—–-]{{1,3}}\s?[^\s—–\-，。；：]{{0,8}}(?:{either(names)})", text, re.IGNORECASE)
+    return [_quoted(text[max(0, match.start() - SPOKEN) : match.start()]) for match in below]
+
+
 def spoken(names: Iterable[str]) -> Callable[[str], str]:
     """一段话里他本人说的那几截：「段永平：」「阿段认为」后面的，「……”——沃伦·巴菲特」前面引号里的。"""
-    either = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    says = re.compile(rf"(?:{either})\s?(?:[:：]|说|认为|觉得|回答|回复|表示|评价)", re.IGNORECASE)
-    signed = re.compile(rf"[—–-]{{1,3}}\s?[^\s—–\-，。；：]{{0,8}}(?:{either})", re.IGNORECASE)
+    names = tuple(names)
+    says = re.compile(rf"(?:{either(names)})\s?(?:[:：]|说|认为|觉得|回答|回复|表示|评价)", re.IGNORECASE)
 
     def words(text: str) -> str:
         found = []
@@ -77,9 +87,7 @@ def spoken(names: Iterable[str]) -> Callable[[str], str]:
             rest = text[match.end() : match.end() + SPOKEN]
             other = _NEXT.search(rest)
             found.append(rest[: other.start()] if other else rest)
-        for match in signed.finditer(text):
-            found.append(_quoted(text[max(0, match.start() - SPOKEN) : match.start()]))
-        return "\n".join(found)
+        return "\n".join([*found, *signed(names, text)])
 
     return words
 

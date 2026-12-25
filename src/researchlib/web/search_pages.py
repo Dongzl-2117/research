@@ -324,7 +324,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         """第一页一定下来，作者写的几段先交给小模型读，检索接着查剩下的，不用等它查完才开始。"""
         groups = cut.snippet_groups()
         for fragment in fragments:
-            if fragment.source_id not in official:
+            if fragment.source_id not in official and not fragment.asked:
                 shown = excerpt(fragment, groups, asked=readable.asks(query, groups))
                 begun[fragment.article_id, fragment.first] = shown
                 rerank.begin(question, [_beside_title(fragment, shown.text)])
@@ -340,7 +340,8 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     current, pages, _offset = page_window(found.total - found.told, number, PAGE_SIZE)
     inside = scope.article_id is not None
     groups, filed = found.query.snippet_groups(), found.query.snippet_groups(filing=True)
-    part = next((fragment.groups for fragment in fragments if fragment.groups), ())  # 问的是财报里的哪一块
+    # 问的是财报里的哪一块。
+    part = next((one.groups for one in fragments if one.groups and one.source_id in official), ())
 
     def lay(fragment, told: str = "") -> readable.Shown:
         if not told and (shown := begun.get((fragment.article_id, fragment.first))):
@@ -474,13 +475,37 @@ def _apart(laid: list, official: frozenset[str]) -> list:
     return [items[id(fragment)] for fragment in about] + laid[len(about):]
 
 
+# 问一个人自己的买卖，最前面几段说的是什么（retrieval._own_trades）；点了哪家公司的，没买、没卖的也在里面。
+TRADED = {"buy": "买入、持有", "sell": "卖出", "hold": "持有、买入"}
+WHETHER = {"buy": "买没买", "sell": "卖没卖", "hold": "有没有拿"}
+FACTS_FIRST = {"price": "写着价的在前", "cost": "写着成本的在前", "date": "写着日子的在前"}
+
+
+def _ahead(found, unit: str = "段") -> str:
+    """问一个人自己的买卖，先摆的是哪几段：「，先列方伟买入、持有的 33 段，新的在前」。
+
+    点了公司的，没买、没卖的也在里面：「，先列说到方伟买没买小米的 8 段，新的在前」。"""
+    if not found.trades:
+        return ""
+    asked, terms = found.query.trades, found.query.terms
+    who = next((term.text for term in terms if term.person), "、".join(found.query.authors))
+    what = "、".join(term.text for term in terms if term.kind == "company")
+    done = TRADED[asked.kind]
+    if what:
+        done = {"buy": "不买", "sell": "不卖"}[asked.kind] if asked.wants == "not" else WHETHER[asked.kind]
+    return ask_forms.fill(
+        "，先列" + ("说到" if what else "") + "{who}{done}{what}的{count}" + unit + "，" + FACTS_FIRST.get(
+            asked.wants, "新的在前"),
+        {"who": who, "done": done, "what": what, "count": str(found.trades)})
+
+
 def _written(found, named: int, others: int) -> tuple[str, str]:
     """（列表上面那一行, 没写到它的那几段上面那一行）。一段都没写到的，第一行里直说。
 
     named、others 是页面上摆了几段写到的、几段没写到的：分成两堆的都在一页里，读者数得出来，收掉说同一件事的以后再数。
     """
     if not found.others:
-        return f"{found.total} 段原文，出自 {found.articles} 篇", ""
+        return f"{found.total} 段原文，出自 {found.articles} 篇{_ahead(found)}", ""
     values = {
         "who": "、".join(found.query.authors), "what": found.lacking,
         "named": str(named), "others": str(others),
@@ -492,7 +517,8 @@ def _written(found, named: int, others: int) -> tuple[str, str]:
         rest = "只写到{parts}" + ("" if found.by_words else "，或者只是意思相近")
     if none:
         return ask_forms.fill("{who}没有一段写到{what}，下面{others}段" + rest, values), ""
-    return ask_forms.fill("{named}段原文写到{what}", values), ask_forms.fill("下面{others}段" + rest, values)
+    return ask_forms.fill("{named}段原文写到{what}", values) + _ahead(found), ask_forms.fill(
+        "下面{others}段" + rest, values)
 
 
 def _narrower(base: dict) -> bool:
@@ -580,7 +606,8 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
     几句都没写着它的也排最后：名字在群友说的那句里，网页不摆，读者看到的是方伟在说京东。
     财报留在原来的位置，它们谁在前看报告期和表格，文章的先后也不因为它们变。
     """
-    places = [place for place, (fragment, _shown) in enumerate(laid) if fragment.source_id not in official]
+    places = [place for place, (fragment, _shown) in enumerate(laid)
+              if fragment.source_id not in official and not fragment.asked]
     read = rerank.begin(question, [_beside_title(laid[place][0], laid[place][1].text) for place in places])()
     if read is None:
         return laid
@@ -791,6 +818,7 @@ def _articles(
         count += f"，{found.semantic} 篇意思相近"
     if found.partial:
         count += f"，{found.partial} 篇只写到一部分"
+    count += _ahead(found, "篇")
     return {
         "to_fetch": _to_fetch(conn, sources, found.query),
         "view": "article",
@@ -820,7 +848,7 @@ def _cards_read(hits, official: set[str], cut, query: str) -> dict[int, str]:
     return {
         place: _beside_title(
             hit.passages[0], readable.excerpt(readable.tidy(hit.passages[0].body), groups, asked=asked).text)
-        for place, hit in enumerate(hits) if hit.passages and hit.source_id not in official
+        for place, hit in enumerate(hits) if hit.passages and hit.source_id not in official and not hit.asked
     }
 
 

@@ -690,7 +690,7 @@ def test_a_run_of_single_characters_is_searched_as_it_is_written():
 @pytest.mark.parametrize(("text", "named", "today"), [
     ("苹果在中国还卖得动吗", False, True), ("茅台还能不能提价", False, True), ("滴滴还有没有机会", False, True),
     ("直播带货还能火多久", False, True), ("这家店为什么还活着", False, True), ("京东外卖怎么样了", False, True),
-    ("白酒见底了吗", False, True),
+    ("白酒见底了吗", False, True), ("小米怎么了", True, True), ("怎么了解一家公司", False, False),
     # 往后会怎样，点了是哪一家才算；没点的问的是道理。
     ("京东做外卖能赚到钱吗", True, True), ("台积电会不会被三星追上", True, True), ("奈飞和迪士尼谁会赢", True, True),
     ("怎么判断一门生意能不能长久", False, False),

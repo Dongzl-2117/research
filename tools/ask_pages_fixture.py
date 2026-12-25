@@ -128,6 +128,8 @@ def picked(status: str = "done", *, whole: bool = False, **more) -> dict:
         {"number": at, **made._picked(item, cut, ask_arrange.told(lead, at))}
         for at, (item, cut) in enumerate(zip(items, cuts, strict=True), 1)
     ]
+    for one in shown:
+        one["words"] = made.words(one["shown"])
     groups = [
         {"title": "利润在会员费里", "items": [shown[0], shown[2]]},
         {"title": "货少，进价才压得下来", "items": [shown[1]]}, {"title": "", "items": [shown[3]]},
