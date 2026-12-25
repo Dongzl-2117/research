@@ -930,7 +930,9 @@ def analyze(
     """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").translate(_HALF_WIDTH).strip()[:500]
-    raw = _in_full(raw if _QUOTE.search(raw) else query_words.rejoined(coded.tidied(raw)), sources)
+    if not _QUOTE.search(raw):
+        raw = query_words.rejoined(query_words.unwrapped(coded.tidied(raw)))
+    raw = _in_full(raw, sources)
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
     if matcher and not any(aside.search(raw) for aside in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE)):

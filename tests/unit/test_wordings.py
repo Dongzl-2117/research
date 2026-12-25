@@ -21,6 +21,8 @@ def test_every_wording_leads_to_the_same_thing_and_the_one_typed_comes_first():
     assert _said("双 11 大促")[0][1][0] == "双 11"
     assert _said("腾讯Q3利润") == [("Q3", ["Q3", "三季度", "3季度", "3 季度"])]
     assert _said("第三季度利润") == [("三季度", ["三季度", "Q3", "3季度", "3 季度"])]
+    assert _said("生成式AI的影响") == [("生成式AI", ["生成式AI", "生成式 AI", "生成式人工智能", "AIGC"])]
+    assert _said("什么是坏生意")[0][1][:3] == ["坏生意", "差生意", "烂生意"]
 
 
 def test_a_nickname_leads_to_the_plain_way_of_saying_it_but_not_back():
@@ -32,7 +34,8 @@ def test_a_nickname_leads_to_the_plain_way_of_saying_it_but_not_back():
 
 
 def test_words_that_only_contain_a_wording_are_left_alone():
-    for text in ("智能体验店", "节日活动", "三月活动", "云服务器", "分红率", "股息率", "OpenAI", "PEG", "PCB"):
+    for text in ("智能体验店", "节日活动", "三月活动", "云服务器", "分红率", "股息率", "OpenAI", "PEG", "PCB",
+                 "卖空调的店", "做空间设计", "第一批价格", "这是不是一门好生意"):
         assert wordings.named(text) == [], text
 
 
