@@ -92,8 +92,10 @@ def test_theses_views_home_and_same_period(conn, settings, monkeypatch):
     reply = json.dumps(
         {"theses": [
             {"title": "视频号广告库存", "mechanism": "加载率还能抬，出价会更高",
-             "views": [f"v{ids['mp/t1']}", f"v{ids['gd/t3']}", f"v{ids['cf/t2']}", f"v{ids['zx/t4']}"]},
-            {"title": "游戏版号恢复", "mechanism": "新游戏排期很满", "views": [f"v{ids['zx/t4']}"]},
+             "sources": [{"id": f"v{ids[name]}", "side": side} for name, side in (
+                 ("mp/t1", "support"), ("gd/t3", "support"), ("cf/t2", "oppose"), ("zx/t4", "support"))]},
+            {"title": "游戏版号恢复", "mechanism": "新游戏排期很满",
+             "sources": [{"id": f"v{ids['zx/t4']}", "side": "support"}]},
         ]},
         ensure_ascii=False,
     )

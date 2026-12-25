@@ -52,7 +52,7 @@
       <p class="brief-sub">讲机制的</p>
       {{ brief_list(author.mechanism) }}
       {% endif %}
-      {% if author.count > author.latest | length %}<p class="brief-more"><a href="{{ author.href }}">看全部 {{ author.count }} 条</a>{% if author.counts.negative %}<a href="{{ author.against }}">看淡的 {{ author.counts.negative }} 条</a>{% endif %}</p>{% endif %}
+      {% if author.count > author.latest | length %}<p class="brief-more"><a href="{{ author.href }}">看全部 {{ author.count }} 条</a></p>{% endif %}
     </article>
     {% endfor %}
   </div>

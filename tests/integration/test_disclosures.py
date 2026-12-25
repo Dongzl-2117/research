@@ -496,7 +496,7 @@ def test_transcripts_are_kept_as_english_articles_and_the_new_ones_translated(co
     assert f'href="/companies/{company}?tab=filings"' in page and "泡泡玛特的财报" in page
     assert "程序从 12 页的 PDF 转成文字" in page and f'href="{call["raw_meta"]["url"]}"' in page
     assert "<strong>Jane Doe:</strong> Freight." in page
-    assert "分析师最担心什么，管理层怎么答？" in page
+    assert "分析师追问得最多的是什么，管理层怎么答？" in page
 
 
 def test_what_was_asked_on_a_call_is_not_what_the_company_said(conn, site, spoken, settings):

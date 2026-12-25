@@ -795,6 +795,33 @@ def test_a_passage_that_never_says_the_company_is_marked_unless_it_says_somethin
     assert found == {1: False, 2: True, 3: False, 4: False}
 
 
+def test_a_company_typed_only_inside_another_name_does_not_stand_in_for_it():
+    """问「阿里云的护城河」，写着阿里巴巴、没写阿里云的，按没写到算；单独也写了「阿里巴巴」的问法不这样。"""
+    from datetime import UTC, datetime
+
+    from researchlib.retrieval import UNANCHORED, ScoreContext, Term, score_rows
+    from researchlib.web.queries import Scope
+
+    context = ScoreContext(200, [TENCENT], [], {}, as_of=datetime(2026, 1, 1, tzinfo=UTC))
+    terms = [
+        Term("腾讯", "company", 0, forms=["腾讯"], weight=1.5, company_id=1, idf=3.0),
+        Term("腾讯云", "word", 1, forms=["腾讯云"], idf=5.0, named=True),
+        Term("护城河", "word", 2, forms=["护城河"], idf=1.0),
+    ]
+    base = dict(title="随手记", heading="", source_id="synthetic", published_at=None, lang="", ord=3)
+    rest = "提价以后销量没有掉，毛利率连着几年往上走，说明顾客不在乎这点差价。" * 6
+    bodies = {1: "腾讯的护城河是社交。", 2: "腾讯云的护城河是客户搬不走。"}
+    rows = [dict(base, article_id=key, body=body + rest) for key, body in bodies.items()]
+
+    def scores(**asked):
+        return {p.article_id: p.score for p in score_rows(
+            None, _query(terms=terms, companies=[TENCENT], **asked), rows, scope=Scope(source_ids=["synthetic"]),
+            company_rows=[TENCENT], context=context, semantic={(key, 3): 0.5 for key in bodies})}
+
+    cloud, both = scores(within=frozenset({1})), scores()
+    assert cloud[1] == pytest.approx(both[1] * UNANCHORED) and cloud[2] == pytest.approx(both[2])
+
+
 def _fragment(*blocks: Passage):
     from researchlib.retrieval import Fragment
 

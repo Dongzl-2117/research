@@ -828,14 +828,12 @@ def article_answers(conn, article_id: int, limit: int = 30) -> list[dict]:
 
 
 def main_company(conn, article_id: int) -> dict | None:
-    """这篇主要讲的那家公司：写在标题里，或者提到的次数是第二名的两倍以上。一篇写好几家、分不出主次的是 None。
-    judgment 是作者在这篇里对它的判断。"""
+    """这篇主要讲的那家公司：写在标题里，或者提到的次数是第二名的两倍以上。一篇写好几家、分不出主次的是 None。"""
     rows = conn.execute(
         """
-        SELECT m.company_id, c.name_zh AS name, m.depth, m.hit_count, coalesce(v.judgment, '') AS judgment
+        SELECT m.company_id, c.name_zh AS name, m.depth, m.hit_count
         FROM article_mentions m
         JOIN companies c ON c.id = m.company_id
-        LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id AND v.about
         WHERE m.article_id = %s AND m.depth <> 'passing'
         ORDER BY (m.depth = 'title') DESC, m.hit_count DESC, m.company_id
         LIMIT 2
@@ -872,7 +870,7 @@ def article_subject(conn, article_id: int, source_ids: list[str]) -> dict | None
         """,
         (article_id, first["company_id"], list(source_ids)),
     ).fetchone()
-    return {"name": first["name"], "judgment": first["judgment"], **counts}
+    return {"name": first["name"], **counts}
 
 
 def recent_answers(conn, limit: int, offset: int = 0, without: Iterable[str] = ()):

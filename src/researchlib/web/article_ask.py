@@ -27,10 +27,10 @@ WHOLE = "这篇讲的是什么道理？"
 IN_A_FILING = ("收入和利润为什么变化？", "哪块业务在增长、哪块在下滑？", "存货、应收款和现金流有什么变化？")
 # 财报以外的文件（raw_meta.paper）各问什么。
 IN_A_PAPER = {
-    "annual": ("它靠什么赚钱？", "它说对手是谁，自己凭什么赢？", "它自己最担心什么？"),
+    "annual": ("它靠什么赚钱？", "它说对手是谁，自己凭什么赢？", "它往后打算怎么走？"),
     "prospectus": ("它靠什么赚钱，成本花在哪里？", "它说自己凭什么比对手强？", "它想做成一家什么样的公司？"),
-    "relations": ("管理层怎么解释利润和现金流的变化？", "投资者最担心什么，管理层怎么答？"),
-    "call": ("管理层说收入和利润为什么变？", "分析师最担心什么，管理层怎么答？", "接下来钱打算花在哪？"),
+    "relations": ("管理层怎么解释利润和现金流的变化？", "投资者问得最多的是什么，管理层怎么答？"),
+    "call": ("管理层说收入和利润为什么变？", "分析师追问得最多的是什么，管理层怎么答？", "接下来钱打算花在哪？"),
     "talk": ("他说这门生意靠什么赢？", "他说接下来最要紧的是什么？"),
 }
 # 同一位作者认真写过这家公司的有这么多篇，才看得出看法怎么变。
@@ -80,8 +80,6 @@ def panel(conn, article: dict, source, sources) -> dict:
         if subject["authors"] >= 2:
             form = {"id": "debate", "slots": {"topic": subject["name"]}}
             rows.append({"text": ask_forms.title(form), "href": href(form)})
-        if claim := subject["judgment"][: ask_forms.CLAIM_CHARS]:
-            rows.append({"text": "挑这篇的毛病", "href": href({"id": "critique", "slots": {"claim": claim}})})
     return {"rows": rows, "asked": _asked(conn, article["id"]), "buttons": ON_A_LINE}
 
 

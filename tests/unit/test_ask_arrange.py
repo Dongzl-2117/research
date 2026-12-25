@@ -307,6 +307,29 @@ def test_what_the_last_look_asks_for_is_done_with_the_sources_own_words():
     assert log["titles"] == [{"was": "养得起修理工", "now": "修理队两小时就到", "why": "没说快在哪里"}]
 
 
+def test_titles_written_one_group_off_are_all_left_alone():
+    """#160：第 2 到第 5 组的小标题各写成了前一组的。有一个明显说的是别的一组的事，这一次改的小标题都不要。"""
+    items = {3: _item(3, SHOP), 4: _item(4, CHEAPER), 5: _item(5, REPAIRS)}
+    pages = _pages(*items.values())
+    page = arrange.settle(_reply(
+        ("不雇店员，一年多赚八万", [_pick(3, 2, 3)]), ("退了钱，客人多了一半", [_pick(4, 1)]),
+        ("养得起修理工", [_pick(5, 2, 3)]), lead="一家店一年剩下 8 万[3]。",
+    ), pages)
+
+    def titles(told):
+        reply = json.dumps({"titles": told, "drop": {"3": "和小标题无关"}}, ensure_ascii=False)
+        done, log = arrange.corrected(page, reply, pages)
+        return [group.title for group in done.groups], log
+
+    first, second, _third = was = [group.title for group in page.groups]
+    shifted = {"2": {"now": "多雇了两个店员的干洗店亏钱"}, "3": {"now": "省下的工资退给了客人"}}
+    left, log = titles(shifted)
+    assert left == [first, second] and "titles" not in log and len(log["astray"]) == 2
+    # 说的是自己这一组的照改；两组都沾一点边的，不当成写错了位。
+    left, log = titles({"2": {"why": "没说为什么", "now": "把省下的工资退给了客人"}})
+    assert left == [first, "把省下的工资退给了客人"] and log["titles"][0]["was"] == second and len(was) == 3
+
+
 def test_the_last_look_changes_only_the_sentences_it_says_are_wrong():
     page, pages, _items = _two()
     first, second = "一家店一年剩下 8 万[1]。", "别人的机器坏了要等一个星期[3]。"
@@ -318,6 +341,9 @@ def test_the_last_look_changes_only_the_sentences_it_says_are_wrong():
 
     assert lead({"2": {"why": "没说为什么等", "now": "只有三五家店的请不起修理工，要等一个星期[3]。"}}) == (
         first + "只有三五家店的请不起修理工，要等一个星期[3]。", ["没说为什么等"])
+    # 编号写成（3）的也认：认不出来就当没标出处，核对那一步把这一句去掉。写着的数比页面上的处数大，就是别的意思。
+    assert lead({"2": {"why": "", "now": "请不起修理工（3），要等 (12) 天（1）。"}})[0] == (
+        first + "请不起修理工[3]，要等 (12) 天[1]。")
     # 空着的去掉，多出来的接在后面；一句不剩的、格式不对的不照做。
     assert lead({"1": {"why": "没有根据", "now": ""}}) == (second, ["没有根据"])
     more = "客人下次就去青石了[3]。"
