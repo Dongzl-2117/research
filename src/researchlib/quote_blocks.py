@@ -29,7 +29,7 @@ from itertools import groupby
 from psycopg.types.json import Jsonb
 
 from researchlib import cited
-from researchlib.cited import letters
+from researchlib.cited import TELLING, letters
 from researchlib.config import Settings
 from researchlib.db import connect, prepare
 from researchlib.quote_chinese import plain, sentences
@@ -39,9 +39,8 @@ logger = logging.getLogger(__name__)
 
 # 认法改了就加一，存着的全部重认一遍。
 VERSION = 1
-# 一句话去掉标点、空格和数字以后少于这么多个字母的，不拿来认是不是他自己写过的；够的只比末尾这么多个字母，
-# 他引自己以前写的，常把「Still, …」这种开头去掉。
-TELLING = 20
+# 认是不是他自己写过的，一句话去掉标点、空格和数字以后只比末尾这么多个字母：他引自己以前写的，常把「Still, …」
+# 这种开头去掉。少于 cited.TELLING 个字母的不比。
 LAST = 40
 # 接口里、交给 AI 的资料里，哪一行是引来的，照行首这么多个字认（marks）。
 STARTS = 40

@@ -25,6 +25,8 @@ from researchlib.web_export import is_web_export, join_web_export_lines
 
 UNNAMED = "文中引用"
 SHORTEST = 6
+# 一句话少于这么多个字母，看不出是谁写的：「Of course.」谁都会说。
+TELLING = 20
 
 _LINK_TO = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)")
 _NOT_LETTERS = re.compile(r"[\W_]+")
@@ -54,6 +56,8 @@ _ANSWERED = re.compile(
 COLON = re.compile(r"[:：]\W*\d{0,2}\W*$")
 # 列表里的一条、加粗开头的一段、小标题。
 _LISTED = re.compile(r"\s*(?:[-*#]|\d+[.)]\s)")
+# 一句一句拆开，冒号后面接着说的也拆；用空格拼回去，一个字不少。
+_APART = re.compile(r"(?:(?<=[.!?:])|(?<=[.!?:][\"”’)]))\s+")
 # 正文里夹着引号的一句：多半是别人说的，不算他自己写的。几段连着引的，前几段末尾没有收尾的引号。
 INLINE = re.compile(r"“[^”\n]{20,}”?")
 # 采访不算他自己写的文章：受访的人说的话，在那里也是平常的一段。
@@ -200,6 +204,7 @@ def own_words(body_md: str) -> str:
     - 同一篇里引来的话，不带「>」又写了一遍：归档导出时一条引文写两份（``nested_copies``）。12-25 在正式库上把别人的话
       当成他写过的，多半是这么来的。
     - 停在冒号上的一句，后面那一段：2026 年有些文章的引用格式丢了。列表、加粗开头的几条是他自己分的，留着。
+    - 列表里的一条导出时写成一行，夹在里面的引文也在这一行里：一句一句比，引来的那几句去掉。
     - 夹在引号里的一句。
     """
     lines = (join_web_export_lines(body_md) if is_web_export(body_md) else body_md).split("\n")
@@ -208,7 +213,8 @@ def own_words(body_md: str) -> str:
     kept, led = [], False
     for line in filter(str.strip, lines):
         if not line.lstrip().startswith(">") and (not led or _LISTED.match(line)) and letters(line) not in quoted:
-            kept.append(INLINE.sub("", line))
+            his = (one for one in _APART.split(line) if len(said := letters(one)) < TELLING or said not in quoted)
+            kept.append(INLINE.sub("", " ".join(his)))
         led = bool(COLON.search(line)) and not _LISTED.match(line)
     return "\n".join(kept)
 

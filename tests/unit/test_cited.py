@@ -156,7 +156,14 @@ We gave up on umbrellas.
 
 There are two reasons:
 
-- People stay at home.
+- People stay at home. The library put it best: Nobody has ever sold an umbrella on a dry day in this town. I agree.
+
+People stay at home. The library put it best:
+
+> Nobody has ever sold an umbrella on a dry day in this town.
+
+I agree.
+
 - Umbrellas get lost.
 
 **The lesson:** close shops when it rains."""
@@ -166,7 +173,9 @@ There are two reasons:
         "I know why. Mary Nelson said  and left.",
         "Her partner was blunt:",
         "There are two reasons:",
-        "- People stay at home.",
+        "- People stay at home. The library put it best: I agree.",
+        "People stay at home. The library put it best:",
+        "I agree.",
         "- Umbrellas get lost.",
         "**The lesson:** close shops when it rains.",
     ]
