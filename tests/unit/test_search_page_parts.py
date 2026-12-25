@@ -10,6 +10,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
 from researchlib import readable, rerank
+from researchlib.deeds import Asked
 from researchlib.retrieval import Fragment, FragmentResult, Passage
 from researchlib.web import passages, search_pages
 from researchlib.web.assets import asset_url
@@ -730,7 +731,7 @@ def test_company_documents_stay_apart_after_the_page_is_sorted():
 def test_the_line_above_says_how_many_passages_mention_it():
     def found(total, others, lacking="药明生物", authors=(), partly=(), by_words=False):
         return SimpleNamespace(
-            total=total, articles=9, others=others, lacking=lacking, partly=partly, by_words=by_words,
+            total=total, articles=9, others=others, lacking=lacking, partly=partly, by_words=by_words, trades=0,
             query=SimpleNamespace(authors=list(authors)))
 
     assert search_pages._written(found(30, 0, ""), 20, 0) == ("30 段原文，出自 9 篇", "")
@@ -747,6 +748,24 @@ def test_the_line_above_says_how_many_passages_mention_it():
         "2 段原文写到海螺水泥", "下面 18 段只写到「海螺」或「水泥」，或者只是意思相近")
     assert search_pages._written(found(9, 9, "海螺水泥", partly=halves[1:], by_words=True), 0, 9) == (
         "没有一段写到海螺水泥，下面 9 段只写到「水泥」", "")
+
+
+def test_the_line_above_says_whose_trades_come_first():
+    def line(kind, wants="", what="", person="", unit="段"):
+        terms = [SimpleNamespace(text=person, person=True, kind="word")] if person else []
+        terms += [SimpleNamespace(text=what, person=False, kind="company")] if what else []
+        return search_pages._ahead(SimpleNamespace(
+            trades=8, query=SimpleNamespace(trades=Asked(kind, wants), terms=terms, authors=["方伟"])), unit)
+
+    assert line("buy") == "，先列方伟买入、持有的 8 段，新的在前"
+    assert line("sell", person="段永平", unit="篇") == "，先列段永平卖出的 8 篇，新的在前"
+    # 点了公司的，说没买的也在里面；问什么价、什么时候的，写着的在前。
+    assert line("buy", what="小米") == "，先列说到方伟买没买小米的 8 段，新的在前"
+    assert line("buy", "not", "小米") == "，先列说到方伟不买小米的 8 段，新的在前"
+    assert line("sell", "not", "茅台", "段永平") == "，先列说到段永平不卖茅台的 8 段，新的在前"
+    assert line("buy", "price", "腾讯") == "，先列说到方伟买没买腾讯的 8 段，写着价的在前"
+    assert line("hold", "cost", "腾讯") == "，先列说到方伟有没有拿腾讯的 8 段，写着成本的在前"
+    assert line("buy", "date", "Meta") == "，先列说到方伟买没买 Meta 的 8 段，写着日子的在前"
 
 
 def test_the_ones_that_never_mention_it_are_listed_apart():
