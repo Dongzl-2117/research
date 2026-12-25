@@ -141,13 +141,11 @@ RECENT_WORDS = ("最近", "近期", "最新", "目前", "现在", "这周", "本
 TIMELINE_WORDS = (
     "梳理", "变化", "演变", "历史", "时间线", "按时间", "历年", "这些年", "一直", "前后", "脉络", "怎么变",
 )
-AUTHOR_INTENT = ("哪些作者", "哪位作者", "各位作者", "哪几位", "谁")
-# 「竞争对手是谁」「赚的是谁的钱」问的是公司的事，不是哪位作者谈过。
-_NOT_AUTHORS = re.compile(
-    r"(?:对手|同行|客户|用户|顾客|供应商|股东|老板|创始人|董事长|总裁|高管|管理层|ceo)"
-    r"(?:们|都|主要|到底|究竟|现在|有|是)*谁"
-    r"|谁的(?:钱|生意)|[赚挣]的?(?:是|了)?谁"
-    r"|谁是(?:它|他们|公司)?的?(?:最大的?|主要)?(?:竞争)?(?:对手|客户|股东|老板)", re.I)
+AUTHOR_INTENT = ("哪些作者", "哪位作者", "各位作者", "哪几位")
+# 「谁看好拼多多」「谁写过茅台」问的是哪位作者；「竞争对手是谁」「赚的是谁的钱」「两家谁的护城河更深」「谁说了算」不是。
+_WHO_SAYS = re.compile(
+    r"谁(?=[^，。？?\s]{0,6}?(?:看[好空多淡]|怎么看|看法|观点|写|谈|聊|讲|说(?!了算|服)|提[到过起]|推荐|关注|认为|觉得|评价|分析|研究"
+    r"|重仓))")
 
 K1 = 1.2
 B = 0.4
@@ -1143,7 +1141,7 @@ def analyze(
         keep = {id(t) for t in sorted(originals, key=lambda t: t.idf, reverse=True)[:12]}
         terms = [t for t in terms if t.kind == "expansion" or id(t) in keep]
     content = [t for t in terms if t.kind in ("word", "phrase")]
-    author_intent = any(word in _NOT_AUTHORS.sub("", raw) for word in AUTHOR_INTENT)
+    author_intent = any(word in raw for word in AUTHOR_INTENT) or _WHO_SAYS.search(raw) is not None
     return Query(
         raw=raw,
         terms=terms,
@@ -1779,16 +1777,16 @@ def picked_by_company(
     conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict],
 ) -> list[Fragment]:
     """同 told_by_company，给的是模型通读财报、替这几样挑好存着的原话（filings.on_subjects）：一份文件一段，英文的配着
-    中文。没挑过的公司、问的几样在点名的那几份里没挑全的是空的，照规则找；要好几年的也是。
+    中文。没挑过的公司、问的几样在点名的那几份里没挑全的，没有它的，照规则找；要好几年的，哪家的都没有。
     """
     asks = _asks_business(conn, query, scope, official, company_rows)
     if asks is None or asks.found.several:
         return []
-    named = {article["id"] for article in asks.articles}
-    words = [one for one in _picked(conn, asks.companies, asks.subjects, asks.things) or ()
-             if one["article_id"] in named]
-    if {one["name"] for one in words} != {subject.name for subject in asks.subjects}:
-        return []
+    named, wanted = {article["id"] for article in asks.articles}, {subject.name for subject in asks.subjects}
+    words: list[dict] = []
+    for company in asks.companies:
+        own = [one for one in _picked(conn, company, asks.subjects, asks.things) or () if one["article_id"] in named]
+        words += own if {one["name"] for one in own} == wanted else ()
     return _quoted(conn, words, asks.articles)
 
 
@@ -1834,21 +1832,30 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     模型通读过它的财报、挑好存着的先用（filings.on_subjects），这几样都没有像样的就不摆，是 None：照规则找到的多半是口号
     （茅台的「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
 
-    没问这些、问了几家、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
+    两三家拿来比的（_side_by_side），一家给一段，照问的先后；只有几家都没有像样的才是 None。
+
+    没问这些、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
     读不下去。不进排序，摆在哪由搜索页定。
     """
-    if len(query.companies) != 1 or query.authors or query.author_intent:
+    if not query.companies or query.authors or query.author_intent:
         return []
-    said = _unnamed(query.raw, load_company_rows(conn))
+    company_rows = load_company_rows(conn)
+    said = _unnamed(query.raw, company_rows)
+    subjects = business.asked(said)
+    if len(query.companies) > 1:
+        if not subjects or len(query.companies) > OFFICIAL_ON_A_PAGE or not _side_by_side(
+                query.raw, subjects, company_rows):
+            return []
+        each = [in_its_words(conn, replace(query, companies=[company]), scope, official) for company in query.companies]
+        return None if all(own is None for own in each) else [own[0] for own in each if own]
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
-    subjects = business.asked(said)
     if plain.asks_a_number(rest := _besides(said, subjects)):
         return []
     if not subjects:
         return _its_section(conn, query, said, scope, official)
     things = [forms for _weight, forms in _part(query, rest)]
-    words = _picked(conn, query.companies, subjects, things)
+    words = _picked(conn, query.companies[0], subjects, things)
     if subjects == (EARNING,):
         out = _how_it_earns(conn, query, words or (), scope, official, things)
     else:
@@ -1858,6 +1865,22 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
     return None if words == [] and not out else out
+
+
+# 两个公司名中间的字，说的是拿它们来比。\0 是问的那一样（_side_by_side）。
+_JOINED = re.compile(
+    r"[\s、，,/]*+(?:和|与|跟|对比|比|vs\.?|pk)?+[\s、，,/]*+"
+    r"|的?+\0++\s*+(?:和|与|跟|对比|比|vs\.?|pk|[、，,/])\s*+", re.I)
+
+
+def _side_by_side(text: str, subjects: Sequence[Subject], company_rows: list[dict]) -> bool:
+    """几家公司是拿来比的：「京东和拼多多的护城河」「茅台 五粮液 战略」「茅台的护城河比五粮液深吗」。「腾讯投资京东的
+    战略」「拼多多为什么能赢京东」不是。
+    """
+    for subject in subjects:
+        text = subject.asked.sub(lambda match: "\0" * len(match[0]), text)
+    spans = sorted((start, end) for start, end, _company in cached_matcher("aho", company_rows).spans(text))
+    return all(_JOINED.fullmatch(text, end, start) for (_start, end), (start, _end) in pairwise(spans))
 
 
 def _its_section(conn, query: Query, said: str, scope: Scope, official: frozenset[str]) -> list[Fragment]:
@@ -1952,15 +1975,13 @@ def _chosen(conn, words: Iterable[Mapping], articles: Sequence[dict]) -> list[Fr
 
 
 def _picked(
-    conn, companies: Sequence[dict], subjects: Iterable[Subject], things: Sequence[Sequence[str]] = (),
+    conn, company: dict, subjects: Iterable[Subject], things: Sequence[Sequence[str]] = (),
 ) -> list[dict] | None:
     """模型通读这家公司的财报、替这几样挑好存着的几处（filings.on_subjects）；通读过、这几样都没有像样的，是空的。
 
-    没挑过的公司、问了几家的是 None。还问了哪一块业务的（things），只要讲到它的，都没讲到也是 None。
+    没挑过的公司是 None。还问了哪一块业务的（things），只要讲到它的，都没讲到也是 None。
     """
-    if len(companies) != 1:
-        return None
-    words = on_subjects.of(conn, int(companies[0]["id"]), {subject.name for subject in subjects})
+    words = on_subjects.of(conn, int(company["id"]), {subject.name for subject in subjects})
     if words is None or not things:
         return words
     return [one for one in words if business.mentions(f"{one['said']}{one['zh']}", things)] or None
@@ -2073,8 +2094,11 @@ def _filings_ahead(
     那一处（_kept_about）。问怎么赚钱、对手是谁这些的，摆它自己讲生意的那几句：模型挑好存着的先用（picked_by_company），没有的
     照规则找（told_by_company）。点名要看招股书、投资者问答这些的，摆那几份（_papers_ahead），最多 papers 份。
     """
-    told = picked_by_company(conn, query, scope, official, company_rows) or [
-        _in_its_words(rows, said) for rows, said in told_by_company(conn, query, scope, official, company_rows)]
+    told = picked_by_company(conn, query, scope, official, company_rows)
+    answered = {series(own.title)[0] for own in told}
+    if not told or len(query.companies) > len(answered):
+        told += [_in_its_words(rows, said) for rows, said in told_by_company(conn, query, scope, official, company_rows)
+                 if series(rows[0]["title"])[0] not in answered]
     if told := [*told, *_where_from(conn, query, scope, official, company_rows)]:
         return told, True
     if (said := plain.reported(query.raw)) != query.raw:  # 「赚了多少钱」照「利润」找
@@ -2313,7 +2337,7 @@ def _part(query: Query, part: str) -> Groups:
 
     def asked_for(term: Term) -> bool:
         at = text.find(term.text.casefold())
-        return term.kind in ("word", "phrase") and not _outside(query, term) and (
+        return term.kind in ("word", "phrase") and not term.aside and not _outside(query, term) and (
             at < 0 or bool(left[at:at + len(term.text)].strip()))
 
     groups = replace(query, terms=[term for term in query.terms if asked_for(term)]).snippet_groups()

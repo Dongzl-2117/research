@@ -419,6 +419,13 @@ def test_questions_about_what_people_think_leave_filings_out(conn, site, setting
         assert found.fragments and SOURCE not in {item.source_id for item in found.fragments}, text
         read = retrieval.retrieve(conn, text, everyone, sources).passages
         assert read and SOURCE not in {item.source_id for item in read}, text
+    # 「谁」问的是哪家公司的，不算问作者。
+    rows = load_company_rows(conn)
+    for words, authors in {
+        "谁最看好泡泡玛特": True, "谁写过泡泡玛特": True, "哪几位聊过泡泡玛特": True,
+        "泡泡玛特和腾讯谁的存货更多": False, "泡泡玛特的竞争对手是谁": False, "泡泡玛特和商场谁说了算": False,
+    }.items():
+        assert retrieval.analyze(conn, words, sources, company_rows=rows).author_intent is authors, words
     # 打开一份财报、只在这一份里找，照样找得到。
     filing = Scope(source_ids=everyone.source_ids, article_id=_ids(conn)["2026-09-30:Q"])
     assert retrieval.search_fragments(conn, "哪些作者谈过存货周转天数", filing, sources, limit=5).fragments
@@ -1058,8 +1065,11 @@ def test_a_plain_search_puts_the_company_after_three_authors(conn, site, setting
 
     assert own("泡泡玛特的竞争对手") == own("泡泡玛特 绿叶积木 竞争") == [rivals]
     assert own("泡泡玛特最大的风险是什么") == [risk.replace("\n\n", "\n")]
-    # 没问这些、问了两家、问的是作者怎么看、还问了它没讲到的。
-    assert not any(map(own, ("泡泡玛特", "泡泡玛特的存货", "泡泡玛特和腾讯的竞争对手", "方伟说的泡泡玛特竞争对手",
+    # 「有哪些」「强吗」没有另外问别的。
+    for words in ("泡泡玛特面临哪些竞争对手", "讲讲泡泡玛特的竞争对手，强不强", "泡泡玛特的竞争对手厉害吗"):
+        assert own(words) == [rivals], words
+    # 没问这些、几家不是拿来比的、问的是作者怎么看、还问了它没讲到的。
+    assert not any(map(own, ("泡泡玛特", "泡泡玛特的存货", "腾讯投资泡泡玛特的竞争对手", "方伟说的泡泡玛特竞争对手",
                              "泡泡玛特在美国的竞争对手")))
 
 
@@ -1283,6 +1293,56 @@ def test_the_answers_picked_ahead_come_first(conn, site, settings):
     pick(("战略", year, copies, ""))
     assert own("的发展战略") == [] and own("的竞争对手") is own("的风险") is None
     assert named("财报 竞争对手") == [(year, rivals, ())]
+
+
+def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
+    """「泡泡玛特和腾讯的护城河」：一家摆一段，照问的先后，挑好存着的先用，没挑过的那家照规则找。"""
+    _annual_that_tells(site)
+    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
+    strong = next(text for name, text in ABOUT_ITSELF.items() if name.endswith("竞争力分析")).replace("\n\n", "\n")
+    filed = {
+        (row["name_zh"], row["external_id"].split(":", 1)[1]): (row["id"], row["company"]) for row in conn.execute(
+            "SELECT a.id, a.external_id, c.id AS company, c.name_zh FROM articles a"
+            " JOIN article_mentions m ON m.article_id = a.id JOIN companies c ON c.id = m.company_id"
+            " WHERE a.source_id = %s AND m.depth = 'title'", (SOURCE,))}
+
+    def pick(name: str, *words: tuple[str, str, str]) -> None:
+        """替这家挑好存着的几处：（哪一样, 哪一期, 原话）。"""
+        in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
+            "company_id": filed[name, "2025-12-31:FY"][1], "version": 1, "filings": [], "status": "ok", "stats": {},
+            "words": [{"name": subject, "article_id": filed[name, period][0], "ord": 40, "title": "", "text": "",
+                       "said": said, "zh": ""} for subject, period, said in words]})
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    def named(words: str) -> list[tuple[int, str]]:
+        return [(article_id, said) for article_id, said, _zh in _asked_for(conn, settings, words)]
+
+    ours, theirs = "由自己的设计师长期打磨", "别家难以复制"
+    sold = "增加。毛利率 45%"
+    pick("泡泡玛特", ("长处", "2025-12-31:FY", ours), ("长处", "2026-09-30:Q", sold))
+    assert len(own("泡泡玛特的护城河")) == 2
+    whole = f"公司签下的形象{ours}，{theirs}。"
+    for words in ("泡泡玛特和腾讯的护城河", "泡泡玛特、腾讯 护城河", "泡泡玛特的护城河比腾讯深吗",
+                  "泡泡玛特和腾讯谁的护城河更深", "对比泡泡玛特和腾讯的护城河", "泡泡玛特跟腾讯的护城河有什么区别"):
+        assert own(words) == [whole, strong], words
+    assert own("腾讯和泡泡玛特的护城河") == [strong, whole]
+    # 名字中间写着别的的，不是拿来比。没说问哪一样的、一口气问四家的，也不摆。
+    for words in ("腾讯投资泡泡玛特的护城河", "泡泡玛特为什么能赢腾讯", "泡泡玛特和腾讯", "泡泡玛特和腾讯有什么区别",
+                  "泡泡玛特、腾讯、苹果、美团的护城河"):
+        assert own(words) == [], words
+
+    # 点名要财报的，一家有挑好的就用它的，没有的那家照规则找。
+    year, other = filed["泡泡玛特", "2025-12-31:FY"][0], filed["腾讯", "2025-12-31:FY"][0]
+    both = "泡泡玛特和腾讯财报 护城河"
+    assert {(year, whole), (other, strong)} <= set(named(both)) and (year, strong) not in named(both)
+    pick("腾讯", ("长处", "2025-12-31:FY", theirs))
+    assert {(year, whole), (other, whole)} <= set(named(both)) and (other, strong) not in named(both)
+
+    # 通读过、没有像样的那家空着；两家都没有的，照规则找到的也不拿来顶。
+    pick("腾讯")
+    assert own("泡泡玛特和腾讯的护城河") == [whole] and own("泡泡玛特和腾讯的竞争对手") is None
 
 
 def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):

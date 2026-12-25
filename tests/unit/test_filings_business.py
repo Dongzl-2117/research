@@ -287,6 +287,23 @@ def test_the_biggest_the_main_and_the_present_ask_nothing_more(question):
     assert not business.besides(question, business.asked(question)).replace("是什么", "").replace("有哪些", "").strip()
 
 
+@pytest.mark.parametrize("question", [
+    "护城河有多深", "护城河稳固吗", "护城河更深", "护城河变浅了", "战略清晰吗", "战略有什么区别", "护城河 对比",
+    "风险可控吗", "风险有多大", "面临哪些风险", "存在什么风险", "讲讲护城河", "护城河排个序"])
+def test_judging_comparing_and_telling_ask_nothing_more(question):
+    """「护城河有多深」问的就是护城河，没有另外问「多深」。"""
+    left = business.besides(question, business.asked(question))
+    assert len(left) == len(question) and not left.replace("有什么", "").replace("哪些", "").replace("什么", "").strip()
+
+
+@pytest.mark.parametrize(("question", "left"), [
+    ("护城河是物流吗", ["是物流吗"]), ("更大的市场 战略", ["更大的市场"]), ("护城河 会员", ["会员"]),
+    ("有多深", ["有多深"]),  # 五样一样也没问，这句话在问什么不归它管
+])
+def test_a_thing_asked_with_a_judgement_stays(question, left):
+    assert business.besides(question, business.asked(question)).split() == left
+
+
 def test_words_of_the_thing_itself_stay():
     left = business.besides("海外 最大的风险", business.asked("海外 最大的风险"))
     assert left.split() == ["海外"]
