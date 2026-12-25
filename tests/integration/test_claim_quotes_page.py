@@ -52,7 +52,7 @@ CHINESE = ["广告团队搬了一层楼。", "腾讯的广告涨价涨不动了�
 @pytest.fixture
 def small_model():
     """假的小模型：说涨价的给高分，说得越具体越高。"""
-    def scorer(_question, passages):
+    def scorer(_question, passages, _within):
         return lambda: [5.0 + ("加载率" in one or "视频号" in one) if "涨价" in one else -3.0 for one in passages]
     rerank.use_scorer(scorer)
     yield
