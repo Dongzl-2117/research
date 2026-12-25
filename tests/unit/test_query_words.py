@@ -16,6 +16,7 @@ from researchlib.query_words import (
     compared,
     crossings,
     half_of,
+    in_figures,
     means_something,
     named,
     on_today,
@@ -606,6 +607,7 @@ def _said(*texts: str) -> tuple[list[Piece], str]:
     ((",", "卖", "什么"), False),
     ((",", "为什么", "能", "卖", "这么", "贵"), False),
     (("怎么", "把", "货", "卖", "到", "海外"), False),
+    ((",", "一年", "卖", "多少"), False),
     # 「好不好卖」「不愁卖」说的是货。
     (("还", "好", "不好", "卖"), False),
     (("为什么", "不", "愁", "卖"), False),
@@ -649,6 +651,18 @@ def test_a_word_asked_in_two_halves_is_put_back_together(typed, read):
 ])
 def test_asking_to_be_recommended_articles_is_asking_for_what_they_are_about(typed, read):
     assert unwrapped(typed) == read
+
+
+@pytest.mark.parametrize(("typed", "read"), [
+    ("泡泡玛特一年赚多少钱", "泡泡玛特 利润"), ("拼多多赚了多少", "拼多多 利润"),
+    ("海底捞一家店能赚多少", "海底捞一家店 利润"), ("外卖一单亏多少", "外卖一单 亏损"),
+    ("B站还亏多少钱？", "B站 亏损？"), ("泡泡玛特一年卖多少钱", "泡泡玛特 收入"),
+    # 问的是够不够、卖出多少件，或者没说是一年卖多少（「一个卖多少钱」问的是价钱）。
+    ("赚多少钱才算够", "赚多少钱才算够"), ("瑞幸一天卖多少杯", "瑞幸一天卖多少杯"),
+    ("拉布布一个卖多少钱", "拉布布一个卖多少钱"), ("亏损多少", "亏损多少"), ("靠什么赚钱", "靠什么赚钱"),
+])
+def test_how_much_is_earned_is_looked_for_as_it_is_written(typed, read):
+    assert in_figures(typed) == read
 
 
 def test_how_much_is_not_read_as_part_of_the_next_word():

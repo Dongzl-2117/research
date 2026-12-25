@@ -5075,18 +5075,27 @@ def filter_passages(scored: list[Passage], query: Query, official: frozenset[str
     return ranked if query.overview else _past_threshold(ranked, 0.12, 10, official)
 
 
+# 译文最高的一块有原文最高那块的几成分，就用译文。
+TRANSLATED_ENOUGH = 0.5
+
+
 def _one_language(passages: list[Passage]) -> list[Passage]:
-    """一篇只用一种语言的片段：英文文章原文块和译文块都召回时，取这篇得分最高那一块的语言。图片文字块另算。"""
-    best: dict[int, int] = {}
-    for passage in sorted(passages, key=lambda p: p.score, reverse=True):
-        group = _lang_group(passage.ord)
-        if group == OCR_ORD_BASE:
-            continue
-        best.setdefault(passage.article_id, group)
-    return [
-        p for p in passages
-        if _lang_group(p.ord) == OCR_ORD_BASE or best.get(p.article_id, _lang_group(p.ord)) == _lang_group(p.ord)
-    ]
+    """一篇只用一种语言的片段：英文文章原文块和译文块都召回时用译文，图片文字块另算。
+
+    以前哪种分高用哪种。人名的英文写法也找（people.CALLED）以后，写着「Musk」的原文和写着「马斯克」的译文分差不多，
+    碰巧原文高一点，摆出来的就是一页英文。译文没写到问的那几个字的（搜「Aggregation Theory」，译文里是「聚合理论」）
+    照旧用原文。
+    """
+    best: dict[tuple[int, int], float] = defaultdict(float)
+    for passage in passages:
+        key = passage.article_id, _lang_group(passage.ord)
+        best[key] = max(best[key], passage.score)
+
+    def used(article_id: int) -> int:
+        translated = best.get((article_id, TRANSLATION_ORD_BASE), 0.0)
+        return TRANSLATION_ORD_BASE if translated > best.get((article_id, 0), 0.0) * TRANSLATED_ENOUGH else 0
+
+    return [p for p in passages if _lang_group(p.ord) in (OCR_ORD_BASE, used(p.article_id))]
 
 
 def build_fragments(passages: list[Passage], gap_rows: dict[tuple[int, int], dict] | None = None) -> list[Fragment]:

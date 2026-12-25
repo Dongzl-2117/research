@@ -1257,6 +1257,25 @@ def test_a_person_whose_name_sits_inside_another_persons_name(conn, settings):
         assert found("王兴") == {"外卖要打十年", "两位创始人"} and found("王兴兴") == {"机器人先学走路", "两位创始人"}
 
 
+def test_the_one_in_charge_and_the_sums_are_looked_for_the_way_articles_put_them(conn, settings):
+    """写王兴怎么想的只写「王兴」，写一单赚多少的只写「单均利润」：照读者打的字找，两样都找不到。"""
+    _store(conn, settings, [
+        ("boss", "外卖要打十年", 1, "王兴说竞争不用怕，这门生意要打十年，先把骑手和商家都留住。"),
+        ("firm", "开了一下午会", 2, "美团开了一下午的会，几位老板谁也没说竞争该怎么打，只说预算还要再看。"),
+        ("order", "算一笔账", 3, "外卖的单均利润只有一块钱出头，靠的是一天几千万单。"),
+        ("shop", "关店的理由", 4, "瑞幸的单店利润掉了三成，位置差的先关。"),
+        ("year", "开了多少店", 5, "瑞幸一年多开了几千家，县城里也能看见，排队的都是学生。"),
+        ("english", "芯片公司的账", 6, "Lisa Su 说服务器芯片要看总的用电，便宜的那一颗不一定省钱。"),
+    ])
+    with TestClient(create_app(settings)) as client:
+        def first(text):
+            return client.get("/api/v1/search", params={"q": text, "level": "passage"}).json()["passages"][0]["title"]
+
+        assert first("美团的老板怎么看竞争") == first("王兴怎么看竞争") == "外卖要打十年"
+        assert first("外卖一单赚多少") == "算一笔账" and first("瑞幸一家店一年赚多少") == "关店的理由"
+        assert first("苏姿丰怎么看用电") == "芯片公司的账"
+
+
 def test_a_thing_is_found_under_every_wording_and_side_by_side_counts_in_any_of_them(conn, settings):
     """库里写「安卓」的和写「Android」的各占一半，两种都写的很少：以前只按读者打的那种找，另一半找不到。"""
     from researchlib.retrieval import _beside, analyze
