@@ -1890,15 +1890,18 @@ def _how_it_earns(
 ) -> list[Fragment]:
     """它自己讲钱怎么来的，讲得最明白的一处。
 
-    先看公司页「公司自述」挑好的几处（filings.in_their_words）：几处照「钱怎么来在最前」排，头一处说了谁付钱、按什么收的，
-    比照规则找的清楚，英文的还配着中文。头一处没说的，用替这一问挑好的（picked），再照规则找；「公司自述」的第二处常常只讲
-    其中一块业务，都没有了才用。还问了哪一块业务的（things），看讲到它的那一处。
+    先看替这一问挑好的几处（picked）：说了谁付钱、按什么收的，就用它们。没说的，看公司页「公司自述」挑好的几处
+    （filings.in_their_words）：几处照「钱怎么来在最前」排，头一处说了的，比照规则找的清楚，英文的还配着中文。都没说的，用
+    picked，再照规则找；「公司自述」的第二处常常只讲其中一块业务，都没有了才用。还问了哪一块业务的（things），看讲到它的那
+    一处。
     """
     row = in_their_words.latest(conn, int(query.companies[0]["id"])) or {"words": ()}
+    said = [one if business.charges(one["zh"] or one["said"], things) else None for one in picked]
     words = [one if business.charges(one["zh"] or one["said"], things) else None for one in row["words"]]
     best, second = (words, []) if things else (words[:1], words[1:2])
     articles = _papers_of(conn, query.companies, scope, official, QUOTED_FROM) if any(words) or picked else []
-    return (_chosen(conn, filter(None, best), articles)
+    return (any(said) and _quoted(conn, picked, articles)
+            or _chosen(conn, filter(None, best), articles)
             or _quoted(conn, picked, articles)
             or _told_in_chinese(conn, query, (EARNING,), scope, official, things)
             or _chosen(conn, filter(None, second), articles))

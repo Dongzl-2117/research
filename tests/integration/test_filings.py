@@ -1154,12 +1154,14 @@ def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site,
         pick(*words)
         assert shown("泡泡玛特怎么赚钱") == [rows]
 
-    # 替「怎么赚钱」挑好的那几处（filings.on_subjects），在头一处没说怎么收钱的时候用。
+    # 替「怎么赚钱」挑好的那几处（filings.on_subjects），说了谁付钱、按什么收的先用；没说的，在头一处也没说的时候用。
     at_cost = "Building blocks are sold at cost."
     pick((at_cost, "积木按成本价卖。"), of=on_subjects, name="生意")
     assert shown("泡泡玛特怎么赚钱") == [at_cost, rows] and shown("泡泡玛特 积木 怎么赚钱") == [at_cost]
     pick(collects, does)
     assert shown("泡泡玛特怎么赚钱") == [ROYALTY, rows]
+    pick((at_cost, "积木按成本价卖给经销商。"), of=on_subjects, name="生意")
+    assert shown("泡泡玛特怎么赚钱") == [at_cost, rows]
 
 
 def test_the_answers_picked_ahead_come_first(conn, site, settings):
