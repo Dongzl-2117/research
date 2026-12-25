@@ -745,11 +745,11 @@ def test_one_quote_can_be_taken_off_the_page(conn, client, told, monkeypatch, ca
     page = f"/companies/{company_id(conn)}"
     choosing(monkeypatch, told["asked"], *PICKED, ("以顾客为中心", SLOGAN))
     assert in_their_words.main([]) == 0 and SLOGAN in client.get(page).text
-    take = ["--company", NAME, "--drop", "以顾客为中心"]
+    take = ["--drop", f"{NAME}:以顾客为中心"]
     with pytest.raises(SystemExit):
         in_their_words.main(take)  # 没写是「公司自述」还是「公司说」
     with pytest.raises(SystemExit, match="没有以客为尊，摆着的是：使用费占比、关掉的门店、不压货、以顾客为中心"):
-        in_their_words.main(["--only", "words", "--company", NAME, "--drop", "以客为尊"])
+        in_their_words.main(["--only", "words", "--drop", f"{NAME}:以客为尊"])
     capsys.readouterr()
     assert in_their_words.main(["--only", "words", *take]) == 0
     assert capsys.readouterr().out == f"公司自述：{NAME}拿掉以顾客为中心，还剩 3 处：使用费占比、关掉的门店、不压货\n"

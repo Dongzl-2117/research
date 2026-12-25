@@ -834,20 +834,23 @@ def main(argv: list[str] | None = None) -> int:
         help="不挑，只给英文的配中文（平常挑完自己会补）；加 --force 是全部重译，再加 --draft 是另存一份试译")
     parser.add_argument("--force", action="store_true", help="挑过的也重挑")
     parser.add_argument(
-        "--drop", action="append", default=[], metavar="小标题",
-        help="不挑，把一家（--company）摆着的这一处拿掉，别的几处照旧，不调模型；写明是哪一样（--only）")
+        "--drop", nargs="+", default=[], metavar="公司:小标题",
+        help="不挑，把摆着的这几处拿掉，别的几处照旧，不调模型；写明是哪一样（--only）")
     llm_batch.add_arguments(parser, "挑")
     args = parser.parse_args(argv)
     llm_batch.check_arguments(args)
     settings = Settings.from_env()
     wanted = [parts[args.only]] if args.only else list(parts.values())
     if args.drop:
-        if len(args.company) != 1 or not args.only:
-            parser.error("--drop 一次一家：写明 --company 和 --only")
+        if not args.only:
+            parser.error("--drop 写明是哪一样（--only）")
+        gone: dict[str, list[str]] = {}
+        for company, _, name in (one.partition(":") for one in args.drop):
+            gone.setdefault(company, []).append(name)
         with prepare(settings) as conn:
-            stays = drop(conn, wanted[0], args.company[0], args.drop)
-        print(f"{wanted[0].title}：{args.company[0]}拿掉{'、'.join(args.drop)}，还剩 {len(stays)} 处："
-              f"{'、'.join(stays)}")
+            for company, names in gone.items():
+                stays = drop(conn, wanted[0], company, names)
+                print(f"{wanted[0].title}：{company}拿掉{'、'.join(names)}，还剩 {len(stays)} 处：{'、'.join(stays)}")
         return 0
     if args.promote:
         with prepare(settings) as conn:

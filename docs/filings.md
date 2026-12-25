@@ -398,7 +398,7 @@ Zhilin 12-25：「财报是提供了解公司信息的 而不是只提供数据 
 - **花多少**：钱九成花在思考上。「公司自述」一家三美分，「公司说」一家两美分，12-25 有财报的 64 家全部挑一遍两样大约 3 美元，十五到二十分钟（`--dry-run` 报数）；平常一家出一期新财报五美分。只跑一样用 `--only words`、`--only theses`。
 - **改提示词**：`VERSION` 加一，推到分支上，先不合并。经飞书请 Mac mini 另开一个临时容器跑分支上的代码，上线换容器碰不到它：`cd ~/research && curl -fsS https://codeload.github.com/Dongzl-2117/research/tar.gz/<提交号> | docker compose run --rm -T --no-deps -e RESEARCH_LLM_CONCURRENCY=16 app sh -c "mkdir -p /tmp/t && tar xz -C /tmp/t --strip-components=1 && export PYTHONPATH=/tmp/t/src && python -m researchlib.filings.in_their_words --draft --limit 100 --workers 16 --company 开市客 --company 贵州茅台"`。试挑的存成 draft，页面不显示，`GET /api/v1/companies/{id}/words?status=any` 看，断了再跑一次接着挑，挑过的要重挑加 `--force`。逐处读：换成同行还成立吗，读完说得清钱从哪来吗，中文顺不顺。
 - **摆上页面**：读过的用同一条命令换成 `--promote`（不调模型），把各家最近一份试挑的改成 ok，摆出来的就是读过的那几处。别合并以后让它自己重挑：同一份说明每次挑出来的不一样，没人读过。写上 `--company`：不写的话，读过觉得不如原来那份的也一起摆上去。试挑过、没摆上去的，每晚那一步不再挑它，留着原来那份，等出了新财报再说。
-- **只拿掉一处**：别的几处都好，有一处是凑数的：`--only words --company 网易 --drop 自研游戏下滑`，不调模型，原来那份留着。重挑一遍，好的那几处也跟着变。
+- **只拿掉一处**：别的几处都好，有一处是凑数的：`--only words --drop 网易:自研游戏下滑`，不调模型，原来那份留着。重挑一遍，好的那几处也跟着变。
 - 每挑一次写一行，旧的留着；这一次挑坏了，把那一行的 `status` 改成 `draft` 就退回上一份。财报重转以后段落挪了位置的，照存着的那一段原文找现在的位置（`chunks.moved_links`）。
 
 ## 问库怎么用
