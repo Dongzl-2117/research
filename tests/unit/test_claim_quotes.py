@@ -67,3 +67,11 @@ def test_one_paragraph_of_a_translation_pairs_up_sentence_by_sentence():
         ("Rain does not matter.", "下不下雨不要紧。")]
     # 没译出来、还放着英文的那一段不要。
     assert qc.sentence_pairs(source, source) == []
+
+
+def test_a_busy_machine_is_asked_twice(monkeypatch):
+    """有一句没读完就再读一次，还不行这一条先不换，等下一晚。"""
+    turns = [[1.0, None], [1.0, 2.0], [3.0, None], None]
+    monkeypatch.setattr(cq.rerank, "begin", lambda _claim, _part: lambda: turns.pop(0))
+    assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) == [1.0, 2.0]
+    assert cq._read("开市客靠会员费赚钱。", ["甲", "乙"]) is None and not turns

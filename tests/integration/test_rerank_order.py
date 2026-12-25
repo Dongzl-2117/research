@@ -27,7 +27,7 @@ ASIDE = "上周去了一趟仓储会员店，停车场很大，烤鸡卖得很�
 class Reader:
     """假的小模型：读到的话里写着哪个词就给几分，没写的 0 分。asked 记下它读到的问题。"""
 
-    def __init__(self, **marks: float) -> None:
+    def __init__(self, **marks: float | None) -> None:
         self.marks, self.asked = marks, []
 
     def __call__(self, question, passages, _within=None):
@@ -69,6 +69,10 @@ def test_the_page_follows_what_the_model_read(library):
     rerank.use_scorer(reader)
     assert search() == [aside, literal, answer]
     assert set(reader.asked) == {ASKED}
+    # 机器忙、没读完的那段留在原来的位置，读完的两段照样排。
+    rerank.use_scorer(Reader(停车场=None, 会员费=-2.0))
+    assert search() == [literal, answer, aside]
+    rerank.use_scorer(reader)
     # 只在一篇里找的，要的是每一处，不读。
     reader.asked.clear()
     assert search(article=str(answer)) and not reader.asked

@@ -479,7 +479,7 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
 
 
 def _read_again(laid: list, official: set[str], question: str, names=(), groups=()) -> list:
-    """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装、没读完，先后不变。
+    """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装的先后不变。
 
     读的就是读者先看到的这几句，后面收着的不算。一段值多少：它的分，加这段讲没讲生意的分（TELLS），减原来名次的对数，
     排得越靠后，要好出越多才换得到前面。拿没教过它的 44 个问题比过，见 docs/retrieval.md「小模型再读一遍」。
@@ -492,7 +492,10 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
     read = rerank.begin(question, [_beside_title(laid[place][0], laid[place][1].text) for place in places])()
     if read is None:
         return laid
-    laid, marks = list(laid), dict(zip(places, read, strict=True))
+    # 机器忙、到时候没读完的几段留在原来的位置，读完的几段在它们中间排。
+    turn = {place: number for number, place in enumerate(places)}
+    laid, marks = list(laid), {place: mark for place, mark in zip(places, read, strict=True) if mark is not None}
+    places = list(marks)
 
     def says_nothing(place: int) -> bool:
         fragment, shown = laid[place]
@@ -501,8 +504,8 @@ def _read_again(laid: list, official: set[str], question: str, names=(), groups=
 
     def better_first() -> list[int]:
         worth = {
-            place: marks[place] + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + number)
-            for number, place in enumerate(places)
+            place: marks[place] + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + turn[place])
+            for place in places
         }
         return sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
 
