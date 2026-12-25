@@ -99,6 +99,16 @@ def test_parse_digest_ignores_text_after_the_object():
     reply = '{"summary": "看好", "points": [], "tags": []}\n{"note": "补充"}'
     assert parse_digest(reply)["summary"] == "看好"
 
+
+def test_parse_digest_drops_tags_that_spilled_into_the_points():
+    """模型交回的 JSON 串了行，标签那一项写进了要点（12-25 抽 811 篇有 3 篇）：从那里切断。"""
+    spilled = r'{"summary": "看好", "points": ["一", "加息。\".], \"tags\": [\"白酒", "消费"], "tags": []}'
+    assert parse_digest(spilled)["points"] == ["一", "加息。"]
+    whole = r'{"summary": "看好", "points": ["一", "tags\":[\"白酒", "消费"], "tags": []}'
+    assert parse_digest(whole)["points"] == ["一"]
+    assert parse_digest('{"summary": "看好", "points": ["给 tags 起名", "二"]}')["points"] == ["给 tags 起名", "二"]
+
+
 def test_parse_digest_repairs_unescaped_quotes():
     """字符串里的英文双引号没转义（12-09 夜间 10 篇都是这样）：补上转义再读，引号照原样留在字里。"""
     reply = '{"summary": "他说"护城河"很深，"Mellanox"那笔收购最关键", "points": ["看"规模"效应"], "tags": []}'

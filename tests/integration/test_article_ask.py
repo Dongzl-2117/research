@@ -142,16 +142,9 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
             (4, "latepost", "车企想自己造电芯，宁德时代的老客户走了一家。"),
         ):
             _store(conn, settings, source, day, title=f"宁德时代第 {day} 篇", body=body * 9)
-        company = conn.execute("SELECT id FROM companies WHERE name_zh = '宁德时代'").fetchone()["id"]
-        conn.execute(
-            "INSERT INTO company_views(article_id, company_id, about, judgment, stance, content_hash, prompt_version)"
-            " SELECT id, %s, true, '毛利率还会往上走', 'positive', content_hash, 1 FROM articles WHERE id = %s",
-            (company, alone),
-        )
-        conn.commit()
         more = rows(alone)
     assert [text for _link, _here, text in more] == [
-        "这篇讲的是什么道理？", "方伟对宁德时代的看法怎么变的", "关于宁德时代，几位作者在争什么", "挑这篇的毛病",
+        "这篇讲的是什么道理？", "方伟对宁德时代的看法怎么变的", "关于宁德时代，几位作者在争什么",
     ]
     # 点过去搜索页上那一句已经填好，看过再交；这一页自己不开写。
     assert all(link.startswith("/search?form=") and not here for link, here, _text in more[1:])

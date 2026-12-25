@@ -1,4 +1,4 @@
-from researchlib.claims import claim_side, reversed_trend_title, source_quote
+from researchlib.claims import reversed_trend_title, source_quote
 from researchlib.company_candidates import candidates
 from researchlib.company_seed import SEEDS
 from researchlib.mentions import CompanyMatcher, mentions_for_document
@@ -44,10 +44,6 @@ def test_opposed_views_and_fabricated_evidence_do_not_change_into_consensus():
     assert saved["for"] == [1] and saved["against"] == [2]
     assert saved["evidence"] == ["v1：" + views[0]["quote"], "v2：" + views[1]["quote"]]
     assert "99%" not in str(saved["evidence"])
-    assert claim_side("销量同比增长", "销量同比减少") == "oppose"
-    assert claim_side("今年毛利率将上升", "明年毛利率将下降") == "unclear"
-    assert claim_side("销量同比增长", "销量环比下降") == "unclear"
-    assert claim_side("渠道库存下降", "渠道库存增长将拖累利润") == "oppose"
 
 
 def test_company_symbol_aliases_and_unreviewed_candidates_remain_separate():
@@ -63,11 +59,6 @@ def test_company_symbol_aliases_and_unreviewed_candidates_remain_separate():
     items = candidates(rows, companies, ["合成企业", "腾讯"])
     assert {item["candidate"] for item in items} == {"03456.HK", "合成企业"}
     assert all(item["articles"] == 2 and item["sources"] == ["s1", "s2"] for item in items)
-
-
-def test_scope_distinguishes_customer_segment_and_forecast_period():
-    assert claim_side("海外毛利率上升", "国内毛利率下降") == "unclear"
-    assert claim_side("去年销量同比增长", "今年销量同比增长") == "unclear"
 
 
 def test_opposite_financial_signs_survive_repost_deduplication():
@@ -102,12 +93,14 @@ def test_overlapping_opposite_theses_keep_each_authors_actual_side():
         assert accepted
         assert {ref for item in accepted for ref in item["sources"]} == {1, 2, 3}
         for item in accepted:
-            assert claim_side(item["title"], item["judgment"]) == "support"
-            for side, expected in (("for", "support"), ("against", "oppose")):
-                assert all(claim_side(item["title"], views[ref - 1]["judgment"]) == expected for ref in item[side])
+            # 两条论点引的文章重叠、方向相反：不能并成一条，也不能沿用另一条的分边。
+            assert item["judgment"].endswith(item["title"])
+            assert (item["for"], item["against"]) == (([1], [2]) if item["title"] == up else ([2, 3], [1]))
 
 
 def test_contrasting_scope_and_conditional_risk_are_kept_in_the_thesis_detail():
+    assert reversed_trend_title("公司毛利率将上升", "原料涨价，公司毛利率将下降")
+    assert not reversed_trend_title("公司毛利率将上升", "产品升级，公司毛利率将提升")
     assert not reversed_trend_title("上半年毛利率上升", "下半年毛利率下降")
     assert not reversed_trend_title("毛利率上升", "如果材料涨价，毛利率下降")
     assert not reversed_trend_title("毛利率上升", "海外毛利率下降")

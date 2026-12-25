@@ -56,7 +56,9 @@ PROMPT = """读下面这篇投资研究文章，只输出一个 JSON 对象，�
 要点的写法：
 - 先写判断，再写作者给出的机制，也就是为什么会这样。机制只写原文给出的理由，不要替作者补。
 - 数字只在支撑判断时引用，照抄原文，不要罗列数据。
-- 原文谈到了风险、推翻判断的条件或要盯的验证指标，就各写成一条；没谈到就不写，不要硬凑。
+- 挑哪几条，只看哪几条最能让读者明白这门生意、这件事，按作者花的笔墨挑。风险和别的内容一样对待：
+  作者把它当正题讲、讲了为什么的，才占一条；顺带提醒的一句、推翻判断的条件、要盯的指标，不单独写，
+  也不要为了显得两面都讲到去补一条。
 只依据原文，原文没有的不要写。开头的 sn、点赞、评论、时间戳不要写进摘要。
 不要给出投资建议，不要写该不该买、目标价或仓位。这是导读，不是建议。"""
 _JSON = re.compile(r"\{.*\}", re.S)
@@ -78,7 +80,22 @@ def parse_digest(text: str) -> dict:
     summary = str(data.get("summary") or "").strip()
     if not summary:
         raise LLMError("摘要为空")
-    return {"summary": summary[:400], "points": _texts(data.get("points"), 6), "tags": _texts(data.get("tags"), 8)}
+    return {"summary": summary[:400], "points": _points(data.get("points")), "tags": _texts(data.get("tags"), 8)}
+
+
+# 模型偶尔把 JSON 的下一项写进要点：「……加息。".], "tags": ["技术泡沫」。从那里起是标签，不是要点。
+_SPILL = re.compile(r'"?[\s.,\]\[]*"?tags"\s*:.*', re.S)
+
+
+def _points(value) -> list[str]:
+    found: list[str] = []
+    for text in _texts(value, 6):
+        kept = _SPILL.sub("", text)
+        if kept:
+            found.append(kept)
+        if kept != text:
+            break
+    return found
 
 
 def _texts(value, limit: int) -> list[str]:

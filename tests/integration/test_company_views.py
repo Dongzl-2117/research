@@ -300,7 +300,7 @@ def test_peer_author_survives_more_than_sixty_closer_same_author_articles(conn, 
     assert len(peers) == 1 and peers[0]["author"] == sources["gudujinhuati"].author
 
 
-def test_old_overlapping_thesis_keeps_support_and_opposition_with_the_title(conn, settings):
+def test_stored_thesis_shows_its_sides_and_drops_a_judgment_against_its_title(conn, settings):
     company_id = _tencent(conn)["id"]
     up = "公司毛利率将上升"
     down = "公司毛利率将下降"
@@ -321,9 +321,9 @@ def test_old_overlapping_thesis_keeps_support_and_opposition_with_the_title(conn
             "INSERT INTO company_views (article_id, company_id, content_hash, prompt_version, judgment, stance, quote)"
             " VALUES (%s, %s, %s, 2, %s, %s, %s)", (article_id, company_id, source, judgment, stance, text),
         )
-    # 旧版把「下降」论点的较长判断和第三位作者的支持移到「上升」标题下。
+    # 旧版把「下降」论点的较长判断拼到了「上升」标题下。谁在哪一边照存的。
     wrong = "供应商的议价能力上升，" + down
-    legacy = [{"title": up, "judgment": wrong, "for": [refs[0], refs[2]], "against": [refs[1]]}]
+    legacy = [{"title": up, "judgment": wrong, "for": [refs[0]], "against": [refs[1], refs[2]]}]
     conn.execute(
         "INSERT INTO company_theses (company_id, views_hash, prompt_version, theses) VALUES (%s, 'old', 3, %s)",
         (company_id, json.dumps(legacy, ensure_ascii=False)),

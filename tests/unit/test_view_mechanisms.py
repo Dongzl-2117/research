@@ -5,7 +5,7 @@ from pathlib import Path
 
 from researchlib import theses as theses_mod
 from researchlib.author_voice import assign_poster_role, is_guest
-from researchlib.claims import claim_side, looks_like_list, plain_cite, quote_ok, same_repost
+from researchlib.claims import looks_like_list, plain_cite, quote_ok, same_repost
 from researchlib.excerpt import view_windows
 from researchlib.ocr import append_ocr, compose_ocr_text
 from researchlib.theses import parse_theses
@@ -126,9 +126,6 @@ def test_list_mention_is_not_about_the_company():
 
 
 def test_price_hike_opposition_is_against_even_if_the_author_is_bullish():
-    assert claim_side("茅台仍有提价空间", "现阶段不宜提价，先看批价") == "oppose"
-    assert claim_side("半托管毛利被关税吃掉", "关税影响有限，Temu 毛利还能守住") == "oppose"
-    assert claim_side("半托管毛利被关税吃掉", "关税把半托管的毛利吃掉了") == "support"
     views = [
         {
             "article_id": 210,
@@ -163,7 +160,8 @@ def test_price_hike_opposition_is_against_even_if_the_author_is_bullish():
     ]
     reply = (
         '{"theses": [{"title": "茅台仍有提价空间", "judgment": "茅台仍有提价空间",'
-        ' "mechanism": "批价撑得住", "views": ["v210", "v267", "v11"]}]}'
+        ' "mechanism": "批价撑得住", "sources": [{"id": "v210", "side": "oppose"}, {"id": "v267", "side": "oppose"},'
+        ' {"id": "v11", "side": "support"}]}]}'
     )
     parsed = parse_theses(reply, views, company="贵州茅台")
     assert parsed and set(parsed[0]["against"]) == {210, 267}
@@ -187,9 +185,9 @@ def test_reposts_count_once_and_overlapping_theses_merge():
     reply = (
         '{"theses": ['
         '{"title": "飞天动销平稳", "judgment": "飞天动销平稳", "mechanism": "批价稳住",'
-        ' "views": ["v498", "v7457", "v3", "v4"]},'
+        ' "for": ["v498", "v7457", "v4"], "against": ["v3"]},'
         '{"title": "飞天动销平稳", "judgment": "飞天动销平稳，批价稳住", "mechanism": "批价稳住",'
-        ' "views": ["v7457", "v3", "v4"]}]}'
+        ' "for": ["v7457", "v4"], "against": ["v3"]}]}'
     )
     parsed = parse_theses(reply, views, company="贵州茅台")
     assert len(parsed) == 1
