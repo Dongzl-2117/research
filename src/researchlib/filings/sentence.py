@@ -58,12 +58,12 @@ def things(
         return []
     words, subject = _placed(said, pieces), list(subject)
     # 一样一样来的时候，这家公司自己的在前：「美的收购库卡值不值」先找库卡。
-    ours = [*ours, *_named_in(said.casefold(), words, [name.casefold() for name in names])]
-    known = [found.span() for rule in (_PLACES, _BUSINESSES) for found in rule.finditer(said)]
+    ours = _whole(said, [*ours, *_named_in(said.casefold(), words, [name.casefold() for name in names])])
+    known = _whole(said, [found.span() for rule in (_PLACES, _BUSINESSES) for found in rule.finditer(said)])
     # 「资本开支」只拿「资本」去找，找来的是客户买系统的「资本性采购」。
     known += [(one.start, one.stop) for one in metric.spans(said)]
-    nouns = [(start, end) for start, end, word, kind in words
-             if word in _SINGLE or len(word) > 1 and kind in _KINDS and not _ABOUT_IT.fullmatch(word)]
+    nouns = _whole(said, [(start, end) for start, end, word, kind in words
+                          if word in _SINGLE or len(word) > 1 and kind in _KINDS and not _ABOUT_IT.fullmatch(word)])
     # 「钠电池」切成「钠」「电池」：挨着的一个字的名词是一起的。
     nouns += [(one[0], two[1]) for one, two in pairwise(words)
               if one[1] == two[0] and one[3] == "n" == two[3] and min(len(one[2]), len(two[2])) == 1
@@ -93,6 +93,13 @@ def _placed(said: str, pieces: Sequence[tuple[str, str]]) -> list[tuple[int, int
             at = start + len(word)
             placed.append((start, at, word, kind))
     return placed
+
+
+def _whole(said: str, spans: Iterable[Span]) -> list[Span]:
+    """占着地名一半的不算：「在海外卖得怎么样」没有说外卖，「推出海外版」没有说出海。"""
+    places = [found.span() for found in _PLACES.finditer(said)]
+    return [(start, end) for start, end in spans
+            if not any(one < start < stop < end or start < one < end < stop for one, stop in places)]
 
 
 def _named_in(text: str, words: Sequence[tuple], names: Iterable[str]) -> list[Span]:

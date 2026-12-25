@@ -14,47 +14,52 @@ import re
 from researchlib import brands
 
 OWNED = """
-腾讯：QQ、企业微信、腾讯云（云业务）、王者荣耀、和平精英
+腾讯：QQ、企业微信、腾讯云（云业务）、王者荣耀、和平精英、混元、WorkBuddy
 阿里巴巴：淘宝=淘天（客户管理、中国零售商业）、天猫（客户管理、中国零售商业）、饿了么=淘宝闪购、盒马=盒马鲜生、菜鸟
 阿里巴巴：阿里云（云智能、云和AI、Alibaba Cloud、Cloud Intelligence）、高德=高德地图、闲鱼、速卖通=AliExpress、Lazada
-阿里巴巴：钉钉、优酷、飞猪、千问=通义千问=Qwen、平头哥
-美团：大众点评、小象超市=小象生鲜、Keeta、美团闪购（闪购）、美团优选
-京东：京喜、七鲜=七鲜超市、达达
+阿里巴巴：钉钉、优酷、飞猪、88VIP、千问=通义千问=Qwen、平头哥
+美团：大众点评、小象超市=小象生鲜、Keeta、美团闪购（闪购）、美团优选、拼好饭、神抢手
+京东：京喜、七鲜=七鲜超市、达达、Joybuy
 百度：萝卜快跑（Apollo Go）、文心一言=文心大模型（文心）、爱奇艺、昆仑芯、百度智能云（智能云）
 网易：网易云音乐（云音乐）、网易有道（有道）、网易严选（严选）、梦幻西游、蛋仔派对、逆水寒、燕云十六声
-小米：米家、SU7、YU7、红米=Redmi
+小米：米家、SU7、YU7、红米=Redmi、玄戒
 快手：可灵=Kling
 小鹏汽车：MONA
-蔚来：乐道
+蔚来：乐道、神玑
 农夫山泉：茶π
-泡泡玛特：Molly、Skullpanda、星星人
-安踏体育：FILA=斐乐、迪桑特=Descente、可隆=Kolon、亚玛芬=Amer Sports
+泡泡玛特：Molly、Skullpanda、星星人、THE MONSTERS
+安踏体育：FILA=斐乐、迪桑特=Descente、可隆=Kolon、亚玛芬=Amer Sports、狼爪=Jack Wolfskin
 海尔智家：卡萨帝=Casarte、GE Appliances=GEA
 美的集团：库卡=KUKA、COLMO、小天鹅、华凌
 格力电器：晶弘
-携程：去哪儿、天巡=Skyscanner
-贝壳：链家、德佑、圣都
+携程：去哪儿、天巡=Skyscanner、Trip.Biz
+贝壳：链家、德佑、圣都、省心租
+拼多多：多多买菜（Duo Duo Grocery）
+立讯精密：莱尼=Leoni
+顺丰控股：鄂州机场=鄂州枢纽
 比亚迪：腾势、方程豹、刀片电池、天神之眼
 宁德时代：麒麟电池、神行电池
 科大讯飞：讯飞星火（星火）
 伊利股份：金典、安慕希、金领冠
-苹果：App Store=AppStore、AirPods、Apple Watch、iPad、Vision Pro、Apple Pay、Mac
+苹果：App Store=AppStore、AirPods、Apple Watch、iPad、Vision Pro、Apple Pay、Mac、AppleCare
 微软：Azure=微软云（智能云、Intelligent Cloud）、LinkedIn=领英、GitHub、Xbox、Copilot、Windows
-微软：Microsoft 365=Office 365（Office）
+微软：Microsoft 365=Office 365（Office）、Dynamics 365、Game Pass=XGP
+微软：动视暴雪=动视=Activision Blizzard
 谷歌：YouTube=油管、谷歌云=Google Cloud=GCP、Waymo、Gemini、TPU、Google Play
 Meta：Instagram、WhatsApp、Reels、Threads、Reality Labs
 亚马逊：AWS=亚马逊云=Amazon Web Services、Prime会员=Amazon Prime（Prime）
-英伟达：CUDA、NVLink、GeForce
-特斯拉：FSD、Optimus=擎天柱、Cybertruck、Megapack
+英伟达：CUDA、NVLink、GeForce、Vera Rubin、Blackwell
+特斯拉：FSD、Optimus=擎天柱、Cybertruck、Megapack、Powerwall、Solar Roof
+台积电：CoWoS（先进封装）
 高通：骁龙=Snapdragon
-超威半导体：EPYC=霄龙、MI300（Instinct）、锐龙=Ryzen
-英特尔：至强=Xeon、Mobileye
+超威半导体：EPYC=霄龙、MI300（Instinct）、锐龙=Ryzen、Helios
+英特尔：至强=Xeon、Mobileye、酷睿=Core Ultra
 博通：VMware
-沃尔玛：山姆=山姆会员店=山姆会员商店=Sam's Club（Sam's）、Flipkart、Walmart+
+沃尔玛：山姆=山姆会员店=山姆会员商店=Sam's Club（Sam's）、Flipkart、Walmart+、VIZIO
 耐克：匡威=Converse、Jordan品牌=Jordan Brand（Jordan）
 可口可乐：雪碧=Sprite、芬达=Fanta、Costa=咖世家
 迪士尼：Disney+、ESPN、Hulu、漫威=Marvel、皮克斯=Pixar
-伯克希尔：GEICO=盖可、BNSF
+伯克希尔：GEICO=盖可、BNSF、PacifiCorp、Clayton Homes=克莱顿房屋、喜诗糖果=喜诗=See's Candies
 """
 
 
