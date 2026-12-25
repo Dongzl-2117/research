@@ -253,7 +253,7 @@ def test_collapse_reposts_gives_the_same_result_as_comparing_one_by_one():
     for _ in range(300):
         views = _repost_cases(rng, rng.randint(0, 30))
         want, swapped = _collapse_one_by_one(views)
-        got = theses_mod._collapse_reposts(views)
+        got = theses_mod._collapse_reposts(views)[0]
         assert [id(view) for view in got] == [id(view) for view in want]
         merged += len(views) - len(want)
         replaced += swapped
@@ -274,7 +274,7 @@ def test_collapse_reposts_compares_against_the_view_that_is_kept_now():
     assert same_repost(first, repost) and same_repost(first, like_first)
     assert not same_repost(repost, like_first) and same_repost(repost, like_repost)
     views = [first, repost, like_first, like_repost]
-    assert theses_mod._collapse_reposts(views) == [repost, like_first]
+    assert theses_mod._collapse_reposts(views) == ([repost, like_first], {10: 5, 5: 5, 20: 20, 30: 5})
     assert _collapse_one_by_one(views) == ([repost, like_first], 1)
 
 
@@ -294,8 +294,9 @@ def test_collapse_reposts_does_not_compare_every_pair(monkeypatch):
     compared = []
     real = theses_mod.same_key
     monkeypatch.setattr(theses_mod, "same_key", lambda left, right: compared.append(1) or real(left, right))
-    kept = theses_mod._collapse_reposts(views)
+    kept, copies = theses_mod._collapse_reposts(views)
     assert len(kept) == 1500 and views[40] in kept and views[700] in kept
+    assert (copies[9001], copies[9002]) == (41, 701)
     assert 2 <= len(compared) < 20
 
 
