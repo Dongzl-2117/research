@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from itertools import takewhile
 from typing import NamedTuple
 
@@ -174,14 +174,19 @@ def besides(text: str, subjects: Iterable[Subject]) -> str:
     return text
 
 
-def charges(text: str, things: Iterable[Sequence[str]] = ()) -> bool:
+def mentions(text: str, things: Iterable[Sequence[str]]) -> bool:
+    """还问了的几样东西（一样几种叫法）都写到了。没问别的也算。"""
+    return all(_writes(text, forms) for forms in things)
+
+
+def charges(text: str, things: Collection[Sequence[str]] = ()) -> bool:
     """说的是谁付钱、按什么收（「我们按每次点击费用向客户收费」），没在说涨跌。中文的才认得出。
 
     things 是还问了的几样东西，一样几种叫法，要在同一句里写到：「可口可乐 浓缩液 怎么赚钱」，讲成品饮料卖给谁、下一句才
     提到浓缩液的不算。
     """
     return not _CHANGED.search(text) and any(
-        _CHARGES.search(one) and all(_writes(one, forms) for forms in things) for one in re.split("[。！？]", text))
+        _CHARGES.search(one) and mentions(one, things) for one in re.split("[。！？]", text))
 
 
 def told(
@@ -191,7 +196,7 @@ def told(
     竞争对手」里的数据中心）：只要写到它们的。没讲的是 None。"""
     called = _called(names)
     every = [one for line in _lines(chunks, subject) for one in _sentences(line, subject, called)
-             if all(_writes(line.title + one.text, forms) for forms in about)]
+             if mentions(line.title + one.text, about)]
     if not every:
         return None
     if subject.listed and (nearest := max(one.place for one in every)) > _CHAPTER:

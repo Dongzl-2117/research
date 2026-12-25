@@ -108,7 +108,7 @@ def conn(settings):
     # 下载和识别结果会串到这一轮。
     connection.execute(
         "TRUNCATE articles, llm_answers, llm_failures, company_theses, company_reports, filing_chinese, filing_words,"
-        " thesis_words, image_fetches, image_texts RESTART IDENTITY CASCADE"
+        " thesis_words, subject_words, image_fetches, image_texts RESTART IDENTITY CASCADE"
     )
     connection.commit()
     # 检索的词频和块数缓存十分钟，是进程级的；每个测试换了一批文章，上一个测试的统计不能沿用。
