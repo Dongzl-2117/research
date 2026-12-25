@@ -301,19 +301,23 @@ def _kind(fragment) -> tuple[bool, bool]:
     return fragment.aside, fragment.beyond
 
 
-def _with_its_words(found, laid: list, own: Sequence, official: frozenset[str]) -> tuple:
+def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset[str]) -> tuple:
     """公司自己讲生意的那一两段（retrieval.in_its_words）放进第一页：（数字跟着改过的 found, 排好的）。
 
     读者来看的是作者怎么讲，公司怎么说自己当一处对照：固定在作者的三段后面，不和别的比分数；作者写到这家公司的不到三段，
     紧跟在它们后面，不混进「没写到它」的那一堆。有两段的，第二段隔开摆（_apart）。它们也算公司的文件，一页一共还是那么几段
     （OFFICIAL_ON_A_PAGE）。一页还是这么多段：同一份文件已经摆着的，换成这一段；没有的，满一页就去掉最后一段。
+
+    own 是 None：通读过它的财报，问的这样没有一处像样的。它的文件里碰上几个词的那几段（问对手，摆的是「中央结算对手」、
+    参股公司的表）都往后放。
     """
-    if not own:
+    if own == []:
         return found, laid
+    own = own or []
     said = {fragment.article_id for fragment in own}
     others = [one for one in laid if one[0].article_id not in said]
     ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:AFTER]
-    room = OFFICIAL_ON_A_PAGE - len(own)
+    room = OFFICIAL_ON_A_PAGE - len(own) if own else 0
     after = []
     for fragment, shown in others:
         if any(fragment is one for one, _shown in ahead):

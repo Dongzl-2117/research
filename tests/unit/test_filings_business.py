@@ -366,6 +366,7 @@ BIG_WORDS = (
     ("向经销商供货，经销商先付款，按季度结算。", [["经销商"], ["广告"]], None),
     ("We aim to maintain our lead.", [["AI"]], None), ("AI drives our advertising.", [["advertis"]], None),
     ("Our advertising grew.", [["advertis"]], 4),
+    ("国际业务由当地团队管。", [["海外", "国际"]], 0), ("非国际财务报告准则利润算法不同。", [["海外", "国际"]], None),
 ])
 def test_what_a_passage_opens_with_is_what_it_tells(text, things, at):
     assert business.opens_with(text, things) == at

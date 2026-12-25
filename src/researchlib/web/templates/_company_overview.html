@@ -84,7 +84,7 @@
         <summary>
           <span class="argue-title">{{ thesis.title }}</span>
           {% if thesis.judgment %}<span class="argue-judgment">{{ thesis.judgment }}</span>{% endif %}
-          {% if thesis.disagreement %}<span class="argue-split"><b>分歧</b>{{ thesis.disagreement }}</span>{% endif %}
+          {% if thesis.disagreement %}<span class="argue-split"><b>{{ "前后说法不一" if thesis.changed_mind else "分歧" }}</b>{{ thesis.disagreement }}</span>{% endif %}
           <span class="argue-who">
             {% if thesis["against"].count or thesis["mixed"].count %}
             {% for side, word in [("for", "认同"), ("against", "不认同"), ("mixed", "两面")] %}
@@ -94,7 +94,8 @@
             <span class="argue-side">{% for name, count in thesis["for"].authors %}{{ name }} <span class="num">{{ count }}</span> 篇{{ "、" if not loop.last }}{% endfor %}</span>
             {% endif %}
             {% if thesis.latest %}<span class="num">最近 {{ thesis.latest }}</span>{% endif %}
-            {% if thesis.shifted %}<span class="argue-shift">{{ thesis.shifted | join("、") }}前后说法不一</span>{% endif %}
+            {% set shifted = thesis.shifted | reject("equalto", thesis.changed_mind) | list %}
+            {% if shifted %}<span class="argue-shift">{{ shifted | join("、") }}前后说法不一</span>{% endif %}
           </span>
         </summary>
         <div class="argue-more">

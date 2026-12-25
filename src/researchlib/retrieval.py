@@ -1749,8 +1749,13 @@ def _asks_business(
     if found is None or found.around:
         return None
     return _BusinessAsked(
-        found, articles, query.companies or [row for row in company_rows if int(row["id"]) == scope.company_id],
-        subjects, [forms for _weight, forms in _part(query, _in_both(rest, found.part))])
+        found, articles, _whom(query, scope, company_rows), subjects,
+        [forms for _weight, forms in _part(query, _in_both(rest, found.part))])
+
+
+def _whom(query: Query, scope: Scope, company_rows: list[dict]) -> Sequence[dict]:
+    """问的是哪几家：写出来的几家；没写的，是正看着的那一家（公司页上的搜索）。"""
+    return query.companies or [row for row in company_rows if int(row["id"]) == scope.company_id]
 
 
 def told_by_company(
@@ -1776,12 +1781,14 @@ def picked_by_company(
     conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict],
 ) -> list[Fragment]:
     """同 told_by_company，给的是模型通读财报、替这几样挑好存着的原话（filings.on_subjects）：一份文件一段，英文的配着
-    中文。没挑过的公司、问的几样没挑全的是空的，照规则找；说了哪一期、要好几年的也是，挑好的不一定是那一期的。
+    中文。没挑过的公司、问的几样在点名的那几份里没挑全的是空的，照规则找；要好几年的也是。
     """
     asks = _asks_business(conn, query, scope, official, company_rows)
-    if asks is None or asks.found.dated or asks.found.several:
+    if asks is None or asks.found.several:
         return []
-    words = _picked(conn, asks.companies, asks.subjects, asks.things) or ()
+    named = {article["id"] for article in asks.articles}
+    words = [one for one in _picked(conn, asks.companies, asks.subjects, asks.things) or ()
+             if one["article_id"] in named]
     if {one["name"] for one in words} != {subject.name for subject in asks.subjects}:
         return []
     return _quoted(conn, words, asks.articles)
@@ -1822,12 +1829,12 @@ def _papers_of(
     return _filings_of(conn, ids, replace(scope, source_ids=within), papers=papers)
 
 
-def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment]:
+def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment] | None:
     """没提「财报」，问一家公司怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险的（「茅台的护城河」）：它自己讲这个的那几句，
     一份文件拼成一段。问怎么赚钱的，后面再给一段它按业务分的收入那几行；问收入构成的，只给那几行。
 
-    模型通读过它的财报、挑好存着的先用（filings.on_subjects），这几样都没有像样的就不摆：照规则找到的多半是口号（茅台的
-    「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
+    模型通读过它的财报、挑好存着的先用（filings.on_subjects），这几样都没有像样的就不摆，是 None：照规则找到的多半是口号
+    （茅台的「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
 
     没问这些、问了几家、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
     读不下去。不进排序，摆在哪由搜索页定。
@@ -1852,7 +1859,7 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
             out = _told_in_chinese(conn, query, subjects, scope, official, things)
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
-    return out
+    return None if words == [] and not out else out
 
 
 def _its_section(conn, query: Query, said: str, scope: Scope, official: frozenset[str]) -> list[Fragment]:
@@ -1872,31 +1879,33 @@ def _its_section(conn, query: Query, said: str, scope: Scope, official: frozense
     own = _about_it(filter(None, _chunks_of(conn, papers).values()), groups, said)
     return [one for one in own if is_chinese(as_filed(one.peak.body)) and not business.empty(
         one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)] or _kept_about(
-        conn, query, [forms for _weight, forms in groups], said, scope, official)
+        conn, query.companies[0], groups, said, _papers_of(conn, query.companies, scope, official, QUOTED_FROM))
 
 
 def _kept_about(
-    conn, query: Query, things: Sequence[Sequence[str]], said: str, scope: Scope, official: frozenset[str],
+    conn, company: Mapping, groups: Groups, said: str, papers: Iterable[dict], *, moves: bool = True,
 ) -> list[Fragment]:
-    """挑好存着的原话里，讲问的那样东西的（things，一样几种叫法），一段，最多两处。
+    """这家公司挑好存着的原话里，讲问的那样东西的，一段，最多两处。papers 是可以摘自哪几份文件，said 是问的那几个字。
+    讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。
 
     有三处存着：公司页的「公司自述」、替怎么赚钱这五样挑的、论点下面的「公司说」。都是模型通读财报挑出来、逐字核过的，英文的
     配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
     """
-    company = int(query.companies[0]["id"])
-    articles = {article["id"]: article for article in _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
+    things = [forms for _weight, forms in groups]
+    articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
-    kept: list[tuple[bool, int, dict]] = []
+    kept: list[tuple[bool, bool, int, dict]] = []
     for table in (in_their_words.TABLE, on_subjects.TABLE, on_theses.TABLE):
-        row = in_their_words.latest(conn, company, table=table) or {"words": ()}
+        row = in_their_words.latest(conn, int(company["id"]), table=table) or {"words": ()}
         for one in row["words"]:
             text = one["zh"] or one["said"]
             # 「公司自述」每处有个小标题，写着它就是在讲它；另外两样的标题是问题、是作者的看法。
             named = table == in_their_words.TABLE and business.mentions(one["name"], things)
-            at = business.opens_with(text, things)
-            if one["article_id"] in articles and one["name"] != RISKS.name and (at is not None or named):
-                kept.append((not named, at or 0, one))
-    best = [one for _unnamed_one, _at, one in sorted(kept, key=lambda one: one[:2])]
+            at, moved = business.opens_with(text, things), in_their_words.moved(one["said"])
+            if one["article_id"] in articles and one["name"] != RISKS.name and (at is not None or named) and (
+                    moves or not moved):
+                kept.append((not named, moved, at or 0, one))
+    best = [one for *_order, one in sorted(kept, key=lambda one: one[:3])]
     also = [one for one in best[1:] if one["article_id"] == best[0]["article_id"] and one["said"] != best[0]["said"]]
     return _quoted(conn, [*best[:1], *also[:1]], list(articles.values()))[:1]
 
@@ -2062,9 +2071,9 @@ def _filings_ahead(
 
     搜的就是财报这份文件的，或者只搜了公司名、作者一篇都没写过它的（alone），先给看它报收入和利润的那几行。问到里面哪一块
     的（「茅台年报 直销」），给公司自己讲它的那几句（filings.topic）；最近那一份没讲的，往前找到讲了的，都没讲的不摆。
-    有一节专讲那门生意的（「京东财报 物流」），先摆那一节（_about_it）。问怎么赚钱、对手是谁这些的，摆它自己讲生意的
-    那几句：模型挑好存着的先用（picked_by_company），没有的照规则找（told_by_company）。点名要看招股书、投资者问答这些的，
-    摆那几份（_papers_ahead），最多 papers 份。
+    有一节专讲那门生意的（「京东财报 物流」），先摆那一节（_about_it）；美股年报那一节是英文，先摆挑好存着、配好中文的
+    那一处（_kept_about）。问怎么赚钱、对手是谁这些的，摆它自己讲生意的那几句：模型挑好存着的先用（picked_by_company），没有的
+    照规则找（told_by_company）。点名要看招股书、投资者问答这些的，摆那几份（_papers_ahead），最多 papers 份。
     """
     told = picked_by_company(conn, query, scope, official, company_rows) or [
         _in_its_words(rows, said) for rows, said in told_by_company(conn, query, scope, official, company_rows)]
@@ -2119,10 +2128,16 @@ def _filings_ahead(
         # 「京东财报 物流」，先看它怎么讲这门生意，再看这一期的数。港股讲业务的几章在年报里，业绩公告里没有。
         _found, articles = asked_filings(conn, query, scope, official, company_rows, papers=(ANNUAL,))
         annual = _chunks_of(conn, [article for article in articles if series(article["title"])[1]][:FILINGS_FIRST])
-        if own := _about_it(filter(None, [*annual.values(), *every.values()]), groups, found.part):
-            seen = {(one.article_id, one.peak.ord) for one in own}
-            shown = [*own, *(one.shown for one in ahead
-                             if one.score >= TOLD and (one.shown.article_id, one.shown.peak.ord) not in seen)]
+        own = _about_it(filter(None, [*annual.values(), *every.values()]), groups, found.part)
+        # 没有这样一节的、那一节是英文的（美股年报），先看挑好存着、配好中文的几处里哪一处在讲它。
+        chinese = {series(one.title)[0] for one in own if is_chinese(as_filed(one.peak.body))}
+        own = [*(one for company in _whom(query, scope, company_rows) if company["name_zh"] not in chinese
+                 for one in _kept_about(conn, company, groups, found.part, articles, moves=False)), *own]
+        if own:
+            shown = []
+            for one in (*own, *(one.shown for one in ahead if one.score >= TOLD)):
+                if all((one.article_id, one.peak.ord) != (had.article_id, had.peak.ord) for had in shown):
+                    shown.append(one)
     return shown, True
 
 

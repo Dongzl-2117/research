@@ -278,6 +278,26 @@ def test_theses_mark_shift_only_when_opposing_statements_can_be_ordered():
     assert shifted() == []
 
 
+def test_one_author_on_both_sides_is_a_change_of_mind_not_a_disagreement():
+    """分歧里点名的两边都是同一位作者，页面上写「前后说法不一」。两边各有别人，或者点到的几篇都在反对，还是分歧。"""
+    views = [
+        _view(1, "作者甲", "positive", 40, judgment="公司毛利率将上升", quote="公司毛利率将上升"),
+        _view(2, "作者甲", "negative", 0, judgment="公司毛利率将下降", quote="公司毛利率将下降"),
+        _view(3, "作者乙", "negative", 5, judgment="原料一直涨价，毛利率守不住", quote="原料一直涨价，毛利率守不住"),
+    ]
+
+    def told(text, against=("v2", "v3")):
+        row = {"theses": [{"title": "公司毛利率将上升", "for": ["v1"], "against": list(against), "disagreement": text}]}
+        result, = theses.present(row, views)
+        assert result["disagreement"] == text
+        return result["changed_mind"]
+
+    assert told("v1 认为毛利率将上升，因为成本回落；v2 认为将下降，因为原料涨价。") == "作者甲"
+    assert told("v1 认为毛利率将上升，因为成本回落；v3 认为将下降，因为原料涨价。") == ""
+    assert told("v2 认为毛利率将下降，因为原料涨价。") == ""
+    assert told("v1 认为将上升；v99 认为将下降。") == ""
+
+
 def test_theses_keep_the_models_sides_and_drop_what_is_about_something_else():
     # views_for 给的是新的在前。空白判断不进输入。
     views = [

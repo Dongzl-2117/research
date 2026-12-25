@@ -1,5 +1,7 @@
 """公司页概览和公司列表的归拢：按作者、按月数判断，画态度图，把论点文字里的内部编号换成读得懂的出处。"""
 
+import re
+
 from researchlib import company_brief as cb
 
 
@@ -139,6 +141,28 @@ def test_overview_shapes_theses_for_the_page():
     assert thesis["href"] == "/companies/7?tab=views&thesis=t1"
     assert ">方伟 2026-10-01</a>认为已经见顶" in str(thesis["disagreement"])
     assert page["brief"]["main"][0]["href"] == "/companies/7?tab=views&author=%E6%96%B9%E4%BC%9F"
+
+
+def test_the_page_names_a_change_of_mind():
+    """两边都是同一位作者的不叫「分歧」，叫「前后说法不一」；下面那句「方伟前后说法不一」就不再说第二遍。"""
+    from researchlib.web.routes import TEMPLATES
+
+    items = [_view(3, "2026-11-01", "positive"), _view(2, "2026-10-01", "negative")]
+    side = {"count": 1, "authors": [("方伟", 1)]}
+    thesis = {
+        "key": "t1", "title": "广告库存还能抬", "judgment": "加载率低，广告库存还能抬", "mechanism": "", "changes": "",
+        "evidence": [], "disagreement": "v2认为已经见顶；v3认为还能抬", "articles": [3, 2], "sources": [],
+        "for": side, "against": side, "mixed": {"count": 0, "authors": []},
+    }
+
+    def lines(changed_mind, shifted):
+        page = cb.overview(items, [{**thesis, "changed_mind": changed_mind, "shifted": shifted}], 7, "2026-11")
+        html = TEMPLATES.env.get_template("_company_overview.html").render(brief={}, theses=page["theses"])
+        return re.findall(r'class="argue-split"><b>(.+?)</b>', html), re.findall(r'class="argue-shift">(.+?)<', html)
+
+    assert lines("方伟", ["方伟"]) == (["前后说法不一"], [])
+    assert lines("方伟", ["方伟", "李四"]) == (["前后说法不一"], ["李四前后说法不一"])
+    assert lines("", ["方伟"]) == (["分歧"], ["方伟前后说法不一"])
 
 
 def test_judgments_filters_by_author_stance_and_thesis():

@@ -68,6 +68,7 @@ PROMPT = """你在帮一位价值投资者整理研究库。读下面这篇文�
            "angles": [{"judgment": "…", "stance": "两面", "quote": "…"}]}}
 规则：
 1. 只写原文明确写出的东西。不要替作者补理由，不要用你自己的知识。正文和「图片里的字」都算原文。
+   英文文章也用中文写，只有 quote 照抄原文。
 2. about：论证确实以这家公司为对象才写 true。举例、打比方、对比但结论在别家、
    行业背景、列名单、顺带一提，写 false，其余字段留空。
 3. judgment：作者对这家公司的核心判断，一两句，保留限定。
@@ -257,6 +258,20 @@ def parse_views(
         missing = "、".join(name for name, company_id in names.items() if found[company_id] is None)
         raise LLMError(f"观点返回的公司名对不上：回了「{'」「'.join(stray)}」，没回「{missing}」")
     return found
+
+
+_HAN = re.compile(r"[一-鿿]")
+IN_CHINESE = "\n（上一次回的有英文句子。除了 quote，全部用中文写。）"
+
+
+def _left_in_english(view: dict | None) -> bool:
+    """判断、理由、角度、风险这些有没有整句没写成中文的。原句照抄英文，不算；「DAU」「Azure」这样几个词的指标也不算。"""
+    if not view:
+        return False
+    angles = view.get("angles") or []
+    said = [view.get("judgment"), view.get("mechanism"), *(view.get("risks") or []), *(view.get("falsifiers") or [])]
+    said += [*(view.get("metrics") or []), *(angle.get(key) for angle in angles for key in ("judgment", "mechanism"))]
+    return any(len(text) > 25 and not _HAN.search(text) for text in said if text)
 
 
 def _bigram_set(text: str) -> set[str]:
@@ -621,17 +636,22 @@ def extract_article(
             note = header
             if len(windows) > 1:
                 note += f"\n（长文已切成 {len(windows)} 块，这是第 {index + 1} 块。只根据这一块写。）"
-            text, model = chat(
-                settings,
-                [
-                    {"role": "system", "content": PROMPT},
-                    {"role": "user", "content": note + "\n\n正文：\n" + window},
-                ],
-                temperature=0.1,
-                usage=usage,
-                json_object=True,
-            )
-            for company_id, view in parse_views(text, names, known, strict=retried is None).items():
+            for remind in ("", IN_CHINESE):
+                text, model = chat(
+                    settings,
+                    [
+                        {"role": "system", "content": PROMPT},
+                        {"role": "user", "content": note + remind + "\n\n正文：\n" + window},
+                    ],
+                    temperature=0.1,
+                    usage=usage,
+                    json_object=True,
+                )
+                views = parse_views(text, names, known, strict=retried is None)
+                # 英文文章偶尔整篇答成英文（一万一千条里 83 条）：当场再问一次，还是英文就照存。
+                if not any(_left_in_english(view) for view in views.values()):
+                    break
+            for company_id, view in views.items():
                 parsed[company_id].append(view)
         found = {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
     written = 0
