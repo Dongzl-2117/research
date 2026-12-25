@@ -663,6 +663,7 @@ def test_a_word_asked_in_two_halves_is_put_back_together(typed, read):
     # 要找的就是「推荐」，或者要的不是文章。
     ("讲推荐算法的文章", "讲推荐算法的文章"), ("推荐系统的文章", "推荐系统的文章"),
     ("方伟推荐过哪些书", "方伟推荐过哪些书"), ("推荐几本书", "推荐几本书"),
+    ("帮我推荐一下好书", "帮我推荐一下好书"),
 ])
 def test_asking_to_be_recommended_articles_is_asking_for_what_they_are_about(typed, read):
     assert unwrapped(typed) == read

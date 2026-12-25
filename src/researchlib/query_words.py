@@ -125,7 +125,7 @@ _TELLS = re.compile(
     rf"[\s，,]*(?:(?P<verb>[讲说聊谈看查找搜问听学想算])(?:[一了]?(?P=verb)(?![题就都也])|{_JUST})"
     rf"|(?:介绍|总结|概括|归纳|梳理|整理|分析|剖析|解释|解读|科普|讲解|说明|列举|列出|[讲说]清楚)"
     rf"(?:{_JUST}|(?!师|框架|方法|工具|报告|能力|[书权费会不得过了的]|(?:一?家|一个)?公司))"
-    rf"|(?:复盘|回顾|盘点|拆解|研究|评价|评估|点评|估算|预测|了解|学习|讨论|普及|推荐|请教){_JUST}"
+    rf"|(?:复盘|回顾|盘点|拆解|研究|评价|评估|点评|估算|预测|了解|学习|讨论|普及|请教){_JUST}"
     r"|举(?:几个|一?个|一些)?例(?:子)?(?:来)?(?:说明|说|讲讲)?|举(?:几个|一?个|一些)(?=.*例子)"
     r"|告诉我|教教?我|请问|请教|你好|您好|问个问题|有个问题)[\s，,：:。]*")
 _WANTS = re.compile(
@@ -819,8 +819,7 @@ def _half_a_name(
     if before:
         return not written(word) or any(piece.single and piece.kind not in "ad" for piece in before)
     return len(after) == 1 and after[0].single and (
-        not written(word)
-        or after[0].kind != ADVERB_TYPE and after[0].text not in SAYS_HOW | SORTS | PLACES)
+        not written(word) or after[0].kind != ADVERB_TYPE and after[0].text not in SAYS_HOW | SORTS | PLACES)
 
 
 def _whole_name_first(
