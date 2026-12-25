@@ -43,7 +43,6 @@ from researchlib.claims import (
     REPOST_LEAST,
     RepostKey,
     is_hedge,
-    looks_like_list,
     plain_cite,
     quote_ok,
     repost_key,
@@ -246,13 +245,11 @@ def _ref_ids(values) -> list[int]:
 
 
 def is_real_view(view: dict) -> bool:
-    """判断和态度都写了、论证又落在这家公司才算。空白、列举顺带、态度空着的不进论点。"""
+    """判断和态度都写了、论证又落在这家公司才算。空白、态度空着的不进论点。"""
     if view.get("about") is False:
         return False
     judgment = str(view.get("judgment") or "").strip()
     stance = str(view.get("stance") or "").strip()
-    if looks_like_list(judgment, ""):
-        return False
     return stance in _REAL_STANCES and _HAS_TOKEN.search(judgment) is not None
 
 
@@ -452,10 +449,7 @@ def _model_sides(item: dict) -> dict[int, str]:
 
 
 def _matching_angle(view: dict, thesis_text: str, company: str) -> dict | None:
-    valid = [
-        item for item in (view, *(view.get("angles") or []))
-        if quote_ok(item.get("quote") or "") and not looks_like_list(item.get("judgment") or "", company)
-    ]
+    valid = [item for item in (view, *(view.get("angles") or [])) if quote_ok(item.get("quote") or "")]
     return max(valid, key=lambda item: match_score(thesis_text, item.get("judgment") or "", company), default=None)
 
 
@@ -530,7 +524,7 @@ def _fit(text: object, limit: int = 300) -> str:
 def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dict]:
     """模型归类之后的校验。
 
-    在哪一边听模型的，没标的不猜，也不看作者对整家公司的总态度。没有原句、列举顺带、和论点对不上的不要。
+    在哪一边听模型的，没标的不猜，也不看作者对整家公司的总态度。没有原句、和论点对不上的不要。
     转贴只留一份。引用大半相同的论点只留前一条，一篇挂到几条论点上的照 ``_share_refs`` 分。
     没有人站在另一边的，分歧那句不要。
     """

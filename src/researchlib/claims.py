@@ -15,7 +15,9 @@ _SPACE = re.compile(r"[\s\u200b\u200c\u200d\ufeff\u00ad]+")
 # 「作者不确定」是还没拿定主意；「不确定性」「长期不确定」「回报不确定」说的是这门生意，已经是判断了。格力「缺乏第二曲线
 # ……使其长期不确定」当成拿不准拿掉以后，「格力既没做出第二曲线也没全球化」少了一篇，整条没摆出来（12-25）。
 _HEDGE = re.compile(r"先观察|先不说|再看看|(?<!长期)(?<!回报)不确定(?!性|的(?!是)|因素|事项)|不好说")
-_LIST = re.compile(r"例如|比如|譬如|顺带|顺便|提一句|其中包括|等公司|等标的|四小龙|之一")
+# 整句只是一串名字：「例如茅台、五粮液都涨了」「新消费四小龙包括泡泡玛特、名创优品等」。以前句子里有「之一」「比如」
+# 「等公司」就算，「茅台有中国最强定价权之一」也整条扔掉了；拿存着的一万九千多条核，碰到 180 条，没有一条真是名单。
+_LIST = re.compile(r"^[^，。；]{0,14}(?:例如|比如|譬如|包括|包含)(?P<names>[^，。；]+、[^，。；]+?)。?$")
 
 
 def plain_cite(text: str) -> str:
@@ -89,16 +91,10 @@ def source_quote(source: str, quote: str) -> str:
     return ""
 
 
-def looks_like_list(text: str, company: str = "") -> bool:
-    """列举、顺带、举例。这种句子不是对这家公司的论证。"""
-    body = text or ""
-    if not body:
-        return False
-    if body.count("、") >= 2 and _LIST.search(body) and (not company or company in body):
-        return True
-    if _LIST.search(body) and len(body) <= 80 and (not company or company in body):
-        return True
-    return False
+def looks_like_list(text: str, company: str) -> bool:
+    """这家公司只是名单里的一个名字，整句没有说它怎么样。"""
+    found = _LIST.search((text or "").strip())
+    return found is not None and company in found["names"]
 
 
 def is_hedge(text: str) -> bool:
