@@ -20,7 +20,7 @@ from researchlib import readable
 from researchlib.ask_quotes import sentences
 from researchlib.filings import row
 from researchlib.filings.glossary import as_filed
-from researchlib.filings.subjects import RISKS, SUBJECTS, Says, Subject, any_of
+from researchlib.filings.subjects import EARNING, RISKS, SUBJECTS, Says, Subject, any_of
 
 # 说了等于没说的：「核心竞争力未发生重大变化」「具体可参见 2025 年年度报告」「公司需遵守……的披露要求」。
 _STUB = any_of(
@@ -71,11 +71,16 @@ _COMMON = any_of(
     r"|credit ratings?|impairments?|goodwill|acquisitions?)\b")
 # 谁付钱、按什么收。公司页「公司自述」挑好的几处（filings.in_their_words）里，拿它认哪一处在讲钱怎么来。
 _CHARGES = any_of(
-    r"收取|收费(?!限额)|收佣|佣金|变现|会员费|服务费|使用费|授权费|订阅费|抽成|计[价费]|赚取|先款后货|特许权|实现盈利",
+    r"收取|收费(?!限额)|收佣|(?<!承销)佣金|变现|会员费|服务费|使用费|授权费|订阅费|抽成|计[价费]|赚取|先款后货|特许权|实现盈利",
     r"利润的?(?:主要)?来源|收入[^，。；]{0,12}(?:来自|来源|源自)|(?:产生|取得|获得)[^，。；]{0,12}收入",
     r"(?:销售|出售|卖|供应)给|直[销营]|(?:通过|以|采[用取]|向|由)[^。；]{0,16}(?:经销|批发)|(?:经销|批发)(?:为主|模式|渠道|业务)",
     r"(?<![面方导意])向(?:(?!提供)[^，。；]){1,24}(?:销售|出售)|向(?:我们|本集团|本?公司)支付",
     r"客户(?:主要)?包括|(?:主要客户|客户主要)[为是]|(?:资金|资产)[^，。；]{0,8}来自")
+_EARNS = re.compile("盈利|扭亏|亏损|利润|EBITA|变现")
+# 问的是赚不赚钱、赚了多少。「服务业务为什么毛利高」不算：讲这块业务里有什么的，沾边。
+_ON_MONEY = re.compile("[赚挣亏][^，。？?]{0,4}钱|盈利|扭亏|亏损|^(?!.*(?:为什么|为何|怎么)).*(?:毛利|利润)")
+# 「视频号能不能成为新增长点」问的是视频号，不是公司往哪走。
+_BECOMES = re.compile("(?:成为|变成|当成|算是?)[^，。？?]{0,10}增长点")
 _CHANGED = any_of(r"同比|环比|增[长加]|下降|减少|上升|提升至|亏损为")
 # 哪一家都能这么写的词：「持续深化核心能力建设，不断巩固行业领先地位，实现高质量发展」通篇都是它们，说不出这家怎么做。
 _HOLLOW = any_of(
@@ -179,6 +184,7 @@ class _Sentence(NamedTuple):
 
 def asked(text: str) -> tuple[Subject, ...]:
     """问的是哪几样，照问的先后。text 是公司名已经换成空格的问题。"""
+    text = _BECOMES.sub(" ", text)
     found = [(match.start(), subject) for subject in SUBJECTS if (match := subject.asked.search(text))]
     return tuple(subject for _at, subject in sorted(found, key=lambda one: one[0]))
 
@@ -228,6 +234,26 @@ def charges(text: str, things: Collection[Sequence[str]] = ()) -> bool:
     """
     return any(_CHARGES.search(one) and not _CHANGED.search(one) and mentions(one, things)
                for one in re.split("[。！？]", text))
+
+
+def on_money(text: str) -> bool:
+    """说到了钱怎么来（charges），或者赚不赚钱：「腾讯云实现规模化盈利，受益于企业AI需求的上升」。中文的才认得出。"""
+    return charges(text) or bool(_EARNS.search(text))
+
+
+def answers(said: str, things: str, text: str) -> bool:
+    """问的是 said 这句话，照 things（几个关键词）找来的 text 这几句，讲不讲问的那一样。
+
+    「淘宝的竞争对手」照「淘宝」找来的，要写到竞争；「高德怎么赚钱」找来的，要说钱怎么来；「可灵能不能赚到钱」，写着收了多少
+    也算。只说了它是什么的，答不上。
+    """
+    wanted = asked(said)
+    if (left := [one for one in wanted if one not in (EARNING, *asked(things))]) and not any(
+            one.asked.search(text) for one in left):
+        return False
+    if EARNING in wanted:
+        return on_money(text)
+    return not _ON_MONEY.search(said) or on_money(text) or "收入" in text
 
 
 def told(

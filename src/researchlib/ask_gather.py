@@ -433,15 +433,17 @@ def _reported(conn, query: Query, within: tuple) -> list[Passage]:
     物流怎么样」）、问两家有什么区别的，读搜索页摆的那一两段。
     """
     shown = [passage for fragment in in_its_words(conn, query, *within[:2]) or () for passage in fragment.blocks]
-    if shown and products.named(query.raw):
+    number = plain.asks_a_number(query.raw)
+    if shown and products.named(query.raw) and not number:
         return shown
     named = replace(query, raw=f"{query.raw} 财报")
     if told := _own_words(conn, named, within):
         return told
-    if not plain.asks_a_number(query.raw):
+    if not number:
         return shown
+    # 「阿里云最近增长怎么样」：报的数在前，它自己怎么讲这块业务的跟着。
     ahead, _part = _filings_ahead(conn, named, *within, alone=False)
-    return [passage for fragment in ahead for passage in fragment.blocks]
+    return [*(passage for fragment in ahead for passage in fragment.blocks), *shown]
 
 
 def _told(rows: list[dict]) -> int:
