@@ -602,6 +602,14 @@ def test_two_passages_of_its_own_words_are_kept_apart():
     assert search_pages._with_its_words(_found(laid), laid, [], OFFICIAL)[1] is laid
 
 
+def test_a_company_that_never_says_it_steps_back():
+    """通读过它的财报、问的这样没有像样的（None）：碰上几个词的那几段排到写到它的作者后面，一段不少。"""
+    laid = _listed("司7", "作1", "作2", "司8", "作3", "作4", "作5-")
+    found, moved = search_pages._with_its_words(_found(laid), laid, None, OFFICIAL)
+    assert _names(moved) == ["作1", "作2", "作3", "作4", "司7", "司8", "作5-"]
+    assert (found.total, found.articles, found.others) == (7, 7, 1)
+
+
 def test_company_documents_stay_apart_after_the_page_is_sorted():
     laid = _listed("司7", "司8", "作1", "作2", "作3", "作4", "作5", "司9*", "作6-")
     names = _names(search_pages._apart(laid, OFFICIAL))
