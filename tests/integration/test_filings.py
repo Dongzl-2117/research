@@ -1018,13 +1018,13 @@ def _annual_that_tells(site, **said: str) -> None:
     site.rows.append(site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"))
 
 
-def _in_its_words(conn, settings, words: str, **within) -> list[str]:
-    """没提「财报」的搜索，第一页摆的那一两段公司自己的话。"""
+def _in_its_words(conn, settings, words: str, **within) -> list[str] | None:
+    """没提「财报」的搜索，第一页摆的那一两段公司自己的话；通读过、没有像样的是 None。"""
     sources = enabled_sources(load_sources(settings.sources_path))
     scope = replace(Scope(source_ids=[source.id for source in sources]), **within)
     query = retrieval.analyze(conn, words, sources, company_rows=load_company_rows(conn), literal=True)
     found = retrieval.in_its_words(conn, query, scope, retrieval.official_ids(sources))
-    return [excerpt(one, (), filing=True).text for one in found]
+    return found and [excerpt(one, (), filing=True).text for one in found]
 
 
 def test_a_plain_search_puts_the_company_after_three_authors(conn, site, settings):
@@ -1281,7 +1281,7 @@ def test_the_answers_picked_ahead_come_first(conn, site, settings):
 
     # 没配中文的英文不摆。通读过、没有像样的那一样，不拿照规则找到的顶；点名要看财报的才摆。
     pick(("战略", year, copies, ""))
-    assert own("的发展战略") == own("的竞争对手") == own("的风险") == []
+    assert own("的发展战略") == [] and own("的竞争对手") is own("的风险") is None
     assert named("财报 竞争对手") == [(year, rivals, ())]
 
 

@@ -1827,12 +1827,12 @@ def _papers_of(
     return _filings_of(conn, ids, replace(scope, source_ids=within), papers=papers)
 
 
-def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment]:
+def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment] | None:
     """没提「财报」，问一家公司怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险的（「茅台的护城河」）：它自己讲这个的那几句，
     一份文件拼成一段。问怎么赚钱的，后面再给一段它按业务分的收入那几行；问收入构成的，只给那几行。
 
-    模型通读过它的财报、挑好存着的先用（filings.on_subjects），这几样都没有像样的就不摆：照规则找到的多半是口号（茅台的
-    「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
+    模型通读过它的财报、挑好存着的先用（filings.on_subjects），这几样都没有像样的就不摆，是 None：照规则找到的多半是口号
+    （茅台的「战略」：「围绕世界级白酒领军企业的战略定位」）。还没挑过的，照规则找。
 
     没问这些、问了几家、点了作者、还问了别的又没讲到的、只有空话的，是空的。写的是英文、没配中文的不给，一大段英文夹在中文里
     读不下去。不进排序，摆在哪由搜索页定。
@@ -1857,7 +1857,7 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
             out = _told_in_chinese(conn, query, subjects, scope, official, things)
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
-    return out
+    return None if words == [] and not out else out
 
 
 def _its_section(conn, query: Query, said: str, scope: Scope, official: frozenset[str]) -> list[Fragment]:
