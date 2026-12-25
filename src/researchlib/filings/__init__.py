@@ -125,6 +125,7 @@ def is_official(raw_meta: Mapping | None) -> bool:
 # 财报以外的几样文件，标题里写的名字（papers 起的），后面括号里是哪一年、哪一天。
 ANNUAL, PROSPECTUS, RELATIONS = "年报", "招股书", "投资者问答"
 CALL, TALK = "业绩电话会", "管理层访谈"
+QUESTION = "问："  # 投资者问答里问得长的，小标题写不下，整个问题另写一行，这样开头（relations.blocks_of）
 _TITLE = re.compile(
     rf"(?P<company>.+?) ?(?:截至|(?P<paper>{ANNUAL}|{PROSPECTUS}|{RELATIONS}|{CALL}|{TALK})（)?20\d\d")
 _YEAR = re.compile(r"20\d\d")

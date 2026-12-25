@@ -79,6 +79,14 @@ TALK = """### 经营性现金流为什么下降？
 [〔第 2 页〕](https://example.org/talk.pdf#page=2)
 
 公司把付给供应商的账期缩短到六十天以内，钱付得更早，所以经营性现金流净额下降，和销售回款没有关系。
+
+### 换电站今年建了多少座，什么时候能收回本钱……
+
+[〔第 3 页〕](https://example.org/talk.pdf#page=3)
+
+问：我们看到同行都在路边建换电站，请问公司的换电站今年建了多少座，什么时候能收回本钱，建得这么快会不会拖累毛利率？
+
+一座一座地算账，开满一年的都收得回租金和电费。换电站放在货车每天要走的路上，一天换五十块电池就不亏。
 """
 SPOKEN = """## Prepared remarks
 
@@ -335,12 +343,17 @@ def test_a_document_is_found_by_its_name(conn, site, settings):
     assert [title for title, _text in told] == [newer, older]
     assert all("账期缩短到六十天" in text for _title, text in told)
     assert _shown(conn, settings, "宁德时代2026年8月投资者问答 现金流")[0][0] == older
+    # 投资者问的那一长句不算公司说的，摆的是答的。
+    for words in ("宁德时代投资者问答 换电站", "宁德时代 换电站 本钱"):
+        told = _shown(conn, settings, words)
+        assert told[0][0] in (newer, older) and "一天换五十块电池就不亏" in told[0][1]
+        assert not any("同行都在路边建" in text for _title, text in told)
     # 这家公司没有这种文件的，照平常的搜法。
     assert _searched(conn, settings, "宁德时代招股书").query.papers is None
     assert _searched(conn, settings, "泡泡玛特 价值观").query.papers is None
     # 问库也读：几次问答都读，最近的在前。它们不是一期一份的财报，不算「最近一季」。
     read = _read(conn, settings, "宁德时代投资者问答里怎么讲现金流")
-    assert [one.title for one in read[:2]] == [newer, older]
+    assert list(dict.fromkeys(one.title for one in read))[:2] == [newer, older]
     assert _read(conn, settings, "分析一下泡泡玛特招股书")[0].title == book
     assert ask_filings.newest(conn, [{"official": True, "title": newer, "source_id": SOURCE}]) == {}
 

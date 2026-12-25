@@ -37,6 +37,7 @@ from researchlib.filings import (
     ANNUAL,
     CALL,
     PROSPECTUS,
+    QUESTION,
     RELATIONS,
     TALK,
     books,
@@ -1941,7 +1942,7 @@ def _answered(rows: list[dict], groups: Groups, one: _Read | None) -> Fragment |
 
 
 def _said_in(conn, articles: list[dict]) -> list[list[dict]]:
-    """这几份的各段，一份一项。逐字稿只留公司的人说的，译了中文的看中文。"""
+    """这几份的各段，一份一项，只留公司的人说的：逐字稿里分析师问的、投资者问答里抄一遍的问题不要。译了中文的看中文。"""
     chunks = _chunks_of(conn, articles)
     spoken = [article["id"] for article in articles if series(article["title"])[1] in (CALL, TALK)]
     asks = {row["id"]: calls.speakers(row["body_md"]) for row in conn.execute(
@@ -1951,6 +1952,9 @@ def _said_in(conn, articles: list[dict]) -> list[list[dict]]:
         rows = [row for row in rows if row["lang"] == "zh"] or rows
         if number in asks:
             rows = [{**row, "body": "\n".join(said)} for row, said in calls.by_company(rows, asks[number])]
+        else:
+            rows = [{**row, "body": "\n".join(
+                line for line in row["body"].split("\n") if not line.startswith(QUESTION))} for row in rows]
         if rows:
             out.append(rows)
     return out
