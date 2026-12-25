@@ -108,6 +108,8 @@ NICKNAMES: tuple[tuple[str, ...], ...] = (
     ("一家店", "一家门店", *_SHOP), ("一家门店", "一家店", *_SHOP),
     ("一杯", *_CUP),
     *((car, *(other for other in _CARS if other != car), *_PER_CAR) for car in _CARS),
+    # 「挣钱」照「赚钱」找、「补仓」照「加仓」找都试过：变好的和变差的一样多，没收。
+    ("亏钱", "亏损"),
 )
 
 

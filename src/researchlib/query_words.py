@@ -27,6 +27,8 @@ WITH = frozenset("跟")
 HEADS = frozenset("和与跟同比对向从把被给在")
 # 词典里是一个词（前两个是地名），问句里是两个字：「信息流里加广告」「广告云和 AI」「店开得多」。
 PARTED = frozenset(("里加", "云和", "开得"))
+# 词典标错了词性的：标成代词的「本地」，前后的字到它就断开，「本地生活」只剩「生活」。它是修饰后面那个词的。
+KINDS = {"本地": "b"}
 # 副词（不、更、最、还）：修饰紧跟着的那个字。
 ADVERB_TYPE = "d"
 # 的、了、吗、啊、他、什么：前后的字到这里断开。
@@ -61,11 +63,14 @@ WHEN = frozenset("年月周日天新")
 NEGATIVE = frozenset("不没未无非")
 # 「是不是」「会不会」「贵不贵」「重要不重要」：在问是不是这么回事，要找的是「是」「会」「贵」「重要」。
 EITHER = re.compile(r"([\u3400-\u9fff]{1,2})[不没]\1")
+# 「永辉改了以后有没有变好」：留一个「有」，切成「有变」「好」。「有没有人」的「人」是谁都行，照旧。
+_ANY = re.compile("有没有(?!人)")
 # 问句里只带着口气、说不出在问什么的几个字，切词以前先拿掉。拿它们去找，「什么样的管理层值得信任」头一条是官方通稿里的
 # 「值得信任」；留在句子里还会把旁边的字切错，「餐饮这门生意为什么难做」切成「门生」「意为」，「塔斯汀凭什么」切成
 # 「塔斯汀凭」。「跌到底了」「的话题」不算。
 FILLER = re.compile(
-    r"为什么|(?:依靠|凭借?|靠)什么|是?什么意思|是什么|值得|需要|能够|究竟|才算|这门|一家公司"
+    r"为什么|(?:依靠|凭借?|靠)什么|是?什么意思|是什么|出了?什么(?:问题|事|状况)|值得|需要|能够|究竟|才算"
+    r"|这门|一家公司|能?看得?出来?(?=什么|哪些)"
     r"|(?<![跌降杀探触走一])到底|的话(?![题语剧费筒术])")
 
 # 「怎么看」。「看」和后面的字是一个词的不算：问办法的（「怎么看懂」「怎么看不出」）、说样子的（「怎么看上去」）、
@@ -93,6 +98,51 @@ _SUGGEST = re.compile(
     r"^(?:(?:请|麻烦|帮忙|帮我|给我|求|想要?|能不能|能|可以|可否|有没有|有什么|有啥)\s?)*+推荐"
     r"(?!算法|系统|机制|引擎|位|过|信|人|官|股|语)(?:一下|给我|给|的|些|一些|点|[几一两三五十\d]+\s?篇|\s)*+"
     r"|(?<=文章|帖子)\s?推荐$")
+
+# 「啥是护城河」「咋看企业文化」：问话的字按平常的写法认，不然「啥是护城河」整句当一个名字去找，一段也没有。
+_SPOKEN = (
+    (re.compile("啥子?"), "什么"),
+    (re.compile("咋(?![呼舌])(?:么(?!样))?"), "怎么"),
+    (re.compile("靠不靠谱"), "靠谱吗"),
+)
+# 「小米的钱都是从哪赚的」「宁德时代的钱从哪来」问的是怎么赚钱。「百亿补贴的钱从哪来」不是。
+_MONEY_FROM = re.compile(
+    r"的?钱(?:都|主要|到底|是)*+(?:从哪[里儿]?[来赚挣]来?|怎么[来赚挣][来到]?|靠什么[来赚挣])的?(?![^\W_])")
+# 「给我讲讲美团」「我想了解一下携程」「用大白话解释网络效应」：开头是在招呼人，要找的在后面。照打的字找，「告诉我
+# 美团怎么赚钱」头一条写着「两个前高管告诉我」，「解释一下网络效应」头一条是主持人说「解释一下 Discord」。
+#
+# 一个一个往后认：招呼人的（_CALLS）、说怎么讲的（_PLAINLY），到要他做什么为止（_TELLS）；说了「想」「帮我」的，后面
+# 光一个「看」「找」「了解」也是在招呼人（_WANTS）。没有要他做什么的一个字也不去：「我想买房」「能不能提价」
+# 「可以看好吗」。
+_CALLS = re.compile(
+    r"[\s，,]*(?:(?P<wants>想(?!想|一下)要?|打算|帮忙|[帮给跟和为替]我|我要)|请(?![客教问假求])|麻烦|劳驾|能不能|能否"
+    r"|可不可以|可否|可以|能|我们?|你(?!好)|先|再|来|也|还)")
+_PLAINLY = re.compile(
+    r"[\s，,]*(?:用?(?:大白话|人话|通俗|简单|简要|简短|详细|具体|深入|系统|全面|完整|仔细|好好|重点)"
+    r"(?:易懂|明了|浅出)?[地的]?|用?[一两三几]句话)")
+_JUST = r"(?:一下(?!子)|下(?![一半个游沉跌滑降单载场面周月次季注架])|(?=[\s，,：:]))"
+_TELLS = re.compile(
+    rf"[\s，,]*(?:(?P<verb>[讲说聊谈看查找搜问听学想算])(?:[一了]?(?P=verb)(?![题就都也])|{_JUST})"
+    rf"|(?:介绍|总结|概括|归纳|梳理|整理|分析|剖析|解释|解读|科普|讲解|说明|列举|列出|[讲说]清楚)"
+    rf"(?:{_JUST}|(?!师|框架|方法|工具|报告|能力|[书权费会不得过了的]|(?:一?家|一个)?公司))"
+    rf"|(?:复盘|回顾|盘点|拆解|研究|评价|评估|点评|估算|预测|了解|学习|讨论|普及|请教){_JUST}"
+    r"|举(?:几个|一?个|一些)?例(?:子)?(?:来)?(?:说明|说|讲讲)?|举(?:几个|一?个|一些)(?=.*例子)"
+    r"|告诉我|教教?我|请问|请教|你好|您好|问个问题|有个问题)[\s，,：:。]*")
+_WANTS = re.compile(
+    rf"[\s，,]*(?:知道|了解|[弄搞](?:懂|明白|清楚?)|看(?![好空多涨跌懂中见出透清重淡守护病房店门得])|[找查搜问听讲说]"
+    rf"(?![出到得的了过服法故]))(?:的是|到)?{_JUST}?[\s，,：:]*")
+# 「开市客的会员费，帮我分析一下」「茅台 讲讲」「……，谢谢」：招呼人的话在末尾。
+_CALLED_AFTER = re.compile(
+    r"[\s，,。；;、]*(?:(?:请|麻烦|能不能|可以|能否|[帮给跟]我)\s?)*+(?:讲讲|说说|聊聊|谈谈|看看|[讲说聊谈看]一下"
+    r"|(?:介绍|总结|分析|解释|解读|科普|梳理|概括|归纳|整理|说明|评价|讲解)一下)(?:吧|吗|呗)?[？?。！!]*$"
+    r"|[\s，,。；;]*(?:谢谢你?|多谢|感谢)[\s！!。~～]*$")
+# 「大家都说茅台好」「听说小米要做芯片」：谁说的不用找。「大家都说了什么」要找的就是说了什么。
+_HEARD = re.compile(
+    r"^[\s，,]*(?:我|最近)?(?:听说|据说)[\s，,]*"
+    r"|(?:^|(?<=为什么)|(?<=为啥))(?:大家|很多人|不少人|人人|网上|别人|有人)?都(?:在)?(?:说|觉得|认为)(?![了过什的些到])"
+    r"|^(?:大家|很多人|不少人|网上|别人|有人)(?:说|觉得|认为)(?![了过什的些到])")
+# 「所有关于护城河的文章」。
+_ALL_OF = re.compile(r"^(?:所有|全部)(?=关于|有关|[讲写谈聊]|提到)")
 
 # 紧到多少才并成一个词。几个单字：不并就全扔了，最松。
 SINGLES = 0.05
@@ -147,7 +197,8 @@ SORTS = frozenset("店厂商业潮费价率税力股圈线端类型版族党派�
 SOLD = ("卖出", "卖掉", "卖了", "卖光", "清仓", "减仓", "减持", "抛售", "撤离")
 # 后面跟着公司名、人名（analyze 换成了逗号），或者话到这里说完了，才是在问股票：「山姆卖什么」「把货卖到海外」
 # 「一家店一年卖多少」不是。
-_SOLD_WHAT = re.compile(r"(?!多少)(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
+_SOLD_WHAT = re.compile(
+    r"(?!多少)(?:股票|股份|(?:了|过|掉|得|不|到|回|这么|那么|多|少)*+)(?:吗|呢|啊|吧|嘛|么)?(?![^\W_])")
 # 「一年赚多少钱」「一单亏多少」「一年卖多少」：写数的段落说的是利润、亏损、收入，写「赚」「卖」的多半在讲别的。
 # 「赚多少才算够」「一天卖多少杯」不是在问这个。
 _A_YEAR = "[一每](?:年|天|个?季度?|个?月)"
@@ -157,8 +208,12 @@ _EARNS = re.compile(
     r"(?:了|到|掉)?多少(?:钱|个?亿|万)?(?![才就算]|(?<![钱亿万])[\u4e00-\u9fff])")
 # 问的是一单、一家店、一辆车的账。
 _EACH = re.compile("[一每] ?[单票件家间杯瓶盒辆台]|单[均票店车件杯]")
-# 问的是一个数：「瑞幸有多少家店」「特斯拉毛利率多少」。「赚多少才算够」「好几家」不是。
-_A_NUMBER = re.compile(r"多少(?!钱?[才就算])|(?<![哪这那好])几(?=[家个万亿倍成千百块])")
+# 问的是一个数：「瑞幸有多少家店」「特斯拉毛利率多少」。「赚多少才算够」「好几家」「安全边际留多少合适」不是。
+# 「为什么不多开几家」「怎么算一家公司值多少钱」也不是。
+_A_NUMBER = re.compile(
+    r"(?<!该用)多少(?!钱?(?:[才就算年]|合适|合理|为宜))"
+    r"|(?<![哪这那好])(?<![多少再][开买卖建收投招做加出])几(?=[家个万亿倍成千百块])")
+_WORKED_OUT = re.compile("(?:怎么|怎样|如何)[去来]?(?:[算估看定]|判断|计算|衡量|知道|确定)")
 # 「这么多店」「那么大市场」：这个字说的是到什么程度，跟着前面，不和后面的并成「多店」「大市场」。
 DEGREE = frozenset(("这么", "那么", "多么"))
 
@@ -250,15 +305,42 @@ def asked(text: str, *, alone: bool = False) -> str:
     alone 是读者一共就打了这几个字：换完只剩一个字的（「值不值得买」）不换，照「值得买」找。
     """
     plain = EITHER.sub(r"\1", text)
-    bare = FILLER.sub(" ", plain)
+    bare = FILLER.sub(" ", EITHER.sub(r"\1", _ANY.sub(" ", text)))
     if alone and sum(char.isalnum() and char not in "吗呢啊吧嘛么了" for char in bare) < 2:
         return plain
     return bare
 
 
 def unwrapped(text: str) -> str:
-    """让人推荐文章的，只留要找的那样东西：「推荐几篇讲护城河的文章」是「讲护城河的文章」。"""
-    return _SUGGEST.sub("", text) if _ARTICLES.search(text) else text
+    """去掉招呼人的话，只留要找的那样东西：「给我讲讲美团」是「美团」，「推荐几篇讲护城河的文章」是「讲护城河的文章」。
+
+    去完什么也不剩的（「帮我总结一下」），照打的字来。
+    """
+    rest = _SUGGEST.sub("", text) if _ARTICLES.search(text) else text
+    for spoken, plain in _SPOKEN:
+        rest = spoken.sub(plain, rest)
+    for _again in range(3):  # 「你好，请问能不能讲讲护城河」
+        rest = rest[_called(rest):]
+    for wrapping in (_HEARD, _ALL_OF, _CALLED_AFTER):
+        rest = wrapping.sub("", rest)
+    return rest if sum(map(str.isalnum, rest)) > 1 else text
+
+
+def earning(text: str, names: Collection[int]) -> str:
+    """紧跟着一家公司的「的钱都是从哪赚的」，换成「怎么赚钱」。names 是 text 里几个公司名、牌子各到第几个字为止。"""
+    found = _MONEY_FROM.search(text)
+    return f"{text[:found.start()]} 怎么赚钱{text[found.end():]}" if found and found.start() in names else text
+
+
+def _called(text: str) -> int:
+    """开头招呼人的话到第几个字为止，没有是 0。"""
+    at, wants = 0, False
+    while found := _CALLS.match(text, at):
+        at, wants = found.end(), wants or bool(found["wants"])
+    while found := _PLAINLY.match(text, at):
+        at = found.end()
+    told = _TELLS.match(text, at) or wants and _WANTS.match(text, at)
+    return told.end() if told else 0
 
 
 def in_figures(text: str) -> tuple[str, str]:
@@ -277,7 +359,7 @@ def in_figures(text: str) -> tuple[str, str]:
 
 def a_number(text: str) -> bool:
     """问的是一个数：「瑞幸有多少家店」「一单赚多少」。"""
-    return bool(_A_NUMBER.search(text))
+    return bool(_A_NUMBER.search(text)) and not _WORKED_OUT.search(text)
 
 
 def rejoined(text: str) -> str:
@@ -307,8 +389,17 @@ def spelled(word: str) -> list[str]:
 
 
 def crossings(pieces: Sequence[Piece]) -> list[str]:
-    """每两截之间，前一截带上后一截的头一个字：「巴菲」「特卖」是「巴菲特」。看词典里有没有这个词（recut）。"""
-    return [left.text + right.text[0] for left, right in pairwise(pieces) if _touching(left, right)]
+    """每两截之间，前一截带上后一截的头一个字：「巴菲」「特卖」是「巴菲特」；前一截的末一个字和后一截的头一个字：
+    「化成」「功」是「成功」。看词典里有没有这个词（recut）。"""
+    return [
+        *(left.text + right.text[0] for left, right in pairwise(pieces) if _touching(left, right)),
+        *(_middle(left, right) for left, right in pairwise(pieces) if _middle(left, right))]
+
+
+def _middle(left: Piece, right: Piece) -> str:
+    """两截接缝上的那两个字。前一截只看两个字的。"""
+    beside = left.end == right.start and len(left.text) == 2 and is_cjk(left.text + right.text)
+    return left.text[1] + right.text[0] if beside else ""
 
 
 def _touching(left: Piece, right: Piece) -> bool:
@@ -339,7 +430,7 @@ def recut(
         left, right = found[at], found[at + 1]
         if _touching(left, right) and _crossed(left.text, right.text, written, entries):
             found[at:at + 2] = _apart(left.text + right.text, left.start, len(left.text) + 1, cut)
-        elif _headed(left, right, written):
+        elif _headed(left, right, written) or _straddled(left, right, written, entries):
             found[at:at + 2] = _apart(left.text + right.text, left.start, 1, cut)
         elif _tailed(left, right, written) or _would(left, right, written, total):
             found[at:at + 2] = _apart(left.text + right.text, left.start, len(left.text + right.text) - 1, cut)
@@ -385,6 +476,14 @@ def _would(left: Piece, right: Piece, written: Written, total: int) -> bool:
     return (
         is_cjk(whole) and written(whole) >= LEAST and written(left.text + right.text) < SINGLES * written(whole)
         and _seams([left, head], written, total)[0] >= LOOSE)
+
+
+def _straddled(left: Piece, right: Piece, written: Written, entries: Collection[str]) -> bool:
+    """「高端化成功了」切成「化成」「功」，其实是「成功」；「每单利润」的「单利」、「发不出工资」的「出工」一样。前一截库里
+    很少写，接缝上的两个字是词典里的词，比它常见得多。「新机会」「轻资产」的头两个字不算少见，照旧并在一起。"""
+    middle = _middle(left, right)
+    return middle in entries and written(left.text) < RARE and (
+        written(middle) > CROSSED * max(written(left.text), LEAST))
 
 
 def _swallowed(text: str, written: Written, total: int) -> bool:
