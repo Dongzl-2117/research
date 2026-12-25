@@ -52,7 +52,7 @@ _BOS, _EOS, _UNKNOWN = 2, 1, 3
 _BREAKS = re.compile(r"(\n{1,31}|\t{2,31})")
 
 Marks = Callable[[], "list[float] | None"]
-Scorer = Callable[[str, Sequence[str]], Marks]
+Scorer = Callable[[str, Sequence[str], "float | None"], Marks]
 
 
 class Tokens:
@@ -162,8 +162,9 @@ class Reader:
                "attention_mask": numpy.ones((1, len(ids)), dtype=numpy.int64)}
         return float(self._session.run(None, fed)[0][0, 0])
 
-    def __call__(self, question: str, passages: Sequence[str]) -> Marks:
-        """马上开始读，返回等它读完的函数：读的时候调用的人可以先去做别的。"""
+    def __call__(self, question: str, passages: Sequence[str], within: float | None = None) -> Marks:
+        """马上开始读，返回等它读完的函数：读的时候调用的人可以先去做别的。within 秒没读完就不等了。"""
+        within = DEADLINE_S if within is None else within
         started = time.monotonic()
         keys = [hashlib.md5(f"{question}\0{text}".encode("utf-8", "replace")).digest() for text in passages]
         with self._lock:
@@ -176,7 +177,7 @@ class Reader:
         running = {self._pool.submit(self._read, written[key]): key for key in order}
 
         def read() -> list[float] | None:
-            done, late = wait(running, timeout=max(0.0, started + DEADLINE_S - time.monotonic()))
+            done, late = wait(running, timeout=max(0.0, started + within - time.monotonic()))
             for future in late:
                 future.cancel()
             fresh = {running[future]: future.result() for future in done}
@@ -185,7 +186,7 @@ class Reader:
                 while len(self._known) > CACHED:
                     self._known.popitem(last=False)
             if late:
-                logger.warning("重排：%s 秒没读完 %s 段，这次照原来的先后", DEADLINE_S, len(written))
+                logger.warning("重排：%.1f 秒没读完 %s 段，这次照原来的先后", within, len(written))
                 return None
             return [known[key] if key in known else fresh[key] for key in keys]
 
@@ -220,8 +221,9 @@ def load() -> Scorer | None:
         return _state.scorer
 
 
-def begin(question: str, passages: Sequence[str]) -> Marks:
-    """开始读，返回等它读完的函数：每段答没答上，越大越答得上，同一个问题里才能比；读不了是 None。"""
+def begin(question: str, passages: Sequence[str], within: float | None = None) -> Marks:
+    """开始读，返回等它读完的函数：每段答没答上，越大越答得上，同一个问题里才能比；读不了、within 秒（不给的照
+    DEADLINE_S）没读完是 None。"""
     scorer = load() if passages else None
     if scorer is None:
         return lambda: None
@@ -233,5 +235,5 @@ def begin(question: str, passages: Sequence[str]) -> Marks:
             logger.warning("重排没算成，检索照原来的先后排：%s", exc)
             return None
 
-    reading = careful(lambda: scorer(question, passages))
+    reading = careful(lambda: scorer(question, passages, within))
     return (lambda: careful(reading)) if reading is not None else (lambda: None)

@@ -17,7 +17,7 @@ def _joined(shown):
 
 
 def test_the_original_is_never_changed_only_folded():
-    lines = [INTRO, WHY, REST * 4]
+    lines = [INTRO, WHY, REST * 8]
     shown = readable.excerpt(lines, SHOP)
     assert _joined(shown) == lines
     assert shown.chars == sum(map(len, lines))
@@ -868,3 +868,44 @@ def test_words_in_every_sentence_do_not_say_which_one():
     weights = {forms[0]: weight for weight, forms in readable.told_in(lines, "洗衣店的机器要用八年")}
     assert weights["洗衣"] == weights["衣店"] < weights["机器"] == weights["八年"]
     assert abs(sum(weights.values()) - 1) < 1e-9
+
+
+def test_a_paragraph_with_little_left_is_read_to_its_end():
+    """前几句报今天的价，最后一句才说往后还涨不涨：断在它前面，读者看不到答案。"""
+    gold = [(1.0, ("金价",)), (0.5, ("涨",))]
+    today = (
+        "各家金店今天又上调了金价，每克都过了八百元，比昨天涨了十七元。国际上现货黄金也在涨，盘中碰到了历史最高的价位。"
+        "上一次一天里涨这么多还是三年前。买的人没有少，柜台前排着队，有人一次买了几十克，说是给孩子结婚用的，"
+        "也有人是来把旧首饰卖掉的，两拨人站在一起，店员说从早上开门到现在还没有坐下来过。"
+    )
+    then = "银行的人预计，往后一年还会接着涨，因为各国的央行都在买。"
+    shown = readable.excerpt([today + then, "下面说说别的。" * 30], gold)
+    assert shown.text == today + then and len(today) < readable.SHOWN < len(shown.text)
+    # 剩下的还长，就先收着。
+    assert "预计" not in readable.excerpt([today + "中间还有很多话。" * 20 + then], gold).text
+
+
+PARTS = [
+    "开市客的货架很高，灯没有几盏，纸箱拆开就卖。周末停车要排队，很多人推着两辆车结账。",
+    "附近的超市这两年关了几家，剩下的也在改。有的学它卖大包装，有的学它收会员费，学得都不太像。",
+    "开市客为什么赚钱？它卖货几乎不加价，利润主要靠会员费，因为价格低，会员才愿意每年续费。",
+    "店里的烤鸡十几年没有涨过价，很多人就是为它来的。",
+]
+
+
+def test_places_go_through_the_passage_without_overlapping():
+    """给小模型挑的几处：从头到尾一处接一处，写到的词太少的不要；最好那处旁边的，是和它重着的几处。"""
+    lines = ["".join(PARTS) * 2, PARTS[3] * 12, "".join(PARTS)]
+    places = readable.Places(lines, SHOP)
+    apart = places.apart()
+    assert len(apart) >= 3 and all(one[1] < two[0] for one, two in zip(apart, apart[1:], strict=False))
+    assert len(set(places.all)) == len(places.all) and all("开市客" in places.text(place) for place in places.all)
+    # 问的词一个都没写到的，每一处都要。
+    assert len(readable.Places(lines, [(1.0, ("茅台",))]).all) > len(places.all)
+    best = next(place for place in places.all if "会员费，因为" in places.text(place))
+    beside = places.beside(best, 2)
+    assert len(beside) == 2 and best not in beside
+    assert all(place[0] <= best[1] and best[0] <= place[1] for place in beside)
+    shown = places.shown(best)
+    assert shown.text == places.text(best) and "开市客为什么赚钱" in shown.key and _joined(shown) == lines
+    assert readable.Places([]).apart() == []

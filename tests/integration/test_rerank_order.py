@@ -28,7 +28,7 @@ class Reader:
     def __init__(self, **marks: float) -> None:
         self.marks, self.asked = marks, []
 
-    def __call__(self, question, passages):
+    def __call__(self, question, passages, _within=None):
         self.asked.append(question)
         got = [next((mark for word, mark in self.marks.items() if word in text), 0.0) for text in passages]
         return lambda: got

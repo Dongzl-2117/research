@@ -130,13 +130,13 @@ def test_the_small_model_says_where_it_goes(shop):
     write(POINT)
     read = []
 
-    def scorer(question, passages):
+    def scorer(question, passages, _within=None):
         read.append((question, len(passages)))
         return lambda: [9.0 if "消费记录" in one else 0.0 for one in passages]
 
     rerank.use_scorer(scorer)
     assert "消费记录" in look()[0] and read == [(QUESTION, 21)]
-    rerank.use_scorer(lambda _question, passages: lambda: [0.0] * len(passages))
+    rerank.use_scorer(lambda _question, passages, _within: lambda: [0.0] * len(passages))
     assert "消费记录" in look()[-1]
 
 

@@ -39,6 +39,8 @@ LATIN = 2.5
 REPEATED = 20
 # 两段字这么像，算同一段话。
 ALIKE = 0.75
+# 交给小模型挑的几处，写到的词至少有最多那处的这么多成（Places）。
+WRITES = 0.6
 # 一句话里这么多成的字，三个三个连着出现在另一段里，算那一段已经说过这一句。去掉搜的词剩不到 SAID_LEAST 个的看不出来。
 SAID = 0.55
 SAID_LEAST = 8
@@ -468,6 +470,51 @@ def excerpt(
     return replace(show(lines, every[first], every[last], key), answers=answers)
 
 
+class Places:
+    """一段原文里先摆哪几句都行的各处，交给小模型挑最答得上的（web.search_pages._better_told）。
+
+    从每一句起各凑一处（_grow），一样的只留一处；写到的词不到最多那处的 WRITES 的不要。长的一段还剩二三十处，前后大半
+    重着，全读一遍太慢：先读一处接一处、互不重叠的（apart），再读最好那处旁边的（beside），八成挑得到一样好的。
+    """
+
+    def __init__(self, lines: Sequence[str], groups: Groups = (), *, size: int = SHOWN, asked: Collection[int] = ()):
+        every = units(lines)
+        every = [unit for unit in every if not _NOISE.fullmatch(lines[unit.line])] or every
+        size = int(size * LATIN) if _latin("".join(lines)) else size
+        parts = _parts(lines, every, lambda _unit: False)
+        self._lines, self._parts, self._groups, self._asked = lines, parts, groups, asked
+        able = (at for at in range(len(every)) if at not in parts.asides | parts.again | parts.heads)
+        written = {}
+        for place in sorted({_grow(parts, (at, at), size) for at in able}):
+            text = self.text(place)
+            written[place] = _weigh(_hits(text, groups), groups, asked, _reasons(text, groups))
+        least = max(written.values(), default=0.0) * WRITES
+        self.all = [place for place, weight in written.items() if weight >= least]
+
+    def apart(self) -> list[tuple[int, int]]:
+        out: list[tuple[int, int]] = []
+        for place in self.all:
+            if not out or place[0] > out[-1][1]:
+                out.append(place)
+        return out
+
+    def beside(self, best: tuple[int, int], most: int) -> list[tuple[int, int]]:
+        """和这一处前后重着的几处，起头离它近的先来。"""
+        near = [place for place in self.all if place != best and place[0] <= best[1] and best[0] <= place[1]]
+        return sorted(near, key=lambda place: abs(place[0] - best[0]))[:most]
+
+    def text(self, place: tuple[int, int]) -> str:
+        return show(self._lines, self._parts.units[place[0]], self._parts.units[place[1]]).text
+
+    def shown(self, place: tuple[int, int]) -> Shown:
+        """摆出来，带画线的半句。"""
+        every, opens = self._parts.units, self._parts.opens
+        worth = min((weight for weight, _forms in self._groups), default=0)
+        inside = [every[at] for at in range(place[0], place[1] + 1) if at not in opens]
+        key = _key(self._lines, inside, self._groups, worth, self._asked)
+        return show(self._lines, every[place[0]], every[place[1]], key)
+
+
 @dataclass(frozen=True)
 class _Parts:
     """一段原文断成的句子，各是什么。几个集合装的都是第几句。"""
@@ -616,6 +663,14 @@ def _grow(parts: _Parts, core: tuple[int, int], size: int) -> tuple[int, int]:
                 break
             stop = last + 1
         last = stop
+    # 这一段剩下不多的，读完它：前几句说今天金价多少钱一克，最后一句才说往后还涨不涨。
+    end = last
+    while end + 1 < len(every) and every[end + 1].line == every[last].line:
+        end += 1
+    while end in asides:
+        end -= 1
+    if last < end and fits(first, end, size * 1.5):
+        last = end
     while first and first not in opens and not counted(said[first]) and long(first, last) < size * 0.6:
         start = opening(first - 1)
         while start and start in asides and _CUT_OFF.search(said[start]):  # 「大概率会掉队...」只是停一停

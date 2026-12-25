@@ -107,7 +107,8 @@ def test_what_mentions_it_comes_first_and_the_rest_is_set_apart(search):
     assert "2 段原文写到药明生物</span>" in page
     assert page.index("2 段原文写到") < page.index("下面 6 段没写到药明生物，只是意思相近") < page.index("会员费")
     # 小模型再看好没写到的那几段，也越不过写到的。
-    rerank.use_scorer(lambda _question, passages: lambda: [0.0 if "药明生物" in text else 9.0 for text in passages])
+    rerank.use_scorer(
+        lambda _question, passages, _within: lambda: [0.0 if "药明生物" in text else 9.0 for text in passages])
     assert all("药明生物" in text for text in _lists(search("药明生物的护城河是什么"))[0])
     found = search.api("药明生物的护城河是什么")
     assert found["lacking"] == "药明生物"

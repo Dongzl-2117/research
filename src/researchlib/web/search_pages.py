@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import re
 import secrets
+import time
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -76,6 +77,14 @@ TABLE_ROWS = 5
 ANSWERS_LEAST = 0.65
 # 小模型重排时，这段讲没讲生意的分（chunk_mechanism）加多少：主体在讲的 2，没在讲的 0，讲到一些的、没打过的不加不减。
 TELLS = {2: 1.7, 0: -1.1}
+# 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，高出多少才换，分到多少的不用看，
+# 最好的那处旁边再读几处，一共最多读几秒；换完排先后，多出来的分只算这么多成。
+LOOK = 10
+BETTER = 1.3
+ENOUGH = 3.0
+BESIDE = 3
+SPARE_S = 0.5
+COUNTED = 0.5
 # 公司自己讲生意的那一段，摆在作者的几段后面（_with_its_words）。
 AFTER = 3
 QUERY_CHARS = 500
@@ -429,7 +438,7 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
 
     out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
     if question and out:
-        out = _read_again(out, official, question, names)
+        out = _read_again(out, official, question, names, groups)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:
@@ -440,37 +449,96 @@ def _best_first(laid: list, official: set[str], lay, groups=(), question: str = 
     return out
 
 
-def _read_again(laid: list, official: set[str], question: str, names=()) -> list:
+def _read_again(laid: list, official: set[str], question: str, names=(), groups=()) -> list:
     """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装、没读完，先后不变。
 
     读的就是读者先看到的这几句，后面收着的不算。一段值多少：它的分，加这段讲没讲生意的分（TELLS），减原来名次的对数，
     排得越靠后，要好出越多才换得到前面。拿没教过它的 44 个问题比过，见 docs/retrieval.md「小模型再读一遍」。
+    排在最前的几条，同一段里有更答得上的几句就换成那几句（_better_told），换完再排一次。
     摆出来只有一个名字的，字字都对得上，它给的分反而高：一句话都没说，排最后。只搜公司名的（names），标题和摆出来的
     几句都没写着它的也排最后：名字在群友说的那句里，网页不摆，读者看到的是方伟在说京东。
     财报留在原来的位置，它们谁在前看报告期和表格，文章的先后也不因为它们变。
     """
     places = [place for place, (fragment, _shown) in enumerate(laid) if fragment.source_id not in official]
-    marks = rerank.begin(question, [
-        f"《{fragment.title}》{fragment.heading if fragment.heading and fragment.heading != fragment.title else ''}\n"
-        + shown.text for fragment, shown in (laid[place] for place in places)
-    ])()
-    if marks is None:
+    read = rerank.begin(question, [_beside_title(laid[place][0], laid[place][1].text) for place in places])()
+    if read is None:
         return laid
-    worth = {
-        place: mark + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + number)
-        for number, (place, mark) in enumerate(zip(places, marks, strict=True))
-    }
+    laid, marks = list(laid), dict(zip(places, read, strict=True))
 
     def says_nothing(place: int) -> bool:
         fragment, shown = laid[place]
         seen = f"{fragment.title}\n{fragment.heading or ''}\n{shown.text}".lower()
         return shown.bare or bool(names) and not any(name in seen for name in names)
 
+    def better_first() -> list[int]:
+        worth = {
+            place: marks[place] + TELLS.get(laid[place][0].peak.mechanism, 0.0) - math.log(1 + number)
+            for number, place in enumerate(places)
+        }
+        return sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
+
+    # 只搜公司名的，没有要答的事；没写到问的那样东西的，摆在最下面。
+    look = [] if names else [place for place in better_first()[:LOOK] if not laid[place][0].aside]
+    for place, (shown, mark) in _better_told(laid, marks, look, question, groups).items():
+        laid[place] = laid[place][0], shown
+        marks[place] += (mark - marks[place]) * COUNTED  # 几处里挑出来的最高分，有一半是碰巧
     out = list(laid)
-    better_first = sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
-    for place, better in zip(places, better_first, strict=True):
+    for place, better in zip(places, better_first(), strict=True):
         out[place] = laid[better]
     return out
+
+
+def _beside_title(fragment, text: str) -> str:
+    """小模型读到的一段：标题、小标题，和摆出来的几句。"""
+    under = fragment.heading if fragment.heading and fragment.heading != fragment.title else ""
+    return f"《{fragment.title}》{under}\n{text}"
+
+
+def _better_told(laid: list, marks: dict[int, float], look: Sequence[int], question: str, groups) -> dict:
+    """排在最前的几条（look），同一段里有没有别的几句更答得上：第几条 → (换成哪几句, 小模型给它的分)。
+
+    先摆哪几句是按写到的词挑的，答案常在同一段的别处：问「抖音为什么要自己做外卖」，摆的是先从哪几样吃的做起，隔两段才说
+    「想让用户做什么都打开它」。小模型把这一段从头到尾读一遍，比摆着的高出 BETTER 才换：差得少的，换了有好有坏。
+    别的条已经说过的不换。机器忙、读不完的不换，页面不等它。
+    """
+    until = time.monotonic() + SPARE_S
+    choices = {
+        place: readable.Places(readable.tidy(laid[place][0].text), groups, asked=readable.asks(question, groups))
+        for place in look if marks[place] < ENOUGH
+    }
+    found: dict[int, dict[tuple[int, int], float]] = {place: {} for place in choices}
+
+    def read(some: list[tuple[int, tuple[int, int]]]) -> None:
+        texts = [_beside_title(laid[place][0], choices[place].text(at)) for place, at in some]
+        got = rerank.begin(question, texts, until - time.monotonic())()
+        for (place, at), mark in zip(some, got, strict=True) if got else ():
+            found[place][at] = mark
+
+    read([(place, at) for place, one in choices.items() for at in one.apart()])
+    best = {place: max(its, key=its.__getitem__) for place, its in found.items() if its}
+    read([
+        (place, at) for place, one in best.items() if found[place][one] >= marks[place]
+        for at in choices[place].beside(one, BESIDE)
+    ])
+    out: dict[int, tuple[readable.Shown, float]] = {}
+    for place, its in found.items():
+        others = [out[other][0] if other in out else laid[other][1] for other in range(len(laid)) if other != place]
+        for at in sorted(its, key=its.__getitem__, reverse=True):
+            if its[at] < marks[place] + BETTER:
+                break
+            shown = choices[place].shown(at)
+            if not any(_said_before(shown, other, groups) for other in others):
+                out[place] = shown, its[at]
+                break
+    return out
+
+
+def _said_before(shown: readable.Shown, other: readable.Shown, groups) -> bool:
+    """这几句，前面摆的那几句里已经说过了。"""
+    return (
+        len(shown.text) < 1.3 * len(other.text) and readable.alike(shown.text, other.text)
+        or readable.repeats(shown.key, other.text, groups)
+    )
 
 
 def _told_once(laid: list, lay, groups=()) -> list:
@@ -483,11 +551,7 @@ def _told_once(laid: list, lay, groups=()) -> list:
     kept: list = []
 
     def told(shown) -> str:
-        return next((
-            other.text for _fragment, other in kept
-            if len(shown.text) < 1.3 * len(other.text) and readable.alike(shown.text, other.text)
-            or readable.repeats(shown.key, other.text, groups)
-        ), "")
+        return next((other.text for _fragment, other in kept if _said_before(shown, other, groups)), "")
 
     for fragment, shown in laid:
         before: list[str] = []
