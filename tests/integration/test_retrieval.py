@@ -1013,7 +1013,8 @@ def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, setti
         for n, said in enumerate(("先看收入。", "再看成本。", "最后看剩下的。"), 1)
     ]
     report = ("company", "年报笔记", 4, "苹果今年的服务收入又多了一成，苹果的手机卖得和去年差不多。")
-    _store(conn, settings, [*fees, report])
+    rate = ("rate", "三成从哪来", 5, "苹果给 App Store 定的规矩没变过：App Store 的抽成从开张那天就是三成，后来大家才嫌贵。")
+    _store(conn, settings, [*fees, report, rate])
     sources = enabled_sources(load_sources(settings.sources_path))
 
     def read(text):
@@ -1035,7 +1036,9 @@ def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, setti
     assert read("苹果税为什么收三成")[0][0] == "苹果税"
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "苹果税"}).text
-        assert "游戏公司的账" in page and "年报笔记" not in page
+        # 外号照平常的写法也找；反过来，写「抽成」的不必写着「苹果税」。
+        assert "游戏公司的账" in page and "三成从哪来" in page and "年报笔记" not in page
+    assert read("苹果的抽成")[0] == ["抽成"]
 
 
 def test_a_part_of_a_company_is_asked_about_not_the_whole_company(conn, settings):
@@ -1048,8 +1051,10 @@ def test_a_part_of_a_company_is_asked_about_not_the_whole_company(conn, settings
         ("cloud", "机房的墙", 9, "阿里云的机房先铺开，客户的数据搬进来就不愿意再搬，这是它的护城河。"),
         ("rider", "骑手的一天", 1, "美团的骑手收工以后去菜场买菜，回家做饭，第二天六点又出门，一个月跑两千单。"),
         ("grocer", "仓库里的账", 9, "美团买菜一个仓只管三公里，单子不够密，租金和人工摊不开，一单要赔几块钱。"),
+        ("bill", "账单又薄了", 9, "阿里云今年第三次降价，老客户续约的时候按新价算，销售不用再一家一家去谈。"),
         ("kin", "谁投了谁", 9, "腾讯系的公司里，腾讯多半只拿两三成股份，投资以后不派人去管。"),
         ("logic", "怎么花钱", 1, "腾讯的投资逻辑是把流量给别人用，换成股份，自己不下场。"),
+        ("aged", "酒越放越贵", 1, "茅台每年只出这么多，存够五年的更少，所以越放越贵，喝掉一瓶就少一瓶。"),
     ])
     sources = enabled_sources(load_sources(settings.sources_path))
 
@@ -1060,15 +1065,18 @@ def test_a_part_of_a_company_is_asked_about_not_the_whole_company(conn, settings
     assert read("阿里云的护城河是什么") == (["阿里巴巴"], ["阿里云", "护城河"])
     assert read("微软云和谷歌云谁更强")[1][:2] == ["微软云", "谷歌云"]
     assert analyze(conn, "美团买菜为什么亏", sources).pairs[0] == ("美团", "买菜")
-    # 「腾讯系」只排先后：讲腾讯怎么投资的，没写这三个字也是在讲它。
-    assert [t.text for t in analyze(conn, "腾讯系的投资逻辑", sources).terms if t.aside] == ["腾讯系"]
-    assert read("苹果系产品贵在哪里")[1][1] == "产品"
+    # 「腾讯系」「茅台酒」说的还是这家公司：讲腾讯怎么投资、茅台怎么越放越贵的，没写那个字也是在讲它。那个字也不留给
+    # 后面的，不找「系产品」。只打了这几个字的，照这几个字找。
+    assert read("腾讯系的投资逻辑") == (["腾讯"], ["投资", "逻辑"]) and read("苹果系产品贵在哪里")[1][0] == "产品"
+    assert "茅台酒" not in read("茅台酒为什么越放越贵")[1]
     with TestClient(create_app(settings)) as client:
-        def first(text):
-            return client.get("/api/v1/search", params={"q": text}).json()["items"][0]["title"]
+        def found(text):
+            return [item["title"] for item in client.get("/api/v1/search", params={"q": text}).json()["items"]]
 
-        assert first("阿里云的护城河是什么") == "机房的墙" and first("阿里的护城河是什么") == "电商的墙"
-        assert first("美团买菜") == "仓库里的账" and first("腾讯系的投资逻辑") == "怎么花钱"
+        # 写着阿里云、没讲护城河的，也在只讲阿里巴巴护城河的前面。
+        assert found("阿里云的护城河是什么")[:3] == ["机房的墙", "账单又薄了", "电商的墙"]
+        assert found("阿里的护城河是什么")[0] == "电商的墙" and found("美团买菜")[0] == "仓库里的账"
+        assert found("腾讯系的投资逻辑")[0] == "怎么花钱" and found("茅台酒为什么越放越贵")[0] == "酒越放越贵"
 
 
 def test_a_word_cut_one_character_short_is_put_back_together(conn, settings):

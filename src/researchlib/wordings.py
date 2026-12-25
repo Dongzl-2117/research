@@ -28,8 +28,6 @@ SAME: tuple[tuple[str, ...], ...] = (
     ("增强现实", "AR"),
     ("云计算", "云服务"),
     ("应用商店", "App Store"),
-    ("苹果税", "苹果抽成", "苹果的抽成", "App Store 抽成", "App Store 的抽成", "App Store 佣金", "应用商店抽成",
-     "应用商店佣金", "30%抽成", "30%的抽成", "30%的佣金", "抽成30%", "抽取30%"),
     ("聚合器", "聚合者"),
     ("市盈率", "PE", "P/E"),
     ("市净率", "PB", "P/B"),
@@ -63,9 +61,21 @@ SAME: tuple[tuple[str, ...], ...] = (
     ("三季度", "Q3", "3季度"),
     ("四季度", "Q4", "4季度"),
 )
-# 「双11」「双 11」空不空格都算。
-_LINES = [[way for name in names for way in coded.ways(name)] for names in SAME]
-_NAMES = {name.lower(): names for names in _LINES for name in names}
+# 外号：第一个是外号，后面是别人平常的写法。打外号的，照平常的写法也找；反过来不换，「App Store 抽成」拆成两个词找，
+# 写着「App Store 从中抽成」的也算。
+NICKNAMES: tuple[tuple[str, ...], ...] = (
+    ("苹果税", "苹果抽成", "苹果的抽成", "App Store 抽成", "App Store 的抽成", "App Store 佣金", "应用商店抽成",
+     "应用商店佣金", "30%抽成", "30%的抽成", "30%的佣金", "抽成30%", "抽取30%"),
+)
+
+
+def _ways(names: tuple[str, ...]) -> list[str]:
+    """「双11」「双 11」空不空格都算。"""
+    return [way for name in names for way in coded.ways(name)]
+
+
+_NAMES = {name.lower(): ways for ways in map(_ways, SAME) for name in ways}
+_NAMES |= {names[0].lower(): _ways(names) for names in NICKNAMES}
 # 后面跟着这些字的是别的词：「智能体验」「节日活动」「云服务器」。
 _CUT = {"智能体": "验系育", "日活": "动跃", "月活": "动跃", "云服务": "器"}
 

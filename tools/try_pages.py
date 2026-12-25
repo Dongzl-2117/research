@@ -27,12 +27,13 @@ def texts(conn, name):
 
 
 def run(mode, names):
-    from researchlib import db, embeddings, retrieval
+    from researchlib import db, embeddings, rerank, retrieval
     from researchlib.config import Settings
     from researchlib.sources import enabled_sources, load_sources
     from researchlib.web import search_pages
     from researchlib.web.queries import Scope
 
+    rerank.DEADLINE_S = 20.0  # 机器忙的时候小模型一秒读不完，那一页就照原来的先后：两边比出来的差别是假的
     settings = Settings.from_env()
     sources = enabled_sources(load_sources(settings.sources_path))
     scope = Scope(source_ids=[source.id for source in sources])

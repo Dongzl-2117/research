@@ -507,15 +507,15 @@ def test_what_a_thing_will_do_is_not_part_of_its_name(text, found):
     ("阿里", "云n 最近t", True), ("苹果", "税n 合理a", True), ("微信", "群q 怎么r", True), ("微信", "群q", True),
     # 词典把「云和」当地名。
     ("谷歌", "云和n 微软n", True),
-    # 「系」不并到后面去，库里没这么写过也一样。
-    ("苹果", "系n 产品n", True),
+    # 「酒」「系」跟着名字走，不留给后面的字，库里没这么写过也一样。
+    ("苹果", "系n 产品n", True), ("茅台", "酒n 越n", True), ("谷歌", "案n", True),
     # 碰巧挨着写过几次的、没人写过的。
     ("京东", "店n 和c", False), ("苹果", "店n 坪v", False), ("阿里", "人n 怎么r", False), ("微软", "税n", False),
     # 「苹果花了多少钱」「美团门店」「腾讯游戏」「苹果的税」。
     ("苹果", "花n 了v", False), ("美团", "门店n", False), ("腾讯", "游戏n", False), ("苹果", "的u 税n", False),
     ("美团", "门n 好a", False),
 ])
-def test_a_company_name_with_one_more_character_is_another_thing(name, after, found):
+def test_the_character_after_a_company_name_goes_with_the_name(name, after, found):
     pieces = [Piece(piece.text, piece.kind, piece.start + len(name), piece.end + len(name)) for piece in _spoken(after)]
     assert one_more(
         Piece(name, "n", 0, len(name)), pieces, lambda part: NEXT.get(part, 0), _parted, NEXT_TOTAL) is found
