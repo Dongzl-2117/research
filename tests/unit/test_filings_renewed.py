@@ -124,12 +124,13 @@ def test_what_no_longer_holds_is_taken_away(monkeypatch):
 
 
 def test_a_quote_that_cannot_be_used_is_asked_for_again(monkeypatch):
-    """抄错了字的、抄的那份没有原来那句晚的，请它改一次；还是不行，照旧摆原来那句。"""
+    """抄错了字的、抄的那份没有原来那句晚的，请它改一次；还是不行，照旧摆原来那句。头一回就对的，第二回没再写也算。"""
     words = [quote("早餐时段", SPREAD, 1, HALF), WORDS[2]]
-    made_up = {"mark": "B", "at": 2, "say": "牛肉已经不涨价了。"}
-    same_day = {"mark": "A", "at": 2, "say": SPREAD}
-    asked = answering(monkeypatch, {"words": [made_up, same_day]}, {"words": [
-        {"mark": "A", "at": 1, "say": EVERYWHERE}, made_up]})
+    made_up = {"mark": "B", "at": 2, "say": "牛肉已经不涨价了。", "thesis": 1}
+    same_day, later = {"mark": "A", "at": 2, "say": SPREAD}, {"mark": "A", "at": 1, "say": EVERYWHERE}
+    asked = answering(monkeypatch, {"words": [later, made_up]}, "没有")
+    assert [one["said"] for one in renew(words)[0]] == [EVERYWHERE, BEEF] and len(asked) == 2
+    asked = answering(monkeypatch, {"words": [made_up, same_day]}, {"words": [later, made_up]})
     now, why, wrong = renew(words)
     assert [one["article_id"] for one in now] == [3, 1] and [one["said"] for one in now] == [EVERYWHERE, BEEF]
     assert wrong == ["「牛肉涨价」：「牛肉已经不涨价了。」在财报里找不到，要一字不差地照抄"] and len(why["left"]) == 2

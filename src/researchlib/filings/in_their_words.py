@@ -435,14 +435,14 @@ class Picked(NamedTuple):
     points: list[str]
 
 
-def _spread(data: Mapping) -> tuple[list[str], list[Mapping]] | None:
-    """交回来的几处摊成一列，about 是讲第几件事、配第几条看法、接替哪一处。「公司自述」一件要紧的事一组（list、found），
-    「公司说」、renewed 直接是 words。认不出来的是 None。"""
+def _spread(data: Mapping, about: str) -> tuple[list[str], list[Mapping]] | None:
+    """交回来的几处摊成一列，about 是讲第几件事、配第几条看法。「公司自述」一件要紧的事一组（list、found），别的直接是
+    words，配给谁写在 about 说的那一项里。认不出来的是 None。"""
     def only(rows) -> list[Mapping]:
         return [one for one in rows if isinstance(one, Mapping)] if isinstance(rows, list) else []
 
     if isinstance(data.get("words"), list):
-        return [], [{**one, "about": one.get("thesis", one.get("mark"))} for one in only(data["words"])]
+        return [], [{**one, "about": one.get(about)} for one in only(data["words"])]
     if not isinstance(data.get("list"), list):
         return None
     groups = [one for one in only(data["list"]) if str(one.get("point") or "").strip()]
@@ -450,9 +450,11 @@ def _spread(data: Mapping) -> tuple[list[str], list[Mapping]] | None:
         {**item, "about": at} for at, one in enumerate(groups, start=1) for item in only(one.get("found"))]
 
 
-def checked(reply: str, passages: Sequence[Passage], named: Callable[[Mapping], str] = _named) -> Picked:
-    """交回来的几处，一处一处在财报里找。编号写错、原话对的，换成写着它的那一段。"""
-    spread = _spread(ask_quotes.reply_object(reply) or {})
+def checked(
+    reply: str, passages: Sequence[Passage], named: Callable[[Mapping], str] = _named, *, about: str = "thesis",
+) -> Picked:
+    """交回来的几处，一处一处在财报里找。编号写错、原话对的，换成写着它的那一段。about 见 _spread。"""
+    spread = _spread(ask_quotes.reply_object(reply) or {}, about)
     if spread is None:
         return Picked([], ["交回来的不是说好的那个 JSON 对象"], [])
     points, listed = spread
@@ -568,21 +570,21 @@ def renewed(
     listed = "\n".join(f"{mark}. {_dated(one)}{one['name']}：{one['said']}" for mark, one in marked.items())
     messages = [{"role": "system", "content": RENEW}, {"role": "user", "content": (
         f"{company}\n\n{_paper(after, settings.display_timezone)}\n\n# 摆着的几处（{called}）\n{listed}")}]
+    data, fresh = {}, {}
     for _try in range(2):
         reply, _model = chat(settings, messages, usage=usage, json_object=True)
-        found, fresh = checked(reply, after, named), {}
-        wrong = [*found.wrong]
+        found = checked(reply, after, named, about="mark")
+        data, wrong = {**data, **(ask_quotes.reply_object(reply) or {})}, [*found.wrong]
         for one in found.words:
             was, date = marked[one["about"]], dates[one["article_id"]]
             if date > was["date"]:
-                fresh.setdefault(one["about"], {**one, "about": was["about"], "date": date})
+                fresh[one["about"]] = {**one, "about": was["about"], "date": date}
             else:
                 wrong.append(f"「{one['name']}」抄的这句没有原来那句晚")
         if not wrong:
             break
         messages = [*messages[:2], {"role": "assistant", "content": reply}, {
             "role": "user", "content": AGAIN.format("\n".join(f"- {one}" for one in wrong))}]
-    data = ask_quotes.reply_object(reply) or {}
     look = data["look"] if isinstance(data.get("look"), Mapping) else {}
     marks, learn = _marks(len(words)), [*why.get("kept", ()), *[""] * len(words)]
     # 接替的那句别处已经摆着，不摆两遍，这一处也算拿掉。
