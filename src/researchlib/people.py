@@ -48,7 +48,7 @@ CALLED: tuple[tuple[str, ...], ...] = (
     ("苏姿丰", "Lisa Su", "苏妈"),
     ("基辛格", "Gelsinger"),
     ("克里斯坦森", "Christensen"),
-    ("彼得·林奇", "彼得林奇", "林奇", "Peter Lynch"),
+    ("彼得·林奇", "彼得林奇", "Peter Lynch"),  # 只写「林奇」的一半是做游戏的那一位，不收
     ("霍华德·马克斯", "霍华德·马克思", "霍华德马克斯", "霍华德马克思", "Howard Marks"),
     ("格鲁夫", "葛洛夫", "Andy Grove"),
     ("蒂尔", "Thiel"),
@@ -168,7 +168,6 @@ RUN_BY: tuple[tuple[str, str, dict[str, str]], ...] = (
     ("石头科技", "昌敬", {}),
     ("OPPO", "陈明永", {}),
     ("联想", "杨元庆", {"创始人": "柳传志"}),
-    ("TikTok", "周受资", {"创始人": "张一鸣", "董事长": ""}),
     ("飞书", "谢欣", {"创始人": "", "董事长": ""}),
     ("钉钉", "陈航", {"CEO": "", "董事长": ""}),
     ("爱奇艺", "龚宇", {}),
@@ -197,9 +196,8 @@ RUN_BY: tuple[tuple[str, str, dict[str, str]], ...] = (
     ("Salesforce", "贝尼奥夫", {}),
     ("Spotify", "丹尼尔·埃克", {}),
 )
-# 也是别人的名字，读者只打这几个字时照打的找：「奥特曼 卡牌」问的是动画，「林奇」还有做游戏的那一位。搜「阿尔特曼」
-# 「彼得·林奇」时照样带上它。
-SHARED = frozenset({"奥特曼", "林奇"})
+# 也是别的东西的名字，读者只打这几个字时照打的找：「奥特曼 卡牌」问的是动画。搜「阿尔特曼」时照样带上它。
+SHARED = frozenset({"奥特曼"})
 
 # 读者连名带姓写的，前面那几个字也算在人名里：「沃伦·巴菲特」「Jeff Bezos」。
 _GIVEN = (
@@ -252,6 +250,24 @@ def in_charge(text: str) -> str:
         return who if who and not _ANOTHER.match(rest) else found[0]
 
     return text if _WHO_IS.search(text) else _IN_CHARGE.sub(name, text)
+
+
+def without(text: str) -> str:
+    """拿掉人名还剩什么。"""
+    for start, end, _names in reversed(named(text)):
+        text = f"{text[:start]} {text[end:]}"
+    return text
+
+
+# 段落里光写这几个字的，说的常常是别的：「理想的状态」「联想到」「360 度」。写全了才算写到这家公司。
+_IN_FULL = {"理想": "理想汽车", "美的": "美的集团", "长城": "长城汽车", "联想": "联想集团", "360": "360 公司"}
+
+
+def runs(names: Iterable[str]) -> tuple[str, ...]:
+    """names 是一个人的几种叫法，他管着哪几家公司（RUN_BY），段落里怎么写的都在里面；不知道的是空的。"""
+    known = set(names)
+    return tuple(_IN_FULL.get(firm, firm) for firms, who, apart in RUN_BY
+                 if known.intersection((who, *apart.values())) for firm in firms.split("|"))
 
 
 def around(name: str) -> list[str]:

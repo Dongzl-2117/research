@@ -38,6 +38,7 @@ from researchlib import (
     coded,
     deeds,
     embeddings,
+    industries,
     people,
     products,
     query_words,
@@ -260,6 +261,7 @@ class Term:
     said: str = ""  # 读者连着旁边的字是怎么写的（「买股票」「一门生意」），段落里也这么写的加分（query_words.as_said）
     said_idf: float = 0.0
     aside: bool = False  # 只用来排先后，写没写到都算写全了（_wanted）
+    firms: tuple[str, ...] = ()  # 问这个人做了什么的，写着他管的公司也算写到了他（query_words.what_he_did）
 
 
 @dataclass(frozen=True)
@@ -947,6 +949,7 @@ def analyze(
     raw = (question or "").replace("\x00", " ").translate(_HALF_WIDTH).strip()[:500]
     if not _QUOTE.search(raw):
         raw = people.in_charge(query_words.rejoined(query_words.unwrapped(coded.tidied(raw))))
+        raw = industries.only(raw) or raw  # 「咖啡行业」要找的是「咖啡」，段落里写没写「行业」不要紧
     raw = _in_full(raw, sources)
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
@@ -1185,6 +1188,8 @@ def analyze(
                     terms.append(Term(alternative, "expansion", -1 - next_group, forms=[alternative], weight=0.4))
                     next_group += 1
 
+    if query_words.what_he_did(people.without(raw)):
+        terms = [replace(term, firms=people.runs(term.forms)) if term.person else term for term in terms]
     terms = _fill_stats(conn, terms)
     # 「逐字稿」照字面找得到，是一样东西；「什么是好公司」有人原样写过，也还是一句问话。
     whole = whole and (query_words.asks(raw) or not any(term.df for term in terms))
@@ -3806,6 +3811,7 @@ def score_rows(
     )
     titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
     persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
+    firms = [(name, _form_counter(name)) for t in query.terms for name in t.firms]
     things_named = {id(t) for t in query.terms if t.named and not t.person}
     deep_names = context.deep_names
     counters = {
@@ -3993,7 +3999,9 @@ def score_rows(
         # 问题点了公司表里没有的牌子（brands）、点了人，也一样：这段和标题都没写到的往后排，他本人在说这件事的往前。
         # 问「阿里云」的，只写到阿里巴巴不算写到。
         his = False
-        if things_named and not met and query.within.issuperset(covered) or persons and not any(
+        his_firms = [name for name, count in firms if count(text, lowered) or count(title, title_lowered)]
+        matched.extend(his_firms)
+        if things_named and not met and query.within.issuperset(covered) or persons and not his_firms and not any(
             person in met for person, _words in persons
         ):
             anchor *= UNANCHORED
@@ -5390,7 +5398,7 @@ def _asked_about(query: Query) -> list[_Part]:
     if _only_asked(query):
         return []
     return [
-        _Part(term.text, True, _counters(term))
+        _Part(term.text, True, [*_counters(term), *((name, _form_counter(name)) for name in term.firms)])
         for term in query.terms if term.named and not (term.person and query.companies)
     ]
 
@@ -5534,6 +5542,8 @@ def _partly(query: Query, aside: list[Fragment], by_words: bool = False) -> tupl
 BUSINESS = "商业模式 怎么赚钱"
 # 只写了一个人名字的，后面补上的几个字。
 HIS_WAY = "怎么做生意、怎么投资"
+# 只写了一个行业的（industries）。
+THIS_TRADE = "这门生意怎么赚钱"
 
 
 def _about_business(query: Query, scope: Scope) -> Query:
@@ -5544,15 +5554,18 @@ def _about_business(query: Query, scope: Scope) -> Query:
     找不了，意思还在。写了「最近」「历年」、哪一年的，问的是那段时间的事；只在一篇里找的，要的是每一处：都照旧。
     公司表里没有的（brands），写到它的够摆一页才这样；不够的照它的名字找意思相近的，摆在后面。
 
-    只写了一个人名字的（「段永平」「芒格怎么看」），按「这个人 + 怎么做生意、怎么投资」，字面上仍只看名字。
+    只写了一个人名字的（「段永平」「芒格怎么看」），按「这个人 + 怎么做生意、怎么投资」；只写了一个行业的（「咖啡」），
+    按「咖啡这门生意怎么赚钱」，写到它的也要够摆一页。字面上都仍只看名字。
     """
-    person = _only_a_person(query)
-    known = person or query.overview and query.companies or query.bare and any(
+    person, trade = _only_a_person(query), industries.only(query.raw)
+    if trade and any(term.df < ASIDE_UP_TO for term in query.terms):
+        trade = ""
+    known = person or trade or query.overview and query.companies or query.bare and any(
         term.named and term.df >= ASIDE_UP_TO for term in query.terms)
     if not known or query.recent or query.timeline or query.years or scope.article_id:
         return query
-    if person:
-        return replace(query, raw=f"{person}{HIS_WAY}")
+    if person or trade:
+        return replace(query, raw=f"{person}{HIS_WAY}" if person else f"{trade}{THIS_TRADE}")
     return replace(query, raw=f"{query.raw} {BUSINESS}" if query.bare else query.raw, overview=False)
 
 
@@ -5560,10 +5573,7 @@ def _only_a_person(query: Query) -> str:
     """只写了一个人的名字，或者只问他怎么看的，是谁；别的是空的。「张小龙是谁」问的是他的来历。"""
     if len(query.terms) != 1 or not query.terms[0].person:
         return ""
-    rest = query.raw
-    for start, end, _names in reversed(people.named(rest)):
-        rest = f"{rest[:start]} {rest[end:]}"
-    return "" if _says_more(query_words.VIEWED.sub(" ", rest)) else query.terms[0].text
+    return "" if _says_more(query_words.VIEWED.sub(" ", people.without(query.raw))) else query.terms[0].text
 
 
 def _meant(query: Query, scope: Scope, chosen: Scope) -> Query:
@@ -5578,6 +5588,8 @@ def _meant(query: Query, scope: Scope, chosen: Scope) -> Query:
         text = without_authors(text, query.authors)
         if BUSINESS not in text and query.companies and not _besides_companies(query, text):
             text = f"{text} {BUSINESS}"
+        elif trade := industries.only(text):
+            text = f"{trade}{THIS_TRADE}"
     return replace(query, raw=" ".join(text.split()) or query.raw)
 
 

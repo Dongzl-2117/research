@@ -59,11 +59,11 @@ def test_everyone_who_runs_a_company_is_known_by_name():
 
 
 def test_words_that_only_contain_a_name_are_left_alone():
-    # 奥特曼是阿尔特曼的一种写法，单写时多半是动画；林奇也是，写到的一半是别人。
+    # 奥特曼是阿尔特曼的一种写法，单写时多半是动画；只写「林奇」的一半是别人，哪里都不算彼得·林奇。
     for text in ("大道至简", "老黄历", "Altmann 的论文", "段落", "渠道库存", "奥特曼卡牌", "赵一鸣零食", "林奇的公司",
                  "大陆奇瑞", "园林园艺"):
         assert people.named(text) == [], text
-    assert "奥特曼" in people.named("阿尔特曼")[0][2] and "林奇" in people.named("彼得·林奇")[0][2]
+    assert "奥特曼" in people.named("阿尔特曼")[0][2] and "林奇" not in people.named("彼得·林奇")[0][2]
 
 
 def test_no_name_belongs_to_two_people():

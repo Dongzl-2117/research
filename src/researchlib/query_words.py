@@ -232,6 +232,12 @@ VERSUS = re.compile(r"(?<=\S)\s*(?<![A-Za-z0-9])vs\.?(?![A-Za-z0-9]|\s*code\b)\s
 VIEWED = re.compile(
     rf"是?(?:{_LOOK}|(?:怎么|怎样|如何|咋)(?:评价|理解|想(?![出清到见])))的?|的?(?:看法|观点|评价)(?:是(?:什么|啥))?")
 
+# 「雷军为什么造车」「李想怎么定产品」：问的是这个人做了什么，那是他那家公司的事。「芒格为什么看不上比特币」问的是
+# 他怎么想。
+_DID = re.compile(r"为什么|为啥|为何|怎么|怎样|如何|凭什么|什么时候")
+_THOUGHT = re.compile(
+    r"喜欢|讨厌|看[好空重中淡]|看不[上起懂好]|认为|觉得|相信|反对|担心|推荐|欣赏|佩服|强调|说|讲|谈|聊|想")
+
 # 「什么是好公司」「为什么贵」「小公司怎么活」是一句问话，不是哪样东西的名字。「哪吒」「吗丁啉」是名字。
 ASKS = re.compile(r"什么|怎么|怎样|如何|为何|哪(?!吒)|谁|多少|[吗呢](?![^\W_])|([是能会要该])[不没]\1")
 # 问的是眼下还成不成：「还卖得动吗」「还能不能提价」「还有没有机会」「怎么样了」「见底了吗」。「还是」「还有哪些」
@@ -293,6 +299,11 @@ def on_today(text: str, *, named: bool) -> bool:
     """问的是眼下、往后的事，旧文章答不了：「苹果在中国还卖得动吗」。named：点了公司、牌子或者人。"""
     how_many = _HOW_MANY.search(text) and not _BACK_THEN.search(text)
     return bool(_STILL.search(text) or named and (_AHEAD.search(text) or how_many))
+
+
+def what_he_did(text: str) -> bool:
+    """点了一个人的问题，拿掉名字的这一截（people.without），问的是不是他做了什么。"""
+    return bool(_DID.search(text)) and not VIEWED.search(text) and not _THOUGHT.search(text)
 
 
 def is_cjk(text: str) -> bool:
