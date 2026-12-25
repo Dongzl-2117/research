@@ -723,6 +723,11 @@ def test_notes_that_are_nobodys_words_stay_folded():
     for groups in ([(1.0, ["青石洗衣"]), (1.0, ["隔壁"])], [(1.0, ["不存在的词"])]):
         shown = readable.excerpt(lines, groups)
         assert shown.text == f"{lines[2]}\n{lines[4]}" and _joined(shown) == lines
+    # 停在冒号上的一句平常跟着后面一起摆，网页上放录音的那一行不算。
+    for line in ("收听本文音频：", "收听本文：", "Listen to this post:"):
+        lines = [line, "青石洗衣一家店一年收 26 万元，不请店员，所以剩得下 8 万。"]
+        shown = readable.excerpt(lines, [(1.0, ["青石洗衣"])])
+        assert shown.text == lines[1] and _joined(shown) == lines
 
 
 @pytest.mark.parametrize("text", [
