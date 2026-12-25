@@ -308,6 +308,39 @@ def test_who_answers_first_with_the_role_beside_the_name_is_the_company():
         [OPENING], [FORTY], ["简·多伊，首席执行官： 运费。节日的玩具是空运来的。"]]
 
 
+def test_a_translated_call_still_tells_who_is_speaking():
+    """译文里名字后面的冒号是全角的，多半不空格。名字没译的照名单认，译了的看小标题、看报没报职务；「我有两个问题：」
+    不是报名字，接着算同一个人的。"""
+    asks = {"Mary Major": True, "Paul Minor": True, "Jane Doe": False, "John Q. Roe": False}
+
+    def left(heading: str, *said: str) -> list[str]:
+        rows = [{"heading": heading, "lang": "zh", "body": "\n".join(said)}]
+        return [line for _row, lines in by_company(rows, asks) for line in lines]
+
+    assert left("毛利率为什么下降？", "Mary Major：谢谢。", "我有两个问题：", "为什么下降？", "Jane Doe：运费。",
+                "Mary Major：没了？", "Roe：还有关税。") == ["运费。", "Roe：还有关税。"]
+    asked = "玛丽·梅杰（示例银行）：毛利率为什么下降？"
+    answer = ["简·多伊：运费。", "我们是这样想的：", "先备货。"]
+    assert left(asked, "玛丽·梅杰：谢谢。", "最后，你们的首席财务官说：", "会好的。", *answer) == answer
+    # 头一次开口报了职务的，后面只写名字也认得。
+    chief, later = "多伊，示例玩具公司首席执行官：运费。", "多伊：明年会好。"
+    again = ("玛丽·梅杰：明年呢？", "多伊，我想问的是：", "会不会好？")
+    assert left(asked, "玛丽·梅杰：谢谢。", chief, *again, later) == [chief, later]
+    # 几节太短、并成一段的，后一节的节名写在正文里。
+    assert left(asked, chief, "Paul Minor（样本证券）：门店呢？", later) == [chief, later]
+
+
+def test_the_one_whose_question_is_read_out_is_not_the_company():
+    """主持人替分析师念写来的问题：问的人没开过口，名字只在小标题里。几节并成一段，节名写在正文里的，照样不是公司说的。"""
+    body = "\n\n".join(("## 问答", f"### Pat Lee (Example Bank): {WHY}", f"**Alex Host:** Pat asks: {WHY}",
+                       f"**Jane Doe:** {FREIGHT}"))
+    asks = speakers(body)
+    assert asks == {"Pat Lee": True, "Alex Host": True, "Jane Doe": False}
+    merged = f"Pat Lee (Example Bank): {WHY}\nAlex Host: Pat asks. {WHY}\nJane Doe: {FREIGHT}"
+    rows = [{"heading": STORES, "lang": None, "body": f"Jane Doe: {FORTY}\n{merged}"}]
+    assert [said for _row, said in by_company(rows, asks)] == [[FORTY, FREIGHT]]
+
+
 def pdf(*lines: str, made: str = "20261103090000Z") -> bytes:
     """一页的小 PDF：一行一行往下排。没写 xref，pdfium 自己补。"""
     shown = " ".join(f"({line.replace('(', chr(92) + '(').replace(')', chr(92) + ')')}) Tj T*" for line in lines)

@@ -1540,6 +1540,19 @@ def test_a_product_named_only_in_passing_gets_that_passage(conn, site, settings)
     assert own("星星人") == own("星星人为什么这么可爱") == [star]
 
 
+def test_a_line_of_business_is_asked_about_with_the_word_business(conn, site, settings):
+    """「泡泡玛特的积木业务」问的就是积木：小标题写「业务：积木」，挑的那一句里没有「业务」两个字，照样先摆它。"""
+    does, plan = "积木由外面的工厂代工，公司只管设计。", "积木业务的新工厂明年开工，到时候再添两条线。"
+    fresh = "新业务还在试，公司没有定下来做哪一样。"
+    _annual_that_tells(site, 业务情况="\n\n".join((does, plan, fresh)))
+    site.crawl(conn)
+    year = "2025-12-31:FY"
+    _pick(conn, "泡泡玛特", ("战略", year, plan), ("业务：积木", year, does), ("战略", year, fresh))
+    for words in ("泡泡玛特 积木", "泡泡玛特的积木业务", "泡泡玛特的积木业务做得怎么样"):
+        assert _in_its_words(conn, settings, words)[0].startswith(does), words
+    assert _in_its_words(conn, settings, "泡泡玛特的新业务") == [fresh]
+
+
 def test_a_price_asked_in_everyday_words(conn, site, settings):
     """「泡泡玛特为什么这么贵」摆公司自己怎么讲定价；问股价贵不贵的不是。"""
     dear, park = "定价由设计师和门店一起商量，一年只调一次。", "涨价的是乐园的门票，夜场不变。"
