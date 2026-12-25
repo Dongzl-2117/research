@@ -1228,6 +1228,9 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
     # 没问风险，讲风险的不摆；没配中文的英文不摆。
     assert shown("泡泡玛特 积木", ("风险", at_cost, "积木卖不动。"), table=on_subjects) == []
     assert shown("泡泡玛特 building blocks", ("引流", at_cost, "")) == []
+    # 译文里英文牌子比汉字多的，还是中文（「谷歌 订阅」列着 YouTube Music、YouTube Premium、Google One）。
+    brands = "积木有 Mega Space Molly、Skullpanda City、Crybaby Power、Dimoo Building Blocks 几个系列。"
+    assert shown("泡泡玛特 积木", ("业务：积木", at_cost, brands), table=on_subjects) == [at_cost]
     # 同一份文件里还有一处讲它的，一起摆。
     both = ("授权", ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。"), ("引流", at_cost, "积木按成本价卖。")
     assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
