@@ -61,7 +61,8 @@ TOOLS = [
         "description": (
             "检索库里的文章。level=chunk 返回可直接引用的段落，适合自然语言问题。"
             "level=passage 按片段翻页，level=article 按文章翻页。"
-            "段落和片段里，采访中受访的人说的，author 是他，via 是登采访的作者。"
+            "段落和片段里，采访中受访的人说的，author 是他，via 是登采访的作者；"
+            "quoted 列出哪几行是作者在文章里引来的别人的话：starts 是那一行的开头，from 是引自哪里。"
         ),
         "inputSchema": {
             "type": "object",
@@ -286,6 +287,7 @@ def _answer_for_tool(payload: dict, base: str) -> dict:
                 "title": item.get("title"),
                 "heading": item.get("heading") or None,
                 **speakers.named(item.get("author"), item.get("guest") or "", bool(item.get("alone"))),
+                "quoted": item.get("quoted") or [],
                 "source": item.get("source"),
                 "date": item.get("date"),
                 "text": item.get("text"),

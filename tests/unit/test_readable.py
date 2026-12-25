@@ -723,6 +723,11 @@ def test_notes_that_are_nobodys_words_stay_folded():
     for groups in ([(1.0, ["青石洗衣"]), (1.0, ["隔壁"])], [(1.0, ["不存在的词"])]):
         shown = readable.excerpt(lines, groups)
         assert shown.text == f"{lines[2]}\n{lines[4]}" and _joined(shown) == lines
+    # 停在冒号上的一句平常跟着后面一起摆，网页上放录音的那一行不算。
+    for line in ("收听本文音频：", "收听本文：", "Listen to this post:"):
+        lines = [line, "青石洗衣一家店一年收 26 万元，不请店员，所以剩得下 8 万。"]
+        shown = readable.excerpt(lines, [(1.0, ["青石洗衣"])])
+        assert shown.text == lines[1] and _joined(shown) == lines
 
 
 @pytest.mark.parametrize("text", [
@@ -883,6 +888,18 @@ def test_a_paragraph_with_little_left_is_read_to_its_end():
     assert shown.text == today + then and len(today) < readable.SHOWN < len(shown.text)
     # 剩下的还长，就先收着。
     assert "预计" not in readable.excerpt([today + "中间还有很多话。" * 20 + then], gold).text
+
+
+def test_the_line_that_says_who_is_talking_comes_along():
+    """「店长在开业那天说：」单独一行，后面才是他说的话：只摆后面的，读者不知道是谁说的。"""
+    umbrella = [(1.0, ("伞",)), (1.0, ("车站",))]
+    said = "我们把车站的铺面退掉了一大半，租金省下来，伞就能卖得便宜，因为来买伞的人只看哪家离出站口最近。" * 3
+    lines = ["去年雨下得少，这家店的生意不好做。" * 6, "租约到期那天，店长王小明这样解释：", said,
+             "后来他又开了两家。" * 20]
+    assert readable.excerpt(lines, umbrella).text == f"{lines[1]}\n{said}"
+    # 前一行说完了的，照旧不带。
+    lines[1] = "租约到期那天，店里还有很多伞。"
+    assert readable.excerpt(lines, [(1.0, ("车站",))]).text == said
 
 
 PARTS = [

@@ -15,8 +15,10 @@ from markupsafe import Markup, escape
 
 from researchlib import filings, grids, readable
 from researchlib.ask_quotes import squash
+from researchlib.cited import letters
 from researchlib.filings.breadcrumb import innermost
 from researchlib.present_text import polish_display_text
+from researchlib.quote_blocks import OWN, Credit
 
 # 小标题比这长的多半是一整段正文（飞书笔记把一段话标成标题），不跟在文章名后面。
 HEADING_CHARS = 40
@@ -34,26 +36,61 @@ _FOLD = re.compile(r"(?<=[年月止])(?=\d)")
 _SHARED = re.compile(r"[一-鿿\d]")
 
 
-def words(shown: readable.Shown) -> Markup:
-    """排好的几行原文。收着的带 rest，展开才看得见；表名带 unit。"""
+def words(shown: readable.Shown, credit: Credit = OWN) -> Markup:
+    """排好的几行原文。收着的带 rest，展开才看得见；表名带 unit。
+
+    作者整段引来的几行（credit.lines）和文章页一样排成引用。引出它的那一句（「CFO 在电话会上说：」）没摆出来的也摆出来：
+    收着的字里有，就在原处；切在上一段里的，添在最前面。
+    """
+    lines, cited = _led(shown.lines, credit)
     out, at = Markup(""), 0
-    found = [] if shown.filing else grids.grids(["".join(text for text, _look in line) for line in shown.lines])
+    found = [] if shown.filing else grids.grids(["".join(text for text, _look in line) for line in lines])
     drawn = {grid.first: grid for grid in found}
-    while at < len(shown.lines):
-        if rows := _rows(shown.lines[at:]) if shown.filing else []:
+    while at < len(lines):
+        if rows := _rows(lines[at:]) if shown.filing else []:
             out += _table(rows)
             at += len(rows)
             continue
         if grid := drawn.get(at):
-            out += _grid(shown.lines[at:grid.last + 1], grid.head)
+            out += _grid(lines[at:grid.last + 1], grid.head)
             at = grid.last + 1
             continue
-        line = shown.lines[at]
-        looks = {look for _text, look in line}
-        tag = '<p class="rest">' if looks == {"rest"} else '<p class="unit">' if looks == {"name"} else "<p>"
-        out += Markup(tag) + (_glossed(_line(line)) if shown.filing else _line(line)) + Markup("</p>")
+        if at in cited:
+            end = next(end for end in range(at, len(lines) + 1) if end not in cited or end in drawn)
+            tag = Markup("<blockquote>") if any(map(_open, lines[at:end])) else Markup('<blockquote class="rest">')
+            out += tag + Markup("").join(map(_paragraph, lines[at:end])) + Markup("</blockquote>")
+            at = end
+            continue
+        out += _paragraph(lines[at], glossed=shown.filing)
         at += 1
     return out
+
+
+def _open(line) -> bool:
+    return any(look != "rest" for _text, look in line)
+
+
+def _paragraph(line, glossed: bool = False) -> Markup:
+    looks = {look for _text, look in line}
+    tag = '<p class="rest">' if looks == {"rest"} else '<p class="unit">' if looks == {"name"} else "<p>"
+    return Markup(tag) + (_glossed(_line(line)) if glossed else _line(line)) + Markup("</p>")
+
+
+def _led(lines, credit: Credit) -> tuple[Sequence, frozenset[int]]:
+    """引出这段话的那一句也摆出来：（几行, 哪几行是引的）。"""
+    wanted = letters(credit.lead)
+    if not wanted:
+        return lines, credit.lines
+    for at, line in enumerate(lines):
+        text = "".join(piece for piece, _look in line)
+        if not _open(line) and letters(text).endswith(wanted):
+            start, left = len(text), len(wanted)
+            while left > 0:
+                start -= 1
+                left -= len(letters(text[start]))
+            cuts = [(text[:start], "rest"), (text[start:], "")]
+            return (*lines[:at], tuple(cut for cut in cuts if cut[0].strip()), *lines[at + 1 :]), credit.lines
+    return (((credit.lead, ""),), *lines), frozenset(at + 1 for at in credit.lines)
 
 
 def _rows(lines) -> list[tuple[tuple, filings.Row]]:
