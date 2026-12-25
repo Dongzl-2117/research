@@ -213,9 +213,40 @@ def note(said: Sequence[tuple[str, str]], host: str) -> str:
         return ""
     names = "、".join(who for who, _times in spoken.most_common(NAMED))
     return (
-        f"\n（这是一篇采访，开口的有{names}和{host}。谁说的就写谁的名字，不要写「作者」。"
+        f"\n（这是一篇采访，开口的有{names}和{host}。段首〔〕里是这一段谁在说，没写的多半是{host}，〔〕不要抄进原句。"
+        f"要写的是开口的人各自的判断，谁说的就写谁的名字，不要写「作者」；{host}在提问、在转述别人的，不算他的判断。"
         "讲自己的公司、产品的，写明是他自己这么说。）"
     )
+
+
+def marked(text: str, said: Sequence[tuple[str, str]]) -> str:
+    """交给模型的正文：受访的人说的每一段，段首写上〔他的名字〕。不是采访的原样交回。
+
+    存下来的正文没有加粗，提问的一段和接着往下答的一段长得一样。只告诉模型开口的有谁，它会猜错：受访的老板骂对手的话，
+    12-25 试写时被算成了登采访的人说的。
+    """
+    told = [(who, letters(part)) for who, part in said]
+    if not any(who for who, _part in told):
+        return text
+    lines, last = [], -1
+    for line in text.split("\n"):
+        core = letters(line)
+        found = [at for at, (_who, part) in enumerate(told) if core in part] if len(core) >= SHORTEST else []
+        if found:
+            at = next((at for at in found if at >= last), found[0])
+            who = told[at][0]
+            # 一段拆成了几行的（正文里的链接），只在头一行写。
+            if who and at != last and len({told[one][0] for one in found}) == 1 and not line.lstrip().startswith(who):
+                line = f"〔{who}〕{line}"
+            last = at
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def unmarked(text: str, said: Sequence[tuple[str, str]], *, keep: bool = True) -> str:
+    """模型写回来的话里带着〔名字〕的：留下名字、去掉括号；原句里的连名字一起去掉（keep=False）。"""
+    names = "|".join(re.escape(who) for who in {who for who, _part in said if who})
+    return re.sub(f"〔({names})〕", r"\1" if keep else "", text) if names and text else text
 
 
 def in_name(text: str, name: str) -> str:

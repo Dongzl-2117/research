@@ -186,7 +186,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
     header = f"标题：{row['title']}\n作者：{shown_author}\n日期：{when}"
     chunks = original_chunks(conn, row["id"])
     ocr_text, ocr_digest = article_ocr(conn, row["id"])
-    interview = speakers.note(speakers.heard(conn, settings, row), shown_author)
+    said = speakers.heard(conn, settings, row)
     # 按现在的排版重写图片文字（article_ocr 可能改 articles 这一行、重挂提及）先提交，再去等模型：
     # 不然这一行的锁要占到模型答完，几分钟里打开这篇的网页都卡着（审核 V10）。
     conn.commit()
@@ -201,7 +201,7 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
             + (note if note else "")
             + "）"
         )
-    header += interview
+    header += speakers.note(said, shown_author)
     fix = amounts.fixer(body)
     reduced = False
     if len(body) > BODY_LIMIT:
@@ -212,13 +212,13 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
         settings,
         [
             {"role": "system", "content": PROMPT},
-            {"role": "user", "content": header + "\n\n正文：\n" + body},
+            {"role": "user", "content": header + "\n\n正文：\n" + speakers.marked(body, said)},
         ],
         temperature=0.1,
         usage=usage,
         json_object=True,
     )
-    data = parse_digest(text)
+    data = parse_digest(speakers.unmarked(text, said))
     data |= {"summary": fix(data["summary"]), "points": [fix(point) for point in data["points"]]}
     conn.execute(
         """

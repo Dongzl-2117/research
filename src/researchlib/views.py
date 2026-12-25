@@ -595,8 +595,8 @@ def shown_on_site(conn, row) -> bool:
     return not hide_from_site(meta, row["title"]) and not is_hidden(meta)
 
 
-def _amounts_right(view: dict, fix: Callable[[str], str]) -> dict:
-    """英文的金额换算差了十倍的照原文改对（amounts.py）。原句是逐字抄的，不碰。"""
+def _reworded(view: dict, fix: Callable[[str], str]) -> dict:
+    """模型自己写的几处都过一遍 fix。原句是逐字抄的，不碰。"""
     for part in (view, *(view.get("angles") or [])):
         for name in ("judgment", "mechanism"):
             if part.get(name):
@@ -655,7 +655,7 @@ def extract_article(
                     settings,
                     [
                         {"role": "system", "content": PROMPT},
-                        {"role": "user", "content": note + remind + "\n\n正文：\n" + window},
+                        {"role": "user", "content": note + remind + "\n\n正文：\n" + speakers.marked(window, said)},
                     ],
                     temperature=0.1,
                     usage=usage,
@@ -670,15 +670,16 @@ def extract_article(
         found = {company_id: _merge_views(parts) for company_id, parts in parsed.items()}
     written, fix = 0, amounts.fixer(body)
     for company_id, view in found.items():
-        view = _amounts_right(coerce_view_for_store(view), fix)
+        view = _reworded(coerce_view_for_store(view), lambda text: fix(speakers.unmarked(text, said)))
         about = bool(view["about"])
         judgment = view["judgment"]
         # 原句要在正文或图片文字里找得到。
-        quote, chunk = locate_quote(conn, row["id"], body, view.get("quote") or "")
+        quote = speakers.unmarked(view.get("quote") or "", said, keep=False)
+        quote, chunk = locate_quote(conn, row["id"], body, quote)
         if not quote_ok(quote):
             quote, chunk = "", None
         for angle in view.get("angles") or []:
-            angle["quote"] = source_quote(body, angle.get("quote") or "")
+            angle["quote"] = source_quote(body, speakers.unmarked(angle.get("quote") or "", said, keep=False))
         speaker = speakers.speaker_of(quote, said)
         conn.execute(
             """

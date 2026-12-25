@@ -80,8 +80,10 @@ def test_a_new_interview_is_filed_under_whoever_said_it(conn, settings, monkeypa
     """抽判断的当场就认：头一条是王小明说的，同篇别的判断里李四说的、记者说的各写各的。"""
     company = _company(conn)
     article = _store(conn, settings, "latepost", "chat-1", "对话腾讯广告：谁还在涨价", 3, CHAT)
-    reply = {"judgment": "作者认为腾讯的广告加载率接近上限", "mechanism": "作者说再涨价客户就走", "stance": "负面",
-             "risks": [], "falsifiers": [], "metrics": [], "quote": WALL, "angles": _angles()}
+    # 段首标的名字模型偶尔照抄回来：理由里的留下名字，原句里的整个去掉。
+    reply = {"judgment": "作者认为腾讯的广告加载率接近上限", "mechanism": "〔王小明〕说再涨价客户就走",
+             "stance": "负面", "risks": [], "falsifiers": [], "metrics": [], "quote": f"〔王小明〕{WALL}",
+             "angles": _angles()}
     answer = json.dumps({"腾讯": reply}, ensure_ascii=False)
     asked = []
 
@@ -93,7 +95,9 @@ def test_a_new_interview_is_filed_under_whoever_said_it(conn, settings, monkeypa
     views_mod.extract_article(conn, settings, article, "晚点LatePost", [{"id": company, "name_zh": "腾讯"}])
     conn.commit()
     row = conn.execute("SELECT * FROM company_views WHERE article_id = %s", (article["id"],)).fetchone()
-    assert "开口的有王小明、李四和晚点LatePost" in asked[0].split("正文：", 1)[0]
+    note, text = asked[0].split("正文：", 1)
+    assert "开口的有王小明、李四和晚点LatePost" in note and "\n〔王小明〕我们内部已经不把涨价当办法。" in text
+    assert row["quote"].startswith(WALL)
     assert (row["speaker"], row["speaker_version"]) == ("王小明", speakers.VERSION)
     assert [angle.get("speaker") for angle in row["angles"]] == ["李四", "", None]
     # 判断照模型写的存着，换名字只在显示的时候。
@@ -137,18 +141,20 @@ def test_a_new_interview_is_filed_under_whoever_said_it(conn, settings, monkeypa
 
 def test_the_summary_of_an_interview_says_who_said_it(conn, settings, monkeypatch):
     asked = []
-    answer = json.dumps({"summary": "王小明说广告位置接近上限。", "points": [], "tags": []}, ensure_ascii=False)
+    answer = json.dumps({"summary": "〔王小明〕说广告位置接近上限。", "points": [], "tags": []}, ensure_ascii=False)
 
     def chat(_settings, messages, **_kwargs):
-        asked.append(messages[1]["content"].split("正文：", 1)[0])
+        asked.append(messages[1]["content"])
         return answer, "grok-test"
 
     monkeypatch.setattr(digest_mod, "chat", chat)
     chat_row = _store(conn, settings, "latepost", "chat-1", "对话腾讯广告：谁还在涨价", 3, CHAT)
     news = _store(conn, settings, "latepost", "news-1", "腾讯调整广告团队", 5, "腾讯的广告团队换了负责人，不是头一次。")
     for row in (chat_row, news):
-        digest_mod.digest_article(conn, settings, row, "晚点LatePost")
-    assert "开口的有王小明、李四和晚点LatePost" in asked[0] and "采访" not in asked[1]
+        assert digest_mod.digest_article(conn, settings, row, "晚点LatePost")["summary"].startswith(
+            "王小明说" if row is chat_row else "〔王小明〕说")
+    assert "开口的有王小明、李四和晚点LatePost" in asked[0] and "\n〔王小明〕我们内部已经不把涨价当办法。" in asked[0]
+    assert "采访" not in asked[1] and "〔" not in asked[1]
 
 
 def test_older_judgments_are_named_once_in_the_background(conn, settings, capsys, monkeypatch):

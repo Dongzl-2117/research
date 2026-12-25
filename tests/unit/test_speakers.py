@@ -6,6 +6,7 @@ import pytest
 
 from researchlib import company_brief, speakers
 from researchlib.sources import Source, load_sources
+from researchlib.textutil import markdown_to_text
 
 THOMPSON = ("Ben Thompson", "Stratechery", "Thompson")
 LATEPOST = ("晚点LatePost", "晚点")
@@ -223,6 +224,31 @@ def test_the_model_is_told_who_is_being_interviewed():
     assert many.count("王小明") == speakers.NAMED
     # 不是采访的什么都不加，提示词和以前一字不差。
     assert speakers.note([], "晚点LatePost") == speakers.note([("", "我的看法")], "晚点LatePost") == ""
+
+
+def test_every_paragraph_of_a_guest_carries_the_name():
+    """存下来的正文没有加粗，提问的和接着往下答的长得一样：受访的人说的每一段都写上名字再交给模型。"""
+    said = speakers.turns("An Interview with Mary Nelson", INTERVIEW, THOMPSON)
+    plain = markdown_to_text(INTERVIEW)
+    shown = speakers.marked(plain, said)
+    assert [line for line in shown.split("\n") if line.startswith("〔")] == [
+        "〔Mary Nelson〕MN: Fewer items mean larger orders, and larger orders mean lower prices.",
+        "〔Mary Nelson〕That is also why nobody else can copy it in a year or two.",
+        "〔Mary Nelson〕And the members pay before they buy anything at all.",
+        "〔Mary Nelson〕MN: Most people missed it.",
+        "〔Mary Nelson〕MN: Start by dropping nine items out of ten.",
+    ]
+    # 开头写着全名的不再写一遍；一段拆成几行的（正文里的链接）只写一次。
+    assert "\nMary Nelson: They have been doing fine" in shown
+    broken = plain.replace("orders, and larger", "orders,\nand larger")
+    assert "\nand larger orders mean" in speakers.marked(broken, said)
+    # 模型写回来的：自己的话里留下名字，原句里的去掉。
+    assert speakers.unmarked("〔Mary Nelson〕认为品种要少", said) == "Mary Nelson认为品种要少"
+    assert speakers.unmarked(shown, said, keep=False) == plain
+    chat = speakers.turns("对话王小明", CHAT, LATEPOST)
+    assert "\n〔王小明〕会员费先收上来" in speakers.marked(markdown_to_text(CHAT), chat)
+    # 不是采访的一字不动。
+    assert speakers.marked(plain, []) == speakers.unmarked(plain, []) == plain
 
 
 def test_the_name_replaces_the_word_author():
