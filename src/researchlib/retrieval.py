@@ -123,7 +123,11 @@ STOPWORDS = frozenset(
         "今天", "昨天", "一天", "当天", "这周", "本周", "这几天", "这段时间", "这一天",
         "说了", "讲了", "写了", "的事",
         # 词典里有这几个词，问句里是「能不能」加一个动词：「麦当劳为什么能开这么多店」搜「能开」，出来的头一条讲海底捞。
-        "能开", "能来", "能进", "能想", "能比", "得开",
+        "能开", "能来", "能进", "能想", "能比", "能带", "能达", "得开",
+        # 问话里的虚词。
+        "怎么办", "怎么回事", "这句话", "老是", "总是", "才能", "还要", "还好", "做得",
+        "是在", "也就是", "就是", "只是", "正是", "而是",
+        *query_words.AFTER,
     }
 )
 EN_STOPWORDS = frozenset(
@@ -224,6 +228,9 @@ class Term:
     selective: bool = True
     person: bool = False  # 人名（people），forms 是这个人的几种叫法
     named: bool = False  # 问话里问的那样东西，公司表里没有的：写着它的段落先摆（_told_apart）
+    half: str = ""  # 几个虚字带一个实字的（「能赚」「太高」），有多要紧看这个实字（query_words.half_of）
+    said: str = ""  # 读者连着旁边的字是怎么写的（「买股票」「一门生意」），段落里也这么写的加分（query_words.as_said）
+    said_idf: float = 0.0
     aside: bool = False  # 只用来排先后，写没写到都算写全了（_wanted）
 
 
@@ -695,10 +702,16 @@ def _fill_stats(conn, terms: list[Term]) -> list[Term]:
             continue
         df = _document_frequency(conn, term, total)
         term.df = df
-        term.idf = math.log(1 + (max(total, 1) - df + 0.5) / (df + 0.5))
+        term.idf = _idf(total, max(df, _written(conn, term.half, total)) if term.half else df)
+        if term.said:
+            term.said_idf = _idf(total, _written(conn, term.said, total))
         term.selective = df <= _selective_limit(total)
         kept.append(term)
     return kept
+
+
+def _idf(total: int, df: int) -> float:
+    return math.log(1 + (max(total, 1) - df + 0.5) / (df + 0.5))
 
 
 # —— 读懂问题 ——
@@ -1032,8 +1045,11 @@ def analyze(
                 next_group += 1
             weight = 1.5 if kind == "company" else 1.0
             person = kind == "person"
+            mine = text_ in tokens
             terms.append(Term(text_, "word" if person or kind == "name" else kind, group, forms=forms, weight=weight,
-                              company_id=company_id, person=person, named=person or kind == "name"))
+                              company_id=company_id, person=person, named=person or kind == "name",
+                              half=query_words.half_of(rest, text_) if mine else "",
+                              said=query_words.as_said(rest, text_) if mine else ""))
         if found:
             piece_group = shared if shared is not None else next_group - len(found)
     if differs is not None:
@@ -3049,7 +3065,7 @@ def _beside(query: Query) -> list[tuple[re.Pattern, float]]:
     写成别的叫法的（「供给端创新」）也算，英文和中文之间空不空一格不管。认法是对着转成小写的段落写的。
     """
     terms = {term.text: term for term in reversed(query.terms)}
-    found = []
+    found = [(re.compile(re.escape(term.said.lower())), term.said_idf) for term in query.terms if term.said]
     for pair in dict.fromkeys(query.pairs):
         first, second = (
             _any_of([form.lower() for form in (terms[text].forms if text in terms else [text])]) for text in pair)
