@@ -142,7 +142,8 @@ def _alike(name: str, words: Sequence[str]) -> int:
         if any(word in words for word in (parts[0], bare[0], *beside)):
             return AMONG
     return ONE_SORT if any(
-        0 < len(one) - len(word) <= _SORT and one.endswith(word) and mentions(one, [word]) and not _REST.match(one)
+        0 < len(one) - len(word) <= _SORT and one.endswith(word) and mentions(one, [word])
+        and not _REST.match(one) and not metric.named(one)  # 附注「合同负债」讲的是一个科目，不是负债
         for one in bare for word in words if len(word) > 1 or word == "云") else 0  # 「酬金」不是金
 
 

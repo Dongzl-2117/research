@@ -1668,6 +1668,8 @@ def _chunks_of(conn, articles: Iterable[dict]) -> dict[int, list[dict]]:
 
 # 一份财报里公司自己讲的：（它的各段, 问的几样各讲在哪）。
 CompanyTold = tuple[list[dict], list[business.Said]]
+# 一年一个样的，上市那年怎么说的不摆：小鹏2021年「几乎所有产品均在中国销售」，美团2018年的新业务是打车和单车。
+_FADES = re.compile("自动驾驶|智驾|智能驾驶|海外|国际|出海|新业务|(?<![a-z])ai(?![a-z])|人工智能|大模型", re.I)
 # 财报以外，公司还在哪里讲它的生意。投资者问答是一问一答，照规则挑不出哪一句是在讲生意，不算。
 TOLD_IN = (ANNUAL, PROSPECTUS)
 
@@ -1729,8 +1731,10 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     if mix.mentioned(said) and not mix.besides(said).strip():
         return _money_from(conn, _papers_of(conn, query.companies, scope, official))
     subjects = business.asked(said)
-    if not subjects or plain.asks_a_number(rest := _besides(said, subjects)):
+    if plain.asks_a_number(rest := _besides(said, subjects)):
         return []
+    if not subjects:
+        return _its_section(conn, query, said, scope, official)
     things = [forms for _weight, forms in _part(query, rest)]
     if subjects == (EARNING,):
         own = _how_it_earns(conn, query, scope, official, things)
@@ -1740,6 +1744,25 @@ def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> 
     if EARNING in subjects and not things:
         out += _money_from(conn, _papers_of(conn, query.companies, scope, official))
     return out
+
+
+def _its_section(conn, query: Query, said: str, scope: Scope, official: frozenset[str]) -> list[Fragment]:
+    """「京东 物流」「美团的配送网络」：公司自己专讲它的那一节，从头摆起（_about_it）。
+
+    先看港股年报讲业务的几章，再看最近一份财报、最近一份年报，都没有的看招股书；一年一个样的（_FADES）不看招股书。没什么
+    可看的（business.empty）、英文的不要。
+    """
+    groups = _part(query, said)
+    if not groups or asks_why(said):
+        return []
+    articles = _papers_of(conn, query.companies, scope, official, TOLD_IN)
+    reports, annual, founding = (
+        [article for article in articles if series(article["title"])[1] == kind] for kind in ("", *TOLD_IN))
+    latest = [*reports[:1], *(article for article in reports[1:] if yearly(article["title"]))][:2]
+    papers = [*annual[:1], *latest, *(() if _FADES.search(said) else founding)]
+    own = _about_it(filter(None, _chunks_of(conn, papers).values()), groups, said)
+    return [one for one in own if is_chinese(as_filed(one.peak.body)) and not business.empty(
+        one.peak.body, one.near, founding=series(one.title)[1] == PROSPECTUS)]
 
 
 def _told_in_chinese(
@@ -1941,7 +1964,9 @@ def _about_it(papers: Iterable[list[dict]], groups: Groups, said: str) -> list[F
         if company in out and out[company][0]:
             continue
         told = described(rows, as_one(groups, said, [rows]), company)
-        if told and (told.score > LOOSELY or company not in out):
+        # 只有小标题是它、一屏里没提它的，还尽是漂亮话，不算讲了：安踏「多品牌」底下是「未来三十年，我们的目标……」。
+        if told and (told.score > LOOSELY or company not in out and not business.empty(
+                rows[told.at]["body"], told.near)):
             out[company] = told.score > LOOSELY, _ahead([rows[told.at]], near=told.near, score=TOLD)
     return [own for _surely, own in out.values()]
 
