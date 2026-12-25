@@ -106,6 +106,19 @@ def test_the_note_on_english_filings_comes_only_with_one():
     assert ask_module._filing_rules([{**english, "official": False}]) == ""
 
 
+def test_each_kind_of_document_is_explained_only_when_it_is_there():
+    """逐字稿的节名是提问的分析师，招股书是上市那时候写的：不说，写的人会把问的话、早年的数当成公司现在说的。"""
+    filing = _filing(_items(1)[0])
+    call, talk, book = ({**filing, "title": f"青石洗衣{name}"} for name in (
+        "业绩电话会（2026年第三季度）", "管理层访谈（2026年10月）", "招股书（2019年6月）"))
+    for rules, plain in (
+        (ask_module._filing_rules, ask_module.FILING_RULES), (ask_module._filing_picks, ask_module.FILING_PICKS),
+    ):
+        assert rules([filing]) == plain
+        assert rules([filing, call, talk]).count("分析师") == 1 + plain.count("分析师")
+        assert "招股书" in rules([book]) and "分析师" not in rules([book]).replace(plain, "")
+
+
 def test_the_note_on_filings_reaches_the_readers_and_the_arranger(model, monkeypatch):
     """挑原文的两步都要知道：公司自己讲清楚的可以选，表格转来的一行行数字不选。"""
     monkeypatch.setattr(ask_module, "SINGLE_CALL_CHARS", 300)

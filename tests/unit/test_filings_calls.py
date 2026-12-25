@@ -7,7 +7,18 @@ import pypdfium2 as pdfium
 import pytest
 
 from researchlib.filings import NotWanted
-from researchlib.filings.calls import _Printed, convert, gist, held, lead, markdown, speakers, split, turns
+from researchlib.filings.calls import (
+    _Printed,
+    by_company,
+    convert,
+    gist,
+    held,
+    lead,
+    markdown,
+    speakers,
+    split,
+    turns,
+)
 from researchlib.filings.pdf import Block
 
 GREETING = "Good day, and welcome to the Example Toys third quarter call. All lines have been placed on mute."
@@ -258,6 +269,43 @@ def test_the_list_shows_the_first_questions_without_who_asked():
                  FORTY)
     assert lead(call) == f"{WHY} {STORES}"
     assert lead(said(*TALK)) == f"What brought shoppers back to your stores this year? {WHY} {STORES}"
+
+
+def test_only_what_the_company_says_is_left():
+    """分析师问的那几句抄出来，看着就是公司说的。长的一问、一答切成几段，后面几段没有名字，接着算同一个人的。"""
+    asks = {"Mary Major": True, "Jane Doe": False}
+    question = f"Mary Major (Example Bank): {WHY}"
+    rows = [
+        {"heading": "Jane Doe, CEO", "lang": None, "body": OPENING},
+        {"heading": question, "lang": None, "body": "Mary Major: Thanks for taking my question."},
+        {"heading": question, "lang": None, "body": f"And one more. {WHY}\nJane Doe: {FREIGHT}"},
+        {"heading": question, "lang": None, "body": FORTY},
+        # 太短、并在一起的几节，节名写在正文里；译文里名字也译了，冒号是全角的。
+        {"heading": question, "lang": None, "body": f"{question}\nMary Major: Hi.\nJane Doe: {FORTY}"},
+        {"heading": "玛丽·梅杰（示例银行）：毛利率为什么下降？", "lang": "zh",
+         "body": "玛丽·梅杰： 谢谢。毛利率为什么下降？\n简·多伊： 运费。节日的玩具是空运来的。"},
+    ]
+    assert [said for _row, said in by_company(rows, asks)] == [
+        [OPENING], [FREIGHT], [FORTY], [FORTY], ["简·多伊： 运费。节日的玩具是空运来的。"]]
+    assert [said for _row, said in by_company(rows, asks, named=True)][1:4] == [
+        [f"Jane Doe: {FREIGHT}"], [FORTY], [f"Jane Doe: {FORTY}"]]
+
+
+def test_who_answers_first_with_the_role_beside_the_name_is_the_company():
+    """前面没介绍过的，头一次开口连着职务，照样认得出不再是主持人在说。职务里自己带括号的、译文里的也是。"""
+    body = said(*TALK)
+    opening = "\n".join(body.split("\n\n")[2:5]).replace("**", "")
+    role = "President (Europe)"
+    asks = {**speakers(body), f"John Roe, {role}": False}
+    rows = [
+        {"heading": TALK[2], "lang": None, "body": opening},
+        {"heading": STORES, "lang": None, "body": f"Alex Host: {STORES}\nJohn Roe, {role}: {FORTY}"},
+        {"heading": "亚历克斯·霍斯特（示例银行）：毛利率为什么下降？", "lang": "zh", "body": "\n".join((
+            "亚历克斯·霍斯特： 谢谢。", "第一，我想问：为什么？",
+            "简·多伊，首席执行官： 运费。节日的玩具是空运来的。"))},
+    ]
+    assert [said for _row, said in by_company(rows, asks)] == [
+        [OPENING], [FORTY], ["简·多伊，首席执行官： 运费。节日的玩具是空运来的。"]]
 
 
 def pdf(*lines: str, made: str = "20261103090000Z") -> bytes:

@@ -11,8 +11,9 @@
   后来的结论（样稿第一稿就因此把转折的月份写错过）。
 - debate：按作者轮流取，一半留给新近的：要写到各人现在怎么看。公司财报没有立场，这里不找它，change 里也不能选它；
   别的问法照样用它的数。
-- free：问的是财报这份文件的（「分析一下拼多多最近的财报」），把那一份读全，最多占一半的份量；问公司报的一个数、没提
-  财报的，公司讲它的那一段也读；问怎么赚钱、对手是谁的，读公司自己讲这个的那几节（_with_filings）。
+- free：问的是财报这份文件的（「分析一下拼多多最近的财报」），把那一份读全，最多占一半的份量，点名招股书、投资者问答、
+  电话会的一样；问公司报的一个数、没提财报的，公司讲它的那一段也读；问怎么赚钱、对手是谁的，读公司自己讲这个的那几节
+  （_with_filings）。
 - day：这一天的几篇整篇给，再拿每一篇的要点去更早的文章里找：同一位作者从前怎么说，别的作者怎么看。
 - line、here：这篇文章本身。before、against：拿选中的那句去别处找，去掉这篇自己和转载。
 
@@ -33,7 +34,7 @@ from zoneinfo import ZoneInfo
 from researchlib import ask_books, ask_forms, embeddings
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
-from researchlib.filings import plain, title_parts
+from researchlib.filings import RELATIONS, plain, series, title_parts
 from researchlib.filings import row as cells_in
 from researchlib.filings.accounts import FIGURES, figures
 from researchlib.filings.subjects import EARNING, RISKS, RIVALS, STRENGTHS, SUBJECTS, Subject
@@ -56,6 +57,7 @@ from researchlib.retrieval import (
     _filings_ahead,
     _form_tsquery_sql,
     _ord_range,
+    _papers_wanted,
     _passage_from_row,
     _usable_forms,
     asked_filings,
@@ -82,6 +84,8 @@ LISTED = 60
 RECENT_DAYS = 300
 # 问的是好几期财报的，最多读这么多份。
 FILINGS_READ = 4
+# 点名要的是招股书、投资者问答、逐字稿的，讲他问的那一块的最多带这么多段，一份一段：管理层每次答的不一样。
+PAPERS_TOLD = 10
 # A 股的一季报、三季报只有几张表：写成句子的不到这么多字。357 份里 A 股季报多半在一千五以下，别的几乎都在两千以上。
 TABLES_ONLY = 2000
 _QUARTER = re.compile(r"第[一三]季度报告$")
@@ -354,20 +358,26 @@ def _with_filings(
     """问的是财报这份文件的，把它排在最前面读，最多占一半的份量，几份的平分。
 
     按相关度找，一份财报最多进来两三段。12-23 在线上问「分析一下拼多多最近的财报」，读的 238 段里财报只有 18 段，散在
-    九期里，最近那一期只有两段。
+    九期里，最近那一期只有两段。点名招股书、投资者问答、电话会的（「宁德时代投资者问答里怎么讲储能」）也这样读。
     """
     within = (scope, official_ids(sources), load_company_rows(conn))
-    asked, articles = asked_filings(conn, found.query, *within)
+    query = replace(found.query, papers=_papers_wanted(conn, found.query, *within))
+    asked, articles = asked_filings(conn, query, *within)
     if not articles:
-        told = _reported(conn, found.query, within)
+        told = _reported(conn, query, within)
         return _merge([[*told, *found.passages]], purpose) if told else found.passages
     # 问里面哪一块的，搜索页最前面摆的那一段一定读到：最近那一份没讲分红的，它在前面那一份里。
-    first = _in_their_words(told_by_company(conn, found.query, *within))
+    first = _in_their_words(told_by_company(conn, query, *within))
     if not first and not asked.whole:
-        ahead, _part = _filings_ahead(conn, found.query, *within, alone=False)
+        ahead, _part = _filings_ahead(conn, query, *within, alone=False, papers=PAPERS_TOLD)
         first = [passage for fragment in ahead for passage in fragment.blocks]
+    if query.papers:  # 里面没有报表。一次投资者问答只有三五段，读最近几次的
+        answers = series(articles[0]["title"])[1] == RELATIONS
+        asked = replace(asked, totals=False, several=asked.several or answers)
     reading = asked.reading(articles, FILINGS_READ)
     rows = {article["id"]: _article_rows(conn, replace(scope, article_id=article["id"])) for article in reading}
+    if query.papers:  # 逐字稿译好了的，整份只读中文
+        rows = {number: [row for row in its if row["lang"] == "zh"] or its for number, its in rows.items()}
     others = [article for article in articles if article not in reading]
     if not (asked.dated or asked.several):
         # 只有几张表的，生意怎么样、为什么变都没有写：它前面最近的一份半年报、年报也读。

@@ -4,8 +4,8 @@ from datetime import date
 
 import pytest
 
-from researchlib.filings import metric
-from researchlib.filings.asked import apart, asked, asks_why, opening, whose
+from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, metric
+from researchlib.filings.asked import apart, asked, asks_why, opening, paper, whose
 
 TODAY = date(2026, 12, 23)
 # 库里会有的几种标题（notices 按报告期统一写的），新的在前。
@@ -206,6 +206,37 @@ def test_every_company_named_gets_its_own_filing():
 def test_the_topic_is_kept_apart_from_the_word_inside(said, cut):
     """「财报里营销服务收入」，切词切出来的是「里营」。"""
     assert apart(said) == cut
+
+
+@pytest.mark.parametrize(("text", "kind", "name", "part"), [
+    ("  招股书", PROSPECTUS, "招股书", ""),
+    ("  招股说明书里的硬件净利率", PROSPECTUS, "招股说明书里", "硬件净利率"),
+    ("  投资者问答", RELATIONS, "投资者问答", ""),
+    ("    投资者关系活动记录表 储能", RELATIONS, "投资者关系活动记录表", "储能"),
+    ("  调研纪要 海外", RELATIONS, "调研纪要", "海外"),
+    ("  电话会", CALL, "电话会", ""),
+    ("  财报电话会 云", CALL, "财报电话会", "云"),
+    ("  业绩会 毛利率", CALL, "业绩会", "毛利率"),
+    ("  电话会议上怎么说毛利率", CALL, "电话会议上", "毛利率"),
+    ("  电话会 问答环节 毛利率", CALL, "电话会 问答环节", "毛利率"),
+    ("  管理层访谈 汽车", TALK, "管理层访谈", "汽车"),
+])
+def test_another_kind_of_document_is_named(text, kind, name, part):
+    """招股书、投资者问答、逐字稿里不写自己叫什么，要从问题里认出来；剩下的是问里面哪一块。"""
+    found = paper(text, TODAY)
+    assert (found.kind, found.name, found.asked.whole or found.asked.bare) == (kind, name, not part)
+    assert found.asked.whole or found.asked.part.strip() == part
+
+
+@pytest.mark.parametrize("text", ["  业绩会超预期吗", "  机构调研", "  投资者", "  财报 毛利率", "  调研 毛利率"])
+def test_words_that_only_look_like_the_name_of_a_document(text):
+    assert paper(text, TODAY) is None
+
+
+def test_which_of_the_calls_are_meant():
+    assert paper("  2025年电话会 关税", TODAY).asked.years == {2025}
+    assert paper("  近几次电话会 毛利率", TODAY).asked.several and not paper("  电话会 毛利率", TODAY).asked.several
+    assert paper("  2026年9月 投资者问答", TODAY).asked.month == 9
 
 
 def test_the_name_of_a_figure_is_not_cut_up():

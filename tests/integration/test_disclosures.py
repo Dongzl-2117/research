@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from researchlib import ask_filings, ask_forms, ask_gather
 from researchlib.filings import (
     FORMAT,
     NotWanted,
@@ -302,6 +303,48 @@ def test_they_are_found_by_what_the_company_says_and_do_not_pass_for_reports(con
     assert "账期缩短到六十天以内" in search
 
 
+def _searched(conn, settings, words: str, **within):
+    sources = enabled_sources(load_sources(settings.sources_path))
+    return search_fragments(conn, words, replace(Scope(source_ids=[one.id for one in sources]), **within), sources)
+
+
+def _shown(conn, settings, words: str) -> list[tuple[str, str]]:
+    """搜出来的几段：（哪一篇, 那一段）。"""
+    return [(one.title, one.text) for one in _searched(conn, settings, words).fragments]
+
+
+def _read(conn, settings, question: str) -> list:
+    """问库按这句话会读哪几段。"""
+    sources = enabled_sources(load_sources(settings.sources_path))
+    form = ask_forms.clean("free", {"question": question})
+    return ask_gather.gather(
+        conn, form, Scope(source_ids=[one.id for one in sources]), sources, purpose="deep").passages
+
+
+def test_a_document_is_found_by_its_name(conn, site, settings):
+    """「泡泡玛特招股书」「宁德时代 投资者问答」：文件里不写自己叫什么，照字面找不到。"""
+    site.crawl(conn)
+    book, newer, older = (
+        "泡泡玛特招股书（2020年12月）", "宁德时代投资者问答（2026年10月20日）", "宁德时代投资者问答（2026年8月20日）")
+    title, text = _shown(conn, settings, "泡泡玛特招股书")[0]
+    assert title == book and "靠盲盒复购赚钱" in text
+    title, text = _shown(conn, settings, "泡泡玛特招股书 价值观")[0]
+    assert title == book and "不赚快钱" in text
+    assert [title for title, _text in _shown(conn, settings, "宁德时代 投资者问答")[:2]] == [newer, older]
+    told = _shown(conn, settings, "宁德时代投资者问答 现金流为什么下降")[:2]
+    assert [title for title, _text in told] == [newer, older]
+    assert all("账期缩短到六十天" in text for _title, text in told)
+    assert _shown(conn, settings, "宁德时代2026年8月投资者问答 现金流")[0][0] == older
+    # 这家公司没有这种文件的，照平常的搜法。
+    assert _searched(conn, settings, "宁德时代招股书").query.papers is None
+    assert _searched(conn, settings, "泡泡玛特 价值观").query.papers is None
+    # 问库也读：几次问答都读，最近的在前。它们不是一期一份的财报，不算「最近一季」。
+    read = _read(conn, settings, "宁德时代投资者问答里怎么讲现金流")
+    assert [one.title for one in read[:2]] == [newer, older]
+    assert _read(conn, settings, "分析一下泡泡玛特招股书")[0].title == book
+    assert ask_filings.newest(conn, [{"official": True, "title": newer, "source_id": SOURCE}]) == {}
+
+
 @pytest.fixture
 def spoken(site, monkeypatch):
     """登着逐字稿的公司：一场刚开的业绩电话会（列表上没写哪天开的）、一场半年前的、一场投行大会访谈。"""
@@ -366,3 +409,25 @@ def test_transcripts_are_kept_as_english_articles_and_the_new_ones_translated(co
     assert "程序从 12 页的 PDF 转成文字" in page and f'href="{call["raw_meta"]["url"]}"' in page
     assert "<strong>Jane Doe:</strong> Freight." in page
     assert "分析师最担心什么，管理层怎么答？" in page
+
+
+def test_what_was_asked_on_a_call_is_not_what_the_company_said(conn, site, spoken, settings):
+    """分析师问的那几句，搜索结果和问库里都不算公司说的；只在这一篇里找的照列。"""
+    site.crawl(conn, kinds=[KINDS[papers.CALL], KINDS[papers.TALK]], today=datetime.now(UTC).date())
+    calls = [row["title"] for row in conn.execute(
+        "SELECT title FROM articles WHERE title LIKE '%%业绩电话会%%' ORDER BY published_at DESC").fetchall()]
+    asked = "Thanks for taking my question"
+    told = _shown(conn, settings, "泡泡玛特电话会 毛利率")
+    assert [title for title, _text in told[:2]] == calls
+    assert all("Freight. We flew in the holiday toys" in text for _title, text in told[:2])
+    # 问的是它怎么说另一家公司，不去找那一家的电话会。
+    title, text = _shown(conn, settings, "泡泡玛特电话会 腾讯")[0]
+    assert title == calls[0] and "Tencent asked us about it too" in text
+    words = "泡泡玛特 vending gross margin question"
+    assert not any(asked in text for _title, text in [*told, *_shown(conn, settings, words)])
+    one = conn.execute("SELECT id FROM articles WHERE title = %s", (calls[0],)).fetchone()["id"]
+    inside = _searched(conn, settings, "gross margin question", article_id=one).fragments
+    assert any(asked in block.body for fragment in inside for block in fragment.blocks)
+    read = _read(conn, settings, "泡泡玛特最近的电话会讲了什么")
+    assert read[0].title == calls[0] and any("Jane Doe: Freight." in one.body for one in read)
+    assert not any(asked in text for one in read for text in (one.body, one.before, one.after))

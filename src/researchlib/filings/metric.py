@@ -44,7 +44,7 @@ _NAMES = tuple(tuple(names.split("/")) for names in (
     "自由现金流/free cash flow/free cash inflow",
     "资本开支/资本支出/资本性支出/资本性开支/购建固定资产/购买物业、厂房/购置物业、厂房/购买物业、设备"
     "/capital expenditure/purchases of property/purchase of property/additions to property/acquisition of property"
-    "/purchases related to property/investments in property/expenditures for property",
+    "/purchases related to property/investments in property/expenditures for property/capex",
     "履约费用/履约开支/fulfillment",
     "股权激励/股权激励费用/股份支付/股份支付费用/股份酬金/股份薪酬/股份激励/以股份为基础的薪酬/以股份为基础的付款"
     "/share-based compensation/stock-based compensation/equity-based compensation",
