@@ -16,6 +16,11 @@ def test_every_wording_leads_to_the_same_thing_and_the_one_typed_comes_first():
     # 写着「日活跃用户」就写着「日活」，不另列一种，免得一处数成两处。
     assert _said("日活") == [("日活", ["日活", "DAU"])]
     assert _said("日活跃用户数") == [("日活跃用户数", ["日活跃用户数", "日活", "DAU"])]
+    # 中间空不空格都算。
+    assert _said("双11大促") == [("双11", ["双11", "双十一", "双 11"])]
+    assert _said("双 11 大促")[0][1][0] == "双 11"
+    assert _said("腾讯Q3利润") == [("Q3", ["Q3", "三季度", "3季度", "3 季度"])]
+    assert _said("第三季度利润") == [("三季度", ["三季度", "Q3", "3季度", "3 季度"])]
 
 
 def test_words_that_only_contain_a_wording_are_left_alone():

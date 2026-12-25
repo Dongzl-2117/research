@@ -104,6 +104,7 @@
   - 量用时每次新开连接：同一条连接上同一句 SQL 跑到十来遍会换成不看参数的通用计划。比改前改后要用 `db.CONNECT_OPTIONS` 连（关了 JIT，顺序扫描从表头开始）。
 - 读问题的切词用 `query_tokens`（迁移 043，不拼二元组），别拿 `ts_parse` 出来的二元组按词性筛：它的词性只是后一个字的，「底和顶」会只剩「和顶」。词典里没有的词（「内卷」「能力圈」）看库里是不是总连着写来认，别为它们改分词词典：改了要全库重切。改门槛前后拿 `tools/search_words.py` 在正式库上各跑一遍，见 [docs/retrieval.md](docs/retrieval.md)「词典里没有的词」。
 - 一样东西的几种叫法（安卓和 Android）在 `wordings.SAME`，人的在 `people.CALLED`。只收说的就是一回事的，意思相近的、动词不收；加完在正式库上改前改后各跑一遍，变差就拿掉，见 [docs/retrieval.md](docs/retrieval.md)「一样东西有几种叫法」。
+- 型号、单位（iPhone 17、00 后、600 块）空不空格都认，写法收在 `coded.py`，见 [docs/retrieval.md](docs/retrieval.md)「型号、代际和单位」。
 - 公司表里没有的公司、牌子列在 `brands.LISTED`，只给搜索认名字用，见到新的就加，不用问；平常当别的字用的（「统一」「得到」）不收。加完跑 `tools/brand_counts.py`，见 [docs/retrieval.md](docs/retrieval.md)「问到的公司不在公司表里」。
 - 别拿 `article_mentions.depth` 的 `whole` 当「专门讲它」：一篇写到几家，几家都可能是 `whole`。问到的公司是不是这段的主角看 `retrieval.focus_share_factor`。
 - 段落讲没讲机制的分在 `chunk_mechanism`，检索页只查表、不调模型；乘进排序的系数是 `retrieval.MECHANISM_FACTOR`，要退回把四个数改成 1。

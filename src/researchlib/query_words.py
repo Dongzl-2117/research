@@ -33,6 +33,8 @@ BREAKING_TYPES = frozenset("uyewr")
 NUMBER_TYPES = frozenset("mq")
 # 哪两个词中间都能夹的几个动词，词典标的词性和实打实的动词一样。
 PLAIN = frozenset("是有能会要可想让给被把得看说讲谈问没")
+# 前后是两截话：「没有垄断就没有定价权」「便宜才是硬道理」。不跟哪一边并成一个词。
+THEN = frozenset("就才")
 # 跟在一个词后面只说在哪儿：「朋友圈里」「能力圈外」找的还是前面那个词。
 PLACES = frozenset("里中上下内外")
 # 只说什么时候、是不是新的。
@@ -591,6 +593,8 @@ def _least(parts: Sequence[Piece], known: Sequence[bool]) -> float:
         return 0.0  # 「比淘宝强」「对消费者好」：找的是后面那个词
     if any(_links(piece) and len(_text(parts[:at])) > 1 < len(_text(parts[at + 1:])) for at, piece in enumerate(parts)):
         return 0.0  # 「富途和老虎」是两样东西；「底和顶」两头各一个字，还是一个说法
+    if parts[0].text in THEN or last.text in THEN or any(known) and any(piece.text in THEN for piece in parts):
+        return 0.0  # 「一看就懂」四个都是单字，还是一个说法
     if all(dull or piece.kind in "dm" for piece, dull in zip(parts, idle, strict=True)):
         return 0.0  # 「太多」「不多」只说多少，没说是什么
     if last.text in PLACES and any(known):

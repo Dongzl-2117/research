@@ -432,7 +432,9 @@ def test_questions_about_what_people_think_leave_filings_out(conn, site, setting
 
 
 def test_a_question_without_a_word_to_look_up_reads_no_filings(conn, site, settings):
-    """「怎么判断一家公司」里没有能找的词，整句照意思找，问的是道理：财报里「本公司」怎么怎么的，意思再近也不读。"""
+    """「怎么判断一家公司」里没有能找的词，整句照意思找，问的是道理：财报里「本公司」怎么怎么的，意思再近也不读。有人原样
+    写过「什么是好公司」，它也还是一句问话。"""
+    _article(conn, settings, "一问一答", "有人问什么是好公司，他说卖得出去、收得回钱、不用老往里添钱的就是。")
     everyone, _, sources = _notes_and_many_filings(conn, site, settings)
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
 
