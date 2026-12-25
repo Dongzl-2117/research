@@ -381,6 +381,13 @@ def test_a_mention_outside_the_section_answers_only_when_it_says_it_all():
     assert shown([part("业务介绍", passing, "报告期内门店增加 120 家。", outright)], STRENGTHS)[0] == outright
 
 
+def test_one_business_answers_wherever_it_says_who_pays():
+    """「青石咖啡的外送怎么赚钱」：不在专门的一节里，写了外送、说了按什么收的，也算答上；没指明问哪一块的，它只讲了一块。"""
+    chunks = [part(DISCUSSION, "我们的外送收入主要来自平台佣金，按每单金额的一定比例收。")]
+    assert business.told(chunks, EARNING, about=[("外送",)]).answers
+    assert not business.told(chunks, EARNING).answers
+
+
 HOLLOW = "公司将持续深化核心能力建设，不断巩固行业领先地位，推动高质量发展，为股东创造长期价值。"
 
 
@@ -417,11 +424,20 @@ def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
     ("云服务按用量计费。", [], True), ("公司直接向车主销售汽车。", [], True), ("公司向客户提供销售支持。", [], False),
     ("我们的客户包括公有云厂商和初创公司。", [], True), ("公司坚持以客户为中心。", [], False),
     ("公司主要客户为设计芯片的企业。", [], True), ("合同里去掉了客户为方便而终止的条款。", [], False),
+    ("公司把咖啡豆卖给加盟商。", [], True), ("公司正在把自营业务卖给加盟商。", [], False),  # 卖的是这门生意
     ("云服务的成本归在一项里，机房也用来支持面向企业客户的外部销售。", [], False),
     ("客户为设计和开发向我们支付一次性工程费。", [], True), ("拿去投资的资金大半来自投保的人先交的保费。", [], True),
 ])
 def test_who_pays_and_how_it_is_charged(said, things, tells):
     assert business.charges(said, things) is tells
+
+
+@pytest.mark.parametrize(("text", "sums"), [
+    ("总收入为12亿元，主要是门店多了、外送的单量多了。", True), ("外送收入3亿元，按每单金额抽一成。", False),
+    ("公司开咖啡馆，顾客在店里喝，也可以叫外送。", False),
+])
+def test_a_business_named_among_the_totals_is_not_what_it_tells(text, sums):
+    assert business.adds_up(text, [["外送"]]) is sums
 
 
 DELIVERY = (

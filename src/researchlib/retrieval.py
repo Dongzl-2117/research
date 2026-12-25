@@ -2048,7 +2048,7 @@ def _one_answers(
             return own
     if not subjects:
         return _its_section(conn, query, said, scope, official, general=general)
-    groups = _part(query, rest)
+    groups = _which_business(_part(query, rest))
     things = [forms for _weight, forms in groups]
     words = _picked(conn, query.companies[0], subjects, things)
     if subjects == (EARNING,):
@@ -2224,8 +2224,7 @@ def _its_section(
     if own and series(own[0].title)[1] != PROSPECTUS:
         return own
     every = _papers_of(conn, query.companies, scope, official, QUOTED_FROM)
-    # 「高通的汽车业务」问的就是汽车：挑好存着的小标题写「业务：汽车」，原话里、分析师问的那句里不一定再写一遍「业务」。
-    groups = [one for one in groups if "业务" not in one[1]] or groups
+    groups = _which_business(groups)
     if own:
         # 招股书是上市那年写的：替这一块业务专门挑过的（「业务：酒旅、到店」），用挑的那一处。
         return _under_its_name(conn, query, said, said, every) or own
@@ -2233,6 +2232,11 @@ def _its_section(
     if general or kept and not kept[0].passing:
         return kept
     return _when_asked(conn, groups, said, every) or kept
+
+
+def _which_business(groups: Groups) -> Groups:
+    """「高通的汽车业务」问的就是汽车：挑好存着的小标题写「业务：汽车」，原话里、分析师问的那句里不一定再写一遍「业务」。"""
+    return [one for one in groups if "业务" not in one[1]] or groups
 
 
 def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list[Fragment]:
@@ -2396,7 +2400,8 @@ def _picked(
     """模型通读这家公司的财报、替这几样挑好存着的几处（filings.on_subjects）；通读过、这几样都没有像样的，是空的。
 
     没挑过的公司是 None。还问了哪一块业务的（things），只要讲到它的，都没讲到也是 None；问这一块怎么赚钱
-    （「微软的云怎么赚钱」），替它挑的那一处（「业务：云」）答的就是这个，排在最前；小标题不就叫它的标着 beside。
+    （「微软的云怎么赚钱」），替它挑的那一处（「业务：云」）答的就是这个，排在最前；小标题不就叫它的、数整家公司各项收入时写到它的
+    （business.adds_up），标着 beside。
     """
     company_id, names = int(company["id"]), {subject.name for subject in subjects}
     words = on_subjects.of(conn, company_id, names)
@@ -2404,7 +2409,8 @@ def _picked(
         return words
     part = on_subjects.of_part(conn, company_id, things) if EARNING.name in names else ()
     return [*({**one, "name": EARNING.name, "beside": on_subjects.nearness(one["name"], things) > 0} for one in part),
-            *(one for one in words if business.mentions(f"{one['said']}{one['zh']}", things))] or None
+            *({**one, "beside": business.adds_up(one["zh"] or one["said"], things)} for one in words
+              if business.mentions(f"{one['said']}{one['zh']}", things))] or None
 
 
 def _quoted(
@@ -2758,6 +2764,9 @@ def _further(ahead: list[_Read], earlier: Iterable[_Read], asked: int) -> list[_
     return [*ahead, first] if first else ahead
 
 
+_LONE = re.compile("^的(?=[\u4e00-\u9fff]$)")
+
+
 def _part(query: Query, part: str) -> Groups:
     """在财报里找哪几个词，带上财报里的叫法。part 是问题里说哪一块的那几个字（Asked.part）。
 
@@ -2772,6 +2781,8 @@ def _part(query: Query, part: str) -> Groups:
             at < 0 or bool(left[at:at + len(term.text)].strip()))
 
     groups = replace(query, terms=[term for term in query.terms if asked_for(term)]).snippet_groups()
+    # 「阿里巴巴的云」：一个字单独搜不了文章，带着前面的「的」去找（query_words.run_token）；公司自己写的是「云业务」。
+    groups = [(weight, [_LONE.sub("", form) for form in forms]) for weight, forms in groups]
     known = {form.casefold() for _weight, forms in groups for form in forms}
     others = _others(query, left)
     more = {form.casefold() for term in query.terms if term.kind == "company" for form in term.forms if len(form) > 1}

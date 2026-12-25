@@ -73,7 +73,7 @@ _COMMON = any_of(
 _CHARGES = any_of(
     r"收取|收费(?!限额)|收佣|(?<!承销)佣金|变现|会员费|服务费|使用费|授权费|订阅费|抽成|计[价费]|赚取|先款后货|特许权|实现盈利",
     r"利润的?(?:主要)?来源|收入[^，。；]{0,12}(?:来自|来源|源自)|(?:产生|取得|获得)[^，。；]{0,12}收入",
-    r"(?:销售|出售|卖|供应)给|直[销营]|(?:通过|以|采[用取]|向|由)[^。；]{0,16}(?:经销|批发)|(?:经销|批发)(?:为主|模式|渠道|业务)",
+    r"(?<!业务)(?:销售|出售|卖|供应)给|直[销营]|(?:通过|以|采[用取]|向|由)[^。；]{0,16}(?:经销|批发)|(?:经销|批发)(?:为主|模式|渠道|业务)",
     r"(?<![面方导意])向(?:(?!提供)[^，。；]){1,24}(?:销售|出售)|向(?:我们|本集团|本?公司)支付",
     r"客户(?:主要)?包括|(?:主要客户|客户主要)[为是]|(?:资金|资产)[^，。；]{0,8}来自")
 _EARNS = re.compile("盈利|扭亏|亏损|利润|EBITA|变现")
@@ -229,6 +229,11 @@ def opens_with(text: str, things: Iterable[Sequence[str]]) -> int | None:
     return min((at for at in lines if at is not None), default=None)
 
 
+def adds_up(text: str, things: Collection[Sequence[str]]) -> bool:
+    """在数整家公司的各项收入，中间写到了 things 这几样：「总收入为1,824亿美元……信用卡业务循环余额增加」。"""
+    return _FIGURES.search(text) is not None and opens_with(text, things) is None
+
+
 def charges(text: str, things: Collection[Sequence[str]] = ()) -> bool:
     """说的是谁付钱、按什么收（「我们按每次点击费用向客户收费」），那一句没在说涨跌。中文的才认得出。
 
@@ -293,7 +298,8 @@ def told(
         sum(any(one.scores[kind] > 0 for one in every if one.place >= _CHAPTER) for kind in range(len(subject.says))),
         _hollow("".join(text for _at, text in shown)) <= _TOO_HOLLOW and not (
             subject is RISKS and all(map(_anyones, best))) and any(
-            says.key and score > 0 and (one.place > _CHAPTER or _outright(says, one.text))
+            says.key and score > 0 and (one.place > _CHAPTER or _outright(says, one.text) or (
+                bool(about) and charges(one.text, about)))
             for one in best for says, score in zip(subject.says, one.scores, strict=True)),
         any(one.place > _CHAPTER for one in every),
         sum(readable.measure(one.text) for one in every if one.place >= _CHAPTER))
