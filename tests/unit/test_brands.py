@@ -61,6 +61,9 @@ def test_a_common_word_is_a_company_only_when_written_the_same_way():
     assert times("Box", "Box sells storage in a box, and the box office") == 1
     assert times("UNIQLO", "uniqlo 和 Uniqlo") == 2
     assert times("Arm", "alarm, Armani, Arm") == 1
+    assert times("ASICS", "定制芯片（ASICs）") == times("Scale AI", "to scale AI applications") == 0
+    assert times("On Running", "we stay focused on running") == 0 and times("UPS", "start-ups") == 0
+    assert said("scale ai 怎么赚钱") == ["Scale AI"]
 
 
 @pytest.mark.parametrize("text", [

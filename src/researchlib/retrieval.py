@@ -2326,14 +2326,16 @@ def _kept_about(
     有三处存着：替怎么赚钱这五样和几块大的业务挑的、公司页的「公司自述」、论点下面的「公司说」。都是模型通读财报挑出来、逐字
     核过的，英文的配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
 
-    问的是一样产品（products）、一笔收的钱（「美团的佣金」），没有一处在讲它的，给公司讲怎么赚钱、讲别的业务时写到它的那一处，
-    标着 passing：有别的就不用。
+    问的是一样产品（products）、一笔收的钱（「美团的佣金」）、外面的一家公司（「英伟达 海力士」），没有一处在讲它的，
+    给公司讲怎么赚钱、讲别的业务、讲对手时写到它的那一处，标着 passing：有别的就不用。外面的公司照牌子名单认大小写：
+    「start-ups」没写到 UPS。
     """
     things = [forms for _weight, forms in groups]
     if fee := business.fee(said):  # 「特许权使用费」切成了「特许权」「使用费」
         things = [next((forms for forms in things if forms[:1] == [fee]), [fee]),
                   *(forms for forms in things if forms and forms[0] not in fee)]
-    product = bool(fee) or any(products.known(forms[0]) for forms in things if forms)
+    outside = [names for forms in things if forms and (names := products.outside(forms[0]))]
+    product = bool(fee or outside) or any(products.known(forms[0]) for forms in things if forms)
     articles = {article["id"]: article for article in papers
                 if not (_FADES.search(said) and series(article["title"])[1] == PROSPECTUS)}
     after = {on_subjects.PARTS: 5, RIVALS.name: 6}  # 替别的一块业务挑的、讲对手的，也写到了它：放后面
@@ -2352,7 +2354,8 @@ def _kept_about(
             partly = 0 < len(rest) < len(things) and business.mentions(text, rest) and all(
                 products.known(forms[0]) if forms in rest else sentence.on_price(forms[0]) for forms in things if forms)
             about = near < 3 or titled or partly or at is not None
-            written = product and not about and business.mentions(text, things)
+            written = product and not about and business.mentions(text, things) and all(
+                any(brands.counter(name)(text, text.lower()) for name in names) for names in outside)
             if one["article_id"] in articles and one["name"] != RISKS.name and (
                     near == 0 if called else about or written) and (moves or not moved):
                 if near == 2 and at is not None:
