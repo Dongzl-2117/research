@@ -41,8 +41,10 @@ from researchlib import claim_quotes, llm_batch, quote_chinese, speakers, theses
 from researchlib.author_voice import site_visible_sql
 from researchlib.claims import (
     REPOST_LEAST,
+    RepostKey,
     is_hedge,
     looks_like_list,
+    plain_cite,
     quote_ok,
     repost_key,
     reversed_trend_title,
@@ -148,6 +150,8 @@ UPDATE = """
 _JSON = re.compile(r"\{.*\}", re.S)
 _REF = re.compile(r"^v?(\d+)$")
 _NAMED = re.compile(r"v(\d+)")
+# 连着写的几个编号：「v12、v18」。
+_NAMED_TOGETHER = re.compile(r"v\d+(?:\s*[、，,/和与及]\s*v\d+)+")
 
 
 def _line(view: dict, new: Collection[int] = ()) -> str:
@@ -281,9 +285,10 @@ def _without(item: dict, refs: set[int]) -> dict:
 
 
 def _share_refs(items: list[dict], by_id: dict[int, dict]) -> list[dict]:
-    """一篇挂到几条论点上时怎么分。
+    """一篇最多挂 MAX_PER_VIEW 条论点，再多的留在最贴的那几条下。
 
-    最多挂 MAX_PER_VIEW 条，留在最贴的那几条下。只挂了两条、其中一条明显更贴的，另一条让出来；让出来就太薄的不让。
+    挂了两条的照模型说的，不再按字面看哪条更贴、让另一条拿掉：12-26 数过，那样从 88 条论点底下拿走了 127 篇，读了
+    22 篇，18 篇讲的确实是那条论点。茅台「最强的东西是提价权」底下少了「两次提价让利润不衰退，再次测试定价权成功」。
     分歧里点了名的不参加分：可口可乐「提价是未来最重要增长引擎」下写着「v11769 认为增长不是靠涨价」，
     那一篇主要在讲只卖糖浆，照匹配分归到那一条去，这里就剩一边。
 
@@ -293,33 +298,24 @@ def _share_refs(items: list[dict], by_id: dict[int, dict]) -> list[dict]:
     """
     items = list(items)
     while True:
-        shared = _shared_once(items, by_id)
+        shared = _shared_once(items)
         thin = [index for index, item in enumerate(shared) if _thin(item, by_id)]
         if not thin:
             return shared
         items.pop(thin[-1])
 
 
-def _shared_once(items: list[dict], by_id: dict[int, dict], margin: int = 2) -> list[dict]:
+def _shared_once(items: list[dict]) -> list[dict]:
     owners: dict[int, list[tuple[int, int]]] = {}
     for index, item in enumerate(items):
         named = {int(ref) for ref in _NAMED.findall(item["disagreement"])}
         for ref in _cite_ids(item) - named:
             owners.setdefault(ref, []).append((-item["_scores"][ref], index))
     over: dict[int, set[int]] = {}
-    losing: list[tuple[int, int, int]] = []
     for ref, pairs in owners.items():
-        pairs.sort()
-        for _score, index in pairs[MAX_PER_VIEW:]:
+        for _score, index in sorted(pairs)[MAX_PER_VIEW:]:
             over.setdefault(index, set()).add(ref)
-        losing += [(score - pairs[0][0], ref, index) for score, index in pairs[1:MAX_PER_VIEW]]
-    shared = [_without(item, over.get(index, set())) for index, item in enumerate(items)]
-    # 差得最多的先让，留到最后的是和这条论点最贴的几篇。
-    for gap, ref, index in sorted(losing, reverse=True):
-        rest = _without(shared[index], {ref})
-        if gap >= margin and not _thin(rest, by_id):
-            shared[index] = rest
-    return shared
+    return [_without(item, over.get(index, set())) for index, item in enumerate(items)]
 
 
 def _leave_out_repeats(items: list[dict]) -> list[dict]:
@@ -342,8 +338,8 @@ def _leave_out_repeats(items: list[dict]) -> list[dict]:
     return kept
 
 
-def _collapse_reposts(views: list[dict]) -> list[dict]:
-    """同一篇转贴只留一条。有原句的优先，否则留文章 id 较小的那份。
+def _collapse_reposts(views: list[dict]) -> tuple[list[dict], dict[int, int]]:
+    """同一篇转贴只留一条，交回（留下的, 每一篇的编号对着留下的哪一篇）。有原句的优先，否则留文章 id 较小的那份。
 
     规则是：每条观点和已经留下的逐条比（claims.same_repost），并到最前面对得上的那一条。公司页和判断
     接口每次打开都对整条时间线算一遍，真的逐条比是条数的平方：11-14 积压补完后苹果 1,218 条，要比
@@ -353,7 +349,8 @@ def _collapse_reposts(views: list[dict]) -> list[dict]:
     「谁里面有我的开头」「我里面有谁的开头」，查到的再按 same_key 核一遍。花的时间随总字数涨。
     """
     kept: list[dict] = []
-    keys: list[tuple[str, str]] = []
+    keys: list[RepostKey] = []
+    place: dict[int, int] = {}  # 每一篇并到了留下的第几条
     # 判断、原句各一张；值是留下的第几条。
     inside: tuple[dict[str, list[int]], dict[str, list[int]]] = ({}, {})
     heads: tuple[dict[str, list[int]], dict[str, list[int]]] = ({}, {})
@@ -361,17 +358,17 @@ def _collapse_reposts(views: list[dict]) -> list[dict]:
     def rank(item: dict) -> tuple[int, int]:
         return (1 if quote_ok(str(item.get("quote") or "")) else 0, -int(item["article_id"]))
 
-    def remember(index: int, key: tuple[str, str]) -> None:
-        for text, least, grams, starts in zip(key, REPOST_LEAST, inside, heads, strict=True):
+    def remember(index: int, key: RepostKey) -> None:
+        for text, least, grams, starts in zip(key[:2], REPOST_LEAST, inside, heads, strict=True):
             if len(text) < least:
                 continue
             starts.setdefault(text[:least], []).append(index)
             for at in range(len(text) - least + 1):
                 grams.setdefault(text[at : at + least], []).append(index)
 
-    def first_twin(key: tuple[str, str]) -> int | None:
+    def first_twin(key: RepostKey) -> int | None:
         found: set[int] = set()
-        for text, least, grams, starts in zip(key, REPOST_LEAST, inside, heads, strict=True):
+        for text, least, grams, starts in zip(key[:2], REPOST_LEAST, inside, heads, strict=True):
             if len(text) < least:
                 continue
             found.update(grams.get(text[:least], ()))
@@ -384,14 +381,44 @@ def _collapse_reposts(views: list[dict]) -> list[dict]:
         key = repost_key(view)
         twin = first_twin(key)
         if twin is None:
-            remember(len(kept), key)
+            twin = len(kept)
+            remember(twin, key)
             kept.append(view)
             keys.append(key)
         elif rank(view) > rank(kept[twin]):
             kept[twin] = view
             keys[twin] = key
             remember(twin, key)
-    return kept
+        place[int(view["article_id"])] = twin
+    return kept, {ref: int(kept[at]["article_id"]) for ref, at in place.items()}
+
+
+def _kept_copies(item: dict, copies: dict[int, int]) -> dict:
+    """引的是收起来的那份转贴，换成留着的那份（``_collapse_reposts``）：在哪一边、文字里写的 v123、挑过的原话都换。
+
+    两份都引了的，照留着的那份。原来把收起来的当成不存在的编号丢掉：同一篇文章公众号和星球各收一份，模型引哪份说不准，
+    英特尔「预计到 2030 年降至 24%」引的是收起来的那份，写着这个数的文章就不在出处里了。
+    """
+    def kept(ref) -> int:
+        return copies.get(int(ref), int(ref))
+
+    def once(run: re.Match) -> str:  # 「v12、v18 认为」换成同一篇以后只写一次
+        refs = _NAMED.findall(run[0])
+        return run[0] if len(set(refs)) == len(refs) else "、".join(f"v{ref}" for ref in dict.fromkeys(refs))
+
+    sides, said = _model_sides(item), item.get("said") or {}
+    told = {key: str(item.get(key) or "") for key in ("changes", "disagreement")}
+    if all(kept(ref) == ref for ref in [*sides, *map(int, _NAMED.findall(" ".join(told.values())))]):
+        return item
+    sides = {kept(ref): sides.get(kept(ref), side) for ref, side in sides.items()}
+    return {
+        **item,
+        "sources": [{"id": ref, "side": side} for ref, side in sides.items()],
+        "for": [], "against": [], "mixed": [],
+        "said": {str(kept(ref)): said.get(str(kept(ref)), picked) for ref, picked in said.items()},
+        **{key: _NAMED_TOGETHER.sub(once, _NAMED.sub(lambda ref: f"v{kept(ref[1])}", text))
+           for key, text in told.items()},
+    }
 
 
 def _model_sides(item: dict) -> dict[int, str]:
@@ -432,6 +459,18 @@ def _matching_angle(view: dict, thesis_text: str, company: str) -> dict | None:
     return max(valid, key=lambda item: match_score(thesis_text, item.get("judgment") or "", company), default=None)
 
 
+def _said_once(lines: list[tuple[int, tuple[str, str, str]]]) -> list[tuple[int, tuple[str, str, str]]]:
+    """作者隔几年又写一篇、引自己以前的同一句：两篇都列在出处里，这句话只摆排在前面的那一处。"""
+    kept: list[tuple[int, tuple[str, str, str]]] = []
+    seen: list[str] = []
+    for ref, line in lines:
+        said = plain_cite(line[0].split("：", 1)[1])
+        if not any(said in other or other in said for other in seen):
+            kept.append((ref, line))
+            seen.append(said)
+    return kept
+
+
 def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[str, str, str]]:
     """一条论点底下摆哪几句原话，交回（v编号：原话, 英文原话的中文, 是引来的写引自哪里）。
 
@@ -466,7 +505,7 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
         elif (score := match_score(thesis_text, chinese, company)) >= TRANSLATED_MATCH_SCORE:
             more.append((-score, ref, line))
     lines += [(ref, line) for _, ref, line in sorted(more)]
-    lines.sort(key=lambda one: (one[0] not in named, bool(one[1][2])))
+    lines = _said_once(sorted(lines, key=lambda one: (one[0] not in named, bool(one[1][2]))))
     own = [line for ref, line in lines if ref not in apart]
     others = [line for ref, line in lines if ref in apart][: max(OTHER_SIDE, MAX_EVIDENCE - len(own))]
     return [*own[: MAX_EVIDENCE - len(others)], *others]
@@ -495,11 +534,13 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
     转贴只留一份。引用大半相同的论点只留前一条，一篇挂到几条论点上的照 ``_share_refs`` 分。
     没有人站在另一边的，分歧那句不要。
     """
-    by_id = {int(view["article_id"]): view for view in _collapse_reposts(views) if is_real_view(view)}
+    kept, copies = _collapse_reposts(views)
+    by_id = {int(view["article_id"]): view for view in kept if is_real_view(view)}
     prepared: list[dict] = []
     for item in raw:
         if not isinstance(item, dict):
             continue
+        item = _kept_copies(item, copies)
         title = str(item.get("title") or "").strip()[:60]
         mechanism = _fit(item.get("mechanism"))
         judgment = _fit(item.get("judgment")) or title

@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -126,42 +127,62 @@ def test_a_company_that_answers_nothing_is_not_asked_every_night(picking):
     assert len(asked) == 1 and saved[0][2]["words"] == []
 
 
-def test_a_business_added_by_hand_stays_while_its_source_is_current(picking, monkeypatch):
-    """模型没挑到、手工添上去的一块业务，出了新财报重挑的时候接着留；这次挑到了的、出处过时了的让位。"""
-    pick, _asked, saved = picking
+def kept_before(
+    monkeypatch, words: list[dict], papers: dict[int, tuple[datetime, str]], *,
+    version: int = 1, filings: Sequence[int] = (5,),
+) -> None:
+    """网站上摆着上回读 filings 挑的 words；库里有 REPORT 和 papers {编号: (哪天出的, 哪一种)}，财报的种类是空的。"""
     monkeypatch.setattr(REPORT, "published_at", datetime(2026, 3, 25, tzinfo=UTC))
-    calls = {8: datetime(2025, 11, 5, tzinfo=UTC), 9: datetime(2024, 8, 5, tzinfo=UTC)}
-    monkeypatch.setattr(books, "papers", lambda _conn, *, article_ids: [
-        SimpleNamespace(id=id_, kind=CALL, published_at=day) for id_, day in calls.items() if id_ in article_ids])
-    monkeypatch.setattr(books, "load", lambda _conn, *, article_ids: [REPORT] if REPORT.id in article_ids else [])
+    every = [REPORT, *(SimpleNamespace(id=id_, title=f"第{id_}份", published_at=day, **({"kind": kind} if kind else {}))
+                       for id_, (day, kind) in papers.items())]
+    for load, spoken in (("load", False), ("papers", True)):
+        monkeypatch.setattr(books, load, lambda _conn, *, article_ids, spoken=spoken: [
+            one for one in every if one.id in article_ids and hasattr(one, "kind") == spoken])
+    monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: {
+        "version": version, "filings": [*filings], "words": words,
+        "stats": {"kept": [f"{one['name']}的大意" for one in words]}})
 
-    def one(name: str, article: int, **more) -> dict:
-        return {"name": name, "article_id": article, "ord": 1, "title": "", "text": "", "said": f"{name}的原话。",
-                "zh": "", "about": 6, **more}
 
-    monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: {"words": [
-        one("业务：选品", 7, by_hand=True), one("业务：小程序", 8, by_hand=True),
-        one("业务：早餐、早点", 7, by_hand=True),  # 这次挑到了
-        one("业务：会员", 5, by_hand=True), one("业务：加盟", 9, by_hand=True),  # 去年的年报、两年前的电话会
-        one("业务：下午茶", 7), one("长处", 7, by_hand=True, about=3)]})
-    pick(reply(("战略", SAID["战略"][0]), ("业务：早餐", SAID["业务：早餐"][0])))
+def before(name: str, article: int, said: str = "", **more) -> dict:
+    return {"name": name, "article_id": article, "ord": 1, "title": "", "heading": "", "text": "",
+            "said": said or f"{name}的原话。", "zh": "", "about": on_subjects.under({}, name), **more}
+
+
+def test_every_business_found_before_stays_and_only_new_ones_are_asked_for(picking, monkeypatch):
+    """上回挑的几块业务，手挑的、模型挑的，重挑的时候都接着留：叫法一样的，新挑的让位。另外几样照新的。"""
+    pick, asked, saved = picking
+    kept_before(monkeypatch, [
+        before("业务：选品", 7, by_hand=True), before("业务：小程序", 8, by_hand=True),
+        before("业务：早点、早餐（豆浆、油条）", 7), before("业务：会员", 6), before("业务：加盟", 9, by_hand=True),
+        before("长处", 7, by_hand=True), before("生意", 7)],
+        {6: (datetime(2024, 3, 25, tzinfo=UTC), ""), 8: (datetime(2025, 11, 5, tzinfo=UTC), CALL),
+         9: (datetime(2024, 8, 5, tzinfo=UTC), CALL)})
+    monkeypatch.setattr(on_subjects, "prose", lambda _conn, _filing, *, every: PASSAGES)
+    pick(reply(*((name, SAID[name][0]) for name in ("战略", "业务：早餐", "业务：下午茶"))))
     (_table, _kind, row), = saved
-    assert [each["name"] for each in row["words"]] == ["战略", "业务：早餐", "业务：选品", "业务：小程序"]
-    assert len(row["stats"]["kept"]) == 4 and row["words"][-1]["by_hand"]
+    # 两年前的年报、一年半以前的电话会里说的不留。
+    assert [(one["name"], gist) for one, gist in zip(row["words"], row["stats"]["kept"], strict=True)] == [
+        ("战略", ""), ("业务：选品", "业务：选品的大意"), ("业务：小程序", "业务：小程序的大意"),
+        ("业务：早点、早餐（豆浆、油条）", "业务：早点、早餐（豆浆、油条）的大意"), ("业务：下午茶", "")]
+    assert "「业务」已经有了这几块：选品；小程序；早点、早餐（豆浆、油条）。" in asked[0][1]
+
+
+def test_a_new_prompt_keeps_only_what_was_picked_by_hand(picking, monkeypatch):
+    pick, _asked, saved = picking
+    kept_before(monkeypatch, [before("业务：选品", 7, by_hand=True), before("业务：早餐、早点", 7)], {},
+                version=on_subjects.VERSION - 1)
+    pick(reply(("业务：早餐", SAID["业务：早餐"][0])))
+    assert [one["name"] for one in saved[0][2]["words"]] == ["业务：选品", "业务：早餐"]
 
 
 def test_how_it_earns_picked_by_hand_is_not_replaced_by_the_model(picking, monkeypatch):
-    """「生意」手挑过的，重挑的时候接着摆，模型这次挑的让位；出处不再读了的，换成模型挑的。"""
+    """「生意」手挑过的，重挑的时候接着摆，模型这次挑的让位；出处已经不在库里的，换成模型挑的。"""
     pick, _asked, saved = picking
-    monkeypatch.setattr(REPORT, "published_at", datetime(2026, 3, 25, tzinfo=UTC))
-    monkeypatch.setattr(books, "papers", lambda _conn, *, article_ids: [])
-    monkeypatch.setattr(books, "load", lambda _conn, *, article_ids: [REPORT])
     told = reply(("战略", SAID["战略"][0]), ("生意", SAID["生意"][0]), ("生意", SAID["生意"][1]))
 
     def earns(article: int) -> list[tuple[str, str]]:
-        monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: {"words": [
-            {"name": "生意", "article_id": article, "ord": 1, "title": "", "text": "", "said": said, "zh": "",
-             "about": 1, "by_hand": True} for said in ("店租是最大的一笔开支。", "加盟商交的钱一年一结。")]})
+        kept_before(monkeypatch, [before("生意", article, said, by_hand=True)
+                                  for said in ("店租是最大的一笔开支。", "加盟商交的钱一年一结。")], {})
         pick(told)
         _table, _kind, row = saved[-1]
         assert len(row["stats"]["kept"]) == len(row["words"]) == 3
@@ -170,6 +191,36 @@ def test_how_it_earns_picked_by_hand_is_not_replaced_by_the_model(picking, monke
     strategy = "战略", SAID["战略"][0]
     assert earns(7) == [("生意", "店租是最大的一笔开支。"), ("生意", "加盟商交的钱一年一结。"), strategy]
     assert earns(5) == [("生意", SAID["生意"][0]), ("生意", SAID["生意"][1]), strategy]
+
+
+def test_a_new_annual_report_takes_over_what_it_says_again(picking, monkeypatch):
+    """去年年报里挑的：今年又写了一遍的换成今年那句，只有数换了的也算；说法改了的留着，对着今年的年报看过时了没有。"""
+    pick, _asked, saved = picking
+    menu, = SAID["长处"]
+    this_year = "We sell 960 kinds of coffee in 41 cities. Most of them are roasted in house."
+    # 手挑的可以出自平常不给模型读的章节：去新年报里找的时候每一章都看。
+    monkeypatch.setattr(on_subjects, "prose", lambda _conn, filing, *, every: [
+        *PASSAGES, *([Passage(filing, 90, "Coffee", this_year, this_year)] if every else [])])
+    monkeypatch.setattr(on_subjects, "in_chinese", lambda *_args, **_more: [])
+    checked = []
+    monkeypatch.setattr(on_subjects, "renewed", lambda _settings, _title, words, why, after, _usage, **_more: (
+        checked.append(([one["name"] for one in words], after)) or (words, why, [])))
+    for filings in ((5,), (7, 5)):
+        kept_before(monkeypatch, [
+            before("业务：菜单", 5, menu, zh="译好的"),
+            before("业务：咖啡", 5, "We sell 1,200 kinds of coffee in 30 cities.", zh="在 30 个城市卖 1,200 种咖啡。"),
+            before("业务：会员", 5, by_hand=True)], {5: (datetime(2025, 3, 25, tzinfo=UTC), "")}, filings=filings)
+        pick(reply(("战略", SAID["战略"][0])))
+    row = saved[0][2]
+    now = {one["name"]: (one["article_id"], one["ord"], one["said"], one["zh"], gist)
+           for one, gist in zip(row["words"], row["stats"]["kept"], strict=True)}
+    assert now["业务：菜单"] == (7, LINES.index(menu) + 1, menu, "译好的", "业务：菜单的大意")
+    # 数换了，中文重译。
+    assert now["业务：咖啡"] == (7, 90, "We sell 960 kinds of coffee in 41 cities.", "", "业务：咖啡的大意")
+    assert now["业务：会员"][0] == 5
+    # 今年的年报上回读过了的，不再为它看一遍。
+    names = ["战略", "业务：菜单", "业务：咖啡", "业务：会员"]
+    assert checked == [(names, PASSAGES), (names, [])] and row["filings"] == [7, 5]
 
 
 def test_the_examples_are_in_the_form_they_ask_for():

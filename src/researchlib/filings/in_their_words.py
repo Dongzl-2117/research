@@ -370,10 +370,10 @@ def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> li
         count[one.kind] += 1
         if count[one.kind] <= UP_TO.get(one.kind, 1):
             chosen += prose(conn, one)
-    return _within(chosen)
+    return within(chosen)
 
 
-def _within(passages: list[Passage]) -> list[Passage]:
+def within(passages: list[Passage]) -> list[Passage]:
     """一家最多给模型 MOST 个字，再往后的不给。"""
     size = 0
     for at, passage in enumerate(passages):
@@ -404,10 +404,10 @@ def _size(said: str) -> float:
     return len(_HAN.findall(said)) / LONGEST
 
 
-def quoted(say: str, text: str) -> str | None:
-    """这句话在这段里的原样，不是逐字照抄的是 None。从半句抄起、抄到半句停的，两头写上「……」：「门店数量仍有所减少，但
-    经营质量显著改善」只抄前半句，读者要看得出后面还有。"""
-    said = ask_quotes.find_say(say, text)
+def quoted(say: str, text: str, *, refigured: bool = False) -> str | None:
+    """这句话在这段里的原样，不是逐字照抄的是 None（refigured 见 find_say）。从半句抄起、抄到半句停的，两头写上「……」：
+    「门店数量仍有所减少，但经营质量显著改善」只抄前半句，读者要看得出后面还有。"""
+    said = ask_quotes.find_say(say, text, refigured=refigured)
     if said is None:
         return None
     pieces = said.split("……")
@@ -418,6 +418,12 @@ def quoted(say: str, text: str) -> str | None:
     if rest[:1] == ".":  # find_say 收句末的标点，不收英文的句点
         return f"{said}."
     return said if _ENDED.search(said) or not rest or rest[0] in "。！？!?；;\n" else f"{said}……"
+
+
+def place(one: Passage, said: str) -> dict:
+    """这几句出自哪一份、哪一段。"""
+    return {"article_id": one.filing.id, "ord": one.at, "title": one.filing.title, "heading": one.heading,
+            "text": one.body, "said": said}
 
 
 def _dated(one: Mapping) -> str:
@@ -482,22 +488,19 @@ def checked(
         name, say = named(item), " ".join(str(item.get("say") or "").split())
         at = item.get("at")
         first = [passages[at - 1]] if type(at) is int and 0 < at <= len(passages) else []
-        place = next((
-            (one, said) for one in (*first, *passages) if (said := quoted(say, one.text))), None) if say else None
-        if not name or place is None:
+        found = next((
+            place(one, said) for one in (*first, *passages) if (said := quoted(say, one.text))), None) if say else None
+        if not name or found is None:
             wrong.append(f"「{name}」：「{say[:60]}」在财报里找不到，要一字不差地照抄")
-        elif _size(place[1]) > SLACK:
+        elif _size(found["said"]) > SLACK:
             wrong.append(f"「{name}」抄得太长，只留最说明问题的一两句")
-        elif _ROW.search(place[1]):
+        elif _ROW.search(found["said"]):
             wrong.append(f"「{name}」抄的是表格里的一行，单摆出来读不懂，要抄成句的话")
         elif not twice and any(
-                place[1].strip("…") in one["said"] or one["said"].strip("…") in place[1] for one in kept):
+                found["said"].strip("…") in one["said"] or one["said"].strip("…") in found["said"] for one in kept):
             wrong.append(f"「{name}」和前面一处抄的是同一句")
         else:
-            one, said = place
-            kept.append({
-                "name": name, "article_id": one.filing.id, "ord": one.at, "title": one.filing.title,
-                "heading": one.heading, "text": one.body, "said": said, "zh": "", "about": item["about"]})
+            kept.append({"name": name, **found, "zh": "", "about": item["about"]})
     return Picked(kept, wrong, points)
 
 
@@ -916,7 +919,7 @@ def since_the_year(conn, company_id: int) -> list[Passage]:
     year = max((one.published_at for one in papers
                 if getattr(one, "span", "") == YEAR or getattr(one, "kind", "") == ANNUAL), default=None)
     after = [one for one in papers if year is None or one.published_at > year]
-    return _within([passage for one in sorted(after, key=attrgetter("published_at"), reverse=True)
+    return within([passage for one in sorted(after, key=attrgetter("published_at"), reverse=True)
                     for passage in prose(conn, one)])
 
 
