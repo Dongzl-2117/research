@@ -27,7 +27,7 @@ def answering(monkeypatch, answer) -> list[tuple]:
     """answer：给一家公司的几句，交回 {第几处: 译文} 或者没成的原因。"""
     asked: list[tuple] = []
 
-    def translated(_settings, texts, _usage, *, about, shorter, also):
+    def translated(_settings, texts, _usage, *, about, shorter, also, patient, names):
         asked.append((texts, about, shorter))
         reply = answer(texts)
         if isinstance(reply, str):
