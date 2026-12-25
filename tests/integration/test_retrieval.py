@@ -1028,9 +1028,47 @@ def test_a_company_name_with_one_more_character_is_searched_as_typed(conn, setti
     # 问是不是这么回事的字不算要找的词，留下的是问的那件事。
     assert read("要不要买苹果") == ([], False)
     assert read("苹果的服务收入是不是太多") == (["服务", "收入"], False)
+    # 全角的字母当平常的读。
+    assert read("Ａｐｐｌｅ") == ([], True) and read("ｉＰｈｏｎｅ　的收入") == (["收入"], False)
+    # 夹在一句话里也认。
+    assert read("苹果税合理吗") == (["苹果税", "合理"], False)
+    assert read("苹果税为什么收三成")[0][0] == "苹果税"
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "苹果税"}).text
         assert "游戏公司的账" in page and "年报笔记" not in page
+
+
+def test_a_part_of_a_company_is_asked_about_not_the_whole_company(conn, settings):
+    """「阿里云的护城河」以前只认出「阿里」，头几段讲的是电商；「美团买菜」也把各写各的「美团」「买菜」当成写到了。"""
+    from researchlib.retrieval import analyze
+    from researchlib.sources import enabled_sources, load_sources
+
+    _store(conn, settings, [
+        ("shop", "电商的墙", 1, "阿里巴巴的护城河是商家：店都开在这里，买的人也习惯来这里找，别家一时搬不走。"),
+        ("cloud", "机房的墙", 9, "阿里云的机房先铺开，客户的数据搬进来就不愿意再搬，这是它的护城河。"),
+        ("rider", "骑手的一天", 1, "美团的骑手收工以后去菜场买菜，回家做饭，第二天六点又出门，一个月跑两千单。"),
+        ("grocer", "仓库里的账", 9, "美团买菜一个仓只管三公里，单子不够密，租金和人工摊不开，一单要赔几块钱。"),
+        ("kin", "谁投了谁", 9, "腾讯系的公司里，腾讯多半只拿两三成股份，投资以后不派人去管。"),
+        ("logic", "怎么花钱", 1, "腾讯的投资逻辑是把流量给别人用，换成股份，自己不下场。"),
+    ])
+    sources = enabled_sources(load_sources(settings.sources_path))
+
+    def read(text):
+        query = analyze(conn, text, sources, literal=True)
+        return [company["name_zh"] for company in query.companies], [t.text for t in query.terms if t.kind == "word"]
+
+    assert read("阿里云的护城河是什么") == (["阿里巴巴"], ["阿里云", "护城河"])
+    assert read("微软云和谷歌云谁更强")[1][:2] == ["微软云", "谷歌云"]
+    assert analyze(conn, "美团买菜为什么亏", sources).pairs[0] == ("美团", "买菜")
+    # 「腾讯系」只排先后：讲腾讯怎么投资的，没写这三个字也是在讲它。
+    assert [t.text for t in analyze(conn, "腾讯系的投资逻辑", sources).terms if t.aside] == ["腾讯系"]
+    assert read("苹果系产品贵在哪里")[1][1] == "产品"
+    with TestClient(create_app(settings)) as client:
+        def first(text):
+            return client.get("/api/v1/search", params={"q": text}).json()["items"][0]["title"]
+
+        assert first("阿里云的护城河是什么") == "机房的墙" and first("阿里的护城河是什么") == "电商的墙"
+        assert first("美团买菜") == "仓库里的账" and first("腾讯系的投资逻辑") == "怎么花钱"
 
 
 def test_a_word_cut_one_character_short_is_put_back_together(conn, settings):

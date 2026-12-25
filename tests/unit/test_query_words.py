@@ -18,6 +18,7 @@ from researchlib.query_words import (
     half_of,
     means_something,
     named,
+    one_more,
     recut,
     rejoined,
     run_token,
@@ -464,6 +465,67 @@ def test_a_cut_in_the_wrong_place_is_moved_by_what_the_library_writes(texts, fou
     moved = recut(pieces, lambda text: WRITTEN.get(text, 0), entries, cut, TOTAL)
     assert [piece.text for piece in moved] == found
     assert all("".join(texts)[piece.start:piece.end] == piece.text for piece in moved if "" not in texts)
+
+
+# 名字、东西后面跟着一个字的：照库里数出来的块数写，「创业机」「芯片性」按词典的切法一块也没有。
+NEXT_TOTAL = 241_000
+NEXT = {
+    "无人": 1618, "机会": 8348, "会": 41219, "无人机": 458, "无人机会": 2, "机": 1462, "取代": 1087, "创业": 3900,
+    "确定": 4177, "性能": 2816, "能": 32702, "确定性": 886, "确定性能": 2, "性": 2780, "芯片": 9200, "广告": 10590,
+    "阿里": 5657, "云": 5568, "阿里云": 648, "最近": 4636, "云最近": 2, "苹果": 11811, "税": 707, "苹果税": 19,
+    "合理": 3036, "微信": 3815, "群": 2661, "微信群": 119, "怎么": 11072, "京东": 3462, "店": 3387, "京东店": 3,
+    "苹果店": 15, "坪": 90, "人": 26403, "阿里人": 62, "谷歌": 6034, "谷歌云": 219, "和": 66858, "云和": 198,
+    "微软": 5200, "腾讯": 8538, "游戏": 5922, "花": 2100, "苹果花": 6, "门": 1500, "美团": 3610, "美团门": 4,
+}
+
+
+def _parted(text: str) -> list[Piece]:
+    """照词典切：两个字以上的只认这几个。"""
+    known = ("无人机", "确定性", "微软", "广告", "取代")
+    parts = [text] if text in known else [*text]
+    starts = [0, *accumulate(map(len, parts))]
+    return [Piece(part, "n", start, start + len(part)) for part, start in zip(parts, starts, strict=False)]
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    # 「无人机会不会取代快递员」以前找「无人」「机会」。
+    ("无人b 机会n 取代v", ["无人机", "会", "取代"]),
+    ("确定v 性能n 给v", ["确定性", "能", "给"]),
+    # 真说「机会」「性能」的不动。
+    ("创业v 机会n", ["创业", "机会"]),
+    ("芯片n 性能n", ["芯片", "性能"]),
+    # 词典里是地名，读者写的是两个字。
+    ("信息流n 里加n 广告n", ["信息流", "里", "加", "广告"]),
+    ("店n 开得n 多m", ["店", "开", "得", "多"]),
+])
+def test_what_a_thing_will_do_is_not_part_of_its_name(text, found):
+    moved = recut(_spoken(text), lambda part: NEXT.get(part, 0), set(), _parted, NEXT_TOTAL)
+    assert [piece.text for piece in moved] == found
+
+
+@pytest.mark.parametrize(("name", "after", "found"), [
+    ("阿里", "云n 最近t", True), ("苹果", "税n 合理a", True), ("微信", "群q 怎么r", True), ("微信", "群q", True),
+    # 词典把「云和」当地名。
+    ("谷歌", "云和n 微软n", True),
+    # 「系」不并到后面去，库里没这么写过也一样。
+    ("苹果", "系n 产品n", True),
+    # 碰巧挨着写过几次的、没人写过的。
+    ("京东", "店n 和c", False), ("苹果", "店n 坪v", False), ("阿里", "人n 怎么r", False), ("微软", "税n", False),
+    # 「苹果花了多少钱」「美团门店」「腾讯游戏」「苹果的税」。
+    ("苹果", "花n 了v", False), ("美团", "门店n", False), ("腾讯", "游戏n", False), ("苹果", "的u 税n", False),
+    ("美团", "门n 好a", False),
+])
+def test_a_company_name_with_one_more_character_is_another_thing(name, after, found):
+    pieces = [Piece(piece.text, piece.kind, piece.start + len(name), piece.end + len(name)) for piece in _spoken(after)]
+    assert one_more(
+        Piece(name, "n", 0, len(name)), pieces, lambda part: NEXT.get(part, 0), _parted, NEXT_TOTAL) is found
+
+
+def test_a_noun_of_one_character_stays_with_the_next_only_when_someone_writes_it():
+    """「苹果店坪效」拿掉公司名剩「店坪效」，库里只有一块这么写；「坪效」87 块。「茶行业」照旧。"""
+    assert _asked_for("店n 坪效n 高a", {"店坪效": 1, "坪效": 87, "店": 3387}, NEXT_TOTAL) == ["坪效"]
+    assert _asked_for("茶n 行业n 赚钱v", {"茶行业": 5, "行业": 28700, "茶": 1436}, TOTAL) == ["茶行业", "赚钱"]
+    assert _asked_for("油n 价格n 跌v", {"油价格": 1, "价格": 23760, "油": 760}, TOTAL)[0] == "油价格"
 
 
 @pytest.mark.parametrize("typed, left", [

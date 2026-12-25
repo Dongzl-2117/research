@@ -130,6 +130,8 @@ STOPWORDS = frozenset(
         *query_words.AFTER,
     }
 )
+# 中文输入法打出来的全角字母、数字（「ｉＰｈｏｎｅ」「２０２５」）换成平常的，不然一段也找不到。
+_HALF_WIDTH = {code: code - 0xFEE0 for low, high in ("０９", "ＡＺ", "ａｚ") for code in range(ord(low), ord(high) + 1)}
 EN_STOPWORDS = frozenset(
     {"the", "and", "for", "with", "what", "how", "why", "about", "does", "did", "are", "was", "is", "of", "to", "in"}
 )
@@ -800,6 +802,26 @@ def _cut(conn, text: str) -> list[query_words.Piece]:
     return pieces
 
 
+def _one_more(conn, text: str, masked: str, names: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """text 里哪几个名字要带上后面那个字一起找，各从哪到哪（query_words.one_more）。masked 是名字都换成逗号的。"""
+    if not any(_is_cjk(masked[end:end + 1]) for _start, end in names):
+        return []
+    total, _avgdl = _corpus_stats(conn)
+    pieces = _cut(conn, masked)
+    found = []
+    for start, end in names:
+        at = next((at for at, piece in enumerate(pieces) if piece.start == end), None)
+        if at is None:
+            continue
+        after = [pieces[at], *(piece for piece in pieces[at + 1:at + 2] if piece.start == pieces[at].end)]
+        name = query_words.Piece(text[start:end], "n", start, end)
+        if query_words.one_more(
+            name, after, lambda part: _written(conn, part, total), lambda part: _cut(conn, part), max(total, 1),
+        ):
+            found.append((start, end + 1))
+    return found
+
+
 def _entries(conn, words: list[str]) -> set[str]:
     """哪几个是词典里的词：整个切成一截的。"""
     rows = conn.execute(
@@ -886,7 +908,7 @@ def analyze(
     什么」说不出，要的是范围里各篇的开头。
     """
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
-    raw = (question or "").replace("\x00", " ").strip()[:500]
+    raw = (question or "").replace("\x00", " ").translate(_HALF_WIDTH).strip()[:500]
     raw = _in_full(raw if _QUOTE.search(raw) else query_words.rejoined(coded.tidied(raw)), sources)
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
@@ -960,6 +982,9 @@ def analyze(
             if low < high:
                 masked = masked[:low] + " " * (high - low) + masked[high:]
         found: list[tuple[str, str, list[str], int | None]] = []  # (文字, 类型, 写法, 公司 id)
+        # 认出来的名字、说法写在哪，从哪到哪。拿掉的都换成一样长的逗号，坐标一直对准 piece。
+        things: list[tuple[int, int, str]] = []
+        names_at: list[tuple[int, int]] = []  # 其中哪几处是公司、牌子
         if matcher is not None:
             # 「iPhone 17」「小米 17」问的是这一款，不是出它的那家公司。
             models = [range(start, end) for start, end, _names in _models(conn, piece, matcher)]
@@ -967,31 +992,34 @@ def analyze(
                 span for span in matcher.spans(piece)
                 if not any(span[0] in model and span[1] - span[0] < len(model) for model in models)
             ), key=lambda span: span[0])
-            for _start, _end, company_id in spans:
+            wider = [range(start, end) for start, end, _names in brands.named(piece)]
+            for start, end, company_id in spans:
                 row = by_id[company_id]
                 if all(int(c["id"]) != company_id for c in companies):
                     companies.append(dict(row))
                 if all(t.company_id != company_id for t in terms) and all(f[3] != company_id for f in found):
                     found.append((row["name_zh"], "company", [a for a, _fold in iter_alias_specs(row)], company_id))
-            for start, end, _company_id in sorted(spans, key=lambda span: span[0], reverse=True):
-                masked = masked[:start] + _SPLITTER + masked[end:]
+                if any(start in name and end - start < len(name) for name in wider):
+                    continue  # 「阿里云」「Google Cloud」整个是一样东西，下面照整个找
+                things.append((start, end, row["name_zh"]))
+                names_at.append((start, end))
+                masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
         for name in author_names:
             if name in masked:
                 if name not in authors:
                     authors.append(name)
-                masked = masked.replace(name, _SPLITTER)
+                masked = masked.replace(name, _SPLITTER * len(name))
         # 人名按这个人的几种叫法找：搜「段永平」，写「阿段」的也要（people）。
         persons = people.named(masked)
         for _start, _end, names in persons:
             bare, told = False, True
             if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
                 found.append((names[0], "person", names, None))
-        for start, end, _names in reversed(persons):
-            masked = masked[:start] + _SPLITTER + masked[end:]
+        for start, end, _names in persons:
+            masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
         # 公司表里没有的公司、牌子照名单整个去找（brands）：「得物」在词典里是两个单字，「海螺水泥」是两个词。型号也是
         # （coded）：「iPhone 17」「Model Y」拆开就只剩「iPhone」「Model」。
         # 一样东西的几种叫法一起找：搜「安卓」，写「Android」的也要（wordings），「25Q3」和「2025年三季度」也是。
-        spoken, things = masked, []
         for kind, called in (
             ("name", partial(_called, conn, matcher)), ("word", coded.quarters), ("word", wordings.named),
         ):
@@ -999,8 +1027,17 @@ def analyze(
                 bare, told = bare and kind == "name", True
                 if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
                     found.append((names[0], kind, names, None))
-                things.append((start, end, names))
+                things.append((start, end, names[0]))
+                names_at.extend([(start, end)] if kind == "name" else [])
                 masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
+        # 名字带着一个字的（「苹果税」「微信群」）也是另一样东西。
+        for start, end in _one_more(conn, piece, masked, names_at):
+            thing = piece[start:end]
+            bare, told = False, True
+            if all(thing not in t.forms for t in terms):
+                found.append((thing, "word", [thing], None))
+            things.append((start, end, thing))
+            masked = masked[:start] + _SPLITTER * (end - start) + masked[end:]
         masked = re.sub(f"{_SPLITTER}{{2,}}", _SPLITTER, masked)
         if not comparison_spans:
             masked, versus = query_words.compared(masked)
@@ -1033,21 +1070,24 @@ def analyze(
         for first, second in zip(tokens, tokens[1:], strict=False):
             if first + second in masked:
                 pairs.append((first, second))
-        for start, end, names in things:
-            pairs.extend((token, names[0]) for token in tokens if spoken.endswith(token, 0, start))
-            pairs.extend((names[0], token) for token in tokens if spoken.startswith(token, end))
-            pairs.extend((names[0], other[0]) for follows, _end, other in things if follows == end)
+        for start, end, name in things:
+            pairs.extend((token, name) for token in tokens if piece.endswith(token, 0, start))
+            pairs.extend((name, token) for token in tokens if piece.startswith(token, end))
+            pairs.extend((name, other) for follows, _end, other in things if follows == end and other != name)
         for text_, kind, forms, company_id in found:
             if shared is not None:
                 group = shared
             else:
                 group = next_group
                 next_group += 1
-            weight = 1.5 if kind == "company" else 1.0
+            # 「腾讯系的投资逻辑」：讲腾讯怎么投资的都算，写着「腾讯系」的往前排。
+            kin = text_.endswith(query_words.KIN) and any(text_ == name for _start, _end, name in things)
+            weight = DIFFERS_WEIGHT if kin else 1.5 if kind == "company" else 1.0
             person = kind == "person"
             mine = text_ in tokens
             terms.append(Term(text_, "word" if person or kind == "name" else kind, group, forms=forms, weight=weight,
                               company_id=company_id, person=person, named=person or kind == "name",
+                              aside=kin,
                               half=query_words.half_of(rest, text_) if mine else "",
                               said=query_words.as_said(rest, text_) if mine else ""))
         if found:
