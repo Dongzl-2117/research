@@ -184,6 +184,18 @@ def test_a_quote_about_something_else_gives_way_without_a_disagreement(told, con
     assert theses_mod.find_quotes(conn, settings, company, sources) == []
 
 
+def test_the_same_sentence_is_not_shown_twice_under_one_argument(told, conn, settings, small_model):
+    """同一个人把一句话写进了两篇：另一篇已经摆着的，这一篇不再摆一遍。"""
+    _company, chat, ours, _abroad = told
+    same, other = "腾讯的广告涨价已经到头了，加载率接近上限。", "腾讯的广告团队换了负责人。"
+    views = [{"article_id": ref, "speaker": "", "author": ""} for ref in (chat, ours)]
+    thesis = {"title": "腾讯的广告涨价到头了", "for": [chat, ours],
+              "evidence": [f"v{chat}：{same}", f"v{ours}：{other}"]}
+    assert claim_quotes.find(conn, settings, [thesis], views) == []
+    thesis["evidence"] = [f"v{ours}：{other}"]
+    assert [one["quote"] for one in claim_quotes.find(conn, settings, [thesis], views) if one["ref"] == ours] == [same]
+
+
 def test_quotes_stay_as_they_are_without_the_small_model(told, conn, settings):
     company, *_ = told
     sources = {source.id: source for source in load_sources(settings.sources_path)}

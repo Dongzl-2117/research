@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from types import SimpleNamespace
 
 from researchlib import cited, quote_chinese, rerank, speakers
@@ -40,6 +40,9 @@ QUOTED = 3.0
 OFF = 1.5
 # 底下摆得出来的不到这么多句，没摆出来的那几篇也挑一句。
 ENOUGH = 4
+# 同一个作者常把一句话写进好几篇。和底下已经摆着的有这么多个字连着一样，就不再挑它；英文的按字母数。
+REPEATED = 12
+REPEATED_ENGLISH = 40
 # 最像的是挨着的两句，其中一句自己就差不到这么多：只摆那一句。另外一句短的不算，它说的常是别的事。
 NEAR = 0.8
 # 两句挨着、合起来不超过这么多个字的，也当一句比：前一句是「我不这么看」，后一句才是理由。中文一句超过这么多个字的，
@@ -188,6 +191,14 @@ def candidates(conn, settings: Settings, view: dict, article: dict) -> list[tupl
     return list(found.values())
 
 
+def _again(quote: str, others: Iterable[str]) -> bool:
+    """这句话已经摆着了：和 others 里的一句有一长串字一模一样，或者整句都在里面。"""
+    own = cited.letters(quote)
+    run = REPEATED_ENGLISH if own.isascii() else REPEATED
+    parts = [own[at : at + run] for at in range(max(1, len(own) - run + 1))]
+    return any(part in other for other in map(cited.letters, others) for part in parts)
+
+
 def _read(claim: str, texts: Sequence[str]) -> list[float] | None:
     """小模型给每一句打分。机器忙，一秒没读完的再读一次，还不行就算了。"""
     marks: list[float] = []
@@ -247,8 +258,11 @@ def find(conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict]
             if ref not in sentences:
                 sentences[ref] = candidates(conn, settings, view, article)
             others = named and now and (cited.label(conn, now, article) or quote_chinese.in_picture(now, article))
-            picked = closer(claim, chinese or now, sentences[ref], quoted=bool(others), least=LEAST if named else SAYS)
+            beside = [quote for other, quote in shown.items() if other != ref]
+            found = [one for one in sentences[ref] if named or not _again(one[0], beside)]
+            picked = closer(claim, chinese or now, found, quoted=bool(others), least=LEAST if named else SAYS)
             if picked:
+                shown[ref] = picked[0]
                 thesis.setdefault("said", {})[str(ref)] = list(picked)
                 changed.append({"title": thesis["title"], "ref": ref, "claim": claim, "now": chinese or now,
                                 "quote": picked[0], "chinese": picked[1]})

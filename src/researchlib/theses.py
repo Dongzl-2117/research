@@ -541,6 +541,19 @@ def stored(conn, company_id: int) -> dict | None:
     ).fetchone()
 
 
+def disputed(conn, company_id: int) -> bool:
+    """存着的论点里，有没有一处分歧是两个人的。一个人前后改了看法的不算。"""
+    kept = (stored(conn, company_id) or {}).get("theses") or []
+    named = [{int(ref) for ref in _NAMED.findall(one.get("disagreement") or "")} for one in kept]
+    refs = sorted(set().union(*named))
+    who = conn.execute(
+        "SELECT v.article_id, coalesce(nullif(v.speaker, ''), s.author) AS name FROM company_views v"
+        " JOIN articles a ON a.id = v.article_id JOIN sources s ON s.id = a.source_id"
+        " WHERE v.company_id = %s AND v.article_id = ANY(%s)", (company_id, refs),
+    ).fetchall() if refs else []
+    return any(len({one["name"] for one in who if one["article_id"] in group}) > 1 for group in named)
+
+
 def shown(conn, company_id: int, items: list[dict], company: str) -> list[dict]:
     """公司页和接口上的论点：库里存着的，引到的英文原话先配上中文，再 ``present``。"""
     row = stored(conn, company_id)
