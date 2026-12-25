@@ -945,6 +945,8 @@ def test_a_number_and_its_unit_stay_together_whatever_follows(conn, settings):
         ("sale", "谁在大促", 6, "今年的双十一静悄悄，平台都不报成交额了。"),
         ("quarter", "腾讯的一季", 7, "腾讯三季度的广告涨了两成。"),
         ("other", "腾讯的别的事", 8, "腾讯的广告靠视频号，加载率还低。"),
+        ("dated", "复盘拼多多25Q3", 9, "拼多多这一季的利润比想的多，海外还在亏。"),
+        ("before", "复盘拼多多24Q3", 10, "拼多多这一季的利润没想的多，海外更亏。"),
     ])
     with TestClient(create_app(settings)) as client:
         def found(text):
@@ -957,6 +959,10 @@ def test_a_number_and_its_unit_stay_together_whatever_follows(conn, settings):
         assert found("10倍股") == found("十倍股") == ["拿得住"]
         assert found("双11") == found("双 11") == ["谁在大促"]
         assert found("腾讯Q3")[0] == found("腾讯三季度")[0] == "腾讯的一季"
+        # 标题上写成「25Q3」的也是写了 Q3；说了哪一年的，先摆那一年的。
+        assert set(found("拼多多三季度")[:2]) == {"复盘拼多多25Q3", "复盘拼多多24Q3"}
+        assert found("拼多多2025年第三季度")[0] == found("拼多多 2025Q3 利润")[0] == "复盘拼多多25Q3"
+        assert found("拼多多24年三季度")[0] == "复盘拼多多24Q3"
 
 
 def test_what_an_author_is_asked_about_is_cut_on_its_own(conn, settings):

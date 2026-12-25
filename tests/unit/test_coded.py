@@ -92,6 +92,21 @@ def test_a_number_and_its_unit_are_taken_out_whole():
         assert taken(text) == [], text
 
 
+def test_a_quarter_of_a_year_is_the_same_one_however_it_is_written():
+    ways = {}
+    for typed in ("25Q3", "2025Q3", "2025 Q3", "25 年 Q3", "2025年三季度", "2025年第三季度", "2025年3季度"):
+        text = f"拼多多{typed}利润"
+        ((start, end, ways[typed]),) = coded.quarters(text)
+        assert text[start:end] == ways[typed][0] == typed and coded.reported_in(text) == {2025}
+        assert {"25Q3", "2025Q3", "2025年三季度", "2025 年第三季度"} <= set(ways[typed]), typed
+        # 几种写法合在一个 tsquery 里，找一次。
+        assert len({coded.one_lookup(way) for way in ways[typed]}) == 1
+    # 第四季度的业绩第二年才发；前面的数不是年份的不算。
+    assert coded.reported_in("苹果2025年四季度") == {2025, 2026}
+    for text in ("iPhone 17 三季度销量", "iPhone 17 Q3", "2025年前三季度", "腾讯三季度", "S25Q3", "2025年"):
+        assert coded.quarters(text) == [] and coded.reported_in(text) == set() and coded.one_lookup(text) == "", text
+
+
 def test_a_number_inside_a_longer_one_does_not_count():
     def times(form, text):
         return len(re.findall(coded.bounded(form, re.escape(form)), text))
@@ -99,3 +114,5 @@ def test_a_number_inside_a_longer_one_does_not_count():
     assert times("600块", "600块的腾讯，1600块的茅台，1,600块") == 1
     assert times("AI", "AI 和 OpenAI，AI公司") == 2 and times("双11", "双11，双110") == 1
     assert times("定价权", "有定价权的公司，定价权在谁手里") == 2
+    # 「Q3」前面能连着年份，别的不行。
+    assert times("Q3", "拼多多25Q3，2026Q3，Q3 简评，AQ3，125Q3") == 3 and times("25Q3", "25Q3，2025Q3") == 1

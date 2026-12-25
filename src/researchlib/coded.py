@@ -55,6 +55,14 @@ WHOLE = re.compile(
     rf"|\d+(?:\.\d+)?[百千]?[万亿]+{_MONEY}|\d{{2}}(?:\.\d+)?倍|{_LETTER}[股端店轮级]"
     r"|[A-Za-z]{2,10}(?!(?:19|20)\d\d)\d{1,4}[A-Za-z]{0,2}(?![A-Za-z0-9.-]))")
 
+# 哪一季。年份常常连着写在前面：「25Q3」「2026Q3」。
+_QUARTER = re.compile(r"[Qq][1-4]")
+_NTH = "一二三四"
+# 哪一年的哪一季。两位数的年份后面要有「年」，或者紧跟着 Q：「iPhone 17 Q3 销量」不是 2017 年。
+_OF_A_YEAR = re.compile(
+    r"(?<![A-Za-z0-9.])(?:(?:20)?([12]\d) ?年 ?|20([12]\d) ?|([12]\d)(?=[Qq]))"
+    r"(?:[Qq]([1-4])(?![A-Za-z0-9])|第?([一二三四1-4])季度)")
+
 # 「十倍股」也写「10 倍股」。
 _TIMES = {
     "2": "两", "3": "三", "4": "四", "5": "五", "6": "六", "7": "七", "8": "八", "9": "九", "10": "十", "20": "二十",
@@ -123,6 +131,43 @@ def ways(word: str, text: str = "") -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def quarters(text: str) -> list[tuple[int, int, list[str]]]:
+    """text 里写着哪一年哪一季的，从哪到哪，几种写法，读者打的在最前：「25Q3」也写「2025年第三季度」。"""
+    found = []
+    for start, end, year, quarter in _dated(text):
+        code, said = f"Q{quarter}", f"{_NTH[quarter - 1]}季度"
+        ways = [text[start:end], f"{year}{code}", f"{year} {code}"]
+        ways += [f"{short}{gap}{code}" for short in (year % 100, year) for gap in ("", "年", " 年 ")]
+        ways += [f"{year}{gap}{told}" for gap in ("年", " 年") for told in (said, f"第{said}")]
+        found.append((start, end, list(dict.fromkeys(ways))))
+    return found
+
+
+def one_lookup(form: str) -> str:
+    """form 是哪一年哪一季的一种写法，找它的 tsquery；别的是空的。几种写法合在一个里，一次找完：排先后的用时跟着词数走，
+    一种一个地写，搜「腾讯26Q3」要多花半秒。"""
+    for start, end, year, quarter in _dated(form):
+        if (start, end) == (0, len(form)):
+            code, said = f"'q{quarter}'", f"'{_NTH[quarter - 1]}季度'"
+            return (f"'{year % 100}q{quarter}' | '{year}q{quarter}' | '{year}' <-> {code}"
+                    f" | ('{year % 100}' | '{year}') <-> ('年' | '年第') <-> ({code} | {said})")
+    return ""
+
+
+def reported_in(text: str) -> set[int]:
+    """text 里写的那几季，讲它的文章是哪几年写的：第四季度的业绩第二年才发。"""
+    return {year + late for _start, _end, year, quarter in _dated(text) for late in range(1 + (quarter == 4))}
+
+
+def _dated(text: str) -> list[tuple[int, int, int, int]]:
+    found = []
+    for match in _OF_A_YEAR.finditer(text):
+        year, quarter = match[1] or match[2] or match[3], match[4] or match[5]
+        found.append((
+            *match.span(), 2000 + int(year), int(quarter) if quarter.isascii() else _NTH.index(quarter) + 1))
+    return found
+
+
 # 字母、数字，汉字不算。
 _LATIN = re.compile(r"[^\W_\u3400-\u9fff]")
 
@@ -131,8 +176,11 @@ def bounded(form: str, escaped: str) -> str:
     """正则里「原样写着 form」，Python 和 Postgres 都认。escaped 是转义过的 form。
 
     两头是字母、数字的，再往外不能还是字母、数字：「1600 块」「1,600 块」不是「600 块」，「OpenAI」里没写「AI」。
+    只有「Q3」前面能连着年份。
     """
     before = r"(?<![A-Za-z0-9])" if _LATIN.match(form[0]) else ""
     if form[0].isdigit():
         before += r"(?<!\d[.,])"
+    elif _QUARTER.fullmatch(form):
+        before = rf"(?:{before}|(?<={before}\d\d)|(?<={before}20\d\d))"
     return before + escaped + (r"(?![A-Za-z0-9])" if _LATIN.match(form[-1]) else "")

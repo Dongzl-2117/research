@@ -659,7 +659,7 @@ def _usable_forms(conn, forms: list[str]) -> list[str]:
             "SELECT numnode(q) AS n, q::text AS t FROM phraseto_tsquery('chinese', %s) AS q", (form,)
         ).fetchone()
         if int(row["n"] or 0) > 0:
-            reduced = reduce_phrase(row["t"])
+            reduced = coded.one_lookup(form) or reduce_phrase(row["t"])
             if coded.ONE_AFTER.search(form) and _written_less_than(conn, reduced, ENOUGH_WRITTEN):
                 reduced += ":*"  # 「600 块」要找到「600 块的时候」：索引里跟在 600 后面的是「块的」，按开头的字对
             _cache_put(_tsq_cache, form, reduced)
@@ -894,7 +894,7 @@ def analyze(
     differs: list[str] | None = None
     if query_words.VERSUS.search(text):
         text, differs = query_words.VERSUS.sub(" ", text), []
-    years = sorted({int(year) for year in _YEAR.findall(text)})
+    years = sorted({int(year) for year in _YEAR.findall(text)} | coded.reported_in(text))
 
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
@@ -923,7 +923,8 @@ def analyze(
         for match in re.finditer(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text)
     ]
     name_spans.extend(
-        (start, end) for start, end, _ in [*people.named(text), *_called(conn, matcher, text), *wordings.named(text)]
+        (start, end) for start, end, _ in [
+            *people.named(text), *_called(conn, matcher, text), *coded.quarters(text), *wordings.named(text)]
         if " " in text[start:end])
     if matcher and " " in text:
         name_spans.extend((start, end) for start, end, _ in matcher.spans(text) if " " in text[start:end])
@@ -968,9 +969,11 @@ def analyze(
             masked = masked[:start] + _SPLITTER + masked[end:]
         # 公司表里没有的公司、牌子照名单整个去找（brands）：「得物」在词典里是两个单字，「海螺水泥」是两个词。型号也是
         # （coded）：「iPhone 17」「Model Y」拆开就只剩「iPhone」「Model」。
-        # 一样东西的几种叫法一起找：搜「安卓」，写「Android」的也要（wordings）。
+        # 一样东西的几种叫法一起找：搜「安卓」，写「Android」的也要（wordings），「25Q3」和「2025年三季度」也是。
         spoken, things = masked, []
-        for kind, called in (("name", partial(_called, conn, matcher)), ("word", wordings.named)):
+        for kind, called in (
+            ("name", partial(_called, conn, matcher)), ("word", coded.quarters), ("word", wordings.named),
+        ):
             for start, end, names in called(masked):
                 bare, told = bare and kind == "name", True
                 if not any(names[0] in forms for forms in [*(t.forms for t in terms), *(f[2] for f in found)]):
@@ -2841,9 +2844,10 @@ def _counters(term: Term) -> list[tuple[str, Callable[[str, str], int]]]:
     forms = [form for form in term.forms if form]
     if term.person:
         return [(form, apart(form)) for form in forms]
-    # 写着「瑞幸咖啡」就写着「瑞幸」，写着「DeepSeek-R1」就写着「R1」，一处不数成两处。
-    forms = [form for form in forms if not any(o != form and o in form for o in forms)]
-    return [(form, (brands.counter if term.named else _form_counter)(form)) for form in forms]
+    # 写着「瑞幸咖啡」就写着「瑞幸」，写着「DeepSeek-R1」就写着「R1」，一处不数成两处。「2025Q3」不是写着「25Q3」。
+    counts = [(form, (brands.counter if term.named else _form_counter)(form)) for form in forms]
+    return [(form, count) for form, count in counts if not any(
+        len(other) < len(form) and has(form, form.lower()) for other, has in counts)]
 
 
 _REGEX_SPECIAL = re.compile(r"([\\^$.|?*+()\[\]{}])")
