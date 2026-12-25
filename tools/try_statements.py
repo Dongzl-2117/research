@@ -1,9 +1,10 @@
 """临时：拿短句（摘要要点、公司判断）找原文，在正式库上比第一页。只读，不调大模型。合并前删掉。
 
 try_statements.py 包所在的目录 清单…   每个问法不带、带着各排一遍第一页，一行一份，只印段落编号；
-清单写成 time:文件 的只量用时。
+清单写成 time:文件 的只量用时；写 cpu 的，量小模型开几个线程最快。
 """
 import json
+import os
 import statistics
 import sys
 import time
@@ -39,6 +40,27 @@ def load(conn, folder):
     conn.execute("ANALYZE statement_embeddings")
     conn.commit()
     say("装好", len(keys))
+
+
+def threads(conn):
+    from researchlib import rerank
+    from researchlib.config import existing_or_repo
+
+    texts = [row["t"] for row in conn.execute(
+        "SELECT left(body, 180) AS t FROM article_chunks WHERE lang = '' AND length(body) > 180"
+        " ORDER BY article_id DESC LIMIT 28").fetchall()]
+    print("处理器", os.cpu_count(), len(os.sched_getaffinity(0)), flush=True)
+    rerank.DEADLINE_S = 20.0
+    for workers in (4, 5, 6, 8, 4):
+        rerank.WORKERS = workers
+        reader = rerank.Reader(existing_or_repo(f"{rerank.FOLDER}/model.onnx").parent)
+        for count in (20, 28):
+            took = []
+            for turn in range(9):
+                began = time.monotonic()
+                reader(f"第{turn}问：这门生意为什么赚钱，说{count}条", texts[:count])()
+                took.append(time.monotonic() - began)
+            print(f"{workers} 个线程读 {count} 段：中位 {statistics.median(took):.3f} 最快 {min(took):.3f}", flush=True)
 
 
 def main(folder, *names):
@@ -107,6 +129,9 @@ def main(folder, *names):
         conn.execute("SET default_transaction_read_only = on")
         conn.commit()
         for name in names:
+            if name == "cpu":
+                threads(conn)
+                continue
             only_time, _, file = name.rpartition(":")
             rerank.DEADLINE_S = 1.0 if only_time else 20.0
             kinds = {False: {}, True: {}}

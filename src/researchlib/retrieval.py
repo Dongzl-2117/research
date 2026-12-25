@@ -5176,9 +5176,10 @@ def search_fragments(
                 aside = authored if listed else authored or aside
             listed += aside[:max(0, ASIDE_UP_TO - len(listed))]
         article_total = 0
-        # 库里写到它的本来就没几段（lacking）的，都摆出来了；问哪一年、最近的，要看什么时候说的，短句不管时间。
-        dated = query.years or query.recent or query.timeline
-        if told and semantic and not (lacking or dated or filings_wanted(query, effective, official)):
+        # 第一页摆到了没写到它的，写到它的就都摆出来了；问哪一年、最近的，要看什么时候说的，短句不管时间。
+        short = any(fragment.aside for fragment in listed[:limit])
+        dated = query.years or query.recent
+        if told and semantic and not (short or dated or filings_wanted(query, effective, official)):
             extra = _told_elsewhere(conn, sources, query, meant.raw, within, listed[:limit])
             taken = {(one.article_id, one.first) for one in extra}
             listed[limit:] = extra + [

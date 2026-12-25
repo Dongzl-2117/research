@@ -49,23 +49,27 @@ def ready(conn) -> bool:
 def nearest(conn, kind: str, vector: str, where: str, params: dict, model: str) -> dict[tuple[int, int], Told]:
     """离问题最近的几句落到哪几段原文：（文章, 块号）→ Told，近的在前。同一段有好几句的取最近的。
 
-    where、params 是范围（queries.scope_clause，文章表叫 a）。短句几万条，范围内逐条算距离只要几十毫秒，不走近似索引。
-    落到那一篇里离短句和问题加起来最近的一段，比只看离短句近，落得准；有译文的不落到英文原文上。
+    where、params 是范围（queries.scope_clause，文章表叫 a）。短句几万条，先全部算一遍距离，够近的才去看在不在范围里，
+    只要几十毫秒，不走近似索引。落到那一篇里离短句和问题加起来最近的一段，比只看离短句近，落得准；有译文的不落到英文原文上。
     """
     rows = conn.execute(
         f"""
-        SELECT k.article_id, k.kind, k.n, k.said, 1 - k.dist AS sim, l.ord
+        WITH near AS MATERIALIZED (
+            SELECT s.article_id, s.kind, s.n, s.embedding <=> %(qv)s::{kind} AS dist
+            FROM statement_embeddings s
+            WHERE s.model = %(embedding_model)s AND s.embedding <=> %(qv)s::{kind} <= {1 - NEAR}
+        )
+        SELECT k.article_id, k.kind, k.n, k.said, l.ord
         FROM (
-            SELECT near.*, EXISTS (
-                SELECT 1 FROM article_chunks t WHERE t.article_id = near.article_id AND t.lang = 'zh') AS translated
+            SELECT s.*, listed.dist, EXISTS (
+                SELECT 1 FROM article_chunks t WHERE t.article_id = s.article_id AND t.lang = 'zh') AS translated
             FROM (
-                SELECT s.article_id, s.kind, s.n, s.said, s.embedding, s.embedding <=> %(qv)s::{kind} AS dist
-                FROM statement_embeddings s JOIN articles a ON a.id = s.article_id
-                WHERE s.model = %(embedding_model)s AND {where}
-                ORDER BY dist
+                SELECT near.* FROM near
+                WHERE EXISTS (SELECT 1 FROM articles a WHERE a.id = near.article_id AND {where} OFFSET 0)
+                ORDER BY near.dist
                 LIMIT {NEAREST}
-            ) near
-            WHERE near.dist <= {1 - NEAR}
+            ) listed
+            JOIN statement_embeddings s USING (article_id, kind, n)
         ) k
         CROSS JOIN LATERAL (
             SELECT e.ord, {embeddings.fresh_embedding_sql()} AS fresh

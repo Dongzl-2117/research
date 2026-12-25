@@ -25,16 +25,17 @@ OTHER_POINT = "店开在小区门口，租金比商场便宜一半。"
 KEPT = "三年的消费记录都存在会员卡里，换一家得从头积起，孩子的尺码、家里的地址也要再说一遍。"
 STORY = f"""## 门口的小店
 
-早上六点就有人排队，老板记得每个人要几分糖。房东去年想涨租，谈了两个月，最后只涨了一百块。
+早上六点就有人排队，老板记得每个人要几分糖。马路对面是一家开市客。房东去年想涨租，谈了两个月，最后只涨了一百块。
 
 ## 搬家以后
 
 有一位搬去城北的，隔三个月还托人带衣服过来洗。{KEPT}后来她把邻居也带来了，邻居又带来了自己的妹妹。
 """
-# 写着「熟客」、意思也沾边的，够摆满一页。
-FILLERS = [
-    f"第 {n} 家好利来的熟客一个月来两回，买的东西和去年差不多，天冷的时候少一些，过年前后多一些。" for n in range(30)
-]
+
+
+def _filler(shop, n):
+    """写着「熟客」、意思也沾边的。"""
+    return f"第 {n} 家{shop}的熟客一个月来两回，买的东西和去年差不多，天冷的时候少一些，过年前后多一些。"
 
 
 def _vectors(texts):
@@ -48,22 +49,24 @@ def _vectors(texts):
             head = [0.95, 0.31, 0.0, 0.0]
         elif KEPT in text:
             head = [0.1, 0.99, 0.0, 0.0]
-        elif "好利来的熟客一个月" in text:
+        elif "的熟客一个月来两回" in text:
             head = [0.6, 0.0, 0.8, 0.0]
         out.append(head + [0.0] * (embeddings.DIM - 4))
     return out
 
 
 @pytest.fixture()
-def shop(conn, settings, tmp_path, monkeypatch):
-    """王小明写了一篇小店的故事，李四写了三十段泛泛的。返回（打开搜索页的函数, 写摘要的函数，不说哪篇就是小店那篇）。"""
+def shop(conn, settings, tmp_path, monkeypatch, request):
+    """王小明写了一篇小店的故事，李四写了三十段泛泛的，都在说同一家店（好利来，或者测试指定的）。
+    返回（打开搜索页的函数, 写摘要的函数，不说哪篇就是小店那篇）。"""
     if embeddings.column_type(conn) is None:
         pytest.skip("测试库没有 pgvector")
     path = tmp_path / "said-sources.yaml"
     path.write_text(yaml.safe_dump({"sources": [asdict(one) for one in SOURCES]}, allow_unicode=True))
     sync_sources(conn, SOURCES)
     embeddings.use_embedder(_vectors)
-    for source, texts in zip(SOURCES, ([STORY], FILLERS), strict=True):
+    fillers = [_filler(getattr(request, "param", "好利来"), n) for n in range(30)]
+    for source, texts in zip(SOURCES, ([STORY], fillers), strict=True):
         store_documents(conn, source=source, docs=[
             ParsedDoc(f"{source.id}-{n}", f"随手记第 {n} 篇", datetime(2026, 1, 1 + n % 28, tzinfo=UTC), text,
                       {"format": "markdown"}, []) for n, text in enumerate(texts)
@@ -148,6 +151,18 @@ def test_a_note_about_something_else_is_not_used(shop, conn):
     assert any("消费记录" in one for one in look(f"好利来的{QUESTION}"))
     write(OTHER_POINT)
     assert not any("消费记录" in one for one in look())
+
+
+@pytest.mark.parametrize("shop", ["开市客"], indirect=True)
+def test_a_company_with_a_full_page_of_its_own_gets_more_too(shop):
+    """问公司的也找：那一段没写「开市客」，短句说的是它。只有别的公司的短句不要。"""
+    look, write = shop
+    asked = f"开市客的{QUESTION}"
+    write(POINT)
+    before = look(asked)
+    assert len(before) == 20 and not any("消费记录" in one for one in before)
+    write(f"开市客的{POINT}")
+    assert look(asked)[:20] == before and "消费记录" in look(asked)[20]
 
 
 def test_the_vectors_go_with_the_words(shop, conn):
