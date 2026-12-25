@@ -46,8 +46,8 @@ from researchlib.filings.subjects import EARNING, SUBJECTS
 VERSION = 1
 KIND = "subject_words"
 TABLE = "subject_words"
-# 一家的思考加回答大约多少 token，报费用用。
-OUTPUT = 75_000
+# 一家的思考加回答大约多少 token，报费用用。12-26 起对着后来的几份再看一遍，添两万五。
+OUTPUT = 100_000
 # 几块大的业务，name 后面跟着是哪一块：「业务：云」。
 PARTS = "业务"
 # 一样最多留几处：前两处一处答上来、一处补没说的；风险说的是几件不同的事，留三处；业务一块一处。

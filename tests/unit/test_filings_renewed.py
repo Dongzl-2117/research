@@ -137,6 +137,33 @@ def test_a_quote_that_cannot_be_used_is_asked_for_again(monkeypatch):
     assert "- 「早餐时段」抄的这句没有原来那句晚" in asked[1][-1] and f"- {wrong[0]}" in asked[1][-1]
 
 
+def test_two_places_do_not_share_a_sentence(monkeypatch):
+    """从同一段里抄，各跳过一截，后半句是同一句：请它换一句，换不出来的那处照旧摆原来那句。"""
+    opened, paid, profit = "上半年新开门店七十家。", "九成由加盟商出资，总部只派店长。", "门店利润已恢复至涨价以前。"
+    after = [Passage(HALF, 7, "业务回顾", opened + paid + profit, opened + paid + profit)]
+    first = {"mark": "A", "at": 1, "say": f"{opened}……{profit}"}
+    asked = answering(monkeypatch, {
+        "look": {"A": "某个时候的：开了七十家"}, "words": [first, {"mark": "C", "at": 1, "say": f"{paid}……{profit}"}]},
+        {"words": [first]})
+    words, why, wrong = renew(after=after)
+    assert [one["said"] for one in words] == [f"{opened}……{profit}", KITCHEN, BEEF] and not wrong
+    assert asked[1][-1].startswith("有几处用不了：\n- 「牛肉涨价」抄的和「试卖早餐」那处有一句是重的\n")
+    assert asked[1][-1].endswith("改不好的那一处就不换，从 words 里去掉。")
+    # 是哪一种，只记在 looked 里。
+    assert why["left"][-1]["why"] == "后来变了：开了七十家" and why["kept"][0] == "开了七十家"
+    assert why["looked"][0]["look"] == "某个时候的：开了七十家"
+    # 改的那一回照抄头一回已经换上的，也不要。
+    answering(monkeypatch, {"words": [first, {"mark": "C", "at": 1, "say": "牛肉落价了"}]},
+              {"words": [{**first, "mark": "C", "say": profit}]})
+    words, _why, wrong = renew(after=after)
+    assert words[2]["said"] == BEEF and wrong == ["「牛肉涨价」抄的和「试卖早餐」那处有一句是重的"]
+    # 没问的那处（本来就是新的）摆着半句，也算重。
+    shown = [quote("门店利润", f"{paid}……{profit}", 2, HALF), WORDS[2]]
+    asked = answering(monkeypatch, *[{"words": [{"mark": "B", "at": 1, "say": f"{opened}……{profit}"}]}] * 2)
+    words, _why, wrong = renew(shown, after)
+    assert words == shown and wrong == ["「牛肉涨价」抄的和「门店利润」那处有一句是重的"]
+
+
 @pytest.mark.parametrize("said", ["都没变", "[]", '{"look": {}}', '{"words": 3, "gone": "A"}'])
 def test_an_answer_that_cannot_be_read_changes_nothing(monkeypatch, said):
     asked = answering(monkeypatch, said, said)

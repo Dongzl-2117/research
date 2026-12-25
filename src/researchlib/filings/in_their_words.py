@@ -78,8 +78,9 @@ LEAST = 30
 MOST = 240_000
 # 一处原话最多抄多少：汉字的个数，英文的词数。程序放宽到 SLACK 倍，再长的请它重抄。
 LONGEST, LONGEST_WORDS, SLACK = 110, 60, 1.3
-# 一家的思考加回答大约多少 token，报费用用（--dry-run）。12-25 十四家平均四万二。
-OUTPUT = 45_000
+# 一家的思考加回答大约多少 token，报费用用（--dry-run）。12-25 十四家平均四万二，12-26 起对着后来的几份再看一遍，添
+# 一万六。
+OUTPUT = 60_000
 # 页面上少于这么多处不摆：一两处讲不出一门生意。只有业绩公告的几家（携程）才会这样，年报进来就重挑。
 ENOUGH = 3
 
@@ -225,7 +226,8 @@ RENEW = """网站上给每家公司摆着几处它自己写的原话，读者靠
 - 比原来空的不换：原来讲了为什么、怎么做、要做到多少，它只有一个数，或者只剩「稳步推进」「加速拓展」这样的场面话，读者换
   完反而少知道了。只有一种例外：事情已经反过来了，说亏的赚了，说要做的不做了，再摆原来那句就错了，那就换；没有一处接得
   上的写进 gone，拿掉。
-后来的几份没提到的，照旧。
+- 一句话只接替一处，两处不抄同一句。
+后来的几份没提到的，照旧；只有半句过时、别的还算数，又找不到一句更好的，也照旧，不拿掉。
 
 只交回一个 JSON 对象，别的话不写：look 是每一处对过以后的结论，一处一句，写明是哪一种、后来最近一回怎么说的；words 是换
 上的几处，mark 是换掉哪一处；没有的写空的。比如一家虚构的连锁快餐公司，后来的一份是 2026 年 8 月的中期报告，摆着的六处都
@@ -252,6 +254,10 @@ COPYING
         {"mark": "C", "at": 9, "say": "牛肉价格自五月起回落，门店利润已恢复至涨价以前的水平。", "name": "牛肉落价"},
         {"mark": "D", "at": 4, "say": "上半年新开门店70家，仍以加盟商出资为主，总部只派店长。", "name": "新开的店"}],
     "gone": ["E"]}, ensure_ascii=False))
+# 换上的那句用不了，请它改的时候多说一句：不说的话，会拿几个半句凑一处来交差（12-26 赛力斯）。
+KEEP = "\n改不好的那一处就不换，从 words 里去掉。"
+# 它对过以后的结论前面写着是哪一种，存下来、译的时候给的大意里不要。
+_SORT = re.compile(r"^(?:一直这样|某个时候)的[：:，]\s*")
 # 摆着的几处冒号前面是什么（renewed 的 called）。
 CALLED = "冒号前面是小标题；接替以后小标题不合适的，name 写新的，两到八个字的名词，点出这一处讲的那样东西"
 
@@ -581,24 +587,30 @@ def renewed(
     listed = "\n".join(f"{mark}. {_dated(one)}{one['name']}：{one['said']}" for mark, one in marked.items())
     messages = [{"role": "system", "content": RENEW}, {"role": "user", "content": (
         f"{company}\n\n{_paper(after, settings.display_timezone)}\n\n# 摆着的几处（{called}）\n{listed}")}]
-    data, fresh = {}, {}
+    data, fresh, marks = {}, {}, _marks(len(words))
     for _try in range(2):
         reply, _model = chat(settings, messages, usage=usage, json_object=True)
         found = checked(reply, after, named, about="mark")
         data, wrong = {**data, **(ask_quotes.reply_object(reply) or {})}, [*found.wrong]
         for one in found.words:
             was, date = marked[one["about"]], dates[one["article_id"]]
-            if date > was["date"]:
+            # 整句都在没换的那一处里的，等下面拿掉（gone）。
+            shown = {**dict(zip(marks, words, strict=True)), **fresh}
+            twice = [each["name"] for mark, each in shown.items() if mark != one["about"] and _shares(one, each)
+                     and (mark in fresh or one["said"].strip("…") not in each["said"])]
+            if date <= was["date"]:
+                wrong.append(f"「{one['name']}」抄的这句没有原来那句晚")
+            elif twice:
+                wrong.append(f"「{one['name']}」抄的和「{twice[0]}」那处有一句是重的")
+            else:
                 same_place = {key: was[key] for key in ("about", "by_hand") if key in was}
                 fresh[one["about"]] = {**one, **same_place, "date": date}
-            else:
-                wrong.append(f"「{one['name']}」抄的这句没有原来那句晚")
         if not wrong:
             break
         messages = [*messages[:2], {"role": "assistant", "content": reply}, {
-            "role": "user", "content": AGAIN.format("\n".join(f"- {one}" for one in wrong))}]
+            "role": "user", "content": AGAIN.format("\n".join(f"- {one}" for one in wrong)) + KEEP}]
     look = data["look"] if isinstance(data.get("look"), Mapping) else {}
-    marks, learn = _marks(len(words)), [*why.get("kept", ()), *[""] * len(words)]
+    learn = [*why.get("kept", ()), *[""] * len(words)]
     # 接替的那句别处已经摆着，不摆两遍，这一处也算拿掉。
     others = [one["said"].strip("…") for mark, one in zip(marks, words, strict=True) if mark not in fresh]
     gone = {mark for mark, one in fresh.items() if any(one["said"].strip("…") in said for said in others)}
@@ -611,7 +623,7 @@ def renewed(
             now.append(one)
             gist.append(was)
             continue
-        said = str(look.get(mark) or "")
+        said = _SORT.sub("", str(look.get(mark) or ""))
         left.append({"name": one["name"], "said": one["said"], "about": one["about"], "learn": was,
                      "why": f"后来变了：{said}", "now": new["said"] if new else ""})
         if new is None:
@@ -622,6 +634,12 @@ def renewed(
     looked = [{"name": one["name"], "said": one["said"], "look": str(look.get(mark) or "")}
               for mark, one in marked.items()]
     return now, {**why, "kept": gist, "left": left, "looked": looked}, wrong
+
+
+def _shares(one: Mapping, other: Mapping) -> bool:
+    """两处抄了同一句：从同一段里抄，各跳过一截，后半句常常是同一句（12-26 隆基的「生意」和「战略」）。几个字的不算。"""
+    return any(len(piece) >= 10 and piece in there["said"] for here, there in ((one, other), (other, one))
+               for piece in here["said"].split("……"))
 
 
 def with_dates(conn, words: Sequence[Mapping], zone: str) -> list[dict]:
