@@ -381,6 +381,8 @@ def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
     ("会员每年交一次会员费。会员增长多少，要看续费的人有多少。", [], True), ("会员费收入同比增长一成。", [], False),
     ("云服务按用量计费。", [], True), ("公司直接向车主销售汽车。", [], True), ("公司向客户提供销售支持。", [], False),
     ("我们的客户包括公有云厂商和初创公司。", [], True), ("公司坚持以客户为中心。", [], False),
+    ("公司主要客户为设计芯片的企业。", [], True), ("合同里去掉了客户为方便而终止的条款。", [], False),
+    ("云服务的成本归在一项里，机房也用来支持面向企业客户的外部销售。", [], False),
     ("客户为设计和开发向我们支付一次性工程费。", [], True), ("拿去投资的资金大半来自投保的人先交的保费。", [], True),
 ])
 def test_who_pays_and_how_it_is_charged(said, things, tells):

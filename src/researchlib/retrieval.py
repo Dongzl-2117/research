@@ -2012,6 +2012,8 @@ def _kept_about(
             at, moved = business.opens_with(one["zh"] or one["said"], things), in_their_words.moved(one["said"])
             if one["article_id"] in articles and one["name"] != RISKS.name and (
                     near < 3 or titled or at is not None) and (moves or not moved):
+                if near == 2 and at is not None:
+                    near = 1  # 「业务：EUV光刻机」，原话一上来就在讲 EUV
                 level = near if near < 3 or titled else after.get(on_subjects.subject(one["name"]), 4)
                 kept.append(((level, moved, at or 0), one))
     best = [one for _order, one in sorted(kept, key=lambda one: one[0])]
@@ -2104,9 +2106,9 @@ def _quoted(
                 break
     out = []
     for id_, places in found.items():
-        # 写在同一段里的几处，照原文的先后：中文要和下面的原文对得上。
-        told = [(at, said, zh) for at in (sorted(places) if as_written else places)
-                for _where, said, zh in sorted(places[at])]
+        if as_written:
+            places = {at: sorted(own) for at, own in sorted(places.items())}
+        told = [(at, said, zh) for at, own in places.items() for _where, said, zh in own]
         fragment = _from_sections(chunks[id_], [(at, line) for at, said, _zh in told for line in said])
         out.append(replace(fragment, zh=tuple(zh for _at, _said, zh in told if zh)))
     return out
