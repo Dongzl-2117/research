@@ -10,29 +10,27 @@ def _p(text: str) -> str:
     return f"<p>{text}</p>"
 
 
-def _q(text: str) -> str:
-    return f"<blockquote><p>{text}</p></blockquote>"
-
-
-SEGMENTS = [
-    (_p("Umbrellas are a strange business."), _p("伞是一门奇怪的生意。")),
+# （原文, 译文, 是不是整段引来的）。
+PARAGRAPHS = [
+    (_p("Umbrellas are a strange business."), _p("伞是一门奇怪的生意。"), False),
     (_p('It never rains twice. From the <a class="x" href="https://www.morning-umbrella.com/1">Morning Umbrella</a>:'),
-     _p('雨从不下两次。来自<a href="https://www.morning-umbrella.com/1">《晨伞报》</a>：')),
-    (_q("Umbrella makers sold half as many units as expected."), _q("制伞商的销量只有预期的一半。")),
-    (_q("Shares fell by a tenth on Monday."), _q("股价周一跌了一成。")),
+     _p('雨从不下两次。来自<a href="https://www.morning-umbrella.com/1">《晨伞报》</a>：'), False),
+    (_p("Umbrella makers sold half as many units as expected."), _p("制伞商的销量只有预期的一半。"), True),
+    (_p("Shares fell by a tenth on Monday."), _p("股价周一跌了一成。"), True),
     (_p("That is not the whole story. The chief executive said on the call:"),
-     _p("事情没这么简单。首席执行官在电话会上说：")),
-    (_q("People simply stay at home when it rains."), _q("一下雨，大家干脆待在家里。")),
-    (_p("I wrote at the time:"), _p("我当时写道：")),
-    (_q("An umbrella is a service, not a product."), _q("伞是一种服务，不是一件产品。")),
-    (_p("Also relevant is this:"), _p("还有一段也相关：")),
-    (_q("Nobody buys a second umbrella until the first one is lost."), _q("第一把伞没丢，谁也不会买第二把。")),
-    (_p("So the shop that sells the cheapest umbrella at the station wins."), _p("所以在车站卖最便宜那把伞的店赢了。")),
+     _p("事情没这么简单。首席执行官在电话会上说："), False),
+    (_p("People simply stay at home when it rains."), _p("一下雨，大家干脆待在家里。"), True),
+    (_p("I wrote at the time:"), _p("我当时写道："), False),
+    (_p("An umbrella is a service, not a product."), _p("伞是一种服务，不是一件产品。"), True),
+    (_p("Also relevant is this:"), _p("还有一段也相关："), False),
+    (_p("Nobody buys a second umbrella until the first one is lost."), _p("第一把伞没丢，谁也不会买第二把。"), True),
+    (_p("So the shop that sells the cheapest umbrella at the station wins."),
+     _p("所以在车站卖最便宜那把伞的店赢了。"), False),
 ]
 
 
 def _found(wrote=lambda _text: False):
-    return qb.blocks(SEGMENTS, "rainletter", wrote)
+    return qb.blocks(PARAGRAPHS, "rainletter", wrote)
 
 
 def test_each_quote_keeps_who_it_is_from_and_the_line_that_leads_into_it():

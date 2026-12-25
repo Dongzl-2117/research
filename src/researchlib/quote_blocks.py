@@ -3,8 +3,8 @@
 Stratechery 的正文有两成多是整段引来的（12-25 数过 12,081 处）：彭博、《华尔街日报》的报道，公司高管在电话会上说的，
 Thompson 自己以前写的。检索用的段落里看不出哪几行是引的，搜「英伟达 CUDA 护城河」，黄仁勋的话写成 Ben Thompson 说的。
 
-照译文回执认：那里一段对一段存着原文和译文，引来的几段带着 ``<blockquote>``。引自谁照 ``cited`` 认，他引自己的不算；
-前面那一句（「CFO 在财报电话会上说：」）一起记下，读者靠它知道是谁说的。
+照译文回执认：那里一段对一段存着原文和译文，哪几段在 ``<blockquote>`` 里看原文快照（``_paragraphs``）。引自谁照
+``cited`` 认，他引自己的不算；前面那一句（「CFO 在财报电话会上说：」）一起记下，读者靠它知道是谁说的。
 
 认好的存进 quote_blocks（迁移 057），一篇一行，打开页面只查表。网站启动时、译完新文章、每晚各补一次（``refresh``），只做
 没认过的和译文后来又换过的。不调模型，不花钱。
@@ -19,9 +19,11 @@ import argparse
 import html as html_lib
 import logging
 import re
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import groupby
 
 from psycopg.types.json import Jsonb
 
@@ -29,7 +31,8 @@ from researchlib import cited
 from researchlib.cited import letters
 from researchlib.config import Settings
 from researchlib.db import connect, prepare
-from researchlib.quote_chinese import paragraphs, plain, sentences
+from researchlib.quote_chinese import plain, sentences
+from researchlib.translate.segments import top_level_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +47,7 @@ BATCH = 100
 
 _LINK = re.compile(r"<a\b[^>]*?\bhref=\"([^\"]*)\"[^>]*>(.*?)</a>", re.S | re.I)
 _TAG = re.compile(r"<[^>]+>")
-_BLOCK = re.compile(r"<blockquote\b", re.I)
+_BLOCK = re.compile(r"\s*<blockquote\b", re.I)
 _COLON = re.compile(r"[:：]\W*$")
 # 正文里夹着引号的一句：多半是别人说的，不算他自己写的。
 _INLINE = re.compile(r"“[^”]{20,}”")
@@ -83,14 +86,14 @@ def _markdown(html: str) -> str:
 
 
 def blocks(
-    segments: Iterable[tuple[str, str]], source_id: str, wrote: Callable[[str], bool] = lambda _text: False
+    paragraphs: Iterable[tuple[str, str, bool]], source_id: str, wrote: Callable[[str], bool] = lambda _text: False
 ) -> list[Block]:
-    """译文回执里别人说的几处。wrote 看一处英文是不是他自己在别的文章里写过的。"""
+    """一篇里别人说的几处。paragraphs 见 _paragraphs，wrote 看一处英文是不是他自己在别的文章里写过的。"""
     found: list[Block] = []
     quoted: list[tuple[str, str]] = []
     before = ("", "")
-    for source, target in [*segments, ("", "")]:
-        if _BLOCK.search(source):
+    for source, target, inside in [*paragraphs, ("", "", False)]:
+        if inside:
             quoted.append((source, target))
             continue
         if quoted:
@@ -119,6 +122,23 @@ def _lead(paragraph: str) -> str:
 # —— 存 ——
 
 
+def _paragraphs(conn, article_id: int) -> list[tuple[str, str, bool]]:
+    """译文回执里一段对一段的（原文, 译文, 是不是整段引来的）。
+
+    回执存的是拆开的叶子段，外面那层 ``<blockquote>`` 不在里面，照 path 的第一格回原文快照里看。
+    """
+    row = conn.execute(
+        "SELECT provenance -> 'segments' AS leaves, provenance ->> 'source_snapshot' AS page"
+        " FROM article_translations WHERE article_id = %s AND lang = 'zh'", (article_id,),
+    ).fetchone()
+    quoted = {at for at, block in enumerate(top_level_blocks(row["page"] or "")) if _BLOCK.match(block)}
+    found = []
+    for top, leaves in groupby(row["leaves"] or [], key=lambda leaf: (leaf.get("path") or [None])[0]):
+        source, target = zip(*((leaf["source"], leaf["target"]) for leaf in leaves), strict=True)
+        found.append(("\n".join(source), "\n".join(target), top in quoted))
+    return found
+
+
 def _written(conn, source_id: str) -> dict[int, int]:
     """这位作者自己写在正文里的句子：{句子的散列: 哪一篇}，不止一篇写过的记 0。引来的几段、夹着引号的一句不算。"""
     own: dict[int, int] = {}
@@ -141,8 +161,8 @@ def _his(english: str, article_id: int, own: dict[int, int]) -> bool:
     return bool(keys) and 2 * sum(own.get(key, article_id) != article_id for key in keys) >= len(keys)
 
 
-def refresh(conn) -> tuple[int, int]:
-    """没认过的文章认一遍，交回（几篇, 里面别人说的几处）。"""
+def refresh(conn, *, pause: float = 0.0) -> tuple[int, int]:
+    """没认过的文章认一遍，交回（几篇, 里面别人说的几处）。pause：每篇之间歇几秒，在后台跑时不挡搜索。"""
     waiting = conn.execute(
         "SELECT t.article_id, a.source_id FROM article_translations t JOIN articles a ON a.id = t.article_id"
         " LEFT JOIN quote_blocks q ON q.article_id = t.article_id AND q.version = %s AND q.made_at >= t.updated_at"
@@ -162,6 +182,8 @@ def refresh(conn) -> tuple[int, int]:
         total += len(found)
         if number % BATCH == 0:
             conn.commit()
+        if pause:
+            time.sleep(pause)
     conn.commit()
     return len(waiting), total
 
@@ -170,13 +192,13 @@ def _of(conn, article_id: int, source_id: str, own: dict[str, dict[int, int]]) -
     """own 是各位作者自己写过的句子，用到谁的时候才数。"""
     if source_id not in own:
         own[source_id] = _written(conn, source_id)
-    return blocks(paragraphs(conn, article_id), source_id, lambda text: _his(text, article_id, own[source_id]))
+    return blocks(_paragraphs(conn, article_id), source_id, lambda text: _his(text, article_id, own[source_id]))
 
 
 def refresh_in_background(settings: Settings) -> None:
-    """网站启动时跑一次（web/app.py）。头一次两千多篇，不到一分钟；平时没有要补的。"""
+    """网站启动时跑一次（web/app.py）。头一次两千多篇，几分钟；平时没有要补的。"""
     with connect(settings) as conn:
-        tried, found = refresh(conn)
+        tried, found = refresh(conn, pause=0.02)
     if tried:
         logger.info("文章里整段引来的话：看了 %s 篇，%s 处是别人说的", tried, found)
 

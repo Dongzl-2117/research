@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from researchlib import ask, ask_forms, quote_blocks
+from researchlib.translate.provenance import receipt, source_manifest
 from researchlib.web.app import create_app
 
 LEAD = "来自《晨伞报》："
@@ -23,17 +24,18 @@ That is not the whole story. The chief executive said on the call:
 {"So this business is about being close to the rain, and whoever is nearest to the exit makes the money. " * 4}"""
 
 
-def _segments() -> list[dict]:
+def _receipt() -> dict:
+    """和译制时签的一样的回执：叶子段拆开存，外面那层引用只在原文快照里（translate/provenance.py）。"""
     first, quote, call, said, own = (part.lstrip("> ") for part in ENGLISH.split("\n\n"))
     link = '<a href="https://www.morning-umbrella.com/1">{}</a>'
-    return [
-        {"source": f"<p>From the {link.format('Morning Umbrella')}:</p>",
-         "target": f"<p>来自{link.format('《晨伞报》')}：</p>"},
-        {"source": f"<blockquote><p>{quote}</p></blockquote>", "target": f"<blockquote><p>{QUOTE}</p></blockquote>"},
-        {"source": f"<p>{call}</p>", "target": f"<p>事情没这么简单。{CALL}</p>"},
-        {"source": f"<blockquote><p>{said}</p></blockquote>", "target": f"<blockquote><p>{SAID}</p></blockquote>"},
-        {"source": f"<p>{own}</p>", "target": f"<p>{OWN}</p>"},
+    english = [f"From the {link.format('Morning Umbrella')}:", quote, call, said, own]
+    chinese = [f"来自{link.format('《晨伞报》')}：", QUOTE, f"事情没这么简单。{CALL}", SAID, OWN]
+    pages = [
+        "".join(f"<blockquote><p>{text}</p></blockquote>" if at in (1, 3) else f"<p>{text}</p>"
+                for at, text in enumerate(side))
+        for side in (english, chinese)
     ]
+    return receipt(source_manifest(pages[0]), pages[1])
 
 
 @pytest.fixture
@@ -45,7 +47,7 @@ def article(conn) -> int:
         " RETURNING id", (ENGLISH, ENGLISH)).fetchone()["id"]
     conn.execute(
         "INSERT INTO article_translations (article_id, content_hash, body_html, body_text, complete, provenance)"
-        " VALUES (%s, 'umbrella', '', '', true, %s)", (number, Jsonb({"segments": _segments()})))
+        " VALUES (%s, 'umbrella', '', '', true, %s)", (number, Jsonb(_receipt())))
     for ord_, body in enumerate((QUOTE, f"事情没这么简单。{CALL}\n{SAID}", OWN)):
         conn.execute("INSERT INTO article_chunks (article_id, ord, body, lang) VALUES (%s, %s, %s, 'zh')",
                      (number, 10000 + ord_, body))
