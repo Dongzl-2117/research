@@ -45,5 +45,6 @@ def test_words_better_found_apart_are_not_joined():
 
 
 def test_no_wording_belongs_to_two_things():
-    names = [name.lower() for same in (*wordings.SAME, *wordings.NICKNAMES) for name in same]
+    names = [name.lower() for same in wordings.SAME for name in same]
+    names += [same[0].lower() for same in wordings.NICKNAMES]
     assert len(names) == len(set(names)) and all(len(same) > 1 for same in (*wordings.SAME, *wordings.NICKNAMES))

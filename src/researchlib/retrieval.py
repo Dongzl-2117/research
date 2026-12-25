@@ -932,14 +932,18 @@ def analyze(
     # 地址栏里的 %00 会变成 NUL 字符，Postgres 的文字不收，切词那一步就报错（检索页、问库都走这里）。
     raw = (question or "").replace("\x00", " ").translate(_HALF_WIDTH).strip()[:500]
     if not _QUOTE.search(raw):
-        raw = query_words.rejoined(query_words.unwrapped(coded.tidied(raw)))
+        raw = people.in_charge(query_words.rejoined(query_words.unwrapped(coded.tidied(raw))))
     raw = _in_full(raw, sources)
     rows = company_rows if company_rows is not None else load_company_rows(conn)
     matcher = cached_matcher("aho", rows) if rows else None
+    typed = raw
     if matcher and not any(aside.search(raw) for aside in (_QUOTED_EXCLUDE, _QUOTE, _EXCLUDE)):
         raw = coded.listed(raw, rows)
-        raw = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
-                          [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+        raw = typed = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
+                                  [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+        # 问的是一家公司、一单、一家店赚多少。「段永平在网易上赚了多少」照打的找。
+        if (matcher.spans(raw) or brands.named(raw) or wordings.named(raw)) and not people.named(raw):
+            raw = query_words.in_figures(raw)
     text = raw
     excludes: list[str] = []
     for match in _QUOTED_EXCLUDE.finditer(text):
@@ -1085,7 +1089,10 @@ def analyze(
         if (terms or found) and query_words.asks(piece) and not _BESIDE_A_NAME.search(masked):
             names = []  # 「通达系 为什么赚钱」「估值 多少算贵」：问的是前面那一截。「瑞幸和某某怎么比」问的是两家
         # 整句就是一个说法的（「越跌越卖」）照原样找。
-        sells = tokens != [masked.strip()] and query_words.sells(rest, masked)
+        # 「卖一辆车」「卖 AI」卖的是货，不是股票。
+        goods = [piece[start:end] for start, end, _name in things if (start, end) not in names_at]
+        sells = (tokens != [masked.strip()] and query_words.sells(rest, masked)
+                 and not any(re.search(rf"卖\s?{re.escape(thing)}", piece) for thing in goods))
         if sells:
             tokens, names = _content_tokens(conn, [part for part in rest if part.text != "卖"], alone=False)
         told = told or any(query_words.says_what(part) and part.text not in STOPWORDS for part in rest)
@@ -1188,7 +1195,7 @@ def analyze(
         bare=bare,
         whole=whole,
         within=frozenset(int(company["id"]) for company in companies) - alone,
-        today=recent or query_words.on_today(raw, named=bool(companies) or any(term.named for term in terms)),
+        today=recent or query_words.on_today(typed, named=bool(companies) or any(term.named for term in terms)),
         trades=trades,
     )
 
