@@ -3,6 +3,7 @@
 import re
 from datetime import UTC, datetime
 from html import unescape
+from itertools import groupby
 
 import pytest
 from fastapi.testclient import TestClient
@@ -67,9 +68,10 @@ def test_the_page_follows_what_the_model_read(library):
     reader = Reader(停车场=5.0, 会员费=-2.0)
     rerank.use_scorer(reader)
     assert search() == [aside, literal, answer]
-    assert reader.asked == [ASKED]
+    assert set(reader.asked) == {ASKED}
     # 只在一篇里找的，要的是每一处，不读。
-    assert search(article=str(answer)) and reader.asked == [ASKED]
+    reader.asked.clear()
+    assert search(article=str(answer)) and not reader.asked
 
 
 def test_the_place_the_model_likes_best_in_the_passage_is_the_one_shown(library):
@@ -107,4 +109,5 @@ def test_asked_what_the_author_thinks_only_the_matter_is_left_of_the_question(li
     search("方伟怎么看仓储会员店赚钱 -茅台")
     search("段永平怎么看仓储会员店赚钱")
     search("方伟对仓储会员店赚钱的看法")
-    assert reader.asked == ["仓储会员店赚钱", "段永平怎么看仓储会员店赚钱", "仓储会员店赚钱"]
+    assert [asked for asked, _ in groupby(reader.asked)] == [
+        "仓储会员店赚钱", "段永平怎么看仓储会员店赚钱", "仓储会员店赚钱"]

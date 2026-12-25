@@ -10,7 +10,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from researchlib import digest, embeddings, rerank, statements
+from researchlib import digest, embeddings, rerank, retrieval, statements
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.retrieval import reset_stats_cache
@@ -135,9 +135,31 @@ def test_the_small_model_says_where_it_goes(shop):
         return lambda: [9.0 if "消费记录" in one else 0.0 for one in passages]
 
     rerank.use_scorer(scorer)
-    assert "消费记录" in look()[0] and read[0] == (QUESTION, 21)
+    assert "消费记录" in look()[0] and (QUESTION, 21) in read
     rerank.use_scorer(lambda _question, passages, _within: lambda: [0.0] * len(passages))
     assert "消费记录" in look()[-1]
+
+
+def test_reading_begins_before_the_search_is_over(shop, monkeypatch):
+    """第一页的二十段一定下来，小模型就先读，靠短句找的、各来源的篇数还在查。读的和最后摆出来的是同一份，不用再读。"""
+    look, write = shop
+    write(POINT)
+    done = []
+
+    def noting(name, step):
+        return lambda *args, **more: done.append(name) or step(*args, **more)
+
+    def scorer(_question, passages, _within=None):
+        done.append(tuple(passages))
+        return lambda: [0.0] * len(passages)
+
+    monkeypatch.setattr(statements, "nearest", noting("找短句", statements.nearest))
+    monkeypatch.setattr(retrieval, "full_match_counts", noting("数篇数", retrieval.full_match_counts))
+    rerank.use_scorer(scorer)
+    assert len(look()) == 21
+    *ahead, near, counted, page = done[:23]
+    assert (near, counted) == ("找短句", "数篇数") and len(page) == 21
+    assert [text for one in ahead for text in one] == list(page[:20])
 
 
 def test_a_note_about_something_else_is_not_used(shop, conn):

@@ -21,7 +21,8 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from functools import partial
 from pathlib import Path
 
 from researchlib.config import existing_or_repo
@@ -143,6 +144,7 @@ class Reader:
         self._tokens = Tokens(json.loads((folder / "tokens.json").read_text(encoding="utf-8")))
         self._pool = ThreadPoolExecutor(min(WORKERS, os.cpu_count() or 1), thread_name_prefix="rerank")
         self._known: OrderedDict[bytes, float] = OrderedDict()
+        self._reading: dict[bytes, Future] = {}  # 正在读的、排着队的
         self._lock = threading.Lock()
         asked = self._asked(TRIAL[0])
         answers, aside = (self._read(self._beside(asked, text)) for text in TRIAL[1:])
@@ -162,35 +164,50 @@ class Reader:
                "attention_mask": numpy.ones((1, len(ids)), dtype=numpy.int64)}
         return float(self._session.run(None, fed)[0][0, 0])
 
+    def _start(self, key: bytes, ids: list[int]) -> Future:
+        future = self._pool.submit(self._read, ids)
+        with self._lock:
+            self._reading[key] = future
+        future.add_done_callback(partial(self._finished, key))
+        return future
+
+    def _finished(self, key: bytes, future: Future) -> None:
+        with self._lock:
+            if self._reading.get(key) is future:
+                del self._reading[key]
+            if not future.cancelled() and future.exception() is None:
+                self._known[key] = future.result()
+                while len(self._known) > CACHED:
+                    self._known.popitem(last=False)
+
     def __call__(self, question: str, passages: Sequence[str], within: float | None = None) -> Marks:
-        """马上开始读，返回等它读完的函数：读的时候调用的人可以先去做别的。within 秒没读完就不等了。"""
+        """马上开始读，返回等它读完的函数：读的时候调用的人可以先去做别的。within 秒没读完就不等了。
+
+        同一个问题的同一段，读过的不再读，正在读的等那一份：检索页还没查完就先叫它读起来，用的时候再来要。
+        """
         limit = DEADLINE_S if within is None else within
         started = time.monotonic()
         keys = [hashlib.md5(f"{question}\0{text}".encode("utf-8", "replace")).digest() for text in passages]
         with self._lock:
             known = {key: self._known[key] for key in keys if key in self._known}
-        texts = {key: text for key, text in zip(keys, passages, strict=True) if key not in known}
+            reading = {key: self._reading[key] for key in keys if key in self._reading and key not in known}
+        texts = {key: text for key, text in zip(keys, passages, strict=True) if key not in known and key not in reading}
         asked = self._asked(question) if texts else []
         written = {key: self._beside(asked, text) for key, text in texts.items()}
         # 长的先读，几个线程差不多同时读完。
-        order = sorted(written, key=lambda key: -len(written[key]))
-        running = {self._pool.submit(self._read, written[key]): key for key in order}
+        for key in sorted(written, key=lambda key: -len(written[key])):
+            reading[key] = self._start(key, written[key])
 
         def read() -> list[float] | None:
-            done, late = wait(running, timeout=max(0.0, started + limit - time.monotonic()))
+            _done, late = wait(reading.values(), timeout=max(0.0, started + limit - time.monotonic()))
             for future in late:
                 future.cancel()
-            fresh = {running[future]: future.result() for future in done}
-            with self._lock:
-                self._known.update(fresh)
-                while len(self._known) > CACHED:
-                    self._known.popitem(last=False)
-            if late:
+            if late or any(future.cancelled() for future in reading.values()):
                 # 给了时限的是顺带多读的几处，机器忙时读不完很平常。
                 level = logging.WARNING if within is None else logging.INFO
-                logger.log(level, "重排：%.1f 秒没读完 %s 段，这次照原来的", limit, len(written))
+                logger.log(level, "重排：%.1f 秒没读完 %s 段，这次照原来的", limit, len(reading))
                 return None
-            return [known[key] if key in known else fresh[key] for key in keys]
+            return [known[key] if key in known else reading[key].result() for key in keys]
 
         return read
 

@@ -81,6 +81,23 @@ def test_what_was_read_before_is_not_read_again(reader, monkeypatch):
     assert reader(ASKED, [ASIDE, ANSWER])() == first[::-1]
 
 
+def test_what_is_being_read_is_waited_for(reader, monkeypatch):
+    """检索页还没查完就先叫它读，用的时候再来要一遍：等正在读的那一份，不另读。排着队被别人放弃了的，这次不给分，下次重读。"""
+    released, read = threading.Event(), []
+    monkeypatch.setattr(reader, "_read", lambda ids: read.append(ids) or released.wait(5) and float(len(ids)))
+    texts = [f"第 {n} 段" for n in range(rerank.WORKERS + 1)]
+    ahead = reader("先读起来", texts)
+    again = reader("先读起来", texts[::-1])
+    released.set()
+    assert again() == ahead()[::-1] and len(read) == len(texts)
+
+    released.clear()
+    first, second = reader("换一个问题", texts, 0), reader("换一个问题", texts)
+    assert first() is None
+    released.set()
+    assert second() is None and len(reader("换一个问题", texts)()) == len(texts)
+
+
 def test_too_slow_or_broken_means_no_marks(reader, monkeypatch):
     """机器正忙、读到一半出错：都不给分，搜索照原来的先后，不报错、不久等。"""
     released = threading.Event()

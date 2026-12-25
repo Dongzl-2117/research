@@ -83,7 +83,7 @@ LOOK = 10
 READS = 16
 BETTER = 1.3
 ENOUGH = 3.0
-SPARE_S = 0.5
+SPARE_S = 0.2
 COUNTED = 0.5
 # 公司自己讲生意的那一段，摆在作者的几段后面（_with_its_words）。
 AFTER = 3
@@ -232,9 +232,21 @@ def around(request: Request, conn, sources, params: dict, query: str) -> dict:
 
 def _passages(conn, settings, sources, scope, base: dict, query: str, number: int, by_position: bool) -> dict | None:
     by_id = _source_map(sources)
+    official = official_ids(sources)
+    begun: dict[tuple[int, int], readable.Shown] = {}
+
+    def early(cut, question: str, fragments) -> None:
+        """第一页一定下来，作者写的几段先交给小模型读，检索接着查剩下的，不用等它查完才开始。"""
+        groups = cut.snippet_groups()
+        for fragment in fragments:
+            if fragment.source_id not in official:
+                shown = excerpt(fragment, groups, asked=readable.asks(query, groups))
+                begun[fragment.article_id, fragment.first] = shown
+                rerank.begin(question, [_beside_title(fragment, shown.text)])
+
     found = search_fragments(
         conn, query, scope, sources, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE, by_position=by_position,
-        told=True,
+        told=True, early=early,
     )
     if not (found.query and found.query.terms):
         return None
@@ -242,11 +254,12 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     fragments = found.fragments
     current, pages, _offset = page_window(found.total - found.told, number, PAGE_SIZE)
     inside = scope.article_id is not None
-    official = official_ids(sources)
     groups, filed = found.query.snippet_groups(), found.query.snippet_groups(filing=True)
     part = next((fragment.groups for fragment in fragments if fragment.groups), ())  # 问的是财报里的哪一块
 
     def lay(fragment, told: str = "") -> readable.Shown:
+        if not told and (shown := begun.get((fragment.article_id, fragment.first))):
+            return shown
         filing = fragment.source_id in official
         within = written(filed, fragment.text) if filing else groups
         shown = excerpt(fragment, within, filing=filing, told=told, asked=readable.asks(query, within))
