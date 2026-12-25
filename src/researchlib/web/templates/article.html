@@ -146,7 +146,7 @@
           <p class="item-meta">
             {% if item.company %}<a href="/companies/{{ item.company_id }}">{{ item.company }}</a>
             <span aria-hidden="true">·</span>{% endif %}
-            <span>{{ item.author }}</span>
+            <span>{{ item.author }}{% if item.via %}（{{ item.via }} 访谈）{% endif %}</span>
             <time class="num">{{ item.date }}</time>
             {% if item.stance_label %}<span class="stance stance-{{ item.stance }}">{{ item.stance_label }}</span>{% endif %}
           </p>

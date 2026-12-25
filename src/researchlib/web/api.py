@@ -1052,6 +1052,7 @@ def llms_txt(request: Request):
         f"- [观点和论点]({base}/api/v1/companies/{{id}}/views): 被深入谈到的公司，每篇一条作者判断、机制、态度；"
         "风险、推翻条件、验证指标只在原文谈到时才有。theses 是把这些观点按机制归成的几条论点，"
         "支持、反对、两面按观点自己的态度从库里数，判断对不上这条论点的引用不收；"
+        "采访里受访的人说的，author 是他，via 是登采访的作者；"
         "views=risk 只看风险与反方，views=change 只看态度变化，views=t1 只看第一条论点引用的观点",
         f"- [任务状态]({base}/api/v1/status): 备份、各来源抓取、夜间补齐、自动上线、模型调用最近一次成没成功、"
         "什么时候（state：ok、failed、stale、unknown）；problems 是要处理的条数，commit 是线上在跑的提交",
