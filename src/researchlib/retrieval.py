@@ -220,6 +220,7 @@ class Query:
     timeline: bool
     author_intent: bool
     bare: bool = False  # 除了公司名、牌子、作者名，别的有意思的字一个没写；「苹果税」「茅台贵吗」不是
+    whole: bool = False  # 一个能找的词都没有，整句照意思找：「什么是好公司」「怎么判断一家公司」
 
     @property
     def content_terms(self) -> list[Term]:
@@ -949,7 +950,8 @@ def analyze(
     if topical and told and not (recent or timeline or years):
         literal = True
     # 「方伟怎么看酒」在他写的里面找「酒」。「方伟最近在聊什么」「方伟 今天」要的是他的文章，按时间列。
-    if literal and not terms and (not authors or told and not (recent or timeline or years)):
+    whole = literal and not terms and (not authors or told and not (recent or timeline or years))
+    if whole:
         terms = [
             Term(piece, "word", group, forms=[piece])
             for group, (piece, _joined) in enumerate(
@@ -972,6 +974,7 @@ def analyze(
                     next_group += 1
 
     terms = _fill_stats(conn, terms)
+    whole = whole and not any(term.df for term in terms)  # 「逐字稿」照字面找得到
     # 问题很长时只留信息量最大的十几个词，避免把整句话都拿去召回。
     originals = [t for t in terms if t.kind != "expansion"]
     if len(originals) > 12:
@@ -992,6 +995,7 @@ def analyze(
         timeline=timeline,
         author_intent=author_intent,
         bare=bare,
+        whole=whole,
     )
 
 
@@ -3302,10 +3306,13 @@ def _views_only(scope: Scope, query: Query, official: frozenset[str]) -> Scope:
     """只问大家怎么看一家公司、某一天在聊什么，或者问哪几位作者：要的是作者的看法，不找财报。
 
     财报里几乎段段写着公司名，不收窄会占掉「每年取几段」的名额：问茅台时，交给模型的文章段落从 143 段掉到 51 段。
+    没点公司、整句照意思找的（「怎么判断一家公司」）问的是道理，财报也不找：以前交给模型的 238 段里有 48 段是
+    可口可乐、摩根大通这些公司的财报，占三成的字。
     读者只在财报里找、或者就在这一份财报里找时照旧。
     """
     written = [source_id for source_id in scope.source_ids if source_id not in official]
-    if not written or scope.article_id is not None or not (query.overview or query.author_intent):
+    views = query.overview or query.author_intent or query.whole and scope.company_id is None
+    if not written or scope.article_id is not None or not views:
         return scope
     return replace(scope, source_ids=written)
 

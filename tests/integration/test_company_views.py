@@ -441,7 +441,8 @@ def test_reading_list_counts_only_passages_about_the_company(conn, settings):
             raw_meta={},
             image_refs=[],
         )
-        for index, (key, title) in enumerate([("focus", "专门讲腾讯"), ("digest", "行业汇编"), ("other", "只讲美团")])
+        for index, (key, title) in enumerate(
+            [("focus", "专门讲腾讯"), ("digest", "行业汇编"), ("other", "只讲美团"), ("pasted", "贴了一份 AI 报告")])
     ]
     store_documents(conn, source=sources["fangwei-mp"], docs=docs, data_dir=settings.data_dir,
                     archive_files=len(docs), images_in_archive=0, errors=[])
@@ -455,6 +456,8 @@ def test_reading_list_counts_only_passages_about_the_company(conn, settings):
         "digest": ["腾讯一句带过"] + ["美团的履约成本"] * 8 + ["Tencentville 的故事"],
         # 讲机制，但没写到腾讯。
         "other": ["美团的骑手调度"] * 5,
+        # 作者贴的 AI 报告，每段注着网址，不算他写的；他自己只有两段讲腾讯。
+        "pasted": ["腾讯的广告主为什么加预算（reuters.com）"] * 8 + ["我看腾讯的游戏靠社交拉人", "腾讯的支付按笔收钱"],
     }
     for key, chunks in bodies.items():
         article = _article(conn, f"mp/reading-{key}")
@@ -480,7 +483,9 @@ def test_reading_list_counts_only_passages_about_the_company(conn, settings):
         )
     conn.commit()
     rows = queries.company_reading(conn, company["id"], list(sources))
-    assert [(row["title"], row["mechanism_chunks"]) for row in rows] == [("专门讲腾讯", 3), ("行业汇编", 1)]
+    assert [(row["title"], row["mechanism_chunks"]) for row in rows] == [("专门讲腾讯", 3), ("贴了一份 AI 报告", 2)]
+    rows = queries.company_reading(conn, company["id"], list(sources), per_source=3)
+    assert [(row["title"], row["mechanism_chunks"]) for row in rows][2:] == [("行业汇编", 1)]
     # 每个来源先只取前几篇再截总数：一个来源的长文多，也挤不掉别的来源。
     rows = queries.company_reading(conn, company["id"], list(sources), per_source=1)
     assert [row["title"] for row in rows] == ["专门讲腾讯"]
