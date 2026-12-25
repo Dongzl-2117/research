@@ -787,6 +787,44 @@ def test_drafts_lose_what_was_not_wanted_before_they_are_shown(conn, client, tol
     assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED] and SLOGAN not in block
 
 
+def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
+    conn, settings, client, told, monkeypatch, capsys, tmp_path,
+):
+    """年报里的一句后来不算数了：照新的那份手挑一句换上，别的几处照旧，不重挑。抄错一处，一家也不动。"""
+    argued(conn, settings)
+    asked, picks, second = told["asked"], tmp_path / "picks.json", f"{PICKED[0][0]}.2"  # 同名的第二处
+    choosing(monkeypatch, asked, *PICKED[:2], (PICKED[0][0], SLOGAN), (1, LATER_WORDS))
+    assert in_their_words.main([]) == 0 and len(asked) == 2
+
+    def put(part: str, **chosen: list) -> int:
+        picks.write_text(json.dumps({NAME: chosen}, ensure_ascii=False), encoding="utf-8")
+        return in_their_words.main(["--only", part, "--put", str(picks)])
+
+    with pytest.raises(SystemExit):
+        in_their_words.main(["--put", str(picks)])  # 没写是「公司自述」还是「公司说」
+    fresh = [told["half"], FEE_WORDS]
+    for wrong, why in (({"以客为尊": fresh}, "没有以客为尊，摆着的是：使用费占比、关掉的门店$"),
+                       ({second: [told["half"], "我们自己压货"]}, "「我们自己压货」在财报里找不到"),
+                       ({second: [told["year"], FEE_WORDS]}, "在财报里找不到")):
+        with pytest.raises(SystemExit, match=why):
+            put("words", 关掉的门店=[told["half"], FEE_WORDS], **wrong)
+    assert conn.execute("SELECT count(*) AS n FROM filing_words").fetchone()["n"] == 1
+    capsys.readouterr()
+    assert put("words", **{second: fresh}) == 0
+    assert f"公司自述：{NAME}换了 1 处，现在是：使用费占比、关掉的门店、使用费占比\n" in capsys.readouterr().out
+    assert put("words", **{second: [*fresh, "不压货"]}) == 0
+    block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
+    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED] and SLOGAN not in block
+    assert "货不归我们，卖家直接发给买家。" in block  # 英文的接着配上中文
+    now = conn.execute("SELECT * FROM filing_words ORDER BY id DESC LIMIT 1").fetchone()
+    assert [one["about"] for one in now["words"]] == [1, 2, 3]
+    assert [one["said"] for one in now["stats"]["left"][-2:]] == [SLOGAN, FEE_WORDS]
+    # 论点下面空着的那条也能摆，小标题就是论点。
+    assert put("theses", 管理层做事踏实值得信任=[told["year"], SLOGAN]) == 0
+    assert f"公司说 {SLOGAN} 2025年年度报告" in beside_theses(conn, client)
+    assert in_their_words.main([]) == 0 and len(asked) == 2
+
+
 def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, monkeypatch, capsys):
     """余额用完，挑好了、中文没译成：先只摆英文，以后每晚接着补，挑的还是那几处。"""
     page, spoken = f"/companies/{company_id(conn)}", "货不归我们，卖家直接发给买家。"

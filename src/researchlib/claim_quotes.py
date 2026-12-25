@@ -6,8 +6,8 @@
 篇里一句一句比，挑最像在说它的。
 
 - 原话照正文逐字取，一句太长的取挨着的几个分句。英文的从译文回执里成对取，页面上中文在上、英文小字在下。
-- 别人的话不要：采访里只挑出处写的那个人说的；整段引用的文章、帖子里读者问的、一句里大半在引号里的，都跳过。
-  问句、末尾是冒号的也跳过，那是引出后面的话。
+- 别人的话不要：采访里只挑出处写的那个人说的；整段引用的文章、他贴的图里别人写的、帖子里读者问的、一句里大半在引号里的，
+  都跳过。问句、末尾是冒号的也跳过，那是引出后面的话。
 - 原来那句已经在说这件事的不换；挑不出明显更像的也不换，图片里认出来的字、很短的帖子常是这样。
 
 存在论点的 said 里（文章编号 → [原话, 英文原话的中文]），打开页面不算。归论点的时候当场挑，早先存的用
@@ -32,7 +32,7 @@ from researchlib.sources import load_sources
 SAYS = 4.5
 LEAST = 2.0
 CLOSER = 1.5
-# 原来那句是他在文章里引别人的（``cited``），按低这么多分算：他自己有一句差不多的，摆他自己的。
+# 原来那句是他引别人的（``cited``）、图里别人写的，按低这么多分算：他自己有一句差不多的，摆他自己的。
 QUOTED = 3.0
 # 最像的是挨着的两句，其中一句自己就差不到这么多：只摆那一句。另外一句短的不算，它说的常是别的事。
 NEAR = 0.8
@@ -105,9 +105,8 @@ def _paragraphs(conn, article, sources) -> list[list[tuple[str, str]]]:
 
     有译文的照译文回执成对取，别的取正文和图片里的字。
     """
-    segments = quote_chinese.paragraphs(conn, article["id"])
-    if segments:
-        return [quote_chinese.sentence_pairs(source, target) for source, target in segments]
+    if article["segments"]:
+        return [quote_chinese.sentence_pairs(source, target) for source, target in article["segments"]]
     blocks = [
         SimpleNamespace(article_id=article["id"], source_id=article["source_id"], **row)
         for row in conn.execute(
@@ -132,7 +131,10 @@ def _without_name(quote: str, chinese: str, names: set[str]) -> tuple[str, str]:
 
 
 def candidates(conn, settings: Settings, view: dict, article: dict) -> list[tuple[str, str]]:
-    """view 那一篇（article）里能当原话的句子。出处写的是受访的人（speaker）的，只要他说的，别人的、作者的都不要。"""
+    """view 那一篇（article：``quote_chinese.reading``）里能当原话的句子。
+
+    出处写的是受访的人（speaker）的，只要他说的，别人的、作者的都不要。
+    """
     heard = speakers.heard(conn, settings, article)
     said = [(who, cited.letters(part)) for who, part in heard]
     marks = Counter(mark[1] for _, part in heard if (mark := speakers.MARK.match(part)))
@@ -150,6 +152,8 @@ def candidates(conn, settings: Settings, view: dict, article: dict) -> list[tupl
             if _HEADER.match(quote) or _LEADS_ON.search(quote) or quote[0] in "》」』”）)" or _others(chinese or quote):
                 continue
             if said and {who for who, part in said if key in part} != {view.get("speaker") or ""}:
+                continue
+            if quote_chinese.in_picture(quote, article):
                 continue
             found.setdefault(key, (quote, chinese))
     return list(found.values())
@@ -195,12 +199,13 @@ def find(conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict]
             if view is None:
                 continue
             if ref not in read:
-                article = conn.execute("SELECT id, source_id, body_md FROM articles WHERE id = %s", (ref,)).fetchone()
+                article = quote_chinese.reading(conn, ref)
                 read[ref] = article, candidates(conn, settings, view, article)
             article, texts = read[ref]
             now = shown.get(f"v{ref}", "")
-            chinese = quote_chinese.chinese_of(now, quote_chinese.paragraphs(conn, ref)) if now else ""
-            picked = closer(claim, chinese or now, texts, quoted=bool(now and cited.label(conn, now, article)))
+            chinese = quote_chinese.chinese_of(now, article["segments"]) if now else ""
+            others = now and (cited.label(conn, now, article) or quote_chinese.in_picture(now, article))
+            picked = closer(claim, chinese or now, texts, quoted=bool(others))
             if picked:
                 thesis.setdefault("said", {})[str(ref)] = list(picked)
                 changed.append({"title": thesis["title"], "ref": ref, "claim": claim, "now": chinese or now,

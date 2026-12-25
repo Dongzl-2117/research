@@ -4,14 +4,13 @@
 """
 
 import json
-import re
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
 
 from researchlib import ask_chinese
-from researchlib.filings import glossary, in_their_words, on_theses
+from researchlib.filings import glossary, in_their_words, on_subjects, on_theses
 from researchlib.filings.books import Filing, Paper
 from researchlib.filings.in_their_words import Passage, checked, quoted, reading
 from researchlib.filings.ledger import Period
@@ -208,6 +207,12 @@ def answering(monkeypatch, *replies) -> list:
 
 
 GOOD = ("两个大客户", 2, "前两大客户分别占本年收入的22%和17%")
+FROM = {"title": "2025年年度报告", "date": "2025-12-31"}
+
+
+def dated(*words: tuple[str, int, str]) -> list[dict]:
+    """海选交回来的几处，写着哪天出的。"""
+    return [FROM | one | {"date": FROM["date"]} for one in checked(reply(*words), PASSAGES).words]
 
 
 def test_the_model_sees_which_filing_and_chapter_a_passage_is_in(monkeypatch):
@@ -250,9 +255,8 @@ def test_nothing_usable_is_a_failure_and_nothing_found_is_not(monkeypatch):
 def test_the_final_few_are_chosen_and_ordered(monkeypatch):
     """定稿只看摘出来的几处，挂在各自那件事下面。留哪几处、照什么顺序听它的，不认得的编号不算，一件事只留一处，没留的
     记下为什么。"""
-    words = checked(reply(
-        ("该模式", 1, "该模式行之有效。"), GOOD, ("成交才收费", 3, "sellers ship directly to buyers.")), PASSAGES).words
-    words[2]["about"] = 3
+    words = dated(("该模式", 1, "该模式行之有效。"), GOOD, ("成交才收费", 3, "sellers ship directly to buyers."))
+    words[2] |= {"about": 3, "date": "2026-06-30"}
     asked = answering(monkeypatch, json.dumps(
         {"learn": {"A": "", "C": "货不归它，成交了才收钱"}, "keep": ["C", "K", "B", "A", 1], "drop": {"A": "空话"}}))
     heads = ["## 钱从哪来", "## 离了谁不行", "## 货归谁"]
@@ -261,8 +265,10 @@ def test_the_final_few_are_chosen_and_ordered(monkeypatch):
     assert why == {"kept": ["货不归它，成交了才收钱", ""], "left": [
         {"name": "该模式", "said": "该模式行之有效。", "about": 1, "learn": "", "why": "空话"}]}
     assert asked[0][1]["content"] == (
-        "甲公司\n\n## 钱从哪来\nA. 该模式：该模式行之有效。\nB. 两个大客户：前两大客户分别占本年收入的22%和17%\n\n"
-        "## 离了谁不行\n（没找到）\n\n## 货归谁\nC. 成交才收费：sellers ship directly to buyers.")
+        "甲公司\n\n## 钱从哪来\nA. 〔2025年年度报告，2025-12-31〕该模式：该模式行之有效。\n"
+        "B. 〔2025年年度报告，2025-12-31〕两个大客户：前两大客户分别占本年收入的22%和17%\n\n"
+        "## 离了谁不行\n（没找到）\n\n"
+        "## 货归谁\nC. 〔2026年中期业绩公告，2026-06-30〕成交才收费：sellers ship directly to buyers.")
     assert in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, [], {}) == ([], {})
     assert len(asked) == 1
 
@@ -285,13 +291,13 @@ def test_what_counts_as_only_a_figure_moving(said, moved):
 def test_only_one_figure_is_kept(monkeypatch):
     """「毛利同比增长22%，受益于……」概览下一块就有，最多留一处：后面那处。论点下面的「公司说」不管这个，争的常常就是数。"""
     figures = [f"{what}毛利同比增长22%，受益于规模扩大。" for what in ("游戏", "广告", "云")]
-    words = [{"name": "", "said": said, "about": at} for at, said in enumerate((*figures, SOLD), start=1)]
+    words = [FROM | {"name": "", "said": said, "about": at} for at, said in enumerate((*figures, SOLD), start=1)]
     heads = [f"## {at}" for at in range(1, 5)]
     asked = answering(monkeypatch, *['{"keep": ["A", "B", "C", "D"]}'] * 2)
     kept, why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", heads, words, {})
     assert [one["about"] for one in kept] == [3, 4] and len(why["kept"]) == 2
     assert [one["about"] for one in why["left"]] == [1, 2]
-    assert "A. 〔数〕：游戏毛利同比增长22%" in asked[0][1]["content"]
+    assert "A. 〔2025年年度报告，2025-12-31〕〔数〕：游戏毛利同比增长22%" in asked[0][1]["content"]
     kept, _why = in_their_words.choose(
         SETTINGS, on_theses.CHOOSE, "甲公司", heads, words, {}, lambda one: one["said"])
     assert len(kept) == 4 and "〔数〕" not in asked[1][1]["content"]
@@ -299,7 +305,7 @@ def test_only_one_figure_is_kept(monkeypatch):
 
 @pytest.mark.parametrize("said", ["都留", "{}", '{"keep": "A"}'])
 def test_a_choice_that_cannot_be_read_is_asked_for_once_more(monkeypatch, said):
-    words = checked(reply(GOOD), PASSAGES).words
+    words = dated(GOOD)
     answering(monkeypatch, said, '{"keep": ["A"]}', said, said)
     kept, _why = in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", ["钱从哪来"], words, {})
     assert [one["name"] for one in kept] == ["两个大客户"]
@@ -307,17 +313,17 @@ def test_a_choice_that_cannot_be_read_is_asked_for_once_more(monkeypatch, said):
         in_their_words.choose(SETTINGS, in_their_words.CHOOSE, "甲公司", ["钱从哪来"], words, {})
 
 
-def test_what_was_written_when_it_listed_says_so(monkeypatch):
-    """招股书是上市那年写的，定稿的时候要看得出来是不是老黄历。"""
-    words = checked(reply(GOOD, ("成交才收费", 4, "sellers ship directly to buyers.")), [
-        *PASSAGES, passage(FEE, 30, BOOK)]).words
-    words[1] |= {"title": BOOK.title}
-    for prompt, line in ((in_their_words.CHOOSE, in_their_words._titled), (on_theses.CHOOSE, lambda one: one["said"])):
+def test_the_last_pick_sees_where_and_when_each_one_was_written(monkeypatch):
+    """新旧两句一起递上去，看不见哪天写的，留下的常是旧的。"""
+    answering(monkeypatch, reply(GOOD, ("成交才收费", 4, "sellers ship directly to buyers.")))
+    words = in_their_words.pick(SETTINGS, "说明", "甲公司", [*PASSAGES[:2], passage(FEE, 30, BOOK)], {}).words
+    for prompt in (in_their_words.CHOOSE, on_theses.CHOOSE, on_subjects.CHOOSE):
         asked = answering(monkeypatch, '{"keep": []}')
-        in_their_words.choose(SETTINGS, prompt, "甲公司", ["钱从哪来"], words, {}, line)
+        in_their_words.choose(SETTINGS, prompt, "甲公司", ["钱从哪来"], words, {})
         system, given = (message["content"] for message in asked[0])
-        assert "〔2018年招股书〕" in system and re.search("^B. 〔2018年招股书〕", given, re.M)
-        assert "A. 〔" not in given
+        assert in_their_words.NEWER in system and "NEWER" not in system
+        assert "\nA. 〔2025年年度报告，2025-12-31〕两个大客户：" in given
+        assert f"\nB. 〔{BOOK.title}，{BOOK.published_at:%Y-%m-%d}〕成交才收费：" in given
 
 
 THESES = {"theses": [
@@ -349,11 +355,12 @@ def test_the_theses_are_numbered_as_they_are_shown(monkeypatch):
 def test_a_quote_is_set_under_its_own_thesis_when_choosing(monkeypatch):
     """看法用数字、原话用字母：都用数字的时候，模型交回来的是第几条看法，配的全错了位。"""
     views = on_theses._views(THESES)
-    words = [{"name": "", "said": "只占收入的3%", "about": 2}, {"name": "", "said": "关了312家", "about": 1}]
+    words = [FROM | {"name": "", "said": said, "about": at} for said, at in (("只占收入的3%", 2), ("关了312家", 1))]
     asked = answering(monkeypatch, '{"keep": []}')
     in_their_words.choose(SETTINGS, on_theses.CHOOSE, "甲公司", views, words, {}, lambda one: one["said"])
     assert asked[0][1]["content"] == (
-        f"甲公司\n\n{views[0]}\nB. 关了312家\n\n{views[1]}\nA. 只占收入的3%")
+        f"甲公司\n\n{views[0]}\nB. 〔2025年年度报告，2025-12-31〕关了312家\n\n"
+        f"{views[1]}\nA. 〔2025年年度报告，2025-12-31〕只占收入的3%")
 
 
 @pytest.mark.parametrize(("said", "expected"), [
