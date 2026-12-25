@@ -37,7 +37,7 @@ from researchlib.filings.article import to_html as filing_html
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
 from researchlib.ingest.archive import DOCUMENT_TREE_KINDS
-from researchlib.mdlinks import canonical_body_html, finish_html, load_md_index, mark_feishu_pdf_html, prepare_body_html
+from researchlib.mdlinks import canonical_body_html, finish_html, index_for, mark_feishu_pdf_html, prepare_body_html
 from researchlib.mentions import DEPTH_LABELS, DEPTHS, CompanyMatcher, company_on_card, load_company_rows
 from researchlib.nested_copies import fold_nested_copies
 from researchlib.ocr import refresh_article_ocr
@@ -895,9 +895,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             }
         parent = str((article["raw_meta"] or {}).get("parent") or "")
         zh_blob = (translation or {}).get("body_html") or ""
-        link_index = None
-        if ".md" in (article["body_md"] or "").lower() or ".md" in zh_blob.lower():
-            link_index = load_md_index(conn, article["source_id"])
+        link_index = index_for(conn, article["source_id"], article["body_md"] or "", zh_blob)
         # 正文显示前去掉归档头、引流尾巴、二维码和文末招募。库里的 body_md 不改。HTML 同样洗。
         # 明显错字在 render_body→present_article_text 再洗一遍（幂等）；此处提前洗是为了标题和 strip 标题一致。
         if original_chunks > EXCERPT_MIN_CHUNKS and source.kind in LIBRARY_KINDS:
@@ -1205,7 +1203,7 @@ def _tree_body(request: Request, conn, article, source):
     mapping = {row["original_ref"]: f"/media/{row['storage_path']}" for row in images}
     fmt = (article["raw_meta"] or {}).get("format")
     parent = str((article["raw_meta"] or {}).get("parent") or "")
-    link_index = load_md_index(conn, source_id) if ".md" in (article["body_md"] or "").lower() else None
+    link_index = index_for(conn, source_id, article["body_md"] or "")
     shown_md = polish_display_text(clean_article(conn, article["id"], source_id, article["body_md"]))
     html = prepare_body_html(shown_md, polish_display_text(article["title"] or ""), mapping, fmt, link_index, parent)
     # 目录右侧也是阅读：留原图，不把识图文字换进去。飞书的图本来就在原文位置，不挪。

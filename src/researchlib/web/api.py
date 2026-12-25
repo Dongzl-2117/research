@@ -47,7 +47,7 @@ from researchlib.company_report import store as report_store
 from researchlib.filings import in_their_words, on_subjects, on_theses
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.llm_provider import PROVIDER_DEEPSEEK
-from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
+from researchlib.mdlinks import index_for, link_markdown_articles, mark_feishu_pdf_markdown
 from researchlib.mentions import DEPTH_LABELS, CompanyMatcher
 from researchlib.nested_copies import fold_nested_copies
 from researchlib.output_safety import redact_output, redact_subscription_links
@@ -371,10 +371,10 @@ def article_payload(conn, request: Request, sources, article_id: int) -> dict | 
     if "files/" in body_md:
         files = attachments.addresses(queries.article_files(conn, article_id))
         body_md = attachments.link_markdown(body_md, files, _base(request))
-    # 指向库里别篇的相对 .md 链接（飞书目录、Stratechery 的交叉引用）：换成站内完整地址，和文章页连到同一篇。
-    if ".md" in body_md.lower():
+    # 指向库里别篇的链接（飞书目录、Stratechery 和公众号文章的交叉引用）：换成站内完整地址，和文章页连到同一篇。
+    if index := index_for(conn, row["source_id"], body_md):
         parent = str((row["raw_meta"] or {}).get("parent") or "")
-        body_md = link_markdown_articles(body_md, load_md_index(conn, row["source_id"]), parent, _base(request))
+        body_md = link_markdown_articles(body_md, index, parent, _base(request))
     # 和文章页同一套：省略号半句补成正文里的完整句，只有图的帖用图片里的字。库内 title 不改。
     title = display_titles(conn, [row], by_id, settings.display_timezone)[row["id"]]
     if title != polish_display_text(row["title"] or ""):
