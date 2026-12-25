@@ -14,7 +14,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from researchlib import embeddings
+from researchlib import embeddings, mechanism
 from researchlib.boilerplate import EMPTY, rewash
 from researchlib.chunks import TRANSLATION_ORD_BASE, replace_chunks, replace_translation_chunks
 from researchlib.ingest.model import ParsedDoc
@@ -190,6 +190,61 @@ def test_clean_command_stops_without_touching_anything_when_the_service_is_down(
     assert report["changed"] == {FEISHU: 1}
     assert all("旧规则留下的推销" not in body for body in _bodies(conn, article_id))
     assert embeddings.coverage(conn) == (2, 2)
+
+
+def _score_all(conn, article_id: int, scores: list[int]) -> None:
+    chunks = mechanism.chunks_by_ord(conn, article_id, list(range(len(scores))))
+    mechanism.save_scores(conn, article_id, chunks, scores, "synthetic")
+
+
+def test_an_old_article_is_recut_by_todays_rules_and_keeps_what_was_paid_for(conn, settings, service):
+    """旧文章的开头多切着一块归档时的说明。重切以后每一块往前挪一位，字没变：分、向量、判断指着的原句都跟着走。"""
+    article_id = _store(conn, settings, "\n\n".join(_paragraph(i) for i in range(3)))
+    conn.execute("UPDATE article_chunks SET ord = ord + 100 WHERE article_id = %s", (article_id,))
+    conn.execute("UPDATE article_chunks SET ord = ord - 99 WHERE article_id = %s", (article_id,))
+    note = "以下为话题摘要，全文见下方。"
+    conn.execute(
+        "INSERT INTO article_chunks (article_id, ord, heading, body) VALUES (%s, 0, '', %s)", (article_id, note))
+    conn.execute("UPDATE articles SET body_text = %s || body_text WHERE id = %s", (note, article_id))
+    _score_all(conn, article_id, [0, 2, 1, 0])
+    companies = [row["id"] for row in conn.execute("SELECT id FROM companies ORDER BY id LIMIT 2").fetchall()]
+    for company, quote, at in ((companies[0], "第1段讲零售的第1个问题：会员费和周转决定回报", 2),
+                               (companies[1], note, 0)):
+        conn.execute(
+            "INSERT INTO company_views (article_id, company_id, content_hash, prompt_version, judgment, stance, quote,"
+            " chunk_ord) SELECT id, %s, content_hash, 2, '合成判断。', 'positive', %s, %s FROM articles WHERE id = %s",
+            (company, quote, at, article_id))
+    conn.commit()
+    embeddings.backfill(conn)
+    service.texts.clear()
+
+    assert rewash(conn, [FEISHU], dry_run=True)["changed"] == {FEISHU: 1}
+    assert rewash(conn, [FEISHU])["changed"] == {FEISHU: 1}
+    assert [body[:4] for body in _bodies(conn, article_id)] == ["第0段讲", "第1段讲", "第2段讲"]
+    assert service.texts == [] and embeddings.coverage(conn) == (3, 3)
+    kept = conn.execute(
+        "SELECT score FROM chunk_mechanism WHERE article_id = %s AND ord < 3 ORDER BY ord", (article_id,)).fetchall()
+    assert [row["score"] for row in kept] == [2, 1, 0]
+    assert mechanism.stale_chunks(conn, article_id) == []
+    cited = {row["company_id"]: row["chunk_ord"] for row in conn.execute(
+        "SELECT company_id, chunk_ord FROM company_views WHERE article_id = %s", (article_id,)).fetchall()}
+    assert cited == {companies[0]: 1, companies[1]: None}
+    # 已经是现在的样子，下一晚不再动。
+    assert rewash(conn, [FEISHU])["changed"] == {}
+
+
+def test_a_night_recuts_only_so_many_and_goes_on_the_next(conn, settings, service):
+    first = _store(conn, settings, _paragraph(0))
+    conn.execute(
+        "INSERT INTO articles (source_id, external_id, title, body_md, body_text, content_hash)"
+        " SELECT source_id, 'docs/2.md', title, body_md || '第二篇。', '旧的', 'h2' FROM articles WHERE id = %s",
+        (first,))
+    conn.execute("UPDATE articles SET body_text = '旧的'")
+    conn.commit()
+    assert rewash(conn, [FEISHU], limit=1)["changed"] == {FEISHU: 1}
+    assert conn.execute("SELECT count(*) AS n FROM articles WHERE body_text = '旧的'").fetchone()["n"] == 1
+    assert rewash(conn, [FEISHU], limit=1)["changed"] == {FEISHU: 1}
+    assert rewash(conn, [FEISHU], limit=1)["changed"] == {}
 
 
 def test_jobs_that_paid_for_their_output_save_it_and_leave_vectors_for_later(conn, settings, service):

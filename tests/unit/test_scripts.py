@@ -266,6 +266,14 @@ def test_nightly_scores_new_passages_after_digests():
     assert nightly.index("app research-digest") < nightly.index("app research-mechanism")
 
 
+def test_nightly_recuts_old_articles_before_vectors_and_scores():
+    nightly = (ROOT / "scripts" / "nightly.sh").read_text(encoding="utf-8")
+    assert 'step "旧文章重切" compose_exec app research-clean --limit "$CLEAN_LIMIT"' in nightly
+    order = [nightly.index(f"app {name}") for name in (
+        "research-translate-resign", "research-clean", "research-embed", "research-views", "research-mechanism")]
+    assert order == sorted(order)
+
+
 def test_crawl_and_process_share_only_this_runs_receipt(tmp_path):
     script = r"""
     set -euo pipefail

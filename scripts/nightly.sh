@@ -1,5 +1,5 @@
 #!/bin/bash
-# 夜间补齐：Stratechery 抓取、Stratechery 发布时刻、外链图片、中英对照重签、观点、摘要、段落打分、论点各补一批，可选图片文字（OCR）。每一步有篇数上限，
+# 夜间补齐：Stratechery 抓取、Stratechery 发布时刻、外链图片、中英对照重签、旧文章重切、观点、摘要、段落打分、论点各补一批，可选图片文字（OCR）。每一步有篇数上限，
 # 观点和摘要还有时间上限，跑不完的下一晚接着补。白天和部署时都不跑。
 # 识图紧跟在外链图片后面：当天的截图帖先识出字，向量、观点、摘要第一遍就读得到。
 # 某一步失败不影响后面的步骤；结果写进 data/status/nightly.json，有步骤失败或两天没跑成时 docker compose exec app research-status 会报出来。
@@ -18,6 +18,8 @@ OCR_LIMIT="${OCR_LIMIT:-400}"
 NIGHTLY_OCR="${NIGHTLY_OCR:-0}"
 # 语义检索的向量：每晚最多补这么多块（没配 EMBEDDING_BASE_URL 时这一步什么都不做）。
 EMBED_LIMIT="${EMBED_LIMIT:-50000}"
+# 旧文章照现在的清洗规则重切：每晚最多这么多篇，不调模型。设 0 不切。
+CLEAN_LIMIT="${CLEAN_LIMIT:-300}"
 # 论点默认关。打开后补的是库里观点够数的公司，不限持仓。需要夜间跑时设 THESES_ENABLED=1。
 THESES_ENABLED="${THESES_ENABLED:-0}"
 # 段落讲没讲生意的分（检索排序用）：每晚最多打这么多篇。新文章一晚几十篇、几分钱；全库 11-18 打过一遍，
@@ -99,6 +101,10 @@ fi
 # 不调模型重签；中文文章被当成英文译过的删掉误译（一晚最多 20 篇）；只差几段的当场调模型补
 # （一晚最多 5 篇，花 DeepSeek 的钱，一篇一般几分钱以内）。剩下要人定的写进 status/translate-resign.json，research-status 会报。
 step "中英对照重签" compose_exec app research-translate-resign
+# 清洗、切段的规则改了，或者又认出一句每篇都贴的推销，旧文章的段落自己不会变：照现在的规则看一遍，字不一样的重切。
+if [ "$CLEAN_LIMIT" -gt 0 ] 2>/dev/null; then
+  step "旧文章重切" compose_exec app research-clean --limit "$CLEAN_LIMIT"
+fi
 step "语义向量" compose_exec app research-embed --limit "$EMBED_LIMIT"
 step "观点" compose_exec app research-views --limit "$VIEWS_LIMIT" --max-minutes "$MINUTES" --fail-empty
 step "摘要" compose_exec app research-digest --limit "$DIGEST_LIMIT" --max-minutes "$MINUTES" --fail-empty
@@ -116,7 +122,9 @@ if [ -n "$failed" ]; then
 fi
 parts="Stratechery 抓取、Stratechery 发布时刻、外链图片"
 [ "$NIGHTLY_OCR" = "1" ] && parts="${parts}、图片文字"
-parts="${parts}、中英对照重签、语义向量、观点、摘要"
+parts="${parts}、中英对照重签"
+[ "$CLEAN_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、旧文章重切"
+parts="${parts}、语义向量、观点、摘要"
 [ "$MECHANISM_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、段落打分"
 [ "$THESES_ENABLED" = "1" ] && parts="${parts}、论点"
 status_ok "${parts}${summaries}"
