@@ -36,13 +36,20 @@ def test_every_listed_product_is_recognized_when_asked_about():
     ("淘宝闪购怎么赚钱", [("阿里巴巴", "淘宝闪购")]),
     ("aws和Azure的护城河", [("亚马逊", "aws"), ("微软", "Azure")]),
     ("Disney+ 赚钱了吗", [("迪士尼", "Disney+")]),
+    # 名字里嵌着别家的牌子的，是它自己那家的。
+    ("漫威争锋为什么能火", [("网易", "漫威争锋")]), ("漫威为什么能火", [("迪士尼", "漫威")]),
     # 嵌在别的词里的不是它。
-    ("供应链家电", []), ("MacBook 卖得怎么样", []), ("flaws in the plan", []),
+    ("供应链家电", []), ("iPadOS 更新了什么", []), ("flaws in the plan", []),
     # 公司自己的名字、登记成别名的不归这里管。
     ("微信为什么赚钱", []), ("腾讯的护城河", []),
 ])
 def test_a_product_belongs_to_a_company(text, found):
     assert owners(text) == found
+
+
+def test_a_name_is_known_only_as_a_whole():
+    assert products.known("淘宝") and products.known("youtube") and products.known("AMAZON PRIME")
+    assert not products.known("淘宝店") and not products.known("云") and not products.known("腾讯")
 
 
 def test_a_product_is_looked_up_the_way_the_filing_writes_it():

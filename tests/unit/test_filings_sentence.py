@@ -63,6 +63,39 @@ def test_its_own_products_are_tried_first():
     assert sentence.things(said, cut, ours=[(4, 6)])[1:] == ["库卡", "收购"]
 
 
+def test_a_part_of_a_product_name_is_not_what_is_asked_about():
+    """「茶π怎么样」问的不是茶；「星火云」是一种云。"""
+    cut = pieces("茶/n π/x 怎么样/r")
+    assert sentence.things("茶π怎么样", cut) == ["茶"] and sentence.things("茶π怎么样", cut, ours=[(0, 2)]) == ["茶π"]
+    cut = pieces("星火/n 云/n 怎么样/r")
+    assert sentence.things("星火云怎么样", cut, ours=[(0, 3)]) == ["星火云", "云"]
+
+
+@pytest.mark.parametrize(("said", "cut", "things"), [
+    # 「贵」：先看公司怎么讲贵，再看它怎么讲涨价、定价、凭什么赢；「凭什么卖这么贵」先看凭什么。
+    ("  为什么这么贵", "为什么/r 这么/r 贵/a", ["贵", "涨价", "定价", "护城河"]),
+    ("  凭什么卖这么贵", "凭/v 什么/r 卖/v 这么/r 贵/a", ["贵", "护城河", "涨价", "定价"]),
+    # 价格在动的。财报里的「跌价」说的是存货跌价准备。
+    ("的批价为什么跌", "的/u 批价/n 为什么/r 跌/v", ["批价", "降价", "定价"]),
+    ("的价格会不会一直涨", "的/u 价格/n 会/v 不/d 会/v 一直/d 涨/v", ["价格", "涨价", "定价"]),
+    # 照字写着定价、涨价的，在别的词前面。
+    ("的乐园为什么老是涨价", "的/u 乐园/n 为什么/r 老是/d 涨价/v", ["乐园 涨价", "涨价", "定价"]),
+    # 问的是股价、估值，不去找它怎么定价。
+    ("的股价为什么这么贵", "的/u 股价/n 为什么/r 这么/r 贵/a", ["股价"]),
+])
+def test_a_price_is_looked_up_the_way_the_company_writes_about_it(said, cut, things):
+    assert sentence.things(said, pieces(cut)) == things
+    assert sentence.asks_price(said) is ("股价" not in said)
+
+
+def test_a_dearer_product_is_looked_up_before_the_price():
+    """「积木城为什么能涨价」靠的是积木城有什么，「积木城为什么降价」先看公司怎么讲降价。"""
+    cut = pieces("积木/n 城/n 为什么/r 能/v 涨价/v")
+    assert sentence.things("积木城为什么能涨价", cut, ours=[(0, 3)]) == ["积木城 涨价", "积木城", "涨价", "定价"]
+    cut = pieces("积木/n 城/n 为什么/r 降价/v")
+    assert sentence.things("积木城为什么降价", cut, ours=[(0, 3)]) == ["积木城 降价", "降价", "定价", "积木城"]
+
+
 def test_asking_about_its_rivals_or_its_moat_is_kept():
     """「理想和蔚来的护城河」里的理想不是认得的公司：先一起找，再只找护城河。"""
     said, cut = "理想和  的护城河", pieces("理想/n 和/c 的/u 护城河/n")

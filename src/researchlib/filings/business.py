@@ -18,9 +18,9 @@ from typing import NamedTuple
 
 from researchlib import readable
 from researchlib.ask_quotes import sentences
-from researchlib.filings import row
+from researchlib.filings import row, sentence
 from researchlib.filings.glossary import as_filed
-from researchlib.filings.subjects import EARNING, RISKS, SUBJECTS, Says, Subject, any_of
+from researchlib.filings.subjects import EARNING, RISKS, STRENGTHS, SUBJECTS, Says, Subject, any_of
 
 # 说了等于没说的：「核心竞争力未发生重大变化」「具体可参见 2025 年年度报告」「公司需遵守……的披露要求」。
 _STUB = any_of(
@@ -79,6 +79,9 @@ _CHARGES = any_of(
 _EARNS = re.compile("盈利|扭亏|亏损|利润|EBITA|变现")
 # 问的是赚不赚钱、赚了多少。「服务业务为什么毛利高」不算：讲这块业务里有什么的，沾边。
 _ON_MONEY = re.compile("[赚挣亏][^，。？?]{0,4}钱|盈利|扭亏|亏损|^(?!.*(?:为什么|为何|怎么)).*(?:毛利|利润)")
+_ON_PRICE = re.compile(
+    "(?<!评)价(?!值)|贵(?![州重金宾公方])|便宜|折扣|打折|促销|[会年月]员?费|成本|费率|(?<![毛净])利率")
+_A_FEE = re.compile("收费|收钱|抽成|抽佣")
 # 「视频号能不能成为新增长点」问的是视频号，不是公司往哪走。
 _BECOMES = re.compile("(?:成为|变成|当成|算是?)[^，。？?]{0,10}增长点")
 _CHANGED = any_of(r"同比|环比|增[长加]|下降|减少|上升|提升至|亏损为")
@@ -241,13 +244,24 @@ def on_money(text: str) -> bool:
     return charges(text) or bool(_EARNS.search(text))
 
 
+def asks_a_fee(said: str) -> bool:
+    """「大模型怎么收费」「怎么抽成」：问的就是按什么收，凭什么是它在赚答不上。"""
+    return _A_FEE.search(said) is not None
+
+
 def answers(said: str, things: str, text: str) -> bool:
     """问的是 said 这句话，照 things（几个关键词）找来的 text 这几句，讲不讲问的那一样。
 
     「淘宝的竞争对手」照「淘宝」找来的，要写到竞争；「高德怎么赚钱」找来的，要说钱怎么来；「可灵能不能赚到钱」，写着收了多少
-    也算。只说了它是什么的，答不上。
+    也算。只说了它是什么的，答不上。问的是价格（sentence.on_price），找来的又不是照价格、照护城河找的，要写到价钱；「凭什么比别人
+    便宜」照「便宜」找来的，答的就是凭什么。
     """
     wanted = asked(said)
+    if sentence.on_price(things):
+        wanted = tuple(one for one in wanted if one is not STRENGTHS)
+    elif sentence.asks_price(said) and STRENGTHS not in asked(things) and not (
+            _ON_PRICE.search(text) or "定价权" in said and "价值" in text):
+        return False
     if (left := [one for one in wanted if one not in (EARNING, *asked(things))]) and not any(
             one.asked.search(text) for one in left):
         return False

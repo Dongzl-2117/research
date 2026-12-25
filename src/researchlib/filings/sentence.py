@@ -40,6 +40,19 @@ _ABOUT_IT = re.compile("|".join((
 # 「有多少员工」「开了几家店」「多久能回本」问的是一个数，讲员工、讲开店的那一处答不上；「还能扩多少」不是。
 _COUNTS = re.compile(r"有多少|(?:多少|几)(?![钱倍年月天点]|\W|$)|多久")
 _TRIES = 3
+# 问的是卖多少钱。先找公司讲定价的那一处：「迪士尼乐园为什么越来越贵」照「乐园」找来的，讲的是收入有哪几样。
+_PRICES = re.compile("价格战|定价权|定价|涨价|提价|降价|打折|折扣|促销|低价|便宜|性价比")
+# 「贵」问的是卖得贵才算，「茅台贵吗」「估值为什么这么贵」问的是股价。公司没单讲贵的，看它怎么讲涨价、定价、凭什么；
+# 「凭什么卖这么贵」先看凭什么。
+_DEAR = re.compile(r"(?:为什么|为何|为啥|怎么|凭什么)[^，。？?！!]{0,10}?贵(?![重金宾公方])")
+_ON_THE_STOCK = re.compile("估值|股价|股票|市值|市盈率|(?<![a-z])p[eb](?![a-z])", re.I)
+_BY_WHAT = re.compile("凭什么|能[^，。？?！!]{0,4}卖")
+# 「普五批价还会跌吗」「奈飞的订阅价格为什么一直涨」。财报里的「跌价」说的是存货跌价准备，不照它找。
+_FELL = re.compile("跌价|掉价|(?:价格|批价)[^，。？?！!]{0,6}?[跌降低]")
+_ROSE = re.compile("(?:价格|批价)[^，。？?！!]{0,6}?[涨升高]")
+# 「山姆为什么能涨价」靠的是山姆有什么，先看公司怎么讲山姆；「Model Y 为什么降价」先看它怎么讲降价。
+_UP = re.compile("[涨提升]价|贵|定价权|(?:价格|批价)[^，。？?！!]{0,6}?[涨升高]")
+_MOAT = "护城河"
 
 Span = tuple[int, int]  # 从第几个字到第几个字
 
@@ -56,7 +69,8 @@ def things(
     """
     if not asks(said, pieces):
         return []
-    words, subject = _placed(said, pieces), list(subject)
+    words, subject, ours = _placed(said, pieces), list(subject), list(ours)
+    products = _whole(said, ours)
     # 一样一样来的时候，这家公司自己的在前：「美的收购库卡值不值」先找库卡。
     ours = _whole(said, [*ours, *_named_in(said.casefold(), words, [name.casefold() for name in names])])
     known = _whole(said, [found.span() for rule in (_PLACES, _BUSINESSES) for found in rule.finditer(said)])
@@ -69,11 +83,43 @@ def things(
               if one[1] == two[0] and one[3] == "n" == two[3] and min(len(one[2]), len(two[2])) == 1
               and ((one[0], one[1]) in nouns or (two[0], two[1]) in nouns)]
     known += [(start, end) for start, end, word, _kind in words if word in _SINGLE]
-    every = _written(said, [*subject, *ours, *known, *nouns])
+    # 「茶π怎么样」问的不是茶；「阿里云」是一种云。
+    known = [(start, end) for start, end in known if not any(at <= start and end < to for at, to in products)]
+    price = _whole(said, [found.span() for found in _PRICES.finditer(said)])
+    every = _written(said, [*subject, *ours, *known, *nouns, *price])
     each = [said[start:end].strip() for spans in (ours, known) for start, end in _joined(spans)]
     if subject:
         each = [_written(said, [*subject, *ours, *known]), *each]
-    return list(dict.fromkeys(one for one in (every, *each) if one))[:1 + _TRIES]
+    first = [*(said[start:end] for start, end in price), *_dear(said), *_moved(said)]
+    if _UP.search(said) and first:
+        first = [*(said[start:end] for start, end in products), *first]
+    if re.search("[涨提降]价", said):  # 没讲过涨价的，看它平常怎么定价
+        first.append("定价")
+    return list(dict.fromkeys(one for one in (every, *first, *each[:_TRIES]) if one))
+
+
+def _dear(said: str) -> list[str]:
+    """问为什么卖得贵的，照什么去找，照先后。没这么问的是空的。"""
+    if not _DEAR.search(said) or _ON_THE_STOCK.search(said):
+        return []
+    return ["贵", _MOAT, "涨价", "定价"] if _BY_WHAT.search(said) else ["贵", "涨价", "定价", _MOAT]
+
+
+def _moved(said: str) -> list[str]:
+    """问价格为什么跌、会不会涨的，照什么去找。问股价的不是。"""
+    if _ON_THE_STOCK.search(said):
+        return []
+    return ["降价", "定价"] if _FELL.search(said) else ["涨价", "定价"] if _ROSE.search(said) else []
+
+
+def asks_price(said: str) -> bool:
+    """问的是卖多少钱：「迪士尼乐园为什么越来越贵」「英伟达会不会涨价」「茅台批价为什么跌」。"""
+    return bool(_PRICES.search(said) or _dear(said) or _moved(said))
+
+
+def on_price(things: str) -> bool:
+    """照这几个字去找的，是公司怎么讲定价。"""
+    return things == "贵" or _PRICES.fullmatch(things) is not None
 
 
 def asks(said: str, pieces: Sequence[tuple[str, str]]) -> bool:

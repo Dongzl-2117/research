@@ -1371,7 +1371,7 @@ def test_companies_side_by_side_get_a_passage_each(conn, site, settings):
         assert own(words) == [whole, strong], words
     assert own("腾讯和泡泡玛特的护城河") == [strong, whole]
     # 名字中间写着别的的，不是拿来比。一口气问四家的，也不摆。
-    for words in ("腾讯投资泡泡玛特的护城河", "泡泡玛特为什么能赢腾讯", "泡泡玛特、腾讯、苹果、美团的护城河"):
+    for words in ("腾讯投资泡泡玛特的护城河", "泡泡玛特、腾讯、苹果、美团的护城河"):
         assert own(words) == [], words
 
     # 点名要财报的，一家有挑好的就用它的，没有的那家照规则找。
@@ -1406,7 +1406,8 @@ def test_a_product_is_asked_about_without_its_company(conn, site, settings):
         "腾讯云怎么赚钱": [metered], "星星人和腾讯云的护城河": [owned, stuck],
         "腾讯云比星星人的护城河深吗": [stuck, owned],
         # 没说过它的对手是谁；点了作者的是问作者；名单上的字嵌在别的词里的不算；两样中间写着别的，不是拿来比。
-        "星星人的竞争对手": [], "方伟怎么看腾讯云的护城河": [], "供应链家具的护城河": [], "星星人为什么能赢腾讯云": [],
+        "星星人的竞争对手": [], "方伟怎么看腾讯云的护城河": [], "供应链家具的护城河": [], "星星人卖给腾讯云": [],
+        "星星人为什么能赢腾讯云": [owned, stuck],
     }.items():
         assert own(words) == said, words
     assert own("泡泡玛特和腾讯云的护城河") == [f"{long}\n{owned}", stuck]
@@ -1457,6 +1458,81 @@ def test_a_sentence_finds_what_its_keywords_find(conn, site, settings):
     first, *others = _read(conn, settings, "泡泡玛特为什么要做积木")
     assert first.article_id == _filed(conn)["泡泡玛特", year][0] and blocks in first.body
     assert note in {one.article_id for one in others}
+
+
+def test_a_product_named_only_in_passing_gets_that_passage(conn, site, settings):
+    """星星人没有专讲它的一处，公司讲乐园的时候写到了：摆那一处。有专讲它的、照问的别的词找得到的，用不着它。"""
+    does = "公司主要从事潮流玩具的设计和销售，自营门店遍布各大城市，也在线上商店卖盲盒、手办和星星人。"
+    park = "公司把艺术家设计的形象搬进线下，做成可以一家人逛一整天的主题乐园，里面有积木、小火车和星星人。"
+    star, joint = "星星人由签约的艺术家设计，头上顶着一颗星。", "联名款由两家的设计师一起画，只做一批。"
+    _annual_that_tells(site, 业务情况="\n\n".join((does, park, star, joint)))
+    site.crawl(conn)
+    year = "2025-12-31:FY"
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    _pick(conn, "泡泡玛特", ("生意", year, does), ("业务：乐园", year, park))
+    for words in ("星星人", "星星人怎么样", "星星人为什么这么可爱", "泡泡玛特 星星人"):
+        assert own(words) == [park], words
+    # 不是产品名的，照旧要一上来就讲它；问对手、问钱、问一个数的，顺带写到的答不上。
+    for words in ("泡泡玛特 小火车", "星星人的竞争对手", "星星人能不能赚到钱", "星星人有多少粉丝", "星星人 收入"):
+        assert not own(words), words
+    _pick(conn, "泡泡玛特", ("业务：乐园", year, park), ("业务：联名", year, joint))
+    assert own("星星人为什么要做联名") == [joint] and own("星星人为什么这么可爱") == [park]
+    _pick(conn, "泡泡玛特", ("业务：乐园", year, park), ("业务：星星人", year, star))
+    assert own("星星人") == own("星星人为什么这么可爱") == [star]
+
+
+def test_a_price_asked_in_everyday_words(conn, site, settings):
+    """「泡泡玛特为什么这么贵」摆公司自己怎么讲定价；问股价贵不贵的不是。"""
+    dear, park = "定价由设计师和门店一起商量，一年只调一次。", "涨价的是乐园的门票，夜场不变。"
+    star, both = "星星人由签约的艺术家设计，头上顶着一颗星。", "涨价是因为布料贵了三成，星星人和手办都调了。"
+    paid = "加盟店每卖出一件，向公司付一成的使用费。"
+    _annual_that_tells(site, 业务情况="\n\n".join((dear, park, star, both, paid)))
+    site.crawl(conn)
+    year = "2025-12-31:FY"
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    _pick(conn, "泡泡玛特", ("业务：定价", year, dear), ("业务：星星人", year, star), ("生意", year, paid))
+    for words in ("泡泡玛特为什么这么贵", "泡泡玛特的价格为什么一直涨", "泡泡玛特会不会降价", "星星人为什么这么贵"):
+        assert own(words) == [dear], words
+    assert own("泡泡玛特的股价为什么这么贵") == own("泡泡玛特的估值贵不贵") == []
+    assert own("泡泡玛特怎么收费") == own("泡泡玛特怎么赚钱") and own("泡泡玛特怎么收费")[0] == paid
+    # 替「涨价」挑的几处里，写着星星人的那一处。
+    _pick(conn, "泡泡玛特", ("业务：涨价", year, park), ("业务：涨价", year, both), ("业务：星星人", year, star))
+    assert own("星星人为什么涨价") == [both] and own("泡泡玛特为什么涨价")[0].startswith(park)
+
+
+def test_two_companies_compared_on_one_thing(conn, site, settings):
+    """「泡泡玛特的积木和腾讯的积木」「泡泡玛特能追上腾讯吗」：一家一段，照问的先后。"""
+    ours, theirs = "积木让买玩具的大人有了和孩子一起玩的理由。", "积木由外面的工厂代工，公司只管设计。"
+    long, wide = "公司签下的形象由自己的设计师长期打磨，别家难以复制。", "公司的门店开在每一座大城市的地铁口。"
+    _annual_that_tells(site, 业务情况=f"{ours}\n\n{theirs}", 竞争力分析=f"{long}\n\n{wide}")
+    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
+    year = "2025-12-31:FY"
+    _pick(conn, "泡泡玛特", ("业务：积木、便宜", year, ours), ("长处", year, long))
+    _pick(conn, "腾讯", ("业务：积木、便宜", year, theirs), ("长处", year, wide))
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    for words in ("泡泡玛特和腾讯的积木", "泡泡玛特的积木和腾讯的积木", "泡泡玛特的积木和腾讯的积木哪个好",
+                  "泡泡玛特和腾讯谁更便宜"):
+        assert own(words) == [ours, theirs], words
+    assert own("腾讯的积木和泡泡玛特的积木") == [theirs, ours]
+    # 一家能不能赢过另一家的，看各自凭什么赢；说了比的是哪一块的，前一家看它怎么讲这一块。
+    for words in ("泡泡玛特能追上腾讯吗", "泡泡玛特会被腾讯取代吗", "泡泡玛特比得过腾讯吗", "泡泡玛特为什么能赢腾讯"):
+        assert own(words) == [long, wide], words
+    assert own("泡泡玛特的积木能追上腾讯吗") == [ours, wide]
+    # 问的是一个数的，两样中间写着别的，不是拿来比。
+    for words in ("泡泡玛特的收入会超过腾讯吗", "泡泡玛特的积木卖给腾讯", "腾讯投资泡泡玛特的积木"):
+        assert own(words) == [], words
+    # 只有一家讲过的，只摆那一家。
+    _pick(conn, "腾讯", ("长处", year, wide))
+    assert own("泡泡玛特和腾讯的积木") == [ours]
 
 
 def test_a_figure_is_read_along_with_what_the_company_says_about_it(conn, site, settings):
