@@ -2,12 +2,14 @@
 
 import json
 import re
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 
-from researchlib.filings import in_their_words, on_subjects, short_names
+from researchlib.filings import books, in_their_words, on_subjects, short_names
 from researchlib.filings.in_their_words import Passage
+from researchlib.filings.papers import CALL
 
 REPORT = SimpleNamespace(id=7, title="2025年年度报告", published_at=None)
 SAID = {
@@ -33,6 +35,7 @@ def picking(monkeypatch):
     settings = SimpleNamespace(display_timezone="Asia/Hong_Kong")
     monkeypatch.setattr(in_their_words, "day_key", lambda *_args: "2026-03-25")
     monkeypatch.setattr(on_subjects, "of_company", lambda _conn, _id: PASSAGES)
+    monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: None)
     monkeypatch.setattr(on_subjects, "save", lambda _conn, table, kind, row: saved.append((table, kind, row)))
 
     def pick(*replies: str) -> str:
@@ -120,6 +123,29 @@ def test_a_company_that_answers_nothing_is_not_asked_every_night(picking):
     pick, asked, saved = picking
     assert pick(json.dumps({"list": []})) == "生意 0、对手 0、长处 0、战略 0、风险 0、业务 0"
     assert len(asked) == 1 and saved[0][2]["words"] == []
+
+
+def test_a_business_added_by_hand_stays_while_its_source_is_current(picking, monkeypatch):
+    """模型没挑到、手工添上去的一块业务，出了新财报重挑的时候接着留；这次挑到了的、出处过时了的让位。"""
+    pick, _asked, saved = picking
+    monkeypatch.setattr(REPORT, "published_at", datetime(2026, 3, 25, tzinfo=UTC))
+    calls = {8: datetime(2025, 11, 5, tzinfo=UTC), 9: datetime(2024, 8, 5, tzinfo=UTC)}
+    monkeypatch.setattr(books, "papers", lambda _conn, *, article_ids: [
+        SimpleNamespace(id=id_, kind=CALL, published_at=day) for id_, day in calls.items() if id_ in article_ids])
+
+    def one(name: str, article: int, **more) -> dict:
+        return {"name": name, "article_id": article, "ord": 1, "title": "", "text": "", "said": f"{name}的原话。",
+                "zh": "", "about": 6, **more}
+
+    monkeypatch.setattr(on_subjects, "latest", lambda _conn, _id, *, table: {"words": [
+        one("业务：选品", 7, by_hand=True), one("业务：小程序", 8, by_hand=True),
+        one("业务：早餐、早点", 7, by_hand=True),  # 这次挑到了
+        one("业务：会员", 5, by_hand=True), one("业务：加盟", 9, by_hand=True),  # 去年的年报、两年前的电话会
+        one("业务：下午茶", 7), one("长处", 7, by_hand=True, about=3)]})
+    pick(reply(("战略", SAID["战略"][0]), ("业务：早餐", SAID["业务：早餐"][0])))
+    (_table, _kind, row), = saved
+    assert [each["name"] for each in row["words"]] == ["战略", "业务：早餐", "业务：选品", "业务：小程序"]
+    assert len(row["stats"]["kept"]) == 4 and row["words"][-1]["by_hand"]
 
 
 def test_the_examples_are_in_the_form_they_ask_for():
