@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from researchlib.wechat_dialogue import GUEST, HOST, split_speaker
@@ -82,6 +83,7 @@ CUT_UNREADABLE = {
 _FENCE = re.compile(r"^```[A-Za-z0-9_-]*[ \t]*\n?(?P<body>.*?)\n?```$", re.S)
 _NOT_WORD = re.compile(r"[\W_]+")
 _BLANKS = re.compile(r"\n{3,}")
+_EXCERPTED = re.compile(r"摘录于\s*\d{4}")
 # 控制字符（换行、制表符以外）和双向控制符。模型偶尔交回 NUL，写库时 psycopg 报
 # 「text fields cannot contain NUL」，识图整批中断（审核 C4）；别的控制字符在页面上也只是乱码。
 # 最后那一段是只剩半个的表情（模型在 JSON 里只写了 \ud83d）：编不成 UTF-8，写库时报错。
@@ -155,8 +157,25 @@ def normalize_units(data) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("blocks"), list):
         raise UnitsError("识图回的 JSON 里没有 blocks 列表")
     kind = str(data.get("kind") or "").strip().lower()
-    blocks = [block for block in (_block(item) for item in data["blocks"]) if block]
+    blocks = _book_page([block for block in (_block(item) for item in data["blocks"]) if block])
     return {"v": UNITS_VERSION, "kind": kind if kind in KINDS else "other", "blocks": blocks}
+
+
+def _book_page(blocks: list[dict]) -> list[dict]:
+    """书摘卡片上写着「摘录于 2025/4/7」和摘抄的人的网名，字是书里的。
+
+    模型偶尔把名字和字认成他发的一条消息（170 张里 4 张，都紧跟在「摘录于」后面）。摘抄的人就是作者
+    （picture_names），不改回一段字，书里的话就成了他说的。先说几句、再附上卡片的帖子不算：话在「摘录于」前面。
+    """
+    said = [index for index, block in enumerate(blocks) if block["type"] == _SPOKEN]
+    if len(said) != 1 or said[0] == 0 or "quote" in blocks[said[0]]:
+        return blocks
+    at = said[0]
+    above = blocks[at - 1]
+    if above["type"] != "text" or not _EXCERPTED.match(above["text"]):
+        return blocks
+    page = {key: value for key, value in blocks[at].items() if key not in ("speaker", "self")} | {"type": "text"}
+    return [*blocks[:at], page, *blocks[at + 1 :]]
 
 
 def _text(value) -> str:
@@ -276,8 +295,8 @@ def _block(item) -> dict | None:
 def speaker_label(block: dict, owners: tuple[str, ...] = ()) -> str:
     """消息块写在冒号前面的名字。看不到名字是网友。
 
-    截图的人自己发的（self），和显示名是来源作者本人账号的（owners 是 ``source_owners``：author 加 poster_names，
-    一字不差才算），写成方伟，再由 relabel_host 换成这篇的作者。owners 为空时只认 self（单张图存
+    截图的人自己发的（self），和显示名是来源作者本人账号的（owners 是 ``picture_owners``：author、poster_names、
+    picture_names，一字不差才算），写成方伟，再由 relabel_host 换成这篇的作者。owners 为空时只认 self（单张图存
     image_texts.text 时不知道来源）。帖子、评论里标着「作者」「楼主」的是那个帖子的作者，常常是别人，
     所以识图只把靠右的气泡标成 self。
     知道来源时，别人的网名看着像作者（「方伟（读者）」，或「方伟Rey」却不是这篇来源的作者账号）写成
@@ -299,6 +318,19 @@ def speakers(units: dict | None, owners: tuple[str, ...] = ()) -> set[str]:
 
 # 行首「名字：」。和 wechat_dialogue 拆说话人的写法一样：名字里没有空白和句读。
 _LINE_LABEL = re.compile(r"^(?P<label>[^\s：:，。！？!?、；/\\「」]{1,20})\s*[:：]")
+
+
+def unsigned(text: str, pictures: Iterable[dict | None]) -> str:
+    """排好的字去掉行首的说话人，只剩图里的字（空白、标点不算）。
+
+    同几张图排两次，去掉以后一样，就只是名字换了写法：「Rey：」「网友「Rey」：」写成了「方伟：」。
+    """
+    names = {HOST, GUEST}
+    for units in pictures:
+        for name in speakers(units):
+            names |= {name, f"{GUEST}「{name}」"}
+    longest_first = sorted(names, key=len, reverse=True)
+    return _norm(re.sub(rf"(?m)^「?(?:{'|'.join(map(re.escape, longest_first))})：", "", text or ""))
 
 
 def _host_like(label: str, owners: tuple[str, ...] = ()) -> bool:

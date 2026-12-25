@@ -687,31 +687,44 @@ def main(argv: list[str] | None = None) -> int:
 
 
 
-# 图片文字块里说话人名字的写法。改了就加一：启动后在后台把方伟以外来源的图片文字块重切一遍。
+# app_state 里记着：每个来源的图片文字块是照哪几个名字认作者的，{来源: [author, *poster_names, *picture_names]}。
 OCR_LABEL_KEY = "ocr_host_labels"
-OCR_LABEL_VERSION = "1"
 
 
 def relabel_ocr_chunks_if_needed(settings) -> int:
-    """后台跑：方伟以外的来源，图片文字块里的「方伟：」换成那个来源的作者名。只切一次，不调模型。"""
+    """后台跑：来源作者在截图里的名字改了，那个来源的图片文字照新名单重排、重切一遍，不调模型。返回重切了几篇。
+
+    名单没变的来源不动。向量当场算，段落的分夜里补。
+    """
     from researchlib.db import connect, ensure_search_session
-    from researchlib.wechat_dialogue import HOST
+    from researchlib.ocr import rename_speakers
 
     conn = connect(settings)
     # 重切块要用和别处一样的分词设置。
     ensure_search_session(conn)
     try:
-        row = conn.execute("SELECT value FROM app_state WHERE key = %s", (OCR_LABEL_KEY,)).fetchone()
-        if row is not None and row["value"] == OCR_LABEL_VERSION:
+        names, known = {}, {}
+        for row in conn.execute("SELECT id, author, poster_names, picture_names FROM sources ORDER BY id").fetchall():
+            known[row["id"]] = [row["author"], *row["poster_names"]]
+            names[row["id"]] = [*known[row["id"]], *row["picture_names"]]
+        state = conn.execute("SELECT value FROM app_state WHERE key = %s", (OCR_LABEL_KEY,)).fetchone()
+        done = json.loads(state["value"]) if state is not None else {}
+        if not isinstance(done, dict):
+            # 12-26 以前只记着「1」：那时没有 picture_names，块都照 author 和 poster_names 切过了。
+            done = known
+        changed = [source_id for source_id, now in names.items() if done.get(source_id) != now]
+        if not changed:
             return 0
-        others = [item["id"] for item in conn.execute("SELECT id FROM sources WHERE author <> %s", (HOST,)).fetchall()]
-        count = rebuild_ocr_chunks(conn, sources=others)[1] if others else 0
+        # 先改 articles.ocr_text（几秒钟），再一篇篇切块：切块要算向量，慢得多。
+        rename_speakers(conn, changed)
+        conn.commit()
+        count = rebuild_ocr_chunks(conn, sources=changed)[1]
         conn.execute(
             """
             INSERT INTO app_state (key, value, updated_at) VALUES (%s, %s, now())
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
             """,
-            (OCR_LABEL_KEY, OCR_LABEL_VERSION),
+            (OCR_LABEL_KEY, json.dumps(names, ensure_ascii=False)),
         )
         conn.commit()
         return count

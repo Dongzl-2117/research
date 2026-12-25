@@ -6,6 +6,7 @@
 
 照识图标好的结构认（``image_texts.units``），不调模型：聊天、帖子里一条一条写着谁说的；书页、文章、表格看不出是谁写的，
 只写「图片里的字」，图上有他的号落款的（「方伟看十年」「方伟 Rey 的主题」）是他自己以前写的。
+他在各处用的名字见来源配置的 poster_names、picture_names（``ocr.article_owners``）。
 
 写判断、摘要的时候也用（``posted``）：贴来的文章里写着「我决定清仓」，模型就写成「作者决定」，所以每一段前面写上〔图里的文章〕。
 """
@@ -28,9 +29,13 @@ PARAGRAPH = 20
 
 
 def _signed(block: dict, owners: Sequence[str]) -> bool:
-    """有一行只写着他的号：是他自己文章、帖子的截图。"""
+    """有一行只写着他的号：是他自己文章、帖子的截图。
+
+    只有字母的网名（「Rey」）不算：微信读书的书摘、读完的书上都印着它，字是书里的。
+    """
     lines = [letters(line) for line in (block.get("text") or "").splitlines()]
-    return any(len(line) <= SIGNATURE and line.startswith(letters(own)) for line in lines for own in owners)
+    names = [name for name in map(letters, owners) if not name.isascii()]
+    return any(len(line) <= SIGNATURE and line.startswith(name) for line in lines for name in names)
 
 
 def spoken(units: dict, owners: Sequence[str]) -> list[tuple[str | None, str]]:
@@ -53,7 +58,7 @@ def spoken(units: dict, owners: Sequence[str]) -> list[tuple[str | None, str]]:
 
 
 def _his(who: str, owners: Sequence[str]) -> bool:
-    """他自己，或者多半是他另一个号：「方伟看十年」「网友「方伟 Rey」」（own_words 同一个认法）。"""
+    """他自己，或者多半是名单里还没有的另一个号：「方伟的备用号」「网友「方伟-上海」」（own_words 同一个认法）。"""
     return who == HOST or who.startswith(f"{GUEST}「") or any(own in who for own in owners)
 
 

@@ -10,6 +10,7 @@ from researchlib.excerpt import view_windows
 from researchlib.ocr import append_ocr, compose_ocr_text
 from researchlib.theses import parse_theses
 from researchlib.views import coerce_view_for_store, locate_quote, parse_views
+from researchlib.zsxq_comments import is_host_comment_author, picture_owners, source_owners
 
 
 class _Conn:
@@ -68,6 +69,16 @@ def test_star_nickname_from_the_source_config_is_the_owner():
     # 没配昵称时还是按名字认，读者照样是读者。
     assert is_guest(assign_poster_role({"poster_name": "方伟Rey"}, "方伟"))
     assert is_guest(assign_poster_role({"poster_name": "王小明"}, zsxq.author, zsxq.poster_names))
+
+
+def test_names_he_uses_in_pictures_do_not_make_a_reader_the_star():
+    """他在微信、群里的网名只用来认他贴的截图：读者也能取这些名字，发帖和评论照样按 author、poster_names 认。"""
+    zsxq = _fangwei_zsxq()
+    assert {"Rey", "方伟 Rey", "方伟看十年"} <= set(zsxq.picture_names)
+    assert picture_owners(zsxq) == (*source_owners(zsxq), *zsxq.picture_names)
+    for name in zsxq.picture_names:
+        assert is_guest(assign_poster_role({"poster_name": name}, zsxq.author, zsxq.poster_names)), name
+        assert not is_host_comment_author(name, source_owners(zsxq)), name
 
 
 def _fangwei_zsxq():

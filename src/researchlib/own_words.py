@@ -18,7 +18,7 @@ from researchlib import ocr_units
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE
 from researchlib.filings import CALL, QUESTION, TALK, calls
 from researchlib.wechat_dialogue import GUEST, HOST
-from researchlib.zsxq_comments import comment_guests, guest_comment_chunk, source_owners
+from researchlib.zsxq_comments import comment_guests, guest_comment_chunk, picture_owners, source_owners
 
 # 问答帖里读者问的那一节，和帖子下面一问一答的那一节（chunks 切出来的章节名）。
 ASKED = "提问"
@@ -43,14 +43,14 @@ class OwnWords:
     def __init__(self, conn, sources, blocks: Iterable, *, inside: bool = False):
         self._sources = {source.id: source for source in sources}
         known = [block for block in blocks if block.source_id in self._sources]
-        owners = {block.article_id: source_owners(self._sources[block.source_id]) for block in known}
         self._posts = {
             block.article_id for block in known
             if self._sources[block.source_id].kind == "zsxq" and block.ord < TRANSLATION_ORD_BASE
         }
-        self._guests = comment_guests(conn, {article_id: owners[article_id] for article_id in self._posts})
-        pictured = {block.article_id: owners[block.article_id] for block in known if block.ord >= OCR_ORD_BASE}
-        self._chats, self._strangers = _speakers(conn, pictured)
+        source_of = {block.article_id: self._sources[block.source_id] for block in known}
+        self._guests = comment_guests(conn, {post: source_owners(source_of[post]) for post in self._posts})
+        pictured = {block.article_id for block in known if block.ord >= OCR_ORD_BASE}
+        self._chats, self._strangers = _speakers(conn, {post: picture_owners(source_of[post]) for post in pictured})
         self._reports = {} if inside else _reports(conn, ((block.article_id, block.ord) for block in known))
         self._papers = set() if inside else {
             block.article_id for block in known if self._sources[block.source_id].kind == "disclosure"}
@@ -139,8 +139,8 @@ def _within(reports: dict[int, list[tuple[int, int]]], article_id: int, ord_: in
 def _speakers(conn, owners: dict[int, tuple[str, ...]]) -> tuple[dict[int, set[str]], dict[int, set[str]]]:
     """这几篇的截图里别人叫什么：（和作者说话的, 作者没开口的截图里的）。
 
-    名字里带着作者名的（「方伟 Rey」）、写成「网友「方伟Rey」」的（ocr_units.speaker_label），多半是作者自己的另一个号，
-    作者没开口的截图里碰到了不算别人。
+    owners 是 zsxq_comments.picture_owners。名单里还没有、名字里带着作者名的（「方伟的备用号」），写成
+    「网友「方伟-上海」」的（ocr_units.speaker_label），多半是作者自己的另一个号，作者没开口的截图里碰到了不算别人。
     """
     rows = conn.execute(
         "SELECT i.article_id, t.units FROM article_images i JOIN image_texts t ON t.content_hash = i.content_hash"
