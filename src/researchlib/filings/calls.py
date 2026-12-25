@@ -26,6 +26,8 @@ SPOKEN, ASKED = "Prepared remarks", "Questions and answers"
 OPERATOR = "Operator"
 # 小标题里问的那一句最长这么多字母。
 HEAD = 170
+# 问答以前一共只说了这么几个字母的，是打招呼（「Thank you for having me.」），不单立一章。
+GREETING = 200
 
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december")
@@ -48,17 +50,22 @@ class _Printed:
             self.pages.append((text, "".join(text[place] for place in at), at))
 
     def _run(self, page: int, solid: str) -> tuple[str, int]:
-        """这一页上从头对得上的最长一截：（原样的文字, 对上了几个字）。"""
+        """这一页上从头对得上的最长一截：（原样的文字, 对上了几个字）。名字和职务每次开口都印一遍，开头一样的有好几处，
+        取对得最长的那处。"""
         if not 1 <= page <= len(self.pages):
             return "", 0
         text, joined, at = self.pages[page - 1]
-        probe = min(len(solid), 24)
-        start = joined.find(solid[:probe])
-        if start < 0:
+        probe = solid[:24]
+        start, size, here = 0, 0, joined.find(probe)
+        while here >= 0 and size < len(solid):
+            same = len(probe)
+            while same < len(solid) and here + same < len(joined) and joined[here + same] == solid[same]:
+                same += 1
+            if same > size:
+                start, size = here, same
+            here = joined.find(probe, here + 1)
+        if not size:
             return "", 0
-        size = probe
-        while size < len(solid) and start + size < len(joined) and joined[start + size] == solid[size]:
-            size += 1
         cut = text[at[start]:at[start + size - 1] + 1]
         # 行末的连字符留着：「long-」「term」接起来是 long-term。
         return re.sub(r"\s+", " ", re.sub(r"[\u00ad\ufffe]\s*|(?<=\w-)\s*\n\s*", "", cut.replace("\r", ""))), size
@@ -84,7 +91,7 @@ _WORD = r"(?:[^\W\d_a-z][\w.’'“”\"()]*(?:-[\w.’']+)*|d[eiu]|del|la|van|v
 _NAME = rf"{_WORD}(?: {_WORD}){{0,4}}"
 _ROLE = re.compile(
     r"\b(?:Chief|Officer|President|Director|Chair(?:man|woman|person)?|Analyst|Relations|Head|S?E?VP|C[EFOTI]O|Founder"
-    r"|Treasurer|Counsel|Secretary|Manager|Lead)\b")
+    r"|Treasurer|Counsel|Secretary|Manager|GM|Lead)\b")
 # 名字单独一行的几种写法。
 _WHOLE = (
     re.compile(rf"\[(?P<name>{_NAME})\]"),
@@ -108,6 +115,8 @@ _TAIL = re.compile(
 # 名字在左边一栏折成两行，说的话在右边，转出来头一行是「JANE Thanks a lot. …」，下一行是「DOE: of data centers …」。
 _LABEL_TOP = re.compile(r"(?:^|(?<=[.?!] ))([A-Z][A-Z.'’-]{2,}) (?=[A-Za-z])")
 _LABEL_END = re.compile(r"(?P<name>[A-Z][A-Z.'’-]+): ?(?P<said>.*)", re.S)
+# 只印名，后面没有冒号：「JANE Thanks for having me.」。名单上有这个人、反复这样印的才算（_Heard.caps）。
+_LABEL_ONLY = re.compile(r"(?P<name>[A-Z][A-Z'’-]{2,}) (?P<said>[A-Z].*)", re.S)
 _OPERATOR = re.compile(r"(?:\w+ )?(?:call )?(?:operator|moderator)", re.I)
 _LABEL_CAPS = r"O(?:PERATOR|perator)|MODERATOR|[A-Z][A-Z.'’-]+(?: [A-Z][A-Z.'’-]+){1,3}"
 _LABEL_FIRM = rf"{_NAME} ?\([^().?!:]{{2,60}}\)"
@@ -201,6 +210,10 @@ class _Heard:
         # 只印名字的，职务在头几页的名单里。
         self.roles = {match["name"]: match["role"] for text in texts[:80]
                       if (match := _REPEATED.fullmatch(text)) and _is_name(match["name"])}
+        starts = Counter(match["name"] for text in texts if (match := _LABEL_ONLY.fullmatch(text)))
+        self.caps = {
+            name: listed[0] for name, count in starts.items() if count >= 4
+            and (listed := re.search(rf"\b{re.escape(name.capitalize())} {_WORD}", " ".join(texts[:80])))}
 
     def called(self, name: str) -> bool:
         return _bare(name.split()[-1]) in self.last
@@ -215,8 +228,8 @@ def _bare(word: str) -> str:
 
 
 def _proper(name: str) -> str:
-    """「JANE O'NEILL」写成「Jane O'Neill」。"""
-    name = name.strip(" ,")
+    """「JANE O'NEILL」写成「Jane O'Neill」；姓印了两遍的（「Jane Doe Doe」）留一遍。"""
+    name = re.sub(r"(?<= )(\S+) \1$", r"\1", name.strip(" ,"))
     if not name.isupper():
         return name
     return re.sub(r"[^\W\d_]+", lambda word: word[0].capitalize() if len(word[0]) > 1 else word[0], name)
@@ -236,6 +249,8 @@ _UNNAMED = re.compile(r"(?:unknown|unidentified) (?:analyst|participant|speaker|
 
 
 def _is_name(text: str) -> bool:
+    if text.endswith(".") and not re.search(r"\b(?:[JS]r|[A-Z])\.$", text):  # 他说的一句短话：「That's China.」
+        return False
     return _UNNAMED.fullmatch(text) is not None or (re.fullmatch(_NAME, text) is not None and " " in text
             and not _SECTION.search(text) and not _ROLE.search(text))
 
@@ -290,6 +305,8 @@ def _inline(text: str, heard: _Heard) -> tuple[Turn, str] | None:
         found = heard.at.fullmatch(text) if heard.at else None
         if found and _is_name(found["name"]):
             return Turn(_proper(found["name"]), found["firm"], True), found["said"]
+        if (alone := _LABEL_ONLY.fullmatch(text)) and alone["name"] in heard.caps:
+            return Turn(heard.caps[alone["name"]]), alone["said"]
         return None
     name, said, (role, asks) = match["name"], match["said"], _role(match["role"] or "")
     if _OPERATOR.fullmatch(name) or name in heard.operators:
@@ -307,8 +324,34 @@ def _inline(text: str, heard: _Heard) -> tuple[Turn, str] | None:
     return Turn(_proper(name), role, asks), said
 
 
+def _printed_labels(texts: list[str]) -> list[str]:
+    """「Jane Doe - Example Corp - Chief Financial Officer」：单独成行的，和照头几页的名单拼出来的（名单上名字和公司中间
+    没有横线）。长的在前。"""
+    found = {text for text in texts if len(text) <= 200 and (match := _REPEATED.fullmatch(text))
+             and _is_name(match["name"]) and _is_role(text)}
+    front = next((at for at, text in enumerate(texts) if _OPENING.fullmatch(text)), 0)
+    for text in texts[:front]:
+        words = text.split()
+        found |= {f"{' '.join(words[:size])} - {' '.join(words[size:])}" for size in (2, 3, 4)
+                  if len(words) > size and _is_name(" ".join(words[:size]))}
+    return sorted(found, key=len, reverse=True)
+
+
+def _unglued(texts: list[tuple[bool, str]]) -> Iterator[tuple[bool, str]]:
+    """名字、公司、职务占满一行的，说的话接在了同一段里，从中间分开。"""
+    labels = _printed_labels([text for _head, text in texts])
+    for head, text in texts:
+        label = next((one for one in labels if text.startswith(f"{one} ")), "")
+        said = text[len(label) + 1:]
+        if label and re.match(r"[A-Z“\"\[(]", said):
+            yield head, label
+            text = said
+        yield head, text
+
+
 def _parted(texts: list[tuple[bool, str]]) -> list[tuple[bool, str]]:
     """前一位说完没换行，下一位的名字跟在同一段里的，从那里分开：「… compute partner. JANE DOE: Thank you.」"""
+    texts = list(_unglued(texts))
     labels = {text[:match.start("said")].rstrip(" :：") for _head, text in texts
               if (match := _INLINE.fullmatch(text)) and _is_name(match["name"])}
     inside = re.compile(
@@ -338,17 +381,17 @@ def _labels_joined(texts: list[tuple[bool, str]], heard: _Heard) -> list[tuple[b
 
 
 # 录音放到几分几秒：「[30:54] Jane Doe: …」。
-_CLOCK = re.compile(r"^\[\d{1,2}(?::\d\d){1,2}\] ")
+_CLOCK = re.compile(r"(?:^| )\[\d{1,2}(?::\d\d){1,2}\] ")
 # 空格全丢了的一行职务：「ExecutiveVicePresident&ChiefFinancialOfficer,Example,Inc. A」。
 _GLUED = re.compile(r"\S*[a-z&](?:Officer|President|Director|Analyst)\b\S*(?: [QA])?")
 _SEAM = re.compile(r"(?<=[a-z,&.])(?=[A-Z])|(?<=[a-z])(?=&)")
-# 这一段说完了。
-_DONE = re.compile(r"[.?!:;…][\"”’')\]¹²³⁴⁵⁶⁷⁸⁹⁰]*$|--$")
+# 这一段说完了。行末的「J.P.」后面还有 Morgan。
+_DONE = re.compile(r"(?<!\bJ\.P)[.?!:;…][\"”’')\]¹²³⁴⁵⁶⁷⁸⁹⁰]*$|--$")
 
 
 def turns(blocks: Iterable[tuple[bool, str]]) -> list[Turn | None]:
     """按谁在说话分开。None 是「问答从这里开始」那个标题。"""
-    clean = [(head, _CLOCK.sub("", re.sub(r"\s+", " ", text).strip())) for head, text in blocks]
+    clean = [(head, part) for head, text in blocks for part in _CLOCK.split(re.sub(r"\s+", " ", text).strip()) if part]
     texts = _parted([(head, _SEAM.sub(" ", text) if _GLUED.fullmatch(text) else text) for head, text in clean])
     heard = _Heard([text for _head, text in texts])
     texts = _labels_joined(texts, heard)
@@ -421,8 +464,11 @@ class Exchange:
 
 @dataclass
 class Call:
+    """roles 是公司的人各是什么职务，稿子上印着的才有。"""
+
     spoken: list[Turn]
     exchanges: list[Exchange]
+    roles: dict[str, str] = field(default_factory=dict)
 
 
 def _askers(people: list[Turn], host: str) -> set[str]:
@@ -478,15 +524,15 @@ def split(found: list[Turn | None]) -> Call:
     firms = {_bare(match["name"].split()[-1]): match["firm"] for turn in after
              if turn.operator or turn.name in leads | {host} for match in _INTRODUCED.finditer(" ".join(turn.said))}
     out: list[Exchange] = []
-    firm = ""
+    firm, answers_too = "", False
     for turn in after:
         if turn.operator:
             introduced = _INTRODUCED.findall(" ".join(turn.said))
             firm = introduced[0][1] if len(introduced) == 1 else ""
         elif turn.name in leads and (_worth(turn) or not out):
-            introduced = _INTRODUCED.search(" ".join(turn.said))
-            out.append(Exchange(introduced["name"] if introduced else "", introduced["firm"] if introduced else "",
-                                list(turn.said), turn.name))
+            read_out = _read_out(turn)
+            answers_too = answers_too or any(one.answers for one in read_out)
+            out += read_out
         elif turn.name in askers and not (out and out[-1].name == turn.name):
             out.append(Exchange(turn.name, _firm(turn, firms) or firm, list(turn.said)))
         elif turn.name in leads | {host} and turn.size <= 400 and not (turn.name in leads and gist(turn.said)):
@@ -495,14 +541,73 @@ def split(found: list[Turn | None]) -> Call:
             out[-1].answers.append(turn)
         else:  # 头一个问题没认出来，答的话也留着
             before.append(turn)
+    if answers_too:
+        host, out, all_read = _host(before), [], out
+        for one in all_read:
+            if one.name:
+                out.append(_in_his_name(one))
+            elif out:  # 没说是谁问的，是他接着答
+                out[-1].answers += [Turn(one.reader, said=one.asked), *one.answers]
+            else:  # 念头一个问题以前，他请管理层先讲几句
+                before += one.answers
     spoken = [turn for turn in before if turn.name not in leads | {host}] or before[1:]
-    return Call(_merged(spoken), [one for one in out if one.answers or gist(one.asked)])
+    if sum(turn.size for turn in spoken) < GREETING:
+        spoken = []
+    roles = {turn.name: turn.role for turn in reversed(people) if turn.role and turn.name not in askers | leads}
+    return Call(_merged(spoken), [one for one in out if one.answers or gist(one.asked)], roles)
+
+
+def _read_out(turn: Turn) -> list[Exchange]:
+    """访谈的人问的一截，或者主持人替分析师念的写来的问题。念完自己答、答完接着念下一位的（Meta 的财务长），一位一节，
+    答的算他自己说的。"""
+    out: list[Exchange] = []
+    asked: list[str] = []
+    for text in turn.said:
+        for piece in _read_next(text):
+            asker = _ASKER.match(piece)
+            if asker and (not out or out[-1].answers):
+                out.append(Exchange(asker["name"], asker["firm"], asked + [piece], turn.name))
+                asked = []
+            elif not out:
+                asked.append(piece)
+            elif not out[-1].answers and (asker or "?" in piece):
+                out[-1].asked.append(piece)
+            elif out[-1].answers:
+                out[-1].answers[0].said.append(piece)
+            else:
+                out[-1].answers.append(Turn(turn.name, turn.role, said=[piece]))
+    if sum(answer.size for one in out for answer in one.answers) >= HIS_OWN:
+        return out
+    introduced = _INTRODUCED.search(" ".join(turn.said))
+    return [Exchange(introduced["name"] if introduced else "", introduced["firm"] if introduced else "",
+                     list(turn.said), turn.name)]
+
+
+def _read_next(text: str) -> list[str]:
+    """一段话里念到下一位分析师的地方分开。"""
+    out: list[str] = []
+    for sentence in _sentences(text):
+        if out and not _ASKER.match(sentence):
+            out[-1] += f" {sentence}"
+        else:
+            out.append(sentence)
+    return out
+
+
+def _in_his_name(one: Exchange) -> Exchange:
+    """念问题的人自己也答的，问的那一段归到写问题的分析师名下，念的人报名字的那半句不要。"""
+    for at, text in enumerate(one.asked):
+        if asker := _ASKER.match(text):
+            said = text[asker.end():].lstrip(" .,:")
+            asked = [part for part in (said[:1].upper() + said[1:], *one.asked[at + 1:]) if part]
+            return Exchange(one.name, one.firm, asked or one.asked, answers=one.answers)
+    return one
 
 
 def _worth(turn: Turn) -> bool:
-    """这一问值不值得单立一节。顺着上一题追一句的（「How so?」）留在上一节里。"""
+    """这一问值不值得单立一节：念下一位写来的，和自己问了一件事的。顺着上一题追一句的（「How so?」）留在上一节里。"""
     asked = gist(turn.said)
-    return asked != "" and (_weight(asked) >= 2 or turn.size >= 300)
+    return any(map(_ASKER.match, turn.said)) or asked != "" and (_weight(asked) >= 2 or turn.size >= 300)
 
 
 def _firm(turn: Turn, firms: dict[str, str]) -> str:
@@ -533,8 +638,15 @@ _ASKS = re.compile(
     r"(?:how|what|why|when|where|which|who|whether|can|could|would|should|is|are|do|does|did|will|has|have|any)\b",
     re.I)
 _WONDERS = re.compile(
-    r"\b(?:wondering|curious|want(?:ed)? to|question|hoping|love to|talk about|help us|walk us|elaborate|share|discuss"
+    r"\b(?:wondering|curious|want(?:ed)? to|hoping|love to|talk about|help us|walk us|elaborate|share|discuss"
     r"|comment on|update us|unpack)\b", re.I)
+# 不带问号、也没有上面那些词，只是提到有个问题。说了问什么的：「One question I get a lot is how …」「Similar to Jane's
+# question, any timing considerations we should keep in mind」。
+_QUESTION = re.compile(r"\bquestions?\b", re.I)
+_QUESTION_IS = re.compile(r"\bquestions?\b[^.,?!]{0,60}? is\b", re.I)
+_BY_SOMEONE = re.compile(rf"\b(?:from|by) {_SAID_NAME}")
+# 散场的话：「I want to thank everybody for joining us …」。
+_FAREWELL = re.compile(r"\bthank (?:you|everybody|everyone|all)\b.{0,60}\b(?:joining|time|being here|with us)\b", re.I)
 _VAGUE = re.compile(
     r"\b(?:that|this|it|there|these|those|here|one|something|anything|things?|kind|sort|way|color)\b", re.I)
 _PLAIN = frozenset(
@@ -550,10 +662,18 @@ _PLAIN = frozenset(
 
 
 # 主持人替他念的，问题前面先说是谁问的：「A question from Jane Doe at Example Bank: “How …」。
-_GIVEN = re.compile(rf"(?:[^?]{{0,80}}?\b(?:from|by) )?{_INTRODUCED.pattern}"
-                    r"(?:,? (?:who |also )?(?:asks?|asked)(?: \w+)?)?[,:]*+ ?[“\"]?")
+_WHO_ASKS = r"\.?(?:,? (?:who(?:['’]s| is)? |also )?(?:asking|asked|asks?)(?: about| us)?)?[,:]*+ ?[“\"]?"
+_GIVEN = re.compile(rf"(?:[^?]{{0,80}}?\b(?:from|by) )?{_INTRODUCED.pattern}{_WHO_ASKS}")
+# 念写来的问题：「Our next question comes from Jane Doe at Example Bank, who asked, …」。
+_ASKER = re.compile(rf"[^?]{{0,60}}?\bquestions?\b[^?]{{0,40}}?\b(?:from|by) {_INTRODUCED.pattern}{_WHO_ASKS}")
+# 念的人自己答了这么多字母，才算他答的；「Ted, do you want to take that」不算。
+HIS_OWN = 200
+# 照着念的，前后带着引号和是谁问的：「Jane asks, “How …?”」「… in the parks?” Jane asks.」
+_READ_ALOUD = re.compile(r"^[^“”?]{0,60}\basks?(?: about)?[,:]? ?“|(?<=\?)” [^“”?]{0,30}\basks\.$")
 # 主持人照着念的声明，里面也有「whether」「any」，不是问题。
-_LEGAL = re.compile(r"forward.looking statement|undertakes? no obligation|safe harbor", re.I)
+_LEGAL = re.compile(
+    r"forward.looking statement|considered forward.looking|undertakes? no obligation|safe harbor|form 10-[kq]"
+    r"|risk factors|risks and uncertainties", re.I)
 
 
 def _sentences(text: str) -> list[str]:
@@ -580,22 +700,52 @@ def _weight(part: str) -> float:
     return score - 0.7 * len(_VAGUE.findall(part))
 
 
-def gist(asked: Iterable[str]) -> str:
-    """他问的那一句，去掉客套。问了几件事的，挑单独看得懂的那一句，差不多的取前面的。"""
-    best, most = "", float("-inf")
+def _announces(part: str) -> bool:
+    """只说有个问题，没说问的是什么：「We have another question from Jane Doe.」「I had a cash flow question.」"""
+    word = _QUESTION.search(part)
+    return word is not None and not _QUESTION_IS.search(part) and (
+        word[0].endswith("s") or _BY_SOMEONE.search(part) is not None or _weight(part[word.end():]) < 2)
+
+
+# 一句话是什么：问了一件事；没问，说了点实在的；只说有个问题。
+_ASKED, _STATED, _ANNOUNCED = 2, 1, 0
+
+
+def _ranked(asked: Iterable[str]) -> Iterator[tuple[int, float, str]]:
+    """他说的每一句：（是什么, 单独拿出来有多看得懂, 去掉客套的这一句）。照着念的声明、谢谢参加、报名字的不要。"""
     for at, part in enumerate(_sentences(" ".join(asked))):
+        part = _READ_ALOUD.sub("", part).strip("“”\"")
         given = _GIVEN.match(part)
         if given and len(part) - given.end() >= 25:
             part = part[given.end():].strip()
         bare = _LEAD.sub("", part, count=1) if _LEAD.match(part) else part
-        if not (part.endswith("?") or _ASKS.match(bare) or _WONDERS.search(part)) or (
-                _TAKES_QUESTIONS.search(part) and _INTRODUCED.search(part)) or _LEGAL.search(part):
+        if _TAKES_QUESTIONS.search(part) and _INTRODUCED.search(part) or _LEGAL.search(part) or _FAREWELL.search(part):
             continue
-        score = _weight(bare) + 3 * part.endswith("?") - max(0, len(bare) - HEAD) / 25 - 0.15 * at
-        if score > most:
-            best, most = bare, score
+        asks = part.endswith("?") or _ASKS.match(bare) or _WONDERS.search(part)
+        thanks = re.search(r"\bthanks?\b", part, re.I)
+        what = _ASKED if asks else _ANNOUNCED if _announces(part) else _ASKED if _QUESTION.search(part) else _STATED
+        if asks or not thanks:
+            yield what, _weight(bare) + 3 * part.endswith("?") - max(0, len(bare) - HEAD) / 25 - 0.15 * at, bare
+
+
+def _shown(found: Iterable[tuple[int, float, str]]) -> str:
+    """几句里最看得懂的那一句，差不多的取前面的。"""
+    best = max(found, key=lambda one: one[:2], default=(0, 0.0, ""))[2]
     best = best[:1].upper() + best[1:]
     return best if len(best) <= HEAD else re.sub(r"[\s,;:]+\S*$", "", best[:HEAD]) + " …"
+
+
+def gist(asked: Iterable[str]) -> str:
+    """他问的那一句。没问什么的是空的。"""
+    return _shown(one for one in _ranked(asked) if one[0] != _STATED)
+
+
+def _heading(turns: Iterable[Iterable[str]]) -> str:
+    """小标题用的：他问的那一句，头一次开口只打了个招呼的，用他接着问的；都没有问句，用说得最实在的那一句。"""
+    found = [[one for one in _ranked(said) if one[0] != _ANNOUNCED] for said in turns]
+    asked = (_shown(one for one in part if one[0] == _ASKED) for part in found)
+    return next((one for one in asked if " " in one), "") or _shown(
+        one for part in found for one in part if one[0] == _STATED and one[1] >= 2)
 
 
 def markdown(call: Call) -> str:
@@ -603,6 +753,7 @@ def markdown(call: Call) -> str:
 
 
 def _lines(call: Call) -> Iterator[str]:
+    met = {turn.name for turn in call.spoken}
     if call.spoken:
         yield f"## {SPOKEN}"
         for turn in call.spoken:
@@ -612,14 +763,15 @@ def _lines(call: Call) -> Iterator[str]:
         yield f"## {ASKED}"
     for one in call.exchanges:
         who = f"{one.name}{f' ({one.firm})' if one.firm else ''}"
-        # 头一句只打了个招呼的，用他接着问的。
-        his = [one.asked, *(turn.said for turn in one.answers if turn.name == one.name)]
-        asked = next((found for found in map(gist, his) if " " in found), "")  # 光一个「Ready?」不算
-        yield f"### {': '.join(part for part in (who, asked) if part) or ASKED}"
+        asked = _heading([one.asked, *(turn.said for turn in one.answers if turn.name == one.name)])
+        if who or asked:  # 访谈开头念声明、寒暄的那几句，不另起标题
+            yield f"### {': '.join(part for part in (who, asked) if part)}"
         yield f"**{one.reader or one.name}:** {one.asked[0]}"
         yield from one.asked[1:]
-        for turn in _merged(one.answers):
-            yield f"**{turn.name}:** {turn.said[0]}"
+        for turn in _merged(one.answers):  # 前面没介绍过的，头一次开口写上他的职务
+            role = "" if turn.name in met else call.roles.get(turn.name, "")
+            met.add(turn.name)
+            yield f"**{turn.name}{f', {role}' if role else ''}:** {turn.said[0]}"
             yield from turn.said[1:]
 
 
@@ -627,7 +779,8 @@ _OPENS = re.compile(r"^(?:(?P<head>#{2,3}) |\*\*(?P<name>[^*\n]+):\*\* )", re.M)
 
 
 def speakers(body_md: str) -> dict[str, bool]:
-    """转好的这一份里，问答时谁开过口：{名字: 是不是来提问的}。提问的是每一节头一个开口的（_lines）。"""
+    """转好的这一份里，问答时谁开过口：{名字: 是不是来提问的}。提问的是每一节头一个开口的。名字照正文里印的，头一次开口
+    连着职务的（_lines），是另一个键。"""
     found: dict[str, bool] = {}
     first = False
     for one in _OPENS.finditer(body_md):
