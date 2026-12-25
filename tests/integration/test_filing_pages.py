@@ -756,6 +756,29 @@ def test_missing_chinese_is_filled_in_without_picking_again(conn, client, told, 
     assert in_their_words.main(["--chinese", "--force"]) == 0 and len(asked) == 1 and spoken in block()
 
 
+def test_a_short_name_is_translated_with_its_full_name(conn, client, told, monkeypatch):
+    """公司自己起的简称，全称写在另一份里：译的时候一起给。改了译法全部重译的，先存成试译，读过再摆。"""
+    page, unclear = f"/companies/{company_id(conn)}", "Our UoS segment earns a fee on each umbrella a seller ships."
+    named = "We report two segments: Umbrellas of Sorts〔雨具〕 (“UoS”) and RCT (Rain Cape Trade)."
+    disclosed(conn, "招股书（2020年12月）", "prospectus", date(2020, 12, 1), f"## 业务\n\n{named}{talk('招股书')}")
+    filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18),
+          body(QUARTER, 2026, more=f"\n\n{unclear}{talk('三季报')}"))
+    choosing(monkeypatch, told["asked"], PICKED[0], ("抽成", unclear), ("以顾客为中心", SLOGAN))
+    asked = []
+
+    def translated(_settings, texts, _usage, *, about, patient):
+        asked.append(about)
+        return dict.fromkeys(texts, f"雨具分部第{len(asked)}次的译文。"), {}
+
+    monkeypatch.setattr(ask_chinese, "translated", translated)
+    assert in_their_words.main([]) == 0
+    assert "全称：UoS 是 Umbrellas of Sorts。" in asked[0] and "RCT" not in asked[0]
+    assert in_their_words.main(["--chinese", "--force", "--draft"]) == 0 and asked[1:] == asked[:1]
+    assert "第1次的译文" in client.get(page).text
+    assert in_their_words.main(["--promote"]) == 0
+    assert "第2次的译文" in client.get(page).text and len(told["asked"]) == 1
+
+
 def test_chinese_that_never_comes_out_right_is_given_up(conn, client, told, monkeypatch):
     """译文里的数老是对不上的：补过几次就只摆英文，不每晚再问。"""
     choosing(monkeypatch, told["asked"], *PICKED)

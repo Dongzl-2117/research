@@ -30,7 +30,7 @@ from typing import NamedTuple
 from researchlib import ask_chinese, llm_batch
 from researchlib.config import Settings
 from researchlib.db import prepare
-from researchlib.filings import books
+from researchlib.filings import books, short_names
 from researchlib.filings.glossary import as_filed
 from researchlib.llm import llm_configured
 from researchlib.web import filing_brief, queries
@@ -39,7 +39,8 @@ from researchlib.web import filing_brief, queries
 # other_quarter），不用加：查出来的那几句自己会重译。
 # 2：给上前面的原文。「股权激励分别增加1.78亿美元和5.11亿美元」，不看前面，看不出是一季的和九个月的。
 # 3：长的只写要紧的。亚马逊那一句译全了 217 个字，页面上只露出三行，要紧的在后半截。
-VERSION = 3
+# 4：公司自己起的简称写成中文。特斯拉「主要是SI和其他项目的成本增加」，SI 是超级智能。
+VERSION = 4
 TRIES = 3
 # 一次最多译几句。平常是零，头一次五十来句；防的是哪天认错了，把整份财报当成原因。
 LIMIT = 200
@@ -92,13 +93,14 @@ _NTH = {"first": "一", "second": "二", "third": "三", "fourth": "四", "1": "
 
 
 class Said(NamedTuple):
-    """概览上摆着的一句英文原因。period：说的是哪一期；before：财报里它前面的原文。"""
+    """概览上摆着的一句英文原因。period：说的是哪一期；before：财报里它前面的原文；article：摘自哪一份。"""
 
     company: str
     item: str
     text: str
     period: str = ""
     before: str = ""
+    article: int = 0
 
 
 def _key(text: str) -> str:
@@ -138,7 +140,8 @@ def shown(conn, zone: str) -> list[Said]:
     for filing in books.load(conn):
         mine.setdefault(filing.company_id, []).append(filing)
     return [
-        Said(company["name_zh"], item, why["text"], why["period"], _before(conn, *why["place"], why["text"]))
+        Said(company["name_zh"], item, why["text"], why["period"], _before(conn, *why["place"], why["text"]),
+             why["place"][0])
         for company_id, filings in mine.items() if (company := companies.get(company_id))
         for item, why in filing_brief.reasons(filing_brief.overview(filings, company, zone)) if why["english"]]
 
@@ -197,9 +200,10 @@ def translate(
         long = {at for at, one in mine.items() if len(one.text) > LONG}
         items = "\n".join(
             f"第 {at} 处：{one.item}{'，要短' * (at in long)}。前面是「{one.before}」" for at, one in mine.items())
+        names = short_names.note(conn, {one.article for one in mine.values()}, [one.text for one in mine.values()])
         chinese, told = ask_chinese.translated(
             settings, {at: one.text for at, one in mine.items()}, usage,
-            about=ABOUT.format(company=company, period=mine[1].period, items=items), shorter=long,
+            about=ABOUT.format(company=company, period=mine[1].period, items=items) + names, shorter=long,
             also=lambda at, said, mine=mine: other_quarter(mine[at].text, said, mine[at].period))
         failed = told.get("wrong", {})
         quiet += 1

@@ -43,7 +43,7 @@ from researchlib.db import prepare
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.filings import RELATIONS as TALKS
 from researchlib.filings import TALK as INTERVIEWS
-from researchlib.filings import books, calls, glossary, told
+from researchlib.filings import books, calls, glossary, short_names, told
 from researchlib.filings.books import Filing, Paper
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.ledger import YEAR
@@ -638,7 +638,8 @@ def handle(conn, job: Mapping, usage: dict, *, settings: Settings, draft: bool) 
         settings, CHOOSE, job["title"], [f"## {point}" for point in found.points], found.words, usage)
     if len(words) < ENOUGH <= len((latest(conn, job["id"]) or {"words": ()})["words"]):
         raise LLMError(f"这次只挑出 {len(words)} 处，页面上照旧用上一次的")
-    wrong = found.wrong + in_chinese(settings, ABOUT.format(job["title"]), words, usage, why.get("kept", ()))
+    about = ABOUT.format(job["title"]) + short_names.note(conn, read(passages), [one["said"] for one in words])
+    wrong = found.wrong + in_chinese(settings, about, words, usage, why.get("kept", ()))
     save(conn, TABLE, KIND, {
         "company_id": job["id"], "version": VERSION, "filings": read(passages), "status": "draft" if draft else "ok",
         "words": words, "stats": {"usage": usage, "wrong": wrong, "points": found.points, **why}})
@@ -666,18 +667,28 @@ def without_chinese(
 
 
 def fill(
-    conn, job: Mapping, usage: dict, *, settings: Settings, table: str, about: str, drafts: bool, again: bool,
+    conn, job: Mapping, usage: dict, *, settings: Settings, part: Part, drafts: bool, again: bool,
 ) -> str:
-    """给一家最近一份里英文的配上中文，改在原来那一行里：挑的还是那几处，读过的不用再读。"""
-    row = latest(conn, job["id"], drafts=drafts, table=table)
-    conn.commit()  # 等模型的时候不占着事务
+    """给一家最近一份里英文的配上中文，改在原来那一行里：挑的还是那几处，读过的不用再读。
+
+    drafts 是试译：最近一份正摆在页面上的，不动它，另存一份试挑的，读过再摆。
+    """
+    row = latest(conn, job["id"], drafts=drafts, table=part.table)
     words, stats = row["words"], row["stats"]
-    wrong = in_chinese(settings, about.format(job["title"]), words, usage, stats.get("kept", ()), again=again)
+    about = part.about.format(job["title"]) + short_names.note(
+        conn, row["filings"], [one["said"] for one in words])
+    conn.commit()  # 等模型的时候不占着事务
+    wrong = in_chinese(settings, about, words, usage, stats.get("kept", ()), again=again)
     before = [one for one in stats.get("wrong", ()) if _NO_CHINESE not in one]
     answered = not any(ask_chinese.NO_REPLY in one for one in wrong)
     now = {**stats, "wrong": before + wrong, "tries": stats.get("tries", 0) + answered}
-    conn.execute(f"UPDATE {table} SET words = %s, stats = %s WHERE id = %s", (Jsonb(words), Jsonb(now), row["id"]))
-    conn.commit()
+    if drafts and row["status"] == "ok":
+        rest = {name: value for name, value in row.items() if name not in ("id", "created_at")}
+        save(conn, part.table, part.kind, {**rest, "status": "draft", "words": words, "stats": now})
+    else:
+        conn.execute(
+            f"UPDATE {part.table} SET words = %s, stats = %s WHERE id = %s", (Jsonb(words), Jsonb(now), row["id"]))
+        conn.commit()
     return "；".join([f"{sum(is_english(one['said']) and bool(one['zh']) for one in words)} 处英文有中文", *wrong])
 
 
@@ -765,7 +776,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--draft", action="store_true", help="试挑：存成 draft，页面不显示，以后也不再自动挑它")
     parser.add_argument("--promote", action="store_true", help="不挑，把读过的试挑结果摆上页面，不调模型")
     parser.add_argument(
-        "--chinese", action="store_true", help="不挑，只给英文的配中文（平常挑完自己会补）；加 --force 是全部重译")
+        "--chinese", action="store_true",
+        help="不挑，只给英文的配中文（平常挑完自己会补）；加 --force 是全部重译，再加 --draft 是另存一份试译")
     parser.add_argument("--force", action="store_true", help="挑过的也重挑")
     llm_batch.add_arguments(parser, "挑")
     args = parser.parse_args(argv)
@@ -807,8 +819,7 @@ def _fill(settings: Settings, args: argparse.Namespace, part: Part) -> int:
         print(f"{part.title}：要配中文 {len(jobs)} 家{'：' if jobs else ''}{'、'.join(job['title'] for job in jobs)}")
     if args.dry_run:
         return 0
-    handle = partial(
-        fill, settings=settings, table=part.table, about=part.about, drafts=args.draft, again=again)
+    handle = partial(fill, settings=settings, part=part, drafts=args.draft, again=again)
     return _batch(settings, args, part, jobs, handle, "译")
 
 

@@ -104,12 +104,13 @@ _INLINE = re.compile(r"\s*\n\s*")
 
 
 def _one_line(text: str) -> str:
-    """原话排成一行：原文里的换行多半是加粗、列表断开的，两头有标点就直接接上，没有就空一格。"""
+    """原话排成一行：原文里的换行多半是加粗、列表断开的，两头有标点就直接接上，没有就空一格。英文的一句完了接一句，中间
+    照样空一格：「agentic AI products. The segment narrowed」。"""
 
     def join(match: re.Match) -> str:
         left = match.string[: match.start()][-1:]
         right = match.string[match.end():][:1]
-        return "" if not (left.isalnum() and right.isalnum()) else " "
+        return " " if left.isalnum() and right.isalnum() or left in ".,;:!?)%" and right.isascii() else ""
 
     return _INLINE.sub(join, text).strip()
 
