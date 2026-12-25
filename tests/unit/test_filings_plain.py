@@ -137,6 +137,7 @@ def test_what_is_being_done_is_not_what_it_is_done_to():
     # 问哪个数、有多少的，少一个字就是另一个数。
     ({"骑手": 5.8, "毛利率": 4.5}, "骑手的人数增加。", None),
     ({"骑手": 5.8, "数量": 5.8}, "骑手的保障。", None),
+    ({"骑手": 3.4, "人数": 5.1}, "研发人数占三成。", None),
 ])
 def test_fewer_words_when_no_line_has_them_all(asked, body, kept):
     found = narrower(

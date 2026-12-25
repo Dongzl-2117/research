@@ -51,7 +51,7 @@ _ASKED = re.compile("|".join(sorted(_ENGLISH, key=len, reverse=True)))
 # 「中国市场」「云业务」说的就是中国、云。英文不这么带上一个词，跟着别的词问的时候不找。
 _LOOSE = frozenset(("市场", "业务", "板块"))
 # 问有多少的：「员工人数」「门店数量」「经销商数」。财报里常常只写「本集团有 119,398 名雇员」，没有「人数」两个字。
-_HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
+HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
 _EACH = "[家名个人间座台架辆户位项件款套股笔]"
 _MANY = "(?:百万|[万亿])"
 _YEAR = r"(?!(?:19|20)\d\d\b(?!,\d))"
@@ -61,15 +61,21 @@ _COUNT_OF = re.compile(
     r"|(?: [mb]illion)?(?: (?!basis |percent|years|months|weeks|days|of |to |in )[a-z-]++){0,3} )$")
 # 数在后面：「门店数量为 60,533 家」「付费用户数创下 3,400 万」「employee headcount worldwide was 134,785」。
 # 中文隔着别的话的不算（「“数字员工”已为全行业超过 30 万家商户提供支持」）。
+# 「雇员总数由2025年12月31日的134,995人减少0.8%至……」中间隔着的是哪一天。
 _COUNT_IS = re.compile(
-    r"[总人家数量目已共合计约近逾超过达到为有是创下\s⁰¹²³⁴-⁹]{0,12}\d[\d,.]*+\s?"
+    r"[总人家数量目已共合计约近逾超过达到为有是创下\s⁰¹²³⁴-⁹]{0,12}"
+    r"(?:[由从]20\d\d年(?:\d{1,2}月(?:\d{1,2}日)?|底|末)?[的之])?\d[\d,.]*+\s?"
     rf"(?:{_MANY}?\s?{_EACH}|{_MANY}(?![元港美人]))"
     r"|(?:〔[^〕]*+〕|[^\d，。；：,;:.%$〔一-鿿]){0,30}+"
     rf"{_YEAR}(?:\d{{1,3}}(?:,\d{{3}})++|\d{{3,}}+|[\d.]++ [mb]illion)"
     r"(?=[.,;)](?!\d)|\s(?:people|persons|full|part|as|in|at|and|or|world|global)|\s*$)")
 # 数的是这一期添了几个、减了几个，不是一共有多少。
 _ADDED = re.compile(r"增|减|新|开(?!支)|(?<!相)关|new\b|net\b|open|clos|add|transfer|convert")
-_HOLDS = re.compile(r"截至|拥有|超过|设有|\b(?:had|have|operate|employ|more than|over|as of|at the end)\b", re.I)
+_A_COUNT = re.compile("数[量目]|[人家户总]数")
+_GIVEN_TO = re.compile(r"\b(?:to|for|by) \S+$")
+_HOLDS = re.compile(
+    r"截至|年底：|拥有|(?<!不)超过|设有|[团司们]有"
+    r"|\b(?:had|have|operate|employ|more than|over|as of|at the end)\b", re.I)
 _IN_ALL = re.compile(r"全球|共有?|合[共计]|总[数计]|worldwide|global|\btotal|\bcountries", re.I)
 FIGURE = re.compile(
     r"\d{1,3}(?:,\d{3})+|\d[\d.]*\s?(?:[%％]|亿|万|百万|千元|个?百分点|billion|million|basis points)|[$¥€]\s?\d"
@@ -189,7 +195,7 @@ def named(groups: Groups, asked: str = "") -> Groups:
         groups = [(weight, forms) for weight, forms in groups if forms[0].casefold() not in said]
     groups = [group for group in groups if not _astride(asked.casefold(), group[1][0].casefold(), spans)]
     for weight, forms in groups:
-        thing = _HOW_MANY.sub("", forms[0]).lstrip("家个名间")
+        thing = HOW_MANY.sub("", forms[0]).lstrip("家个名间")
         if thing in _ENGLISH and thing != forms[0]:
             every.append((weight, ["数量"]))
             forms = [thing, *forms]
@@ -508,7 +514,7 @@ def _spot(each: Sequence[Lines], explained: bool, totals: Mapping[int, _Line]) -
 
 def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bool = True) -> Lines:
     """每一段里最像在讲它的那一句，和说了原因的里面最像的那一句。几个词没写全的段不算。alone：没有同时问别的指标。"""
-    things = [group for group in groups if not _HOW_MANY.fullmatch(group[1][0])]
+    things = [group for group in groups if not HOW_MANY.fullmatch(group[1][0])]
     # 「有多少存货」问的是金额，照问存货的找。
     counting = 0 < len(things) < len(groups) and not all(metric.named(forms[0]) for _weight, forms in things)
     groups = things or groups
@@ -650,10 +656,14 @@ def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]], *,
     forms = [form for forms in words for form in forms]
     cells = row(line)
     if cells and cells.values:
-        # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。
-        label = re.sub(r"[（(〔].*", "", cells.label).casefold().strip()
-        return 0.8 * (not money and label.endswith((*forms, *(form + "s" for form in forms)))
-                      or re.search("数[量目]|[人家户总]数", line) is not None)
+        # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。「研发人员占员工总数的
+        # 比例」「应付职工薪酬……变动原因 员工数量下降」「Profit sharing bonus to employees」都没说有多少员工。
+        name = cells.label.casefold()
+        label = re.sub(r"[（(〔].*", "", name).strip()
+        if not money and label.endswith((*forms, *(form + "s" for form in forms))) and not _GIVEN_TO.search(label):
+            return 0.8
+        heads = " ".join((name, *cells.names)).casefold()
+        return 0.8 * ("占" not in name and mentions(heads, forms) and _A_COUNT.search(heads) is not None)
     folded = "" if footnote(line) else line[start:end].casefold()
     adding = any(_ADDED.search(form) for form in forms)  # 问的就是新开了多少家
     best = 0.0
@@ -668,7 +678,8 @@ def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]], *,
                 near = folded[max(0, first - 40):at + len(form) + 40]
                 best = max(best, 0.7 + 0.1 * bool(_HOLDS.search(near)) + 0.1 * bool(_IN_ALL.search(near)))
             at = folded.find(form, at + 1)
-    return best
+    # 「服务内部员工近20万」是客户的员工，「1.4万个员工自建智能应用」数的是应用：说自己有多少人的，写着截至哪天、共有。
+    return 0.0 if best < 0.75 and "员工" in forms else best
 
 
 def windows(lines: Sequence[str], words: Sequence[Sequence[str]]):
@@ -719,7 +730,8 @@ def _stands(folded: str, at: int, form: str) -> bool:
         return False
     if not form[0].isascii():
         return before != "非" and not folded.startswith("入境外", at - 1) and not (
-            form == "汽车" and folded[max(at - 2, 0):at] in ("理想", "小鹏", "蔚来"))  # 公司的名字
+            form == "汽车" and folded[max(at - 2, 0):at] in ("理想", "小鹏", "蔚来")  # 公司的名字
+            or form == "员工" and folded[max(at - 2, 0):at] in ("数字", "数智"))  # 软件，不是人
     if before.isascii() and before.isalnum():
         return False
     after = folded[at + len(form):][:2]

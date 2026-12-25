@@ -11,7 +11,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from researchlib.filings import metric
 from researchlib.filings.accounts import TOTALS
-from researchlib.filings.topic import Groups, mentions
+from researchlib.filings.topic import HOW_MANY, Groups, mentions
 
 _MANY = "(?:多少|几)"
 _YET = "(?:了?(?:吗|没有?|么))?"
@@ -123,7 +123,7 @@ def narrower(groups: Groups, text: str, filings: Iterable[Sequence[Mapping]]) ->
     不是到处都写的词。问哪个数、有多少的，少一个字就是另一个数，不找。
     """
     things, numbers, share = _things(groups)
-    if numbers or share or any(group[1][0] == "数量" for group in groups):
+    if numbers or share or any(HOW_MANY.fullmatch(group[1][0]) for group in groups):
         return
     asked = subject(things) or things
     bodies = [chunk["body"].casefold() for filing in filings for chunk in filing]
