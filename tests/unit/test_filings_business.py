@@ -340,6 +340,8 @@ def test_a_section_written_as_one_paragraph_gives_its_best_sentences():
     ("我们的收入主要来自会员按月缴纳的会员费。", (), True),
     ("我们设计、制造积木，并提供相关服务。", (), False),  # 只说做什么
     ("会员费同比增长，主要由于新开了门店。", (), False),  # 在说涨跌
+    ("公司以经销模式为主，先款后货。", (), True), ("我们通过各地的经销商把积木铺到门店。", (), True),
+    ("本集团搭建分销管理模型，帮助经销商管好门店。", (), False),  # 在说怎么帮经销商
     ("成品业务把饮料卖给零售商。毛利率低于浓缩液业务。", [["饮料", "汽水"]], True),
     ("成品业务把饮料卖给零售商。毛利率低于浓缩液业务。", [["浓缩液"]], False),
 ])
@@ -353,6 +355,20 @@ DELIVERY = (
 BIG_WORDS = (
     "我们持续打造行业领先的技术创新能力，不断提升用户体验，推动业务高质量发展，进一步巩固核心竞争优势，为客户创造长期"
     "价值。")
+
+
+@pytest.mark.parametrize(("text", "things", "at"), [
+    ("……云业务受益于三种规模效应：单位成本低于小的数据中心。", [["云"]], 0),
+    ("我们向商家提供在线营销服务并收取服务费。", [["商家"]], 3),
+    ("设计、制造和销售手机、电脑、手表和平板，也卖配件。", [["配件"]], None),  # 顺带数到的
+    ("在各个品类里，用低价卖有限的几样自有品牌，自有品牌卖得多，周转就快。", [["自有品牌"]], 16),  # 写了两次
+    ("向经销商供货，经销商先付款，按季度结算。", [["经销商"], ["付款", "结算"]], 11),
+    ("向经销商供货，经销商先付款，按季度结算。", [["经销商"], ["广告"]], None),
+    ("We aim to maintain our lead.", [["AI"]], None), ("AI drives our advertising.", [["advertis"]], None),
+    ("Our advertising grew.", [["advertis"]], 4),
+])
+def test_what_a_passage_opens_with_is_what_it_tells(text, things, at):
+    assert business.opens_with(text, things) == at
 
 
 @pytest.mark.parametrize(("body", "near", "nothing"), [

@@ -35,7 +35,7 @@ from researchlib.ask import (
 )
 from researchlib.ask_model import DEPTH_FAST, parse_choice, recorded_choice
 from researchlib.company_report import store as report_store
-from researchlib.filings import in_their_words, on_theses
+from researchlib.filings import in_their_words, on_subjects, on_theses
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.llm_provider import PROVIDER_DEEPSEEK
 from researchlib.mdlinks import link_markdown_articles, load_md_index, mark_feishu_pdf_markdown
@@ -692,9 +692,10 @@ def api_company_report(request: Request, company_id: int):
 @api.get("/api/v1/companies/{company_id}/words")
 def api_company_words(request: Request, company_id: int):
     """公司在财报里自己说的话（research-filings-words 离线挑的），只读表，不调模型：words 是概览头一块「公司自述」，
-    theses 是「主要论点」下面的「公司说」（name 是哪一条论点）。
+    theses 是「主要论点」下面的「公司说」（name 是哪一条论点），subjects 是它答得最好的几处（name 是生意、对手、长处、
+    战略、风险里的哪一样）。
 
-    默认是页面上的；status=any 连试挑的（draft）也算，给最新的一份。两样都还没有就 404。
+    默认是页面上的；status=any 连试挑的（draft）也算，给最新的一份。哪一样都还没有就 404。
     """
     wanted = request.query_params.get("status") or "ok"
     if wanted not in ("ok", "any"):
@@ -702,8 +703,8 @@ def api_company_words(request: Request, company_id: int):
     zone, base, found = request.app.state.settings.display_timezone, _base(request), {}
     with database(request) as conn:
         company = queries.get_company(conn, company_id)
-        for part, table in (("words", "filing_words"), ("theses", on_theses.TABLE)):
-            row = company and in_their_words.latest(conn, company_id, drafts=wanted == "any", table=table)
+        for part, kind in (("words", in_their_words), ("theses", on_theses), ("subjects", on_subjects)):
+            row = company and in_their_words.latest(conn, company_id, drafts=wanted == "any", table=kind.TABLE)
             if not row:
                 continue
             filings, words = in_their_words.shown(conn, row, company["name_zh"], zone)
@@ -720,7 +721,8 @@ def api_company_words(request: Request, company_id: int):
             }
     if not found:
         raise HTTPException(status_code=404)
-    return _json({"company_id": company_id, "words": None, "theses": None, **found, "_trust": TRUST})
+    return _json({
+        "company_id": company_id, "words": None, "theses": None, "subjects": None, **found, "_trust": TRUST})
 
 
 DAY_PAGE_SIZE = 500

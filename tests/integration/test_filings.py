@@ -18,7 +18,7 @@ import arranging
 from researchlib import ask as ask_module
 from researchlib import ask_forms, ask_gather, digest, embeddings, mechanism, retrieval, views
 from researchlib.boilerplate import rewash
-from researchlib.filings import convert, crawl, in_their_words
+from researchlib.filings import convert, crawl, in_their_words, on_subjects, on_theses
 from researchlib.filings.accounts import FIGURES
 from researchlib.filings.notices import Company, load_companies
 from researchlib.ingest.model import ParsedDoc
@@ -1122,10 +1122,10 @@ def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site,
     (article_id,) = _ids(conn).values()
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
 
-    def pick(*words: tuple[str, str]) -> None:
-        in_their_words.save(conn, in_their_words.TABLE, in_their_words.KIND, {
+    def pick(*words: tuple[str, str], of=in_their_words, name: str = "") -> None:
+        in_their_words.save(conn, of.TABLE, of.KIND, {
             "company_id": company, "version": 1, "filings": [article_id], "status": "ok", "stats": {}, "words": [
-                {"name": "", "article_id": article_id, "ord": 40, "title": "", "text": "", "said": said, "zh": zh}
+                {"name": name, "article_id": article_id, "ord": 40, "title": "", "text": "", "said": said, "zh": zh}
                 for said, zh in words]})
 
     def shown(words: str) -> list[str]:
@@ -1153,6 +1153,111 @@ def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site,
     for words in ((does, does, collects), ((ROYALTY, ""),), (gone,)):
         pick(*words)
         assert shown("泡泡玛特怎么赚钱") == [rows]
+
+    # 替「怎么赚钱」挑好的那几处（filings.on_subjects），说了谁付钱、按什么收的先用；没说的，在头一处也没说的时候用。
+    at_cost = "Building blocks are sold at cost."
+    pick((at_cost, "积木按成本价卖。"), of=on_subjects, name="生意")
+    assert shown("泡泡玛特怎么赚钱") == [at_cost, rows] and shown("泡泡玛特 积木 怎么赚钱") == [at_cost]
+    pick(collects, does)
+    assert shown("泡泡玛特怎么赚钱") == [ROYALTY, rows]
+    pick((at_cost, "积木按成本价卖给经销商。"), of=on_subjects, name="生意")
+    assert shown("泡泡玛特怎么赚钱") == [at_cost, rows]
+
+
+def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings):
+    """问一块业务，公司没有专讲它的一节、或者那一节是英文的：挑好存着、配好中文的几处里有讲它的，摆那一处。"""
+    _earns_from_three_lines(conn, site, settings)
+    (article_id,) = _ids(conn).values()
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+    at_cost = "Building blocks are sold at cost."
+
+    def shown(words: str, *picked: tuple, table=in_their_words) -> list[str]:
+        """只存着 picked 这几处的时候，搜 words 摆什么。一处是（小标题, 原话, 中文）。"""
+        for module in (in_their_words, on_subjects, on_theses):
+            conn.execute(f"DELETE FROM {module.TABLE}")
+        in_their_words.save(conn, table.TABLE, table.KIND, {
+            "company_id": company, "version": 1, "filings": [article_id], "status": "ok", "stats": {}, "words": [
+                {"name": name, "article_id": article_id, "ord": 40, "title": "", "text": "", "said": said, "zh": zh}
+                for name, said, zh in picked]} | ({"theses": []} if table is on_theses else {}))
+        return _in_its_words(conn, settings, words)
+
+    assert shown("泡泡玛特 积木") == []
+    does = ("做什么", "公司主要从事潮流玩具的设计和销售。", "")
+    for table in (in_their_words, on_subjects, on_theses):
+        assert shown("泡泡玛特 积木", does, ("引流", at_cost, "……积木按成本价卖。"), table=table) == [at_cost]
+    # 顺带数到的不算；「公司自述」的小标题写着它的算，「公司说」的标题是作者的看法，不算。
+    listed = "公司设计、生产、销售手办和毛绒玩具，也有积木。"
+    assert shown("泡泡玛特 积木", ("做什么", at_cost, listed)) == []
+    assert shown("泡泡玛特 积木", ("积木", at_cost, listed)) == [at_cost]
+    assert shown("泡泡玛特 积木", ("积木不赚钱", at_cost, listed), table=on_theses) == []
+    # 没问风险，讲风险的不摆；没配中文的英文不摆。
+    assert shown("泡泡玛特 积木", ("风险", at_cost, "积木卖不动。"), table=on_subjects) == []
+    assert shown("泡泡玛特 building blocks", ("引流", at_cost, "")) == []
+    # 同一份文件里还有一处讲它的，一起摆。
+    both = ("授权", ROYALTY, "授权商每卖出一盒积木，我们都收一笔特许权使用费。"), ("引流", at_cost, "积木按成本价卖。")
+    assert [ROYALTY in one and at_cost in one for one in shown("泡泡玛特 积木", *both)] == [True]
+
+
+def test_the_answers_picked_ahead_come_first(conn, site, settings):
+    """模型通读财报、替这五样挑好存着的原话（filings.on_subjects）先用；没挑过的，照规则找。"""
+    copies = "Bluestone copies our shapes within weeks and sells them at half the price."
+    fairs = "今年每一个展会上，青石玩具都把展位开在我们对面。"
+    _annual_that_tells(site, 公司发展战略=copies)
+    plain = site.runner
+
+    def runner(*args, **more):
+        result = plain(*args, **more)
+        said = f"\n\n## 业务回顾\n\n{fairs}\n" if more["url"].endswith("q3.pdf") else ""
+        return replace(result, body_md=result.body_md + said)
+
+    site.runner = runner
+    site.crawl(conn)
+    model, strong, rivals, _strategy, risk = ABOUT_ITSELF.values()
+    ids = _ids(conn)
+    year, third = ids["2025-12-31:FY"], ids["2026-09-30:Q"]
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+
+    def pick(*words: tuple[str, int, str, str], status: str = "ok") -> None:
+        in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
+            "company_id": company, "version": 1, "filings": [year, third], "status": status, "stats": {}, "words": [
+                {"name": name, "article_id": id_, "ord": 40, "title": "", "text": "", "said": said, "zh": zh}
+                for name, id_, said, zh in words]})
+
+    def own(words: str) -> list[str]:
+        return _in_its_words(conn, settings, f"泡泡玛特{words}")
+
+    pick(("对手", third, fairs, ""), status="draft")  # 试挑的，搜的时候不用
+    assert own("的竞争对手") == [rivals] and own("的发展战略") == []
+    pick(("对手", third, fairs, ""), ("对手", year, rivals, ""), ("战略", year, copies, "青石几周就仿一个，卖半价。"),
+         ("长处", year, "现在的年报里没有这一句了。", ""), ("风险", year, "影响公司的利润", ""))
+    # 一份文件一段，头一处在哪份，哪份在前；还问了别的，只要讲到它的。
+    assert own("的竞争对手") == [fairs, rivals] and own(" 绿叶积木 竞争") == [rivals]
+    assert own("的发展战略") == [copies]
+    # 原文里找不到了的、没讲到还问的那样东西的，照规则找。
+    assert own("的护城河") == [strong.replace("\n\n", "\n")]
+    assert own(" 形象 风险") == [risk.replace("\n\n", "\n")]
+
+    def named(words: str) -> list[tuple[int, str, tuple[str, ...]]]:
+        sources = enabled_sources(load_sources(settings.sources_path))
+        scope = Scope(source_ids=[source.id for source in sources])
+        found = retrieval.search_fragments(conn, f"泡泡玛特{words}", scope, sources, limit=20).fragments
+        return [(one.article_id, excerpt(one, (), filing=True).text, one.zh) for one in found if one.asked]
+
+    # 提了「财报」的一样先用它们；说了哪一期、问了几样又没挑全的，照规则找。
+    assert named("财报 竞争对手") == [(third, fairs, ()), (year, rivals, ())]
+    assert named("财报 发展战略") == [(year, copies, ("青石几周就仿一个，卖半价。",))]
+    assert named("2025年报 竞争对手") == named("财报 竞争对手 怎么赚钱")[:0] + [(year, rivals, ())]
+    (id_, said, _zh), *_ = named("财报 竞争对手 怎么赚钱")
+    assert id_ == year and model in said and rivals in said and fairs not in said
+    # 问库最先读的，是写着它们的那几段。
+    read = _read(conn, settings, "泡泡玛特的竞争对手是谁")
+    assert [(one.article_id, said in one.body) for one, said in zip(read, (fairs, rivals), strict=False)] == [
+        (third, True), (year, True)]
+
+    # 没配中文的英文不摆。通读过、没有像样的那一样，不拿照规则找到的顶；点名要看财报的才摆。
+    pick(("战略", year, copies, ""))
+    assert own("的发展战略") == own("的竞争对手") == own("的风险") == []
+    assert named("财报 竞争对手") == [(year, rivals, ())]
 
 
 def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):
@@ -1204,6 +1309,13 @@ def test_a_filing_is_asked_about_the_business_itself(conn, site, settings):
     assert {names[2], names[4]} <= set(chapters(gathered("critique", {"claim": "泡泡玛特的形象不会过气"})[:4]))
     only = gathered("explain", {"company": "泡泡玛特"}, source_ids=["fangwei-mp"])
     assert {item.article_id for item in only} == {note}
+    # 模型通读过、只有「长处」有像样的：先读的只有它，不拿照规则找到的风险去凑。
+    in_their_words.save(conn, on_subjects.TABLE, on_subjects.KIND, {
+        "company_id": conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"],
+        "version": 1, "filings": [year], "status": "ok", "stats": {}, "words": [{
+            "name": "长处", "article_id": year, "ord": 40, "title": "", "text": "", "said": strong.split("\n")[-1],
+            "zh": ""}]})
+    assert chapters(gathered("explain", {"company": "泡泡玛特"})) == [names[1]]
 
 
 def test_the_risk_chapter_speaks_only_when_nothing_else_does(conn, site, settings):

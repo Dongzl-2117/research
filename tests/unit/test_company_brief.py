@@ -106,6 +106,9 @@ def test_name_refs_turns_internal_ids_into_author_and_date():
     assert "方伟在<a" in html and ">2026-08-30</a>称回报存疑" in html
     assert "（<a" in html and ">2026-09-16</a>、<a" in html
     assert '<a class="ref" href="/articles/88" title="第 88 篇">原文</a>' in html
+    # 编号后面又写了名字的，名字也只留链接里那一个；写的是别人就照留。
+    html = str(cb.name_refs("v460 方伟认为投入是在赌；v473 王小明转述说回报存疑", by_article))
+    assert ">方伟 2026-08-30</a>认为投入是在赌" in html and ">方伟 2026-09-16</a> 王小明转述说" in html
     # 时间线上找不到的编号不给链接；别的字照样转义；像 v2 这样夹在英文里的不动。
     html = str(cb.name_refs("随后又说稳定（v999）<b>，iPhone v12x 和 Rev3 不算", by_article))
     assert "（另一篇）&lt;b&gt;" in html and "v12x" in html and "Rev3" in html

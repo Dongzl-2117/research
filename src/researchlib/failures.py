@@ -1,5 +1,5 @@
-"""摘要、观点、论点、检索块打分（mechanism）、公司自述（words）、论点下面的「公司说」（thesis_words）调用失败的记次数：
-失败几次就隔几天再试（最多一周）。
+"""摘要、观点、论点、检索块打分（mechanism）、公司自述（words）、论点下面的「公司说」（thesis_words）、公司答的五样
+（subject_words）调用失败的记次数：失败几次就隔几天再试（最多一周）。
 
 不记的话，同一篇每次被打开都会重新排队、重新花一次推理；接口抽风的那几篇会反复失败。
 成功写入时清掉记录。
@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-KINDS = ("digest", "views", "theses", "mechanism", "words", "thesis_words")
+KINDS = ("digest", "views", "theses", "mechanism", "words", "thesis_words", "subject_words")
 MAX_DAYS = 7
 
 
