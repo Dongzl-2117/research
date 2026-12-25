@@ -203,7 +203,8 @@ def own_words(body_md: str) -> str:
     - 夹在引号里的一句。
     """
     lines = (join_web_export_lines(body_md) if is_web_export(body_md) else body_md).split("\n")
-    quoted = " ".join(letters(line) for line in lines if line.lstrip().startswith(">"))
+    # 不带格式的那一份碰到链接、加粗就断行，一段接成一长串才比得上。
+    quoted = "".join(letters(line) for line in lines if line.lstrip().startswith(">"))
     kept, led = [], False
     for line in filter(str.strip, lines):
         if not line.lstrip().startswith(">") and (not led or _LISTED.match(line)) and letters(line) not in quoted:

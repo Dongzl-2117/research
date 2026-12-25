@@ -141,7 +141,10 @@ def test_his_own_words_leave_out_what_only_looks_like_his():
 
 The paper reports on [umbrellas](https://www.morning-umbrella.com/1):
 
-> Umbrella makers sold half as many units, and nobody knows why.
+> Umbrella makers
+> sold half as many units, and
+> nobody
+> knows why.
 
 [Umbrella makers](https://www.morning-umbrella.com/2) sold half as many units, and *nobody* knows why.
 
