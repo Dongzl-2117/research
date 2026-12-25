@@ -5,8 +5,9 @@
 身份，结果让 TikTok 拿走了那么大一块」。这里拿「认为」后面那句话，让随代码走的小模型（``rerank``，不联网、不花钱）到那一
 篇里一句一句比，挑最像在说它的。
 
-- 原话照正文逐字取。英文的从译文回执里成对取，页面上中文在上、英文小字在下。
+- 原话照正文逐字取，一句太长的取挨着的几个分句。英文的从译文回执里成对取，页面上中文在上、英文小字在下。
 - 别人的话不要：采访里只挑出处写的那个人说的；整段引用的文章、帖子里读者问的、一句里大半在引号里的，都跳过。
+  问句、末尾是冒号的也跳过，那是引出后面的话。
 - 原来那句已经在说这件事的不换；挑不出明显更像的也不换，图片里认出来的字、很短的帖子常是这样。
 
 存在论点的 said 里（文章编号 → [原话, 英文原话的中文]），打开页面不算。归论点的时候当场挑，早先存的用
@@ -20,20 +21,23 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from types import SimpleNamespace
 
-from researchlib import quote_chinese, rerank, speakers
+from researchlib import cited, quote_chinese, rerank, speakers
 from researchlib.claims import quote_ok
 from researchlib.config import Settings
 from researchlib.own_words import OwnWords
 from researchlib.sources import load_sources
 
 # 小模型的分：到 SAYS 就是在说这件事；换掉原来那句，至少要到 LEAST、比它高 CLOSER。12-25 拿 62 条分歧点到的 143 篇
-# 试出来的。
+# 试过，换了的逐条读：2 分到 3 分的四句里两句讲的是别的。
 SAYS = 4.5
-LEAST = 2.0
+LEAST = 3.0
 CLOSER = 1.5
+# 原来那句是他在文章里引别人的（``cited``），按低这么多分算：他自己有一句差不多的，摆他自己的。
+QUOTED = 3.0
 # 和最像的那句差不到这么多的，取最短的一句。
 NEAR = 0.8
-# 两句挨着、合起来不超过这么多个字的，也当一句比：前一句是「我不这么看」，后一句才是理由。
+# 两句挨着、合起来不超过这么多个字的，也当一句比：前一句是「我不这么看」，后一句才是理由。中文一句超过这么多个字的，
+# 从每个分句起往后取这么多个字比。
 TOGETHER = 110
 SHORTEST = 8
 # 一次交给小模型这么多句：它一秒读不完，整批都不作数。
@@ -44,6 +48,10 @@ _REF = re.compile(r"v(\d+)")
 _QUOTED = re.compile(r"“[^”]*”|「[^」]*」|‘[^’]*’")
 # 正文开头登记的几行：「- 作者：方伟」。
 _HEADER = re.compile(r"[\s#>*-]*(?:title|author|date|url|source|标题|作者|时间|日期|来源|链接)\s*[:：]", re.I)
+_CLAUSE = re.compile(r"(?<=[，；,;])")
+# 切出来的句子头上带着的逗号、尾上带着的半个括号。
+_LOOSE = "，。、；：,;: \n"
+_LEADS_ON = re.compile(r"[?？:：][”’」』）)\]]*$")
 
 Reading = Callable[[str, Sequence[str]], "list[float] | None"]
 
@@ -62,10 +70,27 @@ def _others(text: str) -> bool:
     return 2 * sum(map(len, _QUOTED.findall(text))) > len(text)
 
 
+def _clauses(sentence: str) -> list[str]:
+    """一句太长：从每个分句起，往后取到 TOGETHER 个字。"""
+    parts = _CLAUSE.split(sentence)
+    found = []
+    for at in range(len(parts)):
+        end = at + 1
+        while end < len(parts) and sum(map(len, parts[at : end + 1])) <= TOGETHER:
+            end += 1
+        found.append("".join(parts[at:end]))
+        if end == len(parts):
+            break
+    return found
+
+
 def _windows(pairs: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     """一段里的几句：单独一句，和挨着的两句。"""
     found = []
     for at, (quote, chinese) in enumerate(pairs):
+        if not chinese and len(quote) > TOGETHER:
+            found += [(part, "") for part in _clauses(quote)]
+            continue
         found.append((quote, chinese))
         if at + 1 < len(pairs):
             after, chinese_after = pairs[at + 1]
@@ -97,34 +122,34 @@ def _paragraphs(conn, article, sources) -> list[list[tuple[str, str]]]:
     ]
 
 
-def _without_name(quote: str, chinese: str, names: Counter) -> tuple[str, str]:
-    """采访里段首标着的「李四：」不算他的话，出处里写着是谁。names 是这篇段首标过的名字各有几次。"""
+def _without_name(quote: str, chinese: str, names: set[str]) -> tuple[str, str]:
+    """段首标着的「李四：」不算他的话，出处里写着是谁。"""
     mark = speakers.MARK.match(quote)
-    if not mark or names[mark[1]] < 2:
+    if not mark or mark[1] not in names:
         return quote, chinese
     same = speakers.MARK.match(chinese)
     return quote[mark.end():].strip(" *"), chinese[same.end():].strip(" *") if same else chinese
 
 
-def candidates(conn, settings: Settings, article_id: int, speaker: str) -> list[tuple[str, str]]:
-    """这一篇里能当原话的句子。speaker 是出处写的那个人，作者自己是空串；采访里别人说的不要。"""
-    article = conn.execute("SELECT id, source_id, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
+def candidates(conn, settings: Settings, view: dict, article: dict) -> list[tuple[str, str]]:
+    """view 那一篇（article）里能当原话的句子。出处写的是受访的人（speaker）的，只要他说的，别人的、作者的都不要。"""
     heard = speakers.heard(conn, settings, article)
     said = [(who, speakers.letters(part)) for who, part in heard]
-    names = Counter(mark[1] for _, part in heard if (mark := speakers.MARK.match(part)))
-    cited = speakers.letters("\n".join(
-        line for line in (article["body_md"] or "").split("\n") if line.lstrip().startswith(">")))
+    marks = Counter(mark[1] for _, part in heard if (mark := speakers.MARK.match(part)))
+    names = {name for name, times in marks.items() if times > 1} | {str(view.get("author") or "")}
+    borrowed = speakers.letters("\n".join(text for text, _before in cited.blocks(article["body_md"])))
     found: dict[str, tuple[str, str]] = {}
     for paragraph in _paragraphs(conn, article, load_sources(settings.sources_path)):
-        if paragraph and names:
+        if paragraph:
             paragraph[0] = _without_name(*paragraph[0], names)
         for quote, chinese in _windows(paragraph):
+            quote = quote.lstrip(_LOOSE).rstrip("，、；,;（( \n")
             key = speakers.letters(quote)
-            if len(key) < SHORTEST or not quote_ok(quote) or key in cited:
+            if len(key) < SHORTEST or not quote_ok(quote) or key in borrowed:
                 continue
-            if _HEADER.match(quote) or _others(chinese or quote):
+            if _HEADER.match(quote) or _LEADS_ON.search(quote) or quote[0] in "》」』”）)" or _others(chinese or quote):
                 continue
-            if said and {who for who, part in said if key in part} != {speaker}:
+            if said and {who for who, part in said if key in part} != {view.get("speaker") or ""}:
                 continue
             found.setdefault(key, (quote, chinese))
     return list(found.values())
@@ -142,13 +167,15 @@ def _read(claim: str, texts: Sequence[str]) -> list[float] | None:
     return marks
 
 
-def closer(claim: str, now: str, found: Sequence[tuple[str, str]], read: Reading = _read) -> tuple[str, str] | None:
-    """比现在摆的这句（now，中文）明显更像在说 claim 的一句。没有就交回 None。"""
+def closer(
+    claim: str, now: str, found: Sequence[tuple[str, str]], read: Reading = _read, *, quoted: bool = False
+) -> tuple[str, str] | None:
+    """比现在摆的这句（now，中文）明显更像在说 claim 的一句。没有就交回 None。quoted：现在这句是他引别人的。"""
     marks = read(claim, [now or "无", *(chinese or quote for quote, chinese in found)]) if found else None
-    if not marks or (now and marks[0] >= SAYS):
+    if not marks:
         return None
-    top = max(marks[1:])
-    if top < LEAST or (now and top < marks[0] + CLOSER):
+    mark, top = marks[0] - QUOTED * quoted, max(marks[1:])
+    if top < LEAST or (now and (mark >= SAYS or top < mark + CLOSER)):
         return None
     near = [one for one, mark in zip(found, marks[1:], strict=True) if mark >= top - NEAR]
     return min(near, key=lambda one: len(one[1] or one[0]))
@@ -157,7 +184,7 @@ def closer(claim: str, now: str, found: Sequence[tuple[str, str]], read: Reading
 def find(conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict]) -> list[dict]:
     """给写了分歧的论点填上 said，原来的先去掉。交回换了的每一处，好拿来读。views 是 ``theses.views_for`` 的结果。"""
     by_id = {view["article_id"]: view for view in views}
-    texts: dict[int, list[tuple[str, str]]] = {}
+    read: dict[int, tuple[dict, list[tuple[str, str]]]] = {}
     changed = []
     for thesis in theses:
         thesis.pop("said", None)
@@ -166,11 +193,13 @@ def find(conn, settings: Settings, theses: Sequence[dict], views: Sequence[dict]
             view = by_id.get(ref)
             if view is None:
                 continue
-            if ref not in texts:
-                texts[ref] = candidates(conn, settings, ref, view.get("speaker") or "")
+            if ref not in read:
+                article = conn.execute("SELECT id, source_id, body_md FROM articles WHERE id = %s", (ref,)).fetchone()
+                read[ref] = article, candidates(conn, settings, view, article)
+            article, texts = read[ref]
             now = shown.get(f"v{ref}", "")
             chinese = quote_chinese.chinese_of(now, quote_chinese.paragraphs(conn, ref)) if now else ""
-            picked = closer(claim, chinese or now, texts[ref])
+            picked = closer(claim, chinese or now, texts, quoted=bool(now and cited.label(conn, now, article)))
             if picked:
                 thesis.setdefault("said", {})[str(ref)] = list(picked)
                 changed.append({"title": thesis["title"], "ref": ref, "claim": claim, "now": chinese or now,

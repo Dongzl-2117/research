@@ -1,0 +1,58 @@
+"""作者的「原话」是不是他在文章里引来的、引自哪里。句子和报纸都是编的。"""
+
+import pytest
+
+from researchlib import cited
+
+BODY = """The umbrella business is in trouble. From the [Morning Umbrella](https://www.morning-umbrella.com/2026/rain):
+
+> Umbrella makers sold half as many units as analysts expected.
+>
+> Shares fell by a tenth.
+
+That is not the whole story. Mary Nelson [explains the real problem](https://blog.dryfeet.net/2026/why):
+
+> People simply stay at home when it rains.
+
+I wrote in [Umbrellas and Rain](https://rainletter.com/2025/umbrellas-and-rain/):
+
+> An umbrella is a service, not a product.
+
+From [an interview with Mary Nelson](https://rainletter.com/2025/an-interview-with-mary-nelson/):
+
+> We never raised the price of an umbrella.
+
+As I noted at the time:
+
+> Rain is a distribution channel.
+
+The report went on:
+
+> Nobody buys a second umbrella.
+
+I still think umbrellas are cheap.
+"""
+
+
+@pytest.mark.parametrize(("quote", "label"), [
+    ("Umbrella makers sold half as many units", "文中引自 Morning Umbrella"),
+    ("Shares fell by a tenth.", "文中引自 Morning Umbrella"),
+    # 链接上的字不是名字的，写网站。
+    ("People simply stay at home", "文中引自 blog.dryfeet.net"),
+    # 引自己以前写的，还是他的话；引他登过的采访，是受访的人说的。
+    ("An umbrella is a service", ""),
+    ("We never raised the price", "文中引用"),
+    ("Rain is a distribution channel", ""),
+    # 看不出是谁的，不编名字。
+    ("Nobody buys a second umbrella", "文中引用"),
+    # 正文里他自己写的，和太短的，不算引用。
+    ("umbrellas are cheap", None),
+    ("rain", None),
+])
+def test_a_quoted_passage_says_where_it_comes_from(quote, label):
+    assert cited.credit(quote, BODY, "rainletter") == label
+
+
+def test_quoted_blocks_come_with_the_paragraph_before_them():
+    assert cited.blocks("A:\n\n> one\n>\n> two\n\nB\n\n> three") == [("> one\n>\n> two", "A:"), ("> three", "B")]
+    assert cited.blocks("没有引用") == cited.blocks("") == []

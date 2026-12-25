@@ -604,6 +604,7 @@ def views_payload(
                 "mechanism": item["mechanism"],
                 "evidence": item.get("evidence") or [],
                 "evidence_zh": item.get("evidence_zh") or [],
+                "evidence_from": item.get("evidence_from") or [],
                 "changes": item.get("changes") or "",
                 "disagreement": item.get("disagreement") or "",
                 "sources": [

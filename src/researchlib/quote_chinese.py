@@ -8,8 +8,10 @@
 原话在哪一段，再在那一段里把英文的句子和中文的句子按先后、长短、共有的数字和专名对上（``_beads``），取原话所在的那一句。
 原话常是半句，中文给的是整句。那一段没译出来、挑的那一句少了原话里的数的，存空的，页面上照旧只摆英文。
 
-对好的存进 quote_chinese（迁移 054），打开页面只查表。网站启动时、处理完新文章、重算完论点以后各补一次（``refresh``），
-只做还没对过的和译文后来又换过的。
+这一句是不是他在文章里引来的（``cited``），一起认。
+
+对好的存进 quote_chinese（迁移 054、056），打开页面只查表。网站启动时、处理完新文章、重算完论点以后各补一次
+（``refresh``），只做还没对过的和译文后来又换过的。
 
     research-quote-chinese                    # 补还没配上中文的
     research-quote-chinese --show 21610       # 只印这一篇的每句原话配成什么，不存
@@ -26,13 +28,14 @@ import time
 from collections.abc import Iterable, Sequence
 from itertools import pairwise
 
+from researchlib import cited
 from researchlib.config import Settings
 from researchlib.db import connect, prepare
 
 logger = logging.getLogger(__name__)
 
 # 对句子的办法改了就加一，存着的全部重对一遍（几分钟，不花钱）。
-VERSION = 1
+VERSION = 2
 # 原话去掉标点和空格以后少于这么多个字母的不找：「AI」这种在哪一段都有。
 SHORTEST = 8
 # 一次提交这么多篇，被上线打断了，重启以后接着做剩下的。
@@ -266,13 +269,14 @@ def refresh(conn, *, pause: float = 0.0) -> tuple[int, int]:
     tried = matched = 0
     for number, (article_id, texts) in enumerate(waiting.items(), 1):
         segments = paragraphs(conn, article_id)
+        article = conn.execute("SELECT id, source_id, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
         for text in texts:
             chinese = chinese_of(text, segments)
             conn.execute(
-                "INSERT INTO quote_chinese (article_id, quote_md5, chinese, version) VALUES (%s, %s, %s, %s)"
-                " ON CONFLICT (article_id, quote_md5) DO UPDATE SET chinese = EXCLUDED.chinese,"
+                "INSERT INTO quote_chinese (article_id, quote_md5, chinese, cited, version) VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (article_id, quote_md5) DO UPDATE SET chinese = EXCLUDED.chinese, cited = EXCLUDED.cited,"
                 " version = EXCLUDED.version, made_at = now()",
-                (article_id, _key(text), chinese, VERSION),
+                (article_id, _key(text), chinese, cited.label(conn, text, article), VERSION),
             )
             tried += 1
             matched += bool(chinese)
@@ -292,24 +296,25 @@ def refresh_in_background(settings: Settings) -> None:
         logger.info("作者的英文原话配中文：对了 %s 句，找到 %s 句", tried, matched)
 
 
-def _stored(conn, article_ids: Iterable[int]) -> dict[tuple[int, str], str]:
+def _stored(conn, article_ids: Iterable[int]) -> dict[tuple[int, str], dict]:
     rows = conn.execute(
-        "SELECT article_id, quote_md5, chinese FROM quote_chinese WHERE article_id = ANY(%s) AND chinese <> ''",
+        "SELECT article_id, quote_md5, chinese AS quote_zh, cited AS quote_from FROM quote_chinese"
+        " WHERE article_id = ANY(%s) AND (chinese <> '' OR cited <> '')",
         (sorted(set(article_ids)),),
     ).fetchall()
-    return {(row["article_id"], row["quote_md5"]): row["chinese"] for row in rows}
+    return {(row.pop("article_id"), row.pop("quote_md5")): row for row in rows}
 
 
 def pair(conn, views: Sequence[dict]) -> None:
-    """给页面和接口上的判断（和同篇其他判断）的英文原话填上 quote_zh。没配上的不带这一项。"""
+    """给页面和接口上的判断（和同篇其他判断）的英文原话填上 quote_zh，是引来的再填上 quote_from。没有的不带这一项。"""
     stored = _stored(conn, [view["article_id"] for view in views])
     for view in views:
         for one in (view, *(view.get("angles") or [])):
-            chinese = _english(one.get("quote")) and stored.get((view["article_id"], _key(one["quote"])))
-            if chinese:
-                one["quote_zh"] = chinese
-            else:
-                one.pop("quote_zh", None)
+            found = _english(one.get("quote")) and stored.get((view["article_id"], _key(one["quote"]))) or {}
+            for name in ("quote_zh", "quote_from"):
+                one.pop(name, None)
+                if found.get(name):
+                    one[name] = found[name]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -320,8 +325,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.show:
             segments = paragraphs(conn, args.show)
+            article = conn.execute(
+                "SELECT id, source_id, body_md FROM articles WHERE id = %s", (args.show,)).fetchone()
             for quote in sorted(_quotes(conn).get(args.show, ())):
-                print(f"{quote}\n  {chinese_of(quote, segments) or '（没找到，页面上只摆英文）'}")
+                print(f"{quote}\n  {chinese_of(quote, segments) or '（没找到，页面上只摆英文）'}"
+                      f"  {cited.label(conn, quote, article)}")
             return 0
         tried, matched = refresh(conn)
         print(f"对了 {tried} 句，找到中文 {matched} 句" if tried else "没有要补的")

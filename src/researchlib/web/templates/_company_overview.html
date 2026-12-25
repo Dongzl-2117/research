@@ -103,7 +103,7 @@
           {% if thesis.changes %}<p><b>变化</b>{{ thesis.changes }}</p>{% endif %}
           {% if thesis.evidence %}
           <p class="argue-label"><b>原话</b></p>
-          <ul class="argue-evidence">{% for line in thesis.evidence %}<li>{{ line.zh or line.text }}{% if line.source %}<span class="argue-from">{{ line.source }}</span>{% endif %}{% if line.zh %}<small class="said-en" lang="en">{{ line.text }}</small>{% endif %}</li>{% endfor %}</ul>
+          <ul class="argue-evidence">{% for line in thesis.evidence %}<li>{{ line.zh or line.text }}{% if line.source %}<span class="argue-from">{{ line.source }}{% if line.quoted %} · {{ line.quoted }}{% endif %}</span>{% endif %}{% if line.zh %}<small class="said-en" lang="en">{{ line.text }}</small>{% endif %}</li>{% endfor %}</ul>
           {% endif %}
           {% if thesis.sources %}
           <p class="argue-label"><b>出处</b></p>

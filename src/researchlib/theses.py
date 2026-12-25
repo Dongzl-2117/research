@@ -390,8 +390,10 @@ def _matching_angle(view: dict, thesis_text: str, company: str) -> dict | None:
     return max(valid, key=lambda item: match_score(thesis_text, item.get("judgment") or "", company), default=None)
 
 
-def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[str, str]]:
-    """一条论点底下摆哪几句原话，交回（v编号：原话, 英文原话的中文）。模型写的 evidence 不用，只从已核对过的作者引文取。
+def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[str, str, str]]:
+    """一条论点底下摆哪几句原话，交回（v编号：原话, 英文原话的中文, 是引来的写引自哪里）。
+
+    模型写的 evidence 不用，只从已核对过的作者引文取。作者在文章里引别人的（``cited``）排在他自己说的后面。
 
     英文原话和中文的论点没有共同的字，多半对不上：摆不满时照它的中文（``quote_chinese.pair``）补，像得多的在前。
     写了分歧的，给另一边留 ``OTHER_SIDE`` 个位置：照先后取，认同的一多就占满了，点开看不到不同意的那位怎么说。分歧里点了
@@ -400,11 +402,11 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
     thesis_text = f"{item['title']} {item['judgment']} {item['mechanism']}"
     apart = {*item["against"], *item["mixed"]} if item["disagreement"] else set()
     named = {int(ref) for ref in _NAMED.findall(item["disagreement"])} if apart else set()
-    lines: list[tuple[int, tuple[str, str]]] = []
-    more: list[tuple[int, int, tuple[str, str]]] = []
+    lines: list[tuple[int, tuple[str, str, str]]] = []
+    more: list[tuple[int, int, tuple[str, str, str]]] = []
     for ref in [*item["for"], *item["against"], *item["mixed"]]:
         if ref in named and (picked := item["said"].get(str(ref))):
-            lines.append((ref, (f"v{ref}：{picked[0]}", picked[1])))
+            lines.append((ref, (f"v{ref}：{picked[0]}", picked[1], "")))
             continue
         angle = _matching_angle(by_id[ref], thesis_text, company) or {}
         if angle is not by_id[ref] and "speaker" in angle:
@@ -413,13 +415,13 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
         quote, chinese = str(angle.get("quote") or "").strip(), str(angle.get("quote_zh") or "")
         if not quote_ok(quote):
             continue
-        line = (f"v{ref}：{quote}", chinese)
+        line = (f"v{ref}：{quote}", chinese, str(angle.get("quote_from") or ""))
         if ref in named or match_score(thesis_text, quote) >= MIN_MATCH_SCORE:
             lines.append((ref, line))
         elif (score := match_score(thesis_text, chinese, company)) >= TRANSLATED_MATCH_SCORE:
             more.append((-score, ref, line))
     lines += [(ref, line) for _, ref, line in sorted(more)]
-    lines.sort(key=lambda one: one[0] not in named)
+    lines.sort(key=lambda one: (one[0] not in named, bool(one[1][2])))
     own = [line for ref, line in lines if ref not in apart]
     others = [line for ref, line in lines if ref in apart][: max(OTHER_SIDE, MAX_EVIDENCE - len(own))]
     return [*own[: MAX_EVIDENCE - len(others)], *others]
@@ -494,8 +496,9 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
                 "title": item["title"],
                 "judgment": item["judgment"],
                 "mechanism": item["mechanism"],
-                "evidence": [line for line, _ in evidence],
-                "evidence_zh": [chinese for _, chinese in evidence],
+                "evidence": [line for line, _, _ in evidence],
+                "evidence_zh": [chinese for _, chinese, _ in evidence],
+                "evidence_from": [quoted for _, _, quoted in evidence],
                 "changes": item["changes"],
                 "disagreement": item["disagreement"] if apart else "",
                 **({"said": item["said"]} if apart and item["said"] else {}),
@@ -670,6 +673,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
                 "mechanism": thesis.get("mechanism") or "",
                 "evidence": thesis["evidence"],
                 "evidence_zh": thesis["evidence_zh"],
+                "evidence_from": thesis["evidence_from"],
                 "changes": thesis.get("changes") or "",
                 "disagreement": thesis.get("disagreement") or "",
                 "for": sides["for"],

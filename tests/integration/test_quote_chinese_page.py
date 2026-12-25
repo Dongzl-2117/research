@@ -102,3 +102,39 @@ def test_a_quote_that_is_not_in_the_translated_text_is_not_tried_every_night(con
     views = [{"article_id": article, "quote": "The shelves are long and full of sofas.", "angles": []}]
     qc.pair(conn, views)
     assert "quote_zh" not in views[0]
+
+
+def test_what_the_author_quotes_from_others_says_where_it_comes_from(conn, settings: Settings):
+    """他整段引来的，页面上写引自哪里；引自己以前写过的，还是他的话。"""
+    company = conn.execute("SELECT id FROM companies WHERE name_zh = '腾讯'").fetchone()["id"]
+    older, news, bare = (_english_article(conn, 1), _english_article(conn, 2),
+                         _english_article(conn, 3, translated=False))
+    quoting = f"From the [Morning Shelf](https://morning-shelf.com/a):\n\n> {RIVAL}\n\nAlso relevant:\n\n> {FEWER}\n"
+    conn.execute("UPDATE articles SET body_md = %s WHERE id = %s", (quoting, news))
+    # 品种少的那一句，他以前的文章里自己写过。
+    for article, own in ((older, FEWER), (bare, NOBODY)):
+        conn.execute("UPDATE articles SET body_md = %s, body_text = %s WHERE id = %s", (own, own, article))
+    _view(conn, older, company, "腾讯的品种少，进价就低", FEWER)
+    _view(conn, news, company, "腾讯的对手品种多十倍", RIVAL,
+          [{"judgment": "腾讯的品种少，进价就低", "quote": FEWER, "stance": "neutral"}])
+    _view(conn, bare, company, "没有第二家店像腾讯这样靠品种少压进价", NOBODY)
+    thesis = {"title": "腾讯的对手品种多十倍", "judgment": "腾讯的对手卖四万种",
+              "mechanism": "品种少，每一样的订单就大，进价就低",
+              "for": [news, older, bare], "against": [], "mixed": []}
+    conn.execute(
+        "INSERT INTO company_theses (company_id, views_hash, prompt_version, theses) VALUES (%s, 'x', %s, %s)",
+        (company, theses_mod.PROMPT_VERSION, json.dumps([thesis])),
+    )
+    conn.commit()
+    assert qc.refresh(conn) == (3, 3)
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/companies/{company}", params={"tab": "views"}).text
+        assert f'lang="en">{RIVAL}</small><small class="said-from">文中引自 Morning Shelf</small>' in page
+        assert page.count("said-from") == 1
+        saved = client.get(f"/api/v1/companies/{company}/views").json()
+        assert [view.get("quote_from", "") for view in saved["views"]] == ["", "文中引自 Morning Shelf", ""]
+        # 论点底下，他自己说的在前，引来的在后。
+        argued = saved["theses"][0]
+        assert argued["evidence_from"] == ["", "文中引自 Morning Shelf"] and RIVAL in argued["evidence"][1]
+        overview = client.get(f"/companies/{company}").text
+        assert "</a> · 文中引自 Morning Shelf</span>" in overview
