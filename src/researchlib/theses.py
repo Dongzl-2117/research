@@ -12,7 +12,8 @@
 - 判断或态度为空白的观点不进输入。覆盖不到的观点仍留在公司页「全部」时间线。
 - 从头归一遍（``build``）：一家公司一次调用。观点集合有变化才重算，一天最多一次；按 views_hash 和提示词版本缓存。
 - 夜里自己更新（``update``，--refresh）：上次归完满四周、又多了三条以上新观点的公司，把新观点并进现有的几条，没变的
-  一个字不动。标题不变，底下的「公司说」就还在（它按标题认论点）。换下来的那一版留着，--back 退回去。
+  一个字不动。说法变了的，底下的「公司说」当场重配（``on_theses``）。换下来的那一版留着，--back 退回去。一个月最多花
+  ``theses_spend.MONTHLY`` 美元。
 - 只有命令行这一条路：手动跑，或者夜间任务（scripts/nightly.sh 的 THESES_LIMIT）。不限持仓。网页不触发
   （11-14 以前有个 RESEARCH_THESES_AUTO 开关让公司页把缺的排进后台，删了）。启动和部署不跑。
 
@@ -32,10 +33,11 @@ import re
 import sys
 from collections.abc import Collection, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from psycopg.types.json import Jsonb
 
-from researchlib import claim_quotes, quote_chinese, speakers
+from researchlib import claim_quotes, llm_batch, quote_chinese, speakers, theses_spend
 from researchlib.author_voice import site_visible_sql
 from researchlib.claims import (
     REPOST_LEAST,
@@ -49,7 +51,6 @@ from researchlib.claims import (
 from researchlib.config import Settings
 from researchlib.failures import clear_failure, note_failure
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
-from researchlib.llm_batch import connection_lost, fatal
 from researchlib.web.present import format_date
 
 PROMPT_VERSION = 4
@@ -74,6 +75,8 @@ REFRESH_AFTER = timedelta(days=1)
 # 夜里更新：上次归完满这么久、又多了这么多条新观点才做。LATE：发表以后隔几天才抓到的也算新的。
 REFRESH_EVERY = timedelta(days=28)
 FRESH_LEAST = 3
+# 更新时新加一条，至少要有这么多篇新观点在讲。12-25 试五家，不设这一条每家都会添一条，下次再有要紧的就没地方放了。
+NEW_LEAST = 2
 LATE = timedelta(days=7)
 _REAL_STANCES = frozenset({"positive", "negative", "neutral", "mixed"})
 _HAS_TOKEN = re.compile(r"[0-9A-Za-z一-鿿]")
@@ -122,12 +125,14 @@ UPDATE = """
 - 新观点在讲上次的某一条，没有多说出什么：只交 {"no": 那一条的编号, "sources": [新观点的编号和 side]}，别的一样也不写。
   多半是这样：换个说法、多举一个例子、数大一点小一点，都算没多说出什么。
 - 新观点让那一条写的不对了，或者多说出了要紧的（有了结果，给出了时间、条件），或者结论正好相反：再把要改的那几样
-  （judgment、mechanism、changes、disagreement）照上面的规则重写，不用改的不写。judgment 写现在的情况，原来怎样写进
-  changes；changes 接着上次写的往下写，不超过两百字，写不下就把早年的几句并成一句。judgment 改了，上次引过的几篇里站的边
-  跟着变了的，也写进 sources。标题说的事已经不是那样了，才交新的 title，标题还说得通就不写。
-- 上次那句分歧争的事已经有了结果的：加上 "settled": true，结果写进 changes。
-- 新观点讲出了一件上次没有的要紧事，照规则 5 够单独成一条的：交一条新的，字段写全，不写 no，旧观点里讲这件事的编号也放
-  进 sources。换个说法重讲上次某一条的，算在那一条里，不另加。连上次的一共最多 MAX 条，满了就不加。
+  （judgment、mechanism、changes、disagreement）照上面的规则重写，不用改的不写，夹着的英文译成中文。judgment 写现在的
+  情况，原来怎样写进 changes；changes 接着上次写的往下写，不超过两百字，写不下就把早年的几句并成一句。judgment 改了，
+  上次引过的几篇里站的边跟着变了的，也写进 sources。标题说的事已经不是那样了，才交新的 title，标题还说得通就不写。
+- 上次那句分歧争的事已经有了结果的（人回来了、价降了、项目停了）：加上 "settled": true，结果写进 changes。结果出来
+  以前说的话，不管是谁的，都不再写成分歧。
+- 至少两篇新观点讲出了同一件上次没有的要紧事，照规则 5 够单独成一条的：交一条新的，字段写全，不写 no，旧观点里讲这件
+  事的编号也放进 sources。换个说法重讲上次某一条的，和上次某一条正好相反的，都算在那一条里（相反的写进它的
+  disagreement），不另加。连上次的一共最多 MAX 条，满了就不加。
 - 都没有，交 {"theses": []}。""".replace("MAX", str(MAX_THESES))
 _JSON = re.compile(r"\{.*\}", re.S)
 _REF = re.compile(r"^v?(\d+)$")
@@ -491,6 +496,7 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
         if judgment != title and reversed_trend_title(title, judgment):
             judgment = title
         thesis_text = f"{title} {judgment} {mechanism}"
+        named = {int(ref) for ref in _NAMED.findall(str(item.get("disagreement") or ""))}
         buckets: dict[str, list[int]] = {"for": [], "against": [], "mixed": []}
         scores: dict[int, int] = {}
         for ref, side in _model_sides(item).items():
@@ -500,7 +506,8 @@ def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dic
             if not view_text or is_hedge(view_text):
                 continue
             score = match_score(thesis_text, view_text, company)
-            if score < MIN_MATCH_SCORE:
+            # 分歧里点了名的留着：判断改了几个字，字面上就对不上了，那句分歧还写着他。
+            if score < MIN_MATCH_SCORE and ref not in named:
                 continue
             buckets[side].append(ref)
             scores[ref] = score
@@ -573,11 +580,28 @@ def parse_theses(text: str, views: list[dict], company: str = "") -> list[dict]:
     return validate_theses(_items(text), views, company)
 
 
+def _sides_first(sides: dict[int, str], one: dict) -> dict[str, list[int]]:
+    """这几篇（编号: 站哪边）排在一条论点原来引着的前面，照新的算。"""
+    sides = sides | {ref: side for ref, side in _model_sides(one).items() if ref not in sides}
+    return {side: [ref for ref, on in sides.items() if on == side] for side in ("for", "against", "mixed")}
+
+
+def _opposite(one: dict[int, str], other: dict[int, str]) -> bool:
+    """两条论点（各是 编号: 站哪边）正好相反：都引着的几篇里至少两篇、过半数站在对面。
+
+    12-25 试的时候，苹果「不赌大模型也能赢」底下已经写着不同意的，又另加了一条「固守应用范式，可能错过智能体 AI」。
+    """
+    both = one.keys() & other.keys()
+    turned = [ref for ref in both if {one[ref], other[ref]} == {"for", "against"}]
+    return len(turned) >= 2 and 2 * len(turned) > len(both)
+
+
 def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int]) -> list[dict]:
     """上次的几条叠上这次交回来的（UPDATE）。new 是新观点的编号：没引着新观点的不算，那只是把上次的换了个说法。
 
     写着编号的叠到那一条上：写了的字段换掉，新的来源放在前面，别的留着。上次引过的几篇站哪边，判断改了才跟着改。
-    没有编号的是新加的，放在最后。没提到的一个字不动。
+    没有编号的是新加的，放在最后，要有 NEW_LEAST 篇新观点在讲；和上次的一条正好相反的不另加（``_opposite``），引来的
+    新观点算那一条的另一边。没提到的一个字不动。
     """
     found, more = [dict(one) for one in old], []
     for item in changed:
@@ -592,13 +616,22 @@ def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int]) -
                     if (value := str(item.get(key) or "").strip()) and value != one.get(key)}
             if item.get("settled") is True and "disagreement" not in told:
                 told["disagreement"] = ""
-            before = _model_sides(one)
             if not told.keys() & {"title", "judgment"}:
-                sides = {ref: side for ref, side in sides.items() if ref not in before}
-            sides |= {ref: side for ref, side in before.items() if ref not in sides}
-            one.update(told)
-            one.update({side: [ref for ref, on in sides.items() if on == side] for side in ("for", "against", "mixed")})
-    return found + more
+                sides = {ref: side for ref, side in sides.items() if ref not in _model_sides(one)}
+            one.update(told, **_sides_first(sides, one))
+    added = []
+    for item in more:
+        sides = _model_sides(item)
+        same = next((one for one in found if _opposite(sides, _model_sides(one))), None)
+        if same is None:
+            if len(sides.keys() & set(new)) >= NEW_LEAST:
+                added.append(item)
+            continue
+        turned = {"for": "against", "against": "for", "mixed": "mixed"}
+        known = _model_sides(same)
+        same.update(_sides_first(
+            {ref: turned[side] for ref, side in sides.items() if ref in new and ref not in known}, same))
+    return found + added
 
 
 def stored(conn, company_id: int) -> dict | None:
@@ -650,8 +683,24 @@ def fresh(row: dict, views: Sequence[dict]) -> set[int]:
     }
 
 
+def _company_said(conn, company_id: int, theses: Sequence[dict], now: Sequence[dict]) -> None:
+    """标题没变，判断、理由或者分歧变了的几条，底下配着的「公司说」拿掉，等着重配（``on_theses.forget``）。
+
+    在换论点以前做：中间断了，顶多是空一处，22:10 查财报时补上；倒过来，旧的那句就一直留在新说法底下。
+    """
+    from researchlib.filings import on_theses
+
+    before = {one["title"]: one for one in theses}
+    changed = {
+        one["title"] for one in now if one["title"] in before
+        and any(one.get(key) != before[one["title"]].get(key) for key in ("judgment", "mechanism", "disagreement"))
+    }
+    on_theses.forget(conn, company_id, changed)
+
+
 def _keep(conn, company_id: int, theses: list[dict], current: str, model: str, used: int) -> None:
     """存成现在的这一版，换下来的那一版留着（``put_back``）。"""
+    _company_said(conn, company_id, (stored(conn, company_id) or {"theses": []})["theses"], theses)
     conn.execute(
         """
         INSERT INTO company_theses_past (company_id, views_hash, prompt_version, model, theses, views_used, created_at)
@@ -680,6 +729,12 @@ def _keep(conn, company_id: int, theses: list[dict], current: str, model: str, u
 
 def put_back(conn, company_id: int) -> bool:
     """退回上一版。没有上一版的交回 False。"""
+    last = conn.execute(
+        "SELECT p.theses, t.theses AS now FROM company_theses_past p JOIN company_theses t USING (company_id)"
+        " WHERE p.company_id = %s ORDER BY p.id DESC LIMIT 1", (company_id,)
+    ).fetchone()
+    if last:
+        _company_said(conn, company_id, last["now"], last["theses"])
     row = conn.execute(
         """
         WITH last AS (
@@ -736,6 +791,28 @@ def update(conn, settings: Settings, company: dict, sources_by_id: dict, usage: 
     theses, _changed = _with_quotes(conn, settings, theses, views, name, row["theses"])
     _keep(conn, company_id, theses, views_hash(used), model, len(used))
     return len(theses)
+
+
+def nightly(conn, settings: Settings, company: dict, sources_by_id: dict) -> int:
+    """夜里更新一家：先是论点（``update``），再给说法变了的、新加的几条配「公司说」，别的几条不动。
+
+    「公司说」没配成的空着，22:10 查财报时补。花的钱记进这个月的账（``theses_spend``），没做成的也记。
+    """
+    from researchlib.filings import on_theses
+
+    usage: dict = {}
+    try:
+        count = update(conn, settings, company, sources_by_id, usage)
+        if jobs := on_theses.waiting(conn, [company["name_zh"]]):
+            conn.commit()
+            report = llm_batch.run(
+                settings, jobs, partial(on_theses.handle, settings=settings, draft=False), kind=on_theses.KIND,
+                lock_name=f"filing_{on_theses.KIND}", verb="配")
+            for name, value in report["usage"].items():
+                usage[name] = usage.get(name, 0) + value
+        return count
+    finally:
+        theses_spend.note(settings, usage)
 
 
 def build(conn, settings: Settings, company: dict, sources_by_id: dict, usage: dict | None = None) -> int:
@@ -984,8 +1061,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     sources_by_id = {source.id: source for source in authored_sources(load_sources(settings.sources_path))}
     conn = prepare(settings)
-    wanted, make = (needs_update, update) if args.refresh else (needs_build, build)
-    built = skipped = failed = 0
+    wanted, make = (needs_update, nightly) if args.refresh else (needs_build, build)
+    built = skipped = failed = held = 0
     try:
         if args.company:
             known = {
@@ -1014,6 +1091,9 @@ def main(argv: list[str] | None = None) -> int:
             if not args.force and not wanted(conn, int(company["id"]), sources_by_id, settings):
                 skipped += 1
                 continue
+            if args.refresh and not theses_spend.room(settings):
+                held += 1
+                continue
             try:
                 count = make(conn, settings, company, sources_by_id)
             except LLMUnavailable as exc:
@@ -1024,11 +1104,11 @@ def main(argv: list[str] | None = None) -> int:
                 note_failure(conn, "theses", int(company["id"]), exc)
                 failed += 1
                 print(f"{company['name_zh']}: {exc}", file=sys.stderr)
-                if fatal(exc):
+                if llm_batch.fatal(exc):
                     return 2
                 continue
             except Exception as exc:  # noqa: BLE001 - 一家的坏结果不能让后面几十家都不做
-                if connection_lost(conn, exc):
+                if llm_batch.connection_lost(conn, exc):
                     raise
                 conn.rollback()
                 note_failure(conn, "theses", int(company["id"]), f"{type(exc).__name__}: {exc}")
@@ -1040,6 +1120,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
     print(f"重算 {built} 家，不用重算 {skipped} 家，失败 {failed} 家")
+    if args.refresh:
+        print(theses_spend.note(settings, {}, waiting=held))
     return 0
 
 

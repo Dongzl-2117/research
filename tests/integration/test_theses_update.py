@@ -5,9 +5,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from researchlib import theses
+from researchlib import health, theses, theses_spend
+from researchlib.filings import on_theses
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
+from researchlib.llm import LLMError
 from researchlib.sources import load_sources
 from researchlib.views import PROMPT_VERSION
 
@@ -116,12 +118,13 @@ def test_news_goes_into_the_theses_and_the_rest_stays_word_for_word(conn, settin
          f"v{ids['n1']} 认为没有了", "sources": _sources(ids, oppose=["n1"])},
         {"title": "年轻人的消费场景里没有茅台", "judgment": "年轻人少喝酒，茅台的消费场景变窄",
          "sources": _sources(ids, support=["n2", "n3"])},
-        {"no": 9, "judgment": "没有这个编号的不要"},
+        {"no": 9, "judgment": "没有这个编号的不要", "sources": _sources(ids, support=["n1"])},
+        {"no": 2, "judgment": "直销把利润都收回来了，没引新文章的改写不要", "sources": _sources(ids, support=["o3"])},
     )
     assert theses.update(conn, settings, _company(conn), by_id) == 3
     # 问的时候：新的标着「新」，上次的几条带着编号和引过的文章。
     assert f"新 [v{ids['n1']}]" in asked[0] and f"\n[v{ids['o1']}]" in f"\n{asked[0]}" and "3 条是新的" in asked[0]
-    assert "1. 茅台握着提价权" in asked[0] and f"引过：v{ids['o3']}、v{ids['o4']}" in asked[0]
+    assert "1. 茅台握着提价权" in asked[0] and f"support：v{ids['o3']}、v{ids['o4']}" in asked[0]
     row = theses.stored(conn, _company(conn)["id"])
     price, direct, young = row["theses"]
     assert (price["title"], price["judgment"]) == ("茅台握着提价权", "批价跌破出厂价，茅台的提价权在变弱")
@@ -136,6 +139,62 @@ def test_news_goes_into_the_theses_and_the_rest_stays_word_for_word(conn, settin
     assert not theses.put_back(conn, _company(conn)["id"])
 
 
+def test_what_no_longer_holds_is_rewritten_down_to_the_title(conn, settings, mapped, monkeypatch):
+    """说的事不是那样了：标题也换；争的事有了结果，那句分歧撤掉；判断改了，上次引过的几篇站哪边跟着改。"""
+    ids, by_id = mapped
+    company = _company(conn)
+    old = theses.stored(conn, company["id"])["theses"]
+    dispute = f"v{ids['o1']} 认为提价权还在，因为供不应求；v{ids['o2']} 认为提价权不稳，因为渠道囤货"
+    disputed = {**old[0], "for": [ids["o1"]], "against": [ids["o2"]], "disagreement": dispute}
+    conn.execute("UPDATE company_theses SET theses = %s WHERE company_id = %s",
+                 (json.dumps([disputed, old[1]]), company["id"]))
+    conn.commit()
+    ids |= _add(conn, settings, NEW)
+    long = "早年供不应求，出厂价低于批价；" * 25
+    _answer(monkeypatch, {
+        "no": 1, "title": "茅台的提价权没有了", "judgment": "批价跌破出厂价，茅台的提价权没有了", "settled": True,
+        "changes": f"{long}2026 年批价跌破了出厂价", "sources": _sources(ids, support=["n1", "o2"], oppose=["o1"])})
+    assert theses.update(conn, settings, company, by_id) == 2
+    price, direct = theses.stored(conn, company["id"])["theses"]
+    assert price["title"] == "茅台的提价权没有了" and price["disagreement"] == ""
+    assert (price["for"], price["against"]) == ([ids["n1"], ids["o2"]], [ids["o1"]])
+    assert 250 < len(price["changes"]) <= 300 and price["changes"].endswith("批价。")  # 太长的截在一句写完的地方
+    assert direct == old[1]
+
+
+def _company_words(conn, company_id: int) -> dict | None:
+    return conn.execute(
+        "SELECT * FROM thesis_words WHERE company_id = %s ORDER BY id DESC LIMIT 1", (company_id,)).fetchone()
+
+
+def test_what_the_company_said_goes_when_the_claim_above_it_changes(conn, settings, mapped, monkeypatch):
+    ids, by_id = mapped
+    company = _company(conn)
+    names = [one["title"] for one in theses.stored(conn, company["id"])["theses"]]
+    matched = ("INSERT INTO thesis_words (company_id, version, filings, theses, words, stats)"
+               " VALUES (%s, 1, '{7}', %s, %s, %s)")
+    words = json.dumps([{"name": name, "said": f"{name}，公司这么说。"} for name in names])
+    conn.execute(matched, (company["id"], names, words, json.dumps({"kept": ["头一条", "第二条"], "left": []})))
+    ids |= _add(conn, settings, NEW)
+    # 只添了新引的文章，说法没变：配着的不动。
+    _answer(monkeypatch, {"no": 1, "sources": _sources(ids, oppose=["n1"])})
+    before = _company_words(conn, company["id"])
+    theses.update(conn, settings, company, by_id)
+    assert _company_words(conn, company["id"]) == before
+    # 判断改了：这一条拿掉，等着重配；另一条照旧，原来那一行也留着。
+    conn.execute("UPDATE company_theses SET created_at = %s", (NOW - timedelta(days=30),))
+    weaker = {"no": 1, "judgment": "批价跌破出厂价，茅台的提价权在变弱", "sources": _sources(ids, oppose=["n1"])}
+    _answer(monkeypatch, weaker)
+    theses.update(conn, settings, company, by_id)
+    now = _company_words(conn, company["id"])
+    assert now["id"] > before["id"] and (now["theses"], now["stats"]["kept"]) == ([names[1]], ["第二条"])
+    assert [one["name"] for one in now["words"]] == [names[1]]
+    # 退回上一版，说法又变了一次。
+    conn.execute(matched, (company["id"], names, words, "{}"))
+    conn.commit()
+    assert theses.put_back(conn, company["id"]) and _company_words(conn, company["id"])["theses"] == [names[1]]
+
+
 def test_nothing_new_to_say_changes_nothing(conn, settings, mapped, monkeypatch):
     ids, by_id = mapped
     before = theses.stored(conn, _company(conn)["id"])["theses"]
@@ -147,20 +206,67 @@ def test_nothing_new_to_say_changes_nothing(conn, settings, mapped, monkeypatch)
     assert not theses.needs_update(conn, _company(conn)["id"], by_id, settings)
 
 
-def test_the_nightly_run_stops_at_its_limit(conn, settings, mapped, monkeypatch, capsys):
+@pytest.fixture
+def night(conn, settings, mapped, monkeypatch):
+    """夜里那一步，不调模型：交回做了哪几家的单子。每家花 made.cost 个输出 token。"""
     _add(conn, settings, NEW)
     others = conn.execute("SELECT id, name_zh FROM companies WHERE name_zh IN ('腾讯', '美团')").fetchall()
     chosen = [_company(conn), *others]
-    made = []
+
+    class Made(list):
+        cost = 0
+
+    made = Made()
+
+    def update(_conn, _settings, one, _ids, usage):
+        made.append(one["name_zh"])
+        usage.update(prompt=0, completion=made.cost)
+        return 2
+
     monkeypatch.setattr(theses.Settings, "from_env", classmethod(lambda _cls: settings))
     monkeypatch.setattr(theses, "ensure_oauth", lambda _settings: None)
     monkeypatch.setattr(theses, "companies_with_views", lambda _conn, _ids: chosen)
-    monkeypatch.setattr(theses, "update", lambda _conn, _settings, one, _ids: made.append(one["name_zh"]) or 2)
+    monkeypatch.setattr(theses, "update", update)
     monkeypatch.setattr(theses, "build", lambda *_args: pytest.fail("夜里不从头重算"))
+    return made
+
+
+def test_the_nightly_run_stops_at_its_limit(night, monkeypatch, capsys):
     assert theses.main(["--refresh", "--limit", "3"]) == 0
-    assert made == [COMPANY]  # 另外两家没有够数的判断
+    assert night == [COMPANY]  # 另外两家没有够数的判断
     assert "重算 1 家" in capsys.readouterr().out
     monkeypatch.setattr(theses, "needs_update", lambda *_args: True)
-    made.clear()
-    assert theses.main(["--refresh", "--limit", "2"]) == 0 and len(made) == 2
+    night.clear()
+    assert theses.main(["--refresh", "--limit", "2"]) == 0 and len(night) == 2
     assert theses.main(["--back", COMPANY]) == 0 and "没有上一版" in capsys.readouterr().out
+
+
+def test_the_nightly_run_stops_when_the_months_money_is_gone(night, settings, monkeypatch, capsys):
+    monkeypatch.setattr(theses, "needs_update", lambda *_args: True)
+    monkeypatch.setattr(theses_spend, "deepseek_peak_until", lambda _moment: None)
+    night.cost = 800_000  # 0.48 美元：做完两家，剩下的不够第三家
+    assert theses.main(["--refresh"]) == 0 and len(night) == 2
+    assert "花了 0.96 美元，上限 1.00 美元；到上限了，还有 1 家等下个月" in capsys.readouterr().out
+    entry = next(one for one in health.summary(settings.data_dir, "Asia/Hong_Kong")["tasks"] if one["task"] == "theses")
+    assert (entry["state"], entry["spent_usd"], entry["limit_usd"], entry["waiting"]) == ("ok", 0.96, 1.0, 1)
+    assert not health.notices(settings.data_dir, "Asia/Hong_Kong")  # 不用人修，不算出问题
+    assert theses.main(["--refresh"]) == 0 and len(night) == 2  # 第二晚照样停着
+    # 换了一个月，从头记起。
+    health.write_status(settings.data_dir, "theses", True, month="2026-01", spent_usd=0.96)
+    assert theses.main(["--refresh", "--limit", "1"]) == 0 and len(night) == 3
+
+
+def test_the_nightly_run_asks_the_companys_words_right_after(night, conn, settings, monkeypatch):
+    """论点存好了，说法变了的几条当场配「公司说」；花的钱记在同一笔里，没配成的也记。"""
+    asked = []
+
+    def handle(_conn, job, usage, *, settings, draft):
+        asked.append((job["title"], draft))
+        usage.update(prompt=1_000_000, completion=0)
+        raise LLMError("模型这次没答好")
+
+    monkeypatch.setattr(on_theses, "waiting", lambda _conn, names: [{"id": 1, "title": names[0]}])
+    monkeypatch.setattr(on_theses, "handle", handle)
+    monkeypatch.setattr(theses_spend, "deepseek_peak_until", lambda _moment: None)
+    assert theses.main(["--refresh"]) == 0
+    assert asked == [(COMPANY, False)] and theses_spend.spent(settings) == 0.15

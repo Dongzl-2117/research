@@ -222,8 +222,10 @@ def test_an_update_leaves_the_sentences_already_picked(told, conn, settings, sma
     conn.execute("UPDATE company_theses SET theses = %s WHERE company_id = %s",
                  (json.dumps([{**before, "said": by_hand}]), company["id"]))
     conn.commit()
-    changed = {"no": 1, "disagreement": before["disagreement"].replace(
-        f"、v{abroad}认为涨不动", f"认为涨不动；v{abroad} 认为位置卖满了，腾讯的广告涨价涨不动")}
+    changed = {"no": 1, "sources": [{"id": f"v{chat}", "side": "support"}],
+               "disagreement": before["disagreement"].replace(
+                   f"、v{abroad}认为涨不动", f"认为涨不动；v{abroad} 认为位置卖满了，腾讯的广告涨价涨不动")}
+    monkeypatch.setattr(theses_mod, "fresh", lambda _row, _views: {chat})
     monkeypatch.setattr(theses_mod, "chat", lambda *_args, **_kwargs: (json.dumps({"theses": [changed]}), "grok-test"))
     sources = {source.id: source for source in load_sources(settings.sources_path)}
     assert theses_mod.update(conn, settings, company, sources) == 1

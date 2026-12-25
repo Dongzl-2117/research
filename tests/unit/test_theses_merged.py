@@ -1,0 +1,62 @@
+"""夜里更新「主要论点」：模型交回来的几条怎么叠到上次的上面（``theses.merged``）。"""
+
+from researchlib import theses
+
+OLD = [
+    {"title": "王府酱油靠老客户就能涨价", "judgment": "老客户不换牌子，涨价没人走", "mechanism": "口味难换",
+     "changes": "", "disagreement": "", "for": [1, 2, 3], "against": [4], "mixed": []},
+    {"title": "门店越开越密", "judgment": "同一条街开三家，运货便宜", "mechanism": "", "changes": "",
+     "disagreement": "", "for": [5, 6], "against": [], "mixed": []},
+]
+
+
+def _cited(**sides) -> list[dict]:
+    return [{"id": f"v{ref}", "side": side} for side, refs in sides.items() for ref in refs]
+
+
+def test_the_other_side_of_an_old_claim_is_not_a_second_claim():
+    """把上次一条反过来又写一条的，不另加，新观点算那一条的另一边。"""
+    mirrored = {"title": "王府酱油涨价会丢客户", "judgment": "涨价以后老客户也换牌子",
+                "sources": _cited(oppose=[1, 2], support=[4, 11, 12])}
+    price, shops = theses.merged(OLD, [mirrored], {11, 12})
+    assert (price["title"], price["for"], price["against"]) == (OLD[0]["title"], [1, 2, 3], [11, 12, 4])
+    assert shops == OLD[1]
+
+
+def test_a_new_claim_needs_two_new_articles():
+    once = {"title": "王府酱油开始卖醋", "judgment": "醋卖得比酱油快", "sources": _cited(support=[2, 11])}
+    assert theses.merged(OLD, [once], {11, 12}) == OLD
+    twice = once | {"sources": _cited(support=[2, 11, 12])}
+    assert theses.merged(OLD, [twice], {11, 12}) == [*OLD, twice]
+
+
+def test_a_claim_sharing_articles_on_the_same_side_is_its_own():
+    """都引着同几篇、站的边也一样的是另一件事，照样单独成一条。"""
+    vinegar = {"title": "王府酱油开始卖醋", "judgment": "醋卖得比酱油快", "sources": _cited(support=[1, 2, 11, 12])}
+    assert theses.merged(OLD, [vinegar], {11, 12}) == [*OLD, vinegar]
+
+
+def test_nothing_is_rewritten_without_a_new_article():
+    reworded = {"no": 1, "judgment": "老客户认口味，涨价没人走", "sources": _cited(support=[1, 2])}
+    assert theses.merged(OLD, [reworded], {11, 12}) == OLD
+
+
+def _view(ref: int, author: str, judgment: str) -> dict:
+    return {"article_id": ref, "date": "2026-12-01", "author": author, "stance": "positive", "judgment": judgment,
+            "mechanism": "", "quote": judgment, "angles": [], "title": f"随手记 {ref}"}
+
+
+def test_the_one_named_in_the_disagreement_stays():
+    """分歧里点了名的，判断的字和论点对不上也留着：拿掉了，那句分歧就只剩一边。"""
+    views = [
+        _view(1, "王小明", "老客户不换牌子，涨价没人走"),
+        _view(2, "李四", "涨价以后老客户没有走，利润多了"),
+        _view(3, "赵六", "隔壁新开的铺子便宜两成，街坊都过去了"),
+    ]
+    item = {"title": "王府酱油靠老客户就能涨价", "judgment": "老客户不换牌子，涨价没人走",
+            "disagreement": "v1 认为涨价没人走，因为老客户认口味；v3 认为会走，因为隔壁便宜两成",
+            "sources": _cited(support=[1, 2], oppose=[3])}
+    [found] = theses.validate_theses([item], views)
+    assert (found["for"], found["against"]) == ([1, 2], [3]) and found["disagreement"] == item["disagreement"]
+    [found] = theses.validate_theses([item | {"disagreement": ""}], views)
+    assert found["against"] == []
