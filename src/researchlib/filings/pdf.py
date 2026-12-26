@@ -1786,7 +1786,9 @@ def _names_above(out: list, first: Line, left: float, numbers_from: float, numbe
     while h > 0 and isinstance(out[h - 1], Line):
         line = out[h - 1]
         gap = (below.base - line.base) / max(line.size, below.size)
-        if gap > (6 if _over_numbers(line, numbers_from) else reach):  # 有的报表表头和第一行之间空一大截
+        # 有的报表表头和第一行之间空一大截。单独一截、在列名上面又隔得远的，是标题底下印的日期（毛戈平的资产负债表）
+        over = _over_numbers(line, numbers_from) and not (heads and len(line.segs) == 1)
+        if gap > (6 if over else min(reach, 3.4) if heads else reach):
             break
         if heads and len(line.segs) == 1 and line.x1 > numbers_from and _BOOK_TITLE.fullmatch(line.text):
             break  # 报表名居中印在列名上面，是标题；印在项目名那一列上的是表头第一格
@@ -1798,8 +1800,8 @@ def _names_above(out: list, first: Line, left: float, numbers_from: float, numbe
         level = heads and below.base - line.base < 0.9 * min(line.em, below.em) and all(
             len(s.text) <= 16 and (not numeric(s.text) or s.text.endswith("年")) and not _ANSWER.fullmatch(s.text)
             and not re.search(r"\d[%％]", s.text) for s in line.segs)
-        if level or _header_like(line, left, numbers_from, numbers_to) or heads and h > 1 and _corner(
-                line, out[h - 2], below, left, numbers_from, numbers_to):
+        if level or heads and _same_ends(line, below) or _header_like(line, left, numbers_from, numbers_to) or (
+                heads and h > 1 and _corner(line, out[h - 2], below, left, numbers_from, numbers_to)):
             heads.insert(0, line)
         elif not heads and len(labels) < _LONG_LABEL and (
                 _label_only(line, left, numbers_from) or len(line.segs) == 1 and line.text.endswith("：")
@@ -1812,6 +1814,15 @@ def _names_above(out: list, first: Line, left: float, numbers_from: float, numbe
     if loose and labels and not any(len(line.segs) > 1 for line in heads):
         return _names_above(out, first, left, numbers_from, numbers_to, reach, loose=False)
     return (heads, labels, h) if heads else ([], [], len(out))
+
+
+def _same_ends(line: Line, below: Line) -> bool:
+    """「Liability component | Equity component | Total」紧压着「HK$ million | HK$ million | HK$ million」。
+
+    几截一样多，一截对一截靠右对齐：英文列名长，照字数认会漏掉。
+    """
+    return len(line.segs) == len(below.segs) > 1 and below.base - line.base < 1.6 * below.size and all(
+        abs(a.x1 - b.x1) <= 1.5 and not numeric(a.text) for a, b in zip(line.segs, below.segs, strict=True))
 
 
 def _level_rejoined(lines: list[Line], left: float, right: float) -> list[Line]:
@@ -2639,9 +2650,10 @@ def _worded_table(out: list, lines: list[Line], at: int, left: float, rules: lis
     body = lines[at:end]
     heads, labels, h = _names_above(out, body[0], left, columns[1][0], columns[-1][1])
     # 「39. 应付债券 -续」「于2026年6月30日，应付债券余额列示如下：」伸到了写字的列上面，是正文
-    # 「公司对子公司的担保情况」居中压在整张表上面，是标题；上面已经有一行「12月31日 | 12月31日」的，是紧挨着印的列名
+    # 「公司对子公司的担保情况」居中压在整张表上面，是标题；上面已经有一行「12月31日 | 12月31日」的，是紧挨着印的列名。
+    # 「(a) 企业集团的构成——主要子公司」比列名大得多，也是标题
     text = max((n for n, line in enumerate(heads, 1) if _NUMBERED_HEADING.match(line.text) or len(line.segs) == 1 and (
-        re.search(r".{8}[：:。；;]$", line.text) or _title_over(line, columns)
+        re.search(r".{8}[：:。；;]$", line.text) or line.em > 1.25 * heads[-1].em or _title_over(line, columns)
         and all(len(above.segs) == 1 for above in heads[:n - 1]))), default=0)
     while text < len(heads) - 1 and len(heads[text].segs) == 1 and heads[text].x1 < columns[1][0]:
         text += 1  # 单写在头一列上面、比别的列名都高的，是这张表的标题
@@ -2863,11 +2875,25 @@ def _hangs_from(above: Line, last: Line, line: Line, first: float, others: list[
 def _under_its_text(above: Line, line: Line) -> bool:
     """「(iii) 用于投资技术……提升业」折下来的「务的数字化程度」：和编号后面的头一个字对齐。"""
     mark = _AN_ITEM.match(above.text)
-    text = [c for c in above.segs[0].chars if not c.c.isspace()][len(mark[0].replace(" ", "")) if mark else 0:]
-    return mark is not None and bool(text) and abs(text[0].x0 - line.x0) < 0.3 * line.size
+    if not mark or _AN_ITEM.match(line.text):  # 「(一) 归属于母公司的……」底下缩进的「1. 将重分类……」是下一层
+        return False
+    text = [c for c in above.segs[0].chars if not c.c.isspace()][len(mark[0].replace(" ", "")):]
+    return bool(text) and abs(text[0].x0 - line.x0) < 0.3 * line.size
+
+
+def _answers_apart(line: Line) -> Line:
+    """「– 不适用」是挨着的两格：未动用的金额是「–」，哪天用完写的是「不适用」。"""
+    segs = []
+    for seg in line.segs:
+        parts = [seg] if numeric(seg.text) else _pieces(seg, line.em)
+        apart = all(numeric(part.text) for part in parts) and any(
+            DASH.fullmatch(part.text) and re.search(r"[^\W\d_]", part.text) for part in parts)
+        segs += parts if apart else [seg]
+    return replace(line, segs=segs) if len(segs) > len(line.segs) else line
 
 
 def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
+    lines = [_answers_apart(line) if flag else line for line, flag in zip(lines, flags, strict=False)]
     floor = left + 0.2 * (right - left)
     near = left + 0.08 * (right - left)  # 十几列的表项目名很窄，第一列数紧挨着它；前面有项目名的数从这里算起
     spans = [(s.x0, s.x1) for line, flag in zip(lines, flags, strict=False) if flag for i, s in enumerate(line.segs)

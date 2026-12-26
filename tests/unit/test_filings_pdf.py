@@ -38,6 +38,7 @@ from researchlib.filings.pdf import (
     zones,
 )
 from researchlib.filings.pdf import _address as address
+from researchlib.filings.pdf import _answers_apart as answers_apart
 from researchlib.filings.pdf import _chart as is_chart
 from researchlib.filings.pdf import _cut_at_edges as cut_at_edges
 from researchlib.filings.pdf import _drop_furniture as drop_furniture
@@ -4236,3 +4237,94 @@ def test_a_sentence_between_two_small_tables_ends_the_first():
     first, text, second = spaced_tables(to_lines(found), 50, 555, [])
     assert [cell for cell, *_ in first.rows[-4:]] == ["0–30天", "31–60天", "60天以上", ""]
     assert text.text == said and second.rows[-2:] == [["0–90天", "10,134", "–"], ["", "10,134", "–"]]
+
+
+def test_the_next_level_under_a_numbered_item_is_a_row_of_its_own():
+    """「(一)归属于母公司……」有数，底下缩进的「1.将重分类……」没有，再底下是「(1)……」：三层，不把第二层接到第一层后面。"""
+    found = (row(100, "(一)归属于母公司股东的其他综合收益的税后净额", "(148)", "690", rights=(340, 420))
+             + chars("1.将重分类进损益的其他综合收益", 70, 114)
+             + row(128, "(1)其他债权投资公允价值变动", "56", "(490)", rights=(340, 420), x=80)
+             + row(142, "(2)外币财务报表折算差额", "(13)", "(2)", rights=(340, 420), x=80))
+    assert [cells[0] for cells in table_of(found, right=430).rows] == [
+        "(一)归属于母公司股东的其他综合收益的税后净额", "1.将重分类进损益的其他综合收益",
+        "(1)其他债权投资公允价值变动", "(2)外币财务报表折算差额"]
+
+
+def test_a_title_in_larger_type_is_not_the_name_of_the_columns_below():
+    """「(a) 董事于股份中的权益」比列名大一半，压着第二、三列：是标题。"""
+    said = [("王小明先生", "本公司", "实益拥有人", "1,234,000(L)", "0.35%"),
+            ("李四女士", "山野国际", "配偶权益", "56,000(L)", "0.02%"),
+            ("张三先生", "本公司", "受益人", "900,000(L)", "1.20%")]
+    names = ("董事姓名", "公司名称", "身份", "股份数目", "百分比")
+    found = chars("(a) 董事于股份中的权益", 115, 76, em=15) + worded(names, *said, gaps=(0, 18))
+    title, table = spaced_tables(to_lines(found), 50, 560, [])
+    assert title.text == "(a) 董事于股份中的权益" and table.rows == [list(names), *map(list, said)]
+
+
+def test_the_date_under_the_title_is_not_the_name_of_a_column():
+    """资产负债表的标题和日期靠右印在页顶，离列名三四行远，正好在最后一列上面：不和「2025年12月31日」接成一个列名。"""
+    rights = (344, 434, 520)
+    found = chars("2026年6月30日", 0, 80.8, em=9, right=524)
+    for base, *names in [(127.7, "附注", "2026年6月30日", "2025年12月31日"), (143.2, "", "（未经审核）", "（经审核）"),
+                         (158.7, "", "人民币千元", "人民币千元")]:
+        found += row(base, "", *names, rights=rights)
+    for base, *cells in [(192.6, "总资产减流动负债", "", "5,018,876", "4,710,141"), (226.6, "非流动负债", "", "", ""),
+                         (242.1, "租赁负债", "", "47,090", "40,217"), (257.6, "其他应付款项", "", "5,181", "–"),
+                         (291.6, "非流动负债总额", "", "52,271", "40,217"),
+                         (325.6, "资产净值", "", "4,966,605", "4,669,924")]:
+        found += row(base, *cells, rights=rights)
+    date, table = spaced_tables(to_lines(found), 50, 524, [])
+    assert date.text == "2026年6月30日" and table.rows[0][-2:] == [
+        "2026年6月30日 （未经审核） 人民币千元", "2025年12月31日 （经审核） 人民币千元"]
+
+
+def test_a_dash_and_not_applicable_are_two_cells():
+    """募资都用完了的：「未动用」那一列写「–」，「哪天用完」那一列写「不适用」，两格挨着印。合计那一行只有「–」。"""
+    names, rights = ("用途", "分配", "已动用"), (300, 380)
+    found = row(100, *names, rights=rights) + chars("未动用", 0, 100, right=460) + chars("何时用完", 465, 100)
+    said = [("支持核心业务发展", "943.7", "943.7"), ("支持研发", "943.7", "943.7"),
+            ("一般营运资金", "629.1", "629.1")]
+    for k, line in enumerate([*said, ("总计", "2,516.5", "2,516.5")]):
+        found += row(120 + 16 * k, *line, rights=rights) + chars("–", 455, 120 + 16 * k)
+        found += chars("不适用", 465, 120 + 16 * k) if k < 3 else []
+    assert table_of(found, right=520).rows == [
+        [*names, "未动用", "何时用完"], *([*line, "–", "不适用"] for line in said),
+        ["总计", "2,516.5", "2,516.5", "–", ""]]
+
+
+def test_only_an_answer_in_words_is_cut_from_the_dash_beside_it():
+    """「– 不适用」是两格。「18.0% 36.7百万港元」也挨着印、也读成一截，照旧留着：泡泡玛特的募资用途表照它找列。"""
+    def cut(*said):
+        line, = to_lines([c for text, x in said for c in chars(text, x, 100)])
+        together = replace(line, segs=[replace(line.segs[0], chars=[c for seg in line.segs for c in seg.chars],
+                                               x1=line.x1, text=" ".join(text for text, _ in said))])
+        return [seg.text for seg in answers_apart(together).segs]
+    assert cut(("–", 100), ("不适用", 111)) == ["–", "不适用"]
+    assert cut(("18.0%", 100), ("36.7百万港元", 131)) == ["18.0% 36.7百万港元"]
+
+
+def test_names_far_above_the_first_row_are_names_when_they_name_several_columns():
+    """在建工程表：列名和第一行隔着三行半，中间只有最后一列折上去的「自有资金」。只写着一截的才当是标题底下的日期。"""
+    rights = (200, 280, 360)
+    found = (row(100, "工程名称", "预算数", "年初余额", "期末余额", rights=rights) + chars("资金来源", 400, 100)
+             + chars("(iii)", 0, 114, right=280) + chars("(ii)", 0, 114, right=360)
+             + chars("自有资金及", 400, 156)
+             + row(170, "物流产业园", "17,661", "1,656", "1,754", rights=rights) + chars("机构贷款", 400, 170)
+             + row(186, "中转场", "23,240", "612", "733", rights=rights) + chars("自有资金", 400, 186)
+             + row(202, "飞机引进", "1,504", "118", "245", rights=rights) + chars("自有资金", 400, 202))
+    table = table_of(found, right=460)
+    assert table.rows[0][:4] == ["工程名称", "预算数", "年初余额 (iii)", "期末余额 (ii)"]
+    assert table.rows[-2:] == [
+        ["中转场", "23,240", "612", "733", "自有资金"], ["飞机引进", "1,504", "118", "245", "自有资金"]]
+
+
+def test_long_english_names_over_the_units_are_names_too():
+    """中英两版印在一起的：「Liability component | Equity component | Total」底下三行是单位和中文名，靠右对齐。"""
+    rights = (300, 400, 480)
+    lines = [("", "Liability component", "Equity component", "Total"), ("", *["HK$ million"] * 3),
+             ("", "负债部分", "权益部分", "总计"), ("", *["百万港元"] * 3),
+             ("发行", "7,001.3", "1,798.7", "8,800.0"), ("交易成本", "(68.4)", "(17.6)", "(86.0)"),
+             ("利息开支", "301.9", "–", "301.9")]
+    found = [c for k, line in enumerate(lines) for c in row(100 + 12 * k + 10 * (k > 3), *line, rights=rights)]
+    assert table_of(found, right=490).rows[0] == [
+        "", *(f"{name} HK$ million {zh} 百万港元" for name, zh in zip(lines[0][1:], lines[2][1:], strict=True))]
