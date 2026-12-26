@@ -21,6 +21,7 @@ import hashlib
 import sys
 import time
 from collections.abc import Callable, Container
+from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
 
@@ -160,12 +161,12 @@ def crawl(
         if not payload.startswith(b"%PDF"):
             raise DownloadError("下来的不是 PDF")
         text = only_new(conn, kind, paper, runner(kind, payload, paper.url))
-        title = kind.title(paper.title, text.body_md) if kind.title else paper.title
+        title, lead = kind.named(paper, text.body_md) if kind.named else (paper.title, text.lead)
         outcome = store(
             conn, source_id, matcher, external_id=paper.external_id, title=title,
             published_at=papers.on_the_day(text.held) if text.held and not paper.dated else paper.published_at,
             body_md=text.body_md,
-            meta=meta_of(kind, paper, text, hashlib.sha256(payload).hexdigest()))
+            meta=meta_of(kind, paper, replace(text, lead=lead), hashlib.sha256(payload).hexdigest()))
         return Kept(title, outcome, text.pages, len(text.body_md))
 
     for position, (kind, paper) in enumerate(todo):

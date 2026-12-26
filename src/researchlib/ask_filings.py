@@ -22,6 +22,8 @@ _LATEST = re.compile(
 _PAPER = re.compile(r"财报|季报|报告|业绩")
 _UNTIL = re.compile(r"截至(20\d\d年\d{1,2}月)")
 _QUARTER = re.compile(r"(20\d\d(?:财年|年)第[一二三四]季度)")
+# A 股公司每季都有季报。同一天另登的经营数据、还没到期的业绩预告、计提了多少，标题上也写着季度，不当成那一季的财报。
+_BESIDES = re.compile("经营数据|业绩预|计提")
 _HALF = re.compile(r"(20\d\d)(?:年中期|年半年度|财年中期)")
 _YEAR = re.compile(r"20\d\d(?:财年|年)")
 
@@ -30,7 +32,7 @@ def _periodic(title: str) -> bool:
     """讲的是哪一季、哪一年的：财报，报财报那天的业绩电话会，标题写着第几季度的公告（一年只出两份财报的港股公司，一季度、
     三季度只登这个）。招股书、投资者问答、访谈、讲别的事的公告不是。"""
     kind = (series(title) or ("", ""))[1]
-    return kind in ("", CALL) or kind == UPDATE and _QUARTER.search(title) is not None
+    return kind in ("", CALL) or kind == UPDATE and bool(_QUARTER.search(title)) and not _BESIDES.search(title)
 
 
 def _filed(items: Iterable[Mapping]) -> list[Mapping]:

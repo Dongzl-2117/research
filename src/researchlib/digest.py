@@ -31,7 +31,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from researchlib import amounts, llm_batch, pictured, speakers, statements
+from researchlib import amounts, llm_batch, pictured, speakers, statements, unsaid
 from researchlib.author_voice import display_author, raw_meta_of, site_visible_sql
 from researchlib.config import Settings
 from researchlib.excerpt import DIGEST_LIMIT, digest_input, original_chunks
@@ -47,15 +47,17 @@ from researchlib.wechat_dialogue import relabel_host
 
 # 一次交给模型的正文上限（字），和问库一次读的量一样。更长的取开头、结尾和各节开头，见 excerpt.py。
 BODY_LIMIT = DIGEST_LIMIT
-# 提示词改了就把版本加一。旧摘要照常显示，夜间任务或手动跑 research-digest 时按新版重写。
+# 提示词改到旧摘要不能再用，就把版本加一：旧的照常显示，夜间任务或手动跑 research-digest 时按新版重写，全库九千来篇
+# 要三十多美元。只管以后写的那种改动不加。
 PROMPT_VERSION = 2
 PROMPT = """读下面这篇投资研究文章，只输出一个 JSON 对象，不要输出别的文字：
 {"summary": "不超过 120 字的导读：作者在这篇里的核心判断是什么、凭什么这么判断，不写空话",
- "points": ["3 到 5 条要点，每条一句"],
+ "points": ["要点，每条一句。一般 3 到 5 条；只有一两句话的帖子写一条，或者一条也不写"],
  "tags": ["3 到 6 个主题标签，例如行业、公司、宏观变量"]}
 要点的写法：
 - 先写判断，再写作者给出的机制，也就是为什么会这样。机制只写原文给出的理由，不要替作者补。
 - 数字只在支撑判断时引用，照抄原文，不要罗列数据。
+- 只写原文讲了什么。没讲理由、没给数据、没谈风险，就不提，不要写「原文没有说明」「作者未展开」来凑数。
 - 挑哪几条，只看哪几条最能让读者明白这门生意、这件事，按作者花的笔墨挑。风险和别的内容一样对待：
   作者把它当正题讲、讲了为什么的，才占一条；顺带提醒的一句、推翻判断的条件、要盯的指标，不单独写，
   也不要为了显得两面都讲到去补一条。
@@ -97,6 +99,13 @@ def _points(value) -> list[str]:
         if kept != text:
             break
     return found
+
+
+def only_said(summary: str, points: list[str], names: tuple[str, ...] = ()) -> tuple[str, list[str]]:
+    """摘要和要点里只说「原文没有写什么」的半句拿掉，见 unsaid。摘要整段都是这种话的留着：标题缺了还要靠它补，
+    页面上摆不摆按长短定（web.routes._shown_digest）。"""
+    kept = [unsaid.trim(point, names) for point in points]
+    return unsaid.trim(summary, names) or summary, [point for point in kept if point]
 
 
 def _texts(value, limit: int) -> list[str]:
@@ -222,7 +231,8 @@ def digest_article(conn, settings: Settings, row, author: str, *, usage: dict | 
         json_object=True,
     )
     data = parse_digest(speakers.unmarked(text, told))
-    data |= {"summary": fix(data["summary"]), "points": [fix(point) for point in data["points"]]}
+    summary, points = only_said(data["summary"], data["points"], (author, shown_author))
+    data |= {"summary": fix(summary), "points": [fix(point) for point in points]}
     conn.execute(
         """
         INSERT INTO article_digests (

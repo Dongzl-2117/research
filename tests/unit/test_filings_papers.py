@@ -133,14 +133,28 @@ def test_records_are_named_after_the_day_they_talked(title, said):
     assert paper.url == "https://static.cninfo.com.cn/finalpage/2026-10-20/1225613436.PDF"
 
 
+def test_mainland_announcements_are_named_the_same_way():
+    asked = []
+
+    def listing(url, form):
+        asked.append((form["tabName"], form["column"], form["seDate"]))
+        titles = ("样本电池：关于收购样本储能部分股权的公告", "重大事项公告", "2026年第二次临时股东会决议公告")
+        return _cn(*((title, f"122561350{n}", AT, f"a/{n}.PDF") for n, title in enumerate(titles)))(url, form)
+
+    assert [(paper.external_id, paper.title) for paper in find_updates(SHENZHEN, listing, TODAY)] == [
+        ("300999:update:1225613500", "样本电池公告（2026年10月20日，收购样本储能部分股权）"),
+        ("300999:update:1225613501", "样本电池公告（2026年10月20日）")]
+    assert asked == [("fulltext", "szse", "2025-01-01~2026-12-24")]
+
+
 def test_slides_are_left_out():
     slides = _cn(("2026年10月20日投资者关系活动（业绩说明会）附件PPT", "1", AT, "a/1.PDF"))
     assert find_relations(SHENZHEN, slides, TODAY) == []
 
 
 @pytest.mark.parametrize("company, kinds", [
-    (HONG_KONG, [ANNUAL, PROSPECTUS, UPDATE]), (SHENZHEN, [RELATIONS]),
-    (Company("样本酒业", "cn", "600999", "9900002", date(2024, 1, 1)), []),  # 沪市的不登在巨潮这一栏
+    (HONG_KONG, [ANNUAL, PROSPECTUS, UPDATE]), (SHENZHEN, [UPDATE, RELATIONS]),
+    (Company("样本酒业", "cn", "600999", "9900002", date(2024, 1, 1)), [UPDATE]),  # 沪市的问答不登在巨潮这一栏
     (Company("Sample Inc", "us", "SMPL", "1", date(2024, 1, 1)), [])])
 def test_each_company_is_asked_only_for_what_it_files(company, kinds):
     assert [kind.name for kind in KINDS.values() if kind.covers(company)] == kinds

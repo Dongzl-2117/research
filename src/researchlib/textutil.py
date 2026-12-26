@@ -796,6 +796,10 @@ _CLAUSE_EDGE = " ，,。；;：:！!？?"
 _AFTER_TITLE = re.compile(r"^(?:[\s，,。；;、！!？?…⋯]|\.(?![0-9A-Za-z]))+")
 
 
+# 导出时占着图片位置的一行。
+_PICTURE_LINE = re.compile(r"^(?:「图片」|\[图片\])$")
+
+
 def _lead_lines(text: str, title: str) -> list[str]:
     """正文开头的行：跳过 sn、点赞、钟点，以及公众号 / 知识星球开头的作者、时间、原链接、
     来源、重复标题和只有 URL 的行。星球帖的评论区不算正文，读到「评论里的回复」就停。
@@ -820,7 +824,7 @@ def _lead_lines(text: str, title: str) -> list[str]:
             line = _AFTER_TITLE.sub("", line[max(start, 0) + len(title) :].strip(" ：:|-"))
         line = _strip_title_label(line, title)
         line = _strip_leading_meta(line)
-        if not line or _META_LINE.match(line):
+        if not line or _META_LINE.match(line) or _PICTURE_LINE.match(line):
             continue
         if title and line == title.strip():
             continue
@@ -838,6 +842,7 @@ def _lead_blob(lines: list[str], title: str) -> str:
 
 def argumentative_excerpt(text: str, limit: int = 180, title: str = "") -> str:
     """从正文前部取一句实质内容。开头哪些行不算见 _lead_lines。没有实质内容就返回空串。"""
+    title = re.sub(r"\s+", " ", title)  # 标题里换了行的（短诗、两句并列的），对着正文认不出来
     blob = _lead_blob(_lead_lines(text, title), title)
     if not blob:
         return ""
@@ -868,6 +873,7 @@ def opening_excerpt(text: str, title: str = "", limit: int = 300) -> str:
     小标题紧跟着一段以它开头的话（「拼多多送货上门：」下一行「拼多多送货上门：最早是……」）只留那段。
     超过 limit 时截在 limit 以内最后一个句末，句末太靠前（不到一半）就硬截。没有实质内容返回空串。
     """
+    title = re.sub(r"\s+", " ", title)
     lines = _lead_lines(text, title)
     lines = [
         line

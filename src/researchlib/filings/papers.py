@@ -1,13 +1,13 @@
-"""定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、港股公司在两份财报中间登的公告、深市公司的
-投资者关系活动记录表、美股公司的逐字稿。去哪里查，叫什么名字，用哪个程序转。
+"""定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、港股和 A 股公司在两份财报中间登的公告、深市
+公司的投资者关系活动记录表、美股公司的逐字稿。去哪里查，叫什么名字，用哪个程序转。
 
     python -m researchlib.filings.papers 原件.pdf 结果.json --paper prospectus --url https://…
 
 几样都写公司怎么做生意、出了什么事，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来
 发的年报里（``annual``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；公告是季度的销售、盈利预告、买卖公司、给子
-公司融资、被查被罚（``updates``）；记录表是管理层回答投资者的追问，存货为什么涨、现金流为什么降（``relations``）；逐字稿
-是管理层在业绩电话会（``call``）、投行大会上（``talk``）当场答的，登在公司自己的网站（``call_sites``）。连不上、格式变了报
-``ListingError``，和财报的列表一样处理。
+公司融资、回购、换一把手、被查被罚（港股 ``updates``，A 股 ``updates_cn``）；记录表是管理层回答投资者的追问，存货为什么
+涨、现金流为什么降（``relations``）；逐字稿是管理层在业绩电话会（``call``）、投行大会上（``talk``）当场答的，登在公司自己
+的网站（``call_sites``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
 
 再收一种，写好怎么查、怎么转，在 ``KINDS`` 里加一条：查新的、下载、入库、程序改了重转，``disclosures`` 都照这张表做。
 """
@@ -28,7 +28,18 @@ from typing import NamedTuple
 from urllib.parse import urlencode, urljoin
 from zoneinfo import ZoneInfo
 
-from researchlib.filings import FORMAT, NotWanted, annual, call_sites, calls, convert, prospectus, relations, updates
+from researchlib.filings import (
+    FORMAT,
+    NotWanted,
+    annual,
+    call_sites,
+    calls,
+    convert,
+    prospectus,
+    relations,
+    updates,
+    updates_cn,
+)
 from researchlib.filings.notices import (
     CNINFO,
     CNINFO_FILES,
@@ -95,6 +106,37 @@ def _on_hkex(company: Company, get: Get, since: date, today: date, kind: int) ->
         yield _Listed(at, _clean(row.get("TITLE")), _clean(row.get("LONG_TEXT")), urljoin(HKEX, link))
 
 
+class _Filed(NamedTuple):
+    """巨潮上登着的一份。"""
+
+    at: datetime
+    title: str
+    number: str
+    link: str
+
+
+_PAGE_SIZE = 30
+_MAX_PAGES = 40
+
+
+def _on_cninfo(company: Company, get: Get, since: date, today: date, tab: str) -> Iterator[_Filed]:
+    """巨潮上这家公司这一栏（tab）的 PDF，新的在前。"""
+    for page in range(1, _MAX_PAGES + 1):
+        rows = _rows(get(f"{CNINFO}/new/hisAnnouncement/query", {
+            "stock": f"{company.code},{company.org}", "tabName": tab, "pageNum": page, "pageSize": _PAGE_SIZE,
+            "column": "sse" if company.code.startswith("6") else "szse", "plate": "", "category": "",
+            "isHLtitle": "false", "seDate": f"{since.isoformat()}~{today.isoformat()}",
+        }), "announcements")
+        for row in rows:
+            link, stamp = str(row.get("adjunctUrl") or ""), row.get("announcementTime")
+            number = str(row.get("announcementId") or "")
+            if link.lower().endswith(".pdf") and isinstance(stamp, (int, float)) and number.isdigit():
+                yield _Filed(datetime.fromtimestamp(stamp / 1000, UTC), _clean(row.get("announcementTitle")), number,
+                             urljoin(CNINFO_FILES, link))
+        if len(rows) < _PAGE_SIZE:
+            break
+
+
 # ---- 港股年报 ----------------------------------------------------------------------------------
 
 
@@ -140,24 +182,33 @@ ANNOUNCED_SINCE = date(2025, 1, 1)
 
 
 def find_updates(company: Company, get: Get, today: date) -> list[Paper]:
-    """披露易的「公告及通告」里说事情的几份（``updates.wanted``）。标题里写哪天登的、说的是哪件事。"""
-    found = []
-    for one in _on_hkex(company, get, ANNOUNCED_SINCE, today, 10000):
-        if not updates.wanted(one.title, one.category):
-            continue
-        day, about = f"{one.at.year}年{one.at.month}月{one.at.day}日", updates.subject(one.title)
-        found.append(Paper(
-            company, f"{company.code}:{UPDATE}:{re.sub(r'[^0-9]', '', one.link.rpartition('/')[2])}",
-            f"{company.name}公告（{day}{'，' if about else ''}{about}）", one.title, one.at, one.link))
-    return found
+    """披露易的「公告及通告」、巨潮的公告里说事情的几份。标题里写哪天登的、说的是哪件事。"""
+    def paper(at: datetime, title: str, number: str, link: str, about: str) -> Paper:
+        day = at.astimezone(HONG_KONG)
+        name = f"{day.year}年{day.month}月{day.day}日{'，' if about else ''}{about}"
+        return Paper(company, f"{company.code}:{UPDATE}:{number}", f"{company.name}公告（{name}）", title, at, link)
+
+    if company.market == "hk":
+        return [paper(one.at, one.title, re.sub(r"[^0-9]", "", one.link.rpartition("/")[2]), one.link,
+                      updates.subject(one.title))
+                for one in _on_hkex(company, get, ANNOUNCED_SINCE, today, 10000)
+                if updates.wanted(one.title, one.category)]
+    return [paper(*one, updates_cn.subject(one.title, company.name))
+            for one in _on_cninfo(company, get, ANNOUNCED_SINCE, today, "fulltext") if updates_cn.wanted(one.title)]
+
+
+def _convert_update(source: str, url: str) -> tuple[str, int]:
+    return (updates_cn if url.startswith(CNINFO_FILES) else updates).convert(source, url)
+
+
+def _name_update(paper: Paper, body_md: str) -> tuple[str, str]:
+    return (updates_cn if paper.company.market == "cn" else updates).named(paper.title, body_md)
 
 
 # ---- 投资者关系活动记录表 ----------------------------------------------------------------------
 
 # 再早的不收：两三年前的一问一答，说的多半是已经过去的事。
 TALKED_SINCE = date(2024, 1, 1)
-_PAGE_SIZE = 30
-_MAX_PAGES = 20
 _HELD = re.compile(r"(20\d\d)\s*[年.\-/]\s*(\d{1,2})\s*[月.\-/]\s*(\d{1,2})|(20\d\d)(\d{2})(\d{2})(?!\d)")
 # 同一天有几份：「记录表（二）」「记录表-2」。
 _NTH = re.compile(r"(?:[（(]([一二三四五六七八九])[)）]|-(\d))$")
@@ -180,28 +231,14 @@ def _held(title: str, published: date) -> date:
 def find_relations(company: Company, get: Get, today: date) -> list[Paper]:
     """登在巨潮的投资者关系活动记录表，新的在前。"""
     found: list[Paper] = []
-    for page in range(1, _MAX_PAGES + 1):
-        rows = _rows(get(f"{CNINFO}/new/hisAnnouncement/query", {
-            "stock": f"{company.code},{company.org}", "tabName": "relation", "pageNum": page, "pageSize": _PAGE_SIZE,
-            "column": "szse", "plate": "", "category": "", "isHLtitle": "false",
-            "seDate": f"{TALKED_SINCE.isoformat()}~{today.isoformat()}",
-        }), "announcements")
-        for row in rows:
-            title, link = _clean(row.get("announcementTitle")), str(row.get("adjunctUrl") or "")
-            stamp, number = row.get("announcementTime"), str(row.get("announcementId") or "")
-            if not link.lower().endswith(".pdf") or not isinstance(stamp, (int, float)) or not number.isdigit():
-                continue
-            if _SLIDES.search(title):
-                continue
-            at = datetime.fromtimestamp(stamp / 1000, UTC)
-            held, nth = _held(title, at.astimezone(SHANGHAI).date()), _NTH.search(title)
-            which = f"，第{nth[1] or '一二三四五六七八九'[int(nth[2]) - 1]}份" if nth and nth[2] != "0" else ""
-            found.append(Paper(
-                company, f"{company.code}:{RELATIONS}:{number}",
-                f"{company.name}投资者问答（{held.year}年{held.month}月{held.day}日{which}）", title, at,
-                urljoin(CNINFO_FILES, link)))
-        if len(rows) < _PAGE_SIZE:
-            break
+    for one in _on_cninfo(company, get, TALKED_SINCE, today, "relation"):
+        if _SLIDES.search(one.title):
+            continue
+        held, nth = _held(one.title, one.at.astimezone(SHANGHAI).date()), _NTH.search(one.title)
+        which = f"，第{nth[1] or '一二三四五六七八九'[int(nth[2]) - 1]}份" if nth and nth[2] != "0" else ""
+        found.append(Paper(
+            company, f"{company.code}:{RELATIONS}:{one.number}",
+            f"{company.name}投资者问答（{held.year}年{held.month}月{held.day}日{which}）", one.title, one.at, one.link))
     return found
 
 
@@ -260,7 +297,7 @@ class Kind:
     fresh: Callable[[str, str], str] | None = None  # 正文、同一期财报的正文 → 财报里没写过的
     held: Callable[[str], date | None] | None = None  # 原件 → 里面写的是哪天
     format: str = FORMAT  # raw_meta.format。「markdown」的照平常的英文文章切段、排版、译成中文
-    title: Callable[[str, str], str] | None = None  # 我们起的标题、正文 → 看过正文以后的标题
+    named: Callable[[Paper, str], tuple[str, str]] | None = None  # 看过正文以后的标题，和列表里摆的那一句
 
 
 KINDS = {kind.name: kind for kind in (
@@ -269,8 +306,8 @@ KINDS = {kind.name: kind for kind in (
          fresh=annual.fresh),
     Kind(PROSPECTUS, 3, lambda company: company.market == "hk", find_prospectus,
          prospectus.convert, prospectus.lead, once=True),
-    Kind(UPDATE, 1, lambda company: company.market == "hk", find_updates, updates.convert, updates.lead,
-         title=updates.titled),
+    Kind(UPDATE, 2, lambda company: company.market in ("hk", "cn"), find_updates, _convert_update, updates.lead,
+         named=_name_update),
     # 沪市的不登在巨潮这一栏。
     Kind(RELATIONS, 1, lambda company: company.market == "cn" and company.code.startswith(("0", "3")), find_relations,
          relations.convert, relations.lead),

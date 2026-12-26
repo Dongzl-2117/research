@@ -762,6 +762,9 @@ def test_what_was_announced_between_two_reports_is_listed_apart(conn, client, to
                         f"{sold}{talk('公告')}", **told_of)
     probe = disclosed(conn, "公告（2026年1月14日，收到监管部门发出的调查通知书）", "update", date(2026, 1, 14),
                       "本公司收到监管部门发出的调查通知书。", lead="本公司收到监管部门发出的调查通知书")
+    lost = "公司计提存货减值准备合计9.31亿元，全部记在2025年第四季度，少了7.45亿元净利润"
+    written_off = disclosed(
+        conn, "公告（2026年1月12日，计提存货减值准备）", "update", date(2026, 1, 12), f"{lost}。", lead=lost)
     capsys.readouterr()
     assert in_their_words.main([]) == 0 and len(told["asked"]) == 1 and "要挑 0 家" in capsys.readouterr().out
     book = disclosed(conn, "招股书（2020年12月）", "prospectus", date(2020, 12, 1), f"## 业务\n\n{talk('招股书')}")
@@ -769,9 +772,10 @@ def test_what_was_announced_between_two_reports_is_listed_apart(conn, client, to
     tab = client.get(f"{page}?tab=filings").text
     listed = section(tab, 'id="news-h"')
     assert re.findall(r'class="issue-name" href="/articles/(\d+)">([^<]+)<', listed) == [
-        (str(quarter), "2026年第三季度最新业务状况"), (str(probe), "收到监管部门发出的调查通知书")]
-    # 标题就是头一句的，不再写一遍。
-    assert re.findall(r'class="issue-said">([^<]+)<', listed) == [told_of["lead"]]
+        (str(quarter), "2026年第三季度最新业务状况"), (str(probe), "收到监管部门发出的调查通知书"),
+        (str(written_off), "计提存货减值准备")]
+    # 标题差不多就是那一句的，不再写一遍；那一句说得更多的照摆。
+    assert re.findall(r'class="issue-said">([^<]+)<', listed) == [told_of["lead"], lost]
     assert re.findall(r'class="issue-name" href="/articles/(\d+)"', section(tab, 'id="others-h"')) == [str(book)]
     opened = client.get(f"/articles/{quarter}").text
     assert "公司在两份财报中间登的公告" in opened and "同比下跌45%至50%" in opened
