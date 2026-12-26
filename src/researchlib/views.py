@@ -115,6 +115,14 @@ def _as_about(value: dict) -> bool:
     return True
 
 
+_REASON_LABEL = re.compile(r"^理由\s*[：:]\s*")
+
+
+def _reason(value) -> str:
+    """作者给的理由。页面上前面印着「理由」，模型自己又写了一遍的去掉。"""
+    return _REASON_LABEL.sub("", str(value or "").strip())
+
+
 def _angles(value) -> list[dict]:
     raw = value.get("angles") if isinstance(value, dict) else None
     if not isinstance(raw, list):
@@ -129,7 +137,7 @@ def _angles(value) -> list[dict]:
         found.append(
             {
                 "judgment": judgment[:300],
-                "mechanism": str(item.get("mechanism") or "").strip()[:400],
+                "mechanism": _reason(item.get("mechanism"))[:400],
                 "stance": STANCES.get(str(item.get("stance") or "").strip(), ""),
                 "quote": str(item.get("quote") or "").strip()[:160],
             }
@@ -246,7 +254,7 @@ def parse_views(
         found[company_id] = {
             "about": True,
             "judgment": judgment[:300],
-            "mechanism": str(value.get("mechanism") or "").strip()[:400],
+            "mechanism": _reason(value.get("mechanism"))[:400],
             "stance": STANCES.get(str(value.get("stance") or "").strip(), "neutral"),
             "risks": _items(value.get("risks")),
             "falsifiers": _items(value.get("falsifiers")),
@@ -968,6 +976,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
     for row in rows:
         source = sources_by_id.get(row["source_id"])
         said_by = speakers.credit(row, source)
+        reason = _reason(row["mechanism"])
         stance = row["stance"] or ""
         moment, time_known = resolve_feed_instant(
             row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
@@ -991,7 +1000,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
                 "date": shown_date,
                 "published_at": moment,
                 "time_known": time_known,
-                "mechanism": speakers.in_name(row["mechanism"], row["speaker"]) if row["speaker"] else row["mechanism"],
+                "mechanism": speakers.in_name(reason, row["speaker"]) if row["speaker"] else reason,
                 "stance": stance,
                 "stance_label": STANCE_LABELS.get(stance, "") if stance != "neutral" else "",
                 "changed": False,

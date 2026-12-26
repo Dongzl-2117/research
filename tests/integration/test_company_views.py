@@ -124,6 +124,9 @@ def test_timeline_on_company_page(conn, settings, monkeypatch):
     # 第一条原句在原文里，留下并定位到段落；第二条对不上，丢掉。
     assert saved[0]["quote"] and saved[0]["chunk_ord"] is not None
     assert saved[1]["quote"] == "" and saved[1]["stance"] == "negative"
+    # 以前存进来的理由，有的自己又写了一遍「理由：」；页面上只印一遍。
+    conn.execute("UPDATE company_views SET mechanism = '理由：' || mechanism WHERE article_id = %s", (second["id"],))
+    conn.commit()
     with TestClient(create_app(settings)) as client:
         base = f"/companies/{company['id']}"
         # 概览：这位作者现在怎么看，最近的判断不用翻页就在。三页的标签上写着判断有几条。
@@ -135,6 +138,7 @@ def test_timeline_on_company_page(conn, settings, monkeypatch):
         page = client.get(base, params={"tab": "views"}).text
         assert 'id="views"' in page and "腾讯的广告还有提价空间" in page
         assert "推翻条件" in page and "广告加载率见顶" in page
+        assert page.count("<dt>理由</dt><dd>视频号把内容和交易接起来") == 2 and "理由：" not in page
         assert f'href="/articles/{ads["id"]}?chunk={saved[0]["chunk_ord"]}"' in page
         # 11-11 改版去掉了每条上的「看好 → 看淡」和「风险与反方」筛选；旧链接照样开到判断这一页，只是不再筛。
         assert "看好 → 看淡" not in page
