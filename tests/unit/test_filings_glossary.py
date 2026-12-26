@@ -255,6 +255,23 @@ def test_the_longest_term_wins_and_lookalikes_are_left_alone():
 
 
 @pytest.mark.parametrize("text, expected", [
+    ("The bank earned an ROE of 17% and an ROTCE of 20%.", ["ROE〔净资产收益率〕", "ROTCE〔有形净资产收益率〕"]),
+    ("Return on tangible common equity was 20% and return on common equity was 16%.",
+     ["Return on tangible common equity〔有形净资产收益率〕", "return on common equity〔净资产收益率〕"]),
+    ("Our return on invested capital was 13.4%.", ["return on invested capital〔投入资本回报率〕"]),
+    ("Return on average assets was 1.3%, a high return on capital.",
+     ["Return on average assets〔总资产收益率〕", "return on capital〔资本回报率〕"]),
+    ("Advertisers saw a higher ROI.", ["ROI〔投资回报率〕"]),
+    ("Purchases of property, plant and equipment were lower.",
+     ["Purchases of property, plant and equipment〔资本开支〕"]),
+])
+def test_each_kind_of_return_has_its_own_name(text, expected):
+    """分母不一样的几种回报率，一句里连着写的时候要分得开。"""
+    shown = annotated(text)
+    assert all(piece in shown for piece in expected), shown
+
+
+@pytest.mark.parametrize("text, expected", [
     ("We opened new warehouses this year.", "new warehouses〔新开门店〕"),
     ("We sell in 914 warehouses worldwide.", "914 warehouses〔仓储门店〕 worldwide"),
     ("Members shop at our membership warehouses.", "membership warehouses〔会员制仓储门店〕"),

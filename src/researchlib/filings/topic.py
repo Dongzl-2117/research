@@ -657,6 +657,8 @@ def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]], *,
     forms = [form for forms in words for form in forms]
     cells = row(line)
     if cells and cells.values:
+        if not any(char.isdigit() for value in cells.values for char in value):
+            return 0.0  # 「母公司在职员工的数量：-」
         # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。「研发人员占员工总数的
         # 比例」「应付职工薪酬……变动原因 员工数量下降」「Profit sharing bonus to employees」都没说有多少员工。
         name = cells.label.casefold()
@@ -664,7 +666,8 @@ def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]], *,
         if not money and label.endswith((*forms, *(form + "s" for form in forms))) and not _GIVEN_TO.search(label):
             return 0.8
         heads = " ".join((name, *cells.names)).casefold()
-        return 0.8 * ("占" not in name and mentions(heads, forms) and _A_COUNT.search(heads) is not None)
+        return (0.8 + 0.1 * bool(_IN_ALL.search(label))) * (
+            "占" not in name and mentions(heads, forms) and _A_COUNT.search(heads) is not None)
     folded = "" if footnote(line) else line[start:end].casefold()
     adding = any(_ADDED.search(form) for form in forms)  # 问的就是新开了多少家
     best = 0.0

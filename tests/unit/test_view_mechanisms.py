@@ -355,6 +355,18 @@ def test_coerce_view_keeps_real_judgment():
     assert got["mechanism"] == "时效"
 
 
+def test_a_reason_does_not_repeat_the_word_printed_before_it():
+    """页面上理由前面印着「理由」，模型有时自己又写一遍，点开就是「理由 理由：…」。句子中间的「理由」照留。"""
+    view = {
+        "judgment": "广告还有空间",
+        "mechanism": "理由：加载率低，最主要的理由是时长还在涨。",
+        "angles": [{"judgment": "支付守得住", "mechanism": "理由: 商户已经接好了"}],
+    }
+    found = parse_views(json.dumps({"腾讯": view}, ensure_ascii=False), {"腾讯": 1})[1]
+    assert found["mechanism"] == "加载率低，最主要的理由是时长还在涨。"
+    assert found["angles"][0]["mechanism"] == "商户已经接好了"
+
+
 def test_views_command_rejects_worker_counts_out_of_range():
     from researchlib.llm_batch import MAX_WORKERS
     from researchlib.views import main
