@@ -303,6 +303,9 @@ a.fb-name:hover { color: var(--accent); }
 .prose .ft :is(th, td) { min-width: 0; padding: .42em 0 .42em .8em; border: 0; border-bottom: 1px solid var(--line-soft); background: none; text-align: left; vertical-align: top; }
 .prose .ft tbody tr:last-child td { border-bottom: 0; }
 .prose .ft :is(thead tr:first-child th, tbody td):first-child { position: sticky; left: 0; min-width: var(--label); padding-left: 0; background: var(--cell); }
+/* 头一列只是序号的：它跟着滑走，留在原处的是后面的名称。 */
+.prose .ft.is-numbered :is(thead tr:first-child th, tbody td):first-child { position: static; min-width: 2.2em; padding-right: .5em; white-space: nowrap; }
+.prose .ft .name { position: sticky; left: 0; min-width: var(--label); padding-left: 0; background: var(--cell); }
 .prose .ft thead th { border-bottom-color: var(--line-strong); color: var(--ink-3); font-size: 12px; font-weight: 500; line-height: 1.4; vertical-align: bottom; }
 .prose .ft thead th { min-width: 2.9em; }
 .prose .ft .nw { white-space: nowrap; }
@@ -316,6 +319,7 @@ a.fb-name:hover { color: var(--accent); }
 .prose .ft .nil td { padding-block: .2em; color: var(--ink-4); font-size: 12px; }
 .prose .ft :is(.head, .nil) td > span { position: sticky; left: 0; }
 .prose .ft .sum td { border-bottom-color: var(--line-strong); color: var(--ink); font-weight: 600; }
+.prose .ft td.short { white-space: nowrap; }
 .prose .ft .mid { min-width: 6em; }
 .prose .ft .long { min-width: 13em; }
 .prose .ft .has-why > * { border-bottom: 0; }
@@ -325,7 +329,7 @@ a.fb-name:hover { color: var(--accent); }
 .prose .ft .again th { padding-top: 1em; border-bottom-color: var(--line-strong); color: var(--ink-3); font-size: 12px; font-weight: 500; vertical-align: bottom; }
 @media (max-width: 599px) { .prose .ft table { font-size: var(--size, 13.5px); } }
 .prose .ft tr.is-quoted { border-radius: 0; background: var(--amber-soft); box-shadow: none; }
-.prose .ft tr.is-quoted td:first-child { background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--cell); }
+.prose .ft tr.is-quoted td:is(:first-child, .name) { background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--cell); }
 
 /* 文章底下：写的时候和后来的财报。 */
 .filed li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; }

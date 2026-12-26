@@ -17,7 +17,12 @@ _ZHE = re.compile(r"(?<=[随沿味朝伴接靠绕顺])著(?![作名者称述])|(
 _QUOTES = str.maketrans({"「": "“", "」": "”", "『": "‘", "』": "’"})
 _DIGITS = {c: str(i) for i, c in enumerate("零一二三四五六七八九")} | {"〇": "0"}
 _YEAR = re.compile(
-    r"(?<![零〇一二三四五六七八九十百千万])([一二][零〇一九][零〇一二三四五六七八九]{2})(?=\s*(?:年|[/／╱]|財|财|$))")
+    r"(?<![零〇一二三四五六七八九十百千万])([一二][零〇一九][零〇一二三四五六七八九]{2})"
+    r"(?=\s*(?:年|[/／╱]|財|财|[上下]半年|全年|$))")
+# 「二零二三至二零二四年」「二零二三、二零二四及二零二五年」：只有末一个写着「年」，换好它再往前一个个换
+_YEAR_THEN = re.compile(
+    r"(?<![零〇一二三四五六七八九十百千万])([一二][零〇一九][零〇一二三四五六七八九]{2})"
+    r"(?=\s*(?:[至到及和與与、]|[-–—~～])\s*(?:19|20)\d\d(?!\d))")
 _MONTH_DAY = re.compile(
     r"(?<![零〇一二三四五六七八九十第])(十[一二]?|[一二三四五六七八九])月((?:[二三]?十)?[一二三四五六七八九]?)日")
 _YEAR_MONTH = re.compile(r"(?<=\d{4}年)(十[一二]?|[一二三四五六七八九])月")
@@ -71,6 +76,8 @@ def arabic_dates(text: str) -> str:
         return text
     text = _YEAR.sub(lambda m: "".join(_DIGITS[c] for c in m.group(1)), text)
     text = _YEAR_YEAR.sub(lambda m: "".join(_DIGITS[c] for c in m.group(1)), text)
+    while (earlier := _YEAR_THEN.sub(lambda m: "".join(_DIGITS[c] for c in m.group(1)), text)) != text:
+        text = earlier
     text = _MONTH_DAY.sub(
         lambda m: f"{_number(m.group(1))}月{_number(m.group(2))}日" if m.group(2) else m.group(), text)
     return _YEAR_MONTH.sub(lambda m: f"{_number(m.group(1))}月", text)

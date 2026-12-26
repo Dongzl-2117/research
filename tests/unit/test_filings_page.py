@@ -156,6 +156,32 @@ def test_columns_of_words_keep_room_for_a_few_characters():
     assert html.count('class="why"') == 1  # 末一列是说明，写到下面
 
 
+def test_a_few_characters_are_not_broken_one_to_a_line():
+    """「境外法人」四个字，在挤满十列的表里会折成四行。"""
+    rows = ["示例雨伞集团 | 境外法人 | 1,020", "示例雨具公司 | 国家 | 900"]
+    html = to_html(parse(table(["股东", "性质", "股数"], *rows)))
+    assert '<td class="short">境外法人</td><td class="num">1,020</td>' in html
+
+
+def test_the_names_stay_in_view_when_the_first_column_only_counts():
+    """前十名股东头一列是「序号」：往右滑的时候，留在左边的是股东名称。「合计」也写到名称那一列。"""
+    names = ["序号", "股东名称", "股东性质", *[f"第{i}季度" for i in range(1, 7)]]
+    figures = " | ".join(["1,234,567"] * 6)
+    html = to_html(parse(table(names, f"1 | 示例雨伞集团有限公司 | 境外法人 | {figures}",
+                               f"2 | 示例雨具有限公司 | 国家 | {figures}", f"合计 | | | {figures}")))
+    assert '<div class="ft is-numbered has-names" style="--label: 10.3em">' in html
+    assert '<th>序号</th><th class="name">股东名称</th>' in html
+    assert '<td>1</td><td class="name">示例雨伞集团有限公司</td>' in html
+    assert '<tr class="sum"><td></td><td class="name">合计</td>' in html
+
+
+@pytest.mark.parametrize("rows", [
+    ["1 | 1,020 | 900", "2 | 800 | 700"],  # 后面都是数，没有名称
+    ["1 | 示例雨伞集团 | 900", "乙类 | 示例雨具公司 | 700"]])  # 写着「序号」，底下夹着名字
+def test_other_tables_keep_their_first_column_in_view(rows):
+    assert "is-numbered" not in to_html(parse(table(["序号", "名称", "金额"], *rows)))
+
+
 def test_names_written_again_halfway_down_look_like_names():
     html = to_html(parse(table(
         ["", "营业收入", "营业成本"], "饮料 | 1,020 | 900", "分地区 | 营业收入 | 营业成本", "境内 | 800 | 700")))

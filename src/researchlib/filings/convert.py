@@ -21,7 +21,7 @@ from pathlib import Path
 from researchlib.filings.folded import Fold
 
 # 转换、挑章节、切段的规则改了，要让库里已有的重转一遍就加一：每天 22:10 的任务自己重转，不用手动跑。
-VERSION = 15
+VERSION = 16
 
 TIMEOUT_S = 300
 # 字库没带对照表的页取出来是乱码。整份里超过这个比例就不收。

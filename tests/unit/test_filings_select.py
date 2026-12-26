@@ -34,6 +34,8 @@ def kept(blocks, market: str = "cn", *, whole: bool = False) -> list[str]:
     ("截至二零二六年九月三十日止三個月", "截至2026年9月30日止三个月"),
     ("二〇二五年十二月三十一日", "2025年12月31日"),
     ("二零二五/二六年財年", "2025/26年财年"),
+    ("二零二三至二零二四年A級；二零二二、二零二三及二零二四年", "2023至2024年A级；2022、2023及2024年"),
+    ("二零二六上半年、二零二五全年", "2026上半年、2025全年"),
     ("第三季度收入隨著會員增加而上升", "第三季度收入随着会员增加而上升"),
     ("著作權", "著作权"),
     ("用於其一般經營，亦用於潛在投資", "用于其一般经营，亦用于潜在投资"),
@@ -273,6 +275,17 @@ def test_who_prepared_the_statement_is_dropped_but_its_date_and_unit_stay():
 def test_headings_with_nothing_under_them_are_dropped():
     blocks = [head("一、甲", 3), head("二、乙", 3), para("有内容。"), head("三、丙", 3)]
     assert [block.text for block in tidy(blocks)] == ["二、乙", "有内容。"]
+
+
+def test_a_small_title_printed_again_on_the_next_page_is_dropped():
+    """翻了页又印一遍的「(2) 按账龄披露 - 续」「分部资产（续）」，前面写过的不再写；前面没写过的留着。"""
+    rows = [["项目", "2026年", "2025年"], ["一年以内", "200", "100"]]
+    blocks = [para("(2) 按账龄披露"), para("单位：元"), grid(*rows),
+              para("(2) 按账龄披露 - 续", 3), para("单位：元", 3), grid(*rows),
+              para("分部资产（续）", 3), para("合计如下。", 3)]
+    tidied = tidy(blocks)
+    assert [block.text for block in tidied if block.kind == "p"] == ["(2) 按账龄披露", "分部资产（续）", "合计如下。"]
+    assert all("元" in block.table.rows[0][0] for block in tidied if block.kind == "t")
 
 
 def test_the_board_signing_at_the_end_is_not_a_heading():

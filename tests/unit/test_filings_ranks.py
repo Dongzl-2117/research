@@ -1,9 +1,12 @@
 """标题谁管谁：整份的标题放在一起，照印的样子、编号和名字分级。公司、数字都是编的。"""
 
+from dataclasses import replace
+
 import pytest
 
 from researchlib.filings.pdf import Block, Filing, Look, Table
 from researchlib.filings.ranks import Entry, filing_article, listing, ranked
+from researchlib.filings.select import tidy
 
 BODY = "本集团于报告期内的业务保持平稳，管理层会继续留意市场的变化。"
 
@@ -14,6 +17,11 @@ def head(text, em=12.0, *, page=2, bold=True, slant=False, ink=0, level=2, leads
 
 def say(text=BODY, *, page=2, em=9.0):
     return Block("p", page, text, look=Look(em, False, False, 0, False))
+
+
+def coloured(text, ink=0x5D2C6E, *, page=2, em=10.0):
+    """没加粗、印成标题那种颜色的一行。"""
+    return Block("p", page, text, look=Look(em, False, False, ink, False))
 
 
 def grid(*rows, page=2):
@@ -264,3 +272,82 @@ def test_the_name_of_a_tinted_box_does_not_close_the_section_it_sits_in():
                    head("甲牌", 12), say("甲牌的收入增长4.8%，线上卖得更好。"),
                    head("乙牌", 12), say("乙牌今年开了三十家新店。"))
     assert "甲牌的收入增长4.8%" in text and "乙牌今年开了三十家新店" in text and "人民币79.4亿元" in text
+
+
+# ---- 接着写的、换了颜色的、一层套一层的 ----------------------------------------------------------------
+
+
+def test_a_line_in_the_colour_of_the_titles_is_a_small_title():
+    """附注里「(a) 收入划分」没加粗，印成标题那种紫色：也是小标题，下面的「按产品划分」归它。日期、括起来的半句不是。"""
+    violet = 0x5D2C6E
+    text = article(head("财务报表附注", 20, ink=violet), say(), head("3. 收入及分部报告", 12, ink=violet), say(),
+                   coloured("(a) 收入划分"), say(), head("按产品划分", 9, slant=True), say(),
+                   coloured("(b) 分部报告"), say(), coloured("地区资料"), say(BODY + BODY),
+                   coloured("（2023年修订版）"), say(BODY + BODY), coloured("2026年3月5日"), say(BODY + BODY),
+                   coloured("以下各段说明"), say("见附注3。"))
+    assert "\n### 3. 收入及分部报告\n" in text
+    assert "\n#### (a) 收入划分\n" in text and "\n##### 按产品划分\n" in text and "\n#### (b) 分部报告\n" in text
+    assert "# 地区资料\n" in text
+    assert "\n\n（2023年修订版）\n" in text and "\n\n2026年3月5日\n" in text and "\n\n以下各段说明\n" in text
+
+
+def test_a_title_printed_again_on_the_next_page_is_written_once():
+    """翻过一页又印一遍「(b) 分部报告（续）」：不再写。它底下的归原来那一条，后面的「(c)」和「(b)」平级。"""
+    assert tree([head("财务报表附注", 20), say(), head("3. 收入", 12), say(), head("(a) 收入划分", 10), say(),
+                 head("(b) 分部报告", 10), say(), head("分部收入", 9, slant=True), say(),
+                 head("3. 收入（续）", 12, page=3), head("(b) 分部报告（续）", 10, page=3), say(page=3),
+                 head("分部资产", 9, slant=True, page=3), say(page=3), head("(c) 地区资料", 10, page=3), say(page=3),
+                 head("4. 其他收入", 12, page=3), say(page=3)]) == [
+        (1, "财务报表附注"), (2, "3. 收入"), (3, "(a) 收入划分"), (3, "(b) 分部报告"), (4, "分部收入"),
+        (4, "分部资产"), (3, "(c) 地区资料"), (2, "4. 其他收入")]
+
+
+def test_a_title_that_only_looks_like_the_next_page_of_another_stays():
+    """「（续）」前面那一条不在这一章里：照样写。"""
+    assert (1, "五年财务概要（续）") in tree([
+        head("业务回顾", 18), say(), head("五年财务概要（续）", 18, page=3), say(page=3)])
+
+
+def test_the_letter_i_after_h_is_a_letter():
+    """「(h) 资金管理」后面的「(i) 股份奖励计划」接着数字母，和它平级；「(j) 股息」底下的「(i)」才是罗马数字。"""
+    assert tree([head("附注", 18), say(), head("(g) 储备", 12), say(), head("(h) 资金管理", 12), say(),
+                 head("(i) 股份奖励计划", 12), say(), head("(j) 股息", 12), say(),
+                 head("(i) 本年度的股息", 12), say(), head("(ii) 上年度的股息", 12), say(),
+                 head("(k) 拟注销股份", 12), say()]) == [
+        (1, "附注"), (2, "(g) 储备"), (2, "(h) 资金管理"), (2, "(i) 股份奖励计划"), (2, "(j) 股息"),
+        (3, "(i) 本年度的股息"), (3, "(ii) 上年度的股息"), (2, "(k) 拟注销股份")]
+
+
+def test_the_same_small_titles_under_each_business_belong_to_it():
+    """「零售」「物流」底下都有「收入」「利润率」，印得一样大：归各自的那块业务。"""
+    names = ["零售", "收入", "利润率", "物流", "收入", "利润率"]
+    assert tree([head("分部业绩", 18), say(), *(block for name in names for block in (head(name, 12), say()))]) == [
+        (1, "分部业绩"), (2, "零售"), (3, "收入"), (3, "利润率"), (2, "物流"), (3, "收入"), (3, "利润率")]
+
+
+def test_a_name_used_in_another_chapter_does_not_hang_under_the_one_before_it():
+    """「甲牌」在业务回顾里也当过标题；词汇表里它前面那一条不管它。挨着印了两遍的同一个名字也不算。"""
+    words = ["电子商贸", "甲牌", "总成交额", "购股权计划", "购股权计划", "股东"]
+    assert tree([head("业务回顾", 18), say(), head("甲牌", 12), say(), head("乙牌", 12), say(),
+                 head("词汇", 18, page=9),
+                 *(block for word in words for block in (head(word, 12, page=9), say(page=9)))]) == [
+        (1, "业务回顾"), (2, "甲牌"), (2, "乙牌"), (1, "词汇"), *((2, word) for word in words)]
+
+
+def test_a_company_named_in_a_title_is_not_a_signature():
+    """单独一行公司名是落款；「联营公司投资－Example Sports, Inc.」是小标题。"""
+    names = ["联营公司投资－Example Sports, Inc.", "收购甲牌", "Example Sports, Inc."]
+    assert [text for _, text in tree([head("重大投资", 18, page=8), say(page=8), *(
+        block for name in names for block in (head(name, 14, page=9), say(BODY + BODY, page=9)))])] == [
+            "重大投资", *names[:2]]
+
+
+def test_the_deepest_title_is_kept_when_only_a_deeper_one_follows():
+    """级数分到底了，「(a) 捐赠支出」和它底下的「上半年」写成一样大：上面那个不能当成空标题去掉。"""
+    above = [block for name, em in (("财务报告", 24), ("附注", 20), ("关联方", 16), ("关联交易", 14))
+             for block in (head(name, em), say())]
+    figures = grid(["", "2026年", "2025年"], ["基金会", "2,500", "–"])
+    blocks = [*above, head("(a) 捐赠支出", 12), head("上半年", 10), figures, head("(b) 薪酬", 12), say()]
+    left = tidy(ranked([replace(block, at=at) for at, block in enumerate(blocks)], ()))
+    assert [(block.level, block.text) for block in left if block.kind == "h"][-3:] == [
+        (6, "(a) 捐赠支出"), (6, "上半年"), (6, "(b) 薪酬")]

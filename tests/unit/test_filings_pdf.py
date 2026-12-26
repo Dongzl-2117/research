@@ -51,6 +51,7 @@ from researchlib.filings.pdf import _join_tables as join_tables
 from researchlib.filings.pdf import _one_statement as one_statement
 from researchlib.filings.pdf import _page_blocks as page_blocks
 from researchlib.filings.pdf import _printed_twice as printed_twice
+from researchlib.filings.pdf import _side_names as side_names
 from researchlib.filings.pdf import _zone_blocks as zone_blocks
 from researchlib.filings.tally import tally
 
@@ -4341,3 +4342,92 @@ def test_long_english_names_over_the_units_are_names_too():
     found = [c for k, line in enumerate(lines) for c in row(100 + 12 * k + 10 * (k > 3), *line, rights=rights)]
     assert table_of(found, right=490).rows[0] == [
         "", *(f"{name} HK$ million {zh} 百万港元" for name, zh in zip(lines[0][1:], lines[2][1:], strict=True))]
+
+
+# ---- 挂在一边的字：悬着的编号、底下的附注、侧面的分类名 ------------------------------------------
+
+
+def test_numbers_hanging_beside_the_right_column_belong_to_it():
+    """右栏每段左边悬着「(i)」「(ii)」：是右栏的，不能留在左栏里。带括号的负数（「(35)」）不是编号。"""
+    found = []
+    for i in range(12):
+        found += chars(SENTENCE[i:i + 20], 50, 100 + 15 * i) + chars(SENTENCE[i + 5:i + 25], 320, 100 + 15 * i)
+    for i, mark in enumerate(("(i)", "(ii)", "(iii)")):
+        found += chars(mark, 292, 100 + 60 * i, em=8)
+    left, right = zones(found, [], [], [], [])
+    assert not any(c.c in "()" for c in left) and sum(c.c == "(" for c in right) == 3
+
+
+def test_notes_printed_across_under_two_columns_follow_the_left_one():
+    """左栏末一行是「附注：」，几条注从底下起横着写过两栏：跟着左栏读，不落到右栏末一节名下。"""
+    found = _two_column_page() + chars("附注：", 50, 256)
+    notes = [f"({n}) " + SENTENCE + SENTENCE[:6] for n in (1, 2, 3)]
+    for i, note in enumerate(notes):
+        found += chars(note, 50, 272 + 14 * i)
+    after = [c for i in range(3) for c in chars(SENTENCE[i:] + SENTENCE[:i + 6], 50, 360 + 15 * i)]
+    texts = ["".join(c.c for c in part) for part in zones(found + after, [], [], [], [])]
+    assert [text[:4] for text in texts] == [SENTENCE[:4], "(1) ", SENTENCE[5:9], SENTENCE[:4]]
+    assert "(3)" in texts[1]
+
+
+def test_a_date_in_brackets_does_not_take_the_next_item_with_it():
+    """「库存股份数目」上面一行的「（于二零二五年十二月三十一日）」自己说完了：下一项隔得开一点，另起一段。"""
+    lines = to_lines(chars("已发行股份数目", 50, 100) + chars("（于二零二五年十二月三十一日）", 50, 114)
+                     + chars("库存股份数目", 50, 136))
+    assert _joined(lines)[-1] == "库存股份数目"
+
+
+def test_a_sentence_cut_off_before_its_first_point_goes_on():
+    """「增长主要归因于」写满一行，下一行「(i) 持续优化……」接着说；上一行是小标题、是说完了的话，照样另起一段。"""
+    first = SENTENCE[:27] + "归因于"
+    texts = [first, "(i) " + SENTENCE[:26], SENTENCE[3:20] + "。"]
+    assert _joined(_prose(texts, pitch=15)) == ["".join(texts)]
+    whole = [SENTENCE[:29] + "。", *texts[1:]]
+    assert _joined(_prose(whole, pitch=15)) == [whole[0], "".join(whole[1:])]
+
+
+def test_a_name_that_goes_on_one_step_in_is_one_name():
+    """「中国企业所得税及其他税收」没写满，底下缩进一格写着「管辖区所得税 3,023」：整张表只有这一行缩进，是接着写的。
+    底下几行都缩进着的，是归它管的几项。"""
+    def named(*rest):
+        found = (row(100, "", "2025年", "2024年") + row(118, "按适用税率计算的名义税项", "5,100", "4,800")
+                 + chars("中国企业所得税及其他税收", 50, 134))
+        for i, (name, *values) in enumerate(rest):
+            found += row(148 + 14 * i, name, *values, x=60)
+        found += row(148 + 14 * len(rest), "递延税项", "(35)", "17")
+        return [cells[0] for cells in table_of(found).rows[1:]]
+
+    assert named(("管辖区所得税", "3,023", "2,551"))[1:] == ["中国企业所得税及其他税收管辖区所得税", "递延税项"]
+    assert "中国企业所得税及其他税收" in named(("当年计提", "3,023", "2,551"), ("以前年度", "12", "(8)"))
+
+
+def test_a_name_printed_beside_a_run_of_rows_goes_in_front_of_them():
+    """董事技能表侧面竖着居中的「技能、知识及 | 专业经验」，夹在两行行名的行距里：写成一行，放在它管的几行前面。"""
+    names = ("(a) 战略规划", "(b) 财务会计", "(c) 法律合规", "(d) 信息管理")
+    found = [c for i, name in enumerate(names)
+             for c in chars(name, 130, 100 + 20 * i) + chars("√", 300, 100 + 20 * i) + chars("√", 380, 100 + 20 * i)]
+    side = chars("技能、知识及", 50, 124) + chars("专业经验", 50, 136)
+    texts = [line.text for line in side_names(to_lines(found + side))]
+    assert texts == ["技能、知识及专业经验", *(f"{name}  √  √" for name in names)]
+    # 不在这几行正当中的，是别的话，不动
+    low = [line.text for line in side_names(to_lines(found + chars("附注", 50, 150)))]
+    assert low == [f"{names[0]}  √  √", f"{names[1]}  √  √", f"{names[2]}  √  √", "附注", f"{names[3]}  √  √"]
+
+
+def test_a_name_repeated_over_each_year_covers_the_columns_of_that_year():
+    """「2025年 | 2024年」底下印着两遍「占总额」，再底下是「销售 | 采购 | 销售 | 采购」：一遍管一年的两列。"""
+    rights = (200, 280, 380, 460)
+    found = [c for i, name in enumerate(("最大客户", "五大客户合计", "最大供应商", "五大供应商合计"))
+             for c in row(160 + 16 * i, name, *(f"{k + i}.{k + 2}%" for k in range(4)), rights=rights)]
+    for k, year in enumerate(("2025年", "2024年")):
+        found += chars(year, 205 + 180 * k, 100) + chars("占集团总额", 180 + 180 * k, 116)
+        found += chars("销售", 0, 134, right=200 + 180 * k) + chars("采购", 0, 134, right=280 + 180 * k)
+    table = table_of(found, right=470)
+    assert table.rows[0][1:] == [
+        f"{year} 占集团总额 {name}" for year in ("2025年", "2024年") for name in ("销售", "采购")]
+
+
+def test_a_space_on_the_page_is_remembered_by_the_letter_after_it():
+    """画册页上的方块不经过分行就拼字：空格记在后一个字母上，「Amer Sports」挤得再紧也分得开。"""
+    page = read_page(pdfium.PdfDocument(_pdf([[("Amer Sports", 50, 60)]])), 0)
+    assert "".join(c.c for c in page.chars if c.spaced) == "S"

@@ -321,12 +321,23 @@ def _wordy(part: Part, kinds: Sequence[str]) -> list[int]:
 
 
 def _roomy(part: Part, at: int, kind: str, wordy: bool) -> str:
-    """写字的列至少留多宽，免得挤成一个字一行：long 十三个字，mid 六个字。一格折两三行就写完的（「21.3%（2025年
-    上半年：21.9%）」）用 mid，手机上少一张要左右滑的表。"""
+    """写字的列至少留多宽，免得挤成一个字一行：long 十三个字，mid 六个字，short（「境外法人」）不折行。一格折两三行
+    就写完的（「21.3%（2025年上半年：21.9%）」）用 mid，手机上少一张要左右滑的表。"""
     if kind != "text":
         return kind
     longest = max((_size(row[at]) for row in part.rows if at < len(row)), default=0.0)
-    return "long" if wordy and longest >= 24 else "mid" if longest >= 6 else kind
+    return "long" if wordy and longest >= 24 else "mid" if longest >= 6 else "short" if longest >= 2 else kind
+
+
+_SERIAL = re.compile(r"\d{1,3}")
+
+
+def _numbered(part: Part, kinds: Sequence[str]) -> bool:
+    """头一列只是「序号」：左右滑的时候留在左边的该是后面那一列（股东、客户的名称）。"""
+    marks = [row[0] for row in part.rows if row and row[0]]
+    return (len(kinds) > 1 and kinds[0] in {"long", "mid", "short"} and any(map(_SERIAL.fullmatch, marks))
+            and re.match(r"序\s?号", part.columns[0]) is not None
+            and all(_SERIAL.fullmatch(mark) or _SUM.search(mark) for mark in marks))
 
 
 def _alone(row: Sequence[str]) -> str:
@@ -338,14 +349,16 @@ def _alone(row: Sequence[str]) -> str:
 def _fit(part: Part, kinds: Sequence[str], english: bool) -> tuple[float, float]:
     """手机上这张表用多大的字、行名那一列至少几个字宽。能整张放下就不用左右滑，放不下的字号写 0。"""
     rows = [row for row in part.rows if not _alone(row)]
+    named = 1 if "name" in kinds else 0  # 头一列是序号的，行名在它后面那一列
     # 英文的行名底下还配着中文，不照它自己的长短
-    name = _LABEL[1] if english else max((_size(row[0]) for row in rows if any(row[1:])), default=_LABEL[1])
+    name = _LABEL[1] if english else max((_size(row[named]) for row in rows if any(row[1:])), default=_LABEL[1])
     used, wide = (min(max(round(name + 0.3, 1), 4.0), width) for width in _LABEL)
     label = used
-    for at, kind in enumerate(kinds, 1):
+    used += 3.0 * named
+    for at, kind in enumerate(kinds[named:], named + 1):
         cells = [row[at] for row in rows if at < len(row)]
         widest = max((_size(cell) if _NUMBER.fullmatch(cell) else min(_size(cell), 9.0) for cell in cells), default=0.0)
-        used += 0.8 + (13.0 if kind == "long" else max(min(widest, 6.0), 1.8) if kind in {"text", "mid"}
+        used += 0.8 + (13.0 if kind == "long" else max(min(widest, 6.0), 1.8) if kind in {"text", "mid", "short"}
                        else max(widest, 2.6))
     size = next((size for size in _SIZES if used * size <= _SCREEN), None)
     return (size, label) if size else (0, wide)
@@ -374,6 +387,8 @@ def _table(index: int, part: Part, marked: set[tuple[int, int]], english: bool, 
     shown = replace(part, columns=part.columns[:said], rows=[row[:said] for row in part.rows]) if said else part
     kinds = [_roomy(shown, at, kind, at in wordy and width > 2)
              for at, kind in enumerate(kinds[:-1] if said else kinds, 1)]
+    if numbered := _numbered(shown, kinds):
+        kinds[0] = "name"
     size, label_width = _fit(shown, kinds, english)
     head, note = _thead(shown, kinds, english, roomy=size == 0)
     lines = table_lines(part)
@@ -402,12 +417,15 @@ def _table(index: int, part: Part, marked: set[tuple[int, int]], english: bool, 
         why = row[said] if said and said < len(row) else ""
         if not why and (alone := _alone(cells)):  # 「上述股东关联关系的说明｜（1）…」：一行只有一句长话，也写到下面
             cells, why = cells[:1], alone
+        if numbered and label and not _SERIAL.fullmatch(label) and not any(cells[1:2]):
+            cells = ["", label, *cells[2:]]  # 「合计」写在序号那一列的，挪到名称那一列
         body.append(_row(cells, kinds, added, f"{kind} has-why".strip() if why else kind, mark))
         if why:
             body.append(f'<tr{_of("why", mark)}><td colspan="{len(kinds) + 1}"><div>{escape(why)}</div></td></tr>')
     if said:
         note = [*note, f"每行下面写着{part.columns[said]}"]
-    plain = "" if part.rows and any(_AMOUNT_CELL.fullmatch(row[0]) for row in part.rows if row) else " has-names"
+    plain = " is-numbered has-names" if numbered else "" if part.rows and any(
+        _AMOUNT_CELL.fullmatch(row[0]) for row in part.rows if row) else " has-names"
     caption = f'<p class="ft-note">{page}{escape("，".join(note))}</p>' if note or page else ""
     small = f"; --size: {size}px" if size and size != _SIZES[0] else ""
     return (f'<div class="ft{plain}" style="--label: {label_width}em{small}">{caption}<div class="ft-scroll">'
@@ -424,7 +442,7 @@ def _row(row: Sequence[str], kinds: Sequence[str], added: str, kind: str, mark: 
     cells = [f"<{tag}>{escape(row[0]) if row else ''}{added}</{tag}>"]
     for at, column in enumerate(kinds, 1):
         text = row[at] if at < len(row) else ""
-        style = "num" if tag == "td" and column in {"text", "mid"} and _NUMBER.fullmatch(text) else column
+        style = "num" if tag == "td" and column in {"text", "mid", "short"} and _NUMBER.fullmatch(text) else column
         if style == "num" and _size(text) > 9 and not _NUMBER.fullmatch(text):
             style = "num words"  # 数的那一列里夹着一句话，折行
         cells.append(f"<{tag}{_of(style if style != 'text' else '')}>{escape(text)}</{tag}>")
