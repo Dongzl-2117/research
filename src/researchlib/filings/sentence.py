@@ -67,6 +67,11 @@ _OF_A_DEAL = re.compile(rf"(?=.*(?:{_DEALS}))"
 # 公司写明买下、持有的；没买成的（奈飞和华纳兄弟的合并协议）也是。
 _TOOK = re.compile("收购|并购|合并|入股|参股|控股|持股|持有|股[份权本]|权益|普通股|优先股|投资|子公司|全资|旗下")
 
+# 「花这么多钱建数据中心能赚回来吗」「AI 投入什么时候能回本」问的是回报，「为什么花这么多钱建数据中心」问的是这笔投资。
+_PAYS_BACK = re.compile("回本|回报|赚(?:得|不)?回来?|收得?回(?:成本|投资|来)|值不值|值得吗|划算|打水漂")
+_SPENDS = re.compile(
+    r"(?:花|投|砸|烧)[^，。？?！!]{0,6}?(?:钱|亿)|(?:投入|资本开支|投资)[^，。？?！!]{0,6}?(?:多|大|高)")
+
 Span = tuple[int, int]  # 从第几个字到第几个字
 
 
@@ -115,11 +120,27 @@ def things(
         first = [*(said[start:end] for start, end in products), *first]
     if re.search("[涨提降]价", said):  # 没讲过涨价的，看它平常怎么定价
         first.append("定价")
-    tries = [every, *first, *each[:_TRIES]]
+    tries = [*_worth_it(said, every, names), every, *first, *each[:_TRIES]]
     if _HOW_MUCH.search(said) and not (product or products) and all(
             any(at <= start and end <= to for at, to in ours) for start, end in nouns):
         tries += ["价格", "定价"]  # 「学习机卖多少钱」问的也是一样东西，不找
     return list(dict.fromkeys(filter(None, tries)))
+
+
+def _worth_it(said: str, every: str, names: Iterable[str]) -> list[str]:
+    """问花的钱能不能赚回来、为什么花这么多的，照什么去找，照先后。替这家公司挑过讲回报、讲这笔投资的那一处才有：
+    别的公司照「回本」去找，找来的是「购回本公司股份」。"""
+    calls = {call for name in names for call in name.split("、")}
+    thing = " ".join(word for word in every.split() if not _PAYS_BACK.fullmatch(word))
+
+    def of(side: str, alone: str) -> list[str]:  # 「建数据中心能赚回来吗」找「数据中心 回报」，没说是哪一样的找「回本」
+        if thing and any(call.endswith(f"的{side}") for call in calls):
+            return [thing if side in thing else f"{thing} {side}"]
+        return [alone] if alone in calls and not thing else []
+
+    if _PAYS_BACK.search(said):
+        return [*of("回报", "回本"), *of("投资", "资本开支")]
+    return of("投资", "资本开支") if _SPENDS.search(said) else []
 
 
 def _dear(said: str) -> list[str]:
