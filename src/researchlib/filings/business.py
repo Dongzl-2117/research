@@ -276,8 +276,10 @@ def answers(said: str, things: str, text: str) -> bool:
 
     「淘宝的竞争对手」照「淘宝」找来的，要写到竞争；「高德怎么赚钱」找来的，要说钱怎么来；「可灵能不能赚到钱」，写着收了多少
     也算。只说了它是什么的，答不上。问的是价格（sentence.on_price），找来的又不是照价格、照护城河找的，要写到价钱；「凭什么比别人
-    便宜」照「便宜」找来的，答的就是凭什么。
+    便宜」照「便宜」找来的，答的就是凭什么。「持有多少西方石油」「收购库卡」照那一家找来的，要写明买下、持有。
     """
+    if sentence.on_a_deal(said.replace(things, " ")) and not sentence.tells_a_deal(text):
+        return False
     wanted = asked(said)
     if sentence.on_price(things):
         wanted = tuple(one for one in wanted if one is not STRENGTHS)

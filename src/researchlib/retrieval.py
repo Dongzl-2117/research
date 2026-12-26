@@ -1992,6 +1992,10 @@ def in_its_words(
             shortly = analyze(conn, f"{query.companies[0]['name_zh']} {things}", (), company_rows=company_rows)
             found = [one for one in in_its_words(conn, shortly, scope, official, again=False) or ()
                      if business.answers(said, things, _first_shown(one))]
+            if not found and sentence.on_a_deal(said.replace(things, " ")):
+                # 「英伟达投资OpenAI」：专讲 OpenAI 的那一处说的是它买多少算力，写着入股的是讲对外投资的那一处。
+                found = _kept_about(conn, query.companies[0], named([(1.0, [things])], things), things,
+                                    _papers_of(conn, query.companies, scope, official, QUOTED_FROM), deals=True)
             if found and not found[0].passing:
                 return found
             own = own or found
@@ -2032,7 +2036,8 @@ def _things_in(conn, query: Query, said: str, company_rows: list[dict]) -> list[
     names = [one["name"].partition("：")[2]
              for one in on_subjects.of(conn, int(company["id"]), {on_subjects.PARTS}) or ()]
     pieces, called = _segment(conn, said), _by_product(query, company_rows)
-    if found := sentence.things(said, pieces, names, ours, subject, product=bool(called)):
+    outside = [span[:2] for span in brands.named(said)]
+    if found := sentence.things(said, pieces, names, ours, subject, outside, product=bool(called)):
         # 「阿里云的竞争对手」：公司讲对手的那一处写的是「云计算」。
         return found + (sentence.things(cut, _segment(conn, cut), names, (), subject)[:1] if cut and subject else [])
     return called[:1] if sentence.asks(said, pieces) else []
@@ -2320,11 +2325,11 @@ def _under_its_name(conn, query: Query, thing: str, said: str, papers: Iterable[
 def _kept_about(
     conn, company: Mapping, groups: Groups, said: str, papers: Iterable[dict], *, moves: bool = True,
     tables: Sequence[str] = (on_subjects.TABLE, in_their_words.TABLE, on_theses.TABLE),
-    called: bool = False,
+    called: bool = False, deals: bool = False,
 ) -> list[Fragment]:
     """这家公司挑好存着的原话里，讲问的那样东西的，一段，最多两处。papers 是可以摘自哪几份文件，said 是问的那几个字。
     讲哪一项收入、利润多了少了多少的，有别的就不用；moves 为假是一处也不要，后面跟着的就是数。called 是只要小标题就叫它
-    的（「业务：员工」）。
+    的（「业务：员工」），deals 是只要写明了买下、持有的（sentence.tells_a_deal）。
 
     有三处存着：替怎么赚钱这五样和几块大的业务挑的、公司页的「公司自述」、论点下面的「公司说」。都是模型通读财报挑出来、逐字
     核过的，英文的配着中文：美股年报没有中文的小节可摆，靠的是这几处。讲风险的不拿，没问风险。
@@ -2360,7 +2365,8 @@ def _kept_about(
             written = product and not about and business.mentions(text, things) and all(
                 any(brands.counter(name)(text, text.lower()) for name in names) for names in outside)
             if one["article_id"] in articles and one["name"] != RISKS.name and (
-                    near == 0 if called else about or written) and (moves or not moved):
+                    near == 0 if called else about or written) and (moves or not moved) and (
+                    not deals or sentence.tells_a_deal(text)):
                 if near == 2 and at is not None:
                     near = 1  # 「业务：EUV光刻机」，原话一上来就在讲 EUV
                 part = on_subjects.subject(one["name"])

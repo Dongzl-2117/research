@@ -56,27 +56,41 @@ _HOW_MUCH = re.compile(
     r"多少钱一(?!共)|一(?:个?[年月]|[个张辆台部杯瓶斤次份单晚])[^，。？?！!赚挣亏花烧投]{0,2}多少钱|[卖收]多少钱")
 _UP = re.compile("[涨提升]价|贵|定价权|(?:价格|批价)[^，。？?！!]{0,6}?[涨升高]")
 _MOAT = "护城河"
+# 「收购」「投资」是做了什么，不是哪一样东西：「谷歌为什么收购 Intersect」光拿「收购」去找，找来的是收购 Wiz。
+_DEEDS = frozenset(("收购", "并购", "投资"))
+# 问买下、入股了哪一家的：「持有多少西方石油」「收购库卡花了多少钱」「西方石油 持股」。去掉那一家的名字，剩下的只有这
+# 几种字的才算，「收购库卡以后呢」不是。
+_DEALS = "收购|并购|买下|入股|参股|控股|持股|持有|投资|投了|子公司|股[份权票]?"
+_OF_A_DEAL = re.compile(rf"(?=.*(?:{_DEALS}))"
+                        rf"(?:{_DEALS}|比例|多少|几成|现在|目前|一共|[占还花用钱的了在里有是吗呢\W_])++", re.S)
+# 公司写明买下、持有的；没买成的（奈飞和华纳兄弟的合并协议）也是。
+_TOOK = re.compile("收购|并购|合并|入股|参股|控股|持股|持有|股[份权本]|权益|普通股|优先股|投资|子公司|全资|旗下")
 
 Span = tuple[int, int]  # 从第几个字到第几个字
 
 
 def things(
     said: str, pieces: Sequence[tuple[str, str]], names: Sequence[str] = (), ours: Iterable[Span] = (),
-    subject: Iterable[Span] = (), *, product: bool = False,
+    subject: Iterable[Span] = (), outside: Sequence[Span] = (), *, product: bool = False,
 ) -> list[str]:
     """said（去掉公司名的一句话）里问的几样东西，写成几种关键词，照这个先后去找：先是都写上的，再是认得的一样一样来。
 
     「星巴克在中国为什么要找合作伙伴」：「中国 合作伙伴」，再是「中国」。不是一句话的、没有问哪一样的，是空的。pieces 是
     切出来的（字, 词性），照先后；names 是替这家公司挑好的几块业务的名字；ours 是另外认出来的产品名在哪；subject 是问
-    对手、护城河、战略、风险的那几个字在哪，「理想和蔚来的护城河」先找「理想 护城河」，再找「护城河」。product：公司名
-    写的是它的一样产品（「iPhone 卖多少钱」），公司怎么给别的东西定价答不上。
+    对手、护城河、战略、风险的那几个字在哪，「理想和蔚来的护城河」先找「理想 护城河」，再找「护城河」。outside 是外面的
+    公司在哪。product：公司名写的是它的一样产品（「iPhone 卖多少钱」），公司怎么给别的东西定价答不上。
+
+    问买下、入股了哪一家的（on_a_deal），不是一句话也算，就找那一家。
     """
-    if not asks(said, pieces):
-        return []
+    text, names = said.casefold(), [name.casefold() for name in names]
     words, subject, ours = _placed(said, pieces), list(subject), list(ours)
+    bought = [said[start:end] for start, end in (*ours, *_named_in(text, (), names), *outside)
+              if on_a_deal(f"{said[:start]} {said[end:]}")]
+    if bought or not asks(said, pieces):
+        return bought[:1]
     products = _whole(said, ours)
     # 一样一样来的时候，这家公司自己的在前：「美的收购库卡值不值」先找库卡。
-    ours = _whole(said, [*ours, *_named_in(said.casefold(), words, [name.casefold() for name in names])])
+    ours = _whole(said, [*ours, *_named_in(text, words, names)])
     known = _whole(said, [found.span() for rule in (_PLACES, _BUSINESSES) for found in rule.finditer(said)])
     # 「资本开支」只拿「资本」去找，找来的是客户买系统的「资本性采购」。
     known += [(one.start, one.stop) for one in metric.spans(said)]
@@ -90,8 +104,9 @@ def things(
     # 「茶π怎么样」问的不是茶；「阿里云」是一种云。
     known = [(start, end) for start, end in known if not any(at <= start and end < to for at, to in products)]
     price = _whole(said, [found.span() for found in _PRICES.finditer(said)])
-    every = _written(said, [*subject, *ours, *known, *nouns, *price])
-    each = [said[start:end].strip() for spans in (ours, known) for start, end in _joined(spans)]
+    every = _written(said, [*subject, *ours, *known, *nouns, *outside, *price])
+    each = [said[start:end].strip() for spans in (ours, known, outside) for start, end in _joined(spans)]
+    each = [one for one in each if one not in _DEEDS or every.endswith(one) and " " not in every]  # 「股票投资」
     if subject:
         each = [_written(said, [*subject, *ours, *known]), *each]
     first = [*(said[start:end] for start, end in price), *_dear(said), *_moved(said)]
@@ -118,6 +133,16 @@ def _moved(said: str) -> list[str]:
     if _ON_THE_STOCK.search(said):
         return []
     return ["降价", "定价"] if _FELL.search(said) else ["涨价", "定价"] if _ROSE.search(said) else []
+
+
+def on_a_deal(rest: str) -> bool:
+    """问买下、入股了哪一家的（_OF_A_DEAL），rest 是去掉了那一家的名字的。"""
+    return _OF_A_DEAL.fullmatch(rest) is not None
+
+
+def tells_a_deal(text: str) -> bool:
+    """原话里写明了买下、持有。"""
+    return _TOOK.search(text) is not None
 
 
 def asks_price(said: str) -> bool:

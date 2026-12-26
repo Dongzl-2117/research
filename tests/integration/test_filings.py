@@ -1663,6 +1663,35 @@ def test_an_outside_company_gets_the_passage_that_names_it(conn, site, settings)
     assert own("泡泡玛特 乐高") == [joint] and own("泡泡玛特 万代") == [rival]
 
 
+def test_what_it_bought_is_answered_only_by_what_it_says_of_the_deal(conn, site, settings):
+    """「泡泡玛特持有多少万代」问的是一个数，也摆公司写明持有的那一处，专讲万代的那一处说的是别的事也一样；只说了是对手的
+    不摆。「为什么收购美泰」没写过的空着，不拿它讲收购另一家的来顶。"""
+    does = "公司主要从事潮流玩具的设计和销售，盲盒放在自营门店里卖。"
+    holds = "公司看好拼装玩具，年内在公开市场上买入，持有万代12%的股份，往后两家会一起开发新品。"
+    bought = "公司完成了对孩之宝的收购，工厂和门店并到一起，省下一份租金。"
+    pays = "万代把动画形象授权给公司做成盲盒，每卖出一只，公司付给对方一笔授权费。"
+    rival = "做玩具的公司越来越多，抢的是同一批客人和商场里的几个好位置，走得最近的对手有乐高。"
+    _annual_that_tells(site, 业务情况="\n\n".join((does, holds, bought, pays)), 竞争力分析=rival)
+    site.crawl(conn)
+    year = "2025-12-31:FY"
+    picked = [("生意", year, does), ("对手", year, rival), ("业务：拼装玩具", year, holds),
+              ("业务：收购、孩之宝", year, bought)]
+    _pick(conn, "泡泡玛特", *picked)
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    for words in ("泡泡玛特持有多少万代", "泡泡玛特还持有万代多少股份", "泡泡玛特 持股 万代", "泡泡玛特收购万代"):
+        assert own(words) == [holds], words
+    assert own("泡泡玛特收购孩之宝") == own("泡泡玛特为什么收购孩之宝") == own("泡泡玛特的收购") == [bought]
+    for words in ("泡泡玛特持有多少乐高", "泡泡玛特收购乐高", "泡泡玛特为什么收购美泰"):
+        assert not own(words), words
+
+    _pick(conn, "泡泡玛特", *picked, ("业务：万代、授权", year, pays))
+    assert own("泡泡玛特 万代") == [pays]
+    assert own("泡泡玛特持有多少万代") == own("泡泡玛特 持股 万代") == [holds]
+
+
 def test_a_charge_or_a_product_gets_the_passage_that_tells_of_it(conn, site, settings):
     """「泡泡玛特的特许权使用费」只问一笔钱，摆公司讲怎么赚钱时写到它的那一处；「LABUBU 怎么赚钱」，产品登记成了公司的
     别名，摆讲它的那一处，不摆整家公司的；「多少钱一个」先看公司怎么写价钱，没写的空着，不拿利润表顶。"""
