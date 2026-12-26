@@ -54,6 +54,7 @@ def test_a_title_that_names_the_product_is_about_the_company():
 
 @pytest.mark.parametrize("title", [
     "0.02 复制打开抖音，看看【王小明的作品】", "分享一条今日头条链接", "这个抖音视频链接你看看",  # 分享出来的一条链接
+    "外卖市场还有多大 - 今日头条",  # 标题末尾的网站名
     "豆包：这道菜怎么做",  # 贴出来的一段回答
     "预算可灵活调整", "山姆大叔的新关税", "山姆·奥特曼谈算力", "山姆奥特曼谈算力",
     "金元宝还能不能买", "提高德国的关税", "高德纳的预测", "板上钉钉的事", "钉钉子精神", "普通义务教育的学位",
@@ -130,11 +131,11 @@ def test_the_article_list_shows_where_the_product_is_written():
     assert mention_spans(alone, "随记", "没有别的。", "") == ("没有别的。", [])
 
 
-def test_the_paragraphs_to_read_first_know_the_products():
+def test_the_paragraphs_to_read_first_are_counted_by_name_only():
+    # 数上产品名，讲视频号、讲拼多多的文章会排到字节跳动、阿里「先读这几篇」的最前面。
     company = next(row for row in ROWS if row["name_zh"] == "字节跳动")
     found = re.compile(company_regex(company), re.IGNORECASE)
-    assert found.search("讲抖音的广告") and found.search("tiktok's ads") and not found.search("TikTokers")
-    assert not re.search(company_regex({**company, "alias_rules": {}}), "讲抖音的广告")
+    assert found.search("字节跳动的广告") and found.search("bytedance's ads") and not found.search("抖音的广告")
 
 
 def test_passing_mentions_by_name_stay_passing():

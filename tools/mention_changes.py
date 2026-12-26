@@ -50,8 +50,8 @@ def changes(conn) -> tuple[list[dict], dict[str, tuple[Counter, Counter]]]:
         cursor.execute(
             f"""
             SELECT a.id, a.title, a.body_md, a.body_text, a.ocr_text, a.duplicate_of, a.source_id, a.raw_meta,
-                   {visible_sql("a")} AND {site_visible_sql("a")} AS shown
-            FROM articles a ORDER BY a.id
+                   s.enabled AND {visible_sql("a")} AND {site_visible_sql("a")} AS shown
+            FROM articles a JOIN sources s ON s.id = a.source_id ORDER BY a.id
             """
         )
         for article in cursor:
