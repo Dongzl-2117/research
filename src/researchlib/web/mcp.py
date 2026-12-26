@@ -286,7 +286,8 @@ def _answer_for_tool(payload: dict, base: str) -> dict:
                 "chunk": item.get("ord"),
                 "title": item.get("title"),
                 "heading": item.get("heading") or None,
-                **speakers.named(item.get("author"), item.get("guest") or "", bool(item.get("alone"))),
+                **speakers.named(
+                    item.get("column") or item.get("author"), item.get("guest") or "", bool(item.get("alone"))),
                 "quoted": item.get("quoted") or [],
                 "source": item.get("source"),
                 "date": item.get("date"),

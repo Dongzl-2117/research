@@ -1074,7 +1074,7 @@ tbody tr:hover td { background: var(--accent-softer); }
     position: sticky;
     top: 0;
     z-index: 30;
-    margin: 0 -16px;
+    margin: 0 -16px 10px;
     padding: 0 10px;
     border-bottom: 1px solid var(--line-soft);
     background: color-mix(in srgb, var(--bg) 95%, transparent);
@@ -1828,6 +1828,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 .block-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; margin: 24px 0 8px; }
 .block-head h2 { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 19px; font-weight: 600; letter-spacing: .02em; }
 .block-note { margin: 0; color: var(--ink-4); font-size: 12.5px; }
+.column-note { margin: -2px 0 10px; color: var(--ink-4); font-size: 12.5px; }
 
 .brief-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 12px; }
 .brief { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 16px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }

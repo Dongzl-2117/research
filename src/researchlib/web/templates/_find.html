@@ -34,7 +34,7 @@
 {# 谁说的。采访里受访的人说的，先写他，后面写是谁的访谈；作者的提问也摆出来了的，写成「某某 访谈 某某」。
    整段引了别人的，后面写「文中引自某某」。 #}
 {% macro by(item) %}
-{%- set author %}<a href="/authors/{{ item.author | urlencode }}">{{ item.author }}{% if item.guest and item.alone %} 访谈{% endif %}</a>{% endset -%}
+{%- set author %}<a href="/authors/{{ item.author | urlencode }}">{{ item.column or item.author }}{% if item.guest and item.alone %} 访谈{% endif %}</a>{% endset -%}
 {%- if item.guest and item.alone %}<strong>{{ item.guest }}</strong>{{ author }}{% elif item.guest %}{{ author }}<span>访谈</span><strong>{{ item.guest }}</strong>{% else %}{{ author }}{% if item.quoted %}<span>{{ item.quoted }}</span>{% endif %}{% endif -%}
 {% endmacro %}
 

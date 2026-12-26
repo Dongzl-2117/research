@@ -3,7 +3,7 @@
 <li id="c-{{ item.n }}" tabindex="-1">
   {% if item.withheld %}<h3>{{ item.title }}</h3>{% else %}
   <h3><a href="{{ item.url }}">{{ item.title }}</a></h3>
-  <small>{{ item.author }} · {{ item.date }}{% if item.heading %} · {{ item.heading | truncate(40, true, "……", 0) }}{% endif %}</small>
+  <small>{{ item.column or item.author }} · {{ item.date }}{% if item.heading %} · {{ item.heading | truncate(40, true, "……", 0) }}{% endif %}</small>
   {% if open %}<p class="said">{{ item.text | highlight_full(terms) }}</p>
   {% else %}<details><summary>看这一段</summary><p class="said">{{ item.text | highlight_full(terms) }}</p></details>{% endif %}
   {% if mark %}<button class="mark{% if item.marked %} is-on{% endif %}" type="submit" name="mark" value="{{ item.key }}:{{ item.n }}" aria-pressed="{{ 'true' if item.marked else 'false' }}">{{ "已标不相关" if item.marked else "不相关" }}</button>{% endif %}

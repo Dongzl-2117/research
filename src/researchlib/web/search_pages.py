@@ -35,6 +35,7 @@ from researchlib import (
     ask_wait,
     asked_when,
     by_title,
+    bylines,
     embeddings,
     quote_blocks,
     readable,
@@ -386,6 +387,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
          for f, _shown in laid],
         by_id, zone,
     )
+    columns = bylines.names(conn, titles)
     asides = ""
     if inside:
         count = f"{found.total} 处"
@@ -402,6 +404,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
         "view": "passage",
         "passages": [
             said(fragment, shown, titles[fragment.article_id], by_id[fragment.source_id], zone, voice, credit,
+                 column=columns.get(fragment.article_id, ""),
                  more="" if inside else "/search?" + _query_string(**{**base, "article": fragment.article_id}))
             for (fragment, shown), voice, credit in heard
         ],
@@ -766,13 +769,15 @@ def _told_once(laid: list, lay, groups=()) -> list:
 
 def said(
     fragment, shown: readable.Shown, title: str, source, zone: str, voice: tuple[str, bool] = ("", False),
-    credit: quote_blocks.Credit = quote_blocks.OWN, *, more: str = "",
+    credit: quote_blocks.Credit = quote_blocks.OWN, *, column: str = "", more: str = "",
 ) -> dict:
-    """一段原文排成页面上的样子。voice 是采访里谁说的（speakers.told_by），credit 是哪几行是引来的（quote_blocks）。"""
+    """一段原文排成页面上的样子。voice 是采访里谁说的（speakers.told_by），credit 是哪几行是引来的（quote_blocks），
+    column 是另成一栏的那一栏的名字（bylines）。"""
     stored, filing = fragment.published_at, source.kind in OFFICIAL_KINDS
     return {
         "url": fragment.url,
         "author": source.author,
+        "column": column,
         "guest": voice[0],
         "alone": voice[1],
         "date": format_date(stored, zone) if stored else "",
@@ -1059,12 +1064,14 @@ def _places(conn, sources, query, text: str, scope) -> list[dict]:
 def _titled(conn, settings, sources, query, scope, typed: str) -> list[dict]:
     """照着标题来找的，是哪一篇（by_title）。typed 是读者打的原样。"""
     by_id = _source_map(sources)
+    found = by_title.find(conn, query, typed, scope, sources) if query else []
+    columns = bylines.names(conn, [row["id"] for row in found])
     return [
         {
             "title": row["title"],
             "href": f"/articles/{row['id']}",
-            "author": by_id[row["source_id"]].author,
+            "author": columns.get(row["id"]) or by_id[row["source_id"]].author,
             "date": format_date(row["published_at"], settings.display_timezone),
         }
-        for row in (by_title.find(conn, query, typed, scope, sources) if query else [])
+        for row in found
     ]
