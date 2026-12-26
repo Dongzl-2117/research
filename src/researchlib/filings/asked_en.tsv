@@ -63,6 +63,7 @@
 客户端	client
 芯片 半导体	chip/semiconductor
 晶圆	wafer
+光刻机	lithography systems
 自研芯片 定制芯片	custom silicon/custom chip/custom accelerator/asic/tpu/in-house chip/proprietary chip
 内存	memory
 存储	storage/memory
@@ -112,6 +113,7 @@
 蛋白 蛋白质	protein
 口味	flavor
 咖啡	coffee
+果汁	juice
 服装	apparel
 鞋 鞋类	footwear
 医疗 健康	health
@@ -152,6 +154,8 @@
 价格 定价 涨价 提价	pric
 促销 折扣	promotion/discount/markdown
 销量	volume/deliveries/units
+出货量	shipment/we shipped
+产量	we produced
 库存 存货	inventor
 周转	turnover/turns
 用户	user
@@ -213,5 +217,7 @@
 印度	india
 欧洲	europe/emea
 亚太	asia pacific
+北美	north america
+拉美	latin america
 国际	international
 海外 境外	overseas/outside the u/outside of the u/non-u.s./international sales/international segment/international net/international total/international revenue/international operations

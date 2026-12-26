@@ -2056,8 +2056,11 @@ def in_its_words(
     if again and own == [] and (fee := business.fee(said)):  # 「美团抽成多少」没报这个数，说了是谁付、按什么付
         own = _kept_about(conn, query.companies[0], named([(1.0, [fee])], fee), said,
                           _papers_of(conn, query.companies, scope, official, QUOTED_FROM))
-    # 公司没报这个数的（「李宁服装利润」），它的文件里碰巧写着这几个字的那几段往后放，作者写的在前。
-    return None if number and own == [] else own
+    # 公司没报这个数的（「李宁服装利润」），它的文件往后放，作者写的在前。还问了为什么、说明什么的不算：答案不是一个数。
+    return None if number and own == [] and not (asks_why(said) or _MEANS.search(said)) else own
+
+
+_MEANS = re.compile("(?:说明|意味|代表|反映)[了着]?(?:什么|啥)")
 
 
 def _in_america(one: Fragment, asked: str) -> bool:
@@ -2395,7 +2398,7 @@ def _reported_in(
     found = asked(f"{said} {paper}", _today())
     part = _part(query, found.part if found else said)
     if part and all(forms[0] == "数量" for _weight, forms in part) and plain.reported(said) == said:
-        return []  # 「伊利一年卖多少奶」只认出「多少」，找来的是研发人员的数量
+        return []  # 「伊利一年收多少奶」只认出「多少」，找来的是研发人员的数量
     others = {number for _start, _end, number in cached_matcher("aho", company_rows).spans(query.raw)} - {this}
     named = replace(query, raw=f"{_unnamed(query.raw, company_rows, others)} {paper}")
     ahead, within = _filings_ahead(conn, named, scope, official, company_rows, alone=False)
@@ -2985,16 +2988,17 @@ def _others(query: Query, left: str) -> list[list[str]]:
     return told
 
 
-def _listed(query: Query, part: str, rows: list[dict], groups: Groups, left_out: Collection[str] = ()) -> Groups:
+def _listed(query: Query, part: str, rows: list[dict], groups: Groups, left_out: Collection[str] = (),
+            instead: Groups = ()) -> Groups:
     """读者照着这份财报的表写了一项的名字（「其他应收款」），照这个名字找，不切成几个词。rows 是它的各段，left_out 是
-    不找的几个词。"""
+    不找的几个词，instead 是换成了哪几个词去找。"""
     names, left = listed(rows, query.raw, part)
     if not names:
         return groups
     most = max((weight for weight, _forms in groups), default=1.0)
     # 没有再问别的，就只找这个名字：「外汇换算差异」里的「差异」还带出了「区别」「不同」。「有多少短期借款」不是数个数。
     others = [group for group in _part(query, left) if group[1][0] not in {"数量", *left_out}] if left.strip() else []
-    return about([*((most, forms) for forms in names), *others])
+    return about([*instead, *((most, forms) for forms in names), *others])
 
 
 def _and_the_report(wanted: list[dict], articles: list[dict]) -> list[dict]:
@@ -3020,9 +3024,12 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
     """
     filings, why, asked = list(filings), asks_why(query.raw), _way_asked(query)
     # 「核心本地商业收入占比」没报占比，少找它一样（plain.sold）：照表里的名字重新切词的时候，不再把它找回来。
-    kept = [forms[0] for _weight, forms in groups]
-    left_out = {forms[0] for _weight, forms in _part(query, found.part) if not any(forms[0] in one for one in kept)}
-    told = (_telling(rows, _listed(query, found.part, rows, groups, left_out), found, why, asked) for rows in filings)
+    # 「iPhone 销量」改找出货量（plain.delivered）的，出货量要一直带着：只剩「iPhone」，找来的是它卖了多少钱。
+    before, kept = _part(query, found.part), [forms[0] for _weight, forms in groups]
+    left_out = {forms[0] for _weight, forms in before if not any(forms[0] in one for one in kept)}
+    instead = [(weight, forms) for weight, forms in groups if not any(set(forms) & set(one) for _weight, one in before)]
+    told = (_telling(rows, _listed(query, found.part, rows, groups, left_out, instead), found, why, asked)
+            for rows in filings)
     if paid := payout.instead(groups):
         return _or_else(told, lambda one: "%" in one.near, (_telling(rows, paid, found, why) for rows in filings))
     if free_cash.asked(groups):
@@ -3088,13 +3095,16 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: i
         told = telling(rows, groups, longer=found.longer, why=why)
     # 表里的一行，不如按地区分的那张表：泡泡玛特「中国内地：零售店……」只是中国的一条渠道。
     one_row = told is not None and (cells := filing_row(told.near.rstrip("；"))) is not None and bool(cells.values)
-    if where and not (told and not names and not one_row and (
+    # 问亚马逊北美收入，有一句只说涨了 6%，表里写着是多少。问涨了多少的，那一句正好。
+    only_grew = told is not None and where is not None and where.sales and not _A_CHANGE.search(
+        found.part) and _MONEY.search(told.near) is None
+    if where and not (told and not names and not one_row and not only_grew and (
             told.explained or told.score >= SAID and not where.spread) and where.covered(around(rows, told))):
         own = [] if where.spread or where.sales else [row for row in rows if where.titled(row["heading"] or "")]
         here = telling(own, groups, longer=found.longer) if own else None
         if here and here.score >= SAID_THERE:
             rows, told, names, whole = own, here, (), None
-        elif split := regions.telling(rows, where):
+        elif (split := regions.telling(rows, where)) and (split.table or not only_grew):
             shown = {"quotes": split.lines, "table": True} if split.table else {
                 "near": split.lines[0], "groups": groups}
             full = not why and (split.shares or not where.share)
@@ -3115,6 +3125,12 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: i
             score=every.score, groups=groups), every.explained or not why
 
     return _Read(told.score, read, way)
+
+
+_A_CHANGE = re.compile("[增涨跌降]|同比|变化|多快")
+_MONEY = re.compile(  # 是多少，不是多了多少：「increased $1.5 billion, or 6%」不算
+    r"(?<!increased )(?<!decreased )(?<!grew )(?<!declined )(?<!by )(?<!\()[$¥€]\s?\d"
+    r"|(?<![$¥€\d.,])\d[\d,.]*+\s?(?:[百千万亿]|[bm]illion)")
 
 
 def _costing(

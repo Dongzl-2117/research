@@ -60,16 +60,33 @@ _LOOSE = frozenset(("市场", "业务", "板块"))
 # 问有多少的：「员工人数」「门店数量」「经销商数」。财报里常常只写「本集团有 119,398 名雇员」，没有「人数」两个字。
 HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
 # 问卖了多少、产了多少的（_not_its_volume）。
-_VOLUME = re.compile("销量|产量|出货量|交付量")
+VOLUME = re.compile("销量|产量|出货量|交付量")
 _OTHERS_VOLUME = re.compile("行业|市场|[全我]国|国内|中国|全球|累计")
 _ONE_PRODUCT = re.compile("系列(?!酒)|[首该这一]款|该产品")
+# 「三桶洗衣机销量超过 30 万台，成为年度新品 TOP1」说的是这一样。
+_A_HIT = re.compile(r"[^。；]{0,30}(?:新品|爆款|单品|TOP ?\d)", re.I)
+_A_CODE = re.compile(r"(?<![a-z\d])(?!(?:q|h|fy)\d)[a-z]{1,8}[ -]?\d", re.I)  # 「PG7 于本财政年度销量突破 400 万双」
 _OURS = re.compile("公司|集团|我们")
 _NO_VOLUME = re.compile("占比|份额|市占率|排名|排行|榜|第[一二三]|位[列居]|领先")
 _A_FIGURE = re.compile(r"(?<![a-z\d.,])\d[\d.,]*+(?!\s?[百千万亿]*元)", re.I)  # 「SU7」不是，「4.80 亿元」是钱
 _UNITS = re.compile(r"\d[\d,.]*+\s?[百千万亿]*+(?:辆|台|部|吨|瓶|箱|件|双|片|只|[KMG]Wh?\b|千升)")
-_COUNTS_IT = re.compile(rf"[为是达到约近超过突破实现\s]*+{_UNITS.pattern}")
-_SOMEWHERE = re.compile("[^ ]* (?:of [^.;,]*? )?(?:in|for|to) [A-Z]")  # 「Unit case volume in North America」
-_OF_SALES = re.compile("[^ ]* of [^.;]*?(?:accounted for|% of) ")  # 「Shipments of 2-nanometer accounted for 8% of ……」
+# 「新车交付量达到 100,975 辆」「delivered approximately 1.64 million vehicles」「sales volume〔销量〕 increased 6%」
+_COUNTS_IT = re.compile(
+    rf"[为是达到约近超过突破实现\s]*+{_UNITS.pattern}"
+    r"|(?:ed)? (?:(?:approximately|about|over|nearly|almost|more|than|a|total|record|of) ){0,4}\d[\d.,]*+(?! ?%) [a-z]"
+    r"|(?:〔[^〕]*+〕)? (?:increased|grew|rose|decreased|declined|fell) (?:by )?\d[\d.]*+%")
+# 「Unit case volume in North America」「in juice」说的是一块；「volume in the third quarter」不是。
+_SOMEWHERE = re.compile(
+    r"[^ ]* (?:of [^.;,]*? )?(?:in|for|to) (?!(?:(?:the|this|last|past|prior|same|current|full|first|second|third"
+    r"|fourth|three|six|nine|twelve) )*(?:quarter|year|month|period|fiscal|20\d\d|Q\d|all\b))")
+# 「we shipped approximately 15 million」才是说了多少，「we shipped the new system」「delivered 12% growth」不是。
+_SHIPPED = re.compile(r"(?:we shipped|we produced|delivered) (?!(?:[a-z]+ ){0,3}\d[\d.,]*+(?! ?%))")
+_PLACE_FIRST = re.compile(  # 「In Asia Pacific, unit case volume was even」，「In 2025, 」不是
+    r"\bIn (?!(?:January|February|March|April|May|June|July|August|September|October|November|December|Q\d)\b)"
+    r"[A-Z][\w&]*(?: (?:and )?[A-Z&][\w&]*)*, (?:our |the )?(?:[a-z-]+ )*$")
+# 「Shipments of 2-nanometer accounted for 8% of ……」
+_OF_SALES = re.compile("[^.;,]*? (?:account(?:ed|s)? for|represent(?:ed|s)?) |[^ ]* of [^.;]*?% of ")
+_ITS_SHARE = re.compile("[^.;,%]{0,30}?(?:account|represent)")  # 「3-nanometer accounted for 33%」
 _ALL_OF_IT = re.compile("(?:合|总)计|总[量数]")
 _ONE_SOLD = re.compile("(云|鞋)(收入|营收|利润|毛利率)")  # 一个字的业务名和「收入」切在一起
 _A_RATE = re.compile(r"市场份额|\w+率")
@@ -675,7 +692,7 @@ def metrics(groups: Groups) -> Groups:
 def numbers(groups: Groups) -> Groups:
     """问的几样里是一个数的：「阿里云 毛利率」的毛利率。"""
     return [group for group in groups if any(
-        is_one(group[1][0]) for is_one in (metric.named, _A_RATE.fullmatch, _VOLUME.fullmatch))]
+        is_one(group[1][0]) for is_one in (metric.named, _A_RATE.fullmatch, VOLUME.fullmatch))]
 
 
 def answered(shown: readable.Shown, groups: Groups, near: str = "") -> readable.Shown:
@@ -1112,17 +1129,34 @@ def _not_its_volume(said: str, words: Sequence[Sequence[str]]) -> bool:
     """问它的销量、产量，这几句说的是整个行业的（「中国家用空调行业总销量为1.50亿台」）、它一样产品、一个地方的，或者没说
     是多少：「销量排名第一」「因销量下降减少收入 4.80 亿元」。"""
     folded = said.casefold()
+    others = [forms for forms in words if not VOLUME.fullmatch(forms[0])]
     for forms in words:
-        if not _VOLUME.fullmatch(forms[0]) or not mentions(folded, forms):
+        if not VOLUME.fullmatch(forms[0]) or not mentions(folded, forms):
             continue
         at, after = _first(folded, [forms])
         if not _CHINESE.search(_GLOSS.sub("", said)):  # 英文，「volume〔销量〕」
-            return any(kind.match(said, after) for kind in (_SOMEWHERE, _OF_SALES)) or (
-                CAUSE.search(said, 0, at) is not None or folded.endswith(("segment’s ", "segment's "), 0, at))
+            # 「Unit case volume growth is a key metric」没说是多少。
+            if (_SHIPPED.match(folded, at) or CAUSE.search(said, 0, at)
+                    or FIGURE.search(said[after:].split(". ")[0]) is None):
+                return True
+            # 说的是占收入几成的、一个地方的（「Unit case volume in Latin America」「In Asia Pacific, volume …」），问的
+            # 就是那一样、那个地方的才算。
+            if _OF_SALES.match(said, after):
+                return not any(_ITS_SHARE.match(folded, there + len(form)) for one in others for form in one
+                               if (there := _find(folded, form)) >= 0)
+            if place := _SOMEWHERE.match(said, after):
+                return not any(mentions(folded[place.end():place.end() + 40], one) for one in others)
+            if place := _PLACE_FIRST.search(said[:at]):
+                return not any(mentions(place[0].casefold(), one) for one in others)
+            return folded.endswith(("segment’s ", "segment's "), 0, at) and not (
+                others and all(mentions(folded, one) for one in others))
         clause, rest = re.split("[，。；]", said[:at])[-1], re.split("[，。；]", said[after:])[0]
         if _NO_VOLUME.search(rest) or not _A_FIGURE.search(rest) and not _UNITS.search(said) or rest.startswith("、"):
             return True
-        if (_OTHERS_VOLUME.search(clause) or _ONE_PRODUCT.search(said[:at])) and not _OURS.search(clause):
+        of_one = _ONE_PRODUCT.search(said[:at]) or _A_CODE.search(clause) or _A_HIT.match(said, after)
+        if of_one and any(_A_CODE.match(form) and form in clause.casefold() for others in words for form in others):
+            of_one = None  # 问的就是这一款
+        if (_OTHERS_VOLUME.search(clause) or of_one) and not _OURS.search(clause):
             return True
     return False
 
@@ -1327,9 +1361,9 @@ def _worth(
     if only and (reported := only.reported(line, start, end)):  # 「……净溢利为18.16亿元，净利率为11.9%」
         clause, quoted = reported
         lead = max(lead, up_front(clause) - (0.5 if quoted else 0.3))
-    if _COUNTS_IT.match(line, start + after) and any(_VOLUME.fullmatch(forms[0]) for forms in words):
+    if _COUNTS_IT.match(line, start + after) and any(VOLUME.fullmatch(forms[0]) for forms in words):
         # 「2026年第三季度，随着新车型上市，我们的新车交付量达到 100,975 辆」
-        lead = max(lead, up_front(re.split("[，；]", line[starts:start + at])[-1]) - 0.2)
+        lead = max(lead, up_front(re.split("[，；]|, | and ", line[starts:start + at])[-1]) - 0.2)
     if summed := only is not None and only.sums(line, start, end):
         lead = max(lead, 0.8)
     if only is None and _BY.search(line, starts, start + at):

@@ -816,6 +816,28 @@ def test_a_company_that_never_says_it_steps_back():
     assert (found.total, found.articles, found.others) == (7, 7, 1)
 
 
+def test_a_number_about_the_same_business_stays_after_three_authors():
+    """「李宁服装利润」：公司没报服装赚多少，写着服装收入的那张表还有用，留在作者三段后面。只提到服装的、写着别的业务的数的，
+    照样往后放。问的是整个公司的（things 是空的），没有哪一段算。"""
+    def names(*said: str, things=((1.0, ["服装"]),)) -> list[str]:
+        laid = _listed("司7", "作1", "作2", "司8", "作3", "作4", "作5")
+        for at, text in zip((0, 3), said, strict=True):
+            fragment = laid[at][0]
+            block = replace(fragment.peak, body=text)
+            fragment = replace(fragment, peak=block, blocks=[block])
+            laid[at] = fragment, search_pages.excerpt(fragment, (), filing=True)
+        moved = search_pages._with_its_words(_found(laid), laid, None, OFFICIAL, things)[1]
+        return _names(search_pages._apart(moved, OFFICIAL))
+
+    mention, shoes = "我们的服装设计获得多个奖项。", "鞋类：2026年 14,300；2025年 13,400"
+    table = f"服装：2026年 7,140；2025年 7,066\n{shoes}"
+    behind = ["作1", "作2", "作3", "作4", "作5", "司7", "司8"]
+    assert names(table, mention) == ["作1", "作2", "作3", "司7", "作4", "作5", "司8"]
+    assert names(mention, table) == ["作1", "作2", "作3", "司8", "作4", "作5", "司7"]
+    assert names(mention, f"{mention}\n{shoes}") == behind
+    assert names(table, table, things=()) == behind
+
+
 def test_company_documents_stay_apart_after_the_page_is_sorted():
     laid = _listed("司7", "司8", "作1", "作2", "作3", "作4", "作5", "司9*", "作6-")
     names = _names(search_pages._apart(laid, OFFICIAL))
