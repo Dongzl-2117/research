@@ -1,4 +1,4 @@
-"""年报里讲生意的几章、招股书、投资者问答、逐字稿从抓取到搜索：公告列表、PDF、转换结果都是编的，数据库是真的。"""
+"""年报里讲生意的几章、招股书、公告、投资者问答、逐字稿从抓取到搜索：公告列表、PDF、转换结果都是编的，数据库是真的。"""
 
 import json
 from dataclasses import replace
@@ -22,7 +22,7 @@ from researchlib.filings import (
 )
 from researchlib.filings.library import store
 from researchlib.filings.notices import HONG_KONG, Company
-from researchlib.filings.papers import ANNUAL, KINDS, PROSPECTUS, RELATIONS
+from researchlib.filings.papers import ANNUAL, KINDS, PROSPECTUS, RELATIONS, UPDATE
 from researchlib.mentions import CompanyMatcher, load_company_rows
 from researchlib.retrieval import search_fragments
 from researchlib.sources import authored_sources, enabled_sources, load_sources
@@ -93,6 +93,13 @@ TALK = """### 经营性现金流为什么下降？
 
 一座一座地算账，开满一年的都收得回租金和电费。换电站放在货车每天要走的路上，一天换五十块电池就不亏。今年建成的八百座里，六百座在高速公路边上。
 """
+# 两份财报中间登的公告。
+SOLD = """本公司董事会宣布本集团2026年第三季度的最新业务状况：
+
+（1）整体收益同比增长45%至50%；
+
+（2）机器人商店收益同比下跌10%至15%。
+"""
 SPOKEN = """## Prepared remarks
 
 ### Jane Doe, CEO
@@ -116,6 +123,7 @@ class Site:
     def __init__(self):
         self.talks = {f"122500000{n}": f"2026年{month}月20日投资者关系活动记录表" for n, month in ((2, 10), (1, 8))}
         self.yearly: list[tuple[str, str]] = []  # 登着的年报：哪一天、哪个文件
+        self.news: list[tuple[str, str, str, str]] = []  # 登着的公告：哪一天、哪个文件、标题、类别
         self.listed: list[str] = []
         self.asked: list[str] = []
         self.down = False
@@ -130,6 +138,11 @@ class Site:
             return json.dumps({"result": json.dumps([{
                 "TITLE": "年報", "LONG_TEXT": "財務報表/環境、社會及管治資料 - [年報]", "DATE_TIME": f"{day} 17:01",
                 "FILE_LINK": f"/listedco/{name}"} for day, name in self.yearly])}).encode()
+        if "t1code=10000" in url:
+            self.listed.append(UPDATE)
+            return json.dumps({"result": json.dumps([{
+                "TITLE": title, "LONG_TEXT": f"公告及通告 - [{category}]", "DATE_TIME": f"{day} 16:30",
+                "FILE_LINK": f"/listedco/{name}"} for day, name, title, category in self.news])}).encode()
         if "titleSearchServlet" in url:
             self.listed.append(PROSPECTUS)
             return json.dumps({"result": json.dumps([{
@@ -150,7 +163,8 @@ class Site:
             raise NotWanted("附的是演示稿，字散在图上")
         if name in self.broken:
             raise convert.ConvertError("转换超过 300 秒")
-        body = {PROSPECTUS: BOOK, ANNUAL: YEARLY}.get(kind.name) or TALK.replace("第 2 页", f"第 {name[9]} 页")
+        body = {PROSPECTUS: BOOK, ANNUAL: YEARLY, UPDATE: SOLD}.get(kind.name) or TALK.replace(
+            "第 2 页", f"第 {name[9]} 页")
         return papers.Text(body, 600, kind.lead(body))
 
     def crawl(self, conn, *, today: date = TODAY, **options) -> crawl.Report:
@@ -188,7 +202,7 @@ def test_new_papers_are_stored_and_a_prospectus_is_looked_for_only_once(conn, si
     # 没有报表，不认数。
     assert conn.execute("SELECT 1 FROM filing_ledger WHERE article_id = %s", (book["id"],)).fetchone() is None
     again = site.crawl(conn)
-    assert site.listed == [ANNUAL, RELATIONS] and site.asked == [] and again.saved == []
+    assert site.listed == [ANNUAL, UPDATE, RELATIONS] and site.asked == [] and again.saved == []
     site.talks["1225000003"] = "2026年10月21日投资者关系活动记录表"
     assert site.crawl(conn).saved == ["宁德时代投资者问答（2026年10月20日）"]
 
@@ -242,6 +256,25 @@ def test_an_annual_report_that_only_repeats_the_announcement_is_put_aside(conn, 
     report = site.crawl(conn)
     assert report.refused == ["泡泡玛特年报（2025年）：同一年的业绩公告里都写着了"] and not report.needs_a_look
     assert site.crawl(conn).refused == [] and site.asked == []
+
+
+def test_what_a_company_announces_between_two_reports_is_kept(conn, site, settings):
+    """季度的销售收下，标题写着哪天、哪件事；派息的不下载。没写是哪件事的，拿正文头一句补在标题里。搜「泡泡玛特公告」摆在前面。"""
+    site.news = [
+        ("27/10/2026", "0269.pdf", "自願公告 - 2026年第三季度最新業務狀況", "營運業績最新情況/業務發展最新情況"),
+        ("26/08/2026", "0100.pdf", "派發中期股息", "股息或分派"),
+        ("09/02/2026", "1221.pdf", "自願公告", "其他-雜項")]
+    newer, older = (
+        "泡泡玛特公告（2026年10月27日，2026年第三季度最新业务状况）",
+        "泡泡玛特公告（2026年2月9日，2026年第三季度的最新业务状况：整体收益同比增长45%至50%）")
+    assert site.crawl(conn, kinds=[KINDS[UPDATE]]).saved == [newer, older]
+    assert sorted(site.asked) == ["0269.pdf", "1221.pdf"]
+    meta = _stored(conn)["09992:update:0269"]["raw_meta"]
+    assert meta["paper"] == UPDATE and meta["official_title"] == "自願公告 - 2026年第三季度最新業務狀況"
+    assert site.crawl(conn, kinds=[KINDS[UPDATE]]).saved == [] and site.asked == []
+    assert [title for title, _text in _shown(conn, settings, "泡泡玛特公告")[:2]] == [newer, older]
+    title, text = _shown(conn, settings, "泡泡玛特公告 机器人商店")[0]
+    assert title == newer and "机器人商店收益同比下跌10%至15%" in text
 
 
 def test_the_annual_report_tells_first_and_the_prospectus_what_is_left(conn, site, settings):

@@ -1,4 +1,4 @@
-"""去披露易、巨潮查年报、招股书和投资者关系记录表。公司是编的。"""
+"""去披露易、巨潮查年报、招股书、公告和投资者关系记录表。公司是编的。"""
 
 import io
 import json
@@ -16,9 +16,11 @@ from researchlib.filings.papers import (
     KINDS,
     PROSPECTUS,
     RELATIONS,
+    UPDATE,
     find_annual,
     find_prospectus,
     find_relations,
+    find_updates,
     run,
 )
 
@@ -91,6 +93,18 @@ def test_no_prospectus_is_not_an_error():
     assert find_prospectus(HONG_KONG, _hk(), TODAY) == []
 
 
+def test_announcements_are_named_after_the_day_and_what_happened():
+    listing = _hk(
+        ("自願公告 - 2026年第三季度最新業務狀況", "公告及通告 - [營運業績最新情況/業務發展最新情況]",
+         "27/10/2026 16:30", "/a/269_c.pdf"),
+        ("派發中期股息", "公告及通告 - [股息或分派]", "26/08/2026 16:30", "/a/100_c.pdf"),
+        ("自願公告", "公告及通告 - [其他-雜項]", "09/02/2026 22:10", "/a/1221_c.pdf"))
+    assert [(paper.external_id, paper.title) for paper in find_updates(HONG_KONG, listing, TODAY)] == [
+        ("9999:update:269", "样本科技公告（2026年10月27日，2026年第三季度最新业务状况）"),
+        ("9999:update:1221", "样本科技公告（2026年2月9日）")]
+    assert series("样本科技公告（2026年2月9日）") == ("样本科技", "公告")
+
+
 def test_a_new_way_of_writing_the_time_is_reported():
     with pytest.raises(ListingError):
         find_prospectus(HONG_KONG, _hk(("全球發售", OFFER, "2021-08-03", "/a/book.pdf")), TODAY)
@@ -125,7 +139,7 @@ def test_slides_are_left_out():
 
 
 @pytest.mark.parametrize("company, kinds", [
-    (HONG_KONG, [ANNUAL, PROSPECTUS]), (SHENZHEN, [RELATIONS]),
+    (HONG_KONG, [ANNUAL, PROSPECTUS, UPDATE]), (SHENZHEN, [RELATIONS]),
     (Company("样本酒业", "cn", "600999", "9900002", date(2024, 1, 1)), []),  # 沪市的不登在巨潮这一栏
     (Company("Sample Inc", "us", "SMPL", "1", date(2024, 1, 1)), [])])
 def test_each_company_is_asked_only_for_what_it_files(company, kinds):

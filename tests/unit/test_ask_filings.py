@@ -64,6 +64,15 @@ def test_a_document_without_a_period_is_not_the_latest_quarter():
     assert ask_filings.told(said, [talk], LATEST) == said
 
 
+def test_an_announcement_of_a_quarter_is_one_of_its_reports():
+    """一年只出两份财报的公司，三季度卖得怎么样只登在公告里；讲融资的公告不是哪一季的。"""
+    said = "最近一季卖得少了"
+    quarter, stake = (_filed(f"青石洗衣公告（2026年4月{day}日，{about}）") for day, about in (
+        (20, "2026年第一季度最新业务状况"), (22, "向青石机器人投资3亿元")))
+    assert ask_filings.told(said, [quarter], LATEST) == "2026年第一季度卖得少了"
+    assert ask_filings.told(said, [stake], LATEST) == said
+
+
 def test_each_sentence_of_the_opening_goes_by_what_it_cites():
     places = {1: _filed(NEW, "2026-10-03"), 2: _filed(OLD), 3: ARTICLE}
     lead = "最近一季毛利率升了[1]。最近一个季度降了，因为关税。这笔钱是客人出的[2]。最近一季他也买了[3]。"

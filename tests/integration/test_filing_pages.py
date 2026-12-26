@@ -84,12 +84,13 @@ def filed(conn, title: str, end: date, span: str, day: date, text: str, company:
     return row["id"]
 
 
-def disclosed(conn, title: str, kind: str, day: date, text: str) -> int:
+def disclosed(conn, title: str, kind: str, day: date, text: str, **more) -> int:
     """存一份招股书、投资者问答，走正式的那条路。"""
     external_id = f"{COMPANY.code}:{kind}:{day}"
     store(conn, "company-disclosures", CompanyMatcher(load_company_rows(conn)), external_id=external_id,
           title=f"{NAME}{title}", published_at=datetime(day.year, day.month, day.day, 9, tzinfo=HONG_KONG),
-          body_md=text, meta={"format": FORMAT, "paper": kind, "company": NAME, "url": "https://example.org/book.pdf"})
+          body_md=text,
+          meta={"format": FORMAT, "paper": kind, "company": NAME, "url": "https://example.org/book.pdf", **more})
     conn.commit()
     return conn.execute("SELECT id FROM articles WHERE external_id = %s", (external_id,)).fetchone()["id"]
 
@@ -749,6 +750,36 @@ def test_the_prospectus_speaks_too_and_a_new_talk_changes_nothing(conn, client, 
     assert "招股书" not in section(tab, 'id="issues-h"') and '<span class="num">3</span> 份' in tab
     for typed, there in ((f"{NAME}招股书", book), (f"{NAME} 投资者问答", second)):
         assert client.get("/filings", params={"q": typed}).headers["location"] == f"/articles/{there}"
+
+
+def test_what_was_announced_between_two_reports_is_listed_apart(conn, client, told, monkeypatch, capsys):
+    """公告在「财报」一栏自己一块，写是哪件事和头一句。来一份不为它重挑公司自述；哪天重挑了，看后来变没变时读得到。"""
+    choosing(monkeypatch, told["asked"], *PICKED)
+    assert in_their_words.main([]) == 0
+    sold = "2026年第三季度整体收益同比下跌45%至50%，其中海外下跌得最多。"
+    told_of = {"lead": sold.rstrip("。")}
+    quarter = disclosed(conn, "公告（2026年10月27日，2026年第三季度最新业务状况）", "update", date(2026, 10, 27),
+                        f"{sold}{talk('公告')}", **told_of)
+    probe = disclosed(conn, "公告（2026年1月14日，收到监管部门发出的调查通知书）", "update", date(2026, 1, 14),
+                      "本公司收到监管部门发出的调查通知书。", lead="本公司收到监管部门发出的调查通知书")
+    capsys.readouterr()
+    assert in_their_words.main([]) == 0 and len(told["asked"]) == 1 and "要挑 0 家" in capsys.readouterr().out
+    book = disclosed(conn, "招股书（2020年12月）", "prospectus", date(2020, 12, 1), f"## 业务\n\n{talk('招股书')}")
+    page = f"/companies/{company_id(conn)}"
+    tab = client.get(f"{page}?tab=filings").text
+    listed = section(tab, 'id="news-h"')
+    assert re.findall(r'class="issue-name" href="/articles/(\d+)">([^<]+)<', listed) == [
+        (str(quarter), "2026年第三季度最新业务状况"), (str(probe), "收到监管部门发出的调查通知书")]
+    # 标题就是头一句的，不再写一遍。
+    assert re.findall(r'class="issue-said">([^<]+)<', listed) == [told_of["lead"]]
+    assert re.findall(r'class="issue-name" href="/articles/(\d+)"', section(tab, 'id="others-h"')) == [str(book)]
+    opened = client.get(f"/articles/{quarter}").text
+    assert "公司在两份财报中间登的公告" in opened and "同比下跌45%至50%" in opened
+    # 一家有好几份，各说各的事：框里打「某某公告」，去那一栏。
+    assert client.get("/filings", params={"q": f"{NAME}公告"}).headers["location"] == f"{page}?tab=filings"
+    after = {one.filing.id for one in in_their_words.since_the_year(conn, company_id(conn))}
+    read = {one.filing.id for one in in_their_words.of_company(conn, company_id(conn))}
+    assert quarter in after and quarter not in read
 
 
 def test_a_trial_is_only_seen_through_the_api(conn, client, told, monkeypatch):

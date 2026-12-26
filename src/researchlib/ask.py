@@ -57,7 +57,7 @@ from researchlib.ask_model import FAST_EFFORT, AskModel, default_choice, stored_
 from researchlib.ask_model import apply as apply_model
 from researchlib.citecheck import check_answer
 from researchlib.config import Settings
-from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, on_request, series, title_parts
+from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, UPDATE, on_request, series, title_parts
 from researchlib.filings.accounts import FIGURES
 from researchlib.llm import EmptyReply, LLMError, LLMUnavailable, chat, llm_configured, missing_credential_text
 from researchlib.retrieval import ASPECTS_KEY, MAX_ASPECTS, Retrieval, analyze, cited_numbers
@@ -90,6 +90,7 @@ PAPER_RULES = {
     TALK: _SPOKEN,
     RELATIONS: "\n- 《……投资者问答》是公司答投资者的话，节名是问的那一句。",
     PROSPECTUS: "\n- 《……招股书》是上市那时候写的，里面的数、份额、对手都是那几年的，用到时写明是哪一年。",
+    UPDATE: "\n- 《……公告》是公司在两份财报中间自己登的，说的是登出来那天的事，用到时写明是哪天。",
 }
 FILING_PICKS = """
 

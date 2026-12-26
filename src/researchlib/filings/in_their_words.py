@@ -51,7 +51,7 @@ from researchlib.filings import books, calls, glossary, short_names, told
 from researchlib.filings.books import Filing, Paper
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.ledger import YEAR
-from researchlib.filings.papers import ANNUAL, CALL, PROSPECTUS, RELATIONS, TALK
+from researchlib.filings.papers import ANNUAL, CALL, PROSPECTUS, RELATIONS, TALK, UPDATE
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_llm
 from researchlib.web import filing_brief
 from researchlib.web.present import day_key, is_english
@@ -69,7 +69,8 @@ LATER_LEAST = 1500
 SPOKEN = (RELATIONS, CALL, TALK)
 RECENT = timedelta(days=300)
 # 一种最多读几份，没写的一份。投资者问答一年十来份，一份几千字，都读；访谈一份四五万字，一场多半只谈一块业务。
-UP_TO = {RELATIONS: 100, TALK: 2}
+# 公告说的是出了什么事，不讲生意，来一份也不重挑；重挑的时候看后来有没有变，读得到（since_the_year）。
+UP_TO = {RELATIONS: 100, TALK: 2, UPDATE: 0}
 # 隔几天、一两个月就有新的一份，不为它重挑。电话会不在里面：一季一场，讲的就是刚出的那份财报。
 OFTEN = {RELATIONS: TALKS, TALK: INTERVIEWS}
 # 一段不到这么多字的不给：「股东应注意」「下表载列」。
@@ -364,6 +365,7 @@ def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> li
         if sum(len(passage.text) for passage in later) >= LATER_LEAST:
             chosen += later
             break
+    papers = [one for one in papers if UP_TO.get(one.kind, 1)]
     last = max((one.published_at for one in (*filings, *papers) if one.published_at), default=None)
     count: Counter[str] = Counter()
     for one in papers:
@@ -911,7 +913,8 @@ def of_company(conn, company_id: int) -> list[Passage]:
 
 
 def since_the_year(conn, company_id: int) -> list[Passage]:
-    """最近一份年报以后出的每一份，晚出的在前：各期财报、投资者问答、业绩电话会、访谈。没有年报的是全部，招股书不算。
+    """最近一份年报以后出的每一份，晚出的在前：各期财报、公告、投资者问答、业绩电话会、访谈。没有年报的是全部，招股书
+    不算。
 
     reading 只读最新的一期，这里几期都读：一件事中报说办完了，三季报往往不再提。港股年报讲业务的几章比业绩公告晚一个月
     登，说的是同一年，也算年报。

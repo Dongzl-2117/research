@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import NamedTuple
 
-from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, metric, row, title_parts
+from researchlib.filings import ANNUAL, CALL, PROSPECTUS, RELATIONS, TALK, UPDATE, metric, row, series, title_parts
 from researchlib.filings.accounts import TOTALS, Report, figures
 
 
@@ -43,6 +43,7 @@ _PAPERS = {kind: re.compile(
     (RELATIONS, r"投资者(?:问答|交流会?|沟通会?|关系(?:活动)?(?:记录表?)?)|业绩(?:说明|交流)会"
                 r"|(?:机构)?调研(?=\s?(?:纪要|记录|问答))"),
     (TALK, r"管理层访谈"),
+    (UPDATE, r"(?<!业绩)公告"),  # 「业绩公告」是财报
 )}
 # 财报自己的正文里不写、只有别人才这么叫的几个词。在财报里找原文时不算检索词。
 OUTSIDE_WORDS = frozenset(("财报", "年报", "半年报", "中报", "季报"))
@@ -253,8 +254,8 @@ def asks_why(text: str) -> bool:
 
 
 def yearly(title: str) -> bool:
-    """标题说的是一整年的那一份：年报、全年业绩公告。"""
-    return _ANNUAL_TITLE.search(title) is not None
+    """标题说的是一整年的那一份：年报、全年业绩公告。「某某公告（……，2025年全年盈利预告）」只有几行，不是。"""
+    return _ANNUAL_TITLE.search(title) is not None and (series(title) or ("", ""))[1] in ("", ANNUAL)
 
 
 def mentioned(text: str) -> bool:
