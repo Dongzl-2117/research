@@ -999,14 +999,15 @@ def _joined(lines: Iterable[tuple[str, tuple]]) -> tuple[list[tuple[str, tuple]]
     return out, carried
 
 
-def filed(shown: Shown, *, rows: int = 0) -> Shown:
+def filed(shown: Shown, *, rows: int = 0, under: Iterable[str] = ()) -> Shown:
     """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
-    不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。"""
+    不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。under 是要的那一行归在
+    哪一行下面（「Operating Income：」），也摆出来。"""
     every, carried = _joined([("".join(text for text, _look in line), line) for line in shown.lines])
     lines = [text for text, _line in every]
     cells = [row(line) for line in lines]
     open_ = {at for at, (_text, line) in enumerate(every) if any(look != "rest" for _said, look in line)}
-    more = _beside(cells, open_, rows)
+    more = _beside(cells, open_, rows, lambda at: len(lines[at]))
     if any(cells[at] and cells[at].values for at in open_ | more):
         empty = _left_empty(cells)
         open_, more = open_ - empty, more - empty
@@ -1024,6 +1025,9 @@ def filed(shown: Shown, *, rows: int = 0) -> Shown:
         names.append(lines[at])
         for number in _headed(cells, at + 1, first):
             laid[number] = ((lines[number], "name"),)
+    for name in under:
+        if over := [at for at in range(min(open_, default=0)) if lines[at].startswith(name)]:
+            laid[over[-1]] = ((lines[over[-1]], "name"),)
     added: dict[int, tuple] = {}
     for first, head in _told_apart(cells, carried, sorted(open_ | more)):
         if isinstance(head, int):
@@ -1126,17 +1130,21 @@ def _another_group(above: Row | None, shown: Iterable[Row | None]) -> bool:
     return above is not None and any(one is not None and one.label == above.label for one in shown)
 
 
-def _beside(cells: Sequence[Row | None], open_: set[int], rows: int) -> set[int]:
-    """表格摆出来的不到 rows 行，再摆同一张表里的哪几行：先往下，不够再往上。小标题后面没有数的不带，另一组的也不带。"""
+def _beside(cells: Sequence[Row | None], open_: set[int], rows: int, long: Callable[[int], int]) -> set[int]:
+    """表格摆出来的不到 rows 行，再摆同一张表里的哪几行：先往下，不够再往上。小标题后面没有数的不带，另一组的也不带。
+    long 是一行有多长：往上带的，连它自己超过一屏半就不带了。苹果分地区的利润在表的最后一行，上面四行各写着七个数，读者
+    要先看过六百个字。"""
     seen = [at for at in sorted(open_) if cells[at] and cells[at].values]
     more: set[int] = set()
     count = len(seen)
     for at, step in ((seen[-1], 1), (seen[0], -1)) if seen else ():
         passed: list[int] = []
+        room = SHOWN * 1.5 - sum(map(long, seen))
         while count < rows and 0 <= (at := at + step) < len(cells) and cells[at]:
             passed.append(at)
+            room -= long(at) if step < 0 else 0
             if cells[at].values:
-                if cells[at].names != cells[seen[0]].names or step < 0 and _another_group(
+                if room < 0 or cells[at].names != cells[seen[0]].names or step < 0 and _another_group(
                         cells[at], (cells[other] for other in (*seen, *more))):
                     break
                 more.update(passed)

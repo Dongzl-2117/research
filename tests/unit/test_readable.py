@@ -220,6 +220,23 @@ def test_rows_of_another_group_are_not_carried():
     assert said[1] in readable.filed(readable.excerpt(said, [(1.0, ["毛利增加"])])).text
 
 
+def test_a_row_comes_with_the_line_it_belongs_under():
+    """「云：2026年 88」单看不知道是收入还是利润：它归在「经营利润：」下面，那一行也摆出来，别的几块照样收着。"""
+    lines = [
+        "（人民币百万元）", "收入：", "电商：2026年 500", "云：2026年 517",
+        "经营利润：", "电商：2026年 40", "云：2026年 88",
+    ]
+    every = readable.units(lines)
+    row = readable.show(lines, every[6], every[6])
+    assert readable.filed(row, under=("经营利润",)).text.split("\n") == [lines[0], lines[4], lines[6]]
+    assert readable.filed(row).text.split("\n") == [lines[0], lines[6]]
+    # 表格前面引出它的那一句也一样；写在后面的、没有的，不管。
+    lines = ["下表列出各产品的收入：", "手机：2026年 490", "电脑：2026年 87"]
+    row = readable.show(lines, readable.units(lines)[2], readable.units(lines)[2])
+    assert readable.filed(row, under=(lines[0],)).text.split("\n") == [lines[0], lines[2]]
+    assert readable.filed(row, under=("没有这一行",)).text == lines[2]
+
+
 def test_the_lines_named_beforehand_show_first():
     """「腾讯 财报」：先摆它报收入和利润的那几句、那几行，中间隔着的收起来。"""
     lines = [

@@ -711,6 +711,19 @@ def _listed(*rows: str) -> list:
     return laid
 
 
+def test_a_row_is_shown_even_when_it_does_not_have_the_readers_word():
+    """问「鞋的收入」，表里写的是「Footwear」：照「鞋」去找，会从写着「收入」的别的行摆起。"""
+    table = ("（in millions〔百万美元〕）", "Revenues〔收入〕：", "Apparel〔服装〕：2026 $3,264；2025 $2,948",
+             "Footwear：2026 $6,951；2025 $6,600", "Equipment：2026 $590；2025 $560",
+             "Operating income〔经营利润〕：", "Apparel〔服装〕：2026 $664；2025 $548",
+             "Footwear：2026 $1,951；2025 $1,600")
+    block = Passage(1, 0, "", "\n".join(table), "财报", "filing", None)
+    fragment = Fragment(1, "财报", "filing", None, "", "en", block, [block], 1.0, False, near=table[3],
+                        under=("Revenues〔收入〕",), groups=((1.0, ["鞋"]), (1.0, ["收入"])))
+    shown = search_pages.excerpt(fragment, (), filing=True).text.split("\n")
+    assert shown[:3] == [table[0], table[1], table[3]] and table[2] not in shown
+
+
 def _found(laid: list, more: int = 0) -> FragmentResult:
     """列出来的这一页，后面几页还有 more 段。"""
     fragments = [fragment for fragment, _shown in laid]

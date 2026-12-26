@@ -31,7 +31,7 @@ OWNED = """
 蔚来：乐道、神玑、ES8、L90、L80
 农夫山泉：茶π、水溶C100（C100）、农夫果园、炭仌、绿瓶水
 泡泡玛特：Molly、Skullpanda、星星人、THE MONSTERS、DIMOO、CRYBABY、Hirono
-安踏体育：FILA=斐乐、迪桑特=Descente、可隆=Kolon、亚玛芬=Amer Sports、狼爪=Jack Wolfskin
+安踏体育：安踏品牌=安踏主品牌（安踏）、FILA=斐乐、迪桑特=Descente、可隆=Kolon、亚玛芬=Amer Sports、狼爪=Jack Wolfskin
 安踏体育：始祖鸟=Arc'teryx（Amer Sports、亚玛芬）、萨洛蒙=Salomon（Amer Sports、亚玛芬）
 海尔智家：卡萨帝=Casarte、GE Appliances=GEA
 美的集团：库卡=KUKA、COLMO、小天鹅、华凌、安得智联、威灵、科陆电子、万东医疗
@@ -47,7 +47,7 @@ OWNED = """
 伊利股份：金典、安慕希、金领冠、巧乐兹
 五粮液：普五（第八代五粮液）、尖庄、五粮春、五粮醇
 泸州老窖：国窖1573=国窖
-贵州茅台：飞天茅台（茅台酒）、i茅台、王子酒
+贵州茅台：茅台酒=飞天茅台、i茅台、王子酒
 苹果：App Store=AppStore、AirPods、Apple Watch、iPad、Vision Pro、Apple Pay、Mac=MacBook、AppleCare
 苹果：Apple TV、Apple Music
 微软：Azure=微软云（智能云、Intelligent Cloud）、LinkedIn=领英、GitHub、Xbox、Copilot、Windows
@@ -67,7 +67,7 @@ Meta：Instagram、WhatsApp、Reels、Threads、Reality Labs、Messenger、Llama
 英特尔：至强=Xeon、Mobileye、酷睿=Core Ultra、18A、14A
 博通：VMware
 沃尔玛：山姆=山姆会员店=山姆会员商店=Sam's Club（Sam's）、Flipkart、Walmart+、VIZIO
-耐克：匡威=Converse、Jordan品牌=Jordan Brand（Jordan）
+耐克：耐克品牌（NIKE Brand）、匡威=Converse、Jordan品牌=Jordan Brand（Jordan）
 星巴克：星享俱乐部=Starbucks Rewards、星礼卡=Starbucks Card
 可口可乐：雪碧=Sprite、芬达=Fanta、Costa=咖世家、零度可乐=Coke Zero=零糖可乐（Coca-Cola Zero Sugar、零糖）
 可口可乐：fairlife、BODYARMOR
@@ -111,6 +111,11 @@ def known(name: str) -> bool:
     return name.lower() in _KNOWN
 
 
+def _astride(text: str, at: int, company: str) -> bool:
+    """at 这个字还在公司的名字里：「小米家电」是小米的家电，不是米家。"""
+    return company in text[max(0, at - len(company) + 1):at + len(company) - 1]
+
+
 def named(text: str) -> list[tuple[int, int, str, list[str]]]:
     """text 里写到的产品：从哪到哪，是哪家公司的，几种叫法。
 
@@ -120,6 +125,8 @@ def named(text: str) -> list[tuple[int, int, str, list[str]]]:
     found = []
     for match in _ANY.finditer(text):
         start, end = match.span()
+        if _astride(text, start, _KNOWN[match[0]][0].lower()):
+            continue
         if match[0] not in _BRANDS or any(at <= start and end <= to for at, to, _names in seen):
             found.append((start, end, *_KNOWN[match[0]]))
     return found

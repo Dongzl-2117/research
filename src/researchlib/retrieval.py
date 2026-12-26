@@ -78,6 +78,7 @@ from researchlib.filings import (
     title_parts,
 )
 from researchlib.filings import row as filing_row
+from researchlib.filings.accounts import TOTALS
 from researchlib.filings.asked import (
     OUTSIDE_WORDS,
     Asked,
@@ -116,6 +117,7 @@ from researchlib.filings.topic import (
     reports,
     telling,
     turned,
+    under,
     written,
 )
 from researchlib.financial_evidence import numeric_signature
@@ -2358,7 +2360,7 @@ def _the_number(
     if own is None:
         return []
     lines = own.quotes or (own.near,)
-    if not is_chinese(as_filed(own.peak.body)) and not all(map(filing_row, lines)):
+    if not is_chinese(as_filed(own.peak.body)) and not all(filing_row(line.rstrip("；")) for line in lines):
         # 英文的只摆报了这个数的那一句，后面几句读者不一定看。少找了一样的，报的是另一个数：「山姆会员续费率」没写
         # 续费率，剩下的「山姆会员」找来的是会员费收入。
         groups = own.groups or part
@@ -2370,8 +2372,9 @@ def _the_number(
     if not within:  # 只问收入、利润的，摆的是主要数字
         return [own]
     told = [line.casefold() for line in lines if any(map(str.isdigit, line))]
-    # 「阿里云毛利率多少」没报，找来的是讲它收入的一句。
+    # 「阿里云毛利率多少」没报，找来的是讲它收入的一句；「iPhone 利润」没报，找来的是 iPhone 卖了多少。
     named_so = [forms for _weight, forms in (numbers(part) if own.loosely else metrics(part))]
+    named_so += [forms for _weight, forms in part if own.loosely and TOTALS.fullmatch(forms[0])]
     if not told or not named_so and own.score < TOLD:
         return []
     if all(any(form.casefold() in line for form in forms for line in told) for forms in named_so):
@@ -2923,14 +2926,15 @@ def _others(query: Query, left: str) -> list[list[str]]:
     return told
 
 
-def _listed(query: Query, part: str, rows: list[dict], groups: Groups) -> Groups:
-    """读者照着这份财报的表写了一项的名字（「其他应收款」），照这个名字找，不切成几个词。rows 是它的各段。"""
+def _listed(query: Query, part: str, rows: list[dict], groups: Groups, left_out: Collection[str] = ()) -> Groups:
+    """读者照着这份财报的表写了一项的名字（「其他应收款」），照这个名字找，不切成几个词。rows 是它的各段，left_out 是
+    不找的几个词。"""
     names, left = listed(rows, query.raw, part)
     if not names:
         return groups
     most = max((weight for weight, _forms in groups), default=1.0)
     # 没有再问别的，就只找这个名字：「外汇换算差异」里的「差异」还带出了「区别」「不同」。「有多少短期借款」不是数个数。
-    others = [group for group in _part(query, left) if group[1][0] != "数量"] if left.strip() else []
+    others = [group for group in _part(query, left) if group[1][0] not in {"数量", *left_out}] if left.strip() else []
     return about([*((most, forms) for forms in names), *others])
 
 
@@ -2956,7 +2960,10 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
     问派息率、毛利率，哪一份都没报的，改找派了多少、营业成本多少，不替公司算。
     """
     filings, why, asked = list(filings), asks_why(query.raw), _way_asked(query)
-    told = (_telling(rows, _listed(query, found.part, rows, groups), found, why, asked) for rows in filings)
+    # 「核心本地商业收入占比」没报占比，少找它一样（plain.sold）：照表里的名字重新切词的时候，不再把它找回来。
+    kept = [forms[0] for _weight, forms in groups]
+    left_out = {forms[0] for _weight, forms in _part(query, found.part) if not any(forms[0] in one for one in kept)}
+    told = (_telling(rows, _listed(query, found.part, rows, groups, left_out), found, why, asked) for rows in filings)
     if paid := payout.instead(groups):
         return _or_else(told, lambda one: "%" in one.near, (_telling(rows, paid, found, why) for rows in filings))
     if free_cash.asked(groups):
@@ -3020,7 +3027,9 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: i
         told = whole and whole.total
     if not names or told is None and metrics(groups):  # 利润表认不出所得税是哪一行的
         told = telling(rows, groups, longer=found.longer, why=why)
-    if where and not (told and not names and (
+    # 表里的一行，不如按地区分的那张表：泡泡玛特「中国内地：零售店……」只是中国的一条渠道。
+    one_row = told is not None and (cells := filing_row(told.near.rstrip("；"))) is not None and bool(cells.values)
+    if where and not (told and not names and not one_row and (
             told.explained or told.score >= SAID and not where.spread) and where.covered(around(rows, told))):
         own = [] if where.spread or where.sales else [row for row in rows if where.titled(row["heading"] or "")]
         here = telling(own, groups, longer=found.longer) if own else None
@@ -3043,7 +3052,8 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: i
     def read() -> tuple[Fragment, bool]:
         every = whole.told() if whole else told
         return _connected(rows, every) if every.more else _ahead(
-            [rows[every.at]], near=every.near, score=every.score, groups=groups), every.explained or not why
+            [rows[every.at]], near=every.near, under=under(rows[every.at]["body"], every.near, groups),
+            score=every.score, groups=groups), every.explained or not why
 
     return _Read(told.score, read, way)
 
@@ -5218,6 +5228,7 @@ class Fragment:
     quotes: tuple[str, ...] | None = None  # 先摆这几行原话，空的从头摆；None 是按搜的词挑
     table: bool = False  # quotes 就是一整张小表，不用再带上挨着的几行
     near: str = ""  # 从这一句看起，groups 是在里面找的词；空的照常从分最高的那一块里挑
+    under: tuple[str, ...] = ()  # near 是表格的一行，它归在哪几行下面（topic.under），一起摆
     groups: Groups = ()
     zh: tuple[str, ...] = ()  # quotes 是英文的，配的中文，一条一行
     aside: bool = False  # 没写到问的那样东西（FragmentResult.lacking），只是意思相近
