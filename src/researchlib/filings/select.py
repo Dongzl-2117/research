@@ -630,6 +630,7 @@ _TICKED_NO = re.compile(r"[√☑✓✔](?:不适用|否)")
 _QUESTION_LINE = re.compile(r"[^。]{1,90}$")
 _SEE_ELSEWHERE = re.compile(r"(?:具体|详情)?(?:内容|情况)?(?:请)?(?:详见|参见|参阅|请见)[^。；]{0,60}[。.]?$")
 _EMPTY = re.compile(r"^(?:不适用|无|/|-|—)[。.]?$")
+_HOW_MANY = re.compile(r"数[目量]$")  # 「库存股份数目」底下写着「无」：说的是没有库存股
 # 「单位：元」「2026年6月30日 人民币千元」「人民币百万元，百分比除外」
 _UNIT = re.compile(
     r"^[（(]?\s*(?:(?!.*[。；;])\S.{1,40}?\s+(?=单位[:：]))?(?:(?:金额|货币)?单位[:：]\s*\S.*"
@@ -656,6 +657,9 @@ def tidy(blocks: list[Block]) -> list[Block]:
     for block in blocks:
         if block.kind == "h" and (_UNIT_HEAD.match(block.text.strip()) or _BY_THE_BOARD.search(block.text)):
             block = Block("p", block.page, block.text, last_page=block.last_page, at=block.at)
+        if block.text.strip() == "股份代号" and block.page > 3:  # 封面以外的，是投资者信息里的一项
+            out.append(block)
+            continue
         if block.kind == "h" and _COVER.search(block.text):
             continue
         if block.kind == "p":
@@ -670,7 +674,8 @@ def tidy(blocks: list[Block]) -> list[Block]:
                 if not text or _TICKED_NO.search(re.sub(r"\s+", "", ticked.group())) and _QUESTION_LINE.match(text):
                     continue
                 block = replace(block, text=text)
-            if _EMPTY.match(text) or _COVER.search(text) or _SEE_ELSEWHERE.match(text):
+            if _COVER.search(text) or _SEE_ELSEWHERE.match(text) or _EMPTY.match(text) and not (
+                    out and out[-1].kind == "p" and _HOW_MANY.search(out[-1].text)):
                 continue
             if block.page == 1 and (
                     len(text) <= 40 and not re.search(r"[。；;：:！!]$|[%％元]", text) or _SHARE_CLASS.search(text)):

@@ -249,6 +249,18 @@ def test_cover_lines_and_share_class_notice_are_dropped():
     assert bodies(blocks) == ["期内收入为人民币 20 亿元，同比增长 10%。"]
 
 
+def test_an_answer_of_none_stays_where_the_line_asks_how_many():
+    """投资者信息：「库存股份数目」底下写着「无」，说的是没有库存股。别处单写着「无」「不适用」的，是没有内容的空答案。"""
+    blocks = [para("库存股份数目", 41), para("无", 41), para("重大资产抵押"), para("不适用"), para("存货增加 12%。")]
+    assert bodies(blocks) == ["库存股份数目", "无", "重大资产抵押", "存货增加 12%。"]
+
+
+@pytest.mark.parametrize("page, left", [(1, ["香港联交所：1234"]), (41, ["股份代号", "香港联交所：1234"])])
+def test_the_stock_code_is_left_out_on_the_cover_only(page, left):
+    """投资者信息那一页上，「股份代号」是底下几行代号的小标题。"""
+    assert [block.text for block in tidy([head("股份代号", 4, page), para("香港联交所：1234", 41)])] == left
+
+
 def test_who_prepared_the_statement_is_dropped_but_its_date_and_unit_stay():
     blocks = [para("2026年1—9月"), para("编制单位：示例酒业股份有限公司"), para("编制单位: 示例酒业股份有限公司"),
               para("单位：元"), grid(["项目", "2026年", "2025年"], ["营业收入", "200", "100"])]

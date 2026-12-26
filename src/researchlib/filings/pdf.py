@@ -566,7 +566,7 @@ def _merge_lines(lines: list, near: float = 1.6, gap: float = 3.0) -> list:
 
 NUMBER = re.compile(
     r"^(?:[▲▼]\s*)?[\(（]?\s*[-–—−－+＋]?\s*(?:RMB|HK\$|US\$|人民[币幣]|[¥￥$€£])?\s*[\(（]?[-–—−]?\d[\d,，]*(?:\.\d+)?\s*[\)）]?"
-    r"\s*(?:%|％|‰|倍|x|[个個]百分[点點]|pp|pct|bps?|元|千元|百[万萬]元|[亿億]元|[万萬]元|[美港]?仙|[美港]元|天)?\s*[\)）]?(?:\*{1,3}|\([a-z0-9]{1,2}\)|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾,]{1,5})?$")
+    r"\s*(?:%|％|‰|倍|x|[个個]百分[点點]|pp|pct|bps?|元|千元|百[万萬]港?元|[亿億]元|[万萬]元|[美港]?仙|[美港]元|天)?\s*[\)）]?(?:\*{1,3}|\([a-z0-9]{1,2}\)|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾,]{1,5})?$")
 DASH = re.compile(r"^(?:[-–—−－]{1,3}\*{0,2}|不[适適]用|N/?A|n\.?[am]\.?|無意義|无意义|nil)$", re.I)
 # 「48」「5.1(a)」「四(48)」「附注七、3」。
 _ONE_NOTE = (r"(?:(?:附[注註])?[一二三四五六七八九十]{1,3}(?:[、.．]?\d{1,2}|[(（]\d{1,2}[)）])|\d{1,2}(?:\.\d{1,2})*)"
@@ -580,8 +580,9 @@ _MARK = re.compile(
     r"|[a-zA-Z][.、)]|[一二三四五六七八九十]{1,3}[、.．]|第[一二三四五六七八九十]+[节節章])$")
 
 
-# 哪位董事有哪项经验打的勾，开了几次会、出席几次（「18/18」），归属多少（「1/3」），当了几年（「4.5年」）
-_TALLY = re.compile(r"[√✓✔]|\d{1,3}/\d{1,3}|\d{1,2}(?:\.\d)?年")
+# 哪位董事有哪项经验打的勾，开了几次会、出席几次（「18/18」），归属多少（「1/3」），当了几年（「4.5年」），
+# 以前的纪录是哪一年的（「383,667,447 (2024年)」）
+_TALLY = re.compile(r"[√✓✔]|\d{1,3}/\d{1,3}|\d{1,2}(?:\.\d)?年|\d{1,3}(?:,\d{3})++ ?[(（](?:19|20)\d\d年[)）]")
 
 
 def numeric(text: str) -> bool:
@@ -1007,8 +1008,9 @@ def _shaded(page: Page, used: set[int], framed: list[Table]) -> list[tuple[Table
             tallest = max([*gaps, *(b - a for a, b, _ in rows)])
             over, under = _beyond(every, xs, top, -1), _beyond(every, xs, bottom, 1)
             after = [r.row for r in every if 0 < r.base - bottom <= 2.4 * _em(r.chars)]
-            if not gaps and (under or after.count(min(after, default=0)) > 1):
-                continue  # 底下接着一行行的数：底色只垫了表头
+            if not gaps and (after.count(min(after, default=0)) > 1
+                             or _beyond(every, xs, bottom, 1, 4 if len(rows) <= 4 else 2.4)):
+                continue  # 底下接着一行行的数：底色只垫了表头。三四条底色是折成几行的列名，底下可以隔开一点
             if under and under[-1] - bottom > 1.5 * tallest or over and top - over[-1] > 1.5 * tallest:
                 continue
             if over:
@@ -1046,10 +1048,10 @@ def _colour_bands(page: Page) -> list[tuple[float, float, list[float]]]:
     return out
 
 
-def _beyond(runs: list[_Run], xs: list[float], at: float, way: int) -> list[float]:
+def _beyond(runs: list[_Run], xs: list[float], at: float, way: int, reach: float = 2.4) -> list[float]:
     """第一条底色上面（way 是 -1）、最后一条底下（1）紧挨着的几行字，也照表的几列排的：它们的基线，由近到远。
 
-    隔开了的、有一截跨过列边或者伸到表外面的为止。从头到尾只有一列有字的，是标题、注，不算。
+    隔开了的（reach 个字以上）、有一截跨过列边或者伸到表外面的为止。从头到尾只有一列有字的，是标题、注，不算。
     """
     out: list[float] = []
     columns: list[set[int]] = []
@@ -1058,7 +1060,7 @@ def _beyond(runs: list[_Run], xs: list[float], at: float, way: int) -> list[floa
         base = row[0].base
         if (base - at) * way <= 0:
             continue
-        if (base - at) * way > 2.4 * _em(row[0].chars) or any(
+        if (base - at) * way > reach * _em(row[0].chars) or any(
                 r.x0 < xs[0] - 2 or r.x1 > xs[-1] + 2 or any(r.x0 < x - 2 and r.x1 > x + 2 for x in xs) for r in row):
             break
         out.append(base)
@@ -1529,7 +1531,8 @@ _WHOLE_NUMBER = re.compile(r"[-−–—(（]?(?:\d{1,3}(?:,\d{3})++|\d++)(?:\.\
 
 
 # 窄格子里折成几行的日期：「2026」「年 4」「月」「29」「日」
-_DATES_IN_PIECES = re.compile(r"(?:(?:19|20)\d\d年\d{1,2}月(?:\d{1,2}日)?[至到\-－—–~～、，,]?)++(?:至?今)?")
+_DATES_IN_PIECES = re.compile(
+    r"(?:(?:19|20)\d\d(?:年\d{1,2}月(?:\d{1,2}日)?|([/.\-])\d{1,2}\1\d{1,2}(?!\d))[至到\-－—–~～、，,]?)++(?:至?今)?")
 
 
 def _unruled_rows(cells: dict) -> bool:
@@ -1652,16 +1655,22 @@ def _is_row(line: Line, left: float, right: float) -> bool:
     figures = [s for s in line.segs if numeric(s.text) and s.x1 > floor]
     if not figures or all(YEAR.match(s.text) for s in figures):
         return False
-    if line.x0 > floor and all(s.text.endswith("年") for s in figures):
+    if all(s.text.endswith("年") for s in figures) and (line.x0 > floor or _by_term(figures)):
         return False  # 按期限分的列名折成两行：「1个月 | 3个月 | 1年」，底下是「至3个月 | 至1年 | 至5年」
     if len(line.segs) == 1:
         return line.x0 > floor
     reason = _reason(line)
     words = [s for s in line.segs[1:] if s is not reason and not numeric(s.text) and not NOTE_REF.match(s.text)
-             and s.text != "/"]  # 「126,668 | / | / | 2.65 | /」：斜杠是没有数的格子
+             and s.text not in ("/", "／", "╱")]  # 「126,668 | / | / | 2.65 | /」：斜杠是没有数的格子
     if any(len(s.text) > 26 for s in words):
         return False
     return len(figures) >= len(words)
+
+
+def _by_term(figures: list[Seg]) -> bool:
+    """「于2025年12月31日 | 1年 | 5年 | 10年」：三个以上的年数一个比一个长，是按期限分的列名，左边的日期管着整张表。"""
+    terms = [float(m[0]) for s in figures if (m := re.match(r"\d+(?:\.\d+)?", s.text))]
+    return len(terms) > 2 and all(a < b for a, b in pairwise(terms))
 
 
 def _reason(line: Line) -> Seg | None:
@@ -1856,6 +1865,54 @@ def _points_rejoined(lines: list[Line]) -> list[Line]:
     return out
 
 
+_UNIT_BELOW = re.compile(r"(?:人民[币幣]|港[币幣])?(?:[百千][万萬]?)?[美港]?元")
+_FOR_UNITS = re.compile(r"\(?\d[\d,]*(?:\.\d+)?\)?(?:百[万萬])?")
+
+
+def _units_rejoined(lines: list[Line]) -> list[Line]:
+    """每个数底下各印着一行「百万港元」的（泡泡玛特的募资用途表）：接到数后面，右边那一列折下来的日期也接上。
+
+    不接，一行数、一行单位，一张表碎成一行一张。列名底下的「人民币千元 | 人民币千元」也长这样，它上面那一行是年份。
+    一页里多半的数是这么印的才算。
+    """
+    cut = [[_pieces(seg, line.em) for seg in line.segs] for line in lines]
+    rows = [[piece for pieces in row for piece in pieces] for row in cut]
+    cells = [line.segs for line in lines]
+    figures = joined = 0
+    for k, line in enumerate(lines):
+        tops = [s for s in rows[k] if _FOR_UNITS.fullmatch(s.text) and not YEAR.match(s.text)]
+        if not tops or len(rows[k]) < 3:
+            continue
+        figures += 1
+        words = [s for s in rows[k] if s not in tops and s.x0 > tops[0].x1]
+        whole = {id(s): [s] for s in tops + words}
+        for j in range(k + 1, min(k + 3, len(lines))):  # 「2025年 / 12月31日 / 之前」：单位那一行底下可能还有半行
+            if lines[j].page != line.page or not 0 < lines[j].base - lines[j - 1].base <= 1.6 * line.size:
+                break
+            units = [s for s in rows[j] if _UNIT_BELOW.fullmatch(s.text)]
+            dates = [s for s in rows[j] if s not in units and s.x0 > tops[0].x0]
+            homes = [next((a for a in tops if abs(a.x1 - s.x1) <= 0.6 * line.em), None) for s in units]
+            homes += [next((a for a in words if min(a.x1, s.x1) > max(a.x0, s.x0)), None) for s in dates]
+            if None in homes or not homes or bool(units) != (j == k + 1):
+                break
+            joined += len(units)
+            for s, home in zip(units + dates, homes, strict=True):
+                whole[id(home)].append(s)
+            cells[j] = _without(cut[j], units + dates)
+            cells[k] = _without(cut[k], tops + words) + [_seg([c for s in whole[id(a)] for c in s.chars])
+                                                         for a in rows[k] if id(a) in whole]
+    if joined < max(4, 1.2 * figures):
+        return lines
+    return [line if segs is line.segs else replace(line, segs=segs)
+            for line, segs in zip(lines, cells, strict=True) if segs]
+
+
+def _without(cut: list[list[Seg]], taken: list[Seg]) -> list[Seg]:
+    """切成小截的一行，拿走几截以后剩下的：本来是一截的还是一截（「(i) 用于…」）。"""
+    left = [[s for s in pieces if s not in taken] for pieces in cut]
+    return [_seg([c for s in pieces for c in s.chars]) for pieces in left if pieces]
+
+
 def _sides(line: Line, a: float, b: float) -> tuple[list[Seg], list[Seg]] | None:
     """只有项目名、只有说明，中间放数的地方空着的一行：（项目名, 说明）。项目名后面还可以有两列字：注册地、注册资本。"""
     name = [s for s in line.segs if s.x1 <= a + 1]
@@ -1940,7 +1997,7 @@ def _one_seg(segs: list[Seg]) -> list[Seg]:
 def spaced_tables(lines: list[Line], left: float, right: float, rules: list) -> list:
     """把靠对齐排的表找出来。返回 [Table 或 Line]，顺序不变。"""
     out: list = []
-    lines = _centred_rejoined(_points_rejoined(_level_rejoined(lines, left, right)), left, right)
+    lines = _centred_rejoined(_units_rejoined(_points_rejoined(_level_rejoined(lines, left, right))), left, right)
     for line in lines:
         if len(line.segs) > 2 and _DOT.fullmatch(line.segs[0].text):
             dot, name, *rest = line.segs  # 「• | 持續公眾持股量規定 | 2025年8月」：圆点不是一列
@@ -2003,9 +2060,13 @@ def spaced_tables(lines: list[Line], left: float, right: float, rules: list) -> 
             out.append(lines[i])
             i += 1
             continue
-        if not table.header_rows:
-            _borrow_names(out, table, numbers_from)
         table.x0, table.x1 = min(ln.x0 for ln in body), max(ln.x1 for ln in body)
+        if not table.header_rows:
+            if _goes_on(out[:h], table):
+                del out[h:]
+                i = last + 1
+                continue
+            _borrow_names(out, table, numbers_from)
         del out[h:]
         _borrow_years(out, table, numbers_from)
         out.append(table)
@@ -2084,6 +2145,8 @@ class _Worded:
         self.read = [[join_chars(cell) if cell else "" for cell in row] for row in self.cells]  # 各行写着什么
         self.wide = [[cell[-1].x1 - cell[0].x0 if cell else 0 for cell in row] for row in self.cells]
         self.widest = [max(column) for column in zip(*self.wide, strict=True)]
+        told = [row[0] for row in self.read if row[0].isdigit()]
+        self.counted = len(told) > 2 and told == [str(n) for n in range(1, len(told) + 1)]  # 头一列是 1、2、3……
         self.half = [self._is_half(k) for k in range(count)]
         self.whole = [not self.half[k] and self._is_whole(k) for k in range(count)]
         # 两行挨着的，最近隔多远。比这近得多的是折下来的，写着数也算：「巴西雷亚尔」底下的「42.81亿元」
@@ -2133,7 +2196,7 @@ class _Worded:
         if self.words:
             return "" not in row and not _has_amount(row[0])
         amounts, blank = sum(map(_has_amount, row[1:])), row[1:].count("")
-        if not amounts or _has_amount(row[0]) or _MARK.match(row[0]):
+        if not amounts or not self.counted and (_has_amount(row[0]) or _MARK.match(row[0])):
             return False
         if k < self.close or not row[0]:
             late = len(self.columns) - len(self.named)  # 前几行都空着、后来才写字的几列
@@ -2351,8 +2414,12 @@ def _worded_rows(lines: list[Line], at: int, names: Line) -> tuple | None:
     while end < len(lines) and lines[end].page == start.page and (
             0 < lines[end].base - lines[end - 1].base <= 1.45 * start.size):
         end += 1
+    lines = [*lines[:at], *_cut_at_edges(lines[at:end]), *lines[end:]]
     columns = _clear_columns(lines[at:end], start.em)
-    if len(columns) < 3 or any(line.x0 < columns[1][0] and abs(line.x0 - start.x0) > 1 for line in lines[at:end]):
+    # 「1 香港中央结算（代理人）」折下来的「有限公司」和名字对齐，在序号右边
+    named = [c.x0 for c in start.segs[0].chars[:4] if start.text[0].isdigit() and not re.match(r"[\d.、 ]", c.c)]
+    if len(columns) < 3 or any(line.x0 < columns[1][0] and min(
+            abs(line.x0 - x) for x in (start.x0, *named[:1])) > 1 for line in lines[at:end]):
         return None
     over = [piece for seg in names.segs for piece in _pieces(seg, names.em)]
     named = [(piece.text, [c for c, (a, b) in enumerate(columns) if min(piece.x1, b) - max(piece.x0, a) > 0.5])
@@ -2372,6 +2439,28 @@ def _worded_rows(lines: list[Line], at: int, names: Line) -> tuple | None:
     if _more_rows(lines, at + count, columns) > len(rows):
         return None  # 底下还有好多行排不进来：断成两张，不如都照老办法排
     return at + count, columns, rows
+
+
+def _cut_at_edges(lines: list[Line]) -> list[Line]:
+    """名字写满了一格、和右边一格连成一截的（「深圳市晏清投资发展有限公司国有法人」）：多数的行都从那里起头写下一格，就在那里断开。
+
+    前一截自己也要从一格的开头写起。居中的「原独立非执行董事」，别的行多半写「副行长」，也有个字正好对着那里：是一格里的。
+    """
+    starts = [[round(seg.x0) for seg in line.segs][1:] for line in lines]
+    edges = [x for x in {x for row in starts for x in row}
+             if 2 * sum(any(abs(at - x) <= 1 for at in row) for row in starts) >= max(4, len(lines) / 2)]
+    out = []
+    for line in lines:
+        segs = []
+        for seg in line.segs:
+            cuts = [0]
+            for k, (a, b) in enumerate(pairwise(seg.chars), start=1):
+                from_edge = min(abs(seg.chars[cuts[-1]].x0 - x) for x in [line.x0, *edges]) <= 1.5
+                if from_edge and b.c > "\u2e80" and b.x0 >= a.x1 - 0.5 and any(abs(b.x0 - x) <= 1.5 for x in edges):
+                    cuts.append(k)
+            segs += [_seg(seg.chars[a:b]) for a, b in pairwise([*cuts, len(seg.chars)])] if len(cuts) > 1 else [seg]
+        out.append(line if len(segs) == len(line.segs) else replace(line, segs=segs))
+    return out
 
 
 def _is_figure(cell: str) -> bool:
@@ -2504,6 +2593,20 @@ def _definitions(out: list, lines: list[Line], at: int) -> int | None:
     return end
 
 
+def _cells_apart(line: Line, columns) -> Line:
+    """两列的字挨着，连成了一截：断开以后正好一截一列的，断开。
+
+    「序号股东名称」；「13.1% 340基点 500基点」，别的行都是「64.6% | 80.9%」。
+    """
+    segs = []
+    for seg in line.segs:
+        pieces = _pieces(seg, line.em) if len(_touched(seg, columns)) > 1 else [seg]
+        under = [_touched(piece, columns) for piece in pieces]
+        apart = all(len(at) == 1 for at in under) and len({at[0] for at in under}) == len(pieces) > 1
+        segs += pieces if apart else [seg]
+    return replace(line, segs=segs) if len(segs) > len(line.segs) else line
+
+
 def _title_over(line: Line, columns: list[tuple[float, float]]) -> bool:
     """一行居中压在整张表上面（「公司对子公司的担保情况」）：伸过一大半的列，或者正对着整张表的中间。分组的列名对着的是后几列的中间。"""
     if len(columns) < 5 or re.search(r"\d|[%％]", line.text):
@@ -2531,15 +2634,18 @@ def _worded_table(out: list, lines: list[Line], at: int, left: float, rules: lis
     body = lines[at:end]
     heads, labels, h = _names_above(out, body[0], left, columns[1][0], columns[-1][1])
     # 「39. 应付债券 -续」「于2026年6月30日，应付债券余额列示如下：」伸到了写字的列上面，是正文
-    # 「公司对子公司的担保情况」居中压在整张表上面，是标题
+    # 「公司对子公司的担保情况」居中压在整张表上面，是标题；上面已经有一行「12月31日 | 12月31日」的，是紧挨着印的列名
     text = max((n for n, line in enumerate(heads, 1) if _NUMBERED_HEADING.match(line.text) or len(line.segs) == 1 and (
-        re.search(r".{8}[：:。；;]$", line.text) or _title_over(line, columns))), default=0)
+        re.search(r".{8}[：:。；;]$", line.text) or _title_over(line, columns)
+        and all(len(above.segs) == 1 for above in heads[:n - 1]))), default=0)
     while text < len(heads) - 1 and len(heads[text].segs) == 1 and heads[text].x1 < columns[1][0]:
         text += 1  # 单写在头一列上面、比别的列名都高的，是这张表的标题
     heads, h = heads[text:], h + text
     if not heads or labels:
         return None
-    head = _place_heads(heads, columns[1:], rules, False, [False] * (len(columns) - 1), body[0].x0)
+    heads = [_cells_apart(line, columns) for line in heads]
+    head = _place_heads(
+        heads, columns[1:], rules, False, [False] * (len(columns) - 1), body[0].x0, columns[0][1] + 0.5)
     for unit in (seg.text for seg in heads[-1].segs if _ONLY_UNIT.fullmatch(seg.text)):
         # 「（千元）」印在「币种 | 面值 | 发行日期」当中那一列底下：只有那一列写着金额，是它一列的单位
         under = [c for c, name in enumerate(head) if name.endswith(" " + unit)]
@@ -2573,8 +2679,10 @@ def _shares_told(ahead: list[Line], flags: list[bool], rows: list[Line], numbers
     return False
 
 
-def _same_columns(before: list, table: Table, numbers_from: float) -> tuple[Table, list[str]] | None:
-    """紧挨着的上一张表，和这张表的每一列在它那里叫什么。多出来的附注那一列（「每股盈利 | 11 | 1.22 | 0.82」）没有名字。
+def _same_columns(before: list, table: Table, numbers_from: float) -> tuple[Table, list[int]] | None:
+    """紧挨着的上一张表，和这张表的每一列是它的第几列。
+
+    多出来的附注那一列（「每股盈利 | 11 | 1.22 | 0.82」）是 0，没有名字。
 
     中间隔了四行以上，或者数字上方有认不出来的字，不敢说还是那几列。六列以上都对得齐的，隔着几条附注也算。
     """
@@ -2598,15 +2706,28 @@ def _same_columns(before: list, table: Table, numbers_from: float) -> tuple[Tabl
         off = []  # 最后一列写着「0.3个百分点」，比上面的数伸得远
     if len(places) < 2 or len(set(places)) < len(places) or off:
         return None
-    return above, [""] * note + [above.rows[0][i + 1] for i in places]
+    return above, [0] * note + [i + 1 for i in places]
 
 
 def _borrow_names(before: list, table: Table, numbers_from: float) -> None:
     """报表后面的脚注「(1) 包括股权激励费用如下：」带一张小表，各列和报表对齐，不再印表头：列名照报表的写。"""
     if found := _same_columns(before, table, numbers_from):
-        above, names = found
-        table.rows.insert(0, [above.rows[0][0], *names])
+        above, places = found
+        table.rows.insert(0, [above.rows[0][0], *(above.rows[0][i] if i else "" for i in places)])
         table.header_rows = 1
+
+
+def _goes_on(before: list, table: Table) -> bool:
+    """没有列名、紧接着上一张表、各列也对得齐的几行，是同一张表：空开一截的「合计」，隔得远的一家家股东。接到它后面。"""
+    found = _same_columns(before, table, 0) if before and isinstance(before[-1], Table) else None
+    if found is None or 0 in found[1]:
+        return False
+    above, places = found
+    for row in table.rows:
+        cells = dict(zip(places, row[1:], strict=True))
+        above.rows.append([row[0], *(cells.get(i, "") for i in range(1, len(above.rows[0])))])
+    above.y1, above.x0, above.x1 = table.y1, min(above.x0, table.x0), max(above.x1, table.x1)
+    return True
 
 
 def _borrow_years(before: list, table: Table, numbers_from: float) -> None:
@@ -2618,8 +2739,8 @@ def _borrow_years(before: list, table: Table, numbers_from: float) -> None:
     found = _same_columns(before, table, numbers_from)
     if not found:
         return
-    above, names = found
-    names = [above.rows[0][0], *names]
+    above, places = found
+    names = [above.rows[0][0], *(above.rows[0][i] if i else "" for i in places)]
     years = ["".join(_YEAR.findall(name)) for name in names[1:]]
     own = [_ONLY_UNIT.sub("", cell).strip() for cell in table.rows[0][1:]]
     half = next((k for k in range(2, len(own) // 2 + 1) if own[:k] == own[k:2 * k] and len(set(own[:k])) > 1), 0)
@@ -2734,6 +2855,13 @@ def _hangs_from(above: Line, last: Line, line: Line, first: float, others: list[
             and not re.search(r"[：:]$", above.segs[0].text) and not _ON_ITS_OWN.search(line.text))
 
 
+def _under_its_text(above: Line, line: Line) -> bool:
+    """「(iii) 用于投资技术……提升业」折下来的「务的数字化程度」：和编号后面的头一个字对齐。"""
+    mark = _AN_ITEM.match(above.text)
+    text = [c for c in above.segs[0].chars if not c.c.isspace()][len(mark[0].replace(" ", "")) if mark else 0:]
+    return mark is not None and bool(text) and abs(text[0].x0 - line.x0) < 0.3 * line.size
+
+
 def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
     floor = left + 0.2 * (right - left)
     near = left + 0.08 * (right - left)  # 十几列的表项目名很窄，第一列数紧挨着它；前面有项目名的数从这里算起
@@ -2753,8 +2881,12 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
     reasons = [s for s in reasons if s.x0 > columns[-1][1] - 0.5 * s.chars[0].size]
     told = len(reasons) >= max(2, 0.3 * sum(flags))
     if told:
-        columns.append([min(s.x0 for s in reasons), max(s.x1 for s in reasons)])
+        said = [min(s.x0 for s in reasons), max(s.x1 for s in reasons)]
+        # 「2025年12月31日之前」那一列里有几行是「–」：同一列
+        last = columns.pop()
+        columns += [[min(last[0], said[0]), said[1]]] if said[0] < last[0] + 1 else [last, said]
     first = columns[0][0]
+    lines = [_cells_apart(line, columns) if flag else line for line, flag in zip(lines, flags, strict=False)]
     body = []
     for line, flag in zip(lines, flags, strict=False):
         line.segs[:1] = _cut_label(line.segs[0], first)
@@ -2792,7 +2924,7 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
             # 底下有数的那一行缩进了：贴着上一行的这半截，是下一个项目名的头一行；没贴着的，是一个小标题
             starts = (line if near else above).x0 + 0.5 * line.size
             if _hangs_from(above, tail, line, first, [x for x, k in ends if k != id(tail)], near) and (
-                    below is None or below.x0 < starts):
+                    below is None or below.x0 < starts or _AN_ITEM.match(below.text) and _under_its_text(above, line)):
                 before[0], tail = join_text(before[0], row[0]), line
                 continue
         if at and before and not flag and any(row[1:]) and _cells_go_on(lines, flags, at, first):
@@ -2866,6 +2998,9 @@ def _nearest(columns, seg: Seg) -> int:
 def _cut_label(seg: Seg, first: float) -> list[Seg]:
     """项目名太长，紧挨着第一列的数连成了一截：从第一列开始的地方切开。"""
     at = next((i for i, c in enumerate(seg.chars) if c.x0 >= first - 1), 0)
+    while at and seg.chars[at - 1].c in "0123456789,." and (
+            seg.chars[at].x0 - seg.chars[at - 1].x1 < 0.2 * _em(seg.chars)):
+        at -= 1  # 「1,561.1」比别的行宽，不从数中间切开
     if at and seg.x1 > first + 2 and not numeric(seg.text):
         label, value = _seg(seg.chars[:at]), _seg(seg.chars[at:])
         if len(value.text) >= 3 and numeric(value.text) and not label.text[-1:].isdigit():
@@ -3080,11 +3215,14 @@ def _table_title(heads: list[Line], cols, start: int, edge: float) -> list[Line]
     return [line] if any(len(_split_heads(other, cols)) >= len(cols) - start for other in heads[1:]) else []
 
 
-def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[bool], edge: float) -> list[str]:
+def _place_heads(
+    heads: list[Line], columns, rules, notes: bool, heavy: list[bool], edge: float, named_to: float = 0,
+) -> list[str]:
     """表头各层压成一行：跨几列的字写进它盖住的每一列。
 
     先看字底下有没有一截横线（横线多长就盖几列）；没有就按居中算。notes：第一列是附注编号，跨列的字不盖它。
     heavy：各列的数是不是粗体。「同比变动」那一列总在一组的末尾，跨列的字不从它开始。edge：项目名从哪里写起。
+    named_to：项目名那一列写到哪里为止（知道的话）；窄窄一列「序号」折成两行，紧挨着第一列。
     """
     count = len(columns)
     whole = [line for line in heads if _about_the_table(line, columns)] or _folded_unit(heads) or _table_title(
@@ -3113,7 +3251,7 @@ def _place_heads(heads: list[Line], columns, rules, notes: bool, heavy: list[boo
         # 「项目名称 | 期末数 | 期初数」：每一列都有名字，最左边还多一个，和项目名对齐，是第一格的
         named = len(segs) == count + 1 and segs[0].x1 < first and abs(segs[0].x0 - edge) < line.em
         side = [s for s in segs if s.x1 < first - 1.5 * line.size and s.x0 < first - 4 * line.size
-                or named and s is segs[0]
+                or named and s is segs[0] or s.x1 <= named_to
                 or s.x1 < first and _NOTES_HEAD.match(s.text)]  # 整张表没有一行带附注号，「附注」没有自己的列
         segs = [s for s in segs if s not in side]
         texts[0][:0] = [s.text for s in side]
@@ -3706,7 +3844,9 @@ def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_siz
             # 写满了、话没说完，下一行又顶着左边、和上一行对齐，或者缩在编号后面：行距排得再松也是同一段
             lined = min(abs(line.x0 - left), abs(indent)) < 0.5 * line.size or (
                 len(cur) == 1 and 0 < indent <= 3 * line.size and _ITEM.match(prev.text))
-            limit = 3.2 if full and _open(prev.text) and lined else pitch_limit
+            # 自己一行的「（截至6月30日）」，话说完了
+            note = len(cur) == 1 and re.fullmatch(r"[（(][^（）()]*[)）]", prev.text)
+            limit = 3.2 if full and _open(prev.text) and lined and not note else pitch_limit
             if pitch > limit * max(prev.size, line.size) or not full or not same or fresh or item or weight or title \
                     or _spread(line) or _spread(prev):
                 flush()

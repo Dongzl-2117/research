@@ -39,6 +39,7 @@ from researchlib.filings.pdf import (
 )
 from researchlib.filings.pdf import _address as address
 from researchlib.filings.pdf import _chart as is_chart
+from researchlib.filings.pdf import _cut_at_edges as cut_at_edges
 from researchlib.filings.pdf import _drop_furniture as drop_furniture
 from researchlib.filings.pdf import _drop_slivers as drop_slivers
 from researchlib.filings.pdf import _halves as halves
@@ -1929,12 +1930,13 @@ def test_the_plain_rows_above_and_below_the_bands_belong_to_the_table():
     assert [table.rows for table in tables] == [[list(pair) for pair in pairs]] and len(used) == len(found)
 
 
-def test_shading_under_the_heads_alone_is_not_the_whole_table():
-    """底色只垫了三行列名，底下接着一行行的数（安踏的报表）：列名和数是一张表，按对齐分列读。"""
+@pytest.mark.parametrize("below", [14, 34])
+def test_shading_under_the_heads_alone_is_not_the_whole_table(below):
+    """底色只垫了三行列名，底下接着一行行的数（安踏的报表）：列名和数是一张表，按对齐分列读。列名和数之间空着一行的也是。"""
     heads = [c for i, texts in enumerate((("2026年", "2025年"), ("人民币百万元", "人民币百万元"), ("", "（经审核）")))
              for c in row(118 + 20 * i, "附注" if i == 1 else "", *texts, rights=(320, 440))]
     figures = [c for i, name in enumerate(("物业、厂房及设备", "使用权资产", "在建工程", "无形资产"))
-               for c in row(178 + 15 * i, name, f"{i + 5},640", f"{i + 5},366", rights=(320, 440))]
+               for c in row(164 + below + 15 * i, name, f"{i + 5},640", f"{i + 5},366", rights=(320, 440))]
     fills = [(a, b, 104 + 20 * i, 124 + 20 * i) for i in range(3) for a, b in pairwise((50, 240, 330, 450))]
     assert grid_tables(page_of(heads + figures, fills=fills)) == ([], set())
 
@@ -2332,14 +2334,15 @@ def test_the_lower_half_without_any_names_takes_those_of_the_ruled_half():
 
 
 def test_a_last_column_in_points_still_lines_up_with_the_statement_above():
-    """利润率那几行的最后一列写着「0.3个百分点」，比上面的数伸得远：还是同一张表的那几列。"""
+    """利润率那几行的最后一列写着「0.8个百分点」，比上面的数伸得远：还是同一张表的那几列，接在它后面。"""
     rights = (200, 260, 320, 380)
     found = (row(100, "", "2026年", "2025年", "2024年", "变动", rights=rights)
              + row(116, "收入", "3,412", "3,216", "9,871", "6%", rights=rights)
              + row(131, "利润", "451", "400", "1,246", "13%", rights=rights)
              + row(200, "经营利润率", "13.2%", "12.4%", "12.6%", "0.8个百分点", rights=(200, 260, 320, 420)))
-    _above, below = tables_in(spaced_tables(to_lines(found), 50, 420, []))
-    assert below.rows[0] == ["", "2026年", "2025年", "2024年", "变动"]
+    table, = tables_in(spaced_tables(to_lines(found), 50, 420, []))
+    assert table.rows[0] == ["", "2026年", "2025年", "2024年", "变动"]
+    assert table.rows[-1] == ["经营利润率", "13.2%", "12.4%", "12.6%", "0.8个百分点"]
 
 
 def test_units_printed_in_one_run_do_not_cut_the_years_off():
@@ -4028,3 +4031,193 @@ def test_a_bullet_stays_with_its_words_in_a_table():
     table, = tables_in(spaced_tables(to_lines(found), 50, 490, []))
     assert [re.sub(r"\s", "", line[1]) for line in table.rows[1:]] == ["•监测舆情", "•分散采购", "•完善内控"]
     assert {len(line) for line in table.rows} == {3}
+
+
+def test_a_list_of_holders_with_numbers_is_one_table():
+    """前十名股东：头一列是序号，名字折下来的半句和名字对齐，在序号右边；股份类别靠右排，也折成两行。一个股东一行。"""
+    names = ("序号", "股东名称", "股东性质", "持股数（股）", "比例(%)", "股份类别", "增减（股）")
+    said = [("1", "示例结算（代理人）", "境外法人", "4,555,881,803", "18.06", "无限售", "-50,776"),
+            ("2", "示例轮船有限公司", "国有法人", "3,289,470,337", "13.04", "有限售", "–"),
+            ("3", "示例保险股份有限公司-", "境内法人", "1,574,729,111", "6.24", "有限售", "–"),
+            ("4", "示例甲乙投资发展有限公司", "国有法人", "1,258,949,171", "4.99", "有限售", "–")]
+    folded = [("", "有限公司", "", "", "", "条件H股", ""), ("", "", "", "", "", "条件A股", ""),
+              ("", "传统保险产品", "", "", "", "条件A股", ""), ("", "", "", "", "", "条件A股", "")]
+    lines, found = [names, *(line for pair in zip(said, folded, strict=True) for line in pair)], []
+    for k, line in enumerate(lines):
+        for x, cell in zip((50, 85, 212), line, strict=False):
+            found += chars(cell, x, 101 + 15 * k)
+        for right, cell in zip((340, 385, 445, 520), line[3:], strict=True):
+            found += chars(cell, 0, 101 + 15 * k, right=right)
+    table, = spaced_tables(to_lines(found), 50, 540, [])
+    assert table.header_rows == 1 and table.rows == [
+        list(names), ["1", "示例结算（代理人）有限公司", *said[0][2:5], "无限售条件H股", "-50,776"],
+        [*said[1][:5], "有限售条件A股", "–"],
+        ["3", "示例保险股份有限公司-传统保险产品", *said[2][2:5], "有限售条件A股", "–"],
+        [*said[3][:5], "有限售条件A股", "–"]]
+
+
+def test_a_name_that_runs_into_the_next_column_is_cut_there():
+    """「示例甲乙丙投资发展公司国有法人」：名字写满了一格，和右边一格连成一截。别的行都从那里起头写下一格，就在那里断开。"""
+    names = ["示例结算有限公司", "示例轮船有限公司", "示例甲乙丙投资发展公司甲", "示例保险股份有限公司", "示例有限公司"]
+    lines = to_lines([c for k, name in enumerate(names)
+                      for text, x in ((name, 80), ("国有法人", 200)) for c in chars(text, x, 100 + 14 * k)])
+    assert [s.text for s in lines[2].segs] == [names[2] + "国有法人"]
+    assert [[s.text for s in line.segs] for line in cut_at_edges(lines)] == [[name, "国有法人"] for name in names]
+
+
+def test_a_word_centred_over_a_column_edge_is_not_cut():
+    """名单里各列居中：「原独立非执行董事」有个字正好对着别的行起头的地方。前一截不从一格的开头写起，不切。"""
+    names = [("王小明", "董事长"), ("李四", "副行长"), ("张三", "副行长"), ("赵六", "原独立非执行董事"),
+             ("钱七", "副行长")]
+    lines = to_lines([c for k, (name, post) in enumerate(names) for text, at in ((name, 80), (post, 200))
+                      for c in chars(text, at - 5 * len(text), 100 + 14 * k)])
+    assert [[s.text for s in line.segs] for line in cut_at_edges(lines)] == [list(cells) for cells in names]
+
+
+def test_changes_in_basis_points_wider_than_their_columns_stay_apart():
+    """「340基点 500基点」两个都比自己那一列宽，挨着连成一截：别的行在那里都空着一道缝，照着断开。"""
+    rights = (269, 340, 411, 482, 553)
+    rows = [["汽车销售额", "29,058.2", "22,783.7", "16,136.1", "27.5%", "80.1%"],
+            ["汽车毛利率", "18.5%", "18.8%", "10.3%", "-30基点", "820基点"],
+            ["收入总额", "32,136.9", "25,532.7", "19,008.7", "25.9%", "69.1%"],
+            ["毛利", "5,906.5", "4,859.1", "1,897.5", "21.6%", "211.3%"]]
+    found = row(100, "", "2026年", "2026年", "2025年", "环比", "同比", rights=rights)
+    for k, cells in enumerate(rows):
+        base = 118 + 17 * k
+        found += row(base, *cells[:4], rights=rights) + ([] if k == 1 else row(base, "", *cells[4:], rights=rights[3:]))
+    found += chars("-30基点 820基点", 0, 135, right=553)
+    assert table_of(found, right=553).rows[1:] == rows
+
+
+def test_a_total_with_no_name_is_the_last_row_of_the_table_above():
+    """税金及附加：右边一列写着计缴标准，最后的合计只有两个数，没有名字，也没有列名。是上面那张表的最后一行。"""
+    rights = (249, 334)
+    found = row(100, "", "2025年度", "2024年度", rights=rights) + chars("计缴标准", 346, 100)
+    for base, name, a, b, why, rest in (
+            (122, "房产税", "271,226", "292,475", "房产余值或租金收入和", "规定的税率计算"),
+            (157, "城市维护建设税", "185,998", "145,592", "缴纳增值税的1%–7%", ""),
+            (178, "印花税", "101,815", "90,882", "应税凭证所载金额或件数和税率或者", "单位税额计算"),
+            (213, "其他", "66,572", "76,981", "", "")):
+        found += row(base, name, a, b, rights=rights) + chars(why, 346, base) + chars(rest, 346, base + 14)
+    found += row(235, "", "625,611", "605,930", rights=rights)
+    table, = spaced_tables(to_lines(found), 50, 540, [])
+    assert table.rows[-2:] == [["其他", "66,572", "76,981", ""], ["", "625,611", "605,930", ""]]
+
+
+def test_rising_terms_are_names_and_the_date_beside_them_is_for_the_whole_table():
+    """折现率：「于2025年12月31日 | 1年 | 5年 | 10年」，一个年限管「无风险」「有溢价」两列。看着像一行数，是列名。"""
+    rights = (200, 260, 320, 380, 440, 500)
+    found = (chars("于2025年12月31日", 50, 100) + chars("1年", 207, 100) + chars("5年", 327, 100)
+             + chars("10年", 445, 100)
+             + row(116, "当前利率", *("无风险", "有溢价") * 3, rights=rights)
+             + row(136, "美元", "3.43%", "3.93%", "3.65%", "4.28%", "4.15%", "4.97%", rights=rights)
+             + row(150, "人民币", "1.34%", "1.66%", "1.64%", "1.92%", "1.87%", "2.31%", rights=rights))
+    table = table_of(found, right=500)
+    assert table.rows[0] == ["于2025年12月31日 当前利率", "1年 无风险", "1年 有溢价", "5年 无风险", "5年 有溢价",
+                             "10年 无风险", "10年 有溢价"] and len(table.rows) == 3
+
+
+def test_a_record_and_the_year_it_was_set_is_one_cell():
+    """「2025年 | 2025年前的纪录」：以前的纪录后面写着是哪一年的，是一格；原来年份被当成又一列。"""
+    rights = (403, 538)
+    found = (row(100, "", "2025年", "2025年前的纪录", rights=rights)
+             + row(111, "", "合约张数", "合约张数", rights=rights))
+    for k, (name, *said) in enumerate((("期货及期权总数", "410,712,378", "383,667,447 (2024年)"),
+                                       ("科技指数期货", "38,314,470", "29,323,924 (2024年)"),
+                                       ("科技指数期权", "1,150,469", "939,070 (2024年)"),
+                                       ("股票期权", "216,438,530", "177,192,987 (2023年)"))):
+        found += row(127 + 17 * k, name, *said, rights=rights)
+    table, = spaced_tables(to_lines(found), 50, 550, [])
+    assert table.rows == [["", "2025年 合约张数", "2025年前的纪录 合约张数"],
+                          ["期货及期权总数", "410,712,378", "383,667,447 (2024年)"],
+                          ["科技指数期货", "38,314,470", "29,323,924 (2024年)"],
+                          ["科技指数期权", "1,150,469", "939,070 (2024年)"],
+                          ["股票期权", "216,438,530", "177,192,987 (2023年)"]]
+
+
+def test_the_unit_under_every_figure_goes_with_it():
+    """募资用途：每个数底下另起一行写着「百万港元」，日期折成三行，用途缩在编号后面折行，有的行一个数也没有。
+
+    原来一行数、一行单位，一张表碎成一行一张。
+    """
+    rights, dated = (230, 280, 340, 390), 400
+    found = row(100, "用途", "分配", "占比", "已动用", "未动用", rights=rights) + chars("时间表", dated, 100)
+    rows = [("(i)", "用于开设海外门店及", "升级机器", ("1,234.5", "30.0%", "263.3", "42.0"), True),
+            ("(ii)", "用于招募设计人员以增强", "原创实力", ("–", "–", "–", "–"), False),
+            ("(a)", "用于收购品牌", "", ("693.8", "12.0%", "676.3", "17.5"), True)]
+    base = 128
+    for mark, name, rest, values, money in rows:
+        found += row(base, "", *values, rights=rights) + chars(mark, 50, base) + chars(name, 75, base)
+        found += chars("2025年" if money else "–", dated, base)
+        found += chars(rest, 75, base + 14)
+        if money:
+            found += [c for value, right in zip(values, rights, strict=True) if "%" not in value
+                      for c in chars("百万港元", 0, base + 14, right=right)]
+            found += chars("12月31日", dated, base + 14) + chars("之前", dated, base + 28)
+        base += 42 if money else 28
+    table, = spaced_tables(to_lines(found), 50, 440, [])
+    assert table.rows == [
+        ["用途", "分配", "占比", "已动用", "未动用", "时间表"],
+        ["(i) 用于开设海外门店及升级机器", "1,234.5百万港元", "30.0%", "263.3百万港元", "42.0百万港元",
+         "2025年12月31日之前"],
+        ["(ii) 用于招募设计人员以增强原创实力", "–", "–", "–", "–", "–"],
+        ["(a) 用于收购品牌", "693.8百万港元", "12.0%", "676.3百万港元", "17.5百万港元", "2025年12月31日之前"]]
+
+
+def test_units_under_the_years_are_not_joined_to_them():
+    """「2025年 | 2024年」底下也印着「人民币千元 | 人民币千元」：是列名的第二行。"""
+    found = (row(100, "", "2025", "2024") + row(114, "", "人民币千元", "人民币千元")
+             + row(132, "收入", "5,472", "1,524")
+             + row(148, "成本", "(3,310)", "(980)"))
+    assert table_of(found).rows[0] == ["", "2025 人民币千元", "2024 人民币千元"]
+
+
+def test_a_label_running_into_a_wide_figure_is_cut_before_it():
+    """用途一直写到数跟前，那个数又比别的行宽：从数的头上断开，不把「1,561.1」切成「1,」和「561.1」。"""
+    rights = (260, 320)
+    found = (row(100, "用途", "分配", "占比", rights=rights)
+             + row(116, "开设新门店", "954.0百万元", "16.5%", rights=rights)
+             + row(132, "用于收购本行业上下游的公司", "1,561.1百万元", "27.0%", rights=(249, 320))
+             + row(148, "招募人才", "173.5百万元", "3.0%", rights=rights))
+    assert table_of(found).rows[2] == ["用于收购本行业上下游的公司", "1,561.1百万元", "27.0%"]
+
+
+def test_a_date_with_slashes_folded_in_a_narrow_cell_does_not_undo_the_ruled_table():
+    """理财产品的起止日期写不下，「2025/11/2」底下一个「6」：也是一个日期。"""
+    page = _cells([[["名称"], ["金额"], ["起始日"], ["到期日"]],
+                   [["一期存款"], ["5,000,000"], ["2025/11/2", "6"], ["2026/12/1", "5"]],
+                   [["二期存款"], ["4,500,000"], ["2025/12/1", "1"], ["2026/11/2", "8"]]],
+                  (50, 150, 220, 270, 320), [20, 32, 32])
+    table, = grid_tables(page)[0]
+    assert [row[2:] for row in table.rows[1:]] == [["2025/11/26", "2026/12/15"], ["2025/12/11", "2026/11/28"]]
+
+
+def test_a_note_in_brackets_on_its_own_line_ends_there():
+    """投资者信息：「（截至2026年6月30日止期间）」自己一行，差不多写满了；隔开一点是下一项「库存股份数目」，不接成一句。"""
+    found = (chars("2,796,653,300股", 50, 100) + chars("（截至2026年6月30日止期间）", 50, 114)
+             + chars("库存股份数目", 50, 140))
+    assert [block.text for block in paragraphs(to_lines(found), 50, {0: 200}, EM)] == [
+        "2,796,653,300股", "（截至2026年6月30日止期间）", "库存股份数目"]
+
+
+def test_heads_that_run_together_over_a_table_are_not_its_title():
+    """募资用途表：第三行列名挨得紧，连成一截压在整张表上面，看着像标题；它上面还有两行分列写的年份，都是列名。"""
+    rights = (260, 325, 390)
+    found = (row(100, "", "", "截至2025年", "截至2025年", rights=rights)
+             + row(116, "", "", "12月31日", "12月31日", rights=rights)
+             + chars("全球发售 已动用所得 未动用所得 悉数动用未动用", 220, 132)
+             + row(148, "款项净额拟定用途", "净额分配", "金额", "金额", rights=rights) + chars("金额时间表", 402, 148)
+             + row(164, "", "（百万）", "（百万）", "（百万）", rights=rights))
+    said = [("改进车服解决方案及改善", "服务质量", "326.5", "106.1", "220.4"),
+            ("提升并推出新一代的定制", "车", "309.3", "78.4", "230.9"),
+            ("提升技术并投资自动驾驶", "", "292.1", "105.3", "186.8"),
+            ("扩大地理覆盖的范围", "", "274.9", "105.1", "169.8")]
+    for k, (name, rest, *figures) in enumerate(said):
+        base = 196 + 32 * k
+        found += row(base, name, *figures, rights=rights) + chars("于2027年", 402, base)
+        found += (chars(rest, 50, base + 16) if rest else []) + chars("12月31日前", 412, base + 16)
+    table, = spaced_tables(to_lines(found), 50, 480, [])
+    assert table.header_rows == 1 and table.rows[0] == [
+        "款项净额拟定用途", "全球发售 净额分配 （百万）", "截至2025年 12月31日 已动用所得 金额 （百万）",
+        "截至2025年 12月31日 未动用所得 金额 （百万）", "悉数动用未动用 金额时间表"]
+    assert table.rows[1] == ["改进车服解决方案及改善服务质量", "326.5", "106.1", "220.4", "于2027年12月31日前"]
