@@ -322,6 +322,16 @@ def test_the_examples_are_in_the_form_they_ask_for():
     ("业务：AI", [["retail"]], False),
     ("业务：云、Azure", [["云"], ["毛利率"]], False),  # 还问了毛利率，光讲云的不算
     ("生意", [["生意"]], False),
+    # 讲数据中心回报的那一处：光问数据中心，要的不是它；问回报、问多久回本才是。
+    ("业务：回本、数据中心的回报", [["数据中心"]], False),
+    ("业务：回本、数据中心的回报", [["数据中心", ""]], False),
+    ("业务：回本、数据中心的回报", [["数据中心"], ["回报"]], True),
+    ("业务：回本、数据中心的回报", [["数据中心"], ["回本"]], True),
+    ("业务：回本、数据中心的回报", [["数据中心"], ["投资"]], False),
+    ("业务：回本、数据中心的回报", [["回本"]], True),
+    ("业务：资本开支、AI的投资", [["AI", "人工智能"]], False),
+    ("业务：资本开支、AI的投资", [["AI", "人工智能"], ["投入"]], True),
+    ("业务：资本开支、AI的投资", [["资本开支"]], True),
 ])
 def test_which_part_of_the_business_a_name_is_about(name, things, told):
     assert on_subjects.tells(name, things) is told

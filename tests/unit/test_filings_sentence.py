@@ -158,3 +158,33 @@ def test_asking_about_its_rivals_or_its_moat_is_kept():
     """「理想和蔚来的护城河」里的理想不是认得的公司：先一起找，再只找护城河。"""
     said, cut = "理想和  的护城河", pieces("理想/n 和/c 的/u 护城河/n")
     assert sentence.things(said, cut, subject=[(6, 9)])[:2] == ["理想 护城河", "护城河"]
+
+
+WORTH = ["回本、AI投资的回报、数据中心的回报", "资本开支、AI的投资、数据中心的投资", "云"]
+
+
+@pytest.mark.parametrize(("said", "cut", "things"), [
+    ("花这么多钱建数据中心能赚回来吗", "花/v 这么/r 多/a 钱/n 建/v 数据中心/n 能/v 赚/v 回来/v 吗/y",
+     ["数据中心 回报", "数据中心 投资", "数据中心"]),
+    ("的AI投入什么时候能赚回来", "的/u AI/n 投入/v 什么/r 时候/n 能/v 赚/v 回来/v", ["AI 回报", "AI 投资", "AI"]),
+    ("为什么花这么多钱建数据中心", "为什么/r 花/v 这么/r 多/a 钱/n 建/v 数据中心/n", ["数据中心 投资", "数据中心"]),
+    ("的资本开支为什么这么高", "的/u 资本/n 开支/n 为什么/r 这么/r 高/a", ["资本开支 投资", "资本开支"]),
+    # 别的东西照样先这么找，小标题里没有的找不到，再找它自己。
+    ("为什么花这么多钱做汽车", "为什么/r 花/v 这么/r 多/a 钱/n 做/v 汽车/n", ["汽车 投资", "汽车"]),
+    # 没问花的钱。
+    ("为什么要建数据中心", "为什么/r 要/v 建/v 数据中心/n", ["数据中心"]),
+])
+def test_whether_the_money_comes_back_is_looked_up_where_they_talk_about_it(said, cut, things):
+    """替这家公司挑过讲回报、讲这笔投资的那一处，先找它；没挑过的公司照旧，「回本」会找到「购回本公司股份」。"""
+    assert sentence.things(said, pieces(cut), WORTH) == things
+    assert sentence.things(said, pieces(cut), ["云"]) == things[-1:]
+
+
+def test_what_all_the_money_is_for_is_looked_up_by_itself():
+    """没说花在哪一样上的：找「回本」「资本开支」。"""
+    said, cut = "花这么多钱能赚回来吗", pieces("花/v 这么/r 多/a 钱/n 能/v 赚/v 回来/v 吗/y")
+    assert sentence.things(said, cut, WORTH) == ["回本", "资本开支"]
+    assert sentence.things("为什么花这么多钱", pieces("为什么/r 花/v 这么/r 多/a 钱/n"), WORTH) == ["资本开支"]
+    # 「回本」也是那一处的名字：不和别的词一起再找一遍。
+    said, cut = "的AI投入什么时候能回本", pieces("的/u AI/n 投入/v 什么/r 时候/n 能/v 回本/v")
+    assert sentence.things(said, cut, WORTH)[:3] == ["AI 回报", "AI 投资", "AI 回本"]
