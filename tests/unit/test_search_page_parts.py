@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
@@ -194,7 +194,7 @@ def test_a_passage_from_another_time_goes_down():
     """问眼下的事，登了几年的往后；问公司哪一期的数，不是写那一期的都往后，新的旧的一样扣。"""
     zone = ZoneInfo("Asia/Shanghai")
     now = datetime.now(zone)
-    dates = (now - timedelta(days=4 * 365), now - timedelta(days=30), datetime(2021, 11, 20, tzinfo=zone))
+    dates = (now - timedelta(days=10 * 365), now - timedelta(days=30), datetime(2021, 11, 20, tzinfo=zone))
     laid = [
         (replace(piece, peak=SimpleNamespace(mechanism=None, published_at=at, body=shown.text)), shown)
         for at, (piece, shown) in zip(dates, _said(
@@ -207,6 +207,20 @@ def test_a_passage_from_another_time_goes_down():
     assert _order(laid) == order() == [1, 2, 3]
     assert order(today=True) == [2, 1, 3]
     assert order(today=True, window=Window(date(2021, 10, 1), date(2022, 9, 30))) == [3, 1, 2]
+
+
+def test_written_a_year_before_beats_written_ten_years_before():
+    """问最近一季的：没有写那一季的，去年这时候写的在 2016 年写的前面。小模型给的分差得多的，还是按分。"""
+    asked = SimpleNamespace(today=False, that_time=Window(date(2026, 10, 1), date(2027, 9, 30)))
+
+    def lost(year: int, body: str = "") -> float:
+        return search_pages._out_of_date(
+            SimpleNamespace(published_at=datetime(year, 11, 10, tzinfo=UTC), body=body), asked)
+
+    assert lost(2026) == 0 < 1 < lost(2025) < lost(2024) < lost(2016) == lost(2010) == search_pages.OLDEST
+    whole_year = SimpleNamespace(today=False, that_time=Window(date(2016, 4, 1), date(2017, 12, 31), frozenset({2016})))
+    late = SimpleNamespace(published_at=datetime(2026, 1, 1, tzinfo=UTC), body="2016 年利润翻了一倍")
+    assert search_pages._out_of_date(late, whole_year) == 0
 
 
 def test_asked_what_someone_thinks_what_never_names_them_goes_last():

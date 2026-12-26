@@ -219,13 +219,13 @@ def asked(text: str, today: date) -> Asked | None:
     named = _blank(_TOTALS, part)
     whole = not re.search(r"\w", named)
     latest = _LATEST.search(text) is not None
+    several = len(years) > 1 or _SEVERAL.search(text) is not None
     return Asked(
-        periods, frozenset(years), bare=bare, every=bare and not latest, whole=whole, latest=latest,
-        fiscal=_FISCAL.search(text) is not None,
+        periods, frozenset(years), bare=bare, every=bare and not latest and (several or by_name(text)), whole=whole,
+        latest=latest, several=several, fiscal=_FISCAL.search(text) is not None,
         totals=whole or not re.search(r"\w", _blank(_MOVED, named)) or any(
             not re.search(r"\w", _blank(_TOTALS, _blank(_AT_LARGE, _besides(clause))))
             for clause in _CLAUSES.split(text) if _NOUN.search(clause)),
-        several=len(years) > 1 or _SEVERAL.search(text) is not None,
         around=_AROUND_IT.search(text) is not None, part=part,
         longer="季" not in text and not any(said.search(text) for said, _title in _PERIODS[1:-1])
         and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))),
@@ -282,6 +282,11 @@ def yearly(title: str) -> bool:
 def mentioned(text: str) -> bool:
     """写没写到财报这份文件。"""
     return _NOUN.search(text) is not None
+
+
+def by_name(text: str) -> bool:
+    """点名要看这份文件的。「腾讯Q3业绩」「美团业绩怎么样」问的是做得怎么样，最近那一份摆一段就够了，再往下看作者怎么说。"""
+    return any(noun[0] != "业绩" for noun in _NOUN.finditer(text))
 
 
 def whose(text: str, words: Sequence[str]) -> str:

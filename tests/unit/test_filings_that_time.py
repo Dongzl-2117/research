@@ -55,6 +55,15 @@ def test_a_year_written_out_counts_whenever_it_was_written():
     assert quarter.covers(datetime(2025, 9, 30, 17, tzinfo=UTC), "")
 
 
+def test_how_far_from_that_time_something_was_written():
+    """去年这时候写的，比 2016 年写的近。那时候写的是 0，哪天写的不知道当成最远。"""
+    quarter = window(asked(" 三季度 财报", TODAY), HK, TODAY)
+    last_year, long_ago, later, then = (quarter.years_off(datetime(year, 11, 1, 12, tzinfo=UTC))
+                                        for year in (2025, 2016, 2028, 2026))
+    assert then == 0 and 0.8 < last_year < 1 < later < 1.2 and long_ago > 9
+    assert quarter.years_off(None) > long_ago
+
+
 def test_two_companies_asked_together():
     one = Window(date(2026, 10, 1), date(2027, 9, 30))
     two = Window(date(2026, 8, 1), date(2027, 7, 31), frozenset({2026}))

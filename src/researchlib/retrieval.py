@@ -83,6 +83,7 @@ from researchlib.filings.asked import (
     apart,
     asked,
     asks_why,
+    by_name,
     mentioned,
     opening,
     paper,
@@ -2332,9 +2333,12 @@ def _the_number(
     """问的是公司报的一个数（「小米 毛利率」）：最近的财报里报它的那一处，就是搜「小米财报 毛利率」的头一段。
 
     作者写到的数多半是前两年的。先摆出来的几句里得写着问的这个数：百度、网易只报营业成本，拿它顶毛利率，读者还得自己算。
-    问为什么变的，得写着原因。没配中文的英文句子不摆，表格的行名配着中文，摆。
+    美团写着成本占收入 67.4%，减一下就是，摆，不占头一段。问为什么变的，得写着原因。没配中文的英文句子不摆，表格的行名
+    配着中文，摆。
     """
     this = query.companies[0]["id"]
+    found = asked(f"{said} 财报", _today())
+    part = _part(query, found.part if found else said)
     others = {number for _start, _end, number in cached_matcher("aho", company_rows).spans(query.raw)} - {this}
     named = replace(query, raw=f"{_unnamed(query.raw, company_rows, others)} 财报")
     ahead, within = _filings_ahead(conn, named, scope, official, company_rows, alone=False)
@@ -2345,20 +2349,22 @@ def _the_number(
     if not is_chinese(as_filed(own.peak.body)) and not all(map(filing_row, lines)):
         # 英文的只摆报了这个数的那一句，后面几句读者不一定看。少找了一样的，报的是另一个数：「山姆会员续费率」没写
         # 续费率，剩下的「山姆会员」找来的是会员费收入。
-        asked = own.groups or _part(query, said)
-        if within and (own.loosely or own.score < TOLD or not all(reports(line, asked, said) for line in lines)):
+        groups = own.groups or part
+        if within and (own.loosely or own.score < TOLD or not all(reports(line, groups, said) for line in lines)):
             return []
         own = replace(own, quotes=lines, near="")
     if asks_why(query.raw):
         return [own] if any(CAUSE.search(line) for line in lines) else []
     if not within:  # 只问收入、利润的，摆的是主要数字
         return [own]
-    told, part = [line.casefold() for line in lines if any(map(str.isdigit, line))], _part(query, said)
+    told = [line.casefold() for line in lines if any(map(str.isdigit, line))]
     # 「阿里云毛利率多少」没报，找来的是讲它收入的一句。
-    asked = [forms for _weight, forms in (numbers(part) if own.loosely else metrics(part))]
-    if not told or not asked and own.score < TOLD:
+    named_so = [forms for _weight, forms in (numbers(part) if own.loosely else metrics(part))]
+    if not told or not named_so and own.score < TOLD:
         return []
-    return [own] if all(any(form.casefold() in line for form in forms for line in told) for forms in asked) else []
+    if all(any(form.casefold() in line for form in forms for line in told) for forms in named_so):
+        return [own]
+    return [replace(own, loosely=True)] if results.instead(part) and any(map(results.shares_out, lines)) else []
 
 
 def _under_its_name(conn, query: Query, thing: str, said: str, papers: Iterable[dict]) -> list[Fragment]:
@@ -5593,9 +5599,9 @@ def _told_apart(
     return about, [replace(fragment, aside=True) for fragment in rest], name
 
 
-def filings_wanted(query: Query, scope: Scope, official: frozenset[str]) -> bool:
-    """说了要看财报、招股书这些的，或者只在公司自己的文件里找。"""
-    return query.papers is not None or mentioned(query.raw) or official.issuperset(scope.source_ids)
+def filings_wanted(query: Query, scope: Scope, official: frozenset[str], said=mentioned) -> bool:
+    """说了要看财报、招股书这些的（said 是怎么算说了），或者只在公司自己的文件里找。"""
+    return query.papers is not None or said(query.raw) or official.issuperset(scope.source_ids)
 
 
 def _few_official(
@@ -5604,17 +5610,19 @@ def _few_official(
     """写到问的那样东西的各段怎么列：每篇封顶，公司自己的文件（财报、年报、招股书、投资者问答）隔开。
 
     没说要看财报的，来看的是作者怎么讲：公司的文件一份一段，只留分最高的几份，别的排到最后（beyond）。问对手、战略、风险、
-    凭什么赢的，招股书也排到最后：那是上市时候说的，公司现在怎么说另有一段（in_its_words）。
+    凭什么赢的，招股书也排到最后：那是上市时候说的，公司现在怎么说另有一段（in_its_words）。问哪一期的（Query.that_time），
+    别的几期的文件也排到最后：「小米2026Q3业绩」问的是三季度做得怎么样，不是点名要看财报。
     """
-    if filings_wanted(query, scope, official):
+    if filings_wanted(query, scope, official, said=by_name):
         return hold_back(cap_per_article(fragments), official, official_share(query, scope))
     lasting = all(subject.lasting for subject in business.asked(_unnamed(query.raw, company_rows)))
     listed, later = [], []
-    room = OFFICIAL_ON_A_PAGE
+    room, then = OFFICIAL_ON_A_PAGE, query.that_time
     for fragment in cap_per_article(fragments, once=official):
         if fragment.source_id not in official:
             listed.append(fragment)
-        elif room and (lasting or (series(fragment.title) or ("", ""))[1] != PROSPECTUS):
+        elif room and (lasting or (series(fragment.title) or ("", ""))[1] != PROSPECTUS) and (
+                then is None or then.covers(fragment.published_at, fragment.text)):
             listed.append(fragment)
             room -= 1
         else:

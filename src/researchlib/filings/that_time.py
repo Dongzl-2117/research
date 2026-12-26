@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -38,6 +39,13 @@ class Window:
         if published is not None and self.since <= published.astimezone(_SHANGHAI).date() <= self.until:
             return True
         return any(re.search(rf"(?<!\d)(?:{year}(?!\d)|{year % 100:02d}\s?年)", text) for year in self.years)
+
+    def years_off(self, published: datetime | None) -> float:
+        """不是那时候登的，隔了几年：早了、晚了都算。哪天登的不知道，当成隔得很远。"""
+        if published is None:
+            return math.inf
+        day = published.astimezone(_SHANGHAI).date()
+        return max((self.since - day).days, (day - self.until).days, 0) / 365
 
     def joined(self, other: Window) -> Window:
         """几家公司一起问的，哪一家的都算。"""

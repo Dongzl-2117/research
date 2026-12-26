@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, metric
-from researchlib.filings.asked import apart, asked, asks_why, opening, paper, spelled_out, whose
+from researchlib.filings.asked import apart, asked, asks_why, by_name, opening, paper, spelled_out, whose
 
 TODAY = date(2026, 12, 23)
 # 库里会有的几种标题（notices 按报告期统一写的），新的在前。
@@ -92,13 +92,20 @@ def test_the_chapters_of_the_annual_report_answer_to_its_name(text, fits):
 
 
 @pytest.mark.parametrize("text", [
-    " 财报", " 年报", " 2025年的财报", " 2026年第三季度业绩", " 历年年报", " 的财报 pdf", " FY2025 财报",
+    " 财报", " 年报", " 2025年的财报", " 2026年第三季度业绩公告", " 历年年报", " 的财报 pdf", " FY2025 财报",
     " 2026年第三季度报告", " 2026年半年度报告",
     "帮我找 的年报原文",
 ])
 def test_searching_for_the_document_itself_lists_them_all(text):
     found = asked(text, TODAY)
     assert found.every and found.whole
+
+
+def test_asking_how_a_quarter_went_is_not_asking_for_the_files():
+    """「三季度业绩」问的是做得怎么样，有最近那一份就够了；「三季度财报」「历年业绩」要一份份看。"""
+    one, files, every_year = (asked(text, TODAY) for text in (" 三季度业绩", " 三季度财报", " 历年业绩"))
+    assert one.whole and not one.every and files.every and every_year.every
+    assert not by_name(" 三季度业绩") and not by_name(" 毛利率") and by_name(" 三季度财报") and by_name(" 业绩 年报")
 
 
 @pytest.mark.parametrize(("text", "titles", "place"), [

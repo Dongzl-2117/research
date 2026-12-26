@@ -2,9 +2,10 @@
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from urllib.parse import quote
@@ -1156,11 +1157,14 @@ def test_a_plain_search_for_a_number_shows_where_the_latest_report_gives_it(conn
         conn, query, Scope(source_ids=[source.id for source in sources]), retrieval.official_ids(sources))
     assert [one.article_id for one in found] == [both[name, "2026-09-30:Q"][0] for name in ("泡泡玛特", "腾讯")]
 
-    # 几份都只报营业成本，没报毛利率：点名要看财报的摆营业成本；没点名的不摆，拿它顶毛利率，读者还得自己算。
-    cost = "营业成本占收入百分比由去年同期的 60.0% 减少至 58.0%，主要由于换了便宜的伞骨。"
-    told = dict.fromkeys(told, [cost])
-    crawled()
-    assert own("泡泡玛特 毛利率") == [] and _asked_for(conn, settings, "泡泡玛特财报 毛利率")[0][1] == cost
+    # 几份都只报营业成本，没报毛利率：点名要看财报的摆营业成本。没点名的，写着占收入几成的才摆，减一下就是毛利率；只有
+    # 多少钱的不摆，拿它顶毛利率，读者还得自己去找收入。说了是哪一季的，一样。
+    for cost, there in (("营业成本占收入百分比由去年同期的 60.0% 减少至 58.0%，主要由于换了便宜的伞骨。", True),
+                        ("营业成本为人民币 11.6 亿元，同比增长 3%，主要由于换了便宜的伞骨。", False)):
+        told = dict.fromkeys(told, [cost])
+        crawled()
+        assert own("泡泡玛特 毛利率") == own("泡泡玛特三季度毛利率") == [cost] * there
+        assert _asked_for(conn, settings, "泡泡玛特财报 毛利率")[0][1] == cost
     # 英文的句子，报了这个数的摆，光写到它的不摆；表格的行名配着中文，摆。
     for line, there in ((english, True), ("Gross margin depends on the discounts we offer in the busy season.", False)):
         told = dict.fromkeys(told, [line])
@@ -1191,19 +1195,44 @@ def test_a_number_asked_for_one_quarter_comes_first(conn, site, settings):
         rest = "".join(chr(0x4E00 + (number * 7919 + k * 104729) % 20000) for k in range(300))
         _article(conn, settings, f"潮玩{number}", f"{rest}。{seen}。", at=(year, 11, 25))
     ids = _ids(conn)
-
-    def page(words: str) -> list[str]:
-        with TestClient(create_app(settings)) as client:
-            html = client.get("/search", params={"q": words}).text
-        listed = re.findall(r'<li class="said"[\s\S]*?</li>', html)
-        return [next((name for name, number in ids.items() if f"/articles/{number}" in one), None)
-                or re.search(r"\d{4}-11-25", one)[0][:4] for one in listed]
-
+    page = partial(_first_page, settings, ids)
     for words in ("泡泡玛特三季度毛利率多少", "泡泡玛特三季度毛利率", "泡泡玛特第三季度 毛利率"):
         assert page(words)[:2] == ["2026-09-30:Q", "2026"], words
     assert page("泡泡玛特上半年毛利率")[0] == "2026-06-30:H1"
     bare = page("泡泡玛特 毛利率")
     assert bare[3] == "2026-09-30:Q" and not set(bare[:3]) & set(ids)
+    # 没报毛利率、只写着成本占收入几成的，要减一下才是：跟在作者后面。
+    lately = before = "营业成本占收入百分比由去年同期的 60.0% 减少至 58.0%，主要由于换了便宜的伞骨。"
+    conn.execute("DELETE FROM articles WHERE source_id = %s", (SOURCE,))
+    conn.commit()
+    site.crawl(conn)
+    assert _first_page(settings, _ids(conn), "泡泡玛特三季度毛利率多少")[3] == "2026-09-30:Q"
+
+
+def _first_page(settings, ids: Mapping[str, int], words: str) -> list[str]:
+    """搜索页一条条是什么：公司的文件写是哪一期的（ids 见 _ids），作者的文章写是哪一年 11 月 25 日登的。"""
+    with TestClient(create_app(settings)) as client:
+        html = client.get("/search", params={"q": words}).text
+    return [next((name for name, number in ids.items() if f"/articles/{number}" in one), None)
+            or re.search(r"\d{4}-11-25", one)[0][:4] for one in re.findall(r'<li class="said"[\s\S]*?</li>', html)]
+
+
+def test_how_a_quarter_went_shows_that_report_and_then_the_authors(conn, site, settings):
+    """「泡泡玛特三季度业绩」问的是做得怎么样：三季度那一份摆一段，下面是写那一季的文章，别的几期的财报不来占地方。
+    点名要看财报的、问历年的，才一份份列。"""
+    site.rows += [site.row("二零二五年全年業績公告", "末期業績", "25/03/2026 12:00", "fy.pdf"),
+                  site.row("二零二五年第三季度業績公告", "季度業績", "18/11/2025 12:00", "q3-2025.pdf")]
+    site.crawl(conn, companies=(replace(COMPANY, since=date(2025, 7, 1)),))
+    for number, year in enumerate((2023, 2026, 2024)):
+        rest = "".join(chr(0x4E00 + (number * 7919 + k * 104729) % 20000) for k in range(300))
+        _article(conn, settings, f"潮玩{number}", f"{rest}。泡泡玛特三季度业绩不错，新店的客人多。", at=(year, 11, 25))
+    ids = _ids(conn)
+    page = partial(_first_page, settings, ids)
+    for words in ("泡泡玛特三季度业绩", "泡泡玛特Q3业绩怎么样"):
+        listed = page(words)
+        assert listed[:2] == ["2026-09-30:Q", "2026"] and not set(listed[1:4]) & set(ids), words
+    assert page("泡泡玛特三季度财报")[:2] == ["2026-09-30:Q", "2025-09-30:Q"]
+    assert len(ids) == 4 and set(page("泡泡玛特历年业绩")[:4]) == set(ids)
 
 
 def test_words_that_do_not_tell_are_left_out_of_a_plain_search(conn, site, settings):
