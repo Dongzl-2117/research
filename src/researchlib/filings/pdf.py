@@ -2137,7 +2137,7 @@ class _Worded:
         while count < close or self.gap(count) <= 3.4 * self.start.size:
             if count == close:
                 self.until = self._numbers_from()
-            if (columns := self._wider(lines[count])) is None:
+            if (columns := self._wider(count)) is None:
                 break  # 隔得太远、排不进这几列的，不是这张表的
             self.columns, count = columns, count + 1
         self.lines = lines[:count]
@@ -2165,11 +2165,13 @@ class _Worded:
                 return a
         return 0
 
-    def _wider(self, line: Line) -> list | None:
-        """再读一行以后，各列的左右。排不进去的是 None。
+    def _wider(self, k: int) -> list | None:
+        """再读第 k 行以后，各列的左右。排不进去的是 None。
 
-        前几行都空着的「注」，这一行头一回写着字，上面又有列名：多出一列来。
+        前几行都空着的「注」，这一行头一回写着字，上面又有列名：多出一列来。列宽了以后上面有哪一行排不进去了的（夹在两张小表
+        当中、伸到金额跟前的一句话），这一行是下一张表的。
         """
+        line = self.lines[k]
         new = [p for seg in line.segs for p in _pieces(seg, line.em)
                if not any(min(p.x1, b) - max(p.x0, a) > 0.5 for a, b in self.columns)]
         if any(p.x0 < self.columns[0][1] or not any(
@@ -2181,7 +2183,10 @@ class _Worded:
             return None
         columns = [[min(a, cell[0].x0), max(b, cell[-1].x1)] if cell and (c or cell[-1].x1 < columns[1][0]) else [a, b]
                    for c, ((a, b), cell) in enumerate(zip(columns, cells, strict=True))]
-        return columns if all(b[0] >= a[1] + 0.5 * self.em for a, b in pairwise(columns)) else None
+        if any(b[0] < a[1] + 0.5 * self.em for a, b in pairwise(columns)) or columns != self.columns and any(
+                _fit(above, columns, self.until) is None for above in self.lines[:k]):
+            return None
+        return columns
 
     def gap(self, k: int) -> float:
         """第 k 行离上一行多远。到了页底的、往回折的，算隔得远。"""

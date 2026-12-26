@@ -4221,3 +4221,18 @@ def test_heads_that_run_together_over_a_table_are_not_its_title():
         "款项净额拟定用途", "全球发售 净额分配 （百万）", "截至2025年 12月31日 已动用所得 金额 （百万）",
         "截至2025年 12月31日 未动用所得 金额 （百万）", "悉数动用未动用 金额时间表"]
     assert table.rows[1] == ["改进车服解决方案及改善服务质量", "326.5", "106.1", "220.4", "于2027年12月31日前"]
+
+
+def test_a_sentence_between_two_small_tables_ends_the_first():
+    """两张账龄表当中的一句话正好写到金额跟前，底下「人民币千元」比金额宽、伸到这句话底下：以前整份报告都转不出来。"""
+    def small(base, *lines):
+        return [c for k, line in enumerate(lines) for c in row(base + 15 * k, *line, rights=(470, 555))]
+    said = "于2025年6月30日的本次报告期末，本集团应付票据根据票据发行日期的账龄分析如下："
+    heads = [("", "2025年", "2024年"), ("", "人民币千元", "人民币千元")]
+    found = small(101, *heads, ("0–30天", "272,373", "140,871"), ("31–60天", "122,830", "159,874"),
+                  ("60天以上", "99,386", "46,798"), ("", "494,589", "347,543"))
+    found += chars(said, 50, 206) + small(236, *heads, ("0–90天", "10,134", "–"), ("", "10,134", "–"))
+    assert width_of(said) == 385
+    first, text, second = spaced_tables(to_lines(found), 50, 555, [])
+    assert [cell for cell, *_ in first.rows[-4:]] == ["0–30天", "31–60天", "60天以上", ""]
+    assert text.text == said and second.rows[-2:] == [["0–90天", "10,134", "–"], ["", "10,134", "–"]]
