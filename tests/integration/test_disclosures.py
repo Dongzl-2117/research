@@ -620,14 +620,16 @@ def _sold(conn) -> tuple[str, ...]:
                                 ((2025, 10, 21), "2025年第三季度", 10)))
 
 
-def _reported(conn, period: str, day: datetime, sales: str) -> str:
-    """它的一份业绩公告，返回标题。"""
+def _reported(conn, period: str, day: datetime, sales: str, more: str = "") -> str:
+    """它的一份业绩公告，返回标题。more 是另外的一节。"""
     title = f"泡泡玛特{period}业绩公告"
     body = f"""## 业绩概要
 
 {period}收入为人民币 {sales} 亿元，净利润 {sales[:-1]} 亿元，毛利率 70%，存货周转天数 101 天，机器人商店开进了机场。
 
-机器人商店的租金按销售额提成，新开的一百台三个月就回本。"""
+机器人商店的租金按销售额提成，新开的一百台三个月就回本。
+
+{more}"""
     ended = f"{period[:4]}-{'06-30' if '中期' in period else '12-31'}"
     store(conn, "company-filings", CompanyMatcher(load_company_rows(conn)), external_id=f"09992:{period}", title=title,
           published_at=day, body_md=body, meta={"format": FORMAT, "code": "09992", "period_end": ended})
@@ -681,13 +683,15 @@ def test_a_plain_search_lists_one_announcement_a_company(conn, settings):
 
 def test_reports_from_other_years_come_last(conn, settings):
     """「最新一季财报 游戏」问的是现在：两年前那份的收入构成里也写着小游戏，12-26 在线上排在第二段。"""
-    old = _reported(conn, "2023年全年", datetime(2024, 3, 20, tzinfo=UTC), "63")
+    shop = "### 机器人商店\n\n机器人商店放在地铁站和电影院里，一台占两平米，不用店员，坏了有人第二天来修。"
+    old = _reported(conn, "2023年全年", datetime(2024, 3, 20, tzinfo=UTC), "63", shop)
     before = _reported(conn, "2025年中期", datetime(2025, 8, 19, tzinfo=UTC), "139")
     half = _reported(conn, "2026年中期", datetime(2026, 8, 20, tzinfo=UTC), "172")
     conn.commit()
     for words in ("泡泡玛特最近的财报 机器人商店", "泡泡玛特2026年中报 机器人商店"):
         found = _searched(conn, settings, words).fragments
-        assert found[0].title == half and [one.title for one in found if one.beyond] == [old], words
-        assert before in {one.title for one in found}
+        assert found[0].title == half and {one.title for one in found if one.beyond} == {old}, words
+        assert before in {one.title for one in found if not one.beyond}
+        assert old not in {one.title for one in found if not one.beyond}, words
     # 没说哪一期的，几份都列着。
     assert not any(one.beyond for one in _searched(conn, settings, "泡泡玛特财报 机器人商店").fragments)

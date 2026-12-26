@@ -2704,6 +2704,8 @@ def _filings_ahead(
         chinese = {series(one.title)[0] for one in own if is_chinese(as_filed(one.peak.body))}
         own = [*(one for company in _whom(query, scope, company_rows) if company["name_zh"] not in chinese
                  for one in _kept_about(conn, company, groups, found.part, articles, moves=False)), *own]
+        # 「最新一季财报 游戏」，两年前那一份里讲游戏的，说的是另一回事。
+        own = [one for one in own if query.that_time is None or query.that_time.years_off(one.published_at) <= 1]
         if own:
             now, shown = [had for one, had in zip(ahead, shown, strict=True) if one.score >= TOLD], []
             for one in (*now, *own) if found.latest else (*own, *now):  # 「最新一季财报 游戏」先看这一期的
