@@ -4,6 +4,8 @@
 {% set shelf = filing.shelf if filing else none %}
 {# 财报以外的官方文件（招股书、投资者问答、逐字稿）没有前后几期，照样回到这家公司的「财报」一栏。 #}
 {% set issuer = (spoken or filing).company if spoken or filing else none %}
+{# 财报的目录：三节以上才列。 #}
+{% set toc = filing.contents if filing and filing.contents | length > 3 else none %}
 {% block body %}
 <div class="reading" data-article="{{ article.id }}">
 <div class="reader-grid">
@@ -13,6 +15,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5 8.5 12l6 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         {% if tree_back %}返回目录{% elif shelf %}{{ shelf.company }}的财报{% elif issuer %}{{ issuer.name_zh }}的财报{% else %}返回{% endif %}
       </a>
+      {% if toc %}<button type="button" class="toc-open" popovertarget="filing-toc">目录</button>{% endif %}
     </div>
     <h1{% if (display_title or article.title) is english %} lang="en"{% endif %}>{{ display_title or article.title }}</h1>
     {% if title_zh and body_language != 'original' %}
@@ -47,6 +50,19 @@
     <nav class="filing-nav" aria-label="这份财报">
       {% if shelf.places %}<p>{% for place in shelf.places %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endfor %}</p>{% endif %}
       {% if shelf.earlier or shelf.later %}<p class="filing-near">{% if shelf.earlier %}<a href="{{ shelf.earlier.href }}">← {{ shelf.earlier.name }}</a>{% endif %}{% if shelf.later %}<a href="{{ shelf.later.href }}">{{ shelf.later.name }} →</a>{% endif %}</p>{% endif %}
+    </nav>
+    {% endif %}
+    {% if toc %}
+    {% set chapters = toc | selectattr("depth", "equalto", 1) | list %}
+    {% if 2 < chapters | length < 30 %}
+    <nav class="filing-chapters" aria-label="各章">
+      <p><span>目录</span><button type="button" class="toc-open" popovertarget="filing-toc">全部 {{ toc | length }} 节</button></p>
+      <ol>{% for item in chapters %}<li><a href="#{{ item.anchor }}">{{ item.text }}{% if item.zh %} <small>{{ item.zh }}</small>{% endif %}</a></li>{% endfor %}</ol>
+    </nav>
+    {% endif %}
+    <nav class="filing-toc" id="filing-toc" popover aria-label="目录">
+      <p class="toc-title"><b>目录</b><button type="button" class="toc-close" popovertarget="filing-toc" popovertargetaction="hide">关闭</button></p>
+      <ol>{% for item in toc %}<li class="toc-{{ item.depth }}"><a href="#{{ item.anchor }}">{{ item.text }}{% if item.zh %} <small>{{ item.zh }}</small>{% endif %}</a></li>{% endfor %}</ol>
     </nav>
     {% endif %}
     {% if digest_summary %}

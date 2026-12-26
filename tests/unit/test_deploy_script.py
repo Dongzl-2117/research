@@ -125,7 +125,7 @@ class World:
         subprocess.run(["git", "init", "--quiet", "--bare", "-b", "main", str(self.origin)], check=True)
         _git(tmp, "clone", "--quiet", str(self.origin), str(self.work))
         _git(self.work, "checkout", "--quiet", "-B", "main")
-        for name in ("deploy.sh", "status.sh"):
+        for name in ("deploy.sh", "status.sh", "migration_adds.py"):
             _write(self.work / "scripts" / name, (ROOT / "scripts" / name).read_text(encoding="utf-8"), 0o755)
         _write(self.work / "scripts" / "install-launchd.sh", FAKE_INSTALL, 0o755)
         _write(self.work / "scripts" / "backup.sh", FAKE_BACKUP, 0o755)
@@ -134,11 +134,11 @@ class World:
         self.commit("第一版")
         _git(tmp, "clone", "--quiet", "-b", "main", str(self.origin), str(self.mini))
 
-    def commit(self, subject: str, path: str = "notes.txt", hours_ago: float = 0) -> str:
+    def commit(self, subject: str, path: str = "notes.txt", hours_ago: float = 0, text: str = "") -> str:
         target = self.work / path
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as handle:
-            handle.write(subject + "\n")
+            handle.write((text or subject) + "\n")
         _git(self.work, "add", "-A")
         when = f"{int(time.time() - hours_ago * 3600)} +0000"
         _git(self.work, "commit", "--quiet", "-m", subject, env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
@@ -152,6 +152,12 @@ class World:
     def save_settings(self, backup_dir: Path) -> None:
         """install-launchd.sh 记下的设置（data/launchd.env）。"""
         _write(self.mini / "data" / "launchd.env", f"SAVED_BACKUP_DIR={shlex.quote(str(backup_dir))}\n")
+
+    def wait(self, minutes: float) -> None:
+        """当作上一次试上线是这么多分钟以前的事。"""
+        last = self.mini / "data" / "status" / ".deploy-last"
+        then = time.time() - minutes * 60
+        os.utime(last, (then, then))
 
     def deploy(self, **env: str) -> subprocess.CompletedProcess:
         self.calls.write_text("", encoding="utf-8")
@@ -243,6 +249,11 @@ def test_failed_build_is_retried_three_times_then_left_alone(world: World):
         assert "镜像没建成" in status["message"]
         # 仓库退回去，和还在跑的旧容器对得上。
         assert world.head() == first and "线上照常" in status["message"]
+        # 每 2 分钟一轮，多半是断网的事隔 10 分钟再试，别几分钟里就把 3 次用完。
+        world.wait(8)
+        assert world.deploy().returncode == 0
+        assert world.called() == [] and world.status()["ok"] is False
+        world.wait(11)
     assert world.deploy(DOCKER_FAILS="1").returncode == 0
     assert world.called() == []
     # 手动 FORCE=1 照样重试。
@@ -582,6 +593,61 @@ def test_new_migrations_are_backed_up_before_going_live(world: World):
     assert world.deploy().returncode == 0
     assert not any(call.startswith("backup") for call in world.called())
     assert world.status()["ok"] is True
+
+
+ADDS = "CREATE TABLE IF NOT EXISTS notes (id bigint PRIMARY KEY);"
+CHANGES = "UPDATE articles SET title = '' WHERE title IS NULL;"
+MIGRATION = "src/researchlib/migrations/025_new.sql"
+
+
+def _dump(folder: Path, hours_ago: float) -> None:
+    path = folder / "db" / "research-20261226-031700-v2-abcdef.dump"
+    _write(path, "PGDMP")
+    then = time.time() - hours_ago * 3600
+    os.utime(path, (then, then))
+
+
+@pytest.mark.parametrize(
+    ("sql", "hours_ago", "backed_up"),
+    [
+        (ADDS, 5, False),
+        (ADDS, 27, True),  # 昨晚那次没备成
+        (ADDS, None, True),
+        (CHANGES, 0.1, True),
+        (ADDS + "\n" + CHANGES, 0.1, True),
+    ],
+)
+def test_a_migration_that_only_adds_does_not_need_a_backup_of_its_own(world: World, sql, hours_ago, backed_up):
+    """一份导出 2 GB。12-25 一天合了 12 个带迁移的提交，每次都备，把盘写满了。"""
+    world.ci_says("completed", "success")
+    world.deploy()
+    backups = world.tmp / "backups"
+    world.save_settings(backups)
+    if hours_ago is not None:
+        _dump(backups, hours_ago)
+    sha = world.commit("加一张表", path=MIGRATION, text=sql)
+    result = world.deploy()
+    assert result.returncode == 0, result.stderr
+    assert (f"backup BACKUP_DIR={backups}" in world.called()) is backed_up
+    assert ("不另外备份，最近一份是 research-20261226-031700-v2-abcdef.dump" in result.stdout) is not backed_up
+    assert world.head() == sha == world.running() and world.status()["ok"] is True
+
+
+def test_every_migration_since_the_last_release_counts(world: World):
+    """攒了几个提交一起上线：有一个会动数据，或者改了旧的迁移，就照样先备份。"""
+    world.ci_says("completed", "success")
+    world.commit("以前就有的迁移", path="src/researchlib/migrations/024_old.sql", text=ADDS)
+    backups = world.tmp / "backups"
+    world.save_settings(backups)
+    _dump(backups, 1)
+    world.deploy()
+    world.commit("改数据", path=MIGRATION, text=CHANGES)
+    world.commit("加一张表", path="src/researchlib/migrations/026_more.sql", text=ADDS)
+    assert world.deploy().returncode == 0
+    assert f"backup BACKUP_DIR={backups}" in world.called()
+    world.commit("改旧的迁移", path="src/researchlib/migrations/024_old.sql", text=ADDS)
+    assert world.deploy().returncode == 0
+    assert f"backup BACKUP_DIR={backups}" in world.called()
 
 
 def test_no_release_with_migrations_until_a_backup_is_made(world: World):

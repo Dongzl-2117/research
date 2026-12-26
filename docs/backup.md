@@ -107,6 +107,7 @@ docker compose exec app research-status   # 没问题打「没有要处理的」
 
 - 过期的导出以前在最后一步才清。盘一满，备份停在「核对可用空间」，过期的就再也清不掉，只会一直失败。现在先清再核对。
 - 备份目录和正式库在同一块盘上，图片却实打实地存了两份，各 13 GB。现在新图片先用 APFS 克隆放进备份（`scripts/clone_media.py`）：两边各有一个文件，删一边、改一边都不影响另一边，只是共用同一份数据。以前已经存了两份的，12-26 逐个比对过、换成了克隆。备份目录换到别的盘上时克隆不了，照旧由 rsync 复制。
+- 上线前的那一份也少备了：迁移只建表、加列、加索引的，动不了已有的数据，26 小时内有成功的备份就不另外备（`scripts/migration_adds.py` 认，认不出来的写法照样备）。12-25 上线的 12 个带迁移的提交里，会动数据的只有两个。
 
 提示里带失败的那一步和错误输出的最后一行，比如「备份失败（10-20 03:17）：导出数据库失败（退出码 1）：…」。从没跑过的任务（没有状态文件）不提示，所以装好定时任务后先手动跑一次备份，确认 `data/status/backup.json` 写出来了。`--uninstall` 会删掉定时抓取、定时导入、夜间补齐和自动上线的状态文件，免得卸了以后还提示「太久没跑」；备份的留着。
 
@@ -136,7 +137,7 @@ BACKUP_DIR=~/research-backups scripts/install-launchd.sh   # 同盘先顶用；�
 | `com.zldong.research.crawl-gudujinhuati` | 每天 09:20 |
 | `com.zldong.research.crawl-stratechery` | 每天 21:15（香港时间） |
 | `com.zldong.research.crawl-filings` | 每天 22:10（香港时间），第一次装上时先跑一次 |
-| `com.zldong.research.deploy` | 每 10 分钟，装好时先跑一次（见 [deploy.md](deploy.md)「更新」） |
+| `com.zldong.research.deploy` | 每 2 分钟，装好时先跑一次（见 [deploy.md](deploy.md)「更新」） |
 
 日志在 `~/Library/Logs/research/`。Mac mini 睡着时错过的那一次，醒来后 launchd 会补跑。卸载：
 

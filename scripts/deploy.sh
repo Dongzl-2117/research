@@ -1,7 +1,7 @@
 #!/bin/bash
 # 自动上线：main 上有新提交，而且这个提交在 GitHub 上的 CI（Tests）通过了，就拉代码、重建并重启应用。
-# 定时任务 com.zldong.research.deploy 每 10 分钟跑一次（scripts/install-launchd.sh 装），合并进 main 的改动
-# 等 CI 跑完再等下一轮，一般 10 到 20 分钟上线。迁移和后台重算在应用启动时自己做。
+# 定时任务 com.zldong.research.deploy 每 2 分钟跑一次（scripts/install-launchd.sh 装），合并进 main 的改动
+# 等 CI 跑完再等下一轮：合并前测过、一个字没变的一两分钟上线，要重测的五六分钟。迁移和后台重算在应用启动时自己做。
 #
 #   scripts/deploy.sh              # 手动跑一次：有新提交并且 CI 过了就上线
 #   FORCE=1 scripts/deploy.sh      # 不等 CI、不等别的定时任务，上次失败过的提交也重试
@@ -9,11 +9,12 @@
 # 镜像里带着这次的提交号（GIT_SHA），/health 报出这个提交才算上线。重建失败，或者重启后等不到新提交，
 # 仓库退回上线前的提交、按它重建，线上回到原来的版本。数据库不退：已经跑过的迁移留着，要退数据用迁移前的备份。
 # 带新迁移（src/researchlib/migrations/ 有变化）的提交，上线前先跑一次 scripts/backup.sh，备份失败不上线。
+# 迁移只建表、加列、加索引的（scripts/migration_adds.py 认），动不了已有的数据：一天内有成功的备份就不另外备。
 # 上线成功后删掉换下来的旧镜像（只删这个项目建的）。
 #
 # 结果写进 data/status/deploy.json，research-status 只在失败时提示：拉代码、重建失败，重启后应用没起来，CI 没过，
 # 仓库不在 main、有没提交的改动或者没推送的提交，或者 6 小时取不到 main、查不到 CI。偶尔断网的那一轮什么都不记，下一轮再试。
-# 重建失败的提交最多试 3 轮；建好了却起不来的不自动重试（每试一次线上要停好几分钟）。两种都等下一个提交或 FORCE=1。
+# 重建失败的提交最多试 3 次，隔 10 分钟一次；建好了却起不来的不自动重试（每试一次线上要停好几分钟）。两种都等下一个提交或 FORCE=1。
 # CI 没过的提交每轮再查，CI 重跑通过了就上线。
 # 夜间补齐、定时抓取、备份，以及容器里的 research-translate / research-ocr / research-company-report 正在跑时先不重启：重建会把它们打断。
 # 挡着的是这三样、要上线的提交 CI 又过了，就写 data/status/.deploy-waiting 请它让路：
@@ -34,6 +35,10 @@ APP_URL="${APP_URL:-http://127.0.0.1:8088/health}"
 DEPLOY_WAIT="${DEPLOY_WAIT:-600}"
 ANSWER_WAIT="${ANSWER_WAIT:-900}"
 MAX_TRIES=3
+# 重建失败多半是一时断网。隔这么多分钟再试，不然每 2 分钟一轮，几分钟里 3 次就用完了。
+RETRY_MINUTES=10
+# 迁移只加东西时，多少分钟内的备份还算数：每晚备一次，留两小时余地。
+BACKUP_FRESH_MINUTES=1560
 TASK=deploy
 # 这个目录里的文件变了就是有新迁移，上线前先备份。
 MIGRATIONS="src/researchlib/migrations"
@@ -124,6 +129,22 @@ saved_backup_dir() {
     . "$REPO/data/launchd.env"
   fi
   printf '%s' "$SAVED_BACKUP_DIR"
+}
+
+only_adds() {
+  # only_adds 上线前的提交 要上线的提交：这中间的迁移都是新加的文件，而且只建表、加列、加索引。
+  # 旧迁移改过、删过的，读不出来的，都算会动数据。
+  if [ -n "$(git -C "$REPO" diff --name-only --diff-filter=a "$1" "$2" -- "$MIGRATIONS")" ]; then
+    return 1
+  fi
+  git -C "$REPO" diff --name-only "$1" "$2" -- "$MIGRATIONS" | while IFS= read -r file; do
+    git -C "$REPO" show "$2:$file" && echo ";" || exit 1
+  done | python3 "$REPO/scripts/migration_adds.py"
+}
+
+fresh_backup() {
+  # fresh_backup 备份目录：BACKUP_FRESH_MINUTES 分钟内备好的最后一份，没有就什么都不打。
+  find "$1/db" -name 'research-*.dump' -type f -mmin "-$BACKUP_FRESH_MINUTES" 2> /dev/null | sort | tail -n 1 || true
 }
 
 go_back() {
@@ -248,7 +269,7 @@ else:
 }
 
 deploy_main() {
-  local fetch_err target short last_sha="" last_state="" tries=1 current dirty ahead busy yielding ci oldest age before waited backup_dir="" tried=""
+  local fetch_err target short last_sha="" last_state="" tries=1 current dirty ahead busy yielding ci oldest age before waited backup_dir="" fresh="" tried=""
 
   take_lock
   # 网速掉到每秒 1KB 以下超过一分钟就放弃这一轮，不让一次卡住的拉取挡住以后的每一轮。
@@ -280,6 +301,9 @@ deploy_main() {
       [0-9]*)
         if [ "$last_state" -ge "$MAX_TRIES" ]; then
           touch "$SEEN"
+          exit 0
+        fi
+        if [ -n "$(find "$LAST" -mmin "-$RETRY_MINUTES" 2> /dev/null || true)" ]; then
           exit 0
         fi
         tries=$((last_state + 1))
@@ -371,8 +395,12 @@ deploy_main() {
   # 迁移前备份放在记尝试次数之前：备份盘暂时不在（休眠、没挂上）时不算这个提交试过，盘回来接着上线，
   # 以前连着 3 轮备份失败，这个提交就不再自动上线。
   if [ -n "$backup_dir" ]; then
-    note "${short} 带新的数据库迁移，先备份到 ${backup_dir}"
-    run_step "迁移前备份" env BACKUP_DIR="$backup_dir" "$REPO/scripts/backup.sh"
+    if only_adds "$before" "$target" && fresh="$(fresh_backup "$backup_dir")" && [ -n "$fresh" ]; then
+      note "${short} 的迁移只建表、加列、加索引，不另外备份，最近一份是 ${fresh##*/}"
+    else
+      note "${short} 带新的数据库迁移，先备份到 ${backup_dir}"
+      run_step "迁移前备份" env BACKUP_DIR="$backup_dir" "$REPO/scripts/backup.sh"
+    fi
   fi
   tried="$(cat "$LAST" 2> /dev/null || true)"
   echo "$target $tries" > "$LAST"

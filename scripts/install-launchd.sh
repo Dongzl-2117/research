@@ -4,7 +4,7 @@
 #   每晚 03:17 备份、每月 1 号 04:23 试恢复、
 #   每天 08:10 / 20:10 方伟公众号抓取、08:30 / 20:30 晚点LatePost抓取、08:40 / 20:40 方伟星球抓取、
 #   09:20 孤独进化体抓取、21:15 Stratechery 抓取、22:10 公司财报抓取（第一次装上时先跑一次；抓完入库，见 scripts/crawl-*.sh）、
-#   每 10 分钟自动上线（main 上 CI 通过的新提交拉下来重建，见 scripts/deploy.sh；装好时先跑一次）、
+#   每 2 分钟自动上线（main 上 CI 通过的新提交拉下来重建，见 scripts/deploy.sh；装好时先跑一次）、
 #   Cloudflare 隧道常驻（scripts/tunnel.sh，登录后自己起、退出了再起；隧道凭证文件在才装，
 #   默认 ~/.cloudflared/investment.token，别的位置设 TUNNEL_TOKEN_FILE）。
 #   以前装过的 AIHOT 增量导入（ingest-aihot，AIHOT 已下线，代码已删）重装时卸掉。

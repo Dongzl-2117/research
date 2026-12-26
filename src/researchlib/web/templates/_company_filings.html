@@ -1,10 +1,21 @@
-{# 公司页「财报」：几年的数并排，各期财报和里面几节，分业务和分地区的收入。每个数点开是财报里那一段。 #}
+{# 公司页「财报」：打开最近一份的全文，几年的数并排，各期财报和里面几节，分业务和分地区的收入。每个数点开是财报里那一段。 #}
 {% from "_filing_parts.html" import years_table %}
+{% if shelf.issues %}
+{% set newest = shelf.issues[0] %}
+<section class="newest" aria-labelledby="newest-h">
+  <div>
+    <h2 id="newest-h"><a href="{{ newest.href }}">{{ newest.name }}</a></h2>
+    <p>最近一份，<time class="num" datetime="{{ newest.date }}">{{ newest.date }}</time> 发布。已转成文字，从头读，也能按目录跳着看。</p>
+  </div>
+  <a class="read-whole" href="{{ newest.href }}">看整份财报</a>
+</section>
+{% endif %}
 {% if shelf["columns"] %}{{ years_table(shelf, "fy-h") }}{% endif %}
 {% macro issue(item) %}
 <li class="issue">
   <a class="issue-name" href="{{ item.href }}">{{ item.name }}</a>
   <time class="issue-date num" datetime="{{ item.date }}">{{ item.date }}</time>
+  <a class="issue-open read-whole" href="{{ item.href }}" aria-label="看{{ item.name }}全文">看整份</a>
   <span class="issue-places">{% for place in item.places %}<span style="--n: {{ place.name | length }}">{% if place.href %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endif %}</span>{% endfor %}<span style="--n: 3.1">{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" title="公司发布的原件">原件 ↗</a>{% endif %}</span></span>
   {% if item.asked %}<p class="issue-asked">{% for one in item.asked %}<a href="{{ one.href }}">{{ one.text }}</a> {% endfor %}</p>{% endif %}
 </li>
@@ -21,7 +32,7 @@
 <section class="issues" aria-labelledby="issues-h">
   <div class="block-head">
     <h2 id="issues-h">各期财报</h2>
-    <p class="block-note">共 <span class="num">{{ filings_total }}</span> 份，点名字看全文，点后面的词到那一节</p>
+    <p class="block-note">共 <span class="num">{{ filings_total }}</span> 份，蓝字直接到那一节</p>
   </div>
   {{ listed(shelf) }}
 </section>

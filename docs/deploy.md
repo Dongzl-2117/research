@@ -91,13 +91,15 @@ curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/sear
 
 ## 更新
 
-合并进 main 的改动自己上线。Mac mini 上的定时任务 `com.zldong.research.deploy` 每 10 分钟看一次 main：有新提交，而且这个提交在 GitHub 上的 CI（Tests）通过了，就拉代码、`docker compose up -d --build`（镜像带上这次的提交号；有 AI 整理正在写的，等它写完再换容器），等 `/health` 报出这个提交算上线（`scripts/deploy.sh`）。一般合并后 10 到 20 分钟上线。迁移和后台重算在应用启动时自己做；定时任务的模板改了，按上次安装的设置重装。上线成功后删掉换下来的旧镜像，只删 Dockerfile 打了 `com.zldong.research` 标签的，Mac mini 上别的项目的不碰。
+合并进 main 的改动自己上线。Mac mini 上的定时任务 `com.zldong.research.deploy` 每 2 分钟看一次 main：有新提交，而且这个提交在 GitHub 上的 CI（Tests）通过了，就拉代码、`docker compose up -d --build`（镜像带上这次的提交号；有 AI 整理正在写的，等它写完再换容器），等 `/health` 报出这个提交算上线（`scripts/deploy.sh`）。一般合并前测过、合并后一个字没变的一两分钟上线，要重测的五六分钟；带会动数据的迁移的，备份再加三分钟。迁移和后台重算在应用启动时自己做；定时任务的模板改了，按上次安装的设置重装。上线成功后删掉换下来的旧镜像，只删 Dockerfile 打了 `com.zldong.research` 标签的，Mac mini 上别的项目的不碰。
+
+CI（`.github/workflows/ci.yml`）分成几组同时跑：单元测试、集成测试三组、检索评测（只在改了检索相关的文件时）、应用镜像（只在改了镜像相关的文件时），最后一步叫 Tests，该跑的几组都过了才算过，自动上线只认它。一共四分钟上下；以前一台机器从头跑到尾，9 到 14 分钟，每个改动合并前、合并后各等一遍。12-25 晚上到 12-26 早上的 45 次合并里，19 次合并出来的代码和 PR 上测过的一个字不差，这样的不再测一遍，半分钟就有结果：PR 分支里要已经有合并前的 main、两边文件的哈希相同、PR 最后那个提交的 Tests 通过了，少一条或者查不到都照常全测（`tools/ci/already_tested.py`）。所以合并前把最新的 main 合进自己的分支，合并后上线最快。
 
 部署脚本通过 Mac mini 的回环地址核对源站。值班时运行 `docker compose exec app research-status`，它同时从应用容器请求已配置的公网入口 `/health`（5 秒超时），报告 HTTP 错误、异常响应或公网与本机镜像提交不一致。公网请求仅在命令运行时执行，结果反映容器经该域名看到的状态。重建和回退仍以源站就绪为准。
 
 线上在跑哪个提交：打开 <https://investment.zldong.com/health>，`commit` 就是。手动 `docker compose up -d --build` 建出来的是 `unknown`，要带上提交号：`GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build`。
 
-带新迁移的提交（`src/researchlib/migrations/` 有变化）上线前先跑一次 `scripts/backup.sh`，备份目录用 `install-launchd.sh` 记在 `data/launchd.env` 里的 `BACKUP_DIR`。找不到备份目录或者备份失败，都不上线。迁移在应用启动时跑，跑过了就退不回去，要退数据只能用这份备份，见 [backup.md](backup.md)「真要恢复时」。
+带新迁移的提交（`src/researchlib/migrations/` 有变化）上线前先跑一次 `scripts/backup.sh`，备份目录用 `install-launchd.sh` 记在 `data/launchd.env` 里的 `BACKUP_DIR`。找不到备份目录或者备份失败，都不上线。迁移只建表、加列、加索引的（`scripts/migration_adds.py` 认），26 小时内有成功的备份就不另外备：一份 2 GB，12-25 一天备了 12 份，把盘写满过。迁移在应用启动时跑，跑过了就退不回去，要退数据只能用备份，见 [backup.md](backup.md)「真要恢复时」。
 
 只要装一次：
 
@@ -107,15 +109,22 @@ git pull
 scripts/install-launchd.sh   # 以前装过备份的，BACKUP_DIR 从装好的备份任务里读；没装过的带上 BACKUP_DIR=…
 ```
 
-装好时先跑一轮，不用再另外 `docker compose up -d --build`。日志在 `~/Library/Logs/research/deploy.log`。失败写 `data/status/`，首页不挂红条：
+装好时先跑一轮，不用再另外 `docker compose up -d --build`。改了自动上线自己的间隔（`com.zldong.research.deploy.plist`），上线时只把新文件写好，不卸正在跑的自己，要再装载一次才换成新的：
+
+```bash
+launchctl bootout gui/$(id -u)/com.zldong.research.deploy
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zldong.research.deploy.plist
+```
+
+日志在 `~/Library/Logs/research/deploy.log`。失败写 `data/status/`，首页不挂红条：
 
 - CI 没过的提交不上线，CI 重跑通过了再上；两小时还没有 CI 结果也提示。
-- 重建失败，或者重启后 10 分钟 `/health` 还没报出新提交：仓库退回上线前的提交、按它重建，线上回到原来的版本，提示失败的那一步。重建失败的同一个提交最多试 3 轮，之后等下一个提交；建好了却起不来的不自动重试（每试一次线上要停好几分钟），起不来时的应用日志存在 `data/status/deploy-failed.log`。只退代码，数据库不退：新迁移已经跑过的，旧代码接着用这个库，迁移只加不删时没问题。迁移确实要跑很久的，`DEPLOY_WAIT=1800 FORCE=1 scripts/deploy.sh` 多等一会儿。
+- 重建失败，或者重启后 10 分钟 `/health` 还没报出新提交：仓库退回上线前的提交、按它重建，线上回到原来的版本，提示失败的那一步。重建失败的同一个提交最多试 3 次，隔 10 分钟一次，之后等下一个提交；建好了却起不来的不自动重试（每试一次线上要停好几分钟），起不来时的应用日志存在 `data/status/deploy-failed.log`。只退代码，数据库不退：新迁移已经跑过的，旧代码接着用这个库，迁移只加不删时没问题。迁移确实要跑很久的，`DEPLOY_WAIT=1800 FORCE=1 scripts/deploy.sh` 多等一会儿。
 - 拉代码失败、迁移前备份失败，提示失败的那一步，线上不动。
 - Mac mini 上的仓库不在 main、有没提交的改动，或者 main 上有没推送的提交（都会被一起打进镜像），不上线，处理办法见下面。
 - 取不到 main、查不到 CI（断网、GitHub 出错）超过 6 小时才提示。一装好就提示「取不到 origin/main」的，多半是 origin 用的 SSH、launchd 里读不到钥匙；仓库是公开的，改成 HTTPS：`git remote set-url origin https://github.com/Dongzl-2117/research.git`。
 
-夜间补齐、定时抓取、备份，以及容器里手动起的 `research-translate`、`research-ocr`、`research-company-report` 正在跑时先不重启，等它们跑完：重建会把它们打断。`research-translate --loop` 和全库重认（`research-ocr --redo`）自己不会很快跑完，以前开着一个就把之后的合并一直挡在外面；现在挡着的是 `research-translate` 或 `research-ocr`、要上线的提交 CI 又过了，自动上线每一轮写一次 `data/status/.deploy-waiting`，译制译完手上这篇、识图认完手上这张、公司报告写完手上这家就停下（`--loop`、`--pending` 也停），打印「自动上线在等」，下一轮（10 分钟内）上线。上线后要接着做就再开一次，新版本的规则这时才生效，识图从没认完的接着认。点名的 `--article-id`、`--article` 做完才停；自动上线半小时没重写这个文件就不算数。这样等着本来不留记录：10-29 夜里合并的改动约 4 小时没上线，从外面看不出卡在哪。现在最早一个没上线的合并等了 3 小时还被挡着，或者上一轮自动上线跑了 2 小时还没完（比如重建卡住），`deploy.json` 记成失败，`research-status` 会打出来。以前按 main 上最新的提交算，10-31 一直有新合并，挡了四个多小时也没报。等不及就 `FORCE=1 scripts/deploy.sh`，正在跑的会被打断。
+夜间补齐、定时抓取、备份，以及容器里手动起的 `research-translate`、`research-ocr`、`research-company-report` 正在跑时先不重启，等它们跑完：重建会把它们打断。`research-translate --loop` 和全库重认（`research-ocr --redo`）自己不会很快跑完，以前开着一个就把之后的合并一直挡在外面；现在挡着的是 `research-translate` 或 `research-ocr`、要上线的提交 CI 又过了，自动上线每一轮写一次 `data/status/.deploy-waiting`，译制译完手上这篇、识图认完手上这张、公司报告写完手上这家就停下（`--loop`、`--pending` 也停），打印「自动上线在等」，下一轮（2 分钟内）上线。上线后要接着做就再开一次，新版本的规则这时才生效，识图从没认完的接着认。点名的 `--article-id`、`--article` 做完才停；自动上线半小时没重写这个文件就不算数。这样等着本来不留记录：10-29 夜里合并的改动约 4 小时没上线，从外面看不出卡在哪。现在最早一个没上线的合并等了 3 小时还被挡着，或者上一轮自动上线跑了 2 小时还没完（比如重建卡住），`deploy.json` 记成失败，`research-status` 会打出来。以前按 main 上最新的提交算，10-31 一直有新合并，挡了四个多小时也没报。等不及就 `FORCE=1 scripts/deploy.sh`，正在跑的会被打断。
 
 读者正等着的 AI 整理（三到六分钟一篇）也会被换容器打断，花的钱白费，页面上只剩一句没写完。所以先把镜像建好，旧容器照常答话，再看 `/health` 的 `writing`（正在写的有几篇），写完了才换容器。最多等 15 分钟（`ANSWER_WAIT`，秒），一直有人问也会上线；`FORCE=1` 不等。
 
@@ -140,7 +149,7 @@ Mac mini 上的 `~/research` 只给自动上线用。在那台机器上改代码
   git reset --keep origin/main
   ```
 
-处理完不用做别的，下一轮（10 分钟内）自己上线。
+处理完不用做别的，下一轮（2 分钟内）自己上线。
 
 马上上线（不等 CI 和别的任务，失败过 3 轮的也重试）：`FORCE=1 scripts/deploy.sh`。不要自动上线：`INSTALL_DEPLOY=0 scripts/install-launchd.sh`，之后照旧手动：
 

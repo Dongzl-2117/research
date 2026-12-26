@@ -158,9 +158,11 @@ def test_the_filings_page_has_one_line_for_each_company(conn, client, reports):
     rows = page.split('<li class="fl-row"')[1:]
     assert len(rows) == 1
     said = plain(rows[0])
-    for words in (NAME, "2026年第三季度", "收入 10.0 亿元 +25%", "净利润 1.50 亿元 −17%", "11-18", "3 份"):
+    for words in (NAME, "2026年第三季度", "收入 10.0 亿元 +25%", "净利润 1.50 亿元 −17%", "11-18"):
         assert words in said, (words, said)
     assert f'href="/companies/{company_id(conn)}?tab=filings"' in rows[0]
+    # 转好的整份从这一行直接打开（Zhilin 12-26：「现在没有直接查看转好后完整财报的地方」）。
+    assert re.search(rf'<a class="fl-open" href="/articles/{reports["third"]}"[^>]*>看整份</a>', rows[0])
     assert f'href="/articles/{reports["third"]}?chunk=' in rows[0]
     # 哪一页的导航上都有。
     assert client.get("/").text.count('href="/filings"') == 2
@@ -238,6 +240,17 @@ def test_the_filings_tab_puts_the_years_side_by_side(conn, client, reports):
     assert plain(issues).count("利润表 现金流 原件 ↗") == 3
     mix = plain(section(page, 'class="mix-table"', "</table>"))
     assert "盲盒 7.00 亿元 70% +46%" in mix and "毛绒玩具 3.00 亿元 30% −6.3%" in mix
+
+
+def test_the_tab_opens_the_whole_filing(conn, client, reports):
+    """最近一份在最上面有一个按钮，每一期自己那一行也有（Zhilin 12-26：「现在没有直接查看转好后完整财报的地方」）。"""
+    page = client.get(f"/companies/{company_id(conn)}?tab=filings").text
+    assert page.index('class="newest"') < page.index('<table class="fy-table">')
+    top = section(page, 'class="newest"')
+    assert "2026年第三季度" in plain(top) and "2026-11-18 发布" in plain(top)
+    assert f'<a class="read-whole" href="/articles/{reports["third"]}">看整份财报</a>' in top
+    assert [int(found) for found in re.findall(r'class="issue-open read-whole" href="/articles/(\d+)"', page)] == [
+        reports[name] for name in ("third", "second", "year")]
 
 
 def test_a_link_in_the_tab_lands_on_the_income_statement(conn, client, reports):
@@ -480,6 +493,22 @@ def test_reading_a_filing(conn, settings, client, reports):
     # 三个月前的那一份，这篇不是冲着它写的。
     assert "财报出来以后作者怎么看" not in client.get(f"/articles/{reports['second']}").text
     assert "2026年第三季度 →" in plain(client.get(f"/articles/{reports['second']}").text)
+
+
+def test_the_contents_of_a_filing_jump_to_each_section(conn, client):
+    """顶上一直有「目录」，列着每一节；大的几章在开头也列一遍，点了落到那个标题。"""
+    chapters = ("业务回顾", "财务回顾", "前景展望")
+    text = "\n\n".join(f"## {name}\n\n### {name}一\n\n上半年门店增加 20 家。" for name in chapters)
+    article_id = filed(conn, "2026年第三季度业绩公告", date(2026, 9, 30), "Q", date(2026, 11, 18), text)
+    page = client.get(f"/articles/{article_id}").text
+    assert page.count('<button type="button" class="toc-open" popovertarget="filing-toc">') == 2
+    listed = section(page, 'id="filing-toc"', "</nav>")
+    assert re.findall(r'<li class="toc-(\d)"><a href="#(s\d+)">([^<]+)</a>', listed) == [
+        ("1", "s0", "业务回顾"), ("2", "s1", "业务回顾一"), ("1", "s3", "财务回顾"), ("2", "s4", "财务回顾一"),
+        ("1", "s6", "前景展望"), ("2", "s7", "前景展望一")]
+    opening = section(page, 'class="filing-chapters"', "</nav>")
+    assert re.findall(r'<li><a href="#(s\d)">', opening) == ["s0", "s3", "s6"]
+    assert '<h2 id="s3">财务回顾</h2>' in page and '<h3 id="s4">财务回顾一</h3>' in page
 
 
 # —— 财报簿：存的时候算好，认法改了重算 ——

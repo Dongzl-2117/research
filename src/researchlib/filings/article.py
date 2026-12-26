@@ -1,4 +1,4 @@
-"""财报文章的正文：读回一块块，切成检索用的段落，写成网页。
+"""财报文章的正文：读回一块块，切成检索用的段落。写成网页的那一半在 ``page``。
 
 正文是 ``select.article_md`` 写的，只有四种块：标题、页码、段落、表格。别的来源用的清洗、改错字、排版规则
 在这里都不用，官方文件一个字也不改。
@@ -16,7 +16,6 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from html import escape
 from itertools import pairwise
 
 from researchlib.chunks import MAX_CHARS, MAX_CHUNKS, TARGET_CHARS, _split_long
@@ -691,62 +690,6 @@ def spots_of(parts: list[Part], bodies: list[str]) -> set[tuple[int, int]]:
     return {spot for chunk in make_chunks(parts) if chunk.text in wanted for spot in chunk.spots}
 
 
-# ---- 网页 --------------------------------------------------------------------------------------
-
 _NUMBER = re.compile(
     r"(?:(?:US|HK|NT)?\$|[€£¥]|RMB)?\s?[（(]?[-－–—+]?(?:US\$|\$)?[\d,.]+[)）]?(?:%|％|倍|个百分点)?[)）]?|[-－–—]|不适用|N/?[AM]\.?",
     re.I)
-
-
-def _added(zh: str) -> str:
-    """英文标题、行名后面的中文：浅色小字，一看就是配上去的。"""
-    return f' <small class="filing-zh" lang="zh-CN">{escape(zh)}</small>' if zh else ""
-
-
-_UNIT_ZH = re.compile(r"〔([^〕]+)〕$")  # 表头第一格末尾配的单位：「In millions〔百万美元〕」
-
-
-def _table_html(index: int, part: Part, marked: set[tuple[int, int]], english: bool) -> str:
-    width = max([len(part.columns), *(len(row) for row in part.rows)])
-    names = _rows_zh(part) if english else []
-
-    def cell(tag: str, text: str, zh: str = "") -> str:
-        number = ' class="num"' if tag == "td" and _NUMBER.fullmatch(text) else ""
-        return f"<{tag}{number}>{escape(text)}{_added(zh)}</{tag}>"
-
-    head = ""
-    if any(part.columns):
-        first, *rest = part.columns
-        unit = _UNIT_ZH.search(first) if english else None
-        names_of = [(first[:unit.start()], unit[1]) if unit else (first, ""), *((text, "") for text in rest)]
-        head = "<thead><tr>" + "".join(cell("th", text, zh) for text, zh in names_of) + "</tr></thead>"
-    body = []
-    for number, row in enumerate(part.rows):
-        quoted = ' class="is-quoted"' if (index, number) in marked else ""
-        cells = "".join(
-            cell("td", row[i] if i < len(row) else "", names[number] if names and i == 0 else "") for i in range(width))
-        body.append(f"<tr{quoted}>{cells}</tr>")
-    return f"<table>{head}<tbody>{''.join(body)}</tbody></table>"
-
-
-def to_html(parts: list[Part], marked: set[tuple[int, int]] = frozenset()) -> str:
-    """网页正文。marked 是要标出来的块和行。目录由页面上的 article.js 按标题建。英文财报的标题、行名后面用浅色小字
-    写上中文，方便扫读；官方的字原样。"""
-    out: list[str] = []
-    english = is_english(parts)
-    for index, part in enumerate(parts):
-        if part.kind == "h":
-            zh = "".join(_title_zh(part.text)) if english else ""
-            out.append(f"<h{part.level}>{escape(part.text)}{_added(zh)}</h{part.level}>")
-        elif part.kind == "page":
-            label = f"第 {part.page} 页"
-            if part.url.startswith("https://"):
-                label = (f'<a href="{escape(part.url)}" target="_blank" rel="noopener noreferrer"'
-                         f' title="官方原件第 {part.page} 页">{label}</a>')
-            out.append(f'<p class="filing-page">{label}</p>')
-        elif part.kind == "p":
-            quoted = ' class="is-quoted"' if (index, -1) in marked else ""
-            out.append(f"<p{quoted}>{escape(part.text)}</p>")
-        else:
-            out.append(_table_html(index, part, marked, english))
-    return "\n".join(out)
