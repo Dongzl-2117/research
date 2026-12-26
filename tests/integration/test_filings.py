@@ -1159,9 +1159,10 @@ def test_a_plain_search_for_a_number_shows_where_the_latest_report_gives_it(conn
 
     # 几份都只报营业成本，没报毛利率：点名要看财报的摆营业成本。没点名的，写着占收入几成的才摆，减一下就是毛利率；只有
     # 多少钱的不摆，拿它顶毛利率，读者还得自己去找收入。说了是哪一季的，一样。
+    sheet = f"### 合并利润表\n\n{books('2,000,000 | 1,877,000', '1,160,000 | 1,126,000', '812,000 | 610,000')}"
     for cost, there in (("营业成本占收入百分比由去年同期的 60.0% 减少至 58.0%，主要由于换了便宜的伞骨。", True),
-                        ("营业成本为人民币 11.6 亿元，同比增长 3%，主要由于换了便宜的伞骨。", False)):
-        told = dict.fromkeys(told, [cost])
+                        ("营业成本由去年同期的人民币 11.3 亿元增加至人民币 11.6 亿元，主要由于多开了门店。", False)):
+        told = dict.fromkeys(told, [sheet, cost])
         crawled()
         assert own("泡泡玛特 毛利率") == own("泡泡玛特三季度毛利率") == [cost] * there
         assert _asked_for(conn, settings, "泡泡玛特财报 毛利率")[0][1] == cost
