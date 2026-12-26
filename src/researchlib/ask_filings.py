@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 
 from researchlib import ask_quotes
-from researchlib.filings import CALL, series, title_parts
+from researchlib.filings import CALL, UPDATE, series, title_parts
 
 # 资料里的财报最多说几家的。问的是一家、放在一起比的是两三家，再多的是顺带读到的。
 COMPANIES = 6
@@ -27,8 +27,10 @@ _YEAR = re.compile(r"20\d\d(?:财年|年)")
 
 
 def _periodic(title: str) -> bool:
-    """讲的是哪一季、哪一年的：财报，和报财报那天的业绩电话会。招股书、投资者问答、访谈不是。"""
-    return (series(title) or ("", None))[1] in ("", CALL)
+    """讲的是哪一季、哪一年的：财报，报财报那天的业绩电话会，标题写着第几季度的公告（一年只出两份财报的港股公司，一季度、
+    三季度只登这个）。招股书、投资者问答、访谈、讲别的事的公告不是。"""
+    kind = (series(title) or ("", ""))[1]
+    return kind in ("", CALL) or kind == UPDATE and _QUARTER.search(title) is not None
 
 
 def _filed(items: Iterable[Mapping]) -> list[Mapping]:

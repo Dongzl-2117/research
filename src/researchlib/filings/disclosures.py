@@ -1,5 +1,5 @@
-"""research-crawl-disclosures：到官方披露网站、公司自己的网站查财报以外的文件（港股年报、招股书、投资者问答、逐字稿），
-下载、转成文字、入库。
+"""research-crawl-disclosures：到官方披露网站、公司自己的网站查财报以外的文件（港股年报、招股书、公告、投资者问答、逐
+字稿），下载、转成文字、入库。
 
     research-crawl-disclosures                            # 查 config/filings.yaml 里的公司，库里没有的都补上
     research-crawl-disclosures --list-only                # 只看会收哪些，不下载
@@ -160,12 +160,13 @@ def crawl(
         if not payload.startswith(b"%PDF"):
             raise DownloadError("下来的不是 PDF")
         text = only_new(conn, kind, paper, runner(kind, payload, paper.url))
+        title = kind.title(paper.title, text.body_md) if kind.title else paper.title
         outcome = store(
-            conn, source_id, matcher, external_id=paper.external_id, title=paper.title,
+            conn, source_id, matcher, external_id=paper.external_id, title=title,
             published_at=papers.on_the_day(text.held) if text.held and not paper.dated else paper.published_at,
             body_md=text.body_md,
             meta=meta_of(kind, paper, text, hashlib.sha256(payload).hexdigest()))
-        return Kept(paper.title, outcome, text.pages, len(text.body_md))
+        return Kept(title, outcome, text.pages, len(text.body_md))
 
     for position, (kind, paper) in enumerate(todo):
         if keeper.full():
@@ -187,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.sources import enabled_sources, load_sources
 
     parser = argparse.ArgumentParser(
-        description="到港交所、巨潮、公司自己的网站查财报以外的文件（港股年报、招股书、投资者关系记录表、电话会逐字稿），"
+        description="到港交所、巨潮、公司自己的网站查财报以外的文件（港股年报、招股书、公告、投资者关系记录表、电话会逐字稿），"
                     "下载、转成文字、入库。不调模型")
     parser.add_argument("--company", action="append", default=[], help="只查这一家（filings.yaml 里的 name），可重复")
     parser.add_argument("--paper", action="append", default=[], choices=sorted(papers.KINDS), help="只查这一种，可重复")

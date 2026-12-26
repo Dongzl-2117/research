@@ -166,7 +166,9 @@ a.fb-name:hover { color: var(--accent); }
 .issue-asked { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; margin: 0; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .issue-asked a { margin-right: .8em; }
 .issue-asked a:hover { color: var(--accent); }
-#others-h { scroll-margin-top: 64px; }
+/* 公告：标题下面是正文头一句。 */
+.issue-said { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; margin: 0; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+#others-h, #news-h { scroll-margin-top: 64px; }
 .issue-more { margin-top: 10px; }
 .issue-more summary { color: var(--ink-3); font-size: 13.5px; cursor: pointer; }
 .issue-more .issue-list { margin-top: 8px; }
@@ -177,6 +179,7 @@ a.fb-name:hover { color: var(--accent); }
   .issue { grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 0 18px; align-items: center; }
   .issue-date { grid-row: auto; }
   .issue-open { grid-row: auto; grid-column: 4; order: 1; height: 30px; padding: 0 12px; font-size: 13px; }
+  .issue-asked, .issue-said { order: 2; }
   .issue-places { flex-wrap: nowrap; gap: 0 12px; grid-column: auto; font-size: 13px; }
   .issue-places span { width: calc(var(--n) * 1em); }
   .issue-places span:empty { display: block; }

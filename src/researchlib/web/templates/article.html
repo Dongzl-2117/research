@@ -2,7 +2,7 @@
 {% from "_ask_icons.html" import onward, up %}
 {% block styles %}<link rel="stylesheet" href="{{ asset('ask.css') }}"><link rel="stylesheet" href="{{ asset('article-ask.css') }}">{% if filing or filed or spoken %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endif %}{% endblock %}
 {% set shelf = filing.shelf if filing else none %}
-{# 财报以外的官方文件（招股书、投资者问答、逐字稿）没有前后几期，照样回到这家公司的「财报」一栏。 #}
+{# 财报以外的官方文件（招股书、公告、投资者问答、逐字稿）没有前后几期，照样回到这家公司的「财报」一栏。 #}
 {% set issuer = (spoken or filing).company if spoken or filing else none %}
 {# 财报的目录：三节以上才列。 #}
 {% set toc = filing.contents if filing and filing.contents | length > 3 else none %}
@@ -45,7 +45,7 @@
     {% endif %}
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}
-    <p class="article-note filing-note"{% if filing.tally %} data-figures="{{ filing.tally.figures }}" data-lost="{{ filing.tally.lost }}" data-wrong="{{ filing.tally.wrong }}" data-drawn="{{ filing.tally.drawn or 0 }}"{% if filing.tally.dated %} data-dated="{{ filing.tally.dated }}" data-misdated="{{ filing.tally.misdated }}"{% endif %}{% endif %}>{% if filing.paper == "annual" %}程序从 {{ filing.pages }} 页的年报 PDF 转成文字，只留公司讲业务、对手、战略和风险的几节；报表在业绩公告里，公告里写过的段落这里也不再收。{% elif filing.paper == "prospectus" %}程序从 {{ filing.pages }} 页的招股书 PDF 转成文字，只留讲行业和业务的几章，里面的数是上市那时候的。{% elif filing.paper == "relations" %}程序从公司登在巨潮资讯网的记录表转成文字，只留问答，参加的人没有收。{% elif filing.web %}程序从美国证监会网站上的英文原件转成文字{% if not filing.whole %}，只留经营和财务部分{% endif %}，浅色的中文是对照。{% else %}程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字{% if not filing.whole %}，只留经营和财务部分{% endif %}。{% endif %}{% if filing.folds %}公司治理、会计政策这类章节折成一行，放在原来的位置，点开就能读。{% endif %}{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
+    <p class="article-note filing-note"{% if filing.tally %} data-figures="{{ filing.tally.figures }}" data-lost="{{ filing.tally.lost }}" data-wrong="{{ filing.tally.wrong }}" data-drawn="{{ filing.tally.drawn or 0 }}"{% if filing.tally.dated %} data-dated="{{ filing.tally.dated }}" data-misdated="{{ filing.tally.misdated }}"{% endif %}{% endif %}>{% if filing.paper == "annual" %}程序从 {{ filing.pages }} 页的年报 PDF 转成文字，只留公司讲业务、对手、战略和风险的几节；报表在业绩公告里，公告里写过的段落这里也不再收。{% elif filing.paper == "prospectus" %}程序从 {{ filing.pages }} 页的招股书 PDF 转成文字，只留讲行业和业务的几章，里面的数是上市那时候的。{% elif filing.paper == "update" %}公司在两份财报中间登的公告，程序从 {{ filing.pages }} 页的 PDF 转成文字，只留讲事情的几段；免责的话、交割手续和名词解释没有收。{% elif filing.paper == "relations" %}程序从公司登在巨潮资讯网的记录表转成文字，只留问答，参加的人没有收。{% elif filing.web %}程序从美国证监会网站上的英文原件转成文字{% if not filing.whole %}，只留经营和财务部分{% endif %}，浅色的中文是对照。{% else %}程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字{% if not filing.whole %}，只留经营和财务部分{% endif %}。{% endif %}{% if filing.folds %}公司治理、会计政策这类章节折成一行，放在原来的位置，点开就能读。{% endif %}{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
     {% endif %}
     {% if shelf %}
     {# 财报很长：几节直接到，前后两期挨着翻。 #}

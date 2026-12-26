@@ -274,6 +274,7 @@ class Paper:
     kind: str
     published_at: datetime
     url: str
+    lead: str = ""  # 正文头一句说事的话
 
 
 def papers(conn, *, company_id: int | None = None, article_ids: Sequence[int] | None = None) -> list[Paper]:
@@ -281,7 +282,8 @@ def papers(conn, *, company_id: int | None = None, article_ids: Sequence[int] | 
     rows = _rows(conn, OFFICIAL_KINDS - REPORT_KINDS, company_id, article_ids)
     return [
         Paper(row["id"], row["title"], row["company_id"], str((row["raw_meta"] or {}).get("paper") or ""),
-              row["published_at"], str((row["raw_meta"] or {}).get("url") or ""))
+              row["published_at"], str((row["raw_meta"] or {}).get("url") or ""),
+              str((row["raw_meta"] or {}).get("lead") or ""))
         for row in rows if row["published_at"]]
 
 

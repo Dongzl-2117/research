@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 from researchlib import ask_books, ask_forms, asked_when, embeddings, products
 from researchlib.ask_quotes import sentences, squash
 from researchlib.chunks import OCR_ORD_BASE, TRANSLATION_ORD_BASE, current_chunk_sql
-from researchlib.filings import RELATIONS, plain, series, title_parts
+from researchlib.filings import RELATIONS, UPDATE, plain, series, title_parts
 from researchlib.filings import row as cells_in
 from researchlib.filings.accounts import FIGURES, figures
 from researchlib.filings.subjects import EARNING, RISKS, RIVALS, STRENGTHS, SUBJECTS, Subject
@@ -417,8 +417,8 @@ def _with_filings(
     if not first and not asked.whole:
         ahead, _part = _filings_ahead(conn, query, *within, alone=False, papers=PAPERS_TOLD)
         first = [passage for fragment in ahead for passage in fragment.blocks]
-    if query.papers:  # 里面没有报表。一次投资者问答只有三五段，读最近几次的
-        answers = series(articles[0]["title"])[1] == RELATIONS
+    if query.papers:  # 里面没有报表。一次投资者问答、一份公告只有三五段，读最近几份的
+        answers = series(articles[0]["title"])[1] in (RELATIONS, UPDATE)
         asked = replace(asked, totals=False, several=asked.several or answers)
     reading = asked.reading(articles, FILINGS_READ)
     rows = {article["id"]: _article_rows(conn, replace(scope, article_id=article["id"])) for article in reading}
