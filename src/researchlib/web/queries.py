@@ -446,7 +446,7 @@ def digests_for(conn, article_ids: list[int]) -> dict[int, dict]:
     正文加图片里的字太少的也当作没有：只有「这是好文章」一句、还没识图时写的摘要只会说「无法归纳」。
 
     reading 是读原文要看多少个字（空白和网址不算），pictured 是图片里的字：网页拿它们定摘要摆不摆
-    （routes._shown_digest）。两千字以上的不细数，反正都摆。
+    （routes._shown_digest）。两千字以上的不细数，反正都摆。识图以前写的摘要没讲到图里的事，图里的字不算。
     """
     from researchlib.digest import enough_text_sql
 
@@ -458,7 +458,7 @@ def digests_for(conn, article_ids: list[int]) -> dict[int, dict]:
                CASE WHEN length(a.body_text) < 2000
                     THEN length(regexp_replace(a.body_text, 'https?://[!-~]+|[[:space:]]+', '', 'g'))
                     ELSE length(a.body_text) END AS reading,
-               length(coalesce(a.ocr_text, '')) AS pictured
+               CASE WHEN coalesce(d.ocr_hash, '') = '' THEN 0 ELSE length(coalesce(a.ocr_text, '')) END AS pictured
         FROM article_digests d
         JOIN articles a ON a.id = d.article_id AND a.content_hash = d.content_hash
         WHERE d.article_id = ANY(%s) AND {enough_text_sql("a")}
