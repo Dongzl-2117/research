@@ -224,10 +224,26 @@ def called(name: str) -> list[str]:
 
 
 def tells(name: str, things: Iterable[Sequence[str]]) -> bool:
-    """「业务：云、Azure」讲的是不是问的这几样（一样几种叫法）。谁的叫法长都行：问「云计算」「云」都算。"""
-    part, calls = name.partition("：")[2], called(name)
+    """「业务：云、Azure」讲的是不是问的这几样（一样几种叫法）。谁的叫法长都行：问「云计算」「云」都算。
+
+    写成「数据中心的回报」「数据中心的投资」的，问到回报、投资才算；光问数据中心，要的不是这一处。
+    """
+    sides = {side for call in called(name) if (side := _side(call))}
+    things = [[*forms, *(_SAME_SIDE[form] for form in forms if _SAME_SIDE.get(form) in sides)] for forms in things]
+    asked = {form for forms in things for form in forms if form}
+    calls = [call for call in called(name) if not (side := _side(call)) or any(form in side for form in asked)]
+    part = "、".join(calls)
     return subject(name) == PARTS and all(
         business.mentions(part, [forms]) or any(business.mentions(form, [calls]) for form in forms) for forms in things)
+
+
+# 「AI 投入」问的也是「AI的投资」，「数据中心多久回本」问的也是「数据中心的回报」。
+_SAME_SIDE = {"投入": "投资", "回本": "回报"}
+
+
+def _side(call: str) -> str:
+    """「数据中心的回报」讲的是哪一头：回报。没这么写的是空的。"""
+    return call.rpartition("的")[2] if "的" in call else ""
 
 
 # 后面跟着这几个字的，叫的还是它：「海外市场」就是海外。
