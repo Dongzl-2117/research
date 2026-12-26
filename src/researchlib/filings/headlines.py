@@ -11,7 +11,7 @@
     research-filings-headlines --dry-run     # 只列有哪几份，不调模型
     research-filings-headlines --show --article-id 30001   # 重写一遍给人看，不存：改了提示词先看几份
 
-每晚查完公告以后跑（scripts/crawl-filings.sh），排在译正文前面：标题换了，译文也要重认一遍。一份 0.1 美分上下。
+每晚查完公告以后跑（scripts/crawl-filings.sh），排在译正文前面：标题换了，译文也要重认一遍。一份 0.2 到 0.3 美分。
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ title：说的是哪件事。
   少人。
 - 页面上已经写着公司的名字和日子：不写「{company}」，不写哪天、第几季度，不写「宣布」「公告」「关于」，不加句号、括号、
   引号。
-- 说了几件事的，写最要紧的那一件。每季都有的（派息、资本支出、给自己的子公司增资）和不常有的（入股别家、建厂、换人、
-  打官司）一起说的，不常有的要写进标题；两件差不多大的（又发优先股、又远期卖股），两件都写。
+- 说了几件事的，写最要紧的那一件。每季都有的（派息、资本支出）和不常有的（入股别家、建厂、换人、打官司）一起说的，不
+  常有的要写进标题；给自己的子公司增资是左手倒右手，不进标题；两件差不多大的（又发优先股、又远期卖股），两件都写。
 
 said：接在标题后面读的一两句话，60 到 110 个汉字。
 - 标题里写过的不再写。从事情本身说起：什么价、占多少、什么时候、什么条件，谁走、谁接、从哪天起。最要紧的数写在前面，
@@ -201,7 +201,7 @@ def waiting(conn, limit: int, only: Sequence[int] = ()) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="美股公告写中文标题和列表里那一句（调模型，一份 0.1 美分上下）")
+    parser = argparse.ArgumentParser(description="美股公告写中文标题和列表里那一句（调模型，一份 0.2 到 0.3 美分）")
     parser.add_argument("--limit", type=int, default=LIMIT, help=f"一次最多写几份，默认 {LIMIT}")
     parser.add_argument("--article-id", type=int, action="append", default=[], help="点名重写这一份，可重复")
     parser.add_argument("--dry-run", action="store_true", help="只列有哪几份，不调模型")
