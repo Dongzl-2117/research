@@ -3,7 +3,7 @@
 import pytest
 
 from researchlib.filings import title_parts, updates
-from researchlib.filings.pdf import Block
+from researchlib.filings.pdf import Block, Table
 from researchlib.filings.select import article_md
 
 NEWS = "公告及通告 - [內幕消息]"
@@ -147,3 +147,69 @@ def test_a_bare_title_borrows_the_first_statement(text, title):
 def test_a_title_that_says_what_it_is_about_stays():
     title = "样本科技公告（2026年10月27日，2026年第三季度最新业务状况）"
     assert updates.titled(title, body("整体收益同比增长45%至50%。")) == title
+
+
+def told(title: str, *texts: str) -> str:
+    return updates.named(f"样本科技公告（2026年10月27日，{title}）", body(*texts))[1]
+
+
+@pytest.mark.parametrize("text, said", [
+    ("董事会欣然宣布，于2026年8月24日（交易时段后），样本机器人与投资者订立股份购买协议，据此，投资者同意按总购买价600百万"
+     "美元认购新股。", "投资者同意按总购买价6亿美元认购新股"),
+    ("本公司董事会获控股股东李四女士通知，李女士于2026年8月20日购入3,100,000股，平均价为每股80.49港元。",
+     "李女士于2026年8月20日购入3,100,000股，平均价为每股80.49港元"),
+    ("根据对管理账目的初步评估，本集团预期2026年度亏损约人民币233亿元（约32亿美元）至人民币243亿元（约34亿美元）。",
+     "本集团预期2026年度亏损约人民币233亿元至人民币243亿元"),
+    ("样本科技股份有限公司（纽交所：YBKJ；港交所：9999）宣布，其董事会已授权不超过3亿美元的股份回购计划。",
+     "董事会已授权不超过3亿美元的股份回购计划"),
+    # 别人宣布的，谁宣布的要留着。
+    ("于2026年10月9日，某国贸易委员会宣布，就样本公司提出的专利主张启动调查，涉及金额约3亿元。",
+     "某国贸易委员会宣布，就样本公司提出的专利主张启动调查，涉及金额约3亿元"),
+])
+def test_the_line_under_the_title_starts_with_the_matter_itself(text, said):
+    assert told("自愿性公告", text) == said
+
+
+def test_a_statement_without_figures_is_followed_by_the_one_that_has_them():
+    assert told(
+        "向样本能源注资", "本公司今日与样本集团订立正式协议。", "样本能源在全国有三千座换电站。",
+        "样本集团将以人民币6.4亿元现金认购新股。",
+    ) == "本公司今日与样本集团订立正式协议。样本集团将以人民币6.4亿元现金认购新股"
+    # 头一句和标题说的一样，只留写着数的。
+    assert told(
+        "行政处罚决定", "本公司收到监管机关作出的行政处罚决定。", "监管机关没收违法所得1,658百万元，罚款3,521百万元。",
+    ) == "监管机关没收违法所得16.58亿元，罚款35.21亿元"
+    # 买卖公司的，持股多少不算说清了，要写着作价的。
+    assert told(
+        "出售样本超市股份", "本公司持有样本超市约73.66%股份。", "样本超市去年收入700亿元。", "总代价为103.61亿港元。",
+    ) == "本公司持有样本超市约73.66%股份。总代价为103.61亿港元"
+
+
+def test_a_change_of_people_tells_who_comes_next():
+    assert told(
+        "董事长变更", "董事会宣布，王小明先生因年龄原因辞任董事长。", "王先生的袍金为每年180,000港元。",
+        "经提名委员会提议、董事会审议及批准，李四女士已获委任为董事长。",
+    ) == "王小明先生因年龄原因辞任董事长。李四女士已获委任为董事长"
+
+
+def test_each_brand_is_told_for_the_same_quarter():
+    said = told("2026年第二季度及上半年营运表现", *(
+        f"{when}，{brand}之零售金额（按零售价值计算）与2025年同期相比录得{grew}。" for when, brand, grew in (
+            ("2026年第二季度", "样本牌", "低单位数的正增长"), ("2026年第二季度", "另一牌", "中单位数的负增长"),
+            ("2026年上半年", "样本牌", "高单位数的正增长"))))
+    assert said == ("2026年第二季度，样本牌之零售金额与2025年同期相比录得低单位数的正增长。"
+                    "另一牌之零售金额与2025年同期相比录得中单位数的负增长")
+
+
+def test_a_phone_company_tells_how_many_customers():
+    table = Block("t", 1, table=Table(
+        [["移动客户数", "101,405.5"], ["本季度净增客户数", "300.9"], ["本年累计净增客户数", "888.6"], ["宽带网络", ""],
+         ["客户总数¹", "34,226.5"]], 0, 100, 1))
+    text = article_md([p("董事会宣布客户数据，详情如下："), p("单位：万户 2026年三季度"), h("移动通信"), table], "")
+    assert updates.named("样本移动公告（2026年10月20日，2026年三季度客户数据）", text)[1] == (
+        "移动客户数10.14亿户，本季度净增客户数300.9万户，宽带网络客户总数3.42亿户")
+
+
+def test_a_long_line_does_not_stop_inside_a_bracket():
+    said = told("自愿性公告", f"样本科技分别注入人民币14亿元（{'分别对应注册资本的一部分，' * 20}）。")
+    assert said == "样本科技分别注入人民币14亿元……"

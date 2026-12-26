@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from researchlib.filings import NotWanted, pdf
-from researchlib.filings.article import parse
+from researchlib.filings.article import Part, parse
 from researchlib.filings.pdf import Block
 from researchlib.filings.select import article_md, in_plain_chinese
 from researchlib.filings.text import plain
@@ -29,19 +29,26 @@ _KINDS = re.compile(
 # 季报、年报另外收了；A+H 的公司把 A 股文件整份再登一遍；剩下的是手续。
 _PAPERWORK = re.compile(
     r"海外监管公告|(?:季度|中期|末期)业绩|宪章文件|企业管治|审核委员会|股份(?:计划|奖励)|持续关连|配售|发行(?:可转换|债务)"
-    r"|董事会召开|暂停办理|派息|分派")
+    r"|董事会召开|暂停办理|派息|分派|大会的结果")
 # 类别看不出来、标题看得出的手续。每月交付量的标题里写着哪一月，「第二季度交付量展望更新」是改了预期，要。
 _NOT_NEWS = re.compile(
     r"年\s?\d{1,2}\s?月.*交付|交付(?:更新|数据)|ESG|主要上市|[沪深]港通|没收未|自动股份购回|理财|金融服务|可换股债|可转债"
     r"|[转交]换率|财务报表|转移|书面批准|捐赠|委员会|董事会变[更动]|持续关连|[AD]股.{0,6}回购"
     r"|回购.{0,6}(?:[AD]股|股份)(?!计划)"
-    r"|提质增效|刊发.*业绩|^(?:内幕消息)?[\s\-–]*采纳.{0,24}激励计划$")
+    r"|提质增效|刊发.*业绩|^(?:内幕消息)?[\s\-–]*采纳.{0,24}激励计划$"
+    r"|超额配[股售]权|稳定价格|全流通|延迟(?:寄发|发送|刊发)")
+# 换一把手的也要。类别只说「更换董事或重要行政职能」，换的是谁看标题。
+_WHO = re.compile(r"更换行政总裁|更换董事或重要行政职能")
+_HEAD = re.compile(
+    r"(?:董事长|首席执行官|行政总裁).{0,4}(?:变更|辞任|离任|续约)|委任.{0,8}(?:董事长|首席执行官|行政总裁)")
 # 披露易的标题过了这么长，又用「 - 」接着说第二件事的，只写头一件。正文的头一句拿来当标题，最多这么长。
 LONG, LONGEST = 40, 56
 # 标题开头说的是哪一类公告，不是哪件事。
 _LABEL = re.compile(
     r"^(?:[\s\-–—:：]|自愿性?公告|内幕消息(?:公告)?|(?:须予披露的?|非常重大的?|主要|关连)(?:交易|收购事项|出售事项)(?:公告)?"
     r"|公告(?!之后))+")
+# 只说依哪条规则登的，没说哪件事。
+_NO_SUBJECT = re.compile(r"^根据.{0,24}上市规则.{0,30}(?:作出|刊发|发出)的?公告$")
 # 标题里照规则写上去的字：「(1)有关……的须予披露交易及关连交易(2)……」。
 _BY_RULE = re.compile(r"^(?:\(1\)\s*)?(?:有关)?|\s*\(2\).*$|[的之]?须予披露的?交易(?:及关[连联]交易)?")
 
@@ -49,18 +56,21 @@ _BY_RULE = re.compile(r"^(?:\(1\)\s*)?(?:有关)?|\s*\(2\).*$|[的之]?须予披
 def wanted(title: str, category: str) -> bool:
     """这一份说的是公司的事，不是手续，别处也没收。title、category 照披露易写的。"""
     kind, about = plain(category), plain(title)
-    return bool(_KINDS.search(kind)) and not _PAPERWORK.search(kind) and not _NOT_NEWS.search(about)
+    told = _KINDS.search(kind) or _WHO.search(kind) and _HEAD.search(about)
+    return bool(told) and not _PAPERWORK.search(kind) and not _NOT_NEWS.search(about)
 
 
 def subject(title: str) -> str:
     """标题说的是哪件事：「內幕消息公告 - 反壟斷調查行政處罰決定」→「反垄断调查行政处罚决定」。
 
-    只写着「自願公告」的是空的。依规则加上去的「的须予披露交易及关连交易」不要；一份说两件事的，标题写头一件。
+    只写着「自願公告」「根據上市規則第13.10條作出的公告」的是空的。依规则加上去的「的须予披露交易及关连交易」不要；一份说两件
+    事的，标题写头一件。
     """
     said = re.sub(r"\s+", " ", _LABEL.sub("", plain(title)))
     said = re.sub(r"(?<=[\u4e00-\u9fff\d]) (?=[\u4e00-\u9fff])", "", said)
     said = _BY_RULE.sub("", said.strip(" -–")).replace("香港联合交易所有限公司主板", "港交所主板")
-    return (said.partition(" - ")[0] if len(said) > LONG else said).strip(" -–")
+    said = (said.partition(" - ")[0] if len(said) > LONG else said).strip(" -–")
+    return "" if _NO_SUBJECT.search(said) else said
 
 
 # ---------------------------------------------------------------- 剪掉套话
@@ -170,7 +180,7 @@ def convert(source, url: str = "") -> tuple[str, int]:
 _DEFINED = re.compile(r"[（(](?:[“「\"]|连同|与其|统称|定义见)[^（）()]*(?:[（(][^（）()]*[）)][^（）()]*)*[）)]")
 _ANNOUNCES = re.compile(
     r"^(?:[^，。]{0,24}?(?:本公司|董事会|集团|科技|公司))??(?:董事会)?(?:今[日天])?(?:谨此|欣然|兹)*"
-    r"(?:宣布|公布|注意到|关注到|获悉|知悉)[，：:]?")
+    r"(?:宣布|公布|提及|注意到|关注到|获悉|知悉)[，：:]?")
 # 「在符合相关法律法规以及……规则相关要求的前提下，」
 _PROVIDED = re.compile(r"在(?:符合|遵守)[^，。]{0,60}前提下，")
 # 头几句常常不说事：「兹提述本公司日期为某年某月某日的公告」「本公告之披露只与本集团某几个品牌之业务有关」。
@@ -189,10 +199,15 @@ _SAID = re.compile(r"[^。\n]+(?:(?<=[：:])\n[^。\n]+)?")
 
 def lead(body_md: str) -> str:
     """头一句说事的话，去掉「（「本公司」）」这样的定义。"""
-    parts = [_DEFINED.sub("", part.text.replace("\n", "")) for part in parse(body_md) if part.kind == "p"]
-    text = "\n".join([one for one in parts if not _BEFORE.match(one)] or parts)
+    return next(iter(_sentences(parse(body_md))), "")
+
+
+def _sentences(parts: Sequence[Part]) -> list[str]:
+    """一句一句的话，从头一句说事的起。"""
+    texts = [_DEFINED.sub("", part.text.replace("\n", "")) for part in parts if part.kind == "p"]
+    text = "\n".join([one for one in texts if not _BEFORE.match(one)] or texts)
     said = [one.replace("\n", "").strip() for one in _SAID.findall(text)]
-    return next((one for one in said if not _NOT_YET.match(one)), said[0] if said else "")
+    return said[next((at for at, one in enumerate(said) if not _NOT_YET.match(one)), 0):]
 
 
 def titled(title: str, body_md: str) -> str:
@@ -205,3 +220,115 @@ def titled(title: str, body_md: str) -> str:
         cut = said.rfind("，", 12, LONGEST)
         said = said[:cut if cut > 0 else LONGEST] + "……"
     return f"{title.removesuffix('）')}，{said}）" if said else title
+
+
+def named(title: str, body_md: str) -> tuple[str, str]:
+    """（标题，列表里摆在标题底下的那一句）。"""
+    parts = parse(body_md)
+    called = titled(title, body_md)
+    return called, readable(_customers(parts) or _in_figures(_sentences(parts), called))
+
+
+# 买卖公司、认购股份的，要紧的是多少钱。
+_DEALS = re.compile(r"收购|出售|购置|认购|投资")
+_PRICE = re.compile(r"\d[\d,.]*\s?(?:百万|亿|万)?(?:美|港|欧|日|韩)?元(?!/)|(?:美|港|欧)元\s?\d[\d,.]*\s?亿")
+_PAID = re.compile(rf"(?:代价|对价|价格|总价|购买价|投资)[^。；]{{0,40}}?(?:{_PRICE.pattern})")
+# 写着多少的：多少钱、百分之几、几位数、多少辆。
+_HOW_MUCH = re.compile(rf"{_PRICE.pattern}|(?<![\d.])(?!100[%％])\d[\d,.]*\s?[%％]|\d[\d,.]*\s?万?辆|单位数")
+# 换人的，要紧的是谁走了、谁来接。
+_PEOPLE = re.compile(r"^[^股]*(?:董事长|董事会主席|行政总裁|首席执行官|辞任|委任|管理层变)[^股]*$")
+_NEXT = re.compile(r"委任|任命|接任|出任|续任")
+# 一个牌子、一个渠道一句的：「某某品牌产品之零售金额与2025年同期相比录得低单位数的正增长」。
+_GREW = re.compile(r"录得.*(?:增长|下降|持平)")
+_PERIOD = re.compile(r"^(?:截至)?20\d\d年[^，]{2,12}，")
+
+
+def _in_figures(said: Sequence[str], title: str) -> str:
+    """头一句说事的话；它没说多少的，接上后面头一句写着数的，两句放不下，或者头一句和标题说的一样，就只要后一句。几个牌子、
+    几个渠道各一句的，同一期的都接上。"""
+    first, *more = said or [""]
+    if _GREW.search(first):
+        when = found[0] if (found := _PERIOD.search(first)) else ""
+        more = [one.removeprefix(when) for one in more[:4] if _GREW.search(one) and (
+            one.startswith(when) or not _PERIOD.search(one))]
+        return shortened("。".join(to_the_point(one) for one in (first, *more)))
+    if _PEOPLE.search(title):
+        lacks = [] if _NEXT.search(first) else [_NEXT]
+    else:
+        lacks = [_PAID] if _DEALS.search(title) and not _PRICE.search(first) else []
+        lacks += [_HOW_MUCH] if not _HOW_MUCH.search(first) or first.endswith("更新") else []
+    told = to_the_point(next((one for figures in lacks for one in more[:15] if figures.search(one)), ""))
+    if told and first[-6:] in title:
+        return shortened(told)
+    both = "。".join(one for one in (to_the_point(first), told) if one)
+    return both if len(both) <= FITS else shortened(told or both)
+
+
+def _customers(parts: Sequence[Part]) -> str:
+    """电信公司报客户数的那张表：各样多少户，这一期多了多少。本年累计的不念。"""
+    table = next((part for part in parts if part.kind == "t"), None)
+    if not table or not any("万户" in part.text for part in parts if part.kind == "p"):
+        return ""
+    under, told = next((part.text for part in parts if part.kind == "h"), ""), []
+    for name, value in (row[:2] for row in table.rows if len(row) > 1):
+        if not value:
+            under = name
+        elif "累计" not in name and re.fullmatch(r"-?[\d,.]+", value):
+            count = float(value.replace(",", ""))
+            told.append(f"{under if name.startswith('客户') else ''}{re.sub('[¹²³]', '', name)}"
+                        + (f"{count / 1e4:.2f}亿户" if count >= 1e4 else f"{value}万户"))
+    return "，".join(told)
+
+
+# 那一句前面的：哪天，谁宣布，收到谁的告知函，照哪些资料评估的，为了什么，谁和谁订了哪几份协议。
+_BEFORE_IT = re.compile(
+    r"^(?:近日|近期|同日)，"
+    r"|^于?20\d\d年\d{1,2}月\d{1,2}日(?:（[^（）]*）)?[－，：]"
+    r"|^(?:(?!委员会)[^。；（）]|（[^（）]*）){0,100}?(?:宣布(?:，|(?=已))|谨此公[告布]，|谨此通知[^，。]{0,20}，)其?"
+    r"|^[^，。；]{0,60}获悉，"
+    r"|^[^，。；]{0,100}?(?:收到|注意到|关注到)[^。；]{0,100}?(?:《[^》]*(?:函|报告)》|报告|通知|报道)，"
+    r"|^[^，。；]{0,20}董事会获[^，。；]{4,80}通知，"
+    r"|^(?:根据|基于)[^，。；]*(?:评估|审阅|资料|认可|信心|[法》]第[^，。；]*条)，|^经[^，。；]{0,30}(?:测算|审查|批准)，"
+    r"|^[^，。；]{2,30}(?:公司|集团)为[^，。；]{4,40}，(?=本?公司)"
+    r"|^[^。；]{0,240}?(?:订立|签订|签署|达成)[^。；]*?据此(?:（[^（）]*）)?[，：]?")
+# 夹在中间不用读的：「（含）」「（简历附后）」「（具体金额以实际投入为准）」，人民币后面又折成的美元。
+_IN_PASSING = re.compile(
+    r"（(?:含(?:本数)?|简历附后|作为[^（）]*方|按零售价值计算|包括但不限于[^（）]*|[^（）]*以[^（）]*为准|(?:纽交所|纳斯达克|香港联交所代号)[^（）]*)）"
+    r"|(?<=元)（[约或]?[\d,.]+\s?(?:百万|亿)?美元）"
+    r"|，任期自[^，。；]*$|^(?:全球|中国)[^，。；]{4,20}的(?:领导者|先驱及领跑者)|，中国年轻一代的[^，。；]*(?=，)|(?<=）)i+(?=至)")
+
+
+def to_the_point(text: str) -> str:
+    """从事情本身说起：公司页上一条只摆得下三五行，前面那些写着谁宣布、收到谁的函的不要。"""
+    text = _IN_PASSING.sub("", text)
+    while (rest := _BEFORE_IT.sub("", text, count=1)) != text and len(rest) >= 12:
+        text = rest
+    return text if re.search(r"\((?:ii|b|2)\)", text) else re.sub(r"^\([ia1]\)\s?|；及$", "", text)
+
+
+# 底下那一句：不超过头一个数就整句放，长过它的断在后一个数以内的标点上。
+FITS, AT_MOST = 200, 170
+
+
+def shortened(text: str) -> str:
+    """太长的断在标点上，不留半个括号。"""
+    if len(text) <= FITS:
+        return text
+    at = max(text.rfind(mark, 40, AT_MOST) for mark in "；，。")
+    kept = text[:at if at > 0 else AT_MOST]
+    while kept.count("（") > kept.count("）"):
+        kept = kept[:kept.rindex("（")]
+    return kept.removesuffix("；及") + "……"
+
+
+_MONEY = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?(百万|千|万)?(美元|港元|港币|欧元|韩元|日元|元)(?!/)")
+_EACH = {"百万": 1e6, "万": 1e4, "千": 1e3, None: 1.0}
+
+
+def readable(text: str) -> str:
+    """上亿的钱写成多少亿：「92,485,545,703.86元」「13,823.60百万元」→「924.86亿元」「138.24亿元」。不到一亿的照旧。"""
+    def said(found: re.Match) -> str:
+        value = float(found[1].replace(",", "")) * _EACH[found[2]]
+        return f"{value / 1e8:,.2f}".rstrip("0").rstrip(".") + f"亿{found[3]}" if value >= 1e8 else found[0]
+
+    return _MONEY.sub(said, text)

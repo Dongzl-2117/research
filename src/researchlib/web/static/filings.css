@@ -166,9 +166,10 @@ a.fb-name:hover { color: var(--accent); }
 .issue-asked { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; margin: 0; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .issue-asked a { margin-right: .8em; }
 .issue-asked a:hover { color: var(--accent); }
-/* 公告：标题下面是正文头一句。 */
+/* 公告：标题下面是正文里说这件事的那一句。手机上一行短，多给两行，数多半在后半句。 */
 .issue-said { display: -webkit-box; grid-column: 1 / -1; overflow: hidden; margin: 0; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 #others-h, #news-h { scroll-margin-top: 64px; }
+@media (max-width: 480px) { .issue-said { -webkit-line-clamp: 5; } }
 .issue-more { margin-top: 10px; }
 .issue-more summary { color: var(--ink-3); font-size: 13.5px; cursor: pointer; }
 .issue-more .issue-list { margin-top: 8px; }
