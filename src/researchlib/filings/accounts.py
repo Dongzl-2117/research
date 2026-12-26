@@ -72,6 +72,11 @@ def _named(heading: str) -> bool:
     return bool(_STATEMENT.search(_ASIDE.sub("", heading))) and not _PARENT.search(heading)
 
 
+def _a_quarter(text: str) -> bool:
+    """写着是一个季度的，没有全年、半年的。"""
+    return _QUARTER.search(text) is not None and _LONGER.search(text) is None
+
+
 def statement(chunks: list[dict]) -> list[dict]:
     """一份财报的各段（按先后）里，合并利润表是哪几段，从开头到写着净利润的那一段。没有是空的。
 
@@ -91,8 +96,7 @@ def statement(chunks: list[dict]) -> list[dict]:
             run.append(later)
             found |= rows(later["body"])
         named = _named(heading)
-        quarter = bool(_QUARTER.search(first["body"])) and not _LONGER.search(first["body"])
-        score = len(found) + 2 * named - 2 * quarter
+        score = len(found) + 2 * named - 2 * _a_quarter(first["body"])
         if "利润" in found and len(found) + named >= 4 and score > best[0]:
             best = (score, run)
     return best[1]
@@ -147,38 +151,57 @@ class _Said:
     table: bool
 
 
-def figures(chunks: Sequence[Mapping]) -> list[Report]:
+def figures(chunks: Sequence[Mapping], *, longer: bool = False) -> list[Report]:
     """一份财报的各段（按先后）里，公司自己报这一期收了多少、赚了多少的几处，先给读者看的在前。
 
     先找利润表前面的摘要：最早把收入、利润都报出来的一段或者挨着的两段，数要和合并利润表对得上，四舍五入成几亿的也算。
     光看字面分不出来：「核心AI新业务收入超过110亿元」是一块业务的，附注里还有联营公司的、担保人的。
     摘要是用文字报的，利润表也算一处；没有摘要的，只有利润表。没认出利润表的，摘要照字面找。
+
+    longer：要的是一整年、半年的。京东、网易把第四季度和全年写在一份公告里，摘要先报第四季度：只和利润表上不是一个季度的
+    那几列对，对不上的照旧。
     """
     run = statement(chunks)
+    if longer and run and (whole := _pair(_before(chunks, run), numbers(chunks, run, longer=True))):
+        return [_report(chunks, whole)]
     return _figures(chunks, run, numbers(chunks, run) if run else {})
 
 
 def _figures(chunks: Sequence[Mapping], run: Sequence[Mapping], exact: Mapping[str, set[str]]) -> list[Report]:
     """run 是合并利润表（statement），exact 是它写着的收入和利润（numbers）。"""
-    start = next((at for at, chunk in enumerate(chunks) if run and chunk is run[0]), len(chunks))
+    start = _where(chunks, run)
     booked = [said for at, chunk in enumerate(run, start) for said in _reported(at, chunk["body"]) if said.table]
     itself = [next((said for said in booked if said.name == name), None) for name in _WORDS]
-    said = (said for at, chunk in enumerate(chunks[:start]) for said in _reported(at, chunk["body"]))
-    before = _pair(said, exact)
+    before = _pair(_before(chunks, run), exact)
     found = [before] if before else []
     if all(itself) and not (before and all(said.table for said in before)):
         found.append(itself)
     return [_report(chunks, pair) for pair in found]
 
 
-def numbers(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> dict[str, set[str]]:
-    """合并利润表里写着的收入和利润。季度的、半年的常常各有一张，都算；归公司股东的利润也算，摘要里报的多半是它。"""
+def _where(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> int:
+    """利润表（run）从第几段开始，没有的是总段数。"""
+    return next((at for at, chunk in enumerate(chunks) if run and chunk is run[0]), len(chunks))
+
+
+def _before(chunks: Sequence[Mapping], run: Sequence[Mapping]) -> Iterable[_Said]:
+    """利润表前面，报收入、报利润的每一行、每一句。"""
+    return (said for at, chunk in enumerate(chunks[:_where(chunks, run)]) for said in _reported(at, chunk["body"]))
+
+
+def numbers(chunks: Sequence[Mapping], run: Sequence[Mapping], *, longer: bool = False) -> dict[str, set[str]]:
+    """合并利润表里写着的收入和利润。季度的、半年的常常各有一张，都算；归公司股东的利润也算，摘要里报的多半是它。
+    longer：一个季度的那几列、那几张表不要。"""
     found: dict[str, set[str]] = {name: set() for name in _WORDS}
+    quarter = False
     for chunk in chunks:
-        if any(chunk is one for one in run) or _named(chunk["heading"] or ""):
+        if not _GOES_ON.match(chunk["body"]):
+            quarter = _a_quarter(chunk["body"])
+        if any(chunk is one for one in run) or _named(chunk["heading"] or "") and not (longer and quarter):
             for line in chunk["body"].split("\n"):
                 for name in rows(line) & _WORDS.keys() | ({"利润"} if _OWNERS.search(item(line)) else set()):
-                    found[name].update(_values(line))
+                    found[name].update(_values(
+                        "；".join(cell for cell in line.split("；") if not _a_quarter(cell)) if longer else line))
     # 利润表自己没写收入合计是哪一行的，别处认到的不能拿来核。
     named = set().union(*(rows(chunk["body"]) for chunk in run))
     return {name: values for name, values in found.items() if name in named}

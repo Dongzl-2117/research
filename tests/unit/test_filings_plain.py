@@ -2,7 +2,7 @@
 
 import pytest
 
-from researchlib.filings.plain import asks_a_number, narrower, reported, sold, subject, things
+from researchlib.filings.plain import asks_a_number, delivered, narrower, reported, sold, subject, things
 from researchlib.filings.topic import named
 
 
@@ -61,6 +61,19 @@ from researchlib.filings.topic import named
     # 没说辆、台的，看卖的是什么；后面跟着「钱」的问的是收入。
     ("汽车卖了多少", "汽车 交付量"), ("手机卖了多少", "手机 出货量"), ("手机卖了多少钱", "手机 收入"),
     ("云占多少市场份额", "云 市场份额"), ("游戏占多少", "游戏 占比"),
+    # 按瓶、双、吨数的是销量；没说单位、说了卖的是车的，也是问交付了多少。
+    ("卖了多少瓶", "销量"), ("卖多少双鞋", "销量 鞋"), ("卖了多少亿杯", "销量"), ("生产多少吨", "产量"),
+    ("生产多少辆车", "产量"), ("卖了多少车", "交付量"), ("卖了多少新车", "交付量"), ("卖多少手机", "出货量"),
+    ("卖了多少车险", "卖了多少车险"), ("卖了多少车位", "卖了多少车位"), ("卖多少新能源车", "交付量"),
+    # 没说单位的，看卖的是什么；酒厂卖的都是酒，「酒」「货」不当成一块业务。卖掉的是资产、业务的，问的不是销量。
+    ("一年卖多少电池", "一年 销量 电池"), ("卖多少台空调", "销量 空调"), ("卖多少部手机", "出货量"),
+    ("卖多少瓶酒", "销量"), ("卖了多少白酒", "销量"), ("卖了多少货", "销量"), ("卖了多少酒店", "销量 酒店"),
+    ("一年生产多少酒", "一年 产量"), ("一年造多少车", "一年 产量"), ("生产多少台光刻机", "产量 光刻机"),
+    ("改造了多少门店", "改造了多少门店"), ("总资产多少", "总资产多少"),
+    ("卖多少牛奶", "销量"), ("卖多少奶粉", "销量 奶粉"), ("卖多少个盲盒", "销量 盲盒"), ("生产多少个", "产量"),
+    ("卖了多少个亿", "卖了多少个亿"), ("卖了几个月", "卖了几个月"),
+    ("卖了多少资产", "卖了多少资产"), ("卖了多少业务", "卖了多少业务"), ("卖了多少基金", "卖了多少基金"),
+    ("卖了多少股", "卖了多少股"),
     # 亏损扩大就是利润下降，哪一边变的要跟着换。
     ("亏损为什么扩大", "利润为什么下降"),
     ("经营亏损为什么收窄", "经营利润为什么上升"),
@@ -94,6 +107,7 @@ def test_plain_words_become_the_words_a_filing_uses(said, asked):
     ("英特尔的债务为什么增加", True),
     ("台积电下季度的指引是多少", True),
     ("安踏三季度的流水", True),
+    ("茅台一年的产量", True),
     # 问的是生意、看法，不是哪一期的一个数。
     ("开市客为什么这么赚钱", False),
     ("腾讯靠什么赚钱", False),
@@ -115,6 +129,22 @@ def test_a_share_that_is_not_given_is_looked_for_as_the_sales():
     # 已经问了哪个数的，不再添收入。
     assert [forms[0] for _weight, forms in sold(groups("广告", "利润", "占比"))] == ["广告", "利润"]
     assert not sold(groups("直销", "收入")) and not sold(groups("收入", "占比"))
+
+
+@pytest.mark.parametrize(("words", "instead"), [
+    # 蔚来只写交付了多少，小米只写手机出货多少，台积电写的是「We shipped …… wafers」。
+    (["销量"], ["交付量 出货量"]), (["手机", "销量"], ["交付量 出货量", "手机"]),
+    # 「新车交付量达到 100,975 辆」，没写「汽车」两个字。
+    (["汽车", "销量"], ["交付量"]), (["汽车", "交付量"], ["交付量"]),
+    # 没写产了多少的，看卖了多少。
+    (["晶圆", "产量"], ["销量 销售量 交付量 出货量", "晶圆"]),
+    # 问的就是交付量、出货量的，没有别的说法可换；问的是别的数。
+    (["交付量"], []), (["手机", "出货量"], []), (["汽车", "收入"], []), (["茅台酒", "价格"], []),
+])
+def test_how_many_were_sold_may_be_told_as_deliveries(words, instead):
+    told = [" ".join(form for form in forms if not form.isascii()) if isinstance(forms, tuple) else forms[0]
+            for _weight, forms in delivered(groups(*words))]
+    assert told == instead
 
 
 def test_a_figure_that_is_not_given_leaves_the_business():
@@ -143,6 +173,9 @@ def test_what_is_being_done_is_not_what_it_is_done_to():
     ({"骑手": 5.8, "毛利率": 4.5}, "骑手的人数增加。", None),
     ({"骑手": 5.8, "数量": 5.8}, "骑手的保障。", None),
     ({"骑手": 3.4, "人数": 5.1}, "研发人数占三成。", None),
+    # 问卖了多少、产了多少的，少找的可以是哪样东西，不能是「销量」。
+    ({"盲盒": 6.0, "销量": 5.0}, "合计：销量 1,670 件。", ["销量"]),
+    ({"冰箱": 6.0, "产量": 5.0}, "冰箱的保鲜技术升级。", None),
 ])
 def test_fewer_words_when_no_line_has_them_all(asked, body, kept):
     found = narrower(

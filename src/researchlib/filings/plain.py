@@ -11,9 +11,14 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from researchlib.filings import metric
 from researchlib.filings.accounts import TOTALS
-from researchlib.filings.topic import HOW_MANY, Groups, mentions
+from researchlib.filings.topic import HOW_MANY, VOLUME, Groups, mentions
 
 _MANY = "(?:多少|几)"
+_PACKED = "(?:[瓶双杯吨件箱盒罐桶袋斤片份套台部]|个(?![万亿月小年季]))"
+_WARES = r"(?:[白啤黄]?酒|牛?奶|饮料|货|东西|产品|商品)(?![^\W_])"
+_A_THING = (  # 「卖多少电池」的「电池」
+    r"(?![万亿钱元块美股债人家次年个车倍]|保险|基金|理财|资产|业务|公司|部门|工厂|土地|合适|比较)(?=[^\W\d_]{1,8}(?![^\W_]))")
+_MAKES = "(?:(?:生产|制造)出?|(?<![改打营建创塑构制])造出?|(?<=年)产)"
 _YET = "(?:了?(?:吗|没有?|么))?"
 _STILL = "(?:还在?|一直在?|仍然?在?|又)?"
 # 「信用亏损」「累计亏损」说的不是这一期亏了多少。
@@ -33,9 +38,17 @@ _SAID = tuple((re.compile(said), name) for said, name in (
      r"|(?:负债|债务?|欠债|借款)(?:压力|负担)?[多重高大]不[多重高大]|债务(?:压力|负担|情况|状况|规模|水平)",
      "有息负债"),
     (rf"有{_MANY}负债(?!率)|(?<![息动同约赁融税延总净])负债(?:有|是)?{_MANY}", "总负债"),
-    (rf"(?:交付|卖|售)(?:出去?|掉)?了?{_MANY}万?辆(?:新?车|汽车|电动车)?|(?<=车)[卖售](?:出去?|掉)?了?多少(?!\w)",
-     "交付量"),
-    (rf"(?:出货|卖|售)(?:出去?|掉)?了?{_MANY}万?[台部](?:手机)?|(?<=手机)[卖售](?:出去?|掉)?了?多少(?!\w)", "出货量"),
+    (rf"(?:交付|卖|售)(?:出去?|掉)?了?{_MANY}万?(?:辆(?:新?车|汽车|电动车)?|(?:新?车|汽车|电动车|新能源车)(?![险票位载厘型展]))"
+     r"|(?<=车)[卖售](?:出去?|掉)?了?多少(?!\w)", "交付量"),
+    (rf"(?:出货|卖|售)(?:出去?|掉)?了?{_MANY}万?(?:[台部](?:手机|(?![^\W\d_]))|手机)"
+     r"|(?<=手机)[卖售](?:出去?|掉)?了?多少(?!\w)", "出货量"),
+    # 「卖多少瓶酒」「卖多少双鞋」「卖多少电池」。酒厂卖的都是酒，不照「酒」找；照「奶」找，伊利只剩奶粉那一行。多少钱、
+    # 多少股、多少资产的，不是销量。
+    (rf"[卖售](?:出去?|掉)?了?{_MANY}[万亿]?(?:{_PACKED}(?:的?{_WARES})?|{_WARES})", "销量"),
+    (rf"[卖售](?:出去?|掉)?了?多少{_A_THING}", "销量"),
+    (rf"{_MAKES}了?{_MANY}[万亿]?(?:(?:辆(?:的?新?车|汽车|电动车)?|(?:新?车|汽车|电动车|新能源车)(?![险票位载厘型展]))"
+     rf"|{_PACKED}(?:的?{_WARES})?|{_WARES})", "产量"),
+    (rf"{_MAKES}了?多少{_A_THING}", "产量"),
     (rf"[卖销]了?{_MANY}钱|卖[得的](?:怎么样|如何|好吗|好不好)", "收入"),
     (rf"(?:分红|派息)(?:[分派]了?)?{_MANY}钱?|每股[分派]了?{_MANY}钱?", "分红"),
     (rf"回购(?:花?了)?{_MANY}(?:股票|股份|股|钱)?", "回购"),
@@ -74,7 +87,7 @@ _SAID = tuple((re.compile(said), name) for said, name in (
 ))
 # 问的是公司报的一个数：指标、收入和利润，还有几家店、卖了几辆、占几成、涨得多快。
 _COUNTED = re.compile(
-    "门店数|交付量|出货|销[售量]|分红|派息|股息|回购|员工|雇员|库存|预收|日活|月活|用户数|会员数|付费|不良|拨备|坏账|产能|单量|订单|占比|份额"
+    "门店数|交付量|出货|销[售量]|产量|分红|派息|股息|回购|员工|雇员|库存|预收|日活|月活|用户数|会员数|付费|不良|拨备|坏账|产能|单量|订单|占比|份额"
     "|展望|同店|客单价|单价|售价|成交额|流水(?!线)|零售额|gmv|保费|浮存金|息差|存款|贷款|新业务价值|(?<![收取要交])会员费|续[费约]率|复购率"
     "|翻台率|渗透率|周转|增速|增长|多[少大高快]", re.I)
 
@@ -101,6 +114,21 @@ def sold(groups: Groups) -> Groups:
     return [*things, *(numbers or [_SOLD])] if things and share else []
 
 
+def delivered(groups: Groups) -> Groups:
+    """问销量的，改问交付量、出货量：蔚来、理想只写交付了多少，小米只写手机出货多少。问汽车的只找交付量，小米写的是「新车交付量
+    达到……辆」。没写产了多少的，改问卖了多少：台积电写的是「We shipped …… wafers」。不是问这个的是空的。"""
+    others = [group for group in groups if not VOLUME.fullmatch(group[1][0])]
+    cars = [group for group in others if group[1][0] == "汽车"]
+    asked = {group[1][0] for group in groups} - {group[1][0] for group in others}
+    if not asked or not cars and not asked & {"销量", "产量"}:
+        return []
+    names = ("交付量", "delivered") if cars else ("交付量", "出货量", "shipment", "we shipped", "delivered")
+    if "产量" in asked:
+        names = ("销量", "销售量", "sold (units)", *names)
+    return [*((weight, names) for weight, forms in groups if forms[0] in asked),
+            *(group for group in others if group not in cars)]
+
+
 def things(groups: Groups) -> Groups:
     """只留问的是哪一块业务。没问是哪一块的、没问它哪个数的，是空的。"""
     things, numbers, share = _things(groups)
@@ -122,7 +150,7 @@ def narrower(groups: Groups, text: str, filings: Iterable[Sequence[Mapping]]) ->
     """问的几个词没有一句写全的，少找一个，看它怎么讲剩下的那一样。text 是问题。
 
     先去掉这几份财报哪儿都没写过的（「骑手社保」的「社保」），再去掉最后一个（「外卖补贴」先找「外卖」）。剩下的要够要紧，
-    不是到处都写的词。问哪个数、有多少的，少一个字就是另一个数，不找。
+    不是到处都写的词。问哪个数、有多少的，少一个字就是另一个数，不找；问销量、产量的，少找的不能是它。
     """
     things, numbers, share = _things(groups)
     if numbers or share or any(HOW_MANY.fullmatch(group[1][0]) for group in groups):
@@ -131,8 +159,11 @@ def narrower(groups: Groups, text: str, filings: Iterable[Sequence[Mapping]]) ->
     bodies = [chunk["body"].casefold() for filing in filings for chunk in filing]
     wrote = [group for group in asked if any(mentions(body, group[1]) for body in bodies)]
     last = max(wrote, key=lambda group: text.casefold().find(group[1][0].casefold()), default=None)
+    sold = [group for group in asked if VOLUME.fullmatch(group[1][0])]
     for fewer in (wrote, [group for group in wrote if group is not last]):
         weights = [weight for weight, _forms in fewer]
+        if not all(group in fewer for group in sold):
+            continue
         if 0 < len(fewer) < len(asked) and max(weights) >= _TELLING and sum(weights) * 2.2 >= sum(
                 weight for weight, _forms in asked):
             yield fewer

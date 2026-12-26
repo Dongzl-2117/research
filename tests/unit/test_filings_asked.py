@@ -11,6 +11,7 @@ from researchlib.filings.asked import (
     asked,
     asks_why,
     by_name,
+    by_year,
     how_it_went,
     news,
     opening,
@@ -218,6 +219,17 @@ def test_whether_it_is_about_one_moment(text, timely):
 ])
 def test_whether_a_whole_year_or_half_is_meant(text, longer):
     assert asked(text, TODAY).longer is longer
+
+
+@pytest.mark.parametrize(("text", "said"), [
+    (" 一年赚多少", "一年"), (" 每年卖多少辆", "每年"), (" 近一年赚多少", "近一年"), (" 年收入", "年"),
+    (" 一年下来赚多少", "一年下来"), (" 今年一年赚多少", "一年"),
+    # 说了是哪一年的、从哪天算起的，不是在问随便哪个整年。
+    (" 今年收入", ""), (" 2025年收入", ""), (" 第一年收入", ""), (" 一年前赚多少", ""), (" 三年利润", ""),
+    (" 一年内开多少店", ""), (" 一年比一年赚得多", ""), (" 年轻人收入", ""), (" 年报 收入", ""),
+])
+def test_whether_the_number_of_a_whole_year_is_asked_for(text, said):
+    assert "".join(text[start:end] for start, end in by_year(text)) == said
 
 
 @pytest.mark.parametrize(("text", "titles", "places"), [
