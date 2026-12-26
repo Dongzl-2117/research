@@ -108,9 +108,14 @@ _COUPLE = re.compile(rf"\b(?:a )?couple (?:of )?{_COUNT}", re.I)
 _HALF = re.compile(
     rf"\b(?:(\d+|{'|'.join(_UP_TO_TEN)}) and )?(?:a )?(half|quarter)[- ](?:of )?(?:an? )?{_COUNT}", re.I)
 _PARTS = {"half": 0.5, "quarter": 0.25}
-# 「$195-$205 billion」「between $195 and $205 billion」，前一个数说的也是十亿。
+# 「$195-$205 billion」「$2-3 billion」「between $195 and $205 billion」，前一个数说的也是十亿。
 _BOTH_ENDS = re.compile(
-    r"([$€£¥]\s?\d[\d,.]*+)(?=\s?(?:[-\u2010-\u2014]|\bto\b|\band\b)\s?[$€£¥]\s?\d[\d,.]*+\s?([mbtr]+illion)\b)", re.I)
+    r"([$€£¥]\s?\d[\d,.]*+)(?=\s?(?:(?:[-\u2010-\u2014]|\bto\b)\s?[$€£¥]?|\band\b\s?[$€£¥])\s?\d[\d,.]*+"
+    r"\s?([mbtr]+illion)\b)", re.I)
+# 「32 billion-dollar brands」是 32 个 10 亿美元的牌子，不是 320 亿。
+_EACH_WORTH = re.compile(
+    r"\b(\d++\+?(?: (?:more|additional|new))?) (million|billion)-dollar"
+    r"(?= (?:brands|businesses|products|franchises|categories)\b)", re.I)
 # 译文里「4.66 到 4.76 美元」，前一个数说的也是美元。
 _BOTH_PRICES = re.compile(
     r"(?<![\d,.])(\d[\d,.]*+)(?=\s?[到至~～]\s?\d[\d,.]*+\s?((?:万亿|亿|万)?(?:美元|欧元|英镑|日元|港元|元)))")
@@ -137,7 +142,7 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
 
     whole 是假的：说好只写要紧的，少几个数不算。
     """
-    source = glossary.as_filed(glossary.spelled_out(source))
+    source = _EACH_WORTH.sub(r"\1, $1 \2", glossary.as_filed(glossary.spelled_out(source)))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
     figures = _in_figures(source)
