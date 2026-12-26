@@ -50,6 +50,14 @@ def test_only_english_sentences_are_put_into_chinese():
      "我们2026年1,950亿至2,050亿美元的资本开支区间保持不变。"),
     ("We expect capital spending of between $19.5 and $20.5 billion in 2026.",
      "我们预计2026年的资本开支在195亿美元到205亿美元之间。"),
+    # 译文把单位只写在后一个数后面；「三十年」说成「三个十年」。
+    ("Acme expects adjusted earnings per share of $4.66 to $4.76 for the year.",
+     "全年调整后每股利润预计 4.66 到 4.76 美元。"),
+    ("She has spent more than three decades in retail.", "她做零售 30 多年。"),
+    ("Acme expects to save at least $2-3 billion a year.", "预计每年至少省 20 亿到 30 亿美元。"),
+    ("She helped it grow from a $9+ billion business to a $45+ billion leader.", "从 90 多亿美元做到 450 多亿美元。"),
+    ("We now have 32 billion-dollar brands.", "我们现在有 32 个年销售额 10 亿美元的牌子。"),
+    ("She has added more than 10 additional billion-dollar brands.", "她添了 10 多个年销售额 10 亿美元的牌子。"),
 ])
 def test_a_faithful_translation_passes(source, chinese):
     assert ask_chinese.wrong(source, chinese) == []
@@ -64,6 +72,14 @@ def test_a_faithful_translation_passes(source, chinese):
 ])
 def test_a_number_that_is_not_in_the_filing_is_caught(chinese, why):
     assert why in "；".join(ask_chinese.wrong(MARGIN, chinese))
+
+
+def test_both_ends_of_a_range_are_checked():
+    source = "Acme expects adjusted earnings per share of $4.66 to $4.76, and capital spending of $3 to $5 billion."
+    assert ask_chinese.wrong(source, "每股利润预计 4.65 到 4.76 美元，资本开支 30 到 50 亿美元。")
+    assert ask_chinese.wrong(source, "每股利润预计 4.66 到 4.76 美元，资本开支 3 到 5 亿美元。")
+    assert not ask_chinese.wrong(source, "每股利润预计 4.66 到 4.76 美元，资本开支 30 到 50 亿美元。")
+    assert ask_chinese.wrong("We now have 32 billion-dollar brands.", "我们的牌子现在值 320 亿美元。")
 
 
 def test_a_plain_dollar_amount_is_not_taken_for_billions_or_yuan():
