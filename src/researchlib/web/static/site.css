@@ -1766,6 +1766,8 @@ tbody tr:hover td { background: var(--accent-softer); }
   color: var(--ink-2);
   font-size: 15px;
 }
+/* 上面有一句说明（晚点「商业观察」）时留一道缝，两块底色不贴着。 */
+.article-note + .article-digest { margin-top: 14px; }
 .article-digest-summary { margin: 0; line-height: 1.65; }
 .article-digest-points { margin: .4rem 0 0; padding-left: 1.15rem; line-height: 1.6; }
 .article-digest .ai-badge { margin-right: .4rem; }

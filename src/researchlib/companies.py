@@ -6,7 +6,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from researchlib.company_seed import ALIAS_RULES, MARKETS, SEEDS
+from researchlib.company_seed import ALIAS_RULES, MARKETS, PRODUCTS, SEEDS, alias_rules
 from researchlib.mentions import alias_key, iter_alias_specs
 
 
@@ -36,6 +36,23 @@ def validate_rules() -> None:
                 raise ValueError(f"{name} 的排除规则写错了：{pattern}（{exc}）") from exc
 
 
+def validate_products() -> None:
+    """产品名只能挂在种子公司上，一个名字只归一家，也不能是哪家公司的别名（别名已经算它了）。"""
+    taken = {
+        alias_key(text): seed.name_zh
+        for seed in SEEDS
+        for text in (seed.name_zh, seed.name_en, *seed.aliases)
+    }
+    names = {seed.name_zh for seed in SEEDS}
+    for name, products in PRODUCTS.items():
+        if name not in names:
+            raise ValueError(f"产品名挂在不存在的公司上：{name}")
+        for word in products:
+            owner = taken.setdefault(alias_key(word), f"{name}的产品")
+            if owner != f"{name}的产品":
+                raise ValueError(f"产品名 {word} 同时属于 {owner} 和 {name}")
+
+
 def validate_seed() -> None:
     seen: dict[str, str] = {}
     names: set[str] = set()
@@ -63,6 +80,7 @@ def validate_seed() -> None:
                 raise ValueError(f"别名 {text} 同时属于 {owner} 和 {seed.name_zh}")
             seen[key] = seed.name_zh
     validate_rules()
+    validate_products()
 
 
 def _adopt(conn, seed) -> None:
@@ -105,7 +123,7 @@ def seed_companies(conn) -> int:
                 "name_en": seed.name_en,
                 "market": seed.market,
                 "aliases": list(seed.aliases),
-                "rules": Jsonb(ALIAS_RULES.get(seed.name_zh, {})),
+                "rules": Jsonb(alias_rules(seed.name_zh)),
             },
         )
     return len(SEEDS)

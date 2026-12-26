@@ -6,7 +6,7 @@
 
 ## 先知道的三件事
 
-1. **合并进 main 就会上线。** Mac mini 上的定时任务 `com.zldong.research.deploy` 每 2 分钟看一次 main，提交的 Tests 检查通过了就拉代码、`docker compose up -d --build`、等 `/health` 通（`scripts/deploy.sh`，见 [docs/deploy.md](docs/deploy.md)「更新」）。所以 main 上的每个提交都要能直接上线。要先在正式库上回填、核查才能上线的改动，留在分支或草稿 PR 里，PR 描述写清上线前提；合并别人的 PR 前，先看它自己写的上线前提满足没有。
+1. **合并进 main 就会上线。** Mac mini 上的定时任务 `com.zldong.research.deploy` 隔几分钟看一次 main，提交的 Tests 检查通过了就拉代码、`docker compose up -d --build`、等 `/health` 通（`scripts/deploy.sh`，见 [docs/deploy.md](docs/deploy.md)「更新」）。所以 main 上的每个提交都要能直接上线。要先在正式库上回填、核查才能上线的改动，留在分支或草稿 PR 里，PR 描述写清上线前提；合并别人的 PR 前，先看它自己写的上线前提满足没有。
 2. **迁移在应用启动时跑。** `src/researchlib/migrations/` 下的 SQL 由 `db.prepare` 按文件名顺序执行，合并后在正式库上自动跑。迁移要对现有数据安全、能重复跑、几万行内很快跑完；删数据、全表改写要在 PR 里写清影响哪些行。编号接着 main 上最新的写，合并前看一眼有没有和别的分支撞号。
 3. **自动上线认的是 CI 里名叫 Tests 的检查。** 改 `.github/workflows/ci.yml` 里这个 job 的名字，要同时改 `scripts/deploy.sh` 的 `DEPLOY_CHECK` 默认值。草稿 PR 不跑 CI，要看 CI 结果先转成待审。
 
