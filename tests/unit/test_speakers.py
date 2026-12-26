@@ -264,9 +264,9 @@ def test_a_guests_judgment_carries_his_name_and_the_author_who_interviewed_him()
     source = Source(id="latepost", name="晚点", author="晚点LatePost", enabled=True, kind="wechat_mp")
     row = {"source_id": "latepost", "judgment": "作者认为品种少才能压价", "speaker": ""}
     own = speakers.credit(row, source)
-    assert own == {"author": "晚点LatePost", "via": "", "judgment": "作者认为品种少才能压价"}
+    assert own == {"author": "晚点LatePost", "via": "", "judgment": "作者认为品种少才能压价", "column": ""}
     guest = speakers.credit({**row, "speaker": "王小明"}, source)
-    assert guest == {"author": "王小明", "via": "晚点LatePost", "judgment": "王小明认为品种少才能压价"}
+    assert guest == {"author": "王小明", "via": "晚点LatePost", "judgment": "王小明认为品种少才能压价", "column": ""}
     assert speakers.credit({**row, "source_id": "gone"}, None)["author"] == "gone"
     assert speakers.group(own) == "晚点LatePost" and speakers.group(guest) == speakers.GUESTS
 

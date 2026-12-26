@@ -926,7 +926,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
         SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.risks, v.falsifiers, v.metrics,
                v.quote, v.angles, v.speaker, v.chunk_ord, c.anchor AS chunk_anchor, c.body AS chunk_body,
                coalesce(own.score, tr.score) AS mechanism_score,
-               a.title, a.published_at, a.source_id, a.raw_meta->>'create_time' AS clock_hint,
+               a.title, a.published_at, a.source_id, a.byline, a.raw_meta->>'create_time' AS clock_hint,
                a.raw_meta->>'date_source' AS date_source, a.raw_meta->>'time_known' AS time_known,
                left(a.body_text, 2000) AS body_text
         FROM company_views v
@@ -1015,10 +1015,11 @@ def list_marks(conn, source_ids: list[str]) -> list[dict]:
         return []
     return conn.execute(
         f"""
-        SELECT company_id, stance, published_at, source_id, article_id, newest, speaker,
+        SELECT company_id, stance, published_at, source_id, article_id, newest, speaker, byline,
                CASE WHEN newest THEN judgment ELSE '' END AS judgment
         FROM (
-          SELECT v.company_id, v.stance, v.judgment, v.speaker, a.published_at, a.source_id, a.id AS article_id,
+          SELECT v.company_id, v.stance, v.judgment, v.speaker,
+                 a.published_at, a.source_id, a.byline, a.id AS article_id,
                  row_number() OVER (
                    PARTITION BY v.company_id ORDER BY a.published_at DESC NULLS LAST, a.id DESC
                  ) = 1 AS newest
@@ -1082,7 +1083,7 @@ def same_period(
         f"""
         SELECT v.article_id, v.company_id, c.name_zh, v.judgment, v.stance, v.speaker, v.chunk_ord,
                v.quote, chunk.body AS chunk_body,
-               a.title, a.published_at, a.source_id
+               a.title, a.published_at, a.source_id, a.byline
         FROM articles me
         JOIN article_mentions m ON m.article_id = me.id AND m.depth <> 'passing' {company_sql}
         JOIN company_views v ON v.company_id = m.company_id AND {REAL_VIEW_SQL}
@@ -1114,7 +1115,7 @@ def after_report(
     rows = conn.execute(
         f"""
         SELECT v.article_id, v.company_id, '' AS name_zh, v.judgment, v.stance, v.speaker, v.chunk_ord,
-               v.quote, chunk.body AS chunk_body, a.title, a.published_at, a.source_id
+               v.quote, chunk.body AS chunk_body, a.title, a.published_at, a.source_id, a.byline
         FROM articles me
         JOIN article_mentions m ON m.article_id = me.id AND m.depth <> 'passing'
         JOIN company_views v ON v.company_id = m.company_id AND {REAL_VIEW_SQL}

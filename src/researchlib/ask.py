@@ -48,6 +48,7 @@ from researchlib import (
     ask_quotes,
     ask_sources,
     ask_style,
+    bylines,
     embeddings,
     quote_blocks,
     speakers,
@@ -251,8 +252,10 @@ TRIAL_DAILY_LIMIT = _env_count("ASK_TRIAL_DAILY_LIMIT", 40)
 WAIT_SECONDS = 80
 
 
-def _passage_dict(index: int, passage, sources_by_id: dict, zone: str, voice: tuple[str, bool] = ("", False)) -> dict:
-    """voice 是采访里谁说的（speakers.told_by）。"""
+def _passage_dict(
+    index: int, passage, sources_by_id: dict, zone: str, voice: tuple[str, bool] = ("", False), column: str = "",
+) -> dict:
+    """voice 是采访里谁说的（speakers.told_by），column 是另成一栏的那一栏的名字（bylines）。"""
     source = sources_by_id.get(passage.source_id)
     return {
         "n": index,
@@ -264,6 +267,7 @@ def _passage_dict(index: int, passage, sources_by_id: dict, zone: str, voice: tu
         "source_id": passage.source_id,
         "source": source.name if source else passage.source_id,
         "author": source.author if source else "",
+        "column": column,
         # 受访的人说的写他是谁；alone 是这一段里作者没说话。
         "guest": voice[0],
         "alone": voice[1],
@@ -315,8 +319,11 @@ def _passages(conn, found: Retrieval, sources, settings: Settings, *, chronologi
     if chronological:
         items.sort(key=lambda p: (p.published_at is None, p.published_at, p.article_id, p.ord))
     voices = speakers.told_by(conn, [(passage.article_id, [passage.body]) for passage in items], sources)
+    columns = bylines.names(conn, [passage.article_id for passage in items])
     out = [
-        _passage_dict(index, passage, sources_by_id, settings.display_timezone, voice)
+        _passage_dict(
+            index, passage, sources_by_id, settings.display_timezone, voice, columns.get(passage.article_id, "")
+        )
         for index, (passage, voice) in enumerate(zip(items, voices, strict=True), start=1)
     ]
     _mark_quoted(conn, out)

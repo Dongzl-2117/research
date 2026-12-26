@@ -89,6 +89,11 @@ sources:
     called: [晚点 LatePost, LatePost, 晚点]
     # 登采访，正文里标着谁在开口（「晚点：」「王小明：」）。公司判断写受访的人说的，不记在作者名下（researchlib/speakers.py）。
     interviews: true
+    # 文末贴着一块写着 sign 的牌子的，是另一栏：换成 name，和别的报道分开算（researchlib/bylines.py）。note 是页面上给读者的一句。
+    columns:
+      - sign: 商业观察
+        name: 晚点商业观察
+        note: 「晚点商业观察」是晚点的一个栏目，写公司多是说好，这里和晚点别的报道分开算。
     description: 微信公众号「晚点LatePost」。每天两次增量抓取（research-crawl-wechat，只查最新一页）；历史文章用同一条命令的 --backfill 翻页，不随部署、不随定时任务跑。
 
   - id: linwenfeng-mp

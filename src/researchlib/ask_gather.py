@@ -920,7 +920,7 @@ def about(conn, form: dict, scope: Scope, found: Retrieval, passages: Iterable[d
         days: dict[str, list[str]] = defaultdict(list)
         for item in passages:
             if item.get("author") and item.get("date"):
-                days[item["author"]].append(item["date"])
+                days[item.get("column") or item["author"]].append(item["date"])
         told = "、".join(
             f"{name}（{min(dates)} 到 {max(dates)}）"
             for name, dates in sorted(days.items(), key=lambda pair: -len(pair[1]))
@@ -937,7 +937,8 @@ def about(conn, form: dict, scope: Scope, found: Retrieval, passages: Iterable[d
 def _article_head(conn, article_id: int | None) -> str:
     row = conn.execute(
         """
-        SELECT s.author, to_char(a.published_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS day,
+        SELECT coalesce(nullif(a.byline, ''), s.author) AS author,
+               to_char(a.published_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS day,
                coalesce(nullif((SELECT tr.title_zh FROM article_translations tr
                                 WHERE tr.article_id = a.id AND tr.content_hash = a.content_hash), ''), a.title) AS title
         FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = %s

@@ -24,6 +24,7 @@ from researchlib import (
     ask_gather,
     ask_quotes,
     attachments,
+    bylines,
     health,
     quote_blocks,
     quote_chinese,
@@ -120,12 +121,13 @@ def _article_links(base: str, article_id: int, chunk: int | None = None, anchor:
 
 
 def _summary_item(
-    row, source, base: str, zone: str, *, title=None, tags=None, digest=None, snippet: str = "", chunk=None
+    row, source, base: str, zone: str, *, title=None, tags=None, digest=None, snippet: str = "", chunk=None, column=""
 ) -> dict:
+    """column 是另成一栏的那一栏的名字（bylines），author 写它。"""
     return {
         "id": row["id"],
         "title": row["title"] if title is None else title,
-        "author": source.author,
+        "author": column or source.author,
         "source": {"id": source.id, "name": source.name},
         "published_at": format_iso(row["published_at"], zone) or None,
         "companies": tags or [],
@@ -142,6 +144,7 @@ def _items(conn, rows, by_id, request, *, snippets: dict | None = None) -> list[
     tags = queries.article_tags(conn, ids)
     digests = queries.digests_for(conn, ids)
     titles = display_titles(conn, rows, by_id, settings.display_timezone)
+    columns = bylines.names(conn, ids)
     found = []
     for row in rows:
         chunk = (snippets or {}).get(row["id"])
@@ -164,6 +167,7 @@ def _items(conn, rows, by_id, request, *, snippets: dict | None = None) -> list[
                 digest=digests.get(row["id"]),
                 snippet=text,
                 chunk=chunk["ord"] if chunk else None,
+                column=columns.get(row["id"], ""),
             )
         )
     return found
@@ -190,6 +194,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
         )
         voices = speakers.told_by(conn, [(p.article_id, [p.body]) for p in picked], sources)
         quoted = quote_blocks.marks(conn, [(p.article_id, p.body) for p in picked])
+        columns = bylines.names(conn, titles)
         passages = [
             {
                 "article_id": p.article_id,
@@ -203,7 +208,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
                 "matched": p.matched,
                 # 讲没讲生意本身：0 没讲、1 讲到一些、2 在讲；没打过分是 null。
                 "mechanism": p.mechanism,
-                **speakers.named(by_id[p.source_id].author, *voice),
+                **speakers.named(columns.get(p.article_id) or by_id[p.source_id].author, *voice),
                 "quoted": lines,
                 "source": {"id": p.source_id, "name": by_id[p.source_id].name},
                 "published_at": format_iso(p.published_at, settings.display_timezone) or None,
@@ -235,6 +240,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
         )
         voices = speakers.told_by(conn, [(f.article_id, [f.text]) for f in found.fragments], sources)
         quoted = quote_blocks.marks(conn, [(f.article_id, f.text) for f in found.fragments])
+        columns = bylines.names(conn, titles)
         fragments = [
             {
                 "article_id": f.article_id,
@@ -250,7 +256,7 @@ def search_payload(conn, request: Request, params, sources, query: str, level: s
                 "mechanism": f.peak.mechanism,
                 "more": f.more,
                 "aside": f.aside,
-                **speakers.named(by_id[f.source_id].author, *voice),
+                **speakers.named(columns.get(f.article_id) or by_id[f.source_id].author, *voice),
                 "quoted": lines,
                 "source": {"id": f.source_id, "name": by_id[f.source_id].name},
                 "published_at": format_iso(f.published_at, settings.display_timezone) or None,
@@ -383,7 +389,7 @@ def article_payload(conn, request: Request, sources, article_id: int) -> dict | 
     return {
         "id": row["id"],
         "title": title,
-        "author": source.author,
+        "author": row["byline"] or source.author,
         "source": {"id": source.id, "name": source.name},
         "published_at": format_iso(row["published_at"], settings.display_timezone) or None,
         "companies": [
@@ -470,6 +476,8 @@ def authors_payload(conn, request: Request, sources) -> list[dict]:
             {
                 "name": name,
                 "sources": [{"id": item.id, "name": item.name, "kind": item.kind} for item in items],
+                # 来源里另成一栏的（bylines），文章和判断的 author 写这个名字。
+                "columns": [{"name": one.name, "note": one.note} for item in items for one in item.columns],
                 "articles": sum(row["n"] for row in rows),
                 "first_published_at": format_iso(min(firsts), settings.display_timezone) if firsts else None,
                 "last_published_at": format_iso(max(lasts), settings.display_timezone) if lasts else None,
@@ -536,6 +544,7 @@ def company_payload(conn, request: Request, sources, company_id: int, limit: int
     rows = queries.company_articles(conn, company_id, ids, depth, limit, offset)
     matcher = CompanyMatcher([company])
     titles = display_titles(conn, rows, by_id, settings.display_timezone)
+    columns = bylines.names(conn, titles)
     items = []
     for row in rows:
         context = mention_sentence(*mention_spans(matcher, row["title"], row["body_text"], row["ocr_text"]))
@@ -546,6 +555,7 @@ def company_payload(conn, request: Request, sources, company_id: int, limit: int
             settings.display_timezone,
             title=titles[row["id"]],
             snippet=context,
+            column=columns.get(row["id"], ""),
         )
         item["depth"] = row["depth"]
         item["hits"] = row["hit_count"]
@@ -1078,6 +1088,7 @@ def llms_txt(request: Request):
         "## 字段约定",
         "",
         "- 公司提及深度 depth：title 标题、whole 全文、section 单节、passing 一带而过。",
+        *(f"- author：{column.note}" for source in sources for column in source.columns),
         "- published_at 是原文发布时间，带 +08:00。日期不详的文章为 null。",
         "- summary / digest 由 LLM 生成，只作导读，以原文为准。",
         "- snippet：带 q 检索时是命中的那段；不带 q 的列表（文章列表、某一天）是正文开头一段，不重复标题、不含归档头；"

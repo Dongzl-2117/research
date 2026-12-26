@@ -201,7 +201,7 @@ def author_briefs(
     带日期的判断在图上这段时间里不到 major 条的不画图：一两根柱子读不出走向，条数写在字里就够了。
     返回 {"main": [...], "minor": [...], "total": 条数, "ticks": 横轴刻度, "charted": 有没有画图}；
     main 里的图共用一个高度。采访里别人说的不算在作者名下，合成一行「受访的人」，前面写上名字；
-    不画图，几个人的看法连不成走向。
+    不画图，几个人的看法连不成走向。另成一栏的（``bylines``）也只占一行：写公司多是说好，画出来的走向说明不了什么。
     """
     by_author: dict[str, list[dict]] = {}
     for item in items:
@@ -226,7 +226,8 @@ def author_briefs(
             }
         )
     rows.sort(key=lambda row: (-row["recent"], -row["count"], row["name"]))
-    authors = [row for row in rows if row["name"] != speakers.GUESTS] or rows
+    aside = {speakers.GUESTS, *(speakers.group(item) for item in items if item.get("column"))}
+    authors = [row for row in rows if row["name"] not in aside] or rows
     main = ([row for row in authors if row["count"] >= major] or authors)[:cap]
     if len(main) == 1:
         # 只有一位作者够一张卡：卡片横着铺满，右边多列两条。
@@ -245,7 +246,7 @@ def author_briefs(
             row["latest"], row["mechanism"] = latest, picked
     chosen = {row["name"] for row in main}
     minor = [row for row in rows if row["name"] not in chosen]
-    drawn = [row for row in main if row["recent"] >= major and row["name"] != speakers.GUESTS]
+    drawn = [row for row in main if row["recent"] >= major and row["name"] not in aside]
     peaks = chart_peaks([row["series"] for row in drawn])
     for row in main:
         row["chart"] = ""

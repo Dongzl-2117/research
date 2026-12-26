@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import psycopg
 from psycopg.rows import dict_row
 
-from researchlib import embeddings
+from researchlib import bylines, embeddings
 from researchlib.chunks import backfill_missing_chunks
 from researchlib.companies import seed_companies
 from researchlib.config import Settings
@@ -60,6 +60,8 @@ def prepare(settings: Settings) -> psycopg.Connection:
         refresh_poster_roles(conn, sources)
         # 来源的短帖门槛（min_chars）改了，按新门槛重标已入库的短帖。
         refresh_length_floors(conn, sources)
+        # 一个来源里另成一栏的文章（文末贴着牌子的）换个名字写，照图片里的字认。
+        bylines.mark(conn, sources)
         conn.commit()
         # 装了 pgvector 才建向量表；没装就只走关键词检索。
         embeddings.ensure_schema(conn)

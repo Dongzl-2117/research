@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, attachments, company_brief, quote_chinese, speakers
+from researchlib import ask_forms, ask_layout, attachments, bylines, company_brief, quote_chinese, speakers
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import active_ids
@@ -249,6 +249,8 @@ def _card(row, source, settings, *, title=None, excerpt_text=None, extra=None, z
         "source_kind": source.kind,
         "source_href": _source_href(source),
         "author": source.author,
+        # 另成一栏的（bylines）写那一栏的名字，_decorate 填。
+        "column": "",
         "timeline": source.timeline,
         # 来源名和作者同名时（例如「乘风破浪」）只显示一次。
         "show_author": source.author != source.name,
@@ -455,7 +457,9 @@ def _decorate(conn, cards: list[dict]) -> list[dict]:
     ids = [card["id"] for card in cards]
     tags = queries.article_tags(conn, ids, per_article=12)
     digests = queries.digests_for(conn, ids)
+    columns = bylines.names(conn, ids)
     for card in cards:
+        card["column"] = columns.get(card["id"], "")
         card["tags"] = _visible_tags(card, tags.get(card["id"], []))
         digest = digests.get(card["id"])
         if digest and not card.get("summary"):
@@ -1070,6 +1074,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             "display_title": display_title,
             "article": article,
             "source": source,
+            "column_note": bylines.note([source], [article["byline"]]),
             "guest": (article["raw_meta"] or {}).get("poster_role") == "guest",
             "poster_name": (article["raw_meta"] or {}).get("poster_name") or "",
             "date": format_date(article["published_at"], settings.display_timezone),
@@ -1550,9 +1555,10 @@ def company_page(request: Request, company_id: int):
         if company is None:
             raise HTTPException(status_code=404)
         _order, grouped = _author_groups(sources)
-        # 采访里别人说的合在一起，只有「判断」能按它筛（speakers.GUESTS）；文章、搜索没有这一项，当没选作者。
-        guests = author == speakers.GUESTS
-        if author and author not in grouped and not guests:
+        # 采访里别人说的合在一起（speakers.GUESTS）、另成一栏的（bylines），只有「判断」能按它筛；文章、搜索没有这一项，
+        # 当没选作者。
+        apart = author == speakers.GUESTS or bool(bylines.note(sources, [author]))
+        if author and author not in grouped and not apart:
             raise HTTPException(status_code=404)
         banner = queries.sample_state(conn, all_ids)
         who = _company_authors(queries.company_source_stats(conn, company_id, all_ids), by_id, settings)
@@ -1577,14 +1583,14 @@ def company_page(request: Request, company_id: int):
                 company_id, len(items), who["deep_total"], len(filings), mentioned=who["all_total"],
                 report=report is not None),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
-            "active_author": "" if guests else author,
+            "active_author": "" if apart else author,
             "views_pending": pending,
             "sources": sources,
             "sample_banner": banner,
         }
         if tab == "articles":
             context.update(who)
-            context.update(_company_articles(request, conn, company, by_id, grouped, "" if guests else author))
+            context.update(_company_articles(request, conn, company, by_id, grouped, "" if apart else author))
         elif tab == "views":
             key = params.get("thesis") or ""
             legacy = params.get("views") or ""
@@ -1605,7 +1611,7 @@ def company_page(request: Request, company_id: int):
             )
             company_brief.decorate_views(block["items"], quote_repeats)
             quote_chinese.pair(conn, block["items"])
-            block.update(pending=pending, pending_author=author)
+            block.update(pending=pending, pending_author=author, column_note=bylines.note(sources, [author]))
             filing_brief.weave(block["groups"], filing_brief.marks(filings, zone))
             context["views"] = block
         elif tab == "filings":
@@ -1630,6 +1636,8 @@ def company_page(request: Request, company_id: int):
             context["filing"] = filing_brief.overview(filings, company, zone)
             in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
+            cited = [source["author"] for thesis in theses for source in thesis["sources"]]
+            context["column_note"] = bylines.note(sources, cited)
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
 
@@ -1709,12 +1717,14 @@ def _company_articles(request: Request, conn, company, by_id: dict, grouped: dic
     if page == 1:
         # 「先读这几篇」：深入谈它、讲机制的段落最多的几篇，每位作者最多两篇。只在第一页列。
         candidates = [
-            {**_card(row, by_id[row["source_id"]], settings), "mechanism_chunks": row["mechanism_chunks"]}
+            {**_card(row, by_id[row["source_id"]], settings), "column": row["byline"],
+             "mechanism_chunks": row["mechanism_chunks"]}
             for row in queries.company_reading(conn, company_id, ids, per_source=company_brief.READING_PER_AUTHOR)
         ]
         reading = company_brief.reading_list(candidates)
     return {
         "reading": reading,
+        "reading_note": bylines.note(by_id.values(), [card["column"] for card in reading]),
         "chips": depth_chips(depths),
         "deep_count": sum(count for key, count in depths.items() if key != "passing"),
         "all_count": sum(depths.values()),

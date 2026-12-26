@@ -77,6 +77,7 @@
     <h2 id="argue-h">主要论点</h2>
     <p class="block-note">讲同一件事的判断归成一条，点开看理由和出处</p>
   </div>
+  {% if column_note %}<p class="column-note">{{ column_note }}</p>{% endif %}
   <ol class="argue-list">
     {% for thesis in theses %}
     <li class="argue">
