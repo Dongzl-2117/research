@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 import os
+import re
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -301,6 +302,8 @@ def _digest_points(digest, limit: int = 2) -> list[str]:
 # 导读是替读者省时间的：不到原文一半长才摆。图片里的字在手机上要点开放大了看，一个字算两个。
 DIGEST_SHARE = 0.5
 PICTURED_WEIGHT = 2
+# 帖子里贴的网址，卡片上点不了，不摆。
+_ADDRESS = re.compile(r"https?://[!-~]+")
 
 
 def _shown_digest(digest, limit: int) -> tuple[str, list[str]]:
@@ -495,7 +498,7 @@ def _decorate(conn, cards: list[dict]) -> list[dict]:
             # 短帖摆它自己的话，一百八十字以内是整条。话都在标题里的只有标题；图里、评论里还有东西的，靠摘要那一句。
             title = str(card["plain_title"])
             card["excerpt"] = polish_display_text(
-                opening_excerpt(card.get("body_text") or "", title=title, limit=180))
+                opening_excerpt(_ADDRESS.sub("", card.get("body_text") or ""), title=title, limit=180))
             card["own_words"] = True
             if not card["excerpt"] and (digest["pictured"] or digest["reading"] > len(title) + 20):
                 card["summary"] = digest["summary"]

@@ -52,13 +52,13 @@ def _card(page: str, article_id: int) -> str:
 
 
 def test_a_post_of_one_sentence_is_shown_as_it_is(conn, settings):
-    article_id = _post(conn, settings, "one", "聊聊样本咖啡", ONE)
+    article_id = _post(conn, settings, "one", "聊聊样本咖啡", f"{ONE}\n\nhttps://example.com/video/7716?from=share")
     with TestClient(create_app(settings)) as client:
         card = _card(client.get("/").text, article_id)
         reader = client.get(f"/articles/{article_id}").text
         told = client.get(f"/api/v1/articles/{article_id}").json()
     assert ONE in card and "item-own" in card
-    assert "ai-badge" not in card and SUMMARY not in card
+    assert "ai-badge" not in card and SUMMARY not in card and "example.com" not in card
     assert ONE in reader
     assert "article-digest" not in reader and SUMMARY not in reader
     # 接口照旧给，别的程序拿它干什么由它们定。
@@ -89,6 +89,18 @@ def test_a_post_with_nothing_but_a_picture_keeps_the_summary_on_its_card(conn, s
         reader = client.get(f"/articles/{article_id}").text
     assert SUMMARY in card and "「图片」" not in card
     assert "article-digest" not in reader
+
+
+def test_a_digest_written_before_the_pictures_were_read_does_not_count_them(conn, settings):
+    """图里的字很多，摘要是识图以前写的，只把正文那一句又说了一遍：读原文更快。"""
+    article_id = _post(conn, settings, "early", "聊聊样本咖啡", ONE, pictured="店长要带两年。" * 100)
+    with TestClient(create_app(settings)) as client:
+        read = _card(client.get("/").text, article_id)
+        conn.execute("UPDATE article_digests SET ocr_hash = ''")
+        conn.commit()
+        unread = _card(client.get("/").text, article_id)
+    assert SUMMARY in read and POINTS[0] in read
+    assert ONE in unread and SUMMARY not in unread
 
 
 def test_a_new_digest_says_only_what_was_written(conn, settings, monkeypatch):
