@@ -60,7 +60,41 @@ def test_what_the_company_calls_its_businesses_is_known():
 
 def test_its_own_products_are_tried_first():
     said, cut = "  收购库卡值不值", pieces("收购/v 库/n 卡/n 值/v 不/d 值/v")
-    assert sentence.things(said, cut, ours=[(4, 6)])[1:] == ["库卡", "收购"]
+    assert sentence.things(said, cut, ours=[(4, 6)])[1:] == ["库卡"]
+    said, cut = "为什么用海鸥云开飞机", pieces("为什么/r 用/p 海鸥/n 云/n 开/v 飞机/n")
+    assert sentence.things(said, cut, outside=[(4, 6)])[1:] == ["云", "海鸥"]
+
+
+def test_buying_is_not_looked_up_without_the_company_that_was_bought():
+    """「谷歌为什么收购 Intersect」光拿「收购」去找，找来的是收购另一家。没说是哪一家的，照「收购」找。"""
+    cut = pieces("为什么/r 收购/v 海鸥/n")
+    assert sentence.things("为什么收购海鸥", cut) == ["收购海鸥"]
+    assert sentence.things("为什么收购海鸥", cut, outside=[(5, 7)]) == ["收购海鸥", "海鸥"]
+    assert sentence.things("为什么到处收购", pieces("为什么/r 到处/d 收购/v")) == ["收购"]
+    # 「股票投资」是一样东西。
+    cut = pieces("股票/n 投资/vn 怎么/r 赚钱/v")
+    assert sentence.things("股票投资怎么赚钱", cut, ["投资收益"]) == ["股票投资", "投资"]
+
+
+@pytest.mark.parametrize(("said", "cut"), [
+    ("持有多少海鸥石油", "持有/v 多少/r 海鸥/n 石油/n"),
+    ("还持有海鸥石油多少股份", "还/d 持有/v 海鸥/n 石油/n 多少/r 股份/n"),
+    ("在海鸥石油占多少股", "在/p 海鸥/n 石油/n 占/v 多少/r 股/q"),
+    ("  持股 海鸥石油", "持股/vn 海鸥/n 石油/n"),
+    ("收购海鸥石油", "收购/v 海鸥/n 石油/n"),
+    ("海鸥石油是 的子公司吗", "海鸥/n 石油/n 是/v 的/u 子公司/n 吗/y"),
+])
+def test_who_it_bought_is_looked_up_by_name(said, cut):
+    """问买下、入股了哪一家的，不是一句话、问的是一个数，也就找那一家；挑好的几块业务里有它的一样。"""
+    start = said.index("海鸥石油")
+    assert sentence.things(said, pieces(cut), outside=[(start, start + 4)]) == ["海鸥石油"]
+    assert sentence.things(said, pieces(cut), ["海鸥石油、入股"]) == ["海鸥石油"]
+    assert sentence.on_a_deal(said.replace("海鸥石油", " "))
+
+
+@pytest.mark.parametrize("rest", ["", "  ", "多少", "的利润", "收购 以后呢", "为什么收购", "投资回报", "股价"])
+def test_other_questions_are_not_about_a_deal(rest):
+    assert not sentence.on_a_deal(rest)
 
 
 def test_a_part_of_a_product_name_is_not_what_is_asked_about():
