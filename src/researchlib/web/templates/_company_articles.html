@@ -17,6 +17,12 @@
   </ol>
 </section>
 {% endif %}
+{% if framework %}
+<nav class="frame-links frame-row" aria-label="按框架搜{{ company.name_zh }}">
+  <span class="frame-label">按框架搜</span>
+  {% for item in framework %}<a href="{{ item.href }}{% if active_author %}&amp;author={{ active_author | urlencode }}{% endif %}">{{ item.label }}</a>{% endfor %}
+</nav>
+{% endif %}
 {% if chart %}
 <figure class="chart-wrap">
   <figcaption>

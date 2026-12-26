@@ -1,0 +1,12 @@
+{# 概览最后：往原文走的几条路。全部文章、全部判断在上面的分页里，这里只写从哪儿读起。 #}
+{% set articles = tabs | selectattr("key", "equalto", "articles") | first %}
+<section class="co-part exits" id="sources" aria-labelledby="sources-h">
+  <h2 class="part-h" id="sources-h">原文</h2>
+  <ul>
+    {% if mechanism %}
+    <li><a href="/companies/{{ company.id }}?tab=articles#reading-h"><b>先读这几篇</b><span>讲这门生意最多的几篇，后面是全部 <span class="num">{{ articles.count }}</span> 篇</span></a></li>
+    <li><a href="/companies/{{ company.id }}?tab=views&amp;mech=1"><b>讲机制的判断</b><span><span class="num">{{ mechanism }}</span> 条，讲清生意怎么运转的</span></a></li>
+    {% endif %}
+    <li class="exits-frame"><b id="frame-h">按框架搜</b><nav class="frame-links" aria-labelledby="frame-h">{% for item in framework %}<a href="{{ item.href }}">{{ item.label }}</a>{% endfor %}</nav></li>
+  </ul>
+</section>

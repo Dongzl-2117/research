@@ -1,0 +1,58 @@
+{# 概览「主要论点」：一条论点从上到下是标题、判断、理由，有人不同意的写分歧，再是公司自己怎么说、财报里的数；
+   最后一行是谁说的，点开看原话和出处。宽的时候公司说的摆在右边，和作者说的对着看。 #}
+<section class="argue-block" id="theses" aria-labelledby="argue-h">
+  <div class="block-head">
+    <h3 id="argue-h">主要论点</h3>
+    <p class="block-note">讲同一件事的判断归成一条，公司怎么说、财报里的数跟在下面</p>
+  </div>
+  {% if column_note %}<p class="column-note">{{ column_note }}</p>{% endif %}
+  <ol class="argue-list">
+    {% for thesis in theses %}
+    <li class="argue{% if not (thesis.told or thesis.filing) %} is-alone{% endif %}" id="thesis-{{ loop.index }}">
+      <div class="argue-said">
+        <h4 class="argue-title">{{ thesis.title }}</h4>
+        {% if thesis.judgment %}<p class="argue-judgment">{{ thesis.judgment }}</p>{% endif %}
+        {% if thesis.mechanism %}<p class="argue-why"><b>理由</b>{{ thesis.mechanism }}</p>{% endif %}
+        {% if thesis.disagreement %}<p class="argue-split"><b>{{ "前后说法不一" if thesis.changed_mind else "分歧" }}</b>{{ thesis.disagreement }}</p>{% endif %}
+      </div>
+      {% if thesis.told or thesis.filing %}
+      <div class="argue-official">
+        {% if thesis.told %}<p class="argue-filing"><a href="{{ thesis.told.href }}"><b>公司说</b><span{% if thesis.told.english and not thesis.told.zh %} lang="en"{% endif %}>{{ thesis.told.zh or thesis.told.text }} <small>{{ thesis.told.filing }}</small></span>{% if thesis.told.zh %}<span class="argue-en" lang="en" title="{{ thesis.told.text }}">{{ thesis.told.text }}</span>{% endif %}</a></p>{% endif %}
+        {% if thesis.filing %}<p class="argue-filing"><a href="{{ thesis.filing.href }}"><b>财报</b><span class="num">{{ thesis.filing.text }}{% if thesis.filing.when %} <small>{{ thesis.filing.when }}</small>{% endif %}</span></a></p>{% endif %}
+      </div>
+      {% endif %}
+      <details class="argue-proof">
+        <summary>
+          <span class="argue-who">
+            {% if thesis["against"].count or thesis["mixed"].count %}
+            {% for side, word in [("for", "认同"), ("against", "不认同"), ("mixed", "两面")] %}
+            {% if thesis[side].count %}<span class="argue-side argue-{{ side }}"><b>{{ word }}</b>{% for name, count in thesis[side].authors %}{{ name }}{% if count > 1 %} <span class="num">{{ count }}</span>{% endif %}{{ "、" if not loop.last }}{% endfor %}</span>{% endif %}
+            {% endfor %}
+            {% else %}
+            <span class="argue-side">{% for name, count in thesis["for"].authors %}{{ name }} <span class="num">{{ count }}</span> 篇{{ "、" if not loop.last }}{% endfor %}</span>
+            {% endif %}
+            {% if thesis.latest %}<span class="num">最近 {{ thesis.latest }}</span>{% endif %}
+            {% set shifted = thesis.shifted | reject("equalto", thesis.changed_mind) | list %}
+            {% if shifted %}<span class="argue-shift">{{ shifted | join("、") }}前后说法不一</span>{% endif %}
+          </span>
+          <span class="argue-open">原话和出处</span>
+        </summary>
+        <div class="argue-more">
+          {% if thesis.changes %}<p><b>变化</b>{{ thesis.changes }}</p>{% endif %}
+          {% if thesis.evidence %}
+          <p class="argue-label"><b>原话</b></p>
+          <ul class="argue-evidence">{% for line in thesis.evidence %}<li>{{ line.zh or line.text }}{% if line.source %}<span class="argue-from">{{ line.source }}{% if line.quoted %} · {{ line.quoted }}{% endif %}</span>{% endif %}{% if line.zh %}<small class="said-en" lang="en">{{ line.text }}</small>{% endif %}</li>{% endfor %}</ul>
+          {% endif %}
+          {% if thesis.sources %}
+          <p class="argue-label"><b>出处</b></p>
+          <ul class="argue-sources">
+            {% for src in thesis.sources %}<li><a href="/articles/{{ src.article_id }}">{{ src.title or src.article_id }}</a><span class="quiet">{{ src.author }}{% if src.date %} · <span class="num">{{ src.date }}</span>{% endif %}</span></li>{% endfor %}
+          </ul>
+          {% endif %}
+          <p class="argue-go"><a href="{{ thesis.href }}">只看这条论点下的 {{ thesis.articles | length }} 条判断</a></p>
+        </div>
+      </details>
+    </li>
+    {% endfor %}
+  </ol>
+</section>

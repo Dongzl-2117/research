@@ -1568,7 +1568,7 @@ def company_page(request: Request, company_id: int):
         mine = [item.id for item in grouped.get(author, [])]
         pending = count_view_pending(conn, company_id, mine) if author else pending_all
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
-        theses = thesis_map.shown(conn, company_id, items, company["name_zh"])
+        theses = company_brief.in_reading_order(thesis_map.shown(conn, company_id, items, company["name_zh"]))
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
         # 报告是 research-company-report 离线写好的，这里只读表。
         report = report_store.latest(conn, company_id)
@@ -1628,11 +1628,10 @@ def company_page(request: Request, company_id: int):
         else:
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])
-            context["told"] = in_their_words.present(
-                conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
-            on_theses.match(
+            told = in_their_words.present(conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
+            context["told"] = on_theses.match(
                 conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone,
-                context["told"])
+                told)
             context["filing"] = filing_brief.overview(filings, company, zone)
             in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
