@@ -73,7 +73,7 @@ _ANNOUNCES = re.compile(
     r"|(?:季度|中期|年度)报告(?:[（(][^）)]*[）)])?$|^附[表件录][一二三四五六七八九十]?$|(?:公司|集团|Inc\.?|Limited|Ltd\.?|科技)$|^\d{4}年(?:中期|全年|年度|首3季度)业绩$")
 _CODE = re.compile(
     r"股份代号|^承董事会命|^(?:[\u4e00-\u9fff]{2,6}[，,])?\d{4}年\d{1,2}月(?:\d{1,2}日)?$|^中国[^\w]{1,3}[\u4e00-\u9fff]{2,3}市?$"
-    r"|^[^，。]{0,24}(?:有限公司|Limited|Inc\.?|Ltd\.?)$"
+    r"|^[^，。－–—]{0,24}(?:有限公司|Limited|Inc\.?|Ltd\.?)$"  # 「联营公司投资－Amer Sports, Inc.」是小标题
     r"|^(?:www|ir)\.[\w.-]+$|^\d{4,5}[（(].*[及和与、]$", re.IGNORECASE)
 _ROLE = re.compile(
     r"(?:(?:董事会|执行|联席|独立|非|副|代|兼任?|及|与|、|\s)*+"
@@ -149,6 +149,7 @@ def ranked(blocks: list[Block], entries: Sequence[Entry] = ()) -> list[Block]:
     heads = _read(blocks)
     if len(heads) < 2:
         return blocks
+    _set_letters(heads)
     _set_ranks(heads)
     _set_depths(heads, entries)
     _set_outer(heads)
@@ -158,7 +159,8 @@ def ranked(blocks: list[Block], entries: Sequence[Entry] = ()) -> list[Block]:
     again: set[int] = set()
     stack: list[_Head] = []
     for index, head in enumerate(heads):
-        if _printed_again(stack, head):
+        if same := _printed_again(stack, head):  # 还是那一条，写到这一页来了；下一条接着它数
+            same.page, head.above = head.page, same.above
             again.add(head.at)
             continue
         stack = _over(stack, head, index, heads)
@@ -175,6 +177,9 @@ def ranked(blocks: list[Block], entries: Sequence[Entry] = ()) -> list[Block]:
                 again.add(head.at)  # 「工程物资」底下只有一条「（5）工程物资情况　√不适用」，那一条已经去掉了
             else:
                 blocks[head.at] = replace(blocks[head.at], kind="p", level=0)
+    for at, depth in levels.items():
+        if depth >= _DEEPEST and levels.get(at + 1, 0) > depth:  # 再往下没有更小的级了，写成一样大；它底下有东西
+            blocks[at] = replace(blocks[at], leads=blocks[at + 1].text)
     return [replace(block, level=min(levels[at], _DEEPEST) + 1) if at in levels else block
             for at, block in enumerate(blocks) if at not in again]
 
@@ -203,10 +208,43 @@ def _without_running(blocks: list[Block]) -> list[Block]:
     return [block for at, block in enumerate(blocks) if at not in gone]
 
 
-def _printed_again(stack: Sequence[_Head], head: _Head) -> bool:
-    """还在这一章里，翻过一页，页首又印了一遍章名。写着「（续）」的留着，目录里不列。"""
-    return head.plain and title_only(head.text) == re.sub(r"\s", "", head.text) and any(
-        up.plain and up.name == head.name and up.page < head.page and up.rank <= head.rank for up in stack)
+def _printed_again(stack: Sequence[_Head], head: _Head) -> _Head | None:
+    """还在这一章里，翻过一页，页首又印了一遍章名；还在这一条里，又印了一遍「(b) 分部报告（续）」。返回原来那一条。"""
+    if _PRINTED_AGAIN.search(head.text):
+        return next((up for up in reversed(stack) if (up.name, up.style, up.number) == (
+            head.name, head.style, head.number)), None)
+    return next((up for up in stack if up.plain and up.name == head.name and up.page < head.page and (
+        up.rank <= head.rank)), None) if head.plain and title_only(head.text) == re.sub(r"\s", "", head.text) else None
+
+
+_PRINTED_AGAIN = re.compile(r"[（(]\s?[续續]\s?[）)]$")
+
+
+def _tinted(blocks: list[Block]) -> list[Block]:
+    """没加粗、可印成这一页的标题那种颜色的一行（安踏附注里的「(a) 信贷风险」），也是小标题。
+
+    没编号的，底下得有一段话或者一张表，不收日期、百分数和括起来的（「（2023年修订版）」）。
+    """
+    letters: Counter[int] = Counter()
+    inks: dict[int, set[int]] = {}
+    for block in blocks:
+        if block.kind == "p" and block.look:
+            letters[block.look.ink] += len(block.text)
+        elif block.kind == "h" and block.look and _light(block.look.ink):
+            inks.setdefault(block.page, set()).add(block.look.ink)
+    usual = letters.most_common(1)[0][0] if letters else 0
+    out = list(blocks)
+    for at, block in enumerate(blocks):
+        text = block.text.strip()
+        if (block.kind != "p" or not block.look or block.look.ink == usual or block.small
+                or block.look.ink not in inks.get(block.page, ()) or not 2 <= len(text) <= 40
+                or re.search(r"[。；;，,、：:]$|\s{2}", text) or len(re.sub(r"[\W\d_]", "", text)) < 2):
+            continue
+        below = blocks[at + 1] if at + 1 < len(blocks) else None
+        told = below is not None and (below.kind == "t" or below.kind == "p" and len(below.text) >= 40)
+        if style_of(text)[0] != "plain" or told and not re.search(r"[\d%％）)]$|\d日", text):
+            out[at] = replace(block, kind="h", level=5)
+    return out
 
 
 def _read(blocks: Sequence[Block]) -> list[_Head]:
@@ -370,6 +408,26 @@ def _counted(text: str) -> tuple[str, int, str]:
     return style, ord(mark) - ord("a") + 1 if len(mark) == 1 else 0, title
 
 
+_LETTERED = re.compile(r"[（(]\s?([A-Za-z]{1,4})\s?[)）]")
+
+
+def _set_letters(heads: list[_Head]) -> None:
+    """「(h)」后面的「(i)」、「(W)」后面的「(X)」是接着往下数的字母，不是罗马数字：前一条是它前一个字母，
+    后一条又不是「(ii)」「(XI)」。大写、小写的各数各的。"""
+    marked = [(head, found[1]) for head in heads if (found := _LETTERED.match(head.text))]
+    for big in (True, False):
+        same = [(head, mark) for head, mark in marked if mark.isupper() == big]
+        for at, (head, mark) in enumerate(same):
+            low = mark.lower()
+            if low not in ("i", "v", "x"):
+                continue
+            before, said = same[at - 1] if at else (None, "")
+            after = next((other for _, other in same[at + 1:] if other != mark), "").lower()
+            if said.lower() == chr(ord(low) - 1) and after != {"i": "ii", "v": "vi", "x": "xi"}[low] or (
+                    said == mark and before.style == "(a)" and before.name == head.name):  # 「(i) 股份奖励计划（续）」
+                head.style, head.number = "(a)", ord(low) - ord("a") + 1
+
+
 def _series(head: _Head) -> tuple[str, str, int]:
     """哪一串编号：「3.11.5」是「3.11」底下的；写法一样、印得不一样大的，是两串。"""
     above = re.match(r"[\d.]+", head.text)[0].strip(".").rpartition(".")[0] if head.style == "n.n" else ""
@@ -394,9 +452,31 @@ def _set_series(heads: list[_Head]) -> None:
 # ---- 印得一样的 --------------------------------------------------------------------------------
 
 
+def _shared(heads: Sequence[_Head], times: Counter) -> set[int]:
+    """每一块底下都有的小标题（「零售　收入　利润率　物流　收入　利润率」里的「收入」）在第几个：
+    同一章里又写了一遍，两遍中间隔着另一个只写了一回的。"""
+    out: set[int] = set()
+    open_: list[tuple[int, dict[str, int], list[int]]] = []  # 每一级：级，名字上一回在第几个，只写了一回的在第几个
+    for at, head in enumerate(heads):
+        while open_ and open_[-1][0] > head.rank:
+            open_.pop()
+        if not open_ or open_[-1][0] != head.rank:
+            open_.append((head.rank, {}, []))
+        if not head.plain:
+            continue
+        _, last, once = open_[-1]
+        if times[head.name] == 1:
+            once.append(at)
+        elif (before := last.get(head.name)) is not None and once and once[-1] > before:
+            out |= {before, at}
+        last[head.name] = at
+    return out
+
+
 def _set_owners(heads: list[_Head]) -> None:
     """印得一样的几个标题里，哪几个管着后面的。"""
     times = Counter(head.name for head in heads if head.plain)
+    shared = _shared(heads, times)
     alone = [head.beside and not (below.beside and below.rank == head.rank)  # 接连三行大字，是图片上的一句话
              for head, below in zip(heads, heads[1:], strict=False)]
     for at, (head, below) in enumerate(zip(heads, heads[1:], strict=False)):
@@ -404,9 +484,9 @@ def _set_owners(heads: list[_Head]) -> None:
                 below.statement or _SECTION.search(below.name)):
             continue
         dated = _LINE.fullmatch(below.name) and _SECTION.search(head.name) and re.match(_PERIOD, head.name)
-        shared = times[below.name] > 1 >= times[head.name] and not _LINE.fullmatch(head.name)
         beside = alone[at] and not (at and heads[at - 1].beside and heads[at - 1].rank == head.rank)
-        head.owner, head.lines = bool(beside or dated or shared), not beside and bool(dated)
+        over = at + 1 in shared and times[head.name] == 1 and not _LINE.fullmatch(head.name)
+        head.owner, head.lines = bool(beside or dated or over), not beside and bool(dated)
 
 
 def _member(up: _Head, head: _Head) -> bool:
@@ -518,7 +598,9 @@ def filing_article(filing: Filing, market: str, *, whole: bool, url: str = "") -
     picked = choose(blocks, market, whole=whole)
     chosen = picked.passed | {block.at for block in picked.blocks}
     left = [replace(block, left=True) for block in blocks if block.at not in chosen and block.page != contents]
-    every = _with_parents(ranked(sorted([*tidy(picked.blocks), *left], key=lambda block: block.at), entries))
+    # 挑完了才认颜色：多认出来的小标题不改挑哪几节
+    every = _tinted(sorted([*tidy(picked.blocks), *left], key=lambda block: block.at))
+    every = _with_parents(ranked(every, entries))
     picked.blocks = [block for block in every if not block.left]
     picked.folds = folds(every, tidy, lambda blocks: article_md(blocks, url))
     return article_md(picked.blocks, url), picked
