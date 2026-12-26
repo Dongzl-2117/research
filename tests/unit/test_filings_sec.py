@@ -6,9 +6,10 @@ from datetime import date
 import pytest
 
 import sec_pages
-from researchlib.filings.article import make_chunks, parse, to_html
+from researchlib.filings.article import make_chunks, parse
 from researchlib.filings.convert import Result, convert_web, problem
 from researchlib.filings.glossary import as_filed
+from researchlib.filings.page import to_html
 from researchlib.filings.sec_html import Period, agrees, is_figure, read
 
 URL = "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/exmp-20260627.htm"
@@ -247,8 +248,8 @@ def test_the_official_words_are_all_still_there(report, release):
 def test_page_shows_the_official_words_with_chinese_in_small_print(report):
     html = to_html(parse(report.body_md))
     assert '<td>Total net sales <small class="filing-zh" lang="zh-CN">净销售收入合计</small></td>' in html
-    assert '<h3>Gross Margin <small class="filing-zh" lang="zh-CN">毛利</small></h3>' in html
+    assert re.search(r'<h3 id="s\d+">.*Gross Margin <small class="filing-zh" lang="zh-CN">毛利</small></h3>', html)
     assert 'per-share amounts <small class="filing-zh" lang="zh-CN">百万美元</small></th>' in html
-    assert "<th>Three Months Ended June 27, 2026</th>" in html and '<td class="num">$4,900</td>' in html
+    assert '<th class="over" colspan="2">Three Months Ended</th>' in html and '<td class="num">$4,900</td>' in html
     assert "Gross margin percentage increased" in html  # 正文不夹中文
-    assert f'<a href="{URL}#:~:text=Item%202.%20' in html
+    assert f'<a class="filing-page" href="{URL}#:~:text=Item%202.%20' in html

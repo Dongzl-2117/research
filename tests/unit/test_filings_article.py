@@ -4,8 +4,9 @@ import pytest
 
 from researchlib import filings
 from researchlib.chunks import MAX_CHARS
-from researchlib.filings.article import lead, make_chunks, parse, plain_text, spots_of, table_lines, to_html
+from researchlib.filings.article import lead, make_chunks, parse, plain_text, spots_of, table_lines
 from researchlib.filings.glossary import as_filed
+from researchlib.filings.page import to_html
 
 URL = "https://example.invalid/a.pdf"
 BODY = f"""## 财务摘要
@@ -343,7 +344,7 @@ def test_quoted_passage_marks_exactly_its_rows():
 def test_page_escapes_what_the_filing_says():
     html = to_html(parse(BODY.replace("门店", "<script>门店</script>")))
     assert "<script>" not in html and "&lt;script&gt;门店" in html
-    assert f'<a href="{URL}#page=2" target="_blank" rel="noopener noreferrer"' in html
+    assert f'<a class="filing-page" href="{URL}#page=2" target="_blank" rel="noopener noreferrer"' in html
     assert '<td class="num">(7)</td>' in html
     assert "javascript:" not in to_html(parse("[〔第 3 页〕](javascript:alert(1))\n\n正文。"))
 
