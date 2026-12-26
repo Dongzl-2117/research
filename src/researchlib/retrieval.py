@@ -54,6 +54,7 @@ from researchlib.filings import (
     QUESTION,
     RELATIONS,
     TALK,
+    UPDATE,
     books,
     business,
     calls,
@@ -84,10 +85,13 @@ from researchlib.filings.asked import (
     asked,
     asks_why,
     by_name,
+    how_it_went,
     mentioned,
+    news,
     opening,
     paper,
     spelled_out,
+    up_to_now,
     whose,
     yearly,
 )
@@ -963,6 +967,7 @@ def analyze(
         raw = brands.unnicked(coded.listed(raw, rows))
         raw = typed = spelled_out(raw, [span[:2] for span in matcher.spans(raw)],
                                   [[row["name_zh"], *(row["aliases"] or [])] for row in rows], brands.LINES)
+        raw = typed = how_it_went(raw, [span[:2] for span in matcher.spans(raw)])
         raw = typed = query_words.but(
             raw, [span[:2] for span in [*matcher.spans(raw), *brands.named(raw)]],
             [span[:2] for span in people.named(raw)])
@@ -1707,14 +1712,21 @@ def asked_filings(
     papers: Collection[str] = (),
 ) -> tuple[Asked | None, list[dict]]:
     """问的是哪几份财报：（怎么问的, 这几篇，新的在前）。没点公司、没提到财报、问作者怎么看的，是 (None, [])。
-    papers：财报以外的哪几样文件（filings.series 的后一项）也要。点名要看招股书这些的（query.papers），就是那几份。"""
+    papers：财报以外的哪几样文件（filings.series 的后一项）也要；没写要哪几样的，财报里还没有的那一季，公司自己登的公告
+    也算（up_to_now）。点名要看招股书这些的（query.papers），就是那几份。"""
     if query.papers:
         return query.papers.asked, query.papers.articles
     ids, within = _whose(query, scope, official)
-    found = asked(_said(query, company_rows), _today()) if ids and not query.author_intent else None
+    said = _said(query, company_rows)
+    found = asked(said, _today()) if ids and not query.author_intent else None
     if found is None:
         return None, []
-    return found, [article for article in _filings_of(conn, ids, within, papers=papers) if found.fits(article["title"])]
+    held = _filings_of(conn, ids, within, papers=papers or (UPDATE,))
+    fit = [article for article in held if found.fits(article["title"])]
+    return found, fit if papers else up_to_now(fit, said, found)
+
+
+_RETAIL = frozenset(("流水", "零售流水", "零售额"))
 
 
 def _that_time(
@@ -2642,9 +2654,14 @@ def _filings_ahead(
     groups = _part(query, found.part) if found and not found.whole else ()
     if found and found.around and groups:
         return [], False
-    if articles and series(articles[0]["title"])[1]:
+    if query.papers and articles:
         return _papers_ahead(conn, query, found, articles, groups, company_rows, papers), bool(groups)
     wanted = articles if found is None or found.every else found.reading(articles, FILINGS_FIRST)
+    if not groups:
+        wanted = _and_the_report(wanted, articles)
+    elif {forms[0] for _weight, forms in groups} <= _RETAIL and (
+            told_early := [article for article in articles if series(article["title"])[1]]):
+        wanted, groups = found.reading(told_early, FILINGS_FIRST), ()  # 公告从头到尾讲的就是流水，一个牌子一句
     # 问里面哪一块的，最近那一份没好好讲，再往前找。说了哪一期的只看那一期的另一份：美国、香港都上市的，全年业绩发两份，
     # 理想汽车后发的那一份没写经营现金流。
     periods = {title_parts(article["title"]) for article in wanted}
@@ -2652,7 +2669,7 @@ def _filings_ahead(
                and (not found.dated or title_parts(article["title"]) in periods)] if groups else []
     every = _chunks_of(conn, [*wanted, *earlier][:FILINGS_FIRST])
     if not groups:
-        return [_opening(rows) for rows in every.values() if rows], False
+        return [_opening(rows, longer=found is not None and found.longer) for rows in every.values() if rows], False
     # 年报的风险因素里什么都提一句（耐克「预测错了需求，经营利润率会下降」）：别处一句都没有的，才看它。
     risks, chunks = ({at: [row for row in rows if business.all_risks(row) is only] for at, rows in every.items()}
                      for only in (True, False))
@@ -2687,6 +2704,8 @@ def _filings_ahead(
         chinese = {series(one.title)[0] for one in own if is_chinese(as_filed(one.peak.body))}
         own = [*(one for company in _whom(query, scope, company_rows) if company["name_zh"] not in chinese
                  for one in _kept_about(conn, company, groups, found.part, articles, moves=False)), *own]
+        # 「最新一季财报 游戏」，两年前那一份里讲游戏的，说的是另一回事。
+        own = [one for one in own if query.that_time is None or query.that_time.years_off(one.published_at) <= 1]
         if own:
             now, shown = [had for one, had in zip(ahead, shown, strict=True) if one.score >= TOLD], []
             for one in (*now, *own) if found.latest else (*own, *now):  # 「最新一季财报 游戏」先看这一期的
@@ -2915,9 +2934,19 @@ def _listed(query: Query, part: str, rows: list[dict], groups: Groups) -> Groups
     return about([*((most, forms) for forms in names), *others])
 
 
-def _opening(rows: list[dict]) -> Fragment:
-    """一份财报先给看它报收入和利润的那几行。rows 是它的各段，按先后。"""
-    told = opening(rows)
+def _and_the_report(wanted: list[dict], articles: list[dict]) -> list[dict]:
+    """公告只有几个数，后面接着摆它前面最近的那份财报。articles 新的在前。"""
+    out: list[dict] = []
+    for article in wanted:
+        company, kind = series(article["title"])
+        report = next((one for one in articles if series(one["title"]) == (company, "")), None) if kind else None
+        out += [one for one in (article, report) if one is not None and one not in out]
+    return out
+
+
+def _opening(rows: list[dict], *, longer: bool = False) -> Fragment:
+    """一份财报先给看它报收入和利润的那几行，公告是头几句报了数的。rows 是它的各段，按先后。"""
+    told = news(rows, longer=longer) if series(rows[0]["title"])[1] == UPDATE else opening(rows)
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
@@ -5611,20 +5640,30 @@ def _few_official(
 
     没说要看财报的，来看的是作者怎么讲：公司的文件一份一段，只留分最高的几份，别的排到最后（beyond）。问对手、战略、风险、
     凭什么赢的，招股书也排到最后：那是上市时候说的，公司现在怎么说另有一段（in_its_words）。问哪一期的（Query.that_time），
-    别的几期的文件也排到最后：「小米2026Q3业绩」问的是三季度做得怎么样，不是点名要看财报。
+    别的几期的文件也排到最后：「小米2026Q3业绩」问的是三季度做得怎么样，不是点名要看财报。公告一家只留一份：连着几季的
+    写法一样，占满了就看不到财报。
+
+    点名要看哪一期财报的（「腾讯最新一季财报 游戏」），前后几季、去年同期的照列，差一年以上的排到最后。
     """
+    then = query.that_time
     if filings_wanted(query, scope, official, said=by_name):
-        return hold_back(cap_per_article(fragments), official, official_share(query, scope))
+        near, far = [], []
+        for fragment in cap_per_article(fragments):
+            old = then is not None and fragment.source_id in official and then.years_off(fragment.published_at) > 1
+            (far if old else near).append(fragment)
+        near = hold_back(near, official, official_share(query, scope))
+        return [*near, *(replace(fragment, beyond=True) for fragment in far)]
     lasting = all(subject.lasting for subject in business.asked(_unnamed(query.raw, company_rows)))
-    listed, later = [], []
-    room, then = OFFICIAL_ON_A_PAGE, query.that_time
+    listed, later, announced, room = [], [], set(), OFFICIAL_ON_A_PAGE
     for fragment in cap_per_article(fragments, once=official):
+        kind = series(fragment.title) or ("", "")
         if fragment.source_id not in official:
             listed.append(fragment)
-        elif room and (lasting or (series(fragment.title) or ("", ""))[1] != PROSPECTUS) and (
+        elif room and kind not in announced and (lasting or kind[1] != PROSPECTUS) and (
                 then is None or then.covers(fragment.published_at, fragment.text)):
             listed.append(fragment)
             room -= 1
+            announced |= {kind} if kind[1] == UPDATE else set()
         else:
             later.append(replace(fragment, beyond=True))
     return [*hold_back(listed, official, OFFICIAL_SHARE), *later]

@@ -5,7 +5,21 @@ from datetime import date
 import pytest
 
 from researchlib.filings import CALL, PROSPECTUS, RELATIONS, TALK, UPDATE, metric
-from researchlib.filings.asked import apart, asked, asks_why, by_name, opening, paper, spelled_out, whose
+from researchlib.filings.asked import (
+    Report,
+    apart,
+    asked,
+    asks_why,
+    by_name,
+    how_it_went,
+    news,
+    opening,
+    paper,
+    period,
+    spelled_out,
+    up_to_now,
+    whose,
+)
 
 TODAY = date(2026, 12, 23)
 # 库里会有的几种标题（notices 按报告期统一写的），新的在前。
@@ -326,6 +340,80 @@ def test_what_a_filing_shows_first():
     assert first(promise, shops) == ((1,), 0) and first(promise, "这一段只有话。") == ((0,), 0)
 
 
+@pytest.mark.parametrize(("title", "of"), [
+    ("示例2026年第三季度业绩公告", (2026, 3)), ("示例2026年第二季度及中期业绩公告", (2026, 2)),
+    ("示例2026年中期业绩公告", (2026, 2)), ("示例2026年半年度报告", (2026, 2)), ("示例2025年年度报告", (2025, 4)),
+    ("示例2025年全年业绩公告", (2025, 4)), ("示例2027财年第一季度报告（截至2026年9月）", None),
+    # 公告打头是哪天登的，说的是后面那一季。
+    ("示例公告（2026年1月20日，2025年第四季度及全年之最新营运表现）", (2025, 4)),
+    ("示例公告（2026年4月20日，2026年首季度客户数据）", (2026, 1)),
+    ("示例公告（2025年10月20日，2025年三季度客户数据）", (2025, 3)),
+    ("示例公告（2026年11月10日，建议分拆芯片业务）", None),
+])
+def test_which_quarter_a_title_is_about(title, of):
+    assert period(title) == of
+
+
+# 一家港股公司登的：两份财报，和一三季度、年底说卖得怎么样的公告，新的在前。
+SOLD = (
+    "示例公告（2026年10月27日，2026年第三季度最新业务状况）", "示例2026年中期业绩公告",
+    "示例公告（2026年4月21日，2026年第一季度最新业务状况）", "示例2025年全年业绩公告",
+    "示例公告（2026年1月20日，2025年第四季度及全年最新业务状况）",
+    "示例公告（2025年10月21日，2025年第三季度最新业务状况）")
+THIRD, HALF, FIRST, YEAR, FOURTH, BEFORE = SOLD
+
+
+def standing(text: str, titles=SOLD) -> list[str]:
+    """问的是这几份里的哪几份。"""
+    found = asked(text, TODAY)
+    held = [{"title": title} for title in titles if found.fits(title)]
+    return [article["title"] for article in up_to_now(held, text, found)]
+
+
+@pytest.mark.parametrize(("text", "titles"), [
+    # 没有财报的那一季，看公告。
+    (" 三季度业绩", [THIRD, BEFORE]), (" 三季报", [THIRD, BEFORE]), (" 一季报", [FIRST]),
+    (" 2025年三季度业绩", [BEFORE]),
+    # 最近的数在公告里；后来的财报出了，前面几季的不用再看。
+    (" 业绩怎么样", [THIRD, HALF, YEAR]), (" 最近业绩怎么样", [THIRD, HALF, YEAR]),
+    # 点名要财报的、问赚了多少的，看财报。
+    (" 财报", [HALF, YEAR]), (" 最近的财报", [HALF, YEAR]), (" 中报", [HALF]), (" 最近业绩 利润", [HALF, YEAR]),
+    (" 三季度业绩 利润多少", []),
+    # 那一季有财报的，公告跟在它后面，问里面一块的才看。
+    (" 去年四季度业绩", [YEAR]), (" 去年四季度业绩 直营流水", [YEAR, FOURTH]),
+    (" 最近业绩 海外", [THIRD, HALF, YEAR, FOURTH]),
+])
+def test_an_announcement_stands_in_for_the_report_of_its_quarter(text, titles):
+    assert standing(text) == titles
+
+
+def test_a_warning_comes_before_the_report_it_is_about():
+    """年报没出，先登一份说亏了多少；年报出了就不用看了。别的公告不算业绩。"""
+    warning, deal = "示例公告（2026年2月13日，盈利预警）", "示例公告（2026年2月5日，收购一家菜场）"
+    before = [warning, deal, "示例2025年第三季度业绩公告"]
+    assert standing(" 最近业绩 利润", before) == [warning, before[-1]]
+    after = ["示例2025年全年业绩公告", *before]
+    assert standing(" 最近业绩 利润", after) == [after[0], before[-1]]
+
+
+def test_what_an_announcement_shows_first():
+    """头几句报了数的：一个牌子一节，一节一句。"""
+    said = "二零二六年第{}，{}的零售金额比去年同期{}。"
+    chunks = [
+        {"body": "本公告只说两个牌子，不包括联营公司的业务。"},
+        {"body": said.format("三季度", "橙子牌", "录得中单位数的负增长")},
+        {"body": said.format("三季度", "葡萄牌", "录得低单位数的负增长")},
+        {"body": said.format("三季度", "别的牌子", "录得25-30%的正增长")},
+        {"body": "零售金额是和顾客成交的钱。门店共 6,099 家。"},
+    ]
+    told = news(chunks)
+    assert told.at == (1, 2, 3) and [line[10:13] for line in told.lines] == ["橙子牌", "葡萄牌", "别的牌"]
+    # 问上半年、全年的，先看说这个的。
+    chunks[4]["body"] = said.format("二季度及上半年", "橙子牌", "多了一成，也就是10%")
+    assert news(chunks, longer=True).at == (4,) and news(chunks).at == (1, 2, 3)
+    assert news([{"body": "公司换了一位首席执行官。"}]) == Report((0,), ())
+
+
 @pytest.mark.parametrize(("said", "why"), [
     ("收入为什么下滑", True), ("毛利率提升原因", True), ("怎么做到零库存", True), ("靠什么赚钱", True),
     ("why margins fell", True), ("海外业务怎么样", False), ("怎么看库存", False), ("如何看待分红", False),
@@ -353,3 +441,12 @@ def test_a_short_name_in_front_of_a_filing_is_the_company(typed, full):
     """「理想」平时多半不是在说车；跟着「财报」的，又只有一家这样开头，说的就是它。"""
     known = [(at, at + len(name)) for name in ("理想汽车", "小鹏") if (at := typed.find(name)) >= 0]
     assert spelled_out(typed, known, TABLE, ELSEWHERE) == full
+
+
+@pytest.mark.parametrize(("typed", "full"), [
+    ("橙子业绩", "橙子业绩怎么样"), ("橙子 业绩？", "橙子 业绩怎么样"), ("橙子的业绩", "橙子的业绩怎么样"),
+    *((same, same) for same in ("业绩", "橙子业绩会", "橙子游戏业绩", "橙子业绩怎么样", "橙子三季度业绩", "橙子")),
+])
+def test_a_company_and_its_results_ask_how_it_went(typed, full):
+    known = [(at, at + 2)] if (at := typed.find("橙子")) >= 0 else []
+    assert how_it_went(typed, known) == full

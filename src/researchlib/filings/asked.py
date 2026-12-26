@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import NamedTuple
 
+from researchlib import readable
 from researchlib.filings import ANNUAL, CALL, PROSPECTUS, RELATIONS, TALK, UPDATE, metric, row, series, title_parts
 from researchlib.filings.accounts import TOTALS, Report, figures
 
@@ -27,8 +28,8 @@ def _quarter(number: str, before: str = "") -> str:
     return rf"[{number}]季报|(?<![近新上下这每那去{before}])(?<![近新]的)[{number}]季"
 
 
-# 财报这份文件的叫法。「财报季」「今年报税」「业绩会」不是。光说「腾讯业绩」多半是问生意；前面写着哪一期、刚公布的，
-# 和「业绩怎么样」这样问的才算。
+# 财报这份文件的叫法。「财报季」「今年报税」「业绩会」不是。「业绩」前面写着哪一期、刚公布的，和「业绩怎么样」这样问的
+# 才算；只写了公司名和「业绩」的，先补成「业绩怎么样」（how_it_went）。
 _HOW_IS_IT = (r"业绩(?:现在|目前|到底|究竟)?"
               r"(?:怎么样|怎样|如何|咋样|好吗|好不好|不错吗|还?行吗|还好吗)[\s了啊呢?？!！。]*+$")
 _NOUN = re.compile(
@@ -59,14 +60,16 @@ _ANNUAL = r"(?<!半)年度|全年|财年业绩|年报（"  # 最后一个是港�
 # 「第四季度及全年」，财年不跟着自然年走的写「截至2026年9月底的季度」；A 股没有第二、第四季度的报告。
 _PERIODS = tuple((re.compile(said, re.I), re.compile(title)) for said, title in (
     (r"半年|中报|中期|" + _short("h", "1"), r"半年|中期"),
-    (_quarter("一1首", before="前") + "|" + _short("q", "1"), r"第一季度|年3月底的季度"),
-    (_quarter("二2") + "|" + _short("q", "2"), r"第二季度|年6月底的季度|半年度|中期"),
-    (_quarter("三3") + "|" + _short("q", "3"), r"第三季度|年9月底的季度"),
-    (_quarter("四4") + "|" + _short("q", "4"), r"第四季度|年12月底的季度|" + _ANNUAL),
+    (_quarter("一1首", before="前") + "|" + _short("q", "1"), r"[一首]季度|年3月底的季度"),
+    (_quarter("二2") + "|" + _short("q", "2"), r"二季度|年6月底的季度|半年度|中期"),
+    (_quarter("三3") + "|" + _short("q", "3"), r"三季度|年9月底的季度"),
+    (_quarter("四4") + "|" + _short("q", "4"), r"四季度|年12月底的季度|" + _ANNUAL),
     (r"(?<![半今明去前])年报|(?<!半)年度|全年|10-?k|20-?f|annual|fy", _ANNUAL),
 ))
 _QUARTERLY = re.compile(r"季报|季度(?:报告|业绩)|10-?q|quarterly", re.I)
 _ANNUAL_TITLE = re.compile(_ANNUAL)
+# 标题写的是哪一年到第几季度。公告的标题打头是哪天登的，不算。
+_TITLED = re.compile(r"(20\d\d)年(?:第?([首一二三四])季度|(中期|半年度)|(?:全年|年度))")
 _YEAR = re.compile(
     r"(?<![\d近去这前])(?:20)?(\d\d)\s*(?:财年|年|(?=[qh][1-4]))|(?<!\d)20(\d\d)(?!\d)|(?<=[1-4][qh])(\d\d)(?!\d)"
     r"|(?<=fy)(\d\d)(?!\d)", re.I)
@@ -111,6 +114,7 @@ _A_KIND = re.compile(
     r"|提[高升]|上升|下[降滑]|增[长加]|减少|改善|恶化", re.I)
 
 _NOT_A_NAME = re.compile(r"[不很更最较够太还挺]\s*$")  # 「不理想的财报」
+_ENDS = " 的?？!！。"
 
 
 @dataclass(frozen=True)
@@ -151,7 +155,10 @@ class Asked:
     def fits(self, title: str) -> bool:
         parts = title_parts(title)
         # 开市客截至 2026 年 11 月的那一季是「2027财年第一季度」，问「2026财年」的不要它。打头的是财年。
-        if parts is None or (self.years and not self.years.intersection(parts[1][:1] if self.fiscal else parts[1])):
+        if parts is None:
+            return False
+        of = period(title)  # 「安踏体育公告（2026年1月20日，2025年第四季度及全年……）」说的是 2025 年
+        if self.years and not self.years.intersection((of[0],) if of else parts[1][:1] if self.fiscal else parts[1]):
             return False
         return not self.periods or any(pattern.search(title) for pattern in self.periods)
 
@@ -275,6 +282,54 @@ def asks_why(text: str) -> bool:
     return _WHY.search(text) is not None
 
 
+def period(title: str) -> tuple[int, int] | None:
+    """标题说的是哪一年到第几季度：「2026年中期业绩公告」是 (2026, 2)，「2025年年度报告」是 (2025, 4)。
+
+    没写的是 None，写财年的也是。"""
+    if (found := _TITLED.search(title)) is None:
+        return None
+    return int(found[1]), max(1, "首一二三四".index(found[2])) if found[2] else 2 if found[3] else 4
+
+
+# 财报还没出，先登一份说赚多了还是赚少了的公告。
+_TOLD_EARLY = re.compile(r"盈利预|盈[喜警]|业绩预")
+
+
+def up_to_now(articles: Sequence[dict], said: str, found: Asked) -> list[dict]:
+    """财报，和财报里还没有的那一季公司自己登的公告。articles 新的在前，said 是公司名换成空格的问题。
+
+    港股一年可以只出两份财报，泡泡玛特、安踏一三季度另登一份卖得怎么样：「泡泡玛特三季度业绩」「泡泡玛特最近业绩」要的
+    就是它。后来的财报出了，前面几季的公告不用再看。那一季有财报的（A 股另登一份分产品、分渠道的），跟在那份财报后面，
+    问整份的不看。
+    """
+    read = [(article, *series(article["title"]), period(article["title"])) for article in articles]
+    beside: dict[tuple, list[dict]] = {(company, of): [] for _article, company, kind, of in read if not kind}
+    out, reported = [], set()
+    for article, company, kind, of in read:
+        if not kind:
+            reported.add(company)
+            out.append(((company, of), article))
+        elif _stands_in(article["title"], said, found):
+            if (company, of) in beside:
+                beside[company, of].append(article)
+            elif company not in reported:
+                out.append(((company, of), article))
+    return [one for which, article in out for one in (article, *(() if found.whole else beside.pop(which, ())))]
+
+
+def _stands_in(title: str, said: str, found: Asked) -> bool:
+    """这份公告能不能当成一份业绩看：写着哪一季的，说赚多赚少的。
+
+    只问里面一块的，讲了就算。问整份的，没说哪一季、点名要财报的（「泡泡玛特最近的财报」），要的是财报；写卖得怎么样的只写比
+    去年多了几成，不提利润，问赚了多少的不看它。
+    """
+    early = _TOLD_EARLY.search(title) is not None
+    if not early and period(title) is None or not found.whole:
+        return early or period(title) is not None
+    earned = any("利" in total[0] for total in TOTALS.finditer(said))
+    return (early or not earned) and bool(found.periods or not by_name(said))
+
+
 def yearly(title: str) -> bool:
     """标题说的是一整年的那一份：年报、全年业绩公告。「某某公告（……，2025年全年盈利预告）」只有几行，不是。"""
     return _ANNUAL_TITLE.search(title) is not None and (series(title) or ("", ""))[1] in ("", ANNUAL)
@@ -342,8 +397,34 @@ def spelled_out(
     return text
 
 
+def how_it_went(text: str, known: Iterable[tuple[int, int]]) -> str:
+    """「腾讯业绩」问的是最近一期做得怎么样，补成「腾讯业绩怎么样」。known 是公司名写在哪（起、止）。"""
+    rest = text[max((end for _start, end in known), default=0):]
+    return f"{text.rstrip(_ENDS)}怎么样" if rest != text and rest.strip(_ENDS) == "业绩" else text
+
+
 def _blank(pattern: re.Pattern, text: str) -> str:
     return pattern.sub(lambda match: " " * len(match[0]), text)
+
+
+# 公告里报了数的一句：「录得中单位数的负增长」「同比下降45%-50%」「共计6,099个」「亏损约233亿元」。
+_REPORTED = re.compile(r"[单双]位数|\d\s?(?:[%％倍家间个户]|[百千]?[万亿])")
+_LONGER = re.compile("上半年|全年|年度")
+_NEWS = 3
+
+
+def news(chunks: Sequence[Mapping], *, longer: bool = False) -> Report:
+    """公司登的一份公告（各段按先后）先给读者看哪里：头几句报了数的，安踏一个牌子一句。一句都没有的，从头看起。
+    longer：问的是上半年、全年的，先看说这个的。"""
+    told = [(number, said) for number, chunk in enumerate(chunks) for said in _sentences(chunk["body"])
+            if _REPORTED.search(said)]
+    told = ([one for one in told if longer and _LONGER.search(one[1])] or told)[:_NEWS]
+    return Report(tuple(dict.fromkeys(number for number, _said in told)) or (0,), tuple(said for _number, said in told))
+
+
+def _sentences(body: str) -> list[str]:
+    lines = readable.tidy(body)
+    return [unit.of(lines) for unit in readable.units(lines)]
 
 
 def opening(chunks: Sequence[Mapping]) -> Report:

@@ -444,6 +444,14 @@ def _shown(conn, settings, words: str) -> list[tuple[str, str]]:
     return [(one.title, one.text) for one in _searched(conn, settings, words).fragments]
 
 
+def _told_by(conn, settings, words: str) -> list[str]:
+    """没说要看公司文件的，第一页另外摆的公司自己的话，是哪几份里的。"""
+    sources = enabled_sources(load_sources(settings.sources_path))
+    query = retrieval.analyze(conn, words, sources, company_rows=load_company_rows(conn), literal=True)
+    scope = Scope(source_ids=[one.id for one in sources])
+    return [one.title for one in retrieval.in_its_words(conn, query, scope, retrieval.official_ids(sources))]
+
+
 def _read(conn, settings, question: str) -> list:
     """问库按这句话会读哪几段。"""
     sources = enabled_sources(load_sources(settings.sources_path))
@@ -588,3 +596,102 @@ def test_what_was_asked_on_a_call_is_not_what_the_company_said(conn, site, spoke
     read = _read(conn, settings, "泡泡玛特最近的电话会讲了什么")
     assert read[0].title == calls[0] and any("Jane Doe: Freight." in one.body for one in read)
     assert not any(asked in text for one in read for text in (one.body, one.before, one.after))
+
+
+
+def _notice(conn, day: datetime, about: str, *lines: str) -> str:
+    """泡泡玛特自己登的一份公告，写进库，返回标题。"""
+    title = f"泡泡玛特公告（{day.year}年{day.month}月{day.day}日，{about}）"
+    body = "\n\n".join(("## 公告", f"[〔第 1 页〕](https://example.org/{day:%y%m%d}.pdf#page=1)", *lines))
+    store(conn, SOURCE, CompanyMatcher(load_company_rows(conn)), external_id=f"09992:notice:{day:%y%m%d}",
+          title=title, published_at=day, body_md=body, meta={"format": FORMAT, "paper": "update", "code": "09992"})
+    return title
+
+
+def _sold(conn) -> tuple[str, ...]:
+    """它登的三份「某季度卖得怎么样」，新的在前，返回标题。"""
+    said = "本公告由本公司自愿作出，好让股东了解最新情况。"
+    return tuple(
+        _notice(conn, datetime(*day, tzinfo=UTC), f"{when}最新业务状况", said,
+                   f"{when}整体收入比前一年同期少了 {less}%。",
+                   f"海外收入少了 {less + 20}%，其中美洲少了 {less + 30}%。",
+                   f"机器人商店收入少了 {less - 5}%，店数没有变。")
+        for day, when, less in (((2026, 10, 27), "2026年第三季度", 45), ((2026, 4, 21), "2026年第一季度", 20),
+                                ((2025, 10, 21), "2025年第三季度", 10)))
+
+
+def _reported(conn, period: str, day: datetime, sales: str, more: str = "") -> str:
+    """它的一份业绩公告，返回标题。more 是另外的一节。"""
+    title = f"泡泡玛特{period}业绩公告"
+    body = f"""## 业绩概要
+
+{period}收入为人民币 {sales} 亿元，净利润 {sales[:-1]} 亿元，毛利率 70%，存货周转天数 101 天，机器人商店开进了机场。
+
+机器人商店的租金按销售额提成，新开的一百台三个月就回本。
+
+{more}"""
+    ended = f"{period[:4]}-{'06-30' if '中期' in period else '12-31'}"
+    store(conn, "company-filings", CompanyMatcher(load_company_rows(conn)), external_id=f"09992:{period}", title=title,
+          published_at=day, body_md=body, meta={"format": FORMAT, "code": "09992", "period_end": ended})
+    return title
+
+
+def test_what_was_sold_in_a_quarter_without_a_report(conn, settings):
+    """港股一年可以只出两份财报，一、三季度卖得怎么样登在公告里。"""
+    half = _reported(conn, "2026年中期", datetime(2026, 8, 20, tzinfo=UTC), "172")
+    year = _reported(conn, "2025年全年", datetime(2026, 3, 25, tzinfo=UTC), "372")
+    third, first, before = _sold(conn)
+    loan = _notice(conn, datetime(2026, 11, 12, tzinfo=UTC), "发行可换股债券", "本公司发行 30 亿港元的可换股债券。")
+    conn.commit()
+
+    def leads(words: str, most: int = 1) -> list[str]:
+        return [title for title, _text in _shown(conn, settings, words)[:most]]
+
+    # 没有三季报，三季度的公告就是它；点名要看这份文件的，往年的也列着；写了哪一年的只要那一年的。
+    assert leads("泡泡玛特三季度业绩") == [third] and leads("泡泡玛特三季报", 2) == [third, before]
+    assert "整体收入比前一年同期少了 45%" in _shown(conn, settings, "泡泡玛特三季度业绩")[0][1]
+    assert leads("泡泡玛特2025年三季度业绩") == [before] and leads("泡泡玛特一季报") == [first]
+    # 最近的数在公告里，后面跟着最近的那份财报。点名要财报的、问赚了多少的，摆财报；说别的事的公告不摆。
+    for words in ("泡泡玛特业绩", "泡泡玛特最新业绩", "泡泡玛特最近的业绩怎么样", "泡泡玛特最近一季业绩"):
+        assert leads(words, 2) == [third, half], words
+    assert leads("泡泡玛特财报", 2) == [half, year] and leads("泡泡玛特最近的财报") == [half]
+    assert not {loan, first}.intersection(leads("泡泡玛特财报", 9))
+    assert leads("泡泡玛特年报") == [year] and leads("泡泡玛特中报") == [half]
+    # 问里面哪一块的，公告里讲了就摆公告，没讲的摆财报里的。没写「业绩」、问的是一个数的也一样。
+    for words in ("泡泡玛特最新业绩 海外", "泡泡玛特最近一季海外收入多少"):
+        assert leads(words) == [third], words
+    assert leads("泡泡玛特最新业绩 存货周转") == leads("泡泡玛特 毛利率") == [half]
+    # 没说要看业绩的，公司自己的话另摆一段：公告里没有赚了多少，要看财报。
+    for words, title in (("三季度海外收入多少", third), ("最近赚了多少", half), ("一年赚多少钱", half)):
+        assert _told_by(conn, settings, f"泡泡玛特{words}") == [title], words
+    # 请 AI 读的也是这几份。
+    assert _read(conn, settings, "泡泡玛特三季度业绩怎么样")[0].title == third
+    read = _read(conn, settings, "泡泡玛特最近的业绩怎么样")
+    assert list(dict.fromkeys(one.title for one in read))[:2] == [third, half]
+
+
+def test_a_plain_search_lists_one_announcement_a_company(conn, settings):
+    """没说要看财报的：公司的文件一共三份，连着几季的公告写法一样，只留一份，不把财报挤走。"""
+    half = _reported(conn, "2026年中期", datetime(2026, 8, 20, tzinfo=UTC), "172")
+    titles = set(_sold(conn))
+    conn.commit()
+    found = _searched(conn, settings, "泡泡玛特 机器人商店").fragments
+    listed = {one.title for one in found if not one.beyond}
+    assert half in listed and len(titles & listed) == 1
+    assert titles <= {one.title for one in found}
+
+
+def test_reports_from_other_years_come_last(conn, settings):
+    """「最新一季财报 游戏」问的是现在：两年前那份的收入构成里也写着小游戏，12-26 在线上排在第二段。"""
+    shop = "### 机器人商店\n\n机器人商店放在地铁站和电影院里，一台占两平米，不用店员，坏了有人第二天来修。"
+    old = _reported(conn, "2023年全年", datetime(2024, 3, 20, tzinfo=UTC), "63", shop)
+    before = _reported(conn, "2025年中期", datetime(2025, 8, 19, tzinfo=UTC), "139")
+    half = _reported(conn, "2026年中期", datetime(2026, 8, 20, tzinfo=UTC), "172")
+    conn.commit()
+    for words in ("泡泡玛特最近的财报 机器人商店", "泡泡玛特2026年中报 机器人商店"):
+        found = _searched(conn, settings, words).fragments
+        assert found[0].title == half and {one.title for one in found if one.beyond} == {old}, words
+        assert before in {one.title for one in found if not one.beyond}
+        assert old not in {one.title for one in found if not one.beyond}, words
+    # 没说哪一期的，几份都列着。
+    assert not any(one.beyond for one in _searched(conn, settings, "泡泡玛特财报 机器人商店").fragments)
