@@ -36,8 +36,8 @@
 - 只能在 Mac mini 上跑的命令（比如一次性的数据修复）写进 PR 描述的「上线后」一节，由 Zhilin 跑；平时合并就上线，不用他动手。改了 `deploy/launchd` 或 `scripts/install-launchd.sh` 的提交，上线时自己重装定时任务；要改 `BACKUP_DIR` 这类设置时才手动跑。
 - Mac mini 上的 `~/research` 只给自动上线用，不在里面切分支、改文件、提交；要干活另外 clone 一份或者用 `git worktree`，本机才要忽略的文件写进 `.git/info/exclude`。它不在 main、有本机改动或者有没推送的提交，自动上线都会停下，原因写在 `data/status/deploy.json`，处理办法见 [docs/deploy.md](docs/deploy.md)「更新」。
 - 上线会换容器，打断里面正在跑的命令。自动上线只等定时任务（夜间、抓取、备份）、`research-translate`、`research-ocr`、`research-company-report`（写完手上这家就让路）和网站上正在写的 AI 整理（最多 15 分钟）；手动补的 `research-views`、`research-digest`、`research-mechanism` 不等。合并前看一眼有没有别的线程在 Mac mini 上跑长任务。
-- **停站**：两次（11-22 到 11-25、11-27 到 12-08）都是 Mac mini 上域名解析全部失败。代理开着 fake-ip、接管了整台机器的 DNS，代理一出问题，隧道、抓取、夜间补齐、自动上线、模型调用一起断。从云端看是 `/health` 530（Cloudflare 1033）加飞书助理不回话：这时告诉 Zhilin 去看代理，别连发飞书。网络恢复后隧道自己连回来。见 [docs/deploy.md](docs/deploy.md)「停站」「隧道常驻」。
-- 改底座 digest、`docker/postgres/Dockerfile` 或 `requirements.lock` 的 PR，上线时 Mac mini 要重新拉、重新装，可能要几个小时（11-13 花了 3 小时 20 分）：PR 里写明，挑没有长任务的时候合，见 [docs/deploy.md](docs/deploy.md)「基础镜像」。
+- **停站**：两次（11-22、11-27 起）都是 Mac mini 上域名解析全部失败。代理开着 fake-ip、接管了整台机器的 DNS，代理一出问题，隧道、抓取、夜间补齐、自动上线、模型调用一起断。从云端看是 `/health` 530（Cloudflare 1033）加飞书助理不回话：这时告诉 Zhilin 去看代理，别连发飞书。网络恢复后隧道自己连回来。见 [docs/deploy.md](docs/deploy.md)「停站」「隧道常驻」。
+- 改底座 digest、`docker/postgres/Dockerfile` 或 `requirements.lock` 的 PR，上线时 Mac mini 要重新拉、重新装，可能要几个小时：PR 里写明，挑没有长任务的时候合，见 [docs/deploy.md](docs/deploy.md)「基础镜像」。
 - Mac mini 的盘 228 GB，11-20、12-26 都写到只剩 1 GB。往上放大文件、跑写几个 GB 的任务之前，先看一眼 `df -h`。备份和正式库在同一块盘上，留 7 天；带迁移的提交上线一次就多备一份 2 GB，迁移凑着合。
 - 密钥在 Mac mini 的 `.env`。站内 LLM 代码默认 Grok，正式环境 11-10 起设了 `RESEARCH_LLM_PROVIDER=deepseek`，识图、译制、摘要、判断、打分、问库都走 DeepSeek、按量付费；换回 Grok 要 Zhilin 发话。问库全读默认用最高的思考档、快答默认低档，都是他定的，别为提速调低。见 [docs/llm.md](docs/llm.md)「LLM 凭证」。
 - 代理的 fake-ip 让容器里的 Stratechery、WordPress 图片 CDN、微信图床都解析成 `198.18.x.x`。外链图片「只连公网」的检查只给 `remote_images.PROXY_IMAGE_HOSTS` 里几个固定图床放行这一段，别整段放开；新图床下不来时见 [docs/ingest.md](docs/ingest.md)「外链图片」。
@@ -45,7 +45,7 @@
 ## 怎么协作
 
 - **信息都写进 PR 描述。** 为什么改、改了什么、上线后会发生什么（迁移、启动时的重算、要不要手动跑命令）、怎么核对生效、还剩什么没做。后来的 AI 从 PR 和这一页了解上下文，看不到你的对话。
-- 开工前看一眼 open 的 PR 和最近合并的 PR，避免两个 AI 改同一处（#56 和 #65 各自重写了同一批文件，冲突了 11 个）。大改动拆成能各自上线的小 PR，先合能独立上线的部分。
+- 开工前看一眼 open 的 PR 和最近合并的 PR，避免两个 AI 改同一处。大改动拆成能各自上线的小 PR，先合能独立上线的部分。
 - 先问 Zhilin 再做的：删找不回来的数据、明显花钱、密码账号和 `.env`、改网站用途或他看到的样子。技术上的取舍不用问，写进 PR（12-22 他说：「很多东西不需要先和我确认 除非必要」）。
 - 文档、PR、注释用中文。
 
@@ -110,6 +110,7 @@
 - 别拿 `article_mentions.depth` 的 `whole` 当「专门讲它」：一篇写到几家，几家都可能是 `whole`。问到的公司是不是这段的主角看 `retrieval.focus_share_factor`。
 - 段落讲没讲机制的分在 `chunk_mechanism`，检索页只查表、不调模型；乘进排序的系数是 `retrieval.MECHANISM_FACTOR`，要退回把四个数改成 1。
 - 判断「讲机制的」看原句那一段的分，对不上算不知道，别拿全篇最高分顶。「先读这几篇」只数写着这家公司的段落，每个来源先取前两篇再截总数。见 [docs/llm.md](docs/llm.md)「公司页上不调模型的几块」。
+- 公司页概览分生意、最近、原文三段：加东西先问它回答哪一段的问题，一句话只摆一处，见 [docs/llm.md](docs/llm.md)「概览怎么排的」。
 - 往公司页时间线上加每次请求都算的步骤，先拿上千条判断的公司（苹果、谷歌）量一遍：逐条两两比时打开一页要等十几秒。`tools/quality_eval/company_page_timing.py`。
 - 算法实验台的网站管理入口默认关闭，要接必须装配审核过的所有者认证，不能只开开关或信任代理头。
 

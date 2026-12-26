@@ -50,7 +50,7 @@
   .fl-head, .fl-row { grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 210px 210px 104px 44px; gap: 0 18px; }
 }
 
-/* 概览头一块「公司自述」：左边小标题，右边公司的原话，一处一行；窄屏小标题在上。 */
+/* 概览「公司自述」：左边小标题，右边公司的原话，一处一行；窄的时候小标题在上。 */
 .told { overflow: clip; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
 .told li + li { border-top: 1px solid var(--line-soft); }
 .told a { display: grid; gap: 3px 12px; padding: 12px 0; color: var(--ink-2); }

@@ -126,9 +126,9 @@ def test_timeline_on_company_page(conn, settings, monkeypatch):
     assert saved[1]["quote"] == "" and saved[1]["stance"] == "negative"
     with TestClient(create_app(settings)) as client:
         base = f"/companies/{company['id']}"
-        # 概览：这位作者现在怎么看，最近的判断不用翻页就在。三页的标签上写着判断有几条。
+        # 概览：这位作者怎么看，最近的判断不用翻页就在。三页的标签上写着判断有几条。
         overview = client.get(base).text
-        assert "现在怎么看" in overview and "腾讯的广告还有提价空间" in overview
+        assert "各位作者怎么看" in overview and "腾讯的广告还有提价空间" in overview
         assert 'id="views"' not in overview and 'class="company-articles"' not in overview
         assert f'href="{base}?tab=views"' in overview and f'href="{base}?tab=articles"' in overview
         # 判断一页：一条一行，点开有理由和推翻条件，「原文」落到那一段。

@@ -61,32 +61,43 @@ def test_stance_chart_draws_up_for_positive_and_down_for_negative():
     assert [(part["label"], part["count"]) for part in tally] == [("看好", 2), ("两面或中性", 2), ("看淡", 2)]
 
 
-def test_author_briefs_gives_cards_to_authors_who_said_enough():
+def test_author_briefs_gives_room_to_authors_who_still_talk_about_it():
     items = [
         _view(9, "2026-11-06", "mixed"),
         _view(8, "2026-10-20", "positive"),
         _view(7, "2026-10-15", "negative", author="李四"),
         _view(6, "2026-09-01", "positive"),
         _view(5, "2026-08-01", "positive"),
+        _view(14, "2026-05-30", "positive", author="赵六"),
+        _view(13, "2026-04-01", "positive", author="赵六"),
+        _view(12, "2026-03-01", "mixed", author="赵六"),
+        _view(11, "2026-02-01", "mixed", author="赵六"),
+        _view(10, "2026-01-01", "mixed", author="赵六"),
         _view(4, "日期不详", "positive", author="王小明"),
         _view(3, "日期不详", "mixed", author="王小明"),
         _view(2, "日期不详", "positive", author="王小明"),
     ]
-    brief = cb.author_briefs(items, cb.month_axis(items, "2026-11"))
-    # 图上这段时间说得多的在前。王小明三条都没日期：有卡片，但不画图。李四只有一条：占一行。
-    assert [row["name"] for row in brief["main"]] == ["方伟", "王小明"]
-    assert [row["name"] for row in brief["minor"]] == ["李四"]
-    fangwei, undated = brief["main"]
-    assert fangwei["chart"].startswith("<svg") and undated["chart"] == ""
-    assert brief["charted"] is True
+    axis = cb.month_axis(items, "2026-11")
+    brief = cb.author_briefs(items, axis)
+    # 李四只有一条，赵六半年没再说过，王小明的都没有日期：各占一行，写着一共几条、最近一次是哪天。
+    assert [row["name"] for row in brief["main"]] == ["方伟"]
+    assert [(row["name"], row["count"], row["last"]) for row in brief["minor"]] == [
+        ("赵六", 5, "2026-05-30"), ("李四", 1, "2026-10-15"), ("王小明", 3, "")]
+    fangwei, = brief["main"]
+    assert fangwei["chart"].startswith("<svg") and brief["charted"] is True
+    # 只有一位的多列一条。
     assert [item["article_id"] for item in fangwei["latest"]] == [9, 8, 6]
     assert (fangwei["first"], fangwei["last"], fangwei["count"]) == ("2026-08-01", "2026-11-06", 4)
-    assert (undated["first"], undated["last"]) == ("", "")
-    assert brief["total"] == 8
-    # 只有一位作者够一张卡时多列两条。
-    solo = cb.author_briefs([item for item in items if item["author"] == "方伟"], ["2026-10", "2026-11"])
-    assert len(solo["main"]) == 1 and len(solo["main"][0]["latest"]) == 4
-    # 谁都不够三条：每位都给一张卡，都不画图，图例也不用出。
+    assert brief["total"] == 13
+    # 赵六这个月又说了一条：两位各占一段，说得多的在前，一人两条。
+    both = cb.author_briefs([_view(15, "2026-11-20", "negative", author="赵六"), *items], axis)
+    assert [(row["name"], [item["article_id"] for item in row["latest"]]) for row in both["main"]] == [
+        ("赵六", [15, 14]), ("方伟", [9, 8])]
+    # 谁都半年没再说过：判断多的照样各占一段；没有日期的不画图。
+    quiet = cb.author_briefs([item for item in items if item["author"] in ("赵六", "王小明")], axis)
+    assert [(row["name"], bool(row["chart"])) for row in quiet["main"]] == [("赵六", True), ("王小明", False)]
+    assert (quiet["main"][1]["first"], quiet["main"][1]["last"]) == ("", "")
+    # 谁都不够三条：每位都占一段，都不画图，图例也不用出。
     two = [_view(1, "2026-11-01", "mixed"), _view(2, "2026-10-01", "mixed", author="李四")]
     few = cb.author_briefs(two, ["2026-11"])
     assert [row["name"] for row in few["main"]] == ["方伟", "李四"] and few["minor"] == []
@@ -268,30 +279,70 @@ def test_decorate_views_links_to_the_quoted_passage():
     assert items[1]["href"] == "/articles/2" and items[1]["quote_repeats"] is True and items[1]["detail"] is False
 
 
-def test_author_cards_keep_room_for_judgments_that_explain_the_business():
+def test_the_latest_ones_do_not_reach_back_for_years():
+    """上一条在八年前的，不为了凑够两条摆在一起；这段时间里一条都没有的，照列最近两条。"""
+    old = [_view(2, "2018-06-01", "positive"), _view(1, "2018-05-01", "positive")]
+    items = [_view(3, "2026-11-06", "mixed"), *old]
+    axis = cb.month_axis(items, "2026-11")
+    assert [item["article_id"] for item in cb.author_briefs(items, axis)["main"][0]["latest"]] == [3]
+    assert [item["article_id"] for item in cb.author_briefs(old, axis)["main"][0]["latest"]] == [2, 1]
+
+
+def test_judgments_that_explain_the_business_follow_the_theses():
+    """讲清生意怎么运转、还没归进论点的列在论点后面。归进去的、下面作者那里摆着的、一年以前的、没下判断的都不列。"""
     items = [
-        _view(9, "2026-11-06", "mixed"),
+        _view(20, "2026-11-20", "positive", author="李四", mechanism_score=2),
+        _view(9, "2026-11-06", "mixed", mechanism_score=2),
         _view(8, "2026-11-01", "positive"),
         _view(7, "2026-10-20", "positive", mechanism_score=1),
-        _view(6, "2026-09-01", "positive", mechanism_score=2),
-        _view(5, "2026-08-01", "positive", mechanism_score=2),
+        _view(6, "2026-09-01", "positive", mechanism_score=2, judgment="作者认为，补货一个月一次"),
+        _view(5, "2026-08-01", "neutral", mechanism_score=2),
         _view(4, "2026-07-01", "positive", mechanism_score=2),
-        _view(3, "2025-06-01", "positive", mechanism_score=2),
+        _view(3, "2026-06-01", "positive", mechanism_score=2),
+        _view(2, "2026-05-01", "positive", mechanism_score=2),
+        _view(1, "2025-06-01", "positive", mechanism_score=2),
     ]
-    brief = cb.author_briefs(items, cb.month_axis(items, "2026-11"))
-    card = brief["main"][0]
-    # 只有一位作者：最近四条换成最近四条加讲机制的两条，不重复；超过一年的不算。
-    assert [item["article_id"] for item in card["latest"]] == [9, 8, 7, 6]
-    assert [item["article_id"] for item in card["mechanism"]] == [5, 4]
-    two = items + [_view(20, "2026-11-02", "mixed", author="李四"), _view(21, "2026-10-02", "mixed", author="李四"),
-                   _view(22, "2026-09-02", "mixed", author="李四")]
-    brief = cb.author_briefs(two, cb.month_axis(two, "2026-11"))
-    fangwei = next(row for row in brief["main"] if row["name"] == "方伟")
-    lisi = next(row for row in brief["main"] if row["name"] == "李四")
-    assert [item["article_id"] for item in fangwei["latest"]] == [9, 8]
-    assert [item["article_id"] for item in fangwei["mechanism"]] == [6, 5]
-    # 没有讲机制的判断：照旧列最近三条。
-    assert [item["article_id"] for item in lisi["latest"]] == [20, 21, 22] and lisi["mechanism"] == []
+    thesis = {"key": "t1", "title": "补货快", "articles": [4]}
+
+    def loose(items):
+        return [item["article_id"] for item in cb.overview(items, [thesis], 7, "2026-11")["loose"]]
+
+    # 9、8、7 在作者那里；一位作者最多两条。李四一共就一条，下面占一行，已经写着了。
+    assert loose(items) == [6, 3]
+    page = cb.overview(items, [thesis], 7, "2026-11")
+    assert page["loose"][0]["said"] == "补货一个月一次" and page["mechanism"] == 8
+    # 采访里别人说的，「作者」不一定是他，照原样。
+    guest = {**items[4], "via": "方伟", "author": "王小明"}
+    assert cb.said(guest)["said"] == "作者认为，补货一个月一次"
+
+
+def test_the_newest_judgment_is_named_at_the_top():
+    """目录里「最近」那一行：近半年里下了判断的最新一条。只带月日，不是今年的写全；半年没人说过的没有这一行。"""
+    def newest(*items, last="2026-11"):
+        return cb.overview(list(items), [], 7, last)["newest"]
+
+    latest = newest(_view(3, "2026-11-20", "neutral"), _view(2, "2026-11-06", "mixed"), _view(1, "2026-10-01", "mixed"))
+    assert (latest["article_id"], latest["when"], latest["said"]) == (2, "11-06", "判断 2")
+    assert newest(_view(2, "2026-12-30", "mixed"), last="2027-01")["when"] == "2026-12-30"
+    assert newest(_view(2, "2026-05-30", "mixed")) is None and newest(_view(2, "日期不详", "mixed")) is None
+
+
+def test_theses_read_from_how_it_earns_to_what_it_is_worth():
+    """归论点的模型交回来的先后没有讲究：先摆怎么赚钱，再摆凭什么守得住，在变的随后，估值放最后。"""
+    titles = [
+        "新品会冲垮老店的生意", "三十倍PE已经不便宜", "渠道的壁垒正在被侵蚀", "门店网络别人难以复制", "利润主要靠抽成",
+        "海外的店开得很快",
+    ]
+    ordered = [thesis["title"] for thesis in cb.in_reading_order([{"title": title} for title in titles])]
+    assert ordered == [
+        "利润主要靠抽成", "门店网络别人难以复制",
+        "新品会冲垮老店的生意", "渠道的壁垒正在被侵蚀", "海外的店开得很快",  # 认不准的和在变的照原来的先后
+        "三十倍PE已经不便宜",
+    ]
+    # 「未来」说的不是没有，字母里夹着的 PE 不是市盈率。
+    for title, last in (("未来十年还是靠规模优势", False), ("CAPEX 高了反而难以复制", False), ("PE 降下来了", True)):
+        first, second = cb.in_reading_order([{"title": "海外的店开得很快"}, {"title": title}])
+        assert (second["title"] == title) is last, title
 
 
 def test_judgments_can_show_only_those_that_explain_the_business():
