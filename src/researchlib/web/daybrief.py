@@ -17,11 +17,11 @@ def _flat(text: str, limit: int = 90) -> str:
 
 
 def compose_day_brief(items: list[dict]) -> dict:
-    """items 需要 title、author，以及 summary 或 excerpt。"""
+    """items 需要 title、author，以及 summary 或 excerpt。另成一栏的（``bylines``）按栏目的名字单独分一组。"""
     grouped: dict[str, list[dict]] = {}
     order: list[str] = []
     for item in items:
-        author = item.get("author") or "未署名"
+        author = item.get("column") or item.get("author") or "未署名"
         if author not in grouped:
             grouped[author] = []
             order.append(author)
@@ -43,5 +43,5 @@ def compose_day_brief(items: list[dict]) -> dict:
     return {
         "sections": sections,
         "companies": companies[:8],
-        "authors": len(order),
+        "authors": len({item.get("author") or "未署名" for item in items}),
     }

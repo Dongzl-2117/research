@@ -346,12 +346,15 @@ def in_name(text: str, name: str) -> str:
 
 
 def credit(row: dict, source: Source | None) -> dict:
-    """页面上这条判断写谁说的。受访的人说的：author 是他，via 是登采访的作者。作者自己说的 via 是空的。"""
-    own = source.author if source else row["source_id"]
-    speaker = row.get("speaker") or ""
+    """页面上这条判断写谁说的。受访的人说的：author 是他，via 是登采访的作者。作者自己说的 via 是空的。
+
+    另成一栏的文章（``bylines.py``）写那一栏的名字，column 也是它；别的文章 column 是空的。
+    """
+    column, speaker = row.get("byline") or "", row.get("speaker") or ""
+    own = column or (source.author if source else row["source_id"])
     if not speaker:
-        return {"author": own, "via": "", "judgment": row["judgment"]}
-    return {"author": speaker, "via": own, "judgment": in_name(row["judgment"], speaker)}
+        return {"author": own, "via": "", "judgment": row["judgment"], "column": column}
+    return {"author": speaker, "via": own, "judgment": in_name(row["judgment"], speaker), "column": column}
 
 
 def credit_angles(angles: list[dict], said_by: dict) -> list[dict]:

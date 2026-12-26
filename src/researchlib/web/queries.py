@@ -184,7 +184,7 @@ def get_article(conn, article_id: int, source_ids: list[str]):
     row = conn.execute(
         """
         SELECT id, source_id, title, published_at, body_md, body_text, raw_meta, content_hash,
-               duplicate_of, ocr_hash
+               duplicate_of, ocr_hash, byline
         FROM articles
         WHERE id = %s AND source_id = ANY(%s)
         """,
@@ -1087,6 +1087,8 @@ def company_reading(
     每个来源只取前 per_source 篇再截 limit：页面每位作者只列两篇，以前先截 40 篇，苹果的前 40 篇全是
     Stratechery，别的作者一篇都排不进来。
     作者贴出来的 AI 研究报告（own_words）里的段落不数：苹果排第一的以前是 Thompson 贴的几份样例报告，82 段。
+    另成一栏、写公司多是说好的（bylines）段落折半算：这个来源别的文章讲得差不多，就先给别的。整栏不要的话，科大讯飞换上来
+    的两篇各只有两段讲到它（12-26 在正式库上比过）。
     """
     from researchlib.mechanism import PROMPT_VERSION, chunk_hash_sql
 
@@ -1099,11 +1101,12 @@ def company_reading(
     rows = conn.execute(
         f"""
         SELECT * FROM (
-        SELECT a.id, a.title, a.published_at, a.source_id, m.depth, k.mechanism_chunks, k.mechanism_ords,
+        SELECT a.id, a.title, a.published_at, a.source_id, a.byline, m.depth, k.mechanism_chunks, k.mechanism_ords,
                left(a.body_text, 2000) AS body_text, {_CLOCK_FIELDS},
                row_number() OVER (
                  PARTITION BY a.source_id
-                 ORDER BY k.mechanism_chunks DESC, a.published_at DESC NULLS LAST, a.id DESC
+                 ORDER BY k.mechanism_chunks * CASE WHEN a.byline = '' THEN 2 ELSE 1 END DESC,
+                          a.published_at DESC NULLS LAST, a.id DESC
                ) AS source_rank
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id AND {visible_sql("a")} AND {site_visible_sql("a")}
@@ -1128,7 +1131,7 @@ def company_reading(
     own = Counter(block["article_id"] for block in without_reports(conn, blocks))
     ranks: Counter[str] = Counter()
     picked = []
-    for row in sorted(rows, key=lambda row: -own[row["id"]]):
+    for row in sorted(rows, key=lambda row: -own[row["id"]] * (1 if row["byline"] else 2)):
         ranks[row["source_id"]] += 1
         if own[row["id"]] and ranks[row["source_id"]] <= per_source:
             picked.append({**row, "mechanism_chunks": own[row["id"]]})
@@ -1235,7 +1238,7 @@ def recent_viewed_companies(conn, source_ids: list[str], limit: int = 8) -> list
     return conn.execute(
         f"""
         WITH newest AS (
-          SELECT DISTINCT ON (v.company_id) v.company_id, v.article_id, a.published_at, a.source_id
+          SELECT DISTINCT ON (v.company_id) v.company_id, v.article_id, a.published_at, a.source_id, a.byline
           FROM company_views v JOIN articles a ON a.id = v.article_id
           WHERE {REAL_VIEW_SQL} AND {CURRENT_INPUT_SQL} AND a.source_id = ANY(%(sources)s)
             AND a.duplicate_of IS NULL AND {site_visible_sql('a')} AND {visible_sql('a')}

@@ -22,6 +22,15 @@ class SourceRejected(Exception):
 
 
 @dataclass(frozen=True)
+class Column:
+    """来源里另算一个名字的栏目（``bylines.py``）：文末贴的牌子上写着 sign，网站上写 name，note 是给读者的一句说明。"""
+
+    sign: str
+    name: str
+    note: str
+
+
+@dataclass(frozen=True)
 class Source:
     id: str
     name: str
@@ -48,6 +57,8 @@ class Source:
     called: tuple[str, ...] = ()
     # True：登采访，正文里标着谁在开口。公司判断写是谁说的，受访的人的话不记在作者名下（speakers.py）。
     interviews: bool = False
+    # 另成一栏的文章换个名字，和这个来源别的文章分开算（bylines.py）。
+    columns: tuple[Column, ...] = ()
 
 
 def load_sources(path: Path) -> list[Source]:
@@ -90,6 +101,7 @@ def load_sources(path: Path) -> list[Source]:
                 wechat_nickname=str(item.get("wechat_nickname") or "").strip(),
                 called=_names(item, "called", source_id),
                 interviews=item.get("interviews") is True,
+                columns=_columns(item, source_id),
             )
         )
     return sources
@@ -104,6 +116,16 @@ def _names(item: dict, key: str, source_id: str) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise ValueError(f"{source_id} 的 {key} 必须是名字列表")
     return tuple(str(name).strip() for name in value if str(name).strip())
+
+
+def _columns(item: dict, source_id: str) -> tuple[Column, ...]:
+    found = []
+    for one in item.get("columns") or []:
+        told = [str(one.get(key) or "").strip() for key in ("sign", "name", "note")] if isinstance(one, dict) else [""]
+        if not all(told):
+            raise ValueError(f"{source_id} 的 columns 每一项都要写 sign（牌子上的字）、name、note（给读者的说明）")
+        found.append(Column(*told))
+    return tuple(found)
 
 
 def _owner_ids(item: dict, source_id: str) -> tuple[str, ...]:

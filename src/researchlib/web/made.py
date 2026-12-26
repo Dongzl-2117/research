@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from markupsafe import Markup, escape
 
-from researchlib import ask_arrange, ask_forms, ask_quotes, ask_wait, quote_blocks, speakers
+from researchlib import ask_arrange, ask_forms, ask_quotes, ask_wait, bylines, quote_blocks, speakers
 from researchlib.ask import scope_json, written
 from researchlib.ask_model import DEPTH_FAST, DEPTH_FULL, FAST_EFFORT, default_choice, recorded_choice
 from researchlib.web import ask_home, queries
@@ -80,8 +80,10 @@ def block(conn, settings, sources, row: dict, *, whole: bool = False) -> dict:
     picked = [item for group in out["groups"] for item in group["items"]]
     voices = speakers.told_by(conn, [(item["article_id"], item["shown"].pieces) for item in picked], sources)
     credits = quote_blocks.credits(conn, [(item["article_id"], item["shown"].lines) for item in picked])
+    columns = bylines.names(conn, [item["article_id"] for item in picked if item["article_id"]])
     for item, (guest, alone), credit in zip(picked, voices, credits, strict=True):
-        item |= {"guest": guest, "alone": alone, "quoted": credit.label, "words": words(item["shown"], credit)}
+        item |= {"guest": guest, "alone": alone, "quoted": credit.label, "words": words(item["shown"], credit),
+                 "column": columns.get(item["article_id"], "")}
     out |= {
         "read": len(citations),
         "articles": len({item["article_id"] for item in citations if item.get("article_id")}),
