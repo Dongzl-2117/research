@@ -1637,6 +1637,32 @@ def test_a_product_named_only_in_passing_gets_that_passage(conn, site, settings)
     assert own("星星人") == own("星星人为什么这么可爱") == [star]
 
 
+def test_an_outside_company_gets_the_passage_that_names_it(conn, site, settings):
+    """「泡泡玛特 乐高」：没有专讲乐高的一处，公司讲对手、讲供应链的时候写到了，摆那一处。"""
+    does = "公司主要从事潮流玩具的设计和销售，盲盒放在自营门店里卖。"
+    makes = "玩具由外面的工厂代工，做好以后交给联邦快递送到各国的门店，园区里租给了几家start-ups，也通小火车。"
+    rival = "做玩具的公司越来越多，抢的是同一批客人和商场里的几个好位置，走得最近的对手有乐高和万代。"
+    fear = "国外的大公司看到这门生意赚钱，也会跟进来，孩之宝要是也做盲盒，公司的生意会难做。"
+    joint = "乐高和公司一起出过一套积木，两家的设计师合画，各卖各的。"
+    _annual_that_tells(site, 业务情况="\n\n".join((does, makes, joint)), 竞争力分析=f"{rival}\n\n{fear}")
+    site.crawl(conn)
+    year = "2025-12-31:FY"
+    told = [("生意", year, does), ("对手", year, rival), ("风险", year, fear), ("业务：供应链", year, makes)]
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, words)
+
+    _pick(conn, "泡泡玛特", *told)
+    for words in ("泡泡玛特 乐高", "泡泡玛特和乐高有什么区别", "泡泡玛特和乐高的竞争", "泡泡玛特 万代"):
+        assert own(words) == [rival], words
+    assert own("泡泡玛特 联邦快递") == own("泡泡玛特 FedEx") == [makes]
+    # 「start-ups」没写到 UPS；没问风险，讲风险的不拿；不是哪家公司的，照旧要一上来就讲它。
+    for words in ("泡泡玛特 UPS", "泡泡玛特 孩之宝", "泡泡玛特 小火车"):
+        assert not own(words), words
+    _pick(conn, "泡泡玛特", *told, ("业务：乐高", year, joint))
+    assert own("泡泡玛特 乐高") == [joint] and own("泡泡玛特 万代") == [rival]
+
+
 def test_a_charge_or_a_product_gets_the_passage_that_tells_of_it(conn, site, settings):
     """「泡泡玛特的特许权使用费」只问一笔钱，摆公司讲怎么赚钱时写到它的那一处；「LABUBU 怎么赚钱」，产品登记成了公司的
     别名，摆讲它的那一处，不摆整家公司的；「多少钱一个」先看公司怎么写价钱，没写的空着，不拿利润表顶。"""

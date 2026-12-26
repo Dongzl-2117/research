@@ -52,6 +52,11 @@ def test_a_name_is_known_only_as_a_whole():
     assert not products.known("淘宝店") and not products.known("云") and not products.known("腾讯")
 
 
+def test_an_outside_company_is_known_only_as_a_whole():
+    assert products.outside("fedex") == ["FedEx", "联邦快递"] and products.outside("华为")
+    assert not products.outside("华为手机") and not products.outside("外卖")
+
+
 def test_a_product_is_looked_up_the_way_the_filing_writes_it():
     """阿里巴巴的年报不写「阿里云」，写「云智能集团」。读者写的那种叫法也留着。"""
     (_start, _end, company, forms), = products.named("通义千问的战略")
