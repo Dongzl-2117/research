@@ -117,6 +117,20 @@ def test_a_plan_keeps_only_the_summary():
     assert found == ["回购股份金额：不低于人民币15亿元且不超过人民币30亿元", "回购股份价格：不超过1,887元/股"]
 
 
+@pytest.mark.parametrize("title", [
+    ["关于股东通过大宗交易方式转让股份计划的公告"],
+    # 标题长的印成两行，「增持……股份」和「计划」不在一块里。
+    ["关于控股股东以增持专项贷款和自有资金增持公司", "股份计划的公告"],
+])
+def test_a_plan_is_known_by_its_whole_title(title):
+    opening, pledge = front(title[0])[:-1], front("")[-1]
+    said = "因基金到期，样本投资拟减持不超过1,000,000股，自公告之日起3个月内实施。"
+    found = updates_cn.told([
+        *opening, *(h(line) for line in title[1:]), pledge, p("重要内容提示："), p(said),
+        p("一、本次计划的主要内容"), p("上一次的计划已于2024年6月实施完毕，增持金额约为2亿元。"), *BACK])
+    assert [one.text for one in found] == [said]
+
+
 def test_a_contract_copied_in_full_is_left_out():
     clause = "甲方应当按照约定的时间向乙方交付货物，乙方验收合格以后付款。"
     found = kept(
@@ -196,6 +210,13 @@ def test_a_buyback_shows_how_much_is_spent():
         "以集中竞价交易方式回购股份方案", p("● 回购股份用途：注销并减少注册资本"),
         p("● 回购股份金额：不低于人民币15亿元（含）且不超过人民币30亿元（含）"),
     )[1] == "回购股份金额：不低于人民币15亿元且不超过人民币30亿元"
+
+
+def test_a_sale_starts_from_who_sells():
+    assert named(
+        "股东通过大宗交易方式转让股份计划",
+        p("根据基金的合作协议，其面临到期退出安排，因此样本投资本次拟通过大宗交易方式减持不超过1,000,000股（含本数）。"),
+    )[1] == "样本投资本次拟通过大宗交易方式减持不超过1,000,000股"
 
 
 def test_the_sentence_that_talks_about_the_title_is_picked_and_the_price_follows():

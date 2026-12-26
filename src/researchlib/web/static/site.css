@@ -1282,6 +1282,8 @@ tbody tr:hover td { background: var(--accent-softer); }
 /* 小节名只占一行：有的文章拿「#」标了一整段话，切块时当成了小节名，卡片顶上铺满六行小字（审核 F15），全文放在 title 里。 */
 .item-heading { margin: 4px 0 0; overflow: hidden; color: var(--ink-4); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .item-summary { -webkit-line-clamp: 3; }
+/* 短帖自己的话，最多一百八十字：整条摆出来，在列表里就读完了。 */
+.item-own { display: block; }
 .item-points {
   margin: 6px 0 0;
   padding: 0 0 0 1.15em;

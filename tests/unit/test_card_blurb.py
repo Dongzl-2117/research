@@ -168,3 +168,18 @@ def test_old_stratechery_search_text_does_not_open_with_the_hidden_feed_address(
     # 只有归档头、没有正文：给空串，不拿占位当摘录。
     only = "Widget TV\nrsslink: https://stratechery.example/feed/?key=example-secret\n"
     assert argumentative_excerpt(only, title="Widget TV") == "" and opening_excerpt(only, title="Widget TV") == ""
+
+
+def test_a_picture_line_is_not_the_opening():
+    """星球导出时图片占一行「图片」：卡片不摆这两个字。"""
+    body = "「图片」\n\n[图片]\n\n样本咖啡的店长比配方重要，配方谁都抄得走。"
+    assert opening_excerpt(body, title="聊聊样本咖啡") == "样本咖啡的店长比配方重要，配方谁都抄得走。"
+    assert opening_excerpt("「图片」\n", title="聊聊样本咖啡") == ""
+
+
+def test_a_title_on_two_lines_is_not_said_twice():
+    """标题里换了行的（两句并列的话），正文开头那一遍照样认得出来。"""
+    body = "店长 配方\n\n哪个更重要，看开到第一百家的时候谁还在。"
+    for title in ("店长\n配方", "店长 配方"):
+        assert opening_excerpt(body, title=title) == "哪个更重要，看开到第一百家的时候谁还在。"
+        assert argumentative_excerpt(body, title=title) == "哪个更重要，看开到第一百家的时候谁还在。"
