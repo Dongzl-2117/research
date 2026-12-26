@@ -26,7 +26,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from functools import cache, cached_property, partial
+from functools import cache, cached_property, partial, reduce
 from itertools import chain, islice, pairwise, tee
 from operator import itemgetter
 from os.path import commonprefix
@@ -94,6 +94,7 @@ from researchlib.filings.chapter import LOOSELY, described, introducing
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.split import BUSINESS as BY_BUSINESS
 from researchlib.filings.subjects import EARNING, RISKS, RIVALS, Subject
+from researchlib.filings.that_time import Window, window
 from researchlib.filings.topic import (
     CAUSE,
     TOLD,
@@ -106,6 +107,8 @@ from researchlib.filings.topic import (
     listed,
     metrics,
     named,
+    numbers,
+    reports,
     telling,
     turned,
     written,
@@ -294,6 +297,7 @@ class Query:
     number: bool = False  # 问的是一个数（query_words.a_number）
     sentence: str = ""  # 按意思找、给小模型读的是另一句（query_words.in_figures），空的照 raw
     trades: deeds.Asked | None = None  # 问一个人自己买了、卖了、拿着什么，或者为什么没有（deeds）
+    that_time: Window | None = None  # 问公司哪一期的数，写那一期的文章是什么时候登的，检索页先认好（_that_time）
 
     @property
     def content_terms(self) -> list[Term]:
@@ -983,8 +987,8 @@ def analyze(
         if match.group(1) and match.group(1) not in excludes:
             excludes.append(match.group(1))
     text = exclude_pattern.sub(" ", text)
-    # 「方伟怎么看好公司」当「方伟 好公司」切。
-    text = query_words.LOOKS.sub(" ", text)
+    # 「方伟怎么看好公司」当「方伟 好公司」切，「最近一季云收入」当「云收入」切。
+    text = query_words.THIS_QUARTER.sub(" ", query_words.LOOKS.sub(" ", text))
     # 问两样东西有什么不一样的，读者写的是哪个词；None 是没问。
     differs: list[str] | None = None
     if query_words.VERSUS.search(text):
@@ -1712,6 +1716,32 @@ def asked_filings(
     return found, [article for article in _filings_of(conn, ids, within, papers=papers) if found.fits(article["title"])]
 
 
+def _that_time(
+    conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict],
+) -> Window | None:
+    """问的是公司哪一期的数、哪一份财报：写那一期的文章是什么时候登的（filings.that_time）。没问这个的是 None。"""
+    ids = [int(company["id"]) for company in query.companies] or ([scope.company_id] if scope.company_id else [])
+    if not ids or query.author_intent:
+        return None
+    said = _said(query, company_rows)
+    found = asked(said, _today()) or (asked(f"{said} 财报", _today()) if plain.asks_a_number(said) else None)
+    if found is None or not found.timely:
+        return None
+    filed: dict[int, list[tuple[str, date]]] = {number: [] for number in ids}
+    for row in conn.execute(
+        """
+        SELECT m.company_id, a.title, a.raw_meta->>'period_end' AS ended
+        FROM articles a JOIN article_mentions m ON m.article_id = a.id AND m.company_id = ANY(%s)
+        WHERE a.source_id = ANY(%s) AND a.raw_meta->>'period_end' IS NOT NULL
+        ORDER BY a.raw_meta->>'period_end' DESC, a.id DESC
+        """,
+        (ids, sorted(official)),
+    ):
+        filed[row["company_id"]].append((row["title"], date.fromisoformat(row["ended"])))
+    each = [one for held in filed.values() if (one := window(found, held, _today()))]
+    return reduce(Window.joined, each) if each else None
+
+
 def _whose(query: Query, scope: Scope, official: frozenset[str]) -> tuple[list[int], Scope]:
     """问的是哪几家公司，在公司自己的哪些文件里找。没点公司、点了作者、只在一篇里找的，是空的。"""
     ids = [int(company["id"]) for company in query.companies] or ([scope.company_id] if scope.company_id else [])
@@ -1988,6 +2018,13 @@ def in_its_words(
     query = asks[0]
     said = _unnamed(query.raw, company_rows)
     own = _one_answers(conn, query, said, scope, official, general=general, product=_by_product(query, company_rows))
+    # 「Meta 除了广告还有什么收入」要的是一块一块的，报总收入的那一句答不上。
+    number = again and plain.asks_a_number(said) and not sentence.asks_price(said) and not (
+        mix.mentioned(said) and not mix.besides(said).strip())
+    if number and own == [] and (query.that_time or query.number):
+        # 说了是哪一期的、问多少的，要的就是那个数，先找它：「微软上一季云增长多少」，讲云怎么赚钱的那一处答不上。
+        own = [replace(one, leads=not one.loosely)
+               for one in _the_number(conn, query, said, scope, official, company_rows)]
     if again and (own == [] or own and own[0].passing):
         for things in _things_in(conn, query, said, company_rows):
             shortly = analyze(conn, f"{query.companies[0]['name_zh']} {things}", (), company_rows=company_rows)
@@ -2000,7 +2037,7 @@ def in_its_words(
             if found and not found[0].passing:
                 return found
             own = own or found
-    if again and own == [] and plain.asks_a_number(said) and not sentence.asks_price(said):
+    if number and own == []:
         own = _the_number(conn, query, said, scope, official, company_rows)
     if again and own == [] and (fee := business.fee(said)):  # 「美团抽成多少」没报这个数，说了是谁付、按什么付
         own = _kept_about(conn, query.companies[0], named([(1.0, [fee])], fee), said,
@@ -2059,7 +2096,7 @@ def _one_answers(
     哪样产品（_by_product）。"""
     subjects = business.asked(said)
     if mix.mentioned(said) and not mix.besides(said).strip():
-        return _money_from(conn, _papers_of(conn, query.companies, scope, official))
+        return _money_from(conn, _papers_of(conn, query.companies, scope, official), asked=True)
     if plain.asks_a_number(rest := _besides(said, subjects)):
         # 问的是财报里报的一个数（「星巴克 员工」「摩根大通 净利息收入」）：挑好存着的原话里有专讲它的一处才摆。
         # 「Azure 增长」问的是增长，讲 Azure 按什么收钱的答不上。
@@ -2306,13 +2343,19 @@ def _the_number(
         return []
     lines = own.quotes or (own.near,)
     if not is_chinese(as_filed(own.peak.body)) and not all(map(filing_row, lines)):
-        return []
+        # 英文的只摆报了这个数的那一句，后面几句读者不一定看。少找了一样的，报的是另一个数：「山姆会员续费率」没写
+        # 续费率，剩下的「山姆会员」找来的是会员费收入。
+        asked = own.groups or _part(query, said)
+        if within and (own.loosely or own.score < TOLD or not all(reports(line, asked, said) for line in lines)):
+            return []
+        own = replace(own, quotes=lines, near="")
     if asks_why(query.raw):
         return [own] if any(CAUSE.search(line) for line in lines) else []
     if not within:  # 只问收入、利润的，摆的是主要数字
         return [own]
-    told = [line.casefold() for line in lines if any(map(str.isdigit, line))]
-    asked = [forms for _weight, forms in metrics(_part(query, said))]
+    told, part = [line.casefold() for line in lines if any(map(str.isdigit, line))], _part(query, said)
+    # 「阿里云毛利率多少」没报，找来的是讲它收入的一句。
+    asked = [forms for _weight, forms in (numbers(part) if own.loosely else metrics(part))]
     if not told or not asked and own.score < TOLD:
         return []
     return [own] if all(any(form.casefold() in line for form in forms for line in told) for forms in asked) else []
@@ -2493,11 +2536,12 @@ def _quoted(
     return out
 
 
-def _money_from(conn, articles: Sequence[dict]) -> list[Fragment]:
-    """收入从哪几块业务来的那几行（filings.mix），一家一段：最近一份分开讲了的财报。articles 新的在前。"""
+def _money_from(conn, articles: Sequence[dict], *, asked: bool = False) -> list[Fragment]:
+    """收入从哪几块业务来的那几行（filings.mix），一家一段：最近一份分开讲了的财报。articles 新的在前。asked：问的就是
+    有哪几块。"""
     reports = [article for article in articles if not series(article["title"])[1]]
     splits = {one.id: split for one in books.load(conn, article_ids=[article["id"] for article in reports])
-              if mix.tells(split := one.split(BY_BUSINESS))}
+              if mix.tells(split := one.split(BY_BUSINESS), asked=asked)}
     out: dict[str, Fragment] = {}
     for article in reports:
         name = title_parts(article["title"])[0]
@@ -2614,6 +2658,7 @@ def _filings_ahead(
     ahead = _lately(query, found, groups, chunks.values(), len(wanted))
     if all(one.score < TOLD for one in ahead):  # 「腾讯财报 游戏占多少」，腾讯没说占几成，说了收入多少
         ahead = fewer(plain.sold(groups)) or ahead
+    loosely = not ahead
     # 「阿里巴巴财报 云毛利率」，没报这个数的，看它怎么讲这块业务。
     ahead = ahead or fewer(plain.things(groups))
     # 「格力财报 渠道改革」，看它怎么讲渠道；「京东财报 外卖补贴」，没有一句写了补贴，看它怎么讲外卖。
@@ -2626,7 +2671,7 @@ def _filings_ahead(
     if not ahead and (results.names(groups) or 0 < len(metrics(groups)) < len(groups)):
         # 「京东财报 收入 毛利率」：毛利率哪一份都没写，收入每份都报。
         return [_opening(chunks[article["id"]]) for article in wanted if chunks.get(article["id"])], True
-    shown = [one.shown for one in ahead]
+    shown = [replace(one.shown, loosely=loosely) for one in ahead]
     if groups and not asks_why(query.raw) and not plain.asks_a_number(_unnamed(query.raw, company_rows)):
         # 「京东财报 物流」，先看它怎么讲这门生意，再看这一期的数。港股讲业务的几章在年报里，业绩公告里没有。
         _found, articles = asked_filings(conn, query, scope, official, company_rows, papers=(ANNUAL,))
@@ -2637,8 +2682,8 @@ def _filings_ahead(
         own = [*(one for company in _whom(query, scope, company_rows) if company["name_zh"] not in chinese
                  for one in _kept_about(conn, company, groups, found.part, articles, moves=False)), *own]
         if own:
-            shown = []
-            for one in (*own, *(one.shown for one in ahead if one.score >= TOLD)):
+            now, shown = [had for one, had in zip(ahead, shown, strict=True) if one.score >= TOLD], []
+            for one in (*now, *own) if found.latest else (*own, *now):  # 「最新一季财报 游戏」先看这一期的
                 if all((one.article_id, one.peak.ord) != (had.article_id, had.peak.ord) for had in shown):
                     shown.append(one)
     return shown, True
@@ -4063,12 +4108,15 @@ def score_rows(
             mult *= factors.get(None if his and mechanism == 0 else mechanism, 1.0)
         age = _age_days(row.get("published_at"), now=context.as_of)
         lately = RECENT if query.recent else TODAY if query.today else None
-        if lately and age is not None:
+        then = query.that_time if filed is None else None
+        if then is not None:
+            mult *= THAT_TIME if then.covers(row.get("published_at"), text) else OTHER_TIMES
+        elif lately and age is not None:
             oldest, newer, days = lately
             mult *= oldest + newer * math.exp(-age / days)
         if filed is not None:
             mult *= filing_factor(query, body, row.get("published_at"), newest.get(series(title)), tables=tables)
-        if query.years:
+        if query.years and then is None:
             # 财报按报告期算年份：2025 年的年报是 2026 年 3 月发的。
             years = filed[1] if filed is not None else (_year_of(row.get("published_at")),)
             if years != (None,):
@@ -4187,6 +4235,9 @@ ACTING = 1.2
 # 过多少天多出来的只剩三成七。
 RECENT = (0.55, 0.9, 400)
 TODAY = (0.8, 0.35, 900)
+# 问公司哪一期的数的（Query.that_time），写那一期的文章多乘多少，别的时候写的打几折：「三季度赚了多少」，2022 年写三季度
+# 的那一段字字都对得上，说的是另一年。
+THAT_TIME, OTHER_TIMES = 1.6, 0.6
 # 问两样东西有什么不一样的，「区别、不同、差别、不一样」这一组词的分量。把两家放在一起讲的，常常一个字不提「不同」，
 # 别处顺口写着「不同」的倒很多：算足（1）时「开市客和山姆」第一页丢掉讲毛利、会员费差在哪里的三段；不到 0.1，
 # 「茅台和五粮液」当面问当面答的那段掉到第八。10 组对比的问法、五种分量在正式库上逐段读过，这个数最好。
@@ -4903,6 +4954,7 @@ def search_articles(
         return SearchResult(0, 0, [], [], query, {})
     official = official_ids(sources)
     query.papers = _papers_wanted(conn, query, effective, official, company_rows)
+    query.that_time = _that_time(conn, query, effective, official, company_rows)
     sought = _about_business(query, effective)
     meant = _meant(sought, scope, effective)
     if not sought.overview and embeddings.ready(conn):
@@ -5138,6 +5190,8 @@ class Fragment:
     said: str = ""  # 靠哪一句短句找来的（_told_elsewhere），空的是直接找到的
     answer: bool = False  # 投资者正好问的就是它，公司答的（_when_asked）
     passing: bool = False  # 公司讲别的业务时写到了问的那样产品（_kept_about），有别的就不用
+    leads: bool = False  # 问的就是这个数（_the_number），摆在第一段
+    loosely: bool = False  # 问的几样财报没写全，少找了一样（_filings_ahead）
 
     @property
     def first(self) -> int:
@@ -5807,6 +5861,7 @@ def search_fragments(
         return FragmentResult([], 0, 0, [], query, {}, effective)
     official = official_ids(sources)
     query.papers = _papers_wanted(conn, query, effective, official, company_rows)
+    query.that_time = _that_time(conn, query, effective, official, company_rows)
     sought = _about_business(query, effective)
     meant = _meant(sought, scope, effective)
     if not sought.overview and embeddings.ready(conn):
@@ -5865,7 +5920,7 @@ def search_fragments(
             early(query, meant.raw, listed[:limit])
         # 第一页摆到了没写到它的，写到它的就都摆出来了；问哪一年、最近的，要看什么时候说的，短句不管时间。
         short = any(fragment.aside for fragment in listed[:limit])
-        dated = query.years or query.recent
+        dated = query.years or query.recent or query.that_time
         if told and semantic and not (short or dated or filings_wanted(query, effective, official)):
             extra = _told_elsewhere(conn, sources, query, meant.raw, within, listed[:limit])
             taken = {(one.article_id, one.first) for one in extra}

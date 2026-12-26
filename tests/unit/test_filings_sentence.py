@@ -125,6 +125,7 @@ def test_a_price_is_looked_up_the_way_the_company_writes_about_it(said, cut, thi
 @pytest.mark.parametrize(("said", "cut", "things"), [
     ("  多少钱一个月", "多少/r 钱/n 一个/m 月/n", ["价格", "定价"]),
     ("   会员一年多少钱", "会员/n 一/m 年/q 多少/r 钱/n", ["会员", "价格", "定价"]),
+    ("   会员费多少钱", "会员费/n 多少/r 钱/n", ["会员费", "会员", "价格", "定价"]),
     ("    一个多少钱", "一个/m 多少/r 钱/n", ["价格", "定价"]),
     # 公司怎么给别的东西定价，答不上学习机卖多少钱。
     ("   学习机卖多少钱", "学习机/n 卖/v 多少/r 钱/n", ["学习机"]),
@@ -139,7 +140,8 @@ def test_how_much_a_product_costs_is_not_answered_with_how_others_are_priced():
     assert sentence.things("积木城卖多少钱", cut, ours=[(0, 3)]) == ["积木城"]
 
 
-@pytest.mark.parametrize("said", ["一年赚多少钱", "一个月能赚多少钱", "花了多少钱", "一共多少钱", "一年烧多少钱"])
+@pytest.mark.parametrize("said", [
+    "一年赚多少钱", "一个月能赚多少钱", "花了多少钱", "一共多少钱", "一年烧多少钱", "研发费多少钱"])
 def test_how_much_it_makes_or_spends_is_not_a_price(said):
     assert not sentence.asks_price(said)
 

@@ -9,6 +9,7 @@ import pytest
 from researchlib.query_words import (
     KEEP_TYPES,
     LOOKS,
+    THIS_QUARTER,
     VERSUS,
     Piece,
     a_number,
@@ -582,6 +583,18 @@ def test_asking_whether_is_not_what_to_look_for(typed, left):
 ])
 def test_what_follows_how_do_you_see_is_cut_on_its_own(typed, left):
     assert LOOKS.sub(" ", typed) == (left or typed)
+
+
+@pytest.mark.parametrize(("typed", "left"), [
+    ("示例最近一季云收入增长多少", "示例 云收入增长多少"), ("示例上一季度毛利率", "示例 毛利率"),
+    ("示例这个季度的收入", "示例 的收入"), ("示例上个季 云", "示例  云"),
+    # 说的是第几季度的、财报这份文件的、过节的，不动。
+    ("示例一季度云收入", None), ("示例第三季度收入", None), ("示例最近一季报", None), ("示例本季节", None),
+    ("示例近三季的收入", None),
+])
+def test_which_quarter_it_is_now_is_not_what_to_look_for(typed, left):
+    """「最近一季云收入」不去掉「最近一季」，切出来的是「季云」。"""
+    assert THIS_QUARTER.sub(" ", typed) == (left or typed)
 
 
 def test_a_question_that_is_nothing_but_the_way_of_asking_keeps_its_words():

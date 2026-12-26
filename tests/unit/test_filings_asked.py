@@ -26,7 +26,7 @@ def fitting(text: str, titles) -> list[int]:
 
 @pytest.mark.parametrize("text", [
     " 的护城河", " 业绩", " 业绩会说了什么", " 财报季怎么看", "今年报税 ", "集中报道 ", " earnings call",
-    " 三季度毛利率",
+    " 三季度毛利率", " 业绩为什么变好", "业绩怎么样才算好 ", " 刚发力做的外卖",
 ])
 def test_other_questions_are_left_alone(text):
     assert asked(text, TODAY) is None
@@ -70,6 +70,12 @@ def test_other_questions_are_left_alone(text):
     (" 2024年和2025年的年报", CN, [3, 4]),
     (" 近10年财报", CN, [0, 1, 2, 3, 4, 5]),
     (" 2027财年 财报", US, [0]),
+    # 说财年的，看标题打头的那一年：「2027财年第一季度（截至2026年9月）」不是 2026 财年。
+    (" 2026财年 财报", US, [1]), (" FY26 财报", US, [1]), (" 2026年 财报", US, [0, 1]),
+    # 「业绩」前面写着哪一期的。
+    (" Q3业绩", HK, [0]), (" 2026Q1 业绩", HK, [2]), (" 2025业绩", HK, [3]),
+    # 刚登出来的，就是最近那一份；没说是哪一期。
+    (" 刚发的财报", HK, [0, 1, 2, 3]), (" 刚公布的业绩", HK, [0, 1, 2, 3]), (" 业绩怎么样", HK, [0, 1, 2, 3]),
     (" 2019年年报", CN, []),
 ])
 def test_which_filings_a_question_means(text, titles, places):
@@ -127,6 +133,7 @@ def test_the_right_one_of_two_that_both_fit(text, title):
 
 
 @pytest.mark.parametrize("text", [
+    " 刚发的财报", " 刚刚公布的业绩", " 业绩怎么样", " 业绩好吗",
     " 最新财报", " 最近的财报", " 财报解读", "分析一下 最近的财报", " 最新财报讲了什么", "总结一下 三季报的要点",
     "对比 和 最近的财报", "帮我看看 的年报有没有值得注意的地方", " 上个季度的业绩怎么样", " 今年的业绩怎么样",
 ])
@@ -170,6 +177,17 @@ def test_what_happened_around_the_day_it_came_out():
 def test_whether_a_period_was_named():
     assert asked(" 三季报 分红", TODAY).dated and asked(" 2025年财报 分红", TODAY).dated
     assert not asked(" 财报 分红", TODAY).dated and not asked(" 最新财报 分红", TODAY).dated
+
+
+@pytest.mark.parametrize(("text", "timely"), [
+    (" 三季报 分红", True), (" 2025年财报 分红", True), (" 最新财报 分红", True), (" 刚发的财报 分红", True),
+    (" 上半年业绩", True), (" 去年的财报", True), (" 业绩怎么样", True),
+    (" 财报 分红", False), (" 年报 分红", False), (" 季报 分红", False), (" 历年财报 分红", False),
+    (" 近三年年报 分红", False),
+])
+def test_whether_it_is_about_one_moment(text, timely):
+    """说了哪一年、哪一季、最近一期的，要的是写那时候的文章。光说「年报」「季报」是在说哪一种文件。"""
+    assert asked(text, TODAY).timely is timely
 
 
 @pytest.mark.parametrize(("text", "longer"), [
