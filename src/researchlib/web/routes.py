@@ -33,7 +33,8 @@ from researchlib.feedback import citation_hash
 from researchlib.filings import books, in_chinese, in_their_words, is_filing, is_official, on_theses
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
-from researchlib.filings.article import to_html as filing_html
+from researchlib.filings.page import contents as filing_contents
+from researchlib.filings.page import to_html as filing_html
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
 from researchlib.ingest.archive import DOCUMENT_TREE_KINDS
@@ -1162,7 +1163,7 @@ def _filing_view(request: Request, conn, article, source, sources):
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
                        "web": meta.get("market") == "us", "paper": meta.get("paper") or "", "shelf": shelf,
-                       "company": company},
+                       "company": company, "contents": filing_contents(parts)},
             "same_period": after_report(
                 conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],
             "quoted": quoted,

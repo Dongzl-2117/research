@@ -24,15 +24,15 @@
   </div>
   {% if rows %}
   <div class="fl-table">
-    <div class="fl-head" aria-hidden="true"><span>公司</span><span>最近一期</span><span class="fl-figure"><b>收入</b><span>同比</span></span><span class="fl-figure"><b>净利润</b><span>同比</span></span><span>发布</span><span class="fl-count">一共</span></div>
+    <div class="fl-head" aria-hidden="true"><span>公司</span><span>最近一期</span><span class="fl-figure"><b>收入</b><span>同比</span></span><span class="fl-figure"><b>净利润</b><span>同比</span></span><span>发布</span><span class="fl-open">整份财报</span></div>
     <ol class="fl-rows">
       {% for row in rows %}
       <li class="fl-row" data-name="{{ row.filter }}">
         <a class="fl-name" href="{{ row.href }}"><b>{{ row.name }}</b><span class="ticker">{{ row.ticker }}</span></a>
-        <a class="fl-period" href="{{ row.newest }}">{{ row.period }}</a>
+        <span class="fl-period">{{ row.period }}</span>
         <span class="fl-figures">{{ figure(row.revenue, "fl-figure") }}{{ figure(row.net, "fl-figure") }}</span>
         <time class="fl-date num" datetime="{{ row.date }}">{{ row.date[5:] if row.date[:4] == rows[0].date[:4] else row.date }}</time>
-        <span class="fl-count"><span class="num">{{ row.count }}</span> 份</span>
+        <a class="fl-open" href="{{ row.newest }}" aria-label="看{{ row.name }}{{ row.period }}的整份财报">看整份</a>
       </li>
       {% endfor %}
     </ol>

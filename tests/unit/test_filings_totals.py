@@ -3,8 +3,9 @@
 import pytest
 
 from researchlib.filings.accounts import item
-from researchlib.filings.article import make_chunks, parse, plain_text, spots_of, table_lines, to_html
+from researchlib.filings.article import make_chunks, parse, plain_text, spots_of, table_lines
 from researchlib.filings.glossary import as_filed
+from researchlib.filings.page import to_html
 from researchlib.filings.totals import named
 
 COLUMNS = ("", "附注", "2026年", "2025年")
@@ -104,15 +105,17 @@ BODY = """## 综合财务状况表
 """
 
 
-def test_the_name_goes_into_the_passage_and_nowhere_else():
-    """文章页、列表摘录照原件；段落里写在〔〕里，摘原话的时候去掉。从段落点进来，标出来的还是那一行。"""
+def test_the_name_is_marked_as_ours_wherever_it_shows():
+    """段落里写在〔〕里，摘原话的时候去掉；文章页上是浅色小字；列表摘录照原件。从段落点进来，标出来的还是那一行。"""
     parts = parse(BODY)
     chunk, = make_chunks(parts)
     line = "〔流动资产合计〕：2026年6月30日 1,100；2025年12月31日 970"
     assert line in chunk.text.split("\n") and item(line) == "流动资产合计"
     assert as_filed(chunk.text) == chunk.text.replace("〔流动资产合计〕：", "")
     assert "〔第 9 页〕" in as_filed(chunk.text)
-    assert "〔流动" not in plain_text(parts) + to_html(parts)
+    page = to_html(parts)
+    assert "〔流动" not in plain_text(parts) + page and "流动资产合计" not in plain_text(parts)
+    assert '<td> <small class="filing-zh" lang="zh-CN">流动资产合计</small></td>' in page
     table = next(index for index, part in enumerate(parts) if part.kind == "t")
     assert (table, 3) in spots_of(parts, [chunk.text])
     assert table_lines(parts[table])[3] == (3, "2026年6月30日 1,100；2025年12月31日 970")

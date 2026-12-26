@@ -16,38 +16,41 @@
 .fl-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; align-items: baseline; padding: 11px 14px; }
 .fl-row + .fl-row { border-top: 1px solid var(--line-soft); }
 .fl-row:hover { background: var(--accent-softer); }
-/* 整行点开这家公司的财报；报告期、两个数各去各的地方，浮在上面。 */
+/* 整行点开这家公司的财报一栏；「看整份」打开最近一期的全文，两个数各去各的那一段，浮在上面。 */
 .fl-name::after { content: ""; position: absolute; inset: 0; }
-.fl-period, .fl-figures a { position: relative; z-index: 1; }
+.fl-open, .fl-figures a { position: relative; z-index: 1; }
+.read-whole, a.fl-open { display: inline-flex; align-items: center; justify-content: center; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 999px; background: var(--accent-softer); color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
+.read-whole:hover, a.fl-open:hover { border-color: var(--accent); background: var(--accent-soft); }
 .fl-name b { color: var(--ink); font-size: 15.5px; font-weight: 600; }
 .fl-name .ticker { margin-left: 8px; color: var(--ink-4); font-size: 11.5px; }
 .fl-row:hover .fl-name b { color: var(--accent); }
-.fl-date { grid-row: 1; grid-column: 2; color: var(--ink-4); font-size: 12.5px; white-space: nowrap; }
-.fl-period { grid-column: 1 / -1; justify-self: start; color: var(--accent-ink); font-size: 13.5px; }
-.fl-period:hover, a.fl-figure:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.fl-figures { display: flex; flex-wrap: wrap; gap: 2px 18px; grid-column: 1 / -1; }
+.fl-date { grid-row: 1; grid-column: 2; justify-self: end; color: var(--ink-4); font-size: 12.5px; white-space: nowrap; }
+.fl-period { grid-column: 1; color: var(--ink-3); font-size: 13.5px; }
+a.fl-figure:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.fl-figures { display: flex; flex-direction: column; gap: 2px 18px; grid-column: 1; }
+@media (min-width: 600px) { .fl-figures { flex-flow: row wrap; } }
+a.fl-open { grid-row: 2 / span 2; grid-column: 2; align-self: end; height: 34px; padding: 0 15px; font-size: 13.5px; }
 .fl-figure { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .fl-figure b { color: var(--ink); font-size: 14.5px; font-weight: 600; }
-.fl-count { display: none; }
 
 @media (min-width: 860px) {
-  .fl-head, .fl-row { grid-template-columns: minmax(96px, 1fr) minmax(108px, 1fr) 184px 190px 88px 38px; gap: 0 12px; align-items: center; padding: 0 16px; }
+  .fl-head, .fl-row { grid-template-columns: minmax(96px, 1fr) minmax(104px, 1fr) 176px 180px 84px 72px; gap: 0 10px; align-items: center; padding: 0 16px; }
   .fl-head { display: grid; height: 36px; border-bottom: 1px solid var(--line); background: var(--bg-sunk); color: var(--ink-4); font-size: 12px; }
   .fl-row { min-height: 46px; padding-block: 6px; }
   .fl-name { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
   .fl-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fl-name .ticker { margin: 0; }
-  .fl-period, .fl-date { grid-row: auto; grid-column: auto; }
+  .fl-period, .fl-date { grid-row: auto; grid-column: auto; justify-self: start; }
   .fl-date, .fl-head > span:nth-child(5) { padding-left: 8px; }
   .fl-figures { display: contents; }
   .fl-figure { display: grid; grid-template-columns: minmax(0, 1fr) 86px; gap: 8px; justify-items: end; }
   .fl-head .fl-figure b { color: inherit; font-size: inherit; font-weight: 400; }
   .fl-figure .fig-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .fl-count { display: block; justify-self: end; color: var(--ink-4); font-size: 12.5px; white-space: nowrap; }
-  .fl-head .fl-count { font-size: inherit; }
+  .fl-open { justify-self: end; white-space: nowrap; }
+  a.fl-open { grid-row: auto; grid-column: auto; align-self: center; height: 30px; padding: 0 12px; font-size: 13px; }
 }
 @media (min-width: 1160px) {
-  .fl-head, .fl-row { grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 210px 210px 104px 44px; gap: 0 18px; }
+  .fl-head, .fl-row { grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 206px 206px 100px 76px; gap: 0 16px; }
 }
 
 /* 概览头一块「公司自述」：左边小标题，右边公司的原话，一处一行；窄屏小标题在上。 */
@@ -124,6 +127,17 @@ a.fb-name:hover { color: var(--accent); }
 .argue-filing small { color: var(--ink-4); font-size: 12px; white-space: nowrap; }
 .argue-en { overflow: hidden; grid-column: 2; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 
+/* 公司页「财报」：最上面打开最近一份的全文。 */
+.newest { display: flex; margin-top: 18px; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.newest > div { flex: 1 1 240px; min-width: 0; }
+.newest h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.4; }
+.newest h2 a { color: var(--ink); }
+.newest h2 a:hover { color: var(--accent); }
+.newest p { margin: 4px 0 0; color: var(--ink-3); font-size: 13.5px; line-height: 1.6; }
+.newest .read-whole { flex: none; height: 42px; padding: 0 22px; border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); font-size: 15px; }
+.newest .read-whole:hover { background: var(--accent-ink); }
+@media (max-width: 599px) { .newest .read-whole { width: 100%; } }
+
 /* 公司页「财报」：几年的数。窄屏横着滑，项目那一列不动。 */
 .fy-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
 .fy-table { width: 100%; border-collapse: separate; border-spacing: 0; }
@@ -146,7 +160,8 @@ a.fb-name:hover { color: var(--accent); }
 .issue + .issue { border-top: 1px solid var(--line-soft); }
 .issue-name { color: var(--ink); font-size: 15px; font-weight: 600; }
 .issue-name:hover { color: var(--accent); }
-.issue-date { color: var(--ink-4); font-size: 12.5px; white-space: nowrap; }
+.issue-date { grid-row: 2; color: var(--ink-4); font-size: 12.5px; white-space: nowrap; }
+.issue-open { grid-row: 1 / span 2; grid-column: 2; align-self: center; height: 34px; padding: 0 15px; font-size: 13.5px; }
 .issue-places { display: flex; flex-wrap: wrap; gap: 4px 14px; grid-column: 1 / -1; font-size: 13.5px; }
 .issue-places a { color: var(--accent-ink); white-space: nowrap; }
 .issue-places a:hover { text-decoration: underline; }
@@ -162,7 +177,9 @@ a.fb-name:hover { color: var(--accent); }
   .issue-asked { display: block; }
 }
 @media (min-width: 860px) {
-  .issue { grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 18px; }
+  .issue { grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 0 18px; align-items: center; }
+  .issue-date { grid-row: auto; }
+  .issue-open { grid-row: auto; grid-column: 4; order: 1; height: 30px; padding: 0 12px; font-size: 13px; }
   .issue-places { flex-wrap: nowrap; gap: 0 12px; grid-column: auto; font-size: 13px; }
   .issue-places span { width: calc(var(--n) * 1em); }
   .issue-places span:empty { display: block; }
@@ -194,11 +211,99 @@ a.fb-name:hover { color: var(--accent); }
 .jrow-filing time { color: var(--ink-4); font-size: 12.5px; }
 
 /* 财报的阅读页：几节直接到，前后两期。 */
+.filing-note a { text-decoration: underline; text-underline-offset: 3px; }
 .filing-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin: 14px 0 20px; font-size: 13.5px; }
 .filing-nav p { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; }
 @media (min-width: 600px) { .filing-nav { font-size: 14px; } .filing-nav p { column-gap: 16px; } }
 .filing-nav a { color: var(--accent-ink); white-space: nowrap; }
 .filing-nav a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* 目录：开头列出各章；全部小节收在顶上那条的「目录」里，读到哪里都能打开。 */
+.reader-top:has(.toc-open) { position: sticky; top: 0; z-index: 30; }
+@media (min-width: 1024px) { .reader-top:has(.toc-open) { padding-block: 8px; background: var(--bg); } }
+.toc-open, .toc-close { height: 32px; margin-left: auto; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13.5px; cursor: pointer; }
+.toc-open:hover, .toc-close:hover { border-color: var(--accent); color: var(--accent); }
+.filing-chapters { margin: 0 0 26px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.filing-note + .filing-chapters { margin-top: 16px; }
+.filing-chapters p { display: flex; align-items: baseline; justify-content: space-between; margin: 0 0 6px; color: var(--ink-4); font-size: 12.5px; }
+.filing-chapters ol { margin: 0; padding: 0; list-style: none; }
+.filing-chapters a { display: block; padding: 5px 0; color: var(--ink); font-size: 15px; line-height: 1.5; }
+.filing-chapters a:hover { color: var(--accent); }
+@media (min-width: 600px) { .filing-chapters ol { columns: 2; column-gap: 28px; } .filing-chapters li { break-inside: avoid; } }
+.filing-toc { position: fixed; inset: auto 0 0; box-sizing: border-box; width: 100%; max-width: none; max-height: 78vh; margin: 0; padding: 0 16px calc(20px + env(safe-area-inset-bottom)); overflow-y: auto; border: 0; border-top: 1px solid var(--line-strong); border-radius: 16px 16px 0 0; background: var(--surface); color: var(--ink); overscroll-behavior: contain; }
+.filing-toc::backdrop { background: rgb(0 0 0 / .32); }
+.toc-title { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; margin: 0 -16px; padding: 12px 16px 8px; background: var(--surface); font-size: 16px; }
+.filing-toc ol { margin: 0; padding: 0; list-style: none; }
+.filing-toc a { display: block; padding: 7px 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
+.filing-toc a:hover, .filing-toc a[aria-current] { color: var(--accent); }
+.filing-toc small { margin-left: .4em; color: var(--ink-4); font-size: 12px; }
+.filing-toc .toc-1 { margin-top: 6px; border-top: 1px solid var(--line-soft); }
+.filing-toc .toc-1:first-child { border-top: 0; }
+.filing-toc .toc-1 a { color: var(--ink); font-size: 15.5px; font-weight: 650; }
+.filing-toc .toc-2 a { padding-left: 1em; }
+.filing-toc .toc-3 a { padding-left: 2.2em; color: var(--ink-3); font-size: 13.5px; }
+.filing-toc .toc-4 a { padding-left: 3.4em; color: var(--ink-3); font-size: 13.5px; }
+@media (min-width: 720px) {
+  .filing-toc { inset: 0 0 0 auto; width: 380px; max-height: none; height: 100%; border-top: 0; border-left: 1px solid var(--line-strong); border-radius: 0; }
+}
+
+/* 财报的正文。标题按原件分的级排大小；页码在下一块的右上角，不单占一行；条目缩进，注释小字。 */
+.prose.filing { --cell: var(--bg); }
+@media (min-width: 1024px) { .prose.filing { --cell: var(--surface); } }
+.prose.filing :is(h2, h3, h4, h5) { scroll-margin-top: 58px; line-height: 1.4; }
+.prose.filing h2 { margin-top: 2.1em; padding-top: .75em; border-top: 2px solid var(--ink-2); font-family: var(--font-serif); font-size: 21px; font-weight: 600; }
+.prose.filing > h2:first-child { margin-top: 0; }
+.prose.filing h3 { margin-top: 1.7em; font-size: 18px; }
+.prose.filing h4 { margin-top: 1.4em; font-size: 16px; }
+.prose.filing h5 { margin: 1.2em 0 0; color: var(--ink-2); font-size: 15px; font-weight: 600; }
+.prose.filing :is(h2, h3, h4, h5) + :is(h3, h4, h5) { margin-top: .75em; }
+.prose.filing :is(h2, h3, h4, h5) + :is(p, .ft) { margin-top: .55em; }
+.prose.filing .filing-page { float: right; margin: .1em 0 0 .8em; color: var(--ink-4); font-family: var(--font-sans); font-size: 11.5px; font-weight: 400; line-height: inherit; text-decoration: none; user-select: none; }
+.prose.filing a.filing-page:hover { color: var(--accent); }
+.prose.filing .point { padding-left: 1.15em; }
+.prose.filing .point.is-deep { margin-left: 1.15em; }
+.prose.filing .point.is-numbered { padding-left: 2.1em; }
+.prose.filing .point > span { display: inline-block; min-width: 1.15em; margin-left: -1.15em; }
+.prose.filing .point.is-numbered > span { min-width: 2.1em; margin-left: -2.1em; }
+.prose.filing .point + .point { margin-top: .5em; }
+.prose.filing .fine { color: var(--ink-3); font-size: 13.5px; line-height: 1.6; }
+.prose.filing .fine + .fine { margin-top: .35em; }
+/* 英文财报的标题、行名后面配的中文。一个词不拆成两行。 */
+.prose.filing .filing-zh { display: inline-block; margin-left: .25em; color: var(--ink-3); font-size: .86em; font-weight: 400; }
+
+/* 财报里的表：不画框，只有横线。单位和期间写在上面一行；比屏幕宽的左右滑，行名留在原处，右边淡出去表示还有几列。 */
+.ft { margin: 1em 0 1.6em; }
+.prose .ft-note { margin: 0 0 .35em; color: var(--ink-4); font-size: 12.5px; line-height: 1.5; }
+.ft-scroll { container-type: inline-size; overflow-x: auto; overscroll-behavior-x: contain; border-block: 1px solid var(--line-strong); }
+.ft-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ft-scroll.has-more { mask-image: linear-gradient(90deg, #000 calc(100% - 34px), rgb(0 0 0 / .18)); }
+.prose .ft table { display: table; width: 100%; margin: 0; overflow: visible; border-collapse: separate; border-spacing: 0; font-size: 13.5px; line-height: 1.5; }
+.prose .ft :is(th, td) { min-width: 0; padding: .42em 0 .42em .8em; border: 0; border-bottom: 1px solid var(--line-soft); background: none; text-align: left; vertical-align: top; }
+.prose .ft tbody tr:last-child td { border-bottom: 0; }
+.prose .ft :is(thead tr:first-child th, tbody td):first-child { position: sticky; left: 0; min-width: var(--label); padding-left: 0; background: var(--cell); }
+.prose .ft thead th { border-bottom-color: var(--line-strong); color: var(--ink-3); font-size: 12px; font-weight: 500; line-height: 1.4; vertical-align: bottom; }
+.prose .ft thead .num { min-width: 2.9em; }
+.prose .ft .nw { white-space: nowrap; }
+.prose .ft .whole { display: inline-block; }
+.prose .ft thead .over { border-bottom-color: var(--line); text-align: center; }
+.prose .ft .num { text-align: right; font-variant-numeric: tabular-nums; }
+.prose .ft td.num { white-space: nowrap; }
+.prose .ft td.words { white-space: normal; }
+.prose .ft .note { color: var(--ink-4); font-size: 11.5px; text-align: center; }
+.prose .ft .head td { padding-top: .8em; color: var(--ink); font-weight: 650; }
+.prose .ft .nil td { padding-block: .2em; color: var(--ink-4); font-size: 12px; }
+.prose .ft :is(.head, .nil) td > span { position: sticky; left: 0; }
+.prose .ft .sum td { border-bottom-color: var(--line-strong); color: var(--ink); font-weight: 600; }
+.prose .ft .mid { min-width: 6em; }
+.prose .ft .long { min-width: 13em; }
+.prose .ft .has-why > * { border-bottom: 0; }
+.prose .ft .why td { padding-top: 0; color: var(--ink-3); }
+.prose .ft .why td > div { position: sticky; left: 0; width: 100cqw; font-size: 12.5px; line-height: 1.6; }
+.prose .ft .has-more .why td > div { width: calc(100cqw - 30px); }
+.prose .ft .again th { padding-top: 1em; border-bottom-color: var(--line-strong); color: var(--ink-3); font-size: 12px; font-weight: 500; vertical-align: bottom; }
+@media (max-width: 599px) { .prose .ft table { font-size: var(--size, 13.5px); } }
+.prose .ft tr.is-quoted { border-radius: 0; background: var(--amber-soft); box-shadow: none; }
+.prose .ft tr.is-quoted td:first-child { background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--cell); }
 
 /* 文章底下：写的时候和后来的财报。 */
 .filed li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; }

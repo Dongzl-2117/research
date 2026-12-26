@@ -4,6 +4,7 @@
   if (!reader) return;
   const body = reader.querySelector('.bilingual, .prose');
   if (!body) return;
+  if (body.classList.contains('filing')) return readFiling(reader, body);
   body.querySelectorAll('table').forEach(table => {
     table.tabIndex = 0;
     if (!table.getAttribute('aria-label') && !table.querySelector('caption')) {
@@ -35,6 +36,33 @@
   });
   toc.append(list);
   body.before(toc);
+
+  // 财报：目录服务端排好了，这里管点了就收起、打开时停在读到的那一节；表比屏幕宽的，右边淡出去表示还能往右滑。
+  function readFiling(reader, body) {
+    const wide = [...body.querySelectorAll('.ft-scroll')];
+    const more = box => box.classList.toggle('has-more', box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
+    const watch = new ResizeObserver(entries => entries.forEach(entry => more(entry.target)));
+    wide.forEach(box => {
+      box.tabIndex = 0;
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', '数据表，可横向滚动');
+      box.addEventListener('scroll', () => more(box), {passive: true});
+      watch.observe(box);
+    });
+    const toc = reader.querySelector('.filing-toc');
+    if (!toc || !toc.showPopover) return;
+    const links = [...toc.querySelectorAll('a')];
+    toc.addEventListener('click', event => { if (event.target.closest('a')) toc.hidePopover(); });
+    toc.addEventListener('toggle', event => {
+      if (event.newState !== 'open') return;
+      const read = links.filter(link => {
+        const heading = document.getElementById(link.hash.slice(1));
+        return heading && heading.getBoundingClientRect().top < 90;
+      }).pop();
+      links.forEach(link => link === read ? link.setAttribute('aria-current', 'true') : link.removeAttribute('aria-current'));
+      if (read) read.scrollIntoView({block: 'center'});
+    });
+  }
 })();
 
 // 重复整对只是折叠，引用仍应打开对应的出现位置。
