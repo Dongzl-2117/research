@@ -96,6 +96,9 @@ TELLS = {2: 1.7, 0: -1.1}
 NUMBER_TELLS = 0.5
 # 问眼下的事（Query.today）时，登了一年以上的每多一年扣多少分，最多扣多少（_out_of_date）。
 A_YEAR, OLDEST = 0.2, 1.5
+# 问公司哪一期的数（Query.that_time）时，不是写那一期的先扣多少，连隔的年数一起最多扣多少。顶设低了，2014 年写的和去年
+# 写的分不出先后。
+OTHER_TIME, FARTHEST = 1.0, 4.0
 # 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，一共读几处，高出多少才换，分到多少的
 # 不用看，最多读几秒；换完排先后，多出来的分只算这么多成。
 LOOK = 10
@@ -367,7 +370,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
             one for kind in sorted({_kind(fragment) for fragment in fragments})
             for one in _best_first(
                 [one for one in laid if _kind(one[0]) == kind], official, lay, groups, "" if inside else found.asked,
-                names, found.query.today, number=found.query.number, him=names_him(found.query), read_as=read_as)
+                names, found.query, number=found.query.number, him=names_him(found.query), read_as=read_as)
         ]
     if not inside and not filings_wanted(found.query, found.scope, official):
         if number == 1 and not _narrower(base):
@@ -447,7 +450,8 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
     own = own or []
     said = {fragment.article_id for fragment in own}
     others = [one for one in laid if one[0].article_id not in said]
-    ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:AFTER]
+    after_authors = 0 if own and own[0].leads else AFTER
+    ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:after_authors]
     room = OFFICIAL_ON_A_PAGE - len(own) if own else 0
     after = []
     for fragment, shown in others:
@@ -578,7 +582,7 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
 
 
 def _best_first(
-    laid: list, official: set[str], lay, groups=(), question: str = "", names=(), today: bool = False, **asked,
+    laid: list, official: set[str], lay, groups=(), question: str = "", names=(), query=None, **asked,
 ) -> list:
     """这一页里，摆出来的那几句把问的词写全、又讲了道理的往前排；给了问题的，小模型再读一遍（_read_again，asked 给它）。
 
@@ -595,7 +599,7 @@ def _best_first(
 
     out = sorted(_told_once(sorted(laid, key=rank), lay, groups), key=rank)
     if question and out:
-        out = _read_again(out, official, question, names, groups, today, **asked)
+        out = _read_again(out, official, question, names, groups, query, **asked)
     # 「这篇还有几处」跟在这篇的最后一条后面。
     more: dict[int, int] = {}
     for fragment, _shown in laid:
@@ -607,7 +611,7 @@ def _best_first(
 
 
 def _read_again(
-    laid: list, official: set[str], question: str, names=(), groups=(), today: bool = False, *,
+    laid: list, official: set[str], question: str, names=(), groups=(), query=None, *,
     number: bool = False, him: Callable | None = None, read_as: Callable | None = None,
 ) -> list:
     """小模型（rerank.py）把问题和摆出来的这几句放在一起读，答得上、讲出为什么的往前排。没装的先后不变。
@@ -640,7 +644,7 @@ def _read_again(
     def better_first() -> list[int]:
         tells = NUMBER_TELLS if number else 1.0
         worth = {
-            place: _worth(marks[place], turn[place], laid[place][0].peak, today)
+            place: _worth(marks[place], turn[place], laid[place][0].peak, query)
             + tells * TELLS.get(laid[place][0].peak.mechanism, 0.0) for place in places
         }
         return sorted(places, key=lambda one: (says_nothing(one), -worth[one], one))
@@ -656,14 +660,18 @@ def _read_again(
     return out
 
 
-def _worth(mark: float, turn: int, passage, today: bool) -> float:
-    """一段值多少：小模型给的分，减原来名次的对数；问眼下的事的，旧的再减。"""
-    return mark - math.log(1 + turn) - (_out_of_date(passage.published_at) if today else 0.0)
+def _worth(mark: float, turn: int, passage, query) -> float:
+    """一段值多少：小模型给的分，减原来名次的对数；问的是某个时候的事，别的时候写的再减。"""
+    return mark - math.log(1 + turn) - (_out_of_date(passage, query) if query else 0.0)
 
 
-def _out_of_date(published) -> float:
-    """问眼下的事时，登了一年以上的扣多少分：一年一年往上加，到顶为止。"""
-    years = (datetime.now(UTC) - published).days / 365 if published else 0.0
+def _out_of_date(passage, query) -> float:
+    """问眼下的事时，登了一年以上的扣多少分：一年一年往上加，到顶为止。问公司哪一期的数的（Query.that_time），不是写那一期的
+    先扣 OTHER_TIME，再看隔了几年：「微软上一季云增长多少」，去年这时候写的还能比一比，2016 年写的说的是另一门生意。"""
+    if then := query.that_time:
+        return 0.0 if then.covers(passage.published_at, passage.body or "") else min(
+            OTHER_TIME + then.years_off(passage.published_at) * A_YEAR, FARTHEST)
+    years = (datetime.now(UTC) - passage.published_at).days / 365 if query.today and passage.published_at else 0.0
     return min(max(0.0, years - 1) * A_YEAR, OLDEST)
 
 
@@ -908,7 +916,7 @@ def _better_cards(found, official: set[str], query: str, voices: speakers.Voices
     out = list(hits)
     for full in (True, False):
         places = [place for place in marks if hits[place].full is full]
-        worth = {place: _worth(marks[place], place, hits[place].passages[0], found.query.today) for place in places}
+        worth = {place: _worth(marks[place], place, hits[place].passages[0], found.query) for place in places}
         for place, better in zip(places, sorted(places, key=lambda one: (-worth[one], one)), strict=True):
             out[place] = hits[better]
     return out

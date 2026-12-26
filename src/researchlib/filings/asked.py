@@ -27,10 +27,16 @@ def _quarter(number: str, before: str = "") -> str:
     return rf"[{number}]季报|(?<![近新上下这每那去{before}])(?<![近新]的)[{number}]季"
 
 
-# 财报这份文件的叫法。「财报季」「今年报税」「业绩会」不是；光说「腾讯业绩」多半是问生意，前面写着哪一期的才算。
+# 财报这份文件的叫法。「财报季」「今年报税」「业绩会」不是。光说「腾讯业绩」多半是问生意；前面写着哪一期、刚公布的，
+# 和「业绩怎么样」这样问的才算。
+_HOW_IS_IT = (r"业绩(?:现在|目前|到底|究竟)?"
+              r"(?:怎么样|怎样|如何|咋样|好吗|好不好|不错吗|还?行吗|还好吗)[\s了啊呢?？!！。]*+$")
 _NOUN = re.compile(
     r"财报(?!季)|财务报[告表](?!准则)|(?<![今明去前本])年报(?![税名考])|半?年度报告|半年报|(?<!集)中报(?![道告])|中期报告"
-    r"|(?:第?[一二三四1-4])?季(?:报|度报告)|业绩(?:公告|报告|快报)|(?:(?<=[季年度期近新次])|(?<=[季年度期近新次]的))业绩(?!会|说明|交流|电话)"
+    r"|(?:第?[一二三四1-4])?季(?:报|度报告)|业绩(?:公告|报告|快报)"
+    r"|(?:(?<=[季年度期近新次])|(?<=[季年度期近新次]的)|(?<=[公发]布的)|(?<=披露的)|(?<=出炉的)|(?<=刚[出发]的)"
+    r"|(?<=[qh][1-4])|(?<=[qh][1-4]\s)|(?<=[1-4][qh]\d\d)|(?<=20\d\d)|(?<=20\d\d\s))业绩(?!会|说明|交流|电话)"
+    rf"|(?={_HOW_IS_IT})业绩"
     r"|(?<![a-z\d])(?:10-?[kq]|20-?f|earnings(?! call)|(?:annual|quarterly) reports?)(?![a-z\d])", re.I)
 # 财报以外的几种文件（filings.series 的后一项），读者怎么叫。后三种都是管理层当面答的：美股的登电话会的逐字稿，深市公司
 # 登「投资者关系活动记录表」。「业绩会超预期吗」不是要看业绩会。
@@ -64,20 +70,24 @@ _ANNUAL_TITLE = re.compile(_ANNUAL)
 _YEAR = re.compile(
     r"(?<![\d近去这前])(?:20)?(\d\d)\s*(?:财年|年|(?=[qh][1-4]))|(?<!\d)20(\d\d)(?!\d)|(?<=[1-4][qh])(\d\d)(?!\d)"
     r"|(?<=fy)(\d\d)(?!\d)", re.I)
+_FISCAL = re.compile(r"(?<!\d)(?:20)?\d\d\s?财年|\bfy\s?(?:20)?\d\d(?!\d)", re.I)
 _MONTH = re.compile(r"(?<!\d)(1[0-2]|[1-9])\s?月")
 _RELATIVE = {"今年": 0, "去年": -1, "前年": -2}
-_LATEST = re.compile(r"最新|最近|近期|latest", re.I)
+# 刚登出来的，就是最近的那一份：「拼多多刚发的财报」「美团刚公布的业绩」。
+_JUST = r"刚刚?(?:[发公]布|披露|发(?![展现生力货行])|出(?:[来炉]|(?![现生海口货])))了?"
+_LATEST = re.compile(rf"最新|最近|近期|latest|{_JUST}|上一?个?财?季|{_HOW_IS_IT}", re.I)
 _SEVERAL = re.compile(r"历年|历次|每年|逐年|[这近去](?:[几两三四五]|\d{1,2})\s?个?[年份期季场次]|所有|全部|以来")
 # 除了公司名、期间和上面那些叫法，只剩这些的，要的就是文件本身。
 _FILLER = re.compile(
     r"第?[一二三四1-4]季度?|[上这那近首前每][一二两几三四五1-5]?个?[年份期季篇次]度?|[近去]?[几两三四五\d]{1,2}个?[年季]度?"
-    r"|最新|最近|近期|目前|过去|历[年次]|逐年|所有|全部|以来|[上下]半年|半年度?|年度|全年|季度|中期|截至|\d{1,2}月底?|的|了|和|与|及"
+    rf"|{_JUST}|最新|最近|近期|目前|过去|历[年次]|逐年|所有|全部|以来|[上下]半年|半年度?|年度|全年|季度|中期|截至|\d{{1,2}}月底?|的|了|和|与|及"
     r"|原[文件版]|全文|正文|官方|公布|发布|披露|公告|报告|看看|[看找查]|我[要想]|帮我|请|在哪里?|链接|地址|下载|pdf|latest|(?<![a-z])fy(?![a-z])"
     r"|(?<!\S)(?:[这那该]家?)?公司(?![债法治章])|"  # 「苹果公司财报」「美团这家公司的财报」：公司名已经换成空格了
     + _short("[qh]", "[1-4]"), re.I)
 # 再去掉这些就什么都不剩的，问的是整份财报讲了什么，没问里面具体哪一块。
 _AT_LARGE = re.compile(
-    r"分析|解读|总结|概括|梳理|整理|归纳|介绍|点评|评价|一下|什么|哪些|哪里|怎么|怎样|如何|[要重亮看]点|核心|主要|关键|重要"
+    r"分析|解读|总结|概括|梳理|整理|归纳|介绍|点评|评价|一下|什么|哪些|哪里|怎么|怎样|如何|咋|好不好|不错|好(?=吗)|还?行(?=吗)"
+    r"|[要重亮看]点|核心|主要|关键|重要"
     r"|内容(?!成本|支出|开支|投入|投资|收入)|信息|情况|数据|表现|变化|不同|区别|差别|对比|比较|值得|注意|关注|留意|地方|问题|简单|详细|具体|全面|大概|结合|文章|作者"
     r"|[讲说写读懂啥样最给把从到这那个份你我他它们是没吗呢吧啊里]|有(?!息)|(?<![长短定预分周])期")
 
@@ -110,7 +120,8 @@ class Asked:
     totals：先要看这一期收了多少、赚了多少。整份讲了什么、收入和利润为什么变，还有「财报讲了什么，毛利率为什么变」这样一句里
     有一半问整份的，都是。several：要的是好几年、好几期。around：说的是出财报前后的事。
     part：问的是里面哪一块，和问题一样长，别的字换成空格。longer：要的是一整年、半年的，不是其中一个季度的。
-    month：说了截至哪个月的（「截至2026年6月底的季度」「2026年9月季报」），没说的是 0。"""
+    month：说了截至哪个月的（「截至2026年6月底的季度」「2026年9月季报」），没说的是 0。latest：要最近那一份。
+    fiscal：说的是哪个财年（「2026财年」）。"""
 
     periods: tuple[re.Pattern, ...] = ()
     years: frozenset[int] = field(default_factory=frozenset)
@@ -123,15 +134,24 @@ class Asked:
     part: str = ""
     longer: bool = False
     month: int = 0
+    latest: bool = False
+    fiscal: bool = False
 
     @property
     def dated(self) -> bool:
         """说了是哪一期、哪一年的。"""
         return bool(self.periods or self.years)
 
+    @property
+    def timely(self) -> bool:
+        """问的是某一个时候的事：说了哪一年、第几季度、上半年，或者最近一期。光说「年报」是在说哪一种文件。"""
+        return not self.several and bool(
+            self.latest or self.years or any(period.pattern not in ("", "季度", _ANNUAL) for period in self.periods))
+
     def fits(self, title: str) -> bool:
         parts = title_parts(title)
-        if parts is None or (self.years and not self.years.intersection(parts[1])):
+        # 开市客截至 2026 年 11 月的那一季是「2027财年第一季度」，问「2026财年」的不要它。打头的是财年。
+        if parts is None or (self.years and not self.years.intersection(parts[1][:1] if self.fiscal else parts[1])):
             return False
         return not self.periods or any(pattern.search(title) for pattern in self.periods)
 
@@ -199,12 +219,14 @@ def asked(text: str, today: date) -> Asked | None:
     part = _whole(rest, _blank(_AT_LARGE, rest))
     named = _blank(_TOTALS, part)
     whole = not re.search(r"\w", named)
+    latest = _LATEST.search(text) is not None
+    several = len(years) > 1 or _SEVERAL.search(text) is not None
     return Asked(
-        periods, frozenset(years), bare=bare, every=bare and not _LATEST.search(text), whole=whole,
+        periods, frozenset(years), bare=bare, every=bare and not latest and (several or by_name(text)), whole=whole,
+        latest=latest, several=several, fiscal=_FISCAL.search(text) is not None,
         totals=whole or not re.search(r"\w", _blank(_MOVED, named)) or any(
             not re.search(r"\w", _blank(_TOTALS, _blank(_AT_LARGE, _besides(clause))))
             for clause in _CLAUSES.split(text) if _NOUN.search(clause)),
-        several=len(years) > 1 or _SEVERAL.search(text) is not None,
         around=_AROUND_IT.search(text) is not None, part=part,
         longer="季" not in text and not any(said.search(text) for said, _title in _PERIODS[1:-1])
         and (bool(years) or any(said.search(text) for said, _title in (_PERIODS[0], _PERIODS[-1]))),
@@ -261,6 +283,11 @@ def yearly(title: str) -> bool:
 def mentioned(text: str) -> bool:
     """写没写到财报这份文件。"""
     return _NOUN.search(text) is not None
+
+
+def by_name(text: str) -> bool:
+    """点名要看这份文件的。「腾讯Q3业绩」「美团业绩怎么样」问的是做得怎么样，最近那一份摆一段就够了，再往下看作者怎么说。"""
+    return any(noun[0] != "业绩" for noun in _NOUN.finditer(text))
 
 
 def whose(text: str, words: Sequence[str]) -> str:

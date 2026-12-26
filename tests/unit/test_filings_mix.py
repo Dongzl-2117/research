@@ -20,13 +20,15 @@ def told(*parts: tuple[str, str]) -> list[tuple[int, str]]:
 
 @pytest.mark.parametrize("words", [
     "收入构成", "业务收入构成是什么样的", "各业务收入占比", "分业务的营收", "哪块业务最赚钱", "哪个板块最大",
-    "钱从哪来", "收入主要来自哪里", "靠什么业务赚钱", "revenue mix", "revenue by segment"])
+    "钱从哪来", "收入主要来自哪里", "靠什么业务赚钱", "revenue mix", "revenue by segment",
+    "还有什么收入", "有哪些收入", "收入都有哪些", "收入有哪几块", "有什么收入来源"])
 def test_asking_where_the_money_comes_from(words):
     assert mix.mentioned(words)
 
 
 @pytest.mark.parametrize("words", [
-    "收入", "收入为什么下降", "云业务收入", "怎么赚钱", "主要业务", "现金流来源", "成本构成"])
+    "收入", "收入为什么下降", "云业务收入", "怎么赚钱", "主要业务", "现金流来源", "成本构成",
+    "收入有什么变化", "收入有多少", "还有什么收入增长点", "有什么业务"])
 def test_asking_for_something_else(words):
     assert not mix.mentioned(words)
 
@@ -79,3 +81,6 @@ def test_a_business_that_is_nowhere_in_the_text_gives_nothing():
 def test_one_business_with_nearly_all_the_sales_tells_nothing():
     assert mix.tells(split(("雨伞", 7, 5), ("雨衣", 3, 3)))
     assert not mix.tells(split(("雨伞", 99, 90), ("其他", 1, 1))) and not mix.tells(None)
+    # 问的就是还有哪几块，小的一块也要看。
+    assert mix.tells(split(("雨伞", 98, 90), ("其他", 2, 1)), asked=True)
+    assert not mix.tells(split(("雨伞", 100, 90)), asked=True) and not mix.tells(None, asked=True)

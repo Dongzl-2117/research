@@ -1,7 +1,7 @@
 # 读者常问的词（几种叫法用空格隔开）→ 美股财报的英文原文里怎么写（斜杠隔开，写词头：pric 认 price、pricing）。topic.py 用。
-云 云业务 云计算 云服务	cloud/aws
+云 云业务 云计算 云服务	cloud/aws/azure
 搜索	search
-广告	advertis
+广告	advertis/online marketing
 订阅	subscri
 密码共享 共享账号	password sharing/paid sharing
 会员	member
@@ -43,7 +43,7 @@
 电池	batter
 能源	energy
 电力	electricity/power capacity/power constrain/gigawatt
-储能	energy storage
+储能	energy storage/energy generation and storage
 铁路	railroad
 保险	insurance
 再保险	reinsurance

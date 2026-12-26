@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from itertools import accumulate
 from pathlib import Path
@@ -26,16 +26,17 @@ _GAINS = ("录得收益", "总收益", "的收益", "销售收益", "分部收�
 # 读者的叫法和财报里的叫法。同一样东西，港股、A 股、美股写得也不一样。
 _SAME = (
     ("库存", "存货"), ("分红", "派息", "股息", "股利"), ("回购", "购回"), ("开支", "支出", "费用"), ("营收", "收入"),
-    ("利润", "溢利", "盈利", "亏损", "减亏"),
+    ("利润", "溢利", "盈利", "亏损", "减亏", "EBITA"),
     ("海外", "境外", "国外", "国际市场", "国际业务", "国际电商", "国际分部", "亚太", "美洲", "欧洲"),
     ("电商", "电子商务", "电子商贸"), ("员工", "雇员"), ("二手房", "存量房"), ("中国", "大中华"),
     ("净息差", "净利息收益率"), ("门店", "零售点", "销售点", "专卖店"),
     ("包装水", "包装饮用水", "瓶装水"), ("茶饮料", "即饮茶", "茶类饮料"),
-    ("用户", "活跃账户"), ("充电站", "超充站"), ("云", "云业务", "云服务", "云计算", "智能云"),
+    ("用户", "活跃账户"), ("充电站", "超充站"),
+    ("云", "云业务", "云服务", "云计算", "智能云", "阿里云", "百度云", "腾讯云"),
     ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"), ("labubu", "the monsters", "拉布布"),
     ("亚玛芬", "amer sports"), ("官司", "诉讼"), ("换电站", "换电"), ("技术服务", "技术研发服务"),
     ("原奶", "原料奶", "生鲜乳"), ("资管", "资产管理"), ("投行", "投资银行"), ("加油站", "汽油"),
-    ("佣金", "抽成", "抽佣"),
+    ("佣金", "抽成", "抽佣"), ("广告", "营销服务"),
 )
 # 问「卖了多少辆」找的是交付量（plain），比亚迪只写销量。问销量的，写着销量的那一句先摆，不找交付量。
 _ALSO = {"交付量": ("销量", "销售量"), "出货量": ("销量", "销售量")}
@@ -49,10 +50,13 @@ _ENGLISH = {
     for word in asked.split() if said
 }
 _ASKED = re.compile("|".join(sorted(_ENGLISH, key=len, reverse=True)))
+_NODE = re.compile(r"(\d+) ?纳米")
 # 「中国市场」「云业务」说的就是中国、云。英文不这么带上一个词，跟着别的词问的时候不找。
 _LOOSE = frozenset(("市场", "业务", "板块"))
 # 问有多少的：「员工人数」「门店数量」「经销商数」。财报里常常只写「本集团有 119,398 名雇员」，没有「人数」两个字。
 HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
+_ONE_SOLD = re.compile("(云)(收入|营收)")  # 一个字的业务名和「收入」切在一起
+_A_RATE = re.compile(r"市场份额|\w+率")
 _EACH = "[家名个人间座台架辆户位项件款套股笔]"
 _MANY = "(?:百万|[万亿])"
 _YEAR = r"(?!(?:19|20)\d\d\b(?!,\d))"
@@ -164,10 +168,13 @@ _DEFINED = re.compile(
 _SAID_YEAR = re.compile(r"(?<![\d,.])20\d\d(?!\d|,\d)")
 _UNIT_ROW = re.compile("[（(][^（）()]*+[）)]：")
 _LISTED = 40  # 单占一行、不到这么多字，没有标点也没有数的，是小标题，或者列出来的几样东西
+_STOP = re.compile(r"[。；;]|\.(?=\s|$)")
 _LEAD = 30  # 一句话写到第这么多个字还没提到它，说的是别的事。
 # 表格一行的名字里，括号和配的中文不是名字：「其他（主要包括……单独进行减值测试的应收账款减值准备转回等）」。
 _ASIDE = re.compile("[（(][^）)]*+[）)]|〔[^〕]*+〕|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾#*]")
 _GLOSS = re.compile("〔([^〕]*+)〕")
+_TAKEN, _EARNED = "revenue|sales", "income|earning|profit|loss"
+_COST_OF = re.compile(r"\bcosts? of (?:[\w&'’〔〕-]++ ){0,6}$")  # 「Cost of energy generation and storage revenue」
 _OF_LABEL = 0.2  # 问的词至少占这个名字的几成
 # 答的一句至少这么长（「Yes.」不算），除了客气话连起来至少这么长：「谢谢关心！我们会积极面对挑战。」没答什么。
 _SAYS, _ANSWERS = 8, 30
@@ -196,6 +203,9 @@ def named(groups: Groups, asked: str = "") -> Groups:
         groups = [(weight, forms) for weight, forms in groups if forms[0].casefold() not in said]
     groups = [group for group in groups if not _astride(asked.casefold(), group[1][0].casefold(), spans)]
     for weight, forms in groups:
+        if (sold := _ONE_SOLD.fullmatch(forms[0])) and (sold[1] in _ENGLISH or any(sold[1] in one for one in _SAME)):
+            every += named([(weight / 2, [sold[1]]), (weight / 2, [sold[2]])])  # 财报写「AI云与算力服务收入」
+            continue
         thing = HOW_MANY.sub("", forms[0]).lstrip("家个名间")
         if thing in _ENGLISH and thing != forms[0]:
             every.append((weight, ["数量"]))
@@ -238,12 +248,53 @@ def _in_english(chunks: Sequence[Mapping], groups: Groups) -> Groups:
     every = []
     for weight, forms in groups:
         words = _ASKED.findall(forms[0])
-        if (not words or words == [forms[0]] or metric.named(forms[0])
+        if node := _NODE.fullmatch(forms[0]):  # 「3纳米」拆出「纳米」，「7-nanometer and below」也算写到了
+            every.append((weight, [*forms, *(f"{node[1]}{gap}nanometer" for gap in "- ")]))
+        elif (not words or words == [forms[0]] or metric.named(forms[0])
                 or any(forms[0] in chunk["body"] for chunk in chunks)):
             every.append((weight, forms))
         else:
             every += [(weight / len(words), [word, *_ENGLISH[word]]) for word in words]
     return [group for group in every if not _LOOSE.intersection(group[1])] or every
+
+
+def reports(line: str, groups: Groups, said: str) -> bool:
+    """英文的这一句报了问的那个数：写着数，问的几样都写着；往哪边变的（about）、「人数」这样的不算。said 是问的几个字。
+
+    问一块业务的收入、利润，两样得挨着写：「Revenue increased 18% driven by growth in Microsoft Cloud」报的是
+    整个公司。问的是率，配的中文写的是金额，不是它：「Gross margin〔毛利〕 increased $8.9 billion」。
+    """
+    asked = [forms for _weight, forms in about(_in_english(({"body": line},), groups))
+             if not HOW_MANY.fullmatch(forms[0])]
+    folded = line.casefold()
+    if not asked or FIGURE.search(line) is None or not all(mentions(folded, forms) for forms in asked):
+        return False
+    if any(forms[0].endswith("率") and _is_an_amount(folded, forms) for forms in asked):
+        return False
+    things = [forms for forms in asked if not TOTALS.fullmatch(forms[0])]
+    total = TOTALS.search(said)
+    return total is None or len(things) in (0, len(asked)) or any(
+        _side_by_side(folded, forms, _EARNED if "利" in total[0] else _TAKEN) for forms in things)
+
+
+def _is_an_amount(folded: str, forms: Sequence[str]) -> bool:
+    at, after = _first(folded, [forms])
+    called = _GLOSS.match(folded, after)
+    return called is not None and "率" not in called[1]
+
+
+def _side_by_side(folded: str, forms: Sequence[str], total: str) -> bool:
+    """写的是这样东西的收入：「Google Cloud revenues」「Revenues from transaction services」。没有英文叫法的（会员费），
+    看配的中文。"""
+    english = [form.casefold() for form in forms if form and form.isascii()]
+    folded = _GLOSS.sub("" if english else r" \1 ", folded)
+    for form in english or forms:
+        at = _find(folded, form)
+        if at >= 0 and (
+                re.match(rf"[^,;.]{{0,25}}?\b(?:{total})", folded[at + len(form):])
+                or re.search(rf"\b(?:{total})s? (?:from|of|in|for) (?:[\w-]++ ){{0,3}}$", folded[:at])):
+            return True
+    return False
 
 
 def turned(word: str) -> bool:
@@ -348,7 +399,7 @@ def telling(chunks: Sequence[Mapping], groups: Groups, *, longer: bool = False, 
     if len(groups) > 1 and (asked := metrics(groups)):
         totals = _totals(chunks) if len(asked) < len(groups) else {}
         return _together([_lines(chunks, [group], longer, alone=False) for group in asked], why, totals)
-    found = _lines(chunks, groups, longer)
+    found = _lines(chunks, groups, longer, why=why)
     best = max((line for line, _reason in found), key=lambda line: line.rank, default=None)
     if best is None:
         return None
@@ -426,6 +477,11 @@ def metrics(groups: Groups) -> Groups:
     """问的全是指标的（「收入 毛利率 研发费用」），收入、利润以外有哪几个。还问了别的（「游戏 毛利率」），是空的。"""
     asked = [group for group in groups if not TOTALS.fullmatch(group[1][0])]
     return asked if all(metric.named(forms[0]) for _weight, forms in asked) else []
+
+
+def numbers(groups: Groups) -> Groups:
+    """问的几样里是一个数的：「阿里云 毛利率」的毛利率。"""
+    return [group for group in groups if metric.named(group[1][0]) or _A_RATE.fullmatch(group[1][0])]
 
 
 def answered(shown: readable.Shown, groups: Groups, near: str = "") -> readable.Shown:
@@ -513,8 +569,11 @@ def _spot(each: Sequence[Lines], explained: bool, totals: Mapping[int, _Line]) -
     return best and best[1]
 
 
-def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bool = True) -> Lines:
-    """每一段里最像在讲它的那一句，和说了原因的里面最像的那一句。几个词没写全的段不算。alone：没有同时问别的指标。"""
+def _lines(
+    chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bool = True, why: bool = False,
+) -> Lines:
+    """每一段里最像在讲它的那一句，和说了原因的里面最像的那一句。几个词没写全的段不算。alone：没有同时问别的指标。
+    why：问的是为什么。"""
     things = [group for group in groups if not HOW_MANY.fullmatch(group[1][0])]
     # 「有多少存货」问的是金额，照问存货的找。
     counting = 0 < len(things) < len(groups) and not all(metric.named(forms[0]) for _weight, forms in things)
@@ -525,6 +584,8 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
     whose = frozenset(
         number for number, forms in enumerate(words) if not (TOTALS.fullmatch(forms[0]) or metric.named(forms[0])))
     whose = whose if len(whose) < len(words) else frozenset()
+    # 问市场份额、续费率的，只写了收入的那一句答的是别的数。
+    rated = frozenset(number for number, forms in enumerate(words) if _A_RATE.fullmatch(forms[0]))
     only = metric.Metric.only(words, (chunk["heading"] or "" for chunk in chunks))
     paid = only is not None and only.paid
     every = []
@@ -540,6 +601,7 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
         lines = readable.tidy(chunk["body"])
         before = _before(lines)
         best: _Line | None = None
+        quarter: _Line | None = None
         reason: _Line | None = None
         for line, starts, unit, end, more in windows(lines, words):
             if _LEFT_BLANK.search(line, unit.start, end):
@@ -548,8 +610,10 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
             if only is None and len(told) < len(words):
                 told |= _in_rows(lines, unit.line, words)
             score = sum(weights[number] for number in told) / sum(weights) - back
-            if whose and not told & whose:
+            if whose and not told & whose or rated and not told & rated:
                 score -= 0.3
+            if not why and _only_a_reason(line[unit.start:end], words, whose - titled):
+                score -= 0.6
             if counting:
                 above = name_above(lines, unit.line)
                 worth = _counted(line, unit.start, end, words, money=above is not None and "元" in lines[above])
@@ -575,12 +639,31 @@ def _lines(chunks: Sequence[Mapping], groups: Groups, longer: bool, *, alone: bo
             this = _Line((round(score + worth, 2), 0 if paid else -more), at, opens, line[unit.start:unit.end])
             if best is None or this.rank > best.rank:
                 best = this
+            if _QUARTER.search(this.near) and (quarter is None or this.rank > quarter.rank):
+                quarter = this
             if worth > 0 and (reason is None or this.rank > reason.rank) and _explains(
                     line, starts, unit.start, end, words, titled, bool(noted(chunks, at, line))):
                 reason = this
-        if best is not None:
-            every.append((best, reason))
+        if best is None:
+            continue
+        # 三个月、九个月各写一句，原因接在九个月那一句后面（AMD 的数据中心）：没说要一整年的，从三个月的那一句看起。
+        if (quarter and not (longer or paid) and quarter.rank[0] >= best.rank[0] - 0.3
+                and _LONGER.search(best.near) and not _QUARTER.search(best.near)):
+            best = quarter._replace(rank=best.rank)
+        every.append((best, reason))
     return every
+
+
+def _only_a_reason(said: str, words: Sequence[Sequence[str]], whose: Collection[int]) -> bool:
+    """问阿里云赚多少，「经营利润……同比增长443%，主要归因于淘宝闪购和云业务的经营业绩改善」报的是整个公司的，云只是
+    原因。后面写着它的数的不算：「primarily driven by an increase in Google Cloud revenues of $15.6 billion」。whose
+    是问哪一块业务的那几个词。"""
+    folded = said.casefold()
+    first = min((at for number in whose for form in words[number] if (at := _find(folded, form)) >= 0), default=-1)
+    if first < 0 or CAUSE.search(said[:first]) is None:
+        return False
+    stop = _STOP.search(said, first)
+    return FIGURE.search(said, first, stop.start() if stop else len(said)) is None
 
 
 def _in_rows(lines: Sequence[str], at: int, words: Sequence[Sequence[str]]) -> frozenset[int]:
@@ -662,7 +745,7 @@ def _counted(line: str, start: int, end: int, words: Sequence[Sequence[str]], *,
         # 行名就是它（「Employees」），或者写着它的数量（「国内：报告期末经销商数量 2,353」）。「研发人员占员工总数的
         # 比例」「应付职工薪酬……变动原因 员工数量下降」「Profit sharing bonus to employees」都没说有多少员工。
         name = cells.label.casefold()
-        label = re.sub(r"[（(〔].*", "", name).strip()
+        label = re.sub(r"[（(〔].*|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾#*]", "", name).strip()
         if not money and label.endswith((*forms, *(form + "s" for form in forms))) and not _GIVEN_TO.search(label):
             return 0.8
         heads = " ".join((name, *cells.names)).casefold()
@@ -737,6 +820,8 @@ def _stands(folded: str, at: int, form: str) -> bool:
             form == "汽车" and folded[max(at - 2, 0):at] in ("理想", "小鹏", "蔚来")  # 公司的名字
             or form == "员工" and folded[max(at - 2, 0):at] in ("数字", "数智"))  # 软件，不是人
     if before.isascii() and before.isalnum():
+        return False
+    if form.startswith(("revenue", "net sales", "sales")) and _COST_OF.search(folded, max(at - 60, 0), at):
         return False
     after = folded[at + len(form):][:2]
     return len(form) > 3 or re.match(r"s?(?![a-z])", after) is not None  # AI 不是 aim，GPU 也写 GPUs

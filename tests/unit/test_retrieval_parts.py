@@ -3,12 +3,13 @@
 import json
 import re
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 
 from researchlib import ask as ask_module
 from researchlib.ask import parse_expansions
+from researchlib.filings.that_time import Window
 from researchlib.retrieval import (
     ASPECTS_KEY,
     BUDGETS,
@@ -405,6 +406,9 @@ def test_a_question_about_today_puts_what_was_written_lately_first(monkeypatch):
 
     assert first() == 1
     assert first(today=True) == 2
+    # 问公司哪一期的数的，看是不是写那一期的：说的是 2016 年那一年的，老的那一篇在前。
+    assert first(that_time=Window(date(2026, 4, 1), date(2027, 3, 31))) == 2
+    assert first(that_time=Window(date(2016, 4, 1), date(2017, 3, 31)), today=True) == 1
 
 
 def test_small_corpus_does_not_trust_sampled_lexeme_frequency():

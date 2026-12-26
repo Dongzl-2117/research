@@ -15,6 +15,8 @@ from researchlib.filings.topic import (
     listed,
     metrics,
     named,
+    numbers,
+    reports,
     telling,
     turned,
     written,
@@ -1210,3 +1212,80 @@ def test_two_words_that_are_one_thing(title, said, bodies, heading, found):
     paper = [{"title": title, "heading": heading, "body": body} for body in bodies]
     groups = as_one([(1.0, [word]) for word in words.get(said, said).split()], said, [paper])
     assert [forms[0] for _weight, forms in groups] == found
+
+
+@pytest.mark.parametrize(("words", "line", "it"), [
+    ("云 收入", "Example Cloud revenues〔云收入〕 increased $15.6 billion, or 103%.", True),
+    ("云 收入", "Revenues from cloud services were RMB50.0 billion.", True),
+    ("云 收入", "Revenue increased 18% driven by growth in Example Cloud.", False),  # 整个公司的收入
+    ("云 收入", "We generate cloud revenue from subscription fees.", False),
+    ("云 利润", "Example Cloud operating income〔经营利润〕 increased $7.5 billion.", True),
+    ("云 利润", "Net income increased 9% as cloud customers signed longer contracts.", False),
+    ("毛利率", "Gross margin〔毛利率〕 increased to 74.8% from 73.4%.", True),
+    ("毛利率", "Gross margin〔毛利〕 increased $8.9 billion or 17%.", False),  # 是多少钱，不是率
+    ("会员 数量", "Paid members represented 42,300 at the end of 2026.", True),
+])
+def test_an_english_sentence_that_reports_the_number(words, line, it):
+    """英文的一句读者得自己认，报的不是问的那个数就不摆。"""
+    said = "".join(words.split())
+    assert reports(line, named([(1.0, [word]) for word in words.split()], said), said) is it
+
+
+def test_the_quarter_is_read_before_the_year_so_far():
+    """三个月、九个月各写一句，原因接在九个月后面：没说要一整年的，从三个月的那一句看起。"""
+    quarter = "Data center revenue for the three months ended September 30, 2026 was $6.0 billion, up 40%. "
+    longer = ("Data center revenue for the nine months ended September 30, 2026 was $16.0 billion, up 45% compared to "
+              "the prior year, primarily driven by the demand for the new chips.")
+    assert pick("数据中心 收入", ("Results", quarter + longer)) == (0, quarter)
+    assert pick("数据中心 收入", ("Results", quarter + longer), longer=True) == (0, longer)
+
+
+def test_what_a_thing_cost_is_not_what_it_sold_for():
+    cost = "Cost of energy storage revenue increased $200 million, or 9%, in the three months ended September 30, 2026."
+    sold = "Energy storage revenue increased $1.2 billion, or 44%, in the three months ended September 30, 2026."
+    assert pick("储能 收入", ("Results", f"{cost}\n{sold}"), ("Notes on the business", "the year")) == (0, sold)
+
+
+def test_a_business_of_one_character_written_together_with_its_revenue():
+    """「云收入」切成了一个词，财报写「AI云与算力服务收入」。"""
+    assert [forms[0] for _weight, forms in named([(3.0, ["云收入"])])] == ["云", "收入"]
+    said = "AI云与算力服务收入同比增长53%。"
+    assert pick("云收入", ("摘要", "收入同比增长10%。"), ("摘要", said)) == (1, said)
+
+
+def test_which_node_of_the_process_keeps_its_number():
+    old = "Advanced technologies, defined as 7-nanometer and below, accounted for 74% of the wafer revenue."
+    asked = "Shipments of 3-nanometer accounted for 23% of the wafer revenue in the quarter."
+    assert pick("3纳米", ("the wafer", old), ("the wafer", asked)) == (1, asked)
+    assert pick("5纳米", ("the wafer", old), ("the wafer", asked)) is None
+
+
+def test_advertising_is_called_marketing_services_in_some_filings():
+    said = "营销服务收入同比增长19%至人民币430亿元。"
+    assert pick("广告 收入", ("收入", "总收入同比增长8%。"), ("收入", said)) == (1, said)
+
+
+def test_a_rate_is_not_answered_by_the_revenue():
+    """问市场份额，同一段里先写着收入多少，看写着份额的那一句。"""
+    sold = "云业务收入为人民币484亿元，同比增长45%，主要由客户用量的提升所驱动。"
+    share = "根据第三方的报告，示例云以38.1%的市场份额位列第一。"
+    assert pick("云 市场份额", ("云业务", f"{sold}\n{share}")) == (0, share)
+    assert numbers(named([(1.0, ["云"]), (1.0, ["市场份额"])])) == named([(1.0, ["市场份额"])])
+
+
+def test_a_business_that_is_only_the_reason_is_not_reported():
+    """「经营利润……主要归因于云业务的经营业绩改善」报的是整个公司的。后面写着它的数的算。"""
+    whole = "经营利润为人民币291亿元，同比增长443%，主要归因于电商和云业务的经营业绩改善。"
+    cloud = "云业务的经调整EBITA为人民币88亿元，同比增长121%，主要由于运营效率的提升。"
+    assert pick("云 利润", ("摘要", whole), ("分部", cloud)) == (1, cloud)
+    rows = [{"ord": 0, "heading": "摘要", "body": whole}]
+    asked = named([(1.0, ["云"]), (1.0, ["利润"])], "云利润")
+    assert telling(rows, asked).score < TOLD <= telling(rows, asked, why=True).score
+    told = "收入同比增长10%，主要由于云业务的收入增长53%。"
+    assert telling([{"ord": 0, "heading": "摘要", "body": told}], named([(1.0, ["云"]), (1.0, ["收入"])])).score >= TOLD
+
+
+def test_a_row_with_a_note_number_still_counts_them():
+    table = "Membership at the end of the year:\n〔单位：以千计〕\nPaid members¹：2026 84,100；2025 81,000"
+    some = "Executive members represented 42,300 and 38,700 of the total paid members in 2026 and 2025."
+    assert pick("会员 数量", ("the Membership", f"{table}\n{some}")) == (0, "Paid members¹：2026 84,100；2025 81,000")

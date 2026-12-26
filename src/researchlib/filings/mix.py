@@ -23,6 +23,8 @@ _ASKED = re.compile(
     rf"|哪[个些几大]*[块项条]?{_PIECE}的?最?(?:赚钱|挣钱|大|重要)|靠(?:哪|什么)[些个]*[块项]?业务"
     r"|分部的?(?:收入|营收|业绩)"
     r"|(?:收入|营收|钱)(?:主要)?(?:都?是?从哪[里儿]?来?|来自(?:哪[里儿些]*|什么)?|靠(?:什么|哪[些个]?))"
+    r"|(?:收入|营收)(?:都|主要)*(?:有|包括|分为|分成)(?:哪|什么|几)[些几大]*[块项条种类]?(?:来源|部分|方面)?(?![^\W呢啊呀的])"
+    r"|(?:都|还|一共|总共)*有(?:哪|什么|几)[些几大]*[个块项条种类]?(?:别的|其[他它余])?的?(?:收入|营收)(?:来源)?(?![^\W呢啊呀的])"
     r"|\b(?:revenue|sales) (?:mix|breakdown|by (?:segment|business|product))\b|\bsegment (?:revenue|breakdown)\b", re.I)
 # 去掉问法以后还剩这些的，没有问别的。
 _FILLER = re.compile(
@@ -46,9 +48,11 @@ def besides(text: str) -> str:
     return text
 
 
-def tells(split: Split | None) -> bool:
-    """这样分说得出东西：有两块以上够大。汾酒的半年报只写「酒类销售」占 99%。"""
-    return split is not None and sum(part.value >= split.whole * _WORTH / 100 for part in split.parts) > 1
+def tells(split: Split | None, *, asked: bool = False) -> bool:
+    """这样分说得出东西：有两块以上够大。汾酒的半年报只写「酒类销售」占 99%。asked：问的就是有哪几块，小的一块也要看：
+    Meta 广告以外的占 2%。"""
+    least = _LEAST if asked else _WORTH
+    return split is not None and sum(part.value >= split.whole * least / 100 for part in split.parts) > 1
 
 
 def told(chunks: Sequence[Mapping], split: Split) -> list[tuple[int, str]]:

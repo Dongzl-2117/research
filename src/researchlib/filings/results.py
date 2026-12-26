@@ -113,6 +113,12 @@ def instead(groups: Groups) -> tuple[Sequence[str], ...]:
     return (_COST, _GROSS) if len(groups) == 1 and groups[0][1][0] == "毛利率" else ()
 
 
+def shares_out(line: str) -> bool:
+    """这一行写着成本占收入几成，减一下就是毛利率。"""
+    share = _TO_SALES.search(line)
+    return share is not None and re.search(r"\d\s?[%％]", line[share.end():]) is not None
+
+
 def costing(chunks: Sequence[Mapping], every: Sequence[Sequence[str]], *, longer: bool, why: bool) -> Told | None:
     """没报毛利率的，一份财报里讲营业成本、毛利的，从哪一句看起。every 见 instead()。讲了原因的先要。"""
     books = booked(chunks)
