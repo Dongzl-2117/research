@@ -260,6 +260,12 @@ def test_the_name_replaces_the_word_author():
     assert speakers.in_name("", "王小明") == speakers.in_name(None, "王小明") == ""
 
 
+def test_a_word_that_only_ends_in_author_keeps_its_letters():
+    text = "作者说视频平台要让创作者赚到钱，创作者 55%、平台 45%；合作者、制作者、工作者都不是他"
+    assert speakers.in_name(text, "Mary Nelson") == text.replace("作者说", "Mary Nelson 说", 1)
+    assert speakers.in_name("结合作者的看法", "王小明") == "结合王小明的看法"
+
+
 def test_a_guests_judgment_carries_his_name_and_the_author_who_interviewed_him():
     source = Source(id="latepost", name="晚点", author="晚点LatePost", enabled=True, kind="wechat_mp")
     row = {"source_id": "latepost", "judgment": "作者认为品种少才能压价", "speaker": ""}
