@@ -93,6 +93,8 @@ curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/sear
 
 合并进 main 的改动自己上线。Mac mini 上的定时任务 `com.zldong.research.deploy` 每 10 分钟看一次 main：有新提交，而且这个提交在 GitHub 上的 CI（Tests）通过了，就拉代码、`docker compose up -d --build`（镜像带上这次的提交号；有 AI 整理正在写的，等它写完再换容器），等 `/health` 报出这个提交算上线（`scripts/deploy.sh`）。一般合并后 10 到 20 分钟上线。迁移和后台重算在应用启动时自己做；定时任务的模板改了，按上次安装的设置重装。上线成功后删掉换下来的旧镜像，只删 Dockerfile 打了 `com.zldong.research` 标签的，Mac mini 上别的项目的不碰。
 
+CI（`.github/workflows/ci.yml`）分成几组同时跑：单元测试、集成测试三组、检索评测（只在改了检索相关的文件时）、应用镜像（只在改了镜像相关的文件时），最后一步叫 Tests，该跑的几组都过了才算过，自动上线只认它。一共四分钟上下；以前一台机器从头跑到尾，9 到 14 分钟，每个改动合并前、合并后各等一遍。12-25 晚上到 12-26 早上的 45 次合并里，19 次合并出来的代码和 PR 上测过的一个字不差，这样的不再测一遍，半分钟就有结果：PR 分支里要已经有合并前的 main、两边文件的哈希相同、PR 最后那个提交的 Tests 通过了，少一条或者查不到都照常全测（`tools/ci/already_tested.py`）。所以合并前把最新的 main 合进自己的分支，合并后上线最快。
+
 部署脚本通过 Mac mini 的回环地址核对源站。值班时运行 `docker compose exec app research-status`，它同时从应用容器请求已配置的公网入口 `/health`（5 秒超时），报告 HTTP 错误、异常响应或公网与本机镜像提交不一致。公网请求仅在命令运行时执行，结果反映容器经该域名看到的状态。重建和回退仍以源站就绪为准。
 
 线上在跑哪个提交：打开 <https://investment.zldong.com/health>，`commit` 就是。手动 `docker compose up -d --build` 建出来的是 `unknown`，要带上提交号：`GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build`。

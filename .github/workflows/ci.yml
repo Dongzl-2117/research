@@ -15,20 +15,40 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# 分成几组同时跑，一组一台机器，一共四分钟上下。以前一台机器从头跑到尾要 9 到 14 分钟，每个改动合并前、合并后各等一遍。
+# 仓库是公开的，Actions 不按分钟收费；同时最多跑 20 个作业。
+# 自动上线认的是最后那个叫 Tests 的作业，它看前面几组的结果：该跑的都过了才算过（tools/ci/verdict.py）。
+# 新加一组测试，要把它写进 Tests 的 needs（tests/unit/test_ci_tools.py 会查）。
+# 合并进 main 的代码和 PR 上测过的一个字不差时不再测一遍，只跑「要测哪些」和 Tests，半分钟（tools/ci/already_tested.py）。
 # 每一步都经 tools/ci/annotate.py 跑：失败时最后几十行输出做成一条错误注释，PR 页面上直接能看到原因。
-# 全部放在一个作业里。Actions 按作业计时，每个作业不足一分钟按一分钟算：以前分成四个作业，一次至少 8 分钟，
-# 免费的 2000 分钟五天就用完了。和测试互不依赖的检查用 !cancelled() 照跑，前面失败了也能看到它们的结果。
+permissions:
+  contents: read
+
 jobs:
-  test:
-    name: Tests
+  plan:
+    name: 要测哪些
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
+      checks: read
+    outputs:
+      tested: ${{ steps.tested.outputs.tested }}
+      retrieval: >-
+        ${{ steps.filter.outputs.retrieval == 'true' ||
+        github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      images: ${{ steps.filter.outputs.images == 'true' }}
     steps:
       # 第三方 action 按提交号钉住：Tests 绿了就自动上线，标签被改指向别的提交也不跟着变。升级时一起换注释里的版本。
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Already tested in the pull request
+        id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/already_tested.py
 
       # PR 用 API 比较整个 PR；main push 用 git 比较本次 push 的所有提交。定时和手动触发不比，评测照跑。
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -41,6 +61,8 @@ jobs:
               - 'Dockerfile'
               - 'pyproject.toml'
               - 'requirements*.lock'
+              - '.github/**'
+              - 'tools/ci/**'
             retrieval:
               - 'src/researchlib/retrieval.py'
               - 'src/researchlib/query_words.py'
@@ -66,63 +88,23 @@ jobs:
               - 'config/sources.yaml'
               - 'tools/retrieval_eval/**'
               - 'requirements-dev.lock'
-              - '.github/workflows/ci.yml'
+              - '.github/**'
+              - 'tools/ci/**'
 
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-dev.lock
-
-      - name: Install from the lock file
-        run: |
-          python tools/ci/annotate.py "按锁文件安装" -- pip install --require-hashes -r requirements-dev.lock
-          python tools/ci/annotate.py "安装本项目" -- pip install --no-deps -e .
-          python tools/ci/annotate.py "依赖一致" -- pip check
+  unit:
+    name: 单元测试
+    needs: plan
+    if: needs.plan.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/python
 
       - name: Lint
         run: python tools/ci/annotate.py "ruff" -- ruff check .
 
       - name: Unit tests
         run: python tools/ci/annotate.py "单元测试" -- pytest tests/unit
-
-      - name: Start Postgres
-        run: python tools/ci/annotate.py "数据库镜像" -- docker compose up -d --build db
-
-      - name: Wait for Postgres and create the test databases
-        run: |
-          for i in $(seq 1 60); do
-            if docker compose exec -T db pg_isready -U research -d research; then
-              for name in research_test research_eval; do
-                docker compose exec -T db psql -U research -d research -tAc "SELECT 1 FROM pg_database WHERE datname = '$name'" | grep -q 1 \
-                  || docker compose exec -T db psql -U research -d research -c "CREATE DATABASE $name OWNER research;"
-              done
-              exit 0
-            fi
-            sleep 3
-          done
-          docker compose logs db
-          echo "::error title=数据库::Postgres 三分钟内没有起来"
-          exit 1
-
-      - name: Integration tests
-        env:
-          DATABASE_URL: postgresql://research:research@127.0.0.1:5432/research_test
-          # 连不上测试库就失败，不让几百条集成测试全跳过、Tests 照样绿（tests/conftest.py）。
-          REQUIRE_TEST_DB: "1"
-        run: python tools/ci/annotate.py "集成测试" -- pytest tests/integration
-
-      # 1500 篇的评测语料（固定随机种子），和 tools/retrieval_eval/baseline.json 比：准确率、召回率不许退步。
-      # 要两分半钟，以前占了一次 CI 的一半，所以只在改了检索相关的文件时跑（见上面的 retrieval），每周一和手动触发时全跑。
-      - name: Retrieval eval
-        if: >-
-          steps.filter.outputs.retrieval == 'true' ||
-          github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: |
-          python tools/ci/annotate.py "评测语料" -- python tools/retrieval_eval/gen_corpus.py --articles 1500
-          python tools/ci/annotate.py "检索评测" -- \
-            python tools/retrieval_eval/evaluate.py --check tools/retrieval_eval/baseline.json \
-              --deep-json "$RUNNER_TEMP/retrieval-deep.json"
 
       # 锁文件和 pyproject.toml 对不上就失败，日志里打印该有的内容。本机没有 uv，脚本在容器里跑。
       - name: Lock files match pyproject.toml
@@ -142,18 +124,84 @@ jobs:
             --platform manylinux_2_34_aarch64 --platform manylinux_2_35_aarch64 \
             --platform manylinux_2_36_aarch64
 
-      # 下面几步只在改了镜像相关的文件时跑。
+  # 文件分成几组，每组一台机器、一个自己的库，组里照旧一个接一个跑（tools/ci/parts.py）。
+  integration:
+    name: 集成测试 ${{ matrix.part }}
+    needs: plan
+    if: needs.plan.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/python
+
+      - name: Start Postgres
+        run: tools/ci/postgres.sh research_test
+
+      - name: Integration tests
+        env:
+          DATABASE_URL: postgresql://research:research@127.0.0.1:5432/research_test
+          # 连不上测试库就失败，不让几百条集成测试全跳过、Tests 照样绿（tests/conftest.py）。
+          REQUIRE_TEST_DB: "1"
+        run: |
+          files="$(python tools/ci/parts.py ${{ strategy.job-index }} ${{ strategy.job-total }})"
+          python tools/ci/annotate.py "集成测试 ${{ matrix.part }}" -- pytest $files
+
+  # 1500 篇的评测语料（固定随机种子），和 tools/retrieval_eval/baseline.json 比：准确率、召回率不许退步。
+  # 只在改了检索相关的文件时跑（见上面的 retrieval），每周一和手动触发时也跑。
+  retrieval:
+    name: 检索评测
+    needs: plan
+    if: needs.plan.outputs.tested != 'true' && needs.plan.outputs.retrieval == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/python
+
+      - name: Start Postgres
+        run: tools/ci/postgres.sh research_eval
+
+      - name: Retrieval eval
+        run: |
+          python tools/ci/annotate.py "评测语料" -- python tools/retrieval_eval/gen_corpus.py --articles 1500
+          python tools/ci/annotate.py "检索评测" -- \
+            python tools/retrieval_eval/evaluate.py --check tools/retrieval_eval/baseline.json \
+              --deep-json "$RUNNER_TEMP/retrieval-deep.json"
+
+  # 只在改了镜像相关的文件时跑。
+  image:
+    name: 应用镜像
+    needs: plan
+    if: needs.plan.outputs.tested != 'true' && needs.plan.outputs.images == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
       - name: Compose file is valid
-        if: ${{ !cancelled() && steps.filter.outputs.images == 'true' }}
         run: docker compose config --quiet
 
       # app 镜像按锁文件（--require-hashes）装依赖。
       - name: Build the app image
-        id: images
-        if: ${{ !cancelled() && steps.filter.outputs.images == 'true' }}
         run: python3 tools/ci/annotate.py "构建镜像" -- docker build --progress=plain -t research-app .
 
       - name: Installed packages are consistent
-        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         run: python3 tools/ci/annotate.py "镜像里的依赖" -- docker run --rm research-app pip check
 
+  # 有一组没过也要跑到这里，把结果报出来；整次被后来的推送取消时不跑，草稿 PR 不跑。
+  tests:
+    name: Tests
+    needs: [plan, unit, integration, retrieval, image]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          sparse-checkout: tools/ci
+
+      - name: Every group passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 tools/ci/verdict.py
