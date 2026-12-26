@@ -1974,7 +1974,8 @@ def in_its_words(
         if len(asks) == 2 and not subjects and not _COMPARES.search(rest) and (
                 general or not compared or _BETWEEN.search(rest)):
             both = [one.companies[0] for one in asks]
-            if told := _of_each_other(conn, both, company_rows, scope, official, bare=general):
+            if told := _of_each_other(
+                    conn, both, company_rows, scope, official, bare=general, deal=sentence.on_a_deal(rest)):
                 return told
         if not compared:
             return []
@@ -2175,11 +2176,13 @@ _LIKE = re.compile(r"(?:类似|像|如同|堪比|对标)[\s“]*+$")
 
 def _of_each_other(
     conn, companies: Sequence[dict], company_rows: list[dict], scope: Scope, official: frozenset[str], *, bare: bool,
+    deal: bool = False,
 ) -> list[Fragment]:
     """两家之间的事（「立讯精密 苹果」「高通离开苹果还行吗」）：挑好存着的原话里，一家讲到另一家的那一处，一家最多一处。
 
     小标题就写着另一家的先用，再是头一句就讲到它的，再是点到别家最少的：一串客户里数到它的，不如专门讲它的。替「对手」挑的
-    不拿，它只说了是对手。bare：只写了两家的名字，可能是拿来比的，后面才顺带提到另一家的不算。
+    不拿，它只说了是对手。bare：只写了两家的名字，可能是拿来比的，后面才顺带提到另一家的不算。deal：问谁买下、入股了谁的，
+    只要写明了的（sentence.tells_a_deal）。
     """
     matcher, out = cached_matcher("aho", company_rows), []
 
@@ -2194,7 +2197,8 @@ def _of_each_other(
                 first = re.split("[。！？]|……", text.lstrip("…"), maxsplit=1)[0]
                 every = named(f"{one['name']}。{text}")
                 late = 0 if other["id"] in named(one["name"]) else 1 if other["id"] in named(first) else 2
-                if one["name"] != RIVALS.name and other["id"] in every and not (bare and late == 2):
+                if one["name"] != RIVALS.name and other["id"] in every and not (bare and late == 2) and (
+                        not deal or sentence.tells_a_deal(text)):
                     told.append((late, len(every), one))
         if told:
             best = min(told, key=itemgetter(0, 1))[2]

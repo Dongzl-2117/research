@@ -1489,8 +1489,8 @@ def test_two_companies_together_show_what_one_says_about_the_other(conn, site, s
     mini = "公司的小程序开在腾讯的微信里，会员一半从那里来。"
     list_, late = "平台上的大商家有苹果、美团和泡泡玛特。", "平台按成交额抽成。泡泡玛特一年交的抽成最多。"
     pays, rival = "泡泡玛特按月付云服务的钱。", "公司和腾讯抢的是年轻人的时间。"
-    like = "公司的门店照着类似腾讯展厅的样子装修。"
-    _annual_that_tells(site, 业务情况="\n\n".join((sells, meters, mini, list_, late, pays, rival, like)))
+    like, stake = "公司的门店照着类似腾讯展厅的样子装修。", "腾讯年初入股公司，占两成股份。"
+    _annual_that_tells(site, 业务情况="\n\n".join((sells, meters, mini, list_, late, pays, rival, like, stake)))
     site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
     year = "2025-12-31:FY"
 
@@ -1522,6 +1522,13 @@ def test_two_companies_together_show_what_one_says_about_the_other(conn, site, s
     for words in ("为什么泡泡玛特能打败腾讯", "腾讯投资泡泡玛特的护城河", "泡泡玛特和腾讯的供应链"):
         assert own(words) == [], words
 
+    # 问谁入股了谁的，只摆写明了的；只写两家名字的，照旧先摆讲生意往来的。
+    held = ("腾讯持有泡泡玛特多少股份", "腾讯 持股 泡泡玛特", "腾讯入股泡泡玛特")
+    assert [own(words) for words in held] == [[], [], []]
+    toys(("生意", sells), ("业务：小程序", mini), ("业务：股东", stake))
+    assert [own(words) for words in (*held, plain[0], asked[0])] == [[stake], [stake], [stake], [mini], [mini]]
+
+    toys(("生意", sells), ("对手", rival), ("业务：门店", like), ("业务：小程序", mini))
     # 说到后面才顺带提了一句的，问两家什么关系才拿来用。
     cloud(("生意", meters), ("业务：抽成", late))
     assert [own(words) for words in (plain[0], asked[0])] == [[mini], [mini, late]]
