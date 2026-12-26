@@ -28,7 +28,7 @@ _VALUE = re.compile(
 # 数和单位中间空一格的：「150 basis points」「(1) ppt」「30 years」，还有英文的日期「December 10, 2026」。前面是列名。
 _MEASURED = re.compile(
     r"(?:(.*) )?((?i:not meaningful)"
-    r"|\(?\d[\d.,]*+\)? (?:basis points?|percentage points?|bps|ppts?|points|days|weeks|months|years)"
+    r"|\(?[-–−]?\d[\d.,]*+\)? (?:basis points?|percentage points?|bps|ppts?|points|days|weeks|months|years)"
     r"|(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})")
 
 

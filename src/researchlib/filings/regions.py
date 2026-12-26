@@ -154,6 +154,15 @@ class _Table(NamedTuple):
     lines: list[_Line]
 
 
+def place(heading: str) -> str:
+    """标题写着讲的是哪个地方：「管理层讨论与分析 › NORTH AMERICA › FIRST QUARTER …」。没写的是空的。"""
+    for part in reversed(heading.split(" › ")):
+        name = _ASIDE.sub("", part).strip()
+        if _AREA.fullmatch(name) or _AREA_ZH.fullmatch(name):
+            return name
+    return ""
+
+
 def asked(part: str) -> Where | None:
     """part 是问题里说哪一块的那几个字（Asked.part）。除了地方、收入、占比还问了别的（「国际游戏收入」），是 None。"""
     said = _WHERE.findall(part)

@@ -5,6 +5,7 @@
 订阅	subscri
 密码共享 共享账号	password sharing/paid sharing
 会员	member
+会员费 会费	member/subscription service
 软件	software
 硬件 设备	hardware/device/equipment
 服务器	server
@@ -38,6 +39,8 @@
 乐园	park
 邮轮	cruise
 汽车	automotive/vehicle
+交付 交付量	deliver
+碳积分	regulatory credit
 电动车 电动汽车	electric vehicle
 自动驾驶 智能驾驶 智驾	autonomous/self-driving/autonomy/robotaxi/fsd
 电池	batter
@@ -50,12 +53,16 @@
 浮存金	float
 承保	underwriting
 信用卡	credit card/card
+银行	bank
+消费	consumer
 手机	iphone/smartphone/handset
-可穿戴	wearable
+可穿戴 穿戴	wearable
 眼镜	glasses
 元宇宙	reality labs/metaverse
-数据中心	data center
-芯片	chip/semiconductor
+数据中心	data center/dcai
+客户端	client
+芯片 半导体	chip/semiconductor
+晶圆	wafer
 自研芯片 定制芯片	custom silicon/custom chip/custom accelerator/asic/tpu/in-house chip/proprietary chip
 内存	memory
 存储	storage/memory
@@ -73,6 +80,14 @@
 产能	capacity
 交期 交货期	lead time
 第三方	third-party
+卖家	seller
+商店	store
+实体店	physical store
+押注	other bets
+物联网	iot/internet of things
+嵌入式	embedded
+高性能	high performance/high-performance/hpc
+计算	computing/hpc
 跨境	cross-border
 自营	online stores/first-party
 电商 电子商务	e-commerce/ecommerce/digitally
@@ -83,7 +98,7 @@
 山姆 山姆会员店	sam's club/sam’s club
 开店	openings/opened/plan to open/new warehouse/new store/new coffeehouse
 翻新 改造	remodel/renovat/uplift
-直销	direct-to-consumer/direct to consumer/nike direct
+直销 直营	direct-to-consumer/direct to consumer/nike direct/company-operated
 仓库 仓储	warehouse/fulfillment center/distribution center
 工厂	fab/factory/factories/plant/manufacturing facilit
 品牌	brand/label
@@ -102,14 +117,15 @@
 医疗 健康	health
 减肥药	glp-1/weight loss/weight-loss
 汽油 加油站	gasoline/gas station
-资管 资产管理	asset management
+资管 资产管理	asset management/asset & wealth management/asset and wealth management
 投行 投资银行	investment bank
 物流 配送	shipping/logistics/delivery
 履约	fulfillment
 合作	partner/collaborat
 经销商	distributor/dealer
 批发	wholesale
-装瓶 装瓶商	bottl
+装瓶 装瓶商 瓶装	bottl
+浓缩液	concentrate operation/concentrate sale/concentrates
 加盟 特许经营	franchis/licensed
 产品	product
 新品	new product/innovation
@@ -122,8 +138,9 @@
 毛利率	gross margin
 成本	cost
 原材料 大宗商品	raw material/commodit/input cost
-费用 开支 支出	expense/expenditure/spend/opex
+费用 开支 支出	expense/expenditure/spend/opex/additions to
 费用率	percentage of/percent of
+占比 比重	% of/percentage of/percent of/accounted for/represented
 薪酬 工资	compensation/wage
 折旧	depreciation
 摊销	amortiz

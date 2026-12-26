@@ -2,7 +2,7 @@
 
 import pytest
 
-from researchlib.filings.regions import Answer, Where, asked, splits, telling
+from researchlib.filings.regions import Answer, Where, asked, place, splits, telling
 
 # 利润表：收入 1,000 百万，几个地区加起来要对得上它。
 BOOKS = ("财务报表 › 合并利润表", """（单位：元）
@@ -139,6 +139,14 @@ def test_a_section_named_after_the_place():
     assert not asked("海外").titled("其他重要事项 › （二）公司境外全资子公司在境外发行人民币债券")
     assert not asked("美国").titled("每股美国存托股收益") and not asked("亚太").titled("Capacity Management")
     assert Where().titled("海外") is False
+
+
+@pytest.mark.parametrize(("heading", "where"), [
+    ("Results › NORTH AMERICA › FIRST QUARTER OF FISCAL 2027", "NORTH AMERICA"), ("业务回顾 › 海外市场", "海外市场"),
+    ("Results › Greater China", "Greater China"), ("Results › Net sales by category", ""), ("", ""),
+])
+def test_the_heading_says_which_place_it_is_about(heading, where):
+    assert place(heading) == where
 
 
 def test_one_region_is_not_all_of_abroad():

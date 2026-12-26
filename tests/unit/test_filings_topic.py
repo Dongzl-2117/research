@@ -19,6 +19,7 @@ from researchlib.filings.topic import (
     reports,
     telling,
     turned,
+    under,
     written,
 )
 from researchlib.readable import excerpt
@@ -131,6 +132,7 @@ def test_words_run_together_stay_together_in_a_chinese_filing():
     ("门店 数量", "门店面积平均为 3,200 平方米，同比增长2%。", "橙子牌门店数量（不包括橙子KIDS）共计6,099个。"),
     ("充电站 数量", "充电站的收入同比增长20%。", "截至2026年9月30日，已投入使用1,206座自营超充站。"),
     ("付费用户数", "付费用户的收入同比增长20%。", "月均付费用户数创下1,300万的新高。"),
+    ("会员 数量", "会员的收入同比增长20%。", "橙子会员的数量持续增长，截至2026年9月30日约为6,600万。"),
     ("示例 用户数", "用户时长增长2%。", "示例App的月活跃账户数：2026年9月30日 449；2025年9月30日 414；同比变动 8%"),
     # 数的是别的，或者是别人的员工，不如自己说一共有多少人的。
     ("员工 人数", "员工持股计划涉及不超过2.5万名员工。", "报告期末在职员工的数量合计（人）：69,622"),
@@ -1301,3 +1303,92 @@ def test_a_row_with_a_note_number_still_counts_them():
     table = "Membership at the end of the year:\n〔单位：以千计〕\nPaid members¹：2026 84,100；2025 81,000"
     some = "Executive members represented 42,300 and 38,700 of the total paid members in 2026 and 2025."
     assert pick("会员 数量", ("the Membership", f"{table}\n{some}")) == (0, "Paid members¹：2026 84,100；2025 81,000")
+
+
+@pytest.mark.parametrize(("words", "table", "near", "above"), [
+    # 一块业务一行，赚的是多少写在上面一行。
+    ("云 利润", ("Operating income：", "Retail：2026 $3,264；2025 $2,948", "Cloud：2026 $17,773；2025 $11,434"), 2,
+     "Operating income"),
+    # 反过来，业务写在上面一行；「毛利」那一行不是利润。
+    ("物流 收入", ("（人民币百万元）", "物流：", "收入：2026年 63,204", "利润：2026年 2,210"), 2, "物流"),
+    ("仓储 利润", ("Warehouses：", "Gross profit〔毛利〕：2026 2,739", "Operating income〔经营利润〕：2026 1,547"), 2,
+     "Warehouses"),
+    # 表格前面引出它的那一句。
+    ("手机 收入", ("The table shows net sales by category:", "Smartphone：2026 $49,025", "Services：2026 $30,130"),
+     1, "The table shows net sales by category:"),
+])
+def test_what_the_row_reports_is_written_above_it(words, table, near, above):
+    """数写在表里、行上只写着是哪块业务的（2026-12-26）：看它归在哪一行下面，那一行也一起摆。"""
+    asked = named([(1.0, [word]) for word in words.split()], "".join(words.split()))
+    near, table = table[near], "\n".join(table)
+    other = "The segment sells to stores and offices in many countries, and it hired more people for that."
+    assert pick(words, ("Results", other), ("Results", table)) == (1, near)
+    assert under(table, near, asked) == (above,)
+    assert telling([{"ord": 0, "heading": "Results", "body": table}], asked).score >= TOLD
+
+
+def test_the_line_above_is_only_shown_when_the_row_does_not_say_it():
+    table = "Revenue：\nCloud revenue：2026 $17,773；2025 $11,434\nWe sell cloud services to many companies."
+    asked = named([(1.0, ["云"]), (1.0, ["收入"])], "云收入")
+    assert under(table, "Cloud revenue：2026 $17,773；2025 $11,434", asked) == ()
+    assert under(table, "We sell cloud services to many companies.", asked) == ()
+
+
+def test_a_sentence_that_reports_another_number_comes_after_the_row():
+    said = "Cloud customers signed longer contracts in the quarter, and total revenue increased 9% to $45.2 billion."
+    table = "The table shows revenue by segment:\nCloud：2026 $17,773；2025 $11,434"
+    assert pick("云 收入", ("Results", said), ("Results", table)) == (1, "Cloud：2026 $17,773；2025 $11,434")
+
+
+@pytest.mark.parametrize(("line", "it"), [
+    ("Advanced technologies, defined as 7-nanometer and below, accounted for 79% of total wafer revenue.", True),
+    ("Direct sales to one advanced technologies customer, a distributor, accounted for 49% of revenue.", False),
+    ("Advanced technologies are important. Other products accounted for 21% of total wafer revenue.", False),
+])
+def test_what_share_of_the_revenue_it_is(line, it):
+    asked = named([(1.0, ["先进制程"]), (1.0, ["收入"])], "先进制程收入")
+    assert reports(line, asked, "先进制程收入") is it
+
+
+def test_a_column_that_says_what_share_of_the_revenue_is_not_the_revenue():
+    """「占收入% 30」这一列是占收入的几成，后面写着是多少钱的那一行才是收入。"""
+    share, sold = "游戏：2026年 占收入% 30；2025年 占收入% 28", "游戏：2026年 收入 45,400；2026年 占收入% 30"
+    assert pick("游戏 收入", ("分部", f"（按业务）\n{share}"), ("分部", f"（人民币百万元）\n{sold}")) == (1, sold)
+
+
+@pytest.mark.parametrize(("words", "line"), [
+    ("会员费 收入", "Membership fee revenue increased 5% to $1,329 million in the first quarter."),
+    ("交付量", "In the third quarter we delivered approximately 480,126 consumer vehicles."),
+    ("碳积分 收入", "Automotive regulatory credits revenue decreased 44% to $417 million in the quarter."),
+    ("直营 收入", "Company-operated stores net revenues increased 6% to $7.9 billion in the quarter."),
+    ("半导体 收入", "Semiconductor solutions revenue was $13.1 billion, up 57% from the prior year quarter."),
+    ("资管 收入", "Asset & Wealth Management net revenue was $6.1 billion, up 12% from the prior year."),
+    ("数据中心 费用", "Additions to data center equipment were $24.2 billion in the quarter."),
+])
+def test_names_a_reader_uses_for_a_part_of_the_business(words, line):
+    """财报里写的是另一种叫法（2026-12-26 照着问法一个个对出来的）。"""
+    other = "The company sells in many countries, and total revenue increased 9% to $45.2 billion in the quarter."
+    assert pick(words, ("Results", other), ("Results", line)) == (1, line)
+
+
+def test_the_whole_company_comes_before_one_region():
+    """问直营收入，「北美」那一节里写的是北美的。标题里写的不是地方，照旧。"""
+    here = "Direct-to-consumer revenues decreased 5% to $2,115 million, due to fewer visits online."
+    whole = "Direct-to-consumer revenues decreased 4% to $4,502 million, due to fewer visits online."
+    for region in ("NORTH AMERICA", "Greater China"):
+        assert pick("直营 收入", (f"Results › {region} › FIRST QUARTER", here), ("Results", whole)) == (1, whole)
+    assert pick("直营 收入", ("Results › FIRST QUARTER", here), ("Results", whole)) == (0, here)
+
+
+def test_a_number_was_asked_for():
+    """问一块业务赚多少的，没写是多少的那一句排在写着数的后面。"""
+    why = "Cloud operating income benefited from the growth in customer usage and from lower costs."
+    said = "Cloud operating income was $13.6 billion."
+    assert pick("云 利润", ("Results", why), ("Results", said)) == (1, said)
+
+
+def test_stores_counted_one_year_after_another():
+    line = "Example Corp. operated 812, 790, and 777 stores worldwide at the end of the last three years."
+    asked = named([(1.0, ["门店"]), (1.0, ["数量"])], "门店数量")
+    assert reports(line, asked, "有多少家门店")
+    assert not reports("The stores of Example Corp. sold 9% more in the year.", asked, "有多少家门店")

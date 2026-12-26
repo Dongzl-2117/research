@@ -42,6 +42,9 @@ def test_every_listed_product_is_recognized_when_asked_about():
     ("供应链家电", []), ("iPadOS 更新了什么", []), ("flaws in the plan", []),
     # 公司自己的名字、登记成别名的不归这里管。
     ("微信为什么赚钱", []), ("腾讯的护城河", []),
+    # 公司的名字和后面的字连起来的不是它：是小米的家电。
+    ("小米家电收入", []), ("米家收入", [("小米", "米家")]),
+    ("贵州茅台酒厂", []), ("茅台酒收入", [("贵州茅台", "茅台酒")]), ("安踏品牌收入", [("安踏体育", "安踏品牌")]),
 ])
 def test_a_product_belongs_to_a_company(text, found):
     assert owners(text) == found

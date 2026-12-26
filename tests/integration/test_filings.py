@@ -1205,6 +1205,50 @@ def test_a_plain_search_for_a_number_shows_where_the_latest_report_gives_it(conn
     assert "Gross margin〔毛利率〕：2026 42.0%；2025 40.0%" in own("泡泡玛特 毛利率")[0]
 
 
+def test_a_number_only_a_table_gives_comes_with_the_line_above_it(conn, site, settings):
+    """「京东物流利润」：财报里没有一句话说它，表上「经营利润：」下面一行一块业务。行上只有业务的名字，单看不知道是收入还是
+    利润，上面那一行一起摆。"""
+    rows = ("（人民币百万元） | 2026年 | 2025年", "--- | --- | ---",
+            "收入 | |", "积木 | 1,517 | 1,420", "毛绒玩具 | 9,000 | 6,100",
+            "经营利润 | |", "积木 | 1,088 | 940", "毛绒玩具 | 2,100 | 950")
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(
+        plain(*args, **more), body_md="## 分部资料\n\n" + "\n".join(f"| {row} |" for row in rows))
+    site.crawl(conn)
+    for words, above, line in (("积木利润", "经营利润：", "积木：2026年 1,088；2025年 940"),
+                               ("积木收入", "收入：", "积木：2026年 1,517；2025年 1,420"),
+                               ("毛绒玩具赚多少", "经营利润：", "毛绒玩具：2026年 2,100；2025年 950")):
+        told = _in_its_words(conn, settings, f"泡泡玛特{words}")[0].split("\n")
+        assert told[0] == "（人民币百万元）" and line in told, (words, told)
+        assert [one for one in told[:told.index(line)] if one.endswith("：")][-1] == above, (words, told)
+
+
+def test_what_is_not_reported_is_not_answered_by_another_number(conn, site, settings):
+    """只报了积木卖了多少的：问它赚多少、毛利率多少，不拿收入来顶；问占收入几成的，先摆卖了多少。问中国收入多少，看按
+    地区分的那张表，「零售店」那一行只是中国的一条渠道。"""
+    tables = {
+        "合并利润表": ("收入 | 11,026 | 7,050", "营业成本 | 3,000 | 2,500", "毛利 | 8,026 | 4,550",
+                  "所得税费用 | 300 | 200", "净利润 | 900 | 700"),
+        "按产品划分的收入": ("收入 | |", "积木 | 1,517 | 1,420", "毛绒玩具 | 9,000 | 6,100"),
+        "按渠道划分的收入": ("中国：零售店 | 5,084 | 4,406", "中国：线上 | 1,833 | 1,120"),
+        "按地区划分的收入": ("中国 | 8,283 | 6,700", "美洲 | 2,265 | 230", "欧洲 | 478 | 120")}
+    plain = site.runner
+    site.runner = lambda *args, **more: replace(plain(*args, **more), body_md="\n\n".join(
+        f"## {name}\n\n" + "\n".join(
+            f"| {row} |" for row in ("（人民币百万元） | 2026年 收入 | 2025年 收入", "--- | --- | ---", *rows))
+        for name, rows in tables.items()))
+    site.crawl(conn)
+
+    def own(words: str) -> list[str]:
+        return _in_its_words(conn, settings, f"泡泡玛特{words}")
+
+    assert own("积木利润") == own("积木毛利率") == own("积木赚了多少") == []
+    for words in ("积木收入", "积木收入占比"):
+        assert "积木：2026年 收入 1,517；2025年 收入 1,420" in own(words)[0].split("\n"), words
+    assert {"中国：2026年 收入 8,283；2025年 收入 6,700", "美洲：2026年 收入 2,265；2025年 收入 230"} <= set(
+        own("中国收入")[0].split("\n"))
+
+
 def test_a_number_asked_for_one_quarter_comes_first(conn, site, settings):
     """「泡泡玛特三季度毛利率多少」要的是一个数：先摆公司那一期自己报的，后面的作者里写那一期的在前。
 

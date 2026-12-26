@@ -568,7 +568,10 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
     if fragment.quotes is not None:
         shown = readable.quoted(lines, fragment.quotes)
     elif fragment.near:
-        shown = readable.excerpt(lines, fragment.groups, near=fragment.near, skip=footnote)
+        # 「Footwear：$6,951」里没有读者打的「鞋」：照词去找会找到别的行，不给词，就从它摆起。
+        said = fragment.near.casefold()
+        words = any(form.casefold() in said for _weight, forms in fragment.groups for form in forms if form)
+        shown = readable.excerpt(lines, fragment.groups if words else (), near=fragment.near, skip=footnote)
     elif fragment.said:
         # 靠短句找来的，从原文讲那件事的地方摆起。它是换了一种说法写的，问的词写没写全不算。
         shown = replace(
@@ -578,7 +581,8 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
             lines, groups, near=fragment.peak.body or "", told=told, asked=asked, skip=footnote if filing else None)
     if not filing:
         return readable.gridded(shown)
-    return readable.filed(shown, rows=0 if fragment.table else TABLE_ROWS)
+    return readable.filed(
+        shown, rows=0 if fragment.table else TABLE_ROWS, under=fragment.under, found=fragment.near.rstrip("；"))
 
 
 def _best_first(
