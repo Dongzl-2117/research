@@ -8,7 +8,7 @@
   「变动原因」一列写到这一行的下面。
 - 页码印在下一块的右上角，不单占一行。
 - 条目缩进，注释用小字。
-- 标题分几级是转换时定的（``pdf.heading_level``），这里照着排大小、列目录。
+- 标题分几级是转换时定的（``ranks.ranked``），这里照着排大小、列目录。
 """
 
 from __future__ import annotations
@@ -52,11 +52,13 @@ class Heading:
 def outline(parts: Sequence[Part]) -> dict[int, int]:
     """每个标题在第几级，{第几块: 级}。正文里用到的几种级别从 1 排起。
 
-    只有一种级别的（早先转的、原件的标题真的一样大）都算第 2 级：几十个标题一样大，哪个都不是章。
+    只有一种级别的：十来个（网易、哔哩哔哩的季报，标题都一样大）就是一章一个；几十个一样大的、投资者问答里
+    一问一个的，哪个都不是章，都算第 2 级。
     """
-    used = sorted({part.level for part in parts if part.kind == "h"})
-    shift = 1 if len(used) > 1 else 2
-    return {index: min(used.index(part.level) + shift, _DEEPEST)
+    heads = [part for part in parts if part.kind == "h"]
+    used = sorted({part.level for part in heads})
+    alike = len(used) == 1 and (len(heads) > 24 or any(part.text.endswith(("？", "?", "。")) for part in heads))
+    return {index: min(used.index(part.level) + 1 + alike, _DEEPEST)
             for index, part in enumerate(parts) if part.kind == "h"}
 
 
@@ -273,10 +275,12 @@ def _wordy(part: Part, kinds: Sequence[str]) -> list[int]:
 
 
 def _roomy(part: Part, at: int, kind: str, wordy: bool) -> str:
-    """写字的列至少留多宽，免得挤成一个字一行：long 十三个字，mid 六个字。"""
+    """写字的列至少留多宽，免得挤成一个字一行：long 十三个字，mid 六个字。一格折两三行就写完的（「21.3%（2025年
+    上半年：21.9%）」）用 mid，手机上少一张要左右滑的表。"""
     if kind != "text":
         return kind
-    return "long" if wordy else "mid" if any(_size(row[at]) >= 6 for row in part.rows if at < len(row)) else kind
+    longest = max((_size(row[at]) for row in part.rows if at < len(row)), default=0.0)
+    return "long" if wordy and longest >= 24 else "mid" if longest >= 6 else kind
 
 
 def _alone(row: Sequence[str]) -> str:

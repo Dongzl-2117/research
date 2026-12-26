@@ -160,7 +160,7 @@ def test_a_table_too_wide_for_a_phone_keeps_a_wider_first_column():
 def test_the_page_number_sits_in_the_next_block_not_on_its_own_line():
     html = to_html(parse("\n\n".join([
         f"[〔第 7 页〕]({URL}#page=7)", "## 业务回顾", "上半年新开门店 120 家。", "〔第 8 页〕", "下半年放慢。"])))
-    assert re.search(r'<h3 id="s1"><a class="filing-page" href="[^"]+#page=7"[^>]*>第 7 页</a>业务回顾</h3>', html)
+    assert re.search(r'<h2 id="s1"><a class="filing-page" href="[^"]+#page=7"[^>]*>第 7 页</a>业务回顾</h2>', html)
     assert '<p><span class="filing-page">第 8 页</span>下半年放慢。</p>' in html
 
 
@@ -194,6 +194,20 @@ def test_the_contents_follow_the_levels_and_skip_a_page_that_goes_on():
         assert re.search(rf'<h{item.depth + 1} id="{item.anchor}">{re.escape(item.text)}<', html)
 
 
-def test_a_filing_whose_headings_are_all_alike_has_no_chapters():
-    parts = parse("### 收入\n\n增长。\n\n### 成本\n\n下降。")
-    assert set(outline(parts).values()) == {2}
+def test_headings_of_one_size_are_chapters_only_when_they_are_few_and_name_a_part():
+    def depths(names):
+        return set(outline(parse("\n\n".join(f"### {name}\n\n说明。" for name in names))).values())
+
+    assert depths(["第三季度要点", "财务业绩", "股份回购计划", "资产负债表"]) == {1}
+    assert depths([f"第 {n} 项" for n in range(1, 40)]) == {2}
+    assert depths(["新产品什么时候上市？", "毛利率为什么下降？"]) == {2}  # 投资者问答，一问一个
+
+
+def test_a_cell_that_folds_into_two_lines_does_not_push_the_table_off_the_phone():
+    def widths(*cells):
+        rows = [" | ".join((name, *cells)) for name in ("自产鞋类占比", "自产服装占比")]
+        return re.findall(r'<td class="(\w+)">', to_html(parse(table(["", "甲牌", "乙牌"], *rows))))
+
+    assert widths("21.3%（2025年上半年：21.9%）", "11.1%（2025年上半年：9.6%）") == ["mid"] * 4
+    long = "一半以上由自己的工厂做，剩下的交给长期合作的供应商，按季度核价。"
+    assert widths(long, "全部外包。")[0] == "long"

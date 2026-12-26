@@ -263,8 +263,8 @@ a.fb-name:hover { color: var(--accent); }
 .prose.filing .point { padding-left: 1.15em; }
 .prose.filing .point.is-deep { margin-left: 1.15em; }
 .prose.filing .point.is-numbered { padding-left: 2.1em; }
-.prose.filing .point > span { display: inline-block; min-width: 1.15em; margin-left: -1.15em; }
-.prose.filing .point.is-numbered > span { min-width: 2.1em; margin-left: -2.1em; }
+.prose.filing .point > span:not(.filing-page) { display: inline-block; min-width: 1.15em; margin-left: -1.15em; }
+.prose.filing .point.is-numbered > span:not(.filing-page) { min-width: 2.1em; margin-left: -2.1em; }
 .prose.filing .point + .point { margin-top: .5em; }
 .prose.filing .fine { color: var(--ink-3); font-size: 13.5px; line-height: 1.6; }
 .prose.filing .fine + .fine { margin-top: .35em; }
