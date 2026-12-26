@@ -67,7 +67,7 @@ from researchlib.sources import (
     sync_sources,
     timeline_sources,
 )
-from researchlib.textutil import argumentative_excerpt, strip_duplicate_title
+from researchlib.textutil import argumentative_excerpt, opening_excerpt, strip_duplicate_title
 from researchlib.translate.display import (
     article_pairs,
     drop_repeated_images,
@@ -298,6 +298,26 @@ def _digest_points(digest, limit: int = 2) -> list[str]:
     return [str(item).strip() for item in raw if str(item).strip()][:limit]
 
 
+# 导读是替读者省时间的：不到原文一半长才摆。图片里的字在手机上要点开放大了看，一个字算两个。
+DIGEST_SHARE = 0.5
+PICTURED_WEIGHT = 2
+
+
+def _shown_digest(digest, limit: int) -> tuple[str, list[str]]:
+    """这篇摆哪些导读：（摘要，最多 limit 条要点）。
+
+    摘要加要点不到原文一半长的都摆；加上要点就过半的只摆摘要；光摘要就过半的都不摆，直接看原文更快。
+    以前一两句话的帖子顶上也挂着两百来字的总结和要点，比原文还长（12-26 数过，不到两百字的一千多篇都是）。
+    """
+    if not digest:
+        return "", []
+    summary, points = digest["summary"], _digest_points(digest, limit)
+    room = (digest["reading"] + PICTURED_WEIGHT * digest["pictured"]) * DIGEST_SHARE
+    if len(summary) > room:
+        return "", []
+    return summary, points if len(summary) + sum(map(len, points)) <= room else []
+
+
 def _repair_zsxq_titles(conn, cards: list[dict]) -> None:
     """星球卡片：空标题、以省略号结尾、只截了正文开头半句、引号落单的标题换成一句完整的话。不改库里的原文。"""
     needy = [
@@ -464,13 +484,21 @@ def _decorate(conn, cards: list[dict]) -> list[dict]:
     for card in cards:
         card["column"] = columns.get(card["id"], "")
         card["tags"] = _visible_tags(card, tags.get(card["id"], []))
-        digest = digests.get(card["id"])
-        if digest and not card.get("summary"):
+        if card["id"] in digests:
             # 旧版提示词写的、或当时只读了长文开头的摘要也照常显示，批量任务会重写。
-            card["summary"] = digest["summary"]
-            card["points"] = _digest_points(digest)
-    _repair_zsxq_titles(conn, cards)
+            card["summary"] = digests[card["id"]]["summary"]
+    _repair_zsxq_titles(conn, cards)  # 补标题要看摘要，摆不摆在下面定
     for card in cards:
+        digest = digests.get(card["id"])
+        card["summary"], card["points"] = _shown_digest(digest, limit=2)
+        if digest and not card["summary"]:
+            # 短帖摆它自己的话，一百八十字以内是整条。话都在标题里的只有标题；图里、评论里还有东西的，靠摘要那一句。
+            title = str(card["plain_title"])
+            card["excerpt"] = polish_display_text(
+                opening_excerpt(card.get("body_text") or "", title=title, limit=180))
+            card["own_words"] = True
+            if not card["excerpt"] and (digest["pictured"] or digest["reading"] > len(title) + 20):
+                card["summary"] = digest["summary"]
         card.pop("body_text", None)
         card.pop("owners", None)
     return cards
@@ -859,6 +887,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             if new_hash != (article.get("ocr_hash") or ""):
                 article = {**article, "ocr_hash": new_hash}
         digest = queries.digests_for(conn, [article_id]).get(article_id)
+        shown_digest = _shown_digest(digest, limit=6)
         hidden = is_hidden(article["raw_meta"])
         hidden_reason = str((article["raw_meta"] or {}).get("hidden") or "")
         # 只用来把估错位置的图挪回去；图本来就在原文位置的来源不挪。
@@ -1101,9 +1130,9 @@ def _article_view(request: Request, article_id: int, mode: str):
             "excerpt": excerpt_view,
             # 切换对照、中文、原文时带着落点，不然切过去就回到页面顶上。
             "quoted_query": _quoted_query(quoted, request),
-            # 点进文章先看总结：有摘要就放在正文前面。
-            "digest_summary": (digest or {}).get("summary") or "",
-            "digest_points": _digest_points(digest, limit=6) if digest else [],
+            # 点进文章先看总结：放在正文前面。原文一两句话的不放。
+            "digest_summary": shown_digest[0],
+            "digest_points": shown_digest[1],
             "hidden": hidden,
             "hidden_reason": hidden_reason,
             "elsewhere": elsewhere,

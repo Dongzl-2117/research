@@ -48,7 +48,8 @@ def test_timeline_feed_hides_feishu_and_cards_use_digest(conn, settings, monkeyp
                         "comments: 2",
                         "2024-10-19 13:29",
                         "",
-                        "这篇把广告加载率下降写成了核心判断。后面是展开。",
+                        "这篇把广告加载率下降写成了核心判断。后面是展开：用户刷到的广告少了，停留的时间长了，"
+                        "单价跟着往上走，收入反而没有掉。",
                         "",
                     ]
                 ),

@@ -84,7 +84,7 @@ _OVER = re.compile(r"^(?:特此公告|备查文件|报备文件)")
 _SIGNED = re.compile(r"^[^：，。]{0,40}(?:股份有限公司|集团)\s*董\s*事\s*会")
 _DATED = re.compile(r"^[二\d][〇○零一二三四五六七八九十\d]{3}年\S{1,3}月\S{1,3}日$")
 # 回购、增减持的打算：前面几条提要就是全部，后面是测算和手续。
-_PLAN = re.compile(r"回购|(?:增持|减持).{0,12}(?:计划|预披露)")
+_PLAN = re.compile(r"回购|(?:增持|减持|转让股份).{0,12}(?:计划|预披露)")
 _SUMMARY = re.compile(r"^(?:重要(?:内容)?提示|特别(?:风险)?提示)[：:]?$")
 # 正文「一、」前面常有一段交代：「某某公司（以下简称……）于某日召开董事会，审议通过了……，具体情况如下：」
 _FOREWORD = re.compile(r"^根据《|召开.{0,60}会议|审议通过|如下[：:]$")
@@ -145,7 +145,7 @@ def told(blocks: Sequence[Block]) -> list[Block]:
     start = max(pledged, default=0)
     ends = (at for at, one in enumerate(blocks) if at >= start and one.kind != "t" and _over(blocks, at))
     summary, body = _split(blocks[start:next(ends, len(blocks))])
-    if any(_PLAN.search(one.text) for one in blocks[:start]):
+    if _PLAN.search("".join(one.text for one in blocks[:start])):  # 标题长的印成两行，折在「股份」和「计划」中间
         short = [one for one in _facts(summary) if not _RISK.search(one.text)]
         if any(re.search(r"\d", one.text) for one in short):
             return short
@@ -381,7 +381,7 @@ def _direct(text: str) -> str:
     if _PREAMBLE.match(text):
         parts = text.split("，")
         at = next((at for at, part in enumerate(parts) if at and _SUBJECT.match(part)), 0)
-        text = "，".join(parts[at:]).removeprefix("同意").removeprefix("将由")
+        text = "，".join(parts[at:]).removeprefix("同意").removeprefix("将由").removeprefix("因此")
     return text
 
 

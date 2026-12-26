@@ -444,6 +444,9 @@ def digests_for(conn, article_ids: list[int]) -> dict[int, dict]:
     """只取和当前正文对得上的摘要。正文改过而摘要没重算的，当作没有。提示词版本旧的照常返回，调用方再排队重写。
 
     正文加图片里的字太少的也当作没有：只有「这是好文章」一句、还没识图时写的摘要只会说「无法归纳」。
+
+    reading 是读原文要看多少个字（空白和网址不算），pictured 是图片里的字：网页拿它们定摘要摆不摆
+    （routes._shown_digest）。两千字以上的不细数，反正都摆。
     """
     from researchlib.digest import enough_text_sql
 
@@ -451,7 +454,11 @@ def digests_for(conn, article_ids: list[int]) -> dict[int, dict]:
         return {}
     rows = conn.execute(
         f"""
-        SELECT d.article_id, d.summary, d.points, d.tags, d.model, d.prompt_version, d.head_only, d.ocr_hash
+        SELECT d.article_id, d.summary, d.points, d.tags, d.model, d.prompt_version, d.head_only, d.ocr_hash,
+               CASE WHEN length(a.body_text) < 2000
+                    THEN length(regexp_replace(a.body_text, 'https?://[!-~]+|[[:space:]]+', '', 'g'))
+                    ELSE length(a.body_text) END AS reading,
+               length(coalesce(a.ocr_text, '')) AS pictured
         FROM article_digests d
         JOIN articles a ON a.id = d.article_id AND a.content_hash = d.content_hash
         WHERE d.article_id = ANY(%s) AND {enough_text_sql("a")}
