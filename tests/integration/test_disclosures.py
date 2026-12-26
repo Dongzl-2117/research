@@ -124,6 +124,7 @@ class Site:
         self.talks = {f"122500000{n}": f"2026年{month}月20日投资者关系活动记录表" for n, month in ((2, 10), (1, 8))}
         self.yearly: list[tuple[str, str]] = []  # 登着的年报：哪一天、哪个文件
         self.news: list[tuple[str, str, str, str]] = []  # 登着的公告：哪一天、哪个文件、标题、类别
+        self.mainland: dict[str, str] = {}  # 巨潮上登着的公告：编号、标题
         self.listed: list[str] = []
         self.asked: list[str] = []
         self.down = False
@@ -149,11 +150,12 @@ class Site:
                 "TITLE": "全球發售", "LONG_TEXT": "上市文件 - [發售以供認購]", "DATE_TIME": "01/12/2020 06:20",
                 "FILE_LINK": "/listedco/book.pdf"}])}).encode()
         if "hisAnnouncement" in url:
-            self.listed.append(RELATIONS)
+            talks = form["tabName"] == "relation"
+            self.listed.append(RELATIONS if talks else UPDATE)
             return json.dumps({"announcements": [
                 {"announcementTitle": title, "announcementId": number, "adjunctUrl": f"finalpage/{number}.PDF",
                  "announcementTime": 1792497600000 - 5_184_000_000 * (number == "1225000001")}
-                for number, title in self.talks.items()]}).encode()
+                for number, title in (self.talks if talks else self.mainland).items()]}).encode()
         self.asked.append(url.rsplit("/", 1)[-1])
         return b"%PDF-1.7 " + url.encode()
 
@@ -202,7 +204,7 @@ def test_new_papers_are_stored_and_a_prospectus_is_looked_for_only_once(conn, si
     # 没有报表，不认数。
     assert conn.execute("SELECT 1 FROM filing_ledger WHERE article_id = %s", (book["id"],)).fetchone() is None
     again = site.crawl(conn)
-    assert site.listed == [ANNUAL, UPDATE, RELATIONS] and site.asked == [] and again.saved == []
+    assert site.listed == [ANNUAL, UPDATE, UPDATE, RELATIONS] and site.asked == [] and again.saved == []
     site.talks["1225000003"] = "2026年10月21日投资者关系活动记录表"
     assert site.crawl(conn).saved == ["宁德时代投资者问答（2026年10月20日）"]
 
@@ -275,6 +277,21 @@ def test_what_a_company_announces_between_two_reports_is_kept(conn, site, settin
     assert [title for title, _text in _shown(conn, settings, "泡泡玛特公告")[:2]] == [newer, older]
     title, text = _shown(conn, settings, "泡泡玛特公告 机器人商店")[0]
     assert title == newer and "机器人商店收益同比下跌10%至15%" in text
+
+
+def test_a_mainland_company_is_read_at_cninfo(conn, site, settings, monkeypatch):
+    """A 股公司的登在巨潮：底下摆的是和标题说到一处的那句，上亿的钱写成多少亿；搜「宁德时代公告」摆在前面。"""
+    site.mainland = {
+        "1225000007": "宁德时代：关于拟投资设立全资子公司的公告", "1225000008": "2026年第一次临时股东会决议公告"}
+    bought = ("电池要用的矿，今年涨了一倍。\n\n"
+              "公司拟出资30,000,000,000元投资设立全资子公司样本矿业，把几处锂矿装进去。\n")
+    monkeypatch.setattr(site, "runner", lambda kind, _payload, _url: papers.Text(bought, 3, kind.lead(bought)))
+    title = "宁德时代公告（2026年10月20日，拟投资设立全资子公司）"
+    assert site.crawl(conn, kinds=[KINDS[UPDATE]]).saved == [title] and site.asked == ["1225000007.PDF"]
+    meta = _stored(conn)["300750:update:1225000007"]["raw_meta"]
+    assert meta["lead"] == "公司拟出资300亿元投资设立全资子公司样本矿业，把几处锂矿装进去"
+    assert meta["market"] == "cn" and not meta["time_known"]
+    assert _shown(conn, settings, "宁德时代公告")[0][0] == title
 
 
 def test_the_annual_report_tells_first_and_the_prospectus_what_is_left(conn, site, settings):
