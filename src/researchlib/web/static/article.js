@@ -39,16 +39,17 @@
 
   // 财报：目录服务端排好了，这里管点了就收起、打开时停在读到的那一节；表比屏幕宽的，右边淡出去表示还能往右滑。
   function readFiling(reader, body) {
-    const wide = [...body.querySelectorAll('.ft-scroll')];
     const more = box => box.classList.toggle('has-more', box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
     const watch = new ResizeObserver(entries => entries.forEach(entry => more(entry.target)));
-    wide.forEach(box => {
+    const slide = root => root.querySelectorAll('.ft-scroll').forEach(box => {
       box.tabIndex = 0;
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', '数据表，可横向滚动');
       box.addEventListener('scroll', () => more(box), {passive: true});
       watch.observe(box);
     });
+    slide(body);
+    readFolds(reader, body, slide);
     const toc = reader.querySelector('.filing-toc');
     if (!toc || !toc.showPopover) return;
     const links = [...toc.querySelectorAll('a')];
@@ -62,6 +63,42 @@
       links.forEach(link => link === read ? link.setAttribute('aria-current', 'true') : link.removeAttribute('aria-current'));
       if (read) read.scrollIntoView({block: 'center'});
     });
+  }
+
+  // 折起来的章节：打开时去取，取回来放在原位。从目录、从带着 #f3-s0 的地址过来的，打开以后停到那一节。
+  function readFolds(reader, body, ready) {
+    const taken = new Map();
+    const take = fold => {
+      if (!taken.has(fold)) taken.set(fold, fetch(fold.dataset.from).then(answer => {
+        if (!answer.ok) throw new Error(answer.status);
+        return answer.text();
+      }).then(page => {
+        const inside = new DOMParser().parseFromString(page, 'text/html').querySelector('.prose.filing');
+        fold.replaceChildren(fold.firstElementChild, ...inside.childNodes);
+        ready(fold);
+      }).catch(() => taken.delete(fold)));  // 没取到：里面那条链接还在，再点一次再取
+      return taken.get(fold);
+    };
+    const show = target => {
+      const fold = document.getElementById(target.replace(/-s\d+$/, ''));
+      if (!fold || !fold.matches('.fold')) return;
+      fold.open = true;
+      take(fold).then(() => (document.getElementById(target) || fold).scrollIntoView());
+    };
+    body.querySelectorAll('.fold').forEach(fold => fold.addEventListener('toggle', () => {
+      if (fold.open) take(fold);
+      else if (fold.getBoundingClientRect().top < 0) fold.scrollIntoView();  // 读到中间收起来，停在它原来的那一行
+    }));
+    reader.addEventListener('click', event => {
+      const link = event.target.closest('a[data-fold]');
+      if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      history.replaceState(history.state, '', link.hash);
+      show(link.hash.slice(1));
+    });
+    const here = () => /^#f\d+(-s\d+)?$/.test(location.hash) && show(location.hash.slice(1));
+    here();
+    window.addEventListener('hashchange', here);
   }
 })();
 

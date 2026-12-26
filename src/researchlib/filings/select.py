@@ -174,6 +174,8 @@ class Picked:
     total: int = 0     # 整份的字数
     titles: list = field(default_factory=list)  # [(留没留, 级别, 页, 标题, 字数)]，给人看的清单
     passed: set = field(default_factory=set)  # 不是标题也不是正文的几块：落款，又印了一遍的章名，目录页上的
+    every: list = field(default_factory=list)  # 美股的整份，没留下的标着 left
+    folds: tuple = ()  # 没留下的章节，折起来放在原位（folded.Fold）
 
 
 def _size(block: Block) -> int:

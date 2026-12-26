@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from itertools import pairwise
 
+from researchlib.filings.folded import folds
 from researchlib.filings.glossary import column_zh, label_zh, unit_zh
 from researchlib.filings.pdf import Block, Table
 from researchlib.filings.sec_html import CURRENCY, UNIT_LINE, Read, Tags
@@ -192,7 +193,8 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
               and _INCOME.search(block.text) and not _COMPREHENSIVE.search(block.text) for block in blocks)
     unnamed = not any(_chapter(text, whole) == "mda" for text in titles)
     yearly = _yearly(blocks)
-    risks, before, level = [], 0, 0  # 讲风险的那一章，前面留下了几块，章名是第几级
+    every: list[Block] = []  # 整份，没留下的标着 left
+    risks, before, level = [], 0, 0  # 讲风险的那一章，从 every 的第几块起，章名是第几级
     for block in blocks:
         size = sum(len(c) for row in block.table.rows for c in row) if block.kind == "t" else len(block.text)
         picked.total += size
@@ -221,7 +223,7 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
                 stack.clear()
                 chapter = begins = found
                 if found == "risks":  # 台积电的「Risk Factors」和它下面的小标题印得一样大
-                    risks, before, level = [], len(picked.blocks), block.level
+                    risks, before, level = [], len(every), block.level
                     block = replace(block, level=2)
                 state = DROP if found == "drop" or found == "statements" and (
                     _STATEMENT_OUT.search(title) or two and _COMPREHENSIVE.search(title)) else KEEP
@@ -233,8 +235,8 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
                 stack.append(_Inside(block.level, DROP if local else _state(title, block, chapter, above, notes)))
             state = stack[-1].state
             picked.titles.append([state == KEEP, block.level, block.page, block.text, 0])
-            if begins != "drop":  # 审计报告夹在「Item 8」和报表中间，报表照样归「Item 8」管
-                block = _nested(path, block, begins)
+            # 审计报告夹在「Item 8」和报表中间，报表照样归「Item 8」管
+            block = replace(block, level=2) if begins == "drop" else _nested(path, block, begins)
         else:
             state = stack[-1].state if stack else (DROP if chapter == "drop" else KEEP)
             if picked.titles:
@@ -242,11 +244,13 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
         if state == KEEP and chapter == "risks":
             risks.append(block)
         elif state == KEEP:
-            picked.blocks.append(block)
             picked.kept += size
+        every.append(replace(block, left=state != KEEP or chapter == "risks"))
     risks = _each_risk(risks)
-    picked.blocks[before:before] = risks
+    every[before:before] = risks  # 一条一句的在前，这一章的全文折在后面
     picked.kept += sum(len(block.text) for block in risks)
+    picked.every = [replace(block, at=at) for at, block in enumerate(every)]
+    picked.blocks = [block for block in picked.every if not block.left]
     return picked
 
 
@@ -523,7 +527,16 @@ def sec_article(read: Read, *, whole: bool, url: str = "") -> tuple[str, Picked]
     picked = choose(_untitled(read.filing.blocks) if whole else read.filing.blocks, whole)
     picked.blocks = tidy(picked.blocks)
     links = {page: url + link for page, link in read.links.items()} if url else {}
-    return article_md(picked.blocks, url, links), picked
+
+    def write(blocks: list[Block]) -> str:
+        return article_md(blocks, url, links)
+
+    # 自己留下了、底下一个字没留的标题，正文里没有它：跟着底下的一起折起来
+    stays = {block.at for block in picked.blocks}
+    left = [replace(block, left=True) for block in picked.every
+            if block.left or block.kind == "h" and block.at not in stays]
+    picked.folds = folds(sorted([*picked.blocks, *left], key=lambda block: block.at), tidy, write)
+    return write(picked.blocks), picked
 
 
 # ---------------------------------------------------------------- 列表里那一句

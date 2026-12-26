@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{# 财报里折起来的一处，单独一页。阅读页点开时也取这一页，把正文那一块放回原位（article.js）。 #}
+{% block styles %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% endblock %}
+{% block body %}
+<div class="reading">
+<div class="reader-grid">
+  <article class="reader">
+    <div class="reader-top">
+      <a class="back" href="{{ back }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5 8.5 12l6 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        回到整份
+      </a>
+    </div>
+    <h1>{{ article.title }}</h1>
+    <p class="byline"><span>原件{{ pages }}</span></p>
+    <div class="prose filing"{% if web %} lang="en"{% endif %}>{{ body_html }}</div>
+  </article>
+</div>
+</div>
+<script src="{{ asset('article.js') }}" defer></script>
+{% endblock %}

@@ -9,12 +9,13 @@
 - 页码印在下一块的右上角，不单占一行。
 - 条目缩进，注释用小字。
 - 标题分几级是转换时定的（``ranks.ranked``），这里照着排大小、列目录。
+- 没放进正文的章节（``folded``）折成一行，放在它原来的地方，目录里也列着；点开才取，和正文排得一样。
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from html import escape
 from itertools import groupby
@@ -22,6 +23,7 @@ from itertools import groupby
 from researchlib.filings import totals
 from researchlib.filings.article import (
     _AMOUNT_CELL,
+    _MARKED,
     _NOTE_COLUMN,
     Part,
     _headings,
@@ -30,6 +32,7 @@ from researchlib.filings.article import (
     _rows_zh,
     _title_zh,
     is_english,
+    parse,
     table_lines,
 )
 from researchlib.filings.select import title_only
@@ -47,10 +50,11 @@ class Heading:
     text: str
     zh: str
     depth: int  # 1 是章
+    fold: int = -1  # 折起来的第几处；正文里的是 -1
 
 
-def outline(parts: Sequence[Part]) -> dict[int, int]:
-    """每个标题在第几级，{第几块: 级}。正文里用到的几种级别从 1 排起。
+def _depths(parts: Sequence[Part]) -> Callable[[int], int]:
+    """转换时定的级别 → 在这一篇里算第几级。正文里用到的几种从 1 排起。
 
     只有一种级别的：十来个（网易、哔哩哔哩的季报，标题都一样大）就是一章一个；几十个一样大的、投资者问答里
     一问一个的，哪个都不是章，都算第 2 级。
@@ -58,26 +62,68 @@ def outline(parts: Sequence[Part]) -> dict[int, int]:
     heads = [part for part in parts if part.kind == "h"]
     used = sorted({part.level for part in heads})
     alike = len(used) == 1 and (len(heads) > 24 or any(part.text.endswith(("？", "?", "。")) for part in heads))
-    return {index: min(used.index(part.level) + 1 + alike, _DEEPEST)
-            for index, part in enumerate(parts) if part.kind == "h"}
+    return lambda level: min(sum(one < level for one in used) + 1 + alike, _DEEPEST)
 
 
-def anchor(index: int) -> str:
-    return f"s{index}"
+def outline(parts: Sequence[Part]) -> dict[int, int]:
+    """每个标题在第几级，{第几块: 级}。"""
+    depth = _depths(parts)
+    return {index: depth(part.level) for index, part in enumerate(parts) if part.kind == "h"}
 
 
-def contents(parts: Sequence[Part]) -> list[Heading]:
-    """目录。跨页重印的「（续）」不再列一遍。"""
+def anchor(index: int, fold: int = -1) -> str:
+    return f"s{index}" if fold < 0 else f"f{fold}-s{index}"
+
+
+def contents(parts: Sequence[Part], folds: Sequence[Mapping] = ()) -> list[Heading]:
+    """目录。跨页重印的「（续）」不再列一遍。折起来的章节（folds，``filing_folds`` 的行）夹在原来的地方：章、节一条一条
+    列，再往下的一处一条。"""
     english = is_english(list(parts))
+    depths = _depths(parts)
     found: list[Heading] = []
     path: dict[int, str] = {}
-    for index, depth in outline(parts).items():
-        text = parts[index].text
+    waiting = _by_place(folds)
+    full = _in_full(parts, folds)
+
+    def put(number: int) -> None:
+        for fold in waiting.pop(number, ()):
+            titles = [(at, text, depths(level)) for at, level, text in fold["titles"]]
+            if titles and titles[0][2] > 2 and len(titles) > 1:
+                at, text, depth = titles[0]
+                titles = [(at, f"{text}，等 {len(titles)} 项", depth)]
+            more = "（全文）" if fold["ord"] in full else ""
+            found.extend(Heading(anchor(at, fold["ord"]), text, ("".join(_title_zh(text)) if english else "") + more,
+                                 depth, fold["ord"]) for at, text, depth in titles)
+
+    number = 0
+    for index, part in enumerate(parts):
+        if part.kind == "page":
+            continue
+        put(number)
+        number += 1
+        if part.kind != "h":
+            continue
+        text, depth = part.text, depths(part.level)
         plain = title_only(text)
         if plain != text and path.get(depth) == plain:
             continue
         path = {level: title for level, title in path.items() if level < depth} | {depth: plain}
         found.append(Heading(anchor(index), text, "".join(_title_zh(text)) if english else "", depth))
+    put(number)
+    return found
+
+
+def _in_full(parts: Sequence[Part], folds: Sequence[Mapping]) -> set[int]:
+    """正文里只摘了几句的一章（美股的风险因素，一条一句），全文折在这几句后面，章名一样：是哪几处。"""
+    said = {part.text for part in parts if part.kind == "h"}
+    return {fold["ord"] for fold in folds if len(fold["titles"]) == 1 and fold["titles"][0][2] in said}
+
+
+def _by_place(folds: Sequence[Mapping]) -> dict[int, list[Mapping]]:
+    """接在正文第几块后面 → 折起来的几处。"""
+    found: dict[int, list[Mapping]] = {}
+    for fold in folds:
+        found.setdefault(fold["after"], []).append(fold)
     return found
 
 
@@ -225,7 +271,7 @@ _NUMBER = re.compile(
 _UNIT_ZH = re.compile(r"〔([^〕]+)〕$")  # 英文表头第一格末尾配的单位：「In millions〔百万美元〕」
 _SCREEN = 350  # 手机合上时正文多宽，像素
 _SIZES = (13.5, 12.5, 11.8)  # 手机上表里的字号：小一点就放得下整张表的，用小的，省得左右滑
-_LABEL = (7.0, 10.5)  # 行名那一列至少几个字宽：放得下整张表的、要左右滑的
+_LABEL = (7.0, 10.5)  # 行名那一列至少几个字宽：放得下整张表的、要左右滑的。行名都短的（「战略风险」）照最长的那个
 
 
 # 加粗的几行：合计，和利润表、现金流量表上算出来的几个结果。「其他收益净额」「按总额基准确认收益」是普通的一行。
@@ -289,16 +335,33 @@ def _alone(row: Sequence[str]) -> str:
     return filled[0] if len(filled) == 1 and row[0] and _size(filled[0]) >= 16 else ""
 
 
-def _fit(part: Part, kinds: Sequence[str]) -> tuple[float, float]:
-    """手机上这张表用多大的字、行名那一列至少几个字宽。能整张放下就不用左右滑。"""
-    used = _LABEL[0]
+def _fit(part: Part, kinds: Sequence[str], english: bool) -> tuple[float, float]:
+    """手机上这张表用多大的字、行名那一列至少几个字宽。能整张放下就不用左右滑，放不下的字号写 0。"""
     rows = [row for row in part.rows if not _alone(row)]
+    # 英文的行名底下还配着中文，不照它自己的长短
+    name = _LABEL[1] if english else max((_size(row[0]) for row in rows if any(row[1:])), default=_LABEL[1])
+    used, wide = (min(max(round(name + 0.3, 1), 4.0), width) for width in _LABEL)
+    label = used
     for at, kind in enumerate(kinds, 1):
         cells = [row[at] for row in rows if at < len(row)]
         widest = max((_size(cell) if _NUMBER.fullmatch(cell) else min(_size(cell), 9.0) for cell in cells), default=0.0)
-        used += (min(widest, 6.0) if kind in {"text", "mid"} else 13.0 if kind == "long" else max(widest, 2.6)) + 0.8
+        used += 0.8 + (13.0 if kind == "long" else max(min(widest, 6.0), 1.8) if kind in {"text", "mid"}
+                       else max(widest, 2.6))
     size = next((size for size in _SIZES if used * size <= _SCREEN), None)
-    return (size, _LABEL[0]) if size else (_SIZES[0], _LABEL[1])
+    return (size, label) if size else (0, wide)
+
+
+def _group_names(part: Part, named: set[int]) -> set[int]:
+    """一连四行以上都空着，是 A 股照模板列着、这家没有的项目（「存货」「固定资产」「1至2年」），标了号的才算小标题。"""
+    kept, run = set(), []
+    for number, row in enumerate([*part.rows, ("", "0")]):
+        if not any(row[1:]):
+            run.append(number)
+            continue
+        kept |= {at for at in run if at in named and (
+            len(run) < 4 or _MARKED.search(part.rows[at][0]) or at == run[-1] and part.rows[at][0][:1].isdigit())}
+        run = []
+    return kept
 
 
 def _table(index: int, part: Part, marked: set[tuple[int, int]], english: bool, page: str) -> str:
@@ -311,9 +374,11 @@ def _table(index: int, part: Part, marked: set[tuple[int, int]], english: bool, 
     shown = replace(part, columns=part.columns[:said], rows=[row[:said] for row in part.rows]) if said else part
     kinds = [_roomy(shown, at, kind, at in wordy and width > 2)
              for at, kind in enumerate(kinds[:-1] if said else kinds, 1)]
-    head, note = _thead(shown, kinds, english)
+    size, label_width = _fit(shown, kinds, english)
+    head, note = _thead(shown, kinds, english, roomy=size == 0)
     lines = table_lines(part)
-    group = {number for (number, _line), heads in zip(lines, _headings(part, lines), strict=True) if heads}
+    group = _group_names(part, {number for (number, _line), heads in zip(lines, _headings(part, lines), strict=True)
+                                if heads})
     named = totals.named(part.columns, part.rows) if not english else part.rows
     body = []
     names, skip = part.columns, 0
@@ -342,10 +407,9 @@ def _table(index: int, part: Part, marked: set[tuple[int, int]], english: bool, 
             body.append(f'<tr{_of("why", mark)}><td colspan="{len(kinds) + 1}"><div>{escape(why)}</div></td></tr>')
     if said:
         note = [*note, f"每行下面写着{part.columns[said]}"]
-    size, label_width = _fit(shown, kinds)
     plain = "" if part.rows and any(_AMOUNT_CELL.fullmatch(row[0]) for row in part.rows if row) else " has-names"
     caption = f'<p class="ft-note">{page}{escape("，".join(note))}</p>' if note or page else ""
-    small = f"; --size: {size}px" if size != _SIZES[0] else ""
+    small = f"; --size: {size}px" if size and size != _SIZES[0] else ""
     return (f'<div class="ft{plain}" style="--label: {label_width}em{small}">{caption}<div class="ft-scroll">'
             f"<table>{head}<tbody>{''.join(body)}</tbody></table></div></div>")
 
@@ -367,8 +431,14 @@ def _row(row: Sequence[str], kinds: Sequence[str], added: str, kind: str, mark: 
     return f"<tr{_of(kind, mark)}>{''.join(cells)}</tr>"
 
 
-def _thead(part: Part, kinds: Sequence[str], english: bool) -> tuple[str, list[str]]:
-    """表头几行，和提到表上面写的几句。"""
+def _name_room(name: str) -> str:
+    """底下空着、只写着「否」的列，名字有十几个字（「宣告发放现金股利或利润」）：留出宽来，三四行写完，别一行一个字。"""
+    room = min(_size(name) / 3, 5.0) + 0.9
+    return f' style="min-width: {room:.1f}em"' if room > 2.9 else ""
+
+
+def _thead(part: Part, kinds: Sequence[str], english: bool, *, roomy: bool) -> tuple[str, list[str]]:
+    """表头几行，和提到表上面写的几句。``roomy`` 是反正要左右滑的表，列名长的列放宽一点。"""
     if not any(part.columns):
         return "", []
     first = part.columns[0]
@@ -389,7 +459,8 @@ def _thead(part: Part, kinds: Sequence[str], english: bool) -> tuple[str, list[s
         for head, deep in cells:
             style = "over" if head.below else leaves[id(head)].replace("text", "")
             span = (f' colspan="{head.span}"' if head.span > 1 else "") + (f' rowspan="{deep}"' if deep > 1 else "")
-            line += f"<th{_of(style)}{span}>{_dated(head.text)}</th>"
+            room = _name_room(head.text) if roomy and not english and style in {"", "num"} else ""
+            line += f"<th{_of(style)}{span}{room}>{_dated(head.text)}</th>"
         out.append(f"<tr>{line}</tr>")
     return f"<thead>{''.join(out)}</thead>", found.said
 
@@ -434,23 +505,72 @@ def _page_mark(part: Part) -> str:
     return f'<span class="filing-page">{label}</span>'
 
 
-def to_html(parts: list[Part], marked: set[tuple[int, int]] = frozenset()) -> str:
-    """网页正文。marked 是要标出来的块和行。英文财报的标题、行名后面用浅色小字写上中文，方便扫读；官方的字原样。"""
-    out: list[str] = []
+def to_html(
+    parts: list[Part], marked: set[tuple[int, int]] = frozenset(), folds: Sequence[Mapping] = (), base: str = "",
+) -> str:
+    """网页正文。marked 是要标出来的块和行。英文财报的标题、行名后面用浅色小字写上中文，方便扫读；官方的字原样。
+    folds 是折起来的章节，``base`` 后面接第几处就是它的地址。"""
     english = is_english(parts)
-    depths = outline(parts)
-    page = ""  # 新的一页从下一块开始，页码写在那一块的右上角
+    waiting, full = _by_place(folds), _in_full(parts, folds)
+    out: list[str] = []
+    for number, piece in enumerate(_blocks_html(parts, marked, english, _depths(parts))):
+        out += [_folded(fold, base, english, full) for fold in waiting.pop(number, ())]
+        out.append(piece)
+    out += [_folded(fold, base, english, full) for left in waiting.values() for fold in left]
+    return "\n".join(out)
+
+
+def _blocks_html(
+    parts: list[Part], marked: set[tuple[int, int]], english: bool, depths: Callable[[int], int], fold: int = -1,
+) -> list[str]:
+    """一块一段网页，页码写在每一页头一块的右上角。"""
+    out: list[str] = []
+    page = ""
     for index, part in enumerate(parts):
         if part.kind == "page":
             page = _page_mark(part)
             continue
         if part.kind == "h":
             zh = "".join(_title_zh(part.text)) if english else ""
-            tag = f"h{depths[index] + 1}"
-            out.append(f'<{tag} id="{anchor(index)}">{page}{escape(part.text)}{_added(zh)}</{tag}>')
+            tag = f"h{depths(part.level) + 1}"
+            out.append(f'<{tag} id="{anchor(index, fold)}">{page}{escape(part.text)}{_added(zh)}</{tag}>')
         elif part.kind == "p":
             out.append(_paragraph(part.text, (index, -1) in marked, page))
         else:
             out.append(_table(index, part, marked, english, page))
         page = ""
-    return "\n".join(out)
+    return out
+
+
+def fold_html(parts: Sequence[Part], fold: int, inside: list[Part]) -> str:
+    """折起来的第 fold 处点开以后的内容，标题的大小接着整篇（parts）排。只有一个标题打头的，折着的那一行写的就是它。"""
+    blocks = _blocks_html(inside, frozenset(), is_english(list(parts)), _depths(parts), fold)
+    levels = [part.level for part in inside if part.kind == "h"]
+    if blocks and blocks[0].startswith("<h") and levels.count(min(levels)) == 1:
+        blocks[0] = blocks[0].replace(" ", ' class="is-named" ', 1)
+    return "\n".join(blocks)
+
+
+def fold_name(fold: Mapping) -> str:
+    """折起来的一行写什么：头一节的名字，几节的写上一共几节；没有标题的写头一句。"""
+    titles = [text for _at, _level, text in fold["titles"]]
+    if titles:
+        return titles[0] if len(titles) == 1 else f"{titles[0]}，等 {len(titles)} 节"
+    first = next((part for part in parse(fold["opening"]) if part.kind != "page"), None)
+    if first is None or first.kind != "p":
+        return "一张表"
+    return first.text if len(first.text) <= 24 else f"{first.text[:22].rstrip('，、；：（“')}……"
+
+
+def pages_of(fold: Mapping) -> str:
+    first, last = fold["first_page"], fold["last_page"]
+    return f"第 {first} 页" if first == last else f"第 {first}–{last} 页"
+
+
+def _folded(fold: Mapping, base: str, english: bool, full: set[int]) -> str:
+    name = fold_name(fold)
+    zh = "".join(_title_zh(fold["titles"][0][2])) if english and fold["titles"] else ""
+    href = f"{base}{fold['ord']}"
+    return (f'<details class="fold" id="f{fold["ord"]}" data-from="{escape(href)}"><summary><span>{escape(name)}'
+            f'{_added(zh)}</span> <small>{"全文，" if fold["ord"] in full else ""}{pages_of(fold)}</small></summary>'
+            f'<p><a href="{escape(href)}">在新的一页打开</a></p></details>')

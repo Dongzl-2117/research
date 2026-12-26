@@ -240,13 +240,17 @@ a.fb-name:hover { color: var(--accent); }
 .filing-toc .toc-2 a { padding-left: 1em; }
 .filing-toc .toc-3 a { padding-left: 2.2em; color: var(--ink-3); font-size: 13.5px; }
 .filing-toc .toc-4 a { padding-left: 3.4em; color: var(--ink-3); font-size: 13.5px; }
+.filing-chapters a.is-folded, .filing-toc li a.is-folded { color: var(--ink-4); font-weight: 400; }
+.filing-chapters a.is-folded:hover, .filing-toc li a.is-folded:hover { color: var(--accent); }
+.is-folded::before { display: inline-block; margin-right: 1px; }
+.toc-title small { margin-left: 10px; color: var(--ink-4); font-size: 12px; }
 @media (min-width: 720px) {
   .filing-toc { inset: 0 0 0 auto; width: 380px; max-height: none; height: 100%; border-top: 0; border-left: 1px solid var(--line-strong); border-radius: 0; }
 }
 
 /* 财报的正文。标题按原件分的级排大小；页码在下一块的右上角，不单占一行；条目缩进，注释小字。 */
-.prose.filing { --cell: var(--bg); }
-@media (min-width: 1024px) { .prose.filing { --cell: var(--surface); } }
+.prose.filing { --cell: var(--bg); --bar: 36px; }
+@media (min-width: 1024px) { .prose.filing { --cell: var(--surface); --bar: 48px; } }
 .prose.filing :is(h2, h3, h4, h5) { scroll-margin-top: 58px; line-height: 1.4; }
 .prose.filing h2 { margin-top: 2.1em; padding-top: .75em; border-top: 2px solid var(--ink-2); font-family: var(--font-serif); font-size: 21px; font-weight: 600; }
 .prose.filing > h2:first-child { margin-top: 0; }
@@ -268,6 +272,23 @@ a.fb-name:hover { color: var(--accent); }
 /* 英文财报的标题、行名后面配的中文。一个词不拆成两行。 */
 .prose.filing .filing-zh { display: inline-block; margin-left: .25em; color: var(--ink-3); font-size: .86em; font-weight: 400; }
 
+/* 折起来的章节：一行灰字，放在它原来的地方。点开以后垫一层底色，那一行停在顶上，读到哪里都能收起来。 */
+.prose.filing .fold { margin: 1.2em 0; border-block: 1px solid var(--line); scroll-margin-top: 48px; }
+.prose.filing .fold + .fold { margin-top: calc(-1.2em - 1px); }
+.prose.filing .fold > summary { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 9px 0 9px 17px; color: var(--ink-3); font-size: 14.5px; line-height: 1.5; cursor: pointer; list-style: none; }
+.prose.filing .fold > summary::-webkit-details-marker { display: none; }
+.prose.filing .fold > summary::before, .is-folded::before { content: ""; border: 4px solid transparent; border-left: 5px solid var(--ink-4); }
+.prose.filing .fold > summary::before { position: absolute; top: 16px; left: 3px; }
+.prose.filing .fold > summary:hover { color: var(--accent); }
+.prose.filing .fold > summary small { flex: none; color: var(--ink-4); font-size: 11.5px; }
+.prose.filing .fold[open] { --cell: var(--bg-sunk); margin-inline: -12px; padding: 0 12px 16px; background: var(--bg-sunk); }
+.prose.filing .fold[open] > summary { position: sticky; top: var(--bar); z-index: 2; margin: 0 -12px 14px; padding-inline: 29px 12px; border-bottom: 1px solid var(--line); background: var(--bg-sunk); }
+.prose.filing .fold[open] > summary::before { top: 18px; left: 13px; border: 4px solid transparent; border-top: 5px solid var(--ink-4); }
+.prose.filing .fold > :is(h2, h3, h4, h5) { scroll-margin-top: 96px; }
+.prose.filing .fold > summary + h2 { margin-top: 0; padding-top: 0; border-top: 0; }
+/* 头一个标题和上面那一行一样：不重印，留着给目录跳。 */
+.prose.filing .fold > summary + .is-named { height: 0; margin: 0; overflow: hidden; }
+
 /* 财报里的表：不画框，只有横线。单位和期间写在上面一行；比屏幕宽的左右滑，行名留在原处，右边淡出去表示还有几列。 */
 .ft { margin: 1em 0 1.6em; }
 .prose .ft-note { margin: 0 0 .35em; color: var(--ink-4); font-size: 12.5px; line-height: 1.5; }
@@ -279,7 +300,7 @@ a.fb-name:hover { color: var(--accent); }
 .prose .ft tbody tr:last-child td { border-bottom: 0; }
 .prose .ft :is(thead tr:first-child th, tbody td):first-child { position: sticky; left: 0; min-width: var(--label); padding-left: 0; background: var(--cell); }
 .prose .ft thead th { border-bottom-color: var(--line-strong); color: var(--ink-3); font-size: 12px; font-weight: 500; line-height: 1.4; vertical-align: bottom; }
-.prose .ft thead .num { min-width: 2.9em; }
+.prose .ft thead th { min-width: 2.9em; }
 .prose .ft .nw { white-space: nowrap; }
 .prose .ft .whole { display: inline-block; }
 .prose .ft thead .over { border-bottom-color: var(--line); text-align: center; }

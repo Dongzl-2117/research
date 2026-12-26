@@ -70,6 +70,7 @@
 
   function find(text) {
     const wanted = squash(text);
+    if (wanted && !index().text.includes(wanted)) known = null;  // 财报里折着的章节打开以后，字多了，重新数
     const at = wanted ? index().text.indexOf(wanted) : -1;
     if (at < 0) return null;
     const range = document.createRange();
@@ -80,8 +81,11 @@
 
   function block(node) {
     const from = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-    return from.closest('.bilingual > *') || from.closest('.prose > *') || from.closest('.prose');
+    return from.closest('.bilingual > *') || from.closest('.fold > :not(summary)') || from.closest('.prose > *') || from.closest('.prose');
   }
+
+  // 正文从上到下的一段一段。财报里折着的章节，打开了的算里面的各段。
+  const blocks = (body) => [...body.children].flatMap((one) => (one.matches('.fold[open]') ? [...one.children].slice(1) : one));
 
   // 选中的字：只算正文里的，标题、旁边的回答不算。连点三下会多选到下一段开头，去掉头尾的空白。
   function picked() {
@@ -120,7 +124,7 @@
     let last = null;
     for (const body of bodies) {
       if (body.matches('.bilingual-en') && body.parentElement.querySelector('.bilingual-zh')) continue;
-      for (const child of body.children) {
+      for (const child of blocks(body)) {
         if (child.matches('.ans') || squash(child.textContent).length < WORD) continue;
         last = child;
         if (child.getBoundingClientRect().bottom >= eye) return child;

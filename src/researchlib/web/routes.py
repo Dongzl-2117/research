@@ -33,7 +33,9 @@ from researchlib.feedback import citation_hash
 from researchlib.filings import books, in_chinese, in_their_words, is_filing, is_official, on_theses
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
+from researchlib.filings.folded import SINCE as FOLDS_SINCE
 from researchlib.filings.page import contents as filing_contents
+from researchlib.filings.page import fold_html, fold_name, pages_of
 from researchlib.filings.page import to_html as filing_html
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
@@ -1146,6 +1148,7 @@ def _filing_view(request: Request, conn, article, source, sources):
     company = next(iter(queries.article_mentions(conn, article["id"])), None)
     shelf = filing_brief.reading(
         books.load(conn, company_id=company["id"]), article["id"], company) if company else None
+    folds = queries.filing_folds(conn, article["id"])
     return render_page(
         request,
         "article.html",
@@ -1159,11 +1162,12 @@ def _filing_view(request: Request, conn, article, source, sources):
             "time": format_clock(article["published_at"], zone) if known else "",
             "iso": format_iso(article["published_at"], zone) if known else day_key(article["published_at"], zone),
             "relative": relative_label(article["published_at"], zone),
-            "body_html": Markup(filing_html(parts, marked)),
+            "body_html": Markup(filing_html(parts, marked, folds, f"/articles/{article['id']}/folded/")),
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
                        "web": meta.get("market") == "us", "paper": meta.get("paper") or "", "shelf": shelf,
-                       "company": company, "contents": filing_contents(parts)},
+                       "company": company, "contents": filing_contents(parts, folds), "folds": len(folds),
+                       "whole": (meta.get("converter") or 0) >= FOLDS_SINCE},
             "same_period": after_report(
                 conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],
             "quoted": quoted,
@@ -1173,6 +1177,31 @@ def _filing_view(request: Request, conn, article, source, sources):
             "sources": sources,
             "sample_banner": queries.sample_state(conn, [item.id for item in sources]),
             "asks": article_ask.panel(conn, article, source, sources),
+        },
+    )
+
+
+@router.get("/articles/{article_id}/folded/{number}")
+def article_folded(request: Request, article_id: int, number: int):
+    """财报里折起来的一处。阅读页点开时取这一页，把内容放回原位；直接打开它也能读。"""
+    with database(request) as conn:
+        sources = active_sources(request, conn)
+        article = queries.get_article(conn, article_id, [source.id for source in sources])
+        body = queries.filing_fold_body(conn, article_id, number) if article else None
+        if body is None:
+            raise HTTPException(status_code=404)
+        fold = next(row for row in queries.filing_folds(conn, article_id) if row["ord"] == number)
+    return render_page(
+        request,
+        "folded.html",
+        {
+            "nav": "filings",
+            "title": f"{fold_name(fold)} · {article['title']}",
+            "article": article,
+            "web": (article["raw_meta"] or {}).get("market") == "us",
+            "pages": pages_of(fold),
+            "back": f"/articles/{article_id}#f{number}",
+            "body_html": Markup(fold_html(parse_filing(article["body_md"] or ""), number, parse_filing(body))),
         },
     )
 
