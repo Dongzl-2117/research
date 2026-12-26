@@ -237,6 +237,16 @@ def test_a_row_comes_with_the_line_it_belongs_under():
     assert readable.filed(row, under=("没有这一行",)).text == lines[2]
 
 
+def test_the_row_asked_for_is_the_one_marked():
+    """问服务的收入：画线的是「服务」那一行，不是写着「收入」的合计。"""
+    lines = ["（百万元）", "手机：2026年 490", "服务：2026年 123", "总收入：2026年 613"]
+    shown = readable.excerpt(lines, ((1.0, ["服务"]), (2.0, ["总收入"])), near=lines[2])
+    assert readable.filed(shown, rows=5).key != lines[2]
+    marked = readable.filed(shown, rows=5, found=lines[2])
+    assert marked.key == lines[2] and marked.text.split("\n") == lines
+    assert readable.filed(shown, rows=5, found="没有这一行").key == readable.filed(shown, rows=5).key
+
+
 def test_the_lines_named_beforehand_show_first():
     """「腾讯 财报」：先摆它报收入和利润的那几句、那几行，中间隔着的收起来。"""
     lines = [

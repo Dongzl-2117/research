@@ -999,10 +999,11 @@ def _joined(lines: Iterable[tuple[str, tuple]]) -> tuple[list[tuple[str, tuple]]
     return out, carried
 
 
-def filed(shown: Shown, *, rows: int = 0, under: Iterable[str] = ()) -> Shown:
+def filed(shown: Shown, *, rows: int = 0, under: Iterable[str] = (), found: str = "") -> Shown:
     """公司财报的：表格的一行要么整行摆，要么整行收着。只摆出几行的，把上面那行表名也摆出来，
-    不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。under 是要的那一行归在
-    哪一行下面（「Operating Income：」），也摆出来。"""
+    不知道哪一期、什么单位，「5,907」读不懂。rows 是表格至少摆几行，不够的带上同一张表里挨着的。found 是要的那一行，
+    画它，不画别的：问苹果的服务收入，原来画的是合计那一行。under 是它归在哪一行下面（「Operating Income：」），
+    也摆出来。"""
     every, carried = _joined([("".join(text for text, _look in line), line) for line in shown.lines])
     lines = [text for text, _line in every]
     cells = [row(line) for line in lines]
@@ -1016,6 +1017,10 @@ def filed(shown: Shown, *, rows: int = 0, under: Iterable[str] = ()) -> Shown:
         if at in more or at in open_ and cells[at] else ((text, "rest"),) if at not in open_ else line
         for at, (text, line) in enumerate(every)
     ]
+    asked = [at for at in sorted(open_) if found and found in lines[at] and cells[at] and cells[at].values]
+    if asked:
+        laid = [tuple((text, "" if look == "key" else look) for text, look in line) for line in laid]
+        laid[asked[0]] = ((lines[asked[0]], "key"),)
     names: list[str] = []
     for first in sorted(open_ | more):  # 摘的几行不在一张表里的，各写各的表名：一张「百万元」，一张「千元」
         at = name_above(lines, first)

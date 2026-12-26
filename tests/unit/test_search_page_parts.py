@@ -720,8 +720,9 @@ def test_a_row_is_shown_even_when_it_does_not_have_the_readers_word():
     block = Passage(1, 0, "", "\n".join(table), "财报", "filing", None)
     fragment = Fragment(1, "财报", "filing", None, "", "en", block, [block], 1.0, False, near=table[3],
                         under=("Revenues〔收入〕",), groups=((1.0, ["鞋"]), (1.0, ["收入"])))
-    shown = search_pages.excerpt(fragment, (), filing=True).text.split("\n")
-    assert shown[:3] == [table[0], table[1], table[3]] and table[2] not in shown
+    laid = search_pages.excerpt(fragment, (), filing=True)
+    shown = laid.text.split("\n")
+    assert shown[:3] == [table[0], table[1], table[3]] and table[2] not in shown and laid.key == table[3]
 
 
 def _found(laid: list, more: int = 0) -> FragmentResult:

@@ -581,7 +581,8 @@ def excerpt(fragment, groups, *, filing: bool = False, told: str = "", asked=())
             lines, groups, near=fragment.peak.body or "", told=told, asked=asked, skip=footnote if filing else None)
     if not filing:
         return readable.gridded(shown)
-    return readable.filed(shown, rows=0 if fragment.table else TABLE_ROWS, under=fragment.under)
+    return readable.filed(
+        shown, rows=0 if fragment.table else TABLE_ROWS, under=fragment.under, found=fragment.near.rstrip("；"))
 
 
 def _best_first(
