@@ -36,6 +36,7 @@ def kept(blocks, market: str = "cn", *, whole: bool = False) -> list[str]:
     ("二零二五/二六年財年", "2025/26年财年"),
     ("第三季度收入隨著會員增加而上升", "第三季度收入随着会员增加而上升"),
     ("著作權", "著作权"),
+    ("用於其一般經營，亦用於潛在投資", "用于其一般经营，亦用于潜在投资"),
     ("「經調整」溢利", "“经调整”溢利"),
     ("Revenue 2026", "Revenue 2026"),
 ])
@@ -247,6 +248,18 @@ def test_cover_lines_and_share_class_notice_are_dropped():
         para("期内收入为人民币 20 亿元，同比增长 10%。", 1),
     ]
     assert bodies(blocks) == ["期内收入为人民币 20 亿元，同比增长 10%。"]
+
+
+def test_an_answer_of_none_stays_where_the_line_asks_how_many():
+    """投资者信息：「库存股份数目」底下写着「无」，说的是没有库存股。别处单写着「无」「不适用」的，是没有内容的空答案。"""
+    blocks = [para("库存股份数目", 41), para("无", 41), para("重大资产抵押"), para("不适用"), para("存货增加 12%。")]
+    assert bodies(blocks) == ["库存股份数目", "无", "重大资产抵押", "存货增加 12%。"]
+
+
+@pytest.mark.parametrize("page, left", [(1, ["香港联交所：1234"]), (41, ["股份代号", "香港联交所：1234"])])
+def test_the_stock_code_is_left_out_on_the_cover_only(page, left):
+    """投资者信息那一页上，「股份代号」是底下几行代号的小标题。"""
+    assert [block.text for block in tidy([head("股份代号", 4, page), para("香港联交所：1234", 41)])] == left
 
 
 def test_who_prepared_the_statement_is_dropped_but_its_date_and_unit_stay():
