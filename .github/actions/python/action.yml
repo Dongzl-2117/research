@@ -1,0 +1,17 @@
+# ci.yml 里几组测试共用：装 Python、按锁文件装依赖、装本项目。
+name: 装好测试环境
+description: Python 3.12，按 requirements-dev.lock 装依赖，再装本项目
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: requirements-dev.lock
+    - name: Install from the lock file
+      shell: bash
+      run: |
+        python tools/ci/annotate.py "按锁文件安装" -- pip install --require-hashes -r requirements-dev.lock
+        python tools/ci/annotate.py "安装本项目" -- pip install --no-deps -e .
+        python tools/ci/annotate.py "依赖一致" -- pip check
