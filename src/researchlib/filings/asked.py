@@ -80,6 +80,10 @@ _RELATIVE = {"今年": 0, "去年": -1, "前年": -2}
 _JUST = r"刚刚?(?:[发公]布|披露|发(?![展现生力货行])|出(?:[来炉]|(?![现生海口货])))了?"
 _LATEST = re.compile(rf"最新|最近|近期|latest|{_JUST}|上一?个?财?季|{_HOW_IS_IT}", re.I)
 _SEVERAL = re.compile(r"历年|历次|每年|逐年|[这近去](?:[几两三四五]|\d{1,2})\s?个?[年份期季场次]|所有|全部|以来")
+# 「一年赚多少」「每年卖多少辆」「年收入」要的是整年的数。「一年前」「第一年」「一年比一年」「今年收入」不是。
+_A_YEAR = re.compile(
+    r"(?:(?:过去|最近|[近上])的?|每)?(?<![第头哪有某这那比又十\d])一整?年(?![\d前来级期比又一四]|内(?!容))(?:下来)?|每年"
+    r"|(?<![^\W的])年(?=[总净毛]?(?:收入|营收|营业额|销售额|经营|利|盈利|销量|产量|产能|分红|[赚挣亏入卖销]))")
 # 除了公司名、期间和上面那些叫法，只剩这些的，要的就是文件本身。
 _FILLER = re.compile(
     r"第?[一二三四1-4]季度?|[上这那近首前每][一二两几三四五1-5]?个?[年份期季篇次]度?|[近去]?[几两三四五\d]{1,2}个?[年季]度?"
@@ -203,6 +207,11 @@ class Asked:
         annual = [place for place, article in enumerate(articles) if yearly(article["title"])]
         newer = articles[:annual[0]] if annual else articles
         return (newer[:1] if self.several and annual else newer) + [articles[place] for place in annual]
+
+
+def by_year(text: str) -> list[tuple[int, int]]:
+    """问一整年的数的（「一年赚多少」），「一年」写在哪几处。text 是公司名已经换成空格的问题。"""
+    return [found.span() for found in _A_YEAR.finditer(text)]
 
 
 def apart(text: str) -> str:
@@ -427,10 +436,10 @@ def _sentences(body: str) -> list[str]:
     return [unit.of(lines) for unit in readable.units(lines)]
 
 
-def opening(chunks: Sequence[Mapping]) -> Report:
-    """一份财报（各段按先后）先给读者看哪里：公司自己报收入和利润的那几行。没认出来的，从头一段写着几行数的看起；
-    再往前是董事会保证内容真实、公布业绩的套话。"""
-    if found := figures(chunks):
+def opening(chunks: Sequence[Mapping], *, longer: bool = False) -> Report:
+    """一份财报（各段按先后）先给读者看哪里：公司自己报收入和利润的那几行（longer 是要一整年、半年的）。没认出来的，
+    从头一段写着几行数的看起；再往前是董事会保证内容真实、公布业绩的套话。"""
+    if found := figures(chunks, longer=longer):
         return found[0]
     for number, chunk in enumerate(chunks):
         if sum(1 for line in chunk["body"].split("\n") if (cells := row(line)) and cells.values) >= 3:

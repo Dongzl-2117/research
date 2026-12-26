@@ -22,6 +22,7 @@ def test_the_list_names_each_product_once():
     # 公司表里得有这家公司；登记成别名的（微信、Temu）问到它就是问到了公司，不用再收。
     aliases = {seed.name_zh: {alias.lower() for alias in seed.aliases} for seed in SEEDS}
     assert not [name for name, (company, _forms) in products._KNOWN.items() if name in aliases[company]]
+    assert products.ALIASES <= set().union(*aliases.values())
 
 
 def test_every_listed_product_is_recognized_when_asked_about():

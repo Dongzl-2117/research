@@ -14,6 +14,7 @@ from researchlib.filings.accounts import TOTALS
 from researchlib.filings.topic import HOW_MANY, Groups, mentions
 
 _MANY = "(?:多少|几)"
+_PACKED = "[瓶双杯吨件箱盒罐桶袋斤片]"
 _YET = "(?:了?(?:吗|没有?|么))?"
 _STILL = "(?:还在?|一直在?|仍然?在?|又)?"
 # 「信用亏损」「累计亏损」说的不是这一期亏了多少。
@@ -33,9 +34,12 @@ _SAID = tuple((re.compile(said), name) for said, name in (
      r"|(?:负债|债务?|欠债|借款)(?:压力|负担)?[多重高大]不[多重高大]|债务(?:压力|负担|情况|状况|规模|水平)",
      "有息负债"),
     (rf"有{_MANY}负债(?!率)|(?<![息动同约赁融税延总净])负债(?:有|是)?{_MANY}", "总负债"),
-    (rf"(?:交付|卖|售)(?:出去?|掉)?了?{_MANY}万?辆(?:新?车|汽车|电动车)?|(?<=车)[卖售](?:出去?|掉)?了?多少(?!\w)",
-     "交付量"),
-    (rf"(?:出货|卖|售)(?:出去?|掉)?了?{_MANY}万?[台部](?:手机)?|(?<=手机)[卖售](?:出去?|掉)?了?多少(?!\w)", "出货量"),
+    (rf"(?:交付|卖|售)(?:出去?|掉)?了?{_MANY}万?(?:辆(?:新?车|汽车|电动车)?|(?:新?车|汽车|电动车)(?![险票位载厘型展]))"
+     r"|(?<=车)[卖售](?:出去?|掉)?了?多少(?!\w)", "交付量"),
+    (rf"(?:出货|卖|售)(?:出去?|掉)?了?{_MANY}万?(?:[台部](?:手机)?|手机)|(?<=手机)[卖售](?:出去?|掉)?了?多少(?!\w)",
+     "出货量"),
+    (rf"[卖售](?:出去?|掉)?了?{_MANY}[万亿]?{_PACKED}", "销量"),
+    (rf"生产(?:出)?了?{_MANY}[万亿]?(?:辆(?:车|汽车)?|[台部]|{_PACKED})", "产量"),
     (rf"[卖销]了?{_MANY}钱|卖[得的](?:怎么样|如何|好吗|好不好)", "收入"),
     (rf"(?:分红|派息)(?:[分派]了?)?{_MANY}钱?|每股[分派]了?{_MANY}钱?", "分红"),
     (rf"回购(?:花?了)?{_MANY}(?:股票|股份|股|钱)?", "回购"),
@@ -74,7 +78,7 @@ _SAID = tuple((re.compile(said), name) for said, name in (
 ))
 # 问的是公司报的一个数：指标、收入和利润，还有几家店、卖了几辆、占几成、涨得多快。
 _COUNTED = re.compile(
-    "门店数|交付量|出货|销[售量]|分红|派息|股息|回购|员工|雇员|库存|预收|日活|月活|用户数|会员数|付费|不良|拨备|坏账|产能|单量|订单|占比|份额"
+    "门店数|交付量|出货|销[售量]|产量|分红|派息|股息|回购|员工|雇员|库存|预收|日活|月活|用户数|会员数|付费|不良|拨备|坏账|产能|单量|订单|占比|份额"
     "|展望|同店|客单价|单价|售价|成交额|流水(?!线)|零售额|gmv|保费|浮存金|息差|存款|贷款|新业务价值|(?<![收取要交])会员费|续[费约]率|复购率"
     "|翻台率|渗透率|周转|增速|增长|多[少大高快]", re.I)
 
@@ -99,6 +103,19 @@ def sold(groups: Groups) -> Groups:
     """问一块业务占几成的，改找它收入多少：茅台的表里，直销只写了卖了多少钱。不是问这个的是空的。"""
     things, numbers, share = _things(groups)
     return [*things, *(numbers or [_SOLD])] if things and share else []
+
+
+def delivered(groups: Groups) -> Groups:
+    """问销量的，改问交付量、出货量：蔚来、理想只写交付了多少，小米只写手机出货多少。问汽车的只找交付量，小米写的是「新车交付量
+    达到……辆」。不是问这个的是空的。"""
+    volume = {"销量", "交付量", "出货量"}
+    others = [group for group in groups if group[1][0] not in volume]
+    cars = [group for group in others if group[1][0] == "汽车"]
+    if len(others) == len(groups) or not cars and all(forms[0] != "销量" for _weight, forms in groups):
+        return []
+    names = ("交付量",) if cars else ("交付量", "出货量")
+    return [*((weight, names) for weight, forms in groups if forms[0] in volume),
+            *(group for group in others if group not in cars)]
 
 
 def things(groups: Groups) -> Groups:

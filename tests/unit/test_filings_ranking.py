@@ -17,6 +17,8 @@ from researchlib.retrieval import (
     Term,
     _annual_too,
     _apart,
+    _in_america,
+    _latest_few,
     _past_threshold,
     _scores_apart,
     _sections,
@@ -238,6 +240,28 @@ def test_the_latest_annual_report_is_always_read():
     papers = [{"id": 20 + at, "title": title} for at, title in enumerate((
         "青石咖啡年报（2025年）", "青石咖啡招股书（2020年12月）", "青石咖啡投资者问答（2026年10月20日）"))]
     assert [article["id"] for article in _annual_too([*papers, *articles])] == [0, 1, 2, 4]
+
+
+def test_announcements_do_not_take_the_place_of_reports():
+    """公告几百个字一份，三季报、中报旁边各有一份：最近四份财报照读，夹在中间的公告跟着读。"""
+    titles = ["青石咖啡公告（2026年10月20日，前九个月运营数据）", "青石咖啡2026年第三季度报告",
+              "青石咖啡公告（2026年8月12日，回购股份）", "青石咖啡2026年半年度报告", "青石咖啡2026年第一季度报告",
+              "青石咖啡2025年年度报告", "青石咖啡公告（2026年1月9日，开出新店）", "青石咖啡2025年第三季度报告"]
+    articles = [{"id": at, "title": title} for at, title in enumerate(titles)]
+    assert [article["id"] for article in _latest_few(articles)] == [0, 1, 2, 3, 4, 5, 6]
+    assert [article["id"] for article in _latest_few(articles[3:5])] == [3, 4] and _latest_few([]) == []
+
+
+def test_the_american_side_of_a_product_does_not_come_first():
+    """中文读者问「山姆一年赚多少」，沃尔玛年报里那一行只是山姆在美国的：摆，跟在作者后面。"""
+    def told(heading: str, text: str) -> SimpleNamespace:
+        return SimpleNamespace(heading=heading, text=text)
+
+    there = told("Results", "Net sales for the Sam's Club U.S. segment increased 3.1%.")
+    assert _in_america(there, "山姆一年赚多少") and _in_america(told("Sam's Club U.S. Segment", "3.1%"), "山姆收入")
+    assert not _in_america(there, "山姆在美国一年赚多少")
+    assert not _in_america(told("Results", "Membership income from Sam's Club China grew."), "山姆一年赚多少")
+    assert not _in_america(there, "沃尔玛一年赚多少")
 
 
 def test_passages_from_different_sections_say_which():

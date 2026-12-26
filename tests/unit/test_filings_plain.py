@@ -2,7 +2,7 @@
 
 import pytest
 
-from researchlib.filings.plain import asks_a_number, narrower, reported, sold, subject, things
+from researchlib.filings.plain import asks_a_number, delivered, narrower, reported, sold, subject, things
 from researchlib.filings.topic import named
 
 
@@ -61,6 +61,10 @@ from researchlib.filings.topic import named
     # 没说辆、台的，看卖的是什么；后面跟着「钱」的问的是收入。
     ("汽车卖了多少", "汽车 交付量"), ("手机卖了多少", "手机 出货量"), ("手机卖了多少钱", "手机 收入"),
     ("云占多少市场份额", "云 市场份额"), ("游戏占多少", "游戏 占比"),
+    # 按瓶、双、吨数的是销量；没说单位、说了卖的是车的，也是问交付了多少。
+    ("卖了多少瓶", "销量"), ("卖多少双鞋", "销量 鞋"), ("卖了多少亿杯", "销量"), ("生产多少吨", "产量"),
+    ("生产多少辆车", "产量"), ("卖了多少车", "交付量"), ("卖了多少新车", "交付量"), ("卖多少手机", "出货量"),
+    ("卖了多少车险", "卖了多少车险"), ("卖了多少车位", "卖了多少车位"),
     # 亏损扩大就是利润下降，哪一边变的要跟着换。
     ("亏损为什么扩大", "利润为什么下降"),
     ("经营亏损为什么收窄", "经营利润为什么上升"),
@@ -94,6 +98,7 @@ def test_plain_words_become_the_words_a_filing_uses(said, asked):
     ("英特尔的债务为什么增加", True),
     ("台积电下季度的指引是多少", True),
     ("安踏三季度的流水", True),
+    ("茅台一年的产量", True),
     # 问的是生意、看法，不是哪一期的一个数。
     ("开市客为什么这么赚钱", False),
     ("腾讯靠什么赚钱", False),
@@ -115,6 +120,18 @@ def test_a_share_that_is_not_given_is_looked_for_as_the_sales():
     # 已经问了哪个数的，不再添收入。
     assert [forms[0] for _weight, forms in sold(groups("广告", "利润", "占比"))] == ["广告", "利润"]
     assert not sold(groups("直销", "收入")) and not sold(groups("收入", "占比"))
+
+
+@pytest.mark.parametrize(("words", "instead"), [
+    # 蔚来只写交付了多少，小米只写手机出货多少。
+    (["销量"], [("交付量", "出货量")]), (["手机", "销量"], [("交付量", "出货量"), "手机"]),
+    # 「新车交付量达到 100,975 辆」，没写「汽车」两个字。
+    (["汽车", "销量"], [("交付量",)]), (["汽车", "交付量"], [("交付量",)]),
+    # 问的就是交付量、出货量的，没有别的说法可换；问的是别的数。
+    (["交付量"], []), (["手机", "出货量"], []), (["汽车", "收入"], []), (["茅台酒", "价格"], []),
+])
+def test_how_many_were_sold_may_be_told_as_deliveries(words, instead):
+    assert [forms if isinstance(forms, tuple) else forms[0] for _weight, forms in delivered(groups(*words))] == instead
 
 
 def test_a_figure_that_is_not_given_leaves_the_business():

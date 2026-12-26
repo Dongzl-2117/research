@@ -247,6 +247,30 @@ def test_the_quarter_and_the_year_are_not_mixed():
         "收入：2025年 50,000", "经营盈利：2025年 18,000", "年内盈利：2025年 14,000"]
 
 
+def test_the_whole_year_is_read_past_the_quarter_told_first():
+    """第四季度和全年写在一份公告里，摘要先报第四季度：要一整年的，给后面全年的那几句。"""
+    made = {"收益": ("15,000,000", "50,000,000"), "销售成本": ("(6,000,000)", "(20,000,000)"),
+            "毛利": ("9,000,000", "30,000,000"), "所得税开支": ("(1,000,000)", "(4,200,000)"),
+            "年内溢利": ("4,100,000", "14,000,000")}
+
+    def books(*columns: int) -> dict:
+        ended = "三个月", "年度"
+        return _chunk(9, "\n".join(("（人民币千元）", *(
+            f"{name}：" + "；".join(f"截至2025年12月31日止{ended[at]} {told[at]}" for at in columns)
+            for name, told in made.items()))))
+
+    quarter = "2025年第四季度净收入为人民币150亿元。\n2025年第四季度净利润为人民币41亿元。"
+    year = "2025年全年净收入为人民币500亿元。\n2025年全年净利润为人民币140亿元。"
+    told = [_chunk(1, quarter, "业绩概要"), _chunk(2, year, "业绩概要")]
+    # 季度、全年并排列在一张表里的，和一样一张表的。
+    for tables in ([books(0, 1)], [books(0), books(1)]):
+        assert accounts.figures([*told, *tables])[0].lines == ("收入为人民币150亿", "利润为人民币41亿")
+        [whole] = accounts.figures([*told, *tables], longer=True)
+        assert whole.at == (1,) and whole.lines == ("收入为人民币500亿", "利润为人民币140亿")
+        # 摘要里没报全年的，照旧。
+        assert accounts.figures([told[0], *tables], longer=True)[0].at == (0,)
+
+
 @pytest.mark.parametrize("body", [
     "2026年第三季度每股收益为7.54元，其他收益净额为12亿元，经营利润率为6%，毛利率由36.7%升到37.3%。",
     "（人民币百万元）\n利息收入：2026年 90\n其他收益：2026年 10\n未分配利润：2026年 813,291",

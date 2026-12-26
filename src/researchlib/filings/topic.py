@@ -37,6 +37,7 @@ _SAME = (
     ("月活", "月活跃", "月均活跃用户"), ("日活", "日活跃", "日均活跃用户"), ("labubu", "the monsters", "拉布布"),
     ("亚玛芬", "amer sports"), ("官司", "诉讼"), ("换电站", "换电"), ("技术服务", "技术研发服务"),
     ("原奶", "原料奶", "生鲜乳"), ("资管", "资产管理"), ("投行", "投资银行"), ("加油站", "汽油"),
+    ("销量", "销售量"), ("产量", "生产量"),
     ("佣金", "抽成", "抽佣"), ("广告", "营销服务"), ("流水", "零售金额"),
     ("机票", "交通票务"), ("酒店", "住宿预订"), ("跟团游", "旅游度假"), ("空调", "暖通方案", "空气能源解决方案"),
     ("占比", "比重", "占收入", "占总收入", "占营业收入", "占总收益", "占营收", "占集团", "占本集团", "占公司"),
@@ -58,6 +59,18 @@ _NODE = re.compile(r"(\d+) ?纳米")
 _LOOSE = frozenset(("市场", "业务", "板块"))
 # 问有多少的：「员工人数」「门店数量」「经销商数」。财报里常常只写「本集团有 119,398 名雇员」，没有「人数」两个字。
 HOW_MANY = re.compile(r"(?:总|人|家)?数[量目]?$")
+# 问卖了多少、产了多少的（_not_its_volume）。
+_VOLUME = re.compile("销量|产量|出货量|交付量")
+_OTHERS_VOLUME = re.compile("行业|市场|[全我]国|国内|中国|全球|累计")
+_ONE_PRODUCT = re.compile("系列(?!酒)|[首该这一]款|该产品")
+_OURS = re.compile("公司|集团|我们")
+_NO_VOLUME = re.compile("占比|份额|市占率|排名|排行|榜|第[一二三]|位[列居]|领先")
+_A_FIGURE = re.compile(r"(?<![a-z\d.,])\d[\d.,]*+(?!\s?[百千万亿]*元)", re.I)  # 「SU7」不是，「4.80 亿元」是钱
+_UNITS = re.compile(r"\d[\d,.]*+\s?[百千万亿]*+(?:辆|台|部|吨|瓶|箱|件|双|片|只|[KMG]Wh?\b|千升)")
+_COUNTS_IT = re.compile(rf"[为是达到约近超过突破实现\s]*+{_UNITS.pattern}")
+_SOMEWHERE = re.compile("[^ ]* (?:of [^.;,]*? )?(?:in|for|to) [A-Z]")  # 「Unit case volume in North America」
+_OF_SALES = re.compile("[^ ]* of [^.;]*?(?:accounted for|% of) ")  # 「Shipments of 2-nanometer accounted for 8% of ……」
+_ALL_OF_IT = re.compile("(?:合|总)计|总[量数]")
 _ONE_SOLD = re.compile("(云|鞋)(收入|营收|利润|毛利率)")  # 一个字的业务名和「收入」切在一起
 _A_RATE = re.compile(r"市场份额|\w+率")
 _EACH = "[家名个人间座台架辆户位项件款套股笔]"
@@ -661,7 +674,8 @@ def metrics(groups: Groups) -> Groups:
 
 def numbers(groups: Groups) -> Groups:
     """问的几样里是一个数的：「阿里云 毛利率」的毛利率。"""
-    return [group for group in groups if metric.named(group[1][0]) or _A_RATE.fullmatch(group[1][0])]
+    return [group for group in groups if any(
+        is_one(group[1][0]) for is_one in (metric.named, _A_RATE.fullmatch, _VOLUME.fullmatch))]
 
 
 def answered(shown: readable.Shown, groups: Groups, near: str = "") -> readable.Shown:
@@ -817,6 +831,8 @@ def _lines(
                 score -= 0.4
             if portion and not _shared_out(line, unit.start, end, words, whose, (heading, *above)):
                 score -= 0.5
+            if cells is None and not why and _not_its_volume(line[unit.start:end], words):
+                score -= 0.7
             if (whose or only and not paid and cells is None) and not why:  # 问的是一个数
                 if FIGURE.search(line, unit.start, end) is None:  # 没写是多少
                     score -= 0.2
@@ -1092,6 +1108,25 @@ def _just(line: str, label: str, forms: Sequence[str]) -> bool:
     return any(_JUST.fullmatch("|".join(name.split(form, 1))) for form in forms if form in name)
 
 
+def _not_its_volume(said: str, words: Sequence[Sequence[str]]) -> bool:
+    """问它的销量、产量，这几句说的是整个行业的（「中国家用空调行业总销量为1.50亿台」）、它一样产品、一个地方的，或者没说
+    是多少：「销量排名第一」「因销量下降减少收入 4.80 亿元」。"""
+    folded = said.casefold()
+    for forms in words:
+        if not _VOLUME.fullmatch(forms[0]) or not mentions(folded, forms):
+            continue
+        at, after = _first(folded, [forms])
+        if not _CHINESE.search(_GLOSS.sub("", said)):  # 英文，「volume〔销量〕」
+            return any(kind.match(said, after) for kind in (_SOMEWHERE, _OF_SALES)) or (
+                CAUSE.search(said, 0, at) is not None or folded.endswith(("segment’s ", "segment's "), 0, at))
+        clause, rest = re.split("[，。；]", said[:at])[-1], re.split("[，。；]", said[after:])[0]
+        if _NO_VOLUME.search(rest) or not _A_FIGURE.search(rest) and not _UNITS.search(said) or rest.startswith("、"):
+            return True
+        if (_OTHERS_VOLUME.search(clause) or _ONE_PRODUCT.search(said[:at])) and not _OURS.search(clause):
+            return True
+    return False
+
+
 def of_a_quarter(heading: str, above: Sequence[str], line: str, start: int, end: int) -> bool:
     """line[start:end] 说的只是一个季度的。自己没写哪一期的（「经营现金流为 26 亿元」），看前面最近写着的是哪一期：
     同一段前面、上面几行（表格的行看表名）、标题。"""
@@ -1217,9 +1252,13 @@ def up_front(before: str) -> float:
     return max(0.0, 1 - readable.measure(_WHEN.sub("", before)) / _LEAD)
 
 
+# 列名前后带着是哪一期的：「本期销售量」「快报销量 本报告期」「生产量 本期数」。
+_OF_NOW = re.compile(r"^(?:本期|本报告期|报告期内?|本年度?|快报)| (?:本报告期|本期数?|本年度?|20\d\d年?)$")
+
+
 def _names_it(column: str, forms: Sequence[str]) -> bool:
-    """这一列记的就是它：去掉括号里的单位，写在最后的就是这几个字（「按产品档次 系列酒」「产能（万吨）」）。"""
-    name = _ASIDE.sub("", column).casefold().split()
+    """这一列记的就是它：单位、说是哪一期的字不算，写在最后的就是它（「按产品档次 系列酒」「产能（万吨）」）。"""
+    name = _OF_NOW.sub("", _ASIDE.sub("", column).casefold()).split()
     return bool(name) and any(name[-1] == form for form in forms)
 
 
@@ -1259,7 +1298,7 @@ def _worth(
         if only is None and len(words) == 1 and not said and any(
                 _names_it(name, words[0]) and re.search(r"\d", value)
                 for name, value in zip(cells.names, cells.values, strict=True)):
-            return 0.32
+            return 0.32 + 0.05 * (_ALL_OF_IT.fullmatch(cells.label) is not None)
         exact = 0.1 * (cell or len(said) == len(words))
         # 「The following tables set forth revenue by segment:」下面「Infrastructure software：31,634；27,029」：项目名
         # 是问的那块业务，标题、归在的那一行写着收入，报的就是它。利润不行：标题写着「利润表」，头几行是收入。
@@ -1288,6 +1327,9 @@ def _worth(
     if only and (reported := only.reported(line, start, end)):  # 「……净溢利为18.16亿元，净利率为11.9%」
         clause, quoted = reported
         lead = max(lead, up_front(clause) - (0.5 if quoted else 0.3))
+    if _COUNTS_IT.match(line, start + after) and any(_VOLUME.fullmatch(forms[0]) for forms in words):
+        # 「2026年第三季度，随着新车型上市，我们的新车交付量达到 100,975 辆」
+        lead = max(lead, up_front(re.split("[，；]", line[starts:start + at])[-1]) - 0.2)
     if summed := only is not None and only.sums(line, start, end):
         lead = max(lead, 0.8)
     if only is None and _BY.search(line, starts, start + at):
