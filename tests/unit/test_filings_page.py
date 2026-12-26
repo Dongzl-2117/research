@@ -106,6 +106,24 @@ def test_the_empty_rows_of_a_template_are_not_headings():
     assert html.count('<tr class="head">') == 1 and html.count('<tr class="nil">') == 2
 
 
+def test_a_run_of_empty_rows_is_what_the_company_does_not_have():
+    """伊利受限资产表上的「存货」「固定资产」照模板列着、都空着：连着四行以上的不当小标题，标了号的才是。"""
+    names = ["项目", "期末余额", "期初余额"]
+    html = to_html(parse(table(
+        names, "三、受限资产 | |", "存货 | |", "固定资产 | |", "无形资产 | |", "保证金 | 40 | 30")))
+    assert html.count('<tr class="head">') == 1 and html.count('<tr class="nil">') == 3
+    html = to_html(parse(table(names, "资产 | |", "流动资产 | |", "存货 | 40 | 30")))
+    assert html.count('<tr class="head">') == 2
+
+
+def test_long_names_over_short_cells_have_room():
+    """「是否超过获批额度」底下只写着「否」：要左右滑的表上留出宽来，不挤成一行一个字；放得下的表照旧。"""
+    names = ["关联方", "交易内容", "定价原则", "关联交易金额", "获批的交易额度", "是否超过获批额度", "结算方式"]
+    html = to_html(parse(table(names, "甲公司|提供物流和仓储服务|参照市场价格协商|35,519|90,000|否|按合同约定")))
+    assert '<th style="min-width: 3.6em">是否超过获批额度</th>' in html
+    assert "min-width" not in to_html(parse(table(["项目", "是否超过获批额度", "金额"], "甲公司|否|12")))
+
+
 def test_the_reason_for_a_change_goes_under_its_row():
     """A 股的「变动原因」一列，在手机上挤成十几行：写到这一行的下面。从这一行点进来，两行都标出来。"""
     why = "主要是为明年春节备货增加所致，原材料价格也比上年同期高"
@@ -147,14 +165,17 @@ def test_names_written_again_halfway_down_look_like_names():
 @pytest.mark.parametrize(("figures", "small"), [
     (["1,020", "900"], ""), (["156,056,455,750.74", "99,094,101,234.10"], "11.8px")])
 def test_long_figures_use_smaller_type_on_a_phone_so_nothing_is_cut_off(figures, small):
-    html = to_html(parse(table(["项目", "期末余额", "期初余额"], f"拆出资金 | {' | '.join(figures)}")))
+    html = to_html(parse(table(["项目", "期末余额", "期初余额"], f"买入返售金融资产款 | {' | '.join(figures)}")))
     assert ("--size" in html) == bool(small) and small in html and "--label: 7.0em" in html
 
 
 def test_a_table_too_wide_for_a_phone_keeps_a_wider_first_column():
     names = [f"第{i}季度" for i in range(1, 9)]
-    html = to_html(parse(table(["（人民币千元）", *names], "收入 | " + " | ".join(["1,234,567"] * 8))))
+    line = " | ".join(["1,234,567"] * 8)
+    html = to_html(parse(table(["（人民币千元）", *names], f"归属于母公司股东的净利润 | {line}", f"收入 | {line}")))
     assert "--label: 10.5em" in html and "--size" not in html
+    html = to_html(parse(table(["（人民币千元）", *names], f"营业收入 | {line}", f"净利润 | {line}")))
+    assert "--label: 4.3em" in html  # 行名都短，地方让给后面的列
 
 
 def test_the_page_number_sits_in_the_next_block_not_on_its_own_line():

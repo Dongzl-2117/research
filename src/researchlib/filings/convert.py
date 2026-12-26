@@ -18,8 +18,10 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from researchlib.filings.folded import Fold
+
 # 转换、挑章节、切段的规则改了，要让库里已有的重转一遍就加一：每天 22:10 的任务自己重转，不用手动跑。
-VERSION = 13
+VERSION = 14
 
 TIMEOUT_S = 300
 # 字库没带对照表的页取出来是乱码。整份里超过这个比例就不收。
@@ -51,6 +53,7 @@ class Result:
     dated: tuple[int, int] = (0, 0)  # 美股：带官方标签、列名又写着日期的数有几个，几个和标签对不上
     lead: str = ""  # 美股：收入、净利润和上年同期，列表里的那一句
     fiscal: int = 0  # 美股：公司管这一年叫哪个财年
+    folds: tuple[Fold, ...] = ()  # 没放进正文的章节，阅读页折起来放在原位
 
 
 def convert(path: Path, market: str, *, whole: bool, url: str = "") -> Result:
@@ -63,7 +66,8 @@ def convert(path: Path, market: str, *, whole: bool, url: str = "") -> Result:
     filing = read_filing(str(path))
     checked = tally(str(path), filing)  # 挑章节以前对：整份里转丢了的都算
     body, picked = filing_article(filing, market, whole=whole, url=url)
-    return Result(body, filing.pages, tuple(filing.garbled_pages), picked.kept / max(picked.total, 1), checked)
+    return Result(body, filing.pages, tuple(filing.garbled_pages), picked.kept / max(picked.total, 1), checked,
+                  folds=picked.folds)
 
 
 def convert_web(payload: bytes, *, whole: bool, url: str = "") -> Result:
@@ -74,7 +78,7 @@ def convert_web(payload: bytes, *, whole: bool, url: str = "") -> Result:
     page = read(payload)
     body, picked = sec_article(page, whole=whole, url=url)
     return Result(body, page.filing.pages, (), picked.kept / max(picked.total, 1), tally(page.raw, page.filing),
-                  page.tags.dated(), headline(page.tags, picked.blocks, whole), page.tags.called)
+                  page.tags.dated(), headline(page.tags, picked.blocks, whole), page.tags.called, picked.folds)
 
 
 def problem(result: Result) -> str:
@@ -102,6 +106,7 @@ def run(payload: bytes, market: str, *, whole: bool, url: str = "", timeout: flo
     """另开一个进程转。崩了、超时、不能入库都抛 ConvertError。"""
     data = isolated("researchlib.filings.convert", payload,
                     ["--market", market, "--url", url, *(["--whole"] if whole else [])], timeout=timeout)
+    data["folds"] = [Fold(**{**fold, "titles": tuple(map(tuple, fold["titles"]))}) for fold in data.get("folds", ())]
     result = Result(**{key: tuple(value) if isinstance(value, list) else value for key, value in data.items()})
     if reason := problem(result):
         raise ConvertError(reason)

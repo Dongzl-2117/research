@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from researchlib.filings import books, names, sections, series
+from researchlib.filings import UPDATE, books, names, sections, series
 from researchlib.filings.books import Cell, Filing, Paper, Year
 from researchlib.filings.bridge import MARGIN, Bridge, Item, spent
 from researchlib.filings.causes import Why
@@ -37,6 +37,8 @@ ABOUT = {
     "招股书": "招股书是上市那年写的，讲生意怎么做讲得最细", "投资者问答": "投资者问答是管理层答机构投资者的记录",
     "年报": "年报只收讲业务、行业、战略、风险的几章，数字看上面的业绩公告",
     "业绩电话会": "业绩电话会是管理层当场答分析师的逐字稿", "管理层访谈": "管理层访谈是高管在投行大会上说的"}
+# 公告的标题说的是哪件事：「某某公告（2026年10月27日，2026年第三季度最新业务状况）」。
+_ABOUT_WHAT = re.compile(r"日，(.+)）$")
 MOST_OF_IT = 0.5  # 早几个月的原因拿来说明后来的，那几个月差的至少有这么多
 # 占不到这么多（%）的不列；有两块占到 WORTH（%）以上才值得分开讲。
 LEAST, WORTH = 0.05, 2.5
@@ -351,14 +353,34 @@ def shelf(filings: Sequence[Filing], company: Mapping, zone: str) -> dict:
     }
 
 
+def announced(papers: Sequence[Paper], company: str, zone: str) -> dict | None:
+    """公司页「财报」：两份财报中间公司自己登的公告，新的在前。一条写是哪件事，底下是正文头一句；标题就是整个头一句的，
+    不再写一遍。"""
+    rows = []
+    for one in papers:
+        if _kind(one) != UPDATE:
+            continue
+        about = _ABOUT_WHAT.search(one.title)
+        name = about[1] if about else report(one, company)
+        rows.append({"name": name, "href": f"/articles/{one.id}", "date": day_key(one.published_at, zone),
+                     "url": one.url, "places": [], "said": "" if name in one.lead else one.lead})
+    return {"count": len(rows), "issues": rows[:SHOWN], "earlier": rows[SHOWN:]} if rows else None
+
+
+def _kind(paper: Paper) -> str:
+    """哪一种文件，照标题认：「招股书」「公告」。"""
+    return (series(paper.title) or ("", ""))[1]
+
+
 def others(
     papers: Sequence[Paper], asked: Mapping[int, Sequence[tuple[str, int]]], company: str, zone: str,
 ) -> dict | None:
-    """公司页「财报」：财报以外的官方文件，新的在前。title 是有哪几样，note 说这一样是什么；投资者问答列出问了什么
+    """公司页「财报」：财报、公告以外的官方文件，新的在前。title 是有哪几样，note 说这一样是什么；投资者问答列出问了什么
     （asked 见 books.questions），点到答的那一段。"""
+    papers = [one for one in papers if _kind(one) != UPDATE]
     if not papers:
         return None
-    kinds = list(dict.fromkeys(found[1] for one in papers if (found := series(one.title)) and found[1]))
+    kinds = list(dict.fromkeys(kind for one in papers if (kind := _kind(one))))
     rows = [{"name": report(one, company), "href": f"/articles/{one.id}", "date": day_key(one.published_at, zone),
              "url": one.url, "places": [],
              "asked": [{"text": text, "href": passage(one.id, at)} for text, at in asked.get(one.id, ())]}

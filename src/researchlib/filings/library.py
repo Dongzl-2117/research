@@ -1,11 +1,12 @@
 """把转好的官方文件存进库：一份财报、一份招股书是一篇文章。
 
 不走 ``ingest.store`` 那条路：它清洗引流尾巴、改错字、认重复稿、拦变短的正文，都是给作者文章用的，
-会动官方文件的字，也会把同一家公司相邻两期当成重复。这里只做四件事：写文章、挂公司、切段、配向量。
+会动官方文件的字，也会把同一家公司相邻两期当成重复。这里只做五件事：写文章、存折起来的章节、挂公司、切段、配向量。
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -14,6 +15,7 @@ from psycopg.types.json import Jsonb
 from researchlib.chunks import replace_chunks
 from researchlib.filings import FORMAT, is_filing
 from researchlib.filings.article import Part, lead, parse, plain_text
+from researchlib.filings.folded import Fold
 from researchlib.filings.notices import Notice
 from researchlib.mentions import CompanyMatcher, article_mention_rows, replace_mentions
 from researchlib.textutil import content_hash, markdown_to_text
@@ -32,6 +34,7 @@ class Converted:
     dated: tuple[int, int] = (0, 0)  # 美股：带官方标签的数有几个，几个的列名和标签不是一期
     lead: str = ""  # 美股：列表里那一句，从官方标签里取
     listed: str = ""  # 目录里写的地址。6-K 的新闻稿是附件，地址另外一个
+    folds: tuple[Fold, ...] = ()  # 没放进正文的章节
 
 
 def meta_of(item: Converted, parts: list[Part]) -> dict:
@@ -72,12 +75,13 @@ def save(conn, source_id: str, item: Converted, matcher: CompanyMatcher) -> str:
     notice = item.notice
     return store(
         conn, source_id, matcher, external_id=notice.external_id, title=notice.title,
-        published_at=notice.published_at, body_md=item.body_md, meta=meta_of(item, parse(item.body_md)))
+        published_at=notice.published_at, body_md=item.body_md, meta=meta_of(item, parse(item.body_md)),
+        folds=item.folds)
 
 
 def store(
     conn, source_id: str, matcher: CompanyMatcher, *, external_id: str, title: str, published_at: datetime,
-    body_md: str, meta: dict,
+    body_md: str, meta: dict, folds: Sequence[Fold] = (),
 ) -> str:
     """一份官方文件写进库，返回 inserted、updated 或 unchanged；编号一样的换掉旧的。不提交。
 
@@ -95,6 +99,7 @@ def store(
             conn.execute("UPDATE articles SET raw_meta = %s WHERE id = %s", (Jsonb(meta), existing["id"]))
         if before.get("converter") != meta.get("converter"):
             replace_chunks(conn, existing["id"], title, body_md)  # 怎么切段、段落上写什么标题也跟着程序走
+            _replace_folds(conn, existing["id"], folds)
         return "unchanged"
     values = {
         "source": source_id,
@@ -124,4 +129,15 @@ def store(
     article = {"title": title, "body_md": body_md, "raw_meta": meta, "duplicate_of": None}
     replace_mentions(conn, article_id, article_mention_rows(conn, article, matcher))
     replace_chunks(conn, article_id, title, body_md)
+    _replace_folds(conn, article_id, folds)
     return "inserted" if existing is None else "updated"
+
+
+def _replace_folds(conn, article_id: int, folds: Sequence[Fold]) -> None:
+    conn.execute("DELETE FROM filing_folds WHERE article_id = %s", (article_id,))
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO filing_folds (article_id, ord, after, first_page, last_page, titles, size, body_md)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            [(article_id, number, fold.after, fold.first_page, fold.last_page, Jsonb(fold.titles), fold.size,
+              fold.body_md) for number, fold in enumerate(folds)])

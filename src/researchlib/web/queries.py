@@ -471,6 +471,24 @@ def article_chunks(conn, article_id: int, *, current_only: bool = False):
     ).fetchall()
 
 
+def filing_folds(conn, article_id: int) -> list[dict]:
+    """财报里没放进正文的章节，按先后，不带内容。没有标题的那几处带上开头几句，照它写名字。"""
+    return conn.execute(
+        """
+        SELECT ord, after, first_page, last_page, titles,
+               CASE WHEN titles = '[]'::jsonb THEN left(body_md, 300) ELSE '' END AS opening
+        FROM filing_folds WHERE article_id = %s ORDER BY ord
+        """,
+        (article_id,),
+    ).fetchall()
+
+
+def filing_fold_body(conn, article_id: int, number: int) -> str | None:
+    row = conn.execute(
+        "SELECT body_md FROM filing_folds WHERE article_id = %s AND ord = %s", (article_id, number)).fetchone()
+    return row["body_md"] if row else None
+
+
 def original_chunk_count(conn, article_id: int) -> int:
     row = conn.execute(
         "SELECT count(*)::int AS n FROM article_chunks WHERE article_id = %s AND ord < 10000", (article_id,),

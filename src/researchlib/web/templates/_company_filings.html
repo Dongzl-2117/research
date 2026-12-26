@@ -18,6 +18,7 @@
   <a class="issue-open read-whole" href="{{ item.href }}" aria-label="看{{ item.name }}全文">看整份</a>
   <span class="issue-places">{% for place in item.places %}<span style="--n: {{ place.name | length }}">{% if place.href %}<a href="{{ place.href }}" title="{{ place.title }}">{{ place.name }}</a>{% endif %}</span>{% endfor %}<span style="--n: 3.1">{% if item.url %}<a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" title="公司发布的原件">原件 ↗</a>{% endif %}</span></span>
   {% if item.asked %}<p class="issue-asked">{% for one in item.asked %}<a href="{{ one.href }}">{{ one.text }}</a> {% endfor %}</p>{% endif %}
+  {% if item.said %}<p class="issue-said">{{ item.said }}</p>{% endif %}
 </li>
 {% endmacro %}
 {% macro listed(found) %}
@@ -36,6 +37,15 @@
   </div>
   {{ listed(shelf) }}
 </section>
+{% if news %}
+<section class="issues" aria-labelledby="news-h">
+  <div class="block-head">
+    <h2 id="news-h">公告</h2>
+    <p class="block-note">两份财报中间公司自己登的，共 <span class="num">{{ news.count }}</span> 份：季度销售、盈利预告、买卖和融资、处罚</p>
+  </div>
+  {{ listed(news) }}
+</section>
+{% endif %}
 {% if others %}
 <section class="issues" aria-labelledby="others-h">
   <div class="block-head">

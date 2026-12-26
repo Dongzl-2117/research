@@ -1,12 +1,13 @@
-"""定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、深市公司的投资者关系活动记录表、美股公司的
-逐字稿。去哪里查，叫什么名字，用哪个程序转。
+"""定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、港股公司在两份财报中间登的公告、深市公司的
+投资者关系活动记录表、美股公司的逐字稿。去哪里查，叫什么名字，用哪个程序转。
 
     python -m researchlib.filings.papers 原件.pdf 结果.json --paper prospectus --url https://…
 
-几样都写公司怎么做生意，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来发的年报里
-（``annual``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；记录表是管理层回答投资者的追问，存货为什么涨、现金流
-为什么降（``relations``）；逐字稿是管理层在业绩电话会（``call``）、投行大会上（``talk``）当场答的，登在公司自己的网站
-（``call_sites``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
+几样都写公司怎么做生意、出了什么事，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来
+发的年报里（``annual``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；公告是季度的销售、盈利预告、买卖公司、给子
+公司融资、被查被罚（``updates``）；记录表是管理层回答投资者的追问，存货为什么涨、现金流为什么降（``relations``）；逐字稿
+是管理层在业绩电话会（``call``）、投行大会上（``talk``）当场答的，登在公司自己的网站（``call_sites``）。连不上、格式变了报
+``ListingError``，和财报的列表一样处理。
 
 再收一种，写好怎么查、怎么转，在 ``KINDS`` 里加一条：查新的、下载、入库、程序改了重转，``disclosures`` 都照这张表做。
 """
@@ -27,7 +28,7 @@ from typing import NamedTuple
 from urllib.parse import urlencode, urljoin
 from zoneinfo import ZoneInfo
 
-from researchlib.filings import FORMAT, NotWanted, annual, call_sites, calls, convert, prospectus, relations
+from researchlib.filings import FORMAT, NotWanted, annual, call_sites, calls, convert, prospectus, relations, updates
 from researchlib.filings.notices import (
     CNINFO,
     CNINFO_FILES,
@@ -44,6 +45,7 @@ from researchlib.filings.notices import (
 Get = Callable[..., bytes]
 
 ANNUAL, PROSPECTUS, RELATIONS, CALL, TALK = "annual", "prospectus", "relations", "call", "talk"
+UPDATE = "update"
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
@@ -129,6 +131,25 @@ def find_prospectus(company: Company, get: Get, today: date) -> list[Paper]:
         if re.search("發售以供認購|介紹", one.category) and _LISTED.search(one.title)
         and not _NOT_THE_BOOK.search(one.title)]
     return sorted(found, key=lambda paper: paper.published_at)[:1]
+
+
+# ---- 两份财报中间的公告 ------------------------------------------------------------------------
+
+# 再早的不收：两年以前出的事，后来的年报都写过了。
+ANNOUNCED_SINCE = date(2025, 1, 1)
+
+
+def find_updates(company: Company, get: Get, today: date) -> list[Paper]:
+    """披露易的「公告及通告」里说事情的几份（``updates.wanted``）。标题里写哪天登的、说的是哪件事。"""
+    found = []
+    for one in _on_hkex(company, get, ANNOUNCED_SINCE, today, 10000):
+        if not updates.wanted(one.title, one.category):
+            continue
+        day, about = f"{one.at.year}年{one.at.month}月{one.at.day}日", updates.subject(one.title)
+        found.append(Paper(
+            company, f"{company.code}:{UPDATE}:{re.sub(r'[^0-9]', '', one.link.rpartition('/')[2])}",
+            f"{company.name}公告（{day}{'，' if about else ''}{about}）", one.title, one.at, one.link))
+    return found
 
 
 # ---- 投资者关系活动记录表 ----------------------------------------------------------------------
@@ -239,6 +260,7 @@ class Kind:
     fresh: Callable[[str, str], str] | None = None  # 正文、同一期财报的正文 → 财报里没写过的
     held: Callable[[str], date | None] | None = None  # 原件 → 里面写的是哪天
     format: str = FORMAT  # raw_meta.format。「markdown」的照平常的英文文章切段、排版、译成中文
+    title: Callable[[str, str], str] | None = None  # 我们起的标题、正文 → 看过正文以后的标题
 
 
 KINDS = {kind.name: kind for kind in (
@@ -247,6 +269,8 @@ KINDS = {kind.name: kind for kind in (
          fresh=annual.fresh),
     Kind(PROSPECTUS, 3, lambda company: company.market == "hk", find_prospectus,
          prospectus.convert, prospectus.lead, once=True),
+    Kind(UPDATE, 1, lambda company: company.market == "hk", find_updates, updates.convert, updates.lead,
+         title=updates.titled),
     # 沪市的不登在巨潮这一栏。
     Kind(RELATIONS, 1, lambda company: company.market == "cn" and company.code.startswith(("0", "3")), find_relations,
          relations.convert, relations.lead),
@@ -275,7 +299,7 @@ def run(kind: Kind, payload: bytes, url: str) -> Text:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="一份港股年报、招股书、投资者关系记录表、逐字稿转成文章的 Markdown")
+    parser = argparse.ArgumentParser(description="一份年报、招股书、公告、投资者关系记录表、逐字稿转成文章的 Markdown")
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--paper", choices=sorted(KINDS), required=True)
