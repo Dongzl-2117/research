@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 
+from researchlib.filings.folded import folds
 from researchlib.filings.pdf import Block, Filing, Look
 from researchlib.filings.select import (
     RANK,
@@ -519,6 +520,7 @@ def filing_article(filing: Filing, market: str, *, whole: bool, url: str = "") -
     left = [replace(block, left=True) for block in blocks if block.at not in chosen and block.page != contents]
     every = _with_parents(ranked(sorted([*tidy(picked.blocks), *left], key=lambda block: block.at), entries))
     picked.blocks = [block for block in every if not block.left]
+    picked.folds = folds(every, tidy, lambda blocks: article_md(blocks, url))
     return article_md(picked.blocks, url), picked
 
 

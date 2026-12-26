@@ -1,5 +1,7 @@
 """像杂志一样排版的财报：垫了底色的方块、压在字底下的大字、并排的几栏短词、横着的柱状图。版面和数字都是编的。"""
 
+from dataclasses import replace
+
 from researchlib.filings.pdf import (
     Block,
     Char,
@@ -10,6 +12,8 @@ from researchlib.filings.pdf import (
     _card,
     _cards,
     _drop_maps,
+    _explained,
+    _in_zones,
     _join_cells,
     _name_drawn_bar,
     _page_blocks,
@@ -425,6 +429,35 @@ def test_two_unrelated_columns_under_one_title_are_read_one_after_the_other():
     right = [c for k in range(12) for c in text(f"日程{'甲乙丙丁戊己庚辛壬癸子丑'[k]}项", 340, 115 + 40 * k)]
     parts = _apart(page_of([]), title + left + right)
     assert [left_over(part)[0] for part in parts] == ["投资者讯息", "资料甲项", "日程甲项"]
+
+
+def test_a_glossary_in_narrow_columns_is_read_column_by_column():
+    """词汇表排成窄窄的三栏，粗体的词底下一两行解释；几栏的行线对着同一套格子，横着读就串了。"""
+    chars = []
+    for n in range(3):
+        for k in range(6):
+            chars += text(f"词条{n}{'甲乙丙丁戊己'[k]}", 40 + 180 * n, 100 + 45 * k, bold=True)
+            chars += text(f"这一条的解释{n}", 40 + 180 * n, 115 + 45 * k)
+    lines = _in_zones(page_of([]), chars, [], True)
+    assert [line.text for line in lines] == [
+        said for n in range(3) for k in "甲乙丙丁戊己" for said in (f"词条{n}{k}", f"这一条的解释{n}")]
+    plain = [replace(c, bold=False) for c in chars]  # 没有粗体的词，看不出是词汇表
+    assert len(_in_zones(page_of([]), plain, [], True)) == 12
+
+
+def test_notes_with_bold_heads_and_figures_are_not_a_glossary():
+    """附注页两栏：粗体的标题底下是一行行的数，行线对着同一套格子。照词汇表一栏一栏拆，两栏的标题会接在一起。"""
+    chars = []
+    for n in range(2):
+        for k in range(6):
+            chars += text(f"{n * 6 + k + 1}. 某项附注{'甲乙丙丁戊己'[k]}", 40 + 270 * n, 100 + 60 * k, bold=True)
+            for m, name in enumerate(("年初余额", "年末余额")):
+                chars += text(name, 40 + 270 * n, 116 + 60 * k + 14 * m)
+                chars += text(f"{k + 3},12{m}", 0, 116 + 60 * k + 14 * m, right=200 + 270 * n)
+                chars += text(f"{k + 1},34{m}", 0, 116 + 60 * k + 14 * m, right=260 + 270 * n)
+    assert _explained(_runs(chars)) == 0 and len(_apart(page_of([]), chars, glossary=True)) == 1
+    signs = [c for k in range(8) for c in text("（一）", 40, 100 + 30 * k, bold=True) + text("12.3", 40, 112 + 30 * k)]
+    assert _explained(_runs(signs)) == 0  # 底下不是话的，也不是一条解释
 
 
 # ---- 图 --------------------------------------------------------------------------------------

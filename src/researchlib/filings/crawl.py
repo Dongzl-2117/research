@@ -250,7 +250,7 @@ def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) 
         raise DownloadError(f"附件写的是 {said} 那一季的业绩" if said else "附件不是业绩新闻稿")
     return Converted(as_said(replace(notice, url=url), result.fiscal), result.body_md, result.pages,
                      hashlib.sha256(payload).hexdigest(), convert.VERSION, result.tally, result.dated, result.lead,
-                     listed=notice.url)
+                     listed=notice.url, folds=result.folds)
 
 
 def remembering(get: Get) -> Get:

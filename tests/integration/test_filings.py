@@ -20,6 +20,7 @@ from researchlib import ask_forms, ask_gather, digest, embeddings, mechanism, re
 from researchlib.boilerplate import rewash
 from researchlib.filings import convert, crawl, in_their_words, on_subjects, on_theses
 from researchlib.filings.accounts import FIGURES
+from researchlib.filings.folded import Fold
 from researchlib.filings.notices import Company, load_companies
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
@@ -72,6 +73,7 @@ class Site:
         self.asked: list[str] = []
         self.broken: set[str] = set()
         self.down = False
+        self.folds: tuple[Fold, ...] = ()  # 每一份都折着这几处
 
     @staticmethod
     def row(title: str, kind: str, at: str, link: str) -> dict:
@@ -91,7 +93,7 @@ class Site:
         if name in self.broken:
             raise convert.ConvertError("转换超过 300 秒")
         period, stock = ("第三季度", "5,472,839") if name.startswith("q3") else ("上半年", "4,111,222")
-        return convert.Result(body(period, stock, url=url), 40, (), 1.0, (331, 2, 0, 5))
+        return convert.Result(body(period, stock, url=url), 40, (), 1.0, (331, 2, 0, 5), folds=self.folds)
 
     def crawl(self, conn, companies=(COMPANY,), **options) -> crawl.Report:
         return crawl.crawl(
@@ -262,6 +264,31 @@ def test_the_reading_page_shows_tables_and_marks_the_quoted_rows(conn, site, set
     assert "16:30" in page and "收入和利润为什么变化？" in page
     assert exported.status_code == 200 and "| 存货 | 5,472,839 | 1,524,521 |" in exported.text
     assert "| 存货 | 5,472,839 | 1,524,521 |" in data["body_markdown"] and data["author"] == AUTHOR
+
+
+def test_chapters_left_out_are_folded_where_they_stood(conn, site, settings, monkeypatch):
+    """没放进正文的章节：阅读页上一行，点开才取；搜索里没有它。重转以后换成新的。"""
+    said = "董事会由五名董事组成，其中三名是独立董事。"
+    site.folds = tuple(Fold(3, 5, 6, ((0, 2, name),), 21, f"## {name}\n\n〔第 5 页〕\n\n{said}")
+                       for name in ("企业管治报告", "风险管理报告"))
+    site.crawl(conn)
+    article_id = _ids(conn)["2026-09-30:Q"]
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/articles/{article_id}").text
+        opened = client.get(f"/articles/{article_id}/folded/0").text
+        missing = [client.get(f"/articles/{where}").status_code for where in (f"{article_id}/folded/2", "0/folded/0")]
+        order = [page.index(mark) for mark in (">1,524,521<", '<details class="fold" id="f0"', ">分产品收入</h2>")]
+        assert order == sorted(order) and said not in page and "点开就能读" in page
+        assert f'data-fold="f0" href="/articles/{article_id}/folded/0#f0-s0">企业管治报告</a>' in page
+        assert said in opened and f'href="/articles/{article_id}#f0"' in opened and missing == [404, 404]
+        assert conn.execute("SELECT count(*) AS n FROM article_chunks WHERE body LIKE %s", (f"%{said}%",)
+                            ).fetchone()["n"] == 0
+
+        site.folds = ()
+        monkeypatch.setattr(convert, "VERSION", convert.VERSION + 1)
+        assert site.crawl(conn, redo=True).unchanged == 2  # 正文一个字没变，折着的照样换
+        page = client.get(f"/articles/{article_id}").text
+        assert 'class="fold"' not in page and "点开就能读" not in page
 
 
 def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, settings):
