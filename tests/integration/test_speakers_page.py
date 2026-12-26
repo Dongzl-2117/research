@@ -217,7 +217,8 @@ def test_two_guests_disagreeing_is_not_one_author_changing_his_mind(conn, settin
         speakers.refresh(conn, speakers.interviews(settings))
         page = client.get(f"/companies/{company}").text.split('id="theses"', 1)[1]
         assert "<b>分歧</b>" in page and "前后说法不一" not in page
-        assert re.findall('<b>(认同|不认同)</b><span class="nobr">([^ <]+)', page) == [("认同", "王小明"), ("不认同", "李四")]
+        sides = re.findall('<b>(认同|不认同)</b><span class="nobr">([^ <]+)', page)
+        assert sides == [("认同", "王小明"), ("不认同", "李四")]
         assert "晚点LatePost" not in page.split("</summary>", 1)[0]
     # 归论点时交给模型的那几行也写受访的人；判断照存着的算指纹，认完名字不等于论点过期。
     by_id = {source.id: source for source in load_sources(settings.sources_path)}
