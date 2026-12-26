@@ -10,7 +10,7 @@
     {% for thesis in theses %}
     <li class="argue{% if not (thesis.told or thesis.filing) %} is-alone{% endif %}" id="thesis-{{ loop.index }}">
       <div class="argue-said">
-        <h4 class="argue-title">{{ thesis.title }}</h4>
+        <h4 class="argue-title">{{ clauses(thesis.title) }}</h4>
         {% if thesis.judgment %}<p class="argue-judgment">{{ thesis.judgment }}</p>{% endif %}
         {% if thesis.mechanism %}<p class="argue-why"><b>理由</b>{{ thesis.mechanism }}</p>{% endif %}
         {% if thesis.disagreement %}<p class="argue-split"><b>{{ "前后说法不一" if thesis.changed_mind else "分歧" }}</b>{{ thesis.disagreement }}</p>{% endif %}
@@ -26,10 +26,10 @@
           <span class="argue-who">
             {% if thesis["against"].count or thesis["mixed"].count %}
             {% for side, word in [("for", "认同"), ("against", "不认同"), ("mixed", "两面")] %}
-            {% if thesis[side].count %}<span class="argue-side argue-{{ side }}"><b>{{ word }}</b>{% for name, count in thesis[side].authors %}{{ name }}{% if count > 1 %} <span class="num">{{ count }}</span>{% endif %}{{ "、" if not loop.last }}{% endfor %}</span>{% endif %}
+            {% if thesis[side].count %}<span class="argue-side argue-{{ side }}"><b>{{ word }}</b>{% for name, count in thesis[side].authors %}<span class="nobr">{{ name }}{% if count > 1 %} <span class="num">{{ count }}</span>{% endif %}{{ "、" if not loop.last }}</span>{% endfor %}</span>{% endif %}
             {% endfor %}
             {% else %}
-            <span class="argue-side">{% for name, count in thesis["for"].authors %}{{ name }} <span class="num">{{ count }}</span> 篇{{ "、" if not loop.last }}{% endfor %}</span>
+            <span class="argue-side">{% for name, count in thesis["for"].authors %}<span class="nobr">{{ name }} <span class="num">{{ count }}</span> 篇{{ "、" if not loop.last }}</span>{% endfor %}</span>
             {% endif %}
             {% if thesis.latest %}<span class="num">最近 {{ thesis.latest }}</span>{% endif %}
             {% set shifted = thesis.shifted | reject("equalto", thesis.changed_mind) | list %}

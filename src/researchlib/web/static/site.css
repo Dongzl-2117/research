@@ -1858,6 +1858,9 @@ tbody tr:hover td { background: var(--accent-softer); }
 .block-head h3 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 650; }
 .stance-how { margin: -4px 0 8px; color: var(--ink-4); font-size: 12.5px; }
 .co-part, .co-part h3, .argue { scroll-margin-top: 64px; }
+/* 换行时不拆开的：人名带篇数、指标带数、日期；标题里逗号隔开的半句，一行放不下就整句落到下一行。 */
+.nobr, .brief-minor-tally .num { white-space: nowrap; }
+.clause { display: inline-block; }
 .co-map { min-width: 0; padding: 4px 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
 .map-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0 12px; padding: 8px 0; }
 .map-row + .map-row { border-top: 1px solid var(--line-soft); }
@@ -1893,7 +1896,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 .argue { padding: 18px 0 4px; }
 .argue + .argue { border-top: 1px solid var(--line); }
 .argue p { margin: 0; }
-.argue-title { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 18px; font-weight: 600; line-height: 1.5; }
+.argue-title { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 18px; font-weight: 600; line-height: 1.5; text-wrap: pretty; }
 .argue-said { display: grid; align-content: start; gap: 7px; min-width: 0; }
 .argue-judgment { color: var(--ink); font-size: 15px; line-height: 1.75; }
 .argue-why, .argue-split { color: var(--ink-2); font-size: 14.5px; line-height: 1.75; }

@@ -1083,8 +1083,9 @@ def test_a_quote_about_a_thesis_is_shown_under_it_and_nowhere_else(conn, setting
     assert re.findall("<h4>(.*?)</h4>", block) == ["使用费占比", "以顾客为中心"]
     assert "2025年年度报告</a>" in block and "2026年中期业绩公告" not in block
     # 目录里「公司自述」后面写的也只是剩下的那几处。
-    listed = plain(section(page, 'class="co-map"', "</nav>"))
-    assert "公司自述 使用费占比、以顾客为中心" in listed and "关掉的门店" not in page
+    listed = section(page, 'href="#told-h"', "</a>")
+    assert re.findall('class="nobr">(.*?)</span>', listed) == ["使用费占比、", "以顾客为中心"]
+    assert "关掉的门店" not in page
 
 
 def test_only_the_theses_with_a_new_title_are_paired_again(conn, settings, client, told, monkeypatch, capsys):

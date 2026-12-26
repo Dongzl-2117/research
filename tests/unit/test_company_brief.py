@@ -339,10 +339,24 @@ def test_theses_read_from_how_it_earns_to_what_it_is_worth():
         "新品会冲垮老店的生意", "渠道的壁垒正在被侵蚀", "海外的店开得很快",  # 认不准的和在变的照原来的先后
         "三十倍PE已经不便宜",
     ]
-    # 「未来」说的不是没有，字母里夹着的 PE 不是市盈率。
-    for title, last in (("未来十年还是靠规模优势", False), ("CAPEX 高了反而难以复制", False), ("PE 降下来了", True)):
-        first, second = cb.in_reading_order([{"title": "海外的店开得很快"}, {"title": title}])
-        assert (second["title"] == title) is last, title
+
+
+def test_wordings_that_decide_where_a_thesis_goes():
+    """拿一条认不准的（留在中间）比：排到它前面、后面，还是和它一样留在中间。"""
+    middle = "海外的店开得很快"
+
+    def place(title):
+        after = cb.in_reading_order([{"title": middle}, {"title": title}])
+        before = cb.in_reading_order([{"title": title}, {"title": middle}])
+        return "前" if after[0]["title"] == title else "后" if before[0]["title"] == middle else "中"
+
+    for title, where in (
+        ("未来十年还是靠规模优势", "前"),  # 「未来」说的不是没有
+        ("CAPEX 高了反而难以复制", "前"), ("PE 降下来了", "后"),  # 字母里夹着的 PE 不是市盈率
+        ("靠早餐赚钱，正餐负责引流", "前"), ("会员店赚的是会费", "前"), ("老顾客懒得换一家", "前"),
+        ("对手追上来，护城河变浅", "中"), ("跌了一半，还是不够便宜", "后"),
+    ):
+        assert place(title) == where, title
 
 
 def test_judgments_can_show_only_those_that_explain_the_business():

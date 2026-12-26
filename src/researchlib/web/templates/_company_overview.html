@@ -4,6 +4,8 @@
    原文：先读哪几篇、按框架搜。
    最上面是这一页的目录，宽屏挪到右边、跟着走。没有判断的公司只有公司自述和财报。只排库里已有的，不调模型。 #}
 {% macro meta(item) %}<span class="brief-when"><time class="num">{{ item.date }}</time>{% if item.stance_label %}<span class="stance stance-{{ item.stance }}">{{ item.stance_label }}</span>{% endif %}</span>{% endmacro %}
+{# 标题里逗号隔开的半句各包一层：一行放不下时整句换行，不从词中间断开。 #}
+{% macro clauses(title) %}{% set parts = title.split("，") %}{% if parts | length == 1 %}{{ title }}{% else %}{% for part in parts %}<span class="clause">{{ part }}{{ "，" if not loop.last }}</span>{% endfor %}{% endif %}{% endmacro %}
 {% set mapped = theses or told %}
 <div class="co-page"><div class="co-cols{% if mapped %} is-mapped{% endif %}">
 {% if mapped %}{% include "_company_map.html" %}{% endif %}
