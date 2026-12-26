@@ -187,11 +187,13 @@ def test_a_chinese_headline_is_added_and_survives_a_new_converter(conn, site, an
     with TestClient(create_app(settings)) as client:
         mine, theirs = (client.get(f"/companies/{ids[name]}?tab=filings").text for name in ("英特尔", "英伟达"))
         page = client.get(f"/articles/{row['id']}").text
+        found = client.get("/api/v1/search", params={"q": "英特尔 公告", "level": "passage"}).json()["passages"]
     news = mine[mine.index('id="news-h"'):]
     assert HEADLINE["title"] in news and HEADLINE["said"] in news and str(SOLD) in news and str(OLD) in news
     assert str(SOLD + timedelta(days=1)) not in news  # 香港是第二天早上收到的
     assert HEADLINE["title"] not in theirs
     assert "公司登在美国证监会的公告" in page and "逐字稿" not in page and "这件事是什么，为什么这么做？" in page
+    assert [one["article_id"] for one in found[:2]] == [row["id"], old]  # 搜「某某 公告」，新的在前
 
 
 def test_a_headline_with_a_made_up_number_waits_a_day(conn, site, answering, capsys):

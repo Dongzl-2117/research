@@ -11,7 +11,7 @@
     research-filings-headlines --dry-run     # 只列有哪几份，不调模型
     research-filings-headlines --show --article-id 30001   # 重写一遍给人看，不存：改了提示词先看几份
 
-每晚查完公告以后跑（scripts/crawl-filings.sh），排在译正文前面：标题换了，译文也要重认一遍。一份不到 0.1 美分。
+每晚查完公告以后跑（scripts/crawl-filings.sh），排在译正文前面：标题换了，译文也要重认一遍。一份 0.1 美分上下。
 """
 
 from __future__ import annotations
@@ -50,17 +50,22 @@ title：说的是哪件事。
   少人。
 - 页面上已经写着公司的名字和日子：不写「{company}」，不写哪天、第几季度，不写「宣布」「公告」「关于」，不加句号、括号、
   引号。
-- 说了几件事的，写最要紧的那一件。
+- 说了几件事的，写最要紧的那一件。每季都有的（派息、资本支出）和不常有的（入股别家、建厂、换人、打官司）一起说的，
+  不常有的要写进标题。
 
 said：接在标题后面读的一两句话，60 到 110 个汉字。
 - 标题里写过的不再写。从事情本身说起：什么价、占多少、什么时候、什么条件，谁走、谁接、从哪天起。最要紧的数写在前面，
   后半截在手机上看不到。
 - 分清楚是还在谈、签了协议、还是已经做完了；没交割的写预计什么时候完成、还要等谁批准。
-- 公司夸自己的话、为什么说这是好事，都不写。
+- 像讲给朋友听那样写整句：「因个人原因，2026 年 12 月 31 日离任」。不写「获任」「复任」「逾」「该」「尚待」「惯常」。
+- 金融、法律的行话写它管什么用：at-the-market program 是「在市场上陆续卖股」，capped call 是「另买了封顶期权，股价到
+  多少以前不摊薄」，shareholder litigation 是「股东告它」。
+- 公司夸自己的话、为什么说这是好事，都不写；利息几时付、顾问解聘、股票卖给哪类机构这种手续也不写。讲人的，履历只写最
+  说明问题的一两处。
 
 两处都要：
 - 数照着原文，换成中文的写法，不自己加减：$105 billion 是「1,050 亿美元」，$416 million 是「4.16 亿美元」，25 million
-  shares 是「2,500 万股」，4.25 GW 是「4.25 吉瓦」。
+  shares 是「2,500 万股」，4.25 GW 是「4.25 吉瓦」。位数多的留四位：US$40,926.70 million 是「409.3 亿美元」。
 - 用平常的说法：董事长、CEO、CFO、COO、董事会、回购、可转债、认股权证、限制性股票、每股收益、晶圆厂。
 - 有通行中文名的人和公司写中文名，没有的照抄英文，人写全名，不音译。{names}
 - 不写「公司」「本集团」当主语，能省就省；不写「旨在」「助力」「赋能」「标志着」。
@@ -76,6 +81,12 @@ become executive chair … Ms. Roe, 52, has led the company's cloud business sin
 {{"title": "Jane Roe 接任 CEO，John Doe 改当执行董事长",
 "said": "2028 年 3 月 1 日交接。Jane Roe 52 岁，2021 年起管云业务。"}}
 
+例。原文：Approved the distribution of a $0.75 per share cash dividend, ex-dividend date March 9, 2028 … Approved
+capital appropriations of approximately $4,126.70 million for capacity expansion and fab construction … Approved an
+investment of no more than $200 million in Initech’s preferred stock …
+{{"title": "批准 41.27 亿美元资本支出，入股 Initech",
+"said": "买 Initech 的优先股，最多 2 亿美元。资本支出用来扩产、盖厂房。每股派 0.75 美元，2028 年 3 月 9 日除息。"}}
+
 只交回一个 JSON 对象，两个键：title、said。"""
 AGAIN = "\n\n上一次交回的有毛病：{wrong}。改好重新交，别的规矩照旧。"
 
@@ -84,6 +95,10 @@ _NAMES = {
     "C.C. Wei": "魏哲家", "C. C. Wei": "魏哲家", "Lip-Bu Tan": "陈立武", "Greg Abel": "阿贝尔", "Lei Chen": "陈磊",
     "Jiazhen Zhao": "赵佳臻",
 }
+_HAN = r"[\u4e00-\u9fff]"
+# 汉字和字母、数字中间空一格，和别处的字一样；标题里拿空格断开的两截，换成逗号。
+_CLOSE = re.compile(rf"(?<={_HAN})(?=[A-Za-z\d$€£¥])|(?<=[A-Za-z\d%])(?={_HAN})")
+_APART = re.compile(rf"(?<={_HAN})\s+(?={_HAN})")
 _NOT_IN_TITLE = re.compile(r"宣布|公告|[（）()「」《》。；]|20\d\d(?:财年|年)第[一二三四]季")
 
 
@@ -139,7 +154,8 @@ def _read(reply: str) -> dict[str, str]:
     except ValueError:
         data = {}
     data = data if isinstance(data, dict) else {}
-    title, said = (" ".join(str(data.get(name) or "").split()) for name in ("title", "said"))
+    title, said = (" ".join(_CLOSE.sub(" ", str(data.get(name) or "")).split()) for name in ("title", "said"))
+    title, said = _APART.sub("，", title), _APART.sub("", said)
     return {"title": title.rstrip("。"), "said": f"{said.rstrip('。')}。" if said else ""}
 
 
@@ -179,7 +195,7 @@ def waiting(conn, limit: int, only: Sequence[int] = ()) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="美股公告写中文标题和列表里那一句（调模型，一份不到 0.1 美分）")
+    parser = argparse.ArgumentParser(description="美股公告写中文标题和列表里那一句（调模型，一份 0.1 美分上下）")
     parser.add_argument("--limit", type=int, default=LIMIT, help=f"一次最多写几份，默认 {LIMIT}")
     parser.add_argument("--article-id", type=int, action="append", default=[], help="点名重写这一份，可重复")
     parser.add_argument("--dry-run", action="store_true", help="只列有哪几份，不调模型")

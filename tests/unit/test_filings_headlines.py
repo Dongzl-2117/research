@@ -76,6 +76,14 @@ def test_a_second_wrong_number_is_given_up_and_a_second_long_title_is_not(monkey
     assert asked(monkeypatch, wordy, wordy)[1]["title"] == wordy[0]
 
 
+def test_letters_and_figures_stand_apart_from_the_chinese(monkeypatch):
+    """模型常写成「42亿美元现金收购Globex」，两件事中间只空一格。"""
+    found = asked(monkeypatch, ("42亿美元现金收购Globex", "每股付31.50美元现金，比收盘价高25%。它做仓库机器人。"))[1]
+    assert found == {"title": TITLE, "said": "每股付 31.50 美元现金，比收盘价高 25%。它做仓库机器人。"}
+    found = asked(monkeypatch, ("用现金收购机器人公司 预计 2028 年完成", SAID))[1]
+    assert found == {"title": "用现金收购机器人公司，预计 2028 年完成", "said": SAID}
+
+
 def test_the_title_keeps_the_company_and_the_day():
     meta = {"lead": "Acme to Acquire Globex", "code": "ACME"}
     found = {"title": TITLE, "said": SAID}

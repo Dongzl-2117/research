@@ -99,7 +99,7 @@ _SMALL = re.compile(
     r"(?<!special )(?:cash )?dividend of \$|quarterly (?:cash )?dividend|10b5-1|prospectus"
     r"|selling (?:security|stock)holders?|indemnification agreement|letter to shareholders|settlement"
     r"|correct an error|principal executive offices|mini-tender|not to nominate|nominat(?:ed|ion) (?:to|of|for|by)"
-    r"|to nominate|resignation policy|consent of|pro forma|non-gaap|presentation|slides|financial results"
+    r"|to nominate|resignation policy|consent of|pro forma|non-gaap|\bpresentation|slides|financial results"
     r"|company update|stress test|directors? of the board|completed the issuance and sale"
     r"|consistent with the previously announced", re.I)
 # 整段里写着：照新的分部口径把以前的数重列一遍；改一改早先那份合同。
@@ -370,6 +370,8 @@ _ASIDE = re.compile(
     r"|depositary receipts|secretary of state of|right to accelerate|terminat\w+ of (?:services?|employment)"
     r"|family of|conference call|webcast|(?:issued|made) a (?:joint )?(?:press release|post)"
     r"|posted (?:on|to) (?:its|the)\b", re.I)
+# 「预计 2027 年上半年完成，以惯常的交割条件为前提，包括拿到监管批准」：什么时候完成别处没有，留着。
+_CLOSES = re.compile(r"\bexpected to (?:close|occur|be completed)\b.{0,80}?\b20\d\d\b", re.I)
 # 换人的条目里说待遇的。
 _PAY = re.compile(
     r"base salary|annual (?:cash )?(?:incentive|bonus)|target (?:annual |cash )?(?:bonus|award|incentive)"
@@ -404,7 +406,7 @@ def _facts(blocks: Sequence[Block], *, people: bool) -> list[Block]:
             continue
         # 换人的头一句总留着：「某某以录用信里写的正当理由辞职」。
         said = [one for at, one in enumerate(_SENTENCES.split(text))
-                if not (_ASIDE.search(one) or _EMPTY.search(one) or _FORWARD.search(one)
+                if not (_ASIDE.search(one) and not _CLOSES.search(one) or _EMPTY.search(one) or _FORWARD.search(one)
                         or people and _PAY.search(one) and (at or kept) or fees_only and not _MONEY.search(one))]
         if said and not _LETTERED.match(text := " ".join(said)):
             kept.append(replace(block, text=re.sub(r"^\([a-f]\)\s+", "", text)))
@@ -516,6 +518,8 @@ def markdown(headline: str, blocks: Sequence[Block]) -> str:
         elif block.kind == "h":
             parts.append(f"{'##' if block.level <= 2 else '###'} {text}")
         else:
+            # 台积电的董事会决议原件是「1.Approved …」，补上空格才认得出是一条一条的。
+            text = re.sub(r"^(\d{1,2}[.)])(?=[A-Z])", r"\1 ", text)
             parts.append({"#": "＃", "|": "｜"}.get(text[:1], text[:1]) + text[1:])
         listed = bool(bullet)
     return "\n\n".join(one for one in parts if one) + "\n"

@@ -100,6 +100,18 @@ def test_conditions_the_release_leaves_out_are_added_from_the_filing():
     assert body.count("$31.50") == 1
 
 
+def test_when_a_deal_will_close_is_kept_with_its_conditions():
+    """什么时候完成，常和「以惯常的交割条件为前提」写在一句里；只讲条件的那一句照旧不要。"""
+    body = told(
+        "# Item 1.01. Entry into a Material Definitive Agreement.",
+        "On March 3, 2027, Acme Corporation agreed to buy Globex, a maker of warehouse robots, for $31.50 a share in "
+        "cash. The transaction is expected to close in the first half of 2028, subject to the satisfaction of "
+        "customary closing conditions, including receipt of regulatory approvals. The merger agreement contains "
+        "customary representations and warranties.")
+    assert body.endswith("in cash. The transaction is expected to close in the first half of 2028, subject to the "
+                         "satisfaction of customary closing conditions, including receipt of regulatory approvals.\n")
+
+
 PEOPLE = "# Item 5.02. Departure of Directors or Certain Officers; Appointment of Certain Officers."
 OTHER = "# Item 8.01. Other Events."
 

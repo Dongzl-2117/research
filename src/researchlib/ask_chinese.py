@@ -111,6 +111,11 @@ _PARTS = {"half": 0.5, "quarter": 0.25}
 # 「$195-$205 billion」「between $195 and $205 billion」，前一个数说的也是十亿。
 _BOTH_ENDS = re.compile(
     r"([$€£¥]\s?\d[\d,.]*+)(?=\s?(?:[-\u2010-\u2014]|\bto\b|\band\b)\s?[$€£¥]\s?\d[\d,.]*+\s?([mbtr]+illion)\b)", re.I)
+# 译文里「4.66 到 4.76 美元」，前一个数说的也是美元。
+_BOTH_PRICES = re.compile(
+    r"(?<![\d,.])(\d[\d,.]*+)(?=\s?[到至~～]\s?\d[\d,.]*+\s?((?:万亿|亿|万)?(?:美元|欧元|英镑|日元|港元|元)))")
+# 「more than three decades」译成「30 多年」。
+_DECADES = re.compile(r"\b(two|three|four|five) decades\b", re.I)
 _IN_TWD = re.compile(r"\bNT(?=\$)")
 _PER_DOLLAR = re.compile(r"\bper (?:U\.?S\.? )?dollar\b", re.I)
 _POINTS = re.compile(r"(\ban?)?(?<!basis)[- ](?:full )?(?:percentage )?points?\b", re.I)
@@ -138,6 +143,7 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
     figures = _in_figures(source)
     if "新台币" in chinese:  # 「新台币兑美元从 32.13 元升至 31.11 元」：写明了是新台币的，后面的元就是它
         figures += _IN_TWD.sub(" RMB", figures).replace("RMB$", "RMB")
+    chinese = _BOTH_PRICES.sub(r"\1\2", chinese)
     evidence = ask_quotes.Evidence([{"n": 1, "text": figures}])
     made_up = [
         number.label for number in unmatched_numbers(chinese, set())
@@ -159,6 +165,7 @@ def _in_figures(source: str) -> str:
 
     said = _PER_DOLLAR.sub("per $1", _BOTH_ENDS.sub(r"\1 \2", source))  # 「1美元兑32.13元新台币」
     said = _HALF.sub(with_part, _COUPLE.sub("two ", said))
+    said = _DECADES.sub(lambda found: f"{_UP_TO_TEN.index(found[1].lower()) + 1}0 years", said)
     said = _POINTS.sub(lambda found: f"{'one' if found[1] else ''} percentage points", said)
     rough: list[int] = []
     for first, last, tens, teens in _ROUGH.findall(source):
