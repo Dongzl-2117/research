@@ -392,7 +392,7 @@ def load_db_rows(conn, *, source_id: str = "", article_ids: list[int] | None = N
                (SELECT count(*) FROM article_mentions m
                 JOIN companies c ON c.id = m.company_id AND c.asked_at IS NULL
                 LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
-                WHERE m.article_id = a.id AND {views.PENDING_VIEW_SQL}) AS deep_n,
+                WHERE m.article_id = a.id AND {views.PENDING_VIEW_SQL} AND NOT {views.HELD_SQL}) AS deep_n,
                coalesce(img.n, 0) AS images
         FROM articles a
         LEFT JOIN article_digests d ON d.article_id = a.id

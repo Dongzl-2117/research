@@ -948,7 +948,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
             and match_score(thesis_text, str(by_article[ref].get("quote") or ""), company) < MIN_MATCH_SCORE
             and match_score(thesis_text, str(by_article[ref].get("quote_zh") or ""), company) < TRANSLATED_MATCH_SCORE
         ]
-        # 支持和反对都计入各边；只有日期或钟点能排出先后才说作者前后说法不一。
+        # 支持和反对都计入各边；只有日期或钟点能排出先后才说作者前后说法不一。另成一栏的文章不是一个人写的，不这么说。
         shifted = []
         support_days: dict[str, set] = {}
         support_times: dict[str, set] = {}
@@ -961,7 +961,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
         for ref in thesis["against"]:
             view = by_article[ref]
             author = view["author"]
-            if view.get("published_at") is None or author in shifted:
+            if view.get("published_at") is None or author in shifted or _praises(view):
                 continue
             days = support_days.get(author, set())
             times = support_times.get(author, set())
@@ -970,6 +970,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
         # 分歧里点到的两边都是同一位作者：那是他前后说法不一，不是几个人看法不同。
         named = {int(ref) for ref in _NAMED.findall(thesis.get("disagreement") or "")} & by_article.keys()
         speakers = {by_article[ref]["author"] for ref in named}
+        one_person = len(speakers) == 1 and not any(_praises(by_article[ref]) for ref in named)
         both_sides = bool(named & set(thesis["for"])) and bool(named - set(thesis["for"]))
         sources = [
             {
@@ -998,7 +999,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
                 "articles": cited,
                 "sources": sources,
                 "shifted": shifted,
-                "changed_mind": speakers.pop() if both_sides and len(speakers) == 1 else "",
+                "changed_mind": speakers.pop() if both_sides and one_person else "",
                 "quiet_quotes": quiet,
             }
         )
