@@ -4303,6 +4303,19 @@ def test_only_an_answer_in_words_is_cut_from_the_dash_beside_it():
     assert cut(("18.0%", 100), ("36.7百万港元", 131)) == ["18.0% 36.7百万港元"]
 
 
+def test_companies_with_amounts_in_words_are_not_the_names_of_the_columns():
+    """一家一行「某某基金管理有限公司 10,000万元人民币」：当成列名会并成一格，几家一样的出资额只剩一个。"""
+    listed = [("明月投资(天津)有限公司", "10,000万元人民币"), ("清风某某基金管理有限公司", "10,000万元人民币"),
+              ("长河某某投资管理有限公司", "100,000万元人民币"), ("高山某某基金管理有限公司", "10,000万元人民币"),
+              ("海滨(武汉)私募基金管理有限公司", "6,000万元人民币"), ("林间某某投资管理(杭州)有限公司", "-")]
+    found = [c for k, (name, paid) in enumerate(listed)
+             for c in chars(name, 87, 100 + 12 * k, em=7.2) + chars(paid, 0, 100 + 12 * k, em=7.2, right=313)]
+    out = spaced_tables(to_lines([replace(c, size=9.8) for c in found]), 87, 314, [])
+    said = "\n".join(item.text if hasattr(item, "segs") else "\n".join("|".join(cells) for cells in item.rows)
+                     for item in out)
+    assert len(re.findall(r"(?<!\d)10,000万元人民币", said)) == 3
+
+
 def test_names_far_above_the_first_row_are_names_when_they_name_several_columns():
     """在建工程表：列名和第一行隔着三行半，中间只有最后一列折上去的「自有资金」。只写着一截的才当是标题底下的日期。"""
     rights = (200, 280, 360)

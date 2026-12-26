@@ -1752,6 +1752,9 @@ _BOOK_TITLE = re.compile(  # 「未经审计简明综合全面亏损表」「合
 
 
 _UNIT_NOTE = re.compile(r"[（(]?(?:金[额額]|[货貨][币幣])?[单單]位[:：]")
+# 一家一行「某某投资管理有限公司 | 10,000万元人民币」：是表里的行。当成列名会并成一格，重复的几个数就丢了
+_PAID = re.compile(
+    r"\d[\d,]*(?:\.\d+)?\s?[百千]?[万萬亿億]?(?:元?人民[币幣]|[美港日欧歐韩韓]?元|港[币幣]|日[圆圓]|英[镑鎊])")
 _NUMBERED_HEADING = re.compile(
     r"(?:\d{1,2}(?:\.\d{1,2})+|(?:\d{1,2}|[一二三四五六七八九十]{1,3})[、．]|[（(](?:\d{1,2}|[一二三四五六七八九十]{1,3})[）)])\s*[\u4e00-\u9fff]")
 
@@ -1792,7 +1795,7 @@ def _names_above(out: list, first: Line, left: float, numbers_from: float, numbe
             break
         if heads and len(line.segs) == 1 and line.x1 > numbers_from and _BOOK_TITLE.fullmatch(line.text):
             break  # 报表名居中印在列名上面，是标题；印在项目名那一列上的是表头第一格
-        if any(_UNIT_NOTE.match(s.text) for s in line.segs) or (
+        if any(_UNIT_NOTE.match(s.text) or _PAID.fullmatch(s.text) for s in line.segs) or (
                 heads and len(line.segs) == 1 and _NUMBERED_HEADING.match(line.text)):
             break  # 「单位：百万元」靠右印在最后一列上面，「1、按照行业划分的营业收入」从数字列上面起头：都在表外面
         # 「占各项贷款的」「借款人 行业 金额」「比重（%）」：竖着居中，几行互相错开半行，是同一层表头
