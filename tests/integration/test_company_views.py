@@ -168,6 +168,21 @@ def test_timeline_on_company_page(conn, settings, monkeypatch):
         assert 'class="tabs"' not in meituan_page
 
 
+def test_an_unlisted_company_says_so_once(conn, settings):
+    """没上市的公司没有代码，市场一栏写着「未上市」，抬头不再另写一遍；上市的写代码和市场。"""
+    ids = {
+        row["name_zh"]: row["id"]
+        for row in conn.execute("SELECT id, name_zh FROM companies WHERE name_zh IN ('字节跳动', '腾讯')")
+    }
+    with TestClient(create_app(settings)) as client:
+        def identity(name):
+            page = client.get(f"/companies/{ids[name]}").text
+            return page.split('class="identity"', 1)[1].split("</p>", 1)[0]
+
+        assert identity("字节跳动").count("未上市") == 1 and "ByteDance" in identity("字节跳动")
+        assert "港股" in identity("腾讯") and "未上市" not in identity("腾讯")
+
+
 def test_pending_articles_cover_all_tracked_companies_once(conn, settings):
     _sample(conn, settings)
     tracked = views_mod.tracked_companies(conn, ["腾讯", "贵州茅台", "拼多多"])
