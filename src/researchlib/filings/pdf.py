@@ -2836,9 +2836,13 @@ def _side_list(lines: list[Line], at: int) -> tuple[int, int, Table] | None:
     def follows(k: int, most: float) -> bool:
         return 0 < lines[k].base - lines[k - 1].base <= most * lines[k].size and lines[k].page == lines[k - 1].page
 
+    def goes_on(k: int) -> bool:
+        """这一行还在清单里：新的一条可以隔开一截；折下来的紧跟着上一行，头一栏空着的不会是别的，行距排得松也算
+        （中芯国际的公告，行距是字高的两倍）。"""
+        return follows(k, 3.4 if opens(k) else 1.5 if read[k][0] else 2.1)
+
     top = at
-    while top and read[top - 1] is not None and follows(top, 3.4 if opens(top) else 1.5) and (
-            indented(top - 1) or opens(top - 1)):
+    while top and read[top - 1] is not None and goes_on(top) and (indented(top - 1) or opens(top - 1)):
         top -= 1
     while not opens(top):
         top += 1
@@ -2846,7 +2850,7 @@ def _side_list(lines: list[Line], at: int) -> tuple[int, int, Table] | None:
             return None
     steps: dict[bool, list[float]] = {True: [], False: []}  # 新的一条、折下来的行，各离上一行多远
     for k in range(top + 1, len(lines)):
-        if read[k] is None or not follows(k, 3.4 if opens(k) else 1.5):
+        if read[k] is None or not goes_on(k):
             break
         steps[opens(k)].append(lines[k].base - lines[k - 1].base)
     tight = min(steps[False], default=math.inf)
@@ -2863,7 +2867,7 @@ def _side_list(lines: list[Line], at: int) -> tuple[int, int, Table] | None:
     rows: list[list[str]] = []
     full, end = 0, top
     for k in range(top, len(lines)):
-        if read[k] is None or k > top and not follows(k, 3.4 if opens(k) else 1.5):
+        if read[k] is None or k > top and not goes_on(k):
             break
         cells = [join_chars(slot) if slot else "" for slot in read[k]]
         if opens(k) and not folded(k) and not (rows and _HALF_A_TERM.search(rows[-1][0])):
@@ -3172,7 +3176,7 @@ def _begins_name(
              or bool(re.match(r"[及和與与的之）、，]", rest))
              # 「…损益的其他全面」「（亏损）╱收益：」；「…股权投资合伙企业」「（有限合伙）」离上一行比离下一项近
              or rest[:1] in ("（", "(") and (_longest(above, first, others) or after is not None and (
-                 line.base - above.base < 0.8 * (after.base - line.base))))
+                 line.base - above.base < 0.8 * (after.base - line.base)) or bool(_AN_ASIDE.fullmatch(rest))))
     # 话没说完的、「的」字开头的、「（「以公允价值计量…」）」这种给前面那几个字起简称的，粗细不一样也接
     short = rest[:2] in ("（「", "（“")
     wraps = (wraps or short) and not re.search(r"[：:]$", name) and (
@@ -3315,7 +3319,11 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
                  lines[0].page, 1 if has_header else 0, tuple(round(c[1]) for c in columns), False, lines[0].page)
 
 
-_UNFINISHED = re.compile(r"[、，及和與与或的之於于為为由以按－]$|公允$|(?<!截)至$|[（(][^）)]*$")
+_UNFINISHED = re.compile(r"[、，及和與与或的之於于為为由以按－╱／/]$|公允$|(?<!截)至$|[（(][^）)]*$")
+# 整截写在括号里的（「（以每股人民幣元列示）」），「（虧損）淨額」「（撥備）╱撥回」这样说另一种情形的：是上一行名字的下半截
+_AN_ASIDE = re.compile(
+    r"[（(](?:[^（()）]|[（(][^（()）]*+[)）])++[)）]"
+    r"|[（(](?:[亏虧][损損]|收益|溢利|盈利|[开開]支|[拨撥][备備回]|[减減][少值]|增加|抵免)[)）].*")
 
 
 _CN = "零〇一二三四五六七八九十"
@@ -6104,8 +6112,37 @@ def _one_statement(blocks: list[Block]) -> list[Block]:
                 a.rows.extend(b.rows)
                 a.y1 = max(a.y1, b.y1)
                 continue
+            if row := _sum_apart(a, b):
+                a.rows.append(row)
+                a.y1 = max(a.y1, b.y1)
+                continue
         out.append(block)
     return out
+
+
+_SUM = re.compile(r"[合总總小][计計]|[总總][额額]")
+
+
+def _sum_apart(a: Table, b: Table) -> list[str] | None:
+    """隔开一截的「合计 | 1,799,559」单单一行，只有一栏的数合计得起来（旁边几栏写着字）：它是上一张表的末一行。
+
+    数的右边和上一张表的哪一栏对得齐，就放在哪一栏；对不上的不接。
+    """
+    if len(b.rows) > 1 or len(b.rows[0]) != 2 or b.ruled or not a.header_rows or len(a.rows) < 3:
+        return None
+    name, number = b.rows[0]
+    if not _SUM.fullmatch(name) or _SUM.match(a.rows[-1][0]) or b.y0 - a.y1 > 3 * (b.y1 - b.y0):
+        return None
+    right = b.edges[-1]
+    if a.ruled:  # 有框线的记着每一栏的左边
+        at = sum(edge < right for edge in a.edges) - 1
+        fits = at > 0
+    else:
+        at = 1 + min(range(len(a.edges)), key=lambda i: abs(a.edges[i] - right))
+        fits = abs(a.edges[at - 1] - right) <= 4
+    if not fits or not any(numeric(row[at]) for row in a.rows[a.header_rows:]):
+        return None
+    return [name, *(number if i == at else "" for i in range(1, len(a.rows[0])))]
 
 
 def _chart(table: Table) -> bool:
