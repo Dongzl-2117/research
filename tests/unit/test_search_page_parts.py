@@ -217,7 +217,7 @@ def test_written_a_year_before_beats_written_ten_years_before():
         return search_pages._out_of_date(
             SimpleNamespace(published_at=datetime(year, 11, 10, tzinfo=UTC), body=body), asked)
 
-    assert lost(2026) == 0 < 1 < lost(2025) < lost(2024) < lost(2016) == lost(2010) == search_pages.OLDEST
+    assert lost(2026) == 0 < 1 < lost(2025) < lost(2024) < lost(2016) < lost(2005) == search_pages.FARTHEST
     whole_year = SimpleNamespace(today=False, that_time=Window(date(2016, 4, 1), date(2017, 12, 31), frozenset({2016})))
     late = SimpleNamespace(published_at=datetime(2026, 1, 1, tzinfo=UTC), body="2016 年利润翻了一倍")
     assert search_pages._out_of_date(late, whole_year) == 0

@@ -96,7 +96,9 @@ TELLS = {2: 1.7, 0: -1.1}
 NUMBER_TELLS = 0.5
 # 问眼下的事（Query.today）时，登了一年以上的每多一年扣多少分，最多扣多少（_out_of_date）。
 A_YEAR, OLDEST = 0.2, 1.5
-OTHER_TIME = 1.0
+# 问公司哪一期的数（Query.that_time）时，不是写那一期的先扣多少，连隔的年数一起最多扣多少。顶设低了，2014 年写的和去年
+# 写的分不出先后。
+OTHER_TIME, FARTHEST = 1.0, 4.0
 # 排在最前的几条，再看同一段里有没有别的几句更答得上（_better_told）：看几条，一共读几处，高出多少才换，分到多少的
 # 不用看，最多读几秒；换完排先后，多出来的分只算这么多成。
 LOOK = 10
@@ -668,7 +670,7 @@ def _out_of_date(passage, query) -> float:
     先扣 OTHER_TIME，再看隔了几年：「微软上一季云增长多少」，去年这时候写的还能比一比，2016 年写的说的是另一门生意。"""
     if then := query.that_time:
         return 0.0 if then.covers(passage.published_at, passage.body or "") else min(
-            OTHER_TIME + then.years_off(passage.published_at) * A_YEAR, OLDEST)
+            OTHER_TIME + then.years_off(passage.published_at) * A_YEAR, FARTHEST)
     years = (datetime.now(UTC) - passage.published_at).days / 365 if query.today and passage.published_at else 0.0
     return min(max(0.0, years - 1) * A_YEAR, OLDEST)
 
