@@ -400,3 +400,16 @@ def test_a_column_of_bullets_is_not_a_column():
         [("• Revenue in the Mainland rose 1.9%", 50), ("•", 330)], [("in the financial year.", 58)], 30,
         [("• Wholesale revenue declined 7.0% as", 50), ("•", 330)], [("we closed weaker stores.", 58)])
     assert all(isinstance(item, str) for item in read(found))
+
+
+def test_the_colon_between_a_name_and_what_it_is_has_its_own_column():
+    """「注册地址 ： 东海市……」：冒号对着冒号，折下来的一行接在自己那一格里。"""
+    found = lines_of(
+        [("企业名称", 50), ("：", 150), ("甲集团有限公司", 190)],
+        [("注册地址", 50), ("：", 150), ("东海市长青路22号", 190)],
+        [("主营业务", 50), ("：", 150), ("石油的勘探、开采、储运和销售；成品油的批发和零售；石", 190)],
+        [("油化工产品的生产、销售", 190)])
+    assert read(found) == [[
+        ["企业名称", "：", "甲集团有限公司"],
+        ["注册地址", "：", "东海市长青路22号"],
+        ["主营业务", "：", "石油的勘探、开采、储运和销售；成品油的批发和零售；石油化工产品的生产、销售"]]]

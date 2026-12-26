@@ -2878,7 +2878,7 @@ def _side_list(lines: list[Line], at: int) -> tuple[int, int, Table] | None:
         return None
     if sum(_NO_TERM.fullmatch(row[0]) is not None for row in rows) > 0.2 * len(rows) or sum(
             _is_figure(row[1]) for row in rows) > 0.3 * len(rows) or any(
-            not re.search(r"\w", "".join(column)) for column in zip(*rows, strict=True)):
+            re.fullmatch(rf"(?:{_DOT.pattern}|\s)*", "".join(column)) for column in zip(*rows, strict=True)):
         return None  # 右边一栏只有圆点的：左边英文、右边中文的一页，中文印得小，排在了别处
     named = _TERM.fullmatch(rows[0][0]) is not None or lines[top].bold and not any(ln.bold for ln in lines[top + 1:end])
     if not named and read[top - 1] is not None and top and not read[top - 1][0] and follows(top, 2.4):
