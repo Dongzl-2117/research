@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlencode, urljoin
 from zoneinfo import ZoneInfo
 
@@ -548,26 +549,39 @@ def release_period(text: str) -> date | None:
 _BARE_BYTES = 20_000
 
 
-def exhibit(index: bytes, base: str) -> str:
-    """列附件的那一页里，附件 99.1（业绩新闻稿）的地址。没有这个附件是空的：Spotify 的季报就写在主文件里。
-    99.1 只有几句话的，报告在别的附件里（壳牌），取最大的那个。"""
+class Exhibit(NamedTuple):
+    """附件 99 里的一份：第几号（99.1）、多大、地址。"""
+
+    number: str
+    size: int
+    url: str
+
+
+def exhibits(index: bytes, base: str) -> list[Exhibit]:
+    """列附件的那一页里，写成网页的附件 99，按编号先后。"""
     rows = [(row, link) for row in _EXHIBIT.findall(index.decode("utf-8", "replace"))
             if (link := _PAGE_LINK.search(row))]
     if not rows:
         raise ListingError("列附件的那一页格式变了")
-    first, others = "", []
+    found = []
     for row, link in rows:
         cells = [html.unescape(re.sub(r"<[^>]+>", " ", cell)).strip()
                  for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)]
-        if not any(re.fullmatch(r"EX-99(?:\.\d+)?", cell, re.I) for cell in cells):
-            continue
-        size = int(cells[-1]) if cells[-1].isdigit() else 0
-        others.append((size, urljoin(base, html.unescape(link[1]).replace("/ix?doc=", ""))))
-        if not first and any(re.fullmatch(r"EX-99(?:\.0?1)?", cell, re.I) for cell in cells):
-            first = others[-1][1]
-            if size >= _BARE_BYTES or not size:
-                return first
-    return max(others)[1] if first else ""
+        number = next((cell[3:] for cell in cells if re.fullmatch(r"EX-99(?:\.\d+)?", cell, re.I)), "")
+        if number:
+            found.append(Exhibit(number, int(cells[-1]) if cells[-1].isdigit() else 0,
+                                 urljoin(base, html.unescape(link[1]).replace("/ix?doc=", ""))))
+    return found
+
+
+def exhibit(index: bytes, base: str) -> str:
+    """附件 99.1（业绩新闻稿）的地址。没有这个附件是空的：Spotify 的季报就写在主文件里。
+    99.1 只有几句话的，报告在别的附件里（壳牌），取最大的那个。"""
+    found = exhibits(index, base)
+    first = next((one for one in found if re.fullmatch(r"99(?:\.0?1)?", one.number)), None)
+    if first is None or first.size >= _BARE_BYTES or not first.size:
+        return first.url if first else ""
+    return max(found, key=lambda one: (one.size, one.url)).url
 
 
 def _sec_folder(company: Company, row: dict) -> str:
