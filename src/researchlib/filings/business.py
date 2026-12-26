@@ -276,8 +276,10 @@ def answers(said: str, things: str, text: str) -> bool:
 
     「淘宝的竞争对手」照「淘宝」找来的，要写到竞争；「高德怎么赚钱」找来的，要说钱怎么来；「可灵能不能赚到钱」，写着收了多少
     也算。只说了它是什么的，答不上。问的是价格（sentence.on_price），找来的又不是照价格、照护城河找的，要写到价钱；「凭什么比别人
-    便宜」照「便宜」找来的，答的就是凭什么。
+    便宜」照「便宜」找来的，答的就是凭什么。「持有多少西方石油」「收购库卡」照那一家找来的，要写明买下、持有。
     """
+    if sentence.on_a_deal(said.replace(things, " ")) and not sentence.tells_a_deal(text):
+        return False
     wanted = asked(said)
     if sentence.on_price(things):
         wanted = tuple(one for one in wanted if one is not STRENGTHS)
@@ -483,7 +485,8 @@ def empty(body: str, near: str, *, founding: bool = False) -> bool:
 
     - 三成以上是漂亮话的（「技术是我们未来成功的关键」），读完不知道它怎么做；头一句就写着具体的数的除外（「核心饮品食材
       100% 自主生产」）。
-    - 只有一句话的；一上来报数的（「截至报告期末，信用卡流通卡 9,745 万张，流通户 7,010 万户」）。
+    - 只有一句话的；一上来报数的（「截至报告期末，信用卡流通卡 9,745 万张，流通户 7,010 万户」）；一句成句的话都没有，
+      只有几行数的（「自产鞋类占总销售数量：某某牌 21.3%」）。
     - founding：招股书里报着那几年占几成的（快手 2021 年「直播收入占总收入 62.2%」），早就变了。
     """
     text = " ".join(readable.tidy(body))
@@ -492,6 +495,8 @@ def empty(body: str, near: str, *, founding: bool = False) -> bool:
     dated = founding and any(_FIGURES.search(said) and _THOSE_YEARS.search(said)
                              for said in (screen[start:end] for start, end in sentences(screen)))
     if dated or readable.measure(text) < _LINE or figure and _REPORTS.search(near):
+        return True
+    if "。" not in screen and len(_FIGURES.findall(screen)) >= 3:
         return True
     return _hollow(screen) > _EMPTY and not (figure and _hollow(near) <= _EMPTY)
 

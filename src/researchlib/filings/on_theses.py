@@ -37,6 +37,7 @@ from researchlib.filings.in_their_words import (
     shown,
     since_the_year,
     swapped,
+    without,
 )
 from researchlib.readable import repeats
 
@@ -233,22 +234,27 @@ def _beside(before: Mapping, names: Sequence[str], words: Sequence[dict], why: M
         "left": placed([*before["stats"].get("left", ()), *why.get("left", ())])}
 
 
-def _above(said: str, words: Sequence[Mapping]) -> dict | None:
-    """「公司自述」的哪一处已经把这几句都说了：第几处（at）、小标题（name）。有一句那边没有的，照样摆原话。"""
+def _in(said: str, words: Sequence[Mapping]) -> int | None:
+    """「公司自述」的哪一处已经把这几句都说了，从 1 数。有一句那边没有的不算。"""
     parts = [part[start:end] for part in said.split("……") for start, end in sentences(part)]
     return next((
-        {"at": at, "name": one["name"]} for at, one in enumerate(words, start=1)
+        at for at, one in enumerate(words, start=1)
         if all(squash(part) in squash(one["text"]) or repeats(part, one["text"]) for part in parts)), None)
 
 
 def match(
     conn, theses: Sequence[dict], row: Mapping | None, company: str, zone: str, told: Mapping | None = None,
-) -> None:
-    """给页面上的论点配上「公司说」（thesis["told"]）。标题对不上的不配。told 是同一页上面的「公司自述」：那边说过的不
-    再抄一遍，只写见哪一处（above）。"""
-    _filings, words = shown(conn, row, company, zone)
+) -> dict | None:
+    """给页面上的论点配上「公司说」（thesis["told"]），标题对不上的不配。told 是同一页的「公司自述」：一句话页面上只摆
+    一处，那边已经写着这几句的，整处挪到这条论点下面。返回剩下的「公司自述」。"""
+    _papers, words = shown(conn, row, company, zone)
     said = {one["name"]: neat(one) for one in words}
-    for one in said.values():
-        one["above"] = _above(one["text"], told["words"] if told else ())
+    own = told["words"] if told else ()
+    spots = {name: at for name, one in said.items() if (at := _in(one["text"], own))}
+    moved = set()
     for thesis in theses:
-        thesis["told"] = said.get(_title(thesis))
+        title = _title(thesis)
+        if at := spots.get(title):
+            moved.add(at)
+        thesis["told"] = own[at - 1] if at else said.get(title)
+    return without(told, moved) if told else None

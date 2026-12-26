@@ -94,8 +94,9 @@ def _cells(item: dict) -> list[dict]:
 
 
 def byline(item: dict) -> str:
-    """谁说的。采访里全是受访的人在说的写他，后面注明是哪位作者的访谈；两个人的话都有的，两个都写（speakers.told_by）。"""
-    author, guest = item.get("author") or "", item.get("guest") or ""
+    """谁说的。采访里全是受访的人在说的写他，后面注明是哪位作者的访谈；两个人的话都有的，两个都写（speakers.told_by）。
+    另成一栏的（bylines）写那一栏的名字。"""
+    author, guest = item.get("column") or item.get("author") or "", item.get("guest") or ""
     if not guest:
         return author
     return f"{guest}（{author} 访谈）" if item.get("alone") else f"{author} 访谈 {guest}"

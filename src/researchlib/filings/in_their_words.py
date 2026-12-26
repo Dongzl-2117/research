@@ -1,4 +1,4 @@
-"""公司页概览头一块「公司自述」：这家公司在财报里怎么讲自己的生意（research-filings-words）。
+"""公司页概览上的「公司自述」：这家公司在财报里怎么讲自己的生意（research-filings-words）。
 
 Zhilin 12-25：「财报是提供了解公司信息的 而不是只提供数据 数据是结果 财报对于了解公司也很有意义啊」；12-24：「一定要是
 精简 能够帮助其环节 而不是把财报全部内容一股脑塞进去」。年报里讲业务、客户、成本、对手、在改什么的有几万字，一半以上是
@@ -1080,18 +1080,28 @@ def neat(one: Mapping) -> dict:
 
 
 def present(conn, row: Mapping | None, company: str, zone: str) -> dict | None:
-    """页面上的「公司自述」。不到 ENOUGH 处的不摆。只摘自一份的，抬头写了是哪一份，每一处就不再写；投资者问答摘了几份
-    的，抬头只写几份，每一处后面写着是哪天的。"""
-    filings, words = shown(conn, row, company, zone)
-    if len(words) < ENOUGH:
-        return None
-    words = [neat(one) | ({"filing": ""} if len(filings) == 1 else {}) for one in words]
-    talks = [one for one in filings if one["name"].startswith(TALKS)]
+    """页面上的「公司自述」。不到 ENOUGH 处的不摆。"""
+    papers, words = shown(conn, row, company, zone)
+    return headed(papers, [neat(one) for one in words], row["company_id"]) if len(words) >= ENOUGH else None
+
+
+def headed(papers: Sequence[Mapping], words: Sequence[dict], company_id: int) -> dict:
+    """摆着的几处（words）和抬头写的摘自哪几份（filings）。只摘自一份的，抬头写了是哪一份，每一处就不再写（several）；
+    投资者问答摘了几份的，抬头只写几份，每一处后面写着是哪天的。"""
+    talks = [one for one in papers if one["name"].startswith(TALKS)]
+    filings = [*papers]
     if len(talks) > 1:
-        filings = [one for one in filings if one not in talks]
-        filings.append({
-            "name": f"{len(talks)} 份{TALKS}", "href": f"/companies/{row['company_id']}?tab=filings#others-h"})
-    return {"filings": filings, "words": words}
+        filings = [one for one in papers if one not in talks]
+        filings.append({"name": f"{len(talks)} 份{TALKS}", "href": f"/companies/{company_id}?tab=filings#others-h"})
+    return {
+        "filings": filings, "words": [*words], "several": len(papers) > 1, "papers": papers, "company_id": company_id}
+
+
+def without(told: Mapping, spots: Collection[int]) -> dict | None:
+    """有几处（spots，从 1 数）挪到论点下面了，剩下的「公司自述」。抬头只写剩下几处摘自哪几份，一处不剩就没有这一块。"""
+    words = [one for at, one in enumerate(told["words"], start=1) if at not in spots]
+    named = {one["filing"] for one in words}
+    return headed([one for one in told["papers"] if one["name"] in named], words, told["company_id"]) if words else None
 
 
 class Part(NamedTuple):

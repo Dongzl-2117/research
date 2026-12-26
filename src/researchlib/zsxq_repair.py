@@ -25,7 +25,7 @@ from researchlib.digest import enough_text_sql
 from researchlib.duplicates import fingerprint, store_fingerprint
 from researchlib.followups import KIND_TITLE, clear_followup, queued_ids
 from researchlib.ingest.store import _body_text
-from researchlib.mentions import CompanyMatcher, load_company_rows, mentions_for_document, replace_mentions
+from researchlib.mentions import CompanyMatcher, document_mentions, load_company_rows, replace_mentions
 from researchlib.ocr import article_owners, compose_ocr_text, hash_ocr
 from researchlib.ocr_units import ImageText
 from researchlib.retime import _realign
@@ -377,7 +377,7 @@ def repair_zsxq(
             # 标题和正文没动、只是清洗规则改过，字也会变：段落跟着换，不然检索读到的还是旧的那份。
             _rewrite_chunks(conn, article_id, new_title, new_md, profile, hashes)
         if new_title != title or new_md != body_md:
-            replace_mentions(conn, article_id, mentions_for_document(matcher, new_title, new_md))
+            replace_mentions(conn, article_id, document_mentions(matcher, new_title, new_md))
         if limit and titles_only and stats["titles"] >= limit:
             break
     if rewash:

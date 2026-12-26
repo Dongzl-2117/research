@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, attachments, company_brief, quote_chinese, speakers
+from researchlib import ask_forms, ask_layout, attachments, bylines, company_brief, quote_chinese, speakers
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import active_ids
@@ -33,7 +33,8 @@ from researchlib.feedback import citation_hash
 from researchlib.filings import books, in_chinese, in_their_words, is_filing, is_official, on_theses
 from researchlib.filings.article import parse as parse_filing
 from researchlib.filings.article import spots_of as filing_spots
-from researchlib.filings.article import to_html as filing_html
+from researchlib.filings.page import contents as filing_contents
+from researchlib.filings.page import to_html as filing_html
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
 from researchlib.ingest.archive import DOCUMENT_TREE_KINDS
@@ -249,6 +250,8 @@ def _card(row, source, settings, *, title=None, excerpt_text=None, extra=None, z
         "source_kind": source.kind,
         "source_href": _source_href(source),
         "author": source.author,
+        # 另成一栏的（bylines）写那一栏的名字，_decorate 填。
+        "column": "",
         "timeline": source.timeline,
         # 来源名和作者同名时（例如「乘风破浪」）只显示一次。
         "show_author": source.author != source.name,
@@ -455,7 +458,9 @@ def _decorate(conn, cards: list[dict]) -> list[dict]:
     ids = [card["id"] for card in cards]
     tags = queries.article_tags(conn, ids, per_article=12)
     digests = queries.digests_for(conn, ids)
+    columns = bylines.names(conn, ids)
     for card in cards:
+        card["column"] = columns.get(card["id"], "")
         card["tags"] = _visible_tags(card, tags.get(card["id"], []))
         digest = digests.get(card["id"])
         if digest and not card.get("summary"):
@@ -1070,6 +1075,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             "display_title": display_title,
             "article": article,
             "source": source,
+            "column_note": bylines.note([source], [article["byline"]]),
             "guest": (article["raw_meta"] or {}).get("poster_role") == "guest",
             "poster_name": (article["raw_meta"] or {}).get("poster_name") or "",
             "date": format_date(article["published_at"], settings.display_timezone),
@@ -1157,7 +1163,7 @@ def _filing_view(request: Request, conn, article, source, sources):
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
                        "web": meta.get("market") == "us", "paper": meta.get("paper") or "", "shelf": shelf,
-                       "company": company},
+                       "company": company, "contents": filing_contents(parts)},
             "same_period": after_report(
                 conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],
             "quoted": quoted,
@@ -1532,9 +1538,9 @@ def _company_tab(params, *, views: int, filings: int, report: bool = False) -> s
 
 @router.get("/companies/{company_id}")
 def company_page(request: Request, company_id: int):
-    """一家公司。分五页：报告（离线写好的一份研究报告，写好了的公司默认开它）、概览（公司在财报里怎么讲自己、最近一期
-    财报、各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候谈它）、财报（几年的数、每一期）。没有
-    判断的，概览上只有前两块；没收财报的没有财报，没写报告的没有报告。
+    """一家公司。分五页：报告（离线写好的一份研究报告，写好了的公司默认开它）、概览（先讲生意：主要论点、公司在财报里
+    怎么讲自己，再讲最近：最近一期财报、各位作者怎么看）、判断（一条一行）、文章（谁在什么时候谈它）、财报（几年的数、
+    每一期）。没有判断的，概览上只有公司自述和财报；没收财报的没有财报，没写报告的没有报告。
 
     每一页只取自己要的数。判断、论点、财报里的数都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
     """
@@ -1550,9 +1556,10 @@ def company_page(request: Request, company_id: int):
         if company is None:
             raise HTTPException(status_code=404)
         _order, grouped = _author_groups(sources)
-        # 采访里别人说的合在一起，只有「判断」能按它筛（speakers.GUESTS）；文章、搜索没有这一项，当没选作者。
-        guests = author == speakers.GUESTS
-        if author and author not in grouped and not guests:
+        # 采访里别人说的合在一起（speakers.GUESTS）、另成一栏的（bylines），只有「判断」能按它筛；文章、搜索没有这一项，
+        # 当没选作者。
+        apart = author == speakers.GUESTS or bool(bylines.note(sources, [author]))
+        if author and author not in grouped and not apart:
             raise HTTPException(status_code=404)
         banner = queries.sample_state(conn, all_ids)
         who = _company_authors(queries.company_source_stats(conn, company_id, all_ids), by_id, settings)
@@ -1562,7 +1569,7 @@ def company_page(request: Request, company_id: int):
         mine = [item.id for item in grouped.get(author, [])]
         pending = count_view_pending(conn, company_id, mine) if author else pending_all
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
-        theses = thesis_map.shown(conn, company_id, items, company["name_zh"])
+        theses = company_brief.in_reading_order(thesis_map.shown(conn, company_id, items, company["name_zh"]))
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
         # 报告是 research-company-report 离线写好的，这里只读表。
         report = report_store.latest(conn, company_id)
@@ -1577,14 +1584,14 @@ def company_page(request: Request, company_id: int):
                 company_id, len(items), who["deep_total"], len(filings), mentioned=who["all_total"],
                 report=report is not None),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
-            "active_author": "" if guests else author,
+            "active_author": "" if apart else author,
             "views_pending": pending,
             "sources": sources,
             "sample_banner": banner,
         }
         if tab == "articles":
             context.update(who)
-            context.update(_company_articles(request, conn, company, by_id, grouped, "" if guests else author))
+            context.update(_company_articles(request, conn, company, by_id, grouped, "" if apart else author))
         elif tab == "views":
             key = params.get("thesis") or ""
             legacy = params.get("views") or ""
@@ -1605,7 +1612,7 @@ def company_page(request: Request, company_id: int):
             )
             company_brief.decorate_views(block["items"], quote_repeats)
             quote_chinese.pair(conn, block["items"])
-            block.update(pending=pending, pending_author=author)
+            block.update(pending=pending, pending_author=author, column_note=bylines.note(sources, [author]))
             filing_brief.weave(block["groups"], filing_brief.marks(filings, zone))
             context["views"] = block
         elif tab == "filings":
@@ -1622,14 +1629,15 @@ def company_page(request: Request, company_id: int):
         else:
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])
-            context["told"] = in_their_words.present(
-                conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
-            on_theses.match(
+            told = in_their_words.present(conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
+            context["told"] = on_theses.match(
                 conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone,
-                context["told"])
+                told)
             context["filing"] = filing_brief.overview(filings, company, zone)
             in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
+            cited = [source["author"] for thesis in theses for source in thesis["sources"]]
+            context["column_note"] = bylines.note(sources, cited)
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
 
@@ -1709,12 +1717,14 @@ def _company_articles(request: Request, conn, company, by_id: dict, grouped: dic
     if page == 1:
         # 「先读这几篇」：深入谈它、讲机制的段落最多的几篇，每位作者最多两篇。只在第一页列。
         candidates = [
-            {**_card(row, by_id[row["source_id"]], settings), "mechanism_chunks": row["mechanism_chunks"]}
+            {**_card(row, by_id[row["source_id"]], settings), "column": row["byline"],
+             "mechanism_chunks": row["mechanism_chunks"]}
             for row in queries.company_reading(conn, company_id, ids, per_source=company_brief.READING_PER_AUTHOR)
         ]
         reading = company_brief.reading_list(candidates)
     return {
         "reading": reading,
+        "reading_note": bylines.note(by_id.values(), [card["column"] for card in reading]),
         "chips": depth_chips(depths),
         "deep_count": sum(count for key, count in depths.items() if key != "passing"),
         "all_count": sum(depths.values()),

@@ -471,3 +471,19 @@ def test_the_pages_for_the_browser_checks_can_still_be_made(tmp_path, name, page
     spec.loader.exec_module(module)
     module.generate(tmp_path)
     assert "合成" in (tmp_path / f"{page}.html").read_text(encoding="utf-8")
+
+
+def test_a_thesis_title_breaks_between_its_halves():
+    """标题里逗号隔开的半句各包一层，手机上一行放不下就整句落到下一行；没有逗号的照原样。字一个不变。"""
+    side = {"count": 0, "authors": []}
+    theses = [
+        {"title": title, "for": {"count": 1, "authors": [("王小明", 3)]}, "against": side, "mixed": side,
+         "shifted": [], "articles": [1], "href": "/companies/7?tab=views&thesis=t1"}
+        for title in ("主店靠早餐赚钱，分店只管引流", "老顾客懒得换一家")
+    ]
+    html = _env().get_template("_company_overview.html").render(theses=theses, brief={"total": 0})
+    halves = '<span class="clause">主店靠早餐赚钱，</span><span class="clause">分店只管引流</span>'
+    assert f'<a href="#thesis-1">{halves}</a>' in html and f'<h4 class="argue-title">{halves}</h4>' in html
+    assert '<a href="#thesis-2">老顾客懒得换一家</a>' in html
+    # 人名和篇数也不拆成两行。
+    assert '<span class="nobr">王小明 <span class="num">3</span> 篇</span>' in html

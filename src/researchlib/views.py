@@ -47,6 +47,7 @@ from researchlib.failures import clear_failure, cooling_sql
 from researchlib.llm import LLMError, LLMUnavailable, chat, ensure_oauth, first_json_object
 from researchlib.mechanism import PROMPT_VERSION as MECHANISM_VERSION
 from researchlib.mechanism import chunk_hash_sql
+from researchlib.mentions import company_products
 from researchlib.ocr import SHORT_BODY_CHARS, append_ocr, article_ocr, ocr_speaker_note
 from researchlib.textutil import drop_nul
 from researchlib.visibility import is_hidden, visible_sql
@@ -114,6 +115,14 @@ def _as_about(value: dict) -> bool:
     return True
 
 
+_REASON_LABEL = re.compile(r"^理由\s*[：:]\s*")
+
+
+def _reason(value) -> str:
+    """作者给的理由。页面上前面印着「理由」，模型自己又写了一遍的去掉。"""
+    return _REASON_LABEL.sub("", str(value or "").strip())
+
+
 def _angles(value) -> list[dict]:
     raw = value.get("angles") if isinstance(value, dict) else None
     if not isinstance(raw, list):
@@ -128,7 +137,7 @@ def _angles(value) -> list[dict]:
         found.append(
             {
                 "judgment": judgment[:300],
-                "mechanism": str(item.get("mechanism") or "").strip()[:400],
+                "mechanism": _reason(item.get("mechanism"))[:400],
                 "stance": STANCES.get(str(item.get("stance") or "").strip(), ""),
                 "quote": str(item.get("quote") or "").strip()[:160],
             }
@@ -245,7 +254,7 @@ def parse_views(
         found[company_id] = {
             "about": True,
             "judgment": judgment[:300],
-            "mechanism": str(value.get("mechanism") or "").strip()[:400],
+            "mechanism": _reason(value.get("mechanism"))[:400],
             "stance": STANCES.get(str(value.get("stance") or "").strip(), "neutral"),
             "risks": _items(value.get("risks")),
             "falsifiers": _items(value.get("falsifiers")),
@@ -353,6 +362,10 @@ _STALE = (
     f" OR v.head_only OR {_OCR_STALE})"
 )
 PENDING_VIEW_SQL = f"{_VIEW_DEPTH} AND {_STALE}"
+# 只写「抖音」、没写「字节跳动」的文章，12-26 才开始算在讲字节跳动（mentions.document_mentions）。那天以前进库的有
+# 三百七十来篇没为它读过，补读要两美元多，先问 Zhilin，他点头以前不挑它们，也不为它们再问一遍（_passed_over）。
+# 为别的公司要读同一篇时一起问（pending_companies），不多花钱。
+HELD_SQL = "(m.by_product AND a.created_at < '2026-12-26 12:00+08')"
 
 
 def pending_articles(
@@ -385,7 +398,7 @@ def pending_articles(
         LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
         WHERE m.company_id = ANY(%s)
           AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN}
-          AND {PENDING_VIEW_SQL} AND {cooling_sql('views', 'a.id')}{only}
+          AND {PENDING_VIEW_SQL} AND NOT {HELD_SQL} AND {cooling_sql('views', 'a.id')}{only}
         GROUP BY a.id
         ORDER BY bool_or(m.depth <> 'passing') DESC, a.published_at DESC NULLS LAST, a.id DESC
         LIMIT %s
@@ -473,7 +486,7 @@ def count_pending(conn, company_id: int, source_ids: list[str]) -> int:
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id
         LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
-        WHERE m.company_id = %s AND {_VIEW_DEPTH}
+        WHERE m.company_id = %s AND {_VIEW_DEPTH} AND NOT {HELD_SQL}
           AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN}
           AND {_STALE} AND {cooling_sql('views', 'a.id')}
         """,
@@ -482,16 +495,34 @@ def count_pending(conn, company_id: int, source_ids: list[str]) -> int:
     return int(row["n"])
 
 
-def _company_names(conn, company_ids: list[int]) -> dict[int, list[str]]:
-    """每家公司的中文名、英文名、代码和别名。"""
+def _company_names(conn, company_ids: list[int], article_id: int = 0) -> dict[int, list[str]]:
+    """每家公司的中文名、英文名、代码和别名；article_id 那一篇只写了产品名的公司，连产品名一起。"""
     found: dict[int, list[str]] = {}
     for row in conn.execute(
-        "SELECT id, name_zh, name_en, ticker, aliases FROM companies WHERE id = ANY(%s)", (company_ids,)
+        "SELECT c.id, c.name_zh, c.name_en, c.ticker, c.aliases, c.alias_rules, m.by_product FROM companies c"
+        " LEFT JOIN article_mentions m ON m.company_id = c.id AND m.article_id = %s WHERE c.id = ANY(%s)",
+        (article_id, company_ids),
     ).fetchall():
-        found[int(row["id"])] = [
-            item for item in [row["name_zh"], row["name_en"], row["ticker"], *(row["aliases"] or [])] if item
-        ]
+        names = [row["name_zh"], row["name_en"], row["ticker"], *(row["aliases"] or [])]
+        if row["by_product"]:
+            names += company_products(row)
+        found[int(row["id"])] = [item for item in names if item]
     return found
+
+
+def _by_product(conn, article_id: int, company_ids: list[int], text: str) -> str:
+    """这几家里只写了产品名的，告诉模型写的是哪几样：「抖音、豆包是字节跳动的」。没有就是空的。"""
+    rows = conn.execute(
+        "SELECT c.name_zh, c.alias_rules FROM article_mentions m JOIN companies c ON c.id = m.company_id"
+        " WHERE m.article_id = %s AND m.company_id = ANY(%s) AND m.by_product ORDER BY c.id",
+        (article_id, company_ids),
+    ).fetchall()
+    folded = text.casefold()
+    told = [
+        f"{'、'.join(written)}是{row['name_zh']}的"
+        for row in rows if (written := [word for word in company_products(row) if word.casefold() in folded])
+    ]
+    return f"\n（{'；'.join(told)}。作者说它们的生意怎么样，就是在说这家公司。）" if told else ""
 
 
 def _company_aliases(conn, company_ids: list[int]) -> list[str]:
@@ -606,7 +637,8 @@ def _passed_over(conn, article, names: dict[str, int], found: dict[int, dict | N
     often = {
         row["company_id"]: row["hit_count"]
         for row in conn.execute(
-            "SELECT company_id, depth, hit_count FROM article_mentions WHERE article_id = %s", (article["id"],)
+            "SELECT m.company_id, m.depth, m.hit_count FROM article_mentions m JOIN articles a ON a.id = m.article_id"
+            f" WHERE m.article_id = %s AND NOT {HELD_SQL}", (article["id"],)
         ).fetchall()
         if row["hit_count"] >= (AGAIN_TITLED if row["depth"] == "title" else AGAIN_HITS)
     }
@@ -669,6 +701,7 @@ def extract_article(
             + (note if note else "")
             + "）"
         )
+    header += _by_product(conn, row["id"], list(names.values()), f"{row['title']}\n{body}")
     header += speakers.note(said, author) + pictured.note(told[len(said):], author)
     model = ""
     # 回的公司名对不上时这一篇先记失败再问一次（parse_views 的 strict）；已经失败过的照常记，免得反复付钱。
@@ -678,7 +711,7 @@ def extract_article(
 
     def ask(wanted: dict[str, int], more: str = "", *, strict: bool = False) -> dict[int, dict | None]:
         nonlocal model
-        known = _company_names(conn, list(wanted.values()))
+        known = _company_names(conn, list(wanted.values()), row["id"])
         windows = view_windows(body, chunks, [name for names_of in known.values() for name in names_of], VIEW_WINDOW)
         parsed: dict[int, list] = {company_id: [] for company_id in wanted.values()}
         for index, window in enumerate(windows):
@@ -926,7 +959,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
         SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.risks, v.falsifiers, v.metrics,
                v.quote, v.angles, v.speaker, v.chunk_ord, c.anchor AS chunk_anchor, c.body AS chunk_body,
                coalesce(own.score, tr.score) AS mechanism_score,
-               a.title, a.published_at, a.source_id, a.raw_meta->>'create_time' AS clock_hint,
+               a.title, a.published_at, a.source_id, a.byline, a.raw_meta->>'create_time' AS clock_hint,
                a.raw_meta->>'date_source' AS date_source, a.raw_meta->>'time_known' AS time_known,
                left(a.body_text, 2000) AS body_text
         FROM company_views v
@@ -943,6 +976,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
     for row in rows:
         source = sources_by_id.get(row["source_id"])
         said_by = speakers.credit(row, source)
+        reason = _reason(row["mechanism"])
         stance = row["stance"] or ""
         moment, time_known = resolve_feed_instant(
             row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
@@ -966,7 +1000,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
                 "date": shown_date,
                 "published_at": moment,
                 "time_known": time_known,
-                "mechanism": speakers.in_name(row["mechanism"], row["speaker"]) if row["speaker"] else row["mechanism"],
+                "mechanism": speakers.in_name(reason, row["speaker"]) if row["speaker"] else reason,
                 "stance": stance,
                 "stance_label": STANCE_LABELS.get(stance, "") if stance != "neutral" else "",
                 "changed": False,
@@ -1015,10 +1049,11 @@ def list_marks(conn, source_ids: list[str]) -> list[dict]:
         return []
     return conn.execute(
         f"""
-        SELECT company_id, stance, published_at, source_id, article_id, newest, speaker,
+        SELECT company_id, stance, published_at, source_id, article_id, newest, speaker, byline,
                CASE WHEN newest THEN judgment ELSE '' END AS judgment
         FROM (
-          SELECT v.company_id, v.stance, v.judgment, v.speaker, a.published_at, a.source_id, a.id AS article_id,
+          SELECT v.company_id, v.stance, v.judgment, v.speaker,
+                 a.published_at, a.source_id, a.byline, a.id AS article_id,
                  row_number() OVER (
                    PARTITION BY v.company_id ORDER BY a.published_at DESC NULLS LAST, a.id DESC
                  ) = 1 AS newest
@@ -1082,7 +1117,7 @@ def same_period(
         f"""
         SELECT v.article_id, v.company_id, c.name_zh, v.judgment, v.stance, v.speaker, v.chunk_ord,
                v.quote, chunk.body AS chunk_body,
-               a.title, a.published_at, a.source_id
+               a.title, a.published_at, a.source_id, a.byline
         FROM articles me
         JOIN article_mentions m ON m.article_id = me.id AND m.depth <> 'passing' {company_sql}
         JOIN company_views v ON v.company_id = m.company_id AND {REAL_VIEW_SQL}
@@ -1114,7 +1149,7 @@ def after_report(
     rows = conn.execute(
         f"""
         SELECT v.article_id, v.company_id, '' AS name_zh, v.judgment, v.stance, v.speaker, v.chunk_ord,
-               v.quote, chunk.body AS chunk_body, a.title, a.published_at, a.source_id
+               v.quote, chunk.body AS chunk_body, a.title, a.published_at, a.source_id, a.byline
         FROM articles me
         JOIN article_mentions m ON m.article_id = me.id AND m.depth <> 'passing'
         JOIN company_views v ON v.company_id = m.company_id AND {REAL_VIEW_SQL}

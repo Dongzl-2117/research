@@ -81,6 +81,12 @@ def test_becoming_a_growth_engine_is_not_asking_where_the_company_goes():
     ("星星人为什么这么贵", "涨价", "工厂的人工一年比一年高。", True),
     ("星星人为什么这么贵", "护城河", "星星人由签约的艺术家设计。", True),
     ("凭什么比别人便宜", "便宜", "一次只卖四千样东西。", True),
+    # 问买下、入股的，要写明买下、持有；问为什么买的，说它是做什么的也算。
+    ("持有多少星星人", "星星人", "星星人是我们最大的客户。", False),
+    ("  持股 星星人", "星星人", "我们持有星星人两成的股份。", True),
+    ("收购星星人", "星星人", "公司旗下的星星人专做挂件。", True),
+    ("收购星星人", "星星人", "星星人的股东撤回了和公司签的合并协议，付了一笔终止费。", True),
+    ("为什么收购星星人", "星星人", "星星人专做挂件。", True),
 ])
 def test_what_was_found_has_to_speak_to_the_question(said, things, text, answered):
     assert business.answers(said, things, text) is answered

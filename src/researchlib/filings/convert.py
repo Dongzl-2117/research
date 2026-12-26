@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 # 转换、挑章节、切段的规则改了，要让库里已有的重转一遍就加一：每天 22:10 的任务自己重转，不用手动跑。
-VERSION = 12
+VERSION = 13
 
 TIMEOUT_S = 300
 # 字库没带对照表的页取出来是乱码。整份里超过这个比例就不收。
@@ -57,7 +57,7 @@ def convert(path: Path, market: str, *, whole: bool, url: str = "") -> Result:
     if market == "us":
         return convert_web(path.read_bytes(), whole=whole, url=url)
     from researchlib.filings.pdf import convert as read_filing
-    from researchlib.filings.select import filing_article
+    from researchlib.filings.ranks import filing_article
     from researchlib.filings.tally import tally
 
     filing = read_filing(str(path))

@@ -1074,7 +1074,7 @@ tbody tr:hover td { background: var(--accent-softer); }
     position: sticky;
     top: 0;
     z-index: 30;
-    margin: 0 -16px;
+    margin: 0 -16px 10px;
     padding: 0 10px;
     border-bottom: 1px solid var(--line-soft);
     background: color-mix(in srgb, var(--bg) 95%, transparent);
@@ -1567,25 +1567,6 @@ tbody tr:hover td { background: var(--accent-softer); }
 
 /* 文章页：引用的那一段、图片文字跳到的那一块 */
 .is-quoted { border-radius: 4px; background: var(--amber-soft); box-shadow: -10px 0 0 var(--amber-soft), 10px 0 0 var(--amber-soft); scroll-margin-top: 96px; }
-/* 财报（.filing）：数字靠右对齐、不折行；表格左右滚动时第一列（行名）留在原处，底色跟正文的底一样；引用标到表格的行上。 */
-.prose.filing { --cell: var(--bg); }
-@media (min-width: 1024px) { .prose.filing { --cell: var(--surface); } }
-.prose.filing table { margin: .9em 0 1.4em; font-size: 13.5px; }
-.prose.filing tbody tr:last-child td { border-bottom: 1px solid var(--line); }
-.prose.filing th, .prose.filing td { padding: .4em .7em; vertical-align: top; }
-.prose.filing th { min-width: 5.5em; }
-.prose.filing td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.prose.filing th:first-child, .prose.filing td:first-child { position: sticky; left: 0; min-width: 9em; max-width: 20em; background: var(--cell); }
-.prose.filing th:first-child { background: var(--bg-sunk); font-weight: 400; color: var(--ink-3); }
-.filing-note a { text-decoration: underline; text-underline-offset: 3px; }
-.prose.filing .filing-page { margin: 1.4em 0 .6em; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
-.prose.filing .filing-page a { color: inherit; }
-/* 英文财报的标题、行名后面配的中文。一个词不拆成两行。 */
-.prose.filing .filing-zh {
-  display: inline-block; margin-left: .25em; font-size: .86em; font-weight: 400; color: var(--ink-3);
-}
-.prose.filing tr.is-quoted { border-radius: 0; background: var(--amber-soft); box-shadow: none; }
-.prose.filing tr.is-quoted td:first-child { background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--cell); }
 .prose img[id^="img-"] { scroll-margin-top: 96px; }
 .prose img[id^="img-"]:target {
   outline: 3px solid var(--amber);
@@ -1785,6 +1766,8 @@ tbody tr:hover td { background: var(--accent-softer); }
   color: var(--ink-2);
   font-size: 15px;
 }
+/* 上面有一句说明（晚点「商业观察」）时留一道缝，两块底色不贴着。 */
+.article-note + .article-digest { margin-top: 14px; }
 .article-digest-summary { margin: 0; line-height: 1.65; }
 .article-digest-points { margin: .4rem 0 0; padding-left: 1.15rem; line-height: 1.6; }
 .article-digest .ai-badge { margin-right: .4rem; }
@@ -1794,7 +1777,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 .tx-list-continuation::marker { content: ''; }
 
 /* —— 公司板块（11-11 改版）——
-   公司列表按「最近有什么判断」排；公司页分三页：概览（各位作者现在怎么看、主要论点）、判断（一条一行，点开看细节）、文章。
+   公司列表按「最近有什么判断」排；公司页分几页：概览（生意、最近、原文三段）、判断（一条一行，点开看细节）、文章、财报。
    态度图：按月的分向柱，看好向上、看淡向下，两面和中性合成中间灰色一段。中间用灰不用黄：绿、黄挨着时色弱读者分不开，
    方向已经把看好和看淡分开了。具体条数写在图下的字里。 */
 :root { --stance-mid: #a39c93; }
@@ -1810,11 +1793,11 @@ tbody tr:hover td { background: var(--accent-softer); }
 .stance-chart .bar-neg { fill: var(--hot); }
 .stance-chart .hit { fill: transparent; }
 .stance-chart g:hover .hit { fill: var(--accent-softer); }
-.stance-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px; color: var(--ink-3); font-size: 12.5px; }
-.stance-key-how { color: var(--ink-4); }
+.stance-key { margin: 0 0 10px; color: var(--ink-3); font-size: 12.5px; }
 
-.company-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 24px; }
-.company-head .head-actions { margin: 0; }
+.company-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 20px; }
+.company-head .company-title { min-width: 0; gap: 2px 10px; }
+.company-head .head-actions { flex: none; margin: 0; }
 /* 合上的折叠屏（382 宽）上，「报告 概览 判断 1186 文章 1829 财报 24」要一眼看得全。 */
 .tabs { display: flex; gap: 0 18px; margin: 16px 0 0; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
 @media (min-width: 600px) { .tabs { gap: 0 26px; } }
@@ -1828,12 +1811,15 @@ tbody tr:hover td { background: var(--accent-softer); }
 .block-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; margin: 24px 0 8px; }
 .block-head h2 { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 19px; font-weight: 600; letter-spacing: .02em; }
 .block-note { margin: 0; color: var(--ink-4); font-size: 12.5px; }
+.column-note { margin: -2px 0 10px; color: var(--ink-4); font-size: 12.5px; }
 
-.brief-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 12px; }
-.brief { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 16px 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.brief-list { padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.brief { display: grid; gap: 10px; min-width: 0; padding: 16px 0 10px; }
+.brief + .brief, .brief + .brief-minor { border-top: 1px solid var(--line-soft); }
+.brief-who { display: grid; align-content: start; gap: 8px; min-width: 0; }
 .brief-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
-.brief-head h3 { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 18px; font-weight: 600; }
-.brief-head h3 a:hover { color: var(--accent); }
+.brief-head h4 { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 17px; font-weight: 600; }
+.brief-head h4 a:hover { color: var(--accent); }
 .brief-span { margin: 0; color: var(--ink-4); font-size: 12.5px; }
 .stance-fig { min-width: 0; margin: 0; }
 .stance-plot { position: relative; max-width: 560px; }
@@ -1843,30 +1829,54 @@ tbody tr:hover td { background: var(--accent-softer); }
 .stance-ticks span:last-child:not(:first-child) { right: 0; left: auto !important; transform: none; }
 .stance-tally { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--ink-3); font-size: 12.5px; }
 .stance-tally b { color: var(--ink); font-weight: 650; }
-.brief-latest { display: grid; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); list-style: none; }
+.brief-latest { display: grid; margin: 0; padding: 0; list-style: none; }
 .brief-latest li + li { border-top: 1px solid var(--line-soft); }
-.brief-latest a { display: grid; gap: 3px; padding: 10px 0; }
+.brief-latest a { display: grid; gap: 3px; padding: 9px 0; }
 .brief-when { display: flex; align-items: center; gap: 8px; color: var(--ink-4); font-size: 12px; }
 .brief-text { display: -webkit-box; overflow: hidden; color: var(--ink); font-size: 15px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .brief-latest a:hover .brief-text { color: var(--accent); }
 .brief-more { margin: 0; font-size: 13px; }
 .brief-more a { color: var(--accent-ink); }
-.brief-more a + a { margin-left: 14px; }
 .brief-more a:hover { text-decoration: underline; }
-.brief-minor { margin: 10px 0 0; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-tile); list-style: none; }
+.brief-minor { margin: 0; padding: 0; list-style: none; }
 .brief-minor li + li { border-top: 1px solid var(--line-soft); }
-.brief-minor a { display: grid; gap: 2px 12px; padding: 9px 12px; font-size: 13.5px; }
-.brief-minor a:hover { background: var(--bg-sunk); }
+.brief-minor a { display: grid; gap: 2px 14px; padding: 11px 0; font-size: 13.5px; }
 .brief-minor-name { color: var(--ink); font-weight: 600; }
 .brief-minor-tally { color: var(--ink-4); font-size: 12.5px; }
-.brief-minor-text { overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.brief-minor-text { display: -webkit-box; overflow: hidden; color: var(--ink-2); line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.brief-minor a:hover .brief-minor-text { color: var(--accent); }
 
-/* 公司页：按框架搜、卡片上讲机制的几条、先读这几篇 */
-.frame-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 12px 0 0; font-size: 13.5px; }
+/* 概览的先后（12-26）：生意、最近、原文三段，段和段之间比块和块之间空得多。目录在最上面；这一页够宽就挪到右边跟着走。
+   里面几块按主栏的宽排（@container co），不按窗口的宽：右边有没有目录、左边是图标栏还是整条菜单，主栏差两百多。 */
+.co-page { margin-top: 18px; container: co-page / inline-size; }
+.co-cols { display: grid; gap: 26px; }
+.co-main { min-width: 0; container: co / inline-size; }
+.co-part + .co-part { margin-top: 44px; }
+.part-h { margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line-strong); color: var(--ink); font-family: var(--font-serif); font-size: 22px; font-weight: 600; letter-spacing: .02em; line-height: 1.4; }
+.co-part .block-head { justify-content: flex-start; margin: 26px 0 8px; }
+.part-h + section > .block-head { margin-top: 0; }
+.block-head h3 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 650; }
+.stance-how { margin: -4px 0 8px; color: var(--ink-4); font-size: 12.5px; }
+.co-part, .co-part h3, .argue { scroll-margin-top: 64px; }
+/* 换行时不拆开的：人名带篇数、指标带数、日期；标题里逗号隔开的半句，一行放不下就整句落到下一行。 */
+.nobr, .brief-minor-tally .num { white-space: nowrap; }
+.clause { display: inline-block; }
+.co-map { min-width: 0; padding: 4px 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }
+.map-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0 12px; padding: 8px 0; }
+.map-row + .map-row { border-top: 1px solid var(--line-soft); }
+.map-label { margin: 0; padding: 5px 0; color: var(--ink-4); font-size: 13px; line-height: 23px; }
+.map-row ol { margin: 0; padding: 0; list-style: none; }
+.map-row a { display: block; padding: 5px 0; color: var(--ink); font-size: 15px; line-height: 23px; text-wrap: pretty; }
+.map-row a:hover { color: var(--accent); }
+.map-more { margin-left: 8px; color: var(--ink-4); font-size: 13px; }
+.map-new { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+/* 按框架搜、先读这几篇 */
+.frame-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 14px; }
+.frame-row { margin: 14px 0 20px; }
 .frame-label { color: var(--ink-4); font-size: 12.5px; }
 .frame-links a { color: var(--accent-ink); }
 .frame-links a:hover { text-decoration: underline; }
-.brief-sub { margin: 0 0 -6px; color: var(--ink-4); font-size: 12px; }
 .reading { margin-bottom: 8px; }
 .reading-list { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); list-style: none; }
 .reading-list li + li { border-top: 1px solid var(--line-soft); }
@@ -1874,25 +1884,36 @@ tbody tr:hover td { background: var(--accent-softer); }
 .reading-list a:hover { background: var(--bg-sunk); }
 .reading-title { color: var(--ink); font-size: 15px; }
 .reading-meta { color: var(--ink-4); font-size: 12.5px; }
-.argue-list { margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
-.argue + .argue { border-top: 1px solid var(--line-soft); }
-.argue summary { position: relative; display: grid; gap: 4px; padding: 14px 44px 14px 16px; cursor: pointer; list-style: none; }
-.argue summary::-webkit-details-marker { display: none; }
-.argue summary::after { content: ""; position: absolute; top: 20px; right: 18px; width: 8px; height: 8px; border-right: 1.6px solid var(--ink-4); border-bottom: 1.6px solid var(--ink-4); transform: rotate(45deg); transition: transform .15s var(--ease); }
-.argue details[open] summary::after { transform: translateY(4px) rotate(-135deg); }
-.argue summary:hover .argue-title { color: var(--accent); }
-.argue-title { color: var(--ink); font-family: var(--font-serif); font-size: 16.5px; font-weight: 600; line-height: 1.5; }
-.argue-judgment { color: var(--ink-2); font-size: 14.5px; line-height: 1.65; }
-.argue-split { display: -webkit-box; overflow: hidden; color: var(--ink-2); font-size: 14px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.argue details[open] .argue-split { display: block; }
-.argue-split b, .argue-more b { margin-right: 8px; color: var(--ink-4); font-size: 12px; font-weight: 600; }
-.argue-who { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; color: var(--ink-4); font-size: 12.5px; }
+.exits ul { margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
+.exits li + li { border-top: 1px solid var(--line-soft); }
+.exits li > a, .exits-frame { display: grid; gap: 2px 14px; padding: 12px 0; }
+.exits b { color: var(--ink); font-size: 15px; font-weight: 600; }
+.exits li > a > span { color: var(--ink-3); font-size: 13.5px; }
+.exits li > a:hover b { color: var(--accent); }
+
+/* 主要论点：标题、判断、理由、分歧都摆出来，作者说完跟着公司怎么说、财报里的数；只把原话和出处收起来。 */
+.argue-list { margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
+.argue { padding: 18px 0 4px; }
+.argue + .argue { border-top: 1px solid var(--line); }
+.argue p { margin: 0; }
+.argue-title { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 18px; font-weight: 600; line-height: 1.5; text-wrap: pretty; }
+.argue-said { display: grid; align-content: start; gap: 7px; min-width: 0; }
+.argue-judgment { color: var(--ink); font-size: 15px; line-height: 1.75; }
+.argue-why, .argue-split { color: var(--ink-2); font-size: 14.5px; line-height: 1.75; }
+.argue-why b, .argue-split b, .argue-more b { margin-right: 8px; color: var(--ink-4); font-size: 12px; font-weight: 600; }
+.argue-official { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-width: 0; margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-control); background: var(--bg-sunk); }
+.argue-proof summary { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 14px; padding: 11px 0; color: var(--ink-4); font-size: 12.5px; cursor: pointer; list-style: none; }
+.argue-proof summary::-webkit-details-marker { display: none; }
+.argue-open { position: relative; flex: none; padding-right: 14px; color: var(--accent-ink); }
+.argue-open::after { content: ""; position: absolute; top: 5px; right: 1px; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .15s var(--ease); }
+.argue-proof[open] .argue-open::after { transform: translateY(3px) rotate(-135deg); }
+.argue-proof summary:hover .argue-open { color: var(--accent); }
+.argue-who { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
 .argue-side b { margin-right: 5px; font-weight: 600; }
 .argue-for b { color: var(--ok-ink); }
 .argue-against b { color: var(--hot); }
 .argue-shift { color: var(--amber-ink); }
-.argue-more { display: grid; gap: 8px; padding: 0 16px 16px; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
-.argue-more p { margin: 0; }
+.argue-more { display: grid; gap: 8px; padding: 0 0 14px; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
 .argue-label { margin-bottom: -6px !important; }
 .argue-evidence { margin: 0; padding-left: 1.1em; }
 .argue-from { margin-left: 8px; font-size: 12.5px; white-space: nowrap; }
@@ -1904,6 +1925,48 @@ tbody tr:hover td { background: var(--accent-softer); }
 .argue-sources a:hover, .argue-go a:hover { text-decoration: underline; }
 .argue-sources .quiet { font-size: 12.5px; }
 .argue-go a { color: var(--accent-ink); font-size: 13px; font-weight: 600; }
+.loose { margin-top: 20px; }
+.loose h3 { margin: 0 0 2px; color: var(--ink); font-size: 15px; font-weight: 650; }
+.loose ul { margin: 0; padding: 0; list-style: none; }
+.loose li + li { border-top: 1px solid var(--line-soft); }
+.loose a { display: grid; gap: 3px; padding: 9px 0; }
+.loose-text { color: var(--ink); font-size: 15px; line-height: 1.65; }
+.loose-from { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-4); font-size: 12px; }
+.loose a:hover .loose-text { color: var(--accent); }
+
+@container co (min-width: 560px) {
+  .brief { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 0 24px; padding: 16px 0 12px; }
+  .brief-latest a { padding: 0 0 10px; }
+  .brief-latest li + li a { padding-top: 10px; }
+  .brief-minor a { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 2px 24px; }
+  .brief-minor-text { grid-row: 1 / span 2; grid-column: 2; }
+  .exits li > a, .exits-frame { grid-template-columns: 11em minmax(0, 1fr); align-items: baseline; }
+}
+@container co (min-width: 760px) {
+  .argue { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 0 32px; }
+  .argue.is-alone { grid-template-columns: minmax(0, 1fr); }
+  .argue-official { align-self: start; margin-top: 2px; }
+  .argue-proof { grid-column: 1 / -1; }
+  .argue-list, .brief-list, .exits ul { padding-inline: 20px; }
+  .loose ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 32px; }
+  .loose li + li { border-top: 0; }
+  .brief { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 0 32px; }
+  .brief-minor a { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 2px 32px; }
+}
+@container co-page (min-width: 820px) {
+  .co-cols.is-mapped { grid-template-columns: minmax(0, 1fr) 236px; gap: 0 32px; }
+  .co-map { position: sticky; top: 24px; order: 2; align-self: start; overflow-y: auto; max-height: calc(100vh - 48px); padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  .map-row { grid-template-columns: minmax(0, 1fr); padding: 0 0 12px; }
+  .map-row + .map-row { padding-top: 12px; }
+  .map-label { padding: 0 0 2px; font-size: 12.5px; line-height: 20px; }
+  .map-row a { padding: 4px 0; font-size: 13.5px; line-height: 21px; }
+  .map-more { display: none; }
+  .map-new { -webkit-line-clamp: 3; }
+}
+/* 1024 以下顶上「‹ 公司」那一条跟着走，右边的目录让开它。 */
+@media (max-width: 1023px) {
+  @container co-page (min-width: 820px) { .co-map { top: 56px; max-height: calc(100vh - 72px); } }
+}
 
 .judge { margin-top: 16px; }
 .judge-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
@@ -1966,15 +2029,8 @@ tbody tr:hover td { background: var(--accent-softer); }
   .jrow-meta { grid-row: 1 / span 2; align-content: flex-start; padding-top: 3px; }
   .jrow-text, .jrow-src { grid-column: 2; }
   .jrow-more { padding-left: calc(12.5em + 32px); padding-right: 52px; }
-  .brief-minor a { grid-template-columns: 7em 15em minmax(0, 1fr); align-items: baseline; }
 }
 @media (min-width: 900px) {
-  .brief-grid.is-solo .brief { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); grid-template-areas: "head latest" "fig latest" "more latest"; grid-template-rows: auto auto 1fr; column-gap: 28px; }
-  .brief-grid.is-solo .brief-head { grid-area: head; }
-  .brief-grid.is-solo .stance-fig { grid-area: fig; }
-  .brief-grid.is-solo .brief-latest { grid-area: latest; border-top: 0; }
-  .brief-grid.is-solo .brief-latest li:first-child a { padding-top: 0; }
-  .brief-grid.is-solo .brief-more { grid-area: more; align-self: end; }
   .co-head, .co-row { display: grid; grid-template-columns: minmax(80px, 1fr) 84px minmax(205px, 1.4fr) minmax(0, 2fr) 86px; gap: 0 14px; align-items: center; padding: 0 16px; }
   .co-head > *, .co-row > * { grid-column: auto; grid-row: auto; }
   .co-head { height: 36px; border-bottom: 1px solid var(--line); background: var(--bg-sunk); color: var(--ink-4); font-size: 12px; }
@@ -1989,7 +2045,7 @@ tbody tr:hover td { background: var(--accent-softer); }
   .co-row .co-none { grid-column: 2 / span 3; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .argue summary::after { transition: none; }
+  .argue-open::after { transition: none; }
 }
 
 /* 手指点的控件至少约 40px 高（审核 F7：手机上切对照和中文、翻前后一天、排序、判断旁的「原文」都只有 20 到 26px）。

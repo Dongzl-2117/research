@@ -1,0 +1,23 @@
+{# 概览最上面的目录：论点的标题、最近一期财报和最新一条判断各一行，光看这几行就知道这家公司。宽屏在右边跟着走。 #}
+<nav class="co-map" aria-label="这一页讲什么">
+  <div class="map-row">
+    <p class="map-label">生意</p>
+    <ol>
+      {% for thesis in theses %}<li><a href="#thesis-{{ loop.index }}">{{ clauses(thesis.title) }}</a></li>{% endfor %}
+      {% if told %}<li><a href="#told-h">公司自述<span class="map-more">{% for one in told.words %}<span class="nobr">{{ one.name }}{{ "、" if not loop.last }}</span>{% endfor %}</span></a></li>{% endif %}
+    </ol>
+  </div>
+  {% if filing or newest %}
+  <div class="map-row">
+    <p class="map-label">最近</p>
+    <ol>
+      {% if filing %}<li><a href="#fb-h">{{ filing.name }}{% for item in filing.figures if item.grew and item.label != "毛利率" %}{{ "：" if loop.first }}<span class="nobr">{{ item.label }} <span class="num">{{ item.grew }}</span>{{ "，" if not loop.last }}</span>{% endfor %}</a></li>{% endif %}
+      {% if newest %}<li><a href="#brief-h"><span class="map-new"><span class="num">{{ newest.when }}</span> {{ newest.author }}：{{ newest.said }}</span></a></li>{% endif %}
+    </ol>
+  </div>
+  {% endif %}
+  <div class="map-row">
+    <p class="map-label">原文</p>
+    <ol><li><a href="#sources">{% if mechanism %}先读哪几篇、按框架搜{% else %}按框架搜{% endif %}</a></li></ol>
+  </div>
+</nav>

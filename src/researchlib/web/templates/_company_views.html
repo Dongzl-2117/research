@@ -34,6 +34,7 @@
     {% endif %}
   </p>
   {% endif %}
+  {% if views.column_note %}<p class="quiet views-pending">{{ views.column_note }}</p>{% endif %}
   {% if views.pending %}<p class="quiet views-pending">{% if views.pending_author %}{{ views.pending_author }}{% endif %}另有 <span class="num">{{ views.pending }}</span> 篇谈到{{ company.name_zh }}的文章还没整理出判断。</p>{% endif %}
   {% if views.groups %}
   {% for group in views.groups %}

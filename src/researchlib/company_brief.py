@@ -25,16 +25,17 @@ STANCE_WORDS = {"positive": "看好", "mixed": "两面", "negative": "看淡", "
 AXIS_LEAST = 12
 AXIS_MOST = 24
 INDEX_MONTHS = 12
-# 概览里一位作者列几条最近的判断；判断不到 MAJOR 条的作者收进「其他作者」一行。
-LEAD = 3
-SOLO_LEAD = 5
-# 有讲机制的判断时，卡片上最近的只列 RECENT_LEAD 条，另列 MECHANISM_LEAD 条讲机制的：原句那段机制分是 2，
-# 近 MECHANISM_MONTHS 个月里的。按时间取最新几条常年是事件评论，讲生意怎么运转的被挤掉。
-RECENT_LEAD = 2
-MECHANISM_LEAD = 2
-MECHANISM_MONTHS = 12
+# 概览里一位作者列几条最近的判断，只有一位时多列一条；判断不到 MAJOR 条、或者 LATELY 个月里没再说过的作者只占一行。
+LEAD = 2
+SOLO_LEAD = 3
 MAJOR = 3
+LATELY = 6
 MAIN_AUTHORS = 4
+# 讲清生意怎么运转（原句那段机制分是 2）、又还没归进论点的判断，列在论点后面：近 LOOSE_MONTHS 个月里最新的几条，
+# 一位作者最多 LOOSE_PER_AUTHOR 条。归进论点的那些，论点底下已经有它的原话和出处。
+LOOSE_LEAD = 3
+LOOSE_PER_AUTHOR = 2
+LOOSE_MONTHS = 12
 # 「判断」一页多少条。一条一行，比以前整张卡片摊开时的 20 条多放一倍。
 PAGE_SIZE = 40
 STANCE_FILTERS = (("positive", "看好"), ("mixed", "两面"), ("negative", "看淡"), ("neutral", "中性"))
@@ -192,21 +193,28 @@ def axis_ticks(axis: list[str]) -> list[dict]:
     return ticks
 
 
+def _lately(own: list[dict], lead: int, window: set[str]) -> list[dict]:
+    """最近几条。跨度大的不凑数：上一条还在八年前的，只列图上这段时间里的；这段时间里一条都没有的照列。"""
+    newest = own[:lead]
+    return [item for item in newest if month_of(item) in window] or newest
+
+
 def author_briefs(
     items: list[dict], axis: list[str], *, lead: int = LEAD, major: int = MAJOR, cap: int = MAIN_AUTHORS
 ) -> dict:
-    """概览「现在怎么看」：每位作者一张卡（态度图、各态度条数、最近几条判断）。
+    """概览「各位作者怎么看」：近半年还在说的作者各占一段（态度图、各态度条数、最近几条判断），别的一位一行。
 
-    图上这段时间里说得多的排前面。判断不到 major 条的作者只占一行；一位都不到时，每位都给一张卡。
+    图上这段时间里说得多的排前面。判断不到 major 条的、半年没再说过的只占一行，写明最近一次是哪天：腾讯的 Thompson 停在
+    2020 年，占着一大段会让人当成现在的看法。一位都不到时，判断多的照样各占一段。
     带日期的判断在图上这段时间里不到 major 条的不画图：一两根柱子读不出走向，条数写在字里就够了。
     返回 {"main": [...], "minor": [...], "total": 条数, "ticks": 横轴刻度, "charted": 有没有画图}；
     main 里的图共用一个高度。采访里别人说的不算在作者名下，合成一行「受访的人」，前面写上名字；
-    不画图，几个人的看法连不成走向。
+    不画图，几个人的看法连不成走向。另成一栏的（``bylines``）也只占一行：写公司多是说好，画出来的走向说明不了什么。
     """
     by_author: dict[str, list[dict]] = {}
     for item in items:
         by_author.setdefault(speakers.group(item), []).append(item)
-    window = set(axis)
+    window, lately = set(axis), set(axis[-LATELY:])
     rows = []
     for name, own in by_author.items():
         dated = sorted(item["date"] for item in own if month_of(item))
@@ -221,31 +229,19 @@ def author_briefs(
                 "first": dated[0] if dated else "",
                 "last": dated[-1] if dated else "",
                 "series": monthly(own, axis),
-                "latest": own[:lead],
-                "mechanism": [],
+                "latest": _lately(own, lead, window),
             }
         )
     rows.sort(key=lambda row: (-row["recent"], -row["count"], row["name"]))
-    authors = [row for row in rows if row["name"] != speakers.GUESTS] or rows
-    main = ([row for row in authors if row["count"] >= major] or authors)[:cap]
+    aside = {speakers.GUESTS, *(speakers.group(item) for item in items if item.get("column"))}
+    authors = [row for row in rows if row["name"] not in aside] or rows
+    often = [row for row in authors if row["count"] >= major]
+    main = ([row for row in often if row["last"][:7] in lately] or often or authors)[:cap]
     if len(main) == 1:
-        # 只有一位作者够一张卡：卡片横着铺满，右边多列两条。
-        main[0]["latest"] = by_author[main[0]["name"]][:SOLO_LEAD]
-    recent_months = set(axis[-MECHANISM_MONTHS:])
-    for row in main:
-        own = by_author[row["name"]]
-        keep = max(len(row["latest"]) - (lead - RECENT_LEAD), 1)
-        latest = own[:keep]
-        shown = {id(item) for item in latest}
-        picked = [
-            item for item in own
-            if item.get("mechanism_score") == 2 and month_of(item) in recent_months and id(item) not in shown
-        ][:MECHANISM_LEAD]
-        if picked:
-            row["latest"], row["mechanism"] = latest, picked
+        main[0]["latest"] = _lately(by_author[main[0]["name"]], SOLO_LEAD, window)
     chosen = {row["name"] for row in main}
     minor = [row for row in rows if row["name"] not in chosen]
-    drawn = [row for row in main if row["recent"] >= major and row["name"] != speakers.GUESTS]
+    drawn = [row for row in main if row["recent"] >= major and row["name"] not in aside]
     peaks = chart_peaks([row["series"] for row in drawn])
     for row in main:
         row["chart"] = ""
@@ -258,6 +254,69 @@ def author_briefs(
         "ticks": axis_ticks(axis),
         "charted": bool(drawn),
     }
+
+
+def loose_views(items: list[dict], theses: list[dict], brief: dict, axis: list[str]) -> list[dict]:
+    """讲清生意怎么运转、还没归进哪条论点的判断，新的在前。「各位作者怎么看」里已经摆着的不再列。
+
+    作者名下最近几条常年是事件评论，讲生意的被挤掉，所以另列；归进论点的由论点说，这里只补论点还没收的。
+    """
+    sorted_in = {ref for thesis in theses for ref in thesis.get("articles") or []}
+    shown = {id(item) for row in brief["main"] for item in row["latest"]}
+    recent = set(axis[-LOOSE_MONTHS:])
+    main = {row["name"] for row in brief["main"]}
+    picked: list[dict] = []
+    per: dict[str, int] = {}
+    for item in items:
+        name = speakers.group(item)
+        if (
+            item.get("mechanism_score") != 2
+            or item.get("stance") == "neutral"
+            or month_of(item) not in recent
+            or item["article_id"] in sorted_in
+            or id(item) in shown
+            or name not in main
+            or per.get(name, 0) >= LOOSE_PER_AUTHOR
+        ):
+            continue
+        per[name] = per.get(name, 0) + 1
+        picked.append(item)
+        if len(picked) >= LOOSE_LEAD:
+            break
+    return picked
+
+
+# 论点照读的先后排（``in_reading_order``），只看标题。认不准的留在中间、照原来的先后，排错了也只是先后不同。
+# 估值、回报、分红：放最后，知道是什么生意才谈得上贵不贵。
+_PRICED = re.compile(r"估值|市值|市盈率|(?<![A-Za-z])PE(?![A-Za-z])|回报|年化|收益|分红|回购|股东|好价格|不够便宜|跑赢")
+# 怎么赚钱、是什么生意：放最前。
+_EARNS = re.compile(
+    r"变现|印钞机|收租|抽成|佣金|最赚钱|赚取|赚的是|赚辛苦钱|靠.{1,8}赚钱|只卖|利润核心|利润的来源|主导.*利润"
+    r"|(?:利润|业绩|收入)高度依赖|是.*(?:公司|生意|操盘手)$")
+# 凭什么守得住：排第二。
+_HOLDS = re.compile(
+    r"护城河|壁垒|垄断|独占|优势|取胜|守住|心智|粘性|定价权|提价权|溢价|第一选择|最擅长|站稳脚跟|做出最好"
+    r"|不需再投入|难以复制|难以替代|难撼动|难效仿|学不会|懒得|没人能|无人能|靠.*实现")
+# 说的是它没有、守不住、正在被人拿走：是在变的事，留在中间。
+_SHAKEN = re.compile(
+    r"没有|不是|不足|不够|不再|不垄断|缺少|难有|未(?!来)|失去|侵蚀|动摇|颠覆|削弱|变浅|弱于|限制|守不住|难以维持|难以收回|变成|风险")
+
+
+def in_reading_order(theses: list[dict]) -> list[dict]:
+    """论点的先后：怎么赚钱，凭什么守得住，在变的是什么，最后是估值和回报。同一类里照归论点时的先后。
+
+    归论点的模型交回来的先后没有讲究：谷歌头一条是「AI搜索会颠覆搜索引擎广告模式」，「搜索广告依然是谷歌的印钞机」排在
+    最后，从上往下读要读完才知道它靠什么赚钱。
+    """
+    def rank(thesis: dict) -> int:
+        title = thesis.get("title") or ""
+        if _PRICED.search(title):
+            return 3
+        if _SHAKEN.search(title):
+            return 2
+        return 0 if _EARNS.search(title) else 1 if _HOLDS.search(title) else 2
+
+    return sorted(theses, key=rank)
 
 
 def month_groups(items: list[dict]) -> list[dict]:
@@ -433,11 +492,27 @@ def evidence_lines(
     return shaped
 
 
+SELF = re.compile(r"^作者认为[，,：:]?\s*")
+
+
+def said(item: dict) -> dict:
+    """名字已经写在前面的地方，判断开头的「作者认为」不再写。采访里别人说的不动：那里的「作者」不一定是他。"""
+    text = item.get("judgment") or ""
+    return {**item, "said": text if item.get("via") else SELF.sub("", text) or text}
+
+
 def overview(items: list[dict], theses: list[dict], company_id: int, last: str) -> dict:
-    """概览：各位作者现在怎么看，加主要论点。theses 是 ``theses.present`` 的结果。"""
-    brief = author_briefs(items, month_axis(items, last))
+    """概览：主要论点、还没归进论点的几条、各位作者怎么看。theses 是 ``theses.present`` 的结果。
+
+    返回 {"brief": 各位作者, "theses": 论点, "loose": 还没归进论点的, "newest": 近半年里下了判断的最新一条，"mechanism":
+    讲机制的一共几条}。
+    """
+    axis = month_axis(items, last)
+    brief = author_briefs(items, axis)
+    loose = loose_views(items, theses, brief, axis)
     for row in brief["main"] + brief["minor"]:
         row["href"] = company_href(company_id, "views", author=row["name"])
+        row["latest"] = [said(item) for item in row["latest"]]
     by_article = {item["article_id"]: item for item in items}
     shaped = []
     for thesis in theses:
@@ -462,7 +537,16 @@ def overview(items: list[dict], theses: list[dict], company_id: int, last: str) 
                 "href": company_href(company_id, "views", thesis=thesis["key"]),
             }
         )
-    return {"brief": brief, "theses": shaped}
+    newest = next((
+        said(item) | {"when": item["date"][5:] if item["date"][:4] == last[:4] else item["date"]}
+        for item in items if month_of(item) in axis[-LATELY:] and item.get("stance") != "neutral"), None)
+    return {
+        "brief": brief,
+        "theses": shaped,
+        "loose": [said(item) for item in loose],
+        "newest": newest,
+        "mechanism": sum(1 for item in items if item.get("mechanism_score") == 2),
+    }
 
 
 def judgments(

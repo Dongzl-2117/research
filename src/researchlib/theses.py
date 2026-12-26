@@ -64,7 +64,9 @@ from researchlib.web.present import format_date
 # 加一，已存的几十家就全算过期、要从头归一遍（花钱，标题也会变）。措辞小改不加，往后写的自然照新的来。
 PROMPT_VERSION = 4
 MIN_VIEWS = 4
-MAX_THESES = 6
+# 一家最多摆几条。模型从头归，通常交 2 到 5 条；手写补的、夜里更新加的往上添。12-26 以前是 6：判断多的公司一次只放得下
+# 最近两百来条（INPUT_LIMIT），早一点的整块题目漏在外面，补上以后苹果、腾讯是 7 条，再留一个空位给夜里更新。
+MAX_THESES = 8
 # 同一条观点最多挂到几条论点上。多主题文章可以多于一条，但不能每条论点都捎上它。
 MAX_PER_VIEW = 2
 # 论点标题/机制和观点判断至少共用一个连贯的二字词，才算在讲同一件事。原来要两个：12-25 读过 14 家公司因此丢掉的 34 条，
@@ -181,7 +183,7 @@ def views_for(conn, company_id: int, sources_by_id: dict, settings: Settings) ->
         f"""
         SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.speaker,
                v.angles, v.quote, v.content_hash, v.chunk_ord, c.body AS chunk_body, v.created_at AS written_at,
-               a.published_at, a.source_id
+               a.published_at, a.source_id, a.byline
         FROM company_views v
         JOIN articles a ON a.id = v.article_id
         LEFT JOIN article_chunks c ON c.article_id = v.article_id AND c.ord = v.chunk_ord AND c.lang IN ('', 'ocr')
@@ -201,6 +203,7 @@ def views_for(conn, company_id: int, sources_by_id: dict, settings: Settings) ->
                 **row,
                 "author": said_by["author"],
                 "via": said_by["via"],
+                "column": said_by["column"],
                 "date": format_date(row["published_at"], settings.display_timezone),
             }
         )
@@ -475,6 +478,9 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
     名的两边都排在前面，判断对得上的，原话不用再对字；判断也对不上的（那篇主要在讲别的），原话去掉公司名还对得上才摆，
     不然只留出处。另外挑过正好在说这件事的一句的（said，见 ``claim_quotes``），摆那一句；不认同的几篇是照分歧那句话
     挑的，分歧没了就不摆挑的。
+
+    另成一栏的文章自己说的（``_praises``）在它那一边放到最后。先定摆哪几句再挪：先挪的话，补进来的常离题
+    （亚马逊「物流网络是实体护城河」底下换成了讲「Buy with Prime」的一句）。
     """
     thesis_text = f"{item['title']} {item['judgment']} {item['mechanism']}"
     apart = {*item["against"], *item["mixed"]} if item["disagreement"] else set()
@@ -500,15 +506,27 @@ def _evidence(item: dict, by_id: dict[int, dict], company: str) -> list[tuple[st
             more.append((-score, ref, line))
     lines += [(ref, line) for _, ref, line in sorted(more)]
     lines = _said_once(sorted(lines, key=lambda one: (one[0] not in named, bool(one[1][2]))))
-    own = [line for ref, line in lines if ref not in apart]
-    others = [line for ref, line in lines if ref in apart][: max(OTHER_SIDE, MAX_EVIDENCE - len(own))]
-    return [*own[: MAX_EVIDENCE - len(others)], *others]
+    own = [one for one in lines if one[0] not in apart]
+    others = [one for one in lines if one[0] in apart][: max(OTHER_SIDE, MAX_EVIDENCE - len(own))]
+    sides = own[: MAX_EVIDENCE - len(others)], others
+    return [
+        line for side in sides
+        for _, line in sorted(side, key=lambda one: (one[0] not in named, _praises(by_id[one[0]])))
+    ]
+
+
+def _praises(view: dict) -> bool:
+    """另成一栏的文章自己说的话（``bylines``）：那一栏写公司多是说好。采访里受访的人说的照算他的。"""
+    return bool(view.get("column")) and not view.get("via")
 
 
 def _thin(item: dict, by_id: dict[int, dict]) -> bool:
-    """只有一位作者、讲过的又不到 ONE_AUTHOR_LEAST 篇，这条论点太薄，留在时间线里就够了。有没有人反对不算数。"""
+    """只有一位作者、讲过的又不到 ONE_AUTHOR_LEAST 篇，这条论点太薄，留在时间线里就够了。有没有人反对不算数。
+
+    另成一栏的文章（``_praises``）不算另一位作者：它跟着说一遍好，不算又有一个人这么看。
+    """
     cites = _cite_ids(item)
-    authors = {by_id[ref]["author"] for ref in cites if ref in by_id}
+    authors = {by_id[ref]["author"] for ref in cites if ref in by_id and not _praises(by_id[ref])}
     return len(authors) < 2 and len(cites) < ONE_AUTHOR_LEAST
 
 
@@ -696,8 +714,8 @@ def disputed(conn, company_id: int) -> bool:
     named = [{int(ref) for ref in _NAMED.findall(one.get("disagreement") or "")} for one in kept]
     refs = sorted(set().union(*named))
     who = conn.execute(
-        "SELECT v.article_id, coalesce(nullif(v.speaker, ''), s.author) AS name FROM company_views v"
-        " JOIN articles a ON a.id = v.article_id JOIN sources s ON s.id = a.source_id"
+        "SELECT v.article_id, coalesce(nullif(v.speaker, ''), nullif(a.byline, ''), s.author) AS name"
+        " FROM company_views v JOIN articles a ON a.id = v.article_id JOIN sources s ON s.id = a.source_id"
         " WHERE v.company_id = %s AND v.article_id = ANY(%s)", (company_id, refs),
     ).fetchall() if refs else []
     return any(len({one["name"] for one in who if one["article_id"] in group}) > 1 for group in named)
@@ -932,7 +950,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
             and match_score(thesis_text, str(by_article[ref].get("quote") or ""), company) < MIN_MATCH_SCORE
             and match_score(thesis_text, str(by_article[ref].get("quote_zh") or ""), company) < TRANSLATED_MATCH_SCORE
         ]
-        # 支持和反对都计入各边；只有日期或钟点能排出先后才说作者前后说法不一。
+        # 支持和反对都计入各边；只有日期或钟点能排出先后才说作者前后说法不一。另成一栏的文章不是一个人写的，不这么说。
         shifted = []
         support_days: dict[str, set] = {}
         support_times: dict[str, set] = {}
@@ -945,7 +963,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
         for ref in thesis["against"]:
             view = by_article[ref]
             author = view["author"]
-            if view.get("published_at") is None or author in shifted:
+            if view.get("published_at") is None or author in shifted or _praises(view):
                 continue
             days = support_days.get(author, set())
             times = support_times.get(author, set())
@@ -954,6 +972,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
         # 分歧里点到的两边都是同一位作者：那是他前后说法不一，不是几个人看法不同。
         named = {int(ref) for ref in _NAMED.findall(thesis.get("disagreement") or "")} & by_article.keys()
         speakers = {by_article[ref]["author"] for ref in named}
+        one_person = len(speakers) == 1 and not any(_praises(by_article[ref]) for ref in named)
         both_sides = bool(named & set(thesis["for"])) and bool(named - set(thesis["for"]))
         sources = [
             {
@@ -982,7 +1001,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
                 "articles": cited,
                 "sources": sources,
                 "shifted": shifted,
-                "changed_mind": speakers.pop() if both_sides and len(speakers) == 1 else "",
+                "changed_mind": speakers.pop() if both_sides and one_person else "",
                 "quiet_quotes": quiet,
             }
         )

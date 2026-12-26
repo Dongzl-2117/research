@@ -555,7 +555,7 @@ def test_home_recent_views_include_non_holdings(conn, settings):
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/companies/{meituan}").text
     # 公司页的概览直接列这位作者最近的判断；改版前那行「最近」（展开是导读）去掉了。
-    assert "现在怎么看" in page and "美团的判断" in page
+    assert "各位作者怎么看" in page and "美团的判断" in page
     assert "role-badge" not in page
     assert 'class="recent-lead"' not in page
 
