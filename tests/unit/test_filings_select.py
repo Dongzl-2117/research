@@ -252,6 +252,30 @@ def test_cover_lines_and_share_class_notice_are_dropped():
     assert bodies(blocks) == ["期内收入为人民币 20 亿元，同比增长 10%。"]
 
 
+def test_sentences_that_only_look_like_the_cover_or_the_signature_stay():
+    """「于泰国注册成立的……须缴纳所得税」「于本公告日期，本集团并无重大投资计划」是正文；公司名底下那一行、
+    末尾「于本公告日期，本公司董事为……先生」是封面和落款。"""
+    said = ["于泰国注册成立的集团实体须就其应课税利润按20%的税率缴纳所得税。",
+            "于本公告日期，本集团并无重大投资计划。", "本公司董事会由三名执行董事组成，每季开会一次。"]
+    gone = ["（于开曼群岛注册成立的有限公司）", "于本公告日期，本公司董事为执行董事王小明先生及李四女士。",
+            "于本公告日期，董事会包括执行董事王小明先生。"]
+    assert bodies([para(text) for text in [*said, *gone]]) == said
+
+
+def test_what_the_first_page_says_in_a_few_words_stays():
+    """第一页上短短的几行，公司名和日期不要；要点、带着数的、勾着的、「一、主要财务数据」往后的留下。"""
+    names = ["示例控股有限公司", "2026年中期业绩公告", "2026年8月20日"]
+    said = ["• 移动客户数达到九亿九千万户", "第三季度财务会计报告是否经审计", "1. 本期收入增长一成，利润增长两成"]
+    assert bodies([para(text, 1) for text in [*names, *said]]) == said
+    blocks = [para(names[0], 1), head("一、主要财务数据", 3, 1), para("本报告期各项指标如下所示", 1)]
+    assert bodies(blocks) == ["本报告期各项指标如下所示"]
+
+
+def test_a_sentence_about_the_shares_is_not_the_notice_on_the_cover():
+    said = "不同投票权架构受益人王小明的持股比例没有变化。"
+    assert bodies([para("本公司通过不同投票权架构控制，A类股份持有人每股可投十票。", 1), para(said, 1)]) == [said]
+
+
 def test_an_answer_of_none_stays_where_the_line_asks_how_many():
     """投资者信息：「库存股份数目」底下写着「无」，说的是没有库存股。别处单写着「无」「不适用」的，是没有内容的空答案。"""
     blocks = [para("库存股份数目", 41), para("无", 41), para("重大资产抵押"), para("不适用"), para("存货增加 12%。")]
