@@ -362,10 +362,6 @@ _STALE = (
     f" OR v.head_only OR {_OCR_STALE})"
 )
 PENDING_VIEW_SQL = f"{_VIEW_DEPTH} AND {_STALE}"
-# 只写「抖音」、没写「字节跳动」的文章，12-26 才开始算在讲字节跳动（mentions.document_mentions）。那天以前进库的有
-# 三百七十来篇没为它读过，补读要两美元多，先问 Zhilin，他点头以前不挑它们，也不为它们再问一遍（_passed_over）。
-# 为别的公司要读同一篇时一起问（pending_companies），不多花钱。
-HELD_SQL = "(m.by_product AND a.created_at < '2026-12-26 12:00+08')"
 
 
 def pending_articles(
@@ -398,7 +394,7 @@ def pending_articles(
         LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
         WHERE m.company_id = ANY(%s)
           AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN}
-          AND {PENDING_VIEW_SQL} AND NOT {HELD_SQL} AND {cooling_sql('views', 'a.id')}{only}
+          AND {PENDING_VIEW_SQL} AND {cooling_sql('views', 'a.id')}{only}
         GROUP BY a.id
         ORDER BY bool_or(m.depth <> 'passing') DESC, a.published_at DESC NULLS LAST, a.id DESC
         LIMIT %s
@@ -486,7 +482,7 @@ def count_pending(conn, company_id: int, source_ids: list[str]) -> int:
         FROM article_mentions m
         JOIN articles a ON a.id = m.article_id
         LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
-        WHERE m.company_id = %s AND {_VIEW_DEPTH} AND NOT {HELD_SQL}
+        WHERE m.company_id = %s AND {_VIEW_DEPTH}
           AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN}
           AND {_STALE} AND {cooling_sql('views', 'a.id')}
         """,
@@ -637,8 +633,7 @@ def _passed_over(conn, article, names: dict[str, int], found: dict[int, dict | N
     often = {
         row["company_id"]: row["hit_count"]
         for row in conn.execute(
-            "SELECT m.company_id, m.depth, m.hit_count FROM article_mentions m JOIN articles a ON a.id = m.article_id"
-            f" WHERE m.article_id = %s AND NOT {HELD_SQL}", (article["id"],)
+            "SELECT company_id, depth, hit_count FROM article_mentions WHERE article_id = %s", (article["id"],)
         ).fetchall()
         if row["hit_count"] >= (AGAIN_TITLED if row["depth"] == "title" else AGAIN_HITS)
     }

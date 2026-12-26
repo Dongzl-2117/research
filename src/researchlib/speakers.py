@@ -62,6 +62,8 @@ _ALL_BOLD = re.compile(r"^\*\*(?:(?!\*\*).)+\*\*$", re.S)
 _SKIPPED = re.compile(r"^(?:#|!\[|\||-{3,}|```)")
 _SENTENCE = re.compile(r"[。！？!?；\n]|\.\s")
 _HAN = re.compile(r"[一-鿿]")
+# 判断里写的「作者」两个字。创作者、合作者、工作者、制作者是另外的词；「结合作者的看法」里还是作者。
+_THE_AUTHOR = re.compile(r"(?<![创工制写操协著])(?<!(?<!结)合)作者")
 _SHORT = re.compile(r"[A-Z]{2,4}")
 # 像是人名：两到四个汉字，几个大写开头的词，几个大写字母。「他的逻辑很直接」「结论是」长一些，或者以「是」「说」收尾。
 _LIKE_A_NAME = re.compile(rf"[一-鿿]{{1,3}}[^\W\d_是说到为在有看]|{_WORD}(?:\s+{_WORD})+|[A-Z]{{2,4}}")
@@ -334,7 +336,7 @@ def unmarked(text: str, said: Sequence[tuple[str, str]], *, keep: bool = True) -
 
 
 def in_name(text: str, name: str) -> str:
-    """判断里写的「作者」换成说话的人：抽的时候不知道是采访，受访的人也写成了「作者认为」。"""
+    """判断里写的「作者」换成说话的人：抽的时候不知道是采访，受访的人也写成了「作者认为」。「创作者」这种词不动。"""
     def put(match: re.Match) -> str:
         if _HAN.search(name):
             return name
@@ -342,7 +344,7 @@ def in_name(text: str, name: str) -> str:
         before, after = (" " if _HAN.match(near) else "" for near in around)
         return f"{before}{name}{after}"
 
-    return re.sub("作者", put, text or "")
+    return _THE_AUTHOR.sub(put, text or "")
 
 
 def credit(row: dict, source: Source | None) -> dict:
