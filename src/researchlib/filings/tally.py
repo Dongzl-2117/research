@@ -51,7 +51,7 @@ def _cut_by_the_page(number: str, squeezed: dict[int, str], first: int, last: in
 
 def pages_of(source, filing) -> dict[int, str]:
     """PDF 每一页的字。"""
-    skipped = {*filing.garbled_pages, *filing.blank_pages, *filing.figure_pages}
+    skipped = {*filing.garbled_pages, *filing.blank_pages}
     raw: dict[int, str] = {}
     pdf = pdfium.PdfDocument(source)
     try:
@@ -77,14 +77,15 @@ def tally(source, filing) -> Tally:
         said = _squeeze(text)
         for page in range(block.page, last + 1):
             on[page] += [said, said.translate(_MARKS)]
-    counted = {page: figures(text) for page, text in raw.items()}
+    # 整页是图的只收印得大的几句，别的数本来就不收：这几页只用来核收了的对不对
+    counted = {page: figures(text) for page, text in raw.items() if page not in filing.figure_pages}
     everywhere = Counter(number for numbers in counted.values() for number in set(numbers))
     total = lost = drawn = 0
     for page, numbers in counted.items():
         near = "\n".join(text for other in range(page - 2, page + 3) for text in on[other])
         charts = Counter(figures("\n".join(filing.drawn.get(page, ()))))
         for number in numbers:
-            if everywhere[number] >= max(4, 0.5 * len(raw)):  # 页眉上的股票代码每页都有，转的时候去掉了
+            if everywhere[number] >= max(4, 0.5 * len(counted)):  # 页眉上的股票代码每页都有，转的时候去掉了
                 continue
             total += 1
             if number in near:

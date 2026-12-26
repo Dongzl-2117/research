@@ -1243,6 +1243,31 @@ def test_lines_set_narrower_than_the_text_fill_their_own_measure():
     assert _joined(lines)[1:] == titles
 
 
+def test_a_dash_printed_a_little_high_over_a_bracket_stays_in_its_line():
+    """「……用户经营」—精准识别……」：破折号印得高一点点，压着前面的括号：还是一行，不从这里断开。"""
+    found = (chars("把重点转向「用户经营」", 50, 101.2, em=12) + chars("—", 177.6, 100, em=12)
+             + chars("精准识别客户的需求", 184, 101.2, em=12))
+    assert [line.text for line in to_lines(found)] == ["把重点转向「用户经营」—精准识别客户的需求"]
+
+
+def test_a_line_that_names_a_note_on_the_next_line_goes_on():
+    """「……的资料载列于附｜注28(a)。」：下一行打头的「注28」不是一条新的注，是上一行说的那一条。"""
+    texts = ["期内授出的购股权和奖励股份的资料，以及按公允价值计算的开支，载列于附", "注28(a)。"]
+    lines = to_lines(chars(texts[0], 50, 100) + chars(texts[1], 50, 115))
+    assert _joined(lines) == ["".join(texts)]
+    # 上面一行说完了的，是一条注
+    lines = to_lines(chars(SENTENCE[:33] + "。", 50, 100) + chars("注2：按年末汇率折算。", 50, 115))
+    assert len(_joined(lines)) == 2
+
+
+def test_a_bold_first_sentence_folded_onto_the_next_line_stays_in_its_paragraph():
+    """段首一句加粗，折到了下一行，说完以后接着是不加粗的字：一段话，不从折行的地方断开。"""
+    first, rest, body = SENTENCE[:30], SENTENCE[30:36] + "。", SENTENCE[:23]
+    lines = to_lines(chars(first, 50, 100, bold=True) + chars(rest, 50, 115, bold=True)
+                     + chars(body, 50 + 7 * EM, 115) + chars(SENTENCE[20:30] + "。", 50, 130))
+    assert _joined(lines) == [first + rest + body + SENTENCE[20:30] + "。"]
+
+
 def test_a_line_that_stops_inside_a_bracket_goes_on():
     """「（2026年上半年：3,000万元；」停在括号里面：话没说完，下一行接着，哪怕两行都缩进两格。"""
     texts = ["公平值收益减少（2026年上半年：3千万元；", "2025年上半年：2亿元）已抵销部分升幅。"]
@@ -1542,12 +1567,13 @@ def test_a_unit_printed_at_the_top_of_every_page_is_remembered():
     assert report.units == {number: unit for number in range(3, 7)}
 
 
-def _without_furniture(pages: list[list]) -> list[list[str]]:
-    """每页给几行（一行是 (字, 左边, 基线) ，可以有几截），去掉页眉页脚以后剩下的字。"""
+def _without_furniture(pages: list[list], pictures: tuple[int, ...] = ()) -> list[list[str]]:
+    """每页给几行（一行是 (字, 左边, 基线) ，可以有几截），去掉页眉页脚以后剩下的字。pictures 是整页都是图的几页。"""
     loaded = []
     for number, rows in enumerate(pages, 1):
         found = [c for text, x, base in rows for c in chars(text, x, base)]
         loaded.append((page_of(found, number=number), [], to_lines(found, number)))
+        loaded[-1][0].picture = number in pictures
     drop_furniture(loaded, Filing(len(pages), [], Counter()))
     return [[line.text for line in lines] for _page, _tables, lines in loaded]
 
@@ -1596,6 +1622,15 @@ def test_a_title_on_pages_that_otherwise_start_with_text_is_not_a_running_head()
     left = _starting_with("(i)智能手機", (8, 9, 11, 12))
     assert [number for number, lines in enumerate(left, 1) if "(i)智能手機" in lines] == [8, 9, 11, 12]
     assert not any("EXAMPLE INC." in lines for lines in _starting_with("EXAMPLE INC.", (8, 9, 11, 12)))
+
+
+def test_the_name_of_a_picture_page_does_not_count_as_text_at_the_top():
+    """「董事会报告」印在九页页首，别的十八页各有各的开头，其中一页整页是图、页首印的是章名：
+    那一页不算正文写到了页首的，「董事会报告」照样是页眉。"""
+    pages = [[("董事会报告", 50, 60) if 9 < number < 19 else (f"{SENTENCE[number:number + 9]}章", 50, 60),
+              (SENTENCE[:number + 5], 50, 400)] for number in range(1, 28)]
+    assert "董事会报告" in _without_furniture(pages)[10]
+    assert _without_furniture(pages, pictures=(5,))[10] == [SENTENCE[:16]]
 
 
 @pytest.mark.parametrize("head", ["百萬元", "2025年"])
@@ -2093,6 +2128,13 @@ def test_figures_on_a_chart_are_not_counted_as_lost():
     assert tally(source, Filing(1, kept, drawn={2: ["5,000", "6,000"]})) == (4, 3, 0, 0)
     # 图上的数正文里也写着，照样算转出来了
     assert tally(source, Filing(1, [*kept, Block("p", 1, "5,000 6,000")], drawn={1: ["5,000"]})) == (4, 0, 0, 0)
+
+
+def test_what_is_kept_from_a_page_that_is_all_picture_is_checked_too():
+    """整页是图的那一页，图上的数不收也不算漏；收下的「约13,000家」照样拿原件对。"""
+    source = _pdf([[("Stores 13,000", 50, 60), ("1,240", 300, 300), ("980.5", 400, 330)]])
+    assert tally(source, Filing(1, [Block("p", 1, "Stores 13,000")], figure_pages=[1])) == (0, 0, 0, 0)
+    assert tally(source, Filing(1, [Block("p", 1, "Stores 13,500")], figure_pages=[1])) == (0, 0, 1, 0)
 
 
 def test_a_figure_folded_inside_its_cell_is_found_in_the_original():
@@ -4005,7 +4047,8 @@ def test_rows_of_dates_are_not_the_names_of_the_rows_below():
              ("《戊游》", "卡牌", "2016年9月"), ("《己游》", "休闲竞技", "2017年11月")]
     found = [c for k, game in enumerate(games) for c in chars(game[0], 50, 100 + 14 * k)
              + chars(game[1], 200, 100 + 14 * k) + chars(game[2], 340, 100 + 14 * k)]
-    assert not tables_in(spaced_tables(to_lines(found), 50, 420, []))
+    table, = tables_in(spaced_tables(to_lines(found), 50, 420, []))
+    assert table.rows == [list(game) for game in games] and not table.header_rows
 
 
 def test_a_unit_goes_to_the_column_of_amounts_it_is_printed_under():

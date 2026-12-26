@@ -83,7 +83,8 @@ _WORD = re.compile(r"[A-Za-z]{2,}")
 _SOURCE_NUMBER = re.compile(
     r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:%|basis points|percentage points|million|billion)", re.I)
 _GLOSS = re.compile(r"〔[^〕]*+〕")
-_CHINESE_NUMBER = re.compile(r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|[万亿元美]|[港新])")
+_CHINESE_NUMBER = re.compile(
+    r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|多?[万亿元美]|[港新])")
 _HAN = re.compile("[\u4e00-\u9fff]")
 # 漏译的英文词是整个小写的，产品名（EPYC、iPhone）、网址（NIKE.com）、app 和 token 不是，名字当中的 for 也不是
 # （Gemini for Google Workspace）。
@@ -108,9 +109,21 @@ _COUPLE = re.compile(rf"\b(?:a )?couple (?:of )?{_COUNT}", re.I)
 _HALF = re.compile(
     rf"\b(?:(\d+|{'|'.join(_UP_TO_TEN)}) and )?(?:a )?(half|quarter)[- ](?:of )?(?:an? )?{_COUNT}", re.I)
 _PARTS = {"half": 0.5, "quarter": 0.25}
-# 「$195-$205 billion」「between $195 and $205 billion」，前一个数说的也是十亿。
+# 「$195-$205 billion」「$2-3 billion」「between $195 and $205 billion」，前一个数说的也是十亿。
 _BOTH_ENDS = re.compile(
-    r"([$€£¥]\s?\d[\d,.]*+)(?=\s?(?:[-\u2010-\u2014]|\bto\b|\band\b)\s?[$€£¥]\s?\d[\d,.]*+\s?([mbtr]+illion)\b)", re.I)
+    r"([$€£¥]\s?\d[\d,.]*+)(?=\s?(?:(?:[-\u2010-\u2014]|\bto\b)\s?[$€£¥]?|\band\b\s?[$€£¥])\s?\d[\d,.]*+"
+    r"\s?([mbtr]+illion)\b)", re.I)
+# 「32 billion-dollar brands」是 32 个 10 亿美元的牌子，不是 320 亿。
+_EACH_WORTH = re.compile(
+    r"\b(\d++\+?(?: (?:more|additional|new))?) (million|billion)-dollar"
+    r"(?= (?:brands|businesses|products|franchises|categories)\b)", re.I)
+# 译文里「4.66 到 4.76 美元」，前一个数说的也是美元。
+_BOTH_PRICES = re.compile(
+    r"(?<![\d,.])(\d[\d,.]*+)(?=\s?[到至~～]\s?\d[\d,.]*+\s?((?:万亿|亿|万)?(?:美元|欧元|英镑|日元|港元|元)))")
+# 「a $9+ billion business」译成「90 多亿美元」。
+_OVER = re.compile(r"(?<=\d)\+(?=\s?(?:%|[mbtr]+illion\b))", re.I)
+# 「more than three decades」译成「30 多年」。
+_DECADES = re.compile(r"\b(two|three|four|five) decades\b", re.I)
 _IN_TWD = re.compile(r"\bNT(?=\$)")
 _PER_DOLLAR = re.compile(r"\bper (?:U\.?S\.? )?dollar\b", re.I)
 _POINTS = re.compile(r"(\ban?)?(?<!basis)[- ](?:full )?(?:percentage )?points?\b", re.I)
@@ -132,12 +145,13 @@ def wrong(source: str, chinese: str, *, whole: bool = True) -> list[str]:
 
     whole 是假的：说好只写要紧的，少几个数不算。
     """
-    source = glossary.as_filed(glossary.spelled_out(source))
+    source = _EACH_WORTH.sub(r"\1, $1 \2", glossary.as_filed(glossary.spelled_out(source)))
     if not _in_chinese(chinese):
         return ["没有译成中文"]
     figures = _in_figures(source)
     if "新台币" in chinese:  # 「新台币兑美元从 32.13 元升至 31.11 元」：写明了是新台币的，后面的元就是它
         figures += _IN_TWD.sub(" RMB", figures).replace("RMB$", "RMB")
+    chinese = _BOTH_PRICES.sub(r"\1\2", chinese)
     evidence = ask_quotes.Evidence([{"n": 1, "text": figures}])
     made_up = [
         number.label for number in unmatched_numbers(chinese, set())
@@ -157,8 +171,9 @@ def _in_figures(source: str) -> str:
         whole = (found[1] or "0").lower()
         return f"{int(_UP_TO_TEN.index(whole) + 1 if whole in _UP_TO_TEN else whole) + _PARTS[found[2].lower()]} "
 
-    said = _PER_DOLLAR.sub("per $1", _BOTH_ENDS.sub(r"\1 \2", source))  # 「1美元兑32.13元新台币」
+    said = _PER_DOLLAR.sub("per $1", _BOTH_ENDS.sub(r"\1 \2", _OVER.sub("", source)))  # 「1美元兑32.13元新台币」
     said = _HALF.sub(with_part, _COUPLE.sub("two ", said))
+    said = _DECADES.sub(lambda found: f"{_UP_TO_TEN.index(found[1].lower()) + 1}0 years", said)
     said = _POINTS.sub(lambda found: f"{'one' if found[1] else ''} percentage points", said)
     rough: list[int] = []
     for first, last, tens, teens in _ROUGH.findall(source):

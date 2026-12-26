@@ -9,13 +9,16 @@ from researchlib.filings.pdf import (
     Page,
     Table,
     _apart,
+    _bar_panels,
     _beside_titles,
     _card,
     _cards,
     _drop_maps,
     _explained,
+    _in_large_type,
     _in_zones,
     _join_cells,
+    _legend,
     _name_and_figure,
     _name_drawn_bar,
     _named_from_above,
@@ -629,6 +632,61 @@ def test_the_bar_whose_figure_is_drawn_gets_a_line_saying_so():
     assert table.rows[0] == ["2025", "8,120"]
 
 
+def test_a_page_that_is_all_picture_keeps_what_is_printed_large():
+    """整页是图：印得大的几句留下，挨着的一处一格；这一页的名字在最前面。图上的小字、小数不留，
+    页眉「管理层讨论与分析 | 业务表现」也不留。"""
+    large = (text("管理层讨论与分析", 40, 30, 12) + text("业务表现", 150, 30, 12) + text("业务表现", 40, 82, 24)
+             + text("我们的门店遍布全球", 60, 200, 14) + text("约13,000家", 60, 220, 18)
+             + text("线下单品牌店", 320, 300, 14) + text("持续增加", 320, 318, 14))
+    small = (text("甲城", 300, 420, 7) + text("1,240", 300, 430, 7)
+             + text("乙城", 400, 500, 7) + text("980", 400, 510, 7))
+    page = page_of([], curves=[(300 + k, 400 + k) for k in range(40)])
+    page.picture = True
+    lines = to_lines(_in_large_type(page, _runs(large + small), BODY), 1)
+    assert [line.text for line in lines] == ["业务表现"]
+    drawn = {word for piece in page.drawn for word in piece.split()}
+    assert {"甲城", "1,240", "乙城", "980", "管理层讨论与分析"} <= drawn
+    told = [b.text for b in _page_blocks(page, [], lines, BODY, 2.1, True)]
+    assert told[0] == "业务表现" and "我们的门店遍布全球" in told[1] and "13,000家" in " ".join(told[1:])
+    assert any("线下单品牌店" in said and "持续增加" in said for said in told[1:])
+
+
+def _panels(*items, unit="（百万元）"):
+    """一排一样高的框，一框一项：名字、变幅在上面，两根柱子上标着数，框底下是年份。"""
+    found, lines = [], [(100 + 100 * k, 200, 300) for k in range(len(items) + 1)]
+    for k, (name, change, now, before) in enumerate(items):
+        x = 100 + 100 * k
+        for words, across, base in ((name, 5, 215), (change, 70, 215), (now, 20, 260), (before, 60, 266),
+                                    ("2026", 18, 312), ("2025", 58, 312)):
+            found += text(words, x + across, base)
+    return page_of(found + text(unit, 105, 230, 7), vlines=lines)
+
+
+def test_a_row_of_framed_bars_is_a_table_with_one_item_a_row():
+    items = [("员工费用", "+3%", "4,000", "3,886"), ("楼宇支出", "+8%", "149", "138"),
+             ("推广支出", "-7%", "117", "126")]
+    page = _panels(*items)
+    page.chars += text("图底下的一句话。", 100, 340)
+    [table] = _bar_panels(page)
+    assert table.rows == [["（百万元）", "2026", "2025", ""], ["员工费用", "4,000", "3,886", "+3%"],
+                          ["楼宇支出", "149", "138", "+8%"], ["推广支出", "117", "126", "-7%"]]
+    assert left_over(page.chars) == ["图底下的一句话。"]
+    # 有一框认不出来（少一根柱子的数），整排都不动
+    page = _panels(*items[:2], ("推广支出", "-7%", "117", ""))
+    assert _bar_panels(page) == [] and "149" in left_over(page.chars)
+
+
+def test_the_legend_printed_under_a_chart_goes_with_it():
+    """图底下一排「■ 2026　■ 2025」「◆ 平均每日成交金额」是图例；没有小方块的字、一句话，是给人读的。"""
+    plate = (50, 300, 100, 200)
+    marks = [(58, 64, 206, 212), (108, 114, 206, 212)]
+    legend = text("2026", 68, 212, 7) + text("2025", 118, 212, 7) + text("平均每日成交金额", 68, 224, 7)
+    told = text("成交金额比上一年增加，主要是新股多。", 50, 240, 9)
+    page = page_of(legend + told, fills=marks)
+    assert left_over(_legend(page, plate)) == ["2026", "2025", "平均每日成交金额"]
+    assert _legend(page_of(legend + told), plate) == []
+
+
 def test_a_map_of_logos_leaves_no_words_behind():
     lines = [(60 + 40 * k, 200, 420) for k in range(8)]
     circles = [(80 + 5 * k, 300 + k % 9) for k in range(50)]
@@ -719,6 +777,15 @@ def test_a_label_in_a_narrow_column_starts_a_line_of_its_own():
 def test_an_english_phrase_folded_in_a_narrow_column_is_one_phrase():
     assert narrow(["Net cash used in other", "operating activities", "Depreciation and", "(ROUA) amortisation"]) == [
         "Net cash used in other operating activities", "Depreciation and (ROUA) amortisation"]
+
+
+def test_a_sentence_under_each_of_two_charts_is_read_on_its_own():
+    """并排两张图底下各写着一句话，右边那句折了行：下半句接着右边那句，不接在左边那句后面。"""
+    found = (text("上市年费大致持平。", 60, 100) + text("上市费上升一半，主要原因", 300, 100)
+             + text("是新上市的公司增加。", 300, 114))
+    lines = to_lines(found, 1)
+    assert [b.text for b in paragraphs(lines, 60, {0: 420}, BODY)] == [
+        "上市年费大致持平。", "上市费上升一半，主要原因是新上市的公司增加。"]
 
 
 def test_a_sentence_that_turns_bold_in_another_colour_goes_on():

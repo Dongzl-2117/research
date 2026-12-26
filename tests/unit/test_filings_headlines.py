@@ -40,9 +40,10 @@ def test_wrong_numbers_and_forbidden_words_must_be_rewritten(title, said, wrong)
     ("用 42 亿美元现金收购一家专门做仓库机器人的公司 Globex，每股付 31.50 美元", SAID, "title 有"),
     (TITLE, SAID * 3, "said 有"),
     (TITLE, "预计明年完成。", "太短"),
+    (TITLE, SAID.replace("31.50", "31.50125"), "31.50125"),
 ])
 def test_long_and_wordy_ones_are_only_poor(title, said, wrong):
-    must, better = headlines.problems("Acme", BODY, title, said)
+    must, better = headlines.problems("Acme", BODY.replace("31.50", "31.50125"), title, said)
     assert must == [] and any(wrong in one for one in better)
 
 
@@ -74,6 +75,17 @@ def test_a_second_wrong_number_is_given_up_and_a_second_long_title_is_not(monkey
     assert "48" in str(asked(monkeypatch, wrong, wrong)[1])
     wordy = ("用 42 亿美元现金收购一家专门做仓库机器人的公司 Globex，每股付 31.50 美元", SAID)
     assert asked(monkeypatch, wordy, wordy)[1]["title"] == wordy[0]
+
+
+def test_letters_and_figures_stand_apart_from_the_chinese(monkeypatch):
+    """模型常写成「42亿美元现金收购Globex」，两件事中间只空一格。"""
+    found = asked(monkeypatch, ("42亿美元现金收购Globex", "每股付31.50美元现金，比收盘价高25%。它做仓库机器人。"))[1]
+    assert found == {"title": TITLE, "said": "每股付 31.50 美元现金，比收盘价高 25%。它做仓库机器人。"}
+    found = asked(monkeypatch, ("用现金收购机器人公司 预计 2028 年完成", SAID))[1]
+    assert found == {"title": "用现金收购机器人公司，预计 2028 年完成", "said": SAID}
+    found = headlines._read('{"title": "4000万股换订单", "said": "2000 多人，2027年起，每份 1000 美元，25459689 股"}')
+    assert found == {"title": "4,000 万股换订单",
+                     "said": "2,000 多人，2027 年起，每份 1,000 美元，25,459,689 股。"}
 
 
 def test_the_title_keeps_the_company_and_the_day():

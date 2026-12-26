@@ -636,14 +636,23 @@ _UNIT = re.compile(
     r"^[（(]?\s*(?:(?!.*[。；;])\S.{1,40}?\s+(?=单位[:：]))?(?:(?:金额|货币)?单位[:：]\s*\S.*"
     rf"|{_OF_PERIOD}?(?:除.{{2,20}}外[,，])?(?:金额)?(?:单位)?(?:均)?(?:以|为)?人民币(?:百万|千|亿|万)?元"
     r"(?:列示)?(?:[,，][^。,，]{2,16}除外)?|币种[:：].*)[)）]?$")
+# 封面和落款：句子里碰巧带着这几个字的不算（「于泰国注册成立的集团实体须就……」「于本公告日期，本集团并无重大投资计划」）
 _COVER = re.compile(
     r"对本公[告布].{0,6}内容.{0,4}概不负责|^本公[告布].{0,60}前瞻性(?:陈述|声明)|证券诉讼改革法"
-    r"|^[（(]?于.{2,40}注册成立|^[（(]?股份代号|^[（(]以不同投票权控制|^承董事会命|^于本公告日期"
-    r"|^本公告日期|董事会(?:成员)?(?:包括|由).{0,30}执行董事|^香港[,，]\s*\d{4}年|^\*\s*仅供识别|^本公告(?:的|之)?中英文|^公司代码[:：]|^公司简称[:：]|^证券代码"
+    r"|^[（(]?于[^，。；：]{2,40}注册成立[^，。；：]{0,24}[)）]?$|^[（(]?股份代号|^[（(]以不同投票权控制|^承董事会命"
+    r"|^香港[,，]\s*\d{4}年|^\*\s*仅供识别|^本公告(?:的|之)?中英文|^公司代码[:：]|^公司简称[:：]|^证券代码"
     r"|^编制单位[:：]\s*\S+$")
+# 落款的董事名单：「于本公告日期，本公司董事为执行董事王小明先生、……」
+_WHO_SITS = re.compile(
+    r"^于?本公告(?:日期|之日)|^(?:[^，。；]{0,20}[，,])?[^，。；]{0,16}董事会(?:成员)?(?:包括|由).{0,30}执行董事")
+_A_PERSON = re.compile(r"先生|女士|小姐|博士|教授")
 
 
-_SHARE_CLASS = re.compile(r"不同投票权架构|单一类别的?股份|持有人每股可投")
+_SHARE_CLASS = re.compile(r"(?:根据|透过|通过)不同投票权架构|单一类别的?股份|持有人(?:则)?每股可投")
+# 第一页上的短行，公司名、日期、落款不要；一句话、带着数的、「• 移动客户数为10.09亿户」这样的要点、勾着的、
+# 问审没审的留下
+_SAYS_SOMETHING = re.compile(r"[。；;：:！!]$|[%％元□☐√☑✓✔]|^[•‧·●▪■◆–—-]\s*\S|^\d{1,2}\s*[.、．]\s*\D|是否|摘要$")
+_FIRST_PART = re.compile(r"[一二三]\s*、|[（(][一二三][）)]")  # 「一、主要财务数据」往后是正文
 # 里面可以再套一层括号：「（以百万计，每股股份（或美国存托股）资料除外，未经审计）」。
 _UNIT_HEAD = re.compile(
     r"^[（(](?=.*(?:(?<!\d)[千万亿]港?元|千计|百万计|美元))(?:[^（）()]|[（(][^（）()]*+[)）])*+[)）]$"
@@ -684,11 +693,12 @@ def tidy(blocks: list[Block]) -> list[Block]:
                 if not text or _TICKED_NO.search(re.sub(r"\s+", "", ticked.group())) and _QUESTION_LINE.match(text):
                     continue
                 block = replace(block, text=text)
-            if _COVER.search(text) or _SEE_ELSEWHERE.match(text) or _EMPTY.match(text) and not (
+            if _COVER.search(text) or _WHO_SITS.match(text) and _A_PERSON.search(text) or (
+                    _SEE_ELSEWHERE.match(text)) or _EMPTY.match(text) and not (
                     out and out[-1].kind == "p" and _HOW_MANY.search(out[-1].text)):
                 continue
-            if block.page == 1 and (
-                    len(text) <= 40 and not re.search(r"[。；;：:！!]$|[%％元]", text) or _SHARE_CLASS.search(text)):
+            if block.page == 1 and (_SHARE_CLASS.search(text) or len(text) <= 40 and not (
+                    _SAYS_SOMETHING.search(text) or any(b.kind == "h" and _FIRST_PART.match(b.text) for b in out))):
                 continue  # 封面上折成几行的公司名、标题；同股不同权的提示
         elif block.kind == "t":
             if not any(any(row) for row in block.table.rows):
