@@ -93,11 +93,13 @@ def test_plain_words_become_the_words_a_filing_uses(said, asked):
     ("苹果一年回购多少", True),
     ("英特尔的债务为什么增加", True),
     ("台积电下季度的指引是多少", True),
+    ("安踏三季度的流水", True),
     # 问的是生意、看法，不是哪一期的一个数。
     ("开市客为什么这么赚钱", False),
     ("腾讯靠什么赚钱", False),
     ("茅台为什么不降价", False),
     ("苹果的护城河是什么", False),
+    ("比亚迪的流水线", False),
 ])
 def test_a_question_about_a_reported_number(question, number):
     assert asks_a_number(question) is number
