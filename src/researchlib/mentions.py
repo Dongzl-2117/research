@@ -758,8 +758,10 @@ def article_mention_rows(conn, article, matcher: CompanyMatcher) -> list[Mention
         ocr_text=article.get("ocr_text") or "",
     )
     if is_official(article.get("raw_meta")):
-        # 官方文件只挂在发它的那家公司下面（标题里写着）：正文里的客户、竞品、被投公司只是带到。
-        rows = [Mention(*row) for row in mentions_for_document(matcher, article["title"] or "", body)]
+        # 官方文件只挂在发它的那家公司下面（标题开头写着）：正文里的客户、竞品、被投公司只是带到。公告的括号里写着是哪
+        # 件事，「英伟达 50 亿美元入股」是英特尔登的，不摆到英伟达那一页。
+        issuer = (article["title"] or "").partition("（")[0]
+        rows = [Mention(*row) for row in mentions_for_document(matcher, issuer, body)]
         return [row for row in rows if row.depth == DEPTH_TITLE]
     return document_mentions(matcher, article["title"] or "", body)
 

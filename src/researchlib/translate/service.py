@@ -1312,13 +1312,13 @@ HAN_OUTSIDE = "[^一-鿿]"
 SITE_VISIBLE = f"({not_guest_sql('a')} AND coalesce({not_comment_shell_sql('a')}, true))"
 
 
-# 公司财报不译：官方文件一个字不改，英文的那些检索段落里已经给科目配了中文（filings/glossary.py）。管理层的逐字稿
-# （filings.papers 的 call、talk）除外，照平常的英文文章译。只译这些天里新登的，以前的一百来份要先批钱，再点名译
-# （research-translate --article-id）。
+# 公司财报不译：官方文件一个字不改，英文的那些检索段落里已经给科目配了中文（filings/glossary.py）。管理层的逐字稿、
+# 美股的公告（filings.papers 的 call、talk、8-k）除外，照平常的英文文章译。只译这些天里新登的，以前的两百来份要先批钱，
+# 再点名译（research-translate --article-id）。
 SPOKEN_WITHIN = "45 days"
 AUTHORED = (
     f"(s.kind NOT IN ({', '.join(repr(kind) for kind in sorted(OFFICIAL_KINDS))})"
-    f" OR a.raw_meta->>'paper' IN ('call', 'talk') AND a.published_at > now() - interval '{SPOKEN_WITHIN}')")
+    f" OR a.raw_meta->>'paper' IN ('call', 'talk', '8-k') AND a.published_at > now() - interval '{SPOKEN_WITHIN}')")
 
 
 def list_pending_english(

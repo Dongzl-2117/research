@@ -1,17 +1,20 @@
 """research-crawl-disclosures：到官方披露网站、公司自己的网站查财报以外的文件（港股年报、招股书、公告、投资者问答、逐
-字稿），下载、转成文字、入库。
+字稿、美股的 8-K），下载、转成文字、入库。
 
     research-crawl-disclosures                            # 查 config/filings.yaml 里的公司，库里没有的都补上
     research-crawl-disclosures --list-only                # 只看会收哪些，不下载
     research-crawl-disclosures --company 美团 --paper prospectus
     research-crawl-disclosures --paper call --paper talk  # 只查逐字稿
+    research-crawl-disclosures --paper 8-k                # 只查美股的公告
     research-crawl-disclosures --redo                     # 哪一种的转换程序改过，就把那一种重转一遍
 
 收哪几种、去哪里查、怎么转写在 ``papers.KINDS``。和 research-crawl-filings 一样：不调模型，不花钱；一份出错记下来接着
 做下一份，下次再试，试满三次不再试；原件不存。取下来一看不是要的（演示稿、申请表格）记下来，不再取。年报和同一年的
 业绩公告大半一样，公告里写过的不再存一遍（``papers.Kind.fresh``）。
 
-几百份里总有一两份是坏的，一份没成不报；某一种最近登的几份一份也没收进来（``blocked``），多半是网站换了样子，以 1 退出。
+几百份里总有一两份是坏的，一份没成不报；某一种最近登的几份一份也没收进来（``blocked``），多半是网站换了样子，以 1 退
+出。美股的 8-K 大半不是大事，要打开才知道，看过不要的不算没收进来（``papers.Kind.sifted``）。.env 里没设
+SEC_CONTACT_EMAIL 时不查美股。
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
 
-from researchlib.filings import FORMAT, NotWanted, papers
+from researchlib.filings import FORMAT, NotWanted, headlines, papers
 from researchlib.filings.crawl import (
     MAX_ATTEMPTS,
     PAUSE_S,
@@ -103,6 +106,11 @@ def blocked(found: list[papers.Paper], stored: Container[str]) -> bool:
     return len(recent) == RECENT and not any(paper.external_id in stored for paper in recent)
 
 
+def looked_at(kind: papers.Kind, found: list[papers.Paper], keeper: Keeper, keys: dict[str, str]) -> set[str]:
+    """打开看过、不是要的那几份。光看目录就能挑的几种不算：名单上像、打开都不是，是网站换了样子。"""
+    return {paper.external_id for paper in found if kind.sifted and keeper.refused(keys[paper.external_id])}
+
+
 def crawl(
     conn, source_id: str, companies: list[Company], *, kinds: list[papers.Kind] | None = None, get: Get = http_get,
     today: date | None = None, limit: int = 0, max_minutes: float = 0, redo: bool = False, retry_failed: bool = False,
@@ -121,7 +129,7 @@ def crawl(
     todo: list[tuple[papers.Kind, papers.Paper]] = []
     on_file: dict[str, list[papers.Paper]] = {}  # 官方网站上现在登着的，按种类
     keys: dict[str, str] = {}
-    for kind in kinds or papers.KINDS.values():
+    for kind in papers.KINDS.values() if kinds is None else kinds:
         on_file[kind.name] = []
         for company in filter(kind.covers, companies):
             if _settled(kind, company, stored, redo=redo):
@@ -157,16 +165,18 @@ def crawl(
     conn.commit()
 
     def fetch(kind: papers.Kind, paper: papers.Paper) -> Kept:
-        payload = get(paper.url, None)
-        if not payload.startswith(b"%PDF"):
+        payload = kind.gather(paper, get) if kind.gather else get(paper.url, None)
+        if not kind.gather and not payload.startswith(b"%PDF"):
             raise DownloadError("下来的不是 PDF")
         text = only_new(conn, kind, paper, runner(kind, payload, paper.url))
         title, lead = kind.named(paper, text.body_md) if kind.named else (paper.title, text.lead)
+        title, meta = headlines.put_on(
+            title, meta_of(kind, paper, replace(text, lead=lead), hashlib.sha256(payload).hexdigest()),
+            stored.get(paper.external_id, {}).get("headline"))
         outcome = store(
             conn, source_id, matcher, external_id=paper.external_id, title=title,
             published_at=papers.on_the_day(text.held) if text.held and not paper.dated else paper.published_at,
-            body_md=text.body_md,
-            meta=meta_of(kind, paper, replace(text, lead=lead), hashlib.sha256(payload).hexdigest()))
+            body_md=text.body_md, meta=meta)
         return Kept(title, outcome, text.pages, len(text.body_md))
 
     for position, (kind, paper) in enumerate(todo):
@@ -177,7 +187,8 @@ def crawl(
     if not report.left:
         now = stored_versions(conn, source_id)
         report.stuck += [
-            f"{name}：最近登的 {RECENT} 份一份也没收成" for name, found in on_file.items() if blocked(found, now)]
+            f"{name}：最近登的 {RECENT} 份一份也没收成" for name, found in on_file.items()
+            if blocked(found, {*now, *looked_at(papers.KINDS[name], found, keeper, keys)})]
     return report
 
 
@@ -189,8 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     from researchlib.sources import enabled_sources, load_sources
 
     parser = argparse.ArgumentParser(
-        description="到港交所、巨潮、公司自己的网站查财报以外的文件（港股年报、招股书、公告、投资者关系记录表、电话会逐字稿），"
-                    "下载、转成文字、入库。不调模型")
+        description="到港交所、巨潮、美国证监会、公司自己的网站查财报以外的文件（港股年报、招股书、公告、投资者关系记录表、"
+                    "电话会逐字稿），下载、转成文字、入库。不调模型")
     parser.add_argument("--company", action="append", default=[], help="只查这一家（filings.yaml 里的 name），可重复")
     parser.add_argument("--paper", action="append", default=[], choices=sorted(papers.KINDS), help="只查这一种，可重复")
     parser.add_argument("--limit", type=int, default=0, help="这次最多处理几份，0 是不限")
@@ -204,11 +215,15 @@ def main(argv: list[str] | None = None) -> int:
     if source is None:
         print("公司披露这个来源没启用，不抓")
         return 0
+    kinds = [papers.KINDS[name] for name in dict.fromkeys(args.paper)] or list(papers.KINDS.values())
+    if not settings.sec_contact_email:
+        print("没设 SEC_CONTACT_EMAIL，美股的公告这次不查")
+        kinds = [kind for kind in kinds if kind.name != papers.EIGHT_K]
     conn = prepare(settings)
     try:
         report = crawl(
             conn, source.id, companies_to_ask(conn, settings.filings_path, args.company),
-            kinds=[papers.KINDS[name] for name in dict.fromkeys(args.paper)], limit=max(args.limit, 0),
+            kinds=kinds, get=partial(http_get, contact=settings.sec_contact_email), limit=max(args.limit, 0),
             max_minutes=args.max_minutes, redo=args.redo, retry_failed=args.retry_failed, list_only=args.list_only,
             say=lambda line: print(line, flush=True),
         )

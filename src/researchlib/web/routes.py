@@ -38,6 +38,7 @@ from researchlib.filings.folded import SINCE as FOLDS_SINCE
 from researchlib.filings.page import contents as filing_contents
 from researchlib.filings.page import fold_html, fold_name, pages_of
 from researchlib.filings.page import to_html as filing_html
+from researchlib.filings.papers import EIGHT_K
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
 from researchlib.ingest.archive import DOCUMENT_TREE_KINDS
@@ -927,9 +928,10 @@ def _article_view(request: Request, article_id: int, mode: str):
         others = same_period(conn, article_id, None, by_id, settings) if article["duplicate_of"] is None else []
         filed = _filings_around(conn, article, sources, settings.display_timezone)
         spoken = None
-        if is_official(article["raw_meta"]):  # 公司登的逐字稿：正文怎么来的，回到这家公司的财报那一页
+        if is_official(article["raw_meta"]):  # 公司登的逐字稿、美股公告：正文怎么来的，回到这家公司的财报那一页
             spoken = {
                 "url": article["raw_meta"].get("url") or "", "pages": article["raw_meta"].get("pages") or 0,
+                "announced": article["raw_meta"].get("paper") == EIGHT_K,
                 "company": next(iter(queries.article_mentions(conn, article_id)), None),
             }
         parent = str((article["raw_meta"] or {}).get("parent") or "")
