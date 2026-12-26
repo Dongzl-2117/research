@@ -1,15 +1,16 @@
-{# 概览头一块「公司自述」：公司在财报里讲自己怎么做生意的几处原话，点开是写着它的那一段。英文的中文在上，英文小字在下。 #}
+{# 概览「公司自述」：公司在财报里讲自己怎么做生意的几处原话，点开是写着它的那一段。英文的中文在上，英文小字在下。
+   正好在说某条论点的，摆在那条论点下面，这里只放论点没讲到的。 #}
 <section class="told-block" aria-labelledby="told-h">
   <div class="block-head">
-    <h2 id="told-h">公司自述</h2>
-    <p class="block-note">公司自己的说法，摘自{% for paper in told.filings %}<a href="{{ paper.href }}">{{ paper.name }}</a>{{ "、" if not loop.last }}{% endfor %}</p>
+    <h3 id="told-h">公司自述</h3>
+    <p class="block-note">{% if theses %}论点没讲到、公司自己写着的{% else %}公司自己的说法{% endif %}，摘自{% for paper in told.filings %}<a href="{{ paper.href }}">{{ paper.name }}</a>{{ "、" if not loop.last }}{% endfor %}</p>
   </div>
   <ol class="told">
     {% for one in told.words %}
-    {% set from %}{% if one.filing %} <span class="told-from">{{ one.filing }}</span>{% endif %}{% endset %}
+    {% set from %}{% if told.several %} <span class="told-from">{{ one.filing }}</span>{% endif %}{% endset %}
     <li id="told-{{ loop.index }}">
       <a href="{{ one.href }}">
-        <h3>{{ one.name }}</h3>
+        <h4>{{ one.name }}</h4>
         {% if one.zh %}<div><p>{{ one.zh }}{{ from }}</p><p class="told-en" lang="en" title="{{ one.text }}">{{ one.text }}</p></div>
         {% else %}<p{% if one.english %} lang="en"{% endif %}>{{ one.text }}{{ from }}</p>{% endif %}
       </a>

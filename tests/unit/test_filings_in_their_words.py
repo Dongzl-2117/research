@@ -373,20 +373,33 @@ def test_a_quote_is_set_under_its_own_thesis_when_choosing(monkeypatch):
 
 
 @pytest.mark.parametrize(("said", "expected"), [
-    (SOLD, {"at": 1, "name": "加盟费占比"}),
-    ("前两大客户分别占本年收入的22%和17%", {"at": 2, "name": "两个大客户"}),
-    ("两国门店数量……但经营质量显著改善。……前两大客户分别占本年收入的22%和17%", {"at": 2, "name": "两个大客户"}),
+    (SOLD, 1),
+    ("前两大客户分别占本年收入的22%和17%", 2),
+    ("两国门店数量……但经营质量显著改善。……前两大客户分别占本年收入的22%和17%", 2),
     # 中间多一个括号，说的还是那一句。
-    ("我们向加盟商收取的特许权使用费（按月结算）只占收入的3%，其余来自向他们销售食材、包装和设备。",
-     {"at": 1, "name": "加盟费占比"}),
+    ("我们向加盟商收取的特许权使用费（按月结算）只占收入的3%，其余来自向他们销售食材、包装和设备。", 1),
     (f"{SOLD}……加盟商可以向我们申请开业贷款，分三年还清。", None),
     ("前两大客户分别占本年收入的25%和19%", None),
 ])
-def test_what_the_page_already_says_above_is_not_written_twice(said, expected):
-    """「公司自述」摆过的，论点下面只写见哪一处。多说了一句的，数不一样的，照样摆原话。"""
-    above = [{"name": "加盟费占比", "text": SOLD}, {"name": "两个大客户", "text": SHUT}]
-    assert on_theses._above(said, above) == expected
-    assert on_theses._above(said, []) is None
+def test_the_same_words_are_recognised_among_what_the_company_says(said, expected):
+    """论点下面要摆的这几句，「公司自述」的哪一处已经都说了。多说了一句的，数不一样的，不算。"""
+    own = [{"name": "加盟费占比", "text": SOLD}, {"name": "两个大客户", "text": SHUT}]
+    assert on_theses._in(said, own) == expected
+    assert on_theses._in(said, []) is None
+
+
+def test_what_moved_under_a_thesis_leaves_the_rest_with_its_own_papers():
+    """挪走几处以后，抬头只写剩下几处摘自哪几份；只剩一份的，每一处后面不再写是哪一份。都挪走了就没有这一块。"""
+    papers = [{"name": name, "date": "", "href": f"/articles/{at}"} for at, name in enumerate(
+        ("2025年年度报告", "2026年中期业绩公告"), start=1)]
+    words = [{"name": name, "text": name, "zh": "", "filing": papers[at]["name"]}
+             for name, at in (("加盟费占比", 0), ("两个大客户", 1), ("食材自己做", 0))]
+    told = in_their_words.headed(papers, words, 7)
+    assert told["several"] and [one["name"] for one in told["filings"]] == ["2025年年度报告", "2026年中期业绩公告"]
+    left = in_their_words.without(told, {2})
+    assert [one["name"] for one in left["words"]] == ["加盟费占比", "食材自己做"]
+    assert [one["name"] for one in left["filings"]] == ["2025年年度报告"] and not left["several"]
+    assert in_their_words.without(told, set()) == told and in_their_words.without(told, {1, 2, 3}) is None
 
 
 def test_only_the_english_ones_are_translated(monkeypatch):

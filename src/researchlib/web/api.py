@@ -720,7 +720,7 @@ def api_company_report(request: Request, company_id: int):
 
 @api.get("/api/v1/companies/{company_id}/words")
 def api_company_words(request: Request, company_id: int):
-    """公司在财报里自己说的话（research-filings-words 离线挑的），只读表，不调模型：words 是概览头一块「公司自述」，
+    """公司在财报里自己说的话（research-filings-words 离线挑的），只读表，不调模型：words 是概览上的「公司自述」，
     theses 是「主要论点」下面的「公司说」（name 是哪一条论点），subjects 是它答得最好的几处（name 是生意、对手、长处、
     战略、风险里的哪一样）。
 

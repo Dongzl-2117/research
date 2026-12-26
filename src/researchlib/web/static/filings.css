@@ -53,15 +53,13 @@ a.fl-open { grid-row: 2 / span 2; grid-column: 2; align-self: end; height: 34px;
   .fl-head, .fl-row { grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 206px 206px 100px 76px; gap: 0 16px; }
 }
 
-/* 概览头一块「公司自述」：左边小标题，右边公司的原话，一处一行；窄屏小标题在上。 */
+/* 概览「公司自述」：左边小标题，右边公司的原话，一处一行；窄的时候小标题在上。 */
 .told { overflow: clip; margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
-.told li { scroll-margin-top: 64px; }
 .told li + li { border-top: 1px solid var(--line-soft); }
-.told li:target { margin: 0 -16px; padding: 0 16px; background: var(--accent-softer); }
 .told a { display: grid; gap: 3px 12px; padding: 12px 0; color: var(--ink-2); }
 .told a > * { min-width: 0; }
-.told a:hover h3, .told a:hover p { color: var(--accent); }
-.told h3 { margin: 0; color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.7; }
+.told a:hover h4, .told a:hover p { color: var(--accent); }
+.told h4 { margin: 0; color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.7; }
 .told p { margin: 0; font-size: 15px; line-height: 1.7; }
 .told .told-en { overflow: hidden; margin-top: 2px; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 .told-from { color: var(--ink-4); font-size: 12px; white-space: nowrap; }
@@ -99,10 +97,10 @@ a.fb-name:hover { color: var(--accent); }
 .fb-head span { color: var(--ink-4); font-size: 12px; font-weight: 400; }
 .fb-head .fb-why { display: none; }
 
-@media (min-width: 620px) {
+@container co (min-width: 520px) {
   .told a { grid-template-columns: 8em minmax(0, 1fr); }
 }
-@media (min-width: 720px) {
+@container co (min-width: 580px) {
   .told a { grid-template-columns: 11em minmax(0, 1fr); }
   .fb-part { grid-template-columns: 11em 56px 40px 66px minmax(0, 1fr); gap: 0 12px; }
   .fb-why { grid-column: auto; padding-left: 8px; }
@@ -113,19 +111,18 @@ a.fb-name:hover { color: var(--accent); }
   /* 数占的宽和上面三列一样，两处的原因对齐。 */
   .fb-net .fb-part { grid-template-columns: 11em 186px minmax(0, 1fr); }
 }
-@media (min-width: 1160px) {
+@container co (min-width: 860px) {
   .told a { grid-template-columns: 15em minmax(0, 1fr); gap: 3px 14px; }
   .fb-part { grid-template-columns: 15em 72px 40px 66px minmax(0, 1fr); gap: 0 14px; }
   .fb-net .fb-part { grid-template-columns: 15em 206px minmax(0, 1fr); }
 }
 
-/* 论点下面：公司自己怎么说，财报里对得上的那个数。左边一格标签，右边是话和数。 */
-.argue-filing { margin: -6px 0 0; padding: 0 16px 14px; }
-.argue-filing a { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 0 9px; color: var(--ink-2); font-size: 13.5px; line-height: 1.7; }
+/* 论点下面：公司自己怎么说，财报里对得上的那个数。 */
+.argue-filing a { display: block; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
 .argue-filing a:hover { color: var(--accent); }
-.argue-filing b { justify-self: start; align-self: start; margin-top: 2px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; font-weight: 600; line-height: 1.6; }
+.argue-filing b { margin-right: 8px; color: var(--accent-ink); font-size: 12px; font-weight: 600; }
 .argue-filing small { color: var(--ink-4); font-size: 12px; white-space: nowrap; }
-.argue-en { overflow: hidden; grid-column: 2; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.argue-en { display: block; overflow: hidden; color: var(--ink-4); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 公司页「财报」：最上面打开最近一份的全文。 */
 .newest { display: flex; margin-top: 18px; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); }

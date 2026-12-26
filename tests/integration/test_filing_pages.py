@@ -217,7 +217,8 @@ def test_a_company_nobody_judged_opens_on_its_latest_filing(conn, settings, aske
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '示例雨伞'").fetchone()["id"]
     page = client.get(f"/companies/{company}").text
     assert plain(section(page, '<nav class="tabs"', "</nav>")).split("> ")[-1].split() == ["概览", "财报", "1"]
-    assert "主要由于新开了两百家门店" in section(page, 'id="fb-h"') and "现在怎么看" not in page
+    assert "主要由于新开了两百家门店" in section(page, 'id="fb-h"') and "各位作者怎么看" not in page
+    assert 'id="business"' not in page and 'class="co-map"' not in page and 'id="sources"' in page
     # 旧链接带着作者、提及深度的，照旧去文章那一页。
     assert "没有文章提到这家公司" in client.get(f"/companies/{company}?tab=articles").text
     assert "没有文章提到这家公司" in client.get(f"/companies/{company}?depth=all").text
@@ -460,7 +461,7 @@ def test_a_company_without_filings_looks_as_before(conn, settings, client):
     page = client.get(f"/companies/{company_id(conn)}").text
     assert "最近一期财报" not in page and "tab=filings" not in page
     # 没有财报的公司打开那一页，回到概览。
-    assert "现在怎么看" in client.get(f"/companies/{company_id(conn)}?tab=filings").text
+    assert "各位作者怎么看" in client.get(f"/companies/{company_id(conn)}?tab=filings").text
 
 
 # —— 文章页、财报的阅读页 ——
@@ -680,12 +681,12 @@ def test_the_overview_opens_with_what_the_company_says_of_itself(conn, client, t
     html = client.get(page).text
     assert html.index("公司自述") < html.index("最近一期财报")
     block = section(html, 'id="told-h"')
-    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED]
+    assert re.findall("<h4>(.*?)</h4>", block) == [name for name, _say in PICKED]
     assert f'<a href="/articles/{told["year"]}">2025年年度报告</a>、<a href="/articles/{told["half"]}">' in block
     assert f"{ANNUAL_WORDS} <span" in block and f"{LATER_WORDS} <span" in block and SLOGAN not in block
     assert "货不归我们，卖家直接发给买家。" in block and f'lang="en" title="{FEE_WORDS}">{FEE_WORDS}</p>' in block
     # 点开就是写着这一句的那一段。
-    link = re.search(r'href="(/articles/\d+\?chunk=(\d+)[^"]*)">\s*<h3>关掉的门店', block)
+    link = re.search(r'href="(/articles/\d+\?chunk=(\d+)[^"]*)">\s*<h4>关掉的门店', block)
     there = conn.execute(
         "SELECT body FROM article_chunks WHERE article_id = %s AND ord = %s", (told["half"], link[2])).fetchone()
     assert LATER_WORDS in there["body"]
@@ -726,7 +727,7 @@ def test_the_prospectus_speaks_too_and_a_new_talk_changes_nothing(conn, client, 
     assert len(asked) == 2 and "## 业务 › 销售渠道" in asked[1] and "## 存货为什么涨了" in asked[1]
     assert "行业概览" not in asked[1]
     block = section(client.get(page).text, 'id="told-h"')
-    assert re.search(rf'<a href="/articles/{book}\?chunk=\d+[^"]*">\s*<h3>机器人商店</h3>', block)
+    assert re.search(rf'<a href="/articles/{book}\?chunk=\d+[^"]*">\s*<h4>机器人商店</h4>', block)
     assert f'<a href="/articles/{book}">招股书（2020年12月）</a>' in block and f"/articles/{first}" not in block
     second = disclosed(
         conn, "投资者问答（2026年12月2日）", "relations", date(2026, 12, 3),
@@ -783,7 +784,7 @@ def test_the_drafts_that_were_read_are_the_ones_put_on_the_page(conn, settings, 
     assert capsys.readouterr().out == (
         f"公司自述：摆上页面 1 家：{NAME}\n论点下面的「公司说」：摆上页面 1 家：{NAME}\n"
         f"搜索里公司答的五样：摆上页面 1 家：{NAME}\n")
-    assert "关掉的门店" in client.get(page).text and beside_theses(conn, client)[0].startswith("公司说 ")
+    assert "使用费占比" in client.get(page).text and beside_theses(conn, client)[0].startswith("公司说 ")
     assert in_their_words.main([]) == 0 and len(told["asked"]) == 2  # 摆上去的就是挑好的，不再挑
     monkeypatch.setattr(in_their_words, "VERSION", in_their_words.VERSION + 1)
     assert in_their_words.main(["--promote", "--only", "words"]) == 0
@@ -804,7 +805,7 @@ def test_one_quote_can_be_taken_off_the_page(conn, client, told, monkeypatch, ca
     assert in_their_words.main(["--only", "words", *take]) == 0
     assert capsys.readouterr().out == f"公司自述：{NAME}拿掉以顾客为中心，还剩 3 处：使用费占比、关掉的门店、不压货\n"
     block = section(client.get(page).text, 'id="told-h"')
-    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED]
+    assert re.findall("<h4>(.*?)</h4>", block) == [name for name, _say in PICKED]
     before, now = conn.execute("SELECT words, stats, filings FROM filing_words ORDER BY id").fetchall()
     assert before["words"][:3] == now["words"] and before["filings"] == now["filings"]
     assert len(now["stats"]["kept"]) == 3 and now["stats"]["left"][-1]["said"] == SLOGAN
@@ -821,7 +822,7 @@ def test_drafts_lose_what_was_not_wanted_before_they_are_shown(conn, client, tol
     assert len(conn.execute("SELECT id FROM filing_words").fetchall()) == 1
     assert in_their_words.main(take) == 0 and in_their_words.main(["--promote", "--only", "words"]) == 0
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
-    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED] and SLOGAN not in block
+    assert re.findall("<h4>(.*?)</h4>", block) == [name for name, _say in PICKED] and SLOGAN not in block
 
 
 def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
@@ -853,7 +854,8 @@ def test_an_outdated_quote_gives_way_to_a_newer_one_picked_by_hand(
     assert f"公司自述：{NAME}手挑的 1 处摆上了，现在是：使用费占比、关掉的门店、使用费占比\n" in capsys.readouterr().out
     assert put("words", **{second: [*fresh, "不压货"]}) == 0
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="told-h"')
-    assert re.findall("<h3>(.*?)</h3>", block) == [name for name, _say in PICKED] and SLOGAN not in block
+    # 「关掉的门店」正好在说头一条论点，摆在它下面。
+    assert re.findall("<h4>(.*?)</h4>", block) == ["使用费占比", "不压货"] and SLOGAN not in block
     assert "货不归我们，卖家直接发给买家。" in block  # 英文的接着配上中文
     now = conn.execute("SELECT * FROM filing_words ORDER BY id DESC LIMIT 1").fetchone()
     assert [one["about"] for one in now["words"]] == [1, 2, 3]
@@ -1068,16 +1070,22 @@ def test_the_company_speaks_for_itself_under_a_thesis(conn, settings, client, to
     assert beside_theses(conn, client)[0].startswith("公司说 货不归我们，卖家直接发给买家。 2026年中期业绩公告 We do")
 
 
-def test_a_quote_shown_at_the_top_is_only_pointed_to_under_a_thesis(conn, settings, client, told, monkeypatch):
-    """同一句话页面上只摆一遍：「公司自述」摆着的，论点下面写见哪一处，点了跳到那一处。"""
+def test_a_quote_about_a_thesis_is_shown_under_it_and_nowhere_else(conn, settings, client, told, monkeypatch):
+    """同一句话页面上只摆一遍：正好在说某条论点的，从「公司自述」挪到那条论点下面；抬头只写剩下几处摘自哪几份。"""
     argued(conn, settings)
-    choosing(monkeypatch, told["asked"], *PICKED, (1, LATER_WORDS), (2, SLOGAN))
+    own = (*PICKED[:2], ("以顾客为中心", SLOGAN))
+    choosing(monkeypatch, told["asked"], *own, (1, LATER_WORDS))
     assert in_their_words.main([]) == 0
-    lines = beside_theses(conn, client)
-    assert lines[0] == "公司说 见上面「关掉的门店」" and f"公司说 {SLOGAN} 2025年年度报告" in lines
+    assert beside_theses(conn, client)[0] == f"公司说 {LATER_WORDS} 2026年中期业绩公告"
     page = client.get(f"/companies/{company_id(conn)}").text
-    assert '<a href="#told-2"><b>公司说</b>' in page and page.count(LATER_WORDS) == 1
-    assert LATER_WORDS in section(page, '<li id="told-2">', "</li>")
+    assert page.count(LATER_WORDS) == 1 and page.index(LATER_WORDS) < page.index('id="told-h"')
+    block = section(page, 'id="told-h"')
+    assert re.findall("<h4>(.*?)</h4>", block) == ["使用费占比", "以顾客为中心"]
+    assert "2025年年度报告</a>" in block and "2026年中期业绩公告" not in block
+    # 目录里「公司自述」后面写的也只是剩下的那几处。
+    listed = section(page, 'href="#told-h"', "</a>")
+    assert re.findall('class="nobr">(.*?)</span>', listed) == ["使用费占比、", "以顾客为中心"]
+    assert "关掉的门店" not in page
 
 
 def test_only_the_theses_with_a_new_title_are_paired_again(conn, settings, client, told, monkeypatch, capsys):

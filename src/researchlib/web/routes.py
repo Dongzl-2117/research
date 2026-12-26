@@ -1538,9 +1538,9 @@ def _company_tab(params, *, views: int, filings: int, report: bool = False) -> s
 
 @router.get("/companies/{company_id}")
 def company_page(request: Request, company_id: int):
-    """一家公司。分五页：报告（离线写好的一份研究报告，写好了的公司默认开它）、概览（公司在财报里怎么讲自己、最近一期
-    财报、各位作者现在怎么看、主要论点）、判断（一条一行）、文章（谁在什么时候谈它）、财报（几年的数、每一期）。没有
-    判断的，概览上只有前两块；没收财报的没有财报，没写报告的没有报告。
+    """一家公司。分五页：报告（离线写好的一份研究报告，写好了的公司默认开它）、概览（先讲生意：主要论点、公司在财报里
+    怎么讲自己，再讲最近：最近一期财报、各位作者怎么看）、判断（一条一行）、文章（谁在什么时候谈它）、财报（几年的数、
+    每一期）。没有判断的，概览上只有公司自述和财报；没收财报的没有财报，没写报告的没有报告。
 
     每一页只取自己要的数。判断、论点、财报里的数都是库里现成的，这一页不调模型、也不排队；缺的等夜间任务和手动批量补。
     """
@@ -1569,7 +1569,7 @@ def company_page(request: Request, company_id: int):
         mine = [item.id for item in grouped.get(author, [])]
         pending = count_view_pending(conn, company_id, mine) if author else pending_all
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
-        theses = thesis_map.shown(conn, company_id, items, company["name_zh"])
+        theses = company_brief.in_reading_order(thesis_map.shown(conn, company_id, items, company["name_zh"]))
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
         # 报告是 research-company-report 离线写好的，这里只读表。
         report = report_store.latest(conn, company_id)
@@ -1629,11 +1629,10 @@ def company_page(request: Request, company_id: int):
         else:
             company_brief.decorate_views(items, quote_repeats)
             filing_theses.match(theses, filings, company["name_zh"])
-            context["told"] = in_their_words.present(
-                conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
-            on_theses.match(
+            told = in_their_words.present(conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
+            context["told"] = on_theses.match(
                 conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone,
-                context["told"])
+                told)
             context["filing"] = filing_brief.overview(filings, company, zone)
             in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
