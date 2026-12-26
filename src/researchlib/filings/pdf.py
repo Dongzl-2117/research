@@ -112,13 +112,18 @@ def join_chars(chars) -> str:
             elif _LATIN.match(prev.c) and _LATIN_OPEN.match(ch.c):
                 # 安踏年报的英文名字排得紧，字母压着字母，「Amer Sports」的空格也看不出来：比字母之间宽就是
                 wide = gap > (min(_pressed(chars[at - 2:at]), _pressed(chars[at:at + 2])) + 0.05 if ch.spaced else 0.15)
-            else:
-                wide = gap > 0.45 and (ch.spaced or (prev.c < "\u2e80") != (ch.c < "\u2e80"))
+            else:  # 大号的「1」后面接小字「以消费者为导向」，是编号，也隔开
+                wide = gap > 0.45 and (ch.spaced or (prev.c < "\u2e80") != (ch.c < "\u2e80")) or (
+                    at == 1 and prev.c.isdigit() and prev.em >= 2 * ch.em > 0 and not _MEASURE.match(ch.c))
             if wide:
                 out.append(" ")
         out.append(ch.c)
         prev = ch
     return re.sub(r"[ \u00a0\u3000]+", " ", "".join(out)).strip()
+
+
+# 数后面跟着的量词、单位：前面那个数不是编号
+_MEASURE = re.compile(r"[\x00-\u2e7f月日年億亿萬万千百個个大項项家倍美港人元名位款間间座城種种次天小成分]")
 
 
 def _pressed(pair: list) -> float:
@@ -297,7 +302,8 @@ def read_page(pdf, index: int) -> Page:
                 x0, x1 = min(p[0], q[0]), max(p[0], q[0])
         elif not 0.4 * size <= em <= 2.2 * size:
             em = 0.8 * size
-        chars.append(Char(c, x0, x1, y0, y1, base, size, mid, em, bold, slant=slant, ink=ink, wide=wide))
+        spaced = bool(chars) and chars[-1].c == " " and abs(chars[-1].base - base) <= 1 and chars[-1].mid < mid
+        chars.append(Char(c, x0, x1, y0, y1, base, size, mid, em, bold, spaced, slant, ink, wide))
         seen[key] = chars[-1]
         drawn[_address(raw.FPDFText_GetTextObject(t, i))].append(chars[-1])
     hlines: list = []
@@ -1219,7 +1225,14 @@ def _words(line: Line) -> list[Seg]:
             cut[-1].append(ch)
         else:
             cut.append([ch])
-    return [_seg(chars) for chars in cut]
+    words: list[list[Char]] = []
+    for chars in cut:  # 「李　四」：两个字的姓名拉开来，和三个字的一样宽
+        if words and len(words[-1]) == len(chars) == 1 and chars[0].x0 - words[-1][0].x1 <= 1.35 * line.em and all(
+                "\u4e00" <= one.c <= "\u9fff" for one in (words[-1][0], chars[0])):
+            words[-1].append(chars[0])
+        else:
+            words.append(chars)
+    return [_seg(chars) for chars in words]
 
 
 def _band(top: float, bottom: float, lines: list[Line]) -> _Band:
@@ -2008,9 +2021,52 @@ def _one_seg(segs: list[Seg]) -> list[Seg]:
     return [Seg([c for s in segs for c in s.chars], min(s.x0 for s in segs), max(s.x1 for s in segs), text)]
 
 
+def _side_names(lines: list[Line]) -> list[Line]:
+    """一段行名左边另有一栏，竖着居中写着这一段叫什么（「技能、知识及」「专业经验」，夹在「(h) 信息管理」
+    「(i) 投资者关系」的行距里）：挪到这一段前面，写成一行。
+    只看夹在当中、比两边的行名都靠左的字，它们的当中得正好是这一段的当中。"""
+    out = list(lines)
+    k = 1
+    while k < len(out) - 1:
+        side, column = out[k], out[k - 1].x0
+        if len(side.segs) > 1 or side.x1 > column - 2 or len(side.text) > 12 or any(c.isdigit() for c in side.text):
+            k += 1
+            continue
+        first, last, names = k - 1, k, [side]
+        while first and abs(out[first - 1].x0 - column) <= 1.5:
+            first -= 1
+        while last + 1 < len(out):
+            line = out[last + 1]
+            if len(line.segs) == 1 and line.x1 <= column - 2 and abs(line.x0 - side.x0) <= 1.5:
+                if line.base - names[-1].base > 2 * side.size:
+                    break  # 隔着几行的，是另一段的名字（「美元」管两行，「港币」管两行）
+                names.append(line)
+            elif abs(line.x0 - column) > 1.5:
+                break
+            last += 1
+        rows = [line for line in out[first:last + 1] if not any(line is name for name in names)]
+        middle = sum(name.base for name in names) / len(names)
+        if len(rows) >= 4 and out[last] is rows[-1] and all(len(row.segs) > 1 for row in rows) and (
+                abs(middle - (rows[0].base + rows[-1].base) / 2) <= 0.2 * side.size
+                and all(abs(row.base - name.base) > 0.25 * side.size for row in rows for name in names)):
+            text = ""
+            for name in names:
+                text = join_text(text, name.text)
+            seg = Seg([c for name in names for c in name.segs[0].chars], side.x0, max(n.x1 for n in names), text)
+            top = rows[0]
+            half = (rows[1].base - top.base) / 2
+            side = replace(side, segs=[seg], base=top.base - half, y0=top.y0 - half, y1=top.y1 - half)
+            out[first:last + 1] = [side, *rows]
+            k = last + 1
+        else:
+            k += 1
+    return out
+
+
 def spaced_tables(lines: list[Line], left: float, right: float, rules: list) -> list:
     """把靠对齐排的表找出来。返回 [Table 或 Line]，顺序不变。"""
     out: list = []
+    lines = _side_names(lines)
     lines = _centred_rejoined(_units_rejoined(_points_rejoined(_level_rejoined(lines, left, right))), left, right)
     for line in lines:
         if len(line.segs) > 2 and _DOT.fullmatch(line.segs[0].text):
@@ -2778,11 +2834,11 @@ def _numbers_from(line: Line, left: float, right: float) -> float:
     return min((s.x0 for i, s in enumerate(line.segs) if numeric(s.text) and (i or s.x0 > near)), default=1e9)
 
 
-def _full(line: Line, first: float, others: list[float]) -> bool:
+def _full(line: Line, first: float, others: list[float], wide: float = 0.6) -> bool:
     """项目名写满了一行：和别的长项目名一样宽，或者一直写到数字跟前。"""
     end = line.segs[0].x1
     return first - end < 3 * line.size or (
-        bool(others) and abs(max(others) - end) < 2.6 * line.size and end - line.x0 > 0.6 * (first - line.x0))
+        bool(others) and abs(max(others) - end) < 2.6 * line.size and end - line.x0 > wide * (first - line.x0))
 
 
 def _longest(line: Line, first: float, others: list[float]) -> bool:
@@ -2844,12 +2900,13 @@ def _sticks_up(lines: list[Line], flags: list[bool], at: int) -> bool:
 
 def _begins_name(
     above: Line, line: Line, after: Line | None, name: str, rest: str, first: float, others: list[float],
+    hangs: bool = False,
 ) -> bool:
     """上一行没有数（above，写着 name），是这一行项目名（rest）的上半截。
 
-    after 是再下面一行；first 是数从哪里起，others 是别的项目名写到哪里。
+    after 是再下面一行；first 是数从哪里起，others 是别的项目名写到哪里。hangs：整张表只有这一行缩进得这么多。
     """
-    wraps = (_full(above, first, others) or bool(_UNFINISHED.search(name))
+    wraps = (_full(above, first, others, 0.5 if hangs else 0.6) or bool(_UNFINISHED.search(name))
              or bool(re.match(r"[及和與与的之）、，]", rest))
              # 「…损益的其他全面」「（亏损）╱收益：」；「…股权投资合伙企业」「（有限合伙）」离上一行比离下一项近
              or rest[:1] in ("（", "(") and (_longest(above, first, others) or after is not None and (
@@ -2861,6 +2918,15 @@ def _begins_name(
     inside = re.search(r"[（(][^）)]*$", name) is not None  # 「（每股面值……，」停在括号里
     return (wraps and above.page == line.page and line.base - above.base < 2.4 * line.size
             and (inside or not _AN_ITEM.match(rest) and not _heads_a_group(above, line, after)))
+
+
+def _hangs_alone(above: Line, line: Line, body: list) -> bool:
+    """「中国企业所得税及其他税收」底下缩进一格的「管辖区所得税 3,023」：整张表只有它缩进得这么多，
+    和上一行齐头的都是带数的项目。"""
+    starts = [(ln.x0, flag) for ln, flag, row in body if row[0] and ln is not line]
+    return 0.5 * line.em < line.x0 - above.x0 < 1.5 * line.em and not any(
+        abs(x - line.x0) <= 0.3 * line.em for x, _ in starts) and any(
+        flag and abs(x - above.x0) <= 0.3 * line.em for x, flag in starts)
 
 
 def _hangs_from(above: Line, last: Line, line: Line, first: float, others: list[float], near: bool) -> bool:
@@ -2970,7 +3036,7 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
                 continue
         if merged and row[0] and before[0] and not was and not any(before[1:]) and _begins_name(
                 above, line, body[at + 1][0] if flag and at + 1 < len(body) else None, before[0], row[0], first,
-                [x for x, k in ends if k != id(above)]):
+                [x for x, k in ends if k != id(above)], _hangs_alone(above, line, body)):
             row[0] = join_text(before[0], row[0])
             merged.pop()
         merged.append((line, flag, row))
@@ -3497,6 +3563,10 @@ def _over_groups(segs: list[Seg], names: list[str], cols, size: float, start: in
     最后一截可以是别的（「2025年 | 2024年 | 新業務價值變動」），管剩下的几列。
     """
     dated = [bool(_YEAR.search(s.text) or _AUDIT.fullmatch(s.text)) for s in segs]
+    # 「占本集团总额 | 占本集团总额」底下是「销售 | 采购 | 销售 | 采购」：两截一样，从头一列写起，当中落在两列之间的空里
+    again = not any(dated) and len(segs) > 1 and len({s.text for s in segs}) == 1 and not any(
+        a <= (s.x0 + s.x1) / 2 <= b for s in segs for a, b in cols)
+    dated = dated if not again else [True] * len(segs)
     count = len(segs) - (not dated[-1])
     if count < 2 or not all(dated[:count]):
         return None
@@ -3512,7 +3582,7 @@ def _over_groups(segs: list[Seg], names: list[str], cols, size: float, start: in
         if count < len(segs):
             groups.append(list(range(start + count * wide, len(cols))))
         if all(g and cols[g[0]][0] - size <= (s.x0 + s.x1) / 2 <= cols[g[-1]][1] + size
-               for s, g in zip(segs, groups, strict=True)):
+               and (not again or abs(s.x0 - cols[g[0]][0]) <= size) for s, g in zip(segs, groups, strict=True)):
             return groups
     return None
 
@@ -3665,6 +3735,7 @@ class Block:
     leads: str = ""            # 大标题后面没有字，紧跟着小标题：那个小标题（select.choose 标的）
     lead: int = 0              # 网页上段首加粗的那一整句有几个字：年报的风险一条一段，头一句就是这一条说什么
     base: float = field(default=0.0, compare=False)  # 段落末一行的基线，排这一页的先后用
+    top: float = field(default=0.0, compare=False)  # 头一行的基线
     look: Look | None = field(default=None, compare=False)  # 段落头一行印成什么样子
     span: tuple = field(default=(), compare=False)  # 左边、右边在哪里，画册页上摆方块用
     at: int = field(default=-1, compare=False)  # 整份里的第几块（ranks.filing_article 编的）
@@ -3805,6 +3876,11 @@ _MID_PHRASE = re.compile(r"[a-z]{2}|[（(][A-Za-z]{2}")  # 一行英文小写起
 _TICK_BOX = re.compile(r"[□√☑]\s*+(?:不?[适適]用|是|否|有|无|無)")  # 「□适用 √不适用」自成一行
 
 
+_CARRIED_OVER = re.compile(r"[（(]\s?[续續]\s?[)）]$")  # 「未经审计简明合并营运报表（续）」：说完了，下一行是另一条
+# 「收入增长归因于」，下一行「(i) 持续优化……」是同一句。「……任期等方面；及」是说完了的一条
+_WANTS_MORE = re.compile(r"(?:[因由基源用][于於]|包括|(?<![；;])[及和与與或])$")
+
+
 def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_size: float,
                pitch_limit: float = 2.1) -> list[Block]:
     out: list[Block] = []
@@ -3832,7 +3908,7 @@ def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_siz
         full = cur[-1].x1 >= edge(cur[-1]) - 2.2 * cur[-1].size
         note = cur[0].em < 0.85 * body_size or bool(_NOTE_MARK.match(text))
         out.append(Block("h" if level else "p", cur[0].page, text, level, None, cur[0].bold, cur[-1].page, full, note,
-                         base=cur[-1].base, look=_look(cur, left, edges[0]),
+                         base=cur[-1].base, top=cur[0].base, look=_look(cur, left, edges[0]),
                          span=(min(ln.x0 for ln in cur), max(ln.x1 for ln in cur))))
         cur.clear()
 
@@ -3866,8 +3942,13 @@ def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_siz
                 line.segs[0].chars[0].ink != prev.segs[0].chars[0].ink)
             fresh = fresh or len(cur) == 1 and indent < -4 * line.size and len(prev.text) < 25 and not re.search(
                 r"[，。、；]", prev.text)
-            fresh = fresh or bool(_TICK_BOX.match(line.text))
-            item = _ITEM.match(line.text) and not (_open(prev.text) and abs(indent) < 0.5 * line.size and len(cur) > 1)
+            fresh = fresh or bool(_TICK_BOX.match(line.text) or _CARRIED_OVER.search(prev.text))
+            # 居中的一句括号里的话折成两行：「（除股份、每股数据外，」「所有金额以千计）」
+            if len(cur) == 1 and _open_bracket(prev.text) and re.fullmatch(r"[^（(]*[)）]", line.text) and (
+                    abs(line.x0 + line.x1 - prev.x0 - prev.x1) < 2 * line.em):
+                full, fresh = True, False
+            item = _ITEM.match(line.text) and not (_open(prev.text) and abs(indent) < 0.5 * line.size and (
+                len(cur) > 1 or len(prev.text) >= 25 and _WANTS_MORE.search(prev.text)))
             weight = line.bold != prev.bold and len(prev.text) < 40 and len(cur) == 1 and not (
                 # 段首空两格、开头几句加粗，写满了没说完；下一行回到左边接着写，是同一段
                 prev.bold and prev.x1 >= edge(prev) - prev.em and _leads(prev, line, 3.2))
@@ -3880,7 +3961,7 @@ def paragraphs(lines: list[Line], left: float, edges: dict[int, float], body_siz
                 len(cur) == 1 and 0 < indent <= 3 * line.size and _ITEM.match(prev.text))
             # 自己一行的「（截至6月30日）」，话说完了
             note = len(cur) == 1 and re.fullmatch(r"[（(][^（）()]*[)）]", prev.text)
-            limit = 3.2 if full and _open(prev.text) and lined and not note else pitch_limit
+            limit = min(pitch_limit, 1.9) if note else 3.2 if full and _open(prev.text) and lined else pitch_limit
             if pitch > limit * max(prev.size, line.size) or not full or not same or fresh or item or weight or title \
                     or _spread(line) or _spread(prev):
                 flush()
@@ -4029,13 +4110,17 @@ def _runs(chars: list) -> list[_Run]:
     return out
 
 
+# 悬在段落左边的记号。括号里是数字的不算：表里的负数也这么写
+_HANGS = re.compile(r"[•●■·]|[(（](?:[a-z]|[ivx]{2,4}|[一二三四五六七八九十]{1,3})[)）]|\d{1,2}[.．]")
+
+
 def _gutters(runs: list[_Run], left: float, right: float) -> list[tuple[float, float]]:
     """可能是缝的地方：好几行正文从同一个位置起头（缝在它左边），或者写到同一个位置为止（缝在它右边）。"""
     width = right - left
     found: list[tuple[float, float]] = []
     starts = sorted(r.x0 for r in runs if r.prose and r.x0 > left + 0.2 * width)
     ends = sorted(r.x1 for r in runs if r.prose and r.x1 < right - 0.12 * width)
-    dots = [r.x0 for r in runs if r.size == 1 and r.chars[0].c in "•●■·"]
+    dots = [r.x0 for r in runs if _HANGS.fullmatch("".join(c.c for c in r.chars).strip())]
     figures = sorted(r.x1 for r in runs if not r.prose and left + 0.3 * width < r.x1 < right - 0.12 * width
                      and any(c.c.isdigit() for c in r.chars))  # 表格最右一列的数，图贴在表格右边
     for values, need, before in ((starts, 4, True), (ends, 3, False), (figures, 3, False)):
@@ -4044,9 +4129,11 @@ def _gutters(runs: list[_Run], left: float, right: float) -> list[tuple[float, f
             if group and value - group[0] > 1.5:
                 if len(group) >= need:
                     edge = min(group) if before else max(group)
-                    if before:  # 右栏每段前面有圆点，圆点也是右栏的
-                        dot = min((d for d in dots if edge - 30 < d < edge), default=edge)
-                        found += [(dot - _GAP, dot - 0.5), (edge - _GAP, edge - 0.5)]
+                    if before:  # 右栏每段前面有圆点、悬着「(iii)」，也是右栏的；「4.」底下又悬着「(a)」的，还要往左
+                        steps = [edge]
+                        while nearer := [d for d in dots if steps[-1] - 30 < d < steps[-1]]:
+                            steps.append(min(nearer))
+                        found += [(at - _GAP, at - 0.5) for at in reversed(steps)]
                     else:
                         found.append((edge + 0.5, edge + _GAP))
                     if values is figures:  # 负数的右括号、底下的注释伸到数字右边去
@@ -4221,6 +4308,21 @@ def two_columns(chars: list, tables: list[Table], rules: list) -> bool:
                for gutter in _gutters(runs, left, right))
 
 
+def _notes_below(column: list, below: list) -> list:
+    """左栏末一行是「附注：」，几条注从底下起横着写过两栏（安踏的财务概况）：跟着左栏读。
+    隔到右栏后面去，就归到了右栏末一节名下。"""
+    last = max((c.base for c in column), default=0)
+    head = [c for c in column if last - c.base <= 1.0]
+    if not re.fullmatch(r"\s*(?:附\s*)?[註注]\s*[:：]\s*", "".join(c.c for c in sorted(head, key=lambda c: c.mid))):
+        return []
+    em, end = _em(head), last
+    for run in sorted(_runs(below), key=lambda r: r.base):
+        if abs(_em(run.chars) - em) > 0.12 * em or run.base - end > 2.2 * em:
+            break
+        end = run.base
+    return [c for c in below if c.base <= end + 1.0] if end > last else []
+
+
 def zones(chars: list, tables: list[Table], rules: list, curves: list, drawn: list, depth: int = 0) -> list[list]:
     """杂志式版面的一页分成几块字，按先后读。不用分的页就是一块。贴在正文、表格旁边的图不要，图上的字记进 drawn。"""
     runs = _runs(chars)
@@ -4268,8 +4370,12 @@ def zones(chars: list, tables: list[Table], rules: list, curves: list, drawn: li
     for top, bottom in best[2]:
         parts.append([c for c in rest if c.base < top - 1.0])
         inside = [c for c in rest if top - 1.0 <= c.base <= bottom + 1.0]
-        parts += [[c for c in inside if c.mid < middle], [c for c in inside if c.mid >= middle]]
+        column = [c for c in inside if c.mid < middle]
         rest = [c for c in rest if c.base > bottom + 1.0]
+        notes = _notes_below(column, rest)
+        gone = {id(c) for c in notes}
+        rest = [c for c in rest if id(c) not in gone]
+        parts += [column, notes, [c for c in inside if c.mid >= middle]]
     parts.append(rest)
     return [zone for part in parts if any(c.c != " " for c in part)
             for zone in zones(part, tables, rules, curves, drawn, depth + 1)]
@@ -4589,6 +4695,27 @@ def _name_on_top(piece: list[_Run]) -> tuple[list[_Run], list[_Run]] | None:
     return None
 
 
+def _same_height(row: list[list[_Run]]) -> list[list[_Run]]:
+    """一排格子里上下一样高、行数一样多的那几格。"""
+    first = Counter(tuple(round(v / 2) for v in _bounds(piece)[2:]) + (len(piece),) for piece in row)
+    most, _ = first.most_common(1)[0]
+    return [piece for piece in row if tuple(round(v / 2) for v in _bounds(piece)[2:]) + (len(piece),) == most]
+
+
+def _in_their_rows(pieces: list[list[_Run]]) -> list[list[_Run]]:
+    """「自2024年起」「穆迪评级」「展望：稳定」三行，中间一行右边隔着一段写着「A3」：放回它那一行里。"""
+    out = list(pieces)
+    for piece in pieces:
+        if len(piece) != 1:
+            continue
+        level = [p for p in out if p is not piece and any(abs(r.base - piece[0].base) <= 2 for r in p)]
+        if len(level) == 1 and len({r.row for r in level[0]}) >= 3 and max(
+                r.x1 for r in level[0] if abs(r.base - piece[0].base) <= 2) < piece[0].x0:
+            level[0].append(piece[0])
+            out = [p for p in out if p is not piece]
+    return out
+
+
 def _card(number: int, runs: list[_Run], body: float) -> list[Block]:
     """一块底色里的字：头一格不带数的是这一块的名字；行列对得齐的排成表，别的一格一段。"""
     pieces = sorted(_pieces_beside(runs, body), key=lambda p: (_bounds(p)[2], _bounds(p)[0]))
@@ -4610,6 +4737,12 @@ def _card(number: int, runs: list[_Run], body: float) -> list[Block]:
     if len(rows) > 1 and len(rows[0]) == 1 and not any(
             c.c.isdigit() and c.em > 1.5 * body for r in rows[0][0] for c in r.chars):
         title = _said(rows.pop(0)[0])
+    elif len(named := [piece for row in rows for piece in row if _name_on_top(piece)]) == 1:
+        # 名字印在当中一格的头上：旁边另有「约500家单品牌店」，印得比它高（安踏的「全球化」）
+        head, rest = _name_on_top(named[0])
+        title = _said(head)
+        rows = [[rest], *(left for row in rows if (left := [p for p in row if p is not named[0]]))]
+    if title:
         out.append(Block("h", number, title, 5, last_page=number, base=base, look=Look(0, False, False, 0, False)))
     wide = max(map(len, rows))
     full = [row for row in rows if len(row) == wide]
@@ -4619,14 +4752,21 @@ def _card(number: int, runs: list[_Run], body: float) -> list[Block]:
         cells = [["", *map(_said, rows[0])], *(list(map(_said, row)) for row in full)]
         table = Table(cells, min(r.base for r in runs), base, number, 1, last_page=number)
         return [*out, Block("t", number, table=table, last_page=number, base=base)]
+    level = [group for row in rows if len(group := _same_height(row)) >= 3]
+    abreast = level[0] if len(level) == 1 else []  # 并排的几格「A 气候变化」「B 水安全」「B 森林」挨着读
+    pieces = _in_their_rows([p for row in rows for p in row])
     columns: list[list[list[_Run]]] = []
-    for piece in sorted((p for row in rows for p in row), key=lambda p: _bounds(p)[0]):
+    for piece in sorted((p for p in pieces if not any(p is one for one in abreast[1:])), key=lambda p: _bounds(p)[0]):
         if columns and _bounds(piece)[0] < max(_bounds(p)[1] for p in columns[-1]):
             columns[-1].append(piece)
         else:
             columns.append([piece])
     texts: list[str] = []
-    for text in (_said(piece) for column in columns for piece in sorted(column, key=lambda p: _bounds(p)[2])):
+    ordered = [piece for column in columns for piece in sorted(column, key=lambda p: _bounds(p)[2])]
+    if abreast:
+        at = next(k for k, piece in enumerate(ordered) if piece is abreast[0])
+        ordered[at + 1:at + 1] = abreast[1:]
+    for text in map(_said, ordered):
         if texts and re.fullmatch(r"[↑↓▲▼+-] ?[\d,.]+ ?[%％]", text) and re.match(r"[\d,.]+[^%％]*$", texts[-1]):
             texts[-1] += f" {text}"  # 「1,555亿元」「↑5.9%」
         else:
@@ -5319,18 +5459,82 @@ def _page_blocks(page: Page, tables, lines, body_size: float, pitch: float, maga
         elif (above is not None and above.kind == "h" and _COUNT.fullmatch(block.text) and not block.small
               and block.base - above.base <= 2.4 * above.look.em):
             kept[-1] = replace(above, kind="p", level=0, text=f"{above.text} {block.text}", base=block.base)
-        elif _chart(block.table) if block.kind == "t" else not any(c.isalpha() for c in block.text):
+        elif _chart(block.table) if block.kind == "t" else (
+                not any(c.isalpha() for c in block.text) and not _under_its_name(above, block)):
             page.drawn += [cell for row in block.table.rows for cell in row if cell] if block.table else [block.text]
         else:
             if block.kind == "t":
                 _name_drawn_bar(block.table, page)
             kept.append(block)
     legend = {word for piece in page.drawn for word in piece.split()}
-    drawn = [b for b in kept if b.kind == "p" and b.small and (b.text in legend or _same_word(b.text)) or (
+    scale = sum(any(c.isdigit() for c in piece) for piece in page.drawn) >= 4  # 真有一张图没收
+    drawn = [b for b, after in pairwise([*kept, None]) if (
+        b.kind == "p" and b.small and (b.text in legend or _same_word(b.text) or scale and _LEGEND.fullmatch(b.text))
+        or b.kind == "p" and scale and _ONLY_UNIT.fullmatch(b.text) and (after is None or after.kind != "t")
+        or b.kind != "t" and len(b.text) == 1 and b.look is not None and b.look.em >= 4 * body_size  # 衬在底下的大字母
         # 图的名字，图没收。没收的只有一两截的，不是图，是哪张表的表头
-        b.kind == "h" and 0 < b.look.em < 0.9 * body_size and len(page.drawn) >= 4 and not _ITEM.match(b.text))]
+        or b.kind == "h" and 0 < b.look.em < 0.9 * body_size and len(page.drawn) >= 4 and not _ITEM.match(b.text))]
     page.drawn += [block.text for block in drawn]
-    return [block for block in kept if not any(block is one for one in drawn)]
+    kept = _named_from_above([block for block in kept if not any(block is one for one in drawn)])
+    return _beside_titles(kept, body_size)
+
+
+def _beside_titles(blocks: list[Block], body_size: float) -> list[Block]:
+    """左边一栏是几条大号的小标题，每条讲的东西写在它右边，从同一高度写起
+    （安踏的「打造产业级创新生态 | 高性能防水透湿……」）：一条一条读。
+    左栏读完再读右栏，右边的话就全归到了末一条名下。"""
+    titles = [b for b in blocks if b.kind == "h" and b.span and b.top and b.look and b.look.em >= 1.4 * body_size]
+    titles = [b for b in titles if b.look.em == titles[-1].look.em and abs(b.span[0] - titles[-1].span[0]) <= 2]
+    if len(titles) < 3 or any(a.top >= b.top for a, b in pairwise(titles)):
+        return blocks
+    start = next(at for at, block in enumerate(blocks) if block is titles[0])
+    inside, em = blocks[start:], titles[0].look.em
+    if any(not b.span or not b.top for b in inside):
+        return blocks
+    edge = max(b.span[1] for b in titles)
+    lefts = [b for b in inside if b.span[0] < edge]
+    edge = max(b.span[1] for b in lefts)
+    rights = [b for b in inside if b.span[0] >= edge]
+    if len(lefts) + len(rights) != len(inside):
+        return blocks
+
+    def part(block: Block) -> int:
+        return sum(title.top - 0.9 * em <= block.top for title in titles) - 1
+
+    ends = [title.top - 0.9 * em for title in titles[1:]] + [math.inf]
+    parts = [([b for b in lefts if part(b) == k], [b for b in rights if part(b) == k]) for k in range(len(titles))]
+    if (any(part(b) < 0 or b.base > ends[part(b)] + 0.5 * em for b in inside)
+            or any(not right or right[0].top > title.top + 2.5 * em for title, (_, right) in zip(
+                titles, parts, strict=True))):
+        return blocks
+    return blocks[:start] + [block for left, right in parts for block in (*left, *right)]
+
+
+_LEGEND = re.compile(r"[^\W\d]{1,8}(?: ++[^\W\d]{1,8})++")  # 「应收账款  应付账款  存货」：图例
+
+
+def _under_its_name(above: Block | None, block: Block) -> bool:
+    """「香港联交所」底下另起一行、顶着同一条左边的「2020」，是它的代号。图上的数居中对着柱子，和上面的字不会齐着左边。"""
+    return (above is not None and above.kind != "t" and block.kind == "p" and not block.small
+            and len(above.text) <= 20 and bool(above.span) and bool(block.span)
+            and abs(above.span[0] - block.span[0]) <= 1 and 0 < block.base - above.base <= 2.4 * block.look.em)
+
+
+def _named_from_above(blocks: list[Block]) -> list[Block]:
+    """股权结构图上，一排股东里有一个印得高一些（「安踏国际」），它的持股比例和别家的排在一行：那一列没有名字，名字单独落在上面。"""
+    gone = []
+    for at, block in enumerate(blocks):
+        if block.kind != "t" or not block.table.header_rows or block.table.ruled:
+            continue
+        names, edges = block.table.rows[0], block.table.edges
+        if names.count("") != 1 or len(names) < 4 or not names[0] or len(edges) != len(names) - 1:
+            continue
+        lone = [one for one in blocks[max(0, at - 3):at] if one.kind != "t" and len(one.text) <= 12 and one.span
+                and abs(one.span[1] - edges[names.index("") - 1]) <= 4]
+        if len(lone) == 1:
+            names[names.index("")] = lone[0].text
+            gone += lone
+    return [block for block in blocks if not any(block is one for one in gone)]
 
 
 # 「50.3%」「69,100名员工」「460+家单品牌店」「1.10元/股 ↓5.2%」
@@ -5349,10 +5553,12 @@ def _name_and_figure(block: Block) -> str:
     if block.kind != "t" or block.table.ruled or len(block.table.rows) != 2 or not block.table.header_rows:
         return ""
     names, cells = block.table.rows
-    if not names[0] or any(names[1:]) or sum(map(bool, cells)) > 2 or not re.match(
-            r"(?:人民[币幣]|港[币幣元]|[约約])?\d", cells[0]):
+    said = [text for text in cells if text]
+    if sum(map(bool, names)) != 1 or not 1 <= len(said) <= 2 or not re.match(
+            r"(?:人民[币幣]|港[币幣元]|[约約])?\d", said[0]):
         return ""
-    return " ".join([names[0], *filter(None, cells)])
+    name = next(at for at, text in enumerate(names) if text)
+    return " ".join([names[name], *said]) if cells[name] is said[0] else ""  # 名字压在头一个数上面
 
 
 def _name_drawn_bar(table: Table, page: Page) -> None:
@@ -5408,9 +5614,9 @@ def _set_cards(page: Page, zoned: dict[int, list[Block]]) -> None:
             while at < len(found) and found[at].kind != "h" and not found[at].small and (
                     id(found[at]) not in line and found[at].base > row[0][3]):
                 at += 1
-        for x0, x1, _, bottom, blocks in reversed(row):
+        for x0, x1, top, bottom, blocks in reversed(row):
             for block in blocks:
-                block.base, block.span = bottom, (x0, x1)
+                block.top, block.base, block.span = top, bottom, (x0, x1)
                 line[id(block)] = number
             found[at:at] = blocks
 
@@ -5445,7 +5651,7 @@ def _zone_blocks(page: Page, tables, lines, body_size: float, pitch: float) -> l
     out: list[Block] = []
     for chunk in chunks:
         if isinstance(chunk, Table):
-            out.append(Block("t", page.number, table=chunk, last_page=page.number, base=chunk.y1,
+            out.append(Block("t", page.number, table=chunk, last_page=page.number, base=chunk.y1, top=chunk.y0,
                              span=(chunk.x0, chunk.x1)))
             continue
         run: list[Line] = []
@@ -5455,7 +5661,7 @@ def _zone_blocks(page: Page, tables, lines, body_size: float, pitch: float) -> l
                 continue
             out.extend(paragraphs(run, left, edges, body_size, pitch))
             run = []
-            out.append(Block("t", page.number, table=item, last_page=page.number, base=item.y1,
+            out.append(Block("t", page.number, table=item, last_page=page.number, base=item.y1, top=item.y0,
                              span=(item.x0, item.x1)))
         out.extend(paragraphs(run, left, edges, body_size, pitch))
     out = _titles_whole(out)

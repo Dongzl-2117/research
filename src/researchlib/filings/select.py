@@ -651,10 +651,20 @@ _UNIT_HEAD = re.compile(
 _BY_THE_BOARD = re.compile(r"公司董事会$")  # 末尾的落款，加粗印的
 
 
+# 翻了页又印一遍的小标题：「(b) 分部报告（续）」「(2) 按坏账准备计提方法分类披露 - 续」
+_AGAIN = re.compile(r"(.{2,50}?)\s*+(?:[（(]\s?[续續]\s?[）)]|[-–—－]\s?[续續])[：:]?")
+
+
 def tidy(blocks: list[Block]) -> list[Block]:
     """去掉「□适用 √不适用」、空标题、封面和落款；表前面那行「单位：元」写进表头。"""
     out: list[Block] = []
+    names: set[str] = set()  # 前面写过的短行
     for block in blocks:
+        if again := block.kind == "p" and _AGAIN.fullmatch(block.text.strip()):
+            if re.sub(r"[\s：:]", "", again[1]) in names:
+                continue
+        if block.kind != "t" and len(block.text) <= 60:
+            names.add(re.sub(r"[\s：:]", "", block.text))
         if block.kind == "h" and (_UNIT_HEAD.match(block.text.strip()) or _BY_THE_BOARD.search(block.text)):
             block = Block("p", block.page, block.text, last_page=block.last_page, at=block.at)
         if block.text.strip() == "股份代号" and block.page > 3:  # 封面以外的，是投资者信息里的一项

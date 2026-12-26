@@ -9,13 +9,16 @@ from researchlib.filings.pdf import (
     Page,
     Table,
     _apart,
+    _beside_titles,
     _card,
     _cards,
     _drop_maps,
     _explained,
     _in_zones,
     _join_cells,
+    _name_and_figure,
     _name_drawn_bar,
+    _named_from_above,
     _page_blocks,
     _runs,
     _titles_whole,
@@ -295,6 +298,129 @@ def test_a_box_goes_back_to_its_place_under_the_text_above_it():
 
 
 # ---- 垫在底下的大字 ----------------------------------------------------------------------------
+
+
+def test_a_box_may_be_named_by_a_piece_that_is_not_the_highest():
+    """名字和它的话印在左下角，右上角先有放大的「约500家」：名字还是这一块的名字，写在最前面。"""
+    inside = (text("约500家", 440, 120, 18) + text("海外单品牌店", 440, 136)
+              + text("全球化", 320, 160, 14, bold=True) + text("推进全球布局", 320, 178))
+    assert words(_card(1, _runs(inside), BODY)) == [
+        ("h", "全球化"), ("p", "推进全球布局"), ("p", "约500家 海外单品牌店")]
+
+
+def test_a_mark_printed_large_goes_back_into_its_line():
+    """「某某评级」右边隔着一段印着大号的「A3」，和它在一行上：读成「某某评级 A3」，不落到三行话后面去。"""
+    inside = (text("评级表现", 100, 95, 14, bold=True) + text("自2024年起", 100, 125) + text("某某评级", 100, 150, 18)
+              + text("A3", 240, 148.6, 21) + text("展望：稳定", 100, 168)
+              + text("乙评级", 400, 125) + text("入选指数", 400, 139))
+    assert [b.text for b in _card(1, _runs(inside), BODY)] == [
+        "评级表现", "自2024年起 某某评级 A3 展望：稳定", "乙评级 入选指数"]
+
+
+def test_marks_side_by_side_are_read_one_after_the_other():
+    """「A 气候变化 | B 水安全 | B 森林」一样高地并排，底下的话比它们靠左：三格挨着读完，再读底下的。"""
+    inside = (text("丙评级", 340, 100, 12, bold=True)
+              + text("A", 430, 140, 20) + text("气候变化", 417, 169) + text("B", 485, 140, 20)
+              + text("水安全", 476.5, 169) + text("B", 538, 140, 20) + text("森林", 534, 169)
+              + text("自2025年起连升两级", 350, 195))
+    assert [b.text for b in _card(1, _runs(inside), BODY)] == [
+        "丙评级", "A 气候变化", "B 水安全", "B 森林", "自2025年起连升两级"]
+
+
+def test_an_english_name_in_a_box_keeps_its_space():
+    """排得紧、字母压着字母的「FILA KIDS」，空格是原件上真有的一个字：读页的时候记在后一个字母上。"""
+    tight = [replace(c, x0=c.x0 - 1.2, x1=c.x1 + 1.2) for c in text("AMER SPORTS", 320, 120)]
+    at = next(k for k, c in enumerate(tight) if c.c == " ")
+    tight[at + 1] = replace(tight[at + 1], spaced=True)
+    assert [b.text for b in _card(1, _runs(tight), BODY)] == ["AMER SPORTS"]
+
+
+def test_the_number_of_a_point_stands_apart_from_its_words():
+    """大号的「1」紧挨着小字「以消费者为导向」，是编号；「3大方向」「12.9个百分点」是数，不隔开。"""
+    def beside(number, rest):
+        big = text(number, 100, 120, 30)
+        return join_chars(big + text(rest, big[-1].x1 + 2, 120))
+
+    assert [beside(*pair) for pair in (("1", "以消费者为导向"), ("3", "大方向"), ("12.9", "个百分点"))] == [
+        "1 以消费者为导向", "3大方向", "12.9个百分点"]
+
+
+def _placed(kind, words, x0, x1, top, base, em=BODY):
+    return Block(kind, 1, words, 3 if kind == "h" else 0, top=top, base=base, span=(x0, x1),
+                 look=Look(em, kind == "h", False, 0, False))
+
+
+def test_each_heading_on_the_left_is_read_with_what_stands_beside_it():
+    """左边一栏三条大号的小标题，右边一栏是它们各自讲的话，从同一高度写起：一条一条读。"""
+    names = [_placed("h", f"第{n}条战略", 40, 160, top, top, 16)
+             for n, top in (("一", 100), ("二", 200), ("三", 300))]
+    under = _placed("p", "一句引子。", 40, 180, 220, 232)
+    beside = [_placed("p", f"讲第{n}条的话。", 220, 560, top, top + 30)
+              for n, top in (("一", 98), ("一", 145), ("二", 199), ("三", 302))]
+    found = _beside_titles([*names[:2], under, names[2], *beside], BODY)
+    assert [b.text for b in found] == ["第一条战略", "讲第一条的话。", "讲第一条的话。", "第二条战略", "一句引子。",
+                                       "讲第二条的话。", "第三条战略", "讲第三条的话。"]
+    # 右边是另外一栏正文，和左边的小标题不在一个高度起头：还是读完左边读右边
+    other = [_placed("p", "另一栏的话。", 220, 560, top, top + 30) for top in (98, 150, 250, 350)]
+    page = [*names, *other]
+    assert _beside_titles(page, BODY) == page
+
+
+def _holdings(*names):
+    table = Table([["2025年", *names], ["持股比例", "52.1%", "0.3%", "42.9%"]], 100, 120, 1, 1,
+                  edges=[200, 300, 400], x0=40, x1=400)
+    return Block("t", 1, table=table, base=120, span=(40, 400))
+
+
+def test_a_shareholder_printed_higher_than_the_others_names_its_column():
+    """一排股东里有一个印得高一些，持股比例还和别家排在一行：那一列空着的名字，就是它。"""
+    above = [_placed("p", "公众股东", 60, 96, 84, 84), _placed("p", "示例控股", 362, 398, 90, 90)]
+    found = _named_from_above([*above, _holdings("王氏信托", "李氏信托", "")])
+    assert [b.text for b in found[:-1]] == ["公众股东"]
+    assert found[-1].table.rows[0] == ["2025年", "王氏信托", "李氏信托", "示例控股"]
+    # 名字都在的、上面那几个字对不上空着的那一列的，不动
+    assert len(_named_from_above([*above, _holdings("王氏信托", "李氏信托", "示例控股")])) == 3
+    assert len(_named_from_above([above[0], _holdings("王氏信托", "李氏信托", "")])) == 2
+
+
+def _on_a_chart_page(found, *drawn):
+    page = page_of(found)
+    page.drawn += drawn
+    blocks = _page_blocks(page, [], to_lines(found, 1), BODY, 2.1, True)
+    return [b.text for b in blocks], page.drawn
+
+
+def test_a_code_under_the_name_of_its_market_is_not_a_mark_on_a_chart():
+    """「某某交易所」底下另起一行、顶着同一条左边的「2020」是代号；居中对着柱子的才是图上的数。"""
+    beside = text("本公司的股份在两家交易所上市，代号写在左边，投资者可以登录公司网站查阅公告。", 220, 60)
+    kept, drawn = _on_a_chart_page(beside + text("某某交易所", 40, 100) + text("2020", 40, 114))
+    assert "2020" in kept and not drawn
+    kept, drawn = _on_a_chart_page(beside + text("某某交易所", 40, 100) + text("2020", 54, 114))
+    assert "2020" not in kept and drawn == ["2020"]
+
+
+def test_the_legend_and_the_unit_of_a_chart_go_with_it():
+    """图上的数没收，剩下的图例、「人民币亿元」和衬在底下的大字母也不留。没有图的页上，小字照留。"""
+    told = text("本集团持续优化营运资金的管理，存货周转保持在健康的水平，现金流充裕。", 40, 60)
+    left = (text("应收账款", 40, 100, 7) + text("应付账款", 100, 100, 7) + text("存货", 160, 100, 7)
+            + text("人民币亿元", 300, 130) + text("F", 400, 300, 60))
+    kept, drawn = _on_a_chart_page(told + left, "10", "20", "30", "40")
+    assert kept == [join_chars(told)]
+    assert {"人民币亿元", "F"} <= set(drawn) and any("存货" in piece for piece in drawn)
+    kept, _ = _on_a_chart_page(told + left)
+    assert any("存货" in piece for piece in kept) and "人民币亿元" in kept
+
+
+def test_a_name_over_its_figure_inside_an_empty_table_is_kept():
+    """两行的小「表」只有一个名字、一个数，名字前面空着几格：是股权图上的一家，不是没有名字的数。"""
+    def small(rows):
+        table = Table(rows, 100, 114, 1, 1, edges=[100, 200, 300], x0=40, x1=300)
+        page = page_of([])
+        return _name_and_figure(Block("t", page.number, table=table))
+
+    assert small([["", "", "某某投资"], ["", "", "0.34%*"]]) == "某某投资 0.34%*"
+    assert small([["持股"], ["42.9%"]]) == "持股 42.9%"
+    assert small([["", "某某投资"], ["0.34%", ""]]) == ""  # 名字没压在数上面
 
 
 def test_letters_printed_behind_the_text_are_not_titles():
