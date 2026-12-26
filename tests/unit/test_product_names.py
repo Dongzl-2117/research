@@ -96,6 +96,10 @@ def test_official_papers_hang_only_under_the_company_that_filed_them():
     assert [(NAMES[row.company_id], row.depth) for row in found] == [("美团", DEPTH_TITLE)]
     article["raw_meta"] = {}
     assert "字节跳动" in {NAMES[row.company_id] for row in article_mention_rows(None, article, MATCHER)}
+    # 公告的标题里写着是哪件事：别家只是带到。
+    article |= {"title": "阿里巴巴公告（2026年5月5日，分拆一块业务到香港交易所上市）",
+                "raw_meta": {"paper": "update"}}
+    assert [NAMES[row.company_id] for row in article_mention_rows(None, article, MATCHER)] == ["阿里巴巴"]
 
 
 def test_every_product_is_found_by_its_own_name():

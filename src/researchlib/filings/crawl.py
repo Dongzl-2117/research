@@ -156,8 +156,9 @@ def save_failures(conn, failures: dict[str, dict], where: str = FAILURES_KEY) ->
 
 def count(failures: dict[str, dict], key: str, title: str, exc: Exception) -> int:
     """又没成一次，返回一共几次。不是要的那一种文件，再试也一样，一次就记满。"""
-    times = MAX_ATTEMPTS if isinstance(exc, NotWanted) else _times(failures, key) + 1
-    failures[key] = {"times": times, "title": title, "why": str(exc)[:200]}
+    refused = isinstance(exc, NotWanted)
+    times = MAX_ATTEMPTS if refused else _times(failures, key) + 1
+    failures[key] = {"times": times, "title": title, "why": str(exc)[:200], **({"refused": True} if refused else {})}
     return times
 
 
@@ -203,6 +204,10 @@ class Keeper:
     def spent(self, key: str) -> bool:
         """试满次数了，或者早知道不是要的。"""
         return _times(self.failures, key) >= MAX_ATTEMPTS
+
+    def refused(self, key: str) -> bool:
+        """打开看过，不是要的。"""
+        return bool((self.failures.get(key) or {}).get("refused"))
 
     def keep(self, name: str, key: str, work: Callable[[], Kept | None]) -> None:
         """做一份：work 取下来、转好、写进库。没有可做的（最近一季没有新业绩的公司）返回 None，不算一份。"""

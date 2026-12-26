@@ -8,16 +8,19 @@ from datetime import date
 import pypdfium2 as pdfium
 import pytest
 
+import sec_pages
 from researchlib.filings import NotWanted, series
 from researchlib.filings.convert import ConvertError
 from researchlib.filings.notices import Company, ListingError
 from researchlib.filings.papers import (
     ANNUAL,
+    EIGHT_K,
     KINDS,
     PROSPECTUS,
     RELATIONS,
     UPDATE,
     find_annual,
+    find_eight_k,
     find_prospectus,
     find_relations,
     find_updates,
@@ -27,6 +30,7 @@ from researchlib.filings.papers import (
 TODAY = date(2026, 12, 24)
 HONG_KONG = Company("样本科技", "hk", "9999", "12345", date(2024, 1, 1))
 SHENZHEN = Company("样本电池", "cn", "300999", "9900001", date(2024, 1, 1))
+NEW_YORK = Company("Example", "us", "EXMP", "1", date(2026, 6, 1))
 
 
 def _blank_pdf() -> bytes:
@@ -155,7 +159,7 @@ def test_slides_are_left_out():
 @pytest.mark.parametrize("company, kinds", [
     (HONG_KONG, [ANNUAL, PROSPECTUS, UPDATE]), (SHENZHEN, [UPDATE, RELATIONS]),
     (Company("样本酒业", "cn", "600999", "9900002", date(2024, 1, 1)), [UPDATE]),  # 沪市的问答不登在巨潮这一栏
-    (Company("Sample Inc", "us", "SMPL", "1", date(2024, 1, 1)), [])])
+    (NEW_YORK, [EIGHT_K])])
 def test_each_company_is_asked_only_for_what_it_files(company, kinds):
     assert [kind.name for kind in KINDS.values() if kind.covers(company)] == kinds
 
@@ -166,3 +170,43 @@ def test_a_file_of_another_kind_is_told_from_a_broken_one():
         run(KINDS[PROSPECTUS], _blank_pdf(), "https://example.org/a.pdf")
     with pytest.raises(ConvertError):
         run(KINDS[PROSPECTUS], b"%PDF-1.7 broken", "https://example.org/a.pdf")
+
+
+def test_american_announcements_are_picked_from_the_directory():
+    """业绩、更正版、不是网页的不要。日子是美国东部时间的：香港已经是第二天，公告里说的「今天」是前一天。"""
+    rows = [
+        sec_pages.filed("8-K", "2026-12-04", "2026-12-05", "exmp-8k.htm", number=9, items="5.02,9.01",
+                        at="2026-12-05T01:30:00.000Z"),
+        sec_pages.filed("8-K", "2026-11-20", "2026-11-20", "exmp-results.htm", number=8, items="2.02,9.01"),
+        sec_pages.filed("8-K/A", "2026-11-19", "2026-11-19", "exmp-8ka.htm", number=7, items="5.02"),
+        sec_pages.filed("10-Q", "2026-09-30", "2026-11-01", "exmp-10q.htm", number=6),
+        sec_pages.filed("6-K", "2025-02-12", "2025-02-12", "exmp-6k.htm", number=5),
+        sec_pages.filed("6-K", "2025-02-11", "2025-02-11", "exmp-6k.pdf", number=4),
+        sec_pages.filed("8-K", "2024-12-20", "2024-12-20", "exmp-old.htm", number=3, items="1.01")]
+    newest, older = find_eight_k(NEW_YORK, lambda _url, _form: sec_pages.directory(rows), TODAY)
+    assert (newest.title, newest.external_id) == ("Example 公告（2026年12月4日）", "EXMP:8-k:000000000126000009")
+    assert newest.official_title == "8-K 5.02,9.01" and series(newest.title) == ("Example", "公告")
+    assert newest.url == f"{sec_pages.FOLDER}1/000000000126000009/exmp-8k.htm"
+    assert (older.title, older.official_title) == ("Example 公告（2025年2月12日）", "6-K")
+
+
+def test_an_american_announcement_is_fetched_with_its_exhibits():
+    """新闻稿是附件 99.1：主文件里只写「见附件」。合同（附件 10）、图片不取。"""
+    listing = sec_pages.directory([sec_pages.filed("8-K", "2026-12-04", "2026-12-04", "main.htm", items="8.01")])
+    paper, = find_eight_k(NEW_YORK, lambda _url, _form: listing, TODAY)
+    asked = []
+
+    def get(url, _form):
+        asked.append(url.rsplit("/", 1)[-1])
+        if url.endswith("-index.htm"):
+            return sec_pages.exhibits(
+                ("main.htm", "8-K"), ("deal.htm", "EX-10.1"), ("news.htm", "EX-99.1"), ("photo.jpg", "EX-99.2"),
+                ("letter.htm", "EX-99.3"))
+        return f"<html>{asked[-1]}</html>".encode()
+
+    payload = KINDS[EIGHT_K].gather(paper, get)
+    assert asked == ["main.htm", "0000000001-26-000001-index.htm", "news.htm", "letter.htm"]
+    assert payload == (b"<html>main.htm</html>\n<!--exhibit 99.1-->\n<html>news.htm</html>"
+                       b"\n<!--exhibit 99.3-->\n<html>letter.htm</html>")
+    with pytest.raises(ListingError):
+        KINDS[EIGHT_K].gather(paper, lambda _url, _form: b"busy")
