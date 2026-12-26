@@ -243,7 +243,7 @@ class Kind:
 
 KINDS = {kind.name: kind for kind in (
     # A 股、美股的财报收的就是年报。
-    Kind(ANNUAL, 1, lambda company: company.market == "hk", find_annual, annual.convert, annual.lead,
+    Kind(ANNUAL, 2, lambda company: company.market == "hk", find_annual, annual.convert, annual.lead,
          fresh=annual.fresh),
     Kind(PROSPECTUS, 3, lambda company: company.market == "hk", find_prospectus,
          prospectus.convert, prospectus.lead, once=True),

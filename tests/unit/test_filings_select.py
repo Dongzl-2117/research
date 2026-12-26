@@ -5,7 +5,8 @@ from collections import Counter
 import pytest
 
 from researchlib.filings.pdf import Block, Filing, Table
-from researchlib.filings.select import choose, filing_article, in_plain_chinese, leads, notes_ready, style_of, tidy
+from researchlib.filings.ranks import filing_article
+from researchlib.filings.select import choose, in_plain_chinese, leads, notes_ready, style_of, tidy
 from researchlib.filings.text import arabic_dates, plain, simplify
 
 
@@ -259,6 +260,12 @@ def test_who_prepared_the_statement_is_dropped_but_its_date_and_unit_stay():
 def test_headings_with_nothing_under_them_are_dropped():
     blocks = [head("一、甲", 3), head("二、乙", 3), para("有内容。"), head("三、丙", 3)]
     assert [block.text for block in tidy(blocks)] == ["二、乙", "有内容。"]
+
+
+def test_the_board_signing_at_the_end_is_not_a_heading():
+    blocks = [head("（三）审计报告", 3), para("第三季度报告未经审计。"), head("甲乙科技股份有限公司董事会", 4, 2),
+              para("2026年10月20日")]
+    assert [block.kind for block in tidy(blocks)] == ["h", "p", "p", "p"]
 
 
 def test_a_big_title_right_above_a_smaller_one_is_kept():

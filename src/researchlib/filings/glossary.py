@@ -430,7 +430,7 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"free cash flows?", "自由现金流"),
     (r"(?:cash (?:provided|generated|used|flows?)[^.;:]{0,20} )?operating activities|operating cash flows?",
      "经营活动现金流"),
-    (r"capital expenditures?|purchases? of property", "资本开支"),
+    (r"capital expenditures?|purchases? of property(?:(?:, plant)?,? and equipment)?", "资本开支"),
     (r"working capital", "营运资金"),
     (r"repurchas(?:e|ed|es|ing)|buy-?backs?", "回购"),
     (r"dividends?", "股息、分红"),
@@ -442,8 +442,14 @@ _TERMS: tuple[tuple[str, str], ...] = (
     (r"(?:long-term|term|short-term|total) debt|notes payable|(?:convertible|senior|fixed-rate) notes", "债务"),
     (r"short-term investments?", "短期投资"),
     (r"marketable securities", "有价证券"),
-    (r"returns? on (?:average )?(?:invested |tangible |common |stockholders[’'] |shareholders[’'] )*(?:equity|capital)"
-     r"|(?-i:ROE|ROIC|ROTCE)", "资本回报率"),
+    # 分母各不一样，一句里常连着写：摩根大通「ROE of 17% and ROTCE of 20%」。
+    (r"returns? on (?:average )?tangible (?:common )?(?:(?:stock|share|shareown)[a-z]*[’'] )?equity|(?-i:ROTCE)",
+     "有形净资产收益率"),
+    (r"returns? on (?:average )?(?:common )?(?:(?:stock|share|shareown)[a-z]*[’'] )?equity|(?-i:ROE)", "净资产收益率"),
+    (r"returns? on (?:(?:average|the|our|that) )?invested capital|(?-i:ROIC)", "投入资本回报率"),
+    (r"returns? on capital", "资本回报率"),
+    (r"returns? on (?:average )?(?:total )?assets|(?-i:ROA)", "总资产收益率"),
+    (r"returns? on investments?|(?-i:ROI)", "投资回报率"),
     # 生意
     (r"Greater China", "大中华区"),
     (r"China|Chinese", "中国"),

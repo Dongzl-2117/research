@@ -1367,6 +1367,12 @@ def test_an_item_mark_starts_a_new_paragraph(mark):
     assert _joined(_prose(texts, pitch=15)) == texts
 
 
+def test_a_line_of_tick_boxes_stands_alone():
+    """「……情况说明」正好写满一行，下一行的「□ 适用 √ 不适用」不接在后面。"""
+    texts = [SENTENCE[:30], SENTENCE[6:36], "□ 适用 √ 不适用"]
+    assert _joined(_prose(texts, pitch=15)) == [texts[0] + texts[1], texts[2]]
+
+
 def test_a_paragraph_goes_on_over_the_page_and_past_a_footnote():
     """上一页最后是脚注（字小一号），正文没说完的那段接到下一页开头。"""
     blocks = [
@@ -2152,6 +2158,22 @@ def test_a_white_rule_is_only_seen_on_a_shaded_ground():
     assert (100, 200, 300) in [tuple(round(v) for v in line) for line in page.rules]
     assert (220, 100, 300) in [tuple(round(v) for v in line) for line in page.rules]
     assert (100, 100, 300) in [tuple(round(v) for v in line) for line in page.hlines]
+
+
+def test_a_white_box_on_white_paper_is_not_a_tinted_ground():
+    """Word 排的表一格一格填白，纸上看不见。底色上的白方块看得见；高的是画册上描了花边的，也看得见。"""
+    def box(page, left, right, top, bottom, grey):
+        _fill(page, (left, top), (right, top), (right, bottom), (left, bottom), grey=grey)
+
+    def draw(page):
+        box(page, 60, 160, 100, 140, 255)
+        box(page, 60, 300, 200, 300, 210)
+        box(page, 80, 200, 220, 280, 255)
+        box(page, 60, 160, 400, 480, 255)
+
+    with pdfium.PdfDocument(_pdf([[("Revenue", 70, 120)]], draw)) as document:
+        page = read_page(document, 0)
+    assert [tuple(round(v) for v in one) for one in page.unseen] == [(60, 160, 100, 140)] and len(page.fills) == 4
 
 
 # ---- 没有人逐份看过的公司里冒出来的版面 ------------------------------------------------------

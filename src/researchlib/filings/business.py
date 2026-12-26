@@ -485,7 +485,8 @@ def empty(body: str, near: str, *, founding: bool = False) -> bool:
 
     - 三成以上是漂亮话的（「技术是我们未来成功的关键」），读完不知道它怎么做；头一句就写着具体的数的除外（「核心饮品食材
       100% 自主生产」）。
-    - 只有一句话的；一上来报数的（「截至报告期末，信用卡流通卡 9,745 万张，流通户 7,010 万户」）。
+    - 只有一句话的；一上来报数的（「截至报告期末，信用卡流通卡 9,745 万张，流通户 7,010 万户」）；一句成句的话都没有，
+      只有几行数的（「自产鞋类占总销售数量：某某牌 21.3%」）。
     - founding：招股书里报着那几年占几成的（快手 2021 年「直播收入占总收入 62.2%」），早就变了。
     """
     text = " ".join(readable.tidy(body))
@@ -494,6 +495,8 @@ def empty(body: str, near: str, *, founding: bool = False) -> bool:
     dated = founding and any(_FIGURES.search(said) and _THOSE_YEARS.search(said)
                              for said in (screen[start:end] for start, end in sentences(screen)))
     if dated or readable.measure(text) < _LINE or figure and _REPORTS.search(near):
+        return True
+    if "。" not in screen and len(_FIGURES.findall(screen)) >= 3:
         return True
     return _hollow(screen) > _EMPTY and not (figure and _hollow(near) <= _EMPTY)
 
