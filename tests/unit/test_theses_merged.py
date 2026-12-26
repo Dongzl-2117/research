@@ -46,6 +46,18 @@ def _view(ref: int, author: str, judgment: str) -> dict:
             "mechanism": "", "quote": judgment, "angles": [], "title": f"随手记 {ref}"}
 
 
+def test_a_company_with_many_judgments_shows_seven_claims_and_has_room_for_one_more():
+    """判断上千条的公司，补上早一点的题目以后有七条；都摆，还加得进一条。告诉模型的上限和这里用的是同一个数。"""
+    goods = ["酱油", "香醋", "豆瓣", "腐乳", "辣酱", "蚝油", "料酒", "芝麻", "花椒"]
+    views = [_view(10 * at + who, author, f"王府的{good}{said}") for at, good in enumerate(goods, 1)
+             for who, (author, said) in enumerate([("王小明", "涨价没人走"), ("李四", "比隔壁贵两成照样卖得动")])]
+    items = [{"title": f"王府的{good}卖得贵", "judgment": f"{good}涨价没人走",
+              "sources": _cited(support=[10 * at, 10 * at + 1])} for at, good in enumerate(goods, 1)]
+    shown = [one["title"] for one in theses.validate_theses(items, views)]
+    assert shown == [one["title"] for one in items[:8]]
+    assert f"最多 {len(shown)} 条" in theses.UPDATE
+
+
 def test_the_one_named_in_the_disagreement_stays():
     """分歧里点了名的，判断的字和论点对不上也留着：拿掉了，那句分歧就只剩一边。"""
     views = [
