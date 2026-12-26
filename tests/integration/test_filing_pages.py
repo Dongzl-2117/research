@@ -218,6 +218,7 @@ def test_a_company_nobody_judged_opens_on_its_latest_filing(conn, settings, aske
     page = client.get(f"/companies/{company}").text
     assert plain(section(page, '<nav class="tabs"', "</nav>")).split("> ")[-1].split() == ["概览", "财报", "1"]
     assert "主要由于新开了两百家门店" in section(page, 'id="fb-h"') and "各位作者怎么看" not in page
+    assert 'id="business"' not in page and 'class="co-map"' not in page and 'id="sources"' in page
     # 旧链接带着作者、提及深度的，照旧去文章那一页。
     assert "没有文章提到这家公司" in client.get(f"/companies/{company}?tab=articles").text
     assert "没有文章提到这家公司" in client.get(f"/companies/{company}?depth=all").text

@@ -129,6 +129,9 @@ def test_timeline_on_company_page(conn, settings, monkeypatch):
         # 概览：这位作者怎么看，最近的判断不用翻页就在。三页的标签上写着判断有几条。
         overview = client.get(base).text
         assert "各位作者怎么看" in overview and "腾讯的广告还有提价空间" in overview
+        # 往原文去的几条路在最后；没有论点、没有公司自述的，不出目录。
+        assert overview.index("各位作者怎么看") < overview.index('id="sources"') < overview.index("按框架搜")
+        assert 'class="co-map"' not in overview
         assert 'id="views"' not in overview and 'class="company-articles"' not in overview
         assert f'href="{base}?tab=views"' in overview and f'href="{base}?tab=articles"' in overview
         # 判断一页：一条一行，点开有理由和推翻条件，「原文」落到那一段。
@@ -148,6 +151,9 @@ def test_timeline_on_company_page(conn, settings, monkeypatch):
         assert 'id="views"' in client.get(base, params={"author": "方伟"}).text
         articles = client.get(base, params={"tab": "articles"}).text
         assert 'class="company-articles"' in articles and "谁在谈" in articles and 'id="views"' not in articles
+        # 「按框架搜」文章页也有，带着正在筛的作者。
+        framed = client.get(base, params={"tab": "articles", "author": "方伟"}).text.split("按框架搜", 1)[1]
+        assert "&amp;author=%E6%96%B9%E4%BC%9F" in framed.split("</nav>", 1)[0]
         # 接口上的「风险与反方」筛选还在。
         data = client.get(f"/api/v1/companies/{company['id']}/views", params={"views": "risk"}).json()
         assert [item["stance"] for item in data["views"]] == ["negative"]

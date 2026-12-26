@@ -1868,7 +1868,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 
 /* 按框架搜、先读这几篇 */
 .frame-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 14px; }
-.frame-row { margin: 14px 0 0; }
+.frame-row { margin: 14px 0 20px; }
 .frame-label { color: var(--ink-4); font-size: 12.5px; }
 .frame-links a { color: var(--accent-ink); }
 .frame-links a:hover { text-decoration: underline; }
