@@ -1,13 +1,13 @@
 """定期报告以外、公司自己登的官方文件：港股年报里讲生意的几章、港股招股书、港股和 A 股公司在两份财报中间登的公告、深市
-公司的投资者关系活动记录表、美股公司的逐字稿。去哪里查，叫什么名字，用哪个程序转。
+公司的投资者关系活动记录表、美股公司的逐字稿和 8-K。去哪里查，叫什么名字，用哪个程序转。
 
     python -m researchlib.filings.papers 原件.pdf 结果.json --paper prospectus --url https://…
 
 几样都写公司怎么做生意、出了什么事，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来
 发的年报里（``annual``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；公告是季度的销售、盈利预告、买卖公司、给子
-公司融资、回购、换一把手、被查被罚（港股 ``updates``，A 股 ``updates_cn``）；记录表是管理层回答投资者的追问，存货为什么
-涨、现金流为什么降（``relations``）；逐字稿是管理层在业绩电话会（``call``）、投行大会上（``talk``）当场答的，登在公司自己
-的网站（``call_sites``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
+公司融资、回购、换一把手、被查被罚（港股 ``updates``，A 股 ``updates_cn``，美股 ``updates_us``）；记录表是管理层回答投
+资者的追问，存货为什么涨、现金流为什么降（``relations``）；逐字稿是管理层在业绩电话会（``call``）、投行大会上（``talk``）
+当场答的，登在公司自己的网站（``call_sites``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
 
 再收一种，写好怎么查、怎么转，在 ``KINDS`` 里加一条：查新的、下载、入库、程序改了重转，``disclosures`` 都照这张表做。
 """
@@ -21,7 +21,7 @@ import json
 import re
 import sys
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -39,6 +39,7 @@ from researchlib.filings import (
     relations,
     updates,
     updates_cn,
+    updates_us,
 )
 from researchlib.filings.notices import (
     CNINFO,
@@ -49,15 +50,18 @@ from researchlib.filings.notices import (
     Company,
     ListingError,
     _rows,
+    _sec_folder,
+    _sec_rows,
     _titled,
+    exhibits,
     us_label,
 )
 
 Get = Callable[..., bytes]
 
 ANNUAL, PROSPECTUS, RELATIONS, CALL, TALK = "annual", "prospectus", "relations", "call", "talk"
-UPDATE = "update"
-SHANGHAI = ZoneInfo("Asia/Shanghai")
+UPDATE, EIGHT_K = "update", "8-k"
+SHANGHAI, NEW_YORK = ZoneInfo("Asia/Shanghai"), ZoneInfo("America/New_York")
 
 
 @dataclass(frozen=True)
@@ -205,6 +209,44 @@ def _name_update(paper: Paper, body_md: str) -> tuple[str, str]:
     return (updates_cn if paper.company.market == "cn" else updates).named(paper.title, body_md)
 
 
+# ---- 美股的公告 --------------------------------------------------------------------------------
+
+
+def find_eight_k(company: Company, get: Get, today: date) -> list[Paper]:
+    """美国证监会公开目录里的 8-K、6-K。目录里只写着有哪几条，说的是不是大事打开才知道；说的是哪件事，入库以后由
+    ``headlines`` 写进标题。日子是美国东部时间的：公司说「今天」，说的是那一天。"""
+    found = []
+    for row in _sec_rows(replace(company, since=ANNOUNCED_SINCE), get):
+        form, items, page = row["form"], str(row.get("items") or ""), row["primaryDocument"]
+        if (row["filingDate"] > today.isoformat() or not page.lower().endswith((".htm", ".html"))
+                or not updates_us.worth_opening(form, items)):
+            continue
+        at = datetime.fromisoformat(row["acceptanceDateTime"])
+        day = at.astimezone(NEW_YORK)
+        found.append(Paper(
+            company, f"{company.code}:{EIGHT_K}:{row['accessionNumber'].replace('-', '')}",
+            _titled(company, f"公告（{day.year}年{day.month}月{day.day}日）"), f"{form} {items}".strip(), at,
+            f"{_sec_folder(company, row)}/{page}"))
+    return found
+
+
+# 一份里最多取几个附件：再往后的是合同、照片。
+_EXHIBITS = 5
+
+
+def _with_exhibits(paper: Paper, get: Get) -> bytes:
+    """主文件，后面接上附件：新闻稿是附件 99.1，主文件里只写「见附件」。"""
+    page = get(paper.url, None)
+    if b"<html" not in page[:5000].lower():
+        raise ListingError("下来的不是网页")
+    folder = paper.url.rpartition("/")[0]
+    number = folder.rpartition("/")[2]
+    index = get(f"{folder}/{number[:10]}-{number[10:12]}-{number[12:]}-index.htm", None)
+    for one in exhibits(index, f"{folder}/")[:_EXHIBITS]:
+        page += updates_us.seam(one.number) + get(one.url, None)
+    return page
+
+
 # ---- 投资者关系活动记录表 ----------------------------------------------------------------------
 
 # 再早的不收：两三年前的一问一答，说的多半是已经过去的事。
@@ -297,6 +339,8 @@ class Kind:
     fresh: Callable[[str, str], str] | None = None  # 正文、同一期财报的正文 → 财报里没写过的
     held: Callable[[str], date | None] | None = None  # 原件 → 里面写的是哪天
     format: str = FORMAT  # raw_meta.format。「markdown」的照平常的英文文章切段、排版、译成中文
+    gather: Callable[[Paper, Get], bytes] | None = None  # 不是一个 PDF 的：怎么取齐
+    sifted: bool = False  # 光看目录分不出要不要，打开来大半不是要的，不算网站换了样子
     named: Callable[[Paper, str], tuple[str, str]] | None = None  # 看过正文以后的标题，和列表里摆的那一句
 
 
@@ -308,6 +352,8 @@ KINDS = {kind.name: kind for kind in (
          prospectus.convert, prospectus.lead, once=True),
     Kind(UPDATE, 2, lambda company: company.market in ("hk", "cn"), find_updates, _convert_update, updates.lead,
          named=_name_update),
+    Kind(EIGHT_K, 1, lambda company: company.market == "us", find_eight_k, updates_us.convert, updates_us.lead,
+         format="markdown", gather=_with_exhibits, sifted=True),
     # 沪市的不登在巨潮这一栏。
     Kind(RELATIONS, 1, lambda company: company.market == "cn" and company.code.startswith(("0", "3")), find_relations,
          relations.convert, relations.lead),

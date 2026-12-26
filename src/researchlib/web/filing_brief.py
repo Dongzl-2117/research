@@ -39,6 +39,7 @@ ABOUT = {
     "业绩电话会": "业绩电话会是管理层当场答分析师的逐字稿", "管理层访谈": "管理层访谈是高管在投行大会上说的"}
 # 公告的标题说的是哪件事：「某某公告（2026年10月27日，2026年第三季度最新业务状况）」。
 _ABOUT_WHAT = re.compile(r"日，(.+)）$")
+_ON_THE_DAY = re.compile(r"（(20\d\d)年(\d{1,2})月(\d{1,2})日")
 SAME = 0.6  # 标题占到底下那一句这么多，就是同一句话
 MOST_OF_IT = 0.5  # 早几个月的原因拿来说明后来的，那几个月差的至少有这么多
 # 占不到这么多（%）的不列；有两块占到 WORTH（%）以上才值得分开讲。
@@ -356,16 +357,17 @@ def shelf(filings: Sequence[Filing], company: Mapping, zone: str) -> dict:
 
 def announced(papers: Sequence[Paper], company: str, zone: str) -> dict | None:
     """公司页「财报」：两份财报中间公司自己登的公告，新的在前。一条写是哪件事，底下是正文里说这件事的一句；标题差不多就是
-    那一句的，不再写一遍。"""
+    那一句的，不再写一遍。哪天的照标题：美股收盘以后登的，香港已经是第二天，公告里写的「今天」是前一天。"""
     rows = []
     for one in papers:
         if _kind(one) != UPDATE:
             continue
-        about = _ABOUT_WHAT.search(one.title)
+        about, day = _ABOUT_WHAT.search(one.title), _ON_THE_DAY.search(one.title)
         name = about[1] if about else report(one, company)
         same = name in one.lead and len(name) > SAME * len(one.lead)
-        rows.append({"name": name, "href": f"/articles/{one.id}", "date": day_key(one.published_at, zone),
-                     "url": one.url, "places": [], "said": "" if same else one.lead})
+        rows.append({"name": name, "href": f"/articles/{one.id}", "url": one.url, "places": [],
+                     "date": "{}-{:0>2}-{:0>2}".format(*day.groups()) if day else day_key(one.published_at, zone),
+                     "said": "" if same else one.lead})
     return {"count": len(rows), "issues": rows[:SHOWN], "earlier": rows[SHOWN:]} if rows else None
 
 

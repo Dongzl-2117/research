@@ -195,15 +195,18 @@ def release(*, title: str = "", nth: str = "third", ended: str = "September 30",
 
 def directory(rows: list[dict], *, older: tuple[str, ...] = ()) -> bytes:
     """公开目录的一页：一列一列地排。older 是更早的那几页的文件名。"""
-    names = ("accessionNumber", "filingDate", "reportDate", "acceptanceDateTime", "form", "size", "primaryDocument")
+    names = ("accessionNumber", "filingDate", "reportDate", "acceptanceDateTime", "form", "items", "size",
+             "primaryDocument")
     page = {name: [row[name] for row in rows] for name in names}
     files = [{"name": name, "filingFrom": "2020-01-01", "filingTo": "2026-05-01"} for name in older]
     return json.dumps({"cik": "1", "filings": {"recent": page, "files": files}}).encode()
 
 
-def filed(form: str, reported: str, on: str, name: str, *, size: int = 5_000_000, number: int = 1) -> dict:
+def filed(form: str, reported: str, on: str, name: str, *, size: int = 5_000_000, number: int = 1, items: str = "",
+          at: str = "") -> dict:
     return {"accessionNumber": f"0000000001-26-{number:06d}", "filingDate": on, "reportDate": reported,
-            "acceptanceDateTime": f"{on}T20:05:00.000Z", "form": form, "size": size, "primaryDocument": name}
+            "acceptanceDateTime": at or f"{on}T20:05:00.000Z", "form": form, "items": items, "size": size,
+            "primaryDocument": name}
 
 
 def exhibits(*rows: tuple) -> bytes:

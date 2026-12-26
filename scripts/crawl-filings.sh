@@ -10,11 +10,13 @@
 # 要译的。模型不通、没有凭证不算失败，页面照旧摆英文，第二天再补。
 # 再给出了新财报的公司重挑概览头一块「公司自述」、论点下面的「公司说」、搜索里公司答的五样（research-filings-words，
 # 调模型）：三样一共一家七八美分，每样一晚最多 12 家，平常一两家。没挑成的照旧摆上一次的，也不算失败。
-# 再查财报以外的文件（research-crawl-disclosures，不调模型）：港股年报里讲生意的几章、招股书、港股公司在两份财报中间登的
-# 公告、深市公司回答投资者的记录、业绩电话会和投行大会访谈的逐字稿，转好入库，最多做 PAPERS_MINUTES 分钟。平常一晚没有几份，
-# 某一种的转换程序改过才要重转一遍。
-# 最后把新登的英文逐字稿译成中文（research-translate，调模型）：和别的新文章一样当场译，一份 7 到 10 美分，一季十五份上下，一次最多
-# SPOKEN_LIMIT 份。没译完的先摆英文，第二天接着译。
+# 再查财报以外的文件（research-crawl-disclosures，不调模型）：港股年报里讲生意的几章、招股书、公司在两份财报中间登的公告
+# （美股的是 8-K）、深市公司回答投资者的记录、业绩电话会和投行大会访谈的逐字稿，转好入库，最多做 PAPERS_MINUTES 分钟。平常
+# 一晚没有几份，某一种的转换程序改过才要重转一遍。
+# 美股的公告原文是英文，给新来的写中文标题和列表里那一句（research-filings-headlines，调模型）：一份不到 0.1 美分，一个月五
+# 份上下。排在译正文前面：标题换了译文要重认一遍。
+# 最后把新登的英文逐字稿、美股公告译成中文（research-translate，调模型）：和别的新文章一样当场译，逐字稿一份 7 到 10 美分，一
+# 季十五份上下，公告一份不到 1 美分，一次最多 SPOKEN_LIMIT 份。没译完的先摆英文，第二天接着译。
 # 财报不进「处理新文章」：不写摘要、不抽判断、不打分。见 docs/filings.md。
 #   scripts/crawl-filings.sh
 #   MAX_MINUTES=0 scripts/crawl-filings.sh   # 不限时，一次做完
@@ -42,12 +44,21 @@ pick_words() {
   esac
 }
 
+write_headlines() {
+  local rc=0
+  compose_exec app research-filings-headlines --workers 4 || rc=$?
+  case "$rc" in
+    2 | 3) echo "美股公告的中文标题这次没写成（退出码 ${rc}：余额不足或者接口不通），先摆英文，第二天再写" ;;
+    *) return "$rc" ;;
+  esac
+}
+
 translate_spoken() {
   local rc=0
   compose_exec app research-translate --source company-disclosures --limit "$SPOKEN_LIMIT" --workers 4 --fail-partial || rc=$?
   case "$rc" in
-    1) echo "有几份逐字稿没译完，先摆英文，第二天接着译" ;;
-    2) echo "逐字稿这次没译（没有凭证或者余额不足），第二天再译" ;;
+    1) echo "有几份逐字稿、美股公告没译完，先摆英文，第二天接着译" ;;
+    2) echo "逐字稿、美股公告这次没译（没有凭证或者余额不足），第二天再译" ;;
     *) return "$rc" ;;
   esac
 }
@@ -57,6 +68,7 @@ run_step "抓取、转换并入库" compose_exec app research-crawl-filings --re
 run_step "给概览上的英文原因配中文" compose_exec app research-filings-chinese
 run_step "挑公司自己的话" pick_words
 run_step "查年报、招股书、公告、投资者问答、逐字稿" compose_exec app research-crawl-disclosures --redo --max-minutes "$PAPERS_MINUTES"
-run_step "译新登的逐字稿" translate_spoken
+run_step "给美股公告写中文标题" write_headlines
+run_step "译新登的逐字稿、美股公告" translate_spoken
 
 status_ok "公司财报抓取完成"
