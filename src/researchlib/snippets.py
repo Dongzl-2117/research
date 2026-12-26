@@ -187,12 +187,17 @@ def mention_window(text: str, start_hit: int, end_hit: int, radius: int) -> tupl
 
 def mention_spans(matcher, title: str, body_text: str, ocr_text: str = "") -> tuple[str, list[tuple[int, int, int]]]:
     """公司提及在哪段文字里、在哪：先看正文，正文里没有再看图片里的字（截图帖的提及常常只在图里，
-    短正文的提及本来就连图片里的字一起算）。matcher 是只放了这家公司的 CompanyMatcher。"""
+    短正文的提及本来就连图片里的字一起算）。都没写公司名的，再找产品名（只写「抖音」的算字节跳动）。
+    matcher 是只放了这家公司的 CompanyMatcher。"""
     body = body_text or ""
-    spans = matcher.document(title, body).spans(body)
-    if spans or not (ocr_text or "").strip():
-        return body, spans
-    return ocr_text, matcher.document(title, body, ocr_text).spans(ocr_text)
+    texts = [(body, (title, body))]
+    if (ocr_text or "").strip():
+        texts.append((ocr_text, (title, body, ocr_text)))
+    for words in (matcher, matcher.products):
+        for text, seen in texts if words is not None else []:
+            if spans := words.document(*seen).spans(text):
+                return text, spans
+    return body, []
 
 
 def mention_snippet(text: str, spans: list[tuple[int, int, int]], *, radius: int = 70) -> Markup:

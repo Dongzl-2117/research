@@ -12,6 +12,8 @@ import sys
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
+from typing import NamedTuple
 
 from researchlib.filings import is_official
 from researchlib.textutil import markdown_to_text, split_frontmatter, split_markdown_sections, strip_duplicate_title
@@ -23,7 +25,7 @@ DEPTH_PASSING = "passing"
 DEPTHS = (DEPTH_TITLE, DEPTH_WHOLE, DEPTH_SECTION, DEPTH_PASSING)
 
 # 判断深度的规则改了就加一：应用启动时发现和上次重算时不一样，在后台把全部提及重算一遍。
-MENTION_RULES_VERSION = "4"
+MENTION_RULES_VERSION = "5"
 
 # 无结构正文里，达到这个次数视为整篇都在谈。
 UNSTRUCTURED_WHOLE_HITS = 3
@@ -45,6 +47,12 @@ LATIN_ONE_SECTION_SHARE = 0.8
 # 文章的主角：开头这么多句里就点了名、全篇点名最多、不少于 LATIN_WHOLE_MIN 句，也算全文。
 # 主角常用「the company」指代，按比例可能不够。
 LATIN_LEAD = 10
+
+# 只写产品名、没写公司名的文章（只写「抖音」、没写「字节跳动」）：标题里写着产品，或者通篇在讲它，才算在讲这家公司。
+# 通篇：公司名和产品名一共不少于这么多处，比哪家公司都多，而且不少于这个比例的句子在说。12-26 在正式库上列了 1,770 篇，
+# 随机读了两百来篇：标题里写着的九成真在讲它的生意，正文里顺带写到的八成在讲别家。
+PRODUCT_HITS = 5
+PRODUCT_SHARE = 0.12
 
 # 这些短英文词区分大小写，避免打进普通单词。
 CASE_SENSITIVE_LATIN = frozenset(
@@ -70,6 +78,14 @@ CASE_SENSITIVE_LATIN = frozenset(
         "Amazon",
         "Tesla",
         "Lilly",
+        # 产品名里撞普通单词的（company_seed.PRODUCTS）：蔚蓝、羊驼、短片、副驾驶、双子座。
+        "Azure",
+        "Llama",
+        "Reels",
+        "Copilot",
+        "Gemini",
+        "Optimus",
+        "Alexa",
     }
 )
 
@@ -290,6 +306,20 @@ def inside(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
     return any(low <= start and end <= high for low, high in ranges)
 
 
+class Mention(NamedTuple):
+    """一篇文章提到一家公司，article_mentions 的一行。by_product：公司名没写到、只是一带而过，靠产品名才算在讲它。"""
+
+    company_id: int
+    depth: str
+    hits: int
+    by_product: bool = False
+
+
+def company_products(company: Mapping) -> list[str]:
+    """这家公司的产品名（company_seed.PRODUCTS）。文章里只写产品名时用，读问题时不认。"""
+    return [str(word) for word in company_rules(company).get("products") or []]
+
+
 @dataclass
 class CompanyMatcher:
     companies: list[Mapping]
@@ -336,6 +366,16 @@ class CompanyMatcher:
             (fold_re, fold_lookup, True),
             (sens_re, sens_lookup, False),
         )
+
+    @cached_property
+    def products(self) -> CompanyMatcher | None:
+        """只认产品名的匹配器，一家都没有产品名就是 None。这个匹配器自己只认公司名。"""
+        rows = [
+            {"id": company["id"], "aliases": words, "alias_rules": {"exclude": company_rules(company).get("exclude")}}
+            for company in self.companies
+            if (words := company_products(company))
+        ]
+        return CompanyMatcher(rows) if rows else None
 
     def spans(self, text: str, *, blocked: frozenset = frozenset()) -> list[tuple[int, int, int]]:
         """blocked：这篇里没有佐证、不算数的 (公司 id, 别名)。由 document() 算出来。"""
@@ -611,6 +651,47 @@ def mentions_for_document(matcher: CompanyMatcher, title: str, body_md: str) -> 
     return found + [(cid, DEPTH_PASSING, count) for cid, count in compared if cid not in listed]
 
 
+def _spoken_share(text: str, company_id: int, matchers: list[CompanyMatcher | DocumentMatcher]) -> float:
+    """说到这家公司的句子占全文句子的几成。拿它举例、打比方的句子不算说到。"""
+    latin = is_latin_text(text)
+    sentences = latin_sentences(text) if latin else sentence_pieces(text)
+    aside = latin_incidental_sentence if latin else incidental_sentence
+    spoken = [
+        sentence for sentence in sentences
+        if any(company_id in matcher.count(sentence) for matcher in matchers) and not aside(sentence)
+    ]
+    return len(spoken) / max(1, len(sentences))
+
+
+def document_mentions(matcher: CompanyMatcher, title: str, body_md: str) -> list[Mention]:
+    """一篇文章该记哪几家公司：照公司名认的（mentions_for_document），加上只写了产品名的。"""
+    found = {row[0]: Mention(*row) for row in mentions_for_document(matcher, title, body_md)}
+    products = matcher.products
+    if products is None:
+        return [*found.values()]
+    _frontmatter, body = split_frontmatter(body_md)
+    text = markdown_to_text(strip_duplicate_title(body, title))
+    titled, written = products.count(title_subject(title)), products.count(text)
+    hits = {company_id: mention.hits for company_id, mention in found.items()}
+    for counts in (titled, written):
+        for company_id, count in counts.items():
+            hits[company_id] = hits.get(company_id, 0) + count
+    for company_id in {*titled, *written}:
+        named = found[company_id].depth if company_id in found else DEPTH_PASSING
+        if company_id in titled:
+            depth = DEPTH_TITLE
+        elif (
+            named == DEPTH_PASSING and hits[company_id] >= PRODUCT_HITS and hits[company_id] == max(hits.values())
+            and _spoken_share(text, company_id, [matcher.document(title, text), products]) >= PRODUCT_SHARE
+        ):
+            depth = DEPTH_WHOLE
+        else:
+            continue
+        if named != DEPTH_TITLE:
+            found[company_id] = Mention(company_id, depth, hits[company_id], named == DEPTH_PASSING)
+    return [*found.values()]
+
+
 def _chinese_mentions(
     matcher: DocumentMatcher,
     title_counts: dict[int, int],
@@ -667,7 +748,7 @@ def body_for_mentions(body_md: str, *, body_text: str = "", ocr_text: str = "") 
     return body_md
 
 
-def article_mention_rows(conn, article, matcher: CompanyMatcher) -> list[tuple[int, str, int]]:
+def article_mention_rows(conn, article, matcher: CompanyMatcher) -> list[Mention]:
     """按一篇 articles 行算出应写入的提及（含短正文 OCR）。重复稿返回空。"""
     if article is None or article["duplicate_of"]:
         return []
@@ -676,14 +757,14 @@ def article_mention_rows(conn, article, matcher: CompanyMatcher) -> list[tuple[i
         body_text=article.get("body_text") or "",
         ocr_text=article.get("ocr_text") or "",
     )
-    rows = mentions_for_document(matcher, article["title"] or "", body)
     if is_official(article.get("raw_meta")):
         # 官方文件只挂在发它的那家公司下面（标题里写着）：正文里的客户、竞品、被投公司只是带到。
-        return [row for row in rows if row[1] == "title"]
-    return rows
+        rows = [Mention(*row) for row in mentions_for_document(matcher, article["title"] or "", body)]
+        return [row for row in rows if row.depth == DEPTH_TITLE]
+    return document_mentions(matcher, article["title"] or "", body)
 
 
-def rebuild_article(conn, article_id: int, matcher: CompanyMatcher | None = None) -> list[tuple[int, str, int]]:
+def rebuild_article(conn, article_id: int, matcher: CompanyMatcher | None = None) -> list[Mention]:
     """重算单篇提及并写入。matcher 可复用，避免批量时反复加载公司表。"""
     if matcher is None:
         matcher = CompanyMatcher(load_company_rows(conn))
@@ -723,17 +804,18 @@ def rebuild_articles(conn, article_ids: list[int]) -> int:
     return done
 
 
-def replace_mentions(conn, article_id: int, rows: list[tuple[int, str, int]]) -> None:
+def replace_mentions(conn, article_id: int, rows: Iterable[tuple]) -> None:
+    """rows 是 Mention，或者只有前三项的（照公司名认的）。"""
     conn.execute("DELETE FROM article_mentions WHERE article_id = %s", (article_id,))
     if not rows:
         return
     with conn.cursor() as cur:
         cur.executemany(
             """
-            INSERT INTO article_mentions (article_id, company_id, depth, hit_count)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO article_mentions (article_id, company_id, depth, hit_count, by_product)
+            VALUES (%s, %s, %s, %s, %s)
             """,
-            [(article_id, company_id, depth, hit_count) for company_id, depth, hit_count in rows],
+            [(article_id, *Mention(*row)) for row in rows],
         )
 
 

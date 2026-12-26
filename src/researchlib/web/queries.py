@@ -11,7 +11,7 @@ from datetime import date
 
 from researchlib.author_voice import hide_from_site, not_comment_shell_sql, site_visible_sql
 from researchlib.chunks import current_chunk_sql
-from researchlib.mentions import CASE_SENSITIVE_LATIN, is_cjk_alias, latin_casefold
+from researchlib.mentions import CASE_SENSITIVE_LATIN, company_products, is_cjk_alias, latin_casefold
 from researchlib.own_words import without_reports
 from researchlib.visibility import visible_sql
 
@@ -1059,12 +1059,13 @@ _REGEX_SPECIAL = re.compile(r"([\\^$.|?*+()\[\]{}])")
 
 
 def company_regex(company: dict) -> str:
-    """这家公司的中文名、英文名、代码、别名合成一个正则，给 SQL 的 ~* 用。
+    """这家公司的中文名、英文名、代码、别名、产品名合成一个正则，给 SQL 的 ~* 用。
 
     口径和检索数公司名一样（retrieval._literal_sql）：中文按字面，英文按词边界、不分大小写；不到两个字的不要。
+    产品名也算：讲抖音怎么赚钱的那一段常常只写抖音，不写字节跳动。
     """
     forms = [company.get(field) or "" for field in ("name_zh", "name_en", "ticker")]
-    forms += list(company.get("aliases") or ())
+    forms += [*(company.get("aliases") or ()), *company_products(company)]
     parts = []
     for form in sorted({form.strip() for form in forms if len(form.strip()) >= 2}, key=lambda f: (-len(f), f)):
         escaped = _REGEX_SPECIAL.sub(r"\\\1", form)
@@ -1093,7 +1094,7 @@ def company_reading(
     from researchlib.mechanism import PROMPT_VERSION, chunk_hash_sql
 
     company = conn.execute(
-        "SELECT name_zh, name_en, ticker, aliases FROM companies WHERE id = %s", (company_id,)
+        "SELECT name_zh, name_en, ticker, aliases, alias_rules FROM companies WHERE id = %s", (company_id,)
     ).fetchone()
     pattern = company_regex(dict(company)) if company is not None else ""
     if not pattern:

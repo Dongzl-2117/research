@@ -1,5 +1,6 @@
 """一个来源里另成一栏的文章（``bylines``）：换个名字写，和这个来源别的文章分开算。公司、人和话都是编的。"""
 
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,26 @@ def test_the_column_is_not_a_second_opinion_and_its_quotes_come_last():
     assert theses.validate_theses([item | {"sources": cited[:2]}], views) == []
     other = [_view(1, "李四", views[0]["judgment"]), views[1]]
     assert len(theses.validate_theses([item | {"sources": cited[:2]}], other)) == 1
+
+
+def test_two_pieces_in_the_column_are_not_one_author_changing_their_mind():
+    """一栏里的文章不是一个人写的：一篇说好、一篇说不好，叫分歧，不叫「前后说法不一」。受访的人自己前后两样，照说。"""
+    def told(author, via=""):
+        views = [
+            _view(1, author, "王府酱油涨价没人走", "2026-10-01"),
+            _view(2, author, "王府酱油涨价，常客走了一半", "2026-11-01"),
+            _view(3, "李四", "老街坊认王府酱油，涨价也不换", "2026-09-01"),
+        ]
+        views = [view | {"via": via, "time_known": False, "published_at": datetime.fromisoformat(view["date"])}
+                 for view in views]
+        item = {"title": "王府酱油涨价没人走", "for": ["v1", "v3"], "against": ["v2"],
+                "disagreement": "v1 认为涨价没人走，因为口味；v2 认为常客走了一半，因为太贵。"}
+        [found] = theses.present({"theses": [item]}, views)
+        return found["changed_mind"], found["shifted"]
+
+    assert told("晚报") == ("晚报", ["晚报"])
+    assert told(SHOPS.name) == ("", [])
+    assert told("王小明", via=SHOPS.name) == ("王小明", ["王小明"])
 
 
 def test_the_column_keeps_its_place_and_a_guest_there_still_counts():
