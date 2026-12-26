@@ -335,13 +335,15 @@ def misplaced_slot(sources: Sequence[str], targets: Sequence[str], flagged: Sequ
     免得「都没有数字」互相对上。另一段的数这一段原文里全都有时也不拿来比：两段都写着
     January 2007，或者那一段只有 F1 这种夹在词里的数，译文对上它，同样可能只是这一段
     把 the next day 写成「第二天」、把 a thousand 写成「一千」，数字分不出是不是串了段，
-    交给待核（number_review）。只有译文对上的那一段带着这一段没有的数，才算串段。
+    交给待核（number_review）。只有译文对上的那一段带着这一段没有的数，才算串段。「最近几个月」
+    「几年」这种约数哪一段都写，也不拿来比：这一段的 in the coming months 译成「未来几个月」是对的。
     """
     from collections import Counter
 
     if not flagged:
         return None
-    hard = [hard_fact_counts(source) for source in sources]
+    hard = [Counter({fact: count for fact, count in hard_fact_counts(source).items() if "~" not in fact[1]})
+            for source in sources]
     for index in flagged:
         own = Counter(numeric_anchors(sources[index]))
         if own and own == Counter(numeric_anchors(targets[index])):

@@ -55,6 +55,7 @@ def test_only_english_sentences_are_put_into_chinese():
      "全年调整后每股利润预计 4.66 到 4.76 美元。"),
     ("She has spent more than three decades in retail.", "她做零售 30 多年。"),
     ("Acme expects to save at least $2-3 billion a year.", "预计每年至少省 20 亿到 30 亿美元。"),
+    ("She helped it grow from a $9+ billion business to a $45+ billion leader.", "从 90 多亿美元做到 450 多亿美元。"),
     ("We now have 32 billion-dollar brands.", "我们现在有 32 个年销售额 10 亿美元的牌子。"),
     ("She has added more than 10 additional billion-dollar brands.", "她添了 10 多个年销售额 10 亿美元的牌子。"),
 ])

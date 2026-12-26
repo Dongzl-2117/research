@@ -83,7 +83,8 @@ _WORD = re.compile(r"[A-Za-z]{2,}")
 _SOURCE_NUMBER = re.compile(
     r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:%|basis points|percentage points|million|billion)", re.I)
 _GLOSS = re.compile(r"〔[^〕]*+〕")
-_CHINESE_NUMBER = re.compile(r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|[万亿元美]|[港新])")
+_CHINESE_NUMBER = re.compile(
+    r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|多?[万亿元美]|[港新])")
 _HAN = re.compile("[\u4e00-\u9fff]")
 # 漏译的英文词是整个小写的，产品名（EPYC、iPhone）、网址（NIKE.com）、app 和 token 不是，名字当中的 for 也不是
 # （Gemini for Google Workspace）。
@@ -119,6 +120,8 @@ _EACH_WORTH = re.compile(
 # 译文里「4.66 到 4.76 美元」，前一个数说的也是美元。
 _BOTH_PRICES = re.compile(
     r"(?<![\d,.])(\d[\d,.]*+)(?=\s?[到至~～]\s?\d[\d,.]*+\s?((?:万亿|亿|万)?(?:美元|欧元|英镑|日元|港元|元)))")
+# 「a $9+ billion business」译成「90 多亿美元」。
+_OVER = re.compile(r"(?<=\d)\+(?=\s?(?:%|[mbtr]+illion\b))", re.I)
 # 「more than three decades」译成「30 多年」。
 _DECADES = re.compile(r"\b(two|three|four|five) decades\b", re.I)
 _IN_TWD = re.compile(r"\bNT(?=\$)")
@@ -168,7 +171,7 @@ def _in_figures(source: str) -> str:
         whole = (found[1] or "0").lower()
         return f"{int(_UP_TO_TEN.index(whole) + 1 if whole in _UP_TO_TEN else whole) + _PARTS[found[2].lower()]} "
 
-    said = _PER_DOLLAR.sub("per $1", _BOTH_ENDS.sub(r"\1 \2", source))  # 「1美元兑32.13元新台币」
+    said = _PER_DOLLAR.sub("per $1", _BOTH_ENDS.sub(r"\1 \2", _OVER.sub("", source)))  # 「1美元兑32.13元新台币」
     said = _HALF.sub(with_part, _COUPLE.sub("two ", said))
     said = _DECADES.sub(lambda found: f"{_UP_TO_TEN.index(found[1].lower()) + 1}0 years", said)
     said = _POINTS.sub(lambda found: f"{'one' if found[1] else ''} percentage points", said)

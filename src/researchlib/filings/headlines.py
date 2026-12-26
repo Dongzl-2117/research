@@ -50,8 +50,8 @@ title：说的是哪件事。
   少人。
 - 页面上已经写着公司的名字和日子：不写「{company}」，不写哪天、第几季度，不写「宣布」「公告」「关于」，不加句号、括号、
   引号。
-- 说了几件事的，写最要紧的那一件。每季都有的（派息、资本支出）和不常有的（入股别家、建厂、换人、打官司）一起说的，
-  不常有的要写进标题。
+- 说了几件事的，写最要紧的那一件。每季都有的（派息、资本支出、给自己的子公司增资）和不常有的（入股别家、建厂、换人、
+  打官司）一起说的，不常有的要写进标题；两件差不多大的（又发优先股、又远期卖股），两件都写。
 
 said：接在标题后面读的一两句话，60 到 110 个汉字。
 - 标题里写过的不再写。从事情本身说起：什么价、占多少、什么时候、什么条件，谁走、谁接、从哪天起。最要紧的数写在前面，
@@ -65,7 +65,8 @@ said：接在标题后面读的一两句话，60 到 110 个汉字。
 
 两处都要：
 - 数照着原文，换成中文的写法，不自己加减：$105 billion 是「1,050 亿美元」，$416 million 是「4.16 亿美元」，25 million
-  shares 是「2,500 万股」，4.25 GW 是「4.25 吉瓦」。位数多的留四位：US$40,926.70 million 是「409.3 亿美元」。
+  shares 是「2,500 万股」，4.25 GW 是「4.25 吉瓦」。位数多的留四位：US$40,926.70 million 是「409.3 亿美元」，
+  $622.91875 是「622.92 美元」。
 - 用平常的说法：董事长、CEO、CFO、COO、董事会、回购、可转债、认股权证、限制性股票、每股收益、晶圆厂。
 - 有通行中文名的人和公司写中文名，没有的照抄英文，人写全名，不音译。{names}
 - 不写「公司」「本集团」当主语，能省就省；不写「旨在」「助力」「赋能」「标志着」。
@@ -96,9 +97,11 @@ _NAMES = {
     "Jiazhen Zhao": "赵佳臻",
 }
 _HAN = r"[\u4e00-\u9fff]"
-# 汉字和字母、数字中间空一格，和别处的字一样；标题里拿空格断开的两截，换成逗号。
+# 汉字和字母、数字中间空一格，上千的数带逗号，和别处的字一样；标题里拿空格断开的两截，换成逗号。
 _CLOSE = re.compile(rf"(?<={_HAN})(?=[A-Za-z\d$€£¥])|(?<=[A-Za-z\d%])(?={_HAN})")
 _APART = re.compile(rf"(?<={_HAN})\s+(?={_HAN})")
+_THOUSANDS = re.compile(r"(?<![\d,.])\d{4,}(?=\s?多?\s?(?:[万亿元股份人家个名座]|[美欧日港]元|英镑))")
+_LONG = re.compile(r"\d\d\.\d{3,}")
 _NOT_IN_TITLE = re.compile(r"宣布|公告|[（）()「」《》。；]|20\d\d(?:财年|年)第[一二三四]季")
 
 
@@ -127,6 +130,8 @@ def problems(company: str, body: str, title: str, said: str) -> tuple[list[str],
             better.append(f"{name} 有 {width(text):.0f} 个字，太长，不超过 {most - 2}")
         elif width(text) < least:
             better.append(f"{name} 太短，没说清楚")
+        if found := _LONG.search(text):
+            better.append(f"{name} 里的「{found[0]}」位数太多，小数最多留两位")
     return must, better
 
 
@@ -155,6 +160,7 @@ def _read(reply: str) -> dict[str, str]:
         data = {}
     data = data if isinstance(data, dict) else {}
     title, said = (" ".join(_CLOSE.sub(" ", str(data.get(name) or "")).split()) for name in ("title", "said"))
+    title, said = (_THOUSANDS.sub(lambda found: f"{int(found[0]):,}", text) for text in (title, said))
     title, said = _APART.sub("，", title), _APART.sub("", said)
     return {"title": title.rstrip("。"), "said": f"{said.rstrip('。')}。" if said else ""}
 

@@ -166,11 +166,15 @@ def test_misplaced_slot_needs_another_source_with_hard_numbers():
         ("<p>That is why every team in F1 wants a driver like that.</p>",
          "<p>I gave it a thousand percent and won the Formula 1 World Championship.</p>",
          "<p>我付出了一千倍的努力，赢得了一级方程式世界冠军。</p>"),
+        # 邻段唯一的数是「最近几个月」；in the coming months 译成「未来几个月」，约数对上了，不是别段的话。
+        ("<p>We have driven significant change in the last few months.</p>",
+         "<p>John Doe will be leaving Acme in the coming months.</p>",
+         "<p>John Doe 将在未来几个月离开 Acme。</p>"),
     ],
-    ids=["shared-date", "numbers-in-words"],
+    ids=["shared-date", "numbers-in-words", "a-few-months"],
 )
 def test_a_neighbor_without_numbers_of_its_own_is_no_evidence_of_misplacement(neighbor, own, target):
-    """11-07 重译 23 篇时，两篇各有一段这样被判成串段、先放了英文（22254、22183）。"""
+    """11-07 重译 23 篇时，两篇各有一段这样被判成串段、先放了英文（22254、22183）；12-26 星巴克的一份公告也有。"""
     assert not pr.numbers_agree(own, target)
     assert pr.misplaced_slot([neighbor, own], ["", target], [1]) is None
 
