@@ -26,6 +26,7 @@ def filing(id_: int, title: str, end: date, span: str) -> Filing:
 
 YEAR = filing(1, "2025年年度报告", date(2025, 12, 31), "FY")
 HALF = filing(2, "2026年中期业绩公告", date(2026, 6, 30), "H1")
+OLD_YEAR = filing(4, "2020年年度报告", date(2020, 12, 31), "FY")
 QUARTER = filing(3, "2026年第三季度业绩公告", date(2026, 9, 30), "Q")
 SOLD = "我们向加盟商收取的特许权使用费只占收入的3%，其余来自向他们销售食材、包装和设备。该模式行之有效。"
 SHUT = "报告期内，两国门店数量仍有所减少，但经营质量显著改善。前两大客户分别占本年收入的22%和17%"
@@ -68,6 +69,7 @@ def test_only_chapters_about_the_business_are_read(heading, told):
     ([QUARTER, HALF, YEAR], (2, 3), [1]),
     ([YEAR], (), [1]),
     ([QUARTER, HALF], (), [3]),  # 刚上市，还没出过年报
+    ([QUARTER, HALF, OLD_YEAR], (), [3]),  # 年报早就不另发了的
     ([], (), []),
 ])
 def test_the_year_and_the_newest_one_with_something_to_say(monkeypatch, filings, short, expected):

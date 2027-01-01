@@ -5926,7 +5926,7 @@ _LEGEND = re.compile(r"[^\W\d]{1,8}(?: ++[^\W\d]{1,8})++")  # 「应收账款  �
 def _under_its_name(above: Block | None, block: Block) -> bool:
     """「香港联交所」底下另起一行、顶着同一条左边的「2020」，是它的代号。图上的数居中对着柱子，和上面的字不会齐着左边。"""
     return (above is not None and above.kind != "t" and block.kind == "p" and not block.small
-            and len(above.text) <= 20 and bool(above.span) and bool(block.span)
+            and len(above.text) <= 20 and bool(above.span) and bool(block.span) and block.look is not None
             and abs(above.span[0] - block.span[0]) <= 1 and 0 < block.base - above.base <= 2.4 * block.look.em)
 
 

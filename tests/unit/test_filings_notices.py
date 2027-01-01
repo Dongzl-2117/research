@@ -24,6 +24,7 @@ from researchlib.filings.notices import (
     hk_period,
     list_notices,
     load_companies,
+    load_since,
     release_candidates,
     release_head,
     release_period,
@@ -80,6 +81,7 @@ def test_a_title_that_names_only_the_fiscal_year_is_dated_by_when_it_came_out(ti
     ("澄清公告 - 二零二六年中期業績", "公告及通告 - [中期業績]"),
     ("中期報告 2026", "財務報表/環境、社會及管治資料 - [中期/半年度報告]"),
     ("有關2025年年報之補充公告", "公告及通告 - [末期業績 / 股份計劃]"),
+    ("截至二零二五年十二月三十一日止年度的年報 之補充資料", "公告及通告 - [末期業績]"),
     ("截至2025年12月31日止年度業績公告之澄清公告", "公告及通告 - [末期業績]"),
     ("業績公告", ANNOUNCEMENT),  # 认不出哪一期
     ("持續關連交易", "公告及通告 - [持續關連交易]"),
@@ -396,3 +398,32 @@ def test_bad_config_is_refused(tmp_path):
     path.write_text("since: 2026-01-01\ncompanies:\n" + row * 2, encoding="utf-8")
     with pytest.raises(ValueError, match="重复"):
         load_companies(path)
+
+
+def test_annual_reports_go_back_further_than_the_quarters(tmp_path):
+    path = tmp_path / "filings.yaml"
+    path.write_text(
+        "since: 2021-01-01\nquarters_since: 2026-01-01\ncompanies:\n"
+        "  - {name: 甲, market: hk, code: '00001', org: '1'}\n"
+        "  - {name: 乙, market: hk, code: '00002', org: '2', quarters_since: 2021-01-01}\n", encoding="utf-8")
+    recent, every = load_companies(path)
+    assert load_since(path) == (date(2021, 1, 1), date(2026, 1, 1))
+    site = _hk_site([
+        _hk_row("2026年中期業績公告", "中期業績", "20/08/2026 16:30", "/a.pdf"),
+        _hk_row("2025年中期業績公告", "中期業績", "20/08/2025 16:30", "/b.pdf"),
+        _hk_row("2022年度業績公告", "末期業績", "20/03/2023 16:30", "/c.pdf"),
+    ])
+    years = ["甲2026年中期业绩公告", "甲2022年全年业绩公告"]
+    assert [notice.title for notice in list_notices(recent, site, TODAY).notices] == years
+    assert len(list_notices(every, site, TODAY).notices) == 3
+
+
+def test_a_year_told_only_in_the_fourth_quarter_results_goes_back_as_far_as_the_annual_reports():
+    company = replace(HK, since=date(2021, 1, 1), quarters=date(2026, 1, 1))
+    site = _hk_site([
+        _hk_row("2023年第四季度及全年業績公告", "季度業績", "20/03/2024 16:30", "/a.pdf"),
+        _hk_row("2023年第三季度業績公告", "季度業績", "20/11/2023 16:30", "/b.pdf"),
+        _hk_row("2022年第四季度及全年業績公告", "季度業績", "20/03/2023 16:30", "/c.pdf"),
+        _hk_row("2022年度業績公告", "末期業績", "20/03/2023 16:30", "/d.pdf"),
+    ])
+    assert [notice.url.rsplit("/", 1)[1] for notice in list_notices(company, site, TODAY).notices] == ["a.pdf", "d.pdf"]

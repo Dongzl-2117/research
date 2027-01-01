@@ -6,18 +6,20 @@
 #         里设 SEC_CONTACT_EMAIL，没设就跳过这些公司。两地上市的只收一边。
 # code    股票代码。
 # org     网站内部的公司编号（港交所的 stockId、巨潮的 orgId、美国证监会的 CIK）。加公司时怎么查见 docs/filings.md。
-# since   收哪天以后的公告，不写就用下面的默认。持仓和关注的公司收得早一些。
+# since   年报收哪天以后公告的，不写就用下面的默认。讲生意的话多在年报里，收得早。
+# quarters_since  中报、季报收哪天以后公告的，不写就用下面的默认。持仓和关注的公司收得早一些。
 # year_end 财年最后一个月，不写就是 12。
 # release 只有外国公司在美国上市的要写。它们没有季报，季度业绩是附在 6-K 里的新闻稿，6-K 又什么都报：这里写业绩那一份
 #         主文件名字的正则，从公开目录里看近两年的文件名归纳。取下来还要核开头写的是不是那一季，对不上的不收。
 
-since: 2026-01-01
+since: 2021-01-01
+quarters_since: 2025-01-01
 
 companies:
   # 港股
-  - {name: 腾讯, market: hk, code: "00700", org: "7609", since: 2021-01-01}
-  - {name: 泡泡玛特, market: hk, code: "09992", org: "1000068054", since: 2021-01-01}
-  - {name: 农夫山泉, market: hk, code: "09633", org: "1000054238", since: 2021-01-01}
+  - {name: 腾讯, market: hk, code: "00700", org: "7609", quarters_since: 2021-01-01}
+  - {name: 泡泡玛特, market: hk, code: "09992", org: "1000068054", quarters_since: 2021-01-01}
+  - {name: 农夫山泉, market: hk, code: "09633", org: "1000054238", quarters_since: 2021-01-01}
   - {name: 阿里巴巴, market: hk, code: "09988", org: "1000015694", year_end: 3}
   - {name: 美团, market: hk, code: "03690", org: "198419"}
   - {name: 京东, market: hk, code: "09618", org: "1000042149"}
@@ -62,7 +64,7 @@ companies:
   - {name: 名创优品, market: hk, code: "09896", org: "1000158799"}
 
   # A 股
-  - {name: 贵州茅台, market: cn, code: "600519", org: "gssh0600519", since: 2021-01-01}
+  - {name: 贵州茅台, market: cn, code: "600519", org: "gssh0600519", quarters_since: 2021-01-01}
   - {name: 比亚迪, market: cn, code: "002594", org: "gshk0001211"}
   - {name: 宁德时代, market: cn, code: "300750", org: "GD165627"}
   - {name: 赛力斯, market: cn, code: "601127", org: "9900024265"}
@@ -91,8 +93,8 @@ companies:
   - {name: 永辉超市, market: cn, code: "601933", org: "9900016367"}
 
   # 美股
-  - {name: 拼多多, market: us, code: PDD, org: "1737806", since: 2021-01-01, release: '^tm\d+d1_6k\.htm$'}
-  - {name: 苹果, market: us, code: AAPL, org: "320193", year_end: 9, since: 2021-01-01}
+  - {name: 拼多多, market: us, code: PDD, org: "1737806", quarters_since: 2021-01-01, release: '^tm\d+d1_6k\.htm$'}
+  - {name: 苹果, market: us, code: AAPL, org: "320193", year_end: 9, quarters_since: 2021-01-01}
   - {name: 谷歌, market: us, code: GOOGL, org: "1652044"}
   - {name: Meta, market: us, code: META, org: "1326801"}
   - {name: 亚马逊, market: us, code: AMZN, org: "1018724"}

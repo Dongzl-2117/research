@@ -68,6 +68,8 @@ LATER_LEAST = 1500
 # 管理层当场说的：投资者问答、业绩电话会、访谈。读最近一份财报以前这么久的：很久没登的，说的事多半过去了。
 SPOKEN = (RELATIONS, CALL, TALK)
 RECENT = timedelta(days=300)
+# 最近一份年报比最近一份财报早这么久的，不当「最近的年报」。年报晚发的公司也差不到一年半。
+STALE = timedelta(days=550)
 # 一种最多读几份，没写的一份。投资者问答一年十来份，一份几千字，都读；访谈一份四五万字，一场多半只谈一块业务。
 # 公告说的是出了什么事，不讲生意，来一份也不重挑；重挑的时候看后来有没有变，读得到（since_the_year）。
 UP_TO = {RELATIONS: 100, TALK: 2, UPDATE: 0, EIGHT_K: 0}
@@ -354,9 +356,10 @@ def reading(conn, filings: Sequence[Filing], papers: Sequence[Paper] = ()) -> li
     """读哪几段：最近一份年报，和它以后出的最新一份有话说的；再读别的几种（UP_TO）：招股书、港股年报的几章、最近的投资
     者问答、最近一场业绩电话会和两场访谈。filings、papers 是一家公司的，新的在前（books.load、books.papers）。
 
-    同一年又有年报又有业绩公告的（拼多多、台积电），年报晚发，排在前面，用的是它。没有年报的读最新一份。
+    同一年又有年报又有业绩公告的（拼多多、台积电），年报晚发，排在前面，用的是它。没有年报的读最新一份；年报早就不出了的（网易
+    只有 2020 年那份归在年报里）也算没有。
     """
-    year = next((one for one in filings if one.span == YEAR), None)
+    year = next((one for one in filings if one.span == YEAR and filings[0].end - one.end < STALE), None)
     chosen = prose(conn, year) if year else []
     for one in filings:
         if year and one.end <= year.end:

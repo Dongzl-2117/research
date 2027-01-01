@@ -424,7 +424,7 @@ def _work(settings, source_id: str, asked: Asked, get: Get, runner, today: date 
     conn = connect(settings)
     try:
         config = load_companies(settings.filings_path)
-        since = load_since(settings.filings_path)
+        since = load_since(settings.filings_path).quarters  # 读者等着，名单别翻太久；更早的年报当晚补
         return fetch(conn, source_id, asked, config, since, get=get, runner=runner, today=today)
     finally:
         conn.close()

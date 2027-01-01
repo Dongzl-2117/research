@@ -388,6 +388,29 @@ def test_filings_join_the_results_without_pushing_articles_out(conn, site, setti
     assert set(notes) == {passage.article_id for passage in before} and 0 < len(places) <= 4
 
 
+def test_old_filings_wait_until_a_company_or_a_year_is_named(conn, site, settings):
+    """一家收了几年的年报，同一节年年差不多：没点公司、没问哪一年，只找近一年多的。招股书老的也照找。"""
+    everyone, _written, sources = _notes_and_many_filings(conn, site, settings)
+    official = retrieval.official_ids(sources)
+    filed = [row["id"] for row in conn.execute(
+        "SELECT id FROM articles WHERE source_id = %s ORDER BY published_at DESC, id", (SOURCE,))]
+    old, prospectus = set(filed[8:-1]), filed[-1]
+    conn.execute("UPDATE articles SET published_at = '2023-03-20' WHERE id = ANY(%s)", (filed[8:],))
+    conn.execute("UPDATE articles SET source_id = 'company-disclosures' WHERE id = %s", (prospectus,))
+    conn.commit()
+
+    def found(text, scope=everyone):
+        query = retrieval.analyze(conn, text, sources, company_rows=load_company_rows(conn))
+        return {row["article_id"] for row in retrieval._candidates_apart(
+            conn, query, scope, official, limit=400, enough=400)}
+
+    assert not found("存货周转天数") & old and {*filed[:8], prospectus} <= found("存货周转天数")
+    assert old <= found("2023年 存货周转天数")
+    assert old <= found("存货周转天数", replace(everyone, date_to=date(2026, 12, 31)))
+    title = conn.execute("SELECT title FROM articles WHERE id = %s", (filed[8],)).fetchone()["title"]
+    assert filed[8] in found(f"{title.split('202')[0]} 存货周转天数")
+
+
 def test_articles_and_filings_are_fetched_separately(conn, site, settings, monkeypatch):
     everyone, written, sources = _notes_and_many_filings(conn, site, settings)
     official = retrieval.official_ids(sources)
@@ -416,7 +439,7 @@ def test_articles_and_filings_are_fetched_separately(conn, site, settings, monke
         kind, vector = embeddings.column_type(conn), embeddings.literal(embed(["号仓库投产"])[0])
         notes = {row["id"] for row in conn.execute("SELECT id FROM articles WHERE source_id <> %s", (SOURCE,))}
         with conn.transaction():
-            found = retrieval._vector_lookup(conn, kind, vector, everyone, [], 8, [], official=official)
+            found = retrieval._vector_lookup(conn, kind, vector, query, everyone, [], 8, [], official=official)
         assert sum(article_id in notes for article_id, _ord in found) == 8 and len(found) == 12
         # 只找文章时，走索引就跳过财报，不用退回去把每一段的距离都算一遍。
         asked, execute = [], conn.execute

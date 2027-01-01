@@ -31,6 +31,24 @@ def figures(text: str) -> list[str]:
     return [number for number in found if "," in number or "." in number or len(number) >= 5]
 
 
+# 横着印的页，pypdfium2 把千分位和小数点排到数的后面：「4 695 ,」「0 48 .」。
+_SLID = re.compile(r"(?<!\d)\d{1,3}(?: \d{3})++(?: ,)++|(?<!\d)\d++ \d++ \.")
+
+
+def _put_back(slid: re.Match) -> str:
+    parts = slid[0].split(" ")
+    digits = [part for part in parts if part.isdigit()]
+    marks = [part for part in parts if not part.isdigit()]
+    if len(marks) != len(digits) - 1:
+        return slid[0]
+    return digits[0] + "".join(mark + more for mark, more in zip(marks, digits[1:], strict=True))
+
+
+def set_right(text: str) -> str:
+    """横着印的页，把排到后面的千分位和小数点放回数里。"""
+    return _SLID.sub(_put_back, text)
+
+
 def _squeeze(text: str) -> str:
     """格子里折成两行的数，原件上是两截：去掉空白再找。"""
     return re.sub(r"\s+", "", text.translate(_HALF))
@@ -57,7 +75,7 @@ def pages_of(source, filing) -> dict[int, str]:
     try:
         for index in range(len(pdf)):
             if index + 1 not in skipped:
-                raw[index + 1] = pdf[index].get_textpage().get_text_range()
+                raw[index + 1] = set_right(pdf[index].get_textpage().get_text_range())
     finally:
         pdf.close()
     return raw

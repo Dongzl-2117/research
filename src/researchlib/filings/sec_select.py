@@ -71,7 +71,9 @@ _INCOME = re.compile(
 _NOTES = re.compile(  # 前面有时写着公司名：「INTUIT INC. NOTES TO CONSOLIDATED FINANCIAL STATEMENTS」
     r"(?:(?!see\b|the\b|refer\b)[A-Z][\w.&’', ]{0,60} )??notes? to (?:the )?"
     r"(?:unaudited |condensed |interim |consolidated )*(?:financial statements|consolidated)", re.I)
-_NOTE = re.compile(r"(?:note\s*)?[(（]?(\d{1,2})[)）]?\s*[.:–—-]*\s*(?=[A-Z])", re.I)
+# IBM 的附注编的是字母：「NOTE A. SIGNIFICANT ACCOUNTING POLICIES」。
+_NOTE = re.compile(
+    r"(?:note\s*)?[(（]?(\d{1,2})[)）]?\s*[.:–—-]*\s*(?=[A-Z])|note\s+(?P<letter>[A-Z])[.:]\s*(?=[A-Z])", re.I)
 
 # 附注里只要这些：收入怎么来的、分部、周转、折旧的家底、报表各行的明细、花在哪（回购、并购）。
 _NOTE_IN = re.compile(_any(
@@ -125,12 +127,13 @@ _ENDS = re.compile(_any(
     "report of independent", "reports? of management", "management[’']s (?:annual )?report", "signatures?$",
     r"exhibits?\b", "index to", "glossary", "form 10-[kq] (?:summary|cross)", r"schedule i\b",
     "supplemental financial (?:data|information)$", "selected quarterly"), re.I)
+_MEANS = re.compile("glossary", re.I)
 _BY_ITEMS = 6  # 标题里有这么多个「Item 几」的，章按 Item 分
 
 
 def _title(text: str) -> str:
-    """去掉「PART II」「Item 7.」和末尾的「(Continued)」、句号。"""
-    return _CONTINUED.sub("", text[_LEAD.match(text).end():]).strip(" .")
+    """去掉「PART II」「Item 7.」和末尾的「(Continued)」、句号、冒号。"""
+    return _CONTINUED.sub("", text[_LEAD.match(text).end():]).strip(" .:")
 
 
 def _is_numbered(text: str) -> bool:
@@ -184,6 +187,7 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
     stack: list[_Inside] = []
     path: list[_Over] = []
     notes = numbered = False  # 到附注了没有，附注开始编号了没有
+    opened = False  # 上一个标题就是经营讨论的章名
     picked = Picked([])
     blocks, statements = _name_statements(_whole_titles(blocks), whole)
     titles = [block.text for block in blocks if block.kind == "h"]
@@ -203,10 +207,14 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
             title = _title(block.text)
             if unnamed and chapter == "drop" and _MDA_BEGINS.match(title):
                 found = "mda"
+            if _ITEM.match(block.text) and len(title) == 1:
+                found = None  # 丰田在 4.A 里引了一行「Item 4. A. 4. The important events …」，后面照旧
             local = False  # 只是一个小标题：它底下的不要，后面的照旧
             if found in ("drop", "business") and (by_items or notes) and not (
                     _is_numbered(block.text) or _ENDS.match(title)):
                 found, local = None, found == "drop" and chapter != "risks"
+            if found == "drop" and by_items and chapter == "mda" and _MEANS.match(title) and opened:
+                found, local = None, True  # 经营讨论开头先解释几个叫法（爱彼迎），后面接着讲
             if found == "risks" and not (yearly and (
                     _is_numbered(block.text) or chapter == "drop" or not by_items and chapter != "risks")):
                 found = "drop" if _is_numbered(block.text) else None
@@ -214,7 +222,8 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
                 found = "drop"  # 不按 Item 排的，下一个一样大的标题就是下一章（阿斯麦的「Information security」）
             if _NOTES.match(title):
                 found, notes, numbered = "statements", True, False
-            elif _NOTE.match(title) and (notes or chapter == "statements" and _NOTE.match(title)[1] == "1"):
+            elif (note := _NOTE.match(title)) and (
+                    notes or chapter == "statements" and (note[1] or note["letter"].upper()) in ("1", "A")):
                 notes = numbered = True  # 有的公司不写「Notes to …」，报表后面直接是「NOTE 1.」
             elif id(block) in statements or (
                     _STATEMENT.match(title) and not (notes and numbered) and (chapter != "mda" or block.level <= 3)):
@@ -233,7 +242,7 @@ def choose(blocks: list[Block], whole: bool) -> Picked:
                     stack.pop()
                 above = stack[-1].state if stack else (DROP if chapter == "drop" else KEEP)
                 stack.append(_Inside(block.level, DROP if local else _state(title, block, chapter, above, notes)))
-            state = stack[-1].state
+            state, opened = stack[-1].state, begins == "mda"
             picked.titles.append([state == KEEP, block.level, block.page, block.text, 0])
             # 审计报告夹在「Item 8」和报表中间，报表照样归「Item 8」管
             block = replace(block, level=2) if begins == "drop" else _nested(path, block, begins)
@@ -323,8 +332,8 @@ def _is_risk(text: str) -> bool:
 def _state(title: str, block: Block, chapter: str, above: str, notes: bool) -> str:
     if chapter == "drop":
         return DROP
-    if notes and _NOTE.match(title) and block.level <= 3:
-        name = title[_NOTE.match(title).end():]
+    if notes and (note := _NOTE.match(title)) and (block.level <= 3 or note["letter"]):
+        name = title[note.end():]
         return KEEP if _NOTE_IN.search(name) and not _NOTE_OUT.search(name) else DROP
     if above == DROP:
         return DROP

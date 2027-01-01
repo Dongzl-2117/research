@@ -165,6 +165,36 @@ def test_a_report_without_numbered_chapters_is_divided_by_its_big_titles():
     assert kept(named) == ["客户 10 亿户。", "各位股东。"]
 
 
+def test_a_report_whose_chapters_are_only_big_titles():
+    """顺丰 2020 年报：大标题不写「第几节」，也没比小标题大一级。"""
+    blocks = [
+        head("公司简介和主要财务指标"), head("二、联系方式", 4), para("电话。"),
+        head("公司业务概要"), head("（一）主要业务", 4), para("送快递。"),
+        head("经营情况讨论与分析"), head("（一）整体财务表现", 4), para("收入增长 12%。"),
+        head("重要事项"), para("无重大诉讼。"),
+    ]
+    assert kept(blocks) == ["送快递。", "收入增长 12%。"]
+    both = [head("公司简介及业务概要"), para("造汽车。"), head("公司治理"), para("开会三次。")]
+    assert kept(both) == ["造汽车。"]
+
+
+def test_a_product_named_environment_is_not_the_environment_chapter():
+    """格力 2024 年报「环境电器」以后的半章，以前都算成了「环境和社会责任」。"""
+    blocks = [head("第三节 管理层讨论与分析", 2), head("四、主营业务分析"), head("热水器", 2), para("热水器卖得好。"),
+              head("环境电器", 2), para("净化器。"), head("五、未来发展的展望"), para("明年。"),
+              head("环境和社会责任", 2), para("捐款。")]
+    assert kept(blocks) == ["热水器卖得好。", "净化器。", "明年。"]
+
+
+def test_a_small_title_inside_a_dropped_item_does_not_outlive_it():
+    """招行年报：「3.7.3 ……坏账准备的计提情况」里的小标题，以前把后面的 3.8、3.9 一起带走了。"""
+    blocks = [head("管理层讨论与分析", 2), head("3.7 其他财务信息", 5), head("3.7.3 应收利息及坏账准备的计提情况", 5),
+              head("应收利息情况", 3), para("利息若干。"), head("其他应收款坏账准备的提取情况", 3), para("准备若干。"),
+              head("3.7.4 现金流量情况", 5), para("流入若干。"), head("3.8 发展战略实施情况", 5),
+              para("做大财富管理。")]
+    assert kept(blocks) == ["利息若干。", "流入若干。", "做大财富管理。"]
+
+
 # ---- 港股业绩公告：默认都要，去掉格式文字 ----------------------------------------------------
 
 
