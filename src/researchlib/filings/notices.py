@@ -285,7 +285,7 @@ def list_hk(company: Company, get: Get, today: date) -> Listing:
             continue
         end, span, both = found
         listing.notices.append(Notice(
-            company, end, span, f"{company.name}{_label(end, span, company.year_end, both)}业绩公告", title,
+            company, end, span, _titled(company, f"{_label(end, span, company.year_end, both)}业绩公告"), title,
             published, urljoin(HKEX, link),
         ))
     return _one_per_period(listing)
@@ -347,7 +347,7 @@ def list_cn(company: Company, get: Get, today: date) -> Listing:
             quarter = "一" if end.month == 3 else "三"
             kind = {YEAR: "年年度报告", HALF: "年半年度报告", QUARTER: f"年第{quarter}季度报告"}
             notice = Notice(
-                company, end, span, f"{company.name}{end.year}{kind[span]}", title,
+                company, end, span, _titled(company, f"{end.year}{kind[span]}"), title,
                 datetime.fromtimestamp(stamp / 1000, UTC), urljoin(CNINFO_FILES, link),
             )
             if body_only:

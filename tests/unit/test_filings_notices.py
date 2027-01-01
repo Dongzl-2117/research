@@ -18,6 +18,7 @@ from researchlib.filings.notices import (
     YEAR,
     Company,
     ListingError,
+    _titled,
     cn_period,
     exhibit,
     hk_period,
@@ -368,7 +369,9 @@ def test_companies_in_the_config_are_all_readable():
     codes = {"hk": r"\d{5}", "cn": r"\d{6}", "us": r"[A-Z.]{1,5}"}
     assert all(re.fullmatch(codes[company.market], company.code) for company in companies)
     assert next(company for company in companies if company.name == "阿里巴巴").year_end == 3
-    assert {company.name for company in companies if company.release} == {"拼多多", "台积电", "阿斯麦"}
+    assert {company.name for company in companies if company.release} == {
+        "拼多多", "台积电", "阿斯麦", "Spotify", "Arm", "唯品会", "瑞幸咖啡", "霸王茶姬", "亚朵", "逸仙电商", "法拉利",
+    }
 
 
 def test_every_filing_lands_on_its_own_company_page():
@@ -376,7 +379,7 @@ def test_every_filing_lands_on_its_own_company_page():
     seeds = [{**seed._asdict(), "id": number} for number, seed in enumerate(SEEDS)]
     matcher, names = CompanyMatcher(seeds), {row["id"]: row["name_zh"] for row in seeds}
     for company in load_companies(ROOT / "config" / "filings.yaml"):
-        title = company.name + "2026年中期业绩公告"
+        title = _titled(company, "2026年中期业绩公告")
         if company.market == "us":
             row = sec_pages.filed("10-K", "2026-09-30", "2026-10-30", "x.htm")
             title = list_notices(company, _directory(company, row), TODAY).notices[0].title
