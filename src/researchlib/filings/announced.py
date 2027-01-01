@@ -18,12 +18,13 @@ WHAT = re.compile(r"公告（20\d\d年\d+月\d+日，(?P<what>.*)）$", re.S)
 class Event:
     asked: re.Pattern
     told: re.Pattern
+    in_books: bool = False  # 一共多少，财报里报着：「伯克希尔回购了多少股票」
     deep: bool = False  # 标题不写、头一句里写着的也算：茅台调出厂价，标题写的是零售多少钱一瓶
     alone: bool = False  # 问题里只写了这件事（「耐克裁员」）也算；「微软收购」没说收购谁，不算
 
 
-def _event(asked: str, told: str, *, alone: bool = False, deep: bool = False) -> Event:
-    return Event(re.compile(asked, re.I), re.compile(told, re.I), deep, alone)
+def _event(asked: str, told: str, *, alone: bool = False, deep: bool = False, in_books: bool = False) -> Event:
+    return Event(re.compile(asked, re.I), re.compile(told, re.I), in_books, deep, alone)
 
 
 EVENTS = (
@@ -39,12 +40,12 @@ EVENTS = (
     _event("薪酬|薪水|奖励|激励|多少股票", "奖励|激励|限制性股票"),
     _event("减持|卖.{0,2}股票|抛售|套现", "减持|出售|转让股份|卖出", alone=True),
     _event("增持|加仓|买入", "增持|增加持股|自己买", alone=True),
-    _event("回购", "回购|购回", alone=True),
-    _event("分红|派息|股息", "股息", alone=True),
+    _event("回购", "回购|购回", alone=True, in_books=True),
+    _event("分红|派息|股息", "股息|分红", alone=True, in_books=True),
     _event("拆股|一股拆", "一股拆", alone=True),
     _event("增发|发债|可转债|优先股|发.{0,2}股票", "增发|可转债|可转换|优先股", alone=True),
     _event("捐", "捐", alone=True),
-    _event("被?裁[员了掉]", "裁|遣散", alone=True),
+    _event("被?裁[员了掉]", "(?<![总制])裁|遣散", alone=True),
     _event("关店|闭店|关了", "关店|关掉", alone=True),
     _event("出厂价|合同价", "合同价由|出厂价", alone=True, deep=True),
     _event("提价|涨价|零售价", "价由.*调整为|提价", alone=True),
@@ -162,6 +163,8 @@ def find(said: str, groups: Sequence[Sequence[str]], papers: Iterable[dict], *, 
     for event in EVENTS:
         if not event.asked.search(said):
             continue
+        if event.in_books and _MONEY.search(said):
+            continue
         words = _left(groups, event.asked) + ([(part,)] if part else [])
         if not words and not event.alone:
             continue
@@ -200,7 +203,7 @@ def _names(post: re.Pattern, left: bool) -> re.Pattern:
 _ENGLISH = re.compile(r"(?:[^.\n]|\.(?!\s))+(?:\.|$)", re.M)
 _SENTENCE = re.compile(r"[^。！？\n]+[。！？]?[”’」]?")
 # 接着上文说的、介绍是家什么公司的，单摆出来不知道出了什么事。
-_MIDWAY = re.compile("兹|.{0,24}(?:为一家|是一家|主要从事)|这|该|此|本次|截至|其中|如此前|因此")
+_MIDWAY = re.compile("兹|[（(]|.{0,24}(?:为一家|是一家|主要从事)|这|该|此|本次|截至|其中|如此前|因此")
 READ = 6  # 只看头几块：后面是高管履历、免责的话
 
 

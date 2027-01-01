@@ -51,6 +51,7 @@ def test_the_title_says_what_happened(said, groups, title, leads):
     ("新董事长是谁", ["董事长"]),  # 换的是母公司的
     ("以后还会裁员吗", ["裁员"]),
     ("毛利率多少", ["毛利率"]),
+    ("回购了多少股票", ["回购"]),  # 一共多少，财报里报着
 ])
 def test_other_questions_are_left_alone(said, groups):
     assert found(said, *groups) is None

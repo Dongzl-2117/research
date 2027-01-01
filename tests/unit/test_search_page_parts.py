@@ -781,6 +781,20 @@ def test_another_company_does_not_speak_for_it():
     assert [name[:2] for name in _names(moved)] == ["作1", "作2", "作3", "小象", "小鹿", "作4"]
 
 
+def test_an_announcement_is_not_moved_back():
+    """「雷军增持小米」：问的那份公告本来就在头一段，作者没写这件事，不让到作者三段后面。"""
+    title = "小象公告（2026年8月21日，老板自己买了股票）"
+
+    def names(*rows: str) -> list[str]:
+        laid = [(replace(one, title=title) if one.title == "司99" else one, shown) for one, shown in _listed(*rows)]
+        own = replace(_listed("司99")[0][0], title=title)
+        return [name[:2] for name in _names(search_pages._with_its_words(_found(laid), laid, [own], OFFICIAL)[1])]
+
+    assert names("司99", "作1", "作2", "作3") == ["小象", "作1", "作2", "作3"]
+    assert names("作1", "司99", "作2", "作3") == ["作1", "小象", "作2", "作3"]
+    assert names("作1", "作2", "作3", "作4", "司99") == ["作1", "作2", "作3", "小象", "作4"]
+
+
 def test_a_full_page_loses_its_last_passage():
     laid = _listed(*(f"作{number}" for number in range(1, 21)))
     found, names = _with_own(laid, more=30)
