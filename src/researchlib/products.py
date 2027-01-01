@@ -1,7 +1,7 @@
 """哪样东西是哪家公司的：问「山姆为什么赚钱」「淘宝闪购」，没写公司名，讲它的在沃尔玛、阿里巴巴的财报里。
 
 只给公司自己的话那一段用（retrieval.in_its_words），作者的段落照旧按读者写的那个名字找（brands）。公司表里登记成别名的
-（微信、iPhone、Temu）问到它就是问到了那家公司，不用收。
+（微信、iPhone、Temu）问到它就是问到了那家公司，不收在这里，另记在 ALIASES。
 
 「、」隔开两样，「=」连着同一样的几种叫法，括号里的是公司在文件里的写法，读者不这么问，只拿来找：阿里巴巴写「云智能集团」。
 只收那家公司的财报里写到过几次的；平常当别的字用的不收：「仰望」「小象」「有道」。加完搜一遍，读摆出来的那一段。
@@ -95,6 +95,11 @@ _KNOWN = _read(OWNED)
 _ANY = re.compile("|".join(
     (r"(?<![a-z0-9])" if name[0].isascii() else "") + re.escape(name) + (r"(?![a-z0-9])" if name[-1].isascii() else "")
     for name in sorted(_KNOWN, key=len, reverse=True)))
+
+
+# 公司表里登记成公司别名、其实是一样产品的（小写）。「Google」「招行」是公司的另一个叫法，不算。问「微信收入」，拿整个
+# 腾讯收了多少来答，读者会当成微信的。
+ALIASES = frozenset(("视频号", "微信", "wechat", "东方树叶", "labubu", "拉布布", "temu", "iphone", "问界"))
 
 
 def outside(name: str) -> list[str]:

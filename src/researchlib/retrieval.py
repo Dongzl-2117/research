@@ -86,6 +86,7 @@ from researchlib.filings.asked import (
     asked,
     asks_why,
     by_name,
+    by_year,
     how_it_went,
     mentioned,
     news,
@@ -1837,7 +1838,7 @@ def _product(said: str, company: dict) -> bool:
 
 
 def _filings_of(conn, company_ids: list[int], scope: Scope, *, papers: Collection[str] = ()) -> list[dict]:
-    """这几家公司的财报，新的在前。papers 见 asked_filings。"""
+    """这几家公司的财报，新的在前；A 股常在同一天发年报和一季报，一季报在前。papers 见 asked_filings。"""
     where, params = scope_clause(scope)
     rows = conn.execute(
         f"""
@@ -1845,7 +1846,7 @@ def _filings_of(conn, company_ids: list[int], scope: Scope, *, papers: Collectio
         WHERE {where} AND EXISTS (
           SELECT 1 FROM article_mentions m WHERE m.article_id = a.id AND m.company_id = ANY(%(filed_by)s)
         )
-        ORDER BY a.published_at DESC, a.id DESC
+        ORDER BY a.published_at::date DESC, a.raw_meta->>'period_end' DESC NULLS FIRST, a.published_at DESC, a.id DESC
         """,
         {**params, "filed_by": company_ids},
     )
@@ -2027,9 +2028,7 @@ def in_its_words(
         if not (subjects or general):  # 「英伟达 台积电 CoWoS」去掉台积电的，英伟达那边什么也没问
             asks = [one for one in asks if not _in_general(one.raw, company_rows)]
         each = [in_its_words(conn, one, scope, official) for one in asks]
-        if not (subjects or general):
-            return [own[0] for own in each if own]
-        return None if all(own is None for own in each) else [own[0] for own in each if own]
+        return None if each and all(own is None for own in each) else [own[0] for own in each if own]
     query = asks[0]
     said = _unnamed(query.raw, company_rows)
     own = _one_answers(conn, query, said, scope, official, general=general, product=_by_product(query, company_rows))
@@ -2038,7 +2037,7 @@ def in_its_words(
         mix.mentioned(said) and not mix.besides(said).strip())
     if number and own == [] and (query.that_time or query.number):
         # 说了是哪一期的、问多少的，要的就是那个数，先找它：「微软上一季云增长多少」，讲云怎么赚钱的那一处答不上。
-        own = [replace(one, leads=not one.loosely)
+        own = [replace(one, leads=not one.loosely and not _in_america(one, query.raw))
                for one in _the_number(conn, query, said, scope, official, company_rows)]
     if again and (own == [] or own and own[0].passing):
         for things in _things_in(conn, query, said, company_rows):
@@ -2057,7 +2056,18 @@ def in_its_words(
     if again and own == [] and (fee := business.fee(said)):  # 「美团抽成多少」没报这个数，说了是谁付、按什么付
         own = _kept_about(conn, query.companies[0], named([(1.0, [fee])], fee), said,
                           _papers_of(conn, query.companies, scope, official, QUOTED_FROM))
-    return own
+    # 公司没报这个数的（「李宁服装利润」），它的文件往后放，作者写的在前。还问了为什么、说明什么的不算：答案不是一个数。
+    return None if number and own == [] and not (asks_why(said) or _MEANS.search(said)) else own
+
+
+_MEANS = re.compile("(?:说明|意味|代表|反映)[了着]?(?:什么|啥)")
+
+
+def _in_america(one: Fragment, asked: str) -> bool:
+    """那一处只讲问的这样产品在美国的生意（「Sam's Club U.S.」），问题（asked）没说美国：中文读者问「山姆一年赚多少」，
+    多半想知道中国的山姆。"""
+    names = [name for *_place, forms in products.named(asked) for name in forms]
+    return "美国" not in asked and any(f"{name} U.S." in text for name in names for text in (one.heading, one.text))
 
 
 def _first_shown(fragment: Fragment) -> str:
@@ -2344,22 +2354,60 @@ def _when_asked(conn, groups: Groups, said: str, papers: Iterable[dict]) -> list
 def _the_number(
     conn, query: Query, said: str, scope: Scope, official: frozenset[str], company_rows: list[dict],
 ) -> list[Fragment]:
-    """问的是公司报的一个数（「小米 毛利率」）：最近的财报里报它的那一处，就是搜「小米财报 毛利率」的头一段。
+    """问的是公司报的一个数（「小米 毛利率」）：最近的财报里报它的那一处（_reported_in）。
+
+    问一整年的（「京东一年赚多少」），先看最近的年报：三季报那张表头一列是一个季度。年报里没报的，再看最近的那一份。
+    """
+    company = query.companies[0]
+    if any(name.casefold() in products.ALIASES for name in _by_product(query, company_rows)):
+        # 「视频号收入」照「腾讯 视频号收入」找：光写产品名，那个名字算公司的，找来的是整个腾讯收了多少。
+        query = replace(query, raw=f"{company['name_zh']} {query.raw}")
+        said = _unnamed(query.raw, company_rows)
+    year: list[Fragment] = []
+    cut = by_year(said)
+    if cut or by_year(query.sentence):  # 「一年赚多少」已经换成「利润」的（query_words.in_figures），看原来那句
+        if cut:  # 剩下的字重新切词：「阿里云一年收入」切出来的有「云一年」
+            raw = query.raw
+            for start, end in reversed(cut):
+                raw = raw[:start] + raw[end:]
+            asks = _whose_part(analyze(conn, raw, (), company_rows=company_rows, literal=True), company_rows)
+            query = next((one for one in asks if one.companies[0]["id"] == company["id"]), query)
+            said = _unnamed(query.raw, company_rows)
+        year = _reported_in("年报", conn, query, said, scope, official, company_rows)
+        if year and not year[0].loosely:
+            return year
+    return _reported_in("财报", conn, query, said, scope, official, company_rows) or year
+
+
+# 「Meta 其他业务赚了多少」没有一处叫「其他业务」，按剩下的「业务」「利润」找，来的是整个公司赚了多少。写的就是它的，
+# 一上来就说：「所有其他：(3,366)」「Other Bets operating loss」。
+_THE_REST = re.compile("(?:其[他它余]|别)的?业务")
+_REST_FIRST = re.compile(r"[\W\d]*(?:所有|all )?(?:其[他它余]|other)", re.I)
+
+
+def _reported_in(
+    paper: str, conn, query: Query, said: str, scope: Scope, official: frozenset[str], company_rows: list[dict],
+) -> list[Fragment]:
+    """就是搜「小米财报 毛利率」（paper 是「财报」）的头一段。
 
     作者写到的数多半是前两年的。先摆出来的几句里得写着问的这个数：百度、网易只报营业成本，拿它顶毛利率，读者还得自己算。
     美团写着成本占收入 67.4%，减一下就是，摆，不占头一段。问为什么变的，得写着原因。没配中文的英文句子不摆，表格的行名
     配着中文，摆。
     """
     this = query.companies[0]["id"]
-    found = asked(f"{said} 财报", _today())
+    found = asked(f"{said} {paper}", _today())
     part = _part(query, found.part if found else said)
+    if part and all(forms[0] == "数量" for _weight, forms in part) and plain.reported(said) == said:
+        return []  # 「伊利一年收多少奶」只认出「多少」，找来的是研发人员的数量
     others = {number for _start, _end, number in cached_matcher("aho", company_rows).spans(query.raw)} - {this}
-    named = replace(query, raw=f"{_unnamed(query.raw, company_rows, others)} 财报")
+    named = replace(query, raw=f"{_unnamed(query.raw, company_rows, others)} {paper}")
     ahead, within = _filings_ahead(conn, named, scope, official, company_rows, alone=False)
     own = next(iter(ahead), None)
     if own is None:
         return []
     lines = own.quotes or (own.near,)
+    if _THE_REST.search(said) and not any(map(_REST_FIRST.match, lines)):
+        return []
     if not is_chinese(as_filed(own.peak.body)) and not all(filing_row(line.rstrip("；")) for line in lines):
         # 英文的只摆报了这个数的那一句，后面几句读者不一定看。少找了一样的，报的是另一个数：「山姆会员续费率」没写
         # 续费率，剩下的「山姆会员」找来的是会员费收入。
@@ -2628,6 +2676,20 @@ def _annual_too(articles: list[dict]) -> list[dict]:
     return out[:FILINGS_FIRST]
 
 
+def _latest_few(articles: Iterable[dict]) -> list[dict]:
+    """最前面的 FILINGS_FIRST 份财报（articles 新的在前），和夹在它们前面、中间的公告。
+
+    公告短，不占份数：中国移动三季报、中报旁边各有一份公告，四份里算上它们，写着政企收入的年报就轮不到。
+    """
+    out, reports = [], 0
+    for article in articles:
+        reports += series(article["title"])[1] != UPDATE
+        if reports > FILINGS_FIRST:
+            break
+        out.append(article)
+    return out
+
+
 def _filings_ahead(
     conn, query: Query, scope: Scope, official: frozenset[str], company_rows: list[dict], *, alone: bool,
     papers: int = PAPERS_FIRST,
@@ -2670,7 +2732,7 @@ def _filings_ahead(
     periods = {title_parts(article["title"]) for article in wanted}
     earlier = [article for article in articles if article not in wanted
                and (not found.dated or title_parts(article["title"]) in periods)] if groups else []
-    every = _chunks_of(conn, [*wanted, *earlier][:FILINGS_FIRST])
+    every = _chunks_of(conn, _latest_few([*wanted, *earlier]))
     if not groups:
         return [_opening(rows, longer=found is not None and found.longer) for rows in every.values() if rows], False
     # 年报的风险因素里什么都提一句（耐克「预测错了需求，经营利润率会下降」）：别处一句都没有的，才看它。
@@ -2683,7 +2745,7 @@ def _filings_ahead(
 
     ahead = _lately(query, found, groups, chunks.values(), len(wanted))
     if all(one.score < TOLD for one in ahead):  # 「腾讯财报 游戏占多少」，腾讯没说占几成，说了收入多少
-        ahead = fewer(plain.sold(groups)) or ahead
+        ahead = fewer(plain.sold(groups)) or fewer(plain.delivered(groups)) or ahead
     loosely = not ahead
     # 「阿里巴巴财报 云毛利率」，没报这个数的，看它怎么讲这块业务。
     ahead = ahead or fewer(plain.things(groups))
@@ -2881,7 +2943,7 @@ def _further(ahead: list[_Read], earlier: Iterable[_Read], asked: int) -> list[_
     return [*ahead, first] if first else ahead
 
 
-_LONE = re.compile("^的(?=[\u4e00-\u9fff]$)")
+_LONE = re.compile("^的(?=[\u4e00-\u9fff]$)|^年(?=[销产]量$)")  # 「比亚迪2025年销量」切出来的是「年销量」
 
 
 def _part(query: Query, part: str) -> Groups:
@@ -2926,16 +2988,17 @@ def _others(query: Query, left: str) -> list[list[str]]:
     return told
 
 
-def _listed(query: Query, part: str, rows: list[dict], groups: Groups, left_out: Collection[str] = ()) -> Groups:
+def _listed(query: Query, part: str, rows: list[dict], groups: Groups, left_out: Collection[str] = (),
+            instead: Groups = ()) -> Groups:
     """读者照着这份财报的表写了一项的名字（「其他应收款」），照这个名字找，不切成几个词。rows 是它的各段，left_out 是
-    不找的几个词。"""
+    不找的几个词，instead 是换成了哪几个词去找。"""
     names, left = listed(rows, query.raw, part)
     if not names:
         return groups
     most = max((weight for weight, _forms in groups), default=1.0)
     # 没有再问别的，就只找这个名字：「外汇换算差异」里的「差异」还带出了「区别」「不同」。「有多少短期借款」不是数个数。
     others = [group for group in _part(query, left) if group[1][0] not in {"数量", *left_out}] if left.strip() else []
-    return about([*((most, forms) for forms in names), *others])
+    return about([*instead, *((most, forms) for forms in names), *others])
 
 
 def _and_the_report(wanted: list[dict], articles: list[dict]) -> list[dict]:
@@ -2950,7 +3013,7 @@ def _and_the_report(wanted: list[dict], articles: list[dict]) -> list[dict]:
 
 def _opening(rows: list[dict], *, longer: bool = False) -> Fragment:
     """一份财报先给看它报收入和利润的那几行，公告是头几句报了数的。rows 是它的各段，按先后。"""
-    told = news(rows, longer=longer) if series(rows[0]["title"])[1] == UPDATE else opening(rows)
+    told = (news if series(rows[0]["title"])[1] == UPDATE else opening)(rows, longer=longer)
     return _ahead(rows[told.at[0] : told.at[-1] + 1], quotes=told.lines)
 
 
@@ -2961,9 +3024,12 @@ def _tellings(query: Query, found: Asked, groups: Groups, filings: Iterable[list
     """
     filings, why, asked = list(filings), asks_why(query.raw), _way_asked(query)
     # 「核心本地商业收入占比」没报占比，少找它一样（plain.sold）：照表里的名字重新切词的时候，不再把它找回来。
-    kept = [forms[0] for _weight, forms in groups]
-    left_out = {forms[0] for _weight, forms in _part(query, found.part) if not any(forms[0] in one for one in kept)}
-    told = (_telling(rows, _listed(query, found.part, rows, groups, left_out), found, why, asked) for rows in filings)
+    # 「iPhone 销量」改找出货量（plain.delivered）的，出货量要一直带着：只剩「iPhone」，找来的是它卖了多少钱。
+    before, kept = _part(query, found.part), [forms[0] for _weight, forms in groups]
+    left_out = {forms[0] for _weight, forms in before if not any(forms[0] in one for one in kept)}
+    instead = [(weight, forms) for weight, forms in groups if not any(set(forms) & set(one) for _weight, one in before)]
+    told = (_telling(rows, _listed(query, found.part, rows, groups, left_out, instead), found, why, asked)
+            for rows in filings)
     if paid := payout.instead(groups):
         return _or_else(told, lambda one: "%" in one.near, (_telling(rows, paid, found, why) for rows in filings))
     if free_cash.asked(groups):
@@ -3029,13 +3095,16 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: i
         told = telling(rows, groups, longer=found.longer, why=why)
     # 表里的一行，不如按地区分的那张表：泡泡玛特「中国内地：零售店……」只是中国的一条渠道。
     one_row = told is not None and (cells := filing_row(told.near.rstrip("；"))) is not None and bool(cells.values)
-    if where and not (told and not names and not one_row and (
+    # 问亚马逊北美收入，有一句只说涨了 6%，表里写着是多少。问涨了多少的，那一句正好。
+    only_grew = told is not None and where is not None and where.sales and not _A_CHANGE.search(
+        found.part) and _MONEY.search(told.near) is None
+    if where and not (told and not names and not one_row and not only_grew and (
             told.explained or told.score >= SAID and not where.spread) and where.covered(around(rows, told))):
         own = [] if where.spread or where.sales else [row for row in rows if where.titled(row["heading"] or "")]
         here = telling(own, groups, longer=found.longer) if own else None
         if here and here.score >= SAID_THERE:
             rows, told, names, whole = own, here, (), None
-        elif split := regions.telling(rows, where):
+        elif (split := regions.telling(rows, where)) and (split.table or not only_grew):
             shown = {"quotes": split.lines, "table": True} if split.table else {
                 "near": split.lines[0], "groups": groups}
             full = not why and (split.shares or not where.share)
@@ -3056,6 +3125,12 @@ def _telling(rows: list[dict], groups: Groups, found: Asked, why: bool, asked: i
             score=every.score, groups=groups), every.explained or not why
 
     return _Read(told.score, read, way)
+
+
+_A_CHANGE = re.compile("[增涨跌降]|同比|变化|多快")
+_MONEY = re.compile(  # 是多少，不是多了多少：「increased $1.5 billion, or 6%」不算
+    r"(?<!increased )(?<!decreased )(?<!grew )(?<!declined )(?<!by )(?<!\()[$¥€]\s?\d"
+    r"|(?<![$¥€\d.,])\d[\d,.]*+\s?(?:[百千万亿]|[bm]illion)")
 
 
 def _costing(

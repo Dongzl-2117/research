@@ -1,5 +1,6 @@
 """财报抓取里不碰库的部分：下载重试、要补哪些、什么时候算出错。入库在 tests/integration/test_filings.py。"""
 
+import http.client
 import io
 import urllib.error
 from dataclasses import replace
@@ -23,6 +24,8 @@ def notice(company=HK, *, span: str = "Q", url: str = "https://example.invalid/a
 
 
 class Response(io.BytesIO):
+    length = 0  # 还差多少字节没收到
+
     def __enter__(self):
         return self
 
@@ -40,7 +43,7 @@ def _answers(monkeypatch, *answers) -> list:
         answer = queue.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return Response(answer)
+        return Response(answer) if isinstance(answer, bytes) else answer
 
     monkeypatch.setattr(crawl.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(crawl.time, "sleep", lambda seconds: log.append(seconds))
@@ -55,6 +58,44 @@ def test_a_busy_site_is_tried_again(monkeypatch):
     log = _answers(monkeypatch, _http_error(503), OSError("reset"), b"%PDF-1.7")
     assert crawl.http_get("https://example.invalid/a.pdf") == b"%PDF-1.7"
     assert [item for item in log if not hasattr(item, "full_url")] == [3, 10]
+
+
+def _cut_off(head: bytes, body: bytes) -> http.client.HTTPResponse:
+    """真的 HTTPResponse，对方发完这些就断线。"""
+    class Wire:
+        def makefile(self, _mode):
+            return io.BytesIO(b"HTTP/1.1 200 OK\r\n" + head + b"\r\n\r\n" + body)
+
+    response = http.client.HTTPResponse(Wire())
+    response.begin()
+    return response
+
+
+CUT_OFF = [
+    pytest.param(b"Transfer-Encoding: chunked", b"64\r\n%PDF-1.7", id="分块发的，读的时候报 IncompleteRead"),
+    pytest.param(b"Content-Length: 1000", b"%PDF-1.7", id="报了长度的，读的时候不报错"),
+]
+
+
+@pytest.mark.parametrize(("head", "body"), CUT_OFF)
+def test_a_download_that_breaks_off_is_tried_again(monkeypatch, head, body):
+    log = _answers(monkeypatch, _cut_off(head, body), b"%PDF-1.7 whole")
+    assert crawl.http_get("https://example.invalid/a.pdf") == b"%PDF-1.7 whole"
+    assert [item for item in log if not hasattr(item, "full_url")] == [3]
+
+
+@pytest.mark.parametrize(("head", "body"), CUT_OFF)
+def test_a_download_that_keeps_breaking_off_fails_alone(monkeypatch, head, body):
+    """报成 DownloadError，抓取那边记下这一份、接着做下一份；别的错会中断整批。"""
+    log = _answers(monkeypatch, *(_cut_off(head, body) for _ in range(3)))
+    with pytest.raises(crawl.DownloadError, match="中途断开"):
+        crawl.http_get("https://example.invalid/a.pdf")
+    assert [item for item in log if not hasattr(item, "full_url")] == [3, 10]
+
+
+def test_a_whole_file_with_its_length_is_taken_at_once(monkeypatch):
+    _answers(monkeypatch, _cut_off(b"Content-Length: 8", b"%PDF-1.7"))
+    assert crawl.http_get("https://example.invalid/a.pdf") == b"%PDF-1.7"
 
 
 def test_a_missing_file_is_not_tried_again(monkeypatch):

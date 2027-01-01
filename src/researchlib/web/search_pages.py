@@ -42,8 +42,8 @@ from researchlib import (
     rerank,
     speakers,
 )
-from researchlib.filings import on_request, series
-from researchlib.filings.topic import answered, footnote, written
+from researchlib.filings import on_request, plain, series
+from researchlib.filings.topic import Groups, answered, footnote, mentions, written
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
 from researchlib.present_text import polish_display_text
@@ -375,7 +375,7 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     if not inside and not filings_wanted(found.query, found.scope, official):
         if number == 1 and not _narrower(base):
             own = in_its_words(conn, found.query, found.scope, official)
-            found, laid = _with_its_words(found, laid, own, official)
+            found, laid = _with_its_words(found, laid, own, official, plain.things(filed))
         laid = _apart(laid, official)
     heard = list(zip(
         laid,
@@ -432,7 +432,9 @@ def _kind(fragment) -> tuple[bool, bool]:
     return fragment.aside, fragment.beyond
 
 
-def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset[str]) -> tuple:
+def _with_its_words(
+    found, laid: list, own: Sequence | None, official: frozenset[str], things: Groups = (),
+) -> tuple:
     """公司自己讲生意的那一两段（retrieval.in_its_words）放进第一页：（数字跟着改过的 found, 排好的）。
 
     读者来看的是作者怎么讲，公司怎么说自己当一处对照：固定在作者的三段后面，不和别的比分数；作者写到这家公司的不到三段，
@@ -443,7 +445,8 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
     作者的头三段讲的都不是关税；「顺丰同城」本来就有半年报讲同城的那一段。
 
     own 是 None：通读过它的财报，问的这样没有一处像样的。它的文件里碰上几个词的那几段（问对手，摆的是「中央结算对手」、
-    参股公司的表）都往后放。
+    参股公司的表）都往后放。问的是一块业务（things）的数、公司没报的，写着这块业务别的数的那几段（_counts_it）还留着，在
+    作者的三段后面：「李宁服装利润」没报，服装卖了多少、涨了多少，它报了。
     """
     if own == [] or own and own[0].answer and _has_a_say(laid, own[0], official):
         return found, laid
@@ -452,13 +455,14 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
     others = [one for one in laid if one[0].article_id not in said]
     after_authors = 0 if own and own[0].leads else AFTER
     ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:after_authors]
-    room = OFFICIAL_ON_A_PAGE - len(own) if own else 0
+    room = OFFICIAL_ON_A_PAGE - len(own)
     after = []
     for fragment, shown in others:
         if any(fragment is one for one, _shown in ahead):
             continue
         if not any(_kind(fragment)) and fragment.source_id in official:
-            fragment, room = (fragment, room - 1) if room else (replace(fragment, beyond=True), 0)
+            stays = room > 0 and (bool(own) or _counts_it(fragment, shown, things))
+            fragment, room = (fragment, room - 1) if stays else (replace(fragment, beyond=True), room)
         after.append((fragment, shown))
     after.sort(key=lambda one: _kind(one[0]))
     kept = [*ahead, *after][:PAGE_SIZE + found.told - len(own)]
@@ -470,6 +474,14 @@ def _with_its_words(found, laid: list, own: Sequence | None, official: frozenset
         articles=found.articles + len(left - articles) - len(articles - left))
     shown = [(fragment, excerpt(fragment, (), filing=True)) for fragment in own]
     return found, [*kept[:len(ahead)], *shown, *kept[len(ahead):]]
+
+
+def _counts_it(fragment, shown: readable.Shown, things: Groups) -> bool:
+    """先摆的几行里有一行写着问的那块业务，还写着数。"""
+    names = written(things, fragment.text)
+    return bool(names) and any(
+        re.search(r"\d", line) and all(mentions(line.casefold(), forms) for _weight, forms in names)
+        for line in shown.text.split("\n"))
 
 
 def _has_a_say(laid: list, answer, official: frozenset[str]) -> bool:

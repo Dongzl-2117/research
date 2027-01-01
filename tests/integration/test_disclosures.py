@@ -383,7 +383,7 @@ def test_a_plain_search_for_one_business_shows_the_section_about_it(conn, site, 
         within = scope, retrieval.official_ids(sources)
         query = retrieval.analyze(conn, words, sources, company_rows=rows)
         query = replace(query, papers=retrieval._papers_wanted(conn, query, *within, rows))
-        return [excerpt(one, (), filing=True).text for one in retrieval.in_its_words(conn, query, *within)]
+        return [excerpt(one, (), filing=True).text for one in retrieval.in_its_words(conn, query, *within) or ()]
 
     for words in ("泡泡玛特 会员", "泡泡玛特的会员体系"):
         assert own(words) == [how], words
@@ -679,7 +679,7 @@ def test_what_was_sold_in_a_quarter_without_a_report(conn, settings):
         assert leads(words) == [third], words
     assert leads("泡泡玛特最新业绩 存货周转") == leads("泡泡玛特 毛利率") == [half]
     # 没说要看业绩的，公司自己的话另摆一段：公告里没有赚了多少，要看财报。
-    for words, title in (("三季度海外收入多少", third), ("最近赚了多少", half), ("一年赚多少钱", half)):
+    for words, title in (("三季度海外收入多少", third), ("最近赚了多少", half), ("一年赚多少钱", year)):
         assert _told_by(conn, settings, f"泡泡玛特{words}") == [title], words
     # 请 AI 读的也是这几份。
     assert _read(conn, settings, "泡泡玛特三季度业绩怎么样")[0].title == third

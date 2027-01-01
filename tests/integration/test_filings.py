@@ -1161,8 +1161,12 @@ def test_a_plain_search_for_a_number_shows_where_the_latest_report_gives_it(conn
     assert "存货：2026年 812,000；2025年 610,000" in stock
     sales, = own("泡泡玛特 收入")
     assert "收入：2026年 5,000,000；2025年 4,000,000" in sales and "期内溢利：2026年 910,000" in sales
-    for words in ("泡泡玛特 存货为什么增加", "泡泡玛特 收入为什么增长", "泡泡玛特 研发费用", "泡泡玛特 门店",
-                  "方伟 泡泡玛特 毛利率", "泡泡玛特 会员续费率"):
+    assert own("泡泡玛特 门店") == own("方伟 泡泡玛特 毛利率") == []
+    # 问一个数、公司没报的，是 None：文件里碰巧写着这几个字的几段也往后放（_with_its_words）。问为什么、说明什么的，答案
+    # 不是一个数，没有写着原因的就不另外摆，页面照旧。
+    for words in ("泡泡玛特 研发费用", "泡泡玛特 会员续费率"):
+        assert own(words) is None, words
+    for words in ("泡泡玛特 存货为什么增加", "泡泡玛特 收入为什么增长", "泡泡玛特 研发费用下降说明什么"):
         assert own(words) == [], words
     asked = "泡泡玛特的会员费贵吗"
     assert ["会员费收入：2026年 90,000" in said for said in own(asked)] == [True]
@@ -1191,13 +1195,13 @@ def test_a_plain_search_for_a_number_shows_where_the_latest_report_gives_it(conn
                         ("营业成本由去年同期的人民币 11.3 亿元增加至人民币 11.6 亿元，主要由于多开了门店。", False)):
         told = dict.fromkeys(told, [sheet, cost])
         crawled()
-        assert own("泡泡玛特 毛利率") == own("泡泡玛特三季度毛利率") == [cost] * there
+        assert own("泡泡玛特 毛利率") == own("泡泡玛特三季度毛利率") == ([cost] if there else None)
         assert _asked_for(conn, settings, "泡泡玛特财报 毛利率")[0][1] == cost
     # 英文的句子，报了这个数的摆，光写到它的不摆；表格的行名配着中文，摆。
     for line, there in ((english, True), ("Gross margin depends on the discounts we offer in the busy season.", False)):
         told = dict.fromkeys(told, [line])
         crawled()
-        assert own("泡泡玛特 毛利率") == [line] * there
+        assert own("泡泡玛特 毛利率") == ([line] if there else None)
         assert _asked_for(conn, settings, "泡泡玛特财报 毛利率")[0][1] == line
     table = ("（in millions〔百万美元〕） | 2026 | 2025", "--- | --- | ---", "Gross margin〔毛利率〕 | 42.0% | 40.0%")
     told = dict.fromkeys(told, ["\n".join(f"| {row} |" for row in table)])
@@ -1242,11 +1246,137 @@ def test_what_is_not_reported_is_not_answered_by_another_number(conn, site, sett
     def own(words: str) -> list[str]:
         return _in_its_words(conn, settings, f"泡泡玛特{words}")
 
-    assert own("积木利润") == own("积木毛利率") == own("积木赚了多少") == []
+    assert own("积木利润") is own("积木毛利率") is own("积木赚了多少") is None
+    # 表里的行名四个字以上的照行名找（「iPhone 销量」）：没报卖了多少个，也不拿卖了多少钱来顶。
+    assert own("毛绒玩具销量") is own("一年卖多少毛绒玩具") is None
     for words in ("积木收入", "积木收入占比"):
         assert "积木：2026年 收入 1,517；2025年 收入 1,420" in own(words)[0].split("\n"), words
     assert {"中国：2026年 收入 8,283；2025年 收入 6,700", "美洲：2026年 收入 2,265；2025年 收入 230"} <= set(
         own("中国收入")[0].split("\n"))
+
+
+def _printed(site, **bodies: str) -> None:
+    """哪一份财报写着什么：q3、h1 是列好的两份，fy、q1 是同一天发的年报和一季报，年报晚几个小时。"""
+    plain = site.runner
+    site.runner = lambda *args, url, **more: replace(
+        plain(*args, url=url, **more), body_md=bodies[url.rsplit("/", 1)[-1].partition(".")[0]])
+    site.rows += [row for name, row in (
+        ("fy", site.row("二零二五年全年業績公告", "末期業績", "25/04/2026 18:00", "fy.pdf")),
+        ("q1", site.row("二零二六年第一季度業績公告", "季度業績", "25/04/2026 12:00", "q1.pdf"))) if name in bodies]
+
+
+def _table(*rows: str, columns: str = "2026年 | 2025年") -> str:
+    return "\n".join(f"| {row} |" for row in (f"（人民币百万元） | {columns}", "--- | --- | ---", *rows))
+
+
+def test_a_whole_year_is_answered_by_the_annual_report(conn, site, settings):
+    """「泡泡玛特一年赚多少」要的是整年的数，不拿最近一季的来答。没说是一年的，还是给最近一期的；年报里没有的，也看最近的。"""
+    def made(sales: str, profit: str, *rows: str) -> str:
+        return "## 合并利润表\n\n" + _table(f"收入 | {sales}", "营业成本 | 300 | 250", "所得税费用 | 30 | 20",
+                                       f"净利润 | {profit}", *rows)
+
+    _printed(site, q3=made("1,390 | 870", "310 | 180", "会员费收入 | 9 | 7"), h1=made("2,640 | 1,710", "590 | 360"),
+             fy=made("3,712 | 2,604", "845 | 612", "手办收入 | 1,130 | 986"))
+    site.crawl(conn, companies=(COMPANY, Company("腾讯", "hk", "00700", "7609", date(2026, 1, 1))))
+    filed = _filed(conn)
+    sources, rows = enabled_sources(load_sources(settings.sources_path)), load_company_rows(conn)
+
+    def told_by(words: str) -> list[int]:
+        query = retrieval.analyze(conn, words, sources, company_rows=rows)
+        scope = Scope(source_ids=[source.id for source in sources])
+        found = retrieval.in_its_words(conn, query, scope, retrieval.official_ids(sources))
+        return [one.article_id for one in found]
+
+    (year, _), (now, _) = (filed["泡泡玛特", period] for period in ("2025-12-31:FY", "2026-09-30:Q"))
+    for words in ("一年赚多少", "一年能赚多少钱", "近一年利润", "年收入", "一年卖多少钱", "一年手办收入"):
+        assert told_by(f"泡泡玛特{words}") == [year], words
+    for words in ("赚了多少", "利润", "收入", "一年会员费收入"):
+        assert told_by(f"泡泡玛特{words}") == [now], words
+    # 两家一起问的，一家一份，不会两段都是头一家的。
+    both = [year, filed["腾讯", "2025-12-31:FY"][0]]
+    assert told_by("泡泡玛特和腾讯一年赚多少") == told_by("泡泡玛特和腾讯年收入") == both
+
+
+def test_a_product_that_is_an_alias_of_the_company_is_not_the_whole_company(conn, site, settings):
+    """「微信收入」不拿整个腾讯收了多少来答：产品名登记成了公司的别名，要的还是它自己的数。"""
+    books = "## 合并利润表\n\n" + _table("收入 | 1,390 | 870", "营业成本 | 300 | 250", "净利润 | 310 | 180")
+    parts = "\n\n## 分产品收入\n\n" + _table(
+        "THE MONSTERS | 418 | 38.5%", "MOLLY | 251 | 20.1%", columns="收入 | 同比增长")
+    row = "THE MONSTERS：收入 418；同比增长 38.5%"
+    for text, told in ((books, False), (books + parts, True)):
+        conn.execute("DELETE FROM articles WHERE source_id = %s", (SOURCE,))
+        conn.commit()
+        _printed(site, q3=text, h1=text)
+        site.crawl(conn)
+        for words in ("LABUBU收入", "拉布布收入多少", "泡泡玛特LABUBU收入"):
+            own = _in_its_words(conn, settings, words)
+            assert row in own[0].split("\n") if told else own is None, own
+    assert "收入：2026年 1,390；2025年 870" in _in_its_words(conn, settings, "泡泡玛特收入")[0]
+
+
+def test_how_many_it_sells_is_its_own_row_in_the_annual_report(conn, site, settings):
+    """「泡泡玛特销量」：年报那张产销量表的合计。三季报里写的是整个行业卖了多少。"""
+    market = "## 市场\n\n中国潮流玩具行业总销量为 1.50 亿件，同比增长 5%。\n\n" + _table("研发人员的数量 | 120 | 100")
+    counted = "| （件） | 生产量 | 销售量 |\n| --- | --- | --- |\n| 手办 | 700 | 690 |\n| 毛绒 | 1,000 | 980 |\n" \
+              "| 合计 | 1,700 | 1,670 |"
+    _printed(site, q3=market, h1=market, fy=f"## 产销情况\n\n{counted}")
+    site.crawl(conn)
+
+    def own(words: str) -> list[str] | None:
+        return _in_its_words(conn, settings, f"泡泡玛特{words}")
+
+    for words in ("销量", "产量", "一年卖多少件", "2025年销量", "一年销量多少"):
+        assert "合计：生产量 1,700；销售量 1,670" in own(words)[0].split("\n"), words
+    assert "手办：生产量 700；销售量 690" in own("手办销量")[0].split("\n")
+    # 没有盲盒这一行，合计还有用；「多少」不拿研发人员的数量来答。
+    for words in ("一年卖多少盲盒", "一年卖多少个盲盒"):
+        assert "合计：生产量 1,700；销售量 1,670" in own(words)[0].split("\n"), words
+    assert own("一年开多少盲盒") is None
+    # 只写交付了多少、出了多少货的，那就是它的销量。
+    shipped = "报告期内，公司的玩具出货量达到 1,200 万件，同比增长 20%。"
+    conn.execute("DELETE FROM articles WHERE source_id = %s", (SOURCE,))
+    conn.commit()
+    _printed(site, q3=market, h1=f"## 经营\n\n{shipped}")
+    site.rows = site.rows[:2]
+    site.crawl(conn)
+    assert own("销量") == [shipped]
+
+
+def test_reports_out_on_the_same_day_go_by_the_period(conn, site, settings):
+    """年报和一季报常在同一天发，一季报说的是后面的事：问毛利率，先看它。"""
+    first, whole = (f"毛利率由去年同期的 {before}% 上升至 {after}%，主要由于换了便宜的伞骨。"
+                    for before, after in (("40.0", "42.0"), ("38.0", "41.0")))
+    _printed(site, q1=f"## 毛利\n\n{first}", fy=f"## 毛利\n\n{whole}")
+    site.rows = site.rows[2:]
+    site.crawl(conn)
+    assert _in_its_words(conn, settings, "泡泡玛特毛利率") == [first]
+    assert _in_its_words(conn, settings, "泡泡玛特一年毛利率") == [whole]
+
+
+def test_a_region_that_only_says_how_fast_it_grew_gives_the_table(conn, site, settings):
+    """问美洲收入，有一句只说涨了 52%，先给写着是多少的那张表；问涨了多少的，那一句正好。"""
+    grew = "美洲收入同比增长 52%，主要由于新开了门店。"
+    whole = _table("收入 | 11,026 | 8,310", "营业成本 | 3,000 | 2,500", "所得税费用 | 300 | 200", "净利润 | 900 | 700")
+    parts = _table("中国 | 8,283 | 6,700", "美洲 | 2,265 | 1,490", "欧洲 | 478 | 120",
+                   columns="2026年 收入 | 2025年 收入")
+    _printed(site, q3=f"## 合并利润表\n\n{whole}\n\n## 美洲\n\n{grew}\n\n## 按地区划分的收入\n\n{parts}")
+    site.rows = site.rows[:1]
+    site.crawl(conn)
+    said, = _in_its_words(conn, settings, "泡泡玛特美洲收入")
+    assert "美洲：2026年 收入 2,265；2025年 收入 1,490" in said.split("\n")
+    assert _in_its_words(conn, settings, "泡泡玛特美洲收入增长多少") == [grew]
+
+
+def test_other_businesses_are_not_the_whole_company(conn, site, settings):
+    """「其他业务赚了多少」：没有哪一行叫「其他」的，不拿整个公司的利润来答。"""
+    parts = _table("经营利润 | |", "手办 | 4,420 | 3,300", "其他业务 | 1,012 | 1,109")
+    for table, there in ((parts, True), (_table("经营利润 | 5,432 | 4,409", "净利润 | 3,310 | 2,180"), False)):
+        conn.execute("DELETE FROM articles WHERE source_id = %s", (SOURCE,))
+        conn.commit()
+        _printed(site, q3=f"## 分部资料\n\n{table}", h1=f"## 分部资料\n\n{table}")
+        site.crawl(conn)
+        own = _in_its_words(conn, settings, "泡泡玛特其他业务赚了多少")
+        assert "其他业务：2026年 1,012；2025年 1,109" in own[0].split("\n") if there else own is None, own
 
 
 def test_a_number_asked_for_one_quarter_comes_first(conn, site, settings):
@@ -1358,7 +1488,7 @@ def test_where_the_money_comes_from(conn, site, settings):
     assert does == "公司主要从事潮流玩具的设计和销售。" and names(rows) == whole
     for words in ("泡泡玛特的收入构成", "泡泡玛特怎么赚钱"):
         assert [names(said) for said in _in_its_words(conn, settings, words)] == [whole]
-    assert _in_its_words(conn, settings, "泡泡玛特毛绒业务的收入构成") == []
+    assert not _in_its_words(conn, settings, "泡泡玛特毛绒业务的收入构成")
     # 问的就是有哪几块的，报总收入的那一句答不上。
     for words in ("泡泡玛特除了手办还有什么收入", "泡泡玛特有哪些收入来源", "泡泡玛特的收入包括哪几部分"):
         assert [names(said) for said in _in_its_words(conn, settings, words)] == [whole], words
@@ -1463,7 +1593,7 @@ def test_one_thing_is_found_in_the_words_picked_ahead(conn, site, settings, monk
             ("员工 增长", "业务：员工", ""), ("积木 增长", "业务：积木", row),
             ("积木收入", "业务：积木收入", at_cost), ("积木收入", "业务：积木、收入", row),
             ("积木收入", "业务：积木", row)):
-        said = shown(f"泡泡玛特 {asked}", (part, at_cost, "员工买积木，按成本价算。"), table=on_subjects)
+        said = shown(f"泡泡玛特 {asked}", (part, at_cost, "员工买积木，按成本价算。"), table=on_subjects) or []
         assert len(said) == bool(found) and all(found in one for one in said), (asked, part)
     # 没问风险，讲风险的不摆；没配中文的英文不摆。
     assert shown("泡泡玛特 积木", ("风险", at_cost, "积木卖不动。"), table=on_subjects) == []
@@ -1767,7 +1897,7 @@ def test_a_sentence_finds_what_its_keywords_find(conn, site, settings):
     # 只说了它是什么：问对手、问赚不赚钱的，答不上。问为什么变少、问一个数、点了作者的，照旧空着。
     for words in ("星星人的竞争对手是谁", "星星人能不能赚到钱", "泡泡玛特的积木为什么减少", "泡泡玛特有多少积木",
                   "方伟怎么看泡泡玛特的积木"):
-        assert own(words) == [], words
+        assert not own(words), words
     _pick(conn, "泡泡玛特", ("业务：积木、拼搭玩具", year, blocks), ("业务：星星人", year, sells))
     assert own("星星人能不能赚到钱") == [sells]
 

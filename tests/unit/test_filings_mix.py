@@ -21,14 +21,17 @@ def told(*parts: tuple[str, str]) -> list[tuple[int, str]]:
 @pytest.mark.parametrize("words", [
     "收入构成", "业务收入构成是什么样的", "各业务收入占比", "分业务的营收", "哪块业务最赚钱", "哪个板块最大",
     "钱从哪来", "收入主要来自哪里", "靠什么业务赚钱", "revenue mix", "revenue by segment",
-    "还有什么收入", "有哪些收入", "收入都有哪些", "收入有哪几块", "有什么收入来源"])
+    "还有什么收入", "有哪些收入", "收入都有哪些", "收入有哪几块", "有什么收入来源",
+    " 收入占比", " 业务收入占比", " 营收比重", " 其他业务收入"])
 def test_asking_where_the_money_comes_from(words):
     assert mix.mentioned(words)
 
 
 @pytest.mark.parametrize("words", [
     "收入", "收入为什么下降", "云业务收入", "怎么赚钱", "主要业务", "现金流来源", "成本构成",
-    "收入有什么变化", "收入有多少", "还有什么收入增长点", "有什么业务"])
+    "收入有什么变化", "收入有多少", "还有什么收入增长点", "有什么业务",
+    # 说了是哪一块的，问的是这一块占几成。
+    "云业务收入占比", "服务收入占比", "海外收入占比"])
 def test_asking_for_something_else(words):
     assert not mix.mentioned(words)
 

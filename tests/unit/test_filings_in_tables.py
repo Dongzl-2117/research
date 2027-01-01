@@ -145,6 +145,66 @@ def test_which_name_the_share_belongs_to(line, it):
     assert reports(line, named([(1.0, ["手机"]), (1.0, ["收入"])], "手机收入"), "手机收入") is it
 
 
+@pytest.mark.parametrize(("words", "body"), [
+    # 整个行业的、一样产品的、一个地方的。
+    ("销量", "中国家用空调行业总销量为1.50亿台，同比增长5%。"), ("交付量", "累计交付量突破60万辆，创下行业纪录。"),
+    ("销量", "云朵系列洗衣机销量超过30万台，成为年度新品第一。"),
+    ("销量", "云朵洗衣机销量超过30万台，成为年度线上新品TOP1。"),
+    ("销量", "其中，QX7于本财政年度销量突破400万双，带动跑步品类增长。"),
+    ("销量", f"Unit case volume〔销量〕 in North America grew 3% in the quarter. {INTRO}"),
+    ("销量", f"Unit case volume〔销量〕 in juice grew 3% in the quarter. {INTRO}"),
+    ("销量", f"In Asia Pacific, unit case volume〔销量〕 grew 3% in the quarter. {INTRO}"),
+    ("北美 销量", f"Unit case volume〔销量〕 in Latin America grew 3% in the quarter, ahead of North America. {INTRO}"),
+    # 没说是多少：排第几、占几成，只是别的数为什么变的原因。
+    ("销量", "公司的轮胎销量排名行业第一，收入同比增长5%。"),
+    ("销量", "因销量下降减少收入4.80亿元，因售价上涨增加收入1.20亿元。"),
+    ("交付量", "汽车收入减少19.9%至人民币227亿元，主要是由于汽车交付量减少及产品结构变化所致。"),
+    ("出货量", f"Shipments〔出货量〕 of small wafers accounted for 8% of total wafer revenue in the quarter. {INTRO}"),
+    ("出货量", f"These shipments〔出货量〕 to other regions account for less than 1% of our revenue. {INTRO}"),
+    ("出货量", f"In 2026, we shipped the new system to our customers with 220 wafers-per-hour throughput. {INTRO}"),
+    ("交付量", f"In 2026, we delivered 12% growth in revenue and opened 20 new stores. {INTRO}"),
+    ("销量", f"Unit case volume〔销量〕 growth is a key metric used by management. Revenue grew 3%. {INTRO}"),
+    ("销量", "Revenue increased 42% in the quarter, primarily due to increases in used vehicle sales volume〔销量〕. "
+     f"{INTRO}"),
+])
+def test_how_many_were_sold_is_not_answered_by_someone_elses(words, body):
+    """「比亚迪销量」「格力一年卖多少台」要的是它自己卖了多少（2026-12-26）。"""
+    assert near(words, ("经营情况", body)) is None
+
+
+BOTH = "In 2026, we produced approximately 1.32 million vehicles and delivered approximately 1.30 million vehicles. "
+
+
+@pytest.mark.parametrize(("words", "body", "line"), [
+    # 产销量那张表一列一样：几种车各一行的，先看合计。
+    ("销量", "（辆）\n轿车：生产量 本期数 700；销售量 本期数 690\n货车：生产量 本期数 1,000；销售量 本期数 1,000\n"
+     "合计：生产量 本期数 1,700；销售量 本期数 1,690", "合计：生产量 本期数 1,700；销售量 本期数 1,690"),
+    ("产量", "（吨）\n酒类：2025年 产量 12,740；2025年 销量 11,296", "酒类：2025年 产量 12,740；2025年 销量 11,296"),
+    ("销量", "报告期内，公司实现轮胎销量5,200万条，同比增长5%。", "报告期内，公司实现轮胎销量5,200万条，同比增长5%。"),
+    ("销量", f"Unit case volume〔销量〕 grew 3% in the quarter, led by water. {INTRO}",
+     "Unit case volume〔销量〕 grew 3% in the quarter, led by water. "),
+    # 说的是哪一段时间，不是哪一块。
+    ("销量", f"Unit case volume〔销量〕 for the three months ended September 30 grew 3%, led by water. {INTRO}",
+     "Unit case volume〔销量〕 for the three months ended September 30 grew 3%, led by water. "),
+    ("出货量", f"We shipped approximately 15 million wafers in 2026 compared to 13 million in 2025. {INTRO}",
+     "We shipped approximately 15 million wafers in 2026 compared to 13 million in 2025. "),
+    # 一句话先说造了多少，再说交付了多少（特斯拉）。
+    ("交付量", f"{BOTH}{INTRO}", BOTH), ("产量", f"{BOTH}{INTRO}", BOTH),
+    # 前面写着是哪一段时间的，不往后放。问的就是这个地方、这一款的，算。
+    ("销量", f"During the three months ended September 30, 2026, worldwide sales volume〔销量〕 increased 6%. {INTRO}",
+     "During the three months ended September 30, 2026, worldwide sales volume〔销量〕 increased 6%. "),
+    ("北美 销量", f"Unit case volume〔销量〕 in North America grew 3% in the quarter. {INTRO}",
+     "Unit case volume〔销量〕 in North America grew 3% in the quarter. "),
+    ("QX7 销量", "其中，QX7于本财政年度销量突破400万双，带动跑步品类增长。",
+     "其中，QX7于本财政年度销量突破400万双，带动跑步品类增长。"),
+    # 前面垫了一句别的，紧跟着就是数的，还是在报它。
+    ("交付量", "2026年第三季度，随着新款车型上市，我们的新车交付量达到100,975辆，其中新款车型超10,000辆。",
+     "2026年第三季度，随着新款车型上市，我们的新车交付量达到100,975辆，其中新款车型超10,000辆。"),
+])
+def test_how_many_the_company_sold(words, body, line):
+    assert near(words, ("经营情况", body)) == line
+
+
 def test_a_row_under_two_headings_comes_with_both():
     table = "Revenues：\nInsurance and Other：\nPremiums earned：2026 $24,001；2025 $20,047"
     line = "Premiums earned：2026 $24,001；2025 $20,047"

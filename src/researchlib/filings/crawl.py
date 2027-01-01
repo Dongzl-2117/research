@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import re
 import sys
@@ -78,7 +79,7 @@ class DownloadError(RuntimeError):
 
 
 def http_get(url: str, form: dict | None = None, *, contact: str = "", timeout: float = 60) -> bytes:
-    """取一个地址。连不上、限流和 5xx 等几秒再试两次。contact 是报给美国证监会的邮箱。"""
+    """取一个地址。连不上、下到一半断了、限流和 5xx 等几秒再试两次。contact 是报给美国证监会的邮箱。"""
     data = urlencode(form).encode() if form is not None else None
     agent = f"filings-fetcher/1.0 ({contact})" if contact and _SEC.match(url) else USER_AGENT
     request = urllib.request.Request(url, data=data, headers={"User-Agent": agent, "Accept": "*/*"})
@@ -88,13 +89,16 @@ def http_get(url: str, form: dict | None = None, *, contact: str = "", timeout: 
                 payload = response.read(MAX_BYTES + 1)
             if len(payload) > MAX_BYTES:
                 raise DownloadError(f"超过 {MAX_BYTES // 1024 // 1024} MB")
+            # 报了长度的，read(n) 读到一半断线不报错，只是少给几个字节。
+            if response.length:
+                raise http.client.IncompleteRead(payload, response.length)
             return payload
         except urllib.error.HTTPError as exc:
             if wait is None or exc.code not in {408, 429} and exc.code < 500:
                 raise DownloadError(f"HTTP {exc.code}") from None
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:  # IncompleteRead 这类不是 OSError
             if wait is None:
-                raise DownloadError(f"连不上：{getattr(exc, 'reason', exc)}") from None
+                raise DownloadError(f"连不上或者中途断开：{getattr(exc, 'reason', exc)}") from None
         time.sleep(wait)
     raise AssertionError("到不了这里")
 
