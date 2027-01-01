@@ -13,7 +13,7 @@ from researchlib import ask_forms, ask_gather
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.sources import Source, sync_sources
-from researchlib.web import search_pages
+from researchlib.web import ask_pages, search_pages
 from researchlib.web.app import create_app
 from researchlib.web.queries import Scope
 
@@ -41,7 +41,7 @@ def client(conn, settings, tmp_path, monkeypatch):
             key, title, datetime(2026, 1, day, 4, tzinfo=UTC), body, {"format": "markdown"}, [],
         )], data_dir=settings.data_dir, archive_files=1, images_in_archive=0, errors=[])
     conn.commit()
-    monkeypatch.setattr(search_pages, "_today", lambda settings: TODAY)
+    monkeypatch.setattr(search_pages, "today_here", lambda settings: TODAY)
     with TestClient(create_app(replace(settings, sources_path=path))) as client:
         yield client
 
@@ -93,6 +93,16 @@ def test_a_question_with_days_looks_only_there(client):
     # 别的页面点过来，带着日期的，照带来的。
     carried = client.get("/search", params={"q": "昨天讲了什么", "from": "2026-01-15", "to": "2026-01-15"}).text
     assert _titles(carried) == ["会员卡札记"]
+
+
+def test_asking_the_ai_reads_only_those_days(client, monkeypatch):
+    """直接在问 AI 那一页写「上周」，和从搜索页带过来一样，只读那几天的。"""
+    asked = []
+    monkeypatch.setattr(ask_pages, "start", lambda _conn, _settings, _question, scope, _sources, **_more: (
+        asked.append((str(scope.date_from or ""), str(scope.date_to or ""))) or {"id": None, "error": "问满了"}))
+    for more in ({}, {"when": "2026-01-12..2026-01-18", "said": "2026-01-12..2026-01-18"}, {"when": "2026-01-21.."}):
+        client.post("/ask", data={"q": "上周怎么说门店的", **more})
+    assert asked == [("2026-01-12", "2026-01-18")] * 2 + [("2026-01-21", "")]
 
 
 def test_nothing_in_those_days_looks_at_other_times(client, monkeypatch):

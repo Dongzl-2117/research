@@ -19,7 +19,7 @@
 | 抓取、导入、去重、认星主、外链图片 | [docs/ingest.md](docs/ingest.md) |
 | 公司提及、别名 | [docs/mentions.md](docs/mentions.md) |
 | 公司财报、招股书、公告、投资者问答：下载、转文字、挑章节、加公司 | [docs/filings.md](docs/filings.md) |
-| 搜索页：一段原文先摆哪几句、展开、交给 AI | [docs/search-page.md](docs/search-page.md) |
+| 搜索页、问 AI：排版、先摆哪几句 | [docs/search-page.md](docs/search-page.md) |
 | 检索、排序、向量、段落打分 | [docs/retrieval.md](docs/retrieval.md) |
 | 问库、摘要、判断、论点、公司页、接口、模型和费用 | [docs/llm.md](docs/llm.md) |
 | 公司研究报告（照苹果改写稿给每家写一份） | [docs/company-report.md](docs/company-report.md) |
@@ -92,7 +92,7 @@
 
 ### 检索、问库和公司页
 
-- 搜索和问库是一页，读者看到的是原文（Zhilin 12-23：「问库出来的不应该是原文结果吗 怎么变成总结了」「你还是要给出对应的引用部分 而不是点进去一定是全文」）。AI 只管挑和排，自己写的只有开头两三句，每句指到下面那一段；别再让它写成文章。见 [docs/llm.md](docs/llm.md)「读者看到的是原文」。
+- 搜索和问 AI 是两页，页签切换（Zhilin 01-01：「还是要区分搜索和ai问答」），搜索页不放 AI 写的。两页摆的都是原文（12-23：「问库出来的不应该是原文结果吗 怎么变成总结了」）。AI 只管挑和排，自己写的只有开头两三句，每句指到下面那一段；别让它写成文章。见 [docs/llm.md](docs/llm.md)「读者看到的是原文」。
 - 改排序、摘录，合并前在正式库上拿改前改后各跑一遍第一页，换掉的逐条读：`tools/search_first_page.py`，只读，经飞书请那边跑。判好坏只看网页先摆出来的几句，照整段判会选错。
 - 搜索页最后由随代码走的小模型（`rerank.py`、`rerank_model/`）重排这一页、挑前十段先摆哪几句，不花钱；怎么比、怎么再教、怎么关见 [docs/retrieval.md](docs/retrieval.md)「小模型再读一遍」。
 - 改检索、问库的 SQL，先在一万篇以上的库上看 `EXPLAIN ANALYZE`。副本的搭法见 [docs/retrieval.md](docs/retrieval.md)「检索页提速」，里面要另加几千篇隐藏文章，不然计划和线上不一样。已知的坑：

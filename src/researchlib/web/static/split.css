@@ -1,0 +1,146 @@
+/* 搜索和问 AI 的几页共用的骨架（01-01 分成两页）：最左边导航收成图标，旁边一栏放筛选或者问过的，正文一栏，顶上两个页签。
+   900 以下没有左栏：搜索页换成框下面两栏，问过的收在右上角，点开从右边出来。
+   这张表只有这几页挂，导航和 main 直接改。颜色用 site.css 的。 */
+:root { --soft: #e5ebf3; --soft-2: #dce5f1; }
+[data-theme="dark"] { --soft: #1f2c3e; --soft-2: #293a52; }
+.frame { max-width: none; }
+.panes { text-autospace: normal; }
+.panes svg, .menu svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.split-col { max-width: 760px; margin: 0 auto; color: var(--ink); font-size: 16px; line-height: 1.6; }
+.split-col > :is(p, h1, form, ol) { margin: 0; }
+.split-side { display: none; }
+
+.split-tabs { display: flex; align-items: center; gap: 28px; margin: 0 0 20px; border-bottom: 1px solid var(--line); }
+.split-tabs a { position: relative; padding: 8px 0 10px; color: var(--ink-3); font-size: 17px; line-height: 26px; }
+.split-tabs a:hover { color: var(--ink); }
+.split-tabs a[aria-current] { color: var(--ink); font-weight: 600; }
+.split-tabs a[aria-current]::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--accent); }
+.split-tabs .open-past { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 14.5px; }
+.split-tabs .open-past svg { width: 17px; height: 17px; }
+.panes .only { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -8px 0 6px; color: var(--ink-3); font-size: 14.5px; line-height: 1.5; }
+.panes .only a { display: inline-flex; flex: none; align-items: center; min-height: 44px; color: var(--accent-ink); }
+.panes .alert { overflow-wrap: anywhere; margin: 0 0 16px; padding: 12px 16px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-ink); font-size: 15px; line-height: 1.7; }
+
+/* 左栏 */
+.split-side h2 { margin: 20px 0 4px; padding: 0 12px; color: var(--ink-3); font: 400 13px/1.6 var(--font-sans); }
+.split-side h2:first-child { margin-top: 4px; }
+.split-side ul { margin: 0; padding: 0; list-style: none; }
+.split-side > p { margin: 16px 12px; color: var(--ink-3); font-size: 14px; line-height: 1.7; }
+.split-side .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; padding: 6px 12px; border-radius: 8px; color: var(--ink-2); font-size: 14.5px; line-height: 24px; }
+.split-side .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split-side .row small { flex: none; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.split-side .row:hover { background: var(--bg-sunk); }
+.split-side .row[aria-current] { background: var(--soft); color: var(--accent-ink); font-weight: 600; }
+.split-side .row[aria-current] small { font-weight: 400; }
+.split-side .older { margin-top: 10px; color: var(--accent-ink); }
+.split-side .new { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 14.5px; }
+.split-side .new svg { width: 16px; height: 16px; color: var(--accent); }
+.split-side .new:hover { border-color: var(--accent); }
+
+/* 从右边拉出来的「问过的」 */
+.split-side.show { position: fixed; inset: 0 0 0 auto; z-index: 60; display: block; width: min(330px, 86vw); overflow-y: auto; padding: 18px 12px calc(24px + env(safe-area-inset-bottom)); outline: 0; background: var(--bg); overscroll-behavior: contain; }
+.split-side.show .row { min-height: 44px; }
+.split-shade { position: fixed; inset: 0; z-index: 59; padding: 0; border: 0; background: #0006; }
+
+/* 菜单：网页上的下拉框和填空的候选都是这一个样子 */
+.pick { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink-3); font: 400 14px/1.5 var(--font-sans); cursor: pointer; }
+.pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick:hover, .pick[aria-expanded="true"] { color: var(--ink); }
+.pick svg { flex: none; width: 12px; height: 12px; color: var(--accent); }
+.pick[hidden] { display: none; }
+select.picked-by { display: none; }
+.menu { position: absolute; z-index: 70; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); max-height: min(320px, 50vh); overflow-y: auto; padding: 5px; border-radius: 11px; background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), 0 10px 28px #221d1822; overscroll-behavior: contain; }
+[data-theme="dark"] .menu { background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong), 0 10px 28px #0009; }
+.menu [role="option"] { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 38px; padding: 4px 11px; border-radius: 7px; color: var(--ink); font-size: 14.5px; line-height: 1.5; cursor: pointer; }
+.menu [role="option"]:is(:hover, .at) { background: var(--soft); }
+.menu [aria-selected="true"] { color: var(--accent-ink); font-weight: 600; }
+.menu small { flex: none; color: var(--ink-3); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.menu b { display: block; margin: 6px 0 2px; padding: 4px 11px 2px; color: var(--ink-3); font-size: 13px; font-weight: 400; }
+
+/* 问的那个框 */
+.ask-start { padding-top: min(6vh, 52px); }
+.ask-start h1 { margin: 0 0 18px; font: 700 28px/1.4 var(--font-serif); }
+.ask-start .only { margin: 0 0 6px; }
+.ask-box { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); }
+.ask-box:focus-within { border-color: var(--accent); }
+.ask-box fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.ask-box p { margin: 0; }
+.ask-box .say { min-height: 92px; padding: 16px 20px 6px; font-size: 17px; line-height: 2.1; }
+.ask-box textarea { display: block; width: 100%; min-height: 64px; max-height: 40vh; margin: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 400 17px/1.75 var(--font-sans); resize: none; field-sizing: content; }
+.panes ::placeholder { color: var(--ink-4); opacity: 1; }
+.ask-box small { display: block; color: var(--ink-3); font-size: 14px; line-height: 1.7; }
+/* 填空，和句子里能换的作者：一个样 */
+.ask-box .slot { display: inline-block; min-width: 3em; max-width: 100%; height: 34px; min-height: 0; margin: 0 5px; padding: 0 10px; border: 0; border-radius: 7px; outline-offset: 0; background: var(--soft); color: var(--accent-ink); font: 400 17px/34px var(--font-sans); vertical-align: baseline; field-sizing: content; }
+.ask-box .slot:is(:hover, [aria-expanded="true"]) { background: var(--soft-2); }
+.ask-box .slot::-webkit-calendar-picker-indicator { display: none !important; }
+.ask-box .pick.slot svg { display: none; }
+.ask-box select.slot { appearance: none; -webkit-appearance: none; }
+.ask-box select.picked-by { display: none; }
+.ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; padding: 2px 8px 8px 20px; }
+.ask-foot select { max-width: 11em; min-height: 40px; border: 0; background: none; color: var(--ink-3); font: 400 14px/1.5 var(--font-sans); }
+.go { min-height: 40px; margin-left: auto; padding: 0 22px; border: 0; border-radius: 9px; background: var(--accent); color: var(--accent-contrast); font: 400 15px/1.5 var(--font-sans); }
+.go:hover { background: var(--accent-ink); }
+.panes [aria-busy="true"] { opacity: .55; cursor: wait; }
+.seen { margin: 0; color: var(--ink-3); font-size: 14px; }
+.ask-box .seen { padding: 0 20px 12px; font-size: 13px; }
+.seen a { color: var(--accent-ink); }
+.ask-kinds { margin-top: 24px; }
+.ask-kinds h2 { margin: 0 0 8px; color: var(--ink-3); font: 400 13.5px/1.6 var(--font-sans); }
+.ask-kinds ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ask-kinds a { display: flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; color: var(--ink-2); font-size: 14.5px; }
+.ask-kinds a:hover { border-color: var(--accent); color: var(--accent-ink); }
+.ask-kinds a[aria-current] { border-color: var(--accent); background: var(--soft); color: var(--accent-ink); }
+.again-box { display: flex; align-items: flex-end; margin-top: 36px !important; }
+.again-box .say { flex: 1; min-width: 0; min-height: 0; padding: 12px 0 12px 18px; line-height: 1.75; }
+.again-box textarea { min-height: 30px; }
+.again-box .ask-foot { flex: none; padding: 7px; }
+
+.panes.wide .split-col { max-width: 1020px; }
+.panes.alone .sheet { width: 100%; }
+.panes .sheet h1 { margin-top: 0; }
+
+@media (min-width: 600px) {
+  main { padding-right: max(32px, env(safe-area-inset-right)); padding-left: 32px; }
+}
+@media (min-width: 900px) {
+  main { padding: 0 env(safe-area-inset-right) 0 0; }
+  .banner { margin: 8px 16px; }
+  .panes { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 100dvh; }
+  .split-main { grid-column: 2; grid-row: 1; min-width: 0; padding: 18px 28px 80px; }
+  .split-side { position: sticky; top: 0; display: block; grid-column: 1; grid-row: 1; align-self: start; height: 100dvh; overflow-y: auto; padding: 24px 10px; border-right: 1px solid var(--line); scrollbar-width: thin; }
+  .panes:not(.wide) .open-past { display: none; }
+  .panes.alone { display: block; }
+}
+@media (min-width: 1101px) {
+  .panes { grid-template-columns: 236px minmax(0, 1fr); }
+  .split-main { padding: 20px 40px 96px; }
+  .split-side { padding-inline: 12px; }
+}
+/* 以前写成文章的回答，正文旁边还有一栏原话：屏幕够宽才摆得下左栏。 */
+@media (min-width: 900px) and (max-width: 1399px) {
+  .panes.wide { display: block; }
+  .panes.wide .split-side:not(.show) { display: none; }
+  .panes.wide .split-side.show { position: fixed; height: auto; border: 0; }
+}
+@media (max-width: 1159px) { .panes.wide .split-col { max-width: 656px; } }
+@media (min-width: 1400px) { .panes.wide .open-past { display: none; } .panes.wide .split-main { padding-inline: 32px; } }
+@media (min-width: 1024px) {
+  .sidebar { align-items: center; width: 76px; padding: 18px 12px 14px; }
+  .sidebar .brand { width: 32px; height: 44px; margin-bottom: 14px; padding: 0; overflow: hidden; font-size: 0; }
+  .sidebar .brand .logo { width: 32px; height: 32px; margin: 0; }
+  .sidebar .nav-label, .sidebar nav > .nav-link { display: none; }
+  .sidebar .nav-link { justify-content: center; width: 50px; height: 44px; padding: 0; }
+  .sidebar .nav-link svg { width: 20px; height: 20px; }
+  .sidebar .nav-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sidebar .theme { grid-template-columns: 1fr; grid-auto-rows: 28px; width: 34px; height: auto; margin: 8px 0 0; }
+  .sidebar .theme-thumb { right: 3px; bottom: auto; width: auto; height: 28px; transform: translateY(calc(var(--theme-index, 1) * 100%)); }
+}
+@media (max-width: 640px) {
+  .split-tabs { margin-bottom: 14px; }
+  .ask-start { padding-top: 6px; }
+  .ask-start h1 { margin-bottom: 14px; font-size: 24px; }
+  .ask-box .say { padding: 14px 16px 4px; }
+  .ask-foot { gap: 0 14px; padding-left: 16px; }
+  .again-box .say { padding: 12px 0 12px 16px; }
+  .again-box .ask-foot { padding: 7px; }
+}

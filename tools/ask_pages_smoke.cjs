@@ -1,4 +1,4 @@
-// 搜索页、AI 整理的几页和文章页提问的浏览器验收：页面由 tools/ask_pages_fixture.py 生成，只连本机，外网全部拦截，不调模型。
+// 搜索页、问 AI 的几页和文章页提问的浏览器验收：页面由 tools/ask_pages_fixture.py 生成，只连本机，外网全部拦截，不调模型。
 //   ASK_PYTHON=python node tools/ask_pages_smoke.cjs            （要能 require playwright 或 playwright-core）
 //   ASK_EVIDENCE_DIR=/tmp/ask 留下页面和截图；ASK_CHROMIUM 指定浏览器；ASK_ONLY=文章页 只跑名字里有这几个字的
 const assert = require('node:assert/strict');
@@ -37,26 +37,22 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
         res.end(JSON.stringify(state.limited ? { id: null, error: '今天问满了，3 小时后能再问。先看找到的原文。' } : { id: 30 + state.posts.length, status: 'running' }));
         return;
       }
-      const part = Boolean(req.headers['x-part']);
-      state.posts.push({ pathname, part, ...Object.fromEntries(new URLSearchParams(body)) });
-      if (part) {
-        // 搜索页的脚本交的，只要最上面那一块。
-        if (state.down) { res.writeHead(503).end(); return; }
-        const block = await fs.readFile(path.join(directory, state.limited ? 'made-none.html' : 'made-0.html'));
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'X-Answer-Status': state.limited ? 'none' : 'running' });
-        setTimeout(() => res.end(block), 300);
+      state.posts.push({ pathname, ...Object.fromEntries(new URLSearchParams(body)) });
+      if (state.limited) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(await fs.readFile(path.join(directory, 'refused.html')));
         return;
       }
       setTimeout(() => res.writeHead(204).end(), 300);
       return;
     }
     let name = {
-      '/ask/7': state.step === 2 ? 'made.html' : 'made-running.html', '/ask/7/passages': 'passages.html', '/articles/1': 'article.html',
+      '/ask/7': state.step === 2 ? 'made.html' : 'made-running.html', '/ask': 'home.html', '/ask/past': 'past.html', '/ask/7/passages': 'passages.html', '/articles/1': 'article.html',
     }[pathname] || pathname.slice(1);
-    // 搜索页：没有要找的词是首页，有就是结果；state.moved 以后次序换过。
+    // 搜索页：没有要找的词是空着的，有就是结果；state.moved 以后次序换过。
     if (pathname === '/search') {
       state.searched.push(Object.fromEntries(searchParams));
-      name = !searchParams.get('q') ? 'home.html' : state.moved ? 'found-moved.html' : 'found.html';
+      name = !searchParams.get('q') ? 'search.html' : state.moved ? 'found-moved.html' : 'found.html';
     }
     if (/^\/articles\/[2-9]$/.test(pathname)) name = 'article.html';
     if (/^\/ask\/\d+\/note$/.test(pathname)) {
@@ -112,7 +108,7 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
   const settle = (page) => page.waitForTimeout(200);
 
   try {
-    const pages = ['/search', '/search?q=1', '/ask/7', '/made.html', '/made-error.html', '/past.html', '/ask/7/passages', '/error.html',
+    const pages = ['/search', '/search?q=1', '/ask', '/home-company.html', '/refused.html', '/ask/7', '/made.html', '/made-error.html', '/past.html', '/ask/7/passages', '/error.html',
       '/articles/1', '/article-pairs.html',
       ...KINDS.map((kind) => `/${kind}.html`)];
     for (const file of pages) {
@@ -229,12 +225,10 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
     // —— AI 整理 ——
     const now = (page) => page.locator('.made .now').innerText();
     for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE], ['折叠屏展开', DUO]]) {
-      await check(`AI 整理：按下去不离开搜索页，按钮换成进度，断线接着等，读完换成挑好的那一页（${where}）`, options, '/search?q=1', async (page) => {
-        await page.locator('.ask').click();
+      await check(`问 AI：等的时候先看搜到的原文，断线接着等，读完换成挑好的那一页（${where}）`, options, '/ask/7', async (page) => {
         await page.locator('.made .now').waitFor();
         assert.equal(await now(page), '正在读找到的 240 段原文，分 5 批，读完 2 批');
-        assert.deepEqual([new URL(page.url()).pathname, await page.locator('.offer').count(), await page.locator('.said').count()], ['/search', 0, 9]);
-        assert.equal(await page.evaluate(() => document.activeElement.id), 'made');
+        assert.equal(await page.locator('.said').count(), 9);
         const wide = () => page.locator('.bar').evaluate((node) => parseFloat(getComputedStyle(node, '::before').width));
         const before = await wide();
         state.down = true; await page.waitForTimeout(500); state.down = false;
@@ -243,13 +237,13 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
         await page.waitForTimeout(700);
         assert(await wide() > before, '进度条没有往前走');
         state.step = 2;
-        await page.waitForURL(`${origin}/ask/7`);
+        await page.locator('#p-4').waitFor();
         assert.equal(await page.locator('.said').count(), 4);
         const seen = state.parts;
         await page.waitForTimeout(600);
         assert.equal(state.parts, seen, '读完了还在取');
       });
-      await check(`AI 整理：往下看原文的时候读完，正读的那段不动，下面提一声（${where}）`, options, '/ask/7', async (page) => {
+      await check(`问 AI：往下看原文的时候读完，正读的那段不动，下面提一声（${where}）`, options, '/ask/7', async (page) => {
         const reading = page.locator('.said').nth(3);
         await reading.evaluate((node) => window.scrollTo({ top: node.getBoundingClientRect().top + window.scrollY - 90, behavior: 'instant' }));
         const top = () => reading.evaluate((node) => Math.round(node.getBoundingClientRect().top));
@@ -268,7 +262,7 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
         await page.waitForURL(`${origin}/ask/7`);
         await page.locator('.made-foot').waitFor();
       });
-      await check(`AI 整理：小数字跳到那一段，前后文在原处展开，表格上面写着单位（${where}）`, options, '/made.html', async (page) => {
+      await check(`问 AI：小数字跳到那一段，前后文在原处展开，表格上面写着单位（${where}）`, options, '/made.html', async (page) => {
         assert.deepEqual(await page.locator('.lead .ref').allInnerTexts(), ['1', '3', '2', '4']);
         // 挨着的两个数字，点哪个是哪个。
         const hit = await page.locator('.lead .ref').evaluateAll((refs) => refs.map((ref) => {
@@ -288,8 +282,8 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
         const table = await third.locator('.figures').evaluate((node) => [node.scrollWidth, node.clientWidth]);
         assert(table[0] <= table[1], `三列以内要正好摆下：${table}`);
         // 财报的出处写全：讲哪一样、哪一期的在后半截，手机上也不截掉。
-        const home = third.locator('.from a');
-        assert((await home.innerText()).endsWith('毛利 › 全年比上年'));
+        const home = third.locator('.who');
+        assert((await home.innerText()).includes('毛利 › 全年比上年'));
         assert(await home.evaluate((node) => node.scrollWidth <= node.clientWidth), '财报的出处截掉了');
         assert.equal((await page.locator('.find').innerText()).includes('第 12 页'), false);
         const first = page.locator('#p-1');
@@ -301,99 +295,64 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
         assert.equal(await first.locator('.more').innerText(), '收起');
       });
     }
-    await check('AI 整理：折叠屏展开时开头和目录留在左边，点数字、点目录，右边换到那一处', DUO, '/made.html', async (page) => {
-      const at = (selector) => page.locator(selector).evaluate((node) => { const box = node.getBoundingClientRect(); return [box.top, box.bottom, box.left, box.right].map(Math.round); });
-      const steps = page.locator('.steps a');
-      assert.deepEqual(await steps.allInnerTexts(), ['利润在会员费里', '货少，进价才压得下来']);
-      assert.equal(await page.locator('.steps [aria-current]').innerText(), '利润在会员费里');
-      const [, , left, right] = await at('.find-sheet');
-      const [made, picks] = [await at('.made'), await at('.picks')];
-      assert(made[2] === left && made[3] < picks[2] && picks[3] === right, `左边 ${made}，右边 ${picks}`);
-      for (const [press, target] of [[page.locator('.lead .ref', { hasText: '2' }), '#p-2'], [steps.nth(0), '#g-1'], [steps.nth(1), '#g-2']]) {
-        await press.tap(); await settle(page);
-        const [top, bottom] = await at('.made');
-        assert(top >= 0 && bottom <= DUO.viewport.height, `左边那一块滚走了：${top} 到 ${bottom}`);
-        const [spot] = await at(target);
-        assert(spot >= 0 && spot < DUO.viewport.height, `${target} 停在 ${spot}`);
-      }
-      assert.equal(await page.locator('.steps [aria-current]').innerText(), '货少，进价才压得下来');
-      for (const other of [DESKTOP, PHONE]) {
-        await page.setViewportSize(other.viewport);
-        assert.equal(await page.locator('.steps').isVisible(), false);
-      }
-    });
-    await check('AI 整理：今天问满了写原因，按钮留着；没有回音就照老办法交，编号一样', DESKTOP, '/search?q=1', async (page) => {
+    await check('问 AI：没交成的写原因，问题还在框里，原文照样列着；空着不交', DESKTOP, '/ask', async (page) => {
       state.limited = true;
-      await page.locator('.ask').click();
-      await page.locator('.made .alert', { hasText: '今天问满了' }).waitFor();
-      assert.equal(await page.locator('.ask').getAttribute('aria-busy'), null);
-      await page.locator('.ask').click(); await page.waitForTimeout(500);
-      assert.deepEqual([await page.locator('.made').count(), state.posts.length], [1, 2]);
-      Object.assign(state, { limited: false, down: true, posts: [] });
-      await page.locator('.ask').click(); await page.waitForTimeout(700);
-      assert.deepEqual(state.posts.map((post) => [post.part, post.q]), [[true, '合成公司怎么赚钱'], [false, '合成公司怎么赚钱']]);
-      assert.equal(state.posts[0].nonce, state.posts[1].nonce);
+      await page.locator('.go').click(); await settle(page);
+      assert.equal(state.posts.length, 0);
+      await page.locator('#q').fill('合成问题'); await page.locator('#q').press('Enter');
+      await page.locator('.alert', { hasText: '今天问满了' }).waitFor();
+      assert.deepEqual([state.posts.length, state.posts[0].q, await page.locator('#q').inputValue()], [1, '合成问题', '合成公司怎么赚钱']);
+      assert.equal(await page.locator('.said').count(), 9);
     });
-    await check('AI 整理：没读成的写原因，点「再来一遍」只交一次', DESKTOP, '/made-error.html', async (page) => {
+    await check('问 AI：没读成的写原因，点「再来一遍」只交一次', DESKTOP, '/made-error.html', async (page) => {
       assert(await page.locator('.made .alert', { hasText: '合成的出错原因' }).isVisible());
       assert.equal(await page.locator('.said').count(), 9);
       await page.locator('.made button', { hasText: '再来一遍' }).dblclick(); await page.waitForTimeout(500);
       assert.deepEqual(state.posts.map((post) => post.pathname), ['/ask/7/retry']);
     });
 
-    await check('搜索：回车先找原文，Shift 加回车换行，空着不搜，现成的一句连点两下只交一次', DESKTOP, '/search', async (page) => {
+    await check('搜索：回车找原文，Shift 加回车换行，空着不搜，清得掉，最近搜过的列在下面', DESKTOP, '/search', async (page) => {
       const area = page.locator('#q');
+      assert.equal(await page.locator('#recent').isVisible(), false);
       await area.press('Enter'); await settle(page);
       await area.fill('第一行'); await area.press('Shift+Enter'); await settle(page);
       assert.equal(state.searched.length, 1);
       await area.fill('合成问题'); await area.press('Enter'); await page.waitForURL(/q=/);
       // 没选的两栏、空着的日期不写进地址；搜原文不花钱，什么都没交给 AI。
       assert.deepEqual([state.searched.at(-1), state.posts], [{ q: '合成问题' }, []]);
+      await page.locator('.clear').click();
+      assert.deepEqual([await area.inputValue(), await page.locator('.clear').isVisible()], ['', false]);
       await page.goto(origin + '/search');
-      await page.locator('#f-explain button').dblclick(); await page.waitForTimeout(500);
-      assert.deepEqual(state.posts.map((post) => [post.form, post.slot_company]), [['explain', '泡泡玛特']]);
+      assert.deepEqual(await page.locator('#recent a').allInnerTexts(), ['合成公司怎么赚钱']);
     });
-    await check('搜索：换作者就重新找，自己选日期先出两个框', DESKTOP, '/search?q=1', async (page) => {
-      await page.locator('select[name="who"]').selectOption('author:合成作者甲');
+    await check('搜索：左栏换作者就重新找，框里刚打的字一起带上；自己选日期先出两个框', DESKTOP, '/search?q=1', async (page) => {
+      const row = (name) => page.locator('.split-side a', { hasText: name }).first();
+      assert.equal(await page.locator('.narrow').isVisible(), false);
+      await page.locator('#q').fill('另一句');
+      await row('合成作者甲').click();
       await page.waitForURL(/who=/);
-      assert.deepEqual(state.searched.at(-1), { q: '合成公司怎么赚钱', who: 'author:合成作者甲' });
+      assert.deepEqual(state.searched.at(-1), { q: '另一句', who: 'author:合成作者甲' });
       const asked = state.searched.length;
       assert.equal(await page.locator('.dates').isVisible(), false);
-      await page.locator('select[name="when"]').selectOption('pick'); await settle(page);
+      await row('自己选日期').click(); await settle(page);
       assert(await page.locator('.dates').isVisible());
       assert.equal(state.searched.length, asked, '还没填日期就重新找了');
       await page.locator('input[name="from"]').fill('2026-01-02');
       await page.locator('.dates button').click(); await page.waitForURL(/from=/);
       assert.deepEqual(state.searched.at(-1), { q: '合成公司怎么赚钱', when: 'pick', from: '2026-01-02' });
     });
-    await check('搜索：折叠屏展开时框和按钮各占一行，原文一行两段，左右都用满', DUO, '/search?q=1', async (page) => {
-      const box = (selector, at = 0) => page.locator(selector).nth(at).boundingBox();
-      const [sheet, head, offer, first, second] = [await box('.find-sheet'), await box('.find-head'), await box('.offer'), await box('.said'), await box('.said', 1)];
-      assert(head.height < 60 && offer.height < 60, `框高 ${head.height}，按钮高 ${offer.height}`);
-      assert(first.y < 260 && Math.abs(first.y - second.y) < 1, `两段从 ${first.y}、${second.y} 开始`);
-      assert(Math.abs(first.width - second.width) < 1 && Math.abs(first.x - sheet.x) < 1);
-      assert(Math.abs(second.x + second.width - sheet.x - sheet.width) < 1);
-      // 打开「读多少」，两个下拉框摆得下。
-      await page.locator('.how summary').tap();
-      assert(await page.locator('select[name="llm"]').isVisible());
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
-    });
-    await check('搜索：折叠屏合上时按钮和要读多久摆一行，点开是那两栏选项，选了快的写「一两分钟」', FOLDED, '/search?q=1', async (page) => {
-      const box = (selector) => page.locator(selector).first().boundingBox();
-      const how = page.locator('.how summary');
-      const [ask, told, first] = [await box('.ask'), await how.boundingBox(), await box('.said .words')];
-      assert(ask.height < 50 && Math.abs(ask.y - told.y) < 1 && told.x >= ask.x + ask.width, `按钮 ${JSON.stringify(ask)}，选项 ${JSON.stringify(told)}`);
-      assert(first.y < 390, `第一段从 ${first.y} 开始`);
-      assert.deepEqual([await page.locator('.ask').innerText(), await page.locator('.how .tight').innerText()], ['让 AI 挑最透的几段', '5 分钟左右']);
-      await how.tap();
-      assert(await page.locator('select[name="llm"]').isVisible() && await page.locator('.how .tight').isHidden());
-      await page.locator('select[name="depth"]').selectOption('fast');
-      await how.tap();
-      assert.equal(await page.locator('.how .tight').innerText(), '一两分钟');
-      // 和默认不一样的，下次打开就露着。
-      await page.reload();
-      assert(await page.locator('select[name="depth"]').isVisible());
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    await check('搜索：折叠屏合上时两栏筛选在框下面，菜单选得动，键盘也走得到', FOLDED, '/search?q=1', async (page) => {
+      const who = page.locator('.narrow .pick').first();
+      const first = await page.locator('.said .words').first().boundingBox();
+      assert(first.y < 400, `第一段从 ${first.y} 开始`);
+      await who.tap();
+      assert.deepEqual(await page.locator('.menu [role="option"]').allInnerTexts().then((all) => all.map((text) => text.replace(/\s+/g, ' '))),
+        ['全部作者', '合成作者甲 8 篇', 'Synthetic Writer 1 篇', '合成来源甲 3 篇', '合成来源乙 5 篇']);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.menu').count(), 0);
+      await who.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+      await page.waitForURL(/who=/);
+      assert.equal(state.searched.at(-1).who, 'author:合成作者甲');
     });
     for (const [where, options] of [['宽屏', DESKTOP], ['手机', PHONE], ['折叠屏展开', DUO]]) {
       await check(`搜索：长的在原处展开，正读着的那句不动，收起回到这一段（${where}）`, options, '/search?q=1', async (page) => {
@@ -410,7 +369,7 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
         assert(Math.abs(moved) < 2, `展开以后那一句挪了 ${moved}px`);
         assert(await item.locator('.rest').count() > 0 && await item.locator('.rest').first().isVisible());
         assert.equal(await item.locator('.more').innerText(), '收起');
-        assert(await item.locator('.others').isVisible());
+        assert(await item.locator('.tail a').isVisible());
         await item.locator('.more').click();
         const box = await item.boundingBox();
         assert(box.y > -2 && box.y < options.viewport.height, `收起以后停在 ${box.y}`);
@@ -418,7 +377,7 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
       });
     }
     await check('搜索：从文章回来还在原来的地方，次序变了也认得哪一段开着；后退也一样', DESKTOP, '/search?q=1', async (page) => {
-      const long = page.locator('.said', { hasText: '《长的一篇》' });
+      const long = page.locator('.said', { has: page.getByText('长的一篇', { exact: true }) });
       const opened = () => page.locator('.said.open').evaluateAll((items) => items.map((item) => item.querySelector('.from a').getAttribute('href')));
       const leave = async () => {
         await long.locator('.from a').scrollIntoViewIfNeeded();
@@ -438,24 +397,36 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
       await back.click(); await page.waitForURL(/search/); await settle(page);
       assert.deepEqual(await opened(), ['/articles/2?chunk=0']);
     });
-    await check('搜索：按了才交给 AI，连点两下只交一次，读多少记住', DESKTOP, '/search?q=1', async (page) => {
-      assert.equal(await page.locator('select[name="depth"]').isVisible(), false);
-      await page.locator('.how summary').click();
-      await page.locator('select[name="depth"]').selectOption('fast');
-      await page.locator('.ask').dblclick(); await page.waitForTimeout(500);
-      assert.deepEqual(state.posts.map((post) => [post.pathname, post.q, post.depth]), [['/ask', '合成公司怎么赚钱', 'fast']]);
-      await page.goto(origin + '/search?q=1');
-      assert.equal(await page.locator('select[name="depth"]').inputValue(), 'fast');
-      assert(await page.locator('select[name="depth"]').isVisible(), '改过的要露着');
+    await check('问 AI：连点两下只交一次，读多少记住', DESKTOP, '/ask', async (page) => {
+      const pick = async (name, text) => { await page.locator(`.ask-foot select[name="${name}"] + .pick`).click(); await page.locator('.menu [role="option"]', { hasText: text }).click(); };
+      await pick('depth', '只读最相关的'); await pick('who', '合成作者甲');
+      await page.locator('#q').fill('合成问题');
+      await page.locator('.go').dblclick(); await page.waitForTimeout(500);
+      assert.deepEqual(state.posts.map((post) => [post.pathname, post.q, post.depth, post.who, post.form]), [['/ask', '合成问题', 'fast', 'author:合成作者甲', undefined]]);
+      await page.goto(origin + '/ask');
+      assert.equal(await page.locator('.ask-foot select[name="depth"] + .pick').innerText(), '只读最相关的，一两分钟');
     });
-    await check('现成的问法：填空点进去清空、离开放回，改了按改的交', DESKTOP, '/search', async (page) => {
-      const blank = page.locator('#f-explain input[name="slot_company"]');
+    await check('现成的问法：点一种换成那一句，只交这一句；填空能挑能写，空着离开放回原来的', DESKTOP, '/ask', async (page) => {
+      await page.locator('#q').fill('先写了半句');
+      await page.locator('[data-kind="explain"]').click();
+      assert.equal(await page.locator('#q').isVisible(), false);
+      const blank = page.locator('#f-explain .slot');
       await blank.click();
-      assert.equal(await blank.inputValue(), '');
-      await page.locator('h1').click();
+      assert.equal(await page.locator('.menu [role="option"]').count(), 2);
+      await blank.fill(''); await page.locator('h1').click();
       assert.equal(await blank.inputValue(), '泡泡玛特');
-      await blank.click(); await blank.pressSequentially('另一家'); await blank.press('Enter'); await page.waitForTimeout(500);
-      assert.equal(state.posts[0].slot_company, '另一家');
+      await blank.click(); await page.locator('.menu [role="option"]', { hasText: '合成公司' }).click();
+      assert.equal(await blank.inputValue(), '合成公司');
+      await blank.click(); await blank.pressSequentially('另一'); await page.locator('.go').click(); await page.waitForTimeout(500);
+      assert.deepEqual(state.posts.map((post) => [post.form, post.slot_company, post.q]), [['explain', '另一', undefined]]);
+      // 问某一位作者的，不再选「只看谁写的」；再点一下回到自己写，刚才那半句还在。
+      await page.locator('[data-kind="change"]').click();
+      assert.equal(await page.locator('.ask-foot select[name="who"] + .pick').isVisible(), false);
+      await page.locator('#f-change button.slot').click(); await page.locator('.menu [role="option"]', { hasText: '合成作者乙' }).click();
+      assert.equal(await page.locator('select[name="slot_author"]').inputValue(), '合成作者乙');
+      await page.locator('[data-kind="change"]').click();
+      assert.equal(await page.locator('#q').inputValue(), '先写了半句');
+      assert(await page.locator('.ask-foot select[name="who"] + .pick').isVisible());
     });
     await check('现成的问法：和谁比空着的时候提示一直在，空着不交', PHONE, '/home-company.html', async (page) => {
       const other = page.locator('#f-compare input[name="slot_b"]');
@@ -463,10 +434,25 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
       assert.deepEqual(await seen(), ['', '另一家', true]);
       await other.tap(); await page.locator('h1').tap();
       assert.deepEqual(await seen(), ['', '另一家', true]);
-      await page.locator('#f-compare button').tap(); await page.waitForTimeout(400);
+      await page.locator('.go').tap(); await page.waitForTimeout(400);
       assert.equal(state.posts.length, 0);
       await other.fill('山姆'); await other.press('Enter'); await page.waitForTimeout(500);
       assert.deepEqual(state.posts.map((post) => [post.slot_a, post.slot_b]), [['合成公司', '山姆']]);
+    });
+    await check('问过的：宽屏在左栏，窄屏点右上角拉出来，点旁边或按 Esc 收回', DUO, '/made.html', async (page) => {
+      const side = page.locator('#past');
+      assert(await side.isVisible());
+      assert.equal(await page.locator('.open-past').isVisible(), false);
+      assert.equal(await side.locator('[aria-current]').getAttribute('href'), '/ask/7');
+      await page.setViewportSize(FOLDED.viewport);
+      assert.equal(await side.isVisible(), false);
+      await page.locator('.open-past').tap();
+      const box = await side.boundingBox();
+      assert(box.x > 40 && Math.abs(box.x + box.width - FOLDED.viewport.width) < 1, JSON.stringify(box));
+      await page.keyboard.press('Escape');
+      assert.equal(await side.isVisible(), false);
+      await page.locator('.open-past').tap(); await page.touchscreen.tap(20, 300);
+      assert.equal(await side.isVisible(), false);
     });
     // —— 文章页 ——
     // 在正文里选中从 from 到 to 的字（可以跨标签），像鼠标放开、手指抬起那样告诉页面。
@@ -646,14 +632,16 @@ const FOLDED = { viewport: { width: 382, height: 580 }, hasTouch: true, isMobile
       assert(box.y >= 0 && box.y < PHONE.viewport.height, `停在 ${box.y}`);
     });
 
-    await check('没有脚本：搜索、交给 AI、出处照样能用，长的直接摆全文', { ...DESKTOP, javaScriptEnabled: false }, '/search', async (page) => {
-      await page.locator('#q').fill('合成问题'); await page.locator('.find-box button').click(); await page.waitForURL(/q=/);
+    await check('没有脚本：搜索、筛选、交给 AI、出处照样能用，长的直接摆全文', { ...DESKTOP, javaScriptEnabled: false }, '/search', async (page) => {
+      await page.locator('#q').fill('合成问题'); await page.locator('.find-box button').first().click(); await page.waitForURL(/q=/);
       assert.equal(state.searched.at(-1).q, '合成问题');
       assert.equal(await page.locator('.more:visible').count(), 0);
       assert(await page.locator('.said').nth(1).locator('.rest').first().isVisible());
       assert(await page.locator('.dates').isVisible());
-      await page.locator('.ask').click(); await page.waitForTimeout(500);
-      assert.deepEqual([state.posts[0].pathname, state.posts[0].q], ['/ask', '合成公司怎么赚钱']);
+      assert((await page.locator('.split-side a', { hasText: '合成作者甲' }).first().getAttribute('href')).includes('who=author%3A'));
+      await page.goto(origin + '/home-explain.html');
+      await page.locator('.go').click(); await page.waitForTimeout(500);
+      assert.deepEqual([state.posts[0].pathname, state.posts[0].form, state.posts[0].slot_company], ['/ask', 'explain', '泡泡玛特']);
       await page.goto(origin + '/explain.html');
       const beside = await opened(page);
       await page.locator('.q.f').first().click(); await page.mouse.move(700, 5); await settle(page);

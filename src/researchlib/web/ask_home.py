@@ -1,11 +1,13 @@
-"""没搜之前的那一页（/search 空着的时候）：五句现成的问法、最近问过的。还有「问过的」那几行怎么写。
+"""问 AI 那一页（/ask）上的五句现成的问法、左栏「问过的」，还有「问过的」那几行怎么写。
 
-搜索页（search_pages）和问库的几页（ask_pages）都用。只查库，不调模型。
+只查库，不调模型。
 """
 
 from __future__ import annotations
 
 import secrets
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from researchlib import ask_forms, ask_layout
 from researchlib.ask_model import menu as ask_model_menu
@@ -24,13 +26,19 @@ EXAMPLES: dict[str, dict[str, str]] = {
     "critique": {"claim": ""},
 }
 TOPICS = ("Meta 的 AI 投入", "拼多多的 Temu", "腾讯的 AI", "即时零售", "英伟达的护城河")
-PAST = 4
+# 每种问法在按钮上叫什么。
+KINDS = {
+    "explain": "讲懂一家公司", "compare": "两家放在一起比", "change": "看法怎么变的", "debate": "几位作者在争什么",
+    "critique": "帮我挑毛病",
+}
+# 左栏里列几条，再早的在「问过的」整页里。
+PAST = 30
 # 思考强度给读者看的说法。
 THINKING = {"low": "想得快", "medium": "想得适中", "high": "想得深", "xhigh": "想得最深", "max": "想得最深"}
 
 
 def starters(conn, settings, sources, info: dict, filled: dict | None = None) -> dict:
-    """五句现成的问法各填好什么，和问过的几条。从公司页、作者页点过来的，照那一家、那一位填。"""
+    """五句现成的问法各填好什么。从公司页、作者页点过来的，照那一家、那一位填。"""
     ids = [source.id for source in sources]
     values = {name: dict(slots) for name, slots in EXAMPLES.items()}
     if info["company"] and (company := queries.get_company(conn, info["company"])):
@@ -53,7 +61,7 @@ def starters(conn, settings, sources, info: dict, filled: dict | None = None) ->
         "form_authors": writers,
         "companies": queries.company_names(conn, ids),
         "topics": TOPICS,
-        "past": past(conn, sources, settings.display_timezone, PAST, without=ask_forms.NOTE_FORMS),
+        "kinds": KINDS,
         "llm_ready": llm_configured(settings),
         "nonce": secrets.token_hex(8),
     }
@@ -127,6 +135,29 @@ def past(conn, sources, zone: str, limit: int, offset: int = 0, without: tuple[s
             "said": said,
         })
     return out
+
+
+def panel(conn, settings, current: int | None = None) -> dict:
+    """左栏「问过的」：按天分组，新的在前，current 是正开着的那一条。只写题目，不查引用的文章。"""
+    zone = ZoneInfo(settings.display_timezone)
+    rows = queries.recent_answers(conn, PAST + 1, 0, ask_forms.NOTE_FORMS)
+    today = datetime.now(zone).date()
+    days: list[dict] = []
+    for row in rows[:PAST]:
+        day = _day(row["created_at"].astimezone(zone).date(), today)
+        if not days or days[-1]["day"] != day:
+            days.append({"day": day, "rows": []})
+        days[-1]["rows"].append({
+            "href": f"/ask/{row['id']}", "title": plain_title(ask_forms.stored(row["scope"]), row),
+            "on": row["id"] == current, "note": {"running": "正在读", "error": "没做完"}.get(row["status"], ""),
+        })
+    return {"days": days, "more": len(rows) > PAST}
+
+
+def _day(day: date, today: date) -> str:
+    if day >= today - timedelta(days=1):
+        return "今天" if day >= today else "昨天"
+    return f"{day.month} 月 {day.day} 日" if day.year == today.year else f"{day.year} 年 {day.month} 月 {day.day} 日"
 
 
 def plain_title(form: dict | None, row: dict) -> str:

@@ -589,7 +589,7 @@ def test_ask_runs_in_background_and_page_waits(conn, settings, monkeypatch):
             time.sleep(0.1)
         done = client.get(f"/ask/{answer_id}").text
         assert "大约还要" not in done and "http-equiv" not in done
-        assert '<p class="lead">宁德时代毛利率在回升' in done and '<li class="said"' in done
+        assert '<p class="lead">宁德时代毛利率在回升' in done and '<li class="said picked-out"' in done
         part = client.get(f"/ask/{answer_id}/part")
         assert part.headers["X-Answer-Status"] == "done" and "宁德时代毛利率在回升" in part.text
         assert client.get(f"/api/v1/answers/{answer_id}").json()["status"] == "done"

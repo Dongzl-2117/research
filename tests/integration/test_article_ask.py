@@ -65,7 +65,7 @@ def test_the_box_works_without_scripts_and_without_a_model(conn, settings, monke
         dock = page.split('<form class="dock', 1)[1].split("</form>", 1)[0]
         assert 'action="/ask" method="post"' in dock and f'name="article" value="{article}"' in dock
         found = client.post("/ask", data={"q": "宁德时代的毛利率", "article": str(article)})
-    # 问不了模型：搜索页上列出这一篇里找到的原文。
+    # 问不了模型：照样列出这一篇里找到的原文。
     assert found.status_code == 200 and "先看找到的原文" in found.text
     assert '<li class="said"' in found.text and "只在《电池厂的账》里找" in found.text
 
@@ -82,7 +82,7 @@ def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, setting
         page = client.get(f"/articles/{article}").text
         note = client.get(f"/ask/{again}/note")
         history = client.get("/ask/past").text
-        home = client.get("/search").text
+        home = client.get("/ask").text
         assert client.get("/ask/999999/note").status_code == 404
     asked = _asked(page)
     assert again != line and hidden not in asked
@@ -97,7 +97,7 @@ def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, setting
     assert note.headers["X-Answer-Status"] == "done" and "no-store" in note.headers["Cache-Control"]
     assert '<div class="txt">' in note.text and f'id="a{again}-' in note.text and "<h1" not in note.text
     assert 'role="status"' not in note.text and "再来一遍" not in note.text
-    # 「问过的」整页里有它，点过去回到文章里那一句；搜索页下面只列在那里问的。
+    # 「问过的」整页里有它，点过去回到文章里那一句；问 AI 那一页的左栏只列在那里问的。
     assert f'href="/articles/{article}#a-{again}"' in history and "在《电池厂的账》里问的" in history
     assert "AI 读完的都放在这里" in home and f"#a-{again}" not in home
 
@@ -166,8 +166,8 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
         assert argue(f"v{first}认为海外能赚钱；v{second}认为不能") == change
         assert argue(f"v{first}认为客户走不了；v{other}认为走得了") == [*change, "关于宁德时代，几位作者在争什么"]
         more = rows(alone)
-    # 点过去搜索页上那一句已经填好，看过再交；这一页自己不开写。
-    assert all(link.startswith("/search?form=") and not here for link, here, _text in more[1:])
+    # 点过去问 AI 那一页上那一句已经填好，看过再交；这一页自己不开写。
+    assert all(link.startswith("/ask?form=") and not here for link, here, _text in more[1:])
 
 
 def test_a_companys_own_papers_do_not_count_as_another_author(conn, settings):

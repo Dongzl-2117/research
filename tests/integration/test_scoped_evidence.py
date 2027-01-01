@@ -113,9 +113,10 @@ def test_invalid_filters_stop_search_and_ask_at_each_entrypoint(conn, settings, 
 
 
 def test_tree_scope_survives_search_navigation_and_mcp(conn, settings, monkeypatch):
-    from researchlib.web import search_pages
+    from researchlib.web import ask_home, search_pages
 
-    monkeypatch.setattr(search_pages, "llm_configured", lambda _settings: True)
+    for module in (ask_home, search_pages):
+        monkeypatch.setattr(module, "llm_configured", lambda _settings: True)
     _corpus(conn)
     rows = conn.execute("SELECT id FROM articles ORDER BY id").fetchall()
     wanted, outside = (row["id"] for row in rows)
@@ -125,9 +126,9 @@ def test_tree_scope_survives_search_navigation_and_mcp(conn, settings, monkeypat
             page = client.get("/search", params=params)
             assert page.status_code == 200
             # 再搜一次、交给 AI、看另一种列法，都还在这个目录里。
-            forms = page.text.split("<form ")[1:]
-            for name in ("find-head", "offer"):
-                [form] = [part.split("</form>", 1)[0] for part in forms if part.startswith(f'class="{name}"')]
+            asking = client.get("/ask?" + unescape(page.text.split('<a href="/ask?', 1)[1].split('"', 1)[0]))
+            for shown, name in ((page, "find-head"), (asking, "ask-box")):
+                form = shown.text.split(f'<form class="{name}"', 1)[1].split("</form>", 1)[0]
                 assert f'name="tree" value="{wanted}"' in form and 'name="from" value="2019-01-01"' in form
             links = {text: parse_qs(urlsplit(unescape(url)).query) for url, text in re.findall(
                 r'<a href="(/search\?[^"]+)">([^<]+)</a>', page.text)}

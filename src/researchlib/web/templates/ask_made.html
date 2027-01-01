@@ -1,15 +1,24 @@
 {% extends "base.html" %}
-{# AI 挑好、排好的几段原文（/ask/{id}）。还在读的、没读成的是搜索页本身（search.html），最上面放着进度。 #}
-{% from "_find.html" import head %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('find.css') }}">
+{# 问 AI 的一条（/ask/{id}）：读完的是开头几句和挑出来的几段原文。还在读的、没读成的，进度或原因在上面，下面先摆搜到的原文。
+   最下面的框是另问一个，和上一个问题没有关系，要把话写全。 #}
+{% from "_find.html" import said %}
+{% from "_split.html" import tabs, past_side %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('split.css') }}"><link rel="stylesheet" href="{{ asset('find.css') }}">
 {% if made.status == "running" %}<noscript><meta http-equiv="refresh" content="8"></noscript>{% endif %}{% endblock %}
 {% block body %}
-<div class="find"><div class="find-sheet">
-<h1{% if query %} class="sr"{% endif %}>{{ made.title }}</h1>
-{% if day_href %}<p class="only"><a href="{{ day_href }}">看这一天的全部文章</a></p>{% endif %}
-{% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
-{% if query %}{{ head(query, who, when, dates, kept, {}, places or [], one_article) }}{% endif %}
+<div class="panes"><div class="split-main"><div class="split-col find answered">
+{{ tabs("ask", made.found_href or find_href or "/search", "/ask", history=true) }}
+<h1>{{ made.title }}</h1>
+<p class="asked">{{ made.date }}{% if asked %}<span>{{ asked }}</span>{% endif %}{% if day_href %}<a href="{{ day_href }}">看这一天的全部文章</a>{% endif %}</p>
 {% include "_made.html" %}
-</div></div>
+{% if passages %}
+<p class="count"><span>{% if made.status == "running" %}等的时候，可以先看搜到的{% else %}搜到的原文{% endif %}</span>{% if find_href %}<a href="{{ find_href }}">去搜索页看</a>{% endif %}</p>
+<ol class="founds">{% for item in passages %}{{ said(item) }}{% endfor %}</ol>
+{% endif %}
+{% if llm_ready and made.status != "running" %}
+<form class="ask-box again-box" action="/ask" method="post"><input type="hidden" name="nonce" value="{{ nonce }}">{% for name, value in scope_fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<div class="say"><label class="sr" for="q">再问一个</label><textarea id="q" name="q" rows="1" maxlength="500" placeholder="再问一个"></textarea></div><div class="ask-foot"><button class="go" type="submit">问</button></div></form>
+{% endif %}
+</div></div>{{ past_side(panel) }}</div>
+<script src="{{ asset('split.js') }}" defer></script>
 <script src="{{ asset('search.js') }}" defer></script>
 {% endblock %}

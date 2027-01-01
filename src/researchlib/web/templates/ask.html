@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{# 问 AI（/ask）：一个框，下面五种现成的问法，点一种，那一句进到框里，填空就行。左边是问过的。
+   每种问法是一个 fieldset，没选中的 disabled，交的时候不带。没有脚本时，点问法是换一个地址。 #}
+{% from "_split.html" import tabs, past_side %}
+{% from "_find.html" import said %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('split.css') }}">{% if passages %}<link rel="stylesheet" href="{{ asset('find.css') }}">{% endif %}{% endblock %}
+{% macro blank(form, slot, label, options, hint="") %}{% set text = forms[form][slot] %}<input class="slot" type="text" name="slot_{{ slot }}" value="{{ text }}" list="{{ options }}" maxlength="{{ 60 if slot == 'topic' else 40 }}" size="{{ [((text or hint) | length) * 2, 4] | max }}" aria-label="{{ label }}"{% if hint %} placeholder="{{ hint }}"{% endif %} autocomplete="off" required>{% endmacro %}
+{% macro sentence(form, about) %}<fieldset id="f-{{ form }}" data-form="{{ form }}"{% if picked != form %} hidden disabled{% endif %}><legend class="sr">{{ kinds[form] }}</legend><input type="hidden" name="form" value="{{ form }}">{{ caller() }}<small>{{ about }}</small></fieldset>{% endmacro %}
+{% block body %}
+<div class="panes"><div class="split-main"><div class="split-col">
+{{ tabs("ask", find_href, "/ask", history=true) }}
+<div class="ask-start">
+<h1>想弄懂什么？</h1>
+{% if subject %}<p class="only"><span>自己写的问题，只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
+{% if problem %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
+{% if llm_ready %}
+<form class="ask-box" action="/ask" method="post">
+  <input type="hidden" name="nonce" value="{{ nonce }}">
+  <div class="say">
+    <fieldset data-form=""{% if picked %} hidden disabled{% endif %}><legend class="sr">自己写</legend>{% for name, value in kept.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<label class="sr" for="q">你的问题</label><textarea id="q" name="q" rows="2" maxlength="500" placeholder="写一个问题。AI 去读库里的原文，挑出讲得最透的几段">{{ query }}</textarea></fieldset>
+    {% call sentence("explain", "读完能跟别人讲清楚它怎么赚钱") %}<p>讲懂{{ blank("explain", "company", "公司", "ask-companies") }}这门生意</p>{% endcall %}
+    {% call sentence("compare", "两家从哪件事开始不一样，谁因此多赚") %}<p>把{{ blank("compare", "a", "第一家公司", "ask-companies") }}和{{ blank("compare", "b", "第二家公司", "ask-companies", "另一家") }}放在一起比</p>{% endcall %}
+    {% call sentence("change", "按时间排他当时写的话，看得出哪次改了主意") %}<p><select class="slot" name="slot_author" aria-label="作者">{% for name in form_authors %}<option{% if forms.change.author == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>对{{ blank("change", "company", "公司", "ask-companies") }}的看法怎么变的</p>{% endcall %}
+    {% call sentence("debate", "两边各自的原话和理由，看到什么事能分出对错") %}<p>关于{{ blank("debate", "topic", "话题", "ask-topics") }}，几位作者在争什么</p>{% endcall %}
+    {% call sentence("critique", "挑出最能支持它的，和最能推翻它的原文") %}<label class="sr" for="ask-claim">你的想法</label><textarea id="ask-claim" name="slot_claim" rows="2" maxlength="400" placeholder="写下你的想法，比如：海底捞的服务别人学不会，这就是护城河" required>{{ forms.critique.claim }}</textarea>{% endcall %}
+  </div>
+  <div class="ask-foot">
+    {% if not one_article %}<select name="who" aria-label="只看谁写的" data-not="change"{% if picked == "change" %} hidden disabled{% endif %}><option value="">全部作者</option>{% for item in who.options %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}{% for group in who.groups %}<optgroup label="{{ group.label }}">{% for item in group.options %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</optgroup>{% endfor %}</select>
+    <select name="when" aria-label="只看哪段时间">{% for item in when if item.value != "pick" or item.on %}<option value="{{ item.value if item.value != 'pick' else dates.from ~ '..' ~ dates.to }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>{% endif %}
+    <select name="depth" aria-label="读多少"><option value="full">全部读完，{{ minutes }} 分钟左右</option><option value="fast">只读最相关的，一两分钟</option></select>
+    <select name="llm" aria-label="用哪个模型">{% for item in models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
+    <button class="go" type="submit">问</button>
+  </div>
+  {% if not site_gated %}<p class="seen">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
+</form>
+<div class="ask-kinds"><h2>或者换一种现成的问法</h2><ul>{% for id, name in kinds.items() %}<li><a href="/ask?form={{ id }}" data-kind="{{ id }}"{% if picked == id %} aria-current="true"{% endif %}>{{ name }}</a></li>{% endfor %}</ul></div>
+<datalist id="ask-companies">{% for name in companies %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+<datalist id="ask-topics">{% for name in topics %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+{% else %}<p class="seen">这会儿问不了 AI，照样能<a href="{{ find_href }}">搜原文</a>。</p>{% endif %}
+</div>
+{% if passages %}<div class="find"><p class="count"><span>搜到的原文</span><a href="{{ find_href }}">去搜索页看</a></p>
+<ol class="founds">{% for item in passages %}{{ said(item) }}{% endfor %}</ol></div>{% endif %}
+</div></div>{{ past_side(panel) }}</div>
+<script src="{{ asset('split.js') }}" defer></script>{% if passages %}<script src="{{ asset('search.js') }}" defer></script>{% endif %}
+{% endblock %}

@@ -1,38 +1,30 @@
 {% extends "base.html" %}
+{# 搜索（/search）：只出原文，不放 AI。左边按谁写的、什么时候筛；问 AI 在另一个页签（ask.html）。 #}
 {% from "_feed.html" import card_list, pager %}
-{% from "_find.html" import arrow, head, said %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('find.css') }}">{% if not query %}<link rel="stylesheet" href="{{ asset('ask.css') }}">{% endif %}
-{% if made and made.status == "running" %}<noscript><meta http-equiv="refresh" content="8"></noscript>{% endif %}{% endblock %}
+{% from "_find.html" import head, said %}
+{% from "_split.html" import tabs, filter_side %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('split.css') }}"><link rel="stylesheet" href="{{ asset('find.css') }}">{% endblock %}
 {% block body %}
-<div class="find"><div class="find-sheet">
-<h1{% if query %} class="sr"{% endif %}>{% if query %}搜索「{{ query }}」{% else %}想弄懂什么？{% endif %}</h1>
+<div class="panes{% if one_article %} alone{% endif %}"><div class="split-main"><div class="split-col find">
+{{ tabs("find", "/search", ask_href) }}
+<h1 class="sr">{% if query %}搜索「{{ query }}」{% else %}搜索{% endif %}</h1>
 {% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
-{{ head(query, who, when, dates, kept, form_extra or {}, places or [], one_article) }}
-{% for item in titled or [] %}<p class="titled"><a href="{{ item.href }}"{% if item.title is english %} lang="en"{% endif %}>{% if "《" in item.title %}{{ item.title }}{% else %}《{{ item.title }}》{% endif %}</a><span>{{ item.author }} <time>{{ item.date }}</time></span></p>{% endfor %}
-{% if problem and not problem_at %}<p class="alert" role="alert">{{ problem }}</p>{% endif %}
-{% if made %}{% include "_made.html" %}{% endif %}
-{% macro ask_ai(what, about, brief="") %}{% if offer and offer.ready %}
-<form class="offer" action="/ask" method="post">
-  {% for name, value in offer.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="nonce" value="{{ offer.nonce }}">
-  <button class="ask" type="submit"{% if not site_gated %} aria-describedby="ask-visibility"{% endif %}><span><b>{{ what }}</b><small>{{ about }}</small></span>{% if brief %}<b class="tight">{{ brief }}</b>{% endif %}{{ arrow() }}</button>
-  <details class="how"><summary><span>读多少、用哪个模型</span>{% if brief %}<b class="tight">{{ offer.minutes }} 分钟左右</b>{% endif %}</summary><div>
-    <select name="depth" aria-label="读多少"><option value="full">全部读完，{{ offer.minutes }} 分钟左右</option><option value="fast">只读最相关的，一两分钟</option></select>
-    <select name="llm" aria-label="用哪个模型">{% for item in offer.models %}<option value="{{ item.value }}">{{ item.label }}</option>{% endfor %}</select>
-  </div></details>
-  {% if not site_gated %}<p class="aside" id="ask-visibility">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
-</form>
-{% endif %}{% endmacro %}
-{% macro read_it() %}{% if offer and offer.fetches %}{{ ask_ai(offer.fetches, "从交易所、证监会的网站下载最近的年报和季报，" ~ offer.minutes ~ " 分钟左右读完") }}{% elif offer %}{{ ask_ai("让 AI 读完，挑出讲得最透的几段", offer.minutes ~ " 分钟左右，先写两三句，每句连着原文", "让 AI 挑最透的几段") }}{% endif %}{% endmacro %}
+{{ head(query, who, when, dates, kept, form_extra or {}, one_article) }}
 {% macro look_wider() %}{% if wider %}<a href="{{ wider.href }}">{{ wider.text }}</a>{% endif %}{% endmacro %}
-{% if not query %}{% include "_find_home.html" %}
+{% macro to_ai() %}{% if read_before %}<a href="{{ read_before.href }}">{{ read_before.text }}</a>{% elif llm_ready and not fetches %}<a href="{{ ask_href }}">拿这句去问 AI</a>{% endif %}{% endmacro %}
+{% macro fetch() %}{% if fetches %}<form class="fetch" action="/ask" method="post">{% for name, value in fetches.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="nonce" value="{{ fetches.nonce }}"><button type="submit">{{ fetches.text }}</button><small>从交易所、证监会的网站下载最近的年报和季报，{{ fetches.minutes }} 分钟左右读完</small></form>{% endif %}{% endmacro %}
+{% macro by_title() %}{% for item in titled or [] %}<p class="titled"><a href="{{ item.href }}"{% if item.title is english %} lang="en"{% endif %}>{% if "《" in item.title %}{{ item.title }}{% else %}《{{ item.title }}》{% endif %}</a><span>{{ item.author }} <time>{{ item.date }}</time></span></p>{% endfor %}{% endmacro %}
+{% if not query %}
+<section class="recent" id="recent" hidden><h2>最近搜过</h2><ul></ul></section>
 {% elif passages or results %}
-{{ read_it() }}
+<p class="count"><span>{{ count }}{{ look_wider() }}</span>{{ to_ai() }}{% if switch %}<a href="{{ switch.href }}">{{ switch.text }}</a>{% endif %}{% for place in places or [] %}<a class="place" href="{{ place.href }}">{{ place.text }}</a>{% endfor %}</p>
+{{ fetch() }}
+{{ by_title() }}
 {% if missed %}<p class="aside">{{ missed }}</p>{% endif %}
-<p class="count"><span>{{ count }}{{ look_wider() }}</span>{% if switch %}<a href="{{ switch.href }}">{{ switch.text }}</a>{% endif %}</p>
 {% if semantic_note %}<p class="aside semantic-note">{{ semantic_note }}</p>{% endif %}
 {% if view == "passage" %}
 {% for aside, items in passages | groupby("aside", default=false) %}
-{% if aside and passages | length > items | length %}<p class="count"><span>{{ asides }}</span></p>{% endif %}
+{% if aside and passages | length > items | length %}<p class="count apart"><span>{{ asides }}</span></p>{% endif %}
 <ol class="founds">{% for item in items %}{{ said(item) }}{% endfor %}</ol>
 {% endfor %}
 {% elif first_partial is none %}
@@ -42,10 +34,11 @@
 {% endif %}
 {{ pager(page, pages, page_href ~ (page - 1), page_href ~ (page + 1)) }}
 {% else %}
-<p class="none">没有找到「{{ query }}」。{{ look_wider() }}</p>
-{{ read_it() }}
+{{ by_title() }}
+<p class="none">没有找到「{{ query }}」。{{ look_wider() }}{% for place in places or [] %}<a class="place" href="{{ place.href }}">{{ place.text }}</a>{% endfor %}</p>
+{{ fetch() }}
 {% endif %}
-</div></div>
+</div></div>{% if not one_article %}{{ filter_side(who, when, who_href, when_href) }}{% endif %}</div>
+<script src="{{ asset('split.js') }}" defer></script>
 <script src="{{ asset('search.js') }}" defer></script>
-{% if not query %}<script src="{{ asset('ask.js') }}" defer></script>{% endif %}
 {% endblock %}

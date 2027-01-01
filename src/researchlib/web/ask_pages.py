@@ -1,8 +1,8 @@
-"""请 AI 读完以后的几页：挑好的原文（/ask/{id}）、问过的（/ask/past）、读过的原文（/ask/{id}/passages）。
+"""问 AI 的几页：问的地方（/ask）、挑好的原文（/ask/{id}）、问过的（/ask/past）、读过的原文（/ask/{id}/passages）。
 
-- 问的地方在搜索页（search_pages）：框里写的先列原文，要 AI 读完再按一下；五句现成的问法填好直接交。以前的 /ask 转过去。
-- 还在读的、没读成的，/ask/{id} 就是搜索页，最上面放着进度（made.block），下面照样列着原文；读完的是挑好、排好的几段。
-  搜索页上按的，进度直接写在按钮原来的地方，不离开那一页（search.js 带 X-Part 交，换回来的是 _made.html）。
+- 12-23 到 01-01 和搜索合成过一页，Zhilin 看了要分开：搜索页（search_pages）只出原文，问 AI 在 /ask，顶上两个页签切换。
+- /ask 是一个框加五种现成的问法（ask_home），左栏是问过的，按天分组；窄屏上收在右上角。
+- /ask/{id} 读完的是开头几句和挑好、排好的几段；还在读的、没读成的，上面是进度（made.block），下面先摆搜到的原文。
 - 打开这几页不调用模型。花钱的只有 POST /ask 和「再读一遍」。
 - 文章页上问的（选中一句、读到一半问一句）写在那一句旁边，内容从 /ask/{id}/note 取，见 article_ask。
 - 问题有三种来法：在框里自己写；五句现成的问法填空（ask_forms）；按天那一页的「这一天讲了什么」。
@@ -28,6 +28,7 @@ from researchlib.ask import answer_checks, retry, start
 from researchlib.ask_model import form_choice, recorded_choice
 from researchlib.feedback import add_missing, citation_hash, toggle_irrelevant
 from researchlib.feedback import marks as feedback_marks
+from researchlib.llm import llm_configured
 from researchlib.web import article_ask, ask_home, made, queries, search_pages
 from researchlib.web.present import format_date
 from researchlib.web.routes import (
@@ -58,25 +59,49 @@ FEEDBACK_ERRORS = {
 
 @router.get("/ask")
 def ask_page(request: Request):
-    """以前单独的问库首页，12-23 起并进搜索页。旧链接带着的问题、范围、填好的那一句都跟过去。"""
-    query = request.url.query
-    return RedirectResponse("/search" + (f"?{query}" if query else ""), status_code=303)
+    """问的地方。链接里带着的问题、范围、填好的那一句都摆进框里，读者看过再交。"""
+    params = search_pages.narrowed(request.query_params)
+    picked = params.get("form", "")
+    filled = {picked: {name[5:]: value for name, value in params.items() if name.startswith("slot_")}}
+    with database(request) as conn:
+        sources = active_sources(request, conn)
+        question = params.get("q", "").strip()[: search_pages.QUERY_CHARS]
+        return _home(request, conn, sources, params, question, picked=picked, filled=filled)
+
+
+def _home(request: Request, conn, sources, params: dict, question: str, *, picked: str = "",
+          filled: dict | None = None, problem: str = "", look: str = "", status_code: int = 200):
+    """问的那一页。problem 是没交成时给读者看的话，填过的字都留着；look 是要先摆原文的那句话，不给就不摆。"""
+    settings = request.app.state.settings
+    _scope, info, context = search_pages.frame(request, conn, sources, params, question)
+    context |= ask_home.starters(conn, settings, sources, info, filled)
+    if look:
+        context["passages"] = search_pages.page(request, conn, sources, params, look, only_found=True)["passages"]
+    return render_page(request, "ask.html", {
+        **context, "title": "问 AI", "picked": picked if picked in ask_home.KINDS else "", "problem": problem,
+        "who": search_pages.who_wrote(sources, {}, info),
+        "whole_href": "/ask" + (f"?{urlencode({'q': question})}" if question else ""),
+        "models": ask_home.models(settings),
+        "minutes": ask_wait.minutes(ask_wait.typical(conn, fast=False)),
+        "panel": ask_home.panel(conn, settings),
+    }, status_code=status_code)
 
 
 @router.post("/ask")
 async def ask_submit(request: Request):
-    """找原文、登记，马上跳到 /ask/{id}；模型在后台读，页面自己刷新。搜索页的脚本带着 X-Part 交，只要最上面那一块。"""
+    """找原文、登记，马上跳到 /ask/{id}；模型在后台读，页面自己刷新。"""
     if not _same_origin(request):
         raise HTTPException(status_code=403, detail="跨站请求被拒绝")
     form = await request.form()
     fields = {key: value for key, value in form.items() if isinstance(value, str)}
     # 找原文要半秒到几秒，放在线程池里，不占事件循环。
-    return await run_in_threadpool(_submit, request, fields, part="x-part" in request.headers)
+    return await run_in_threadpool(_submit, request, fields)
 
 
-def _submit(request: Request, fields: dict[str, str], *, part: bool = False):
+def _submit(request: Request, fields: dict[str, str]):
     settings = request.app.state.settings
-    params = {key: search_pages.narrowed(fields).get(key, "") for key in made.SCOPE_KEYS}
+    chosen = search_pages.narrowed(fields)
+    params = {key: chosen.get(key, "") for key in made.SCOPE_KEYS}
     question = fields.get("q", "").strip()[: search_pages.QUERY_CHARS]
     picked = fields.get("form", "")
     slots = {name[5:]: value for name, value in fields.items() if name.startswith("slot_")}
@@ -87,31 +112,29 @@ def _submit(request: Request, fields: dict[str, str], *, part: bool = False):
     )
     with database(request) as conn:
         sources = active_sources(request, conn)
+        if question and not picked and not fields.get("again"):
+            # 问题里写了日子的（「方伟昨天说了什么」），和搜索页一样只读那几天的。
+            read, _when = search_pages.those_days(
+                {**params, "said": chosen.get("said", "")}, question, sources, search_pages.today_here(settings))
+            params |= {key: read.get(key) or "" for key in ("from", "to")}
         scope, _info = resolve_ask_scope(params, sources)
         form, problem = _picked_form(conn, picked, slots, question, scope, sources)
         if problem:
-            return search_pages.page(
-                request, conn, sources, params, "", filled={picked: slots}, problem=problem,
-                at=picked if picked in ask_home.EXAMPLES else "", status_code=400,
-            )
+            return _home(request, conn, sources, params, question, picked=picked, filled={picked: slots},
+                         problem=problem, status_code=400)
         if form is None and not question:
-            return RedirectResponse("/search?" + _query_string(**params), status_code=303)
+            kept = _query_string(**params)
+            return RedirectResponse("/ask" + (f"?{kept}" if kept else ""), status_code=303)
         result = start(
             conn, settings, question, scope, sources, choice=choice, form=form,
             request_id=_request_id(fields, question, form, params), reuse=not fields.get("again"),
         )
         if result["id"] is not None:
-            if part:
-                return _top(request, conn, sources, queries.get_answer(conn, result["id"]))
             return RedirectResponse(f"/ask/{result['id']}", status_code=303)
-        # 没交成（今天的次数满了、没有凭证、一段都没找到）：把话说在前面，原文照样列出来。
-        if part:
-            block = {"id": "", "status": "none", "error": result["error"]}
-            return _piece(request, "_made.html", {"made": block}, "none")
-        return search_pages.page(
-            request, conn, sources, params, ask_gather.search_text(form) if picked and form else question,
-            problem=result.get("error") or "",
-        )
+        # 没交成（今天的次数满了、没有凭证、一段都没找到）：把话说在前面，问题留在框里，原文照样列出来。
+        return _home(request, conn, sources, params, question, picked=picked, filled={picked: slots},
+                     problem=result.get("error") or "",
+                     look=ask_gather.search_text(form) if picked and form else question)
 
 
 def _picked_form(conn, picked: str, slots: dict, question: str, scope, sources) -> tuple[dict | None, str]:
@@ -170,6 +193,7 @@ def ask_answer(request: Request, answer_id: int):
         if ask_forms.arranged(row["scope"], row["stats"]):
             return _arranged(request, conn, sources, row)
         context = _answer(request, conn, sources, row)
+        context["panel"] = ask_home.panel(conn, request.app.state.settings, answer_id)
         banner = queries.sample_state(conn, [source.id for source in sources])
     return render_page(
         request, "answer.html",
@@ -178,23 +202,31 @@ def ask_answer(request: Request, answer_id: int):
 
 
 def _arranged(request: Request, conn, sources, row: dict):
-    """挑好的几段原文。还在读的、没读成的、一段都没挑出来的，给搜索页：进度或原因在最上面，下面照样列着原文。"""
+    """挑好的几段原文。还在读的、没读成的、一段都没挑出来的，进度或原因在上面，下面先摆搜到的原文。"""
+    settings = request.app.state.settings
     form = ask_forms.stored(row["scope"])
-    block = made.block(conn, request.app.state.settings, sources, row, whole=True)
+    block = made.block(conn, settings, sources, row, whole=True)
     about_day = form["id"] == "day"
     fields = {key: str(value or "") for key, value in saved_ask_filters(row["scope"] or {}, sources).items()}
-    if not (block["groups"] or about_day or block["error"] and not block["can_retry"]):
-        return search_pages.page(request, conn, sources, fields, block["title"], answer=row)
-    # 问某一天讲了什么的，不是从搜索页来的：不放框，连回那一天。
-    context = search_pages.around(
-        request, conn, sources, fields, "" if about_day else block["title"], row["created_at"])
+    context = {
+        "nav": "search", "sources": sources, "title": block["title"][:60], "made": block,
+        "sample_banner": queries.sample_state(conn, [source.id for source in sources]),
+        "asked": ask_home.scope_line(
+            row, sources, ask_home.names(conn, sources, [row["scope"] or {}], settings.display_timezone)),
+        "panel": ask_home.panel(conn, settings, row["id"]),
+        "llm_ready": llm_configured(settings), "nonce": secrets.token_hex(8),
+        # 「再问一个」还在那一家、那一篇里问；作者和时间不跟，要选到「问新的」去选。
+        "scope_fields": {key: fields[key] for key in ("company", "article", "tree") if fields.get(key)},
+    }
     if about_day:
+        # 问某一天讲了什么的，连回那一天。
         kept = {key: fields[key] for key in ("author", "source", "company") if fields.get(key)}
+        context["asked"] = ""
         context["day_href"] = f"/days/{ask_forms.day(form)}" + (f"?{urlencode(kept)}" if kept else "")
-        context["subject"] = ""
-    return render_page(
-        request, "ask_made.html", {**context, "title": block["title"][:60], "made": block},
-    )
+    elif not (block["groups"] or block["error"] and not block["can_retry"]):
+        found = search_pages.page(request, conn, sources, fields, block["title"], only_found=True)
+        context |= {"passages": found["passages"], "find_href": found["find_href"]}
+    return render_page(request, "ask_made.html", context)
 
 
 @router.get("/ask/{answer_id}/part")
@@ -321,7 +353,7 @@ def _question_href(question: str, info: dict) -> str:
     if form is not None:
         return article_ask.href(form)
     kept = {key: str(info[key]) for key in ("article", "tree", "author") if info.get(key)}
-    return "/search?" + urlencode({"q": question, **kept})
+    return "/ask?" + urlencode({"q": question, **kept})
 
 
 @router.get("/ask/{answer_id}/passages")
