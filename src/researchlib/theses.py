@@ -673,7 +673,8 @@ def _opposite(one: dict[int, str], other: dict[int, str]) -> bool:
 
 def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int], *, told: bool = False) -> list[dict]:
     """上次的几条叠上这次交回来的（UPDATE）。new 是新观点的编号：没引着新观点的不算，那只是把上次的换了个说法；
-    told 是这次给模型看过公司自己登的：写着 company 的，没有新观点也能改判断和「怎么变的」（标题跟着不对了的一起改），别的几样、站哪边都不动。
+    told 是这次给模型看过公司自己登的：写着 company 的，没有新观点也能改判断和「怎么变的」，标题跟着不对了的
+    一起改，别的几样、站哪边都不动。
 
     写着编号的叠到那一条上：写了的字段换掉，新的来源放在前面，别的留着。上次引过的几篇站哪边，判断改了才跟着改。
     没有编号的是新加的，放在最后，要有 NEW_LEAST 篇新观点在讲；和上次的一条正好相反的不另加（``_opposite``），引来的
