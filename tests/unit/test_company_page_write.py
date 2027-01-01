@@ -92,6 +92,8 @@ def test_build_with_a_fake_model(monkeypatch):
             return "钱从会员来[1]。", "假模型"
         elif "最值得读的几篇" in system:
             return "不是 JSON", "假模型"
+        elif "财报里的几年数据" in system:
+            return "### 2024 到 2025 年：收入翻倍\n\n收入翻倍，方伟说靠老顾客复购[2]。", "假模型"
         else:
             reply = {"fixes": [], "picks": []}
         return json.dumps(reply, ensure_ascii=False), "假模型"
@@ -104,6 +106,11 @@ def test_build_with_a_fake_model(monkeypatch):
     assert [one["title"] for one in result["body"]["sections"]] == ["公司分析", "作者观点"]
     assert set(result["stats"]["missing"]) == {"picks"}
     assert "/articles/101?chunk=2" in store.links(result["body"])
+
+    # 有几年的数，财报里没有单独摘出来的原因：照样写历年业绩，原因从笔记里找。
+    found.table = "金额单位：亿元\n2025年：收入 20 亿\n2024年：收入 10 亿"
+    body = write.build(Settings.from_env({}), "泡泡玛特", found, originals=lambda _: {})["body"]
+    assert body["sections"][-1]["notes"][0]["head"] == "2024 到 2025 年：收入翻倍"
 
 
 def test_prompts_fill_in():

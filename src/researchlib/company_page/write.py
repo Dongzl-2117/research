@@ -126,11 +126,11 @@ def build(
             return _verified("作者观点", text) if text else []
 
         def years() -> list[dict]:
-            if not gathered.table or not gathered.said:
+            if not gathered.table:
                 return []
             lately = [note for note in notes if everything[note["n"]]["official"] or note["weight"] == 3]
-            text = say("years", prompts.YEARS.format(name=name), gathered.table, "公司说的原因\n\n" + "\n".join(
-                gathered.said), report.notes_text(lately, everything), example)
+            text = say("years", prompts.YEARS.format(name=name), gathered.table, "公司说的原因\n\n" + ("\n".join(
+                gathered.said) or "没有单独摘出来的，看下面的笔记"), report.notes_text(lately, everything), example)
             return _verified("历年业绩", report.tidy(text))
 
         def _verified(title: str, text: str) -> list[dict]:
