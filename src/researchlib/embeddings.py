@@ -903,18 +903,18 @@ def status_note(conn, *, missed: bool = False) -> str:
     # 页面上只说读者用得上的话（审核 F9：以前写着环境变量名和命令名）；为什么没用上记进日志。
     if not enabled():
         logger.warning("检索没用上语义：没配 EMBEDDING_BASE_URL")
-        return "这次只按字面找，按意思找的结果没加进来。"
+        return "语义检索未启用，本次仅按关键词搜索。"
     if column_type(conn) is None:
         logger.warning("检索没用上语义：数据库没装 pgvector")
-        return "这次只按字面找，按意思找的结果没加进来。"
+        return "语义检索未启用，本次仅按关键词搜索。"
     if missed or paused():
-        return "按意思找暂时连不上，这次只按字面找，过一会儿再搜。"
+        return "语义检索暂时不可用，本次仅按关键词搜索，请稍后重试。"
     have, total = _cached_coverage(conn)
     if total and have == 0:
         logger.warning("检索没用上语义：向量一块都没算，跑 research-embed")
-        return "按意思找还没准备好，这次只按字面找。"
+        return "语义检索尚未就绪，本次仅按关键词搜索。"
     if total and have < total * 0.98:
-        return f"向量还没算完（{have}/{total} 块），没算到的段落只能按字面找到。"
+        return f"语义索引更新中（{have}/{total} 块），其余段落仅按关键词匹配。"
     return ""
 
 

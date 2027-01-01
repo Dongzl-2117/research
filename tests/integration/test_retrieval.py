@@ -88,7 +88,7 @@ def test_company_page_shows_mention_context_and_author_filter(conn, settings):
         assert client.get(f"/companies/{company_id}", params={"author": "没有这人"}).status_code == 404
         listing = client.get("/companies")
         assert "<strong>最近判断</strong>" in listing.text and "文章最多" in listing.text
-        assert "显示没被提到的" in listing.text
+        assert "显示未被提及的" in listing.text
 
 
 def test_authors_page_shows_span_and_companies(conn, settings):
@@ -98,8 +98,8 @@ def test_authors_page_shows_span_and_companies(conn, settings):
         assert "按作者查看" not in page.text
         assert "最近：" in page.text
         author = client.get("/authors/方伟")
-        assert "只搜方伟的文章" in author.text
-        assert "常深入谈的公司" in author.text
+        assert "搜索方伟的文章" in author.text
+        assert "重点讨论的公司" in author.text
 
 
 def test_following_author_and_company_actions_preserves_evidence_filters(conn, settings):
@@ -126,7 +126,7 @@ def test_following_author_and_company_actions_preserves_evidence_filters(conn, s
         assert "苹果链的冷暖" in everything.text and "亚马逊云和广告" not in everything.text
         # 从公司页去搜：只在写到它的文章里找，正看着哪位作者就带着这位。
         start = client.get(destination(company, "搜索亚马逊"))
-        assert "只在写到亚马逊的文章里找" in start.text and '<option value="author:方伟" selected>' in start.text
+        assert "搜索范围：提到亚马逊的文章" in start.text and '<option value="author:方伟" selected>' in start.text
         results = client.get("/search", params={"q": "亚马逊", "company": amazon, "author": "方伟"})
         assert '<li class="said"' in results.text and "亚马逊云和广告" not in results.text
         all_authors = client.get(f"/companies/{amazon}")
@@ -261,7 +261,7 @@ def test_ask_without_llm_returns_passages(conn, settings, monkeypatch):
             assert page.status_code == 200
             # 页面上只说读者用得上的话，缺哪家的凭证只进日志（审核 F9）。
             assert notice.startswith("没有可用的 ")
-            assert "这会儿问不了 AI" in page.text
+            assert "AI 问答暂时不可用" in page.text
             assert "凭证" not in page.text
             assert "should-not-enable-ask" not in page.text
             assert '<li class="said"' in page.text and "毛利率" in page.text
@@ -286,7 +286,7 @@ def test_ask_with_llm_saves_answer_and_cites(conn, settings, monkeypatch):
         assert f'id="{spot}"' in answer and f'href="{data["citations"][0]["url"]}"' in answer
         cited = [item for item in data["citations"] if item["cited"]]
         passages = client.get(f"{location}/passages").text
-        assert f"挑出来的 {len(cited)} 段" in passages and 'id="c-1"' in passages
+        assert f"已摘录 {len(cited)} 段" in passages and 'id="c-1"' in passages
         assert data["model"] == arranging.NAME and data["citations"][0]["cited"] is True
         assert client.post("/ask", data={"q": "x"}, headers={"Origin": "https://evil.example"}).status_code == 403
     # 排、从头看两步都带着原文，都写明原文里的指令不照做。
@@ -374,8 +374,8 @@ def test_search_matches_words_not_one_long_phrase(conn, settings):
         assert 'href="/articles/1' in ad
         assert "<mark>广告</mark>笔记" in ad
         # 只命中「广告」的那篇排在「只写到一部分的」之后。
-        assert ad.find('href="/articles/1') < ad.find("只写到一部分的</p>") < ad.find('href="/articles/3')
-        assert "1 篇写全了，1 篇只写到一部分" in ad
+        assert ad.find('href="/articles/1') < ad.find("部分匹配</p>") < ad.find('href="/articles/3')
+        assert "1 篇完整匹配，1 篇部分匹配" in ad
         price = client.get("/search", params={"q": "苹果定价权", "view": "article"}).text
         assert 'href="/articles/2' in price
         excluded = client.get("/search", params={"q": "广告 -腾讯", "view": "article"}).text
@@ -403,7 +403,7 @@ def test_quoted_phrase_is_counted_the_way_it_is_listed(conn, settings):
         page = client.get("/search", params={"q": '"小程序://"', "view": "article"}).text
         quoted = client.get("/api/v1/search", params={"q": '"小程序://"'}).json()
         plain = client.get("/api/v1/search", params={"q": "小程序"}).json()
-    assert "1 篇写全了</span>" in page
+    assert "1 篇完整匹配</span>" in page
     assert quoted["total"] == 1 and [item["id"] for item in quoted["items"]] == [1]
     assert plain["total"] == 3 and len(plain["items"]) == 3
 
@@ -428,7 +428,7 @@ def test_exact_search_counts_only_articles_with_a_qualifying_passage(conn, setti
             assert sorted(item["id"] for item in result["items"]) == ids
             assert result["total"] == result["listed"] == len(ids), question
             page = client.get("/search", params={"q": question, "view": "article"}).text
-            assert f"{len(ids)} 篇写全了</span>" in page
+            assert f"{len(ids)} 篇完整匹配</span>" in page
 
 
 def test_counting_with_quotes_or_excludes_checks_each_candidate_by_its_own_chunks(conn, settings):
@@ -491,7 +491,7 @@ def test_excluded_word_is_counted_the_way_it_is_listed(conn, settings):
         plain = client.get("/api/v1/search", params={"q": "小程序"}).json()
     assert sorted(item["id"] for item in found["items"]) == [1, 3]
     assert found["total"] == 2
-    assert "2 篇写全了</span>" in page
+    assert "2 篇完整匹配</span>" in page
     assert plain["total"] == 3
 
 def test_company_only_with_excluded_word_counts_like_the_list(conn, settings):
@@ -575,7 +575,7 @@ def test_ask_runs_in_background_and_page_waits(conn, settings, monkeypatch):
         waiting = client.get(f"/ask/{answer_id}").text
         # 进度在最上面，下面照旧是搜出来的原文，等的时候先读着。
         assert f'id="made" tabindex="-1" data-id="{answer_id}" data-status="running"' in waiting
-        assert '<p class="now" role="status">' in waiting and "大约还要" in waiting and '<li class="said"' in waiting
+        assert '<p class="now" role="status">' in waiting and "预计还需" in waiting and '<li class="said"' in waiting
         # 没有脚本时整页自己刷新；有脚本时隔几秒取最上面那一块。
         assert '<noscript><meta http-equiv="refresh" content="8"></noscript>' in waiting
         part = client.get(f"/ask/{answer_id}/part")
@@ -588,7 +588,7 @@ def test_ask_runs_in_background_and_page_waits(conn, settings, monkeypatch):
                 break
             time.sleep(0.1)
         done = client.get(f"/ask/{answer_id}").text
-        assert "大约还要" not in done and "http-equiv" not in done
+        assert "预计还需" not in done and "http-equiv" not in done
         assert '<p class="lead">宁德时代毛利率在回升' in done and '<li class="said picked-out"' in done
         part = client.get(f"/ask/{answer_id}/part")
         assert part.headers["X-Answer-Status"] == "done" and "宁德时代毛利率在回升" in part.text
@@ -607,7 +607,7 @@ def test_interrupted_answer_can_be_retried(conn, settings, monkeypatch):
     assert ask_module.mark_interrupted(conn) == 1
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/ask/{row['id']}")
-        assert "服务重启，做到一半断了。可以再来一遍。" in page.text
+        assert "服务重启导致中断，请重试。" in page.text
         assert f'action="/ask/{row["id"]}/retry"' in page.text
         retried = client.post(f"/ask/{row['id']}/retry", follow_redirects=False)
         assert retried.status_code == 303
@@ -643,7 +643,7 @@ def test_ask_history_lists_a_repeated_question_once(conn, settings):
     assert history.count("方伟怎么看茅台") == 2
     assert history.index(f'href="/ask/{ids[1]}"') < history.index(f'href="/ask/{ids[4]}"')
     assert history.index(f'href="/ask/{ids[4]}"') < history.index(f'href="/ask/{ids[3]}"')
-    assert history.count("<small>只看《") == 1
+    assert history.count("<small>范围：《") == 1
     for skipped in (ids[0], ids[2], ids[5]):
         assert f'href="/ask/{skipped}"' not in history
     assert [f'href="/ask/{ids[n]}"' in home for n in (1, 4, 3)] == [True] * 3
@@ -663,10 +663,10 @@ def test_ask_history_turns_pages(conn, settings, monkeypatch):
     with TestClient(create_app(settings)) as client:
         pages = [client.get("/ask/past", params={"page": n} if n else {}).text for n in (0, 2, 3, 9)]
     assert ["第 0 个问题" in pages[0], "第 1 个问题" in pages[0], "第 2 个问题" in pages[0]] == [True, True, False]
-    assert 'href="/ask/past?page=2">更早的' in pages[0] and "新一点的" not in pages[0]
-    assert 'href="/ask/past">新一点的' in pages[1] and 'href="/ask/past?page=3">更早的' in pages[1]
+    assert 'href="/ask/past?page=2">更早' in pages[0] and "较新" not in pages[0]
+    assert 'href="/ask/past">较新' in pages[1] and 'href="/ask/past?page=3">更早' in pages[1]
     assert "第 4 个问题" in pages[2] and "更早的" not in pages[2]
-    assert "后面没有了" in pages[3]
+    assert "没有更多记录" in pages[3]
 
 
 def test_companies_page_pins_holdings_and_company_page_defaults_to_deep(conn, settings):
@@ -806,9 +806,9 @@ def test_single_characters_around_a_function_word_are_searched_as_written(conn, 
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "底和顶", "view": "article"}).text
         assert 'href="/articles/1' in page and 'href="/articles/2' not in page
-        assert "1 篇写全了" in page
+        assert "1 篇完整匹配" in page
         water = client.get("/search", params={"q": "农夫山泉和怡宝的竞争", "view": "article"}).text
-        assert 'href="/articles/3' in water and "1 篇写全了" in water
+        assert 'href="/articles/3' in water and "1 篇完整匹配" in water
         api = client.get("/api/v1/search", params={"q": "底和顶"}).json()
         assert [item["id"] for item in api["items"]] == [1] and api["total"] == 1
 

@@ -45,7 +45,7 @@ def test_a_note_lists_the_sentences_that_stay_unverified(conn, settings, monkeyp
         asked = {"form": "here", "slots": {"question": "产能怎么样？"}, "article": article, "wait": True}
         answer_id = client.post("/api/v1/ask", json=asked).json()["id"]
         page = client.get(f"/ask/{answer_id}").text
-        assert "有 2 句和原文没对上" in page and 'id="answer-checks"' in page
+        assert "2 句与原文不一致" in page and 'id="answer-checks"' in page
         assert "数字 87% 在出处里找不到" in page and "出处不是乘风破浪写的" in page
         data = client.get(f"/api/v1/answers/{answer_id}").json()
         assert data["checks"] and data["stats"]["passages"] >= 1 and "total_s" in data["stats"]
@@ -77,9 +77,9 @@ def test_marks_toggle_and_missing_articles_feed_the_replay(conn, settings, monke
         page = client.get(passages).text
         assert other["title"] in page
         bad = client.post(f"/ask/{answer_id}/feedback", data={"ref": "不是链接"})
-        assert "贴文章链接或编号" in bad.text
+        assert "文章链接或编号" in bad.text
         absent = client.post(f"/ask/{answer_id}/feedback", data={"ref": "/articles/999999"})
-        assert "库里没有这篇文章" in absent.text
+        assert "库内没有该文章" in absent.text
         assert client.post(f"/ask/{answer_id}/feedback", data={"mark": "x"}).status_code == 400
         assert client.post("/ask/999999/feedback", data=form).status_code == 404
     finally:

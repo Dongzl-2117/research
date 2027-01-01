@@ -172,7 +172,7 @@ def test_search_says_how_many_matches_paging_reaches(conn, settings, monkeypatch
     monkeypatch.setattr(retrieval, "_candidates", one_passage)
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "独有词条甲乙丙", "view": "article"})
-        assert "3 篇写全了，能翻到前 1 篇" in page.text
+        assert "3 篇完整匹配，可翻到前 1 篇" in page.text
         api = client.get("/api/v1/search", params={"q": "独有词条甲乙丙"}).json()
         assert api["total"] == 3 and api["listed"] == 1 and api["next_offset"] is None
     monkeypatch.undo()
@@ -296,7 +296,7 @@ def test_bad_ids_and_bodies_get_404_and_400(conn, settings):
         for path in ("/articles/abc", "/companies/abc", "/ask/abc"):
             page = client.get(path)
             assert page.status_code == 404
-            assert "这里没有内容" in page.text
+            assert "页面不存在" in page.text
         for path in ("/api/v1/articles/abc", "/api/v1/companies/abc", "/api/v1/answers/abc"):
             reply = client.get(path)
             assert reply.status_code == 404
@@ -320,7 +320,7 @@ def test_nul_and_out_of_range_numbers_are_not_500(conn, settings, monkeypatch):
         for path in ("/search?q=%00", '/search?q="宁德%00时代"', "/media/%00", "/media/a%00.png"):
             page = client.get(path)
             assert page.status_code == 404, path
-            assert "这里没有内容" in page.text and page.headers["X-Frame-Options"] == "DENY"
+            assert "页面不存在" in page.text and page.headers["X-Frame-Options"] == "DENY"
         reply = client.get("/api/v1/search", params={"q": "宁德\x00时代"})
         assert reply.status_code == 404 and reply.json()["error"]["status"] == 404
         # 超出 bigint 的 offset 和不是数字的一样当没给；bigint 之内的照常翻页，翻过头是空的。

@@ -74,12 +74,12 @@ def test_sample_library_pages(conn, settings, monkeypatch):
         assert "亚马逊云和广告" not in author.text
         linwenfeng = client.get("/authors/林文丰")
         assert linwenfeng.status_code == 200
-        assert "这位作者还没有文章" in linwenfeng.text
+        assert "暂无文章" in linwenfeng.text
 
         search = client.get("/search", params={"q": "腾讯", "view": "article"})
         assert search.status_code == 200
         assert "<mark>腾讯</mark>" in search.text
-        assert '<select name="who" aria-label="谁写的">' in search.text
+        assert '<select name="who" aria-label="作者">' in search.text
         # 按文章列的，日期并进作者那一行。
         assert '<ol class="slots flat results">' in search.text and 'class="item-date"' in search.text
         assert '<li class="said"' in client.get("/search", params={"q": "腾讯"}).text

@@ -225,7 +225,7 @@ def test_chosen_model_reaches_every_call_and_survives_retry(conn, settings, mode
     assert done['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high'}
     assert {(used.llm_provider, used.llm_effort) for _step, used in model.used} == {('deepseek', 'high')}
     assert model.steps() == ['expand', 'arrange', 'expand', 'arrange', 'recheck', 'repair']
-    assert f'{arranging.NAME} · 想得深' in page
+    assert f'{arranging.NAME} · 思考强度高' in page
 
 
 def _distinct(article, section, sentences=50):
@@ -236,7 +236,7 @@ def _distinct(article, section, sentences=50):
 
 def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, settings, monkeypatch, model):
     """快答（depth=fast）：只取最相关的、一次读得完的段落，不分批读，也不从头再看一遍；页面上写着读了几段，
-    点「读完全部再整理一遍」按同一个问题、同一个范围全读（分批）。"""
+    点「读取全部后重新整理」按同一个问题、同一个范围全读（分批）。"""
     for index in range(60):
         _article(conn, f'many-{index}', chunks=[_distinct(index, 0), _distinct(index, 1)])
     purposes = []
@@ -271,7 +271,7 @@ def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, setting
     assert 0 < len(saved['citations']) <= 40
     assert saved['stats']['llm'] == {'provider': 'deepseek', 'effort': 'high', 'depth': 'fast'}
     assert fast['llm']['label'] == saved['llm']['label'] == 'DeepSeek · 高 · 快答'
-    assert f"这一次只读了最相关的 {len(saved['citations'])} 段。" in page and '读完全部再整理一遍' in form
+    assert f"本次只读取了最相关的 {len(saved['citations'])} 段。" in page and '读取全部后重新整理' in form
     # 读完全部再整理：同一个问题和范围，另起一条；资料多得多，分批读；自己选过的档位照旧。
     assert posted.status_code == 303 and full_id != fast['id']
     assert (fields['q'], fields['depth'], fields['llm'], fields['again']) == (
@@ -285,7 +285,7 @@ def test_fast_answer_reads_one_call_worth_and_offers_the_full_read(conn, setting
     assert full['llm']['label'] == 'DeepSeek · 高'
     steps = model.steps()[len(fast_steps):]
     assert steps == ['expand', *['read'] * full['stats']['batches'], 'arrange', 'recheck']
-    assert '读完全部再整理一遍' not in full_page and f"读了 {len(full['citations'])} 段，出自 " in full_page
+    assert '读取全部后重新整理' not in full_page and f"共读取 {len(full['citations'])} 段原文，来自 " in full_page
     assert wrong.status_code == 400 and 'fast' in wrong.text
 
 
@@ -308,13 +308,13 @@ def test_fast_answer_on_one_article_reads_it_whole_or_picks_by_the_question(conn
     given = [text for step, _system, text in model.calls if step == 'arrange']
     assert whole['status'] == picked['status'] == 'done' and len(given) == 2 and 'read' not in model.steps()
     assert len(whole['citations']) == 4 and whole['stats']['read_all'] is True
-    assert '读完全部再整理一遍' not in pages[0]
+    assert '读取全部后重新整理' not in pages[0]
     # 没选过档位的快答用低档，改成全读时换回全读的默认档。
     assert 'name="llm" value="grok:"' in pages[1] and 'name="depth" value="full"' in pages[1]
     assert 0 < len(picked['citations']) < 40 and 'read_all' not in picked['stats']
     assert picked['stats']['batches'] == 1 and len(given[1]) <= ask_module.SINGLE_CALL_CHARS + 2000
     assert '这篇的章节' in given[1] and '这篇的章节' not in given[0]
-    assert '读完全部再整理一遍' in pages[1] and f"只读了最相关的 {len(picked['citations'])} 段" in pages[1]
+    assert '读取全部后重新整理' in pages[1] and f"只读取了最相关的 {len(picked['citations'])} 段" in pages[1]
 
 
 def test_form_post_without_script_and_old_answers(conn, settings, model):
@@ -364,7 +364,7 @@ def test_sidebar_long_summary_uses_original_deep_budget_and_batch_failure_report
         page = client.get(f"/ask/{first['id']}").text
     assert saved['status'] == 'done' and len(saved['citations']) == 80
     assert saved['stats']['batches'] >= 2 and saved['stats']['failed_batches'] == [1]
-    assert saved['citations'][0]['read_failed'] and '有一部分原文这次没读到' in page
+    assert saved['citations'][0]['read_failed'] and '部分原文读取失败' in page
     assert model.steps().count('arrange') == 1
     given = model.text('arrange')
     assert 1 not in arranging.numbers(given) and '订阅收入翻倍' not in given
@@ -383,7 +383,7 @@ def test_long_article_specific_question_without_evidence_does_not_start_a_job(co
         result = client.post('/api/v1/ask', json={'question': 'unrelatedticker', 'article': identity}).json()
     count = conn.execute('SELECT count(*) AS n FROM llm_answers').fetchone()['n']
     assert (len(result['citations']), count, model.calls) == (0, 0, [])
-    assert result['id'] is None and '没有找到相关的原文' in result['error']
+    assert result['id'] is None and '没有找到相关原文' in result['error']
 
 
 def test_sidebar_long_input_and_supplied_history_have_original_single_turn_semantics(conn, settings, model):

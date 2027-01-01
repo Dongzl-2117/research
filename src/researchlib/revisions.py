@@ -47,7 +47,7 @@ DELETED_MARKERS = (
 DELETED_MAX_CHARS = 300
 SHRINK_MIN_OLD = 400
 SHRINK_RATIO = 0.5
-REASONS = {"deleted": "后来被删", "shrunk": "后来被截短"}
+REASONS = {"deleted": "后续版本已删除", "shrunk": "后续版本内容缺失"}
 _SPACE = re.compile(r"\s+")
 
 
@@ -257,7 +257,7 @@ def diff_blocks(old: str, new: str, context: int = 1) -> list[dict]:
                     blocks.append({"kind": "same", "text": text})
                 skipped = len(same) - len(head) - len(tail)
                 if skipped:
-                    blocks.append({"kind": "skip", "text": f"略去 {skipped} 段没变的"})
+                    blocks.append({"kind": "skip", "text": f"省略 {skipped} 段未修改内容"})
                 for text in tail:
                     blocks.append({"kind": "same", "text": text})
             else:

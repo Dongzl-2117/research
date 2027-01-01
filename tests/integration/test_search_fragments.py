@@ -1,4 +1,4 @@
-"""搜索按一段一段的原文列：一篇里专门讲这件事的那一段，在原处展开，标题连到起止块号，一篇多处给「这篇还有 N 处」。"""
+"""搜索按一段一段的原文列：一篇里专门讲这件事的那一段，在原处展开，标题连到起止块号，一篇多处给「本文另有 N 处」。"""
 
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -58,30 +58,30 @@ def test_passages_are_read_in_place_and_link_to_where_they_come_from(conn, setti
     with TestClient(create_app(settings)) as client:
         assert "没有找到" not in client.get("/search").text
         page = client.get("/search", params={"q": "资本配置"}).text
-        assert "段原文，出自 2 篇</span>" in page and ">按文章看</a>" in page
+        assert "段原文，来自 2 篇文章</span>" in page and ">按文章显示</a>" in page
         # 一条是一段原文：作者、日期，原文，出自哪一篇哪一节。标题连到文章里那几块，长的在原处展开。
         first = next(item for item in _said(page) if "的三种做法" in item)
         assert f'<a href="/articles/{long_id}?chunk=' in first and "&amp;to=" in first
         assert ">投资札记汇编</a></h2>" in first and "<span>资本配置的三种做法</span>" in first
         assert '<p class="rest">' in first and 'aria-expanded="false" data-closed="展开 ' in first
-        assert "连着 " not in page and "语义" not in page
+        assert "连着 " not in page and "语义相近" not in page
         assert 'src="/static/search.js?v=' in page
-        # 一篇最多三条，其余收进「这篇还有 N 处」，链到只在这篇里找。
+        # 一篇最多三条，其余收进「本文另有 N 处」，链到只在这篇里找。
         assert page.count(f'href="/articles/{long_id}?chunk=') <= 3
-        assert "这篇还有 1 处" in page and f"article={long_id}" in page
+        assert "本文另有 1 处" in page and f"article={long_id}" in page
         # 只在这一篇里找：不封顶，默认按原文顺序，不列作者和时间。
         inside = client.get("/search", params={"q": "资本配置", "article": long_id}).text
-        assert "只在《投资札记汇编》里找" in inside and ">按相关度排</a>" in inside
+        assert "搜索范围：《投资札记汇编》" in inside and ">按相关度排序</a>" in inside
         assert inside.count(f'href="/articles/{long_id}?chunk=') == 4 and "4 处</span>" in inside
-        assert 'name="who"' not in inside and "这篇还有" not in inside
+        assert 'name="who"' not in inside and "本文另有" not in inside
         order = [inside.find(name) for name in ("的三种做法第", "回购的时机", "并购的教训", "分红政策")]
         assert order == sorted(order) and min(order) > 0
         # 换成全库再找，问的还是这一句。
-        whole = unescape(search(r'<a href="([^"]+)">换成全库</a>', inside)[1])
+        whole = unescape(search(r'<a href="([^"]+)">搜索全库</a>', inside)[1])
         assert parse_qs(urlsplit(whole).query) == {"q": ["资本配置"]}
         # 按文章看：一篇一张卡片。
         cards = client.get("/search", params={"q": "资本配置", "view": "article"}).text
-        assert "2 篇写全了" in cards and ">按段落看</a>" in cards and 'name="view" value="article"' in cards
+        assert "2 篇完整匹配" in cards and ">按段落显示</a>" in cards and 'name="view" value="article"' in cards
         # 接口：level=passage。
         api = client.get("/api/v1/search", params={"q": "资本配置", "level": "passage"}).json()
         first = next(p for p in api["passages"] if p["article_id"] == long_id)
@@ -94,7 +94,7 @@ def _said(page):
 
 
 def test_asking_the_ai_carries_the_question_and_the_range(conn, settings, tmp_path, monkeypatch):
-    """「拿这句去问 AI」：同一句话、同一个范围带过去，摆进框里。打开哪一页都不交。"""
+    """「AI 整理」：同一句话、同一个范围带过去，摆进框里。打开哪一页都不交。"""
     from researchlib.web import ask_home, search_pages
 
     for module in (ask_home, search_pages):
@@ -104,9 +104,9 @@ def test_asking_the_ai_carries_the_question_and_the_range(conn, settings, tmp_pa
 
     def carried(**params):
         page = client.get("/search", params=params).text
-        link = unescape(search(r'<a href="([^"]+)">拿这句去问 AI</a>', page)[1])
+        link = unescape(search(r'<a href="([^"]+)">AI 整理</a>', page)[1])
         asking = client.get(link).text
-        assert "来访的人都看得到" in asking and f">{params['q']}</textarea>" in asking
+        assert "所有访客可见" in asking and f">{params['q']}</textarea>" in asking
         return {name: value for name, [value] in parse_qs(urlsplit(link).query).items()}
 
     with TestClient(create_app(settings)) as client:
@@ -116,7 +116,7 @@ def test_asking_the_ai_carries_the_question_and_the_range(conn, settings, tmp_pa
             "q": "资本配置", "author": "王小明", "from": "2026-01-01", "to": "2026-12-31"}
         # 没找到原文，没有可读的。
         nothing = client.get("/search", params={"q": "绝无此词xyz"}).text
-        assert "拿这句去问 AI" not in nothing and '<form class="fetch"' not in nothing
+        assert "AI 整理" not in nothing and '<form class="fetch"' not in nothing
     assert conn.execute("SELECT count(*) AS n FROM llm_answers").fetchone()["n"] == 0
 
 
@@ -133,9 +133,9 @@ def test_one_long_section_takes_one_card_and_a_paragraph_long_heading_is_left_ou
         pieces = inside.count("<span>资本配置的三种做法</span>")
         assert pieces >= 2  # 这一节比 6 块长，被切成了几截
         page = client.get("/search", params={"q": "资本配置"}).text
-        # 同一节只列一条，别的几截记进「这篇还有 N 处」。
+        # 同一节只列一条，别的几截记进「本文另有 N 处」。
         assert page.count("<span>资本配置的三种做法</span>") == 1
-        assert f"这篇还有 {pieces - 1} 处" in page
+        assert f"本文另有 {pieces - 1} 处" in page
         assert ">投资札记汇编</a>" in page and f"<span>{sentence}" not in page
 
 
@@ -251,20 +251,20 @@ def test_search_drilldown_keeps_date_source_author_and_selected_sort(conn, setti
 
     with TestClient(create_app(settings)) as client:
         start = client.get("/search", params=filters).text
-        scoped = linked_params(start, r"这篇还有 \d+ 处")
+        scoped = linked_params(start, r"本文另有 \d+ 处")
         assert scoped == {**filters, "article": str(article)}
         inside = client.get("/search", params=scoped).text
-        scored = linked_params(inside, "按相关度排")
+        scored = linked_params(inside, "按相关度排序")
         assert scored == {**scoped, "sort": "score"}
         inside = client.get("/search", params=scored).text
-        assert linked_params(inside, "按原文顺序排") == scoped
+        assert linked_params(inside, "按原文顺序排序") == scoped
         # 在这一篇里换个词再找，范围和顺序都还在；换成全库只放开这一篇。
         assert hidden(inside) == {name: value for name, value in scored.items() if name != "q"}
-        assert linked_params(inside, "换成全库") == filters
-        cards = linked_params(start, "按文章看")
+        assert linked_params(inside, "搜索全库") == filters
+        cards = linked_params(start, "按文章显示")
         assert cards == {**filters, "view": "article"}
         article_view = client.get("/search", params=cards).text
-        assert linked_params(article_view, "按段落看") == filters
+        assert linked_params(article_view, "按段落显示") == filters
 
 
 def test_expired_search_page_returns_the_last_page_with_its_results(conn, settings, tmp_path, monkeypatch):

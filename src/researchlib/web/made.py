@@ -96,7 +96,8 @@ def block(conn, settings, sources, row: dict, *, whole: bool = False) -> dict:
         "same": how(choice),
         "full": how(choice, full=True),
         "nonce": secrets.token_hex(8),
-        "found_href": "" if form["id"] == "day" else "/search?" + _query_string(**{"q": out["title"], **kept}),
+        "found_href": "" if form["id"] == "day" else "/search?" + _query_string(
+            **{"q": ask_forms.title(form), **kept}),
     }
     return out
 
@@ -110,7 +111,7 @@ def _picked(item: dict, cut: ask_arrange.Cut, said: str = "") -> dict:
         "title": item["title"],
         "heading": heading(item["heading"], item["title"], filing=shown.filing),
         "filing": shown.filing,
-        "shown": shown, "hidden": shown.hidden, "opener": "前后文",
+        "shown": shown, "hidden": shown.hidden, "opener": "上下文",
         "zh": [line for line in cut.zh.split("\n") if line.strip()],
     }
 

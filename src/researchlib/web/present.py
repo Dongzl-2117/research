@@ -403,9 +403,9 @@ def stale_sources(
         if idle <= max(7.0, 3 * typical):
             continue
         if typical < 1.5:
-            usual = "平时差不多天天有"
+            usual = "平时几乎每天更新"
         else:
-            usual = f"平时 {round(typical)} 天左右一篇"
+            usual = f"平时约 {round(typical)} 天更新一篇"
         found.append(
             {
                 "name": source.name,

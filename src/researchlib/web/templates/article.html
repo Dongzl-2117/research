@@ -28,24 +28,24 @@
       {% elif issuer %}<a href="/companies/{{ issuer.id }}">{{ issuer.name_zh }}</a>
       {% else %}<a href="{% if source.timeline %}/?source={{ source.id }}{% else %}/authors/{{ source.author | urlencode }}?source={{ source.id }}{% endif %}">{{ article.byline or source.name }}</a>{% endif %}
       {# 来源名就是作者名时（乘风破浪、孤独进化体、黑黑无常）只写一次，和列表卡片一样。 #}
-      {% if guest %}<span aria-hidden="true">·</span><span>发帖人 {{ poster_name }}</span><span class="quiet">不是{{ source.author }}的原创</span>
+      {% if guest %}<span aria-hidden="true">·</span><span>发帖人 {{ poster_name }}</span><span class="quiet">非{{ source.author }}原创</span>
       {% elif source.author != source.name %}<span aria-hidden="true">·</span><a href="/authors/{{ source.author | urlencode }}">{{ source.author }}</a>{% endif %}
       <span aria-hidden="true">·</span>
       <time datetime="{{ iso }}">{{ date }}{% if time %} {{ time }}{% endif %}</time>
       {% if relative %}<span aria-hidden="true">·</span><span>{{ relative }}</span>{% endif %}
-      {% if elsewhere %}<span aria-hidden="true">·</span><span class="elsewhere">同一篇也在{% for item in elsewhere %} <a href="/articles/{{ item.id }}">{{ item.source }}</a>{% endfor %} <a class="quiet" href="/duplicates?article={{ article.duplicate_of or article.id }}">核对</a></span>{% endif %}
+      {% if elsewhere %}<span aria-hidden="true">·</span><span class="elsewhere">重复发布于{% for item in elsewhere %} <a href="/articles/{{ item.id }}">{{ item.source }}</a>{% endfor %} <a class="quiet" href="/duplicates?article={{ article.duplicate_of or article.id }}">核对</a></span>{% endif %}
       {% if revised %}<span aria-hidden="true">·</span><a class="revised" href="/articles/{{ article.id }}/revisions">{{ revised }}</a>{% endif %}
     </p>
     {% if hidden %}
-    <p class="article-note">{% if hidden_reason == "short_post" %}短帖，暂只收长文。{% endif %}这篇不出现在按天、作者列表和搜索里。</p>
+    <p class="article-note">{% if hidden_reason == "short_post" %}本站仅展示长文，短帖默认隐藏。{% endif %}本文不显示在文章列表、作者页和搜索结果中。</p>
     {% endif %}
     {% if column_note %}<p class="article-note">{{ column_note }}</p>{% endif %}
     {% if spoken %}
-    <p class="article-note filing-note">{% if spoken.announced %}公司登在美国证监会的公告，标题里是美国的日子。只留讲事情的几段，字照原文；前瞻性声明、联系人、合同里的手续没有收。{% else %}公司登在自己网站上的逐字稿，程序从 {{ spoken.pages }} 页的 PDF 转成文字，一问一节；主持人的开场、话务员叫人的话没有收。{% endif %}{% if spoken.url %}<a href="{{ spoken.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>。{% endif %}</p>
+    <p class="article-note filing-note">{% if spoken.announced %}公司提交美国证监会的公告，标题日期为美国时间。正文为原文节选，省略前瞻性声明、联系人和合同手续。{% else %}公司官网发布的逐字稿，由程序从 {{ spoken.pages }} 页 PDF 转换，按问答分节，省略主持人开场和接线员发言。{% endif %}{% if spoken.url %}<a href="{{ spoken.url }}" target="_blank" rel="noopener noreferrer">官方原件</a>{% endif %}</p>
     {% endif %}
     {% if filing %}
     {# 财报：正文怎么来的、官方原件在哪，一行说完。 #}
-    <p class="article-note filing-note"{% if filing.tally %} data-figures="{{ filing.tally.figures }}" data-lost="{{ filing.tally.lost }}" data-wrong="{{ filing.tally.wrong }}" data-drawn="{{ filing.tally.drawn or 0 }}"{% if filing.tally.dated %} data-dated="{{ filing.tally.dated }}" data-misdated="{{ filing.tally.misdated }}"{% endif %}{% endif %}>{% if filing.paper == "annual" %}程序从 {{ filing.pages }} 页的年报 PDF 转成文字，只留公司讲业务、对手、战略和风险的几节；报表在业绩公告里，公告里写过的段落这里也不再收。{% elif filing.paper == "prospectus" %}程序从 {{ filing.pages }} 页的招股书 PDF 转成文字，只留讲行业和业务的几章，里面的数是上市那时候的。{% elif filing.paper == "update" %}公司在两份财报中间登的公告，程序从 {{ filing.pages }} 页的 PDF 转成文字，只留讲事情的几段；免责的话、交割手续和名词解释没有收。{% elif filing.paper == "relations" %}程序从公司登在巨潮资讯网的记录表转成文字，只留问答，参加的人没有收。{% elif filing.web %}程序从美国证监会网站上的英文原件转成文字{% if not filing.whole %}，只留经营和财务部分{% endif %}，浅色的中文是对照。{% else %}程序从{% if filing.pages %} {{ filing.pages }} 页的{% endif %}公告 PDF 转成文字{% if not filing.whole %}，只留经营和财务部分{% endif %}。{% endif %}{% if filing.folds %}公司治理、会计政策这类章节折成一行，放在原来的位置，点开就能读。{% endif %}{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">看官方原件</a>，点正文里的页码会打开原件那一页。{% endif %}</p>
+    <p class="article-note filing-note"{% if filing.tally %} data-figures="{{ filing.tally.figures }}" data-lost="{{ filing.tally.lost }}" data-wrong="{{ filing.tally.wrong }}" data-drawn="{{ filing.tally.drawn or 0 }}"{% if filing.tally.dated %} data-dated="{{ filing.tally.dated }}" data-misdated="{{ filing.tally.misdated }}"{% endif %}{% endif %}>{% if filing.paper == "annual" %}由程序从 {{ filing.pages }} 页年报 PDF 转换，仅保留业务、竞争、战略和风险章节。财务报表和重复段落见业绩公告。{% elif filing.paper == "prospectus" %}由程序从 {{ filing.pages }} 页招股书 PDF 转换，仅保留行业和业务章节，数据截至上市时。{% elif filing.paper == "update" %}公司公告，由程序从 {{ filing.pages }} 页 PDF 转换，省略免责声明、交割手续和名词解释。{% elif filing.paper == "relations" %}由程序从巨潮资讯网的投资者关系活动记录表转换，仅保留问答，省略参会人员。{% elif filing.web %}由程序从美国证监会网站的英文原件转换{% if not filing.whole %}，仅保留经营和财务部分{% endif %}，浅色中文为译文。{% else %}由程序从{% if filing.pages %} {{ filing.pages }} 页{% endif %}公告 PDF 转换{% if not filing.whole %}，仅保留经营和财务部分{% endif %}。{% endif %}{% if filing.folds %}公司治理、会计政策等章节已折叠，点击展开。{% endif %}{% if filing.url %}<a href="{{ filing.url }}" target="_blank" rel="noopener noreferrer">官方原件</a>，点击正文页码可打开对应页。{% endif %}</p>
     {% endif %}
     {% if shelf %}
     {# 财报很长：几节直接到，前后两期挨着翻。 #}
@@ -63,7 +63,7 @@
     </nav>
     {% endif %}
     <nav class="filing-toc" id="filing-toc" popover aria-label="目录">
-      <p class="toc-title"><b>目录</b>{% if filing.folds %}<small>带小三角的折着，点了就打开</small>{% endif %}<button type="button" class="toc-close" popovertarget="filing-toc" popovertargetaction="hide">关闭</button></p>
+      <p class="toc-title"><b>目录</b>{% if filing.folds %}<small>带三角的章节已折叠，点击展开</small>{% endif %}<button type="button" class="toc-close" popovertarget="filing-toc" popovertargetaction="hide">关闭</button></p>
       <ol>{% for item in toc %}<li class="toc-{{ item.depth }}">{{ toc_link(item) }}</li>{% endfor %}</ol>
     </nav>
     {% endif %}
@@ -75,7 +75,7 @@
     {% endif %}
     {% if quoted and not quoted_marked %}
     <aside class="quoted" aria-label="引用的段落">
-      {% if quoted.lang == "ocr" %}<p class="quoted-label">图片里的字 · <a href="#{{ quoted.anchor }}">看这张图</a></p>
+      {% if quoted.lang == "ocr" %}<p class="quoted-label">图片文字 · <a href="#{{ quoted.anchor }}">查看图片</a></p>
       {% elif quoted.heading %}<p class="quoted-label">{{ quoted.heading }}</p>{% endif %}
       <p>{{ quoted.body }}</p>
     </aside>
@@ -98,11 +98,11 @@
     {# 给读者只说一句：退成两份全文时告诉他怎么读。对应状态（mapped、legacy、legacy-anchors、unmapped）
        和退成两份的具体原因是维护用的，写在 data 属性里，curl 一页就看得到，页面上不显示。
        QA 和审计照旧读 PairDisplay.notice。 #}
-    {% if pair_notice %}<p class="body-note">这篇译文和原文没法逐段对上，下面先放完整原文，再放完整译文。</p>{% endif %}
+    {% if pair_notice %}<p class="body-note">本文无法逐段对照，以下依次为完整原文和完整译文。</p>{% endif %}
     <div class="bilingual"{% if pair_correspondence %} data-correspondence="{{ pair_correspondence }}"{% endif %}{% if pair_notice %} data-note="{{ pair_notice }}"{% endif %}>
       {% for p in pairs %}
       {% if p.en or p.zh %}
-      {% if p.repeat_of is defined and p.repeat_of is not none %}<details class="bilingual-repeat"><summary>与前文完全相同的对照，再次出现（点击展开）</summary>{% endif %}
+      {% if p.repeat_of is defined and p.repeat_of is not none %}<details class="bilingual-repeat"><summary>与前文重复的段落（点击展开）</summary>{% endif %}
       <div class="bilingual-pair"{% if p.anchor %} id="{{ p.anchor }}"{% endif %}>
         {% if p.en %}<div class="prose bilingual-en with-toolbar" lang="en">{{ p.en }}</div>{% endif %}
         {% if p.zh %}<div class="prose bilingual-zh with-toolbar">{{ p.zh }}</div>{% endif %}
@@ -120,13 +120,13 @@
         <span>节选 · 第 {{ excerpt.number }} / {{ excerpt.total }} 节</span>
         {% if excerpt.prev %}<a href="{{ excerpt.prev }}">上一节</a>{% endif %}
         {% if excerpt.next %}<a href="{{ excerpt.next }}">下一节</a>{% endif %}
-        <a href="{{ excerpt.full }}">看全文</a>
+        <a href="{{ excerpt.full }}">查看全文</a>
       </p>
       <form class="excerpt-find" action="/search" method="get" role="search">
         <input type="hidden" name="article" value="{{ article.id }}">
-        <label>在本文里找 <input type="search" name="q"></label>
+        <label>搜索本文 <input type="search" name="q"></label>
       </form>
-      {% if excerpt.whole %}<p class="body-note">这一节很长，只显示相关部分前后。<a href="{{ excerpt.whole }}">显示整节</a></p>{% endif %}
+      {% if excerpt.whole %}<p class="body-note">本节较长，仅显示相关部分。<a href="{{ excerpt.whole }}">显示整节</a></p>{% endif %}
       {% if excerpt.toc %}
       <details class="excerpt-toc">
         <summary>目录（{{ excerpt.toc | length }} 个标题）</summary>
@@ -141,7 +141,7 @@
     <p class="excerpt-meta excerpt-foot">
       {% if excerpt.prev %}<a href="{{ excerpt.prev }}">上一节</a>{% endif %}
       {% if excerpt.next %}<a href="{{ excerpt.next }}">下一节</a>{% endif %}
-      <a href="{{ excerpt.full }}">看全文</a>
+      <a href="{{ excerpt.full }}">查看全文</a>
     </p>
     {% endif %}
     {% if filed %}
@@ -156,7 +156,7 @@
     </section>
     {% endif %}
     {% if same_period %}
-    {% set beside = "财报出来以后作者怎么看" if shelf else "同期别人怎么看" %}
+    {% set beside = "财报发布后的作者观点" if shelf else "同期其他作者的观点" %}
     <section class="same-period" aria-label="{{ beside }}">
       <h2>{{ beside }}</h2>
       <ul>
@@ -180,23 +180,23 @@
 {# 提问：选中一句、或者在下面的框里写一句，回答写在那一句旁边（article-ask.js）。没有脚本时框照常提交，别的都是链接。 #}
 {% if asks %}
 <section class="askthis askp" aria-labelledby="ask-this">
-  <h2 id="ask-this">问这篇</h2>
+  <h2 id="ask-this">问 AI</h2>
   <ul class="rows bare">{% for item in asks.rows %}<li><a href="{{ item.href }}"{% if item.here %} data-ask="{{ item.text }}"{% endif %}><span>{{ item.text }}</span>{{ onward() }}</a></li>{% endfor %}</ul>
   {% if asks.asked %}
-  <ul class="asked bare" aria-label="在这一篇上问过的">{% for item in asks.asked %}<li data-id="{{ item.id }}" data-kind="{{ item.kind }}" data-title="{{ item.title }}" data-line="{{ item.line }}" data-beside="{{ item.beside }}"><a href="/ask/{{ item.id }}">{{ item.text }}</a></li>{% endfor %}</ul>
+  <ul class="asked bare" aria-label="本文的历史提问">{% for item in asks.asked %}<li data-id="{{ item.id }}" data-kind="{{ item.kind }}" data-title="{{ item.title }}" data-line="{{ item.line }}" data-beside="{{ item.beside }}"><a href="/ask/{{ item.id }}">{{ item.text }}</a></li>{% endfor %}</ul>
   {% endif %}
-  {% if not site_gated %}<p class="meta">问题和回答会留在「问过的」里，来访的人都看得到。</p>{% endif %}
+  {% if not site_gated %}<p class="meta">问题和回答会保存在历史提问中，所有访客可见。</p>{% endif %}
 </section>
 <form class="dock askp" action="/ask" method="post">
   <input type="hidden" name="article" value="{{ article.id }}">
-  <label class="sr" for="dock-q">问这篇</label>
-  <textarea id="dock-q" name="q" rows="1" maxlength="500" enterkeyhint="send" placeholder="问这篇，或者选中一句再问" required></textarea>
+  <label class="sr" for="dock-q">就本文提问</label>
+  <textarea id="dock-q" name="q" rows="1" maxlength="500" enterkeyhint="send" placeholder="就本文提问，或选中文字后提问" required></textarea>
   <button class="send" type="submit" aria-label="提问">{{ up() }}</button>
 </form>
-<div class="tools askp" role="group" aria-label="问选中的这一句" hidden>
+<div class="tools askp" role="group" aria-label="就选中文字提问" hidden>
   {% for kind, label, title in asks.buttons %}<button type="button" data-kind="{{ kind }}" data-title="{{ title }}">{{ label }}</button>{% endfor %}
-  <button type="button" data-kind="here">这是什么意思</button>
-  <span>选得太长了，一次最多 400 字</span>
+  <button type="button" data-kind="here">含义</button>
+  <span>选中内容过长，最多 400 字</span>
 </div>
 {% endif %}
 </div>

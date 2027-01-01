@@ -85,7 +85,7 @@ def test_duplicates_page_skips_hidden_reader_posts(conn, settings):
     assert f'id="a-{host_main["id"]}"' in page and f'href="/articles/{host_copy["id"]}"' in page
     assert "拼多多的二季度：主站的货币化率还有空间" in page and "空间……" not in page
     assert f'/articles/{reader_main["id"]}"' not in page and "王小明" not in page
-    assert "王小明" not in only and "没有认出重复的文章" in only
+    assert "王小明" not in only and "未发现重复文章" in only
 
 
 def test_search_page_completes_a_star_title_cut_without_ellipsis(conn, settings):
@@ -137,8 +137,8 @@ def test_ask_page_shows_the_repaired_star_title_for_citations(conn, settings):
         history = client.get("/ask/past").text
         data = client.get(f"/api/v1/answers/{answer_id}").json()
     assert f">{WHOLE}</a>" in passages and CUT not in passages
-    assert f"只看《{WHOLE}》" in page and CUT not in page
-    assert f"<small>只看《{WHOLE}》</small>" in history
+    assert f"范围：《{WHOLE}》" in page and CUT not in page
+    assert f"<small>范围：《{WHOLE}》</small>" in history
     assert [item["title"] for item in data["citations"]] == [WHOLE]
     assert data["checks"] == []
     # 写回答时存下的快照不改。

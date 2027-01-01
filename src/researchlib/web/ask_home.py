@@ -28,13 +28,15 @@ EXAMPLES: dict[str, dict[str, str]] = {
 TOPICS = ("Meta 的 AI 投入", "拼多多的 Temu", "腾讯的 AI", "即时零售", "英伟达的护城河")
 # 每种问法在按钮上叫什么。
 KINDS = {
-    "explain": "讲懂一家公司", "compare": "两家放在一起比", "change": "看法怎么变的", "debate": "几位作者在争什么",
-    "critique": "帮我挑毛病",
+    "explain": "商业模式", "compare": "公司对比", "change": "观点变化", "debate": "作者分歧",
+    "critique": "观点检验",
 }
 # 左栏里列几条，再早的在「问过的」整页里。
 PAST = 30
 # 思考强度给读者看的说法。
-THINKING = {"low": "想得快", "medium": "想得适中", "high": "想得深", "xhigh": "想得最深", "max": "想得最深"}
+THINKING = {
+    "low": "思考强度低", "medium": "思考强度中", "high": "思考强度高", "xhigh": "思考强度最高", "max": "思考强度最高",
+}
 
 
 def starters(conn, settings, sources, info: dict, filled: dict | None = None) -> dict:
@@ -88,11 +90,11 @@ def about(scope: dict, names: dict) -> str:
     if article := scope.get("article_id") or scope.get("tree_id"):
         name = names["articles"].get(article)
         if name is None:
-            return "一篇已经不在库里的文章"
-        return f"《{name}》" if scope.get("article_id") else f"「{name}」这个目录"
+            return "已移除的文章"
+        return f"《{name}》" if scope.get("article_id") else f"「{name}」目录"
     if company := scope.get("company_id"):
         name = names["companies"].get(company)
-        return f"写到{name}的文章" if name else "写到原来那家公司的文章"
+        return f"提到{name}的文章" if name else "提到已移除公司的文章"
     return ""
 
 
@@ -120,10 +122,10 @@ def past(conn, sources, zone: str, limit: int, offset: int = 0, without: tuple[s
     out = []
     for row in rows:
         kept = all(item in seen for item in row["cited"] or [])
-        said = {"running": "正在读", "error": "没做完，点开可以再来一遍"}.get(row["status"], "")
+        said = {"running": "进行中", "error": "未完成，可重试"}.get(row["status"], "")
         if not said:
             # 引用的文章后来被隐藏、来源停用了：回答整条收起，列表里也不留开头那句（R6）。
-            said = ask_layout.opening(row["opening"]) if kept else "引用的原文已经不展示了"
+            said = ask_layout.opening(row["opening"]) if kept else "引用的原文已停止展示"
         form, article = ask_forms.stored(row["scope"]), (row["scope"] or {}).get("article_id")
         # 文章页上问的，点过去看它在那一句旁边。
         beside = form is not None and ask_forms.of(form).article and article in known["articles"]
@@ -149,7 +151,7 @@ def panel(conn, settings, current: int | None = None) -> dict:
             days.append({"day": day, "rows": []})
         days[-1]["rows"].append({
             "href": f"/ask/{row['id']}", "title": plain_title(ask_forms.stored(row["scope"]), row),
-            "on": row["id"] == current, "note": {"running": "正在读", "error": "没做完"}.get(row["status"], ""),
+            "on": row["id"] == current, "note": {"running": "进行中", "error": "未完成"}.get(row["status"], ""),
         })
     return {"days": days, "more": len(rows) > PAST}
 
@@ -162,7 +164,7 @@ def _day(day: date, today: date) -> str:
 
 def plain_title(form: dict | None, row: dict) -> str:
     if form is not None:
-        return ask_forms.title(form)
+        return ask_forms.heading(form)
     return ask_forms.OLD_BUTTONS.get(row["question"], row["question"])
 
 
@@ -172,14 +174,14 @@ def scope_line(row: dict, sources, names: dict) -> str:
     form = ask_forms.stored(scope)
     if form is not None and ask_forms.of(form).article:
         # 文章页上的几种问法，有的看这一篇，有的恰好是看别的文章。
-        return f"在{about(scope, names)}里问的"
+        return f"提问位置：{about(scope, names)}"
     parts = [about(scope, names)]
     recorded = scope.get("source_ids")
     if recorded is not None and not (scope.get("article_id") or scope.get("tree_id")):
         chosen = [source for source in sources if source.id in recorded]
         authors = {source.author for source in chosen}
         if not chosen:
-            parts.append("现在都停用了的来源")
+            parts.append("已停用的来源")
         elif len(authors) == 1 and len({source.author for source in sources}) > 1:
             author = next(iter(authors))
             every = all(source in chosen for source in sources if source.author == author)
@@ -188,8 +190,7 @@ def scope_line(row: dict, sources, names: dict) -> str:
     if since or until:
         parts.append(span(since, until))
     kept = "，".join(part for part in parts if part)
-    # 日期、英文名前面空一格。
-    return f"只看{' ' if kept[0].isascii() else ''}{kept}" if kept else ""
+    return f"范围：{kept}" if kept else ""
 
 
 def span(since: str, until: str) -> str:

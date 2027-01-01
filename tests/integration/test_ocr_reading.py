@@ -550,7 +550,7 @@ def test_search_counts_articles_whose_words_are_only_in_screenshots(conn, settin
         api = client.get("/api/v1/search", params={"q": "独有词条丁戊己"}).json()
     assert page.count('href="/articles/') >= 2
     assert ">方伟（2 篇）</option>" in page and ">方伟知识星球（1 篇）</option>" in page
-    assert "2 篇写全了" in page
+    assert "2 篇完整匹配" in page
     assert api["total"] == 2 and api["semantic"] == 0
 
 
@@ -573,7 +573,7 @@ def test_search_counts_a_post_whose_words_are_split_between_text_and_screenshot(
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "冷链仓配 送货上门", "view": "article"}).text
     assert f'href="/articles/{shot["id"]}?' in page
-    assert "1 篇写全了" in page
+    assert "1 篇完整匹配" in page
     assert ">方伟（1 篇）</option>" in page and ">方伟知识星球（1 篇）</option>" in page
 
 

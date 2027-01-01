@@ -17,24 +17,25 @@ from researchlib.web import queries
 
 # 选中一句时的三个按钮：问法、按钮上的字、回答上面的小标题。
 ON_A_LINE = (
-    ("line", "解释这句", "这句说的是什么"),
-    ("before", "以前也这么说吗", "以前怎么说"),
-    ("against", "谁不同意", "别人怎么看"),
+    ("line", "解释", "释义"),
+    ("before", "历史观点", "历史观点"),
+    ("against", "不同观点", "其他作者的观点"),
 )
 TITLES = {kind: title for kind, _label, title in ON_A_LINE}
-WHOLE = "这篇讲的是什么道理？"
+WHOLE = "本文的核心观点和论据是什么？"
 # 公司财报里没有谁的看法，问的是这一份里的数。
-IN_A_FILING = ("收入和利润为什么变化？", "哪块业务在增长、哪块在下滑？", "存货、应收款和现金流有什么变化？")
+IN_A_FILING = ("收入和利润变化的原因是什么？", "哪些业务增长，哪些业务下滑？", "存货、应收账款和现金流有哪些变化？")
 # 财报以外的文件（raw_meta.paper）各问什么。
-_IN_THE_NEWS = ("这件事是什么，为什么这么做？", "对收入和利润有什么影响？")
+_IN_THE_NEWS = ("公告的主要内容和原因是什么？", "对收入和利润有什么影响？")
 IN_A_PAPER = {
-    "annual": ("它靠什么赚钱？", "它说对手是谁，自己凭什么赢？", "它往后打算怎么走？"),
-    "prospectus": ("它靠什么赚钱，成本花在哪里？", "它说自己凭什么比对手强？", "它想做成一家什么样的公司？"),
+    "annual": ("公司的收入来源和盈利方式是什么？", "主要竞争对手和公司的竞争优势是什么？", "未来的战略重点是什么？"),
+    "prospectus": ("公司的收入来源和成本结构是什么？", "公司相对竞争对手的优势是什么？", "公司的长期目标是什么？"),
     "update": _IN_THE_NEWS,
     "8-k": _IN_THE_NEWS,
-    "relations": ("管理层怎么解释利润和现金流的变化？", "投资者问得最多的是什么，管理层怎么答？"),
-    "call": ("管理层说收入和利润为什么变？", "分析师追问得最多的是什么，管理层怎么答？", "接下来钱打算花在哪？"),
-    "talk": ("他说这门生意靠什么赢？", "他说接下来最要紧的是什么？"),
+    "relations": ("管理层如何解释利润和现金流的变化？", "投资者主要关注哪些问题，管理层如何回答？"),
+    "call": ("管理层如何解释收入和利润的变化？",
+             "分析师主要关注哪些问题，管理层如何回答？", "未来的资本配置计划是什么？"),
+    "talk": ("受访者认为公司的竞争优势是什么？", "受访者提到的近期重点是什么？"),
 }
 # 同一位作者认真写过这家公司的有这么多篇，才看得出看法怎么变。
 SEVERAL = 3
@@ -62,7 +63,7 @@ def of_author(name: str, source: str, last: datetime | None, zone: str) -> dict 
         return None
     since = str(now.date() - timedelta(days=RECENT_DAYS))
     fields = {"author": name, "from": since, "q": RECENT} | ({"source": source} if source else {})
-    return {"text": "让 AI 挑出最近三个月的主要判断", "fields": fields}
+    return {"text": "AI 整理近三个月观点", "fields": fields}
 
 
 def panel(conn, article: dict, source, sources) -> dict:
@@ -79,11 +80,11 @@ def panel(conn, article: dict, source, sources) -> dict:
     if subject:
         if source.author and subject["by_author"] >= SEVERAL:
             form = {"id": "change", "slots": {"author": source.author, "company": subject["name"]}}
-            rows.append({"text": ask_forms.title(form), "href": href(form)})
+            rows.append({"text": ask_forms.heading(form), "href": href(form)})
         # 公司页的论点里真有两个人看法不同的才问；几位作者都写过不等于在争（Zhilin 12-25：「不要为了看空而看空」）。
         if subject["authors"] >= 2 and theses.disputed(conn, subject["id"]):
             form = {"id": "debate", "slots": {"topic": subject["name"]}}
-            rows.append({"text": ask_forms.title(form), "href": href(form)})
+            rows.append({"text": ask_forms.heading(form), "href": href(form)})
     return {"rows": rows, "asked": _asked(conn, article["id"]), "buttons": ON_A_LINE}
 
 

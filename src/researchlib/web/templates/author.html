@@ -6,7 +6,7 @@
     <p class="byline"><a href="/authors">作者</a><span aria-hidden="true">·</span><span>{{ author_name }}</span></p>
     <h1>{{ author_name }}</h1>
     {% for source in author_sources if source.kind == "feishu" %}
-    <p class="lede"><a href="/sources/{{ source.id }}/tree">按目录看{{ source.name }}</a></p>
+    <p class="lede"><a href="/sources/{{ source.id }}/tree">{{ source.name }}目录</a></p>
     {% endfor %}
     {% if first %}<p class="lede num">{{ first }} 至 {{ last }}</p>{% endif %}
   </div>
@@ -24,16 +24,16 @@
   <form class="search-track" action="/search" method="get" role="search">
     <input type="hidden" name="author" value="{{ author_name }}">
     {% if active_source %}<input type="hidden" name="source" value="{{ active_source }}">{% endif %}
-    <label class="sr" for="q">只在{{ author_name }}{% if not official %}的文章{% endif %}里搜</label>
+    <label class="sr" for="q">搜索{{ author_name }}{% if not official %}的文章{% endif %}</label>
     <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-    <input id="q" type="search" name="q" placeholder="只搜{{ author_name }}{% if not official %}的文章{% endif %}" maxlength="120" autocomplete="off" enterkeyhint="search">
+    <input id="q" type="search" name="q" placeholder="搜索{{ author_name }}{% if not official %}的文章{% endif %}" maxlength="120" autocomplete="off" enterkeyhint="search">
     <kbd>/</kbd>
   </form>
   {% if ask %}<form action="/ask" method="post">{% for name, value in ask.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<button class="btn ask-btn" type="submit">{{ ask.text }}</button></form>{% endif %}
 </div>
 {% if companies %}
 <section class="card panel">
-  <h2>{% if official %}有财报的公司{% else %}常深入谈的公司{% endif %}</h2>
+  <h2>{% if official %}有财报的公司{% else %}重点讨论的公司{% endif %}</h2>
   <ul class="tags">
     {% for company in companies %}<li><a class="tag" href="/companies/{{ company.id }}?author={{ author_name | urlencode }}">{{ company.name_zh }} <span class="num">{{ company.n }}</span></a></li>{% endfor %}
   </ul>
@@ -42,7 +42,7 @@
 {% if days %}
 {{ day_feed(days, day_scope, link_days) }}
 {% else %}
-<p class="empty">这位作者还没有文章。</p>
+<p class="empty">暂无文章。</p>
 {% endif %}
 {% set prefix = "/authors/" ~ (author_name | urlencode) ~ "?" ~ ("source=" ~ active_source ~ "&" if active_source else "") %}
 {{ pager(page, pages, prefix ~ "page=" ~ (page - 1), prefix ~ "page=" ~ (page + 1)) }}

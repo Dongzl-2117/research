@@ -106,7 +106,7 @@ def install_site_gate(app: FastAPI, email: str) -> None:
         target = safe_next(str(form.get("next") or "/"))
         given = str(form.get("email") or "")
         if not hmac.compare_digest(normalize(given).encode(), normalize(email).encode()):
-            return _login_page(target, "这个邮箱不能用。", status_code=403)
+            return _login_page(target, "该邮箱没有访问权限。", status_code=403)
         response = RedirectResponse(target, status_code=303)
         response.set_cookie(
             COOKIE,

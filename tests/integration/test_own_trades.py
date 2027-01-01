@@ -55,11 +55,11 @@ def test_what_he_bought_is_listed_from_his_own_words(search):
     listed = search("方伟最近买了什么")
     # 以前头一条是买正骨水。先是说买了哪家的，新的在前，再是说拿着哪家的；别的照旧排在后面。
     assert listed[:3] == ["pdd", "moutai", "held"] and "oil" in listed[3:]
-    assert "先列方伟买入、持有的 3 段，新的在前" in search.page
+    assert "优先显示方伟买入、持有的 3 段，最新在前" in search.page
     assert search("方伟的持仓")[:3] == ["held", "pdd", "moutai"]
-    assert "先列方伟持有、买入的 3 段，新的在前" in search.page
+    assert "优先显示方伟持有、买入的 3 段，最新在前" in search.page
     assert search("方伟什么时候买的茅台")[0] == "moutai"
-    assert "先列说到方伟买没买贵州茅台的 1 段，写着日子的在前" in search.page
+    assert "优先显示提到方伟是否买入贵州茅台的 1 段，含日期的在前" in search.page
     # 选了作者，不写是谁的，问的就是他。
     assert search("最近买了什么", author="方伟")[:3] == ["pdd", "moutai", "held"]
 
@@ -67,28 +67,28 @@ def test_what_he_bought_is_listed_from_his_own_words(search):
 def test_saying_he_did_not_buy_that_company_is_the_answer(search):
     # 以前头一条是他买音箱。
     assert search("方伟有没有买小米")[0] == "refused"
-    assert "先列说到方伟买没买小米的 1 段，新的在前" in search.page
-    assert search("方伟为什么不买小米")[0] == "refused" and "先列说到方伟不买小米的 1 段" in search.page
-    assert search("方伟为什么不买小米", view="article")[0] == "refused" and "不买小米的 1 篇" in search.page
+    assert "优先显示提到方伟是否买入小米的 1 段，最新在前" in search.page
+    assert search("方伟为什么不买小米")[0] == "refused" and "优先显示提到方伟未买入小米的 1 段" in search.page
+    assert search("方伟为什么不买小米", view="article")[0] == "refused" and "未买入小米的 1 篇" in search.page
     # 没有这样的话，照旧。
     search("方伟为什么不买拼多多")
-    assert "先列" not in search.page
+    assert "优先显示" not in search.page
 
 
 def test_a_person_written_about_is_found_by_any_of_his_names(search):
-    assert search("段永平最近买了什么")[0] == "duan" and "先列段永平买入、持有的 1 段" in search.page
-    assert search("段永平卖了什么")[0] == "duan" and "先列段永平卖出的 1 段" in search.page
+    assert search("段永平最近买了什么")[0] == "duan" and "优先显示段永平买入、持有的 1 段" in search.page
+    assert search("段永平卖了什么")[0] == "duan" and "优先显示段永平卖出的 1 段" in search.page
 
 
 def test_other_questions_are_listed_as_before(search):
     for question in ("方伟为什么加仓拼多多", "方伟怎么看拼多多", "最近买了什么"):
         search(question)
-        assert "先列" not in search.page, question
+        assert "优先显示" not in search.page, question
 
 
 def test_the_article_cards_begin_with_them_too(search):
     assert search("方伟最近买了什么", view="article")[:3] == ["pdd", "moutai", "held"]
-    assert "先列方伟买入、持有的 3 篇，新的在前" in search.page
+    assert "优先显示方伟买入、持有的 3 篇，最新在前" in search.page
     # 卡片上摘的是他说买卖的那一句。
     assert "我上周又加仓了拼多多" in search.page and "我 1400 块的时候买了一手贵州茅台" in search.page
     assert search("最近买了什么", view="article", author="方伟")[0] == "pdd"

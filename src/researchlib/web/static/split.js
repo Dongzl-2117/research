@@ -209,7 +209,7 @@
   const opener = page.querySelector('.open-past');
   if (side && opener) {
     const shade = make('button', { type: 'button', className: 'split-shade' });
-    shade.setAttribute('aria-label', '关上');
+    shade.setAttribute('aria-label', '关闭');
     const close = () => {
       if (!side.classList.contains('show')) return;
       side.classList.remove('show');

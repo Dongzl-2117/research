@@ -164,15 +164,15 @@ def test_old_answer_withholds_passages_from_posts_hidden_later(conn, settings):
             assert page.status_code == 200
             assert "海外门店坪效" not in page.text and other not in page.text
             assert "坪效还在往上走" not in page.text
-        assert "请重新问一次" in client.get(f"/ask/{answer_id}").text
-        assert "这条出处已不展示" in client.get(f"/ask/{answer_id}/passages").text
+        assert "请重新提问" in client.get(f"/ask/{answer_id}").text
+        assert "该出处已停止展示" in client.get(f"/ask/{answer_id}/passages").text
         # 首页和「问过的」里也不留那半截回答。
         assert "坪效还在往上走" not in client.get("/ask").text
         assert "坪效还在往上走" not in client.get("/ask/past").text
 
         data = client.get(f"/api/v1/answers/{answer_id}").json()
         assert data["answer"] is None
-        assert "请重新问一次" in data["error"]
+        assert "请重新提问" in data["error"]
         assert "海外门店坪效" not in str(data) and other not in str(data)
         assert all(item.get("withheld") for item in data["citations"])
 

@@ -192,8 +192,8 @@ def test_a_chinese_headline_is_added_and_survives_a_new_converter(conn, site, an
     assert HEADLINE["title"] in news and HEADLINE["said"] in news and str(SOLD) in news and str(OLD) in news
     assert str(SOLD + timedelta(days=1)) not in news  # 香港是第二天早上收到的
     assert HEADLINE["title"] not in theirs
-    assert "公司登在美国证监会的公告" in page and "逐字稿" not in page and "这件事是什么，为什么这么做？" in page
-    assert [one["article_id"] for one in found[:2]] == [row["id"], old]  # 搜「某某 公告」，新的在前
+    assert "公司提交美国证监会的公告" in page and "逐字稿" not in page and "公告的主要内容和原因是什么？" in page
+    assert [one["article_id"] for one in found[:2]] == [row["id"], old]  # 搜「某某 公告」，最新在前
 
 
 def test_a_headline_with_a_made_up_number_waits_a_day(conn, site, answering, capsys):

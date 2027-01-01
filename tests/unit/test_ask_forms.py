@@ -53,11 +53,11 @@ def test_title_puts_a_space_between_chinese_and_latin_only():
 
 @pytest.mark.parametrize(("form", "slots", "said"), [
     ("nope", {}, "没有这种问法"),
-    ("explain", {}, "还没填公司"),
-    ("explain", {"company": "  "}, "还没填公司"),
-    ("explain", "开市客", "还没填公司"),
+    ("explain", {}, "请填写公司"),
+    ("explain", {"company": "  "}, "请填写公司"),
+    ("explain", "开市客", "请填写公司"),
     ("explain", {"company": "长" * 41}, "不超过 40 个字"),
-    ("compare", {"a": "Meta", "b": "meta"}, "两家公司要不一样"),
+    ("compare", {"a": "Meta", "b": "meta"}, "请填写两家不同的公司"),
     ("critique", {"claim": "长" * 401}, "不超过 400 个字"),
 ])
 def test_bad_forms_are_refused_in_words_the_reader_can_use(form, slots, said):
@@ -69,7 +69,7 @@ def test_where_the_reader_was_is_kept_but_stays_out_of_the_title():
     form = ask_forms.clean("here", {"question": "这是为什么？", "beside": "在美国，人比油贵得多"})
     assert ask_forms.title(form) == "这是为什么？" and form["slots"]["beside"] == "在美国，人比油贵得多"
     assert ask_forms.clean("here", {"question": "这是为什么？"})["slots"] == {"question": "这是为什么？"}
-    with pytest.raises(ValueError, match="还没填问题"):
+    with pytest.raises(ValueError, match="请填写问题"):
         ask_forms.clean("here", {"beside": "在美国"})
 
 

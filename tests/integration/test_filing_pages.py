@@ -163,7 +163,7 @@ def test_the_filings_page_has_one_line_for_each_company(conn, client, reports):
         assert words in said, (words, said)
     assert f'href="/companies/{company_id(conn)}?tab=filings"' in rows[0]
     # 转好的整份从这一行直接打开（Zhilin 12-26：「现在没有直接查看转好后完整财报的地方」）。
-    assert re.search(rf'<a class="fl-open" href="/articles/{reports["third"]}"[^>]*>看整份</a>', rows[0])
+    assert re.search(rf'<a class="fl-open" href="/articles/{reports["third"]}"[^>]*>查看全文</a>', rows[0])
     assert f'href="/articles/{reports["third"]}?chunk=' in rows[0]
     # 哪一页的导航上都有。
     assert client.get("/").text.count('href="/filings"') == 2
@@ -185,12 +185,12 @@ def test_one_box_finds_a_company_or_searches_the_filings(conn, client, reports):
     text = client.get("/filings", params={"q": "存货周转"})
     assert text.status_code == 303 and text.headers["location"].startswith("/search?author=")
     assert len(client.get("/filings?market=HK").text.split('<li class="fl-row"')) == 2
-    assert "还没有收财报" in client.get("/filings?market=US").text
+    assert "暂无财报" in client.get("/filings?market=US").text
 
 
 def test_the_page_opens_without_any_filing(client):
     page = client.get("/filings")
-    assert page.status_code == 200 and "还没有收财报" in page.text
+    assert page.status_code == 200 and "暂无财报" in page.text
 
 
 @pytest.fixture
@@ -484,8 +484,8 @@ def test_an_article_ends_with_the_filing_then_and_the_one_after(conn, settings, 
     article_id = written(conn, settings, f"{NAME}门店观察", datetime(2026, 10, 8, 9, tzinfo=HONG_KONG))
     block = section(client.get(f"/articles/{article_id}").text, 'aria-labelledby="filed-h"')
     said = plain(block)
-    assert "写的时候 2026年第二季度 收入 +29%，净利润 +33% 2026-08-20 发布" in said
-    assert "后来 2026年第三季度 收入 +25%，净利润 −17% 2026-11-18 发布" in said
+    assert "发文时 2026年第二季度 收入 +29%，净利润 +33% 2026-08-20 发布" in said
+    assert "发文后 2026年第三季度 收入 +25%，净利润 −17% 2026-11-18 发布" in said
 
 
 def test_an_article_about_nobody_in_particular_has_no_filing(conn, settings, client, reports):
@@ -502,10 +502,10 @@ def test_reading_a_filing(conn, settings, client, reports):
     assert "利润表 现金流" in plain(nav) and "← 2026年第二季度" in plain(nav) and "→" not in plain(nav)
     assert f"{NAME}的财报" in plain(page)
     assert f'href="/companies/{company_id(conn)}?tab=filings"' in page
-    said = section(page, 'aria-label="财报出来以后作者怎么看"')
+    said = section(page, 'aria-label="财报发布后的作者观点"')
     assert "增长靠新店，老店没动" in said and "方伟" in said
     # 三个月前的那一份，这篇不是冲着它写的。
-    assert "财报出来以后作者怎么看" not in client.get(f"/articles/{reports['second']}").text
+    assert "财报发布后的作者观点" not in client.get(f"/articles/{reports['second']}").text
     assert "2026年第三季度 →" in plain(client.get(f"/articles/{reports['second']}").text)
 
 
@@ -577,7 +577,7 @@ def test_a_source_that_is_switched_off_shows_nowhere(conn, settings, reports, tm
     off = tmp_path / "off.yaml"
     off.write_text(re.sub(r"(id: company-filings\b.+?enabled: )true", r"\1false", listed, flags=re.S), encoding="utf-8")
     with TestClient(create_app(replace(settings, sources_path=off))) as client:
-        assert "还没有收财报" in client.get("/filings").text
+        assert "暂无财报" in client.get("/filings").text
         assert "最近一期财报" not in client.get(f"/companies/{company_id(conn)}").text
         assert 'id="filed-h"' not in client.get(f"/articles/{article_id}").text
 
@@ -794,7 +794,7 @@ def test_what_was_announced_between_two_reports_is_listed_apart(conn, client, to
     assert re.findall(r'class="issue-said">([^<]+)<', listed) == [told_of["lead"], lost]
     assert re.findall(r'class="issue-name" href="/articles/(\d+)"', section(tab, 'id="others-h"')) == [str(book)]
     opened = client.get(f"/articles/{quarter}").text
-    assert "公司在两份财报中间登的公告" in opened and "同比下跌45%至50%" in opened
+    assert "公司公告，由程序从" in opened and "同比下跌45%至50%" in opened
     # 一家有好几份，各说各的事：框里打「某某公告」，去那一栏。
     assert client.get("/filings", params={"q": f"{NAME}公告"}).headers["location"] == f"{page}?tab=filings"
     after = {one.filing.id for one in in_their_words.since_the_year(conn, company_id(conn))}

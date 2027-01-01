@@ -104,8 +104,8 @@ def test_what_mentions_it_comes_first_and_the_rest_is_set_apart(search):
     named, rest = _lists(page)
     assert len(named) == 2 and all("药明生物" in text for text in named)
     assert len(rest) == 6 and not any("药明生物" in text for text in rest)
-    assert "2 段原文写到药明生物</span>" in page
-    assert page.index("2 段原文写到") < page.index("下面 6 段没写到药明生物，只是意思相近") < page.index("会员费")
+    assert "2 段原文提到药明生物</span>" in page
+    assert page.index("2 段原文提到") < page.index("以下 6 段未提到药明生物，语义相近") < page.index("会员费")
     # 小模型再看好没写到的那几段，也越不过写到的。
     rerank.use_scorer(
         lambda _question, passages, _within: lambda: [0.0 if "药明生物" in text else 9.0 for text in passages])
@@ -118,13 +118,13 @@ def test_what_mentions_it_comes_first_and_the_rest_is_set_apart(search):
 def test_an_author_who_never_wrote_about_it_leads_to_the_others(search):
     page = search("李四怎么看药明生物")
     assert not _lists(page) and "没有找到「李四怎么看药明生物」。" in page
-    assert '<a href="/search?q=%E8%8D%AF%E6%98%8E%E7%94%9F%E7%89%A9">看别人怎么说</a>' in page
+    assert '<a href="/search?q=%E8%8D%AF%E6%98%8E%E7%94%9F%E7%89%A9">其他作者的观点</a>' in page
     page = search("李四怎么看药明生物的护城河")
-    assert len(_lists(page)) == 1 and "李四没有一段写到药明生物，下面 3 段是意思相近的" in page
-    assert ">看别人怎么说</a>" in page
+    assert len(_lists(page)) == 1 and "李四没有直接提到药明生物的原文，以下 3 段语义相近" in page
+    assert ">其他作者的观点</a>" in page
     # 按来源筛出来的，换成全库。
     page = search("药明生物的护城河", source="thin-b")
-    assert "没有一段写到药明生物，下面 3 段是意思相近的" in page and ">换成全库再找</a>" in page
+    assert "没有直接提到药明生物的原文，以下 3 段语义相近" in page and ">搜索全库</a>" in page
 
 
 def test_the_author_is_left_out_of_what_is_searched_by_meaning(search):
@@ -146,16 +146,16 @@ def test_the_author_is_left_out_of_what_is_searched_by_meaning(search):
 
 def test_a_name_the_company_table_does_not_know_is_told_the_same_way(search, monkeypatch):
     page = search("李四怎么看青石洗衣")
-    assert "李四没有一段写到青石洗衣，下面 3 段是意思相近的" in page and len(_lists(page)) == 1
-    assert '<a href="/search?q=%E9%9D%92%E7%9F%B3%E6%B4%97%E8%A1%A3">看别人怎么说</a>' in page
+    assert "李四没有直接提到青石洗衣的原文，以下 3 段语义相近" in page and len(_lists(page)) == 1
+    assert '<a href="/search?q=%E9%9D%92%E7%9F%B3%E6%B4%97%E8%A1%A3">其他作者的观点</a>' in page
     # 只有一段写到「加盟」：它在最前面，字面没写到的跟在后面。
     monkeypatch.setitem(_topics.__globals__, "ALSO", ("加盟",))
     named, rest = _lists(page := search("加盟"))
-    assert len(named) == 1 and "加盟店" in named[0] and "1 段原文写到加盟</span>" in page
-    assert len(rest) == 7 and f"下面 {len(rest)} 段没写到加盟，只是意思相近" in page
+    assert len(named) == 1 and "加盟店" in named[0] and "1 段原文提到加盟</span>" in page
+    assert len(rest) == 7 and f"以下 {len(rest)} 段未提到加盟，语义相近" in page
     # 问的是一句话，不是一个名字：先后、写法照旧。
     page = search("加盟的店主赚不赚钱")
-    assert len(_lists(page)) == 1 and "段原文，出自" in page
+    assert len(_lists(page)) == 1 and "段原文，来自" in page
 
 
 def test_a_name_cut_in_two_puts_what_has_both_halves_first(search, conn, settings, monkeypatch):
@@ -173,15 +173,15 @@ def test_a_name_cut_in_two_puts_what_has_both_halves_first(search, conn, setting
     embeddings.backfill(conn)
     reset_stats_cache()
     named, rest = _lists(page := search("青石洗衣"))
-    assert len(named) == 1 and "街口的青石洗衣" in named[0] and "1 段原文写到青石洗衣</span>" in page
-    assert f"下面 {len(rest)} 段只写到「青石」或「洗衣」，或者只是意思相近" in page
+    assert len(named) == 1 and "街口的青石洗衣" in named[0] and "1 段原文提到青石洗衣</span>" in page
+    assert f"以下 {len(rest)} 段只提到「青石」或「洗衣」，或语义相近" in page
     assert any("洗衣这门生意" in text for text in rest)
     found = search.api("青石洗衣")
     assert found["lacking"] == "青石洗衣" and [item["aside"] for item in found["passages"]].count(False) == 1
     # 按意思找没用上的那一次，剩下的都是凭其中一个词找来的。
     embeddings.use_embedder(None)
     named, rest = _lists(page := search("青石洗衣"))
-    assert len(named) == len(rest) == 1 and "下面 1 段只写到「洗衣」</span>" in page
+    assert len(named) == len(rest) == 1 and "以下 1 段只提到「洗衣」</span>" in page
 
 
 def test_a_brand_the_company_table_does_not_know_leads_the_answer(search, conn, settings):
@@ -198,12 +198,12 @@ def test_a_brand_the_company_table_does_not_know_leads_the_answer(search, conn, 
     embeddings.backfill(conn)
     reset_stats_cache()
     named, rest = _lists(page := search("得物为什么赚钱"))
-    assert len(named) == 1 and "得物的仓库" in named[0] and "1 段原文写到得物</span>" in page
-    assert any("觉得物流" in text for text in rest) and f"下面 {len(rest)} 段没写到得物，只是意思相近" in page
+    assert len(named) == 1 and "得物的仓库" in named[0] and "1 段原文提到得物</span>" in page
+    assert any("觉得物流" in text for text in rest) and f"以下 {len(rest)} 段未提到得物，语义相近" in page
     # 写成别的叫法的也算写到。
     named, _rest = _lists(search("UNIQLO 为什么便宜"))
     assert len(named) == 1 and "优衣库" in named[0]
     # 和公司表里的一起问，写到哪家的都算。
     named, rest = _lists(page := search("药明生物和得物哪个赚钱"))
     assert len(named) == 3 and all("药明生物" in text or "得物的仓库" in text for text in named)
-    assert "3 段原文写到药明生物或得物</span>" in page and not any("药明生物" in text for text in rest)
+    assert "3 段原文提到药明生物或得物</span>" in page and not any("药明生物" in text for text in rest)

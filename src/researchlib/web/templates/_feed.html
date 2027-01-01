@@ -10,7 +10,7 @@
       {% if item.show_author %}<span aria-hidden="true">·</span><a class="quiet" href="{{ item.source_href }}">{{ item.source }}</a>{% endif %}
       {% if item.depth_label %}<span class="depth depth-{{ item.depth }}">{{ item.depth_label }}</span>{% endif %}
       {% if item.hits %}<span class="num">{{ item.hits }} 次</span>{% endif %}
-      {% if item.semantic %}<span class="depth depth-semantic" title="正文没写全搜索词，按意思找到的">语义相关</span>{% endif %}
+      {% if item.semantic %}<span class="depth depth-semantic" title="正文未包含全部搜索词，按语义匹配">语义相关</span>{% endif %}
       {% if meta_date %}<span aria-hidden="true">·</span>{% if item.iso %}<time class="item-date" datetime="{{ item.iso }}">{{ item.date }}</time>{% else %}<span class="item-date">日期不详</span>{% endif %}{% endif %}
     </header>
     <h3 class="item-title"{% if item.title is english %} lang="en"{% endif %}><a href="/articles/{{ item.id }}{% if item.chunk is not none and item.chunk is defined %}?chunk={{ item.chunk }}{% if item.anchor %}#{{ item.anchor }}{% endif %}{% endif %}">{{ item.title }}</a></h3>
@@ -49,7 +49,7 @@
         {{ day_toggle(day) }}
       </div>
       <div class="daybar-desktop">
-        <h2>{% if day.year and link_days %}<a href="/days/{{ day.key }}{% if scope %}?{{ scope }}{% endif %}" title="看这一天的汇总">{{ day.label }}</a>{% else %}{{ day.label }}{% endif %}</h2>
+        <h2>{% if day.year and link_days %}<a href="/days/{{ day.key }}{% if scope %}?{{ scope }}{% endif %}" title="当日汇总">{{ day.label }}</a>{% else %}{{ day.label }}{% endif %}</h2>
         {{ day_toggle(day) }}
         <p>{% if day.year %}{{ day.year }}年 · {% endif %}{% if day.weekday %}{{ day.weekday }} · {% endif %}<span class="num">{{ day.count }}</span> 条</p>
       </div>
@@ -83,8 +83,8 @@
 {% macro date_jump(action, source="") %}
 <form class="date-jump" action="{{ action }}" method="get">
   {% if source %}<input type="hidden" name="source" value="{{ source }}">{% endif %}
-  <label for="jump-date">跳到</label>
+  <label for="jump-date">日期</label>
   <input id="jump-date" type="date" name="date" required>
-  <button type="submit">去</button>
+  <button type="submit">跳转</button>
 </form>
 {% endmacro %}

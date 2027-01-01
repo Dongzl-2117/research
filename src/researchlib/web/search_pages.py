@@ -197,8 +197,9 @@ def page(
         # 那几天没有写到它的：不限时间再找一遍。
         missed = " ".join(filter(None, [
             "、".join(when.authors), ask_home.span(base["from"], base["to"]),
-            "没有文章，下面是最近的" if everything
-            else ask_forms.fill("没有写到{what}，下面是别的时候写的", {"what": found.get("lacking") or "它"})]))
+            "没有文章，以下为最近的文章" if everything
+            else ask_forms.fill("没有提到{what}的内容，以下为其他时间的结果",
+                                {"what": found.get("lacking") or "该主题"})]))
         return page(request, conn, sources, {**params, "from": "", "to": ""}, query,
                     missed=missed, only_found=only_found)
     if only_found:
@@ -218,7 +219,7 @@ def page(
     if number == 1:
         form = ask_gather.recognise(conn, query, scope, sources)
         if (answer := made.latest(conn, settings, scope, form)) is not None:
-            told = "AI 正在读这一句" if answer["status"] == "running" else "看 AI 整理过的"
+            told = "AI 整理中" if answer["status"] == "running" else "查看 AI 整理"
             context["read_before"] = {"href": f"/ask/{answer['id']}", "text": told}
         elif not (missed and everything) and context["llm_ready"]:  # 问的那几天没有文章的，没有东西给它读
             listed = bool(context["passages"] or context["results"])
@@ -248,7 +249,7 @@ def _just_now(when: asked_when.When, settings) -> bool:
 
 
 # 按了先去取它的财报的那个按钮，写什么。
-IF_LISTED = "是上市公司的话，让 AI 去读它的财报"
+IF_LISTED = "如为上市公司，下载财报并用 AI 分析"
 
 
 def _to_fetch(conn, sources, query) -> str:
@@ -256,7 +257,7 @@ def _to_fetch(conn, sources, query) -> str:
     if query is None or not (name := uncollected(conn, query, report_ids(sources))):
         return ""
     listed = any(company["name_zh"] == name and company["ticker"] for company in query.companies)
-    return f"让 AI 去读{name}的财报" if listed else IF_LISTED
+    return f"用 AI 分析{name}的财报" if listed else IF_LISTED
 
 
 def looks_for(query: str) -> str:
@@ -383,13 +384,14 @@ def _passages(conn, settings, sources, scope, base: dict, query: str, number: in
     if inside:
         count = f"{found.total} 处"
         turned = {**base, "sort": "score" if by_position else ""}
-        switch = {"text": "按相关度排" if by_position else "按原文顺序排", "href": "/search?" + _query_string(**turned)}
+        switch = {"text": "按相关度排序" if by_position else "按原文顺序排序",
+                  "href": "/search?" + _query_string(**turned)}
         if found.total < 2:
             switch = None
     else:
         others = sum(fragment.aside for fragment, _shown in laid)
         count, asides = _written(found, len(laid) - others, others)
-        switch = {"text": "按文章看", "href": "/search?" + _query_string(**base, view="article")}
+        switch = {"text": "按文章显示", "href": "/search?" + _query_string(**base, view="article")}
     return {
         "to_fetch": _to_fetch(conn, sources, found.query),
         "view": "passage",
@@ -495,14 +497,14 @@ def _apart(laid: list, official: frozenset[str]) -> list:
 
 # 问一个人自己的买卖，最前面几段说的是什么（retrieval._own_trades）；点了哪家公司的，没买、没卖的也在里面。
 TRADED = {"buy": "买入、持有", "sell": "卖出", "hold": "持有、买入"}
-WHETHER = {"buy": "买没买", "sell": "卖没卖", "hold": "有没有拿"}
-FACTS_FIRST = {"price": "写着价的在前", "cost": "写着成本的在前", "date": "写着日子的在前"}
+WHETHER = {"buy": "是否买入", "sell": "是否卖出", "hold": "是否持有"}
+FACTS_FIRST = {"price": "含价格的在前", "cost": "含成本的在前", "date": "含日期的在前"}
 
 
 def _ahead(found, unit: str = "段") -> str:
-    """问一个人自己的买卖，先摆的是哪几段：「，先列方伟买入、持有的 33 段，新的在前」。
+    """问一个人自己的买卖，先摆的是哪几段：「，优先显示方伟买入、持有的 33 段，最新在前」。
 
-    点了公司的，没买、没卖的也在里面：「，先列说到方伟买没买小米的 8 段，新的在前」。"""
+    点了公司的，没买、没卖的也在里面：「，优先显示提到方伟是否买入小米的 8 段，最新在前」。"""
     if not found.trades:
         return ""
     asked, terms = found.query.trades, found.query.terms
@@ -510,10 +512,10 @@ def _ahead(found, unit: str = "段") -> str:
     what = "、".join(term.text for term in terms if term.kind == "company")
     done = TRADED[asked.kind]
     if what:
-        done = {"buy": "不买", "sell": "不卖"}[asked.kind] if asked.wants == "not" else WHETHER[asked.kind]
+        done = {"buy": "未买入", "sell": "未卖出"}[asked.kind] if asked.wants == "not" else WHETHER[asked.kind]
     return ask_forms.fill(
-        "，先列" + ("说到" if what else "") + "{who}{done}{what}的{count}" + unit + "，" + FACTS_FIRST.get(
-            asked.wants, "新的在前"),
+        "，优先显示" + ("提到" if what else "") + "{who}{done}{what}的{count}" + unit + "，" + FACTS_FIRST.get(
+            asked.wants, "最新在前"),
         {"who": who, "done": done, "what": what, "count": str(found.trades)})
 
 
@@ -523,20 +525,20 @@ def _written(found, named: int, others: int) -> tuple[str, str]:
     named、others 是页面上摆了几段写到的、几段没写到的：分成两堆的都在一页里，读者数得出来，收掉说同一件事的以后再数。
     """
     if not found.others:
-        return f"{found.total} 段原文，出自 {found.articles} 篇{_ahead(found)}", ""
+        return f"{found.total} 段原文，来自 {found.articles} 篇文章{_ahead(found)}", ""
     values = {
         "who": "、".join(found.query.authors), "what": found.lacking,
         "named": str(named), "others": str(others),
         "parts": "或".join(f"「{word}」" for word in found.partly),
     }
     none = found.others == found.total
-    rest = "是意思相近的" if none else "没写到{what}，只是意思相近"
+    rest = "语义相近" if none else "未提到{what}，语义相近"
     if found.partly:
-        rest = "只写到{parts}" + ("" if found.by_words else "，或者只是意思相近")
+        rest = "只提到{parts}" + ("" if found.by_words else "，或语义相近")
     if none:
-        return ask_forms.fill("{who}没有一段写到{what}，下面{others}段" + rest, values), ""
-    return ask_forms.fill("{named}段原文写到{what}", values) + _ahead(found), ask_forms.fill(
-        "下面{others}段" + rest, values)
+        return ask_forms.fill("{who}没有直接提到{what}的原文，以下{others}段" + rest, values), ""
+    return ask_forms.fill("{named}段原文提到{what}", values) + _ahead(found), ask_forms.fill(
+        "以下{others}段" + rest, values)
 
 
 def _narrower(base: dict) -> bool:
@@ -556,9 +558,9 @@ def _wider(found, base: dict) -> dict | None:
     query = found.query
     if query and query.authors:
         words = " ".join(without_authors(query.raw, query.authors).split())
-        return {"text": "看别人怎么说", "href": "/search?" + _query_string(q=words)} if words else None
+        return {"text": "其他作者的观点", "href": "/search?" + _query_string(q=words)} if words else None
     if _narrower(base):
-        return {"text": "换成全库再找", "href": "/search?" + _query_string(q=base["q"])}
+        return {"text": "搜索全库", "href": "/search?" + _query_string(q=base["q"])}
     return None
 
 
@@ -868,13 +870,13 @@ def _articles(
     current, pages, _offset = page_window(found.available, number, PAGE_SIZE)
     # 检索按相关度先取 2000 个段落再排，常见词全部命中的文章比这多，翻页翻不到的要说出来。
     listed = found.available - found.partial - found.semantic
-    count = f"{found.total} 篇写全了" if asked else f"{found.total} 篇"
+    count = f"{found.total} 篇完整匹配" if asked else f"{found.total} 篇"
     if listed < found.total:
-        count += f"，能翻到前 {listed} 篇，其余的加作者或时间再搜"
+        count += f"，可翻到前 {listed} 篇，其余请用作者或时间筛选"
     if found.semantic:
-        count += f"，{found.semantic} 篇意思相近"
+        count += f"，{found.semantic} 篇语义相近"
     if found.partial:
-        count += f"，{found.partial} 篇只写到一部分"
+        count += f"，{found.partial} 篇部分匹配"
     count += _ahead(found, "篇")
     return {
         "to_fetch": _to_fetch(conn, sources, found.query),
@@ -883,7 +885,7 @@ def _articles(
         "first_partial": next((index for index, item in enumerate(results) if item.get("partial")), None),
         "count": count,
         "wider": _wider(found, base) if not found.available else None,
-        "switch": {"text": "按段落看", "href": "/search?" + _query_string(**base)} if asked else None,
+        "switch": {"text": "按段落显示", "href": "/search?" + _query_string(**base)} if asked else None,
         "form_extra": {"view": "article"} if asked else {},
         "semantic_note": _by_words(conn, found) if asked else "",
         "places": [
@@ -1032,7 +1034,7 @@ def who_wrote(sources, counts: dict[str, int | None], info: dict) -> dict:
         if len(own) > 1:
             split = [option(f"source:{source.id}", source.name, [source.id]) for source in own]
             if any(split):
-                groups.append({"label": f"只看{author}的", "options": [item for item in split if item]})
+                groups.append({"label": f"{author}（按来源）", "options": [item for item in split if item]})
     return {"options": options, "groups": groups}
 
 
@@ -1048,7 +1050,7 @@ def _periods(today: date, info: dict, read: str = "") -> list[dict]:
     ]
     current = _span(info["from"], info["to"])
     picked = current not in {value for value, _label in options}
-    options.append(("pick", ask_home.span(info["from"], info["to"]) if picked else "自己选日期"))
+    options.append(("pick", ask_home.span(info["from"], info["to"]) if picked else "自定义日期"))
     return [
         {"value": value, "label": label, "on": value == ("pick" if picked else current)} for value, label in options
     ]
@@ -1063,7 +1065,7 @@ def _that_day(scope, base: dict, query, sources) -> list[dict]:
     if author and author not in listed:
         return []
     kept = _query_string(author=author, source=base["source"], company=base["company"])
-    return [{"text": f"{scope.date_from.month} 月 {scope.date_from.day} 日那一页",
+    return [{"text": f"{scope.date_from.month} 月 {scope.date_from.day} 日汇总",
              "href": f"/days/{scope.date_from}" + (f"?{kept}" if kept else "")}]
 
 

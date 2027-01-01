@@ -58,6 +58,9 @@ class Form:
     id: str
     # 题目的样子。{slot} 换成填的字，和英文字母、数字挨着时空一格，见 title。
     pattern: str
+    # 页面上的标题。pattern 是题目本身：认读者打的整句、给模型看、找以前写过的同一题都靠它，改了旧回答就对不上；
+    # 页面上怎么叫只改这里。
+    label: str
     slots: tuple[Slot, ...]
     # 这种问法读完能得到什么，给调接口的 AI 看。
     gives: str
@@ -127,6 +130,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="explain",
             pattern="讲懂{company}这门生意",
+            label="{company}的商业模式",
             slots=(COMPANY,),
             gives="挑出讲它怎么赚钱、对手为什么学不会的几段原文，按道理的先后排好，开头两三句直接回答",
             wants="这一次要讲清楚的是下面列的七样。头一样和第六样写到的人少，见到讲出一件具体的事的就挑上："
@@ -170,6 +174,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="compare",
             pattern="把{a}和{b}放在一起比",
+            label="{a}与{b}对比",
             slots=(Slot("a", "第一家公司"), Slot("b", "第二家公司")),
             gives="挑出讲两家差在哪里、为什么差的几段原文，按道理的先后排好，开头两三句直接回答",
             wants="这一次要讲清楚的是：两家从哪件事开始不一样，这件事怎么让一家多赚、一家少赚，客人在两家之间怎么选，"
@@ -198,6 +203,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="change",
             pattern="{author}对{company}的看法怎么变的",
+            label="{author}对{company}的观点变化",
             slots=(AUTHOR, COMPANY),
             gives="按时间排他当时写下的原话，看得出原来怎么想、哪件事让他改了主意、现在怎么看",
             wants="这一次要讲清楚的是：他原来怎么看，卡在哪个问题上；哪件事、哪个想法让他改了主意；当时的价钱，他买没买；"
@@ -228,6 +234,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="debate",
             pattern="关于{topic}，几位作者在争什么",
+            label="{topic}的作者观点分歧",
             slots=(Slot("topic", "话题", TOPIC_CHARS),),
             gives="几位作者在每个争的点上各自的原话和理由，看得出为什么得出不同的结论",
             wants="这一次要讲清楚的是：这件事是怎么回事，几位作者都认的事实；他们在哪一点上想法不同，各自怎么推出来的；"
@@ -248,7 +255,8 @@ FORMS: dict[str, Form] = {
         Form(
             id="critique",
             pattern="帮我挑毛病：{claim}",
-            slots=(Slot("claim", "你的想法", CLAIM_CHARS),),
+            label="观点检验：{claim}",
+            slots=(Slot("claim", "观点", CLAIM_CHARS),),
             gives="挑出最能支持和最能推翻这个想法的原文，开头说清楚哪一半站得住、跳过了哪一步",
             wants="题目里是读者自己的一个想法。支持它的和推翻它的都要挑到，不看哪一边的多。",
             steps=("最能支持它的事实和道理", "它解释不了的、能推翻它的", "它没有提到、却会改变结果的那件事"),
@@ -259,6 +267,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="free",
             pattern="{question}",
+            label="{question}",
             slots=(Slot("question", "问题", QUESTION_CHARS),),
             gives="挑出最能回答这个问题的几段原文，按道理的先后排好，开头两三句直接回答",
             wants="要挑能直接回答这个问题、讲清楚为什么的。",
@@ -270,6 +279,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="day",
             pattern="{day}讲了什么",
+            label="{day}重点",
             slots=(Slot("day", "日子", 20, read=_read_day),),
             gives="这一天的每一篇挑出讲得最透的一两段原文，和作者从前的说法、别的作者的看法接上",
             wants="这一天的几篇标题列在题目后面。要挑的是：作者看到了什么，怎么推到那个结论的。这一天的每一篇都要挑到；"
@@ -277,11 +287,12 @@ FORMS: dict[str, Form] = {
             order="日期是这一天的几篇是主角，更早的是用来对照的。一件事一组，最值得弄懂的排最前面，这一天的每一篇至少选一处。"
             "从前的说法不一样、别的作者看法相反的，接在那一组后面。几句话的短帖、转来的材料并进最后一组，小标题写「另外几篇」。"
             "一组一到三处。开头几句说这一天最值得弄懂的是哪件事，道理是什么。",
-            nothing="这一天没有文章。",
+            nothing="当日没有文章。",
         ),
         Form(
             id="line",
             pattern="解释这句：{line}",
+            label="释义：{line}",
             slots=(Slot("line", "选中的那句", CLAIM_CHARS),),
             gives="选中的那句话说的是什么事、账怎么算",
             layout=_short(
@@ -294,6 +305,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="before",
             pattern="以前也这么说吗：{line}",
+            label="历史观点：{line}",
             slots=(Slot("line", "选中的那句", CLAIM_CHARS),),
             gives="同一位作者在别的文章里对这件事怎么说，说法变没变",
             layout=_short(
@@ -307,6 +319,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="against",
             pattern="谁不同意这句：{line}",
+            label="不同观点：{line}",
             slots=(Slot("line", "选中的那句", CLAIM_CHARS),),
             gives="别的作者谁不同意选中的这句、理由是什么",
             layout=_short(
@@ -320,6 +333,7 @@ FORMS: dict[str, Form] = {
         Form(
             id="here",
             pattern="{question}",
+            label="{question}",
             slots=(
                 Slot("question", "问题", QUESTION_CHARS),
                 # 问的时候正读到哪一段（那一段开头的几十个字）：回答摆在它旁边，模型也看得到。
@@ -393,12 +407,12 @@ def clean(form_id, slots) -> dict | None:
         if not text:
             if slot.optional:
                 continue
-            raise ValueError(f"还没填{slot.label}")
+            raise ValueError(f"请填写{slot.label}")
         if len(text) > slot.limit:
             raise ValueError(f"{slot.label}不超过 {slot.limit} 个字")
         values[slot.name] = slot.read(text) if slot.read else text
     if form.id == "compare" and values["a"].casefold() == values["b"].casefold():
-        raise ValueError("两家公司要不一样")
+        raise ValueError("请填写两家不同的公司")
     return {"id": form.id, "slots": values}
 
 
@@ -480,7 +494,13 @@ def _shape(form_id: str) -> re.Pattern:
 
 
 def title(data: dict) -> str:
+    """题目：给模型看，也拿它认以前写过的同一题。"""
     return fill(of(data).pattern, data["slots"])
+
+
+def heading(data: dict) -> str:
+    """页面上的标题。"""
+    return fill(of(data).label, data["slots"])
 
 
 def sentence(form_id: str) -> str:

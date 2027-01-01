@@ -48,8 +48,8 @@ logger = logging.getLogger("researchlib.web.ask_pages")
 
 PAST_PER_PAGE = 50
 FEEDBACK_ERRORS = {
-    "ref": "贴文章链接或编号，例如 /articles/123",
-    "absent": "库里没有这篇文章",
+    "ref": "请输入文章链接或编号，例如 /articles/123",
+    "absent": "库内没有该文章",
     "changed": "回答的出处已更新，请重新核对这一段",
 }
 
@@ -172,7 +172,7 @@ def ask_past(request: Request):
     return render_page(
         request, "ask_past.html",
         {
-            "nav": "search", "title": "问过的", "sources": sources, "sample_banner": banner,
+            "nav": "search", "title": "历史提问", "sources": sources, "sample_banner": banner,
             "past": rows[:PAST_PER_PAGE],
             "newer": number - 1,
             "older": number + 1 if len(rows) > PAST_PER_PAGE else 0,
@@ -328,7 +328,7 @@ def _mismatches(row: dict, citations: list[dict], sources) -> list[dict]:
     """和原文没对上的句子，写给读者看：这几页上不显示出处编号，句子里和句尾的「[99]」去掉。"""
     def told(problem: str) -> str:
         said = re.sub(r"\s*(?:\[\d+\])+$", "", problem).replace("标的出处", "出处")
-        return said.replace("所引出处所在批次未读到", "引的那段原文这次没读到")
+        return said.replace("所引出处所在批次未读到", "引用的原文未读取")
 
     def shown(sentence: str) -> str:
         # 表格的一行也算一句，竖线换成逗号。
@@ -386,7 +386,7 @@ def ask_passages(request: Request, answer_id: int):
         request, "ask_passages.html",
         {
             "nav": "search",
-            "title": "读过的原文",
+            "title": "参考原文",
             "sources": sources,
             "sample_banner": banner,
             "result": {

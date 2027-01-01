@@ -2,7 +2,7 @@
 {% block body %}
 <header class="page-head">
   <h1>{{ article.title }}</h1>
-  <p class="quiet"><a href="/articles/{{ article.id }}">回到文章</a></p>
+  <p class="quiet"><a href="/articles/{{ article.id }}">返回文章</a></p>
 </header>
 {% if entries %}
 {% for entry in entries %}
@@ -20,6 +20,6 @@
 </section>
 {% endfor %}
 {% else %}
-<p class="empty">这篇没有改动。</p>
+<p class="empty">暂无修改记录。</p>
 {% endif %}
 {% endblock %}

@@ -54,7 +54,7 @@ def test_scoped_lexical_and_semantic_miss_returns_no_evidence(conn, settings, mo
     monkeypatch.setattr(ask_module, 'chat', no_model)
     result = ask_module.ask(conn, settings, question, scope, sources)
     assert result['id'] is None and result['citations'] == []
-    assert '没有找到相关的原文' in result['error']
+    assert '没有找到相关原文' in result['error']
     assert conn.execute('SELECT count(*) AS n FROM llm_answers').fetchone()['n'] == 0
 
 
@@ -109,7 +109,7 @@ def test_invalid_filters_stop_search_and_ask_at_each_entrypoint(conn, settings, 
         assert "from 需要有效的日期" in page.text
         # 框架自己报的（用错了请求方式）不把英文短语摆给读者。
         wrong = client.post("/companies")
-        assert wrong.status_code == 405 and "这里打不开" in wrong.text and "Method Not Allowed" not in wrong.text
+        assert wrong.status_code == 405 and "无法打开页面" in wrong.text and "Method Not Allowed" not in wrong.text
 
 
 def test_tree_scope_survives_search_navigation_and_mcp(conn, settings, monkeypatch):
@@ -132,9 +132,9 @@ def test_tree_scope_survives_search_navigation_and_mcp(conn, settings, monkeypat
                 assert f'name="tree" value="{wanted}"' in form and 'name="from" value="2019-01-01"' in form
             links = {text: parse_qs(urlsplit(unescape(url)).query) for url, text in re.findall(
                 r'<a href="(/search\?[^"]+)">([^<]+)</a>', page.text)}
-            switched = links["按文章看" if view == "passage" else "按段落看"]
+            switched = links["按文章显示" if view == "passage" else "按段落显示"]
             assert switched["tree"] == [str(wanted)] and switched["from"] == ["2019-01-01"]
-            assert "tree" not in links["换成全库"] and links["换成全库"]["from"] == ["2019-01-01"]
+            assert "tree" not in links["搜索全库"] and links["搜索全库"]["from"] == ["2019-01-01"]
         for tree, expected in ((wanted, [wanted]), (outside, [])):
             arguments = {"q": "scopedneedle", "level": "article", "tree": tree}
             result = client.post("/api/mcp", json={

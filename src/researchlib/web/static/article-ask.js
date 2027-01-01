@@ -287,7 +287,7 @@
     const note = add({ kind, title, line: slots.line, range });
     const name = window.crypto && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     note.request = { form: kind, slots, article: Number(article), request_id: name };
-    say(note, '正在找原文', true);
+    say(note, '正在检索原文', true);
     show(note);
     post(note);
   }
@@ -302,8 +302,8 @@
       });
       data = await response.json();
     } catch (error) {
-      say(note, '没发出去，网络断了一下。');
-      const again = button('再试一次', () => { say(note, '正在找原文', true); post(note); });
+      say(note, '网络中断，提问未发送。');
+      const again = button('重试', () => { say(note, '正在检索原文', true); post(note); });
       again.className = 'plain';
       note.said.append(again);
       return;
@@ -316,7 +316,7 @@
     }
     const why = typeof data.error === 'string' ? data.error : (data.error && data.error.message) || data.detail;
     // 次数满了、问不了模型时，接口还附着找到的原文；这里地方小，只说原因。
-    say(note, String(why || '这会儿问不了。').replace(/[，。]先看找到的原文。$/, '。'));
+    say(note, String(why || 'AI 问答暂时不可用。').replace(/[，。]可先查看相关原文。$/, '。'));
   }
 
   async function load(note) {
@@ -341,7 +341,7 @@
     } catch (error) {
       note.misses += 1;
       if (note.misses > 12) {
-        say(note, '没取到，刷新一下再看。');
+        say(note, '加载失败，请刷新页面。');
         return;
       }
       wait = Math.min(20000, 3000 * note.misses);
@@ -355,7 +355,7 @@
     const note = el && notes.find((item) => item.el === el);
     if (!note) return;
     event.preventDefault();
-    say(note, '正在找原文', true);
+    say(note, '正在检索原文', true);
     try { await fetch(event.target.action, { method: 'POST', redirect: 'manual' }); } catch (error) { /* 接着取，取到什么显示什么 */ }
     load(note);
   });
@@ -447,7 +447,7 @@
       ask(pressed.dataset.kind, pressed.dataset.title, { line }, range);
       return;
     }
-    const question = `「${line}」在这里是什么意思？`;
+    const question = `「${line}」的含义是什么？`;
     ask('here', question, { question, beside: opening(block(range.startContainer)) }, range);
   });
 
@@ -530,7 +530,7 @@
     const note = add({ kind, title, line, range, open: wide.matches });
     note.id = id;
     note.el.id = `a-${id}`;
-    say(note, '正在取', true);
+    say(note, '正在加载', true);
     item.remove();
     near.observe(note.el);
   });

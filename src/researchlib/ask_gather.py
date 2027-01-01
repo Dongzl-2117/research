@@ -114,11 +114,11 @@ def check(form: dict, scope: Scope, sources) -> None:
         if scope.article_id is None:
             raise ValueError("这种问法要在一篇文章里用，请求里带上 article")
     elif scope.article_id is not None and form["id"] != "free":
-        raise ValueError("这种问法要看全库的文章，不能只问一篇")
+        raise ValueError("该模板需要检索全库，不能限定在一篇文章内")
     if form["id"] == "change":
         names = sorted({source.author for source in authored_sources(sources) if source.author})
         if form["slots"]["author"] not in names:
-            raise ValueError(f"库里没有{form['slots']['author']}的文章。有这几位：{'、'.join(names)}")
+            raise ValueError(f"库内没有{form['slots']['author']}的文章，可选作者：{'、'.join(names)}")
 
 
 def recognise(conn, question: str, scope: Scope, sources) -> dict:

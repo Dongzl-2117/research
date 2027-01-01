@@ -15,11 +15,11 @@ def _row(progress=None, found=8, **llm):
 
 
 @pytest.mark.parametrize(("progress", "text", "part", "minutes"), [
-    (None, "按这件事的几个方面，再多找一些原文", 4, 5),
-    ({"stage": "reading", "done": 0, "total": 6}, "正在读找到的 8 段原文", 10, 5),
-    ({"stage": "reading", "done": 4, "total": 6}, "正在读找到的 8 段原文，分 6 批，读完 4 批", 30, 4),
-    ({"stage": "arranging"}, "读完了，正在挑讲得最透的几段，排先后", 40, 3),
-    ({"stage": "checking"}, "排好了，从头再看一遍", 80, 1),
+    (None, "正在检索相关原文", 4, 5),
+    ({"stage": "reading", "done": 0, "total": 6}, "正在阅读 8 段原文", 10, 5),
+    ({"stage": "reading", "done": 4, "total": 6}, "正在阅读 8 段原文，已完成 4/6 批", 30, 4),
+    ({"stage": "arranging"}, "正在筛选和排列原文", 40, 3),
+    ({"stage": "checking"}, "正在复核结果", 80, 1),
 ])
 def test_what_the_reader_is_told_at_each_step(progress, text, part, minutes):
     state = ask_wait.progress(_row(progress), USUAL)
@@ -46,18 +46,18 @@ def test_the_button_says_how_long_it_usually_takes():
 
 def test_an_answer_beside_the_article_gets_a_few_words():
     said = [ask_wait.brief(_row({"stage": stage} if stage else None)) for stage in ("", "writing", "checking")]
-    assert said == ["正在找原文", "正在写", "正在核对原话"]
+    assert said == ["正在检索原文", "正在生成回答", "正在核对引文"]
     assert ask_wait.is_fast({"llm": {"depth": "fast"}}) and not ask_wait.is_fast(None) and not ask_wait.is_fast({})
 
 
 @pytest.mark.parametrize("stored, said", [
-    ('DeepSeek 接口返回 402：{"error":{"message":"Insufficient Balance"}}', "DeepSeek 的余额用完了。充了值再来一遍。"),
-    ('DeepSeek 接口返回 401：{"error":{"code":"invalid"}}', "DeepSeek 不认现在用的密钥，要在 Mac mini 上换一个。"),
-    ("DeepSeek 接口返回 429：too many", "DeepSeek 这会儿太忙，没做成。过几分钟再来一遍。"),
-    ("DeepSeek 接口返回 503：<html>", "DeepSeek 这会儿太忙，没做成。过几分钟再来一遍。"),
-    ("连不上 DeepSeek 接口：<urlopen error [Errno 111]>", "连不上 DeepSeek，没做成。过几分钟再来一遍。"),
-    ("DeepSeek 接口返回的不是 JSON", "DeepSeek 交回来的东西读不出来，没做成。可以再来一遍。"),
-    ("程序出了错，没做成。可以再来一遍。", "程序出了错，没做成。可以再来一遍。"),
+    ('DeepSeek 接口返回 402：{"error":{"message":"Insufficient Balance"}}', "DeepSeek 余额不足，请充值后重试。"),
+    ('DeepSeek 接口返回 401：{"error":{"code":"invalid"}}', "DeepSeek 密钥无效，请在 Mac mini 上更换。"),
+    ("DeepSeek 接口返回 429：too many", "DeepSeek 服务繁忙，请几分钟后重试。"),
+    ("DeepSeek 接口返回 503：<html>", "DeepSeek 服务繁忙，请几分钟后重试。"),
+    ("连不上 DeepSeek 接口：<urlopen error [Errno 111]>", "无法连接 DeepSeek，请几分钟后重试。"),
+    ("DeepSeek 接口返回的不是 JSON", "DeepSeek 返回的内容无法解析，请重试。"),
+    ("程序出错，请重试。", "程序出错，请重试。"),
     ("", ""),
 ])
 def test_a_failure_says_what_the_reader_can_do(stored, said):

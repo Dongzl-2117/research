@@ -54,19 +54,19 @@ def test_the_day_is_asked_from_its_page_and_shown_at_the_top(conn, settings, mod
     _store(conn, settings, "fangwei-mp", "视频号的广告", ADS)
     with TestClient(create_app(settings)) as client:
         before = client.get(f"/days/{DAY}").text
-        assert "让 AI 挑出这一天最该读的几段" in before and f'name="slot_day" value="{DAY}"' in before
+        assert "AI 整理当日重点" in before and f'name="slot_day" value="{DAY}"' in before
         assert 'class="day-lead"' not in before and model.calls == []
 
         written = _ask(client)
         page = client.get(f"/days/{DAY}").text
-        assert "<p>王小明看好视频号的广告。</p>" in page and f'<a href="{written}">看挑出来的原文</a>' in page
-        assert "让 AI" not in page and "整理完以后" not in page
+        assert "<p>王小明看好视频号的广告。</p>" in page and f'<a href="{written}">查看原文摘录</a>' in page
+        assert "让 AI" not in page and "整理后新增" not in page
         whole = client.get(written).text
-        assert TITLE in whole and ADS in whole
+        assert "2024 年 10 月 19 日重点" in whole and ADS in whole
         # 只看方伟的那一页范围不一样，不拿这一篇，照旧给按钮，范围跟着带过去。
         only = client.get(f"/days/{DAY}", params={"author": "方伟"}).text
         assert 'class="day-lead"' not in only and 'name="author" value="方伟"' in only
-        assert f"<b>{TITLE}</b>" in client.get("/ask/past").text
+        assert "<b>2024 年 10 月 19 日重点</b>" in client.get("/ask/past").text
         # 同一天再问，打开整理好的那一页，不再花钱。
         spent = len(model.calls)
         assert _ask(client) == written and len(model.calls) == spent
@@ -74,10 +74,10 @@ def test_the_day_is_asked_from_its_page_and_shown_at_the_top(conn, settings, mod
         # 整理完以后又收进来一篇：那一页里没有它，说一声，可以连它一起再整理。
         _store(conn, settings, "fangwei-zsxq", "补一条", "视频号的广告主多半是本地商家。\n")
         page = client.get(f"/days/{DAY}").text
-        assert "整理完以后又收进来 1 篇" in page and 'name="again" value="1"' in page and "连新的一起再整理" in page
+        assert "整理后新增 1 篇" in page and 'name="again" value="1"' in page and "重新整理" in page
         again = _ask(client, again="1")
         page = client.get(f"/days/{DAY}").text
-        assert again != written and f'<a href="{again}">看挑出来的原文</a>' in page and "整理完以后" not in page
+        assert again != written and f'<a href="{again}">查看原文摘录</a>' in page and "整理后新增" not in page
 
 
 def test_the_model_reads_the_whole_day_and_what_was_said_before(conn, settings, model):
@@ -115,9 +115,9 @@ def test_a_day_without_articles_has_nothing_to_write(conn, settings, model):
     _store(conn, settings, "fangwei-mp", "视频号的广告", ADS)
     with TestClient(create_app(settings)) as client:
         page = client.get("/days/2024-10-20").text
-        assert "这一天没有文章。" in page and "让 AI" not in page
+        assert "当日没有文章。" in page and "让 AI" not in page
         made = client.post("/api/v1/ask", json={"form": "day", "slots": {"day": "2024-10-20"}, "wait": True}).json()
-        assert made["error"] == "这一天没有文章。" and made["id"] is None and model.calls == []
+        assert made["error"] == "当日没有文章。" and made["id"] is None and model.calls == []
         refused = client.post("/api/v1/ask", json={"form": "day", "slots": {"day": "昨天"}})
         assert refused.status_code == 400 and "日子要写成 2026-12-22 这样" in refused.text
 
@@ -160,4 +160,4 @@ def test_a_piece_citing_an_article_that_was_hidden_later_is_not_shown(conn, sett
         )
         conn.commit()
         page = client.get(f"/days/{DAY}").text
-        assert "王小明看好视频号的广告" not in page and "让 AI 挑出这一天最该读的几段" in page
+        assert "王小明看好视频号的广告" not in page and "AI 整理当日重点" in page

@@ -6,21 +6,21 @@
 {% set page = result.layout %}
 {% set claim = page.claim if page else [] %}
 {% if claim %}
-<h1 class="claim{% if claim | map(attribute='text') | join | length > 44 %} long{% endif %}"><span class="sr">帮我挑毛病：</span>{% for part in claim %}<span{% if not part.ok %} class="no"{% endif %}><u>{{ part.text }}</u><small>{{ part.note or ("站得住" if part.ok else "站不住") }}</small></span>{% endfor %}</h1>
+<h1 class="claim{% if claim | map(attribute='text') | join | length > 44 %} long{% endif %}"><span class="sr">观点检验：</span>{% for part in claim %}<span{% if not part.ok %} class="no"{% endif %}><u>{{ part.text }}</u><small>{{ part.note or ("成立" if part.ok else "不成立") }}</small></span>{% endfor %}</h1>
 {% endif %}
 <header class="head{% if not (page and page.figure) %} open{% endif %}"><div class="col">
   {% if not claim %}<h1>{{ result.heading }}</h1>{% endif %}
   {% if result.scope %}<p class="scope">{{ result.scope }}</p>{% endif %}
-  {% if result.long %}<div class="again"><span>这是 {{ result.date }} AI 写的一篇长文。</span>{{ resend("换成挑出来的原文", result.same) }}</div>{% endif %}
+  {% if result.long %}<div class="again"><span>此回答为 {{ result.date }} 由 AI 生成的长文。</span>{{ resend("改为原文摘录", result.same) }}</div>{% endif %}
   {% if result.error %}<p class="alert" role="alert">{{ result.error }}</p>{% endif %}
-  {% if result.can_retry %}<div class="retry"><form action="/ask/{{ result.id }}/retry" method="post"><button class="plain" type="submit">再来一遍</button></form>{% if result.passages %}<a href="/ask/{{ result.id }}/passages">先看找到的原文</a>{% endif %}</div>{% endif %}
-  {% if result.status == "running" %}<p class="lead" role="status">正在写，几秒就好。</p>{% endif %}
+  {% if result.can_retry %}<div class="retry"><form action="/ask/{{ result.id }}/retry" method="post"><button class="plain" type="submit">重试</button></form>{% if result.passages %}<a href="/ask/{{ result.id }}/passages">查看相关原文</a>{% endif %}</div>{% endif %}
+  {% if result.status == "running" %}<p class="lead" role="status">正在生成回答。</p>{% endif %}
   {% if page and page.lead %}<div class="lead">{{ page.lead }}</div>{% endif %}
 </div>
 {% if page and (page.marks or page.toc) %}
 <aside class="edge">
-  {% if page.marks %}<p class="inks">{% if page.quotes %}正文是讲解，<b>蓝字是作者原话</b>。{% endif %}<span class="hover">画了线的字都能点开，看原文那一段。</span><span class="touch">点画了线的字，看原文怎么说。</span></p>{% endif %}
-  {% if page.toc %}<nav class="toc" aria-label="这一篇的目录"><ol>{% for item in page.toc %}<li><a href="#{{ item.id }}">{{ item.title }}</a></li>{% endfor %}</ol></nav>{% endif %}
+  {% if page.marks %}<p class="inks">{% if page.quotes %}<b>蓝字为作者原文</b>。{% endif %}点击带下划线的文字查看原文。</p>{% endif %}
+  {% if page.toc %}<nav class="toc" aria-label="目录"><ol>{% for item in page.toc %}<li><a href="#{{ item.id }}">{{ item.title }}</a></li>{% endfor %}</ol></nav>{% endif %}
 </aside>
 {% endif %}
 </header>
@@ -43,12 +43,12 @@
 {% endif %}
 {% if result.status == "done" %}
 {% if result.next %}
-<section class="next col" aria-labelledby="next"><h2 id="next">接着问</h2><ul class="bare">{% for item in result.next %}<li><a href="{{ item.href }}"><span>{{ item.text }}</span>{{ onward() }}</a></li>{% endfor %}</ul></section>
+<section class="next col" aria-labelledby="next"><h2 id="next">相关问题</h2><ul class="bare">{% for item in result.next %}<li><a href="{{ item.href }}"><span>{{ item.text }}</span>{{ onward() }}</a></li>{% endfor %}</ul></section>
 {% endif %}
 <footer class="foot col">
   {% if result.checks %}
-  <details id="answer-checks"><summary>有 {{ result.checks | length }} 句和原文没对上</summary><ul class="checks bare">{% for flag in result.checks %}<li>{{ flag.sentence }}<small>{{ flag.problems | join("；") }}</small></li>{% endfor %}</ul></details>
+  <details id="answer-checks"><summary>{{ result.checks | length }} 句与原文不一致</summary><ul class="checks bare">{% for flag in result.checks %}<li>{{ flag.sentence }}<small>{{ flag.problems | join("；") }}</small></li>{% endfor %}</ul></details>
   {% endif %}
-  <p class="meta">{% if result.passages %}<a href="/ask/{{ result.id }}/passages">用到的原文 {{ result.passages }} 段，出自 {{ result.articles }} 篇</a> · {% endif %}{{ result.date }}{% if result.model %} · {{ result.model }}{% endif %}</p>
+  <p class="meta">{% if result.passages %}<a href="/ask/{{ result.id }}/passages">引用 {{ result.passages }} 段原文，来自 {{ result.articles }} 篇文章</a> · {% endif %}{{ result.date }}{% if result.model %} · {{ result.model }}{% endif %}</p>
 </footer>
 {% endif %}

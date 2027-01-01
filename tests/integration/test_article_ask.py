@@ -66,8 +66,8 @@ def test_the_box_works_without_scripts_and_without_a_model(conn, settings, monke
         assert 'action="/ask" method="post"' in dock and f'name="article" value="{article}"' in dock
         found = client.post("/ask", data={"q": "宁德时代的毛利率", "article": str(article)})
     # 问不了模型：照样列出这一篇里找到的原文。
-    assert found.status_code == 200 and "先看找到的原文" in found.text
-    assert '<li class="said"' in found.text and "只在《电池厂的账》里找" in found.text
+    assert found.status_code == 200 and "查看相关原文" in found.text
+    assert '<li class="said"' in found.text and "范围：《电池厂的账》" in found.text
 
 
 def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, settings, model):
@@ -75,7 +75,7 @@ def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, setting
     with TestClient(create_app(settings)) as client:
         line = _ask(client, article, "line", {"line": LINE})
         here = _ask(client, article, "here", {"question": "为什么库存会降？", "beside": AROUND[:40]})
-        whole = _ask(client, article, "here", {"question": "这篇讲的是什么道理？"})
+        whole = _ask(client, article, "here", {"question": "本文的核心观点和论据是什么？"})
         # 试写的不出现；同一个问题又问过，只留最后一次。
         hidden = _ask(client, article, "line", {"line": "电池的价格两年里跌了一半"}, unlisted=True)
         again = _ask(client, article, "line", {"line": LINE})
@@ -87,19 +87,19 @@ def test_answers_go_back_beside_the_sentence_they_were_asked_about(conn, setting
     asked = _asked(page)
     assert again != line and hidden not in asked
     assert asked == {
-        again: ("line", "这句说的是什么", LINE, ""),
+        again: ("line", "释义", LINE, ""),
         here: ("here", "为什么库存会降？", "", AROUND[:40]),
-        whole: ("here", "这篇讲的是什么道理？", "", ""),
+        whole: ("here", "本文的核心观点和论据是什么？", "", ""),
     }
     # 没有脚本时每一条是一个链接，打开那一篇回答。
-    assert f'<a href="/ask/{again}">这句说的是什么：{LINE}</a>' in page
+    assert f'<a href="/ask/{again}">释义：{LINE}</a>' in page
     # 旁边那一条：只有正文，出处点开看原文，编号带上是哪一条，几条放在一页上不重名。
     assert note.headers["X-Answer-Status"] == "done" and "no-store" in note.headers["Cache-Control"]
     assert '<div class="txt">' in note.text and f'id="a{again}-' in note.text and "<h1" not in note.text
-    assert 'role="status"' not in note.text and "再来一遍" not in note.text
+    assert 'role="status"' not in note.text and "重试" not in note.text
     # 「问过的」整页里有它，点过去回到文章里那一句；问 AI 那一页的左栏只列在那里问的。
-    assert f'href="/articles/{article}#a-{again}"' in history and "在《电池厂的账》里问的" in history
-    assert "AI 读完的都放在这里" in home and f"#a-{again}" not in home
+    assert f'href="/articles/{article}#a-{again}"' in history and "提问位置：《电池厂的账》" in history
+    assert "暂无历史提问" in home and f"#a-{again}" not in home
 
 
 def test_a_note_says_what_it_is_waiting_for_and_offers_another_try(conn, settings, model):
@@ -117,10 +117,10 @@ def test_a_note_says_what_it_is_waiting_for_and_offers_another_try(conn, setting
 
         waiting = note("running")
         assert waiting.headers["X-Answer-Status"] == "running"
-        assert '<p class="wait" role="status">正在写</p>' in waiting.text and 'class="txt"' not in waiting.text
-        failed = note("error", error="问库没有写成，请再试一次。")
-        assert failed.headers["X-Answer-Status"] == "error" and "问库没有写成，请再试一次。" in failed.text
-        assert f'action="/ask/{answer}/retry"' in failed.text and "再来一遍" in failed.text
+        assert '<p class="wait" role="status">正在生成回答</p>' in waiting.text and 'class="txt"' not in waiting.text
+        failed = note("error", error="问库没有写成，请重试。")
+        assert failed.headers["X-Answer-Status"] == "error" and "问库没有写成，请重试。" in failed.text
+        assert f'action="/ask/{answer}/retry"' in failed.text and "重试" in failed.text
         # 没写成的不摆回文章页。
         assert answer not in _asked(client.get(f"/articles/{article}").text)
 
@@ -134,7 +134,7 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
             return re.findall(r'<a href="([^"]+)"( data-ask="[^"]+")?><span>([^<]+)</span>', box)
 
         [(link, here, text)] = rows(alone)
-        assert text == "这篇讲的是什么道理？" and here and f"article={alone}" in link
+        assert text == "本文的核心观点和论据是什么？" and here and f"article={alone}" in link
         # 同一位作者写过三篇、别的作者也写过：看法怎么变的、几位作者在争什么。
         for day, source, body in (
             (2, "fangwei-mp", "宁德时代去年在海外建了两座工厂，工人要从头教。"),
@@ -143,7 +143,7 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
         ):
             _store(conn, settings, source, day, title=f"宁德时代第 {day} 篇", body=body * 9)
         # 几位作者都写过，不等于在争：公司页的论点里真有两个人看法不同的，才问他们在争什么。
-        change = ["这篇讲的是什么道理？", "方伟对宁德时代的看法怎么变的"]
+        change = ["本文的核心观点和论据是什么？", "方伟对宁德时代的观点变化"]
         assert [text for _link, _here, text in rows(alone)] == change
         company = conn.execute("SELECT id FROM companies WHERE name_zh = '宁德时代'").fetchone()["id"]
         first, second, other = (
@@ -164,7 +164,7 @@ def test_whole_article_questions_are_offered_when_there_is_enough_to_read(conn, 
 
         assert argue("") == change
         assert argue(f"v{first}认为海外能赚钱；v{second}认为不能") == change
-        assert argue(f"v{first}认为客户走不了；v{other}认为走得了") == [*change, "关于宁德时代，几位作者在争什么"]
+        assert argue(f"v{first}认为客户走不了；v{other}认为走得了") == [*change, "宁德时代的作者观点分歧"]
         more = rows(alone)
     # 点过去问 AI 那一页上那一句已经填好，看过再交；这一页自己不开写。
     assert all(link.startswith("/ask?form=") and not here for link, here, _text in more[1:])
@@ -183,4 +183,4 @@ def test_a_companys_own_papers_do_not_count_as_another_author(conn, settings):
         "SELECT depth FROM article_mentions WHERE article_id = %s", (paper,)).fetchone()["depth"] == "title"
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/articles/{mine[0]}").text
-    assert "方伟对宁德时代的看法怎么变的" in page and "几位作者在争什么" not in page
+    assert "方伟对宁德时代的观点变化" in page and "作者分歧" not in page

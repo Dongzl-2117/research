@@ -86,7 +86,7 @@ def test_the_reading_page(ids, settings):
         page = client.get(f"/articles/{ids[QUARTER]}").text
         quoted = client.get(f"/articles/{ids[QUARTER]}?chunk=0").text
         listed = client.get("/authors/公司财报").text
-    assert "程序从美国证监会网站上的英文原件转成文字" in page and "公告 PDF" not in page
+    assert "由程序从美国证监会网站的英文原件转换" in page and "公告 PDF" not in page
     assert 'data-lost="0" data-wrong="0" data-drawn="0" data-dated="12" data-misdated="0"' in page
     assert '<div class="prose filing" lang="en">' in page
     assert '<td>Total net sales <small class="filing-zh" lang="zh-CN">净销售收入合计</small></td>' in page
@@ -140,9 +140,9 @@ def test_the_english_words_come_with_their_chinese(ids, settings, monkeypatch):
     assert f"> 译文：{said}" in made["answer"]
     shown, rest = page[page.index('id="p-1"'):].split('id="p-2"')
     assert shown.index(said) < shown.index('<div class="filed" lang="en">') < shown.index("different mix of products")
-    assert "译文，原文在下面" in shown and "译文，原文在下面" not in rest and "Net income" in rest
+    assert "译文，附原文" in shown and "译文，附原文" not in rest and "Net income" in rest
     assert wrong["id"] != made["id"] and wrong["status"] == "done" and "99.9" in str(wrong["stats"]["chinese"]["wrong"])
-    assert "译文，原文在下面" not in plain and "different mix of products" in plain
+    assert "译文，附原文" not in plain and "different mix of products" in plain
 
 
 def test_the_latest_quarter_is_the_newest_filing(conn, settings, monkeypatch):

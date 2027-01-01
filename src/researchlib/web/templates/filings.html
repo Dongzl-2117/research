@@ -7,9 +7,9 @@
     <h1>财报</h1>
   </div>
   <form class="search-track filter-track company-filter" action="/filings" method="get" role="search">
-    <label class="sr" for="filing-find">公司、代码，或者财报里的话</label>
+    <label class="sr" for="filing-find">公司、代码或财报内容</label>
     <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16.5 19.5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-    <input id="filing-find" name="q" type="search" value="{{ query }}" placeholder="腾讯 2024年报，或财报里的话" autocomplete="off">
+    <input id="filing-find" name="q" type="search" value="{{ query }}" placeholder="公司、代码或财报内容" autocomplete="off">
   </form>
 </header>
 <section class="filing-board" aria-label="各家公司的财报">
@@ -20,11 +20,11 @@
       <a href="/filings?market={{ item.key }}" {% if market == item.key %}aria-current="page"{% endif %}><span>{{ item.label }}</span><span class="num">{{ item.count }}</span></a>
       {% endfor %}
     </nav>
-    {% if in_text %}<p class="find-text" id="find-text"{% if not query %} hidden{% endif %}><a href="{{ in_text }}{{ query | urlencode }}" data-base="{{ in_text }}">在财报原文里搜「<span>{{ query }}</span>」</a></p>{% endif %}
+    {% if in_text %}<p class="find-text" id="find-text"{% if not query %} hidden{% endif %}><a href="{{ in_text }}{{ query | urlencode }}" data-base="{{ in_text }}">在财报原文中搜索「<span>{{ query }}</span>」</a></p>{% endif %}
   </div>
   {% if rows %}
   <div class="fl-table">
-    <div class="fl-head" aria-hidden="true"><span>公司</span><span>最近一期</span><span class="fl-figure"><b>收入</b><span>同比</span></span><span class="fl-figure"><b>净利润</b><span>同比</span></span><span>发布</span><span class="fl-open">整份财报</span></div>
+    <div class="fl-head" aria-hidden="true"><span>公司</span><span>最近一期</span><span class="fl-figure"><b>收入</b><span>同比</span></span><span class="fl-figure"><b>净利润</b><span>同比</span></span><span>发布</span><span class="fl-open">全文</span></div>
     <ol class="fl-rows">
       {% for row in rows %}
       <li class="fl-row" data-name="{{ row.filter }}">
@@ -32,13 +32,13 @@
         <span class="fl-period">{{ row.period }}</span>
         <span class="fl-figures">{{ figure(row.revenue, "fl-figure") }}{{ figure(row.net, "fl-figure") }}</span>
         <time class="fl-date num" datetime="{{ row.date }}">{{ row.date[5:] if row.date[:4] == rows[0].date[:4] else row.date }}</time>
-        <a class="fl-open" href="{{ row.newest }}" aria-label="看{{ row.name }}{{ row.period }}的整份财报">看整份</a>
+        <a class="fl-open" href="{{ row.newest }}" aria-label="查看{{ row.name }}{{ row.period }}财报全文">查看全文</a>
       </li>
       {% endfor %}
     </ol>
   </div>
   {% else %}
-  <p class="empty">还没有收财报。</p>
+  <p class="empty">暂无财报。</p>
   {% endif %}
 </section>
 <script>

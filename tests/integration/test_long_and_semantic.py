@@ -156,9 +156,9 @@ def test_ask_scoped_to_a_feishu_folder_only_reads_its_subtree(conn, settings, mo
         tree = client.get(f"/sources/{FEISHU}/tree/{pdd}").text
         assert f'href="/search?tree={pdd}"' in tree and f'href="/search?article={pdd}"' in tree
         leaf = client.get(f"/sources/{FEISHU}/tree/{child}").text
-        assert "在这篇里搜" in leaf and "在这个目录里搜" not in leaf
+        assert "搜索本文" in leaf and "搜索本目录" not in leaf
         page = client.get("/search", params={"tree": str(pdd)}).text
-        assert "只在「拼多多投资研究」这个目录里找" in page and f'name="tree" value="{pdd}"' in page
+        assert "范围：「拼多多投资研究」目录" in page and f'name="tree" value="{pdd}"' in page
         asked = client.post("/ask", data={"q": "飞轮效应", "tree": str(pdd)}).text
         assert "全托管" in asked and "渠道库存" not in asked
         # 新聊天输入走 JSON 接口时也必须保留目录，不能静默变成全库检索。
@@ -221,7 +221,7 @@ def test_search_finds_articles_by_meaning_and_marks_them(conn, settings, fake_ve
     assert "语义相关" in page[:store]
     assert 'href="/articles/3' not in page
     # 它不算「全部命中」，另报；来源标签上的篇数算上它，不然写着 0 篇，点不到任何来源。
-    assert "0 篇写全了，1 篇意思相近，1 篇只写到一部分" in page
+    assert "0 篇完整匹配，1 篇语义相近，1 篇部分匹配" in page
     assert _writers(page) == [("方伟", "1")]
 
 
@@ -247,7 +247,7 @@ def test_the_writers_are_counted_by_what_is_listed_when_no_article_has_every_wor
         everything = client.get("/search", params=question).text
         picked = client.get("/search", params={**question, "source": FANGWEI}).text
         plain = client.get("/search", params={"q": "会员费", "source": FANGWEI}).text
-    assert "3 段原文，出自 3 篇" in everything
+    assert "3 段原文，来自 3 篇" in everything
     assert _writers(everything) == [("方伟", "2"), ("林文丰", "1")]
     # 选了一个来源，别人列得出几篇没有另搜一遍：只写名字，照样点得到。
     assert '<option value="source:fangwei-mp" selected>方伟公众号（2 篇）</option>' in picked
@@ -479,7 +479,7 @@ def test_search_page_says_when_meaning_search_is_not_in_use(conn, settings, monk
     )
     embeddings.use_embedder(None)
     with TestClient(create_app(settings)) as client:
-        assert "这次只按字面找，按意思找的结果没加进来" in client.get("/search", params={"q": "costco 商业模式"}).text
+        assert "语义检索未启用，本次仅按关键词搜索" in client.get("/search", params={"q": "costco 商业模式"}).text
         # 只搜公司名不走语义这一路，不提。
         assert "semantic-note" not in client.get("/search", params={"q": "costco"}).text
     if embeddings.column_type(conn) is None:
@@ -491,18 +491,18 @@ def test_search_page_says_when_meaning_search_is_not_in_use(conn, settings, monk
             def page() -> str:
                 return client.get("/search", params={"q": "costco 商业模式"}).text
 
-            assert "按意思找还没准备好" in page()
+            assert "语义检索尚未就绪" in page()
             embeddings.backfill(conn, limit=1)
-            assert "向量还没算完（1/3 块）" in page()
+            assert "语义索引更新中（1/3 块）" in page()
             embeddings.backfill(conn)
             assert "semantic-note" not in page()
             embeddings._state.down_until = time.monotonic() + 60
-            assert "按意思找暂时连不上" in page()
+            assert "语义检索暂时不可用" in page()
             # 没答上来，排好这一页之前又接上了：这一页还是只按字面找的，照样说一声。
             embeddings._state.down_until = 0.0
             assert "semantic-note" not in page()
             monkeypatch.setattr(embeddings, "query_vector", lambda _text: None)
             for asked in ({"q": "costco 商业模式"}, {"q": "costco 商业模式", "view": "article"}, {"q": "costco"}):
-                assert "按意思找暂时连不上" in client.get("/search", params=asked).text, asked
+                assert "语义检索暂时不可用" in client.get("/search", params=asked).text, asked
     finally:
         embeddings.use_embedder(None)
