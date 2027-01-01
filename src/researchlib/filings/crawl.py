@@ -350,13 +350,16 @@ def crawl(
     from researchlib.mentions import CompanyMatcher, load_company_rows
 
     report = Report(companies=len(companies))
-    failures = {} if retry_failed else load_failures(conn)
+    failures = load_failures(conn)
     keeper = Keeper(conn, report, failures, limit=limit, max_minutes=max_minutes, pause=pause, say=say)
     notices: list[Notice] = []
     unnamed: list[Company] = []
     stored = stored_versions(conn, source_id)
     for company in companies:
         listing_key = f"list:{company.market}:{company.code}"
+        if retry_failed:
+            failures.pop(listing_key, None)
+            failures.pop(f"release:{company.code}", None)
         try:
             listing = list_notices(company, get, today)
         except (DownloadError, ListingError) as exc:
@@ -375,6 +378,9 @@ def crawl(
             notices += _kept_releases(company, stored)
         report.unknown += [f"{company.name}：{title}" for title in listing.unknown]
     report.listed = len(notices)
+    if retry_failed:  # 只忘掉这次查的这几家的：别家收不了的接着不试，不然每晚又报三回
+        for notice in notices:
+            failures.pop(notice.url, None)
     todo = wanted(notices, stored, redo=redo)
     if list_only:
         for notice in todo:

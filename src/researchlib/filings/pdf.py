@@ -771,6 +771,7 @@ def _signs_joined(segs: list[Seg]) -> list[Seg]:
 
 
 _NEGATIVE = re.compile(r"[(（]\d{1,3}(?:,\d{3})+(?:\.\d+)?[)）]")
+_SIGNED = re.compile(r"[$＄¥￥€£][(（]?\d{1,3}(?:,\d{3})+(?!\d)")
 _TWO_PLACES = re.compile(r"[-−–—]?\d{1,3}(?:,\d{3})*\.\d\d")  # 写到小数点后两位的数，再往后是另一个
 _TO_THE_CENT = re.compile(r"[-−–—]?\d{1,3}(?:,\d{3}){2,}\.\d\d")
 _NEXT_AMOUNT = re.compile(r"[-−–—(（]?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d{1,3}\.\d\d(?!\d))")
@@ -797,7 +798,8 @@ def _tidy(line: Line) -> Line:
                 # 「172,563,003,555.40 -57.06 -40,836,959,699.43」：列多字小，两列数之间只剩一条细缝。
                 # 「21.2 (1,489,270)」「– (10,222,746)」：右边那一列的括号往左撑出去
                 # 「– 19,395,959」：负号贴着数，隔开半个字的短横是没有数的那一格
-                if (numeric(a) and _NEGATIVE.match(b) or _NEXT_AMOUNT.match(b) and (
+                # 「$403,799 $1,498,693」：右边那个数前面带着币种符号，往左撑了一个字
+                if (numeric(a) and (_NEGATIVE.match(b) or _SIGNED.match(b)) or _NEXT_AMOUNT.match(b) and (
                         _TWO_PLACES.fullmatch(a) or gap > 0.5 * line.em and DASH.match(a))):
                     cut.append(i)
                     continue
@@ -5610,19 +5612,43 @@ def _drop_maps(page: Page) -> None:
             for rules in (page.hlines, page.rules))
 
 
+def _fill_unknown(pages: list[Page]) -> None:
+    """有的字库漏记一两个字，取出来是「\ufffd」：有赞的「二\ufffd二六年」「未經\ufffd核」。同一份别处、左右几个字一样的地方印着什么，
+    就是什么；印着两种字的、别处没有的，照原样留着。"""
+    texts = [[c for c in page.chars if c.c != " "] for page in pages]
+    lost = [(chars, at) for chars in texts for at, c in enumerate(chars) if c.c == "\ufffd"]
+    if not lost:
+        return
+    whole = "\n".join("".join(c.c[0] for c in chars) for chars in texts)
+    known: dict[tuple[str, str], str] = {}
+    for chars, at in lost:
+        for left, right in ((2, 2), (1, 2), (2, 1)):
+            sides = chars[max(0, at - left):at], chars[at + 1:at + 1 + right]
+            around = tuple("".join(c.c for c in side) for side in sides)
+            if (len(around[0]), len(around[1])) != (left, right):
+                continue
+            if around not in known:
+                said = set(re.findall(f"{re.escape(around[0])}([^\ufffd\n]){re.escape(around[1])}", whole))
+                known[around] = said.pop() if len(said) == 1 else ""
+            if known[around]:
+                chars[at].c = known[around]
+                break
+
+
 def convert(source, pages=None) -> Filing:
     """source 是路径或 bytes；pages 只转其中几页（从 1 数）。"""
     pdf = pdfium.PdfDocument(source)
     try:
         result = Filing(len(pdf), [])
         ready = []
-        for index in range(len(pdf)) if pages is None else [p - 1 for p in pages]:
-            page = read_page(pdf, index)
+        read = [read_page(pdf, index) for index in (range(len(pdf)) if pages is None else [p - 1 for p in pages])]
+        _fill_unknown(read)
+        for page in read:
             if sum(c.c != " " for c in page.chars) < 5:
-                result.blank_pages.append(index + 1)
+                result.blank_pages.append(page.number)
                 continue
             if garbled(page.chars):
-                result.garbled_pages.append(index + 1)
+                result.garbled_pages.append(page.number)
                 continue
             panels = _bar_panels(page)
             drop_charts(page)

@@ -28,7 +28,7 @@ from researchlib.filings.names import chinese
 from researchlib.filings.split import BUSINESS, REGION, Part, Split
 from researchlib.web.present import day_key, is_english
 
-UNITS = {"CNY": "元", "HKD": "港元", "USD": "美元", "TWD": "新台币", "EUR": "欧元"}
+UNITS = {"CNY": "元", "HKD": "港元", "USD": "美元", "TWD": "新台币", "EUR": "欧元", "JPY": "日元"}
 LABELS = {REVENUE: "收入", NET: "净利润", CASH: "经营现金流", CAPEX: "资本开支"}
 # 概览上最多列几块业务，再多的并成一行「其余几块」。
 PARTS = 6

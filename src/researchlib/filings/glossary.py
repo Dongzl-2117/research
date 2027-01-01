@@ -15,7 +15,7 @@ _LABELS: tuple[tuple[str, str], ...] = (
     # 利润表
     ("net sales|net operating revenues", "净销售收入"),
     ("sales", "销售收入"),
-    ("revenues?|operating revenues?", "收入"),
+    ("revenues?|(?:operating|sales) revenues?", "收入"),
     ("net revenues?", "净收入"),
     ("membership fees|subscription (?:revenues?|fees)", "会员费收入"),
     ("membership and other income", "会员费及其他收入"),
@@ -63,7 +63,8 @@ _LABELS: tuple[tuple[str, str], ...] = (
      r"income taxes|income tax(?:es| expenses?| provision)(?: \(benefit\))?", "所得税"),
     ("effective tax rate", "有效税率"),
     (r"(?:consolidated )?net (?:income|earnings|profit)(?: \(loss\))?(?: including non-?controlling interests?)?"
-     r"|net loss", "净利润"),
+     r"|net loss"
+     r"|(?:net )?(?:(?:income|profit)(?: \(loss\))?|\(?loss\)?(?: profit| income)?) for the (?:year|period)", "净利润"),
     (r"(?:consolidated )?net (?:income|earnings|loss).* attributable to (?:redeemable )?"
      r"(?:non-?controlling|minority).*",
      "少数股东损益"),
