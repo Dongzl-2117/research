@@ -2837,10 +2837,24 @@ def _side_list(lines: list[Line], at: int) -> tuple[int, int, Table] | None:
         return 0 < lines[k].base - lines[k - 1].base <= most * lines[k].size and lines[k].page == lines[k - 1].page
 
     def goes_on(k: int) -> bool:
-        """这一行还在清单里：新的一条可以隔开一截；折下来的紧跟着上一行，头一栏空着的不会是别的，行距排得松也算
-        （中芯国际的公告，行距是字高的两倍）。"""
-        return follows(k, 3.4 if opens(k) else 1.5 if read[k][0] else 2.1)
+        """这一行还在清单里：新的一条可以隔开一截，折下来的紧跟着上一行。"""
+        return follows(k, 3.4 if opens(k) else 1.5 if read[k][0] else loose)
 
+    def paces(start: int) -> dict[bool, list[float]]:
+        """新的一条、折下来的行，各离上一行多远。"""
+        steps: dict[bool, list[float]] = {True: [], False: []}
+        for k in range(start, len(lines)):
+            if read[k] is None or not goes_on(k):
+                break
+            steps[opens(k)].append(lines[k].base - lines[k - 1].base)
+        return steps
+
+    # 行距是字高两倍的公告（中芯国际），折下来的也隔得松，可是比条和条之间近。一样近的分不出是折下来的、还是名字印在
+    # 正中间的另一条（紫金的董事、中信证券的兼职表），不算。
+    loose = 2.1
+    steps = paces(at + 1)
+    if not steps[True] or not steps[False] or min(steps[True]) < 1.15 * max(steps[False]):
+        loose = 1.5
     top = at
     while top and read[top - 1] is not None and goes_on(top) and (indented(top - 1) or opens(top - 1)):
         top -= 1
@@ -2848,11 +2862,7 @@ def _side_list(lines: list[Line], at: int) -> tuple[int, int, Table] | None:
         top += 1
         if top > at:
             return None
-    steps: dict[bool, list[float]] = {True: [], False: []}  # 新的一条、折下来的行，各离上一行多远
-    for k in range(top + 1, len(lines)):
-        if read[k] is None or not goes_on(k):
-            break
-        steps[opens(k)].append(lines[k].base - lines[k - 1].base)
+    steps = paces(top + 1)
     tight = min(steps[False], default=math.inf)
     spaced = bool(steps[True]) and sorted(steps[True])[len(steps[True]) // 2] > 1.25 * tight
     ends = [*starts[1:], max(ln.x1 for ln in lines[top:top + 1 + sum(map(len, steps.values()))])]

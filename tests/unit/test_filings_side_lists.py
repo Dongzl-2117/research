@@ -427,3 +427,12 @@ def test_a_list_printed_with_wide_spacing_keeps_its_folded_lines():
         ["签立日期：", "2025年2月11日"],
         ["有效期：", "自2025年1月1日起三年"],
         ["主要条款：", "本集团与乙控股及其关联公司将开展业务方面的合作，包括但不限于加工服务。"]]]
+
+
+def test_names_printed_halfway_down_their_rows_do_not_take_the_lines_around_them():
+    """每一行都隔得一样远，名字印在几行的正中间：上半截是谁的分不出来，不排成表（紫金的董事表）。"""
+    found = lines_of(
+        [("林一", 50), ("执行董事、副董事长，战略委员会委", 190)], 20, [("员，提名委员会委员", 190)], 20,
+        [("执行董事、总裁，战略委员会副主任", 190)], 20, [("谢二", 50), ("委员，执行委员会副主任委员", 190)], 20,
+        [("执行董事、副总裁，战略委员会委员", 190)], 20, [("吴三", 50), ("执行委员会委员", 190)])
+    assert not any(isinstance(block, list) for block in read(found))
