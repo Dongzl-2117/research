@@ -465,8 +465,8 @@ def test_a_company_and_its_results_ask_how_it_went(typed, full):
 
 
 def test_this_year_means_the_latest_before_any_report_of_it_is_out():
-    """过了元旦问「今年赚了多少」：新一年的财报一份都还没有，要的是最近那一份。五月起照旧按年份认。"""
-    january, may = (asked(" 今年的业绩怎么样", date(2027, month, 1)) for month in (1, 5))
+    """过了元旦问「今年」的：新一年的财报一份都还没有，要的是最近那一份。五月起照旧按年份认。"""
+    january, may = (asked(" 今年的财报讲了什么", date(2027, month, 1)) for month in (1, 5))
     assert (january.years, january.latest, january.several) == (frozenset(), True, False)
     assert (may.years, may.latest) == (frozenset({2027}), False)
     assert asked(" 去年的业绩怎么样", date(2027, 1, 1)).years == {2026}
