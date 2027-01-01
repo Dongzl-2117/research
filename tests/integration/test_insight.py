@@ -140,7 +140,7 @@ def test_theses_views_home_and_same_period(conn, settings, monkeypatch):
         assert "zx/t4 的判断" in home.split('class="feed"', 1)[1] and 'class="tag-stance' in home
         # 文章页：同期别的作者怎么看，不列自己。
         article = client.get(f"/articles/{ids['mp/t1']}").text
-        assert "同期别人怎么看" in article and "cf/t2 的判断" in article and "mp/t1 的判断" not in article
+        assert "同期其他作者的观点" in article and "cf/t2 的判断" in article and "mp/t1 的判断" not in article
         # JSON 和 MCP。
         data = client.get(f"/api/v1/companies/{company['id']}/views", params={"views": "t1"}).json()
         assert data["theses"][0]["title"] == "视频号广告库存" and data["total"] == 3

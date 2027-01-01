@@ -1,26 +1,26 @@
 {# 搜索和问 AI 两页共用的骨架：顶上两个页签、左边一栏。搜索页的左栏是按谁写的、什么时候筛，问 AI 的左栏是问过的。
    样式 static/split.css，脚本 static/split.js。没有脚本时都是链接，点得动。 #}
 {% macro tabs(on, find_href="/search", ask_href="/ask", history=false) %}
-<nav class="split-tabs" aria-label="搜索，还是问 AI"><a href="{{ find_href }}"{% if on == "find" %} aria-current="page"{% endif %}>搜索</a><a href="{{ ask_href }}"{% if on == "ask" %} aria-current="page"{% endif %}>问 AI</a>{% if history %}<a class="open-past" href="/ask/past" aria-controls="past"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.400-5.500M4.500 4v3.500H8M12 8v4.300l2.800 1.700"/></svg>问过的</a>{% endif %}</nav>
+<nav class="split-tabs" aria-label="搜索和问 AI"><a href="{{ find_href }}"{% if on == "find" %} aria-current="page"{% endif %}>搜索</a><a href="{{ ask_href }}"{% if on == "ask" %} aria-current="page"{% endif %}>问 AI</a>{% if history %}<a class="open-past" href="/ask/past" aria-controls="past"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.400-5.500M4.500 4v3.500H8M12 8v4.300l2.800 1.700"/></svg>历史提问</a>{% endif %}</nav>
 {% endmacro %}
 
 {# 问过的：按天分组，一条一行，正开着的那条标出来。窄屏上收在右上角的「问过的」里。 #}
 {% macro past_side(panel) %}
-<aside class="split-side past-side" id="past" aria-label="问过的" tabindex="-1">
-  <a class="new" href="/ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>问新的</a>
-  {% for group in panel.days %}<h2>{{ group.day }}</h2><ul>{% for row in group.rows %}<li><a class="row" href="{{ row.href }}" title="{{ row.title }}"{% if row.on %} aria-current="true"{% endif %}><span>{{ row.title }}</span>{% if row.note %}<small>{{ row.note }}</small>{% endif %}</a></li>{% endfor %}</ul>{% else %}<p>AI 读完的都放在这里。</p>{% endfor %}
-  {% if panel.more %}<a class="row older" href="/ask/past">看全部</a>{% endif %}
+<aside class="split-side past-side" id="past" aria-label="历史提问" tabindex="-1">
+  <a class="new" href="/ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新提问</a>
+  {% for group in panel.days %}<h2>{{ group.day }}</h2><ul>{% for row in group.rows %}<li><a class="row" href="{{ row.href }}" title="{{ row.title }}"{% if row.on %} aria-current="true"{% endif %}><span>{{ row.title }}</span>{% if row.note %}<small>{{ row.note }}</small>{% endif %}</a></li>{% endfor %}</ul>{% else %}<p>暂无历史提问。</p>{% endfor %}
+  {% if panel.more %}<a class="row older" href="/ask/past">查看全部</a>{% endif %}
 </aside>
 {% endmacro %}
 
 {# 搜索页的左栏：和框下面两栏（窄屏上露着的）是同一组选项。 #}
 {% macro filter_side(who, when, who_href, when_href) %}
 <aside class="split-side" aria-label="筛选">
-  <h2>谁写的</h2>
+  <h2>作者</h2>
   <ul><li><a class="row" href="{{ who_href }}&amp;who=" data-field="who" data-value=""{% if not (who.options | selectattr("on") | list or who.groups | map(attribute="options") | sum(start=[]) | selectattr("on") | list) %} aria-current="true"{% endif %}><span>全部作者</span></a></li>
   {% for item in who.options %}<li><a class="row" href="{{ who_href }}&amp;who={{ item.value | urlencode }}" data-field="who" data-value="{{ item.value }}"{% if item.on %} aria-current="true"{% endif %}><span>{{ item.name }}</span>{% if item.total %}<small>{{ item.total }}</small>{% endif %}</a></li>{% endfor %}</ul>
   {% for group in who.groups if group.options | length > 1 %}<h2>{{ group.label }}</h2><ul>{% for item in group.options %}<li><a class="row" href="{{ who_href }}&amp;who={{ item.value | urlencode }}" data-field="who" data-value="{{ item.value }}"{% if item.on %} aria-current="true"{% endif %}><span>{{ item.name }}</span>{% if item.total %}<small>{{ item.total }}</small>{% endif %}</a></li>{% endfor %}</ul>{% endfor %}
-  <h2>什么时候</h2>
+  <h2>时间</h2>
   <ul>{% for item in when %}<li><a class="row" href="{{ when_href }}&amp;when={{ item.value | urlencode }}" data-field="when" data-value="{{ item.value }}"{% if item.on %} aria-current="true"{% endif %}><span>{{ item.label }}</span></a></li>{% endfor %}</ul>
 </aside>
 {% endmacro %}

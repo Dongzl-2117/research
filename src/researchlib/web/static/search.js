@@ -170,11 +170,11 @@
     made = got.node;
     if (reading && !watching) window.scrollBy({ top: reading.getBoundingClientRect().top - before, behavior: 'instant' });
     if (!ready) return;
-    document.title = '整理好了：' + document.title;
+    document.title = '已完成：' + document.title;
     var link = document.createElement('a');
     link.className = 'ready';
     link.href = there;
-    link.append('AI 整理好了，去看');
+    link.append('AI 整理已完成，查看');
     link.append(ready.querySelector('svg').cloneNode(true));
     root.append(link);
   }

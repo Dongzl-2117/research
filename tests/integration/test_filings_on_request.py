@@ -399,7 +399,7 @@ def test_from_a_search_without_results_to_the_filings(conn, settings, site, mode
         made = client.post("/ask", data={"q": "示例雪城"}, follow_redirects=False)
         page = client.get(made.headers["location"]).text
         after = client.get("/search", params={"q": "示例雪城"}).text
-    assert "没有找到「示例雪城」" in before and "是上市公司的话，让 AI 去读它的财报" in before
+    assert "没有找到「示例雪城」" in before and "如为上市公司，下载财报并用 AI 分析" in before
     assert "没有找到" in limited and "上市公司" not in limited and "上市公司" not in opinion
     row = conn.execute("SELECT question, scope, status, stats FROM llm_answers").fetchone()
     assert row["status"] == "done" and row["question"] == "讲懂示例雪城这门生意"
@@ -408,7 +408,7 @@ def test_from_a_search_without_results_to_the_filings(conn, settings, site, mode
     assert stages[:2] == [{"stage": "fetching", "companies": ["示例雪城"]}, {"stage": "finding"}]
     assert "向加盟商卖食材" in page and WHOLE in page
     # 作者一篇都没写过它：只搜它的名字，列出来的是刚取的两份财报；读过的那一次给一个链接。
-    assert "看 AI 整理过的" in after and "没有找到" not in after and WHOLE in after and HALF in after
+    assert "查看 AI 整理" in after and "没有找到" not in after and WHOLE in after and HALF in after
 
 
 def test_while_it_is_being_fetched_the_page_says_so(conn, settings):
@@ -422,7 +422,7 @@ def test_while_it_is_being_fetched_the_page_says_so(conn, settings):
         ).fetchone()
         conn.commit()
         waiting = client.get(f"/ask/{row['id']}").text
-    assert "库里还没有示例雪城、示例酒业的财报，正在去官方网站取最近的年报和季报" in waiting
+    assert "库内没有示例雪城、示例酒业的财报，正在从官方网站下载最近的年报和季报" in waiting
 
 
 def test_nothing_found_and_nothing_fetched_is_said_plainly(conn, settings, site, model, monkeypatch):
@@ -430,7 +430,7 @@ def test_nothing_found_and_nothing_fetched_is_said_plainly(conn, settings, site,
     site.down = True
     with TestClient(create_app(settings)) as client:
         made = client.post("/api/v1/ask", json={"question": "示例雪城靠什么赚钱", "wait": True}).json()
-    assert (made["status"], made["error"]) == ("error", "没有找到相关的原文，也没取到它的财报。")
+    assert (made["status"], made["error"]) == ("error", "没有找到相关原文，财报下载失败。")
     saved = conn.execute("SELECT stats FROM llm_answers").fetchone()["stats"]
     assert saved["filings"]["failed"] == ["示例雪城：HTTP 503"]
 

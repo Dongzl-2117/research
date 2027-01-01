@@ -164,7 +164,7 @@ def test_article_byline_names_a_one_person_source_once():
     both = _byline(_Source())
     assert "方伟公众号" in both and 'href="/authors/%E6%96%B9%E4%BC%9F"' in both
     guest = _byline(_SameNameSource(), guest=True, poster_name="王小明")
-    assert "发帖人 王小明" in guest and "不是乘风破浪的原创" in guest
+    assert "发帖人 王小明" in guest and "非乘风破浪原创" in guest
 
 
 def test_article_template_is_title_body_and_bilingual_tabs():
@@ -295,7 +295,7 @@ def test_bilingual_page_tells_the_reader_how_to_read_two_full_texts():
         pair_correspondence="unmapped",
         pair_notice=reason,
     )
-    note = '<p class="body-note">这篇译文和原文没法逐段对上，下面先放完整原文，再放完整译文。</p>'
+    note = '<p class="body-note">本文无法逐段对照，以下依次为完整原文和完整译文。</p>'
     assert html.count(note) == 1
     assert html.count(reason) == 1
     assert f'data-correspondence="unmapped" data-note="{reason}">' in html
@@ -363,16 +363,16 @@ def test_article_page_offers_questions_only_when_the_page_has_them():
         article={"id": 1, "title": "Note"}, iso="2026-01-01", date="2026-01-01", time="12:00",
         body_language="original", body_html="<p>正文</p>", original_url="", siblings=[],
     )
-    asked = {"id": 7, "kind": "line", "title": "这句说的是什么", "line": '他说"贵"', "beside": "",
-             "text": "这句说的是什么：他说"}
-    asks = {"rows": [{"text": "这篇讲的是什么道理？", "href": "/ask?article=1", "here": True},
-                     {"text": "几位作者在争什么", "href": "/search?form=debate"}],
+    asked = {"id": 7, "kind": "line", "title": "释义", "line": '他说"贵"', "beside": "",
+             "text": "释义：他说"}
+    asks = {"rows": [{"text": "本文的核心观点和论据是什么？", "href": "/ask?article=1", "here": True},
+                     {"text": "作者分歧", "href": "/search?form=debate"}],
             "asked": [asked], "buttons": ON_A_LINE}
     article = _env().get_template("article.html")
     page = article.render(asks=asks, **context)
     assert 'data-article="1"' in page and "article-ask.js" in page and "ask.css" in page
-    assert '<a href="/ask?article=1" data-ask="这篇讲的是什么道理？">' in page
-    assert '<a href="/search?form=debate"><span>几位作者在争什么</span>' in page
+    assert '<a href="/ask?article=1" data-ask="本文的核心观点和论据是什么？">' in page
+    assert '<a href="/search?form=debate"><span>作者分歧</span>' in page
     assert 'data-line="他说&#34;贵&#34;"' in page and '<a href="/ask/7">' in page
     tools = page.split('<div class="tools askp"', 1)[1].split("</div>", 1)[0]
     assert tools.split(">", 1)[0].endswith("hidden")

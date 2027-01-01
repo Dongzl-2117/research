@@ -26,13 +26,13 @@
     <ol class="doc-tree">{{ branch(root, source.id) }}</ol>
     {% endif %}
     {% if orphans %}
-    <p class="nav-label">未挂上目录</p>
+    <p class="nav-label">未归类</p>
     <ol class="doc-tree">
       {% for node in orphans %}{{ branch(node, source.id) }}{% endfor %}
     </ol>
     {% endif %}
     {% if not root and not orphans %}
-    <p class="empty">目录还没生成。</p>
+    <p class="empty">暂无目录。</p>
     {% endif %}
   </nav>
   <article class="reader doc-read">
@@ -43,16 +43,16 @@
       <span aria-hidden="true">·</span>
       <a href="/articles/{{ article.id }}">文章页</a>
       <span aria-hidden="true">·</span>
-      <a href="/search?article={{ article.id }}">在这篇里搜</a>
+      <a href="/search?article={{ article.id }}">搜索本文</a>
       {% if has_children %}
       <span aria-hidden="true">·</span>
-      <a href="/search?tree={{ article.id }}">在这个目录里搜</a>
+      <a href="/search?tree={{ article.id }}">搜索本目录</a>
       {% endif %}
     </p>
     {% if body_html %}<div class="prose">{{ body_html }}</div>{% endif %}
     {% else %}
     <h1>{{ source.name }}</h1>
-    <p class="empty">这个来源的目录还没生成。</p>
+    <p class="empty">暂无目录。</p>
     {% endif %}
   </article>
 </div>

@@ -573,9 +573,9 @@ def around(filings: Sequence[Filing], when: datetime | None, zone: str) -> list[
     rows = []
     # 隔了一年多的，当时最近的那份没收，不拿更早的充数。
     if before and when - before[-1].published_at < timedelta(days=200):
-        rows.append(("写的时候", before[-1]))
+        rows.append(("发文时", before[-1]))
     if after and after[0].published_at - when < timedelta(days=200):
-        rows.append(("后来", after[0]))
+        rows.append(("发文后", after[0]))
     return [{"when": word, "name": period(one), "href": f"/articles/{one.id}", "date": _day(one, zone),
              "text": results(one)} for word, one in rows]
 

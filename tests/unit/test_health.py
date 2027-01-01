@@ -121,7 +121,7 @@ def test_stale_banner_only_watches_scheduled_imports():
         "Asia/Shanghai", now=NOW,
     )
     assert [item["name"] for item in found] == ["甲公众号"]
-    assert found[0]["idle_days"] == 20 and "3 天左右一篇" in found[0]["typical"] and found[0]["imported"]
+    assert found[0]["idle_days"] == 20 and "3 天更新一篇" in found[0]["typical"] and found[0]["imported"]
     # 只手动导过归档、或者定时导入几天没跑了：不提示。
     assert stale_sources(sources, times, {"a": {"at": fresh, "origin": "archive"}}, "Asia/Shanghai", now=NOW) == []
     old = NOW - timedelta(days=5)

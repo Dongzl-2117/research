@@ -7,13 +7,13 @@
   {% if made.wait %}
   <p class="now" role="status">{{ made.wait.text }}</p>
   <div class="bar" style="--part: {{ made.wait.part }}%" aria-hidden="true"></div>
-  <p class="aside">大约还要 {{ made.wait.minutes }} 分钟。可以关掉这一页，读完放在「<a href="/ask/past">问过的</a>」里。</p>
+  <p class="aside">预计还需 {{ made.wait.minutes }} 分钟。可以关闭页面，完成后在<a href="/ask/past">历史提问</a>中查看。</p>
   {% elif made.error %}
   <p class="alert" role="alert">{{ made.error }}</p>
-  {% if made.can_retry %}<form action="/ask/{{ made.id }}/retry" method="post"><button type="submit">再来一遍</button></form>{% endif %}
+  {% if made.can_retry %}<form action="/ask/{{ made.id }}/retry" method="post"><button type="submit">重试</button></form>{% endif %}
   {% elif made.picked %}
   {% if made.lead %}<p class="lead">{{ made.lead }}</p>{% endif %}
-  {% if not made.whole %}<p class="picked"><a href="/ask/{{ made.id }}">看挑出来的 {{ made.picked }} 段原文{{ arrow() }}</a></p>{% endif %}
+  {% if not made.whole %}<p class="picked"><a href="/ask/{{ made.id }}">查看 {{ made.picked }} 段原文摘录{{ arrow() }}</a></p>{% endif %}
   {% elif made.nothing %}<p class="lead">{{ made.nothing }}</p>{% endif %}
 </section>
 {% if made.groups %}
@@ -23,10 +23,10 @@
 <ol class="founds">{% for item in group["items"] %}{{ said(item, item.number) }}{% endfor %}</ol>
 {% endfor %}
 <footer class="made-foot">
-  {% if made.missed %}<div><p>有一部分原文这次没读到，可能漏了讲得更透的。</p>{{ again("再读一遍", made.same) }}</div>
-  {% elif made.partial %}<div><p>这一次只读了最相关的 {{ made.read }} 段。</p>{{ again("读完全部再整理一遍", made.full) }}</div>{% endif %}
-  {% if made.found_href %}<p class="picked"><a href="{{ made.found_href }}">看搜到的全部原文{{ arrow() }}</a></p>{% endif %}
-  <div><p><a href="/ask/{{ made.id }}/passages">读了 {{ made.read }} 段，出自 {{ made.articles }} 篇</a>{% if made.model %} · {{ made.model }}{% endif %}</p>{% if not made.missed and not made.partial %}{{ again("再整理一遍", made.same) }}{% endif %}</div>
+  {% if made.missed %}<div><p>部分原文读取失败，结果可能不完整。</p>{{ again("重新整理", made.same) }}</div>
+  {% elif made.partial %}<div><p>本次只读取了最相关的 {{ made.read }} 段。</p>{{ again("读取全部后重新整理", made.full) }}</div>{% endif %}
+  {% if made.found_href %}<p class="picked"><a href="{{ made.found_href }}">查看全部搜索结果{{ arrow() }}</a></p>{% endif %}
+  <div><p><a href="/ask/{{ made.id }}/passages">共读取 {{ made.read }} 段原文，来自 {{ made.articles }} 篇文章</a>{% if made.model %} · {{ made.model }}{% endif %}</p>{% if not made.missed and not made.partial %}{{ again("重新整理", made.same) }}{% endif %}</div>
 </footer>
 </div>
 {% endif %}

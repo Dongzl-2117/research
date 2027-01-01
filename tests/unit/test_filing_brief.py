@@ -334,10 +334,10 @@ def test_an_article_gets_the_filing_before_it_and_the_one_after():
     after = third()
     when = datetime(2026, 10, 1, tzinfo=UTC)
     assert [(row["when"], row["name"], row["text"]) for row in brief.around([after, before], when, ZONE)] == [
-        ("写的时候", "2026年第二季度", "收入 +13%，净利润 +100%"),
-        ("后来", "2026年第三季度", "收入 +25%，净利润 −17%")]
+        ("发文时", "2026年第二季度", "收入 +13%，净利润 +100%"),
+        ("发文后", "2026年第三季度", "收入 +25%，净利润 −17%")]
     later = datetime(2026, 12, 1, tzinfo=UTC)
-    assert [row["when"] for row in brief.around([after, before], later, ZONE)] == ["写的时候"]
+    assert [row["when"] for row in brief.around([after, before], later, ZONE)] == ["发文时"]
     assert brief.around([after, before], datetime(2020, 1, 1, tzinfo=UTC), ZONE) == []  # 隔了几年的不算
     assert brief.around([after, before], None, ZONE) == []
 

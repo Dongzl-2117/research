@@ -258,11 +258,11 @@ def test_the_reading_page_shows_tables_and_marks_the_quoted_rows(conn, site, set
         quoted = client.get(f"/articles/{article_id}?chunk=1").text
         exported = client.get(f"/api/v1/articles/{article_id}.md")
         data = client.get(f"/api/v1/articles/{article_id}").json()
-    assert "看官方原件" in page and 'href="https://www1.hkexnews.hk/listedco/q3.pdf#page=7"' in page
+    assert "官方原件" in page and 'href="https://www1.hkexnews.hk/listedco/q3.pdf#page=7"' in page
     assert 'data-figures="331" data-lost="2" data-wrong="0"' in page
     assert '<tr><td>存货</td><td class="num">5,472,839</td><td class="num">1,524,521</td></tr>' in page
     assert "is-quoted" not in page and quoted.count('<tr class="is-quoted">') > 3
-    assert "16:30" in page and "收入和利润为什么变化？" in page
+    assert "16:30" in page and "收入和利润变化的原因是什么？" in page
     assert exported.status_code == 200 and "| 存货 | 5,472,839 | 1,524,521 |" in exported.text
     assert "| 存货 | 5,472,839 | 1,524,521 |" in data["body_markdown"] and data["author"] == AUTHOR
 
@@ -279,7 +279,7 @@ def test_chapters_left_out_are_folded_where_they_stood(conn, site, settings, mon
         opened = client.get(f"/articles/{article_id}/folded/0").text
         missing = [client.get(f"/articles/{where}").status_code for where in (f"{article_id}/folded/2", "0/folded/0")]
         order = [page.index(mark) for mark in (">1,524,521<", '<details class="fold" id="f0"', ">分产品收入</h2>")]
-        assert order == sorted(order) and said not in page and "点开就能读" in page
+        assert order == sorted(order) and said not in page and "点击展开" in page
         assert f'data-fold="f0" href="/articles/{article_id}/folded/0#f0-s0">企业管治报告</a>' in page
         assert said in opened and f'href="/articles/{article_id}#f0"' in opened and missing == [404, 404]
         assert conn.execute("SELECT count(*) AS n FROM article_chunks WHERE body LIKE %s", (f"%{said}%",)
@@ -289,7 +289,7 @@ def test_chapters_left_out_are_folded_where_they_stood(conn, site, settings, mon
         monkeypatch.setattr(convert, "VERSION", convert.VERSION + 1)
         assert site.crawl(conn, redo=True).unchanged == 2  # 正文一个字没变，折着的照样换
         page = client.get(f"/articles/{article_id}").text
-        assert 'class="fold"' not in page and "点开就能读" not in page
+        assert 'class="fold"' not in page and "点击展开" not in page
 
 
 def test_filings_are_on_the_company_page_not_in_the_daily_list(conn, site, settings):
@@ -1522,7 +1522,7 @@ def test_how_it_makes_money_in_the_words_picked_for_the_company_page(conn, site,
     with TestClient(create_app(settings)) as client:
         html = client.get("/search", params={"q": "泡泡玛特怎么赚钱"}).text
     first = re.search(r'<li class="said"[\s\S]*?</li>', html)[0]
-    assert "<p>授权商每卖出一个毛绒玩具，我们都收取一笔特许权使用费。</p>" in first and "译文，原文在下面" in first
+    assert "<p>授权商每卖出一个毛绒玩具，我们都收取一笔特许权使用费。</p>" in first and "译文，附原文" in first
     assert first.index("授权商每卖出") < first.index(ROYALTY)
 
     # 头一处只说了做什么的，照规则也找不到，才看第二处；没配中文的、原文找不到了的，不摆。
@@ -2335,7 +2335,7 @@ def test_another_companys_filing_does_not_stand_in(conn, site, settings, monkeyp
     _year_of_filings(conn, site, settings)
     filings = set(_ids(conn).values())
     named = _article(conn, settings, "示例针织", "示例针织的存货周转天数从 90 天降到 60 天，因为客户下单更早。" * 3)
-    fetch, read = "是上市公司的话，让 AI 去读它的财报", "拿这句去问 AI"
+    fetch, read = "如为上市公司，下载财报并用 AI 分析", ">AI 整理<"
     with TestClient(create_app(settings)) as client:
         def found(words, **more) -> tuple[list[int], str]:
             """一段一段列的几篇，接着是一篇一篇列的几篇。"""
@@ -2350,7 +2350,7 @@ def test_another_companys_filing_does_not_stand_in(conn, site, settings, monkeyp
         assert fetch in by_article and read not in by_article
         # 公司表里有它、没收它的财报的，一样。
         asked, page = found("工商银行年报 存货周转天数")
-        assert asked and not filings.intersection(asked) and "让 AI 去读工商银行的财报" in page and read not in page
+        assert asked and not filings.intersection(asked) and "用 AI 分析工商银行的财报" in page and read not in page
         # 说的是一类公司的、只在财报里找的，财报照列；限定了日期的，取来也用不上。
         several, page = found("消费公司年报 存货周转天数")
         assert filings.intersection(several) and read in page and fetch not in page
@@ -2518,7 +2518,7 @@ def test_a_filing_is_not_a_side_in_a_debate_nor_an_author_who_changed_his_mind(c
     assert debate["status"] == "done"
     assert AUTHOR not in {item["author"] for item in debate["citations"]} and len(debate["citations"]) >= 2
     assert change.status_code == 400
-    assert "有这几位" in change.text and AUTHOR not in change.text.split("有这几位")[-1]
+    assert "可选作者" in change.text and AUTHOR not in change.text.split("可选作者")[-1]
 
 
 def test_the_ask_pages_never_offer_filings_as_someone_with_a_view(conn, site, settings, monkeypatch):

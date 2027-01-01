@@ -801,7 +801,7 @@ def expire_stale_answers(conn) -> int:
         " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
         " WHERE status = 'running' AND updated_at < now() - make_interval(secs => %s)"
         " AND NOT (id = ANY(%s)) RETURNING id",
-        (f"超过 {cap // 60} 分钟还没做完，已经停了。可以再来一遍。", cap, active_ids()),
+        (f"处理超过 {cap // 60} 分钟，已停止，请重试。", cap, active_ids()),
     ).fetchall()
     if rows:
         conn.commit()

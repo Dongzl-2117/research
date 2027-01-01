@@ -62,18 +62,18 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
     found = len(row.get("citations") or [])
     left = sum(usual.values())
     if stage == "fetching":
-        text = f"库里还没有{'、'.join(state.get('companies') or [])}的财报，正在去官方网站取最近的年报和季报"
+        text = f"库内没有{'、'.join(state.get('companies') or [])}的财报，正在从官方网站下载最近的年报和季报"
         left += FETCH_S
     elif stage == "finding":
-        text = "按这件事的几个方面，再多找一些原文"
+        text = "正在检索相关原文"
     elif stage == "reading":
-        text = f"正在读找到的 {found} 段原文" + (f"，分 {total} 批，读完 {done} 批" if total and done else "")
+        text = f"正在阅读 {found} 段原文" + (f"，已完成 {done}/{total} 批" if total and done else "")
         left -= usual["find"] + usual["read"] * (done / total if total else 0)
     elif stage == "checking":
-        text = "排好了，从头再看一遍"
+        text = "正在复核结果"
         left = usual["check"]
     else:
-        text = "读完了，正在挑讲得最透的几段，排先后"
+        text = "正在筛选和排列原文"
         left = usual["write"] + usual["check"]
     whole = sum(usual.values()) or 1
     return {
@@ -84,11 +84,11 @@ def progress(row: dict, usual: dict[str, float]) -> dict:
 
 # health.llm_reason 的几种，说成读者该做什么。
 TROUBLE = {
-    "余额用完": "{name} 的余额用完了。充了值再来一遍。",
-    "密钥不认": "{name} 不认现在用的密钥，要在 Mac mini 上换一个。",
-    "接口太忙": "{name} 这会儿太忙，没做成。过几分钟再来一遍。",
-    "连不上": "连不上 {name}，没做成。过几分钟再来一遍。",
-    "别的": "{name} 交回来的东西读不出来，没做成。可以再来一遍。",
+    "余额用完": "{name} 余额不足，请充值后重试。",
+    "密钥不认": "{name} 密钥无效，请在 Mac mini 上更换。",
+    "接口太忙": "{name} 服务繁忙，请几分钟后重试。",
+    "连不上": "无法连接 {name}，请几分钟后重试。",
+    "别的": "{name} 返回的内容无法解析，请重试。",
 }
 
 
@@ -106,7 +106,7 @@ def trouble(error: str) -> str:
 def brief(row: dict) -> str:
     """文章页上那一条回答写到哪里了，一句话。"""
     stage = ((row.get("stats") or {}).get("progress") or {}).get("stage") or "finding"
-    return {"finding": "正在找原文", "checking": "正在核对原话"}.get(stage, "正在写")
+    return {"finding": "正在检索原文", "checking": "正在核对引文"}.get(stage, "正在生成回答")
 
 
 def is_fast(stats: dict | None) -> bool:

@@ -63,9 +63,9 @@ def test_what_was_written_yesterday_is_listed(client):
     # 以前拿「昨天」两个字去搜，出来的是写着「昨天」的旧文章。
     assert set(_titles(page)) == {"库存札记", "运费札记"} and "2 篇</span>" in page
     assert _picked(page) == "2026-01-21" and 'name="said" value="2026-01-21..2026-01-21"' in page
-    assert 'href="/days/2026-01-21">1 月 21 日那一页</a>' in page
+    assert 'href="/days/2026-01-21">1 月 21 日汇总</a>' in page
     # 两个日期框收着：选「自己选日期」才打开。
-    assert '<div class="dates" hidden>' in page and '<option value="pick">自己选日期</option>' in page
+    assert '<div class="dates" hidden>' in page and '<option value="pick">自定义日期</option>' in page
     one = client.get("/search", params={"q": "王小明昨天说了什么"}).text
     assert _titles(one) == ["库存札记"] and 'href="/days/2026-01-21?author=' in one
     week = client.get("/search", params={"q": "上周写了哪些文章"}).text
@@ -107,14 +107,14 @@ def test_asking_the_ai_reads_only_those_days(client, monkeypatch):
 
 def test_nothing_in_those_days_looks_at_other_times(client, monkeypatch):
     page = client.get("/search", params={"q": "王小明昨天怎么说门店的"}).text
-    assert "王小明 2026-01-21 没有写到它，下面是别的时候写的" in page and "门店札记" in _titles(page)
+    assert "王小明 2026-01-21 没有提到该主题的内容，以下为其他时间的结果" in page and "门店札记" in _titles(page)
     assert _picked(page) == "不限时间" and 'name="said"' not in page
     # 时间没有圈着了，不叫读者换成全库；按文章看的一样。
-    assert "换成全库再找" not in page
+    assert "搜索全库" not in page
     cards = client.get("/search", params={"q": "王小明昨天怎么说门店的", "view": "article"}).text
-    assert "没有写到它" in cards and "门店札记" in _titles(cards)
+    assert "没有提到该主题的内容" in cards and "门店札记" in _titles(cards)
     none = client.get("/search", params={"q": "今天讲了什么"}).text
-    assert "2026-01-22 没有文章，下面是最近的" in none and len(_titles(none)) == 5
+    assert "2026-01-22 没有文章，以下为最近的文章" in none and len(_titles(none)) == 5
     assert 'action="/ask"' not in none
     # 翻到第二页照样不限时间，不会又去找今天的。
     monkeypatch.setattr(search_pages, "PAGE_SIZE", 2)

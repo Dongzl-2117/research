@@ -40,7 +40,7 @@ def test_the_two_boxes_become_author_source_and_dates():
 def test_who_wrote_it_lists_authors_then_their_sources():
     who = search_pages.who_wrote(SOURCES, {"mp": 12, "star": 30, "late": 0}, INFO)
     assert [item["label"] for item in who["options"]] == ["方伟（42 篇）"]  # 一篇都没有的不列
-    assert who["groups"] == [{"label": "只看方伟的", "options": [
+    assert who["groups"] == [{"label": "方伟（按来源）", "options": [
         {"value": "source:mp", "label": "方伟公众号（12 篇）", "on": False, "name": "方伟公众号", "total": 12},
         {"value": "source:star", "label": "方伟星球（30 篇）", "on": False, "name": "方伟星球", "total": 30},
     ]}]
@@ -57,7 +57,7 @@ def test_when_offers_years_and_keeps_the_picked_span():
     options = search_pages._periods(today, INFO)
     assert [item["label"] for item in options] == [
         "不限时间", "最近三个月", "最近一年", "2026 年", "2025 年", "2024 年", "2023 年", "2022 年", "2021 年以前",
-        "自己选日期"]
+        "自定义日期"]
     assert [item["label"] for item in options if item["on"]] == ["不限时间"]
     year = search_pages._periods(today, INFO | {"from": "2025-01-01", "to": "2025-12-31"})
     assert [item["label"] for item in year if item["on"]] == ["2025 年"]
@@ -398,7 +398,7 @@ def test_a_paragraph_told_before_gives_way_to_what_else_that_article_says():
     pieces = [Piece(1, 9.0), Piece(2, 8.0), Piece(3, 7.0, more=2), Piece(3, 6.0)]
     out = search_pages._best_first([(piece, lay(piece)) for piece in pieces], set(), lay)
     # 第二篇引的是同一段，摆它自己接着说的那句。第三篇的第一处除了引的那段没有别的，不列，
-    # 「这篇还有 2 处」改跟在它列着的那一处后面。
+    # 「本文另有 2 处」改跟在它列着的那一处后面。
     assert [(piece.article_id, piece.more, shown.text) for piece, shown in out] == [
         (1, 0, first), (2, 0, own), (3, 2, other)]
     # 后面那条多说了不少的照列。
@@ -618,7 +618,7 @@ def _page(name="search.html", **extra):
         "one_article": False, "kept": {}, "dates": INFO, "when": search_pages._periods(date(2026, 12, 23), INFO),
         "who": search_pages.who_wrote(SOURCES, {}, INFO), "passages": [], "results": [], "view": "passage",
         "ask_href": "/ask?q=x", "who_href": "/search?q=x", "when_href": "/search?q=x", "llm_ready": True,
-        "count": "2 段原文，出自 1 篇", "switch": {"text": "按文章看", "href": "/search?q=x&view=article"},
+        "count": "2 段原文，来自 1 篇", "switch": {"text": "按文章显示", "href": "/search?q=x&view=article"},
         "page": 1, "pages": 1, "page_href": "/search?q=x&page=",
     }
     return env.get_template(name).render(**{**context, **extra})
@@ -640,14 +640,14 @@ def test_a_passage_is_read_in_place_and_the_title_leads_to_the_article():
     assert '<h2 class="from"><a href="/articles/7?chunk=3#c-3">腾讯的广告</a></h2>' in said
     assert "<span>视频号</span>" in said
     assert 'aria-expanded="false" data-closed="展开 3 字">展开 3 字</button>' in said
-    assert '<a href="/search?q=x&amp;article=7">这篇还有 2 处</a>' in said
+    assert '<a href="/search?q=x&amp;article=7">本文另有 2 处</a>' in said
     # 标题、谁写的、原文，挨着往下排。
     assert said.index("腾讯的广告") < said.index("方伟") < said.index("广告靠时长。")
 
 
 def test_what_the_ai_picked_reads_before_where_it_is_from():
     """AI 挑出来的：先是原文，编号、作者和标题在下面；开头的小数字跳到这一段。"""
-    groups = [{"title": title, "items": [ITEM | {"number": at, "opener": "前后文"}]}
+    groups = [{"title": title, "items": [ITEM | {"number": at, "opener": "上下文"}]}
               for at, title in enumerate(("时长换来广告", "", "别人学不走"), 1)]
     made = {"id": 7, "status": "done", "whole": True, "title": "腾讯怎么赚钱", "lead": "广告靠时长。", "picked": 3,
             "groups": groups, "resend": {}, "same": {}}
@@ -655,7 +655,7 @@ def test_what_the_ai_picked_reads_before_where_it_is_from():
     assert re.findall('<h2 id="(.+?)">(.+?)</h2>', html) == [("g-1", "时长换来广告"), ("g-3", "别人学不走")]
     said = html.split('id="p-3"', 1)[1].split("</li>", 1)[0]
     assert said.index("广告靠时长。") < said.index('<span class="no">3</span>') < said.index("《腾讯的广告》")
-    assert 'data-closed="前后文">前后文</button>' in said
+    assert 'data-closed="上下文">上下文</button>' in said
     # 原文里自己带着书名号的，不再套一层。
     groups[0]["items"][0]["title"] = "读《基业长青》"
     again = _page("ask_made.html", made=made, panel={"days": [], "more": False}, scope_fields={}, nonce="n1")
@@ -666,7 +666,7 @@ def test_one_box_and_two_quiet_selects():
     html = _page(passages=[ITEM])
     head = html.split('<form class="find-head"', 1)[1].split("</form>", 1)[0]
     assert '<textarea id="q" name="q" rows="1" maxlength="500"' in head and ">腾讯</textarea>" in head
-    assert '<select name="who" aria-label="谁写的"><option value="">全部作者</option>' in head
+    assert '<select name="who" aria-label="作者"><option value="">全部作者</option>' in head
     assert '<option value="" selected>不限时间</option>' in head
     assert '<div class="dates" hidden>' in head
     # 选了自己定的一段日期，日期框露出来。
@@ -676,7 +676,7 @@ def test_one_box_and_two_quiet_selects():
     # 只在一篇里找的不列作者和时间。
     html = _page(passages=[ITEM], one_article=True, subject="《腾讯的广告》", kept={"article": 7})
     assert 'name="who"' not in html and '<input type="hidden" name="article" value="7">' in html
-    assert "只在《腾讯的广告》里找" in html
+    assert "搜索范围：《腾讯的广告》" in html
 
 
 def test_the_left_column_has_the_same_choices_as_the_selects():
@@ -695,21 +695,21 @@ def test_the_left_column_has_the_same_choices_as_the_selects():
 def test_asking_the_ai_is_a_link_the_reader_follows():
     """搜索页上不放 AI 写的话，只有一个链接；库里没有它的财报的，才给一个交出去的按钮。"""
     html = _page(passages=[ITEM])
-    assert '<a href="/ask?q=x">拿这句去问 AI</a>' in html and 'action="/ask"' not in html
-    assert "拿这句去问 AI" not in _page(passages=[ITEM], llm_ready=False)
-    read = _page(passages=[ITEM], read_before={"href": "/ask/7", "text": "看 AI 整理过的"})
-    assert '<a href="/ask/7">看 AI 整理过的</a>' in read and "拿这句去问 AI" not in read
-    fetches = {"text": "让 AI 去读它的财报", "fields": {"q": "腾讯"}, "nonce": "n1", "minutes": 5}
+    assert '<a href="/ask?q=x">AI 整理</a>' in html and 'action="/ask"' not in html
+    assert ">AI 整理<" not in _page(passages=[ITEM], llm_ready=False)
+    read = _page(passages=[ITEM], read_before={"href": "/ask/7", "text": "查看 AI 整理"})
+    assert '<a href="/ask/7">查看 AI 整理</a>' in read and ">AI 整理<" not in read
+    fetches = {"text": "用 AI 分析它的财报", "fields": {"q": "腾讯"}, "nonce": "n1", "minutes": 5}
     form = _page(passages=[ITEM], fetches=fetches).split('<form class="fetch"', 1)[1].split("</form>", 1)[0]
     assert 'action="/ask" method="post"' in form and '<input type="hidden" name="q" value="腾讯">' in form
 
 
 def test_nothing_found_says_so_and_offers_the_whole_library():
     html = _page()
-    assert "没有找到「腾讯」。" in html and "换成全库再找" not in html
+    assert "没有找到「腾讯」。" in html and "搜索全库" not in html
     assert 'class="fetch"' not in html and 'class="founds"' not in html
-    html = _page(wider={"text": "换成全库再找", "href": "/search?q=%E8%85%BE%E8%AE%AF"})
-    assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">换成全库再找</a>' in html
+    html = _page(wider={"text": "搜索全库", "href": "/search?q=%E8%85%BE%E8%AE%AF"})
+    assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">搜索全库</a>' in html
 
 
 OFFICIAL = frozenset({"filing"})
@@ -881,20 +881,20 @@ def test_the_line_above_says_how_many_passages_mention_it():
             total=total, articles=9, others=others, lacking=lacking, partly=partly, by_words=by_words, trades=0,
             query=SimpleNamespace(authors=list(authors)))
 
-    assert search_pages._written(found(30, 0, ""), 20, 0) == ("30 段原文，出自 9 篇", "")
+    assert search_pages._written(found(30, 0, ""), 20, 0) == ("30 段原文，来自 9 篇文章", "")
     # 两堆各写页面上摆了几段：说的是同一件事的收掉了，不照搜出来的数写。
     assert search_pages._written(found(20, 18), 1, 17) == (
-        "1 段原文写到药明生物", "下面 17 段没写到药明生物，只是意思相近")
+        "1 段原文提到药明生物", "以下 17 段未提到药明生物，语义相近")
     # 英文名字两边空一格。
     assert search_pages._written(found(20, 20, "Meta", ["Ben Thompson"]), 0, 20) == (
-        "Ben Thompson 没有一段写到 Meta，下面 20 段是意思相近的", "")
-    assert search_pages._written(found(6, 6, "好利来"), 0, 6)[0] == "没有一段写到好利来，下面 6 段是意思相近的"
+        "Ben Thompson 没有直接提到 Meta 的原文，以下 20 段语义相近", "")
+    assert search_pages._written(found(6, 6, "好利来"), 0, 6)[0] == "没有直接提到好利来的原文，以下 6 段语义相近"
     # 名字拆成几个词去找的，说清楚只写着哪几个词。
     halves = ("海螺", "水泥")
     assert search_pages._written(found(20, 18, "海螺水泥", partly=halves), 2, 18) == (
-        "2 段原文写到海螺水泥", "下面 18 段只写到「海螺」或「水泥」，或者只是意思相近")
+        "2 段原文提到海螺水泥", "以下 18 段只提到「海螺」或「水泥」，或语义相近")
     assert search_pages._written(found(9, 9, "海螺水泥", partly=halves[1:], by_words=True), 0, 9) == (
-        "没有一段写到海螺水泥，下面 9 段只写到「水泥」", "")
+        "没有直接提到海螺水泥的原文，以下 9 段只提到「水泥」", "")
 
 
 def test_the_line_above_says_whose_trades_come_first():
@@ -904,20 +904,20 @@ def test_the_line_above_says_whose_trades_come_first():
         return search_pages._ahead(SimpleNamespace(
             trades=8, query=SimpleNamespace(trades=Asked(kind, wants), terms=terms, authors=["方伟"])), unit)
 
-    assert line("buy") == "，先列方伟买入、持有的 8 段，新的在前"
-    assert line("sell", person="段永平", unit="篇") == "，先列段永平卖出的 8 篇，新的在前"
+    assert line("buy") == "，优先显示方伟买入、持有的 8 段，最新在前"
+    assert line("sell", person="段永平", unit="篇") == "，优先显示段永平卖出的 8 篇，最新在前"
     # 点了公司的，说没买的也在里面；问什么价、什么时候的，写着的在前。
-    assert line("buy", what="小米") == "，先列说到方伟买没买小米的 8 段，新的在前"
-    assert line("buy", "not", "小米") == "，先列说到方伟不买小米的 8 段，新的在前"
-    assert line("sell", "not", "茅台", "段永平") == "，先列说到段永平不卖茅台的 8 段，新的在前"
-    assert line("buy", "price", "腾讯") == "，先列说到方伟买没买腾讯的 8 段，写着价的在前"
-    assert line("hold", "cost", "腾讯") == "，先列说到方伟有没有拿腾讯的 8 段，写着成本的在前"
-    assert line("buy", "date", "Meta") == "，先列说到方伟买没买 Meta 的 8 段，写着日子的在前"
+    assert line("buy", what="小米") == "，优先显示提到方伟是否买入小米的 8 段，最新在前"
+    assert line("buy", "not", "小米") == "，优先显示提到方伟未买入小米的 8 段，最新在前"
+    assert line("sell", "not", "茅台", "段永平") == "，优先显示提到段永平未卖出茅台的 8 段，最新在前"
+    assert line("buy", "price", "腾讯") == "，优先显示提到方伟是否买入腾讯的 8 段，含价格的在前"
+    assert line("hold", "cost", "腾讯") == "，优先显示提到方伟是否持有腾讯的 8 段，含成本的在前"
+    assert line("buy", "date", "Meta") == "，优先显示提到方伟是否买入 Meta 的 8 段，含日期的在前"
 
 
 def test_the_ones_that_never_mention_it_are_listed_apart():
     aside = {**ITEM, "aside": True, "title": "别家的生意"}
-    line = "下面 2 段没写到药明生物，只是意思相近"
+    line = "下面 2 段没写到药明生物，语义相近"
     html = _page(passages=[{**ITEM, "aside": False}, aside, aside], asides=line)
     named, rest = html.split('<ol class="founds">')[1:]
     assert named.count('<li class="said">') == 1 and rest.count('<li class="said">') == 2
@@ -934,9 +934,9 @@ def test_nothing_about_it_here_leads_to_the_whole_library():
         return wider and (wider["text"], parse_qs(urlsplit(wider["href"]).query))
 
     assert leads() is None
-    assert leads(author="李四") == ("换成全库再找", {"q": ["药明生物"]})
+    assert leads(author="李四") == ("搜索全库", {"q": ["药明生物"]})
     # 问题里点了作者的，拿掉他的名字和「怎么看」；只写了他的名字，就没有别的可找。
-    assert leads("李四怎么看药明生物的护城河", ["李四"]) == ("看别人怎么说", {"q": ["药明生物的护城河"]})
+    assert leads("李四怎么看药明生物的护城河", ["李四"]) == ("其他作者的观点", {"q": ["药明生物的护城河"]})
     assert leads("李四怎么看", ["李四"]) is None
 
 

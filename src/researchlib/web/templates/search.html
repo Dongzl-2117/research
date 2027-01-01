@@ -8,14 +8,14 @@
 <div class="panes{% if one_article %} alone{% endif %}"><div class="split-main"><div class="split-col find">
 {{ tabs("find", "/search", ask_href) }}
 <h1 class="sr">{% if query %}搜索「{{ query }}」{% else %}搜索{% endif %}</h1>
-{% if subject %}<p class="only"><span>只在{{ subject }}里找</span><a href="{{ whole_href }}">换成全库</a></p>{% endif %}
+{% if subject %}<p class="only"><span>搜索范围：{{ subject }}</span><a href="{{ whole_href }}">搜索全库</a></p>{% endif %}
 {{ head(query, who, when, dates, kept, form_extra or {}, one_article) }}
 {% macro look_wider() %}{% if wider %}<a href="{{ wider.href }}">{{ wider.text }}</a>{% endif %}{% endmacro %}
-{% macro to_ai() %}{% if read_before %}<a href="{{ read_before.href }}">{{ read_before.text }}</a>{% elif llm_ready and not fetches %}<a href="{{ ask_href }}">拿这句去问 AI</a>{% endif %}{% endmacro %}
-{% macro fetch() %}{% if fetches %}<form class="fetch" action="/ask" method="post">{% for name, value in fetches.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="nonce" value="{{ fetches.nonce }}"><button type="submit">{{ fetches.text }}</button><small>从交易所、证监会的网站下载最近的年报和季报，{{ fetches.minutes }} 分钟左右读完</small></form>{% endif %}{% endmacro %}
+{% macro to_ai() %}{% if read_before %}<a href="{{ read_before.href }}">{{ read_before.text }}</a>{% elif llm_ready and not fetches %}<a href="{{ ask_href }}">AI 整理</a>{% endif %}{% endmacro %}
+{% macro fetch() %}{% if fetches %}<form class="fetch" action="/ask" method="post">{% for name, value in fetches.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<input type="hidden" name="nonce" value="{{ fetches.nonce }}"><button type="submit">{{ fetches.text }}</button><small>从交易所或证监会网站下载最近的年报和季报，约需 {{ fetches.minutes }} 分钟</small></form>{% endif %}{% endmacro %}
 {% macro by_title() %}{% for item in titled or [] %}<p class="titled"><a href="{{ item.href }}"{% if item.title is english %} lang="en"{% endif %}>{% if "《" in item.title %}{{ item.title }}{% else %}《{{ item.title }}》{% endif %}</a><span>{{ item.author }} <time>{{ item.date }}</time></span></p>{% endfor %}{% endmacro %}
 {% if not query %}
-<section class="recent" id="recent" hidden><h2>最近搜过</h2><ul></ul></section>
+<section class="recent" id="recent" hidden><h2>最近搜索</h2><ul></ul></section>
 {% elif passages or results %}
 <p class="count"><span>{{ count }}{{ look_wider() }}</span>{{ to_ai() }}{% if switch %}<a href="{{ switch.href }}">{{ switch.text }}</a>{% endif %}{% for place in places or [] %}<a class="place" href="{{ place.href }}">{{ place.text }}</a>{% endfor %}</p>
 {{ fetch() }}
@@ -30,7 +30,7 @@
 {% elif first_partial is none %}
 <div class="find-cards">{{ card_list(results, meta_date=true) }}</div>
 {% else %}
-<div class="find-cards">{% if first_partial > 0 %}{{ card_list(results[:first_partial], meta_date=true) }}{% endif %}<p class="partial-note">只写到一部分的</p>{{ card_list(results[first_partial:], meta_date=true) }}</div>
+<div class="find-cards">{% if first_partial > 0 %}{{ card_list(results[:first_partial], meta_date=true) }}{% endif %}<p class="partial-note">部分匹配</p>{{ card_list(results[first_partial:], meta_date=true) }}</div>
 {% endif %}
 {{ pager(page, pages, page_href ~ (page - 1), page_href ~ (page + 1)) }}
 {% else %}

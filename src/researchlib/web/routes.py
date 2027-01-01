@@ -410,10 +410,9 @@ def retitle_views(conn, items: list[dict], by_id: dict, zone: str) -> list[dict]
     return items
 
 
-WITHHELD_TITLE = "这条出处已不展示"
+WITHHELD_TITLE = "该出处已停止展示"
 WITHHELD_NOTE = (
-    "这条回答引用的原文现在已不在网站上展示（文章隐藏了，或来源停用了），回答和出处都收起来了。"
-    "要看现在的结果，请重新问一次。"
+    "引用的原文已隐藏或来源已停用，回答和出处不再展示，请重新提问。"
 )
 
 
@@ -633,10 +632,10 @@ def home(request: Request):
             )
     if chosen:
         heading = by_id[chosen].name
-        empty = "这个来源还没有文章。"
+        empty = "该来源暂无文章。"
     else:
         heading = "按天"
-        empty = "还没有文章。"
+        empty = "暂无文章。"
     return render_page(
         request,
         "home.html",
@@ -1380,10 +1379,10 @@ def article_revisions(request: Request, article_id: int):
     zone = settings.display_timezone
     entries = []
     for row in held:
-        reason = revision_log.REASONS.get(row["reason"], "后来的版本")
+        reason = revision_log.REASONS.get(row["reason"], "后续版本")
         entries.append(
             {
-                "label": f"{reason}（{format_date(row['created_at'], zone)} 导入时拦下，没有替换）",
+                "label": f"{reason}（{format_date(row['created_at'], zone)} 导入时未替换）",
                 "blocks": revision_log.diff_blocks(current["body_text"], row["body_text"]),
                 "title_change": (current["title"], row["title"]) if row["title"] != current["title"] else None,
             }
@@ -1392,7 +1391,7 @@ def article_revisions(request: Request, article_id: int):
     for row in previous:
         entries.append(
             {
-                "label": f"{format_date(row['created_at'], zone)} 被替换前的旧版 → 替换后",
+                "label": f"{format_date(row['created_at'], zone)} 替换前 → 替换后",
                 "blocks": revision_log.diff_blocks(row["body_text"], newer["body_text"]),
                 "title_change": (row["title"], newer["title"]) if row["title"] != newer["title"] else None,
             }

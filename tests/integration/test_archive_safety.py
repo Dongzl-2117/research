@@ -97,7 +97,7 @@ def test_reimport_keeps_the_full_text(conn, settings):
     ]
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/articles/{original['id']}").text
-        assert 'class="revised"' in page and "后来被" in page
+        assert 'class="revised"' in page and "后续版本" in page
         diff = client.get(f"/articles/{original['id']}/revisions").text
         assert "改过以后" in diff and "该内容已被发布者删除" in diff and 'class="diff-del"' in diff
         assert client.get("/articles/999999/revisions").status_code == 404
@@ -181,7 +181,7 @@ def test_like_counts_in_the_archive_header_are_not_an_edit(conn, settings):
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/articles/{article['id']}").text
         assert 'class="revised"' not in page
-        assert "这篇没有改动" in client.get(f"/articles/{article['id']}/revisions").text
+        assert "暂无修改记录" in client.get(f"/articles/{article['id']}/revisions").text
         # 更早一次作者真改过正文：那一版照常算，只列它这一条。
         edited = LONG.replace("第 3 段：腾讯", "第 3 段：改过以前，腾讯")
         save_revision(
@@ -488,7 +488,7 @@ def test_text_in_images_is_searchable(conn, settings):
     assert article["id"] in [hit.article_id for hit in found.hits]
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/articles/{article['id']}", params={"chunk": chunk["ord"]}).text
-        assert "图片里的字" in page and f'id="{chunk["anchor"]}"' in page
+        assert "图片文字" in page and f'id="{chunk["anchor"]}"' in page
 
 
 def test_pages_only_load_images_from_this_site(conn, settings):

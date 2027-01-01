@@ -88,5 +88,5 @@ def test_the_waiting_line_names_the_companies():
     usual = {"find": 20.0, "read": 80.0, "write": 60.0, "check": 20.0}
     state = {"stats": {"progress": {"stage": "fetching", "companies": ["示例雪城", "示例酒业"]}}, "citations": []}
     now = ask_wait.progress(state, usual)
-    assert now["text"].startswith("库里还没有示例雪城、示例酒业的财报，正在去官方网站取")
+    assert now["text"].startswith("库内没有示例雪城、示例酒业的财报，正在从官方网站下载")
     assert now["part"] == 4 and now["minutes"] == 4  # 平时三分钟，去取的半分钟另加

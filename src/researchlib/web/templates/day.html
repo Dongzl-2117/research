@@ -10,7 +10,7 @@
 <div class="reader-top">
   <a class="back" href="{{ back_href }}">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5 8.5 12l6 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    返回时间轴
+    返回文章列表
   </a>
 </div>
 <header class="day-hero">
@@ -23,11 +23,11 @@
     {% if author_name %} · {{ author_name }}{% endif %}
   </p>
   {% if brief.companies %}
-  <ul class="tags" aria-label="这一天主线里的公司">
+  <ul class="tags" aria-label="当日主要公司">
     {% for item in brief.companies %}<li><a class="tag" href="/companies/{{ item.id }}">{{ item.name }}</a></li>{% endfor %}
   </ul>
   {% endif %}
-  {% if count and not written %}<div class="head-actions">{{ ask("让 AI 挑出这一天最该读的几段") }}</div>{% endif %}
+  {% if count and not written %}<div class="head-actions">{{ ask("AI 整理当日重点") }}</div>{% endif %}
   {% if prev_href or next_href %}
   <nav class="day-switch" aria-label="相邻的日子">
     {% if prev_href %}<a href="{{ prev_href }}">前一天</a>{% endif %}
@@ -36,15 +36,15 @@
   {% endif %}
 </header>
 {% if count == 0 %}
-<p class="empty">这一天没有文章。</p>
+<p class="empty">当日没有文章。</p>
 {% else %}
 {% if written %}
-<section class="day-lead" aria-label="这一天讲了什么">
-  <h2><a href="{{ written.href }}">这一天讲了什么</a></h2>
+<section class="day-lead" aria-label="当日重点">
+  <h2><a href="{{ written.href }}">当日重点</a></h2>
   <p>{{ written.said }}</p>
   <div class="more">
-    <a href="{{ written.href }}">{{ "看挑出来的原文" if written.arranged else "读整篇" }}</a>
-    {% if written.later %}<span>整理完以后又收进来 {{ written.later }} 篇</span>{{ ask("连新的一起再整理", again="1") }}{% endif %}
+    <a href="{{ written.href }}">{{ "查看原文摘录" if written.arranged else "查看全文" }}</a>
+    {% if written.later %}<span>整理后新增 {{ written.later }} 篇</span>{{ ask("重新整理", again="1") }}{% endif %}
   </div>
 </section>
 {% endif %}

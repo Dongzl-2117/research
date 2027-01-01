@@ -427,7 +427,7 @@ def test_a_site_that_is_down_or_looks_different_is_reported(conn, site):
     site.down = False
     site.talks = {f"122500000{n}": f"2026年10月{n}日投资者关系活动记录表" for n in range(1, 6)}
     site.slides = {f"{number}.PDF" for number in site.talks}
-    assert not site.crawl(conn, limit=2).needs_a_look  # 还没做完，说不准
+    assert not site.crawl(conn, limit=2).needs_a_look  # 还未完成，说不准
     changed = site.crawl(conn)
     assert changed.needs_a_look and changed.stuck == ["relations：最近登的 5 份一份也没收成"]
 
@@ -588,9 +588,9 @@ def test_transcripts_are_kept_as_english_articles_and_the_new_ones_translated(co
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/articles/{call['id']}").text
     assert f'href="/companies/{company}?tab=filings"' in page and "泡泡玛特的财报" in page
-    assert "程序从 12 页的 PDF 转成文字" in page and f'href="{call["raw_meta"]["url"]}"' in page
+    assert "由程序从 12 页 PDF 转换" in page and f'href="{call["raw_meta"]["url"]}"' in page
     assert "<strong>Jane Doe:</strong> Freight." in page
-    assert "分析师追问得最多的是什么，管理层怎么答？" in page
+    assert "分析师主要关注哪些问题，管理层如何回答？" in page
 
 
 def test_what_was_asked_on_a_call_is_not_what_the_company_said(conn, site, spoken, settings):

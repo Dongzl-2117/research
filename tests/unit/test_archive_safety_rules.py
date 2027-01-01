@@ -62,8 +62,8 @@ def test_diff_blocks_keep_context_and_mark_changes():
 def test_revision_label_prefers_held_versions():
     assert label(None) == ""
     assert label({"previous": 2, "held": ""}) == "改过"
-    assert label({"previous": 1, "held": "deleted"}) == "后来被删"
-    assert label({"previous": 0, "held": "shrunk"}) == "后来被截短"
+    assert label({"previous": 1, "held": "deleted"}) == "后续版本已删除"
+    assert label({"previous": 0, "held": "shrunk"}) == "后续版本内容缺失"
 
 
 ZSXQ_POST = """# 腾讯的广告库存

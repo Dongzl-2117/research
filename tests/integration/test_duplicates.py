@@ -91,8 +91,8 @@ def test_same_article_from_two_paths_keeps_one(conn, settings):
         found = client.get("/search", params={"q": "广告库存"}).text
         assert f'href="/articles/{second["id"]}' in found and f'href="/articles/{first["id"]}' not in found
         page = client.get(f"/articles/{first['id']}")
-        assert page.status_code == 200 and "同一篇也在" in page.text
-        assert "同一篇也在" in client.get(f"/articles/{second['id']}").text
+        assert page.status_code == 200 and "重复发布于" in page.text
+        assert "重复发布于" in client.get(f"/articles/{second['id']}").text
         tencent = conn.execute("SELECT id FROM companies WHERE name_zh = '腾讯'").fetchone()["id"]
         company = client.get(f"/companies/{tencent}").text
         assert company.count(f'href="/articles/{second["id"]}') >= 1
@@ -230,7 +230,7 @@ def test_duplicates_page_lists_groups_and_separates(conn, settings):
     with TestClient(create_app(settings)) as client:
         page = client.get("/duplicates").text
         assert f'id="a-{kept["id"]}"' in page and f'href="/articles/{copy["id"]}"' in page
-        assert "句子重合" in page and "认出" in page
+        assert "句子重合" in page and "识别" in page
         # 文章页的「核对」直达这一组。
         article = client.get(f"/articles/{copy['id']}").text
         assert f'href="/duplicates?article={kept["id"]}"' in article
@@ -246,7 +246,7 @@ def test_duplicates_page_lists_groups_and_separates(conn, settings):
         )
         assert done.status_code == 303 and done.headers["location"] == f"/duplicates?article={kept['id']}"
         assert _row(conn, "mp/p.md")["duplicate_of"] is None
-        assert "没有认出重复的文章" in client.get("/duplicates").text
+        assert "未发现重复文章" in client.get("/duplicates").text
         assert client.post("/duplicates/999999/separate", follow_redirects=False).status_code == 404
 
 

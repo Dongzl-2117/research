@@ -73,7 +73,7 @@ def test_short_post_is_hidden_but_still_opens(conn, settings):
 
         page = client.get(f"/articles/{short_id}")
         assert page.status_code == 200
-        assert "短帖，暂只收长文。这篇不出现在按天、作者列表和搜索里。" in page.text
+        assert "本站仅展示长文，短帖默认隐藏。本文不显示在文章列表、作者页和搜索结果中。" in page.text
         assert "渠道库存还在堆" in page.text
         normal = client.get(f"/articles/{long_id}")
         assert "这篇不出现在按天" not in normal.text

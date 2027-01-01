@@ -12,7 +12,7 @@ def test_an_author_still_writing_is_asked_about_the_last_three_months():
     now = datetime.now(ZoneInfo(ZONE))
     button = article_ask.of_author("方伟", "fangwei-mp", now - timedelta(days=3), ZONE)
     since = str(now.date() - timedelta(days=article_ask.RECENT_DAYS))
-    assert button["text"] == "让 AI 挑出最近三个月的主要判断"
+    assert button["text"] == "AI 整理近三个月观点"
     assert button["fields"] == {"author": "方伟", "source": "fangwei-mp", "from": since, "q": article_ask.RECENT}
     assert "source" not in article_ask.of_author("方伟", "", now, ZONE)["fields"]
 

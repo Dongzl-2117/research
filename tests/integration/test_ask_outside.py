@@ -175,7 +175,7 @@ def test_daily_limit_keeps_the_passages_and_says_when(conn, settings, monkeypatc
     with TestClient(create_app(settings)) as client:
         page = client.post("/ask", data={"q": QUESTION})
         assert page.status_code == 200
-        assert "最近 24 小时全站已经问了 3 次，到了每天 3 次的上限，约 4 小时后能再问" in page.text
+        assert "过去 24 小时已提问 3 次，达到每日 3 次上限，约 4 小时后恢复" in page.text
         assert '<li class="said"' in page.text
         api = client.post("/api/v1/ask", json={"question": QUESTION, "wait": True})
         assert api.status_code == 429
@@ -205,7 +205,7 @@ def test_questions_on_a_line_have_their_own_limit_and_their_own_workers(conn, se
         assert first.status_code == 200 and first.json()["status"] == "running" and sent == ["note"]
         # 选中一句来问的自己满了，整篇的次数还有，照问。
         full = client.post("/api/v1/ask", json=note)
-        assert full.status_code == 429 and "在文章里问了 1 次，到了每天 1 次的上限" in full.json()["error"]
+        assert full.status_code == 429 and "在文章页提问 1 次，达到每日 1 次上限" in full.json()["error"]
         conn.execute("UPDATE llm_answers SET status = 'done', created_at = now() - interval '2 days'"
                      " WHERE NOT scope ? 'form'")
         # 写坏的那条重写，也走它自己的两路、算它自己的次数。
@@ -227,11 +227,11 @@ def test_trials_do_not_use_up_the_questions_readers_can_ask(conn, settings, monk
     with TestClient(create_app(settings)) as client:
         assert client.post("/api/v1/ask", json=trial).json()["status"] == "done"
         full = client.post("/api/v1/ask", json=trial)
-        assert full.status_code == 429 and "试写了 1 次，到了每天 1 次的上限" in full.json()["error"]
+        assert full.status_code == 429 and "试写 1 次，达到每日 1 次上限" in full.json()["error"]
         # 试写满了，读者的那一次还在；读者的用完了，说的是读者的次数。
         assert client.post("/api/v1/ask", json={"question": QUESTION, "wait": True}).json()["status"] == "done"
         page = client.post("/api/v1/ask", json={"question": QUESTION})
-        assert page.status_code == 429 and "全站已经问了 1 次" in page.json()["error"]
+        assert page.status_code == 429 and "已提问 1 次" in page.json()["error"]
 
 
 def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypatch):
@@ -240,7 +240,7 @@ def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypat
     monkeypatch.setattr(ask_module, "RUNNING_LIMIT", 2)
     failed = conn.execute(
         "INSERT INTO llm_answers (question, scope, answer, citations, model, status, error)"
-        " VALUES (%s, %s, '', '[]', '', 'error', '服务重启，做到一半断了。可以再来一遍。') RETURNING id",
+        " VALUES (%s, %s, '', '[]', '', 'error', '服务重启导致中断，请重试。') RETURNING id",
         (QUESTION, Jsonb({"source_ids": ["fangwei-mp", "fangwei-zsxq", "chengfengpolang"]})),
     ).fetchone()["id"]
     conn.commit()
@@ -248,11 +248,11 @@ def test_running_limit_holds_new_questions_and_retries(conn, settings, monkeypat
     with TestClient(create_app(settings)) as client:
         _asked(conn, 2, status="running", hours_ago=0)
         page = client.post("/ask", data={"q": QUESTION})
-        assert "已经有 2 个问题在写，等几分钟再问。先看找到的原文。" in page.text
+        assert "正在处理 2 个问题，请几分钟后再试。可先查看相关原文。" in page.text
         assert client.post(f"/ask/{failed}/retry", follow_redirects=False).status_code == 303
         held = conn.execute("SELECT status, error FROM llm_answers WHERE id = %s", (failed,)).fetchone()
-        assert held["status"] == "error" and "到时候再来一遍" in held["error"]
-        assert "到时候再来一遍" in client.get(f"/ask/{failed}").text
+        assert held["status"] == "error" and "请几分钟后再试" in held["error"]
+        assert "请几分钟后再试" in client.get(f"/ask/{failed}").text
         conn.execute("UPDATE llm_answers SET status = 'done' WHERE status = 'running'")
         conn.commit()
         client.post(f"/ask/{failed}/retry")
@@ -288,7 +288,7 @@ def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, set
         article = client.get(f"/articles/{first['id']}").text
         with TestClient(create_app(settings)) as visitor:
             for path in ("/ask?q=毛利率", f"/articles/{first['id']}"):
-                assert "来访的人都看得到" in visitor.get(path).text, path
+                assert "所有访客可见" in visitor.get(path).text, path
     assert "不用登录" not in text and "X-Site-Owner" in text and "401" in text and owner not in text
     assert "除问答外都只读" in text
     assert '<form class="dock' in article and '<form class="ask-box' in ask
@@ -311,7 +311,7 @@ def test_history_keeps_actual_sources_in_the_form_and_json_submission(conn, sett
     conn.commit()
     with TestClient(create_app(settings)) as client:
         html = client.get(f"/ask/{row['id']}?again=1").text
-        assert f'<p class="scope">只看{source.name}</p>' in html
+        assert f'<p class="scope">范围：{source.name}</p>' in html
         snapshot = unescape(re.search(r'name="saved_sources" value="([^"]+)"', html)[1])
         assert json.loads(snapshot) == saved_ids
         response = client.post("/api/v1/ask", json={"question": "虚构资料标记", "saved_sources": snapshot})

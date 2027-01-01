@@ -8,21 +8,21 @@
   {% for name, value in dict(kept, **extra).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   <div class="find-box">
     <button type="submit" aria-label="搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16.500 19.500 20"/></svg></button>
-    <label class="sr" for="q">搜原文</label>
-    <textarea id="q" name="q" rows="1" maxlength="500" enterkeyhint="search" autocomplete="off" placeholder="搜公司、人名，或者一句话">{{ query }}</textarea>
+    <label class="sr" for="q">搜索原文</label>
+    <textarea id="q" name="q" rows="1" maxlength="500" enterkeyhint="search" autocomplete="off" placeholder="搜索公司、人名或关键词">{{ query }}</textarea>
     <button class="clear" type="button" aria-label="清空"{% if not query %} hidden{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
   </div>
   {% if not one_article %}
   <div class="narrow">
-    <select name="who" aria-label="谁写的"><option value="">全部作者</option>
+    <select name="who" aria-label="作者"><option value="">全部作者</option>
       {%- for item in who.options %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}
       {%- for group in who.groups %}<optgroup label="{{ group.label }}">{% for item in group.options %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</optgroup>{% endfor %}</select>
-    <select name="when" aria-label="哪段时间">{% for item in when %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>
+    <select name="when" aria-label="时间">{% for item in when %}<option value="{{ item.value }}"{% if item.on %} selected{% endif %}>{{ item.label }}</option>{% endfor %}</select>
   </div>
   <div class="dates"{% if not (when | selectattr("on") | map(attribute="value") | first == "pick") %} hidden{% endif %}>
-    <label>从 <input type="date" name="from" value="{{ dates.from }}"></label>
-    <label>到 <input type="date" name="to" value="{{ dates.to }}"></label>
-    <button type="submit">按这段时间找</button>
+    <label>开始日期 <input type="date" name="from" value="{{ dates.from }}"></label>
+    <label>结束日期 <input type="date" name="to" value="{{ dates.to }}"></label>
+    <button type="submit">应用</button>
   </div>
   {% endif %}
 </form>
@@ -39,7 +39,7 @@
    收着的几句带 rest，点「展开」在原处打开；标题连到文章里那一段。
    原文是英文的（美股公司的财报），先摆译文，原文小一号跟在下面。 #}
 {% macro title(item) %}<a href="{{ item.url }}"{% if item.title is english %} lang="en"{% endif %}>{% if caller %}{{ caller() }}{% else %}{{ item.title }}{% endif %}</a>{% endmacro %}
-{% macro when_where(item) %}{% if item.iso %}<time datetime="{{ item.iso }}">{{ item.date }}</time>{% else %}<span>日期不详</span>{% endif %}{% if item.heading %}<span>{{ item.heading }}</span>{% endif %}{% if item.zh %}<span>译文，原文在下面</span>{% endif %}{% endmacro %}
+{% macro when_where(item) %}{% if item.iso %}<time datetime="{{ item.iso }}">{{ item.date }}</time>{% else %}<span>日期不详</span>{% endif %}{% if item.heading %}<span>{{ item.heading }}</span>{% endif %}{% if item.zh %}<span>译文，附原文</span>{% endif %}{% endmacro %}
 {% macro told(item) %}{% if item.zh %}<div class="words both">{% for line in item.zh %}<p>{{ line }}</p>{% endfor %}<div class="filed" lang="en">{{ item.words }}</div></div>
   {% else %}<div class="words"{% if item.title is english and item.words is english %} lang="en"{% endif %}>{{ item.words }}</div>{% endif %}{% endmacro %}
 {% macro opener(item) %}{% if item.hidden %}{% set closed = item.opener or "展开 " ~ item.hidden ~ " 字" %}<button class="more" type="button" aria-expanded="false" data-closed="{{ closed }}">{{ closed }}</button>{% endif %}{% endmacro %}
@@ -54,7 +54,7 @@
   <h2 class="from">{{ title(item) }}</h2>
   <p class="who">{{ by(item) }}{{ when_where(item) }}</p>
   {{ told(item) }}
-  {% if item.hidden or item.more %}<p class="tail">{{ opener(item) }}{% if item.more %}<a href="{{ item.more_href }}">这篇还有 {{ item.more }} 处</a>{% endif %}</p>{% endif %}
+  {% if item.hidden or item.more %}<p class="tail">{{ opener(item) }}{% if item.more %}<a href="{{ item.more_href }}">本文另有 {{ item.more }} 处</a>{% endif %}</p>{% endif %}
 </li>
 {% endif %}
 {% endmacro %}

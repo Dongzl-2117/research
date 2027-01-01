@@ -239,11 +239,12 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
             return JSONResponse({"error": {"status": status, "message": detail or "出错了"}}, status_code=status)
         if isinstance(exc, StarletteHTTPException):
             if exc.status_code == 404:
-                return render_page(request, "404.html", {"title": "没有这一页"}, status_code=404)
+                return render_page(request, "404.html", {"title": "页面不存在"}, status_code=404)
             # 日期写错这类（400）：原因放在正常的页面上，左边的目录都在，不丢给读者一行没有样式的字。
             # 没另写原因的（405）detail 是框架给的英文短语，换成中文。
-            detail = exc.detail if isinstance(exc.detail, str) and not exc.detail.isascii() else "这里打不开"
-            return render_page(request, "404.html", {"title": "打不开", "message": detail}, status_code=exc.status_code)
+            detail = exc.detail if isinstance(exc.detail, str) and not exc.detail.isascii() else "无法打开页面"
+            return render_page(
+                request, "404.html", {"title": "无法打开页面", "message": detail}, status_code=exc.status_code)
         logger.exception("页面处理失败")
         return TEMPLATES.TemplateResponse(
             request,
@@ -258,7 +259,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
                 "sample_banner": False,
                 "sources": [],
                 "active_source": "",
-                "message": "页面出错了，过一会儿再试。",
+                "message": "页面出错，请稍后重试。",
             },
             status_code=500,
         )

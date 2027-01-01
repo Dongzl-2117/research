@@ -979,14 +979,14 @@ def over_quota(conn, *, pool: str = "page") -> str:
         (list(ask_forms.NOTE_FORMS), pool),
     ).fetchone()
     most, did = {
-        "page": (DAILY_LIMIT, "问了"),
-        "note": (NOTE_DAILY_LIMIT, "在文章里问了"),
-        "trial": (TRIAL_DAILY_LIMIT, "试写了"),
+        "page": (DAILY_LIMIT, "提问"),
+        "note": (NOTE_DAILY_LIMIT, "在文章页提问"),
+        "trial": (TRIAL_DAILY_LIMIT, "试写"),
     }[pool]
     if most and row["day"] >= most:
-        return f"最近 24 小时全站已经{did} {row['day']} 次，到了每天 {most} 次的上限，{_after(row['free_in'])}能再问"
+        return f"过去 24 小时已{did} {row['day']} 次，达到每日 {most} 次上限，{_after(row['free_in'])}恢复"
     if RUNNING_LIMIT and row["running"] >= RUNNING_LIMIT:
-        return f"已经有 {row['running']} 个问题在写，等几分钟再问"
+        return f"正在处理 {row['running']} 个问题，请几分钟后再试"
     return ""
 
 
@@ -1129,12 +1129,12 @@ def start(
     }
     # 一段都没有的，问的可能是没收录的上市公司，交给后台去取它的财报。
     if not passages and not on_request.worth_trying(conn, form, scope, sources):
-        result["error"] = ask_forms.of(form).nothing or "没有找到相关的原文。换个问法，或者放宽作者、公司和日期。"
+        result["error"] = ask_forms.of(form).nothing or "没有找到相关原文，请修改问题或放宽作者、公司和日期范围。"
         return result
     if not llm_configured(chosen):
         # 页面上只说读者用得上的话（审核 F9）；缺哪家的凭证记进日志。
         logger.warning("问库没有可用的模型：%s", missing_credential_text(chosen))
-        result["error"] = "这会儿问不了 AI，先看找到的原文。"
+        result["error"] = "AI 问答暂时不可用，可先查看相关原文。"
         return result
     note = form["id"] in ask_forms.NOTE_FORMS
     reason = over_quota(conn, pool=_pool(form, unlisted=unlisted))
@@ -1145,7 +1145,7 @@ def start(
         return {"id": existing, "duplicate": True}
     if reason:
         conn.commit()
-        result["error"] = f"{reason}。先看找到的原文。"
+        result["error"] = f"{reason}。可先查看相关原文。"
         result["limited"] = True
         return result
     stats: dict = {"llm": choice.as_json(), "version": _version(form)}
@@ -1300,7 +1300,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
                 SET status = 'error', error = %s, citations = %s, updated_at = now()
                 WHERE id = %s
                 """,
-                ("没有找到相关的原文。", Jsonb([]), answer_id),
+                ("没有找到相关原文。", Jsonb([]), answer_id),
             )
             conn.commit()
             return
@@ -1335,7 +1335,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
             terms = found.terms
         retrieved = time.monotonic()
         if not passages:
-            nothing = "没有找到相关的原文，也没取到它的财报。" if brought.get("failed") else "没有找到相关的原文。"
+            nothing = "没有找到相关原文，财报下载失败。" if brought.get("failed") else "没有找到相关原文。"
             conn.execute(
                 """
                 UPDATE llm_answers
@@ -1448,7 +1448,7 @@ def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
         conn.rollback()
         # 模型那边的原因（余额、限流、超时）照写；程序自己的错读者用不上，记进 stats.failure 给维护的人看。
         told = isinstance(exc, LLMError | LLMUnavailable)
-        message = str(exc) if told else "程序出了错，没做成。可以再来一遍。"
+        message = str(exc) if told else "程序出错，请重试。"
         failure = {} if told else {"failure": f"{type(exc).__name__}: {exc}"[:300]}
         # 写到一半的回答不留：页面上只给「再来一遍」，不把没写完的当成回答。
         conn.execute(
@@ -1471,7 +1471,7 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
     if reason:
         conn.execute(
             "UPDATE llm_answers SET error = %s, updated_at = now() WHERE id = %s AND status = 'error'",
-            (f"{reason}。到时候再来一遍。", answer_id),
+            (f"{reason}。", answer_id),
         )
         conn.commit()
         return False
@@ -1497,7 +1497,7 @@ def retry(conn, settings: Settings, answer_id: int, *, run_inline: bool | None =
 def mark_interrupted(conn) -> int:
     """进程重启时，上次没做完的标成出错，页面上可以再来一遍。"""
     rows = conn.execute(
-        "UPDATE llm_answers SET status = 'error', error = '服务重启，做到一半断了。可以再来一遍。', answer = '',"
+        "UPDATE llm_answers SET status = 'error', error = '服务重启导致中断，请重试。', answer = '',"
         " stats = coalesce(stats, '{}'::jsonb) - 'progress', updated_at = now()"
         " WHERE status = 'running' RETURNING id"
     ).fetchall()

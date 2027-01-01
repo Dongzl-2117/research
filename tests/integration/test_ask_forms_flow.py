@@ -108,7 +108,7 @@ def test_the_authors_words_are_what_the_reader_gets(conn, settings, model):
     # 接口里是同样的内容排成 Markdown，页面照样摆。
     assert "## 对手学不来这个价钱\n\n> 照着开市客的价钱卖的对手" in saved["answer"]
     assert "<mark>会员费一年收 46 亿美元</mark>" in page and "怕的是自己先涨价" in page and "52 亿" not in page
-    assert "讲懂开市客这门生意" in history
+    assert "开市客的商业模式" in history
 
 
 def test_an_opening_sentence_that_stays_wrong_is_left_out(conn, settings, model):
@@ -199,7 +199,7 @@ def test_long_material_is_read_in_batches_and_the_best_passages_come_in_full(con
     assert arranging.numbers(given) == picks and 1 < len(picks) < len(made["citations"])
     assert any("门店选址" in item["after"] for item in made["citations"] if item["n"] in picks)
     # 哪一批没读到不交给模型，页面上写一句。
-    assert "没读到" not in given and "没读到" in page
+    assert "没读到" not in given and "部分原文读取失败" in page
 
 
 def test_what_is_told_about_one_side_is_read_together(conn, settings, model, monkeypatch):
@@ -546,7 +546,7 @@ def test_preview_shows_what_would_be_read_without_asking_the_model(conn, setting
     ("2024-01-10 讲了什么", {"id": "day", "slots": {"day": "2024 年 1 月 10 日"}}),
     ("开市客的毛利率怎么这么低", {"id": "free", "slots": {"question": "开市客的毛利率怎么这么低"}}),
     # 只是写得像：没有这位作者，照普通问题答。
-    ("王小明对毛利率的看法怎么变的", {"id": "free", "slots": {"question": "王小明对毛利率的看法怎么变的"}}),
+    ("王小明对毛利率的观点变化", {"id": "free", "slots": {"question": "王小明对毛利率的观点变化"}}),
 ])
 def test_a_plain_question_from_the_api_or_a_tool_is_arranged_the_same_way(conn, settings, model, question, form):
     _store(conn, settings, "fangwei-mp", "costco", COSTCO)
@@ -572,10 +572,10 @@ def test_ai_callers_are_told_the_ready_made_questions(conn, settings):
 
 @pytest.mark.parametrize(("body", "said"), [
     ({"form": "nope", "slots": {}}, "没有这种问法"),
-    ({"form": "explain", "slots": {}}, "还没填公司"),
+    ({"form": "explain", "slots": {}}, "请填写公司"),
     ({"form": "line", "slots": {"line": "一句话"}}, "带上 article"),
-    ({"form": "explain", "slots": {"company": "开市客"}, "article": 1}, "不能只问一篇"),
-    ({"form": "change", "slots": {"author": "王小明", "company": "开市客"}}, "有这几位"),
+    ({"form": "explain", "slots": {"company": "开市客"}, "article": 1}, "不能限定在一篇文章内"),
+    ({"form": "change", "slots": {"author": "王小明", "company": "开市客"}}, "可选作者"),
 ])
 def test_requests_that_do_not_fit_the_form_are_refused(conn, settings, model, body, said):
     with TestClient(create_app(settings)) as client:
