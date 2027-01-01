@@ -58,7 +58,7 @@ def article(conn) -> int:
 
 
 def _items(page: str) -> list[str]:
-    return page.split('<li class="said"')[1:]
+    return page.split('<li class="said')[1:]
 
 
 def _one(settings, query: str, text: str) -> str:

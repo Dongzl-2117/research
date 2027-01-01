@@ -78,7 +78,7 @@ def interviews(conn, settings) -> tuple[int, int]:
 
 
 def _who(page: str, article: int) -> str:
-    [item] = [part for part in page.split('<li class="said"')[1:] if f'href="/articles/{article}?' in part]
+    [item] = [part for part in page.split('<li class="said')[1:] if f'href="/articles/{article}?' in part]
     return item.split('<p class="who">', 1)[1].split("<time", 1)[0]
 
 
@@ -111,7 +111,7 @@ def test_asked_what_the_author_thinks_the_guests_come_after(conn, settings, inte
     def order(query: str) -> list[int]:
         with TestClient(create_app(settings)) as client:
             page = client.get("/search", params={"q": query}).text
-        return [int(part.split("?", 1)[0]) for part in page.split('<p class="from"><a href="/articles/')[1:]]
+        return [int(part.split("?", 1)[0]) for part in page.split('<h2 class="from"><a href="/articles/')[1:]]
 
     assert order("续卡 省下来的钱 会员的信任")[0] == ours
     named = order("晚点怎么看续卡、省下来的钱、会员的信任")

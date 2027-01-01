@@ -548,7 +548,7 @@ def test_searching_for_the_filing_lists_it_first(conn, site, settings):
             """两种列法（一段一段、一篇一篇）前后一样，返回列的是哪几篇。"""
             data = client.get("/api/v1/search", params={"q": words, **more}).json()
             page = client.get("/search", params={"q": words, **more}).text
-            places = [int(item) for item in re.findall(r'<p class="from"><a href="/articles/(\d+)', page)]
+            places = [int(item) for item in re.findall(r'<h2 class="from"><a href="/articles/(\d+)', page)]
             assert places == [item["id"] for item in data["items"]], words
             return places
 
@@ -2335,12 +2335,12 @@ def test_another_companys_filing_does_not_stand_in(conn, site, settings, monkeyp
     _year_of_filings(conn, site, settings)
     filings = set(_ids(conn).values())
     named = _article(conn, settings, "示例针织", "示例针织的存货周转天数从 90 天降到 60 天，因为客户下单更早。" * 3)
-    fetch, read = "是上市公司的话，让 AI 去读它的财报", "让 AI 读完，挑出讲得最透的几段"
+    fetch, read = "是上市公司的话，让 AI 去读它的财报", "拿这句去问 AI"
     with TestClient(create_app(settings)) as client:
         def found(words, **more) -> tuple[list[int], str]:
             """一段一段列的几篇，接着是一篇一篇列的几篇。"""
             page = client.get("/search", params={"q": words, **more}).text
-            places = [int(item) for item in re.findall(r'<p class="from"><a href="/articles/(\d+)', page)]
+            places = [int(item) for item in re.findall(r'<h2 class="from"><a href="/articles/(\d+)', page)]
             data = client.get("/api/v1/search", params={"q": words, **more}).json()
             return places + [item["id"] for item in data["items"]], page
 
@@ -2527,7 +2527,7 @@ def test_the_ask_pages_never_offer_filings_as_someone_with_a_view(conn, site, se
     monkeypatch.setattr(ask_home, "llm_configured", lambda _settings: True)
     site.crawl(conn)
     with TestClient(create_app(settings)) as client:
-        home = client.get("/search", params={"author": "公司财报"}).text
+        home = client.get("/ask", params={"author": "公司财报"}).text
         author = client.get("/authors/公司财报").text
         filing = client.get(f"/articles/{_ids(conn)['2026-09-30:Q']}").text
     # 可以只看财报。「看法怎么变的」里没有它，从它那一页点过来也不填上。

@@ -171,7 +171,7 @@ def test_a_sentence_picked_from_the_block_beside_opens_where_it_stands(conn, set
     conn.commit()
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/ask/{answer}").text
-    assert re.findall(r'<p class="from"><a href="([^"]+)"', page) == [
+    assert re.findall(r'<span class="from"><a href="([^"]+)"', page) == [
         f"/articles/{article['id']}?chunk={ord_}" for ord_ in (0, 1)]
     # 重切以后跟着这几句走。
     write(f"## 扩产\n\n下一份备忘记录产能。\n\n## 库存\n\n{stock}\n\n## 价格\n\n{price}")

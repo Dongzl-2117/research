@@ -407,8 +407,8 @@ def test_from_a_search_without_results_to_the_filings(conn, settings, site, mode
     assert sorted(row["stats"]["filings"]["saved"]) == [WHOLE, HALF] and row["stats"]["expand_s"] < 5
     assert stages[:2] == [{"stage": "fetching", "companies": ["示例雪城"]}, {"stage": "finding"}]
     assert "向加盟商卖食材" in page and WHOLE in page
-    # 作者一篇都没写过它：只搜它的名字，列出来的是刚取的两份财报。
-    assert "它把食材卖给加盟商" in after and "没有找到" not in after and WHOLE in after and HALF in after
+    # 作者一篇都没写过它：只搜它的名字，列出来的是刚取的两份财报；读过的那一次给一个链接。
+    assert "看 AI 整理过的" in after and "没有找到" not in after and WHOLE in after and HALF in after
 
 
 def test_while_it_is_being_fetched_the_page_says_so(conn, settings):
