@@ -48,7 +48,7 @@ write_headlines() {
   local rc=0
   compose_exec app research-filings-headlines --workers 4 || rc=$?
   case "$rc" in
-    2 | 3) echo "美股公告的中文标题这次没写成（退出码 ${rc}：余额不足或者接口不通），先摆英文，第二天再写" ;;
+    2 | 3) echo "公告的标题这次没写成（退出码 ${rc}：余额不足或者接口不通），先照旧，第二天再写" ;;
     *) return "$rc" ;;
   esac
 }
@@ -68,7 +68,7 @@ run_step "抓取、转换并入库" compose_exec app research-crawl-filings --re
 run_step "给概览上的英文原因配中文" compose_exec app research-filings-chinese
 run_step "挑公司自己的话" pick_words
 run_step "查年报、招股书、公告、投资者问答、逐字稿" compose_exec app research-crawl-disclosures --redo --max-minutes "$PAPERS_MINUTES"
-run_step "给美股公告写中文标题" write_headlines
+run_step "给公告写标题" write_headlines
 run_step "译新登的逐字稿、美股公告" translate_spoken
 
 status_ok "公司财报抓取完成"

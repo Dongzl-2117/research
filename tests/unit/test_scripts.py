@@ -224,7 +224,7 @@ def test_filings_are_crawled_once_a_day():
     assert commands.index('run_step "挑公司自己的话"') < papers
     # 新登的英文逐字稿当晚译；一次有上限，没译完、没有余额都不算抓取失败，第二天接着译。
     # 美股公告先有中文标题，再译正文。
-    named = commands.index("run_step \"给美股公告写中文标题\" write_headlines")
+    named = commands.index("run_step \"给公告写标题\" write_headlines")
     assert papers < named < commands.index('run_step "译新登的逐字稿、美股公告" translate_spoken')
     assert "compose_exec app research-filings-headlines" in commands
     assert 'app research-translate --source company-disclosures --limit "$SPOKEN_LIMIT"' in commands
