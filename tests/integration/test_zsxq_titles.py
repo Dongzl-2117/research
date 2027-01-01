@@ -73,7 +73,6 @@ def test_fangwei_cards_and_article_replace_cut_off_titles(conn, settings):
         assert "明确…" not in home.text
         assert "读者帖" not in home.text
         assert "王小明" not in home.text
-        assert "research-recent-views" in home.text
         guest_page = client.get(f"/articles/{guest_row['id']}")
         assert guest_page.status_code == 404
         owner_page = client.get(f"/articles/{owner_row['id']}")

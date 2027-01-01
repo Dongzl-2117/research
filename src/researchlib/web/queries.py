@@ -1254,38 +1254,31 @@ def company_cards(conn, company_ids: list[int], source_ids: list[str], months: i
     return cards
 
 
-def recent_viewed_companies(conn, source_ids: list[str], limit: int = 8) -> list[dict]:
-    """先筛当前有效判断，再按公司选最近一条并限量；带上对应原文和近 30 天提及数。"""
+def article_stances(conn, article_ids: list[int]) -> dict[int, list[dict]]:
+    """这几篇文章各对哪些公司下了判断。正文或识图改过、还没重抽的旧判断不算。谈得多的公司排前面。"""
     from researchlib.view_freshness import CURRENT_INPUT_SQL
     from researchlib.views import REAL_VIEW_SQL
 
-    if not source_ids or limit <= 0:
-        return []
-    return conn.execute(
+    if not article_ids:
+        return {}
+    rows = conn.execute(
         f"""
-        WITH newest AS (
-          SELECT DISTINCT ON (v.company_id) v.company_id, v.article_id, a.published_at, a.source_id, a.byline
-          FROM company_views v JOIN articles a ON a.id = v.article_id
-          WHERE {REAL_VIEW_SQL} AND {CURRENT_INPUT_SQL} AND a.source_id = ANY(%(sources)s)
-            AND a.duplicate_of IS NULL AND {site_visible_sql('a')} AND {visible_sql('a')}
-          ORDER BY v.company_id, a.published_at DESC NULLS LAST, v.article_id DESC
-        ), chosen AS (
-          SELECT * FROM newest ORDER BY published_at DESC NULLS LAST, company_id DESC LIMIT %(limit)s
-        )
-        SELECT n.*, n.company_id AS id, c.name_zh, c.name_en, c.aliases,
-               v.stance, v.judgment, v.speaker, v.quote, v.chunk_ord, b.body AS chunk_body,
-               (SELECT count(*) FROM article_mentions m JOIN articles a ON a.id = m.article_id
-                WHERE m.company_id = n.company_id AND m.depth <> 'passing'
-                  AND a.published_at BETWEEN now() - interval '30 days' AND now()
-                  AND a.source_id = ANY(%(sources)s) AND a.duplicate_of IS NULL
-                  AND {site_visible_sql('a')} AND {visible_sql('a')}) AS recent
-        FROM chosen n JOIN companies c ON c.id = n.company_id
-        JOIN company_views v ON v.company_id = n.company_id AND v.article_id = n.article_id
-        LEFT JOIN article_chunks b ON b.article_id = v.article_id AND b.ord = v.chunk_ord AND b.lang IN ('', 'ocr')
-        ORDER BY n.published_at DESC NULLS LAST, n.company_id DESC
+        SELECT v.article_id, v.company_id, c.name_zh, v.stance, v.judgment, v.speaker, a.source_id, a.byline
+        FROM company_views v
+        JOIN articles a ON a.id = v.article_id
+        JOIN companies c ON c.id = v.company_id
+        LEFT JOIN article_mentions m ON m.article_id = v.article_id AND m.company_id = v.company_id
+        WHERE v.article_id = ANY(%s) AND {REAL_VIEW_SQL} AND {CURRENT_INPUT_SQL}
+        ORDER BY v.article_id,
+                 CASE m.depth WHEN 'title' THEN 0 WHEN 'whole' THEN 1 ELSE 2 END,
+                 m.hit_count DESC NULLS LAST, c.name_zh
         """,
-        {"sources": source_ids, "limit": limit},
+        (article_ids,),
     ).fetchall()
+    found: dict[int, list[dict]] = {}
+    for row in rows:
+        found.setdefault(row["article_id"], []).append(row)
+    return found
 
 
 def companies_by_name(conn, names: list[str]) -> dict[str, dict]:
