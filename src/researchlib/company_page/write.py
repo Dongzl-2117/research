@@ -25,7 +25,8 @@ from researchlib.company_report.material import block
 from researchlib.company_report.write import ReportFailed
 from researchlib.config import Settings
 from researchlib.filings import in_their_words
-from researchlib.llm import LLMError, chat, first_json_object
+from researchlib.llm import EmptyReply, LLMError, chat, first_json_object
+from researchlib.llm_batch import transient
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +64,15 @@ def build(
 
     def ask(step: str, messages: list[dict], *, json_object: bool) -> str:
         started = time.monotonic()
-        text, model = chat(replace(settings, llm_effort=EFFORT[step]), messages, usage=usage[step],
-                           max_tokens=MAX_TOKENS.get(step, 65_536), json_object=json_object)
+        for left in (1, 0):
+            try:
+                text, model = chat(replace(settings, llm_effort=EFFORT[step]), messages, usage=usage[step],
+                                   max_tokens=MAX_TOKENS.get(step, 65_536), json_object=json_object)
+                break
+            except LLMError as exc:  # 一页要问几十次：偶尔一次交回空的、连不上，再问一次，别让整页白写
+                if not left or not (isinstance(exc, EmptyReply) or transient(exc)):
+                    raise
+                log(f"{step}：{exc}，再问一次")
         models.add(model)
         stats["timing"][step] = round(stats["timing"].get(step, 0) + time.monotonic() - started, 1)
         return text
@@ -396,7 +404,8 @@ def linked(text: str, everything: Mapping[int, dict]) -> str:
 def assemble(made: Mapping, written: list[dict], everything: Mapping[int, dict]) -> dict:
     """拼成存的样子（store.py）。空的栏不要。"""
     def shown(found: list[dict]) -> list[dict]:
-        return [{"head": one["head"], "paras": [linked(text, everything) for text in one["paras"]]} for one in found]
+        return [{"head": spaced(one["head"]), "paras": [linked(text, everything) for text in one["paras"]]}
+                for one in found]
 
     def blocks(title: str, line: bool) -> dict:
         items = []

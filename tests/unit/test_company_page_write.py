@@ -9,6 +9,7 @@ from researchlib.company_page import cli, prompts, store, write
 from researchlib.company_page.material import Gathered, _paragraphs
 from researchlib.company_report.material import Material
 from researchlib.config import Settings
+from researchlib.llm import EmptyReply
 
 
 def _item(n, text, *, author="方伟"):
@@ -72,8 +73,13 @@ def test_build_with_a_fake_model(monkeypatch):
     items = [_item(n, f"会员复购占七成，第 {n} 段讲为什么") for n in range(1, 7)]
     para = "会员愿意再来买，因为每个系列都有新款，凑齐一套要买很多次，老顾客带来的收入比新顾客稳定[1][2]。" * 8
 
+    empty = []
+
     def chat(settings, messages, **kwargs):
         system = messages[0]["content"]
+        if "公司分析，最多六块" in system and not empty:
+            empty.append(1)  # 第一次交回空的，再问一次就有
+            raise EmptyReply("DeepSeek 接口返回的正文为空")
         if "每段记一条笔记" in system:
             reply = {"notes": [{"n": n, "topic": "商业模式", "point": "复购", "weight": 3} for n in range(1, 7)]}
         elif "公司分析，最多六块" in system:
