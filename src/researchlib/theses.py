@@ -59,7 +59,7 @@ from researchlib.llm import (
     ensure_oauth,
     first_json_object,
 )
-from researchlib.web.present import format_date
+from researchlib.web.present import format_date, today
 
 # 加一，已存的几十家就全算过期、要从头归一遍（花钱，标题也会变）。措辞小改不加，往后写的自然照新的来。
 PROMPT_VERSION = 4
@@ -148,6 +148,15 @@ UPDATE = """
   事的编号也放进 sources。换个说法重讲上次某一条的，和上次某一条正好相反的，都算在那一条里（相反的写进它的
   disagreement），不另加。连上次的一共最多 MAX 条，满了就不加。
 - 都没有，交 {"theses": []}。""".replace("MAX", str(MAX_THESES))
+# 有公司自己登的才接在 UPDATE 后面（filings.for_theses）。
+COMPANY_TOLD = """
+最后还列着公司自己登的：近半年的公告，最近一份财报的增长，摆在某一条论点底下的财报原话。它们没有编号，不是谁的观点，
+不放进 sources，不能单凭它们另加一条，也不拿来替哪一边争论。只用来对事实：
+- 上次某一条的 judgment 里写着的事，照公司登的已经不是那样了（定价变了、收购完成了、人换了、数过时了），哪怕没有新观点
+  讲到它，也交 {"no": 那一条的编号, "company": true, "judgment": …, "changes": …}：judgment 只改不对的那几个字，别的
+  照抄；changes 接着上次写的往下写，写明「某公司 2026 年 11 月公告」或者哪一份财报。标题说的也不对了（还写着「持续盈
+  利」，其实亏了）才加上新的 title，标题还说得通就不写。
+- 只是同一件事又多了一季的数、judgment 仍然说得通的，不改。公司自己夸自己的话不当事实。拿不准的不改。"""
 _JSON = re.compile(r"\{.*\}", re.S)
 _REF = re.compile(r"^v?(\d+)$")
 _NAMED = re.compile(r"v(\d+)")
@@ -662,8 +671,10 @@ def _opposite(one: dict[int, str], other: dict[int, str]) -> bool:
     return len(turned) >= 2 and 2 * len(turned) > len(both)
 
 
-def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int]) -> list[dict]:
-    """上次的几条叠上这次交回来的（UPDATE）。new 是新观点的编号：没引着新观点的不算，那只是把上次的换了个说法。
+def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int], *, told: bool = False) -> list[dict]:
+    """上次的几条叠上这次交回来的（UPDATE）。new 是新观点的编号：没引着新观点的不算，那只是把上次的换了个说法；
+    told 是这次给模型看过公司自己登的：写着 company 的，没有新观点也能改判断和「怎么变的」，标题跟着不对了的
+    一起改，别的几样、站哪边都不动。
 
     写着编号的叠到那一条上：写了的字段换掉，新的来源放在前面，别的留着。上次引过的几篇站哪边，判断改了才跟着改。
     没有编号的是新加的，放在最后，要有 NEW_LEAST 篇新观点在讲；和上次的一条正好相反的不另加（``_opposite``），引来的
@@ -671,20 +682,28 @@ def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int]) -
     """
     found, more = [dict(one) for one in old], []
     for item in changed:
-        if not isinstance(item, dict) or not (sides := _model_sides(item)).keys() & set(new):
+        if not isinstance(item, dict):
             continue
         number = item.get("no")
+        if not (sides := _model_sides(item)).keys() & set(new):
+            # 照公司登的改：判断和「怎么变的」要一起交，少一样的不知道改了什么，不要。
+            now = {key: str(item.get(key) or "").strip() for key in ("judgment", "changes")}
+            if told and item.get("company") is True and type(number) is int and 0 < number <= len(found) and all(
+                    value and value != found[number - 1].get(key) for key, value in now.items()):
+                title = str(item.get("title") or "").strip()
+                found[number - 1].update(now, **({"title": title} if title else {}))
+            continue
         if number is None:
             more.append(item)
         elif type(number) is int and 0 < number <= len(found):
             one = found[number - 1]
-            told = {key: value for key in ("title", "judgment", "mechanism", "changes", "disagreement")
+            said = {key: value for key in ("title", "judgment", "mechanism", "changes", "disagreement")
                     if (value := str(item.get(key) or "").strip()) and value != one.get(key)}
-            if item.get("settled") is True and "disagreement" not in told:
-                told["disagreement"] = ""
-            if not told.keys() & {"title", "judgment"}:
+            if item.get("settled") is True and "disagreement" not in said:
+                said["disagreement"] = ""
+            if not said.keys() & {"title", "judgment"}:
                 sides = {ref: side for ref, side in sides.items() if ref not in _model_sides(one)}
-            one.update(told, **_sides_first(sides, one))
+            one.update(said, **_sides_first(sides, one))
     added = []
     for item in more:
         sides = _model_sides(item)
@@ -838,6 +857,8 @@ def update(conn, settings: Settings, company: dict, sources_by_id: dict, usage: 
     交回来是空的、没写完的、读不成 JSON 的，或者并完少了原来的哪一条，都报错，库里的旧论点不动。回答最长
     ``EMPTY_CONTENT_MAX_TOKENS``：平常三五万 token，想个没完的到这里就断，``chat`` 也不加长了再问一次（那是花两遍钱）。
     """
+    from researchlib.filings import for_theses
+
     company_id, name = int(company["id"]), str(company.get("name_zh") or "")
     row = stored(conn, company_id)
     if not row or not row["theses"]:
@@ -847,17 +868,22 @@ def update(conn, settings: Settings, company: dict, sources_by_id: dict, usage: 
     text, used = build_input(views, new=new)
     before = "\n".join(_told(number, one) for number, one in enumerate(row["theses"], start=1))
     asked = f"公司：{name}\n共 {len(used)} 条观点，{len(new)} 条是新的：\n{text}\n\n上次归成的论点：\n{before}"
+    told = for_theses.lines(
+        conn, company, row["theses"], settings.display_timezone, today(settings.display_timezone))
+    if told:
+        asked += "\n\n公司自己登的：\n" + "\n".join(told)
     conn.commit()  # 等模型的时候不占着事务
     reply, model = chat(
         settings,
-        [{"role": "system", "content": PROMPT + UPDATE}, {"role": "user", "content": asked}],
+        [{"role": "system", "content": PROMPT + UPDATE + (COMPANY_TOLD if told else "")},
+         {"role": "user", "content": asked}],
         temperature=0.1,
         usage=usage,
         json_object=True,
         exact_max_tokens=EMPTY_CONTENT_MAX_TOKENS,
     )
     # 照全部观点校验，不照交给模型的那些：上次引过的旧文章这次可能放不下，不能因此丢掉。
-    items = merged(row["theses"], _items(reply), new)
+    items = merged(row["theses"], _items(reply), new, told=bool(told))
     theses = validate_theses(items, views, name)
     shown = {one["title"] for one in validate_theses(row["theses"], views, name)}
     stays = {one["title"] for one in theses}

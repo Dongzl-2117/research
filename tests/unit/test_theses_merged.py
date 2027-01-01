@@ -80,3 +80,17 @@ def test_the_one_named_in_the_disagreement_stays():
     assert "v3：涨价的铺子留不住街坊" in found["evidence"]
     [found] = theses.validate_theses([item | {"disagreement": ""}], views)
     assert found["against"] == []
+
+
+def test_what_the_company_announced_corrects_a_claim_without_a_new_article():
+    """给模型看过公司自己登的，才许它不引新观点就改；只动判断和「怎么变的」，两样要一起交，不能另加一条。"""
+    fixed = {"no": 1, "company": True, "mechanism": "换个理由", "judgment": "2026 年 11 月起酱油涨到 20 元",
+             "changes": "王府 2026 年 11 月公告写从 15 元涨到 20 元", "disagreement": "v1 认为太贵"}
+    first, *rest = theses.merged(OLD, [fixed], {11, 12}, told=True)
+    assert (first["judgment"], first["changes"]) == (fixed["judgment"], fixed["changes"])
+    assert {**first, "judgment": 0, "changes": 0} == {**OLD[0], "judgment": 0, "changes": 0} and rest == OLD[1:]
+    titled, *_rest = theses.merged(OLD, [{**fixed, "title": "王府酱油涨到 20 元"}], set(), told=True)
+    assert titled == {**first, "title": "王府酱油涨到 20 元"}  # 标题跟着不对了的
+    half, unmarked, added = {**fixed, "changes": ""}, {**fixed, "company": None}, {**fixed, "no": None}
+    assert theses.merged(OLD, [half, unmarked, added], {11, 12}, told=True) == OLD
+    assert theses.merged(OLD, [fixed], {11, 12}) == OLD  # 没给它看过公司登的
