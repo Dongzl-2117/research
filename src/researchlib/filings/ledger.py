@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from itertools import islice
 from typing import NamedTuple
@@ -75,7 +75,7 @@ _CASH = re.compile(
     r"|cash (?:flows? )?[^；：]{0,40}\b(?:operating activities|operations)\b", re.I)
 # 同一张表里还有一行差不多的，先要合计：台积电的「Cash generated from operations」还没交税，超威半导体卖掉的业务
 # 单列一行。
-_ROUGHLY = re.compile(r"^cash generated from operations|continuing|持续经营", re.I)
+_ROUGHLY = re.compile(r"^cash generated from (?:\(used in\) )?operations|continuing|持续经营", re.I)
 _NOT_CASH = re.compile(
     r"每股|投资活动|筹资|融资|终止经营|非现金|准则|除税|变动前|比[例率]|占"
     r"|discontinued|per share|before|adjust|non-?cash", re.I)
@@ -104,6 +104,9 @@ _NOT_OWNED = re.compile(
     r"|GAAP|equity method", re.I)
 # 百胜中国：「净利润—百胜中国控股有限公司」。
 _ITS_OWN = re.compile(r"净?(?:利润|溢利|亏损)[—–－-]+[^—–－-]{2,30}公司\s?\$?")
+_ONLY_LOSS = re.compile(r"(?:(?!利润|溢利|盈利|收[益入]|[╱／/（(〔]|每股).)*亏损")
+# 零跑 2022 年：净利润只有一行，和全面亏损写在一起：「本公司权益持有人应占年内亏损及全面亏损总额」。
+_ONE_LINE = re.compile(r"应占[^，。；]{0,6}(?:利润|溢利|亏损)及(?:其他)?(?:全面|综合)")
 _WHOSE = re.compile(r"(?:应占|归属于?|attributable to)[:：]?$", re.I)
 _ATTRIBUTABLE = re.compile(r"\battributable to$", re.I)
 # 丰田卖车的成本、金融服务的成本分两行写，没有合计：只减一行，毛利就多了。
@@ -444,12 +447,17 @@ class Reader:
         if any(re.search(r"\bmembership", line.cells.label, re.I) for line in self.income):
             goods = self._first(line for line in self.income if _GOODS.match(line.cells.label))
         gross = self._first(kinds.get("毛利", [])) or ({} if apart else _less(goods or revenue, cost))
-        whole = self._first(line for line in kinds.get("利润", []) if not _OWNED.search(line.cells.label))
+        whole = self._first(
+            (line for line in kinds.get("利润", []) if not _OWNED.search(line.cells.label)), self._earned)
         start = next((line.at for line in kinds.get("利润", [])), 0)
         after = [line for line in self.income if line.at >= start]
         # 丰田那几行底下又合计了一次净利润，所以先看谁在前。
-        owned = _near(self._first(line for line in after if self._is_owned(line) or self._is_first_owner(line)), whole)
-        owned = owned or self._first(filter(self._is_owned, after))
+        owned = _near(self._first(
+            (line for line in after if self._is_owned(line) or self._is_first_owner(line)), self._earned), whole)
+        owned = owned or next((cells for line in after if self._is_owned(line)
+                               if (cells := self._earned(line)) and not _a_sliver(cells, whole)), {})
+        if not whole and not owned:
+            owned = self._first((line for line in self.income if _ONE_LINE.search(line.cells.label)), self._earned)
         return {REVENUE: revenue, GOODS: goods, GROSS: gross, NET: {**whole, **owned}}
 
     def _revenue(self, named: list[Line]) -> dict[Column, Figure]:
@@ -520,8 +528,15 @@ class Reader:
                     found.setdefault(where._replace(back=where.back + 1), Figure(_worth(*then.groups()), at))
         return found
 
-    def _first(self, lines: Iterable[Line]) -> dict[Column, Figure]:
-        return next((cells for line in lines if (cells := self.cells(line))), {})
+    def _first(self, lines: Iterable[Line], read=None) -> dict[Column, Figure]:
+        return next((cells for line in lines if (cells := (read or self.cells)(line))), {})
+
+    def _earned(self, line: Line) -> dict[Column, Figure]:
+        """净利润那一行的数。小鹏的「净亏损：1.34」没写成负数：行名只说亏损、数又全是正的，是亏了这么多。"""
+        cells = self.cells(line)
+        if _ONLY_LOSS.fullmatch(line.cells.label) and all(figure.value >= 0 for figure in cells.values()):
+            return {where: replace(figure, value=-figure.value) for where, figure in cells.items()}
+        return cells
 
     def _pick(self, lines: Iterable[Line], wanted, *, positive: bool = False) -> dict[Column, Figure]:
         """头一行写着它的。同一份里又有一处写着别的几个月的，也收。"""
@@ -561,6 +576,11 @@ def _near(owned: dict[Column, Figure], whole: Mapping[Column, Figure]) -> dict[C
     far = any(abs(figure.value - whole[where].value) > 0.3 * abs(whole[where].value)
               for where, figure in owned.items() if where in whole)
     return {} if far else owned
+
+
+def _a_sliver(owned: dict[Column, Figure], whole: Mapping[Column, Figure]) -> bool:
+    """还不到净利润的一成：京东头一行「股东的净利润」是夹层权益的股东，不是公司的。"""
+    return all(abs(figure.value) < 0.1 * abs(whole[where].value) for where, figure in owned.items() if where in whole)
 
 
 def _less(revenue: Mapping[Column, Figure], cost: Mapping[Column, Figure]) -> dict[Column, Figure]:

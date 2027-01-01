@@ -230,3 +230,61 @@ Owners of the parent 母公司拥有人：2025年 (176,621)；2024年 7,429
 Non-controlling interests 非控股权益：2025年 10,772；2024年 (57,904)""")
     assert figures(ANNUAL, income) == {
         REVENUE: {12: [1442.29, 1448.38]}, GROSS: {12: [978.21, 1002.14]}, NET: {12: [-176.62, 7.43]}}
+
+
+def _income(*rows: str, heading: str = "综合损益表", name: str = "（截至12月31日止年度，人民币百万元）"):
+    return heading, "\n".join((name, *rows))
+
+
+def test_other_words_for_revenue_and_for_a_loss():
+    """东方甄选写「总营收」，知乎写「净（亏损）╱收入」，小鹏的亏损没写成负数。"""
+    costs = ("管理费用：2025年 5；2024年 5", "所得税开支：2025年 9；2024年 9")
+    school = _income("总营收：2025年 4,392；2024年 6,526", "总营收成本：2025年 (2,988)；2024年 (4,834)", *costs,
+                     "年内溢利：2025年 6；2024年 1,720", "年内溢利及全面收入总额：2025年 6；2024年 1,720",
+                     heading="综合损益及其他全面收入表")
+    assert figures(ANNUAL, school) == {
+        REVENUE: {12: [4392, 6526]}, GROSS: {12: [1404, 1692]}, NET: {12: [6, 1720]}}
+    forum = _income("收入总额：2025年 3,599；2024年 4,199", *costs, "净（亏损）╱收入：2025年 (172)；2024年 (840)")
+    assert figures(ANNUAL, forum) == {REVENUE: {12: [3599, 4199]}, NET: {12: [-172, -840]}}
+    car = _income("收入：2025年 197；2024年 183", *costs, "净亏损：2025年 13；2024年 5")
+    assert figures(ANNUAL, car)[NET] == {12: [-13, -5]}
+
+
+def test_the_discontinued_business_is_not_the_company():
+    rows = ("总营收：2025年 {}；2024年 800", "管理费用：2025年 5；2024年 5", "所得税开支：2025年 9；2024年 9",
+            "年内溢利：2025年 {}；2024年 70")
+    sold = _income(*(row.format(298) for row in rows), heading="综合财务报表附注 › 8. 已终止经营业务")
+    own = _income(*(row.format(600) for row in rows), heading="财务摘要")
+    assert figures(ANNUAL, sold, own)[REVENUE] == {12: [600, 800]}
+
+
+def test_the_year_that_starts_in_the_same_passage_as_the_end_of_the_quarter():
+    """蔚来全年的利润表，头几行和季度那张表的末几行切在一段里。"""
+    def rows(three: str, scale: int) -> list[str]:
+        return [f"收入总额：{three} {197 * scale}", f"管理费用：{three} {5 * scale}",
+                f"所得税开支：{three} {2 * scale}", f"净亏损：{three} ({71 * scale})"]
+    quarter = _income(*rows("2025年12月31日", 1), name="（截至下列日期止三个月，人民币百万元）")
+    shares = "（接上表：截至下列日期止三个月，人民币百万元）\n每股净亏损：2025年12月31日 (3.45)"
+    year = [f"{row}；2024年 {at}" for row, at in zip(rows("2025年", 3), (500, 5, 5, "(200)"), strict=True)]
+    mixed = (quarter[0], f"{shares}\n（截至12月31日止年度，人民币百万元）\n" + "\n".join(year[:2]))
+    rest = (quarter[0], "（接上表：截至12月31日止年度，人民币百万元）\n" + "\n".join(year[2:]))
+    found = figures(ANNUAL, quarter, mixed, rest)
+    assert found[REVENUE][12] == [591, 500] and found[NET][12] == [-213, -200]
+
+
+def test_holders_of_something_else_are_not_the_owners():
+    """京东：「归属于夹层权益股东的净利润」折了行，只剩「股东的净利润」，几百万。零跑只有一行，和全面亏损写在一起。"""
+    head = ("收入：2025年 10,847；2024年 10,462", "管理费用：2025年 5；2024年 5", "所得税开支：2025年 9；2024年 9")
+    shop = _income(*head, "净利润：2025年 2,326；2024年 969", "股东的净利润：2025年 —；2024年 8",
+                   "归属于本公司普通股股东的净利润：2025年 2,417；2024年 1,038")
+    assert figures(ANNUAL, shop)[NET] == {12: [2417, 1038]}
+    car = _income(*head, "本公司权益持有人应占年内亏损及全面亏损总额：2025年 (5,109)；2024年 (2,846)")
+    assert figures(ANNUAL, car)[NET] == {12: [-5109, -2846]}
+
+
+def test_cash_after_interest_and_tax_goes_first():
+    """滴滴：「Cash generated from (used in) operations」还没付利息和税。"""
+    flows = ("财务报表 › 现金流量表", """（Year ended December 31, in millions）
+Cash generated from (used in) operations：2025年 8,508；2024年 4,978
+Net cash flows generated from (used in) operating activities〔经营活动现金流〕：2025年 9,816；2024年 6,455""")
+    assert figures(ANNUAL, flows)[CASH] == {12: [9816, 6455]}
