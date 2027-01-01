@@ -136,7 +136,7 @@ def test_figures_from_a_table_are_told_in_hundred_millions(told, wrong):
 
 
 def test_a_chinese_announcement_is_asked_in_its_own_way(monkeypatch):
-    good = ("白酒卖1,129.25亿元", "2026 年 1 到 9 月的数。直销比批发多，国外只占一点点，经销商少了一些，主要是卖低价酒的。")
+    good = ("白酒卖1,129.25亿元", "2026 年 1 到 9 月的数。直销比批发多，国外只占一点点，经销商少了一些。")
     prompts, found = answered(monkeypatch, good, body=TABLE, called="2026年第三季度主要经营数据")
     assert found == {"title": "白酒卖 1,129.25 亿元", "said": good[1]}
     assert "已经写上「2026年第三季度经营数据：」" in prompts[0] and "美国证监会" not in prompts[0]
