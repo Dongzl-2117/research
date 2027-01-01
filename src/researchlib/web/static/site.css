@@ -1848,7 +1848,7 @@ tbody tr:hover td { background: var(--accent-softer); }
 .brief-minor-text { display: -webkit-box; overflow: hidden; color: var(--ink-2); line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .brief-minor a:hover .brief-minor-text { color: var(--accent); }
 
-/* 概览的先后（12-26）：生意、最近、原文三段，段和段之间比块和块之间空得多。目录在最上面；这一页够宽就挪到右边跟着走。
+/* 概览的先后：作者、生意、最近、原文四段，段和段之间比块和块之间空得多。目录在最上面；这一页够宽就挪到右边跟着走。
    里面几块按主栏的宽排（@container co），不按窗口的宽：右边有没有目录、左边是图标栏还是整条菜单，主栏差两百多。 */
 .co-page { margin-top: 18px; container: co-page / inline-size; }
 .co-cols { display: grid; gap: 26px; }
@@ -1858,8 +1858,8 @@ tbody tr:hover td { background: var(--accent-softer); }
 .co-part .block-head { justify-content: flex-start; margin: 26px 0 8px; }
 .part-h + section > .block-head { margin-top: 0; }
 .block-head h3 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 650; }
-.stance-how { margin: -4px 0 8px; color: var(--ink-4); font-size: 12.5px; }
-.co-part, .co-part h3, .argue { scroll-margin-top: 64px; }
+.part-note { margin: 0 0 10px; color: var(--ink-4); font-size: 12.5px; }
+.co-part, .co-part h3, .argue, .brief, .brief-minor { scroll-margin-top: 64px; }
 /* 换行时不拆开的：人名带篇数、指标带数、日期；标题里逗号隔开的半句，一行放不下就整句落到下一行。 */
 .nobr, .brief-minor-tally .num { white-space: nowrap; }
 .clause { display: inline-block; }
@@ -1868,10 +1868,10 @@ tbody tr:hover td { background: var(--accent-softer); }
 .map-row + .map-row { border-top: 1px solid var(--line-soft); }
 .map-label { margin: 0; padding: 5px 0; color: var(--ink-4); font-size: 13px; line-height: 23px; }
 .map-row ol { margin: 0; padding: 0; list-style: none; }
-.map-row a { display: block; padding: 5px 0; color: var(--ink); font-size: 15px; line-height: 23px; text-wrap: pretty; }
+.map-row a { display: block; padding: 5px 0; color: var(--ink); font-size: 15px; line-height: 23px; }
 .map-row a:hover { color: var(--accent); }
 .map-more { margin-left: 8px; color: var(--ink-4); font-size: 13px; }
-.map-new { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.map-told .nobr, .map-who .num { white-space: nowrap; }
 
 /* 按框架搜、先读这几篇 */
 .frame-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 14px; }
@@ -1893,17 +1893,21 @@ tbody tr:hover td { background: var(--accent-softer); }
 .exits li > a > span { color: var(--ink-3); font-size: 13.5px; }
 .exits li > a:hover b { color: var(--accent); }
 
-/* 主要论点：标题、判断、理由、分歧都摆出来，作者说完跟着公司怎么说、财报里的数；只把原话和出处收起来。 */
+/* 主要论点：标题、判断、理由、分歧都摆出来；作者和公司的原话、财报里的数、出处收起来。 */
 .argue-list { margin: 0; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); list-style: none; }
 .argue { padding: 18px 0 4px; }
 .argue + .argue { border-top: 1px solid var(--line); }
 .argue p { margin: 0; }
-.argue-title { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 18px; font-weight: 600; line-height: 1.5; text-wrap: pretty; }
+.argue-title { margin: 0 0 7px; color: var(--ink); font-family: var(--font-serif); font-size: 18px; font-weight: 600; line-height: 1.5; }
 .argue-said { display: grid; align-content: start; gap: 7px; min-width: 0; }
 .argue-judgment { color: var(--ink); font-size: 15px; line-height: 1.75; }
 .argue-why, .argue-split { color: var(--ink-2); font-size: 14.5px; line-height: 1.75; }
 .argue-why b, .argue-split b, .argue-more b { margin-right: 8px; color: var(--ink-4); font-size: 12px; font-weight: 600; }
-.argue-official { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-width: 0; margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-control); background: var(--bg-sunk); }
+.argue-company a { color: inherit; }
+.argue-company .argue-from { white-space: normal; }
+.argue-company .ref { color: var(--accent-ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.argue-company a:hover { color: var(--accent); }
+.argue-from b { margin-right: 6px !important; color: var(--accent-ink) !important; }
 .argue-proof summary { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 14px; padding: 11px 0; color: var(--ink-4); font-size: 12.5px; cursor: pointer; list-style: none; }
 .argue-proof summary::-webkit-details-marker { display: none; }
 .argue-open { position: relative; flex: none; padding-right: 14px; color: var(--accent-ink); }
@@ -1953,14 +1957,12 @@ tbody tr:hover td { background: var(--accent-softer); }
   .brief-latest a { padding: 0 0 10px; }
   .brief-latest li + li a { padding-top: 10px; }
   .brief-minor a { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 2px 24px; }
-  .brief-minor-text { grid-row: 1 / span 2; grid-column: 2; }
+  .brief-minor-text { grid-row: 1 / span 2; grid-column: 2; align-self: start; }
   .exits li > a, .exits-frame { grid-template-columns: 11em minmax(0, 1fr); align-items: baseline; }
 }
 @container co (min-width: 760px) {
-  .argue { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 0 32px; }
-  .argue.is-alone { grid-template-columns: minmax(0, 1fr); }
-  .argue-official { align-self: start; margin-top: 2px; }
-  .argue-proof { grid-column: 1 / -1; }
+  .argue { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 0 32px; }
+  .argue-proof { grid-column: 2; }
   .argue-list, .brief-list, .exits ul { padding-inline: 20px; }
   .loose ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 32px; }
   .loose li + li { border-top: 0; }
@@ -1968,14 +1970,16 @@ tbody tr:hover td { background: var(--accent-softer); }
   .brief-minor a { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 2px 32px; }
 }
 @container co-page (min-width: 820px) {
-  .co-cols.is-mapped { grid-template-columns: minmax(0, 1fr) 236px; gap: 0 32px; }
+  .co-cols.is-mapped { grid-template-columns: minmax(0, 1fr) 264px; gap: 0 32px; }
   .co-map { position: sticky; top: 24px; order: 2; align-self: start; overflow-y: auto; max-height: calc(100vh - 48px); padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .map-row { grid-template-columns: minmax(0, 1fr); padding: 0 0 12px; }
   .map-row + .map-row { padding-top: 12px; }
-  .map-label { padding: 0 0 2px; font-size: 12.5px; line-height: 20px; }
+  .map-label { padding: 0 0 2px; color: var(--ink-3); font-size: 12.5px; font-weight: 600; line-height: 20px; }
   .map-row a { padding: 4px 0; font-size: 13.5px; line-height: 21px; }
   .map-more { display: none; }
-  .map-new { -webkit-line-clamp: 3; }
+  .map-row .map-who { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .map-who .map-more, .map-under { display: inline; font-size: 12.5px; }
+  .map-under { display: block; margin-left: 0; line-height: 18px; }
 }
 /* 1024 以下顶上「‹ 公司」那一条跟着走，右边的目录让开它。 */
 @media (max-width: 1023px) {

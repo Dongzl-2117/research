@@ -301,10 +301,22 @@ def argued(conn, settings) -> None:
 
 
 def beside_theses(conn, client) -> list[str]:
-    """论点下面摆着的几行。"""
+    """论点「原话和出处」里公司说的那一句、财报里的数。写成「公司说 原话 哪份财报 英文」一行。"""
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="theses"')
     assert "管理层做事踏实值得信任" in block
-    return [plain(line).strip() for line in re.findall(r'<p class="argue-filing">(.+?)</p>', block, re.S)]
+    assert "公司说" not in re.sub(r"<details.+?</details>", "", block, flags=re.S)  # 不在论点外面另占一块
+    found = []
+    lines = r'<li class="argue-company">(.+?)</li>|<p class="argue-filing">(.+?)</p>'
+    for said, filing in re.findall(lines, block, re.S):
+        if filing:
+            found.append(plain(filing).strip())
+            continue
+        words, source, english = re.fullmatch(
+            r'<a [^>]+>(<span.+?</span>)<span class="argue-from"><b>公司说</b>(.+?)</span>(<small.+</small>)?</a>',
+            said, re.S
+        ).groups()
+        found.append(" ".join(plain(one).strip() for one in ("公司说", words, source, english) if one))
+    return found
 
 
 def test_a_thesis_carries_the_one_figure_it_talks_about(conn, settings, client, reports):

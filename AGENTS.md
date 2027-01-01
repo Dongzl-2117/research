@@ -110,7 +110,7 @@
 - 别拿 `article_mentions.depth` 的 `whole` 当「专门讲它」：一篇写到几家，几家都可能是 `whole`。问到的公司是不是这段的主角看 `retrieval.focus_share_factor`。
 - 段落讲没讲机制的分在 `chunk_mechanism`，检索页只查表、不调模型；乘进排序的系数是 `retrieval.MECHANISM_FACTOR`，要退回把四个数改成 1。
 - 判断「讲机制的」看原句那一段的分，对不上算不知道，别拿全篇最高分顶。「先读这几篇」只数写着这家公司的段落，每个来源先取前两篇再截总数。见 [docs/llm.md](docs/llm.md)「公司页上不调模型的几块」。
-- 公司页概览分生意、最近、原文三段，加东西先想归哪一段，见 [docs/llm.md](docs/llm.md)「概览怎么排的」。
+- 公司页概览分作者、生意、最近、原文四段，加东西先想归哪一段，见 [docs/llm.md](docs/llm.md)「概览怎么排的」。
 - 往公司页时间线上加每次请求都算的步骤，先拿上千条判断的公司（苹果、谷歌）量一遍：逐条两两比时打开一页要等十几秒。`tools/quality_eval/company_page_timing.py`。
 - 算法实验台的网站管理入口默认关闭，要接必须装配审核过的所有者认证，不能只开开关或信任代理头。
 

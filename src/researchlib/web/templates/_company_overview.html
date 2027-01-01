@@ -1,15 +1,71 @@
-{# 公司页「概览」，照读的先后分三段：
-   生意：主要论点（作者怎么说、公司自己怎么说、财报里的数挨着摆），再是论点没讲到的「公司自述」；
-   最近：最近一期财报，近半年公司自己登的公告，各位作者最近的判断；
+{# 公司页「概览」，照读的先后分四段：
+   作者：各位作者最近的判断和态度图，排在所有财报数据前面；
+   生意：主要论点（公司自己怎么说、财报里的数收在「原话和出处」里），再是论点没讲到的「公司自述」；
+   最近：最近一期财报，近半年公司自己登的公告；
    原文：先读哪几篇、按框架搜。
    最上面是这一页的目录，宽屏挪到右边、跟着走。没有判断的公司只有公司自述和财报。只排库里已有的，不调模型。 #}
 {% macro meta(item) %}<span class="brief-when"><time class="num">{{ item.date }}</time>{% if item.stance_label %}<span class="stance stance-{{ item.stance }}">{{ item.stance_label }}</span>{% endif %}</span>{% endmacro %}
+{# 目录里标题最后四个字不拆开，免得折行时单剩一个字。 #}
+{% macro kept(title) %}{{ title[:-4] }}<span class="nobr">{{ title[-4:] }}</span>{% endmacro %}
 {# 标题里逗号隔开的半句各包一层：一行放不下时整句换行，不从词中间断开。 #}
 {% macro clauses(title) %}{% set parts = title.split("，") %}{% if parts | length == 1 %}{{ title }}{% else %}{% for part in parts %}<span class="clause">{{ part }}{{ "，" if not loop.last }}</span>{% endfor %}{% endif %}{% endmacro %}
 {% set mapped = theses or told %}
 <div class="co-page"><div class="co-cols{% if mapped %} is-mapped{% endif %}">
 {% if mapped %}{% include "_company_map.html" %}{% endif %}
 <div class="co-main">
+{% if brief.total %}
+<section class="co-part brief-block" id="voices" aria-labelledby="brief-h">
+  <h2 class="part-h" id="brief-h">各位作者怎么看</h2>
+  <p class="part-note">整理出 <span class="num">{{ brief.total }}</span> 条判断{% if views_pending %}，还有 <span class="num">{{ views_pending }}</span> 篇文章没整理{% endif %}{% if brief.charted %}。每根柱是一个月的判断，向上是看好，向下是看淡{% endif %}</p>
+  <div class="brief-list">
+    {% for author in brief.main %}
+    <article class="brief" id="voice-{{ loop.index }}">
+      <div class="brief-who">
+        <header class="brief-head">
+          <h4><a href="{{ author.href }}">{{ author.name }}</a></h4>
+          <p class="brief-span"><span class="num">{{ author.count }}</span> 条{% if author.first %} · <span class="num">{{ author.first[:7] }}</span>{% if author.last[:7] != author.first[:7] %} 至 <span class="num">{{ author.last[:7] }}</span>{% endif %}{% else %} · 日期不详{% endif %}</p>
+        </header>
+        {% if author.chart or author.count > author.latest | length %}
+        <figure class="stance-fig">
+          {% if author.chart %}
+          <div class="stance-plot">
+            {{ author.chart | safe }}
+            <div class="stance-ticks" aria-hidden="true">{% for tick in brief.ticks %}<span style="left: {{ tick.left }}%">{{ tick.label }}</span>{% endfor %}</div>
+          </div>
+          {% endif %}
+          <figcaption class="stance-tally">
+            {% for part in author.tally %}<span><i class="sw sw-{{ part.key }}"></i>{{ part.label }} <b class="num">{{ part.count }}</b></span>{% endfor %}
+          </figcaption>
+        </figure>
+        {% endif %}
+      </div>
+      <div class="brief-said">
+        <ol class="brief-latest">
+          {% for item in author.latest %}
+          <li><a href="{{ item.href }}">{{ meta(item) }}<span class="brief-text">{% if item.via %}{{ item.author }}：{% endif %}{{ item.said }}</span></a></li>
+          {% endfor %}
+        </ol>
+        {% if author.count > author.latest | length %}<p class="brief-more"><a href="{{ author.href }}">看全部 {{ author.count }} 条</a></p>{% endif %}
+      </div>
+    </article>
+    {% endfor %}
+    {% if brief.minor %}
+    <ul class="brief-minor" id="voices-minor" aria-label="其他作者">
+      {% for author in brief.minor %}
+      {% set item = author.latest[0] %}
+      <li>
+        <a href="{{ author.href }}">
+          <span class="brief-minor-name">{{ author.name }}</span>
+          <span class="brief-minor-tally"><span class="num">{{ author.count }}</span> 条{% for part in author.tally %} · {{ part.label }} <span class="num">{{ part.count }}</span>{% endfor %}{% if author.last %} · <span class="nobr">最近 <span class="num">{{ author.last }}</span></span>{% endif %}</span>
+          <span class="brief-minor-text">{% if item.via %}{{ item.author }}：{% endif %}{{ item.said }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
 {% if theses or loose or told %}
 <section class="co-part" id="business" aria-labelledby="business-h">
   <h2 class="part-h" id="business-h">生意</h2>
@@ -27,9 +83,9 @@
   {% if told %}{% include "_company_told.html" %}{% endif %}
 </section>
 {% endif %}
-{% if filing or news or brief.total %}
+{% if filing or news %}
 <section class="co-part" id="lately" aria-labelledby="lately-h">
-  <h2 class="part-h" id="lately-h">{{ "最近" if filing or news or newest else "判断" }}</h2>
+  <h2 class="part-h" id="lately-h">最近</h2>
   {% if filing %}{% include "_filing_brief.html" %}{% endif %}
   {% if news %}
   <section class="lately-news" aria-labelledby="lately-news-h">
@@ -42,62 +98,6 @@
       <li><a href="{{ one.href }}"><time class="num" datetime="{{ one.date }}">{{ one.date }}</time><span class="news-name">{{ one.name }}</span>{% if one.said %}<span class="news-said">{{ one.said }}</span>{% endif %}</a></li>
       {% endfor %}
     </ol>
-  </section>
-  {% endif %}
-  {% if brief.total %}
-  <section class="brief-block" aria-labelledby="brief-h">
-    <div class="block-head">
-      <h3 id="brief-h">各位作者怎么看</h3>
-      <p class="block-note">整理出 <span class="num">{{ brief.total }}</span> 条判断{% if views_pending %}，还有 <span class="num">{{ views_pending }}</span> 篇文章没整理{% endif %}</p>
-    </div>
-    {% if brief.charted %}<p class="stance-how">每根柱是一个月的判断，向上是看好，向下是看淡</p>{% endif %}
-    <div class="brief-list">
-      {% for author in brief.main %}
-      <article class="brief">
-        <div class="brief-who">
-          <header class="brief-head">
-            <h4><a href="{{ author.href }}">{{ author.name }}</a></h4>
-            <p class="brief-span"><span class="num">{{ author.count }}</span> 条{% if author.first %} · <span class="num">{{ author.first[:7] }}</span>{% if author.last[:7] != author.first[:7] %} 至 <span class="num">{{ author.last[:7] }}</span>{% endif %}{% else %} · 日期不详{% endif %}</p>
-          </header>
-          {% if author.chart or author.count > author.latest | length %}
-          <figure class="stance-fig">
-            {% if author.chart %}
-            <div class="stance-plot">
-              {{ author.chart | safe }}
-              <div class="stance-ticks" aria-hidden="true">{% for tick in brief.ticks %}<span style="left: {{ tick.left }}%">{{ tick.label }}</span>{% endfor %}</div>
-            </div>
-            {% endif %}
-            <figcaption class="stance-tally">
-              {% for part in author.tally %}<span><i class="sw sw-{{ part.key }}"></i>{{ part.label }} <b class="num">{{ part.count }}</b></span>{% endfor %}
-            </figcaption>
-          </figure>
-          {% endif %}
-        </div>
-        <div class="brief-said">
-          <ol class="brief-latest">
-            {% for item in author.latest %}
-            <li><a href="{{ item.href }}">{{ meta(item) }}<span class="brief-text">{% if item.via %}{{ item.author }}：{% endif %}{{ item.said }}</span></a></li>
-            {% endfor %}
-          </ol>
-          {% if author.count > author.latest | length %}<p class="brief-more"><a href="{{ author.href }}">看全部 {{ author.count }} 条</a></p>{% endif %}
-        </div>
-      </article>
-      {% endfor %}
-      {% if brief.minor %}
-      <ul class="brief-minor" aria-label="其他作者">
-        {% for author in brief.minor %}
-        {% set item = author.latest[0] %}
-        <li>
-          <a href="{{ author.href }}">
-            <span class="brief-minor-name">{{ author.name }}</span>
-            <span class="brief-minor-tally"><span class="num">{{ author.count }}</span> 条{% for part in author.tally %} · {{ part.label }} <span class="num">{{ part.count }}</span>{% endfor %}{% if author.last %} · 最近 <span class="num">{{ author.last }}</span>{% endif %}</span>
-            <span class="brief-minor-text">{% if item.via %}{{ item.author }}：{% endif %}{{ item.said }}</span>
-          </a>
-        </li>
-        {% endfor %}
-      </ul>
-      {% endif %}
-    </div>
   </section>
   {% endif %}
 </section>

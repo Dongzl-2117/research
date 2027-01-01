@@ -316,17 +316,6 @@ def test_judgments_that_explain_the_business_follow_the_theses():
     assert cb.said(guest)["said"] == "作者认为，补货一个月一次"
 
 
-def test_the_newest_judgment_is_named_at_the_top():
-    """目录里「最近」那一行：近半年里下了判断的最新一条。只带月日，不是今年的写全；半年没人说过的没有这一行。"""
-    def newest(*items, last="2026-11"):
-        return cb.overview(list(items), [], 7, last)["newest"]
-
-    latest = newest(_view(3, "2026-11-20", "neutral"), _view(2, "2026-11-06", "mixed"), _view(1, "2026-10-01", "mixed"))
-    assert (latest["article_id"], latest["when"], latest["said"]) == (2, "11-06", "判断 2")
-    assert newest(_view(2, "2026-12-30", "mixed"), last="2027-01")["when"] == "2026-12-30"
-    assert newest(_view(2, "2026-05-30", "mixed")) is None and newest(_view(2, "日期不详", "mixed")) is None
-
-
 def test_theses_read_from_how_it_earns_to_what_it_is_worth():
     """归论点的模型交回来的先后没有讲究：先摆怎么赚钱，再摆凭什么守得住，在变的随后，估值放最后。"""
     titles = [

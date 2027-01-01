@@ -483,7 +483,9 @@ def test_a_thesis_title_breaks_between_its_halves():
     ]
     html = _env().get_template("_company_overview.html").render(theses=theses, brief={"total": 0})
     halves = '<span class="clause">主店靠早餐赚钱，</span><span class="clause">分店只管引流</span>'
-    assert f'<a href="#thesis-1">{halves}</a>' in html and f'<h4 class="argue-title">{halves}</h4>' in html
-    assert '<a href="#thesis-2">老顾客懒得换一家</a>' in html
+    assert f'<h4 class="argue-title">{halves}</h4>' in html
+    assert '<h4 class="argue-title">老顾客懒得换一家</h4>' in html
+    # 右边目录窄，标题末四个字不拆开，不单剩一个字。
+    assert '<a href="#thesis-2">老顾客懒<span class="nobr">得换一家</span></a>' in html
     # 人名和篇数也不拆成两行。
     assert '<span class="nobr">王小明 <span class="num">3</span> 篇</span>' in html
