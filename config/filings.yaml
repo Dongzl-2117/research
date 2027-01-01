@@ -6,6 +6,7 @@
 #         里设 SEC_CONTACT_EMAIL，没设就跳过这些公司。两地上市的只收一边。
 # code    股票代码。
 # org     网站内部的公司编号（港交所的 stockId、巨潮的 orgId、美国证监会的 CIK）。加公司时怎么查见 docs/filings.md。
+# org_before  换过股票代码的港股，原来那个代码的编号（有赞 2026 年从创业板转到主板，以前的公告挂在 08083 下）。
 # since   年报收哪天以后公告的，不写就用下面的默认。讲生意的话多在年报里，收得早。
 # quarters_since  中报、季报收哪天以后公告的，不写就用下面的默认。持仓和关注的公司收得早一些。
 # year_end 财年最后一个月，不写就是 12。
@@ -52,7 +53,7 @@ companies:
   - {name: 东方甄选, market: hk, code: "01797", org: "219115", year_end: 5}
   - {name: 上美股份, market: hk, code: "02145", org: "1000178602"}
   - {name: 老铺黄金, market: hk, code: "06181", org: "1000226406"}
-  - {name: 有赞, market: hk, code: "06051", org: "1000299849"}
+  - {name: 有赞, market: hk, code: "06051", org: "1000299849", org_before: "5274"}
   - {name: 禾赛科技, market: hk, code: "02525", org: "1000272537"}
   - {name: 华住集团, market: hk, code: "01179", org: "1000057656"}
   - {name: 百胜中国, market: hk, code: "09987", org: "1000055939"}

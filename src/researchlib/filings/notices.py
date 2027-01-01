@@ -17,6 +17,7 @@ from calendar import monthrange
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import product
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlencode, urljoin
@@ -54,6 +55,7 @@ class Company:
     year_end: int = 12
     release: str = ""  # 外国公司没有 10-Q，哪些 6-K 是业绩新闻稿：主文件名字的正则，或者 OPEN
     quarters: date | None = None  # 中报、季报收哪天以后的，不写和年报一样
+    before: str = ""  # 换过股票代码的港股：原来那个代码的 stockId
 
 
 @dataclass(frozen=True)
@@ -123,6 +125,7 @@ def load_companies(path: Path) -> list[Company]:
             year_end=int(item.get("year_end") or 12),
             release=str(item.get("release") or ""),
             quarters=item.get("quarters_since") or raw.get("quarters_since"),
+            before=str(item.get("org_before") or ""),
         )
         if company.market not in MARKETS or not isinstance(company.since, date) or not company.org or (
                 company.quarters and company.quarters < company.since):
@@ -266,10 +269,12 @@ _HK_CATEGORIES = ({"t1code": 10000, "t2Gcode": 3, "t2code": -2}, {"t1code": 4000
 
 
 def _hk_rows(company: Company, get: Get, today: date) -> list[dict]:
+    """category：0 是还在交易的代码，1 是已经摘掉的。有赞 2026 年从创业板转到主板，以前的公告都挂在旧代码下。"""
     rows: list[dict] = []
-    for category in _HK_CATEGORIES:
+    codes = [(company.org, 0)] + [(company.before, 1)] * bool(company.before)
+    for (stock, gone), category in product(codes, _HK_CATEGORIES):
         query = {
-            "sortDir": 0, "sortByOptions": "DateTime", "category": 0, "market": "SEHK", "stockId": company.org,
+            "sortDir": 0, "sortByOptions": "DateTime", "category": gone, "market": "SEHK", "stockId": stock,
             "documentType": -1, "fromDate": company.since.strftime("%Y%m%d"), "toDate": today.strftime("%Y%m%d"),
             "title": "", "searchType": 1, "rowRange": 500, "lang": "ZH", **category,
         }

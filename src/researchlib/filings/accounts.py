@@ -10,6 +10,8 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+from researchlib.filings import NAME_ROW
+
 # 写在题头上，告诉排原文的模型这一段是什么：讲一家公司的账时带上的利润表；问的就是财报时，它自己报的收入和利润。
 STATEMENT = "公司自己的利润表"
 FIGURES = "这一期的主要数字"
@@ -18,8 +20,9 @@ PIECES = 12
 # 利润表的几行。港股、A 股和按美国准则编的叫法不同，银行没有营业成本和毛利。
 _ROWS = {
     "收入": re.compile(r"(?:营业总?|净营业|营运|总|净|净销售)?收[入益](?:总额|净额|合计)?|净?营业总?额(?:总额)?"
+                     r"|总?营收(?:总额)?"
                      r"|(?:来自|源自)?(?:与)?客户合[同约](?:的|之)?收[入益]"),
-    "成本": re.compile(r"总?(?:营业|销售|收入|销货)总?成本(?:总额|合计)?|产品和分销成本"),
+    "成本": re.compile(r"总?(?:营业|销售|收入|销货|营收)总?成本(?:总额|合计)?|产品和分销成本"),
     "毛利": re.compile(r"毛(?:利润?|损|亏)(?:总额)?"),
     "销售": re.compile(r"(?:销售|经销|分销|营销|市场)[^：；]{0,12}(?:费用|开支|行政|推广|营销)"),
     "管理": re.compile(r"管理费用|业务及管理费|[^：；]{0,8}行政[^：；]{0,8}(?:费用|开支)|[^：；]{0,8}一般及行政"),
@@ -30,18 +33,24 @@ _ROWS = {
     "利润": re.compile(
         r"(?:(?!经调整)\S{0,8}(?:拥有人|持有人|股东)应占|归属(?:母公司|于\S{2,12}(?:股东|所有者))的)?"
         r"(?:年内|年度|全年|期内|期间|本年度?|本期间?)?净?(?:利润|溢利|盈利|亏损)"
-        r"(?:以?及(?:其他)?(?:综合|全面)(?:收益|亏损|溢利|开支)?(?:总额)?)?|净亏损收益"),
+        r"(?:以?及(?:其他)?(?:综合|全面)(?:收益|亏损|溢利|开支)?(?:总额)?)?|净亏损收[益入]"),
 }
-_LOSS = re.compile(r"[（(]亏损[）)](?=收益$)")
+_LOSS = re.compile(r"[（(]亏损[）)][╱／/]?(?=收[益入]$)")
+_OR_LOSS = re.compile(r"(?<=净)收[益入]\s?[╱／/]?\s?[（(]净?亏损[）)]$")  # 「净收益╱（亏损）」是利润
 # 英文财报的行名后面配了中文：「Total net sales〔净销售收入合计〕」，看中文的。
 _ADDED = re.compile(r"〔([^〕]+)〕$")
 # 百胜中国：「净利润—包括非控股权益」。
 _WITH_MINORITY = re.compile(r"(?<=利润)[—–－-]+(?:包括|含)(?:非控股|非控制性|少数股东)权益$")
+# 有赞的年报中英文写在一格：「Gross profit 毛利」。英文里写着经调整、某某准则的不动，去掉就成了另一个数。
+_ENGLISH_FIRST = re.compile(
+    r"^(?=[^一-鿿]*(?:revenue|sales|cost|profit|loss|income|tax))(?![^一-鿿]*(?:adjusted|gaap|ifrs|ebit))"
+    r"[a-z][^一-鿿]*\s[“（(]*(?=[一-鿿])", re.I)
 _ORDER = re.compile(r"^(?:[一二三四五六七八九十]{1,3}、|[（(][一二三四五六七八九十]{1,3}[）)]|\d{1,2}[.．、])")
 # 「期内溢利╱（亏损）」「净利润（净亏损以“－”号填列）」「产品研发*」只看主名。
 _ASIDE = re.compile(r"[（(][^（）()]{0,40}[）)]|[╱／/*＊†¹²³⁴⁵⁶⁷⁸⁹⁰⁽⁾]")
-_STATEMENT = re.compile(r"(?:利润|损益|收益|亏损|营运报|经营报|经营状况|经营业绩)表")
-_PARENT = re.compile(r"母公司[^›]{0,6}表")
+_STATEMENT = re.compile(r"(?:利润|损益|收益|全面收入|亏损|营运报|经营报|经营状况|经营业绩)表")
+# 母公司自己的表；附注里单给要卖掉的那块业务列的一张（东方甄选 2022 财年）。
+_PARENT = re.compile(r"母公司[^›]{0,6}表|终止经营")
 _GOES_ON = re.compile(r"^(?:〔第 \d{1,4} 页〕\s*)?（接上表")
 _NEXT_PAGE = re.compile(r"[（(]续[）)]\s*$")
 # 美股有的按周数、按几个季度写：「2026年2月15日止12周」「2026年6月28日止三个季度」。
@@ -58,11 +67,12 @@ def item(line: str) -> str:
         return ""
     if added := _ADDED.search(label):
         label = added[1]
+    label = _ENGLISH_FIRST.sub("", label)
     # 「减:所得税费用」「其中：营业收入」取最后一截；「归属于本公司普通股股东」换了一行才写「的净利润」。
     # 只写「的利润」的，上一行是「除所得税支出之前」，不是净利润。
     name = _ORDER.sub("", re.sub("^的(?=净)", "", re.split(r"[:：]", label)[-1].strip()))
     name = _WITH_MINORITY.sub("", name)
-    return _ASIDE.sub("", _LOSS.sub("亏损", name)).strip()
+    return _ASIDE.sub("", _OR_LOSS.sub("利润", _LOSS.sub("亏损", name))).strip()
 
 
 def rows(text: str) -> set[str]:
@@ -81,6 +91,16 @@ def _a_quarter(text: str) -> bool:
     return _QUARTER.search(text) is not None and _LONGER.search(text) is None
 
 
+def _begins(body: str) -> str:
+    """接着上一张表的一段，里面又起了一张新表的，从新表的表名起；没有新表的是空的。蔚来全年的利润表，头几行和季度那张表
+    的末几行切在一段里。"""
+    if not _GOES_ON.match(body):
+        return body
+    rest = body.split("\n")
+    starts = [at for at, line in enumerate(rest) if NAME_ROW.fullmatch(line) and not line.startswith("（接上表")]
+    return "\n".join(rest[starts[-1]:]) if starts else ""
+
+
 def statement(chunks: list[dict]) -> list[dict]:
     """一份财报的各段（按先后）里，合并利润表是哪几段，从开头到写着净利润的那一段。没有是空的。
 
@@ -90,9 +110,10 @@ def statement(chunks: list[dict]) -> list[dict]:
     best: tuple[float, list[dict]] = (0, [])
     for at, first in enumerate(chunks):
         heading = first["heading"] or ""
-        if _GOES_ON.match(first["body"]) or _NEXT_PAGE.search(heading) or _PARENT.search(heading):
+        body = _begins(first["body"])
+        if not body or _NEXT_PAGE.search(heading) or _PARENT.search(heading):
             continue
-        run, found = [first], rows(first["body"])
+        run, found = [first], rows(body)
         for later in chunks[at + 1:at + PIECES]:
             following = _NEXT_PAGE.sub("", later["heading"] or "") == heading != later["heading"]
             if {"税", "利润"} <= found or not (following or _GOES_ON.match(later["body"])):
@@ -100,7 +121,7 @@ def statement(chunks: list[dict]) -> list[dict]:
             run.append(later)
             found |= rows(later["body"])
         named = _named(heading)
-        score = len(found) + 2 * named - 2 * _a_quarter(first["body"]) + 0.5 * heading.startswith("财务报表 ›")
+        score = len(found) + 2 * named - 2 * _a_quarter(body) + 0.5 * heading.startswith("财务报表 ›")
         if "利润" in found and len(found) + named >= 4 and score > best[0]:
             best = (score, run)
     return best[1]
@@ -126,7 +147,7 @@ _OWNERS = re.compile(
 _TOLD = {"收入": 2, "毛利": 1, "经营利润": 1, "利润": 2}
 _OPERATING = re.compile(r"(?:经营|营业|营运)(?:业务)?(?:利润|溢利|盈利|亏损)")
 _KIND = re.compile(
-    r"收[入益]|营业总?额|成本|毛利|利润|溢利|盈利|亏损|股东|[持拥]有人|所有者|应占|归属|税|attributable", re.I)
+    r"收[入益]|营收|营业总?额|成本|毛利|利润|溢利|盈利|亏损|股东|[持拥]有人|所有者|应占|归属|税|attributable", re.I)
 _THIS_PERIOD = re.compile("本报告期|年初至")  # A 股的季报头一格是这一季的，利润表上只有年初到现在的
 # 照美国准则编的，联营公司的损益写在税后：「扣除所得税及权益法核算的投资损益前的利润」。
 _BEFORE_TAX = re.compile(r"利润总额|(?:除?(?:所得)?税前|扣?除(?:所得)?税[^：]{0,30}前)的?(?:利润|溢利|盈利|亏损)")

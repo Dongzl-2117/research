@@ -267,7 +267,7 @@ def test_the_first_nine_months_stacked_under_the_quarter():
                                                 ["First Nine Months 2026", "First Nine Months 2025"]]
 
 
-def _year_page(focus: str, *heads: str, text: str = LONG) -> bytes:
+def _year_page(focus: str, *heads: str) -> bytes:
     """2026 年 1 月 31 日结束的一年。focus：文件自己填的财年；heads：列名。"""
     spans = (("y1", "2025-02-02", "2026-01-31"), ("y0", "2024-02-04", "2025-02-01"))
     contexts = "".join(
@@ -279,7 +279,7 @@ def _year_page(focus: str, *heads: str, text: str = LONG) -> bytes:
                                             ("Net income", "NetIncomeLoss", "1,400", "1,250")], periods=("y1", "y0"))
     return (f'<html><body><div style="display:none"><ix:header><ix:hidden>{said}</ix:hidden><ix:resources>{contexts}'
             '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit></ix:resources></ix:header>'
-            f"</div>{_b('Results')}{_p(text)}{table}</body></html>").encode()
+            f"</div>{_b('Results')}{_p(LONG)}{table}</body></html>").encode()
 
 
 @pytest.mark.parametrize("focus, heads, called", [
@@ -292,12 +292,13 @@ def test_the_fiscal_year_is_what_the_company_calls_it(focus, heads, called):
     assert (result.fiscal, result.dated[1]) == (called, 0)
 
 
-def test_a_wrong_fiscal_year_on_the_cover_is_read_against_the_text():
-    """丰田：列名都写着月日，封面标的财年早一年，正文自己说的是结束那一年。"""
-    heads = ("Year ended January 31, 2026", "Year ended February 1, 2025")
-    said = "Sales rose in fiscal 2026 from fiscal 2025. Costs fell in fiscal 2026. " * 6
-    assert convert_web(_year_page("2025", *heads, text=said), whole=True).fiscal == 2026
-    assert convert_web(_year_page("2025", *heads), whole=True).fiscal == 2025
+def test_the_period_reported_is_the_one_on_the_cover():
+    """丰田 2025 年 3 月那份，标着上一年的数比这一年的多，不能按多的算。"""
+    older = _b("Balances") + sec_pages.figures(["2025"], [("Net sales", "Revenues", "5,263")] * 3, periods=("y0",))
+    page = _year_page("2026", "2026", "2025").replace(b"</body>", older.encode() + b"</body>")
+    cover = b'<ix:nonNumeric name="dei:DocumentPeriodEndDate" contextRef="y1">January 31, 2026</ix:nonNumeric>'
+    assert convert_web(page, whole=True).fiscal == 2025
+    assert convert_web(page.replace(b"<ix:hidden>", b"<ix:hidden>" + cover), whole=True).fiscal == 2026
 
 
 # ---- 标题和章节 ------------------------------------------------------------------------------
