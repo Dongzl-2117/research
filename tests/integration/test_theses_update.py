@@ -6,10 +6,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from researchlib import health, theses, theses_spend
-from researchlib.filings import on_theses
+from researchlib.filings import FORMAT, on_theses
+from researchlib.filings.library import store
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.llm import EMPTY_CONTENT_MAX_TOKENS, EmptyReply, LLMError
+from researchlib.mentions import CompanyMatcher, load_company_rows
 from researchlib.sources import load_sources
 from researchlib.views import PROMPT_VERSION
 
@@ -165,6 +167,32 @@ def test_what_no_longer_holds_is_rewritten_down_to_the_title(conn, settings, map
 def _company_words(conn, company_id: int) -> dict | None:
     return conn.execute(
         "SELECT * FROM thesis_words WHERE company_id = %s ORDER BY id DESC LIMIT 1", (company_id,)).fetchone()
+
+
+def test_what_the_company_announced_is_shown_and_corrects_a_stale_claim(conn, settings, mapped, monkeypatch):
+    ids, by_id = mapped
+    company = _company(conn)
+    _add(conn, settings, NEW)
+    asked = _answer(monkeypatch, {"no": 1, "company": True,
+                                  "judgment": "出厂价 2026 年 11 月起涨到 1,500 元，茅台有提价权",
+                                  "changes": "贵州茅台 2026 年 11 月公告写涨到 1,500 元"})
+    theses.update(conn, settings, company, by_id)
+    assert "公司自己登的" not in asked[0]  # 库里没有它的公告、财报：照旧，也不许单凭公司的话改
+    assert "1,500" not in json.dumps(theses.stored(conn, company["id"])["theses"], ensure_ascii=False)
+    for name, days, title, lead in (
+        ("a1", 10, "贵州茅台公告（2026年11月1日，飞天茅台出厂价涨到 1,500 元）", "原来是 1,169 元。"),
+        ("a2", 12, "贵州茅台公告（2026年10月30日）", "还没写上标题的。"),
+        ("a3", 300, "贵州茅台公告（2026年1月5日，换了董事长）", "早过半年的。"),
+    ):
+        store(conn, "company-disclosures", CompanyMatcher(load_company_rows(conn)), external_id=name, title=title,
+              published_at=NOW - timedelta(days=days), body_md=f"{lead}正文没有带给它的一句。",
+              meta={"format": FORMAT, "paper": "update", "company": COMPANY, "lead": lead, "url": "https://example.org/a"})
+    conn.commit()
+    theses.update(conn, settings, company, by_id)
+    told = asked[1].split("公司自己登的：\n")[1]
+    assert "出厂价涨到 1,500 元）：原来是 1,169 元" in told and told.count("\n") == 0
+    now = theses.stored(conn, company["id"])["theses"]
+    assert "1,500" in now[0]["judgment"] and now[0]["for"] == [ids["o1"], ids["o2"]]
 
 
 def test_what_the_company_said_goes_when_the_claim_above_it_changes(conn, settings, mapped, monkeypatch):
