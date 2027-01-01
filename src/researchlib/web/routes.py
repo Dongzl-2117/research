@@ -77,7 +77,7 @@ from researchlib.translate.display import (
     join_split_paragraphs,
 )
 from researchlib.translate.remote_media import bilingual_sources
-from researchlib.views import after_report, format_recent_company_views, quote_repeats, same_period
+from researchlib.views import STANCE_LABELS, after_report, quote_repeats, same_period
 from researchlib.views import count_pending as count_view_pending
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
@@ -511,7 +511,36 @@ def _decorate(conn, cards: list[dict]) -> list[dict]:
 
 def _feed_days(conn, rows, by_id, settings):
     cards = [_card(row, by_id[row["source_id"]], settings, zone=FEED_ZONE) for row in rows]
-    return group_days(order_cards(_decorate(conn, cards)))
+    return group_days(order_cards(_mark_stances(conn, _decorate(conn, cards), by_id)))
+
+
+# 一张卡片最多带几家公司的判断。年度回顾这种一篇点评十几家的，全列出来比摘要还长。
+STANCES_PER_CARD = 8
+
+
+def _mark_stances(conn, cards: list[dict], by_id) -> list[dict]:
+    """时间线的卡片：作者在这一篇里对哪家公司下了判断，公司标签后面写上态度，排在只是谈到的公司前面。
+
+    11-10 起首页右边有一栏「最近观点」，列的就是左边头两三篇文章里的判断，同一件事说两遍，2027-01-01 撤掉，
+    态度挪到文章自己身上。要按公司看最近一条判断，在公司列表。
+    """
+    found = queries.article_stances(conn, [card["id"] for card in cards])
+    for card in cards:
+        rows = found.get(card["id"], [])[:STANCES_PER_CARD]
+        if not rows:
+            continue
+        depths = {tag["id"]: tag["depth"] for tag in card["tags"]}
+        judged = []
+        for row in rows:
+            said = speakers.credit(row, by_id[row["source_id"]])
+            judged.append({
+                "id": row["company_id"], "name": row["name_zh"], "depth": depths.get(row["company_id"], ""),
+                "stance": row["stance"], "stance_label": STANCE_LABELS[row["stance"]],
+                "author": said["author"], "judgment": said["judgment"],
+            })
+        shown = {row["company_id"] for row in found[card["id"]]}
+        card["tags"] = judged + [tag for tag in card["tags"] if tag["id"] not in shown]
+    return cards
 
 
 def _query_string(**params) -> str:
@@ -602,11 +631,6 @@ def home(request: Request):
                 queries.last_imports(conn, [source.id for source in watched]),
                 settings.display_timezone,
             )
-        holdings = []
-        if not chosen and plan["page"] == 1:
-            by_source = _source_map(sources)
-            rows = queries.recent_viewed_companies(conn, list(by_source))
-            holdings = format_recent_company_views(rows, by_source, settings)
     if chosen:
         heading = by_id[chosen].name
         empty = "这个来源还没有文章。"
@@ -630,7 +654,6 @@ def home(request: Request):
             "dated_days": counts["days"],
             "undated": counts["undated"],
             "sample_banner": banner,
-            "holdings": holdings,
             "stale": stale,
         },
     )

@@ -687,6 +687,26 @@ def test_what_was_sold_in_a_quarter_without_a_report(conn, settings):
     assert list(dict.fromkeys(one.title for one in read))[:2] == [third, half]
 
 
+def test_what_a_company_announced_is_shown_when_asked_about_it(conn, settings):
+    """「新 CEO 是谁」：标题写着这件事的那份公告，从说这件事的那一句摆起，更新的公告说的是别的事，不拿来顶。"""
+    chief = _notice(conn, datetime(2026, 3, 2, tzinfo=UTC), "委任首席执行官", "兹提述本公司早前的公告。",
+                    "董事会欣然宣布，李小红已获委任为本公司的首席执行官，自四月一日起生效。")
+    deal = _notice(conn, datetime(2026, 5, 6, tzinfo=UTC), "收购某某影业", "本公司今日宣布以 8 亿元收购某某影业。")
+    _notice(conn, datetime(2026, 6, 1, tzinfo=UTC), "董事会会议召开日期", "董事会将于六月十日开会。")
+    conn.commit()
+    sources = enabled_sources(load_sources(settings.sources_path))
+    scope, official = Scope(source_ids=[one.id for one in sources]), retrieval.official_ids(sources)
+
+    def told(words: str) -> list:
+        query = retrieval.analyze(conn, words, sources, company_rows=load_company_rows(conn))
+        return retrieval.in_its_words(conn, query, scope, official) or []
+
+    first, = told("泡泡玛特新CEO是谁")
+    assert first.title == chief and first.leads and first.near.startswith("董事会欣然宣布，李小红")
+    assert [one.title for one in told("泡泡玛特收购某某影业")] == [deal]
+    assert not {chief, deal} & {one.title for one in told("泡泡玛特怎么做影业")}
+
+
 def test_a_plain_search_lists_one_announcement_a_company(conn, settings):
     """没说要看财报的：公司的文件一共三份，连着几季的公告写法一样，只留一份，不把财报挤走。"""
     half = _reported(conn, "2026年中期", datetime(2026, 8, 20, tzinfo=UTC), "172")

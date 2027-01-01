@@ -21,43 +21,15 @@ def _env():
     return env
 
 
-def test_home_recent_views_open_on_demand_with_attributed_judgment():
-    html = _env().get_template("home.html").render(
-        title="按天",
-        canonical="https://investment.zldong.com/",
-        public_host="investment.zldong.com",
-        query="",
-        nav="archive",
-        sample_banner=False,
-        sources=[],
-        active_source="",
-        stale=[],
-        holdings=[
-            {
-                "id": 1,
-                "name": "腾讯",
-                "recent": 5,
-                "stance": "positive", "stance_label": "看好",
-                "author": "王小明", "date": "2024-10-19",
-                "article_id": 9, "chunk": 0, "judgment": "视频号广告库存还能抬。",
-            }
-        ],
-        days=[],
-        day_scope="",
-        empty="还没有文章。",
-        page=1,
-        pages=1,
-        total=0,
-        dated_days=0,
-        undated=0,
-    )
-    assert '<details class="card holdings-now" aria-label="最近观点">' in html
-    assert '<summary class="recent-views-toggle">' in html
-    assert 'href="/companies">查看全部公司</a>' in html
-    assert "research-recent-views-narrow" in html
-    assert "腾讯" in html and "看好" in html and "近 30 天深入提及 5 篇" in html
-    assert "王小明 · 2024-10-19" in html
-    assert 'href="/articles/9?chunk=0">视频号广告库存还能抬。</a>' in html
+def test_feed_card_writes_the_stance_on_the_company_tag():
+    template = _env().from_string('{% from "_feed.html" import card %}{{ card(item) }}')
+    html = template.render(item={"id": 9, "title": "广告库存", "author": "王小明", "tags": [
+        {"id": 1, "name": "腾讯", "depth": "title", "stance": "positive", "stance_label": "看好",
+         "author": "王小明", "judgment": '说"还能抬"'},
+        {"id": 2, "name": "美团", "depth": "whole"},
+    ]})
+    assert 'title="王小明：说&#34;还能抬&#34;">腾讯<span class="tag-stance stance-positive">看好</span></a>' in html
+    assert '<a class="tag depth-whole" href="/companies/2">美团</a>' in html
 
 
 class _NavSource:
@@ -474,7 +446,7 @@ def test_the_pages_for_the_browser_checks_can_still_be_made(tmp_path, name, page
 
 
 def test_a_thesis_title_breaks_between_its_halves():
-    """标题里逗号隔开的半句各包一层，手机上一行放不下就整句落到下一行；没有逗号的照原样。字一个不变。"""
+    """标题里逗号隔开的半句各包一层，手机上一行放不下就整句落到下一行；没有逗号的末四个字不拆开。字一个不变。"""
     side = {"count": 0, "authors": []}
     theses = [
         {"title": title, "for": {"count": 1, "authors": [("王小明", 3)]}, "against": side, "mixed": side,
@@ -483,7 +455,7 @@ def test_a_thesis_title_breaks_between_its_halves():
     ]
     html = _env().get_template("_company_overview.html").render(theses=theses, brief={"total": 0})
     halves = '<span class="clause">主店靠早餐赚钱，</span><span class="clause">分店只管引流</span>'
-    assert f'<a href="#thesis-1">{halves}</a>' in html and f'<h4 class="argue-title">{halves}</h4>' in html
-    assert '<a href="#thesis-2">老顾客懒得换一家</a>' in html
+    assert f'<h4 class="argue-title">{halves}</h4>' in html
+    assert '<h4 class="argue-title">老顾客懒<span class="nobr">得换一家</span></h4>' in html
     # 人名和篇数也不拆成两行。
     assert '<span class="nobr">王小明 <span class="num">3</span> 篇</span>' in html

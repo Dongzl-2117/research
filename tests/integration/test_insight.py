@@ -105,15 +105,13 @@ def test_theses_views_home_and_same_period(conn, settings, monkeypatch):
     assert theses_mod.build(conn, settings, company, sources_by_id) == 1
     assert not theses_mod.needs_build(conn, company["id"], sources_by_id, settings)
     with TestClient(create_app(settings)) as client:
-        # 概览：主要论点在前，理由不用点开，各位作者怎么看在后；只有一篇的论点不出现。
+        # 概览：各位作者怎么看在最前，再是主要论点，理由不用点开；只有一篇的论点不出现。
         page = client.get(f"/companies/{company['id']}").text
         block = page.split('id="theses"', 1)[1].split("</section>", 1)[0]
-        assert "视频号广告库存" in block and "加载率还能抬" in block.split("<details", 1)[0]
+        assert '视频号<span class="nobr">广告库存</span>' in block and "加载率还能抬" in block.split("<details", 1)[0]
         assert "游戏版号恢复" not in block
-        assert page.index('id="theses"') < page.index("各位作者怎么看") < page.index('id="sources"')
-        # 最上面的目录列着论点的标题，点了跳到那一条。
-        listed = page.split('class="co-map"', 1)[1].split("</nav>", 1)[0]
-        assert '<a href="#thesis-1">视频号广告库存</a>' in listed and 'id="thesis-1"' in block
+        assert page.index("各位作者怎么看") < page.index('id="theses"') < page.index('id="sources"')
+        assert 'id="thesis-1"' in block
         # 论点点开的出处写文章标题，不写编号；链到只看这条论点的判断。
         assert f'href="/companies/{company["id"]}?tab=views&amp;thesis=t1"' in page
         only = client.get(f"/companies/{company['id']}", params={"tab": "views", "thesis": "t1"}).text
@@ -136,11 +134,10 @@ def test_theses_views_home_and_same_period(conn, settings, monkeypatch):
         # 判断一页不筛时仍能看到没进论点的那篇。
         everything = client.get(f"/companies/{company['id']}", params={"tab": "views"}).text
         assert "zx/t4 的判断" in everything.split('id="views"', 1)[1]
-        # 首页最近观点：按观点时间排，不写「持仓近况」。
+        # 首页：态度写在文章自己的公司标签上，不另开一栏重复时间线。
         home = client.get("/").text
-        assert "最近观点" in home and "持仓近况" not in home
-        assert "holdings-row" in home and "近 30 天" in home and "zx/t4 的判断" in home
-        assert home.find("最近观点") < home.find('class="feed"')
+        assert "最近观点" not in home and "持仓近况" not in home
+        assert "zx/t4 的判断" in home.split('class="feed"', 1)[1] and 'class="tag-stance' in home
         # 文章页：同期别的作者怎么看，不列自己。
         article = client.get(f"/articles/{ids['mp/t1']}").text
         assert "同期别人怎么看" in article and "cf/t2 的判断" in article and "mp/t1 的判断" not in article

@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import secrets
@@ -42,7 +43,7 @@ from researchlib import (
     rerank,
     speakers,
 )
-from researchlib.filings import on_request, plain, series
+from researchlib.filings import UPDATE, on_request, plain, series
 from researchlib.filings.topic import Groups, answered, footnote, mentions, written
 from researchlib.financial_evidence import numeric_signature
 from researchlib.llm import llm_configured
@@ -454,6 +455,10 @@ def _with_its_words(
     said = {fragment.article_id for fragment in own}
     others = [one for one in laid if one[0].article_id not in said]
     after_authors = 0 if own and own[0].leads else AFTER
+    if own and (series(own[0].title) or ("", ""))[1] == UPDATE:
+        # 问的那份公告本来就排得更靠前的，不往后挪：「雷军增持小米」作者没写，头一段就是它。
+        before = itertools.takewhile(lambda one: one[0].article_id != own[0].article_id, laid)
+        after_authors = min(after_authors, sum(one[0].source_id not in official for one in before))
     ahead = [one for one in others if not any(_kind(one[0])) and one[0].source_id not in official][:after_authors]
     room = OFFICIAL_ON_A_PAGE - len(own)
     after = []
