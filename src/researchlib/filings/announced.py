@@ -43,7 +43,8 @@ EVENTS = (
     _event("回购", "回购|购回", alone=True, in_books=True),
     _event("分红|派息|股息", "股息|分红", alone=True, in_books=True),
     _event("拆股|一股拆", "一股拆", alone=True),
-    _event("增发|发债|可转债|优先股|发.{0,2}股票", "增发|可转债|可转换|优先股", alone=True),
+    _event("增发|发.{0,2}股票", "增发", alone=True),
+    _event("发债|可转债|优先股", "增发|可转债|可转换|优先股", alone=True),
     _event("捐", "捐", alone=True),
     _event("被?裁[员了掉]", "(?<![总制])裁|遣散", alone=True),
     _event("关店|闭店|关了", "关店|关掉", alone=True),
@@ -172,9 +173,9 @@ def find(said: str, groups: Sequence[Sequence[str]], papers: Iterable[dict], *, 
             whole := f"{what}{paper.get('lead') or ''}") and event.told.search(whole if event.deep else what)
             and _written(words, whole)]
         if match:
-            # 标题用的就是读者那个词的先用：「谷歌增发股票」有一份写「增发」，更新的一份写「优先股发行完成」。
-            verb, much = event.asked.search(said)[0], _MONEY.search(said)
-            paper, _what = max(match, key=lambda one: (verb in one[1], bool(much and _SUM.search(one[1]))))
+            # 问多少的，标题写着多少的先用，再看新旧：「星巴克中国卖了多少钱」要的是作价那份，更新的一份写的是交割。
+            much = _MONEY.search(said)
+            paper, _what = max(match, key=lambda one: bool(much and _SUM.search(one[1])))
             return Found(paper["id"], bool(_MONEY_OR_DAY.search(said)) and not why, event.told, tuple(words))
     return None
 
