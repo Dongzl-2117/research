@@ -131,6 +131,89 @@ SEEDS: tuple[CompanySeed, ...] = (
     _company("601127.SH", "赛力斯", "Seres", "A", "问界"),
     _company("002460.SZ", "赣锋锂业", "Ganfeng Lithium", "A", "赣锋"),
     _company("300014.SZ", "亿纬锂能", "EVE Energy", "A", "亿纬"),
+    # 2027-01-01 按 tools/company_gaps.py 数出来的补（收哪些、不收哪些见 docs/mentions.md「2027-01-01 补的公司」）。
+    # 代码是平常英文词的美股写成「SHOP.US」，不然每篇写着 shop、spot、race 的英文文章都会挂上。
+    _company(None, "华为", "Huawei", "PRIVATE"),
+    _company(None, "OpenAI", "OpenAI", "PRIVATE", "ChatGPT"),
+    _company("ANT.US", "Anthropic", "Anthropic", "US", "Claude"),
+    _company(None, "DeepSeek", "DeepSeek", "PRIVATE", "深度求索"),
+    _company(None, "月之暗面", "Moonshot AI", "PRIVATE", "Kimi"),
+    _company("02513.HK", "智谱", "Zhipu", "HK", "智谱AI", "智谱华章"),
+    _company("00100.HK", "MiniMax", "MiniMax", "HK", "稀宇科技"),
+    _company(None, "Manus", "Manus", "PRIVATE"),
+    _company("SPCX", "SpaceX", "SpaceX", "US"),
+    _company("DIDIY", "滴滴", "DiDi", "US", "滴滴出行", "滴滴打车"),
+    _company("UBER", "Uber", "Uber", "US", "优步"),
+    _company(None, "小红书", "Xiaohongshu", "PRIVATE", "RedNote"),
+    _company("02390.HK", "知乎", "Zhihu", "HK", "ZH.US"),
+    _company("09898.HK", "微博", "Weibo", "HK", "新浪微博", "WB.US"),
+    _company("00625.HK", "SHEIN", "SHEIN", "HK", "希音"),
+    _company("VIPS.US", "唯品会", "Vipshop", "US"),
+    _company("01797.HK", "东方甄选", "East Buy", "HK"),
+    _company("06051.HK", "有赞", "Youzan", "HK"),
+    _company(None, "蚂蚁集团", "Ant Group", "PRIVATE", "蚂蚁金服", "蚂蚁"),
+    _company("ABNB", "Airbnb", "Airbnb", "US", "爱彼迎"),
+    _company("SPOT.US", "Spotify", "Spotify", "US"),
+    _company("SHOP.US", "Shopify", "Shopify", "US"),
+    _company(None, "Stripe", "Stripe", "PRIVATE"),
+    _company("FIG.US", "Figma", "Figma", "US"),
+    _company("ORCL", "甲骨文", "Oracle", "US"),
+    _company("IBM", "IBM", "IBM", "US"),
+    _company("ARM.US", "Arm", "Arm", "US", "ARM", "安谋"),
+    _company("MU.US", "美光科技", "Micron", "US", "美光"),
+    _company(None, "三星电子", "Samsung", "OTHER", "三星"),
+    _company(None, "软银", "SoftBank", "OTHER"),
+    _company(None, "任天堂", "Nintendo", "OTHER"),
+    _company("09660.HK", "地平线", "Horizon Robotics", "HK", "地平线机器人"),
+    _company("02525.HK", "禾赛科技", "Hesai", "HK", "禾赛", "HSAI"),
+    _company("688836.SH", "宇树科技", "Unitree", "A", "宇树"),
+    _company(None, "大疆", "DJI", "PRIVATE", "大疆创新"),
+    _company("688775.SH", "影石创新", "Insta360", "A", "影石"),
+    _company("300866.SZ", "安克创新", "Anker", "A", "安克", "00668.HK"),
+    _company(None, "追觅科技", "Dreame", "PRIVATE", "追觅"),
+    _company(None, "荣耀", "HONOR", "PRIVATE", "荣耀手机"),
+    _company(None, "OPPO", "OPPO", "PRIVATE"),
+    _company(None, "vivo", "vivo", "PRIVATE"),
+    _company("00175.HK", "吉利汽车", "Geely", "HK", "吉利", "吉利集团", "吉利控股"),
+    _company("09863.HK", "零跑汽车", "Leapmotor", "HK", "零跑"),
+    _company("09973.HK", "奇瑞汽车", "Chery", "HK", "奇瑞"),
+    _company("601238.SH", "广汽集团", "GAC", "A", "广汽", "02238.HK"),
+    _company("600104.SH", "上汽集团", "SAIC", "A", "上汽"),
+    _company("TM.US", "丰田", "Toyota", "US", "丰田汽车"),
+    _company(None, "大众汽车", "Volkswagen", "OTHER", "大众集团", "上汽大众", "大众中国"),
+    _company(None, "宝马", "BMW", "OTHER", "宝马集团"),
+    _company(None, "奔驰", "Mercedes-Benz", "OTHER", "梅赛德斯", "Mercedes"),
+    _company(None, "保时捷", "Porsche", "OTHER"),
+    _company("RACE.US", "法拉利", "Ferrari", "US"),
+    _company("LKNCY", "瑞幸咖啡", "Luckin", "US", "瑞幸", "Luckin Coffee"),
+    _company(None, "库迪咖啡", "Cotti", "PRIVATE", "库迪", "Cotti Coffee"),
+    _company("02097.HK", "蜜雪冰城", "MIXUE", "HK", "蜜雪集团", "蜜雪"),
+    _company("01364.HK", "古茗", "Guming", "HK"),
+    _company(None, "喜茶", "HEYTEA", "PRIVATE"),
+    _company("CHA.US", "霸王茶姬", "CHAGEE", "US", "茶姬"),
+    _company("MCD", "麦当劳", "McDonald's", "US", "金拱门"),
+    _company("09987.HK", "百胜中国", "Yum China", "HK", "百胜", "YUMC"),
+    _company("06862.HK", "海底捞", "Haidilao", "HK"),
+    _company(None, "元气森林", "Genki Forest", "PRIVATE"),
+    _company("605499.SH", "东鹏饮料", "Eastroc Beverage", "A", "东鹏特饮", "东鹏", "09980.HK"),
+    _company(None, "娃哈哈", "Wahaha", "PRIVATE", "哇哈哈"),
+    _company("09896.HK", "名创优品", "MINISO", "HK", "名创", "MNSO"),
+    _company("06181.HK", "老铺黄金", "Laopu Gold", "HK", "老铺"),
+    _company(None, "优衣库", "UNIQLO", "OTHER", "迅销", "Fast Retailing"),
+    _company("LULU.US", "lululemon", "lululemon", "US", "露露乐蒙"),
+    _company(None, "爱马仕", "Hermès", "OTHER"),
+    _company("YSG", "逸仙电商", "Yatsen", "US", "逸仙", "完美日记"),
+    _company("02145.HK", "上美股份", "Chicmax", "HK", "韩束"),
+    _company("601933.SH", "永辉超市", "Yonghui", "A", "永辉"),
+    _company(None, "胖东来", "Pangdonglai", "PRIVATE"),
+    _company(None, "奥乐齐", "ALDI", "PRIVATE", "阿尔迪"),
+    _company("01768.HK", "鸣鸣很忙", "Busy Ming", "HK", "零食很忙", "赵一鸣零食"),
+    _company("02411.HK", "百果园", "Pagoda", "HK"),
+    _company("01519.HK", "极兔速递", "J&T Express", "HK", "极兔"),
+    _company("ATAT", "亚朵", "Atour", "US", "亚朵集团"),
+    _company("01179.HK", "华住集团", "H World", "HK", "华住", "HTHT"),
+    _company("000002.SZ", "万科", "Vanke", "A", "万科A", "02202.HK", "万科地产"),
+    _company(None, "恒大", "Evergrande", "PRIVATE", "中国恒大", "恒大集团", "恒大地产"),
 )
 
 
@@ -363,20 +446,128 @@ ALIAS_RULES: dict[str, dict] = {
         # 「奔腾势头」。
         "exclude": [r"[奔升飞欢沸蒸热]腾势"],
     },
+    # 2027-01-01 补的公司。两个字的名字和旁边的字凑成别的词的，多半是从搜索那张名单（brands.MIXED）搬来的。
+    "华为": {
+        "exclude": [r"升华为", r"华为(?:人民|难)"],
+    },
+    "Anthropic": {
+        # 人名：克劳德·莫奈、香农。
+        "exclude": [r"(?:Jean[- ]|Van )Claude", r"Claude (?:Shannon|Monet|Debussy|Lemieux)"],
+    },
+    "滴滴": {
+        "exclude": [r"点滴滴", r"滴滴答", r"滴滴滴+"],
+    },
+    "微博": {
+        # 发在微博上的一句话，不是在讲微博这门生意。
+        "exclude": [
+            r"(?:发|条|其|的|个人|官方|在|转发|刷|开通)微博(?!的|广告|收入|财报|用户|股价|公司)",
+            r"微博(?:上|账号|称|表示|发文|发布|发帖|截图|链接|网友|认证|正文|热搜)", r"@\S{1,12}微博",
+        ],
+    },
+    "小红书": {
+        "exclude": [r"小红书(?:号|账号|链接|截图|同名)", r"来自小红书|来源[:：]\s?小红书"],
+    },
+    "有赞": {
+        "exclude": [r"[没只所还国]有赞", r"有赞[助同赏美扬许叹誉]"],
+    },
+    "蚂蚁集团": {
+        "needs": {
+            "蚂蚁": [
+                "支付宝", "花呗", "借呗", "余额宝", "芝麻信用", "网商银行", "阿里", "井贤栋", "韩歆毅", "灵波", "阿福",
+            ],
+        },
+        "exclude": [r"蚂蚁(?:搬家|上树|窝|森林|庄园|军团|雄兵)", r"[只群小白红]蚂蚁"],
+    },
+    "甲骨文": {
+        "exclude": [r"甲骨文(?:字|研究|发现|出土|里的|中的|拓片)", r"殷墟甲骨文", r"Oracle of (?:Omaha|Delphi)"],
+    },
+    "三星电子": {
+        "exclude": [
+            r"三星(?:堆|级|酒店|餐厅|推荐|好评|米其林)", r"(?:米其林|福禄寿|林)三星",
+        ],
+    },
+    "地平线": {
+        # 「海平线」「地平线上」是景色。
+        "needs": {
+            "地平线": [
+                "余凯", "征程", "智驾", "智能驾驶", "自动驾驶", "辅助驾驶", "芯片", "车企", "Mobileye", "Momenta",
+            ],
+        },
+        "exclude": [r"地平线(?:上|以[上下]|之[上下]|尽头)", r"(?:在|出)地平线"],
+    },
+    "大疆": {
+        "exclude": [r"[扩最]大疆(?:域|土|界)", r"大疆(?:域|土|界)"],
+    },
+    "安克创新": {
+        "exclude": [r"安克(?:雷|拉)"],
+    },
+    "荣耀": {
+        # 库里的「荣耀」一半是「王者荣耀」，再就是平常说的光荣。
+        "needs": {
+            "荣耀": [
+                "赵明", "李健", "华为", "小米", "OPPO", "vivo", "智能手机", "手机厂商", "手机品牌", "折叠屏", "MagicOS",
+            ],
+        },
+        "exclude": [
+            r"(?:王者|者)荣耀",
+                r"(?:的|是|为|份|种|无上|最高|至高|集体|家族|历史|国家|民族|群体的)荣耀(?!手机|终端|Magic)",
+            r"荣耀(?:感|时刻|战区|之|归|勋章|和尊严)",
+        ],
+    },
+    "vivo": {
+        "exclude": [r"(?i:\b(?:in|ex) vivo)"],
+    },
+    "吉利汽车": {
+        "exclude": [
+            r"[英安不大]吉利", r"吉利(?:丁|德|服|数|亚|斯|的(?:数字|日子|话))", r"[图讨]个?吉利",
+        ],
+    },
+    "广汽集团": {
+        # 「推广汽车」；合资公司的名字里带着，讲的是那个牌子。
+        "exclude": [r"推广汽"],
+    },
+    "上汽集团": {
+        "exclude": [r"[以加用向路网线市车马送装跟赶坐]上汽(?!集团)", r"上汽通用五菱"],
+    },
+    "大众汽车": {
+        "exclude": [r"大众汽车(?:消费|市场(?!份额))"],
+    },
+    "宝马": {
+        "exclude": [r"(?:香车|良驹|汗血|珠)宝马"],
+    },
+    "奔驰": {
+        "exclude": [r"(?:风驰电掣|飞速|纵横|疾速|策马|列车|自由)奔驰", r"奔驰(?:在|的(?:骏马|列车|马))"],
+    },
+    "古茗": {"exclude": [r"蒙古茗"]},
+    "喜茶": {"exclude": [r"[欢惊恭]喜茶"]},
+    "海底捞": {"exclude": [r"海底捞(?:针|月|起|上来|出)"]},
+    "东鹏饮料": {"exclude": [r"东鹏(?:控股|瓷砖|陶瓷|洁具|合立)"]},
+    "名创优品": {"exclude": [r"[一万几]名创", r"名创(?:业|始|作|造)"]},
+    "老铺黄金": {"exclude": [r"老铺子", r"百年老铺(?!黄金)"]},
+    "逸仙电商": {"exclude": [r"孙逸仙", r"逸仙路"]},
+    "永辉超市": {"exclude": [rf"[{_SURNAMES}]永辉"]},
+    "百胜中国": {"exclude": [r"战百胜", r"百胜(?:智能|客)"]},
+    "美光科技": {"exclude": [r"[精完优]美光", r"美光(?:滑|线)"]},
+    "极兔速递": {"exclude": [r"积极兔"]},
+    "华住集团": {"exclude": [r"[中万]华住(?!集团)"]},
+    "恒大": {"exclude": [r"永恒大"]},
+    "月之暗面": {"exclude": [r"(?i:Kimi (?:Raikkonen|Räikkönen|Antonelli))"]},
 }
 
 
-MARKETS = frozenset({"A", "HK", "US", "PRIVATE"})
+MARKETS = frozenset({"A", "HK", "US", "OTHER", "PRIVATE"})
 MARKET_LABELS = {
     "A": "A股",
     "HK": "港股",
     "US": "美股",
+    "OTHER": "其他市场",
     "PRIVATE": "未上市",
 }
 
 # 产品和子公司的名字。只写「抖音」、没写「字节跳动」的文章，标题里写着或者通篇在讲，也算在讲字节跳动
 # （mentions.document_mentions）；读问题时不认，问「抖音」不等于问字节跳动。随 ALIAS_RULES 一起写进公司表。
-# 只收公司自己的，参股的不收（支付宝是蚂蚁的，始祖鸟是亚玛芬的）。平常当别的字用的不收（「上网搜一搜」），
+
+    # 只收公司自己的，参股的不收（支付宝是蚂蚁的，不挂在阿里下面；始祖鸟是亚玛芬的）。平常当别的字用的不收（「上网搜一搜」），
 # 或者在 exclude 里写明哪种写法不算。
 PRODUCTS: dict[str, tuple[str, ...]] = {
     "腾讯": ("王者荣耀", "和平精英", "元宝", "混元", "QQ音乐", "QQ 音乐", "QQ空间"),
@@ -422,6 +613,18 @@ PRODUCTS: dict[str, tuple[str, ...]] = {
     "礼来": ("替尔泊肟", "穆峰达", "Mounjaro", "Zepbound"),
     "康方生物": ("依沃西",),
     "信达生物": ("玛仕度肽", "信迪利单抗"),
+    "华为": ("鸿蒙智行", "昇腾", "海思", "麒麟芯片", "乾崑", "尊界", "智界", "享界", "尚界", "Mate 60", "Mate XT"),
+    "OpenAI": ("Sora", "GPT-4o", "GPT-4", "GPT-5"),
+    "SpaceX": ("星链", "Starlink", "xAI", "Grok"),
+    "蚂蚁集团": ("支付宝", "Alipay", "花呗"),
+    "名创优品": ("TOP TOY", "TOPTOY"),
+    "百胜中国": ("肯德基", "KFC", "必胜客"),
+    "吉利汽车": ("极氪", "领克"),
+    "广汽集团": ("埃安", "传祺"),
+    "上汽集团": ("智己",),
+    "任天堂": ("Nintendo Switch",),
+    "逸仙电商": ("小奥汀", "科兰黎"),
+    "鸣鸣很忙": ("赵一鸣",),
 }
 
 

@@ -1573,7 +1573,7 @@ def companies_page(request: Request):
             ),
             reverse=True,
         )
-    market_order = ["HK", "US", "A", "PRIVATE"]
+    market_order = ["HK", "US", "A", "OTHER", "PRIVATE"]
     market_tabs = [
         {"key": key, "label": market_label(key), "count": markets[key]} for key in market_order if key in markets
     ]

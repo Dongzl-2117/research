@@ -40,11 +40,17 @@ def test_every_listed_name_is_recognized_when_asked_about():
 
 
 def test_a_name_leads_to_the_other_ways_of_writing_it():
-    assert brands.named("优衣库为什么便宜")[0] == (0, 3, ["优衣库", "UNIQLO", "迅销"])
-    # 「瑞幸咖啡」里写着「瑞幸」，不另列，免得一处数成两处。
-    assert brands.named("瑞幸为什么便宜")[0][2] == ["瑞幸", "Luckin"]
-    assert brands.named("瑞幸咖啡为什么便宜")[0][2] == ["瑞幸咖啡", "瑞幸", "Luckin"]
-    assert said("瑞幸和库迪有什么区别") == ["瑞幸", "库迪"]
+    assert brands.named("阿迪达斯为什么便宜")[0] == (0, 4, ["阿迪达斯", "阿迪", "Adidas"])
+    # 「蒙牛乳业」里写着「蒙牛」，不另列，免得一处数成两处。
+    assert brands.named("蒙牛为什么便宜")[0][2] == ["蒙牛"]
+    assert brands.named("蒙牛乳业为什么便宜")[0][2] == ["蒙牛乳业", "蒙牛"]
+    assert said("必胜客和肯德基有什么区别") == ["必胜客", "肯德基"]
+
+
+def test_a_company_with_its_own_page_is_not_listed_here():
+    """公司表里有的从那边认；留在这份名单里，问它的财报会先要段落里写着它的名字，官方文件多半写「本集团」。"""
+    own = {name.lower() for seed in SEEDS for name in (seed.name_zh, seed.name_en, *seed.aliases)}
+    assert sorted(name for line in brands.LINES for name in line if name.lower() in own) == []
 
 
 def test_spaces_quotes_and_case_are_forgiven():
@@ -78,7 +84,7 @@ def test_a_name_that_is_half_of_two_other_words_is_not_a_company(text):
 def test_counting_skips_the_same_letters_in_other_words():
     assert times("得物", "我觉得物流这门生意值得物业公司学") == 0
     assert times("得物", "在得物上买鞋，得物先验货") == 2
-    assert times("荣耀", "王者荣耀是游戏，荣耀是手机") == 1
+    assert times("尚界", "时尚界在巴黎，尚界是车") == 1
     assert said("王者荣耀为什么赚钱") == ["王者荣耀"]
 
 
