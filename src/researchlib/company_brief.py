@@ -504,8 +504,7 @@ def said(item: dict) -> dict:
 def overview(items: list[dict], theses: list[dict], company_id: int, last: str) -> dict:
     """概览：主要论点、还没归进论点的几条、各位作者怎么看。theses 是 ``theses.present`` 的结果。
 
-    返回 {"brief": 各位作者, "theses": 论点, "loose": 还没归进论点的, "newest": 近半年里下了判断的最新一条，"mechanism":
-    讲机制的一共几条}。
+    返回 {"brief": 各位作者, "theses": 论点, "loose": 还没归进论点的, "mechanism": 讲机制的一共几条}。
     """
     axis = month_axis(items, last)
     brief = author_briefs(items, axis)
@@ -537,14 +536,10 @@ def overview(items: list[dict], theses: list[dict], company_id: int, last: str) 
                 "href": company_href(company_id, "views", thesis=thesis["key"]),
             }
         )
-    newest = next((
-        said(item) | {"when": item["date"][5:] if item["date"][:4] == last[:4] else item["date"]}
-        for item in items if month_of(item) in axis[-LATELY:] and item.get("stance") != "neutral"), None)
     return {
         "brief": brief,
         "theses": shaped,
         "loose": [said(item) for item in loose],
-        "newest": newest,
         "mechanism": sum(1 for item in items if item.get("mechanism_score") == 2),
     }
 
