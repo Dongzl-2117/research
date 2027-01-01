@@ -114,3 +114,34 @@ def test_citation_follows_the_passage(conn, settings, article, tmp_path):
     conn.commit()
     places = store.current(conn, store.latest(conn, company_id))
     assert places[f"/articles/{article}?chunk=0"]["url"].startswith(f"/articles/{article}?chunk=5")
+
+
+def test_material_reads_the_library(conn, settings, article):
+    """找资料的几条 SQL 在真库上跑得通；没收财报的公司没有财报的话，也没有几年的数。"""
+    from researchlib.company_page import material
+    from researchlib.sources import enabled_sources
+
+    company = conn.execute("SELECT * FROM companies WHERE name_zh = '泡泡玛特'").fetchone()
+    found = material.gather(conn, company, enabled_sources(load_sources(settings.sources_path)), today=AT.date(),
+                            zone="Asia/Hong_Kong")
+    assert found.report.items[0]["article_id"] == article
+    assert (found.filed, found.table, found.said) == ([], "", [])
+    item = {**found.report.items[0], "ord": 0}
+    conn.execute("UPDATE article_chunks SET body = repeat('会员复购', 100) WHERE article_id = %s", (article,))
+    assert material.originals(conn, [item])["A1"]["paras"][0][0] == 0
+
+
+def test_promoting_drops_notes_about_the_page(conn, settings, article, tmp_path):
+    company_id = _company(conn)
+    assert _run(settings, tmp_path, _page(company_id, article)) == 0
+    conn.rollback()
+    row = store.latest(conn, company_id, status=None)
+    body = row["body"]
+    block = next(item for section in body["sections"] for item in section.get("items", []) if item.get("filings"))
+    block["filings"][0]["note"] = "分析页把它归入固定成本。"
+    page_id = store.save(conn, company_id, 1, status="draft", model="假模型", body=body, cited=row["cited"])
+    assert cli.main(["--promote", str(page_id)], settings) == 0
+    conn.rollback()
+    kept = store.get(conn, page_id)["body"]
+    assert [one["note"] for section in kept["sections"] for item in section.get("items", [])
+            for one in item.get("filings", [])][0] == ""

@@ -87,7 +87,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-researchlib = ["migrations/*.sql", "web/templates/*.html", "web/static/*", "filings/*.tsv", "company_report/*.md"]
+researchlib = ["migrations/*.sql", "web/templates/*.html", "web/static/*", "filings/*.tsv", "company_report/*.md", "company_page/*.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
