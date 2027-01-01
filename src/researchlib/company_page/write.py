@@ -44,6 +44,8 @@ FILED_CHARS = 60_000
 # 作者原文一处最短、最长多少字。
 ORIGINAL_CHARS = (200, 3200)
 LEAST_PICKS = 3
+# DeepSeek 不收某段文字时的报错。读资料时对半拆开再问，只丢不收的那一段；没有笔记的段落后面几步都不会用。
+REFUSED = "Content Exists Risk"
 _CJK = "\u4e00-\u9fff"
 _GAP = re.compile(rf"(?<=[{_CJK}])(?=[0-9A-Za-z])|(?<=[0-9A-Za-z%])(?=[{_CJK}])")
 _QUOTE = re.compile(r"(「[^「」]*」|『[^『』]*』|\]\([^)]*\))")
@@ -187,6 +189,14 @@ def read(say, name: str, items: list[dict], log) -> list[dict]:
         for attempt in range(2):
             try:
                 return report.parse_notes(say("read", system, text, json_object=True), {item["n"] for item in part})
+            except LLMError as exc:
+                if REFUSED not in str(exc):
+                    raise
+                if len(part) == 1:
+                    log(f"接口不收第 {part[0]['n']} 段，这段不用")
+                    return []
+                middle = len(part) // 2
+                return one(part[:middle]) + one(part[middle:])
             except ValueError:
                 log(f"第 {part[0]['n']} 条起的一批读不出笔记（第 {attempt + 1} 次）")
         return []

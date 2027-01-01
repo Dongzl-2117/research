@@ -9,7 +9,7 @@ from researchlib.company_page import cli, prompts, store, write
 from researchlib.company_page.material import Gathered, _paragraphs
 from researchlib.company_report.material import Material
 from researchlib.config import Settings
-from researchlib.llm import EmptyReply
+from researchlib.llm import EmptyReply, LLMError
 
 
 def _item(n, text, *, author="方伟"):
@@ -135,3 +135,21 @@ def test_batch_stops_before_the_balance_runs_out(monkeypatch):
     for left, usable, short in ((20.0, True, True), (200.0, True, False), (200.0, False, True)):
         monkeypatch.setattr(cli.llm_balance, "fetch", lambda *_, found=(left, "CNY", usable): found)
         assert bool(cli._short_of_money()) is short
+
+
+def test_a_refused_passage_does_not_sink_the_page():
+    """接口不收某一段：拆开再问，只丢那一段。别的错照样往外抛。"""
+    def say(step, system, text, **_):
+        numbers = [int(n) for n in re.findall(r"^\[(\d+)\]", text, re.M)]
+        if 3 in numbers:
+            raise LLMError('DeepSeek 接口返回 400：{"message":"Content Exists Risk"}')
+        return json.dumps({"notes": [{"n": n, "topic": "商业模式", "point": "复购", "weight": 2} for n in numbers]})
+
+    items = [_item(n, f"第 {n} 段") for n in range(1, 7)]
+    assert [note["n"] for note in write.read(say, "甲", items, lambda _: None)] == [1, 2, 4, 5, 6]
+
+    def broken(*_, **__):
+        raise LLMError("DeepSeek 接口返回 402：余额不足")
+
+    with pytest.raises(LLMError):
+        write.read(broken, "甲", items, lambda _: None)
