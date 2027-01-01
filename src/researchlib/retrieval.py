@@ -55,6 +55,7 @@ from researchlib.filings import (
     RELATIONS,
     TALK,
     UPDATE,
+    announced,
     books,
     business,
     calls,
@@ -1985,7 +1986,54 @@ def _papers_of(
     return _filings_of(conn, ids, replace(scope, source_ids=within), papers=papers)
 
 
-def in_its_words(
+def in_its_words(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment] | None:
+    """公司自己的那一两段：问的是它登过的一件事（「沃尔玛新 CEO 是谁」），给那份公告（_announced）；
+    别的照 _on_its_business。"""
+    return _announced(conn, query, scope, official) or _on_its_business(conn, query, scope, official)
+
+
+def _announced(conn, query: Query, scope: Scope, official: frozenset[str]) -> list[Fragment]:
+    """问公司登过的一件事的，写着它的那份公告，从说这件事的那一句摆起，最多一段。怎么认见 filings/announced.py。
+
+    写了两家的（「英伟达入股英特尔」），两家的公告都看，标题里得写着另一家，先问到的一家在前。
+    """
+    if query.authors or query.author_intent or query.papers or query.that_time:
+        return []
+    company_rows = load_company_rows(conn)
+    if not (query.companies or products.named(query.raw)):
+        # 「英伟达CEO辞职」读成了黄仁勋（people.RUN_BY），「库克什么时候退休」没写公司：照原话，补上公司名再读一遍。
+        said = query.sentence or query.raw
+        of = next((company for who, company in announced.OF.items() if who in said), "")
+        query = analyze(conn, f"{of} {said}".strip(), (), company_rows=company_rows, literal=True)
+    asks = _whose_part(query, company_rows)
+    if not 1 <= len(asks) <= 2:
+        return []
+    for ask in asks:
+        company = ask.companies[0]
+        one = replace(query, companies=[company] if len(asks) == 1 else query.companies)
+        said = _unnamed(query.raw, company_rows, {int(company["id"])})
+        part = next(iter(_by_product(ask, company_rows)), "") if len(asks) == 1 else ""
+        papers = [paper for paper in _papers_of(conn, [company], scope, official, (UPDATE,))
+                  if series(paper["title"])[1] == UPDATE]
+        if not papers:
+            continue
+        leads = {row["id"]: row["lead"] for row in conn.execute(
+            "SELECT id, raw_meta->>'lead' AS lead FROM articles WHERE id = ANY(%s)", ([one["id"] for one in papers],))}
+        papers = [{**paper, "lead": leads.get(paper["id"])} for paper in papers]
+        called = [forms for *_place, forms in [*products.named(said), *brands.named(said)]]
+        groups = [[*forms, *(name for names in called if forms[0] in names for name in names)]
+                  for _weight, forms in _part(one, said)]
+        if not (found := announced.find(said, groups, papers, part=part)):
+            continue
+        rows = _chunks_of(conn, [{"id": found.id}])[found.id]
+        rows = [row for row in rows if row["lang"] == "zh"] or rows
+        at, near = announced.sentence(rows, found)
+        if near:
+            return [_ahead([rows[at]], near=near, score=TOLD, leads=found.leads)]
+    return []
+
+
+def _on_its_business(
     conn, query: Query, scope: Scope, official: frozenset[str], *, again: bool = True,
 ) -> list[Fragment] | None:
     """没提「财报」，问一家公司怎么赚钱、对手是谁、凭什么赢、往哪走、有什么风险的（「茅台的护城河」）：它自己讲这个的那几句，
@@ -2010,7 +2058,7 @@ def in_its_words(
     company_rows = load_company_rows(conn)
     asks, general = _whose_part(query, company_rows), _in_general(query.raw, company_rows)
     if raced := _race(query.raw, company_rows) if len(asks) == 2 else []:
-        each = [(in_its_words(conn, analyze(conn, ask, (), company_rows=company_rows), scope, official, again=False)
+        each = [(_on_its_business(conn, analyze(conn, ask, (), company_rows=company_rows), scope, official, again=False)
                  for ask in tries) for tries in raced]
         return [own[0] for tries in each if (own := next(filter(None, tries), None))]
     if len(asks) != 1:
@@ -2027,7 +2075,7 @@ def in_its_words(
             return []
         if not (subjects or general):  # 「英伟达 台积电 CoWoS」去掉台积电的，英伟达那边什么也没问
             asks = [one for one in asks if not _in_general(one.raw, company_rows)]
-        each = [in_its_words(conn, one, scope, official) for one in asks]
+        each = [_on_its_business(conn, one, scope, official) for one in asks]
         return None if each and all(own is None for own in each) else [own[0] for own in each if own]
     query = asks[0]
     said = _unnamed(query.raw, company_rows)
@@ -2042,7 +2090,7 @@ def in_its_words(
     if again and (own == [] or own and own[0].passing):
         for things in _things_in(conn, query, said, company_rows):
             shortly = analyze(conn, f"{query.companies[0]['name_zh']} {things}", (), company_rows=company_rows)
-            found = [one for one in in_its_words(conn, shortly, scope, official, again=False) or ()
+            found = [one for one in _on_its_business(conn, shortly, scope, official, again=False) or ()
                      if business.answers(said, things, _first_shown(one))]
             if not found and sentence.on_a_deal(said.replace(things, " ")):
                 # 「英伟达投资OpenAI」：专讲 OpenAI 的那一处说的是它买多少算力，写着入股的是讲对外投资的那一处。
