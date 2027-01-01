@@ -13,31 +13,36 @@
     research-company-page --pending --min-deep 50 --limit 20 --publish --off-peak   # 批量：还没有这一版的公司
 
 --off-peak 等过了 DeepSeek 高峰价时段再开始。同一家公司同时只写一份（advisory lock），几个进程同时跑会各挑各的。
---pending 按深入谈到的篇数从多到少挑，跳过这一版已经有一份的（手写导入的也算）、没写成过两次的。
+--pending 按深入谈到的篇数从多到少挑，跳过这一版已经有一份的（手写导入的也算）、没写成过两次的；余额快用完了就停。
 
-退出码：0 做完了；1 没做成；2 没有可用的 LLM 凭证。
+退出码：0 做完了；1 没做成；2 没有可用的 LLM 凭证、余额不够，停下了。
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from researchlib import llm_balance
 from researchlib.company_page import VERSION, store
 from researchlib.company_report.cli import MAX_FAILED, _companies, _wait_off_peak
 from researchlib.company_report.write import ReportFailed, batches, widener
 from researchlib.config import Settings
 from researchlib.deepseek import deepseek_peak_until
 from researchlib.llm import LLMUnavailable, ensure_llm
-from researchlib.llm_batch import claim, release
+from researchlib.llm_batch import claim, fatal, release
+from researchlib.llm_provider import PROVIDER_DEEPSEEK, deepseek_api_key, llm_provider, provider_base_url
 from researchlib.textutil import SHANGHAI
 
 LOCK = "company_page"
 # 资料不到这么多段的不写，不调模型。
 LEAST_PASSAGES = 40
+# 批量时账上剩得比这少就不再开下一家：余额是网站和别的任务共用的，几个进程手上还各有一家没写完。
+LEAST_BALANCE = {code: kept * 1.5 for code, kept in llm_balance.KEEP.items()}
 
 
 def load(conn, path: Path, *, publish: bool) -> int:
@@ -67,6 +72,20 @@ def _done(conn, company_id: int) -> bool:
     return row["written"] > 0 or row["failed"] >= MAX_FAILED
 
 
+def _short_of_money() -> str:
+    """余额低得不该再开下一家时的一句话；够用、没问到、不是 DeepSeek 都是空的。"""
+    key = deepseek_api_key()
+    if llm_provider() != PROVIDER_DEEPSEEK or not key:
+        return ""
+    try:
+        total, currency, usable = llm_balance.fetch(provider_base_url(PROVIDER_DEEPSEEK), key)
+    except (OSError, ValueError, http.client.HTTPException):
+        return ""
+    if usable and total >= LEAST_BALANCE.get(currency, 0.0):
+        return ""
+    return f"余额只剩 {total:.2f} {llm_balance.NAMES.get(currency, currency)}"
+
+
 def _pending(conn, sources, min_deep: int) -> list[dict]:
     """深入谈到的篇数从多到少，还没有这一版的公司。问库里问到才添的（asked_at）不算。"""
     from researchlib.sources import authored_sources
@@ -92,6 +111,7 @@ def write(conn, settings: Settings, args) -> int:
             return 2
     sources = enabled_sources(load_sources(settings.sources_path))
     companies = _companies(conn, args.company) if args.company else _pending(conn, sources, args.min_deep)
+    companies = [one for one in companies if one["name_zh"] not in args.skip]
     print(f"{len(companies)} 家：{'、'.join(one['name_zh'] for one in companies)}", flush=True)
     written = failed = 0
     for company in companies:
@@ -101,6 +121,9 @@ def write(conn, settings: Settings, args) -> int:
         if args.off_peak and not args.dry_run and (waiting := _wait_off_peak(settings.data_dir)):
             print(f"自动上线在等 {waiting[:7]}：先停在这里，下次再开接着写没写的", flush=True)
             break
+        if args.pending and not args.dry_run and (short := _short_of_money()):
+            print(f"{short}：停在这里，充了值再开接着写没写的", file=sys.stderr, flush=True)
+            return 2
         if args.dry_run:
             found = material.gather(conn, company, sources, today=datetime.now(SHANGHAI).date(),
                                     zone=settings.display_timezone)
@@ -129,6 +152,9 @@ def write(conn, settings: Settings, args) -> int:
                     raise ReportFailed(f"出处在库里找不到：{'、'.join(lost[:5])}", result["work"], result["stats"])
             except ReportFailed as exc:
                 conn.rollback()
+                if exc.__cause__ is not None and fatal(exc.__cause__):
+                    print(f"{name}：{exc}：整批停，这家不算没写成", file=sys.stderr, flush=True)
+                    return 2
                 page_id = store.save(conn, company_id, VERSION, status="failed", stats=exc.stats, work=exc.work,
                                      error=str(exc))
                 print(f"{name}：没写成（第 {page_id} 份）：{exc}", file=sys.stderr, flush=True)
@@ -168,6 +194,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     parser.add_argument("--company", action="append", default=[], help="给哪家写（公司表里的中文名或编号），可重复")
     parser.add_argument("--pending", action="store_true", help="批量：还没有这一版的公司")
     parser.add_argument("--min-deep", type=int, default=50, help="--pending 只挑深入谈到这么多篇以上的")
+    parser.add_argument("--skip", action="append", default=[], help="这家不写（公司表里的中文名），可重复")
     parser.add_argument("--limit", type=int, default=0, help="最多写几家，0 是不限")
     parser.add_argument("--dry-run", action="store_true", help="只找资料、报字数，不调模型")
     parser.add_argument("--off-peak", action="store_true", help="等过了高峰价时段再写")
@@ -192,6 +219,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return 0
         for page_id, status in ((args.promote, "ok"), (args.withdraw, "draft")):
             if page_id is not None:
+                if status == "ok":
+                    store.drop_asides(conn, page_id)
                 if not store.set_status(conn, page_id, status):
                     print(f"第 {page_id} 份不存在或没写成", file=sys.stderr)
                     return 1

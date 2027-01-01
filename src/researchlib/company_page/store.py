@@ -74,6 +74,30 @@ def links(body: Mapping) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+# 财报原文下面那句说明里，讲这一页自己、讲财报没写什么的：读者用不上，只摆原话。
+_ASIDE = re.compile(
+    "分析页|本页|作者(?:只|说|写|引用)|[这此本]段|同段|同一段|同节|另一节|没[有能](?:给|拆|说|写|判断|点名|列|区分|披露)"
+    "|未(?:给|提|复盘|说明|披露|点名|区分|更新|反映)|只(?:给|列)了?出?")
+
+
+def useful_note(note: str) -> str:
+    """模型给财报原文写的说明；讲的是这一页或者财报缺什么的，不要。"""
+    return "" if _ASIDE.search(note) else note
+
+
+def drop_asides(conn, page_id: int) -> None:
+    """试写的一份给页面用之前，把这种说明去掉。手写的（没有 model）不动。"""
+    row = get(conn, page_id)
+    if row is None or not row["model"]:
+        return
+    body = row["body"]
+    for section in body["sections"]:
+        for one in (one for item in section.get("items") or [] for one in item.get("filings") or []):
+            one["note"] = useful_note(one.get("note") or "")
+    conn.execute("UPDATE company_pages SET body = %s WHERE id = %s", (Jsonb(body), page_id))
+    conn.commit()
+
+
 def filing_url(one: Mapping) -> str:
     return f"/articles/{one['article_id']}?chunk={one['chunk']}"
 

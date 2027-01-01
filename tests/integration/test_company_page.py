@@ -129,3 +129,19 @@ def test_material_reads_the_library(conn, settings, article):
     item = {**found.report.items[0], "ord": 0}
     conn.execute("UPDATE article_chunks SET body = repeat('会员复购', 100) WHERE article_id = %s", (article,))
     assert material.originals(conn, [item])["A1"]["paras"][0][0] == 0
+
+
+def test_promoting_drops_notes_about_the_page(conn, settings, article, tmp_path):
+    company_id = _company(conn)
+    assert _run(settings, tmp_path, _page(company_id, article)) == 0
+    conn.rollback()
+    row = store.latest(conn, company_id, status=None)
+    body = row["body"]
+    block = next(item for section in body["sections"] for item in section.get("items", []) if item.get("filings"))
+    block["filings"][0]["note"] = "分析页把它归入固定成本。"
+    page_id = store.save(conn, company_id, 1, status="draft", model="假模型", body=body, cited=row["cited"])
+    assert cli.main(["--promote", str(page_id)], settings) == 0
+    conn.rollback()
+    kept = store.get(conn, page_id)["body"]
+    assert [one["note"] for section in kept["sections"] for item in section.get("items", [])
+            for one in item.get("filings", [])][0] == ""

@@ -289,7 +289,7 @@ def _filed(settings, say, name, gathered: Gathered, notes, whole: str, keys: str
         out[one["about"]].append({
             "title": one["name"], "article_id": one["article_id"], "chunk": one["ord"],
             "name": in_their_words.filing_brief.report(papers[one["article_id"]], name),
-            "text": in_their_words._tidy(text), "note": spaced(report.tidy(note))})
+            "text": in_their_words._tidy(text), "note": store.useful_note(spaced(report.tidy(note)))})
     return out
 
 
@@ -390,7 +390,7 @@ def linked(text: str, everything: Mapping[int, dict]) -> str:
         return "".join(f"[](/articles/{everything[n]['article_id']}?chunk={everything[n]['ord']})"
                        for n in [n for n in numbers if n in everything][:3])
 
-    return spaced(_REFS.sub(swap, text))
+    return re.sub("[；，：]$", "。", spaced(_REFS.sub(swap, text)))
 
 
 def assemble(made: Mapping, written: list[dict], everything: Mapping[int, dict]) -> dict:

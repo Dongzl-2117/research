@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from researchlib.company_page import prompts, store, write
+from researchlib.company_page import cli, prompts, store, write
 from researchlib.company_page.material import Gathered, _paragraphs
 from researchlib.company_report.material import Material
 from researchlib.config import Settings
@@ -108,3 +108,24 @@ def test_prompts_fill_in():
                  prompts.FILED.format(name="甲", copying="照抄"), prompts.READ.format(name="甲", topics="乙")):
         assert not re.search(r"\{[a-z_]+\}", text)
     assert "作者的名字只在两种时候写" not in prompts.WRITING and "最后附的苹果那一页" in prompts.WRITING
+
+
+def test_notes_about_the_page_itself_are_dropped():
+    for note in ("年报只列投入，未说明资本化比例；分析页把它归入固定成本。", "作者只用了 82%，没有提集中度。",
+                 "季报此段只说赎回全部优先股。", "公告未披露毛利率。"):
+        assert store.useful_note(note) == ""
+    for note in ("FY2021 直营占 36%，之后几年在 37% 到 40% 之间。",
+                 "方伟判断两三年内必定供需平衡，年报的短期判断更谨慎。"):
+        assert store.useful_note(note) == note
+
+
+def test_paragraph_ends_with_a_full_stop():
+    assert write.linked("费用对利润的侵蚀很大；", {}) == "费用对利润的侵蚀很大。"
+
+
+def test_batch_stops_before_the_balance_runs_out(monkeypatch):
+    monkeypatch.setenv("RESEARCH_LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+    for left, usable, short in ((20.0, True, True), (200.0, True, False), (200.0, False, True)):
+        monkeypatch.setattr(cli.llm_balance, "fetch", lambda *_, found=(left, "CNY", usable): found)
+        assert bool(cli._short_of_money()) is short
