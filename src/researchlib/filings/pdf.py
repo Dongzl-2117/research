@@ -3174,6 +3174,7 @@ def _begins_name(
     """
     wraps = (_full(above, first, others, 0.5 if hangs else 0.6) or bool(_UNFINISHED.search(name))
              or bool(re.match(r"[及和與与的之）、，]", rest))
+             or any(match.start() < len(name) < match.end() for match in _BROKEN.finditer(name + rest))
              # 「…损益的其他全面」「（亏损）╱收益：」；「…股权投资合伙企业」「（有限合伙）」离上一行比离下一项近
              or rest[:1] in ("（", "(") and (_longest(above, first, others) or after is not None and (
                  line.base - above.base < 0.8 * (after.base - line.base)) or bool(_AN_ASIDE.fullmatch(rest))))
@@ -3319,8 +3320,13 @@ def _build_spaced(heads, lines, flags, left, right, rules) -> Table | None:
                  lines[0].page, 1 if has_header else 0, tuple(round(c[1]) for c in columns), False, lines[0].page)
 
 
-_UNFINISHED = re.compile(r"[、，及和與与或的之於于為为由以按－╱／/]$|公允$|(?<!截)至$|[（(][^）)]*$")
-# 整截写在括号里的（「（以每股人民幣元列示）」），「（虧損）淨額」「（撥備）╱撥回」这样说另一种情形的：是上一行名字的下半截
+_UNFINISHED = re.compile(
+    r"[、，及和与與或的之于於为為由以按－╱／/]$|公允$|[变變][动動][计計]入$|平均(?:每日)?$|非公[认認]$|(?<!截)至$|[（(][^）)]*$")
+# 「本公司權益持有人」「應佔盈利」，「分佔聯營公司及合營公司」「其他全面收益」：一句话从中间断开。
+_BROKEN = re.compile(
+    r"[东東人][应應][占佔]|[分应應][占佔].*公司(?:其他(?:全面|[综綜]合)收益|盈利|溢利|[亏虧][损損]|[业業][绩績])")
+# 整截写在括号里的（「（以每股人民幣元列示）」），「（虧損）淨額」「（撥備）╱撥回」这样说另一种情形的：
+# 是上一行名字的下半截。
 _AN_ASIDE = re.compile(
     r"[（(](?:[^（()）]|[（(][^（()）]*+[)）])++[)）]"
     r"|[（(](?:[亏虧][损損]|收益|溢利|盈利|[开開]支|[拨撥][备備回]|[减減][少值]|增加|抵免)[)）].*")
