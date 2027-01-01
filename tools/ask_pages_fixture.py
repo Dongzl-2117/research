@@ -1,4 +1,4 @@
-"""生成搜索页、AI 整理的几页、以前写成的文章和一篇文章页，给 tools/ask_pages_smoke.cjs 在浏览器里验收。
+"""生成搜索页、问 AI 的几页、以前写成的文章和一篇文章页，给 tools/ask_pages_smoke.cjs 在浏览器里验收。
 
 不连库、不调模型。页面用真的模板、真的排版（readable、ask_arrange、ask_layout）和真的进度（ask_wait），只有资料和回答是编的。
 """
@@ -16,9 +16,9 @@ from markupsafe import Markup
 from researchlib import ask_arrange, ask_forms, ask_layout, ask_wait
 from researchlib.web import made
 from researchlib.web.article_ask import ON_A_LINE, WHOLE
-from researchlib.web.ask_home import EXAMPLES, TOPICS
+from researchlib.web.ask_home import EXAMPLES, KINDS, TOPICS
 from researchlib.web.routes import templates
-from researchlib.web.search_pages import _periods, _who, excerpt, said
+from researchlib.web.search_pages import _periods, excerpt, said, who_wrote
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMS = {
@@ -200,7 +200,8 @@ def founds() -> list[dict]:
     out = []
     for number, (title, text, writer, more) in enumerate(texts, 1):
         fragment = SimpleNamespace(
-            text=text, peak=SimpleNamespace(body=text), heading="合成小节" if more else "", more=more,
+            article_id=number, text=text, peak=SimpleNamespace(body=text), more=more,
+            heading="合成小节" if more else "",
             quotes=None, near="", aside=False, said="", zh=(), url=f"/articles/{number}?chunk=0",
             published_at=datetime(2026, 11, number, tzinfo=UTC),
         )
@@ -215,7 +216,12 @@ def generate(output: Path) -> None:
     env = templates().env
     base = {
         "nav": "search", "canonical": "http://127.0.0.1/search", "public_host": "127.0.0.1", "query": "", "sources": [],
-        "sample_banner": False, "site_gated": True,
+        "sample_banner": False, "site_gated": True, "find_href": "/search", "ask_href": "/ask",
+        "panel": {"more": True, "days": [
+            {"day": day, "rows": [
+                {"href": f"/ask/{n}", "title": f"合成问题之{n}，问得很长的一句话摆不下", "on": n == 7, "note": ""}
+                for n in numbers]}
+            for day, numbers in (("今天", (9, 8)), ("昨天", (7, 6, 5)), ("12 月 20 日", range(4, 0, -1)))]},
     }
 
     def write(name: str, template: str, **context) -> None:
@@ -225,27 +231,29 @@ def generate(output: Path) -> None:
              "date": "2026-12-23", "said": LONG} for n in range(1, 5)]
     info = dict.fromkeys(("author", "source", "company", "from", "to"), "")
     search = dict(
-        title="搜索", problem="", problem_at="", subject="", whole_href="/search", one_article=False, kept={},
+        title="搜索", problem="", llm_ready=True, subject="", whole_href="/search", one_article=False, kept={},
         when=_periods(date(2026, 12, 23), info), dates=info, passages=[], results=[],
+        who_href="/search?q=1", when_href="/search?q=1",
     )
+    models = [{"value": "", "label": "合成模型"}, {"value": "deepseek:high", "label": "合成模型，想得深"}]
     home = dict(
-        **search, who=_who(WRITERS, {}, info), llm_ready=True, form_authors=["合成作者甲", "合成作者乙"],
-        companies=["合成公司", "另一家"], topics=TOPICS, past=past, nonce="1" * 16,
+        **search, who=who_wrote(WRITERS, {}, info), kinds=KINDS, models=models, minutes=5,
+        form_authors=["合成作者甲", "合成作者乙"],
+        companies=["合成公司", "另一家"], topics=TOPICS, nonce="1" * 16, picked="",
     )
     forms = {name: dict(slots) for name, slots in EXAMPLES.items()}
-    write("home.html", "search.html", **home, forms=forms)
+    write("search.html", "search.html", **{**search, "who": home["who"]})
+    write("home.html", "ask.html", **home, forms=forms)
+    write("home-explain.html", "ask.html", **{**home, "picked": "explain"}, forms=forms)
     # 从一家公司的页面点过来：和谁比空着，等读者填。
-    write("home-company.html", "search.html", **{**home, "kept": {"company": 1}, "subject": "写到合成公司的文章"},
+    write("home-company.html", "ask.html", **{
+        **home, "picked": "compare", "kept": {"company": 1}, "subject": "写到合成公司的文章"},
           forms={**forms, "compare": {"a": "合成公司", "b": ""}})
-    models = [{"value": "", "label": "合成模型"}, {"value": "deepseek:high", "label": "合成模型，想得深"}]
     found = {
-        **search, "query": "合成公司怎么赚钱", "who": _who(WRITERS, {"one": 3, "two": 5, "three": 1}, info),
+        **search, "query": "合成公司怎么赚钱", "who": who_wrote(WRITERS, {"one": 3, "two": 5, "three": 1}, info),
         "view": "passage", "passages": founds(), "count": "9 段原文，出自 9 篇",
         "switch": {"text": "按文章看", "href": "/search?view=article"},
         "places": [{"text": "合成公司公司页", "href": "/companies/1"}], "page": 1, "pages": 1, "page_href": "?page=",
-        "offer": {
-            "ready": True, "models": models, "minutes": 5, "nonce": "2" * 16, "fields": {"q": "合成公司怎么赚钱"},
-        },
     }
     write("found.html", "search.html", **found)
     # 重新搜一次，新收进来的资料把次序换了。
@@ -260,7 +268,7 @@ def generate(output: Path) -> None:
     for kind, answer in ANSWERS.items():
         write(f"{kind}.html", "answer.html", title=kind, result=result(kind, answer, "done"))
     write("error.html", "answer.html", title="出错", result=result("explain", "", "error"))
-    # 按下去以后：分批读，从头再看一遍，好了。search.js 逐个取 /ask/7/part；没交成的（次数满了）只有一句话。
+    # 交出去以后：分批读，从头再看一遍，好了。search.js 逐个取 /ask/7/part；没交成的（次数满了）写在框上面。
     stages = [{"stage": "reading", "done": 2, "total": 5}, {"stage": "checking"}]
     blocks = [
         picked("running", wait=ask_wait.progress(
@@ -269,12 +277,13 @@ def generate(output: Path) -> None:
     ]
     for number, block in enumerate([*blocks, picked()]):
         write(f"made-{number}.html", "_made.html", made=block)
-    refused = {"id": "", "status": "none", "error": "今天问满了，3 小时后能再问。先看找到的原文。"}
-    write("made-none.html", "_made.html", made=refused)
-    write("made-running.html", "search.html", **{**found, "offer": None, "made": blocks[0]})
+    refused = {"problem": "今天问满了，3 小时后能再问。先看找到的原文。", "query": "合成公司怎么赚钱"}
+    write("refused.html", "ask.html", **{**home, **refused, "passages": found["passages"]}, forms=forms)
+    answered = {"asked": "只看合成作者甲", "scope_fields": {}, "llm_ready": True, "nonce": "2" * 16}
+    write("made-running.html", "ask_made.html", **answered, passages=found["passages"], made=blocks[0])
     broken = picked("error", error="合成的出错原因。可以再来一遍。", can_retry=True)
-    write("made-error.html", "search.html", **{**found, "offer": None, "made": broken})
-    write("made.html", "ask_made.html", **{**found, "made": picked(whole=True)})
+    write("made-error.html", "ask_made.html", **answered, passages=found["passages"], made=broken)
+    write("made.html", "ask_made.html", **answered, made=picked(whole=True))
     write("article.html", "article.html", **article(body_language="zh", body_html=Markup(ARTICLE)))
     pairs = [
         {"en": Markup(f"<p>Paragraph {n} about membership fees and thin margins.</p>"),

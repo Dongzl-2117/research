@@ -425,7 +425,8 @@ def test_english_titles_and_original_text_are_marked_lang_en():
 def test_reader_pages_do_not_tell_readers_to_check_logs_or_run_commands():
     # 审核 F9：页面上只放读者用得上的话，命令名、环境变量、「看日志」写进日志。
     names = (
-        "tree.html", "home.html", "search.html", "_find.html", "_find_home.html", "answer.html", "_company_views.html"
+        "tree.html", "home.html", "search.html", "_find.html", "_split.html", "ask.html", "answer.html",
+        "_company_views.html"
     )
     for name in names:
         text = (TEMPLATES / name).read_text(encoding="utf-8")

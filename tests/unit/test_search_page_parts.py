@@ -38,17 +38,17 @@ def test_the_two_boxes_become_author_source_and_dates():
 
 
 def test_who_wrote_it_lists_authors_then_their_sources():
-    who = search_pages._who(SOURCES, {"mp": 12, "star": 30, "late": 0}, INFO)
+    who = search_pages.who_wrote(SOURCES, {"mp": 12, "star": 30, "late": 0}, INFO)
     assert [item["label"] for item in who["options"]] == ["方伟（42 篇）"]  # 一篇都没有的不列
     assert who["groups"] == [{"label": "只看方伟的", "options": [
-        {"value": "source:mp", "label": "方伟公众号（12 篇）", "on": False},
-        {"value": "source:star", "label": "方伟星球（30 篇）", "on": False},
+        {"value": "source:mp", "label": "方伟公众号（12 篇）", "on": False, "name": "方伟公众号", "total": 12},
+        {"value": "source:star", "label": "方伟星球（30 篇）", "on": False, "name": "方伟星球", "total": 30},
     ]}]
     # 正选着的一位，没搜到也留着；没数过的只写名字。
-    who = search_pages._who(SOURCES, {"mp": None, "star": None, "late": 0}, INFO | {"author": "晚点LatePost"})
+    who = search_pages.who_wrote(SOURCES, {"mp": None, "star": None, "late": 0}, INFO | {"author": "晚点LatePost"})
     assert [(item["label"], item["on"]) for item in who["options"]] == [("方伟", False), ("晚点LatePost（0 篇）", True)]
     # 还没搜的时候不写篇数；链接里选的是某一个来源，这位作者又只有这一个，就算选了他。
-    who = search_pages._who(SOURCES, {}, INFO | {"source": "late"})
+    who = search_pages.who_wrote(SOURCES, {}, INFO | {"source": "late"})
     assert [(item["label"], item["on"]) for item in who["options"]] == [("方伟", False), ("晚点LatePost", True)]
 
 
@@ -604,7 +604,7 @@ def test_a_numbered_point_does_not_look_cut_off():
     assert '<span class="cut">……</span>店开在城郊' in search_pages.words(readable.show([plain], at, at))
 
 
-def _page(**extra):
+def _page(name="search.html", **extra):
     env = Environment(
         loader=FileSystemLoader(search_pages.__file__.rsplit("/", 1)[0] + "/templates"),
         autoescape=select_autoescape(["html"]),
@@ -614,13 +614,14 @@ def _page(**extra):
     context = {
         "title": "搜索 腾讯", "canonical": "https://investment.zldong.com/search?q=x", "nav": "search",
         "public_host": "investment.zldong.com", "sample_banner": False, "sources": [], "active_source": "",
-        "query": "腾讯", "problem": "", "problem_at": "", "subject": "", "whole_href": "/search?q=x",
+        "query": "腾讯", "subject": "", "whole_href": "/search?q=x",
         "one_article": False, "kept": {}, "dates": INFO, "when": search_pages._periods(date(2026, 12, 23), INFO),
-        "who": search_pages._who(SOURCES, {}, INFO), "passages": [], "results": [], "offer": None, "view": "passage",
+        "who": search_pages.who_wrote(SOURCES, {}, INFO), "passages": [], "results": [], "view": "passage",
+        "ask_href": "/ask?q=x", "who_href": "/search?q=x", "when_href": "/search?q=x", "llm_ready": True,
         "count": "2 段原文，出自 1 篇", "switch": {"text": "按文章看", "href": "/search?q=x&view=article"},
         "page": 1, "pages": 1, "page_href": "/search?q=x&page=",
     }
-    return env.get_template("search.html").render(**{**context, **extra})
+    return env.get_template(name).render(**{**context, **extra})
 
 
 ITEM = {
@@ -636,29 +637,29 @@ def test_a_passage_is_read_in_place_and_the_title_leads_to_the_article():
     said = html.split('<li class="said">', 1)[1].split("</li>", 1)[0]
     assert '<a href="/authors/%E6%96%B9%E4%BC%9F">方伟</a><time datetime="2026-11-01">2026-11-01</time>' in said
     assert '<p>广告靠时长。<span class="rest">后面。</span></p>' in said
-    assert '<a href="/articles/7?chunk=3#c-3">《腾讯的广告》<span> · 视频号</span></a>' in said
+    assert '<h2 class="from"><a href="/articles/7?chunk=3#c-3">腾讯的广告</a></h2>' in said
+    assert "<span>视频号</span>" in said
     assert 'aria-expanded="false" data-closed="展开 3 字">展开 3 字</button>' in said
-    assert '<p class="others rest"><a href="/search?q=x&amp;article=7">这篇还有 2 处</a></p>' in said
+    assert '<a href="/search?q=x&amp;article=7">这篇还有 2 处</a>' in said
+    # 标题、谁写的、原文，挨着往下排。
+    assert said.index("腾讯的广告") < said.index("方伟") < said.index("广告靠时长。")
+
+
+def test_what_the_ai_picked_reads_before_where_it_is_from():
+    """AI 挑出来的：先是原文，编号、作者和标题在下面；开头的小数字跳到这一段。"""
+    groups = [{"title": title, "items": [ITEM | {"number": at, "opener": "前后文"}]}
+              for at, title in enumerate(("时长换来广告", "", "别人学不走"), 1)]
+    made = {"id": 7, "status": "done", "whole": True, "title": "腾讯怎么赚钱", "lead": "广告靠时长。", "picked": 3,
+            "groups": groups, "resend": {}, "same": {}}
+    html = _page("ask_made.html", made=made, panel={"days": [], "more": False}, scope_fields={}, nonce="n1")
+    assert re.findall('<h2 id="(.+?)">(.+?)</h2>', html) == [("g-1", "时长换来广告"), ("g-3", "别人学不走")]
+    said = html.split('id="p-3"', 1)[1].split("</li>", 1)[0]
+    assert said.index("广告靠时长。") < said.index('<span class="no">3</span>') < said.index("《腾讯的广告》")
+    assert 'data-closed="前后文">前后文</button>' in said
     # 原文里自己带着书名号的，不再套一层。
-    assert "《读《基业长青》》" not in _page(passages=[{**ITEM, "title": "读《基业长青》"}])
-
-
-def test_the_outline_leads_to_every_step():
-    """开头几句旁边的目录：一步一行，点了到那一步；没有小标题的一组不列，只有一步的不用目录。"""
-    def made(*titles):
-        groups = [{"title": title, "items": [ITEM | {"number": at}]} for at, title in enumerate(titles, 1)]
-        told = {"lead": "广告靠时长。", "picked": 3, "groups": groups, "resend": {}, "same": {}}
-        return {"id": 7, "status": "done", "whole": True, **told}
-
-    html = _page(made=made("时长换来广告", "", "别人学不走"))
-    outline = html.split('<nav class="steps" aria-label="目录">', 1)[1].split("</nav>", 1)[0]
-    steps = [("g-1", "时长换来广告"), ("g-3", "别人学不走")]
-    assert re.findall('<a href="#(.+?)">(.+?)</a>', outline) == steps
-    assert re.findall('<h2 id="(.+?)">(.+?)</h2>', html) == steps
-    # 目录和开头几句在一块里，原文在另一块里：宽屏上左右各放一块。
-    left, right = html.split('id="made"', 1)[1].split("</section>", 1)
-    assert "</nav>" in left and right.lstrip().startswith('<div class="picks">') and 'id="p-3"' in right
-    assert 'class="steps"' not in _page(made=made("时长换来广告"))
+    groups[0]["items"][0]["title"] = "读《基业长青》"
+    again = _page("ask_made.html", made=made, panel={"days": [], "more": False}, scope_fields={}, nonce="n1")
+    assert "读《基业长青》" in again and "《读《基业长青》》" not in again
 
 
 def test_one_box_and_two_quiet_selects():
@@ -678,19 +679,35 @@ def test_one_box_and_two_quiet_selects():
     assert "只在《腾讯的广告》里找" in html
 
 
-def test_asking_the_ai_is_a_button_the_reader_presses():
-    offer = {"ready": True, "fields": {"q": "腾讯", "author": "方伟"}, "models": [], "nonce": "n1"}
-    html = _page(passages=[ITEM], offer=offer)
-    form = html.split('<form class="offer"', 1)[1].split("</form>", 1)[0]
-    assert 'action="/ask" method="post"' in form and '<input type="hidden" name="author" value="方伟">' in form
-    assert '<input type="hidden" name="nonce" value="n1">' in form and 'type="submit"' in form
-    assert 'class="offer"' not in _page(passages=[ITEM], offer={**offer, "ready": False})
+def test_the_left_column_has_the_same_choices_as_the_selects():
+    who = search_pages.who_wrote(SOURCES, {"mp": 12, "star": 30, "late": 5}, INFO | {"author": "方伟"})
+    html = _page(passages=[ITEM], who=who, who_href="/search?q=x&from=2026-01-01", when_href="/search?q=x&author=y")
+    side = html.split('<aside class="split-side"', 1)[1].split("</aside>", 1)[0]
+    value = "author%3A%E6%96%B9%E4%BC%9F"
+    assert (f'href="/search?q=x&amp;from=2026-01-01&amp;who={value}" data-field="who" data-value="author:方伟"'
+            ' aria-current="true"><span>方伟</span><small>42</small>') in side
+    # 一组里只有一项选着：作者一项，时间一项。
+    assert side.count('aria-current="true"') == 2
+    head = html.split('<form class="find-head"', 1)[1].split("</form>", 1)[0]
+    assert set(re.findall(r'data-value="([^"]*)"', side)) == set(re.findall(r'<option value="([^"]*)"', head))
+
+
+def test_asking_the_ai_is_a_link_the_reader_follows():
+    """搜索页上不放 AI 写的话，只有一个链接；库里没有它的财报的，才给一个交出去的按钮。"""
+    html = _page(passages=[ITEM])
+    assert '<a href="/ask?q=x">拿这句去问 AI</a>' in html and 'action="/ask"' not in html
+    assert "拿这句去问 AI" not in _page(passages=[ITEM], llm_ready=False)
+    read = _page(passages=[ITEM], read_before={"href": "/ask/7", "text": "看 AI 整理过的"})
+    assert '<a href="/ask/7">看 AI 整理过的</a>' in read and "拿这句去问 AI" not in read
+    fetches = {"text": "让 AI 去读它的财报", "fields": {"q": "腾讯"}, "nonce": "n1", "minutes": 5}
+    form = _page(passages=[ITEM], fetches=fetches).split('<form class="fetch"', 1)[1].split("</form>", 1)[0]
+    assert 'action="/ask" method="post"' in form and '<input type="hidden" name="q" value="腾讯">' in form
 
 
 def test_nothing_found_says_so_and_offers_the_whole_library():
     html = _page()
     assert "没有找到「腾讯」。" in html and "换成全库再找" not in html
-    assert 'class="offer"' not in html and 'class="founds"' not in html
+    assert 'class="fetch"' not in html and 'class="founds"' not in html
     html = _page(wider={"text": "换成全库再找", "href": "/search?q=%E8%85%BE%E8%AE%AF"})
     assert '<a href="/search?q=%E8%85%BE%E8%AE%AF">换成全库再找</a>' in html
 
@@ -904,7 +921,7 @@ def test_the_ones_that_never_mention_it_are_listed_apart():
     html = _page(passages=[{**ITEM, "aside": False}, aside, aside], asides=line)
     named, rest = html.split('<ol class="founds">')[1:]
     assert named.count('<li class="said">') == 1 and rest.count('<li class="said">') == 2
-    assert f'<p class="count"><span>{line}</span></p>' in named and "别家的生意" not in named
+    assert f'<p class="count apart"><span>{line}</span></p>' in named and "别家的生意" not in named
     # 一段都没写到它的，第一行已经说了，中间不再说一遍。
     assert _page(passages=[aside, aside], asides=line).count('<p class="count">') == 1
 

@@ -47,9 +47,9 @@ WRITING_DAYS = 31
 
 
 def href(form: dict) -> str:
-    """搜索页上那一句现成的问法，填好。"""
+    """问 AI 那一页上那一句现成的问法，填好。"""
     slots = {f"slot_{name}": text for name, text in form["slots"].items()}
-    return "/search?" + urlencode({"form": form["id"], **slots}) + f"#f-{form['id']}"
+    return "/ask?" + urlencode({"form": form["id"], **slots})
 
 
 def of_author(name: str, source: str, last: datetime | None, zone: str) -> dict | None:
@@ -70,7 +70,7 @@ def panel(conn, article: dict, source, sources) -> dict:
     official = source.kind in OFFICIAL_KINDS
     here = IN_A_PAPER.get((article["raw_meta"] or {}).get("paper"), IN_A_FILING) if official else (WHOLE,)
     rows = [
-        {"text": question, "href": "/search?" + urlencode({"article": article["id"], "q": question}), "here": True}
+        {"text": question, "href": "/ask?" + urlencode({"article": article["id"], "q": question}), "here": True}
         for question in here
     ]
     # 几位作者写过，只数作者：公司自己的财报也算一位的话，只有一个人写过的公司会提示「几位作者在争什么」。

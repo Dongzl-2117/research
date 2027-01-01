@@ -276,22 +276,22 @@ def test_gated_site_says_how_to_get_in_and_stops_calling_itself_public(conn, set
     """设了站长邮箱（site_gate）：llms.txt 写怎么带请求头，问库页不再说来访的人看得到；邮箱本身不写出来。"""
     from dataclasses import replace
 
-    from researchlib.web import search_pages
+    from researchlib.web import ask_home
 
-    monkeypatch.setattr(search_pages, "llm_configured", lambda _settings: True)
+    monkeypatch.setattr(ask_home, "llm_configured", lambda _settings: True)
     _sample(conn, settings)
     owner = "owner@example.com"
     with TestClient(create_app(replace(settings, site_owner_email=owner)), headers={"X-Site-Owner": owner}) as client:
         text = client.get("/llms.txt").text
-        ask = client.get("/search", params={"q": "毛利率"}).text
+        ask = client.get("/ask", params={"q": "毛利率"}).text
         first = client.get("/api/v1/articles", params={"limit": 1}).json()["items"][0]
         article = client.get(f"/articles/{first['id']}").text
         with TestClient(create_app(settings)) as visitor:
-            for path in ("/search?q=毛利率", f"/articles/{first['id']}"):
+            for path in ("/ask?q=毛利率", f"/articles/{first['id']}"):
                 assert "来访的人都看得到" in visitor.get(path).text, path
     assert "不用登录" not in text and "X-Site-Owner" in text and "401" in text and owner not in text
     assert "除问答外都只读" in text
-    assert '<form class="dock' in article and '<form class="offer' in ask
+    assert '<form class="dock' in article and '<form class="ask-box' in ask
     for page in (ask, article):
         assert "公开问库" not in page and "其他访客" not in page and "来访的人" not in page and owner not in page
 

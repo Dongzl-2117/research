@@ -1,14 +1,14 @@
-"""搜索页（/search）：一个框。出来先是能直接读的原文，想省时间再请 AI 读完（交给 ask_pages）。
+"""搜索页（/search）：一个框，出来是能直接读的原文。请 AI 读完在另一页（/ask，ask_pages），两页顶上两个页签切换。
 
-12-23 起检索和问库合成这一页。Zhilin：「看看搜索和问库能不能直接合并一下 反正问库也是基于搜索结果总结的」；
-「你还是要给出对应的引用部分 而不是点进去一定是全文」。
+12-23 检索和问库合成过一页，01-01 Zhilin 看了又要分开：「你的思路是好的 排版太丑了 而且还是要区分搜索和ai问答」。
+摆的照旧是原文：「你还是要给出对应的引用部分 而不是点进去一定是全文」。
 
 - 一条是一段原文：先摆最要紧的几句（readable），其余的点「展开」原处打开，点标题才去全文。
-- 打开这一页不调模型。请 AI 读完是读者自己按的按钮，交到 POST /ask；读完挑出来的几段在 /ask/{id}（ask_pages），
-  同一个问题以前读过的，最上面直接写那两三句（made）。
-- 还没搜的时候，列五句现成的问法和问过的（ask_home）。
-- 框下面两栏是谁写的（who）、哪段时间（when），换成 author、source、from、to 再查；翻页和别的链接只带后面这几个。
-- 问题里写了日子的（「方伟昨天说了什么」），照着填哪段时间那一栏（asked_when、_those_days）；没别的要找的，
+- 打开这一页不调模型，也不放 AI 写的话，只有一个链接：拿这句去问 AI；以前读过的，连到那一次。
+  搜不到、库里又没有它的财报的，给一个按钮，让 AI 先去取（on_request）。
+- 左栏（窄屏上是框下面两栏）是谁写的（who）、哪段时间（when），换成 author、source、from、to 再查；
+  翻页和别的链接只带后面这几个。
+- 问题里写了日子的（「方伟昨天说了什么」），照着填哪段时间那一栏（asked_when、those_days）；没别的要找的，
   那几天的文章一篇一篇列出来。
 - view=article 一篇一张卡片；article= 只在一篇里找，默认按原文顺序。
 """
@@ -51,7 +51,6 @@ from researchlib.present_text import polish_display_text
 from researchlib.retrieval import (
     OFFICIAL_ON_A_PAGE,
     OFFICIAL_SHARE,
-    analyze,
     filings_wanted,
     full_match_counts,
     hold_back,
@@ -120,11 +119,11 @@ YEARS = 5
 @router.get("/search")
 def search(request: Request):
     params = narrowed(request.query_params)
-    # 别的页面点过来、带着填好的一句现成的问法。
-    filled = {params.get("form", ""): {name[5:]: value for name, value in params.items() if name[:5] == "slot_"}}
+    if params.get("form"):  # 01-01 以前，填好的现成问法在这一页上
+        return RedirectResponse(f"/ask?{request.url.query}", status_code=303)
     with database(request) as conn:
         sources = active_sources(request, conn)
-        return page(request, conn, sources, params, (params.get("q") or "").strip()[:QUERY_CHARS], filled=filled)
+        return page(request, conn, sources, params, (params.get("q") or "").strip()[:QUERY_CHARS])
 
 
 def narrowed(params) -> dict[str, str]:
@@ -140,7 +139,7 @@ def narrowed(params) -> dict[str, str]:
     return out
 
 
-def _those_days(params: dict, query: str, sources, today: date) -> tuple[dict, asked_when.When | None]:
+def those_days(params: dict, query: str, sources, today: date) -> tuple[dict, asked_when.When | None]:
     """问题里写了日子的，照着填「哪段时间」那一栏：（换好的几栏, 读出来的日子）。
 
     said 是上一次从问题里读来的哪几天。那一栏还是它，跟着现在这句话重新读；读者在那一栏另选了的（包括「不限时间」）、
@@ -165,21 +164,18 @@ def _span(since: str | None, until: str | None) -> str:
 
 def page(
     request: Request, conn, sources, params: dict, query: str, *,
-    filled: dict | None = None, problem: str = "", at: str = "", status_code: int = 200, answer: dict | None = None,
-    missed: str = "",
+    missed: str = "", only_found: bool = False,
 ):
-    """这一页。problem 是交给 AI 没交成时给读者看的话，at 是哪一句现成的问法填错了。
+    """这一页。only_found：只要搜到的第一页原文，返回模板要的几样，不排成页面（/ask/{id} 等着的时候先给读者看）。
 
-    answer 是正在读的、没读成的那一条（/ask/{id}，ask_pages），进度放在最上面；没给的看这个问题以前读过没有。
     missed：问题里写的那几天没有写到它的，不限时间再找，最上面说一句。
     """
     settings = request.app.state.settings
-    params, when = _those_days(params, query, sources, _today(settings))
+    params, when = those_days(params, query, sources, today_here(settings))
     scope, info, context = frame(request, conn, sources, params, query)
     if not query:
-        context |= ask_home.starters(conn, settings, sources, info, filled)
-        context |= {"who": _who(sources, {}, info), "problem": problem, "problem_at": at}
-        return render_page(request, "search.html", context, status_code=status_code)
+        context |= {"who": who_wrote(sources, {}, info)}
+        return render_page(request, "search.html", context)
     looked, base, number = looks_for(query), context.pop("base"), _page_number(params.get("page"))
     everything = when is not None and when.everything
     if when is not None:
@@ -204,36 +200,37 @@ def page(
             "没有文章，下面是最近的" if everything
             else ask_forms.fill("没有写到{what}，下面是别的时候写的", {"what": found.get("lacking") or "它"})]))
         return page(request, conn, sources, {**params, "from": "", "to": ""}, query,
-                    filled=filled, problem=problem, at=at, status_code=status_code, answer=answer, missed=missed)
+                    missed=missed, only_found=only_found)
+    if only_found:
+        return context | found
     if found["page"] != number:
         # 书签里的页码超出现在的结果时，重新取最后一页的内容。
         last = request.url.include_query_params(page=found["page"]).query
         return RedirectResponse(f"/search?{last}", status_code=303)
     to_fetch = found.pop("to_fetch")
     context |= found
-    context["who"] = _who(sources, found.pop("counts"), info)
-    context["problem"], context["missed"] = problem, missed
+    context["who"] = who_wrote(sources, found.pop("counts"), info)
+    context["missed"] = missed
+    context["llm_ready"] = llm_configured(settings)
+    # 头几条里已经有那一篇的，不在上面再写一遍它的标题。
+    first = {passage["article_id"] for passage in context["passages"][:3]}
+    context["titled"] = [item for item in context.get("titled") or [] if item["id"] not in first]
     if number == 1:
-        if answer is None and not problem:
-            form = ask_gather.recognise(conn, query, scope, sources)
-            answer = made.latest(conn, settings, scope, form)
-        if answer is not None:
-            context["made"] = made.block(conn, settings, sources, answer)
-        elif not (missed and everything):  # 问的那几天没有文章的，没有东西给它读
+        form = ask_gather.recognise(conn, query, scope, sources)
+        if (answer := made.latest(conn, settings, scope, form)) is not None:
+            told = "AI 正在读这一句" if answer["status"] == "running" else "看 AI 整理过的"
+            context["read_before"] = {"href": f"/ask/{answer['id']}", "text": told}
+        elif not (missed and everything) and context["llm_ready"]:  # 问的那几天没有文章的，没有东西给它读
             listed = bool(context["passages"] or context["results"])
             # 一段都没搜到，或者要的那家的财报库里没有：交给 AI，它读之前先去取（on_request）。
-            fetches = (not listed or to_fetch != "") and not problem and on_request.worth_trying(
-                conn, ask_gather.recognise(conn, query, scope, sources), scope, sources)
-            if listed or fetches:
-                context["offer"] = {
-                    "ready": llm_configured(settings),
-                    "fetches": (to_fetch or IF_LISTED) if fetches else "",
+            if (not listed or to_fetch != "") and on_request.worth_trying(conn, form, scope, sources):
+                context["fetches"] = {
+                    "text": to_fetch or IF_LISTED,
                     "fields": {key: value for key, value in base.items() if value},
-                    "models": ask_home.models(settings),
                     "minutes": ask_wait.minutes(ask_wait.typical(conn, fast=False)),
                     "nonce": secrets.token_hex(8),
                 }
-    return render_page(request, "search.html", context, status_code=status_code)
+    return render_page(request, "search.html", context)
 
 
 def _not_there(found: dict) -> bool:
@@ -241,13 +238,13 @@ def _not_there(found: dict) -> bool:
     return not found.get("results") and all(one["aside"] for one in found.get("passages", ()))
 
 
-def _today(settings) -> date:
+def today_here(settings) -> date:
     return datetime.now(ZoneInfo(settings.display_timezone)).date()
 
 
 def _just_now(when: asked_when.When, settings) -> bool:
     """问的是这一个来月里的哪几天。"""
-    return when.until is not None and _today(settings) - when.until < timedelta(days=31)
+    return when.until is not None and today_here(settings) - when.until < timedelta(days=31)
 
 
 # 按了先去取它的财报的那个按钮，写什么。
@@ -269,7 +266,7 @@ def looks_for(query: str) -> str:
 
 
 def frame(request: Request, conn, sources, params: dict, query: str) -> tuple[Scope, dict, dict]:
-    """框、框下面两栏和「只在……里找」那一行。AI 挑好的那一页（ask_pages）也用。返回 (范围, 填的几栏, 页面要的)。"""
+    """框、筛的几栏和「只在……里找」那一行。问 AI 的几页（ask_pages）也用。返回 (范围, 填的几栏, 页面要的)。"""
     settings = request.app.state.settings
     scope, info = resolve_scope(params, sources, empty_intersection=True)
     limited = {key: getattr(scope, key) for key in ("article_id", "tree_id", "company_id")}
@@ -297,27 +294,17 @@ def frame(request: Request, conn, sources, params: dict, query: str) -> tuple[Sc
         "subject": ask_home.about(limited, ask_home.names(conn, sources, [limited], settings.display_timezone)),
         "whole_href": "/search?" + _query_string(**{**base, "article": "", "tree": "", "company": ""}),
         "one_article": one_article,
+        # 另一个页签、左栏换作者和时间：问题和别的几栏都带着。
+        "ask_href": "/ask" + (f"?{asking}" if (asking := _query_string(**base)) else ""),
+        "find_href": "/search" + (f"?{asking}" if asking else ""),
+        "who_href": "/search?" + _query_string(**{**base, "author": "", "source": ""}),
+        "when_href": "/search?" + _query_string(**{**base, "from": "", "to": ""}),
         "kept": {key: base[key] for key in carried if base[key]},
-        "when": _periods(_today(settings), info, read),
+        "when": _periods(today_here(settings), info, read),
         "dates": info,
         "passages": [],
         "results": [],
     }
-
-
-def around(request: Request, conn, sources, params: dict, query: str, asked: datetime | None = None) -> dict:
-    """AI 挑好的那一页上，框和框下面两栏。没有搜过，不写各有几篇。asked 是什么时候问的，「昨天」从那天算。"""
-    settings = request.app.state.settings
-    today = asked.astimezone(ZoneInfo(settings.display_timezone)).date() if asked else _today(settings)
-    days = {**params, "from": "", "to": "", "said": ""}
-    read, when = _those_days(days, query, sources, today)
-    if _span(read["from"], read["to"]) == _span(params.get("from"), params.get("to")):
-        params = {**params, "said": read["said"]}
-    scope, info, context = frame(request, conn, sources, params, query)
-    context.pop("base")
-    looked = looks_for(query if when is None else when.rest)
-    places = [] if context["one_article"] else _places(conn, sources, analyze(conn, looked, sources), looked, scope)
-    return {**context, "who": _who(sources, {}, info), "places": places}
 
 
 # —— 一条一段原文 ——
@@ -804,6 +791,7 @@ def said(
     column 是另成一栏的那一栏的名字（bylines）。"""
     stored, filing = fragment.published_at, source.kind in OFFICIAL_KINDS
     return {
+        "article_id": fragment.article_id,
         "url": fragment.url,
         "author": source.author,
         "column": column,
@@ -1019,7 +1007,7 @@ def _per_source(ids: list[str], full: dict, listed: dict, chosen: set[str]) -> d
     }
 
 
-def _who(sources, counts: dict[str, int | None], info: dict) -> dict:
+def who_wrote(sources, counts: dict[str, int | None], info: dict) -> dict:
     """「谁写的」那一栏。一位作者有几个来源的（方伟的公众号和星球），也能只选一个。搜过以后写上各有几篇，没有的不列。"""
     current = f"source:{info['source']}" if info["source"] else f"author:{info['author']}" if info["author"] else ""
     order, grouped = _author_groups(sources)
@@ -1029,7 +1017,8 @@ def _who(sources, counts: dict[str, int | None], info: dict) -> dict:
         total = None if None in numbers or not numbers else sum(numbers)
         if total == 0 and value != current:
             return None
-        return {"value": value, "label": label if total is None else f"{label}（{total} 篇）", "on": value == current}
+        return {"value": value, "label": label if total is None else f"{label}（{total} 篇）", "on": value == current,
+                "name": label, "total": total}
 
     options, groups = [], []
     for author in order:
@@ -1097,6 +1086,7 @@ def _titled(conn, settings, sources, query, scope, typed: str) -> list[dict]:
     columns = bylines.names(conn, [row["id"] for row in found])
     return [
         {
+            "id": row["id"],
             "title": row["title"],
             "href": f"/articles/{row['id']}",
             "author": columns.get(row["id"]) or by_id[row["source_id"]].author,

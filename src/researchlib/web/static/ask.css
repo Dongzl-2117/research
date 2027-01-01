@@ -1,4 +1,4 @@
-/* 请 AI 读完以后的几页（12-22 改版，「批注本」）：等回答、回答、问过的、用到的原文，和搜索页上五句现成的问法。
+/* 请 AI 读完以后的几页（12-22 改版，「批注本」）：等回答、回答、问过的、用到的原文。
    一条规矩贯穿：正文是讲解，蓝色宋体是作者原话，点开回到原文那一段。
    版心 1020：左边正文 656，右边 300 放原话，中间一条细线。1160 以下收成一栏，原话点一下在原处展开。
    都写在 .askp 下面，不影响别的页。颜色用 site.css 的，另外只加一个画图用的灰。 */
@@ -12,8 +12,6 @@
   --ask-s2: #8d7f6b;
   --ask-line: color-mix(in srgb, var(--accent) 50%, transparent);
   --ask-lift: 0 0 0 1px var(--line-strong), 0 10px 26px color-mix(in srgb, var(--ink) 12%, transparent);
-  /* 下拉框的箭头。背景图里用不了变量，颜色照 --accent 写死，深色另给一个。 */
-  --ask-more: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23284f88' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.75 4.5 3.25 3.25L9.25 4.5'/%3E%3C/svg%3E");
   color: var(--ink);
   font-size: 16px;
   line-height: 1.6;
@@ -28,7 +26,6 @@
   --ask-p4: #2f4a72;
   --ask-s2: #b3a68f;
   --ask-lift: 0 0 0 1px var(--line-strong), 0 12px 30px #0009;
-  --ask-more: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2388b4ed' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.75 4.5 3.25 3.25L9.25 4.5'/%3E%3C/svg%3E");
 }
 .askp :is(p, h1, h2, h3, ol, ul, figure, blockquote, table) { margin: 0; padding: 0; }
 .askp :is(ol, ul).bare, .askp nav ol { list-style: none; }
@@ -266,29 +263,7 @@
 .askp .send svg { width: 18px; height: 18px; stroke-width: 2; }
 .askp button[aria-busy="true"] { opacity: .55; cursor: wait; }
 
-/* 还没搜的时候：五句现成的问法、问过的（搜索页里的一块，框在 find.css） */
-.home-grid { display: grid; grid-template-columns: 656px 300px; gap: 0 64px; }
-.home-grid > * { min-width: 0; }
-.askp .home h2 { margin: 32px 0 4px; font-size: 20px; }
-.askp .asks li { border-bottom: 1px solid var(--line); }
-.askp .asks form { display: grid; grid-template-columns: 92px minmax(0, 1fr) 46px; align-items: center; gap: 0 28px; padding: 14px 0 18px; }
-.askp .asks .sketch { width: 92px; height: 56px; color: var(--accent); }
-.askp .asks .sketch .g { color: var(--ask-bar); stroke: var(--ask-bar); }
-.askp .asks .sketch .gf { fill: var(--ask-bar); stroke: none; }
-.askp .asks .sketch .af { fill: var(--accent); stroke: none; }
-.askp .asks .line { color: var(--ink); font: 700 22px/1.9 var(--font-serif); }
-.askp .asks .line :is(input, select) { max-width: 100%; min-height: 40px; margin: 0 3px; padding: 0 2px; border: 0; border-bottom: 1.5px solid var(--accent); border-radius: 0; background-color: transparent; color: var(--accent-ink); font: 700 22px/1.4 var(--font-serif); field-sizing: content; }
-.askp .asks .line input { min-width: 2.2em; }
-.askp .asks .line input::-webkit-calendar-picker-indicator { display: none !important; }
-.askp .asks .line select { appearance: none; -webkit-appearance: none; margin: 0 6px 0 -2px; padding-right: 17px;
-  background: var(--ask-more) 100% 50% / 12px 12px no-repeat; }
-.askp .asks .line :is(input, select):focus-visible { outline: 0; box-shadow: 0 1.5px 0 var(--accent); background-color: var(--accent-softer); }
-.askp .asks textarea { display: block; width: 100%; min-height: 44px; margin-top: 2px; padding: 7px 2px 6px; border: 0; border-bottom: 1.5px solid var(--accent); border-radius: 0; background: none; color: var(--accent-ink); font: 700 20px/1.5 var(--font-serif); resize: none; field-sizing: content; }
-.askp .asks textarea:focus-visible { outline: 0; box-shadow: 0 1.5px 0 var(--accent); background-color: var(--accent-softer); }
-.askp .asks small { display: block; margin-top: 5px; color: var(--ink-3); font: 400 14.5px/1.7 var(--font-sans); }
-.askp .asks .do { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1.5px solid var(--accent); border-radius: 50%; background: none; color: var(--accent); }
-.askp .asks li:hover .do, .askp .asks .do:focus-visible { background: var(--accent); color: var(--accent-contrast); }
-.askp .do svg { width: 18px; height: 18px; stroke-width: 1.9; }
+/* 问过的整页 */
 .askp .past li a { display: block; padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
 .askp .past time { display: block; color: var(--ink-3); font-size: 12.5px; line-height: 1.6; }
 .askp .past b { display: block; margin: 2px 0 4px; color: var(--ink); font: 700 16px/1.6 var(--font-serif); overflow-wrap: anywhere; }
@@ -325,8 +300,6 @@
   .askp .turns .pe b { position: static; color: var(--ink-3); font-weight: 400; }
   .askp .turns .pe b::before { content: "市盈率 "; }
   .askp .turns figcaption { display: none; }
-  .home-grid { grid-template-columns: minmax(0, 1fr); }
-  .askp .home .past h2 { margin-top: 52px; }
 }
 
 @media (max-width: 760px) {
@@ -369,10 +342,6 @@
   .askp .claim span + span { margin-top: 22px; }
   .askp .fixed .txt { font-size: 20px; }
   .askp .next { margin-top: 48px; }
-  .askp .asks form { grid-template-columns: minmax(0, 1fr) 46px; gap: 0 16px; padding: 18px 0 20px; }
-  .askp .asks .sketch { grid-column: 1 / -1; width: 76px; height: 46px; margin-bottom: 6px; }
-  .askp .asks .line, .askp .asks .line :is(input, select) { font-size: 20px; }
-  .askp .asks textarea { font-size: 19px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .askp *, .askp *::before { transition: none !important; animation: none !important; }

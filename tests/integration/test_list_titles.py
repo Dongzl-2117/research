@@ -102,7 +102,7 @@ def test_search_page_completes_a_star_title_cut_without_ellipsis(conn, settings)
     with TestClient(create_app(settings)) as client:
         page = client.get("/search", params={"q": "公共资源化"}).text
         marked = client.get("/search", params={"q": "视频号", "view": "article"}).text
-    assert f">《{whole}》</a>" in page.split('<p class="from">', 1)[1].split("</p>", 1)[0]
+    assert f">{whole}</a>" in page.split('<h2 class="from">', 1)[1].split("</h2>", 1)[0]
     title = marked.split('class="item-title"', 1)[1].split("</h3>", 1)[0]
     assert "<mark>视频号</mark>支持连接你的小程序了 那些人无我有的东西是最值钱的" in title
 

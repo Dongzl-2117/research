@@ -1,4 +1,4 @@
-// 以前写成文章的回答（answer.html）和搜索页上五句现成的问法（_find_home.html）的脚本。没有它也能用：表单照常提交。
+// 以前写成文章的回答（answer.html）的脚本。没有它也能用：表单照常提交。
 (() => {
   'use strict';
   const root = document.querySelector('.askp');
@@ -43,36 +43,6 @@
     const box = hash.length > 1 && document.getElementById(hash.slice(1));
     if (box && box.tagName === 'DETAILS') { box.open = true; box.scrollIntoView(); }
   }
-
-  // —— 现成的问法 ——
-
-  // 填空：点进去先清空，候选才列得全；没改就离开，放回原来的字。本来空着的，提示照旧。
-  root.querySelectorAll('.asks input[list]').forEach((input) => {
-    let before = input.value;
-    const hint = input.placeholder;
-    const fit = () => { input.size = Math.max(4, [...(input.value || input.placeholder)].reduce((sum, char) => sum + (char > '\u2e7f' ? 2 : 1), 0)); };
-    input.addEventListener('focus', () => { before = input.value; input.placeholder = before || hint; input.value = ''; fit(); });
-    input.addEventListener('input', fit);
-    input.addEventListener('blur', () => { if (!input.value.trim()) input.value = before; input.placeholder = hint; fit(); });
-    input.form.addEventListener('submit', () => { if (!input.value.trim()) input.value = before; });
-    input.addEventListener('keydown', (event) => {
-      // 清空着按回车也按原来的字交。
-      if (event.key === 'Enter' && !event.isComposing && !input.value.trim()) input.value = before;
-    });
-  });
-
-  root.querySelectorAll('.asks textarea').forEach((area) => {
-    // 回车就交，换行用 Shift 加回车；输入法正在选字时的回车不算。
-    area.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-      event.preventDefault();
-      area.form.requestSubmit();
-    });
-    if (window.CSS && CSS.supports('field-sizing', 'content')) return;
-    const grow = () => { area.style.height = 'auto'; area.style.height = `${Math.min(area.scrollHeight + 2, 320)}px`; };
-    area.addEventListener('input', grow);
-    if (area.value) grow();
-  });
 
   // 交出去到跳转要一两秒：按钮变灰，第二下不算。
   root.addEventListener('submit', (event) => {

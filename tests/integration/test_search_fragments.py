@@ -62,7 +62,7 @@ def test_passages_are_read_in_place_and_link_to_where_they_come_from(conn, setti
         # 一条是一段原文：作者、日期，原文，出自哪一篇哪一节。标题连到文章里那几块，长的在原处展开。
         first = next(item for item in _said(page) if "的三种做法" in item)
         assert f'<a href="/articles/{long_id}?chunk=' in first and "&amp;to=" in first
-        assert "《投资札记汇编》<span> · 资本配置的三种做法</span></a>" in first
+        assert ">投资札记汇编</a></h2>" in first and "<span>资本配置的三种做法</span>" in first
         assert '<p class="rest">' in first and 'aria-expanded="false" data-closed="展开 ' in first
         assert "连着 " not in page and "语义" not in page
         assert 'src="/static/search.js?v=' in page
@@ -94,20 +94,20 @@ def _said(page):
 
 
 def test_asking_the_ai_carries_the_question_and_the_range(conn, settings, tmp_path, monkeypatch):
-    """原文上面那个按钮：把同一句话、同一个范围交给 AI。打开这一页自己不交。"""
-    from researchlib.web import search_pages
+    """「拿这句去问 AI」：同一句话、同一个范围带过去，摆进框里。打开哪一页都不交。"""
+    from researchlib.web import ask_home, search_pages
 
-    monkeypatch.setattr(search_pages, "llm_configured", lambda _settings: True)
+    for module in (ask_home, search_pages):
+        monkeypatch.setattr(module, "llm_configured", lambda _settings: True)
     settings, source = _setup(conn, settings, tmp_path)
     article = _store(conn, settings, source, "short", "短帖", "资本配置要看回报率，管理层别乱花钱。")
 
     def carried(**params):
         page = client.get("/search", params=params).text
-        form = page.split('<form class="offer" action="/ask" method="post">', 1)[1].split("</form>", 1)[0]
-        assert "来访的人都看得到" in form
-        fields = dict(findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', form))
-        assert fields.pop("nonce")
-        return {name: unescape(value) for name, value in fields.items()}
+        link = unescape(search(r'<a href="([^"]+)">拿这句去问 AI</a>', page)[1])
+        asking = client.get(link).text
+        assert "来访的人都看得到" in asking and f">{params['q']}</textarea>" in asking
+        return {name: value for name, [value] in parse_qs(urlsplit(link).query).items()}
 
     with TestClient(create_app(settings)) as client:
         assert carried(q="资本配置") == {"q": "资本配置"}
@@ -115,7 +115,8 @@ def test_asking_the_ai_carries_the_question_and_the_range(conn, settings, tmp_pa
         assert carried(q="资本配置", who="author:王小明", when="2026-01-01..2026-12-31") == {
             "q": "资本配置", "author": "王小明", "from": "2026-01-01", "to": "2026-12-31"}
         # 没找到原文，没有可读的。
-        assert 'class="offer"' not in client.get("/search", params={"q": "绝无此词xyz"}).text
+        nothing = client.get("/search", params={"q": "绝无此词xyz"}).text
+        assert "拿这句去问 AI" not in nothing and '<form class="fetch"' not in nothing
     assert conn.execute("SELECT count(*) AS n FROM llm_answers").fetchone()["n"] == 0
 
 
@@ -129,13 +130,13 @@ def test_one_long_section_takes_one_card_and_a_paragraph_long_heading_is_left_ou
     article = _store(conn, settings, source, "sections", "投资札记汇编", body)
     with TestClient(create_app(settings)) as client:
         inside = client.get("/search", params={"q": "资本配置", "article": article}).text
-        pieces = inside.count("<span> · 资本配置的三种做法</span></a>")
+        pieces = inside.count("<span>资本配置的三种做法</span>")
         assert pieces >= 2  # 这一节比 6 块长，被切成了几截
         page = client.get("/search", params={"q": "资本配置"}).text
         # 同一节只列一条，别的几截记进「这篇还有 N 处」。
-        assert page.count("<span> · 资本配置的三种做法</span></a>") == 1
+        assert page.count("<span>资本配置的三种做法</span>") == 1
         assert f"这篇还有 {pieces - 1} 处" in page
-        assert ">《投资札记汇编》</a>" in page and f"<span> · {sentence}" not in page
+        assert ">投资札记汇编</a>" in page and f"<span>{sentence}" not in page
 
 
 def test_a_paragraph_quoted_in_two_articles_is_listed_once(conn, settings, tmp_path):

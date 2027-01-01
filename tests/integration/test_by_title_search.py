@@ -49,26 +49,31 @@ def _titled(page: str) -> list[str]:
     return [unescape(sub(r"<[^>]+>", "", line.split("</a>")[0])).strip("《》") for line in lines]
 
 
+def _first(page: str) -> list[str]:
+    """最上面几样是哪几篇：单列的标题，和头三段原文出自哪一篇。已经在头三段里的，不再单列一遍。"""
+    return _titled(page) + [unescape(one) for one in findall(r'<h2 class="from"><a [^>]*>(.*?)</a>', page)[:3]]
+
+
 def test_a_title_leads_straight_to_that_article(site, conn):
-    def offered(q: str, **more) -> list[str]:
+    def offered(q: str, only_titled: bool = False, **more) -> list[str]:
         response = site.get("/search", params={"q": q, **more})
         assert response.status_code == 200
-        return _titled(response.text)
+        return (_titled if only_titled else _first)(response.text)
 
     ids = {row["external_id"]: row["id"] for row in conn.execute("SELECT external_id, id FROM articles")}
     page = site.get("/search", params={"q": "酒店定价的三个误区"}).text
-    assert _titled(page) == ["酒店定价的三个误区", "酒店定价的三个误区读后"]
-    assert f'<p class="titled"><a href="/articles/{ids["hotel"]}">' in page
-    assert offered("酒店定价误区")[0] == "酒店定价的三个误区"
+    assert {"酒店定价的三个误区", "酒店定价的三个误区读后"} <= set(_first(page))
+    assert not set(_titled(page)) & set(_first(page)[len(_titled(page)):]) and f'href="/articles/{ids["hotel"]}' in page
+    assert "酒店定价的三个误区" in offered("酒店定价误区")
     # 一段原文也找不到的，也给得出是哪一篇
     page = site.get("/search", params={"q": "李四 硬核训练"}).text
-    assert _titled(page) == ["李四的硬核训练法，年过半百还要跑"] and f'href="/articles/{ids["comic"]}"' in page
+    assert set(_first(page)) == {"李四的硬核训练法，年过半百还要跑"} and f'href="/articles/{ids["comic"]}' in page
     # 选了作者的，只在他的里面找；按文章看也一样
-    assert offered("酒店定价误区", author="李小红") == ["酒店定价的三个误区读后"]
-    assert offered("酒店定价误区", view="article")[0] == "酒店定价的三个误区"
+    assert offered("酒店定价误区", author="李小红")[0] == "酒店定价的三个误区读后"
+    assert offered("酒店定价误区", view="article", only_titled=True)[0] == "酒店定价的三个误区"
     # 问事情的、只写了公司名的，不给
     for asked in ("酒店为什么临近入住反而降价", "贵州茅台", "定价"):
-        assert offered(asked) == [], asked
+        assert offered(asked, only_titled=True) == [], asked
 
 
 def test_a_stock_code_finds_the_company(site):
