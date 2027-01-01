@@ -76,6 +76,8 @@ _YEAR = re.compile(
 _FISCAL = re.compile(r"(?<!\d)(?:20)?\d\d\s?财年|\bfy\s?(?:20)?\d\d(?!\d)", re.I)
 _MONTH = re.compile(r"(?<!\d)(1[0-2]|[1-9])\s?月")
 _RELATIVE = {"今年": 0, "去年": -1, "前年": -2}
+# 一季报最早四月中才登，五月前说「今年」的，要的是最近那一份：过了元旦问「今年赚了多少」，报着今年的数的一份都还没有。
+_FIRST_REPORTS = 5
 # 刚登出来的，就是最近的那一份：「拼多多刚发的财报」「美团刚公布的业绩」。
 _JUST = r"刚刚?(?:[发公]布|披露|发(?![展现生力货行])|出(?:[来炉]|(?![现生海口货])))了?"
 _LATEST = re.compile(rf"最新|最近|近期|latest|{_JUST}|上一?个?财?季|{_HOW_IS_IT}", re.I)
@@ -229,13 +231,14 @@ def asked(text: str, today: date) -> Asked | None:
     elif not periods and "季" in text:
         periods = (re.compile(""),)  # 「最近几个季度的财报」：哪一期都算，一期一期读
     years = {2000 + int(next(filter(None, match.groups()))) for match in _YEAR.finditer(text)}
-    years |= {today.year + back for word, back in _RELATIVE.items() if word in text}
+    unreported = "今年" in text and today.month < _FIRST_REPORTS
+    years |= {today.year + back for word, back in _RELATIVE.items() if word in text and (back or not unreported)}
     rest = _besides(text)
     bare = not re.search(r"\w", rest)
     part = _whole(rest, _blank(_AT_LARGE, rest))
     named = _blank(_TOTALS, part)
     whole = not re.search(r"\w", named)
-    latest = _LATEST.search(text) is not None
+    latest = unreported or _LATEST.search(text) is not None
     several = len(years) > 1 or _SEVERAL.search(text) is not None
     return Asked(
         periods, frozenset(years), bare=bare, every=bare and not latest and (several or by_name(text)), whole=whole,
