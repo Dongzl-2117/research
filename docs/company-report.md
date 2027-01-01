@@ -1,5 +1,7 @@
 # 公司研究报告
 
+2027-01-01 起由公司页新版概览接替，见 [company-page.md](company-page.md)；写过新版的公司不再显示「报告」一页。
+
 每家公司一份完整的研究报告，照 12-23 改写的苹果报告写。代码在 `src/researchlib/company_report/`，表是 `company_reports`（迁移 046）。
 
 ## 为什么有它

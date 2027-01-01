@@ -8,8 +8,8 @@
 {% macro years_table(shelf, id, heading="历年数据") %}
 <section class="fy-block" aria-labelledby="{{ id }}">
   <div class="block-head">
-    <h2 id="{{ id }}">{{ heading }}</h2>
-    <p class="block-note">单位{{ shelf.unit }}，净利润归属于公司股东，点数字看财报里那一段</p>
+    {% if heading %}<h2 id="{{ id }}">{{ heading }}</h2>{% endif %}
+    <p class="block-note"{% if not heading %} id="{{ id }}"{% endif %}>单位{{ shelf.unit }}，净利润归属于公司股东，点数字看财报里那一段</p>
   </div>
   <div class="fy-wrap" tabindex="0" role="region" aria-labelledby="{{ id }}">
     <table class="fy-table">

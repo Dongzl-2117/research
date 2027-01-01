@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% if tab == "report" %}<link rel="stylesheet" href="{{ asset('report.css') }}">{% endif %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('filings.css') }}">{% if tab == "report" %}<link rel="stylesheet" href="{{ asset('report.css') }}">{% endif %}{% if co_page %}<link rel="stylesheet" href="{{ asset('company-page.css') }}">{% endif %}{% endblock %}
 {% block body %}
 <div class="reader-top">
   <a class="back" href="/companies">
@@ -31,6 +31,8 @@
 </header>
 {% if tab == "report" %}
 {% include "_company_report.html" %}
+{% elif tab == "overview" and co_page %}
+{% include "_company_page.html" %}
 {% elif tab == "overview" %}
 {% include "_company_overview.html" %}
 {% elif tab == "views" %}

@@ -24,6 +24,8 @@ from researchlib.author_voice import hide_from_site
 from researchlib.boilerplate import EMPTY as EMPTY_PROFILE
 from researchlib.boilerplate import LIBRARY_KINDS, clean_article, clean_markdown, image_hashes
 from researchlib.chunks import moved_links
+from researchlib.company_page import render as page_render
+from researchlib.company_page import store as page_store
 from researchlib.company_report import render as report_render
 from researchlib.company_report import store as report_store
 from researchlib.db import connect, ensure_search_session
@@ -1601,14 +1603,14 @@ def companies_page(request: Request):
 REPORT_SKIPS = ("views", "thesis", "stance", "vpage", "mech", "depth", "page", "author")
 
 
-def _company_tab(params, *, views: int, filings: int, report: bool = False) -> str:
+def _company_tab(params, *, views: int, filings: int, report: bool = False, page: bool = False) -> str:
     """公司页开哪一页。没有判断的公司，收了财报的有概览（最近一期财报），没收的只有文章。
 
     没写 tab 的旧链接按带的参数认：筛判断的（views、thesis、stance、vpage）去「判断」，筛文章的（depth、page）
     去「文章」，只带作者的去「判断」看这位作者怎么说，什么都不带是概览；写好了报告的公司什么都不带是报告。
     """
     tab = params.get("tab") or ""
-    has = {"report": report, "overview": views or filings, "views": views, "articles": True, "filings": filings}
+    has = {"report": report, "overview": views or filings or page, "views": views, "articles": True, "filings": filings}
     if has.get(tab):
         return tab
     if report and not tab and not any((params.get(key) or "").strip() for key in REPORT_SKIPS):
@@ -1657,9 +1659,11 @@ def company_page(request: Request, company_id: int):
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
         theses = company_brief.in_reading_order(thesis_map.shown(conn, company_id, items, company["name_zh"]))
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
-        # 报告是 research-company-report 离线写好的，这里只读表。
-        report = report_store.latest(conn, company_id)
-        tab = _company_tab(params, views=len(items), filings=len(filings), report=report is not None)
+        # 新版公司页和报告都是离线写好的，这里只读表。有新版的，报告里的内容都在概览里，不另开一页。
+        written = page_store.latest(conn, company_id)
+        report = None if written else report_store.latest(conn, company_id)
+        tab = _company_tab(params, views=len(items), filings=len(filings), report=report is not None,
+                           page=written is not None)
         context = {
             "nav": "companies",
             "title": company["name_zh"],
@@ -1668,7 +1672,7 @@ def company_page(request: Request, company_id: int):
             "tab": tab,
             "tabs": company_brief.tabs(
                 company_id, len(items), who["deep_total"], len(filings), mentioned=who["all_total"],
-                report=report is not None),
+                report=report is not None, page=written is not None),
             "framework": company_brief.framework_links(company_id, company["name_zh"]),
             "active_author": "" if apart else author,
             "views_pending": pending,
@@ -1701,6 +1705,9 @@ def company_page(request: Request, company_id: int):
             block.update(pending=pending, pending_author=author, column_note=bylines.note(sources, [author]))
             filing_brief.weave(block["groups"], filing_brief.marks(filings, zone))
             context["views"] = block
+            if written and not any(params.get(key) for key in ("author", "stance", "thesis", "views", "mech", "vpage")):
+                # 新版概览不列论点，「判断」不带筛选时摆在时间线前面。
+                context.update(_company_theses(conn, company, items, theses, filings, sources, zone))
         elif tab == "filings":
             context["shelf"] = filing_brief.shelf(filings, company, zone)
             context["filings_total"] = len(filings)
@@ -1714,21 +1721,33 @@ def company_page(request: Request, company_id: int):
             # 报告后面附几年的数，和「财报」一页同一张表，不另算。
             context["shelf"] = filing_brief.shelf(filings, company, zone) if filings else None
         else:
-            company_brief.decorate_views(items, quote_repeats)
-            filing_theses.match(theses, filings, company["name_zh"])
-            told = in_their_words.present(conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
-            context["told"] = on_theses.match(
-                conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone,
-                told)
-            context["filing"] = filing_brief.overview(filings, company, zone)
-            in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
-            context["news"] = filing_brief.lately(
-                books.papers(conn, company_id=company_id), filings, company, zone, today(zone))
-            context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
-            cited = [source["author"] for thesis in theses for source in thesis["sources"]]
-            context["column_note"] = bylines.note(sources, cited)
+            found = _company_theses(conn, company, items, theses, filings, sources, zone)
+            if written:
+                shelf = filing_brief.shelf(filings, company, zone) if filings else None
+                rows = {row["name"]: row for row in (*found["brief"]["main"], *found["brief"]["minor"])}
+                context["brief"] = found["brief"]
+                context["co_page"] = page_render.present(conn, written, zone, authors=rows, shelf=shelf)
+            else:
+                context.update(found)
+                context["filing"] = filing_brief.overview(filings, company, zone)
+                in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
+                context["news"] = filing_brief.lately(
+                    books.papers(conn, company_id=company_id), filings, company, zone, today(zone))
             context["views_pending"] = pending_all
     return render_page(request, "company.html", context)
+
+
+def _company_theses(conn, company, items: list[dict], theses: list[dict], filings, sources, zone: str) -> dict:
+    """主要论点、公司自述、各位作者的条数和态度图（company_brief.overview）。概览用，有新版公司页的「判断」也用。"""
+    company_id = int(company["id"])
+    company_brief.decorate_views(items, quote_repeats)
+    filing_theses.match(theses, filings, company["name_zh"])
+    told = in_their_words.present(conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
+    told = on_theses.match(
+        conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone, told)
+    cited = [source["author"] for thesis in theses for source in thesis["sources"]]
+    return {"told": told, **company_brief.overview(items, theses, company_id, current_month(zone)),
+            "column_note": bylines.note(sources, cited)}
 
 
 def _company_authors(source_stats, by_id: dict, settings) -> dict:

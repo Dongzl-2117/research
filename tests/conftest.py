@@ -108,6 +108,7 @@ def conn(settings):
     # 下载和识别结果会串到这一轮。
     connection.execute(
         "TRUNCATE articles, llm_answers, llm_failures, company_theses, company_theses_past, company_reports,"
+        " company_pages,"
         " filing_chinese, filing_words, thesis_words, subject_words, image_fetches, image_texts, link_targets"
         " RESTART IDENTITY CASCADE"
     )

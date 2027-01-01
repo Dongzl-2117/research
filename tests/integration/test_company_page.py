@@ -1,0 +1,116 @@
+"""新版公司页：写好的一份存进来、页面排出来、出处跟着文章走。真实数据库，内容是编的。"""
+
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+
+from researchlib.company_page import cli, store
+from researchlib.ingest.model import ParsedDoc
+from researchlib.ingest.store import store_documents
+from researchlib.sources import load_sources
+from researchlib.web.app import create_app
+
+AT = datetime(2026, 3, 1, 9, tzinfo=ZoneInfo("Asia/Hong_Kong"))
+
+
+@pytest.fixture
+def article(conn, settings):
+    source = next(item for item in load_sources(settings.sources_path) if item.id == "fangwei-mp")
+    doc = ParsedDoc(external_id="p1", title="盲盒的账", published_at=AT, raw_meta={}, image_refs=[],
+                    body_md="泡泡玛特的收入从门店和网上来，靠会员复购赚钱，毛利率六成多。" * 3)
+    report = store_documents(conn, source=source, docs=[doc], data_dir=settings.data_dir, archive_files=1,
+                             images_in_archive=0, errors=[])
+    assert not report.errors, report.errors
+    conn.commit()
+    return conn.execute("SELECT id FROM articles WHERE title = '盲盒的账'").fetchone()["id"]
+
+
+def _company(conn) -> int:
+    return conn.execute("SELECT id FROM companies WHERE name_zh = '泡泡玛特'").fetchone()["id"]
+
+
+def _page(company_id, article_id, **more):
+    link = f"/articles/{article_id}?chunk=0"
+    return {
+        "company_id": company_id,
+        "lead": [f"收入来自[门店和网上]({link})。"],
+        "sections": [
+            {"kind": "blocks", "title": "公司分析", "items": [{
+                "key": "biz", "title": "商业模式",
+                "parts": [{"head": "复购", "paras": [f"靠会员<复购>赚钱[]({link})，毛利率六成多[]({link})。"]}],
+                "filings": [{"title": "门店", "article_id": article_id, "chunk": 0, "name": "2025 年年报",
+                             "text": "门店继续增加。", "note": "和作者的说法一致。"}],
+                "quotes": [{"title": "盲盒的账", "author": "方伟", "date": "2026-03-01", "url": link,
+                            "why": "说明复购", "paras": ["作者原话一段。"]}]}]},
+            {"kind": "voices", "title": "作者观点", "items": [{"author": "方伟", "paras": ["他看好复购。"]}]},
+            {"kind": "picks", "title": "精选文章", "items": [{"title": "商业模式", "articles": [
+                {"article_id": article_id, "title": "盲盒的账", "author": "方伟", "month": "2026-03",
+                 "note": "讲利润。"}]}]},
+            {"kind": "years", "title": "历年业绩", "unit": "亿元", "columns": ["2024", "2025"],
+             "rows": [{"name": "营业收入", "values": ["130", "200"], "kind": "hd"}],
+             "notes": [{"head": "2025 年", "paras": ["门店增加。"]}]},
+        ],
+        **more,
+    }
+
+
+def _run(settings, tmp_path, page, *more):
+    path = tmp_path / "page.json"
+    path.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    return cli.main(["--import", str(path), *more], settings)
+
+
+def test_draft_stays_hidden_until_promoted(conn, settings, article, tmp_path):
+    company_id = _company(conn)
+    client = TestClient(create_app(settings))
+    assert _run(settings, tmp_path, _page(company_id, article)) == 0
+    conn.rollback()
+    row = store.latest(conn, company_id, status=None)
+    assert row["status"] == "draft" and store.latest(conn, company_id) is None
+    conn.rollback()
+
+    assert cli.main(["--promote", str(row["id"])], settings) == 0
+    html = client.get(f"/companies/{company_id}?tab=overview").text
+    assert f'data-page="{row["id"]}"' in html
+    for words in ("公司分析", "作者观点", "精选文章", "历年业绩", "财报原文", "作者原文", "作者原话一段。", "130"):
+        assert words in html
+    # 同一段的两处出处是同一个号；正文里的尖括号照字显示。
+    block = html.split('<div class="topic-b">')[1].split('class="fqs"')[0]
+    assert block.count(">1</a></sup>") == 2 and "&lt;复购&gt;" in block
+    assert 'title="盲盒的账"' in block
+
+    assert cli.main(["--withdraw", str(row["id"])], settings) == 0
+    assert "data-page=" not in client.get(f"/companies/{company_id}?tab=overview").text
+
+
+def test_missing_blocks_leave_no_trace(conn, settings, article, tmp_path):
+    company_id = _company(conn)
+    page = _page(company_id, article)
+    page["sections"] = page["sections"][:1]
+    block = page["sections"][0]["items"][0]
+    del block["filings"], block["quotes"]
+    assert _run(settings, tmp_path, page, "--publish") == 0
+    html = TestClient(create_app(settings)).get(f"/companies/{company_id}?tab=overview").text
+    assert "商业模式" in html
+    for words in ("作者观点", "精选文章", "历年业绩", "财报原文", "作者原文"):
+        assert words not in html
+
+
+def test_lost_citation_is_refused(conn, settings, article, tmp_path, capsys):
+    company_id = _company(conn)
+    page = _page(company_id, article, lead=[f"找不到[](/articles/{article}?chunk=77)。"])
+    assert _run(settings, tmp_path, page, "--publish") == 1
+    assert "找不到" in capsys.readouterr().err
+    assert store.latest(conn, company_id, status=None) is None
+
+
+def test_citation_follows_the_passage(conn, settings, article, tmp_path):
+    company_id = _company(conn)
+    assert _run(settings, tmp_path, _page(company_id, article), "--publish") == 0
+    conn.execute("UPDATE article_chunks SET ord = 5 WHERE article_id = %s AND ord = 0", (article,))
+    conn.commit()
+    places = store.current(conn, store.latest(conn, company_id))
+    assert places[f"/articles/{article}?chunk=0"]["url"].startswith(f"/articles/{article}?chunk=5")

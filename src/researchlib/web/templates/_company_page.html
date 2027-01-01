@@ -1,0 +1,102 @@
+{# 公司页「概览」的新版：company_page 离线写好的一份，只读表，不调模型。没有的公司用 _company_overview.html。
+   哪一块没有就不出现。 #}
+{% from "_filing_parts.html" import years_table %}
+<div class="co-page" data-page="{{ co_page.id }}" data-written="{{ co_page.written }}">
+<div class="cp-lead">{% for text in co_page.lead %}<p>{{ text }}</p>{% endfor %}</div>
+{% for section in co_page.sections %}
+<section class="co-part{% if section.kind == "voices" %} brief-block{% endif %}" aria-labelledby="{{ section.id }}">
+  <h2 class="part-h" id="{{ section.id }}">{{ section.title }}</h2>
+  {% if section.kind == "blocks" %}
+  <div class="topics">
+    {% for item in section["items"] %}
+    <details class="topic" id="{{ item.key }}">
+      <summary>
+        <h3>{{ item.title }}</h3>
+        <span class="topic-n">{% for one in item.about %}<span class="nobr">{% if not loop.first %}· {% endif %}{{ one }}</span> {% endfor %}</span>
+        <span class="topic-pv">{{ item.preview }}</span>
+        <span class="topic-go" aria-hidden="true"></span>
+      </summary>
+      <div class="topic-b">
+        {% for part in item.parts %}{% if part.head %}<h4>{{ part.head }}</h4>{% endif %}{% for text in part.paras %}<p>{{ text }}</p>{% endfor %}{% endfor %}
+        {% if item.filings %}
+        <div class="fqs"><h4>财报原文</h4>
+          {% for one in item.filings %}
+          <div class="fq"><p class="fq-h"><b>{{ one.title }}</b><a href="{{ one.href }}">{{ one.name }}</a></p><blockquote>{{ one.text }}</blockquote>{% if one.note %}<p>{{ one.note }}</p>{% endif %}</div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if item.quotes %}
+        <div class="tqs"><h4>作者原文</h4>
+          {% for one in item.quotes %}
+          <details class="tq">
+            <summary><span class="tq-t">{{ one.title }}</span><span class="tq-by">{{ one.author }} <time class="num">{{ one.date }}</time> · {{ one.words }} 字</span><span class="tq-pv">{{ one.why }}</span></summary>
+            <div class="tq-b">{% for text in one.paras %}<p>{{ text }}</p>{% endfor %}<p class="tq-go"><a href="{{ one.href }}">查看全文</a></p></div>
+          </details>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <button type="button" class="topic-up" data-topic-close>收起</button>
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+  {% elif section.kind == "voices" %}
+  <div class="brief-list">
+    {% for item in section["items"] %}
+    {% set author = item.row %}
+    <article class="brief">
+      <div class="brief-who">
+        <header class="brief-head">
+          <h4>{% if author %}<a href="{{ author.href }}">{{ item.author }}</a>{% else %}{{ item.author }}{% endif %}</h4>
+          {% if author %}<p class="brief-span"><span class="num">{{ author.count }}</span> 条{% if author.first %} · <span class="num">{{ author.first[:7] }}</span>{% if author.last[:7] != author.first[:7] %} 至 <span class="num">{{ author.last[:7] }}</span>{% endif %}{% endif %}</p>{% endif %}
+        </header>
+        {% if author %}
+        <figure class="stance-fig">
+          {% if author.chart %}
+          <div class="stance-plot">
+            {{ author.chart | safe }}
+            <div class="stance-ticks" aria-hidden="true">{% for tick in brief.ticks %}<span style="left: {{ tick.left }}%">{{ tick.label }}</span>{% endfor %}</div>
+          </div>
+          {% endif %}
+          <figcaption class="stance-tally">{% for part in author.tally %}<span><i class="sw sw-{{ part.key }}"></i>{{ part.label }} <b class="num">{{ part.count }}</b></span>{% endfor %}</figcaption>
+        </figure>
+        {% endif %}
+      </div>
+      <div class="brief-said au">{% for text in item.paras %}<p>{{ text }}</p>{% endfor %}</div>
+    </article>
+    {% endfor %}
+  </div>
+  {% elif section.kind == "picks" %}
+  {% for group in section["items"] %}
+  <div class="pk">
+    <h3>{{ group.title }}</h3>
+    <ul>
+      {% for one in group.articles %}
+      <li><a href="/articles/{{ one.article_id }}">{{ one.title }}</a><span class="pk-by">{{ one.author }} <time class="num">{{ one.month }}</time></span><p>{{ one.note }}</p></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+  {% else %}
+  {% if section.table %}
+  <div class="hist-t" tabindex="0" role="region" aria-labelledby="{{ section.id }}">
+    <table>
+      <tr><th scope="col">{{ section.table.unit }}</th>{% for name in section.table["columns"] %}<th scope="col">{{ name }}</th>{% endfor %}</tr>
+      {% for row in section.table["rows"] %}<tr{% if row.kind %} class="{{ row.kind }}"{% endif %}><th scope="row">{{ row.name }}</th>{% for value in row["values"] %}<td class="num">{{ value }}</td>{% endfor %}</tr>{% endfor %}
+    </table>
+  </div>
+  {% elif section.shelf and section.shelf["columns"] %}{{ years_table(section.shelf, "years-h", "") }}{% endif %}
+  <div class="hist-p">{% for note in section.notes %}<h3>{{ note.head }}</h3>{% for text in note.paras %}<p>{{ text }}</p>{% endfor %}{% endfor %}</div>
+  {% endif %}
+</section>
+{% endfor %}
+</div>
+<script>
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-topic-close]")) return;
+  const topic = event.target.closest(".topic");
+  topic.open = false;
+  topic.scrollIntoView({ block: "nearest" });
+  topic.querySelector("summary").focus({ preventScroll: true });
+});
+</script>
