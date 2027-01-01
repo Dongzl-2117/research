@@ -1,4 +1,4 @@
-"""相对 .md 链接、飞书目录树、知识星球真实钟点，以及不限持仓的最近观点。"""
+"""相对 .md 链接、飞书目录树、知识星球真实钟点，以及首页文章上不限持仓的公司态度。"""
 
 import re
 from datetime import datetime
@@ -493,7 +493,7 @@ def test_retime_without_archive_reads_stored_header(conn, settings):
     assert [doc.external_id for doc in again] == ["2026-09-27_222"]
 
 
-def test_home_recent_views_include_non_holdings(conn, settings):
+def test_home_cards_show_stances_for_non_holdings(conn, settings):
     when_old = datetime(2024, 5, 1, 9, 0, tzinfo=SHANGHAI)
     when_new = datetime(2024, 6, 1, 9, 0, tzinfo=SHANGHAI)
     # 摘要要挂出来，正文得够写摘要（几个字的帖不写摘要）。
@@ -546,11 +546,9 @@ def test_home_recent_views_include_non_holdings(conn, settings):
         home = client.get("/").text
     assert "持仓近况" not in home
     assert "role-badge" not in home
-    section = home.split('aria-label="最近观点"', 1)[1].split('class="feed"', 1)[0]
-    assert section.find("美团") < section.find("腾讯")
-    assert "美团的判断" in section and "腾讯的判断" in section
-    assert "方伟 · 2024-06-01" in section and "导读：美团的商家广告还在变贵。" not in section
-    assert 'class="recent-item-summary"' in section
+    feed = home.split('class="feed"', 1)[1]
+    assert 'title="方伟：美团的判断"' in feed and 'title="方伟：腾讯的判断"' in feed
+    assert feed.count('<span class="tag-stance stance-positive">看好</span>') == 2
     meituan = conn.execute("SELECT id FROM companies WHERE name_zh = '美团'").fetchone()["id"]
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/companies/{meituan}").text
@@ -592,9 +590,8 @@ def test_recent_views_skip_a_digest_about_another_company(conn, settings):
     with TestClient(create_app(settings)) as client:
         home = client.get("/").text
         page = client.get(f"/companies/{meituan}").text
-    section = home.split('aria-label="最近观点"', 1)[1].split('class="feed"', 1)[0]
-    assert "美团" in section
-    assert "拼多多的佣金率" not in section and "外卖的补贴还要打很久" in section
+    tag = re.search(rf'<a class="tag[^>]*href="/companies/{meituan}"[^>]*>.*?</a>', home).group()
+    assert "外卖的补贴还要打很久" in tag and "中性" in tag and "拼多多的佣金率" not in tag
     # 公司页写的是对这家公司的判断，不拿讲别家的导读来充数。
     assert "外卖的补贴还要打很久" in page and "拼多多的佣金率" not in page
 

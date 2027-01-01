@@ -289,6 +289,8 @@ main {
   max-width: var(--page-max-wide);
   margin: 0 auto;
 }
+/* 时间线那几页（首页、某个来源、某位作者）收到 1080px，摘要一行六十字上下，宽屏上不拉到一百多字。 */
+.frame:has(> .feed) { max-width: 1080px; }
 .mobile-bar {
   display: flex;
   align-items: center;
@@ -1279,6 +1281,12 @@ tbody tr:hover td { background: var(--accent-softer); }
 .tag:hover { border-color: var(--accent); color: var(--accent); }
 .tag.depth-title { border-color: transparent; background: var(--accent-soft); color: var(--accent-ink); }
 .tag .num { color: var(--ink-4); }
+/* 时间线卡片上，作者对这家公司下了判断的，公司名后面写态度。 */
+.tag .tag-stance { font-weight: 600; }
+.tag-stance.stance-positive { color: var(--ok-ink); }
+.tag-stance.stance-negative { color: var(--hot); }
+.tag-stance.stance-mixed { color: var(--amber-ink); }
+.tag-stance.stance-neutral { color: var(--ink-3); }
 /* 小节名只占一行：有的文章拿「#」标了一整段话，切块时当成了小节名，卡片顶上铺满六行小字（审核 F15），全文放在 title 里。 */
 .item-heading { margin: 4px 0 0; overflow: hidden; color: var(--ink-4); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .item-summary { -webkit-line-clamp: 3; }
@@ -1505,44 +1513,6 @@ tbody tr:hover td { background: var(--accent-softer); }
 .company-articles .chips { margin: 0; }
 .company-articles .year-head { margin: 18px 0 2px; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); color: var(--ink); font-size: 15px; font-weight: 700; }
 
-/* 最近观点：窄屏默认收起，首屏先读按天时间线。原生控件无脚本时也可展开。 */
-.holdings-now { margin: 0 0 20px; padding: 8px 16px; }
-.recent-views-toggle { display: flex; align-items: center; gap: 8px; min-height: 36px; list-style: none; cursor: pointer; font-size: 14px; }
-.recent-views-toggle::-webkit-details-marker { display: none; }
-.recent-views-toggle .chevron { width: 14px; height: 14px; transform: rotate(-90deg); }
-.holdings-now[open] > .recent-views-toggle .chevron { transform: none; }
-.recent-views-toggle .quiet { margin-left: auto; font-size: 12px; }
-.holdings-now > a { display: inline-block; padding: 6px 0; font-size: 13px; }
-.recent-item-line {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.recent-item-line .holdings-name { flex: 0 1 auto; min-width: 0; }
-.recent-item-summary { margin: 2px 0 8px; color: var(--ink-2); font-size: 14.5px; line-height: 1.7; }
-.recent-item-summary a { color: var(--ink-2); }
-.recent-item-summary a:hover { color: var(--accent); }
-@media (max-width: 719px) {
-  .recent-item-line { flex-wrap: wrap; }
-}
-.holdings-now ul { margin: 0; padding: 0; list-style: none; }
-.holdings-now li {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  grid-template-areas:
-    "name role recent"
-    "latest latest latest";
-  align-items: center;
-  gap: 2px 8px;
-  padding: 8px 0;
-  border-top: 1px solid var(--line-soft);
-}
-.holdings-name { grid-area: name; color: var(--ink); font-size: 14.5px; font-weight: 650; }
-.holdings-name:hover { color: var(--accent); }
-.holdings-recent { grid-area: recent; justify-self: end; color: var(--ink-2); font-size: 12.5px; }
-
 @keyframes spin { to { transform: rotate(360deg); } }
 .partial-note { margin: 18px 0 6px; padding-top: 12px; border-top: 1px dashed var(--line-strong); color: var(--ink-4); font-size: 12.5px; }
 
@@ -1632,11 +1602,6 @@ tbody tr:hover td { background: var(--accent-softer); }
 @media (min-width: 720px) {
   .who-row { grid-template-columns: 7em minmax(80px, 1fr) 9em 6.5em; grid-template-areas: "name bar count last"; }
   .who-last { display: block; grid-area: last; justify-self: end; font-size: 12px; }
-  .holdings-now li {
-    grid-template-columns: 6.5em 3.2em minmax(0, 1fr) auto;
-    grid-template-areas: "name role latest recent";
-    gap: 12px;
-  }
 }
 @media (min-width: 1024px) {
   .company-filter { width: 280px; }
@@ -1727,36 +1692,6 @@ tbody tr:hover td { background: var(--accent-softer); }
 @media (max-width: 800px) {
   .doc-shell { grid-template-columns: minmax(0, 1fr); }
   .doc-nav { position: static; width: auto; max-height: 42vh; border-right: 0; border-bottom: 1px solid var(--line-soft); }
-}
-
-/* 首页「最近观点」：展开后每家一行标题，下面是判断和出处 */
-.holdings-now li.recent-item { display: block; padding: 6px 0; }
-.holdings-row .holdings-when { margin: 0; font-size: 12.5px; }
-/* 宽屏两栏：时间线在左，「最近观点」挪到右栏、跟着滚动，首页内容最宽 1280px，
-   摘录一行不再拉到一两百字。窄于 1280px 仍是上下排。
-   右栏占三行（时间线、分页、篇数），dense 让左栏这三样从它旁边排起。 */
-@media (min-width: 1280px) {
-  .frame:has(> .holdings-now) {
-    max-width: 1280px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
-    grid-auto-flow: row dense;
-    column-gap: 36px;
-    align-items: start;
-  }
-  .frame:has(> .holdings-now) > * { grid-column: 1 / -1; }
-  .frame:has(> .holdings-now) > :is(.feed, .empty, .pager, .count) { grid-column: 1; }
-  .frame:has(> .holdings-now) > .holdings-now {
-    position: sticky;
-    top: 20px;
-    grid-column: 2;
-    grid-row: span 3;
-    margin: 0;
-    padding: 16px 18px 6px;
-  }
-  .frame:has(> .holdings-now) > .page-tools { margin-bottom: 12px; }
-  .frame:has(> .holdings-now) .recent-item-line { flex-wrap: wrap; gap: 2px 8px; }
-  .frame:has(> .holdings-now) .recent-item-summary { color: var(--ink-3); font-size: 13.5px; }
 }
 
 /* 文章页顶部总结：留着，但别用青绿条去跟正文抢。 */
@@ -2073,7 +2008,6 @@ tbody tr:hover td { background: var(--accent-softer); }
   .day-lead .more > a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
   .tag { min-height: 34px; }
   .jrow-open::after { content: ""; position: absolute; inset: -7px -4px; }
-  .recent-views-toggle { min-height: 44px; }
   .mark { height: auto; min-height: 40px; padding: 0 14px; }
   .dup-separate { margin-top: 8px; }
 }

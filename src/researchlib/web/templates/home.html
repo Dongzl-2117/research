@@ -29,28 +29,6 @@
     <kbd>/</kbd>
   </form>
 </div>
-{% if holdings %}
-<details class="card holdings-now" aria-label="最近观点">
-  <summary class="recent-views-toggle">
-    <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5 12 15l6-5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <strong>最近观点</strong><span class="quiet num">{{ holdings | length }} 家公司</span>
-  </summary>
-  <ul>
-    {% for item in holdings %}
-    <li class="holdings-row recent-item">
-      <div class="recent-item-line">
-        <a class="holdings-name" href="/companies/{{ item.id }}">{{ item.name }}</a>
-        <span class="stance stance-{{ item.stance }}">{{ item.stance_label }}</span>
-        <span class="holdings-recent num">近 30 天深入提及 {{ item.recent }} 篇</span>
-      </div>
-      <p class="recent-item-summary"><a href="/articles/{{ item.article_id }}{% if item.chunk is not none %}?chunk={{ item.chunk }}{% endif %}">{{ item.judgment }}</a></p>
-      <p class="holdings-when quiet num">{{ item.author }}{% if item.via %}（{{ item.via }} 访谈）{% endif %} · {{ item.date }}</p>
-    </li>
-    {% endfor %}
-  </ul>
-  <a class="quiet" href="/companies">查看全部公司</a>
-</details>
-{% endif %}
 {% if days %}
 {{ day_feed(days, day_scope) }}
 {% else %}
