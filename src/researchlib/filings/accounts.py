@@ -17,7 +17,8 @@ FIGURES = "这一期的主要数字"
 PIECES = 12
 # 利润表的几行。港股、A 股和按美国准则编的叫法不同，银行没有营业成本和毛利。
 _ROWS = {
-    "收入": re.compile(r"(?:营业总?|净营业|营运|总|净|净销售)?收[入益](?:总额|净额|合计)?|净?营业总?额(?:总额)?"),
+    "收入": re.compile(r"(?:营业总?|净营业|营运|总|净|净销售)?收[入益](?:总额|净额|合计)?|净?营业总?额(?:总额)?"
+                     r"|(?:来自|源自)?(?:与)?客户合[同约](?:的|之)?收[入益]"),
     "成本": re.compile(r"总?(?:营业|销售|收入|销货)总?成本(?:总额|合计)?|产品和分销成本"),
     "毛利": re.compile(r"毛(?:利润?|损|亏)(?:总额)?"),
     "销售": re.compile(r"(?:销售|经销|分销|营销|市场)[^：；]{0,12}(?:费用|开支|行政|推广|营销)"),
@@ -34,6 +35,8 @@ _ROWS = {
 _LOSS = re.compile(r"[（(]亏损[）)](?=收益$)")
 # 英文财报的行名后面配了中文：「Total net sales〔净销售收入合计〕」，看中文的。
 _ADDED = re.compile(r"〔([^〕]+)〕$")
+# 百胜中国：「净利润—包括非控股权益」。
+_WITH_MINORITY = re.compile(r"(?<=利润)[—–－-]+(?:包括|含)(?:非控股|非控制性|少数股东)权益$")
 _ORDER = re.compile(r"^(?:[一二三四五六七八九十]{1,3}、|[（(][一二三四五六七八九十]{1,3}[）)]|\d{1,2}[.．、])")
 # 「期内溢利╱（亏损）」「净利润（净亏损以“－”号填列）」「产品研发*」只看主名。
 _ASIDE = re.compile(r"[（(][^（）()]{0,40}[）)]|[╱／/*＊†¹²³⁴⁵⁶⁷⁸⁹⁰⁽⁾]")
@@ -58,6 +61,7 @@ def item(line: str) -> str:
     # 「减:所得税费用」「其中：营业收入」取最后一截；「归属于本公司普通股股东」换了一行才写「的净利润」。
     # 只写「的利润」的，上一行是「除所得税支出之前」，不是净利润。
     name = _ORDER.sub("", re.sub("^的(?=净)", "", re.split(r"[:：]", label)[-1].strip()))
+    name = _WITH_MINORITY.sub("", name)
     return _ASIDE.sub("", _LOSS.sub("亏损", name)).strip()
 
 
@@ -81,9 +85,9 @@ def statement(chunks: list[dict]) -> list[dict]:
     """一份财报的各段（按先后）里，合并利润表是哪几段，从开头到写着净利润的那一段。没有是空的。
 
     行最齐的那张算。章节标题写着「利润表」「综合损益表」的优先；一份公告里又有一季的、又有全年的，要全年的。都一样的
-    取前面的。财务摘要那种只有几行的不算。
+    取「财务报表」那一章里的（丰田的管理层讨论里有一张不含金融业务的利润表），再取前面的。财务摘要那种只有几行的不算。
     """
-    best: tuple[int, list[dict]] = (0, [])
+    best: tuple[float, list[dict]] = (0, [])
     for at, first in enumerate(chunks):
         heading = first["heading"] or ""
         if _GOES_ON.match(first["body"]) or _NEXT_PAGE.search(heading) or _PARENT.search(heading):
@@ -96,7 +100,7 @@ def statement(chunks: list[dict]) -> list[dict]:
             run.append(later)
             found |= rows(later["body"])
         named = _named(heading)
-        score = len(found) + 2 * named - 2 * _a_quarter(first["body"])
+        score = len(found) + 2 * named - 2 * _a_quarter(first["body"]) + 0.5 * heading.startswith("财务报表 ›")
         if "利润" in found and len(found) + named >= 4 and score > best[0]:
             best = (score, run)
     return best[1]
@@ -241,6 +245,14 @@ def booked(chunks: Sequence[Mapping]) -> dict[str, list[tuple[str, ...]]]:
             for kind, pattern in _WORDS.items():
                 found.setdefault(kind, []).extend((match[1] or match[2],) for match in pattern.finditer(line))
     return {kind: every for kind, every in found.items() if every}
+
+
+def told(kind: str, body: str) -> list[tuple[str, str]]:
+    """用话报收入、报利润的每一处：(数, 后面写的单位)。"""
+    return [
+        (match[1] or match[2], re.sub(r".*\d[\d,.]*", "", match[0], flags=re.S))
+        for line in body.split("\n") if not rows(line) for match in _WORDS[kind].finditer(line)
+        if not _ADJUSTED.search(line, 0, match.start())]
 
 
 def _reported(at: int, body: str) -> list[_Said]:

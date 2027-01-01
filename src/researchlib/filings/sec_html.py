@@ -348,11 +348,19 @@ _EQUITY_COLUMN = re.compile(
 # 一年的列里按季分行：「First Quarter」。
 _QUARTER_ROW = re.compile(r"(?:.*:\s*)?(?:(?:first|second|third|fourth)\s+(?:fiscal\s+)?quarter|q[1-4])\b", re.I)
 
+# 一年的列底下再分四列：「Year Ended December 31, 2019 (1) First Quarter」。
+_QUARTER_COLUMN = re.compile(r"\b(first|second|third|fourth)\s+(?:fiscal\s+)?quarter\W*$", re.I)
+_NTH = {"first": 0, "second": 1, "third": 2, "fourth": 3}
+
+
+_FISCAL_SAID = re.compile(r"\bfiscal(?:\s+year)?\s+(20\d\d)\b", re.I)
+
 
 class Tags:
     """文件开头那张对照表：标签里的编号是哪一期、什么单位。"""
 
     def __init__(self, root: _Node | None = None) -> None:
+        self.root = root
         self.periods: dict[str, Period] = {}
         self.units: dict[str, str] = {}
         self.seen: list[Seen] = []
@@ -434,10 +442,16 @@ class Tags:
             and self._same(one.head, whole) for whole in self.periods.values())
 
     def _quarter_of(self, one: Seen, period: Period) -> bool:
-        """列名是一整年、行名是「First Quarter」：标签说的那一季在不在那一年里。"""
-        return _QUARTER_ROW.match(one.row) is not None and any(
-            year.start and year.start <= period.start and period.end <= year.end
-            and self._same(one.head, year) for year in self.periods.values())
+        """列名是一整年、行名是「First Quarter」：标签说的那一季在不在那一年里。两样都写在列名上的（亚马逊 2020 年报：
+        「Year Ended December 31, 2019 First Quarter」），再看是不是那一年的第几季。"""
+        column = _QUARTER_COLUMN.search(one.head)
+        if not column and not _QUARTER_ROW.match(one.row):
+            return False
+        head = one.head[:column.start()] if column else one.head
+        return any(
+            year.start and year.start <= period.start and period.end <= year.end and self._same(head, year)
+            and (not column or round((period.start - year.start).days / 91) == _NTH[column[1].lower()])
+            for year in self.periods.values())
 
     @cached_property
     def early(self) -> bool:
@@ -451,7 +465,16 @@ class Tags:
             if (period and period.start and (period.end - period.start).days > 340 and len(years) == 1
                     and not _months(one.head)):
                 said[years.pop() - fiscal_year(period.end, self.year_end)] += 1
+        if not said:  # 丰田的列名都写着月日，封面标的财年早一年，正文自己说「fiscal 2025」：标错了
+            year = fiscal_year(self.reported, self.year_end)
+            words = Counter(map(int, _FISCAL_SAID.findall(self.words)))
+            return words[year] < 10 or words[year] <= words[year - 1]
         return said[-1] >= said[0]
+
+    @cached_property
+    def words(self) -> str:
+        nodes = _all(self.root) if self.root else ()
+        return " ".join(kid for node in nodes for kid in node.kids if isinstance(kid, str))
 
     @property
     def called(self) -> int:
@@ -1140,7 +1163,9 @@ def _figures_table(rows: list[list[_Cell]], first: int, page: int, tags: Tags) -
     one_unit = len({cell.text for row in rows[:depth] for cell in row
                     if UNIT_LINE.match(cell.text) or _UNIT_CELL.match(cell.text)}) == 1
     for line in _aligned(rows[:depth], spans):
-        for cell, over in line:
+        for at, (cell, over) in enumerate(line):
+            if over[0] == 0 and len(over) > 1 and at and _is_period(cell.text):
+                over = over[1:]  # 麦当劳头一个年份的格子往左伸进项目名那一列，那一列自己另有一格「In millions」
             if over[0] == 0 and len(over) > 1 or one_unit and UNIT_LINE.match(cell.text):
                 over = [0]  # 横跨整张表的一行：表名、单位
             for at in over:
@@ -1183,6 +1208,27 @@ def _name_columns(items: list, tags: Tags) -> None:
         table.rows = [[corner, *head[1:]], *table.rows[table.header_rows:]]
         table.header_rows = 1
         tags.seen += named
+
+
+def _heads_apart(items: list, tags: Tags) -> list:
+    """列名单独做成一张小表、紧挨着放在数的上面（丰田的利润表）：「附注｜2024 年｜2025 年｜2026 年」。最后一行一格管
+    一列，而且官方标签说的期间对得上，才接回去。再上面几行（「Yen in millions」）是整张表的。"""
+    out: list = []
+    for item in items:
+        above = out[-1] if out else None
+        if (isinstance(item, WebTable) and item.nameless and type(above) is Table and not above.header_rows
+                and len(above.rows) <= 3 and len(above.rows[-1]) == len(item.rows[0]) - 1):
+            names = above.rows[-1]
+            corner = " ".join(cell for row in above.rows[:-1] for cell in row if cell)
+            named = [one._replace(head=f"{corner} {names[at - 1]}") for at, one in item.nameless if at]
+            agreed = [tags.agrees(one) for one in named]
+            if all(_SPAN_NAME.match(name) or _OTHER_NAME.match(name) for name in names) and True in agreed and (
+                    False not in agreed):
+                out[-1] = replace(item, rows=[[corner, *names], *item.rows], header_rows=1, nameless=[])
+                tags.seen += named
+                continue
+        out.append(item)
+    return out
 
 
 # 单独一行说单位的：「(In millions, except per share data)」「(in thousands)」「(Unit: NT$ million)」。
@@ -1410,7 +1456,7 @@ def read(payload: bytes | str) -> Read:
     for item in flow.items:
         if isinstance(item, WebTable) and not item.unit:
             item.unit = tags.implied(item)
-    items, labels, dropped = _drop_furniture(flow.items, pages)
+    items, labels, dropped = _drop_furniture(_heads_apart(flow.items, tags), pages)
     _name_columns(items, tags)
     _rank_titles(items)
     items = _join(items)

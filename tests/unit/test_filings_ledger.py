@@ -93,6 +93,13 @@ def test_losses_of_companies_it_holds_shares_in_are_not_its_own():
     assert figures(QUARTER, income)[NET] == {3: [150, 180]}
 
 
+def test_a_business_it_got_rid_of_is_not_the_whole_profit():
+    """地平线：「终止经营业务利润（本公司权益持有人应占）」排在全部的利润前面。"""
+    income = (HK_INCOME[0], HK_INCOME[1].replace(
+        "期内盈利", "终止经营业务利润╱（亏损）（本公司权益持有人应占）：2026年 30；2025年 (4)\n期内盈利"))
+    assert figures(QUARTER, income)[NET] == {3: [150, 180]}
+
+
 def test_membership_shops_keep_what_was_sold_apart_from_the_fees():
     income = ("Consolidated Statements of Income〔利润表〕", "\n".join((
         "（Three months ended September 30,; in millions〔百万美元〕）",
@@ -146,3 +153,63 @@ def test_a_statement_without_a_unit_is_read_against_one_that_has_it():
     bare = (HK_INCOME[0], HK_INCOME[1].replace("，人民币百万元", ""))
     digest = ("财务摘要", "（人民币百万元）\n收入：2026年第三季度 1,000；2025年第三季度 800")
     assert figures(QUARTER, digest, bare)[NET] == {3: [150, 180]}
+
+
+def test_a_statement_without_a_unit_is_read_by_its_net_profit_when_revenue_is_nowhere_else():
+    """禾赛科技：利润表上没写单位，收入别处也没有，净利润在现金流量表上又写了一遍。"""
+    bare = (HK_INCOME[0], HK_INCOME[1].replace("，人民币百万元", "").replace("：2026年 160", "：2026年 1,160"))
+    cash = ("简明现金流量表", "（截至9月30日止三个月，人民币百万元）\n期内溢利：2026年 1,160；2025年 190")
+    assert figures(QUARTER, bare, cash)[REVENUE] == {3: [1000, 800]}
+
+
+def test_a_statement_without_a_unit_is_read_against_what_the_company_says():
+    """禾赛科技：哪张表里都比不出来，话里写着「净收入为人民币1,000.4百万元」。"""
+    bare = (HK_INCOME[0], HK_INCOME[1].replace("，人民币百万元", "").replace("：2026年 1,000", "：2026年 1,000,400"))
+    said = ("业绩摘要", "2026年第三季度净收入为人民币1,000.4百万元，较上年增加25%。")
+    assert figures(QUARTER, said, bare)[REVENUE] == {3: [1000.4, 0.8]}
+
+
+def test_the_statement_in_the_chapter_of_statements_is_the_whole_companys():
+    """丰田的管理层讨论里有一张不含金融业务的利润表，行和合并的那张一样齐。"""
+    part = ("管理层讨论与分析 › 合并利润表", HK_INCOME[1].replace("2026年 1,000", "2026年 900"))
+    assert figures(QUARTER, part, ("财务报表 › 合并利润表", HK_INCOME[1]))[REVENUE] == {3: [1000, 800]}
+
+
+def test_a_group_that_names_itself_in_the_line_of_its_own_profit():
+    """百胜中国：「净利润—包括非控股权益」「净利润—百胜中国控股有限公司」。"""
+    income = ("合并利润表", """（截至12月31日止年度，百万美元）
+总收入：2025年 11,797；2024年 11,303
+管理费用：2025年 581；2024年 568
+所得税：2025年 (369)；2024年 (356)
+净利润—包括非控股权益：2025年 1,004；2024年 980
+净利润—非控股权益：2025年 75；2024年 69
+净利润—晨光餐饮控股有限公司 $：2025年 929；2024年 911""")
+    assert figures(ANNUAL, income) == {REVENUE: {12: [11797, 11303]}, NET: {12: [929, 911]}}
+
+
+def _owners(first: str, second: str) -> dict:
+    return figures(ANNUAL, ("CONSOLIDATED STATEMENT OF INCOME〔合并利润表〕", f"""〔单位：百万日元〕
+Total sales revenues〔收入合计〕：2025年 50,684；2024年 48,036
+Cost of products sold〔销售成本〕：2025年 39,141；2024年 35,510
+Cost of financial services：2025年 3,079；2024年 2,948
+Income tax expense〔所得税〕：2025年 1,167；2024年 1,624
+Net income〔净利润〕：2025年 3,985；2024年 4,789
+Net income attributable to：
+Example Motor Corporation：2025年 {first}；2024年 {second}
+Non-controlling interests〔少数股东损益〕：2025年 137；2024年 24
+Net income〔净利润〕：2025年 3,985；2024年 4,789"""))
+
+
+def test_owners_named_only_by_the_company_and_costs_without_a_total():
+    """丰田。两样成本分开写、没有合计的，不拿一样去减。"""
+    assert _owners("3,848", "4,765") == {REVENUE: {12: [50684, 48036]}, NET: {12: [3848, 4765]}}
+    assert _owners("4,765", "2,848")[NET] == {12: [3985, 4789]}  # 数和列名错开了一格的，照净利润
+
+
+def test_yen_is_not_taken_for_dollars():
+    income = ("合并利润表", """（截至12月31日止年度）
+收入：2025年 Yen in millions 1,000；2024年 Yen in millions 800
+管理费用：2025年 Yen in millions 5；2024年 Yen in millions 5
+所得税：2025年 Yen in millions 9；2024年 Yen in millions 9
+净利润：2025年 Yen in millions 100；2024年 Yen in millions 90""")
+    assert reader(ANNUAL, income).ledger().currency == "JPY"
