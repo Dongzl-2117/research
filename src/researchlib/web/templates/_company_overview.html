@@ -5,8 +5,6 @@
    原文：先读哪几篇、按框架搜。
    不放目录（Zhilin 2027-01-01 说没必要）。没有判断的公司只有公司自述和财报。只排库里已有的，不调模型。 #}
 {% macro meta(item) %}<span class="brief-when"><time class="num">{{ item.date }}</time>{% if item.stance_label %}<span class="stance stance-{{ item.stance }}">{{ item.stance_label }}</span>{% endif %}</span>{% endmacro %}
-{# 标题里逗号隔开的半句各包一层：一行放不下时整句换行，不从词中间断开。没有逗号的，末四个字不拆开，折行时不单剩一个字。 #}
-{% macro clauses(title) %}{% set parts = title.split("，") %}{% if parts | length == 1 %}{{ title[:-4] }}<span class="nobr">{{ title[-4:] }}</span>{% else %}{% for part in parts %}<span class="clause">{{ part }}{{ "，" if not loop.last }}</span>{% endfor %}{% endif %}{% endmacro %}
 <div class="co-page">
 {% if brief.total %}
 <section class="co-part brief-block" id="voices" aria-labelledby="brief-h">

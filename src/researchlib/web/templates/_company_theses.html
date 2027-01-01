@@ -1,3 +1,5 @@
+{# 标题里逗号隔开的半句各包一层：一行放不下时整句换行，不从词中间断开。没有逗号的，末四个字不拆开，折行时不单剩一个字。 #}
+{% macro clauses(title) %}{% set parts = title.split("，") %}{% if parts | length == 1 %}{{ title[:-4] }}<span class="nobr">{{ title[-4:] }}</span>{% else %}{% for part in parts %}<span class="clause">{{ part }}{{ "，" if not loop.last }}</span>{% endfor %}{% endif %}{% endmacro %}
 {# 概览「主要论点」：一条论点从上到下是标题、判断、理由，有人不同意的写分歧，
    最后一行是谁说的。点开是原话和出处：作者的原话在前，公司自己怎么说排在后面、写明出自哪份财报，再是财报里的数。
    公司的话不在外面另占一块：Zhilin 2027-01-01 说看不懂为什么单独放。宽的时候标题在左、正文在右。 #}

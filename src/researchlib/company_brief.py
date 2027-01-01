@@ -666,7 +666,7 @@ def reading_list(rows: list[dict], *, per_author: int = READING_PER_AUTHOR, lead
 
 def tabs(
     company_id: int, views_total: int, articles_total: int, filings_total: int = 0, *, mentioned: int = 0,
-    report: bool = False,
+    report: bool = False, page: bool = False,
 ) -> list[dict]:
     """公司页顶上几页。articles_total 是深入谈它的文章，mentioned 连一带而过的也算。
 
@@ -675,7 +675,7 @@ def tabs(
     """
     found = [
         ("report", "报告", None, report),
-        ("overview", "概览", None, views_total or filings_total),
+        ("overview", "概览", None, views_total or filings_total or page),
         ("views", "判断", views_total, views_total),
         ("articles", "文章", articles_total or None, articles_total or mentioned or not filings_total),
         ("filings", "财报", filings_total, filings_total),
