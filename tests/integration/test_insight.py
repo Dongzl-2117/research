@@ -136,11 +136,10 @@ def test_theses_views_home_and_same_period(conn, settings, monkeypatch):
         # 判断一页不筛时仍能看到没进论点的那篇。
         everything = client.get(f"/companies/{company['id']}", params={"tab": "views"}).text
         assert "zx/t4 的判断" in everything.split('id="views"', 1)[1]
-        # 首页最近观点：按观点时间排，不写「持仓近况」。
+        # 首页：态度写在文章自己的公司标签上，不另开一栏重复时间线。
         home = client.get("/").text
-        assert "最近观点" in home and "持仓近况" not in home
-        assert "holdings-row" in home and "近 30 天" in home and "zx/t4 的判断" in home
-        assert home.find("最近观点") < home.find('class="feed"')
+        assert "最近观点" not in home and "持仓近况" not in home
+        assert "zx/t4 的判断" in home.split('class="feed"', 1)[1] and 'class="tag-stance' in home
         # 文章页：同期别的作者怎么看，不列自己。
         article = client.get(f"/articles/{ids['mp/t1']}").text
         assert "同期别人怎么看" in article and "cf/t2 的判断" in article and "mp/t1 的判断" not in article

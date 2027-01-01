@@ -21,43 +21,15 @@ def _env():
     return env
 
 
-def test_home_recent_views_open_on_demand_with_attributed_judgment():
-    html = _env().get_template("home.html").render(
-        title="按天",
-        canonical="https://investment.zldong.com/",
-        public_host="investment.zldong.com",
-        query="",
-        nav="archive",
-        sample_banner=False,
-        sources=[],
-        active_source="",
-        stale=[],
-        holdings=[
-            {
-                "id": 1,
-                "name": "腾讯",
-                "recent": 5,
-                "stance": "positive", "stance_label": "看好",
-                "author": "王小明", "date": "2024-10-19",
-                "article_id": 9, "chunk": 0, "judgment": "视频号广告库存还能抬。",
-            }
-        ],
-        days=[],
-        day_scope="",
-        empty="还没有文章。",
-        page=1,
-        pages=1,
-        total=0,
-        dated_days=0,
-        undated=0,
-    )
-    assert '<details class="card holdings-now" aria-label="最近观点">' in html
-    assert '<summary class="recent-views-toggle">' in html
-    assert 'href="/companies">查看全部公司</a>' in html
-    assert "research-recent-views-narrow" in html
-    assert "腾讯" in html and "看好" in html and "近 30 天深入提及 5 篇" in html
-    assert "王小明 · 2024-10-19" in html
-    assert 'href="/articles/9?chunk=0">视频号广告库存还能抬。</a>' in html
+def test_feed_card_writes_the_stance_on_the_company_tag():
+    template = _env().from_string('{% from "_feed.html" import card %}{{ card(item) }}')
+    html = template.render(item={"id": 9, "title": "广告库存", "author": "王小明", "tags": [
+        {"id": 1, "name": "腾讯", "depth": "title", "stance": "positive", "stance_label": "看好",
+         "author": "王小明", "judgment": '说"还能抬"'},
+        {"id": 2, "name": "美团", "depth": "whole"},
+    ]})
+    assert 'title="王小明：说&#34;还能抬&#34;">腾讯<span class="tag-stance stance-positive">看好</span></a>' in html
+    assert '<a class="tag depth-whole" href="/companies/2">美团</a>' in html
 
 
 class _NavSource:
