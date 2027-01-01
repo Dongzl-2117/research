@@ -36,6 +36,30 @@ companies:
   - {name: 李宁, market: hk, code: "02331", org: "7647"}
   - {name: 中国移动, market: hk, code: "00941", org: "2247"}
   - {name: 香港交易所, market: hk, code: "00388", org: "781"}
+  # 2027-01-01 补的公司里在港股的
+  - {name: 蜜雪冰城, market: hk, code: "02097", org: "1000249228"}
+  - {name: 吉利汽车, market: hk, code: "00175", org: "312"}
+  - {name: 零跑汽车, market: hk, code: "09863", org: "1000167023"}
+  - {name: 奇瑞汽车, market: hk, code: "09973", org: "1000273974"}
+  - {name: 古茗, market: hk, code: "01364", org: "1000246249"}
+  - {name: MiniMax, market: hk, code: "00100", org: "1000286746"}
+  - {name: 智谱, market: hk, code: "02513", org: "1000286748"}
+  - {name: 微博, market: hk, code: "09898", org: "1000126406"}
+  - {name: 知乎, market: hk, code: "02390", org: "1000149462"}
+  - {name: 海底捞, market: hk, code: "06862", org: "199151"}
+  - {name: 东方甄选, market: hk, code: "01797", org: "219115", year_end: 5}
+  - {name: 上美股份, market: hk, code: "02145", org: "1000178602"}
+  - {name: 老铺黄金, market: hk, code: "06181", org: "1000226406"}
+  - {name: 有赞, market: hk, code: "06051", org: "1000299849"}
+  - {name: 禾赛科技, market: hk, code: "02525", org: "1000272537"}
+  - {name: 华住集团, market: hk, code: "01179", org: "1000057656"}
+  - {name: 百胜中国, market: hk, code: "09987", org: "1000055939"}
+  - {name: SHEIN, market: hk, code: "00625", org: "1000313714"}
+  - {name: 鸣鸣很忙, market: hk, code: "01768", org: "1000287608"}
+  - {name: 百果园, market: hk, code: "02411", org: "1000180167"}
+  - {name: 极兔速递, market: hk, code: "01519", org: "1000205283"}
+  - {name: 地平线, market: hk, code: "09660", org: "1000238030"}
+  - {name: 名创优品, market: hk, code: "09896", org: "1000158799"}
 
   # A 股
   - {name: 贵州茅台, market: cn, code: "600519", org: "gssh0600519", since: 2021-01-01}
@@ -56,6 +80,15 @@ companies:
   - {name: 隆基绿能, market: cn, code: "601012", org: "9900022338"}
   - {name: 立讯精密, market: cn, code: "002475", org: "9900014448"}
   - {name: 海康威视, market: cn, code: "002415", org: "9900012688"}
+  # 2027-01-01 补的公司里在 A 股的
+  - {name: 东鹏饮料, market: cn, code: "605499", org: "9900041766"}
+  - {name: 万科, market: cn, code: "000002", org: "gssz0000002"}
+  - {name: 影石创新, market: cn, code: "688775", org: "9900046494"}
+  - {name: 安克创新, market: cn, code: "300866", org: "gfbj0839473"}
+  - {name: 宇树科技, market: cn, code: "688836", org: "9920000091"}
+  - {name: 上汽集团, market: cn, code: "600104", org: "gssh0600104"}
+  - {name: 广汽集团, market: cn, code: "601238", org: "9900006006"}
+  - {name: 永辉超市, market: cn, code: "601933", org: "9900016367"}
 
   # 美股
   - {name: 拼多多, market: us, code: PDD, org: "1737806", since: 2021-01-01, release: '^tm\d+d1_6k\.htm$'}
@@ -81,3 +114,25 @@ companies:
   - {name: 阿斯麦, market: us, code: ASML, org: "937966", release: quarterlyfilings}
   - {name: 博通, market: us, code: AVGO, org: "1730168", year_end: 10}
   - {name: 摩根大通, market: us, code: JPM, org: "19617"}
+  # 2027-01-01 补的公司里在美股的
+  - {name: Uber, market: us, code: UBER, org: "1543151"}
+  - {name: Airbnb, market: us, code: ABNB, org: "1559720"}
+  - {name: Shopify, market: us, code: SHOP, org: "1594805"}
+  - {name: Figma, market: us, code: FIG, org: "1579878"}
+  - {name: SpaceX, market: us, code: SPCX, org: "1181412"}
+  - {name: Anthropic, market: us, code: ANT, org: "2130357"}
+  - {name: 甲骨文, market: us, code: ORCL, org: "1341439", year_end: 5}
+  - {name: IBM, market: us, code: IBM, org: "51143"}
+  - {name: 美光科技, market: us, code: MU, org: "723125", year_end: 8}
+  - {name: 麦当劳, market: us, code: MCD, org: "63908"}
+  - {name: lululemon, market: us, code: LULU, org: "1397187", year_end: 1}
+  - {name: Spotify, market: us, code: SPOT, org: "1639920", release: '^spot-\d{8}x6xk'}
+  - {name: Arm, market: us, code: ARM, org: "1973239", year_end: 3, release: '^arm-\d{4}(0630|0930|1231)\.htm'}
+  - {name: 唯品会, market: us, code: VIPS, org: "1529192", release: '^tm\d+d1_6k\.htm$'}
+  - {name: 瑞幸咖啡, market: us, code: LKNCY, org: "1767582", release: '^tm\d+d1_6k\.htm$'}
+  - {name: 霸王茶姬, market: us, code: CHA, org: "2013649", release: '^tm\d+d1_6k\.htm$'}
+  - {name: 亚朵, market: us, code: ATAT, org: "1853717", release: '^tm\d+d1_6k\.htm$'}
+  - {name: 逸仙电商, market: us, code: YSG, org: "1819580", release: '^ysg-6k\dq_'}
+  - {name: 丰田, market: us, code: TM, org: "1094517", year_end: 3}
+  - {name: 法拉利, market: us, code: RACE, org: "1648416", release: '^coverfnvq\d\d{4}resultspress'}
+  - {name: 滴滴, market: us, code: DIDIY, org: "1764757"}
