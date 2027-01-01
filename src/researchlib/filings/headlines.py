@@ -1,11 +1,14 @@
-"""美股公告的中文标题，和公司页、文章列表里摆在标题底下的那一句（research-filings-headlines）。
+"""公告的标题，和公司页、文章列表里摆在标题底下的那一句（research-filings-headlines）。
 
-8-K 的原文是英文，好些份连题目都没有。入库的时候标题只有哪家公司、哪一天（papers.find_eight_k），摆的是英文；这里一份
-问一次模型：说的是哪件事，写进标题的括号里，「某某公告（2026年12月4日，发 130 亿美元可转债）」；底下那一句写多少钱、什
-么条件、谁走谁来。港股、A 股的由程序从正文里摘（``updates.named``），英文的摘不出来。
+一份问一次模型：说的是哪件事，写进标题的括号里，「某某公告（2026年12月4日，发 130 亿美元可转债）」；底下那一句写多少钱、
+什么条件、谁走谁来。美股的原文是英文，好些份连题目都没有，入库的时候标题只有哪家公司、哪一天（papers.find_eight_k）；
+港股、A 股的先摆官方的题目和程序从正文里摘的一句（``updates.named``）：「认购及授予回购权之更新」看不出是什么事。
 
-写好的存在 raw_meta.headline，重转的时候接着用（``put_on``）。数要在原文里找得到（ask_chinese.wrong），标题不能长、不
-能写「宣布」；不合格的把毛病告诉它重写一次，再不行这一份照旧摆英文，隔几天再试（llm_failures 的 headline）。
+写着哪一季、哪一年的（业绩预告、经营数据、运营状况），是哪一期、哪一种由程序照官方的题目写在前面（``issue``）：「2026年
+半年度业绩预告：亏 34 亿到 38 亿元」。搜「某某三季度业绩」靠它认（asked.period、asked.up_to_now）。
+
+写好的存在 raw_meta.headline，重转的时候接着用（``put_on``）。数要在原文里找得到（``made_up``），标题不能长、不能写「宣
+布」；不合格的把毛病告诉它重写一次，再不行这一份照旧，隔几天再试（llm_failures 的 headline）。
 
     research-filings-headlines               # 还没有中文标题的都写
     research-filings-headlines --dry-run     # 只列有哪几份，不调模型
@@ -23,13 +26,13 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from researchlib import ask_chinese, llm_batch, people
+from researchlib import ask_chinese, citecheck, llm_batch, people
 from researchlib.ask_model import FAST_EFFORT
 from researchlib.config import Settings
 from researchlib.db import prepare
 from researchlib.failures import clear_failure, cooling_sql
 from researchlib.filings.library import store
-from researchlib.filings.papers import EIGHT_K
+from researchlib.filings.papers import EIGHT_K, UPDATE
 from researchlib.llm import LLMError, chat, llm_configured
 from researchlib.mentions import CompanyMatcher, load_company_rows
 from researchlib.visibility import visible_sql
@@ -51,7 +54,7 @@ title：说的是哪件事。
 - 页面上已经写着公司的名字和日子：不写「{company}」，不写哪天、第几季度，不写「宣布」「公告」「关于」，不加句号、括号、
   引号。
 - 说了几件事的，写最要紧的那一件。每季都有的（派息、资本支出）和不常有的（入股别家、建厂、换人、打官司）一起说的，不
-  常有的要写进标题；给自己的子公司增资是左手倒右手，不进标题；两件差不多大的（又发优先股、又远期卖股），两件都写。
+  常有的要写进标题；给自己的子公司增资是左手倒右手、升几个副总裁是平常事，都不进标题；两件差不多大的（又发优先股、又远期卖股），两件都写。
 
 said：接在标题后面读的一两句话，60 到 110 个汉字。
 - 标题里写过的不再写。从事情本身说起：什么价、占多少、什么时候、什么条件，谁走、谁接、从哪天起。最要紧的数写在前面，
@@ -89,6 +92,40 @@ investment of no more than $200 million in Initech’s preferred stock …
 "said": "买 Initech 的优先股，最多 2 亿美元。资本支出用来扩产、盖厂房。每股派 0.75 美元，2028 年 3 月 9 日除息。"}}
 
 只交回一个 JSON 对象，两个键：title、said。"""
+CHINESE = """下面是{company}按上市规则登的一份公告。给它写一个标题，再写一句话，摆在公司页的公告列表里。读者是做投资的
+人，扫一眼就要知道出了什么事、多大的事。只写公告里写着的，不评论，不猜。
+
+title：说的是哪件事。{issue}
+- 写谁做了什么，不超过 24 个汉字（两个字母或者两个数字算一个）。有一个最要紧的数就带上：花多少钱买、发多少股、赚多少。
+- 页面上已经写着公司的名字和日子：不写「{company}」，不写哪天，不写「宣布」「公告」「关于」，不加句号、括号、引号。
+- 官方的题目说得绕的，照它办的事写：「认购及授予回购权之更新」是「可灵再融资，某某基金投 14 亿元」。说了几件事的，写最
+  要紧的那一件。
+
+said：接在标题后面读的一两句话，40 到 110 个汉字。
+- 标题里写过的不再写。从事情本身说起：什么价、占多少、什么时候、什么条件，谁走、谁接、为什么。最要紧的数写在前面，后半
+  截在手机上看不到。
+- 业绩预告、快报、经营数据：写上一年同期是多少、差多少，公告自己说的原因挑最要紧的一两样，再写扣掉一次性的赚多少。写明
+  是哪一年（「比 2026 年同期的」），不写「去年」「上年」。
+- 买卖公司、投资：对方做什么的、作价、买完占多少。分清楚是还在谈、签了协议、还是已经做完了。
+- 像讲给朋友听那样写整句，句子里有主语有动词：「外卖竞争激烈，补贴加了」。不写「录得」「按年」「同比」「该」「逾」「截
+  至」「归属于上市公司股东的净利润」「旨在」「助力」「赋能」。
+- 公司夸自己的话、手续、风险提示都不写。
+
+两处都要：
+- 数照着原文，上亿的写成多少亿，留两位小数：873,000 万元是「87.3 亿元」，23,300 百万元是「233 亿元」，1,222,663 千元是
+  「12.23 亿元」。不自己加减。「中单位数」「低单位数」照写。
+- 扣除非经常性损益写「扣掉一次性的」，归属于股东的净利润写「赚」或者「亏」。
+
+例。原文：单位：万元 … 归属于上市公司股东的净利润：本报告期 873,000–920,000；上年同期 462,385；比上年同期增长
+88.80%-98.97% … 主要系上年同期基数较低及旺季核心产品动销回暖所致 … （前面已经写着「2027年半年度业绩预告：」）
+{{"title": "赚 87.3 亿到 92 亿元",
+"said": "比 2026 年同期的 46.24 亿元多 88.80% 到 98.97%。同期的基数低；旺季主要产品卖得动了。"}}
+
+例。原文：关于收购某某科技 100% 股权 … 代价为人民币 35.00 亿元 … 某某科技主要从事仓库机器人的研发 … 尚须取得监管批准 …
+{{"title": "35 亿元收购某某科技全部股权", "said": "它做仓库机器人。协议签了，还要等监管批准。"}}
+
+只交回一个 JSON 对象，两个键：title、said。"""
+ISSUED = "标题前面程序已经写上「{issue}」，你接着写，不重复是哪一期、哪一种；数是从年初累计的，写上「1 到 9 月」。"
 AGAIN = "\n\n上一次交回的有毛病：{wrong}。改好重新交，别的规矩照旧。"
 
 # people.CALLED 里没有的，只在美股公告里见得到。
@@ -115,9 +152,39 @@ def width(text: str) -> float:
     return sum(0.5 if letter.isascii() else 1 for letter in text)
 
 
-def problems(company: str, body: str, title: str, said: str) -> tuple[list[str], list[str]]:
+# 官方的题目里写的是哪一期、哪一种。
+_ISSUE = re.compile(
+    r"(20\d\d年(?:前三季度|第?[首一二三四]季度|半?年?度|1-\d{1,2}月))(?:及(?:上半年|全年))?[之的]?"
+    r"(?:(计提)|(?:主要)?(经营数据)|(业绩(?:预[告增减亏盈]|快报)|盈利预[告警]|客户数据)|最新|(?=：))|^(?:正面)?(盈利预[告警]|盈[警喜])")
+
+
+def issue(name: str) -> str:
+    """标题里排在前面的是哪一期、哪一种：「2026年半年度业绩预告：」。不是定期登的是空的。"""
+    if not (found := _ISSUE.search(name)):
+        return ""
+    when, losses, sales, other, early = found.groups()
+    return f"{when or ''}{'计提减值' if losses else sales or other or early or ''}："
+
+
+def made_up(body: str, told: str, day: object = None) -> list[str]:
+    """中文的公告：told 里有哪几个数是正文里没有的。表头写着「单位：万元」的，格子里的数折成亿再对。"""
+    left = citecheck.unmatched_numbers(told, citecheck.passage_numbers({"text": body, "date": day}))
+    if not left or not _UNITS.search(body):
+        return [number.label for number in left]
+    cells = [float(number.replace(",", "")) for number in _CELL.findall(body)]
+    known = {f"{cell / size:.{places}f}" for cell in cells for size in (1e8, 1e5, 1e4, 1e2, 1) for places in (0, 1, 2)}
+    return [number.label for number in left if re.sub(r"[^\d.]", "", number.label) not in known]
+
+
+_UNITS = re.compile(r"单位[^\n。]{0,14}[元户]")
+_CELL = re.compile(r"\d[\d,]*\.?\d*")
+
+
+def problems(company: str, body: str, title: str, said: str, *, chinese: bool = False) -> tuple[list[str], list[str]]:
     """（非改不可的，写得不好的）。数在原文里找不到、不是中文的非改不可；长了短了、写了公司名的，重写一次还那样就算了。"""
-    must = ask_chinese.wrong(body, f"{title}。{said}", whole=False)
+    told = f"{title}。{said}"
+    must = [f"原文里没有 {number}" for number in made_up(body, told)] if chinese else ask_chinese.wrong(
+        body, told, whole=False)
     if not title or not said:
         must.append("title、said 两样都要写")
     if found := _NOT_IN_TITLE.search(title):
@@ -135,10 +202,15 @@ def problems(company: str, body: str, title: str, said: str) -> tuple[list[str],
     return must, better
 
 
-def ask(settings: Settings, company: str, body: str, usage: dict) -> dict[str, str]:
-    """问一次，有毛病的再问一次。两次都有非改不可的毛病，抛 ``LLMError``。"""
-    names = "、".join(f"{name} 是{chinese}" for name, chinese in named(body).items())
-    prompt = PROMPT.format(company=company, names=f"这一份里 {names}。" if names else "")
+def ask(settings: Settings, company: str, body: str, usage: dict, *, called: str | None = None) -> dict[str, str]:
+    """问一次，有毛病的再问一次。两次都有非改不可的毛病，抛 ``LLMError``。called：港股、A 股的公告官方叫什么。"""
+    if called is None:
+        names = "、".join(f"{name} 是{chinese}" for name, chinese in named(body).items())
+        prompt = PROMPT.format(company=company, names=f"这一份里 {names}。" if names else "")
+    else:
+        before = issue(called)
+        prompt = CHINESE.format(company=company, issue=ISSUED.format(issue=before) if before else "")
+        body = f"官方的题目：{called}\n\n{body}"
     light = replace(settings, llm_effort=FAST_EFFORT.get(settings.llm_provider, settings.llm_effort))
     note = ""
     for last in (False, True):
@@ -146,7 +218,7 @@ def ask(settings: Settings, company: str, body: str, usage: dict) -> dict[str, s
             {"role": "system", "content": prompt + note}, {"role": "user", "content": body[:MOST]},
         ], usage=usage, json_object=True)
         found = _read(reply)
-        must, better = problems(company, body, **found)
+        must, better = problems(company, body, **found, chinese=called is not None)
         if not must and (last or not better):
             return found
         note = AGAIN.format(wrong="；".join((*must, *better)))
@@ -166,42 +238,44 @@ def _read(reply: str) -> dict[str, str]:
 
 
 def put_on(title: str, meta: dict, headline: Mapping[str, str] | None) -> tuple[str, dict]:
-    """标题的括号里添上是哪件事，列表里摆中文的那一句。还没写过的照旧。"""
+    """标题的括号里写上是哪件事，换下官方的题目；列表里摆写好的那一句。还没写过的照旧。"""
     if not headline:
         return title, meta
-    return (f"{title.removesuffix('）')}，{headline['title']}）",
+    found = _DATED.match(title)
+    day, called = found.groups() if found else (title.removesuffix("）"), "")
+    return (f"{day}，{issue(called)}{headline['title']}）",
             {**meta, "lead": headline["said"], "headline": dict(headline)})
 
 
-_DATED = re.compile(r"^(.*?（20\d\d年\d+月\d+日)[^）]*）$")
+_DATED = re.compile(r"^(.*?（20\d\d年\d+月\d+日)，?(.*)）$", re.S)
 
 
 def save(conn, article_id: int, headline: Mapping[str, str], matcher: CompanyMatcher | None = None) -> str:
-    """换上中文标题，返回新标题。不提交。"""
+    """换上写好的标题，返回新标题。不提交。"""
     row = conn.execute(
         "SELECT source_id, external_id, title, published_at, body_md, raw_meta FROM articles WHERE id = %s FOR UPDATE",
         (article_id,)).fetchone()
-    title, meta = put_on(_DATED.sub(r"\1）", row["title"]), row["raw_meta"], headline)
+    title, meta = put_on(row["title"], row["raw_meta"], headline)
     store(conn, row["source_id"], matcher or CompanyMatcher(load_company_rows(conn)), external_id=row["external_id"],
           title=title, published_at=row["published_at"], body_md=row["body_md"], meta=meta)
     return title
 
 
 def waiting(conn, limit: int, only: Sequence[int] = ()) -> list[dict]:
-    """还没有中文标题的，新登的在前。only：点名要重写的这几份。"""
+    """标题还没写的，新登的在前。only：点名要重写的这几份。"""
     chosen = "a.id = ANY(%s)" if only else f"a.raw_meta -> 'headline' IS NULL AND {cooling_sql(KIND, 'a.id')}"
     return conn.execute(
         f"""
-        SELECT a.id, a.title, a.body_md, a.raw_meta ->> 'company' AS company
+        SELECT a.id, a.title, a.body_md, a.raw_meta ->> 'company' AS company, a.raw_meta ->> 'paper' AS paper
         FROM articles a JOIN sources s ON s.id = a.source_id AND s.enabled
-        WHERE a.raw_meta ->> 'paper' = '{EIGHT_K}' AND {visible_sql("a")} AND {chosen}
+        WHERE a.raw_meta ->> 'paper' IN ('{EIGHT_K}', '{UPDATE}') AND {visible_sql("a")} AND {chosen}
         ORDER BY a.published_at DESC, a.id DESC LIMIT %s
         """,
         (*([list(only)] if only else []), limit)).fetchall()
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="美股公告写中文标题和列表里那一句（调模型，一份 0.2 到 0.3 美分）")
+    parser = argparse.ArgumentParser(description="给公告写标题和列表里那一句（调模型，一份 0.2 到 0.3 美分）")
     parser.add_argument("--limit", type=int, default=LIMIT, help=f"一次最多写几份，默认 {LIMIT}")
     parser.add_argument("--article-id", type=int, action="append", default=[], help="点名重写这一份，可重复")
     parser.add_argument("--dry-run", action="store_true", help="只列有哪几份，不调模型")
@@ -216,18 +290,19 @@ def main(argv: list[str] | None = None) -> int:
         matcher = CompanyMatcher(load_company_rows(conn))
     finally:
         conn.close()
-    print(f"{len(jobs)} 份美股公告{'要重写' if args.article_id else '还没有中文标题'}")
+    print(f"{len(jobs)} 份公告{'要重写' if args.article_id else '还没写标题'}")
     if args.dry_run or not jobs:
         for job in jobs:
             print(f"{job['id']} {job['title']}")
         return 0
     if not llm_configured(settings):
-        print("没有可用的模型凭证，先摆英文")
+        print("没有可用的模型凭证，先照旧")
         return 0
 
     def handle(conn, job: dict, usage: dict) -> str:
         conn.commit()  # 等模型的时候不占着事务
-        found = ask(settings, job["company"], job["body_md"], usage)
+        called = None if job["paper"] == EIGHT_K else (_DATED.match(job["title"]) or ["", "", job["title"]])[2]
+        found = ask(settings, job["company"], job["body_md"], usage, called=called)
         if not args.show:
             save(conn, job["id"], found, matcher)
             clear_failure(conn, KIND, job["id"])

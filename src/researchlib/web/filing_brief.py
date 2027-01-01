@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from researchlib.filings import UPDATE, books, names, sections, series
 from researchlib.filings.books import Cell, Filing, Paper, Year
 from researchlib.filings.bridge import MARGIN, Bridge, Item, spent
 from researchlib.filings.causes import Why
+from researchlib.filings.headlines import issue
 from researchlib.filings.ledger import CAPEX, CASH, NET, REVENUE, YEAR
 from researchlib.filings.names import chinese
 from researchlib.filings.split import BUSINESS, REGION, Part, Split
@@ -31,6 +32,7 @@ UNITS = {"CNY": "元", "HKD": "港元", "USD": "美元", "TWD": "新台币", "EU
 LABELS = {REVENUE: "收入", NET: "净利润", CASH: "经营现金流", CAPEX: "资本开支"}
 # 概览上最多列几块业务，再多的并成一行「其余几块」。
 PARTS = 6
+NEWS, HALF_A_YEAR = 3, timedelta(days=183)  # 概览上摆最近几份公告
 SHOWN = 6  # 「每一期」先列几份，更早的点开
 # 财报以外的官方文件是什么，写在那一栏的抬头旁边。
 ABOUT = {
@@ -369,6 +371,25 @@ def announced(papers: Sequence[Paper], company: str, zone: str) -> dict | None:
                      "date": "{}-{:0>2}-{:0>2}".format(*day.groups()) if day else day_key(one.published_at, zone),
                      "said": "" if same else one.lead})
     return {"count": len(rows), "issues": rows[:SHOWN], "earlier": rows[SHOWN:]} if rows else None
+
+
+def lately(papers: Sequence[Paper], filings: Sequence[Filing], company: Mapping, zone: str, today: date) -> dict | None:
+    """公司页「概览」的「最近」：近半年登的公告，最多 NEWS 份。业绩预告、季度销售这种，后来又出了财报、
+    又登了下一季的，就不再摆；标题还没写上说的是什么事的（``headlines``），先不摆。"""
+    news = announced(papers, company["name_zh"], zone)
+    if news is None:
+        return None
+    since, reported = (today - HALF_A_YEAR).isoformat(), _day(filings[0], zone) if filings else ""
+    fresh = []
+    for one in (*news["issues"], *news["earlier"]):
+        periodic = issue(one["name"]) != ""
+        if one["date"] >= since and not one["name"].startswith(f"{UPDATE}（") and not (
+                periodic and one["date"] <= reported):
+            fresh.append(one)
+        if periodic:
+            reported = max(reported, one["date"])
+    return {"issues": fresh[:NEWS], "count": news["count"],
+            "all": f"/companies/{company['id']}?tab=filings#news-h"} if fresh else None
 
 
 def _kind(paper: Paper) -> str:

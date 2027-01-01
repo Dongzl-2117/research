@@ -109,6 +109,7 @@ from researchlib.web.present import (
     relative_label,
     resolve_feed_instant,
     stale_sources,
+    today,
     weekday_label,
 )
 from researchlib.web.quoting import mark_quoted_parts, occurrence_of
@@ -1699,6 +1700,8 @@ def company_page(request: Request, company_id: int):
                 told)
             context["filing"] = filing_brief.overview(filings, company, zone)
             in_chinese.pair(conn, filing_brief.reasons(context["filing"]))
+            context["news"] = filing_brief.lately(
+                books.papers(conn, company_id=company_id), filings, company, zone, today(zone))
             context.update(company_brief.overview(items, theses, company_id, current_month(zone)))
             cited = [source["author"] for thesis in theses for source in thesis["sources"]]
             context["column_note"] = bylines.note(sources, cited)

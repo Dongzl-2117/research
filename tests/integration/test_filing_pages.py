@@ -774,6 +774,10 @@ def test_what_was_announced_between_two_reports_is_listed_apart(conn, client, to
     assert re.findall(r'class="issue-name" href="/articles/(\d+)">([^<]+)<', listed) == [
         (str(quarter), "2026年第三季度最新业务状况"), (str(probe), "收到监管部门发出的调查通知书"),
         (str(written_off), "计提存货减值准备")]
+    # 概览的「最近」摆近半年的；第三季度的财报出了，那一季先登的那份不摆。
+    monkeypatch.setattr("researchlib.web.routes.today", lambda zone: date(2026, 3, 1))
+    lately = section(client.get(page).text, 'id="lately-news-h"')
+    assert re.findall(r'href="/articles/(\d+)">', lately) == [str(probe), str(written_off)] and lost in lately
     # 标题差不多就是那一句的，不再写一遍；那一句说得更多的照摆。
     assert re.findall(r'class="issue-said">([^<]+)<', listed) == [told_of["lead"], lost]
     assert re.findall(r'class="issue-name" href="/articles/(\d+)"', section(tab, 'id="others-h"')) == [str(book)]

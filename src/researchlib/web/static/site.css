@@ -1936,8 +1936,20 @@ tbody tr:hover td { background: var(--accent-softer); }
 .loose-from { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-4); font-size: 12px; }
 .loose a:hover .loose-text { color: var(--accent); }
 
+/* 「最近的公告」：哪天、什么事，底下一句最多两行，全的在「财报」一栏。 */
+.lately-news ol { margin: 0; padding: 0; list-style: none; }
+.lately-news li + li { border-top: 1px solid var(--line-soft); }
+.lately-news a { display: grid; gap: 2px 14px; padding: 9px 0; }
+.lately-news .block-note a { display: inline; padding: 0; }
+.lately-news time { color: var(--ink-4); font-size: 12px; }
+.news-name { color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1.55; }
+.news-said { display: -webkit-box; overflow: hidden; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.lately-news li a:hover .news-name { color: var(--accent); }
+
 @container co (min-width: 560px) {
   .brief { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 0 24px; padding: 16px 0 12px; }
+  .lately-news li a { grid-template-columns: 6.5em minmax(0, 1fr); align-items: baseline; }
+  .lately-news .news-said { grid-column: 2; }
   .brief-latest a { padding: 0 0 10px; }
   .brief-latest li + li a { padding-top: 10px; }
   .brief-minor a { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 2px 24px; }

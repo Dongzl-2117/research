@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import statistics
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html import escape
 from zoneinfo import ZoneInfo
 
@@ -258,6 +258,10 @@ def month_series(rows: list[dict], *, first: str | None = None, last: str | None
         series.append({"ym": current, "deep": int(row.get("deep") or 0), "passing": int(row.get("passing") or 0)})
         current = _next_month(current)
     return series[-limit:]
+
+
+def today(zone_name: str = FEED_ZONE) -> date:
+    return datetime.now(ZoneInfo(zone_name)).date()
 
 
 def current_month(zone_name: str = FEED_ZONE) -> str:
