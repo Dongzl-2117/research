@@ -108,12 +108,10 @@ def test_theses_views_home_and_same_period(conn, settings, monkeypatch):
         # 概览：各位作者怎么看在最前，再是主要论点，理由不用点开；只有一篇的论点不出现。
         page = client.get(f"/companies/{company['id']}").text
         block = page.split('id="theses"', 1)[1].split("</section>", 1)[0]
-        assert "视频号广告库存" in block and "加载率还能抬" in block.split("<details", 1)[0]
+        assert '视频号<span class="nobr">广告库存</span>' in block and "加载率还能抬" in block.split("<details", 1)[0]
         assert "游戏版号恢复" not in block
         assert page.index("各位作者怎么看") < page.index('id="theses"') < page.index('id="sources"')
-        # 最上面的目录列着论点的标题，点了跳到那一条。
-        listed = page.split('class="co-map"', 1)[1].split("</nav>", 1)[0]
-        assert '<a href="#thesis-1">视频号<span class="nobr">广告库存</span></a>' in listed and 'id="thesis-1"' in block
+        assert 'id="thesis-1"' in block
         # 论点点开的出处写文章标题，不写编号；链到只看这条论点的判断。
         assert f'href="/companies/{company["id"]}?tab=views&amp;thesis=t1"' in page
         only = client.get(f"/companies/{company['id']}", params={"tab": "views", "thesis": "t1"}).text

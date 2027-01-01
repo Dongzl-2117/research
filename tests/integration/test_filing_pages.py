@@ -219,7 +219,7 @@ def test_a_company_nobody_judged_opens_on_its_latest_filing(conn, settings, aske
     page = client.get(f"/companies/{company}").text
     assert plain(section(page, '<nav class="tabs"', "</nav>")).split("> ")[-1].split() == ["概览", "财报", "1"]
     assert "主要由于新开了两百家门店" in section(page, 'id="fb-h"') and "各位作者怎么看" not in page
-    assert 'id="business"' not in page and 'class="co-map"' not in page and 'id="sources"' in page
+    assert 'id="business"' not in page and 'id="sources"' in page
     # 旧链接带着作者、提及深度的，照旧去文章那一页。
     assert "没有文章提到这家公司" in client.get(f"/companies/{company}?tab=articles").text
     assert "没有文章提到这家公司" in client.get(f"/companies/{company}?depth=all").text
@@ -303,7 +303,7 @@ def argued(conn, settings) -> None:
 def beside_theses(conn, client) -> list[str]:
     """论点「原话和出处」里公司说的那一句、财报里的数。写成「公司说 原话 哪份财报 英文」一行。"""
     block = section(client.get(f"/companies/{company_id(conn)}").text, 'id="theses"')
-    assert "管理层做事踏实值得信任" in block
+    assert "管理层做事踏实值得信任" in re.sub("<[^>]+>", "", block)
     assert "公司说" not in re.sub(r"<details.+?</details>", "", block, flags=re.S)  # 不在论点外面另占一块
     found = []
     lines = r'<li class="argue-company">(.+?)</li>|<p class="argue-filing">(.+?)</p>'
@@ -1133,9 +1133,6 @@ def test_a_quote_about_a_thesis_is_shown_under_it_and_nowhere_else(conn, setting
     block = section(page, 'id="told-h"')
     assert re.findall("<h4>(.*?)</h4>", block) == ["使用费占比", "以顾客为中心"]
     assert "2025年年度报告</a>" in block and "2026年中期业绩公告" not in block
-    # 目录里「公司自述」后面写的也只是剩下的那几处。
-    listed = section(page, 'href="#told-h"', "</a>")
-    assert re.findall('class="nobr">(.*?)</span>', listed) == ["使用费占比、", "以顾客为中心"]
     assert "关掉的门店" not in page
 
 
