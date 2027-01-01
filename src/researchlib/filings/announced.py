@@ -18,25 +18,27 @@ WHAT = re.compile(r"公告（20\d\d年\d+月\d+日，(?P<what>.*)）$", re.S)
 class Event:
     asked: re.Pattern
     told: re.Pattern
+    deep: bool = False  # 标题不写、头一句里写着的也算：茅台调出厂价，标题写的是零售多少钱一瓶
     alone: bool = False  # 问题里只写了这件事（「耐克裁员」）也算；「微软收购」没说收购谁，不算
 
 
-def _event(asked: str, told: str, *, alone: bool = False) -> Event:
-    return Event(re.compile(asked, re.I), re.compile(told, re.I), alone)
+def _event(asked: str, told: str, *, alone: bool = False, deep: bool = False) -> Event:
+    return Event(re.compile(asked, re.I), re.compile(told, re.I), deep, alone)
 
 
 EVENTS = (
-    _event("收购|并购|买[下了走]?", "收购|并购|要约|购买|买"),
+    _event("收购|并购|买[下了走]?", "收购|并购|要约|购买|买|收剩下|拿到[^，]*%"),
     _event("入股|参股|投资|投入|投了|投多少|注资|持股|持有|换股|股份", "入股|投|认购|持股|占股|股份|增资"),
     _event("卖给|卖掉|卖了|卖出|出售|剥离|转让|脱手", "卖|出售|转让|交割"),
-    _event("分拆|拆分|上市|融资|单飞", "分拆|上市|融资"),
+    _event("分拆|拆分|上市|单飞", "分拆|上市"),
+    _event("融资|募资", "融资|引资|引进外部|引进[^，]*投资"),
     _event("合作|合资|协议|合同|签约|签了|订单|供货|供应|芯片|供|合并|和解",
-           "合作|协议|合同|合资|签|订单|交易|部署|合并|定制|做|和解"),
+           "合作|协议|合同|合资|签|订单|交易|部署|合并|定制|做|和解|引进"),
     _event("建厂|工厂|建.{0,4}?厂", "建[^，]*厂|厂增资|再投"),
     _event("批准", "批准"),
     _event("薪酬|薪水|奖励|激励|多少股票", "奖励|激励|限制性股票"),
-    _event("减持|卖.{0,2}股票|抛售|套现", "减持|出售|转让股份", alone=True),
-    _event("增持|加仓|买入", "增持|增加持股", alone=True),
+    _event("减持|卖.{0,2}股票|抛售|套现", "减持|出售|转让股份|卖出", alone=True),
+    _event("增持|加仓|买入", "增持|增加持股|自己买", alone=True),
     _event("回购", "回购|购回", alone=True),
     _event("分红|派息|股息", "股息", alone=True),
     _event("拆股|一股拆", "一股拆", alone=True),
@@ -44,16 +46,17 @@ EVENTS = (
     _event("捐", "捐", alone=True),
     _event("被?裁[员了掉]", "裁|遣散", alone=True),
     _event("关店|闭店|关了", "关店|关掉", alone=True),
-    _event("出厂价|合同价", "合同价由", alone=True),
+    _event("出厂价|合同价", "合同价由|出厂价", alone=True, deep=True),
     _event("提价|涨价|零售价", "价由.*调整为|提价", alone=True),
     _event("被?罚款?", "罚", alone=True),
     _event("被调查|被查|立案", "调查", alone=True),
-    _event("反垄断|判决|官司|诉讼|被告|起诉", "判|诉|反垄断", alone=True),
+    _event("反垄断|判决|官司|诉讼|被告|起诉", "判|诉|反垄断|告它", alone=True),
     _event("出口|管制|许可|禁令|禁售|损失", "许可"),
+    _event("商标", "商标"),
     _event("军工|军事|制裁|黑名单", "军工|军事", alone=True),
-    _event("勒索|黑客|网络攻击|被攻击|泄[露漏]", "攻击|外部网站", alone=True),
+    _event("勒索|黑客|网络攻击|被攻击|泄[露漏]", "攻击|外部网站|被复制", alone=True),
     _event("转到|转板|换到", "转到"),
-    _event("管理层(?:变动|调整|换人|变化)|高管(?:变动|调整|换人|变化)", "管理层变动|换人|换负责人|主管", alone=True),
+    _event("(?:管理层|高管)(?:变动|调整|换人|变化)", "管理层变动|换人|换负责人|主管|[出接升辞]任", alone=True),
 )
 
 # 一个职位的几种写法：（名字，认它的正则）。「副总裁」「执行总裁」「行政总裁」不是总裁。
@@ -68,11 +71,12 @@ POSTS = tuple((name, re.compile(pattern, re.I)) for name, pattern in (
     ("行长", "(?<!副)行长"),
 ))
 _WHO = re.compile("谁|新|换|哪位|叫什么|接班|接任|继任|上任|什么时候|何时|变动|变更")
-_LEFT = re.compile("辞[职任去]?了?|离职|离任|离开|退休|卸任|下台|交棒|被查|留置|怎么了|出事|走了")
+_LEFT = re.compile("立案|辞[职任去]?了?|离职|离任|离开|退休|卸任|下台|交棒|被查|留置|怎么了|出事|走了")
 _SUCCEEDS = re.compile("接班|接任|继任|换帅|新帅|掌门")
 _TAKES = re.compile("接任|出任|升任|委任|聘任|选举|推荐|新设|上任"
-                    "|换人|变更|续约|核准|留任|回来当|改当|当|接 |(?<![辞离卸])任")
-_LEAVES = re.compile("辞|离职|离任|离开|退休|卸任|交棒|留置|不再连任")
+                    "|换人|变更|续约|续任|核准|留任|接替|换成|回来当|改当|当|接 |(?<![辞离卸])任")
+_PROBED = re.compile("被查|立案|留置|调查")
+_LEAVES = re.compile("免去|辞|离职|离任|离开|退休|卸任|交棒|留置|不再连任")
 _STANDS_IN = re.compile("暂代|兼管|正在找")
 # 说的是公司里一块业务、一家子公司的人：「产品业务 CEO 某某离职」「京东物流委任新首席执行官」「母公司董事长变更」。
 _OF_A_PART = re.compile("业务|母公司|子公司|附属|物流|工业|健康|美洲|北美|中国区|部门")
@@ -144,6 +148,8 @@ def find(said: str, groups: Sequence[Sequence[str]], papers: Iterable[dict], *, 
             return None
         words = _left(groups, post, _LEFT, _WHO, _SUCCEEDS)
         words += [(part,)] if part else []
+        if left and _PROBED.search(said):  # 「董事长被查」：更新的一份写的是谁来接
+            titled.sort(key=lambda one: not _PROBED.search(one[1]))
         for paper, what in titled:
             if _written(words, what) and _holds(what, post, _LEAVES if left else _TAKES, left, said + part):
                 return Found(paper["id"], bool(asks) and not why, _names(post, left), tuple(words))
@@ -159,8 +165,9 @@ def find(said: str, groups: Sequence[Sequence[str]], papers: Iterable[dict], *, 
         words = _left(groups, event.asked) + ([(part,)] if part else [])
         if not words and not event.alone:
             continue
-        match = [(paper, what) for paper, what in titled if event.told.search(what) and (
-            _written(words, what) or _written(words, f"{what}{paper.get('lead') or ''}"))]
+        match = [(paper, what) for paper, what in titled if (
+            whole := f"{what}{paper.get('lead') or ''}") and event.told.search(whole if event.deep else what)
+            and _written(words, whole)]
         if match:
             # 标题用的就是读者那个词的先用：「谷歌增发股票」有一份写「增发」，更新的一份写「优先股发行完成」。
             verb, much = event.asked.search(said)[0], _MONEY.search(said)
@@ -192,7 +199,8 @@ def _names(post: re.Pattern, left: bool) -> re.Pattern:
 
 _ENGLISH = re.compile(r"(?:[^.\n]|\.(?!\s))+(?:\.|$)", re.M)
 _SENTENCE = re.compile(r"[^。！？\n]+[。！？]?[”’」]?")
-_MIDWAY = re.compile("兹|这|该|此|本次|截至|其中|如此前|因此")  # 接着上文说的，单摆出来看不懂
+# 接着上文说的、介绍是家什么公司的，单摆出来不知道出了什么事。
+_MIDWAY = re.compile("兹|.{0,24}(?:为一家|是一家|主要从事)|这|该|此|本次|截至|其中|如此前|因此")
 READ = 6  # 只看头几块：后面是高管履历、免责的话
 
 
