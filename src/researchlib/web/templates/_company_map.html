@@ -7,11 +7,12 @@
       {% if told %}<li><a href="#told-h">公司自述<span class="map-more">{% for one in told.words %}<span class="nobr">{{ one.name }}{{ "、" if not loop.last }}</span>{% endfor %}</span></a></li>{% endif %}
     </ol>
   </div>
-  {% if filing or newest %}
+  {% if filing or news or newest %}
   <div class="map-row">
     <p class="map-label">最近</p>
     <ol>
       {% if filing %}<li><a href="#fb-h">{{ filing.name }}{% for item in filing.figures if item.grew and item.label != "毛利率" %}{{ "：" if loop.first }}<span class="nobr">{{ item.label }} <span class="num">{{ item.grew }}</span>{{ "，" if not loop.last }}</span>{% endfor %}</a></li>{% endif %}
+      {% if news %}{% set one = news.issues[0] %}<li><a href="#lately-news-h"><span class="num">{{ one.date }}</span> 公告：{{ one.name }}</a></li>{% endif %}
       {% if newest %}<li><a href="#brief-h"><span class="map-new"><span class="num">{{ newest.when }}</span> {{ newest.author }}：{{ newest.said }}</span></a></li>{% endif %}
     </ol>
   </div>

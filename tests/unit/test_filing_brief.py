@@ -240,6 +240,31 @@ def test_the_tab_lists_what_is_not_a_report_apart():
     assert brief.others([], {}, "示例雨伞", ZONE) is None
 
 
+def news(id_: int, day: date, about: str = "", said: str = "") -> Paper:
+    title = f"公告（{day.year}年{day.month}月{day.day}日{'，' if about else ''}{about}）"
+    return replace(paper(id_, title, "update", day), lead=said)
+
+
+def test_the_overview_shows_what_was_announced_lately():
+    """近半年的摆三份；下一季的、财报出了的，前一季的那份不再摆；还没写上说什么的不摆。"""
+    seen = [
+        news(29, date(2027, 1, 5)), news(28, date(2026, 12, 20), "换了 CEO", "王小明接任。"),
+        news(27, date(2026, 12, 1), "2026年10月经营数据"),
+        news(26, date(2026, 11, 25), "2026年年度业绩预告：赚 2 亿元"),
+        news(25, date(2026, 10, 27), "2026年第三季度：收入降 45%"), news(24, date(2026, 8, 1), "买下一家伞厂"),
+        news(23, date(2026, 7, 20), "回购 1 亿元"), news(22, date(2026, 3, 1), "卖掉一家伞厂")]
+    def shown(papers, filings=(), today=date(2027, 1, 6)):
+        found = brief.lately(papers, filings, COMPANY, ZONE, today)
+        return [int(one["href"].rsplit("/")[-1]) for one in found["issues"]] if found else None
+    assert shown(seen) == [28, 27, 26] and shown(seen[3:]) == [26, 24, 23]
+    # 三季报 2026-11-20 发的：更早登的第三季度卖得怎么样，数都在里面了。
+    assert shown(seen[4:], [third()]) == [24, 23] and shown(seen[4:]) == [25, 24, 23]
+    assert shown(seen[-1:]) is None and shown(seen[:1]) is None and shown([]) is None
+    found = brief.lately(seen, [], COMPANY, ZONE, date(2027, 1, 6))
+    assert found["count"] == 8 and found["all"] == "/companies/7?tab=filings#news-h"
+    assert found["issues"][0]["said"] == "王小明接任。"
+
+
 def test_the_board_has_one_row_for_each_company_newest_first():
     mine, older = third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1))
     other = quarter(8, date(2026, 9, 30), (3, 2), (1, 1), published=date(2026, 12, 1))

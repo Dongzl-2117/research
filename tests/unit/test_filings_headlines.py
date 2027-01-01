@@ -121,6 +121,7 @@ def test_periodic_ones_say_which_period_first(name, before):
     """搜「某某三季度业绩」靠标题上的哪一期认。"""
     title, _meta = headlines.put_on(f"某某科技公告（2026年10月27日，{name}）", {}, {"title": "收入降 45%", "said": ""})
     assert title == f"某某科技公告（2026年10月27日，{before}收入降 45%）"
+    assert headlines.put_on(title, {}, {"title": "收入降 45%", "said": ""})[0] == title
     was = f"某某科技公告（2026年10月27日，{name}）"
     assert (asked.period(title), ask_filings._periodic(title)) == (asked.period(was), ask_filings._periodic(was))
 
