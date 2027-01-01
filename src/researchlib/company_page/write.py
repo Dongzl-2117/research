@@ -44,6 +44,8 @@ FILED_CHARS = 60_000
 # 作者原文一处最短、最长多少字。
 ORIGINAL_CHARS = (200, 3200)
 LEAST_PICKS = 3
+# DeepSeek 不收某段文字时的报错。读资料时对半拆开再问，只丢不收的那一段；没有笔记的段落后面几步都不会用。
+REFUSED = "Content Exists Risk"
 _CJK = "\u4e00-\u9fff"
 _GAP = re.compile(rf"(?<=[{_CJK}])(?=[0-9A-Za-z])|(?<=[0-9A-Za-z%])(?=[{_CJK}])")
 _QUOTE = re.compile(r"(「[^「」]*」|『[^『』]*』|\]\([^)]*\))")
@@ -124,11 +126,11 @@ def build(
             return _verified("作者观点", text) if text else []
 
         def years() -> list[dict]:
-            if not gathered.table or not gathered.said:
+            if not gathered.table:
                 return []
             lately = [note for note in notes if everything[note["n"]]["official"] or note["weight"] == 3]
-            text = say("years", prompts.YEARS.format(name=name), gathered.table, "公司说的原因\n\n" + "\n".join(
-                gathered.said), report.notes_text(lately, everything), example)
+            text = say("years", prompts.YEARS.format(name=name), gathered.table, "公司说的原因\n\n" + ("\n".join(
+                gathered.said) or "没有单独摘出来的，看下面的笔记"), report.notes_text(lately, everything), example)
             return _verified("历年业绩", report.tidy(text))
 
         def _verified(title: str, text: str) -> list[dict]:
@@ -187,6 +189,14 @@ def read(say, name: str, items: list[dict], log) -> list[dict]:
         for attempt in range(2):
             try:
                 return report.parse_notes(say("read", system, text, json_object=True), {item["n"] for item in part})
+            except LLMError as exc:
+                if REFUSED not in str(exc):
+                    raise
+                if len(part) == 1:
+                    log(f"接口不收第 {part[0]['n']} 段，这段不用")
+                    return []
+                middle = len(part) // 2
+                return one(part[:middle]) + one(part[middle:])
             except ValueError:
                 log(f"第 {part[0]['n']} 条起的一批读不出笔记（第 {attempt + 1} 次）")
         return []
