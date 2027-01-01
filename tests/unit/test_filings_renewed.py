@@ -197,5 +197,6 @@ def test_repairing_one_thesis_keeps_what_was_looked_at():
         return {"name": name, "said": "原话", "look": "没提，照旧"}
 
     before = {"words": [one("加盟", "新店多半是老加盟商开的")], "stats": {"looked": [look("加盟"), look("拿掉的")]}}
-    _words, stats = on_theses._beside(before, ["加盟", "供货"], [one("供货", "食材占到八成五")], {"looked": [look("供货")]})
+    new = [one("供货", "食材占到八成五")]
+    _words, stats = on_theses._beside(before, ["加盟", "供货"], new, {"looked": [look("供货")]})
     assert [each["name"] for each in stats["looked"]] == ["加盟", "供货"]
