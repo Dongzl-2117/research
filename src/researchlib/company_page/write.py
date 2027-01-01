@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
+from researchlib.citecheck import _evidence_numbers, unmatched_numbers
 from researchlib.company_page import prompts, store
 from researchlib.company_page.material import Gathered
 from researchlib.company_report import prompts as report_prompts
@@ -283,6 +284,8 @@ def _filed(settings, say, name, gathered: Gathered, notes, whole: str, keys: str
         if in_their_words.is_english(text) or len(out[one["about"]]) >= 3:
             continue
         note = notes_of.get((one["about"], one["name"]), "")
+        if unmatched_numbers(note, _evidence_numbers(f"{whole}\n{one['text']}\n{text}")):
+            note = ""  # 说明里的数在分析和这段财报里都找不到，只摆原话
         out[one["about"]].append({
             "title": one["name"], "article_id": one["article_id"], "chunk": one["ord"],
             "name": in_their_words.filing_brief.report(papers[one["article_id"]], name),
