@@ -231,7 +231,8 @@ def _beside(before: Mapping, names: Sequence[str], words: Sequence[dict], why: M
     both = placed([*stay, *added])
     return [{key: value for key, value in one.items() if key != "learn"} for one in both], {
         "kept": [one["learn"] for one in both],
-        "left": placed([*before["stats"].get("left", ()), *why.get("left", ())])}
+        "left": placed([*before["stats"].get("left", ()), *why.get("left", ())]),
+        "looked": [one for one in (*before["stats"].get("looked", ()), *why.get("looked", ())) if one["name"] in names]}
 
 
 def _in(said: str, words: Sequence[Mapping]) -> int | None:
