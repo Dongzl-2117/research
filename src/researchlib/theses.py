@@ -154,7 +154,8 @@ COMPANY_TOLD = """
 不放进 sources，不能单凭它们另加一条，也不拿来替哪一边争论。只用来对事实：
 - 上次某一条的 judgment 里写着的事，照公司登的已经不是那样了（定价变了、收购完成了、人换了、数过时了），哪怕没有新观点
   讲到它，也交 {"no": 那一条的编号, "company": true, "judgment": …, "changes": …}：judgment 只改不对的那几个字，别的
-  照抄；changes 接着上次写的往下写，写明「某公司 2026 年 11 月公告」或者哪一份财报。
+  照抄；changes 接着上次写的往下写，写明「某公司 2026 年 11 月公告」或者哪一份财报。标题说的也不对了（还写着「持续盈
+  利」，其实亏了）才加上新的 title，标题还说得通就不写。
 - 只是同一件事又多了一季的数、judgment 仍然说得通的，不改。公司自己夸自己的话不当事实。拿不准的不改。"""
 _JSON = re.compile(r"\{.*\}", re.S)
 _REF = re.compile(r"^v?(\d+)$")
@@ -672,7 +673,7 @@ def _opposite(one: dict[int, str], other: dict[int, str]) -> bool:
 
 def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int], *, told: bool = False) -> list[dict]:
     """上次的几条叠上这次交回来的（UPDATE）。new 是新观点的编号：没引着新观点的不算，那只是把上次的换了个说法；
-    told 是这次给模型看过公司自己登的：写着 company 的，没有新观点也能改判断和「怎么变的」，别的几样、站哪边都不动。
+    told 是这次给模型看过公司自己登的：写着 company 的，没有新观点也能改判断和「怎么变的」（标题跟着不对了的一起改），别的几样、站哪边都不动。
 
     写着编号的叠到那一条上：写了的字段换掉，新的来源放在前面，别的留着。上次引过的几篇站哪边，判断改了才跟着改。
     没有编号的是新加的，放在最后，要有 NEW_LEAST 篇新观点在讲；和上次的一条正好相反的不另加（``_opposite``），引来的
@@ -688,7 +689,8 @@ def merged(old: Sequence[dict], changed: Sequence[dict], new: Collection[int], *
             now = {key: str(item.get(key) or "").strip() for key in ("judgment", "changes")}
             if told and item.get("company") is True and type(number) is int and 0 < number <= len(found) and all(
                     value and value != found[number - 1].get(key) for key, value in now.items()):
-                found[number - 1].update(now)
+                title = str(item.get("title") or "").strip()
+                found[number - 1].update(now, **({"title": title} if title else {}))
             continue
         if number is None:
             more.append(item)

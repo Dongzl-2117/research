@@ -1,7 +1,7 @@
 """试跑：拿 12-26 手改以前的论点跑一遍新的夜里更新，只印出来，不存。用法：trial.py 公司…"""
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from researchlib import theses
@@ -29,7 +29,7 @@ for name in sys.argv[1:]:
         conn.execute("SET default_transaction_read_only = on")
         conn.commit()
         company = conn.execute("SELECT id, name_zh FROM companies WHERE name_zh = %s", (name,)).fetchone()
-        row = {**OLD[name], "created_at": datetime(2026, 12, 5, tzinfo=timezone.utc)}
+        row = {**OLD[name], "created_at": datetime(2026, 12, 5, tzinfo=UTC)}
         kept = []
         theses.stored = lambda _c, _i, row=row: row
         theses._keep = lambda _c, _i, made, *_rest, kept=kept: kept.append(made)
