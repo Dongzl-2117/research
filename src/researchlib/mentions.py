@@ -86,6 +86,15 @@ CASE_SENSITIVE_LATIN = frozenset(
         "Gemini",
         "Optimus",
         "Alexa",
+        # 手臂、条纹、神谕、极小化极大算法、荣誉；GAC、SAIC 之外的大写缩写照旧不区分。
+        "Arm",
+        "Stripe",
+        "Oracle",
+        "MiniMax",
+        "HONOR",
+        "Manus",
+        "Pagoda",
+        "Grok",
     }
 )
 

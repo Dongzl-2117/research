@@ -25,14 +25,21 @@ from researchlib.visibility import visible_sql
 
 
 def company_rows(conn) -> list[dict]:
-    """公司表照这份代码的 company_seed 换上名字和规则，和上线时启动写进去的一样。种子里没有的原样留着。"""
+    """公司表照这份代码的 company_seed 换上名字和规则，和上线时启动写进去的一样。种子里没有的原样留着，
+    种子里新加的先给个负的编号。"""
     seeds = {seed.name_zh: seed for seed in SEEDS}
     rows = load_company_rows(conn)
     for row in rows:
         if seed := seeds.get(row["name_zh"]):
             row |= {"name_en": seed.name_en, "ticker": seed.ticker, "aliases": list(seed.aliases)}
             row |= {"alias_rules": alias_rules(seed.name_zh)}
-    return rows
+    known = {row["name_zh"] for row in rows} | {row["ticker"] for row in rows if row["ticker"]}
+    added = [seed for seed in SEEDS if seed.name_zh not in known and seed.ticker not in known]
+    return rows + [
+        {"id": -number, "name_zh": seed.name_zh, "name_en": seed.name_en, "ticker": seed.ticker,
+         "aliases": list(seed.aliases), "alias_rules": alias_rules(seed.name_zh)}
+        for number, seed in enumerate(added, start=1)
+    ]
 
 
 def changes(conn) -> tuple[list[dict], dict[str, tuple[Counter, Counter]]]:

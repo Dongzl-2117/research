@@ -1,8 +1,16 @@
 """有歧义的别名：水果、地名、计量单位、「中美的」这类不能算成公司。"""
 
+import pytest
+
 from researchlib.companies import validate_rules
 from researchlib.company_seed import ALIAS_RULES, SEEDS
-from researchlib.mentions import DEPTH_PASSING, CompanyMatcher, companies_fingerprint, mentions_for_document
+from researchlib.mentions import (
+    DEPTH_PASSING,
+    DEPTH_TITLE,
+    CompanyMatcher,
+    companies_fingerprint,
+    mentions_for_document,
+)
 
 
 def ruled():
@@ -189,3 +197,38 @@ def test_short_chinese_names_inside_other_words_are_not_companies():
     }
     for text, company in companies.items():
         assert company in hits(text), (text, company)
+
+
+@pytest.mark.parametrize(("company", "title"), [
+    ("华为", "华为靠什么卖车"), ("三星电子", "三星的存储周期"), ("荣耀", "荣耀手机的渠道"),
+    ("荣耀", "荣耀前 CEO 赵明谈手机"),
+    ("蚂蚁集团", "蚂蚁集团的医疗生意"), ("地平线", "地平线机器人上市"), ("Arm", "Arm Launches Its Own CPU"),
+    ("Stripe", "An Interview with Stripe"), ("SHEIN", "希音的小单快返"),
+    ("微博", "微博的广告收入"), ("美光科技", "美光的周期"),
+    ("吉利汽车", "吉利的多品牌"), ("蜜雪冰城", "蜜雪的供应链"),
+    ("Anthropic", "Claude 为什么涨价"), ("vivo", "vivo 的渠道"),
+    ("广汽集团", "一汽和广汽的股权交易"), ("大众汽车", "上汽大众的转型"), ("万科", "万科的负债"),
+])
+def test_companies_added_in_2027_are_recognized(company, title):
+    found, names, _ = ruled()
+    assert depths(found, title, "今天没有别的要说。").get(names[company]) == DEPTH_TITLE
+
+
+@pytest.mark.parametrize(("company", "title"), [
+    ("华为", "提升华为期不远"), ("三星电子", "三星堆的青铜"), ("三星电子", "三星级酒店怎么选"),
+    ("荣耀", "王者荣耀的流水"),
+    ("荣耀", "这是我的荣耀"), ("蚂蚁集团", "蚂蚁搬家"), ("地平线", "太阳从地平线上升起"),
+    ("Arm", "long arm of the law"),
+    ("Stripe", "a stripe on the flag"), ("甲骨文", "甲骨文字的演变"), ("甲骨文", "The Oracle of Omaha"),
+    ("微博", "他在微博上发了一句"), ("美光科技", "完美光滑的表面"), ("吉利汽车", "讨个吉利的数字"),
+    ("有赞", "值得夸的还有赞助商"),
+    ("喜茶", "惊喜茶会"), ("海底捞", "海底捞针"), ("vivo", "in vivo gene editing"), ("上汽集团", "路上汽车太多"),
+    ("广汽集团", "推广汽车金融"), ("百胜中国", "百战百胜"),
+    ("MiniMax", "the minimax algorithm"), ("大众汽车", "大众消费降级"),
+    ("唯品会", "VIPs only"), ("Shopify", "a coffee shop"),
+    ("Spotify", "a blind spot"), ("法拉利", "the race to the bottom"),
+    ("Anthropic", "Claude Shannon and information"), ("恒大", "永恒大道"), ("滴滴", "一点滴滴都要省"),
+])
+def test_the_same_letters_in_other_words_are_not_the_companies_added_in_2027(company, title):
+    found, names, _ = ruled()
+    assert names[company] not in depths(found, title, "今天没有别的要说。")

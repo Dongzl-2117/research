@@ -57,7 +57,7 @@ def test_a_name_is_known_only_as_a_whole():
 
 
 def test_an_outside_company_is_known_only_as_a_whole():
-    assert products.outside("fedex") == ["FedEx", "联邦快递"] and products.outside("华为")
+    assert products.outside("fedex") == ["FedEx", "联邦快递"] and products.outside("中兴")
     assert not products.outside("华为手机") and not products.outside("外卖")
 
 
