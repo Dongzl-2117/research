@@ -16,7 +16,7 @@
 # 仓库不在 main、有没提交的改动或者没推送的提交，或者 6 小时取不到 main、查不到 CI。偶尔断网的那一轮什么都不记，下一轮再试。
 # 重建失败的提交最多试 3 次，隔 10 分钟一次；建好了却起不来的不自动重试（每试一次线上要停好几分钟）。两种都等下一个提交或 FORCE=1。
 # CI 没过的提交每轮再查，CI 重跑通过了就上线。
-# 夜间补齐、定时抓取、备份，以及容器里的 research-translate / research-ocr / research-company-report 正在跑时先不重启：重建会把它们打断。
+# 夜间补齐、定时抓取、备份，以及容器里的 research-translate / research-ocr / research-company-report / research-company-page 正在跑时先不重启：重建会把它们打断。
 # 挡着的是这三样、要上线的提交 CI 又过了，就写 data/status/.deploy-waiting 请它让路：
 # 译制每译完一篇、识图每认完一张、公司报告每写完一家看一眼，在就停下（--loop、全库重认、--pending 也停），下一轮上线，之后再开从没做完的接着做。
 # 定时任务会自己跑完，不用让路。建镜像要几分钟，换容器之前再看一遍有没有刚开始跑的。
@@ -228,6 +228,10 @@ busy_job() {
       echo "research-ocr"
       return 0
       ;;
+    *research-company-page*)
+      echo "research-company-page"
+      return 0
+      ;;
     *research-company-report*)
       echo "research-company-report"
       return 0
@@ -340,7 +344,7 @@ deploy_main() {
       case "$busy" in
         research-translate) yielding="译完手上这篇" ;;
         research-ocr) yielding="认完手上这张图" ;;
-        research-company-report) yielding="写完手上这家公司的报告" ;;
+        research-company-report | research-company-page) yielding="写完手上这家公司" ;;
         *) yielding="" ;;
       esac
       if [ -n "$yielding" ] && [ "$(ci_state "$target")" = "success" ]; then
