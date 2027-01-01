@@ -1354,7 +1354,7 @@ def test_a_thing_is_found_under_every_wording_and_side_by_side_counts_in_any_of_
 def test_what_is_asked_about_is_a_name_only_when_the_dictionary_does_not_know_it(conn, settings):
     """公司表和名单里都没有的名字，凭词典里没有这几个字来认。
 
-    同一个词挨着别的字有时会切散：「OpenAI 的关系」切成「关」「系」。
+    同一个词挨着别的字有时会切散：「Midjourney 的关系」切成「关」「系」。
     """
     from researchlib.retrieval import analyze
     from researchlib.sources import enabled_sources, load_sources
@@ -1365,7 +1365,7 @@ def test_what_is_asked_about_is_a_name_only_when_the_dictionary_does_not_know_it
     def named(text):
         return [term.text for term in analyze(conn, text, sources, literal=True).terms if term.named]
 
-    assert named("OpenAI 的关系") == named("微软和OpenAI的关系") == ["OpenAI"]
+    assert named("Midjourney 的关系") == named("微软和Midjourney的关系") == ["Midjourney"]
     assert named("柚禾为什么厉害") == ["柚禾"] and named("得物和柚禾") == ["得物", "柚禾"]
     assert named("钱放银行安全吗") == named("服装厂为什么搬走") == named("宠物食品怎么赚钱") == []
 
