@@ -177,6 +177,39 @@ def test_names_printed_once_serve_the_table_right_below():
     assert _rows(margin, _p(LONG), percent)[1][0] != ["", "2026", "2025"]  # 隔着一段话的不算
 
 
+def test_a_first_year_reaching_over_the_row_names_still_names_its_column():
+    """麦当劳：头一个年份那一格往左伸进了项目名那一列。"""
+    table = ("<table><tr><td colspan='3'>In millions, except per share data</td>"
+             "<td colspan='6'>Years ended December 31, 2026</td><td colspan='3'>2025</td></tr>"
+             "<tr><td colspan='6'>Total revenues</td><td colspan='3'>26,885</td>"
+             "<td colspan='3'>25,920</td></tr></table>")
+    assert _rows(table)[0][0] == ["In millions, except per share data", "Years ended December 31, 2026", "2025"]
+
+
+def _apart(first: str, second: str) -> list:
+    """列名单独做成一张小表，紧挨着放在数的上面。"""
+    contexts = "".join(
+        f'<xbrli:context id="{name}"><xbrli:period><xbrli:startDate>{start}</xbrli:startDate><xbrli:endDate>{end}'
+        "</xbrli:endDate></xbrli:period></xbrli:context>"
+        for name, start, end in (("y1", "2025-04-01", "2026-03-31"), ("y0", "2024-04-01", "2025-03-31")))
+    heads = _table(("", "Yen in millions", ""), ("Notes", first, second))
+    body = _table(*((name, "27", *(
+        f'<ix:nonFraction name="us-gaap:{tag}" contextRef="{at}" unitRef="usd" scale="6">{value}</ix:nonFraction>'
+        for at, value in zip(("y1", "y0"), values, strict=True))) for name, tag, *values in (
+            ("Net sales", "Revenues", "5,900", "5,263"), ("Net income", "NetIncomeLoss", "1,400", "1,250"))))
+    return _rows(f'<div style="display:none"><ix:header><ix:resources>{contexts}<xbrli:unit id="usd"><xbrli:measure>'
+                 "iso4217:USD</xbrli:measure></xbrli:unit></ix:resources></ix:header></div>", heads, body)
+
+
+def test_names_set_in_a_table_of_their_own_are_joined_when_the_tags_agree():
+    """丰田的利润表。"""
+    this, last = "For the year ended March 31, 2026", "For the year ended March 31, 2025"
+    joined = _apart(this, last)
+    assert len(joined) == 1 and joined[0][:2] == [
+        ["Yen in millions", "Notes", this, last], ["Net sales", "27", "5,900", "5,263"]]
+    assert len(_apart(last, this)) == 2  # 标签说的是另一年：不接
+
+
 def test_a_first_row_without_figures_names_the_columns():
     rows = _blocks(_table(("Per Share", "Amount", "Payment Date"), ("$0.75", "$1.3 billion", "July 22, 2026"),
                           ("$0.50", "$0.9 billion", "January 15, 2026")))[0].table
@@ -205,6 +238,11 @@ def _seen(head: str, start: str, end: str, row: str = "Shares repurchased") -> b
 @pytest.mark.parametrize("head, start, end, row, expected", [
     ("Year Ended June 30, 2026", "2025-07-01", "2025-09-30", "First Quarter", True),
     ("Year Ended June 30, 2025", "2025-07-01", "2025-09-30", "First Quarter", False),
+    # 哪一年、第几季都写在列名上
+    ("Year Ended June 30, 2026 (1) First Quarter", "2025-07-01", "2025-09-30", "Net sales", True),
+    ("Year Ended June 30, 2026 (1) Third Quarter", "2026-01-01", "2026-03-31", "Net sales", True),
+    ("Year Ended June 30, 2026 (1) Second Quarter", "2025-07-01", "2025-09-30", "Net sales", False),
+    ("Year Ended June 30, 2025 (1) First Quarter", "2025-07-01", "2025-09-30", "Net sales", False),
     ("Total Cost", "2025-07-01", "2025-09-30", "First quarter of 2026", None),
     ("2022 Plan", "2025-07-01", "2026-06-30", "Stock price", None),
     ("2021 RSAs Number of Shares", "2025-07-01", "2026-06-30", "Vested", None),
@@ -252,6 +290,15 @@ def _year_page(focus: str, *heads: str) -> bytes:
 def test_the_fiscal_year_is_what_the_company_calls_it(focus, heads, called):
     result = convert_web(_year_page(focus, *heads), whole=True)
     assert (result.fiscal, result.dated[1]) == (called, 0)
+
+
+def test_the_period_reported_is_the_one_on_the_cover():
+    """丰田 2025 年 3 月那份，标着上一年的数比这一年的多，不能按多的算。"""
+    older = _b("Balances") + sec_pages.figures(["2025"], [("Net sales", "Revenues", "5,263")] * 3, periods=("y0",))
+    page = _year_page("2026", "2026", "2025").replace(b"</body>", older.encode() + b"</body>")
+    cover = b'<ix:nonNumeric name="dei:DocumentPeriodEndDate" contextRef="y1">January 31, 2026</ix:nonNumeric>'
+    assert convert_web(page, whole=True).fiscal == 2025
+    assert convert_web(page.replace(b"<ix:hidden>", b"<ix:hidden>" + cover), whole=True).fiscal == 2026
 
 
 # ---- 标题和章节 ------------------------------------------------------------------------------

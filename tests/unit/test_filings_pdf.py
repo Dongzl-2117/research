@@ -43,6 +43,7 @@ from researchlib.filings.pdf import _chart as is_chart
 from researchlib.filings.pdf import _cut_at_edges as cut_at_edges
 from researchlib.filings.pdf import _drop_furniture as drop_furniture
 from researchlib.filings.pdf import _drop_slivers as drop_slivers
+from researchlib.filings.pdf import _fill_unknown as fill_unknown
 from researchlib.filings.pdf import _halves as halves
 from researchlib.filings.pdf import _in_zones as in_zones
 from researchlib.filings.pdf import _join_dates as join_dates
@@ -4532,3 +4533,33 @@ def test_a_space_on_the_page_is_remembered_by_the_letter_after_it():
     """画册页上的方块不经过分行就拼字：空格记在后一个字母上，「Amer Sports」挤得再紧也分得开。"""
     page = read_page(pdfium.PdfDocument(_pdf([[("Amer Sports", 50, 60)]])), 0)
     assert "".join(c.c for c in page.chars if c.spaced) == "S"
+
+
+def _text_page(number: int, *lines: str):
+    return page_of([c for at, line in enumerate(lines) for c in chars(line, 50, 100 + 20 * at)], number=number)
+
+
+def _printed(page) -> str:
+    return "".join(c.c for c in page.chars if c.c != " ")
+
+
+def test_a_letter_the_font_forgot_is_taken_from_the_same_words_elsewhere():
+    """有赞的公告：表头那一号字库漏记了「零」「审」。"""
+    pages = [_text_page(1, "二\ufffd二六年（未经\ufffd核）"),
+             _text_page(2, "截至二零二六年六月三十日", "未经审核财务报表")]
+    fill_unknown(pages)
+    assert _printed(pages[0]) == "二零二六年（未经审核）"
+
+
+def test_a_letter_that_may_be_either_of_two_stays_unknown():
+    pages = [_text_page(1, "该项\ufffd用本年"), _text_page(2, "该项适用本年", "该项使用本年")]
+    fill_unknown(pages)
+    assert "\ufffd" in _printed(pages[0])
+
+
+def test_amounts_with_their_own_signs_close_together_are_apart():
+    """微博的利润表：全年的数带着「$」，左边只剩一条细缝。"""
+    first = chars("$403,799", 300, 100)
+    second = chars("$1,498,693", first[-1].x1 + 0.38 * first[0].size, 100)
+    assert [seg.text for seg in to_lines([*chars("广告及营销", 50, 100), *first, *second])[0].segs] == [
+        "广告及营销", "$403,799", "$1,498,693"]

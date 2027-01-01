@@ -248,7 +248,7 @@ def test_a_section_of_accounting_policies_is_dropped_whole():
 @pytest.mark.parametrize("name", [
     "未經審計中期簡明合併經營狀況及全面收益表", "未经审计简明合并经营状况及全面（亏损）╱收益表",
     "未经审计中期简明合并资产负债表（续）", "未经审计简明综合全面收益╱（亏损）表",
-    "未经审计中期简明合并财务资料附注", "综合财务报表附注（续）"])
+    "未经审计中期简明合并财务资料附注", "综合财务报表附注（续）", "综合损益及其他全面收入表"])
 def test_statements_after_the_governance_section_start_over(name):
     """有的公告先讲企业管治，再放报表和附注。报表的名字各家写法不一样。"""
     blocks = [head("企业管治", 2), para("已遵守守则。"), head("其他资料", 2), para("并无重大事项。"),

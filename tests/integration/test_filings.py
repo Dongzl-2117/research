@@ -180,7 +180,9 @@ def test_a_file_that_will_not_convert_does_not_hold_up_the_rest(conn, site):
     fourth = site.crawl(conn)
     assert (fourth.given_up, site.asked, fourth.needs_a_look) == (1, [], False)
     site.broken = set()
+    crawl.save_failures(conn, {**crawl.load_failures(conn), "https://example.com/other.pdf": {"times": 3}})
     assert site.crawl(conn, retry_failed=True).saved == ["泡泡玛特2026年第三季度业绩公告"]
+    assert list(crawl.load_failures(conn)) == ["https://example.com/other.pdf"]  # 没查的那几家，试过几回照旧记着
 
 
 def test_a_database_error_costs_one_filing(conn, site, monkeypatch):

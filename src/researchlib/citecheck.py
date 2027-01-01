@@ -321,9 +321,9 @@ _BARE_AMOUNT_FROM = 10**4
 # 英文财报只有单位的写成「〔单位：百万美元〕」。
 _FILING_PAGE = re.compile(r"〔第 \d+ 页〕")
 _FILING_UNIT = re.compile(
-    r"(?P<scale>百万|千万|十亿|千|万|亿)?(?P<unit>美元|港元|港币|新台币|欧元|元)|以?(?P<count>百万|十亿|千|万)(?=计|股)")
+    r"(?P<scale>百万|千万|十亿|千|万|亿)?(?P<unit>美元|港元|港币|新台币|欧元|日元|元)|以?(?P<count>百万|十亿|千|万)(?=计|股)")
 _FILING_SCALE = {None: 1, "千": 10**3, "万": 10**4, "百万": 10**6, "千万": 10**7, "亿": 10**8, "十亿": 10**9}
-_FILING_CURRENCY = {"美元": "USD", "港元": "HKD", "港币": "HKD", "新台币": "TWD", "欧元": "EUR"}
+_FILING_CURRENCY = {"美元": "USD", "港元": "HKD", "港币": "HKD", "新台币": "TWD", "欧元": "EUR", "日元": "JPY"}
 _PER_SHARE = re.compile(r"每[^，。；（）()]{0,12}元(?:/股)?")
 _IN_BRACKETS = re.compile(r"[（(][^（）()]*[)）]")
 _NOTE_MARK = re.compile(r"(?<=[$€])[⁰¹²³⁴-⁹⁽⁾]+(?=\d)")  # 「US$¹16,621.0 million」：注的编号夹在币种和数之间

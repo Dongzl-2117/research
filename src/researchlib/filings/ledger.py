@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
+from itertools import islice
 from typing import NamedTuple
 
 from researchlib.filings import NAME_ROW, Row, accounts, row, title_parts
@@ -58,6 +59,7 @@ _DOLLARS = re.compile(r"美元|US\s?\$|USD", re.I)
 _CURRENCIES = (
     ("TWD", re.compile(r"新[台臺]币|NT\s?\$|New Taiwan", re.I)), ("HKD", re.compile(r"港[元币幣]|HK\s?\$|HKD", re.I)),
     ("EUR", re.compile(r"欧元|€|\beuros?\b|\bEUR\b", re.I)), ("CNY", re.compile(r"人民币|RMB|CNY|Renminbi", re.I)),
+    ("JPY", re.compile(r"日[元圆]|\byen\b|\bJPY\b", re.I)),
     ("USD", re.compile(r"美元|US\s?\$|USD|\$|dollars?", re.I)),
 )
 
@@ -73,7 +75,7 @@ _CASH = re.compile(
     r"|cash (?:flows? )?[^；：]{0,40}\b(?:operating activities|operations)\b", re.I)
 # 同一张表里还有一行差不多的，先要合计：台积电的「Cash generated from operations」还没交税，超威半导体卖掉的业务
 # 单列一行。
-_ROUGHLY = re.compile(r"^cash generated from operations|continuing|持续经营", re.I)
+_ROUGHLY = re.compile(r"^cash generated from (?:\(used in\) )?operations|continuing|持续经营", re.I)
 _NOT_CASH = re.compile(
     r"每股|投资活动|筹资|融资|终止经营|非现金|准则|除税|变动前|比[例率]|占"
     r"|discontinued|per share|before|adjust|non-?cash", re.I)
@@ -81,7 +83,7 @@ _CAPEX = re.compile(
     r"购[建买置][^；：]{0,24}(?:固定资产|物业|设备|厂房|不动产)"
     r"|(?:purchases?|additions?|acquisitions?|payments?(?: for (?:the )?(?:acquisition|purchase)s?)?"
     r"|investments?|expenditures?)"
-    r"(?: of| to| in| for| related to) (?:\w+,? ){0,5}(?:property|premises)|^capital expenditures?", re.I)
+    r"(?: of| to| in| for| related to) (?:\w+,? ){0,5}(?:property|premises|fixed assets)|^capital expenditures?", re.I)
 # 台积电：「Acquisitions of：」下面一行一样。
 _CAPEX_UNDER = re.compile(r"^(?:acquisitions?|purchases?) of$", re.I)
 _PLANT = re.compile(r"^property, plant and equipment", re.I)
@@ -97,9 +99,18 @@ _CAPEX_BEFORE = re.compile(r"同期的?人民币([\d,.]+)\s?(亿|百万)元")
 _GREW = re.compile(r"^，同比(增[长加]|下降|减少)([\d.]+)%")
 _OWNED = re.compile(r"归属|归于|应占|股东|权益持有人|拥有人|所有者|attributable to|applicable to", re.I)
 _NOT_OWNED = re.compile(
-    r"非控|少数|优先|综合|全面|每股|扣除非经常|调整|准则|联营|合营|权益法|股权投资|附属|"
-    r"non-?controlling|preferred|comprehensive|per (?:ordinary |common |diluted |basic )*share|adjusted|GAAP"
-    r"|equity method", re.I)
+    r"非控|少数|优先|综合|全面|每股|扣除非经常|调整|准则|联营|合营|权益法|股权投资|附属|终止经营"
+    r"|discontinued|non-?controlling|preferred|comprehensive|per (?:ordinary |common |diluted |basic )*share|adjusted"
+    r"|GAAP|equity method", re.I)
+# 百胜中国：「净利润—百胜中国控股有限公司」。
+_ITS_OWN = re.compile(r"净?(?:利润|溢利|亏损)[—–－-]+[^—–－-]{2,30}公司\s?\$?")
+_ONLY_LOSS = re.compile(r"(?:(?!利润|溢利|盈利|收[益入]|[╱／/（(〔]|每股).)*亏损")
+# 零跑 2022 年：净利润只有一行，和全面亏损写在一起：「本公司权益持有人应占年内亏损及全面亏损总额」。
+_ONE_LINE = re.compile(r"应占[^，。；]{0,6}(?:利润|溢利|亏损)及(?:其他)?(?:全面|综合)")
+_WHOSE = re.compile(r"(?:应占|归属于?|attributable to)[:：]?$", re.I)
+_ATTRIBUTABLE = re.compile(r"\battributable to$", re.I)
+# 丰田卖车的成本、金融服务的成本分两行写，没有合计：只减一行，毛利就多了。
+_ANOTHER_COST = re.compile(r"^costs? of (?:financial|finance|other)\b", re.I)
 _EARNED = re.compile(r"利润|溢利|盈利|亏损|收益|net (?:income|loss|earnings|profit)|earnings", re.I)
 _TOTAL = re.compile(r"(?:合计|总计|总额|〔[^〔〕]*〕)?")  # 没写名字的合计行，名字是 totals 配的：「〔资本开支合计〕」
 _SECTION = re.compile(
@@ -245,7 +256,7 @@ def currency(*texts: str) -> str:
 
 def lines(chunks: Sequence[Mapping]) -> Iterator[Line]:
     """各段里表格的各行。"""
-    title, name, under, section, fresh = "", "", "", "", False
+    title, name, under, section, fresh, whose = "", "", "", "", False, ""
     for at, chunk in enumerate(chunks):
         said: list[str] = []
         for text in chunk["body"].split("\n"):
@@ -259,23 +270,25 @@ def lines(chunks: Sequence[Mapping]) -> Iterator[Line]:
                     name = f"{title}\n{text}"
                 else:
                     title = name = f"{title}\n{text}" if fresh else text
-                    under = section = ""
+                    under, section = whose, ""
             elif cells:
                 under = cells.label
                 section = under if _SECTION.search(under) else section
             else:
                 said.append(_AMOUNT.sub("", text))
             fresh = bool(NAME_ROW.fullmatch(text))
+            if not fresh:  # 有赞的「Attributable to: 以下人士应占：」单成一段，管着下面那张小表
+                whose = cells.label if cells and not cells.values and _WHOSE.search(cells.label) else ""
 
 
 def _on_cash(lines: Iterable[Line], chunks: Sequence[Mapping]) -> list[Line]:
-    """讲现金流的几行：现金流量表在前，管理层讨论里摘出来的几行在后。母公司自己的那张不算。"""
+    """讲现金流的几行：现金流量表在前（「财务报表」那一章里的先看），管理层讨论里摘出来的几行在后。母公司自己的那张不算。"""
     def heading(line: Line) -> str:
         return chunks[line.at]["heading"] or ""
 
     return sorted(
         (line for line in lines if _CASH_HEADING.search(heading(line)) and not _PARENT_STATEMENT.search(heading(line))),
-        key=lambda line: not _CASH_STATEMENT.search(heading(line)))
+        key=lambda line: (not _CASH_STATEMENT.search(heading(line)), not heading(line).startswith("财务报表 ›")))
 
 
 def on_sheet(chunks: Sequence[Mapping]) -> list[Line]:
@@ -334,18 +347,32 @@ class Reader:
             yield at
 
     def _implied(self) -> float:
-        """利润表上没写单位的（比亚迪2025年年报、哔哩哔哩的公告）：同一个收入在别的表里写着单位，一比就知道。"""
-        booked = [
-            amount for line in self.income if "收入" in accounts.kinds(line.text)
-            for value in line.cells.values if (amount := number(value)) and amount >= 1000]
-        for line in self.rest if booked else ():
-            if "收入" in accounts.kinds(line.text) and (size := unit(line.cells.label, line.name, line.above)):
-                for value in line.cells.values:
-                    for amount in booked if (known := number(value)) else ():
-                        for guess in (1.0, 1e3, 1e4, 1e6, 1e8):
-                            if _same(amount * guess, known * size):
-                                return guess
+        """利润表上没写单位的（比亚迪2025年年报、哔哩哔哩的公告）：同一个收入在别的表里写着单位，一比就知道。收入比不出来的
+        的，拿净利润比；表里都比不出来的（禾赛科技），看写在话里的「净收入为人民币3,027.6百万元」。"""
+        for kind in ("收入", "利润"):
+            booked = [
+                amount for line in self.income if kind in accounts.kinds(line.text)
+                for value in line.cells.values if (amount := number(value)) and abs(amount) >= 1000]
+            for line in (*self.rest, *self.cash) if booked else ():
+                if kind in accounts.kinds(line.text) and (size := unit(line.cells.label, line.name, line.above)):
+                    for value in line.cells.values:
+                        for amount in booked if (known := number(value)) else ():
+                            for guess in (1.0, 1e3, 1e4, 1e6, 1e8):
+                                if _same(amount * guess, known * size):
+                                    return guess
+            for said in self._told(kind) if booked else ():
+                for amount in booked:
+                    for guess in (1.0, 1e3, 1e4, 1e6, 1e8):
+                        if _same(amount * guess, said):
+                            return guess
         return 0.0
+
+    def _told(self, kind: str) -> Iterator[float]:
+        """用话报的收入、净利润，头几处，整元。写得不到四位数的，凑巧对上的多，不算。"""
+        found = (said for chunk in self.chunks for said in accounts.told(kind, chunk["body"]))
+        for amount, scale in islice(found, 4):
+            if len(re.sub(r"\D", "", amount)) >= 4 and (size := unit(scale)):
+                yield abs(float(amount.replace(",", "").rstrip("."))) * size
 
     def ledger(self) -> Ledger:
         figures = self._income()
@@ -413,15 +440,24 @@ class Reader:
         for line in self.income:
             for kind in accounts.kinds(line.text):
                 kinds.setdefault(kind, []).append(line)
+        apart = any(_ANOTHER_COST.search(line.cells.label) for line in self.income)
         revenue = self._revenue(kinds.get("收入", []))
         cost = self._first(line for line in kinds.get("成本", []) if "营业总成本" not in line.cells.label)
         goods: dict[Column, Figure] = {}
         if any(re.search(r"\bmembership", line.cells.label, re.I) for line in self.income):
             goods = self._first(line for line in self.income if _GOODS.match(line.cells.label))
-        gross = self._first(kinds.get("毛利", [])) or _less(goods or revenue, cost)
-        whole = self._first(line for line in kinds.get("利润", []) if not _OWNED.search(line.cells.label))
+        gross = self._first(kinds.get("毛利", [])) or ({} if apart else _less(goods or revenue, cost))
+        whole = self._first(
+            (line for line in kinds.get("利润", []) if not _OWNED.search(line.cells.label)), self._earned)
         start = next((line.at for line in kinds.get("利润", [])), 0)
-        owned = self._first(line for line in self.income if line.at >= start and self._is_owned(line))
+        after = [line for line in self.income if line.at >= start]
+        # 丰田那几行底下又合计了一次净利润，所以先看谁在前。
+        owned = _near(self._first(
+            (line for line in after if self._is_owned(line) or self._is_first_owner(line)), self._earned), whole)
+        owned = owned or next((cells for line in after if self._is_owned(line)
+                               if (cells := self._earned(line)) and not _a_sliver(cells, whole)), {})
+        if not whole and not owned:
+            owned = self._first((line for line in self.income if _ONE_LINE.search(line.cells.label)), self._earned)
         return {REVENUE: revenue, GOODS: goods, GROSS: gross, NET: {**whole, **owned}}
 
     def _revenue(self, named: list[Line]) -> dict[Column, Figure]:
@@ -448,7 +484,14 @@ class Reader:
             return False
         if _OWNED.search(label):
             return heads or _EARNED.search(label) is not None
-        return heads and "利润" in accounts.kinds(line.text)
+        return heads and "利润" in accounts.kinds(line.text) or _ITS_OWN.fullmatch(label) is not None
+
+    @staticmethod
+    def _is_first_owner(line: Line) -> bool:
+        """小标题写「Net income attributable to:」，下面一行只写公司名（丰田）、「Equity holders of the Company」
+        （滴滴）。"""
+        return bool(_ATTRIBUTABLE.search(line.under) and not _NOT_OWNED.search(line.under)
+                    and not _NOT_OWNED.search(line.cells.label))
 
     @staticmethod
     def _is_cash(line: Line, roughly: bool = False) -> bool:
@@ -485,8 +528,15 @@ class Reader:
                     found.setdefault(where._replace(back=where.back + 1), Figure(_worth(*then.groups()), at))
         return found
 
-    def _first(self, lines: Iterable[Line]) -> dict[Column, Figure]:
-        return next((cells for line in lines if (cells := self.cells(line))), {})
+    def _first(self, lines: Iterable[Line], read=None) -> dict[Column, Figure]:
+        return next((cells for line in lines if (cells := (read or self.cells)(line))), {})
+
+    def _earned(self, line: Line) -> dict[Column, Figure]:
+        """净利润那一行的数。小鹏的「净亏损：1.34」没写成负数：行名只说亏损、数又全是正的，是亏了这么多。"""
+        cells = self.cells(line)
+        if _ONLY_LOSS.fullmatch(line.cells.label) and all(figure.value >= 0 for figure in cells.values()):
+            return {where: replace(figure, value=-figure.value) for where, figure in cells.items()}
+        return cells
 
     def _pick(self, lines: Iterable[Line], wanted, *, positive: bool = False) -> dict[Column, Figure]:
         """头一行写着它的。同一份里又有一处写着别的几个月的，也收。"""
@@ -519,6 +569,18 @@ def _unnumbered(chunk: Mapping) -> str:
 
 def _same(one: float, two: float) -> bool:
     return abs(one - two) <= SAME * max(abs(one), abs(two))
+
+
+def _near(owned: dict[Column, Figure], whole: Mapping[Column, Figure]) -> dict[Column, Figure]:
+    """归公司股东的和净利润差得远的，是这一行的数和列名错开了（台积电 2020 年年报），不要。"""
+    far = any(abs(figure.value - whole[where].value) > 0.3 * abs(whole[where].value)
+              for where, figure in owned.items() if where in whole)
+    return {} if far else owned
+
+
+def _a_sliver(owned: dict[Column, Figure], whole: Mapping[Column, Figure]) -> bool:
+    """还不到净利润的一成：京东头一行「股东的净利润」是夹层权益的股东，不是公司的。"""
+    return all(abs(figure.value) < 0.1 * abs(whole[where].value) for where, figure in owned.items() if where in whole)
 
 
 def _less(revenue: Mapping[Column, Figure], cost: Mapping[Column, Figure]) -> dict[Column, Figure]:

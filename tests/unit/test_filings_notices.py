@@ -120,6 +120,18 @@ def _hk_site(rows: list[dict], seen: list[str] | None = None):
     return get
 
 
+def test_what_was_filed_under_an_older_code_is_listed_too():
+    """有赞从创业板转到主板，换了代码：旧代码的公告要按「已经摘掉的」查。"""
+    seen: list[str] = []
+    moved = replace(HK, before="567")
+    rows = [_hk_row("二零二六年第三季度業績公告", ANNOUNCEMENT, "18/11/2026 16:30", "/listedco/gem/a.pdf")]
+
+    def get(url: str, form: dict | None) -> bytes:
+        return _hk_site(rows if "stockId=567" in url else [], seen)(url, form)
+    assert [n.external_id for n in list_notices(moved, get, TODAY).notices] == ["09001:2026-09-30:Q"]
+    assert [("stockId=567" in url, "category=1&" in url) for url in seen] == [(False, False)] * 2 + [(True, True)] * 2
+
+
 def test_hong_kong_listing_keeps_the_last_version_of_each_period():
     seen: list[str] = []
     listing = list_notices(HK, _hk_site([
