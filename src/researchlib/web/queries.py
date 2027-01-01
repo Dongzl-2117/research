@@ -297,7 +297,12 @@ def media_visible(conn, storage_path: str, source_ids: list[str]) -> bool:
     ).fetchall()
     # 与直达页复用同一个判断，包括标题前空白和评论壳的完整数字格式。
     # 不能 LIMIT 1：第一个引用被隐藏时，后面仍可能有合法共享引用。
-    return any(not hide_from_site(row["raw_meta"], row["title"]) for row in rows)
+    if any(not hide_from_site(row["raw_meta"], row["title"]) for row in rows):
+        return True
+    # 视频号的封面不是哪篇文章的图，只在 linked_videos 里。
+    return conn.execute(
+        "SELECT 1 FROM linked_videos WHERE cover_path = %s AND cover_path <> '' AND gone = '' LIMIT 1", (storage_path,)
+    ).fetchone() is not None
 
 
 def article_files(conn, article_id: int):
