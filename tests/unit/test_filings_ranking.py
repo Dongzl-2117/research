@@ -1,7 +1,7 @@
 """公司财报和作者的文章一起搜：财报进得来，但不挤掉文章，也不改文章之间的先后。公司、作者和数字都是编的。"""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -123,6 +123,7 @@ def test_filings_never_ask_for_more_candidates_than_they_can_use(monkeypatch):
     monkeypatch.setattr(
         retrieval, "_candidates",
         lambda _conn, _query, scope, **limits: asked.update({scope.source_ids[0]: limits}) or [])
+    monkeypatch.setattr(retrieval, "_filed_lately", lambda _conn, _query, _scope, parts: parts)
     both = Scope(source_ids=["notes", "filings"])
     retrieval._candidates_apart(None, ASKED, both, OFFICIAL, limit=2000, enough=2000)
     assert asked == {"notes": {"limit": 2000, "enough": 2000}, "filings": {"limit": 240, "enough": 150}}
@@ -275,3 +276,27 @@ def test_passages_from_different_sections_say_which():
     assert _sections(apart) == ("业务介绍", ["门店", "外卖"])
     twice = [["业务介绍", *names] for names in (("门店", "对手"), ("外卖", "对手"), ("外卖", "风险"))]
     assert _sections(twice) == ("业务介绍", ["门店 › 对手", "外卖 › 对手", "外卖 › 风险"])
+
+
+def test_where_the_money_came_from_years_ago_is_not_told_as_now(monkeypatch):
+    """最近的几份没分开讲收入，往前翻只翻一年多：三年前的收入构成答不了现在怎么赚钱。"""
+    def report(id_: int, title: str, day: datetime) -> dict:
+        return {"id": id_, "title": title, "published_at": day}
+
+    def told(*reports: dict) -> list[int]:
+        return [found[0] for found in retrieval._money_from(None, reports)]
+
+    now = report(1, "示例玩具2026年第三季度业绩公告", datetime(2026, 11, 1, tzinfo=UTC))
+    year = report(2, "示例玩具2025年年度报告", datetime(2026, 3, 20, tzinfo=UTC))
+    old = report(3, "示例玩具2023年年度报告", datetime(2024, 3, 20, tzinfo=UTC))
+    split = {2, 3}
+    monkeypatch.setattr(retrieval.books, "load", lambda _conn, article_ids: [
+        SimpleNamespace(id=id_, split=lambda _kind, id_=id_: id_ in split) for id_ in article_ids])
+    monkeypatch.setattr(retrieval.mix, "tells", lambda found, asked: found)
+    monkeypatch.setattr(retrieval.mix, "told", lambda rows, _split: rows)
+    monkeypatch.setattr(retrieval, "_chunks_of", lambda _conn, articles: {one["id"]: [one["id"]] for one in articles})
+    monkeypatch.setattr(retrieval, "_from_sections", lambda rows, _told, table: rows)
+    assert told(now, year, old) == [2]
+    split.remove(2)
+    assert told(now, year, old) == []
+    assert told(old) == [3]  # 点明了 2023 年的，只剩那一份

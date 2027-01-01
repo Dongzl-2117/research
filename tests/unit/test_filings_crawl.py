@@ -335,3 +335,41 @@ def test_one_bad_day_is_not_an_alarm():
     assert crawl.Report(companies=38, failed=["甲"], stuck=["甲"], unlisted=1).needs_a_look
     assert crawl.Report(companies=38, unlisted=38).needs_a_look
     assert not crawl.Report().needs_a_look
+
+
+def test_an_annual_report_told_in_an_exhibit_is_read_with_it():
+    """IBM 的 10-K 第 7 项只有一句「见给股东的年报」，经营讨论、报表都在附件 13 里，附注编的是字母。"""
+    line, figures = sec_pages.line, sec_pages.figures
+    head, tail = b"<html><body>", b"</body></html>"
+    elsewhere = "Refer to the 2026 Annual Report to Stockholders, which is incorporated herein by reference."
+    item_7 = "Item 7. Management’s Discussion and Analysis of Financial Condition and Results of Operations:"
+    main = head + "".join([
+        line("Item 1. Business:", bold=True), line("The company sells tools to shops. " * 40),
+        line(item_7, bold=True), line(elsewhere),
+        line("Item 8. Financial Statements and Supplementary Data:", bold=True), line(elsewhere),
+    ]).encode() + tail
+    report = head + "".join([
+        line("YEAR IN REVIEW", bold=True), line("Tools grew because shops bought more of them. " * 20),
+        line("Consolidated Statements of Income", bold=True),
+        figures(["2026", "2025"], [("Revenue", "", "$1,234", "$1,111"), ("Net income", "", "234", "211")]),
+        line("NOTE A. SIGNIFICANT ACCOUNTING POLICIES", bold=True), line("Estimates are used in preparing these."),
+        line("NOTE B. SEGMENTS", bold=True), line("The company has two segments."),
+    ]).encode() + tail
+    asked = []
+
+    def get(url, _form):
+        asked.append(url.rsplit("/", 1)[-1])
+        if url.endswith("-index.htm"):
+            return sec_pages.exhibits(("ex_ex99.htm", "EX-99.1"), ("ex_ex13.htm", "EX-13"))
+        return report if "ex13" in url else main
+
+    year = replace(RELEASE, span="FY", official_title="10-K", url=f"{FOLDER}/ex_10k.htm")
+    body = crawl.fetch_one(year, get, runner=_convert_here).body_md
+    assert asked == ["ex_10k.htm", "0000000001-26-000007-index.htm", "ex_ex13.htm"]
+    assert "sells tools to shops" in body and "Tools grew because" in body and "1,234 |" in body
+    assert "two segments" in body and "Estimates are used" not in body
+    # 经营讨论就写在正文里的，不去翻附件。
+    asked.clear()
+    main = main.replace(elsewhere.encode(), b"Tools grew because shops bought more of them. " * 20)
+    crawl.fetch_one(year, get, runner=_convert_here)
+    assert asked == ["ex_10k.htm"]

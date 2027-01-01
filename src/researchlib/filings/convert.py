@@ -21,7 +21,7 @@ from pathlib import Path
 from researchlib.filings.folded import Fold
 
 # 转换、挑章节、切段的规则改了，要让库里已有的重转一遍就加一：每天 22:10 的任务自己重转，不用手动跑。
-VERSION = 18
+VERSION = 19
 
 TIMEOUT_S = 300
 # 字库没带对照表的页取出来是乱码。整份里超过这个比例就不收。
@@ -36,7 +36,8 @@ FEW_FIGURES = 200
 # 画在图上的不收，不算漏。图最多的（周大福的中期报告，一页两三张）占一成半；占到这么多，多半是把表认成了图。
 MAX_DRAWN = 0.4
 # 美股的数带着官方标签，写着是哪一期的：和列名写的日期对不上的超过这个比例不收。
-MAX_MISDATED = 0.02
+# 公司自己也有标错的：甲骨文 2022 财年按国家分的收入写着全年，标签标成第四季度，一张表就占了 2.1%。
+MAX_MISDATED = 0.03
 
 
 class ConvertError(RuntimeError):

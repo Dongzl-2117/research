@@ -137,7 +137,7 @@ from researchlib.own_words import OwnWords, without_reports
 from researchlib.query_words import KEEP_TYPES
 from researchlib.sources import OFFICIAL_KINDS, REPORT_KINDS
 from researchlib.translate.language import is_chinese
-from researchlib.web.queries import Scope, scope_clause
+from researchlib.web.queries import LatelyFiled, Scope, scope_clause
 
 # 问句里常见、对召回没有帮助的词。词性过滤之后剩下的套话在这里去掉。
 STOPWORDS = frozenset(
@@ -1639,6 +1639,8 @@ def _candidates(conn, query: Query, scope: Scope, limit: int = CANDIDATES, *, en
 FILED_CANDIDATES = 4
 FILED_NEIGHBOURS = 2
 FILED_MOST = 240
+# 没点公司、没问哪一年时，只在这么多天以内的财报里找：一家最近的年报一定在里面。
+FILED_LATELY = timedelta(days=400)
 FILED_ENOUGH = 150
 
 
@@ -1651,10 +1653,31 @@ def _apart(scope: Scope, official: frozenset[str]) -> list[Scope]:
     return [replace(scope, source_ids=written), replace(scope, source_ids=filed)]
 
 
+def _filed_lately(conn, query: Query, scope: Scope, parts: list[Scope]) -> list[Scope]:
+    """没点公司、没问哪一年、也不是问来龙去脉的，财报只找近一年多的：一家收了五年年报，同一节年年写得差不多，老的
+    占了名额，别家就进不来；按意思找还要把每一段的距离算一遍，段数多一倍就慢一倍。
+
+    招股书、逐字稿、公告不受影响：招股书一家就一份。离哪天算起：库里最新的一份财报，不看今天几号。
+    parts 是 _apart 拆出来的，第一份是文章，不动。
+    """
+    if len(parts) < 2 or query.years or query.timeline or query.that_time or scope.date_from or scope.date_to:
+        return parts
+    if query.companies or scope.company_id is not None:
+        return parts
+    found = conn.execute(
+        "SELECT a.source_id, max(a.published_at) AS at FROM articles a JOIN sources s ON s.id = a.source_id"
+        " WHERE s.kind = 'filing' AND a.source_id = ANY(%s) GROUP BY a.source_id", (parts[1].source_ids,),
+    ).fetchone()
+    if found is None or found["at"] is None:
+        return parts
+    since = {"filings": found["source_id"], "filed_from": found["at"] - FILED_LATELY}
+    return [parts[0], *(LatelyFiled(**vars(part), **since) for part in parts[1:])]
+
+
 def _candidates_apart(conn, query: Query, scope: Scope, official: frozenset[str], *, limit: int, enough: int):
     """文章和财报分开召回，谁也不占谁的名额。一起找时，问「腾讯2026年第三季度收入和利润是多少」，财报段段写着这几个词，
     原来交给模型的 80 段文章里有 43 段连候选都进不去。"""
-    written, *filed = _apart(scope, official)
+    written, *filed = _filed_lately(conn, query, scope, _apart(scope, official))
     rows = _candidates(conn, query, written, limit=limit, enough=enough)
     for part in filed:
         rows += _candidates(conn, _inside(query), part, limit=min(limit // FILED_CANDIDATES, FILED_MOST),
@@ -2655,8 +2678,13 @@ def _quoted(
 
 def _money_from(conn, articles: Sequence[dict], *, asked: bool = False) -> list[Fragment]:
     """收入从哪几块业务来的那几行（filings.mix），一家一段：最近一份分开讲了的财报。articles 新的在前。asked：问的就是
-    有哪几块。"""
+    有哪几块。最近这一年多的都没分开讲的就不给：三年前的收入构成答不了现在怎么赚钱。"""
     reports = [article for article in articles if not series(article["title"])[1]]
+    newest: dict[str, datetime] = {}
+    for article in reports:
+        newest.setdefault(title_parts(article["title"])[0], article["published_at"])
+    reports = [article for article in reports
+               if newest[title_parts(article["title"])[0]] - article["published_at"] <= FILED_LATELY]
     splits = {one.id: split for one in books.load(conn, article_ids=[article["id"] for article in reports])
               if mix.tells(split := one.split(BY_BUSINESS), asked=asked)}
     out: dict[str, Fragment] = {}
@@ -3461,10 +3489,10 @@ def semantic_candidates(
     extra = [(text, embeddings.query_vector(text)) for text in aspect_texts]
     try:
         with conn.transaction():
-            sims = _vector_lookup(conn, kind, embeddings.literal(vector), scope, rows, pool, company_ids, model=model,
-                                  official=official)
+            sims = _vector_lookup(conn, kind, embeddings.literal(vector), query, scope, rows, pool, company_ids,
+                                  model=model, official=official)
             aspect_sims = [
-                _vector_lookup(conn, kind, embeddings.literal(other), scope, rows, ASPECT_POOL, company_ids,
+                _vector_lookup(conn, kind, embeddings.literal(other), query, scope, rows, ASPECT_POOL, company_ids,
                                model=model, official=official)
                 for _text, other in extra if other is not None
             ]
@@ -3607,10 +3635,10 @@ def _body_features(body: str) -> tuple[float, bool]:
     return found
 
 
-def _vector_lookup(conn, kind: str, literal: str, scope: Scope, rows: list[dict], pool: int, company_ids: list[int],
-                   *, model: str | None = None, official: frozenset[str] = frozenset()):
+def _vector_lookup(conn, kind: str, literal: str, query: Query, scope: Scope, rows: list[dict], pool: int,
+                   company_ids: list[int], *, model: str | None = None, official: frozenset[str] = frozenset()):
     model = embeddings.model_name() if model is None else model
-    written, *filed = _apart(scope, official)
+    written, *filed = _filed_lately(conn, query, scope, _apart(scope, official))
     sims = _vector_keys(conn, kind, literal, written, pool, company_ids=company_ids or None, model=model,
                         official=official)
     if company_ids:

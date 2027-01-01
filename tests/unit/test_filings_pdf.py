@@ -52,8 +52,9 @@ from researchlib.filings.pdf import _one_statement as one_statement
 from researchlib.filings.pdf import _page_blocks as page_blocks
 from researchlib.filings.pdf import _printed_twice as printed_twice
 from researchlib.filings.pdf import _side_names as side_names
+from researchlib.filings.pdf import _under_its_name as under_its_name
 from researchlib.filings.pdf import _zone_blocks as zone_blocks
-from researchlib.filings.tally import tally
+from researchlib.filings.tally import set_right, tally
 
 EM = 10.0
 
@@ -2141,6 +2142,23 @@ def test_a_real_pdf_file_goes_all_the_way():
     assert filing.pages == 2 and filing.blank_pages == [2]
     tables = [block.table for block in filing.blocks if block.kind == "t"]
     assert tables[0].rows[1:] == [["Revenue", "4,321", "1,234"], ["Cost of sales", "2,100", "1,000"]]
+
+
+def test_a_number_without_a_look_is_not_a_code():
+    """安踏 2022 年业绩公告里有一个光秃秃的数，认不出印成什么样子，以前整份停在这里。"""
+    name = Block("p", 1, "香港联交所", span=(50.0, 120.0), base=100.0)
+    assert not under_its_name(name, Block("p", 1, "2020", span=(50.0, 80.0), base=112.0))
+
+
+@pytest.mark.parametrize("printed, said", [
+    ("11 303 , (4) — — — 11 299 ,", "11,303 (4) — — — 11,299"),
+    ("（每股普通股0 48 . 美元） (202)", "（每股普通股0.48 美元） (202)"),
+    ("1 234 567 , , $ 4 695 ,", "1,234,567 $ 4,695"),
+    ("2026 2025, 449 268 (21)", "2026 2025, 449 268 (21)"),
+])
+def test_marks_printed_after_sideways_figures_go_back_in(printed, said):
+    """百胜中国的权益表横着印，pypdfium2 把逗号和小数点排到数的后面。"""
+    assert set_right(printed) == said
 
 
 def test_figures_are_counted_against_the_original():

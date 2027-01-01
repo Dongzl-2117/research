@@ -34,7 +34,7 @@ def test_vector_paths_and_coverage_exclude_stale_or_other_model_vectors(conn, se
         assert set(found) == {(ids[2], 0)}
         rows = conn.execute('SELECT article_id,ord FROM article_chunks ORDER BY article_id').fetchall()
         with conn.transaction():
-            rescored = retrieval._vector_lookup(conn, kind, literal, scope, rows, 10, [])
+            rescored = retrieval._vector_lookup(conn, kind, literal, None, scope, rows, 10, [])
         assert set(rescored) == {(ids[2], 0)}
         assert embeddings.coverage(conn) == (1, 3)
         conn.execute("UPDATE article_chunks SET body='合成修订后的正文' WHERE article_id=%s", (ids[2],))

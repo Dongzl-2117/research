@@ -394,10 +394,15 @@ def years(conn, company_id: int, most: int = 6) -> list[Year]:
     return yearly(load(conn, company_id=company_id), most)
 
 
+def _whole_year(filing: Filing) -> bool:
+    """年报，和归在季度业绩里的「第四季度及全年业绩公告」（网易不另发年报公告）。"""
+    return filing.span == YEAR or "全年" in filing.title
+
+
 def yearly(filings: Sequence[Filing], most: int = 6) -> list[Year]:
     """见 years()。filings 是一家公司的。"""
     annual = sorted(
-        (one for one in filings if one.span == YEAR and 12 in one.spans),
+        (one for one in filings if _whole_year(one) and 12 in one.spans),
         key=lambda one: (one.published_at is not None, one.published_at), reverse=True)
     if not annual:
         return []
@@ -429,7 +434,7 @@ def yearly(filings: Sequence[Filing], most: int = 6) -> list[Year]:
 def latest(filings: Sequence[Filing]) -> Year | None:
     """最近一个财年以后，今年到现在的：「2026年前三季度」。还没有的是 None。"""
     newest = next((one for one in filings if one.span != YEAR and one.so_far), None)
-    if newest is None or any(one.span == YEAR and one.end >= newest.end for one in filings):
+    if newest is None or any(_whole_year(one) and one.end >= newest.end for one in filings):
         return None
     months = newest.so_far
     cells = {item: cell for item in ITEMS if (cell := newest.cell(item, months))}

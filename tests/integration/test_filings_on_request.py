@@ -183,9 +183,9 @@ def test_a_company_not_in_the_library_is_fetched_once(conn, settings, site, mode
 
 def test_the_daily_job_looks_after_it_from_then_on(conn, settings, site, model):
     _bring(conn, settings, "示例雪城靠什么赚钱", model)
-    listed = crawl.listed_companies(conn, date(LAST, 1, 1))
-    assert [(one.name, one.market, one.code, one.org, one.since) for one in listed] == [
-        ("示例雪集团", "hk", "02999", "7001", date(LAST, 1, 1))]
+    listed = crawl.listed_companies(conn, crawl.Since(date(LAST - 4, 1, 1), date(LAST, 1, 1)))
+    assert [(one.name, one.market, one.code, one.org, one.since, one.quarters) for one in listed] == [
+        ("示例雪集团", "hk", "02999", "7001", date(LAST - 4, 1, 1), date(LAST, 1, 1))]
     site.filed.append(site.notice(f"{THIS}年第三季度業績公告", "季度業績", f"18/11/{THIS} 16:30", "q.pdf"))
     report = crawl.crawl(conn, SOURCE, listed, get=site.get, runner=site.runner, today=TODAY, pause=0,
                          say=lambda _line: None)
@@ -276,7 +276,7 @@ def test_a_foreign_company_brings_the_latest_quarter_from_a_press_release(conn, 
 
 def test_the_daily_job_looks_for_the_next_quarter_too(conn, settings, abroad, model, monkeypatch):
     _ask_abroad(conn, settings, abroad, model)
-    listed = crawl.listed_companies(conn, date(2025, 1, 1))
+    listed = crawl.listed_companies(conn, crawl.Since(date(2025, 1, 1), date(2025, 1, 1)))
 
     def nightly(today: date, **options) -> crawl.Report:
         abroad.opened.clear()
@@ -300,7 +300,7 @@ def test_the_daily_job_looks_for_the_next_quarter_too(conn, settings, abroad, mo
 
 def test_a_quarter_that_cannot_be_stored_does_not_stop_the_night(conn, settings, abroad, model, monkeypatch):
     _ask_abroad(conn, settings, abroad, model)
-    listed = crawl.listed_companies(conn, date(2025, 1, 1))
+    listed = crawl.listed_companies(conn, crawl.Since(date(2025, 1, 1), date(2025, 1, 1)))
     abroad.file("2027-02-25", sec_pages.release(nth="fourth", ended="December 31"))
     abroad.file("2027-04-20", b"<html>annual</html>", form="20-F", reported="2026-12-31")
     store = crawl.save

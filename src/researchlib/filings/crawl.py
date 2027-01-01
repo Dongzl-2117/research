@@ -32,7 +32,7 @@ from urllib.parse import urlencode
 
 import psycopg
 
-from researchlib.filings import NotWanted, convert
+from researchlib.filings import NotWanted, apart, convert
 from researchlib.filings.library import Converted, save, stored_versions
 from researchlib.filings.notices import (
     HONG_KONG,
@@ -44,9 +44,11 @@ from researchlib.filings.notices import (
     Get,
     ListingError,
     Notice,
+    Since,
     as_said,
     dated,
     exhibit,
+    exhibits,
     list_notices,
     load_companies,
     load_since,
@@ -252,6 +254,9 @@ def fetch_one(notice: Notice, get: Callable[..., bytes], *, runner=convert.run) 
     if notice.company.market == "us":
         if b"<html" not in payload[:4000].lower():
             raise DownloadError("下来的不是网页")
+        if at := 0 if notice.index else apart.place(payload):
+            report = next(iter(exhibits(get(notice.folder_page, None), notice.folder_page, 13)), None)
+            payload = apart.joined(payload, at, get(report.url, None)) if report else payload
     elif not payload.startswith(b"%PDF"):
         raise DownloadError("下来的不是 PDF")
     result = runner(payload, notice.company.market, whole=notice.whole, url=url)
@@ -321,10 +326,10 @@ def wanted(notices: list[Notice], stored: dict[str, dict], *, redo: bool) -> lis
     return fresh + older
 
 
-def listed_companies(conn, since: date) -> list[Company]:
+def listed_companies(conn, since: Since) -> list[Company]:
     """问库里问到才添的公司（on_request），每天和配置里的一起查。"""
     rows = conn.execute("SELECT name_zh, listing FROM companies WHERE listing IS NOT NULL ORDER BY id").fetchall()
-    return [Company(row["name_zh"], since=since, **row["listing"]) for row in rows]
+    return [Company(row["name_zh"], since=since.years, quarters=since.quarters, **row["listing"]) for row in rows]
 
 
 def _kept_releases(company: Company, stored: dict[str, dict]) -> list[Notice]:
@@ -426,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description="到港交所、巨潮、美国证监会查新财报，下载、转成文字、入库。不调模型")
     parser.add_argument("--company", action="append", default=[], help="只查这一家（filings.yaml 里的 name），可重复")
-    parser.add_argument("--since", type=date.fromisoformat, help="收这天以后的公告，不写就按配置里各家的 since")
+    parser.add_argument("--since", type=date.fromisoformat, help="收这天以后的公告，年报、季报都是，不写就按配置")
     parser.add_argument("--limit", type=int, default=0, help="这次最多处理几份，0 是不限")
     parser.add_argument("--max-minutes", type=float, default=0, help="做到这么久就停，剩下的下次接着做，0 是不限")
     parser.add_argument("--list-only", action="store_true", help="只列出会收哪些，不下载")
@@ -445,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
             print("没设 SEC_CONTACT_EMAIL，美股这次不查")
             companies = [company for company in companies if company.market != "us"]
         if args.since:
-            companies = [replace(company, since=args.since) for company in companies]
+            companies = [replace(company, since=args.since, quarters=None) for company in companies]
         report = crawl(
             conn, source.id, companies, get=partial(http_get, contact=settings.sec_contact_email),
             limit=max(args.limit, 0), max_minutes=args.max_minutes, redo=args.redo, retry_failed=args.retry_failed,

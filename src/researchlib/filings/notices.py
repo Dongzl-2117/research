@@ -50,9 +50,10 @@ class Company:
     market: str
     code: str
     org: str
-    since: date
+    since: date  # 年报收哪天以后的
     year_end: int = 12
     release: str = ""  # 外国公司没有 10-Q，哪些 6-K 是业绩新闻稿：主文件名字的正则，或者 OPEN
+    quarters: date | None = None  # 中报、季报收哪天以后的，不写和年报一样
 
 
 @dataclass(frozen=True)
@@ -79,8 +80,11 @@ class Notice:
     @property
     def index(self) -> str:
         """6-K 主文件只有一页封面，业绩新闻稿是附件：列着附件的那一页。别的是空的。"""
-        if self.official_title != RELEASE:
-            return ""
+        return self.folder_page if self.official_title == RELEASE else ""
+
+    @property
+    def folder_page(self) -> str:
+        """美股一份文件的目录页，列着正文和每一个附件。"""
         folder = self.url.rpartition("/")[0]
         number = folder.rpartition("/")[2]
         return f"{folder}/{number[:10]}-{number[10:12]}-{number[12:]}-index.htm"
@@ -93,14 +97,21 @@ class Listing:
     unknown: list[str] = field(default_factory=list)
 
 
-def load_since(path: Path) -> date:
-    """没单独写 since 的公司，收哪天以后的公告。"""
-    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {})["since"]
+class Since(NamedTuple):
+    """收哪天以后公告的：年报，中报和季报。"""
+
+    years: date
+    quarters: date
+
+
+def load_since(path: Path) -> Since:
+    """没单独写的公司从哪天起。"""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return Since(raw["since"], raw.get("quarters_since") or raw["since"])
 
 
 def load_companies(path: Path) -> list[Company]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    default = raw.get("since")
     companies: list[Company] = []
     for item in raw.get("companies") or []:
         company = Company(
@@ -108,12 +119,14 @@ def load_companies(path: Path) -> list[Company]:
             market=str(item["market"]).strip(),
             code=str(item["code"]).strip(),
             org=str(item["org"]).strip(),
-            since=item.get("since") or default,
+            since=item.get("since") or raw.get("since"),
             year_end=int(item.get("year_end") or 12),
             release=str(item.get("release") or ""),
+            quarters=item.get("quarters_since") or raw.get("quarters_since"),
         )
-        if company.market not in MARKETS or not isinstance(company.since, date) or not company.org:
-            raise ValueError(f"{path} 里 {company.name} 的 market、org 或 since 不对")
+        if company.market not in MARKETS or not isinstance(company.since, date) or not company.org or (
+                company.quarters and company.quarters < company.since):
+            raise ValueError(f"{path} 里 {company.name} 的 market、org、since 或 quarters_since 不对")
         companies.append(company)
     if len({company.code for company in companies}) != len(companies):
         raise ValueError(f"{path} 里有重复的股票代码")
@@ -179,10 +192,12 @@ def _label(end: date, span: str, year_end: int, both: bool) -> str:
 # ---- 港交所 ------------------------------------------------------------------------------------
 
 _NOT_HK = re.compile(r"董事会(?:会议)?(?:召开)?日期|股息或分派\(公告表格\)|股息或分派（公告表格）")
-# 「有关2025年年报之补充公告」。「中期业绩公告及授出奖励之补充公告」（泡泡玛特）本身就是业绩公告，留着。
+# 「有关2025年年报之补充公告」「截至……止年度的年报 之补充资料」（吉利）。
+# 「中期业绩公告及授出奖励之补充公告」（泡泡玛特）本身就是业绩公告，留着。
 _CORRECTION = re.compile(
     r"^(?:[(（]?(?:补充|澄清|更正|修订)[)）]?公告|澄清|更正|补充)"
-    r"|(?:^(?:有关|关于|就).*|业绩公[告布](?:之|的)?)(?:补充|澄清|更正)公告$")
+    r"|(?:^(?:有关|关于|就).*|业绩公[告布](?:之|的)?)(?:补充|澄清|更正)公告$"
+    r"|(?:年报|年度报告|业绩公[告布]) ?(?:之|的)? ?补充(?:资料|信息)$")
 
 
 _SPAN_SAID = re.compile(r"(中期业绩|六个月)|全年|止年|年度业绩|末期业绩")
@@ -550,15 +565,15 @@ _BARE_BYTES = 20_000
 
 
 class Exhibit(NamedTuple):
-    """附件 99 里的一份：第几号（99.1）、多大、地址。"""
+    """一个附件：第几号（99.1）、多大、地址。"""
 
     number: str
     size: int
     url: str
 
 
-def exhibits(index: bytes, base: str) -> list[Exhibit]:
-    """列附件的那一页里，写成网页的附件 99，按编号先后。"""
+def exhibits(index: bytes, base: str, kind: int = 99) -> list[Exhibit]:
+    """列附件的那一页里，写成网页的附件 99（kind 是别的号就是那一号），按编号先后。"""
     rows = [(row, link) for row in _EXHIBIT.findall(index.decode("utf-8", "replace"))
             if (link := _PAGE_LINK.search(row))]
     if not rows:
@@ -567,7 +582,7 @@ def exhibits(index: bytes, base: str) -> list[Exhibit]:
     for row, link in rows:
         cells = [html.unescape(re.sub(r"<[^>]+>", " ", cell)).strip()
                  for cell in re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)]
-        number = next((cell[3:] for cell in cells if re.fullmatch(r"EX-99(?:\.\d+)?", cell, re.I)), "")
+        number = next((cell[3:] for cell in cells if re.fullmatch(rf"EX-{kind}(?:\.\d+)?", cell, re.I)), "")
         if number:
             found.append(Exhibit(number, int(cells[-1]) if cells[-1].isdigit() else 0,
                                  urljoin(base, html.unescape(link[1]).replace("/ix?doc=", ""))))
@@ -602,4 +617,11 @@ def _one_per_period(listing: Listing, shortened: set[str] = frozenset()) -> List
 
 def list_notices(company: Company, get: Get, today: date | None = None) -> Listing:
     day = today or (datetime.now(HONG_KONG).date() + timedelta(days=1))
-    return {"hk": list_hk, "cn": list_cn, "us": list_us}[company.market](company, get, day)
+    found = {"hk": list_hk, "cn": list_cn, "us": list_us}[company.market](company, get, day)
+    if company.quarters:
+        # 全年的数只写在「第四季度及全年业绩公告」里的（网易），那份跟着年报收。
+        years = {notice.end for notice in found.notices if notice.span == YEAR}
+        found.notices = [notice for notice in found.notices if notice.span == YEAR
+                         or ("全年" in notice.title and notice.end not in years)
+                         or notice.published_at.astimezone(HONG_KONG).date() >= company.quarters]
+    return found

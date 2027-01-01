@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 from researchlib.author_voice import hide_from_site, not_comment_shell_sql, site_visible_sql
 from researchlib.chunks import current_chunk_sql
@@ -27,6 +27,14 @@ class Scope:
     article_id: int | None = None
     # 飞书目录：这篇和它在目录树下的全部子篇。
     tree_id: int | None = None
+
+
+@dataclass(frozen=True)
+class LatelyFiled(Scope):
+    """还是这些来源，只是 filings 这个来源（公司财报）里 filed_from 以前登的不要。检索自己收窄用，不存。"""
+
+    filings: str = ""
+    filed_from: datetime | None = None
 
 
 # 目录树里某一篇和它下面的全部子篇。UNION 去重，树里万一有环也会停。
@@ -60,6 +68,9 @@ def scope_clause(scope: Scope, alias: str = "a") -> tuple[str, dict]:
     if scope.date_to is not None:
         parts.append(f"({alias}.published_at AT TIME ZONE 'Asia/Shanghai')::date <= %(scope_to)s")
         params["scope_to"] = scope.date_to
+    if isinstance(scope, LatelyFiled):
+        parts.append(f"({alias}.source_id <> %(scope_filings)s OR {alias}.published_at >= %(scope_filed_from)s)")
+        params |= {"scope_filings": scope.filings, "scope_filed_from": scope.filed_from}
     if scope.article_id is not None:
         parts.append(f"{alias}.id = %(scope_article)s")
         params["scope_article"] = scope.article_id

@@ -10,7 +10,9 @@ from researchlib.filings.article import make_chunks, parse
 from researchlib.filings.convert import Result, convert_web, problem
 from researchlib.filings.glossary import as_filed
 from researchlib.filings.page import to_html
+from researchlib.filings.pdf import Block
 from researchlib.filings.sec_html import Period, agrees, is_figure, read
+from researchlib.filings.sec_select import choose
 
 URL = "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/exmp-20260627.htm"
 
@@ -181,6 +183,33 @@ def test_a_quarterly_report_keeps_the_business_and_the_figures(report):
     for gone in ("$42,042", "52- or 53-week", "requires judgment", "market risk", "tariffs", "UNITED STATES"):
         assert gone not in report.body_md
     assert (report.tally[1:], report.pages) == ((0, 0, 0), 7)
+
+
+@pytest.mark.parametrize("told", [
+    [("Glossary of Terms", "A night is a night."), ("Overview", "Bookings grew.")],  # 爱彼迎：先解释几个叫法再讲
+    [("Overview", "Bookings grew."), ("Glossary of Terms", "A night is a night.")],  # 摩根大通：整章讲完才是词汇表
+])
+def test_words_explained_before_the_discussion_do_not_end_it(told):
+    def head(text, level=2):
+        return Block("h", 1, text, level)
+
+    blocks = [Block("p", 1, "FORM 10-K"), *(head(f"Item {n}. {name}") for n, name in (
+        (2, "Properties"), (3, "Legal Proceedings"), (4, "Mine Safety Disclosures"))),
+        head("Item 7. Management’s Discussion and Analysis"),
+        *(one for name, text in told for one in (head(name, 3), Block("p", 1, text))),
+        *(head(f"Item {n}. Other Information") for n in (9, 10, 11))]
+    assert [block.text for block in choose(blocks, whole=False).blocks if block.kind == "p"] == [
+        "Bookings grew."]
+
+
+def test_a_line_quoting_the_form_does_not_end_the_chapter():
+    """丰田在 4.A 里引了一行「Item 4. A. 4. The important events …」，以前整章生意跟着没了。"""
+    blocks = [Block("p", 1, "FORM 20-F"), *(Block("h", 1, text, 2) for text in (
+        "Item 1. Identity of Directors", "Item 2. Offer Statistics", "Item 3. Key Information", "Item 4A. Unresolved",
+        "Item 7. Major Shareholders", "ITEM 4. INFORMATION ON THE COMPANY", "Item 4. A.")),
+        Block("h", 2, "4.B BUSINESS OVERVIEW", level=3), Block("p", 2, "It makes cars."),
+        Block("h", 3, "Item 6. Directors", 2), Block("p", 3, "Ten of them.")]
+    assert [block.text for block in choose(blocks, whole=False).blocks if block.kind == "p"] == ["It makes cars."]
 
 
 def test_the_unit_moves_into_the_corner_of_the_table(report):

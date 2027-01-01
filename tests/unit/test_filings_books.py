@@ -124,6 +124,16 @@ def test_the_year_so_far_only_when_it_is_newer_than_the_last_annual_report():
     assert latest([annual(3, 2026, (140, 120), (36, 30)), third, year]) is None
 
 
+def test_a_year_told_in_the_fourth_quarter_results_is_a_year():
+    """有的公司不另发年报公告，全年的数写在「第四季度及全年业绩公告」里；滚动十二个月的不是一年。"""
+    fourth = filing(1, "2025年第四季度及全年业绩公告", date(2025, 12, 31), figures={
+        REVENUE: {3: series(1, 30, 28), 12: series(1, 120, 100)}, NET: {3: series(2, 9, 8), 12: series(2, 30, 20)}})
+    rolling = filing(2, "2026年第三季度报告", date(2026, 9, 30), figures={REVENUE: {12: series(1, 130, 110)}})
+    assert [(year.name, year.figures[REVENUE].value) for year in yearly([rolling, fourth])] == [
+        ("2025年", 120e8), ("2024年", 100e8)]
+    assert latest([fourth]) is None
+
+
 def test_periods_are_called_what_the_company_calls_them():
     named = {
         ("2026年中期报告", date(2026, 6, 30), "H1", 6): "2026年上半年",
