@@ -1557,6 +1557,15 @@ tbody tr:hover td { background: var(--accent-softer); }
 .revised { color: var(--hot); }
 .revised:hover { text-decoration: underline; }
 
+/* 文章页：正文链到的视频号，封面、发布者和简介 */
+.linked-video { display: flow-root; margin: 24px 0 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.linked-video-cover { float: left; width: 112px; margin: 2px 16px 8px 0; }
+.linked-video-cover img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.linked-video .item-meta { margin: 0 0 6px; color: var(--ink-3); font-size: 13px; }
+.linked-video p { margin: 0 0 8px; color: var(--ink-2); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.linked-video p:last-child { margin-bottom: 0; }
+@media (max-width: 560px) { .linked-video-cover { width: 96px; margin-right: 12px; } }
+
 /* 文章页：同期别人怎么看 */
 .same-period { margin: 36px 0 0; padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .same-period h2 { margin: 0 0 6px; color: var(--ink-3); font-size: 13px; font-weight: 600; }

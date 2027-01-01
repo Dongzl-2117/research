@@ -109,7 +109,8 @@ def conn(settings):
     connection.execute(
         "TRUNCATE articles, llm_answers, llm_failures, company_theses, company_theses_past, company_reports,"
         " company_pages,"
-        " filing_chinese, filing_words, thesis_words, subject_words, image_fetches, image_texts, link_targets"
+        " filing_chinese, filing_words, thesis_words, subject_words, image_fetches, image_texts, link_targets,"
+        " linked_videos"
         " RESTART IDENTITY CASCADE"
     )
     connection.commit()

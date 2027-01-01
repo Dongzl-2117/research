@@ -341,6 +341,15 @@ docker compose exec app research-repair-zsxq --source fangwei-zsxq --titles-only
 docker compose exec app research-repair-zsxq --source fangwei-zsxq --titles-only --ai-titles
 ```
 
+### 视频号链接
+
+有的帖子是对着一条视频号视频说的，正文只有一句话和一个「视频号」链接，不知道视频讲什么就读不懂（Zhilin 2027-01-01：「这是什么鬼」）。文章页在正文下面放这条视频的封面、发布者和简介，存在 `linked_videos` 表（迁移 065，`linked_videos.py`）。
+
+- 简介是视频发布者写的，不并进正文：摘要、判断、检索和问 AI 都读不到，不会算成方伟的话。读者评论里贴的视频不放。
+- 微信不让程序直接取（接口回 `permission verification failed`），抓取时不取，也别去绕。用浏览器正常打开 `https://weixin.qq.com/sph/<key>`，把看到的发布者、简介、封面地址写成一行一条的 JSON，在 Mac mini 上存：`docker compose exec -T app research-linked-videos --add < videos.txt`。封面当场下载到 `data/images/remote/`，地址带令牌、会过期，抄下来当天就存。
+- `research-linked-videos` 不带参数列出还没补的链接，只读。视频被下架的存一条 `{"key": "…", "gone": "原因"}`，以后不再列。
+- 这种帖子一个月一两篇（到 2027-01-01 一共 7 篇），每天巡检时看一次有没有新的。
+
 ### 帖子的附件
 
 方伟在帖子后面附过 PDF、电子书、Word 和表格（任正非文集、散户乙合集、王慧文清华产品课、研报）。抓取脚本把文件下到 `data/inbox/fangwei-zsxq/files/`，正文里写成 `- 📎 [名字](../../files/<编号>_<名字>) (5.2 MB)`。12-25 以前网站照抄这个相对地址，35 篇帖子的附件点开全是 404。

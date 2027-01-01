@@ -141,6 +141,8 @@ PROXY_IMAGE_HOSTS = frozenset(
     {
         "stratechery.com", "www.stratechery.com", "i0.wp.com", "i1.wp.com", "i2.wp.com", "i3.wp.com",
         "mmbiz.qpic.cn",
+        # 视频号的封面（linked_videos.py）。
+        "finder.video.qq.com",
     }
 )
 

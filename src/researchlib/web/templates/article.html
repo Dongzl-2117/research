@@ -137,6 +137,16 @@
     {% endif %}
     <div class="prose{% if filing %} filing{% endif %}{% if has_translation %} with-toolbar{% endif %}"{% if filing and filing.web or has_translation and body_language == "original" %} lang="en"{% endif %}>{{ body_html }}</div>
     {% endif %}
+    {% for video in videos or [] %}
+    {# 正文链到的视频号：封面、发布者、简介。简介是发布者写的，和正文分开放。 #}
+    <aside class="linked-video" aria-label="视频简介">
+      {% if video.cover %}<a class="linked-video-cover" href="{{ video.href }}" target="_blank" rel="noopener noreferrer">{{ video.cover }}</a>{% endif %}
+      <div>
+        <p class="item-meta"><span>视频简介</span><span aria-hidden="true">·</span><span>视频号「{{ video.publisher }}」</span>{% if video.date %}<span aria-hidden="true">·</span><time class="num">{{ video.date }}</time>{% endif %}</p>
+        {% for paragraph in video.intro %}<p>{{ paragraph }}</p>{% endfor %}
+      </div>
+    </aside>
+    {% endfor %}
     {% if excerpt and (excerpt.prev or excerpt.next) %}
     <p class="excerpt-meta excerpt-foot">
       {% if excerpt.prev %}<a href="{{ excerpt.prev }}">上一节</a>{% endif %}

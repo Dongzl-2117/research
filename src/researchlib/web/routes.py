@@ -16,7 +16,16 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from researchlib import ask_forms, ask_layout, attachments, bylines, company_brief, quote_chinese, speakers
+from researchlib import (
+    ask_forms,
+    ask_layout,
+    attachments,
+    bylines,
+    company_brief,
+    linked_videos,
+    quote_chinese,
+    speakers,
+)
 from researchlib import revisions as revision_log
 from researchlib import theses as thesis_map
 from researchlib.ask import active_ids
@@ -942,6 +951,7 @@ def _article_view(request: Request, article_id: int, mode: str):
         elif section_arg is not None:
             original_chunks = queries.original_chunk_count(conn, article_id)
         banner = queries.sample_state(conn, ids)
+        videos = linked_videos.for_page(conn, article["body_md"])
         asks = article_ask.panel(conn, article, source, sources)
         translation = queries.get_translation(conn, article_id)
         elsewhere = [
@@ -1118,6 +1128,13 @@ def _article_view(request: Request, article_id: int, mode: str):
     # 高亮的段落这一页上看得见才算：只看中文时，原文里标的那段不显示。
     if quoted_marked and body_language != "pairs":
         quoted_marked = (body_language == "zh") == (quoted_lang == "zh")
+    # 视频号的封面和简介：链接在这一页上看得见才放（读者评论里贴的不显示，也不放）。
+    shown = "".join(f"{pair['en']}{pair['zh'] or ''}" for pair in pairs or []) if body_html is None else body_html
+    videos = [video | {
+        "cover": _reading_html(
+            request, "", f'<img src="/media/{video["cover_path"]}" alt="视频封面">') if video["cover_path"] else "",
+        "date": format_date(video["published_at"], settings.display_timezone) if video["published_at"] else "",
+    } for video in videos if video["href"] in shown]
 
     meta = article["raw_meta"] or {}
     shown, known = resolve_feed_instant(
@@ -1154,6 +1171,7 @@ def _article_view(request: Request, article_id: int, mode: str):
             "pair_correspondence": pair_display.correspondence if pair_display else "",
             "pairs": pairs or [],
             "pair_notice": pair_display.notice if pair_display else "",
+            "videos": videos,
             "title_zh": (translation or {}).get("title_zh") or "",
             "quoted": quoted,
             "quoted_marked": quoted_marked,
