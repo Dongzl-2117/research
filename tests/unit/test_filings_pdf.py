@@ -363,6 +363,46 @@ def test_a_group_title_is_not_the_first_half_of_its_first_item(title, first, x, 
 _LONG_NAME = "归属于上市公司股东的扣除非经常性损益"  # 十八个字，正好写到数字跟前
 
 
+@pytest.mark.parametrize(("above", "below"), [
+    ("每股基本盈利", "（每股人民幣元）"), ("所得稅抵免", "（未在經調整溢利╱（虧損）淨額中調整）"),
+    ("其他工具公允價值", "（虧損）╱收益淨額"), ("分佔合營公司盈利╱", "虧損淨額"),
+    ("本公司權益持有人", "應佔盈利"), ("分佔合營公司", "其他全面收益"), ("收市後平均每日", "成交金額")])
+def test_a_name_goes_on_in_brackets_on_the_next_line(above, below):
+    """行距都一样，名字也不长：括号里的一截、斜杠后面的一截照样是上一行名字的下半截（腾讯、美团的报表）。"""
+    found = (row(100, "", "2025年", "2024年") + row(116, "已發行普通股的加權平均數的合計", "9,528", "9,490")
+             + row(132, above) + row(148, below, "23.597", "16.844") + row(164, "其他收入淨額", "1,068", "2,072"))
+    (table,) = tables_in(spaced_tables(to_lines(found, 3), 50, 400, []))
+    assert table.rows[2] == [above + below, "23.597", "16.844"]
+    assert len(table.rows) == 4
+
+
+@pytest.mark.parametrize("below", ["(a) 甲類", "－基本"])
+def test_an_item_under_a_heading_is_not_the_rest_of_its_name(below):
+    found = (row(100, "", "2025年", "2024年") + row(116, "已發行普通股的加權平均數的合計", "9,528", "9,490")
+             + row(132, "每股盈利") + row(148, below, "23.597", "16.844") + row(164, "其他收入淨額", "1,068", "2,072"))
+    (table,) = tables_in(spaced_tables(to_lines(found, 3), 50, 400, []))
+    assert [line[0] for line in table.rows[2:4]] == ["每股盈利", below]
+
+
+def _with_a_total(name: str, number: str, edge: float, last: str = "固定资产") -> list[Block]:
+    above = Table([["", "账面价值", "原因"], ["货币资金", "1,105,601", "准备金"], [last, "485,937", "抵押"]],
+                  200, 260, 1, 1, (300.0, 450.0))
+    below = Table([[name, number]], 270, 280, 1, 0, (edge,))
+    return one_statement([Block("t", 1, table=above), Block("t", 1, table=below)])
+
+
+def test_a_total_set_apart_is_the_last_row_of_the_table_above():
+    """「合计」只有一栏的数，旁边那栏写着字：接到上面那张表的末一行，数放在自己那一栏（顺丰「资产权利受限情况」）。"""
+    (block,) = _with_a_total("合计", "1,591,538", 302)
+    assert block.table.rows[-1] == ["合计", "1,591,538", ""]
+
+
+@pytest.mark.parametrize(("name", "edge", "last"), [
+    ("其他", 302, "固定资产"), ("合计", 380, "固定资产"), ("合计", 302, "合计")])
+def test_a_row_that_is_no_total_or_lines_up_with_nothing_stays_apart(name, edge, last):
+    assert len(_with_a_total(name, "1,591,538", edge, last)) == 2
+
+
 @pytest.mark.parametrize("x, step", [(70, 20), (50, 12)], ids=["缩进两格", "紧贴着上一行"])
 @pytest.mark.parametrize("pieces", [["的净利润"], ["以及优先股股息之后的净利润（按追溯调", "整后的口径）"]],
                          ids=["折一次", "折两次"])
