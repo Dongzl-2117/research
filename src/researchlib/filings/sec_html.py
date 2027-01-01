@@ -353,23 +353,24 @@ _QUARTER_COLUMN = re.compile(r"\b(first|second|third|fourth)\s+(?:fiscal\s+)?qua
 _NTH = {"first": 0, "second": 1, "third": 2, "fourth": 3}
 
 
-_FISCAL_SAID = re.compile(r"\bfiscal(?:\s+year)?\s+(20\d\d)\b", re.I)
 
 
 class Tags:
     """文件开头那张对照表：标签里的编号是哪一期、什么单位。"""
 
     def __init__(self, root: _Node | None = None) -> None:
-        self.root = root
         self.periods: dict[str, Period] = {}
         self.units: dict[str, str] = {}
         self.seen: list[Seen] = []
         self.printed: dict[str, set] = {}  # 印着的数 → 它的标签说的币种和按多少列，不是金额的记成 None
         self.year_end = 12  # 财年在几月结束
         self.fiscal = 0  # 文件自己说这是哪个财年
+        self.cover = ""  # 封面的标签用的是哪一期：这份财报讲的那一期
         for node in _all(root) if root else ():
             kind, name = node.tag.rpartition(":")[2], node.attrs.get("id", "")
-            if (said := node.attrs.get("name")) in {"dei:CurrentFiscalYearEndDate", "dei:DocumentFiscalYearFocus"}:
+            if (said := node.attrs.get("name")) == "dei:DocumentPeriodEndDate":
+                self.cover = self.cover or node.attrs.get("contextref", "")
+            if said in {"dei:CurrentFiscalYearEndDate", "dei:DocumentFiscalYearFocus"}:
                 words = "".join(k for k in node.kids if isinstance(k, str)).strip()
                 if said.endswith("EndDate"):
                     self.year_end = _month_of(words) or self.year_end
@@ -465,16 +466,7 @@ class Tags:
             if (period and period.start and (period.end - period.start).days > 340 and len(years) == 1
                     and not _months(one.head)):
                 said[years.pop() - fiscal_year(period.end, self.year_end)] += 1
-        if not said:  # 丰田的列名都写着月日，封面标的财年早一年，正文自己说「fiscal 2025」：标错了
-            year = fiscal_year(self.reported, self.year_end)
-            words = Counter(map(int, _FISCAL_SAID.findall(self.words)))
-            return words[year] < 10 or words[year] <= words[year - 1]
         return said[-1] >= said[0]
-
-    @cached_property
-    def words(self) -> str:
-        nodes = _all(self.root) if self.root else ()
-        return " ".join(kid for node in nodes for kid in node.kids if isinstance(kid, str))
 
     @property
     def called(self) -> int:
@@ -483,8 +475,11 @@ class Tags:
 
     @cached_property
     def reported(self) -> date | None:
-        """这份财报截到哪一天：表里的数标得最多的那一天。只标了封面、表里一个数都没标的没有。"""
+        """这份财报截到哪一天：封面标的那一期。封面没标的，取表里的数标得最多的那一天；
+        丰田 2025 年 3 月那份，标着上一年的数反而更多。只标了封面、表里一个数都没标的没有。"""
         ends = Counter(self.periods[one.tag.context].end for one in self.seen if one.tag.context in self.periods)
+        if (cover := self.periods.get(self.cover)) and cover.end in ends:
+            return cover.end
         return ends.most_common(1)[0][0] if ends else None
 
 

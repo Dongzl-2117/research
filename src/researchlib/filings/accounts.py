@@ -37,6 +37,10 @@ _LOSS = re.compile(r"[（(]亏损[）)](?=收益$)")
 _ADDED = re.compile(r"〔([^〕]+)〕$")
 # 百胜中国：「净利润—包括非控股权益」。
 _WITH_MINORITY = re.compile(r"(?<=利润)[—–－-]+(?:包括|含)(?:非控股|非控制性|少数股东)权益$")
+# 有赞的年报中英文写在一格：「Gross profit 毛利」。英文里写着经调整、某某准则的不动，去掉就成了另一个数。
+_ENGLISH_FIRST = re.compile(
+    r"^(?=[^一-鿿]*(?:revenue|sales|cost|profit|loss|income|tax))(?![^一-鿿]*(?:adjusted|gaap|ifrs|ebit))"
+    r"[a-z][^一-鿿]*\s[“（(]*(?=[一-鿿])", re.I)
 _ORDER = re.compile(r"^(?:[一二三四五六七八九十]{1,3}、|[（(][一二三四五六七八九十]{1,3}[）)]|\d{1,2}[.．、])")
 # 「期内溢利╱（亏损）」「净利润（净亏损以“－”号填列）」「产品研发*」只看主名。
 _ASIDE = re.compile(r"[（(][^（）()]{0,40}[）)]|[╱／/*＊†¹²³⁴⁵⁶⁷⁸⁹⁰⁽⁾]")
@@ -58,6 +62,7 @@ def item(line: str) -> str:
         return ""
     if added := _ADDED.search(label):
         label = added[1]
+    label = _ENGLISH_FIRST.sub("", label)
     # 「减:所得税费用」「其中：营业收入」取最后一截；「归属于本公司普通股股东」换了一行才写「的净利润」。
     # 只写「的利润」的，上一行是「除所得税支出之前」，不是净利润。
     name = _ORDER.sub("", re.sub("^的(?=净)", "", re.split(r"[:：]", label)[-1].strip()))

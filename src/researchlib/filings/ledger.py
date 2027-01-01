@@ -104,6 +104,7 @@ _NOT_OWNED = re.compile(
     r"|GAAP|equity method", re.I)
 # 百胜中国：「净利润—百胜中国控股有限公司」。
 _ITS_OWN = re.compile(r"净?(?:利润|溢利|亏损)[—–－-]+[^—–－-]{2,30}公司\s?\$?")
+_WHOSE = re.compile(r"(?:应占|归属于?|attributable to)[:：]?$", re.I)
 _ATTRIBUTABLE = re.compile(r"\battributable to$", re.I)
 # 丰田卖车的成本、金融服务的成本分两行写，没有合计：只减一行，毛利就多了。
 _ANOTHER_COST = re.compile(r"^costs? of (?:financial|finance|other)\b", re.I)
@@ -252,7 +253,7 @@ def currency(*texts: str) -> str:
 
 def lines(chunks: Sequence[Mapping]) -> Iterator[Line]:
     """各段里表格的各行。"""
-    title, name, under, section, fresh = "", "", "", "", False
+    title, name, under, section, fresh, whose = "", "", "", "", False, ""
     for at, chunk in enumerate(chunks):
         said: list[str] = []
         for text in chunk["body"].split("\n"):
@@ -266,13 +267,15 @@ def lines(chunks: Sequence[Mapping]) -> Iterator[Line]:
                     name = f"{title}\n{text}"
                 else:
                     title = name = f"{title}\n{text}" if fresh else text
-                    under = section = ""
+                    under, section = whose, ""
             elif cells:
                 under = cells.label
                 section = under if _SECTION.search(under) else section
             else:
                 said.append(_AMOUNT.sub("", text))
             fresh = bool(NAME_ROW.fullmatch(text))
+            if not fresh:  # 有赞的「Attributable to: 以下人士应占：」单成一段，管着下面那张小表
+                whose = cells.label if cells and not cells.values and _WHOSE.search(cells.label) else ""
 
 
 def _on_cash(lines: Iterable[Line], chunks: Sequence[Mapping]) -> list[Line]:

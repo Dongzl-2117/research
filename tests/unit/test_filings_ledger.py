@@ -213,3 +213,20 @@ def test_yen_is_not_taken_for_dollars():
 所得税：2025年 Yen in millions 9；2024年 Yen in millions 9
 净利润：2025年 Yen in millions 100；2024年 Yen in millions 90""")
     assert reader(ANNUAL, income).ledger().currency == "JPY"
+
+
+def test_row_names_in_english_and_chinese_side_by_side():
+    """有赞的年报。归公司股东的那几行另成一张小表，「应占」写在小表上面。"""
+    income = ("综合损益表", """（截至2025年12月31日止年度，人民币千元）
+REVENUE 收益：Notes 5；2025年 1,442,291；2024年 1,448,376
+Cost of sales 销售成本：2025年 (464,086)；2024年 (446,231)
+Gross profit 毛利：2025年 978,205；2024年 1,002,145
+Adjusted profit for the year 本年度溢利：2025年 999,999；2024年 999,999
+Income tax (expense)/credit 所得税（开支）╱ 抵免：2025年 (10,184)；2024年 2,150
+PROFIT/(LOSS) FOR THE YEAR 本年度溢利╱（亏损）：2025年 (165,849)；2024年 (50,475)
+Attributable to: 以下人士应占：
+（人民币千元）
+Owners of the parent 母公司拥有人：2025年 (176,621)；2024年 7,429
+Non-controlling interests 非控股权益：2025年 10,772；2024年 (57,904)""")
+    assert figures(ANNUAL, income) == {
+        REVENUE: {12: [1442.29, 1448.38]}, GROSS: {12: [978.21, 1002.14]}, NET: {12: [-176.62, 7.43]}}
