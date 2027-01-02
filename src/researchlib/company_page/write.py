@@ -157,6 +157,7 @@ def build(
         try:
             done = redate(asker, name, body, gathered, {}, today=datetime.now(SHANGHAI).date())
             body, work["redate"] = done.pop("body"), done
+            stats["redated"] = {"asked": done["asked"]}
             log(f"查旧情形：看了 {done['asked']} 句，改了 {len(done['applied'])} 句")
         except (LLMError, ValueError, KeyError, TypeError) as exc:
             if getattr(exc, "fatal", False):

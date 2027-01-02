@@ -105,6 +105,7 @@ def test_build_with_a_fake_model(monkeypatch):
     store.check(result["body"])
     assert [one["title"] for one in result["body"]["sections"]] == ["公司分析", "作者观点"]
     assert set(result["stats"]["missing"]) == {"picks"}
+    assert result["stats"]["redated"]["asked"]  # 资料都是 2025 年 3 月的，写完要查一遍旧情形
     assert "/articles/101?chunk=2" in store.links(result["body"])
 
     # 有几年的数，财报里没有单独摘出来的原因：照样写历年业绩，原因从笔记里找。
