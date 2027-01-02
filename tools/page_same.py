@@ -18,17 +18,21 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 WORDS = """广告|护城河|网络效应|规模效应|定价权|能力圈|内卷|消费降级|底和顶|Costco 商业模式|苹果 服务收入|拼多多 护城河
-腾讯 广告|腾讯 财报|英伟达 数据中心收入|Netflix 竞争优势|aggregation theory|Meta 广告 AI|方伟怎么看泡泡玛特|段永平怎么看茅台|Thompson 怎么看广告
-怎么判断一家公司有没有定价权|为什么电商最后只剩几家|抖音电商对淘宝的冲击|iPhone 17|00后怎么花钱|茅台 提价权|瑞幸为什么能活下来
-快递 价格战|亚马逊 物流 成本|"广告加载率" -腾讯|护城河 -腾讯|"毛利率"|管理层 企业文化|拼多多三季度|OpenAI|小米汽车|美团 外卖 补贴
+腾讯 广告|腾讯 财报|英伟达 数据中心收入|Netflix 竞争优势|aggregation theory|Meta 广告 AI
+方伟怎么看泡泡玛特|段永平怎么看茅台|Thompson 怎么看广告|怎么判断一家公司有没有定价权|为什么电商最后只剩几家
+抖音电商对淘宝的冲击|iPhone 17|00后怎么花钱|茅台 提价权|瑞幸为什么能活下来|快递 价格战|亚马逊 物流 成本
+"广告加载率" -腾讯|护城河 -腾讯|"毛利率"|管理层 企业文化|拼多多三季度|OpenAI|小米汽车|美团 外卖 补贴
 订阅制和广告模式哪个更好|泡泡玛特 海外""".replace("\n", "|").split("|")
-PAGES = ["/", "/companies", "/filings", "/authors", "/days", "/ask", "/articles/22209", "/articles/21461", "/articles/21820"]
-PAGES += [f"/companies/{number}{tab}" for number in (1, 2, 3, 23, 25, 28, 30, 49) for tab in ("", "?tab=views", "?tab=articles")]
+PAGES = ["/", "/companies", "/filings", "/authors", "/days", "/ask", *(f"/articles/{n}" for n in (22209, 21461, 21820))]
+PAGES += [
+    f"/companies/{number}{tab}"
+    for number in (1, 2, 3, 23, 25, 28, 30, 49) for tab in ("", "?tab=views", "?tab=articles")
+]
 
 
 def digests(code: Path, paths: list[str]) -> dict[str, tuple[str, float]]:
     out = subprocess.run(
-        [sys.executable, str(HERE / "tools/page_timing.py"), *paths, "--times", "1", "--sql", "0", "--digest"],
+        [sys.executable, str(HERE / "tools/page_timing.py"), *paths, *"--times 1 --sql 0 --digest".split()],
         env={**os.environ, "PYTHONPATH": str(code / "src")}, cwd=code, capture_output=True, text=True, check=False)
     if out.returncode:
         raise SystemExit(out.stderr[-2000:])
