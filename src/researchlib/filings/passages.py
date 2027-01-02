@@ -48,7 +48,7 @@ KIND = "filing_zh"
 LOCK = "research-filings-translate:"
 # VERSION 加一，每一份重新过一遍：没译成的、照现在的 faults 查出不对的重译，别的不动。要把译过的重译，再加讲增减原因的段
 # （INTRICATE）或者别的段（PLAIN）自己的版本：全部重译一遍六十来元。
-VERSION = 2
+VERSION = 3
 PLAIN, INTRICATE = 1, 2
 # 一份里还有段没译成的，第二晚再试一次。
 TRIES = 2
@@ -108,7 +108,17 @@ _THOUSANDS = re.compile(rf"({_NUMBER})〔千〕")
 _FOOTNOTE = re.compile(r"[\s¹²³⁴⁵⁶⁷⁸⁹⁰⁽⁾:*]+$")
 _POINTS = {word: str(at) for at, word in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen".split(), 1)}
-_POINT_WORD = re.compile(rf"\b({'|'.join(_POINTS)})(?= basis points?\b)")
+_POINT_WORD = re.compile(
+    rf"\b({'|'.join(_POINTS)})(?=(?: (?:to|and|or) (?:{'|'.join(_POINTS)}))? (?:basis points?|percent)\b)")
+# 「28 and 44 basis points」「上升0.28和0.44个百分点」：单位只写在最后一个后面，每个都有。
+_SMALL = r"(?<![\d.,$€£¥])\d{1,3}(?:\.\d+)?"
+_LISTED = re.compile(rf"{_SMALL}(?:(?:,? (?:and|or|to) |, ){_SMALL})+ (percent|basis points|percentage points)\b")
+_LISTED_ZH = re.compile(rf"{_SMALL}个?(?:\s?[、和及或至到]\s?{_SMALL})+\s?(个百分点|个基点|%)")
+# 「$(902) million」是亏了、付出去 9.02 亿。中文写「亏损9.02亿」「-9.02亿」都对，没写是亏是付的不对。
+_AMOUNT = r"\d[\d,]*+(?:\.\d+)?"
+_NEGATIVE = re.compile(rf"\$\s?\(({_AMOUNT})\)")
+_NEGATIVE_ZH = re.compile(rf"(?:[-－−–]\s?|[(（])((?:US\$|\$)?\s?{_AMOUNT})[)）]?(?=\s?[万亿]|\s?美元)")
+_LOST = re.compile("[-－−–亏损负减降支付出用耗(（]")
 _TEEN = re.compile(r"\b(eleven|twelve|thirteen|fourteen|fifteen)\b")
 # 原文说的是这一样，译文里就得有这几个字：关着思考时把 operating income 译成过「营业收入」。
 _MUST_SAY = (
@@ -192,11 +202,19 @@ def _in_thousands(text: str, counted: Iterable[str]) -> str:
 # ---- 译得对不对 ----------------------------------------------------------------------------------
 
 
+def _each(found: re.Match) -> str:
+    return re.sub(rf"({_SMALL})个?", lambda one: f"{one[1]} {found[1]}", found[0].removesuffix(found[1]).rstrip())
+
+
 def _countable(text: str) -> str:
-    """核数用：「42,300〔千〕」写成 42,300,000，「thirteen basis points」写成 13。"""
+    """核数用：「42,300〔千〕」写成 42,300,000，「thirteen basis points」写成 13。财报里的 ¥ 都是日元（丰田、星巴克、
+    伯克希尔），中国公司写 RMB。"""
     text = _THOUSANDS.sub(r"\1,000", text)
     text = _TEEN.sub(lambda found: _POINTS[found[1]], _POINT_WORD.sub(lambda found: _POINTS[found[1]], text))
-    return re.sub(r"(\d) basis point\b", r"\1 basis points", text)
+    text = re.sub(r"(\d) basis point\b", r"\1 basis points", text)
+    text = re.sub(r"\bHK \$", "HK$", _NEGATIVE.sub(r"$\1", text)).replace("¥", "JPY ")
+    text = re.sub(rf"({_AMOUNT}) NT dollars", r"NT$\1", re.sub(rf"({_AMOUNT}) US dollars?", r"$\1", text))
+    return _LISTED.sub(_each, text)
 
 
 def faults(text: str, chinese: str) -> list[str]:
@@ -204,7 +222,12 @@ def faults(text: str, chinese: str) -> list[str]:
     if not chinese:
         return ["没有交回来"]
     # 「42,300 人」：以千计的已经写全了，原文没写的单位有「人」「家」不算错。
-    bad = [one for one in wrong(_countable(text), chinese) if "是多少什么" not in one]
+    counted = _LISTED_ZH.sub(_each, chinese)
+    bad = []
+    if _NEGATIVE.search(text):
+        counted = _NEGATIVE_ZH.sub(r"\1", counted)
+        bad += [] if _LOST.search(chinese) else ["括号里的是负数，写明是亏损、付出"]
+    bad += [one for one in wrong(_countable(text), counted) if "是多少什么" not in one]
     for number in re.findall(rf"\$({_NUMBER})〔", text):
         # 「$2,458〔百万美元〕」照抄成「2,458美元」，差一百万倍。
         if re.search(rf"(?<![\d,.]){re.escape(number)}\s?美元|\$\s?{re.escape(number)}(?!\s?[百千万亿,\d])", chinese):

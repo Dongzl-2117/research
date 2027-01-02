@@ -109,7 +109,7 @@ def _headers(monkeypatch, headers: list[str]) -> None:
         def close(self):
             pass
 
-    monkeypatch.setattr(prospectus.pdfium, "PdfDocument", Document)
+    monkeypatch.setattr(prospectus.pdf, "open_pdf", Document)
     monkeypatch.setattr(prospectus, "_header", lambda document, index: headers[index])
 
 

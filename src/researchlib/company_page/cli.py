@@ -5,6 +5,8 @@
     research-company-page --promote 12                  # 试写的第 12 份看过了，给页面用
     research-company-page --withdraw 12                 # 第 12 份不给页面用了，页面退回上一份或者原来的概览
     research-company-page --show 12                     # 把存着的第 12 份印成 JSON
+    research-company-page --edit 改法.json               # 改几句，只试不存；格式见 edit.py
+    research-company-page --edit 改法.json --publish     # 存成新的一份给页面用
 
 花模型的钱的，只有手动跑这几条路：
 
@@ -63,6 +65,44 @@ def load(conn, path: Path, *, publish: bool) -> int:
                          cited=cited, stats={"from": "手写"})
     print(f"{company['name_zh']}：存成第 {page_id} 份，出处 {len(cited)} 处，{'给页面用了' if publish else '试写的'}")
     return page_id
+
+
+def edit(conn, path: Path, *, publish: bool) -> int:
+    """照改法改在用的页面。有一句没对上就返回 1，对上的照改。"""
+    from researchlib.company_page import edit as edits
+
+    left = 0
+    for company, fixes in json.loads(path.read_text(encoding="utf-8")).items():
+        company_id = int(company)
+        if not claim(conn, LOCK, company_id):
+            print(f"{company_id}：别的进程正在写，没改")
+            left += 1
+            continue
+        try:
+            row = store.latest(conn, company_id)
+            if row is None:
+                print(f"{company_id}：没有在用的页面")
+                left += 1
+                continue
+            body, missed = edits.amend(row["body"], fixes, store.current(conn, row))
+            store.check(body)
+            cited, lost = edits.cited(conn, row, body)
+            done = len(fixes) - len(missed)
+            print(f"{company_id}：第 {row['id']} 份，对上 {done}/{len(fixes)} 句", flush=True)
+            for old in missed:
+                print(f"  没对上或者不止一处：{old[:60]}")
+            left += len(missed)
+            if lost:
+                print(f"  出处在库里找不到，不存：{'、'.join(lost)}")
+                left += 1
+            elif publish and done:
+                stats = {**row["stats"], "edited": {"from": int(row["id"]), "sentences": done}}
+                page_id = store.save(conn, company_id, VERSION, status="ok", model=row["model"], body=body,
+                                     cited=cited, stats=stats, work=row["work"])
+                print(f"  存成第 {page_id} 份，给页面用了", flush=True)
+        finally:
+            release(conn, LOCK, company_id)
+    return 1 if left else 0
 
 
 def _done(conn, company_id: int) -> bool:
@@ -269,6 +309,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     parser.add_argument("--promote", type=int, help="把试写的第几份给页面用")
     parser.add_argument("--withdraw", type=int, help="第几份不给页面用了")
     parser.add_argument("--show", type=int, help="把第几份印成 JSON")
+    parser.add_argument("--edit", type=Path, help="照这份 JSON 改在用的页面里的几句，加 --publish 才存")
     parser.add_argument("--company", action="append", default=[], help="给哪家写（公司表里的中文名或编号），可重复")
     parser.add_argument("--pending", action="store_true", help="批量：还没有这一版的公司")
     parser.add_argument("--min-deep", type=int, default=50, help="--pending 只挑深入谈到这么多篇以上的")
@@ -280,8 +321,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     parser.add_argument("--off-peak", action="store_true", help="等过了高峰价时段再写")
     args = parser.parse_args(argv)
     writing = bool(args.company or args.pending or args.check)
-    if not writing and not args.files and args.promote is None and args.withdraw is None and args.show is None:
-        parser.error("要给 --company、--pending、--check、--import、--promote、--withdraw、--show 里的一样")
+    if not (writing or args.files or args.edit) and args.promote is args.withdraw is args.show is None:
+        parser.error("要给 --company、--pending、--check、--import、--edit、--promote、--withdraw、--show 里的一样")
     from researchlib.db import prepare
 
     settings = settings or Settings.from_env()
@@ -289,6 +330,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     try:
         if writing:
             return (check if args.check else write)(conn, settings, args)
+        if args.edit:
+            return edit(conn, args.edit, publish=args.publish)
         if args.show is not None:
             row = store.get(conn, args.show)
             if row is None:
