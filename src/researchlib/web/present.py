@@ -30,7 +30,7 @@ def format_date(value: datetime | None, zone_name: str) -> str:
     local = localize(value, zone_name)
     if local is None:
         return "日期不详"
-    return local.strftime("%Y-%m-%d")
+    return local.date().isoformat()
 
 
 def format_clock(value: datetime | None, zone_name: str) -> str:
@@ -119,7 +119,7 @@ def day_key(value: datetime | None, zone_name: str) -> str:
     local = localize(value, zone_name)
     if local is None:
         return ""
-    return local.strftime("%Y-%m-%d")
+    return local.date().isoformat()
 
 
 def day_label(key: str) -> str:

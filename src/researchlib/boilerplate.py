@@ -47,6 +47,9 @@ import threading
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
+
+import numpy as np
 
 from researchlib.sources import OFFICIAL_KINDS
 
@@ -158,11 +161,14 @@ def normalize(text: str) -> str:
 
 @dataclass
 class Profile:
-    lines: set[str] = field(default_factory=set)
+    """lines 是模板行（normalize 以后的字）的 hash()，只在这个进程里比。一行几十个字，一个来源几万行，留字太占内存；
+    64 位的数，两行碰巧一样的机会一百亿分之一。"""
+
+    lines: set[int] = field(default_factory=set)
     images: set[str] = field(default_factory=set)
 
     def common(self, norm: str) -> bool:
-        return norm in self.lines
+        return hash(norm) in self.lines
 
 
 EMPTY = Profile()
@@ -851,6 +857,9 @@ def clean_body(
 # —— 按来源统计 ——
 
 _cache: dict[str, tuple[tuple, Profile]] = {}
+# 来源 → {文章: (改动时间, 这篇有哪几行)}。来了一篇新文章只读这一篇：以前整个来源重读一遍，两千八百篇的 Stratechery
+# 要一秒多，每天每个来源第一个打开文章的人等着。
+_written: dict[str, dict[int, tuple[datetime, np.ndarray]]] = {}
 _lock = threading.Lock()
 
 
@@ -867,20 +876,42 @@ def threshold(articles: int) -> int:
     return max(MIN_DF, math.ceil(articles * DF_SHARE))
 
 
-def build_profile(conn, source_id: str) -> Profile:
+def _lines_written(conn, source_id: str) -> list[np.ndarray]:
+    """这个来源一篇一份：有哪几行（normalize 以后的 hash，一篇里重复的只记一次）。只读上次以后新来的、改过的。"""
+    with _lock:
+        known = _written.get(source_id, {})
+    stamps = {
+        row["id"]: row["updated_at"] for row in conn.execute(
+            "SELECT id, updated_at FROM articles WHERE source_id = %s AND duplicate_of IS NULL", (source_id,)
+        ).fetchall()
+    }
+    found = {number: known[number] for number, at in stamps.items() if number in known and known[number][0] == at}
+    changed = [number for number in stamps if number not in found]
+    if changed:
+        for row in conn.execute(
+            "SELECT id, updated_at, body_md FROM articles WHERE id = ANY(%s)", (changed,)
+        ).fetchall():
+            found[row["id"]] = row["updated_at"], _line_hashes(row["body_md"] or "")
+    with _lock:
+        _written[source_id] = found
+    return [lines for _at, lines in found.values()]
+
+
+def _line_hashes(body_md: str) -> np.ndarray:
     from researchlib.textutil import split_frontmatter
 
-    rows = conn.execute(
-        "SELECT id, body_md FROM articles WHERE source_id = %s AND duplicate_of IS NULL", (source_id,)
-    ).fetchall()
-    df: Counter[str] = Counter()
-    for row in rows:
-        _front, body = split_frontmatter(row["body_md"] or "")
-        lines = body.split("\n")
-        seen = {normalize(line) for line in lines[: _split_comments(lines)]}
-        df.update(norm for norm in seen if len(norm) >= MIN_LINE)
-    need = threshold(len(rows))
-    common = {norm for norm, count in df.items() if count >= need}
+    _front, body = split_frontmatter(body_md)
+    lines = body.split("\n")
+    seen = {normalize(line) for line in lines[: _split_comments(lines)]}
+    return np.fromiter((hash(norm) for norm in seen if len(norm) >= MIN_LINE), dtype=np.int64)
+
+
+def build_profile(conn, source_id: str) -> Profile:
+    written = _lines_written(conn, source_id)
+    common: set[int] = set()
+    if written:
+        lines, counts = np.unique(np.concatenate(written), return_counts=True)
+        common.update(lines[counts >= threshold(len(written))].tolist())
     image_rows = conn.execute(
         """
         SELECT i.content_hash, array_agg(DISTINCT i.article_id ORDER BY i.article_id) AS ids

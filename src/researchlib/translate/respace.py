@@ -90,11 +90,10 @@ def _letters(text: str) -> str:
 
 def respace_if_needed(settings: Settings) -> int:
     """网站启动后在后台跑（web/app.py），改过一遍就不再跑。中途被打断，下次启动从头再来。"""
-    from researchlib.db import connect, ensure_search_session
+    from researchlib.db import connect
 
     with connect(settings) as conn:
         # 段落改了要重新切词，用和别处一样的分词设置。
-        ensure_search_session(conn)
         row = conn.execute("SELECT value FROM app_state WHERE key = %s", (KEY,)).fetchone()
         if row is not None and row["value"] == VERSION:
             return 0

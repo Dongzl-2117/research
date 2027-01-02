@@ -34,8 +34,8 @@ def test_view_titles_match_the_card_for_a_screenshot_post(conn, settings):
         (row["id"], company, row["content_hash"], views_mod.PROMPT_VERSION, "利润会比市场想的高"),
     )
     conn.commit()
-    # 时间线自己只看正文，补出来的是日期占位。
-    assert [item["title"] for item in views_mod.timeline(conn, company, sources, settings)] == ["2026-10-30 短帖"]
+    # 时间线自己不补标题，页面和接口摆出来之前才补（dress_views）。
+    assert [item["title"] for item in views_mod.timeline(conn, company, sources, settings)] == ["😃"]
 
     with TestClient(create_app(settings)) as client:
         card = client.get(f"/api/v1/articles/{row['id']}").json()["title"]

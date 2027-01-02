@@ -9,13 +9,15 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from html.parser import HTMLParser
 
 from researchlib.htmlentities import repair_entities
+from researchlib.translate.markup import Markup
 from researchlib.translate.numbers import digits_hide_scale_change, hard_fact_counts, same_numeric_facts
 from researchlib.translate.segments import (
     _LATIN,
+    Segment,
     iter_segments,
+    rewrite_segments,
     splice_segments,
     split_sentence_paragraphs,
     top_level_blocks,
@@ -89,7 +91,7 @@ def canonical_html(value: str) -> str:
     return re.sub(rf"(</(?:{blocks})>)[ \t\r\n]+(?=<(?:{blocks})\b)", r"\1", value)
 
 
-class Resources(HTMLParser):
+class Resources(Markup):
     def __init__(self, value: str):
         super().__init__(convert_charrefs=True)
         self.links: list[str] = []
@@ -359,19 +361,24 @@ def misplaced_slot(sources: Sequence[str], targets: Sequence[str], flagged: Sequ
 
 def materialize(value: str) -> str:
     """把虚拟 br／长句叶子落成实际节点，保留非译内容和容器，读写共用。"""
-    entries = iter_segments(value)
-    result = splice_segments(value, {i: item.html for i, item in enumerate(entries)})
-    if len(iter_segments(result)) != len(entries):
+    return materialized(value)[0]
+
+
+def materialized(value: str) -> tuple[str, list[Segment]]:
+    """（materialize 的结果, 它切出来的叶子段）。"""
+    entries, result = rewrite_segments(value, lambda _index, own: own) if value.strip() else ([], value)
+    settled = iter_segments(result)
+    if len(settled) != len(entries):
         raise AlignmentError("materialize-count")
     # 只容许空白格式变化；代码、资源以及文字顺序／重数必须都在。
     before, after = Resources(value), Resources(result)
     def plain(text):
-        return re.sub(r"\s+", "", html.unescape(_TAG.sub("", text)))
+        return "".join(html.unescape(_TAG.sub("", text)).split())
     if plain(value) != plain(result) or (before.links, before.media, before.codes) != (
         after.links, after.media, after.codes
     ):
         raise AlignmentError("materialize-content")
-    return result
+    return result, settled
 
 
 def pipeline_matches(recorded: object) -> bool:
@@ -417,14 +424,14 @@ def source_manifest(source: str, *, pipeline: dict | None = None) -> dict:
 
 
 def _skeleton(value: str) -> str:
-    return canonical_html(splice_segments(value, {
-        i: f"<p>TXSLOT{i}</p>" for i, _item in enumerate(iter_segments(value))
-    }))
+    return canonical_html(rewrite_segments(value, lambda index, _own: f"<p>TXSLOT{index}</p>")[1])
 
 
-def shape_problem(manifest: dict, translated: str) -> str | None:
-    """写回以后槽位数和外壳是不是还和原文一样。不一样返回 ``receipt-count`` 或 ``receipt-skeleton``。"""
-    if len(iter_segments(translated)) != len(manifest["segments"]):
+def shape_problem(manifest: dict, translated: str, targets: list[Segment] | None = None) -> str | None:
+    """写回以后槽位数和外壳是不是还和原文一样。不一样返回 ``receipt-count`` 或 ``receipt-skeleton``。
+
+    targets 是译文切出来的叶子段，已经切过的给它，不再切一遍。"""
+    if len(iter_segments(translated) if targets is None else targets) != len(manifest["segments"]):
         return "receipt-count"
     if _skeleton(manifest["source_snapshot"]) != _skeleton(translated):
         return "receipt-skeleton"
@@ -433,10 +440,10 @@ def shape_problem(manifest: dict, translated: str) -> str | None:
 
 def _signed_segments(manifest: dict, translated: str) -> list[dict]:
     """槽位数、外壳和每个槽位的资源都对上了，返回回执里逐段的那一份；对不上抛 AlignmentError。"""
-    problem = shape_problem(manifest, translated)
+    targets = iter_segments(translated)
+    problem = shape_problem(manifest, translated, targets)
     if problem:
         raise AlignmentError(problem)
-    targets = iter_segments(translated)
     entries = []
     for source, target in zip(manifest["segments"], targets, strict=True):
         problem = structure_problem(source["source"], target.html)

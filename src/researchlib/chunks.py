@@ -276,7 +276,8 @@ def moved_links(conn, cited: Sequence[Mapping]) -> dict[int, str]:
     )]
     changed += [
         at for at, *_mark in marks
-        if at not in changed and _written(cited[at].get("said") or "")[0] not in _written(cited[at]["text"])[0]]
+        if (said := cited[at].get("said")) and at not in changed
+        and _NOT_LETTERS.sub("", said) not in _NOT_LETTERS.sub("", cited[at]["text"])]
     if not changed:
         return {}
     bodies: dict[tuple[int, str], dict[int, tuple[str, frozenset[str]]]] = defaultdict(dict)
@@ -696,12 +697,11 @@ def relabel_ocr_chunks_if_needed(settings) -> int:
 
     名单没变的来源不动。向量当场算，段落的分夜里补。
     """
-    from researchlib.db import connect, ensure_search_session
+    from researchlib.db import connect
     from researchlib.ocr import rename_speakers
 
     conn = connect(settings)
     # 重切块要用和别处一样的分词设置。
-    ensure_search_session(conn)
     try:
         names, known = {}, {}
         for row in conn.execute("SELECT id, author, poster_names, picture_names FROM sources ORDER BY id").fetchall():

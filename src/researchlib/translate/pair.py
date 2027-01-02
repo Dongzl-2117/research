@@ -10,8 +10,10 @@ from __future__ import annotations
 import difflib
 import html as html_lib
 import re
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 from researchlib.translate.segments import (
     Segment,
@@ -34,6 +36,19 @@ class BilingualPair:
     zh: str | None
     anchor: str | None = None
     repeat_of: int | None = None
+
+    # 找重复时一对要和别的几百对比，这几样一对只算一遍。
+    @cached_property
+    def en_key(self) -> str:
+        return repeat_key(self.en or "")
+
+    @cached_property
+    def zh_key(self) -> str:
+        return repeat_key(self.zh or "")
+
+    @cached_property
+    def en_text(self) -> str:
+        return visible_text(self.en or "")
 
 
 def _norm(text: str) -> str:
@@ -121,8 +136,7 @@ def _contained_text(html: str) -> str:
 
     标签换成空格再压空白。``<strong>`` 紧挨句号时，和正文里句号前多一个空格是同一长度。
     """
-    text = html_lib.unescape(re.sub(r"<[^>]+>", " ", html or ""))
-    return re.sub(r"\s+", " ", text).strip().casefold()
+    return " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", html or "")).split()).casefold()
 
 
 def _text_content(html: str) -> str:
@@ -132,11 +146,6 @@ def _text_content(html: str) -> str:
     ``( macrumors.com )`` 里的空格因此还在，不会被当成和另一份连标点都相同。
     """
     return html_lib.unescape(re.sub(r"<[^>]+>", "", html or "")).casefold()
-
-
-def _display_long(html: str) -> bool:
-    """对照页上够不够大约 80 字。和 ``repeat_long`` 同一道门槛，但标签边界按空格计。"""
-    return len(_contained_text(html)) >= 80
 
 
 def visible_text(html: str) -> str:
@@ -236,14 +245,14 @@ def _repeat_candidates(pairs: Sequence[BilingualPair]) -> list[int]:
     相近、近前缀两条要两段的数按先后一样：「10 billion to 12 billion」和「10 billion to 15 billion」
     是两段话，以前后一段被收掉，它的中文挂到前一段后面（审核 T4）。
     """
-    en_keys = [_leaf_key(pair.en or "") for pair in pairs]
-    zh_keys = [_leaf_key(pair.zh or "") for pair in pairs]
-    texts = [visible_text(pair.en or "") for pair in pairs]
+    en_keys = [pair.en_key for pair in pairs]
+    zh_keys = [pair.zh_key for pair in pairs]
+    texts = [pair.en_text for pair in pairs]
     numbers = [_numbers(text) for text in texts]
     redundant: set[int] = set()
     priors: dict[str, list[tuple[str, str, int]]] = {}
-    for index, pair in enumerate(pairs):
-        if _display_long(pair.en or ""):
+    for index, text in enumerate(texts):
+        if len(text) >= 80:
             bucket = en_keys[index][:48]
             matched = [
                 prior_index
@@ -256,17 +265,20 @@ def _repeat_candidates(pairs: Sequence[BilingualPair]) -> list[int]:
                 redundant.update(matched)
                 continue
             priors.setdefault(bucket, []).append((en_keys[index], zh_keys[index], index))
+    # 从短到长排：比它长的都在后面，长短差得多的不用一段段看。
+    by_length = sorted(range(len(texts)), key=lambda index: len(texts[index]))
+    lengths = [len(texts[index]) for index in by_length]
     for index, short in enumerate(texts):
         if len(short) < 80:
             continue
-        for other, long in enumerate(texts):
-            if other == index or len(long) <= len(short):
-                continue
-            if short in long:
-                redundant.add(index)
-                break
+        longer = by_length[bisect_right(lengths, len(short)):]
+        if any(short in texts[other] for other in longer):
+            redundant.add(index)
+            continue
+        for other in longer:
+            long = texts[other]
             if (len(long) - len(short)) / len(long) > 0.12:
-                continue
+                break
             if _shared_prefix_len(short, long) < len(short) * 0.75:
                 continue
             if numbers[index] != numbers[other]:

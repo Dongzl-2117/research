@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from itertools import accumulate, groupby, pairwise
 
 from researchlib import grids
@@ -207,9 +207,9 @@ class Shown:
         """先摆出来的那几句，中间收着字的分开给。"""
         return [text for line in self.lines for text, look in line if look != "rest"]
 
-    @property
+    @cached_property
     def text(self) -> str:
-        """先摆出来的那几句，不带收着的。"""
+        """先摆出来的那几句，不带收着的。排一页要和别的段落来回比，一段要读几十遍。"""
         kept = ("".join(text for text, look in line if look != "rest").strip() for line in self.lines)
         return "\n".join(line for line in kept if line)
 
@@ -231,8 +231,13 @@ def alike(one: str, two: str) -> bool:
     short, long = sorted((squash(one), squash(two)), key=len)
     if short in long:
         return len(short) >= REPEATED or short == long
-    matcher = difflib.SequenceMatcher(None, short, long, autojunk=False)
-    return matcher.quick_ratio() > ALIKE and matcher.ratio() > ALIKE and _figures(one) == _figures(two)
+    # 逐字对齐最费时，先看两个上限：长短差得多的、用的字就不一样的，对齐了也够不着。
+    both = len(short) + len(long)
+    if 2 * len(short) <= ALIKE * both or 2 * (Counter(short) & Counter(long)).total() <= ALIKE * both:
+        return False
+    if _figures(one) != _figures(two):
+        return False
+    return difflib.SequenceMatcher(None, short, long, autojunk=False).ratio() > ALIKE
 
 
 def _figures(text: str) -> tuple:
@@ -245,9 +250,10 @@ def repeats(said: str, before: str, groups: Groups = ()) -> bool:
     比 alike 松：作者反复引自己写过的一句，每次译得不一样，前后带的话也不一样，整段比不像，这一句还是那一句。
     搜的词（groups）条条都写着，去掉再比；写着前面没有的数的不算，两个季度的业绩句子差不多。
     """
-    now, then = _words(said, groups), _words(before, groups)
+    now = _words(said, groups)
     if len(now) < SAID_LEAST:
         return False
+    then = _words(before, groups)
     known = {tuple(then[at : at + 3]) for at in range(len(then) - 2)}
     same = {at + step for at in range(len(now) - 2) if tuple(now[at : at + 3]) in known for step in range(3)}
     return len(same) >= SAID * len(now) and _no_new_figures(said, before)
@@ -259,9 +265,9 @@ def retold(said: str, before: str) -> bool:
     比 alike 松：只看后面这几句有多少是说过的，前面那段多带了几句不管。写着前面没有的数的不算。英文按字母比，哪两段
     都像，不看。
     """
-    now, then = _twos(said), _twos(before)
+    now = _twos(said)
     return (
-        not _latin(said) and now.total() >= RETOLD_LEAST and (now & then).total() >= RETOLD * now.total()
+        now.total() >= RETOLD_LEAST and not _latin(said) and (now & _twos(before)).total() >= RETOLD * now.total()
         and _no_new_figures(said, before)
     )
 

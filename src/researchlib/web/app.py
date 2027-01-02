@@ -16,12 +16,12 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
-from researchlib import embeddings, quote_blocks, quote_chinese, rerank, speakers
+from researchlib import boilerplate, embeddings, quote_blocks, quote_chinese, rerank, speakers
 from researchlib.ask import mark_interrupted
 from researchlib.attachments import TYPES as FILE_TYPES
 from researchlib.chunks import relabel_ocr_chunks_if_needed
 from researchlib.config import Settings, assert_bind_allowed
-from researchlib.db import connect, prepare
+from researchlib.db import Pool, connect, prepare
 from researchlib.duplicates import dedupe_if_needed
 from researchlib.filings import books
 from researchlib.health import read_status, write_status
@@ -69,6 +69,7 @@ async def lifespan(app: FastAPI):
             target=_embedding_upkeep, args=(app.state.settings,), name="embedding-upkeep", daemon=True
         ).start()
     yield
+    app.state.connections.close()
 
 
 def _embedding_upkeep(settings: Settings) -> None:
@@ -97,9 +98,20 @@ def _embedding_upkeep(settings: Settings) -> None:
                 logger.exception("向量服务恢复出错")
 
 
+def _read_templates(settings: Settings) -> None:
+    """每个来源有哪些模板行，先读一遍（boilerplate.profile_for），以后只读新来的文章。上线后第一个打开文章的人不用等。"""
+    with connect(settings) as conn:
+        for row in conn.execute("SELECT id FROM sources WHERE enabled ORDER BY id").fetchall():
+            boilerplate.profile_for(conn, row["id"])
+
+
 def _background_upkeep(settings: Settings) -> None:
     """失败时写进状态文件（research-status 会列出来）；成功就清掉之前的失败。"""
     failed: list[str] = []
+    try:
+        _read_templates(settings)
+    except Exception:  # 打开文章时照样会读
+        logger.exception("启动时读各来源的模板行没成")
     try:
         dedupe_if_needed(settings)
     except Exception as exc:
@@ -156,6 +168,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
         lifespan=lifespan,
     )
     app.state.settings = settings or Settings.from_env()
+    app.state.connections = Pool(app.state.settings)
     app.state.sources_mtime = None
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(api)

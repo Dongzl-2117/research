@@ -40,9 +40,11 @@ def filings_page(request: Request):
     with database(request) as conn:
         sources = active_sources(request, conn)
         official = [source for source in sources if source.kind in OFFICIAL_KINDS]
-        filings, companies = (books.load(conn), queries.companies_by_id(conn)) if official else ([], {})
-        papers = books.papers(conn) if official and query else []
-        rows = board(filings, companies, zone)
+        filings, filed = books.newest_each(conn) if official else ([], {})
+        companies = queries.companies_by_id(conn) if official else {}
+        rows = board(filings, filed, companies, zone)
+        # 打了字的才认是哪家的哪一期，要看全部。
+        filings, papers = (books.load(conn), books.papers(conn)) if official and query else ([], [])
         banner = queries.sample_state(conn, [source.id for source in sources])
     author = official[0].author if official else ""
     if query:

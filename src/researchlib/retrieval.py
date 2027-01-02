@@ -1,6 +1,6 @@
 """检索：关键词检索页、问库和 JSON 接口共用的一套召回与打分。
 
-问题先拆开：公司用别名自动机认（不靠分词，「看拼多多」不会被切成「看拼 / 多多」），作者按名字认，
+问题先拆开：公司用别名认（不靠分词，「看拼多多」不会被切成「看拼 / 多多」），作者按名字认，
 引号里的是必须出现的短语，减号开头的是排除词。剩下的文字交给 zhparser 切词，按词性去掉代词、
 助词、连词、介词这些虚词，再去掉问句套话（怎么看、哪些、观点……）。
 
@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 import time
@@ -125,10 +124,10 @@ from researchlib.filings.topic import (
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
+    CompanyRows,
+    Exclusion,
+    NameFinder,
     company_rules,
-    compile_exclude,
-    excluded_ranges,
-    inside,
     iter_alias_specs,
     load_company_rows,
     title_subject,
@@ -3424,7 +3423,8 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
             pool *= ANN_OVERFETCH
     params["qv"] = vector
     # 逐块算距离时，向量是不是这块现在的字（md5）只核排在前面的：以前写在条件里，范围内每一块都要读出整段字
-    # 算一遍 md5，提到 Costco 的文章有五万块时这一步要六七百毫秒，算距离本身只要五六十毫秒。先按距离取两倍，
+    # 算一遍 md5，提到 Costco 的文章有五万块时这一步要六七百毫秒，算距离本身只要五六十毫秒。是不是旧译文的块
+    # （current_chunk_sql）同样只核排在前面的，不为它给每一块去翻一次段落表。先按距离取两倍，
     # 核过的够数就停，不够再多取。取到的和每块都核一遍一样：核不过的块本来就不要，排序不变。
     # 先挑出范围内的文章，再逐篇按索引取它们的向量（LATERAL 加 OFFSET 0，规划器不能改连接顺序）。不这样写，
     # 规划器把向量表和段落块表按两列连接估成实际的五倍多，常常整张向量表扫一遍、每块回段落块表查一次：
@@ -3434,23 +3434,23 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
     while True:
         rows = conn.execute(
             f"""
-            SELECT k.article_id, k.ord, 1 - k.dist AS sim, {embeddings.fresh_embedding_sql('k')} AS fresh
+            SELECT k.article_id, k.ord, 1 - k.dist AS sim,
+                   {current_chunk_sql()} AND {embeddings.fresh_embedding_sql('k')} AS fresh
             FROM (
                 SELECT x.article_id, x.ord, x.text_hash, x.dist
                 FROM articles a
                 CROSS JOIN LATERAL (
                     SELECT e.article_id, e.ord, e.text_hash, e.embedding <=> %(qv)s::{kind} AS dist
                     FROM chunk_embeddings e
-                    JOIN article_chunks c ON c.article_id=e.article_id AND c.ord=e.ord
-                    WHERE e.article_id = a.id AND e.model=%(embedding_model)s AND {current_chunk_sql()}
+                    WHERE e.article_id = a.id AND e.model=%(embedding_model)s
                     OFFSET 0
                 ) x
                 WHERE {where}
                 ORDER BY x.dist
                 LIMIT %(vec_fetch)s
             ) k
-            JOIN article_chunks c ON c.article_id=k.article_id AND c.ord=k.ord
-            JOIN articles a ON a.id = k.article_id
+            LEFT JOIN article_chunks c ON c.article_id=k.article_id AND c.ord=k.ord
+            LEFT JOIN articles a ON a.id = k.article_id
             ORDER BY k.dist
             """,
             {**params, "vec_fetch": fetch},
@@ -3718,27 +3718,6 @@ def _company_lookup(query: Query, company_id: int | None) -> dict:
 # —— 打分 ——
 
 
-def _trie_regex(words: set[str]) -> str:
-    """一组字面量 → 等价的正则：同一位置先试长的（和按长度排序的多选一样取最长）。"""
-    root: dict = {}
-    for word in words:
-        node = root
-        for char in word:
-            node = node.setdefault(char, {})
-        node[""] = True
-
-    def build(node: dict) -> str:
-        branches = [re.escape(char) + build(child) for char, child in sorted(node.items()) if char]
-        if not branches:
-            return ""
-        body = branches[0] if len(branches) == 1 and "" not in node else "(?:" + "|".join(branches) + ")"
-        if "" in node:
-            body = "(?:" + body + ")?" if len(branches) == 1 else body + "?"
-        return body
-
-    return build(root)
-
-
 class FocusMatcher:
     """只数问到的那几家公司。打分要对几千个候选段落计数，逐字走自动机太慢，这里用预编译正则。
 
@@ -3752,9 +3731,7 @@ class FocusMatcher:
         sensitive: list[str] = []
         # 和 CompanyMatcher 同一套排除写法：「烟台苹果」「中美的」里的命中不算。
         self._exclude = {
-            int(company["id"]): pattern
-            for company in companies
-            if (pattern := compile_exclude(company_rules(company).get("exclude") or [])) is not None
+            int(company["id"]): exclusion for company in companies if (exclusion := Exclusion.of(company)) is not None
         }
         for company in companies:
             for text, casefold in iter_alias_specs(company):
@@ -3767,43 +3744,23 @@ class FocusMatcher:
                 else:
                     sensitive.append(text)
                     self._lookup[text] = int(company["id"])
-        # 写成字典树形状的正则（同一个开头的名字收成一支）：几百个名字逐个试太慢，数全部公司时一段要几百微秒。
-        self._patterns: list[tuple[re.Pattern[str], bool]] = []
-        self._fallback: re.Pattern[str] | None = None
-        if chinese:
-            self._patterns.append((re.compile(_trie_regex(set(chinese))), False))
-        for items, casefold in ((folded, True), (sensitive, False)):
-            if items:
-                # 不分大小写的名字按小写比（正文先转小写），比 IGNORECASE 快得多。
-                words = {t.lower() for t in items} if casefold else set(items)
-                pattern = re.compile(r"(?<![A-Za-z0-9])" + _trie_regex(words) + r"(?![A-Za-z0-9])")
-                self._patterns.append((pattern, casefold))
-                if casefold:
-                    ordered = sorted(set(items), key=len, reverse=True)
-                    body = "|".join(re.escape(t) for t in ordered)
-                    self._fallback = re.compile(r"(?<![A-Za-z0-9])(?:" + body + r")(?![A-Za-z0-9])", re.IGNORECASE)
+        self._names = NameFinder(chinese, folded, sensitive)
+
+    def _hits(self, text: str) -> Iterator[tuple[int, int, int | None]]:
+        for start, end in self._names.chinese(text):
+            yield start, end, self._lookup.get(text[start:end])
+        for start, end in self._names.folded(text):
+            yield start, end, self._lookup.get(text[start:end].casefold())
+        for start, end in self._names.sensitive(text):
+            yield start, end, self._lookup.get(text[start:end])
 
     def count(self, text: str) -> dict[int, int]:
         counts: dict[int, int] = {}
-        ranges: dict[int, list[tuple[int, int]]] = {}
-        lowered = text.lower()
-        same_length = len(lowered) == len(text)
-        for pattern, casefold in self._patterns:
-            haystack = lowered if casefold and same_length else text
-            if casefold and not same_length and self._fallback is not None:
-                # 极少数字转小写会变长（İ），位置对不上：这一段退回逐个按不分大小写比。
-                pattern = self._fallback
-            for match in pattern.finditer(haystack):
-                token = match.group(0)
-                company_id = self._lookup.get(token.casefold() if casefold else token)
-                if company_id is None:
-                    continue
-                exclude = self._exclude.get(company_id)
-                if exclude is not None:
-                    if company_id not in ranges:
-                        ranges[company_id] = excluded_ranges(exclude, text)
-                    if inside(ranges[company_id], match.start(), match.end()):
-                        continue
+        for start, end, company_id in self._hits(text):
+            if company_id is None:
+                continue
+            exclude = self._exclude.get(company_id)
+            if exclude is None or not exclude.covers(text, start, end):
                 counts[company_id] = counts.get(company_id, 0) + 1
         return counts
 
@@ -3811,23 +3768,9 @@ class FocusMatcher:
 _matcher_cache: dict[tuple, object] = {}
 
 
-def _rows_key(rows: list[dict]) -> tuple:
-    return tuple(
-        (
-            int(r["id"]),
-            r.get("name_zh"),
-            r.get("name_en"),
-            r.get("ticker"),
-            tuple(r.get("aliases") or ()),
-            json.dumps(company_rules(r), ensure_ascii=False, sort_keys=True),
-        )
-        for r in rows
-    )
-
-
 def cached_matcher(kind: str, rows: list[dict]):
     """公司表不常变，匹配器按公司表内容缓存，不必每次检索都重建。"""
-    key = (kind, _rows_key(rows))
+    key = (kind, (rows if isinstance(rows, CompanyRows) else CompanyRows(rows)).read_as)
     found = _matcher_cache.get(key)
     if found is None:
         if len(_matcher_cache) > 64:
@@ -4090,6 +4033,7 @@ def score_rows(
         if focus_ids and not query.overview and FOCUS_SHARE_FLOOR < 1 else None
     )
     titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
+    headlines: dict[str, tuple[str, dict[int, int], bool]] = {}  # 标题 → 讲的是什么，写到问的哪几家，是不是只拿它打比方
     persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
     firms = [(name, _form_counter(name)) for t in query.terms for name in t.firms]
     things_named = {id(t) for t in query.terms if t.named and not t.person}
@@ -4146,10 +4090,14 @@ def score_rows(
         company_hits = matcher.count(text) if matcher is not None else {}
         title = row.get("title") or ""
         title_lowered = title.lower()
-        # 标题里只拿它打比方的（「用 Costco 的方式开诊所」），不算标题写到它。
-        subject = title_subject(title)
-        title_companies = matcher.count(subject) if matcher is not None and title else {}
-        compared = matcher is not None and subject != title and not title_companies and bool(matcher.count(title))
+        if title not in headlines:
+            # 标题里只拿它打比方的（「用 Costco 的方式开诊所」），不算标题写到它。
+            subject = title_subject(title)
+            there = matcher.count(subject) if matcher is not None and title else {}
+            headlines[title] = (
+                subject, there, matcher is not None and subject != title and not there and bool(matcher.count(title)))
+        subject, there, compared = headlines[title]
+        title_companies = dict(there)
         reach = title_reach(context, row["article_id"])
         for company_id in guarded:
             if (row["article_id"], company_id) not in depths:
@@ -4724,22 +4672,33 @@ class _EvidenceCopies:
     def __init__(self):
         self.keys: set[tuple] = set()
         self.covered: dict[tuple, set[str]] = defaultdict(set)
+        # 不管写着哪些数，收过的字。字都没见过的不必去认数，认数比比字慢得多；先放在 _unread，用得上了再认。
+        self._texts: set[str] = set()
+        self._pieces: set[str] = set()
+        self._unread: list[tuple[str, str, set[str]]] = []
 
     def already_seen(self, body: str) -> bool:
         key = _text_key(body)
         if not key:
             return False
-        facts = numeric_signature(body)
-        identity = (key, facts)
-        if identity in self.keys:
-            return True
         pieces = _shingles(key)
-        covered = self.covered[facts]
-        if len(pieces) >= 4 and len(pieces & covered) >= REPEAT_SHARE * len(pieces):
-            return True
-        self.keys.add(identity)
-        covered.update(pieces)
+        if key in self._texts or self._covers(pieces, self._pieces):
+            for text, known, parts in self._unread:
+                facts = numeric_signature(text)
+                self.keys.add((known, facts))
+                self.covered[facts].update(parts)
+            self._unread.clear()
+            facts = numeric_signature(body)
+            if (key, facts) in self.keys or self._covers(pieces, self.covered[facts]):
+                return True
+        self._texts.add(key)
+        self._pieces.update(pieces)
+        self._unread.append((body, key, pieces))
         return False
+
+    @staticmethod
+    def _covers(pieces: set[str], seen: set[str]) -> bool:
+        return len(pieces) >= 4 and len(pieces & seen) >= REPEAT_SHARE * len(pieces)
 
 
 def _distinct_passages(items: list[Passage], limit: int) -> list[Passage]:

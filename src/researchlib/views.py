@@ -34,6 +34,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
+from datetime import date
 
 from psycopg.types.json import Jsonb
 
@@ -53,8 +54,6 @@ from researchlib.textutil import drop_nul
 from researchlib.visibility import is_hidden, visible_sql
 from researchlib.web.present import format_date, resolve_feed_instant
 from researchlib.wechat_dialogue import relabel_host
-from researchlib.zsxq_comments import source_owners
-from researchlib.zsxq_title import repairs_source, shorten_long_title, title_needs_repair, zsxq_display_title
 
 PROMPT_VERSION = 2
 # 读法的版本，记进 company_views.reader。2：长文选中的段落全部读到（11-14 起）；1：最多 6 块，多出来的丢了。
@@ -63,6 +62,8 @@ READER = 2
 # 网站上不展示的不抽观点，也不进观点时间线：公司页上的观点链不过去。读者帖、「图片」评论壳，
 # 还有按来源字数门槛隐藏的短帖（raw_meta.hidden：Stratechery 游客版只有半截的每日更新、每周汇总）。
 _SHOWN = f"{site_visible_sql('a')} AND {visible_sql('a')}"
+# 原句在连着的那一块里一字不差：九成是这样，不用把那块的字取出来比。两头是数的照旧取出来核（claims.source_quote）。
+_AS_WRITTEN = "(strpos(c.body, v.quote) > 0 AND v.quote !~ '^\\s*[0-9０-９]|[0-9０-９]\\s*$') IS TRUE"
 PROMPT = """你在帮一位价值投资者整理研究库。读下面这篇文章（含「图片里的字」），摘出作者对指定公司的判断。
 只输出一个 JSON 对象，不要输出别的文字。每家指定的公司都要有一个键，没有下判断就写 null：
 {"公司名": {"about": true, "judgment": "…", "mechanism": "…", "stance": "正面",
@@ -350,18 +351,32 @@ def delete_blank_views(conn, company_ids: list[int] | None = None, *, not_about:
     return deleted
 
 
-_OCR_STALE = (
-    "(a.ocr_hash <> '' AND v.ocr_hash IS DISTINCT FROM a.ocr_hash"
-    f" AND (btrim(v.judgment) = '' OR length(coalesce(a.body_text, '')) < {int(SHORT_BODY_CHARS)}))"
+# 正文短不短。一个字最多四个字节，字节数不用把全文取出来就知道：长文章在前一半就判掉了。
+_SHORT_BODY = (
+    f"(octet_length(a.body_text) < {4 * int(SHORT_BODY_CHARS)} AND length(a.body_text) < {int(SHORT_BODY_CHARS)})"
 )
-# 正文很短、图片里有可用的字：判断多半在截图里。观点要抽，即使提及只是一带而过。
-_OCR_CARRIES = f"(a.ocr_hash <> '' AND length(coalesce(a.body_text, '')) < {int(SHORT_BODY_CHARS)})"
-_VIEW_DEPTH = f"(m.depth <> 'passing' OR {_OCR_CARRIES})"
-_STALE = (
-    "(v.article_id IS NULL OR v.content_hash <> a.content_hash OR v.prompt_version < %s"
-    f" OR v.head_only OR {_OCR_STALE})"
-)
-PENDING_VIEW_SQL = f"{_VIEW_DEPTH} AND {_STALE}"
+
+
+def _pending_sql(short: str) -> str:
+    """还要整理的条件。short 是「正文短不短」那一处的写法。"""
+    return (
+        f"(m.depth <> 'passing' OR {_ocr_carries(short)})"
+        " AND (v.article_id IS NULL OR v.content_hash <> a.content_hash OR v.prompt_version < %s"
+        f" OR v.head_only OR {_ocr_stale(short)})"
+    )
+
+
+def _ocr_carries(short: str) -> str:
+    """正文很短、图片里有可用的字：判断多半在截图里。观点要抽，即使提及只是一带而过。"""
+    return f"(a.ocr_hash <> '' AND {short})"
+
+
+def _ocr_stale(short: str) -> str:
+    """抽的时候的图片文字和现在的不一样：判断多半在截图里的，和当时没抽出判断的，要重抽。"""
+    return f"(a.ocr_hash <> '' AND v.ocr_hash IS DISTINCT FROM a.ocr_hash AND (btrim(v.judgment) = '' OR {short}))"
+
+
+PENDING_VIEW_SQL = _pending_sql(_SHORT_BODY)
 
 
 def pending_articles(
@@ -376,13 +391,13 @@ def pending_articles(
     """还没整理过（或正文、提示词、图片文字变了，或当时只读了开头）的文章。
 
     深入提及在前。正文很短且图片里有字的，一带而过也算：判断可能在截图里。
-    ocr_changed：只要已经抽过观点、抽的时候的图片文字和现在的不一样的（``_OCR_STALE``）。识图重认以后点名一次补完，
+    ocr_changed：只要已经抽过观点、抽的时候的图片文字和现在的不一样的（``_ocr_stale``）。识图重认以后点名一次补完，
     不跟着夜间按发布时间排几个月。挑中的文章照常一次问完这篇里该整理的公司（``pending_companies``）。
     article_ids：只在这几篇里挑（research-process-new：刚抓进来的几篇），别的条件照旧。
     """
     if not company_ids or not source_ids:
         return []
-    only = f" AND v.article_id IS NOT NULL AND {_OCR_STALE}" if ocr_changed else ""
+    only = f" AND v.article_id IS NOT NULL AND {_ocr_stale(_SHORT_BODY)}" if ocr_changed else ""
     if article_ids is not None:
         only += " AND a.id = ANY(%s)"
     return conn.execute(
@@ -464,7 +479,7 @@ def view_companies(conn, source_ids: list[str]) -> list[dict]:
         JOIN articles a ON a.id = m.article_id
         JOIN companies c ON c.id = m.company_id
         WHERE a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN} AND c.asked_at IS NULL
-          AND {_OCR_CARRIES}
+          AND {_ocr_carries(_SHORT_BODY)}
         ORDER BY c.name_zh, c.id
         """,
         (source_ids,),
@@ -477,16 +492,20 @@ def view_companies(conn, source_ids: list[str]) -> list[dict]:
 def count_pending(conn, company_id: int, source_ids: list[str]) -> int:
     """还要整理的篇数。失败后在冷却期里的不算，它们要隔几天才会再试。"""
     row = conn.execute(
+        # 先只看索引里有的几列：正文短不短还不知道时，当它短也不用整理的（九成多）去掉。剩下的才去看正文。
         f"""
-        SELECT count(*) AS n
-        FROM article_mentions m
-        JOIN articles a ON a.id = m.article_id
-        LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
-        WHERE m.company_id = %s AND {_VIEW_DEPTH}
-          AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN}
-          AND {_STALE} AND {cooling_sql('views', 'a.id')}
+        WITH maybe AS MATERIALIZED (
+          SELECT m.article_id, {_pending_sql("false")} AS sure
+          FROM article_mentions m
+          JOIN articles a ON a.id = m.article_id
+          LEFT JOIN company_views v ON v.article_id = m.article_id AND v.company_id = m.company_id
+          WHERE m.company_id = %s AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL AND {_SHOWN}
+            AND {_pending_sql("true")} AND {cooling_sql('views', 'a.id')}
+        )
+        SELECT count(*) AS n FROM maybe
+        WHERE sure OR (SELECT {_SHORT_BODY} FROM articles a WHERE a.id = maybe.article_id)
         """,
-        (company_id, source_ids, PROMPT_VERSION),
+        (PROMPT_VERSION, company_id, source_ids, PROMPT_VERSION),
     ).fetchone()
     return int(row["n"])
 
@@ -826,29 +845,23 @@ def _verified_chunk(row: dict) -> int | None:
     return row.get("chunk_ord") if source_quote(row.get("chunk_body") or "", row.get("quote") or "") else None
 
 
-def verify_stored_quotes(conn, rows: list[dict], *, deep: bool = True) -> None:
+def verify_stored_quotes(conn, rows: list[dict]) -> None:
     """旧数据也从来源取字。错位的旧指针只撤销链接，查到别的原文块仍可展示原句。
 
-    deep=False 给每次打开都要算的公司页：只和这条连着的那一块比，不回读全文（苹果上千条判断，
-    逐篇回读整篇正文、逐字比对要十几秒）。主判断的原句对不上只撤链接、照旧显示（入库时已核过）；
-    同篇其他判断的原句对不上就不显示。deep=True 给 research-theses 这类批量命令。
+    给 research-theses 这类批量命令。公司页每次打开只和这条连着的那一块比（``timeline``、``details``），不回读全文：
+    主判断的原句对不上只撤链接、照旧显示（入库时已核过）；同篇其他判断的原句对不上就不显示。
     """
     pending: dict[int, list[tuple[dict, str]]] = {}
     for row in rows:
+        known: dict = {}
         for target in [row, *(row.get("angles") or [])]:
             quote = target.get("quote") or ""
-            matched = source_quote(row.get("chunk_body") or "", quote)
+            matched = source_quote(row.get("chunk_body") or "", quote, known)
             if target is row:
                 row["verified_chunk"] = row.get("chunk_ord") if matched else None
-            if not deep:
-                if target is not row:
-                    target["quote"] = matched
-                continue
             target["quote"] = matched
             if quote and not matched:
                 pending.setdefault(row["article_id"], []).append((target, quote))
-    if not deep:
-        return
 
     def verify(article_id: int, source: str) -> None:
         remaining = []
@@ -937,26 +950,31 @@ _MECHANISM_JOINS = f"""
                        (SELECT max(t.ord) - {TRANSLATION_ORD_BASE} + 1 FROM article_chunks t
                         WHERE t.article_id = c.article_id
                           AND t.ord >= {TRANSLATION_ORD_BASE} AND t.ord < {OCR_ORD_BASE}) AS nz
+                WHERE c.lang = '' AND own.score IS NULL OFFSET 0
             ) n
             JOIN chunk_mechanism cm ON cm.article_id = c.article_id AND cm.prompt_version = %s
              AND cm.ord BETWEEN {TRANSLATION_ORD_BASE} + c.ord * n.nz / n.ne
                             AND {TRANSLATION_ORD_BASE} + ((c.ord + 1) * n.nz + n.ne - 1) / n.ne - 1
             JOIN article_chunks z ON z.article_id = cm.article_id AND z.ord = cm.ord AND z.lang = 'zh'
              AND cm.chunk_hash = {chunk_hash_sql("z")}
-            WHERE c.lang = '' AND own.score IS NULL AND {current_chunk_sql("z", "a")}
+            WHERE {current_chunk_sql("z", "a")}
         ) tr ON true"""
 
 
 def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> list[dict]:
-    """这家公司全部下了判断的观点，按时间从旧到新标出态度变化，再按新到旧返回。"""
+    """这家公司全部下了判断的观点，按时间从旧到新标出态度变化，再按新到旧返回。
+
+    只带每条都用得上的几样。苹果、谷歌八百多条，一页摆得下几十条：理由、风险、同篇其他判断、原文的锚点由 ``details``
+    给摆出来的那几条补，标题在这里是库里原样的。
+    """
     rows = conn.execute(
         f"""
-        SELECT v.article_id, v.judgment, v.mechanism, v.stance, v.risks, v.falsifiers, v.metrics,
-               v.quote, v.angles, v.speaker, v.chunk_ord, c.anchor AS chunk_anchor, c.body AS chunk_body,
+        SELECT v.article_id, v.judgment, v.stance, v.quote, v.speaker, v.chunk_ord,
+               v.risks <> '[]' OR v.falsifiers <> '[]' AS doubts,
+               {_AS_WRITTEN} AS as_written, CASE WHEN {_AS_WRITTEN} THEN NULL ELSE c.body END AS chunk_body,
                coalesce(own.score, tr.score) AS mechanism_score,
                a.title, a.published_at, a.source_id, a.byline, a.raw_meta->>'create_time' AS clock_hint,
-               a.raw_meta->>'date_source' AS date_source, a.raw_meta->>'time_known' AS time_known,
-               left(a.body_text, 2000) AS body_text
+               a.raw_meta->>'date_source' AS date_source, a.raw_meta->>'time_known' AS time_known
         FROM company_views v
         JOIN articles a ON a.id = v.article_id
         LEFT JOIN article_chunks c ON c.article_id = v.article_id AND c.ord = v.chunk_ord AND c.lang IN ('', 'ocr')
@@ -966,52 +984,32 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
         """,
         (MECHANISM_VERSION, MECHANISM_VERSION, company_id, list(sources_by_id)),
     ).fetchall()
-    verify_stored_quotes(conn, rows, deep=False)
     items: list[dict] = []
     for row in rows:
-        source = sources_by_id.get(row["source_id"])
-        said_by = speakers.credit(row, source)
-        reason = _reason(row["mechanism"])
         stance = row["stance"] or ""
         moment, time_known = resolve_feed_instant(
             row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
             time_known=row["time_known"], zone=settings.display_timezone,
         )
-        risks, falsifiers, metrics = (
-            [speakers.in_name(one, said_by["author"]) for one in row[name] or []]
-            for name in ("risks", "falsifiers", "metrics"))
-        shown_date = format_date(moment, settings.display_timezone)
-        title = shorten_long_title(row["title"] or "", row.get("body_text") or "")
-        if repairs_source(row["source_id"], source.kind if source else "") and title_needs_repair(
-            title or "", row.get("body_text") or ""
-        ):
-            title = zsxq_display_title(
-                title or "", body=row.get("body_text") or "", when=shown_date, owners=source_owners(source)
-            )
+        # 原句和连着的那一块对不上（旧指针错位）的不给链接；那块的机制分说的也不是这句，算不知道。
+        chunk = row["chunk_ord"] if row["as_written"] and quote_ok(row["quote"]) else _verified_chunk(row)
         items.append(
             {
                 "article_id": row["article_id"],
-                "title": title,
-                **said_by,
-                "date": shown_date,
+                "title": row["title"] or "",
+                **speakers.credit(row, sources_by_id.get(row["source_id"])),
+                "date": format_date(moment, settings.display_timezone),
                 "published_at": moment,
                 "time_known": time_known,
-                "mechanism": speakers.in_name(reason, said_by["author"]),
                 "stance": stance,
                 "stance_label": STANCE_LABELS.get(stance, "") if stance != "neutral" else "",
                 "changed": False,
                 "previous_label": "",
-                "risks": risks,
-                "falsifiers": falsifiers,
-                "metrics": metrics,
                 "quote": row["quote"],
-                "angles": speakers.credit_angles(row.get("angles") or [], said_by),
-                "chunk": row["verified_chunk"],
-                "anchor": (row["chunk_anchor"] or "") if row["verified_chunk"] is not None else "",
-                "risky": bool(risks or falsifiers or stance in ("negative", "mixed")),
-                # 原句那一段讲没讲生意本身（chunk_mechanism 0、1、2），见 _MECHANISM_JOINS。不知道是 None；
-                # 原句和连着的那一块对不上（旧指针错位，上面也撤了链接）时，那块的分说的不是这句，也算不知道。
-                "mechanism_score": row.get("mechanism_score") if row["verified_chunk"] is not None else None,
+                "chunk": chunk,
+                "risky": bool(row["doubts"] or stance in ("negative", "mixed")),
+                # 原句那一段讲没讲生意本身（chunk_mechanism 0、1、2），见 _MECHANISM_JOINS。不知道是 None。
+                "mechanism_score": row["mechanism_score"] if chunk is not None else None,
             }
         )
     _mark_stance_changes(items)
@@ -1021,33 +1019,77 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
     return items
 
 
-def list_marks(conn, source_ids: list[str]) -> list[dict]:
-    """公司列表用：每条上了页面的判断属于哪家公司、什么态度、哪天发的。
+def details(conn, company_id: int, items: list[dict]) -> list[dict]:
+    """要摆出来的几条补上点开才看的：理由、风险、推翻条件、验证指标、同篇其他判断、原文的锚点。就地补，补过的不再查。
 
-    和公司页的时间线（timeline）同一套可见规则。每家公司最新的那条（newest）另带判断句，别的行判断句留空，
-    免得每开一次列表都把几千条判断的全文过一遍。按公司、再按新到旧排，没有日期的排在最后。
+    同篇其他判断的原句和连着的那一块对不上，就不显示那一句。
+    """
+    bare = [item for item in items if "angles" not in item]
+    if not bare:
+        return items
+    rows = conn.execute(
+        """
+        SELECT v.article_id, v.mechanism, v.risks, v.falsifiers, v.metrics, v.angles,
+               c.anchor, CASE WHEN v.angles <> '[]' THEN c.body END AS chunk_body
+        FROM company_views v
+        LEFT JOIN article_chunks c ON c.article_id = v.article_id AND c.ord = v.chunk_ord AND c.lang IN ('', 'ocr')
+        WHERE v.company_id = %s AND v.article_id = ANY(%s)
+        """,
+        (company_id, [item["article_id"] for item in bare]),
+    )
+    found = {row["article_id"]: row for row in rows}
+    for item in bare:
+        row = found[item["article_id"]]
+        known: dict = {}
+        for angle in row["angles"]:
+            angle["quote"] = source_quote(row["chunk_body"] or "", angle.get("quote") or "", known)
+        item.update(
+            mechanism=speakers.in_name(_reason(row["mechanism"]), item["author"]),
+            angles=speakers.credit_angles(row["angles"], item),
+            anchor=(row["anchor"] or "") if item["chunk"] is not None else "",
+            **{name: [speakers.in_name(one, item["author"]) for one in row[name] or []]
+               for name in ("risks", "falsifiers", "metrics")},
+        )
+    return items
+
+
+def list_marks(conn, source_ids: list[str], since: date, zone: str) -> tuple[list[dict], dict[int, dict]]:
+    """公司列表用：（每家公司每种态度、since 起每个月各几条判断, {公司: 最新的那条判断}）。
+
+    和公司页的时间线（timeline）同一套可见规则。since 以前和没有日期的合成一格，month 是空的。没有日期的排在最后，
+    一家公司的判断全没有日期时取编号最大的。
     """
     if not source_ids:
-        return []
-    return conn.execute(
+        return [], {}
+    counted = conn.execute(
         f"""
-        SELECT company_id, stance, published_at, source_id, article_id, newest, speaker, byline,
-               CASE WHEN newest THEN judgment ELSE '' END AS judgment
-        FROM (
-          SELECT v.company_id, v.stance, v.judgment, v.speaker,
-                 a.published_at, a.source_id, a.byline, a.id AS article_id,
-                 row_number() OVER (
-                   PARTITION BY v.company_id ORDER BY a.published_at DESC NULLS LAST, a.id DESC
-                 ) = 1 AS newest
-          FROM company_views v
-          JOIN articles a ON a.id = v.article_id
-          WHERE {REAL_VIEW_SQL} AND a.source_id = ANY(%s) AND a.duplicate_of IS NULL
-            AND {_SHOWN}
-        ) ranked
-        ORDER BY company_id, published_at DESC NULLS LAST, article_id DESC
+        SELECT v.company_id, v.stance,
+               CASE WHEN a.published_at >= %(since)s::timestamp AT TIME ZONE %(zone)s
+                    THEN date_trunc('month', a.published_at AT TIME ZONE %(zone)s)::date END AS month,
+               count(*) AS n,
+               max(ARRAY[(extract(epoch FROM coalesce(a.published_at, '0001-01-01')) * 1000000)::bigint, a.id])
+                 AS newest
+        FROM company_views v
+        JOIN articles a ON a.id = v.article_id
+        WHERE {REAL_VIEW_SQL} AND a.source_id = ANY(%(sources)s) AND a.duplicate_of IS NULL
+          AND {_SHOWN}
+        GROUP BY 1, 2, 3
         """,
-        (source_ids,),
+        {"since": since, "zone": zone, "sources": source_ids},
     ).fetchall()
+    newest: dict[int, list[int]] = {}
+    for row in counted:
+        newest[row["company_id"]] = max(newest.get(row["company_id"], row["newest"]), row["newest"])
+    latest = conn.execute(
+        """
+        SELECT v.company_id, v.judgment, v.speaker, a.published_at, a.source_id, a.byline
+        FROM unnest(%s::bigint[], %s::bigint[]) AS top (company_id, article_id)
+        JOIN company_views v USING (article_id, company_id)
+        JOIN articles a ON a.id = v.article_id
+        """,
+        (list(newest), [article_id for _at, article_id in newest.values()]),
+    )
+    return counted, {row["company_id"]: row for row in latest}
 
 
 # 接口 /api/v1/companies/{id}/views 的两个筛选。公司页 11-11 改版后不再放这两个按钮：
@@ -1277,7 +1319,7 @@ def gap_articles(conn, company_ids: list[int], source_ids: list[str], limit: int
           AND {_SHOWN}
           AND (
             m.depth <> 'passing'
-            OR {_OCR_CARRIES}
+            OR {_ocr_carries(_SHORT_BODY)}
             OR EXISTS (SELECT 1 FROM articles dup WHERE dup.duplicate_of = a.id)
           )
           {id_clause}

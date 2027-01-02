@@ -140,7 +140,12 @@ def title_parts(title: str) -> tuple[str, tuple[int, ...]] | None:
     """「泡泡玛特2025年全年业绩公告」→（泡泡玛特, (2025,)）：是哪家的、哪一年的。标题是 notices 按报告期统一写的。
     「微软2027财年第一季度报告（截至2026年9月）」两个年份都算，问 2026 年、问 2027 财年的都找得到。"""
     match = _TITLE.match(title or "")
-    return (match["company"], tuple(dict.fromkeys(map(int, _YEAR.findall(title))))) if match else None
+    return (match["company"], title_years(title)) if match else None
+
+
+def title_years(title: str) -> tuple[int, ...]:
+    """标题上写的年份，照先后。公司名在前，开头就是数的不算。"""
+    return tuple(dict.fromkeys(map(int, _YEAR.findall(title)))) if _YEAR.search(title, 1) else ()
 
 
 def series(title: str) -> tuple[str, str] | None:

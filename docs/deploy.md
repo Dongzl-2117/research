@@ -71,10 +71,10 @@ curl -s -o /dev/null -D - -w 'total %{time_total}s\n' 'https://investment.zldong
 
 总耗时减去 `dur` 就是路上的时间（Cloudflare Tunnel 到 Mac mini 再回来）。检索在服务器上花多少、改过哪些，见 [retrieval.md](retrieval.md)「检索页提速（2026-11-11）」。
 
-`dur` 大的，看是哪一步：`tools/search_timing.py` 照搜索页的办法搜一遍，列出每条 SQL 花了多久、是哪个函数发的，最慢的附执行计划。只读，不调模型，在 Mac mini 上跑：
+`dur` 大的，看是哪一步：`tools/page_timing.py` 照网站的办法把一页做几遍，列出每条 SQL 花了多久、是哪个函数发的，最慢的附执行计划（别的页面也能量，见 [speed.md](speed.md)）。只读，不调模型，在 Mac mini 上跑：
 
 ```bash
-curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/search_timing.py | docker compose exec -T app python - 广告 'Costco 商业模式'
+curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/page_timing.py | docker compose exec -T app python - '/search?q=广告' '/search?q=Costco 商业模式' --first --plans 3
 ```
 
 ## 页面传得慢（2026-11-14）

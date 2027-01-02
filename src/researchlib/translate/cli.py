@@ -40,7 +40,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 
 from researchlib.config import Settings
-from researchlib.db import connect, ensure_search_session, prepare
+from researchlib.db import connect, prepare
 from researchlib.deepseek import deepseek_peak_until
 from researchlib.health import deploy_waiting
 from researchlib.llm_provider import PROVIDER_DEEPSEEK, PROVIDER_GROK, deepseek_api_key, llm_provider
@@ -204,7 +204,6 @@ def _open_worker(settings: Settings):
     """再开一条连接给第二个起的 worker，检索切词设置和 prepare 那条一样（译文切块进检索要用）。"""
     conn = connect(settings)
     try:
-        ensure_search_session(conn)
         conn.commit()
     except Exception:
         conn.close()

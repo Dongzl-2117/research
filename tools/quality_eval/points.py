@@ -108,13 +108,12 @@ def run_local() -> None:
 
     from researchlib import retrieval
     from researchlib.config import Settings
-    from researchlib.db import connect, ensure_search_session
+    from researchlib.db import connect
     from researchlib.sources import enabled_sources, load_sources
     from researchlib.web.queries import Scope
 
     settings = Settings.from_env()
     conn = connect(settings)
-    ensure_search_session(conn)
     sources = enabled_sources(load_sources(settings.sources_path))
     scope = Scope(source_ids=[s.id for s in sources])
     original_params = retrieval.ScoreParameters

@@ -6,7 +6,7 @@ from researchlib.chunks import OCR_ORD_BASE, replace_ocr_chunks
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.sources import load_sources
-from researchlib.views import timeline
+from researchlib.views import details, timeline
 
 QUOTE = "合成公司的组织优势需要持续经营和完善供应链才能转化为利润。"
 REMOVED = "合成促销卡片已经失效，不属于正文中的投资判断。"
@@ -50,13 +50,13 @@ def test_rechunk_relocates_quote_and_clears_removed_reference(conn, settings, mo
         "SELECT company_id, chunk_ord FROM company_views WHERE article_id = %s", (article_id,),
     ).fetchall()}
     assert references == {company_ids[0]: OCR_ORD_BASE, company_ids[1]: None, company_ids[2]: 0}
-    items = timeline(conn, company_ids[0], {source.id: source}, settings)
+    items = details(conn, company_ids[0], timeline(conn, company_ids[0], {source.id: source}, settings))
     assert items[0]["quote"] == QUOTE
     assert items[0]["chunk"] == OCR_ORD_BASE and items[0]["anchor"] == "img-bbbbbbbbbbbb"
     # 已经发生过错号的旧观点也不能读出邻图。读取只撤掉定位，不改观点和库内旧号。
     conn.execute("UPDATE company_views SET chunk_ord = %s WHERE article_id = %s AND company_id = %s",
                  (OCR_ORD_BASE + 1, article_id, company_ids[0]))
-    items = timeline(conn, company_ids[0], {source.id: source}, settings)
+    items = details(conn, company_ids[0], timeline(conn, company_ids[0], {source.id: source}, settings))
     assert items[0]["quote"] == QUOTE and items[0]["chunk"] is None and items[0]["anchor"] == ""
     assert replace_ocr_chunks(conn, article_id) == 2
     assert timeline(conn, company_ids[0], {source.id: source}, settings)[0]["chunk"] == OCR_ORD_BASE
