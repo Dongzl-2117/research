@@ -312,13 +312,13 @@ def test_the_website_keeps_trying_while_search_is_paused(monkeypatch):
             raise SystemExit
 
     monkeypatch.setattr(web_app.time, "sleep", nap)
-    for name in ("keep_warm", "keep_coverage_fresh", "recover"):
+    for name in ("keep_in_memory", "keep_warm", "keep_coverage_fresh", "recover"):
         monkeypatch.setattr(embeddings, name, lambda *_args, name=name: done.append(name))
     with pytest.raises(SystemExit):
         web_app._embedding_upkeep(None)
-    # 保温、重数块数一分钟一次，恢复几秒试一次。
-    assert done[:4] == ["keep_warm", "keep_coverage_fresh", "歇 5 秒", "recover"]
-    assert done.count("keep_warm") == 2 and done[:26].count("recover") == 12
+    # 留住索引、保温、重数块数一分钟一次，恢复几秒试一次。
+    assert done[:5] == ["keep_in_memory", "keep_warm", "keep_coverage_fresh", "歇 5 秒", "recover"]
+    assert done.count("keep_warm") == 2 and done[:27].count("recover") == 12
 
 
 def test_an_answer_looks_again_when_the_service_dropped_out_midway(query_embedders, monkeypatch):

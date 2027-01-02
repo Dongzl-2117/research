@@ -116,6 +116,8 @@ class _State:
         self.counting: set[str] = set()
         # 网站进程上一次定时重数块数的时刻（keep_coverage_fresh）。
         self.coverage_counted = float("-inf")
+        # 上一次把向量索引装进数据库内存的时刻（keep_in_memory）。
+        self.loaded = float("-inf")
         # use_embedder 换上的函数不被 configure 覆盖（测试里每开一条连接都会 configure 一次）。
         self.pinned = False
         self.lock = threading.Lock()
@@ -890,6 +892,44 @@ def keep_coverage_fresh(open_conn: Callable[[], psycopg.Connection]) -> bool:
     with _state.lock:
         _state.coverage[key] = (value, time.monotonic())
     return True
+
+
+# 每次找近邻都要翻的：向量索引一次翻上万页，散在 1.1 GB 里；再到表里取这一块是哪篇的。先装前一个。
+RESIDENT = ("chunk_embeddings_hnsw_idx", "chunk_embeddings")
+RESIDENT_EVERY_S = 300.0
+# 最多占数据库内存（shared_buffers）的几成，留一些给别的表。
+RESIDENT_SHARE = 0.9
+
+
+def keep_in_memory(open_conn: Callable[[], psycopg.Connection]) -> list[str]:
+    """网站每分钟调一次，隔 RESIDENT_EVERY_S 把向量索引和向量表整个读一遍，让它们一直留在数据库自己的内存里。
+    返回装了哪几样。
+
+    找一次近邻，都在内存里约 30 毫秒；被别的表挤掉一部分、或者数据库刚重启，210 毫秒，最慢 600（01-02 在正式库量）。
+    已经在内存里的只是记一次「刚用过」，两样一共两百多毫秒。放不下的不装：装进去也是互相挤。没装 pgvector、账号没权限
+    加扩展的不做，照旧能搜。
+    """
+    with _state.lock:
+        now = time.monotonic()
+        if _state.embedder is None or now - _state.loaded < RESIDENT_EVERY_S:
+            return []
+        _state.loaded = now
+    with open_conn() as conn:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS pg_prewarm")
+        room = RESIDENT_SHARE * conn.execute(
+            "SELECT pg_size_bytes(current_setting('shared_buffers')) AS n").fetchone()["n"]
+        held = []
+        for name in RESIDENT:
+            size = conn.execute("SELECT pg_relation_size(to_regclass(%s)) AS n", (name,)).fetchone()["n"]
+            if size is None:
+                continue
+            if size > room:
+                logger.warning("数据库内存放不下 %s（%d MB），搜索会慢一些：把 shared_buffers 调大", name, size >> 20)
+                continue
+            conn.execute("SELECT pg_prewarm(%s::regclass)", (name,))
+            room -= size
+            held.append(name)
+    return held
 
 
 def status_note(conn, *, missed: bool = False) -> str:

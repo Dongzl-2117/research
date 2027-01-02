@@ -74,7 +74,8 @@ async def lifespan(app: FastAPI):
 
 
 def _embedding_upkeep(settings: Settings) -> None:
-    """启动时做一次，之后每分钟看一次，三件事：
+    """启动时做一次，之后每分钟看一次，四件事：
+    - 向量索引留在数据库的内存里（见 keep_in_memory）：数据库一重启内存就空了，搜新词要从盘上一页一页读。
     - 本机 Ollama 闲置 5 分钟就卸下向量模型，之后的第一次搜索要等它重新加载几秒。隔一阵子没用过就算一个很短的
       向量（上线后的第一次搜索也不用等）。云端的向量服务不做（见 keep_warm）。
     - 检索页「向量还没算完」那句的块数隔五分钟重数一遍，好久没人搜以后第一个人看到的也是新数（见 keep_coverage_fresh）。
@@ -83,6 +84,10 @@ def _embedding_upkeep(settings: Settings) -> None:
     """
     rerank.begin("开市客为什么赚钱", ["利润几乎全在会员费里。"])()
     while True:
+        try:
+            embeddings.keep_in_memory(lambda: connect(settings))
+        except Exception as exc:  # 没装进去照旧能搜，慢一些
+            logger.warning("向量索引没能装进数据库内存：%s", exc)
         try:
             embeddings.keep_warm()
         except Exception:  # 保温出错不影响网站
