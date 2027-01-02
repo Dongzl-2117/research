@@ -109,6 +109,15 @@ def test_a_piece_never_stops_at_a_colon():
     assert cut.text.endswith("机器坏了自己修。")
 
 
+def test_a_piece_is_not_led_back_into_the_title_of_another_article():
+    """「但这个季度」前面是括号里贴的别的文章的标题：从「但」摆起，不带那半个括号。"""
+    text = ("不知道还有没有人在看隔壁的白云洗衣（参考：\n白云洗衣涨了一倍：靠补贴撑着，长不了\n）。\n"
+            "但这个季度，青石洗衣一家店只剩下 2 万元，离去年的 8 万元还很远，三年里都未必回得去。\n"
+            "隔壁也不会关店，它还要接着补贴。")
+    [cut] = arrange.settle(_reply(("利润", [_pick(3, 3, 4)])), _pages(_item(3, text))).cuts
+    assert cut.text.startswith("但这个季度，青石洗衣")
+
+
 def test_a_piece_that_stops_short_of_its_own_key_is_stretched_to_reach_it():
     """画线的半句是从选中的几句里抄的，不在里面就是编号数错了。"""
     def cut(text, first, last, key):

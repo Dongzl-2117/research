@@ -63,7 +63,8 @@ _SKIPPED = re.compile(r"^(?:#|!\[|\||-{3,}|```)")
 _SENTENCE = re.compile(r"[。！？!?；\n]|\.\s")
 _HAN = re.compile(r"[一-鿿]")
 # 判断里写的「作者」两个字。创作者、合作者、工作者、制作者是另外的词；「结合作者的看法」里还是作者。
-_THE_AUTHOR = re.compile(r"(?<![创工制写操协著])(?<!(?<!结)合)作者")
+# 「重仓的作者」「第一作者」「The Verge作者」「文章作者」说的是别人，不换。
+_THE_AUTHOR = re.compile(r"(?<![创工制写操协著的原A-Za-z])(?<!(?<!结)合)(?<!第一)(?<!文章)作者(?!们)")
 _SHORT = re.compile(r"[A-Z]{2,4}")
 # 像是人名：两到四个汉字，几个大写开头的词，几个大写字母。「他的逻辑很直接」「结论是」长一些，或者以「是」「说」收尾。
 _LIKE_A_NAME = re.compile(rf"[一-鿿]{{1,3}}[^\W\d_是说到为在有看]|{_WORD}(?:\s+{_WORD})+|[A-Z]{{2,4}}")
@@ -336,7 +337,8 @@ def unmarked(text: str, said: Sequence[tuple[str, str]], *, keep: bool = True) -
 
 
 def in_name(text: str, name: str) -> str:
-    """判断里写的「作者」换成说话的人：抽的时候不知道是采访，受访的人也写成了「作者认为」。「创作者」这种词不动。"""
+    """判断里写的「作者」换成说这句话的人，受访的人也一样：抽的时候不知道是采访，都写成了「作者认为」。「创作者」这种
+    词不动。只在显示时换，库里照旧。"""
     def put(match: re.Match) -> str:
         if _HAN.search(name):
             return name
@@ -355,7 +357,8 @@ def credit(row: dict, source: Source | None) -> dict:
     column, speaker = row.get("byline") or "", row.get("speaker") or ""
     own = column or (source.author if source else row["source_id"])
     if not speaker:
-        return {"author": own, "via": "", "judgment": row["judgment"], "column": column}
+        return {"author": own, "via": "", "judgment": in_name(row["judgment"], own) if source else row["judgment"],
+                "column": column}
     return {"author": speaker, "via": own, "judgment": in_name(row["judgment"], speaker), "column": column}
 
 
@@ -365,8 +368,10 @@ def credit_angles(angles: list[dict], said_by: dict) -> list[dict]:
         speaker = angle.get("speaker", said_by["author"] if said_by["via"] else "")
         if "speaker" in angle:
             angle["said_by"] = speaker or said_by["via"] or said_by["author"]
-        if speaker:
-            angle["judgment"] = in_name(angle.get("judgment") or "", speaker)
+        who = speaker or angle.get("said_by") or said_by["author"]
+        for key in ("judgment", "mechanism"):
+            if angle.get(key):
+                angle[key] = in_name(angle[key], who)
     return angles
 
 

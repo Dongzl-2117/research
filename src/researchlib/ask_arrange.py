@@ -383,8 +383,10 @@ def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
     for _ in range(CARRY):
         if not first or not _hangs(page, first) or page.size(first - 1, last) > CUT_MOST:
             break
+        if _stray(page, first - 1):
+            break
         first -= 1
-    if first and _hangs(page, first):
+    if first and _hangs(page, first) and not _stray(page, first - 1):
         # 前面的带不下：从后面读得通的那一句起，画线的那半句留着。
         first = next((at for at in range(first + 1, marked[0] + 1) if not _hangs(page, at)), first)
     while page.size(first, last) < CUT_LEAST and last + 1 < count:
@@ -412,6 +414,15 @@ def _fitted(number: int, page: Page, first: int, last: int, key: str) -> Cut:
 def _hangs(page: Page, index: int) -> bool:
     """从这一句开始摆，看不懂在说谁：接着上一句说的，或者长句子断开的后半截。"""
     return readable.leans(page.sentence(index)) or _unfinished(page, index - 1)
+
+
+def _stray(page: Page, index: int) -> bool:
+    """括号里贴的别的文章的标题，只剩后半个括号：「（参考：」在上一行，这一行是标题和「）」。
+
+    往前带到它，这一处就从一个不相干的标题开头：美团和京东放在一起比 #180 摆成了「暴涨100%的顺丰同城：……）。」。
+    """
+    line = page.sentence(index)
+    return any(line.count(close) > line.count(left) for left, close in ("（）", "()"))
 
 
 def _open(page: Page, index: int) -> bool:

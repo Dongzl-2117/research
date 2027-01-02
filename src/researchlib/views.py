@@ -977,8 +977,8 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
             row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
             time_known=row["time_known"], zone=settings.display_timezone,
         )
-        risks = list(row["risks"] or [])
-        falsifiers = list(row["falsifiers"] or [])
+        risks, falsifiers = (
+            [speakers.in_name(one, said_by["author"]) for one in row[name] or []] for name in ("risks", "falsifiers"))
         shown_date = format_date(moment, settings.display_timezone)
         title = shorten_long_title(row["title"] or "", row.get("body_text") or "")
         if repairs_source(row["source_id"], source.kind if source else "") and title_needs_repair(
@@ -995,7 +995,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
                 "date": shown_date,
                 "published_at": moment,
                 "time_known": time_known,
-                "mechanism": speakers.in_name(reason, row["speaker"]) if row["speaker"] else reason,
+                "mechanism": speakers.in_name(reason, said_by["author"]),
                 "stance": stance,
                 "stance_label": STANCE_LABELS.get(stance, "") if stance != "neutral" else "",
                 "changed": False,

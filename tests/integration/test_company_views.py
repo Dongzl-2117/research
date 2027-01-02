@@ -131,9 +131,9 @@ def test_timeline_on_company_page(conn, settings, monkeypatch):
         base = f"/companies/{company['id']}"
         # 概览：这位作者怎么看，最近的判断不用翻页就在。三页的标签上写着判断有几条。
         overview = client.get(base).text
-        assert "各位作者怎么看" in overview and "腾讯的广告还有提价空间" in overview
+        assert "作者观点" in overview and "腾讯的广告还有提价空间" in overview
         # 往原文去的几条路在最后。
-        assert overview.index("各位作者怎么看") < overview.index('id="sources"') < overview.index("按框架搜")
+        assert overview.index("作者观点") < overview.index('id="sources"') < overview.index("按框架搜")
         assert 'id="views"' not in overview and 'class="company-articles"' not in overview
         assert f'href="{base}?tab=views"' in overview and f'href="{base}?tab=articles"' in overview
         # 判断一页：一条一行，点开有理由和推翻条件，「原文」落到那一段。
