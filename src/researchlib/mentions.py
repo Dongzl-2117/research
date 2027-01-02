@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import NamedTuple
 
+import numpy as np
+
 from researchlib.filings import is_official
 from researchlib.textutil import markdown_to_text, split_frontmatter, split_markdown_sections, strip_duplicate_title
 
@@ -252,6 +254,7 @@ class WholeWords:
         word = f"(?:[A-Za-z0-9]++|[{others}])" if others else "[A-Za-z0-9]++"
         rest = f"[^A-Za-z0-9{others}]*+"
         self._match = re.compile(f"{rest}(?:(?!{name}){word}{rest})*+({name})").match
+        self.starts = Starts(words, re.compile(name), whole=True)
 
     def spans(self, text: str) -> Iterator[tuple[int, int]]:
         found = self._match(text)
@@ -260,12 +263,91 @@ class WholeWords:
             found = self._match(text, found.end())
 
 
+class Letters:
+    """一长串文字摊成数组：每个字的编号，和一串串字母、数字从哪里开头。几组名字都在它里面找，只摊一次。"""
+
+    def __init__(self, text: str):
+        self.text = text
+        codes = np.frombuffer(text.encode("utf-32-le", "surrogatepass"), dtype=np.uint32)
+        # 末尾垫几个空的，好往后看几个字。
+        self.codes = np.zeros(len(codes) + Starts.AHEAD, np.uint16)
+        np.minimum(codes, 0xFFFF, out=self.codes[: len(codes)], casting="unsafe")
+        self.length = len(codes)
+
+    @cached_property
+    def words(self) -> np.ndarray:
+        inside = _ALNUM_TABLE.take(self.codes[: self.length])
+        begins = inside.copy()
+        begins[1:] &= ~inside[:-1]
+        return np.flatnonzero(begins)
+
+    @cached_property
+    def lowered(self) -> Letters | None:
+        """转成小写的同一串。极少数字转小写会变长（İ），位置对不上，是 None。"""
+        lowered = self.text.lower()
+        return Letters(lowered) if len(lowered) == len(self.text) else None
+
+
+_ALNUM_TABLE = np.zeros(0x10000, dtype=bool)
+_ALNUM_TABLE[[ord(char) for char in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"]] = True
+
+
+class Starts:
+    """一组名字在很长的文字里写在哪几处，和正则从头找到尾一样：从左到右，同一位置取最长，不重叠。
+
+    正则一个字一个字地试，一次搜索两千段、一百二十万字，光认公司名就要十分之一秒。这里先拿每个位置的头几个字整串查表，
+    一次算完，查得到的那百分之一才用正则核一遍。
+    """
+
+    AHEAD = 4  # 看头四个字，名字不到四个字的看整个名字
+
+    def __init__(self, names: set[str], name: re.Pattern, *, whole: bool):
+        self._name, self._whole = name.match, whole
+        self._first = np.zeros(0x10000, dtype=bool)
+        self._odd = np.zeros(0x10000, dtype=bool)  # 整个词的名字里，不用字母、数字开头的那几个字（「Éclair」）
+        # 头几个字合成一个 16 位的编号，长短分开记。两串字撞到一个编号上只是多核一处。
+        self._heads = [(size, np.zeros(0x10000, dtype=bool)) for size in range(1, self.AHEAD + 1)]
+        for text in names:
+            letters = Letters(text[: self.AHEAD])
+            self._first[letters.codes[0]] = True
+            self._odd[letters.codes[0]] = not _ALNUM_TABLE[letters.codes[0]]
+            *_, mixed = zip(range(letters.length), self._mixed(letters.codes, np.zeros(1, np.intp)), strict=False)
+            self._heads[letters.length - 1][1][mixed[1]] = True
+        self._heads = [(size, heads) for size, heads in self._heads if heads.any()]
+
+    @classmethod
+    def _mixed(cls, codes: np.ndarray, places: np.ndarray) -> Iterator[np.ndarray]:
+        """这几个位置的头一个字、头两个字……头四个字的编号。"""
+        mixed = np.zeros(len(places), np.uint16)
+        for ahead in range(cls.AHEAD):
+            mixed = (mixed ^ codes[places + ahead]) * np.uint16(40503)
+            yield mixed
+
+    def spans(self, letters: Letters) -> Iterator[tuple[int, int]]:
+        codes, text, name = letters.codes, letters.text, self._name
+        if self._whole:
+            places = letters.words[self._first.take(codes.take(letters.words))]
+            if self._odd.any():
+                places = np.union1d(places, np.flatnonzero(self._odd.take(codes[: letters.length])))
+        else:
+            places = np.flatnonzero(self._first.take(codes[: letters.length]))
+        mixed, known = list(self._mixed(codes, places)), np.zeros(len(places), dtype=bool)
+        for size, heads in self._heads:
+            known |= heads.take(mixed[size - 1])
+        end = 0
+        for place in places[known].tolist():
+            if place >= end and (found := name(text, place)) is not None:
+                end = found.end()
+                yield place, end
+
+
 class NameFinder:
     """在一段文字里找几组名字写在哪几处，同一位置取最长：中文按字面，英文要整个词，写法短的区分大小写。"""
 
     def __init__(self, chinese: Iterable[str], folded: Iterable[str], sensitive: Iterable[str]):
         chinese, folded, sensitive = set(chinese), set(folded), set(sensitive)
         self._chinese = re.compile(trie_regex(chinese)) if chinese else None
+        self._chinese_starts = Starts(chinese, self._chinese, whole=False) if chinese else None
         # 不分大小写的名字按小写比（正文先转小写），比 IGNORECASE 快得多。
         self._folded = WholeWords({text.lower() for text in folded}) if folded else None
         self._sensitive = WholeWords(sensitive) if sensitive else None
@@ -288,6 +370,15 @@ class NameFinder:
 
     def sensitive(self, text: str) -> Iterator[tuple[int, int]]:
         return self._sensitive.spans(text) if self._sensitive is not None else iter(())
+
+    def at_once(self, letters: Letters) -> tuple[Iterator[tuple[int, int]], ...]:
+        """很长的一串文字里（中文、不分大小写的、分大小写的）各写在哪几处，和上面三个一样。"""
+        lowered = letters.lowered if self._folded is not None else None
+        return (
+            self._chinese_starts.spans(letters) if self._chinese_starts is not None else iter(()),
+            self._folded.starts.spans(lowered) if lowered is not None else self.folded(letters.text),
+            self._sensitive.starts.spans(letters) if self._sensitive is not None else iter(()),
+        )
 
 
 def company_rules(company: Mapping) -> dict:
@@ -322,6 +413,11 @@ class Exclusion:
         self._pattern = re.compile("|".join(f"(?:{item})" for item in patterns))
         longest = re._parser.parse(self._pattern.pattern).getwidth()[1]
         self._reach = min(longest, self.OPEN_ENDED)
+        # 写法里用到的字；有「任意一个字」「除了某字」「从 a 到 z」这种的，什么字都可能，记 None。
+        written = self._pattern.pattern
+        self._letters = None if re.search(r"(?<!\\)\.|\\[a-rt-zA-Z]|\[\^|\[[^]]*\w-|\(\?<?[^:!=<]", written) else {
+            *written, *(" \t\n\r\f\v\u3000\xa0" if "\\s" in written else "")}
+        self._alone: dict[str, bool] = {}
 
     @classmethod
     def of(cls, company: Mapping) -> Exclusion | None:
@@ -329,9 +425,21 @@ class Exclusion:
         patterns = [str(item) for item in company_rules(company).get("exclude") or [] if str(item).strip()]
         return cls(patterns) if patterns else None
 
+    def may_cover(self, name: str) -> bool:
+        """这个名字会不会落在哪一种写法里。排除的都是「烟台苹果」，写成「iPhone」的用不着核。"""
+        return self._letters is None or all({char, char.lower(), char.upper()} & self._letters for char in name)
+
     def covers(self, text: str, start: int, end: int) -> bool:
         """text[start:end] 这个名字整个落在排除写法里才不算：「烟台苹果」里的「苹果」不算，「很多字节跳动」里的
         「字节跳动」照算。多看几个字，给写法末尾「后面不能是什么」留着。"""
+        letters = self._letters
+        if letters is not None and text[start - 1 : start] not in letters and text[end : end + 1] not in letters:
+            # 紧挨着的两个字哪种写法里都没有，只有单凭名字自己就算排除的才可能。
+            name = text[start:end]
+            if name not in self._alone:
+                self._alone[name] = self._pattern.fullmatch(name) is not None
+            if not self._alone[name]:
+                return False
         return any(
             match.start() <= start and end <= match.end()
             for match in self._pattern.finditer(text, max(start - self._reach, 0), end + self._reach + 8)

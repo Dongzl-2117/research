@@ -26,7 +26,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property, partial, reduce
-from itertools import chain, islice, pairwise, tee
+from itertools import accumulate, chain, islice, pairwise, tee
 from operator import itemgetter
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
@@ -126,6 +126,7 @@ from researchlib.mentions import (
     CompanyMatcher,
     CompanyRows,
     Exclusion,
+    Letters,
     NameFinder,
     company_rules,
     iter_alias_specs,
@@ -3757,44 +3758,49 @@ class FocusMatcher:
     """
 
     def __init__(self, companies: list[dict]):
-        self._lookup: dict[str, int] = {}
+        # 名字 → 哪家公司，和它的排除写法（「烟台苹果」「中美的」里的命中不算，和 CompanyMatcher 同一套）。
+        self._lookup: dict[str, tuple[int, Exclusion | None]] = {}
         chinese: list[str] = []
         folded: list[str] = []
         sensitive: list[str] = []
-        # 和 CompanyMatcher 同一套排除写法：「烟台苹果」「中美的」里的命中不算。
-        self._exclude = {
-            int(company["id"]): exclusion for company in companies if (exclusion := Exclusion.of(company)) is not None
-        }
         for company in companies:
+            exclude = Exclusion.of(company)
             for text, casefold in iter_alias_specs(company):
-                if _is_cjk(text):
-                    chinese.append(text)
-                    self._lookup[text] = int(company["id"])
-                elif casefold:
-                    folded.append(text)
-                    self._lookup[text.casefold()] = int(company["id"])
-                else:
-                    sensitive.append(text)
-                    self._lookup[text] = int(company["id"])
+                (chinese if _is_cjk(text) else folded if casefold else sensitive).append(text)
+                key = text.casefold() if casefold and not _is_cjk(text) else text
+                able = exclude if exclude is not None and exclude.may_cover(text) else None
+                self._lookup[key] = int(company["id"]), able
         self._names = NameFinder(chinese, folded, sensitive)
 
-    def _hits(self, text: str) -> Iterator[tuple[int, int, int | None]]:
-        for start, end in self._names.chinese(text):
-            yield start, end, self._lookup.get(text[start:end])
-        for start, end in self._names.folded(text):
-            yield start, end, self._lookup.get(text[start:end].casefold())
-        for start, end in self._names.sensitive(text):
-            yield start, end, self._lookup.get(text[start:end])
-
     def count(self, text: str) -> dict[int, int]:
-        counts: dict[int, int] = {}
-        for start, end, company_id in self._hits(text):
-            if company_id is None:
-                continue
-            exclude = self._exclude.get(company_id)
-            if exclude is None or not exclude.covers(text, start, end):
-                counts[company_id] = counts.get(company_id, 0) + 1
-        return counts
+        """text 里写到哪几家公司、各几次。"""
+        found = self._names.chinese(text), self._names.folded(text), self._names.sensitive(text)
+        return self._tally([text], text, found)[0]
+
+    def counts(self, texts: Sequence[str], joined: Letters) -> list[dict[int, int]]:
+        """几千段各数一遍，和逐段 count 一样。joined 是这几千段用换行接成的一长串（名字里没有换行，不会有一处跨着
+        两段）：一次找完，再按位置分回各段。"""
+        return self._tally(texts, joined.text, self._names.at_once(joined))
+
+    def _tally(
+        self, texts: Sequence[str], joined: str, found: tuple[Iterator[tuple[int, int]], ...],
+    ) -> list[dict[int, int]]:
+        out: list[dict[int, int]] = [{} for _ in texts]
+        ends = list(accumulate(len(text) + 1 for text in texts))
+        lookup = self._lookup.get
+        for spans, read_as in zip(found, (str, str.casefold, str), strict=True):
+            row, begin, stop = -1, 0, 0
+            for start, end in spans:
+                while start >= stop:
+                    row, begin, stop = row + 1, stop, ends[row + 1]
+                known = lookup(read_as(joined[start:end]))
+                if known is None:
+                    continue
+                company_id, exclude = known
+                if exclude is None or not exclude.covers(texts[row], start - begin, end - begin):
+                    counts = out[row]
+                    counts[company_id] = counts.get(company_id, 0) + 1
+        return out
 
 
 _matcher_cache: dict[tuple, object] = {}
@@ -4108,10 +4114,13 @@ def score_rows(
     things = [form.casefold() for _weight, forms in said for form in forms]
     passages: list[Passage] = []
     multipliers: list[float] = []
-    for row in rows:
+    texts = [(row.get("heading") or "") + "\n" + (row.get("body") or "") for row in rows]
+    joined = Letters("\n".join(texts) if matcher is not None else "")
+    asked_in = matcher.counts(texts, joined) if matcher is not None else [{} for _ in rows]
+    written_in = others_matcher.counts(texts, joined) if others_matcher is not None else [{} for _ in rows]
+    for row, text, company_hits, every in zip(rows, texts, asked_in, written_in, strict=True):
         heading = row.get("heading") or ""
         body = row.get("body") or ""
-        text = heading + "\n" + body
         lowered = text.lower()
         if any(_count(text, lowered, word) for word in query.excludes):
             continue
@@ -4119,7 +4128,6 @@ def score_rows(
             continue
         dl = max(len(text), 1)
         norm = params.k1 * (1 - params.b + params.b * dl / max(avgdl, 1))
-        company_hits = matcher.count(text) if matcher is not None else {}
         title = row.get("title") or ""
         title_lowered = title.lower()
         if title not in headlines:
@@ -4143,7 +4151,7 @@ def score_rows(
         # 标题列了好几家（「聊茅台、拼多多、苹果」），这一段写的是其中别的一家：标题里那个名字说的不是这一段。
         elsewhere = bool(
             title_companies and not any(company_hits.values()) and len(titled.get(row["article_id"], ())) > 1
-            and titled[row["article_id"]].difference(focus_ids).intersection(others_matcher.count(text))
+            and titled[row["article_id"]].difference(focus_ids).intersection(every)
         )
         if elsewhere:
             title_companies = {}
@@ -4247,7 +4255,7 @@ def score_rows(
                 score *= (1.15, 1.1, 1.05, 0.7)[best]
                 if others_matcher is not None:
                     anchor *= focus_share_factor(
-                        hits, others_matcher.count(text), focus_ids,
+                        hits, every, focus_ids,
                         titled=titled[row["article_id"]], compared=compared,
                     )
         elif query.overview:
