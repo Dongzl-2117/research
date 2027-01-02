@@ -194,6 +194,32 @@ def test_vector_count_is_kept_fresh_without_anyone_searching(conn, settings):
     assert opened == [1, 1]
 
 
+def test_the_vector_index_stays_in_the_memory_of_the_database(conn, settings, monkeypatch, caplog):
+    """01-02：数据库重启后内存是空的，没搜过的词找近邻要从盘上读，30 毫秒的事用了 210 到 1,200。"""
+    if embeddings.column_type(conn) is None:
+        pytest.skip("测试库没有 pgvector")
+    opened: list[int] = []
+
+    def open_conn():
+        opened.append(1)
+        return connect(settings)
+
+    monkeypatch.setattr(embeddings._state, "loaded", float("-inf"))
+    assert embeddings.keep_in_memory(open_conn) == [] and opened == []  # 没开语义检索：不装
+    embeddings.use_embedder(lambda texts: [[1.0] + [0.0] * (embeddings.DIM - 1) for _ in texts])
+    try:
+        _store(conn, settings, FANGWEI, [_doc("fee", "开市客笔记", "Costco 靠会员费赚钱，商品几乎不赚毛利。")])
+        assert embeddings.keep_in_memory(open_conn) == ["chunk_embeddings_hnsw_idx", "chunk_embeddings"]
+        assert embeddings.keep_in_memory(open_conn) == [] and opened == [1]  # 五分钟内不再装
+        # 放不下的不装，日志里说一声。
+        embeddings._state.loaded = float("-inf")
+        monkeypatch.setattr(embeddings, "RESIDENT_SHARE", 0.0)
+        assert embeddings.keep_in_memory(open_conn) == []
+        assert "数据库内存放不下 chunk_embeddings_hnsw_idx" in caplog.text
+    finally:
+        embeddings.use_embedder(None)
+
+
 def test_sample_banner_needs_every_article_to_be_a_sample(conn):
     from researchlib.web.queries import sample_state
 
