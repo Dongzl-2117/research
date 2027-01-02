@@ -17,10 +17,10 @@ import html
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from html.parser import HTMLParser
 
 from researchlib.htmlentities import entity_ref
 from researchlib.nested_copies import CopyRun, copy_runs, plain_ends
+from researchlib.translate.markup import Markup
 from researchlib.translate.pair import (
     BilingualPair,
     _leaf_key,
@@ -48,7 +48,7 @@ _IMG = re.compile(r"<img\b[^>]*>", re.I)
 _SRC = re.compile(r'''\bsrc=["']([^"']*)["']''', re.I)
 
 
-class _Identifiers(HTMLParser):
+class _Identifiers(Markup):
     def __init__(self, value):
         super().__init__()
         self.ids = []
@@ -64,7 +64,7 @@ def _unique_ids(pairs: list[BilingualPair]) -> list[BilingualPair]:
 
     seen = {p.anchor for p in pairs if p.anchor}
 
-    class Clean(HTMLParser):
+    class Clean(Markup):
         def __init__(self, value):
             super().__init__(convert_charrefs=False)
             self.out = []
@@ -108,7 +108,7 @@ def _unique_ids(pairs: list[BilingualPair]) -> list[BilingualPair]:
 _WORD = re.compile(r"[^\W_]+")
 
 
-class _Facts(HTMLParser):
+class _Facts(Markup):
     def __init__(self, document: str):
         super().__init__()
         self.structures: set[tuple] = set()
@@ -492,19 +492,21 @@ def _absorb_contained(
     """短的长英文整段包含在更长的一段里时，把独有链接挪到长段上，短的不再显示。"""
     from dataclasses import replace
 
-    keys = [repeat_key(pair.en or "") for pair in pairs]
-    texts = [visible_text(pair.en or "") for pair in pairs]
+    keys = [pair.en_key for pair in pairs]
+    texts = [pair.en_text for pair in pairs]
     updated = list(pairs)
     drop: set[int] = set()
     for index in sorted(range(len(pairs)), key=lambda item: len(keys[item])):
         if index in drop or index in blocked or len(texts[index]) < 80 or not keys[index]:
             continue
         hosts = []
-        for other, key in enumerate(keys):
-            if other == index or other in blocked or other in drop or len(key) <= len(keys[index]):
-                continue
-            contained = texts[index] in texts[other] and len(texts[other]) > len(texts[index])
-            if not (key.startswith(keys[index]) or contained):
+        mine, text = keys[index], texts[index]
+        larger = [
+            other for other, key in enumerate(keys)
+            if len(key) > len(mine) and (key.startswith(mine) or text in texts[other] and len(texts[other]) > len(text))
+        ]
+        for other in larger:
+            if other == index or other in blocked or other in drop:
                 continue
             if not _plain_words(updated[index].en) <= _plain_words(updated[other].en):
                 continue
@@ -573,7 +575,7 @@ def _hide_repeated_pairs(pairs: list[BilingualPair]) -> list[BilingualPair]:
     drop |= absorbed
     if not drop or len(drop) >= len(updated):
         return pairs
-    keys = [repeat_key(pair.en or "") for pair in updated]
+    keys = [pair.en_key for pair in updated]
     buckets: dict[str, list[int]] = {}
     for index, key in enumerate(keys):
         if index not in drop:
@@ -1766,21 +1768,18 @@ def article_pairs(
         AlignmentError,
         MappingState,
         anchored_legacy_reflow,
-        materialize,
+        materialized,
         positional_numbers_conflict,
         verify,
     )
 
     state = verify(canonical_source if canonical_source is not None else original,
                    canonical_target if canonical_target is not None else translated, provenance)
-    counts = (len(iter_segments(original)), len(iter_segments(translated)))
     if state.status == "incompatible":
         result = _separate(original, translated, "译文来源或处理版本已变化，以下保留两份全文，需核对对应关系。")
     else:
         try:
-            en = materialize(original)
-            zh = materialize(translated)
-            left, right = iter_segments(en), iter_segments(zh)
+            (en, left), (zh, right) = materialized(original), materialized(translated)
             if len(left) != len(right) and state.status == "legacy":
                 reflow = anchored_legacy_reflow(en, zh)
                 if reflow:

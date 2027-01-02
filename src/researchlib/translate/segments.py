@@ -36,11 +36,12 @@ import difflib
 import html as html_lib
 import re
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
-from html.parser import HTMLParser
 
 from researchlib.htmlentities import escape_stray_ampersands
+from researchlib.translate.markup import PIECE, Markup, plain_markup
 
 # AIHOT segmentsOf 的 BLOCK。h1 / h6 不在里面：不是叶子，只往下看子节点。
 _BLOCK = frozenset({
@@ -110,7 +111,7 @@ def _attr_value(value: str) -> str:
     return escape(value, quote=False).replace('"', "&quot;")
 
 
-class _TopLevelCollector(HTMLParser):
+class _TopLevelCollector(Markup):
     """收集文档顶层元素的 outer HTML（markdown 渲染结果几乎都是顶层块）。"""
 
     def __init__(self) -> None:
@@ -213,6 +214,10 @@ class Segment:
     anchor: str | None = None
 
 
+# 第几段、这一段现在的 HTML → 换成什么，None 是不换。
+Rewrite = Callable[[int, str], "str | None"]
+
+
 class _Tx:
     def __init__(self, data: str) -> None:
         self.data = data
@@ -227,13 +232,32 @@ class _El:
         self.replacement: str | None = None
 
 
-class _FragmentParser(HTMLParser):
+class _FragmentParser(Markup):
     """把片段解析成树。空元素不入栈；结束标签往上匹配，避免 <br> 把后面的兄弟吞进去。"""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
         self.root = _El("", "")
         self.stack: list[_El] = [self.root]
+
+    def feed(self, data: str) -> None:
+        """写法规整的直接切成树，不一件件发事件、不拆属性：一篇长文要切一千多次。读出来的树和下面那几个函数一样。"""
+        if self.rawdata or not plain_markup(data):
+            super().feed(data)
+            return
+        stack = self.stack
+        for match in PIECE.finditer(data):
+            kind = match.lastindex
+            if kind >= 5:
+                stack[-1].children.append(_Tx(match[0]))
+            elif kind == 4:
+                self.handle_endtag(match[4])
+            else:
+                name = match[1].lower()
+                node = _El(name, match[0], void=bool(match[3]) or name in _VOID)
+                stack[-1].children.append(node)
+                if not node.void:
+                    stack.append(node)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         raw = self.get_starttag_text()
@@ -316,7 +340,7 @@ def _para_id(start: str) -> str | None:
 
 
 def _plain_len_node(node: _El) -> int:
-    return len(re.sub(r"\s+", " ", _plain_text(node)).strip())
+    return len(" ".join(_plain_text(node).split()))
 
 
 def _claim_anchor(own: str | None, chain: list[str], used: set[str]) -> str | None:
@@ -816,7 +840,7 @@ def _emit_packed_dts(
     chain: list[str],
     used: set[str],
     out: list[Segment],
-    replacements: dict[int, str] | None,
+    rewrite: Rewrite | None,
     *,
     split_br: bool = True,
     split_sentences: bool = True,
@@ -832,7 +856,7 @@ def _emit_packed_dts(
                 chain,
                 used,
                 out,
-                replacements,
+                rewrite,
                 descend_dl=True,
                 split_br=split_br,
                 split_sentences=split_sentences,
@@ -840,7 +864,7 @@ def _emit_packed_dts(
             # 原文够长才单独成段。译文更短时若仍是 dt，这轮连续 dt 会按中文长度重新打包，
             # 叶子变少，后面的对照整段错位。只在这里确实只写出一段时改成 p。
             # <br> 拆成多段的已经各自写好，不能再并成一段。
-            if replacements is not None and len(out) == before + 1 and nodes[0].replacement is not None:
+            if rewrite is not None and len(out) == before + 1 and nodes[0].replacement is not None:
                 leaf = _stable_replacement(nodes[0].replacement, tag="p", keep_br=False)
                 if leaf is not None:
                     nodes[0].replacement = leaf
@@ -860,7 +884,7 @@ def _emit_packed_dts(
             chain,
             used,
             out,
-            replacements,
+            rewrite,
             wrap=False,
         )
         if nodes[0].replacement is not None:
@@ -873,7 +897,7 @@ def _walk_dl(
     ancestors: list[str],
     used: set[str],
     out: list[Segment],
-    replacements: dict[int, str] | None,
+    rewrite: Rewrite | None,
     *,
     split_br: bool = True,
     split_sentences: bool = True,
@@ -895,7 +919,7 @@ def _walk_dl(
                     chain,
                     used,
                     out,
-                    replacements,
+                    rewrite,
                     split_br=split_br,
                     split_sentences=split_sentences,
                 )
@@ -906,7 +930,7 @@ def _walk_dl(
                         chain,
                         used,
                         out,
-                        replacements,
+                        rewrite,
                         descend_dl=True,
                         split_br=split_br,
                         split_sentences=split_sentences,
@@ -918,7 +942,7 @@ def _walk_dl(
                 chain,
                 used,
                 out,
-                replacements,
+                rewrite,
                 descend_dl=True,
                 split_br=split_br,
                 split_sentences=split_sentences,
@@ -1113,7 +1137,7 @@ def _emit_br_pieces(
     chain: list[str],
     used: set[str],
     out: list[Segment],
-    replacements: dict[int, str] | None,
+    rewrite: Rewrite | None,
     *,
     wrap: bool = True,
 ) -> None:
@@ -1122,15 +1146,15 @@ def _emit_br_pieces(
     for index, piece in enumerate(pieces):
         anchor = _claim_anchor(own, chain, used) if index == 0 else None
         out.append(Segment(piece, anchor))
-    if replacements is None:
+    if rewrite is None:
         return
     parts: list[str] = []
     replaced = False
     for index, piece in enumerate(pieces):
         slot = first + index
         leaf = None
-        if slot in replacements:
-            leaf = _stable_replacement(replacements[slot], tag="p", keep_br=False)
+        if (written := rewrite(slot, piece)) is not None:
+            leaf = _stable_replacement(written, tag="p", keep_br=False)
         if leaf is not None:
             parts.append(leaf)
             replaced = True
@@ -1153,7 +1177,7 @@ def _emit_br_lines(
     chain: list[str],
     used: set[str],
     out: list[Segment],
-    replacements: dict[int, str] | None,
+    rewrite: Rewrite | None,
 ) -> bool:
     """普通块里的 ``<br>`` 行按句收成叶子，写回换成若干 ``<p>``。
 
@@ -1171,7 +1195,7 @@ def _emit_br_lines(
         pieces.extend(more or [piece])
     if not _split_keeps_content(node, pieces):
         return False
-    _emit_br_pieces(node, pieces, own, chain, used, out, replacements)
+    _emit_br_pieces(node, pieces, own, chain, used, out, rewrite)
     return True
 
 
@@ -1180,7 +1204,7 @@ def _walk(
     ancestors: list[str],
     used: set[str],
     out: list[Segment],
-    replacements: dict[int, str] | None,
+    rewrite: Rewrite | None,
     *,
     descend_dl: bool = False,
     split_br: bool = True,
@@ -1196,7 +1220,7 @@ def _walk(
             ancestors,
             used,
             out,
-            replacements,
+            rewrite,
             split_br=split_br,
             split_sentences=split_sentences,
         )
@@ -1216,7 +1240,7 @@ def _walk(
                         chain,
                         used,
                         out,
-                        replacements,
+                        rewrite,
                         descend_dl=True,
                         split_br=split_br,
                         split_sentences=split_sentences,
@@ -1228,11 +1252,11 @@ def _walk(
         # 否则这一块照下一种办法处理，最后整块一段。会丢东西的切法以前让整篇过不了 materialize。
         pieces = _br_pieces(node) if in_definition else None
         if pieces and _split_keeps_content(node, pieces):
-            _emit_br_pieces(node, pieces, own, chain, used, out, replacements)
+            _emit_br_pieces(node, pieces, own, chain, used, out, rewrite)
             return
         # 普通块（p、列表项、引用、表格单元、标题）里用 <br> 粘起来的长文，按句收成叶子。
         lines = _br_lines(node) if split_br and not in_definition else None
-        if lines and _emit_br_lines(node, lines, own, chain, used, out, replacements):
+        if lines and _emit_br_lines(node, lines, own, chain, used, out, rewrite):
             return
         # 没有够三行 <br>、但本身已经是多句长文的，按句切开。单句不拆。
         # 这几句标上同一个 data-src-para，对照页再并回原来的段落；<br> 粘出来的长文不标。
@@ -1241,16 +1265,17 @@ def _walk(
             if overflow:
                 group = _alloc_src_para()
                 overflow = [_mark_src_para(piece, group) for piece in overflow]
-                _emit_br_pieces(node, overflow, own, chain, used, out, replacements)
+                _emit_br_pieces(node, overflow, own, chain, used, out, rewrite)
                 return
         if not _has_letter(node):
             return
         anchor = _claim_anchor(own, chain, used)
-        out.append(Segment(_outer(node), anchor))
-        if replacements is not None and (len(out) - 1) in replacements:
+        whole = _outer(node)
+        out.append(Segment(whole, anchor))
+        if rewrite is not None and (written := rewrite(len(out) - 1, whole)) is not None:
             # 普通段落保留 <br>。定义列表里的叶子会按 <br> 再拆，译文里的 <br> 必须拿掉。
             keep_br = not in_definition
-            leaf = _stable_replacement(replacements[len(out) - 1], tag=node.name, keep_br=keep_br)
+            leaf = _stable_replacement(written, tag=node.name, keep_br=keep_br)
             if leaf is not None:
                 # value/start、脚注 id 等属于源结构，模型只替换里面的文字。
                 node.replacement = node.start + leaf[leaf.index(">") + 1:]
@@ -1262,7 +1287,7 @@ def _walk(
                 chain,
                 used,
                 out,
-                replacements,
+                rewrite,
                 descend_dl=descend_dl,
                 split_br=split_br,
                 split_sentences=split_sentences,
@@ -1271,7 +1296,7 @@ def _walk(
 
 def _parse_and_walk(
     html: str,
-    replacements: dict[int, str] | None = None,
+    rewrite: Rewrite | None = None,
     *,
     split_br: bool = True,
     split_sentences: bool = True,
@@ -1291,7 +1316,7 @@ def _parse_and_walk(
                 [],
                 set(),
                 found,
-                replacements,
+                rewrite,
                 split_br=split_br,
                 split_sentences=split_sentences,
             )
@@ -1357,14 +1382,15 @@ def same_repeat(earlier: str, later: str) -> bool:
     return difflib.SequenceMatcher(None, earlier, later, autojunk=False).ratio() >= 0.96
 
 
+_KEY_PARTS = re.compile(r"[0-9a-z\u4e00-\u9fff]+")
+
+
 def repeat_key(html: str) -> str:
     """比较两片叶子是不是同一段正文：去标签、空白和标点。
 
     列表项和紧跟着的同文 ``<p>``、域名两侧多出来的空格因此相同。短标题不要拿这个当重复。
     """
-    text = html_lib.unescape(re.sub(r"<[^>]+>", "", html or ""))
-    text = re.sub(r"\s+", " ", text).strip().casefold()
-    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", text)
+    return "".join(_KEY_PARTS.findall(html_lib.unescape(re.sub(r"<[^>]+>", "", html or "")).casefold()))
 
 
 def coarse_segment_reason(html: str, *, recorded_segments: int | None = None) -> str | None:
@@ -1401,8 +1427,20 @@ def splice_segments(html: str, replacements: dict[int, str]) -> str:
     """按 segments_of 的下标，把译文写回原来的叶子，外层 blockquote / 列表 / 表格不动。"""
     if not html:
         return ""
-    _found, serialized = _parse_and_walk(html, replacements)
-    return serialized
+    return rewrite_segments(html, lambda index, _own: replacements.get(index))[1]
+
+
+def rewrite_segments(html: str, rewrite: Rewrite) -> tuple[list[Segment], str]:
+    """切段的同时写回：（叶子段, 写回以后的 HTML）。只读一遍，不用先切一遍数出有几段。"""
+    return _parse_and_walk(html, rewrite)
+
+
+def leaves_under(node: _El) -> int:
+    """已经读成树的一块里有几个叶子段，和把它写成 HTML 再切一遍数出来的一样。"""
+    _SRC_PARA.seq = 0
+    found: list[Segment] = []
+    _walk(node, [], set(), found, None)
+    return len(found)
 
 
 def split_sentence_paragraphs(html: str) -> str:
