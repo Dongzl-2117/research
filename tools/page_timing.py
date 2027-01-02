@@ -7,7 +7,8 @@
         docker compose exec -T app python - / /companies/28 /articles/22209
 
 每页做 --times 遍（默认 5），报第一遍和其余的中位数。--sql N 列最慢的几处 SQL，--python N 列最费时的函数
-（另跑一遍带 cProfile 的，数偏大，只看比例）。--digest 印页面正文的哈希：改代码前后各跑一遍，页面一字不差才相同。
+（另跑一遍带 cProfile 的，数偏大，只看比例）。--plans N 印最慢的 N 条 SQL
+的执行计划，另开只读的连接重跑。--digest 印页面正文的哈希：改代码前后各跑一遍，页面一字不差才相同。
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from urllib.parse import quote, unquote
 import psycopg
 
 SPENT: dict[str, list[float]] = defaultdict(list)
+ASKED: list[tuple[float, str, str, object]] = []
 
 
 def _caller() -> str:
@@ -46,7 +48,10 @@ def _timed(owner, name: str, label: str | None = None) -> None:
         try:
             return real(*args, **kwargs)
         finally:
-            SPENT[label or _caller()].append((time.perf_counter() - began) * 1000)
+            took, caller = (time.perf_counter() - began) * 1000, label or _caller()
+            SPENT[caller].append(took)
+            if name == "execute" and isinstance(args[1], str) and args[1].lstrip()[:4].upper() in ("SELE", "WITH"):
+                ASKED.append((took, caller, args[1], args[2] if len(args) > 2 else kwargs.get("params")))
 
     setattr(owner, name, call)
 
@@ -78,12 +83,25 @@ async def _get(app, path: str, headers: list[tuple[bytes, bytes]]) -> tuple[int,
     return status, body
 
 
+def _plans(count: int) -> None:
+    from researchlib import db
+    from researchlib.config import Settings
+
+    with db.connect(Settings.from_env()) as conn:
+        conn.read_only = True
+        for took, caller, query, params in sorted(ASKED, key=lambda one: -one[0])[:count]:
+            print(f"    —— {took:.1f} 毫秒  {caller}")
+            for row in conn.execute("EXPLAIN (ANALYZE, BUFFERS) " + query, params).fetchall():
+                print("   ", row["QUERY PLAN"][:220])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("paths", nargs="+")
     parser.add_argument("--times", type=int, default=5)
     parser.add_argument("--sql", type=int, default=6)
     parser.add_argument("--python", type=int, default=0)
+    parser.add_argument("--plans", type=int, default=0)
     parser.add_argument("--digest", action="store_true")
     args = parser.parse_args()
 
@@ -102,6 +120,7 @@ def main() -> None:
             took, split = [], []
             for _ in range(args.times):
                 SPENT.clear()
+                ASKED.clear()
                 began = time.perf_counter()
                 status, body = await _get(app, path, headers)
                 took.append((time.perf_counter() - began) * 1000)
@@ -119,6 +138,8 @@ def main() -> None:
             busiest = sorted(split[middle].items(), key=lambda item: -item[1][1])
             for name, (count, ms) in [item for item in busiest if item[0] != "（连库）"][: args.sql]:
                 print(f"    {ms:7.1f}  {count:4d} 次  {name}")
+            if args.plans:
+                _plans(args.plans)
             if args.python:
                 profile = cProfile.Profile()
                 # 页面的函数在线程池里跑，剖析器要装在那条线程上。
