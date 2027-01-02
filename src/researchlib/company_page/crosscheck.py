@@ -326,7 +326,10 @@ def _unsound(fix: Mapping, items: Mapping[int, dict], table: str, paragraph: str
         return "引的那一句资料里找不到"
     evidence = "\n".join([proof, *(f"{one['date']}\n{one.get('title') or ''}" for one in used)])
     bare = REF.sub("", new)
-    if lost := [year for year in YEAR.findall(bare) if year not in evidence]:
+    # 新写上去的年份，要在标的、凭的那几段里：同一段别的句子、业绩表里有这一年不算。
+    told = "\n".join(f"{one['date']}\n{one.get('title') or ''}\n{one['text']}" for one in used)
+    had = set(YEAR.findall(old))
+    if lost := [year for year in YEAR.findall(bare) if year not in (evidence if year in had else told)]:
         return f"年份在出处里找不到：{'、'.join(lost)}"
     known = _evidence_numbers(evidence)
     lost = unmatched_numbers(bare, known)

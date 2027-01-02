@@ -76,6 +76,15 @@ def test_the_second_reading_sees_what_was_found_beside_the_cited_passage():
     assert LATER["text"] in asked[1][1]
 
 
+def test_a_year_is_not_taken_from_the_sentence_before():
+    para = "2021 年它开了头一家店[](/articles/1?chunk=0)。" + ORDER
+    bad = {"kind": "情形变了", "by": [2], "quote": "每单亏 0.34 元", "why": "没写年份", "calc": ""}
+    done, paras, _ = _check(para, found={2: {**bad, "new": "2021 年一单还亏 0.34 元[2]。"}})
+    assert paras == [para] and "年份" in done["refused"][0]["refused"]
+    _, paras, _ = _check(para, found={2: {**bad, "new": "2024 年一单还亏 0.34 元[2]。"}})
+    assert "2024 年一单还亏" in paras[0]
+
+
 def test_the_second_reading_can_mend_what_the_program_could_not_follow():
     bad = {**WON, "quote": "法院判乙败诉"}
     done, paras, _ = _check(LAWSUIT, ORDER, found={1: bad}, again={1: {"ok": True, "quote": "法院判甲胜诉"}})
