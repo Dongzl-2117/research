@@ -4,8 +4,9 @@
     python tools/rerank_model/build.py 模型目录 rerank_model/tokens.json 输出目录
 
 模型目录是 transformers 存的那样（config.json、model.safetensors、tokenizer.json），先过一遍 smooth.py；只认 ModernBERT
-带一个分数的那种。官方导出的图旋转位置、注意力都是几十个小算子拼的；这里直接用 onnxruntime 自带的合并算子，同一套权重快
-一倍，浮点算出来的分和原来差不到百分之三。要装 numpy、onnx，数词时还要 tokenizers。
+带一个分数的那种。官方导出的图里旋转位置、激活都是几十个小算子拼的；这里用 onnxruntime 自带的合并算子，同一套权重快
+一倍，浮点算出来的分和原来差不到百分之三。也有合并的反而慢的，LayerNormalization、注意力自己拆开写（哪种写法多快用
+operators.py 在 Mac mini 上量）。要装 numpy、onnx，数词时还要 tokenizers。
 
 25 万个词的词表里，库里的原文只用到三万来个。正文是一行一个 {"text": …}，库里每一段一行，数出每个词几段里有；
 给的是上一次的 tokens.json，就照那一份留。没留下的词照样读得了，切成更短的几截。
@@ -117,7 +118,29 @@ class Graph:
         return self.add("Add", [told, apart]) if apart else told
 
     def norm(self, value: str, weight: np.ndarray, epsilon: float) -> str:
-        return self.add("LayerNormalization", [value, self.constant(weight)], axis=-1, epsilon=epsilon)
+        """拆成加减乘除：自带的 LayerNormalization 一个数一个数地加，在 ARM 上慢六倍。"""
+        apart = self.add("Sub", [value, self.add("ReduceMean", [value], axes=[-1])])
+        spread = self.add("ReduceMean", [self.add("Mul", [apart, apart])], axes=[-1])
+        spread = self.add("Sqrt", [self.add("Add", [spread, self.constant(np.float32(epsilon))])])
+        return self.add("Mul", [self.add("Div", [apart, spread]), self.constant(weight)])
+
+    def attention(self, asks: str, answers: str, says: str, mask: str, heads: int, size: int) -> str:
+        """拆开写的多头注意力：问和答相乘按 8 位算，比浮点快三倍，分离全精度的一样近。
+
+        softmax 出来的再乘一次还用浮点：大半是 1/256 上下的小数，8 位分不开。
+        """
+        def heard(value: str, order: list[int]) -> str:
+            return self.add("Transpose", [
+                self.add("Reshape", [value, self.constant([0, -1, heads, size])])], perm=order)
+
+        ask, ask_scale, ask_zero = self.add("DynamicQuantizeLinear", [heard(asks, [0, 2, 1, 3])], outputs=3)
+        answer, answer_scale, answer_zero = self.add("DynamicQuantizeLinear", [heard(answers, [0, 2, 3, 1])], outputs=3)
+        ask_scale = self.add("Mul", [ask_scale, self.constant(np.float32(size**-0.5))])
+        near = self.add("MatMulIntegerToFloat", [
+            ask, answer, ask_scale, answer_scale, ask_zero, answer_zero], domain=MS)
+        near = self.add("Softmax", [self.add("Add", [near, mask])], axis=-1)
+        told = self.add("Transpose", [self.add("MatMul", [near, heard(says, [0, 2, 1, 3])])], perm=[0, 2, 1, 3])
+        return self.add("Reshape", [told, self.constant([0, -1, heads * size])])
 
 
 def _masks(graph: Graph, mask: str, side: str, near: int) -> tuple[str, str]:
@@ -171,13 +194,12 @@ def model(config: dict, weight: dict[str, np.ndarray], kept: list[int], loud: li
         asks, answers, says = graph.add(
             "Split", [graph.linear(read, weight[name + "attn.Wqkv.weight"]), thirds], outputs=3, axis=-1)
         seen = everywhere if config["layer_types"][layer] == "full_attention" else nearby
-        heard = graph.add(
-            "MultiHeadAttention", [turned(asks), turned(answers), says, "", "", seen], domain=MS, num_heads=heads)
+        heard = graph.attention(turned(asks), turned(answers), says, seen, heads, size)
         value = graph.add("Add", [value, graph.linear(heard, weight[name + "attn.Wo.weight"])])
         read = graph.norm(value, weight[name + "mlp_norm.weight"], epsilon)
         lifted, gate = graph.add(
             "Split", [graph.linear(read, weight[name + "mlp.Wi.weight"]), halves], outputs=2, axis=-1)
-        lifted = graph.add("Mul", [graph.add("Gelu", [lifted], domain=MS), gate])
+        lifted = graph.add("Mul", [graph.add("FastGelu", [lifted], domain=MS), gate])
         value = graph.add("Add", [value, graph.linear(lifted, weight[name + "mlp.Wo.weight"], loud[layer])])
     value = graph.norm(value, weight["model.final_norm.weight"], epsilon)
 
@@ -185,7 +207,8 @@ def model(config: dict, weight: dict[str, np.ndarray], kept: list[int], loud: li
     counted = graph.add("Mul", [value, graph.add("Unsqueeze", [mask, graph.constant([2])])])
     whole = graph.add("Div", [
         graph.add("ReduceSum", [counted, along], keepdims=0), graph.add("ReduceSum", [mask, along], keepdims=1)])
-    whole = graph.add("Gelu", [graph.add("MatMul", [whole, graph.constant(weight["head.dense.weight"].T)])], domain=MS)
+    whole = graph.add("FastGelu", [
+        graph.add("MatMul", [whole, graph.constant(weight["head.dense.weight"].T)])], domain=MS)
     whole = graph.norm(whole, weight["head.norm.weight"], epsilon)
     graph.nodes.append(helper.make_node("Gemm", [
         whole, graph.constant(weight["classifier.weight"]), graph.constant(weight["classifier.bias"])],
