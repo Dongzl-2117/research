@@ -3,6 +3,8 @@
 from dataclasses import replace
 from datetime import date
 
+import pytest
+
 from filing_samples import (
     ANNUAL,
     CN_INCOME,
@@ -16,7 +18,7 @@ from filing_samples import (
 )
 from researchlib.filings import books, sections
 from researchlib.filings.books import Filing, latest, measure, newest, period_name, yearly
-from researchlib.filings.ledger import CASH, GOODS, GROSS, NET, REVENUE, Reader
+from researchlib.filings.ledger import CASH, GOODS, GROSS, NET, REVENUE, YEAR, Period, Reader
 from researchlib.filings.names import chinese, item
 from researchlib.filings.split import BUSINESS, REGION, Part, Split
 
@@ -216,3 +218,51 @@ def test_the_third_quarter_report_of_a_mainland_company_explains_the_year_so_far
     """利润表只有前三季度的，净利润没跟着收入走，讲的是前三季度。"""
     one = stored("示例雨伞2026年第三季度报告", META | {"market": "cn"}, CN_INCOME)
     assert (one.bridge.months, [pull.name for pull in one.pulls]) == (9, ["毛利率", "销售费用"])
+
+
+def _net(*rows: str) -> dict:
+    period = Period(date(2025, 12, 31), YEAR, "hk", 2025, 4)
+    table = ("（截至12月31日止年度，人民币千元）", "收入：2025年 2,000,000；2024年 1,800,000",
+             "营业成本：2025年 (900,000)；2024年 (800,000)", "毛利：2025年 1,100,000；2024年 1,000,000",
+             "所得税费用：2025年 (80,000)；2024年 (60,000)", "净利润：2025年 400,000；2024年 300,000", *rows)
+    return Reader([{"heading": "合并利润表", "body": "\n".join(table)}], period).ledger().figures[NET]
+
+
+def test_a_minority_heading_does_not_hide_the_company_s_own_line():
+    """「归属于非控制性权益的净亏损：」底下隔一行就是归公司股东的，那一行自己写全了，照收；少数股东那一行不收。"""
+    found = _net("归属于非控制性权益的净亏损：", "优先股股东的净亏损：2025年 30,000；2024年 20,000",
+                 "归属于示例集团股东的净利润：2025年 430,000；2024年 320,000")
+    assert [cell.value for cell in found[12]] == [4.3e8, 3.2e8]
+    found = _net("可赎回少数股东：", "归属于少数股东的净利润：2025年 30,000；2024年 20,000")
+    assert [cell.value for cell in found[12]] == [4e8, 3e8]
+
+
+def _told(heading: str, body: str, market: str = "hk", span: str = "Q"):
+    end = date(2026, 9, 30) if span == "Q" else date(2026, 12, 31)
+    return Reader([{"heading": heading, "body": body}], Period(end, span, market, 2026, (end.month + 2) // 3)).ledger()
+
+
+def test_figures_written_only_in_sentences():
+    """没有利润表的季度公告，收入和净利润从话里取：上年同期、同比、亏损都认。"""
+    found = _told("财务", "2026年第三季度的收入为人民币317.0亿元，同比增长63.0%，主要得益于交付量增加。\n"
+                  "2026年第三季度的本公司权益持有人应占净亏损为人民币3.9亿元，而2025年同期为盈利人民币1.3亿元。").figures
+    assert found[REVENUE][3][0].value == pytest.approx(317e8) and found[REVENUE][3][0].grew == 63
+    assert [cell.value for cell in found[NET][3]] == pytest.approx([-3.9e8, 1.3e8])
+
+    book = _told("RESULTS", "• Net revenues〔收入〕 of Euro 1,896 million, up 7% versus prior year\n"
+                 "• Net profit〔净利润〕 of Euro 431 million and diluted EPS at Euro 2.44", "us")
+    assert (book.currency, book.figures[REVENUE][3][0].value, book.figures[REVENUE][3][0].grew) == ("EUR", 1.896e9, 7)
+
+    year = _told(
+        "2026财年摘要", "• 总收入为人民币2,749.0百万元（393.1百万美元），而2025年为人民币3,598.9百万元。", span=YEAR)
+    assert [cell.value for cell in year.figures[REVENUE][12]] == pytest.approx([2.749e9, 3.5989e9])
+
+
+@pytest.mark.parametrize("sentence", [
+    "• 游戏及相关增值服务净收入为人民币233亿元，同比增加11.8%。",  # 一块业务的
+    "非公认会计准则下归属于公司股东的净利润为人民币95亿元。",
+    "2026年第二季度的收入为人民币272.9亿元。",  # 别的季度
+    "2025年第三季度的收入为人民币194.5亿元。",
+])
+def test_sentences_about_something_else_are_left_alone(sentence):
+    assert not _told("财务", sentence).figures

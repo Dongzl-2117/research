@@ -97,11 +97,26 @@ _CAPEX_ELSEWHERE = re.compile(
 _CAPEX_SAID = re.compile(r"资本(?:性)?(?:开支|支出)为?人民币([\d,.]+)\s?(亿|百万)元")
 _CAPEX_BEFORE = re.compile(r"同期的?人民币([\d,.]+)\s?(亿|百万)元")
 _GREW = re.compile(r"^，同比(增[长加]|下降|减少)([\d.]+)%")
+# 表里没有收入的（零跑、网易的季度公告只有话，法拉利的表拆散了），看公司写的那一句：「2026年第三季度的收入为
+# 人民币317.0亿元，较2025年同期的人民币194.5亿元增加63.0%」
+# 「Net revenues of Euro 1,896 million, up 7% versus prior year」。从句首认起，
+# 「游戏及相关增值服务净收入」这种一块业务的、「非公认会计准则下」的都不在句首，认不上。
+_SAID = re.compile(
+    r"^[•\s]*(?P<when>20\d\d年[^，。；]{0,6}?的)?(?:(?P<revenue>[净总]?收入)|(?:本公司权益持有人应占|归属于公司股东的)?"
+    r"(?P<net>净?(?:利润|亏损)))为人民币(?P<amount>\(?[\d,.]+\)?)(?P<size>亿|百万)元")
+_SAID_IN_ENGLISH = re.compile(
+    r"^[•\s]*Net (?:(?P<revenue>revenues)|(?P<net>profit))(?:〔[^〕]*〕)? (?P<when>for Q[1-4] 20\d\d )?"
+    r"(?:of|were|was) Euro (?P<amount>[\d,.]+) (?P<size>million)")
+_SAID_BEFORE = re.compile(
+    r"[，（][而较](20\d\d)年(?:同期)?(?:则?为|的)?(?P<net>净?(?:利润|盈利|亏损))?人民币(?P<amount>\(?[\d,.]+\)?)(?P<size>亿|百万)元")
+_SAID_GREW = re.compile(r"^(?:（[^）]*）)?(?:，同比(增[长加]|下降|减少)([\d.]+)%|, (up|down) ([\d.]+)%)")
+_A_YEAR = re.compile(r"全年|年度|财年")
 _OWNED = re.compile(r"归属|归于|应占|股东|权益持有人|拥有人|所有者|attributable to|applicable to", re.I)
 _NOT_OWNED = re.compile(
     r"非控|少数|优先|综合|全面|每股|扣除非经常|调整|准则|联营|合营|权益法|股权投资|附属|终止经营"
     r"|discontinued|non-?controlling|preferred|comprehensive|per (?:ordinary |common |diluted |basic )*share|adjusted"
     r"|GAAP|equity method", re.I)
+_MINORITY = re.compile(r"非控[股制]?(?:性)?|少数|non-?controlling", re.I)
 # 百胜中国：「净利润—百胜中国控股有限公司」。
 _ITS_OWN = re.compile(r"净?(?:利润|溢利|亏损)[—–－-]+[^—–－-]{2,30}公司\s?\$?")
 _ONLY_LOSS = re.compile(r"(?:(?!利润|溢利|盈利|收[益入]|[╱／/（(〔]|每股).)*亏损")
@@ -382,6 +397,9 @@ class Reader:
             or self._pick([*self.rest, *self.cash], self._is_capex_table, positive=True) or self._capex_said())
         for item, wanted in ((REVENUE, self._is_revenue), (NET, self._is_owned), (CASH, self._is_cash)):
             self._extend(figures[item], wanted)
+        if not figures[REVENUE]:
+            for item, cells in self._said().items():
+                figures[item] = figures[item] or cells
         shaped = {item: _shaped(cells) for item, cells in figures.items()}
         return Ledger(self.found or self._most_said(), {item: values for item, values in shaped.items() if values})
 
@@ -479,10 +497,13 @@ class Reader:
         """归公司股东的净利润。有的写在一行，有的小标题写「下列人士应占：」，下面一行「本公司权益持有人」；京东小标题写
         「归属于本公司普通股股东：」，下面一行「的净利润」。"""
         label, heads = line.cells.label, _OWNED.search(line.under) is not None
-        if _NOT_OWNED.search(label) or heads and _NOT_OWNED.search(line.under):
+        # 自己就写全了的（「归属于微博股东的净利润」），上面那个小标题说的是少数股东，也管不着它。
+        whole = _OWNED.search(label) and _EARNED.search(label)
+        if _NOT_OWNED.search(label) or heads and _NOT_OWNED.search(
+                _MINORITY.sub("", line.under) if whole else line.under):
             return False
         if _OWNED.search(label):
-            return heads or _EARNED.search(label) is not None
+            return heads or whole is not None
         return heads and "利润" in accounts.kinds(line.text) or _ITS_OWN.fullmatch(label) is not None
 
     @staticmethod
@@ -527,6 +548,43 @@ class Reader:
                     found.setdefault(where._replace(back=where.back + 1), Figure(_worth(*then.groups()), at))
         return found
 
+    def _said(self) -> dict[str, dict[Column, Figure]]:
+        """话里写着的收入、归公司股东的净利润，头一处的。哪一段日子看这一句和小标题，都没写的季报算这一季。"""
+        found: dict[str, dict[Column, Figure]] = {REVENUE: {}, NET: {}}
+        for at, chunk in enumerate(self.chunks):
+            heading = (chunk["heading"] or "").rpartition("›")[2]
+            for sentence in re.split(r"(?<=[。；])|\n", chunk["body"]):
+                if not (said := _SAID.search(sentence) or _SAID_IN_ENGLISH.search(sentence)):
+                    continue
+                cells = found[REVENUE if said["revenue"] else NET]
+                months = self._months_said(said["when"] or heading)
+                if not months or Column(months, 0) in cells:
+                    continue
+                lost = "亏损" in (said["net"] or "")
+                worth = digits(said["amount"]) * _worth("1", said["size"])
+                rest = sentence[said.end():]
+                grew = _SAID_GREW.search(rest)
+                percent = None if grew is None else float(grew[2] or grew[4]) * (
+                    1 if (grew[1] or grew[3])[0] in "增u" else -1)
+                cells[Column(months, 0)] = Figure(-abs(worth) if lost else worth, at, percent)
+                self.found = self.found or currency(said[0])
+                if (then := _SAID_BEFORE.search(rest)) and int(then[1]) == self.period.year - 1:
+                    before = digits(then["amount"]) * _worth("1", then["size"])
+                    lost = "亏损" in then["net"] if then["net"] else lost
+                    cells[Column(months, 1)] = Figure(-abs(before) if lost else before, at)
+        return found
+
+    def _months_said(self, text: str) -> int:
+        """「2026年第三季度的」「2025财年摘要」说的是这一期的几个月。别的年份、别的季度的是 0。"""
+        years = _YEAR_OF.findall(text)
+        if years and int(years[0]) != self.period.year:
+            return 0
+        if quarter := _WHICH_QUARTER.search(text):
+            return 3 if _nth(quarter[1]) == self.period.quarter else 0
+        if _A_YEAR.search(text):
+            return 12 if self.period.span == YEAR else 0
+        return 3 if self.period.span == QUARTER else 0
+
     def _first(self, lines: Iterable[Line], read=None) -> dict[Column, Figure]:
         return next((cells for line in lines if (cells := (read or self.cells)(line))), {})
 
@@ -559,7 +617,7 @@ class Reader:
 
 
 def _worth(amount: str, size: str) -> float:
-    return float(amount.replace(",", "")) * {"亿": 1e8, "百万": 1e6}[size]
+    return float(amount.replace(",", "")) * {"亿": 1e8, "百万": 1e6, "million": 1e6}[size]
 
 
 def _unnumbered(chunk: Mapping) -> str:
