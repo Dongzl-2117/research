@@ -5635,9 +5635,28 @@ def _fill_unknown(pages: list[Page]) -> None:
                 break
 
 
+def open_pdf(source) -> pdfium.PdfDocument:
+    """打开一份 PDF，字照印出来的样子读。source 是路径或 bytes。
+
+    有的公司把「从右往左翻页」写进了 PDF（美团、老铺、哔哩哔哩的年报），pdfium 就把中文也当成从右往左的字，括号左右
+    读反：「(1,234)」成了「)1,234(」，负数认不出来。这个设置只管翻页，把各页搬进一份没有它的再读。
+    """
+    pdf = pdfium.PdfDocument(source)
+    said = ctypes.create_string_buffer(8)
+    raw.FPDF_VIEWERREF_GetName(pdf, b"Direction", said, len(said))
+    if said.value != b"R2L":
+        return pdf
+    try:
+        fresh = pdfium.PdfDocument.new()
+        fresh.import_pages(pdf)
+        return fresh
+    finally:
+        pdf.close()
+
+
 def convert(source, pages=None) -> Filing:
     """source 是路径或 bytes；pages 只转其中几页（从 1 数）。"""
-    pdf = pdfium.PdfDocument(source)
+    pdf = open_pdf(source)
     try:
         result = Filing(len(pdf), [])
         ready = []

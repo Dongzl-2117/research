@@ -17,12 +17,13 @@ from researchlib.filings import (
     crawl,
     disclosures,
     in_their_words,
+    ledger,
     on_subjects,
     papers,
 )
 from researchlib.filings.library import store
 from researchlib.filings.notices import HONG_KONG, Company
-from researchlib.filings.papers import ANNUAL, KINDS, PROSPECTUS, RELATIONS, UPDATE
+from researchlib.filings.papers import ANNUAL, CASH, KINDS, PROSPECTUS, RELATIONS, UPDATE
 from researchlib.mentions import CompanyMatcher, load_company_rows
 from researchlib.retrieval import search_fragments
 from researchlib.sources import authored_sources, enabled_sources, load_sources
@@ -93,6 +94,43 @@ TALK = """### 经营性现金流为什么下降？
 
 一座一座地算账，开满一年的都收得回租金和电费。换电站放在货车每天要走的路上，一天换五十块电池就不亏。今年建成的八百座里，六百座在高速公路边上。
 """
+# 年报里的合并现金流量表，单取出来的。
+PAID = """## 合并现金流量表
+
+### 经营活动
+
+[〔第 130 页〕](https://example.org/2025.pdf#page=130)
+
+| 人民币千元 | 2025年 | 2024年 |
+| --- | --- | --- |
+| 经营所得现金 | 1,300,000 | 1,100,000 |
+| 经营活动所得现金净额 | 1,200,000 | 900,000 |
+
+### 投资活动
+
+[〔第 130 页〕](https://example.org/2025.pdf#page=130)
+
+| 人民币千元 | 2025年 | 2024年 |
+| --- | --- | --- |
+| 购买物业、厂房及设备 | (300,000) | (250,000) |
+| 投资活动所用现金净额 | (250,000) | (200,000) |
+
+### 融资活动
+
+[〔第 131 页〕](https://example.org/2025.pdf#page=131)
+
+| 人民币千元 | 2025年 | 2024年 |
+| --- | --- | --- |
+| 融资活动所用现金净额 | (400,000) | (100,000) |
+
+### 现金的变动
+
+[〔第 131 页〕](https://example.org/2025.pdf#page=131)
+
+| 人民币千元 | 2025年 | 2024年 |
+| --- | --- | --- |
+| 现金及现金等价物增加净额 | 550,000 | 600,000 |
+"""
 # 两份财报中间登的公告。
 SOLD = """本公司董事会宣布本集团2026年第三季度的最新业务状况：
 
@@ -127,6 +165,7 @@ class Site:
         self.mainland: dict[str, str] = {}  # 巨潮上登着的公告：编号、标题
         self.listed: list[str] = []
         self.asked: list[str] = []
+        self.paid = False  # 年报里的现金流量表也取不取
         self.down = False
         self.slides: set[str] = set()
         self.broken: set[str] = set()
@@ -165,12 +204,13 @@ class Site:
             raise NotWanted("附的是演示稿，字散在图上")
         if name in self.broken:
             raise convert.ConvertError("转换超过 300 秒")
-        body = {PROSPECTUS: BOOK, ANNUAL: YEARLY, UPDATE: SOLD}.get(kind.name) or TALK.replace(
+        body = {PROSPECTUS: BOOK, CASH: PAID, ANNUAL: YEARLY, UPDATE: SOLD}.get(kind.name) or TALK.replace(
             "第 2 页", f"第 {name[9]} 页")
         return papers.Text(body, 600, kind.lead(body))
 
     def crawl(self, conn, *, today: date = TODAY, **options) -> crawl.Report:
         self.listed, self.asked = [], []
+        options.setdefault("kinds", [kind for kind in KINDS.values() if self.paid or kind.name != CASH])
         return disclosures.crawl(
             conn, SOURCE, [TOYS, BATTERY], get=self.get, runner=self.runner, today=today, pause=0,
             say=lambda _line: None, **options)
@@ -258,6 +298,26 @@ def test_an_annual_report_that_only_repeats_the_announcement_is_put_aside(conn, 
     report = site.crawl(conn)
     assert report.refused == ["泡泡玛特年报（2025年）：同一年的业绩公告里都写着了"] and not report.needs_a_look
     assert site.crawl(conn).refused == [] and site.asked == []
+
+
+def test_the_years_take_their_cash_from_the_annual_report(conn, site, settings):
+    """业绩公告里没有现金流量表：经营现金流、资本开支从年报里单取的那张来，点开的是那一张的那一段。"""
+    number = _announced(conn, "（截至12月31日止年度，人民币百万元）\n收入：2025年 9,000；2024年 8,000\n"
+                              "年内盈利：2025年 900；2024年 800")
+    site.yearly, site.paid = [("23/04/2026", "2025.pdf")], True
+    assert "泡泡玛特现金流量表（2025年）" in site.crawl(conn).saved
+    book = _stored(conn)["09992:cash:2025"]
+    report, = books.load(conn, article_ids=[number])
+    cash, capex = report.cell(ledger.CASH, 12), report.cell(ledger.CAPEX, 12)
+    assert (cash.value, cash.last, cash.article_id) == (1.2e9, 9e8, book["id"]) and capex.value == 3e8
+    told = conn.execute(
+        "SELECT body FROM article_chunks WHERE article_id = %s AND ord = %s", (book["id"], capex.at)).fetchone()
+    assert "购买物业、厂房及设备" in told["body"]
+    # 它不是一份单列的文件，也不算一份财报。
+    assert all(paper.kind != CASH for paper in books.papers(conn))
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/articles/{book['id']}").text
+    assert "仅保留合并现金流量表" in page and "1,200,000" in page
 
 
 def test_what_a_company_announces_between_two_reports_is_kept(conn, site, settings):
