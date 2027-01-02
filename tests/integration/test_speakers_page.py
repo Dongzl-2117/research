@@ -83,8 +83,8 @@ def test_a_new_interview_is_filed_under_whoever_said_it(conn, settings, monkeypa
     article = _store(conn, settings, "latepost", "chat-1", "对话腾讯广告：谁还在涨价", 3, CHAT)
     # 段首标的名字模型偶尔照抄回来：理由里的留下名字，原句里的整个去掉。
     reply = {"judgment": "作者认为腾讯的广告加载率接近上限", "mechanism": "〔王小明〕说再涨价客户就走",
-             "stance": "负面", "risks": [], "falsifiers": [], "metrics": [], "quote": f"〔王小明〕{WALL}",
-             "angles": _angles()}
+             "stance": "负面", "risks": [], "falsifiers": [], "metrics": ["作者说先看加载率"],
+             "quote": f"〔王小明〕{WALL}", "angles": _angles()}
     answer = json.dumps({"腾讯": reply}, ensure_ascii=False)
     asked = []
 
@@ -114,6 +114,7 @@ def test_a_new_interview_is_filed_under_whoever_said_it(conn, settings, monkeypa
         page = client.get(base, params={"tab": "views"}).text
         assert '<span class="jrow-author">王小明</span>' in page and "晚点LatePost 访谈 · 对话腾讯广告" in page
         assert "王小明认为腾讯的广告加载率接近上限" in page and "王小明说再涨价客户就走" in page
+        assert "<li>王小明说先看加载率</li>" in page
         others = page.split("同篇其他判断", 1)[1].split("</dl>", 1)[0]
         assert "<li>李四说视频号是新的库存" in others and "<li>晚点LatePost认为说服客户最难" in others
         assert "<li>王小明说明年交给算法来卖" in others
