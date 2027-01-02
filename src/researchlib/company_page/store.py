@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 from psycopg.types.json import Jsonb
 
 from researchlib.chunks import moved_links
+from researchlib.web.present import format_date
 
 STATUSES = ("ok", "draft", "failed")
 KINDS = ("blocks", "voices", "picks", "years")
@@ -150,6 +151,22 @@ def cite(conn, body: Mapping) -> tuple[list[dict], list[str]]:
         cited.append({"article_id": article_id, "ord": first, "last": last, "lang": row["lang"] or "", "url": url,
                       "title": row["title"], "text": row["body"]})
     return cited, lost
+
+
+def passages(conn, cited: list[Mapping], zone: str) -> dict[str, dict]:
+    """存着的出处 → 引的那一段，带文章的日期、作者，核旧情形时用。"""
+    rows = conn.execute(
+        """
+        SELECT a.id, a.title, a.published_at, s.name AS source, s.author
+        FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ANY(%s)
+        """, ([one["article_id"] for one in cited],)).fetchall()
+    known = {row["id"]: row for row in rows}
+    return {
+        one["url"]: {
+            "article_id": one["article_id"], "ord": one["ord"], "title": one["title"], "heading": "",
+            "text": one["text"], "before": "", "after": "", "source": row["source"], "author": row["author"] or "",
+            "official": False, "date": format_date(row["published_at"], zone), "books": "", "facets": [],
+        } for one in cited if (row := known.get(one["article_id"]))}
 
 
 def save(
