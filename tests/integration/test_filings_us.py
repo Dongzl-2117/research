@@ -205,6 +205,19 @@ def test_the_whole_filing_gets_chinese_once(conn, ids, settings, monkeypatch, ca
     assert len(runs) == 2 and runs[-1]["tries"] == passages.TRIES and runs[-1]["left_over"] > 0
     after = conn.execute("SELECT md5(string_agg(body_md, '' ORDER BY id)) AS all FROM articles").fetchone()["all"]
     assert after == before
+    # 换了版本：「多了少了、因为什么」的段旧版译的重译，别的不动。
+    def texts():
+        return [text for given in asked if "heads" not in given for text in given.values()]
+
+    hard = next(text for text in texts() if "Gross margin" not in text)
+    monkeypatch.setattr(passages, "intricate", lambda text: text == hard)
+    conn.execute("UPDATE filing_passage_runs SET version = 1, tries = 1, left_over = 0")
+    conn.commit()
+    asked.clear()
+    assert passages.main([]) == 0
+    assert hard in texts() and all(text == hard or "Gross margin percentage" in text for text in texts())
+    done = conn.execute("SELECT version, count(*) AS n FROM filing_passages WHERE chinese <> '' GROUP BY 1").fetchall()
+    assert {row["version"]: row["n"] for row in done}[passages.INTRICATE] == 1
     asked.clear()
     conn.commit()
     assert passages.main(["--recent", "--show", "--force", "--article-id", str(ids[QUARTER])]) == 0 and asked

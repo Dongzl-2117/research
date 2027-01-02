@@ -102,6 +102,24 @@ def test_a_wrong_passage_is_translated_again_with_thinking(monkeypatch, settings
     assert [effort for effort, _given in asked] == ["low", "off", "low"] and usage["prompt"] == 30
 
 
+def test_reasons_for_changes_are_translated_with_thinking(monkeypatch, settings):
+    gone = "Income fell 4% primarily due to the absence of a $30 million gain from the sale of our mill in fiscal 2025."
+    zh = "收益减少4%，主要是 2025 财年有一笔出售工厂的 3,000万美元收益，这一期没有。"
+    asked = _model(monkeypatch, lambda _effort, given: {"1": zh if "mill" in given["1"] else "门店都在经营。"})
+    done = passages.translate(settings, "甲公司", ["All of our shops are open.", gone], [], [], {}, terms={})
+    assert not done.wrong and {effort: given["1"] for effort, given in asked} == {
+        "low": gone, "off": "All of our shops are open."}
+    assert not passages.intricate("Net sales increased 5%.") and not passages.intricate("Higher traffic, lower prices.")
+
+
+def test_notes_about_the_original_and_wrong_lines_are_faults():
+    assert faults("Taxes rose 4%.", "税费增加4%，原文未给出去年的数。") and not faults("Taxes rose 4%.", "税费增加4%。")
+    assert faults("General and administrative expenses rose 4%.", "销售及管理费用增加4%。")
+    assert not faults("General and administrative expenses rose 4%.", "管理费用增加4%。")
+    assert not faults("Selling, general and administrative expenses rose 4%.", "销售及管理费用增加4%。")
+    assert not faults("Other operating income rose 4%.", "其他营业收入增加4%。")
+
+
 def test_one_lost_request_is_asked_again_and_all_lost_is_an_error(monkeypatch, settings):
     def half(effort, given):
         if effort == "off":
