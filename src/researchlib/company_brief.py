@@ -202,7 +202,7 @@ def _lately(own: list[dict], lead: int, window: set[str]) -> list[dict]:
 def author_briefs(
     items: list[dict], axis: list[str], *, lead: int = LEAD, major: int = MAJOR, cap: int = MAIN_AUTHORS
 ) -> dict:
-    """概览「各位作者怎么看」：近半年还在说的作者各占一段（态度图、各态度条数、最近几条判断），别的一位一行。
+    """概览「作者观点」：近半年还在说的作者各占一段（态度图、各态度条数、最近几条判断），别的一位一行。
 
     图上这段时间里说得多的排前面。判断不到 major 条的、半年没再说过的只占一行，写明最近一次是哪天：腾讯的 Thompson 停在
     2020 年，占着一大段会让人当成现在的看法。一位都不到时，判断多的照样各占一段。
@@ -257,7 +257,7 @@ def author_briefs(
 
 
 def loose_views(items: list[dict], theses: list[dict], brief: dict, axis: list[str]) -> list[dict]:
-    """讲清生意怎么运转、还没归进哪条论点的判断，新的在前。「各位作者怎么看」里已经摆着的不再列。
+    """讲清生意怎么运转、还没归进哪条论点的判断，新的在前。「作者观点」里已经摆着的不再列。
 
     作者名下最近几条常年是事件评论，讲生意的被挤掉，所以另列；归进论点的由论点说，这里只补论点还没收的。
     """
@@ -502,7 +502,7 @@ def said(item: dict) -> dict:
 
 
 def overview(items: list[dict], theses: list[dict], company_id: int, last: str) -> dict:
-    """概览：主要论点、还没归进论点的几条、各位作者怎么看。theses 是 ``theses.present`` 的结果。
+    """概览：主要论点、还没归进论点的几条、作者观点。theses 是 ``theses.present`` 的结果。
 
     返回 {"brief": 各位作者, "theses": 论点, "loose": 还没归进论点的, "mechanism": 讲机制的一共几条}。
     """

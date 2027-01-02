@@ -270,20 +270,22 @@ def test_a_guests_judgment_carries_his_name_and_the_author_who_interviewed_him()
     source = Source(id="latepost", name="晚点", author="晚点LatePost", enabled=True, kind="wechat_mp")
     row = {"source_id": "latepost", "judgment": "作者认为品种少才能压价", "speaker": ""}
     own = speakers.credit(row, source)
-    assert own == {"author": "晚点LatePost", "via": "", "judgment": "作者认为品种少才能压价", "column": ""}
+    assert own == {"author": "晚点LatePost", "via": "", "judgment": "晚点LatePost认为品种少才能压价", "column": ""}
     guest = speakers.credit({**row, "speaker": "王小明"}, source)
     assert guest == {"author": "王小明", "via": "晚点LatePost", "judgment": "王小明认为品种少才能压价", "column": ""}
     assert speakers.credit({**row, "source_id": "gone"}, None)["author"] == "gone"
     assert speakers.group(own) == "晚点LatePost" and speakers.group(guest) == speakers.GUESTS
 
     # 同篇其他判断：同一个人的不另写名字，换了人的写上；作者自己说的写作者。
-    angles = [{"judgment": "作者说会员费是利润"}, {"judgment": "作者说对手学不会", "speaker": "李四"},
+    angles = [{"judgment": "作者说会员费是利润", "mechanism": "作者算过账"},
+              {"judgment": "作者说对手学不会", "speaker": "李四"},
               {"judgment": "作者觉得难", "speaker": ""}]
     shown = speakers.credit_angles([dict(angle) for angle in angles], guest)
     assert [angle.get("said_by", "") for angle in shown] == ["", "李四", "晚点LatePost"]
-    assert [angle["judgment"] for angle in shown] == ["王小明说会员费是利润", "李四说对手学不会", "作者觉得难"]
+    assert [angle["judgment"] for angle in shown] == ["王小明说会员费是利润", "李四说对手学不会", "晚点LatePost觉得难"]
+    assert shown[0]["mechanism"] == "王小明算过账" and "mechanism" not in shown[1]
     shown = speakers.credit_angles([dict(angle) for angle in angles[:2]], own)
-    assert [angle["judgment"] for angle in shown] == ["作者说会员费是利润", "李四说对手学不会"]
+    assert [angle["judgment"] for angle in shown] == ["晚点LatePost说会员费是利润", "李四说对手学不会"]
 
 
 def test_only_the_other_persons_side_judgments_are_marked():

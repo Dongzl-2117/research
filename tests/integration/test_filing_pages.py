@@ -218,7 +218,7 @@ def test_a_company_nobody_judged_opens_on_its_latest_filing(conn, settings, aske
     company = conn.execute("SELECT id FROM companies WHERE name_zh = '示例雨伞'").fetchone()["id"]
     page = client.get(f"/companies/{company}").text
     assert plain(section(page, '<nav class="tabs"', "</nav>")).split("> ")[-1].split() == ["概览", "财报", "1"]
-    assert "主要由于新开了两百家门店" in section(page, 'id="fb-h"') and "各位作者怎么看" not in page
+    assert "主要由于新开了两百家门店" in section(page, 'id="fb-h"') and "作者观点" not in page
     assert 'id="business"' not in page and 'id="sources"' in page
     # 旧链接带着作者、提及深度的，照旧去文章那一页。
     assert "没有文章提到这家公司" in client.get(f"/companies/{company}?tab=articles").text
@@ -474,7 +474,7 @@ def test_a_company_without_filings_looks_as_before(conn, settings, client):
     page = client.get(f"/companies/{company_id(conn)}").text
     assert "最近一期财报" not in page and "tab=filings" not in page
     # 没有财报的公司打开那一页，回到概览。
-    assert "各位作者怎么看" in client.get(f"/companies/{company_id(conn)}?tab=filings").text
+    assert "作者观点" in client.get(f"/companies/{company_id(conn)}?tab=filings").text
 
 
 # —— 文章页、财报的阅读页 ——

@@ -23,7 +23,7 @@
     {% elif item.snippet %}<p class="item-hit">{{ item.snippet }}</p>{% endif %}
     {% if item.tags %}
     <ul class="tags" aria-label="提到的公司">
-      {% for tag in item.tags %}<li><a class="tag{% if tag.depth %} depth-{{ tag.depth }}{% endif %}" href="/companies/{{ tag.id }}"{% if tag.stance %} title="{{ tag.author }}：{{ tag.judgment }}"{% endif %}>{{ tag.name }}{% if tag.stance %}<span class="tag-stance stance-{{ tag.stance }}">{{ tag.stance_label }}</span>{% endif %}</a></li>{% endfor %}
+      {% for tag in item.tags %}<li><a class="tag{% if tag.depth %} depth-{{ tag.depth }}{% endif %}" href="/companies/{{ tag.id }}"{% if tag.stance %} title="{% if tag.author not in tag.judgment %}{{ tag.author }}：{% endif %}{{ tag.judgment }}"{% endif %}>{{ tag.name }}{% if tag.stance %}<span class="tag-stance stance-{{ tag.stance }}">{{ tag.stance_label }}</span>{% endif %}</a></li>{% endfor %}
     </ul>
     {% endif %}
   </article>

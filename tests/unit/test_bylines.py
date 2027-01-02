@@ -47,14 +47,14 @@ def test_the_note_is_shown_only_where_the_name_is():
 def test_a_judgment_from_the_column_carries_its_name():
     row = {"source_id": "evening", "judgment": "作者认为王府酱油好", "speaker": "", "byline": SHOPS.name}
     said = speakers.credit(row, PAPER)
-    assert said == {"author": SHOPS.name, "via": "", "judgment": "作者认为王府酱油好", "column": SHOPS.name}
+    assert said == {"author": SHOPS.name, "via": "", "judgment": f"{SHOPS.name}认为王府酱油好", "column": SHOPS.name}
     assert speakers.group(said) == SHOPS.name
     # 采访里受访的人说的照写他，后面注明是哪一栏的访谈，和别的受访的人算在一起。
     guest = speakers.credit(row | {"speaker": "王小明"}, PAPER)
     assert (guest["author"], guest["via"], guest["column"]) == ("王小明", SHOPS.name, SHOPS.name)
     assert speakers.group(guest) == speakers.GUESTS
     assert speakers.credit(row | {"byline": ""}, PAPER) == {
-        "author": "晚报", "via": "", "judgment": "作者认为王府酱油好", "column": ""}
+        "author": "晚报", "via": "", "judgment": "晚报认为王府酱油好", "column": ""}
     # 请 AI 整理时，资料上写的名字也是它。
     assert byline({"author": "晚报", "column": SHOPS.name}) == SHOPS.name
     assert byline({"author": "晚报", "column": SHOPS.name, "guest": "王小明", "alone": True}) == (
