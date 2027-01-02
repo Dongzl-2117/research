@@ -101,7 +101,7 @@ def test_build_with_a_fake_model(monkeypatch):
     monkeypatch.setattr(write, "chat", chat)
     reading = [{"id": n, "title": "篇", "author": "方伟", "month": "2025-03", "summary": ""} for n in range(1, 5)]
     found = Gathered(Material(company={"name_zh": "泡泡玛特"}, items=items, stats={}), reading=reading)
-    result = write.build(Settings.from_env({}), "泡泡玛特", found, originals=lambda _: {},
+    result = write.build(Settings.from_env({}), "泡泡玛特", found, originals=lambda _: {}, beside=lambda _: {},
                          find=lambda texts, cited: [[] for _ in texts])
     store.check(result["body"])
     assert [one["title"] for one in result["body"]["sections"]] == ["公司分析", "作者观点"]
@@ -111,7 +111,7 @@ def test_build_with_a_fake_model(monkeypatch):
 
     # 有几年的数，财报里没有单独摘出来的原因：照样写历年业绩，原因从笔记里找。
     found.table = "金额单位：亿元\n2025年：收入 20 亿\n2024年：收入 10 亿"
-    body = write.build(Settings.from_env({}), "泡泡玛特", found, originals=lambda _: {},
+    body = write.build(Settings.from_env({}), "泡泡玛特", found, originals=lambda _: {}, beside=lambda _: {},
                          find=lambda texts, cited: [[] for _ in texts])["body"]
     assert body["sections"][-1]["notes"][0]["head"] == "2024 到 2025 年：收入翻倍"
 

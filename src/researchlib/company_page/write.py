@@ -19,6 +19,7 @@ from datetime import datetime
 
 from researchlib.citecheck import _evidence_numbers, unmatched_numbers
 from researchlib.company_page import crosscheck, prompts, store
+from researchlib.company_page.aim import Beside, aim
 from researchlib.company_page.material import Gathered
 from researchlib.company_report import prompts as report_prompts
 from researchlib.company_report import write as report
@@ -56,11 +57,13 @@ _REFS = re.compile(r"(?:\[\d{1,4}\])+")
 def build(
     settings: Settings, name: str, gathered: Gathered, *,
     originals: Callable[[list[dict]], dict[str, dict]], find: crosscheck.Finder,
+    beside: Beside,
     widen: Callable[[list[dict], int], None] | None = None, log: Callable[[str], None] = logger.info,
 ) -> dict:
     """写一份。返回 {"body", "stats", "work", "model"}。
 
-    originals 从库里取原文的候选（material.originals），find 在库里找讲同一件事的段落（material.finder）。"""
+    originals 从库里取原文的候选（material.originals），find 在库里找讲同一件事的段落（material.finder），
+    beside 取前后挨着的几段（material.beside）。"""
     asker = Asker(settings, log)
     ask, usage = asker.ask, asker.usage
     work: dict = {"material": {**gathered.report.stats, "filed": len(gathered.filed)}}
@@ -157,6 +160,8 @@ def build(
         body = assemble(made, written, everything)
         try:
             known = {f"/articles/{one['article_id']}?chunk={one['ord']}": one for one in evidence.values()}
+            body, known, moves = aim(body, known, beside)
+            stats["aimed"] = len(moves)
             done = crosscheck.check(
                 ask, name, body, known, find, today=datetime.now(SHANGHAI).date(), table=gathered.table)
             body, work["check"] = done.pop("body"), done

@@ -12,6 +12,7 @@ from datetime import date
 from researchlib import embeddings
 from researchlib.author_voice import site_visible_sql
 from researchlib.chunks import current_chunk_sql
+from researchlib.company_page.aim import BESIDE
 from researchlib.company_page.crosscheck import YEAR, Finder, Key
 from researchlib.company_report import material as report_material
 from researchlib.company_report.material import Material
@@ -31,7 +32,6 @@ PICK_CHARS, PICK_PER_SOURCE, PICK_LIMIT = 1000, 30, 90
 # 写着同一年的财报、比引的资料新的、别的作者讲的。意思差得太远的不要。
 ELSEWHERE = {"beside": 2, "filed": 2, "same_year": 2, "newer": 3, "others": 2}
 NEAR_ENOUGH = 0.5
-BESIDE = 2
 _ITEMS = {"revenue": "营业收入", "gross": "毛利", "net": "净利润", "cash": "经营现金流", "capex": "资本开支"}
 
 
@@ -235,6 +235,12 @@ def finder(conn, company_id: int, sources, zone: str) -> Finder:
         return [[items[key] for key in one if key in items] for one in chosen]
 
     return find
+
+
+def beside(conn, keys: set[Key], zone: str) -> dict[Key, dict]:
+    """这几段连同前后挨着的几段（aim 用）。"""
+    return _passages(conn, {(article, ord_ + step) for article, ord_ in keys for step in range(-BESIDE, BESIDE + 1)},
+                     set(), zone)
 
 
 def _elsewhere(text: str, known: set[Key], newest: str, near, places, days, official, ends) -> list[Key]:

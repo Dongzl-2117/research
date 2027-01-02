@@ -67,6 +67,45 @@ def load(conn, path: Path, *, publish: bool) -> int:
     return page_id
 
 
+def aim_all(conn, settings: Settings, args) -> int:
+    """摆着的页面把出处对准（aim.py），不调模型。改过的存成新的一份。"""
+    from researchlib.company_page import edit, material
+    from researchlib.company_page.aim import aim
+
+    zone = settings.display_timezone
+    pages = moved = 0
+    for company in _companies(conn, args.company) if args.company else conn.execute(
+        "SELECT * FROM companies WHERE id IN (SELECT company_id FROM company_pages WHERE status = 'ok') ORDER BY id"
+    ).fetchall():
+        name, company_id = company["name_zh"], int(company["id"])
+        if name in args.skip:
+            continue
+        if not claim(conn, LOCK, company_id):
+            print(f"{name}：别的进程正在写，没动", flush=True)
+            continue
+        try:
+            if (row := store.latest(conn, company_id)) is None:
+                continue
+            body, _, moves = aim(row["body"], store.passages(conn, row["cited"], zone),
+                                 lambda keys: material.beside(conn, keys, zone))
+            print(f"{name}：第 {row['id']} 份，{len(moves)} 处", flush=True)
+            if args.show_fixes:
+                for one in moves:
+                    print(f"  {one['said'].strip()}｜{'、'.join(one['was'])} → {'、'.join(one['now'])}", flush=True)
+            if not moves:
+                continue
+            store.check(body)
+            pages, moved = pages + 1, moved + len(moves)
+            if args.publish:
+                store.save(conn, company_id, VERSION, status="ok", model=row["model"], body=body,
+                           cited=edit.cited(conn, row, body)[0], work=row["work"],
+                           stats={**row["stats"], "aimed": row["stats"].get("aimed", 0) + len(moves)})
+        finally:
+            release(conn, LOCK, company_id)
+    print(f"{pages} 家，对准 {moved} 处" + ("" if args.publish else "，没有存"), flush=True)
+    return 0
+
+
 def edit(conn, path: Path, *, publish: bool) -> int:
     """照改法改在用的页面。有一句没对上就返回 1，对上的照改。"""
     from researchlib.company_page import edit as edits
@@ -189,6 +228,7 @@ def write(conn, settings: Settings, args) -> int:
                 result = build(
                     settings, name, found, widen=widener(conn, sources),
                     find=material.finder(conn, company_id, sources, settings.display_timezone),
+                    beside=lambda keys: material.beside(conn, keys, settings.display_timezone),
                     originals=lambda items: material.originals(conn, items),
                     log=lambda text, name=name: print(f"  {name}：{text}", flush=True))
                 cited, lost = store.cite(conn, result["body"])
@@ -223,7 +263,8 @@ def write(conn, settings: Settings, args) -> int:
 
 def check(conn, settings: Settings, args) -> int:
     """摆着的页面对着全库核一遍（crosscheck.py），改过的存成新的一份。核过的（stats.checked）不再核。"""
-    from researchlib.company_page import crosscheck, material
+    from researchlib.company_page import crosscheck, edit, material
+    from researchlib.company_page.aim import aim
     from researchlib.company_page.write import Asker
     from researchlib.filings import books
     from researchlib.sources import enabled_sources, load_sources
@@ -259,10 +300,12 @@ def check(conn, settings: Settings, args) -> int:
             find = material.finder(conn, company_id, sources, settings.display_timezone)
             table = material.years_table(books.load(conn, company_id=company_id))
             known = store.passages(conn, row["cited"], settings.display_timezone)
+            aimed, known, moves = aim(row["body"], known,
+                                      lambda keys: material.beside(conn, keys, settings.display_timezone))
             conn.commit()
             asker = Asker(settings, lambda text, name=name: print(f"  {name}：{text}", flush=True))
             try:
-                result = crosscheck.check(asker.ask, name, row["body"], known, find, today=today, table=table)
+                result = crosscheck.check(asker.ask, name, aimed, known, find, today=today, table=table)
                 store.check(result["body"])
             except (LLMError, ValueError, KeyError, TypeError) as exc:
                 if fatal(exc):
@@ -272,17 +315,14 @@ def check(conn, settings: Settings, args) -> int:
                 failed += 1
                 continue
             body = result.pop("body")
-            kept = set(store.links(body))
-            cited = [one for one in row["cited"] if one["url"] in kept]
-            have = {one["url"] for one in cited}
-            cited += [one for one in store.cite(conn, body)[0] if one["url"] not in have]
-            stats = {**row["stats"], "checked": {"from": int(row["id"]), **asker.stats()}}
+            cited, _ = edit.cited(conn, row, body)
+            stats = {**row["stats"], "aimed": len(moves), "checked": {"from": int(row["id"]), **asker.stats()}}
             page_id = store.save(conn, company_id, VERSION, status="ok" if args.publish else "draft",
                                  model=row["model"], body=body, cited=cited, stats=stats,
                                  work={**row["work"], "check": result})
             done += 1
             print(f"{name}：第 {row['id']} 份改成第 {page_id} 份，看了 {result['asked']} 句，"
-                  f"改了 {len(result['applied'])} 句，没采用 {len(result['refused'])} 句，"
+                  f"对准出处 {len(moves)} 处，改了 {len(result['applied'])} 句，没采用 {len(result['refused'])} 句，"
                   f"{asker.stats()['dollars']} 美元（非高峰价）", flush=True)
             if args.show_fixes:
                 for one in result["applied"]:
@@ -317,12 +357,13 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     parser.add_argument("--limit", type=int, default=0, help="最多写几家，0 是不限")
     parser.add_argument("--dry-run", action="store_true", help="只找资料、报字数，不调模型")
     parser.add_argument("--check", action="store_true", help="摆着的页面对着全库核一遍，错的改掉")
-    parser.add_argument("--show-fixes", action="store_true", help="--check 改了哪几句也印出来")
+    parser.add_argument("--aim", action="store_true", help="摆着的页面把出处对准，不花钱，加 --publish 才存")
+    parser.add_argument("--show-fixes", action="store_true", help="--check、--aim 改了什么也印出来")
     parser.add_argument("--off-peak", action="store_true", help="等过了高峰价时段再写")
     args = parser.parse_args(argv)
     writing = bool(args.company or args.pending or args.check)
-    if not (writing or args.files or args.edit) and args.promote is args.withdraw is args.show is None:
-        parser.error("要给 --company、--pending、--check、--import、--edit、--promote、--withdraw、--show 里的一样")
+    if not (writing or args.files or args.edit or args.aim) and args.promote is args.withdraw is args.show is None:
+        parser.error("要给 --company、--pending、--check、--aim、--import、--edit、--promote、--withdraw、--show 里的一样")
     from researchlib.db import prepare
 
     settings = settings or Settings.from_env()
@@ -330,6 +371,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     try:
         if writing:
             return (check if args.check else write)(conn, settings, args)
+        if args.aim:
+            return aim_all(conn, settings, args)
         if args.edit:
             return edit(conn, args.edit, publish=args.publish)
         if args.show is not None:

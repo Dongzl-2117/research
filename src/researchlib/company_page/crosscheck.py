@@ -30,8 +30,8 @@ CLIP = 1100  # 引的那一段给这么多字
 ASIDE = 520  # 别处找来的，只给讲得最像的那一截
 RECENT = timedelta(days=730)  # 这么近的资料，情形没变就不补年份
 # 一句话：引号里的句号不算完。
-_SENTENCE = re.compile(r"(?:「[^」]*+」|[^。！？；「])++(?:[。！？；](?:\u2060?\[\d{1,4}\])*+|$)")
-_REF = re.compile(r"\[(\d{1,4})\]")
+SENTENCE = re.compile(r"(?:「[^」]*+」|[^。！？；「])++(?:[。！？；](?:\u2060?\[\d{1,4}\])*+|$)")
+REF = re.compile(r"\[(\d{1,4})\]")
 YEAR = re.compile(r"(?:19|20)\d\d")
 Key = tuple[int, int]
 
@@ -47,7 +47,7 @@ class Sentence:
 
     @property
     def bare(self) -> str:
-        return _REF.sub("", self.text)
+        return REF.sub("", self.text)
 
 
 # (几句话, 每句引的是哪几篇哪几块、最近一份的日期) → 每句找来的几段。
@@ -69,7 +69,7 @@ def slots(body: Mapping) -> Iterator[tuple[list[str], int]]:
             yield paras, at
 
 
-class _Numbered:
+class Numbered:
     """资料编号：同一篇的同一块一个号。"""
 
     def __init__(self) -> None:
@@ -83,11 +83,26 @@ class _Numbered:
             self._of[url], self.url[number], self.items[number] = number, url, {**item, "n": number}
         return self._of[url]
 
+    def found(self, item: Mapping) -> int | None:
+        """从库里找来的一段的编号。文章重切过，页面上同一个地址指的是别的段落时没有编号，不用它。"""
+        number = self.add(f"/articles/{item['article_id']}?chunk={item['ord']}", item)
+        return number if self.items[number]["ord"] == item["ord"] else None
+
+    def linked(self, text: str) -> str:
+        """编号换回页面上的链接。"""
+        return REF.sub(lambda m: f"[]({self.url[int(m[1])]})" if int(m[1]) in self.url else m[0], text)
+
+
+def mark(text: str, sources: Mapping[str, dict], numbered: Numbered) -> str:
+    """页面上的链接换成 [编号]，不认识的留着。"""
+    return store.LINK.sub(
+        lambda m: f"{m[1]}[{numbered.add(m[2], sources[m[2]])}]" if m[2] in sources else m[0], text)
+
 
 def sentences(text: str, at: int) -> list[Sentence]:
     found = []
-    for one in _SENTENCE.findall(text):
-        if cited := [int(n) for n in _REF.findall(one)]:
+    for one in SENTENCE.findall(text):
+        if cited := [int(n) for n in REF.findall(one)]:
             found.append(Sentence(at, one.strip(), cited))
     return found
 
@@ -98,19 +113,14 @@ def check(
 ) -> dict:
     """核好、改好的一份。返回 {"body", "asked", "applied", "refused"}。sources 是正文里的地址 → 引的那一段。"""
     body = copy.deepcopy(dict(body))
-    numbered = _Numbered()
-
-    def mark(match: re.Match) -> str:
-        url = match[2]
-        return f"{match[1]}[{numbered.add(url, sources[url])}]" if url in sources else match[0]
-
+    numbered = Numbered()
     places = list(slots(body))
-    texts = [store.LINK.sub(mark, paras[at]) for paras, at in places]
+    texts = [mark(paras[at], sources, numbered) for paras, at in places]
     untouched = list(texts)
     every = [one for at, text in enumerate(texts) for one in sentences(text, at)]
     for one, found in zip(every, find([one.bare for one in every], [_about(one, numbered.items) for one in every]),
                           strict=True):
-        one.near = [numbered.add(f"/articles/{item['article_id']}?chunk={item['ord']}", item) for item in found]
+        one.near = [number for item in found if (number := numbered.found(item)) is not None]
     fixes = [fix for fixes in report._parallel(
         lambda part: _look(ask, name, part, texts, numbered.items, today, table), batches(every)) for fix in fixes]
     sound = [fix for fix in fixes if not fix.get("refused")]
@@ -127,14 +137,9 @@ def check(
             continue
         texts[at] = texts[at].replace(fix["old"], fix["new"], 1).strip()
         applied.append(fix)
-
-    def linked(match: re.Match) -> str:
-        number = int(match[1])
-        return f"[]({numbered.url[number]})" if number in numbered.url else match[0]
-
     for (paras, at), text, first in zip(places, texts, untouched, strict=True):
         if text != first:
-            paras[at] = _spaced(_REF.sub(linked, text))
+            paras[at] = _spaced(numbered.linked(text))
     return {"body": body, "asked": len(every), "applied": applied, "refused": refused}
 
 
@@ -160,7 +165,7 @@ def _look(ask, name: str, part: list[Sentence], texts: list[str], items: Mapping
     lines: list[str] = []
     for number, one in enumerate(part, 1):
         if number == 1 or part[number - 2].at != one.at:
-            lines.append(f"\n【一段】{_REF.sub('', texts[one.at])}")
+            lines.append(f"\n【一段】{REF.sub('', texts[one.at])}")
         lines.append(f"S{number}：{one.text}\n  另有：{_marks(one.near)}")
     try:
         reply = ask("check", [
@@ -199,11 +204,11 @@ def _again(ask, name: str, part: list[dict], texts: list[str], items: Mapping[in
     lines, used = [], []
     near: dict[int, list[str]] = {}
     for number, fix in enumerate(part, 1):
-        used += [*fix["cited"], *fix["by"], *map(int, _REF.findall(fix["new"]))]
+        used += [*fix["cited"], *fix["by"], *map(int, REF.findall(fix["new"]))]
         for n in fix["near"]:
-            near.setdefault(n, []).append(_REF.sub("", fix["old"]))
+            near.setdefault(n, []).append(REF.sub("", fix["old"]))
         lines.append("\n".join([
-            f"S{number}", f"  所在的一段：{_REF.sub('', texts[fix['at']])}", f"  原句：{fix['old']}",
+            f"S{number}", f"  所在的一段：{REF.sub('', texts[fix['at']])}", f"  原句：{fix['old']}",
             f"  改成：{fix['new']}",
             f"  毛病：{fix['kind']}。{fix['why']}", f"  凭这一句：「{fix['quote']}」{_marks(fix['by'])}",
             *([f"  程序没核过：{fix['flaw']}"] if fix.get("flaw") else [])]))
@@ -301,7 +306,7 @@ def _pointless(fix: Mapping, items: Mapping[int, dict], today: date) -> str:
     if fix["kind"] != "情形变了":
         return ""
     newest = max((items[n]["date"] for n in fix["cited"] if n in items), default="")
-    proof = {*fix["by"], *map(int, _REF.findall(fix["new"]))}
+    proof = {*fix["by"], *map(int, REF.findall(fix["new"]))}
     if newest < (today - RECENT).isoformat() or any(items[n]["date"] > newest for n in proof if n in items):
         return ""
     return "资料还近，也没有更新的说它变了"
@@ -310,20 +315,17 @@ def _pointless(fix: Mapping, items: Mapping[int, dict], today: date) -> str:
 def _unsound(fix: Mapping, items: Mapping[int, dict], table: str, paragraph: str) -> str:
     """改好的一句哪里站不住，不采用；没毛病是空的。"""
     new, old = fix["new"], fix["old"]
-    numbers = [int(n) for n in _REF.findall(new)]
+    numbers = [int(n) for n in REF.findall(new)]
     if not new or not numbers or any(n not in items for n in numbers):
         return "没标出处，或者编号不在资料里"
-    if _REF.sub("", new) == _REF.sub("", old):
-        # 只换出处的：引语要在新换上的那一段里。
-        added = [items[n] for n in numbers if n not in fix["cited"]]
-        if not any(fix["quote"] and _squash(fix["quote"]) in _squash(one["text"]) for one in added):
-            return "没有改"
+    if REF.sub("", new) == REF.sub("", old):
+        return "没有改"
     used = [items[n] for n in dict.fromkeys([*numbers, *fix["cited"], *fix["by"]]) if n in items]
     proof = "\n".join([table, paragraph, *(one["text"] for one in used)])
     if _squash(fix["quote"]) not in _squash(proof):
         return "引的那一句资料里找不到"
     evidence = "\n".join([proof, *(f"{one['date']}\n{one.get('title') or ''}" for one in used)])
-    bare = _REF.sub("", new)
+    bare = REF.sub("", new)
     if lost := [year for year in YEAR.findall(bare) if year not in evidence]:
         return f"年份在出处里找不到：{'、'.join(lost)}"
     known = _evidence_numbers(evidence)

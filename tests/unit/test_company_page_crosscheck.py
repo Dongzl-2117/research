@@ -97,17 +97,6 @@ def test_a_change_the_second_reading_passed_over_is_asked_again():
     assert len(rounds) == 3 and len(done["applied"]) == 2
 
 
-def test_only_the_passage_it_points_to_can_be_changed():
-    right = {"kind": "出处错了", "by": [3], "quote": "法院判甲胜诉", "why": "在公告里", "calc": ""}
-    said = "法院判甲胜诉[](/articles/1?chunk=0)。"
-    _, paras, _ = _check(said + "乙公司起诉过甲[](/articles/1?chunk=0)。",
-                         found={1: {**right, "by": [2], "new": "法院判甲胜诉[2]。"}})
-    assert paras[0].startswith("法院判甲胜诉[](/articles/9?chunk=2)。")
-    done, paras, _ = _check(said + "乙公司起诉过甲[](/articles/1?chunk=0)。",
-                            found={1: {**right, "by": [2], "new": "法院判甲胜诉[1]。"}})
-    assert paras[0].startswith(said) and done["refused"]
-
-
 def test_a_year_is_not_added_while_the_passage_is_recent():
     dated = {"kind": "情形变了", "by": [1], "quote": "案子还没有判", "why": "没写年份", "calc": "",
              "new": "2024 年，乙公司起诉了甲[1]。"}
