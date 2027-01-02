@@ -13,6 +13,7 @@ import json
 import logging
 import re
 from datetime import date
+from functools import partial
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
@@ -73,7 +74,7 @@ from researchlib.web.routes import (
     database,
     deployed_commit,
     display_titles,
-    retitle_views,
+    dress_views,
     withhold_citations,
 )
 from researchlib.web.scoping import BIGINT_MAX, parse_int, resolve_ask_scope, resolve_scope
@@ -604,8 +605,9 @@ def views_payload(
     if company is None:
         return None
     by_id = {source.id: source for source in sources}
-    items = retitle_views(conn, view_timeline(conn, company_id, by_id, settings), by_id, settings.display_timezone)
-    theses = thesis_map.shown(conn, company_id, items, company["name_zh"])
+    dress = partial(dress_views, conn, company_id, by_id=by_id, zone=settings.display_timezone)
+    items = view_timeline(conn, company_id, by_id, settings)
+    theses = thesis_map.shown(conn, company_id, items, company["name_zh"], dress=dress)
     thesis = next((item for item in theses if item["key"] == kind), None)
     if kind.startswith("t") and thesis is None:
         raise HTTPException(status_code=400, detail="这个论点当前不可用，请去掉 views 查询这家公司的论点列表")
@@ -614,6 +616,7 @@ def views_payload(
         thesis,
     )
     page = chosen[offset : offset + limit]
+    dress(page)
     quote_chinese.pair(conn, page)
     base = _base(request)
     return {

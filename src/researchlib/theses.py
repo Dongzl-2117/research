@@ -31,7 +31,7 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
@@ -40,12 +40,11 @@ from psycopg.types.json import Jsonb
 from researchlib import claim_quotes, llm_batch, quote_chinese, speakers, theses_spend
 from researchlib.author_voice import site_visible_sql
 from researchlib.claims import (
-    REPOST_LEAST,
-    RepostKey,
     is_hedge,
+    may_repeat,
     plain_cite,
     quote_ok,
-    repost_key,
+    repost_keys,
     reversed_trend_title,
     same_key,
 )
@@ -352,52 +351,30 @@ def _collapse_reposts(views: list[dict]) -> tuple[list[dict], dict[int, int]]:
 
     规则是：每条观点和已经留下的逐条比（claims.same_repost），并到最前面对得上的那一条。公司页和判断
     接口每次打开都对整条时间线算一遍，真的逐条比是条数的平方：11-14 积压补完后苹果 1,218 条，要比
-    74 万对、每对重新规范化四段字，一次请求要等十几到二十几秒。这里结果一条不差，只是不逐条比：
-    一边包含另一边时，短的那段开头的 least 个字一定连着出现在长的那段里。所以给留下的每段字记两张表，
-    inside（它里面每个位置开头的 least 个字）和 heads（它自己开头的 least 个字）；新来的一条只查
-    「谁里面有我的开头」「我里面有谁的开头」，查到的再按 same_key 核一遍。花的时间随总字数涨。
+    74 万对，一次请求要等十几到二十几秒。这里结果一条不差，只是先一次找出哪几对有可能（claims.may_repeat），
+    只拿它们按 same_key 核。
     """
+    keys = repost_keys(views)
+    near = may_repeat(keys)
     kept: list[dict] = []
-    keys: list[RepostKey] = []
+    holder: list[int] = []  # 留下的每一条现在是 views 里的第几条
+    slot: dict[int, int] = {}  # 反过来：第几条正留在第几个位置
     place: dict[int, int] = {}  # 每一篇并到了留下的第几条
-    # 判断、原句各一张；值是留下的第几条。
-    inside: tuple[dict[str, list[int]], dict[str, list[int]]] = ({}, {})
-    heads: tuple[dict[str, list[int]], dict[str, list[int]]] = ({}, {})
 
     def rank(item: dict) -> tuple[int, int]:
         return (1 if quote_ok(str(item.get("quote") or "")) else 0, -int(item["article_id"]))
 
-    def remember(index: int, key: RepostKey) -> None:
-        for text, least, grams, starts in zip(key[:2], REPOST_LEAST, inside, heads, strict=True):
-            if len(text) < least:
-                continue
-            starts.setdefault(text[:least], []).append(index)
-            for at in range(len(text) - least + 1):
-                grams.setdefault(text[at : at + least], []).append(index)
-
-    def first_twin(key: RepostKey) -> int | None:
-        found: set[int] = set()
-        for text, least, grams, starts in zip(key[:2], REPOST_LEAST, inside, heads, strict=True):
-            if len(text) < least:
-                continue
-            found.update(grams.get(text[:least], ()))
-            for at in range(len(text) - least + 1):
-                found.update(starts.get(text[at : at + least], ()))
-        # 被换掉的那一条（下面 kept[twin] = view）旧的字还留在表里，所以查到的都按现在留着的字再核。
-        return min((index for index in found if same_key(keys[index], key)), default=None)
-
-    for view in views:
-        key = repost_key(view)
-        twin = first_twin(key)
+    for index, view in enumerate(views):
+        twin = min((slot[other] for other in near[index] if other in slot and same_key(keys[other], keys[index])),
+                   default=None)
         if twin is None:
             twin = len(kept)
-            remember(twin, key)
             kept.append(view)
-            keys.append(key)
+            holder.append(index)
+            slot[index] = twin
         elif rank(view) > rank(kept[twin]):
-            kept[twin] = view
-            keys[twin] = key
-            remember(twin, key)
+            del slot[holder[twin]]
+            kept[twin], holder[twin], slot[index] = view, index, twin
         place[int(view["article_id"])] = twin
     return kept, {ref: int(kept[at]["article_id"]) for ref, at in place.items()}
 
@@ -548,14 +525,16 @@ def _fit(text: object, limit: int = 300) -> str:
     return f"{text[:end]}。" if end > 0 else text[:limit]
 
 
-def validate_theses(raw: list, views: list[dict], company: str = "") -> list[dict]:
+def validate_theses(
+    raw: list, views: list[dict], company: str = "", merged: tuple[list[dict], dict[int, int]] | None = None
+) -> list[dict]:
     """模型归类之后的校验。
 
     在哪一边听模型的，没标的不猜，也不看作者对整家公司的总态度。没有原句、和论点对不上的不要。
     转贴只留一份。引用大半相同的论点只留前一条，一篇挂到几条论点上的照 ``_share_refs`` 分。
-    没有人站在另一边的，分歧那句不要。
+    没有人站在另一边的，分歧那句不要。merged 是 views 合并转贴的结果，调用方算过了就传进来。
     """
-    kept, copies = _collapse_reposts(views)
+    kept, copies = merged or _collapse_reposts(views)
     by_id = {int(view["article_id"]): view for view in kept if is_real_view(view)}
     prepared: list[dict] = []
     for item in raw:
@@ -740,12 +719,22 @@ def disputed(conn, company_id: int) -> bool:
     return any(len({one["name"] for one in who if one["article_id"] in group}) > 1 for group in named)
 
 
-def shown(conn, company_id: int, items: list[dict], company: str) -> list[dict]:
-    """公司页和接口上的论点：库里存着的，引到的英文原话先配上中文，再 ``present``。"""
+def shown(
+    conn, company_id: int, items: list[dict], company: str, *, dress: Callable[[list[dict]], object] = len
+) -> list[dict]:
+    """公司页和接口上的论点：库里存着的，引到的几条先补全（dress）、英文原话配上中文，再 ``present``。
+
+    引的是收起来的那份转贴，摆的是留着的那份，两份都补。
+    """
     row = stored(conn, company_id)
-    cited = {ref for thesis in (row or {}).get("theses") or [] for ref in _model_sides(thesis)}
+    if row is None:
+        return []
+    cited = {ref for thesis in row["theses"] or [] for ref in _model_sides(thesis)}
+    merged = _collapse_reposts(items)
+    kept = {merged[1].get(ref) for ref in cited} - cited
+    dress([item for item in items if item["article_id"] in cited | kept])
     quote_chinese.pair(conn, [item for item in items if item["article_id"] in cited])
-    return present(row, items, company)
+    return present(row, items, company, merged)
 
 
 def is_stale(row: dict | None, current_hash: str, now: datetime | None = None) -> bool:
@@ -940,7 +929,9 @@ def build(conn, settings: Settings, company: dict, sources_by_id: dict, usage: d
     return len(theses)
 
 
-def present(row: dict | None, items: list[dict], company: str = "") -> list[dict]:
+def present(
+    row: dict | None, items: list[dict], company: str = "", merged: tuple[list[dict], dict[int, int]] | None = None
+) -> list[dict]:
     """把存下的论点和时间线上的观点对上，并再校验一次。
 
     存下以后被收起来的、改了判断对不上标题的引用丢掉，在哪一边照存的。items 是 views.timeline 的结果（新的在前）。
@@ -950,7 +941,7 @@ def present(row: dict | None, items: list[dict], company: str = "") -> list[dict
         return []
     by_article = {item["article_id"]: item for item in items}
     found: list[dict] = []
-    for index, thesis in enumerate(validate_theses(list(row["theses"] or []), items, company), start=1):
+    for index, thesis in enumerate(validate_theses(list(row["theses"] or []), items, company, merged), start=1):
         sides = {}
         cited: list[int] = []
         for side in ("for", "against", "mixed"):

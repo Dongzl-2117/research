@@ -48,6 +48,12 @@ TREE_SUBQUERY = """(
 ) AS tree_scope"""
 
 
+def _day_starts(day: str, after: int = 0) -> str:
+    """上海日历上这一天（往后 after 天）的零点。条件写成「时间 >= 零点」，按时间排的索引才用得上；写成「时间换成日期
+    以后等于」，每篇都要换算一次。"""
+    return f"(({day}::date + {after})::timestamp AT TIME ZONE 'Asia/Shanghai')"
+
+
 def scope_clause(scope: Scope, alias: str = "a") -> tuple[str, dict]:
     parts = [f"{alias}.source_id = ANY(%(scope_ids)s)"]
     params: dict = {"scope_ids": list(scope.source_ids)}
@@ -63,10 +69,10 @@ def scope_clause(scope: Scope, alias: str = "a") -> tuple[str, dict]:
         )
         params["scope_company"] = scope.company_id
     if scope.date_from is not None:
-        parts.append(f"({alias}.published_at AT TIME ZONE 'Asia/Shanghai')::date >= %(scope_from)s")
+        parts.append(f"{alias}.published_at >= {_day_starts('%(scope_from)s')}")
         params["scope_from"] = scope.date_from
     if scope.date_to is not None:
-        parts.append(f"({alias}.published_at AT TIME ZONE 'Asia/Shanghai')::date <= %(scope_to)s")
+        parts.append(f"{alias}.published_at < {_day_starts('%(scope_to)s', 1)}")
         params["scope_to"] = scope.date_to
     if isinstance(scope, LatelyFiled):
         parts.append(f"({alias}.source_id <> %(scope_filings)s OR {alias}.published_at >= %(scope_filed_from)s)")
@@ -603,22 +609,39 @@ def latest_articles(conn, source_ids: list[str], limit: int = 3):
 
 def top_companies(conn, source_ids: list[str], limit: int = 12):
     """一组来源最常深入谈到的公司。一带而过不计。"""
-    if not source_ids:
-        return []
-    return conn.execute(
+    return top_companies_each(conn, [source_ids], limit)[0]
+
+
+def top_companies_each(conn, groups: list[list[str]], limit: int) -> list[list[dict]]:
+    """每组来源各自最常深入谈到的公司，一次查完：作者页上一位作者一组。一个来源只在一组里。"""
+    found: list[list[dict]] = [[] for _ in groups]
+    member = [(source_id, number) for number, group in enumerate(groups) for source_id in group]
+    if not member:
+        return found
+    rows = conn.execute(
         f"""
-        SELECT c.id, c.name_zh, count(*)::int AS n, max(a.published_at) AS last_at
-        FROM article_mentions m
-        JOIN articles a ON a.id = m.article_id AND {visible_sql("a")} AND {site_visible_sql("a")}
-        JOIN companies c ON c.id = m.company_id
-        WHERE a.source_id = ANY(%s) AND m.depth <> 'passing'
-          AND {site_visible_sql("a")}
-        GROUP BY c.id, c.name_zh
-        ORDER BY n DESC, last_at DESC NULLS LAST, c.name_zh
-        LIMIT %s
+        SELECT part, id, name_zh, n, last_at
+        FROM (
+          SELECT said.part, c.id, c.name_zh, said.n, said.last_at, row_number() OVER (
+                   PARTITION BY said.part ORDER BY said.n DESC, said.last_at DESC NULLS LAST, c.name_zh) AS place
+          FROM (
+            SELECT g.part, m.company_id, count(*)::int AS n, max(a.published_at) AS last_at
+            FROM article_mentions m
+            JOIN articles a ON a.id = m.article_id AND {visible_sql("a")} AND {site_visible_sql("a")}
+            JOIN unnest(%s::text[], %s::int[]) AS g (source_id, part) ON g.source_id = a.source_id
+            WHERE m.depth <> 'passing'
+            GROUP BY g.part, m.company_id
+          ) said
+          JOIN companies c ON c.id = said.company_id
+        ) ranked
+        WHERE place <= %s
+        ORDER BY part, place
         """,
-        (source_ids, limit),
+        ([one for one, _ in member], [number for _, number in member], limit),
     ).fetchall()
+    for row in rows:
+        found[row.pop("part")].append(row)
+    return found
 
 
 def matching_companies(conn, query: str, limit: int = 6):
@@ -661,8 +684,7 @@ def day_offset(conn, source_ids: list[str], day, *, owner_only: bool = False) ->
         SELECT count(DISTINCT {_shanghai_day()}) AS n
         FROM articles
         WHERE source_id = ANY(%s) AND duplicate_of IS NULL
-          AND published_at IS NOT NULL
-          AND (published_at AT TIME ZONE 'Asia/Shanghai')::date > %s
+          AND published_at >= {_day_starts("%s", 1)}
           {_listed(owner_only=owner_only)}
         """,
         (source_ids, day),
@@ -676,11 +698,10 @@ def nearest_day(conn, source_ids: list[str], day, *, owner_only: bool = False):
         return None
     row = conn.execute(
         f"""
-        SELECT max((published_at AT TIME ZONE 'Asia/Shanghai')::date) AS d
+        SELECT (max(published_at) AT TIME ZONE 'Asia/Shanghai')::date AS d
         FROM articles
         WHERE source_id = ANY(%s) AND duplicate_of IS NULL
-          AND published_at IS NOT NULL
-          AND (published_at AT TIME ZONE 'Asia/Shanghai')::date <= %s
+          AND published_at < {_day_starts("%s", 1)}
           {_listed(owner_only=owner_only)}
         """,
         (source_ids, day),
@@ -714,21 +735,19 @@ def neighbor_days(conn, scope: Scope, day: date) -> tuple[date | None, date | No
     where, params = scope_clause(bare)
     previous = conn.execute(
         f"""
-        SELECT max((a.published_at AT TIME ZONE 'Asia/Shanghai')::date) AS d
+        SELECT (max(a.published_at) AT TIME ZONE 'Asia/Shanghai')::date AS d
         FROM articles a
         WHERE {where}
-          AND a.published_at IS NOT NULL
-          AND (a.published_at AT TIME ZONE 'Asia/Shanghai')::date < %(day)s
+          AND a.published_at < {_day_starts("%(day)s")}
         """,
         {**params, "day": day},
     ).fetchone()
     following = conn.execute(
         f"""
-        SELECT min((a.published_at AT TIME ZONE 'Asia/Shanghai')::date) AS d
+        SELECT (min(a.published_at) AT TIME ZONE 'Asia/Shanghai')::date AS d
         FROM articles a
         WHERE {where}
-          AND a.published_at IS NOT NULL
-          AND (a.published_at AT TIME ZONE 'Asia/Shanghai')::date > %(day)s
+          AND a.published_at >= {_day_starts("%(day)s", 1)}
         """,
         {**params, "day": day},
     ).fetchone()
@@ -770,8 +789,8 @@ def day_article_page(conn, source_ids: list[str], day: date, limit: int, offset:
         f"""
         WITH visible AS MATERIALIZED (
             SELECT a.id, a.published_at FROM articles a WHERE {where}
-              AND a.published_at >= (%(day)s::date::timestamp AT TIME ZONE 'Asia/Shanghai')
-              AND a.published_at < ((%(day)s::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+              AND a.published_at >= {_day_starts("%(day)s")}
+              AND a.published_at < {_day_starts("%(day)s", 1)}
         ), page AS (
             SELECT id FROM visible ORDER BY published_at DESC, id DESC
             LIMIT %(limit)s OFFSET %(offset)s
@@ -988,16 +1007,19 @@ def list_companies(conn, source_ids: list[str]):
     return conn.execute(
         f"""
         SELECT c.id, c.ticker, c.name_zh, c.name_en, c.market, c.aliases,
-               count(a.id)::int AS mentions,
-               count(a.id) FILTER (WHERE m.depth <> 'passing')::int AS deep,
-               max(a.published_at) AS last_at
+               coalesce(said.mentions, 0) AS mentions, coalesce(said.deep, 0) AS deep, said.last_at
         FROM companies c
-        LEFT JOIN article_mentions m ON m.company_id = c.id
-        LEFT JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
-          AND {site_visible_sql("a")} AND a.source_id = ANY(%s)
+        LEFT JOIN (
+          SELECT m.company_id, count(*)::int AS mentions,
+                 count(*) FILTER (WHERE m.depth <> 'passing')::int AS deep,
+                 max(a.published_at) AS last_at
+          FROM article_mentions m
+          JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
+            AND {site_visible_sql("a")} AND a.source_id = ANY(%s)
+          GROUP BY m.company_id
+        ) said ON said.company_id = c.id
         WHERE c.asked_at IS NULL
-        GROUP BY c.id
-        ORDER BY mentions DESC, c.name_zh
+        ORDER BY coalesce(said.mentions, 0) DESC, c.name_zh
         """,
         (source_ids,),
     ).fetchall()

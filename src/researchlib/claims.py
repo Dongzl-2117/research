@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import NamedTuple
 
+import numpy as np
+
 _KEEP = re.compile(r"[0-9A-Za-z一-鿿]+")
+_SIX = re.compile(r"(?:[0-9A-Za-z一-鿿][^0-9A-Za-z一-鿿]*+){6}")
 _SPACE = re.compile(r"[\s\u200b\u200c\u200d\ufeff\u00ad]+")
 # 「作者不确定」是还没拿定主意；「不确定性」「长期不确定」「回报不确定」说的是这门生意，已经是判断了。格力「缺乏第二曲线
 # ……使其长期不确定」当成拿不准拿掉以后，「格力既没做出第二曲线也没全球化」少了一篇，整条没摆出来（12-25）。
@@ -29,32 +33,43 @@ def plain_cite(text: str) -> str:
 
 def quote_ok(quote: str) -> bool:
     """空引用、纯换行、短到对不上原文的，拒收。"""
-    return len(plain_cite(quote)) >= 6
+    return _SIX.search(quote or "") is not None or len(plain_cite(quote)) >= 6
 
 
 # 原话只允许排版差异。用于粗匹配的 plain_cite 会抹掉负号、小数点、币种和单位。
-_WIDTH = str.maketrans({**{c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)}, ord("−"): "-"})
 _NUM_PREFIX = "0123456789+-−$€£¥￥<>≤≥"
 _NUM_SUFFIX = "0123456789%‰万亿千百倍元"
 
 
-def _quote_key(text: str) -> tuple[str, list[int]]:
-    chars, offsets = [], []
-    for index, char in enumerate(text):
-        if char.isspace() or char in "\u200b\ufeff":
-            # 1 23 和 12 3、两个英文单词的边界仍然有意义。
-            if chars and chars[-1].isascii() and chars[-1].isalnum():
-                following = text[index + 1 : index + 2].translate(_WIDTH)
-                if following.isascii() and following.isalnum():
-                    chars.append(" ")
-                    offsets.append(index)
-            continue
-        chars.append(char.translate(_WIDTH))
-        offsets.append(index)
-    return "".join(chars), offsets
+# 比对串里略去的：空白和两种零宽字符。数字、英文单词之间的那一处留一个空格：1 23 和 12 3 不是一回事。
+_BLANK = np.array([chr(code).isspace() or code in (0x200B, 0xFEFF) for code in range(0x10000)])
+_LATIN = np.array([code < 0x80 and chr(code).isalnum() for code in range(0x10000)])
+_APART = "\x00"  # 几段并成一串时隔开用。Postgres 的文字里不会有它
 
 
-def _cuts_number_start(source: str, text: str, offsets: list[int], start: int) -> bool:
+def _quote_key(text: str) -> tuple[str, np.ndarray]:
+    """比对串，和每个字在原文里的位置。整串按数组算，不逐字循环：公司页每开一次要过一两百万字。"""
+    codes = np.frombuffer(text.encode("utf-32-le", "surrogatepass"), dtype="<u4")
+    wide = codes - 0xFF01 < 0x5E  # 全角转半角。无符号数，小于 0xFF01 的减完是很大的数
+    plain = np.where(wide, codes - 0xFEE0, codes)
+    plain[codes == 0x2212] = ord("-")
+    low = np.minimum(plain, 0xFFFF)
+    kept = ~_BLANK[low]
+    places = np.flatnonzero(kept)
+    latin = _LATIN[low[places]]
+    gaps = places[1:][(np.diff(places) > 1) & latin[:-1] & latin[1:]] - 1
+    plain[gaps] = ord(" ")
+    kept[gaps] = True
+    return plain[kept].tobytes().decode("utf-32-le", "surrogatepass"), np.flatnonzero(kept)
+
+
+def quote_keys(texts: Iterable[str]) -> list[str]:
+    """很多段的比对串，并成一串一次算完：一段一段算，几十个字的短句全花在开头那几步上。"""
+    whole = _APART.join(text.replace(_APART, "") for text in texts)
+    return _quote_key(whole)[0].split(_APART)
+
+
+def _cuts_number_start(source: str, text: str, offsets: np.ndarray, start: int) -> bool:
     if not start or not text[start].isdigit():
         return False
     previous = text[start - 1]
@@ -67,8 +82,11 @@ def _cuts_number_start(source: str, text: str, offsets: list[int], start: int) -
     return previous == "." and not any(char.isspace() for char in gap)
 
 
-def source_quote(source: str, quote: str) -> str:
-    """在原文定位，返回源字符区间。拒绝截掉数值的符号、精度或单位。"""
+def source_quote(source: str, quote: str, known: dict[str, tuple[str, np.ndarray]] | None = None) -> str:
+    """在原文定位，返回源字符区间。拒绝截掉数值的符号、精度或单位。
+
+    同一段原文要核好几句的，known 给一个空字典：比对串算过一次就记在里面。
+    """
     if not source or not quote_ok(quote):
         return ""
     quote = quote.strip()
@@ -76,7 +94,12 @@ def source_quote(source: str, quote: str) -> str:
     if not quote[0].isdigit() and not quote[-1].isdigit() and quote in source:
         return quote
     key, _ = _quote_key(quote)
-    text, offsets = _quote_key(source)
+    if known is None:
+        text, offsets = _quote_key(source)
+    elif source in known:
+        text, offsets = known[source]
+    else:
+        text, offsets = known[source] = _quote_key(source)
     start = text.find(key)
     while start >= 0:
         end = start + len(key)
@@ -145,14 +168,18 @@ class RepostKey(NamedTuple):
     day: date | None
 
 
-def repost_key(view: dict) -> RepostKey:
-    """一条观点拿去认转贴的两段字（规范化之后的判断和原句）和日子。一条只算一次，和很多条比时不用重算。"""
+def repost_keys(views: Sequence[dict]) -> list[RepostKey]:
+    """每条观点拿去认转贴的两段字（规范化之后的判断和原句）和日子。一条只算一次，和很多条比时不用重算。"""
+    texts = quote_keys(str(view.get(name) or "") for name in ("judgment", "quote") for view in views)
+    return [RepostKey(judgment, quote, _day(view))
+            for view, judgment, quote in zip(views, texts, texts[len(views):], strict=False)]
+
+
+def _day(view: dict) -> date | None:
     try:
-        day = date.fromisoformat(str(view.get("date") or ""))
+        return date.fromisoformat(str(view.get("date") or ""))
     except ValueError:
-        day = None
-    judgment, quote = (_quote_key(str(view.get(name) or ""))[0] for name in ("judgment", "quote"))
-    return RepostKey(judgment, quote, day)
+        return None
 
 
 def same_key(left: RepostKey, right: RepostKey) -> bool:
@@ -170,4 +197,37 @@ def same_key(left: RepostKey, right: RepostKey) -> bool:
 
 def same_repost(left: dict, right: dict) -> bool:
     """公众号和星球转贴：几天之内发的，判断或原句规范化之后互相包含，就当作同一篇，不要两边都计。"""
-    return same_key(repost_key(left), repost_key(right))
+    return same_key(*repost_keys([left, right]))
+
+
+def may_repeat(keys: Sequence[RepostKey]) -> list[set[int]]:
+    """每条可能和哪几条是同一篇转贴：漏不掉，多出来的由 same_key 再核。
+
+    一边包含另一边时，短的那段开头的 least 个字一定连着出现在长的那段里。把全部的字排成一长条，每个位置往后 least 个字
+    算一个数（几次整列的乘加），落在「哪一段的开头」那张表里的才切出来，再看短的那段是不是整段都在。花的时间随总字数涨，一万字不到一毫秒。
+    """
+    found: list[set[int]] = [set() for _ in keys]
+    for at, least in enumerate(REPOST_LEAST):
+        heads: dict[str, list[int]] = {}
+        for index, key in enumerate(keys):
+            if len(key[at]) >= least:
+                heads.setdefault(key[at][:least], []).append(index)
+        whole = _APART.join(key[at] for key in keys)
+        if len(whole) < least or not heads:
+            continue
+        codes = np.frombuffer(whole.encode("utf-32-le", "surrogatepass"), dtype="<u4")
+        ends = np.cumsum([len(key[at]) + 1 for key in keys])
+        rolled = np.zeros(len(codes) - least + 1, dtype=np.uint32)
+        for step in range(least):
+            rolled = rolled * np.uint32(0x9E3779B1) + codes[step : step + len(rolled)]
+        rolled >>= np.uint32(16)
+        starts = ends - [len(key[at]) + 1 for key in keys]
+        opens = np.zeros(1 << 16, dtype=bool)
+        opens[rolled[[start for start, key in zip(starts, keys, strict=True) if len(key[at]) >= least]]] = True
+        places = np.flatnonzero(opens[rolled])
+        for place, index in zip(places.tolist(), np.searchsorted(ends, places, side="right").tolist(), strict=True):
+            for other in heads.get(whole[place : place + least], ()):
+                if other != index and whole.startswith(keys[other][at], place):
+                    found[index].add(other)
+                    found[other].add(index)
+    return found

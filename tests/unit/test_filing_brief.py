@@ -269,16 +269,17 @@ def test_the_board_has_one_row_for_each_company_newest_first():
     mine, older = third(), quarter(4, date(2026, 6, 30), (9, 8), (2, 1))
     other = quarter(8, date(2026, 9, 30), (3, 2), (1, 1), published=date(2026, 12, 1))
     other = replace(other, company_id=9)
-    rows = brief.board([mine, older, other], {7: COMPANY, 9: COMPANY | {"id": 9, "name_zh": "示例水杯"}}, ZONE)
+    companies = {7: COMPANY, 9: COMPANY | {"id": 9, "name_zh": "示例水杯"}}
+    rows = brief.board([mine, older, other], {7: 2, 9: 1}, companies, ZONE)
     assert [(row["name"], row["period"], row["count"], row["date"]) for row in rows] == [
         ("示例水杯", "2026年第三季度", 1, "2026-12-01"), ("示例雨伞", "2026年第三季度", 2, "2026-11-20")]
     assert "伞王" in rows[1]["filter"]
     # 问到才现取的美股，公司表里的代码带着「.US」。
-    assert brief.board([mine], {7: COMPANY | {"ticker": "UMBR.US"}}, ZONE)[0]["ticker"] == "UMBR"
+    assert brief.board([mine], {7: 1}, {7: COMPANY | {"ticker": "UMBR.US"}}, ZONE)[0]["ticker"] == "UMBR"
 
 
 def test_the_box_goes_straight_to_a_company_only_when_its_name_is_typed():
-    rows = brief.board([third()], {7: COMPANY}, ZONE)
+    rows = brief.board([third()], {7: 1}, {7: COMPANY}, ZONE)
     assert named(rows, "雨伞")["id"] == 7
     assert named(rows, "09999")["id"] == 7
     assert named(rows, "sample umbrella")["id"] == 7
