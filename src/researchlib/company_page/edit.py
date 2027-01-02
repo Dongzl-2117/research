@@ -76,13 +76,17 @@ def cited(conn, row: Mapping, body: Mapping) -> tuple[list[dict], list[str]]:
 
 
 def by_hand(conn, company_id: int) -> set[str]:
-    """手工改过的句子：每一份手工改的，和它改之前的那一份比，多出来的那几句。以后核事实时不再改回去。"""
+    """手工改过的句子：每一份手工改的，和它改之前的那一份比，多出来的那几句。以后核事实时不再改回去。
+
+    --check、--aim 存新的一份时 stats 整个抄过去，里面也有 edited.from：同一个 from 只认最早的那一份，
+    后面那几份里程序自己改的句子不算手工改的。
+    """
     found: set[str] = set()
     for row in conn.execute(
         """
-        SELECT now.body AS after, was.body AS before
+        SELECT DISTINCT ON (was.id) now.body AS after, was.body AS before
         FROM company_pages now JOIN company_pages was ON was.id = (now.stats #>> '{edited,from}')::bigint
-        WHERE now.company_id = %s
+        WHERE now.company_id = %s ORDER BY was.id, now.id
         """, (company_id,)):
         was, now = (set(SENTENCE.findall(store.plain("".join(store.paragraphs(row[side])))))
                     for side in ("before", "after"))
