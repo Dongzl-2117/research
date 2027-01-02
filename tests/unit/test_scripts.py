@@ -228,6 +228,7 @@ def test_filings_are_crawled_once_a_day():
     assert papers < named < commands.index('run_step "译新登的逐字稿、美股公告" translate_spoken')
     assert "compose_exec app research-filings-headlines" in commands
     assert 'app research-translate --source company-disclosures --limit "$SPOKEN_LIMIT"' in commands
+    assert 'app research-filings-translate --limit "$FILINGS_ZH_LIMIT" --workers 4 --off-peak' in commands
     assert "run_step" in commands and "status_ok" in commands
     assert "process_new" not in commands and "crawl_with_receipt" not in commands
     plist = (ROOT / "deploy" / "launchd" / "com.zldong.research.crawl-filings.plist").read_text(encoding="utf-8")
