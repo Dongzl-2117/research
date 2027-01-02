@@ -84,7 +84,7 @@ _SOURCE_NUMBER = re.compile(
     r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:%|basis points|percentage points|million|billion)", re.I)
 _GLOSS = re.compile(r"〔[^〕]*+〕")
 _CHINESE_NUMBER = re.compile(
-    r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|多?[万亿元美]|[港新])")
+    r"[$€£¥]\s?\d[\d,.]*+|\d[\d,.]*+\s?(?:[%％]|个?百分点|个?基点|多?[万亿元美]|[港新]|欧元|日元|英镑)")
 _HAN = re.compile("[\u4e00-\u9fff]")
 # 漏译的英文词是整个小写的，产品名（EPYC、iPhone）、网址（NIKE.com）、app 和 token 不是，名字当中的 for 也不是
 # （Gemini for Google Workspace）。

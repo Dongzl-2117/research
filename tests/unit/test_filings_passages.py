@@ -120,6 +120,29 @@ def test_notes_about_the_original_and_wrong_lines_are_faults():
     assert not faults("Other operating income rose 4%.", "其他营业收入增加4%。")
 
 
+@pytest.mark.parametrize("english, chinese", [
+    ("The rate rose 28 and 44 basis points.", "费率分别上升0.28和0.44个百分点。"),
+    ("The rate rose 28 and 44 basis points.", "费率分别上升28个和44个基点。"),
+    ("Claims rose in the four to six percent range.", "理赔增加4%至6%。"),
+    ("Coupons range from 4.0 to 5.8 percent.", "票面利率4.0%至5.8%。"),
+    ("Sales were ¥45,417.7 billion.", "销售收入为45.4177万亿日元。"),
+    ("A credit line of HK $2.7 billion ($344 million).", "27亿港元（3.44亿美元）的信贷额度。"),
+    ("Revenue per user was €4.95, up €0.42.", "每位用户收入4.95欧元，增加0.42欧元。"),
+    ("Other income, net was $(902) million.", "其他收入净额为亏损9.02亿美元。"),
+    ("Other income, net was $(902) million.", "其他收入净额为-9.02亿美元。"),
+    ("The assumed rate is 1 US dollar to 31.8 NT dollars.", "假设汇率为1美元兑31.8元新台币。"),
+])
+def test_ways_of_writing_figures_are_not_faults(english, chinese):
+    assert faults(english, chinese) == []
+
+
+def test_lost_signs_and_wrong_amounts_are_still_faults():
+    assert faults("Other income, net was $(902) million.", "其他收入净额为9.02亿美元。")
+    assert faults("Other income, net was $(902) million.", "其他收入净额为亏损90.2亿美元。")
+    assert faults("The rate rose 28 and 44 basis points.", "费率分别上升2.8和4.4个百分点。")
+    assert faults("Sales were ¥45,417.7 billion.", "销售收入为4.54177万亿日元。")
+
+
 def test_one_lost_request_is_asked_again_and_all_lost_is_an_error(monkeypatch, settings):
     def half(effort, given):
         if effort == "off":
