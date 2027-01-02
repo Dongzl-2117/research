@@ -6,6 +6,8 @@ TEXTS = {
     3: "店里的货一年换八次，供应商的钱六十天才付。",
     4: "王小明说，他最怕的是店长不敢开口要货，所以每周都去仓库站一天。",
     5: "会员费占了利润的七成，商品几乎按成本卖。",
+    8: "这一季的同店收入比去年多 17.5%，店长们拿到了奖金。",
+    9: "同店收入同比增长的主因是新开的仓库离店更近，送货更勤。另有 1,200 个新供应商进场。",
 }
 
 
@@ -46,3 +48,15 @@ def test_an_address_that_now_holds_another_passage_is_left_alone():
     sources = {"/articles/7?chunk=4": _passage(5), "/articles/7?chunk=3": _passage(3)}
     done, _, moves = aim(body, sources, lambda keys: {(7, at): _passage(at) for at in TEXTS})
     assert done["lead"] == [para] and moves == []
+
+
+def test_the_passage_with_the_figure_is_not_given_up():
+    """隔壁那一段词更像，可 17.5% 只写在标着的这一段里。"""
+    para = "同店收入同比增长 17.5%，主因是新开的仓库离店更近、送货更勤[](/articles/7?chunk=8)。"
+    assert _aim(para, 8)[0] == para
+
+
+def test_a_line_with_figures_from_both_passages_points_to_both():
+    para = "同店收入多 17.5%，主因是新开的仓库离店更近、送货更勤，1200 个新供应商进场[](/articles/7?chunk=8)。"
+    said, _, moves = _aim(para, 8)
+    assert said.endswith("[](/articles/7?chunk=8)[](/articles/7?chunk=9)。") and len(moves) == 1
