@@ -8,7 +8,7 @@
 <div class="co-page">
 {% if brief.total %}
 <section class="co-part brief-block" id="voices" aria-labelledby="brief-h">
-  <h2 class="part-h" id="brief-h">各位作者怎么看</h2>
+  <h2 class="part-h" id="brief-h">作者观点</h2>
   <p class="part-note">整理出 <span class="num">{{ brief.total }}</span> 条判断{% if views_pending %}，还有 <span class="num">{{ views_pending }}</span> 篇文章没整理{% endif %}{% if brief.charted %}。每根柱是一个月的判断，向上是看好，向下是看淡{% endif %}</p>
   <div class="brief-list">
     {% for author in brief.main %}
@@ -35,7 +35,7 @@
       <div class="brief-said">
         <ol class="brief-latest">
           {% for item in author.latest %}
-          <li><a href="{{ item.href }}">{{ meta(item) }}<span class="brief-text">{% if item.via %}{{ item.author }}：{% endif %}{{ item.said }}</span></a></li>
+          <li><a href="{{ item.href }}">{{ meta(item) }}<span class="brief-text">{% if item.via and item.author not in item.said %}{{ item.author }}：{% endif %}{{ item.said }}</span></a></li>
           {% endfor %}
         </ol>
         {% if author.count > author.latest | length %}<p class="brief-more"><a href="{{ author.href }}">看全部 {{ author.count }} 条</a></p>{% endif %}
@@ -50,7 +50,7 @@
         <a href="{{ author.href }}">
           <span class="brief-minor-name">{{ author.name }}</span>
           <span class="brief-minor-tally"><span class="num">{{ author.count }}</span> 条{% for part in author.tally %} · {{ part.label }} <span class="num">{{ part.count }}</span>{% endfor %}{% if author.last %} · <span class="nobr">最近 <span class="num">{{ author.last }}</span></span>{% endif %}</span>
-          <span class="brief-minor-text">{% if item.via %}{{ item.author }}：{% endif %}{{ item.said }}</span>
+          <span class="brief-minor-text">{% if item.via and item.author not in item.said %}{{ item.author }}：{% endif %}{{ item.said }}</span>
         </a>
       </li>
       {% endfor %}
