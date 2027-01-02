@@ -17,6 +17,8 @@
 # 月五份上下。排在译正文前面：标题换了译文要重认一遍。
 # 最后把新登的英文逐字稿、美股公告译成中文（research-translate，调模型）：和别的新文章一样当场译，逐字稿一份 7 到 10 美分，一
 # 季十五份上下，公告一份不到 1 美分，一次最多 SPOKEN_LIMIT 份。没译完的先摆英文，第二天接着译。
+# 再给新来的英文财报整份配中文（research-filings-translate，调模型）：一份几分到一两角钱，一次最多 FILINGS_ZH_LIMIT 份。译文
+# 由程序核数、核单位，不对的自己重译，还不对的段只摆英文，不用人看。
 # 财报不进「处理新文章」：不写摘要、不抽判断、不打分。见 docs/filings.md。
 #   scripts/crawl-filings.sh
 #   MAX_MINUTES=0 scripts/crawl-filings.sh   # 不限时，一次做完
@@ -26,6 +28,7 @@ REPO="${REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
 MAX_MINUTES="${MAX_MINUTES:-90}"
 PAPERS_MINUTES="${PAPERS_MINUTES:-30}"
 SPOKEN_LIMIT="${SPOKEN_LIMIT:-20}"
+FILINGS_ZH_LIMIT="${FILINGS_ZH_LIMIT:-30}"
 TASK=crawl-filings
 . "$REPO/scripts/status.sh"
 trap 'STATUS_FAILED_LINE=$LINENO; STATUS_FAILED_CMD=$BASH_COMMAND' ERR
@@ -63,6 +66,15 @@ translate_spoken() {
   esac
 }
 
+translate_filings() {
+  local rc=0
+  compose_exec app research-filings-translate --limit "$FILINGS_ZH_LIMIT" --workers 4 --off-peak || rc=$?
+  case "$rc" in
+    2 | 3) echo "英文财报这次没译完（退出码 ${rc}：余额不足或者接口不通），先摆英文，第二天接着译" ;;
+    *) return "$rc" ;;
+  esac
+}
+
 echo "$(date '+%F %T') 开始查新财报（最多做 ${MAX_MINUTES} 分钟）"
 run_step "抓取、转换并入库" compose_exec app research-crawl-filings --redo --max-minutes "$MAX_MINUTES"
 run_step "给概览上的英文原因配中文" compose_exec app research-filings-chinese
@@ -70,5 +82,6 @@ run_step "挑公司自己的话" pick_words
 run_step "查年报、招股书、公告、投资者问答、逐字稿" compose_exec app research-crawl-disclosures --redo --max-minutes "$PAPERS_MINUTES"
 run_step "给公告写标题" write_headlines
 run_step "译新登的逐字稿、美股公告" translate_spoken
+run_step "给英文财报配中文" translate_filings
 
 status_ok "公司财报抓取完成"

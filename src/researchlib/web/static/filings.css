@@ -275,6 +275,10 @@ a.fb-name:hover { color: var(--accent); }
 .prose.filing .fine + .fine { margin-top: .35em; }
 /* 英文财报的标题、行名后面配的中文。一个词不拆成两行。 */
 .prose.filing .filing-zh { display: inline-block; margin-left: .25em; color: var(--ink-3); font-size: .86em; font-weight: 400; }
+/* 正文配了中文的，官方的英文小一号跟在下面。 */
+.prose.filing .filing-en { margin-top: .3em; color: var(--ink-3); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.prose.filing .point + .filing-en { padding-left: 1.3em; }
+.prose.filing .filing-en + .point { margin-top: .8em; }
 
 /* 折起来的章节：一行灰字，放在它原来的地方。点开以后垫一层底色，那一行停在顶上，读到哪里都能收起来。 */
 .prose.filing .fold { margin: 1.2em 0; border-block: 1px solid var(--line); scroll-margin-top: 48px; }

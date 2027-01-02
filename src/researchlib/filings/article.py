@@ -332,12 +332,13 @@ def _bilingual(parts: list[Part]) -> list[Part]:
     return out
 
 
-def _in_units(parts: list[Part]) -> list[Part]:
-    """一章的标题上、标题底下写着「(amounts in millions, except …)」的，这一章正文里只写了数的金额都配上「百万美元」。
+def scales_of(parts: list[Part]) -> list[str]:
+    """每一段正文里只写了数的金额以多少计（million），没说的、不是正文的是空的。
 
-    底下先是一张表的，那一行说的是表，不管正文。附注的总标题和各条附注一样大，管到下一大章为止。
+    一章的标题上、标题底下写着「(amounts in millions, except …)」的，管这一章的正文。底下先是一张表的，那一行说的
+    是表，不管正文。附注的总标题和各条附注一样大，管到下一大章为止。
     """
-    out: list[Part] = []
+    out: list[str] = []
     scale, until = "", 0
     for index, part in enumerate(parts):
         if part.kind == "h":
@@ -348,13 +349,20 @@ def _in_units(parts: list[Part]) -> list[Part]:
         elif part.kind == "p" and part.text.startswith("(") and (told := declared(part.text)):
             near = [other for other in parts[index + 1:index + 6] if other.kind != "page"]
             following = next((other.kind for other in near if other.kind != "p" or len(other.text) > 60), "")
-            over = next((other for other in reversed(out) if other.kind != "page"), None)
+            over = next((other for other in reversed(parts[:index]) if other.kind != "page"), None)
             if following != "t" and over is not None and over.kind == "h":
                 scale, until = told, min(over.level, _CHAPTER_LEVEL)
-        elif part.kind == "p" and scale:
-            part = replace(part, text=scaled(part.text, scale))
-        out.append(part)
+        elif part.kind == "p":
+            out.append(scale)
+            continue
+        out.append("")
     return out
+
+
+def _in_units(parts: list[Part]) -> list[Part]:
+    """正文里只写了数的金额配上单位：「$1,412〔百万美元〕」。"""
+    return [replace(part, text=scaled(part.text, scale)) if scale else part
+            for part, scale in zip(parts, scales_of(parts), strict=True)]
 
 
 def _sentences(text: str, most: int) -> list[str]:

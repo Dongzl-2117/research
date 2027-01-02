@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import arranging
 import sec_pages
 from researchlib import ask as ask_module
-from researchlib.filings import convert, crawl
+from researchlib.filings import convert, crawl, passages
 from researchlib.filings.notices import Company
 from researchlib.translate import inventory, service
 from researchlib.web.app import create_app
@@ -170,3 +170,41 @@ def test_the_latest_quarter_is_the_newest_filing(conn, settings, monkeypatch):
     assert arranged["groups"][0]["title"] == "截至2026年3月那一季卖得多了" and "截至2026年3月那一季卖得多了" in page
     assert new["citations"][0]["title"] == QUARTER
     assert new["stats"]["arranged"]["lead"] == "最近一季净利润 14 亿美元[1]。"
+
+
+def test_the_whole_filing_gets_chinese_once(conn, ids, settings, monkeypatch, capsys):
+    """整份配中文：译过的记下来，第二晚不再问；官方的正文不动；没译成的只有英文，第二晚再试一次。"""
+    asked = []
+
+    def chat(_settings, messages, *, usage, json_object):
+        given = json.loads(messages[1]["content"])
+        asked.append(given)
+        if "heads" in given:
+            return json.dumps({"names": {}, "heads": {one: "小节" for one in given["heads"]},
+                               "rows": {one: "一行" for one in given["rows"]}}), "fake"
+        return json.dumps({at: "" if "Gross margin percentage" in text else f"译文{text}译文译文译文译文"
+                           for at, text in given.items()}), "fake"
+
+    monkeypatch.setattr(passages, "chat", chat)
+    monkeypatch.setattr(passages, "faults", lambda _text, chinese: [] if chinese else ["没有交回来"])
+    monkeypatch.setattr(passages, "llm_configured", lambda _settings: True)
+    monkeypatch.setattr(passages.Settings, "from_env", staticmethod(lambda: settings))
+    before = conn.execute("SELECT md5(string_agg(body_md, '' ORDER BY id)) AS all FROM articles").fetchone()["all"]
+    conn.commit()
+    assert passages.main(["--dry-run"]) == 0 and asked == []
+    assert "2 份英文财报要译" in capsys.readouterr().out
+    assert passages.main([]) == 0 and asked
+    with TestClient(create_app(settings)) as client:
+        page = client.get(f"/articles/{ids[QUARTER]}").text
+    assert "中文由 AI 翻译，以英文为准" in page and '<p class="filing-en">' in page
+    assert "<p>Gross margin percentage increased" in page or "Gross margin percentage increased" in page
+    assert passages.main([]) == 0  # 第二晚只补没译成的那一份
+    first = len(asked)
+    assert passages.main([]) == 0 and len(asked) == first
+    runs = conn.execute("SELECT left_over, tries FROM filing_passage_runs ORDER BY tries").fetchall()
+    assert len(runs) == 2 and runs[-1]["tries"] == passages.TRIES and runs[-1]["left_over"] > 0
+    after = conn.execute("SELECT md5(string_agg(body_md, '' ORDER BY id)) AS all FROM articles").fetchone()["all"]
+    assert after == before
+    asked.clear()
+    conn.commit()
+    assert passages.main(["--recent", "--show", "--force", "--article-id", str(ids[QUARTER])]) == 0 and asked
