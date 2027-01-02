@@ -177,7 +177,7 @@ def faults(text: str, chinese: str, terms: dict[str, str], in_scale: bool) -> li
 
 
 # 译完再对着原文校对一遍的档：头一档改的算数，后面的只记下来比一比。
-REVIEWERS = ("low", "max")
+REVIEWERS = ("off",)
 # 说错了意思就变了的几样，译文里一定要有这几个字。
 TERMS = {"operating income": "经营利润", "net income": "净利润", "total revenue": "总收入"}
 # 照网站词表的叫法，正文和表格才对得上。只告诉它，不拦。
