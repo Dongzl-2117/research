@@ -24,7 +24,7 @@ from researchlib.company_page.crosscheck import REF, SENTENCE, Numbered, mark, u
 from researchlib.company_page.write import spaced
 from researchlib.company_report import write as report
 from researchlib.company_report.material import block
-from researchlib.llm import first_json_object
+from researchlib.llm import REFUSED, LLMError, first_json_object
 
 # 筛的时候一次最多给多少字，每段配页面上几句。
 SIFT_CHARS, NEAREST = 40_000, 6
@@ -36,7 +36,9 @@ AMEND_CHARS = 40_000
 LEAST_PASSAGES, LEAST_CHARS = 3, 300
 # 精选文章最多几篇。
 MOST_PICKS = 14
-KINDS = ("换", "接", "段", "块", "精选")
+KINDS = ("换", "接", "段", "块", "作者", "精选")
+# 「作者观点」最多摆几位。
+MOST_VOICES = 6
 
 
 @dataclass
@@ -164,9 +166,19 @@ def sift(ask: Callable[..., str], asked: Sequence[Asked]) -> dict[int, dict]:
             about = f"（讲{one.item['why']}为什么变）" if one.item.get("why") else ""
             shown.append(f"N{number} {one.item['author']}｜{one.item['date']}｜《{one.item['title']}》{heading}{about}"
                          f"\n{one.item['text']}\n页面上：\n" + "\n".join(f"- {bare(line.text)}" for line in one.near))
-        reply = ask("sift", [{"role": "system", "content": prompts.SIFT},
-                             {"role": "user", "content": "\n\n".join(shown)}], json_object=True)
-        data = first_json_object(reply)
+        try:
+            data = first_json_object(ask("sift", [{"role": "system", "content": prompts.SIFT},
+                                                  {"role": "user", "content": "\n\n".join(shown)}], json_object=True))
+        except (LLMError, ValueError) as exc:
+            if isinstance(exc, LLMError) and REFUSED not in str(exc):
+                raise
+            # 接口不收里面某一段、交回来的读不成：对半拆开再问，只剩一段的那一段不管它。
+            half = len(part) // 2
+            if half:
+                found |= {at + n: one for n, one in sift(ask, part[:half]).items()}
+                found |= {at + half + n: one for n, one in sift(ask, part[half:]).items()}
+            at += len(part)
+            continue
         for raw in (data.get("new") or []) if isinstance(data, Mapping) else []:
             number = raw.get("n") if isinstance(raw, Mapping) else None
             if type(number) is int and 1 <= number <= len(part):
@@ -179,16 +191,16 @@ def sift(ask: Callable[..., str], asked: Sequence[Asked]) -> dict[int, dict]:
 
 
 def amend(ask: Callable[..., str], name: str, page: Page, fresh: Sequence[dict], *, today: date, table: str = "",
-          by_hand: Collection[str] = ()) -> dict:
+          by_hand: Collection[str] = (), authors: Mapping[str, int] | None = None) -> dict:
     """照几段新资料改页面，改在 page 上。返回 {"applied", "refused", "left"}。
 
     fresh 是筛出来的几段（news 的样子，另有 what）；by_hand 是手工和原文对过的句子；
-    left 是模型说没用上的几段和为什么。"""
+    left 是模型说没用上的几段和为什么；authors 是写得够多、可以进「作者观点」的作者 → 几篇。"""
     applied, refused, left = [], [], []
     for part in _parts(fresh):
         numbers = {page.numbered.found(item): item for item in part}
         numbers.pop(None, None)
-        ops, unused = _edits(ask, name, page, numbers, today, table, by_hand)
+        ops, unused = _edits(ask, name, page, numbers, today, table, by_hand, authors or {})
         left += [{"article_id": numbers[n]["article_id"], "ord": numbers[n]["ord"], "why": why}
                  for n, why in unused.items() if n in numbers]
         for op in ops:
@@ -229,7 +241,7 @@ def shown(page: Page, by_hand: Collection[str] = ()) -> str:
 
 
 def _edits(
-    ask, name, page: Page, fresh: Mapping[int, dict], today: date, table: str, by_hand
+    ask, name, page: Page, fresh: Mapping[int, dict], today: date, table: str, by_hand, authors: Mapping[str, int]
 ) -> tuple[list[dict], dict]:
     picks = [f"{one['article_id']}｜{one['author']}｜{one['month']}｜{one['title']}｜{one['note']}｜{group['title']}"
              for section in page.body["sections"] if section["kind"] == "picks"
@@ -237,6 +249,11 @@ def _edits(
     have = {item["key"] for section in page.body["sections"] if section["kind"] == "blocks"
             for item in section["items"] if item.get("key")}
     missing = "、".join(f"{key}＝{title}" for key, title, _ in prompts.BLOCKS if key not in have) or "没有"
+    voices = [item["author"] for section in page.body["sections"] if section["kind"] == "voices"
+              for item in section["items"]]
+    others = "、".join(f"{author}（{many} 篇）" for author, many in authors.items()
+                      if author not in voices and len(voices) < MOST_VOICES
+                      and any(item["author"] == author for item in fresh.values())) or "没有"
     news = "\n\n".join(
         block({**item, "n": n}, context=False) + (f"\n（筛的人说：{item['what']}）" if item.get("what") else "")
         for n, item in fresh.items())
@@ -244,6 +261,7 @@ def _edits(
         {"role": "system", "content": prompts.AMEND.format(name=name, today=today.isoformat())},
         {"role": "user", "content": "\n\n".join([
             "现在的页面\n" + shown(page, by_hand), "页面上还没有的块：" + missing,
+            "「作者观点」里还没有、可以添的作者：" + others,
             "精选文章（编号｜作者｜月份｜篇名｜说明｜哪一组）\n" + ("\n".join(picks) or "没有"),
             "历年业绩表（照财报算的，页面上就有）\n" + (table or "没有"), "新资料\n\n" + news])},
     ], json_object=True)
@@ -272,8 +290,8 @@ def _op(raw: Mapping, page: Page, fresh: Mapping[int, dict]) -> dict | None:
             return None
         op.update(s=at, to=to, slot=first.slot, label=first.label,
                   old="".join(one.text for one in page.lines[at - 1:to]))
-    elif do == "块":
-        op.update(key=str(raw.get("key") or ""), old="", slot=None)
+    elif do in ("块", "作者"):
+        op.update(key=str(raw.get("key") or "").strip(), old="", slot=None)
     else:
         if not op["by"] or op["by"][0] not in fresh:
             return None
@@ -296,6 +314,8 @@ def check(op: Mapping, page: Page, table: str) -> str:
             return "撑不起一块"
     if not op["by"]:
         return "没说凭哪一段"
+    if op["do"] == "作者" and op["key"] not in {items[n]["author"] for n in op["by"]}:
+        return "凭的不是这位作者的文章"
     around = "" if op["slot"] is None else page.texts[op["slot"]]
     cited = [int(n) for n in REF.findall(op["old"])]
     return unsound({**op, "kind": "新资料", "cited": cited}, items, table, around)
@@ -320,10 +340,10 @@ def _reviewed(ask, name, page: Page, ops: list[dict], today: date, table: str) -
     lines, used = [], []
     for number, op in enumerate(ops, 1):
         used += [*op["by"], *map(int, REF.findall(op["new"]))]
-        where = (f"新的一块「{op['key']}」" if op["do"] == "块" else
+        where = (f"新的一块「{op['key']}」" if op["do"] in ("块", "作者") else
                  f"在「{op['label']}」这一段：{bare(page.texts[op['slot']])}")
         what = {"换": f"原来：{op['old']}\n  换成：{op['new']}", "接": f"接在「{bare(op['old'])}」后面：{op['new']}",
-                "段": f"这一段后面另起一段：{op['new']}", "块": f"正文：{op['new']}"}[op["do"]]
+                "段": f"这一段后面另起一段：{op['new']}"}.get(op["do"], f"正文：{op['new']}")
         lines.append(f"E{number} {where}\n  {what}\n  凭：「{op['quote']}」{''.join(f'[{n}]' for n in op['by'])}"
                      + (f"\n  程序没核过：{op['flaw']}" if op.get("flaw") else ""))
     reply = ask("review", [
@@ -371,6 +391,8 @@ def put(page: Page, ops: Sequence[dict]) -> tuple[list[dict], list[dict]]:
             paragraphs.append(op)
         elif op["do"] == "块":
             _add_block(page, op)
+        elif op["do"] == "作者":
+            _add_voice(page, op)
         elif not _add_pick(page, op):
             op["refused"] = "精选文章已经有它，或者满了"
             bad.append(op)
@@ -409,6 +431,16 @@ def _add_block(page: Page, op: Mapping) -> None:
         return
     at = sum(order.index(one["key"]) < order.index(op["key"]) for one in section["items"] if one.get("key") in order)
     section["items"].insert(at, item)
+
+
+def _add_voice(page: Page, op: Mapping) -> None:
+    made = {"author": op["key"], "paras": [spaced(page.numbered.linked(one)) for one in op["new"].split("\n")]}
+    section = next((one for one in page.body["sections"] if one["kind"] == "voices"), None)
+    if section is not None:
+        section["items"].append(made)
+        return
+    first = [one["title"] for one in page.body["sections"]][:1] == ["公司分析"]
+    page.body["sections"].insert(int(first), {"kind": "voices", "title": "作者观点", "items": [made]})
 
 
 def _add_pick(page: Page, op: Mapping) -> bool:
