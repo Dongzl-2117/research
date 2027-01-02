@@ -121,6 +121,10 @@ class LLMUnavailable(Exception):
     """没有可用的 LLM 凭证。页面退化为只给检索结果。"""
 
 
+# DeepSeek 不收某段文字时的报错：拆开再问，只丢不收的那一段。
+REFUSED = "Content Exists Risk"
+
+
 class LLMError(Exception):
     """接口返回错误或格式不对。"""
 

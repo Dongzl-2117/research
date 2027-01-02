@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -43,6 +44,9 @@ _HOLDS = (
     ("CNY", re.compile("人民[币幣]|RMB", re.I)),
     ("HKD", re.compile(r"港[币幣元]|HK\s?\$|HKD", re.I)),
     ("USD", _DOLLARS))
+
+_SHOWN = re.compile(
+    r"以(?:百[万萬]|千)?(?:人民[币幣]|港[币幣元]|美元)[^。，；]{0,12}(?:呈列|列[报報示賬账]|呈[报報]|[为為][单單]位)")
 
 _HEAD = re.compile(
     r"(?<!\d)20\d\d(?!\d)|二[零〇○]|附[注註]|Notes?$|人民[币幣]|美元|港[币幣元]|RMB|US\$|HK\$|[（(][经經]重列|[现現]金流量表",
@@ -137,7 +141,8 @@ def read(source) -> Book | None:
         found = []
         for run in where(texts):
             before = "".join(texts[max(run[0] - 1 - _ASIDE, 0):run[0] - 1])
-            book = _book([(one, pdf.to_lines(pdf.read_page(document, one - 1).chars, one)) for one in run], before)
+            book = _book([(one, pdf.to_lines(pdf.read_page(document, one - 1).chars, one)) for one in run], before,
+                         _usual(texts))
             if book and book.totals:
                 found.append(book)
     finally:
@@ -151,7 +156,14 @@ class _Column(NamedTuple):
     year: int
 
 
-def _book(printed, before: str = "") -> Book | None:
+def _usual(texts: Sequence[str]) -> str:
+    """整份年报说报表用哪种钱列示的。表上只写「百万元」的（香港交易所）照这个。"""
+    said = Counter(name for text in texts for shown in _SHOWN.findall(_tight(text))
+                   for name, holds in _HOLDS if holds.search(shown))
+    return next((name for name, _ in said.most_common(1)), "")
+
+
+def _book(printed, before: str = "", usual: str = "") -> Book | None:
     """before 是前几页的字：这一页没写单位的（哔哩哔哩 2021 年），和前面的资产负债表一样。哪里都没写的不要。"""
     head = ""
     rows: list[Found] = []
@@ -176,7 +188,7 @@ def _book(printed, before: str = "") -> Book | None:
             rows.append(Found(name, {year: value * (unit or 1) for year, value in values.items()}, number, part))
     if not rows or not unit:
         return None
-    book = Book(sorted(years, reverse=True), currency or "CNY", unit, rows, [number for number, _ in printed])
+    book = Book(sorted(years, reverse=True), currency or usual or "CNY", unit, rows, [number for number, _ in printed])
     book.totals = _totals(book)
     return book
 
@@ -187,7 +199,8 @@ def _unit(text: str) -> float:
 
 def _moved(name: str, part: int) -> int:
     """读到哪一类活动了。"""
-    if re.match("投资活动", name):
+    # 奇瑞：「投资活动的其他收入」是经营活动里的一项调整。
+    if re.match("投资活动(?!的?其他|.{0,2}[收亏])", name):
         return max(part, 1)
     if re.match("(?:[融筹]资|财务)活动", name):
         return max(part, 2)
@@ -442,7 +455,8 @@ def figures(chunks: Sequence[Mapping]) -> dict:
     found = {}
     for year, one in _totals(book).items():
         paid = next((row.page for row in book.rows if row.part == 1 and year in row.values and _spent(row)), 0)
-        came = next(row.page for row in book.rows if row.part == 0 and row.values.get(year) == one.cash)
+        came = next(row.page for row in book.rows
+                    if row.values.get(year) == one.cash and _OPERATING.search(_bare(row.name)))
         found[str(year)] = {"cash": Spot(one.cash, came)} | (
             {} if one.capex is None else {"capex": Spot(one.capex, paid)})
     return {"currency": currency, "years": found}

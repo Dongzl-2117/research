@@ -299,7 +299,8 @@ def _with_cash(filing: Filing, books: Sequence[Mapping]) -> Filing:
     if not books or not _lacks_cash(filing):
         return filing
     year = filing.end.year
-    for book in books:
+    # 一张表写两三年，前年那一栏后面没有再前一年：先找这一年和上一年都写着的，都没有再用只写了这一年的。
+    for book in sorted(books, key=lambda one: str(year - 1) not in ((one["body"] or {}).get("years") or {})):
         body = book["body"] or {}
         years = body.get("years") or {}
         now, last = years.get(str(year)) or {}, years.get(str(year - 1)) or {}
