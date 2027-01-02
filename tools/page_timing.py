@@ -1,7 +1,7 @@
 """一个页面在服务器上慢在哪：只读，不调模型，不开端口。
 
 照网站的办法在进程里把页面做一遍，分开算：连库、每条 SQL（发出去到行变成 Python 对象）、其余的 Python。
-搜索另有 tools/search_timing.py。镜像里没有 tools/，从标准输入喂进去：
+镜像里没有 tools/，从标准输入喂进去：
 
     curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/page_timing.py |
         docker compose exec -T app python - / /companies/28 /articles/22209
@@ -9,6 +9,9 @@
 每页做 --times 遍（默认 5），报第一遍和其余的中位数。--sql N 列最慢的几处 SQL，--python N 列最费时的函数
 （另跑一遍带 cProfile 的，数偏大，只看比例）。--plans N 印最慢的 N 条 SQL
 的执行计划，另开只读的连接重跑。--digest 印页面正文的哈希：改代码前后各跑一遍，页面一字不差才相同。
+--first 列的是第一遍，读者搜一个新词碰到的就是它。
+--try "SET LOCAL …" 在撤得回的事务里换一种设置，把最慢的几条各跑一遍比用时。
+怎么用、量到过什么，见 docs/speed.md。
 """
 
 from __future__ import annotations
