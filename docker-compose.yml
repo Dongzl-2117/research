@@ -15,7 +15,12 @@ services:
     command:
       - postgres
       - -c
-      - shared_buffers=256MB
+      # 搜索天天要翻的段落、向量和它们的索引有五 GB。放不进这里的每次从系统的文件缓存再拷一遍，缓存里也没有就读盘：
+      # 第一次搜一个词，光在向量索引里找近邻就要 0.15 到 0.4 秒。虚拟机 7.7 GB 内存，应用用一两个，其余留给文件缓存。
+      - shared_buffers=2GB
+      - -c
+      # 重启以后自己把上次常用的数据装回内存，不用等读者一页一页搜热。
+      - shared_preload_libraries=pg_prewarm
       - -c
       # 网页每个请求（每张图、每次 /health）开一条，批量命令每个 worker 常驻一条（--workers 16 就是 17 条），
       # 夜间任务、抓取、问库后台再各占几条。30 条时补积压加上一篇十几张图的文章就可能撞上限，新连接被拒、页面 500
@@ -26,7 +31,7 @@ services:
       - -c
       - maintenance_work_mem=128MB
       - -c
-      - effective_cache_size=1GB
+      - effective_cache_size=5GB
       - -c
       - huge_pages=off
     shm_size: 256mb
