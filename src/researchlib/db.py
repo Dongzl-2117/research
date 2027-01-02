@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -57,57 +56,6 @@ def _price_matching(conn: psycopg.Connection) -> None:
         except psycopg.Error as exc:  # 账号不是管理员，或另一个进程同时在改：照旧能搜，慢一些
             logger.warning("全文匹配的估价没改成：%s", exc)
     conn.commit()
-
-
-class Pool:
-    """网页用的连接，用完留着给下一个请求。
-
-    新开一条，Postgres 要起一个进程，再把用到的每张表长什么样、每个扩展和词典从头读一遍，头几句 SQL 都慢：一页多花十来
-    毫秒，按意思找的第一句多四十。还回来的连接先把这次的事务和设置清掉（DISCARD ALL），下一个请求拿到的和新开的一样。
-    """
-
-    def __init__(self, settings: Settings, keep: int = 8) -> None:
-        """keep：闲着的最多留几条，多出来的用完就关。一条闲连接在数据库那边占十几 MB。"""
-        self.settings, self.keep = settings, keep
-        self._idle: list[psycopg.Connection] = []
-        self._lock = threading.Lock()
-
-    def take(self) -> psycopg.Connection:
-        while True:
-            with self._lock:
-                conn = self._idle.pop() if self._idle else None
-            if conn is None:
-                conn = connect(self.settings)
-                # 同一句 SQL 跑过几遍，驱动会改用事先备好的，数据库随后可能换成不看参数的计划。
-                conn.prepare_threshold = None
-                return conn
-            try:  # 数据库重启过，留着的就断了。
-                conn.execute("SELECT 1")
-            except psycopg.Error:
-                conn.close()
-            else:
-                return conn
-
-    def give_back(self, conn: psycopg.Connection) -> None:
-        try:
-            conn.rollback()
-            conn.autocommit = True
-            conn.execute("DISCARD ALL")
-            conn.autocommit = False
-        except psycopg.Error:
-            conn.close()
-            return
-        with self._lock:
-            if len(self._idle) < self.keep:
-                self._idle.append(conn)
-                return
-        conn.close()
-
-    def close(self) -> None:
-        with self._lock:
-            idle, self._idle, self.keep = self._idle, [], 0
-        for conn in idle:
-            conn.close()
 
 
 def prepare(settings: Settings) -> psycopg.Connection:

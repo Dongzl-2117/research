@@ -1,14 +1,15 @@
-"""网页的连接用完留给下一个请求（db.Pool）：拿到的要和新开的一样，断了的要认得出来。"""
+"""网页的连接用完留给下一个请求（pool.Pool）：拿到的要和新开的一样，断了的要认得出来。"""
 
 import psycopg
 import pytest
 
 from researchlib import db
+from researchlib.pool import Pool
 
 
 @pytest.fixture
 def pool(conn, settings):
-    made = db.Pool(settings, keep=1)
+    made = Pool(lambda: db.connect(settings), keep=1)
     yield made
     made.close()
 
