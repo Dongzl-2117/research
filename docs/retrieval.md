@@ -976,7 +976,7 @@ Zhilin 12-24 下午问「搜索效果如何」「不能通过一些nlp算法一�
 **要改它：**
 
 - 关掉：`search_pages._passages` 里交给 `_best_first` 的问题改成空的，一行。
-- 再教：判过的分在 `tools/rerank_model/grades.json`，只有编号、没有正文。`taught` 是教过的 48 题，另外 24 题在 `tools/quality_eval/`；`held` 是比的时候用的 45 题，没拿来教。`teach.py gather` 取正文，`teach.py teach` 教，`smooth.py`、`build.py` 压成网站用的文件，`timing.py` 在 Mac mini 上量快慢。12-24 用 `teach.py` 从头又教过一遍，44 题高 0.21，和在用的这份一样。
+- 再教：判过的分在 `tools/rerank_model/grades.json`，只有编号、没有正文。`taught` 是教过的 48 题，另外 24 题在 `tools/quality_eval/`；`held` 是比的时候用的 45 题，没拿来教。`teach.py gather` 取正文，`teach.py teach` 教，`smooth.py`、`build.py` 压成网站用的文件，`timing.py` 在 Mac mini 上量快慢，`operators.py` 量图换几种写法各要多久。12-24 用 `teach.py` 从头又教过一遍，44 题高 0.21，和在用的这份一样。
 - **改先后之前先考一遍**，不花钱：12-26 判过的那 451 个问题留成了考卷，在共享文件夹 `research/search-ranking-2026-12-24/exam-2026-12-26/`（里面有问题，不放进公开的仓库）。改前、改后在正式库上各跑一遍 `tools/search_first_page.py --ids --top 28 --file questions.json`，再用那里的 `exam.py` 比。只换先后的，前五段几乎都判过；换了找法的，没判过的它会列出来。教出来的那份模型也在那里。
 - **换排法不用每换一次就在正式库上跑一遍**（12-26）：让正式库把每个问法的候选段落、各处小模型给的分都记下来（只读），在云端换着份量、门槛、问法比，挑定了再拿真代码跑一遍。临时容器里按意思找会停：一次算向量超过 4 秒，后面一分钟只按字面找，跑完先在日志里搜「语义检索暂停」，有就不算。
 - `smooth.py`、`build.py` 12-26 改过：另一份教过的照原来的压法平均差 0.37，把走样最厉害的那个线性层摊得重一些、最大的八路留成浮点，差 0.18，慢 3%。在用的这份是改之前压的，没有重压。
