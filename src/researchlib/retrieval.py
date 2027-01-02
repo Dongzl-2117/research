@@ -3423,7 +3423,8 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
             pool *= ANN_OVERFETCH
     params["qv"] = vector
     # 逐块算距离时，向量是不是这块现在的字（md5）只核排在前面的：以前写在条件里，范围内每一块都要读出整段字
-    # 算一遍 md5，提到 Costco 的文章有五万块时这一步要六七百毫秒，算距离本身只要五六十毫秒。先按距离取两倍，
+    # 算一遍 md5，提到 Costco 的文章有五万块时这一步要六七百毫秒，算距离本身只要五六十毫秒。是不是旧译文的块
+    # （current_chunk_sql）同样只核排在前面的，不为它给每一块去翻一次段落表。先按距离取两倍，
     # 核过的够数就停，不够再多取。取到的和每块都核一遍一样：核不过的块本来就不要，排序不变。
     # 先挑出范围内的文章，再逐篇按索引取它们的向量（LATERAL 加 OFFSET 0，规划器不能改连接顺序）。不这样写，
     # 规划器把向量表和段落块表按两列连接估成实际的五倍多，常常整张向量表扫一遍、每块回段落块表查一次：
@@ -3433,23 +3434,23 @@ def _vector_keys(conn, kind: str, vector: str, scope: Scope, limit: int, *, comp
     while True:
         rows = conn.execute(
             f"""
-            SELECT k.article_id, k.ord, 1 - k.dist AS sim, {embeddings.fresh_embedding_sql('k')} AS fresh
+            SELECT k.article_id, k.ord, 1 - k.dist AS sim,
+                   {current_chunk_sql()} AND {embeddings.fresh_embedding_sql('k')} AS fresh
             FROM (
                 SELECT x.article_id, x.ord, x.text_hash, x.dist
                 FROM articles a
                 CROSS JOIN LATERAL (
                     SELECT e.article_id, e.ord, e.text_hash, e.embedding <=> %(qv)s::{kind} AS dist
                     FROM chunk_embeddings e
-                    JOIN article_chunks c ON c.article_id=e.article_id AND c.ord=e.ord
-                    WHERE e.article_id = a.id AND e.model=%(embedding_model)s AND {current_chunk_sql()}
+                    WHERE e.article_id = a.id AND e.model=%(embedding_model)s
                     OFFSET 0
                 ) x
                 WHERE {where}
                 ORDER BY x.dist
                 LIMIT %(vec_fetch)s
             ) k
-            JOIN article_chunks c ON c.article_id=k.article_id AND c.ord=k.ord
-            JOIN articles a ON a.id = k.article_id
+            LEFT JOIN article_chunks c ON c.article_id=k.article_id AND c.ord=k.ord
+            LEFT JOIN articles a ON a.id = k.article_id
             ORDER BY k.dist
             """,
             {**params, "vec_fetch": fetch},

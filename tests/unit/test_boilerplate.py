@@ -45,7 +45,7 @@ TAIL = [
 
 
 def _profile(lines=(), images=()):
-    return Profile({normalize(line) for line in lines}, set(images))
+    return Profile({hash(normalize(line)) for line in lines}, set(images))
 
 
 def test_meta_header_is_removed():
