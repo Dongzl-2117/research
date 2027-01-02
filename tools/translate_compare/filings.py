@@ -8,6 +8,7 @@
 
 后面加 `- 文章编号`，把这一份的正文整份译一遍：先问一次定好小标题、行名和公司自己的叫法，再关着思考译正文，一次
 六千个字母；只写了数的金额先由程序配上单位；数、单位、科目对不上的段换低档重译，还不对再用最高档译一次。
+最后用低档对着原文校对一遍，只改意思错了、读不通的段。
 """
 
 from __future__ import annotations
@@ -87,9 +88,23 @@ RULES = """
 - 下面「叫法」里有的词，照它写，前后一致。公司自己写「we」「the Company」的，写「我们」「公司」。
 - gross margin 后面说涨跌几个基点、百分之几的是「毛利率」；后面跟着金额的是「毛利」：「positively impacted gross margin
   by $137〔百万美元〕」是「使毛利增加 1.37亿美元」。
-- 42,300〔千〕 是 4,230万。「represented 42,300〔千〕 of total paid members」说的是付费会员里有 4,230万 是这一种。
+- 42,300〔千〕 是 4,230万。「Executive members represented 42,300〔千〕 of total paid members」写「付费会员中有 4,230万
+  是高级会员」。
 - 去年、前年各一个数的，写清哪一年是哪个数。
 - 读着要像中文写的：不写「这来自」「被……所抵消」「受到……的正面影响」，写「主要是」「但……拉低了」「……带来增长」。
+
+叫法：
+"""
+REVIEW = """你是财报译稿的校对。输入里每一号是一段：「原文」是公司年报，「译文」是译好的中文。读者是做投资的中文读者，
+照译文下判断。
+
+逐段对着原文读，只挑两种：
+- 意思错了：谁是谁的一部分、跟什么比、哪一年的、因和果、是不是否定说反了说混了；词选得让做投资的人理解成另一回事；
+  漏了要紧的话。
+- 中文读不通：一句话没说完，或者看了不知道在说什么。
+说法不同、意思一样的不改，语气、标点不改。数、单位、〔〕的写法不用管，已经核过。「叫法」里有的词照它写。
+
+只交回一个 JSON 对象，只写要改的：{"编号": {"错在哪": "一句话", "译文": "这一段改好的全文"}}。一处没有就交回 {}。
 
 叫法：
 """
@@ -161,8 +176,14 @@ def faults(text: str, chinese: str, terms: dict[str, str], in_scale: bool) -> li
     return bad
 
 
+# 译完再对着原文校对一遍的档：头一档改的算数，后面的只记下来比一比。
+REVIEWERS = ("low", "max")
 # 说错了意思就变了的几样，译文里一定要有这几个字。
-TERMS = {"operating income": "营业利润", "net income": "净利润", "total revenue": "总收入"}
+TERMS = {"operating income": "经营利润", "net income": "净利润", "total revenue": "总收入"}
+# 照网站词表的叫法，正文和表格才对得上。只告诉它，不拦。
+CALLED = {"net sales": "净销售收入", "comparable sales": "同店销售", "SG&A": "销售及管理费用",
+          "merchandise costs": "销售成本", "membership fees": "会员费收入",
+          "dividends": "股息", "dividend rate": "每股股息"}
 
 
 def ask(key: str, arm: str, system: str, given: dict, spent: list) -> dict:
@@ -191,8 +212,9 @@ def whole(key: str, article_id: int) -> None:
     spent: list[dict] = []
     opening = "\n".join(texts.values())
     names = ask(key, "low", NAMES, {"heads": heads, "rows": rows, "text": opening[:24000]}, spent)
-    told = {**names.get("names", {}), **TERMS}
-    system = PROMPT + RULES + "\n".join(f"- {english}：{zh}" for english, zh in told.items())
+    told = {**names.get("names", {}), **CALLED, **TERMS}
+    told = "\n".join(f"- {english}：{zh}" for english, zh in told.items())
+    system = PROMPT + RULES + told
     batches: list[dict[str, str]] = [{}]
     for at, text in texts.items():
         if sum(map(len, batches[-1].values())) > 6000:
@@ -216,8 +238,22 @@ def whole(key: str, article_id: int) -> None:
                 redone = str(reply.get(at, ""))
                 if len(faults(texts[at], redone, TERMS, at in scaled)) <= len(bad[at]):
                     done[at] = redone
+        pairs: list[dict] = [{}]
+        for at, text in texts.items():
+            if sum(len(one["原文"]) for one in pairs[-1].values()) > 9000:
+                pairs.append({})
+            pairs[-1][at] = {"原文": text, "译文": done[at]}
+        reviews = {arm: pool.map(lambda some, arm=arm: ask(key, arm, REVIEW + told, some, spent), pairs)
+                   for arm in REVIEWERS}
+        reviews = {arm: {at: one for reply in replies for at, one in reply.items() if isinstance(one, dict)}
+                   for arm, replies in reviews.items()}
+    drafted = dict(done)
+    for at, one in reviews[REVIEWERS[0]].items():
+        if at in texts and not faults(texts[at], str(one.get("译文", "")), TERMS, at in scaled):
+            done[at] = one["译文"]
     json.dump({"id": article_id, "title": row["title"], "body": row["body_md"], "texts": texts, "chinese": done,
-               "names": names, "history": history, "spent": spent}, sys.stdout, ensure_ascii=False)
+               "drafted": drafted, "reviews": reviews, "names": names,
+               "history": history, "spent": spent}, sys.stdout, ensure_ascii=False)
     yuan = sum(one["prompt_cache_miss_tokens"] + 0.02 * one["prompt_cache_hit_tokens"] + 4 * one["completion_tokens"]
                for one in spent) / 1e6
     print(f"{len(texts)} 段，{len(spent)} 次请求，{yuan:.3f} 元，{time.monotonic() - began:.0f} 秒，"
