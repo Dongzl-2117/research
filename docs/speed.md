@@ -16,6 +16,8 @@ curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/page
 - `--plans 5` 印最慢五条 SQL 的执行计划；`--try "SET LOCAL random_page_cost=1.1"` 换一种设置把它们再跑一遍，跑完撤回。
 - `--python 30` 列最费时的函数。剖析器自己有开销，只看比例。
 
+合并前后内容一不一样：`tools/page_same.py 旧提交号` 取旧代码来，四十个搜索、三十几页两边各做一遍，列出不同的。
+
 比分支上的代码：`curl …/tar.gz/<提交号> | docker compose run --rm -T --no-deps app sh -c '…'` 起一个临时容器，不碰网站那个。
 
 云端没有正式库。`tools/sample_db.py` 在正式库上抽一份（文章、段落、判断照比例抽，不带向量）装进本机的 Postgres，页面的快慢和线上成比例，改起来一分钟试一轮。原文只放本机临时目录，用完删。
