@@ -21,6 +21,7 @@ import pstats
 import statistics
 import sys
 import time
+import urllib.request
 from collections import defaultdict
 from urllib.parse import quote, unquote
 
@@ -54,6 +55,25 @@ def _timed(owner, name: str, label: str | None = None) -> None:
                 ASKED.append((took, caller, args[1], args[2] if len(args) > 2 else kwargs.get("params")))
 
     setattr(owner, name, call)
+
+
+def _timed_waits(reader) -> None:
+    """重排是先叫它读、后来要结果：只记来要的时候等了多久。"""
+    real = reader.__call__
+
+    def call(self, *args, **kwargs):
+        read = real(self, *args, **kwargs)
+
+        def waited():
+            began = time.perf_counter()
+            try:
+                return read()
+            finally:
+                SPENT["（等重排读完）"].append((time.perf_counter() - began) * 1000)
+
+        return waited
+
+    reader.__call__ = call
 
 
 async def _get(app, path: str, headers: list[tuple[bytes, bytes]]) -> tuple[int, bytes]:
@@ -129,6 +149,7 @@ def main() -> None:
     parser.add_argument("--digest", action="store_true")
     args = parser.parse_args()
 
+    from researchlib import rerank
     from researchlib.web.app import create_app
 
     app = create_app()
@@ -138,6 +159,9 @@ def main() -> None:
     _timed(psycopg.Cursor, "execute")
     _timed(psycopg.Cursor, "fetchall")
     _timed(psycopg.Cursor, "fetchone")
+    _timed(urllib.request, "urlopen", "（算向量，检索等着它）")
+    _timed(rerank.Reader, "_read", "（重排读一段，几个线程一起读）")
+    _timed_waits(rerank.Reader)
 
     async def run() -> None:
         for path in args.paths:
@@ -152,8 +176,8 @@ def main() -> None:
             later = range(1, len(took)) if len(took) > 1 else range(1)
             middle = sorted(later, key=lambda i: took[i])[(len(later) - 1) // 2]
             linked = split[middle].get("（连库）", (0, 0.0))[1]
-            sql = sum(ms for name, (_, ms) in split[middle].items() if name != "（连库）")
-            first_sql = sum(ms for _, ms in split[0].values())
+            sql = sum(ms for name, (_, ms) in split[middle].items() if name[0] != "（")
+            first_sql = sum(ms for name, (_, ms) in split[0].items() if name[0] != "（" or name == "（连库）")
             print(f"{path}  {status}  {len(body) / 1024:.0f} KB  第一遍 {took[0]:.0f}（库 {first_sql:.0f}）"
                   f"  中位 {statistics.median(took[i] for i in later):.0f} 毫秒"
                   f" = 连库 {linked:.0f} + SQL {sql:.0f} + 其余 {took[middle] - linked - sql:.0f}")
