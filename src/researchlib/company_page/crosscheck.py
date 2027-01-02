@@ -4,7 +4,7 @@
 说，都放过去了：2027-01-02 手工查出 42 处，一处也没拦住。能证明它错的那一段多半就在库里，写的时候没看见。
 
 一句话找四样：这家公司的财报和公告、写着同一年的财报、比引的资料新的、别的作者讲的，按意思近不近挑（``finder``）。模型报出来的，
-程序先核引语、编号和数，再让模型复核一遍改得对不对，两关都过了才换。写新页面时最后做一遍；已经摆着的用
+程序先核引语、编号和数，再让模型复核一遍改得对不对，两关都过了才换；程序没核过的，复核时有一次机会改好。写新页面时最后做一遍；已经摆着的用
 research-company-page --check。
 """
 
@@ -16,7 +16,7 @@ import operator
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from researchlib.citecheck import _evidence_numbers, unmatched_numbers
 from researchlib.company_page import prompts, store
@@ -28,6 +28,7 @@ TOGETHER = 8  # 一次最多核几句。一段不拆开
 RECHECK_TOGETHER = 10
 CLIP = 1100  # 引的那一段给这么多字
 ASIDE = 520  # 别处找来的，只给讲得最像的那一截
+RECENT = timedelta(days=730)  # 这么近的资料，情形没变就不补年份
 # 一句话：引号里的句号不算完。
 _SENTENCE = re.compile(r"(?:「[^」]*+」|[^。！？；「])++(?:[。！？；](?:\u2060?\[\d{1,4}\])*+|$)")
 _REF = re.compile(r"\[(\d{1,4})\]")
@@ -183,8 +184,10 @@ def _look(ask, name: str, part: list[Sentence], texts: list[str], items: Mapping
                "kind": str(bad.get("kind") or ""), "why": str(bad.get("why") or ""), "calc": str(bad.get("calc") or ""),
                "quote": str(bad.get("quote") or ""), "by": [n for n in bad.get("by") or [] if n in items],
                "cited": one.cited}
-        if refused := _unsound(fix, items, table, texts[one.at]):
+        if refused := _pointless(fix, items, today):
             fix["refused"] = refused
+        elif flaw := _unsound(fix, items, table, texts[one.at]):
+            fix["flaw"] = flaw
         out.append(fix)
     return out
 
@@ -198,7 +201,8 @@ def _again(ask, name: str, part: list[dict], texts: list[str], items: Mapping[in
         lines.append("\n".join([
             f"S{number}", f"  所在的一段：{_REF.sub('', texts[fix['at']])}", f"  原句：{fix['old']}",
             f"  改成：{fix['new']}",
-            f"  毛病：{fix['kind']}。{fix['why']}", f"  凭这一句：「{fix['quote']}」{_marks(fix['by'])}"]))
+            f"  毛病：{fix['kind']}。{fix['why']}", f"  凭这一句：「{fix['quote']}」{_marks(fix['by'])}",
+            *([f"  程序没核过：{fix['flaw']}"] if fix.get("flaw") else [])]))
     shown = "资料\n\n" + "\n\n".join(block(_clipped(items[n], CLIP), context=False)
                                      for n in dict.fromkeys(used) if n in items)
     try:
@@ -212,14 +216,31 @@ def _again(ask, name: str, part: list[dict], texts: list[str], items: Mapping[in
             raise
         reply = ""
     said = {raw.get("s"): raw for raw in _answers(reply)}
+    missed = []
     for number, fix in enumerate(part, 1):
         raw = said.get(number)
-        if raw is None or raw.get("ok") is not True:
-            fix["refused"] = "复核不换：" + str((raw or {}).get("why") or "没有答")
-        elif better := report.tidy(str(raw.get("new") or "")).strip():
-            tried = {**fix, "new": better, "calc": str(raw.get("calc") or fix["calc"])}
-            if not _unsound(tried, items, table, texts[fix["at"]]):
-                fix.update(new=better, calc=tried["calc"])
+        if raw is None:
+            missed.append(fix)
+            continue
+        if raw.get("ok") is not True:
+            fix["refused"] = "复核不换：" + str(raw.get("why") or "没有说为什么")
+            continue
+        flaw = fix.get("flaw", "")
+        better = report.tidy(str(raw.get("new") or "")).strip()
+        tried = {**fix, "new": better or fix["new"], "calc": str(raw.get("calc") or fix["calc"]),
+                 "quote": str(raw.get("quote") or fix["quote"])}
+        if not (wrong := _unsound(tried, items, table, texts[fix["at"]])):
+            fix.update(new=tried["new"], calc=tried["calc"], quote=tried["quote"])
+        elif flaw:
+            fix["refused"] = wrong
+    if len(part) == 1 and missed:
+        part[0]["refused"] = "复核没有答"
+    elif missed:
+        # 整批没答（接口不收里面某一段、交回来的不成样子）或者漏了几处：拆小了再问。
+        half = (len(missed) + 1) // 2
+        for some in (missed[:half], missed[half:]):
+            if some:
+                _again(ask, name, some, texts, items, today, table)
 
 
 def _marks(numbers: Iterable[int]) -> str:
@@ -271,6 +292,17 @@ def _squash(text: str) -> str:
     return re.sub(r"[\s「」“”\"'‘’]", "", text)
 
 
+def _pointless(fix: Mapping, items: Mapping[int, dict], today: date) -> str:
+    """说情形变了、又拿不出更新的资料，引的还是近两年的：只会补一个年份，满页都是「2025 年认为」。"""
+    if fix["kind"] != "情形变了":
+        return ""
+    newest = max((items[n]["date"] for n in fix["cited"] if n in items), default="")
+    proof = {*fix["by"], *map(int, _REF.findall(fix["new"]))}
+    if newest < (today - RECENT).isoformat() or any(items[n]["date"] > newest for n in proof if n in items):
+        return ""
+    return "资料还近，也没有更新的说它变了"
+
+
 def _unsound(fix: Mapping, items: Mapping[int, dict], table: str, paragraph: str) -> str:
     """改好的一句哪里站不住，不采用；没毛病是空的。"""
     new, old = fix["new"], fix["old"]
@@ -278,7 +310,10 @@ def _unsound(fix: Mapping, items: Mapping[int, dict], table: str, paragraph: str
     if not new or not numbers or any(n not in items for n in numbers):
         return "没标出处，或者编号不在资料里"
     if _REF.sub("", new) == _REF.sub("", old):
-        return "没有改"
+        # 只换出处的：引语要在新换上的那一段里。
+        added = [items[n] for n in numbers if n not in fix["cited"]]
+        if not any(fix["quote"] and _squash(fix["quote"]) in _squash(one["text"]) for one in added):
+            return "没有改"
     used = [items[n] for n in dict.fromkeys([*numbers, *fix["cited"], *fix["by"]]) if n in items]
     proof = "\n".join([table, paragraph, *(one["text"] for one in used)])
     if _squash(fix["quote"]) not in _squash(proof):

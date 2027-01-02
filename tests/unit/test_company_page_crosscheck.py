@@ -65,7 +65,52 @@ def test_what_came_of_it_is_found_elsewhere_and_added():
 ])
 def test_a_change_that_cannot_be_shown_is_not_made(change, why):
     done, paras, asked = _check(LAWSUIT, ORDER, found={1: {**WON, **change}})
-    assert paras == [LAWSUIT, ORDER] and why in done["refused"][0]["refused"] and len(asked) == 1
+    assert paras == [LAWSUIT, ORDER] and why in done["refused"][0]["refused"]
+    assert "程序没核过" in asked[1][1]  # 复核时告诉它哪里没核过，给一次改好的机会
+
+
+def test_the_second_reading_can_mend_what_the_program_could_not_follow():
+    bad = {**WON, "quote": "法院判乙败诉"}
+    done, paras, _ = _check(LAWSUIT, ORDER, found={1: bad}, again={1: {"ok": True, "quote": "法院判甲胜诉"}})
+    assert "法院判甲胜诉" in paras[0] and done["applied"][0]["quote"] == "法院判甲胜诉"
+
+
+def test_a_change_the_second_reading_passed_over_is_asked_again():
+    half = {"kind": "说满了", "by": [2], "quote": "每单亏 0.34 元", "why": "是王小明算的", "calc": "",
+            "new": "王小明算，一单还亏 0.34 元[2]。"}
+    rounds = []
+
+    def ask(step, messages, *, json_object):
+        if step == "check":
+            return json.dumps({"all": [{"s": 1, "bad": WON}, {"s": 2, "bad": half}]})
+        rounds.append(messages[1]["content"])
+        return "坏的" if len(rounds) == 1 else json.dumps({"all": [{"s": 1, "ok": True}]})
+
+    done = crosscheck.check(ask, "甲", _body(LAWSUIT, ORDER), SOURCES, lambda texts, _: [[LATER], []], today=TODAY)
+    assert len(rounds) == 3 and len(done["applied"]) == 2
+
+
+def test_only_the_passage_it_points_to_can_be_changed():
+    right = {"kind": "出处错了", "by": [3], "quote": "法院判甲胜诉", "why": "在公告里", "calc": ""}
+    said = "法院判甲胜诉[](/articles/1?chunk=0)。"
+    _, paras, _ = _check(said + "乙公司起诉过甲[](/articles/1?chunk=0)。",
+                         found={1: {**right, "by": [2], "new": "法院判甲胜诉[2]。"}})
+    assert paras[0].startswith("法院判甲胜诉[](/articles/9?chunk=2)。")
+    done, paras, _ = _check(said + "乙公司起诉过甲[](/articles/1?chunk=0)。",
+                            found={1: {**right, "by": [2], "new": "法院判甲胜诉[1]。"}})
+    assert paras[0].startswith(said) and done["refused"]
+
+
+def test_a_year_is_not_added_while_the_passage_is_recent():
+    dated = {"kind": "情形变了", "by": [1], "quote": "案子还没有判", "why": "没写年份", "calc": "",
+             "new": "2024 年，乙公司起诉了甲[1]。"}
+    for day, changed in (("2025-08-01", False), ("2024-03-01", True)):
+        sources = {**SOURCES, "/articles/1?chunk=0": {**SOURCES["/articles/1?chunk=0"], "date": day}}
+        answers = {"check": {"all": [{"s": 1, "bad": dated}]}, "recheck": {"all": [{"s": 1, "ok": True}]}}
+        done = crosscheck.check(lambda step, *_, json_object, a=answers: json.dumps(a[step]), "甲",
+                                _body("乙公司起诉了甲[](/articles/1?chunk=0)。"), sources, lambda texts, _: [[]],
+                                today=TODAY)
+        assert bool(done["applied"]) is changed
 
 
 def test_the_second_reading_can_turn_a_change_down_or_word_it_better():
