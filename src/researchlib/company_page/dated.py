@@ -19,7 +19,8 @@ from researchlib.company_page import prompts, store
 from researchlib.company_report import write as report
 from researchlib.company_report.material import block
 
-OLD_DAYS = 365
+# 一年以前的，新资料讲了不一样的才改；两年以前的，会变的事查不到新情况也要补上年份。
+OLD_DAYS, ANCIENT_DAYS = 365, 730
 # 给模型看的近一年资料，新的在前，最多这么多字。
 RECENT_CHARS = 60_000
 # 写了年份、或者摆明在讲从前的，读者不会当成现在。
@@ -45,7 +46,7 @@ def _slots(body: Mapping) -> Iterator[tuple[list[str], int]]:
 
 
 def stale(text: str, items: Mapping[int, dict], before: str) -> list[str]:
-    """一段里要看的句子：引的全是 before 以前的资料，没写年份。"""
+    """一段里引的全是 before 以前的资料、又没写年份的句子。"""
     found = []
     for sentence in _SENTENCE.findall(text):
         dates = [items[int(n)]["date"] for n in _REF.findall(sentence) if int(n) in items]
@@ -81,11 +82,15 @@ def refresh(
     slots = list(_slots(body))
     texts = [store.LINK.sub(numbered, paras[at]) for paras, at in slots]
     untouched = list(texts)
+    ancient = (today - timedelta(days=ANCIENT_DAYS)).isoformat()
     asked = {at: found for at, text in enumerate(texts) if (found := stale(text, items, before))}
     nothing = {"body": body, "asked": 0, "applied": [], "refused": []}
     if not asked:
         return nothing
     old = sorted({int(n) for found in asked.values() for one in found for n in _REF.findall(one)} & set(items))
+    flat = [one for found in asked.values() for one in found]
+    groups = [("甲组", [one for one in flat if not stale(one, items, ancient)]),
+              ("乙组", [one for one in flat if stale(one, items, ancient)])]
     used, fresh = 0, []
     for item in sorted(recent, key=lambda one: one["date"], reverse=True):
         if item["date"] < before or used + len(item["text"]) > RECENT_CHARS:
@@ -97,7 +102,7 @@ def refresh(
         [{"role": "system", "content": prompts.REDATE.format(name=name, today=today.isoformat())},
          {"role": "user", "content": "\n\n".join([
              "这一页\n\n" + "\n\n".join(texts),
-             "要看的句子\n\n" + "\n".join(f"- {one}" for found in asked.values() for one in found),
+             *(f"{group}\n\n" + ("\n".join(f"- {one}" for one in ones) or "没有") for group, ones in groups),
              "这些句子引的旧资料\n\n" + "\n\n".join(block(items[n], context=False) for n in old),
              "近一年的资料\n\n" + "\n\n".join(block(items[n], context=False) for n in dict.fromkeys(fresh)),
              table])}],

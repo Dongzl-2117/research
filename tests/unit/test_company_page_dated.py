@@ -70,3 +70,10 @@ def test_bad_fixes_are_refused():
 def test_prompt_fills_in():
     text = prompts.REDATE.format(name="甲", today="2027-01-02")
     assert '{"fixes"' in text and "{name}" not in text
+
+
+def test_two_year_old_sentences_are_asked_separately():
+    """一到两年前的只改情形变了的，更早的才补年份：分两组交给模型。"""
+    SOURCES["/articles/4?chunk=1"] = _item(4, "2025-06-01", "份额七成")
+    _, _, seen = _refresh([], "份额七成[](/articles/4?chunk=1)。持股 67%[](/articles/1?chunk=1)。")
+    assert "甲组\n\n- 份额七成[1]。\n\n乙组\n\n- 持股 67%[2]。" in seen[0]
