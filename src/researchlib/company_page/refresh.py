@@ -376,6 +376,7 @@ def put(page: Page, ops: Sequence[dict]) -> tuple[list[dict], list[dict]]:
     done, bad = [], []
     paragraphs: list[dict] = []
     for op in ops:
+        op["articles"] = sorted({page.numbered.items[n]["article_id"] for n in op["by"]})
         if op["do"] in ("换", "接"):
             text = page.texts[op["slot"]]
             first, last = page.lines[op["s"] - 1].text, page.lines[op["to"] - 1].text

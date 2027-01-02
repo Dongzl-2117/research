@@ -17,6 +17,9 @@
     research-company-page --check --company 美团        # 摆着的一份对着全库核一遍，改好的存成新的一份试写的
     research-company-page --check --publish --off-peak  # 摆着的每一份都核一遍，核过的跳过
 
+    research-company-page --refresh                     # 每晚跑的：新进库的资料看一遍，只改受影响的几句（keep_up.py）
+    research-company-page --refresh --company 美团      # 只看这一家；加 --draft 存成试写的，不给页面用、不记看过
+
 --off-peak 等过了 DeepSeek 高峰价时段再开始。同一家公司同时只写一份（advisory lock），几个进程同时跑会各挑各的。
 --pending 按深入谈到的篇数从多到少挑，跳过这一版已经有一份的（手写导入的也算）、没写成过两次的；余额快用完了就停。
 
@@ -336,6 +339,26 @@ def check(conn, settings: Settings, args) -> int:
     return 1 if failed else 0
 
 
+def refresh(conn, settings: Settings, args) -> int:
+    """新资料进来，只改受影响的几句（keep_up.py）。"""
+    from researchlib import embeddings
+    from researchlib.company_page import keep_up
+    from researchlib.sources import enabled_sources, load_sources
+
+    try:
+        ensure_llm(settings)
+    except LLMUnavailable as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    if short := _short_of_money():
+        print(f"{short}：停在这里", file=sys.stderr, flush=True)
+        return 2
+    embeddings.configure(settings)
+    return keep_up.run(conn, settings, enabled_sources(load_sources(settings.sources_path)),
+                       names=[one["name_zh"] for one in _companies(conn, args.company)] if args.company else None,
+                       publish=not args.draft, say=lambda text: print(text, flush=True))
+
+
 def _tell(name: str, found) -> None:
     stats = found.report.stats
     print(f"{name}：作者资料 {stats['passages']} 段 {stats['chars']} 字，财报 {len(found.filed)} 段"
@@ -358,20 +381,22 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     parser.add_argument("--limit", type=int, default=0, help="最多写几家，0 是不限")
     parser.add_argument("--dry-run", action="store_true", help="只找资料、报字数，不调模型")
     parser.add_argument("--check", action="store_true", help="摆着的页面对着全库核一遍，错的改掉")
+    parser.add_argument("--refresh", action="store_true", help="新进库的资料看一遍，只改页面上受影响的几句")
+    parser.add_argument("--draft", action="store_true", help="--refresh 改好的存成试写的，不给页面用")
     parser.add_argument("--aim", action="store_true", help="摆着的页面把出处对准，不花钱，加 --publish 才存")
     parser.add_argument("--show-fixes", action="store_true", help="--check、--aim 改了什么也印出来")
     parser.add_argument("--off-peak", action="store_true", help="等过了高峰价时段再写")
     args = parser.parse_args(argv)
-    writing = bool(args.company or args.pending or args.check)
+    writing = bool(args.company or args.pending or args.check or args.refresh)
     if not (writing or args.files or args.edit or args.aim) and args.promote is args.withdraw is args.show is None:
-        parser.error("--company、--pending、--check、--aim、--import、--edit、--promote、--withdraw、--show 要给一样")
+        parser.error("要做哪一样没给，看 --help")
     from researchlib.db import prepare
 
     settings = settings or Settings.from_env()
     conn = prepare(settings)
     try:
         if writing:
-            return (check if args.check else write)(conn, settings, args)
+            return (refresh if args.refresh else check if args.check else write)(conn, settings, args)
         if args.aim:
             return aim_all(conn, settings, args)
         if args.edit:
