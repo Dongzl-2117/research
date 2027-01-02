@@ -4,7 +4,7 @@ Zhilin 01-02 定的做法：修根本原因，缓存、超时、限制、上限�
 
 ## 怎么量
 
-`tools/page_timing.py` 照网站的办法在进程里把页面做几遍，只读、不调模型。在 Mac mini 上跑：
+`tools/page_timing.py` 照网站的办法在进程里把页面做几遍，只读、不调模型。`--line 8` 把第一遍按先后摆开，看得出哪几步在互相等。在 Mac mini 上跑：
 
 ```bash
 curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/page_timing.py |
