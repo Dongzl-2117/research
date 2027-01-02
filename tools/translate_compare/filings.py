@@ -6,8 +6,8 @@
 一截一次请求。每截结果带着译文、用量、用时，和核数（ask_chinese.wrong）挑出来的毛病。一共约 2.5 万个字母，
 非高峰价几美分。
 
-后面加 `- 文章编号`，把这一份的正文整份译一遍（表格、标题不译）：先关着思考译，一次六千个字母；只写了数的金额先由程序
-配上单位；核数挑出毛病的段再用低档重译一次。开市客一份年报约 1 美分。
+后面加 `- 文章编号`，把这一份的正文整份译一遍：先问一次定好小标题、行名和公司自己的叫法，再关着思考译正文，一次
+六千个字母；只写了数的金额先由程序配上单位；数、单位、科目对不上的段换低档重译，还不对再用最高档译一次。
 """
 
 from __future__ import annotations
@@ -72,34 +72,156 @@ def translate(key: str, arm: str, texts: dict[str, str]) -> dict:
     }
 
 
-def whole(key: str, article_id: int) -> None:
-    """整份译一遍：段按先后编号，毛病和两道各自的用量一起交回。"""
-    with connect(Settings.from_env()) as conn:
-        row = conn.execute("SELECT title, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
-    batches: list[dict[str, str]] = [{}]
-    scale = ""
-    for at, line in enumerate(row["body_md"].split("\n")):
+NAMES = """给一份公司财报定好中文叫法，后面分批翻译正文时照着用，前后才一致。读者是做投资的中文读者。
+
+输入里 heads 是小标题，rows 是表格的行名，text 是正文开头。只交回一个 JSON 对象：
+{"heads": {"英文": "中文"}, "rows": {"英文": "中文"}, "names": {"英文": "中文"}}
+
+- heads、rows 每一条都要有，键照抄。「Item 1—Business」写「第1项 业务」。写着「(amounts in millions …)」的，标题里省掉。
+  行名写财报里通行的说法。
+- names 是正文里反复出现、不定下来就会译得前后不一的：它的店叫什么，业务、分部、会员等级、产品大类叫什么，最多 30 个。
+  英文写小写单数（专有名词照原样）。有通行中文的用中文，没有的留英文。会计科目不用列。"""
+RULES = """
+
+这一回是同一份年报里接着的正文，一号是一段。另外几条：
+- 下面「叫法」里有的词，照它写，前后一致。公司自己写「we」「the Company」的，写「我们」「公司」。
+- gross margin 后面说涨跌几个基点、百分之几的是「毛利率」；后面跟着金额的是「毛利」：「positively impacted gross margin
+  by $137〔百万美元〕」是「使毛利增加 1.37亿美元」。
+- 42,300〔千〕 是 4,230万。「represented 42,300〔千〕 of total paid members」说的是付费会员里有 4,230万 是这一种。
+- 去年、前年各一个数的，写清哪一年是哪个数。
+- 读着要像中文写的：不写「这来自」「被……所抵消」「受到……的正面影响」，写「主要是」「但……拉低了」「……带来增长」。
+
+叫法：
+"""
+AGAIN = "\n\n这几段上一次的译文有错（{}）。对着原文重译，别的规矩照旧。"
+# 前一个数以百万计，后面是每股多少：「$2,458 or $5.54 per share」。glossary.scaled 看见 per share 就不配了。
+_BEFORE_A_SHARE = re.compile(r"(\$\d{1,3}(?:,\d{3})++)(?= or \$\d+\.\d\d per share)")
+# 「$2,458」照抄成「2,458美元」：这一章以百万计，差一百万倍。
+_NO_UNIT = re.compile(
+    r"(?:\$\s?\d{1,3}(?:,\d{3})++(?![\d.]*\s?[万亿])|(?<![\d,.])\d{1,3}(?:,\d{3})++(?:\.\d+)?\s?美元)")
+_POINTS = {word: str(at + 1) for at, word in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen".split())}
+
+
+def counted_points(text: str) -> str:
+    """「one basis point」「an 11 basis point decrease」「thirteen」写成阿拉伯数字，核数用。"""
+    text = re.sub(rf"\b({'|'.join(_POINTS)})(?= basis points?\b)", lambda found: _POINTS[found[1]], text)
+    text = re.sub(r"\b(eleven|twelve|thirteen|fourteen|fifteen)\b", lambda found: _POINTS[found[1]], text)
+    return re.sub(r"(\d) basis point\b", r"\1 basis points", text)
+
+
+def prepared(body: str) -> tuple[dict[str, str], list[str], list[str], set[str]]:
+    """(第几行 → 配好单位的一段, 小标题, 词表里没有的行名, 金额以百万千计的是哪几段)。"""
+    texts: dict[str, str] = {}
+    heads, rows, scaled = [], [], set()
+    scale, thousands = "", None  # thousands：这一节以千计的表里的行名
+    for at, line in enumerate(body.split("\n")):
         line = line.strip()
         if line.startswith("## "):
-            scale = ""
-        if (said := glossary.declared(line)) and line[:1] in "#(":
+            scale, thousands = "", None
+        if line.startswith("#"):
+            heads.append(line.lstrip("# "))
+        if line[:1] in ("#", "(") and (said := glossary.declared(line)):
             scale = said
-        if line[:1] in ("", "#", "|", "[") or not re.search("[A-Za-z]{3}", line):
+        if line.startswith("|"):
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            name = re.sub(r"〔[^〕]*〕", "", cells[0]).strip()
+            if "以千计" in cells[0]:
+                thousands = []
+            elif thousands is not None and name:
+                thousands.append(name.rstrip("¹²³⁴⁵"))
+            if re.search("[A-Za-z]{2}", name) and not glossary.label_zh(name):
+                rows.append(name)
             continue
+        if line[:1] in ("", "#", "[") or not re.search("[A-Za-z]{3}", line):
+            continue
+        if scale:
+            unit = glossary.unit_zh(f"in {scale}s", "$")
+            line = _BEFORE_A_SHARE.sub(rf"\1〔{unit}〕", glossary.scaled(line, scale))
+            scaled.add(str(at))
+        for name in thousands or ():
+            # 「represented 42,300, 38,700, and 35,400 of total paid members」：总数在以千计的表里，它的一部分也以千计。
+            line = re.sub(rf"(?:\d{{1,3}}(?:,\d{{3}})+(?:,? and |, )?)+(?= of (?:the )?(?:total )?{re.escape(name)}\b)",
+                          lambda found: re.sub(r"\d{1,3}(?:,\d{3})+", r"\g<0>〔千〕", found[0]), line, flags=re.I)
+        texts[str(at)] = line
+    return texts, list(dict.fromkeys(heads)), list(dict.fromkeys(rows)), scaled
+
+
+def faults(text: str, chinese: str, terms: dict[str, str], in_scale: bool) -> list[str]:
+    """这一段译文哪里不对：数、单位、科目的叫法。"""
+    plain = re.sub(r"([\d,]+)〔千〕", lambda found: found[1] + ",000", text)
+    bad = [one for one in wrong(counted_points(plain), chinese) if "是多少什么" not in one]
+    if in_scale and (found := _NO_UNIT.search(chinese)):
+        bad.append(f"{found[0]} 没写是多少万、多少亿")
+    for english, zh in terms.items():
+        if re.search(rf"\b{re.escape(english)}\b", text, re.I) and zh not in chinese:
+            bad.append(f"{english} 要写成「{zh}」")
+    if re.search(r"gross margin by \$", text) and "毛利率" in chinese:
+        bad.append("gross margin 后面是金额，是「毛利」")
+    return bad
+
+
+# 说错了意思就变了的几样，译文里一定要有这几个字。
+TERMS = {"operating income": "营业利润", "net income": "净利润", "total revenue": "总收入"}
+
+
+def ask(key: str, arm: str, system: str, given: dict, spent: list) -> dict:
+    payload = {
+        "model": "deepseek-flash", "max_tokens": 65536, "response_format": {"type": "json_object"}, **ARMS[arm],
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": json.dumps(given, ensure_ascii=False)}],
+    }
+    request = urllib.request.Request(
+        f"{DEEPSEEK_DEFAULT_BASE_URL}/chat/completions", data=json.dumps(payload).encode(),
+        headers={"content-type": "application/json", "authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(request, timeout=900) as reply:
+        answer = json.load(reply)
+    usage = answer["usage"]
+    spent.append({"arm": arm, **{name: usage[name] for name in (
+        "prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "completion_tokens")}})
+    return json.loads(answer["choices"][0]["message"]["content"])
+
+
+def whole(key: str, article_id: int) -> None:
+    """整份译一遍：先定叫法，再关着思考译，挑出毛病的换低档、最高档各重译一次，还不对的留着毛病交回。"""
+    began = time.monotonic()
+    with connect(Settings.from_env()) as conn:
+        row = conn.execute("SELECT title, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
+    texts, heads, rows, scaled = prepared(row["body_md"])
+    spent: list[dict] = []
+    opening = "\n".join(texts.values())
+    names = ask(key, "low", NAMES, {"heads": heads, "rows": rows, "text": opening[:24000]}, spent)
+    told = {**names.get("names", {}), **TERMS}
+    system = PROMPT + RULES + "\n".join(f"- {english}：{zh}" for english, zh in told.items())
+    batches: list[dict[str, str]] = [{}]
+    for at, text in texts.items():
         if sum(map(len, batches[-1].values())) > 6000:
             batches.append({})
-        batches[-1][str(at)] = glossary.scaled(line, scale) if scale else line
+        batches[-1][at] = text
+    done: dict[str, str] = {}
+    bad: dict[str, list[str]] = {}
+    history = []
     with ThreadPoolExecutor(8) as pool:
-        first = list(pool.map(lambda texts: translate(key, "off", texts), batches))
-        again = [{at: text for at, text in texts.items() if at in reply["wrong"]}
-                 for texts, reply in zip(batches, first, strict=True)]
-        second = list(pool.map(lambda texts: translate(key, "low", texts), [texts for texts in again if texts]))
-    json.dump({"id": article_id, "title": row["title"], "body": row["body_md"], "batches": batches, "first": first,
-               "second": second}, sys.stdout, ensure_ascii=False)
-    for name, replies in (("off", first), ("low", second)):
-        print(name, len(replies), "次，毛病", sum(len(reply["wrong"]) for reply in replies), {
-            count: sum(reply["usage"][count] for reply in replies)
-            for count in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "completion_tokens")}, file=sys.stderr)
+        for reply in pool.map(lambda batch: ask(key, "off", system, batch, spent), batches):
+            done |= {str(at): str(zh) for at, zh in reply.items()}
+        for arm in ("low", "max", ""):
+            bad = {at: found for at, text in texts.items()
+                   if (found := faults(text, done.get(at, ""), TERMS, at in scaled))}
+            history.append(bad)
+            if not arm or not bad:
+                break
+            again = list(pool.map(lambda at, arm=arm, bad=bad: ask(
+                key, arm, system + AGAIN.format("；".join(bad[at])), {at: texts[at]}, spent), bad))
+            for at, reply in zip(list(bad), again, strict=True):
+                redone = str(reply.get(at, ""))
+                if len(faults(texts[at], redone, TERMS, at in scaled)) <= len(bad[at]):
+                    done[at] = redone
+    json.dump({"id": article_id, "title": row["title"], "body": row["body_md"], "texts": texts, "chinese": done,
+               "names": names, "history": history, "spent": spent}, sys.stdout, ensure_ascii=False)
+    yuan = sum(one["prompt_cache_miss_tokens"] + 0.02 * one["prompt_cache_hit_tokens"] + 4 * one["completion_tokens"]
+               for one in spent) / 1e6
+    print(f"{len(texts)} 段，{len(spent)} 次请求，{yuan:.3f} 元，{time.monotonic() - began:.0f} 秒，"
+          f"挑出毛病的段 {[len(one) for one in history]}，剩下 {bad}", file=sys.stderr)
 
 
 def main() -> None:
