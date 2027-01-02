@@ -5,6 +5,9 @@
 三种译法：off 关掉思考，low 低档，max 是站内译制用的档。提示词都用问库给财报配中文的那一份（ask_chinese.PROMPT），
 一截一次请求。每截结果带着译文、用量、用时，和核数（ask_chinese.wrong）挑出来的毛病。一共约 2.5 万个字母，
 非高峰价几美分。
+
+后面加 `- 文章编号`，把这一份的正文整份译一遍（表格、标题不译）：先关着思考译，一次六千个字母；只写了数的金额先由程序
+配上单位；核数挑出毛病的段再用低档重译一次。开市客一份年报约 1 美分。
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from researchlib.ask_chinese import PROMPT, wrong
 from researchlib.config import Settings
 from researchlib.db import connect
+from researchlib.filings import glossary
 from researchlib.llm_provider import DEEPSEEK_DEFAULT_BASE_URL, deepseek_api_key
 
 # 文章编号、从哪个标题起、取几个字母。讲生意的、讲数的、附注里讲会计的都有。
@@ -68,8 +72,41 @@ def translate(key: str, arm: str, texts: dict[str, str]) -> dict:
     }
 
 
+def whole(key: str, article_id: int) -> None:
+    """整份译一遍：段按先后编号，毛病和两道各自的用量一起交回。"""
+    with connect(Settings.from_env()) as conn:
+        row = conn.execute("SELECT title, body_md FROM articles WHERE id = %s", (article_id,)).fetchone()
+    batches: list[dict[str, str]] = [{}]
+    scale = ""
+    for at, line in enumerate(row["body_md"].split("\n")):
+        line = line.strip()
+        if line.startswith("## "):
+            scale = ""
+        if (said := glossary.declared(line)) and line[:1] in "#(":
+            scale = said
+        if line[:1] in ("", "#", "|", "[") or not re.search("[A-Za-z]{3}", line):
+            continue
+        if sum(map(len, batches[-1].values())) > 6000:
+            batches.append({})
+        batches[-1][str(at)] = glossary.scaled(line, scale) if scale else line
+    with ThreadPoolExecutor(8) as pool:
+        first = list(pool.map(lambda texts: translate(key, "off", texts), batches))
+        again = [{at: text for at, text in texts.items() if at in reply["wrong"]}
+                 for texts, reply in zip(batches, first, strict=True)]
+        second = list(pool.map(lambda texts: translate(key, "low", texts), [texts for texts in again if texts]))
+    json.dump({"id": article_id, "title": row["title"], "body": row["body_md"], "batches": batches, "first": first,
+               "second": second}, sys.stdout, ensure_ascii=False)
+    for name, replies in (("off", first), ("low", second)):
+        print(name, len(replies), "次，毛病", sum(len(reply["wrong"]) for reply in replies), {
+            count: sum(reply["usage"][count] for reply in replies)
+            for count in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "completion_tokens")}, file=sys.stderr)
+
+
 def main() -> None:
     key = deepseek_api_key()
+    if sys.argv[1:]:
+        whole(key, int(sys.argv[1]))
+        return
     given = []
     with connect(Settings.from_env()) as conn:
         for article_id, heading, size in PICKS:
