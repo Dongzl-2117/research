@@ -2,7 +2,7 @@
 
 站点域名是 **investment.zldong.com**。仓库名仍然是 `Dongzl-2117/research`。
 
-目标机器是 Mac mini（M4，16GB 内存，大约 228GB 磁盘）。服务用 docker compose 跑，Postgres 把 `shared_buffers` 限制在 256MB，避免和本机其他进程抢内存。
+目标机器是 Mac mini（M4，16GB 内存，大约 228GB 磁盘）。服务用 docker compose 跑，Docker 跑在 Colima 的虚拟机里，分到 4 个核、7.7 GB 内存，Postgres 占 2 GB（`shared_buffers`），重启后自己把常用的数据装回内存（`pg_prewarm`）。
 
 ## 第一次启动
 

@@ -47,6 +47,7 @@ from researchlib.translate.provenance import (
     pipeline_matches,
     prompt_versions,
     source_manifest,
+    verify,
 )
 from researchlib.translate.remote_media import pair_sources
 from researchlib.translate.segments import translatable_blocks
@@ -165,18 +166,28 @@ def _page(conn, article_id: int, where) -> tuple[str, str, int, int]:
     if row is None:
         return "missing", "", 0, 0
     source, _raw_hash = _render_original(conn, row, data_dir)
-    with_images, _raw_hash = _render_original(conn, row, data_dir, remote=True)
-    source = pair_sources(with_images, source, row["translated_html"], row["provenance"]).check
-    found = classify(source, row["translated_html"], row["provenance"])
+    if conn.execute("SELECT 1 FROM article_images WHERE article_id = %s AND remote LIMIT 1", (article_id,)).fetchone():
+        with_images, _raw_hash = _render_original(conn, row, data_dir, remote=True)
+        source = pair_sources(with_images, source, row["translated_html"], row["provenance"]).check
     provenance = row["provenance"]
-    category, reason = found["category"], str(found.get("reason") or "")
+    state = verify(source, row["translated_html"], provenance)
+    if state.status == "mapped":
+        # 回执对得上，类别就定了：classify 接着算的候选译文、展示配对这里用不着，展示下面照文章页那条路另拼。
+        category, reason = "mapped", ""
+    else:
+        found = classify(source, row["translated_html"], provenance)
+        category, reason = found["category"], str(found.get("reason") or "")
     if category == "mapped" and hasattr(where, "sources_path"):
         from researchlib.translate.display import article_pairs
         from researchlib.translate.qa import _display_options, load_article_texts
 
         texts = load_article_texts(conn, where, article_id)
-        if texts is not None and article_pairs(texts.en_html, texts.zh_html, **_display_options(texts)).notice:
-            category, reason = "unmapped", "display-notice"
+        if texts is not None:
+            # 文章页核的正是上面核过的那一对，就不再核一遍。
+            same = texts.canonical_source == source and texts.canonical_target == row["translated_html"]
+            options = {**_display_options(texts), "state": state if same else None}
+            if article_pairs(texts.en_html, texts.zh_html, **options).notice:
+                category, reason = "unmapped", "display-notice"
     return category, reason, len(echoed_slots(provenance)), len(copied_slots(provenance))
 
 

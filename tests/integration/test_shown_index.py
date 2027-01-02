@@ -1,4 +1,4 @@
-"""迁移 067 的几个索引：条件要和各页 SQL 里写的一字不差，规划器才认得。
+"""迁移 067、068 的几个索引：条件要和各页 SQL 里写的一字不差，规划器才认得。
 
 条件在 Python 里改了（visibility、author_voice、views）而索引没跟着改，页面照样对，只是又慢回去，没有别的地方会报。
 """
@@ -51,6 +51,11 @@ def _indexes(conn, sql, params=()):
             "SELECT k.article_id FROM article_chunks k WHERE k.lang = 'ocr'"
             " AND k.search_tsv @@ to_tsquery('simple', 'margin')",
         ),
+        (
+            "articles_written_idx",
+            "SELECT count(*), max(updated_at) FROM articles WHERE source_id = 'x' AND duplicate_of IS NULL",
+        ),
+        ("article_images_source_idx", "SELECT count(*) FROM article_images WHERE source_id = 'x'"),
     ],
 )
 def test_the_planner_recognises_each_index(conn, index, sql):

@@ -237,7 +237,6 @@ def _images_from_page(meta) -> bool:
 
 
 def _store_one(conn, source: Source, doc: ParsedDoc, data_dir: Path, matcher: CompanyMatcher):
-    profile = profile_for(conn, source.id)
     existing = conn.execute(
         """
         SELECT id, content_hash, title, published_at, body_md, body_text, raw_meta
@@ -250,8 +249,12 @@ def _store_one(conn, source: Source, doc: ParsedDoc, data_dir: Path, matcher: Co
     if existing is not None and _keeps_repaired_title(source, existing, doc):
         doc.title = existing["title"]
     _keep_filled_clock(existing, doc)
-    body_text = _body_text(doc.title, doc.body_md, profile)
     digest = content_hash(doc.title, doc.body_md, doc.published_at)
+    # 一字没变的用不着洗出来的正文，也就不用数这个来源的模板行：方伟星球每天重导七千篇，变了的只有几十篇，
+    # 以前每篇都数一遍，101 秒里占 60 多秒。
+    if existing is None or existing["content_hash"] != digest:
+        profile = profile_for(conn, source.id)
+        body_text = _body_text(doc.title, doc.body_md, profile)
     previous_meta = (existing["raw_meta"] or {}) if existing is not None else {}
     poster = archive_poster_fields(source, previous_meta, doc.raw_meta)
     meta = {k: v for k, v in doc.raw_meta.items() if k not in POSTER_FIELDS}

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+# C 写的那一份读法，结果一样，用时约十分之一；没带它的环境用 Python 的。
+_YAML = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 SOURCE_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 KINDS = frozenset({"wechat_mp", "zsxq", "feishu", "markdown", "filing", "disclosure"})
 # 财报：一期一份，有报表。
@@ -62,7 +64,7 @@ class Source:
 
 
 def load_sources(path: Path) -> list[Source]:
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML) or {}
     items = raw.get("sources")
     if not isinstance(items, list) or not items:
         raise ValueError(f"{path} 里没有 sources 列表")

@@ -17,6 +17,7 @@ import html
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from researchlib.htmlentities import entity_ref
 from researchlib.nested_copies import CopyRun, copy_runs, plain_ends
@@ -40,6 +41,9 @@ from researchlib.translate.segments import (
     same_repeat,
     top_level_blocks,
 )
+
+if TYPE_CHECKING:
+    from researchlib.translate.provenance import MappingState
 
 _STRUCTURE = frozenset({"table", "thead", "tbody", "tr", "td", "th", "ul", "ol", "dl", "dt", "dd", "pre", "code"})
 _PARA_ID = re.compile(r'\s+id="p-\d+"')
@@ -1754,7 +1758,7 @@ def _drop_pair_repeated_images(pair: BilingualPair) -> BilingualPair:
 def article_pairs(
     original: str, translated: str, *, provenance: dict | None = None,
     canonical_source: str | None = None, canonical_target: str | None = None,
-    ocr_texts: dict[str, str] | None = None, host: str | None = None,
+    ocr_texts: dict[str, str] | None = None, host: str | None = None, state: MappingState | None = None,
 ) -> PairDisplay:
     """逐段身份优先；旧稿只作明确标记的结构对照，不删段凑数量。
 
@@ -1773,8 +1777,9 @@ def article_pairs(
         verify,
     )
 
-    state = verify(canonical_source if canonical_source is not None else original,
-                   canonical_target if canonical_target is not None else translated, provenance)
+    # state 是刚拿同一份 canonical 原文、译文和回执核过的结论，给了就不再核。
+    state = state or verify(canonical_source if canonical_source is not None else original,
+                            canonical_target if canonical_target is not None else translated, provenance)
     if state.status == "incompatible":
         result = _separate(original, translated, "译文来源或处理版本已变化，以下保留两份全文，需核对对应关系。")
     else:
