@@ -86,10 +86,18 @@ def test_it_keeps_only_so_many_and_none_after_closing(pool):
 def test_work_beside_runs_once_on_another_connection(conn, settings):
     made = Pool(lambda: db.connect(settings))
     mine = made.take()
-    asked = []
-    theirs = beside(mine, lambda other: asked.append(1) or _pid(other))
-    assert theirs() == theirs() != _pid(mine) and asked == [1]
-    wrong = beside(mine, lambda other: other.execute("SELECT 1/0"))
+    asked, begun = [], threading.Event()
+
+    def first(other):
+        begun.set()
+        asked.append(1)
+        return _pid(other)
+
+    theirs = beside(mine, first)
+    assert begun.wait(5) and theirs() == theirs() != _pid(mine) and asked == [1]
+    begun.clear()
+    wrong = beside(mine, lambda other: begun.set() or other.execute("SELECT 1/0"))
+    assert begun.wait(5)
     with pytest.raises(psycopg.errors.DivisionByZero):
         wrong()
     assert _pid(mine)  # 那边出错，自己这条照常用
