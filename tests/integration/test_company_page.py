@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
+from researchlib import embeddings
 from researchlib.company_page import cli, store
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
@@ -147,30 +148,55 @@ def test_promoting_drops_notes_about_the_page(conn, settings, article, tmp_path)
             for one in item.get("filings", [])][0] == ""
 
 
-def test_redate_saves_a_new_page_and_skips_it_next_time(conn, settings, article, tmp_path, monkeypatch):
-    """一年以前的文章里的情形：补上年份，存成新的一份；查过的不再查。"""
-    conn.execute("UPDATE articles SET published_at = '2023-03-01T09:00+08:00' WHERE id = %s", (article,))
+def test_a_page_is_checked_against_the_rest_of_the_library(conn, settings, article, tmp_path, monkeypatch):
+    """库里别处讲同一件事的一段找得到，改好的存成新的一份，出处多了那一段；核过的不再核。"""
+    source = next(item for item in load_sources(settings.sources_path) if item.id == "fangwei-mp")
+    docs = [ParsedDoc(external_id="p2", title="毛利率到了七成", published_at=AT.replace(month=9), raw_meta={},
+                      image_refs=[], body_md="泡泡玛特 2026 年上半年的毛利率升到七成，靠的是海外门店。" * 3),
+            ParsedDoc(external_id="p3", title="开店", published_at=AT, raw_meta={}, image_refs=[],
+                      body_md="泡泡玛特的机器人商店搬进了机场，补货的人一周来两次。" * 3)]
+    store_documents(conn, source=source, docs=docs, data_dir=settings.data_dir, archive_files=1, images_in_archive=0,
+                    errors=[])
     conn.commit()
-    company_id = _company(conn)
-    assert _run(settings, tmp_path, _page(company_id, article), "--publish") == 0
-    first = store.latest(conn, company_id)
-    conn.rollback()
-    asked = []
+    # 讲毛利率的挨在一起，别的离得远。
+    embeddings.use_embedder(
+        lambda texts: [[1.0, 0.1] + [0.0] * 1022 if "毛利率" in one else [0.0, 1.0] + [0.0] * 1022 for one in texts],
+        model="synthetic")
+    try:
+        assert embeddings.ensure_schema(conn)
+        conn.commit()
+        embeddings.backfill(conn)
+        conn.commit()
+        company_id = _company(conn)
+        assert _run(settings, tmp_path, _page(company_id, article), "--publish") == 0
+        first = store.latest(conn, company_id)
+        conn.rollback()
+        asked = []
 
-    def chat(_settings, messages, **_kwargs):
-        asked.append(messages[1]["content"])
-        old = "，毛利率六成多[1]。"
-        return json.dumps({"fixes": [{"old": old, "new": "，2023 年毛利率六成多[1]。", "why": "会变"}]}), "假模型"
+        def chat(_settings, messages, **_kwargs):
+            said = messages[1]["content"]
+            asked.append(said)
+            if "S1\n" in said:
+                return json.dumps({"all": [{"s": 1, "ok": True, "new": ""}]}), "假模型"
+            line = next(one for one in said.split("\n") if "毛利率六成多[" in one and one.startswith("S"))
+            number = int(said[:said.index("毛利率到了七成")].rsplit("[", 1)[1].split("]")[0])
+            return json.dumps({"all": [{"s": int(line[1]), "bad": {
+                "kind": "情形变了", "by": [number], "quote": "2026 年上半年的毛利率升到七成", "why": "又升了",
+                "calc": "", "new": f"靠会员<复购>赚钱[1]，毛利率 2026 年上半年升到七成[{number}]。"}}]}), "假模型"
 
-    monkeypatch.setattr("researchlib.company_page.write.chat", chat)
-    monkeypatch.setattr(cli, "ensure_llm", lambda _: None)
-    monkeypatch.setattr(cli, "_short_of_money", lambda: "")
-    assert cli.main(["--redate", "--publish"], settings) == 0
-    conn.rollback()
-    row = store.latest(conn, company_id)
-    assert row["id"] != first["id"] and row["stats"]["redated"]["from"] == first["id"]
-    assert "2023 年毛利率六成多[](/articles/" in row["body"]["sections"][0]["items"][0]["parts"][0]["paras"][0]
-    assert [one["url"] for one in row["cited"]] == [one["url"] for one in first["cited"]]
-    conn.rollback()
-    assert cli.main(["--redate", "--publish"], settings) == 0
-    assert len(asked) == 1
+        monkeypatch.setattr("researchlib.company_page.write.chat", chat)
+        monkeypatch.setattr(cli, "ensure_llm", lambda _: None)
+        monkeypatch.setattr(cli, "_short_of_money", lambda: "")
+        assert cli.main(["--check", "--publish"], settings) == 0
+        conn.rollback()
+        row = store.latest(conn, company_id)
+        assert row["id"] != first["id"] and row["stats"]["checked"]["from"] == first["id"]
+        para = row["body"]["sections"][0]["items"][0]["parts"][0]["paras"][0]
+        assert "毛利率 2026 年上半年升到七成[](/articles/" in para
+        assert [one["title"] for one in row["cited"]] == ["盲盒的账", "毛利率到了七成"]
+        assert len(asked) == 2
+        conn.rollback()
+        assert cli.main(["--check", "--publish"], settings) == 0
+        assert len(asked) == 2
+    finally:
+        embeddings.use_embedder(None)

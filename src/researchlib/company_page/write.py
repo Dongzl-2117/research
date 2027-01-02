@@ -15,10 +15,10 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import datetime
 
 from researchlib.citecheck import _evidence_numbers, unmatched_numbers
-from researchlib.company_page import dated, prompts, store
+from researchlib.company_page import crosscheck, prompts, store
 from researchlib.company_page.material import Gathered
 from researchlib.company_report import prompts as report_prompts
 from researchlib.company_report import write as report
@@ -26,14 +26,15 @@ from researchlib.company_report.material import block
 from researchlib.company_report.write import ReportFailed
 from researchlib.config import Settings
 from researchlib.filings import in_their_words
-from researchlib.llm import EmptyReply, LLMError, chat, first_json_object
+from researchlib.llm import REFUSED, EmptyReply, LLMError, chat, first_json_object
 from researchlib.llm_batch import transient
 from researchlib.textutil import SHANGHAI
 
 logger = logging.getLogger(__name__)
 
 EFFORT = {"read": "high", "outline": "max", "section": "high", "review": "high", "voices": "high", "years": "high",
-          "filed": "high", "originals": "high", "picks": "high", "lead": "high", "verify": "high", "redate": "high"}
+          "filed": "high", "originals": "high", "picks": "high", "lead": "high", "verify": "high", "check": "high",
+          "recheck": "high"}
 MAX_TOKENS = {"read": 32_768, "picks": 32_768, "lead": 32_768, "verify": 32_768}
 # 一块至少用到这么多段不同的资料、写出这么多字，少了不摆。
 LEAST_PASSAGES = 3
@@ -46,8 +47,6 @@ FILED_CHARS = 60_000
 # 作者原文一处最短、最长多少字。
 ORIGINAL_CHARS = (200, 3200)
 LEAST_PICKS = 3
-# DeepSeek 不收某段文字时的报错。读资料时对半拆开再问，只丢不收的那一段；没有笔记的段落后面几步都不会用。
-REFUSED = "Content Exists Risk"
 _CJK = "\u4e00-\u9fff"
 _GAP = re.compile(rf"(?<=[{_CJK}])(?=[0-9A-Za-z])|(?<=[0-9A-Za-z%])(?=[{_CJK}])")
 _QUOTE = re.compile(r"(「[^「」]*」|『[^『』]*』|\]\([^)]*\))")
@@ -56,10 +55,12 @@ _REFS = re.compile(r"(?:\[\d{1,4}\])+")
 
 def build(
     settings: Settings, name: str, gathered: Gathered, *,
-    originals: Callable[[list[dict]], dict[str, dict]], widen: Callable[[list[dict], int], None] | None = None,
-    log: Callable[[str], None] = logger.info,
+    originals: Callable[[list[dict]], dict[str, dict]], find: crosscheck.Finder,
+    widen: Callable[[list[dict], int], None] | None = None, log: Callable[[str], None] = logger.info,
 ) -> dict:
-    """写一份。返回 {"body", "stats", "work", "model"}。originals 从库里取原文的候选（material.originals）。"""
+    """写一份。返回 {"body", "stats", "work", "model"}。
+
+    originals 从库里取原文的候选（material.originals），find 在库里找讲同一件事的段落（material.finder）。"""
     asker = Asker(settings, log)
     ask, usage = asker.ask, asker.usage
     work: dict = {"material": {**gathered.report.stats, "filed": len(gathered.filed)}}
@@ -155,14 +156,16 @@ def build(
         work["verify"] = logs
         body = assemble(made, written, everything)
         try:
-            done = redate(asker, name, body, gathered, {}, today=datetime.now(SHANGHAI).date())
-            body, work["redate"] = done.pop("body"), done
-            stats["redated"] = {"asked": done["asked"]}
-            log(f"查旧情形：看了 {done['asked']} 句，改了 {len(done['applied'])} 句")
+            known = {f"/articles/{one['article_id']}?chunk={one['ord']}": one for one in evidence.values()}
+            done = crosscheck.check(
+                ask, name, body, known, find, today=datetime.now(SHANGHAI).date(), table=gathered.table)
+            body, work["check"] = done.pop("body"), done
+            stats["checked"] = {"asked": done["asked"], "applied": len(done["applied"])}
+            log(f"对着全库核：看了 {done['asked']} 句，改了 {len(done['applied'])} 句")
         except (LLMError, ValueError, KeyError, TypeError) as exc:
             if getattr(exc, "fatal", False):
                 raise
-            stats.setdefault("missing", {})["redate"] = str(exc)[:300]
+            stats.setdefault("missing", {})["check"] = str(exc)[:300]
         store.check(body)
         stats.update(
             left=left, blocks=[one["title"] for one in written], chars=sum(map(len, store.paragraphs(body))),
@@ -203,21 +206,6 @@ class Asker:
     def stats(self) -> dict:
         return {"timing": self.timing, "usage": {step: dict(value) for step, value in self.usage.items()},
                 "dollars": round(report._dollars(self.usage), 4)}
-
-
-def redate(
-    asker: Asker, name: str, body: dict, gathered: Gathered, sources: Mapping[str, dict], *, today: date,
-) -> dict:
-    """旧文章里的情形写成现在的，改掉（dated.py）。接口不收近一年资料里某一段的，不带那些资料再问一次。"""
-    known = {**{f"/articles/{one['article_id']}?chunk={one['ord']}": one for one in gathered.by_number().values()},
-             **sources}
-    recent = [*gathered.report.items, *gathered.filed]
-    try:
-        return dated.refresh(asker.ask, name, body, known, recent, today=today, table=gathered.table)
-    except LLMError as exc:
-        if REFUSED not in str(exc):
-            raise
-        return dated.refresh(asker.ask, name, body, known, [], today=today, table=gathered.table)
 
 
 def read(say, name: str, items: list[dict], log) -> list[dict]:

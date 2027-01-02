@@ -5,14 +5,20 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
+from researchlib import embeddings
+from researchlib.author_voice import site_visible_sql
+from researchlib.chunks import current_chunk_sql
+from researchlib.company_page.crosscheck import YEAR, Finder, Key
 from researchlib.company_report import material as report_material
 from researchlib.company_report.material import Material
 from researchlib.filings import books, in_their_words
 from researchlib.filings.glossary import as_filed
 from researchlib.sources import authored_sources
+from researchlib.visibility import visible_sql
 from researchlib.web import filing_brief, queries
 from researchlib.web.present import format_date
 
@@ -21,6 +27,9 @@ ONE_FILING_CHARS = 70_000
 FILING_CHARS = 110_000
 # 精选文章的候选：多长的文章，每个来源取几篇，一共几篇。
 PICK_CHARS, PICK_PER_SOURCE, PICK_LIMIT = 1000, 30, 90
+# 核一句话时在库里找几段：财报和公告、写着同一年的财报、比引的资料新的、别的作者讲的。意思差得太远的不要。
+ELSEWHERE = {"filed": 2, "same_year": 2, "newer": 3, "others": 2}
+NEAR_ENOUGH = 0.5
 _ITEMS = {"revenue": "营业收入", "gross": "毛利", "net": "净利润", "cash": "经营现金流", "capex": "资本开支"}
 
 
@@ -58,7 +67,7 @@ def gather(conn, company: dict, sources, *, today: date, zone: str) -> Gathered:
     filings = books.load(conn, company_id=company_id)
     for filing in _annual(filings):
         last = _reasons(conn, filing, found, last, company["name_zh"], zone)
-    found.table = _table(filings)
+    found.table = years_table(filings)
     found.reading = _reading(conn, company_id, sources, zone)
     return found
 
@@ -104,7 +113,7 @@ def _reasons(conn, filing, found: Gathered, last: int, company: str, zone: str) 
     return last
 
 
-def _table(filings) -> str:
+def years_table(filings) -> str:
     """几年的数，一年一行，给模型看。不到两年的没有走势可说，是空的。"""
     years = books.yearly(filings)
     if len(years) < 2:
@@ -174,3 +183,91 @@ def _clean(line: str) -> str:
     line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
     line = re.sub(r"^\s*(?:>\s*)+", "", line)
     return line.replace("**", "").replace("__", "").strip()
+
+
+def finder(conn, company_id: int, sources, zone: str) -> Finder:
+    """在库里别处找讲同一件事的段落（crosscheck.check 用）。没有向量的时候找不到，是空的。
+
+    这家公司的段落连向量一次读进内存，几百句话一起比：一句一句去库里比，一页要反复读几千段的向量几百遍。
+    """
+    import numpy
+
+    authored = authored_sources(sources)
+    filings = books.load(conn, company_id=company_id)
+    ends = {one.id: one.end.year for one in filings}
+    official = {*ends, *(one.id for one in books.papers(conn, company_id=company_id))}
+    kind = embeddings.ready(conn)
+    rows = conn.execute(
+        f"""
+        SELECT e.article_id, e.ord, a.published_at, {kind.split("(")[0]}_send(e.embedding) AS vector
+        FROM articles a JOIN article_chunks c ON c.article_id = a.id
+        JOIN chunk_embeddings e ON e.article_id = c.article_id AND e.ord = c.ord AND e.model = %(model)s
+        WHERE (a.id = ANY(%(official)s) OR a.duplicate_of IS NULL AND a.source_id = ANY(%(sources)s)
+               AND {visible_sql("a")} AND {site_visible_sql("a")}
+               AND EXISTS (SELECT 1 FROM article_mentions m WHERE m.article_id = a.id AND m.company_id = %(company)s))
+          AND {current_chunk_sql()}
+          AND (c.lang = 'zh' OR NOT EXISTS (
+              SELECT 1 FROM article_chunks z WHERE z.article_id = a.id AND z.lang = 'zh' AND z.ord >= 0))
+        ORDER BY e.article_id, e.ord
+        """,
+        {"model": embeddings.model_name(), "official": list(official), "company": company_id,
+         "sources": [source.id for source in authored]}).fetchall() if kind else []
+    if not rows:
+        return lambda texts, cited: [[] for _ in texts]
+    width = ">f2" if kind.startswith("half") else ">f4"
+    held = numpy.stack([numpy.frombuffer(row["vector"], dtype=width, offset=4) for row in rows]).astype("float32")
+    held /= numpy.linalg.norm(held, axis=1, keepdims=True)
+    places: list[Key] = [(row["article_id"], row["ord"]) for row in rows]
+    days = [format_date(row["published_at"], zone) for row in rows]
+
+    def find(texts: Sequence[str], cited: Sequence[tuple[set[Key], str]]) -> list[list[dict]]:
+        asked = [vector for at in range(0, len(texts), 32)
+                 for vector in embeddings.embed_texts(list(texts[at:at + 32]))]
+        if not asked:
+            return []
+        wanted = numpy.asarray(asked, dtype="float32")
+        wanted /= numpy.linalg.norm(wanted, axis=1, keepdims=True)
+        chosen = [_elsewhere(text, *about, near, places, days, official, ends)
+                  for text, about, near in zip(texts, cited, wanted @ held.T, strict=True)]
+        items = _passages(conn, {key for one in chosen for key in one}, official, zone)
+        return [[items[key] for key in one if key in items] for one in chosen]
+
+    return find
+
+
+def _elsewhere(text: str, known: set[Key], newest: str, near, places, days, official, ends) -> list[Key]:
+    """一句话该看哪几段。near 是它和每一段有多近。"""
+    years = {int(one) for one in YEAR.findall(text)}
+    found: list[Key] = []
+    groups = {
+        "filed": lambda at: places[at][0] in official,
+        "same_year": lambda at: bool(years & {ends.get(places[at][0]), ends.get(places[at][0], 0) - 1}),
+        "newer": lambda at: days[at] > newest,
+        "others": lambda at: places[at][0] not in official,
+    }
+    order = [int(at) for at in (-near).argsort()[:4000] if near[at] >= NEAR_ENOUGH]
+    for name, fits in groups.items():
+        left = ELSEWHERE[name]
+        for at in order:
+            if not left:
+                break
+            if places[at] not in known and places[at] not in found and fits(at):
+                found.append(places[at])
+                left -= 1
+    return found
+
+
+def _passages(conn, keys: set[Key], official: set[int], zone: str) -> dict[Key, dict]:
+    rows = conn.execute(
+        """
+        SELECT c.article_id, c.ord, c.lang, c.heading, c.body, a.title, a.published_at, s.author, s.name AS source
+        FROM unnest(%s::bigint[], %s::int[]) k (article_id, ord)
+        JOIN article_chunks c USING (article_id, ord) JOIN articles a ON a.id = c.article_id
+        JOIN sources s ON s.id = a.source_id
+        """, ([one[0] for one in keys], [one[1] for one in keys])).fetchall()
+    return {(row["article_id"], row["ord"]): {
+        "article_id": row["article_id"], "ord": row["ord"], "lang": row["lang"] or "", "title": row["title"],
+        "heading": as_filed(row["heading"] or ""), "text": as_filed(row["body"]), "before": "", "after": "",
+        "author": "公司财报" if row["article_id"] in official else row["author"] or row["source"],
+        "source": row["source"], "official": row["article_id"] in official, "books": "", "facets": [],
+        "date": format_date(row["published_at"], zone)} for row in rows}
