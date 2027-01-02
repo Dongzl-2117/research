@@ -25,8 +25,8 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from functools import cache, cached_property, partial, reduce
-from itertools import chain, islice, pairwise, tee
+from functools import cached_property, partial, reduce
+from itertools import accumulate, chain, islice, pairwise, tee
 from operator import itemgetter
 from os.path import commonprefix
 from zoneinfo import ZoneInfo
@@ -126,6 +126,7 @@ from researchlib.mentions import (
     CompanyMatcher,
     CompanyRows,
     Exclusion,
+    Letters,
     NameFinder,
     company_rules,
     iter_alias_specs,
@@ -133,6 +134,7 @@ from researchlib.mentions import (
     title_subject,
 )
 from researchlib.own_words import OwnWords, without_reports
+from researchlib.pool import beside
 from researchlib.query_words import KEEP_TYPES
 from researchlib.sources import OFFICIAL_KINDS, REPORT_KINDS
 from researchlib.translate.language import is_chinese
@@ -1677,10 +1679,15 @@ def _candidates_apart(conn, query: Query, scope: Scope, official: frozenset[str]
     """文章和财报分开召回，谁也不占谁的名额。一起找时，问「腾讯2026年第三季度收入和利润是多少」，财报段段写着这几个词，
     原来交给模型的 80 段文章里有 43 段连候选都进不去。"""
     written, *filed = _filed_lately(conn, query, scope, _apart(scope, official))
+    beyond = [
+        beside(conn, lambda other, part=part: _candidates(
+            other, _inside(query), part, limit=min(limit // FILED_CANDIDATES, FILED_MOST),
+            enough=min(enough // FILED_CANDIDATES, FILED_ENOUGH)))
+        for part in filed
+    ]
     rows = _candidates(conn, query, written, limit=limit, enough=enough)
-    for part in filed:
-        rows += _candidates(conn, _inside(query), part, limit=min(limit // FILED_CANDIDATES, FILED_MOST),
-                            enough=min(enough // FILED_CANDIDATES, FILED_ENOUGH))
+    for found in beyond:
+        rows += found()
     return rows
 
 
@@ -3465,8 +3472,10 @@ def semantic_candidates(
     conn, query: Query, scope: Scope, rows: list[dict], *, pool: int = VECTOR_POOL,
     aspects: list[str] | None = None, aspect_limit: int = MAX_ASPECTS,
     drop: Callable[[dict], bool] | None = None, official: frozenset[str] = frozenset(),
+    near: Callable[[], dict[tuple[int, int], float]] | None = None,
 ) -> tuple[list[dict], dict[tuple[int, int], float] | None]:
-    """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。
+    """向量这一路：补上关键词没召回到的段落，再给全部候选算语义分。near 是同样的问题、范围、pool 已经查着的
+    nearest_passages。
 
     aspects：问库时模型补的「要点」（一个好回答该覆盖的几个方面，各写成一句话）。每条要点自己算一次向量、
     取一批近邻，语义分按要点各自折算后打 ASPECT_WEIGHT 折，和问题本身的取大。问题很短（「costco 商业模式」）
@@ -3484,13 +3493,13 @@ def semantic_candidates(
         return rows, None
     if embeddings.model_name() != model:
         return rows, None
-    company_ids = [t.company_id for t in query.terms if t.kind == "company" and t.company_id is not None]
+    company_ids = _companies_asked(query)
     aspect_texts = [text for text in dict.fromkeys((aspects or [])[:aspect_limit]) if text and text != query.raw]
     extra = [(text, embeddings.query_vector(text)) for text in aspect_texts]
     try:
         with conn.transaction():
             sims = _vector_lookup(conn, kind, embeddings.literal(vector), query, scope, rows, pool, company_ids,
-                                  model=model, official=official)
+                                  model=model, official=official, near=near)
             aspect_sims = [
                 _vector_lookup(conn, kind, embeddings.literal(other), query, scope, rows, ASPECT_POOL, company_ids,
                                model=model, official=official)
@@ -3635,9 +3644,23 @@ def _body_features(body: str) -> tuple[float, bool]:
     return found
 
 
-def _vector_lookup(conn, kind: str, literal: str, query: Query, scope: Scope, rows: list[dict], pool: int,
-                   company_ids: list[int], *, model: str | None = None, official: frozenset[str] = frozenset()):
-    model = embeddings.model_name() if model is None else model
+def nearest_passages(
+    conn, query: Query, scope: Scope, *, pool: int, official: frozenset[str] = frozenset(),
+) -> dict[tuple[int, int], float]:
+    """范围里离问题最近的段落和相似度。不用等按词找的那几条查完，可以先查着，再交给 semantic_candidates。"""
+    kind, vector = embeddings.ready(conn), embeddings.query_vector(query.raw)
+    if kind is None or vector is None:
+        return {}
+    return _near_keys(conn, kind, embeddings.literal(vector), query, scope, pool, _companies_asked(query),
+                      model=embeddings.model_name(), official=official)
+
+
+def _companies_asked(query: Query) -> list[int]:
+    return [term.company_id for term in query.terms if term.kind == "company" and term.company_id is not None]
+
+
+def _near_keys(conn, kind: str, literal: str, query: Query, scope: Scope, pool: int, company_ids: list[int], *,
+               model: str, official: frozenset[str]) -> dict[tuple[int, int], float]:
     written, *filed = _filed_lately(conn, query, scope, _apart(scope, official))
     sims = _vector_keys(conn, kind, literal, written, pool, company_ids=company_ids or None, model=model,
                         official=official)
@@ -3649,6 +3672,16 @@ def _vector_lookup(conn, kind: str, literal: str, query: Query, scope: Scope, ro
         # 点了公司就只看这家自己的财报：别家财报里同一节写得几乎一样。
         sims.update(_vector_keys(conn, kind, literal, part, pool // FILED_NEIGHBOURS, company_ids=company_ids or None,
                                  model=model, official=official))
+    return sims
+
+
+def _vector_lookup(conn, kind: str, literal: str, query: Query, scope: Scope, rows: list[dict], pool: int,
+                   company_ids: list[int], *, model: str | None = None, official: frozenset[str] = frozenset(),
+                   near: Callable[[], dict[tuple[int, int], float]] | None = None):
+    """最近的段落，加上 rows 里每一段的相似度。near 是已经查着的 nearest_passages。"""
+    model = embeddings.model_name() if model is None else model
+    sims = near() if near else _near_keys(
+        conn, kind, literal, query, scope, pool, company_ids, model=model, official=official)
     have = {(row["article_id"], row["ord"]) for row in rows}
     missing = [key for key in have if key not in sims]
     if missing:
@@ -3725,44 +3758,49 @@ class FocusMatcher:
     """
 
     def __init__(self, companies: list[dict]):
-        self._lookup: dict[str, int] = {}
+        # 名字 → 哪家公司，和它的排除写法（「烟台苹果」「中美的」里的命中不算，和 CompanyMatcher 同一套）。
+        self._lookup: dict[str, tuple[int, Exclusion | None]] = {}
         chinese: list[str] = []
         folded: list[str] = []
         sensitive: list[str] = []
-        # 和 CompanyMatcher 同一套排除写法：「烟台苹果」「中美的」里的命中不算。
-        self._exclude = {
-            int(company["id"]): exclusion for company in companies if (exclusion := Exclusion.of(company)) is not None
-        }
         for company in companies:
+            exclude = Exclusion.of(company)
             for text, casefold in iter_alias_specs(company):
-                if _is_cjk(text):
-                    chinese.append(text)
-                    self._lookup[text] = int(company["id"])
-                elif casefold:
-                    folded.append(text)
-                    self._lookup[text.casefold()] = int(company["id"])
-                else:
-                    sensitive.append(text)
-                    self._lookup[text] = int(company["id"])
+                (chinese if _is_cjk(text) else folded if casefold else sensitive).append(text)
+                key = text.casefold() if casefold and not _is_cjk(text) else text
+                able = exclude if exclude is not None and exclude.may_cover(text) else None
+                self._lookup[key] = int(company["id"]), able
         self._names = NameFinder(chinese, folded, sensitive)
 
-    def _hits(self, text: str) -> Iterator[tuple[int, int, int | None]]:
-        for start, end in self._names.chinese(text):
-            yield start, end, self._lookup.get(text[start:end])
-        for start, end in self._names.folded(text):
-            yield start, end, self._lookup.get(text[start:end].casefold())
-        for start, end in self._names.sensitive(text):
-            yield start, end, self._lookup.get(text[start:end])
-
     def count(self, text: str) -> dict[int, int]:
-        counts: dict[int, int] = {}
-        for start, end, company_id in self._hits(text):
-            if company_id is None:
-                continue
-            exclude = self._exclude.get(company_id)
-            if exclude is None or not exclude.covers(text, start, end):
-                counts[company_id] = counts.get(company_id, 0) + 1
-        return counts
+        """text 里写到哪几家公司、各几次。"""
+        found = self._names.chinese(text), self._names.folded(text), self._names.sensitive(text)
+        return self._tally([text], text, found)[0]
+
+    def counts(self, texts: Sequence[str], joined: Letters) -> list[dict[int, int]]:
+        """几千段各数一遍，和逐段 count 一样。joined 是这几千段用换行接成的一长串（名字里没有换行，不会有一处跨着
+        两段）：一次找完，再按位置分回各段。"""
+        return self._tally(texts, joined.text, self._names.at_once(joined))
+
+    def _tally(
+        self, texts: Sequence[str], joined: str, found: tuple[Iterator[tuple[int, int]], ...],
+    ) -> list[dict[int, int]]:
+        out: list[dict[int, int]] = [{} for _ in texts]
+        ends = list(accumulate(len(text) + 1 for text in texts))
+        lookup = self._lookup.get
+        for spans, read_as in zip(found, (str, str.casefold, str), strict=True):
+            row, begin, stop = -1, 0, 0
+            for start, end in spans:
+                while start >= stop:
+                    row, begin, stop = row + 1, stop, ends[row + 1]
+                known = lookup(read_as(joined[start:end]))
+                if known is None:
+                    continue
+                company_id, exclude = known
+                if exclude is None or not exclude.covers(texts[row], start - begin, end - begin):
+                    counts = out[row]
+                    counts[company_id] = counts.get(company_id, 0) + 1
+        return out
 
 
 _matcher_cache: dict[tuple, object] = {}
@@ -4076,10 +4114,13 @@ def score_rows(
     things = [form.casefold() for _weight, forms in said for form in forms]
     passages: list[Passage] = []
     multipliers: list[float] = []
-    for row in rows:
+    texts = [(row.get("heading") or "") + "\n" + (row.get("body") or "") for row in rows]
+    joined = Letters("\n".join(texts) if matcher is not None else "")
+    asked_in = matcher.counts(texts, joined) if matcher is not None else [{} for _ in rows]
+    written_in = others_matcher.counts(texts, joined) if others_matcher is not None else [{} for _ in rows]
+    for row, text, company_hits, every in zip(rows, texts, asked_in, written_in, strict=True):
         heading = row.get("heading") or ""
         body = row.get("body") or ""
-        text = heading + "\n" + body
         lowered = text.lower()
         if any(_count(text, lowered, word) for word in query.excludes):
             continue
@@ -4087,7 +4128,6 @@ def score_rows(
             continue
         dl = max(len(text), 1)
         norm = params.k1 * (1 - params.b + params.b * dl / max(avgdl, 1))
-        company_hits = matcher.count(text) if matcher is not None else {}
         title = row.get("title") or ""
         title_lowered = title.lower()
         if title not in headlines:
@@ -4111,7 +4151,7 @@ def score_rows(
         # 标题列了好几家（「聊茅台、拼多多、苹果」），这一段写的是其中别的一家：标题里那个名字说的不是这一段。
         elsewhere = bool(
             title_companies and not any(company_hits.values()) and len(titled.get(row["article_id"], ())) > 1
-            and titled[row["article_id"]].difference(focus_ids).intersection(others_matcher.count(text))
+            and titled[row["article_id"]].difference(focus_ids).intersection(every)
         )
         if elsewhere:
             title_companies = {}
@@ -4215,7 +4255,7 @@ def score_rows(
                 score *= (1.15, 1.1, 1.05, 0.7)[best]
                 if others_matcher is not None:
                     anchor *= focus_share_factor(
-                        hits, others_matcher.count(text), focus_ids,
+                        hits, every, focus_ids,
                         titled=titled[row["article_id"]], compared=compared,
                     )
         elif query.overview:
@@ -4526,18 +4566,23 @@ def _views_only(scope: Scope, query: Query, official: frozenset[str]) -> Scope:
     return replace(scope, source_ids=written)
 
 
-def _viewed(
-    conn, query: Query, scope: Scope, official: frozenset[str], *, limit: int, enough: int,
-) -> tuple[Scope, list[dict]]:
-    """按 _views_only 收窄了再召回，返回（实际找的范围, 召回的块）。
-
-    只写了一家公司的名字、作者又一篇都没写过它的，财报也找：问库里问到才现取财报的公司（filings.on_request）就是这样。
-    """
+def _where_to_look(conn, query: Query, scope: Scope, official: frozenset[str]) -> tuple[Scope, bool]:
+    """按 _views_only 收窄的范围，和要的那家公司的财报是不是库里没有。"""
     within = _views_only(scope, query, official)
     # 要的是一家公司的财报，库里没有：别家的再像也不是它的，不拿来顶。只在财报里找的照旧。
     lacking = within is scope and len(_apart(scope, official)) > 1 and uncollected(conn, query, official) != ""
-    if lacking:
-        within = _apart(scope, official)[0]
+    return _apart(scope, official)[0] if lacking else within, lacking
+
+
+def _viewed(
+    conn, query: Query, scope: Scope, official: frozenset[str], looking: tuple[Scope, bool] | None = None, *,
+    limit: int, enough: int,
+) -> tuple[Scope, list[dict]]:
+    """收窄了范围再召回，返回（实际找的范围, 召回的块）。looking 是算好的 _where_to_look。
+
+    只写了一家公司的名字、作者又一篇都没写过它的，财报也找：问库里问到才现取财报的公司（filings.on_request）就是这样。
+    """
+    within, lacking = looking or _where_to_look(conn, query, scope, official)
     rows = _candidates_apart(conn, query, within, official, limit=limit, enough=enough)
     if not rows and within is not scope and not lacking and query.companies and not query.author_intent:
         return scope, _candidates_apart(conn, query, scope, official, limit=limit, enough=enough)
@@ -5876,42 +5921,53 @@ def _says_more(text: str) -> bool:
 TOLD_ELSEWHERE = 8
 
 
-def _told_elsewhere(conn, sources, query: Query, meant: str, scope: Scope, page: list[Fragment]) -> list[Fragment]:
-    """第一页（page）没摆，AI 读文章时写下的短句却说中了问题的几段原文（statements），近的在前。
+def _must_name(query: Query) -> tuple[list[Term], set[int]]:
+    """问的是哪家公司、哪样东西。"""
+    asked = [term for term in query.terms
+             if term.kind == "company" or term.named and not (term.person and query.companies)]
+    return asked, {term.company_id for term in asked if term.company_id is not None}
+
+
+def _near_said(conn, query: Query, meant: str, scope: Scope) -> dict[tuple[int, int], statements.Told]:
+    """AI 读文章时写下的短句，离问题最近的几句落到哪几段原文（statements），近的在前。"""
+    kind = embeddings.ready(conn)
+    vector = embeddings.query_vector(meant) if kind else None
+    if vector is None or not statements.ready(conn):
+        return {}
+    where, params = _vector_filter(scope, sorted(_must_name(query)[1]))
+    try:
+        with conn.transaction():
+            return statements.nearest(conn, kind, embeddings.literal(vector), where, params, embeddings.model_name())
+    except Exception as exc:  # 这几段没找成，第一页照原来的摆。
+        embeddings.logger.warning("靠短句没找成：%s", exc)
+        return {}
+
+
+def _told_elsewhere(
+    conn, sources, query: Query, found: dict[tuple[int, int], statements.Told], page: list[Fragment],
+) -> list[Fragment]:
+    """第一页（page）没摆，短句却说中了问题的几段原文（found，_near_said 找的）。
 
     作者换了一种说法讲的，按词、按意思都排不上来，它的分没法和别的比：接在第一页最后，先后等小模型读过再定。问的是哪家公司、
     哪样东西，原文或者短句得写着它。
     """
-    kind = embeddings.ready(conn)
-    vector = embeddings.query_vector(meant) if kind else None
-    if vector is None or not statements.ready(conn):
-        return []
-    asked = [term for term in query.terms
-             if term.kind == "company" or term.named and not (term.person and query.companies)]
+    asked, companies = _must_name(query)
     counts = [count for term in asked for _form, count in _counters(term)]
-    companies = {term.company_id for term in asked if term.company_id is not None}
-    where, params = _vector_filter(scope, sorted(companies))
-    try:
-        with conn.transaction():
-            found = statements.nearest(conn, kind, embeddings.literal(vector), where, params, embeddings.model_name())
-    except Exception as exc:  # 这几段没找成，第一页照原来的摆。
-        embeddings.logger.warning("靠短句没找成：%s", exc)
-        return []
 
     def about(row: dict, told: statements.Told) -> bool:
         text = "\n".join((row["title"] or "", row["heading"] or "", row["body"], told.said))
         return not asked or told.kind == "view" and told.n in companies or any(
             count(text, text.lower()) for count in counts)
 
-    beside: dict[int, list[Fragment]] = defaultdict(list)
+    placed: dict[int, list[Fragment]] = defaultdict(list)
     for fragment in page:
-        beside[fragment.article_id].append(fragment)
+        placed[fragment.article_id].append(fragment)
 
     def fits(article_id: int, ord_: int) -> bool:
         """这一块还没摆，这一篇也没摆够；一篇只用一种语言，图片文字不算。"""
-        return len(beside[article_id]) < FRAGMENT_PER_ARTICLE and not any(
+        return len(placed[article_id]) < FRAGMENT_PER_ARTICLE and not any(
             one.first <= ord_ <= one.last or len({_lang_group(one.first), _lang_group(ord_)} - {OCR_ORD_BASE}) > 1
-            for one in beside[article_id])
+            for one in placed[article_id])
 
     rows = {(row["article_id"], row["ord"]): row
             for row in _rows_for_keys(conn, [key for key in found if fits(*key)]) if not thin_text(row)}
@@ -5926,7 +5982,7 @@ def _told_elsewhere(conn, sources, query: Query, meant: str, scope: Scope, page:
     out: list[Fragment] = []
     for fragment in _distinct_fragments([*page, *_own_first(conn, sources, query, more)]):
         if fragment.said and fits(fragment.article_id, fragment.first):
-            beside[fragment.article_id].append(fragment)
+            placed[fragment.article_id].append(fragment)
             out.append(fragment)
     return out[:TOLD_ELSEWHERE]
 
@@ -6032,14 +6088,27 @@ def search_fragments(
     query.that_time = _that_time(conn, query, effective, official, company_rows)
     sought = _about_business(query, effective)
     meant = _meant(sought, scope, effective)
+    # 各来源的篇数、离问题最近的段落和短句，都不用等按词找的那几条查完：另外几条连接上同时查。
+    counts = beside(conn, lambda other: full_match_counts(other, query, effective))
+    # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
+    looking = guess, _lacking = _where_to_look(conn, query, effective, official)
+    near = near_said = None
+    # 问哪一年、最近的，要看什么时候说的，短句不管时间。
+    dated = query.years or query.recent or query.that_time
+    told = told and effective.article_id is None and not (dated or filings_wanted(query, effective, official))
     if not sought.overview and embeddings.ready(conn):
         embeddings.prefetch_query_vector(meant.raw)
-    # within 是实际找的范围，各来源篇数照旧按读者选的范围数。
-    within, rows = _viewed(conn, query, effective, official, limit=2000, enough=2000)
+        near = beside(conn, lambda other: nearest_passages(
+            other, meant, guess, pool=SEARCH_VECTOR_POOL, official=official))
+        if told:
+            near_said = beside(conn, lambda other: _near_said(other, query, meant.raw, guess))
+    within, rows = _viewed(conn, query, effective, official, looking, limit=2000, enough=2000)
+    if within is not guess:
+        near = near_said = None
     semantic: dict[tuple[int, int], float] | None = {}
     if not sought.overview:
         rows, semantic = semantic_candidates(
-            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official,
+            conn, meant, within, rows, pool=SEARCH_VECTOR_POOL, official=official, near=near,
         )
     scored = score_rows(
         conn, sought, rows, scope=effective, company_rows=company_rows, semantic=semantic, official=official,
@@ -6055,7 +6124,6 @@ def search_fragments(
     gaps = {(row["article_id"], row["ord"]): row for row in _rows_for_keys(conn, _gap_keys(seeds))}
     fragments = _distinct_fragments(seeded_only(build_fragments(seeds, gaps), seed_keys))
     fragments = _own_first(conn, sources, query, fragments, inside=effective.article_id is not None)
-    counts = cache(lambda: full_match_counts(conn, query, effective))
     lacking, extra, own = "", [], []
     if effective.article_id is not None:
         listed = sorted(fragments, key=lambda f: f.first) if by_position else fragments
@@ -6086,11 +6154,10 @@ def search_fragments(
         article_total = 0
         if early and not offset:
             early(query, meant.raw, listed[:limit])
-        # 第一页摆到了没写到它的，写到它的就都摆出来了；问哪一年、最近的，要看什么时候说的，短句不管时间。
-        short = any(fragment.aside for fragment in listed[:limit])
-        dated = query.years or query.recent or query.that_time
-        if told and semantic and not (short or dated or filings_wanted(query, effective, official)):
-            extra = _told_elsewhere(conn, sources, query, meant.raw, within, listed[:limit])
+        # 第一页摆到了没写到它的，写到它的就都摆出来了。
+        if told and semantic and not any(fragment.aside for fragment in listed[:limit]):
+            said = near_said() if near_said else _near_said(conn, query, meant.raw, within)
+            extra = _told_elsewhere(conn, sources, query, said, listed[:limit])
             taken = {(one.article_id, one.first) for one in extra}
             listed[limit:] = extra + [
                 one for one in listed[limit:]

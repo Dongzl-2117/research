@@ -1,14 +1,19 @@
-"""网页的连接用完留给下一个请求（db.Pool）：拿到的要和新开的一样，断了的要认得出来。"""
+"""网页的连接用完留给下一个请求（pool.Pool）：拿到的要和新开的一样，断了的要认得出来。"""
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
 
 from researchlib import db
+from researchlib import pool as pools
+from researchlib.pool import Pool, beside
 
 
 @pytest.fixture
 def pool(conn, settings):
-    made = db.Pool(settings, keep=1)
+    made = Pool(lambda: db.connect(settings), keep=1)
     yield made
     made.close()
 
@@ -76,6 +81,42 @@ def test_it_keeps_only_so_many_and_none_after_closing(pool):
     late = pool.take()
     pool.give_back(late)
     assert late.closed
+
+
+def test_work_beside_runs_once_on_another_connection(conn, settings):
+    made = Pool(lambda: db.connect(settings))
+    mine = made.take()
+    asked, begun = [], threading.Event()
+
+    def first(other):
+        begun.set()
+        asked.append(1)
+        return _pid(other)
+
+    theirs = beside(mine, first)
+    assert begun.wait(5) and theirs() == theirs() != _pid(mine) and asked == [1]
+    begun.clear()
+    wrong = beside(mine, lambda other: begun.set() or other.execute("SELECT 1/0"))
+    assert begun.wait(5)
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        wrong()
+    assert _pid(mine)  # 那边出错，自己这条照常用
+    made.give_back(mine)
+    made.close()
+
+
+def test_work_beside_waits_for_no_one(conn, settings, monkeypatch):
+    """线程都占着时不排队，拿结果的时候用自己那条查；不是从 Pool 拿的连接也是。"""
+    made = Pool(lambda: db.connect(settings))
+    mine, held = made.take(), threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as lanes:
+        monkeypatch.setattr(pools, "LANES", lanes)
+        lanes.submit(held.wait)
+        assert beside(mine, _pid)() == _pid(mine)
+        held.set()
+    assert beside(conn, _pid)() == _pid(conn)
+    made.give_back(mine)
+    made.close()
 
 
 def test_matching_is_priced_so_the_index_is_used(conn):

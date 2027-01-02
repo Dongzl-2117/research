@@ -1,34 +1,67 @@
-"""重排一页搜索结果要多久：在 Mac mini 的容器里跑，不碰数据库。镜像里没有 tools/，从标准输入喂进去：
+"""重排小模型读一段要多久、时间花在哪几种算子上。只算数，不连库，几秒钟：
 
-    curl -fsS https://raw.githubusercontent.com/Dongzl-2117/research/main/tools/rerank_model/timing.py |
-        docker compose exec -T app python -
+    python tools/rerank_model/timing.py [rerank_model/model.onnx]
+
+随便编的词元，长度从 64 到 256（rerank.LENGTH）；再看几个线程一起读 24 段要多久。
 """
 
+import collections
+import json
+import os
+import statistics
+import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-from researchlib import rerank
+import numpy as np
+import onnxruntime
 
-TOLD = (
-    "一家公司能不能长期赚钱，要看它的成本比同行低多少，顾客为什么愿意反复来，对手想学又卡在哪一步。"
-    "仓库店把品种压到四千个，单品采购量就大，供应商愿意给最低的价格。"
-)
-# 一页二十条，每条先摆一百七十字左右。
-PASSAGES, CHARS = 20, 170
+MODEL = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[2] / "rerank_model/model.onnx")
+
+
+def session(profiled: bool = False) -> onnxruntime.InferenceSession:
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = options.inter_op_num_threads = 1
+    options.enable_profiling, options.profile_file_prefix = profiled, "/tmp/rerank"
+    return onnxruntime.InferenceSession(MODEL, options, providers=["CPUExecutionProvider"])
+
+
+def passage(size: int) -> dict[str, np.ndarray]:
+    ids = np.random.default_rng(size).integers(4, 30000, (1, size))
+    return {"input_ids": ids, "attention_mask": np.ones((1, size), np.int64)}
+
+
+def took(step) -> float:
+    began = time.perf_counter()
+    step()
+    return (time.perf_counter() - began) * 1000
 
 
 def main() -> None:
-    began = time.perf_counter()
-    if rerank.load() is None:
-        raise SystemExit("模型装不上，看上面的日志")
-    print(f"装模型 {time.perf_counter() - began:.2f} 秒")
-    passages = [f"《随手记》\n{(TOLD[place:] + TOLD * 2)[:CHARS]}" for place in range(PASSAGES)]
-    for turn in range(6):
-        began = time.perf_counter()
-        read = rerank.begin(f"仓储会员店为什么赚钱，第{turn}问", passages)
-        started = time.perf_counter() - began
-        marks = read()
-        print(f"第 {turn + 1} 遍：读 {len(passages)} 段 {time.perf_counter() - began:.2f} 秒"
-              f"（其中切词 {started:.2f}）{'' if marks else '，没读完'}")
+    chip = [line for line in Path("/proc/cpuinfo").read_text().split("\n") if line.startswith(("Features", "flags"))]
+    wanted = {"asimddp", "i8mm", "bf16", "fphp", "asimdhp", "sme", "avx512_vnni", "amx_int8"}
+    print(f"onnxruntime {onnxruntime.__version__}，{os.cpu_count()} 个核，忙着 {os.getloadavg()[0]:.1f} 个，",
+          *sorted(wanted.intersection(chip[0].split())) if chip else "")
+    plain = session()
+    for size in (64, 128, 192, 256):
+        plain.run(None, fed := passage(size))
+        each = [took(lambda fed=fed: plain.run(None, fed)) for _ in range(11)]
+        print(f"{size} 个词元：{statistics.median(each):.1f} 毫秒，最快 {min(each):.1f}")
+    for workers in (1, 2, 3, 4, 6):
+        with ThreadPoolExecutor(workers) as pool:
+            whole = took(lambda: list(pool.map(lambda _: plain.run(None, fed), range(24))))  # noqa: B023
+        print(f"{workers} 个线程读 24 段：{whole:.0f} 毫秒")
+    traced = session(profiled=True)
+    for _ in range(10):
+        traced.run(None, fed)
+    spent, times = collections.Counter(), collections.Counter()
+    for event in json.loads(Path(traced.end_profiling()).read_text()):
+        if event.get("cat") == "Node" and event["name"].endswith("kernel_time"):
+            spent[event["args"]["op_name"]] += event["dur"] / 1e4
+            times[event["args"]["op_name"]] += 1
+    for name, ms in spent.most_common(10):
+        print(f"{ms:8.2f} 毫秒 {times[name] // 10:4d} 次  {name}")
 
 
 if __name__ == "__main__":

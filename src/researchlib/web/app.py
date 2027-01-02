@@ -21,11 +21,12 @@ from researchlib.ask import mark_interrupted
 from researchlib.attachments import TYPES as FILE_TYPES
 from researchlib.chunks import relabel_ocr_chunks_if_needed
 from researchlib.config import Settings, assert_bind_allowed
-from researchlib.db import Pool, connect, prepare
+from researchlib.db import connect, prepare
 from researchlib.duplicates import dedupe_if_needed
 from researchlib.filings import books
 from researchlib.health import read_status, write_status
 from researchlib.mentions import rebuild_if_stale
+from researchlib.pool import Pool
 from researchlib.translate.respace import respace_if_needed
 from researchlib.web.api import api
 from researchlib.web.ask_pages import router as ask_router
@@ -168,7 +169,7 @@ def create_app(settings: Settings | None = None, *, experiment_owner_verifier=No
         lifespan=lifespan,
     )
     app.state.settings = settings or Settings.from_env()
-    app.state.connections = Pool(app.state.settings)
+    app.state.connections = Pool(lambda: connect(app.state.settings))
     app.state.sources_mtime = None
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(api)

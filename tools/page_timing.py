@@ -23,6 +23,7 @@ import hashlib
 import pstats
 import statistics
 import sys
+import threading
 import time
 import urllib.request
 from collections import defaultdict
@@ -53,6 +54,8 @@ def _timed(owner, name: str, label: str | None = None) -> None:
             return real(*args, **kwargs)
         finally:
             took, caller = (time.perf_counter() - began) * 1000, label or _caller()
+            if threading.current_thread().name.startswith("lane"):
+                caller = f"（同时查着）{caller}"
             SPENT[caller].append(took)
             if name == "execute" and isinstance(args[1], str) and args[1].lstrip()[:4].upper() in ("SELE", "WITH"):
                 ASKED.append((took, caller, args[1], args[2] if len(args) > 2 else kwargs.get("params")))
