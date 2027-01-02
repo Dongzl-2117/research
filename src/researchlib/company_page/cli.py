@@ -15,7 +15,7 @@
     research-company-page --pending --min-deep 50 --limit 20 --publish --off-peak   # 批量：还没有这一版的公司
 
     research-company-page --check --company 美团        # 摆着的一份对着全库核一遍，改好的存成新的一份试写的
-    research-company-page --check --publish --off-peak  # 摆着的每一份都核一遍，核过的跳过
+    research-company-page --check --off-peak            # 摆着的每一份都核一遍，核过的、草稿还没读的跳过
 
 --off-peak 等过了 DeepSeek 高峰价时段再开始。同一家公司同时只写一份（advisory lock），几个进程同时跑会各挑各的。
 --pending 按深入谈到的篇数从多到少挑，跳过这一版已经有一份的（手写导入的也算）、没写成过两次的；余额快用完了就停。
@@ -261,6 +261,12 @@ def write(conn, settings: Settings, args) -> int:
     return 1 if failed else 0
 
 
+def _unread(conn, company_id: int) -> bool:
+    """核过、存成草稿、还没换上页面的一份：别再花钱核一遍。"""
+    last = store.latest(conn, company_id, status=None)
+    return last is not None and last["status"] == "draft" and bool(last["stats"].get("checked"))
+
+
 def check(conn, settings: Settings, args) -> int:
     """摆着的页面对着全库核一遍（crosscheck.py），改过的存成新的一份。核过的（stats.checked）不再核。"""
     from researchlib.company_page import crosscheck, edit, material
@@ -294,7 +300,7 @@ def check(conn, settings: Settings, args) -> int:
             continue
         try:
             row = store.latest(conn, company_id)
-            if row is None or (row["stats"].get("checked") and not args.company):
+            if row is None or not args.company and (row["stats"].get("checked") or _unread(conn, company_id)):
                 continue
             today = datetime.now(SHANGHAI).date()
             find = material.finder(conn, company_id, sources, settings.display_timezone)
@@ -318,9 +324,8 @@ def check(conn, settings: Settings, args) -> int:
             body = result.pop("body")
             cited, _ = edit.cited(conn, row, body)
             stats = {**row["stats"], "aimed": len(moves), "checked": {"from": int(row["id"]), **asker.stats()}}
-            page_id = store.save(conn, company_id, VERSION, status="ok" if args.publish else "draft",
-                                 model=row["model"], body=body, cited=cited, stats=stats,
-                                 work={**row["work"], "check": result})
+            page_id = store.save(conn, company_id, VERSION, status="draft", model=row["model"], body=body,
+                                 cited=cited, stats=stats, work={**row["work"], "check": result})
             done += 1
             print(f"{name}：第 {row['id']} 份改成第 {page_id} 份，看了 {result['asked']} 句，"
                   f"对准出处 {len(moves)} 处，改了 {len(result['applied'])} 句，没采用 {len(result['refused'])} 句，"
@@ -357,7 +362,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     parser.add_argument("--skip", action="append", default=[], help="这家不写（公司表里的中文名），可重复")
     parser.add_argument("--limit", type=int, default=0, help="最多写几家，0 是不限")
     parser.add_argument("--dry-run", action="store_true", help="只找资料、报字数，不调模型")
-    parser.add_argument("--check", action="store_true", help="摆着的页面对着全库核一遍，错的改掉")
+    parser.add_argument("--check", action="store_true", help="摆着的页面对着全库核一遍，改好的存成草稿")
     parser.add_argument("--aim", action="store_true", help="摆着的页面把出处对准，不花钱，加 --publish 才存")
     parser.add_argument("--show-fixes", action="store_true", help="--check、--aim 改了什么也印出来")
     parser.add_argument("--off-peak", action="store_true", help="等过了高峰价时段再写")
@@ -365,6 +370,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     writing = bool(args.company or args.pending or args.check)
     if not (writing or args.files or args.edit or args.aim) and args.promote is args.withdraw is args.show is None:
         parser.error("--company、--pending、--check、--aim、--import、--edit、--promote、--withdraw、--show 要给一样")
+    if args.check and args.publish:
+        parser.error("--check 只存草稿：逐句和原文对过，再用 --promote 换上页面")
     from researchlib.db import prepare
 
     settings = settings or Settings.from_env()

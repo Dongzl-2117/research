@@ -187,8 +187,16 @@ def test_a_page_is_checked_against_the_rest_of_the_library(conn, settings, artic
         monkeypatch.setattr("researchlib.company_page.write.chat", chat)
         monkeypatch.setattr(cli, "ensure_llm", lambda _: None)
         monkeypatch.setattr(cli, "_short_of_money", lambda: "")
-        assert cli.main(["--check", "--publish"], settings) == 0
+        # 没读过的不许直接换上页面；存成草稿的，再跑一遍也不重新花钱
+        with pytest.raises(SystemExit):
+            cli.main(["--check", "--publish"], settings)
+        for _ in range(2):
+            assert cli.main(["--check"], settings) == 0
+            conn.rollback()
+            assert store.latest(conn, company_id)["id"] == first["id"] and len(asked) == 2
+        draft = store.latest(conn, company_id, status="draft")
         conn.rollback()
+        assert cli.main(["--promote", str(draft["id"])], settings) == 0
         row = store.latest(conn, company_id)
         assert row["id"] != first["id"] and row["stats"]["checked"]["from"] == first["id"]
         para = row["body"]["sections"][0]["items"][0]["parts"][0]["paras"][0]
@@ -196,7 +204,7 @@ def test_a_page_is_checked_against_the_rest_of_the_library(conn, settings, artic
         assert [one["title"] for one in row["cited"]] == ["盲盒的账", "毛利率到了七成"]
         assert len(asked) == 2
         conn.rollback()
-        assert cli.main(["--check", "--publish"], settings) == 0
+        assert cli.main(["--check"], settings) == 0
         assert len(asked) == 2
     finally:
         embeddings.use_embedder(None)
