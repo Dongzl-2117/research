@@ -3,9 +3,10 @@
 import json
 from datetime import date
 
+import numpy
 import pytest
 
-from researchlib.company_page import crosscheck, prompts
+from researchlib.company_page import crosscheck, material, prompts
 from researchlib.llm import REFUSED, LLMError
 
 TODAY = date(2027, 1, 2)
@@ -67,6 +68,12 @@ def test_a_change_that_cannot_be_shown_is_not_made(change, why):
     done, paras, asked = _check(LAWSUIT, ORDER, found={1: {**WON, **change}})
     assert paras == [LAWSUIT, ORDER] and why in done["refused"][0]["refused"]
     assert "程序没核过" in asked[1][1]  # 复核时告诉它哪里没核过，给一次改好的机会
+
+
+def test_the_second_reading_sees_what_was_found_beside_the_cited_passage():
+    _, _, asked = _check(LAWSUIT, ORDER, found={
+        1: {**WON, "by": [1], "quote": "乙公司起诉甲", "new": "乙公司告了甲[1]。"}})
+    assert LATER["text"] in asked[1][1]
 
 
 def test_the_second_reading_can_mend_what_the_program_could_not_follow():
@@ -165,3 +172,12 @@ def test_a_passage_the_service_refuses_costs_only_its_own_sentence():
 def test_the_prompts_can_be_filled_in():
     for prompt in (prompts.CROSSCHECK, prompts.RECHECK):
         assert "甲" in prompt.format(name="甲", today="2027-01-02")
+
+
+def test_passages_beside_the_cited_one_are_found_first():
+    """写的时候连上下文一起看，话在隔壁那一段也标成这一段；只给引的那一段看，会把对的话改坏。"""
+    places = [(1, 3), (1, 4), (1, 5), (1, 9), (2, 0), (3, 0), (4, 0)]
+    near = numpy.array([0.9, 0.6, 0.55, 0.8, 0.95, 0.9, 0.3])
+    days = ["2024-01-01"] * 7
+    found = material._elsewhere("老板说顾虑太多", {(1, 4)}, "2024-01-01", near, places, days, set(), {})
+    assert found == [(1, 3), (1, 5), (2, 0), (3, 0)]

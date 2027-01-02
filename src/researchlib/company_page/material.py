@@ -27,9 +27,11 @@ ONE_FILING_CHARS = 70_000
 FILING_CHARS = 110_000
 # 精选文章的候选：多长的文章，每个来源取几篇，一共几篇。
 PICK_CHARS, PICK_PER_SOURCE, PICK_LIMIT = 1000, 30, 90
-# 核一句话时在库里找几段：财报和公告、写着同一年的财报、比引的资料新的、别的作者讲的。意思差得太远的不要。
-ELSEWHERE = {"filed": 2, "same_year": 2, "newer": 3, "others": 2}
+# 核一句话时在库里找几段：引的那一段前后挨着的（写的时候连上下文一起看，话常常在隔壁那一段）、财报和公告、
+# 写着同一年的财报、比引的资料新的、别的作者讲的。意思差得太远的不要。
+ELSEWHERE = {"beside": 2, "filed": 2, "same_year": 2, "newer": 3, "others": 2}
 NEAR_ENOUGH = 0.5
+BESIDE = 2
 _ITEMS = {"revenue": "营业收入", "gross": "毛利", "net": "净利润", "cash": "经营现金流", "capex": "资本开支"}
 
 
@@ -240,6 +242,8 @@ def _elsewhere(text: str, known: set[Key], newest: str, near, places, days, offi
     years = {int(one) for one in YEAR.findall(text)}
     found: list[Key] = []
     groups = {
+        "beside": lambda at: any(places[at][0] == article and abs(places[at][1] - ord_) <= BESIDE
+                                 for article, ord_ in known),
         "filed": lambda at: places[at][0] in official,
         "same_year": lambda at: bool(years & {ends.get(places[at][0]), ends.get(places[at][0], 0) - 1}),
         "newer": lambda at: days[at] > newest,

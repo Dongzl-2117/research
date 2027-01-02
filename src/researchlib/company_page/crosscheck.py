@@ -3,7 +3,7 @@
 逐块写、逐块核（report.verify）只看引到的那几段。作者自己算错的数、只写了开头的官司、旧文章里的情形，引到的那一段确实那么
 说，都放过去了：2027-01-02 手工查出 42 处，一处也没拦住。能证明它错的那一段多半就在库里，写的时候没看见。
 
-一句话找四样：这家公司的财报和公告、写着同一年的财报、比引的资料新的、别的作者讲的，按意思近不近挑（``finder``）。模型报出来的，
+一句话找五样：引的那一段前后挨着的、这家公司的财报和公告、写着同一年的财报、比引的资料新的、别的作者讲的，按意思近不近挑（``finder``）。模型报出来的，
 程序先核引语、编号和数，再让模型复核一遍改得对不对，两关都过了才换；程序没核过的，复核时有一次机会改好。写新页面时最后做一遍；已经摆着的用
 research-company-page --check。
 """
@@ -119,6 +119,7 @@ def check(
     applied, refused = [], []
     for fix in fixes:
         at = fix.pop("at")
+        fix.pop("near")
         if not fix.get("refused") and fix["old"] not in texts[at]:
             fix["refused"] = "这一句已经换过了"
         if fix.get("refused"):
@@ -183,7 +184,7 @@ def _look(ask, name: str, part: list[Sentence], texts: list[str], items: Mapping
         fix = {"at": one.at, "old": one.text, "new": report.tidy(str(bad.get("new") or "")).strip(),
                "kind": str(bad.get("kind") or ""), "why": str(bad.get("why") or ""), "calc": str(bad.get("calc") or ""),
                "quote": str(bad.get("quote") or ""), "by": [n for n in bad.get("by") or [] if n in items],
-               "cited": one.cited}
+               "cited": one.cited, "near": one.near}
         if refused := _pointless(fix, items, today):
             fix["refused"] = refused
         elif flaw := _unsound(fix, items, table, texts[one.at]):
@@ -196,15 +197,19 @@ def _again(ask, name: str, part: list[dict], texts: list[str], items: Mapping[in
            table: str) -> None:
     """复核一遍：不该换的记上 refused，没改好的换成复核时写的。"""
     lines, used = [], []
+    near: dict[int, list[str]] = {}
     for number, fix in enumerate(part, 1):
         used += [*fix["cited"], *fix["by"], *map(int, _REF.findall(fix["new"]))]
+        for n in fix["near"]:
+            near.setdefault(n, []).append(_REF.sub("", fix["old"]))
         lines.append("\n".join([
             f"S{number}", f"  所在的一段：{_REF.sub('', texts[fix['at']])}", f"  原句：{fix['old']}",
             f"  改成：{fix['new']}",
             f"  毛病：{fix['kind']}。{fix['why']}", f"  凭这一句：「{fix['quote']}」{_marks(fix['by'])}",
             *([f"  程序没核过：{fix['flaw']}"] if fix.get("flaw") else [])]))
-    shown = "资料\n\n" + "\n\n".join(block(_clipped(items[n], CLIP), context=False)
-                                     for n in dict.fromkeys(used) if n in items)
+    whole = [_clipped(items[n], CLIP) for n in dict.fromkeys(used) if n in items]
+    shown = "资料\n\n" + "\n\n".join(block(one, context=False) for one in [
+        *whole, *(_clipped(items[n], ASIDE, said) for n, said in near.items() if n not in used)])
     try:
         reply = ask("recheck", [
             {"role": "system", "content": prompts.RECHECK.format(name=name, today=today.isoformat())},
@@ -225,14 +230,13 @@ def _again(ask, name: str, part: list[dict], texts: list[str], items: Mapping[in
         if raw.get("ok") is not True:
             fix["refused"] = "复核不换：" + str(raw.get("why") or "没有说为什么")
             continue
-        flaw = fix.get("flaw", "")
         better = report.tidy(str(raw.get("new") or "")).strip()
         tried = {**fix, "new": better or fix["new"], "calc": str(raw.get("calc") or fix["calc"]),
                  "quote": str(raw.get("quote") or fix["quote"])}
-        if not (wrong := _unsound(tried, items, table, texts[fix["at"]])):
+        if wrong := _unsound(tried, items, table, texts[fix["at"]]):
+            fix["refused"] = wrong  # 复核嫌第一稿没改好、自己又写不对的，也不退回第一稿
+        else:
             fix.update(new=tried["new"], calc=tried["calc"], quote=tried["quote"])
-        elif flaw:
-            fix["refused"] = wrong
     if len(part) == 1 and missed:
         part[0]["refused"] = "复核没有答"
     elif missed:

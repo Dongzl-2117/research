@@ -154,7 +154,8 @@ def cite(conn, body: Mapping) -> tuple[list[dict], list[str]]:
 
 
 def passages(conn, cited: list[Mapping], zone: str) -> dict[str, dict]:
-    """存着的出处 → 引的那一段，带文章的日期、作者，核旧情形时用。"""
+    """存着的出处 → 引的那一段，带文章的日期、作者。文章重切过的，ord 是现在那一段的。"""
+    moved = {at: int(re.search(r"chunk=(-?\d+)", url)[1]) for at, url in moved_links(conn, cited).items()}
     rows = conn.execute(
         """
         SELECT a.id, a.title, a.published_at, s.name AS source, s.author
@@ -163,10 +164,11 @@ def passages(conn, cited: list[Mapping], zone: str) -> dict[str, dict]:
     known = {row["id"]: row for row in rows}
     return {
         one["url"]: {
-            "article_id": one["article_id"], "ord": one["ord"], "title": one["title"], "heading": "",
+            "article_id": one["article_id"], "ord": moved.get(at, one["ord"]), "title": one["title"],
+            "heading": "",
             "text": one["text"], "before": "", "after": "", "source": row["source"], "author": row["author"] or "",
             "official": False, "date": format_date(row["published_at"], zone), "books": "", "facets": [],
-        } for one in cited if (row := known.get(one["article_id"]))}
+        } for at, one in enumerate(cited) if (row := known.get(one["article_id"]))}
 
 
 def save(
