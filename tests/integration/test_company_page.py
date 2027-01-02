@@ -225,4 +225,8 @@ def test_edit_changes_one_sentence_and_keeps_the_old_page(conn, settings, articl
     assert item["quotes"][0]["paras"] == ["作者原话一段。"]
     assert row["id"] != first["id"] and row["stats"]["edited"] == {"from": first["id"], "sentences": 1}
     assert edit.by_hand(conn, company_id) == {"靠会员<复购>赚钱，毛利率2025年是66%。"}
+    # 程序后来自己改的一份，stats 是抄过去的：它改的句子不算手工改的
+    body = json.loads(json.dumps(row["body"], ensure_ascii=False).replace("66%", "67%"))
+    store.save(conn, company_id, row["version"], status="ok", body=body, cited=row["cited"], stats=row["stats"])
+    assert edit.by_hand(conn, company_id) == {"靠会员<复购>赚钱，毛利率2025年是66%。"}
     assert store.current(conn, row)[f"/articles/{article}?chunk=0"]["url"].startswith(f"/articles/{article}?chunk=5")
