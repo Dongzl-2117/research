@@ -174,3 +174,28 @@ def test_redate_saves_a_new_page_and_skips_it_next_time(conn, settings, article,
     conn.rollback()
     assert cli.main(["--redate", "--publish"], settings) == 0
     assert len(asked) == 1
+
+
+def test_edit_changes_one_sentence_and_keeps_the_old_page(conn, settings, article, tmp_path, capsys):
+    company_id = _company(conn)
+    assert _run(settings, tmp_path, _page(company_id, article), "--publish") == 0
+    first = store.latest(conn, company_id)
+    # 文章重切过：改法里写现在的块号，旧的出处照样认得
+    conn.execute("UPDATE article_chunks SET ord = 5 WHERE article_id = %s AND ord = 0", (article,))
+    conn.commit()
+    fixes = {str(company_id): [
+        [f"，毛利率六成多[{article}#5]。", f"，毛利率 2025 年是 66%[{article}#5][https://example.com/a]。"],
+        ["作者原话一段", "不该改原文"], ["页面上没有的一句", "随便"]]}
+    path = tmp_path / "fixes.json"
+    path.write_text(json.dumps(fixes, ensure_ascii=False), encoding="utf-8")
+    assert cli.main(["--edit", str(path)], settings) == 1
+    assert store.latest(conn, company_id)["id"] == first["id"]
+    assert cli.main(["--edit", str(path), "--publish"], settings) == 1
+    assert "对上 1/3 句" in capsys.readouterr().out
+    row = store.latest(conn, company_id)
+    item = row["body"]["sections"][0]["items"][0]
+    old = f"[](/articles/{article}?chunk=0)"
+    assert item["parts"][0]["paras"] == [f"靠会员<复购>赚钱{old}，毛利率 2025 年是 66%{old}[](https://example.com/a)。"]
+    assert item["quotes"][0]["paras"] == ["作者原话一段。"]
+    assert row["id"] != first["id"] and row["stats"]["edited"] == {"from": first["id"], "sentences": 1}
+    assert store.current(conn, row)[f"/articles/{article}?chunk=0"]["url"].startswith(f"/articles/{article}?chunk=5")
