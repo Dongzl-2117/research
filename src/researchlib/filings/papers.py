@@ -4,7 +4,7 @@
     python -m researchlib.filings.papers 原件.pdf 结果.json --paper prospectus --url https://…
 
 几样都写公司怎么做生意、出了什么事，财报里没有或者写得少：港股的财报收的是业绩公告，业务、竞争、战略、风险整章写在后来
-发的年报里（``annual``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；公告是季度的销售、盈利预告、买卖公司、给子
+发的年报里（``annual``），现金流量表也只登在年报里的，单取那一两页（``cash``）；招股书讲生意怎么赚钱、行业和对手（``prospectus``）；公告是季度的销售、盈利预告、买卖公司、给子
 公司融资、回购、换一把手、被查被罚（港股 ``updates``，A 股 ``updates_cn``，美股 ``updates_us``）；记录表是管理层回答投
 资者的追问，存货为什么涨、现金流为什么降（``relations``）；逐字稿是管理层在业绩电话会（``call``）、投行大会上（``talk``）
 当场答的，登在公司自己的网站（``call_sites``）。连不上、格式变了报 ``ListingError``，和财报的列表一样处理。
@@ -29,11 +29,13 @@ from urllib.parse import urlencode, urljoin
 from zoneinfo import ZoneInfo
 
 from researchlib.filings import (
+    CASH_BOOK,
     FORMAT,
     NotWanted,
     annual,
     call_sites,
     calls,
+    cash_book,
     convert,
     prospectus,
     relations,
@@ -61,6 +63,7 @@ Get = Callable[..., bytes]
 
 ANNUAL, PROSPECTUS, RELATIONS, CALL, TALK = "annual", "prospectus", "relations", "call", "talk"
 UPDATE, EIGHT_K = "update", "8-k"
+CASH = "cash"
 SHANGHAI, NEW_YORK = ZoneInfo("Asia/Shanghai"), ZoneInfo("America/New_York")
 
 
@@ -144,19 +147,29 @@ def _on_cninfo(company: Company, get: Get, since: date, today: date, tab: str) -
 # ---- 港股年报 ----------------------------------------------------------------------------------
 
 
+def _reports(company: Company, get: Get, since: date, today: date, key: str, name: str) -> list[Paper]:
+    """披露易上这几年的年报，一年一份（同一年登了两回的用后登的），新的在前。"""
+    found: dict[int, Paper] = {}
+    for one in sorted(_on_hkex(company, get, since, today, 40000)):
+        if "[年報" not in one.category:
+            continue
+        # 登出来以前最近的那个财年最后一天在哪一年。
+        year = one.at.year - (one.at.month <= company.year_end)
+        named = f"{year}年" if company.year_end == 12 else f"{year}财年"
+        last = date(year, company.year_end, calendar.monthrange(year, company.year_end)[1])
+        found[year] = Paper(company, f"{company.code}:{key}:{year}", f"{company.name}{name}（{named}）", one.title,
+                            one.at, one.link, last)
+    return [found[year] for year in sorted(found, reverse=True)]
+
+
 def find_annual(company: Company, get: Get, today: date) -> list[Paper]:
     """最近一份年报。以前的不收：生意怎么做，看最近一份就够。"""
-    since = today - timedelta(days=500)
-    found = [one for one in _on_hkex(company, get, since, today, 40000) if "[年報" in one.category]
-    if not found:
-        return []
-    newest = max(found)
-    # 登出来以前最近的那个财年最后一天在哪一年。
-    year = newest.at.year - (newest.at.month <= company.year_end)
-    named = f"{year}年" if company.year_end == 12 else f"{year}财年"
-    last = date(year, company.year_end, calendar.monthrange(year, company.year_end)[1])
-    return [Paper(company, f"{company.code}:{ANNUAL}:{year}", f"{company.name}年报（{named}）", newest.title,
-                  newest.at, newest.link, last)]
+    return _reports(company, get, today - timedelta(days=500), today, ANNUAL, "年报")[:1]
+
+
+def find_cash(company: Company, get: Get, today: date) -> list[Paper]:
+    """每一份年报里的合并现金流量表：业绩公告里多半没登。和年报的业绩公告从同一天起收。"""
+    return _reports(company, get, company.since, today, CASH, CASH_BOOK)
 
 
 # ---- 港股招股书 --------------------------------------------------------------------------------
@@ -348,6 +361,7 @@ KINDS = {kind.name: kind for kind in (
     # A 股、美股的财报收的就是年报。
     Kind(ANNUAL, 2, lambda company: company.market == "hk", find_annual, annual.convert, annual.lead,
          fresh=annual.fresh),
+    Kind(CASH, 1, lambda company: company.market == "hk", find_cash, cash_book.convert, lambda body: ""),
     Kind(PROSPECTUS, 3, lambda company: company.market == "hk", find_prospectus,
          prospectus.convert, prospectus.lead, once=True),
     Kind(UPDATE, 2, lambda company: company.market in ("hk", "cn"), find_updates, _convert_update, updates.lead,

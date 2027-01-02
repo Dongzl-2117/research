@@ -977,8 +977,9 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
             row["published_at"], clock_hint=row["clock_hint"], date_source=row["date_source"],
             time_known=row["time_known"], zone=settings.display_timezone,
         )
-        risks, falsifiers = (
-            [speakers.in_name(one, said_by["author"]) for one in row[name] or []] for name in ("risks", "falsifiers"))
+        risks, falsifiers, metrics = (
+            [speakers.in_name(one, said_by["author"]) for one in row[name] or []]
+            for name in ("risks", "falsifiers", "metrics"))
         shown_date = format_date(moment, settings.display_timezone)
         title = shorten_long_title(row["title"] or "", row.get("body_text") or "")
         if repairs_source(row["source_id"], source.kind if source else "") and title_needs_repair(
@@ -1002,7 +1003,7 @@ def timeline(conn, company_id: int, sources_by_id: dict, settings: Settings) -> 
                 "previous_label": "",
                 "risks": risks,
                 "falsifiers": falsifiers,
-                "metrics": list(row["metrics"] or []),
+                "metrics": metrics,
                 "quote": row["quote"],
                 "angles": speakers.credit_angles(row.get("angles") or [], said_by),
                 "chunk": row["verified_chunk"],

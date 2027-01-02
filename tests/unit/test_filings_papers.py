@@ -14,12 +14,14 @@ from researchlib.filings.convert import ConvertError
 from researchlib.filings.notices import Company, ListingError
 from researchlib.filings.papers import (
     ANNUAL,
+    CASH,
     EIGHT_K,
     KINDS,
     PROSPECTUS,
     RELATIONS,
     UPDATE,
     find_annual,
+    find_cash,
     find_eight_k,
     find_prospectus,
     find_relations,
@@ -70,6 +72,19 @@ def test_only_the_latest_annual_report_is_taken():
 def test_the_year_is_the_last_one_that_ended_before_it_came_out(month, at, title, end):
     paper, = find_annual(replace(HONG_KONG, year_end=month), _hk(("年報", YEARLY, at, "/a/r.pdf")), TODAY)
     assert (paper.title, paper.end) == (title, end)
+
+
+def test_the_cash_flow_statement_is_taken_from_every_annual_report():
+    """一年一份，同一年登了两回的用后登的。"""
+    listing = _hk(
+        ("2024年報", YEARLY, "24/04/2025 17:01", "/a/2024.pdf"),
+        ("2025年報", YEARLY, "23/04/2026 17:01", "/a/2025.pdf"),
+        ("2025年報（經修訂）", YEARLY, "30/04/2026 17:01", "/a/2025_again.pdf"),
+        ("2026中期報告", YEARLY.replace("年報", "中期/半年度報告"), "17/09/2026 17:01", "/a/half.pdf"))
+    newest, before = find_cash(HONG_KONG, listing, TODAY)
+    assert (newest.title, newest.external_id) == ("样本科技现金流量表（2025年）", "9999:cash:2025")
+    assert newest.url.endswith("/a/2025_again.pdf") and before.external_id == "9999:cash:2024"
+    assert series(newest.title) == ("样本科技", "现金流量表")
 
 
 def test_no_annual_report_yet_is_not_an_error():
@@ -157,7 +172,7 @@ def test_slides_are_left_out():
 
 
 @pytest.mark.parametrize("company, kinds", [
-    (HONG_KONG, [ANNUAL, PROSPECTUS, UPDATE]), (SHENZHEN, [UPDATE, RELATIONS]),
+    (HONG_KONG, [ANNUAL, CASH, PROSPECTUS, UPDATE]), (SHENZHEN, [UPDATE, RELATIONS]),
     (Company("样本酒业", "cn", "600999", "9900002", date(2024, 1, 1)), [UPDATE]),  # 沪市的问答不登在巨潮这一栏
     (NEW_YORK, [EIGHT_K])])
 def test_each_company_is_asked_only_for_what_it_files(company, kinds):
