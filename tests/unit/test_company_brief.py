@@ -1,6 +1,7 @@
 """公司页概览和公司列表的归拢：按作者、按月数判断，画态度图，把论点文字里的内部编号换成读得懂的出处。"""
 
 import re
+from datetime import date
 
 from researchlib import company_brief as cb
 
@@ -236,9 +237,9 @@ def test_judgments_filters_by_author_stance_and_thesis():
 
 def test_index_marks_tabs_and_links():
     rows = [
-        {"company_id": 1, "stance": "positive", "date": "2026-11-01"},
-        {"company_id": 1, "stance": "neutral", "date": "2024-01-01"},
-        {"company_id": 2, "stance": "negative", "date": "日期不详"},
+        {"company_id": 1, "stance": "positive", "month": date(2026, 11, 1), "n": 1},
+        {"company_id": 1, "stance": "neutral", "month": date(2024, 1, 1), "n": 1},
+        {"company_id": 2, "stance": "negative", "month": None, "n": 1},
     ]
     marks = cb.index_marks(rows, "2026-11")
     assert marks[1]["count"] == 2

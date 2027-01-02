@@ -28,6 +28,7 @@ def _adds(sql: str) -> bool:
         "CREATE INDEX IF NOT EXISTS a_idx ON notes (id);\nCREATE UNIQUE INDEX IF NOT EXISTS b_idx ON notes (url);",
         "ALTER TABLE articles ADD COLUMN IF NOT EXISTS byline text NOT NULL DEFAULT '';",
         "ALTER TABLE a ADD COLUMN IF NOT EXISTS b numeric(10, 2), ADD COLUMN IF NOT EXISTS c text;",
+        "ALTER TABLE a SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02);",
         "/* 说明：DELETE 的不在这 */ COMMENT ON COLUMN articles.byline IS '栏目；DROP 不了';",
     ],
 )
@@ -47,6 +48,8 @@ def test_only_adds(sql):
         "TRUNCATE notes",
         "CREATE TABLE notes (id bigint)",
         "ALTER TABLE articles DROP COLUMN byline",
+        "ALTER TABLE a SET (autovacuum_enabled = false, fillfactor = 70)",
+        "ALTER TABLE a SET LOGGED",
         "ALTER TABLE articles ALTER COLUMN title TYPE varchar(10)",
         "ALTER TABLE a ADD COLUMN IF NOT EXISTS b text, DROP COLUMN c",
         "ALTER TABLE a ADD COLUMN IF NOT EXISTS b text, ALTER COLUMN c SET NOT NULL",

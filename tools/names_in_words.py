@@ -18,10 +18,7 @@ from collections import Counter, defaultdict
 from researchlib import db
 from researchlib.config import Settings
 from researchlib.mentions import (
-    company_rules,
-    compile_exclude,
-    excluded_ranges,
-    inside,
+    Exclusion,
     iter_alias_specs,
     load_company_rows,
 )
@@ -36,7 +33,7 @@ def beside(conn) -> tuple[Counter, dict]:
     """（前面几个字, 名字, 后面几个字）各有多少处，各举一篇文章。"""
     names, exclude = {}, {}
     for row in load_company_rows(conn):
-        exclude[row["id"]] = compile_exclude(company_rules(row).get("exclude") or [])
+        exclude[row["id"]] = Exclusion.of(row)
         for text, _fold in iter_alias_specs(row):
             if not OTHER.search(text) and (len(text) <= LONGEST or text.startswith("中国")):
                 names[text] = row["id"]
@@ -50,10 +47,9 @@ def beside(conn) -> tuple[Counter, dict]:
         for row in cursor:
             body = row["body"] or ""
             for found in pattern.finditer(body):
-                name, start = found[0], min(found.start(), 8)
-                near = body[found.start() - start:found.end() + 8]
-                if names[name] is None or inside(
-                    excluded_ranges(exclude[names[name]], near), start, start + len(name)
+                name = found[0]
+                if names[name] is None or (
+                    (away := exclude[names[name]]) is not None and away.covers(body, found.start(), found.end())
                 ):
                     continue
                 left = OTHER.split(body[max(0, found.start() - BESIDE):found.start()])[-1]

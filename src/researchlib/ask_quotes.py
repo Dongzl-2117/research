@@ -22,6 +22,8 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 
+import numpy as np
+
 from researchlib import ask_numbers
 from researchlib.ask_numbers import sum_problem
 from researchlib.citecheck import passage_numbers, unmatched_numbers
@@ -81,21 +83,42 @@ def normalize(text: str) -> str:
 # —— 在资料里找原话 ——
 
 
+class _Folded(dict):
+    """一个字收成什么：全角转半角、小写，标点和空白是空的。见过的记着，字就那么几千个。"""
+
+    def __missing__(self, char: str) -> str:
+        found = self[char] = "".join(
+            plain_char.casefold() for plain_char in unicodedata.normalize("NFKC", char) if plain_char.isalnum())
+        return found
+
+
+_FOLDED = _Folded()
+_DROPPED, _UNSEEN, _SEVERAL = 0, -1, -2
+_FOLDED_CODE = np.full(0x10000, _UNSEEN, dtype=np.int32)  # 同一张表按编码排：收成哪一个字；0 是去掉，-2 是不止一个字
+
+
 def squashed(text: str) -> tuple[str, list[int]]:
     """只留汉字、字母、数字（全角转半角、小写），并记下每个字在原文的位置。"""
-    out: list[str] = []
-    at: list[int] = []
-    for index, char in enumerate(text or ""):
-        for plain_char in unicodedata.normalize("NFKC", char):
-            if plain_char.isalnum():
-                out.append(plain_char.casefold())
-                at.append(index)
-    return "".join(out), at
+    text = text or ""
+    codes = np.frombuffer(text.encode("utf-32-le", "surrogatepass"), dtype="<u4")
+    if len(codes) and codes.max() < len(_FOLDED_CODE):
+        folded = _FOLDED_CODE[codes]
+        if folded.min() < 0:
+            for code in set(codes[folded == _UNSEEN].tolist()):
+                found = _FOLDED[chr(code)]
+                _FOLDED_CODE[code] = ord(found) if len(found) == 1 else _SEVERAL if found else _DROPPED
+            folded = _FOLDED_CODE[codes]
+        if folded.min() >= 0:
+            at = np.flatnonzero(folded)
+            return folded[at].tobytes().decode("utf-32-le", "surrogatepass"), at.tolist()
+    # 有表情，或者「㎡」这种一个字收成两个的。
+    pieces = list(map(_FOLDED.__getitem__, text))
+    return "".join(pieces), [index for index, piece in enumerate(pieces) for _ in piece]
 
 
 def squash(text: str) -> str:
     """只留汉字、字母、数字，拿来比两段话是不是同一句。"""
-    return squashed(text)[0]
+    return "".join(map(_FOLDED.__getitem__, text or ""))
 
 
 _CLOSERS = "。！？!?”’」』）)》"

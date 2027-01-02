@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from researchlib.filings import UPDATE, books, names, sections, series
-from researchlib.filings.books import Cell, Filing, Paper, Year
+from researchlib.filings.books import Cell, Filing, Paper, Year, newest
 from researchlib.filings.bridge import MARGIN, Bridge, Item, spent
 from researchlib.filings.causes import Why
 from researchlib.filings.headlines import issue
@@ -479,15 +479,12 @@ def _split_table(filings: Sequence[Filing], by: str) -> dict | None:
 # —— 财报区：每家一行 ——
 
 
-def board(filings: Iterable[Filing], companies: Mapping[int, Mapping], zone: str) -> list[dict]:
-    """每家公司最近的一期，刚发的在前。"""
-    newest: dict[int, Filing] = {}
-    counts: dict[int, int] = {}
-    for one in filings:
-        newest.setdefault(one.company_id, one)
-        counts[one.company_id] = counts.get(one.company_id, 0) + 1
+def board(
+    filings: Iterable[Filing], counts: Mapping[int, int], companies: Mapping[int, Mapping], zone: str
+) -> list[dict]:
+    """每家公司最近的一期，刚发的在前。filings 每家最近的在前，counts 是每家一共几份（``books.newest_each``）。"""
     rows = []
-    for company_id, one in newest.items():
+    for company_id, one in newest(filings).items():
         if (company := companies.get(company_id)) is None:
             continue
         rows.append({

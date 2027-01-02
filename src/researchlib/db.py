@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -17,20 +18,21 @@ from researchlib.posters import refresh_poster_roles
 from researchlib.sources import load_sources, sync_sources
 from researchlib.visibility import refresh_length_floors
 
-SEARCH_SETTINGS = (
-    "SET zhparser.punctuation_ignore = on",
-    "SET zhparser.seg_with_duality = on",
-    "SET zhparser.multi_short = on",
-)
+logger = logging.getLogger(__name__)
 
-
-# 应用自己的连接带两个设置，psql、备份不受影响：
+# 应用自己的连接带这几样设置，psql、备份不受影响：
+# - 三个分词参数：存的时候和查的时候切法一样。没装 zhparser 的库里写着也不碍事。
 # - 关掉 JIT：估价过了十万（召回段落、按意思找的几条 SQL 常常过），Postgres 先花一两百毫秒把表达式编译成机器码，
 #   再省下的执行时间远不到这么多。这个库的查询都是一次几毫秒到几百毫秒的小查询，用不上。
 # - 顺序扫描每次从表头开始（synchronize_seqscans=off）。默认开着时，大表（段落块表三百多 MB）的顺序扫描从上一次
 #   停下的地方接着扫。一路全文召回先取命中的前 FTS_POOL 块，没有排序：命中超过这么多块、计划又是顺序扫描时，
 #   同一个词连搜两次进池子的块不一样，结果跟着变（迁移 036 补了统计以后，「苹果 服务收入」这类词会走到这种计划）。
-CONNECT_OPTIONS = "-c jit=off -c synchronize_seqscans=off"
+# - 随机读一页只比顺着读贵一成（random_page_cost，默认是四倍，那是给机械硬盘估的）。库在固态盘上，大半还在内存里。
+#   按四倍估，「苹果 服务收入」宁可把四十四万段从头读到尾，七百毫秒；走索引是两百。
+CONNECT_OPTIONS = (
+    "-c zhparser.punctuation_ignore=on -c zhparser.seg_with_duality=on -c zhparser.multi_short=on"
+    " -c jit=off -c synchronize_seqscans=off -c random_page_cost=1.1"
+)
 
 
 def connect(settings: Settings) -> psycopg.Connection:
@@ -38,12 +40,22 @@ def connect(settings: Settings) -> psycopg.Connection:
     return psycopg.connect(settings.database_url, row_factory=dict_row, options=CONNECT_OPTIONS)
 
 
-def ensure_search_session(conn: psycopg.Connection) -> None:
-    row = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'zhparser'").fetchone()
-    if row is None:
-        return
-    for statement in SEARCH_SETTINGS:
-        conn.execute(statement)
+# 认一行的全文索引列里有没有这几个词，要把这一列从大字段里读出来解压，一行一微秒多。Postgres 把它当加减法一样便宜，
+# 就常常逐行认，不走全文索引。备份里不带系统函数的改动，所以每次启动看一眼，不写成迁移。
+MATCH_COST = 100
+
+
+def _price_matching(conn: psycopg.Connection) -> None:
+    known = conn.execute(
+        "SELECT procost FROM pg_proc WHERE oid = 'ts_match_vq(tsvector, tsquery)'::regprocedure"
+    ).fetchone()
+    if known["procost"] != MATCH_COST:
+        try:
+            with conn.transaction():
+                conn.execute(f"ALTER FUNCTION ts_match_vq(tsvector, tsquery) COST {MATCH_COST}")
+        except psycopg.Error as exc:  # 账号不是管理员，或另一个进程同时在改：照旧能搜，慢一些
+            logger.warning("全文匹配的估价没改成：%s", exc)
+    conn.commit()
 
 
 def prepare(settings: Settings) -> psycopg.Connection:
@@ -52,7 +64,6 @@ def prepare(settings: Settings) -> psycopg.Connection:
     conn = connect(settings)
     try:
         migrate(conn)
-        ensure_search_session(conn)
         sources = load_sources(settings.sources_path)
         sync_sources(conn, sources)
         seed_companies(conn)
@@ -65,6 +76,7 @@ def prepare(settings: Settings) -> psycopg.Connection:
         conn.commit()
         # 装了 pgvector 才建向量表；没装就只走关键词检索。
         embeddings.ensure_schema(conn)
+        _price_matching(conn)
         # 003_retrieval 之前入库的文章没有段落块。只补缺的，已有的不动。
         # 不在这里跑摘要；全库摘要只由 research-digest 手动执行。
         backfill_missing_chunks(conn)

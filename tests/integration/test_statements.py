@@ -155,7 +155,8 @@ def test_the_small_model_says_where_it_goes(shop):
 
 
 def test_reading_begins_before_the_search_is_over(shop, monkeypatch):
-    """第一页的二十段一定下来，小模型就先读，靠短句找的、各来源的篇数还在查。读的和最后摆出来的是同一份，不用再读。"""
+    """第一页的二十段一定下来，小模型就先读，不等全部查完。读的和最后摆出来的是同一份，不用再读。找短句、数篇数用别的
+    连接同时查，各查一次。"""
     look, write = shop
     write(POINT)
     done = []
@@ -171,9 +172,9 @@ def test_reading_begins_before_the_search_is_over(shop, monkeypatch):
     monkeypatch.setattr(retrieval, "full_match_counts", noting("数篇数", retrieval.full_match_counts))
     rerank.use_scorer(scorer)
     assert len(look()) == 21
-    *ahead, near, counted, page = done[:23]
-    assert (near, counted) == ("找短句", "数篇数") and len(page) == 21
-    assert [text for one in ahead for text in one] == list(page[:20])
+    *ahead, page = [one for one in done if isinstance(one, tuple)][:21]
+    assert len(page) == 21 and [text for one in ahead for text in one] == list(page[:20])
+    assert sorted(one for one in done if isinstance(one, str)) == ["找短句", "数篇数"]
 
 
 def test_a_note_about_something_else_is_not_used(shop, conn):

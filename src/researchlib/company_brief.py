@@ -10,7 +10,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
+from datetime import date
 from html import escape
 from itertools import zip_longest
 from urllib.parse import urlencode
@@ -346,21 +347,34 @@ def has_detail(item: dict) -> bool:
 def index_marks(rows: list[dict], last: str, *, months: int = INDEX_MONTHS) -> dict[int, dict]:
     """公司列表上每家公司的一格：各态度条数、近 months 个月的小图。
 
-    rows：[{company_id, stance, date}]，全部下了判断的观点。小图各家各自定高，只看自己的起伏。
+    rows：[{company_id, stance, month, n}]，哪个月（那个月 1 号，没有日期的是空的）各有几条（``views.list_marks``）。
+    小图各家各自定高，只看自己的起伏。
     """
     axis = [_back(last, offset) for offset in range(months - 1, -1, -1)]
-    by_company: dict[int, list[dict]] = {}
+    counts: dict[int, dict[str, int]] = {}
+    series: dict[int, dict[str, dict]] = {}
     for row in rows:
-        by_company.setdefault(int(row["company_id"]), []).append(row)
-    found = {}
-    for company_id, own in by_company.items():
-        counts = stance_counts(own)
-        found[company_id] = {
-            "count": len(own),
-            "tally": [{"key": key, "label": label, "count": counts[key]} for key, label in STANCE_FILTERS],
-            "chart": stance_chart(monthly(own, axis), height=26, slot=7, bar=5, label="近一年按月的判断"),
+        company_id, stance = int(row["company_id"]), row["stance"]
+        if company_id not in counts:
+            counts[company_id] = dict.fromkeys(STANCE_KEYS, 0)
+            series[company_id] = {ym: {"ym": ym, **counts[company_id]} for ym in axis}
+        counts[company_id][stance] += row["n"]
+        if row["month"] and (shown := series[company_id].get(f"{row['month']:%Y-%m}")):
+            shown[stance] += row["n"]
+    return {
+        company_id: {
+            "count": sum(own.values()),
+            "tally": [{"key": key, "label": label, "count": own[key]} for key, label in STANCE_FILTERS],
+            "chart": stance_chart(
+                list(series[company_id].values()), height=26, slot=7, bar=5, label="近一年按月的判断"),
         }
-    return found
+        for company_id, own in counts.items()
+    }
+
+
+def index_start(last: str, *, months: int = INDEX_MONTHS) -> date:
+    """列表上的小图从哪个月画起：那个月 1 号。last 是当前月（``YYYY-MM``）。"""
+    return date.fromisoformat(_back(last, months - 1) + "-01")
 
 
 # —— 页面上下文：公司页三页各自要的东西。路由只管取数，怎么归拢在这里，预览和测试也用同一份 ——
@@ -501,14 +515,29 @@ def said(item: dict) -> dict:
     return {**item, "said": text if item.get("via") else SELF.sub("", text) or text}
 
 
-def overview(items: list[dict], theses: list[dict], company_id: int, last: str) -> dict:
+def pointed(thesis: dict) -> set[int]:
+    """论点的几段话里点到的观点编号（「v460」）：链接上悬停要写那一篇的标题。"""
+    texts = [thesis.get(key) or "" for key in ("judgment", "mechanism", "changes", "disagreement")]
+    found = {int(ref) for text in texts for ref in VIEW_REF.findall(text)}
+    return found | {int(match.group(1)) for line in thesis.get("evidence") or []
+                    if (match := EVIDENCE_REF.match(str(line or "")))}
+
+
+def overview(
+    items: list[dict], theses: list[dict], company_id: int, last: str,
+    *, dress: Callable[[list[dict]], object] = len,
+) -> dict:
     """概览：主要论点、还没归进论点的几条、作者观点。theses 是 ``theses.present`` 的结果。
 
+    dress 收拾要摆出来的几条（补标题、挂原文地址），就地改；不给就用原样的。
     返回 {"brief": 各位作者, "theses": 论点, "loose": 还没归进论点的, "mechanism": 讲机制的一共几条}。
     """
     axis = month_axis(items, last)
     brief = author_briefs(items, axis)
     loose = loose_views(items, theses, brief, axis)
+    refs = set().union(*map(pointed, theses))
+    dress([item for row in brief["main"] + brief["minor"] for item in row["latest"]] + loose
+         + [item for item in items if item["article_id"] in refs])
     for row in brief["main"] + brief["minor"]:
         row["href"] = company_href(company_id, "views", author=row["name"])
         row["latest"] = [said(item) for item in row["latest"]]

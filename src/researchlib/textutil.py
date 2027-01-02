@@ -12,6 +12,8 @@ import yaml
 from researchlib.output_safety import HIDDEN_FEED_ADDRESS, redact_subscription_links
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+# libyaml 写的那一种，和 yaml.SafeLoader 读出来一样，快八九倍。
+_YAML = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.S)
 _HEADING = re.compile(r"^(#{1,6})\s+(\S.*?)\s*$", re.M)
 _FENCE = re.compile(r"```.*?```", re.S)
@@ -111,7 +113,7 @@ def split_frontmatter(text: str) -> tuple[dict, str]:
     if not match:
         return {}, text
     try:
-        data = yaml.safe_load(match.group(1)) or {}
+        data = yaml.load(match.group(1), Loader=_YAML) or {}
     except yaml.YAMLError:
         return {}, text
     if not isinstance(data, dict):

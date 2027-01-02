@@ -8,6 +8,7 @@ import os
 import re
 from contextlib import contextmanager
 from datetime import date
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -37,7 +38,7 @@ from researchlib.company_page import render as page_render
 from researchlib.company_page import store as page_store
 from researchlib.company_report import render as report_render
 from researchlib.company_report import store as report_store
-from researchlib.db import connect, ensure_search_session
+from researchlib.db import connect
 from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_rows, mark_open
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
@@ -91,6 +92,7 @@ from researchlib.translate.display import (
 from researchlib.translate.remote_media import bilingual_sources
 from researchlib.views import STANCE_LABELS, after_report, quote_repeats, same_period
 from researchlib.views import count_pending as count_view_pending
+from researchlib.views import details as view_details
 from researchlib.views import list_marks as view_marks
 from researchlib.views import timeline as view_timeline
 from researchlib.visibility import is_hidden
@@ -157,17 +159,13 @@ def templates():
 
 @contextmanager
 def database(request: Request):
-    conn = connect(request.app.state.settings)
-    ensure_search_session(conn)
+    pool = request.app.state.connections
+    conn = pool.take()
     try:
         yield conn
-    except Exception:
-        conn.rollback()
-        raise
-    else:
         conn.commit()
     finally:
-        conn.close()
+        pool.give_back(conn)
 
 
 def active_sources(request: Request, conn):
@@ -408,14 +406,13 @@ def display_titles(conn, rows, by_id: dict, zone: str) -> dict[int, str]:
     return titles
 
 
-def retitle_views(conn, items: list[dict], by_id: dict, zone: str) -> list[dict]:
-    """观点时间线（公司页「观点」、接口 /views）的标题换成和卡片、文章页同一套。
-
-    views.timeline 补星球标题时只看正文。只有截图的帖正文是「图片」，补出来是「2026-10-30 短帖」；
-    卡片和文章页还看图片里的字和摘要，补成那句话。by_id 是来源 id 到来源。
+def dress_views(conn, company_id: int, items: list[dict], by_id: dict, zone: str) -> list[dict]:
+    """要摆出来的几条观点（公司页、接口 /views）就地补全：理由、风险这些（``views.details``），标题换成和卡片、文章页
+    同一套。by_id 是来源 id 到来源。
     """
     if not items:
         return items
+    view_details(conn, company_id, items)
     titles = display_titles(conn, queries.title_rows(conn, [item["article_id"] for item in items]), by_id, zone)
     for item in items:
         item["title"] = titles.get(item["article_id"]) or item["title"]
@@ -690,8 +687,9 @@ def authors_page(request: Request):
         stats = queries.source_stats(conn, ids)
         banner = queries.sample_state(conn, ids)
         _order, grouped = _author_groups(authored_sources(sources))  # 公司财报不是谁写的，从公司页和检索找
+        companies = queries.top_companies_each(conn, [[item.id for item in items] for items in grouped.values()], 6)
         authors = []
-        for name, items in grouped.items():
+        for (name, items), most in zip(grouped.items(), companies, strict=True):
             item_ids = [item.id for item in items]
             rows = [stats[item_id] for item_id in item_ids if item_id in stats]
             firsts = [row["first_at"] for row in rows if row["first_at"]]
@@ -705,7 +703,7 @@ def authors_page(request: Request):
                     "first": format_date(min(firsts), settings.display_timezone) if firsts else "",
                     "last": format_date(max(lasts), settings.display_timezone) if lasts else "",
                     "latest": dict(latest[0]) if latest else None,
-                    "companies": queries.top_companies(conn, item_ids, 6),
+                    "companies": most,
                 }
             )
         newest = [author["latest"] for author in authors if author["latest"]]
@@ -1533,16 +1531,10 @@ def companies_page(request: Request):
         ids = [source.id for source in authored_sources(sources)]  # 篇数只数作者写的，不数公司自己的财报
         by_id = _source_map(sources)
         rows = queries.list_companies(conn, ids)
-        judged = view_marks(conn, ids)
+        month = current_month(zone)
+        judged, newest = view_marks(conn, ids, company_brief.index_start(month), zone)
         banner = queries.sample_state(conn, ids)
-    newest = {row["company_id"]: row for row in judged if row["newest"]}
-    marks = company_brief.index_marks(
-        [
-            {"company_id": row["company_id"], "stance": row["stance"], "date": format_date(row["published_at"], zone)}
-            for row in judged
-        ],
-        current_month(zone),
-    )
+    marks = company_brief.index_marks(judged, month)
     others = []
     hidden = 0
     markets: dict[str, int] = {}
@@ -1673,13 +1665,15 @@ def company_page(request: Request, company_id: int):
             raise HTTPException(status_code=404)
         banner = queries.sample_state(conn, all_ids)
         who = _company_authors(queries.company_source_stats(conn, company_id, all_ids), by_id, settings)
-        items = retitle_views(conn, view_timeline(conn, company_id, by_id, settings), by_id, zone)
+        dress = partial(dress_views, conn, company_id, by_id=by_id, zone=zone)
+        items = view_timeline(conn, company_id, by_id, settings)
         # 「还有几篇没整理」：判断和文章两页按当前筛的作者算，概览按全部。只数，不排队：夜间任务每晚补一批。
         pending_all = count_view_pending(conn, company_id, all_ids)
         mine = [item.id for item in grouped.get(author, [])]
         pending = count_view_pending(conn, company_id, mine) if author else pending_all
         # 论点：判断归成的几条，库里现成的。缺了或过期了等 research-theses 重算。
-        theses = company_brief.in_reading_order(thesis_map.shown(conn, company_id, items, company["name_zh"]))
+        theses = company_brief.in_reading_order(
+            thesis_map.shown(conn, company_id, items, company["name_zh"], dress=dress))
         filings = books.load(conn, company_id=company_id) if any(one.kind in OFFICIAL_KINDS for one in sources) else []
         # 新版公司页和报告都是离线写好的，这里只读表。有新版的，报告里的内容都在概览里，不另开一页。
         written = page_store.latest(conn, company_id)
@@ -1722,6 +1716,7 @@ def company_page(request: Request, company_id: int):
                 mechanism=params.get("mech") == "1",
                 page=_page_number(raw_page),
             )
+            dress(block["items"])
             company_brief.decorate_views(block["items"], quote_repeats)
             quote_chinese.pair(conn, block["items"])
             block.update(pending=pending, pending_author=author, column_note=bylines.note(sources, [author]))
@@ -1729,7 +1724,7 @@ def company_page(request: Request, company_id: int):
             context["views"] = block
             if written and not any(params.get(key) for key in ("author", "stance", "thesis", "views", "mech", "vpage")):
                 # 新版概览不列论点，「判断」不带筛选时摆在时间线前面。
-                context.update(_company_theses(conn, company, items, theses, filings, sources, zone))
+                context.update(_company_theses(conn, company, items, theses, filings, sources, zone, dress))
         elif tab == "filings":
             context["shelf"] = filing_brief.shelf(filings, company, zone)
             context["filings_total"] = len(filings)
@@ -1743,7 +1738,7 @@ def company_page(request: Request, company_id: int):
             # 报告后面附几年的数，和「财报」一页同一张表，不另算。
             context["shelf"] = filing_brief.shelf(filings, company, zone) if filings else None
         else:
-            found = _company_theses(conn, company, items, theses, filings, sources, zone)
+            found = _company_theses(conn, company, items, theses, filings, sources, zone, dress)
             if written:
                 shelf = filing_brief.shelf(filings, company, zone) if filings else None
                 rows = {row["name"]: row for row in (*found["brief"]["main"], *found["brief"]["minor"])}
@@ -1759,16 +1754,19 @@ def company_page(request: Request, company_id: int):
     return render_page(request, "company.html", context)
 
 
-def _company_theses(conn, company, items: list[dict], theses: list[dict], filings, sources, zone: str) -> dict:
+def _company_theses(conn, company, items: list[dict], theses: list[dict], filings, sources, zone: str, dress) -> dict:
     """主要论点、公司自述、各位作者的条数和态度图（company_brief.overview）。概览用，有新版公司页的「判断」也用。"""
     company_id = int(company["id"])
-    company_brief.decorate_views(items, quote_repeats)
+
+    def shown(picked: list[dict]) -> None:
+        company_brief.decorate_views(dress(picked), quote_repeats)
+
     filing_theses.match(theses, filings, company["name_zh"])
     told = in_their_words.present(conn, in_their_words.latest(conn, company_id), company["name_zh"], zone)
     told = on_theses.match(
         conn, theses, in_their_words.latest(conn, company_id, table=on_theses.TABLE), company["name_zh"], zone, told)
     cited = [source["author"] for thesis in theses for source in thesis["sources"]]
-    return {"told": told, **company_brief.overview(items, theses, company_id, current_month(zone)),
+    return {"told": told, **company_brief.overview(items, theses, company_id, current_month(zone), dress=shown),
             "column_note": bylines.note(sources, cited)}
 
 

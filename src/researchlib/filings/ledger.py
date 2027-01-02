@@ -16,7 +16,7 @@ from datetime import date
 from itertools import islice
 from typing import NamedTuple
 
-from researchlib.filings import NAME_ROW, Row, accounts, row, title_parts
+from researchlib.filings import NAME_ROW, Row, accounts, row, title_years
 
 REVENUE, GROSS, NET, CASH, CAPEX = "revenue", "gross", "net", "cash", "capex"
 # 开市客、沃尔玛的收入里有会员费，毛利是拿商品销售额减进货成本算的。有这一样的，毛利率除以它，不除以收入。
@@ -133,8 +133,7 @@ class Period:
     def of(cls, title: str, end: date, span: str, market: str) -> Period:
         named = _WHICH_QUARTER.search(title)
         quarter = {YEAR: 4, HALF: 2}.get(span) or (_nth(named[1]) if named else (end.month + 2) // 3)
-        _, years = title_parts(title) or ("", ())
-        return cls(end, span, market, next(iter(years), end.year), quarter)
+        return cls(end, span, market, next(iter(title_years(title)), end.year), quarter)
 
     @property
     def months(self) -> int:

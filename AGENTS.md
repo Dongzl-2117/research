@@ -19,6 +19,7 @@
 | 抓取、导入、去重、认星主、外链图片 | [docs/ingest.md](docs/ingest.md) |
 | 公司提及、别名 | [docs/mentions.md](docs/mentions.md) |
 | 公司财报、招股书、公告、投资者问答：下载、转文字、挑章节、加公司 | [docs/filings.md](docs/filings.md) |
+| 网页快慢 | [docs/speed.md](docs/speed.md) |
 | 搜索页、问 AI：排版、先摆哪几句 | [docs/search-page.md](docs/search-page.md) |
 | 检索、排序、向量、段落打分 | [docs/retrieval.md](docs/retrieval.md) |
 | 问库、摘要、判断、论点、公司页、接口、模型和费用 | [docs/llm.md](docs/llm.md) |
@@ -61,6 +62,7 @@
 - 一条坏输入不能卡死或中断整批。正则不写量词套量词（`(?:…+)+$`、几个 `\s*` 连写），一串省略号就指数回溯、卡住网页线程；要重复的写成占有的 `++`、`*+`（`textutil.ELLIPSIS_RUN`）。批量处理里一篇、一张、一个地址出错，记下这一条接着做下一条；确定性的代码错误按「拒绝」记、有次数上限，不按「请求失败」无限重试（`translate.service._failure_kind`）。
 - 不跳过、不禁用测试来让 CI 变绿。
 - 页面上只放读者用得上的话（Zhilin 11-07），用常见名词和平实的短句，不设问、不写口语（01-01），见 [docs/wording.md](docs/wording.md)；核验状态、回执这类写进 `data-` 属性、QA 和审计。
+- 快慢修根本原因，缓存、超时、限制只是拐杖；热点推到接近硬件，只留量过有用的（Zhilin 01-02）。页面内容要一字不差。
 - 不为了看空而看空（Zhilin 12-25）：提示词和栏目不硬要风险、反方，原文真讲了要紧的难处才留。
 - 加「报出来等人处理」的告警之前，先想能不能在同一步里有上限地自己修好（Zhilin 12-22）。
 
@@ -100,9 +102,9 @@
   - 按（文章, 块号）取行写成 `CROSS JOIN LATERAL (… OFFSET 0)`，写成普通连接常被估错。
   - 核向量新鲜度的 md5 别放在要扫几万块的条件里。
   - 只有 `LIMIT` 没有 `ORDER BY` 的子查询，取到哪些行看计划。
-  - 「这篇在不在命中的文章里」写成 `(a.id IN (…)) IS TRUE`（`retrieval._article_match`）。少了 `IS TRUE`，范围小的时候每篇各找一遍，常见词要好几秒。哪一步慢在正式库上量：`tools/search_timing.py`，见 [docs/deploy.md](docs/deploy.md)「一次搜索慢在哪」。
+  - 「这篇在不在命中的文章里」写成 `(a.id IN (…)) IS TRUE`（`retrieval._article_match`）。少了 `IS TRUE`，范围小的时候每篇各找一遍，常见词要好几秒。哪一步慢：`tools/page_timing.py`。
   - 逐篇翻自己的块核对时，候选先算成 `MATERIALIZED`，`EXISTS` 子查询末尾加 `OFFSET 0`，块里的词用 `ts_match_vq` 不用 `@@`（「引号和排除词的篇数」）。
-  - 量用时每次新开连接：同一条连接上同一句 SQL 跑到十来遍会换成不看参数的通用计划。比改前改后要用 `db.CONNECT_OPTIONS` 连（关了 JIT，顺序扫描从表头开始）。
+  - 量用时每次新开连接：同一条连接上同一句 SQL 跑到十来遍会换成不看参数的通用计划。比改前改后要用 `db.CONNECT_OPTIONS` 连。
 - 读问题的切词用 `query_tokens`（迁移 043，不拼二元组），别拿 `ts_parse` 出来的二元组按词性筛：它的词性只是后一个字的，「底和顶」会只剩「和顶」。词典里没有的词（「内卷」「能力圈」）看库里是不是总连着写来认，别为它们改分词词典：改了要全库重切。改门槛前后拿 `tools/search_words.py` 在正式库上各跑一遍，见 [docs/retrieval.md](docs/retrieval.md)「词典里没有的词」。
 - 一样东西的几种叫法（安卓和 Android）在 `wordings.SAME`，人的在 `people.CALLED`。只收说的就是一回事的，意思相近的、动词不收；加完在正式库上改前改后各跑一遍，变差就拿掉，见 [docs/retrieval.md](docs/retrieval.md)「一样东西有几种叫法」。
 - 型号、单位（iPhone 17、00 后、600 块）空不空格都认，写法收在 `coded.py`，见 [docs/retrieval.md](docs/retrieval.md)「型号、代际和单位」。
@@ -111,7 +113,7 @@
 - 段落讲没讲机制的分在 `chunk_mechanism`，检索页只查表、不调模型；乘进排序的系数是 `retrieval.MECHANISM_FACTOR`，要退回把四个数改成 1。
 - 判断「讲机制的」看原句那一段的分，对不上算不知道，别拿全篇最高分顶。「先读这几篇」只数写着这家公司的段落，每个来源先取前两篇再截总数。见 [docs/llm.md](docs/llm.md)「公司页上不调模型的几块」。
 - 公司页概览的排法和 Zhilin 的话见 [docs/company-page.md](docs/company-page.md)，没有的块不写。
-- 往公司页时间线上加每次请求都算的步骤，先拿上千条判断的公司（苹果、谷歌）量一遍：逐条两两比时打开一页要等十几秒。`tools/quality_eval/company_page_timing.py`。
+- 往公司页时间线上加每次请求都算的步骤，先拿上千条判断的公司（苹果、谷歌）量一遍：逐条两两比时打开一页要等十几秒。
 - 算法实验台的网站管理入口默认关闭，要接必须装配审核过的所有者认证，不能只开开关或信任代理头。
 
 ## 本地测试

@@ -321,6 +321,26 @@ def _with_cash(filing: Filing, books: Sequence[Mapping]) -> Filing:
     return filing
 
 
+def newest_each(conn) -> tuple[list[Filing], dict[int, int]]:
+    """每家公司最近的一份（``load`` 排在最前的那份），和每家一共几份。财报区一家一行，不用把一千多份的数都读出来。"""
+    rows = conn.execute(
+        f"""
+        SELECT company_id, count(*)::int AS n,
+               (array_agg(id ORDER BY ended DESC, published_at DESC NULLS LAST, id DESC))[1] AS newest
+        FROM (
+          SELECT m.company_id, a.id, a.published_at, a.raw_meta->>'period_end' AS ended
+          FROM article_mentions m
+          JOIN articles a ON a.id = m.article_id AND {visible_sql("a")}
+          JOIN sources s ON s.id = a.source_id AND s.enabled AND s.kind = ANY(%s)
+          WHERE m.depth <> 'passing'
+        ) filed
+        GROUP BY company_id
+        """,
+        (sorted(REPORT_KINDS),),
+    ).fetchall()
+    return load(conn, article_ids=[row["newest"] for row in rows]), {row["company_id"]: row["n"] for row in rows}
+
+
 @dataclass(frozen=True)
 class Paper:
     """财报以外的一份官方文件：没有报告期，也没有报表。kind 是 papers.KINDS 里的名字（prospectus 招股书……）。"""

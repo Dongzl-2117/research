@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from researchlib.translate.segments import _El, _FragmentParser, _outer, _Tx, iter_segments
+from researchlib.translate.segments import _El, _FragmentParser, _outer, _Tx, leaves_under
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ def units(document: str) -> list[Unit]:
         if isinstance(node, _Tx):
             return [Unit(node.data, position, position)] if node.data.strip() else []
         outer = _outer(node)
-        count = len(iter_segments(outer))
+        count = leaves_under(node)
         # 表格必须保留行列、合并单元格和表头关系，不能把数字单元格扔掉。
         if count <= 1 or node.name in {"table", "pre", "code"}:
             before = position

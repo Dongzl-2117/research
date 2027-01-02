@@ -26,7 +26,8 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from html.parser import HTMLParser
+
+from researchlib.translate.markup import Markup
 
 _MONTH_FULL = (
     "January", "February", "March", "April", "May", "June",
@@ -361,7 +362,7 @@ def _bare_quarter(fact: Fact) -> str | None:
     return None
 
 
-class _Visible(HTMLParser):
+class _Visible(Markup):
     """代码里的数字不算；脚注上标里的纯数字是软事实，译文可以不重复那个圈号。"""
 
     def __init__(self) -> None:

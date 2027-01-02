@@ -1259,13 +1259,12 @@ class _Progress:
 
 def run_job(settings: Settings, answer_id: int, *, conn=None) -> None:
     """后台整合。conn 不传时自己开连接。出错写进 error，不往外抛。"""
-    from researchlib.db import connect, ensure_search_session
+    from researchlib.db import connect
     from researchlib.sources import enabled_sources, load_sources
 
     own = conn is None
     if own:
         conn = connect(settings)
-        ensure_search_session(conn)
     try:
         # 认领：还是 running 才整合（审核 R3）。排队时被标成出错（expire_stale_answers、服务重启）的不再跑，
         # 免得读者点了「再来一遍」以后同一条跑两遍、两份半截回答交替写同一行。
