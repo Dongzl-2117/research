@@ -179,3 +179,14 @@ def test_figures_that_do_not_agree_are_not_mixed(cash, yearly):
 
 def test_a_year_is_not_borrowed_for_another():
     assert books._with_cash(_report(2023), _yearly()).cell(CASH, 12) is None
+
+
+def test_the_statement_with_both_years_goes_before_the_newer_one_with_only_this_year():
+    """2025 年年报的表写到 2023 年为止，2023 年的上一年要到 2024 年年报的表里拿，不然最早一年的同比和数都缺着。"""
+    newest = {"id": 79, "title": "示例雨伞现金流量表（2025年）", "body": {"currency": "CNY", "years": {
+        "2023": {CASH: [6e8, 0], CAPEX: [2e8, 0]}, "2024": {CASH: [7e8, 0], CAPEX: [2e8, 0]}}}}
+    older = {"id": 78, "title": "示例雨伞现金流量表（2024年）", "body": {"currency": "CNY", "years": {
+        "2022": {CASH: [5e8, 0], CAPEX: [1e8, 0]}, "2023": {CASH: [6e8, 0], CAPEX: [2e8, 0]}}}}
+    one = books._with_cash(_report(2023), [newest, older])
+    assert one.cell(CASH, 12).article_id == 78 and one.cell(CASH, 12, 1).value == 5e8
+    assert books._with_cash(_report(2023), [newest]).cell(CASH, 12).article_id == 79
