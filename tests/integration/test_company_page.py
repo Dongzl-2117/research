@@ -145,3 +145,32 @@ def test_promoting_drops_notes_about_the_page(conn, settings, article, tmp_path)
     kept = store.get(conn, page_id)["body"]
     assert [one["note"] for section in kept["sections"] for item in section.get("items", [])
             for one in item.get("filings", [])][0] == ""
+
+
+def test_redate_saves_a_new_page_and_skips_it_next_time(conn, settings, article, tmp_path, monkeypatch):
+    """一年以前的文章里的情形：补上年份，存成新的一份；查过的不再查。"""
+    conn.execute("UPDATE articles SET published_at = '2023-03-01T09:00+08:00' WHERE id = %s", (article,))
+    conn.commit()
+    company_id = _company(conn)
+    assert _run(settings, tmp_path, _page(company_id, article), "--publish") == 0
+    first = store.latest(conn, company_id)
+    conn.rollback()
+    asked = []
+
+    def chat(_settings, messages, **_kwargs):
+        asked.append(messages[1]["content"])
+        old = "，毛利率六成多[1]。"
+        return json.dumps({"fixes": [{"old": old, "new": "，2023 年毛利率六成多[1]。", "why": "会变"}]}), "假模型"
+
+    monkeypatch.setattr("researchlib.company_page.write.chat", chat)
+    monkeypatch.setattr(cli, "ensure_llm", lambda _: None)
+    monkeypatch.setattr(cli, "_short_of_money", lambda: "")
+    assert cli.main(["--redate", "--publish"], settings) == 0
+    conn.rollback()
+    row = store.latest(conn, company_id)
+    assert row["id"] != first["id"] and row["stats"]["redated"]["from"] == first["id"]
+    assert "2023 年毛利率六成多[](/articles/" in row["body"]["sections"][0]["items"][0]["parts"][0]["paras"][0]
+    assert [one["url"] for one in row["cited"]] == [one["url"] for one in first["cited"]]
+    conn.rollback()
+    assert cli.main(["--redate", "--publish"], settings) == 0
+    assert len(asked) == 1
