@@ -201,7 +201,7 @@ def _look(ask, name: str, part: list[Sentence], texts: list[str], items: Mapping
                "cited": one.cited, "near": one.near}
         if refused := _pointless(fix, items, today):
             fix["refused"] = refused
-        elif flaw := _unsound(fix, items, table, texts[one.at]):
+        elif flaw := unsound(fix, items, table, texts[one.at]):
             fix["flaw"] = flaw
         out.append(fix)
     return out
@@ -243,7 +243,7 @@ def _again(ask, name: str, part: list[dict], texts: list[str], items: Mapping[in
         better = report.tidy(str(raw.get("new") or "")).strip()
         tried = {**fix, "new": better or fix["new"], "calc": str(raw.get("calc") or fix["calc"]),
                  "quote": str(raw.get("quote") or fix["quote"])}
-        if wrong := _unsound(tried, items, table, texts[fix["at"]]):
+        if wrong := unsound(tried, items, table, texts[fix["at"]]):
             fix["refused"] = wrong  # 复核嫌第一稿没改好、自己又写不对的，也不退回第一稿
         else:
             fix.update(new=tried["new"], calc=tried["calc"], quote=tried["quote"])
@@ -291,7 +291,7 @@ def _pointless(fix: Mapping, items: Mapping[int, dict], today: date) -> str:
     return "资料还近，也没有更新的说它变了"
 
 
-def _unsound(fix: Mapping, items: Mapping[int, dict], table: str, paragraph: str) -> str:
+def unsound(fix: Mapping, items: Mapping[int, dict], table: str, paragraph: str) -> str:
     """改好的一句哪里站不住，不采用；没毛病是空的。"""
     new, old = fix["new"], fix["old"]
     numbers = [int(n) for n in REF.findall(new)]

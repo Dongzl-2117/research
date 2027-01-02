@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 EFFORT = {"read": "high", "outline": "max", "section": "high", "review": "high", "voices": "high", "years": "high",
           "filed": "high", "originals": "high", "picks": "high", "lead": "high", "verify": "high", "check": "high",
-          "recheck": "high"}
+          "recheck": "high", "sift": "low", "amend": "high"}
 MAX_TOKENS = {"read": 32_768, "picks": 32_768, "lead": 32_768, "verify": 32_768}
 # 一块至少用到这么多段不同的资料、写出这么多字，少了不摆。
 LEAST_PASSAGES = 3

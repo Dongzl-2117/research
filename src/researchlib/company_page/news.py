@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from researchlib.author_voice import site_visible_sql
 from researchlib.chunks import current_chunk_sql
@@ -26,14 +26,17 @@ from researchlib.web.queries import company_regex
 
 # 一段至少这么多字；再短的多半是一句招呼、一个标题。
 LEAST = 30
+# 这么久以前登的财报、公告不算新资料：补收的老年报，历年业绩表自己会补上，正文不用跟着改。
+STALE = timedelta(days=200)
 
 
-def articles(conn, company_id: int, sources, *, since: datetime, skip: Collection[int] = ()) -> list[int]:
-    """since 以后进库、作者对这家公司下了判断的文章。"""
+def articles(conn, company_id: int, sources, *, since: datetime, skip: Collection[int] = (),
+             by: str = "created_at") -> list[int]:
+    """since 以后进库、作者对这家公司下了判断的文章。by 换成 published_at 是试的时候拿老页面补几个月的资料。"""
     return [row["id"] for row in conn.execute(
         f"""
         SELECT a.id FROM articles a JOIN company_views v ON v.article_id = a.id
-        WHERE v.company_id = %s AND {REAL_VIEW_SQL} AND a.created_at > %s AND a.source_id = ANY(%s)
+        WHERE v.company_id = %s AND {REAL_VIEW_SQL} AND a.{by} > %s AND a.source_id = ANY(%s)
           AND a.duplicate_of IS NULL AND {site_visible_sql("a")} AND {visible_sql("a")} AND a.id <> ALL(%s)
         ORDER BY a.published_at, a.id
         """, (company_id, since, [one.id for one in authored_sources(sources)], list(skip))).fetchall()]
@@ -77,14 +80,18 @@ def passages(conn, company: Mapping, sources, ids: Collection[int], zone: str) -
     return items
 
 
-def papers(conn, company: Mapping, zone: str, *, since: datetime, skip: Collection[int] = ()) -> list[dict]:
+def papers(conn, company: Mapping, zone: str, *, since: datetime, skip: Collection[int] = (),
+           by: str = "created_at") -> list[dict]:
     """since 以后进库的财报、公告、逐字稿里讲生意的话，和收入、利润为什么变。"""
     company_id = int(company["id"])
     filings = {one.id: one for one in books.load(conn, company_id=company_id)}
     others = {one.id: one for one in books.papers(conn, company_id=company_id)}
     fresh = [row["id"] for row in conn.execute(
-        "SELECT id FROM articles WHERE id = ANY(%s) AND created_at > %s AND id <> ALL(%s) ORDER BY published_at, id",
-        ([*filings, *others], since, list(skip))).fetchall()]
+        f"""
+        SELECT id FROM articles WHERE id = ANY(%s) AND {by} > %s AND published_at > now() - %s AND id <> ALL(%s)
+        ORDER BY published_at, id
+        """,
+        ([*filings, *others], since, STALE, list(skip))).fetchall()]
     items = []
     for number in fresh:
         paper = filings.get(number) or others[number]
