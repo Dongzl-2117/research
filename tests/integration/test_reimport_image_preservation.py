@@ -71,3 +71,16 @@ def test_available_new_image_still_updates_the_reference(conn, settings, tmp_pat
     assert before['content_hash'] != after['content_hash']
     assert (settings.data_dir / 'images' / before['storage_path']).is_file()
     assert (settings.data_dir / 'images' / after['storage_path']).read_bytes() == b'synthetic-replacement-image'
+
+
+def test_an_unchanged_article_never_counts_the_template_lines(conn, settings, monkeypatch):
+    """归档每天整目录重导，几千篇一字没变：洗出来的正文用不上，就不去数这个来源的模板行。改了的照旧数。"""
+    from researchlib.ingest import store as module
+
+    asked = []
+    real = module.profile_for
+    monkeypatch.setattr(module, 'profile_for', lambda *args: asked.append(args[1]) or real(*args))
+    assert store(conn, settings, []).inserted == 1
+    asked.clear()
+    assert store(conn, settings, []).unchanged == 1 and asked == []
+    assert store(conn, settings, [], extra='\n\n新增的合成说明。').updated == 1 and asked == ['fangwei-mp']

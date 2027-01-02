@@ -514,3 +514,26 @@ def test_translation_respects_source_disabled_after_inventory(conn, settings, mo
     assert calls
     stored = conn.execute("SELECT complete FROM article_translations WHERE article_id=%s", (article_id,)).fetchone()
     assert stored["complete"]
+
+
+def test_a_page_with_a_good_receipt_is_verified_once(conn, settings, monkeypatch):
+    """夜里要核两千多篇：回执对得上的一篇只核一遍，结论和文章页自己核的一样。"""
+    from researchlib.translate import display, provenance
+
+    article = _article(conn, settings, "verified-once")
+    monkeypatch.setattr(service, "chat_json", _model)
+    assert service.translate_article(conn, article, data_dir=settings.data_dir).status == "translated"
+    calls = []
+    real = provenance.verify
+
+    def counted(*args):
+        calls.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(provenance, "verify", counted)
+    monkeypatch.setattr(inventory, "verify", counted)
+    assert inventory._page(conn, article, settings)[:2] == ("mapped", "")
+    assert len(calls) == 1
+    state = real(*calls[0])
+    given = display.article_pairs(*calls[0][:2], provenance=calls[0][2], state=state)
+    assert given == display.article_pairs(*calls[0][:2], provenance=calls[0][2])
