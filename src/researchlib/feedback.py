@@ -260,13 +260,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args(argv)
     from researchlib.config import Settings
-    from researchlib.db import ensure_search_session, prepare
+    from researchlib.db import prepare
     from researchlib.sources import enabled_sources, load_sources
 
     settings = Settings.from_env()
     conn = prepare(settings)
     try:
-        ensure_search_session(conn)
         sources = enabled_sources(load_sources(settings.sources_path))
         results = replay(conn, settings, sources, expand=args.expand)
         times = timing(conn)

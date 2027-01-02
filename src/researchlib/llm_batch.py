@@ -214,7 +214,7 @@ def run(
     fatal 不为空是整批停下的原因（命令退出码 2），paused 不为空是连着几篇接口不通、整批暂停（退出码 3）。
     record_failures 为 False 时只计入报告，不写文章的失败冷却。接口不通、还没轮到记的几篇不计入 failed。
     """
-    from researchlib.db import connect, ensure_search_session
+    from researchlib.db import connect
 
     guard = threading.Lock()
     printing = threading.Lock()
@@ -346,7 +346,6 @@ def run(
         conn = None
         try:
             conn = connect(settings)
-            ensure_search_session(conn)
             conn.commit()
             while not stop.is_set():
                 if deadline is not None and time.monotonic() > deadline:

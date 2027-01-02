@@ -36,7 +36,7 @@ import time
 from datetime import UTC, datetime
 
 from researchlib.config import Settings
-from researchlib.db import connect, ensure_search_session
+from researchlib.db import connect
 from researchlib.health import deploy_waiting, write_status
 from researchlib.htmlentities import has_broken_entity
 from researchlib.translate.cli import LOCK_NAME
@@ -400,7 +400,6 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
     conn = connect(settings)
     try:
-        ensure_search_session(conn)
         conn.commit()
         found = run(conn, settings, ids=list(dict.fromkeys(args.article_id)) or None, dry_run=args.dry_run,
                     limit=args.limit, repair=not args.no_repair, repair_limit=max(args.repair_limit, 0),

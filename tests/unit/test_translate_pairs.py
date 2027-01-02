@@ -899,7 +899,7 @@ class _RowsConn:
         return None
 
     def fetchall(self):
-        if "article_images" in self.sql or self.sql.strip().startswith("SELECT id, body_md FROM articles"):
+        if "article_images" in self.sql or self.sql.startswith("SELECT id, updated_at FROM articles"):
             return []
         return self.rows
 

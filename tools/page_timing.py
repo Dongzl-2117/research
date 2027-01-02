@@ -125,6 +125,7 @@ def main() -> None:
     parser.add_argument("--plans", type=int, default=0)
     parser.add_argument("--try", dest="tries", action="append", default=[], metavar="SQL",
                         help="最慢的 --plans 条 SQL，先执行这一句再跑一遍比用时，跑完撤回；可以写几次")
+    parser.add_argument("--first", action="store_true", help="--sql 列的是第一遍：要用的数据还没读进内存时慢在哪")
     parser.add_argument("--digest", action="store_true")
     args = parser.parse_args()
 
@@ -158,7 +159,7 @@ def main() -> None:
                   f" = 连库 {linked:.0f} + SQL {sql:.0f} + 其余 {took[middle] - linked - sql:.0f}")
             if args.digest:
                 print("   ", hashlib.sha256(body).hexdigest()[:16])
-            busiest = sorted(split[middle].items(), key=lambda item: -item[1][1])
+            busiest = sorted(split[0 if args.first else middle].items(), key=lambda item: -item[1][1])
             for name, (count, ms) in [item for item in busiest if item[0] != "（连库）"][: args.sql]:
                 print(f"    {ms:7.1f}  {count:4d} 次  {name}")
             if args.tries:

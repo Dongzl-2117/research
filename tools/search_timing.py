@@ -50,7 +50,6 @@ def main() -> None:
     settings = Settings.from_env()
     sources = enabled_sources(load_sources(settings.sources_path))
     with db.connect(settings) as conn:
-        db.ensure_search_session(conn)
         conn.execute("SET default_transaction_read_only = on")
         conn.commit()
         for words in args.words:

@@ -30,7 +30,7 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-from researchlib.db import ensure_search_session
+from researchlib.db import CONNECT_OPTIONS
 from researchlib.sources import enabled_sources, load_sources
 
 URL = os.environ.get("EVAL_URL", "postgresql://research:research@127.0.0.1:5432/research_eval")
@@ -82,8 +82,7 @@ def case_key(case: Case) -> str:
 
 
 def connect():
-    conn = psycopg.connect(URL, row_factory=dict_row)
-    ensure_search_session(conn)
+    conn = psycopg.connect(URL, row_factory=dict_row, options=CONNECT_OPTIONS)
     return conn
 
 

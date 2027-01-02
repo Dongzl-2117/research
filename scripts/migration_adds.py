@@ -1,4 +1,4 @@
-"""从标准输入读迁移的 SQL：每一句都只是建表、加列、加索引、写注释，退出 0；有别的就退出 1，说是哪一句。
+"""从标准输入读迁移的 SQL：每句都只是建表、加列、加索引、写注释、改自动清理的间隔就退出 0；有别的退出 1，说是哪句。
 
 scripts/deploy.sh 用它决定上线前要不要现备份一份。只加东西的迁移动不了已有的数据，一天内有成功的备份就够了。
 一份导出 2 GB，12-25 一天合了 12 个带迁移的提交，每个上线前都备一份，把 Mac mini 的盘写满了。
@@ -20,7 +20,11 @@ _CREATE = re.compile(
     re.I,
 )
 _ALTER = re.compile(r"ALTER TABLE (?:IF EXISTS )?[\w.]+ (.+)", re.I)
-_ADD_COLUMN = re.compile(r"ADD COLUMN IF NOT EXISTS \w+ .+", re.I)
+# 后一种是改这张表多久自动清理一次，不动数据。
+_ADD_COLUMN = re.compile(
+    r"ADD COLUMN IF NOT EXISTS \w+ .+"
+    r"|SET ?\( ?autovacuum_\w+ ?= ?[\d.]+(?: ?, ?autovacuum_\w+ ?= ?[\d.]+)* ?\)", re.I,
+)
 
 
 def statements(sql):

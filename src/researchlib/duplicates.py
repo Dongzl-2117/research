@@ -480,12 +480,11 @@ def rebuild_duplicates(conn, matcher=None) -> dict:
 
 def dedupe_if_needed(settings) -> dict | None:
     """应用启动后在后台跑：第一次部署或算法版本变了就全库重认；平时只补没算过指纹的文章。"""
-    from researchlib.db import connect, ensure_search_session
+    from researchlib.db import connect
     from researchlib.mentions import CompanyMatcher, load_company_rows
 
     conn = connect(settings)
     # 恢复成主版本的文章要重切段落块，全文索引得用和别处一样的分词设置。
-    ensure_search_session(conn)
     try:
         state = conn.execute("SELECT value FROM app_state WHERE key = %s", (STATE_KEY,)).fetchone()
         if state is None or state["value"] != VERSION:

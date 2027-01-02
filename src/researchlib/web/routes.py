@@ -38,7 +38,7 @@ from researchlib.company_page import render as page_render
 from researchlib.company_page import store as page_store
 from researchlib.company_report import render as report_render
 from researchlib.company_report import store as report_store
-from researchlib.db import connect, ensure_search_session
+from researchlib.db import connect
 from researchlib.doctree import arrange_tree, filter_library_tree, load_tree_rows, mark_open
 from researchlib.duplicates import separate as separate_duplicate
 from researchlib.duplicates import similarity as duplicate_similarity
@@ -159,17 +159,13 @@ def templates():
 
 @contextmanager
 def database(request: Request):
-    conn = connect(request.app.state.settings)
-    ensure_search_session(conn)
+    pool = request.app.state.connections
+    conn = pool.take()
     try:
         yield conn
-    except Exception:
-        conn.rollback()
-        raise
-    else:
         conn.commit()
     finally:
-        conn.close()
+        pool.give_back(conn)
 
 
 def active_sources(request: Request, conn):
