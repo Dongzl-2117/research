@@ -21,6 +21,7 @@ import statistics
 import sys
 import time
 from collections import defaultdict
+from urllib.parse import quote, unquote
 
 import psycopg
 
@@ -51,9 +52,7 @@ def _timed(owner, name: str, label: str | None = None) -> None:
 
 
 async def _get(app, path: str, headers: list[tuple[bytes, bytes]]) -> tuple[int, bytes]:
-    route, _, query = path.partition("?")
-    from urllib.parse import unquote
-
+    route, _, query = quote(path, safe="/?&=%+").partition("?")
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http",
              "path": unquote(route), "raw_path": route.encode(), "query_string": query.encode(), "root_path": "",
              "headers": [(b"host", b"127.0.0.1:8088"), *headers], "client": ("127.0.0.1", 1),
