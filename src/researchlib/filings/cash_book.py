@@ -187,7 +187,8 @@ def _unit(text: str) -> float:
 
 def _moved(name: str, part: int) -> int:
     """读到哪一类活动了。"""
-    if re.match("投资活动", name):
+    # 奇瑞：「投资活动的其他收入」是经营活动里的一项调整。
+    if re.match("投资活动(?!的?其他|.{0,2}[收亏])", name):
         return max(part, 1)
     if re.match("(?:[融筹]资|财务)活动", name):
         return max(part, 2)
@@ -442,7 +443,8 @@ def figures(chunks: Sequence[Mapping]) -> dict:
     found = {}
     for year, one in _totals(book).items():
         paid = next((row.page for row in book.rows if row.part == 1 and year in row.values and _spent(row)), 0)
-        came = next(row.page for row in book.rows if row.part == 0 and row.values.get(year) == one.cash)
+        came = next(row.page for row in book.rows
+                    if row.values.get(year) == one.cash and _OPERATING.search(_bare(row.name)))
         found[str(year)] = {"cash": Spot(one.cash, came)} | (
             {} if one.capex is None else {"capex": Spot(one.capex, paid)})
     return {"currency": currency, "years": found}

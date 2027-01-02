@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     args = parser.parse_args(argv)
     writing = bool(args.company or args.pending or args.check)
     if not (writing or args.files or args.edit or args.aim) and args.promote is args.withdraw is args.show is None:
-        parser.error("要给 --company、--pending、--check、--aim、--import、--edit、--promote、--withdraw、--show 里的一样")
+        parser.error("--company、--pending、--check、--aim、--import、--edit、--promote、--withdraw、--show 要给一样")
     from researchlib.db import prepare
 
     settings = settings or Settings.from_env()
