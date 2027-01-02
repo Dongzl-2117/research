@@ -139,13 +139,46 @@ def norms_apart(graph, place: int, each) -> list | None:
     return split_norm(each.input[0], each.input[1], each.output[0], f"eps{place}", f"n{place}")
 
 
+def gelus_too(graph, place: int, each) -> list | None:
+    """再把 Gelu 换成 tanh 近似的那种。"""
+    if each.op_type == "Gelu":
+        return [node("FastGelu", each.input, each.output, domain=MS)]
+    return norms_apart(graph, place, each)
+
+
+def eight_bit_attention(graph, place: int, each) -> list | None:
+    """再把注意力拆开，问和答的那次乘法按 8 位算。softmax 出来的那一次不行：大半是 1/256 上下的小数，8 位分不开。"""
+    if each.op_type != "MultiHeadAttention":
+        return gelus_too(graph, place, each)
+    asks, answers, says, *_, mask = each.input
+    a = f"a{place}"
+    for name, value in (("apart", np.array([0, -1, 6, 64])), ("whole", np.array([0, -1, 384])),
+                        ("scale", np.float32(0.125))):
+        graph.initializer.append(arrays.from_array(np.asarray(value), a + name))
+    heads = [node("Reshape", [value, a + "apart"], [a + letter]) for value, letter in
+             ((asks, "a"), (answers, "b"), (says, "c"))]
+    return [
+        *heads, node("Transpose", [a + "a"], [a + "q"], perm=[0, 2, 1, 3]),
+        node("Transpose", [a + "b"], [a + "k"], perm=[0, 2, 3, 1]),
+        node("Transpose", [a + "c"], [a + "v"], perm=[0, 2, 1, 3]),
+        node("DynamicQuantizeLinear", [a + "q"], [a + "q8", a + "qs", a + "qz"]),
+        node("DynamicQuantizeLinear", [a + "k"], [a + "k8", a + "ks", a + "kz"]),
+        node("Mul", [a + "qs", a + "scale"], [a + "qt"]),
+        node("MatMulIntegerToFloat", [a + "q8", a + "k8", a + "qt", a + "ks", a + "qz", a + "kz"], [a + "s"],
+             domain=MS),
+        node("Add", [a + "s", mask], [a + "t"]), node("Softmax", [a + "t"], [a + "p"], axis=-1),
+        node("MatMul", [a + "p", a + "v"], [a + "o"]),
+        node("Transpose", [a + "o"], [a + "u"], perm=[0, 2, 1, 3]),
+        node("Reshape", [a + "u", a + "whole"], [each.output[0]])]
+
+
 def whole(folder: Path) -> None:
     asked = {length: {"input_ids": RNG.integers(10, 30000, (1, length)),
                       "attention_mask": np.ones((1, length), np.int64)} for length in (64, 128, 192, 256)}
     before = None
-    for name, change, fast in (("原来的图", lambda *_: None, False), ("原来的图，按 bf16", lambda *_: None, True),
-                               ("LayerNormalization 拆开写", norms_apart, False)):
-        running = session(rewritten(folder, change), fast)
+    for name, change in (("原来的图", lambda *_: None), ("LayerNormalization 拆开写", norms_apart),
+                         ("再用 FastGelu", gelus_too), ("再把问答的乘法按 8 位算", eight_bit_attention)):
+        running = session(rewritten(folder, change))
         took, scores = {}, []
         for length, feeds in asked.items():
             times = []
@@ -167,5 +200,5 @@ def whole(folder: Path) -> None:
 
 if __name__ == "__main__":
     print(f"onnxruntime {ort.__version__}")
-    operators()
     whole(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "rerank_model")
+    operators()
