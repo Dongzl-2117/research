@@ -51,7 +51,7 @@ def _header(document: pdfium.PdfDocument, index: int) -> str:
 
 def chapters(source) -> list[Chapter]:
     """要留的几章各从第几页到第几页。照页眉认，书签有的缺、有的不写页码。没有「业务」那一章的不是招股书。"""
-    document = pdfium.PdfDocument(source)
+    document = pdf.open_pdf(source)
     try:
         headers = [_header(document, index) for index in range(len(document))]
     finally:

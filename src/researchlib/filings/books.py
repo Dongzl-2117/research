@@ -13,17 +13,18 @@ from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
 
-from researchlib.filings import FORMAT, bridge, causes, relations, sections, split
+from researchlib.filings import FORMAT, bridge, cash_book, causes, relations, sections, split
 from researchlib.filings.bridge import Bridge, Item
 from researchlib.filings.causes import Why
 from researchlib.filings.ledger import CAPEX, CASH, GOODS, GROSS, NET, REVENUE, YEAR, Ledger, Period, Reader
+from researchlib.filings.papers import CASH as CASH_PAPER
 from researchlib.filings.papers import RELATIONS
 from researchlib.filings.split import Part, Split
 from researchlib.sources import OFFICIAL_KINDS, REPORT_KINDS
 from researchlib.visibility import visible_sql
 
 # ledger、split、bridge、causes、sections 哪一样的认法改了都加一：库里存着的按这个数重算。
-VERSION = 7
+VERSION = 8
 ITEMS = (REVENUE, GROSS, NET, CASH, CAPEX)
 
 # 净利润比跟着收入一起涨跌该有的数，差出净利润的这么多，才讲差在哪几项；每一项至少占到差的 ENOUGH，最多讲 MOST 项。
@@ -48,7 +49,9 @@ class Cell:
 class Filing:
     """一份财报。figures：{哪一样: {几个月: [这一期, 上年同期, …]}}，一格是（整元, 第几段, 公司自己写的同比），没有的是
     None。why：{哪块业务: 收入为什么多了少了}。bridge：从收入到净利润的各项，没有利润表的是 None；why_item：{哪一项:
-    为什么多了少了}，why_net：哪一项都没讲原因的，公司直接说净利润为什么变。原因都是公司的原话。stored_at：哪天进的库。"""
+    为什么多了少了}，why_net：哪一项都没讲原因的，公司直接说净利润为什么变。原因都是公司的原话。stored_at：哪天进的库。
+
+    taken：{哪一样: (哪一篇, 它的标题)}，这份财报没写、从同一年年报的现金流量表补来的。"""
 
     id: int
     title: str
@@ -65,6 +68,7 @@ class Filing:
     why_item: Mapping[str, Why] = field(default_factory=dict)
     why_net: Why | None = None
     stored_at: datetime | None = None
+    taken: Mapping[str, tuple[int, str]] = field(default_factory=dict)
 
     @property
     def end(self) -> date:
@@ -83,7 +87,8 @@ class Filing:
         before = series[back + 1] if back + 1 < len(series) else None
         if before and before[0] > 0:
             grew = (value / before[0] - 1) * 100
-        return Cell(value, self.id, at, self.title, grew, before[0] if before else None)
+        where, title = self.taken.get(item, (self.id, self.title))
+        return Cell(value, where, at, title, grew, before[0] if before else None)
 
     def split(self, by: str) -> Split | None:
         return next((one for one in self.splits if one.by == by), None)
@@ -190,12 +195,13 @@ def _period(title: str, meta: Mapping) -> Period:
 def record(conn, article_id: int, title: str, meta: Mapping, chunks: Sequence[Mapping]) -> None:
     """认出这份财报的数，存好。认的时候出错就存一份空的：一份认不出，不能挡住它入库，也不用每次启动都再算一遍。不提交。
 
-    没有报告期的（招股书、投资者问答）没有报表，不认。
+    没有报告期的（招股书、投资者问答）没有报表，不认；年报里单取出来的现金流量表认。
     """
-    if "period_end" not in meta:
+    cash = meta.get("paper") == CASH_PAPER
+    if "period_end" not in meta and not cash:
         return
     try:
-        body = measure(title, meta, chunks)
+        body = cash_book.figures(chunks) if cash else measure(title, meta, chunks)
     except Exception:
         logger.exception("财报 %s《%s》的数没认出来", article_id, title)
         body = {}
@@ -217,10 +223,11 @@ def rebuild_if_stale(settings) -> int:
         stale = conn.execute(
             """
             SELECT a.id FROM articles a LEFT JOIN filing_ledger f ON f.article_id = a.id
-            WHERE a.raw_meta->>'format' = %s AND a.raw_meta ? 'period_end' AND f.version IS DISTINCT FROM %s
+            WHERE a.raw_meta->>'format' = %s AND (a.raw_meta ? 'period_end' OR a.raw_meta->>'paper' = %s)
+              AND f.version IS DISTINCT FROM %s
             ORDER BY a.id DESC
             """,
-            (FORMAT, VERSION),
+            (FORMAT, CASH_PAPER, VERSION),
         ).fetchall()
         for row in stale:
             article = conn.execute("SELECT title, raw_meta FROM articles WHERE id = %s", (row["id"],)).fetchone()
@@ -261,7 +268,57 @@ def _rows(
 def load(conn, *, company_id: int | None = None, article_ids: Sequence[int] | None = None) -> list[Filing]:
     """一家公司的、或者这几份财报，报告期新的在前，同一期的晚发的在前。"""
     found = [_filing(row) for row in _rows(conn, REPORT_KINDS, company_id, article_ids)]
-    return [_with_last_year(_with_quarter(one, found), found) for one in found]
+    found = [_with_last_year(_with_quarter(one, found), found) for one in found]
+    short = {one.company_id for one in found if _lacks_cash(one)}
+    if not short:
+        return found
+    books: dict[int, list[dict]] = {}
+    for row in conn.execute(_CASH_BOOKS, {"companies": list(short), "paper": CASH_PAPER}):
+        books.setdefault(row["company_id"], []).append(row)
+    return [_with_cash(one, books.get(one.company_id, ())) for one in found]
+
+
+# 新登的在前：重列过的用新的那份。
+_CASH_BOOKS = f"""
+    SELECT a.id, a.title, m.company_id, f.body FROM articles a
+    JOIN article_mentions m ON m.article_id = a.id AND m.depth <> 'passing' AND m.company_id = ANY(%(companies)s)
+    JOIN sources s ON s.id = a.source_id AND s.enabled
+    JOIN filing_ledger f ON f.article_id = a.id
+    WHERE a.raw_meta->>'paper' = %(paper)s AND {visible_sql("a")} ORDER BY a.published_at DESC, a.id DESC
+"""
+
+
+def _lacks_cash(filing: Filing) -> bool:
+    return filing.period.market == "hk" and 12 in filing.spans and any(
+        filing.cell(item, 12, back) is None for item in (CASH, CAPEX) for back in (0, 1))
+
+
+def _with_cash(filing: Filing, books: Sequence[Mapping]) -> Filing:
+    """业绩公告里没登现金流量表的，拿同一年年报里的那张：经营现金流、资本开支，这一年的和上一年的。两份都写了经营现金流的，
+    要对得上（同一种钱、同一个范围），才拿另一样。一样东西整个换成年报的，不和公告里的拼。"""
+    if not books or not _lacks_cash(filing):
+        return filing
+    year = filing.end.year
+    for book in books:
+        body = book["body"] or {}
+        years = body.get("years") or {}
+        now, last = years.get(str(year)) or {}, years.get(str(year - 1)) or {}
+        if body.get("currency") != filing.currency or CASH not in now:
+            continue
+        wrote = filing.cell(CASH, 12)
+        if wrote and abs(wrote.value - now[CASH][0]) > abs(wrote.value) * 0.02:
+            continue
+        figures, taken = dict(filing.figures), dict(filing.taken)
+        for item in (CASH, CAPEX):
+            # 公告里写了这一年的，年报两年都有才换：少的是上一年。
+            written = filing.cell(item, 12)
+            if item not in now or written and (written.last is not None or item not in last):
+                continue
+            series = [[*one[item], None] if item in one else None for one in (now, last)]
+            figures[item] = {**filing.figures.get(item, {}), 12: series}
+            taken[item] = (book["id"], book["title"])
+        return replace(filing, figures=figures, taken=taken)
+    return filing
 
 
 def newest_each(conn) -> tuple[list[Filing], dict[int, int]]:
@@ -298,13 +355,13 @@ class Paper:
 
 
 def papers(conn, *, company_id: int | None = None, article_ids: Sequence[int] | None = None) -> list[Paper]:
-    """一家公司的、或者这几份招股书、投资者问答，新的在前。"""
+    """一家公司的、或者这几份招股书、投资者问答，新的在前。现金流量表不算：它是给历年业绩补数的，不单独列。"""
     rows = _rows(conn, OFFICIAL_KINDS - REPORT_KINDS, company_id, article_ids)
     return [
         Paper(row["id"], row["title"], row["company_id"], str((row["raw_meta"] or {}).get("paper") or ""),
               row["published_at"], str((row["raw_meta"] or {}).get("url") or ""),
               str((row["raw_meta"] or {}).get("lead") or ""))
-        for row in rows if row["published_at"]]
+        for row in rows if row["published_at"] and (row["raw_meta"] or {}).get("paper") != CASH_PAPER]
 
 
 def questions(conn, papers: Iterable[Paper]) -> dict[int, list[tuple[str, int]]]:

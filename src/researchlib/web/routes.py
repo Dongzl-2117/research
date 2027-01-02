@@ -51,6 +51,7 @@ from researchlib.filings.page import contents as filing_contents
 from researchlib.filings.page import fold_html, fold_name, pages_of
 from researchlib.filings.page import to_html as filing_html
 from researchlib.filings.papers import EIGHT_K
+from researchlib.filings.passages import shown as filing_chinese
 from researchlib.housekeeping import strip_housekeeping
 from researchlib.image_size import size_images
 from researchlib.ingest.archive import DOCUMENT_TREE_KINDS
@@ -1228,6 +1229,7 @@ def _filing_view(request: Request, conn, article, source, sources):
     shelf = filing_brief.reading(
         books.load(conn, company_id=company["id"]), article["id"], company) if company else None
     folds = queries.filing_folds(conn, article["id"])
+    chinese = filing_chinese(conn, parts, meta.get("code") or "")
     return render_page(
         request,
         "article.html",
@@ -1241,11 +1243,13 @@ def _filing_view(request: Request, conn, article, source, sources):
             "time": format_clock(article["published_at"], zone) if known else "",
             "iso": format_iso(article["published_at"], zone) if known else day_key(article["published_at"], zone),
             "relative": relative_label(article["published_at"], zone),
-            "body_html": Markup(filing_html(parts, marked, folds, f"/articles/{article['id']}/folded/")),
+            "body_html": Markup(filing_html(
+                parts, marked, folds, f"/articles/{article['id']}/folded/", chinese)),
             "body_language": "original",
             "filing": {"url": meta.get("url") or "", "pages": meta.get("pages") or 0, "tally": meta.get("tally") or {},
                        "web": meta.get("market") == "us", "paper": meta.get("paper") or "", "shelf": shelf,
-                       "company": company, "contents": filing_contents(parts, folds), "folds": len(folds),
+                       "company": company, "contents": filing_contents(parts, folds, chinese.names),
+                       "chinese": bool(chinese.texts), "folds": len(folds),
                        "whole": (meta.get("converter") or 0) >= FOLDS_SINCE},
             "same_period": after_report(
                 conn, article["id"], _source_map(authored_sources(sources)), settings) if shelf else [],

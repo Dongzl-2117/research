@@ -35,10 +35,12 @@ from researchlib.filings.article import (
     parse,
     table_lines,
 )
+from researchlib.filings.passages import Chinese
 from researchlib.filings.select import title_only
 
 # ---- 标题和目录 --------------------------------------------------------------------------------
 
+_NO_NAMES: Mapping[str, str] = {}
 _DEEPEST = 4  # 分到第几级为止，再往下的看着一样大
 
 
@@ -75,7 +77,14 @@ def anchor(index: int, fold: int = -1) -> str:
     return f"s{index}" if fold < 0 else f"f{fold}-s{index}"
 
 
-def contents(parts: Sequence[Part], folds: Sequence[Mapping] = ()) -> list[Heading]:
+def _heading_zh(text: str, names: Mapping[str, str]) -> str:
+    """英文标题的中文：先看网站的词表，词表没有的用整份译的时候配的。"""
+    return "".join(_title_zh(text)) or names.get(text, "")
+
+
+def contents(
+    parts: Sequence[Part], folds: Sequence[Mapping] = (), names: Mapping[str, str] = _NO_NAMES,
+) -> list[Heading]:
     """目录。跨页重印的「（续）」不再列一遍。折起来的章节（folds，``filing_folds`` 的行）夹在原来的地方：章、节一条一条
     列，再往下的一处一条。"""
     english = is_english(list(parts))
@@ -92,7 +101,7 @@ def contents(parts: Sequence[Part], folds: Sequence[Mapping] = ()) -> list[Headi
                 at, text, depth = titles[0]
                 titles = [(at, f"{text}，等 {len(titles)} 项", depth)]
             more = "（全文）" if fold["ord"] in full else ""
-            found.extend(Heading(anchor(at, fold["ord"]), text, ("".join(_title_zh(text)) if english else "") + more,
+            found.extend(Heading(anchor(at, fold["ord"]), text, (_heading_zh(text, names) if english else "") + more,
                                  depth, fold["ord"]) for at, text, depth in titles)
 
     number = 0
@@ -108,7 +117,7 @@ def contents(parts: Sequence[Part], folds: Sequence[Mapping] = ()) -> list[Headi
         if plain != text and path.get(depth) == plain:
             continue
         path = {level: title for level, title in path.items() if level < depth} | {depth: plain}
-        found.append(Heading(anchor(index), text, "".join(_title_zh(text)) if english else "", depth))
+        found.append(Heading(anchor(index), text, _heading_zh(text, names) if english else "", depth))
     put(number)
     return found
 
@@ -377,9 +386,12 @@ def _group_names(part: Part, named: set[int]) -> set[int]:
     return kept
 
 
-def _table(index: int, part: Part, marked: set[tuple[int, int]], english: bool, page: str) -> str:
+def _table(
+    index: int, part: Part, marked: set[tuple[int, int]], english: bool, page: str, names_zh: Mapping[str, str],
+) -> str:
     width = max([len(part.columns), *(len(row) for row in part.rows)])
-    zh = _rows_zh(part) if english else []
+    zh = [said or names_zh.get(row[0], "") for said, row in zip(_rows_zh(part), part.rows, strict=True)
+          ] if english else []
     kinds = _kinds(part, width)
     wordy = _wordy(part, kinds)
     # A 股的「变动原因」一列全是整句话，挤在最右边一格要折成十几行，写到这一行的下面。
@@ -501,8 +513,11 @@ _POINT = re.compile(r"([•●■◆▪➢►‧·]|[–—－-](?=\s*\D)|[(（]
 _FINE = re.compile(r"[*＊#^†‡§△¹²³⁴⁵⁶⁷⁸⁹⁽]|(?:附?注|备注|说明)\s*\d*\s*[:：]|Note:")
 
 
-def _paragraph(text: str, quoted: bool, page: str) -> str:
-    """一段字。条目缩进，注释用小字。"""
+def _paragraph(text: str, quoted: bool, page: str, chinese: str = "") -> str:
+    """一段字。条目缩进，注释用小字。英文财报配了中文的，中文在上，官方的英文小一号跟在下面。"""
+    if chinese:
+        return (_paragraph(chinese, quoted, page).replace("<p", '<p lang="zh-CN"', 1)
+                + f'<p class="filing-en{" is-quoted" * quoted}">{escape(text)}</p>')
     kind = "fine" if _FINE.match(text) else ""
     inner = escape(text)
     if mark := _POINT.match(text):
@@ -525,13 +540,15 @@ def _page_mark(part: Part) -> str:
 
 def to_html(
     parts: list[Part], marked: set[tuple[int, int]] = frozenset(), folds: Sequence[Mapping] = (), base: str = "",
+    chinese: Chinese = Chinese(),  # noqa: B008 空的，不会改
 ) -> str:
-    """网页正文。marked 是要标出来的块和行。英文财报的标题、行名后面用浅色小字写上中文，方便扫读；官方的字原样。
+    """网页正文。marked 是要标出来的块和行。英文财报的标题、行名后面用浅色小字写上中文，方便扫读；官方的字原样；
+    chinese 是整份译的时候配好的中文（``passages.shown``），正文有中文的摆在英文上面。
     folds 是折起来的章节，``base`` 后面接第几处就是它的地址。"""
     english = is_english(parts)
     waiting, full = _by_place(folds), _in_full(parts, folds)
     out: list[str] = []
-    for number, piece in enumerate(_blocks_html(parts, marked, english, _depths(parts))):
+    for number, piece in enumerate(_blocks_html(parts, marked, english, _depths(parts), chinese=chinese)):
         out += [_folded(fold, base, english, full) for fold in waiting.pop(number, ())]
         out.append(piece)
     out += [_folded(fold, base, english, full) for left in waiting.values() for fold in left]
@@ -540,6 +557,7 @@ def to_html(
 
 def _blocks_html(
     parts: list[Part], marked: set[tuple[int, int]], english: bool, depths: Callable[[int], int], fold: int = -1,
+    chinese: Chinese = Chinese(),  # noqa: B008
 ) -> list[str]:
     """一块一段网页，页码写在每一页头一块的右上角。"""
     out: list[str] = []
@@ -549,13 +567,13 @@ def _blocks_html(
             page = _page_mark(part)
             continue
         if part.kind == "h":
-            zh = "".join(_title_zh(part.text)) if english else ""
+            zh = _heading_zh(part.text, chinese.names) if english else ""
             tag = f"h{depths(part.level) + 1}"
             out.append(f'<{tag} id="{anchor(index, fold)}">{page}{escape(part.text)}{_added(zh)}</{tag}>')
         elif part.kind == "p":
-            out.append(_paragraph(part.text, (index, -1) in marked, page))
+            out.append(_paragraph(part.text, (index, -1) in marked, page, chinese.texts.get(index, "")))
         else:
-            out.append(_table(index, part, marked, english, page))
+            out.append(_table(index, part, marked, english, page, chinese.names))
         page = ""
     return out
 

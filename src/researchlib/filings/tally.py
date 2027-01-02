@@ -11,7 +11,7 @@ import re
 from collections import Counter, defaultdict
 from typing import NamedTuple
 
-import pypdfium2 as pdfium
+from researchlib.filings.pdf import open_pdf
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _HALF = str.maketrans("０１２３４５６７８９，．", "0123456789,.")
@@ -71,7 +71,7 @@ def pages_of(source, filing) -> dict[int, str]:
     """PDF 每一页的字。"""
     skipped = {*filing.garbled_pages, *filing.blank_pages}
     raw: dict[int, str] = {}
-    pdf = pdfium.PdfDocument(source)
+    pdf = open_pdf(source)
     try:
         for index in range(len(pdf)):
             if index + 1 not in skipped:
