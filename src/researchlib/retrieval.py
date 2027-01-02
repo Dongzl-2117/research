@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 import time
@@ -125,6 +124,7 @@ from researchlib.filings.topic import (
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
+    CompanyRows,
     Exclusion,
     NameFinder,
     company_rules,
@@ -3767,23 +3767,9 @@ class FocusMatcher:
 _matcher_cache: dict[tuple, object] = {}
 
 
-def _rows_key(rows: list[dict]) -> tuple:
-    return tuple(
-        (
-            int(r["id"]),
-            r.get("name_zh"),
-            r.get("name_en"),
-            r.get("ticker"),
-            tuple(r.get("aliases") or ()),
-            json.dumps(company_rules(r), ensure_ascii=False, sort_keys=True),
-        )
-        for r in rows
-    )
-
-
 def cached_matcher(kind: str, rows: list[dict]):
     """公司表不常变，匹配器按公司表内容缓存，不必每次检索都重建。"""
-    key = (kind, _rows_key(rows))
+    key = (kind, (rows if isinstance(rows, CompanyRows) else CompanyRows(rows)).read_as)
     found = _matcher_cache.get(key)
     if found is None:
         if len(_matcher_cache) > 64:
@@ -4046,6 +4032,7 @@ def score_rows(
         if focus_ids and not query.overview and FOCUS_SHARE_FLOOR < 1 else None
     )
     titled: dict[int, set[int]] = {}  # 这篇的标题在讲哪几家公司
+    headlines: dict[str, tuple[str, dict[int, int], bool]] = {}  # 标题 → 讲的是什么，写到问的哪几家，是不是只拿它打比方
     persons = [(id(t), people.spoken(t.forms)) for t in query.terms if t.person]
     firms = [(name, _form_counter(name)) for t in query.terms for name in t.firms]
     things_named = {id(t) for t in query.terms if t.named and not t.person}
@@ -4102,10 +4089,14 @@ def score_rows(
         company_hits = matcher.count(text) if matcher is not None else {}
         title = row.get("title") or ""
         title_lowered = title.lower()
-        # 标题里只拿它打比方的（「用 Costco 的方式开诊所」），不算标题写到它。
-        subject = title_subject(title)
-        title_companies = matcher.count(subject) if matcher is not None and title else {}
-        compared = matcher is not None and subject != title and not title_companies and bool(matcher.count(title))
+        if title not in headlines:
+            # 标题里只拿它打比方的（「用 Costco 的方式开诊所」），不算标题写到它。
+            subject = title_subject(title)
+            there = matcher.count(subject) if matcher is not None and title else {}
+            headlines[title] = (
+                subject, there, matcher is not None and subject != title and not there and bool(matcher.count(title)))
+        subject, there, compared = headlines[title]
+        title_companies = dict(there)
         reach = title_reach(context, row["article_id"])
         for company_id in guarded:
             if (row["article_id"], company_id) not in depths:
@@ -4680,22 +4671,33 @@ class _EvidenceCopies:
     def __init__(self):
         self.keys: set[tuple] = set()
         self.covered: dict[tuple, set[str]] = defaultdict(set)
+        # 不管写着哪些数，收过的字。字都没见过的不必去认数，认数比比字慢得多；先放在 _unread，用得上了再认。
+        self._texts: set[str] = set()
+        self._pieces: set[str] = set()
+        self._unread: list[tuple[str, str, set[str]]] = []
 
     def already_seen(self, body: str) -> bool:
         key = _text_key(body)
         if not key:
             return False
-        facts = numeric_signature(body)
-        identity = (key, facts)
-        if identity in self.keys:
-            return True
         pieces = _shingles(key)
-        covered = self.covered[facts]
-        if len(pieces) >= 4 and len(pieces & covered) >= REPEAT_SHARE * len(pieces):
-            return True
-        self.keys.add(identity)
-        covered.update(pieces)
+        if key in self._texts or self._covers(pieces, self._pieces):
+            for text, known, parts in self._unread:
+                facts = numeric_signature(text)
+                self.keys.add((known, facts))
+                self.covered[facts].update(parts)
+            self._unread.clear()
+            facts = numeric_signature(body)
+            if (key, facts) in self.keys or self._covers(pieces, self.covered[facts]):
+                return True
+        self._texts.add(key)
+        self._pieces.update(pieces)
+        self._unread.append((body, key, pieces))
         return False
+
+    @staticmethod
+    def _covers(pieces: set[str], seen: set[str]) -> bool:
+        return len(pieces) >= 4 and len(pieces & seen) >= REPEAT_SHARE * len(pieces)
 
 
 def _distinct_passages(items: list[Passage], limit: int) -> list[Passage]:

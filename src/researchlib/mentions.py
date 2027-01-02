@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import re
 import sys
@@ -293,8 +294,6 @@ def company_rules(company: Mapping) -> dict:
     """公司表里的 alias_rules：{"needs": {别名: [佐证词]}, "exclude": [正则]}。没有就是空字典。"""
     raw = company.get("alias_rules") or {}
     if isinstance(raw, str):
-        import json
-
         try:
             raw = json.loads(raw)
         except ValueError:
@@ -317,7 +316,7 @@ class Exclusion:
     """
 
     # 写着 \\s* 这种没有上限的，按空这么多格算。
-    OPEN_ENDED = 32
+    OPEN_ENDED = 16
 
     def __init__(self, patterns: Iterable[str]):
         self._pattern = re.compile("|".join(f"(?:{item})" for item in patterns))
@@ -834,8 +833,20 @@ def replace_mentions(conn, article_id: int, rows: Iterable[tuple]) -> None:
         )
 
 
-def load_company_rows(conn) -> list[dict]:
-    return list(
+class CompanyRows(list):
+    """公司表读出来的几行。read_as 是内容的指纹，一次请求里认二三十回公司名，只算一遍。"""
+
+    @cached_property
+    def read_as(self) -> tuple:
+        return tuple(
+            (int(row["id"]), row.get("name_zh"), row.get("name_en"), row.get("ticker"), tuple(row.get("aliases") or ()),
+             json.dumps(company_rules(row), ensure_ascii=False, sort_keys=True))
+            for row in self
+        )
+
+
+def load_company_rows(conn) -> CompanyRows:
+    return CompanyRows(
         conn.execute(
             """
             SELECT id, ticker, name_zh, name_en, market, aliases, alias_rules
@@ -857,7 +868,6 @@ ALGO_VERSION = "ocr-short-1"
 def companies_fingerprint(rows: list[dict]) -> str:
     """公司表里影响匹配的字段（名字、代码、简称、歧义规则）加上深度规则版本的指纹。变了就要重算提及。"""
     import hashlib
-    import json
 
     payload = [
         [
