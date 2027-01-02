@@ -288,6 +288,13 @@ def test_a_guests_judgment_carries_his_name_and_the_author_who_interviewed_him()
     assert [angle["judgment"] for angle in shown] == ["晚点LatePost说会员费是利润", "李四说对手学不会"]
 
 
+@pytest.mark.parametrize("text", [
+    "重仓王府酱油的作者也销声匿迹", "这篇论文的第一作者离职了", "试驾的 Evening作者印象深刻", "总结文章作者盲评两分",
+    "原作者没有写日期", "作者们各有各的看法", "创作者的收入在涨"])
+def test_an_author_who_is_somebody_else_keeps_the_word(text):
+    assert speakers.in_name(text, "王小明") == text
+
+
 def test_only_the_other_persons_side_judgments_are_marked():
     said = [("王小明", "品种少，每一样的订单就大。"), ("李四", "我们也会这么做，品种少一点。"),
             ("", "这门生意看着简单，其实很难。")]
