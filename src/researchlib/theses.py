@@ -91,6 +91,7 @@ LATE = timedelta(days=7)
 _REAL_STANCES = frozenset({"positive", "negative", "neutral", "mixed"})
 _HAS_TOKEN = re.compile(r"[0-9A-Za-z一-鿿]")
 _STOP_CHARS = frozenset("的了是在和与及或对把被就也都还而其这那有为以从到由于中个很更最已将会能要但并且所着过吧吗呢")
+_NOT_CONTENT = re.compile(f"(?:[^\u4e00-\u9fff]|[{''.join(sorted(_STOP_CHARS))}])+")
 _STOP_BIGRAMS = frozenset(
     {
         "公司", "市场", "业务", "继续", "已经", "还是", "就是", "不是", "没有", "可以",
@@ -265,8 +266,8 @@ def is_real_view(view: dict) -> bool:
 
 
 def _content_bigrams(text: str) -> set[str]:
-    chars = [char for char in text if "\u4e00" <= char <= "\u9fff" and char not in _STOP_CHARS]
-    return {chars[i] + chars[i + 1] for i in range(len(chars) - 1) if chars[i] + chars[i + 1] not in _STOP_BIGRAMS}
+    chars = _NOT_CONTENT.sub("", text)
+    return set(map(str.__add__, chars, chars[1:])) - _STOP_BIGRAMS
 
 
 def _latin_tokens(text: str) -> set[str]:

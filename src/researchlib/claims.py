@@ -160,6 +160,7 @@ REPOST_LEAST = (12, 8)
 # 引了自己以前的一句。12-26 以前不看日子，154 对里 87 对隔着四天以上：Ben Thompson 2024 年讲谷歌的一篇引了自己
 # 2014 年的一句，就当成 2014 年那篇，论点的出处里没有它了。
 REPOST_DAYS = 3
+_HEAD = 32  # 找转贴时，这么长的拿开头这么多个字认（may_repeat）
 
 
 class RepostKey(NamedTuple):
@@ -208,10 +209,11 @@ def may_repeat(keys: Sequence[RepostKey]) -> list[set[int]]:
     """
     found: list[set[int]] = [set() for _ in keys]
     for at, least in enumerate(REPOST_LEAST):
+        # 一家公司的判断常常头十来个字都一样，长的拿开头 _HEAD 个字认，不用一条条试。
         heads: dict[str, list[int]] = {}
         for index, key in enumerate(keys):
             if len(key[at]) >= least:
-                heads.setdefault(key[at][:least], []).append(index)
+                heads.setdefault(key[at][:_HEAD] if len(key[at]) >= _HEAD else key[at][:least], []).append(index)
         whole = _APART.join(key[at] for key in keys)
         if len(whole) < least or not heads:
             continue
@@ -226,8 +228,9 @@ def may_repeat(keys: Sequence[RepostKey]) -> list[set[int]]:
         opens[rolled[[start for start, key in zip(starts, keys, strict=True) if len(key[at]) >= least]]] = True
         places = np.flatnonzero(opens[rolled])
         for place, index in zip(places.tolist(), np.searchsorted(ends, places, side="right").tolist(), strict=True):
-            for other in heads.get(whole[place : place + least], ()):
-                if other != index and whole.startswith(keys[other][at], place):
-                    found[index].add(other)
-                    found[other].add(index)
+            for head in (least, _HEAD):
+                for other in heads.get(whole[place : place + head], ()):
+                    if other != index and whole.startswith(keys[other][at], place):
+                        found[index].add(other)
+                        found[other].add(index)
     return found

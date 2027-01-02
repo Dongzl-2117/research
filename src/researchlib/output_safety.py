@@ -33,6 +33,8 @@ def _private_feed(url: str) -> bool:
 
 def redact_subscription_links(text: str) -> str:
     """归档头可被旧版去 Markdown 变成 rsslink；历史片段也可能只剩地址。"""
+    if "://" not in text and _HIDDEN not in text:  # 一页几千个字符串，绝大多数里没有地址
+        return text
     text = _LABELLED_FEED.sub(_HIDDEN, text)
     text = _URL.sub(lambda match: _HIDDEN if _private_feed(match.group()) else match.group(), text)
     # HTML 里的失效订阅链接不保留成一个会跳 404 的相对地址。
