@@ -10,6 +10,7 @@
 （另跑一遍带 cProfile 的，数偏大，只看比例）。--plans N 印最慢的 N 条 SQL
 的执行计划，另开只读的连接重跑。--digest 印页面正文的哈希：改代码前后各跑一遍，页面一字不差才相同。
 --first 列的是第一遍，读者搜一个新词碰到的就是它。
+--line N 把第一遍按先后摆开：从第几毫秒到第几毫秒在做什么，只列 N 毫秒以上的；中间的空当是这条线程自己的 Python。
 --try "SET LOCAL …" 在撤得回的事务里换一种设置，把最慢的几条各跑一遍比用时。
 怎么用、量到过什么，见 docs/speed.md。
 """
@@ -33,6 +34,7 @@ import psycopg
 
 SPENT: dict[str, list[float]] = defaultdict(list)
 ASKED: list[tuple[float, str, str, object]] = []
+LINE: list[tuple[float, float, str]] = []  # 什么时候开始、什么时候做完、做什么
 
 
 def _caller() -> str:
@@ -57,6 +59,7 @@ def _timed(owner, name: str, label: str | None = None) -> None:
             if threading.current_thread().name.startswith("lane"):
                 caller = f"（同时查着）{caller}"
             SPENT[caller].append(took)
+            LINE.append((began, began + took / 1000, caller))
             if name == "execute" and isinstance(args[1], str) and args[1].lstrip()[:4].upper() in ("SELE", "WITH"):
                 ASKED.append((took, caller, args[1], args[2] if len(args) > 2 else kwargs.get("params")))
 
@@ -76,6 +79,7 @@ def _timed_waits(reader) -> None:
                 return read()
             finally:
                 SPENT["（等重排读完）"].append((time.perf_counter() - began) * 1000)
+                LINE.append((began, time.perf_counter(), "（等重排读完）"))
 
         return waited
 
@@ -107,6 +111,19 @@ async def _get(app, path: str, headers: list[tuple[bytes, bytes]]) -> tuple[int,
 
     await app(scope, receive, send)
     return status, body
+
+
+def _laid_out(began: float, ended: float, least: float) -> None:
+    """一遍里先做什么后做什么。重排的每一段、别的线程上的各占一行，缩进去；连着的空当单写。"""
+    at = began
+    for start, stop, what in sorted(LINE):
+        aside = what.startswith(("（同时查着）", "（重排读一段"))
+        if not aside and start > at and (start - at) * 1000 >= least:
+            print(f"    {(at - began) * 1000:6.0f} 到 {(start - began) * 1000:6.0f}  Python")
+        if (stop - start) * 1000 >= least:
+            print(f"    {(start - began) * 1000:6.0f} 到 {(stop - began) * 1000:6.0f}  {'    ' * aside}{what}")
+        at = at if aside else max(at, stop)
+    print(f"    {(at - began) * 1000:6.0f} 到 {(ended - began) * 1000:6.0f}  Python")
 
 
 def _tries(count: int, tries: list[str]) -> None:
@@ -152,6 +169,7 @@ def main() -> None:
     parser.add_argument("--try", dest="tries", action="append", default=[], metavar="SQL",
                         help="最慢的 --plans 条 SQL，先执行这一句再跑一遍比用时，跑完撤回；可以写几次")
     parser.add_argument("--first", action="store_true", help="--sql 列的是第一遍：要用的数据还没读进内存时慢在哪")
+    parser.add_argument("--line", type=float, default=0)
     parser.add_argument("--digest", action="store_true")
     args = parser.parse_args()
 
@@ -174,10 +192,14 @@ def main() -> None:
             took, split = [], []
             for _ in range(args.times):
                 SPENT.clear()
+                LINE.clear()
                 ASKED.clear()
                 began = time.perf_counter()
                 status, body = await _get(app, path, headers)
                 took.append((time.perf_counter() - began) * 1000)
+                if args.line and len(took) == 1:
+                    print(f"{path} 第一遍：")
+                    _laid_out(began, time.perf_counter(), args.line)
                 split.append({name: (len(each), sum(each)) for name, each in SPENT.items()})
             later = range(1, len(took)) if len(took) > 1 else range(1)
             middle = sorted(later, key=lambda i: took[i])[(len(later) - 1) // 2]

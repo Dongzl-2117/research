@@ -1,8 +1,9 @@
 """重排小模型的图换几种写法各要多久：改 build.py 怎么写这张图以前，先在要跑它的那台机器上量。
 
-    pip install --target /tmp/onnxlib onnx && PYTHONPATH=/tmp/onnxlib python tools/rerank_model/operators.py [模型目录]
+    pip install --target /tmp/onnxlib onnx
+    PYTHONPATH=/tmp/onnxlib python tools/rerank_model/operators.py [model.onnx ……]
 
-只算数，不连库、不写文件。先单个算子，再整张图：换了写法以后读一段要多久，和原来的分差多少。
+只算数，不连库、不写文件。先是整张图，给几份就比几份，再一个一个算子。
 """
 
 import statistics
@@ -12,7 +13,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-import onnx
 import onnxruntime as ort
 from onnx import helper
 from onnx import numpy_helper as arrays
@@ -119,53 +119,34 @@ def operators() -> None:
         one(f"浮点乘 6×256×64×256{name}", [node("MatMul", ["a", "b"], ["y"])], {}, pair, fast)
         one(f"Softmax 6×256×256{name}", [node("Softmax", ["a"], ["y"], axis=-1)], {},
             {"a": normal(1, 6, 256, 256, kind=kind)})
+    eight = {"a": RNG.integers(0, 256, (1, 6, 256, 64)).astype(np.uint8),
+             "b": RNG.integers(0, 256, (1, 6, 64, 256)).astype(np.uint8)}
+    one("乘 6×256×64×256，按 8 位", [node("MatMulIntegerToFloat", ["a", "b", "s", "s", "z", "z"], ["y"], domain=MS)],
+        {"s": np.float32(0.01), "z": np.uint8(128)}, eight)
 
 
-def rewritten(folder: Path, change) -> bytes:
-    model = onnx.load(str(folder / "model.onnx"))
-    graph, nodes = model.graph, []
-    for place, each in enumerate(graph.node):
-        nodes += change(graph, place, each) or [each]
-    del graph.node[:]
-    graph.node.extend(nodes)
-    return model.SerializeToString()
-
-
-def norms_apart(graph, place: int, each) -> list | None:
-    if each.op_type != "LayerNormalization":
-        return None
-    epsilon = next(item.f for item in each.attribute if item.name == "epsilon")
-    graph.initializer.append(arrays.from_array(np.float32(epsilon), f"eps{place}"))
-    return split_norm(each.input[0], each.input[1], each.output[0], f"eps{place}", f"n{place}")
-
-
-def whole(folder: Path) -> None:
+def whole(models: list[Path]) -> None:
     asked = {length: {"input_ids": RNG.integers(10, 30000, (1, length)),
                       "attention_mask": np.ones((1, length), np.int64)} for length in (64, 128, 192, 256)}
-    before = None
-    for name, change, fast in (("原来的图", lambda *_: None, False), ("原来的图，按 bf16", lambda *_: None, True),
-                               ("LayerNormalization 拆开写", norms_apart, False)):
-        running = session(rewritten(folder, change), fast)
-        took, scores = {}, []
+    for path in models:
+        running = session(path.read_bytes())
+        took = {}
         for length, feeds in asked.items():
             times = []
             for _ in range(9):
                 began = time.perf_counter()
-                score = running.run(None, feeds)[0]
+                running.run(None, feeds)
                 times.append((time.perf_counter() - began) * 1000)
             took[length] = statistics.median(times)
-            scores.append(float(score[0, 0]))
         with ThreadPoolExecutor(4) as pool:
             began = time.perf_counter()
             list(pool.map(lambda _, run=running: run.run(None, asked[256]), range(24)))
             together = (time.perf_counter() - began) * 1000
-        before = before or scores
-        apart = max(abs(one - other) for one, other in zip(scores, before, strict=True))
-        print(f"{name}：" + "，".join(f"{length} 个词元 {ms:.1f}" for length, ms in took.items())
-              + f" 毫秒；24 段 4 个线程 {together:.0f}；分最多差 {apart:.4f}", flush=True)
+        print(f"{path}：" + "，".join(f"{length} 个词元 {ms:.1f}" for length, ms in took.items())
+              + f" 毫秒；24 段 4 个线程 {together:.0f}", flush=True)
 
 
 if __name__ == "__main__":
     print(f"onnxruntime {ort.__version__}")
+    whole([Path(each) for each in sys.argv[1:]] or [Path(__file__).resolve().parents[2] / "rerank_model/model.onnx"])
     operators()
-    whole(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "rerank_model")
