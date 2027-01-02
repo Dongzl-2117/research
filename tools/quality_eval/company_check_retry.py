@@ -23,6 +23,10 @@ from researchlib.sources import enabled_sources, load_sources
 from researchlib.textutil import SHANGHAI
 
 
+def _bare(text: str) -> str:
+    return "".join(crosscheck.REF.sub("", text).replace("\u2060", "").split())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cases", type=Path)
@@ -42,10 +46,10 @@ def main() -> None:
         company_id = row["company_id"]
         name = conn.execute("SELECT name_zh FROM companies WHERE id = %s", (company_id,)).fetchone()["name_zh"]
         before = after["work"]["check"]["applied"]
-        kind = {store.plain(crosscheck.REF.sub("", before[at]["old"])): label
+        kind = {_bare(before[at]["old"]): label
                 for label, chosen in marked.items() for at in chosen}
         crosscheck.sentences = lambda text, at, kind=kind: [
-            one for one in every(text, at) if store.plain(one.bare) in kind]
+            one for one in every(text, at) if _bare(one.text) in kind]
         known = store.passages(conn, row["cited"], zone)
         body, known, _ = aim(row["body"], known, lambda keys: material.beside(conn, keys, zone))
         find = material.finder(conn, company_id, sources, zone)
@@ -54,7 +58,7 @@ def main() -> None:
         asker = Asker(settings, print)
         done = crosscheck.check(asker.ask, name, body, known, find, today=datetime.now(SHANGHAI).date(), table=table)
         for fix in [*done["applied"], *done["refused"]]:
-            fix["was"] = kind[store.plain(crosscheck.REF.sub("", fix["old"]))]
+            fix["was"] = kind[_bare(fix["old"])]
         spent += asker.stats()["dollars"]
         out[name] = {"asked": done["asked"], "applied": done["applied"], "refused": done["refused"]}
         args.out.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
