@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from researchlib import embeddings
-from researchlib.company_page import cli, store
+from researchlib.company_page import cli, edit, store
 from researchlib.ingest.model import ParsedDoc
 from researchlib.ingest.store import store_documents
 from researchlib.sources import load_sources
@@ -224,4 +224,5 @@ def test_edit_changes_one_sentence_and_keeps_the_old_page(conn, settings, articl
     assert item["parts"][0]["paras"] == [f"靠会员<复购>赚钱{old}，毛利率 2025 年是 66%{old}[](https://example.com/a)。"]
     assert item["quotes"][0]["paras"] == ["作者原话一段。"]
     assert row["id"] != first["id"] and row["stats"]["edited"] == {"from": first["id"], "sentences": 1}
+    assert edit.by_hand(conn, company_id) == {"靠会员<复购>赚钱，毛利率2025年是66%。"}
     assert store.current(conn, row)[f"/articles/{article}?chunk=0"]["url"].startswith(f"/articles/{article}?chunk=5")

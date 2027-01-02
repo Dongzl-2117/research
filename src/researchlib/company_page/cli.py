@@ -305,7 +305,8 @@ def check(conn, settings: Settings, args) -> int:
             conn.commit()
             asker = Asker(settings, lambda text, name=name: print(f"  {name}：{text}", flush=True))
             try:
-                result = crosscheck.check(asker.ask, name, aimed, known, find, today=today, table=table)
+                result = crosscheck.check(asker.ask, name, aimed, known, find, today=today, table=table,
+                                          by_hand=edit.by_hand(conn, company_id))
                 store.check(result["body"])
             except (LLMError, ValueError, KeyError, TypeError) as exc:
                 if fatal(exc):

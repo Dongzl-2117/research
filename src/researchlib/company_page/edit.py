@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 
 from researchlib.company_page import store
+from researchlib.company_page.crosscheck import SENTENCE
 
 _REF = re.compile(r"\[(\d+)#(\d+)\]|\[(https://[^\]\s]+)\]")
 # 财报原文、作者原文一个字不动；作者原文只看程序外面那句说明。
@@ -72,3 +73,18 @@ def cited(conn, row: Mapping, body: Mapping) -> tuple[list[dict], list[str]]:
     fresh, lost = store.cite(conn, body)
     found = {one["url"]: one for one in fresh} | {url: one for url, one in had.items()}
     return [found[url] for url in store.links(body) if url in found], [url for url in lost if url not in had]
+
+
+def by_hand(conn, company_id: int) -> set[str]:
+    """手工改过的句子：每一份手工改的，和它改之前的那一份比，多出来的那几句。以后核事实时不再改回去。"""
+    found: set[str] = set()
+    for row in conn.execute(
+        """
+        SELECT now.body AS after, was.body AS before
+        FROM company_pages now JOIN company_pages was ON was.id = (now.stats #>> '{edited,from}')::bigint
+        WHERE now.company_id = %s
+        """, (company_id,)):
+        was, now = (set(SENTENCE.findall(store.plain("".join(store.paragraphs(row[side])))))
+                    for side in ("before", "after"))
+        found |= now - was
+    return found
