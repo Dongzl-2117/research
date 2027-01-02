@@ -53,7 +53,7 @@ def waiting(conn, settings: Settings, sources, names: list[str]) -> list[Waiting
                  coalesce((array_agg((stats->>'started_at')::timestamptz ORDER BY created_at DESC, id DESC))[1],
                           min(created_at)) AS since
           FROM company_pages WHERE company_id = c.id AND status = 'ok') p ON p.page_id IS NOT NULL
-        WHERE {cooling_sql(FAILURE_KIND, "c.id")} AND (%(names)s = '{{}}' OR c.name_zh = ANY(%(names)s))
+        WHERE {cooling_sql(FAILURE_KIND, "c.id")} AND (%(names)s::text[] = '{{}}' OR c.name_zh = ANY(%(names)s::text[]))
         ORDER BY c.id
         """, {"names": names}).fetchall():
         company_id, since = company["id"], company["since"]
@@ -83,7 +83,7 @@ def run(
     conn, settings: Settings, sources, *, names: list[str] | None = None, publish: bool = True,
     say: Callable[[str], None] = print,
 ) -> int:
-    """看一遍。返回退出码：0 做完了；1 有公司没改成；2 没有凭证、余额用完；3 接口不通，第二晚接着来。"""
+    """看一遍。返回退出码：0 做完了（哪家没改成记在状态里，过几天再试）；2 余额用完；3 接口不通，第二晚接着来。"""
     today = datetime.now(SHANGHAI).date()
     zone = settings.display_timezone
     found = waiting(conn, settings, sources, names or [])
@@ -133,8 +133,8 @@ def run(
         for dollars, how in pool.map(work, jobs):
             changed += how == "changed"
             failed += how == "failed"
-            left += how in ("waiting", "fatal")
-            code = max(code, {"failed": 1, "fatal": 2, "waiting": 3}.get(how, 0))
+            left += how in ("busy", "waiting", "fatal")
+            code = max(code, {"fatal": 2, "waiting": 3}.get(how, 0))
             page_spend.note(settings, dollars, waiting=left, failed=failed, changed=changed)
     say(f"改了 {changed} 家，没改成 {failed} 家，留到下次 {left} 家；"
         f"这个月一共花了 {page_spend.spent(settings):.2f} 美元")
@@ -143,14 +143,14 @@ def run(
 
 def _one(settings: Settings, sources, one: Waiting, fresh: list[dict], *, today: date, publish: bool,
          say: Callable[[str], None]) -> tuple[float, str]:
-    """改一家。返回 (花了多少, changed／same／failed／waiting／fatal)。"""
+    """改一家。返回 (花了多少, changed／same／failed／busy／waiting／fatal)。"""
     name, company_id, zone = one.company["name_zh"], int(one.company["id"]), settings.display_timezone
     if not page_spend.room(settings):
-        return 0.0, "waiting"
+        return 0.0, "busy"
     asker = Asker(settings, lambda text: say(f"  {name}：{text}"))
     with connect(settings) as conn:
         if not claim(conn, "company_page", company_id):
-            return 0.0, "waiting"
+            return 0.0, "busy"
         try:
             row = store.latest(conn, company_id)
             page = refresh.lay_out(row["body"], store.passages(conn, row["cited"], zone))

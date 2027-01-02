@@ -247,6 +247,13 @@ def test_nightly_theses_are_only_updated_a_few_at_a_time():
     assert 'status_ok "外链图片、观点、摘要、论点' not in source
 
 
+def test_nightly_changes_company_pages_after_the_new_passages_are_ready():
+    """改公司页要用今晚补的向量和判断，排在它们后面；夜里只改受影响的几句，不整页重写。"""
+    source = (ROOT / "scripts" / "nightly.sh").read_text(encoding="utf-8")
+    assert re.findall(r"app research-company-page.*", source) == ["app research-company-page --refresh"]
+    order = [source.index(f"app {name}") for name in ("research-embed", "research-views", "research-company-page")]
+    assert order == sorted(order)
+
 
 def test_zsxq_crawler_lives_in_the_repo_without_the_group_id(tmp_path):
     """星球抓取脚本收进仓库（审核 O3）：数据写进 ZSXQ_ARCHIVE 指的目录，不写进仓库；星球 ID 不写死。"""

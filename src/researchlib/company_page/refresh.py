@@ -18,6 +18,7 @@ import copy
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import pairwise
 
 from researchlib.company_page import prompts, store
 from researchlib.company_page.crosscheck import REF, SENTENCE, Numbered, mark, unsound
@@ -27,7 +28,9 @@ from researchlib.company_report.material import block
 from researchlib.llm import REFUSED, LLMError, first_json_object
 
 # 筛的时候一次最多给多少字，每段配页面上几句。
-SIFT_CHARS, NEAREST = 40_000, 6
+SIFT_CHARS, NEAREST = 40_000, 8
+# 一段常讲好几件事：拆成这么长的几截，各找各的最像的句子。整段一个向量，讲得少的那件事找不到它在页面上的那一句。
+PIECE = 200
 # 一份财报、一场电话会最多取几段。
 PER_PAPER = 12
 # 改的时候一次最多给多少字的新资料。再多的分几次，后一次看得见前一次改过的页面。
@@ -110,7 +113,7 @@ class Asked:
 
 def nearest(items: Sequence[dict], lines: Sequence[Line], embed: Callable[[list[str]], list[list[float]]],
             most: int = NEAREST) -> list[tuple[float, list[Line]]]:
-    """每段资料和页面上最像的一句有多近，连同意思最近的几句，照页面的先后排。embed 是本机的向量服务，不花钱。"""
+    """每段资料和页面上最像的一句有多近，连同最像的几句，照页面的先后排。embed 是本机的向量服务，不花钱。"""
     import numpy
 
     if not items or not lines:
@@ -121,8 +124,21 @@ def nearest(items: Sequence[dict], lines: Sequence[Line], embed: Callable[[list[
                              dtype="float32")
         return made / numpy.linalg.norm(made, axis=1, keepdims=True)
 
-    close = vectors([one["text"][:1500] for one in items]) @ vectors([bare(one.text) for one in lines]).T
+    cut = [_pieces(one["text"]) for one in items]
+    near = vectors([piece for pieces in cut for piece in pieces]) @ vectors([bare(one.text) for one in lines]).T
+    ends = numpy.cumsum([0, *map(len, cut)])
+    close = [near[start:end].max(axis=0) for start, end in pairwise(ends)]
     return [(float(row.max()), [lines[at] for at in sorted((-row).argsort()[:most])]) for row in close]
+
+
+def _pieces(text: str) -> list[str]:
+    """照句子拆成 PIECE 字上下的几截。"""
+    out = [""]
+    for one in SENTENCE.findall(text):
+        if out[-1] and len(out[-1]) + len(one) > PIECE:
+            out.append("")
+        out[-1] += one
+    return [one for one in out if one.strip()] or [text]
 
 
 def pair(company: str, items: Sequence[dict], lines: Sequence[Line], embed) -> list[Asked]:
@@ -153,7 +169,7 @@ def batches(asked: Sequence[Asked], limit: int = SIFT_CHARS) -> list[list[Asked]
 
 
 def sift(ask: Callable[..., str], asked: Sequence[Asked]) -> dict[int, dict]:
-    """{第几段: {"kind", "what"}}，只有讲了页面上没有的。"""
+    """{第几段: {"kind"}}，只有讲了页面上没有的。"""
     found: dict[int, dict] = {}
     at = 0
     for part in batches(asked):
@@ -182,7 +198,7 @@ def sift(ask: Callable[..., str], asked: Sequence[Asked]) -> dict[int, dict]:
         for raw in (data.get("new") or []) if isinstance(data, Mapping) else []:
             number = raw.get("n") if isinstance(raw, Mapping) else None
             if type(number) is int and 1 <= number <= len(part):
-                found[at + number - 1] = {"kind": str(raw.get("kind") or ""), "what": str(raw.get("what") or "")}
+                found[at + number - 1] = {"kind": str(raw.get("kind") or "")}
         at += len(part)
     return found
 
@@ -194,7 +210,7 @@ def amend(ask: Callable[..., str], name: str, page: Page, fresh: Sequence[dict],
           by_hand: Collection[str] = (), authors: Mapping[str, int] | None = None) -> dict:
     """照几段新资料改页面，改在 page 上。返回 {"applied", "refused", "left"}。
 
-    fresh 是筛出来的几段（news 的样子，另有 what）；by_hand 是手工和原文对过的句子；
+    fresh 是筛出来的几段（news 的样子）；by_hand 是手工和原文对过的句子；
     left 是模型说没用上的几段和为什么；authors 是写得够多、可以进「作者观点」的作者 → 几篇。"""
     applied, refused, left = [], [], []
     for part in _parts(fresh):
@@ -254,9 +270,7 @@ def _edits(
     others = "、".join(f"{author}（{many} 篇）" for author, many in authors.items()
                       if author not in voices and len(voices) < MOST_VOICES
                       and any(item["author"] == author for item in fresh.values())) or "没有"
-    news = "\n\n".join(
-        block({**item, "n": n}, context=False) + (f"\n（筛的人说：{item['what']}）" if item.get("what") else "")
-        for n, item in fresh.items())
+    news = "\n\n".join(block({**item, "n": n}, context=False) for n, item in fresh.items())
     reply = ask("amend", [
         {"role": "system", "content": prompts.AMEND.format(name=name, today=today.isoformat())},
         {"role": "user", "content": "\n\n".join([
@@ -318,7 +332,16 @@ def check(op: Mapping, page: Page, table: str) -> str:
         return "凭的不是这位作者的文章"
     around = "" if op["slot"] is None else page.texts[op["slot"]]
     cited = [int(n) for n in REF.findall(op["old"])]
+    gone = set(cited) - {int(n) for n in REF.findall(op["new"])}
+    if gone and max(_day(items.get(n)) for n in gone) > max(_day(items[n]) for n in op["by"]):
+        return "拿旧资料换掉了更新的说法"
     return unsound({**op, "kind": "新资料", "cited": cited}, items, table, around)
+
+
+def _day(item: Mapping | None) -> str:
+    """哪天的，没有日期是空的。"""
+    day = str((item or {}).get("date") or "")
+    return day if day[:1].isdigit() else ""
 
 
 # —— 三、复核 ——
@@ -377,6 +400,8 @@ def put(page: Page, ops: Sequence[dict]) -> tuple[list[dict], list[dict]]:
     paragraphs: list[dict] = []
     for op in ops:
         op["articles"] = sorted({page.numbered.items[n]["article_id"] for n in op["by"]})
+        # 编号放上去以后会重排，凭的是哪几段另记一份，事后好核。
+        op["from"] = [f"{one['article_id']}#{one['ord']}" for one in (page.numbered.items[n] for n in op["by"])]
         if op["do"] in ("换", "接"):
             text = page.texts[op["slot"]]
             first, last = page.lines[op["s"] - 1].text, page.lines[op["to"] - 1].text

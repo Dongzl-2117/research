@@ -1,5 +1,5 @@
 #!/bin/bash
-# 夜间补齐：Stratechery 抓取、Stratechery 发布时刻、外链图片、中英对照重签、旧文章重切、观点、摘要、段落打分、论点各补一批，可选图片文字（OCR）。每一步有篇数上限，
+# 夜间补齐：Stratechery 抓取、Stratechery 发布时刻、外链图片、中英对照重签、旧文章重切、观点、摘要、段落打分、论点、公司页各补一批，可选图片文字（OCR）。每一步有篇数上限，
 # 观点和摘要还有时间上限，跑不完的下一晚接着补。白天和部署时都不跑。
 # 识图紧跟在外链图片后面：当天的截图帖先识出字，向量、观点、摘要第一遍就读得到。
 # 某一步失败不影响后面的步骤；结果写进 data/status/nightly.json，有步骤失败或两天没跑成时 docker compose exec app research-status 会报出来。
@@ -8,6 +8,7 @@
 #   VIEWS_LIMIT=200 DIGEST_LIMIT=200 MINUTES=300 scripts/nightly.sh
 #   NIGHTLY_OCR=1 scripts/nightly.sh        # 在 app 容器里走站内 LLM 识图（默认 Grok）
 #   THESES_LIMIT=0 scripts/nightly.sh       # 不更新公司页的主要论点
+#   PAGES_REFRESH=0 scripts/nightly.sh      # 新资料进来不改公司页
 set -Euo pipefail
 
 REPO="${REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -23,6 +24,9 @@ CLEAN_LIMIT="${CLEAN_LIMIT:-300}"
 # 公司页「主要论点」：上次归完满四周、又多了三条以上新判断的公司，把新判断并进去，没变的不动。每晚最多这么多家，
 # 一个月最多花 1 美元（researchlib/theses_spend.py）。设 0 不更新。
 THESES_LIMIT="${THESES_LIMIT:-3}"
+# 新进来的文章、财报里有页面上没有的，公司页改那几句（research-company-page --refresh）。没有新资料不调模型。
+# 每月花费的上限在 researchlib/company_page/page_spend.py。设 0 不改。
+PAGES_REFRESH="${PAGES_REFRESH:-1}"
 # 段落讲没讲生意的分（检索排序用）：每晚最多打这么多篇。新文章一晚几十篇、几分钱；全库 11-18 打过一遍，
 # 失败冷却到期的长文也由这一步补，一篇几千块的飞书长文约 0.6 美元。设 0 不打。
 MECHANISM_LIMIT="${MECHANISM_LIMIT:-200}"
@@ -118,6 +122,10 @@ fi
 if [ "$THESES_LIMIT" -gt 0 ] 2>/dev/null; then
   step "论点" compose_exec app research-theses --refresh --limit "$THESES_LIMIT"
 fi
+# 排在向量、观点后面：找哪几段讲到这家公司、跟页面上哪几句像，要用今晚刚补的向量和判断。
+if [ "$PAGES_REFRESH" = "1" ]; then
+  step "公司页" compose_exec app research-company-page --refresh
+fi
 # 新译好的 Stratechery 文章，判断底下的英文原话从译文里配上那一句中文。不调模型，几秒钟。
 step "原话配中文" compose_exec app research-quote-chinese
 # 文章里整段引来的话是谁的。不调模型，几秒钟。
@@ -134,5 +142,6 @@ parts="${parts}、中英对照重签"
 parts="${parts}、语义向量、观点、摘要"
 [ "$MECHANISM_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、段落打分"
 [ "$THESES_LIMIT" -gt 0 ] 2>/dev/null && parts="${parts}、论点"
+[ "$PAGES_REFRESH" = "1" ] && parts="${parts}、公司页"
 parts="${parts}、原话配中文、引来的话"
 status_ok "${parts}${summaries}"

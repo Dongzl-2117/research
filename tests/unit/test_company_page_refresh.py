@@ -36,7 +36,7 @@ WON = {"do": "换", "s": 4, "to": 4, "by": [3], "quote": "法院判甲胜诉", "
        "new": "乙公司 2026 年 3 月起诉了甲，12 月 30 日法院判甲胜诉[2][3]。"}
 
 
-def _amend(*edits, again=None, **options):
+def _amend(*edits, again=None, news=NEWS, **options):
     asked = []
 
     def ask(step, messages, *, json_object):
@@ -47,7 +47,7 @@ def _amend(*edits, again=None, **options):
         return json.dumps({"all": [{"e": n, **one} for n, one in given.items()]})
 
     page = refresh.lay_out(_body(), SOURCES)
-    done = refresh.amend(ask, "甲", page, [NEWS], today=TODAY, **options)
+    done = refresh.amend(ask, "甲", page, [news], today=TODAY, **options)
     store.check(page.body)
     return done, page.body["sections"], asked
 
@@ -110,9 +110,9 @@ def _asked(*texts):
 def test_only_what_is_new_is_passed_on():
     def ask(step, messages, *, json_object):
         assert step == "sift" and "N2 李四" in messages[1]["content"]
-        return json.dumps({"new": [{"n": 2, "kind": "新事", "what": "开到一千座"}, {"n": 7}]})
+        return json.dumps({"new": [{"n": 2, "kind": "新事"}, {"n": 7}]})
 
-    assert refresh.sift(ask, _asked("旧事", "新事")) == {1: {"kind": "新事", "what": "开到一千座"}}
+    assert refresh.sift(ask, _asked("旧事", "新事")) == {1: {"kind": "新事"}}
 
 
 def test_a_passage_the_service_refuses_costs_only_itself():
@@ -135,3 +135,24 @@ def test_a_long_report_gives_only_its_nearest_passages(monkeypatch):
         return [[1.0, 0.0] if "仓库" in one else [0.1, 1.0] for one in texts]
 
     assert [one.item["text"] for one in refresh.pair("甲", items, lines, embed)] == ["仓库又近了", "收入多了"]
+
+
+def test_each_point_of_a_passage_finds_its_own_sentence():
+    """一段讲两件事，两件在页面上各有一句，都要配上；整段一个向量只找得到一句。"""
+    lines = [refresh.Line(0, "护城河", "仓库离顾客近。"), refresh.Line(1, "管理层", "王小明管人。"),
+             refresh.Line(2, "估值", "不贵。")]
+    text = "仓库又近了。" + "仓" * 190 + "。王小明走了。"
+
+    def embed(texts):
+        return [[float(one.count("仓")), float(one.count("王") * 9), 0.1] for one in texts]
+
+    (close, near), = refresh.nearest([{**NEWS, "text": text}], lines, embed, most=2)
+    assert [one.label for one in near] == ["护城河", "管理层"] and close > 0.99
+
+
+def test_older_material_never_replaces_a_newer_sentence():
+    """旧报道说「接近尾声」，页面引的是后来的结果：旧的只能补充，不能换掉它。"""
+    old = {**NEWS, "date": "2019-08-01"}
+    done, sections, _ = _amend({**WON, "new": "2026 年 3 月起诉，12 月 30 日法院判甲胜诉[3]。"}, news=old)
+    assert "更新的说法" in done["refused"][0]["refused"] and sections == _body()["sections"]
+    assert _amend(WON, news=old)[0]["applied"]
