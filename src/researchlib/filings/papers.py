@@ -361,7 +361,7 @@ KINDS = {kind.name: kind for kind in (
     # A 股、美股的财报收的就是年报。
     Kind(ANNUAL, 2, lambda company: company.market == "hk", find_annual, annual.convert, annual.lead,
          fresh=annual.fresh),
-    Kind(CASH, 1, lambda company: company.market == "hk", find_cash, cash_book.convert, lambda body: ""),
+    Kind(CASH, 2, lambda company: company.market == "hk", find_cash, cash_book.convert, lambda body: ""),
     Kind(PROSPECTUS, 3, lambda company: company.market == "hk", find_prospectus,
          prospectus.convert, prospectus.lead, once=True),
     Kind(UPDATE, 2, lambda company: company.market in ("hk", "cn"), find_updates, _convert_update, updates.lead,

@@ -126,6 +126,17 @@ def test_brackets_read_as_printed_when_the_pages_turn_from_the_right(direction):
         document.close()
 
 
+def test_income_from_investing_among_the_adjustments_does_not_open_the_next_part():
+    """「投资活动的其他收入」是算经营现金流时减掉的一项，后面还是经营活动。"""
+    assert cash_book._moved("投资活动的其他收入", 0) == cash_book._moved("投资活动收益", 0) == 0
+    assert cash_book._moved("投资活动所用现金流量", 0) == cash_book._moved("投资活动：", 0) == 1
+
+
+def test_a_statement_that_names_no_currency_takes_the_one_the_report_is_shown_in():
+    pages = ["深股通每日成交额（人民币十亿元）" * 9, "除另有注明外，综合财务报表以港元列示。"]
+    assert cash_book._usual(pages) == "HKD" and cash_book._usual(pages[:1]) == ""
+
+
 def test_a_report_without_the_statement_is_refused():
     with pytest.raises(NotWanted):
         cash_book.convert(_pdf("L2R"))

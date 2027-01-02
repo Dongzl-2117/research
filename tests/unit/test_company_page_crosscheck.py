@@ -163,10 +163,10 @@ def test_the_prompts_can_be_filled_in():
         assert "甲" in prompt.format(name="甲", today="2027-01-02")
 
 
-def test_passages_beside_the_cited_one_are_found_first():
-    """写的时候连上下文一起看，话在隔壁那一段也标成这一段；只给引的那一段看，会把对的话改坏。"""
+def test_passages_beside_the_cited_one_are_always_given():
+    """写的时候连上下文一起看，话可能就在隔壁那一段，那一段主要讲别的也给；只给引的那一段看，会把对的话改坏。"""
     places = [(1, 3), (1, 4), (1, 5), (1, 9), (2, 0), (3, 0), (4, 0)]
-    near = numpy.array([0.9, 0.6, 0.55, 0.8, 0.95, 0.9, 0.3])
+    near = numpy.array([0.9, 0.6, 0.1, 0.8, 0.95, 0.9, 0.3])
     days = ["2024-01-01"] * 7
     found = material._elsewhere("老板说顾虑太多", {(1, 4)}, "2024-01-01", near, places, days, set(), {})
     assert found == [(1, 3), (1, 5), (2, 0), (3, 0)]

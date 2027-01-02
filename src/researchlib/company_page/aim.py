@@ -16,8 +16,9 @@ from collections.abc import Callable, Mapping
 from researchlib.company_page.crosscheck import REF, SENTENCE, Key, Numbered, mark, slots
 
 BESIDE = 2  # 前后看几段
-# 隔壁那一段要写着这句话的这么多，还要比标着的这一段多这么多。
-ENOUGH, BETTER = 0.4, 0.25
+# 隔壁那一段要写着这句话的这么多，还要比标着的这一段多这么多。标着的这一段已经写着 HELD 这么多的不动：财报里挨着的两段
+# 常用一样的词讲两件事（新房、存量房的交易额）。
+ENOUGH, BETTER, HELD = 0.4, 0.25, 0.55
 _RUN = re.compile(r"(?:\[\d{1,4}\])+")
 # 几段（文章, 块号） → 每一段连同前后 BESIDE 段。
 Beside = Callable[[set[Key]], dict[Key, dict]]
@@ -46,7 +47,8 @@ def aim(body: Mapping, sources: Mapping[str, dict], beside: Beside) -> tuple[dic
         found = [(fits(said, key), key) for step in range(-BESIDE, BESIDE + 1)
                  if step and (key := (at[0], at[1] + step)) in near]
         score, key = max(found, default=(0.0, at))
-        if score < ENOUGH or score - fits(said, at) < BETTER or key in others:
+        has = fits(said, at)
+        if score < ENOUGH or has >= HELD or score - has < BETTER or key in others:
             return number
         if (moved := numbered.found(near[key])) is None:
             return number

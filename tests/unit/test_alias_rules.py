@@ -202,7 +202,8 @@ def test_short_chinese_names_inside_other_words_are_not_companies():
 @pytest.mark.parametrize(("company", "title"), [
     ("华为", "华为靠什么卖车"), ("三星电子", "三星的存储周期"), ("荣耀", "荣耀手机的渠道"),
     ("荣耀", "荣耀前 CEO 赵明谈手机"),
-    ("蚂蚁集团", "蚂蚁集团的医疗生意"), ("地平线", "地平线机器人上市"), ("Arm", "Arm Launches Its Own CPU"),
+    ("蚂蚁集团", "蚂蚁集团的医疗生意"), ("地平线", "地平线机器人上市"),
+    ("地平线", "地平线现金流量表（2025年）"), ("Arm", "Arm Launches Its Own CPU"),
     ("Stripe", "An Interview with Stripe"), ("SHEIN", "希音的小单快返"),
     ("微博", "微博的广告收入"), ("美光科技", "美光的周期"),
     ("吉利汽车", "吉利的多品牌"), ("蜜雪冰城", "蜜雪的供应链"),
