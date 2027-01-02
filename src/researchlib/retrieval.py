@@ -3662,16 +3662,20 @@ def _companies_asked(query: Query) -> list[int]:
 def _near_keys(conn, kind: str, literal: str, query: Query, scope: Scope, pool: int, company_ids: list[int], *,
                model: str, official: frozenset[str]) -> dict[tuple[int, int], float]:
     written, *filed = _filed_lately(conn, query, scope, _apart(scope, official))
-    sims = _vector_keys(conn, kind, literal, written, pool, company_ids=company_ids or None, model=model,
-                        official=official)
-    if company_ids:
-        near = _vector_keys(conn, kind, literal, written, VECTOR_OPEN_POOL, model=model, official=official)
-        for key, sim in near.items():
-            sims.setdefault(key, sim)
-    for part in filed:
-        # 点了公司就只看这家自己的财报：别家财报里同一节写得几乎一样。
-        sims.update(_vector_keys(conn, kind, literal, part, pool // FILED_NEIGHBOURS, company_ids=company_ids or None,
-                                 model=model, official=official))
+
+    def look(other, within: Scope, most: int, companies: list[int] | None = None):
+        return _vector_keys(other, kind, literal, within, most, company_ids=companies, model=model, official=official)
+
+    # 几处谁也不等谁，同时找。点了公司就只看这家自己的财报：别家财报里同一节写得几乎一样。
+    asked = company_ids or None
+    reports = [beside(conn, partial(look, within=part, most=pool // FILED_NEIGHBOURS, companies=asked))
+               for part in filed]
+    unnamed = beside(conn, partial(look, within=written, most=VECTOR_OPEN_POOL)) if asked else dict
+    sims = look(conn, written, pool, asked)
+    for key, sim in unnamed().items():
+        sims.setdefault(key, sim)
+    for report in reports:
+        sims.update(report())
     return sims
 
 
