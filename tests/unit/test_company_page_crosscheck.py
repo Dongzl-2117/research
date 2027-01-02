@@ -6,7 +6,7 @@ from datetime import date
 import numpy
 import pytest
 
-from researchlib.company_page import crosscheck, material, prompts
+from researchlib.company_page import crosscheck, material, prompts, store
 from researchlib.llm import REFUSED, LLMError
 
 TODAY = date(2027, 1, 2)
@@ -63,6 +63,8 @@ def test_what_came_of_it_is_found_elsewhere_and_added():
     ({"new": "2026 年 11 月法院判甲胜诉。"}, "没标出处"),
     ({"new": "2026 年 11 月法院判甲胜诉，赔了 35 亿元[1][3]。"}, "没写怎么算"),
     ({"new": "2025 年法院判甲胜诉[1][3]。"}, "年份"),
+    ({"kind": "说满了", "new": "乙公司 2024 年 3 月起诉了甲，案子当时还没有判；2026 年 11 月，"
+                               "法院判甲胜诉，乙公司的起诉被驳回[1][3]。"}, "长了一倍"),
 ])
 def test_a_change_that_cannot_be_shown_is_not_made(change, why):
     done, paras, asked = _check(LAWSUIT, ORDER, found={1: {**WON, **change}})
@@ -151,10 +153,32 @@ def test_a_full_stop_inside_quotation_marks_does_not_end_the_sentence():
         "他说「先做大。利润以后再说。」，大家都同意[1]。", "第二年就赚钱了[2]。"]
 
 
-def test_only_the_part_of_a_long_passage_that_tells_it_is_shown():
-    item = {"text": "天气很好。" * 200 + "法院判甲胜诉，乙的起诉被驳回。" + "门店很多。" * 200}
-    shown = crosscheck._clipped(item, 100, ["乙起诉甲"])["text"]
-    assert "乙的起诉被驳回" in shown and len(shown) <= 100
+def test_a_long_passage_is_shown_to_its_last_line(monkeypatch):
+    """财报一段常有一千二三百字，原因写在最后一句；只给开头，模型会说资料里没写，把对的句子改掉。"""
+    long = {**SOURCES["/articles/2?chunk=3"], "text": "费用的构成写了很多行。" * 130 + "每单亏 0.34 元。"}
+    monkeypatch.setitem(SOURCES, "/articles/2?chunk=3", long)
+    _, _, asked = _check(ORDER)
+    assert long["text"] in asked[0][1]
+
+
+def test_a_sentence_mended_by_hand_keeps_its_figures_but_not_its_ending():
+    """手工和原文对过的一句，数和说法不再动；后来有了结果照样补。"""
+    wrong = {"kind": "数对不上", "by": [2], "quote": "每单亏 0.34 元", "why": "算错了", "calc": "4.13-3.86=0.27",
+             "new": "一单还亏 0.27 元[2]。"}
+
+    def ask(step, messages, *, json_object):
+        if step == "check":
+            return json.dumps({"all": [{"s": 1, "bad": WON}, {"s": 2, "bad": wrong}]})
+        return json.dumps({"all": [{"s": n, "ok": True} for n in range(1, 3)]})
+
+    def done(by_hand):
+        return crosscheck.check(ask, "甲", _body(LAWSUIT, ORDER), SOURCES, lambda texts, cited: [[LATER], []],
+                                today=TODAY, by_hand=by_hand)
+
+    assert len(done(())["applied"]) == 2
+    kept = done({store.plain(LAWSUIT), store.plain(ORDER)})
+    assert [one["kind"] for one in kept["applied"]] == ["后来有结果"]
+    assert [one["refused"] for one in kept["refused"]] == ["手工改过的一句"]
 
 
 def test_a_passage_the_service_refuses_costs_only_its_own_sentence():
@@ -178,4 +202,12 @@ def test_passages_beside_the_cited_one_are_always_given():
     near = numpy.array([0.9, 0.6, 0.1, 0.8, 0.95, 0.9, 0.3])
     days = ["2024-01-01"] * 7
     found = material._elsewhere("老板说顾虑太多", {(1, 4)}, "2024-01-01", near, places, days, set(), {})
-    assert found == [(1, 3), (1, 5), (2, 0), (3, 0)]
+    assert found == [(1, 3), (1, 5), (1, 9), (2, 0), (3, 0)]
+
+
+def test_the_same_report_is_searched_however_far_it_reads():
+    """英文财报和中文句子按意思离得远，也要给出同一份里最像的三段。"""
+    places = [(1, at) for at in range(9)] + [(2, 0)]
+    near = numpy.array([0.1, 0.2, 0.3, 0.45, 0.1, 0.1, 0.1, 0.3, 0.4, 0.3])
+    found = material._elsewhere("费用升了", {(1, 5)}, "2024-01-01", near, places, ["2024-01-01"] * 10, {1}, {})
+    assert found[:2] == [(1, 4), (1, 6)] and found[2:4] == [(1, 3), (1, 8)] and len(found) == 5

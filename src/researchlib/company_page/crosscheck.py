@@ -3,9 +3,12 @@
 逐块写、逐块核（report.verify）只看引到的那几段。作者自己算错的数、只写了开头的官司、旧文章里的情形，引到的那一段确实那么
 说，都放过去了：2027-01-02 手工查出 42 处，一处也没拦住。能证明它错的那一段多半就在库里，写的时候没看见。
 
-一句话找五样：引的那一段前后挨着的、这家公司的财报和公告、写着同一年的财报、比引的资料新的、别的作者讲的，按意思近不近挑（``finder``）。模型报出来的，
-程序先核引语、编号和数，再让模型复核一遍改得对不对，两关都过了才换；程序没核过的，复核时有一次机会改好。写新页面时最后做一遍；已经摆着的用
-research-company-page --check。
+一句话找六样：引的那一段前后挨着的、同一篇里讲得最像的、这家公司的财报和公告、写着同一年的财报、比引的资料新的、
+别的作者讲的，按意思近不近挑（``finder``）。每一段整段给：原来引的只给开头 1,100 个字，英文财报的段落常有一千二三，
+要紧的原因写在最后一句，模型没看见就说「资料里没有」，把对的句子改掉了（2027-01-02 核 17 家，改坏的 23 句多半是这样）。
+
+模型报出来的，程序先核引语、编号和数，再让模型复核一遍改得对不对，两关都过了才换；程序没核过的，复核时有一次机会改好。
+写新页面时最后做一遍；已经摆着的用 research-company-page --check。
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ import ast
 import copy
 import operator
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -26,8 +29,9 @@ from researchlib.llm import REFUSED, LLMError, first_json_object
 
 TOGETHER = 8  # 一次最多核几句。一段不拆开
 RECHECK_TOGETHER = 10
-CLIP = 1100  # 引的那一段给这么多字
-ASIDE = 520  # 别处找来的，只给讲得最像的那一截
+LONGER = 2  # 改一处错，改完比原句长过这么多倍，是把资料里的数堆上去了。补后来的结果不算
+# 手工和原文对过的句子，这几样不再动；后来有了结果、情形变了照样补。
+SETTLED = ("数对不上", "说满了", "打架")
 RECENT = timedelta(days=730)  # 这么近的资料，情形没变就不补年份
 # 一句话：引号里的句号不算完。
 SENTENCE = re.compile(r"(?:「[^」]*+」|[^。！？；「])++(?:[。！？；](?:\u2060?\[\d{1,4}\])*+|$)")
@@ -109,9 +113,11 @@ def sentences(text: str, at: int) -> list[Sentence]:
 
 def check(
     ask: Callable[..., str], name: str, body: Mapping, sources: Mapping[str, dict], find: Finder, *,
-    today: date, table: str = "",
+    today: date, table: str = "", by_hand: Collection[str] = (),
 ) -> dict:
-    """核好、改好的一份。返回 {"body", "asked", "applied", "refused"}。sources 是正文里的地址 → 引的那一段。"""
+    """核好、改好的一份。返回 {"body", "asked", "applied", "refused"}。sources 是正文里的地址 → 引的那一段。
+
+    by_hand 是手工改过的句子（edit.by_hand），SETTLED 那几样不动它们。"""
     body = copy.deepcopy(dict(body))
     numbered = Numbered()
     places = list(slots(body))
@@ -123,6 +129,9 @@ def check(
         one.near = [number for item in found if (number := numbered.found(item)) is not None]
     fixes = [fix for fixes in report._parallel(
         lambda part: _look(ask, name, part, texts, numbered.items, today, table), batches(every)) for fix in fixes]
+    for fix in fixes:
+        if fix["kind"] in SETTLED and store.plain(REF.sub("", fix["old"])) in by_hand:
+            fix["refused"] = "手工改过的一句"
     sound = [fix for fix in fixes if not fix.get("refused")]
     parts = [sound[at:at + RECHECK_TOGETHER] for at in range(0, len(sound), RECHECK_TOGETHER)]
     report._parallel(lambda part: _again(ask, name, part, texts, numbered.items, today, table), parts)
@@ -202,19 +211,15 @@ def _again(ask, name: str, part: list[dict], texts: list[str], items: Mapping[in
            table: str) -> None:
     """复核一遍：不该换的记上 refused，没改好的换成复核时写的。"""
     lines, used = [], []
-    near: dict[int, list[str]] = {}
     for number, fix in enumerate(part, 1):
         used += [*fix["cited"], *fix["by"], *map(int, REF.findall(fix["new"]))]
-        for n in fix["near"]:
-            near.setdefault(n, []).append(REF.sub("", fix["old"]))
         lines.append("\n".join([
             f"S{number}", f"  所在的一段：{REF.sub('', texts[fix['at']])}", f"  原句：{fix['old']}",
             f"  改成：{fix['new']}",
             f"  毛病：{fix['kind']}。{fix['why']}", f"  凭这一句：「{fix['quote']}」{_marks(fix['by'])}",
             *([f"  程序没核过：{fix['flaw']}"] if fix.get("flaw") else [])]))
-    whole = [_clipped(items[n], CLIP) for n in dict.fromkeys(used) if n in items]
-    shown = "资料\n\n" + "\n\n".join(block(one, context=False) for one in [
-        *whole, *(_clipped(items[n], ASIDE, said) for n, said in near.items() if n not in used)])
+    used += [n for fix in part for n in fix["near"]]
+    shown = "资料\n\n" + "\n\n".join(block(items[n], context=False) for n in dict.fromkeys(used) if n in items)
     try:
         reply = ask("recheck", [
             {"role": "system", "content": prompts.RECHECK.format(name=name, today=today.isoformat())},
@@ -266,35 +271,9 @@ def _answers(reply: str) -> list[dict]:
 
 
 def _shown(part: list[Sentence], items: Mapping[int, dict]) -> str:
-    """这几句引的和找来的资料。引的整段给，别处找来的只给最像的一截。"""
-    cited = dict.fromkeys(n for one in part for n in one.cited if n in items)
-    near: dict[int, list[str]] = {}
-    for one in part:
-        for n in one.near:
-            if n not in cited:
-                near.setdefault(n, []).append(one.bare)
-    shown = [_clipped(items[n], CLIP) for n in cited]
-    shown += [_clipped(items[n], ASIDE, said) for n, said in near.items()]
-    return "资料\n\n" + "\n\n".join(block(one, context=False) for one in shown)
-
-
-def _clipped(item: Mapping, most: int, said: Iterable[str] = ()) -> dict:
-    """太长的只留一截：和 said 这几句用字最像的那几行，前后连着。"""
-    text = item["text"]
-    if len(text) <= most:
-        return dict(item)
-    pairs = {one[at:at + 2] for one in said for at in range(len(one) - 1)}
-    lines = [one for one in re.split(r"(?<=[。！？；\n])", text) if one.strip()]
-    worth = [sum(line[at:at + 2] in pairs for at in range(len(line) - 1)) for line in lines]
-    best, chosen = -1, text[:most]
-    for first in range(len(lines)):
-        size = score = 0
-        last = first
-        while last < len(lines) and (size + len(lines[last]) <= most or last == first):
-            size, score, last = size + len(lines[last]), score + worth[last], last + 1
-        if score > best:
-            best, chosen = score, "".join(lines[first:last])[:most]
-    return {**item, "text": chosen}
+    """这几句引的和找来的资料，都整段给。"""
+    numbers = dict.fromkeys([*(n for one in part for n in one.cited), *(n for one in part for n in one.near)])
+    return "资料\n\n" + "\n\n".join(block(items[n], context=False) for n in numbers if n in items)
 
 
 def _squash(text: str) -> str:
@@ -320,6 +299,8 @@ def _unsound(fix: Mapping, items: Mapping[int, dict], table: str, paragraph: str
         return "没标出处，或者编号不在资料里"
     if REF.sub("", new) == REF.sub("", old):
         return "没有改"
+    if fix["kind"] in SETTLED and len(REF.sub("", new)) > LONGER * len(REF.sub("", old)):
+        return "比原句长了一倍多，只改错的那一处"
     used = [items[n] for n in dict.fromkeys([*numbers, *fix["cited"], *fix["by"]]) if n in items]
     proof = "\n".join([table, paragraph, *(one["text"] for one in used)])
     if _squash(fix["quote"]) not in _squash(proof):

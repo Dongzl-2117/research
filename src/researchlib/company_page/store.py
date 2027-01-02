@@ -202,6 +202,11 @@ def get(conn, page_id: int) -> dict | None:
     return conn.execute("SELECT * FROM company_pages WHERE id = %s", (page_id,)).fetchone()
 
 
+def plain(text: str) -> str:
+    """一句话去掉出处和空格，用来比两份页面上是不是同一句。"""
+    return re.sub(r"[\s\u2060]", "", LINK.sub(r"\1", text))
+
+
 def set_status(conn, page_id: int, status: str) -> bool:
     if status not in STATUSES:
         raise ValueError(f"status 只能是 {'、'.join(STATUSES)}")

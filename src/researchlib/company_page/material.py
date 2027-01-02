@@ -28,9 +28,10 @@ ONE_FILING_CHARS = 70_000
 FILING_CHARS = 110_000
 # 精选文章的候选：多长的文章，每个来源取几篇，一共几篇。
 PICK_CHARS, PICK_PER_SOURCE, PICK_LIMIT = 1000, 30, 90
-# 核一句话时在库里找几段：财报和公告、写着同一年的财报、比引的资料新的、别的作者讲的。意思差得太远的不要。
+# 核一句话时在库里找几段：引的那一篇里讲得最像的（离得多远都要：美股财报是英文，和中文句子按意思算总是远）、财报和公告、
+# 写着同一年的财报、比引的资料新的、别的作者讲的。后四样意思差得太远的不要。
 # 引的那一段的前一段、后一段另外都给：写的时候连上下文一起看，话可能就在那里，哪怕那一段主要讲的是别的。
-ELSEWHERE = {"filed": 2, "same_year": 2, "newer": 3, "others": 2}
+ELSEWHERE = {"same": 3, "filed": 2, "same_year": 2, "newer": 3, "others": 2}
 NEAR_ENOUGH = 0.5
 _ITEMS = {"revenue": "营业收入", "gross": "毛利", "net": "净利润", "cash": "经营现金流", "capex": "资本开支"}
 
@@ -250,17 +251,19 @@ def _elsewhere(text: str, known: set[Key], newest: str, near, places, days, offi
     found = [key for article, ord_ in sorted(known) for step in (-1, 1)
              if (key := (article, ord_ + step)) in held and key not in known]
     found = list(dict.fromkeys(found))
+    cited = {article for article, _ in known}
     groups = {
+        "same": lambda at: places[at][0] in cited,
         "filed": lambda at: places[at][0] in official,
         "same_year": lambda at: bool(years & {ends.get(places[at][0]), ends.get(places[at][0], 0) - 1}),
         "newer": lambda at: days[at] > newest,
         "others": lambda at: places[at][0] not in official,
     }
-    order = [int(at) for at in (-near).argsort()[:4000] if near[at] >= NEAR_ENOUGH]
+    ranked = (-near).argsort()
     for name, fits in groups.items():
         left = ELSEWHERE[name]
-        for at in order:
-            if not left:
+        for at in ranked:
+            if not left or name != "same" and near[at] < NEAR_ENOUGH:
                 break
             if places[at] not in known and places[at] not in found and fits(at):
                 found.append(places[at])
