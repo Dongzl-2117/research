@@ -83,6 +83,27 @@ async def _get(app, path: str, headers: list[tuple[bytes, bytes]]) -> tuple[int,
     return status, body
 
 
+def _tries(count: int, tries: list[str]) -> None:
+    """最慢的几条 SQL 换几种设置各跑两遍取快的。每一种都在自己的事务里改，跑完就撤回，不留下任何改动。"""
+    from researchlib import db
+    from researchlib.config import Settings
+
+    slowest = sorted(ASKED, key=lambda one: -one[0])[:count]
+    rows: list[list[float]] = [[] for _ in slowest]
+    for change in ["", *tries]:
+        with db.connect(Settings.from_env()) as conn:
+            if change:
+                conn.execute(change)
+            for (_took, _caller, query, params), times in zip(slowest, rows, strict=True):
+                plans = [conn.execute("EXPLAIN (ANALYZE) " + query, params).fetchall() for _ in range(2)]
+                times.append(min(float(plan[-1]["QUERY PLAN"].split()[2]) for plan in plans))
+            conn.rollback()
+    print("    改设置以后各要几毫秒：原样 | " + " | ".join(tries))
+    for (_took, caller, _query, _params), times in zip(slowest, rows, strict=True):
+        print("    " + "".join(f"{ms:8.1f}" for ms in times) + f"  {caller}")
+    print("    " + "".join(f"{sum(each):8.1f}" for each in zip(*rows, strict=True)) + "  合计")
+
+
 def _plans(count: int) -> None:
     from researchlib import db
     from researchlib.config import Settings
@@ -102,6 +123,8 @@ def main() -> None:
     parser.add_argument("--sql", type=int, default=6)
     parser.add_argument("--python", type=int, default=0)
     parser.add_argument("--plans", type=int, default=0)
+    parser.add_argument("--try", dest="tries", action="append", default=[], metavar="SQL",
+                        help="最慢的 --plans 条 SQL，先执行这一句再跑一遍比用时，跑完撤回；可以写几次")
     parser.add_argument("--digest", action="store_true")
     args = parser.parse_args()
 
@@ -138,7 +161,9 @@ def main() -> None:
             busiest = sorted(split[middle].items(), key=lambda item: -item[1][1])
             for name, (count, ms) in [item for item in busiest if item[0] != "（连库）"][: args.sql]:
                 print(f"    {ms:7.1f}  {count:4d} 次  {name}")
-            if args.plans:
+            if args.tries:
+                _tries(args.plans or 12, args.tries)
+            elif args.plans:
                 _plans(args.plans)
             if args.python:
                 profile = cProfile.Profile()
