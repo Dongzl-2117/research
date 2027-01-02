@@ -125,10 +125,9 @@ from researchlib.filings.topic import (
 from researchlib.financial_evidence import numeric_signature
 from researchlib.mentions import (
     CompanyMatcher,
+    Exclusion,
+    NameFinder,
     company_rules,
-    compile_exclude,
-    excluded_ranges,
-    inside,
     iter_alias_specs,
     load_company_rows,
     title_subject,
@@ -3718,27 +3717,6 @@ def _company_lookup(query: Query, company_id: int | None) -> dict:
 # —— 打分 ——
 
 
-def _trie_regex(words: set[str]) -> str:
-    """一组字面量 → 等价的正则：同一位置先试长的（和按长度排序的多选一样取最长）。"""
-    root: dict = {}
-    for word in words:
-        node = root
-        for char in word:
-            node = node.setdefault(char, {})
-        node[""] = True
-
-    def build(node: dict) -> str:
-        branches = [re.escape(char) + build(child) for char, child in sorted(node.items()) if char]
-        if not branches:
-            return ""
-        body = branches[0] if len(branches) == 1 and "" not in node else "(?:" + "|".join(branches) + ")"
-        if "" in node:
-            body = "(?:" + body + ")?" if len(branches) == 1 else body + "?"
-        return body
-
-    return build(root)
-
-
 class FocusMatcher:
     """只数问到的那几家公司。打分要对几千个候选段落计数，逐字走自动机太慢，这里用预编译正则。
 
@@ -3752,9 +3730,7 @@ class FocusMatcher:
         sensitive: list[str] = []
         # 和 CompanyMatcher 同一套排除写法：「烟台苹果」「中美的」里的命中不算。
         self._exclude = {
-            int(company["id"]): pattern
-            for company in companies
-            if (pattern := compile_exclude(company_rules(company).get("exclude") or [])) is not None
+            int(company["id"]): exclusion for company in companies if (exclusion := Exclusion.of(company)) is not None
         }
         for company in companies:
             for text, casefold in iter_alias_specs(company):
@@ -3767,43 +3743,23 @@ class FocusMatcher:
                 else:
                     sensitive.append(text)
                     self._lookup[text] = int(company["id"])
-        # 写成字典树形状的正则（同一个开头的名字收成一支）：几百个名字逐个试太慢，数全部公司时一段要几百微秒。
-        self._patterns: list[tuple[re.Pattern[str], bool]] = []
-        self._fallback: re.Pattern[str] | None = None
-        if chinese:
-            self._patterns.append((re.compile(_trie_regex(set(chinese))), False))
-        for items, casefold in ((folded, True), (sensitive, False)):
-            if items:
-                # 不分大小写的名字按小写比（正文先转小写），比 IGNORECASE 快得多。
-                words = {t.lower() for t in items} if casefold else set(items)
-                pattern = re.compile(r"(?<![A-Za-z0-9])" + _trie_regex(words) + r"(?![A-Za-z0-9])")
-                self._patterns.append((pattern, casefold))
-                if casefold:
-                    ordered = sorted(set(items), key=len, reverse=True)
-                    body = "|".join(re.escape(t) for t in ordered)
-                    self._fallback = re.compile(r"(?<![A-Za-z0-9])(?:" + body + r")(?![A-Za-z0-9])", re.IGNORECASE)
+        self._names = NameFinder(chinese, folded, sensitive)
+
+    def _hits(self, text: str) -> Iterator[tuple[int, int, int | None]]:
+        for start, end in self._names.chinese(text):
+            yield start, end, self._lookup.get(text[start:end])
+        for start, end in self._names.folded(text):
+            yield start, end, self._lookup.get(text[start:end].casefold())
+        for start, end in self._names.sensitive(text):
+            yield start, end, self._lookup.get(text[start:end])
 
     def count(self, text: str) -> dict[int, int]:
         counts: dict[int, int] = {}
-        ranges: dict[int, list[tuple[int, int]]] = {}
-        lowered = text.lower()
-        same_length = len(lowered) == len(text)
-        for pattern, casefold in self._patterns:
-            haystack = lowered if casefold and same_length else text
-            if casefold and not same_length and self._fallback is not None:
-                # 极少数字转小写会变长（İ），位置对不上：这一段退回逐个按不分大小写比。
-                pattern = self._fallback
-            for match in pattern.finditer(haystack):
-                token = match.group(0)
-                company_id = self._lookup.get(token.casefold() if casefold else token)
-                if company_id is None:
-                    continue
-                exclude = self._exclude.get(company_id)
-                if exclude is not None:
-                    if company_id not in ranges:
-                        ranges[company_id] = excluded_ranges(exclude, text)
-                    if inside(ranges[company_id], match.start(), match.end()):
-                        continue
+        for start, end, company_id in self._hits(text):
+            if company_id is None:
+                continue
+            exclude = self._exclude.get(company_id)
+            if exclude is None or not exclude.covers(text, start, end):
                 counts[company_id] = counts.get(company_id, 0) + 1
         return counts
 

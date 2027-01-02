@@ -10,6 +10,7 @@ import pytest
 from researchlib import ask as ask_module
 from researchlib.ask import parse_expansions
 from researchlib.filings.that_time import Window
+from researchlib.mentions import trie_regex
 from researchlib.retrieval import (
     ASPECTS_KEY,
     BUDGETS,
@@ -18,7 +19,6 @@ from researchlib.retrieval import (
     FocusMatcher,
     Passage,
     Query,
-    _trie_regex,
     _whitespace_pieces,
     cited_numbers,
     focus_share_factor,
@@ -85,7 +85,7 @@ def test_focus_matcher_follows_alias_rules():
 
 def test_trie_regex_takes_longest_like_sorted_alternation():
     words = {"腾讯", "腾讯控股", "腾", "苹果公司", "苹果"}
-    pattern = re.compile(_trie_regex(words))
+    pattern = re.compile(trie_regex(words))
     assert pattern.findall("腾讯控股、腾讯、腾飞、苹果公司和苹果") == ["腾讯控股", "腾讯", "腾", "苹果公司", "苹果"]
 
 

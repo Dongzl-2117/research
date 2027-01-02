@@ -9,8 +9,7 @@ import argparse
 import math
 import re
 import sys
-from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from typing import NamedTuple
@@ -156,15 +155,6 @@ def scrub_publisher_noise(text: str) -> str:
 
 
 
-class _Node:
-    __slots__ = ("next", "fail", "out")
-
-    def __init__(self) -> None:
-        self.next: dict[str, _Node] = {}
-        self.fail: _Node | None = None
-        self.out: list[tuple[int, int]] = []
-
-
 def is_cjk_alias(text: str) -> bool:
     return any("\u4e00" <= char <= "\u9fff" for char in text)
 
@@ -209,43 +199,6 @@ def iter_alias_specs(company: Mapping) -> list[tuple[str, bool]]:
     return specs
 
 
-def _build_aho(patterns: list[tuple[str, int]]) -> _Node:
-    root = _Node()
-    for text, company_id in patterns:
-        node = root
-        for char in text:
-            node = node.next.setdefault(char, _Node())
-        node.out.append((company_id, len(text)))
-    queue: deque[_Node] = deque()
-    for child in root.next.values():
-        child.fail = root
-        queue.append(child)
-    while queue:
-        current = queue.popleft()
-        for char, nxt in current.next.items():
-            queue.append(nxt)
-            fail = current.fail
-            while fail is not None and char not in fail.next:
-                fail = fail.fail
-            nxt.fail = root if fail is None else fail.next.get(char, root)
-            if nxt.fail is not None and nxt.fail.out:
-                nxt.out = nxt.out + nxt.fail.out
-    return root
-
-
-def _search_aho(text: str, root: _Node) -> list[tuple[int, int, int]]:
-    node = root
-    raw: list[tuple[int, int, int]] = []
-    for index, char in enumerate(text):
-        while node is not root and char not in node.next:
-            node = node.fail or root
-        node = node.next.get(char, root)
-        if node.out:
-            company_id, length = max(node.out, key=lambda item: item[1])
-            raw.append((index + 1 - length, index + 1, company_id))
-    return _take_longest(raw)
-
-
 def _take_longest(spans: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
     spans.sort(key=lambda item: (item[0], -(item[1] - item[0])))
     chosen: list[tuple[int, int, int]] = []
@@ -258,22 +211,82 @@ def _take_longest(spans: list[tuple[int, int, int]]) -> list[tuple[int, int, int
     return chosen
 
 
-def _compile_latin(items: list[tuple[str, int]], *, casefold: bool) -> tuple[re.Pattern[str] | None, dict[str, int]]:
-    if not items:
-        return None, {}
-    ordered = sorted(items, key=lambda item: len(item[0]), reverse=True)
-    lookup: dict[str, int] = {}
-    parts: list[str] = []
-    for text, company_id in ordered:
-        key = text.casefold() if casefold else text
-        lookup.setdefault(key, company_id)
-        parts.append(re.escape(text))
-    flags = re.IGNORECASE if casefold else 0
-    pattern = re.compile(
-        r"(?<![A-Za-z0-9])(?:" + "|".join(parts) + r")(?![A-Za-z0-9])",
-        flags,
-    )
-    return pattern, lookup
+def trie_regex(words: set[str]) -> str:
+    """一组字面量 → 等价的正则：同一位置先试长的（和按长度排序的多选一样取最长）。
+
+    同一个开头的名字收成一支：几百个名字逐个试，数一段要几百微秒。
+    """
+    root: dict = {}
+    for word in words:
+        node = root
+        for char in word:
+            node = node.setdefault(char, {})
+        node[""] = True
+
+    def build(node: dict) -> str:
+        branches = [re.escape(char) + build(child) for char, child in sorted(node.items()) if char]
+        if not branches:
+            return ""
+        body = branches[0] if len(branches) == 1 and "" not in node else "(?:" + "|".join(branches) + ")"
+        if "" in node:
+            body = "(?:" + body + ")?" if len(branches) == 1 else body + "?"
+        return body
+
+    return build(root)
+
+
+_ALNUM = re.compile(r"[A-Za-z0-9]")
+
+
+class WholeWords:
+    """在一段文字里找一组名字，前后都不能紧挨着字母、数字；同一位置取最长。
+
+    一个词的开头对不上，整个词就跳过去。正则引擎自己找的话，词里每个字母都要停下来试一次，英文段落慢两倍多。
+    """
+
+    def __init__(self, words: set[str]):
+        # 有的名字用别的字母开头（「Éclair」），碰到这几个字母也停下来看。
+        others = "".join(re.escape(char) for char in sorted({word[0] for word in words}) if not _ALNUM.match(char))
+        name = f"(?<![A-Za-z0-9])(?:{trie_regex(words)})(?![A-Za-z0-9])"
+        word = f"(?:[A-Za-z0-9]++|[{others}])" if others else "[A-Za-z0-9]++"
+        rest = f"[^A-Za-z0-9{others}]*+"
+        self._match = re.compile(f"{rest}(?:(?!{name}){word}{rest})*+({name})").match
+
+    def spans(self, text: str) -> Iterator[tuple[int, int]]:
+        found = self._match(text)
+        while found is not None:
+            yield found.span(1)
+            found = self._match(text, found.end())
+
+
+class NameFinder:
+    """在一段文字里找几组名字写在哪几处，同一位置取最长：中文按字面，英文要整个词，写法短的区分大小写。"""
+
+    def __init__(self, chinese: Iterable[str], folded: Iterable[str], sensitive: Iterable[str]):
+        chinese, folded, sensitive = set(chinese), set(folded), set(sensitive)
+        self._chinese = re.compile(trie_regex(chinese)) if chinese else None
+        # 不分大小写的名字按小写比（正文先转小写），比 IGNORECASE 快得多。
+        self._folded = WholeWords({text.lower() for text in folded}) if folded else None
+        self._sensitive = WholeWords(sensitive) if sensitive else None
+        self._letter_by_letter = re.compile(
+            "(?<![A-Za-z0-9])(?:" + "|".join(re.escape(text) for text in sorted(folded, key=len, reverse=True))
+            + ")(?![A-Za-z0-9])", re.IGNORECASE,
+        ) if folded else None
+
+    def chinese(self, text: str) -> Iterator[tuple[int, int]]:
+        return (match.span() for match in self._chinese.finditer(text)) if self._chinese is not None else iter(())
+
+    def folded(self, text: str) -> Iterator[tuple[int, int]]:
+        if self._folded is None:
+            return iter(())
+        lowered = text.lower()
+        if len(lowered) == len(text):
+            return self._folded.spans(lowered)
+        # 极少数字转小写会变长（İ），位置对不上：这一段退回逐个按不分大小写比。
+        return (match.span() for match in self._letter_by_letter.finditer(text))
+
+    def sensitive(self, text: str) -> Iterator[tuple[int, int]]:
+        return self._sensitive.spans(text) if self._sensitive is not None else iter(())
 
 
 def company_rules(company: Mapping) -> dict:
@@ -297,22 +310,33 @@ def _word_pattern(word: str) -> str:
     return r"(?<![A-Za-z0-9])" + escaped + r"(?![A-Za-z0-9])"
 
 
-def compile_exclude(patterns: Iterable[str]) -> re.Pattern[str] | None:
-    items = [str(item) for item in patterns if str(item).strip()]
-    if not items:
-        return None
-    return re.compile("|".join(f"(?:{item})" for item in items))
+class Exclusion:
+    """一家公司的排除写法，只看命中的名字两边那几个字。
 
+    排除写法最长也就十几个字（「烟台苹果」），为一个「苹果」把整段几百字从头扫一遍，时间都花在和它无关的字上。
+    """
 
-def excluded_ranges(pattern: re.Pattern[str] | None, text: str) -> list[tuple[int, int]]:
-    if pattern is None or not text:
-        return []
-    return [(match.start(), match.end()) for match in pattern.finditer(text) if match.end() > match.start()]
+    # 写着 \\s* 这种没有上限的，按空这么多格算。
+    OPEN_ENDED = 32
 
+    def __init__(self, patterns: Iterable[str]):
+        self._pattern = re.compile("|".join(f"(?:{item})" for item in patterns))
+        longest = re._parser.parse(self._pattern.pattern).getwidth()[1]
+        self._reach = min(longest, self.OPEN_ENDED)
 
-def inside(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
-    """命中整段落在排除写法里才不算：「烟台苹果」里的「苹果」不算，「很多字节跳动」里的「字节跳动」照算。"""
-    return any(low <= start and end <= high for low, high in ranges)
+    @classmethod
+    def of(cls, company: Mapping) -> Exclusion | None:
+        """公司表里没给它写排除写法的是 None。"""
+        patterns = [str(item) for item in company_rules(company).get("exclude") or [] if str(item).strip()]
+        return cls(patterns) if patterns else None
+
+    def covers(self, text: str, start: int, end: int) -> bool:
+        """text[start:end] 这个名字整个落在排除写法里才不算：「烟台苹果」里的「苹果」不算，「很多字节跳动」里的
+        「字节跳动」照算。多看几个字，给写法末尾「后面不能是什么」留着。"""
+        return any(
+            match.start() <= start and end <= match.end()
+            for match in self._pattern.finditer(text, max(start - self._reach, 0), end + self._reach + 8)
+        )
 
 
 class Mention(NamedTuple):
@@ -334,10 +358,11 @@ class CompanyMatcher:
     companies: list[Mapping]
 
     def __post_init__(self) -> None:
-        chinese: list[tuple[str, int]] = []
-        folded: list[tuple[str, int]] = []
-        sensitive: list[tuple[str, int]] = []
-        self._exclude: dict[int, re.Pattern[str]] = {}
+        # 名字 → 公司 id；两家都用的名字算先列出来的那家。
+        self._chinese: dict[str, int] = {}
+        self._folded: dict[str, int] = {}
+        self._sensitive: dict[str, int] = {}
+        self._exclude: dict[int, Exclusion] = {}
         # 公司 id → (要佐证的别名, 佐证词正则, {别名: 冲突词正则})
         self._needs: dict[int, tuple[frozenset[str], re.Pattern[str] | None, dict[str, re.Pattern[str]]]] = {}
         for company in self.companies:
@@ -345,15 +370,14 @@ class CompanyMatcher:
             specs = iter_alias_specs(company)
             for text, casefold in specs:
                 if is_cjk_alias(text):
-                    chinese.append((text, company_id))
+                    self._chinese.setdefault(text, company_id)
                 elif casefold:
-                    folded.append((text, company_id))
+                    self._folded.setdefault(text.casefold(), company_id)
                 else:
-                    sensitive.append((text, company_id))
+                    self._sensitive.setdefault(text, company_id)
             rules = company_rules(company)
-            pattern = compile_exclude(rules.get("exclude") or [])
-            if pattern is not None:
-                self._exclude[company_id] = pattern
+            if (exclusion := Exclusion.of(company)) is not None:
+                self._exclude[company_id] = exclusion
             needs = rules.get("needs") or {}
             if isinstance(needs, dict) and needs:
                 guarded = frozenset(str(alias) for alias in needs)
@@ -368,13 +392,7 @@ class CompanyMatcher:
                     if terms:
                         conflicts[str(alias)] = re.compile("|".join(_word_pattern(term) for term in terms))
                 self._needs[company_id] = (guarded, corroborate, conflicts)
-        self._root = _build_aho(chinese)
-        fold_re, fold_lookup = _compile_latin(folded, casefold=True)
-        sens_re, sens_lookup = _compile_latin(sensitive, casefold=False)
-        self._latin = (
-            (fold_re, fold_lookup, True),
-            (sens_re, sens_lookup, False),
-        )
+        self._names = NameFinder(self._chinese, self._folded, self._sensitive)
 
     @cached_property
     def products(self) -> CompanyMatcher | None:
@@ -391,33 +409,19 @@ class CompanyMatcher:
         if not text:
             return []
         text = scrub_publisher_noise(text)
-        found = _search_aho(text, self._root)
-        latin: list[tuple[int, int, int]] = []
-        for pattern, lookup, casefold in self._latin:
-            if pattern is None:
-                continue
-            for match in pattern.finditer(text):
-                token = match.group(0)
-                key = token.casefold() if casefold else token
-                company_id = lookup.get(key)
-                if company_id is None:
-                    continue
-                latin.append((match.start(), match.end(), company_id))
-        found.extend(_take_longest(latin))
+        found = [(start, end, self._chinese[text[start:end]]) for start, end in self._names.chinese(text)]
+        latin = [(start, end, self._folded.get(text[start:end].casefold())) for start, end in self._names.folded(text)]
+        latin += [(start, end, self._sensitive[text[start:end]]) for start, end in self._names.sensitive(text)]
+        found.extend(_take_longest([hit for hit in latin if hit[2] is not None]))
         if not (self._exclude or blocked):
             return found
-        ranges: dict[int, list[tuple[int, int]]] = {}
         kept: list[tuple[int, int, int]] = []
         for start, end, company_id in found:
             if blocked and (company_id, text[start:end]) in blocked:
                 continue
-            pattern = self._exclude.get(company_id)
-            if pattern is not None:
-                if company_id not in ranges:
-                    ranges[company_id] = excluded_ranges(pattern, text)
-                if inside(ranges[company_id], start, end):
-                    continue
-            kept.append((start, end, company_id))
+            exclude = self._exclude.get(company_id)
+            if exclude is None or not exclude.covers(text, start, end):
+                kept.append((start, end, company_id))
         return kept
 
     def count(self, text: str) -> dict[int, int]:
