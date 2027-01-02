@@ -91,7 +91,7 @@ def main() -> None:
             (list({one["article_id"] for one in row["cited"]}), since))}
         body, gone = strip(row["body"], late)
         page = refresh.lay_out(body, store.passages(conn, row["cited"], zone))
-        mine = refresh.pair(name, items, page.lines, embeddings.embed_texts)
+        mine = refresh.pair(name, items, page.lines, _patient)
         jobs.append({"name": name, "page": page, "gone": gone, "row": row, "articles": len(ids), "at": len(asked),
                      "many": len(mine), "table": material.years_table(books.load(conn, company_id=company["id"])),
                      "hands": edit.by_hand(conn, company["id"]),
@@ -125,6 +125,16 @@ def main() -> None:
     with ThreadPoolExecutor(max_workers=8) as pool:
         for out in pool.map(work, jobs):
             print(json.dumps(out, ensure_ascii=False), flush=True)
+
+
+def _patient(texts: list[str]) -> list[list[float]]:
+    """别的线程也在用向量服务，忙的时候等一等。"""
+    for wait in (5, 15, 30, 60):
+        try:
+            return embeddings.embed_texts(texts)
+        except embeddings.EmbeddingError:
+            time.sleep(wait)
+    return embeddings.embed_texts(texts)
 
 
 def _from(item: dict) -> str:

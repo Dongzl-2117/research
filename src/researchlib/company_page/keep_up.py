@@ -96,10 +96,16 @@ def run(
         page_spend.note(settings, 0.0, waiting=len(found), failed=0, changed=0)
         return 0
     asked = []
-    for one in found:
-        row = store.get(conn, one.page_id)
-        one.lines = refresh.lay_out(row["body"], store.passages(conn, row["cited"], zone)).lines
-        asked += refresh.pair(one.company["name_zh"], one.items, one.lines, embeddings.embed_texts)
+    try:
+        for one in found:
+            row = store.get(conn, one.page_id)
+            one.lines = refresh.lay_out(row["body"], store.passages(conn, row["cited"], zone)).lines
+            asked += refresh.pair(one.company["name_zh"], one.items, one.lines, embeddings.embed_texts)
+    except embeddings.EmbeddingError as exc:
+        conn.rollback()
+        page_spend.note(settings, 0.0, waiting=len(found), failed=0, changed=0)
+        say(f"找不了最像的句子，第二晚接着来：{exc}")
+        return 3
     conn.commit()  # 等模型的时候不占着事务
     say(f"{len(found)} 家有新资料，{sum(len(one.articles) for one in found)} 篇，{len(asked)} 段要看")
     asker = Asker(settings, say)
