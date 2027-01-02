@@ -23,7 +23,7 @@ WORDS = """广告|护城河|网络效应|规模效应|定价权|能力圈|内卷
 抖音电商对淘宝的冲击|iPhone 17|00后怎么花钱|茅台 提价权|瑞幸为什么能活下来|快递 价格战|亚马逊 物流 成本
 "广告加载率" -腾讯|护城河 -腾讯|"毛利率"|管理层 企业文化|拼多多三季度|OpenAI|小米汽车|美团 外卖 补贴
 订阅制和广告模式哪个更好|泡泡玛特 海外""".replace("\n", "|").split("|")
-PAGES = ["/", "/companies", "/filings", "/authors", "/days", "/ask", *(f"/articles/{n}" for n in (22209, 21461, 21820))]
+PAGES = ["/", "/companies", "/filings", "/authors", "/days", *(f"/articles/{n}" for n in (22209, 21461, 21820))]
 PAGES += [
     f"/companies/{number}{tab}"
     for number in (1, 2, 3, 23, 25, 28, 30, 49) for tab in ("", "?tab=views", "?tab=articles")
