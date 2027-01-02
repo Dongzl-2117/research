@@ -3,10 +3,11 @@
 官方的正文一个字不动，中文另存（迁移 066），打开页面只查表，不调模型。Zhilin 2027-01-02 看过价钱定的：网站上的英文
 财报全译，以后新出的当晚译。
 
-便宜靠三样，合起来约是译制那条路（最高档思考、每段带上下文）的十分之一：
-- 关着思考译。原文就在眼前，几家各译一截对着读，思考开到最高和关掉各有各的错，八成的钱花在思考上。关着思考容易错的
-  几样交给程序：只写了数的金额先配上单位（prepared），译完核数、核单位、核几个科目（faults），不对的段换低档思考重译
-  一次，还不对就只摆英文。
+便宜靠四样，合起来约是译制那条路（最高档思考、每段带上下文）的六分之一：
+- 多数段关着思考译，八成的钱花在思考上。讲「多了少了、因为什么」的段（intricate，占两成）用低档思考：关着思考会把「去年
+  有一笔收益、今年没有」说反，核数查不出来，再请模型校对也常看不出。
+- 关着思考容易错的几样交给程序：只写了数的金额先配上单位（prepared），译完核数、核单位、核几个科目（faults），不对的
+  段换低档思考重译一次，还不对就只摆英文。
 - 一模一样的段只译一次：同一家公司几年的年报里，风险因素、会计政策大半照抄。按段认（key），几份共用。
 - 一次请求带上六千个字母，说明和叫法在前面不变，走缓存价。
 
@@ -25,6 +26,7 @@ import hashlib
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -44,8 +46,10 @@ from researchlib.visibility import visible_sql
 
 KIND = "filing_zh"
 LOCK = "research-filings-translate:"
-# 说明改了、要把译过的全部重译才加一：一遍四十来元。只让以后译得更好的不用加。
-VERSION = 1
+# VERSION 加一，每一份重新过一遍：没译成的、照现在的 faults 查出不对的重译，别的不动。要把译过的重译，再加讲增减原因的段
+# （INTRICATE）或者别的段（PLAIN）自己的版本：全部重译一遍六十来元。
+VERSION = 2
+PLAIN, INTRICATE = 1, 2
 # 一份里还有段没译成的，第二晚再试一次。
 TRIES = 2
 LIMIT = 30
@@ -53,13 +57,14 @@ LIMIT = 30
 BATCH, NAMED_AT_ONCE, OPENING = 6000, 150, 24000
 # 一份里几次请求同时发。几份同时译的，一共多少路由 RESEARCH_LLM_CONCURRENCY 管。
 LANES = 8
-# 估价用，非高峰价：正文每百万个字母约 1.4 元（开市客 2026 财年年报，4.5 万个字母，6 分钱，连同定叫法、重译的）。
-YUAN_PER_MILLION = 1.4
+# 估价用，非高峰价，每百万个字母几元：关着思考的（开市客 2026 财年年报整份 6 分钱，连同定叫法、重译的），低档思考的。
+YUAN_PLAIN, YUAN_INTRICATE = 1.4, 4.3
 
 # 照网站词表的叫法，正文和表格才对得上。
 CALLED = {
     "operating income": "经营利润", "net income": "净利润", "total revenue": "总收入", "net sales": "净销售收入",
     "operating margin": "经营利润率", "comparable sales": "同店销售", "SG&A": "销售及管理费用",
+    "general and administrative": "管理费用", "sales and marketing": "销售费用",
     "cost of sales": "销售成本", "capital expenditures": "资本开支", "free cash flow": "自由现金流",
     "dividends": "股息", "dividend rate": "每股股息",
 }
@@ -82,7 +87,12 @@ RULES = """
   by $85〔百万美元〕」是「使毛利增加 8,500万美元」。
 - 3,200〔千〕 是 320万。「Gold members represented 3,200〔千〕 of total members」写「会员中有 320万 是金卡会员」。
 - 去年、前年各一个数的，写清哪一年是哪个数；几块业务加起来占多少的，写「合计」；or 连着的几样是其中之一，别写成全都是。
-- 读着要像中文写的：不写「这来自」「被……所抵消」「受到……的正面影响」，写「主要是」「但……拉低了」「……带来增长」。
+- 读着要像中文写的：不写「这来自」「被……所抵消」「受到……的正面影响」，写「主要是」「……带来增长」；partially offset by
+  写「但……，抵消了一部分」。
+- the absence of、lapping 说的是上一年有、今年没有：「primarily due to the absence of a $30 million gain from the sale
+  of our mill in fiscal 2025」写「主要是 2025 财年有一笔出售工厂的 3,000万美元收益，这一期没有」。「The effect of …
+  decreased by $5 million compared to the prior year」少的是这项影响，别写成它让什么少了 500万美元。
+- 原文没写 fiscal 的不加「财年」。只写译文，原文没给的数、没说清的事不在译文里解释。
 
 叫法：
 """
@@ -102,10 +112,26 @@ _POINT_WORD = re.compile(rf"\b({'|'.join(_POINTS)})(?= basis points?\b)")
 _TEEN = re.compile(r"\b(eleven|twelve|thirteen|fourteen|fifteen)\b")
 # 原文说的是这一样，译文里就得有这几个字：关着思考时把 operating income 译成过「营业收入」。
 _MUST_SAY = (
-    (re.compile(r"(?<![A-Za-z-])(?<!non-)operating income\b(?! tax)", re.I), re.compile("(?:经营|营业)(?:利润|亏损)"),
+    (re.compile(r"(?<![A-Za-z-])(?<!other )(?<!indirect )operating income\b(?! tax)", re.I),
+     re.compile("(?:经营|营业)(?:利润|亏损)"),
      "operating income 是「经营利润」"),
+    (re.compile(r"(?<!selling, )(?<!sales, )(?<!marketing, )(?<!marketing and )\bgeneral and administrative", re.I),
+     re.compile("(?<!销售及)(?<!销售和)(?:管理|行政)"), "general and administrative 是「管理费用」，不含销售"),
     (re.compile(r"gross margin by \$", re.I), re.compile("毛利(?!率)"), "gross margin 后面是金额，是「毛利」"),
 )
+
+
+# 讲多了少了、因为什么、跟什么比的：写着数，又有两处以上说增减、原因。12,810 段、586 万个字母，占两成。
+_FIGURE = re.compile(r"[$€£¥]\s?\d|RMB\s?\d|\d\s?%|basis points")
+_MOVED = re.compile(r"\b(?:increas|decreas|declin|higher|lower|grew|growth|fell|rose|offset|absence of|lapping"
+                    r"|driven by|due to|compared (?:to|with)|versus)", re.I)
+# 译文里夹着对原文的说明：「为多少，原文未直接给出」。
+_ASIDE = re.compile("原文|译文")
+_OF_TEXT = re.compile(r"\boriginal (?:text|language|document)|\bEnglish\b", re.I)
+
+
+def intricate(text: str) -> bool:
+    return _FIGURE.search(text) is not None and len(_MOVED.findall(text)) >= 2
 
 
 def key(text: str, code: str = "") -> str:
@@ -184,6 +210,8 @@ def faults(text: str, chinese: str) -> list[str]:
         if re.search(rf"(?<![\d,.]){re.escape(number)}\s?美元|\$\s?{re.escape(number)}(?!\s?[百千万亿,\d])", chinese):
             bad.append(f"{number} 没写是多少万、多少亿")
     bad += [why for said, must, why in _MUST_SAY if said.search(text) and not must.search(chinese)]
+    if _ASIDE.search(chinese) and not _OF_TEXT.search(text):
+        bad.append("译文里夹着说明，只写译文")
     return bad
 
 
@@ -199,6 +227,7 @@ class Done:
     names: dict[str, str] = field(default_factory=dict)
     terms: dict[str, str] = field(default_factory=dict)
     again: int = 0
+    why: str = ""  # 重译的头几样原因，印在日志里
 
 
 def _ask(settings: Settings, system: str, given: Mapping, usage: dict) -> dict:
@@ -267,19 +296,24 @@ def translate(
             system = PROMPT + RULES + told
 
             def first(batch: list[str]) -> dict[str, str]:
-                reply = ask(plain, system, {str(at): text for at, text in enumerate(batch, 1)})
+                using = light if intricate(batch[0]) else plain
+                reply = ask(using, system, {str(at): text for at, text in enumerate(batch, 1)})
                 return {text: _clean(reply.get(str(at))) for at, text in enumerate(batch, 1)}
 
             def again(text: str) -> str:
                 why = "；".join(done.wrong[text])
                 return _clean(ask(light, system + AGAIN.format(why), {"1": text}).get("1"))
 
-            for found in pool.map(first, _batches(texts, BATCH)):
+            batches = [batch for hard in (True, False)
+                       for batch in _batches([text for text in texts if intricate(text) is hard], BATCH)]
+            for found in pool.map(first, batches):
                 done.texts |= found
             if lost and not any(done.texts.values()):
                 raise lost[0]
             done.wrong = {text: bad for text, zh in done.texts.items() if (bad := faults(text, zh))}
             done.again = len(done.wrong)
+            if why := Counter(re.sub(r"[\d,.]+", "N", one) for bad in done.wrong.values() for one in bad):
+                done.why = f"（{'；'.join(f'{one} {count}' for one, count in why.most_common(3))}）"
             for text, zh in zip(list(done.wrong), list(pool.map(again, list(done.wrong))), strict=True):
                 done.texts[text] = zh
                 if bad := faults(text, zh):
@@ -308,18 +342,19 @@ def _kept(conn, keys: Iterable[str], *, version: int = 0) -> dict[str, str]:
     return {row["source_md5"]: row["chinese"] for row in rows}
 
 
-def _put(conn, rows: Iterable[tuple[str, str, str]]) -> None:
-    """(key, 中文, 哪里不对)。这一次没译成的，以前译过的留着接着用。"""
+def _put(conn, rows: Iterable[tuple[str, str, int, str]]) -> None:
+    """(key, 中文, 版本, 哪里不对)。这一次没译成的，同一版译过的留着接着用，旧版的不留：换版本就是因为旧的会错。"""
     with conn.cursor() as cursor:
         # 几份同时存，同一段先后次序一样才不会互相等。
         cursor.executemany(
             """
             INSERT INTO filing_passages AS kept (source_md5, chinese, version, wrong) VALUES (%s, %s, %s, %s)
             ON CONFLICT (source_md5) DO UPDATE SET
-              chinese = CASE WHEN EXCLUDED.chinese <> '' THEN EXCLUDED.chinese ELSE kept.chinese END,
+              chinese = CASE WHEN EXCLUDED.chinese = '' AND kept.version >= EXCLUDED.version
+                        THEN kept.chinese ELSE EXCLUDED.chinese END,
               version = EXCLUDED.version, wrong = EXCLUDED.wrong, updated_at = now()
             """,
-            [(one, zh, VERSION, why) for one, zh, why in sorted(set(rows))])
+            sorted(set(rows)))
 
 
 @dataclass(frozen=True)
@@ -371,14 +406,17 @@ def waiting(conn, limit: int, only: Sequence[int] = (), *, recent: bool = False)
 
 
 def _missing(conn, job: Mapping, *, force: bool = False) -> tuple[Prepared, list[str], list[str], list[str]]:
-    """(这一份要配中文的, 还没有中文的段, 小标题, 行名)。没译成过的段算还没有；小标题、行名问过一次就不再问。"""
+    """(这一份要配中文的, 还没有中文的段, 小标题, 行名)。没译成过的段算还没有，照现在的 faults 查出不对的也算：
+    添一条规则、把 VERSION 加一，以前译错的自己重译。小标题、行名问过一次就不再问。"""
     mine = prepared(parse(job["body_md"]))
     texts = list(dict.fromkeys(mine.texts.values()))
     if force:
         return mine, texts, list(mine.heads), list(mine.rows)
     kept = _kept(conn, [*map(key, texts), *(key(name, job["code"]) for name in (*mine.heads, *mine.rows))],
-                 version=VERSION)
-    return (mine, [text for text in texts if not kept.get(key(text))],
+                 version=PLAIN)
+    again = _kept(conn, [key(text) for text in texts if intricate(text)], version=INTRICATE)
+    have = {text: (again if intricate(text) else kept).get(key(text)) for text in texts}
+    return (mine, [text for text, zh in have.items() if not zh or faults(text, zh)],
             [name for name in mine.heads if key(name, job["code"]) not in kept],
             [name for name in mine.rows if key(name, job["code"]) not in kept])
 
@@ -387,7 +425,7 @@ def one(conn, settings: Settings, job: Mapping, usage: dict, *, keep: bool = Tru
     """译一份。交回一行说译了多少的话；keep 是假的只印不存。"""
     mine, texts, heads, rows = _missing(conn, job, force=force)
     row = conn.execute("SELECT names FROM filing_terms WHERE code = %s AND version >= %s",
-                       (job["code"], VERSION)).fetchone()
+                       (job["code"], PLAIN)).fetchone()
     conn.commit()  # 等模型的时候不占着事务
     done = Done()
     if texts or heads or rows:
@@ -395,15 +433,15 @@ def one(conn, settings: Settings, job: Mapping, usage: dict, *, keep: bool = Tru
                          opening="\n".join(mine.texts.values()))
     if keep:
         _put(conn, [
-            *((key(text), zh if text not in done.wrong else "", "；".join(done.wrong.get(text, ())))
-              for text, zh in done.texts.items()),
-            *((key(name, job["code"]), zh if _HAN.search(zh) else "", "") for name, zh in done.names.items())])
+            *((key(text), zh if text not in done.wrong else "", INTRICATE if intricate(text) else PLAIN,
+               "；".join(done.wrong.get(text, ()))) for text, zh in done.texts.items()),
+            *((key(name, job["code"]), zh if _HAN.search(zh) else "", PLAIN, "") for name, zh in done.names.items())])
         if row is None and done.terms:
             conn.execute(
                 "INSERT INTO filing_terms AS kept (code, names, version) VALUES (%s, %s::jsonb, %s)"
                 " ON CONFLICT (code) DO UPDATE SET names = EXCLUDED.names, version = EXCLUDED.version,"
                 " updated_at = now() WHERE kept.version < EXCLUDED.version",
-                (job["code"], json.dumps(done.terms, ensure_ascii=False), VERSION))
+                (job["code"], json.dumps(done.terms, ensure_ascii=False), PLAIN))
         conn.execute(
             """
             INSERT INTO filing_passage_runs AS run (article_id, body_md5, version, left_over) VALUES (%s, %s, %s, %s)
@@ -419,23 +457,26 @@ def one(conn, settings: Settings, job: Mapping, usage: dict, *, keep: bool = Tru
     else:
         print(json.dumps({"id": job["id"], "title": job["title"], "terms": done.terms, "names": done.names,
                           "texts": done.texts, "wrong": done.wrong}, ensure_ascii=False), flush=True)
-    return (f"{len(mine.texts)} 段里新译 {len(done.texts)} 段、{len(done.names)} 个小标题和行名，重译 {done.again} 段，"
+    return (f"{len(mine.texts)} 段里新译 {len(done.texts)} 段、{len(done.names)} 个小标题和行名，"
+            f"重译 {done.again} 段{done.why}，"
             f"剩 {len(done.wrong)} 段只有英文")
 
 
-def estimate(conn, jobs: Sequence[Mapping]) -> tuple[int, int]:
-    """(还没译的有几段, 多少个字母)。几份里一样的算一次。"""
+def estimate(conn, jobs: Sequence[Mapping]) -> tuple[int, int, float]:
+    """(还没译的有几段, 多少个字母, 非高峰价约几元)。几份里一样的算一次。"""
     texts: set[str] = set()
     names: set[tuple[str, str]] = set()
     for job in jobs:
         _mine, missing, heads, rows = _missing(conn, job)
         texts |= set(missing)
         names |= {(job["code"], name) for name in (*heads, *rows)}
-    return len(texts), sum(map(len, texts)) + sum(len(name) for _code, name in names)
+    hard = sum(len(text) for text in texts if intricate(text))
+    letters = sum(map(len, texts)) + sum(len(name) for _code, name in names)
+    return len(texts), letters, (hard * YUAN_INTRICATE + (letters - hard) * YUAN_PLAIN) / 1e6
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="英文财报整份配中文（调模型，正文每百万个字母约 1.4 元）")
+    parser = argparse.ArgumentParser(description="英文财报整份配中文（调模型，每百万个字母约 2 元）")
     parser.add_argument("--limit", type=int, default=LIMIT, help=f"一次最多译几份，默认 {LIMIT}")
     parser.add_argument("--recent", action="store_true", help="只译每家最近一份年报和最近一期")
     parser.add_argument("--article-id", type=int, action="append", default=[], help="点名译这一份，可重复")
@@ -452,9 +493,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         jobs = waiting(conn, max(args.limit, 0), args.article_id, recent=args.recent)
         if args.dry_run:
-            count, letters = estimate(conn, jobs)
-            print(f"{len(jobs)} 份英文财报要译，{count:,} 段 {letters:,} 个字母，"
-                  f"非高峰价约 {letters / 1e6 * YUAN_PER_MILLION:.1f} 元")
+            count, letters, yuan = estimate(conn, jobs)
+            print(f"{len(jobs)} 份英文财报要译，{count:,} 段 {letters:,} 个字母，非高峰价约 {yuan:.1f} 元")
             return 0
     finally:
         conn.close()
